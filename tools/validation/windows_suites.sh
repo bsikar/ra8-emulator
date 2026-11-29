@@ -34,8 +34,9 @@ log_path() {
 }
 
 run_history_suite() {
-    # $1: build profile label, $2: extra zig build flags
+    # $1: build profile label, remaining arguments: extra zig build flags
     rm -rf zig-out
+    shift
     zig build ra8_host_tests-exe -j1 -Dtest-filter=host.history.session_test "$@"
     echo "binary_sha256=$(bin_hash)"
     log="$(log_path "$1")"

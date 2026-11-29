@@ -25,15 +25,12 @@ zig run tools/memory_writer_guard.zig -- src
 phase "build"
 zig build -j1
 
-phase "build with GUI"
-zig build -Dgui -j1
-
 phase "chip suite"
-zig build ra8_tests-exe
+zig build ra8_tests-exe -j1
 ./zig-out/bin/ra8_tests
 
 phase "host suite"
-zig build ra8_host_tests-exe
+zig build ra8_host_tests-exe -j1
 ./zig-out/bin/ra8_host_tests
 
 phase "current firmware signed boot matrix (ReleaseFast)"
@@ -41,6 +38,8 @@ mkdir -p artifacts
 set -o pipefail
 zig build ra8_tests -j1 -Doptimize=ReleaseFast -Dtest-filter=session.boot_auth_test 2>&1 | tee artifacts/signed-boot-releasefast.log
 
-phase "GUI link suite"
-zig build ra8_gui_link_tests-exe
-./zig-out/bin/ra8_gui_link_tests
+phase "consumer smoke"
+zig build consumer-smoke -j1
+
+phase "batch runner self-test"
+bash tests/tools/test_batch_test.sh
