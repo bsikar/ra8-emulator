@@ -9,10 +9,13 @@ const part_map = ra8.chip.core.part.map;
 fn expectDualCoreRow(geometry: part_map.Geometry) !void {
     try std.testing.expectEqual(@as(u32, 1024 * 1024), geometry.mram_bytes);
     try std.testing.expectEqual(@as(u32, 1664 * 1024), geometry.sram_bytes);
+    try std.testing.expectEqual(@as(u32, 2048 * 1024), geometry.sramIslandBytes());
     try std.testing.expectEqual(@as(u32, 256 * 1024), geometry.cpu0TcmBytes());
+    try std.testing.expectEqual(@as(u32, 64 * 1024), geometry.cpu0_tcm_floor_bytes);
     try std.testing.expectEqual(@as(u32, 128 * 1024), geometry.cpu1TcmBytes());
-    try std.testing.expectEqual(@as(u32, 32 * 1024), 2 * geometry.cpu0_cache_bank_bytes);
-    try std.testing.expectEqual(@as(u32, 32 * 1024), 2 * geometry.cpu1_cache_bank_bytes);
+    try std.testing.expectEqual(@as(u32, 32 * 1024), geometry.cpu0CacheBytes());
+    try std.testing.expectEqual(@as(u32, 32 * 1024), geometry.cpu1CacheBytes());
+    try std.testing.expect(!geometry.cpu1_cache_reset_enabled);
 }
 
 test "the RA8D2 matches its datasheet's dual-core row" {
@@ -21,10 +24,14 @@ test "the RA8D2 matches its datasheet's dual-core row" {
     try std.testing.expect(std.mem.indexOf(u8, geometry.source, "Table 1.14") != null);
 }
 
-test "the RA8P1 matches its datasheet's dual-core row" {
+test "the RA8P1 matches its datasheet and HUM R01UH1064EJ0130 citations" {
     const geometry = part_map.of(.ra8p1);
     try expectDualCoreRow(geometry);
     try std.testing.expect(std.mem.indexOf(u8, geometry.source, "Table 1.15") != null);
+    try std.testing.expect(std.mem.indexOf(u8, geometry.source, "R01UH1064EJ0130") != null);
+    try std.testing.expect(std.mem.indexOf(u8, geometry.source, "Sec 2.1.1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, geometry.source, "Table 2.34") != null);
+    try std.testing.expect(std.mem.indexOf(u8, geometry.source, "split from RA8D2") == null);
 }
 
 test "the mapped SRAM is exactly the part's SRAM on both parts" {
@@ -35,7 +42,9 @@ test "the mapped SRAM is exactly the part's SRAM on both parts" {
     }
 }
 
-test "the M85 DTCM window mapped today sits inside the bank" {
+test "the M85 DTCM window mapped today matches the 64 KiB ECC floor inside the 128 KiB bank" {
     const geometry = part_map.of(.ra8p1);
-    try std.testing.expect(memmap.dtcm_end - memmap.dtcm_base <= geometry.cpu0_tcm_bank_bytes);
+    const mapped_dtcm = memmap.dtcm_end - memmap.dtcm_base;
+    try std.testing.expectEqual(geometry.cpu0_tcm_floor_bytes, mapped_dtcm);
+    try std.testing.expect(mapped_dtcm < geometry.cpu0_tcm_bank_bytes);
 }

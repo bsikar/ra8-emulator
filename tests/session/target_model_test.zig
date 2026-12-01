@@ -79,3 +79,25 @@ test "session seam symbols and re-export match ra8_target_model" {
     try std.testing.expectEqualStrings(tm.seam_symbols.widget_debug_tree, session.widget_tree.symbol);
     try std.testing.expectEqualStrings(tm.seam_symbols.reset_handler, session.target_model.seam_symbols.reset_handler);
 }
+
+test "vendor ra8p1 limits match ra8_target_model device capacities and board map" {
+    const lim = ra8.chip.vendor.renesas.ra8p1.limits;
+    const cap = tm.device.capacity;
+    const b = tm.board.ra8p1;
+    try std.testing.expectEqual(cap.mram_bytes, lim.mram_bytes);
+    try std.testing.expectEqual(cap.user_sram_bytes, lim.user_sram_bytes);
+    try std.testing.expectEqual(cap.sram_island_bytes, lim.sram_island_bytes);
+    try std.testing.expectEqual(cap.m85_itcm_bytes, lim.m85_itcm_bytes);
+    try std.testing.expectEqual(cap.m85_dtcm_bytes, lim.m85_dtcm_bytes);
+    try std.testing.expectEqual(cap.m85_icache_bytes, lim.m85_icache_bytes);
+    try std.testing.expectEqual(cap.m85_dcache_bytes, lim.m85_dcache_bytes);
+    try std.testing.expectEqual(cap.m33_ctcm_bytes, lim.m33_ctcm_bytes);
+    try std.testing.expectEqual(cap.m33_stcm_bytes, lim.m33_stcm_bytes);
+    try std.testing.expectEqual(cap.m33_ccache_bytes, lim.m33_ccache_bytes);
+    try std.testing.expectEqual(cap.m33_scache_bytes, lim.m33_scache_bytes);
+    try std.testing.expectEqual(tm.device.mem.itcm_size, lim.m85_tcm_floor_bytes);
+    try std.testing.expectEqual(b.sram.size, lim.sram0_bytes);
+    try std.testing.expectEqual(b.noinit.size, lim.noinit_bytes);
+    try std.testing.expectEqual(b.ns_sram.size, lim.ns_sram_bytes);
+    try std.testing.expectEqual(b.sdram.size, lim.sdram_bytes);
+}
