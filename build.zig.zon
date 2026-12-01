@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .ra8_firmware = .{
-            .url = "https://github.com/bsikar/ra8-firmware/archive/c258cd9326b2c3f4a64cf81c8211a3ff88dbfd6b.tar.gz",
-            .hash = "ra8_firmware-0.1.0-HagwjdUPCwr40zx3eP1hnxDxA5eV-6kdq36QOJKZ2yN1",
+            .url = "https://github.com/bsikar/ra8-firmware/archive/4e97e4f1fdf7ebc9cac1c6f3397e9d31739d0363.tar.gz",
+            .hash = "ra8_firmware-0.1.0-HagwjcH1QQpZgdU_hm60Ab2TqAPOde9mjwTWzF0GQAIl",
         },
         .zlinter = .{
             .url = "https://github.com/KurtWagner/zlinter/archive/625c00333d1c28fb102bd7f83e38bc40ba0be137.tar.gz",

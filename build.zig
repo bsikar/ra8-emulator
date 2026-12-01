@@ -74,7 +74,7 @@ pub fn build(b: *std.Build) void {
     usbipAttach(b, target, optimize);
     lint_build.add(b, @This());
 
-    configureTests(b, target, optimize, emu, cli, exe, move_peer, lifecycle_peer);
+    configureTests(b, target, optimize, emu, cli, firmware.module("ra8_target_model"), exe, move_peer, lifecycle_peer);
 
     b.step(
         "gate",
@@ -144,6 +144,7 @@ fn configureTests(
     optimize: std.builtin.OptimizeMode,
     emu: *std.Build.Module,
     cli: *std.Build.Module,
+    target_model: *std.Build.Module,
     exe: *std.Build.Step.Compile,
     move_peer: *std.Build.Step.Compile,
     lifecycle_peer: *std.Build.Step.Compile,
@@ -166,6 +167,7 @@ fn configureTests(
         .filter = b.option([]const u8, "test-filter", "Compile only tests whose name contains this text"),
         .emu = emu,
         .cli = cli,
+        .target_model = target_model,
         .gate = gate_mod,
         .terms = terms_mod,
         .table = table_mod,

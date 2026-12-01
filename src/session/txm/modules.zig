@@ -15,9 +15,10 @@
 //! This file only knows the layout. Whatever reads target memory is passed
 //! in as `memory`, anything with `read(address: u32, into: []u8) bool`.
 const std = @import("std");
+const target_model = @import("ra8_target_model");
 
 /// The symbol whose word points at the first loaded module.
-pub const list_symbol = "_txm_module_manager_loaded_list_ptr";
+pub const list_symbol = target_model.seam_symbols.txm_loaded_list_ptr;
 
 /// TXM_MODULE_ID, "MODU": every live instance starts with it.
 pub const instance_id: u32 = 0x4D4F4455;

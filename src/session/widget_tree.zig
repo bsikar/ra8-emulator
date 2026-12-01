@@ -2,8 +2,9 @@
 const std = @import("std");
 
 const core_view = @import("core_view.zig");
+const target_model = @import("ra8_target_model");
 
-pub const symbol = "ra8_widget_debug_tree";
+pub const symbol = target_model.seam_symbols.widget_debug_tree;
 pub const magic: u32 = 0x52385754;
 pub const records_offset: u32 = 16;
 pub const record_bytes: usize = 88;
