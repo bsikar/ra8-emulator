@@ -25,7 +25,6 @@
     {"count": 1, "fingerprint": "1dc210f17b21a60f643ba290e213e1512e82d54a00e48a69897a948c4b77502d", "path": "src/chip/core/cpu/exception/fault.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "a7daaca13de11b9265de639cc581563e7293ff58da0d5d5575340fe7e0c5c57f", "path": "src/chip/core/cpu/exception/fault.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "c7323a6ef20fa113e96e5580e059a64d7f649c69736f3a22e3ba1c6e86a49e22", "path": "src/chip/core/cpu/exception/mem_manage.zig", "rule": "no_swallow_error"},
-    {"count": 1, "fingerprint": "8f19795cb8d23052bae166810a86271e58b7fb4f9bbd3f5b87caff01fc251a8a", "path": "src/chip/core/cpu/exception/ret.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "130c7d34abf297cc0e0fc8d49c2df676e2a70543be716948e0e24d7a66555413", "path": "src/chip/core/cpu/exception/secure.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "9e84c886f53f3b693e9a7b6d166c8c63d5ce020a09e80ee5327194b4eaf65967", "path": "src/chip/core/cpu/fixed_trip.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "cc4d05e984b0efdc78cc13a64935e19b42a4205247592dd340b7a61e2f01bb9b", "path": "src/chip/core/cpu/fpu/fma/fma.zig", "rule": "complexity"},

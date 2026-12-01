@@ -32,6 +32,13 @@ test "decode takes a Non-secure exception over Secure code (S set, ES clear)" {
     try std.testing.expect(!target.secure);
     try std.testing.expect(target.secure_stack);
     try std.testing.expect(target.thread);
+
+    // Cross-state Handler preemption with CONTROL_NS.SPSEL == 1 is valid.
+    const h = exc_return.decode(0xFFFF_FFF4).?;
+    try std.testing.expect(!h.secure);
+    try std.testing.expect(h.secure_stack);
+    try std.testing.expect(!h.thread);
+    try std.testing.expect(h.psp);
 }
 
 test "only bits 31:24 all set mark an exception return" {

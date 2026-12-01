@@ -49,13 +49,7 @@ pub fn takeDetailed(cpu: *Cpu, number: Number, return_address: u32) bus.Error!Re
         r.low[12], r.lr,     return_address, r.xpsr,
     };
     const fp = r.control & regs_mod.control_bits.fpca != 0;
-    const from: exc_return.Target = .{
-        .thread = !r.handlerMode(),
-        .psp = r.usesPsp(),
-        .fp = fp,
-        .secure = to_secure,
-        .secure_stack = from_secure,
-    };
+    const from = entryTarget(cpu, from_secure, to_secure, fp);
     // FPCCR.TS: a Secure FP context also stacks S16-S31 (RA8EMU-165).
     const ts = fp and from_secure and cpu.fp.context.fpccr.ts == 1;
     const size = if (fp) fp_frame.sizeFor(ts) else frame.size;
@@ -89,6 +83,25 @@ pub fn takeDetailed(cpu: *Cpu, number: Number, return_address: u32) bus.Error!Re
     r.control &= ~(regs_mod.control_bits.spsel | regs_mod.control_bits.fpca);
     land(cpu, number, handler);
     return .{ .overflow = overflow, .from = if (from_secure) .secure else .non_secure, .failed = failed };
+}
+
+/// Build EXC_RETURN fields for an entry. Per DDI0553 B3.19, EXC_RETURN.SPSEL
+/// records CONTROL[ES].SPSEL (the target exception's Security state), not the
+/// interrupted state's SPSEL.
+fn entryTarget(cpu: *const Cpu, from_secure: bool, to_secure: bool, fp: bool) exc_return.Target {
+    const r = &cpu.regs;
+    const target_state: State = if (to_secure) .secure else .non_secure;
+    const target_spsel = if (from_secure == to_secure)
+        r.usesPsp()
+    else
+        cpu.banked.bank(r, target_state).control & regs_mod.control_bits.spsel != 0;
+    return .{
+        .thread = !r.handlerMode(),
+        .psp = target_spsel,
+        .fp = fp,
+        .secure = to_secure,
+        .secure_stack = from_secure,
+    };
 }
 
 /// A Non-secure exception over Secure code: stack R4-R11 under the
@@ -179,11 +192,22 @@ pub fn retarget(cpu: *Cpu, number: Number, from_state: State) bus.Error!void {
         return err;
     };
     cpu.banked.current = was;
+    const next_state: State = if (to_secure) .secure else .non_secure;
+    retargetSpsel(cpu, was, next_state);
     const es = exc_return.bits.es;
     cpu.regs.lr = if (to_secure) cpu.regs.lr | es else cpu.regs.lr & ~es;
-    cpu.banked.switchTo(&cpu.regs, if (to_secure) .secure else .non_secure);
+    cpu.banked.switchTo(&cpu.regs, next_state);
     cpu.regs.control &= ~(regs_mod.control_bits.spsel | regs_mod.control_bits.fpca);
     land(cpu, number, handler);
+}
+
+fn retargetSpsel(cpu: *Cpu, was: State, next_state: State) void {
+    if (was == next_state) return;
+    const spsel_bit = exc_return.bits.spsel;
+    const ctrl_spsel = regs_mod.control_bits.spsel;
+    if (cpu.regs.lr & spsel_bit != 0) cpu.regs.control |= ctrl_spsel;
+    const next_spsel = cpu.banked.bank(&cpu.regs, next_state).control & ctrl_spsel != 0;
+    cpu.regs.lr = if (next_spsel) cpu.regs.lr | spsel_bit else cpu.regs.lr & ~spsel_bit;
 }
 
 /// Take exception `number` without stacking a frame, with `lr` as the link

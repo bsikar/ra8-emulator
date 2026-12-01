@@ -78,6 +78,8 @@ pub fn decode(value: u32) ?Target {
         .secure = es,
         .secure_stack = s,
     };
-    if (!target.thread and target.psp) return null;
+    // Handler mode on PSP is invalid when S == ES; when S != ES, SPSEL carries
+    // CONTROL[ES].SPSEL which may be set while preempting a Handler in state S.
+    if (!target.thread and target.psp and target.secure == target.secure_stack) return null;
     return target;
 }
