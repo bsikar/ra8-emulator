@@ -6,6 +6,7 @@ pub const Imports = struct {
     filter: ?[]const u8,
     emu: *std.Build.Module,
     cli: *std.Build.Module,
+    target_model: *std.Build.Module,
     gate: *std.Build.Module,
     terms: *std.Build.Module,
     table: *std.Build.Module,
@@ -16,6 +17,7 @@ pub fn compile(b: *std.Build, name: []const u8, root: []const u8, target: std.Bu
     const tests = b.addTest(.{ .name = name, .filters = if (imports.filter) |text| &.{text} else &.{}, .root_module = b.createModule(.{ .root_source_file = b.path(root), .target = target, .optimize = optimize, .link_libc = true }) });
     tests.root_module.addImport("ra8", imports.emu);
     tests.root_module.addImport("cli_app", imports.cli);
+    tests.root_module.addImport("ra8_target_model", imports.target_model);
     tests.root_module.addImport("gate", imports.gate);
     tests.root_module.addImport("terms", imports.terms);
     tests.root_module.addImport("example_table", imports.table);

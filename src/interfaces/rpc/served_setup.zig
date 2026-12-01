@@ -18,6 +18,7 @@ const served_owner = @import("served_owner.zig");
 const served_usbip = @import("served_usbip.zig");
 const served_worker = @import("served_worker.zig");
 const symbols = @import("ra8_session").symbols;
+const target_model = @import("ra8_target_model");
 
 const frame_cache = @import("ra8_session").history_frame_cache;
 const frame_pipeline = @import("frame_pipeline.zig");
@@ -326,7 +327,9 @@ pub const Served = struct {
         stacks.* = .{ .every = @max(every, 1) };
         self.stacks = stacks;
         // A ThreadX image tags each sample with its thread (RA8EMU-1149).
-        if (symbols.addressOf(self.owner.image(), "_tx_thread_current_ptr") != null) _ = self.owner.traceRtos();
+        if (symbols.addressOf(self.owner.image(), target_model.seam_symbols.tx_thread_current_ptr) != null) {
+            _ = self.owner.traceRtos();
+        }
         self.owner.sampleStacks(stacks);
         if (self.second) |cpu1| stacks.watch(1, cpu1.cpu(), &cpu1.image.?, &self.owner.board().time.base, null);
         self.context.folding = .{ .context = self, .foldFn = callbacks.foldStacks };

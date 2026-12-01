@@ -150,6 +150,7 @@ pub const symbols = @import("symbols.zig");
 pub const taken_in = @import("taken_in.zig");
 pub const tally = @import("tally.zig");
 pub const tap_part = @import("tap_part.zig");
+pub const target_model = @import("target_model.zig");
 pub const touch_spec = @import("touch_spec.zig");
 pub const transport = @import("transport/transport.zig");
 pub const transport_marker_scan = @import("transport/marker_scan.zig");

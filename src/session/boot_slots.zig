@@ -10,9 +10,10 @@
 //! (IEEE CRC32, the same one std.hash.Crc32 computes). Change them there
 //! first, then here.
 const std = @import("std");
+const target_model = @import("ra8_target_model");
 
 pub const layout = struct {
-    pub const mram_base: u32 = 0x0200_0000;
+    pub const mram_base: u32 = target_model.device.mem.mram_base;
     pub const bootloader_size: u32 = 0x0002_0000;
     pub const slot_a_base: u32 = 0x0202_0000;
     pub const slot_b_base: u32 = 0x0209_0000;
@@ -29,7 +30,7 @@ pub const layout = struct {
     pub const run_base: u32 = 0x2202_0000;
     /// The `.noinit` word an application sets to ask for DFU. It is a
     /// static, so its address comes from the image's symbols, per build.
-    pub const trigger_symbol = "g_dfu_trigger";
+    pub const trigger_symbol = target_model.seam_symbols.dfu_trigger;
 };
 
 pub const Which = enum { a, b };

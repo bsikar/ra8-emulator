@@ -59,6 +59,7 @@ pub fn libraries(
         .{ .name = "ra8_board", .module = board },
         .{ .name = "ra8_chip", .module = chip },
         .{ .name = "ra8_components", .module = components },
+        .{ .name = "ra8_target_model", .module = firmware.module("ra8_target_model") },
     });
     const render = library(b, target, optimize, "ra8_render", "src/interfaces/render/root.zig", &.{
         .{ .name = "ra8_session", .module = session },
@@ -71,6 +72,7 @@ pub fn libraries(
         .{ .name = "ra8_board", .module = board },
         .{ .name = "ra8_chip", .module = chip },
         .{ .name = "ra8_rpc_wire", .module = firmware.module("ra8_rpc") },
+        .{ .name = "ra8_target_model", .module = firmware.module("ra8_target_model") },
     });
     const gdb = library(b, target, optimize, "ra8_gdb", "src/interfaces/gdb/root.zig", &.{
         .{ .name = "ra8_session", .module = session },
@@ -149,5 +151,6 @@ pub fn application(
     );
     libs.importInto(cli);
     cli.addImport("ra8_rpc_wire", firmware.module("ra8_rpc"));
+    cli.addImport("ra8_target_model", firmware.module("ra8_target_model"));
     return cli;
 }

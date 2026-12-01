@@ -16,6 +16,7 @@
 //! location.
 const rtos_hook = @import("../rtos/hook.zig");
 const stream_mod = @import("../event/stream.zig");
+const target_model = @import("ra8_target_model");
 const timebase = @import("ra8_chip").periph.timebase;
 const txm = @import("modules.zig");
 const txm_debug = @import("debug.zig");
@@ -36,7 +37,7 @@ pub const Known = struct {
 };
 
 /// Where the Module Manager records the last memory fault.
-pub const fault_symbol = "_txm_module_manager_memory_fault_info";
+pub const fault_symbol = target_model.seam_symbols.txm_memory_fault_info;
 
 /// The fault record's thread and code location as last read.
 pub const Fault = struct {

@@ -29,6 +29,7 @@ const session_fork = @import("ra8_session").history_fork_router;
 const session_nav = @import("ra8_session").history_nav_index;
 const session_smooth_rewind = @import("ra8_session").smooth_rewind;
 const symbols = @import("ra8_session").symbols;
+const target_model = @import("ra8_target_model");
 
 /// The camera source a served session starts with; later changes are
 /// recorded as interventions, and the frames it captures as boundaries.
@@ -157,7 +158,7 @@ pub fn attachNav(self: *served_setup.Served, allocator: std.mem.Allocator) !void
     const cur = self.owner.session().currentPosition();
     _ = nav.addFrame(cur, 0) catch {};
     _ = nav.addIteration(cur) catch {};
-    const boot_addr = symbols.addressOf(self.owner.image(), "Reset_Handler") orelse 0;
+    const boot_addr = symbols.addressOf(self.owner.image(), target_model.seam_symbols.reset_handler) orelse 0;
     _ = nav.addMarkerArrival("boot", boot_addr, cur) catch {};
     nav.setBookmark("boot", cur) catch {};
     attachMarkers(self, allocator, nav, reopened);
@@ -174,7 +175,9 @@ fn attachFeed(self: *served_setup.Served, allocator: std.mem.Allocator, nav: *se
     feed.base_slots = feed.slots.*;
     self.feed = feed;
     if (session.live.checkpoints) |cp| cp.rounds = .{ .context = feed, .roundFn = &session_feed.NavFeed.onRound };
-    if (symbols.addressOf(self.owner.image(), "_tx_thread_current_ptr") != null and self.owner.traceIfRtos()) {
+    if (symbols.addressOf(self.owner.image(), target_model.seam_symbols.tx_thread_current_ptr) != null and
+        self.owner.traceIfRtos())
+    {
         _ = self.owner.observeRtos(feed.observer());
     }
 }

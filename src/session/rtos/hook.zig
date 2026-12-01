@@ -18,6 +18,7 @@ const elf = @import("ra8_board").image.elf;
 const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
 const rtos_trace = @import("trace.zig");
 const symbols = @import("../symbols.zig");
+const target_model = @import("ra8_target_model");
 
 /// The trace's event shape and observer, for an index fed from the run.
 pub const trace_events = rtos_trace;
@@ -31,7 +32,7 @@ pub const second = @import("second.zig");
 pub const zig = @import("zig.zig");
 
 /// The word ThreadX keeps the running thread's control block in.
-pub const symbol = "_tx_thread_current_ptr";
+pub const symbol = target_model.seam_symbols.tx_thread_current_ptr;
 
 /// The pointer's address, the trace it feeds, and the clock it stamps from.
 pub const Tracer = struct {
