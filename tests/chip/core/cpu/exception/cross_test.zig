@@ -59,3 +59,25 @@ test "a Non-secure exception over Non-secure code stays Non-secure" {
     try std.testing.expectEqual(.non_secure, cpu.banked.current);
     try std.testing.expectEqual(@as(u32, 0xFFFF_FFB8), cpu.regs.lr & ~@as(u32, 0x10) | 0x10 & cpu.regs.lr);
 }
+
+test "Secure HardFault over Non-secure Thread on PSP_NS preserves CONTROL_NS.SPSEL" {
+    var ram: fixture.Ram = .{};
+    var cpu = try nonSecureCpu(&ram);
+    const spsel = ra8.chip.core.cpu.regs.control_bits.spsel;
+    const ns_psp: u32 = fixture.msp_top - 0x80;
+    cpu.regs.psp = ns_psp;
+    cpu.regs.control |= spsel;
+    cpu.regs.low[1] = 0x55;
+
+    _ = try exception.entry.take(&cpu, 3, fixture.code);
+    try std.testing.expectEqual(.secure, cpu.banked.current);
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFB9), cpu.regs.lr);
+    try std.testing.expectEqual(ns_psp - 32, cpu.banked.other.psp);
+    try std.testing.expectEqual(spsel, cpu.banked.other.control & spsel);
+
+    try std.testing.expectEqual(@as(?ra8.chip.core.cpu.cpu.Stop, null), cpu.step());
+    try std.testing.expectEqual(.non_secure, cpu.banked.current);
+    try std.testing.expect(cpu.regs.usesPsp());
+    try std.testing.expectEqual(ns_psp, cpu.regs.sp());
+    try std.testing.expectEqual(@as(u32, 0x55), cpu.regs.low[1]);
+}
