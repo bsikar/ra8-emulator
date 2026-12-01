@@ -1,12 +1,12 @@
-//! The C6 model's Wi-Fi scan: one scripted access point, found every time.
+//! The C6 model's Wi-Fi scan: scripted access point records matching the
+//! EK-RA8D2 bench capture (tests/fixtures/esp_hosted/scan.bin, RA8EMU-599).
 //!
 //! WifiScanStart is acknowledged and followed by Event_StaScanDone with
-//! one result; WifiScanGetApNum answers 1 and WifiScanGetApRecords answers
-//! the station's AP record ("benc", 02:03:04:05:06:07, channel 6, -55 dBm).
+//! the scripted AP count and scan_id 128; WifiScanGetApNum answers the
+//! count and WifiScanGetApRecords answers the bench AP record
+//! ("ra8-c6-bench", 20:6e:f1:11:4b:4d, channel 6, -25 dBm, open).
 //! Field numbers follow esp-hosted-mcu v2.12.12 esp_hosted_rpc.proto.
-//! The answers are modelled, not replayed from a bench capture yet.
 const event = @import("event.zig");
-const station = @import("station.zig");
 
 pub const Error = event.Error;
 
@@ -17,8 +17,25 @@ pub const Id = struct {
     pub const event_done: u32 = 774;
 };
 
-/// Access points every scan finds.
-pub const found: u32 = 1;
+/// One scripted access point returned by `Resp_WifiScanGetApRecords`.
+/// Defaults match C6-B's Soft-AP record in `tests/fixtures/esp_hosted/scan.bin`.
+pub const Ap = struct {
+    bssid: [6]u8 = .{ 0x20, 0x6E, 0xF1, 0x11, 0x4B, 0x4D },
+    ssid: []const u8 = "ra8-c6-bench",
+    primary: u32 = 6,
+    second: u32 = 1,
+    rssi: i32 = -25,
+    authmode: u32 = 0,
+    bitmask: u32 = 7,
+    country_cc: [3]u8 = .{ 0, 0, 0 },
+    include_he_ap: bool = true,
+    bandwidth: u32 = 2,
+};
+
+pub const default_aps = [_]Ap{.{}};
+pub const found: u32 = default_aps.len;
+/// First scan id emitted by ESP-IDF's `WIFI_EVENT_SCAN_DONE` on C6-A.
+pub const scan_id: u32 = 128;
 
 const wire_varint: u3 = 0;
 
@@ -27,30 +44,70 @@ fn unsigned(w: *event.Writer, number: u32, value: u32) Error!void {
     try w.varint(value);
 }
 
-/// Writes the response body for scan request `id`; false when `id` is not
-/// a scan request. ScanStart's body is empty (resp 0).
+fn signed(w: *event.Writer, number: u32, value: i32) Error!void {
+    try w.key(number, wire_varint);
+    try w.varint(@bitCast(@as(i64, value)));
+}
+
+/// Writes `WifiApRecord` matching esp-hosted's wire encoding (including the
+/// NUL-terminated SSID bytes and nested `WifiCountry` / `WifiHeApInfo`).
+pub fn apRecord(w: *event.Writer, ap: Ap) Error!void {
+    try w.field(1, &ap.bssid);
+    var ssid_buf: [33]u8 = undefined;
+    if (ap.ssid.len >= ssid_buf.len) return Error.NoRoom;
+    @memcpy(ssid_buf[0..ap.ssid.len], ap.ssid);
+    ssid_buf[ap.ssid.len] = 0;
+    try w.field(2, ssid_buf[0 .. ap.ssid.len + 1]);
+    if (ap.primary != 0) try unsigned(w, 3, ap.primary);
+    if (ap.second != 0) try unsigned(w, 4, ap.second);
+    if (ap.rssi != 0) try signed(w, 5, ap.rssi);
+    if (ap.authmode != 0) try unsigned(w, 6, ap.authmode);
+    if (ap.bitmask != 0) try unsigned(w, 10, ap.bitmask);
+    var country_buf: [8]u8 = undefined;
+    var country: event.Writer = .{ .buf = &country_buf };
+    try country.field(1, &ap.country_cc);
+    try w.field(11, country.written());
+    if (ap.include_he_ap) try w.field(12, &.{});
+    if (ap.bandwidth != 0) try unsigned(w, 13, ap.bandwidth);
+}
+
+/// Writes the response body for scan request `id` using `default_aps`;
+/// false when `id` is not a scan request.
 pub fn body(w: *event.Writer, id: u32) Error!bool {
+    return bodyFor(w, id, &default_aps);
+}
+
+/// Writes the response body for scan request `id` against scripted `aps`.
+pub fn bodyFor(w: *event.Writer, id: u32, aps: []const Ap) Error!bool {
     switch (id) {
         Id.req_start => {},
-        Id.req_ap_num => try unsigned(w, 2, found),
-        Id.req_ap_records => try records(w),
+        Id.req_ap_num => if (aps.len != 0) try unsigned(w, 2, @intCast(aps.len)),
+        Id.req_ap_records => try records(w, aps),
         else => return false,
     }
     return true;
 }
 
-fn records(w: *event.Writer) Error!void {
-    try unsigned(w, 2, found);
-    var buf: [48]u8 = undefined;
-    var record: event.Writer = .{ .buf = &buf };
-    try station.apRecord(&record);
-    try w.field(3, record.written());
+fn records(w: *event.Writer, aps: []const Ap) Error!void {
+    if (aps.len != 0) try unsigned(w, 2, @intCast(aps.len));
+    for (aps) |ap| {
+        var buf: [96]u8 = undefined;
+        var record: event.Writer = .{ .buf = &buf };
+        try apRecord(&record, ap);
+        try w.field(3, record.written());
+    }
 }
 
-/// Writes Rpc_Event_StaScanDone: status 0 (success), `found` results.
+/// Writes `Rpc_Event_StaScanDone` for the default bench scan.
 pub fn eventBody(w: *event.Writer) Error!void {
-    var buf: [8]u8 = undefined;
+    return eventBodyFor(w, found, scan_id);
+}
+
+/// Writes `Rpc_Event_StaScanDone`: status 0 (success), `count` results, `id`.
+pub fn eventBodyFor(w: *event.Writer, count: u32, id: u32) Error!void {
+    var buf: [16]u8 = undefined;
     var done: event.Writer = .{ .buf = &buf };
-    try unsigned(&done, 2, found);
+    if (count != 0) try unsigned(&done, 2, count);
+    if (id != 0) try unsigned(&done, 3, id);
     try w.field(2, done.written());
 }

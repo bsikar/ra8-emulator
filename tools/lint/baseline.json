@@ -67,7 +67,6 @@
     {"count": 1, "fingerprint": "99b4fe3ffef418260148669061ecdb81bf8018dbcfec55cc4efb89807925bfed", "path": "src/chip/periph/scb/bank.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "88866aff36ae31e440bc28a960a2122a58de240571960c5c940b18aa6ec71112", "path": "src/chip/periph/usbfs/host.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "090c2f90210567b0581e6f8d7b639ac247eaceaf40b2042f92179c45deb6a7c1", "path": "src/components/eink_it8951/snapshot.zig", "rule": "complexity"},
-    {"count": 1, "fingerprint": "999db4c1b1c6fe5cf2c61d11d088a4e40878b7a9daa6dcc34fd7c483e9b8477e", "path": "src/components/esp32c6_hosted/link.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "13640fbbee3b837983ef29fb1bf35dbe209d56c12688b605699f985719b10689", "path": "src/components/esp32c6_hosted/net.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "1f2393d63cd6d5500aee6665269f7bd6366fadf3fd5154f08b23c0f92fecf053", "path": "src/components/esp32c6_hosted/net.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "05647cec19be7f400b7ae2f503745e59af1e184188c860d8e79ca6ec1e209722", "path": "src/components/esp32c6_hosted/tape/tape.zig", "rule": "no_swallow_error"},
