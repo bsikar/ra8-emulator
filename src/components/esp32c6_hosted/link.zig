@@ -22,6 +22,7 @@ pub const Link = struct {
     boots_sent: u32 = 0,
     queue: Queue = .{},
     replies_sent: u32 = 0,
+    tx_seq: u16 = 0,
     bridge: net.Bridge = .{},
 
     /// Clocks one byte in from the host and returns the byte clocked out.
@@ -57,10 +58,14 @@ pub const Link = struct {
     fn load(self: *Link) void {
         if (self.boot_queued) {
             self.boot_queued = false;
-            if (event.espInitFrame(&self.tx, 0)) |_| {
-                self.boots_sent += 1;
+            event.espInitFrame(&self.tx, 0) catch {
+                frame.filler(&self.tx);
                 return;
-            } else |_| {}
+            };
+            self.tx_seq +%= 1;
+            frame.setSeq(&self.tx, self.tx_seq);
+            self.boots_sent += 1;
+            return;
         }
         if (self.queue.pop(&self.tx)) {
             self.replies_sent += 1;
@@ -84,6 +89,12 @@ pub const Link = struct {
         self.boot_queued = true;
     }
 
+    fn pushSerial(self: *Link, out: *[frame.frame_size]u8) void {
+        self.tx_seq +%= 1;
+        frame.setSeq(out, self.tx_seq);
+        _ = self.queue.push(out);
+    }
+
     /// Answers a known RPC request; none before the host has announced itself.
     fn serve(self: *Link, payload: []const u8) void {
         if (!self.caps_seen) return;
@@ -91,10 +102,10 @@ pub const Link = struct {
         const req = rpc.request(proto) catch return;
         var out: [frame.frame_size]u8 = undefined;
         if (!(rpc.answerFrame(&out, req) catch false)) return;
-        _ = self.queue.push(&out);
+        self.pushSerial(&out);
         const id = station.followUp(req.id) orelse return;
         station.eventFrame(&out, id) catch return;
-        _ = self.queue.push(&out);
+        self.pushSerial(&out);
     }
 
     /// Answers synthetic link services first, then passes IP traffic to host sockets.

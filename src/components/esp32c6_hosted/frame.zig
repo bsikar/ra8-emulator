@@ -116,3 +116,16 @@ pub fn filler(out: *[frame_size]u8) void {
     const h: Header = .{ .interface = .max_if, .if_num = filler_if_num };
     h.encode(out[0..header_size]);
 }
+
+/// Stamp `seq` into a built non-filler frame and recompute its header checksum.
+pub fn setSeq(raw: *[frame_size]u8, seq: u16) void {
+    var h = Header.decode(raw[0..header_size]);
+    if (h.isFiller()) return;
+    const end = @as(usize, h.offset) + h.len;
+    if (end > frame_size) return;
+    h.seq = seq;
+    h.checksum = 0;
+    h.encode(raw[0..header_size]);
+    h.checksum = checksum(raw[0..end]);
+    h.encode(raw[0..header_size]);
+}
