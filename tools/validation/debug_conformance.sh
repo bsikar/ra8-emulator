@@ -1,0 +1,163 @@
+#!/bin/bash -p
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Brighton Sikarskie
+# Ported from .github/workflows/debug-conformance.yml for the BenchCI catalog
+# task emulator-debug-conformance (RA8CI-190, RA8EMU-1383).
+set -euo pipefail
+
+zig_jobs=()
+if [ -n "${RA8_ZIG_JOBS:-}" ]; then
+    zig_jobs=("$RA8_ZIG_JOBS")
+fi
+
+is_windows=0
+exe_suffix=""
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        is_windows=1
+        exe_suffix=".exe"
+        ;;
+esac
+
+python_bin="${PYTHON:-}"
+if [ -z "$python_bin" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+        python_bin="python3"
+    else
+        python_bin="python"
+    fi
+fi
+
+zig_bin="$(command -v zig)"
+emulator="zig-out/bin/ra8_emulator${exe_suffix}"
+out_dir="${RA8_DEBUG_CONFORMANCE_OUT:-$PWD/artifacts/debug-conformance}"
+rm -rf "$out_dir"
+mkdir -p "$out_dir"
+
+phase() {
+    echo "=== debug-conformance: $1 ==="
+}
+
+phase "build emulator and debug fixtures"
+zig build "${zig_jobs[@]}"
+zig build debug-fixtures "${zig_jobs[@]}"
+
+phase "derive ELF oracle"
+"$python_bin" -B tools/gdb_conformance/oracle.py \
+    --fixture zig-out/bin/debug_conformance.elf \
+    --fault-fixture zig-out/bin/debug_fault.elf \
+    --cpu1-fixture zig-out/bin/debug_cpu1.elf \
+    --peripheral-fixture zig-out/bin/debug_peripheral.elf \
+    --output "$out_dir/oracle.json"
+
+phase "DAP end-to-end conformance"
+"$python_bin" -B tools/dap_conformance/run.py \
+    --emulator "$emulator" \
+    --fixture zig-out/bin/debug_conformance.elf \
+    --fault-fixture zig-out/bin/debug_fault.elf \
+    --oracle "$out_dir/oracle.json" \
+    --output "$out_dir/dap" \
+    --overall-timeout 180 \
+    --request-timeout 5 \
+    --startup-timeout 15 \
+    --pause-timeout 2
+
+if [ "$is_windows" -eq 0 ] && [ "$(uname -s)" = "Linux" ]; then
+    phase "real GDB conformance"
+    gdb_args=(
+        --conformance
+        --emulator "$emulator"
+        --fixture zig-out/bin/debug_conformance.elf
+        --oracle "$out_dir/oracle.json"
+        --output "$out_dir/gdb"
+        --gdb gdb-multiarch
+        --cpu1-fixture zig-out/bin/debug_cpu1.elf
+        --fault-fixture zig-out/bin/debug_fault.elf
+        --peripheral-fixture zig-out/bin/debug_peripheral.elf
+    )
+    if [ -n "${RA8_EXPECTED_GDB_VERSION:-}" ]; then
+        gdb_args+=(--expected-gdb-version "$RA8_EXPECTED_GDB_VERSION")
+    fi
+    timeout 240 bash tools/gdb_batch.sh "${gdb_args[@]}"
+fi
+
+phase "workspace filesystem conformance"
+ws_args=(
+    -B tools/workspace_smoke/run.py
+    --emulator "$emulator"
+    --fixture zig-out/bin/debug_conformance.elf
+    --output "$out_dir/workspace"
+    --timeout 120
+)
+if [ "$is_windows" -eq 0 ]; then
+    ws_args+=(--require-native-links)
+fi
+"$python_bin" "${ws_args[@]}"
+
+phase "backend builds via public RPC"
+"$python_bin" -B tools/build_smoke/run.py \
+    --emulator "$emulator" \
+    --fixture zig-out/bin/debug_conformance.elf \
+    --zig "$zig_bin" \
+    --output "$out_dir/builds" \
+    --timeout 480
+
+phase "fresh source directory via public DAP"
+"$python_bin" -B tools/source_conformance/run.py \
+    --emulator "$emulator" \
+    --zig "$zig_bin" \
+    --output "$out_dir/source-directory" \
+    --timeout 360
+
+phase "toolchain policy and clean build/debug flow"
+tc_args=(
+    -B tools/toolchain_smoke/run.py
+    --emulator "$emulator"
+    --output "$out_dir/toolchain"
+    --timeout 600
+)
+if [ -n "${RA8_ZIG_ARCHIVE:-}" ] && [ -f "$RA8_ZIG_ARCHIVE" ]; then
+    tc_args+=(--archive "$RA8_ZIG_ARCHIVE")
+else
+    tc_args+=(--download)
+fi
+"$python_bin" "${tc_args[@]}"
+
+phase "project lifecycle unit and RPC/DAP conformance"
+zig build ra8_host_tests "${zig_jobs[@]}" -Dtest-filter=project
+"$python_bin" -B tools/project_smoke/run.py \
+    --emulator "$emulator" \
+    --zig "$zig_bin" \
+    --fixture zig-out/bin/debug_conformance.elf \
+    --output "$out_dir/projects" \
+    --timeout 600
+
+phase "session artifacts unit and transfer conformance"
+zig build ra8_host_tests "${zig_jobs[@]}" -Dtest-filter=interfaces.rpc.artifacts
+"$python_bin" -B tools/artifact_smoke/run.py \
+    --emulator "$emulator" \
+    --fixture zig-out/bin/debug_conformance.elf \
+    --output "$out_dir/artifacts" \
+    --timeout 180
+
+phase "configured target inventory unit and conformance"
+zig build ra8_host_tests "${zig_jobs[@]}" -Dtest-filter=targets
+"$python_bin" -B tools/target_smoke/run.py \
+    --emulator "$emulator" \
+    --fixture zig-out/bin/debug_conformance.elf \
+    --output "$out_dir/targets" \
+    --timeout 120
+
+phase "IDE project, debug, and target conformance"
+ide_args=(
+    -B tools/ide_conformance/run.py
+    --emulator "$emulator"
+    --zig "$zig_bin"
+    --fixture zig-out/bin/debug_conformance.elf
+    --output "$out_dir/ide"
+    --timeout 480
+)
+if [ "$(uname -s)" = "Linux" ]; then
+    ide_args+=(--gdb gdb-multiarch)
+fi
+"$python_bin" "${ide_args[@]}"
