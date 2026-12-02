@@ -76,6 +76,7 @@ pub const jlink = struct {
     pub const elf_image = @import("jlink/elf_image.zig");
     pub const emu_list = @import("jlink/emu_list.zig");
     pub const identity = @import("jlink/identity.zig");
+    pub const memprobe = @import("jlink/memprobe.zig");
     pub const run = @import("jlink/run.zig");
     pub const serial = @import("jlink/serial.zig");
     pub const serial_linux = @import("jlink/serial/linux.zig");

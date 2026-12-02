@@ -47,6 +47,7 @@ fn dispatch(init: std.process.Init, argv: []const []const u8) !?u8 {
     if (std.mem.eql(u8, verb, "dap")) return try app.dap.run(allocator, io, argv);
     if (std.mem.eql(u8, verb, "sweep")) return try app.sweep.cli.run(io, init.environ_map, argv);
     if (std.mem.eql(u8, verb, "history")) return try app.history_cli.run(allocator, io, argv);
+    if (std.mem.eql(u8, verb, "hil")) return try app.hil_memprobe.run(allocator, io, init.environ_map, argv);
     return null;
 }
 

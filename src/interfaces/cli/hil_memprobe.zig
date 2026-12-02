@@ -1,0 +1,288 @@
+//! `ra8_emulator hil memprobe`: flashes an ELF image to a physical board via
+//! SEGGER J-Link, observes an application tick symbol over a bounded window,
+//! and emits a single-line JSON receipt on success.
+const builtin = @import("builtin");
+const std = @import("std");
+
+const elf = @import("ra8_board").image.elf;
+const host = @import("ra8_host");
+const symbols = @import("ra8_session").symbols;
+
+const board_profile = host.board_profile;
+const commander = host.jlink.commander;
+const elf_image = host.jlink.elf_image;
+const emu_list = host.jlink.emu_list;
+const memprobe = host.jlink.memprobe;
+
+pub const usage =
+    "usage: ra8_emulator hil memprobe --board <id> --serial <sn> --elf <path> " ++
+    "--symbol <name> [--min-advance N] [--seconds S] " ++
+    "[--failure-symbol <name>] [--max-failure-advance N] [--jlink <prog>]\n";
+
+pub const BoardSpec = struct {
+    id: []const u8,
+    device: []const u8,
+    cpuid: u32,
+    part: commander.PartSpec,
+    flash_base: u32,
+    flash_size: u32,
+    option_regions: []const memprobe.AddrRange,
+};
+
+pub const Options = struct {
+    board: []const u8,
+    serial: u64,
+    elf: []const u8,
+    symbol: []const u8,
+    min_advance: u32 = 5,
+    seconds: u32 = 3,
+    failure_symbol: ?[]const u8 = null,
+    max_failure_advance: u32 = 0,
+    jlink: ?[]const u8 = null,
+};
+
+const ra8d2_options = [_]memprobe.AddrRange{
+    .{ .base = 0x02C9_F000, .size = 0x1000 },
+    .{ .base = 0x02E0_0000, .size = 0x20000 },
+};
+
+const ra8e1_options = [_]memprobe.AddrRange{
+    .{ .base = 0x0300_A100, .size = 0x1000 },
+};
+
+const ra4t1_options = [_]memprobe.AddrRange{
+    .{ .base = 0x0100_A100, .size = 0x1000 },
+};
+
+pub fn resolveBoard(id: []const u8) !BoardSpec {
+    if (std.mem.eql(u8, id, "ek-ra8d2")) {
+        return .{
+            .id = "ek-ra8d2",
+            .device = "R7KA8D2KF_CPU0",
+            .cpuid = 0x411F_D231,
+            .part = .{},
+            .flash_base = 0x0200_0000,
+            .flash_size = 0x0010_0000,
+            .option_regions = &ra8d2_options,
+        };
+    }
+    const profile = try board_profile.find(id);
+    const swd = profile.swd orelse return error.UnsupportedBoard;
+    const fw = profile.flash_window orelse return error.UnsupportedBoard;
+    const opt: []const memprobe.AddrRange = if (std.mem.eql(u8, id, "fpb-ra8e1"))
+        &ra8e1_options
+    else if (std.mem.eql(u8, id, "fpb-ra4t1"))
+        &ra4t1_options
+    else
+        &.{};
+    const part: commander.PartSpec = if (swd.part_readback) |pr|
+        .{ .addr = pr.address, .expected = pr.expected_ascii }
+    else
+        .{};
+    return .{
+        .id = profile.id,
+        .device = swd.jlink_device,
+        .cpuid = swd.cpuid,
+        .part = part,
+        .flash_base = fw.base,
+        .flash_size = fw.size,
+        .option_regions = opt,
+    };
+}
+
+const RawFlags = struct {
+    board: ?[]const u8 = null,
+    serial: ?u64 = null,
+    elf: ?[]const u8 = null,
+    symbol: ?[]const u8 = null,
+    min_advance: u32 = 5,
+    seconds: u32 = 3,
+    failure_symbol: ?[]const u8 = null,
+    max_failure_advance: u32 = 0,
+    jlink: ?[]const u8 = null,
+};
+
+pub fn parseArgs(argv: []const []const u8) !?Options {
+    if (argv.len < 3 or !std.mem.eql(u8, argv[1], "hil") or !std.mem.eql(u8, argv[2], "memprobe")) {
+        return error.BadArguments;
+    }
+    var raw: RawFlags = .{};
+    var i: usize = 3;
+    while (i < argv.len) {
+        const flag = argv[i];
+        if (std.mem.eql(u8, flag, "--help") or std.mem.eql(u8, flag, "-h")) return null;
+        if (i + 1 >= argv.len) return error.BadArguments;
+        try applyFlag(&raw, flag, argv[i + 1]);
+        i += 2;
+    }
+    if (raw.seconds == 0 or raw.seconds > 300) return error.BadArguments;
+    return .{
+        .board = raw.board orelse return error.BadArguments,
+        .serial = raw.serial orelse return error.BadArguments,
+        .elf = raw.elf orelse return error.BadArguments,
+        .symbol = raw.symbol orelse return error.BadArguments,
+        .min_advance = raw.min_advance,
+        .seconds = raw.seconds,
+        .failure_symbol = raw.failure_symbol,
+        .max_failure_advance = raw.max_failure_advance,
+        .jlink = raw.jlink,
+    };
+}
+
+fn applyFlag(raw: *RawFlags, flag: []const u8, val: []const u8) !void {
+    if (std.mem.eql(u8, flag, "--board")) {
+        raw.board = val;
+    } else if (std.mem.eql(u8, flag, "--serial")) {
+        raw.serial = try emu_list.serialOf(val);
+    } else if (std.mem.eql(u8, flag, "--elf")) {
+        raw.elf = val;
+    } else if (std.mem.eql(u8, flag, "--symbol")) {
+        raw.symbol = val;
+    } else if (std.mem.eql(u8, flag, "--min-advance")) {
+        raw.min_advance = std.fmt.parseInt(u32, val, 10) catch return error.BadArguments;
+    } else if (std.mem.eql(u8, flag, "--seconds")) {
+        raw.seconds = std.fmt.parseInt(u32, val, 10) catch return error.BadArguments;
+    } else if (std.mem.eql(u8, flag, "--failure-symbol")) {
+        raw.failure_symbol = val;
+    } else if (std.mem.eql(u8, flag, "--max-failure-advance")) {
+        raw.max_failure_advance = std.fmt.parseInt(u32, val, 10) catch return error.BadArguments;
+    } else if (std.mem.eql(u8, flag, "--jlink")) {
+        raw.jlink = val;
+    } else {
+        return error.BadArguments;
+    }
+}
+
+pub fn run(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    argv: []const []const u8,
+) !u8 {
+    const maybe = parseArgs(argv) catch {
+        try std.Io.File.stderr().writeStreamingAll(io, usage);
+        return 2;
+    };
+    const opts = maybe orelse {
+        try std.Io.File.stdout().writeStreamingAll(io, usage);
+        return 0;
+    };
+    return execute(allocator, io, env, opts) catch |err| {
+        std.debug.print("hil memprobe: {s}\n", .{@errorName(err)});
+        return 1;
+    };
+}
+
+fn execute(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    opts: Options,
+) !u8 {
+    const spec = try resolveBoard(opts.board);
+    const elf_bytes = try std.Io.Dir.cwd().readFileAlloc(io, opts.elf, allocator, .limited(elf_image.max_elf_bytes));
+    defer allocator.free(elf_bytes);
+
+    const image = try elf.Image.init(elf_bytes);
+    const primary_sym = symbols.symbolOf(image, opts.symbol) orelse return error.SymbolNotFound;
+    var fail_probe: ?memprobe.FailureProbe = null;
+    if (opts.failure_symbol) |fail_name| {
+        const fail_sym = symbols.symbolOf(image, fail_name) orelse return error.FailureSymbolNotFound;
+        fail_probe = .{ .name = fail_name, .addr = fail_sym.value, .max_advance = opts.max_failure_advance };
+    }
+
+    const scratch = try makeScratchDir(allocator, io, env);
+    defer removeScratchDir(allocator, io, scratch);
+
+    const jlink_prog = opts.jlink orelse if (builtin.os.tag == .windows) "JLink.exe" else "JLinkExe";
+    const tool: commander.Tool = .{ .program = jlink_prog, .scratch = scratch, .timeout_ms = 45_000 };
+    const text = try allocator.alloc(u8, 65536);
+    defer allocator.free(text);
+
+    const outcome = try memprobe.run(io, tool, .{
+        .serial = opts.serial,
+        .device = spec.device,
+        .cpuid = spec.cpuid,
+        .part = spec.part,
+        .flash_base = spec.flash_base,
+        .flash_size = spec.flash_size,
+        .option_regions = spec.option_regions,
+        .elf = elf_bytes,
+        .symbol_name = opts.symbol,
+        .symbol_addr = primary_sym.value,
+        .min_advance = opts.min_advance,
+        .seconds = opts.seconds,
+        .failure = fail_probe,
+    }, text);
+
+    try writeReceiptJson(io, spec, opts, primary_sym.value, outcome);
+    return 0;
+}
+
+const Receipt = struct {
+    status: []const u8,
+    board: []const u8,
+    serial: u64,
+    cpuid: u32,
+    elf_sha256: []const u8,
+    symbol: []const u8,
+    addr: u32,
+    before: u32,
+    after: u32,
+    delta: u32,
+    min_advance: u32,
+    flashed_segments: usize,
+    skipped_option_segments: usize,
+};
+
+fn writeReceiptJson(
+    io: std.Io,
+    spec: BoardSpec,
+    opts: Options,
+    addr: u32,
+    outcome: memprobe.Outcome,
+) !void {
+    const receipt: Receipt = .{
+        .status = "PASS",
+        .board = spec.id,
+        .serial = outcome.identity.serial,
+        .cpuid = outcome.identity.cpuid,
+        .elf_sha256 = &outcome.elf_sha256,
+        .symbol = opts.symbol,
+        .addr = addr,
+        .before = outcome.before,
+        .after = outcome.after,
+        .delta = outcome.delta,
+        .min_advance = opts.min_advance,
+        .flashed_segments = outcome.flashed_segments,
+        .skipped_option_segments = outcome.skipped_option_segments,
+    };
+    var buf: [4096]u8 = undefined;
+    var out = std.Io.File.stdout().writerStreaming(io, &buf);
+    try std.json.Stringify.value(receipt, .{}, &out.interface);
+    try out.interface.writeByte('\n');
+    try out.interface.flush();
+}
+
+fn makeScratchDir(allocator: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) ![]u8 {
+    var nonce: [8]u8 = undefined;
+    io.random(&nonce);
+    const id = std.mem.readInt(u64, &nonce, .little);
+    const name = try std.fmt.allocPrint(allocator, "ra8-hil-{x}", .{id});
+    defer allocator.free(name);
+    const base = if (builtin.os.tag == .windows)
+        env.get("TMP") orelse env.get("TEMP") orelse "."
+    else
+        env.get("TMPDIR") orelse "/tmp";
+    const path = try std.fs.path.join(allocator, &.{ base, name });
+    errdefer allocator.free(path);
+    try std.Io.Dir.cwd().createDirPath(io, path);
+    return path;
+}
+
+fn removeScratchDir(allocator: std.mem.Allocator, io: std.Io, path: []u8) void {
+    std.Io.Dir.cwd().deleteTree(io, path) catch |err| {
+        std.debug.print("hil memprobe: scratch cleanup failed ({s}): {s}\n", .{ path, @errorName(err) });
+    };
+    allocator.free(path);
+}

@@ -28,7 +28,10 @@ if [ -z "$python_bin" ]; then
     fi
 fi
 
-zig_bin="$(command -v zig)"
+zig_bin="$(command -v "zig${exe_suffix}")"
+if [ "$is_windows" -eq 1 ] && command -v cygpath >/dev/null 2>&1; then
+    zig_bin="$(cygpath -w "$zig_bin")"
+fi
 emulator="zig-out/bin/ra8_emulator${exe_suffix}"
 out_dir="${RA8_DEBUG_CONFORMANCE_OUT:-$PWD/artifacts/debug-conformance}"
 rm -rf "$out_dir"

@@ -119,6 +119,38 @@ pub fn operateProfile(
     };
 }
 
+/// Runs an explicit J-Link Commander `commands` script against `serial` and
+/// `device`, using `tool`'s scratch dir, deadline, and macOS retry logic.
+pub fn runCommands(
+    io: std.Io,
+    tool: Tool,
+    serial: u64,
+    device: []const u8,
+    commands: []const u8,
+    text: []u8,
+) !run_tool.Result {
+    var digits: [20]u8 = undefined;
+    const usb = emu_list.format(serial, &digits);
+    const extra = [_][]const u8{
+        "-USB",
+        usb,
+        "-Device",
+        device,
+        "-If",
+        "SWD",
+        "-Speed",
+        "1000",
+        "-AutoConnect",
+        "1",
+    };
+    return script(io, tool, usb, commands, &extra, text);
+}
+
+/// Allocates a fresh random staging token for scratch artifacts.
+pub fn uniqueStageId(io: std.Io) u64 {
+    return randomId(io);
+}
+
 pub fn flashAndVerify(
     io: std.Io,
     tool: Tool,
@@ -228,7 +260,7 @@ fn writeExclusive(io: std.Io, dir: std.Io.Dir, name: []const u8, bytes: []const 
     try file.writeStreamingAll(io, bytes);
 }
 
-fn hasFlashFailure(output: []const u8) bool {
+pub fn hasFlashFailure(output: []const u8) bool {
     return std.mem.indexOf(u8, output, "Error while programming") != null or
         std.mem.indexOf(u8, output, "Verification failed") != null or
         std.mem.indexOf(u8, output, "Cannot download") != null or
@@ -241,7 +273,7 @@ fn randomId(io: std.Io) u64 {
     return std.mem.readInt(u64, &nonce, .little);
 }
 
-fn parseSerial(text: []const u8) !u64 {
+pub fn parseSerial(text: []const u8) !u64 {
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, "\r ");
