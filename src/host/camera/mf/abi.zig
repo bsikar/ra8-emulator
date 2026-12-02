@@ -66,21 +66,76 @@ pub const slot = struct {
     pub const buffer_unlock = 4;
 };
 
-/// The DLL entry points; empty off Windows so nothing links there.
-pub const api = if (builtin.os.tag == .windows) struct {
-    pub extern "mfplat" fn MFStartup(ver: u32, flags: u32) callconv(cc) HRESULT;
-    pub extern "mfplat" fn MFShutdown() callconv(cc) HRESULT;
-    pub extern "mfplat" fn MFCreateAttributes(out: *?*anyopaque, size: u32) callconv(cc) HRESULT;
-    pub extern "mfplat" fn MFCreateMediaType(out: *?*anyopaque) callconv(cc) HRESULT;
-    pub extern "mf" fn MFEnumDeviceSources(
-        attributes: *anyopaque,
-        out: *?[*]?*anyopaque,
-        count: *u32,
-    ) callconv(cc) HRESULT;
-    pub extern "mfreadwrite" fn MFCreateSourceReaderFromMediaSource(
-        source: *anyopaque,
-        attributes: ?*anyopaque,
-        out: *?*anyopaque,
-    ) callconv(cc) HRESULT;
-    pub extern "ole32" fn CoTaskMemFree(ptr: ?*anyopaque) callconv(cc) void;
+/// Resolved Media Foundation and OLE32 entry points loaded at runtime on Windows.
+pub const Api = struct {
+    MFStartup: *const fn (u32, u32) callconv(cc) HRESULT,
+    MFShutdown: *const fn () callconv(cc) HRESULT,
+    MFCreateAttributes: *const fn (*?*anyopaque, u32) callconv(cc) HRESULT,
+    MFCreateMediaType: *const fn (*?*anyopaque) callconv(cc) HRESULT,
+    MFEnumDeviceSources: *const fn (*anyopaque, *?[*]?*anyopaque, *u32) callconv(cc) HRESULT,
+    MFCreateSourceReaderFromMediaSource: *const fn (*anyopaque, ?*anyopaque, *?*anyopaque) callconv(cc) HRESULT,
+    CoTaskMemFree: *const fn (?*anyopaque) callconv(cc) void,
+};
+
+const win_dl = if (builtin.os.tag == .windows) struct {
+    const HMODULE = *opaque {};
+    extern "kernel32" fn LoadLibraryA(name: [*:0]const u8) callconv(.winapi) ?HMODULE;
+    extern "kernel32" fn FreeLibrary(module: HMODULE) callconv(.winapi) i32;
+    extern "kernel32" fn GetProcAddress(module: HMODULE, name: [*:0]const u8) callconv(.winapi) ?*const anyopaque;
+
+    fn lookup(module: HMODULE, comptime T: type, name: [:0]const u8) ?T {
+        const proc = GetProcAddress(module, name.ptr) orelse return null;
+        return @ptrCast(proc);
+    }
 } else struct {};
+
+/// Loads the Media Foundation DLLs dynamically so headless Windows installations
+/// without Media Foundation still start the emulator cleanly. The DLLs remain
+/// loaded on success.
+pub fn load() ?Api {
+    if (builtin.os.tag != .windows) return null;
+    var keep_libraries = false;
+    const mfplat = win_dl.LoadLibraryA("mfplat.dll") orelse return null;
+    defer if (!keep_libraries) {
+        _ = win_dl.FreeLibrary(mfplat);
+    };
+    const mf = win_dl.LoadLibraryA("mf.dll") orelse return null;
+    defer if (!keep_libraries) {
+        _ = win_dl.FreeLibrary(mf);
+    };
+    const mfreadwrite = win_dl.LoadLibraryA("mfreadwrite.dll") orelse return null;
+    defer if (!keep_libraries) {
+        _ = win_dl.FreeLibrary(mfreadwrite);
+    };
+    const ole32 = win_dl.LoadLibraryA("ole32.dll") orelse return null;
+    defer if (!keep_libraries) {
+        _ = win_dl.FreeLibrary(ole32);
+    };
+    const resolved: Api = .{
+        .MFStartup = win_dl.lookup(mfplat, @FieldType(Api, "MFStartup"), "MFStartup") orelse return null,
+        .MFShutdown = win_dl.lookup(mfplat, @FieldType(Api, "MFShutdown"), "MFShutdown") orelse return null,
+        .MFCreateAttributes = win_dl.lookup(
+            mfplat,
+            @FieldType(Api, "MFCreateAttributes"),
+            "MFCreateAttributes",
+        ) orelse return null,
+        .MFCreateMediaType = win_dl.lookup(
+            mfplat,
+            @FieldType(Api, "MFCreateMediaType"),
+            "MFCreateMediaType",
+        ) orelse return null,
+        .MFEnumDeviceSources = win_dl.lookup(
+            mf,
+            @FieldType(Api, "MFEnumDeviceSources"),
+            "MFEnumDeviceSources",
+        ) orelse return null,
+        .MFCreateSourceReaderFromMediaSource = win_dl.lookup(
+            mfreadwrite,
+            @FieldType(Api, "MFCreateSourceReaderFromMediaSource"),
+            "MFCreateSourceReaderFromMediaSource",
+        ) orelse return null,
+        .CoTaskMemFree = win_dl.lookup(ole32, @FieldType(Api, "CoTaskMemFree"), "CoTaskMemFree") orelse return null,
+    };
+    keep_libraries = true;
+    return resolved;
+}

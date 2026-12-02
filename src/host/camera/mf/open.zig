@@ -5,6 +5,7 @@
 //! back from what the reader settled on. The DLL calls sit behind `Calls`
 //! so the whole sequence runs against fakes on any host.
 const builtin = @import("builtin");
+const std = @import("std");
 
 const abi = @import("abi.zig");
 const com = @import("com.zig");
@@ -132,14 +133,36 @@ fn ask(calls: Calls, result: Reader, subtype: Subtype) bool {
     return abi.succeeded(com.setCurrentMediaType(result.reader, abi.first_video_stream, media_type.?));
 }
 
-/// The real DLL calls on Windows; null elsewhere.
+/// The real DLL calls on Windows when Media Foundation is installed; null elsewhere.
 pub fn system() ?Calls {
     if (builtin.os.tag != .windows) return null;
+    if (!Live.ensureLoaded()) return null;
     return Live.calls;
 }
 
 const Live = if (builtin.os.tag == .windows) struct {
-    const api = abi.api;
+    const uninit: u8 = 0;
+    const loading: u8 = 1;
+    const ready: u8 = 2;
+    const unavailable: u8 = 3;
+
+    var state = std.atomic.Value(u8).init(uninit);
+    var api: ?abi.Api = null;
+
+    fn ensureLoaded() bool {
+        while (true) {
+            const current = state.load(.acquire);
+            if (current == ready) return true;
+            if (current == unavailable) return false;
+            if (current == uninit and state.cmpxchgWeak(uninit, loading, .acq_rel, .acquire) == null) {
+                api = abi.load();
+                state.store(if (api != null) ready else unavailable, .release);
+                return api != null;
+            }
+            std.atomic.spinLoopHint();
+        }
+    }
+
     const calls = Calls{
         .startup = startup,
         .shutdown = shutdown,
@@ -150,24 +173,24 @@ const Live = if (builtin.os.tag == .windows) struct {
         .free = free,
     };
     fn startup() abi.HRESULT {
-        return api.MFStartup(abi.version, abi.startup_lite);
+        return api.?.MFStartup(abi.version, abi.startup_lite);
     }
     fn shutdown() void {
-        _ = api.MFShutdown();
+        _ = api.?.MFShutdown();
     }
     fn attributes(out: *?*anyopaque) abi.HRESULT {
-        return api.MFCreateAttributes(out, 1);
+        return api.?.MFCreateAttributes(out, 1);
     }
     fn mediaType(out: *?*anyopaque) abi.HRESULT {
-        return api.MFCreateMediaType(out);
+        return api.?.MFCreateMediaType(out);
     }
     fn devices(attributes_in: *anyopaque, out: *?[*]?*anyopaque, count: *u32) abi.HRESULT {
-        return api.MFEnumDeviceSources(attributes_in, out, count);
+        return api.?.MFEnumDeviceSources(attributes_in, out, count);
     }
     fn reader(source: *anyopaque, attributes_in: ?*anyopaque, out: *?*anyopaque) abi.HRESULT {
-        return api.MFCreateSourceReaderFromMediaSource(source, attributes_in, out);
+        return api.?.MFCreateSourceReaderFromMediaSource(source, attributes_in, out);
     }
     fn free(ptr: ?*anyopaque) void {
-        api.CoTaskMemFree(ptr);
+        api.?.CoTaskMemFree(ptr);
     }
 } else struct {};
