@@ -17,7 +17,8 @@ const memprobe = host.jlink.memprobe;
 pub const usage =
     "usage: ra8_emulator hil memprobe --board <id> --serial <sn> --elf <path> " ++
     "--symbol <name> [--min-advance N] [--seconds S] " ++
-    "[--failure-symbol <name>] [--max-failure-advance N] [--jlink <prog>]\n";
+    "[--failure-symbol <name>] [--max-failure-advance N] [--jlink <prog>] " ++
+    "[--lease-hook <cmd>] [--lease-token <tok>]\n";
 
 pub const BoardSpec = struct {
     id: []const u8,
@@ -39,6 +40,13 @@ pub const Options = struct {
     failure_symbol: ?[]const u8 = null,
     max_failure_advance: u32 = 0,
     jlink: ?[]const u8 = null,
+    lease_hook: ?[]const u8 = null,
+    lease_token: ?[]const u8 = null,
+};
+
+pub const LeaseConfig = struct {
+    hook: ?[]const u8,
+    token: ?[]const u8,
 };
 
 const ra8d2_options = [_]memprobe.AddrRange{
@@ -100,6 +108,8 @@ const RawFlags = struct {
     failure_symbol: ?[]const u8 = null,
     max_failure_advance: u32 = 0,
     jlink: ?[]const u8 = null,
+    lease_hook: ?[]const u8 = null,
+    lease_token: ?[]const u8 = null,
 };
 
 pub fn parseArgs(argv: []const []const u8) !?Options {
@@ -126,31 +136,63 @@ pub fn parseArgs(argv: []const []const u8) !?Options {
         .failure_symbol = raw.failure_symbol,
         .max_failure_advance = raw.max_failure_advance,
         .jlink = raw.jlink,
+        .lease_hook = raw.lease_hook,
+        .lease_token = raw.lease_token,
     };
 }
 
 fn applyFlag(raw: *RawFlags, flag: []const u8, val: []const u8) !void {
-    if (std.mem.eql(u8, flag, "--board")) {
-        raw.board = val;
-    } else if (std.mem.eql(u8, flag, "--serial")) {
+    const string_flags = [_]struct { name: []const u8, slot: *?[]const u8 }{
+        .{ .name = "--board", .slot = &raw.board },
+        .{ .name = "--elf", .slot = &raw.elf },
+        .{ .name = "--symbol", .slot = &raw.symbol },
+        .{ .name = "--failure-symbol", .slot = &raw.failure_symbol },
+        .{ .name = "--jlink", .slot = &raw.jlink },
+    };
+    for (string_flags) |entry| {
+        if (std.mem.eql(u8, flag, entry.name)) {
+            entry.slot.* = val;
+            return;
+        }
+    }
+    return applyExtraFlag(raw, flag, val);
+}
+
+fn applyExtraFlag(raw: *RawFlags, flag: []const u8, val: []const u8) !void {
+    if (std.mem.eql(u8, flag, "--serial")) {
         raw.serial = try emu_list.serialOf(val);
-    } else if (std.mem.eql(u8, flag, "--elf")) {
-        raw.elf = val;
-    } else if (std.mem.eql(u8, flag, "--symbol")) {
-        raw.symbol = val;
     } else if (std.mem.eql(u8, flag, "--min-advance")) {
         raw.min_advance = std.fmt.parseInt(u32, val, 10) catch return error.BadArguments;
     } else if (std.mem.eql(u8, flag, "--seconds")) {
         raw.seconds = std.fmt.parseInt(u32, val, 10) catch return error.BadArguments;
-    } else if (std.mem.eql(u8, flag, "--failure-symbol")) {
-        raw.failure_symbol = val;
     } else if (std.mem.eql(u8, flag, "--max-failure-advance")) {
         raw.max_failure_advance = std.fmt.parseInt(u32, val, 10) catch return error.BadArguments;
-    } else if (std.mem.eql(u8, flag, "--jlink")) {
-        raw.jlink = val;
+    } else {
+        return applyLeaseFlag(raw, flag, val);
+    }
+}
+
+fn applyLeaseFlag(raw: *RawFlags, flag: []const u8, val: []const u8) !void {
+    if (val.len == 0) return error.BadArguments;
+    if (std.mem.eql(u8, flag, "--lease-hook")) {
+        raw.lease_hook = val;
+    } else if (std.mem.eql(u8, flag, "--lease-token")) {
+        raw.lease_token = val;
     } else {
         return error.BadArguments;
     }
+}
+
+pub fn resolveLease(opts: Options, env: *const std.process.Environ.Map) LeaseConfig {
+    return .{
+        .hook = opts.lease_hook orelse nonEmptyEnv(env, "RA8_LEASE_HOOK"),
+        .token = opts.lease_token orelse nonEmptyEnv(env, "RA8_LEASE_TOKEN"),
+    };
+}
+
+fn nonEmptyEnv(env: *const std.process.Environ.Map, name: []const u8) ?[]const u8 {
+    const val = env.get(name) orelse return null;
+    return if (val.len != 0) val else null;
 }
 
 pub fn run(
@@ -198,6 +240,16 @@ fn execute(
     const tool: commander.Tool = .{ .program = jlink_prog, .scratch = scratch, .timeout_ms = 45_000 };
     const text = try allocator.alloc(u8, 65536);
     defer allocator.free(text);
+
+    const lease = resolveLease(opts, env);
+    var serial_buf: [20]u8 = undefined;
+    const serial_str = emu_list.format(opts.serial, &serial_buf);
+    var lease_held = false;
+    defer releaseLeaseIfHeld(allocator, io, env, lease, spec.id, serial_str, &lease_held);
+    if (lease.hook) |hook| {
+        try runLeaseHook(allocator, io, env, hook, "acquire", spec.id, serial_str, lease.token);
+        lease_held = true;
+    }
 
     const outcome = try memprobe.run(io, tool, .{
         .serial = opts.serial,
@@ -285,4 +337,58 @@ fn removeScratchDir(allocator: std.mem.Allocator, io: std.Io, path: []u8) void {
         std.debug.print("hil memprobe: scratch cleanup failed ({s}): {s}\n", .{ path, @errorName(err) });
     };
     allocator.free(path);
+}
+
+fn releaseLeaseIfHeld(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    lease: LeaseConfig,
+    board: []const u8,
+    serial: []const u8,
+    held: *bool,
+) void {
+    if (!held.*) return;
+    held.* = false;
+    const hook = lease.hook orelse return;
+    runLeaseHook(allocator, io, env, hook, "release", board, serial, lease.token) catch |err| {
+        std.debug.print("hil memprobe: lease release failed: {s}\n", .{@errorName(err)});
+    };
+}
+
+pub fn runLeaseHook(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    hook: []const u8,
+    verb: []const u8,
+    board: []const u8,
+    serial: []const u8,
+    lease_token: ?[]const u8,
+) !void {
+    var child_env: ?std.process.Environ.Map = null;
+    defer if (child_env) |*map| map.deinit();
+    if (lease_token) |tok| {
+        var cloned = try env.clone(allocator);
+        errdefer cloned.deinit();
+        try cloned.put("RA8_LEASE_TOKEN", tok);
+        child_env = cloned;
+    }
+    const result = try std.process.run(allocator, io, .{
+        .argv = &.{ hook, verb, board, serial },
+        .environ_map = if (child_env) |*map| map else env,
+        .stdout_limit = .limited(4096),
+        .stderr_limit = .limited(4096),
+    });
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    switch (result.term) {
+        .exited => |code| if (code == 0) return,
+        else => {},
+    }
+    const detail = std.mem.trim(u8, result.stderr, " \t\r\n");
+    if (detail.len != 0) {
+        std.debug.print("hil memprobe: lease hook {s} failed: {s}\n", .{ verb, detail });
+    }
+    return error.LeaseHookFailed;
 }

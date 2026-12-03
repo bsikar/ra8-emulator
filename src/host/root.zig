@@ -66,6 +66,7 @@ pub const targets = @import("targets.zig");
 /// Probe-host framing, OS/probe transport matrix, and `RA8PH2` per-frame HMAC (RA8EMU-1288).
 pub const probe_host = struct {
     pub const auth = @import("probe_host/auth.zig");
+    pub const lease_token = @import("probe_host/lease_token.zig");
     pub const matrix = @import("probe_host/matrix.zig");
     pub const wire = @import("probe_host/wire.zig");
 };

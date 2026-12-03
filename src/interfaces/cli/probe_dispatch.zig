@@ -4,8 +4,16 @@ const std = @import("std");
 
 const host = @import("ra8_host");
 
+const lease_token = host.probe_host.lease_token;
 const model = host.targets;
+const target_lease = host.target_lease;
 const wire = host.probe_host.wire;
+
+const TargetSlot = struct {
+    slot: usize,
+    serial: []const u8,
+    sel: model.Selection,
+};
 
 pub fn execute(
     state: anytype,
@@ -19,30 +27,30 @@ pub fn execute(
         .claim => claimTarget(state, peer, req),
         .release => releaseTarget(state, peer, req),
         .perform => performTarget(state, peer, req, out),
-        .flash_begin => beginFlash(peer, req),
-        .flash_chunk => chunkFlash(peer, req),
+        .flash_begin => beginFlash(state, peer, req),
+        .flash_chunk => chunkFlash(state, peer, req),
         .flash_commit => commitFlash(state, peer, req, out),
     };
 }
 
-fn beginFlash(peer: anytype, req: wire.Request) !wire.Reply {
-    if (req.token == 0 or peer.token != req.token) return error.StaleLease;
+fn beginFlash(state: anytype, peer: anytype, req: wire.Request) !wire.Reply {
+    try checkActiveLease(state, peer, req);
     try peer.stage.begin(std.heap.page_allocator, req.total_len, req.sha256);
     return .{ .ok = true };
 }
 
-fn chunkFlash(peer: anytype, req: wire.Request) !wire.Reply {
-    if (req.token == 0 or peer.token != req.token) return error.StaleLease;
+fn chunkFlash(state: anytype, peer: anytype, req: wire.Request) !wire.Reply {
+    try checkActiveLease(state, peer, req);
     try peer.stage.chunk(req.offset, req.hex);
     return .{ .ok = true };
 }
 
 fn commitFlash(state: anytype, peer: anytype, req: wire.Request, out: []u8) !wire.Reply {
-    if (req.token == 0 or peer.token != req.token) return error.StaleLease;
+    try checkActiveLease(state, peer, req);
     const elf = try peer.stage.finish();
     defer std.heap.page_allocator.free(elf);
-    const sel = try selectionFor(state.registry, state.host_id, req.probe_id, req.board_id);
-    const json = try state.registry.flash(&peer.owner, sel, elf, out);
+    const target = try findSlot(state.registry, state.host_id, req.probe_id, req.board_id);
+    const json = try state.registry.flash(&peer.owner, target.sel, elf, out);
     return .{ .ok = true, .json = json };
 }
 
@@ -59,8 +67,17 @@ fn listTargets(state: anytype, snaps: *[32]wire.Snapshot) []const wire.Snapshot 
 
 fn claimTarget(state: anytype, peer: anytype, req: wire.Request) !wire.Reply {
     state.registry.refresh();
-    const sel = try selectionFor(state.registry, state.host_id, req.probe_id, req.board_id);
-    try state.registry.reserve(&peer.owner, sel);
+    const target = try findSlot(state.registry, state.host_id, req.probe_id, req.board_id);
+    var next_fence = state.lease_fences[target.slot];
+    const verified = try verifyClaimLease(state, req, target.serial, &next_fence);
+    try state.registry.reserve(&peer.owner, target.sel);
+    if (verified) |tok| {
+        state.lease_fences[target.slot] = next_fence;
+        peer.lease_slot = target.slot;
+        peer.lease_generation = tok.generation;
+        peer.lease_expires_unix = tok.expires_unix;
+        peer.lease_active = true;
+    }
     state.next_token += 1;
     peer.token = state.next_token;
     return .{ .ok = true, .token = peer.token };
@@ -71,34 +88,74 @@ fn releaseTarget(state: anytype, peer: anytype, req: wire.Request) !wire.Reply {
     peer.stage.drop();
     state.registry.release(&peer.owner);
     peer.token = 0;
+    peer.lease_active = false;
+    peer.lease_generation = 0;
+    peer.lease_expires_unix = 0;
     return .{ .ok = true };
 }
 
 fn performTarget(state: anytype, peer: anytype, req: wire.Request, out: []u8) !wire.Reply {
-    if (req.token == 0 or peer.token != req.token) return error.StaleLease;
-    const sel = try selectionFor(state.registry, state.host_id, req.probe_id, req.board_id);
-    const json = try state.registry.perform(&peer.owner, sel, req.action, out);
+    try checkActiveLease(state, peer, req);
+    const target = try findSlot(state.registry, state.host_id, req.probe_id, req.board_id);
+    const json = try state.registry.perform(&peer.owner, target.sel, req.action, out);
     return .{ .ok = true, .json = json };
 }
 
-fn selectionFor(
+fn verifyClaimLease(
+    state: anytype,
+    req: wire.Request,
+    serial: []const u8,
+    fence: *target_lease.Fence,
+) !?lease_token.Token {
+    const key = state.lease_key orelse return null;
+    const raw = if (req.lease_token.len != 0)
+        req.lease_token
+    else
+        state.default_lease_token orelse return error.MalformedLeaseToken;
+    const now = state.now_unix orelse lease_token.nowUnix(state.io);
+    return try lease_token.verify(raw, key, req.board_id, serial, now, fence);
+}
+
+fn checkActiveLease(state: anytype, peer: anytype, req: wire.Request) !void {
+    if (req.token == 0 or peer.token != req.token) return error.StaleLease;
+    if (state.lease_key == null) return;
+    if (!peer.lease_active) return error.StaleLease;
+    const now = state.now_unix orelse lease_token.nowUnix(state.io);
+    if (peer.lease_expires_unix <= now) return error.LeaseExpired;
+    if (peer.lease_generation == 0 or peer.lease_generation < state.lease_fences[peer.lease_slot].newest) {
+        return error.StaleLeaseGeneration;
+    }
+}
+
+fn findSlot(
     registry: *model.Registry,
     host_id: []const u8,
     probe_id: []const u8,
     board_id: []const u8,
-) !model.Selection {
-    for (registry.entries) |slot| if (slot) |entry| {
+) !TargetSlot {
+    for (registry.entries, 0..) |maybe_entry, idx| {
+        const entry = maybe_entry orelse continue;
         const t = entry.target;
         if (!std.mem.eql(u8, t.host_id, host_id)) continue;
         if (!std.mem.eql(u8, t.probe_id, probe_id) or !std.mem.eql(u8, t.board_id, board_id)) continue;
+        const serial = if (t.probe_serial.len != 0)
+            t.probe_serial
+        else if (t.board_serial.len != 0)
+            t.board_serial
+        else
+            t.probe_id;
         return .{
-            .host_id = t.host_id,
-            .probe_id = t.probe_id,
-            .board_id = t.board_id,
-            .generation = entry.generation,
-            .disambiguation = t.disambiguation,
+            .slot = idx,
+            .serial = serial,
+            .sel = .{
+                .host_id = t.host_id,
+                .probe_id = t.probe_id,
+                .board_id = t.board_id,
+                .generation = entry.generation,
+                .disambiguation = t.disambiguation,
+            },
         };
-    };
+    }
     return error.StaleSelection;
 }
 

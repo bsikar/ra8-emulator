@@ -15,9 +15,11 @@ const probe_stage = @import("probe_stage.zig");
 const target_bindings = @import("serve/targets.zig");
 
 const auth = host.probe_host.auth;
+const lease_token = host.probe_host.lease_token;
 const matrix = host.probe_host.matrix;
 const model = host.targets;
 const sock_ready = host.sock.ready;
+const target_lease = host.target_lease;
 const win32 = host.win32;
 const wire = host.probe_host.wire;
 
@@ -28,6 +30,8 @@ pub const Mode = union(enum) {
         secret_file: []const u8,
         host_id: []const u8,
         where: union(enum) { stdio, tcp: std.Io.net.IpAddress },
+        lease_key_file: ?[]const u8 = null,
+        lease_token: ?[]const u8 = null,
     },
 };
 
@@ -36,6 +40,10 @@ pub const Peer = struct {
     session: auth.Session = .{ .tx_key = @splat(0), .rx_key = @splat(0) },
     owner: u8 = 0,
     token: u64 = 0,
+    lease_slot: usize = 0,
+    lease_generation: u64 = 0,
+    lease_expires_unix: u64 = 0,
+    lease_active: bool = false,
     stage: probe_stage.Stage = .{},
 };
 
@@ -45,6 +53,8 @@ const RawFlags = struct {
     host_id: ?[]const u8 = null,
     spec: ?listen.Spec = null,
     stdio: bool = false,
+    lease_key_file: ?[]const u8 = null,
+    lease_token: ?[]const u8 = null,
 };
 
 pub fn parse(argv: []const []const u8) !Mode {
@@ -73,22 +83,48 @@ pub fn parse(argv: []const []const u8) !Mode {
             .tcp => |addr| addr,
             .unix => return error.BadArguments,
         } },
+        .lease_key_file = raw.lease_key_file,
+        .lease_token = raw.lease_token,
     } };
 }
 
 fn applyFlag(raw: *RawFlags, flag: []const u8, value: []const u8) !void {
-    if (std.mem.eql(u8, flag, "--targets") and raw.targets == null) {
-        raw.targets = value;
-    } else if (std.mem.eql(u8, flag, "--secret-file") and raw.secret == null) {
-        raw.secret = value;
-    } else if (std.mem.eql(u8, flag, "--host-id") and raw.host_id == null) {
-        raw.host_id = value;
-    } else if (std.mem.eql(u8, flag, "--listen") and raw.spec == null) {
+    const slots = [_]struct { name: []const u8, slot: *?[]const u8, non_empty: bool }{
+        .{ .name = "--targets", .slot = &raw.targets, .non_empty = false },
+        .{ .name = "--secret-file", .slot = &raw.secret, .non_empty = false },
+        .{ .name = "--host-id", .slot = &raw.host_id, .non_empty = false },
+        .{ .name = "--lease-key-file", .slot = &raw.lease_key_file, .non_empty = true },
+        .{ .name = "--lease-token", .slot = &raw.lease_token, .non_empty = true },
+    };
+    for (slots) |entry| {
+        if (!std.mem.eql(u8, flag, entry.name)) continue;
+        if (entry.slot.* != null) return error.BadArguments;
+        if (entry.non_empty and value.len == 0) return error.BadArguments;
+        entry.slot.* = value;
+        return;
+    }
+    if (std.mem.eql(u8, flag, "--listen") and raw.spec == null) {
         raw.spec = try listen.Spec.parse(value);
-    } else return error.BadArguments;
+        return;
+    }
+    return error.BadArguments;
 }
 
+const LeaseConfig = struct {
+    key: ?lease_token.Key = null,
+    default_token: ?[]const u8 = null,
+};
+
 pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !u8 {
+    return runWithEnv(allocator, io, null, argv);
+}
+
+pub fn runWithEnv(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: ?*const std.process.Environ.Map,
+    argv: []const []const u8,
+) !u8 {
     const mode = parse(argv) catch |err| {
         std.debug.print("probe-agent: {s}\n", .{@errorName(err)});
         return 2;
@@ -102,14 +138,33 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !
             try stdout.interface.flush();
             return 0;
         },
-        .serve => |args| return runAgent(allocator, io, args),
+        .serve => |args| return runAgent(allocator, io, env, args),
     }
 }
 
-fn runAgent(allocator: std.mem.Allocator, io: std.Io, args: anytype) !u8 {
+fn envLeaseToken(env: ?*const std.process.Environ.Map) ?[]const u8 {
+    const map = env orelse return null;
+    const val = map.get("RA8_LEASE_TOKEN") orelse return null;
+    return if (val.len != 0) val else null;
+}
+
+fn runAgent(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: ?*const std.process.Environ.Map,
+    args: anytype,
+) !u8 {
     const key = auth.readKey(io, args.secret_file) catch |err| {
         std.debug.print("probe-agent: secret: {s}\n", .{@errorName(err)});
         return 1;
+    };
+    const lease_key: ?lease_token.Key = if (args.lease_key_file) |path| auth.readKey(io, path) catch |err| {
+        std.debug.print("probe-agent: lease-key: {s}\n", .{@errorName(err)});
+        return 1;
+    } else null;
+    const lease: LeaseConfig = .{
+        .key = lease_key,
+        .default_token = args.lease_token orelse envLeaseToken(env),
     };
     var inventory: target_bindings.Inventory = .{};
     defer inventory.close();
@@ -118,8 +173,8 @@ fn runAgent(allocator: std.mem.Allocator, io: std.Io, args: anytype) !u8 {
         return 1;
     };
     const outcome = switch (args.where) {
-        .stdio => serveStdio(allocator, io, args.host_id, key, &inventory.registry),
-        .tcp => |addr| serveTcp(allocator, io, args.host_id, addr, key, &inventory.registry),
+        .stdio => serveStdio(allocator, io, args.host_id, key, lease, &inventory.registry),
+        .tcp => |addr| serveTcp(allocator, io, args.host_id, addr, key, lease, &inventory.registry),
     };
     outcome catch |err| {
         std.debug.print("probe-agent: {s}\n", .{@errorName(err)});
@@ -134,6 +189,10 @@ pub const State = struct {
     registry: *model.Registry,
     next_token: u64 = 0,
     peers: [8]?Peer = @splat(null),
+    lease_key: ?lease_token.Key = null,
+    default_lease_token: ?[]const u8 = null,
+    now_unix: ?u64 = null,
+    lease_fences: [32]target_lease.Fence = @splat(.{}),
 
     fn closeAll(self: *State) void {
         for (&self.peers) |*slot| if (slot.*) |*peer| {
@@ -150,6 +209,7 @@ fn serveStdio(
     io: std.Io,
     host_id: []const u8,
     key: auth.Key,
+    lease: LeaseConfig,
     registry: *model.Registry,
 ) !void {
     const stdin = std.Io.File.stdin();
@@ -158,7 +218,13 @@ fn serveStdio(
     var peer: Peer = .{
         .session = try auth.authenticateAgentFrom(io, .{ .pipe = .{ .file = stdin } }, &writer.interface, host_id, key),
     };
-    var state: State = .{ .io = io, .host_id = host_id, .registry = registry };
+    var state: State = .{
+        .io = io,
+        .host_id = host_id,
+        .registry = registry,
+        .lease_key = lease.key,
+        .default_lease_token = lease.default_token,
+    };
     defer {
         peer.stage.drop();
         state.registry.release(&peer.owner);
@@ -188,6 +254,7 @@ fn serveTcp(
     host_id: []const u8,
     address: std.Io.net.IpAddress,
     key: auth.Key,
+    lease: LeaseConfig,
     registry: *model.Registry,
 ) !void {
     var addr = address;
@@ -195,7 +262,13 @@ fn serveTcp(
     defer server.deinit(io);
     catchStops();
     std.debug.print("probe-agent: listening on tcp:{f}\n", .{server.socket.address});
-    var state: State = .{ .io = io, .host_id = host_id, .registry = registry };
+    var state: State = .{
+        .io = io,
+        .host_id = host_id,
+        .registry = registry,
+        .lease_key = lease.key,
+        .default_lease_token = lease.default_token,
+    };
     defer state.closeAll();
     while (!loop.stopping.load(.acquire)) {
         if ((try sock_ready.wait(io, server.socket.handle, 10)).any()) {

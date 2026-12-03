@@ -8,6 +8,7 @@ test {
     _ = @import("host/target_lease_test.zig");
     _ = @import("host/jlink/all.zig");
     _ = @import("host/probe_host/auth_test.zig");
+    _ = @import("host/probe_host/lease_token_test.zig");
     _ = @import("host/probe_host/matrix_test.zig");
     _ = @import("host/probe_host/wire_test.zig");
     _ = @import("interfaces/cli/ctl/targets_test.zig");
