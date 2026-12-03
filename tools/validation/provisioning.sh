@@ -43,7 +43,22 @@ if [ -z "$python_bin" ]; then
     fi
 fi
 
-out_root="${RA8_PROVISION_ROOT:-$PWD/artifacts/provisioning}"
+cleanup_out_root=0
+if [ -n "${RA8_PROVISION_ROOT:-}" ]; then
+    out_root="$RA8_PROVISION_ROOT"
+elif [ "$host_name" = "x86_64-windows" ] && [ -n "${LOCALAPPDATA:-${USERPROFILE:-}}" ]; then
+    win_local_root="${LOCALAPPDATA:-${USERPROFILE}/AppData/Local}"
+    if command -v cygpath >/dev/null 2>&1; then
+        win_local_root="$(cygpath -m "$win_local_root")"
+    fi
+    out_root="${win_local_root}/ra8-provision-$$"
+    cleanup_out_root=1
+else
+    out_root="$PWD/artifacts/provisioning"
+fi
+if [ "$cleanup_out_root" -eq 1 ]; then
+    trap 'rm -rf "$out_root"' EXIT
+fi
 rm -rf "$out_root"
 mkdir -p "$out_root"
 
@@ -53,7 +68,7 @@ if [ ! -f "$archive_path" ]; then
     upstream_url="https://ziglang.org/download/0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
     curl -fsSL --retry 3 -o "$archive_path" "$mirror_url" || curl -fsSL --retry 3 -o "$archive_path" "$upstream_url"
 fi
-echo "${expected_sha}  ${archive_path}" | sha256sum -c -
+(cd "$(dirname "$archive_path")" && printf '%s  %s\n' "$expected_sha" "$(basename "$archive_path")" | sha256sum -c -)
 
 phase() {
     echo "=== provisioning: $1 ==="
