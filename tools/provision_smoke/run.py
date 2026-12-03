@@ -118,7 +118,8 @@ def interrupted(h, host, source, compiler):
     refused = cli(h, host, cache, "setup", "--offline", expect=2)
     h.require("setup prepares a private cache before requiring an archive", "OfflineArchiveRequired" in refused.stderr)
     retained = cache / "previous verified generation"
-    shutil.copytree(compiler.parent.parent, retained)
+    long_path = (lambda p: s if (s := str(p.resolve())).startswith("\\\\?\\") else f"\\\\?\\{s}") if os.name == "nt" else str
+    shutil.copytree(long_path(compiler.parent.parent), long_path(retained))
     previous = retained / Path(archive.PINS[host]["executable"])
     before = {name: archive.sha256(retained / name) for name in (".archive", ".manifest")}
     h.equal("retained compiler starts valid", h.command([str(previous), "version"]).returncode, 0)
