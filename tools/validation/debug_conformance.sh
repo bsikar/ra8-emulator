@@ -12,10 +12,27 @@ fi
 
 is_windows=0
 exe_suffix=""
+archive_ext="tar.xz"
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
         is_windows=1
         exe_suffix=".exe"
+        host_name="x86_64-windows"
+        archive_ext="zip"
+        expected_sha="b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428"
+        ;;
+    Darwin)
+        if [ "$(uname -m)" = "arm64" ]; then
+            host_name="aarch64-macos"
+            expected_sha="b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a"
+        else
+            host_name="x86_64-macos"
+            expected_sha="4f9a1c5269aa17ebda5e6d3c2b89d6cbf36f7d2b22a0306e9ab98f25f95529c6"
+        fi
+        ;;
+    *)
+        host_name="x86_64-linux"
+        expected_sha="1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026"
         ;;
 esac
 
@@ -113,18 +130,18 @@ phase "fresh source directory via public DAP"
     --timeout 360
 
 phase "toolchain policy and clean build/debug flow"
-tc_args=(
-    -B tools/toolchain_smoke/run.py
-    --emulator "$emulator"
-    --output "$out_dir/toolchain"
-    --timeout 600
-)
-if [ -n "${RA8_ZIG_ARCHIVE:-}" ] && [ -f "$RA8_ZIG_ARCHIVE" ]; then
-    tc_args+=(--archive "$RA8_ZIG_ARCHIVE")
-else
-    tc_args+=(--download)
+archive_path="${RA8_ZIG_ARCHIVE:-$out_dir/zig-${host_name}-0.17.0.${archive_ext}}"
+if [ ! -f "$archive_path" ]; then
+    mirror_url="https://github.com/bsikar/ra8-emulator/releases/download/toolchain-zig-0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
+    upstream_url="https://ziglang.org/download/0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
+    curl -fsSL --retry 3 -o "$archive_path" "$mirror_url" || curl -fsSL --retry 3 -o "$archive_path" "$upstream_url"
 fi
-"$python_bin" "${tc_args[@]}"
+echo "${expected_sha}  ${archive_path}" | sha256sum -c -
+"$python_bin" -B tools/toolchain_smoke/run.py \
+    --emulator "$emulator" \
+    --output "$out_dir/toolchain" \
+    --timeout 600 \
+    --archive "$archive_path"
 
 phase "project lifecycle unit and RPC/DAP conformance"
 zig build ra8_host_tests "${zig_jobs[@]}" -Dtest-filter=project

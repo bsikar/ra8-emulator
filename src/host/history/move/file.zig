@@ -186,6 +186,20 @@ pub fn link(from_dir: std.Io.Dir, from: []const u8, to_dir: std.Io.Dir, to: []co
             .SUCCESS => return,
             .INTR => continue,
             .EXIST => return error.PathAlreadyExists,
+            .NOENT, .PERM, .ACCES => return linkViaProcFd(fd, to_dir, new),
+            else => |status| return failure(status),
+        }
+    }
+}
+
+fn linkViaProcFd(fd: linux.fd_t, to_dir: std.Io.Dir, new: [:0]const u8) anyerror!void {
+    var path_buf: [64]u8 = undefined;
+    const proc_fd_path = try std.fmt.bufPrintSentinel(&path_buf, "/proc/self/fd/{d}", .{fd}, 0);
+    while (true) {
+        switch (linux.errno(linux.linkat(linux.AT.FDCWD, proc_fd_path, to_dir.handle, new, linux.AT.SYMLINK_FOLLOW))) {
+            .SUCCESS => return,
+            .INTR => continue,
+            .EXIST => return error.PathAlreadyExists,
             else => |status| return failure(status),
         }
     }
