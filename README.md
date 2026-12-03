@@ -7,8 +7,8 @@ SPDX-License-Identifier: MIT
 
 Runs real, unmodified firmware `.elf` images (the same binaries flashed to an
 EK-RA8D2) on emulated Cortex-M85 and Cortex-M33 cores over a modelled RA8
-peripheral space. For the RA8P1, which has no board on the bench, this is how
-its firmware gets proven.
+peripheral space. Supports both EK-RA8D2 and RA8P1 targets, allowing firmware to be
+exercised without physical hardware.
 
 It is three things in one repository: an emulator you run from the command line,
 a debugger for the firmware it runs, and a Zig library other programs embed. The
@@ -113,8 +113,8 @@ registers, and innermost-frame locals.
 For remote or scripted control, `serve` and `ctl` run a session in one process
 and drive it from another over TCP or WebSocket. `ra8_emulator` also includes
 `targets`, `probe-agent`, `project`, `history`, and `toolchain` subcommands for
-hardware-in-the-loop flashing, remote probes, project recipes, replay, and
-managed Zig toolchains.
+hardware-in-the-loop flashing, remote probes, project build/run recipes, session replay,
+and managed Zig toolchains.
 
 ## Zig library
 
@@ -135,8 +135,7 @@ Drive a firmware image and inspect its rendered frames from Zig:
 const ra8 = @import("ra8");
 
 var emulator = try ra8.session.harness.open(allocator, io, .{
-    .elf_path = "zig-out/image/ra8_ui.elf",
-    .input_script = "flows/shell.input",
+    .elf_path = "examples/gpio/blink.elf",
 });
 defer emulator.deinit();
 
@@ -144,12 +143,12 @@ const session = emulator.session();
 try session.waitSettled(2_000_000_000);
 var frame = try session.frame(allocator);
 defer frame.deinit(allocator);
-
-try session.tapWidget(allocator, .cpu0, 500_000_000, "settings_button");
-try session.tapWidgetPart(allocator, .cpu0, 900_000_000, "shell.tabs", .{ .cell = 2 });
 ```
 
-`Options.device` defaults to `ra8p1` and `settle_window_ns` defaults to 50 ms.
+For UI firmware with widget metadata, `Options.input_script` replays scripted
+input and `session.tapWidget` / `session.tapWidgetPart` dispatch touch events.
+Note: unlike the CLI (which defaults to `ra8d2`), `Options.device` defaults to
+`ra8p1` and `settle_window_ns` defaults to 50 ms.
 
 ## Checks and linting
 
@@ -165,5 +164,5 @@ zig build lint-test -j1         # linter regression tests (requires Python 3.12+
   complexity cap of **branch score 15** and **nesting depth 3**. Each `if`,
   loop, `switch`, or `catch` adds `1 + nesting` (else-if chains stay flat), each
   boolean operator sequence adds 1, and nested functions are scored
-  independently. After fixing baselined findings, run
+  independently. After fixing pre-existing baselined lint findings, run
   `zig build lint -- --prune-baseline`.
