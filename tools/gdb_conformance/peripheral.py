@@ -78,7 +78,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     args.deadline = time.monotonic() + 90
     args.fixture = args.peripheral_fixture
-    version = subprocess.check_output([str(args.gdb), "--version"], text=True, timeout=10).splitlines()[0]
+    version = subprocess.check_output([str(args.gdb), "--version"], text=True, timeout=30).splitlines()[0]
     if args.expected_gdb_version not in version:
         raise ValueError("actual GDB version differs from requested pin: " + version)
     from run import run_batch
