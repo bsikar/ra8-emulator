@@ -2,43 +2,48 @@ name: benchci
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
-  suites:
-    runs-on: [self-hosted, ra8ci-linux]
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - run: benchci emulator-suites
-
-  windows-sr2:
-    runs-on: [self-hosted, ra8ci-windows]
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - shell: powershell
-        run: "& 'C:\\Program Files\\benchci\\benchci.exe' emulator-windows"
-
   lint:
-    runs-on: [self-hosted, ra8ci-linux]
+    runs-on: ra8ci-linux
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: benchci emulator-lint
 
+  suites:
+    runs-on: ra8ci-linux
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: benchci emulator-suites
+
   public-clients:
-    runs-on: [self-hosted, ra8ci-linux]
+    runs-on: ra8ci-linux
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: benchci emulator-debug-conformance
 
   provisioning:
-    runs-on: [self-hosted, ra8ci-linux]
+    runs-on: ra8ci-linux
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: benchci emulator-provisioning
+
+  windows-sr2:
+    needs: [lint, suites, public-clients, provisioning]
+    runs-on: ra8ci-windows
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: "& 'C:\\Program Files\\benchci\\benchci.exe' emulator-windows"
