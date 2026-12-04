@@ -1,9 +1,9 @@
-# Current signed A/B boot fixture (RA8EMU-1271)
+# Current signed A/B boot fixture
 
 This fixture executes the current target firmware's software verification and
 copy-to-run gate inside the emulator. It does not qualify an immutable ROM/FSBL,
 RSIP silicon, provisioning ceremony, or durable anti-rollback storage. The
-historical RA8EMU-776 fixture in the parent directory remains unchanged.
+historical fixture in the parent directory remains unchanged.
 
 ## Source and build identity
 
@@ -11,8 +11,7 @@ Firmware source: `ra8-firmware` commit
 `506703b68104c4fa630a08ba3c12b457e0da8ef1`, the fetched `origin/dev` on
 2026-11-15. The build used a disposable clone; no source or key in the
 maintainer's working firmware checkout was changed or consumed. Initial
-emulator test baseline: `f776b646`; the final emulator commit and executed test
-results belong on RA8EMU-1271 and its PR.
+emulator test baseline: `f776b646`.
 
 `provenance.json` records full SHA-256 hashes of the original and built boot
 entry, ROT verifier, launch gate, signer, CMake recipe and dependency pins. It
@@ -46,9 +45,9 @@ standalone firmware CMake entry currently builds without repair.
 
 ## Disposable identities and signed images
 
-The two private scalars are derived from public ASCII test labels by SHA-256:
-`RA8EMU-1271-TEST-root` and `RA8EMU-1271-TEST-wrong-root`. They are deliberately
-reconstructible TEST material, never production secrets or identities. The
+The two private scalars are derived by SHA-256 from
+fixed public ASCII test labels in `rebuild.py`. They are deliberately
+reconstructible test material, never production secrets or identities. The
 reproducer creates temporary EC key files, signs only these fixture bodies,
 and deletes the private files on exit. It never invokes the provisioning
 ceremony or opens a personal signing key.

@@ -1,4 +1,4 @@
-## Debugging the emulator from your IDE (RA8EMU-1155)
+## Debugging the emulator from your IDE
 
 Start the emulator daemon with discovery enabled. It publishes a per-user
 RPC address and a loopback GDB port for its loaded session. `ctl` reads that

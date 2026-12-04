@@ -1,4 +1,4 @@
-`gauge_poll.elf` is the RA8EMU-212 hot-plug fixture: a Cortex-M85 RA8 image
+`gauge_poll.elf` is the hot-plug fixture: a Cortex-M85 RA8 image
 linked at MRAM `0x02000000` that polls the MAX17048 fuel gauge forever.
 
 Each poll is one address-only write to `0x36` on RIIC channel 1 (the board's

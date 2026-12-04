@@ -1,4 +1,4 @@
-`blink.elf` is the RA8EMU-811 LED fixture: a Cortex-M85 RA8 image linked at
+`blink.elf` is the LED fixture: a Cortex-M85 RA8 image linked at
 MRAM `0x02000000` that blinks LED1 (blue, P600, LED index 0) twice and then
 parks in a loop.
 
@@ -18,7 +18,7 @@ zig build-obj -target thumb-freestanding-eabihf -mcpu=cortex_m85 -O ReleaseSmall
 zig cc -target thumb-freestanding-eabihf -mcpu=cortex_m85 -nostdlib -Wl,--build-id=none -Wl,--gc-sections -Wl,-s -Wl,-e,Reset_Handler -Wl,-z,max-page-size=4 -Wl,-T,gpio.ld blink.o -o blink.elf
 ```
 
-`buttons.elf` is the RA8EMU-814 switch fixture, built the same way from
+`buttons.elf` is the switch fixture, built the same way from
 `buttons.zig`. It mirrors SW1 (P009, active low, read through PORT0's PCNTR2
 at `0x40400004`) onto LED1, so a press on the board's input script shows up as
 `led_changed` 0x100 on the session topic and the script's release as 0x000.

@@ -1,4 +1,4 @@
-`touch.elf` is the RA8EMU-812 touch fixture: a Cortex-M85 RA8 image linked at
+`touch.elf` is the touch fixture: a Cortex-M85 RA8 image linked at
 MRAM `0x02000000` that reads the GT911 touch controller (`0x5D`) over the I3C
 channel at `0x4035F000` in legacy I2C mode, after clearing the channel's
 module stop (MSTPCRB bit 4, `0x40203004`).

@@ -1,6 +1,6 @@
 # Polled SCI8 host-input fixture
 
-`echo.elf` is the RA8EMU-725 Cortex-M85 fixture built from `echo.zig` and
+`echo.elf` is a minimal Cortex-M85 fixture built from `echo.zig` and
 `echo.ld` in this directory. It clears only SCI8's module-stop bit
 (MSTPCRB bit 23), enables RE/TE, then polls CSR.RDRF and echoes RDR bytes
 to TDR. It records the number of consumed bytes at SRAM `0x22000100`.

@@ -1,5 +1,4 @@
-`tone.elf` is the RA8EMU-650 fixture, the end-to-end check for `--audio-out`
-(RA8EMU-570). It is a freestanding Cortex-M85 image linked at MRAM
+`tone.elf` is the end-to-end audio fixture for `--audio-out`. It is a freestanding Cortex-M85 image linked at MRAM
 `0x02000000`, written in Zig, so it needs no C and no Arm GCC.
 
 `tone.zig` cancels SSIE0's module stop (MSTPCRC bit 8), then brings SSIE0

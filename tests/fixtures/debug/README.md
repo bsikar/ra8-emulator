@@ -20,5 +20,4 @@ peripheral image enables SCI1 Simple-SPI, queues three idle receive bytes
 (`0xff`) through firmware writes, and pauses at a label before draining
 them. The GDB test reads RDR twice and then checks the guest's three drain
 values and final empty status, proving debugger reads preserve queued data.
-Register addresses and setup follow the SCI and MSTP model tests; hardware
-references are indexed by RA8EMU-A-30.
+Register addresses and setup follow the SCI and MSTP model tests.

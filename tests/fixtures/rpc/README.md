@@ -1,6 +1,6 @@
 # RPC qualification peer
 
-`version_mismatch.py` is a synthetic peer written for RA8EMU-1255. It reads a
+`version_mismatch.py` is a synthetic peer for protocol-version mismatch tests. It reads a
 real client hello, responds with the same magic and a different protocol
 version, and verifies the client's version-mismatch fault. No firmware or
 manufacturer binary is included.

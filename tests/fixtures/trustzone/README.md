@@ -1,8 +1,8 @@
 `tz_nsc_cgc_usb.elf` (Secure) and `tz_nsc_cgc_usb_ns.elf` (Non-secure) are the
 two halves of ra8-firmware's TrustZone example
 (`examples/ek_ra8d2/hil_needs_revalidation/tz_nsc_cgc_usb`), built at
-ra8-firmware `6196bf4` (RA8FW-626 boot profile + RA8FW-691 GOT in MRAM) and
-stripped of debug sections. They are the RA8EMU-293 fixture: one run loads
+ra8-firmware `6196bf4` (boot profile + GOT in MRAM) and
+stripped of debug sections. They are the TrustZone NSC fixture: one run loads
 both, the Secure boot BLXNSes into the Non-secure image, and the Non-secure
 side calls the three NSC CGC veneers through their SG stubs and gets back.
 
@@ -35,7 +35,7 @@ If the image is rebuilt, re-read the four addresses above and update
 `tests/interfaces/cli/tz_pair_test.zig`.
 
 `cpu1_pingpong_ipc.elf` and `cpu1_pingpong_ipc_cpu1.elf` are the two-core
-RA8EMU-507 fixture, built from ra8-firmware `7806ccf` and stripped of debug
+IPC fixture, built from ra8-firmware `7806ccf` and stripped of debug
 sections. The Secure CPU0 image includes its Non-secure half at the RA8 IDAU's
 `0x1208_0000` alias. `tests/chip/core/second/zig/run_test.zig` runs both cores,
 proves CPU0 reaches that target, and checks that the externally reported CFSR,

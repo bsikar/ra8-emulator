@@ -13,5 +13,4 @@ cmake --build build
 
 It is the image with every section kind the memory-layout view places: code,
 read-only, `.data` stored in MRAM and run in SRAM, `.bss`, and a `.noinit`
-section at the top of SRAM (0x220FFF00). The section table test (RA8EMU-783)
-checks it against `arm-none-eabi-objdump -h`.
+section at the top of SRAM (0x220FFF00). The section table test checks it against `arm-none-eabi-objdump -h`.

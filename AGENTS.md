@@ -6,7 +6,7 @@ writing code here.
 
 ## Layout
 
-ADR 0004 (knowledge base article RA8EMU-A-2) sets the layout. The chip is a
+The module dependency table below sets the layout. The chip is a
 standalone library, the board library uses the chip plus pluggable
 components, and the CLI uses one embedding API. The browser GUI uses WebSocket RPC.
 Each Zig library and the CLI application is a named build module.
@@ -52,8 +52,7 @@ socket), and the application fills it from `ra8_host`. `src/root.zig` is the
 library and nothing else: no file paths, no CLI, no GUI. Scaffolding (hello
 windows, spikes) does not stay in the tree or the build.
 
-The tree moved to this layout in the order ADR 0004 gives (epic RA8EMU-985).
-New code goes where the ADR puts it.
+Keep this module layout; new code belongs in the layer matching its dependencies.
 
 Inside a module, relative imports down or sideways in the same subtree are
 fine. A `../` that leaves the subtree goes through the module root instead.
@@ -82,24 +81,13 @@ mirrored by `tests/chip/vendor/<vendor>/` and `tests/board/vendor/<vendor>/`.
 
 There is no `@cImport` in the tree and no SDL or translate-c dependency.
 
-## Documentation and tickets
+## Documentation
 
-Tickets (`RA8EMU-N`) and the knowledge base (`RA8EMU-A-N`: design docs, ADRs
-and engineering notes, with RA8EMU-A-1 as the index) live on the maintainer's
-internal YouTrack instance. It is private: cloning this repository gives no
-access to it. An agent without access treats those IDs as plain references.
-It never tries to reach the maintainer's instance, guess its address, or look
-the IDs up on some other YouTrack. It works from the code, the tests and this
-file, and asks the maintainer when it needs a ticket's context. Cite tickets
-and articles by ID, never by URL or host.
-
-None of that belongs in the repository. It keeps only what code, tests or
-tools read: README.md, this file, fixture provenance READMEs under
-`tests/fixtures/`, and test goldens such as `tools/*_expected.md` and
-`tests/chip/core/cpu/conformance/coverage.md`.
-
-For hardware facts, query RA8EMU-A-30 first: it indexes the complete searchable
-RA8D2/RA8P1 datasheets, M85/M33/NPU summaries, source revisions and package limits.
+The repository keeps only what code, tests, tools, or users read:
+`README.md`, this file, fixture provenance READMEs under `tests/fixtures/`, and
+test goldens such as `tools/*_expected.md` and
+`tests/chip/core/cpu/conformance/coverage.md`. Design records and hardware
+reference notes are maintained separately by the maintainer.
 
 ## One file, one purpose
 

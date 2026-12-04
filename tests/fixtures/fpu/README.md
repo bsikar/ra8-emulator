@@ -1,4 +1,4 @@
-This PT_LOAD image is the FPU corpus fixture (RA8EMU-143). It is a
+This PT_LOAD image is the FPU corpus fixture. It is a
 Cortex-M85 RA8 image linked at MRAM `0x02000000`. The reset handler turns on
 CP10 and CP11 in CPACR, then calls `main`.
 
@@ -50,7 +50,7 @@ VMUL, VDIV, VSQRT and VFMA plus FZ16. Each operation stores its result and
 swapping in `fp_modes`. `fp_modes_corpus_test.zig` boots it and compares
 against the DDI0553 words in `fp_modes_vectors.zig`.
 
-`lob.zig` is the low-overhead-loop corpus (RA8EMU-232). For trip counts 0,
+`lob.zig` is the low-overhead-loop corpus. For trip counts 0,
 1, 3, 4, 5, 16, 17, 37 and 64 (read back from SRAM so nothing folds) it runs
 word and byte sums, a word add, a halfword scale, a halfword dot product and
 a word hash. LLVM only turns these into DLSTP.8/.16/.32 with LETP, plain LE
@@ -59,7 +59,7 @@ loops and Helium bodies at `-O ReleaseFast` with MVE on, so build it with
 second command, swapping in `lob`. `lob_corpus_test.zig` boots it on the
 Zig core and compares against the host-worked words in `lob_vectors.zig`.
 
-`dsp.zig` is the Helium DSP corpus (RA8EMU-116). For trip counts 0, 1, 7,
+`dsp.zig` is the Helium DSP corpus. For trip counts 0, 1, 7,
 8, 9, 31 and 64 (read back from SRAM) it runs CMSIS-DSP shaped kernels: q15
 and q31 dot products, q15 and q7 saturating adds, a q31 scale, a q15 max,
 an 8-tap q15 FIR and a fused f32 dot product, storing eight words per count.
@@ -67,7 +67,7 @@ Build it like `lob` (`M=cortex_m85+mve_fp+fp_armv8d16+fullfp16`,
 `-O ReleaseFast`), swapping in `dsp`. `dsp_corpus_test.zig` boots it on the
 Zig core and compares against the host-worked words in `dsp_vectors.zig`.
 
-`nnf.zig` is the TFLM / CMSIS-NN float corpus (RA8EMU-321). For trip counts
+`nnf.zig` is the TFLM / CMSIS-NN float corpus. For trip counts
 0, 1, 5, 8, 13 and 32 (read back from SRAM) it runs float kernel shapes: a
 fused fully-connected layer, element-wise add and mul with ReLU, a max, int8
 dequantize, round-to-nearest requantize, F16 fused dot products (one after
@@ -76,4 +76,4 @@ per count. Build it like `lob`, swapping in `nnf`. `nnf_corpus_test.zig`
 boots it on the Zig core and compares against the host-worked words in
 `nnf_vectors.zig`. The dequantize scale is 9/128 on purpose: with a power of
 two, LLVM folds the multiply into a fixed-point VCVT whose
-fraction-bit count does not match the source (see RA8EMU-321).
+fraction-bit count does not match the source.

@@ -1,4 +1,4 @@
-This PT_LOAD image is the external-memory sizing fixture (RA8EMU-755) for
+This PT_LOAD image is the external-memory sizing fixture for
 `ra8_emulator sweep --elf`. It is a Cortex-M85 RA8 image linked at MRAM
 `0x02000000`, built from `ext_stream.zig` with the FPU fixtures' startup and
 link script.

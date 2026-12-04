@@ -2,8 +2,7 @@
 
 `scan.bin` (233600 bytes, 73 SPI transactions of 1600-byte TX + 1600-byte RX,
 sha256 `dcc911a7c518fa0e02fb0eb5175485f1be18f938ed7d58f5a4b32d985b8a795f`) is a
-real hardware capture of one ESP32-C6 Wi-Fi scan exchange on the EK-RA8D2
-bench (RA8EMU-599 / RA8FW-609).
+real hardware capture of one ESP32-C6 Wi-Fi scan exchange on the EK-RA8D2 board.
 
 ## Bench setup
 
