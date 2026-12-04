@@ -113,7 +113,7 @@ def execute(args):
     oracle = json.loads(args.oracle.read_text(encoding="utf-8"))
     validate_images(args, oracle)
     version = subprocess.check_output([str(args.gdb), "--version"], text=True,
-                                     encoding="utf-8", errors="replace", timeout=10).splitlines()[0]
+                                     encoding="utf-8", errors="replace", timeout=30).splitlines()[0]
     if args.expected_gdb_version and args.expected_gdb_version not in version:
         raise ValueError("actual GDB version does not match requested pin: " + version)
     results = []
