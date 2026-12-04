@@ -40,7 +40,6 @@ jobs:
       - run: benchci emulator-provisioning
 
   windows-sr2:
-    needs: [lint, suites, public-clients, provisioning]
     runs-on: ra8ci-windows
     timeout-minutes: 60
     steps:
