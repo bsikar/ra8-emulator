@@ -3,9 +3,13 @@ name: benchci
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [dev, main]
   pull_request:
-    branches: [main]
+    branches: [dev, main]
+
+concurrency:
+  group: benchci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -15,34 +19,34 @@ jobs:
     runs-on: ra8ci-linux
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: benchci emulator-lint
 
   suites:
     runs-on: ra8ci-linux
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: benchci emulator-suites
 
   public-clients:
     runs-on: ra8ci-linux
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: benchci emulator-debug-conformance
 
   provisioning:
     runs-on: ra8ci-linux
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: benchci emulator-provisioning
 
   windows-sr2:
     runs-on: ra8ci-windows
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - shell: powershell
         run: "& 'C:\\Program Files\\benchci\\benchci.exe' emulator-windows"
