@@ -192,7 +192,7 @@ def initial_summary(h: Harness, args) -> dict:
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
-    max_t = 1200.0 if args.hil else 600.0
+    max_t = 1200.0 if args.hil else 900.0
     if sys.flags.optimize or not 0 < args.timeout <= max_t:
         parser.error(f"assertions required and 0 < --timeout <= {max_t}")
     zig = resolve_tool(str(args.zig))

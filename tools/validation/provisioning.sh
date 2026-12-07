@@ -5,6 +5,10 @@
 # emulator-provisioning (RA8CI-190, RA8EMU-1383).
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/validation/lib.sh
+source "${script_dir}/lib.sh"
+
 zig_jobs=()
 if [ -n "${RA8_ZIG_JOBS:-}" ]; then
     zig_jobs=("$RA8_ZIG_JOBS")
@@ -63,12 +67,9 @@ rm -rf "$out_root"
 mkdir -p "$out_root"
 
 archive_path="${RA8_ZIG_ARCHIVE:-$out_root/zig-${host_name}-0.17.0.${archive_ext}}"
-if [ ! -f "$archive_path" ]; then
-    mirror_url="https://github.com/bsikar/ra8-emulator/releases/download/toolchain-zig-0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
-    upstream_url="https://ziglang.org/download/0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
-    curl -fsSL --retry 3 -o "$archive_path" "$mirror_url" || curl -fsSL --retry 3 -o "$archive_path" "$upstream_url"
-fi
-(cd "$(dirname "$archive_path")" && printf '%s  %s\n' "$expected_sha" "$(basename "$archive_path")" | sha256sum -c -)
+mirror_url="https://github.com/bsikar/ra8-emulator/releases/download/toolchain-zig-0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
+upstream_url="https://ziglang.org/download/0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
+fetch_verified_archive "$expected_sha" "$archive_path" "$mirror_url" "$upstream_url"
 
 phase() {
     echo "=== provisioning: $1 ==="
@@ -77,10 +78,10 @@ phase() {
 emulator="zig-out/bin/ra8_emulator${exe_suffix}"
 
 phase "toolchain provisioning and ownership unit tests"
-zig build ra8_host_tests "${zig_jobs[@]}" -Dtest-filter=host.toolchain
+zig_retry build ra8_host_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=host.toolchain
 
 phase "build emulator (ReleaseFast)"
-zig build "${zig_jobs[@]}" -Doptimize=ReleaseFast
+zig_retry build ${zig_jobs[@]+"${zig_jobs[@]}"} -Doptimize=ReleaseFast
 
 phase "baseline installation and managed CLI builds"
 "$python_bin" -B tools/provision_smoke/run.py \

@@ -143,3 +143,173 @@ test "archive verify and walk reject tampered bytes symlinks reparse attributes 
         }, &tree));
     }
 }
+
+const MockServer = struct {
+    io: std.Io,
+    listener: std.Io.net.Server,
+    responses: []const []const u8,
+    served: std.atomic.Value(usize) = .init(0),
+    thread: ?std.Thread = null,
+
+    fn start(io: std.Io, responses: []const []const u8) !MockServer {
+        const listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{ .reuse_address = true });
+        return .{ .io = io, .listener = listener, .responses = responses };
+    }
+
+    fn spawn(self: *MockServer) !void {
+        self.thread = try std.Thread.spawn(.{}, serveLoop, .{self});
+    }
+
+    fn deinit(self: *MockServer) void {
+        if (self.thread) |t| t.join();
+        self.listener.deinit(self.io);
+    }
+
+    fn url(self: *const MockServer, allocator: std.mem.Allocator, path: []const u8) ![]u8 {
+        return std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}{s}", .{
+            self.listener.socket.address.getPort(),
+            path,
+        });
+    }
+
+    fn serveLoop(self: *MockServer) void {
+        for (self.responses) |raw| {
+            var stream = self.listener.accept(self.io) catch return;
+            defer stream.close(self.io);
+            var in_buf: [2048]u8 = undefined;
+            var out_buf: [2048]u8 = undefined;
+            var r = stream.reader(self.io, &in_buf);
+            var w = stream.writer(self.io, &out_buf);
+            var http_srv = std.http.Server.init(&r.interface, &w.interface);
+            _ = http_srv.receiveHead() catch {};
+            w.interface.writeAll(raw) catch return;
+            w.interface.flush() catch return;
+            _ = self.served.fetchAdd(1, .seq_cst);
+        }
+    }
+};
+
+fn buildHttpResponse(allocator: std.mem.Allocator, status_line: []const u8, headers: []const u8, body: []const u8) ![]u8 {
+    return std.fmt.allocPrint(allocator, "HTTP/1.1 {s}\r\nContent-Length: {d}\r\nConnection: close\r\n{s}\r\n{s}", .{
+        status_line,
+        body.len,
+        headers,
+        body,
+    });
+}
+
+test "archive download retries transient 503 and follows redirects with streaming verification" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const payload = try buildZip(allocator, &.{.{ .name = "zig-test/ok.txt", .data = "verified-download" }});
+    defer allocator.free(payload);
+    const hash = toolchain.digest.bytes(payload);
+
+    const r503 = try buildHttpResponse(allocator, "503 Service Unavailable", "", "busy");
+    defer allocator.free(r503);
+    const r302 = try buildHttpResponse(allocator, "302 Found", "Location: /final.zip\r\n", "");
+    defer allocator.free(r302);
+    const r200 = try buildHttpResponse(allocator, "200 OK", "", payload);
+    defer allocator.free(r200);
+
+    var server = try MockServer.start(io, &.{ r503, r302, r200 });
+    try server.spawn();
+    defer server.deinit();
+
+    const url = try server.url(allocator, "/start.zip");
+    defer allocator.free(url);
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const out = try temp.dir.createFile(io, ".archive", .{ .read = true, .truncate = true });
+    defer out.close(io);
+
+    const artifact: toolchain.artifact.Artifact = .{
+        .host = "x86_64-windows",
+        .url = url,
+        .sha256 = &hash,
+        .archive_bytes = payload.len,
+        .executable = "zig-test/zig.exe",
+    };
+    try toolchain.archive.downloadWithPolicy(allocator, io, artifact, out, .{
+        .retry_delays_ms = &.{ 5, 5 },
+    });
+    try toolchain.archive.verify(io, out, artifact);
+    try std.testing.expectEqual(@as(usize, 3), server.served.load(.seq_cst));
+}
+
+test "archive download falls back from failing mirror to upstream and rejects 404 or bad hash" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const payload = try buildZip(allocator, &.{.{ .name = "zig-test/ok.txt", .data = "upstream-ok" }});
+    defer allocator.free(payload);
+    const hash = toolchain.digest.bytes(payload);
+
+    const r404 = try buildHttpResponse(allocator, "404 Not Found", "", "missing");
+    defer allocator.free(r404);
+    const r200 = try buildHttpResponse(allocator, "200 OK", "", payload);
+    defer allocator.free(r200);
+
+    var mirror = try MockServer.start(io, &.{r404});
+    try mirror.spawn();
+    defer mirror.deinit();
+    var upstream = try MockServer.start(io, &.{r200});
+    try upstream.spawn();
+    defer upstream.deinit();
+
+    const mirror_url = try mirror.url(allocator, "/mirror.zip");
+    defer allocator.free(mirror_url);
+    const upstream_url = try upstream.url(allocator, "/upstream.zip");
+    defer allocator.free(upstream_url);
+
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const out = try temp.dir.createFile(io, ".archive", .{ .read = true, .truncate = true });
+    defer out.close(io);
+
+    const artifact: toolchain.artifact.Artifact = .{
+        .host = "x86_64-windows",
+        .url = upstream_url,
+        .sha256 = &hash,
+        .archive_bytes = payload.len,
+        .executable = "zig-test/zig.exe",
+    };
+    try toolchain.archive.downloadWithPolicy(allocator, io, artifact, out, .{
+        .mirror_url = mirror_url,
+        .retry_delays_ms = &.{ 5, 5 },
+    });
+    try toolchain.archive.verify(io, out, artifact);
+    try std.testing.expectEqual(@as(usize, 1), mirror.served.load(.seq_cst));
+    try std.testing.expectEqual(@as(usize, 1), upstream.served.load(.seq_cst));
+
+    const bad_body = try allocator.dupe(u8, payload);
+    defer allocator.free(bad_body);
+    bad_body[0] ^= 0xff;
+    const r200_bad = try buildHttpResponse(allocator, "200 OK", "", bad_body);
+    defer allocator.free(r200_bad);
+
+    var bad_server = try MockServer.start(io, &.{ r404, r200_bad });
+    try bad_server.spawn();
+    defer bad_server.deinit();
+    const bad_url = try bad_server.url(allocator, "/bad.zip");
+    defer allocator.free(bad_url);
+    const bad_artifact: toolchain.artifact.Artifact = .{
+        .host = "x86_64-windows",
+        .url = bad_url,
+        .sha256 = &hash,
+        .archive_bytes = payload.len,
+        .executable = "zig-test/zig.exe",
+    };
+    try std.testing.expectError(
+        error.ArchiveDownloadRefused,
+        toolchain.archive.downloadWithPolicy(allocator, io, bad_artifact, out, .{
+            .retry_delays_ms = &.{ 5, 5 },
+        }),
+    );
+    try std.testing.expectError(
+        error.ArchiveHashMismatch,
+        toolchain.archive.downloadWithPolicy(allocator, io, bad_artifact, out, .{
+            .retry_delays_ms = &.{ 5, 5 },
+        }),
+    );
+    try std.testing.expectEqual(@as(usize, 2), bad_server.served.load(.seq_cst));
+}

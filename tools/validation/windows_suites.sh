@@ -8,10 +8,17 @@
 # run. Set RA8_ZIG_JOBS=-j1 to cap build parallelism on tight-memory hosts.
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/validation/lib.sh
+source "${script_dir}/lib.sh"
+
 zig_jobs=()
 if [ -n "${RA8_ZIG_JOBS:-}" ]; then
     zig_jobs=("$RA8_ZIG_JOBS")
 fi
+
+sr2_tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$sr2_tmp_dir"' EXIT
 
 phase() {
     echo "=== windows-sr2: $1 ==="
@@ -34,15 +41,19 @@ bin_hash() {
 }
 
 log_path() {
-    printf '%s/sr2-%s.log' "$(mktemp -d)" "$1"
+    printf '%s/sr2-%s.log' "$sr2_tmp_dir" "$1"
 }
 
 run_history_suite() {
     # $1: build profile label, remaining arguments: extra zig build flags
+    if [ "$#" -lt 1 ]; then
+        echo "usage: run_history_suite PROFILE [ZIG_FLAGS...]" >&2
+        return 2
+    fi
     local profile="$1"
     shift
     rm -rf zig-out
-    zig build ra8_host_tests-exe "${zig_jobs[@]}" -Dtest-filter=host.history.session_test "$@"
+    zig_retry build ra8_host_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=host.history.session_test ${@+"$@"}
     echo "binary_sha256=$(bin_hash)"
     local log
     log="$(log_path "$profile")"
@@ -60,7 +71,7 @@ run_history_suite() {
 }
 
 phase "socket regression suites"
-zig build ra8_host_tests-exe "${zig_jobs[@]}" -Dtest-filter=host.sock
+zig_retry build ra8_host_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=host.sock
 host_tests
 
 phase "host history session suite (Debug)"

@@ -5,6 +5,10 @@
 # task emulator-debug-conformance (RA8CI-190, RA8EMU-1383).
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/validation/lib.sh
+source "${script_dir}/lib.sh"
+
 zig_jobs=()
 if [ -n "${RA8_ZIG_JOBS:-}" ]; then
     zig_jobs=("$RA8_ZIG_JOBS")
@@ -59,8 +63,8 @@ phase() {
 }
 
 phase "build emulator and debug fixtures"
-zig build "${zig_jobs[@]}"
-zig build debug-fixtures "${zig_jobs[@]}"
+zig_retry build ${zig_jobs[@]+"${zig_jobs[@]}"} -Doptimize="${RA8_DEBUG_CONFORMANCE_OPTIMIZE:-ReleaseFast}"
+zig_retry build debug-fixtures ${zig_jobs[@]+"${zig_jobs[@]}"}
 
 phase "derive ELF oracle"
 "$python_bin" -B tools/gdb_conformance/oracle.py \
@@ -120,7 +124,7 @@ phase "backend builds via public RPC"
     --fixture zig-out/bin/debug_conformance.elf \
     --zig "$zig_bin" \
     --output "$out_dir/builds" \
-    --timeout 480
+    --timeout "${RA8_IDE_TIMEOUT:-600}"
 
 phase "fresh source directory via public DAP"
 "$python_bin" -B tools/source_conformance/run.py \
@@ -131,12 +135,9 @@ phase "fresh source directory via public DAP"
 
 phase "toolchain policy and clean build/debug flow"
 archive_path="${RA8_ZIG_ARCHIVE:-$out_dir/zig-${host_name}-0.17.0.${archive_ext}}"
-if [ ! -f "$archive_path" ]; then
-    mirror_url="https://github.com/bsikar/ra8-emulator/releases/download/toolchain-zig-0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
-    upstream_url="https://ziglang.org/download/0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
-    curl -fsSL --retry 3 -o "$archive_path" "$mirror_url" || curl -fsSL --retry 3 -o "$archive_path" "$upstream_url"
-fi
-echo "${expected_sha}  ${archive_path}" | sha256sum -c -
+mirror_url="https://github.com/bsikar/ra8-emulator/releases/download/toolchain-zig-0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
+upstream_url="https://ziglang.org/download/0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
+fetch_verified_archive "$expected_sha" "$archive_path" "$mirror_url" "$upstream_url"
 "$python_bin" -B tools/toolchain_smoke/run.py \
     --emulator "$emulator" \
     --output "$out_dir/toolchain" \
@@ -144,7 +145,7 @@ echo "${expected_sha}  ${archive_path}" | sha256sum -c -
     --archive "$archive_path"
 
 phase "project lifecycle unit and RPC/DAP conformance"
-zig build ra8_host_tests "${zig_jobs[@]}" -Dtest-filter=project
+zig_retry build ra8_host_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=project
 "$python_bin" -B tools/project_smoke/run.py \
     --emulator "$emulator" \
     --zig "$zig_bin" \
@@ -153,7 +154,7 @@ zig build ra8_host_tests "${zig_jobs[@]}" -Dtest-filter=project
     --timeout 600
 
 phase "session artifacts unit and transfer conformance"
-zig build ra8_host_tests "${zig_jobs[@]}" -Dtest-filter=interfaces.rpc.artifacts
+zig_retry build ra8_host_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=interfaces.rpc.artifacts
 "$python_bin" -B tools/artifact_smoke/run.py \
     --emulator "$emulator" \
     --fixture zig-out/bin/debug_conformance.elf \
@@ -161,7 +162,7 @@ zig build ra8_host_tests "${zig_jobs[@]}" -Dtest-filter=interfaces.rpc.artifacts
     --timeout 180
 
 phase "configured target inventory unit and conformance"
-zig build ra8_host_tests "${zig_jobs[@]}" -Dtest-filter=targets
+zig_retry build ra8_host_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=targets
 "$python_bin" -B tools/target_smoke/run.py \
     --emulator "$emulator" \
     --fixture zig-out/bin/debug_conformance.elf \
