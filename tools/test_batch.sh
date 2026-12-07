@@ -13,8 +13,8 @@ if [ "$#" -ne 2 ]; then
     exit 2
 fi
 seconds=${RA8_TEST_TIMEOUT_SECONDS:-800}
-if [[ ! $seconds =~ ^[1-9][0-9]{0,2}$ ]] || (( seconds > 800 )); then
-    echo "RA8_TEST_TIMEOUT_SECONDS must be an integer from 1 to 800" >&2
+if [[ ! $seconds =~ ^[1-9][0-9]{0,3}$ ]] || (( seconds > 3600 )); then
+    echo "RA8_TEST_TIMEOUT_SECONDS must be an integer from 1 to 3600" >&2
     exit 2
 fi
 # Checked before realpath: Darwin's fails on a missing file, GNU's does not.
@@ -28,6 +28,7 @@ log=$2
 # Open once, before starting the suite, so an unwritable log cannot lose results.
 exec 3>>"$log"
 printf '\nSTART %s binary=%s timeout=%ss\n' "$(date -u +%FT%TZ)" "$binary" "$seconds" >&3
+# shellcheck disable=SC2329
 finish() {
     local status=$? result=FAILED
     case $status in

@@ -2,9 +2,18 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+TRANSIENT_FETCH_RE = re.compile(
+    r"unable to fetch|HTTP (?:429|500|502|503|504)|504 Gateway|502 Bad Gateway|503 Service|"
+    r"ConnectionTimedOut|TemporaryNameServerFailure|ConnectionRefused|NetworkUnreachable|"
+    r"HttpConnectionClosing|EndOfStream|BrokenPipe|Tls|timed out",
+    re.IGNORECASE,
+)
 
 from baseline import compare, findings, load, save
 
@@ -26,8 +35,21 @@ def report(zig, includes=()):
         if usable != entries:
             print(f"lint: analysis child skips {len(entries) - len(usable)} unavailable PATH entries", file=sys.stderr)
         environment["PATH"] = os.pathsep.join(usable)
-    result = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, timeout=600)
-    if result.returncode:
+    delays = (2, 4)
+    result = None
+    for attempt in range(len(delays) + 1):
+        result = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, timeout=600)
+        if result.returncode == 0:
+            break
+        stderr_text = result.stderr.decode("utf-8", errors="replace")
+        if attempt < len(delays) and TRANSIENT_FETCH_RE.search(stderr_text):
+            print(
+                f"lint: transient Zig dependency fetch error (attempt {attempt + 1}/{len(delays) + 1}); "
+                f"retrying in {delays[attempt]}s",
+                file=sys.stderr,
+            )
+            time.sleep(delays[attempt])
+            continue
         sys.stderr.buffer.write(result.stderr)
         raise RuntimeError(f"linter failed with exit {result.returncode}")
     document = json.loads(result.stdout)

@@ -72,3 +72,50 @@ class BaselineTests(unittest.TestCase):
                 findings(document, root)
             with self.assertRaises(ValueError):
                 findings(document, root / "other")
+
+
+class ReportRetryTests(unittest.TestCase):
+    def test_report_retries_transient_fetch_and_preserves_cache(self):
+        import os
+        import subprocess
+        from unittest import mock
+        import run
+
+        calls = []
+
+        def fake_run(command, cwd=None, env=None, capture_output=True, timeout=600):
+            calls.append((command, env.get("ZIG_GLOBAL_CACHE_DIR")))
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(
+                    command, 1, b"",
+                    b"error: unable to fetch 'https://example.invalid/zlinter.tar.gz': HTTP 504 Gateway Timeout\n",
+                )
+            return subprocess.CompletedProcess(command, 0, b'{"status": "success", "results": []}', b"")
+
+        with mock.patch.dict(os.environ, {"ZIG_GLOBAL_CACHE_DIR": "/prewarmed/zig-cache"}):
+            with mock.patch.object(run.subprocess, "run", side_effect=fake_run), \
+                 mock.patch.object(run.time, "sleep") as sleep_mock:
+                doc = run.report("/usr/bin/zig")
+        self.assertEqual("success", doc["status"])
+        self.assertEqual(2, len(calls))
+        self.assertEqual("/prewarmed/zig-cache", calls[0][1])
+        self.assertEqual("/prewarmed/zig-cache", calls[1][1])
+        sleep_mock.assert_called_once_with(2)
+
+    def test_report_does_not_retry_compile_errors(self):
+        import subprocess
+        from unittest import mock
+        import run
+
+        calls = []
+
+        def fake_run(command, cwd=None, env=None, capture_output=True, timeout=600):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 1, b"", b"error: expected ';' after statement\n")
+
+        with mock.patch.object(run.subprocess, "run", side_effect=fake_run), \
+             mock.patch.object(run.time, "sleep") as sleep_mock:
+            with self.assertRaises(RuntimeError):
+                run.report("/usr/bin/zig")
+        self.assertEqual(1, len(calls))
+        sleep_mock.assert_not_called()

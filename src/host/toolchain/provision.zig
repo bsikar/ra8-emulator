@@ -189,7 +189,47 @@ fn install(
     open = false;
     // No mutable selector or marker authorizes a generation: only this complete
     // directory rename publishes it. Older pinned generations stay untouched.
-    try parent_dir.rename(stage_name, parent_dir, artifact.sha256, io);
+    try publishStage(io, parent_dir, stage_name, artifact.sha256);
+}
+
+pub const rename_retry_delays_ms = [_]u32{ 50, 100, 200, 400, 800, 1600 };
+
+const StageRenameContext = struct {
+    parent_dir: std.Io.Dir,
+    stage_name: []const u8,
+    target_name: []const u8,
+    io: std.Io,
+
+    fn run(ctx: @This()) !void {
+        try ctx.parent_dir.rename(ctx.stage_name, ctx.parent_dir, ctx.target_name, ctx.io);
+    }
+};
+
+fn publishStage(io: std.Io, parent_dir: std.Io.Dir, stage_name: []const u8, target_name: []const u8) !void {
+    try renameWithRetry(io, builtin.os.tag == .windows, StageRenameContext{
+        .parent_dir = parent_dir,
+        .stage_name = stage_name,
+        .target_name = target_name,
+        .io = io,
+    }, StageRenameContext.run);
+}
+
+/// Retry transient Windows AccessDenied errors after smoke-testing zig.exe in stage.
+pub fn renameWithRetry(
+    io: std.Io,
+    retry_access_denied: bool,
+    context: anytype,
+    comptime rename_fn: anytype,
+) !void {
+    for (rename_retry_delays_ms) |delay_ms| {
+        rename_fn(context) catch |err| {
+            if (!retry_access_denied or err != error.AccessDenied) return err;
+            try std.Io.sleep(io, std.Io.Duration.fromMilliseconds(@intCast(delay_ms)), .awake);
+            continue;
+        };
+        return;
+    }
+    try rename_fn(context);
 }
 
 fn input(

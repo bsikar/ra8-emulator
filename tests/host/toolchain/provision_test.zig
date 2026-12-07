@@ -86,3 +86,55 @@ test "explicit absolute compiler symlinks resolve once and invalid winners never
         .backend_zig = @import("test_paths").compiler,
     }));
 }
+
+const RetryHarness = struct {
+    attempts: usize = 0,
+    fail_until: usize,
+    err: anyerror = error.AccessDenied,
+
+    fn call(self: *RetryHarness) !void {
+        self.attempts += 1;
+        if (self.attempts <= self.fail_until) return self.err;
+    }
+};
+
+test "renameWithRetry retries Windows AccessDenied up to bound and publishes stage dir" {
+    var transient: RetryHarness = .{ .fail_until = 3 };
+    try provision.renameWithRetry(std.testing.io, true, &transient, RetryHarness.call);
+    try std.testing.expectEqual(@as(usize, 4), transient.attempts);
+
+    var exhausted: RetryHarness = .{ .fail_until = provision.rename_retry_delays_ms.len + 1 };
+    try std.testing.expectError(
+        error.AccessDenied,
+        provision.renameWithRetry(std.testing.io, true, &exhausted, RetryHarness.call),
+    );
+    try std.testing.expectEqual(provision.rename_retry_delays_ms.len + 1, exhausted.attempts);
+
+    var disabled: RetryHarness = .{ .fail_until = 1 };
+    try std.testing.expectError(
+        error.AccessDenied,
+        provision.renameWithRetry(std.testing.io, false, &disabled, RetryHarness.call),
+    );
+    try std.testing.expectEqual(@as(usize, 1), disabled.attempts);
+
+    var non_retryable: RetryHarness = .{ .fail_until = 1, .err = error.PathAlreadyExists };
+    try std.testing.expectError(
+        error.PathAlreadyExists,
+        provision.renameWithRetry(std.testing.io, true, &non_retryable, RetryHarness.call),
+    );
+    try std.testing.expectEqual(@as(usize, 1), non_retryable.attempts);
+
+    var temp = std.testing.tmpDir(.{ .iterate = true });
+    defer temp.cleanup();
+    try temp.dir.createDir(std.testing.io, ".stage-test", .default_dir);
+    try temp.dir.writeFile(std.testing.io, .{ .sub_path = ".stage-test/marker.txt", .data = "ok" });
+    const DirCtx = struct {
+        dir: std.Io.Dir,
+        fn run(ctx: @This()) !void {
+            try ctx.dir.rename(".stage-test", ctx.dir, "published-gen", std.testing.io);
+        }
+    };
+    try provision.renameWithRetry(std.testing.io, true, DirCtx{ .dir = temp.dir }, DirCtx.run);
+    var published = try temp.dir.openDir(std.testing.io, "published-gen", .{});
+    published.close(std.testing.io);
+}

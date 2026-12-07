@@ -47,7 +47,9 @@ if [ "$(uname -s)" = Darwin ]; then
     [ "$(grep -c '^memory cap: none on Darwin$' "$log")" -eq 4 ]
 fi
 [ "$(grep -c "^memory=$cap\$" "$log")" -eq 4 ]
-for invalid in 0 801 99999999999999999999 abc 1.5; do
+run_status 0 env RA8_TEST_TIMEOUT_SECONDS=1800 bash "$runner" "$work/suite" "$log"
+run_status 0 env RA8_TEST_TIMEOUT_SECONDS=3600 bash "$runner" "$work/suite" "$log"
+for invalid in 0 3601 99999999999999999999 abc 1.5; do
     run_status 2 env RA8_TEST_TIMEOUT_SECONDS="$invalid" bash "$runner" "$work/suite" "$log"
 done
 run_status 2 bash "$runner" "$work/missing" "$log"

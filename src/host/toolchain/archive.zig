@@ -87,14 +87,115 @@ fn zip(cd: *std.Io.File.Reader, data: *std.Io.File.Reader, tree: *Tree) !void {
 }
 
 /// Setup is the only caller. No resolve/build path ever performs HTTP.
+pub const download_retry_delays_ms = [_]u32{ 1000, 2000 };
+
+pub const DownloadPolicy = struct {
+    mirror_url: ?[]const u8 = null,
+    mirror_timeout_seconds: i64 = 90,
+    upstream_timeout_seconds: i64 = 180,
+    retry_delays_ms: []const u32 = &download_retry_delays_ms,
+};
+
 pub fn download(gpa: std.mem.Allocator, io: std.Io, artifact: artifacts.Artifact, destination: std.Io.File) !void {
-    if (artifacts.mirrorUrl(artifact.host)) |mirror_url| {
-        downloadUrl(gpa, io, artifact, mirror_url, destination, 90) catch {
-            return downloadUrl(gpa, io, artifact, artifact.url, destination, 180);
+    return downloadWithPolicy(gpa, io, artifact, destination, .{
+        .mirror_url = artifacts.mirrorUrl(artifact.host),
+    });
+}
+
+pub fn downloadWithPolicy(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    artifact: artifacts.Artifact,
+    destination: std.Io.File,
+    policy: DownloadPolicy,
+) !void {
+    if (policy.mirror_url) |mirror_url| {
+        downloadUrlWithRetry(
+            gpa,
+            io,
+            artifact,
+            mirror_url,
+            destination,
+            policy.mirror_timeout_seconds,
+            policy.retry_delays_ms,
+        ) catch |err| {
+            std.log.warn("toolchain mirror download failed ({s}): {s}; falling back to upstream", .{
+                mirror_url,
+                @errorName(err),
+            });
+            return downloadUrlWithRetry(
+                gpa,
+                io,
+                artifact,
+                artifact.url,
+                destination,
+                policy.upstream_timeout_seconds,
+                policy.retry_delays_ms,
+            );
         };
         return;
     }
-    return downloadUrl(gpa, io, artifact, artifact.url, destination, 180);
+    return downloadUrlWithRetry(
+        gpa,
+        io,
+        artifact,
+        artifact.url,
+        destination,
+        policy.upstream_timeout_seconds,
+        policy.retry_delays_ms,
+    );
+}
+
+fn mapDownloadError(err: anyerror) anyerror {
+    return if (err == error.ArchiveDownloadTransient) error.ArchiveDownloadRefused else err;
+}
+
+fn downloadUrlWithRetry(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    artifact: artifacts.Artifact,
+    url: []const u8,
+    destination: std.Io.File,
+    timeout_seconds: i64,
+    retry_delays_ms: []const u32,
+) !void {
+    for (retry_delays_ms, 0..) |delay_ms, attempt| {
+        try destination.setLength(io, 0);
+        downloadUrl(gpa, io, artifact, url, destination, timeout_seconds) catch |err| {
+            if (!isTransientDownloadError(err)) return mapDownloadError(err);
+            std.log.warn("toolchain download attempt {d}/{d} failed ({s}): {s}", .{
+                attempt + 1,
+                retry_delays_ms.len + 1,
+                url,
+                @errorName(err),
+            });
+            try std.Io.sleep(io, std.Io.Duration.fromMilliseconds(@intCast(delay_ms)), .awake);
+            continue;
+        };
+        return;
+    }
+    try destination.setLength(io, 0);
+    downloadUrl(gpa, io, artifact, url, destination, timeout_seconds) catch |err| {
+        return mapDownloadError(err);
+    };
+}
+
+fn isTransientStatus(status: std.http.Status) bool {
+    const code = @backingInt(status);
+    return status == .request_timeout or status == .too_many_requests or (code >= 500 and code <= 599);
+}
+
+fn isTransientDownloadError(err: anyerror) bool {
+    return switch (err) {
+        error.OutOfMemory,
+        error.Canceled,
+        error.ArchiveHashMismatch,
+        error.ArchiveDownloadRefused,
+        error.UriMissingScheme,
+        error.InvalidFormat,
+        => false,
+        else => true,
+    };
 }
 
 fn downloadUrl(
@@ -124,20 +225,61 @@ fn receive(
     url: []const u8,
     destination: std.Io.File,
 ) !void {
-    const bytes = try gpa.alloc(u8, @intCast(artifact.archive_bytes + 1));
-    defer gpa.free(bytes);
-    var writer: std.Io.Writer = .fixed(bytes);
     var client: std.http.Client = .{ .allocator = gpa, .io = io };
     defer client.deinit();
-    const response = try client.fetch(.{
-        .location = .{ .url = url },
-        .response_writer = &writer,
-        .redirect_behavior = .init(3),
-    });
-    if (response.status != .ok) return error.ArchiveDownloadRefused;
-    const content = writer.buffered();
-    if (content.len != artifact.archive_bytes) return error.ArchiveSizeMismatch;
-    if (!std.mem.eql(u8, &digest.bytes(content), artifact.sha256)) return error.ArchiveHashMismatch;
-    try destination.writeStreamingAll(io, content);
+    var req = try client.request(.GET, try std.Uri.parse(url), .{ .redirect_behavior = .init(8) });
+    defer req.deinit();
+    try req.sendBodiless();
+    var redirect_buffer: [8 * 1024]u8 = undefined;
+    var response = try req.receiveHead(&redirect_buffer);
+    if (response.head.status != .ok) {
+        return if (isTransientStatus(response.head.status))
+            error.ArchiveDownloadTransient
+        else
+            error.ArchiveDownloadRefused;
+    }
+    if (response.head.content_length) |expected| {
+        if (expected != artifact.archive_bytes) return error.ArchiveSizeMismatch;
+    }
+    try streamVerifiedBody(gpa, io, &response, artifact, destination);
+}
+
+fn streamVerifiedBody(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    response: *std.http.Client.Response,
+    artifact: artifacts.Artifact,
+    destination: std.Io.File,
+) !void {
+    const decompress_buffer: []u8 = switch (response.head.content_encoding) {
+        .identity => &.{},
+        .zstd => try gpa.alloc(u8, std.compress.zstd.default_window_len),
+        .deflate, .gzip => try gpa.alloc(u8, std.compress.flate.max_window_len),
+        .compress => return error.UnsupportedCompressionMethod,
+    };
+    defer if (decompress_buffer.len != 0) gpa.free(decompress_buffer);
+    var transfer_buffer: [8192]u8 = undefined;
+    var decompress: std.http.Decompress = undefined;
+    const reader = response.readerDecompressing(&transfer_buffer, &decompress, decompress_buffer);
+    var hasher = digest.Sha.init(.{});
+    var chunk: [65536]u8 = undefined;
+    var written: u64 = 0;
+    while (true) {
+        const count = reader.readSliceShort(&chunk) catch |err| switch (err) {
+            error.ReadFailed => return response.bodyErr().?,
+        };
+        if (count == 0) break;
+        if (written + count > artifact.archive_bytes) return error.ArchiveSizeMismatch;
+        const part = chunk[0..count];
+        try destination.writePositionalAll(io, part, written);
+        hasher.update(part);
+        written += count;
+    }
+    if (written != artifact.archive_bytes) return error.ArchiveSizeMismatch;
+    var actual: [32]u8 = undefined;
+    hasher.final(&actual);
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(actual, .lower), artifact.sha256)) {
+        return error.ArchiveHashMismatch;
+    }
     try destination.sync(io);
 }
