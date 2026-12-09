@@ -1,7 +1,7 @@
 #!/bin/bash -p
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Brighton Sikarskie
-# Ported from .github/workflows/debug-conformance.yml for the BenchCI catalog
+# Ported from .github/workflows/debug-conformance.yml for the ra8-ci catalog
 # task emulator-debug-conformance (RA8CI-190, RA8EMU-1383).
 set -euo pipefail
 

@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Brighton Sikarskie
 # Ported from the validation workflow's suites job
-# (.github/workflows/validation.yml) for the BenchCI catalog task
+# (.github/workflows/validation.yml) for the ra8-ci catalog task
 # emulator-suites (RA8CI-169, RA8EMU-1383). Run from the repository root with Zig
 # 0.17.0 on PATH. Phases run in the workflow's order and any failure stops the
 # run. Set RA8_ZIG_JOBS=-j1 to cap build parallelism on tight-memory hosts.
-# BenchCI runners run the Zig phases (Node/Playwright are not baked into the
+# ra8-ci runners run the Zig phases (Node/Playwright are not baked into the
 # Linux VM template); set RA8_RUN_GUI_SUITES=1 to also run TypeScript SDK and
 # Angular PWA suites.
 set -euo pipefail
@@ -100,5 +100,5 @@ if [ "${RA8_RUN_GUI_SUITES:-0}" = "1" ]; then
         npm run test:e2e
     )
 else
-    phase "skipping TypeScript SDK and Angular PWA (Zig-only BenchCI scope; set RA8_RUN_GUI_SUITES=1 to enable)"
+    phase "skipping TypeScript SDK and Angular PWA (Zig-only ra8-ci scope; set RA8_RUN_GUI_SUITES=1 to enable)"
 fi

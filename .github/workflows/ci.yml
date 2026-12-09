@@ -1,4 +1,4 @@
-name: benchci
+name: ra8-ci
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
     branches: [dev, main]
 
 concurrency:
-  group: benchci-${{ github.workflow }}-${{ github.ref }}
+  group: ra8-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -16,37 +16,37 @@ permissions:
 
 jobs:
   lint:
-    runs-on: ra8ci-linux
+    runs-on: ra8-ci-linux
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - run: benchci emulator-lint
+      - run: ra8-ci emulator-lint
 
   suites:
-    runs-on: ra8ci-linux
+    runs-on: ra8-ci-linux
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - run: benchci emulator-suites
+      - run: ra8-ci emulator-suites
 
   public-clients:
-    runs-on: ra8ci-linux
+    runs-on: ra8-ci-linux
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - run: benchci emulator-debug-conformance
+      - run: ra8-ci emulator-debug-conformance
 
   provisioning:
-    runs-on: ra8ci-linux
+    runs-on: ra8-ci-linux
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - run: benchci emulator-provisioning
+      - run: ra8-ci emulator-provisioning
 
   windows-sr2:
-    runs-on: ra8ci-windows
+    runs-on: ra8-ci-windows
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - shell: powershell
-        run: "& 'C:\\Program Files\\benchci\\benchci.exe' emulator-windows"
+        run: "& 'C:\\Program Files\\ra8-ci\\ra8-ci.exe' emulator-windows"

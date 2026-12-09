@@ -1,0 +1,4 @@
+self-hosted-runner:
+  labels:
+    - ra8-ci-linux
+    - ra8-ci-windows
