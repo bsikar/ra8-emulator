@@ -7,18 +7,20 @@ SPDX-License-Identifier: MIT
 
 [![ra8-ci](https://img.shields.io/github/actions/workflow/status/bsikar/ra8-emulator/ci.yml?branch=main&label=ra8-ci)](https://github.com/bsikar/ra8-emulator/actions/workflows/ci.yml)
 ![Suites](https://img.shields.io/badge/Suites-Linux%20%C2%B7%20Windows-blue)
-![Targets](https://img.shields.io/badge/Targets-RA8D2%20%C2%B7%20RA8P1%20%C2%B7%20RA8E1%20%C2%B7%20RA4T1-blue)
-![Boards](https://img.shields.io/badge/Boards-EK--RA8D2%20%C2%B7%20FPB--RA8E1%20%C2%B7%20FPB--RA4T1-teal)
-![Cores](https://img.shields.io/badge/Cores-Cortex--M85%20%C2%B7%20Cortex--M33-informational)
+![Targets](https://img.shields.io/badge/Targets-RA8D2%20%C2%B7%20RA8P1%20%C2%B7%20RA8E1%20%C2%B7%20RA4T1%20%C2%B7%20HX6538-blue)
+![Boards](https://img.shields.io/badge/Boards-EK--RA8D2%20%C2%B7%20FPB--RA8E1%20%C2%B7%20FPB--RA4T1%20%C2%B7%20Grove%20Vision%20AI%20V2-teal)
+![Cores](https://img.shields.io/badge/Cores-Cortex--M85%20%C2%B7%20Cortex--M55%20%C2%B7%20Cortex--M33-informational)
 ![Zig](https://img.shields.io/badge/Zig-0.17.0-f7a41d)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-Runs real, unmodified firmware `.elf` images on emulated Cortex-M85 and
-Cortex-M33 cores over modelled Renesas RA8 and RA4T1 peripheral spaces.
-Supports dual-core **EK-RA8D2** (`ra8d2`, default) and **RA8P1** (`ra8p1`, with
-Ethos-U55 NPU) alongside single-core **FPB-RA8E1** (`ra8e1`, Cortex-M85) and
-**FPB-RA4T1** (`ra4t1`, Cortex-M33) silicon targets and board profiles, allowing
-firmware to be exercised without physical hardware.
+Runs real, unmodified firmware `.elf` images on emulated Cortex-M85,
+Cortex-M55, and Cortex-M33 cores over modelled Renesas RA8, RA4T1, and Himax
+HX6538 peripheral spaces. Supports dual-core **EK-RA8D2** (`ra8d2`, default),
+**RA8P1** (`ra8p1`, with Ethos-U55 NPU), and **Grove Vision AI V2** (`hx6538`,
+dual Cortex-M55), single-core **FPB-RA8E1** (`ra8e1`, Cortex-M85) and
+**FPB-RA4T1** (`ra4t1`, Cortex-M33), plus standalone generic `cortex-m85`,
+`cortex-m55`, and `cortex-m33` targets, allowing firmware to be exercised
+without physical hardware.
 
 It is three things in one repository: an emulator you run from the command line,
 a debugger for the firmware it runs, and a Zig library other programs embed. The
@@ -56,15 +58,18 @@ ra8_emulator app.elf                         # EK-RA8D2 (ra8d2, dual-core CM85+C
 ra8_emulator app.elf --part ra8p1            # RA8P1 (dual-core CM85+CM33 + Ethos-U55 NPU)
 ra8_emulator app.elf --part ra8e1            # FPB-RA8E1 (alias fpb-ra8e1, single-core CM85)
 ra8_emulator app.elf --part ra4t1            # FPB-RA4T1 (alias fpb-ra4t1, single-core CM33)
+ra8_emulator app.elf --part hx6538           # Grove Vision AI V2 (alias grove-vision-ai-v2, dual-core CM55)
+ra8_emulator app.elf --part cortex-m55       # generic single-core CM55 (also cortex-m85, cortex-m33)
 ra8_emulator app.elf --cpu1 cpu1.elf         # dual-core (CPU0 + CPU1)
 ra8_emulator app.elf --ms 2000 --frame-out panel.png
 ```
 
-Pass `--part NAME` (or `--device NAME`) to select a silicon target or board
-alias (`ra8d2`, `ra8p1`, `ra8e1`/`fpb-ra8e1`, `ra4t1`/`fpb-ra4t1`), and
-`--board-profile PATH` to load a custom version-1 `.board` profile. The
-end-of-run report summarizes core activity, peripherals touched, and any
-mapped-but-unmodelled accesses.
+Pass `--part NAME` (or `--device NAME`) to select a silicon target, board
+alias, or generic core (`ra8d2`, `ra8p1`, `ra8e1`/`fpb-ra8e1`,
+`ra4t1`/`fpb-ra4t1`, `hx6538`/`grove-vision-ai-v2`, `cortex-m85`,
+`cortex-m55`, `cortex-m33`), and `--board-profile PATH` to load a custom
+version-1 `.board` profile. The end-of-run report summarizes core activity,
+peripherals touched, and any mapped-but-unmodelled accesses.
 
 Runnable example images and their source live in [examples/](examples/). Build
 them with `make -C examples` (or `make -C examples IMAGES='gpio/blink'`).
