@@ -5,7 +5,10 @@ import {
   type BoardPreset,
   type BoardProfile,
   type BoardSwitchSpec,
+  EK_RA8_LEDS,
+  EK_RA8_SWITCHES,
   OFFICIAL_BOARD_PRESETS,
+  parsePin,
 } from 'ra8-rpc-client';
 import type {
   ComposerComponentAttachment,
@@ -135,40 +138,22 @@ export function createComposerDraft(source?: BoardPreset | StoredCustomBoardPres
   };
 }
 
-const DEFAULT_LEDS: readonly BoardLedSpec[] = [
-  { pin: 'P600', port: 6, pinIndex: 0, rgb565: 0x001f, label: 'LED1 BLUE' },
-  { pin: 'P303', port: 3, pinIndex: 3, rgb565: 0x07e0, label: 'LED2 GREEN' },
-];
-
-const DEFAULT_SWITCHES: readonly BoardSwitchSpec[] = [
-  { pin: 'P009', port: 0, pinIndex: 9, label: 'SW1' },
-];
-
-function parsePortPin(rawPin: string): { port: number; pinIndex: number } | null {
-  const m = /^P([0-9A-B])(\d{2})$/i.exec(rawPin.trim());
-  if (!m) return null;
-  const port = Number.parseInt(m[1]!, 16);
-  const pinIndex = Number.parseInt(m[2]!, 10);
-  if (!Number.isFinite(port) || !Number.isFinite(pinIndex)) return null;
-  return { port, pinIndex };
-}
-
 function resolveGpioPins(components: readonly ComposerComponentAttachment[]): {
   leds: BoardLedSpec[];
   switches: BoardSwitchSpec[];
 } {
   const gpioComps = components.filter((c) => c.category === 'GPIO');
   if (gpioComps.length === 0) return { leds: [], switches: [] };
-  const leds: BoardLedSpec[] = DEFAULT_LEDS.map((l) => ({ ...l }));
-  const switches: BoardSwitchSpec[] = DEFAULT_SWITCHES.map((s) => ({ ...s }));
+  const leds: BoardLedSpec[] = EK_RA8_LEDS.slice(0, 2).map((l) => ({ ...l }));
+  const switches: BoardSwitchSpec[] = EK_RA8_SWITCHES.slice(0, 1).map((s) => ({ ...s }));
   for (const comp of gpioComps) {
     for (const p of comp.pins) {
-      const parsed = parsePortPin(p.pin);
+      const parsed = parsePin(p.pin.trim().toUpperCase());
       if (!parsed) continue;
       if (/^LED1/i.test(p.signal) && leds[0]) {
-        leds[0] = { ...leds[0], pin: p.pin.toUpperCase(), ...parsed };
+        leds[0] = { ...leds[0], ...parsed };
       } else if (/^SW1/i.test(p.signal) && switches[0]) {
-        switches[0] = { ...switches[0], pin: p.pin.toUpperCase(), ...parsed };
+        switches[0] = { ...switches[0], ...parsed };
       }
     }
   }

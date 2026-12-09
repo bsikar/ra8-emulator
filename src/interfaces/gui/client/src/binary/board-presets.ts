@@ -143,13 +143,13 @@ export function defaultExternalMemory(): BoardExternalMemoryConfig {
   };
 }
 
-const EK_RA8_LEDS: readonly BoardLedSpec[] = [
+export const EK_RA8_LEDS: readonly BoardLedSpec[] = [
   { pin: "P600", port: 6, pinIndex: 0, rgb565: 0x001f, label: "LED1 BLUE" },
   { pin: "P303", port: 3, pinIndex: 3, rgb565: 0x07e0, label: "LED2 GREEN" },
   { pin: "PA07", port: 10, pinIndex: 7, rgb565: 0xf800, label: "LED3 RED" },
 ];
 
-const EK_RA8_SWITCHES: readonly BoardSwitchSpec[] = [
+export const EK_RA8_SWITCHES: readonly BoardSwitchSpec[] = [
   { pin: "P009", port: 0, pinIndex: 9, label: "SW1" },
   { pin: "P008", port: 0, pinIndex: 8, label: "SW2" },
 ];

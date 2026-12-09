@@ -200,7 +200,7 @@ test "an instruction's own fetch is not an access" {
 }
 
 test "the core's fault latch passes through as a latch, not a store" {
-    var under = @import("../latch_bus.zig").Latches{};
+    var under = @import("../../chip/core/cpu/latch_bus.zig").Latches{};
     var watching = watch_bus.WatchBus{ .inner = under.view(), .driver = undefined };
     try watching.view().latch(0xE000_ED28, 1 << 25);
     try std.testing.expectEqual(@as(u32, 1 << 25), under.latched);

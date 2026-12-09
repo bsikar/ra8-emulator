@@ -45,7 +45,7 @@ describe('PreferencesStore', () => {
             target: {
               host_id: 'local',
               probe_id: 'jlink-1',
-              board_id: 'ek_ra8p1',
+              board_id: 'ra8p1',
               probe_serial: '1050294812',
               board_serial: 'B1',
               vendor: 'Segger',

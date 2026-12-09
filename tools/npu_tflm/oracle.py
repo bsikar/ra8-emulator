@@ -19,7 +19,7 @@ from tflite_micro.python.tflite_micro import runtime
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-NPU_TESTS = ROOT / "tests" / "periph" / "npu"
+NPU_TESTS = ROOT / "tests" / "chip" / "periph" / "npu"
 
 # name, model, test file, IFM constants (input order), OFM constant
 CASES = [

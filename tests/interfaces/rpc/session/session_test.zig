@@ -32,4 +32,5 @@ test {
     _ = @import("set_var_test.zig");
     _ = @import("cores_wire_test.zig");
     _ = @import("cores_test.zig");
+    _ = @import("rcont_test.zig");
 }

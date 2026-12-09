@@ -69,7 +69,7 @@ describe('launch-commands helpers', () => {
         targetModel: 'EK-RA8P1',
         archSummary: 'Cortex-M85 + M33 + Ethos-U55',
         modeLabel: 'Emulator',
-        artifactSummary: 'ek_ra8p1.board',
+        artifactSummary: 'ra8p1.board',
         checkpointCount: 1842,
       },
       {
@@ -86,7 +86,7 @@ describe('launch-commands helpers', () => {
 
     expect(filterRecentWorkspaces(items, 'ethos').map((w) => w.id)).toEqual(['w1']);
     expect(formatWorkspaceHeaderMeta(items[0]!)).toBe('EK-RA8P1 · Cortex-M85 + M33 + Ethos-U55 · Emulator');
-    expect(formatWorkspaceSubline(items[0]!)).toBe('~/work/ra8p1-vision-hmi · ek_ra8p1.board · 1,842 checkpoints');
+    expect(formatWorkspaceSubline(items[0]!)).toBe('~/work/ra8p1-vision-hmi · ra8p1.board · 1,842 checkpoints');
     expect(formatWorkspaceSubline(items[1]!)).toBe('~/work/boot_signed.elf · Entry 0x02000400');
     expect(formatRelativeTime('2026-11-17T11:52:00.000Z', baseMs)).toBe('8m ago');
     expect(formatRelativeTime('2026-11-16T12:00:00.000Z', baseMs)).toBe('Yesterday');

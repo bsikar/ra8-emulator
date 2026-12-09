@@ -22,7 +22,7 @@ async function seedTestWorkspacesViaStorage(page: Page): Promise<void> {
       targetModel: 'EK-RA8P1',
       archSummary: 'Cortex-M85 + M33 + Ethos-U55',
       modeLabel: 'Emulator',
-      artifactSummary: 'ek_ra8p1.board',
+      artifactSummary: 'ra8p1.board',
       checkpointCount: 1842,
     },
     {

@@ -1,10 +1,9 @@
 #!/bin/bash -p
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Brighton Sikarskie
-# Ported from the validation workflow's windows-sr2 job
-# (.github/workflows/validation.yml) for the ra8-ci catalog task
-# emulator-windows (RA8CI-169, RA8EMU-1383). Run from the repository root with Zig
-# 0.17.0 on PATH. Phases run in the workflow's order and any failure stops the
+# Validation runner for the ra8-ci catalog task emulator-windows (RA8EMU-1383).
+# Run from the repository root with Zig 0.17.0 on PATH. Phases run in order
+# and any failure stops the
 # run. Set RA8_ZIG_JOBS=-j1 to cap build parallelism on tight-memory hosts.
 set -euo pipefail
 

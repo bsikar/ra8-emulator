@@ -28,7 +28,7 @@ With no discoverable daemon running, both commands ask you to start
 `.vscode/launch.json` in this repository has two ready configurations.
 The `Attach to hosted session (cortex-debug)` one uses the
 `external` server type: copy the `target extended-remote 127.0.0.1:PORT`
-line `ctl gdb-address` prints into its `target`'s `overrideLaunchCommands`.
+line `ctl gdb-address` prints into its `overrideLaunchCommands` (and `gdbTarget`), and enter the session's ELF path when prompted.
 The `Attach to hosted session (extended-remote)` one launches a plain
 cppdbg-style gdb and is the fallback if the extension is not installed.
 

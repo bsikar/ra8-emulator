@@ -7,7 +7,7 @@
             "request": "launch",
             "servertype": "external",
             "gdbTarget": "127.0.0.1:PORT",
-            "executable": "${command:ra8.sessionElf}",
+            "executable": "${input:sessionElf}",
             "overrideLaunchCommands": [
                 "target extended-remote 127.0.0.1:PORT"
             ],
@@ -21,7 +21,15 @@
             "request": "launch",
             "MIMode": "gdb",
             "miDebuggerServerAddress": "127.0.0.1:PORT",
-            "program": "${command:ra8.sessionElf}"
+            "program": "${input:sessionElf}"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "sessionElf",
+            "type": "promptString",
+            "description": "Path to the ARM ELF loaded in the hosted session",
+            "default": "${workspaceFolder}/examples/gpio/blink.elf"
         }
     ]
 }

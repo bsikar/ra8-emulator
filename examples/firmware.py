@@ -2,45 +2,17 @@
 import argparse
 import os
 from pathlib import Path
-import shlex
 import shutil
 import subprocess
 import sys
 
 APPS = {'uart': 'uart_irq_echo', 'sections': 'fault_crashlog_hil',
-        'dfu': 'dfu_bootloader', 'signed_boot': 'dfu_bootloader',
         'threadx': 'threadx_stkof', 'trustzone/cpu1_pingpong_ipc': 'cpu1_pingpong_ipc',
         'trustzone/tz_nsc_cgc_usb': 'tz_nsc_cgc_usb', 'display': 'ra8_ui'}
 
 
 def run(args, **kwargs):
     subprocess.run([str(arg) for arg in args], check=True, **kwargs)
-
-
-def host_compatibility(firmware, work, zig, env):
-    if sys.platform != 'darwin' or subprocess.check_output([zig, 'version'], text=True).strip() != '0.14.1':
-        return
-    path = firmware / 'tools/zig_build/build.zig'
-    old = '''return switch (builtin.os.version_range) {
-        .semver => |range| range.min,
-        else => null,
-    };'''
-    if path.exists():
-        path.write_text(path.read_text().replace(old, 'return builtin.os.version_range.semver.min;'))
-    sdk = Path(subprocess.check_output(['/usr/bin/xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip())
-    private = work / 'host-sdk'
-    (private / 'usr/lib').mkdir(parents=True)
-    shutil.copyfile(Path(zig).parent / 'lib/libc/darwin/libSystem.tbd', private / 'usr/lib/libSystem.tbd')
-    (private / 'usr/include').symlink_to(sdk / 'usr/include')
-    (private / 'System').symlink_to(sdk / 'System')
-    tools = work / 'host-tools'
-    tools.mkdir()
-    xcrun = tools / 'xcrun'
-    xcrun.write_text('#!/bin/sh\ncase "$*" in\n'
-                     " '--sdk macosx --show-sdk-path'|'--show-sdk-path') echo " + shlex.quote(str(private)) +
-                     ' ;;\n *) exec /usr/bin/xcrun "$@" ;;\nesac\n')
-    xcrun.chmod(0o700)
-    env['PATH'] = str(tools) + os.pathsep + env['PATH']
 
 
 def main():
@@ -72,7 +44,6 @@ def main():
     revision = subprocess.check_output(['git', '-C', str(args.firmware.resolve()), 'rev-parse', 'HEAD'], text=True).strip()
     run(['git', 'clone', '--no-hardlinks', '--no-checkout', args.firmware.resolve(), firmware], env=env)
     run(['git', '-C', firmware, 'checkout', '--detach', revision], env=env)
-    host_compatibility(firmware, work, zig, env)
     local = base / args.app
     if args.app == 'display':
         for name in ('app', 'board'):

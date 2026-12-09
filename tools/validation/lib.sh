@@ -1,8 +1,47 @@
 #!/bin/bash -p
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Brighton Sikarskie
-# Shared retry and verified-download helpers for validation wrappers.
+# Shared retry, platform detection, and verified-download helpers for validation wrappers.
 # Preserves pre-warmed ZIG_GLOBAL_CACHE_DIR / LOCALAPPDATA Zig caches.
+
+resolve_python_bin() {
+    if [ -n "${PYTHON:-}" ]; then
+        printf '%s\n' "$PYTHON"
+    elif command -v python3 >/dev/null 2>&1; then
+        printf 'python3\n'
+    else
+        printf 'python\n'
+    fi
+}
+
+# shellcheck disable=SC2034
+detect_zig_host() {
+    is_windows=0
+    exe_suffix=""
+    archive_ext="tar.xz"
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            is_windows=1
+            exe_suffix=".exe"
+            host_name="x86_64-windows"
+            archive_ext="zip"
+            expected_sha="b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428"
+            ;;
+        Darwin)
+            if [ "$(uname -m)" = "arm64" ]; then
+                host_name="aarch64-macos"
+                expected_sha="b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a"
+            else
+                host_name="x86_64-macos"
+                expected_sha="4f9a1c5269aa17ebda5e6d3c2b89d6cbf36f7d2b22a0306e9ab98f25f95529c6"
+            fi
+            ;;
+        *)
+            host_name="x86_64-linux"
+            expected_sha="1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026"
+            ;;
+    esac
+}
 
 zig_retry() {
     local attempt=1

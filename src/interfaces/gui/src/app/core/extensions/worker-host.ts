@@ -3,7 +3,7 @@
  * with timeout enforcement, clean worker termination, and headless fallback handling.
  */
 
-import type { ExtensionManifest } from './extension-manifest';
+import { isRecord, type ExtensionManifest } from './extension-manifest';
 import { buildWorkerBootstrapScript } from './worker-bootstrap';
 
 export { buildWorkerBootstrapScript };
@@ -74,10 +74,6 @@ interface PendingRpc {
 
 const DEFAULT_RPC_TIMEOUT_MS = 3000;
 const MAX_READ_MEMORY_LEN = 4096;
-
-function isRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === 'object' && val !== null && !Array.isArray(val);
-}
 
 function asString(val: unknown, fallback = ''): string {
   return typeof val === 'string' ? val : fallback;

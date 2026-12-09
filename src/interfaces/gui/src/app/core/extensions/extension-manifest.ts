@@ -94,7 +94,7 @@ export const STARTER_EXTENSION_MANIFEST: ExtensionManifest = {
   ].join('\n'),
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
