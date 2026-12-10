@@ -12,6 +12,7 @@ const Workbench = @import("workbench.zig").Workbench;
 pub fn run(
     allocator: std.mem.Allocator,
     io: std.Io,
+    env: *const std.process.Environ.Map,
     asked: anytype,
     history: ?rpc.served_setup.HistoryOpts,
     comptime attachRuntime: anytype,
@@ -27,8 +28,20 @@ pub fn run(
         }
     };
     var binding: Binding = .{ .asked = asked, .io = io };
+    const allow_registry = switch (asked.where) {
+        .stdio => true,
+        .listen => |spec| listen.allowsState(spec, asked.allow_state_files),
+    };
     var workbench: Workbench = .{};
-    try workbench.openWithCache(io, asked.workspace, asked.build_zig, asked.build_toolchain_cache);
+    try workbench.openManaged(
+        allocator,
+        io,
+        env,
+        asked.workspace,
+        asked.build_zig,
+        asked.build_toolchain_cache,
+        allow_registry,
+    );
     defer workbench.close();
     var inventory: targets.Inventory = .{};
     defer inventory.close();

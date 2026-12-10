@@ -3,10 +3,15 @@ const std = @import("std");
 
 const card_setup = @import("../card/setup.zig");
 const host = @import("ra8_host");
+const listen = @import("listen.zig");
 const machine_mod = @import("ra8_chip").core.machine;
 const source_spec = @import("ra8_host").camera.source_spec;
 
+pub const Where = union(enum) { stdio, listen: listen.Spec };
+
 pub const ParsedFlags = struct {
+    where: ?Where = null,
+    elf: ?[]const u8 = null,
     targets: ?[]const u8 = null,
     artifacts_root: ?[]const u8 = null,
     build_zig: ?[]const u8 = null,
@@ -38,11 +43,28 @@ const FlagStep = enum { taken, stop, bad };
 
 pub fn parseFlag(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
     inline for (.{
-        parseTargets, parseBuildCache, parseAccess,       parseInputs, parseCardHistory,
-        parseCapture, parseHistory,    parseCameraBudget,
+        parseTransport,   parseTargets, parseBuildCache, parseAccess,       parseInputs,
+        parseCardHistory, parseCapture, parseHistory,    parseCameraBudget,
     }) |parseOne| {
         const step = parseOne(flags, argv, at);
         if (step != .stop) return step;
+    }
+    return .stop;
+}
+
+fn parseTransport(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
+    const idx = at.*;
+    if (std.mem.eql(u8, argv[idx], "--stdio")) {
+        if (flags.where != null) return .bad;
+        flags.where = .stdio;
+        return .taken;
+    }
+    if (std.mem.eql(u8, argv[idx], "--listen")) {
+        if (flags.where != null or idx + 1 >= argv.len) return .bad;
+        at.* += 1;
+        const spec = listen.Spec.parse(argv[at.*]) catch return .bad;
+        flags.where = .{ .listen = spec };
+        return .taken;
     }
     return .stop;
 }

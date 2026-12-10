@@ -106,3 +106,109 @@ test "workspace capability is opt-in and reconnect clears the old client's watch
     try refused(try fixture.call(wire.Watch, .unwatch, old), wire.codes.invalid_watch);
     _ = try answer(proto.Ack, try fixture.call(wire.Watch, .unwatch, next));
 }
+
+test "workspace RPC creates directory-scoped project without session, re-attaches on reconnect, and survives restart" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var base_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const base_len = try tmp.dir.realPath(io, &base_buf);
+    const store_dir = try std.fs.path.join(gpa, &.{ base_buf[0..base_len], "registry" });
+    const home_dir = try std.fs.path.join(gpa, &.{ base_buf[0..base_len], "home" });
+
+    var created_id: []const u8 = "";
+    var created_root: []const u8 = "";
+    {
+        var reg = try ra8.host.workspace.Registry.init(std.testing.allocator, io, store_dir, home_dir);
+        defer reg.deinit();
+
+        var fixture: Fixture = .{};
+        try fixture.init(gpa, null);
+        fixture.server.deinit();
+        // Workspace operations work even when no emulator session is loaded.
+        fixture.context.session = null;
+        fixture.context.workspace_registry = &reg;
+        try fixture.connect();
+
+        // Initially detached: info reports attached=0 and file operations report unavailable.
+        const initial = try answer(wire.Info, try fixture.call(struct {}, .info, .{}));
+        try std.testing.expectEqual(@as(u8, 0), initial.attached);
+        try refused(try fixture.call(wire.Path, .stat, .{ .path = "src" }), wire.codes.unavailable);
+
+        const created = try answer(wire.Info, try fixture.call(wire.Create, .create, .{
+            .name = "Board Lab",
+            .root = "~/projects/board-lab",
+            .preset = "ra8d2",
+        }));
+        try std.testing.expectEqual(@as(u8, 1), created.attached);
+        try std.testing.expectEqualStrings("Board Lab", created.name);
+        try std.testing.expectEqualStrings("ra8d2", created.preset);
+        created_id = try gpa.dupe(u8, created.id);
+        created_root = try gpa.dupe(u8, created.root);
+
+        // Standard directories are scaffolded and files can be written immediately.
+        const src_stat = try answer(wire.Version, try fixture.call(wire.Path, .stat, .{ .path = "src" }));
+        try std.testing.expectEqual(ra8.host.workspace.entry.Kind.directory, src_stat.kind);
+        var token: [wire.version_bytes]u8 = undefined;
+        const missing = try wire.encodeVersion(.{}, &token);
+        _ = try answer(wire.Version, try fixture.call(wire.Write, .write, .{
+            .path = "src/main.zig",
+            .expected = missing,
+            .bytes = "const x = 1;\n",
+        }));
+
+        // Disconnect and reconnect: workspace remains attached and CAP_WORKSPACE is advertised.
+        fixture.server.deinit();
+        try fixture.connect();
+        defer fixture.server.deinit();
+        const reattached = try answer(wire.Info, try fixture.call(wire.Create, .create, .{
+            .name = "Board Lab",
+            .root = "~/projects/board-lab",
+            .preset = "ra8d2",
+        }));
+        try std.testing.expectEqualStrings(created_id, reattached.id);
+        try std.testing.expectEqualStrings(created_root, reattached.root);
+        const listed = try answer(wire.RegistryPage, try fixture.call(struct {}, .list_workspaces, .{}));
+        try std.testing.expectEqual(@as(u16, 1), listed.count);
+        try std.testing.expectEqualStrings(created_id, listed.active_id);
+        const content = try answer(wire.Contents, try fixture.call(wire.Read, .read, .{
+            .path = "src/main.zig",
+            .offset = 0,
+            .length = 64,
+        }));
+        try std.testing.expectEqualStrings("const x = 1;\n", content.bytes);
+    }
+
+    // Backend restart: a fresh Registry reloads persisted metadata and re-attaches without clobbering files.
+    var restarted = try ra8.host.workspace.Registry.init(std.testing.allocator, io, store_dir, home_dir);
+    defer restarted.deinit();
+    var fixture2: Fixture = .{};
+    try fixture2.init(gpa, null);
+    fixture2.server.deinit();
+    fixture2.context.session = null;
+    fixture2.context.workspace_registry = &restarted;
+    try fixture2.connect();
+    defer fixture2.server.deinit();
+
+    const listed = try answer(wire.RegistryPage, try fixture2.call(struct {}, .list_workspaces, .{}));
+    try std.testing.expectEqual(@as(u16, 1), listed.count);
+    try std.testing.expect(std.mem.indexOf(u8, listed.entries, created_root) != null);
+
+    const reopened = try answer(wire.Info, try fixture2.call(wire.Open, .open, .{ .id = created_id }));
+    try std.testing.expectEqual(@as(u8, 1), reopened.attached);
+    try std.testing.expectEqualStrings(created_root, reopened.root);
+    const content = try answer(wire.Contents, try fixture2.call(wire.Read, .read, .{
+        .path = "src/main.zig",
+        .offset = 0,
+        .length = 64,
+    }));
+    try std.testing.expectEqualStrings("const x = 1;\n", content.bytes);
+
+    _ = try answer(proto.Ack, try fixture2.call(struct {}, .detach, .{}));
+    const detached = try answer(wire.Info, try fixture2.call(struct {}, .info, .{}));
+    try std.testing.expectEqual(@as(u8, 0), detached.attached);
+    try refused(try fixture2.call(wire.Path, .stat, .{ .path = "src" }), wire.codes.unavailable);
+}

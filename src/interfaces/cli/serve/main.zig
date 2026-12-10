@@ -57,7 +57,7 @@ pub const usage =
     "       --camera-source KIND[:ARG] and --allow-webcam select the served " ++
     "session's camera source\n";
 
-const Where = union(enum) { stdio, listen: listen.Spec };
+const Where = flag_parser.Where;
 const Asked = struct {
     targets: ?[]const u8 = null,
     artifacts_root: ?[]const u8 = null,
@@ -89,7 +89,7 @@ const Asked = struct {
 pub const fold_every: u32 = 1000;
 
 /// The transport and image `argv` asks for, or null for a malformed line.
-/// The options come first, in any order, each at most once.
+/// Options and transport flags may appear in any order, each at most once.
 pub fn parse(argv: []const []const u8) ?Asked {
     return parseWithCatalog(argv, &machine_mod.catalog.all);
 }
@@ -102,32 +102,40 @@ pub fn parseWithCatalog(argv: []const []const u8, machines: []const *const machi
     while (at < argv.len) : (at += 1) {
         switch (flag_parser.parseFlag(&flags, argv, &at)) {
             .taken => {},
-            .stop => break,
             .bad => return null,
+            .stop => {
+                const arg = argv[at];
+                if (arg.len == 0 or arg[0] == '-' or flags.elf != null) return null;
+                flags.elf = arg;
+            },
         }
     }
-    var asked = parseTail(argv, at) orelse return null;
-    asked.targets = flags.targets;
-    asked.folded = flags.folded;
-    asked.discover = flags.discover;
-    asked.workspace = flags.workspace;
-    asked.build_zig = flags.build_zig;
-    asked.build_toolchain_cache = flags.build_toolchain_cache;
-    asked.artifacts_root = flags.artifacts_root;
-    asked.allow_state_files = flags.allow_state;
-    asked.history = flags.history_root;
-    asked.history_off = flags.history_off;
-    asked.history_budget = flags.history_budget;
-    asked.ram_budget = flags.ram_budget;
-    asked.checkpoint_every = flags.checkpoint_every;
-    asked.cpu1 = flags.cpu1;
-    asked.machine = flags.machine;
-    asked.sdhi = flags.sdhi;
-    asked.kept = flags.kept;
-    asked.reopen = flags.reopen;
-    asked.frame_hz = flags.frame_hz;
-    asked.usbip = flags.usbip;
-    asked.allow_webcam = flags.allow_webcam;
+    const where = flags.where orelse return null;
+    var asked: Asked = .{
+        .where = where,
+        .elf = flags.elf,
+        .targets = flags.targets,
+        .folded = flags.folded,
+        .discover = flags.discover,
+        .workspace = flags.workspace,
+        .build_zig = flags.build_zig,
+        .build_toolchain_cache = flags.build_toolchain_cache,
+        .artifacts_root = flags.artifacts_root,
+        .allow_state_files = flags.allow_state,
+        .history = flags.history_root,
+        .history_off = flags.history_off,
+        .history_budget = flags.history_budget,
+        .ram_budget = flags.ram_budget,
+        .checkpoint_every = flags.checkpoint_every,
+        .cpu1 = flags.cpu1,
+        .machine = flags.machine,
+        .sdhi = flags.sdhi,
+        .kept = flags.kept,
+        .reopen = flags.reopen,
+        .frame_hz = flags.frame_hz,
+        .usbip = flags.usbip,
+        .allow_webcam = flags.allow_webcam,
+    };
     if (flags.camera) |cam| {
         var c = cam;
         c.allow_webcam = flags.allow_webcam;
@@ -144,18 +152,6 @@ fn coresAllowed(asked: Asked) bool {
     return m.hasSecond();
 }
 
-/// The transport and image after the options: they are dropped, so the
-/// transport sits at index 2 as before.
-fn parseTail(argv: []const []const u8, at: usize) ?Asked {
-    var rest: [5][]const u8 = undefined;
-    const left = argv.len - at;
-    if (left > 3) return null;
-    rest[0] = argv[0];
-    rest[1] = argv[1];
-    @memcpy(rest[2..][0..left], argv[at..]);
-    return parseWhere(rest[0 .. 2 + left]);
-}
-
 /// Whether the history options make sense together.
 fn consistent(asked: Asked) bool {
     if (asked.targets != null and asked.artifacts_root != null) return false;
@@ -168,15 +164,6 @@ fn consistent(asked: Asked) bool {
     if (asked.reopen != null and (asked.history == null or asked.kept)) return false;
     // A RAM share cap means nothing without a RAM-only history to cap.
     return asked.ram_budget == null or asked.history_off;
-}
-
-fn parseWhere(argv: []const []const u8) ?Asked {
-    if ((argv.len == 3 or argv.len == 4) and std.mem.eql(u8, argv[2], "--stdio")) {
-        return .{ .where = .stdio, .elf = if (argv.len == 4) argv[3] else null };
-    }
-    if ((argv.len != 4 and argv.len != 5) or !std.mem.eql(u8, argv[2], "--listen")) return null;
-    const spec = listen.Spec.parse(argv[3]) catch return null;
-    return .{ .where = .{ .listen = spec }, .elf = if (argv.len == 5) argv[4] else null };
 }
 
 /// Each paired app's display name and module ELF, as the session places them.
@@ -192,7 +179,7 @@ pub fn run(
         return 2;
     };
     if (usesService(asked)) {
-        return service_run.run(allocator, io, asked, historyOptions(asked), attachRuntime);
+        return service_run.run(allocator, io, env, asked, historyOptions(asked), attachRuntime);
     }
     // Declared before the session so the bridge outlives the session's release of it.
     var bridges = std.heap.ArenaAllocator.init(allocator);
@@ -223,10 +210,7 @@ pub fn run(
         owner.close() catch |err| std.log.err("serve: artifact cleanup failed: {s}", .{@errorName(err)});
     } else setup.deinit();
     var workbench: Workbench = .{};
-    workbench.openWithCache(io, asked.workspace, asked.build_zig, asked.build_toolchain_cache) catch |err| {
-        std.debug.print("serve: cannot open workbench: {s}\n", .{@errorName(err)});
-        return 1;
-    };
+    if (!openWorkbench(&workbench, allocator, io, env, asked)) return 1;
     defer workbench.close();
     workbench.bind(&setup.context);
     defer workbench.unbind(if (service) |owner| &owner.active.context else &setup.context);
@@ -253,6 +237,32 @@ pub fn run(
         return 1;
     };
     return 0;
+}
+
+fn openWorkbench(
+    workbench: *Workbench,
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    asked: Asked,
+) bool {
+    const allow_registry = switch (asked.where) {
+        .stdio => true,
+        .listen => |spec| listen.allowsState(spec, asked.allow_state_files),
+    };
+    workbench.openManaged(
+        allocator,
+        io,
+        env,
+        asked.workspace,
+        asked.build_zig,
+        asked.build_toolchain_cache,
+        allow_registry,
+    ) catch |err| {
+        std.debug.print("serve: cannot open workbench: {s}\n", .{@errorName(err)});
+        return false;
+    };
+    return true;
 }
 
 fn usesService(asked: Asked) bool {

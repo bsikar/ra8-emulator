@@ -93,6 +93,7 @@ pub const Context = struct {
     project_base_workspace: ?*host.workspace.Workspace = null,
     project_base_runner: ?*host.build.Runner = null,
     workspace: ?*host.workspace.Workspace = null,
+    workspace_registry: ?*host.workspace.Registry = null,
     workspace_watches: workspace_watch.Table = .{},
     build_runner: ?*host.build.Runner = null,
     build_id: u64 = 0,

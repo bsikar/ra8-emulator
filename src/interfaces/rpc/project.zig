@@ -15,6 +15,7 @@ pub const routes = .{
 
 pub fn open(context: *Context, args: wire.Open) rpc.Outcome(Ack) {
     const project = context.project orelse return refuse(Ack, error.Unavailable);
+    if (context.workspace == null) return refuse(Ack, error.Unavailable);
     project.open(args.config) catch |err| return refuse(Ack, err);
     builds.forget(context);
     context.workspace_watches.clear();

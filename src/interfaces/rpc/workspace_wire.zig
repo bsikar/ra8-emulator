@@ -20,6 +20,62 @@ pub const Method = enum(u16) {
     write = 0x0143,
     watch = 0x0144,
     unwatch = 0x0145,
+    create = 0x0146,
+    open = 0x0147,
+    info = 0x0148,
+    list_workspaces = 0x0149,
+    detach = 0x014a,
+    remove = 0x014b,
+};
+pub const Create = struct {
+    id: []const u8 = "",
+    name: []const u8,
+    root: []const u8 = "",
+    preset: []const u8 = "",
+    artifact: []const u8 = "",
+    pub const max_len = .{
+        .id = host.store.max_id_bytes,
+        .name = host.store.max_name_bytes,
+        .root = host.path.capacity,
+        .preset = host.store.max_preset_bytes,
+        .artifact = host.path.capacity,
+    };
+};
+pub const Open = struct {
+    id: []const u8 = "",
+    root: []const u8 = "",
+    pub const max_len = .{
+        .id = host.store.max_id_bytes,
+        .root = host.path.capacity,
+    };
+};
+pub const Id = struct {
+    id: []const u8,
+    pub const max_len = .{ .id = host.store.max_id_bytes };
+};
+pub const Info = struct {
+    attached: u8,
+    id: []const u8,
+    name: []const u8,
+    root: []const u8,
+    preset: []const u8,
+    artifact: []const u8,
+    created_ns: i64,
+    updated_ns: i64,
+    pub const max_len = .{
+        .id = host.store.max_id_bytes,
+        .name = host.store.max_name_bytes,
+        .root = host.path.capacity,
+        .preset = host.store.max_preset_bytes,
+        .artifact = host.path.capacity,
+    };
+};
+/// Entries are JSON workspace metadata records persisted in the registry.
+pub const RegistryPage = struct {
+    count: u16,
+    active_id: []const u8,
+    entries: []const u8,
+    pub const max_len = .{ .active_id = host.store.max_id_bytes, .entries = 65_536 };
 };
 pub const Path = struct {
     path: []const u8,

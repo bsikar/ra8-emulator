@@ -62,3 +62,43 @@ test "serve accepts an idle listener without startup firmware" {
     try std.testing.expect(cli.parse(&.{ "ra8", "serve", "--discover", "--stdio" }) == null);
     try std.testing.expect(cli.parse(&.{ "ra8", "serve", "--artifacts-root", ".", "--stdio" }) == null);
 }
+
+test "serve accepts --workspace and --listen and other options in any order" {
+    const listen_first = cli.parse(&.{
+        "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--workspace", "/tmp/ws",
+    }).?;
+    try std.testing.expectEqualStrings("/tmp/ws", listen_first.workspace.?);
+    try std.testing.expect(listen_first.where == .listen);
+    try std.testing.expect(listen_first.elf == null);
+
+    const workspace_first = cli.parse(&.{
+        "ra8", "serve", "--workspace", "/tmp/ws", "--listen", "tcp:127.0.0.1:4567",
+    }).?;
+    try std.testing.expectEqualStrings("/tmp/ws", workspace_first.workspace.?);
+    try std.testing.expect(workspace_first.where == .listen);
+
+    const interleaved = cli.parse(&.{
+        "ra8",     "serve",     "--listen", "unix:/tmp/sock", "fw.elf", "--workspace",
+        "/tmp/ws", "--history", "off",      "--part",         "ra8d2",
+    }).?;
+    try std.testing.expectEqualStrings("/tmp/ws", interleaved.workspace.?);
+    try std.testing.expectEqualStrings("fw.elf", interleaved.elf.?);
+    try std.testing.expect(interleaved.history_off);
+    try std.testing.expect(interleaved.where == .listen);
+
+    const stdio_first = cli.parse(&.{
+        "ra8", "serve", "--stdio", "--workspace", "/tmp/ws", "fw.elf",
+    }).?;
+    try std.testing.expectEqualStrings("/tmp/ws", stdio_first.workspace.?);
+    try std.testing.expectEqualStrings("fw.elf", stdio_first.elf.?);
+    try std.testing.expect(stdio_first.where == .stdio);
+
+    try std.testing.expect(cli.parse(&.{ "ra8", "serve", "--stdio", "--listen", "tcp:127.0.0.1:4567" }) == null);
+    try std.testing.expect(cli.parse(&.{
+        "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--listen", "unix:/tmp/s",
+    }) == null);
+    try std.testing.expect(cli.parse(&.{ "ra8", "serve", "--listen" }) == null);
+    try std.testing.expect(cli.parse(&.{
+        "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--unknown-flag",
+    }) == null);
+}

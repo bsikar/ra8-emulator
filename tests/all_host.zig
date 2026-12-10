@@ -40,6 +40,8 @@ test {
     _ = @import("host/workspace/entry_test.zig");
     _ = @import("host/workspace/observe_test.zig");
     _ = @import("host/workspace/save_test.zig");
+    _ = @import("host/workspace/scaffold_test.zig");
+    _ = @import("host/workspace/registry_test.zig");
     _ = @import("host/workspace/workspace_test.zig");
     _ = @import("interfaces/rpc/workspace_wire_test.zig");
     _ = @import("interfaces/rpc/workspace_watch_test.zig");
