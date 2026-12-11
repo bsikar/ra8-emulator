@@ -1,10 +1,10 @@
-//! The imported connection's URB traffic (RA8EMU-75 slice 4b), still with
-//! no socket of its own: `receive` reads one CMD_SUBMIT or CMD_UNLINK off
-//! any reader, `pump` advances every URB in flight one packet and writes
-//! RET_SUBMIT for those that finished. The kernel keeps several URBs open
-//! at once (an IN poll beside an OUT write), so each gets its own slot and
-//! they finish in whatever order the firmware serves them; replies carry
-//! their seqnum, which is all usbip asks.
+//! The imported connection's URB traffic, with no socket of its own:
+//! `receive` reads one CMD_SUBMIT or CMD_UNLINK off any reader, and `pump`
+//! advances the oldest pending URB per endpoint one packet and writes
+//! RET_SUBMIT for those that finished. Kernel drivers such as cdc-acm keep
+//! many URBs open at once (sixteen bulk-IN reads, an interrupt-IN poll, and
+//! concurrent bulk-OUT or control transfers), so each gets its own slot and
+//! endpoints advance strictly in submission order.
 const std = @import("std");
 
 const control = @import("control.zig");
@@ -13,7 +13,8 @@ const urb = @import("urb.zig");
 const usbfs = @import("ra8_chip").periph.usbfs;
 const wire = @import("wire.zig");
 
-pub const slot_count = 8;
+pub const slot_count = 64;
+const buffer_count = 20;
 /// The most data one URB moves here; cdc-acm asks for 1280 at most.
 pub const max_length = 4096;
 pub const emsgsize: i32 = -90;
@@ -22,11 +23,35 @@ pub const Error = error{ Busy, Short } || wire.Error;
 
 const Slot = struct {
     transfer: urb.Transfer,
-    data: [max_length]u8 = undefined,
+    buf: ?u8 = null,
+};
+
+const Seen = struct {
+    ep0: bool = false,
+    in: u16 = 0,
+    out: u16 = 0,
+
+    fn claim(self: *Seen, req: wire.Submit) bool {
+        if (req.ep == 0) {
+            if (self.ep0) return false;
+            self.ep0 = true;
+            return true;
+        }
+        if (req.ep > 15) return true;
+        const bit = @as(u16, 1) << @intCast(req.ep);
+        const mask = if (req.direction == .in) &self.in else &self.out;
+        if (mask.* & bit != 0) return false;
+        mask.* |= bit;
+        return true;
+    }
 };
 
 pub const Session = struct {
     slots: [slot_count]?Slot = @splat(null),
+    order: [slot_count]u8 = @splat(0),
+    active: usize = 0,
+    buffers: [buffer_count][max_length]u8 = undefined,
+    used_bufs: [buffer_count]bool = @splat(false),
     /// Told of each command taken whole, for the recorded port.
     sink: ?traffic.Sink = null,
 
@@ -44,35 +69,58 @@ pub const Session = struct {
         return true;
     }
 
-    /// Advance every URB in flight; returns how many finished.
+    /// Advance the oldest pending URB on each endpoint; returns how many finished.
     pub fn pump(self: *Session, device: *usbfs.Device, writer: *std.Io.Writer) !usize {
         var finished: usize = 0;
-        for (&self.slots) |*entry| {
-            const slot = &(entry.* orelse continue);
-            const in = slot.transfer.submit.direction == .in;
-            const length = @min(slot.transfer.submit.length, max_length);
-            const out_data: []const u8 = if (in) &.{} else slot.data[0..length];
-            const in_buf: []u8 = if (in) slot.data[0..length] else &.{};
-            const before = slot.transfer;
-            const reply = slot.transfer.advance(device, out_data, in_buf) orelse {
-                self.journal(slot.transfer, before, false);
+        var seen: Seen = .{};
+        var pos: usize = 0;
+        while (pos < self.active) {
+            const idx = self.order[pos];
+            const slot = &(self.slots[idx].?);
+            if (!seen.claim(slot.transfer.submit)) {
+                pos += 1;
                 continue;
-            };
-            self.journal(slot.transfer, before, true);
-            try answer(writer, slot.transfer.submit.seqnum, reply, if (in) slot.data[0..reply.actual] else &.{});
-            entry.* = null;
-            finished += 1;
+            }
+            if (try self.advanceSlot(pos, slot, device, writer)) {
+                finished += 1;
+            } else {
+                pos += 1;
+            }
         }
         return finished;
     }
 
     /// URBs still waiting on the firmware.
     pub fn pending(self: *const Session) usize {
-        var count: usize = 0;
-        for (self.slots) |entry| {
-            count += @intFromBool(entry != null);
-        }
-        return count;
+        return self.active;
+    }
+
+    fn advanceSlot(
+        self: *Session,
+        pos: usize,
+        slot: *Slot,
+        device: *usbfs.Device,
+        writer: *std.Io.Writer,
+    ) !bool {
+        const in = slot.transfer.submit.direction == .in;
+        const length = @min(slot.transfer.submit.length, max_length);
+        var scratch: [max_length]u8 = undefined;
+        const out_data: []const u8 = if (in or length == 0) &.{} else self.buffers[slot.buf.?][0..length];
+        const in_buf: []u8 = if (!in) &.{} else if (slot.buf) |b| self.buffers[b][0..length] else scratch[0..length];
+        const before = slot.transfer;
+        const reply = slot.transfer.advance(device, out_data, in_buf) orelse {
+            if (in and slot.buf == null and slot.transfer.moved > 0) {
+                const b = self.allocBuffer() orelse return error.Busy;
+                @memcpy(self.buffers[b][0..slot.transfer.moved], scratch[0..slot.transfer.moved]);
+                slot.buf = b;
+            }
+            self.journal(slot.transfer, before, false);
+            return false;
+        };
+        self.journal(slot.transfer, before, true);
+        try answer(writer, slot.transfer.submit.seqnum, reply, if (in) in_buf[0..reply.actual] else &.{});
+        self.releaseAt(pos);
+        return true;
     }
 
     fn submit(
@@ -87,20 +135,31 @@ pub const Session = struct {
             try reader.discardAll(carried);
             return answer(writer, request.seqnum, .{ .status = emsgsize, .actual = 0 }, &.{});
         }
-        const entry = self.free() orelse return error.Busy;
-        entry.* = .{ .transfer = .{ .submit = request } };
-        try reader.readSliceAll(entry.*.?.data[0..carried]);
-        self.note(.submit, head, entry.*.?.data[0..carried]);
+        const idx = self.freeSlot() orelse return error.Busy;
+        const buf: ?u8 = if (carried > 0) self.allocBuffer() orelse return error.Busy else null;
+        errdefer if (buf) |b| {
+            self.used_bufs[b] = false;
+        };
+        const data: []u8 = if (buf) |b| self.buffers[b][0..carried] else &.{};
+        try reader.readSliceAll(data);
+        self.slots[idx] = .{ .transfer = .{ .submit = request }, .buf = buf };
+        self.order[self.active] = idx;
+        self.active += 1;
+        self.note(.submit, head, data);
     }
 
     fn unlink(self: *Session, request: wire.Unlink, head: []const u8, writer: *std.Io.Writer) !void {
         self.note(.unlink, head, &.{});
         var status: i32 = 0;
-        for (&self.slots) |*entry| {
-            const slot = entry.* orelse continue;
-            if (slot.transfer.submit.seqnum != request.victim) continue;
-            entry.* = null;
-            status = urb.econnreset;
+        var pos: usize = 0;
+        while (pos < self.active) {
+            const slot = self.slots[self.order[pos]].?;
+            if (slot.transfer.submit.seqnum == request.victim) {
+                self.releaseAt(pos);
+                status = urb.econnreset;
+            } else {
+                pos += 1;
+            }
         }
         var out: [wire.basic_len]u8 = undefined;
         wire.retUnlink(&out, request.seqnum, status);
@@ -124,11 +183,12 @@ pub const Session = struct {
 
     /// Puts the slot of `progress.seqnum` back where the journal left it.
     pub fn restoreProgress(self: *Session, progress: traffic.Progress) !void {
-        for (&self.slots) |*entry| {
-            const slot = &(entry.* orelse continue);
+        for (0..self.active) |pos| {
+            const idx = self.order[pos];
+            const slot = &(self.slots[idx].?);
             if (slot.transfer.submit.seqnum != progress.seqnum) continue;
             if (progress.done) {
-                entry.* = null;
+                self.releaseAt(pos);
                 return;
             }
             slot.transfer.moved = progress.moved;
@@ -142,9 +202,34 @@ pub const Session = struct {
         sink.noteFn(sink.context, .{ .kind = kind, .head = head, .data = data });
     }
 
-    fn free(self: *Session) ?*?Slot {
-        for (&self.slots) |*entry| if (entry.* == null) return entry;
+    fn freeSlot(self: *const Session) ?u8 {
+        for (self.slots, 0..) |entry, idx| {
+            if (entry == null) return @intCast(idx);
+        }
         return null;
+    }
+
+    fn allocBuffer(self: *Session) ?u8 {
+        for (&self.used_bufs, 0..) |*used, idx| {
+            if (!used.*) {
+                used.* = true;
+                return @intCast(idx);
+            }
+        }
+        return null;
+    }
+
+    fn releaseAt(self: *Session, pos: usize) void {
+        const idx = self.order[pos];
+        if (self.slots[idx]) |slot| {
+            if (slot.buf) |b| self.used_bufs[b] = false;
+        }
+        self.slots[idx] = null;
+        const tail = self.active - 1;
+        if (pos < tail) {
+            std.mem.copyForwards(u8, self.order[pos..tail], self.order[pos + 1 .. self.active]);
+        }
+        self.active = tail;
     }
 };
 

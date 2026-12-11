@@ -176,3 +176,110 @@ test "a pump journals the URB that finished and a restore puts a slot back as it
     try copy.restoreProgress(Journal.seen[0]);
     try std.testing.expectEqual(@as(usize, 0), copy.pending());
 }
+
+fn commitBytes(device: *usbfs.Device, n: u16, bytes: []const u8) void {
+    device.write(at(regs.reg.cfifosel), 2, n);
+    var i: usize = 0;
+    while (i + 1 < bytes.len) : (i += 2) {
+        const pair: u16 = @as(u16, bytes[i]) | (@as(u16, bytes[i + 1]) << 8);
+        device.write(at(regs.reg.cfifo), 2, pair);
+    }
+    if (i < bytes.len) device.write(at(regs.reg.cfifo), 1, bytes[i]);
+    device.write(at(regs.reg.cfifoctr), 2, regs.fifo.bval);
+}
+
+fn feedBytes(live: *session.Session, bytes: []const u8, out: *std.Io.Writer.Allocating) !void {
+    var stream: std.Io.Reader = .fixed(bytes);
+    try std.testing.expect(try live.receive(&stream, &out.writer));
+}
+
+test "concurrent CDC-ACM open burst queues 17 IN polls beside OUT writes and unlinks cleanly" {
+    const live = try std.testing.allocator.create(session.Session);
+    defer std.testing.allocator.destroy(live);
+    live.* = .{};
+    var device = usbfs.Device{};
+    open(&device, 1, 2, false);
+    open(&device, 2, 1, true);
+    open(&device, 3, 3, true);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+
+    // One interrupt-IN poll plus sixteen bulk-IN reads, matching cdc-acm open.
+    const intr = submit(1, true, 3, 8);
+    try feedBytes(live, &intr, &out);
+    for (2..18) |seq| {
+        const bulk_in = submit(@intCast(seq), true, 1, 128);
+        try feedBytes(live, &bulk_in, &out);
+    }
+    var bulk_out: [wire.basic_len + 4]u8 = undefined;
+    bulk_out[0..wire.basic_len].* = submit(18, false, 2, 4);
+    @memcpy(bulk_out[wire.basic_len..], "ping");
+    try feedBytes(live, &bulk_out, &out);
+    try std.testing.expectEqual(@as(usize, 18), live.pending());
+
+    try std.testing.expectEqual(@as(usize, 1), try live.pump(&device, &out.writer));
+    try std.testing.expectEqual(@as(u32, 18), word(out.written(), 4));
+    try std.testing.expectEqual(@as(usize, 17), live.pending());
+
+    out.clearRetainingCapacity();
+    commit(&device, 2);
+    try std.testing.expectEqual(@as(usize, 1), try live.pump(&device, &out.writer));
+    try std.testing.expectEqual(@as(u32, 2), word(out.written(), 4));
+    try std.testing.expectEqualSlices(u8, "hi", out.written()[wire.basic_len..]);
+    try std.testing.expectEqual(@as(usize, 16), live.pending());
+
+    // Unlink the remaining interrupt-IN and fifteen bulk-IN URBs.
+    var next_seq: u32 = 100;
+    const victims = [_]u32{ 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17 };
+    for (victims) |victim| {
+        out.clearRetainingCapacity();
+        const req = unlink(next_seq, victim);
+        try feedBytes(live, &req, &out);
+        try std.testing.expectEqual(wire.cmd.ret_unlink, word(out.written(), 0));
+        try std.testing.expectEqual(@as(i32, -104), @as(i32, @bitCast(word(out.written(), 20))));
+        next_seq += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 0), live.pending());
+}
+
+test "multi-packet IN transfer keeps submission order after earlier slot reuse" {
+    const live = try std.testing.allocator.create(session.Session);
+    defer std.testing.allocator.destroy(live);
+    live.* = .{};
+    var device = usbfs.Device{};
+    open(&device, 2, 1, true);
+    open(&device, 3, 3, true);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+
+    const s1 = submit(1, true, 3, 8);
+    const s2 = submit(2, true, 1, 128);
+    const s3 = submit(3, true, 1, 128);
+    try feedBytes(live, &s1, &out);
+    try feedBytes(live, &s2, &out);
+    try feedBytes(live, &s3, &out);
+
+    // Free slot 0 and reuse it with a newer bulk-IN URB.
+    const cancel = unlink(10, 1);
+    try feedBytes(live, &cancel, &out);
+    const s4 = submit(4, true, 1, 128);
+    try feedBytes(live, &s4, &out);
+    out.clearRetainingCapacity();
+
+    const first_packet = @as([64]u8, @splat(0x41));
+    commitBytes(&device, 2, &first_packet);
+    try std.testing.expectEqual(@as(usize, 0), try live.pump(&device, &out.writer));
+
+    commitBytes(&device, 2, "END");
+    try std.testing.expectEqual(@as(usize, 1), try live.pump(&device, &out.writer));
+    try std.testing.expectEqual(@as(u32, 2), word(out.written(), 4));
+    try std.testing.expectEqual(@as(u32, 67), word(out.written(), 24));
+    try std.testing.expectEqualSlices(u8, &first_packet, out.written()[wire.basic_len..][0..64]);
+    try std.testing.expectEqualSlices(u8, "END", out.written()[wire.basic_len + 64 ..][0..3]);
+
+    out.clearRetainingCapacity();
+    commit(&device, 2);
+    try std.testing.expectEqual(@as(usize, 1), try live.pump(&device, &out.writer));
+    try std.testing.expectEqual(@as(u32, 3), word(out.written(), 4));
+    try std.testing.expectEqual(@as(usize, 1), live.pending());
+}
