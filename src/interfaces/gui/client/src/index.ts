@@ -17,6 +17,7 @@ export * from "./wire/build.js";
 export * from "./wire/project.js";
 export * from "./wire/artifacts.js";
 export * from "./wire/shell.js";
+export * from "./wire/custodian.js";
 export * from "./wire/targets.js";
 
 export * from "./transport/envelope.js";

@@ -12,6 +12,7 @@ import { SectionKickerComponent } from '../../shared/ui/section-kicker.component
 import { StatusDotComponent } from '../../shared/ui/status-dot.component';
 import { CommandModeStore, type TopMenuId, formatShortcut } from '../../shell/command-mode.store';
 import { WorkbenchLayoutStore } from '../workbench-layout.store';
+import { TopBarLeasePillComponent } from './top-bar-lease-pill.component';
 import { TopBarRunConfigComponent } from './top-bar-run-config.component';
 
 function formatHostLabel(url: string): string {
@@ -22,7 +23,7 @@ function formatHostLabel(url: string): string {
 @Component({
   selector: 'app-top-bar',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SectionKickerComponent, StatusDotComponent, TopBarRunConfigComponent],
+  imports: [SectionKickerComponent, StatusDotComponent, TopBarRunConfigComponent, TopBarLeasePillComponent],
   host: {
     '(document:click)': 'runConfigOpen.set(false)',
   },
