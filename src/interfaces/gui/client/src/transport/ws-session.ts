@@ -33,6 +33,16 @@ import {
   encodeSubscription,
   uploadElfImage,
 } from "../wire/session.js";
+import {
+  type ShellOpenArgs,
+  type ShellResizeArgs,
+  type ShellWriteArgs,
+  decodeShellId,
+  encodeShellId,
+  encodeShellOpen,
+  encodeShellResize,
+  encodeShellWrite,
+} from "../wire/shell.js";
 import { Core, Method, RunMode, Topic } from "../wire/types.js";
 import { decodeAck, decodeTextSlice, decodeU64, encodeCoreOnly, encodeText } from "./envelope.js";
 import { WsTransport } from "./ws-transport.js";
@@ -195,5 +205,21 @@ export class RA8RpcSessionClient extends WsTransport {
 
   public restore(bareName: string): Promise<boolean> {
     return this.ack(Method.Restore, encodeStatePath(bareName));
+  }
+
+  public async shellOpen(args: ShellOpenArgs): Promise<number> {
+    return decodeShellId(await this.call(Method.ShellOpen, encodeShellOpen(args)));
+  }
+
+  public shellWrite(args: ShellWriteArgs): Promise<boolean> {
+    return this.ack(Method.ShellWrite, encodeShellWrite(args));
+  }
+
+  public shellResize(args: ShellResizeArgs): Promise<boolean> {
+    return this.ack(Method.ShellResize, encodeShellResize(args));
+  }
+
+  public shellClose(id: number): Promise<boolean> {
+    return this.ack(Method.ShellClose, encodeShellId(id));
   }
 }

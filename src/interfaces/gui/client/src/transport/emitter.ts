@@ -11,6 +11,7 @@ import type {
   UartEvent,
 } from "../wire/session.js";
 import type { TraceEvent } from "../wire/metrics.js";
+import type { ShellDataEvent, ShellExitEvent } from "../wire/shell.js";
 import type { TargetProgressEvent } from "../wire/targets.js";
 import type { Hello, RpcEventEnvelope } from "../wire/types.js";
 import type { WorkspaceChange } from "../wire/workspace.js";
@@ -34,6 +35,8 @@ export interface ClientEventMap {
   build_event: BuildEvent;
   build_completed: BuildStatus;
   target_progress: TargetProgressEvent;
+  shell_data: ShellDataEvent;
+  shell_exit: ShellExitEvent;
 }
 
 type ListenerSetMap = {

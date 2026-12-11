@@ -26,6 +26,7 @@ import { BottomDrawerAutoOpenService } from './bottom-drawer-auto-open.service';
 import { DrawerBuildPanelComponent } from './drawer-build-panel.component';
 import { DrawerProblemsPanelComponent } from './drawer-problems-panel.component';
 import { DrawerRewindScrubberComponent } from './drawer-rewind-scrubber.component';
+import { DrawerTerminalPanelComponent } from './drawer-terminal-panel.component';
 
 export interface DrawerTabDef {
   id: DrawerTab;
@@ -51,6 +52,7 @@ export const DRAWER_TABS: readonly DrawerTabDef[] = [
     DrawerBuildPanelComponent,
     DrawerProblemsPanelComponent,
     DrawerRewindScrubberComponent,
+    DrawerTerminalPanelComponent,
   ],
   host: {
     '[style.height.px]': 'effectiveHeightPx()',

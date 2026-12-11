@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   computed,
   effect,
@@ -9,16 +10,23 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Router } from '@angular/router';
 import { Core } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { BoardStore } from '../../core/stores/board.store';
+import { BuildStore } from '../../core/stores/build.store';
 import {
   type ConsoleEntry,
   type ConsoleLineEnding,
   ConsoleStore,
 } from '../../core/stores/console.store';
 import { ExecutionStore } from '../../core/stores/execution.store';
+import { RecentElfStore } from '../../core/stores/recent-elf.store';
+import { TargetsStore } from '../../core/stores/targets.store';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
+import { formatHex32 } from '../../shared/utils/hex';
+import { decodeConsoleSegments, isCrashOrFaultLine } from './console-crash-decoder';
 import {
   type ConsoleDisplayMode,
   type ConsoleKindFilter,
@@ -27,7 +35,6 @@ import {
   type WatchTriggerAction,
   classifyConsoleStream,
   compileConsoleSearch,
-  decodeHexSymbolsInText,
   filterConsoleEntries,
   formatBytesAsHex,
   formatConsoleCopyText,
@@ -61,14 +68,16 @@ const SCI_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
       .stream-viewport { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px; font-size: 12px; line-height: 1.5; }
       .log-row { display: flex; align-items: baseline; gap: 10px; padding: 2px 4px; border-bottom: 1px solid var(--es-divider); white-space: pre-wrap; word-break: break-word; min-width: 0; }
       .log-row.is-tx { color: var(--es-text-primary); }
+      .log-row.is-crash { background: rgba(217, 119, 108, 0.14); border-left: 2px solid var(--es-signal-fault); }
       .log-row.is-marked { background: var(--es-code-active-bg); border-left: 2px solid var(--es-signal-cursor); }
+      .is-bold { font-weight: 700; }
       .mark-dot { width: 6px; height: 6px; border-radius: var(--es-radius-full); flex-shrink: 0; align-self: center; }
       .mark-dot.is-fault { background: var(--es-signal-fault); }
       .mark-dot.is-marker { background: var(--es-signal-cursor); }
       .ts { min-width: 82px; flex-shrink: 0; }
       .tag { min-width: 68px; flex-shrink: 0; }
       .payload { flex: 1; min-width: 0; color: var(--es-text-secondary); }
-      .sym-badge { margin-left: 4px; padding: 0 5px; border: 1px solid var(--es-border-strong); border-radius: var(--es-radius-sm); background: var(--es-container); color: var(--es-text-primary); }
+      .sym-badge { margin-left: 4px; padding: 0 5px; border: 1px solid var(--es-border-strong); border-radius: var(--es-radius-sm); background: var(--es-container); color: var(--es-text-primary); cursor: pointer; }
       .autoscroll-pill { position: absolute; left: 14px; bottom: 12px; border: 1px solid var(--es-signal-cursor); background: var(--es-container); color: var(--es-text-primary); border-radius: var(--es-radius-full); font-size: 12px; padding: 3px 10px; cursor: pointer; }
       .tx-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--es-border); background: var(--es-chrome); }
       .echo-label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--es-text-muted); white-space: nowrap; }
@@ -79,8 +88,15 @@ const SCI_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 export class ConsoleStreamComponent {
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly board = inject(BoardStore);
+  protected readonly build = inject(BuildStore);
+  protected readonly targets = inject(TargetsStore);
   protected readonly consoleStore = inject(ConsoleStore);
   protected readonly execution = inject(ExecutionStore);
+  private readonly recentElf = inject(RecentElfStore);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  private pendingCtrlT = false;
+  private pendingMonitorFlash = false;
 
   public readonly symbolDecoderEnabled = input<boolean>(true);
   public readonly markedEntryIds = input<Readonly<Record<number, WatchTriggerAction>>>({});
@@ -141,15 +157,14 @@ export class ConsoleStreamComponent {
       this.consoleStore.activeCore() === Core.Cpu1 ? this.board.cpu1ElfSymbols() : this.board.cpu0ElfSymbols();
     return entries.map((entry: ConsoleEntry) => {
       const bodyText = dispMode === 'hex' ? formatBytesAsHex(entry.bytes) : entry.text;
-      const segments = decodeSymbols
-        ? decodeHexSymbolsInText(bodyText, syms)
-        : [{ text: bodyText, symbol: null, address: null }];
+      const segments = decodeConsoleSegments(bodyText, syms, decodeSymbols);
       const streamKind = classifyConsoleStream(entry);
       const streamTag = streamKind === 'uart' ? `CH${entry.channel}` : `${streamKind.toUpperCase()} CH${entry.channel}`;
       return {
         id: entry.id,
         streamTag,
         isInput: entry.isInput,
+        isCrash: !entry.isInput && isCrashOrFaultLine(bodyText),
         markKind: marks[entry.id] ?? null,
         timestamp: formatEntryTimestamp(entry.virtualNs, firstNs, tsMode),
         segments,
@@ -163,6 +178,67 @@ export class ConsoleStreamComponent {
       if (count > 0 && !this.autoScrollLocked()) {
         queueMicrotask(() => this.scrollToBottom());
       }
+    });
+    this.rpc.buildCompleted$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      if (!this.pendingMonitorFlash) return;
+      this.pendingMonitorFlash = false;
+      if (this.build.status() === 'succeeded') void this.onMonitorReflash();
+    });
+  }
+
+  protected onPaneKeyDown(event: KeyboardEvent): void {
+    if (event.ctrlKey && !event.altKey && event.key.toLowerCase() === 't') {
+      event.preventDefault();
+      this.pendingCtrlT = true;
+      return;
+    }
+    if (!this.pendingCtrlT) return;
+    this.pendingCtrlT = false;
+    const key = event.key.toLowerCase();
+    if (key === 'r') {
+      event.preventDefault();
+      void this.onMonitorReset();
+    } else if (key === 'f') {
+      event.preventDefault();
+      void this.onMonitorReflash();
+    }
+  }
+
+  protected async onMonitorReset(): Promise<void> {
+    this.consoleStore.appendSystemNotice('--- Monitor: Resetting target ---');
+    const physical = this.targets.selectedTarget();
+    if (physical) {
+      await this.targets.perform(physical, 'reset');
+      return;
+    }
+    await this.execution.resetImage();
+  }
+
+  protected async onMonitorReflash(): Promise<void> {
+    this.consoleStore.appendSystemNotice('--- Monitor: Re-flashing & re-attaching ---');
+    const physical = this.targets.selectedTarget();
+    const wsPath = this.recentElf.activeSource()?.workspacePath ?? '';
+    if (physical && wsPath) {
+      await this.targets.flashWorkspaceReceipt(physical, wsPath, { reset: true, uart: true });
+      return;
+    }
+    await this.recentElf.reloadActiveElf();
+  }
+
+  protected async onBuildFlashMonitor(): Promise<void> {
+    this.consoleStore.appendSystemNotice('--- Build -> Flash -> Monitor started ---');
+    this.pendingMonitorFlash = true;
+    const started = await this.build.startBuild();
+    if (!started) this.pendingMonitorFlash = false;
+  }
+
+  protected jumpToSymbol(symbol: string, address: number | null): void {
+    void this.router.navigate(['/debug'], {
+      queryParams: {
+        symbol,
+        mode: 'source',
+        ...(address !== null ? { addr: formatHex32(address) } : {}),
+      },
     });
   }
 

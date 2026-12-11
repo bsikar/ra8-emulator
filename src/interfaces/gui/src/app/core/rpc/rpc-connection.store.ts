@@ -2,8 +2,8 @@ import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { Subject } from 'rxjs';
 import {
   type BuildEvent, type BuildStatus, CAP_ARTIFACTS, CAP_BUILD, CAP_PROJECT, CAP_RECOVERY,
-  CAP_SESSION_LIFECYCLE, CAP_TARGETS, CAP_TRANSPORT, CAP_WORKSPACE, Core, DEFAULT_RPC_URL,
-  DirtyRect, Hello, RA8RpcClient, SessionEvent, Stopped, type TargetProgressEvent, Topic,
+  CAP_SESSION_LIFECYCLE, CAP_SHELL, CAP_TARGETS, CAP_TRANSPORT, CAP_WORKSPACE, Core, DEFAULT_RPC_URL,
+  DirtyRect, Hello, RA8RpcClient, SessionEvent, type ShellDataEvent, type ShellExitEvent, Stopped, type TargetProgressEvent, Topic,
   TraceEvent, TransportEvent, UartEvent, type WorkspaceChange,
 } from 'ra8-rpc-client';
 import { TAB_LOCK_CONFLICT_MESSAGE, TabLockService } from './tab-lock.service';
@@ -56,6 +56,8 @@ export class RpcConnectionStore implements OnDestroy {
   public readonly buildCompleted$ = new Subject<BuildStatus>();
   public readonly workspaceChange$ = new Subject<WorkspaceChange>();
   public readonly targetProgress$ = new Subject<TargetProgressEvent>();
+  public readonly shellData$ = new Subject<ShellDataEvent>();
+  public readonly shellExit$ = new Subject<ShellExitEvent>();
 
   public readonly isConnected = computed(() => this.connectionState() === 'connected');
   public readonly capabilitiesSummary = computed<string>(() => {
@@ -271,6 +273,8 @@ export class RpcConnectionStore implements OnDestroy {
     client.on('build_completed', (evt) => this.buildCompleted$.next(evt));
     client.on('workspace_change', (evt) => this.workspaceChange$.next(evt));
     client.on('target_progress', (evt) => this.targetProgress$.next(evt));
+    client.on('shell_data', (evt) => this.shellData$.next(evt));
+    client.on('shell_exit', (evt) => this.shellExit$.next(evt));
   }
 
   private cleanupClient(): void {

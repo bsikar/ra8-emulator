@@ -1,0 +1,192 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  type ElementRef,
+  OnDestroy,
+  effect,
+  inject,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
+import { FitAddon } from '@xterm/addon-fit';
+import { Terminal } from '@xterm/xterm';
+import { TerminalStore } from '../../core/stores/terminal.store';
+
+@Component({
+  selector: 'app-drawer-terminal-panel',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="term-panel" data-testid="drawer-terminal-panel">
+      <div class="term-tabbar">
+        <div class="term-tabs" role="tablist" aria-label="PTY terminals">
+          @for (tab of terminal.tabs(); track tab.id) {
+            <div
+              class="term-tab"
+              role="tab"
+              [class.is-active]="terminal.activeTabId() === tab.id"
+              [attr.aria-selected]="terminal.activeTabId() === tab.id"
+              [attr.data-testid]="'terminal-tab-' + tab.id"
+            >
+              <button type="button" class="tab-select mono" (click)="terminal.selectTab(tab.id)">
+                <span>{{ tab.title }}</span>
+                @if (tab.exited) {
+                  <span class="exit-badge mono">[exit {{ tab.exitCode }}]</span>
+                }
+              </button>
+              <button
+                type="button"
+                class="tab-close"
+                [attr.aria-label]="'Close ' + tab.title"
+                [attr.data-testid]="'terminal-tab-close-' + tab.id"
+                (click)="closeTab(tab.id)"
+              >
+                ×
+              </button>
+            </div>
+          }
+        </div>
+        <button
+          type="button"
+          class="new-btn"
+          data-testid="terminal-new-tab-btn"
+          [disabled]="!terminal.hasShellCap() || terminal.opening()"
+          (click)="openNewTab()"
+        >
+          {{ terminal.opening() ? 'Opening...' : '+ New Terminal' }}
+        </button>
+      </div>
+
+      @if (!terminal.hasShellCap()) {
+        <div class="term-notice" data-testid="terminal-unavailable-notice">
+          Interactive host PTY requires starting <code class="mono">ra8_emulator serve</code> with <code class="mono">--allow-shell</code> and read/write session control.
+        </div>
+      } @else if (terminal.activeTabId() === null) {
+        <div class="term-notice" data-testid="terminal-empty-notice">
+          <span>No active shell sessions.</span>
+          <button type="button" class="new-btn" (click)="openNewTab()">Launch Shell</button>
+        </div>
+      } @else {
+        <div class="term-stage">
+          <div #xtermHost class="xterm-host" data-testid="terminal-xterm-host"></div>
+          @if (fallbackOutput() !== null) {
+            <pre class="fallback-pre mono" data-testid="terminal-fallback-output">{{ fallbackOutput() }}</pre>
+          }
+        </div>
+      }
+    </div>
+  `,
+  styles: [
+    `
+      :host { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+      .term-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--es-canvas); }
+      .term-tabbar {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 4px 10px; border-bottom: 1px solid var(--es-divider); background: var(--es-chrome-deep); flex-shrink: 0;
+      }
+      .term-tabs { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; }
+      .term-tab {
+        display: inline-flex; align-items: center; border: 1px solid var(--es-border);
+        border-radius: var(--es-radius-sm); background: transparent;
+      }
+      .term-tab.is-active { background: var(--es-interactive); border-color: var(--es-signal-cursor); }
+      .tab-select, .tab-close, .new-btn {
+        border: 0; background: transparent; color: var(--es-text-primary);
+        font-size: 12px; cursor: pointer; padding: 2px 7px;
+      }
+      .new-btn { border: 1px solid var(--es-border); border-radius: var(--es-radius-sm); background: var(--es-interactive); }
+      .new-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+      .exit-badge { margin-left: 4px; font-size: 10px; color: var(--es-signal-fault); }
+      .term-notice { display: flex; align-items: center; gap: 10px; padding: 14px 16px; font-size: 12px; color: var(--es-text-muted); }
+      .term-stage { flex: 1; min-height: 0; position: relative; padding: 4px 8px; }
+      .xterm-host { width: 100%; height: 100%; }
+      .fallback-pre { margin: 0; font-size: 12px; color: var(--es-text-primary); white-space: pre-wrap; }
+    `,
+  ],
+})
+export class DrawerTerminalPanelComponent implements OnDestroy {
+  protected readonly terminal = inject(TerminalStore);
+  private readonly xtermHost = viewChild<ElementRef<HTMLDivElement>>('xtermHost');
+
+  protected readonly fallbackOutput = signal<string | null>(null);
+  private term: Terminal | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private unsubscribeSink: (() => void) | null = null;
+  private attachedTabId: number | null = null;
+
+  constructor() {
+    effect(() => {
+      const tabId = this.terminal.activeTabId();
+      const host = this.xtermHost()?.nativeElement ?? null;
+      untracked(() => this.attachTerminal(tabId, host));
+    });
+  }
+
+  public ngOnDestroy(): void {
+    this.detachTerminal();
+  }
+
+  protected openNewTab(): void {
+    const dims = this.term ? { cols: this.term.cols, rows: this.term.rows } : { cols: 80, rows: 24 };
+    void this.terminal.openTab(dims.cols, dims.rows);
+  }
+
+  protected closeTab(id: number): void {
+    void this.terminal.closeTab(id);
+  }
+
+  private attachTerminal(tabId: number | null, host: HTMLDivElement | null): void {
+    if (tabId === this.attachedTabId && (host !== null || tabId === null)) return;
+    this.detachTerminal();
+    if (tabId === null || !host) return;
+    this.attachedTabId = tabId;
+
+    try {
+      const term = new Terminal({
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+        fontSize: 12,
+        cursorBlink: true,
+        convertEol: false,
+        theme: { background: '#11151d', foreground: '#dce3f0', cursor: '#b8c4d9' },
+      });
+      const fit = new FitAddon();
+      term.loadAddon(fit);
+      term.open(host);
+      fit.fit();
+      this.term = term;
+      this.fallbackOutput.set(null);
+
+      term.onData((chunk) => void this.terminal.write(tabId, chunk));
+      this.unsubscribeSink = this.terminal.registerSink(tabId, (chunk) => term.write(chunk));
+      if (typeof ResizeObserver !== 'undefined') {
+        this.resizeObserver = new ResizeObserver(() => {
+          try {
+            fit.fit();
+            void this.terminal.resize(tabId, term.cols, term.rows);
+          } catch (err) {
+            void err;
+          }
+        });
+        this.resizeObserver.observe(host);
+      }
+      void this.terminal.resize(tabId, term.cols, term.rows);
+    } catch (err) {
+      void err;
+      this.fallbackOutput.set(this.terminal.getBufferedText(tabId));
+      this.unsubscribeSink = this.terminal.registerSink(tabId, () => {
+        this.fallbackOutput.set(this.terminal.getBufferedText(tabId));
+      });
+    }
+  }
+
+  private detachTerminal(): void {
+    this.unsubscribeSink?.();
+    this.unsubscribeSink = null;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.term?.dispose();
+    this.term = null;
+    this.attachedTabId = null;
+    this.fallbackOutput.set(null);
+  }
+}

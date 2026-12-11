@@ -4,6 +4,7 @@
 
 import { decodeBuildEvent, decodeBuildStatus } from "../wire/build.js";
 import { decodeTraceEvent } from "../wire/metrics.js";
+import { decodeShellData, decodeShellExit } from "../wire/shell.js";
 import { decodeTargetProgress } from "../wire/targets.js";
 import {
   decodeDirtyRect,
@@ -53,6 +54,12 @@ export function dispatchTopicEvent(
         break;
       case Topic.TargetProgress:
         emitter.emit("target_progress", decodeTargetProgress(payload));
+        break;
+      case Topic.ShellData:
+        emitter.emit("shell_data", decodeShellData(payload));
+        break;
+      case Topic.ShellExit:
+        emitter.emit("shell_exit", decodeShellExit(payload));
         break;
       default:
         break;

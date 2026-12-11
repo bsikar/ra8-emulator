@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { Core } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../../src/app/core/rpc/rpc-connection.store';
 import { BoardStore } from '../../../src/app/core/stores/board.store';
@@ -7,7 +8,7 @@ import { ConsoleStreamComponent } from '../../../src/app/features/console/consol
 
 describe('ConsoleStreamComponent', () => {
   it('filters All/UART/SWO/RTT tabs, decodes symbols, copies/exports logs, and sends TX commands', async () => {
-    TestBed.configureTestingModule({});
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
     const rpc = TestBed.inject(RpcConnectionStore);
     const board = TestBed.inject(BoardStore);
     const consoleStore = TestBed.inject(ConsoleStore);
@@ -75,5 +76,26 @@ describe('ConsoleStreamComponent', () => {
     tx.dispatchEvent(new Event('input'));
     tx.closest('form')!.dispatchEvent(new Event('submit'));
     expect(sentText).toBe('ping');
+  });
+
+  it('highlights crash rows, renders ANSI SGR colors, and exposes monitor controls', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    const rpc = TestBed.inject(RpcConnectionStore);
+    const consoleStore = TestBed.inject(ConsoleStore);
+    rpc.connectionState.set('connected');
+    consoleStore.pushUartEvent({
+      core: Core.Cpu0,
+      channel: 8,
+      virtualNs: 9_000_000n,
+      bytes: new TextEncoder().encode('\x1b[31mHardFault\x1b[0m at PC=0x02000404'),
+    });
+
+    const fixture = TestBed.createComponent(ConsoleStreamComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('.log-row.is-crash')).not.toBeNull();
+    expect(el.querySelector('[data-testid="console-monitor-reset-btn"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="console-monitor-reflash-btn"]')).not.toBeNull();
   });
 });

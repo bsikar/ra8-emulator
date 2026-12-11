@@ -17,6 +17,7 @@ export const CAP_RECOVERY = 1 << 19;
 export const CAP_ARTIFACTS = 1 << 20;
 export const CAP_SESSION_LIFECYCLE = 1 << 23;
 export const CAP_TARGETS = 1 << 21;
+export const CAP_SHELL = 1 << 24;
 
 export const DEFAULT_CLIENT_CAPS =
   0x0000_7fff |
@@ -27,7 +28,8 @@ export const DEFAULT_CLIENT_CAPS =
   CAP_RECOVERY |
   CAP_ARTIFACTS |
   CAP_TARGETS |
-  CAP_SESSION_LIFECYCLE;
+  CAP_SESSION_LIFECYCLE |
+  CAP_SHELL;
 
 /** Wire message kinds (`Kind` in `ra8_rpc/envelope.zig`). */
 export enum Kind {
@@ -208,6 +210,10 @@ export enum Method {
   BookmarkSet = 0x01a8,
   RewindViewportQuery = 0x01a9,
   SetProfileFolded = 0x01aa,
+  ShellOpen = 0x01b0,
+  ShellWrite = 0x01b1,
+  ShellResize = 0x01b2,
+  ShellClose = 0x01b3,
 }
 
 export { Method as Opcode };
@@ -225,6 +231,8 @@ export enum Topic {
   BuildEvent = 0x0181,
   BuildCompleted = 0x0182,
   TargetProgress = 0x0183,
+  ShellData = 0x0184,
+  ShellExit = 0x0185,
 }
 
 /** Target CPU core (`Core` in `rpc.zig`). */
