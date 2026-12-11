@@ -53,6 +53,7 @@ pub fn isReadOnlyMethod(id: u16) bool {
 
 /// Wraps every `{ method_id, handler }` pair in `raw_routes` with Observer enforcement.
 pub fn wrapAll(comptime raw_routes: anytype) WrappedTuple(@TypeOf(raw_routes), raw_routes) {
+    @setEvalBranchQuota(20_000);
     var out: WrappedTuple(@TypeOf(raw_routes), raw_routes) = undefined;
     inline for (raw_routes, 0..) |entry, i| {
         const id: u16 = entry[0];
@@ -75,6 +76,7 @@ fn wrapHandler(comptime method_id: u16, comptime handler: anytype) @TypeOf(handl
 }
 
 fn WrappedTuple(comptime T: type, comptime raw_routes: T) type {
+    @setEvalBranchQuota(20_000);
     var fields: [raw_routes.len]type = undefined;
     for (raw_routes, 0..) |entry, i| {
         const id: u16 = entry[0];
