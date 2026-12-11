@@ -2,3 +2,4 @@
 
 pub const cli = @import("cli.zig");
 pub const elf = @import("elf.zig");
+pub const nmt = @import("nmt.zig");

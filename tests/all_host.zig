@@ -199,6 +199,7 @@ test {
     _ = @import("interfaces/usbip/exported_test.zig");
     _ = @import("interfaces/cli/debug_front_test.zig");
     _ = @import("interfaces/cli/sweep/cli_test.zig");
+    _ = @import("interfaces/cli/sweep/nmt_test.zig");
     _ = @import("interfaces/cli/sweep/elf_test.zig");
     _ = @import("interfaces/cli/sweep/elf_interrupt_test.zig");
     _ = @import("interfaces/rpc/stdio_transport_test.zig");
