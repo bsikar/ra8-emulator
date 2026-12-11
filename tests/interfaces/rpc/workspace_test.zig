@@ -195,7 +195,9 @@ test "workspace RPC creates directory-scoped project without session, re-attache
 
     const listed = try answer(wire.RegistryPage, try fixture2.call(struct {}, .list_workspaces, .{}));
     try std.testing.expectEqual(@as(u16, 1), listed.count);
-    try std.testing.expect(std.mem.indexOf(u8, listed.entries, created_root) != null);
+    const expected_root = try std.json.Stringify.valueAlloc(gpa, created_root, .{});
+    defer gpa.free(expected_root);
+    try std.testing.expect(std.mem.indexOf(u8, listed.entries, expected_root) != null);
 
     const reopened = try answer(wire.Info, try fixture2.call(wire.Open, .open, .{ .id = created_id }));
     try std.testing.expectEqual(@as(u8, 1), reopened.attached);

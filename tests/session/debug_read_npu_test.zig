@@ -19,32 +19,33 @@ fn at(offset: u32) u32 {
 
 const Rig = struct {
     periph: registry.Bus,
+    secure_mpu: ra8.chip.periph.mpu.Mpu,
+    ns_mpu: ra8.chip.periph.mpu.Mpu,
+    state: Banked,
     board: BoardBus,
-};
 
-fn board(npu_unit: *npu.Npu, memory: anytype) !Rig {
-    var periph = registry.Bus.init(std.testing.allocator);
-    try periph.add(npu_unit.block());
-    var secure_mpu = ra8.chip.periph.mpu.Mpu.init();
-    var ns_mpu = ra8.chip.periph.mpu.Mpu.init();
-    var state: Banked = .{};
-    const answer = Rig{
-        .periph = periph,
-        .board = .{
+    fn init(self: *Rig, npu_unit: *npu.Npu, memory: anytype) !void {
+        self.periph = registry.Bus.init(std.testing.allocator);
+        errdefer self.periph.deinit();
+        try self.periph.add(npu_unit.block());
+        self.secure_mpu = ra8.chip.periph.mpu.Mpu.init();
+        self.ns_mpu = ra8.chip.periph.mpu.Mpu.init();
+        self.state = .{};
+        self.board = .{
             .memory = .{ .store = .{ .store = memory.store } },
-            .periph = &periph,
-            .security = &state,
-            .scs = .{ .regions = &secure_mpu, .regions_ns = &ns_mpu },
-        },
-    };
-    return answer;
-}
+            .periph = &self.periph,
+            .security = &self.state,
+            .scs = .{ .regions = &self.secure_mpu, .regions_ns = &self.ns_mpu },
+        };
+    }
+};
 
 test "a debugger read over the NPU answers and keeps it quiet" {
     const memory = try store_memory.open();
     defer store_memory.close(memory);
     var unit = npu.Npu.init();
-    var rig = try board(&unit, memory);
+    var rig: Rig = undefined;
+    try rig.init(&unit, memory);
     defer rig.periph.deinit();
 
     var seen: [4]u8 = undefined;
@@ -66,7 +67,8 @@ test "a debugger read over a written NPU register answers the register" {
     const memory = try store_memory.open();
     defer store_memory.close(memory);
     var unit = npu.Npu.init();
-    var rig = try board(&unit, memory);
+    var rig: Rig = undefined;
+    try rig.init(&unit, memory);
     defer rig.periph.deinit();
 
     // A guest write the debugger then inspects: the register it landed in.
@@ -91,7 +93,8 @@ test "a debugger read over the NPU does not stir the answer a poll is resting on
     const memory = try store_memory.open();
     defer store_memory.close(memory);
     var unit = npu.Npu.init();
-    var rig = try board(&unit, memory);
+    var rig: Rig = undefined;
+    try rig.init(&unit, memory);
     defer rig.periph.deinit();
 
     const Stub = struct {
