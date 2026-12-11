@@ -1,0 +1,140 @@
+:host {
+  display: block;
+  min-height: 120px;
+  min-width: 0;
+  flex-shrink: 0;
+  background: var(--es-canvas);
+}
+
+.drawer-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  border-top: 1px solid var(--es-border);
+  background: var(--es-canvas);
+  position: relative;
+}
+
+.drawer-shell.is-dragging {
+  user-select: none;
+}
+
+.resize-handle {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+  z-index: 5;
+  background: transparent;
+}
+
+.resize-handle:hover,
+.resize-handle:focus-visible,
+.drawer-shell.is-dragging .resize-handle {
+  background: rgba(184, 196, 217, 0.24);
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--es-border);
+  background: var(--es-chrome);
+  flex-shrink: 0;
+}
+
+.tab-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.drawer-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--es-text-muted);
+  font-size: 12px;
+  padding: 6px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.drawer-tab:hover {
+  color: var(--es-text-secondary);
+}
+
+.drawer-tab.is-active {
+  color: var(--es-text-primary);
+  border-bottom-color: var(--es-signal-cursor);
+}
+
+.tab-count {
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: var(--es-radius-full);
+  background: var(--es-interactive);
+  color: var(--es-text-secondary);
+}
+
+.drawer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.action-btn {
+  border: 1px solid var(--es-border);
+  background: transparent;
+  color: var(--es-text-secondary);
+  border-radius: var(--es-radius-sm);
+  font-size: 12px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.action-btn:hover {
+  background: var(--es-interactive);
+  color: var(--es-text-primary);
+}
+
+.drawer-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.rewind-panel {
+  overflow: auto;
+  height: 100%;
+}
+
+.drawer-placeholder {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.placeholder-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--es-text-primary);
+}
