@@ -27,6 +27,9 @@ export async function createWorkspaceSession(
   let recordPath = payload.path;
   let attachedOnBackend = false;
 
+  if (payload.cpu0ElfFile && !deps.rpc.isConnected() && payload.wsUrl.trim()) {
+    await deps.rpc.connect(payload.wsUrl);
+  }
   if (deps.rpc.isConnected()) {
     const created = await deps.workspace.createWorkspace({
       name: payload.name,
@@ -50,7 +53,7 @@ export async function createWorkspaceSession(
     targetModel: payload.preset.targetId.toUpperCase(),
     archSummary: formatPresetArchSummary(payload.preset),
     modeLabel: payload.modeLabel,
-    artifactSummary: payload.cpu0ElfFile?.name ?? `${payload.preset.targetId.replace('-', '_')}.board`,
+    artifactSummary: payload.cpu0ElfFile?.name ?? `${payload.preset.targetId.replace(/-/g, '_')}.board`,
   });
 
   if (payload.cpu0ElfFile && deps.rpc.isConnected()) {

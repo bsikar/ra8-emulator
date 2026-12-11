@@ -239,7 +239,7 @@
                     }
                     <span class="chip-pill mono">{{ comp.mountSocket }} · {{ comp.endpointLabel }}</span>
                     <span class="es-meta">Pins:</span>
-                    @for (p of comp.pins; track p.signal) {
+                    @for (p of comp.pins; track $index + ':' + p.signal) {
                       <span class="chip-pill mono">{{ p.signal }}: {{ p.pin }}</span>
                     }
                   </div>

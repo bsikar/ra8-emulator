@@ -231,6 +231,7 @@ export class BoardComposerMemoryModalComponent implements OnInit {
     this.latencyCycles.set(initial.latencyCycles);
     this.burst.set(initial.burst);
     this.backing.set(initial.backing);
+    this.backingPath.set(initial.backingPath ?? '');
   }
 
   protected controllerForKind(): string {
@@ -271,7 +272,10 @@ export class BoardComposerMemoryModalComponent implements OnInit {
     if (e.target instanceof HTMLInputElement) this.clockMhz.set(Math.max(1, Number.parseInt(e.target.value, 10) || 100));
   }
   protected onLatencyInput(e: Event): void {
-    if (e.target instanceof HTMLInputElement) this.latencyCycles.set(Math.max(0, Number.parseInt(e.target.value, 10) || 3));
+    if (e.target instanceof HTMLInputElement) {
+      const parsed = Number.parseInt(e.target.value, 10);
+      this.latencyCycles.set(Number.isFinite(parsed) ? Math.max(0, parsed) : 3);
+    }
   }
   protected onBurstChange(e: Event): void {
     if (e.target instanceof HTMLSelectElement) {
@@ -299,6 +303,7 @@ export class BoardComposerMemoryModalComponent implements OnInit {
       latencyCycles: this.latencyCycles(),
       burst: this.burst(),
       backing: this.backing(),
+      backingPath: this.backing() === 'Zero-Initialized' ? undefined : this.backingPath().trim() || undefined,
     });
   }
 }

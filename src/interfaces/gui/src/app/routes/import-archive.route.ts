@@ -86,6 +86,13 @@ export class ImportArchiveRouteComponent implements OnInit {
     const name = `ra8_session_${Date.now().toString(36)}.tar`;
     this.archivePath.set(name);
     await this.rewind.previewStagedArchive(exported.bytes, name);
+    if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
+      const blob = new Blob([exported.bytes.slice()], { type: 'application/x-tar' });
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = href; a.download = name; a.click();
+      URL.revokeObjectURL(href);
+    }
     this.rpc.pushToast(`Exported live session bundle (${formatByteSize(exported.bytes.length)})`, 'neutral');
   }
 
@@ -96,7 +103,8 @@ export class ImportArchiveRouteComponent implements OnInit {
     const fileName = this.rewind.stagedBundleFileName() ?? (this.archivePath().trim() || 'session.tar');
     this.importing.set(true);
     try {
-      if (this.rpc.isConnected() && this.rpc.hasCapability(CAP_ARTIFACTS)) {
+      const uploaded = this.rpc.isConnected() && this.rpc.hasCapability(CAP_ARTIFACTS);
+      if (uploaded) {
         const commit = await this.rewind.importArtifactBundle(bytes);
         if (!commit?.accepted) return;
       }
@@ -110,7 +118,10 @@ export class ImportArchiveRouteComponent implements OnInit {
         modeLabel: preview.manifest?.recording ? 'Full Recording' : 'Session Archive',
         artifactSummary: `${preview.entries.length} entries`,
       });
-      this.rpc.pushToast(`Imported bundle ${fileName}`, 'neutral');
+      this.rpc.pushToast(
+        uploaded ? `Imported bundle ${fileName}` : `Staged bundle ${fileName} locally (connect to replay on backend)`,
+        'neutral'
+      );
       await this.router.navigateByUrl('/rewind');
     } finally {
       this.importing.set(false);
