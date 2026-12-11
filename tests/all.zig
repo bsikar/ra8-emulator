@@ -17,6 +17,7 @@ test {
     _ = @import("session/run/all.zig");
     _ = @import("chip/core/systick_bank_test.zig");
     _ = @import("session/harness/harness_test.zig");
+    _ = @import("session/harness/tap_part_test.zig");
     _ = @import("session/harness/files_test.zig");
     _ = @import("session/board/state_test.zig");
     _ = @import("session/board/grid_test.zig");
