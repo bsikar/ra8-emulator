@@ -3,14 +3,13 @@
  * sandboxed Web Worker hosts, and dynamic command/keybinding/panel contributions.
  */
 
-import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
+import { EnvironmentInjector, Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { Core } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../rpc/rpc-connection.store';
-import { DebugStore } from '../stores/debug.store';
+import type { DebugStore } from '../stores/debug.store';
 import { ExecutionStore } from '../stores/execution.store';
 import {
   type ExtensionManifest,
-  STARTER_EXTENSION_MANIFEST,
   parseExtensionManifestJson,
   validateExtensionManifest,
 } from './extension-manifest';
@@ -26,13 +25,12 @@ import {
   loadStoredExtensions,
   saveStoredExtensions,
 } from './extension-storage';
-import {
-  type ExtensionHostAdapter,
+import type {
+  ExtensionHostAdapter,
   ExtensionWorkerBridge,
-  type WorkerFactory,
+  WorkerFactory,
 } from './worker-host';
 
-export { STARTER_EXTENSION_MANIFEST };
 export type {
   ContributedCommandEntry,
   ContributedKeybindingEntry,
@@ -48,7 +46,7 @@ export type {
 export class ExtensionStore implements OnDestroy {
   private readonly rpc = inject(RpcConnectionStore);
   private readonly execution = inject(ExecutionStore);
-  private readonly debug = inject(DebugStore);
+  private readonly injector = inject(EnvironmentInjector);
 
   private readonly bridges = new Map<string, ExtensionWorkerBridge>();
   private workerFactory: WorkerFactory | undefined;
@@ -152,7 +150,8 @@ export class ExtensionStore implements OnDestroy {
   }
 
   /** Explicit user-triggered helper loading `STARTER_EXTENSION_MANIFEST`. */
-  public installStarterExample(): Promise<InstallExtensionResult> {
+  public async installStarterExample(): Promise<InstallExtensionResult> {
+    const { STARTER_EXTENSION_MANIFEST } = await import('./extension-manifest');
     return this.installExtension(STARTER_EXTENSION_MANIFEST, { enable: true });
   }
 
@@ -243,9 +242,14 @@ export class ExtensionStore implements OnDestroy {
     this.stopBridge(manifest.id);
     this.updateExtension(manifest.id, (ext) => ({ ...ext, workerStatus: 'activating', lastError: null }));
 
+    const [{ ExtensionWorkerBridge }, { DebugStore }] = await Promise.all([
+      import('./worker-host'),
+      import('../stores/debug.store'),
+    ]);
+    const debug = this.injector.get(DebugStore);
     const bridge = new ExtensionWorkerBridge({
       manifest,
-      adapter: this.createHostAdapter(manifest.id),
+      adapter: this.createHostAdapter(manifest.id, debug),
       workerFactory: this.workerFactory,
       timeoutMs: this.rpcTimeoutMs,
     });
@@ -274,7 +278,7 @@ export class ExtensionStore implements OnDestroy {
     }
   }
 
-  private createHostAdapter(extensionId: string): ExtensionHostAdapter {
+  private createHostAdapter(extensionId: string, debug: DebugStore): ExtensionHostAdapter {
     return {
       onRegisterCommand: (command) => {
         this.updateExtension(extensionId, (ext) => ({
@@ -299,7 +303,7 @@ export class ExtensionStore implements OnDestroy {
         virtualTimeNs: this.execution.virtualTimeNs().toString(),
       }),
       readRegisters: async (core) => {
-        const cached = core === Core.Cpu1 ? this.debug.cpu1Registers() : this.debug.cpu0Registers();
+        const cached = core === Core.Cpu1 ? debug.cpu1Registers() : debug.cpu0Registers();
         if (Object.keys(cached).length > 0) return { ...cached };
         const client = this.rpc.activeClient;
         if (!client) return {};

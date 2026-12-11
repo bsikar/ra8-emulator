@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, OnInit, effect, inject, untracked }
 import { ActivatedRoute, Router } from '@angular/router';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
 import { WorkspaceEditorStore } from '../core/stores/workspace-editor.store';
+import { WorkspaceExplorerStore } from '../core/stores/workspace-explorer.store';
 import { WorkspaceStore } from '../core/stores/workspace.store';
 import { EditorSidebarComponent } from '../features/editor/editor-sidebar.component';
 import { EditorSurfaceComponent } from '../features/editor/editor-surface.component';
@@ -16,23 +17,30 @@ import { SplitPaneComponent } from '../shared/ui/split-pane.component';
   imports: [SplitPaneComponent, EditorSidebarComponent, EditorSurfaceComponent],
   template: `
     <div class="editor-shell" data-testid="editor-route">
-      <app-split-pane
-        primarySize="260px"
-        persistKey="editor-sidebar"
-        [minPrimaryPx]="200"
-        [minSecondaryPx]="420"
-        handleLabel="Resize workspace explorer"
-      >
-        <app-editor-sidebar
-          pane-primary
-          (openArtifactInspector)="openArtifactInspector()"
-        />
+      @if (explorer.shellMounted()) {
         <app-editor-surface
-          pane-secondary
           (inspectElf)="openArtifactInspector($event)"
           (openArtifactInspector)="openArtifactInspector()"
         />
-      </app-split-pane>
+      } @else {
+        <app-split-pane
+          primarySize="260px"
+          persistKey="editor-sidebar"
+          [minPrimaryPx]="200"
+          [minSecondaryPx]="420"
+          handleLabel="Resize workspace explorer"
+        >
+          <app-editor-sidebar
+            pane-primary
+            (openArtifactInspector)="openArtifactInspector()"
+          />
+          <app-editor-surface
+            pane-secondary
+            (inspectElf)="openArtifactInspector($event)"
+            (openArtifactInspector)="openArtifactInspector()"
+          />
+        </app-split-pane>
+      }
     </div>
   `,
   styles: [
@@ -48,6 +56,7 @@ export class EditorRouteComponent implements OnInit {
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly workspace = inject(WorkspaceStore);
   protected readonly editor = inject(WorkspaceEditorStore);
+  protected readonly explorer = inject(WorkspaceExplorerStore);
 
   private pendingFileQuery: string | null = null;
 

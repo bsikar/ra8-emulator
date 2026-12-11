@@ -1,0 +1,104 @@
+.dlg-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(11, 14, 21, 0.74);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 84;
+}
+
+.dlg-card {
+  width: min(440px, calc(100vw - 32px));
+  background: var(--es-container);
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius-xl);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dlg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dlg-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dlg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dlg-input {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--es-border);
+  background: transparent;
+  color: var(--es-text-primary);
+  font-size: 13px;
+  padding: 6px 2px;
+  outline: none;
+}
+
+.dlg-input:focus {
+  border-bottom-color: var(--es-text-kicker);
+}
+
+.dlg-copy {
+  margin: 0;
+  font-size: 13px;
+  color: var(--es-text-secondary);
+  line-height: 1.5;
+}
+
+.dlg-path {
+  color: var(--es-text-primary);
+}
+
+.dlg-error {
+  font-size: 12px;
+  color: var(--es-signal-fault);
+}
+
+.dlg-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.dlg-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 12px;
+  background: var(--es-interactive);
+  border: 1px solid var(--es-signal-fault);
+  border-radius: var(--es-radius);
+  color: var(--es-signal-fault);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dlg-danger-btn:hover:not(:disabled) {
+  background: var(--es-interactive-high);
+}
+
+.dlg-danger-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

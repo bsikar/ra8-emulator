@@ -1,10 +1,14 @@
-import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { OFFICIAL_BOARD_PRESETS } from 'ra8-rpc-client';
+import { STARTER_EXTENSION_MANIFEST } from '../core/extensions/extension-manifest';
 import {
   ExtensionStore,
   type ExtensionViewState,
   type ExtensionWorkerStatus,
-  STARTER_EXTENSION_MANIFEST,
 } from '../core/extensions/extension.store';
+import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
+import { BoardStore } from '../core/stores/board.store';
+import { PreferencesStore } from '../core/stores/preferences.store';
 import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
 import { StatusDotComponent, type StatusTone } from '../shared/ui/status-dot.component';
 import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
@@ -64,6 +68,21 @@ function buildStarterJsonSnippet(): string {
               <app-tonal-button variant="ghost" testId="ext-close-btn" (pressed)="closed.emit()">
                 Close
               </app-tonal-button>
+            </div>
+          </div>
+
+          <div class="cap-strip" data-testid="ext-capabilities-status">
+            <div class="cap-cell">
+              <span class="es-kicker">RPC CAPABILITIES</span>
+              <span class="cap-val mono">{{ rpcStatusSummary() }}</span>
+            </div>
+            <div class="cap-cell">
+              <span class="es-kicker">BOARD PACKS</span>
+              <span class="cap-val mono">{{ boardPacksSummary() }}</span>
+            </div>
+            <div class="cap-cell">
+              <span class="es-kicker">TOOLCHAIN</span>
+              <span class="cap-val mono">{{ toolchainSummary() }}</span>
             </div>
           </div>
 
@@ -206,10 +225,28 @@ export class ExtensionsSheetComponent {
   public readonly closed = output<void>();
 
   protected readonly extStore = inject(ExtensionStore);
+  private readonly rpc = inject(RpcConnectionStore);
+  private readonly board = inject(BoardStore);
+  private readonly prefs = inject(PreferencesStore);
+
   protected readonly drawerOpen = signal<boolean>(false);
   protected readonly manifestJsonText = signal<string>(buildStarterJsonSnippet());
   protected readonly workerJsText = signal<string>(STARTER_EXTENSION_MANIFEST.mainSource);
   protected readonly drawerError = signal<string | null>(null);
+
+  protected readonly rpcStatusSummary = computed<string>(() =>
+    this.rpc.isConnected() ? this.rpc.capabilitiesSummary() : 'Offline (no daemon attached)'
+  );
+
+  protected readonly boardPacksSummary = computed<string>(() => {
+    const custom = this.board.savedBoards().length;
+    return `${OFFICIAL_BOARD_PRESETS.length} official · ${custom} custom`;
+  });
+
+  protected readonly toolchainSummary = computed<string>(() => {
+    const p = this.prefs.prefs();
+    return `${p.toolchainZigPath} · GDB :${p.toolchainGdbPort}`;
+  });
 
   protected toggleDrawer(): void {
     this.drawerError.set(null);
