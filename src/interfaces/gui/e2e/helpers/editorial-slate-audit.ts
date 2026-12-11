@@ -153,10 +153,7 @@ export async function auditEditorialSlateScreen(page: Page, contextLabel: string
   expect(snap.neonHits, `${contextLabel}: forbidden neon palette`).toEqual([]);
   expect(snap.title, `${contextLabel}: anonymous title`).not.toMatch(/obsidian|ra8 workbench/i);
   expect(snap.headerText, `${contextLabel}: anonymous header`).not.toMatch(/obsidian|ra8 workbench/i);
-  expect(snap.windowDotColors.length, `${contextLabel}: 3 window control dots`).toBe(3);
-  for (const dotBg of snap.windowDotColors) {
-    expect(dotBg, `${contextLabel}: window dot #242B35`).toBe('rgb(36, 43, 53)');
-  }
+  expect(snap.windowDotColors.length, `${contextLabel}: no fake window control dots`).toBe(0);
   expect(snap.bodyBg, `${contextLabel}: canvas #10131A`).toBe('rgb(16, 19, 26)');
   expect(snap.topbarBg, `${contextLabel}: topbar #0B0E15`).toMatch(/^rgba?\(11, 14, 21/);
   expect(snap.statusbarBg, `${contextLabel}: statusbar #0B0E15`).toMatch(/^rgba?\(11, 14, 21/);
