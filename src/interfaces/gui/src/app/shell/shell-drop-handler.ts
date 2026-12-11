@@ -1,6 +1,5 @@
 import type { EnvironmentInjector } from '@angular/core';
 import type { Router } from '@angular/router';
-import { Core } from 'ra8-rpc-client';
 import type { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
 import type { BoardStore } from '../core/stores/board.store';
 import type { RecentElfStore } from '../core/stores/recent-elf.store';
@@ -42,28 +41,28 @@ export async function handleShellViewportDrop(
   }
   const bytes = await readBlobBytes(file);
   const hasElfExt = /\.(elf|axf|ra8app|bin)$/i.test(lower);
-  const hasElfMagic = bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46;
+  const hasElfMagic =
+    bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46;
   if (!hasElfExt && !hasElfMagic) {
-    deps.rpc.pushToast(`Unsupported file "${file.name}". Drop a .elf, .axf, .ra8app, .board, or .tar/.tgz archive.`, 'fault', 5000);
+    deps.rpc.pushToast(
+      `Unsupported file "${file.name}". Drop a .elf, .axf, .ra8app, .board, or .tar/.tgz archive.`,
+      'fault',
+      5000
+    );
     return;
   }
-  const ok = await deps.board.loadElfFile(file.name, bytes, Core.Cpu0, { breakAtMain: false });
-  if (!ok) return;
-  await deps.recentElf.recordLoadedElf({
+
+  const { OfflineElfBufferStore } = await import('../workbench/start/offline-elf-buffer.store');
+  const offlineBuffer = deps.injector.get(OfflineElfBufferStore);
+  const loaded = await offlineBuffer.loadOrBufferElf({
     fileName: file.name,
-    core: Core.Cpu0,
-    wsUrl: deps.rpc.serverUrl(),
-    handle,
     bytes,
+    handle,
   });
-  deps.workspace.recordRecentWorkspace({
-    id: `elf:${file.name}`,
-    name: file.name.replace(/\.(elf|axf|ra8app)$/i, ''),
-    path: file.name,
-    wsUrl: deps.rpc.serverUrl(),
-    pinned: false,
-    modeLabel: 'Dropped ELF',
-    artifactSummary: file.name,
-  });
-  await deps.router.navigateByUrl('/debug');
+  if (!loaded && offlineBuffer.visible()) {
+    const currentUrl = deps.router.url;
+    if (currentUrl !== '/' && !currentUrl.startsWith('/launch')) {
+      await deps.router.navigateByUrl('/launch');
+    }
+  }
 }

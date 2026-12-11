@@ -1,59 +1,28 @@
-import { Injectable, OnDestroy, computed, signal } from '@angular/core';
+import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { Subject } from 'rxjs';
 import {
-  CAP_ARTIFACTS,
-  CAP_SESSION_LIFECYCLE,
-  CAP_BUILD,
-  CAP_PROJECT,
-  CAP_RECOVERY,
-  CAP_TARGETS,
-  CAP_TRANSPORT,
-  CAP_WORKSPACE,
-  Core,
-  DEFAULT_RPC_URL,
-  DirtyRect,
-  Hello,
-  RA8RpcClient,
-  SessionEvent,
-  Stopped,
-  Topic,
-  TraceEvent,
-  TransportEvent,
-  UartEvent,
+  CAP_ARTIFACTS, CAP_BUILD, CAP_PROJECT, CAP_RECOVERY, CAP_SESSION_LIFECYCLE,
+  CAP_TARGETS, CAP_TRANSPORT, CAP_WORKSPACE, Core, DEFAULT_RPC_URL, DirtyRect,
+  Hello, RA8RpcClient, SessionEvent, Stopped, Topic, TraceEvent, TransportEvent, UartEvent,
 } from 'ra8-rpc-client';
-
+import { TAB_LOCK_CONFLICT_MESSAGE, TabLockService } from './tab-lock.service';
 import {
-  checkMixedContentBlock,
-  clearActiveSessionWsUrl,
-  computeReconnectDelayMs,
-  formatRpcConnectionError,
-  isExpectedRefusal,
-  saveActiveSessionWsUrl,
+  checkMixedContentBlock, clearActiveSessionWsUrl, computeReconnectDelayMs,
+  formatRpcConnectionError, isExpectedRefusal, saveActiveSessionWsUrl,
 } from './ws-connection-helpers';
 
 export { isExpectedRefusal };
-
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
-
-export interface ToastItem {
-  id: number;
-  message: string;
-  tone: 'neutral' | 'fault';
-}
-
-export function formatConnectionError(url: string, err: unknown): string {
-  return formatRpcConnectionError(url, err);
-}
-
+export interface ToastItem { id: number; message: string; tone: 'neutral' | 'fault'; }
+export function formatConnectionError(url: string, err: unknown): string { return formatRpcConnectionError(url, err); }
 export function resolveWsUrlFromSearch(search: string): string | null {
   const raw = new URLSearchParams(search).get('ws')?.trim();
-  if (!raw) return null;
-  if (!/^wss?:\/\/\S+$/i.test(raw)) return null;
-  return raw;
+  return raw && /^wss?:\/\/\S+$/i.test(raw) ? raw : null;
 }
 
 @Injectable({ providedIn: 'root' })
 export class RpcConnectionStore implements OnDestroy {
+  private readonly tabLock = inject(TabLockService);
   private client: RA8RpcClient | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
@@ -67,6 +36,7 @@ export class RpcConnectionStore implements OnDestroy {
   public readonly connectionState = signal<ConnectionState>('disconnected');
   public readonly serverUrl = signal<string>(DEFAULT_RPC_URL);
   public readonly errorMessage = signal<string | null>(null);
+  public readonly lockConflictUrl = signal<string | null>(null);
   public readonly sessionLoaded = signal<boolean>(false);
   public readonly sessionChanged$ = new Subject<boolean>();
   public readonly supportsSessionLifecycle = computed(() => this.hasCapability(CAP_SESSION_LIFECYCLE));
@@ -84,14 +54,12 @@ export class RpcConnectionStore implements OnDestroy {
 
   public readonly isConnected = computed(() => this.connectionState() === 'connected');
   public readonly capabilitiesSummary = computed<string>(() => {
-    const flags: string[] = [];
-    if (this.hasCapability(CAP_TRANSPORT)) flags.push('TRANSPORT');
-    if (this.hasCapability(CAP_WORKSPACE)) flags.push('WORKSPACE');
-    if (this.hasCapability(CAP_BUILD)) flags.push('BUILD');
-    if (this.hasCapability(CAP_PROJECT)) flags.push('PROJECT');
-    if (this.hasCapability(CAP_RECOVERY)) flags.push('RECOVERY');
-    if (this.hasCapability(CAP_ARTIFACTS)) flags.push('ARTIFACTS');
-    if (this.hasCapability(CAP_TARGETS)) flags.push('TARGETS');
+    const caps: Array<[number, string]> = [
+      [CAP_TRANSPORT, 'TRANSPORT'], [CAP_WORKSPACE, 'WORKSPACE'], [CAP_BUILD, 'BUILD'],
+      [CAP_PROJECT, 'PROJECT'], [CAP_RECOVERY, 'RECOVERY'], [CAP_ARTIFACTS, 'ARTIFACTS'],
+      [CAP_TARGETS, 'TARGETS'],
+    ];
+    const flags = caps.filter(([f]) => this.hasCapability(f)).map(([, label]) => label);
     return flags.length > 0 ? flags.join(' · ') : 'SESSION';
   });
 
@@ -147,21 +115,20 @@ export class RpcConnectionStore implements OnDestroy {
     this.pendingQueryUrl = queryUrl;
     const task = this.connect(queryUrl);
     this.pendingQueryPromise = task;
-    try {
-      await task;
-    } finally {
-      if (this.pendingQueryPromise === task) {
-        this.pendingQueryPromise = null;
-        this.pendingQueryUrl = null;
-      }
+    try { await task; } finally {
+      if (this.pendingQueryPromise === task) { this.pendingQueryPromise = null; this.pendingQueryUrl = null; }
     }
     return queryUrl;
+  }
+
+  public async takeControl(url = this.lockConflictUrl() ?? this.serverUrl()): Promise<boolean> {
+    return this.connect(url, false, { steal: true });
   }
 
   public async connect(
     url = this.serverUrl(),
     silent = false,
-    opts?: { observeOnly?: boolean; profileName?: string | null; handshakeMs?: number | null }
+    opts?: { observeOnly?: boolean; profileName?: string | null; handshakeMs?: number | null; steal?: boolean }
   ): Promise<boolean> {
     const trimmedUrl = url.trim();
     const mixedErr = checkMixedContentBlock(trimmedUrl);
@@ -171,6 +138,7 @@ export class RpcConnectionStore implements OnDestroy {
     }
     this.stopReconnectLoop();
     this.cleanupClient();
+    if (!(await this.acquireTabLock(trimmedUrl, silent, opts?.steal))) return false;
     this.manualDisconnect = false;
     this.connectInFlight = true;
     this.serverUrl.set(trimmedUrl);
@@ -191,11 +159,8 @@ export class RpcConnectionStore implements OnDestroy {
     try {
       const hello = await client.connect(this.serverUrl());
       if (this.client !== client) return false;
-      const measuredMs = Math.max(
-        0.1,
-        Math.round((((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0) * 10)) / 10
-      );
-      this.lastHandshakeMs.set(opts?.handshakeMs ?? measuredMs);
+      const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+      this.lastHandshakeMs.set(opts?.handshakeMs ?? Math.max(0.1, Math.round(elapsed * 10) / 10));
       this.serverCaps.set(hello.caps);
       this.connectionState.set('connected');
       this.errorMessage.set(null);
@@ -209,6 +174,7 @@ export class RpcConnectionStore implements OnDestroy {
     } catch (err) {
       if (this.client !== client) return false;
       this.cleanupClient();
+      this.tabLock.release();
       if (!silent) {
         this.connectionState.set('error');
         this.errorMessage.set(formatConnectionError(this.serverUrl(), err));
@@ -232,12 +198,7 @@ export class RpcConnectionStore implements OnDestroy {
   public async closeSession(): Promise<void> {
     const client = this.activeClient;
     if (!client || this.observeOnly() || !this.supportsSessionLifecycle()) return;
-    try {
-      await client.closeSession();
-      await this.refreshSession();
-    } catch (err) {
-      this.reportError('Close session failed', err);
-    }
+    try { await client.closeSession(); await this.refreshSession(); } catch (err) { this.reportError('Close session failed', err); }
   }
 
   public async subscribeCoreTopics(client: RA8RpcClient, core: Core): Promise<void> {
@@ -261,8 +222,10 @@ export class RpcConnectionStore implements OnDestroy {
       this.observeOnly.set(false);
       this.activeProfileName.set(null);
       this.lastHandshakeMs.set(null);
+      this.lockConflictUrl.set(null);
     }
     this.cleanupClient();
+    this.tabLock.release();
     this.sessionLoaded.set(false);
     this.connectionState.set('disconnected');
     this.serverCaps.set(0);
@@ -275,9 +238,7 @@ export class RpcConnectionStore implements OnDestroy {
   }
 
   private async trySubscribe(client: RA8RpcClient, core: Core, topic: Topic, rate = 0): Promise<void> {
-    try {
-      await client.subscribe(core, topic, rate);
-    } catch (err) {
+    try { await client.subscribe(core, topic, rate); } catch (err) {
       this.noteOptionalError(err, `Optional topic 0x${topic.toString(16)} unavailable`);
     }
   }
@@ -289,6 +250,7 @@ export class RpcConnectionStore implements OnDestroy {
     client.on('close', () => {
       if (this.client !== client) return;
       this.client = null;
+      this.tabLock.release();
       this.sessionLoaded.set(false);
       this.connectionState.set('disconnected');
       this.disconnected$.next();
@@ -346,5 +308,24 @@ export class RpcConnectionStore implements OnDestroy {
 
   private stopReconnectLoop(): void {
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+  }
+
+  private async acquireTabLock(url: string, silent: boolean, steal?: boolean): Promise<boolean> {
+    const res = await this.tabLock.acquire(url, { steal, onLost: () => this.handleLockStolen(url) });
+    if (res.acquired) { this.lockConflictUrl.set(null); return true; }
+    this.stopReconnectLoop();
+    this.manualDisconnect = true;
+    this.lockConflictUrl.set(url);
+    this.connectionState.set('error');
+    this.errorMessage.set(TAB_LOCK_CONFLICT_MESSAGE);
+    if (!silent) this.pushToast(TAB_LOCK_CONFLICT_MESSAGE, 'fault', 6000);
+    return false;
+  }
+
+  private handleLockStolen(url: string): void {
+    this.disconnect(true);
+    const msg = `Session control for ${url} was taken by another tab.`;
+    this.errorMessage.set(msg);
+    this.pushToast(msg, 'neutral', 5000);
   }
 }

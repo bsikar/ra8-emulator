@@ -1,0 +1,262 @@
+<div class="start-canvas" (click)="closeWorkspaceMenus()" data-testid="start-tab">
+  <div class="start-column">
+    <header class="start-header">
+      <div class="start-brand">
+        <h1 class="start-heading">RA8 Emulator</h1>
+        <p class="es-meta start-subtitle">
+          Debug ARM Cortex-M firmware, open a workspace, or connect to a running target.
+        </p>
+      </div>
+
+      <div class="start-header-actions">
+        <button
+          type="button"
+          class="es-ghost-link"
+          data-testid="start-command-palette-btn"
+          (click)="cmdMode.openPalette()"
+        >
+          <span>Commands</span>
+          <kbd class="es-kbd" data-allow-11px>{{ commandChordLabel }}</kbd>
+        </button>
+
+        @if (dismissible()) {
+          <button
+            type="button"
+            class="es-ghost-link start-dismiss-btn"
+            data-testid="start-dismiss-btn"
+            aria-label="Dismiss Start Page"
+            (click)="onDismiss()"
+          >
+            Dismiss
+          </button>
+        }
+      </div>
+    </header>
+
+    <div class="launch-toolbar" [class.is-command]="inCommandMode()">
+      <label class="search-field">
+        @if (inCommandMode()) {
+          <span class="cmd-glyph mono" aria-hidden="true">&gt;</span>
+        } @else {
+          <app-launch-icon name="search" [size]="18" class="search-icon" />
+        }
+
+        <input
+          #searchInputEl
+          type="text"
+          class="search-input"
+          data-testid="launch-search-input"
+          [value]="searchQuery()"
+          [placeholder]="
+            inCommandMode()
+              ? 'Run command or switch target...'
+              : 'Filter recent items or type > for commands'
+          "
+          aria-label="Filter recent items or type > for commands"
+          (input)="onSearchInput($event)"
+          (keydown)="onSearchKeyDown($event)"
+        />
+      </label>
+
+      @if (inCommandMode()) {
+        <button
+          type="button"
+          class="esc-back-btn"
+          data-testid="launch-cmd-back"
+          (click)="exitCommandMode()"
+        >
+          <kbd class="es-kbd" data-allow-11px>ESC</kbd>
+          <span>Back to Start</span>
+        </button>
+      }
+    </div>
+
+    @if (inCommandMode()) {
+      <app-launch-command-list
+        [sections]="commandSections()"
+        [selectedIndex]="selectedIndex()"
+        [query]="searchQuery()"
+        (selectedChange)="selectedIndex.set($event)"
+        (execute)="runCommandItem($event)"
+      />
+    } @else {
+      <section class="start-cards-grid" aria-label="Start actions">
+        <article class="start-card" data-testid="start-card-debug-elf">
+          <div class="card-top">
+            <div class="card-title-row">
+              <app-launch-icon name="terminal" [size]="16" />
+              <h2 class="es-title card-title">Debug an ELF</h2>
+            </div>
+            <p class="es-meta card-desc">
+              Pick a firmware image (.elf / .axf) and halt at main(), or drop one below even while offline.
+            </p>
+          </div>
+          <div class="card-actions">
+            <app-tonal-button testId="start-debug-elf-btn" (pressed)="debugElfFromPicker()">
+              Debug an ELF
+            </app-tonal-button>
+            <button
+              type="button"
+              class="es-ghost-link"
+              data-testid="launch-action-import"
+              (click)="openImportArchivePicker()"
+            >
+              <app-launch-icon name="import-archive" [size]="14" />
+              <span>Import .tar</span>
+            </button>
+          </div>
+        </article>
+
+        <article class="start-card" data-testid="start-card-open-workspace">
+          <div class="card-top">
+            <div class="card-title-row">
+              <app-launch-icon name="open-folder" [size]="16" />
+              <h2 class="es-title card-title">Open Workspace</h2>
+            </div>
+            <p class="es-meta card-desc">
+              Browse project files, configure custom boards, or create a new target session.
+            </p>
+          </div>
+          <div class="card-actions">
+            <app-tonal-button testId="launch-action-open" (pressed)="openWorkspacePicker()">
+              Open Workspace
+            </app-tonal-button>
+            <button
+              type="button"
+              class="es-ghost-link"
+              data-testid="launch-action-new"
+              (click)="newDialogOpen.set(true)"
+            >
+              + New Workspace
+            </button>
+          </div>
+        </article>
+
+        <article class="start-card is-connect-card" data-testid="start-card-connect-host">
+          <div class="card-top">
+            <div class="card-title-row is-between">
+              <span class="title-with-icon">
+                <app-launch-icon name="connect-remote" [size]="16" />
+                <h2 class="es-title card-title">Connect to Host</h2>
+              </span>
+              <app-status-dot
+                [tone]="rpc.isConnected() ? 'nominal' : rpc.errorMessage() ? 'fault' : 'muted'"
+                [label]="rpc.isConnected() ? 'Connected' : rpc.connectionState()"
+              />
+            </div>
+
+            <div class="connect-input-row">
+              <input
+                type="text"
+                class="ws-input mono"
+                data-testid="launch-ws-input"
+                aria-label="WebSocket host URL"
+                [value]="wsInput()"
+                (input)="onWsInput($event)"
+                (keydown.enter)="connectNow()"
+                placeholder="ws://127.0.0.1:4567"
+              />
+              @if (rpc.isConnected()) {
+                <app-tonal-button testId="launch-disconnect-btn" (pressed)="rpc.disconnect(true)">
+                  Disconnect
+                </app-tonal-button>
+              } @else {
+                <app-tonal-button testId="launch-connect-btn" (pressed)="connectNow()">
+                  Connect
+                </app-tonal-button>
+              }
+            </div>
+
+            @if (workspace.savedHosts().length > 0) {
+              <div class="saved-hosts-row">
+                @for (host of workspace.savedHosts().slice(0, 4); track host) {
+                  <button
+                    type="button"
+                    class="host-chip mono"
+                    [attr.data-testid]="'start-saved-host-' + $index"
+                    (click)="connectSavedHost(host)"
+                  >
+                    {{ host }}
+                  </button>
+                }
+              </div>
+            }
+
+            @if (rpc.errorMessage()) {
+              <div class="connect-error-box">
+                <p class="error-line" data-testid="launch-error">{{ rpc.errorMessage() }}</p>
+                @if (rpc.lockConflictUrl()) {
+                  <app-tonal-button testId="start-take-control-btn" (pressed)="takeControl()">
+                    Take Control
+                  </app-tonal-button>
+                }
+              </div>
+            }
+          </div>
+
+          <div class="card-actions">
+            <button
+              type="button"
+              class="es-ghost-link"
+              data-testid="launch-action-connect"
+              (click)="openConnectPage()"
+            >
+              <span>Remote &amp; Live Sessions</span>
+              <app-launch-icon name="arrow-right" [size]="14" />
+            </button>
+          </div>
+        </article>
+      </section>
+
+      @if (offlineBuffer.visible()) {
+        <app-start-offline-panel />
+      }
+
+      <div
+        class="start-drop-zone"
+        [class.is-drag-over]="dropActive()"
+        data-testid="start-drop-zone"
+        (dragover)="onDropZoneDragOver($event)"
+        (dragleave)="onDropZoneDragLeave($event)"
+        (drop)="onDropZoneDrop($event)"
+      >
+        <span class="drop-zone-label">
+          Drop <span class="mono">.elf</span>, <span class="mono">.board</span>, or
+          <span class="mono">.tar.gz</span> here to start immediately
+        </span>
+      </div>
+
+      <app-launch-workspace-list
+        title="RECENT"
+        [showEmptyConnectBar]="false"
+        [workspaces]="filteredWorkspaces()"
+        [totalCount]="combinedRecents().length"
+        [selectedIndex]="selectedIndex()"
+        [filterQuery]="searchQuery()"
+        [savedHosts]="workspace.savedHosts()"
+        [wsUrl]="wsInput()"
+        [connected]="rpc.isConnected()"
+        [hasError]="rpc.errorMessage() !== null"
+        [connectionState]="rpc.connectionState()"
+        (selectedChange)="selectedIndex.set($event)"
+        (openWorkspace)="openRecentWorkspace($event)"
+        (togglePin)="onTogglePinRecent($event)"
+        (removeWorkspace)="onRemoveRecent($event)"
+        (clearFilter)="searchQuery.set('')"
+        (wsUrlChange)="wsInput.set($event)"
+        (connectPressed)="connectNow()"
+        (disconnectPressed)="rpc.disconnect(true)"
+        (connectHost)="connectSavedHost($event)"
+        (openArtifact)="openWorkspacePicker()"
+        (createWorkspace)="newDialogOpen.set(true)"
+      />
+    }
+  </div>
+
+  <app-launch-new-workspace-dialog
+    [open]="newDialogOpen()"
+    [defaultWsUrl]="wsInput()"
+    (closed)="newDialogOpen.set(false)"
+    (created)="onWorkspaceCreated($event)"
+  />
+</div>
