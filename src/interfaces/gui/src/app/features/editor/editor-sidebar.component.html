@@ -1,0 +1,253 @@
+<aside class="ed-sidebar" aria-label="Workspace file explorer" data-testid="editor-sidebar">
+  <div class="sb-mode-bar" role="tablist" aria-label="Workspace sidebar views">
+    <button
+      type="button"
+      role="tab"
+      class="sb-mode-tab"
+      [class.is-active]="mode() === 'files'"
+      [attr.aria-selected]="mode() === 'files'"
+      data-testid="editor-sidebar-tab-files"
+      (click)="mode.set('files')"
+    >
+      Files
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="sb-mode-tab"
+      [class.is-active]="mode() === 'search'"
+      [attr.aria-selected]="mode() === 'search'"
+      data-testid="editor-sidebar-tab-search"
+      (click)="mode.set('search')"
+    >
+      Search
+    </button>
+    @if (inShell()) {
+      <button
+        type="button"
+        class="sb-collapse-btn"
+        aria-label="Collapse file explorer"
+        title="Collapse Explorer (Ctrl/Cmd+B)"
+        data-testid="explorer-collapse-btn"
+        (click)="explorer.collapse()"
+      >
+        ×
+      </button>
+    }
+  </div>
+
+  @if (mode() === 'files') {
+    <div class="sb-head">
+      <div class="sb-ws-info">
+        <app-section-kicker label="WORKSPACE" />
+        <span class="sb-ws-name mono" [title]="workspaceRoot()">{{ workspaceLabel() }}</span>
+      </div>
+      <div class="sb-head-actions">
+        <button
+          type="button"
+          class="sb-icon-btn"
+          data-testid="editor-new-file-toggle"
+          title="New File"
+          [disabled]="!workspace.hasWorkspaceCap()"
+          (click)="openDialog('new-file', activeTargetPath(), activeTargetKind())"
+        >
+          + File
+        </button>
+        <button
+          type="button"
+          class="sb-icon-btn"
+          data-testid="editor-new-folder-toggle"
+          title="New Folder"
+          [disabled]="!workspace.hasWorkspaceCap()"
+          (click)="openDialog('new-folder', activeTargetPath(), activeTargetKind())"
+        >
+          + Dir
+        </button>
+        <button
+          type="button"
+          class="sb-icon-btn"
+          data-testid="editor-refresh-tree-btn"
+          title="Refresh workspace tree"
+          [disabled]="!workspace.hasWorkspaceCap() || editor.treeLoading()"
+          (click)="editor.refreshTree()"
+        >
+          ↻
+        </button>
+      </div>
+    </div>
+
+    @if (workspace.hasWorkspaceCap()) {
+      <nav class="sb-breadcrumbs mono" aria-label="Workspace path breadcrumbs" data-testid="explorer-breadcrumbs">
+        <button
+          type="button"
+          class="crumb-btn"
+          data-testid="explorer-crumb-root"
+          (click)="selectRootBreadcrumb()"
+        >
+          {{ workspaceLabel() }}
+        </button>
+        @for (seg of breadcrumbs(); track seg.path) {
+          <span class="crumb-sep" aria-hidden="true">/</span>
+          <button
+            type="button"
+            class="crumb-btn"
+            [class.is-last]="seg.isLast"
+            [attr.data-testid]="'explorer-crumb-' + seg.path"
+            (click)="selectBreadcrumb(seg.path)"
+          >
+            {{ seg.label }}
+          </button>
+        }
+      </nav>
+    }
+
+    <form class="sb-inline-form" (submit)="submitQuickOpen($event)">
+      <input
+        type="text"
+        class="sb-line-input mono"
+        data-testid="editor-open-path-input"
+        placeholder="Open relative path..."
+        aria-label="Open file by workspace path"
+        [value]="quickOpenPath()"
+        (input)="onQuickOpenInput($event)"
+      />
+      <button
+        type="submit"
+        class="sb-icon-btn"
+        data-testid="editor-open-path-btn"
+        [disabled]="!quickOpenPath().trim()"
+      >
+        Open
+      </button>
+    </form>
+
+    @if (editor.tabs().length > 0) {
+      <section class="sb-open-section" aria-label="Open files" data-testid="explorer-open-files">
+        <div class="sb-subhead">
+          <app-section-kicker label="OPEN FILES" />
+          <span class="es-meta mono">{{ editor.tabs().length }}</span>
+        </div>
+        @for (tab of editor.tabs(); track tab.path) {
+          <div
+            class="open-row-wrap"
+            [class.is-active]="editor.activeTabPath() === tab.path"
+            (contextmenu)="onOpenTabContextMenu($event, tab.path)"
+          >
+            <button
+              type="button"
+              class="open-row-btn mono"
+              [attr.data-testid]="'explorer-open-item-' + tab.path"
+              [title]="tab.path"
+              (click)="openFileAndNavigate(tab.path)"
+            >
+              <span class="open-row-name">{{ tab.name }}</span>
+              @if (tab.dirty) {
+                <span class="open-dirty-dot" title="Unsaved changes"></span>
+              }
+            </button>
+            <button
+              type="button"
+              class="row-action-btn"
+              [attr.data-testid]="'explorer-open-menu-' + tab.path"
+              [attr.aria-label]="'File actions for ' + tab.name"
+              (click)="onOpenTabMenuButton($event, tab.path)"
+            >
+              ···
+            </button>
+            <button
+              type="button"
+              class="row-action-btn"
+              [attr.data-testid]="'explorer-open-close-' + tab.path"
+              [attr.aria-label]="'Close ' + tab.name"
+              (click)="editor.closeTab(tab.path)"
+            >
+              ×
+            </button>
+          </div>
+        }
+      </section>
+    }
+
+    <div
+      class="sb-scroll"
+      role="tree"
+      tabindex="0"
+      aria-label="Workspace files"
+      data-testid="editor-file-tree"
+      (keydown)="onTreeKeyDown($event)"
+      (contextmenu)="onRootContextMenu($event)"
+    >
+      @if (!workspace.hasWorkspaceCap()) {
+        <div class="sb-empty" data-testid="editor-no-workspace">
+          No workspace attached. Connect to a workspace-enabled backend or create a workspace.
+        </div>
+      } @else if (editor.treeLoading() && visibleRows().length === 0) {
+        <div class="sb-empty">Loading files...</div>
+      } @else if (visibleRows().length === 0) {
+        <div class="sb-empty" data-testid="editor-empty-tree">Workspace directory is empty.</div>
+      } @else {
+        @for (row of visibleRows(); track row.node.path) {
+          <div
+            class="tree-row-wrap"
+            role="treeitem"
+            [attr.aria-level]="row.depth + 1"
+            [attr.aria-expanded]="row.node.kind === 'directory' ? row.expanded : null"
+            [attr.aria-selected]="isRowHighlighted(row)"
+            [class.is-active]="editor.activeTabPath() === row.node.path"
+            [class.is-focused]="explorer.focusedPath() === row.node.path"
+            (contextmenu)="onRowContextMenu($event, row)"
+          >
+            <button
+              type="button"
+              class="tree-row"
+              [class.is-dir]="row.node.kind === 'directory'"
+              [style.paddingLeft.px]="10 + row.depth * 14"
+              [attr.data-testid]="'editor-tree-item-' + row.node.path"
+              [title]="row.node.path"
+              (click)="onRowClick(row)"
+            >
+              <span class="tree-glyph mono" aria-hidden="true">
+                {{ row.node.kind === 'directory' ? (row.expanded ? '▾' : '▸') : '·' }}
+              </span>
+              <span class="tree-name mono">{{ row.node.name }}</span>
+            </button>
+            <button
+              type="button"
+              class="row-action-btn"
+              [attr.data-testid]="'explorer-row-menu-' + row.node.path"
+              [attr.aria-label]="'File actions for ' + row.node.name"
+              (click)="onRowMenuButton($event, row)"
+            >
+              ···
+            </button>
+          </div>
+        }
+      }
+    </div>
+  } @else {
+    <app-editor-sidebar-search (openMatch)="openFileAndNavigate($event.path, $event.line)" />
+  }
+
+  <div class="sb-footer">
+    <button
+      type="button"
+      class="es-ghost-link sb-footer-btn"
+      data-testid="editor-stage-elf-btn"
+      (click)="openArtifactInspector.emit()"
+    >
+      Stage Firmware (.elf)...
+    </button>
+  </div>
+
+  <app-workspace-context-menu
+    [target]="contextMenuTarget()"
+    (actionSelected)="onContextAction($event)"
+    (closed)="contextMenuTarget.set(null)"
+  />
+
+  <app-workspace-file-dialog
+    [request]="activeDialog()"
+    (completed)="onDialogCompleted($event)"
+    (closed)="closeDialog()"
+  />
+</aside>

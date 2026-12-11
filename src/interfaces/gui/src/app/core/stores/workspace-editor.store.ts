@@ -6,15 +6,16 @@ import {
   type WorkspaceSearchResult,
   type WorkspaceTreeNode,
 } from 'ra8-rpc-client';
+import { type EditorElfSummary, type EditorTab, loadEditorTabFromClient } from '../../features/editor/workspace-editor-io';
+import { formatWorkspaceRpcError, validateWorkspaceRelativePath } from '../../features/editor/workspace-file-routing';
 import {
-  type EditorElfSummary,
-  type EditorTab,
-  loadEditorTabFromClient,
-} from '../../features/editor/workspace-editor-io';
-import {
-  formatWorkspaceRpcError,
-  validateWorkspaceRelativePath,
-} from '../../features/editor/workspace-file-routing';
+  ancestorsOf,
+  pathMatchesOrDescends,
+  pruneExpandedDirsOnDelete,
+  rewriteExpandedDirsOnMove,
+  rewriteMovedPath,
+  rewriteTabOnMove,
+} from '../../features/editor/workspace-tree-helpers';
 import { RpcConnectionStore } from '../rpc/rpc-connection.store';
 import { WorkspaceStore } from './workspace.store';
 
@@ -97,6 +98,23 @@ export class WorkspaceEditorStore {
     });
   }
 
+  public expandDir(dirPath: string): void {
+    if (!dirPath) return;
+    this.expandedDirs.update((prev) => new Set([...prev, ...ancestorsOf(dirPath), dirPath]));
+  }
+
+  public collapseDir(dirPath: string): void {
+    this.expandedDirs.update((prev) => {
+      const next = new Set(prev);
+      next.delete(dirPath);
+      return next;
+    });
+  }
+
+  public collapseAllDirs(): void {
+    this.expandedDirs.set(new Set());
+  }
+
   public selectTab(path: string): void {
     if (this.tabs().some((tab) => tab.path === path)) {
       this.activeTabPath.set(path);
@@ -111,22 +129,16 @@ export class WorkspaceEditorStore {
     const next = list.filter((tab) => tab.path !== path);
     this.tabs.set(next);
     if (this.activeTabPath() === path) {
-      const fallback = next[Math.min(idx, next.length - 1)] ?? null;
-      this.activeTabPath.set(fallback?.path ?? null);
+      this.activeTabPath.set(next[Math.min(idx, next.length - 1)]?.path ?? null);
     }
   }
 
   public async openFile(rawPath: string, line?: number): Promise<EditorTab | null> {
-    const validated = validateWorkspaceRelativePath(rawPath);
-    if (!validated.ok) {
-      this.fileError.set(validated.error);
-      return null;
-    }
-    const cleanPath = validated.path;
+    const cleanPath = this.validateOrFail(rawPath);
+    if (!cleanPath) return null;
     const existing = this.tabs().find((tab) => tab.path === cleanPath);
     if (existing) {
       this.activeTabPath.set(cleanPath);
-      this.fileError.set(null);
       if (line && line > 0) this.pendingJumpLine.set({ path: cleanPath, line });
       return existing;
     }
@@ -136,11 +148,10 @@ export class WorkspaceEditorStore {
       return null;
     }
     this.openingPath.set(cleanPath);
-    this.fileError.set(null);
     try {
       const meta = await client.workspaceMeta(cleanPath);
       if (meta.kind === WorkspaceEntryKind.Directory) {
-        this.expandedDirs.update((prev) => new Set([...prev, cleanPath]));
+        this.expandDir(cleanPath);
         return null;
       }
       const tab = await loadEditorTabFromClient(client, cleanPath, meta);
@@ -210,27 +221,80 @@ export class WorkspaceEditorStore {
   }
 
   public async createFile(rawPath: string): Promise<EditorTab | null> {
-    const validated = validateWorkspaceRelativePath(rawPath);
-    if (!validated.ok) {
-      this.fileError.set(validated.error);
-      return null;
-    }
-    const client = this.rpc.activeClient;
-    if (!client || !this.workspace.hasWorkspaceCap()) {
-      this.fileError.set('No workspace attached.');
-      return null;
-    }
+    const path = this.validateOrFail(rawPath);
+    const client = path ? this.requireWorkspaceClient() : null;
+    if (!path || !client) return null;
     try {
-      await client.workspaceCreateEntry({
-        path: validated.path,
-        kind: WorkspaceCreateKind.File,
-        mkdirP: true,
-      });
+      await client.workspaceCreateEntry({ path, kind: WorkspaceCreateKind.File, mkdirP: true });
+      this.expandDir(ancestorsOf(path).at(-1) ?? '');
       await this.refreshTree();
-      return await this.openFile(validated.path);
+      this.rpc.pushToast(`Created ${path}`);
+      return await this.openFile(path);
     } catch (err) {
-      this.fileError.set(formatWorkspaceRpcError(err, validated.path));
+      this.fileError.set(formatWorkspaceRpcError(err, path));
       return null;
+    }
+  }
+
+  public async createFolder(rawPath: string): Promise<string | null> {
+    const path = this.validateOrFail(rawPath);
+    const client = path ? this.requireWorkspaceClient() : null;
+    if (!path || !client) return null;
+    try {
+      await client.workspaceCreateEntry({ path, kind: WorkspaceCreateKind.Directory, mkdirP: true });
+      this.expandDir(path);
+      await this.refreshTree();
+      this.rpc.pushToast(`Created folder ${path}`);
+      return path;
+    } catch (err) {
+      this.fileError.set(formatWorkspaceRpcError(err, path));
+      return null;
+    }
+  }
+
+  public async moveEntry(rawFrom: string, rawTo: string, overwrite = false): Promise<string | null> {
+    const fromPath = this.validateOrFail(rawFrom);
+    const toPath = fromPath ? this.validateOrFail(rawTo) : null;
+    if (!fromPath || !toPath) return null;
+    if (fromPath === toPath) return toPath;
+    const client = this.requireWorkspaceClient();
+    if (!client) return null;
+    try {
+      await client.workspaceMoveEntry({ from: fromPath, to: toPath, overwrite });
+      this.tabs.update((list) => list.map((tab) => rewriteTabOnMove(tab, fromPath, toPath)));
+      const active = this.activeTabPath();
+      if (active && pathMatchesOrDescends(active, fromPath)) {
+        this.activeTabPath.set(rewriteMovedPath(active, fromPath, toPath));
+      }
+      this.expandedDirs.update((dirs) => rewriteExpandedDirsOnMove(dirs, fromPath, toPath));
+      await this.refreshTree();
+      this.rpc.pushToast(`Moved ${fromPath} to ${toPath}`);
+      return toPath;
+    } catch (err) {
+      this.fileError.set(formatWorkspaceRpcError(err, toPath));
+      return null;
+    }
+  }
+
+  public async deleteEntry(rawPath: string, recursive = true): Promise<boolean> {
+    const path = this.validateOrFail(rawPath);
+    const client = path ? this.requireWorkspaceClient() : null;
+    if (!path || !client) return false;
+    try {
+      if (!(await client.workspaceDeleteEntry({ path, recursive }))) return false;
+      const remaining = this.tabs().filter((tab) => !pathMatchesOrDescends(tab.path, path));
+      this.tabs.set(remaining);
+      const active = this.activeTabPath();
+      if (active && pathMatchesOrDescends(active, path)) {
+        this.activeTabPath.set(remaining[0]?.path ?? null);
+      }
+      this.expandedDirs.update((dirs) => pruneExpandedDirsOnDelete(dirs, path));
+      await this.refreshTree();
+      this.rpc.pushToast(`Deleted ${path}`);
+      return true;
+    } catch (err) {
+      this.fileError.set(formatWorkspaceRpcError(err, path));
+      return false;
     }
   }
 
@@ -248,12 +312,8 @@ export class WorkspaceEditorStore {
     this.searchError.set(null);
     try {
       const res = await client.workspaceSearch({
-        path: '',
-        query: trimmed,
-        regex: this.searchRegex(),
-        caseInsensitive: this.searchCaseInsensitive(),
-        maxResults: 100,
-        maxFiles: 50,
+        path: '', query: trimmed, regex: this.searchRegex(),
+        caseInsensitive: this.searchCaseInsensitive(), maxResults: 100, maxFiles: 50,
       });
       this.searchResult.set(res);
       return res;
@@ -264,6 +324,19 @@ export class WorkspaceEditorStore {
     } finally {
       this.searchLoading.set(false);
     }
+  }
+
+  private validateOrFail(rawPath: string): string | null {
+    const validated = validateWorkspaceRelativePath(rawPath);
+    if (!validated.ok) { this.fileError.set(validated.error); return null; }
+    this.fileError.set(null);
+    return validated.path;
+  }
+
+  private requireWorkspaceClient() {
+    const client = this.rpc.activeClient;
+    if (!client || !this.workspace.hasWorkspaceCap()) { this.fileError.set('No workspace attached.'); return null; }
+    return client;
   }
 
   private patchTab(path: string, patch: Partial<EditorTab>): void {

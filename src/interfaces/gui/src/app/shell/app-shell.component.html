@@ -19,16 +19,24 @@
             <button
               type="button"
               class="menu-trigger"
+              aria-haspopup="menu"
               [class.is-open]="cmdMode.activeMenu() === menu.id"
               [attr.aria-expanded]="cmdMode.activeMenu() === menu.id"
               [attr.data-testid]="'menu-' + menu.id"
               (click)="$event.stopPropagation(); cmdMode.toggleMenu(menu.id)"
+              (keydown)="onMenuKeyDown($event, menu.id)"
             >
               {{ menu.label }}
             </button>
 
             @if (cmdMode.activeMenu() === menu.id) {
-              <div class="menu-dropdown" role="menu" (click)="$event.stopPropagation()">
+              <div
+                class="menu-dropdown"
+                role="menu"
+                [attr.aria-label]="menu.label + ' menu'"
+                (click)="$event.stopPropagation()"
+                (keydown)="onMenuKeyDown($event, menu.id)"
+              >
                 @for (item of menu.items; track item.action.id) {
                   <button
                     type="button"
@@ -72,6 +80,21 @@
           </div>
         }
       </nav>
+
+      <span class="topbar-sep" aria-hidden="true"></span>
+
+      <button
+        type="button"
+        class="menu-trigger explorer-toggle"
+        [class.is-active]="explorer.visible()"
+        [attr.aria-pressed]="explorer.visible()"
+        [title]="'Toggle File Explorer (' + explorerChordLabel + ')'"
+        aria-label="Toggle File Explorer"
+        data-testid="explorer-toggle-btn"
+        (click)="explorer.toggle()"
+      >
+        Files
+      </button>
 
       <span class="topbar-sep" aria-hidden="true"></span>
 
@@ -134,7 +157,33 @@
   </header>
 
   <main class="es-main">
-    <router-outlet />
+    @if (explorer.visible()) {
+      <div
+        class="es-explorer-pane"
+        data-testid="workspace-explorer-panel"
+        [style.width.px]="explorer.panelWidthPx()"
+      >
+        @defer (when explorer.visible()) {
+          <app-editor-sidebar
+            [inShell]="true"
+            (openArtifactInspector)="openArtifactRoute()"
+          />
+        }
+      </div>
+      <div
+        class="es-explorer-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize file explorer"
+        (pointerdown)="onExplorerResizeDown($event)"
+        (pointermove)="onExplorerResizeMove($event)"
+        (pointerup)="onExplorerResizeUp($event)"
+        (pointercancel)="onExplorerResizeUp($event)"
+      ></div>
+    }
+    <div class="es-route-host">
+      <router-outlet />
+    </div>
   </main>
 
   <footer class="es-statusbar" data-testid="shell-statusbar">
@@ -233,11 +282,14 @@
         </div>
         <div class="es-sheet-row"><span class="es-meta">Command Mode</span><span class="mono">{{ commandChordLabel }}</span></div>
         <div class="es-sheet-row"><span class="es-meta">Search Everywhere</span><span class="mono">Shift+Shift</span></div>
-        <div class="es-sheet-row"><span class="es-meta">Extensions</span><span class="mono">{{ extensionsChordLabel }}</span></div>
+        <div class="es-sheet-row"><span class="es-meta">Find in Workspace</span><span class="mono">{{ findChordLabel }}</span></div>
+        <div class="es-sheet-row"><span class="es-meta">Toggle File Explorer</span><span class="mono">{{ explorerChordLabel }}</span></div>
+        <div class="es-sheet-row"><span class="es-meta">Save Active File</span><span class="mono">{{ saveChordLabel }}</span></div>
+        <div class="es-sheet-row"><span class="es-meta">Extensions &amp; Capabilities</span><span class="mono">{{ extensionsChordLabel }}</span></div>
         <div class="es-sheet-row"><span class="es-meta">Vim :ex Prompt</span><span class="mono">:vim on|off / :ext / :help</span></div>
         <div class="es-sheet-row"><span class="es-meta">Full Screen</span><span class="mono">F11 / Ctrl+Cmd+F</span></div>
         <div class="es-sheet-row"><span class="es-meta">Reload Active ELF</span><span class="mono">{{ reloadChordLabel }}</span></div>
-        <div class="es-sheet-row"><span class="es-meta">Continue / Step</span><span class="mono">F5 / F10 / Shift+F11</span></div>
+        <div class="es-sheet-row"><span class="es-meta">Continue / Step Over / Step Into</span><span class="mono">F5 / F10 / Shift+F11</span></div>
       </div>
     </div>
   }

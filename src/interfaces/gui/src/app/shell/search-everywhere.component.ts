@@ -2,17 +2,26 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  OnDestroy,
+  OnInit,
+  computed,
   effect,
   inject,
   viewChild,
 } from '@angular/core';
+import { Router } from '@angular/router';
+import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
 import {
   type SearchEverywhereTab,
   SearchEverywhereStore,
   type SearchResultItem,
 } from '../core/search/search-everywhere.store';
+import { BoardStore } from '../core/stores/board.store';
+import { DebugStore } from '../core/stores/debug.store';
+import { RemoteHostsStore } from '../core/stores/remote-hosts.store';
 import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
 import { type TextHighlightSegment, splitHighlightSegments } from './search-highlight';
+import { collectSymbolCandidates, collectTextCandidates } from './shell-ide-bridge';
 
 interface TabOption {
   id: SearchEverywhereTab;
@@ -31,124 +40,61 @@ const SEARCH_TABS: readonly TabOption[] = [
   selector: 'app-search-everywhere',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [SectionKickerComponent],
+  templateUrl: './search-everywhere.component.html',
   styleUrl: './search-everywhere.component.css',
-  template: `
-    @if (search.open()) {
-      <div class="search-backdrop" (click)="search.closeSearch()">
-        <div
-          class="search-sheet"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Search Everywhere"
-          data-testid="search-everywhere-dialog"
-          (click)="$event.stopPropagation()"
-          (keydown)="onDialogKeyDown($event)"
-        >
-          <div class="search-head">
-            <app-section-kicker label="SEARCH EVERYWHERE" />
-            <div class="head-hints">
-              <kbd class="esc-hint" data-allow-11px>Shift+Shift</kbd>
-              <button type="button" class="esc-hint" data-allow-11px (click)="search.closeSearch()">Esc</button>
-            </div>
-          </div>
-
-          <div class="tab-strip" role="tablist" aria-label="Search categories">
-            @for (tab of tabs; track tab.id) {
-              <button
-                type="button"
-                role="tab"
-                class="tab-btn"
-                [class.is-active]="tab.id === search.activeTab()"
-                [attr.aria-selected]="tab.id === search.activeTab()"
-                [attr.data-testid]="'search-everywhere-tab-' + tab.id"
-                (click)="search.setTab(tab.id)"
-              >
-                {{ tab.label }}
-              </button>
-            }
-          </div>
-
-          <label class="search-input-wrap">
-            <svg class="search-glyph" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.65" />
-              <path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-            </svg>
-            <input
-              #searchInputEl
-              type="text"
-              class="search-input"
-              data-testid="search-everywhere-input"
-              aria-label="Search Everywhere query"
-              placeholder="Search files, symbols, 0x<address>, :line, or actions..."
-              [value]="search.query()"
-              (input)="onQueryInput($event)"
-            />
-          </label>
-
-          @if (search.query().trim().length === 0 && search.recentQueries().length > 0) {
-            <div class="recent-row" data-testid="search-everywhere-recent">
-              <span class="es-kicker">RECENT</span>
-              <div class="recent-chips">
-                @for (q of search.recentQueries(); track q) {
-                  <button type="button" class="recent-chip" (click)="search.setQuery(q)">{{ q }}</button>
-                }
-              </div>
-              <button type="button" class="es-ghost-link" (click)="search.clearRecentQueries()">Clear</button>
-            </div>
-          }
-
-          <div class="result-list" role="listbox" aria-label="Search results">
-            @for (item of search.results(); track item.id; let idx = $index) {
-              <button
-                type="button"
-                role="option"
-                class="result-row"
-                [class.is-selected]="idx === search.selectedIndex()"
-                [attr.aria-selected]="idx === search.selectedIndex()"
-                [attr.data-testid]="'search-everywhere-row-' + item.id"
-                (mouseenter)="search.selectedIndex.set(idx)"
-                (click)="runItem(item)"
-              >
-                <span class="result-main">
-                  <span class="result-title">
-                    @for (seg of titleSegments(item); track $index) {
-                      @if (seg.matched) {
-                        <mark class="fuzzy-hit">{{ seg.text }}</mark>
-                      } @else {
-                        <span>{{ seg.text }}</span>
-                      }
-                    }
-                  </span>
-                  @if (item.subtitle) {
-                    <span class="es-meta result-sub">· {{ item.subtitle }}</span>
-                  }
-                </span>
-                <span class="result-meta">
-                  <span class="result-cat mono">{{ item.category }}</span>
-                  @if (item.shortcut) {
-                    <kbd class="esc-hint" data-allow-11px>{{ item.shortcut }}</kbd>
-                  }
-                </span>
-              </button>
-            } @empty {
-              <div class="search-empty">
-                {{
-                  search.query().trim()
-                    ? 'No matching files, symbols, or actions.'
-                    : 'Type a symbol, file name, 0x20000000 address, or :line jump.'
-                }}
-              </div>
-            }
-          </div>
-        </div>
-      </div>
-    }
-  `,
 })
-export class SearchEverywhereComponent {
+export class SearchEverywhereComponent implements OnInit, OnDestroy {
   protected readonly search = inject(SearchEverywhereStore);
+  private readonly router = inject(Router);
+  private readonly rpc = inject(RpcConnectionStore);
+  private readonly board = inject(BoardStore);
+  private readonly debug = inject(DebugStore);
+  private readonly remoteHosts = inject(RemoteHostsStore);
   protected readonly tabs = SEARCH_TABS;
   private readonly inputEl = viewChild<ElementRef<HTMLInputElement>>('searchInputEl');
+  private cleanups: Array<() => void> = [];
+
+  public ngOnInit(): void {
+    const partialDeps = {
+      router: this.router, rpc: this.rpc, board: this.board, debug: this.debug,
+      workspace: null as never, cmdMode: null as never, searchEverywhere: this.search, vim: null as never,
+    };
+    this.cleanups.push(
+      this.search.registerProvider('shell-symbols', () => collectSymbolCandidates(partialDeps)),
+      this.search.registerProvider('shell-text', () => collectTextCandidates(partialDeps)),
+      this.search.registerProvider('shell-hosts', () =>
+        this.remoteHosts.profiles().map((host) => ({
+          id: `host:${host.id}`,
+          category: 'actions' as const,
+          title: `Connect: ${host.name}`,
+          subtitle: `${host.transportLabel} · ${host.endpointUrl}`,
+          onSelect: async () => {
+            const ok = await this.rpc.connect(host.wsUrl, false, { profileName: host.name });
+            await this.router.navigateByUrl(ok ? '/debug' : '/connect');
+          },
+        }))
+      )
+    );
+  }
+
+  public ngOnDestroy(): void {
+    for (const fn of this.cleanups) fn();
+    this.cleanups = [];
+  }
+
+  protected readonly showTextOptions = computed<boolean>(() => {
+    const tab = this.search.activeTab();
+    return tab === 'all' || tab === 'text';
+  });
+
+  protected readonly showTextStatusBar = computed<boolean>(() => {
+    if (!this.showTextOptions()) return false;
+    return (
+      this.search.workspaceTextLoading() ||
+      this.search.workspaceTextError() !== null ||
+      this.search.workspaceTextResult() !== null
+    );
+  });
 
   constructor() {
     effect(() => {

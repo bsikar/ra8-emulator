@@ -1,0 +1,105 @@
+@if (request(); as req) {
+  <div class="dlg-backdrop" (click)="closeIfIdle()">
+    <div
+      class="dlg-card"
+      role="dialog"
+      aria-modal="true"
+      [attr.aria-label]="dialogTitle()"
+      data-testid="explorer-action-dialog"
+      (click)="$event.stopPropagation()"
+      (keydown.escape)="closeIfIdle()"
+    >
+      <div class="dlg-head">
+        <app-section-kicker [label]="kickerLabel()" />
+        <button
+          type="button"
+          class="es-ghost-link"
+          aria-label="Close dialog"
+          (click)="closeIfIdle()"
+        >
+          Close
+        </button>
+      </div>
+
+      <div class="es-title">{{ dialogTitle() }}</div>
+
+      @if (req.kind === 'delete') {
+        <p class="dlg-copy" data-testid="explorer-delete-warning">
+          Permanently remove
+          <span class="mono dlg-path">{{ req.targetPath }}</span>
+          @if (req.targetKind === 'directory') {
+            and all nested files and folders inside it
+          }
+          from the workspace on disk? This action cannot be undone.
+        </p>
+        @if (errorText(); as err) {
+          <div class="dlg-error mono" role="alert" data-testid="explorer-dialog-error">{{ err }}</div>
+        }
+        <div class="dlg-actions">
+          <app-tonal-button
+            variant="ghost"
+            testId="explorer-dialog-cancel"
+            [disabled]="busy()"
+            (pressed)="closeIfIdle()"
+          >
+            Cancel
+          </app-tonal-button>
+          <button
+            #confirmBtnEl
+            type="button"
+            class="dlg-danger-btn"
+            data-testid="explorer-dialog-confirm"
+            [disabled]="busy()"
+            (click)="submitDelete(req)"
+          >
+            {{ busy() ? 'Deleting...' : 'Delete Permanently' }}
+          </button>
+        </div>
+      } @else {
+        <form class="dlg-form" (submit)="onFormSubmit($event, req)">
+          @if (req.kind === 'rename' && parentDir()) {
+            <div class="es-meta">Folder: <span class="mono">{{ parentDir() }}</span></div>
+          }
+          @if (req.kind === 'move') {
+            <div class="es-meta">Source: <span class="mono">{{ req.targetPath }}</span></div>
+          }
+          <label class="dlg-field">
+            <span class="es-meta">{{ fieldLabel() }}</span>
+            <input
+              #valueInputEl
+              type="text"
+              class="dlg-input mono"
+              data-testid="explorer-dialog-input"
+              [attr.aria-label]="fieldLabel()"
+              [placeholder]="inputPlaceholder()"
+              [value]="valueText()"
+              [disabled]="busy()"
+              (input)="onValueInput($event)"
+            />
+          </label>
+          @if (errorText(); as err) {
+            <div class="dlg-error mono" role="alert" data-testid="explorer-dialog-error">{{ err }}</div>
+          }
+          <div class="dlg-actions">
+            <app-tonal-button
+              variant="ghost"
+              testId="explorer-dialog-cancel"
+              [disabled]="busy()"
+              (pressed)="closeIfIdle()"
+            >
+              Cancel
+            </app-tonal-button>
+            <button
+              type="submit"
+              class="es-tonal-btn"
+              data-testid="explorer-dialog-confirm"
+              [disabled]="busy() || !valueText().trim()"
+            >
+              {{ busy() ? 'Working...' : submitLabel() }}
+            </button>
+          </div>
+        </form>
+      }
+    </div>
+  </div>
+}

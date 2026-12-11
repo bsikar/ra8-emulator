@@ -1,3 +1,4 @@
+import type { EnvironmentInjector } from '@angular/core';
 import type { Router } from '@angular/router';
 import { formatHex32 } from '../shared/utils/hex';
 import type { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
@@ -6,6 +7,7 @@ import type { BoardStore } from '../core/stores/board.store';
 import type { DebugStore } from '../core/stores/debug.store';
 import type { RecentElfStore } from '../core/stores/recent-elf.store';
 import type { RemoteHostsStore } from '../core/stores/remote-hosts.store';
+import type { WorkspaceEditorStore } from '../core/stores/workspace-editor.store';
 import type { WorkspaceStore } from '../core/stores/workspace.store';
 import type { VimStore } from '../core/vim/vim.store';
 import type { CommandModeStore } from './command-mode.store';
@@ -14,8 +16,10 @@ export interface ShellBridgeDeps {
   router: Router;
   rpc: RpcConnectionStore;
   board: BoardStore;
-  debug: DebugStore;
+  debug?: DebugStore;
+  injector?: EnvironmentInjector;
   workspace: WorkspaceStore;
+  workspaceEditor?: WorkspaceEditorStore;
   recentElf?: RecentElfStore;
   remoteHosts?: RemoteHostsStore;
   cmdMode: CommandModeStore;
@@ -25,7 +29,14 @@ export interface ShellBridgeDeps {
 
 const CORE_REG_NAMES = ['pc', 'sp', 'lr', 'xpsr', 'r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7'] as const;
 
-function collectSymbolCandidates(deps: ShellBridgeDeps): SearchCandidate[] {
+async function resolveDebugStore(deps: ShellBridgeDeps): Promise<DebugStore | null> {
+  if (deps.debug) return deps.debug;
+  if (!deps.injector) return null;
+  const { DebugStore } = await import('../core/stores/debug.store');
+  return deps.injector.get(DebugStore);
+}
+
+export function collectSymbolCandidates(deps: ShellBridgeDeps): SearchCandidate[] {
   const out: SearchCandidate[] = [];
   for (const sym of deps.board.cpu0ElfSymbols()) {
     out.push({
@@ -34,14 +45,15 @@ function collectSymbolCandidates(deps: ShellBridgeDeps): SearchCandidate[] {
       title: sym.name,
       subtitle: `CPU0 ELF symbol · ${formatHex32(sym.address)}`,
       address: sym.address,
-      onSelect: () => {
-        deps.debug.memoryAddress.set(sym.address);
-        void deps.router.navigateByUrl('/debug');
+      onSelect: async () => {
+        const debug = await resolveDebugStore(deps);
+        debug?.memoryAddress.set(sym.address);
+        await deps.router.navigateByUrl('/debug');
       },
     });
   }
   for (const reg of CORE_REG_NAMES) {
-    const val = deps.debug.registers()[reg];
+    const val = deps.debug?.registers()[reg];
     out.push({
       id: `sym:reg:${reg}`,
       category: 'symbols',
@@ -53,7 +65,8 @@ function collectSymbolCandidates(deps: ShellBridgeDeps): SearchCandidate[] {
   return out;
 }
 
-function collectTextCandidates(deps: ShellBridgeDeps): SearchCandidate[] {
+export function collectTextCandidates(deps: ShellBridgeDeps): SearchCandidate[] {
+  if (!deps.debug) return [];
   const out: SearchCandidate[] = [];
   const lines = deps.debug.sourceFileLines();
   const path = deps.debug.sourceLine()?.path ?? 'source';
@@ -73,58 +86,72 @@ function collectTextCandidates(deps: ShellBridgeDeps): SearchCandidate[] {
   return out;
 }
 
-/** Wires Search Everywhere providers and quick-jump handlers to shell stores. */
-export function registerShellSearchProviders(deps: ShellBridgeDeps): () => void {
-  const unsubActions = deps.searchEverywhere.registerProvider('shell-actions', () =>
-    deps.cmdMode
-      .resolvedCommands()
-      .filter((item) => item.enabled)
-      .map((item) => ({
-        id: `action:${item.action.id}`,
-        category: 'actions' as const,
-        title: item.action.label,
-        subtitle: item.action.category,
-        shortcut: item.shortcutLabel || undefined,
-        onSelect: () => void deps.cmdMode.execute(item),
-      }))
-  );
-  const unsubSymbols = deps.searchEverywhere.registerProvider('shell-symbols', () => collectSymbolCandidates(deps));
-  const unsubText = deps.searchEverywhere.registerProvider('shell-text', () => collectTextCandidates(deps));
-  const unsubHosts = deps.searchEverywhere.registerProvider('shell-hosts', () =>
-    (deps.remoteHosts?.profiles() ?? []).map((host) => ({
-      id: `host:${host.id}`,
-      category: 'actions' as const,
-      title: `Connect: ${host.name}`,
-      subtitle: `${host.transportLabel} · ${host.endpointUrl}`,
-      onSelect: async () => {
-        const ok = await deps.rpc.connect(host.wsUrl, false, { profileName: host.name });
-        if (ok) await deps.router.navigateByUrl('/debug');
-        else await deps.router.navigateByUrl('/connect');
+function collectWorkspaceFileCandidates(deps: ShellBridgeDeps): SearchCandidate[] {
+  const editor = deps.workspaceEditor;
+  if (!editor || !deps.workspace.hasWorkspaceCap()) return [];
+  const out: SearchCandidate[] = [];
+  for (const node of editor.treeEntries()) {
+    if (node.kind === 'directory') continue;
+    out.push({
+      id: `ws-file:${node.path}`,
+      category: 'files',
+      title: node.name,
+      subtitle: node.path,
+      path: node.path,
+      baseScore: 30,
+      onSelect: async (resolved) => {
+        const opened = await editor.openFile(node.path, resolved?.line);
+        if (opened) await deps.router.navigateByUrl('/editor');
       },
-    }))
-  );
-  const unsubRecentElfs = deps.searchEverywhere.registerProvider('shell-recent-elfs', () =>
-    (deps.recentElf?.entries() ?? []).map((entry) => ({
-      id: `recent-elf:${entry.id}`,
-      category: 'files' as const,
-      title: entry.fileName,
-      subtitle: `${entry.workspacePath ?? entry.sourceKind} · ${entry.wsUrl}`,
-      onSelect: () => {
-        void deps.recentElf?.openRecent(entry);
-      },
-    }))
-  );
+    });
+  }
+  return out;
+}
 
+function createWorkspaceSearchRunner(deps: ShellBridgeDeps) {
+  return {
+    isAvailable: () => Boolean(deps.rpc.activeClient && deps.workspace.hasWorkspaceCap()),
+    search: async ({ query, regex, caseInsensitive }: { query: string; regex: boolean; caseInsensitive: boolean }) => {
+      const client = deps.rpc.activeClient;
+      if (!client || !deps.workspace.hasWorkspaceCap()) return null;
+      return client.workspaceSearch({
+        path: '',
+        query,
+        regex,
+        caseInsensitive,
+        maxResults: 100,
+        maxFiles: 40,
+      });
+    },
+    openMatch: async (path: string, line: number) => {
+      if (deps.workspaceEditor) {
+        const opened = await deps.workspaceEditor.openFile(path, line);
+        if (opened) await deps.router.navigateByUrl('/editor');
+      } else {
+        await deps.router.navigate(['/editor'], { queryParams: { file: path } });
+      }
+    },
+  };
+}
+
+function registerShellJumpHandlers(deps: ShellBridgeDeps): void {
   deps.searchEverywhere.registerJumpHandlers({
     onAddress: async (address) => {
-      deps.debug.memoryAddress.set(address >>> 0);
-      if (deps.rpc.isConnected()) {
-        await deps.debug.readMemoryPage(address >>> 0);
+      const debug = await resolveDebugStore(deps);
+      debug?.memoryAddress.set(address >>> 0);
+      if (debug && deps.rpc.isConnected()) {
+        await debug.readMemoryPage(address >>> 0);
       }
       deps.rpc.pushToast(`Jumped to ${formatHex32(address)}`);
       await deps.router.navigateByUrl('/debug');
     },
     onLine: async (line) => {
+      const active = deps.workspaceEditor?.activeTab();
+      if (active && deps.router.url.startsWith('/editor')) {
+        deps.workspaceEditor?.pendingJumpLine.set({ path: active.path, line });
+        deps.rpc.pushToast(`Jumped to ${active.name}:${line}`);
+        return;
+      }
       deps.rpc.pushToast(`Jumped to line ${line}`);
       await deps.router.navigateByUrl('/debug');
     },
@@ -139,13 +166,59 @@ export function registerShellSearchProviders(deps: ShellBridgeDeps): () => void 
       }
     },
   });
+}
 
+/** Wires Search Everywhere providers, live workspace regex search, and quick-jump handlers. */
+export function registerShellSearchProviders(deps: ShellBridgeDeps): () => void {
+  const unsubs = [
+    deps.searchEverywhere.registerProvider('shell-actions', () =>
+      deps.cmdMode
+        .resolvedCommands()
+        .filter((item) => item.enabled)
+        .map((item) => ({
+          id: `action:${item.action.id}`,
+          category: 'actions' as const,
+          title: item.action.label,
+          subtitle: item.action.category,
+          shortcut: item.shortcutLabel || undefined,
+          onSelect: () => void deps.cmdMode.execute(item),
+        }))
+    ),
+    deps.searchEverywhere.registerProvider('shell-symbols', () => collectSymbolCandidates(deps)),
+    deps.searchEverywhere.registerProvider('shell-text', () => collectTextCandidates(deps)),
+    deps.searchEverywhere.registerProvider('shell-workspace-files', () => collectWorkspaceFileCandidates(deps)),
+    deps.searchEverywhere.registerProvider('shell-hosts', () =>
+      (deps.remoteHosts?.profiles() ?? []).map((host) => ({
+        id: `host:${host.id}`,
+        category: 'actions' as const,
+        title: `Connect: ${host.name}`,
+        subtitle: `${host.transportLabel} · ${host.endpointUrl}`,
+        onSelect: async () => {
+          const ok = await deps.rpc.connect(host.wsUrl, false, { profileName: host.name });
+          await deps.router.navigateByUrl(ok ? '/debug' : '/connect');
+        },
+      }))
+    ),
+    deps.searchEverywhere.registerProvider('shell-recent-elfs', () =>
+      (deps.recentElf?.entries() ?? []).map((entry) => ({
+        id: `recent-elf:${entry.id}`,
+        category: 'files' as const,
+        title: entry.fileName,
+        subtitle: `${entry.workspacePath ?? entry.sourceKind} · ${entry.wsUrl}`,
+        onSelect: () => void deps.recentElf?.openRecent(entry),
+      }))
+    ),
+    deps.searchEverywhere.registerWorkspaceSearchRunner(createWorkspaceSearchRunner(deps)),
+    deps.searchEverywhere.registerOnOpenHook(() => {
+      if (deps.workspace.hasWorkspaceCap() && deps.workspaceEditor && deps.workspaceEditor.treeEntries().length === 0) {
+        void deps.workspaceEditor.refreshTree();
+      }
+    }),
+  ];
+
+  registerShellJumpHandlers(deps);
   return () => {
-    unsubActions();
-    unsubSymbols();
-    unsubText();
-    unsubHosts();
-    unsubRecentElfs();
+    for (const unsub of unsubs) unsub();
   };
 }
 
@@ -182,9 +255,10 @@ export function registerShellExHandlers(deps: ShellBridgeDeps): () => void {
     }),
     deps.vim.registerExHandler('goto-address', async (cmd) => {
       if (cmd.kind !== 'goto-address') return false;
-      deps.debug.memoryAddress.set(cmd.address >>> 0);
-      if (deps.rpc.isConnected()) {
-        await deps.debug.readMemoryPage(cmd.address >>> 0);
+      const debug = await resolveDebugStore(deps);
+      debug?.memoryAddress.set(cmd.address >>> 0);
+      if (debug && deps.rpc.isConnected()) {
+        await debug.readMemoryPage(cmd.address >>> 0);
       }
       deps.rpc.pushToast(`Jumped to ${formatHex32(cmd.address)}`);
       return true;

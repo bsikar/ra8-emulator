@@ -98,4 +98,47 @@ describe('SearchEverywhereStore', () => {
 
     unreg();
   });
+
+  it('wires live workspace regex search with case toggle, file-grouped results, and click-to-open', async () => {
+    TestBed.configureTestingModule({});
+    const search = TestBed.inject(SearchEverywhereStore);
+    const calls: Array<{ query: string; regex: boolean; caseInsensitive: boolean }> = [];
+    const opened: Array<{ path: string; line: number }> = [];
+
+    const unsub = search.registerWorkspaceSearchRunner({
+      isAvailable: () => true,
+      search: async (args) => {
+        calls.push(args);
+        return {
+          fileCount: 2,
+          matchCount: 2,
+          searchedFiles: 4,
+          skippedBinary: 1,
+          truncated: false,
+          resultsJson: '[]',
+          results: [
+            { path: 'src/main.c', matches: [{ line: 3, column: 3, length: 10, preview: '  return 42;' }] },
+            { path: 'notes.md', matches: [{ line: 2, column: 1, length: 9, preview: 'return 42' }] },
+          ],
+        };
+      },
+      openMatch: (path, line) => {
+        opened.push({ path, line });
+      },
+    });
+
+    search.openSearch('text', 'return\\s+42');
+    search.toggleRegex();
+    search.toggleCaseSensitive();
+    await search.runWorkspaceTextSearchNow();
+
+    expect(calls.at(-1)).toEqual({ query: 'return\\s+42', regex: true, caseInsensitive: false });
+    expect(search.groupedTextResults().map((g) => g.path)).toEqual(['src/main.c', 'notes.md']);
+    expect(search.results().length).toBe(2);
+    expect(search.workspaceTextResult()?.skippedBinary).toBe(1);
+
+    await search.executeResult(search.results()[0]!);
+    expect(opened).toEqual([{ path: 'src/main.c', line: 3 }]);
+    unsub();
+  });
 });
