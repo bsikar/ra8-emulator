@@ -141,6 +141,15 @@ export class OpenWorkspaceRouteComponent implements OnInit {
 
   protected goBack(): void { void this.router.navigateByUrl('/launch'); }
   protected openWorkspaceEditor(): void { void this.router.navigateByUrl('/editor'); }
+  protected async connectTargetHost(): Promise<void> {
+    const targetUrl = this.wsUrl().trim() || 'ws://127.0.0.1:4567';
+    const ok = await this.rpc.connect(targetUrl);
+    if (ok) {
+      this.workspace.addSavedHost(targetUrl);
+      this.validationError.set(null);
+      if (this.workspace.hasWorkspaceCap()) await this.refreshDirectory(this.currentDir());
+    }
+  }
   protected onPathInput(e: Event): void { if (e.target instanceof HTMLInputElement) this.pathQuery.set(e.target.value); }
   protected onBoardSelect(e: Event): void { if (e.target instanceof HTMLSelectElement) this.selectedBoardId.set(e.target.value); }
   protected onBreakToggle(e: Event): void { if (e.target instanceof HTMLInputElement) this.breakAtMain.set(e.target.checked); }

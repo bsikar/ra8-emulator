@@ -55,6 +55,15 @@ export interface ToastItem {
   tone: 'neutral' | 'fault';
 }
 
+export function formatConnectionError(url: string, err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const cleaned = raw.replace(/\s*\[object Event\]/gi, '').trim();
+  if (!cleaned || /^websocket error:?$/i.test(cleaned)) {
+    return `Backend unreachable at ${url}. Start the emulator with: ra8_emulator serve --listen tcp:127.0.0.1:4567 --workspace <dir>`;
+  }
+  return `Backend unreachable at ${url}: ${cleaned}`;
+}
+
 export function resolveWsUrlFromSearch(search: string): string | null {
   const raw = new URLSearchParams(search).get('ws')?.trim();
   if (!raw) return null;
@@ -207,7 +216,7 @@ export class RpcConnectionStore implements OnDestroy {
       this.cleanupClient();
       if (!silent) {
         this.connectionState.set('error');
-        this.errorMessage.set(`Backend unreachable at ${this.serverUrl()}: ${err instanceof Error ? err.message : String(err)}`);
+        this.errorMessage.set(formatConnectionError(this.serverUrl(), err));
       }
       return false;
     }

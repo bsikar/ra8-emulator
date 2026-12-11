@@ -27,7 +27,7 @@ export interface NewWorkspacePayload {
   cpu0ElfFile?: { name: string; bytes: Uint8Array } | null;
 }
 
-const MODES: readonly WorkspaceExecutionMode[] = ['Emulator', 'Hardware (SWD / HIL)', 'Prebuilt .elf'];
+const MODES: readonly WorkspaceExecutionMode[] = ['Emulator', 'Hardware (SWD / HIL)'];
 const SOURCES: readonly ProjectSourceKind[] = ['Source Project', 'Prebuilt .elf', 'Device Monitor'];
 
 @Component({
