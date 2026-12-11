@@ -13,6 +13,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { SwUpdate } from '@angular/service-worker';
 import { CAP_ARTIFACTS, CAP_RECOVERY } from 'ra8-rpc-client';
 import { filter } from 'rxjs/operators';
 import { ExtensionStore } from '../core/extensions/extension.store';
@@ -96,6 +97,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
   protected readonly vim = inject(VimStore);
   private readonly router = inject(Router);
   private readonly injector = inject(EnvironmentInjector);
+  private readonly swUpdate = inject(SwUpdate, { optional: true });
 
   private readonly vimExInputEl = viewChild<ElementRef<HTMLInputElement>>('vimExInputEl');
   private cleanups: Array<() => void> = [];
@@ -180,6 +182,11 @@ export class AppShellComponent implements OnInit, OnDestroy {
       return Promise.resolve(match ? this.cmdMode.execute(match) : false);
     });
     this.syncCommands(this.recentElf.entries(), this.extStore.contributedCommands());
+    if (this.swUpdate?.isEnabled) {
+      const u = this.swUpdate.versionUpdates.subscribe((e) => { if (e.type === 'VERSION_READY') this.rpc.pushToast('App update ready — reload to apply.', 'neutral', 8000); });
+      const r = this.swUpdate.unrecoverable.subscribe(() => { if (typeof window !== 'undefined') window.location.reload(); });
+      this.cleanups.push(() => u.unsubscribe(), () => r.unsubscribe());
+    }
     void this.rpc.connectFromQuerySearch().then((url) => {
       if (url && this.rpc.isConnected()) { this.workspace.addSavedHost(url); return; }
       if (!url && !this.rpc.isConnected() && typeof sessionStorage !== 'undefined') {
