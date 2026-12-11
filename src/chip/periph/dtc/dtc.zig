@@ -19,13 +19,11 @@
 //! moves the whole descriptor on one activation, ignores DTCST entirely, and
 //! never writes the descriptor back.
 //!
-//! ONE DIVERGENCE OF THIS TREE'S OWN, SAID OUT LOUD: the transfer happens at
-//! the chunk boundary, where the board drains the events, not inside the
-//! store that fired the event. dev performs the copy inside the ELSEGR write,
-//! so a firmware there can read the destination in the next instruction; here
-//! it has to wait, the way it would wait on any transfer. Silicon steals a
-//! bus cycle and is done long before either, so a driver that polls is right
-//! on all three and a driver that reads straight through is only right on dev.
+//! ELC software-event triggers (`ELSEGRn`) dispatch immediately on the
+//! triggering store so the DTC sees the live `IELSRn.DTCE` state and completes
+//! before subsequent CPU instructions read the destination or disarm the slot
+//! (HUM Ch 18.3, 18.4, 19.2.2). Asynchronous peripheral events activate at the
+//! chunk boundary where the board drains due events.
 /// DTCSAR, the two controllers' security attribution word in CPSCU.
 pub const attribution = @import("sar.zig");
 const bytelanes = @import("../bytelanes.zig");
@@ -190,7 +188,10 @@ pub const Dtc = struct {
             self.completions +%= 1;
         }
         const interrupt = complete or info.interrupt_each;
-        if (!interrupt) self.suppressed +%= 1;
+        if (!interrupt) {
+            events.clearIrOn(self.table, slot);
+            self.suppressed +%= 1;
+        }
         return .{
             .slot = slot,
             .units = moved / @max(info.unit(), 1),

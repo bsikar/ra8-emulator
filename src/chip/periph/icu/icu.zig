@@ -117,6 +117,12 @@ pub const Icu = struct {
         self.tableFor(issuer)[slot] &= ~field.dtce;
     }
 
+    /// Clear a slot's latched IR flag when the DTC absorbs a non-final
+    /// transfer with MRB.DISEL clear (HUM Ch 18.3, Figure 18.5).
+    pub fn clearIrOn(self: *Icu, issuer: periph.Issuer, slot: usize) void {
+        self.tableFor(issuer)[slot] &= ~field.ir;
+    }
+
     pub fn latched(self: *const Icu, slot: usize) bool {
         return self.links[slot] & field.ir != 0;
     }

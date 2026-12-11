@@ -176,6 +176,8 @@ pub const Board = struct {
     /// so nothing lands here without the key the driver writes.
     second_core: cpu_ctrl.CpuCtrl = .{},
     debug_auth: cpu_dbg.Unit = .{},
+    /// CPU0's guest memory handle, set when the board attaches to its store.
+    cpu0: ?Guest = null,
     /// CPU1's memory, so an event INTSELR hands to CPU1 pends CPU1's NVIC
     /// words in CPU1's own store. Null on a single-core run.
     cpu1: ?Guest = null,

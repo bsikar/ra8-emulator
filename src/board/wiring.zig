@@ -19,6 +19,7 @@ const tsn_cal = @import("ra8_chip").periph.adc.tsn_cal;
 
 const Board = @import("board.zig").Board;
 const board_hx6538 = @import("vendor/himax/grove_vision_ai_v2.zig");
+const boundary = @import("boundary.zig");
 const construct = @import("construct.zig");
 const fpb_ra8e1 = @import("vendor/renesas/fpb_ra8e1.zig");
 const plug = @import("plug.zig");
@@ -116,7 +117,7 @@ pub fn attachSharedPeripherals(self: *Board, memory: Guest) !void {
         self.comparators.block(),     self.analog.block(),         self.shutoff.block(),
         self.spi.block(),             self.ecc.block(),            self.audio.block(),
         self.clock.block(),           self.can.block(0),           self.can.block(1),
-        self.lowpower.block(),        self.interval.block(),       self.links.block(),
+        self.lowpower.block(),        self.interval.block(),       boundary.linksBlock(self),
         self.dma_module.block(),      self.dma.block(),            self.monitors.statusBlock(),
         self.monitors.controlBlock(), self.monitors.filterBlock(), self.watchdog.block(),
         self.heartbeat.block(),       self.causes.statusBlock(),   self.causes.causeBlock(),

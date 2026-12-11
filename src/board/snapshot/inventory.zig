@@ -111,6 +111,7 @@ pub const saved = .{
 pub const omitted = .{
     .{ .name = "run_hook", .reason = "Embedding pacing and soak callbacks" },
     .{ .name = "external_memory", .reason = "Root configuration; memory section validates the fabric layout" },
+    .{ .name = "cpu0", .reason = "Guest handle; CPU0 bytes saved by the run owner" },
     .{ .name = "cpu1", .reason = "Guest handle; CPU1 bytes saved by the run owner" },
     .{
         .name = "asks",

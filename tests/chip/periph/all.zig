@@ -60,6 +60,7 @@ test {
     _ = @import("drw/tex_test.zig");
     _ = @import("drw/texel_test.zig");
     _ = @import("drw/drw_test.zig");
+    _ = @import("dtc/arm_disarm_test.zig");
     _ = @import("dtc/dtc_test.zig");
     _ = @import("dtc/core_test.zig");
     _ = @import("dtc/regs_test.zig");
