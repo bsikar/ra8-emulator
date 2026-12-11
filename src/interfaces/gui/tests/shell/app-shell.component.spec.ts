@@ -155,4 +155,34 @@ describe('AppShellComponent and lazy router', () => {
     await fixture.whenStable();
     expect(reloadCount).toBe(1);
   });
+
+  it('renders Run menu with execution controls, Explorer toggle button, and capabilities in Extensions sheet', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
+    const fixture = TestBed.createComponent(AppShellComponent);
+    fixture.autoDetectChanges(true);
+    await fixture.whenStable();
+    const el: HTMLElement = fixture.nativeElement;
+
+    expect(el.querySelector('[data-testid="menu-run"]')).toBeTruthy();
+    (el.querySelector('[data-testid="menu-run"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="menuitem-exec-run"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="menuitem-exec-over"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="menuitem-exec-into"]')).toBeTruthy();
+
+    (el.querySelector('[data-testid="menu-edit"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="menuitem-exec-over"]')).toBeNull();
+    expect(el.querySelector('[data-testid="menuitem-find-in-workspace"]')).toBeTruthy();
+
+    const toggleBtn = el.querySelector('[data-testid="explorer-toggle-btn"]') as HTMLButtonElement;
+    expect(toggleBtn).toBeTruthy();
+    toggleBtn.click();
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="workspace-explorer-panel"]')).toBeTruthy();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', ctrlKey: true, shiftKey: true, cancelable: true }));
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="ext-capabilities-status"]')?.textContent).toContain('RPC CAPABILITIES');
+  });
 });

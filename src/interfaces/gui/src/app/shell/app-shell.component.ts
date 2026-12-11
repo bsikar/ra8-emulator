@@ -2,37 +2,39 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  EnvironmentInjector,
   OnDestroy,
   OnInit,
   computed,
   effect,
   inject,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { CAP_ARTIFACTS, Core } from 'ra8-rpc-client';
+import { CAP_ARTIFACTS, CAP_RECOVERY } from 'ra8-rpc-client';
 import { filter } from 'rxjs/operators';
 import { ExtensionStore } from '../core/extensions/extension.store';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
 import { SearchEverywhereStore } from '../core/search/search-everywhere.store';
 import { BoardStore } from '../core/stores/board.store';
-import { DebugStore } from '../core/stores/debug.store';
 import { ExecutionStore } from '../core/stores/execution.store';
 import { PreferencesStore } from '../core/stores/preferences.store';
 import type { RecentElfEntry } from '../core/stores/recent-elf-db';
 import { RecentElfStore } from '../core/stores/recent-elf.store';
-import { RemoteHostsStore } from '../core/stores/remote-hosts.store';
-import { RewindStore } from '../core/stores/rewind.store';
+import { WorkspaceEditorStore } from '../core/stores/workspace-editor.store';
+import { WorkspaceExplorerStore } from '../core/stores/workspace-explorer.store';
 import { WorkspaceStore } from '../core/stores/workspace.store';
 import { VimStore } from '../core/vim/vim.store';
+import { EditorSidebarComponent } from '../features/editor/editor-sidebar.component';
 import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
 import { StatusDotComponent } from '../shared/ui/status-dot.component';
 import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
-import { extractDroppedFileWithHandle, readBlobBytes } from '../shared/utils/file-picker';
 import { toggleDocumentFullscreen } from '../shared/utils/fullscreen';
 import {
   CommandModeStore,
+  type TopMenuId,
   formatShortcut,
   isEditableEventTarget,
 } from './command-mode.store';
@@ -63,6 +65,7 @@ interface NavRouteItem {
     RouterOutlet,
     RouterLink,
     RouterLinkActive,
+    EditorSidebarComponent,
     CommandPaletteComponent,
     ConnectionPopoverComponent,
     SearchEverywhereComponent,
@@ -81,53 +84,54 @@ export class AppShellComponent implements OnInit, OnDestroy {
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly execution = inject(ExecutionStore);
   protected readonly board = inject(BoardStore);
-  protected readonly debug = inject(DebugStore);
-  protected readonly rewind = inject(RewindStore);
   protected readonly workspace = inject(WorkspaceStore);
+  protected readonly workspaceEditor = inject(WorkspaceEditorStore);
+  protected readonly explorer = inject(WorkspaceExplorerStore);
   protected readonly recentElf = inject(RecentElfStore);
-  protected readonly remoteHosts = inject(RemoteHostsStore);
   protected readonly prefs = inject(PreferencesStore);
   protected readonly cmdMode = inject(CommandModeStore);
   protected readonly searchEverywhere = inject(SearchEverywhereStore);
   protected readonly extStore = inject(ExtensionStore);
   protected readonly vim = inject(VimStore);
   private readonly router = inject(Router);
+  private readonly injector = inject(EnvironmentInjector);
 
   private readonly vimExInputEl = viewChild<ElementRef<HTMLInputElement>>('vimExInputEl');
   private cleanups: Array<() => void> = [];
+  private resizingExplorer = false;
 
   protected readonly dragActive = signal<boolean>(false);
   protected readonly connectionPopoverOpen = signal<boolean>(false);
   protected readonly commandChordLabel = formatShortcut({ mod: true, key: 'k' });
+  protected readonly explorerChordLabel = formatShortcut({ mod: true, key: 'b' });
+  protected readonly findChordLabel = formatShortcut({ mod: true, shift: true, key: 'f' });
+  protected readonly saveChordLabel = formatShortcut({ mod: true, key: 's' });
   protected readonly reloadChordLabel = formatShortcut({ mod: true, key: 'r' });
   protected readonly extensionsChordLabel = formatShortcut({ mod: true, shift: true, key: 'x' });
   protected readonly viewLinks: readonly NavRouteItem[] = [
-    { path: '/launch', label: 'Launch' },
-    { path: '/editor', label: 'Editor' },
-    { path: '/debug', label: 'Debug' },
-    { path: '/hardware', label: 'Hardware' },
-    { path: '/rewind', label: 'Rewind' },
-    { path: '/profile', label: 'Profile' },
+    { path: '/launch', label: 'Launch' }, { path: '/editor', label: 'Editor' },
+    { path: '/debug', label: 'Debug' }, { path: '/hardware', label: 'Hardware' },
+    { path: '/rewind', label: 'Rewind' }, { path: '/profile', label: 'Profile' },
     { path: '/console', label: 'Console' },
   ];
 
-  protected readonly coreSummary = computed(() =>
-    this.execution.cpu1Attached() ? 'CPU0 · CPU1' : 'CPU0'
+  protected readonly coreSummary = computed(() => (this.execution.cpu1Attached() ? 'CPU0 · CPU1' : 'CPU0'));
+  protected readonly statusTone = computed(() =>
+    this.rpc.isConnected() ? ('nominal' as const) : this.rpc.errorMessage() ? ('fault' as const) : ('muted' as const)
   );
 
-  protected readonly statusTone = computed(() => {
-    if (this.rpc.isConnected()) return 'nominal' as const;
-    if (this.rpc.errorMessage()) return 'fault' as const;
-    return 'muted' as const;
-  });
-
   constructor() {
+    this.explorer.shellMounted.set(true);
+
     effect(() => {
       this.cmdMode.updateContext({
         connected: this.rpc.isConnected(),
+        sessionLoaded: this.rpc.sessionLoaded(),
+        observeOnly: this.rpc.observeOnly(),
         running: this.execution.isRunning(),
         canReload: this.recentElf.canReload(),
-        historySupported: this.rewind.historySupported(),
+        hasDirtyEditorTab: Boolean(this.workspaceEditor.activeTab()?.dirty),
+        historySupported: this.rpc.hasCapability(CAP_RECOVERY),
         workspaceSupported: this.workspace.hasWorkspaceCap(),
         artifactsSupported: this.rpc.hasCapability(CAP_ARTIFACTS),
       });
@@ -138,34 +142,41 @@ export class AppShellComponent implements OnInit, OnDestroy {
     });
 
     effect(() => {
+      const canBrowse = this.workspace.hasWorkspaceCap();
+      const root = this.workspace.activeWorkspace()?.root ?? '';
+      void root;
+      if (!canBrowse) return;
+      untracked(() => {
+        void this.workspaceEditor.refreshTree();
+      });
+    });
+
+    effect(() => {
       if (this.vim.mode() === 'command') {
         queueMicrotask(() => this.vimExInputEl()?.nativeElement.focus());
       }
     });
 
-    this.router.events
+    const routerSub = this.router.events
       .pipe(filter((evt): evt is NavigationEnd => evt instanceof NavigationEnd))
-      .subscribe((evt) => this.cmdMode.updateContext({ activePath: evt.urlAfterRedirects }));
+      .subscribe((evt) => {
+        this.cmdMode.updateContext({ activePath: evt.urlAfterRedirects });
+        this.explorer.setRoutePath(evt.urlAfterRedirects);
+      });
+    this.cleanups.push(() => routerSub.unsubscribe());
   }
 
   public ngOnInit(): void {
+    this.explorer.setRoutePath(this.router.url);
     const deps = {
-      router: this.router,
-      rpc: this.rpc,
-      board: this.board,
-      debug: this.debug,
-      workspace: this.workspace,
-      recentElf: this.recentElf,
-      remoteHosts: this.remoteHosts,
-      cmdMode: this.cmdMode,
-      searchEverywhere: this.searchEverywhere,
-      vim: this.vim,
+      router: this.router, rpc: this.rpc, board: this.board, injector: this.injector,
+      workspace: this.workspace, workspaceEditor: this.workspaceEditor, recentElf: this.recentElf,
+      cmdMode: this.cmdMode, searchEverywhere: this.searchEverywhere, vim: this.vim,
     };
     this.cleanups.push(registerShellSearchProviders(deps), registerShellExHandlers(deps));
     this.extStore.setCommandExecutor((cmdId) => {
       const match = this.cmdMode.resolvedCommands().find((c) => c.action.id === cmdId);
-      if (match) return Promise.resolve(this.cmdMode.execute(match));
-      return Promise.resolve(false);
+      return Promise.resolve(match ? this.cmdMode.execute(match) : false);
     });
     this.syncCommands(this.recentElf.entries(), this.extStore.contributedCommands());
     void this.rpc.connectFromQuerySearch().then((url) => {
@@ -174,6 +185,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
   }
 
   public ngOnDestroy(): void {
+    this.explorer.shellMounted.set(false);
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups = [];
   }
@@ -195,12 +207,8 @@ export class AppShellComponent implements OnInit, OnDestroy {
       this.searchEverywhere.closeSearch();
       return;
     }
-    if (this.cmdMode.handleKeyDown(event)) {
-      return;
-    }
-    if (this.cmdMode.hasOpenOverlay() || this.searchEverywhere.open()) {
-      return;
-    }
+    if (this.cmdMode.handleKeyDown(event)) return;
+    if (this.cmdMode.hasOpenOverlay() || this.searchEverywhere.open()) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.dataset['testid'] === 'vim-ex-input') {
       if (event.key === 'Enter' || event.key === 'Escape') {
@@ -209,9 +217,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
       }
       return;
     }
-    if (isEditableEventTarget(target)) {
-      return;
-    }
+    if (isEditableEventTarget(target)) return;
     const res = this.vim.handleKeyDown(
       { key: event.key, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey },
       { allowColonWhenDisabled: true }
@@ -220,91 +226,69 @@ export class AppShellComponent implements OnInit, OnDestroy {
   }
 
   protected onWindowKeyUp(event: KeyboardEvent): void {
-    if (this.searchEverywhere.open()) return;
-    this.searchEverywhere.handleWindowKeyUp(event);
+    if (!this.searchEverywhere.open()) this.searchEverywhere.handleWindowKeyUp(event);
   }
 
   protected onWindowBlur(): void {
     this.searchEverywhere.resetDoubleShift();
   }
 
-  protected onVimExInput(event: Event): void {
-    const target = event.target;
-    if (target instanceof HTMLInputElement) {
-      this.vim.openCommandMode(target.value);
+  protected onMenuKeyDown(event: KeyboardEvent, menuId: TopMenuId): void {
+    const menus = this.cmdMode.menus();
+    const idx = menus.findIndex((m) => m.id === menuId);
+    if (idx < 0) return;
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      this.cmdMode.activeMenu.set(menus[(idx + 1) % menus.length]!.id);
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      this.cmdMode.activeMenu.set(menus[(idx - 1 + menus.length) % menus.length]!.id);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      this.cmdMode.activeMenu.set(null);
     }
   }
 
-  protected onDragOver(event: DragEvent): void {
+  protected onExplorerResizeDown(event: PointerEvent): void {
+    if (event.button !== 0) return;
     event.preventDefault();
-    this.dragActive.set(true);
+    this.resizingExplorer = true;
+    const el = event.currentTarget;
+    if (el instanceof HTMLElement && typeof el.setPointerCapture === 'function') el.setPointerCapture(event.pointerId);
+    this.explorer.setPanelWidth(event.clientX);
   }
 
-  protected onDragLeave(event: DragEvent): void {
-    if (event.currentTarget === event.target) {
-      this.dragActive.set(false);
+  protected onExplorerResizeMove(event: PointerEvent): void {
+    if (this.resizingExplorer) this.explorer.setPanelWidth(event.clientX);
+  }
+
+  protected onExplorerResizeUp(event: PointerEvent): void {
+    if (!this.resizingExplorer) return;
+    this.resizingExplorer = false;
+    const el = event.currentTarget;
+    if (el instanceof HTMLElement && typeof el.releasePointerCapture === 'function') {
+      try { el.releasePointerCapture(event.pointerId); } catch (err) { void err; }
     }
   }
+
+  protected onVimExInput(event: Event): void { if (event.target instanceof HTMLInputElement) this.vim.openCommandMode(event.target.value); }
+  protected onDragOver(event: DragEvent): void { event.preventDefault(); this.dragActive.set(true); }
+  protected onDragLeave(event: DragEvent): void { if (event.currentTarget === event.target) this.dragActive.set(false); }
 
   protected async onDrop(event: DragEvent): Promise<void> {
     event.preventDefault();
     this.dragActive.set(false);
-    const picked = await extractDroppedFileWithHandle(event.dataTransfer);
-    if (!picked) return;
-    const { file, handle } = picked;
-    const lower = file.name.toLowerCase();
-    if (lower.endsWith('.board')) {
-      const rawText = new TextDecoder().decode(await readBlobBytes(file));
-      this.board.importBoardProfileText(file.name, rawText);
-      return;
-    }
-    if (lower.endsWith('.tar') || lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
-      const preview = await this.rewind.previewStagedArchive(await readBlobBytes(file), file.name);
-      if (preview) {
-        this.rpc.pushToast(`Staged archive ${file.name} (${preview.entries.length} entries)`);
-      }
-      await this.router.navigateByUrl('/import');
-      return;
-    }
-    const bytes = await readBlobBytes(file);
-    const ok = await this.board.loadElfFile(file.name, bytes, Core.Cpu0, { breakAtMain: false });
-    if (ok) {
-      await this.recentElf.recordLoadedElf({
-        fileName: file.name,
-        core: Core.Cpu0,
-        wsUrl: this.rpc.serverUrl(),
-        handle,
-        bytes,
-      });
-      this.workspace.recordRecentWorkspace({
-        id: `elf:${file.name}`,
-        name: file.name.replace(/\.(elf|axf|ra8app)$/i, ''),
-        path: file.name,
-        wsUrl: this.rpc.serverUrl(),
-        pinned: false,
-        modeLabel: 'Dropped ELF',
-        artifactSummary: file.name,
-      });
-      await this.router.navigateByUrl('/debug');
-    }
+    const { handleShellViewportDrop } = await import('./shell-drop-handler');
+    await handleShellViewportDrop(event, {
+      injector: this.injector, router: this.router, rpc: this.rpc,
+      board: this.board, recentElf: this.recentElf, workspace: this.workspace,
+    });
   }
 
-  protected openRecentFromMenu(entry: RecentElfEntry): void {
-    this.cmdMode.activeMenu.set(null);
-    void this.recentElf.openRecent(entry);
-  }
-
-  protected openConnectRoute(): void {
-    void this.router.navigateByUrl('/connect');
-  }
-
-  protected toggleRunPause(): void {
-    if (this.execution.isRunning()) {
-      void this.execution.pause();
-    } else {
-      void this.execution.run();
-    }
-  }
+  protected openRecentFromMenu(entry: RecentElfEntry): void { this.cmdMode.activeMenu.set(null); void this.recentElf.openRecent(entry); }
+  protected openConnectRoute(): void { void this.router.navigateByUrl('/connect'); }
+  protected openArtifactRoute(): void { void this.router.navigateByUrl('/open'); }
+  protected toggleRunPause(): void { if (this.execution.isRunning()) void this.execution.pause(); else void this.execution.run(); }
 
   protected async toggleFullScreen(): Promise<void> {
     const res = await toggleDocumentFullscreen();
@@ -321,12 +305,19 @@ export class AppShellComponent implements OnInit, OnDestroy {
         reloadActiveElf: () => this.recentElf.reloadActiveElf(),
         openRecentElf: (entry) => this.recentElf.openRecent(entry),
         toggleFullScreen: () => this.toggleFullScreen(),
+        toggleExplorer: () => this.explorer.toggle(),
+        newWorkspaceFile: () => this.explorer.requestDialog({ kind: 'new-file', targetPath: '', targetKind: 'root' }),
+        newWorkspaceFolder: () => this.explorer.requestDialog({ kind: 'new-folder', targetPath: '', targetKind: 'root' }),
+        saveActiveEditorFile: () => this.workspaceEditor.saveTab(),
         openSearchEverywhere: () => this.searchEverywhere.openSearch(),
+        openFindInWorkspace: () => this.searchEverywhere.openSearch('text'),
         openExtensions: () => this.cmdMode.extensionsOpen.set(true),
         toggleVim: () => this.vim.toggleEnabled(),
         toggleRunPause: () => this.toggleRunPause(),
         stepOver: () => this.execution.stepOver(),
         stepInto: () => this.execution.step(),
+        stepOut: () => this.execution.stepOut(),
+        resetTarget: () => this.execution.resetImage(),
         openSettings: () => this.cmdMode.settingsOpen.set(true),
         openHelp: () => this.cmdMode.helpOpen.set(true),
         disconnectSession: () => this.rpc.disconnect(true),

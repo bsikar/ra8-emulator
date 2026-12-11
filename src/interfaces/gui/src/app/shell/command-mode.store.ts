@@ -1,6 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
 
-export type TopMenuId = 'file' | 'edit' | 'view' | 'terminal' | 'help';
+export type TopMenuId = 'file' | 'edit' | 'view' | 'run' | 'terminal' | 'help';
 export type CommandCategory = 'navigation' | 'session' | 'execution' | 'file' | 'extensions' | 'help';
 
 export interface ShortcutChord {
@@ -11,8 +11,11 @@ export interface ShortcutChord {
 
 export interface CommandContext {
   connected: boolean;
+  sessionLoaded: boolean;
+  observeOnly: boolean;
   running: boolean;
   canReload: boolean;
+  hasDirtyEditorTab: boolean;
   historySupported: boolean;
   workspaceSupported: boolean;
   artifactsSupported: boolean;
@@ -66,8 +69,11 @@ export function isEditableEventTarget(target: EventTarget | null): boolean {
 
 const DEFAULT_CTX: CommandContext = {
   connected: false,
+  sessionLoaded: false,
+  observeOnly: false,
   running: false,
   canReload: false,
+  hasDirtyEditorTab: false,
   historySupported: false,
   workspaceSupported: false,
   artifactsSupported: false,
@@ -125,6 +131,7 @@ export class CommandModeStore {
       { id: 'file', label: 'File' },
       { id: 'edit', label: 'Edit' },
       { id: 'view', label: 'View' },
+      { id: 'run', label: 'Run' },
       { id: 'terminal', label: 'Terminal' },
       { id: 'help', label: 'Help' },
     ];

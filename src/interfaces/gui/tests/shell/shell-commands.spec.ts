@@ -59,4 +59,41 @@ describe('buildShellCommandActions', () => {
     expect(recentCmd ? store.execute(recentCmd) : false).toBe(true);
     expect(openedRecent).toBe('app.elf');
   });
+
+  it('places execution controls under Run menu and keeps File and Edit menus clean', () => {
+    const actions = buildShellCommandActions(
+      {
+        navigateByUrl: () => undefined,
+        reloadActiveElf: () => undefined,
+        openRecentElf: () => undefined,
+        toggleFullScreen: () => undefined,
+        toggleExplorer: () => undefined,
+        openSearchEverywhere: () => undefined,
+        openFindInWorkspace: () => undefined,
+        openExtensions: () => undefined,
+        toggleVim: () => undefined,
+        toggleRunPause: () => undefined,
+        stepOver: () => undefined,
+        stepInto: () => undefined,
+        stepOut: () => undefined,
+        resetTarget: () => undefined,
+        openSettings: () => undefined,
+        openHelp: () => undefined,
+        disconnectSession: () => undefined,
+        executeExtensionCommand: () => undefined,
+      },
+      [],
+      []
+    );
+    const store = new CommandModeStore();
+    store.registerActions(actions);
+    const byMenu = new Map(store.menus().map((m) => [m.id, m.items.map((i) => i.action.id)]));
+
+    expect(byMenu.get('file')).not.toContain('exec-run');
+    expect(byMenu.get('edit')).not.toContain('exec-over');
+    expect(byMenu.get('edit')).not.toContain('exec-into');
+    expect(byMenu.get('edit')).toContain('find-in-workspace');
+    expect(byMenu.get('view')).toContain('toggle-explorer');
+    expect(byMenu.get('run')).toEqual(['exec-run', 'exec-over', 'exec-into', 'exec-out', 'exec-reset']);
+  });
 });

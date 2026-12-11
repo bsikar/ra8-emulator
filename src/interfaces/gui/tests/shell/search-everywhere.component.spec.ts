@@ -61,4 +61,43 @@ describe('SearchEverywhereComponent', () => {
     await fixture.whenStable();
     expect(el.textContent).toContain('Go to line 42');
   });
+
+  it('renders regex/case toggles, file-grouped workspace text matches, and binary-skipped status', async () => {
+    TestBed.configureTestingModule({});
+    const store = TestBed.inject(SearchEverywhereStore);
+    const opened: string[] = [];
+    const unsub = store.registerWorkspaceSearchRunner({
+      isAvailable: () => true,
+      search: async () => ({
+        fileCount: 1,
+        matchCount: 1,
+        searchedFiles: 3,
+        skippedBinary: 2,
+        truncated: false,
+        resultsJson: '[]',
+        results: [{ path: 'src/main.c', matches: [{ line: 4, column: 1, length: 4, preview: 'int main(void) {' }] }],
+      }),
+      openMatch: (path, line) => {
+        opened.push(`${path}:${line}`);
+      },
+    });
+
+    store.openSearch('text', 'main');
+    await store.runWorkspaceTextSearchNow();
+
+    const fixture = TestBed.createComponent(SearchEverywhereComponent);
+    fixture.autoDetectChanges(true);
+    await fixture.whenStable();
+
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('[data-testid="search-everywhere-regex-toggle"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="search-everywhere-case-toggle"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="search-everywhere-binary-skipped"]')?.textContent).toContain('2 binary skipped');
+    expect(el.querySelector('[data-testid="search-everywhere-file-group-src/main.c"]')).toBeTruthy();
+
+    (el.querySelector('[data-testid="search-everywhere-match-src/main.c:4:1"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(opened).toEqual(['src/main.c:4']);
+    unsub();
+  });
 });

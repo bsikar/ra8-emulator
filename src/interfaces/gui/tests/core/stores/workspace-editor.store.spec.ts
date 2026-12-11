@@ -72,6 +72,9 @@ function createFakeEditorBackend() {
       resultsJson: '[]',
       results: [{ path: 'notes.md', matches: [{ line: 2, column: 1, length: 7, preview: 'updated' }] }],
     }),
+    workspaceCreateEntry: async () => makeVersion(0, 2n),
+    workspaceMoveEntry: async () => makeVersion(16, 3n),
+    workspaceDeleteEntry: async () => true,
   };
   return { state, client };
 }
@@ -118,5 +121,15 @@ describe('WorkspaceEditorStore', () => {
     const search = await editor.runSearch('updated');
     expect(search?.matchCount).toBe(1);
     expect(search?.results[0]?.path).toBe('notes.md');
+
+    expect(await editor.createFolder('src/hal')).toBe('src/hal');
+    expect(editor.expandedDirs().has('src/hal')).toBe(true);
+
+    expect(await editor.moveEntry('notes.md', 'docs/notes.md')).toBe('docs/notes.md');
+    expect(editor.tabs().some((t) => t.path === 'docs/notes.md')).toBe(true);
+    expect(editor.tabs().some((t) => t.path === 'notes.md')).toBe(false);
+
+    expect(await editor.deleteEntry('docs/notes.md')).toBe(true);
+    expect(editor.tabs().some((t) => t.path === 'docs/notes.md')).toBe(false);
   });
 });
