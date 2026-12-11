@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { type BoardPreset, Core, OFFICIAL_BOARD_PRESETS, type WorkspaceEntry } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
 import { BoardStore } from '../core/stores/board.store';
@@ -7,15 +7,22 @@ import { ExecutionStore } from '../core/stores/execution.store';
 import type { RecentElfEntry } from '../core/stores/recent-elf-db';
 import { RecentElfStore, readWorkspaceFileFully } from '../core/stores/recent-elf.store';
 import { RemoteHostsStore } from '../core/stores/remote-hosts.store';
+import { WorkspaceEditorStore } from '../core/stores/workspace-editor.store';
 import { type RecentWorkspaceEntry, WorkspaceStore } from '../core/stores/workspace.store';
 import { formatByteSize } from '../features/bundles/bundle-summary';
+import { buildHostSelectOptions, resolveSelectedHostValue } from '../features/launch/host-select-options';
 import {
   type StagedBoardArtifact,
   type StagedElfArtifact,
   parseArtifactForStaging,
 } from '../features/launch/launch-artifact';
-import { formatPresetArchSummary, formatRelativeTime } from '../features/launch/launch-commands';
+import { formatRelativeTime } from '../features/launch/launch-commands';
 import { LaunchIconComponent } from '../features/launch/launch-icons.component';
+import {
+  commitStagedBoard,
+  commitStagedElf,
+  decideRemoteWorkspaceOpen,
+} from '../features/launch/open-workspace-helpers';
 import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
 import { StatusDotComponent } from '../shared/ui/status-dot.component';
 import { type BrowserFileHandleLike, pickBrowserFileWithHandle, readBlobBytes } from '../shared/utils/file-picker';
@@ -32,15 +39,19 @@ export type OpenBrowserFilter = 'all' | 'folders' | 'elf' | 'board';
 })
 export class OpenWorkspaceRouteComponent implements OnInit {
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly board = inject(BoardStore);
   protected readonly execution = inject(ExecutionStore);
   protected readonly remoteHosts = inject(RemoteHostsStore);
   protected readonly workspace = inject(WorkspaceStore);
+  protected readonly workspaceEditor = inject(WorkspaceEditorStore);
   protected readonly recentElf = inject(RecentElfStore);
 
   private stagedHandle: BrowserFileHandleLike | null = null;
   private stagedWorkspacePath: string | null = null;
+  private wsUrlManuallyEdited = false;
+  private pendingFileParam: string | null = null;
 
   protected readonly currentDir = signal<string>('.');
   protected readonly pathQuery = signal<string>('');
@@ -61,6 +72,14 @@ export class OpenWorkspaceRouteComponent implements OnInit {
     ...this.board.savedBoards(),
   ]);
 
+  protected readonly hostSelectOptions = computed(() =>
+    buildHostSelectOptions(this.rpc.isConnected(), this.rpc.serverUrl(), this.remoteHosts.profiles())
+  );
+
+  protected readonly selectedHostOptionValue = computed(() =>
+    resolveSelectedHostValue(this.wsUrl(), this.hostSelectOptions())
+  );
+
   protected readonly filteredEntries = computed<WorkspaceEntry[]>(() => {
     const filter = this.activeFilter();
     const query = this.pathQuery().trim().toLowerCase();
@@ -78,25 +97,34 @@ export class OpenWorkspaceRouteComponent implements OnInit {
     });
   });
 
-  protected readonly recentElfRows = computed<RecentElfEntry[]>(() =>
-    this.recentElf.entries().slice(0, 6)
-  );
-
+  protected readonly recentElfRows = computed<RecentElfEntry[]>(() => this.recentElf.entries().slice(0, 6));
   protected readonly recentArtifactRows = computed<RecentWorkspaceEntry[]>(() =>
     this.workspace.recentWorkspaces().slice(0, 6)
   );
-
   protected readonly canSubmit = computed<boolean>(
     () => !this.opening() && (this.stagedElf() !== null || this.stagedBoard() !== null)
   );
 
   constructor() {
     effect(() => {
+      const connected = this.rpc.isConnected();
+      const serverUrl = this.rpc.serverUrl();
+      if (!this.wsUrlManuallyEdited && (connected || serverUrl)) {
+        this.wsUrl.set(serverUrl);
+      }
+    });
+
+    effect(() => {
       const canBrowse = this.workspace.hasWorkspaceCap();
       const dir = this.currentDir();
       if (canBrowse) {
         untracked(() => {
           void this.refreshDirectory(dir);
+          if (this.pendingFileParam) {
+            const target = this.pendingFileParam;
+            this.pendingFileParam = null;
+            void this.openWorkspacePath(target);
+          }
         });
       }
     });
@@ -107,19 +135,40 @@ export class OpenWorkspaceRouteComponent implements OnInit {
     if (currentUrl) this.wsUrl.set(currentUrl);
     const activePreset = this.board.selectedPreset();
     if (activePreset) this.selectedBoardId.set(activePreset.id);
-    if (this.workspace.hasWorkspaceCap()) {
-      void this.refreshDirectory(this.currentDir());
-    }
+    this.pendingFileParam = this.route.snapshot.queryParamMap.get('file')?.trim() ?? null;
+    void this.bootstrapConnection();
   }
 
   protected goBack(): void { void this.router.navigateByUrl('/launch'); }
+  protected openWorkspaceEditor(): void { void this.router.navigateByUrl('/editor'); }
   protected onPathInput(e: Event): void { if (e.target instanceof HTMLInputElement) this.pathQuery.set(e.target.value); }
-  protected onWsUrlInput(e: Event): void { if (e.target instanceof HTMLInputElement) this.wsUrl.set(e.target.value); }
-  protected onHostPresetSelect(e: Event): void { if (e.target instanceof HTMLSelectElement && e.target.value) this.wsUrl.set(e.target.value); }
   protected onBoardSelect(e: Event): void { if (e.target instanceof HTMLSelectElement) this.selectedBoardId.set(e.target.value); }
   protected onBreakToggle(e: Event): void { if (e.target instanceof HTMLInputElement) this.breakAtMain.set(e.target.checked); }
   protected formatBytes(bytes: number): string { return formatByteSize(bytes); }
   protected formatAge(iso: string): string { return formatRelativeTime(iso); }
+  protected openRecentElf(entry: RecentElfEntry): void { void this.recentElf.openRecent(entry); }
+
+  protected onWsUrlInput(e: Event): void {
+    if (e.target instanceof HTMLInputElement) {
+      this.wsUrlManuallyEdited = true;
+      this.wsUrl.set(e.target.value);
+    }
+  }
+
+  protected onHostPresetSelect(e: Event): void {
+    if (e.target instanceof HTMLSelectElement && e.target.value) {
+      this.wsUrlManuallyEdited = true;
+      this.wsUrl.set(e.target.value);
+    }
+  }
+
+  protected onPathKeyDown(event: KeyboardEvent): void {
+    if (event.key !== 'Enter') return;
+    const raw = this.pathQuery().trim();
+    if (!raw || !this.workspace.hasWorkspaceCap()) return;
+    event.preventDefault();
+    void this.openWorkspacePath(raw);
+  }
 
   protected isRootDir(): boolean {
     const d = this.currentDir().trim();
@@ -158,18 +207,28 @@ export class OpenWorkspaceRouteComponent implements OnInit {
       this.currentDir.set(nextPath);
       return;
     }
-    const bytes = await readWorkspaceFileFully(this.workspace, nextPath);
-    if (!bytes) {
-      this.validationError.set(this.rpc.errorMessage() ?? `Failed to read ${nextPath}`);
-      return;
-    }
-    this.stagedHandle = null;
-    this.stagedWorkspacePath = nextPath;
-    this.stageArtifactBytes(entry.name, nextPath, bytes);
+    await this.openWorkspacePath(nextPath);
   }
 
-  protected openRecentElf(entry: RecentElfEntry): void {
-    void this.recentElf.openRecent(entry);
+  protected async openWorkspacePath(rawPath: string): Promise<void> {
+    const decision = await decideRemoteWorkspaceOpen(rawPath, this.rpc.activeClient);
+    if (decision.kind === 'error') {
+      this.stagedElf.set(null);
+      this.stagedBoard.set(null);
+      this.validationError.set(decision.error);
+      return;
+    }
+    if (decision.kind === 'stage-artifact') {
+      await this.stageRemoteWorkspaceArtifact(decision.fileName, decision.cleanPath);
+      return;
+    }
+    this.validationError.set(null);
+    const tab = await this.workspaceEditor.openFile(decision.cleanPath);
+    if (tab) {
+      await this.router.navigateByUrl('/editor');
+    } else if (this.workspaceEditor.fileError()) {
+      this.validationError.set(this.workspaceEditor.fileError());
+    }
   }
 
   protected async browseLocalFile(): Promise<void> {
@@ -181,8 +240,7 @@ export class OpenWorkspaceRouteComponent implements OnInit {
     if (!picked) return;
     this.stagedHandle = picked.handle;
     this.stagedWorkspacePath = null;
-    const bytes = await readBlobBytes(picked.file);
-    this.stageArtifactBytes(picked.file.name, picked.file.name, bytes);
+    this.stageArtifactBytes(picked.file.name, picked.file.name, await readBlobBytes(picked.file));
   }
 
   protected async onFallbackFileSelected(event: Event): Promise<void> {
@@ -193,8 +251,7 @@ export class OpenWorkspaceRouteComponent implements OnInit {
     if (!file) return;
     this.stagedHandle = null;
     this.stagedWorkspacePath = null;
-    const bytes = await readBlobBytes(file);
-    this.stageArtifactBytes(file.name, file.name, bytes);
+    this.stageArtifactBytes(file.name, file.name, await readBlobBytes(file));
   }
 
   protected stageArtifactBytes(fileName: string, sourcePath: string, bytes: Uint8Array): void {
@@ -234,64 +291,47 @@ export class OpenWorkspaceRouteComponent implements OnInit {
         this.allBoards().find((p) => p.id === this.selectedBoardId()) ??
         OFFICIAL_BOARD_PRESETS[0]!;
       if (brd) {
-        await this.submitStagedBoard(brd, preset, targetUrl);
+        if (await commitStagedBoard(brd, preset, targetUrl, this.board, this.workspace)) {
+          await this.router.navigateByUrl('/hardware');
+        }
         return;
       }
       if (elf) {
-        await this.submitStagedElf(elf, preset, targetUrl);
+        const ok = await commitStagedElf(elf, preset, {
+          targetUrl,
+          core: this.selectedCore(),
+          breakAtMain: this.breakAtMain(),
+          handle: this.stagedHandle,
+          workspacePath: this.stagedWorkspacePath,
+          board: this.board,
+          recentElf: this.recentElf,
+          workspace: this.workspace,
+        });
+        if (ok) await this.router.navigateByUrl('/debug');
+        else this.validationError.set(this.rpc.errorMessage() ?? `Failed to load ${elf.name}`);
       }
     } finally {
       this.opening.set(false);
     }
   }
 
-  private async submitStagedBoard(brd: StagedBoardArtifact, preset: BoardPreset, targetUrl: string): Promise<void> {
-    if (!this.board.importBoardProfileText(brd.name, brd.rawText)) return;
-    this.workspace.recordRecentWorkspace({
-      id: `brd:${brd.name}`,
-      name: brd.name.replace(/\.board$/i, ''),
-      path: brd.sourcePath,
-      wsUrl: targetUrl,
-      pinned: false,
-      targetModel: preset.targetId.toUpperCase(),
-      archSummary: formatPresetArchSummary(preset),
-      modeLabel: 'Board Profile',
-      artifactSummary: brd.name,
-    });
-    await this.router.navigateByUrl('/hardware');
+  private async bootstrapConnection(): Promise<void> {
+    const queryUrl = await this.rpc.connectFromQuerySearch();
+    if (queryUrl) {
+      if (!this.wsUrlManuallyEdited) this.wsUrl.set(queryUrl);
+      if (this.rpc.isConnected()) this.workspace.addSavedHost(queryUrl);
+    }
+    if (this.workspace.hasWorkspaceCap()) await this.refreshDirectory(this.currentDir());
   }
 
-  private async submitStagedElf(elf: StagedElfArtifact, preset: BoardPreset, targetUrl: string): Promise<void> {
-    const ok = await this.board.loadElfFile(elf.name, elf.bytes, this.selectedCore(), {
-      breakAtMain: this.breakAtMain(),
-    });
-    if (!ok) {
-      this.validationError.set(this.rpc.errorMessage() ?? `Failed to load ${elf.name}`);
+  private async stageRemoteWorkspaceArtifact(fileName: string, cleanPath: string): Promise<void> {
+    const bytes = await readWorkspaceFileFully(this.workspace, cleanPath);
+    if (!bytes) {
+      this.validationError.set(this.rpc.errorMessage() ?? `Failed to read ${cleanPath}`);
       return;
     }
-    if (typeof document !== 'undefined') {
-      document.title = `${elf.name} — RA8 Emulator`;
-    }
-    await this.recentElf.recordLoadedElf({
-      fileName: elf.name,
-      core: this.selectedCore(),
-      wsUrl: targetUrl,
-      handle: this.stagedHandle,
-      workspacePath: this.stagedWorkspacePath,
-      bytes: elf.bytes,
-    });
-    this.workspace.recordRecentWorkspace({
-      id: `elf:${elf.name}`,
-      name: elf.name.replace(/\.(elf|axf|ra8app)$/i, ''),
-      path: elf.sourcePath,
-      wsUrl: targetUrl,
-      pinned: false,
-      targetModel: preset.targetId.toUpperCase(),
-      archSummary: formatPresetArchSummary(preset),
-      modeLabel: 'Prebuilt .elf',
-      artifactSummary: formatByteSize(elf.bytes.length),
-      entryAddress: elf.entryHex,
-    });
-    await this.router.navigateByUrl('/debug');
+    this.stagedHandle = null;
+    this.stagedWorkspacePath = cleanPath;
+    this.stageArtifactBytes(fileName, cleanPath, bytes);
   }
 }

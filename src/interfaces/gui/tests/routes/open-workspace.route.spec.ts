@@ -25,6 +25,42 @@ function makeValidArmElf(totalSize = 256): Uint8Array {
   return bytes;
 }
 
+function makeFakeOpenFileClient() {
+  return {
+    workspaceList: async (): Promise<WorkspacePage> => ({
+      offset: 0,
+      count: 2,
+      more: false,
+      entriesJson: '[]',
+      entries: [
+        { name: 'notes.md', kind: 'file' },
+        { name: 'asset.dat', kind: 'file' },
+      ],
+    }),
+    workspaceMeta: async (p: string) => ({
+      kind: 1,
+      binary: p === 'asset.dat',
+      size: 14n,
+      modifiedNs: 1n,
+      identity: 1n,
+    }),
+    workspaceRead: async () => ({
+      version: { kind: 1, size: 14n, modifiedNs: 1n, identity: 1n },
+      versionBytes: new Uint8Array(25),
+      eof: true,
+      bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+    }),
+    workspaceReadText: async () => ({
+      version: { kind: 1, size: 14n, modifiedNs: 1n, identity: 1n },
+      versionBytes: new Uint8Array(25),
+      eof: true,
+      binary: false,
+      bytes: new TextEncoder().encode('# Project Notes\n'),
+    }),
+    workspaceTree: async () => ({ count: 0, truncated: false, entriesJson: '[]', entries: [] }),
+  };
+}
+
 describe('OpenWorkspaceRouteComponent', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -117,5 +153,53 @@ describe('OpenWorkspaceRouteComponent', () => {
     expect(summary).toContain('blink.elf');
     expect(summary).toContain('Single-frame Load');
     expect(Core.Cpu0).toBe(0);
+  });
+
+  it('auto-populates Target Host from active connection, connects via ?ws=, and routes notes.md to /editor without ELF rejection', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
+    const router = TestBed.inject(Router);
+    const rpc = TestBed.inject(RpcConnectionStore);
+    const ws = TestBed.inject(WorkspaceStore);
+    const deepLinkUrl = 'ws://127.0.0.1:45679';
+    const fakeClient = makeFakeOpenFileClient();
+
+    rpc.connectFromQuerySearch = async () => {
+      rpc.serverUrl.set(deepLinkUrl);
+      rpc.connectionState.set('connected');
+      rpc.serverCaps.set(1 << 16);
+      return deepLinkUrl;
+    };
+    Object.defineProperty(rpc, 'activeClient', { get: () => fakeClient });
+
+    const fixture = TestBed.createComponent(OpenWorkspaceRouteComponent);
+    fixture.autoDetectChanges(true);
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el: HTMLElement = fixture.nativeElement;
+    const hostInput = el.querySelector('[data-testid="open-ws-input"]') as HTMLInputElement;
+    const hostSelect = el.querySelector('[data-testid="open-host-select"]') as HTMLSelectElement;
+    expect(hostInput.value).toBe(deepLinkUrl);
+    expect(hostSelect.value).toBe(deepLinkUrl);
+    expect(ws.savedHosts()).toContain(deepLinkUrl);
+
+    const pathInput = el.querySelector('[data-testid="open-path-input"]') as HTMLInputElement;
+    pathInput.value = '../outside.txt';
+    pathInput.dispatchEvent(new Event('input'));
+    pathInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="open-error-banner"]')?.textContent).toContain('escapes the workspace root');
+
+    pathInput.value = '';
+    pathInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const notesBtn = el.querySelector('[data-testid="open-entry-notes.md"]') as HTMLButtonElement;
+    notesBtn.click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    expect(router.url).toBe('/editor');
+    expect(el.querySelector('[data-testid="open-error-banner"]')).toBeNull();
   });
 });

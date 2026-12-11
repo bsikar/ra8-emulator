@@ -37,7 +37,7 @@ function registerEnumTests(suite) {
 
   suite.test("Method defines all 64 session opcodes (0x0100..0x013F) plus backend and lifecycle opcodes", () => {
     const numeric = Object.values(Method).filter((v) => typeof v === "number");
-    assert.equal(numeric.length, 99);
+    assert.equal(numeric.length, 105);
     assert.equal(Method.LabelSet, 0x01a6);
     assert.equal(Method.LocalLabelSet, 0x01a7);
     assert.equal(Method.Load, 0x0100);
@@ -51,6 +51,12 @@ function registerEnumTests(suite) {
     assert.equal(Method.ResetImage, 0x013f);
     assert.equal(Method.WorkspaceList, 0x0140);
     assert.equal(Method.WorkspaceUnwatch, 0x0145);
+    assert.equal(Method.WorkspaceCreate, 0x0146);
+    assert.equal(Method.WorkspaceOpen, 0x0147);
+    assert.equal(Method.WorkspaceInfo, 0x0148);
+    assert.equal(Method.WorkspaceListWorkspaces, 0x0149);
+    assert.equal(Method.WorkspaceDetach, 0x014a);
+    assert.equal(Method.WorkspaceRemove, 0x014b);
     assert.equal(Method.WorkspaceTree, 0x014c);
     assert.equal(Method.WorkspaceSearch, 0x0152);
     assert.equal(Method.BuildStart, 0x0160);
