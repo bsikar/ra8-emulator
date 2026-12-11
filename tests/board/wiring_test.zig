@@ -195,3 +195,106 @@ test "PSCU.DLMMON and CPU_DBG answer on the bus across Secure and NS views" {
     board.bus.write(cpu_dbg.win_base + cpu_dbg.regs.dbgauth0, 4, 0);
     try std.testing.expectEqual(cpu_dbg.dbgauth0_bits.swdbg, board.bus.read(cpu_dbg.win_base + cpu_dbg.regs.dbgauth0 + ns, 4));
 }
+
+test "RSIP aperture is reserved RAZ/WI on RA8D2 and RA8P1 across Secure and NS views" {
+    const rsip = ra8.chip.periph.rsip;
+    const mstp = ra8.chip.periph.mstp;
+    const ns = ra8.chip.periph.registry.ns_offset;
+    const BoardBus = ra8.chip.core.cpu.board_bus.BoardBus;
+
+    for ([_]Part{ .ra8d2, .ra8p1 }) |which| {
+        var store = try Store.init(null);
+        defer store.deinit();
+        var board = ra8.board.board.Board.init(std.testing.allocator);
+        defer board.deinit();
+        board.part = which;
+        try ra8.board.wiring.attachBlocks(&board, .{ .store = &store });
+
+        // Clear MSTPCRC bit 31 (RSIP clock gate) to verify the aperture stays
+        // reserved even when software attempts to ungate the peripheral.
+        board.bus.write(mstp.win_base + 8, 4, mstp.reset_rest & ~(@as(u32, 1) << 31));
+
+        const blk = board.bus.blockFor(rsip.win_base) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqualStrings("RSIP", blk.name);
+        try std.testing.expectEqual(rsip.win_base, blk.base);
+        try std.testing.expectEqual(rsip.win_span, blk.size);
+
+        var cpu_bus: BoardBus = .{
+            .memory = .{ .store = .{ .store = &store } },
+            .periph = &board.bus,
+        };
+        const view = cpu_bus.view();
+
+        for ([_]u32{ 0x000, 0x004, 0x010, 0x100, 0xFFC }) |offset| {
+            const s_addr = rsip.win_base + offset;
+            const ns_addr = s_addr + ns;
+            try std.testing.expect(!view.allowsExec(s_addr, 2));
+            try std.testing.expect(!view.allowsExec(ns_addr, 2));
+
+            // Repeated reads never alternate to 0xFFFF_FFFF.
+            try std.testing.expectEqual(@as(u32, 0), try view.readWord(s_addr));
+            try std.testing.expectEqual(@as(u32, 0), try view.readWord(s_addr));
+            try std.testing.expectEqual(@as(u32, 0), try view.readWord(ns_addr));
+            try std.testing.expectEqual(@as(u32, 0), try view.readWord(ns_addr));
+
+            // Writes through CPU load/store do not stick in either view.
+            try view.writeWord(s_addr, 0xCAFE_BABE);
+            try std.testing.expectEqual(@as(u32, 0), try view.readWord(s_addr));
+            try std.testing.expectEqual(@as(u32, 0), try view.readWord(ns_addr));
+
+            try view.writeWord(ns_addr, 0x1234_5678);
+            try std.testing.expectEqual(@as(u32, 0), try view.readWord(s_addr));
+            try std.testing.expectEqual(@as(u32, 0), try view.readWord(ns_addr));
+        }
+
+        // No synthetic shadow cells or fabricated state may appear on the bus.
+        try std.testing.expectEqual(@as(usize, 0), board.bus.unmodelledAddresses());
+    }
+}
+
+test "Cortex-M85 software crypto arithmetic remains decoupled from reserved RSIP aperture" {
+    const Cpu = ra8.chip.core.cpu.cpu.Cpu;
+    const BoardBus = ra8.chip.core.cpu.board_bus.BoardBus;
+    const memmap = ra8.chip.core.memmap;
+    const rsip = ra8.chip.periph.rsip;
+
+    var store = try Store.init(null);
+    defer store.deinit();
+    var board = ra8.board.board.Board.init(std.testing.allocator);
+    defer board.deinit();
+    try ra8.board.wiring.attachBlocks(&board, .{ .store = &store });
+
+    // Program in SRAM: write to RSIP 0x403B0000, read it back into r2 (must be 0),
+    // then run a software SHA-256 Sigma0-style mixing step on r0 (r0 ^ ror(r0, 7) + r1):
+    //   str r0, [r3, #0]        (0x6018)
+    //   ldr r2, [r3, #0]        (0x681A)
+    //   ror.w r4, r0, #7        (0xEA4F, 0x14F0)
+    //   eors r0, r4             (0x4060)
+    //   adds r0, r0, r1         (0x1840)
+    //   adds r0, r0, r2         (0x1880)
+    const code = [_]u16{ 0x6018, 0x681A, 0xEA4F, 0x14F0, 0x4060, 0x1840, 0x1880 };
+    const code_base = memmap.sram_base + 0x100;
+    for (code, 0..) |hw, i| {
+        var bytes: [2]u8 = undefined;
+        std.mem.writeInt(u16, &bytes, hw, .little);
+        try store.write(.none, code_base + @as(u32, @intCast(i * 2)), &bytes);
+    }
+
+    var cpu_bus: BoardBus = .{
+        .memory = .{ .store = .{ .store = &store } },
+        .periph = &board.bus,
+    };
+    var cpu: Cpu = .{ .bus = cpu_bus.view() };
+    cpu.regs.pc = code_base;
+    cpu.regs.xpsr = 1 << 24;
+    cpu.regs.low[0] = 0x6A09_E667;
+    cpu.regs.low[1] = 0x428A_2F98;
+    cpu.regs.low[3] = rsip.win_base;
+
+    for (0..6) |_| try std.testing.expect(cpu.step() == null);
+
+    const expected = (0x6A09_E667 ^ std.math.rotr(u32, 0x6A09_E667, 7)) +% 0x428A_2F98;
+    try std.testing.expectEqual(@as(u32, 0), cpu.regs.low[2]);
+    try std.testing.expectEqual(expected, cpu.regs.low[0]);
+    try std.testing.expectEqual(@as(usize, 0), board.bus.unmodelledAddresses());
+}
