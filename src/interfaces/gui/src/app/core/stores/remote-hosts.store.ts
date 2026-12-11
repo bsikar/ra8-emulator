@@ -1,6 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { CAP_TARGETS, Core, DEFAULT_RPC_URL, RA8RpcClient } from 'ra8-rpc-client';
-import { RpcConnectionStore } from '../rpc/rpc-connection.store';
+import { RpcConnectionStore, isExpectedRefusal } from '../rpc/rpc-connection.store';
 import {
   type LiveSessionItem,
   type RemoteAuthMode,
@@ -234,7 +234,8 @@ export class RemoteHostsStore {
       const client = this.rpc.activeClient;
       const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
       try {
-        await client.now(Core.Cpu0);
+        if (this.rpc.supportsSessionLifecycle()) await client.sessionStatus();
+        else await client.now(Core.Cpu0);
         const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
         const meta = this.rpc.hasCapability(CAP_TARGETS) ? await readTargetSummary(client) : {};
         return {
@@ -243,7 +244,11 @@ export class RemoteHostsStore {
           caps: this.rpc.serverCaps(),
           ...meta,
         };
-      } catch {
+      } catch (err) {
+        if (isExpectedRefusal(err)) {
+          const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          return { reachable: true, latencyMs: roundLatencyMs(t1 - t0), caps: this.rpc.serverCaps() };
+        }
         return { reachable: false, latencyMs: 0, caps: 0 };
       }
     }

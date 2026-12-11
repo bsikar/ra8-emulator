@@ -161,7 +161,7 @@
               class="row-action-btn"
               [attr.data-testid]="'explorer-open-close-' + tab.path"
               [attr.aria-label]="'Close ' + tab.name"
-              (click)="editor.requestCloseTab(tab.path)"
+              (click)="closeTabFromSidebar(tab.path)"
             >
               ×
             </button>

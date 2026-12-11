@@ -58,21 +58,16 @@ export class WorkspaceEditorStore {
     this.treeEntries.set([]);
     this.treeTruncated.set(false);
     this.searchResult.set(null);
+    this.pendingClosePath.set(null);
     this.tabs.set(dirty);
     if (!dirty.some((t) => t.path === this.activeTabPath())) this.activeTabPath.set(dirty[0]?.path ?? null);
     this.fileError.set('Disconnected — unsaved changes preserved locally. Reconnect to save.');
   }
 
   public resetState(): void {
-    this.treeEntries.set([]);
-    this.treeTruncated.set(false);
-    this.expandedDirs.set(new Set());
-    this.tabs.set([]);
-    this.activeTabPath.set(null);
-    this.fileError.set(null);
-    this.searchResult.set(null);
-    this.searchError.set(null);
-    this.pendingJumpLine.set(null);
+    this.treeEntries.set([]); this.treeTruncated.set(false); this.expandedDirs.set(new Set());
+    this.tabs.set([]); this.activeTabPath.set(null); this.fileError.set(null);
+    this.searchResult.set(null); this.searchError.set(null); this.pendingJumpLine.set(null); this.pendingClosePath.set(null);
   }
 
   public async refreshTree(): Promise<WorkspaceTreeNode[]> {
@@ -204,6 +199,7 @@ export class WorkspaceEditorStore {
   }
 
   public async saveTab(path = this.activeTabPath(), force = false): Promise<boolean> {
+    if (this.rpc.observeOnly()) { this.rpc.pushToast('Observe-only mode: cannot save files.', 'fault'); return false; }
     const client = this.rpc.activeClient;
     const tab = this.tabs().find((t) => t.path === path);
     if (!client || !tab || tab.kind !== 'text' || tab.saving) return false;
@@ -268,9 +264,9 @@ export class WorkspaceEditorStore {
       await client.workspaceMoveEntry({ from: fromPath, to: toPath, overwrite });
       this.tabs.update((list) => list.map((tab) => rewriteTabOnMove(tab, fromPath, toPath)));
       const active = this.activeTabPath();
-      if (active && pathMatchesOrDescends(active, fromPath)) {
-        this.activeTabPath.set(rewriteMovedPath(active, fromPath, toPath));
-      }
+      if (active && pathMatchesOrDescends(active, fromPath)) this.activeTabPath.set(rewriteMovedPath(active, fromPath, toPath));
+      const pending = this.pendingClosePath();
+      if (pending && pathMatchesOrDescends(pending, fromPath)) this.pendingClosePath.set(rewriteMovedPath(pending, fromPath, toPath));
       this.expandedDirs.update((dirs) => rewriteExpandedDirsOnMove(dirs, fromPath, toPath));
       await this.refreshTree();
       this.rpc.pushToast(`Moved ${fromPath} to ${toPath}`);
@@ -290,9 +286,9 @@ export class WorkspaceEditorStore {
       const remaining = this.tabs().filter((tab) => !pathMatchesOrDescends(tab.path, path));
       this.tabs.set(remaining);
       const active = this.activeTabPath();
-      if (active && pathMatchesOrDescends(active, path)) {
-        this.activeTabPath.set(remaining[0]?.path ?? null);
-      }
+      if (active && pathMatchesOrDescends(active, path)) this.activeTabPath.set(remaining[0]?.path ?? null);
+      const pending = this.pendingClosePath();
+      if (pending && pathMatchesOrDescends(pending, path)) this.pendingClosePath.set(null);
       this.expandedDirs.update((dirs) => pruneExpandedDirsOnDelete(dirs, path));
       await this.refreshTree();
       this.rpc.pushToast(`Deleted ${path}`);
@@ -339,6 +335,7 @@ export class WorkspaceEditorStore {
   }
 
   private requireWorkspaceClient() {
+    if (this.rpc.observeOnly()) { this.fileError.set('Observe-only mode: workspace edits disabled.'); return null; }
     const client = this.rpc.activeClient;
     if (!client || !this.workspace.hasWorkspaceCap()) { this.fileError.set('No workspace attached.'); return null; }
     return client;

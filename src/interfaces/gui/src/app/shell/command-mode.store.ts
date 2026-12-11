@@ -159,8 +159,7 @@ export class CommandModeStore {
   }
 
   public openPalette(initialQuery = ''): void {
-    this.activeMenu.set(null);
-    this.extensionsOpen.set(false);
+    this.closeOverlays();
     this.query.set(initialQuery);
     this.paletteOpen.set(true);
   }

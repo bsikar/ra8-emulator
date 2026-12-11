@@ -79,11 +79,12 @@ export class EditorRouteComponent implements OnInit {
   }
 
   protected onWindowKeyDown(event: KeyboardEvent): void {
+    if (event.defaultPrevented) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
       const active = this.editor.activeTab();
       if (active?.kind === 'text') {
         event.preventDefault();
-        void this.editor.saveTab(active.path);
+        if (active.dirty) void this.editor.saveTab(active.path);
       }
     }
   }
