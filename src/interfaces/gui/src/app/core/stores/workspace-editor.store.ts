@@ -1,0 +1,272 @@
+import { Injectable, computed, inject, signal } from '@angular/core';
+import {
+  WORKSPACE_MAX_FILE_BYTES,
+  WorkspaceCreateKind,
+  WorkspaceEntryKind,
+  type WorkspaceSearchResult,
+  type WorkspaceTreeNode,
+} from 'ra8-rpc-client';
+import {
+  type EditorElfSummary,
+  type EditorTab,
+  loadEditorTabFromClient,
+} from '../../features/editor/workspace-editor-io';
+import {
+  formatWorkspaceRpcError,
+  validateWorkspaceRelativePath,
+} from '../../features/editor/workspace-file-routing';
+import { RpcConnectionStore } from '../rpc/rpc-connection.store';
+import { WorkspaceStore } from './workspace.store';
+
+export type { EditorElfSummary, EditorTab };
+
+@Injectable({ providedIn: 'root' })
+export class WorkspaceEditorStore {
+  private readonly rpc = inject(RpcConnectionStore);
+  private readonly workspace = inject(WorkspaceStore);
+
+  public readonly treeEntries = signal<WorkspaceTreeNode[]>([]);
+  public readonly treeLoading = signal<boolean>(false);
+  public readonly treeTruncated = signal<boolean>(false);
+  public readonly expandedDirs = signal<Set<string>>(new Set());
+  public readonly tabs = signal<EditorTab[]>([]);
+  public readonly activeTabPath = signal<string | null>(null);
+  public readonly openingPath = signal<string | null>(null);
+  public readonly fileError = signal<string | null>(null);
+  public readonly searchQuery = signal<string>('');
+  public readonly searchRegex = signal<boolean>(false);
+  public readonly searchCaseInsensitive = signal<boolean>(true);
+  public readonly searchLoading = signal<boolean>(false);
+  public readonly searchResult = signal<WorkspaceSearchResult | null>(null);
+  public readonly searchError = signal<string | null>(null);
+  public readonly pendingJumpLine = signal<{ path: string; line: number } | null>(null);
+
+  public readonly activeTab = computed<EditorTab | null>(
+    () => this.tabs().find((tab) => tab.path === this.activeTabPath()) ?? null
+  );
+  public readonly hasDirtyTabs = computed<boolean>(() => this.tabs().some((tab) => tab.dirty));
+
+  constructor() {
+    this.rpc.disconnected$.subscribe(() => this.resetState());
+  }
+
+  public resetState(): void {
+    this.treeEntries.set([]);
+    this.treeTruncated.set(false);
+    this.expandedDirs.set(new Set());
+    this.tabs.set([]);
+    this.activeTabPath.set(null);
+    this.fileError.set(null);
+    this.searchResult.set(null);
+    this.searchError.set(null);
+    this.pendingJumpLine.set(null);
+  }
+
+  public async refreshTree(): Promise<WorkspaceTreeNode[]> {
+    const client = this.rpc.activeClient;
+    if (!client || !this.workspace.hasWorkspaceCap()) {
+      this.treeEntries.set([]);
+      return [];
+    }
+    this.treeLoading.set(true);
+    try {
+      const page = await client.workspaceTree({ maxDepth: 8, maxEntries: 500, skipIgnored: true });
+      this.treeEntries.set(page.entries);
+      this.treeTruncated.set(page.truncated);
+      if (this.expandedDirs().size === 0) {
+        const topDirs = page.entries
+          .filter((entry) => entry.kind === 'directory' && !entry.path.includes('/'))
+          .map((entry) => entry.path);
+        this.expandedDirs.set(new Set(topDirs));
+      }
+      return page.entries;
+    } catch (err) {
+      this.fileError.set(formatWorkspaceRpcError(err, '.'));
+      return [];
+    } finally {
+      this.treeLoading.set(false);
+    }
+  }
+
+  public toggleDir(dirPath: string): void {
+    this.expandedDirs.update((prev) => {
+      const next = new Set(prev);
+      if (next.has(dirPath)) next.delete(dirPath);
+      else next.add(dirPath);
+      return next;
+    });
+  }
+
+  public selectTab(path: string): void {
+    if (this.tabs().some((tab) => tab.path === path)) {
+      this.activeTabPath.set(path);
+      this.fileError.set(null);
+    }
+  }
+
+  public closeTab(path: string): void {
+    const list = this.tabs();
+    const idx = list.findIndex((tab) => tab.path === path);
+    if (idx < 0) return;
+    const next = list.filter((tab) => tab.path !== path);
+    this.tabs.set(next);
+    if (this.activeTabPath() === path) {
+      const fallback = next[Math.min(idx, next.length - 1)] ?? null;
+      this.activeTabPath.set(fallback?.path ?? null);
+    }
+  }
+
+  public async openFile(rawPath: string, line?: number): Promise<EditorTab | null> {
+    const validated = validateWorkspaceRelativePath(rawPath);
+    if (!validated.ok) {
+      this.fileError.set(validated.error);
+      return null;
+    }
+    const cleanPath = validated.path;
+    const existing = this.tabs().find((tab) => tab.path === cleanPath);
+    if (existing) {
+      this.activeTabPath.set(cleanPath);
+      this.fileError.set(null);
+      if (line && line > 0) this.pendingJumpLine.set({ path: cleanPath, line });
+      return existing;
+    }
+    const client = this.rpc.activeClient;
+    if (!client || !this.workspace.hasWorkspaceCap()) {
+      this.fileError.set('Connect to a workspace-enabled backend before opening files.');
+      return null;
+    }
+    this.openingPath.set(cleanPath);
+    this.fileError.set(null);
+    try {
+      const meta = await client.workspaceMeta(cleanPath);
+      if (meta.kind === WorkspaceEntryKind.Directory) {
+        this.expandedDirs.update((prev) => new Set([...prev, cleanPath]));
+        return null;
+      }
+      const tab = await loadEditorTabFromClient(client, cleanPath, meta);
+      this.tabs.update((prev) => [...prev.filter((t) => t.path !== cleanPath), tab]);
+      this.activeTabPath.set(cleanPath);
+      if (line && line > 0) this.pendingJumpLine.set({ path: cleanPath, line });
+      return tab;
+    } catch (err) {
+      this.fileError.set(formatWorkspaceRpcError(err, cleanPath));
+      return null;
+    } finally {
+      this.openingPath.set(null);
+    }
+  }
+
+  public updateActiveContent(nextContent: string): void {
+    const active = this.activeTabPath();
+    if (!active) return;
+    this.tabs.update((list) =>
+      list.map((tab) =>
+        tab.path === active && tab.kind === 'text'
+          ? { ...tab, content: nextContent, dirty: nextContent !== tab.savedContent, saveError: null }
+          : tab
+      )
+    );
+  }
+
+  public revertActiveTab(): void {
+    const active = this.activeTabPath();
+    if (!active) return;
+    this.tabs.update((list) =>
+      list.map((tab) =>
+        tab.path === active && tab.kind === 'text'
+          ? { ...tab, content: tab.savedContent, dirty: false, saveError: null }
+          : tab
+      )
+    );
+  }
+
+  public async saveTab(path = this.activeTabPath()): Promise<boolean> {
+    const client = this.rpc.activeClient;
+    const tab = this.tabs().find((t) => t.path === path);
+    if (!client || !tab || tab.kind !== 'text' || tab.saving) return false;
+    const bytes = new TextEncoder().encode(tab.content);
+    if (bytes.length > WORKSPACE_MAX_FILE_BYTES) {
+      this.patchTab(tab.path, { saveError: `File exceeds ${WORKSPACE_MAX_FILE_BYTES} byte limit.` });
+      return false;
+    }
+    this.patchTab(tab.path, { saving: true, saveError: null });
+    try {
+      const nextVersion = await client.workspaceWrite({ path: tab.path, expected: tab.version, bytes });
+      this.patchTab(tab.path, {
+        saving: false,
+        dirty: false,
+        savedContent: tab.content,
+        sizeBytes: bytes.length,
+        version: nextVersion,
+        saveError: null,
+        lastSavedIso: new Date().toISOString(),
+      });
+      this.rpc.pushToast(`Saved ${tab.path}`);
+      return true;
+    } catch (err) {
+      this.patchTab(tab.path, { saving: false, saveError: formatWorkspaceRpcError(err, tab.path) });
+      return false;
+    }
+  }
+
+  public async createFile(rawPath: string): Promise<EditorTab | null> {
+    const validated = validateWorkspaceRelativePath(rawPath);
+    if (!validated.ok) {
+      this.fileError.set(validated.error);
+      return null;
+    }
+    const client = this.rpc.activeClient;
+    if (!client || !this.workspace.hasWorkspaceCap()) {
+      this.fileError.set('No workspace attached.');
+      return null;
+    }
+    try {
+      await client.workspaceCreateEntry({
+        path: validated.path,
+        kind: WorkspaceCreateKind.File,
+        mkdirP: true,
+      });
+      await this.refreshTree();
+      return await this.openFile(validated.path);
+    } catch (err) {
+      this.fileError.set(formatWorkspaceRpcError(err, validated.path));
+      return null;
+    }
+  }
+
+  public async runSearch(query = this.searchQuery()): Promise<WorkspaceSearchResult | null> {
+    this.searchQuery.set(query);
+    const trimmed = query.trim();
+    if (!trimmed) {
+      this.searchResult.set(null);
+      this.searchError.set(null);
+      return null;
+    }
+    const client = this.rpc.activeClient;
+    if (!client || !this.workspace.hasWorkspaceCap()) return null;
+    this.searchLoading.set(true);
+    this.searchError.set(null);
+    try {
+      const res = await client.workspaceSearch({
+        path: '',
+        query: trimmed,
+        regex: this.searchRegex(),
+        caseInsensitive: this.searchCaseInsensitive(),
+        maxResults: 100,
+        maxFiles: 50,
+      });
+      this.searchResult.set(res);
+      return res;
+    } catch (err) {
+      this.searchError.set(formatWorkspaceRpcError(err, trimmed));
+      this.searchResult.set(null);
+      return null;
+    } finally {
+      this.searchLoading.set(false);
+    }
+  }
+
+  private patchTab(path: string, patch: Partial<EditorTab>): void {
+    this.tabs.update((list) => list.map((tab) => (tab.path === path ? { ...tab, ...patch } : tab)));
+  }
+}

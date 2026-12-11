@@ -17,7 +17,9 @@ import {
   decodeTargetsList,
   decodeWorkspaceChange,
   decodeWorkspaceContents,
+  decodeWorkspaceInfo,
   decodeWorkspacePage,
+  decodeWorkspaceRegistryPage,
   decodeWorkspaceVersion,
   encodeArtifactBegin,
   encodeArtifactChunk,
@@ -30,7 +32,10 @@ import {
   encodeProjectOpen,
   encodeTargetPerform,
   encodeTargetSelection,
+  encodeWorkspaceCreate,
+  encodeWorkspaceId,
   encodeWorkspaceList,
+  encodeWorkspaceOpen,
   encodeWorkspacePath,
   encodeWorkspaceRead,
   encodeWorkspaceVersion,
@@ -96,6 +101,61 @@ function registerWorkspaceAndBuildTests(suite) {
     assert.equal(decodedChange.id, 7);
     assert.equal(decodedChange.state, WorkspaceChangeState.Changed);
     assert.equal(decodedChange.path, "src/a.c");
+  });
+}
+
+function registerWorkspaceLifecycleTests(suite) {
+  suite.test("Workspace lifecycle codecs (0x0146..0x014b) roundtrip cleanly", () => {
+    const enc = new TextEncoder();
+    const createReq = encodeWorkspaceCreate({
+      id: "ws-demo",
+      name: "Demo Lab",
+      root: "~/work/demo",
+      preset: "ra8d2",
+      artifact: "build/app.elf",
+    });
+    assert.ok(createReq.length > 40);
+    assert.ok(encodeWorkspaceOpen({ id: "ws-demo", root: "/tmp/demo" }).length > 16);
+    assert.equal(encodeWorkspaceId("ws-demo").length, 11);
+
+    const parts = [
+      new Uint8Array([1]),
+      slice(enc.encode("ws-demo")),
+      slice(enc.encode("Demo Lab")),
+      slice(enc.encode("/tmp/demo")),
+      slice(enc.encode("ra8d2")),
+      slice(enc.encode("")),
+      new Uint8Array(16),
+    ];
+    const tsView = new DataView(parts[6].buffer);
+    tsView.setBigInt64(0, 100n, true);
+    tsView.setBigInt64(8, 250n, true);
+    const infoBuf = new Uint8Array(parts.reduce((acc, p) => acc + p.length, 0));
+    let pos = 0;
+    for (const p of parts) {
+      infoBuf.set(p, pos);
+      pos += p.length;
+    }
+    const info = decodeWorkspaceInfo(infoBuf);
+    assert.equal(info.attached, true);
+    assert.equal(info.id, "ws-demo");
+    assert.equal(info.name, "Demo Lab");
+    assert.equal(info.root, "/tmp/demo");
+    assert.equal(info.createdNs, 100n);
+    assert.equal(info.updatedNs, 250n);
+
+    const activeSlice = slice(enc.encode("ws-demo"));
+    const jsonSlice = slice(
+      enc.encode('[{"id":"ws-demo","name":"Demo Lab","root":"/tmp/demo","preset":"ra8d2","artifact":"","created_ns":100,"updated_ns":250}]')
+    );
+    const regBuf = new Uint8Array(2 + activeSlice.length + jsonSlice.length);
+    new DataView(regBuf.buffer).setUint16(0, 1, true);
+    regBuf.set(activeSlice, 2);
+    regBuf.set(jsonSlice, 2 + activeSlice.length);
+    const reg = decodeWorkspaceRegistryPage(regBuf);
+    assert.equal(reg.count, 1);
+    assert.equal(reg.activeId, "ws-demo");
+    assert.equal(reg.entries[0]?.root, "/tmp/demo");
   });
 }
 
@@ -168,5 +228,6 @@ function registerBuildArtifactsTargetsTests(suite) {
 
 export function run(suite) {
   registerWorkspaceAndBuildTests(suite);
+  registerWorkspaceLifecycleTests(suite);
   registerBuildArtifactsTargetsTests(suite);
 }

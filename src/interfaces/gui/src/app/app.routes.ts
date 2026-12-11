@@ -23,6 +23,10 @@ export const appRoutes: Routes = [
     loadComponent: () => import('./routes/connect.route').then((m) => m.ConnectRouteComponent),
   },
   {
+    path: 'editor',
+    loadComponent: () => import('./routes/editor.route').then((m) => m.EditorRouteComponent),
+  },
+  {
     path: 'debug',
     loadComponent: () => import('./routes/debug.route').then((m) => m.DebugRouteComponent),
   },

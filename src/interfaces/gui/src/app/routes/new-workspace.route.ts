@@ -1,15 +1,14 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { Core } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
 import { BoardStore } from '../core/stores/board.store';
 import { RecentElfStore } from '../core/stores/recent-elf.store';
 import { WorkspaceStore } from '../core/stores/workspace.store';
-import { formatPresetArchSummary } from '../features/launch/launch-commands';
 import {
   LaunchNewWorkspaceDialogComponent,
   type NewWorkspacePayload,
 } from '../features/launch/launch-new-workspace-dialog.component';
+import { createWorkspaceSession } from '../features/launch/workspace-launch-actions';
 
 @Component({
   selector: 'app-new-workspace-route',
@@ -37,34 +36,12 @@ export class NewWorkspaceRouteComponent {
   }
 
   protected async onCreated(payload: NewWorkspacePayload): Promise<void> {
-    this.board.selectBoardPreset(payload.preset.targetId);
-    this.workspace.recordRecentWorkspace({
-      id: `ws:${Date.now().toString(36)}`,
-      name: payload.name,
-      path: payload.path,
-      wsUrl: payload.wsUrl,
-      pinned: false,
-      targetModel: payload.preset.targetId.toUpperCase(),
-      archSummary: formatPresetArchSummary(payload.preset),
-      modeLabel: payload.modeLabel,
-      artifactSummary: payload.cpu0ElfFile?.name ?? `${payload.preset.targetId.replace('-', '_')}.board`,
+    const { targetRoute } = await createWorkspaceSession(payload, {
+      rpc: this.rpc,
+      board: this.board,
+      workspace: this.workspace,
+      recentElf: this.recentElf,
     });
-    if (payload.cpu0ElfFile && this.rpc.isConnected()) {
-      const ok = await this.board.loadElfFile(payload.cpu0ElfFile.name, payload.cpu0ElfFile.bytes, Core.Cpu0, {
-        breakAtMain: false,
-      });
-      if (ok) {
-        await this.recentElf.recordLoadedElf({
-          fileName: payload.cpu0ElfFile.name,
-          core: Core.Cpu0,
-          wsUrl: payload.wsUrl,
-          bytes: payload.cpu0ElfFile.bytes,
-        });
-        await this.router.navigateByUrl('/debug');
-      }
-      return;
-    }
-    this.rpc.pushToast(`Created workspace ${payload.name}`, 'neutral');
-    await this.router.navigateByUrl('/launch');
+    await this.router.navigateByUrl(targetRoute ?? '/launch');
   }
 }

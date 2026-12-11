@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { type BoardPreset, OFFICIAL_BOARD_PRESETS, inspectElf } from 'ra8-rpc-client';
+import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { BoardStore } from '../../core/stores/board.store';
 import { RemoteHostsStore } from '../../core/stores/remote-hosts.store';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
@@ -9,6 +10,7 @@ import type { StoredCustomBoardPreset } from '../../core/stores/board-composer.t
 import { formatByteSize } from '../bundles/bundle-summary';
 import { BoardComposerModalComponent } from '../workspace/board-composer-modal.component';
 import { BoardDetailsModalComponent } from '../workspace/board-details-modal.component';
+import { buildHostSelectOptions, resolveSelectedHostValue } from './host-select-options';
 import { formatPresetArchSummary } from './launch-commands';
 
 export type WorkspaceExecutionMode = 'Emulator' | 'Hardware (SWD / HIL)' | 'Prebuilt .elf';
@@ -41,6 +43,7 @@ const SOURCES: readonly ProjectSourceKind[] = ['Source Project', 'Prebuilt .elf'
   styleUrl: './launch-new-workspace-dialog.component.css',
 })
 export class LaunchNewWorkspaceDialogComponent {
+  protected readonly rpc = inject(RpcConnectionStore);
   protected readonly boardStore = inject(BoardStore);
   protected readonly remoteHosts = inject(RemoteHostsStore);
 
@@ -66,6 +69,24 @@ export class LaunchNewWorkspaceDialogComponent {
   protected readonly composerOpen = signal<boolean>(false);
   protected readonly composerSeed = signal<BoardPreset | null>(null);
   private userEditedName = false;
+  private userEditedUrl = false;
+
+  protected readonly hostSelectOptions = computed(() =>
+    buildHostSelectOptions(this.rpc.isConnected(), this.rpc.serverUrl(), this.remoteHosts.profiles())
+  );
+
+  protected readonly selectedHostOptionValue = computed(() =>
+    resolveSelectedHostValue(this.wsUrl(), this.hostSelectOptions())
+  );
+
+  constructor() {
+    effect(() => {
+      const target = this.rpc.isConnected() ? this.rpc.serverUrl() : this.defaultWsUrl();
+      if (!this.userEditedUrl && target.trim()) {
+        this.wsUrl.set(target.trim());
+      }
+    });
+  }
 
   protected readonly allBoards = computed<BoardPreset[]>(() => [
     ...OFFICIAL_BOARD_PRESETS,
@@ -125,11 +146,15 @@ export class LaunchNewWorkspaceDialogComponent {
   }
 
   protected onUrlInput(event: Event): void {
-    if (event.target instanceof HTMLInputElement) this.wsUrl.set(event.target.value);
+    if (event.target instanceof HTMLInputElement) {
+      this.userEditedUrl = true;
+      this.wsUrl.set(event.target.value);
+    }
   }
 
   protected onHostPresetSelect(event: Event): void {
     if (event.target instanceof HTMLSelectElement && event.target.value) {
+      this.userEditedUrl = true;
       this.wsUrl.set(event.target.value);
     }
   }

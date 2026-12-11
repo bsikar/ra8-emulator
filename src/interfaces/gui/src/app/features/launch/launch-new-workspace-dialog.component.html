@@ -191,11 +191,16 @@
         <label class="field-label">
           <span class="es-meta">Host &amp; WebSocket RPC Endpoint</span>
           <div class="host-combo">
-            <select class="host-select" aria-label="Saved hosts" (change)="onHostPresetSelect($event)">
+            <select
+              class="host-select"
+              data-testid="new-ws-host-select"
+              aria-label="Saved hosts"
+              [value]="selectedHostOptionValue()"
+              (change)="onHostPresetSelect($event)"
+            >
               <option value="">Host preset...</option>
-              <option value="ws://127.0.0.1:4567">Local (ws://127.0.0.1:4567)</option>
-              @for (p of remoteHosts.profiles(); track p.id) {
-                <option [value]="p.wsUrl">{{ p.name }} ({{ p.endpointUrl }})</option>
+              @for (opt of hostSelectOptions(); track opt.value) {
+                <option [value]="opt.value" [selected]="opt.value === selectedHostOptionValue()">{{ opt.label }}</option>
               }
             </select>
             <input

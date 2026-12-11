@@ -71,4 +71,29 @@ describe('RpcConnectionStore', () => {
     expect(rpc.activeProfileName()).toBeNull();
     expect(rpc.lastHandshakeMs()).toBeNull();
   });
+
+  it('deduplicates connectFromQuerySearch deep-link calls and skips already connected target', async () => {
+    TestBed.configureTestingModule({});
+    const rpc = TestBed.inject(RpcConnectionStore);
+    const seen: string[] = [];
+    rpc.connect = async (url) => {
+      seen.push(url);
+      rpc.serverUrl.set(url);
+      rpc.connectionState.set('connected');
+      return true;
+    };
+
+    const [a, b] = await Promise.all([
+      rpc.connectFromQuerySearch('?ws=ws://127.0.0.1:45678'),
+      rpc.connectFromQuerySearch('?ws=ws://127.0.0.1:45678'),
+    ]);
+    expect(a).toBe('ws://127.0.0.1:45678');
+    expect(b).toBe('ws://127.0.0.1:45678');
+    expect(seen).toEqual(['ws://127.0.0.1:45678']);
+
+    const third = await rpc.connectFromQuerySearch('?ws=ws://127.0.0.1:45678');
+    expect(third).toBe('ws://127.0.0.1:45678');
+    expect(seen.length).toBe(1);
+    expect(await rpc.connectFromQuerySearch('')).toBeNull();
+  });
 });

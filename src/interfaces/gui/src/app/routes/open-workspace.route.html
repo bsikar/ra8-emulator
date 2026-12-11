@@ -2,13 +2,7 @@
   <div class="open-column">
     <div class="open-toolbar">
       <div class="toolbar-left">
-        <button
-          type="button"
-          class="back-btn"
-          data-testid="open-back-btn"
-          aria-label="Back to Launch"
-          (click)="goBack()"
-        >
+        <button type="button" class="back-btn" data-testid="open-back-btn" aria-label="Back to Launch" (click)="goBack()">
           <app-launch-icon name="arrow-left" [size]="16" />
         </button>
 
@@ -18,30 +12,31 @@
           type="text"
           class="path-input mono"
           data-testid="open-path-input"
-          placeholder="Filter remote workspace files or pick a local .elf / .board artifact..."
-          aria-label="Filter workspace path or file name"
+          placeholder="Filter workspace files, type a relative path + Enter, or pick a local artifact..."
+          aria-label="Filter workspace path or enter relative file path"
           [value]="pathQuery()"
           (input)="onPathInput($event)"
+          (keydown)="onPathKeyDown($event)"
         />
       </div>
 
       <div class="toolbar-actions">
-        <button
-          type="button"
-          class="es-ghost-link"
-          data-testid="open-browse-local-btn"
-          (click)="browseLocalFile()"
-        >
+        @if (workspace.hasWorkspaceCap()) {
+          <button
+            type="button"
+            class="es-ghost-link"
+            data-testid="open-enter-workspace-btn"
+            (click)="openWorkspaceEditor()"
+          >
+            <span>Open Workspace Editor</span>
+          </button>
+        }
+
+        <button type="button" class="es-ghost-link" data-testid="open-browse-local-btn" (click)="browseLocalFile()">
           <span>Browse Local File...</span>
         </button>
 
-        <button
-          type="button"
-          class="open-submit-btn"
-          data-testid="open-submit-btn"
-          [disabled]="!canSubmit()"
-          (click)="openStagedArtifact()"
-        >
+        <button type="button" class="open-submit-btn" data-testid="open-submit-btn" [disabled]="!canSubmit()" (click)="openStagedArtifact()">
           <app-launch-icon name="arrow-right" [size]="14" />
           <span>{{ opening() ? 'Opening...' : 'Open' }}</span>
         </button>
@@ -50,55 +45,16 @@
 
     <div class="filter-bar">
       <div class="filter-pills" role="tablist" aria-label="Workspace file filters">
-        <button
-          type="button"
-          class="filter-pill"
-          [class.is-active]="activeFilter() === 'all'"
-          data-testid="open-filter-all"
-          (click)="activeFilter.set('all')"
-        >
-          All
-        </button>
-        <button
-          type="button"
-          class="filter-pill"
-          [class.is-active]="activeFilter() === 'folders'"
-          data-testid="open-filter-folders"
-          (click)="activeFilter.set('folders')"
-        >
-          Folders
-        </button>
-        <button
-          type="button"
-          class="filter-pill"
-          [class.is-active]="activeFilter() === 'elf'"
-          data-testid="open-filter-elf"
-          (click)="activeFilter.set('elf')"
-        >
-          .elf
-        </button>
-        <button
-          type="button"
-          class="filter-pill"
-          [class.is-active]="activeFilter() === 'board'"
-          data-testid="open-filter-board"
-          (click)="activeFilter.set('board')"
-        >
-          .board
-        </button>
+        <button type="button" class="filter-pill" [class.is-active]="activeFilter() === 'all'" data-testid="open-filter-all" (click)="activeFilter.set('all')">All</button>
+        <button type="button" class="filter-pill" [class.is-active]="activeFilter() === 'folders'" data-testid="open-filter-folders" (click)="activeFilter.set('folders')">Folders</button>
+        <button type="button" class="filter-pill" [class.is-active]="activeFilter() === 'elf'" data-testid="open-filter-elf" (click)="activeFilter.set('elf')">.elf</button>
+        <button type="button" class="filter-pill" [class.is-active]="activeFilter() === 'board'" data-testid="open-filter-board" (click)="activeFilter.set('board')">.board</button>
       </div>
 
       @if (workspace.hasWorkspaceCap()) {
         <div class="dir-meta">
           <span class="es-meta mono">{{ currentDir() }}</span>
-          <button
-            type="button"
-            class="es-ghost-link"
-            data-testid="open-refresh-btn"
-            (click)="refreshDirectory()"
-          >
-            Refresh
-          </button>
+          <button type="button" class="es-ghost-link" data-testid="open-refresh-btn" (click)="refreshDirectory()">Refresh</button>
         </div>
       } @else {
         <app-status-dot tone="muted" label="LOCAL STAGING ONLY" data-testid="open-cap-status" />
@@ -117,12 +73,7 @@
         @if (workspace.hasWorkspaceCap()) {
           <div class="entry-list">
             @if (!isRootDir()) {
-              <button
-                type="button"
-                class="entry-row is-dir"
-                data-testid="open-parent-dir-btn"
-                (click)="goUpDirectory()"
-              >
+              <button type="button" class="entry-row is-dir" data-testid="open-parent-dir-btn" (click)="goUpDirectory()">
                 <span class="entry-name mono">..</span>
                 <span class="es-meta">Parent Directory</span>
               </button>
@@ -235,7 +186,7 @@
               </div>
             </div>
           } @else if (!validationError()) {
-            <div class="empty-note">Select a remote entry or browse locally to inspect headers and symbols before upload.</div>
+            <div class="empty-note">Select a source file to edit in the workspace editor, or select an .elf / .board artifact to inspect and load.</div>
           }
         }
 
@@ -243,11 +194,16 @@
           <label class="field-label">
             <span class="es-meta">Target Host</span>
             <div class="host-combo">
-              <select class="line-select" aria-label="Saved host profile" (change)="onHostPresetSelect($event)">
+              <select
+                class="line-select"
+                data-testid="open-host-select"
+                aria-label="Saved host profile"
+                [value]="selectedHostOptionValue()"
+                (change)="onHostPresetSelect($event)"
+              >
                 <option value="">Select host...</option>
-                <option value="ws://127.0.0.1:4567">Local (ws://127.0.0.1:4567)</option>
-                @for (p of remoteHosts.profiles(); track p.id) {
-                  <option [value]="p.wsUrl">{{ p.name }} ({{ p.endpointUrl }})</option>
+                @for (opt of hostSelectOptions(); track opt.value) {
+                  <option [value]="opt.value" [selected]="opt.value === selectedHostOptionValue()">{{ opt.label }}</option>
                 }
               </select>
               <input
@@ -262,12 +218,7 @@
 
           <label class="field-label">
             <span class="es-meta">Target Board Profile</span>
-            <select
-              class="line-select"
-              data-testid="open-board-select"
-              [value]="selectedBoardId()"
-              (change)="onBoardSelect($event)"
-            >
+            <select class="line-select" data-testid="open-board-select" [value]="selectedBoardId()" (change)="onBoardSelect($event)">
               @for (preset of allBoards(); track preset.id) {
                 <option [value]="preset.id">{{ preset.targetId.toUpperCase() }} — {{ preset.name }}</option>
               }
@@ -277,34 +228,13 @@
           <div class="core-row">
             <span class="es-meta">Target Core</span>
             <div class="core-pills">
-              <button
-                type="button"
-                class="filter-pill"
-                [class.is-active]="selectedCore() === 0"
-                data-testid="open-core-cpu0"
-                (click)="selectedCore.set(0)"
-              >
-                CPU0 (Primary)
-              </button>
-              <button
-                type="button"
-                class="filter-pill"
-                [class.is-active]="selectedCore() === 1"
-                data-testid="open-core-cpu1"
-                (click)="selectedCore.set(1)"
-              >
-                CPU1 (Secondary)
-              </button>
+              <button type="button" class="filter-pill" [class.is-active]="selectedCore() === 0" data-testid="open-core-cpu0" (click)="selectedCore.set(0)">CPU0 (Primary)</button>
+              <button type="button" class="filter-pill" [class.is-active]="selectedCore() === 1" data-testid="open-core-cpu1" (click)="selectedCore.set(1)">CPU1 (Secondary)</button>
             </div>
           </div>
 
           <label class="check-row">
-            <input
-              type="checkbox"
-              data-testid="open-break-main-toggle"
-              [checked]="breakAtMain()"
-              (change)="onBreakToggle($event)"
-            />
+            <input type="checkbox" data-testid="open-break-main-toggle" [checked]="breakAtMain()" (change)="onBreakToggle($event)" />
             <span>Run to <span class="mono">main</span> after load (unchecked = halt at reset)</span>
           </label>
         </div>
@@ -324,11 +254,5 @@
     </div>
   </div>
 
-  <input
-    type="file"
-    class="hidden-file-input"
-    data-testid="open-file-input"
-    accept=".elf,.axf,.ra8app,.board,.bin"
-    (change)="onFallbackFileSelected($event)"
-  />
+  <input type="file" class="hidden-file-input" data-testid="open-file-input" accept=".elf,.axf,.ra8app,.board,.bin" (change)="onFallbackFileSelected($event)" />
 </div>

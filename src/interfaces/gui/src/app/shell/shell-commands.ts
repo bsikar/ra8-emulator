@@ -32,6 +32,7 @@ export function buildShellCommandActions(
     { id: 'reload-elf', label: 'Reload ELF', category: 'session', menu: 'file', shortcut: { mod: true, key: 'r' }, isEnabled: (c) => c.canReload, run: () => deps.reloadActiveElf() },
     { id: 'nav-import', label: 'Import Session Bundle (.tar)...', category: 'session', menu: 'file', shortcut: { mod: true, key: 'i' }, run: () => deps.navigateByUrl('/import') },
     { id: 'nav-connect', label: 'Connect Remote Host...', category: 'session', menu: 'file', shortcut: { mod: true, shift: true, key: 'r' }, run: () => deps.navigateByUrl('/connect') },
+    { id: 'nav-editor', label: 'Go to Editor', category: 'navigation', menu: 'view', run: () => deps.navigateByUrl('/editor') },
     { id: 'nav-debug', label: 'Go to Debug', category: 'navigation', menu: 'view', shortcut: { key: '2' }, run: () => deps.navigateByUrl('/debug') },
     { id: 'nav-hw', label: 'Go to Hardware', category: 'navigation', menu: 'view', shortcut: { key: '3' }, run: () => deps.navigateByUrl('/hardware') },
     { id: 'nav-rewind', label: 'Go to Rewind', category: 'navigation', menu: 'view', shortcut: { key: '4' }, run: () => deps.navigateByUrl('/rewind') },
