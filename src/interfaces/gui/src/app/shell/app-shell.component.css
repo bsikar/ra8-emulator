@@ -1,12 +1,14 @@
-.es-shell { display: flex; flex-direction: column; height: 100vh; background: var(--es-canvas); color: var(--es-text-primary); overflow: hidden; }
+.es-shell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: var(--es-canvas); color: var(--es-text-primary); overflow: hidden; }
 .es-topbar, .es-statusbar { background: var(--es-chrome-alpha); backdrop-filter: blur(16px); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.es-topbar { height: var(--es-topbar-height); min-height: var(--es-topbar-height); padding: 0 18px; border-bottom: 1px solid var(--es-rule-chrome); z-index: 30; }
-.es-statusbar { height: var(--es-statusbar-height); min-height: var(--es-statusbar-height); padding: 0 24px; border-top: 1px solid var(--es-rule-chrome); color: var(--es-text-muted); font-size: 12px; }
+.es-topbar { min-height: var(--es-topbar-height); padding: env(safe-area-inset-top, 0px) max(18px, env(safe-area-inset-right, 0px)) 0 max(18px, env(safe-area-inset-left, 0px)); border-bottom: 1px solid var(--es-rule-chrome); z-index: 30; }
+.es-statusbar { min-height: var(--es-statusbar-height); padding: 0 max(24px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(24px, env(safe-area-inset-left, 0px)); border-top: 1px solid var(--es-rule-chrome); color: var(--es-text-muted); font-size: 12px; }
 .topbar-left, .topbar-right, .menu-strip, .view-strip { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .topbar-right { flex-shrink: 0; }
 .status-left, .status-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.window-dots { display: inline-flex; align-items: center; gap: 6px; margin-right: 2px; }
-.window-dot { width: 10px; height: 10px; border-radius: var(--es-radius-full); background: var(--es-window-dot); }
+@media (display-mode: window-controls-overlay) {
+  .es-topbar { -webkit-app-region: drag; app-region: drag; min-height: max(var(--es-topbar-height), env(titlebar-area-height, 0px)); padding-left: max(18px, env(titlebar-area-x, 0px)); padding-right: max(18px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))); }
+  .es-topbar button, .es-topbar a, .es-topbar input, .es-topbar select, .menu-dropdown { -webkit-app-region: no-drag; app-region: no-drag; }
+}
 .menu-wrap { position: relative; }
 .menu-trigger, .view-link { display: inline-flex; align-items: center; min-height: 26px; border: 0; border-bottom: 1px solid transparent; background: transparent; color: var(--es-text-secondary); font-size: 12px; text-decoration: none; padding: 4px 2px; cursor: pointer; white-space: nowrap; }
 .menu-trigger:hover, .view-link:hover, .view-link.is-active, .menu-trigger.is-open, .explorer-toggle.is-active { color: var(--es-text-primary); }
