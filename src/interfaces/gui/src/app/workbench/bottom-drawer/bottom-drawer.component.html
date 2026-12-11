@@ -1,0 +1,140 @@
+<section
+  class="drawer-shell"
+  [class.is-maximized]="maximized()"
+  [class.is-dragging]="dragging()"
+  data-testid="bottom-drawer"
+  aria-label="Workbench bottom drawer"
+>
+  <div
+    class="resize-handle"
+    role="separator"
+    tabindex="0"
+    data-testid="bottom-drawer-resize-handle"
+    aria-label="Resize bottom drawer"
+    aria-orientation="horizontal"
+    [attr.aria-valuemin]="minHeightPx"
+    [attr.aria-valuemax]="maxHeightPx()"
+    [attr.aria-valuenow]="effectiveHeightPx()"
+    (pointerdown)="onResizePointerDown($event)"
+    (pointermove)="onResizePointerMove($event)"
+    (pointerup)="onResizePointerUp($event)"
+    (pointercancel)="onResizePointerUp($event)"
+    (dblclick)="onResizeDoubleClick()"
+    (keydown)="onResizeKeyDown($event)"
+  ></div>
+
+  <header class="drawer-header">
+    <div class="tab-strip" role="tablist" aria-label="Bottom drawer tabs">
+      @for (tab of tabs; track tab.id; let idx = $index) {
+        <button
+          #tabBtn
+          type="button"
+          class="drawer-tab"
+          role="tab"
+          [id]="'drawer-tab-' + tab.id"
+          [attr.data-testid]="'bottom-drawer-tab-' + tab.id"
+          [attr.aria-selected]="layout.bottomDrawerTab() === tab.id"
+          [attr.aria-controls]="'drawer-panel-' + tab.id"
+          [attr.tabindex]="layout.bottomDrawerTab() === tab.id ? 0 : -1"
+          [class.is-active]="layout.bottomDrawerTab() === tab.id"
+          (click)="selectTab(tab.id)"
+          (keydown)="onTabKeyDown($event, idx)"
+        >
+          <span>{{ tab.label }}</span>
+          @if (tab.id === 'console' && consoleCount() > 0) {
+            <span class="tab-count mono">{{ consoleCount() }}</span>
+          }
+        </button>
+      }
+    </div>
+
+    <div class="drawer-actions">
+      <button
+        type="button"
+        class="action-btn"
+        data-testid="bottom-drawer-maximize"
+        [attr.aria-label]="maximized() ? 'Restore bottom drawer' : 'Maximize bottom drawer'"
+        [attr.aria-pressed]="maximized()"
+        [title]="maximized() ? 'Restore drawer height' : 'Maximize drawer'"
+        (click)="toggleMaximize()"
+      >
+        {{ maximized() ? 'Restore' : 'Maximize' }}
+      </button>
+      <button
+        type="button"
+        class="action-btn"
+        data-testid="bottom-drawer-close"
+        aria-label="Close bottom drawer"
+        title="Close drawer"
+        (click)="closeDrawer()"
+      >
+        ×
+      </button>
+    </div>
+  </header>
+
+  <div
+    class="drawer-body"
+    role="tabpanel"
+    [id]="'drawer-panel-' + layout.bottomDrawerTab()"
+    [attr.aria-labelledby]="'drawer-tab-' + layout.bottomDrawerTab()"
+  >
+    @switch (layout.bottomDrawerTab()) {
+      @case ('console') {
+        <app-split-pane primarySize="72%" persistKey="drawer-console-split" [minPrimaryPx]="320" [minSecondaryPx]="220">
+          <app-console-stream
+            pane-primary
+            [symbolDecoderEnabled]="consoleStore.symbolDecoderEnabled()"
+            [markedEntryIds]="consoleStore.markedEntryIds()"
+          />
+          <app-console-sidebar
+            pane-secondary
+            [symbolDecoderEnabled]="consoleStore.symbolDecoderEnabled()"
+            [watchRules]="consoleStore.watchRules()"
+            (symbolDecoderChanged)="consoleStore.symbolDecoderEnabled.set($event)"
+            (addRule)="onAddRule($event)"
+            (removeRule)="onRemoveRule($event)"
+          />
+        </app-split-pane>
+      }
+      @case ('rewind') {
+        @if (rewindSupported()) {
+          <div class="rewind-panel" data-testid="drawer-rewind-bar">
+            <app-rewind-transport-bar />
+          </div>
+        } @else {
+          <div class="drawer-placeholder" data-testid="drawer-rewind-notice">
+            <p class="placeholder-title">Rewind transport unavailable</p>
+            <p class="es-meta">
+              Start the emulator with <code class="mono">--history DIR</code> and connect a session to enable deterministic rewind controls.
+            </p>
+          </div>
+        }
+      }
+      @case ('build') {
+        <div class="drawer-placeholder" data-testid="drawer-placeholder-build">
+          <p class="placeholder-title">Build output</p>
+          <p class="es-meta">
+            {{
+              buildCapable()
+                ? 'Build log streaming into this drawer is coming in a future update.'
+                : 'Workspace build integration is coming in a future update. Compile locally and reload your ELF.'
+            }}
+          </p>
+        </div>
+      }
+      @case ('problems') {
+        <div class="drawer-placeholder" data-testid="drawer-placeholder-problems">
+          <p class="placeholder-title">Problems</p>
+          <p class="es-meta">Compiler diagnostics and symbol issues will appear here in a future update.</p>
+        </div>
+      }
+      @case ('terminal') {
+        <div class="drawer-placeholder" data-testid="drawer-placeholder-terminal">
+          <p class="placeholder-title">Terminal</p>
+          <p class="es-meta">Interactive host terminal is coming in a future update.</p>
+        </div>
+      }
+    }
+  </div>
+</section>

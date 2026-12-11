@@ -1,22 +1,23 @@
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
 import { Core, findBoardPreset } from 'ra8-rpc-client';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { appRoutes } from '../../../src/app/app.routes';
 import { RpcConnectionStore } from '../../../src/app/core/rpc/rpc-connection.store';
 import { BoardStore } from '../../../src/app/core/stores/board.store';
 import { ConsoleStore } from '../../../src/app/core/stores/console.store';
 import { DebugBoardSidebarComponent } from '../../../src/app/features/debug/debug-board-sidebar.component';
+import { WorkbenchLayoutStore } from '../../../src/app/workbench/workbench-layout.store';
 
 describe('DebugBoardSidebarComponent', () => {
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
+    localStorage.clear();
+    TestBed.configureTestingModule({});
   });
 
-  it('renders headless card when panel is null and forwards serial TX input', async () => {
+  it('reuses BoardLivePanelComponent, removes UART tail/route link, opens bottom drawer console, and forwards TX', async () => {
     const rpc = TestBed.inject(RpcConnectionStore);
     const board = TestBed.inject(BoardStore);
     const consoleStore = TestBed.inject(ConsoleStore);
+    const layout = TestBed.inject(WorkbenchLayoutStore);
 
     rpc.connectionState.set('connected');
     const headless = findBoardPreset('fpb-ra8e1')!;
@@ -35,8 +36,16 @@ describe('DebugBoardSidebarComponent', () => {
     await fixture.whenStable();
 
     const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('app-board-live-panel')).not.toBeNull();
     expect(el.textContent).toContain('Headless target profile');
-    expect(el.textContent).toContain('boot ok');
+    expect(el.textContent).not.toContain('boot ok');
+    expect(el.querySelector('a[href="/console"]')).toBeNull();
+
+    const openBtn = el.querySelector('[data-testid="debug-open-console-drawer"]') as HTMLButtonElement;
+    expect(openBtn).not.toBeNull();
+    openBtn.click();
+    expect(layout.bottomDrawerOpen()).toBe(true);
+    expect(layout.bottomDrawerTab()).toBe('console');
 
     const txInput = el.querySelector('[data-testid="debug-serial-tx-input"]') as HTMLInputElement;
     txInput.value = 'status';
