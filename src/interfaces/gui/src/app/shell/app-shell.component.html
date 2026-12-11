@@ -1,7 +1,8 @@
 <div
   class="es-shell"
+  (dragenter)="onDragEnter($event)"
   (dragover)="onDragOver($event)"
-  (dragleave)="onDragLeave($event)"
+  (dragleave)="onDragLeave()"
   (drop)="onDrop($event)"
   (click)="cmdMode.activeMenu.set(null); connectionPopoverOpen.set(false)"
 >

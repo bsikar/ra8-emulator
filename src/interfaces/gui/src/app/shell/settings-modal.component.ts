@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { ExtensionStore } from '../core/extensions/extension.store';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
@@ -6,6 +6,7 @@ import {
   type ProbeBindingIdentity,
   PreferencesStore,
   type SwdConnectMode,
+  type WorkbenchPreferences,
   type WorkbenchSchemeId,
 } from '../core/stores/preferences.store';
 import { RemoteHostsStore } from '../core/stores/remote-hosts.store';
@@ -67,6 +68,23 @@ export class SettingsModalComponent {
   protected readonly fontSizes = FONT_SIZES;
   protected readonly swdModes = SWD_MODES;
   protected readonly activeTab = signal<SettingsTabId>('general');
+  private initialSnapshot: WorkbenchPreferences | null = null;
+
+  constructor() {
+    effect(() => {
+      if (this.open()) {
+        this.initialSnapshot = untracked(() => ({ ...this.prefsStore.prefs() }));
+      }
+    });
+  }
+
+  protected cancelAndClose(): void {
+    if (this.initialSnapshot) {
+      this.prefsStore.patch(this.initialSnapshot);
+      this.initialSnapshot = null;
+    }
+    this.closed.emit();
+  }
 
   protected selectScheme(id: WorkbenchSchemeId): void {
     this.prefsStore.patch({ colorScheme: id });
@@ -146,6 +164,7 @@ export class SettingsModalComponent {
   }
 
   protected saveAndClose(): void {
+    this.initialSnapshot = null;
     this.prefsStore.applySchemeCssVars();
     this.rpc.pushToast('Saved workbench preferences');
     this.closed.emit();

@@ -18,7 +18,7 @@ import { CAP_ARTIFACTS, CAP_RECOVERY } from 'ra8-rpc-client';
 import { filter } from 'rxjs/operators';
 import { ExtensionStore } from '../core/extensions/extension.store';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
-import { loadActiveSessionWsUrl } from '../core/rpc/ws-connection-helpers';
+import { loadActiveSessionObserve, loadActiveSessionWsUrl } from '../core/rpc/ws-connection-helpers';
 import { SearchEverywhereStore } from '../core/search/search-everywhere.store';
 import { BoardStore } from '../core/stores/board.store';
 import { ExecutionStore } from '../core/stores/execution.store';
@@ -103,6 +103,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
   private readonly vimExInputEl = viewChild<ElementRef<HTMLInputElement>>('vimExInputEl');
   private cleanups: Array<() => void> = [];
   private resizingExplorer = false;
+  private dragDepth = 0;
 
   protected readonly dragActive = signal<boolean>(false);
   protected readonly connectionPopoverOpen = signal<boolean>(false);
@@ -191,7 +192,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
     void this.rpc.connectFromQuerySearch().then((url) => {
       if (url && this.rpc.isConnected()) { this.workspace.addSavedHost(url); return; }
       const saved = !url && !this.rpc.isConnected() ? loadActiveSessionWsUrl() : null;
-      if (saved) void this.rpc.connect(saved, true);
+      if (saved) void this.rpc.connect(saved, true, { observeOnly: loadActiveSessionObserve() });
     });
     if (typeof window !== 'undefined') {
       const probe = () => { if (document.visibilityState === 'visible') void this.rpc.probeLiveness(); };
@@ -288,11 +289,13 @@ export class AppShellComponent implements OnInit, OnDestroy {
   }
 
   protected onVimExInput(event: Event): void { if (event.target instanceof HTMLInputElement) this.vim.openCommandMode(event.target.value); }
+  protected onDragEnter(event: DragEvent): void { event.preventDefault(); this.dragDepth++; this.dragActive.set(true); }
   protected onDragOver(event: DragEvent): void { event.preventDefault(); this.dragActive.set(true); }
-  protected onDragLeave(event: DragEvent): void { if (event.currentTarget === event.target) this.dragActive.set(false); }
+  protected onDragLeave(): void { this.dragDepth = Math.max(0, this.dragDepth - 1); if (this.dragDepth === 0) this.dragActive.set(false); }
 
   protected async onDrop(event: DragEvent): Promise<void> {
     event.preventDefault();
+    this.dragDepth = 0;
     this.dragActive.set(false);
     const { handleShellViewportDrop } = await import('./shell-drop-handler');
     await handleShellViewportDrop(event, {
