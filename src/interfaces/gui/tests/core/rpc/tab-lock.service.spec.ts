@@ -122,7 +122,7 @@ describe('TabLockService & multi-tab guard', () => {
     const rpcB = TestBed.inject(RpcConnectionStore);
     const fakeHello: Hello = { magic: 0, version: 1, caps: 0 };
     const connectSpy = vi.spyOn(RA8RpcClient.prototype, 'connect').mockResolvedValue(fakeHello);
-    vi.spyOn(RA8RpcClient.prototype, 'subscribe').mockResolvedValue(undefined);
+    vi.spyOn(RA8RpcClient.prototype, 'subscribe').mockResolvedValue(true);
     vi.spyOn(RA8RpcClient.prototype, 'disconnect').mockImplementation(() => {});
 
     const stoleOk = await rpcB.takeControl('ws://127.0.0.1:4567');
@@ -145,7 +145,7 @@ describe('TabLockService & multi-tab guard', () => {
     const rpc = TestBed.inject(RpcConnectionStore);
     const fakeHello: Hello = { magic: 0, version: 1, caps: 0 };
     vi.spyOn(RA8RpcClient.prototype, 'connect').mockResolvedValue(fakeHello);
-    vi.spyOn(RA8RpcClient.prototype, 'subscribe').mockResolvedValue(undefined);
+    vi.spyOn(RA8RpcClient.prototype, 'subscribe').mockResolvedValue(true);
     vi.spyOn(RA8RpcClient.prototype, 'disconnect').mockImplementation(() => {});
 
     const ok = await rpc.connect('ws://127.0.0.1:4568');
