@@ -17,6 +17,7 @@ pub fn peek(self: *const npu.Npu, address: u32, width: u3) u32 {
     const value = switch (aligned) {
         npu.off.id => npu.identity,
         npu.off.status => self.state,
+        npu.off.config => npu.config_u55_256,
         else => self.reg[offset / 4],
     };
     return lanes.part(value, offset % 4, width);

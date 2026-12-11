@@ -132,6 +132,7 @@ test {
     _ = @import("ops/mve/float/maxnma_test.zig");
     _ = @import("ops/mve/float/maxnmv_test.zig");
     _ = @import("ops/mve_float_complex_ops_test.zig");
+    _ = @import("ops/hx6538_mve_parity_test.zig");
     _ = @import("ops/table_test.zig");
     _ = @import("ops/pac_test.zig");
     _ = @import("qarma_test.zig");

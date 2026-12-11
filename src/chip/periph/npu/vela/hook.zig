@@ -88,7 +88,9 @@ pub fn kick(unit: *npu.Npu, memory: Guest) void {
         error.Refused => fault(unit, npu.field.status_bus_error, &counters.refused),
         else => fault(unit, npu.field.status_parse, &counters.malformed),
     };
-    unit.state = npu.field.status_cmd_end | npu.field.status_irq;
+    unit.reg[npu.off.qread / 4] = @intCast(result.summary.words * 4);
+    unit.state = npu.field.status_cmd_end | npu.field.status_irq |
+        (@as(u32, result.summary.stop_mask) << 16);
     counters.jobs +%= 1;
     counters.moved +%= result.moved;
     unit.due_irq = true;
