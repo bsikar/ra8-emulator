@@ -83,8 +83,8 @@ export function createDebugGutterExtensions(onToggleLine: (lineNumber: number) =
     },
     lineMarker: (view, line) => {
       const lineNo = view.state.doc.lineAt(line.from).number;
-      const isSet = view.state.field(breakpointLinesField).has(lineNo);
-      return new BreakpointGutterMarker(isSet, lineNo);
+      if (view.state.field(breakpointLinesField).has(lineNo)) return null;
+      return new BreakpointGutterMarker(false, lineNo);
     },
     initialSpacer: () => emptyBpSpacer,
     domEventHandlers: {
