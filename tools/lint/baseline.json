@@ -338,7 +338,6 @@
     {"count": 1, "fingerprint": "4e8eddf2cc493321b8e78dfe0b548f0703f6a45a36d7d2376e4331770f4ab61a", "path": "src/session/transport/marker_scan.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "c1b2de54f2ba04feb02ea1930884b150577639f0cb1e4a78680860ebe3b2d8c0", "path": "src/session/transport/reverse.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "23d90dd1b05e1fc5f37f9ab34effa9e224db9838c39ecf62d3a1df8bcb9d242d", "path": "src/session/transport/seek.zig", "rule": "complexity"},
-    {"count": 1, "fingerprint": "a0400df49e7de3f4d77fe2e12579abde5c01fd4195c141b1582c652a61e1f403", "path": "src/session/transport/seek.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "1104d969a7b83567806c812641018359b07823803213f98817304129c8e962fa", "path": "src/session/transport/seek.zig", "rule": "no_swallow_error"},
     {"count": 2, "fingerprint": "a015a979c7b0415a8cb0566a0e646fda29b985e49ddd9c9dfb6b83cbd5e88f94", "path": "src/session/transport/seek.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "07be159320a4c66495948abae852429366de16c519935aa4ae38993522172932", "path": "src/session/transport/transport.zig", "rule": "complexity"},

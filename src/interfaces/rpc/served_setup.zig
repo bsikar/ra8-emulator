@@ -194,6 +194,10 @@ pub const Served = struct {
         // The transport rides the context so run-control methods route through it (slice 14).
         self.context.transport = self.owner.transport();
         try self.attachHistory(allocator, io, history_opts);
+        errdefer if (self.bridge) |*b| {
+            b.deinit();
+            self.bridge = null;
+        };
         errdefer if (self.frames) |p| {
             p.deinit();
             self.frames = null;

@@ -221,6 +221,26 @@ fn seekWindowBase(self: *Transport, seek_job: *SeekKind, win: anytype) !?api.End
     }
 }
 
+fn restoreSeekCheckpoint(
+    self: *Transport,
+    seek_job: *SeekKind,
+    checkpoint: @FieldType(seek_engine.Base, "checkpoint"),
+) !void {
+    if (tryWalkWindowToCheckpoint(self, checkpoint.position)) {
+        if (self.history) |bridge| {
+            if (bridge.logBytes) |read| try self.session.loadReplayInterventions(try read(bridge.context));
+        }
+    } else {
+        try self.restoreBase(seek_job.base);
+    }
+    seek_job.restored = true;
+    if (otherLine(self, seek_job.target)) {
+        try self.session.switchLine(seek_job.target.branch);
+        const bridge = self.history orelse return Error.NotReady;
+        if (bridge.logBytes) |read| try self.session.loadReplayInterventions(try read(bridge.context));
+    }
+}
+
 /// Drive one seek slice: restore a checkpoint base once, then run
 /// forward until the landing position. The landing is phase-precise:
 /// the first check whose position has reached the target's, in the
@@ -232,21 +252,7 @@ pub fn slice(self: *Transport, job: *Job) !?api.Ended {
     switch (seek_job.base) {
         .current => {},
         .checkpoint => |checkpoint| if (!seek_job.restored) {
-            // Walk the live reverse window instead of dropping reusable slots
-            // when a planned seek's checkpoint already lies inside the window.
-            if (tryWalkWindowToCheckpoint(self, checkpoint.position)) {
-                if (self.history) |bridge| {
-                    if (bridge.logBytes) |read| try self.session.loadReplayInterventions(try read(bridge.context));
-                }
-            } else {
-                try self.restoreBase(seek_job.base);
-            }
-            seek_job.restored = true;
-            if (otherLine(self, seek_job.target)) {
-                try self.session.switchLine(seek_job.target.branch);
-                const bridge = self.history orelse return Error.NotReady;
-                if (bridge.logBytes) |read| try self.session.loadReplayInterventions(try read(bridge.context));
-            }
+            try restoreSeekCheckpoint(self, seek_job, checkpoint);
             return null;
         },
         .window => |win| {
