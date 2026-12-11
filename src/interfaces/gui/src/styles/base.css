@@ -167,6 +167,7 @@ textarea::placeholder {
   padding: 2px 5px;
   margin-left: -5px;
   color: inherit;
+  font-size: 12px;
   cursor: pointer;
 }
 
