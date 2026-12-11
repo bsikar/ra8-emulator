@@ -1,10 +1,13 @@
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
-import { CAP_WORKSPACE, WorkspaceEntryKind, type WorkspaceVersion } from 'ra8-rpc-client';
-import { describe, expect, it } from 'vitest';
+import { CAP_WORKSPACE, ErrorCode, RpcCallError, WorkspaceEntryKind, type WorkspaceVersion } from 'ra8-rpc-client';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { appRoutes } from '../../src/app/app.routes';
 import { RpcConnectionStore } from '../../src/app/core/rpc/rpc-connection.store';
 import { WorkspaceEditorStore } from '../../src/app/core/stores/workspace-editor.store';
+import { VimStore } from '../../src/app/core/vim/vim.store';
+import { CodeEditorComponent } from '../../src/app/features/editor/code-editor/code-editor.component';
 import { EditorRouteComponent } from '../../src/app/routes/editor.route';
 
 function makeVersion(size: number): WorkspaceVersion {
@@ -12,7 +15,7 @@ function makeVersion(size: number): WorkspaceVersion {
 }
 
 function makeFakeEditorRouteClient() {
-  const state = { diskContent: 'int main(void) { return 0; }\n' };
+  const state = { diskContent: 'int main(void) { return 0; }\n', conflictOnce: false };
   const client = {
     workspaceTree: async () => ({
       count: 3,
@@ -45,6 +48,10 @@ function makeFakeEditorRouteClient() {
       bytes: new TextEncoder().encode(state.diskContent),
     }),
     workspaceWrite: async (args: { bytes: Uint8Array }) => {
+      if (state.conflictOnce) {
+        state.conflictOnce = false;
+        throw new RpcCallError(ErrorCode.WorkspaceConflict, 'conflict');
+      }
       state.diskContent = new TextDecoder().decode(args.bytes);
       return makeVersion(args.bytes.length);
     },
@@ -53,10 +60,15 @@ function makeFakeEditorRouteClient() {
 }
 
 describe('EditorRouteComponent', () => {
-  it('renders tree, edits text file with dirty badge and Ctrl+S save, and displays binary placeholder', async () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('renders tree, edits text in CodeMirror with dirty badge, revert, Ctrl+S save, Vim status, and binary placeholder', async () => {
     TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
     const rpc = TestBed.inject(RpcConnectionStore);
     const editor = TestBed.inject(WorkspaceEditorStore);
+    const vim = TestBed.inject(VimStore);
     const { state, client } = makeFakeEditorRouteClient();
 
     rpc.connectionState.set('connected');
@@ -77,21 +89,49 @@ describe('EditorRouteComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    const textarea = el.querySelector('[data-testid="editor-textarea"]') as HTMLTextAreaElement;
-    expect(textarea.value).toContain('int main');
+    const editorHost = el.querySelector('[data-testid="editor-textarea"]') as HTMLElement;
+    const cmContent = el.querySelector('[data-testid="editor-code"]') as HTMLElement;
+    const codeEditor = fixture.debugElement.query(By.directive(CodeEditorComponent)).componentInstance as CodeEditorComponent;
+    expect(editorHost).toBeTruthy();
+    expect(cmContent.textContent).toContain('int main');
     expect(el.querySelector('[data-testid="editor-active-language"]')?.textContent).toBe('C');
 
-    textarea.value = 'int main(void) { return 42; }\n';
-    textarea.dispatchEvent(new Event('input'));
+    codeEditor.setText('int main(void) { return 42; }\n');
     fixture.detectChanges();
     expect(el.querySelector('[data-testid="editor-tab-dirty"]')).toBeTruthy();
 
-    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }));
+    (el.querySelector('[data-testid="editor-revert-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(codeEditor.getText()).toContain('return 0');
+    expect(el.querySelector('[data-testid="editor-tab-dirty"]')).toBeNull();
+
+    codeEditor.setText('int main(void) { return 42; }\n');
+    fixture.detectChanges();
+    cmContent.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
     await Promise.resolve();
     await fixture.whenStable();
     fixture.detectChanges();
     expect(state.diskContent).toBe('int main(void) { return 42; }\n');
     expect(el.querySelector('[data-testid="editor-tab-dirty"]')).toBeNull();
+
+    vim.setEnabled(true);
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="editor-vim-status"]')?.textContent).toContain('VIM: NORMAL');
+    cmContent.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true, cancelable: true }));
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="editor-vim-status"]')?.textContent).toContain('VIM: INSERT');
+
+    state.conflictOnce = true;
+    codeEditor.setText('int main(void) { return 99; }\n');
+    fixture.detectChanges();
+    await editor.saveTab('src/main.c');
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="editor-force-save-btn"]')).toBeTruthy();
+    (el.querySelector('[data-testid="editor-force-save-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(state.diskContent).toContain('return 99');
 
     await editor.openFile('logo.dat');
     fixture.detectChanges();

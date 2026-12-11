@@ -6,6 +6,7 @@ import {
   effect,
   inject,
   output,
+  signal,
   viewChild,
 } from '@angular/core';
 import { type EditorTab, WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
@@ -16,12 +17,12 @@ import { formatShortcut } from '../../shell/command-mode.store';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { StatusDotComponent } from '../../shared/ui/status-dot.component';
 import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
-import { applyVimSelectionToTextarea, handleEditorVimKeyDown, syncTextareaCaretToVim } from './editor-vim-bridge';
+import { CodeEditorComponent } from './code-editor/code-editor.component';
 
 @Component({
   selector: 'app-editor-surface',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SectionKickerComponent, StatusDotComponent, TonalButtonComponent],
+  imports: [SectionKickerComponent, StatusDotComponent, TonalButtonComponent, CodeEditorComponent],
   template: `
     <section class="ed-surface" data-testid="editor-surface">
       @if (editor.tabs().length > 0) {
@@ -87,10 +88,10 @@ import { applyVimSelectionToTextarea, handleEditorVimKeyDown, syncTextareaCaretT
             <span class="es-meta mono">{{ formatSize(tab.sizeBytes) }}</span>
             @if (tab.kind === 'text') {
               <span class="es-meta">·</span>
-              <span class="es-meta mono">{{ lineNumbers().length }} lines</span>
+              <span class="es-meta mono">{{ lineCount() }} lines</span>
               @if (vim.enabled()) {
                 <span class="es-meta">·</span>
-                <span class="es-meta mono" data-testid="editor-vim-status">{{ vim.statusLabel() }} · Ln {{ vim.cursor().line + 1 }}, Col {{ vim.cursor().col + 1 }}</span>
+                <span class="es-meta mono" data-testid="editor-vim-status">{{ vimModeLabel() }} · Ln {{ cursorPos().line }}, Col {{ cursorPos().col }}</span>
               }
             }
           </div>
@@ -150,24 +151,20 @@ import { applyVimSelectionToTextarea, handleEditorVimKeyDown, syncTextareaCaretT
 
         @if (tab.kind === 'text') {
           <div class="ed-code-wrap" data-testid="editor-text-view">
-            <div #gutterEl class="ed-gutter mono" aria-hidden="true">
-              @for (num of lineNumbers(); track num) {
-                <div class="ed-gutter-line">{{ num }}</div>
-              }
-            </div>
-            <textarea
-              #textareaEl
-              class="ed-textarea mono"
+            <app-code-editor
               data-testid="editor-textarea"
-              spellcheck="false"
-              wrap="off"
-              [attr.aria-label]="'Edit ' + tab.path"
-              [value]="tab.content"
-              (input)="onTextareaInput($event)"
-              (click)="onTextareaCaretMove()"
-              (scroll)="syncGutterScroll()"
-              (keydown)="onTextareaKeyDown($event)"
-            ></textarea>
+              [content]="tab.content"
+              [path]="tab.path"
+              [language]="tab.language"
+              [readOnly]="false"
+              [jumpToLine]="activeJumpLine()"
+              [ariaLabel]="'Edit ' + tab.path"
+              (contentChange)="editor.updateActiveContent($event)"
+              (save)="editor.saveTab(tab.path)"
+              (cursorChange)="cursorPos.set($event)"
+              (vimModeChange)="vimModeLabel.set($event)"
+              (jumpHandled)="editor.pendingJumpLine.set(null)"
+            />
           </div>
         } @else if (tab.kind === 'binary') {
           <div class="ed-placeholder" data-testid="editor-binary-notice">
@@ -237,16 +234,22 @@ export class EditorSurfaceComponent {
   public readonly openArtifactInspector = output<void>();
 
   private readonly tabbarEl = viewChild<ElementRef<HTMLElement>>('tabbarEl');
-  private readonly textareaEl = viewChild<ElementRef<HTMLTextAreaElement>>('textareaEl');
-  private readonly gutterEl = viewChild<ElementRef<HTMLDivElement>>('gutterEl');
 
   protected readonly saveChordLabel = formatShortcut({ mod: true, key: 's' });
+  protected readonly cursorPos = signal<{ line: number; col: number }>({ line: 1, col: 1 });
+  protected readonly vimModeLabel = signal<string>('VIM: NORMAL');
 
-  protected readonly lineNumbers = computed<number[]>(() => {
+  protected readonly lineCount = computed<number>(() => {
     const tab = this.editor.activeTab();
-    if (!tab || tab.kind !== 'text') return [1];
-    const count = Math.max(1, tab.content.split('\n').length);
-    return Array.from({ length: count }, (_, idx) => idx + 1);
+    if (!tab || tab.kind !== 'text') return 1;
+    return Math.max(1, tab.content.split('\n').length);
+  });
+
+  protected readonly activeJumpLine = computed<number | null>(() => {
+    const jump = this.editor.pendingJumpLine();
+    const active = this.editor.activeTab();
+    if (!jump || !active || active.kind !== 'text' || active.path !== jump.path) return null;
+    return jump.line;
   });
 
   constructor() {
@@ -256,30 +259,6 @@ export class EditorSurfaceComponent {
       queueMicrotask(() => {
         const el = this.tabbarEl()?.nativeElement.querySelector('.ed-tab.is-active');
         if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ inline: 'nearest', block: 'nearest' });
-      });
-    });
-
-    effect(() => {
-      const active = this.editor.activeTab();
-      if (!active || active.kind !== 'text') return;
-      this.vim.updateLines(active.content.split('\n'), false);
-    });
-    effect(() => {
-      const jump = this.editor.pendingJumpLine();
-      const active = this.editor.activeTab();
-      if (!jump || !active || active.path !== jump.path || active.kind !== 'text') return;
-      queueMicrotask(() => {
-        const area = this.textareaEl()?.nativeElement;
-        if (!area) return;
-        const lines = active.content.split('\n');
-        const targetIdx = Math.max(0, Math.min(lines.length - 1, jump.line - 1));
-        let charOffset = 0;
-        for (let i = 0; i < targetIdx; i++) charOffset += (lines[i]?.length ?? 0) + 1;
-        area.focus();
-        area.setSelectionRange(charOffset, charOffset);
-        area.scrollTop = Math.max(0, targetIdx * 20 - 80);
-        this.syncGutterScroll();
-        this.editor.pendingJumpLine.set(null);
       });
     });
   }
@@ -292,47 +271,7 @@ export class EditorSurfaceComponent {
     return formatByteSize(bytes);
   }
 
-  protected onTextareaInput(event: Event): void {
-    if (event.target instanceof HTMLTextAreaElement) {
-      this.editor.updateActiveContent(event.target.value);
-      if (this.vim.enabled()) syncTextareaCaretToVim(event.target, this.vim);
-    }
-  }
-  protected onTextareaCaretMove(): void {
-    const area = this.textareaEl()?.nativeElement;
-    if (area && this.vim.enabled()) syncTextareaCaretToVim(area, this.vim);
-  }
-
   protected async saveAndClose(path: string): Promise<void> {
     if (await this.editor.saveTab(path)) this.editor.closeTab(path);
-  }
-
-  protected syncGutterScroll(): void {
-    const area = this.textareaEl()?.nativeElement;
-    const gutter = this.gutterEl()?.nativeElement;
-    if (area && gutter) gutter.scrollTop = area.scrollTop;
-  }
-
-  protected onTextareaKeyDown(event: KeyboardEvent): void {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-      event.preventDefault(); event.stopPropagation();
-      void this.editor.saveTab();
-      return;
-    }
-    if (event.target instanceof HTMLTextAreaElement && handleEditorVimKeyDown(event, event.target, this.vim, (v) => this.editor.updateActiveContent(v))) {
-      this.syncGutterScroll();
-      return;
-    }
-    if (event.key === 'Tab' && event.target instanceof HTMLTextAreaElement) {
-      event.preventDefault();
-      const el = event.target;
-      const start = el.selectionStart;
-      const end = el.selectionEnd;
-      const next = `${el.value.slice(0, start)}  ${el.value.slice(end)}`;
-      el.value = next;
-      el.setSelectionRange(start + 2, start + 2);
-      this.editor.updateActiveContent(next);
-      if (this.vim.enabled()) applyVimSelectionToTextarea(el, this.vim.bufferState());
-    }
   }
 }
