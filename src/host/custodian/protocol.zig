@@ -22,6 +22,17 @@ pub const HeartbeatRequest = struct {
     generation: u64,
 };
 
+pub const ExtendRequest = struct {
+    expected_version: u64,
+    generation: u64,
+    duration_seconds: i64,
+};
+
+pub const YieldRequest = struct {
+    expected_version: u64,
+    reason: []const u8,
+};
+
 pub const ChallengeRequest = struct {
     expected_version: u64,
     purpose: []const u8,

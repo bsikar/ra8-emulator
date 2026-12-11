@@ -39,6 +39,9 @@ test {
     _ = @import("host/build/pipe_test.zig");
     _ = @import("host/build/process_test.zig");
     _ = @import("host/shell_pty_test.zig");
+    _ = @import("interfaces/rpc/ws_auth_test.zig");
+    _ = @import("interfaces/rpc/observer_guard_test.zig");
+    _ = @import("interfaces/rpc/custodian_wire_test.zig");
     _ = @import("workbench.zig");
     _ = @import("host/workspace/path_test.zig");
     _ = @import("host/workspace/entry_test.zig");

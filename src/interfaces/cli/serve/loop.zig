@@ -80,6 +80,10 @@ pub fn closed(io: std.Io, fd: std.posix.fd_t, link: Link) !bool {
     return closedWait(io, fd, link, idle_wait_ms);
 }
 
+pub fn closedNow(io: std.Io, fd: std.posix.fd_t, link: Link) !bool {
+    return closedWait(io, fd, link, 0);
+}
+
 /// Wait briefly on `fd`; true once the peer hung up with nothing left to read.
 /// A socket reports that as readable with zero bytes behind it, so the socket
 /// is peeked. A pipe reports HUP: alone on Linux once it is drained, but with
