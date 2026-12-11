@@ -76,13 +76,20 @@ pub fn run(
     if (shell_mgr) |*mgr| slot.context.shell_manager = mgr;
     workbench.bind(&slot.context);
     defer workbench.unbind(&slot.context);
-    if (asked.targets != null) try inventory.attachCustodian(allocator, io, asked.custodian, env);
+    try inventory.attachCustodian(allocator, io, asked.custodian, env);
     try inventory.bind(allocator, io, asked.targets, &slot.context);
+    var custodian_bridge: ?rpc.custodian.Bridge = if (inventory.custodian_client) |*client| .{
+        .client = client,
+        .registry = if (asked.targets != null) &inventory.registry else null,
+        .io = io,
+        .default_boards = env.get("RA8_CUSTODIAN_BOARDS") orelse "",
+    } else null;
+    if (custodian_bridge) |*bridge| slot.context.custodian = bridge;
     if (asked.elf) |path| try loadInitialElf(allocator, io, &slot, path);
     const buffers: loop.Buffers = .{ .rx = slot.rx, .tx = slot.tx };
     switch (asked.where) {
         .stdio => try loop.answerStdio(io, &slot.context, buffers),
-        .listen => |spec| try listen.serve(io, spec, &slot.context, buffers),
+        .listen => |spec| try listen.serveMultiplexed(allocator, io, spec, &slot.context, buffers, asked.auth_token),
     }
     if (slot.active) |source| try source.flushHistory();
     return 0;

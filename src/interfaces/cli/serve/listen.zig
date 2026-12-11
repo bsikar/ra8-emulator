@@ -14,6 +14,7 @@ const win32 = @import("ra8_host").win32;
 
 const Connection = @import("ra8_rpc").ws_transport.Connection;
 const loop = @import("loop.zig");
+const mux = @import("mux.zig");
 
 /// How long the accept loop waits for a client before checking for a stop.
 const accept_wait_ms = 20;
@@ -64,9 +65,31 @@ const Server = union(enum) {
     }
 };
 
-/// Bind `spec` and answer clients one after another until a stop signal.
+/// Bind `spec` and answer multiplexed clients until a stop signal.
 pub fn serve(io: std.Io, spec: Spec, context: *served.Context, buffers: loop.Buffers) !void {
-    return serveWith(io, spec, context, buffers, null);
+    return serveMultiplexed(std.heap.page_allocator, io, spec, context, buffers, null);
+}
+
+pub fn serveMultiplexed(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    spec: Spec,
+    context: *served.Context,
+    buffers: loop.Buffers,
+    auth_token: ?[]const u8,
+) !void {
+    var server = try bindServer(io, spec);
+    defer server.deinit(io);
+    catchStops();
+    switch (spec) {
+        .unix => |path| std.debug.print("serve: listening on unix:{s}\n", .{path}),
+        .tcp => std.debug.print("serve: listening on tcp:{f}\n", .{server.tcp.socket.address}),
+    }
+    const handle: mux.ServerHandle = switch (server) {
+        .unix => |*u| .{ .unix = u },
+        .tcp => |*t| .{ .tcp = t },
+    };
+    try mux.serve(allocator, io, handle, spec == .unix, context, buffers, .{ .auth_token = auth_token }, commitRecorder);
 }
 
 pub fn serveManaged(io: std.Io, spec: Spec, service: *Service) !void {

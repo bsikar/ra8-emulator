@@ -23,6 +23,7 @@ pub const ParsedFlags = struct {
     folded: bool = false,
     allow_state: bool = false,
     allow_shell: bool = false,
+    auth_token: ?[]const u8 = null,
     cpu1: ?[]const u8 = null,
     machine: ?*const machine_mod.Machine = null,
     /// The machines `--part` and `--device` may name.
@@ -83,6 +84,10 @@ fn parseAccess(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagSt
         flags.allow_state = true;
     } else if (std.mem.eql(u8, argv[idx], "--allow-shell") and !flags.allow_shell) {
         flags.allow_shell = true;
+    } else if (std.mem.eql(u8, argv[idx], "--auth-token") and flags.auth_token == null and valued) {
+        at.* += 1;
+        if (argv[at.*].len == 0) return .bad;
+        flags.auth_token = argv[at.*];
     } else if (std.mem.eql(u8, argv[idx], "--artifacts-root") and flags.artifacts_root == null and valued) {
         at.* += 1;
         if (argv[at.*].len == 0) return .bad;

@@ -11,11 +11,14 @@ const artifact_handlers = @import("../artifacts/handlers.zig");
 const artifact_wire = @import("../artifacts/wire.zig");
 const build = @import("../build.zig");
 const build_wire = @import("../build_wire.zig");
+const custodian = @import("../custodian.zig");
+const custodian_wire = @import("../custodian_wire.zig");
 const event_feed = @import("event_feed.zig");
 const handlers = @import("handlers.zig");
 const label = @import("label.zig");
 const lcd_feed = @import("lcd_feed.zig");
 const lifecycle = @import("lifecycle.zig");
+const observer_guard = @import("observer_guard.zig");
 const parts = @import("parts.zig");
 const project = @import("../project.zig");
 const project_wire = @import("../project_wire.zig");
@@ -142,8 +145,10 @@ const session_routes = .{
     .{ @backingInt(M.step_back), lifecycle.guard(.step_back, session_intervene.stepBack) },
 };
 
-pub const routes = session_routes ++ lifecycle.routes ++ workspace.routes ++ build.routes ++ project.routes ++
-    artifact_handlers.routes ++ targets.routes ++ shell.routes;
+const all_routes = session_routes ++ lifecycle.routes ++ workspace.routes ++ build.routes ++ project.routes ++
+    artifact_handlers.routes ++ targets.routes ++ shell.routes ++ custodian.routes;
+
+pub const routes = observer_guard.wrapAll(all_routes);
 
 pub const Server = rpc.Server(Context, proto.max_payload, routes);
 
@@ -173,6 +178,8 @@ pub const Host = struct {
         if (context.artifacts != null) caps |= artifact_wire.capability;
         if (context.targets != null) caps |= targets_wire.capability;
         if (context.shell_manager != null) caps |= shell_wire.capability;
+        if (context.custodian != null) caps |= custodian_wire.capability;
+        if (context.read_only) caps |= proto.observer_cap;
 
         return .{ .server = Server.init(wire, rx, context, caps) };
     }
@@ -225,6 +232,7 @@ pub fn pumpFeeds(context: *Context, server: anytype, tx: []u8) !void {
     try targets.pump(context, server, tx);
     try workspace_watch.pump(context, server, tx);
     try shell.pump(context, server, tx);
+    try custodian.pump(context, server, tx);
     if (context.session == null) return;
     try uart_feed.pump(context, server, tx);
     try lcd_feed.pump(context, server, tx);
