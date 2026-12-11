@@ -65,6 +65,7 @@ export interface ComposerMemoryRegion {
   latencyCycles: number;
   burst: 'single' | 'incrementing16';
   backing: ComposerBackingKind;
+  backingPath?: string;
 }
 
 export interface ComposerPinSignal {

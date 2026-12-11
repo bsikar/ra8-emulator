@@ -95,7 +95,7 @@
                     type="button"
                     class="mini-btn is-danger"
                     [attr.data-testid]="'board-remove-btn-' + preset.targetId"
-                    (click)="boardStore.removeCustomBoard(preset.id)"
+                    (click)="removeCustomBoardPreset(preset.id)"
                   >
                     Remove
                   </button>
