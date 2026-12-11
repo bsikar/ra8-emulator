@@ -16,8 +16,8 @@
           [value]="searchQuery()"
           [placeholder]="
             inCommandMode()
-              ? 'Run command, switch target, or attach probe...'
-              : 'Search workspaces or type > for commands'
+              ? 'Run command or switch target...'
+              : 'Search workspaces or type >'
           "
           aria-label="Search workspaces or type > for commands"
           (input)="onSearchInput($event)"
