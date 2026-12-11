@@ -41,6 +41,12 @@ export async function handleShellViewportDrop(
     return;
   }
   const bytes = await readBlobBytes(file);
+  const hasElfExt = /\.(elf|axf|ra8app|bin)$/i.test(lower);
+  const hasElfMagic = bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46;
+  if (!hasElfExt && !hasElfMagic) {
+    deps.rpc.pushToast(`Unsupported file "${file.name}". Drop a .elf, .axf, .ra8app, .board, or .tar/.tgz archive.`, 'fault', 5000);
+    return;
+  }
   const ok = await deps.board.loadElfFile(file.name, bytes, Core.Cpu0, { breakAtMain: false });
   if (!ok) return;
   await deps.recentElf.recordLoadedElf({

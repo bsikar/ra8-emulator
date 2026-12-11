@@ -23,7 +23,7 @@ import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
   template: `
     <section class="ed-surface" data-testid="editor-surface">
       @if (editor.tabs().length > 0) {
-        <div class="ed-tabbar" role="tablist" aria-label="Open files" data-testid="editor-tabbar">
+        <div #tabbarEl class="ed-tabbar" role="tablist" aria-label="Open files" data-testid="editor-tabbar">
           @for (tab of editor.tabs(); track tab.path) {
             <div
               class="ed-tab"
@@ -133,6 +133,10 @@ import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
           <div class="ed-error-strip" role="alert" data-testid="editor-save-error">
             <span class="ed-error-dot" aria-hidden="true"></span>
             <span class="mono">{{ saveErr }}</span>
+            <div style="display:flex;gap:8px;margin-left:auto">
+              <button type="button" class="es-ghost-link" data-testid="editor-reload-disk-btn" (click)="editor.reloadTab(tab.path)">Reload from disk</button>
+              <button type="button" class="es-ghost-link" data-testid="editor-force-save-btn" (click)="editor.saveTab(tab.path, true)">Overwrite</button>
+            </div>
           </div>
         }
 
@@ -248,6 +252,7 @@ export class EditorSurfaceComponent {
   public readonly inspectElf = output<string>();
   public readonly openArtifactInspector = output<void>();
 
+  private readonly tabbarEl = viewChild<ElementRef<HTMLElement>>('tabbarEl');
   private readonly textareaEl = viewChild<ElementRef<HTMLTextAreaElement>>('textareaEl');
   private readonly gutterEl = viewChild<ElementRef<HTMLDivElement>>('gutterEl');
 
@@ -261,6 +266,15 @@ export class EditorSurfaceComponent {
   });
 
   constructor() {
+    effect(() => {
+      const path = this.editor.activeTabPath();
+      if (!path) return;
+      queueMicrotask(() => {
+        const el = this.tabbarEl()?.nativeElement.querySelector('.ed-tab.is-active');
+        if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      });
+    });
+
     effect(() => {
       const jump = this.editor.pendingJumpLine();
       const active = this.editor.activeTab();

@@ -16,7 +16,7 @@ import { FocusTrapDirective } from '../../shared/ui/focus-trap.directive';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
 import { validateWorkspaceRelativePath } from './workspace-file-routing';
-import { joinWorkspacePath, parentDirOf } from './workspace-tree-helpers';
+import { joinWorkspacePath, parentDirOf, pathMatchesOrDescends } from './workspace-tree-helpers';
 
 const DIALOG_COPY: Readonly<
   Record<
@@ -72,6 +72,15 @@ export class WorkspaceFileDialogComponent {
     event.preventDefault();
     this.closed.emit();
   }
+
+  protected readonly dirtyAffectedPaths = computed<string[]>(() => {
+    const req = this.request();
+    if (!req || req.kind !== 'delete') return [];
+    return this.editor
+      .tabs()
+      .filter((t) => t.dirty && pathMatchesOrDescends(t.path, req.targetPath))
+      .map((t) => t.path);
+  });
 
   protected readonly parentDir = computed<string>(() => {
     const req = this.request();
