@@ -50,7 +50,7 @@ export function buildShellCommandActions(
 
     // Edit menu
     { id: 'find-in-workspace', label: 'Find in Workspace...', category: 'navigation', menu: 'edit', shortcut: { mod: true, shift: true, key: 'f' }, run: () => (deps.openFindInWorkspace ? deps.openFindInWorkspace() : deps.openSearchEverywhere()) },
-    { id: 'open-search', label: 'Search Everywhere', category: 'navigation', menu: 'edit', run: () => deps.openSearchEverywhere() },
+    { id: 'open-search', label: 'Search Everywhere (Shift+Shift)', category: 'navigation', menu: 'edit', shortcut: { mod: true, key: 'p' }, run: () => deps.openSearchEverywhere() },
     { id: 'toggle-vim', label: 'Toggle Vim Keybindings', category: 'session', menu: 'edit', run: () => deps.toggleVim() },
 
     // View menu

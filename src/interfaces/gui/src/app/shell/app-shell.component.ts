@@ -60,6 +60,7 @@ interface NavRouteItem {
     '(window:keydown)': 'onWindowKeyDown($event)',
     '(window:keyup)': 'onWindowKeyUp($event)',
     '(window:blur)': 'onWindowBlur()',
+    '(window:beforeunload)': 'onBeforeUnload($event)',
   },
   imports: [
     RouterOutlet,
@@ -180,7 +181,11 @@ export class AppShellComponent implements OnInit, OnDestroy {
     });
     this.syncCommands(this.recentElf.entries(), this.extStore.contributedCommands());
     void this.rpc.connectFromQuerySearch().then((url) => {
-      if (url && this.rpc.isConnected()) this.workspace.addSavedHost(url);
+      if (url && this.rpc.isConnected()) { this.workspace.addSavedHost(url); return; }
+      if (!url && !this.rpc.isConnected() && typeof sessionStorage !== 'undefined') {
+        const saved = sessionStorage.getItem('ra8.activeWsUrl.v1');
+        if (saved) void this.rpc.connect(saved, true);
+      }
     });
   }
 
@@ -188,6 +193,10 @@ export class AppShellComponent implements OnInit, OnDestroy {
     this.explorer.shellMounted.set(false);
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups = [];
+  }
+
+  protected onBeforeUnload(event: BeforeUnloadEvent): void {
+    if (this.workspaceEditor.hasDirtyTabs()) { event.preventDefault(); event.returnValue = ''; }
   }
 
   protected onWindowKeyDown(event: KeyboardEvent): void {

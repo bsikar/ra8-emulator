@@ -55,7 +55,7 @@ import { SectionKickerComponent } from '../../shared/ui/section-kicker.component
       } @else {
         @if (editor.searchResult(); as res) {
           <div class="sb-search-meta es-meta">
-            {{ res.matchCount }} matches in {{ res.fileCount }} files
+            {{ res.matchCount }} {{ res.matchCount === 1 ? 'match' : 'matches' }} in {{ res.fileCount }} {{ res.fileCount === 1 ? 'file' : 'files' }}
             @if (res.skippedBinary > 0) {
               <span>· {{ res.skippedBinary }} binary skipped</span>
             }

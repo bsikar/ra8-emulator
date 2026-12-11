@@ -41,6 +41,7 @@ export class WorkspaceEditorStore {
   public readonly searchResult = signal<WorkspaceSearchResult | null>(null);
   public readonly searchError = signal<string | null>(null);
   public readonly pendingJumpLine = signal<{ path: string; line: number } | null>(null);
+  public readonly pendingClosePath = signal<string | null>(null);
 
   public readonly activeTab = computed<EditorTab | null>(
     () => this.tabs().find((tab) => tab.path === this.activeTabPath()) ?? null
@@ -90,30 +91,11 @@ export class WorkspaceEditorStore {
   }
 
   public toggleDir(dirPath: string): void {
-    this.expandedDirs.update((prev) => {
-      const next = new Set(prev);
-      if (next.has(dirPath)) next.delete(dirPath);
-      else next.add(dirPath);
-      return next;
-    });
+    this.expandedDirs.update((prev) => { const next = new Set(prev); next.has(dirPath) ? next.delete(dirPath) : next.add(dirPath); return next; });
   }
-
-  public expandDir(dirPath: string): void {
-    if (!dirPath) return;
-    this.expandedDirs.update((prev) => new Set([...prev, ...ancestorsOf(dirPath), dirPath]));
-  }
-
-  public collapseDir(dirPath: string): void {
-    this.expandedDirs.update((prev) => {
-      const next = new Set(prev);
-      next.delete(dirPath);
-      return next;
-    });
-  }
-
-  public collapseAllDirs(): void {
-    this.expandedDirs.set(new Set());
-  }
+  public expandDir(dirPath: string): void { if (dirPath) this.expandedDirs.update((prev) => new Set([...prev, ...ancestorsOf(dirPath), dirPath])); }
+  public collapseDir(dirPath: string): void { this.expandedDirs.update((prev) => { const next = new Set(prev); next.delete(dirPath); return next; }); }
+  public collapseAllDirs(): void { this.expandedDirs.set(new Set()); }
 
   public selectTab(path: string): void {
     if (this.tabs().some((tab) => tab.path === path)) {
@@ -122,7 +104,15 @@ export class WorkspaceEditorStore {
     }
   }
 
+  public requestCloseTab(path: string): void {
+    const tab = this.tabs().find((t) => t.path === path);
+    if (!tab) return;
+    if (tab.dirty) { this.pendingClosePath.set(path); return; }
+    this.closeTab(path);
+  }
+
   public closeTab(path: string): void {
+    if (this.pendingClosePath() === path) this.pendingClosePath.set(null);
     const list = this.tabs();
     const idx = list.findIndex((tab) => tab.path === path);
     if (idx < 0) return;
