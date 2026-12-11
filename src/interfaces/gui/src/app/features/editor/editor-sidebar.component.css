@@ -15,10 +15,10 @@
 .sb-head-actions, .tree-glyph, .row-action-btn, .open-dirty-dot { flex-shrink: 0; }
 .sb-icon-btn { border: 1px solid var(--es-border); border-radius: var(--es-radius); background: var(--es-container); color: var(--es-text-secondary); font-size: 12px; padding: 2px 7px; height: 24px; cursor: pointer; white-space: nowrap; }
 .sb-icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.sb-breadcrumbs { display: flex; align-items: center; gap: 2px; padding: 4px 10px; border-bottom: 1px solid var(--es-divider); overflow-x: auto; white-space: nowrap; }
-.crumb-btn { border: 0; background: transparent; color: var(--es-text-muted); font: inherit; padding: 1px 3px; cursor: pointer; }
+.sb-breadcrumbs { display: flex; align-items: center; gap: 2px; padding: 4px 10px; border-bottom: 1px solid var(--es-divider); overflow: hidden; white-space: nowrap; }
+.crumb-btn { border: 0; background: transparent; color: var(--es-text-muted); font: inherit; padding: 1px 3px; cursor: pointer; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .crumb-btn:hover, .crumb-btn.is-last { color: var(--es-text-primary); }
-.crumb-sep { color: var(--es-border-strong); }
+.crumb-sep { color: var(--es-border-strong); flex-shrink: 0; }
 .sb-inline-form { padding: 6px 10px; border-bottom: 1px solid var(--es-divider); }
 .sb-line-input { flex: 1; min-width: 0; border: 0; border-bottom: 1px solid var(--es-border); background: transparent; color: var(--es-text-primary); font-size: 12px; padding: 4px 2px; outline: none; }
 .sb-line-input:focus { border-bottom-color: var(--es-text-kicker); }

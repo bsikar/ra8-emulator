@@ -207,6 +207,7 @@ export class RpcConnectionStore implements OnDestroy {
       this.connectionState.set('connected');
       this.errorMessage.set(null);
       this.sessionEverConnected = true;
+      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('ra8.activeWsUrl.v1', this.serverUrl());
       await this.refreshSession(false);
       await this.subscribeCoreTopics(client, Core.Cpu0);
       this.ensureReconnectLoop();
@@ -257,6 +258,7 @@ export class RpcConnectionStore implements OnDestroy {
     if (manual) {
       this.stopReconnectLoop();
       this.sessionEverConnected = false;
+      if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('ra8.activeWsUrl.v1');
       this.observeOnly.set(false);
       this.activeProfileName.set(null);
       this.lastHandshakeMs.set(null);

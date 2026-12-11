@@ -47,12 +47,23 @@ import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
                 class="ed-tab-close"
                 [attr.aria-label]="'Close ' + tab.name"
                 [attr.data-testid]="'editor-tab-close-' + tab.path"
-                (click)="editor.closeTab(tab.path)"
+                (click)="editor.requestCloseTab(tab.path)"
               >
                 ×
               </button>
             </div>
           }
+        </div>
+      }
+
+      @if (editor.pendingClosePath(); as closePath) {
+        <div class="ed-error-strip" role="alertdialog" aria-label="Unsaved changes" data-testid="editor-unsaved-confirm-dialog">
+          <span class="mono">Unsaved changes in {{ closePath }}. Save before closing?</span>
+          <div style="display:flex;gap:8px;margin-left:auto">
+            <button type="button" class="es-ghost-link" data-testid="editor-unsaved-save-btn" (click)="saveAndClose(closePath)">Save &amp; Close</button>
+            <button type="button" class="es-ghost-link" data-testid="editor-unsaved-discard-btn" (click)="editor.closeTab(closePath)">Discard</button>
+            <button type="button" class="es-ghost-link" data-testid="editor-unsaved-cancel-btn" (click)="editor.pendingClosePath.set(null)">Cancel</button>
+          </div>
         </div>
       }
 
@@ -282,6 +293,10 @@ export class EditorSurfaceComponent {
     if (event.target instanceof HTMLTextAreaElement) {
       this.editor.updateActiveContent(event.target.value);
     }
+  }
+
+  protected async saveAndClose(path: string): Promise<void> {
+    if (await this.editor.saveTab(path)) this.editor.closeTab(path);
   }
 
   protected syncGutterScroll(): void {

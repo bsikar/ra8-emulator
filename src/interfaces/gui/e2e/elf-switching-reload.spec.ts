@@ -65,7 +65,7 @@ test.describe('Quick ELF Switching, Viewport Drop, Open Recent, and Reload', () 
     await auditBothViewports(page, 'elf-drop-debug');
 
     await page.reload();
-    await expect(page.getByTestId('statusbar-connection-btn')).toContainText('Offline');
+    await expect(page.getByTestId('statusbar-connection-btn')).toContainText('127.0.0.1', { timeout: 10_000 });
     await page.getByTestId('menu-file').click();
     await expect(page.getByTestId('menuitem-recent-elf-0')).toContainText('blink.ra8app', { timeout: 10_000 });
     await page.getByTestId('menuitem-recent-elf-0').click();
