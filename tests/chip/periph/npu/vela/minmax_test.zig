@@ -81,9 +81,9 @@ test "cases the TRM leaves open are refused, not guessed" {
     var mixed = inputs();
     mixed.maps.ifm2.zero_point = 5;
     try std.testing.expectError(error.OperatorNotModelled, minmax.run(&memory, &regions, minmax.mode_min, mixed));
-    var lut = inputs();
-    lut.quant.activation = 0x10;
-    try std.testing.expectError(error.OperatorNotModelled, minmax.run(&memory, &regions, minmax.mode_max, lut));
+    var sig = inputs();
+    sig.quant.activation = 0x04;
+    try std.testing.expectError(error.OperatorNotModelled, minmax.run(&memory, &regions, minmax.mode_max, sig));
     try std.testing.expectError(error.OperatorNotModelled, minmax.run(&memory, &regions, 1, inputs()));
 }
 

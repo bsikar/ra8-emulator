@@ -56,8 +56,6 @@
     {"count": 1, "fingerprint": "266ec0d9350fb63db34413bcdfd46456b614b45b69ad63b8d0d60a3b5cd714c8", "path": "src/chip/periph/dwt.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "07540e8e1076e935b71a0048eb72bbf5e3d2943e6e0c8bce3bf0634427e43ba9", "path": "src/chip/periph/elc/elc.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "f5626ab80e93b4cd198b4460bf90b2915486fe4368086601f32a30e06558f890", "path": "src/chip/periph/glcdc/mix.zig", "rule": "complexity"},
-    {"count": 1, "fingerprint": "d1b9759a9a8dff3e7fb47649d118825c94bd8f7bc95ad79e5ec74ba1bae3340a", "path": "src/chip/periph/npu/vela/avgpool.zig", "rule": "complexity"},
-    {"count": 1, "fingerprint": "106892ae936072908fdcc10918f97bff2de1af055658742838de5d987d9370cd", "path": "src/chip/periph/npu/vela/convop.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "3bf3465c84ff4e68b249643e6618ccdf2d6391cbc649d4f8fed08cc6b74dd506", "path": "src/chip/periph/npu/vela/order.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "4bbf936ebff6c00c2522aefa26e61ba89a1b5cebd6e5f25e8e0417521f1b86d8", "path": "src/chip/periph/npu/vela/order.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "a0629440e9bd08f2c053a4cf512ad77d4b175fa437beae4ca81f1f8af69672a4", "path": "src/chip/periph/npu/vela/weights.zig", "rule": "complexity"},
