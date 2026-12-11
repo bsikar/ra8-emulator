@@ -18,6 +18,7 @@ const LoaderState = @import("loader_state.zig").LoaderState;
 const machine_mod = @import("ra8_chip").core.machine;
 const metrics = @import("metrics.zig");
 const mpu_check = @import("ra8_chip").core.cpu.board_bus.mpu_check;
+const nv_mram = @import("nv_mram.zig");
 const NvicSource = @import("ra8_chip").core.cpu.exception.nvic_source.NvicSource;
 const Options = @import("options.zig").Options;
 const profile = @import("ra8_board").profile;
@@ -78,6 +79,7 @@ pub const State = struct {
     chunk: chunk_clock.ChunkClock,
     files: session_state.Files,
     state_file: files.StateFile,
+    nv_mram: nv_mram.Store = .{},
     history: session_history.History,
     /// The input landing adapter (slice 16) and its observer: board dispatches
     /// report through it, and the boundary's saved state carries its position.

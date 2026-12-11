@@ -209,7 +209,7 @@ fn hashBusesDisplayAndStorage(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.host_card, .{"img"});
     h.autoExcept(board.host_card.img, .{ "allocator", "blocks", "obs" });
 
-    h.autoExcept(board.options, .{ "otp", "memory" });
+    h.autoExcept(board.options, .{ "otp", "memory", "backing" });
     h.autoExcept(board.flash, .{ "part", "octa" });
     h.int(board.nor.capacity);
     h.int(board.nor.live());

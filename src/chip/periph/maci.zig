@@ -26,12 +26,20 @@
 //! controller refuses the rest.
 const std = @import("std");
 
-/// The opcodes this stream carries (HUM Ch 59.7.4, as named in the C model).
+/// The opcodes this stream carries (HUM Ch 59.7.2 Table 59.12 p 3586).
 pub const opcode = struct {
-    /// Program, for the extra-MRAM data area.
+    /// Program, for the extra-MRAM OTP area.
     pub const program: u8 = 0xE8;
-    /// Configuration Set, for the OFS area.
+    /// Configuration Set, for the OFS configuration area.
     pub const config_set: u8 = 0x40;
+    /// Status Clear: releases command lock and clears status flags.
+    pub const status_clear: u8 = 0x50;
+    /// Forced Stop: aborts any in-flight command and clears status flags.
+    pub const forced_stop: u8 = 0xB3;
+    /// Increment Counter: advances the selected hardware anti-rollback counter.
+    pub const increment_counter: u8 = 0x35;
+    /// Read Counter: loads the selected anti-rollback counter into MCNTDTR0/1.
+    pub const read_counter: u8 = 0x39;
     /// The trailer that starts processing.
     pub const final: u8 = 0xD0;
 };
@@ -41,9 +49,15 @@ pub const opcode = struct {
 pub const max_halfwords: usize = 8;
 pub const max_payload: usize = max_halfwords * 2;
 
-/// Which opener started the stream. The controller programs both the same
-/// way; the distinction is kept so the report can say which one ran.
-pub const Kind = enum { program, config_set };
+/// Which opener started the stream.
+pub const Kind = enum {
+    program,
+    config_set,
+    status_clear,
+    forced_stop,
+    increment_counter,
+    read_counter,
+};
 
 /// Where in a command the port is.
 pub const State = enum {
@@ -53,6 +67,8 @@ pub const State = enum {
     opened,
     /// The count arrived: halfwords are being collected until the trailer.
     collecting,
+    /// A two-byte counter command arrived: waiting for the 0xD0 trailer.
+    awaiting_final,
 };
 
 /// What a byte written to the port did to the stream.
@@ -85,33 +101,57 @@ pub const Sequencer = struct {
         return self.payload[0..self.len];
     }
 
-    /// Whether what arrived is a whole command: a non-empty declaration, and
-    /// exactly that many halfwords, none of them dropped.
+    /// Whether what arrived is a whole command: a non-empty declaration with
+    /// exactly that many halfwords for data commands, or a complete control/
+    /// counter command.
     pub fn complete(self: *const Sequencer) bool {
-        if (self.overflowed) return false;
-        if (self.declared == 0) return false;
-        return self.len == self.declared * 2;
+        return switch (self.kind) {
+            .program, .config_set => !self.overflowed and self.declared != 0 and self.len == self.declared * 2,
+            .status_clear, .forced_stop, .increment_counter, .read_counter => true,
+        };
     }
 
     /// One byte written to the command port.
     pub fn byteWritten(self: *Sequencer, value: u8) Step {
-        switch (self.state) {
-            .idle => {
-                if (value == opcode.program) return self.open(.program);
-                if (value == opcode.config_set) return self.open(.config_set);
-                return .none;
-            },
-            .opened => {
-                self.declared = value;
-                self.state = .collecting;
-                return .none;
-            },
-            .collecting => {
-                if (value == opcode.final) return .commit;
-                self.reset();
-                return .abandoned;
-            },
+        if (value == opcode.forced_stop) {
+            self.reset();
+            self.kind = .forced_stop;
+            return .commit;
         }
+        return switch (self.state) {
+            .idle => self.openByte(value),
+            .opened => self.takeCount(value),
+            .collecting, .awaiting_final => self.takeTrailer(value),
+        };
+    }
+
+    fn openByte(self: *Sequencer, value: u8) Step {
+        return switch (value) {
+            opcode.program => self.open(.program, .opened),
+            opcode.config_set => self.open(.config_set, .opened),
+            opcode.status_clear => self.immediate(.status_clear),
+            opcode.increment_counter => self.open(.increment_counter, .awaiting_final),
+            opcode.read_counter => self.open(.read_counter, .awaiting_final),
+            else => .none,
+        };
+    }
+
+    fn takeCount(self: *Sequencer, value: u8) Step {
+        self.declared = value;
+        self.state = .collecting;
+        return .none;
+    }
+
+    fn takeTrailer(self: *Sequencer, value: u8) Step {
+        if (value == opcode.final) return .commit;
+        self.reset();
+        return .abandoned;
+    }
+
+    fn immediate(self: *Sequencer, kind: Kind) Step {
+        self.reset();
+        self.kind = kind;
+        return .commit;
     }
 
     /// One halfword written to the command port. Outside a collecting
@@ -126,10 +166,10 @@ pub const Sequencer = struct {
         self.len += 2;
     }
 
-    fn open(self: *Sequencer, kind: Kind) Step {
+    fn open(self: *Sequencer, kind: Kind, next_state: State) Step {
         self.reset();
         self.kind = kind;
-        self.state = .opened;
+        self.state = next_state;
         return .none;
     }
 };

@@ -21,7 +21,8 @@
 //! has programmed reads as erased.
 const std = @import("std");
 
-/// Program targets and cells named by HUM Ch 59.7.4.5 Table 59.15.
+/// Program targets and cells named by HUM Ch 59.7.1 Table 59.10 and
+/// Ch 59.7.4.5 Table 59.15.
 pub const window = struct {
     pub const lo: u32 = 0x02E0_7600;
     /// Last Program start address, not the end of a contiguous data array.
@@ -29,11 +30,33 @@ pub const window = struct {
     pub const program_bytes: u32 = 16;
     /// What an unprogrammed cell holds.
     pub const erased: u8 = 0xFF;
+    /// Non-Secure alias offset for PBPS (HUM Table 59.15 p 3592).
+    const ns_pbps_lo: u32 = 0x12E1_7780;
+    const ns_pbps_hi: u32 = 0x12E1_77F0;
+    const ns_offset: u32 = 0x1000_0000;
+
+    /// Fold the Non-Secure PBPS alias onto its canonical Secure address.
+    pub fn canonical(address: u32) u32 {
+        if (inRange(address, ns_pbps_lo, ns_pbps_hi)) return address - ns_offset;
+        return address;
+    }
 
     pub fn holds(address: u32, len: usize) bool {
         if (len == 0 or len > program_bytes) return false;
-        if (address % program_bytes != 0) return false;
-        return isTarget(address);
+        const target = canonical(address);
+        if (target % program_bytes != 0) return false;
+        return isTarget(target);
+    }
+
+    /// HUM Ch 59.7.1 Table 59.10 pp 3584-3585: OTP areas with ECC
+    /// (FSBLCTRL0..2, SAMR/SACC, GPOTP) accept only one 16-byte program of
+    /// distinct data because reprogramming different bytes requires ECC
+    /// bits to flip 0 -> 1. OTP areas without ECC (PBPS_SEC, PBPS, POFSPS,
+    /// REVOKE, ZHUK, ARCLS/ARCCS, Reserved) allow repeated bit-clearing
+    /// programs as long as no bit transitions 0 -> 1.
+    pub fn hasEcc(address: u32) bool {
+        const target = canonical(address);
+        return inRange(target, 0x02E0_7600, 0x02E0_76FF);
     }
 
     fn isTarget(address: u32) bool {
@@ -75,24 +98,54 @@ pub const Cells = struct {
         return self.written.get(address) orelse window.erased;
     }
 
-    /// Whether this payload only clears bits. A one-time-programmable cell
-    /// cannot be returned, so a byte asking for a bit the cell has already
-    /// lost is a rewrite and the command that carries it cannot run.
-    pub fn rewrites(self: *const Cells, address: u32, payload: []const u8) bool {
+    /// Read a little-endian 16-bit option word directly from OTP cells.
+    pub fn readHalfword(self: *const Cells, address: u32) u16 {
+        const lo: u16 = self.byte(address);
+        const hi: u16 = self.byte(address + 1);
+        return lo | (hi << 8);
+    }
+
+    /// Whether any byte in the 16-byte unit holding `address` was already programmed.
+    pub fn unitProgrammed(self: *const Cells, address: u32) bool {
+        const base = address & ~(window.program_bytes - 1);
+        var offset: u32 = 0;
+        while (offset < window.program_bytes) : (offset += 1) {
+            if (self.byte(base + offset) != window.erased) return true;
+        }
+        return false;
+    }
+
+    fn differs(self: *const Cells, address: u32, payload: []const u8) bool {
         for (payload, 0..) |value, index| {
             const at = address + @as(u32, @intCast(index));
+            if (value != self.byte(at)) return true;
+        }
+        return false;
+    }
+
+    /// Whether this payload violates the OTP rules for `address`:
+    /// - Any OTP cell refuses a 0 -> 1 bit transition.
+    /// - An ECC-protected OTP unit (HUM Table 59.10) refuses reprogramming
+    ///   different data once any byte in that 16-byte unit has been programmed.
+    pub fn rewrites(self: *const Cells, address: u32, payload: []const u8) bool {
+        const target = window.canonical(address);
+        for (payload, 0..) |value, index| {
+            const at = target + @as(u32, @intCast(index));
             const current = self.byte(at);
             if (value & current != value) return true;
+        }
+        if (window.hasEcc(target) and self.unitProgrammed(target)) {
+            return self.differs(target, payload);
         }
         return false;
     }
 
     /// Program the payload. Bits only clear, so what lands is the cell and
-    /// the byte ANDed together, the same rule the NOR array behind XSPI
-    /// keeps.
+    /// the byte ANDed together.
     pub fn program(self: *Cells, address: u32, payload: []const u8) !void {
+        const target = window.canonical(address);
         for (payload, 0..) |value, index| {
-            const at = address + @as(u32, @intCast(index));
+            const at = target + @as(u32, @intCast(index));
             const next = self.byte(at) & value;
             if (next == window.erased) continue;
             try self.written.put(at, next);

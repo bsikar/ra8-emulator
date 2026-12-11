@@ -355,6 +355,7 @@ fn wire(state: *State, allocator: std.mem.Allocator, io: std.Io, options: Option
     state.display.watch.useIo(io);
     state.session.attachDisplay(state.display.interface());
     try state.session.load(.cpu0, state.bytes);
+    try state.nv_mram.loadAndBind(&state.board.options);
     if (options.history_storage != null and options.history_objects != null and options.checkpoint_every != 0) {
         state.persistent = try checkpoints.armSession(
             allocator,
@@ -383,11 +384,7 @@ fn bindSnapshot(state: *State, allocator: std.mem.Allocator, io: std.Io, options
         .images = &state.loading.loaded,
         .hashes = &state.loading.hashes,
         .pending = &state.pending,
-        .attachments = .{
-            .arena = &state.plugs_arena,
-            .plugs = &state.plugs,
-            .faults = &state.faults,
-        },
+        .attachments = .{ .arena = &state.plugs_arena, .plugs = &state.plugs, .faults = &state.faults },
     };
     state.state_file = .{
         .allocator = allocator,
@@ -396,4 +393,5 @@ fn bindSnapshot(state: *State, allocator: std.mem.Allocator, io: std.Io, options
         .dir = options.state_dir,
         .store = if (options.files) |ops| ops.state else null,
     };
+    state.nv_mram = .init(allocator, io, options.state_dir, options.nv_mram_name, options.files);
 }

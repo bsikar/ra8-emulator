@@ -37,6 +37,10 @@ pub fn complete(comptime State: type) bool {
         .{ .name = "edge", .reason = "Stable boundary wiring; clocks saved separately" },
         .{ .name = "files", .reason = "Stable snapshot owner bindings" },
         .{ .name = "state_file", .reason = "Host file path and I/O handles" },
+        .{
+            .name = "nv_mram",
+            .reason = "Host nonvolatile extra-MRAM backing handle; separate from debugger snapshots",
+        },
         .{ .name = "history", .reason = "Debugger rewind history retained" },
         .{ .name = "landing", .reason = "Input landing adapter wiring (slice 16)" },
         .{ .name = "landing_observer", .reason = "Input landing observer wiring (slice 16)" },

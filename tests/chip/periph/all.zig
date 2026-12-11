@@ -123,9 +123,11 @@ test {
     _ = @import("lvd/interlock_test.zig");
     _ = @import("lvd/lvd_test.zig");
     _ = @import("maci_test.zig");
+    _ = @import("mram/arc_test.zig");
     _ = @import("mram/code_test.zig");
     _ = @import("mram/entry_test.zig");
     _ = @import("mram/otp_test.zig");
+    _ = @import("mram/persist_test.zig");
     _ = @import("mipi/csi/short_test.zig");
     _ = @import("mipi/csi/csi_test.zig");
     _ = @import("mipi/dsi/link_test.zig");

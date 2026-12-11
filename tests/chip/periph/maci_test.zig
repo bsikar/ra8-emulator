@@ -113,3 +113,37 @@ test "reset puts the stream back to idle" {
     try std.testing.expectEqual(maci.State.idle, stream.state);
     try std.testing.expectEqual(@as(usize, 0), stream.declared);
 }
+
+test "status clear and forced stop commit in one byte" {
+    var stream = maci.Sequencer{};
+    try std.testing.expectEqual(maci.Step.commit, stream.byteWritten(maci.opcode.status_clear));
+    try std.testing.expectEqual(maci.Kind.status_clear, stream.kind);
+    try std.testing.expect(stream.complete());
+
+    stream.reset();
+    _ = stream.byteWritten(maci.opcode.program);
+    _ = stream.byteWritten(8);
+    stream.halfwordWritten(0x1234);
+    try std.testing.expectEqual(maci.Step.commit, stream.byteWritten(maci.opcode.forced_stop));
+    try std.testing.expectEqual(maci.Kind.forced_stop, stream.kind);
+    try std.testing.expect(stream.complete());
+}
+
+test "increment and read counter commands commit on the final trailer byte" {
+    var stream = maci.Sequencer{};
+    try std.testing.expectEqual(maci.Step.none, stream.byteWritten(maci.opcode.increment_counter));
+    try std.testing.expectEqual(maci.State.awaiting_final, stream.state);
+    try std.testing.expectEqual(maci.Step.commit, stream.byteWritten(maci.opcode.final));
+    try std.testing.expectEqual(maci.Kind.increment_counter, stream.kind);
+    try std.testing.expect(stream.complete());
+
+    stream.reset();
+    try std.testing.expectEqual(maci.Step.none, stream.byteWritten(maci.opcode.read_counter));
+    try std.testing.expectEqual(maci.Step.abandoned, stream.byteWritten(0x11));
+    try std.testing.expectEqual(maci.State.idle, stream.state);
+
+    try std.testing.expectEqual(maci.Step.none, stream.byteWritten(maci.opcode.read_counter));
+    try std.testing.expectEqual(maci.Step.commit, stream.byteWritten(maci.opcode.final));
+    try std.testing.expectEqual(maci.Kind.read_counter, stream.kind);
+    try std.testing.expect(stream.complete());
+}

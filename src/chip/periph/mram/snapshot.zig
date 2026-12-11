@@ -3,10 +3,12 @@
 //! programmed as sparse entries (snapshot/sparse.zig), one byte each, by
 //! ascending address.
 //!
-//! Not saved: `otp` (the cell map, rebuilt on load) and `memory` (the guest
-//! memory handle the board attaches). A load is two steps, so the board's
-//! section can read every half before it changes anything: `read` gives a
-//! `Staged` unit, and `install` puts it in place once its cells are built.
+//! Not saved: `otp` (the cell map, rebuilt on load), `memory` (the guest
+//! memory handle the board attaches), and `backing` (the host nonvolatile
+//! persistence hook, kept strictly separate from host-controlled debugger
+//! snapshots). A load is two steps, so the board's section can read every half
+//! before it changes anything: `read` gives a `Staged` unit, and `install`
+//! puts it in place once its cells are built.
 const std = @import("std");
 
 const fields = @import("ra8_snapshot").fields;
@@ -14,7 +16,7 @@ const Mram = @import("mram.zig").Mram;
 const otp = @import("otp.zig");
 const sparse = @import("ra8_snapshot").sparse;
 
-const wiring = .{ "otp", "memory" };
+const wiring = .{ "otp", "memory", "backing" };
 const Cells = sparse.List(1);
 pub const Map = std.AutoHashMap(u32, u8);
 

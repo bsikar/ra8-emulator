@@ -31,6 +31,7 @@ pub fn parse(payload: []const u8) Error!Parsed {
     var dummy_mram: mram_mod.Mram = undefined;
     dummy_mram.otp = undefined;
     dummy_mram.memory = null;
+    dummy_mram.backing = null;
     const staged_mram = try mram_snap.read(&cursor, &dummy_mram);
     if (!staged_mram.fits()) return Error.BadValue;
     var dummy_ctrl: xspi_mod.Xspi = undefined;
