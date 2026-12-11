@@ -1,4 +1,4 @@
-import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
+import { Injectable, NgZone, OnDestroy, computed, inject, signal } from '@angular/core';
 import {
   CAP_CUSTODIAN,
   Core,
@@ -19,6 +19,7 @@ function parseIsoRemainingSeconds(expiresAt: string | undefined): number {
 @Injectable({ providedIn: 'root' })
 export class CustodianStore implements OnDestroy {
   private readonly rpc = inject(RpcConnectionStore);
+  private readonly ngZone = inject(NgZone);
   private readonly subs = new Subscription();
   private countdownTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -37,15 +38,11 @@ export class CustodianStore implements OnDestroy {
     this.subs.add(this.rpc.custodianEvent$.subscribe(() => {
       if (this.hasCustodianCap()) void this.refreshOverview();
     }));
-    this.countdownTimer = setInterval(() => this.tickCountdown(), 1000);
   }
 
   public ngOnDestroy(): void {
     this.subs.unsubscribe();
-    if (this.countdownTimer !== null) {
-      clearInterval(this.countdownTimer);
-      this.countdownTimer = null;
-    }
+    this.stopCountdown();
   }
 
   public openDrawer(): void {
@@ -104,6 +101,7 @@ export class CustodianStore implements OnDestroy {
       const lease = await client.custodianTake({ boardId, durationSeconds, why, haltPreservedHuman });
       this.activeLease.set(lease);
       this.remainingSeconds.set(parseIsoRemainingSeconds(lease.expires_at) || durationSeconds);
+      this.startCountdown();
       this.takeoverBoard.set(null);
       await this.refreshOverview();
       this.rpc.pushToast(`Acquired lease on ${lease.board_id}`, 'neutral');
@@ -126,6 +124,7 @@ export class CustodianStore implements OnDestroy {
       const lease = await client.custodianExtend({ boardId, durationSeconds });
       this.activeLease.set(lease);
       this.remainingSeconds.set(parseIsoRemainingSeconds(lease.expires_at) || durationSeconds);
+      this.startCountdown();
       await this.refreshOverview();
       this.rpc.pushToast(`Extended lease on ${boardId}`, 'neutral');
       return true;
@@ -147,6 +146,7 @@ export class CustodianStore implements OnDestroy {
         if (this.activeLease()?.board_id === boardId) {
           this.activeLease.set(null);
           this.remainingSeconds.set(0);
+          this.stopCountdown();
         }
         await this.refreshOverview();
         this.rpc.pushToast(`Released lease on ${boardId}`, 'neutral');
@@ -207,12 +207,29 @@ export class CustodianStore implements OnDestroy {
     const lease = this.activeLease();
     if (!lease) {
       if (this.remainingSeconds() !== 0) this.remainingSeconds.set(0);
+      this.stopCountdown();
       return;
     }
     this.remainingSeconds.set(parseIsoRemainingSeconds(lease.expires_at));
   }
 
+  private startCountdown(): void {
+    if (this.countdownTimer !== null) return;
+    this.ngZone.runOutsideAngular(() => {
+      this.countdownTimer = setInterval(() => {
+        this.ngZone.run(() => this.tickCountdown());
+      }, 1000);
+    });
+  }
+
+  private stopCountdown(): void {
+    if (this.countdownTimer === null) return;
+    clearInterval(this.countdownTimer);
+    this.countdownTimer = null;
+  }
+
   private resetState(): void {
+    this.stopCountdown();
     this.boards.set([]);
     this.activeLease.set(null);
     this.drawerOpen.set(false);
