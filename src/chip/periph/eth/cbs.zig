@@ -1,7 +1,11 @@
-//! ETHA's credit-based shaper configuration and monitoring registers.
+//! ETHA's credit-based shaper configuration and monitoring registers
+//! (HUM Ch 32.3.4, 32.4.2.7-32.4.2.8).
 //!
 //! Configuration-change writes copy admin enable, increment, and upper-limit
-//! values into their operational mirrors. Credit evolution is not modeled.
+//! values into their operational mirrors when the port is in CONFIG or
+//! OPERATION mode; writes in DISABLE or RESET mode are ignored. EACGSM resets
+//! to 0xFF (all gates open, HUM Ch 32.3.4.8). Credit evolution is not modeled.
+const eth_mode = @import("mode.zig");
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
 
@@ -19,6 +23,7 @@ pub const off = struct {
     pub const span: u32 = gate_state + word_bytes - admin_enable;
     pub const increment_mask: u32 = 0x000f_ffff;
     pub const upper_limit_mask: u32 = 0x7fff_ffff;
+    pub const gate_state_reset: u32 = 0x0000_00ff;
 };
 
 pub const Cbs = struct {
@@ -30,9 +35,20 @@ pub const Cbs = struct {
     increment: [off.class_count]u32 = @splat(0),
     upper_limit: [off.class_count]u32 = @splat(off.upper_limit_mask),
     writes: u32 = 0,
+    refused_mode: u32 = 0,
+    mode: eth_mode.Mode = .disable,
 
     pub fn init(base: u32) Cbs {
         return .{ .base = base };
+    }
+
+    pub fn enterMode(self: *Cbs, mode: eth_mode.Mode) void {
+        self.mode = mode;
+        if (mode == .reset) {
+            self.enabled = 0;
+            self.increment = @splat(0);
+            self.upper_limit = @splat(off.upper_limit_mask);
+        }
     }
 
     pub fn read(self: *Cbs, address: u32, width: u3) u32 {
@@ -42,13 +58,17 @@ pub const Cbs = struct {
             off.admin_enable => self.admin_enabled,
             off.config_change => 0,
             off.oper_enable => self.enabled,
-            off.gate_state => 0,
+            off.gate_state => off.gate_state_reset,
             else => self.classWord(offset) orelse 0,
         };
         return lanes.part(whole, lanes.lane(relative), width);
     }
 
     pub fn write(self: *Cbs, address: u32, width: u3, value: u32) void {
+        if (self.mode != .config and self.mode != .operation) {
+            self.refused_mode +%= 1;
+            return;
+        }
         self.writes +%= 1;
         const relative = address -% self.base;
         const offset = lanes.word(relative);
@@ -61,7 +81,7 @@ pub const Cbs = struct {
     }
 
     pub fn quiet(self: *const Cbs) bool {
-        return self.writes == 0;
+        return self.writes == 0 and self.refused_mode == 0;
     }
 
     pub fn block(self: *Cbs) periph.Block {
@@ -90,7 +110,7 @@ pub const Cbs = struct {
             off.admin_enable => self.admin_enabled,
             off.config_change => 0,
             off.oper_enable => self.enabled,
-            off.gate_state => 0,
+            off.gate_state => off.gate_state_reset,
             else => self.classWord(offset) orelse 0,
         };
     }

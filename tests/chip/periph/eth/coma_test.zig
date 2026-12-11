@@ -51,3 +51,37 @@ test "the block puts RRC on the bus" {
     bus.write(0x403C_9004, 4, 1);
     try std.testing.expectEqual(@as(u32, 1), unit.resets);
 }
+
+test "RCEC sets bits monotonically and RCDC clears them" {
+    var unit: coma.Coma = .{};
+    const rcec_addr = reg(&unit, coma.off.rcec);
+    const rcdc_addr = reg(&unit, coma.off.rcdc);
+
+    // ACE0 without RCE keeps agent 0 internally disabled (HUM Ch 31.3.1.3).
+    unit.write(rcec_addr, 4, 1 << 0);
+    try std.testing.expect(!unit.clockEnabled());
+    try std.testing.expect(!unit.agentClockEnabled(0));
+
+    // Enabling RCE retains ACE0 and enables agent 0 without enabling agent 1.
+    unit.write(rcec_addr, 4, coma.bit.rce);
+    try std.testing.expect(unit.clockEnabled());
+    try std.testing.expect(unit.agentClockEnabled(0));
+    try std.testing.expect(!unit.agentClockEnabled(1));
+
+    // Writing 0 to RCEC does not clear enabled clocks.
+    unit.write(rcec_addr, 4, 0);
+    try std.testing.expect(unit.agentClockEnabled(0));
+
+    // RCDC clears individual agent clocks and reads back as 0.
+    unit.write(rcdc_addr, 4, 1 << 0);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(rcdc_addr, 4));
+    try std.testing.expect(unit.clockEnabled());
+    try std.testing.expect(!unit.agentClockEnabled(0));
+
+    // Re-enable ACE0 then clear RCE via RCDC.RCD; agent clock stops.
+    unit.write(rcec_addr, 4, 1 << 0);
+    try std.testing.expect(unit.agentClockEnabled(0));
+    unit.write(rcdc_addr, 4, coma.bit.rce);
+    try std.testing.expect(!unit.clockEnabled());
+    try std.testing.expect(!unit.agentClockEnabled(0));
+}

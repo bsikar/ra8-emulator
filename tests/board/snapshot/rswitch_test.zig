@@ -63,6 +63,7 @@ test "a load keeps the target's wiring" {
     try std.testing.expect(target.rswitch.gateway.fwpc.? == &fwpc_b);
     try std.testing.expect(target.rswitch.queues.mode.? == &mode_b);
     try std.testing.expect(target.rswitch.ports[0].domain == null);
+    try std.testing.expect(target.rswitch.ports[0].coma == null);
 }
 
 test "a missing or short section changes nothing" {

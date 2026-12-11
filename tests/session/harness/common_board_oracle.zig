@@ -149,7 +149,7 @@ fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.hx, .{"periph.uarts.channels.console"});
     h.autoExcept(board.raster, .{ "domain", "memory" });
     h.autoExcept(board.rswitch, .{
-        "ports.domain", "ports.mdio",          "gateway.fwpc",
+        "ports.domain", "ports.coma",          "ports.mdio",        "gateway.fwpc",
         "queues.mode",  "queues.rings.memory", "queues.rings.link",
     });
 }
