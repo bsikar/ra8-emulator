@@ -17,35 +17,25 @@
 //! p 308, Ch 8.2.4 p 305). Both rules, why only m channels are gated and
 //! why a standing bit is left alone, live in src/chip/periph/lvd/interlock.zig.
 //!
-//! THE FILTER DIVIDER IS LOCKED WHILE THE FILTER RUNS. FSAMP only takes a
-//! store while that channel's DFDIS is set (HUM Ch 8.2.4 p 305, Ch 8.2.5
-//! p 306). The rule, its citation, why a read-modify-write that carries the
-//! divider along unchanged is not a violation, and why the matching PVDLVL
-//! rule is not modelled yet, all live in src/chip/periph/lvd/field_lock.zig.
-//!
-//! Ported from board_periph_lvd.c on dev, which models the four status bytes
-//! and nothing else: it answers every PVDmSR read with MON = above and DET = 0
-//! whatever the firmware programmed, and absorbs every status write. So on dev
-//! a monitor that was never enabled still reports a healthy rail, a threshold
-//! programmed above the supply still reports a healthy rail, and a DET flag can
-//! never be observed to latch. The comparator is modelled here instead: the
-//! board presents a fixed 3.3 V rail, MON is the comparison against the
-//! programmed Vdet, and DET latches on a crossing the firmware caused.
+//! FIELD-WRITE GATES AND STABILIZATION. FSAMP requires DFDIS=1; PVDLVL rejects
+//! prohibited encodings and simultaneous PVDLVL+PVDE writes (HUM Ch 8.2.2 p 303);
+//! CMPE=1 before td(E-A) (20 us, Table 69.118) latches startup DET on m channels.
 
 const periph = @import("../registry.zig");
 
-/// The three stretches of SYSC this block claims (ra8_lvd_regs.h).
-pub const status_base: u32 = 0x4001_E0E0;
-pub const status_span: u32 = 0x4;
-pub const control_base: u32 = 0x4001_EA58;
-pub const control_span: u32 = 0x2C;
-pub const filter_base: u32 = 0x4001_EB20;
-pub const filter_span: u32 = 0x18;
+pub const status_base = regs.status_base;
+pub const status_span = regs.status_span;
+pub const control_base = regs.control_base;
+pub const control_span = regs.control_span;
+pub const filter_base = regs.filter_base;
+pub const filter_span = regs.filter_span;
 
 /// The supply the board model presents to every comparator. The EK-RA8D2 runs
 /// VCC at 3.3 V; there is no analog rail to sample in an instruction-stepped
 /// emulator, so this is the one number the whole block is measured against.
 pub const rail_millivolts: u16 = 3300;
+/// Maximum comparator stabilization delay td(E-A) from PVDE=1 to CMPE=1 (HUM Table 69.118).
+pub const stabilize_ns: u64 = 20_000;
 
 pub const field_lock = @import("field_lock.zig");
 
@@ -72,16 +62,18 @@ pub const Series = regs.Series;
 /// `above` stay untouched there.
 pub const Channel = struct {
     series: Series,
-    cmpcr: u8 = 0,
+    cmpcr: u8 = compare.reset,
     cr0: u8 = 0,
     cr1: u8 = 0,
     fcr: u8 = 0,
     det: bool = false,
     above: bool = false,
     live: bool = false,
+    stabilize_rem_ns: u64 = 0,
     crossings: u32 = 0,
     reserved_level: u32 = 0,
     refused_clears: u32 = 0,
+    premature_cmpe: u32 = 0,
     touched: bool = false,
 
     pub fn edge(self: *const Channel) Edge {
@@ -99,22 +91,27 @@ pub const Channel = struct {
     /// Enabling the detector establishes a baseline rather than counting as a
     /// crossing: the comparator output becomes valid, it does not transition.
     /// Only a later change of the result is a crossing.
-    fn evaluate(self: *Channel) void {
+    fn latchPremature(self: *Channel) void {
+        self.premature_cmpe +%= 1;
+        if (self.series == .monitor) self.det = true;
+    }
+
+    fn evaluate(self: *Channel, rail_mv: u16) void {
         const was_live = self.live;
         const was_above = self.above;
-        if (self.cmpcr & compare.enable == 0) {
+        const ready = (self.cmpcr & compare.enable != 0) and
+            (self.cr0 & control.cmpe != 0) and
+            (self.stabilize_rem_ns == 0);
+        if (!ready) {
             self.live = false;
             return;
         }
         const threshold = detectVoltage(self.cmpcr) orelse {
-            // HUM calls these encodings prohibited, so the comparator has no
-            // defined output. Reporting "no monitor" beats inventing one.
-            self.reserved_level +%= 1;
             self.live = false;
             return;
         };
         self.live = true;
-        self.above = rail_millivolts >= threshold;
+        self.above = rail_mv >= threshold;
         if (!was_live or self.above == was_above) return;
         self.crossings +%= 1;
         const wanted = switch (self.edge()) {
@@ -155,20 +152,14 @@ pub const Channel = struct {
     }
 };
 
-/// Which register a window offset names, and the channel it belongs to.
-const Slot = struct {
-    index: u2,
-    kind: Kind,
-
-    const Kind = enum { cr1, sr, cmpcr, cr0, fcr, pvdlr };
-};
-
 /// PVD1, PVD2, PVD4, PVD5 in that order; channels 0 and 3 are not on this part
 /// (HUM Ch 8.1 Table 8.1 p 300).
 pub const series_of = [4]Series{ .monitor, .monitor, .reset_only, .reset_only };
 
 pub const Lvd = struct {
     channels: [4]Channel,
+    rail_mv: u16 = rail_millivolts,
+    now_ns: u64 = 0,
     /// PVDLR.LOCK resets to 1, so the n channels are locked out of reset.
     locked: bool = true,
     unlock_spent: bool = false,
@@ -191,6 +182,28 @@ pub const Lvd = struct {
             if (!channel.quiet()) return false;
         }
         return self.dropped == 0 and self.fields.quiet() and self.bands.quiet();
+    }
+
+    pub fn setRail(self: *Lvd, millivolts: u16) void {
+        self.rail_mv = millivolts;
+        for (&self.channels) |*channel| {
+            channel.evaluate(self.rail_mv);
+        }
+    }
+
+    pub fn advanceTo(self: *Lvd, now_ns: u64) void {
+        const delta = now_ns -| self.now_ns;
+        if (now_ns > self.now_ns) self.now_ns = now_ns;
+        self.tickFor(delta);
+    }
+
+    pub fn tickFor(self: *Lvd, elapsed_ns: u64) void {
+        if (elapsed_ns == 0) return;
+        for (&self.channels) |*channel| {
+            if (channel.stabilize_rem_ns == 0) continue;
+            channel.stabilize_rem_ns -|= elapsed_ns;
+            if (channel.stabilize_rem_ns == 0) channel.evaluate(self.rail_mv);
+        }
     }
 
     pub fn read(self: *Lvd, address: u32, width: u3) u32 {
@@ -239,18 +252,43 @@ pub const Lvd = struct {
         switch (slot.kind) {
             .cr1 => channel.cr1 = value & irq.writable,
             .sr => channel.writeStatus(value),
-            .cmpcr => {
-                channel.cmpcr = value & (compare.level | compare.enable);
-                channel.evaluate();
-            },
-            .cr0 => {
-                const kept = self.fields.filter(channel.cr0, value);
-                channel.cr0 = self.bands.negate(channel.series, channel.fcr, channel.cr0, kept);
-                channel.evaluate();
-            },
+            .cmpcr => self.writeCompare(channel, value),
+            .cr0 => self.writeControl(channel, value),
             .fcr => channel.fcr = self.bands.band(channel.series, channel.cr0, value),
             .pvdlr => unreachable,
         }
+    }
+
+    fn writeCompare(self: *Lvd, channel: *Channel, value: u8) void {
+        switch (self.fields.compare(channel.cmpcr, value)) {
+            .prohibited_level => {
+                channel.reserved_level +%= 1;
+                return;
+            },
+            .locked_compare => return,
+            .accepted => {},
+        }
+        const was_en = channel.cmpcr & compare.enable != 0;
+        channel.cmpcr = value & (compare.level | compare.enable);
+        const now_en = channel.cmpcr & compare.enable != 0;
+        if (!was_en and now_en) {
+            channel.stabilize_rem_ns = stabilize_ns;
+            if (channel.cr0 & control.cmpe != 0) channel.latchPremature();
+        } else if (was_en and !now_en) {
+            channel.stabilize_rem_ns = 0;
+        }
+        channel.evaluate(self.rail_mv);
+    }
+
+    fn writeControl(self: *Lvd, channel: *Channel, value: u8) void {
+        const was_cmpe = channel.cr0 & control.cmpe != 0;
+        const kept = self.fields.filter(channel.cr0, value);
+        channel.cr0 = self.bands.negate(channel.series, channel.fcr, channel.cr0, kept);
+        const now_cmpe = channel.cr0 & control.cmpe != 0;
+        if (!was_cmpe and now_cmpe and (channel.cmpcr & compare.enable != 0) and channel.stabilize_rem_ns > 0) {
+            channel.latchPremature();
+        }
+        channel.evaluate(self.rail_mv);
     }
 
     /// PVDLR takes exactly one 0 after reset to release the n channels, and
@@ -292,70 +330,13 @@ pub const Lvd = struct {
     }
 };
 
-/// Where each channel's registers sit inside their window. The slots are not
-/// evenly spaced: PVD3 has a slot on the die and is not brought out on this
-/// part (HUM Ch 8.1 Table 8.1 p 300), so the gap between PVD2 and PVD4 is real.
-pub const cmpcr_offsets = [4]u32{ 0x00, 0x04, 0x0C, 0x10 };
-pub const cr0_offsets = [4]u32{ 0x18, 0x1C, 0x24, 0x28 };
-pub const fcr_offsets = [4]u32{ 0x00, 0x04, 0x0C, 0x10 };
-
-pub const Register = enum { cr1, sr, cmpcr, cr0, fcr };
-
-/// The absolute address of a register, for a firmware fixture or a test. CR1
-/// and SR only exist on the monitor channels, so asking an n channel for one
-/// is a programming error rather than an address.
-pub fn at(index: u2, register: Register) u32 {
-    const i: u32 = index;
-    return switch (register) {
-        .cr1 => status_base + 2 * i,
-        .sr => status_base + 2 * i + 1,
-        .cmpcr => control_base + cmpcr_offsets[index],
-        .cr0 => control_base + cr0_offsets[index],
-        .fcr => filter_base + fcr_offsets[index],
-    };
-}
-
-pub const pvdlr_at: u32 = filter_base + 0x14;
-
-/// Map an absolute address onto a register. The gaps inside each window are
-/// the channel-0 and channel-3 slots this part does not carry, and they read
-/// zero rather than aliasing a neighbour.
-fn decode(address: u32) ?Slot {
-    if (address >= status_base and address < status_base + status_span) {
-        const offset = address - status_base;
-        const index: u2 = @intCast(offset / 2);
-        return .{ .index = index, .kind = if (offset % 2 == 0) .cr1 else .sr };
-    }
-    if (address >= control_base and address < control_base + control_span) {
-        return decodeControl(address - control_base);
-    }
-    if (address >= filter_base and address < filter_base + filter_span) {
-        const offset = address - filter_base;
-        if (offset == 0x14) return .{ .index = 0, .kind = .pvdlr };
-        return switch (offset) {
-            0x00 => .{ .index = 0, .kind = .fcr },
-            0x04 => .{ .index = 1, .kind = .fcr },
-            0x0C => .{ .index = 2, .kind = .fcr },
-            0x10 => .{ .index = 3, .kind = .fcr },
-            else => null,
-        };
-    }
-    return null;
-}
-
-fn decodeControl(offset: u32) ?Slot {
-    return switch (offset) {
-        0x00 => .{ .index = 0, .kind = .cmpcr },
-        0x04 => .{ .index = 1, .kind = .cmpcr },
-        0x0C => .{ .index = 2, .kind = .cmpcr },
-        0x10 => .{ .index = 3, .kind = .cmpcr },
-        0x18 => .{ .index = 0, .kind = .cr0 },
-        0x1C => .{ .index = 1, .kind = .cr0 },
-        0x24 => .{ .index = 2, .kind = .cr0 },
-        0x28 => .{ .index = 3, .kind = .cr0 },
-        else => null,
-    };
-}
+pub const cmpcr_offsets = regs.cmpcr_offsets;
+pub const cr0_offsets = regs.cr0_offsets;
+pub const fcr_offsets = regs.fcr_offsets;
+pub const Register = regs.Register;
+pub const at = regs.at;
+pub const pvdlr_at = regs.pvdlr_at;
+const decode = regs.decode;
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *Lvd = @ptrCast(@alignCast(context));

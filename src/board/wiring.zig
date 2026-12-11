@@ -112,17 +112,24 @@ pub fn attachSharedPeripherals(self: *Board, memory: Guest) !void {
     try attachTransfers(self);
     self.dma = dmac.Dmac.init(&self.dma_module);
     self.dma.memory = memory.asInitiator(.dmac);
+    memory.store.sram_ecc = self.ecc.memoryHook();
     inline for (.{
-        self.checksum.block(),        self.dataops.block(),        self.accuracy.block(),
-        self.comparators.block(),     self.analog.block(),         self.shutoff.block(),
-        self.spi.block(),             self.ecc.block(),            self.audio.block(),
-        self.clock.block(),           self.can.block(0),           self.can.block(1),
-        self.lowpower.block(),        self.interval.block(),       boundary.linksBlock(self),
-        self.dma_module.block(),      self.dma.block(),            self.monitors.statusBlock(),
-        self.monitors.controlBlock(), self.monitors.filterBlock(), self.watchdog.block(),
-        self.heartbeat.block(),       self.causes.statusBlock(),   self.causes.causeBlock(),
+        self.checksum.block(),    self.dataops.block(),      self.accuracy.block(),
+        self.comparators.block(), self.analog.block(),       self.shutoff.block(),
+        self.spi.block(),         self.ecc.block(),          self.audio.block(),
+        self.clock.block(),       self.can.block(0),         self.can.block(1),
+        self.lowpower.block(),    self.interval.block(),     boundary.linksBlock(self),
+        self.dma_module.block(),  self.dma.block(),          self.watchdog.block(),
+        self.heartbeat.block(),   self.causes.statusBlock(), self.causes.causeBlock(),
     }) |b| {
         try self.bus.add(b);
+    }
+    inline for (.{
+        self.monitors.statusBlock(),
+        self.monitors.controlBlock(),
+        self.monitors.filterBlock(),
+    }) |b| {
+        try self.bus.add(boundary.monitorsBlock(self, b));
     }
 }
 

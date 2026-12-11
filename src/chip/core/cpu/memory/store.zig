@@ -11,6 +11,7 @@ const extra = @import("extra.zig");
 const Initiator = @import("initiator.zig").Initiator;
 const memory_map = @import("../../machine/memory.zig");
 const observer = @import("observer.zig");
+const sram_ecc = @import("sram_ecc.zig");
 
 pub const Error = error{OutOfMemory};
 pub const AccessError = error{Unmapped} || Error;
@@ -31,6 +32,7 @@ pub const Store = struct {
     port: ?external_port.Port = null,
     owns_port: bool = false,
     observer: ?*const observer.Observer = null,
+    sram_ecc: ?sram_ecc.Hook = null,
     fanout: code_lines.Fanout = .{},
     lender: ?*Store = null,
 
@@ -57,6 +59,7 @@ pub const Store = struct {
         if (lender) |first| {
             self.port = first.port;
             self.sdram_demand_zero = first.sdram_demand_zero;
+            self.sram_ecc = first.sram_ecc;
         }
         self.lender = lender;
         self.syncAliases();
@@ -98,6 +101,7 @@ pub const Store = struct {
         self.port = null;
         self.owns_port = false;
         self.observer = null;
+        self.sram_ecc = null;
         self.lender = null;
     }
 
@@ -177,7 +181,7 @@ pub const Store = struct {
             if (!entry.covers(address, len)) continue;
             if (!entry.perms.read) return null;
             const off = address - entry.base;
-            const bytes = sliceAt(self.pages[idx] orelse return null, off, len) orelse return null;
+            const bytes = sliceOf([]const u8, self.pages[idx] orelse return null, off, len) orelse return null;
             return .{ .base = entry.base, .offset = off, .bytes = bytes };
         }
         const aliases = self.map_desc.aliases[0..@min(self.map_desc.aliases.len, memory_map.max_aliases)];
@@ -186,7 +190,8 @@ pub const Store = struct {
             if (!alias.perms.read) return null;
             const off = address - alias.view;
             if (self.alias_pages[idx]) |b| {
-                return .{ .base = alias.of, .offset = off, .bytes = sliceAt(b, off, len) orelse return null };
+                const bytes = sliceOf([]const u8, b, off, len) orelse return null;
+                return .{ .base = alias.of, .offset = off, .bytes = bytes };
             }
             const hit = self.extra.locate(alias.of + off, len) orelse return null;
             return .{ .base = hit.base, .offset = hit.offset, .bytes = hit.bytes };
@@ -221,7 +226,7 @@ pub const Store = struct {
             if (!entry.covers(address, len)) continue;
             if (check_perm and !entry.perms.write) return null;
             const off = address - entry.base;
-            const bytes = sliceAtMut(self.pages[idx] orelse return null, off, len) orelse return null;
+            const bytes = sliceOf([]u8, self.pages[idx] orelse return null, off, len) orelse return null;
             return .{ .base = entry.base, .offset = off, .bytes = bytes };
         }
         const aliases = self.map_desc.aliases[0..@min(self.map_desc.aliases.len, memory_map.max_aliases)];
@@ -230,7 +235,7 @@ pub const Store = struct {
             if (check_perm and !alias.perms.write) return null;
             const off = address - alias.view;
             if (self.alias_pages[idx]) |b| {
-                return .{ .base = alias.of, .offset = off, .bytes = sliceAtMut(b, off, len) orelse return null };
+                return .{ .base = alias.of, .offset = off, .bytes = sliceOf([]u8, b, off, len) orelse return null };
             }
             const hit = self.extra.locateMut(alias.of + off, len) orelse return null;
             return .{ .base = hit.base, .offset = hit.offset, .bytes = hit.bytes };
@@ -244,7 +249,9 @@ pub const Store = struct {
             if (!port.readExternal(initiator, hit, into)) return AccessError.Unmapped;
             return;
         };
-        @memcpy(into, self.span(address, into.len) orelse return AccessError.Unmapped);
+        const hit = self.locate(address, into.len) orelse return AccessError.Unmapped;
+        if (sram_ecc.onRead(self, initiator, hit.base, hit.offset, into)) return;
+        @memcpy(into, hit.bytes);
     }
 
     pub fn write(self: *Store, initiator: Initiator, address: u32, bytes: []const u8) AccessError!void {
@@ -255,19 +262,14 @@ pub const Store = struct {
         return self.writeMode(initiator, address, bytes, false);
     }
 
-    fn writeMode(
-        self: *Store,
-        initiator: Initiator,
-        address: u32,
-        bytes: []const u8,
-        check_perm: bool,
-    ) AccessError!void {
+    fn writeMode(self: *Store, init_by: Initiator, address: u32, bytes: []const u8, check_perm: bool) AccessError!void {
         if (bytes.len == 0) return;
         if (self.port) |*port| if (port.geometry.locate(address, bytes.len)) |hit| {
-            return self.writeExternal(port, initiator, hit, bytes);
+            return self.writeExternal(port, init_by, hit, bytes);
         };
         const target = self.locateWritable(address, bytes.len, check_perm) orelse return AccessError.Unmapped;
-        self.hookBytes(initiator, target.base, target.offset, target.bytes, bytes);
+        if (sram_ecc.onWrite(self, init_by, target.base, target.offset, bytes)) return;
+        self.hookBytes(init_by, target.base, target.offset, target.bytes, bytes);
         @memcpy(target.bytes, bytes);
     }
 
@@ -341,6 +343,10 @@ pub const Store = struct {
         return if (self.lender) |first| first.trail() else self.observer;
     }
 
+    pub fn sramEcc(self: *const Store) ?sram_ecc.Hook {
+        return if (self.lender) |first| first.sramEcc() else self.sram_ecc;
+    }
+
     pub fn notifyCodeRanges(self: *const Store) void {
         const count = @min(self.map_desc.regions.len, memory_map.max_regions);
         for (self.map_desc.regions[0..count], self.owned[0..count]) |entry, mine| {
@@ -386,12 +392,7 @@ fn allocate(size: u32) Error![]u8 {
     return ptr[0..size];
 }
 
-fn sliceAt(bytes: []const u8, offset: usize, len: usize) ?[]const u8 {
-    if (offset > bytes.len or len > bytes.len - offset) return null;
-    return bytes[offset..][0..len];
-}
-
-fn sliceAtMut(bytes: []u8, offset: usize, len: usize) ?[]u8 {
+fn sliceOf(comptime T: type, bytes: T, offset: usize, len: usize) ?T {
     if (offset > bytes.len or len > bytes.len - offset) return null;
     return bytes[offset..][0..len];
 }
