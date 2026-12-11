@@ -39,12 +39,16 @@ test {
     _ = @import("host/workspace/path_test.zig");
     _ = @import("host/workspace/entry_test.zig");
     _ = @import("host/workspace/observe_test.zig");
+    _ = @import("host/workspace/ops_test.zig");
+    _ = @import("host/workspace/regex_test.zig");
     _ = @import("host/workspace/save_test.zig");
     _ = @import("host/workspace/scaffold_test.zig");
     _ = @import("host/workspace/registry_test.zig");
+    _ = @import("host/workspace/tree_search_test.zig");
     _ = @import("host/workspace/workspace_test.zig");
     _ = @import("interfaces/rpc/workspace_wire_test.zig");
     _ = @import("interfaces/rpc/workspace_watch_test.zig");
+    _ = @import("interfaces/rpc/workspace_files_test.zig");
     _ = @import("interfaces/rpc/workspace_test.zig");
     _ = @import("interfaces/cli/serve/main_test.zig");
     _ = @import("interfaces/cli/serve/flags_test.zig");

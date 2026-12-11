@@ -3,17 +3,28 @@ const std = @import("std");
 
 pub const entry = @import("entry.zig");
 pub const observation = @import("observe.zig");
+pub const ops = @import("ops.zig");
 pub const path = @import("path.zig");
+pub const regex = @import("regex.zig");
 pub const registry = @import("registry.zig");
 const saving = @import("save.zig");
 pub const scaffold = @import("scaffold.zig");
+pub const search_mod = @import("search.zig");
 pub const store = @import("store.zig");
+pub const tree_mod = @import("tree.zig");
 
+pub const CreateKind = ops.CreateKind;
 pub const CreateOptions = registry.CreateOptions;
 pub const Entry = entry.Entry;
+pub const Meta = entry.Meta;
 pub const OpenOptions = registry.OpenOptions;
 pub const Record = registry.Record;
 pub const Registry = registry.Registry;
+pub const SearchOptions = search_mod.Options;
+pub const SearchResult = search_mod.Result;
+pub const TextRead = ops.TextRead;
+pub const TreeOptions = tree_mod.Options;
+pub const TreeResult = tree_mod.Result;
 pub const Version = entry.Version;
 pub const max_file_bytes = 262_144;
 pub const max_page_entries = 64;
@@ -109,5 +120,38 @@ pub const Workspace = struct {
             count += 1;
         }
         return .{ .entries = entries[0..count], .more = false };
+    }
+
+    pub fn meta(self: *Workspace, name: []const u8) !Meta {
+        return ops.meta(self.dir, self.io, name);
+    }
+
+    pub fn readText(self: *Workspace, name: []const u8, offset: u64, into: []u8, reject_binary: bool) !TextRead {
+        return ops.readText(self.dir, self.io, name, offset, into, reject_binary);
+    }
+
+    pub fn createEntry(self: *Workspace, name: []const u8, kind: CreateKind, mkdir_p: bool) !Version {
+        return ops.createEntry(self.dir, self.io, name, kind, mkdir_p);
+    }
+
+    pub fn moveEntry(self: *Workspace, from: []const u8, to: []const u8, overwrite: bool) !Version {
+        return ops.moveEntry(self.dir, self.io, from, to, overwrite);
+    }
+
+    pub fn deleteEntry(self: *Workspace, name: []const u8, recursive: bool) !void {
+        return ops.deleteEntry(self.dir, self.io, name, recursive);
+    }
+
+    pub fn tree(self: *Workspace, allocator: std.mem.Allocator, opts: TreeOptions, json_out: []u8) !TreeResult {
+        return tree_mod.walk(allocator, self.dir, self.io, opts, json_out);
+    }
+
+    pub fn search(
+        self: *Workspace,
+        allocator: std.mem.Allocator,
+        opts: SearchOptions,
+        json_out: []u8,
+    ) !SearchResult {
+        return search_mod.run(allocator, self.dir, self.io, opts, json_out);
     }
 };

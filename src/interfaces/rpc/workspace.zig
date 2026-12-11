@@ -22,6 +22,13 @@ pub const routes = .{
     .{ @backingInt(wire.Method.list_workspaces), listWorkspaces },
     .{ @backingInt(wire.Method.detach), detach },
     .{ @backingInt(wire.Method.remove), remove },
+    .{ @backingInt(wire.Method.tree), tree },
+    .{ @backingInt(wire.Method.create_entry), createEntry },
+    .{ @backingInt(wire.Method.move_entry), moveEntry },
+    .{ @backingInt(wire.Method.delete_entry), deleteEntry },
+    .{ @backingInt(wire.Method.meta), meta },
+    .{ @backingInt(wire.Method.read_text), readText },
+    .{ @backingInt(wire.Method.search), search },
 };
 
 pub fn list(context: *Context, args: wire.List) rpc.Outcome(wire.Page) {
@@ -175,6 +182,137 @@ pub fn remove(context: *Context, args: wire.Id) rpc.Outcome(Ack) {
     return .{ .ok = .{ .accepted = 1 } };
 }
 
+pub fn tree(context: *Context, args: wire.Tree) rpc.Outcome(wire.TreePage) {
+    const root = context.workspace orelse return refuse(wire.TreePage, error.Unavailable);
+    var work: WorkAlloc = .init(context, host.tree_mod.max_json_bytes);
+    defer work.deinit();
+    const res = root.tree(work.allocator(), .{
+        .path = args.path,
+        .max_depth = args.max_depth,
+        .max_entries = args.max_entries,
+        .flags = args.flags,
+    }, work.json_out) catch |err| return refuse(wire.TreePage, err);
+    return .{
+        .ok = .{
+            .count = res.count,
+            .truncated = @intFromBool(res.truncated),
+            .entries = res.json,
+        },
+    };
+}
+
+pub fn createEntry(context: *Context, args: wire.CreateEntry) rpc.Outcome(wire.Version) {
+    const root = context.workspace orelse return refuse(wire.Version, error.Unavailable);
+    const ver = root.createEntry(
+        args.path,
+        args.kind,
+        args.mkdir_p != 0,
+    ) catch |err| return refuse(wire.Version, err);
+    return .{ .ok = ver };
+}
+
+pub fn moveEntry(context: *Context, args: wire.MoveEntry) rpc.Outcome(wire.Version) {
+    const root = context.workspace orelse return refuse(wire.Version, error.Unavailable);
+    const ver = root.moveEntry(
+        args.from,
+        args.to,
+        args.overwrite != 0,
+    ) catch |err| return refuse(wire.Version, err);
+    return .{ .ok = ver };
+}
+
+pub fn deleteEntry(context: *Context, args: wire.DeleteEntry) rpc.Outcome(Ack) {
+    const root = context.workspace orelse return refuse(Ack, error.Unavailable);
+    root.deleteEntry(args.path, args.recursive != 0) catch |err| return refuse(Ack, err);
+    return .{ .ok = .{ .accepted = 1 } };
+}
+
+pub fn meta(context: *Context, args: wire.Path) rpc.Outcome(wire.Meta) {
+    const root = context.workspace orelse return refuse(wire.Meta, error.Unavailable);
+    return .{ .ok = root.meta(args.path) catch |err| return refuse(wire.Meta, err) };
+}
+
+pub fn readText(context: *Context, args: wire.ReadText) rpc.Outcome(wire.TextContents) {
+    const root = context.workspace orelse return refuse(wire.TextContents, error.Unavailable);
+    if (context.scratch.len < wire.version_bytes or
+        args.length > host.max_file_bytes or
+        args.length > context.scratch.len - wire.version_bytes)
+    {
+        return refuse(wire.TextContents, error.TooLarge);
+    }
+    const found = root.readText(
+        args.path,
+        args.offset,
+        context.scratch[wire.version_bytes..][0..args.length],
+        args.reject_binary != 0,
+    ) catch |err| return refuse(wire.TextContents, err);
+    const version = wire.encodeVersion(
+        found.version,
+        context.scratch[0..wire.version_bytes],
+    ) catch |err| return refuse(wire.TextContents, err);
+    return .{
+        .ok = .{
+            .version = version,
+            .eof = @intFromBool(found.eof),
+            .binary = @intFromBool(found.binary),
+            .bytes = found.bytes,
+        },
+    };
+}
+
+pub fn search(context: *Context, args: wire.Search) rpc.Outcome(wire.SearchResult) {
+    const root = context.workspace orelse return refuse(wire.SearchResult, error.Unavailable);
+    var work: WorkAlloc = .init(context, host.search_mod.max_json_bytes);
+    defer work.deinit();
+    const res = root.search(work.allocator(), .{
+        .path = args.path,
+        .query = args.query,
+        .flags = args.flags,
+        .max_results = args.max_results,
+        .max_files = args.max_files,
+    }, work.json_out) catch |err| return refuse(wire.SearchResult, err);
+    return .{
+        .ok = .{
+            .file_count = res.file_count,
+            .match_count = res.match_count,
+            .searched_files = res.searched_files,
+            .skipped_binary = res.skipped_binary,
+            .truncated = @intFromBool(res.truncated),
+            .results = res.json,
+        },
+    };
+}
+
+const WorkAlloc = struct {
+    json_out: []u8,
+    arena: ?std.heap.ArenaAllocator = null,
+    fba: std.heap.FixedBufferAllocator = undefined,
+
+    fn init(context: *Context, max_json: usize) WorkAlloc {
+        if (context.gpa) |gpa| {
+            const cap = @min(context.scratch.len, max_json);
+            return .{
+                .json_out = context.scratch[0..cap],
+                .arena = std.heap.ArenaAllocator.init(gpa),
+            };
+        }
+        const cap = @min(context.scratch.len / 4, max_json);
+        return .{
+            .json_out = context.scratch[0..cap],
+            .fba = std.heap.FixedBufferAllocator.init(context.scratch[cap..]),
+        };
+    }
+
+    fn allocator(self: *WorkAlloc) std.mem.Allocator {
+        if (self.arena) |*a| return a.allocator();
+        return self.fba.allocator();
+    }
+
+    fn deinit(self: *WorkAlloc) void {
+        if (self.arena) |*a| a.deinit();
+    }
+};
+
 fn syncContext(context: *Context, reg: *host.Registry) void {
     project.forget(context);
     builds.forget(context);
@@ -217,7 +355,7 @@ fn refuse(comptime T: type, err: anyerror) rpc.Outcome(T) {
     const code: u16 = switch (err) {
         error.Unavailable => wire.codes.unavailable,
         error.InvalidPath, error.SymLinkLoop, error.NotDir, error.NoHome => wire.codes.invalid_path,
-        error.Conflict, error.WouldBlock => wire.codes.conflict,
+        error.Conflict, error.WouldBlock, error.PathAlreadyExists => wire.codes.conflict,
         error.TooLarge,
         error.NoSpaceLeft,
         error.WriteFailed,
@@ -225,10 +363,14 @@ fn refuse(comptime T: type, err: anyerror) rpc.Outcome(T) {
         error.TooManyWatches,
         error.TooManyEntries,
         error.TooManyWorkspaces,
+        error.OutOfMemory,
         => wire.codes.too_large,
         error.FileNotFound => wire.codes.not_found,
         error.InvalidWatch => wire.codes.invalid_watch,
         error.NotFile => wire.codes.not_file,
+        error.BinaryFile => wire.codes.binary_file,
+        error.InvalidPattern => wire.codes.invalid_pattern,
+        error.DirNotEmpty => wire.codes.not_empty,
         error.BadPage, error.BadOffset, error.InvalidName, error.InvalidId => return .{ .err = .bad_args },
         else => wire.codes.io,
     };

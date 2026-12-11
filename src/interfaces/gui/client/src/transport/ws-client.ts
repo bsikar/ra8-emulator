@@ -61,6 +61,28 @@ import {
   encodeWorkspaceWatch,
   encodeWorkspaceWrite,
 } from "../wire/workspace.js";
+import {
+  WorkspaceCreateEntryArgs,
+  WorkspaceDeleteEntryArgs,
+  WorkspaceMeta,
+  WorkspaceMoveEntryArgs,
+  WorkspaceReadTextArgs,
+  WorkspaceSearchArgs,
+  WorkspaceSearchResult,
+  WorkspaceTextContents,
+  WorkspaceTreeArgs,
+  WorkspaceTreePage,
+  decodeWorkspaceMeta,
+  decodeWorkspaceSearchResult,
+  decodeWorkspaceTextContents,
+  decodeWorkspaceTreePage,
+  encodeWorkspaceCreateEntry,
+  encodeWorkspaceDeleteEntry,
+  encodeWorkspaceMoveEntry,
+  encodeWorkspaceReadText,
+  encodeWorkspaceSearch,
+  encodeWorkspaceTree,
+} from "../wire/workspace-files.js";
 import { RA8RpcDebugClient } from "./ws-debug.js";
 
 /** Full RA8 Emulator WebSocket RPC Client (`0x0100..0x0193`). */
@@ -87,6 +109,42 @@ export class RA8RpcClient extends RA8RpcDebugClient {
 
   public workspaceUnwatch(id: number): Promise<boolean> {
     return this.ack(Method.WorkspaceUnwatch, encodeWorkspaceWatch(id));
+  }
+
+  public async workspaceTree(args: WorkspaceTreeArgs = {}): Promise<WorkspaceTreePage> {
+    return decodeWorkspaceTreePage(await this.call(Method.WorkspaceTree, encodeWorkspaceTree(args)));
+  }
+
+  public async workspaceCreateEntry(args: WorkspaceCreateEntryArgs): Promise<WorkspaceVersion> {
+    return decodeWorkspaceVersion(
+      await this.call(Method.WorkspaceCreateEntry, encodeWorkspaceCreateEntry(args))
+    );
+  }
+
+  public async workspaceMoveEntry(args: WorkspaceMoveEntryArgs): Promise<WorkspaceVersion> {
+    return decodeWorkspaceVersion(
+      await this.call(Method.WorkspaceMoveEntry, encodeWorkspaceMoveEntry(args))
+    );
+  }
+
+  public workspaceDeleteEntry(args: WorkspaceDeleteEntryArgs): Promise<boolean> {
+    return this.ack(Method.WorkspaceDeleteEntry, encodeWorkspaceDeleteEntry(args));
+  }
+
+  public async workspaceMeta(path: string): Promise<WorkspaceMeta> {
+    return decodeWorkspaceMeta(await this.call(Method.WorkspaceMeta, encodeWorkspacePath(path)));
+  }
+
+  public async workspaceReadText(args: WorkspaceReadTextArgs): Promise<WorkspaceTextContents> {
+    return decodeWorkspaceTextContents(
+      await this.call(Method.WorkspaceReadText, encodeWorkspaceReadText(args))
+    );
+  }
+
+  public async workspaceSearch(args: WorkspaceSearchArgs): Promise<WorkspaceSearchResult> {
+    return decodeWorkspaceSearchResult(
+      await this.call(Method.WorkspaceSearch, encodeWorkspaceSearch(args))
+    );
   }
 
   public async buildStart(args: BuildStartArgs): Promise<bigint> {
