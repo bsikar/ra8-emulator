@@ -41,6 +41,7 @@ const octaclk = @import("ra8_chip").periph.octaclk;
 const oscsf = @import("ra8_chip").periph.oscsf;
 const pdctr = @import("ra8_chip").periph.pdctr;
 const pll = @import("ra8_chip").periph.pll;
+const rsip = @import("ra8_chip").periph.rsip;
 const sd_card = @import("ra8_components").sd_card;
 const subclock = @import("ra8_chip").periph.subclock;
 const sysclk = @import("ra8_chip").periph.sysclk;
@@ -163,6 +164,7 @@ fn attachDualOnlyBlocks(self: *Board, memory: Guest) !void {
     self.trace.memory = memory;
     try self.bus.add(self.flash.block());
     try self.bus.add(self.cipher.block());
+    try self.bus.add(rsip.block());
     try self.options.attach(&self.bus, memory);
     if (self.desc().hasSecond()) try self.bus.add(self.second_core.block());
     try self.bus.add(self.memory_rates.block());

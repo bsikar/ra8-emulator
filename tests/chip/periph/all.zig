@@ -186,6 +186,7 @@ test {
     _ = @import("prcr_test.zig");
     _ = @import("registry_test.zig");
     _ = @import("reset_test.zig");
+    _ = @import("rsip_test.zig");
     _ = @import("riic/ack_test.zig");
     _ = @import("riic/reset_test.zig");
     _ = @import("riic/bus_test.zig");
