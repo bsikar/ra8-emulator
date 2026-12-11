@@ -33,6 +33,11 @@
           }
           from the workspace on disk? This action cannot be undone.
         </p>
+        @if (dirtyAffectedPaths().length > 0) {
+          <p class="dlg-error" data-testid="explorer-delete-dirty-warning">
+            Unsaved edits will be lost in: <span class="mono">{{ dirtyAffectedPaths().join(', ') }}</span>
+          </p>
+        }
         @if (errorText(); as err) {
           <div class="dlg-error mono" role="alert" data-testid="explorer-dialog-error">{{ err }}</div>
         }
@@ -80,11 +85,6 @@
           </label>
           @if (errorText(); as err) {
             <div class="dlg-error mono" role="alert" data-testid="explorer-dialog-error">{{ err }}</div>
-          }
-          @if (dirtyAffectedPaths().length > 0) {
-            <p class="dlg-error" data-testid="explorer-delete-dirty-warning">
-              Unsaved edits will be lost in: <span class="mono">{{ dirtyAffectedPaths().join(', ') }}</span>
-            </p>
           }
           <div class="dlg-actions">
             <app-tonal-button

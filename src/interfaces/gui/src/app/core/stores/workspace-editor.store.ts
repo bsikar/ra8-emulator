@@ -214,7 +214,8 @@ export class WorkspaceEditorStore {
     }
     this.patchTab(tab.path, { saving: true, saveError: null });
     try {
-      const nextVersion = await client.workspaceWrite({ path: tab.path, expected: force ? undefined : tab.version, bytes });
+      const expected = force ? (await client.workspaceReadText({ path: tab.path, offset: 0n, length: 1, rejectBinary: false })).version : tab.version;
+      const nextVersion = await client.workspaceWrite({ path: tab.path, expected, bytes });
       this.patchTab(tab.path, { saving: false, dirty: false, savedContent: tab.content, sizeBytes: bytes.length, version: nextVersion, saveError: null, lastSavedIso: new Date().toISOString() });
       this.rpc.pushToast(`Saved ${tab.path}`);
       return true;
