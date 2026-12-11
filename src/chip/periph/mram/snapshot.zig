@@ -73,5 +73,5 @@ pub fn read(cursor: *fields.Cursor, live: *const Mram) fields.Error!Staged {
 }
 
 fn inWindow(address: u32) bool {
-    return address >= otp.window.lo and address < otp.window.hi + otp.window.program_bytes;
+    return otp.window.holdsByte(address);
 }

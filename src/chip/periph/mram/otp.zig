@@ -30,14 +30,15 @@ pub const window = struct {
     pub const program_bytes: u32 = 16;
     /// What an unprogrammed cell holds.
     pub const erased: u8 = 0xFF;
-    /// Non-Secure alias offset for PBPS (HUM Table 59.15 p 3592).
-    const ns_pbps_lo: u32 = 0x12E1_7780;
-    const ns_pbps_hi: u32 = 0x12E1_77F0;
-    const ns_offset: u32 = 0x1000_0000;
+    /// Non-Secure alias for PBPS (HUM Table 59.15 p 3592).
+    pub const ns_pbps_lo: u32 = 0x12E1_7780;
+    pub const ns_pbps_last: u32 = 0x12E1_77FF;
+    pub const ns_pbps_size: u32 = ns_pbps_last - ns_pbps_lo + 1;
+    pub const ns_offset: u32 = 0x1000_0000;
 
     /// Fold the Non-Secure PBPS alias onto its canonical Secure address.
     pub fn canonical(address: u32) u32 {
-        if (inRange(address, ns_pbps_lo, ns_pbps_hi)) return address - ns_offset;
+        if (inRange(address, ns_pbps_lo, ns_pbps_last)) return address - ns_offset;
         return address;
     }
 
@@ -46,6 +47,12 @@ pub const window = struct {
         const target = canonical(address);
         if (target % program_bytes != 0) return false;
         return isTarget(target);
+    }
+
+    /// Whether a single byte address falls inside any Table 59.15 OTP target unit.
+    pub fn holdsByte(address: u32) bool {
+        const target = canonical(address);
+        return isTarget(target & ~(program_bytes - 1));
     }
 
     /// HUM Ch 59.7.1 Table 59.10 pp 3584-3585: OTP areas with ECC

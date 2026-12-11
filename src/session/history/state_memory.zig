@@ -8,6 +8,7 @@ const elf = @import("ra8_board").image.elf;
 const external_port = @import("ra8_chip").core.cpu.memory.external_port;
 const memmap = @import("ra8_chip").core.memmap;
 const option_window = @import("ra8_chip").periph.mram.option_window;
+const otp_window = @import("ra8_chip").periph.mram.otp.window;
 
 pub const page: u32 = 0x1000;
 pub const max_regions: usize = 48;
@@ -78,7 +79,7 @@ pub fn canonical(address: u32) u32 {
     {
         return address - memmap.ns_offset;
     }
-    return address;
+    return otp_window.canonical(address);
 }
 
 fn hasNsAlias(canon: u32) bool {
@@ -89,7 +90,7 @@ fn hasNsAlias(canon: u32) bool {
 
 /// The byte value a backing cell holds before any image segment writes it.
 pub fn resetByte(canon: u32) u8 {
-    if (canon >= option_window.span.base and canon < option_window.span.end) return 0xFF;
+    if (option_window.isMapped(canon)) return 0xFF;
     if (canon >= ospi_base and canon < ospi_base + ospi_max) return 0xFF;
     return 0;
 }
@@ -238,8 +239,7 @@ pub const Mask = struct {
 
     fn zeroPageClean(self: Mask, base: u32, size: u32) bool {
         const canon = canonical(base);
-        const end: u64 = @as(u64, canon) + size;
-        if (canon < option_window.span.end and end > option_window.span.base) return false;
+        if (option_window.overlapsMapped(canon, size)) return false;
         if (self.a) |img| if (overlapsLoaded(img, canon, size)) return false;
         return true;
     }

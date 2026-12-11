@@ -123,7 +123,7 @@ fn decodeEntries(cells: *otp.Cells, bytes: []const u8, pos: *usize, count: u32) 
 }
 
 fn inOtpWindow(address: u32) bool {
-    return address >= otp.window.lo and address < otp.window.hi + otp.window.program_bytes;
+    return otp.window.holdsByte(address);
 }
 
 fn writeU32(buf: []u8, pos: *usize, value: u32) void {

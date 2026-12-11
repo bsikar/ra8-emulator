@@ -242,6 +242,13 @@ pub const ra8_aliases = [_]Alias{
         .of = memmap.sdram_base,
         .size = memmap.ns_sdram_end - memmap.ns_sdram_base,
     },
+    .{
+        .name = "NS PBPS",
+        .view = 0x12E1_7780,
+        .of = 0x02E1_7780,
+        .size = 0x80,
+        .perms = .{ .read = true, .write = false, .exec = false },
+    },
 };
 
 pub const ra8_mmio = [_]MmioWindow{
