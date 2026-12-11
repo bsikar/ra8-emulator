@@ -264,3 +264,24 @@ test "a dropped store leaves the port loud even though nothing else moved" {
     port.ethaWrite(regs.cluster.etha0 + regs.etha.eamc, 4, 2);
     try std.testing.expect(!port.quiet());
 }
+
+test "COMA agent clock gates ETHA APB writes per port while keeping APB reads open" {
+    var coma_unit: eth.coma.Coma = .{};
+    var p0 = portZero();
+    var p1 = eth.Port.init(regs.cluster.etha1, regs.cluster.rmac1);
+    p0.coma = &coma_unit;
+    p1.coma = &coma_unit;
+
+    // With RCEC=0, APB reads still report DISABLE (1) while EAMC=CONFIG is dropped.
+    p0.ethaWrite(regs.cluster.etha0 + regs.etha.eamc, 4, 2);
+    try std.testing.expectEqual(@as(u32, 1), p0.ethaRead(regs.cluster.etha0 + regs.etha.eams, 4));
+    try std.testing.expectEqual(@as(u32, 1), p0.dropped_unclocked);
+
+    // Enable RCE + ACE0 only: port 0 enters CONFIG while port 1 stays blocked.
+    coma_unit.write(regs.cluster.coma + eth.coma.off.rcec, 4, eth.coma.bit.rce | (1 << 0));
+    p0.ethaWrite(regs.cluster.etha0 + regs.etha.eamc, 4, 2);
+    p1.ethaWrite(regs.cluster.etha1 + regs.etha.eamc, 4, 2);
+    try std.testing.expectEqual(@as(u32, 2), p0.ethaRead(regs.cluster.etha0 + regs.etha.eams, 4));
+    try std.testing.expectEqual(@as(u32, 1), p1.ethaRead(regs.cluster.etha1 + regs.etha.eams, 4));
+    try std.testing.expectEqual(@as(u32, 1), p1.dropped_unclocked);
+}

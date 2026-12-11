@@ -1,16 +1,13 @@
-//! COMA's bring-up words (RA8EMU-291 slice 3): RIC, RRC and RCEC at the
-//! base of the common agent, 0x403C_9000.
+//! COMA's bring-up registers: RIPV (RIC), RRC, RCEC, and RCDC at the base of
+//! the common agent, 0x403C_9000 (HUM Ch 31.3.1.1-31.3.1.4).
 //!
-//! Offsets and bits are the firmware's ra8_coma_offset_t / ra8_coma_bit_t
-//! (ra8_ether_regs.h): RIC +0x000, RRC +0x004 (RR bit 0), RCEC +0x008
-//! (RCE bit 16, ACE bits 6:0). The same header's r_coma_regs_t names these
-//! offsets CTRL/STS/IE; the driver writes them through the enum, so that is
-//! the layout modelled. CABPIRM at +0x140 stays in gateway.zig's Pool.
+//! RRC.RR resets the switch IP; rising edges are counted. RCEC enables the
+//! switch clock (RCE, bit 16) and per-agent clocks (ACEi, bits 2:0, with
+//! firmware also writing bits 6:0) via write-1-to-set semantics. RCDC clears
+//! the corresponding RCEC bits when written with 1 and reads back as 0.
 //!
-//! RRC.RR resets the switch IP. The driver pulses it (1, then 0) before
-//! enabling the clocks; the model counts each rising edge and holds the word
-//! as written. Nothing else in the cluster is reset by it. RIC and RCEC read
-//! back what was written.
+//! Per HUM Ch 31.3.1.3, ETHA and GWCA have APB read access but no APB write
+//! access while their agent clock is stopped (RCEC.RCE == 0 or RCEC.ACEi == 0).
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
 const regs = @import("regs.zig");
@@ -19,7 +16,8 @@ pub const off = struct {
     pub const ric: u32 = 0x000;
     pub const rrc: u32 = 0x004;
     pub const rcec: u32 = 0x008;
-    pub const span: u32 = 0x00C;
+    pub const rcdc: u32 = 0x00C;
+    pub const span: u32 = 0x010;
 };
 
 pub const bit = struct {
@@ -44,19 +42,37 @@ pub const Coma = struct {
         return self.words[2] & bit.rce != 0;
     }
 
+    /// Whether agent `agent` (0 = ETHA0, 1 = ETHA1, 2 = GWCA0) is clocked.
+    /// Both RCEC.RCE and RCEC.ACEi must be set (HUM Ch 31.3.1.3).
+    pub fn agentClockEnabled(self: *const Coma, agent: u5) bool {
+        return self.clockEnabled() and (self.words[2] & (@as(u32, 1) << agent) != 0);
+    }
+
     pub fn read(self: *Coma, address: u32, width: u3) u32 {
         const offset = address -% self.base;
         if (offset >= off.span) return 0;
-        return lanes.part(self.words[offset / 4], offset & 0x3, width);
+        const word_off = lanes.word(offset);
+        const whole: u32 = if (word_off == off.rcdc) 0 else self.words[word_off / 4];
+        return lanes.part(whole, offset & 0x3, width);
     }
 
     pub fn write(self: *Coma, address: u32, width: u3, value: u32) void {
         const offset = address -% self.base;
         if (offset >= off.span) return;
         self.writes +%= 1;
-        const slot = &self.words[offset / 4];
-        const next = lanes.merge(slot.*, offset & 0x3, width, value);
-        if (offset / 4 == off.rrc / 4 and slot.* & bit.rr == 0 and next & bit.rr != 0) self.resets += 1;
+        const word_off = lanes.word(offset);
+        const lane = offset & 0x3;
+        if (word_off == off.rcdc) {
+            self.words[2] &= ~lanes.merge(0, lane, width, value);
+            return;
+        }
+        if (word_off == off.rcec) {
+            self.words[2] |= lanes.merge(0, lane, width, value) & (bit.rce | bit.ace_mask);
+            return;
+        }
+        const slot = &self.words[word_off / 4];
+        const next = lanes.merge(slot.*, lane, width, value);
+        if (word_off == off.rrc and slot.* & bit.rr == 0 and next & bit.rr != 0) self.resets += 1;
         slot.* = next;
     }
 

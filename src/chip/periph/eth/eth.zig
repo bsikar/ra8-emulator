@@ -84,14 +84,21 @@ pub const Port = struct {
     cbs_regs: eth_cbs.Cbs = .{ .base = 0 },
     /// The ESWM power domain, or null for a port nothing gated.
     domain: ?*const pdctr.Pdctr = null,
+    /// COMA clock-enable block, or null for a port with no agent-clock gate.
+    coma: ?*const coma.Coma = null,
+    /// Agent clock bit index in COMA.RCEC.ACEi (0 = ETHA0, 1 = ETHA1).
+    agent_index: u5 = 0,
     /// Stores dropped, and reads served as zero, with the domain gated off.
     dropped_unpowered: u32 = 0,
+    /// ETHA writes dropped while COMA.RCEC keeps this agent's clock stopped.
+    dropped_unclocked: u32 = 0,
     dark_reads: u32 = 0,
 
     pub fn init(etha_base: u32, rmac_base: u32) Port {
         return .{
             .etha_base = etha_base,
             .rmac_base = rmac_base,
+            .agent_index = if (etha_base == regs.cluster.etha1) 1 else 0,
             .tas_ram = eth_tas.Tas.init(etha_base),
             .cbs_regs = eth_cbs.Cbs.init(etha_base),
         };
@@ -103,6 +110,14 @@ pub const Port = struct {
     fn powered(self: *const Port) bool {
         const domain = self.domain orelse return true;
         return domain.powered();
+    }
+
+    /// Whether COMA.RCEC clocks this agent (RCE and ACEi both set). When the
+    /// agent clock is stopped, ETHA still serves APB reads while dropping APB
+    /// writes (HUM Ch 31.3.1.3).
+    fn clocked(self: *const Port) bool {
+        const unit = self.coma orelse return true;
+        return unit.agentClockEnabled(self.agent_index);
     }
 
     /// A read reaching a dark window: zero, and counted. Separated from the
@@ -128,6 +143,10 @@ pub const Port = struct {
             self.dropped_unpowered +%= 1;
             return;
         }
+        if (!self.clocked()) {
+            self.dropped_unclocked +%= 1;
+            return;
+        }
         const offset = address -% self.etha_base;
         // EAMS is the machine's own to report. A store there moves nothing.
         if (lanes.word(offset) != regs.etha.eamc) return;
@@ -138,6 +157,7 @@ pub const Port = struct {
         const asked = lanes.merge(self.mode.status(), at, width, value);
         self.mode.command(asked & regs.etha.opc_mask);
         self.tas_ram.enterMode(self.mode.mode);
+        self.cbs_regs.enterMode(self.mode.mode);
     }
 
     pub fn tasRead(self: *Port, address: u32, width: u3) u32 {
@@ -148,6 +168,10 @@ pub const Port = struct {
     pub fn tasWrite(self: *Port, address: u32, width: u3, value: u32) void {
         if (!self.powered()) {
             self.dropped_unpowered +%= 1;
+            return;
+        }
+        if (!self.clocked()) {
+            self.dropped_unclocked +%= 1;
             return;
         }
         self.tas_ram.write(address, width, value);
@@ -161,6 +185,10 @@ pub const Port = struct {
     pub fn cbsWrite(self: *Port, address: u32, width: u3, value: u32) void {
         if (!self.powered()) {
             self.dropped_unpowered +%= 1;
+            return;
+        }
+        if (!self.clocked()) {
+            self.dropped_unclocked +%= 1;
             return;
         }
         self.cbs_regs.write(address, width, value);
@@ -213,7 +241,7 @@ pub const Port = struct {
     pub fn quiet(self: *const Port) bool {
         return self.mode.quiet() and self.mac.quiet() and
             self.tas_ram.quiet() and self.cbs_regs.quiet() and
-            self.dropped_unpowered == 0 and self.dark_reads == 0;
+            self.dropped_unpowered == 0 and self.dropped_unclocked == 0 and self.dark_reads == 0;
     }
 
     pub fn ethaBlock(self: *Port) periph.Block {

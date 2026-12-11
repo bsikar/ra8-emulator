@@ -18,6 +18,7 @@ pub const Error = file.Error || fields.Error || error{Missing};
 
 const skip: []const []const u8 = &.{
     "ports.domain",
+    "ports.coma",
     "ports.mdio",
     "gateway.fwpc",
     "queues.mode",

@@ -52,9 +52,10 @@ pub const Rswitch = struct {
     ) periph.Error!void {
         for (&self.ports, &self.phys) |*port, *phy| {
             port.mdio = phy.mdio();
-            // The whole cluster sits in the ESWM power domain, so every port
-            // asks the same one before it answers.
+            // The whole cluster sits in the ESWM power domain, and COMA.RCEC
+            // gates each ETHA agent's APB writes until RCE and ACEi are set.
             port.domain = domain;
+            port.coma = &self.coma;
             try bus.add(port.ethaBlock());
             try bus.add(port.cbsBlock());
             try bus.add(port.tasBlock());
