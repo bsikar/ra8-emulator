@@ -38,9 +38,11 @@ export function syncHiDpiCanvas(
   cssHeight: number,
   explicitDpr?: number
 ): HiDpiCanvasMetrics {
-  const dpr = resolveDevicePixelRatio(explicitDpr);
+  const rawDpr = resolveDevicePixelRatio(explicitDpr);
   const safeCssW = Math.max(1, Math.round(cssWidth));
   const safeCssH = Math.max(1, Math.round(cssHeight));
+  const maxDim = Math.max(safeCssW, safeCssH);
+  const dpr = maxDim * rawDpr > 4096 ? Math.max(1, 4096 / maxDim) : rawDpr;
   const widthPx = Math.max(1, Math.round(safeCssW * dpr));
   const heightPx = Math.max(1, Math.round(safeCssH * dpr));
   if (canvas.width !== widthPx) canvas.width = widthPx;

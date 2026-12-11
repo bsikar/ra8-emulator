@@ -12,7 +12,7 @@
 
 .settings-dialog {
   width: min(860px, 100%);
-  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 32px);
   background: var(--es-container);
   border: 1px solid var(--es-border);
   border-radius: var(--es-radius-xl);
@@ -56,7 +56,7 @@
   flex-direction: column;
   gap: 12px;
   overflow-y: auto;
-  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 32px);
 }
 
 .pane-head {
@@ -234,9 +234,20 @@
 }
 
 .settings-foot {
+  position: sticky;
+  bottom: 0;
+  background: var(--es-container);
   margin-top: auto;
-  padding-top: 12px;
+  padding: 12px 0 4px;
   border-top: 1px solid var(--es-divider);
+}
+
+@media (max-width: 720px) {
+  .settings-dialog { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .settings-nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--es-border); padding: 10px 12px; }
+  .nav-btn { white-space: nowrap; border-left: 0; border-bottom: 2px solid transparent; border-radius: var(--es-radius); }
+  .nav-btn.is-active { border-bottom-color: var(--es-signal-cursor); }
+  .settings-body { padding: 14px 16px; max-height: none; }
 }
 
 .foot-left,
