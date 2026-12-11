@@ -169,6 +169,7 @@ pub fn build(allocator: std.mem.Allocator) Board {
 /// `self.bus`. Keeps snapshots, display hosts, reports, and boundary ticks
 /// free of uninitialized fields on non-RA8 machines.
 pub fn seed(self: *Board, memory: Guest) void {
+    self.cpu0 = memory;
     self.backup = bkup.Bkup.init(&self.protection);
     self.battery_switch = bkup.pcr1.Pcr1.init(&self.protection);
     self.fcache = fcache.Fcache.init(&self.protection);
