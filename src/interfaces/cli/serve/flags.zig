@@ -75,7 +75,6 @@ fn parseTransport(flags: *ParsedFlags, argv: []const []const u8, at: *usize) Fla
 
 fn parseAccess(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
     const idx = at.*;
-    const valued = idx + 1 < argv.len;
     if (std.mem.eql(u8, argv[idx], "--discover") and !flags.discover) {
         flags.discover = true;
     } else if (std.mem.eql(u8, argv[idx], "--profile-folded") and !flags.folded) {
@@ -84,7 +83,16 @@ fn parseAccess(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagSt
         flags.allow_state = true;
     } else if (std.mem.eql(u8, argv[idx], "--allow-shell") and !flags.allow_shell) {
         flags.allow_shell = true;
-    } else if (std.mem.eql(u8, argv[idx], "--auth-token") and flags.auth_token == null and valued) {
+    } else {
+        return parseAccessValues(flags, argv, at);
+    }
+    return .taken;
+}
+
+fn parseAccessValues(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
+    const idx = at.*;
+    const valued = idx + 1 < argv.len;
+    if (std.mem.eql(u8, argv[idx], "--auth-token") and flags.auth_token == null and valued) {
         at.* += 1;
         if (argv[at.*].len == 0) return .bad;
         flags.auth_token = argv[at.*];
