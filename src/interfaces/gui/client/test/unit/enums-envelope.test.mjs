@@ -37,9 +37,11 @@ function registerEnumTests(suite) {
 
   suite.test("Method defines all 64 session opcodes (0x0100..0x013F) plus backend and lifecycle opcodes", () => {
     const numeric = Object.values(Method).filter((v) => typeof v === "number");
-    assert.equal(numeric.length, 107);
-    assert.equal(Method.LabelSet, 0x01a6);
-    assert.equal(Method.LocalLabelSet, 0x01a7);
+    assert.equal(numeric.length, 113);
+    assert.equal(Method.StepBack, 0x01a2);
+    assert.equal(Method.TargetFlashBegin, 0x0194);
+    assert.equal(Method.TargetFlashReceipt, 0x0197);
+    assert.equal(Method.SetProfileFolded, 0x01aa);
     assert.equal(Method.BookmarkSet, 0x01a8);
     assert.equal(Method.RewindViewportQuery, 0x01a9);
     assert.equal(Method.Load, 0x0100);
@@ -70,6 +72,9 @@ function registerEnumTests(suite) {
     assert.equal(Method.TargetsList, 0x0190);
     assert.equal(Method.TargetsPerform, 0x0193);
   });
+}
+
+function registerCapabilityAndTopicTests(suite) {
 
   suite.test("Capabilities and ErrorCode cover 0x0150..0x0197 and CAP_TRANSPORT..CAP_TARGETS", () => {
     assert.equal(CAP_TRANSPORT, 1 << 15);
@@ -101,14 +106,15 @@ function registerEnumTests(suite) {
     assert.equal(ErrorCode.TargetsFailed, 0x0197);
   });
 
-  suite.test("all 10 Topic codes (0x0100..0x0106, 0x0180..0x0182) are defined", () => {
+  suite.test("all 11 Topic codes (0x0100..0x0106, 0x0180..0x0183) are defined", () => {
     const topics = Object.values(Topic).filter((v) => typeof v === "number");
-    assert.equal(topics.length, 10);
+    assert.equal(topics.length, 11);
     assert.equal(Topic.Stop, 0x0100);
     assert.equal(Topic.Transport, 0x0106);
     assert.equal(Topic.WorkspaceChanged, 0x0180);
     assert.equal(Topic.BuildEvent, 0x0181);
     assert.equal(Topic.BuildCompleted, 0x0182);
+    assert.equal(Topic.TargetProgress, 0x0183);
   });
 }
 
@@ -158,5 +164,6 @@ function registerEnvelopeTests(suite) {
 
 export function run(suite) {
   registerEnumTests(suite);
+  registerCapabilityAndTopicTests(suite);
   registerEnvelopeTests(suite);
 }
