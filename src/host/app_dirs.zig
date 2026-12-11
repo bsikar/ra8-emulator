@@ -24,15 +24,18 @@ pub const names = struct {
     /// parent too, so the two leaves differ.
     pub const kept = "kept_history";
     pub const runtime = "runtime";
+    pub const workspaces = "workspaces";
     /// Under `$RA8_HISTORY_DIR` and `$RA8_HISTORY_KEPT_DIR`, so an override
     /// that names a directory the user already uses never becomes a root.
     pub const override = "ra8_history";
     pub const kept_override = "ra8_history_kept";
+    pub const workspaces_override = "ra8_workspaces";
 };
 
 pub const variables = struct {
     pub const history = "RA8_HISTORY_DIR";
     pub const kept = "RA8_HISTORY_KEPT_DIR";
+    pub const workspaces = "RA8_WORKSPACES_DIR";
 };
 
 pub const Error = error{ NoHome, RelativePath } || std.mem.Allocator.Error;
@@ -87,6 +90,26 @@ pub fn runtime(allocator: std.mem.Allocator, env: *const Env, platform: Platform
     const base = try cache(allocator, env, platform);
     defer allocator.free(base);
     return join(allocator, platform, &.{ base, names.app, names.runtime });
+}
+
+/// The persistent workspace registry root: `$RA8_WORKSPACES_DIR/ra8_workspaces`,
+/// else `ra8_emulator/workspaces` under the user's data directory.
+pub fn workspaces(allocator: std.mem.Allocator, env: *const Env, platform: Platform) Error![]u8 {
+    if (try given(
+        env,
+        variables.workspaces,
+        platform,
+    )) |base| return join(
+        allocator,
+        platform,
+        &.{
+            base,
+            names.workspaces_override,
+        },
+    );
+    const base = try data(allocator, env, platform);
+    defer allocator.free(base);
+    return join(allocator, platform, &.{ base, names.app, names.workspaces });
 }
 
 fn cache(allocator: std.mem.Allocator, env: *const Env, platform: Platform) Error![]u8 {
