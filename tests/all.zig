@@ -160,6 +160,7 @@ test {
     _ = @import("chip/core/long_shift_test.zig");
     _ = @import("chip/core/memmap_test.zig");
     _ = @import("board/sizing/sweep_test.zig");
+    _ = @import("board/sizing/nmt_test.zig");
     _ = @import("board/image/pages_test.zig");
     _ = @import("chip/core/part/part_test.zig");
     _ = @import("chip/core/part/cores_test.zig");

@@ -143,7 +143,6 @@
     {"count": 1, "fingerprint": "5df015562a033de048f9f82c4d36084021881cd7fe76e42f4ee2f1a7102d7967", "path": "src/interfaces/cli/session_run.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "6cc486cc55301474a56d649d5841a588fd961d124c78d3f14acddba7b9fa8fd5", "path": "src/interfaces/cli/session_run.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "9e00d788902887777f273215f1e6a3ee3539d0646f6f971bee6276ffe2dc117c", "path": "src/interfaces/cli/session_run.zig", "rule": "no_swallow_error"},
-    {"count": 1, "fingerprint": "d4cddf6b97bb81b6e83dcd9d694d00c1fb7321d862287b1d9b04250653639f2b", "path": "src/interfaces/cli/sweep/cli.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "358a30a2ba1ac5b0141f4f2e94b0234c898806e4a92a3e8f1b8d49239dfa78b4", "path": "src/interfaces/cli/toolchain.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "19258c5fe75522343ebaa2c3911c6ec1dfa66ea2b2dd9623c4d0756ec1d7ed8a", "path": "src/interfaces/cli/world_flags.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "33c6ddbd093c8201df56eb269b91a93cbce4bfa895d0a45358efb1b1cba51270", "path": "src/interfaces/cli/world_flags.zig", "rule": "complexity"},
