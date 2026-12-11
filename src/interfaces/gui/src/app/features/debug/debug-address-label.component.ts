@@ -13,7 +13,7 @@ import { DebugLabelsStore } from '../../core/stores/debug-labels.store';
         <button type="submit" [disabled]="saving()">Save</button>
       </form>
     } @else if (!rpc.observeOnly()) {
-      <button type="button" (click)="editing.set(true)" aria-label="Edit debugger label">
+      <button type="button" [class.is-empty]="!name()" (click)="editing.set(true)" aria-label="Edit debugger label">
         {{ name() || 'Label' }}
       </button>
     } @else if (name()) {
@@ -29,7 +29,9 @@ import { DebugLabelsStore } from '../../core/stores/debug-labels.store';
       color: var(--es-text-secondary);
       font-size: 12px;
     }
-    button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+    button.is-empty { opacity: 0.25; border-color: transparent; background: transparent; }
+    button.is-empty:hover, button.is-empty:focus-visible { opacity: 1; border-color: var(--es-border); background: var(--es-chrome); }
     input { width: 8rem; }
   `,
 })

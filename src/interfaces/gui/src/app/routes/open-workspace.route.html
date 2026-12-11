@@ -12,7 +12,7 @@
           type="text"
           class="path-input mono"
           data-testid="open-path-input"
-          placeholder="Filter workspace files, type a relative path + Enter, or pick a local artifact..."
+          placeholder="Filter files, enter path + Enter, or browse local..."
           aria-label="Filter workspace path or enter relative file path"
           [value]="pathQuery()"
           (input)="onPathInput($event)"
@@ -36,7 +36,7 @@
           <span>Browse Local File...</span>
         </button>
 
-        <button type="button" class="open-submit-btn" data-testid="open-submit-btn" [disabled]="!canSubmit()" (click)="openStagedArtifact()">
+        <button type="button" class="open-submit-btn" data-testid="open-submit-btn" [disabled]="!canSubmit()" [title]="canSubmit() ? 'Open selected artifact' : 'Select a .elf or .board artifact to open'" (click)="openStagedArtifact()">
           <app-launch-icon name="arrow-right" [size]="14" />
           <span>{{ opening() ? 'Opening...' : 'Open' }}</span>
         </button>
@@ -181,9 +181,9 @@
               <span class="kv-v mono">{{ elf.symbolCount }} symbols · {{ elf.hasDebugInfo ? 'DWARF present' : 'Stripped DWARF' }}</span>
             </div>
             <div class="kv-row">
-              <span class="kv-k">RPC Transport</span>
+              <span class="kv-k">Transfer Mode</span>
               <span class="kv-v mono">
-                {{ elf.chunkedTransfer ? 'Chunked CRC32 (LoadBegin/Chunk/End 0x0124..0x0126)' : 'Single-frame Load (0x0100)' }}
+                {{ elf.chunkedTransfer ? 'Chunked CRC32' : 'Single-frame Load' }}
               </span>
             </div>
           </div>

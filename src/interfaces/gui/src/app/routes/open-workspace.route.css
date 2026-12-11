@@ -25,7 +25,7 @@
 .kv-v { color: var(--es-text-secondary); text-align: right; word-break: break-word; }
 .options-block { display: flex; flex-direction: column; padding: 16px 20px; gap: 12px; }
 .field-label { display: flex; flex-direction: column; gap: 6px; }
-.host-combo { display: grid; grid-template-columns: 140px 1fr; gap: 8px; }
+.host-combo { display: grid; grid-template-columns: 190px 1fr; gap: 8px; }
 .line-input, .line-select { height: 34px; border: 1px solid var(--es-border); border-radius: var(--es-radius-md); background: var(--es-chrome-deep); color: var(--es-text-primary); font-size: 12px; padding: 0 10px; }
 .check-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--es-text-secondary); }
 .upload-bar-wrap { padding: 12px 20px; border-top: 1px solid var(--es-divider); }
