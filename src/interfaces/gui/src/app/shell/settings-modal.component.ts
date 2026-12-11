@@ -10,6 +10,7 @@ import {
 } from '../core/stores/preferences.store';
 import { RemoteHostsStore } from '../core/stores/remote-hosts.store';
 import { VimStore } from '../core/vim/vim.store';
+import { FocusTrapDirective } from '../shared/ui/focus-trap.directive';
 import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
 import { StatusDotComponent } from '../shared/ui/status-dot.component';
 import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
@@ -46,7 +47,7 @@ const SWD_MODES: ReadonlyArray<{ id: SwdConnectMode; label: string }> = [
 @Component({
   selector: 'app-settings-modal',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SectionKickerComponent, StatusDotComponent, TonalButtonComponent],
+  imports: [FocusTrapDirective, SectionKickerComponent, StatusDotComponent, TonalButtonComponent],
   templateUrl: './settings-modal.component.html',
   styleUrl: './settings-modal.component.css',
 })

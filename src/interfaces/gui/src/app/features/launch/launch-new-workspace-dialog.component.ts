@@ -3,6 +3,7 @@ import { type BoardPreset, OFFICIAL_BOARD_PRESETS, inspectElf } from 'ra8-rpc-cl
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { BoardStore } from '../../core/stores/board.store';
 import { RemoteHostsStore } from '../../core/stores/remote-hosts.store';
+import { FocusTrapDirective } from '../../shared/ui/focus-trap.directive';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
 import { pickBrowserFile } from '../../shared/utils/file-picker';
@@ -34,6 +35,7 @@ const SOURCES: readonly ProjectSourceKind[] = ['Source Project', 'Prebuilt .elf'
   selector: 'app-launch-new-workspace-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    FocusTrapDirective,
     SectionKickerComponent,
     TonalButtonComponent,
     BoardDetailsModalComponent,
