@@ -29,7 +29,7 @@ import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
       .toast-stack {
         position: fixed;
         right: 24px;
-        bottom: 44px;
+        top: 52px;
         display: flex;
         flex-direction: column;
         gap: 6px;
