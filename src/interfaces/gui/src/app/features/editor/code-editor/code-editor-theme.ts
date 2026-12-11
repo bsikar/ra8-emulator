@@ -36,6 +36,14 @@ const editorialSlateEditorTheme = EditorView.theme(
       backgroundColor: 'var(--es-code-active-bg)',
       borderLeftColor: 'var(--es-signal-cursor)',
     },
+    '.cm-line.cm-diag-error': {
+      backgroundColor: 'rgba(217, 119, 108, 0.12)',
+      borderRight: '3px solid var(--es-signal-fault)',
+    },
+    '.cm-line.cm-diag-warning': {
+      backgroundColor: 'rgba(230, 179, 92, 0.1)',
+      borderRight: '3px solid var(--es-signal-warn, #e6b35c)',
+    },
     '&.cm-focused .cm-cursor, .cm-cursor': {
       borderLeftColor: 'var(--es-signal-cursor)',
       borderLeftWidth: '2px',

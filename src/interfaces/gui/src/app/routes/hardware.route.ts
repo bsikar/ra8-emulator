@@ -1,17 +1,29 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ActivatedRoute } from '@angular/router';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
+import type { StoredCustomBoardPreset } from '../core/stores/board-composer.types';
 import { BoardStore } from '../core/stores/board.store';
 import { HardwareHilStore } from '../core/stores/hardware-hil.store';
 import { PreferencesStore, type WorkbenchLayoutMode } from '../core/stores/preferences.store';
 import { HardwareHilFaultsComponent } from '../features/hardware/hardware-hil-faults.component';
 import { HardwareMmioComponent } from '../features/hardware/hardware-mmio.component';
 import { HardwarePanelIoComponent } from '../features/hardware/hardware-panel-io.component';
+import { BoardComposerModalComponent } from '../features/workspace/board-composer-modal.component';
 import { SplitPaneComponent } from '../shared/ui/split-pane.component';
+import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
 
 @Component({
   selector: 'app-hardware-route',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SplitPaneComponent, HardwarePanelIoComponent, HardwareHilFaultsComponent, HardwareMmioComponent],
+  imports: [
+    SplitPaneComponent,
+    TonalButtonComponent,
+    HardwarePanelIoComponent,
+    HardwareHilFaultsComponent,
+    HardwareMmioComponent,
+    BoardComposerModalComponent,
+  ],
   template: `
     <div class="hw-shell">
       <div class="hw-toolbar">
@@ -20,7 +32,12 @@ import { SplitPaneComponent } from '../shared/ui/split-pane.component';
           <button type="button" class="sw-tab" [class.is-active]="layout() === 'debugger'" (click)="setLayout('debugger')">Debugger</button>
           <button type="button" class="sw-tab" [class.is-active]="layout() === 'split'" (click)="setLayout('split')">Split</button>
         </div>
-        <span class="es-meta mono">{{ statusSummary() }}</span>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span class="es-meta mono">{{ statusSummary() }}</span>
+          <app-tonal-button testId="hardware-customize-board-btn" (pressed)="composerOpen.set(true)">
+            Customize Board
+          </app-tonal-button>
+        </div>
       </div>
 
       <div class="hw-body">
@@ -44,6 +61,13 @@ import { SplitPaneComponent } from '../shared/ui/split-pane.component';
           </app-split-pane>
         }
       </div>
+      <app-board-composer-modal
+        [open]="composerOpen()"
+        [seedPreset]="board.selectedPreset()"
+        (closed)="composerOpen.set(false)"
+        (saved)="onBoardSaved($event)"
+        (removed)="onBoardRemoved($event)"
+      />
     </div>
   `,
   styles: [
@@ -60,9 +84,12 @@ import { SplitPaneComponent } from '../shared/ui/split-pane.component';
 })
 export class HardwareRouteComponent {
   protected readonly rpc = inject(RpcConnectionStore);
-  private readonly board = inject(BoardStore);
+  protected readonly board = inject(BoardStore);
   private readonly hil = inject(HardwareHilStore);
   private readonly prefs = inject(PreferencesStore);
+  private readonly route = inject(ActivatedRoute, { optional: true });
+
+  protected readonly composerOpen = signal<boolean>(false);
 
   protected readonly layout = () => this.prefs.prefs().workbenchLayout;
 
@@ -74,9 +101,22 @@ export class HardwareRouteComponent {
   });
 
   constructor() {
+    this.route?.queryParamMap.pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe((params) => {
+      if (params.get('compose') === '1') this.composerOpen.set(true);
+    });
     effect(() => {
       if (this.rpc.isConnected()) void this.hil.refreshPartsAndPeripherals();
     });
+  }
+
+  protected onBoardSaved(preset: StoredCustomBoardPreset): void {
+    this.board.upsertCustomBoard(preset);
+    this.composerOpen.set(false);
+  }
+
+  protected onBoardRemoved(id: string): void {
+    this.board.removeCustomBoard(id);
+    this.composerOpen.set(false);
   }
 
   protected setLayout(mode: WorkbenchLayoutMode): void {

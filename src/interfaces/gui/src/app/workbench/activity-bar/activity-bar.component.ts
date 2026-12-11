@@ -48,7 +48,7 @@ export class ActivityBarComponent {
       list.push({ id: 'profile', label: 'Profile', route: '/profile' });
     }
     if (connected && this.rpc.hasCapability(CAP_TARGETS)) {
-      list.push({ id: 'targets', label: 'Targets', route: '/connect' });
+      list.push({ id: 'targets', label: 'Targets', route: '/targets' });
     }
     return list;
   });

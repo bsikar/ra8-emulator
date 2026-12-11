@@ -172,6 +172,7 @@ export class ProfileFlamegraphPaneComponent {
     await this.router.navigate(['/debug'], {
       queryParams: {
         symbol: row.symbol,
+        mode: 'source',
         ...(row.address !== null ? { addr: formatHex32(row.address) } : {}),
       },
     });

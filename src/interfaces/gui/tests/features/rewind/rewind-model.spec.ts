@@ -57,7 +57,39 @@ describe('rewind-model and seek normalization', () => {
 
     const spine = buildDagLayoutFromBranches(branches, [], 'spine');
     expect(spine.edges.some((e) => e.isForkEdge)).toBe(true);
-    expect(spine.nodes.some((n) => n.label.startsWith('CP r'))).toBe(true);
+    expect(spine.nodes.some((n) => n.label.startsWith('CP r'))).toBe(false);
+
+    const withViewport = buildDagLayoutFromBranches(branches, [], 'spine', {
+      version: 1,
+      flags: 0,
+      hasHistory: true,
+      hasWindow: false,
+      truncated: false,
+      cursor: { branch: 1, r: 50n, phase: HistoryPhase.Cpu0, o: 0, gap: HistoryGap.Retired },
+      viewportBranch: 1,
+      viewportStartR: 32n,
+      viewportEndR: 50n,
+      totalEndR: 50n,
+      window: {
+        state: 0,
+        hasBounds: 0,
+        slots: 0n,
+        cursor: 0n,
+        usedBytes: 0n,
+        budgetBytes: 0n,
+        start: null,
+        end: null,
+        at: null,
+      },
+      checkpoints: [
+        { id: 12, r: 40n, flags: 0, cached: true, prefetched: false, hasPicture: false },
+      ],
+      warmSpans: [],
+      tags: [],
+      isrTicks: [],
+      hilTicks: [],
+    });
+    expect(withViewport.nodes.some((n) => n.label === 'CP #12')).toBe(true);
     const first = spine.nodes[0]!;
     expect(hitTestRewindNode(spine, first.x, first.y)?.id).toBe(first.id);
     expect(hitTestRewindNode(spine, -500, -500)).toBeNull();

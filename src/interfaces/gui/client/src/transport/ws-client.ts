@@ -307,19 +307,15 @@ export class RA8RpcClient extends RA8RpcDebugClient {
   public async targetsPerform(args: TargetPerformArgs): Promise<string> {
     return decodeTargetText(await this.call(Method.TargetsPerform, encodeTargetPerform(args)));
   }
-
   public targetFlashBegin(args: TargetFlashBeginArgs): Promise<boolean> {
     return this.ack(Method.TargetFlashBegin, encodeTargetFlashBegin(args));
   }
-
   public targetFlashChunk(args: TargetFlashChunkArgs): Promise<boolean> {
     return this.ack(Method.TargetFlashChunk, encodeTargetFlashChunk(args));
   }
-
   public async targetFlashCommit(args: TargetFlashCommitArgs): Promise<string> {
     return decodeTargetText(await this.call(Method.TargetFlashCommit, encodeTargetFlashCommit(args), 60_000));
   }
-
   public async targetFlashReceipt(args: TargetFlashReceiptArgs): Promise<string> {
     return decodeTargetText(await this.call(Method.TargetFlashReceipt, encodeTargetFlashReceipt(args), 60_000));
   }

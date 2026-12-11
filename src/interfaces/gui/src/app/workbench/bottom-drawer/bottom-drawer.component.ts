@@ -9,6 +9,7 @@ import {
 } from '@angular/core';
 import { CAP_BUILD, CAP_RECOVERY } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
+import { BuildStore } from '../../core/stores/build.store';
 import { ConsoleStore } from '../../core/stores/console.store';
 import { type WatchTriggerAction } from '../../features/console/console-model';
 import { ConsoleSidebarComponent } from '../../features/console/console-sidebar.component';
@@ -22,6 +23,9 @@ import {
   WorkbenchLayoutStore,
 } from '../workbench-layout.store';
 import { BottomDrawerAutoOpenService } from './bottom-drawer-auto-open.service';
+import { DrawerBuildPanelComponent } from './drawer-build-panel.component';
+import { DrawerProblemsPanelComponent } from './drawer-problems-panel.component';
+import { DrawerRewindScrubberComponent } from './drawer-rewind-scrubber.component';
 
 export interface DrawerTabDef {
   id: DrawerTab;
@@ -44,6 +48,9 @@ export const DRAWER_TABS: readonly DrawerTabDef[] = [
     ConsoleStreamComponent,
     ConsoleSidebarComponent,
     RewindTransportBarComponent,
+    DrawerBuildPanelComponent,
+    DrawerProblemsPanelComponent,
+    DrawerRewindScrubberComponent,
   ],
   host: {
     '[style.height.px]': 'effectiveHeightPx()',
@@ -56,6 +63,7 @@ export class BottomDrawerComponent {
   protected readonly layout = inject(WorkbenchLayoutStore);
   protected readonly autoOpen = inject(BottomDrawerAutoOpenService);
   protected readonly consoleStore = inject(ConsoleStore);
+  protected readonly build = inject(BuildStore);
   protected readonly rpc = inject(RpcConnectionStore);
 
   private readonly tabButtons = viewChildren<ElementRef<HTMLButtonElement>>('tabBtn');
@@ -91,6 +99,9 @@ export class BottomDrawerComponent {
   );
 
   protected readonly consoleCount = computed(() => this.consoleStore.entries().length);
+  protected readonly problemCount = computed(
+    () => this.build.errorCount() + this.build.warningCount()
+  );
 
   protected selectTab(tab: DrawerTab): void {
     this.layout.openBottomDrawer(tab);
