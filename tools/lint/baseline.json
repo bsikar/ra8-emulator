@@ -131,8 +131,6 @@
     {"count": 1, "fingerprint": "14095cdde3089f2e07134e578f4164ab6acc7a113cd5587777cfd8cbfbe7c34f", "path": "src/interfaces/cli/dap.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "798e060f3a39794c62c0d8ad69da711af68b26f57e01acd593322888220a61af", "path": "src/interfaces/cli/history_cli.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "ae1a3e9a39ae0aba6ec039945b9f7b309df76ac06702269b543350d1ad139613", "path": "src/interfaces/cli/history_cli.zig", "rule": "no_swallow_error"},
-    {"count": 1, "fingerprint": "12aef58f16be413317eb5260c1e1ed3345003f4d884a2f4cc8e3db4846fad2d1", "path": "src/interfaces/cli/host/lifecycle.zig", "rule": "complexity"},
-    {"count": 1, "fingerprint": "2e9af613003b6b18930a7560cd86f14189289a73927760cedfbc3b82fa62955f", "path": "src/interfaces/cli/host/lifecycle.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "e42a0d98f14232dabc2fb21994196bd47aa8e60fa0433999fa1f7ba54ce98fcb", "path": "src/interfaces/cli/host/spawn.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "ae1a3e9a39ae0aba6ec039945b9f7b309df76ac06702269b543350d1ad139613", "path": "src/interfaces/cli/map_main.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "8356f52a7523c5dc4e76ad2292a4a25ca001f9b28f86ed0c22de1d2ad031e317", "path": "src/interfaces/cli/probe_ctl.zig", "rule": "complexity"},

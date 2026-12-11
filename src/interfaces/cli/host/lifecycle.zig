@@ -5,9 +5,11 @@
 //!
 //! Argv: `<cache-root> <scenario> <id-char> [kept-root]`. The peer prints
 //! its session id, then the outcome of its close, one line each. `hold`
-//! blocks until it is killed or stdin closes; `clean` closes and exits;
-//! `hangup` closes when the stop plumbing observes a stop request; `keep`
-//! marks the session kept and closes into the optional kept root.
+//! blocks until it is killed or stdin closes; `scratch` opens delete-on-close
+//! scratch and frame files then holds; `clean` closes and exits; `hangup`
+//! closes when the stop plumbing observes a stop request; `keep` marks the
+//! session kept and closes into the optional kept root (`keep_stay` leaves a
+//! pointer file without moving bytes).
 const builtin = @import("builtin");
 const std = @import("std");
 
@@ -17,41 +19,71 @@ const history = host.history;
 
 pub fn peer(init: std.process.Init) !u8 {
     switch (builtin.os.tag) {
-        .linux => return linuxPeer(init),
-        else => return error.NotLinux,
+        .linux, .windows => return runPeer(init),
+        else => return error.OperationUnsupported,
     }
 }
 
-fn linuxPeer(init: std.process.Init) !u8 {
+fn runPeer(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const argv = try init.minimal.args.toSlice(arena);
     if (argv.len < 4 or argv.len > 5) return error.BadArguments;
     const scenario = argv[2];
     const id: history.name.Id = @splat(argv[3][0]);
     try host.stops.install();
+    defer host.stops.uninstall();
     const base = try history.base.Base.openConfigured(arena, init.io, argv[1], .cache, .{});
     var session = try history.session.Session.create(&base, .{ .id = id });
-    try report(init.io, &session.id);
+    return dispatch(init.io, arena, argv, scenario, &session);
+}
+
+fn dispatch(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    argv: []const []const u8,
+    scenario: []const u8,
+    session: *history.session.Session,
+) !u8 {
+    if (std.mem.eql(u8, scenario, "scratch")) {
+        const scratch_file = try history.scratch.open(session, .scratch, "temp-0");
+        defer scratch_file.close(io);
+        try scratch_file.writePositionalAll(io, "ephemeral-scratch", 0);
+        const frame_file = try history.scratch.open(session, .frames, "frame-0");
+        defer frame_file.close(io);
+        try frame_file.writePositionalAll(io, "ephemeral-frame", 0);
+        try report(io, &session.id);
+        waitStdin(io);
+        return closed(io, session, null, .move);
+    }
+    try report(io, &session.id);
     if (std.mem.eql(u8, scenario, "hold")) {
-        var buffer: [1]u8 = undefined;
-        while (true) {
-            const read = std.posix.read(0, &buffer) catch break;
-            if (read == 0) break;
-        }
-        return closed(init.io, &session, null, .move);
+        waitStdin(io);
+        return closed(io, session, null, .move);
     }
-    if (std.mem.eql(u8, scenario, "clean")) return closed(init.io, &session, null, .move);
+    if (std.mem.eql(u8, scenario, "clean")) return closed(io, session, null, .move);
     if (std.mem.eql(u8, scenario, "hangup")) {
-        while (!host.stops.requested()) init.io.sleep(.fromMilliseconds(10), .awake) catch {};
-        return closed(init.io, &session, null, .move);
+        while (!host.stops.requested()) io.sleep(.fromMilliseconds(10), .awake) catch break;
+        const rc = try closed(io, session, null, .move);
+        host.stops.finished();
+        return rc;
     }
-    if (std.mem.eql(u8, scenario, "keep")) {
+    if (std.mem.eql(u8, scenario, "keep") or std.mem.eql(u8, scenario, "keep_stay")) {
         if (argv.len != 5) return error.BadArguments;
-        var kept = try history.base.Base.openConfigured(arena, init.io, argv[4], .kept, .{});
+        var kept = try history.base.Base.openConfigured(arena, io, argv[4], .kept, .{});
         try session.keep();
-        return closed(init.io, &session, &kept, .move);
+        const mode: history.session.Placement = if (std.mem.eql(u8, scenario, "keep_stay")) .stay else .move;
+        return closed(io, session, &kept, mode);
     }
     return error.BadScenario;
+}
+
+fn waitStdin(io: std.Io) void {
+    var buffer: [1]u8 = undefined;
+    var slices = [_][]u8{&buffer};
+    while (true) {
+        const read = std.Io.File.stdin().readStreaming(io, &slices) catch break;
+        if (read == 0) break;
+    }
 }
 
 fn closed(

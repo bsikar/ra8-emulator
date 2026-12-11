@@ -99,6 +99,9 @@ pub extern "kernel32" fn GetProcessId(handle: HANDLE) callconv(.winapi) DWORD;
 pub extern "kernel32" fn AttachConsole(process_id: DWORD) callconv(.winapi) BOOL;
 pub extern "kernel32" fn FreeConsole() callconv(.winapi) BOOL;
 pub extern "kernel32" fn GenerateConsoleCtrlEvent(event: DWORD, group: DWORD) callconv(.winapi) BOOL;
+pub extern "kernel32" fn SuspendThread(thread: HANDLE) callconv(.winapi) DWORD;
+pub extern "kernel32" fn ResumeThread(thread: HANDLE) callconv(.winapi) DWORD;
+pub extern "kernel32" fn TerminateProcess(process: HANDLE, exit_code: DWORD) callconv(.winapi) BOOL;
 
 pub extern "kernel32" fn CreateJobObjectW(security: ?*anyopaque, name: ?[*:0]const u16) callconv(.winapi) ?HANDLE;
 pub extern "kernel32" fn AssignProcessToJobObject(job: HANDLE, process: HANDLE) callconv(.winapi) BOOL;
