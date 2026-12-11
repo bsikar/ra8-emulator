@@ -200,7 +200,7 @@ fn writeOverviewJson(bridge: *Bridge, board_filter: []const u8, writer: *std.Io.
     } else if (bridge.registry) |reg| {
         for (reg.entries) |entry_opt| {
             const entry = entry_opt orelse continue;
-            appendSnapshot(bridge, entry.descriptor.board_id, writer, &first) catch continue;
+            appendSnapshot(bridge, entry.target.board_id, writer, &first) catch continue;
         }
     }
     if (first and bridge.default_boards.len > 0 and board_filter.len == 0) {
