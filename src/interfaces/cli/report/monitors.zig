@@ -17,17 +17,13 @@ pub fn sections(board: *Board, out: Writer) !void {
     if (board.monitors.quiet()) return;
     for (&board.monitors.channels, lvd.names) |*channel, label| {
         if (channel.quiet()) continue;
-        try out.print("{s}: {s}", .{ label, monitorState(channel) });
-        if (channel.crossings != 0) {
-            try out.print(", {d} crossing(s), DET={d}", .{ channel.crossings, @intFromBool(channel.det) });
-        }
-        if (channel.refused_clears != 0) {
-            try out.print(", {d} DET CLEAR(S) WRITTEN AS A 1 AND REFUSED", .{channel.refused_clears});
-        }
-        if (channel.reserved_level != 0) {
-            try out.print(", {d} RESERVED PVDLVL ENCODING(S)", .{channel.reserved_level});
-        }
-        try out.print("\n", .{});
+        try printChannel(channel, label, out);
+    }
+    if (board.monitors.fields.levels != 0) {
+        try out.print(
+            "SYSC-PVD: REFUSED {d} PVDLVL change(s) while PVDE set or changed simultaneously\n",
+            .{board.monitors.fields.levels},
+        );
     }
     if (board.monitors.fields.filters != 0) {
         try out.print(
@@ -60,4 +56,21 @@ pub fn sections(board: *Board, out: Writer) !void {
 fn monitorState(channel: *const lvd.Channel) []const u8 {
     if (!channel.live) return "monitor off";
     return if (channel.above) "VCC above Vdet" else "VCC BELOW Vdet";
+}
+
+fn printChannel(channel: *const lvd.Channel, label: []const u8, out: Writer) !void {
+    try out.print("{s}: {s}", .{ label, monitorState(channel) });
+    if (channel.crossings != 0) {
+        try out.print(", {d} crossing(s), DET={d}", .{ channel.crossings, @intFromBool(channel.det) });
+    }
+    if (channel.refused_clears != 0) {
+        try out.print(", {d} DET CLEAR(S) WRITTEN AS A 1 AND REFUSED", .{channel.refused_clears});
+    }
+    if (channel.reserved_level != 0) {
+        try out.print(", {d} RESERVED PVDLVL ENCODING(S)", .{channel.reserved_level});
+    }
+    if (channel.premature_cmpe != 0) {
+        try out.print(", {d} PREMATURE CMPE BEFORE td(E-A)", .{channel.premature_cmpe});
+    }
+    try out.print("\n", .{});
 }

@@ -15,6 +15,8 @@ pub const Series = enum { monitor, reset_only };
 pub const compare = struct {
     pub const level: u8 = 0x1F;
     pub const enable: u8 = 0x80;
+    /// Power-on reset value of PVDmCMPCR / PVDnCMPCR (PVDLVL=0x0B, PVDE=0).
+    pub const reset: u8 = 0x0B;
 };
 
 /// PVDmCR0 (HUM Ch 8.2.4 p 305) and PVDnCR0 (Ch 8.2.5 p 306). Bit 3 on an m
@@ -69,4 +71,70 @@ pub fn detectVoltage(bits: u8) ?u16 {
     const level = bits & compare.level;
     if (level < level_min or level > level_max) return null;
     return detect_millivolts[level - level_min];
+}
+
+/// The three stretches of SYSC this block claims (HUM Ch 8.2).
+pub const status_base: u32 = 0x4001_E0E0;
+pub const status_span: u32 = 0x4;
+pub const control_base: u32 = 0x4001_EA58;
+pub const control_span: u32 = 0x2C;
+pub const filter_base: u32 = 0x4001_EB20;
+pub const filter_span: u32 = 0x18;
+
+pub const cmpcr_offsets = [4]u32{ 0x00, 0x04, 0x0C, 0x10 };
+pub const cr0_offsets = [4]u32{ 0x18, 0x1C, 0x24, 0x28 };
+pub const fcr_offsets = [4]u32{ 0x00, 0x04, 0x0C, 0x10 };
+
+pub const Register = enum { cr1, sr, cmpcr, cr0, fcr };
+
+pub const Slot = struct {
+    index: u2,
+    kind: Kind,
+    pub const Kind = enum { cr1, sr, cmpcr, cr0, fcr, pvdlr };
+};
+
+pub fn at(index: u2, register: Register) u32 {
+    const i: u32 = index;
+    return switch (register) {
+        .cr1 => status_base + 2 * i,
+        .sr => status_base + 2 * i + 1,
+        .cmpcr => control_base + cmpcr_offsets[index],
+        .cr0 => control_base + cr0_offsets[index],
+        .fcr => filter_base + fcr_offsets[index],
+    };
+}
+
+pub const pvdlr_at: u32 = filter_base + 0x14;
+
+pub fn decode(address: u32) ?Slot {
+    if (address >= status_base and address < status_base + status_span) {
+        const offset = address - status_base;
+        const index: u2 = @intCast(offset / 2);
+        return .{ .index = index, .kind = if (offset % 2 == 0) .cr1 else .sr };
+    }
+    if (address >= control_base and address < control_base + control_span) {
+        return switch (address - control_base) {
+            0x00 => .{ .index = 0, .kind = .cmpcr },
+            0x04 => .{ .index = 1, .kind = .cmpcr },
+            0x0C => .{ .index = 2, .kind = .cmpcr },
+            0x10 => .{ .index = 3, .kind = .cmpcr },
+            0x18 => .{ .index = 0, .kind = .cr0 },
+            0x1C => .{ .index = 1, .kind = .cr0 },
+            0x24 => .{ .index = 2, .kind = .cr0 },
+            0x28 => .{ .index = 3, .kind = .cr0 },
+            else => null,
+        };
+    }
+    if (address >= filter_base and address < filter_base + filter_span) {
+        const offset = address - filter_base;
+        if (offset == 0x14) return .{ .index = 0, .kind = .pvdlr };
+        return switch (offset) {
+            0x00 => .{ .index = 0, .kind = .fcr },
+            0x04 => .{ .index = 1, .kind = .fcr },
+            0x0C => .{ .index = 2, .kind = .fcr },
+            0x10 => .{ .index = 3, .kind = .fcr },
+            else => null,
+        };
+    }
+    return null;
 }
