@@ -8,10 +8,10 @@ fn unit() adc.Adc {
     return adc.Adc.init();
 }
 
-/// Enrol a slot the way a driver does: the source and the group in ADCHCRn,
-/// the data format in that slot's ADDOPCRCn.
+/// Enrol a slot the way a driver does: the source and 1-based scan group in
+/// ADCHCRn, and the data format in that slot's ADDOPCRCn.
 fn enrol(block: *adc.Adc, slot: usize, group: u32, source: u32, format: scan.Format) void {
-    const word = (source << scan.chcr.cnvcs_shift) | group;
+    const word = (source << scan.chcr.cnvcs_shift) | (group + scan.chcr.sgsel_base);
     block.write(adc.slotAddress(slot), 4, word);
     const code: u32 = @backingInt(format);
     block.write(adc.formatAddress(slot), 4, code << scan.opcrc.adprc_shift);
@@ -245,13 +245,114 @@ test "a run that only converted is still reported" {
     try std.testing.expect(!block.quiet());
 }
 
-test "group zero takes every unprogrammed slot with it" {
+test "unprogrammed slots with SGSEL zero are ignored even on group zero" {
     var block = unit();
     enableGroup(&block, 0);
     start(&block, 0);
-    // Twenty-three slots have an ADDR behind them; the twenty-fourth does
-    // not, which is why it is counted rather than converted.
-    try std.testing.expectEqual(@as(u32, 23), block.converted);
-    try std.testing.expectEqual(@as(u32, 1), block.unbacked);
-    try std.testing.expectEqual(@as(u32, 0), block.empty);
+    try std.testing.expectEqual(@as(u32, 0), block.converted);
+    try std.testing.expectEqual(@as(u32, 0), block.unbacked);
+    try std.testing.expectEqual(@as(u32, 1), block.empty);
+
+    // Programming SGSEL = 1 enrols only slot 0 into scan group 0.
+    enrol(&block, 0, 0, 0, .bits12);
+    start(&block, 0);
+    try std.testing.expectEqual(@as(u32, 1), block.converted);
+    try std.testing.expectEqual(@as(u32, 0x0800), block.read(adc.resultAddress(0), 4));
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.resultAddress(1), 4));
+}
+
+test "ADCLKSR tracks ADCLKENR when ADCLKCR is configured and rejects writes" {
+    var block = unit();
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adclksr, 4));
+    block.write(adc.win_base + adc.off.adclkcr, 4, 0x0002_0002);
+    try std.testing.expectEqual(@as(u32, 0x0002_0002), block.read(adc.win_base + adc.off.adclkcr, 4));
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adclksr, 4));
+
+    block.write(adc.win_base + adc.off.adclkenr, 4, adc.field.clken);
+    try std.testing.expectEqual(adc.field.clksr, block.read(adc.win_base + adc.off.adclksr, 4));
+
+    block.write(adc.win_base + adc.off.adclksr, 4, 0);
+    try std.testing.expectEqual(@as(u32, 1), block.faked);
+    try std.testing.expectEqual(adc.field.clksr, block.read(adc.win_base + adc.off.adclksr, 4));
+
+    block.write(adc.win_base + adc.off.adclkenr, 4, 0);
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adclksr, 4));
+}
+
+test "ADCALSTR completes immediately into ADCALENDSR and clears via ADCALENDSCR" {
+    var block = unit();
+    block.write(adc.win_base + adc.off.adcalstcr, 4, (5 << 16) | 16);
+    try std.testing.expectEqual(@as(u32, (5 << 16) | 16), block.read(adc.win_base + adc.off.adcalstcr, 4));
+
+    block.write(adc.win_base + adc.off.adcalstr, 4, adc.field.cal_adc0);
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adcalstr, 4));
+    try std.testing.expectEqual(adc.field.calend0, block.read(adc.win_base + adc.off.adcalendsr, 4));
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adsr, 4) & adc.field.calact0);
+
+    block.write(adc.win_base + adc.off.adcalstr, 4, adc.field.cal_adc1);
+    try std.testing.expectEqual(adc.field.calend_all, block.read(adc.win_base + adc.off.adcalendsr, 4));
+
+    // Direct writes to RO ADCALENDSR are refused; W1C through ADCALENDSCR clears selected bits.
+    block.write(adc.win_base + adc.off.adcalendsr, 4, 0);
+    try std.testing.expectEqual(@as(u32, 1), block.faked);
+    block.write(adc.win_base + adc.off.adcalendscr, 4, adc.field.calend0);
+    try std.testing.expectEqual(adc.field.calend1, block.read(adc.win_base + adc.off.adcalendsr, 4));
+    block.write(adc.win_base + adc.off.adcalendscr, 4, adc.field.calend1);
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adcalendsr, 4));
+}
+
+test "ADSCANENDSR latches per-group scan end and clears via ADSCANENDSCR" {
+    var block = unit();
+    enrol(&block, 0, 2, 0, .bits12);
+    enrol(&block, 1, 8, 1, .bits12);
+    // Disabled group start does not set SCENDF.
+    start(&block, 2);
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adscanendsr, 4));
+
+    enableGroup(&block, 2);
+    enableGroup(&block, 8);
+    start(&block, 2);
+    start(&block, 8);
+    const expected: u32 = (1 << 2) | (1 << 8);
+    try std.testing.expectEqual(expected, block.read(adc.win_base + adc.off.adscanendsr, 4));
+
+    // Direct writes to RO ADSCANENDSR are refused; W1C clears only written bits.
+    block.write(adc.win_base + adc.off.adscanendsr, 4, 0);
+    try std.testing.expectEqual(@as(u32, 1), block.faked);
+    block.write(adc.win_base + adc.off.adscanendscr, 4, 1 << 2);
+    try std.testing.expectEqual(@as(u32, 1 << 8), block.read(adc.win_base + adc.off.adscanendsr, 4));
+    block.write(adc.win_base + adc.off.adscanendscr, 4, 1 << 8);
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.win_base + adc.off.adscanendsr, 4));
+}
+
+test "ADREFCR.VDE gates the internal reference voltage channel" {
+    var block = unit();
+    enrol(&block, 23, 8, scan.ext.int_vref, .bits12);
+    enableGroup(&block, 8);
+
+    // With VDE clear, internal Vref converts as zero.
+    start(&block, 8);
+    try std.testing.expectEqual(@as(u32, 0), block.read(adc.extResultAddress(5), 4));
+
+    // Setting ADREFCR.VDE enables internal Vref sampling.
+    block.write(adc.win_base + adc.off.adrefcr, 4, adc.field.vde | 0xFFFF_FFFE);
+    try std.testing.expectEqual(adc.field.vde, block.read(adc.win_base + adc.off.adrefcr, 4));
+    start(&block, 8);
+    try std.testing.expectEqual(@as(u32, scan.sample_code), block.read(adc.extResultAddress(5), 4));
+}
+
+test "timing, mode, and SIGNSEL configuration registers store cleanly" {
+    var block = unit();
+    block.write(adc.win_base + adc.off.adcnvstr, 4, (5 << 8) | 5);
+    block.write(adc.win_base + adc.off.adsstr0, 4, (250 << 16) | 32);
+    block.write(adc.win_base + adc.off.admdr, 4, 0x0000_0101);
+    block.write(adc.formatAddress(4), 4, (2 << scan.opcrc.adprc_shift) | scan.opcrc.signsel_mask);
+
+    try std.testing.expectEqual(@as(u32, (5 << 8) | 5), block.read(adc.win_base + adc.off.adcnvstr, 4));
+    try std.testing.expectEqual(@as(u32, (250 << 16) | 32), block.read(adc.win_base + adc.off.adsstr0, 4));
+    try std.testing.expectEqual(@as(u32, 0x0000_0101), block.read(adc.win_base + adc.off.admdr, 4));
+    try std.testing.expectEqual(
+        @as(u32, (2 << scan.opcrc.adprc_shift) | scan.opcrc.signsel_mask),
+        block.read(adc.formatAddress(4), 4),
+    );
 }

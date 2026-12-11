@@ -10,9 +10,9 @@ fn unit() adc.Adc {
     return adc.Adc.init();
 }
 
-/// Enrol a slot the way a driver does, then enable its group.
+/// Enrol a slot the way a driver does (1-based SGSEL), then enable its group.
 fn arm(block: *adc.Adc, slot: usize, group: u5) void {
-    const word = (@as(u32, 1) << scan.chcr.cnvcs_shift) | @as(u32, group);
+    const word = (@as(u32, 1) << scan.chcr.cnvcs_shift) | (@as(u32, group) + scan.chcr.sgsel_base);
     block.write(adc.slotAddress(slot), 4, word);
     const current = block.read(adc.win_base + adc.off.adsger, 4);
     block.write(adc.win_base + adc.off.adsger, 4, current | (@as(u32, 1) << group));

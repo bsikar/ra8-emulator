@@ -1,95 +1,61 @@
-//! ADC_B: the 16-bit converter, and the scan group that has to be enabled
-//! before a start means anything.
+//! ADC_B: the 16-bit SAR converter (ADC16H, HUM Ch 53).
 //!
-//! The block sits at 0x4033_8000 with a 0x2224 window (ra8_adc_b_regs.h, FSP
-//! R_ADC_B0_Type). A polling read drives it in three steps: programme an
-//! ADCHCRn slot with the physical source and the scan group, kick the group
-//! with ADSTR[group].ADST, then poll ADSR.ADACT0 until the unit is idle and
-//! read the result out of ADDR[slot]. A conversion is instantaneous here, so
-//! the poll completes on its first read.
+//! The block sits at 0x4033_8000 with a 0x2224 window (FSP R_ADC_B0_Type).
+//! A polling read configures ADCLK (ADCLKENR/ADCLKSR/ADCLKCR), calibrates
+//! (ADCALSTR/ADCALENDSR/ADCALENDSCR), enrols ADCHCRn slots using 1-based
+//! SGSEL (0 = unassigned, 1..9 = scan group 0..8), enables the group in
+//! ADSGER, kicks ADSTR[group].ADST, waits on ADSCANENDSR / ADSR, and reads
+//! ADDR[slot] (pin sources) or ADEXDR[CNVCS - 0x60] (extended analog sources).
+//! Conversions and calibration complete instantaneously inside their start
+//! writes, so status busy flags stay clear while end flags latch until W1C.
 //!
-//! The arithmetic of a slot, which source it names and what that source
-//! reports, lives next door in scan.zig. This file owns the window, the
-//! scan machine and what the run is told afterwards.
-//!
-//! Ported from board_periph_adc.c on dev, with four things that model does
-//! not do.
-//!
-//! A SCAN GROUP HAS TO BE ENABLED. dev converts whichever slots name the
-//! started group whether or not ADSGER, the scan-group enable it declares in
-//! its own register map and then never reads, has that group's bit set. So an
-//! image that programmes its channels and starts a scan without enrolling the
-//! group reads real-looking results on dev and reads nothing back on silicon.
-//! Here the start is refused and counted, and no result register moves.
-//!
-//! RESULTS AND STATUS ARE WHAT THE CONVERTER PUT THERE. dev's write path
-//! drops any store anywhere in the window, ADSR and ADDR and ADEXDR included,
-//! so firmware can write its own conversion result and read it back as
-//! though the block produced it. Refused and counted here, the pattern
-//! already taken for CETCR, SRAMESR and the CANFD status registers.
-//!
-//! THE START BIT DOES NOT STAY SET. dev latches the ADST it was given, so
-//! ADSTR reads back as a scan in progress forever while ADSR in the same
-//! breath reports the unit idle. The two cannot both be true. The scan
-//! completes inside the store here, so ADST is spent by the time the store
-//! returns, and a driver that polls either register gets the same answer.
-//!
-//! A NARROW WRITE ONLY TOUCHES THE BYTES IT NAMES. dev's `reg[off / 4] =
-//! value` makes a byte store to ADSTR.ADST wipe the three bytes above it, and
-//! a halfword store into an ADCHCRn slot wipe the source field.
-//!
-//! AN UNPROGRAMMED SLOT STILL READS AS GROUP 0 CHANNEL 0, which is dev's
-//! behaviour and is kept: ADCHCRn powers up at zero, and zero is a legal
-//! enrolment. So a scan of group 0 converts all twenty-four slots, where a
-//! scan of any other group converts only the slots that name it. No header
-//! in this tree gives a per-slot enable bit, and inventing one would be a
-//! guess about silicon rather than a fix, so the count is reported instead
-//! and an image that wants one channel gives it a group of its own.
-//!
-//! KEPT FROM DEV DELIBERATELY: the driver convention that a normal channel's
-//! virtual slot index is also its ADDR index; the single ADC0 scan-end event
-//! for every group, since no header in this tree gives a per-group one; and
-//! the raise on a group with no channel enrolled, which is dev's behaviour
-//! and not obviously wrong, though the empty scan is counted so a run that
-//! never enrolled anything says so.
-//!
-//! THE SCAN-END INTERRUPT ENABLE lives in src/chip/periph/adc/intr.zig: ADINTCR
-//! (+0x005C) decides whether a finished scan raises anything at all, so an
-//! image the HAL brought up, which writes ADINTCR = 0 in `ra8_adc_init`,
-//! converts and reports and owes the core nothing. The event used to be
-//! raised whatever that register held.
-//!
-//! NOT MODELLED AND NOT GUESSED: ADTRGENR and every hardware trigger,
-//! the A/D error and overflow status bits, ADSR for units other than 0, and
-//! the sampling-time and gain registers. They are shadowed so a read-modify-
-//! write survives, and never read.
+//! Slot arithmetic lives in scan.zig, scan-end interrupt gating in intr.zig,
+//! the TSN control register in tsn_ctrl.zig, and factory trim words in
+//! tsn_cal.zig.
 
 const Bounded = @import("../../core/bounded.zig").Bounded;
 pub const intr = @import("intr.zig");
 const periph = @import("../registry.zig");
 pub const scan = @import("scan.zig");
 
-/// The scan-end interrupt enable, reached as `adc.interrupt` the way the
-/// other split blocks in this tree re-export their halves.
+/// The scan-end interrupt enable, re-exported beside `intr`.
 pub const interrupt = intr;
 /// The TSN factory calibration words the die-temperature line pairs with.
 pub const tsn_cal = @import("tsn_cal.zig");
+/// The TSN control register window (TSCR at 0x4023_5000).
+pub const tsn_ctrl = @import("tsn_ctrl.zig");
 
 /// The window. The Non-secure alias is folded onto this base by the bus.
 pub const win_base: u32 = 0x4033_8000;
 pub const win_span: u32 = 0x2224;
 
 /// The registers this model interprets. Everything else in the window is
-/// shadowed.
+/// shadowed so read-modify-writes preserve their bits cleanly.
 pub const off = struct {
+    pub const adclkenr: u32 = 0x0000;
+    pub const adclksr: u32 = 0x0004;
+    pub const adclkcr: u32 = 0x0008;
+    pub const admdr: u32 = 0x0040;
     pub const adsger: u32 = 0x0048;
     pub const adintcr: u32 = intr.off_adintcr;
     pub const adsgdcr0: u32 = 0x0200;
+    pub const adsstr0: u32 = 0x0240;
+    pub const adcnvstr: u32 = 0x0260;
+    pub const adcalstcr: u32 = 0x0264;
+    pub const adrefcr: u32 = 0x0320;
     pub const adchcr0: u32 = 0x0600;
     pub const addopcrc0: u32 = 0x060C;
+    pub const adcalstr: u32 = 0x0C00;
+    pub const adtrgenr: u32 = 0x0C08;
     pub const adstr0: u32 = 0x0C20;
     pub const adstopr: u32 = 0x0C60;
     pub const adsr: u32 = 0x0C80;
+    pub const adersr: u32 = 0x0C88;
+    pub const aderscr: u32 = 0x0C8C;
+    pub const adcalendsr: u32 = 0x0C98;
+    pub const adcalendscr: u32 = 0x0C9C;
+    pub const adscanendsr: u32 = 0x0D50;
+    pub const adscanendscr: u32 = 0x0D54;
     pub const addr0: u32 = 0x2000;
     pub const adexdr0: u32 = 0x2180;
 };
@@ -106,10 +72,29 @@ pub const limits = struct {
 };
 
 pub const field = struct {
+    /// ADCLKENR.CLKEN, ADCLK enable.
+    pub const clken: u32 = 0x0000_0001;
+    /// ADCLKSR.CLKSR, ADCLK supplied status.
+    pub const clksr: u32 = 0x0000_0001;
+    /// ADREFCR.VDE, internal reference voltage monitor enable.
+    pub const vde: u32 = 0x0000_0001;
+    /// ADCALSTR bits for ADC0 (internal circuit + gain/offset) and ADC1.
+    pub const cal_adc0: u32 = 0x0000_0003;
+    pub const cal_adc1: u32 = 0x0000_0300;
+    /// ADCALENDSR / ADCALENDSCR bits for ADC0 and ADC1.
+    pub const calend0: u32 = 0x0000_0001;
+    pub const calend1: u32 = 0x0000_0002;
+    pub const calend_all: u32 = calend0 | calend1;
+    /// ADSCANENDSR / ADSCANENDSCR bits SCENDF0..8.
+    pub const scend_all: u32 = 0x0000_01FF;
     /// ADSTR[n].ADST, the software start.
     pub const adst: u32 = 0x0000_0001;
-    /// ADSR.ADACT0, unit 0 busy. Never set: a conversion is instantaneous.
+    /// ADSR active bits (conversion and calibration busy); held clear.
     pub const adact0: u32 = 0x0000_0001;
+    pub const adact1: u32 = 0x0000_0002;
+    pub const calact0: u32 = 0x0001_0000;
+    pub const calact1: u32 = 0x0002_0000;
+    pub const adsr_active: u32 = adact0 | adact1 | calact0 | calact1;
 };
 
 /// The ADC0 scan-complete (ADI) event, from the RA8D2 ELC table (HUM Ch 19).
@@ -121,9 +106,11 @@ pub const Due = Bounded(u16, 1);
 
 const words: usize = win_span / 4;
 
-/// The modelled converter.
+/// The modelled converter and paired TSN control register.
 pub const Adc = struct {
     reg: [words]u32 = @splat(0),
+    /// TSN control block (TSCR at 0x4023_5000).
+    tsn: tsn_ctrl.TsnCtrl = .{},
     /// Scans that actually ran.
     scans: u32 = 0,
     /// Channels converted across every scan.
@@ -167,9 +154,8 @@ pub const Adc = struct {
         const offset = address -% win_base;
         if (offset >= win_span) return 0;
         const word = self.reg[offset / 4];
-        // ADACT0 is held clear: the conversion finished inside the store that
-        // started it, so the unit is never busy by the time anyone looks.
-        const value = if (offset & ~@as(u32, 3) == off.adsr) word & ~field.adact0 else word;
+        const aligned = offset & ~@as(u32, 3);
+        const value = if (aligned == off.adsr) word & ~field.adsr_active else word;
         return part(value, offset % 4, width);
     }
 
@@ -181,14 +167,10 @@ pub const Adc = struct {
             self.faked +%= 1;
             return;
         }
-        if (aligned == off.adstopr) {
-            self.forceStop();
-            return;
-        }
-        const merged = merge(self.reg[offset / 4], offset % 4, width, value);
+        const byte_off = offset % 4;
+        if (self.writeSpecial(aligned, byte_off, width, value)) return;
+        const merged = merge(self.reg[offset / 4], byte_off, width, value);
         if (self.startedGroup(aligned, merged)) |group| {
-            // The start bit is spent whatever comes of it, so what the
-            // register keeps is the rest of the word.
             self.reg[offset / 4] = merged & ~field.adst;
             self.start(group);
             return;
@@ -196,11 +178,52 @@ pub const Adc = struct {
         self.reg[offset / 4] = merged;
     }
 
-    /// ADSR and both result banks answer for the converter, so a store into
-    /// one is firmware writing down an answer nothing produced.
+    fn writeSpecial(self: *Adc, aligned: u32, byte_off: u32, width: u3, value: u32) bool {
+        switch (aligned) {
+            off.adstopr => self.forceStop(),
+            off.adclkenr => self.writeClkEnable(byte_off, width, value),
+            off.adrefcr => self.writeRefCtrl(byte_off, width, value),
+            off.adcalstr => self.startCalibration(merge(0, byte_off, width, value)),
+            off.aderscr => self.reg[off.adersr / 4] &= ~merge(0, byte_off, width, value),
+            off.adcalendscr => self.clearCalEnd(merge(0, byte_off, width, value)),
+            off.adscanendscr => self.clearScanEnd(merge(0, byte_off, width, value)),
+            else => return false,
+        }
+        return true;
+    }
+
+    fn writeClkEnable(self: *Adc, byte_off: u32, width: u3, value: u32) void {
+        const merged = merge(self.reg[off.adclkenr / 4], byte_off, width, value) & field.clken;
+        self.reg[off.adclkenr / 4] = merged;
+        self.reg[off.adclksr / 4] = if (merged != 0) field.clksr else 0;
+    }
+
+    fn writeRefCtrl(self: *Adc, byte_off: u32, width: u3, value: u32) void {
+        self.reg[off.adrefcr / 4] = merge(self.reg[off.adrefcr / 4], byte_off, width, value) & field.vde;
+    }
+
+    fn startCalibration(self: *Adc, written: u32) void {
+        var done: u32 = 0;
+        if (written & field.cal_adc0 != 0) done |= field.calend0;
+        if (written & field.cal_adc1 != 0) done |= field.calend1;
+        self.reg[off.adcalendsr / 4] |= done;
+    }
+
+    fn clearCalEnd(self: *Adc, written: u32) void {
+        self.reg[off.adcalendsr / 4] &= ~(written & field.calend_all);
+    }
+
+    fn clearScanEnd(self: *Adc, written: u32) void {
+        self.reg[off.adscanendsr / 4] &= ~(written & field.scend_all);
+    }
+
+    /// Status registers and both result banks are read-only controller state.
     fn controllerOwned(self: *const Adc, aligned: u32) bool {
         _ = self;
-        if (aligned == off.adsr) return true;
+        switch (aligned) {
+            off.adclksr, off.adsr, off.adersr, off.adcalendsr, off.adscanendsr => return true,
+            else => {},
+        }
         if (inBank(aligned, off.addr0, limits.results)) return true;
         return inBank(aligned, off.adexdr0, limits.ext_results);
     }
@@ -213,10 +236,10 @@ pub const Adc = struct {
         return (aligned - off.adstr0) / limits.word_stride;
     }
 
-    /// A start. The group has to be enabled first; an unenrolled one converts
-    /// nothing on silicon however well its channels are programmed.
+    /// Start one scan group. The group must be enabled in ADSGER first.
     fn start(self: *Adc, group: u32) void {
-        if (self.reg[off.adsger / 4] & (@as(u32, 1) << @intCast(group)) == 0) {
+        const group_bit = @as(u32, 1) << @intCast(group);
+        if (self.reg[off.adsger / 4] & group_bit == 0) {
             self.refused_disabled +%= 1;
             return;
         }
@@ -224,7 +247,7 @@ pub const Adc = struct {
         if (converted == 0) self.empty +%= 1;
         self.converted +%= converted;
         self.scans +%= 1;
-        // The conversion happened either way; only the interrupt is at stake.
+        self.reg[off.adscanendsr / 4] |= group_bit;
         if (intr.enabled(self.reg[off.adintcr / 4])) {
             self.due_scan = true;
         } else {
@@ -232,32 +255,44 @@ pub const Adc = struct {
         }
     }
 
-    /// Every slot enrolled in the group converts. A pin channel reports to
-    /// ADDR[slot], an on-chip source to ADEXDR[source - base].
+    /// Convert every slot whose 1-based SGSEL selects `group`.
     fn convert(self: *Adc, group: u32) u32 {
         var converted: u32 = 0;
         const diagval = self.reg[(off.adsgdcr0 + group * limits.word_stride) / 4];
         for (0..limits.slots) |index| {
             const slot = scan.Slot.decode(self.slotWord(off.adchcr0, index));
-            if (slot.group != group) continue;
-            if (slot.internal()) {
-                const ext_index = slot.extIndex();
-                if (ext_index >= limits.ext_results) {
-                    self.unbacked +%= 1;
-                    continue;
-                }
-                self.deliver(off.adexdr0, ext_index, scan.internalValue(slot.source, diagval));
-            } else {
-                if (index >= limits.results) {
-                    self.unbacked +%= 1;
-                    continue;
-                }
-                const format = scan.format(self.slotWord(off.addopcrc0, index));
-                self.deliver(off.addr0, @intCast(index), format.midscale());
-            }
-            converted += 1;
+            const slot_group = slot.group orelse continue;
+            if (slot_group != group) continue;
+            if (self.convertSlot(index, slot, diagval)) converted += 1;
         }
         return converted;
+    }
+
+    fn convertSlot(self: *Adc, index: usize, slot: scan.Slot, diagval: u32) bool {
+        if (slot.internal()) {
+            const ext_index = slot.extIndex();
+            if (ext_index >= limits.ext_results) {
+                self.unbacked +%= 1;
+                return false;
+            }
+            const code = self.internalCode(slot.source, diagval);
+            self.deliver(off.adexdr0, ext_index, code);
+            return true;
+        }
+        if (index >= limits.results) {
+            self.unbacked +%= 1;
+            return false;
+        }
+        const format = scan.format(self.slotWord(off.addopcrc0, index));
+        self.deliver(off.addr0, @intCast(index), format.midscale());
+        return true;
+    }
+
+    fn internalCode(self: *const Adc, source: u32, diagval: u32) u16 {
+        if (source == scan.ext.int_vref and (self.reg[off.adrefcr / 4] & field.vde == 0)) {
+            return 0;
+        }
+        return scan.internalValue(source, diagval);
     }
 
     /// Put a code in a result register. DATA[15:0] is the whole of it; the
@@ -267,8 +302,7 @@ pub const Adc = struct {
         self.last_code = code;
     }
 
-    /// ADSTOPR: every armed group gives up its start bit. dev declares the
-    /// register and then only shadows it.
+    /// ADSTOPR: every armed group gives up its start bit.
     fn forceStop(self: *Adc) void {
         for (0..limits.groups) |group| {
             const word = (off.adstr0 + @as(u32, @intCast(group)) * limits.word_stride) / 4;
@@ -290,6 +324,10 @@ pub const Adc = struct {
             .readFn = readThunk,
             .writeFn = writeThunk,
         };
+    }
+
+    pub fn tsnBlock(self: *Adc) periph.Block {
+        return self.tsn.block();
     }
 };
 
@@ -326,8 +364,7 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     self.write(address, width, value);
 }
 
-/// The address of one ADCHCRn slot, so a test or a later slice does not do
-/// the arithmetic itself.
+/// The address of one ADCHCRn slot.
 pub fn slotAddress(index: usize) u32 {
     return win_base + off.adchcr0 + @as(u32, @intCast(index)) * limits.slot_stride;
 }

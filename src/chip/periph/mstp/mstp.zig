@@ -70,6 +70,7 @@ const ids_agt = [_]u16{ id(reg_d, 5), id(reg_d, 4) };
 const ids_dac = [_]u16{ id(reg_d, 20), id(reg_d, 19) };
 const ids_poeg = [_]u16{ id(reg_d, 14), id(reg_d, 13), id(reg_d, 12), id(reg_d, 11) };
 const ids_adc = [_]u16{id(reg_d, 21)};
+const ids_tsn = [_]u16{id(reg_d, 22)};
 // MSTPCRE, HUM 11.2.10 p 449-450. GPT4..GPT9 share one bit, MSTPE27.
 const ids_gpt = [_]u16{
     id(reg_e, 31), id(reg_e, 30), id(reg_e, 29), id(reg_e, 28), id(reg_e, 27),
@@ -133,6 +134,7 @@ pub const families = [_]Family{
     .{ .base = 0x4034_8000, .stride = 0x100, .ids = &ids_ceu, .name = "CEU" },
     .{ .base = 0x4025_6000, .stride = 0x400, .ids = &ids_pdm, .name = "PDM-IF" },
     .{ .base = 0x4033_8000, .stride = 0x2224, .ids = &ids_adc, .name = "ADC_B" },
+    .{ .base = 0x4023_5000, .stride = 0x4, .ids = &ids_tsn, .name = "TSN" },
     .{ .base = 0x4025_2000, .stride = 0x200, .ids = &ids_sdhi, .name = "SDHI0" },
     .{ .base = 0x4025_2400, .stride = 0x200, .ids = &ids_sdhi1, .name = "SDHI1" },
     .{ .base = 0x4026_8000, .stride = 0x200, .ids = &ids_xspi, .name = "XSPI0" },
