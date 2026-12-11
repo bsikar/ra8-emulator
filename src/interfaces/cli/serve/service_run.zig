@@ -78,12 +78,7 @@ pub fn run(
     defer workbench.unbind(&slot.context);
     try inventory.attachCustodian(allocator, io, asked.custodian, env);
     try inventory.bind(allocator, io, asked.targets, &slot.context);
-    var custodian_bridge: ?rpc.custodian.Bridge = if (inventory.custodian_client) |*client| .{
-        .client = client,
-        .registry = if (asked.targets != null) &inventory.registry else null,
-        .io = io,
-        .default_boards = env.get("RA8_CUSTODIAN_BOARDS") orelse "",
-    } else null;
+    var custodian_bridge = openCustodianBridge(&inventory, asked.targets != null, io, env);
     if (custodian_bridge) |*bridge| slot.context.custodian = bridge;
     if (asked.elf) |path| try loadInitialElf(allocator, io, &slot, path);
     const buffers: loop.Buffers = .{ .rx = slot.rx, .tx = slot.tx };
@@ -132,4 +127,19 @@ fn loadInitialElf(
     const hooks = slot.context.lifecycle.?;
     try hooks.loadFn(hooks.context, bytes);
     hooks.commitFn(hooks.context);
+}
+
+fn openCustodianBridge(
+    inventory: *targets.Inventory,
+    has_targets: bool,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+) ?rpc.custodian.Bridge {
+    const client = &(inventory.custodian_client orelse return null);
+    return .{
+        .client = client,
+        .registry = if (has_targets) &inventory.registry else null,
+        .io = io,
+        .default_boards = env.get("RA8_CUSTODIAN_BOARDS") orelse "",
+    };
 }
