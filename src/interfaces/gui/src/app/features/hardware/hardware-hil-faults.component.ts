@@ -231,8 +231,14 @@ export class HardwareHilFaultsComponent {
   protected clearFault(): void {
     const raw = this.faultPart().trim();
     if (!raw) return;
+    const matched = this.hil.fittedParts().find((p) => p.endpoint === raw || p.spec === raw);
+    if (matched) {
+      void this.hil.clearFault(matched.endpoint);
+      return;
+    }
     const at = raw.indexOf('@');
-    const endpoint = at >= 0 ? raw.slice(at + 1) : raw;
+    const prefix = at >= 0 ? raw.slice(0, at) : '';
+    const endpoint = at >= 0 && !prefix.includes(':') ? raw.slice(at + 1) : raw;
     void this.hil.clearFault(endpoint);
   }
 }

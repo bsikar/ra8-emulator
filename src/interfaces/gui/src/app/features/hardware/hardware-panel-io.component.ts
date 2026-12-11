@@ -189,6 +189,7 @@ export class HardwarePanelIoComponent implements AfterViewInit, OnDestroy {
   }
 
   protected onRateChange(event: Event): void {
+    if (this.rpc.observeOnly()) return;
     const val = (event.target as HTMLSelectElement).value as AdaptiveLcdMode;
     if (val === 'slow_0_1x' || val === 'rate_1x' || val === 'rate_100x' || val === 'rate_max') {
       const targetMilli = speedMilliForAdaptiveMode(val);
@@ -226,6 +227,7 @@ export class HardwarePanelIoComponent implements AfterViewInit, OnDestroy {
   }
 
   protected savePng(): void {
+    if (this.frames().length === 0 && this.board.lcdFrames() === 0) return;
     const frame = this.activeFrameRgba();
     const url = exportRgbaToPngDataUrl(frame.rgba, frame.width, frame.height);
     if (!url) {

@@ -61,7 +61,18 @@ export class HardwareHilStore implements OnDestroy {
   public readonly events = signal<HardwareEventEntry[]>([]);
 
   constructor() {
+    this.subs.add(this.rpc.disconnected$.subscribe(() => this.resetState()));
+    this.subs.add(this.rpc.sessionChanged$.subscribe(() => this.resetState()));
     this.subs.add(this.rpc.session$.subscribe((evt) => this.recordSessionEvent(evt)));
+  }
+
+  private resetState(): void {
+    this.periphMeta.clear();
+    this.fittedParts.set([]);
+    this.periphBlocks.set([]);
+    this.selectedPeriphBlock.set('');
+    this.selectedPeriphText.set('');
+    this.events.set([]);
   }
 
   public async refreshPartsAndPeripherals(core: Core = Core.Cpu0): Promise<void> {
@@ -127,6 +138,10 @@ export class HardwareHilStore implements OnDestroy {
   }
 
   public async plugPart(partSpec: string, core: Core = Core.Cpu0): Promise<boolean> {
+    if (this.rpc.observeOnly()) {
+      this.rpc.pushToast('Observe mode is read-only: Plug Part disabled', 'neutral');
+      return false;
+    }
     const client = this.rpc.activeClient;
     if (!client || !partSpec.trim()) return false;
     try {
@@ -140,6 +155,10 @@ export class HardwareHilStore implements OnDestroy {
   }
 
   public async unplugPart(endpoint: string, core: Core = Core.Cpu0): Promise<boolean> {
+    if (this.rpc.observeOnly()) {
+      this.rpc.pushToast('Observe mode is read-only: Unplug Part disabled', 'neutral');
+      return false;
+    }
     const client = this.rpc.activeClient;
     if (!client || !endpoint.trim()) return false;
     try {
@@ -153,6 +172,10 @@ export class HardwareHilStore implements OnDestroy {
   }
 
   public async injectFault(partSpec: string, modeOrRule: string, core: Core = Core.Cpu0): Promise<boolean> {
+    if (this.rpc.observeOnly()) {
+      this.rpc.pushToast('Observe mode is read-only: Inject Fault disabled', 'neutral');
+      return false;
+    }
     const client = this.rpc.activeClient;
     if (!client) return false;
     const rule = formatFaultSpec(partSpec, modeOrRule);
@@ -172,6 +195,10 @@ export class HardwareHilStore implements OnDestroy {
   }
 
   public async clearFault(endpoint: string, core: Core = Core.Cpu0): Promise<boolean> {
+    if (this.rpc.observeOnly()) {
+      this.rpc.pushToast('Observe mode is read-only: Clear Fault disabled', 'neutral');
+      return false;
+    }
     const client = this.rpc.activeClient;
     if (!client) return false;
     try {

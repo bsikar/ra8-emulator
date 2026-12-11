@@ -1,10 +1,14 @@
-import { ChangeDetectionStrategy, Component, effect, inject } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { Core } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
+import { BoardStore } from '../core/stores/board.store';
 import { DebugStore } from '../core/stores/debug.store';
 import { ExecutionStore } from '../core/stores/execution.store';
 import { PreferencesStore, type WorkbenchLayoutMode } from '../core/stores/preferences.store';
 import { ProfileStore } from '../core/stores/profile.store';
+import { parseHexAddress } from '../shared/utils/hex';
 import { DebugBoardSidebarComponent } from '../features/debug/debug-board-sidebar.component';
 import { DebugCodePaneComponent } from '../features/debug/debug-code-pane.component';
 import { DebugInspectorPaneComponent } from '../features/debug/debug-inspector-pane.component';
@@ -147,13 +151,34 @@ export class DebugRouteComponent {
   protected readonly execution = inject(ExecutionStore);
   protected readonly prefs = inject(PreferencesStore);
   private readonly profile = inject(ProfileStore);
+  private readonly board = inject(BoardStore);
+  private readonly route = inject(ActivatedRoute, { optional: true });
+  private readonly pendingJump = signal<{ addr: string | null; symbol: string | null } | null>(null);
 
   protected readonly layout = () => this.prefs.prefs().workbenchLayout;
 
   constructor() {
+    this.route?.queryParamMap.pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe((params) => {
+      const addr = params.get('addr');
+      const symbol = params.get('symbol');
+      if (addr || symbol) this.pendingJump.set({ addr, symbol });
+    });
     effect(() => {
       if (this.execution.inspectionEpoch() > 0 && this.rpc.isConnected() && this.rpc.sessionLoaded()) {
         void this.profile.refreshStacks(this.execution.cpu1Attached());
+      }
+    });
+    effect(() => {
+      const target = this.pendingJump();
+      if (!target || !this.rpc.isConnected() || !this.rpc.sessionLoaded()) return;
+      const core = this.debug.activeCore();
+      const parsedAddr = target.addr ? parseHexAddress(target.addr) : null;
+      const syms = core === Core.Cpu1 ? this.board.cpu1ElfSymbols() : this.board.cpu0ElfSymbols();
+      const symAddr = target.symbol ? (syms.find((s) => s.name === target.symbol)?.address ?? null) : null;
+      const resolved = parsedAddr ?? (symAddr !== null ? symAddr >>> 0 : null);
+      if (resolved !== null) {
+        this.pendingJump.set(null);
+        void this.debug.refreshDisassembly(core, resolved, 32);
       }
     });
   }

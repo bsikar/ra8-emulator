@@ -39,6 +39,7 @@ export class DebugPointsStore {
   public readonly cpu0Breakpoints = signal<Map<number, number>>(new Map());
   public readonly cpu1Breakpoints = signal<Map<number, number>>(new Map());
   public readonly deferredBreakpoints = signal<BreakpointEntry[]>([]);
+  public readonly disabledBreakpoints = signal<BreakpointEntry[]>([]);
   public readonly watchpoints = signal<WatchpointEntry[]>([]);
 
   public readonly allBreakpoints = computed<BreakpointEntry[]>(() => {
@@ -77,7 +78,49 @@ export class DebugPointsStore {
     this.bpLabelsCpu0.clear();
     this.bpLabelsCpu1.clear();
     this.deferredBreakpoints.set([]);
+    this.disabledBreakpoints.set([]);
     this.watchpoints.set([]);
+  }
+
+  public async disableBreakpoint(bp: BreakpointEntry): Promise<boolean> {
+    if (bp.deferred || this.rpc.observeOnly()) return false;
+    const ok = await this.toggleBreakpoint(bp.address, bp.core);
+    if (ok) {
+      this.disabledBreakpoints.update((list) =>
+        list.some((x) => x.core === bp.core && x.address === bp.address) ? list : [...list, bp]
+      );
+    }
+    return ok;
+  }
+
+  public async enableBreakpoint(bp: BreakpointEntry): Promise<boolean> {
+    if (this.rpc.observeOnly()) return false;
+    const ok = await this.toggleBreakpoint(bp.address, bp.core, bp.label);
+    if (ok) this.dropDisabledBreakpoint(bp);
+    return ok;
+  }
+
+  public dropDisabledBreakpoint(bp: BreakpointEntry): void {
+    this.disabledBreakpoints.update((list) =>
+      list.filter((x) => !(x.address === bp.address && x.core === bp.core))
+    );
+  }
+
+  public async removeBreakpoint(bp: BreakpointEntry): Promise<boolean> {
+    if (this.rpc.observeOnly()) return false;
+    if (!bp.deferred) return this.toggleBreakpoint(bp.address, bp.core);
+    const client = this.rpc.activeClient;
+    if (client) {
+      try {
+        await client.clearBreakpointById(bp.core, bp.id);
+      } catch (err) {
+        this.rpc.noteOptionalError(err, 'Clear deferred breakpoint');
+      }
+    }
+    this.deferredBreakpoints.update((arr) =>
+      arr.filter((item) => !(item.id === bp.id && item.core === bp.core && item.label === bp.label))
+    );
+    return true;
   }
 
   public async toggleBreakpoint(address: number, core: Core, label?: string): Promise<boolean> {
@@ -164,6 +207,7 @@ export class DebugPointsStore {
     sig.set(new Map());
     labels.clear();
     this.deferredBreakpoints.update((arr) => arr.filter((b) => b.core !== core));
+    this.disabledBreakpoints.update((arr) => arr.filter((b) => b.core !== core));
   }
 
   public async restoreNamedBreakpoints(

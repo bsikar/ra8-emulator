@@ -258,13 +258,9 @@ export class BoardStore implements OnDestroy {
   }
 
   public async sendTouch(
-    kind: InputKind,
-    x: number,
-    y: number,
-    toX = 0,
-    toY = 0,
-    durationNs = 0n
+    kind: InputKind, x: number, y: number, toX = 0, toY = 0, durationNs = 0n
   ): Promise<boolean> {
+    if (this.rpc.observeOnly()) return false;
     const client = this.rpc.activeClient;
     if (!client) return false;
     const atNs = this.execution.virtualTimeNs();
@@ -275,8 +271,8 @@ export class BoardStore implements OnDestroy {
       return false;
     }
   }
-
   public async sendButton(buttonIndex: number): Promise<boolean> {
+    if (this.rpc.observeOnly()) return false;
     const client = this.rpc.activeClient;
     if (!client) return false;
     const atNs = this.execution.virtualTimeNs();
@@ -287,8 +283,8 @@ export class BoardStore implements OnDestroy {
       return false;
     }
   }
-
   public async setCamera(spec: string, allowWebcam = false): Promise<boolean> {
+    if (this.rpc.observeOnly()) return false;
     this.cameraSource.set(spec);
     const client = this.rpc.activeClient;
     if (!client) return false;
