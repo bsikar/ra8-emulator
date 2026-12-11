@@ -40,7 +40,9 @@
     <div class="sb-head">
       <div class="sb-ws-info">
         <app-section-kicker label="WORKSPACE" />
-        <span class="sb-ws-name mono" [title]="workspaceRoot()">{{ workspaceLabel() }}</span>
+        @if (!workspace.hasWorkspaceCap()) {
+          <span class="sb-ws-name mono" [title]="workspaceRoot()">{{ workspaceLabel() }}</span>
+        }
       </div>
       <div class="sb-head-actions">
         <button
@@ -159,7 +161,7 @@
               class="row-action-btn"
               [attr.data-testid]="'explorer-open-close-' + tab.path"
               [attr.aria-label]="'Close ' + tab.name"
-              (click)="editor.closeTab(tab.path)"
+              (click)="editor.requestCloseTab(tab.path)"
             >
               ×
             </button>

@@ -76,6 +76,10 @@ export class EditorSidebarComponent {
 
   constructor() {
     effect(() => {
+      const active = this.editor.activeTabPath();
+      if (active) this.explorer.focusedPath.set(active);
+    });
+    effect(() => {
       if (this.explorer.dialogRequest()) {
         this.mode.set('files');
       }
