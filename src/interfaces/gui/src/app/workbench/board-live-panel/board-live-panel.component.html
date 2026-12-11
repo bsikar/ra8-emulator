@@ -1,0 +1,110 @@
+<div class="live-panel" [class.is-compact]="compact()">
+  <div class="sec-head">
+    <app-section-kicker [label]="compact() ? 'BOARD PREVIEW' : 'INTERACTIVE PANEL'" />
+    <span class="mono es-meta">{{ boardHeader() }}</span>
+  </div>
+
+  @if (hasPanel()) {
+    @if (!compact()) {
+      <div class="lcd-meta-row mono es-meta">
+        <span>{{ panelDimsLabel() }}</span>
+        <span data-testid="hardware-crosshair-readout">{{ crosshairLabel() }}</span>
+      </div>
+    }
+
+    <div class="lcd-wrap" [style.aspectRatio]="compact() ? panelAspectRatio() : '16 / 10'">
+      <canvas
+        #lcdCanvas
+        class="lcd-canvas"
+        [class.is-interactive]="!compact()"
+        [attr.data-testid]="compact() ? 'board-live-canvas' : 'hardware-lcd-canvas'"
+        (pointermove)="onCanvasPointerMove($event)"
+        (pointerleave)="onCanvasPointerLeave()"
+        (pointerdown)="onCanvasPointerDown($event)"
+        (pointerup)="onCanvasPointerUp($event)"
+      ></canvas>
+    </div>
+
+    @if (compact()) {
+      <div class="cam-row">
+        <span class="es-meta">Camera</span>
+        <span class="es-meta mono">{{ panelResolution() }}</span>
+        <select class="es-select mono" aria-label="Camera source" [value]="board.cameraSource()" (change)="onCameraChange($event)">
+          <option value="none">none</option>
+          <option value="gradient">gradient</option>
+          <option value="checker">checker</option>
+        </select>
+      </div>
+    } @else {
+      <div class="ctrl-row">
+        <select class="es-select" aria-label="Touch gesture mode" data-testid="hardware-touch-mode" [value]="touchMode()" (change)="onTouchModeChange($event)">
+          <option value="tap">Tap</option>
+          <option value="swipe">Swipe</option>
+          <option value="long_press">Longpress</option>
+        </select>
+        <select class="es-select mono" aria-label="Adaptive LCD rate" data-testid="hardware-lcd-rate" [value]="adaptiveMode()" [disabled]="rpc.observeOnly()" (change)="onRateChange($event)">
+          <option value="slow_0_1x">0.1x · Every Frame</option>
+          <option value="rate_1x">1x · 60 Hz</option>
+          <option value="rate_100x">100x · 15 Hz</option>
+          <option value="rate_max">Max · 5 Hz</option>
+        </select>
+        <button type="button" class="mini-btn" data-testid="hardware-save-png-btn" [disabled]="frames().length === 0 && board.lcdFrames() === 0" (click)="savePng()">Save PNG</button>
+      </div>
+
+      <div class="ctrl-row">
+        <button type="button" class="mini-btn" [class.is-active]="liveMode()" data-testid="hardware-live-btn" (click)="resumeLive()">
+          {{ liveMode() ? 'Live' : 'Resume Live' }}
+        </button>
+        <input
+          type="range"
+          class="scrubber"
+          data-testid="hardware-frame-scrubber"
+          [min]="0"
+          [max]="maxFrameIndex()"
+          [value]="effectiveFrameIndex()"
+          [disabled]="frames().length === 0"
+          (input)="onScrubInput($event)"
+          aria-label="LCD frame scrubber"
+        />
+        <span class="mono es-meta">{{ scrubberStatus() }}</span>
+      </div>
+
+      <div class="lcd-meta-row mono es-meta" data-testid="hardware-lcd-counters">
+        <span>Captured: {{ scrubState().capturedCount }}</span>
+        <span>Skipped: {{ scrubState().skippedCount }}</span>
+      </div>
+    }
+  } @else {
+    <div class="headless-card" [attr.data-testid]="compact() ? 'board-live-headless-card' : 'hardware-headless-card'">
+      <p class="es-meta note">Headless target profile — no display panel fitted on this board.</p>
+    </div>
+  }
+
+  <div class="io-row">
+    <div class="led-strip">
+      @for (on of ledPreview(); track $index) {
+        <span class="led-item mono"><span class="led-dot" [class.is-on]="on"></span>{{ ledName($index) }}</span>
+      }
+    </div>
+    <div class="sw-row">
+      <button
+        type="button"
+        class="mini-btn mono"
+        [attr.data-testid]="compact() ? 'board-live-sw-0' : 'hardware-sw-0'"
+        [disabled]="!rpc.isConnected() || rpc.observeOnly()"
+        (click)="board.sendButton(0)"
+      >
+        {{ compact() ? 'SW1' : 'Pulse SW1' }}
+      </button>
+      <button
+        type="button"
+        class="mini-btn mono"
+        [attr.data-testid]="compact() ? 'board-live-sw-1' : 'hardware-sw-1'"
+        [disabled]="!rpc.isConnected() || rpc.observeOnly()"
+        (click)="board.sendButton(1)"
+      >
+        {{ compact() ? 'SW2' : 'Pulse SW2' }}
+      </button>
+    </div>
+  </div>
+</div>
