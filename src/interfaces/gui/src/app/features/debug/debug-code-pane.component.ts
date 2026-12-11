@@ -19,12 +19,14 @@ import { WorkspaceStore } from '../../core/stores/workspace.store';
 import { VimStore } from '../../core/vim/vim.store';
 import { CommandModeStore } from '../../shell/command-mode.store';
 import { formatHex32, parseHexAddress } from '../../shared/utils/hex';
+import { CodeEditorComponent } from '../editor/code-editor/code-editor.component';
 import { DebugAddressLabelComponent } from './debug-address-label.component';
-import { type DebugCodeMode, buildCodeBufferLines } from './debug-code-format';
-
-function normalizeWorkspacePath(raw: string): string {
-  return raw.replace(/^\.\//, '').trim();
-}
+import {
+  type DebugCodeMode,
+  buildCodeBufferLines,
+  buildDebugCodeEditorModel,
+  normalizeDebugSourcePath,
+} from './debug-code-format';
 
 function baseFileName(raw: string): string {
   const parts = raw.split(/[\\/]/);
@@ -33,7 +35,7 @@ function baseFileName(raw: string): string {
 
 @Component({
   selector: 'app-debug-code-pane',
-  imports: [DebugAddressLabelComponent],
+  imports: [DebugAddressLabelComponent, CodeEditorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './debug-code-pane.component.html',
   styleUrl: './debug-code-pane.component.css',
@@ -60,12 +62,14 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
   protected readonly selectedTabPath = signal<string | null>(null);
   protected readonly workspaceSources = signal<Record<string, string[]>>({});
   protected readonly workspaceErrors = signal<Record<string, string>>({});
+  protected readonly cmCursor = signal<{ line: number; col: number }>({ line: 1, col: 1 });
+  protected readonly cmVimLabel = signal<string>('VIM: NORMAL');
 
+  protected readonly isCodeMirrorMode = computed(() => this.mode() === 'source' || this.mode() === 'mixed');
   protected readonly pcValue = computed(() => (this.debug.registers()['pc'] ?? 0) >>> 0);
   protected readonly symbolOptions = computed(() =>
     (this.debug.activeCore() === Core.Cpu1 ? this.board.cpu1ElfSymbols() : this.board.cpu0ElfSymbols()).slice(0, 40)
   );
-
   protected readonly selectedFrame = computed(
     () => this.debug.backtrace()?.frames[this.debug.selectedFrameIndex()] ?? null
   );
@@ -74,14 +78,10 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
     const tab = this.selectedTabPath();
     const sl = this.debug.sourceLine();
     const frame = this.selectedFrame();
-    if (this.debug.selectedFrameIndex() > 0 && frame?.file) {
-      if (!tab || tab === frame.file) {
-        return { found: true, pc: frame.pc >>> 0, line: Math.max(1, frame.line), path: frame.file };
-      }
+    if (this.debug.selectedFrameIndex() > 0 && frame?.file && (!tab || tab === frame.file)) {
+      return { found: true, pc: frame.pc >>> 0, line: Math.max(1, frame.line), path: frame.file };
     }
-    if (tab && (!sl?.found || sl.path !== tab)) {
-      return { found: true, pc: 0, line: 0, path: tab };
-    }
+    if (tab && (!sl?.found || sl.path !== tab)) return { found: true, pc: 0, line: 0, path: tab };
     if (sl?.found) return sl;
     if (frame?.file) return { found: true, pc: frame.pc >>> 0, line: Math.max(1, frame.line), path: frame.file };
     return null;
@@ -94,16 +94,14 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
       return this.debug.sourceFileLines();
     }
     if (targetPath) {
-      return this.workspaceSources()[targetPath] ?? this.workspaceSources()[normalizeWorkspacePath(targetPath)] ?? [];
+      return this.workspaceSources()[targetPath] ?? this.workspaceSources()[normalizeDebugSourcePath(targetPath)] ?? [];
     }
     return this.debug.sourceFileLines();
   });
 
   protected readonly activeFileLabel = computed(() => {
     const sl = this.effectiveSourceLine();
-    if (sl?.found && sl.path) {
-      return sl.line > 0 ? `${sl.path}:${sl.line}` : sl.path;
-    }
+    if (sl?.found && sl.path) return sl.line > 0 ? `${sl.path}:${sl.line}` : sl.path;
     const elf = this.debug.activeCore() === Core.Cpu1 ? this.board.cpu1ElfName() : this.board.cpu0ElfName();
     return elf ? `${elf} · ${this.hex(this.pcValue())}` : `CPU${this.debug.activeCore()} · ${this.hex(this.pcValue())}`;
   });
@@ -128,6 +126,19 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
       pc: this.pcValue(),
       breakpoints: bps,
       fnName,
+    });
+  });
+
+  protected readonly editorModel = computed(() => {
+    const core = this.debug.activeCore();
+    const breakpoints = core === Core.Cpu1 ? this.debug.cpu1Breakpoints() : this.debug.cpu0Breakpoints();
+    return buildDebugCodeEditorModel({
+      mode: this.mode(),
+      sourceLines: this.activeSourceLines(),
+      codeLines: this.codeLines(),
+      sourceLine: this.effectiveSourceLine(),
+      frames: this.debug.backtrace()?.frames ?? [],
+      breakpoints,
     });
   });
 
@@ -168,8 +179,8 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
 
   constructor() {
     effect(() => {
-      const lines = this.codeLines().map((l) => l.text);
-      this.vim.updateLines(lines, true);
+      if (this.isCodeMirrorMode()) return;
+      this.vim.updateLines(this.codeLines().map((l) => l.text), true);
     });
     effect(() => {
       const sl = this.debug.sourceLine();
@@ -181,12 +192,12 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
       }
     });
     effect(() => {
+      if (this.isCodeMirrorMode()) return;
       const cursorLine = this.vimCursorLine();
       const pc = this.pcValue();
       const follow = this.followPc();
       const host = this.codeViewport()?.nativeElement;
-      if (!host) return;
-      queueMicrotask(() => this.scrollActiveLine(host, cursorLine, follow, pc));
+      if (host) queueMicrotask(() => this.scrollActiveLine(host, cursorLine, follow, pc));
     });
   }
 
@@ -221,31 +232,12 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
     this.cleanups = [];
   }
 
-  protected hex(val: number): string {
-    return formatHex32(val);
-  }
-
-  protected padLine(n: number): string {
-    return String(n).padStart(4, ' ');
-  }
-
-  protected tabTitle(path: string): string {
-    return baseFileName(path);
-  }
-
-  protected selectTab(path: string): void {
-    this.selectedTabPath.set(path);
-    void this.ensureWorkspaceFileLoaded(path);
-  }
-
-  protected isSearchMatch(text: string): boolean {
-    const q = this.vim.bufferState().lastSearchPattern;
-    return Boolean(q && text.includes(q));
-  }
-
-  protected onJumpInput(event: Event): void {
-    this.jumpDraft.set((event.target as HTMLInputElement).value);
-  }
+  protected hex(val: number): string { return formatHex32(val); }
+  protected padLine(n: number): string { return String(n).padStart(4, ' '); }
+  protected tabTitle(path: string): string { return baseFileName(path); }
+  protected selectTab(path: string): void { this.selectedTabPath.set(path); void this.ensureWorkspaceFileLoaded(path); }
+  protected isSearchMatch(text: string): boolean { const q = this.vim.bufferState().lastSearchPattern; return Boolean(q && text.includes(q)); }
+  protected onJumpInput(event: Event): void { this.jumpDraft.set((event.target as HTMLInputElement).value); }
 
   protected async onJumpSubmit(event: Event): Promise<void> {
     event.preventDefault();
@@ -260,10 +252,7 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
   protected async onBreakAction(): Promise<void> {
     if (!this.rpc.isConnected() || this.rpc.observeOnly()) return;
     const raw = this.jumpDraft().trim();
-    if (!raw) {
-      await this.debug.toggleBreakpoint(this.pcValue(), this.debug.activeCore(), this.hex(this.pcValue()));
-      return;
-    }
+    if (!raw) { await this.debug.toggleBreakpoint(this.pcValue(), this.debug.activeCore(), this.hex(this.pcValue())); return; }
     await this.armBreakpointTarget(raw);
   }
 
@@ -272,23 +261,29 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
     void this.debug.toggleBreakpoint(address, core, formatHex32(address));
   }
 
+  protected onCodeEditorToggleBreakpoint(lineNumber: number): void {
+    if (this.rpc.observeOnly()) return;
+    const addr = this.editorModel().addressesByLine.get(lineNumber) ?? null;
+    if (addr !== null) {
+      this.toggleLineBreakpoint(addr);
+      return;
+    }
+    if (this.mode() === 'source') {
+      this.rpc.pushToast(`No mapped instruction address for line ${lineNumber}`, 'neutral');
+    }
+  }
+
   protected onCodeKeyDown(event: KeyboardEvent): void {
+    if (this.isCodeMirrorMode()) return;
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
     if (this.cmdMode.hasOpenOverlay()) return;
     const k = event.key.toLowerCase();
     if (event.metaKey || event.altKey) return;
     if (event.ctrlKey && k !== 'u' && k !== 'd' && event.key !== '[') return;
     const res = this.vim.handleKeyDown({
-      key: event.key,
-      ctrlKey: event.ctrlKey,
-      shiftKey: event.shiftKey,
-      altKey: event.altKey,
-      metaKey: event.metaKey,
+      key: event.key, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey,
     });
-    if (res.handled) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
+    if (res.handled) { event.preventDefault(); event.stopPropagation(); }
   }
 
   private async armBreakpointTarget(raw: string): Promise<void> {
@@ -311,15 +306,13 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
   }
 
   private ensureTab(path: string): void {
-    if (!this.openTabs().includes(path)) {
-      this.openTabs.update((tabs) => [...tabs.slice(-5), path]);
-    }
+    if (!this.openTabs().includes(path)) this.openTabs.update((tabs) => [...tabs.slice(-5), path]);
     this.selectedTabPath.set(path);
   }
 
   private async ensureWorkspaceFileLoaded(path: string): Promise<void> {
     if (!this.rpc.isConnected() || !this.workspace.hasWorkspaceCap()) return;
-    const clean = normalizeWorkspacePath(path);
+    const clean = normalizeDebugSourcePath(path);
     if (this.workspaceSources()[path] || this.workspaceSources()[clean] || this.loadingPaths.has(path)) return;
     this.loadingPaths.add(path);
     try {
@@ -339,10 +332,7 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
 
   private scrollActiveLine(host: HTMLElement, cursorLine: number, follow: boolean, _pc: number): void {
     const selector = cursorLine >= 0 ? `[data-vim-line="${cursorLine}"]` : follow ? '.es-code-line.is-active' : '';
-    if (!selector) return;
-    const target = host.querySelector(selector);
-    if (target instanceof HTMLElement && typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ block: 'nearest' });
-    }
+    const target = selector ? host.querySelector(selector) : null;
+    if (target instanceof HTMLElement && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'nearest' });
   }
 }

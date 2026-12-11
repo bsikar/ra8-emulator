@@ -1,6 +1,7 @@
 import { type DisasmRow, type SourceLineResult } from 'ra8-rpc-client';
 import { type SyntaxToken, decompileThumbRows } from '../../shared/utils/decompiler';
 import { formatHex32, formatHexByte } from '../../shared/utils/hex';
+import { detectLanguageLabel } from '../editor/workspace-file-routing';
 
 export type DebugCodeMode = 'source' | 'disasm' | 'mixed' | 'decomp';
 
@@ -182,6 +183,108 @@ function buildMixedLines(opts: {
   }
   if (!insertedAsm) out.push(...buildDisasmLines(disasmRows, pc, breakpoints, false));
   return out;
+}
+
+export interface MixedEditorModel {
+  content: string;
+  pcLine: number | null;
+  breakpointLines: number[];
+  addressesByLine: Array<number | null>;
+}
+
+/** Normalizes a workspace-relative source path by stripping a leading `./`. */
+export function normalizeDebugSourcePath(raw: string): string {
+  return raw.replace(/^\.\//, '').trim();
+}
+
+/** Builds a 1-based line-number to address lookup for a debug source file from DWARF line & backtrace frames. */
+export function buildSourceLineAddressMap(
+  targetPath: string,
+  sourceLine: SourceLineResult | null,
+  frames: ReadonlyArray<{ file?: string; line: number; pc: number }>
+): Map<number, number> {
+  const map = new Map<number, number>();
+  const cleanTarget = normalizeDebugSourcePath(targetPath);
+  if (sourceLine?.found && sourceLine.line > 0 && sourceLine.pc !== 0) {
+    map.set(sourceLine.line, sourceLine.pc >>> 0);
+  }
+  for (const frame of frames) {
+    if (!frame.file || frame.line <= 0) continue;
+    if (!cleanTarget || normalizeDebugSourcePath(frame.file) === cleanTarget) {
+      map.set(frame.line, frame.pc >>> 0);
+    }
+  }
+  return map;
+}
+
+/** Converts mixed source + disassembly rows into a read-only CodeMirror model with breakpoint & PC mapping. */
+export function buildMixedEditorModel(lines: readonly DebugBufferLine[]): MixedEditorModel {
+  const textLines: string[] = [];
+  const breakpointLines: number[] = [];
+  const addressesByLine: Array<number | null> = [];
+  let pcLine: number | null = null;
+
+  lines.forEach((row, idx) => {
+    const lineNo = idx + 1;
+    if (row.kind === 'disasm') {
+      const addrHex = row.address !== null ? formatHex32(row.address) : '';
+      const bytes = row.rawHex ? `${row.rawHex.padEnd(12, ' ')} ` : '';
+      const sym = row.symbol ? `<${row.symbol}> ` : '';
+      textLines.push(`  ${addrHex}  ${bytes}${sym}${row.text}`);
+    } else {
+      textLines.push(row.text);
+    }
+    addressesByLine.push(row.address);
+    if (row.hasBreakpoint) breakpointLines.push(lineNo);
+    if (row.isActive && (row.kind === 'disasm' || pcLine === null)) {
+      pcLine = lineNo;
+    }
+  });
+
+  return {
+    content: textLines.join('\n'),
+    pcLine,
+    breakpointLines,
+    addressesByLine,
+  };
+}
+
+export interface DebugEditorViewModel {
+  hasContent: boolean;
+  content: string;
+  path: string;
+  language: string;
+  pcLine: number | null;
+  breakpointLines: number[];
+  addressesByLine: Map<number, number>;
+}
+
+/** Builds the unified CodeMirror view model for Debug Source and Mixed modes. */
+export function buildDebugCodeEditorModel(opts: {
+  mode: DebugCodeMode;
+  sourceLines: readonly string[];
+  codeLines: readonly DebugBufferLine[];
+  sourceLine: SourceLineResult | null;
+  frames: ReadonlyArray<{ file?: string; line: number; pc: number }>;
+  breakpoints: ReadonlyMap<number, number>;
+}): DebugEditorViewModel {
+  const path = opts.sourceLine?.path ?? 'mixed.s';
+  const language = opts.sourceLine?.path ? detectLanguageLabel(opts.sourceLine.path) : 'Assembly';
+  if (opts.mode === 'mixed') {
+    const mixed = buildMixedEditorModel(opts.codeLines);
+    const addressesByLine = new Map<number, number>();
+    mixed.addressesByLine.forEach((addr, idx) => {
+      if (addr !== null) addressesByLine.set(idx + 1, addr);
+    });
+    return { hasContent: opts.codeLines.length > 0, content: mixed.content, path, language, pcLine: mixed.pcLine, breakpointLines: mixed.breakpointLines, addressesByLine };
+  }
+  const addressesByLine = buildSourceLineAddressMap(path, opts.sourceLine, opts.frames);
+  const breakpointLines: number[] = [];
+  for (const [line, addr] of addressesByLine.entries()) {
+    if (opts.breakpoints.has((addr & ~1) >>> 0)) breakpointLines.push(line);
+  }
+  const pcLine = opts.sourceLine?.found && opts.sourceLine.line > 0 ? opts.sourceLine.line : null;
+  return { hasContent: opts.sourceLines.length > 0, content: opts.sourceLines.join('\n'), path, language, pcLine, breakpointLines, addressesByLine };
 }
 
 /** Builds display rows for Source, Disasm, Mixed, or Decomp code buffer views. */
