@@ -1,30 +1,9 @@
 //! NPU_OP_POOL in MAX mode (pooling_mode 0): the largest IFM element in
 //! each kernel window, clamped to ACTIVATION_MIN/MAX, written to the OFM.
-//!
-//! KERNEL_WIDTH_M1 (0x120), KERNEL_HEIGHT_M1 (0x121) and KERNEL_STRIDE
-//! (0x122) follow the Ethos-U55 TRM (102420_0200_02, cmd0 table): the
-//! stride-1 low bits in b0 (x) and b1 (y), (stride-1)>>1 in b[8:6] (x) and
-//! b[11:9] (y), with a supported stride of 1 to 3. Arm's Vela 3.12.0
-//! `generate_kernel` writes the same, plus dilation-1 in b3 (x) and b4 (y).
-//! b2 picks the block traversal, which changes the order of work but not
-//! the result. A stride outside 1 to 3 is refused.
-//!
-//! Like MIN/MAX this models only what holds whatever the hardware does
-//! inside: IFM and OFM of one type (int8, uint8 or int16) sharing a zero
-//! point, no dilation, no LUT, tanh or sigmoid activation.
-//!
-//! IFM padding (cmd0 0x100 to 0x103) is honoured within the TRM's max-pool
-//! range (table 4-124: 0 to 127 top and left, 0 to 128 bottom and right).
-//! The TRM does not say what a padded position holds, so padded positions
-//! take no part in the max: that is TFLite Micro's MAX_POOL_2D, and real
-//! Vela 3.12.0 SAME-padded streams write TFLM's bytes (tests check both a
-//! padding on all four sides and bottom/right only). A window that lies
-//! wholly in the padding is refused rather than given a value.
-//! AVERAGE, REDUCE_SUM and mixed zero points are
-//! error.OperatorNotModelled rather than a guess.
 const addr = @import("addr.zig");
 const dma = @import("dma.zig");
 const fm = @import("fm.zig");
+const lut = @import("lut.zig");
 const minmax = @import("minmax.zig");
 const quant = @import("quant.zig");
 const regs = @import("regs.zig");
@@ -81,10 +60,15 @@ pub const max_pad_after: u16 = 128;
 
 const dilation_bits: u16 = (1 << 3) | (1 << 4);
 
-fn supported(inputs: Inputs) Error!addr.Format {
+const Formats = struct {
+    ifm: addr.Format,
+    ofm: addr.Format,
+};
+
+fn supported(inputs: Inputs) Error!Formats {
     const maps = inputs.maps;
     const pad = maps.ifm_pad;
-    if (inputs.quant.activation != 0) return error.OperatorNotModelled;
+    if (maps.ifm_upscale != 0) return error.OperatorNotModelled;
     if (inputs.kernel.stride & dilation_bits != 0) return error.OperatorNotModelled;
     const s = step(inputs.kernel.stride);
     if (s.x > max_step or s.y > max_step) return error.OperatorNotModelled;
@@ -94,8 +78,8 @@ fn supported(inputs: Inputs) Error!addr.Format {
     const ifm = addr.ifmFormat(maps.ifm.precision) orelse return error.OperatorNotModelled;
     const ofm = addr.ofmFormat(maps.ofm.precision) orelse return error.OperatorNotModelled;
     if (ifm.size > 2 or ifm.size != ofm.size or ifm.signed != ofm.signed) return error.OperatorNotModelled;
-    if (ifm.layout != ofm.layout) return error.OperatorNotModelled;
-    return ifm;
+    if (!lut.supported(inputs.quant.activation, ofm)) return error.OperatorNotModelled;
+    return .{ .ifm = ifm, .ofm = ofm };
 }
 
 /// The IFM's height and width, from the OFM shape, kernel, stride and
@@ -138,28 +122,34 @@ fn window(
     return best orelse error.OperatorNotModelled;
 }
 
-/// Run one MAX pool over the whole OFM. Returns the elements written.
+/// Run one MAX pool over the whole OFM with no LUT table.
 pub fn run(memory: anytype, regions: *const dma.Regions, mode: u16, inputs: Inputs) Error!u64 {
+    const empty = lut.Table{};
+    return runWithLut(memory, regions, mode, inputs, &empty);
+}
+
+/// Run one MAX pool over the whole OFM. Returns the elements written.
+pub fn runWithLut(
+    memory: anytype,
+    regions: *const dma.Regions,
+    mode: u16,
+    inputs: Inputs,
+    table: *const lut.Table,
+) Error!u64 {
     if (mode != mode_max) return error.OperatorNotModelled;
-    const f = try supported(inputs);
+    const fmts = try supported(inputs);
     const maps = inputs.maps;
     const q = inputs.quant;
-    const low = minmax.signExtend(q.activation_min, f);
-    const high = minmax.signExtend(q.activation_max, f);
     const shape = maps.ofmShape();
     var written: u64 = 0;
     for (0..shape.height) |y| for (0..shape.width) |x| for (0..shape.depth) |c| {
         const yy: u32 = @intCast(y);
         const xx: u32 = @intCast(x);
         const cc: u32 = @intCast(c);
-        const top = try window(memory, regions, inputs, f, yy, xx, cc);
-        const o_at = addr.address(inputs.bases.ofm, maps.ofm, q.ofm_stride, f, yy, xx, cc);
-        try minmax.store(
-            memory,
-            try minmax.location(regions, maps.ofm.region, o_at, f.size),
-            @min(@max(top, low), high),
-            f,
-        );
+        const top = try window(memory, regions, inputs, fmts.ifm, yy, xx, cc);
+        const out = lut.finalize(top, 0, fmts.ofm, q, table);
+        const o_at = addr.address(inputs.bases.ofm, maps.ofm, q.ofm_stride, fmts.ofm, yy, xx, cc);
+        try minmax.store(memory, try minmax.location(regions, maps.ofm.region, o_at, fmts.ofm.size), out, fmts.ofm);
         written += 1;
     };
     return written;

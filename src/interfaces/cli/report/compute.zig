@@ -75,8 +75,9 @@ pub fn sections(board: *Board, out: Writer) !void {
 fn vela(counters: hook.Counters, out: Writer) !void {
     if (counters.jobs != 0) {
         try out.print(
-            "NPU(Ethos-U55): {d} Vela program(s) ran to STOP, {d} byte(s) moved by DMA\n",
-            .{ counters.jobs, counters.moved },
+            "NPU(Ethos-U55): {d} Vela program(s) ran to STOP, " ++
+                "{d} op(s), {d} MAC(s), {d} cycle(s), {d} byte(s) moved by DMA\n",
+            .{ counters.jobs, counters.ops, counters.macs, counters.cycles, counters.moved },
         );
     }
     if (counters.unmodelled != 0) {

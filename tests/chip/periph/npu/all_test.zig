@@ -25,4 +25,8 @@ test {
     _ = @import("vela/hx6538_conv_parity_test.zig");
     _ = @import("vela/hx6538_elem_parity_test.zig");
     _ = @import("vela/hx6538_pool_parity_test.zig");
+    _ = @import("vela/lut_test.zig");
+    _ = @import("vela/reducesum_test.zig");
+    _ = @import("vela/bitop_test.zig");
+    _ = @import("vela/ra8p1_npub_test.zig");
 }

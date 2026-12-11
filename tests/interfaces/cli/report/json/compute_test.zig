@@ -27,7 +27,7 @@ test "a quiet board has every compute key and an untouched NPU" {
     try std.testing.expect(!compute.object.get("touched").?.bool);
     try std.testing.expect(compute.object.get("last_op").? == .null);
     const vela = compute.object.get("vela").?;
-    for ([_][]const u8{ "kicks", "jobs", "moved", "refused_unmodelled", "refused_malformed", "faulted" }) |key| {
+    for ([_][]const u8{ "kicks", "jobs", "moved", "cycles", "ops", "macs", "refused_unmodelled", "refused_malformed", "faulted" }) |key| {
         try std.testing.expect(vela.object.get(key) != null);
     }
 }
@@ -38,6 +38,10 @@ test "NPU job counts carry through" {
     defer fix.close();
     fix.board.npu.jobs = 2;
     fix.board.npu.moved = 64;
+    fix.board.npu.vela.jobs = 1;
+    fix.board.npu.vela.cycles = 1459145;
+    fix.board.npu.vela.ops = 82;
+    fix.board.npu.vela.macs = 338912256;
     var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer buf.deinit();
     const doc = try render(&fix.board, &buf);
@@ -45,4 +49,8 @@ test "NPU job counts carry through" {
     const compute = doc.value.object.get("compute").?;
     try std.testing.expectEqual(@as(i64, 2), compute.object.get("jobs").?.integer);
     try std.testing.expectEqual(@as(i64, 64), compute.object.get("moved").?.integer);
+    const vela = compute.object.get("vela").?.object;
+    try std.testing.expectEqual(@as(i64, 1459145), vela.get("cycles").?.integer);
+    try std.testing.expectEqual(@as(i64, 82), vela.get("ops").?.integer);
+    try std.testing.expectEqual(@as(i64, 338912256), vela.get("macs").?.integer);
 }

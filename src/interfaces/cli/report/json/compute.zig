@@ -29,6 +29,9 @@ pub fn section(j: anytype, board: *Board) !void {
     try j.field("kicks", vela.kicks());
     try j.field("jobs", vela.jobs);
     try j.field("moved", vela.moved);
+    try j.field("cycles", vela.cycles);
+    try j.field("ops", vela.ops);
+    try j.field("macs", vela.macs);
     try j.field("refused_unmodelled", vela.unmodelled);
     try j.field("refused_malformed", vela.malformed);
     try j.field("faulted", vela.refused);

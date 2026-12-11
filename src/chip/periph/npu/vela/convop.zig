@@ -1,26 +1,14 @@
 //! NPU_OP_CONV and NPU_OP_DEPTHWISE for int8 per-channel convolutions: the
 //! registers a Vela program sets, turned into a call to the datapath in
-//! conv.zig.
-//!
-//! The weight stream is read from WEIGHT_REGION at WEIGHT_BASE for
-//! WEIGHT_LENGTH bytes, decoded (weights.zig) and put back in OHWI
-//! order (order.zig). KERNEL_STRIDE b2 picks the traversal it was
-//! packed in (Ethos-U55 TRM 102420_0200_02, cmd0 0x122), or the depthwise
-//! order for NPU_OP_DEPTHWISE (depth multiplier 1), and
-//! OFM_BLK_DEPTH_M1 (0x117) the OFM block depth. The scale-and-bias records
-//! come from SCALE_REGION at SCALE_BASE for SCALE_LENGTH bytes.
-//!
-//! Only what the arithmetic is known for runs: signed 8-bit IFM and OFM,
-//! the per-channel scale (OFM_PRECISION b8 clear), a 32-bit accumulator,
-//! no activation function, no dilation, 8x8 kernel decomposition, and
-//! the three rounding modes of OFM_PRECISION b[15:14]. Anything else is
-//! error.OperatorNotModelled.
+//! conv.zig. Supports NHWC/NHCWB16 layouts, int8 or int32 OFM, 2x IFM
+//! upscaling (nearest or zeros/transpose), and SHRAM LUT activations.
 const std = @import("std");
 
 const addr = @import("addr.zig");
 const conv = @import("conv.zig");
 const dma = @import("dma.zig");
 const fm = @import("fm.zig");
+const lut = @import("lut.zig");
 const minmax = @import("minmax.zig");
 const order = @import("order.zig");
 const pool = @import("pool.zig");
@@ -30,6 +18,11 @@ const round = @import("round.zig");
 const weights = @import("weights.zig");
 
 pub const Error = minmax.Error || error{ BadWeights, BadScales, OutOfMemory };
+
+pub const Stats = struct {
+    elements: u64 = 0,
+    macs: u64 = 0,
+};
 
 /// The registers only the convolution reads, raw.
 pub const State = struct {
@@ -63,21 +56,36 @@ const part_kernel_first: u16 = 1 << 2;
 const unmodelled_kernel_bits: u16 = (1 << 3) | (1 << 4) | (1 << 5);
 const global_scale: u16 = 1 << 8;
 
-fn supported(inputs: Inputs) Error!round.Rounding {
+const Config = struct {
+    ifm: addr.Format,
+    ofm: addr.Format,
+    rounding: round.Rounding,
+    upscale: conv.Upscale,
+};
+
+fn supported(inputs: Inputs) Error!Config {
     const maps = inputs.maps;
     const q = inputs.quant;
-    if (q.activation != 0 or q.acc_format != 0) return error.OperatorNotModelled;
+    if (q.acc_format != 0) return error.OperatorNotModelled;
     if (inputs.kernel.stride & unmodelled_kernel_bits != 0) return error.OperatorNotModelled;
     if (maps.ofm.precision & global_scale != 0) return error.OperatorNotModelled;
+    if (maps.ifm_upscale > 2) return error.OperatorNotModelled;
     const ifm = addr.ifmFormat(maps.ifm.precision) orelse return error.OperatorNotModelled;
     const ofm = addr.ofmFormat(maps.ofm.precision) orelse return error.OperatorNotModelled;
-    if (ifm.size != 1 or !ifm.signed or ofm.size != 1 or !ofm.signed) return error.OperatorNotModelled;
-    return round.Rounding.fromBits(addr.rounding(maps.ofm.precision)) orelse error.OperatorNotModelled;
+    if (ifm.size != 1 or !ifm.signed) return error.OperatorNotModelled;
+    if (!ofm.signed or (ofm.size != 1 and ofm.size != 4)) return error.OperatorNotModelled;
+    if (!lut.supported(q.activation, ofm)) return error.OperatorNotModelled;
+    const rounding = round.Rounding.fromBits(addr.rounding(maps.ofm.precision)) orelse
+        return error.OperatorNotModelled;
+    return .{
+        .ifm = ifm,
+        .ofm = ofm,
+        .rounding = rounding,
+        .upscale = @fromBackingInt(@intCast(@as(u2, @intCast(maps.ifm_upscale)))),
+    };
 }
 
-/// The datapath's view of the registers: shapes, padding, stride, zero
-/// points and the activation range.
-fn params(inputs: Inputs, rounding: round.Rounding, depthwise: bool) conv.Params {
+fn params(inputs: Inputs, cfg: Config, depthwise: bool) conv.Params {
     const maps = inputs.maps;
     const k = inputs.kernel;
     const s = pool.step(k.stride);
@@ -85,13 +93,13 @@ fn params(inputs: Inputs, rounding: round.Rounding, depthwise: bool) conv.Params
     const kh = @as(u32, k.height_m1) + 1;
     const kw = @as(u32, k.width_m1) + 1;
     const pad = maps.ifm_pad;
+    const virt_h = ((ofm.height - 1) * s.y + kh) -| (@as(u32, pad.top) + pad.bottom);
+    const virt_w = ((ofm.width - 1) * s.x + kw) -| (@as(u32, pad.left) + pad.right);
+    const phys_h = if (cfg.upscale != .none) (virt_h + 1) / 2 else virt_h;
+    const phys_w = if (cfg.upscale != .none) (virt_w + 1) / 2 else virt_w;
     const f8 = addr.Format{ .signed = true, .size = 1, .layout = .nhwc };
     return .{
-        .ifm = .{
-            .height = ((ofm.height - 1) * s.y + kh) -| (@as(u32, pad.top) + pad.bottom),
-            .width = ((ofm.width - 1) * s.x + kw) -| (@as(u32, pad.left) + pad.right),
-            .depth = @as(u32, maps.ifm.depth_m1) + 1,
-        },
+        .ifm = .{ .height = phys_h, .width = phys_w, .depth = @as(u32, maps.ifm.depth_m1) + 1 },
         .ofm = .{ .height = ofm.height, .width = ofm.width, .depth = ofm.depth },
         .kernel_height = kh,
         .kernel_width = kw,
@@ -100,15 +108,18 @@ fn params(inputs: Inputs, rounding: round.Rounding, depthwise: bool) conv.Params
         .pad_top = pad.top,
         .pad_left = pad.left,
         .ifm_zero_point = minmax.signExtend(maps.ifm.zero_point, f8),
-        .ofm_zero_point = minmax.signExtend(maps.ofm.zero_point, f8),
-        .rounding = rounding,
+        .ofm_zero_point = if (cfg.ofm.size == 4 and inputs.quant.activation == 0)
+            0
+        else
+            minmax.signExtend(maps.ofm.zero_point, cfg.ofm),
+        .rounding = cfg.rounding,
         .activation_min = minmax.signExtend(inputs.quant.activation_min, f8),
         .activation_max = minmax.signExtend(inputs.quant.activation_max, f8),
         .depthwise = depthwise,
+        .upscale = cfg.upscale,
     };
 }
 
-/// Read `len` bytes at `offset` in `region` into a new buffer.
 fn readBlock(
     gpa: std.mem.Allocator,
     memory: anytype,
@@ -118,14 +129,18 @@ fn readBlock(
     len: u64,
 ) Error![]u8 {
     if (len > std.math.maxInt(u32)) return error.AddressTooHigh;
-    const bytes = try gpa.alloc(u8, @intCast(len));
-    errdefer gpa.free(bytes);
     const at = try minmax.location(regions, region, offset, @intCast(len));
-    memory.read(at, bytes) catch return error.Refused;
-    return bytes;
+    const buffer = try gpa.alloc(u8, @intCast(len));
+    errdefer gpa.free(buffer);
+    var done: usize = 0;
+    while (done < buffer.len) {
+        const step = @min(buffer.len - done, dma.chunk);
+        memory.read(at + @as(u32, @intCast(done)), buffer[done..][0..step]) catch return error.Refused;
+        done += step;
+    }
+    return buffer;
 }
 
-/// Decode the weight stream into OHWI order for `p`.
 fn loadWeights(
     gpa: std.mem.Allocator,
     memory: anytype,
@@ -133,7 +148,7 @@ fn loadWeights(
     inputs: Inputs,
     p: conv.Params,
 ) Error![]i16 {
-    const stream = try readBlock(
+    const raw = try readBlock(
         gpa,
         memory,
         regions,
@@ -141,8 +156,8 @@ fn loadWeights(
         inputs.bases.weight_base,
         inputs.bases.weight_length,
     );
-    defer gpa.free(stream);
-    const decoded = weights.decode(gpa, stream) catch |why| return if (why == error.OutOfMemory)
+    defer gpa.free(raw);
+    const decoded = weights.decode(gpa, raw) catch |why| return if (why == error.OutOfMemory)
         error.OutOfMemory
     else
         error.BadWeights;
@@ -167,9 +182,28 @@ fn loadWeights(
     return ohwi;
 }
 
-/// Gather the IFM the convolution reads into packed NHWC, or scatter the
-/// packed OFM back to its region (`write`).
-fn move(
+fn gatherPixel(
+    memory: anytype,
+    regions: *const dma.Regions,
+    tiles: regs.Tiles,
+    map: fm.Map,
+    stride: quant.Stride,
+    depth: u32,
+    f: addr.Format,
+    y: u32,
+    x: u32,
+    out: []u8,
+) Error!void {
+    var c: u32 = 0;
+    while (c < depth) {
+        const span: u32 = if (f.layout == .nhwc) depth - c else @min(addr.brick, depth - c);
+        const at = try minmax.location(regions, map.region, addr.address(tiles, map, stride, f, y, x, c), span);
+        memory.read(at, out[c..][0..span]) catch return error.Refused;
+        c += span;
+    }
+}
+
+fn gatherIfm(
     memory: anytype,
     regions: *const dma.Regions,
     tiles: regs.Tiles,
@@ -178,27 +212,91 @@ fn move(
     shape: conv.Shape,
     f: addr.Format,
     buffer: []i8,
-    write: bool,
 ) Error!void {
+    const raw = std.mem.sliceAsBytes(buffer);
     var index: usize = 0;
-    for (0..shape.height) |y| for (0..shape.width) |x| for (0..shape.depth) |c| {
-        const at = try minmax.location(
+    for (0..shape.height) |y| for (0..shape.width) |x| {
+        try gatherPixel(
+            memory,
             regions,
-            map.region,
-            addr.address(tiles, map, stride, f, @intCast(y), @intCast(x), @intCast(c)),
-            1,
+            tiles,
+            map,
+            stride,
+            shape.depth,
+            f,
+            @intCast(y),
+            @intCast(x),
+            raw[index..][0..shape.depth],
         );
-        if (write) {
-            try minmax.store(memory, at, buffer[index], f);
-        } else {
-            buffer[index] = @intCast(try minmax.load(memory, at, f));
-        }
-        index += 1;
+        index += shape.depth;
     };
 }
 
-/// Run one NPU_OP_CONV (or NPU_OP_DEPTHWISE, `depthwise`) over the whole
-/// OFM. Returns the elements written.
+fn packSpan(src: []const i32, size: u32, dst: []u8) void {
+    for (src, 0..) |v, k| {
+        if (size == 1) {
+            dst[k] = @truncate(@as(u32, @bitCast(v)));
+        } else {
+            std.mem.writeInt(i32, dst[k * 4 ..][0..4], v, .little);
+        }
+    }
+}
+
+fn scatterPixel(
+    memory: anytype,
+    regions: *const dma.Regions,
+    tiles: regs.Tiles,
+    map: fm.Map,
+    stride: quant.Stride,
+    depth: u32,
+    f: addr.Format,
+    y: u32,
+    x: u32,
+    src: []const i32,
+) Error!void {
+    var scratch: [256]u8 = undefined;
+    const max_span: u32 = @intCast(scratch.len / f.size);
+    var c: u32 = 0;
+    while (c < depth) {
+        const avail: u32 = if (f.layout == .nhwc) depth - c else @min(addr.brick, depth - c);
+        const span: u32 = @min(avail, max_span);
+        const byte_len: u32 = span * f.size;
+        packSpan(src[c..][0..span], f.size, scratch[0..byte_len]);
+        const at = try minmax.location(regions, map.region, addr.address(tiles, map, stride, f, y, x, c), byte_len);
+        memory.write(at, scratch[0..byte_len]) catch return error.Refused;
+        c += span;
+    }
+}
+
+fn scatterOfm(
+    memory: anytype,
+    regions: *const dma.Regions,
+    tiles: regs.Tiles,
+    map: fm.Map,
+    stride: quant.Stride,
+    shape: conv.Shape,
+    f: addr.Format,
+    buffer: []const i32,
+) Error!void {
+    var index: usize = 0;
+    for (0..shape.height) |y| for (0..shape.width) |x| {
+        try scatterPixel(
+            memory,
+            regions,
+            tiles,
+            map,
+            stride,
+            shape.depth,
+            f,
+            @intCast(y),
+            @intCast(x),
+            buffer[index..][0..shape.depth],
+        );
+        index += shape.depth;
+    };
+}
+
+/// Run one NPU_OP_CONV (or NPU_OP_DEPTHWISE) with no LUT table.
 pub fn run(
     gpa: std.mem.Allocator,
     memory: anytype,
@@ -206,10 +304,23 @@ pub fn run(
     inputs: Inputs,
     depthwise: bool,
 ) Error!u64 {
-    const p = params(inputs, try supported(inputs), depthwise);
+    const empty = lut.Table{};
+    const stats = try runWithLut(gpa, memory, regions, inputs, depthwise, &empty);
+    return stats.elements;
+}
+
+/// Run one NPU_OP_CONV (or NPU_OP_DEPTHWISE) with LUT support.
+pub fn runWithLut(
+    gpa: std.mem.Allocator,
+    memory: anytype,
+    regions: *const dma.Regions,
+    inputs: Inputs,
+    depthwise: bool,
+    table: *const lut.Table,
+) Error!Stats {
+    const cfg = try supported(inputs);
+    const p = params(inputs, cfg, depthwise);
     const maps = inputs.maps;
-    const ifm_f = addr.ifmFormat(maps.ifm.precision).?;
-    const ofm_f = addr.ofmFormat(maps.ofm.precision).?;
     const ohwi = try loadWeights(gpa, memory, regions, inputs, p);
     defer gpa.free(ohwi);
     const records = try readBlock(
@@ -223,13 +334,13 @@ pub fn run(
     defer gpa.free(records);
     const ifm = try gpa.alloc(i8, p.ifm.len());
     defer gpa.free(ifm);
-    const ofm = try gpa.alloc(i8, p.ofm.len());
+    const ofm = try gpa.alloc(i32, p.ofm.len());
     defer gpa.free(ofm);
-    try move(memory, regions, inputs.bases.ifm, maps.ifm, inputs.quant.ifm_stride, p.ifm, ifm_f, ifm, false);
-    conv.run(p, ifm, ohwi, records, ofm) catch |why| return if (why == error.MissingRecord)
-        error.BadScales
-    else
-        error.OperatorNotModelled;
-    try move(memory, regions, inputs.bases.ofm, maps.ofm, inputs.quant.ofm_stride, p.ofm, ofm_f, ofm, true);
-    return ofm.len;
+    try gatherIfm(memory, regions, inputs.bases.ifm, maps.ifm, inputs.quant.ifm_stride, p.ifm, cfg.ifm, ifm);
+    conv.runWithLut(p, ifm, ohwi, records, cfg.ofm, inputs.quant, table, ofm) catch |why| {
+        return if (why == error.MissingRecord) error.BadScales else error.OperatorNotModelled;
+    };
+    try scatterOfm(memory, regions, inputs.bases.ofm, maps.ofm, inputs.quant.ofm_stride, p.ofm, cfg.ofm, ofm);
+    const taps: u64 = @as(u64, p.kernel_height) * p.kernel_width * (if (depthwise) 1 else p.ifm.depth);
+    return .{ .elements = ofm.len, .macs = @as(u64, ofm.len) * taps };
 }

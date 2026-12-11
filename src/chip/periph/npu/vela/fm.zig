@@ -5,9 +5,8 @@
 //! The operators need these to know what they are reading and writing; the
 //! bases come from regs.zig. Values are kept raw, as the 16-bit
 //! parameter each command carries; the _m1 fields are the size minus one,
-//! and the shape helpers add the one back. Opcodes from Arm's Vela 3.12.0
-//! (Apache-2.0) ethos_u55_regs.py `cmd0`. Any other cmd0 set is reported
-//! as not modelled.
+//! and the shape helpers add the one back. Opcodes from Arm's Vela
+//! ethos_u55_regs.py `cmd0`. Any other cmd0 set is reported as not modelled.
 
 /// One feature map's registers, raw.
 pub const Map = struct {
@@ -30,6 +29,8 @@ pub const State = struct {
     ifm2: Map = .{},
     ofm: Map = .{},
     ifm_pad: Pad = .{},
+    /// NPU_SET_IFM_UPSCALE (0x107): 0 none, 1 nearest 2x, 2 zeros (transpose) 2x.
+    ifm_upscale: u16 = 0,
     /// OFM_WIDTH_M1 / OFM_HEIGHT_M1: the whole output, not one tile.
     ofm_width_m1: u16 = 0,
     ofm_height_m1: u16 = 0,
@@ -65,6 +66,7 @@ fn ifmField(state: *State, code: u10) ?*u16 {
         0x103 => &state.ifm_pad.bottom,
         0x104 => &state.ifm.depth_m1,
         0x105 => &state.ifm.precision,
+        0x107 => &state.ifm_upscale,
         0x109 => &state.ifm.zero_point,
         0x10A => &state.ifm.width0_m1,
         0x10B => &state.ifm.height0_m1,
