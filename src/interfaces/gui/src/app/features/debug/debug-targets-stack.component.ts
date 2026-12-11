@@ -292,8 +292,16 @@ export class DebugTargetsStackComponent {
     if (!raw) return;
     const addr = parseHexAddress(raw);
     if (this.pointKind() === 'bp') {
-      if (addr !== null) await this.debug.toggleBreakpoint(addr, this.debug.activeCore(), formatHex32(addr));
-      else await this.debug.addNamedBreakpoint(raw, this.debug.activeCore());
+      const core = this.debug.activeCore();
+      if (addr !== null) {
+        if (this.debug.allBreakpoints().some((b) => b.address === addr && b.core === core)) {
+          this.rpc.pushToast(`Breakpoint already set at ${formatHex32(addr)}`);
+        } else {
+          await this.debug.toggleBreakpoint(addr, core, formatHex32(addr));
+        }
+      } else {
+        await this.debug.addNamedBreakpoint(raw, core);
+      }
     } else if (addr !== null) {
       const acc = this.wpAccess() === 'read' ? Access.Read : this.wpAccess() === 'access' ? Access.Access : Access.Write;
       await this.debug.addWatchpoint(addr, this.wpSize(), acc, this.debug.activeCore());
