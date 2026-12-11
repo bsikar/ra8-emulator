@@ -5,6 +5,7 @@ const agent = @import("agent.zig");
 const agent_link = @import("agent_link.zig");
 const api = @import("ra8_session").api;
 const Context = @import("ra8_rpc").session.server.Context;
+const custodian_flags = @import("../custodian_flags.zig");
 const host = @import("ra8_host");
 const jlink = @import("jlink.zig");
 const probe = @import("../probe_ctl.zig");
@@ -88,6 +89,7 @@ pub const Inventory = struct {
     hosts_texts: [16][]const u8 = undefined,
     hosts_text_count: usize = 0,
     service_context: ?*Context = null,
+    custodian_client: ?host.custodian.Client = null,
     allocator: ?std.mem.Allocator = null,
     parsed: ?std.json.Parsed([]Binding) = null,
 
@@ -236,6 +238,19 @@ pub const Inventory = struct {
         } };
     }
 
+    pub fn attachCustodian(
+        self: *Inventory,
+        allocator: std.mem.Allocator,
+        io: std.Io,
+        args: custodian_flags.Args,
+        env: ?*const std.process.Environ.Map,
+    ) !void {
+        var resolved = (try custodian_flags.resolve(allocator, io, args, env)) orelse return;
+        defer resolved.deinit();
+        self.custodian_client = try host.custodian.Client.init(allocator, io, resolved.config);
+        self.registry.custodian = self.custodian_client.?.custodian();
+    }
+
     pub fn bind(
         self: *Inventory,
         allocator: std.mem.Allocator,
@@ -253,6 +268,9 @@ pub const Inventory = struct {
         for (&self.registry.entries) |*slot| if (slot.*) |*entry| {
             if (entry.owner) |owner| self.registry.release(owner);
         };
+        if (self.custodian_client) |*client| client.deinit();
+        self.custodian_client = null;
+        self.registry.custodian = null;
         for (self.agent_hosts[0..self.agent_host_count]) |*peer| {
             peer.close();
         }

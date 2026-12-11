@@ -57,6 +57,7 @@ pub const Scanner = struct {
 pub const Custodian = struct {
     context: *anyopaque,
     authorizeFn: *const fn (*anyopaque, Descriptor, u64) anyerror!u64,
+    verifyFn: ?*const fn (*anyopaque, Descriptor, u64) anyerror!void = null,
     releaseFn: *const fn (*anyopaque, Descriptor, u64) void,
 };
 pub const Entry = struct {
@@ -142,9 +143,7 @@ pub const Registry = struct {
 
     pub fn perform(self: *Registry, owner: *anyopaque, selection: Selection, action: Action, out: []u8) ![]const u8 {
         const entry = try self.find(selection);
-        if (entry.target.managed and (self.custodian == null or entry.custodian_token == 0)) {
-            return error.CustodianUnavailable;
-        }
+        try self.checkManaged(entry);
         if (entry.owner != owner) return error.NotReserved;
         if (std.mem.indexOfScalar(Action, entry.target.operations, action) == null) return error.Unsupported;
         const caps = entry.target.capabilities;
@@ -155,6 +154,7 @@ pub const Registry = struct {
             else => caps.hardware_debug or caps.emulation,
         };
         if (!supported) return error.Unsupported;
+        try self.verifyManaged(entry);
         return entry.provider.performFn(entry.provider.context, action, out) catch |err| {
             if (err != error.Unsupported) {
                 entry.target.connection = .disconnected;
@@ -166,18 +166,33 @@ pub const Registry = struct {
 
     pub fn flash(self: *Registry, owner: *anyopaque, selection: Selection, elf: []const u8, out: []u8) ![]const u8 {
         const entry = try self.find(selection);
-        if (entry.target.managed and (self.custodian == null or entry.custodian_token == 0)) {
-            return error.CustodianUnavailable;
-        }
+        try self.checkManaged(entry);
         if (entry.owner != owner) return error.NotReserved;
         const has_flash_op = std.mem.indexOfScalar(Action, entry.target.operations, .flash) != null;
         if (!entry.target.capabilities.flash or !has_flash_op) return error.Unsupported;
         const flashFn = entry.provider.flashFn orelse return error.Unsupported;
+        try self.verifyManaged(entry);
         return flashFn(entry.provider.context, elf, out) catch |err| {
             if (!isInputRejection(err)) {
                 entry.target.connection = .disconnected;
                 self.drop(entry);
             }
+            return err;
+        };
+    }
+
+    fn checkManaged(self: *const Registry, entry: *const Entry) !void {
+        if (entry.target.managed and (self.custodian == null or entry.custodian_token == 0)) {
+            return error.CustodianUnavailable;
+        }
+    }
+
+    fn verifyManaged(self: *Registry, entry: *Entry) !void {
+        if (!entry.target.managed) return;
+        const custodian = self.custodian orelse return error.CustodianUnavailable;
+        const verifyFn = custodian.verifyFn orelse return;
+        verifyFn(custodian.context, entry.target, entry.custodian_token) catch |err| {
+            self.drop(entry);
             return err;
         };
     }

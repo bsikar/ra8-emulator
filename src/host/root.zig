@@ -60,6 +60,7 @@ pub const camera = struct {
 
 pub const metrics = @import("metrics/metrics.zig");
 
+pub const custodian = @import("custodian/root.zig");
 pub const target_lease = @import("target_lease.zig");
 pub const targets = @import("targets.zig");
 

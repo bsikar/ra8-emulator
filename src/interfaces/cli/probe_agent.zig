@@ -7,6 +7,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
+const custodian_flags = @import("custodian_flags.zig");
 const host = @import("ra8_host");
 const listen = @import("serve/listen.zig");
 const loop = @import("serve/loop.zig");
@@ -32,6 +33,7 @@ pub const Mode = union(enum) {
         where: union(enum) { stdio, tcp: std.Io.net.IpAddress },
         lease_key_file: ?[]const u8 = null,
         lease_token: ?[]const u8 = null,
+        custodian: custodian_flags.Args = .{},
     },
 };
 
@@ -55,6 +57,7 @@ const RawFlags = struct {
     stdio: bool = false,
     lease_key_file: ?[]const u8 = null,
     lease_token: ?[]const u8 = null,
+    custodian: custodian_flags.Args = .{},
 };
 
 pub fn parse(argv: []const []const u8) !Mode {
@@ -72,7 +75,11 @@ pub fn parse(argv: []const []const u8) !Mode {
         try applyFlag(&raw, argv[index], argv[index + 1]);
         index += 2;
     }
-    if (raw.stdio == (raw.spec != null)) return error.BadArguments;
+    return finishParse(raw);
+}
+
+fn finishParse(raw: RawFlags) !Mode {
+    if (raw.stdio == (raw.spec != null) or !raw.custodian.consistent()) return error.BadArguments;
     const id = raw.host_id orelse return error.BadArguments;
     if (id.len == 0) return error.BadArguments;
     return .{ .serve = .{
@@ -85,6 +92,7 @@ pub fn parse(argv: []const []const u8) !Mode {
         } },
         .lease_key_file = raw.lease_key_file,
         .lease_token = raw.lease_token,
+        .custodian = raw.custodian,
     } };
 }
 
@@ -103,6 +111,7 @@ fn applyFlag(raw: *RawFlags, flag: []const u8, value: []const u8) !void {
         entry.slot.* = value;
         return;
     }
+    if (try custodian_flags.applyFlag(&raw.custodian, flag, value)) return;
     if (std.mem.eql(u8, flag, "--listen") and raw.spec == null) {
         raw.spec = try listen.Spec.parse(value);
         return;
@@ -168,6 +177,10 @@ fn runAgent(
     };
     var inventory: target_bindings.Inventory = .{};
     defer inventory.close();
+    inventory.attachCustodian(allocator, io, args.custodian, env) catch |err| {
+        std.debug.print("probe-agent: custodian: {s}\n", .{@errorName(err)});
+        return 1;
+    };
     inventory.open(allocator, io, args.targets, null) catch |err| {
         std.debug.print("probe-agent: targets: {s}\n", .{@errorName(err)});
         return 1;
