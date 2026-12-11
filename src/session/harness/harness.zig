@@ -100,6 +100,7 @@ pub const Harness = struct {
     }
 
     pub const traceRtos = rtos_trace.traceRtos;
+    pub const traceExceptions = rtos_trace.traceExceptions;
     pub const observeRtos = rtos_trace.observeRtos;
     pub const traceIfRtos = rtos_trace.traceIfRtos;
 
@@ -114,7 +115,7 @@ pub const Harness = struct {
     /// `into` stays put until `unsampleStacks` or deinit.
     pub fn sampleStacks(self: *Harness, into: *stacks.Stacks) void {
         const state = self.state;
-        const trace = if (state.tracer) |*found| &found.trace else null;
+        const trace = if (state.tracer) |*found| if (found.track_threads) &found.trace else null else null;
         into.watch(0, &state.cpu, &state.image, &state.board.time.base, trace);
     }
 

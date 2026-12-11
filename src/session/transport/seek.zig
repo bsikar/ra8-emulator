@@ -58,20 +58,48 @@ pub const Hook = struct {
     context: *anyopaque,
     commandFn: *const fn (context: *anyopaque) void,
     plannedFn: *const fn (context: *anyopaque, plan: seek_engine.Plan, facts: seek_engine.Facts) void,
+    /// Optional predicate: when returning true for a planned seek, the
+    /// transport preserves the warm prefetch epoch instead of canceling it.
+    warmSeekFn: ?*const fn (context: *anyopaque, plan: seek_engine.Plan, facts: seek_engine.Facts) bool = null,
 };
 
 /// Validate, plan and queue a seek against the bound history bridge.
 pub fn queue(self: *Transport, text: []const u8) !Ticket {
     var target = seek_target.parse(text) catch return Error.InvalidArgs;
     const bridge = self.history orelse return Error.NotReady;
+    const facts = try gatherSeekFacts(self, bridge);
+    applyBranchDefault(self, &target);
+    const planned = switch (seek_engine.plan(target, facts)) {
+        .plan => |p| p,
+        .pending => return Error.NotReady,
+    };
+    if (self.session.grid == null) return Error.InvalidArgs;
+    const core = self.session.currentCore();
+    const prior = transport_mod.budgetOf(self.session, core);
+    if (!shouldKeepWarm(self.hook, planned, facts)) {
+        if (self.hook) |hook| hook.commandFn(hook.context);
+    }
+    self.cancel();
+    self.epoch += 1;
+    const ticket = self.issue();
+    self.job = .{
+        .ticket = ticket,
+        .epoch = self.epoch,
+        .core = core,
+        .kind = .{ .seek = .{ .target = planned.target, .base = planned.base } },
+        .prior_budget = prior,
+    };
+    if (self.hook) |hook| hook.plannedFn(hook.context, planned, facts);
+    return ticket;
+}
+
+fn gatherSeekFacts(self: *Transport, bridge: transport_mod.Bridge) Error!seek_engine.Facts {
     var facts = bridge.facts(bridge.context) catch return Error.HistoryBroken;
     if (self.session.fork_router) |router| {
         facts.graph = router.graph;
         facts.active_line = router.active_line;
     }
-    if (self.session.nav_index) |nav| {
-        facts.nav = nav;
-    }
+    if (self.session.nav_index) |nav| facts.nav = nav;
     if (self.session.window) |w| {
         if (w.ready() and w.start() != null and w.end() != null and w.at() != null) {
             facts.window = .{
@@ -83,37 +111,42 @@ pub fn queue(self: *Transport, text: []const u8) !Ticket {
             };
         }
     }
-    switch (target) {
-        .position => |*pt| {
-            if (!pt.branch_named) {
-                pt.position.branch = self.session.currentPosition().branch;
-                pt.branch_named = true;
-            }
-        },
-        else => {},
+    return facts;
+}
+
+fn applyBranchDefault(self: *Transport, target: *seek_target.Target) void {
+    if (target.* == .position and !target.position.branch_named) {
+        target.position.position.branch = self.session.currentPosition().branch;
+        target.position.branch_named = true;
     }
-    const planned = switch (seek_engine.plan(target, facts)) {
-        .plan => |p| p,
-        .pending => return Error.NotReady,
-    };
-    const pos = planned.target;
-    // A position target lands on the boundary grid; without one there
-    // is nothing to land on.
-    if (self.session.grid == null) return Error.InvalidArgs;
-    const core = self.session.currentCore();
-    const prior = transport_mod.budgetOf(self.session, core);
-    self.cancel();
-    self.epoch += 1;
-    const ticket = self.issue();
-    self.job = .{
-        .ticket = ticket,
-        .epoch = self.epoch,
-        .core = core,
-        .kind = .{ .seek = .{ .target = pos, .base = planned.base } },
-        .prior_budget = prior,
-    };
-    if (self.hook) |hook| hook.plannedFn(hook.context, planned, facts);
-    return ticket;
+}
+
+fn shouldKeepWarm(hook_opt: ?Hook, planned: seek_engine.Plan, facts: seek_engine.Facts) bool {
+    const hook = hook_opt orelse return false;
+    const check = hook.warmSeekFn orelse return false;
+    return check(hook.context, planned, facts);
+}
+
+fn tryWalkWindowToCheckpoint(self: *Transport, pos: seek_engine.Position) bool {
+    if (self.session.grid == null) return false;
+    const w = self.session.window orelse return false;
+    if (!w.ready() or w.count() == 0 or !w.covers(pos)) return false;
+    return w.walkToPosition(pos) catch false;
+}
+
+/// Restores a checkpoint base through the bound history bridge and replants
+/// the reverse window at the restored machine state.
+pub fn restoreCheckpointBase(
+    self: *Transport,
+    bridge: transport_mod.Bridge,
+    checkpoint: @FieldType(seek_engine.Base, "checkpoint"),
+) !void {
+    var name: [32]u8 = undefined;
+    transport_mod.objectName(checkpoint.object, &name);
+    try bridge.restore(bridge.context, &name);
+    self.session.stampLine();
+    self.session.replantWindow();
+    if (bridge.logBytes) |read| try self.session.loadReplayInterventions(try read(bridge.context));
 }
 
 fn seekWindowBase(self: *Transport, seek_job: *SeekKind, win: anytype) !?api.Ended {
@@ -188,6 +221,26 @@ fn seekWindowBase(self: *Transport, seek_job: *SeekKind, win: anytype) !?api.End
     }
 }
 
+fn restoreSeekCheckpoint(
+    self: *Transport,
+    seek_job: *SeekKind,
+    checkpoint: @FieldType(seek_engine.Base, "checkpoint"),
+) !void {
+    if (tryWalkWindowToCheckpoint(self, checkpoint.position)) {
+        if (self.history) |bridge| {
+            if (bridge.logBytes) |read| try self.session.loadReplayInterventions(try read(bridge.context));
+        }
+    } else {
+        try self.restoreBase(seek_job.base);
+    }
+    seek_job.restored = true;
+    if (otherLine(self, seek_job.target)) {
+        try self.session.switchLine(seek_job.target.branch);
+        const bridge = self.history orelse return Error.NotReady;
+        if (bridge.logBytes) |read| try self.session.loadReplayInterventions(try read(bridge.context));
+    }
+}
+
 /// Drive one seek slice: restore a checkpoint base once, then run
 /// forward until the landing position. The landing is phase-precise:
 /// the first check whose position has reached the target's, in the
@@ -198,17 +251,8 @@ pub fn slice(self: *Transport, job: *Job) !?api.Ended {
     const seek_job = &job.kind.seek;
     switch (seek_job.base) {
         .current => {},
-        .checkpoint => if (!seek_job.restored) {
-            // The line changes only for a target that is not on the
-            // session's line (a prefix point an ancestor owns is), and
-            // only once the restore has landed.
-            try self.restoreBase(seek_job.base);
-            seek_job.restored = true;
-            if (otherLine(self, seek_job.target)) {
-                try self.session.switchLine(seek_job.target.branch);
-                const bridge = self.history orelse return Error.NotReady;
-                if (bridge.logBytes) |read| try self.session.loadReplayInterventions(try read(bridge.context));
-            }
+        .checkpoint => |checkpoint| if (!seek_job.restored) {
+            try restoreSeekCheckpoint(self, seek_job, checkpoint);
             return null;
         },
         .window => |win| {

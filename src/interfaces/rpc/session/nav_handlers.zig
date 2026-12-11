@@ -37,6 +37,34 @@ pub fn navQuery(context: *handlers.Context, args: proto.NavQueryArgs) OutcomeRes
     }
 }
 
+/// Lightweight named bookmark placement with zero history scan or replay.
+pub fn bookmarkSet(context: *handlers.Context, args: proto.BookmarkSetArgs) OutcomeResult {
+    if (args.name.len == 0) return .{ .err = .bad_args };
+    const session = context.session orelse return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.refused)) };
+    const nav = session.nav_index orelse return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.refused)) };
+    const pos: session_mod.history_position.Position = if (args.has_position != 0) blk: {
+        if (args.phase > 2 or args.gap > 1) return .{ .err = .bad_args };
+        break :blk .{
+            .branch = args.branch,
+            .r = args.r,
+            .phase = @fromBackingInt(@intCast(args.phase)),
+            .o = args.o,
+            .gap = @fromBackingInt(@intCast(args.gap)),
+        };
+    } else session.currentPosition();
+    nav.setBookmark(args.name, pos) catch return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.refused)) };
+    return .{ .ok = .{
+        .found = 1,
+        .branch = pos.branch,
+        .r = pos.r,
+        .phase = @backingInt(pos.phase),
+        .o = pos.o,
+        .gap = @backingInt(pos.gap),
+        .count = nav.bookmarks.count(),
+        .virtual_ns = session.now() catch 0,
+    } };
+}
+
 /// The frame pipeline's byte accounting, with the rewind's decode count.
 pub fn frameStatus(context: *handlers.Context, _: proto.CoreOnly) rpc.Outcome(proto.FrameStatusResult) {
     const hook = context.nav.status orelse return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.refused)) };

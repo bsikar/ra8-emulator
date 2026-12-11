@@ -14,6 +14,7 @@ const api = @import("../api.zig");
 const core_stream = @import("../board/core_stream.zig");
 const external_backing = @import("ra8_board").external.backing;
 const line = @import("../line.zig");
+const micro_checkpoint = @import("../history/micro_checkpoint.zig");
 const port_mod = @import("../history/window_port.zig");
 const round = @import("../zig/round.zig");
 const state = @import("../board/state.zig");
@@ -45,9 +46,18 @@ pub const Machine = struct {
     identity: ?board_api.snapshot.run.Identity = null,
     /// Peripheral and system-control accesses so far (the bus's touched hook).
     touched: u64 = 0,
+    /// Block-to-section mapping and per-slot board touch tracker for micro-checkpoints.
+    section_table: micro_checkpoint.BlockSectionTable = .{},
+    micro_tracker: ?micro_checkpoint.TouchedTracker = null,
     /// How the last live slot ended, and whether it ran at all.
     ended: api.Ended = .count,
     ran: bool = false,
+
+    pub fn initMicroTracker(self: *Machine) void {
+        self.section_table = .{};
+        self.section_table.buildFromBus(&self.files.board.bus);
+        self.micro_tracker = micro_checkpoint.TouchedTracker.init(&self.section_table);
+    }
 
     pub fn port(self: *Machine) port_mod.Port {
         return .{ .context = self, .vtable = &vtable };
@@ -132,6 +142,8 @@ pub const Machine = struct {
         .liveStep = liveStep,
         .saveCore = saveCore,
         .touches = touches,
+        .beginMicro = vBeginMicro,
+        .touchedMask = vTouchedMask,
     };
 
     fn of(context: *anyopaque) *Machine {
@@ -220,7 +232,24 @@ pub const Machine = struct {
     /// change (SysTick's flag) lives in the core sections.
     pub fn touch(context: *anyopaque, address: u32, is_write: bool) void {
         if (!is_write and address -% ppb_base < ppb_span) return;
-        of(context).touched +%= 1;
+        const self = of(context);
+        self.touched +%= 1;
+        if (self.micro_tracker) |*tracker| {
+            if (tracker.armed) tracker.touch(self.section_table.lookup(address));
+        }
+    }
+
+    fn vBeginMicro(context: *anyopaque) void {
+        if (of(context).micro_tracker) |*tracker| tracker.arm();
+    }
+
+    fn vTouchedMask(context: *anyopaque) u64 {
+        if (of(context).micro_tracker) |*tracker| {
+            const mask = tracker.touched_mask;
+            tracker.disarm();
+            return mask;
+        }
+        return 0;
     }
 
     fn saveSide(context: *anyopaque, writer: *std.Io.Writer) anyerror!void {

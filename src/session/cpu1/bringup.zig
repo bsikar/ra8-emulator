@@ -123,10 +123,11 @@ pub const Cpu1 = struct {
         const tracer = &self.tracer.?;
         tracer.now = &opened.board().time.base.retired;
         tracer.trace.fine = &self.pair.core.cpu.retired;
+        tracer.exceptions = rtos_hook.isr.Watcher.start(&self.pair.core.pending.model);
         self.listener = .{ .tracer = tracer };
-        const cpu0 = &self.pair.core.cpu;
-        cpu0.bus = self.listener.onBus(cpu0.bus);
-        if (cpu0.source) |inner| cpu0.source = self.listener.onSource(inner);
+        const cpu1 = &self.pair.core.cpu;
+        cpu1.bus = self.listener.onBus(cpu1.bus);
+        if (cpu1.source) |inner| cpu1.source = self.listener.onSource(inner);
         const live = opened.session();
         self.publisher = .{
             .trace = &tracer.trace,
@@ -138,10 +139,48 @@ pub const Cpu1 = struct {
         return true;
     }
 
+    /// Arm exception/ISR watching on CPU1 without requiring ThreadX symbols.
+    pub fn traceExceptions(self: *Cpu1, opened: *harness.Harness) bool {
+        if (self.tracer != null) return true;
+        self.tracer = rtos_hook.exceptionsOnly(1);
+        const tracer = &self.tracer.?;
+        tracer.now = &opened.board().time.base.retired;
+        tracer.trace.fine = &self.pair.core.cpu.retired;
+        tracer.exceptions = rtos_hook.isr.Watcher.start(&self.pair.core.pending.model);
+        self.listener = .{ .tracer = tracer };
+        const cpu1 = &self.pair.core.cpu;
+        if (cpu1.source) |inner| cpu1.source = self.listener.onSource(inner);
+        const live = opened.session();
+        self.publisher = .{
+            .trace = &tracer.trace,
+            .stream = &live.event_stream,
+            .inner = live.live.boundary,
+            .time = &opened.board().time.base,
+        };
+        live.live.boundary = self.publisher.hook();
+        return true;
+    }
+
+    /// Hands every CPU1 switch and exception entry/return to `observer`.
+    pub fn observeRtos(self: *Cpu1, observer: ?rtos_hook.trace_events.Observer) bool {
+        const tracer = if (self.tracer) |*found| found else return false;
+        tracer.trace.observer = observer;
+        return true;
+    }
+
     /// Turn CPU1's RTOS tracing on unless it already is; false when its
     /// image has no current-thread pointer to trace.
     pub fn traceIfRtos(self: *Cpu1, opened: *harness.Harness) bool {
-        if (self.tracer != null) return true;
+        if (self.tracer) |*found| {
+            if (found.track_threads) return true;
+            const image = self.image orelse return false;
+            const resolved = rtos_hook.resolveOn(image, .{}, 1) orelse return false;
+            found.address = resolved.address;
+            found.track_threads = true;
+            const cpu1 = &self.pair.core.cpu;
+            cpu1.bus = self.listener.onBus(cpu1.bus);
+            return true;
+        }
         return self.traceRtos(opened);
     }
 

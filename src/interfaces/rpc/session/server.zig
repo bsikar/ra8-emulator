@@ -41,6 +41,7 @@ pub const session_metrics = @import("metrics.zig");
 const session_nav = @import("nav_handlers.zig");
 const session_periph = @import("periph.zig");
 const session_rcont = @import("rcont.zig");
+const session_rewind_viewport = @import("rewind_viewport.zig");
 const session_rtc = @import("rtc.zig");
 const session_seek = @import("seek.zig");
 const session_set_var = @import("set_var.zig");
@@ -126,6 +127,8 @@ const session_routes = .{
     .{ @backingInt(M.play), lifecycle.guard(.play, session_nav.play) },
     .{ @backingInt(M.nav_query), lifecycle.guard(.nav_query, session_nav.navQuery) },
     .{ @backingInt(M.marker_set), lifecycle.guard(.marker_set, session_marker.markerSet) },
+    .{ @backingInt(M.bookmark_set), lifecycle.guard(.bookmark_set, session_nav.bookmarkSet) },
+    .{ @backingInt(M.rewind_viewport_query), lifecycle.guard(.rewind_viewport_query, session_rewind_viewport.query) },
     .{ @backingInt(M.frame_status), lifecycle.guard(.frame_status, session_nav.frameStatus) },
     .{ @backingInt(M.diff), lifecycle.guard(.diff, session_diff.diff) },
     .{ @backingInt(M.set_var), lifecycle.guard(.set_var, session_set_var.setVar) },

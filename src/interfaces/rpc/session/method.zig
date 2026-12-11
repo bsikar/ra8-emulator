@@ -72,4 +72,6 @@ pub const Method = enum(u16) {
     session_configure = 0x01A5,
     label_set = 0x01A6,
     local_label_set = 0x01A7,
+    bookmark_set = 0x01A8,
+    rewind_viewport_query = 0x01A9,
 };

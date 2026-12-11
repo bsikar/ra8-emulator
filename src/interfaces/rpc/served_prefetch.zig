@@ -28,7 +28,8 @@ pub fn attach(self: *served_setup.Served, ram_budget: ?u64) !void {
     errdefer pool.close();
     const wired = try self.gpa.create(Wired);
     const session = self.owner.session();
-    wired.* = .{ .pool = pool, .hook = .{ .pool = pool, .session = session } };
+    const bridge_ptr = if (self.bridge) |*b| b else null;
+    wired.* = .{ .pool = pool, .hook = .{ .pool = pool, .session = session, .bridge = bridge_ptr } };
     self.prefetch = wired;
     session.attachPrefetch(&pool.state);
     self.context.transport.?.hook = wired.hook.hook();

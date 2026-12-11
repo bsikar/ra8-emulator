@@ -56,7 +56,20 @@ pub const Port = struct {
         /// A count that moves whenever an access reaches a peripheral or
         /// the system control space.
         touches: ?*const fn (context: *anyopaque) u64 = null,
+        /// Arms per-slot board-section touch tracking for micro-checkpoints.
+        beginMicro: ?*const fn (context: *anyopaque) void = null,
+        /// Returns the touched board-section bitmask since `beginMicro` and disarms.
+        touchedMask: ?*const fn (context: *anyopaque) u64 = null,
     };
+
+    pub fn beginMicro(self: Port) void {
+        if (self.vtable.beginMicro) |f| f(self.context);
+    }
+
+    pub fn touchedMask(self: Port) u64 {
+        const f = self.vtable.touchedMask orelse return 0;
+        return f(self.context);
+    }
 
     pub fn position(self: Port) Position {
         return self.vtable.position(self.context);

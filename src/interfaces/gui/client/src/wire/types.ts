@@ -194,6 +194,8 @@ export enum Method {
   TargetsPerform = 0x0193,
   LabelSet = 0x01a6,
   LocalLabelSet = 0x01a7,
+  BookmarkSet = 0x01a8,
+  RewindViewportQuery = 0x01a9,
 }
 
 export { Method as Opcode };

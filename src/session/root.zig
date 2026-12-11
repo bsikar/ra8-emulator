@@ -90,6 +90,7 @@ pub const history_replay_feeder = @import("history/replay_feeder.zig");
 pub const history_reroot = @import("history/reroot.zig");
 pub const history_reverse_watch = @import("history/reverse_watch.zig");
 pub const history_root = @import("history/root.zig");
+pub const history_scrub_cache = @import("history/scrub_cache.zig");
 pub const history_seek_engine = @import("history/seek_engine.zig");
 pub const history_seek_facts = @import("history/seek_facts.zig");
 pub const history_seek_target = @import("history/seek_target.zig");

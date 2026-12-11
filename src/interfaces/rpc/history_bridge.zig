@@ -8,11 +8,13 @@ const std = @import("std");
 const history = @import("ra8_host").history;
 const history_bind = @import("history_bind.zig");
 const history_ram = @import("history_ram.zig");
+const history_restore = @import("history_restore.zig");
 const history_segments = @import("history_segments.zig");
 const object_read = @import("object_read.zig");
 const prefetch_pool = @import("prefetch_pool.zig");
 const ra8_session = @import("ra8_session");
 
+const scrub_cache = ra8_session.history_scrub_cache;
 const seek_engine = ra8_session.history_seek_engine;
 const seek_facts = ra8_session.history_seek_facts;
 const touched_pages = ra8_session.history_touched_pages;
@@ -45,9 +47,12 @@ pub const Bridge = struct {
     /// The prefetch pool a disk history opened; a restore takes the
     /// checkpoint's snapshot from it when a worker already loaded it.
     prefetched: ?*prefetch_pool.Pool = null,
+    /// Incremental CoW restore state and bidirectional checkpoint scrub cache.
+    restore_state: history_restore.RestoreState = .{},
 
     /// Drop the facts and log memory still owned at teardown.
     pub fn deinit(self: *Bridge) void {
+        self.restore_state.deinit(self.gpa);
         if (self.facts_scratch) |old| self.gpa.free(old.checkpoints);
         self.facts_scratch = null;
         self.cached_key = null;
@@ -164,34 +169,32 @@ pub const Bridge = struct {
         }
     }
 
+    /// Attach dirty-page tracking on the session's store for incremental CoW restores.
+    pub fn attachDirtyObserver(self: *Bridge) !void {
+        const session_history = self.session.history orelse return;
+        try self.restore_state.attachDirtyObserver(self.gpa, session_history.files.store);
+    }
+
+    /// Whether `pos` sits inside any retained checkpoint's warm scrub radius.
+    pub fn isWarm(self: *const Bridge, pos: ra8_session.history_position.Position) bool {
+        return self.restore_state.isWarm(pos);
+    }
+
+    /// Copy warm scrub-cache checkpoint spans on `branch` into `out`.
+    pub fn warmSpans(self: *const Bridge, branch: u32, out: []scrub_cache.WarmSpan) usize {
+        return self.restore_state.warmSpans(branch, out);
+    }
+
+    /// Whether `object` is retained in the bidirectional scrub cache.
+    pub fn hasCachedObject(self: *const Bridge, object: [16]u8) bool {
+        return self.restore_state.hasCachedObject(object);
+    }
+
     /// Put the machine back at a checkpoint's saved state; `object` is
     /// the checkpoint record's 128-bit digest as its 32-hex object name.
     pub fn restore(context: *anyopaque, object: []const u8) anyerror!void {
         const self: *Bridge = @ptrCast(@alignCast(context));
-        const session_history = self.session.history orelse return error.NoHistory;
-        if (self.ram) |r| {
-            const bytes = r.get(object) orelse return error.ObjectMissing;
-            return session_history.restoreBytes(bytes);
-        }
-        if (self.prefetched) |pool| {
-            if (prefetch_pool.ObjectId.fromHex(object)) |id| {
-                if (pool.take(id)) |bytes| {
-                    defer self.gpa.free(bytes);
-                    return session_history.restoreBytes(bytes);
-                }
-            } else |_| {}
-        }
-        if (self.disk) |d| {
-            const store = history.storage.Store.from(&d.session);
-            var file = try store.vtable.open(store.context, .objects, object, .read);
-            defer file.vtable.close(file.context);
-            const len = try file.vtable.length(file.context);
-            const buf = try self.gpa.alloc(u8, @intCast(len));
-            defer self.gpa.free(buf);
-            const total = try readAll(file, buf);
-            return session_history.restoreBytes(buf[0..total]);
-        }
-        return error.NoHistory;
+        return history_restore.restore(self, object);
     }
 
     /// One object's bytes by its 32-hex name: how a pinned checkpoint

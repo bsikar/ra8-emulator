@@ -90,19 +90,15 @@ pub const ReverseWindow = struct {
     /// The slot index the last refusal named.
     refused_slot: ?usize = null,
     rebuild: ?rebuild_mod.Job = null,
+    /// Monotonic counter incremented on every reverse-window undo/redo step.
+    walk_generation: u64 = 0,
 
-    pub fn init(
-        allocator: Allocator,
-        port: Port,
-        recording: *trail_mod.Recording,
-        store: *store_mod.Store,
-        budget: usize,
-    ) ReverseWindow {
+    pub fn init(a: Allocator, port: Port, rec: *trail_mod.Recording, s: *store_mod.Store, budget: usize) ReverseWindow {
         return .{
-            .allocator = allocator,
+            .allocator = a,
             .port = port,
-            .recording = recording,
-            .trail = .init(allocator, recording, store, std.math.maxInt(usize)),
+            .recording = rec,
+            .trail = .init(a, rec, s, std.math.maxInt(usize)),
             .budget = budget,
         };
     }
@@ -268,6 +264,7 @@ pub const ReverseWindow = struct {
         errdefer self.drop();
         _ = try self.trail.undoOne(pair[0] orelse return Error.CoreMissing, pair[1]);
         try slot.delta.flip(self.allocator, &self.image, false);
+        self.walk_generation +%= 1;
         return true;
     }
 
@@ -302,6 +299,7 @@ pub const ReverseWindow = struct {
         errdefer self.drop();
         _ = try self.trail.redoOne(pair[0] orelse return Error.CoreMissing, pair[1]);
         try slot.delta.flip(self.allocator, &self.image, true);
+        self.walk_generation +%= 1;
         return true;
     }
 
@@ -392,6 +390,8 @@ pub const ReverseWindow = struct {
         }
     }
 
+    pub const findPosition = record.findPosition;
+    pub const walkToPosition = record.walkToPosition;
     pub fn cpus(self: *ReverseWindow) [2]?*port_mod.Cpu {
         return .{ self.port.cpu(.cpu0), self.port.cpu(.cpu1) };
     }

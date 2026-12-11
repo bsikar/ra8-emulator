@@ -6,6 +6,7 @@
 import { encodeText, encodeU32, readSlice } from "../transport/envelope.js";
 
 export * from "./diff.js";
+export * from "./rewind-viewport.js";
 
 export enum ForkReason {
   Base = 0,

@@ -238,6 +238,7 @@ test {
     _ = @import("interfaces/cli/session_run_test.zig");
     _ = @import("interfaces/rpc/served_markers_test.zig");
     _ = @import("interfaces/rpc/served_nav_feed_test.zig");
+    _ = @import("interfaces/rpc/rewind_viewport_test.zig");
     _ = @import("interfaces/rpc/served_rewind_test.zig");
     _ = @import("interfaces/rpc/served_worker_test.zig");
     _ = @import("interfaces/rpc/history_metrics_test.zig");

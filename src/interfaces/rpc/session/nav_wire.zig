@@ -51,3 +51,15 @@ pub const MarkerSetArgs = struct {
     place: []const u8,
     pub const max_len = .{ .name = 256, .place = 256 };
 };
+
+/// Sets a lightweight named bookmark at an explicit or live position without replaying history.
+pub const BookmarkSetArgs = struct {
+    name: []const u8,
+    has_position: u8 = 0,
+    branch: u32 = 0,
+    r: u64 = 0,
+    phase: u8 = 0,
+    o: u32 = 0,
+    gap: u8 = 0,
+    pub const max_len = .{ .name = 256 };
+};

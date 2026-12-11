@@ -1,3 +1,4 @@
+import { buildRewindViewportPayload } from "./mock-viewport.mjs";
 import {
   Core,
   ErrorCode,
@@ -176,6 +177,7 @@ export class MockRpcServer {
       case Method.ClearFault:
       case Method.Snapshot:
       case Method.Restore:
+      case Method.Seek:
         this.replyOk(req.id, new Uint8Array([1]));
         return true;
 
@@ -269,7 +271,11 @@ export class MockRpcServer {
       }
 
       case Method.MarkerSet:
+      case Method.BookmarkSet:
         this.replyOk(req.id, buildNavResultPayload());
+        return true;
+      case Method.RewindViewportQuery:
+        this.replyOk(req.id, buildRewindViewportPayload());
         return true;
       case Method.Diff:
         this.replyOk(req.id, buildDiff45Payload());

@@ -194,6 +194,10 @@ pub const Served = struct {
         // The transport rides the context so run-control methods route through it (slice 14).
         self.context.transport = self.owner.transport();
         try self.attachHistory(allocator, io, history_opts);
+        errdefer if (self.bridge) |*b| {
+            b.deinit();
+            self.bridge = null;
+        };
         errdefer if (self.frames) |p| {
             p.deinit();
             self.frames = null;
@@ -252,6 +256,11 @@ pub const Served = struct {
                 .disk = self.history,
                 .ram = self.ram_history,
             };
+            try self.bridge.?.attachDirtyObserver();
+            errdefer {
+                self.bridge.?.deinit();
+                self.bridge = null;
+            }
             self.context.transport.?.history = .{
                 .context = &self.bridge.?,
                 .facts = &history_bridge.Bridge.facts,
