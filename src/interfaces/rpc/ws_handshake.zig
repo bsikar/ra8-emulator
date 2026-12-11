@@ -29,15 +29,32 @@ pub const Error = error{
     BufferTooSmall,
 };
 
+pub const unauthorized_response =
+    "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+
 /// Result of parsing an HTTP upgrade request.
 pub const Request = struct {
     path: []const u8,
     key: []const u8,
     origin: ?[]const u8,
+    bearer_token: ?[]const u8 = null,
+    wants_observer: bool = false,
     is_websocket: bool,
     connection_upgrade: bool,
     version_13: bool,
 };
+
+/// Constant-time bearer check against an optional daemon token.
+pub fn verifyBearer(req: Request, expected_opt: ?[]const u8) bool {
+    const expected = expected_opt orelse return true;
+    const got = req.bearer_token orelse return false;
+    if (expected.len == 0 or expected.len > 256 or got.len > 256) return false;
+    var exp_buf: [256]u8 = @splat(0);
+    var got_buf: [256]u8 = @splat(0);
+    @memcpy(exp_buf[0..expected.len], expected);
+    @memcpy(got_buf[0..got.len], got);
+    return std.crypto.timing_safe.eql([256]u8, exp_buf, got_buf) and expected.len == got.len;
+}
 
 /// Checks if incoming bytes begin with an HTTP GET request (auto-detection).
 pub fn isHttpUpgrade(bytes: []const u8) bool {
@@ -98,51 +115,90 @@ pub fn parseRequest(bytes: []const u8) Error!Request {
     const method = parts.next() orelse return error.InvalidMethod;
     if (!std.mem.eql(u8, method, "GET")) return error.InvalidMethod;
 
-    const path = parts.next() orelse "/";
+    const raw_path = parts.next() orelse "/";
+    const query_state = parseQueryState(raw_path);
 
-    var key: ?[]const u8 = null;
-    var origin: ?[]const u8 = null;
-    var is_ws = false;
-    var conn_upgrade = false;
-    var ver_13 = false;
-    var has_version = false;
-
+    var state: ParseState = .{
+        .bearer_token = query_state.token,
+        .wants_observer = query_state.wants_observer,
+    };
     while (lines.next()) |line| {
         const trimmed = std.mem.trim(u8, line, " \r\t");
         if (trimmed.len == 0) break;
-        const colon = std.mem.indexOfScalar(u8, trimmed, ':') orelse continue;
-        const name = trimmed[0..colon];
-        const val = std.mem.trim(u8, trimmed[colon + 1 ..], " \r\t");
-
-        if (std.ascii.eqlIgnoreCase(name, "upgrade")) {
-            if (containsTokenIgnoreCase(val, "websocket")) is_ws = true;
-        } else if (std.ascii.eqlIgnoreCase(name, "connection")) {
-            if (containsTokenIgnoreCase(val, "upgrade")) conn_upgrade = true;
-        } else if (std.ascii.eqlIgnoreCase(name, "sec-websocket-key")) {
-            key = val;
-        } else if (std.ascii.eqlIgnoreCase(name, "sec-websocket-version")) {
-            has_version = true;
-            if (std.mem.eql(u8, val, "13")) ver_13 = true;
-        } else if (std.ascii.eqlIgnoreCase(name, "origin")) {
-            origin = val;
-        }
+        parseHeaderLine(&state, trimmed);
     }
 
-    if (!is_ws) return error.InvalidUpgrade;
-    if (!conn_upgrade) return error.InvalidConnection;
-    const found_key = key orelse return error.MissingKey;
+    if (!state.is_ws) return error.InvalidUpgrade;
+    if (!state.conn_upgrade) return error.InvalidConnection;
+    const found_key = state.key orelse return error.MissingKey;
     if (found_key.len == 0 or found_key.len > max_key_len) return error.InvalidKey;
-    if (has_version and !ver_13) return error.UnsupportedVersion;
-    if (!isOriginAllowed(origin)) return error.ForbiddenOrigin;
+    if (state.has_version and !state.ver_13) return error.UnsupportedVersion;
+    if (!isOriginAllowed(state.origin)) return error.ForbiddenOrigin;
 
     return Request{
-        .path = path,
+        .path = query_state.clean_path,
         .key = found_key,
-        .origin = origin,
-        .is_websocket = is_ws,
-        .connection_upgrade = conn_upgrade,
-        .version_13 = if (has_version) ver_13 else true,
+        .origin = state.origin,
+        .bearer_token = state.bearer_token,
+        .wants_observer = state.wants_observer,
+        .is_websocket = state.is_ws,
+        .connection_upgrade = state.conn_upgrade,
+        .version_13 = if (state.has_version) state.ver_13 else true,
     };
+}
+
+const ParseState = struct {
+    key: ?[]const u8 = null,
+    origin: ?[]const u8 = null,
+    bearer_token: ?[]const u8 = null,
+    wants_observer: bool = false,
+    is_ws: bool = false,
+    conn_upgrade: bool = false,
+    ver_13: bool = false,
+    has_version: bool = false,
+};
+
+const QueryState = struct {
+    clean_path: []const u8,
+    token: ?[]const u8 = null,
+    wants_observer: bool = false,
+};
+
+fn parseQueryState(raw_path: []const u8) QueryState {
+    const qmark = std.mem.indexOfScalar(u8, raw_path, '?') orelse return .{ .clean_path = raw_path };
+    var out: QueryState = .{ .clean_path = raw_path[0..qmark] };
+    var pairs = std.mem.tokenizeScalar(u8, raw_path[qmark + 1 ..], '&');
+    while (pairs.next()) |pair| {
+        const eq = std.mem.indexOfScalar(u8, pair, '=') orelse continue;
+        const k = pair[0..eq];
+        const v = pair[eq + 1 ..];
+        if (std.mem.eql(u8, k, "token") and v.len > 0) out.token = v;
+        if (std.mem.eql(u8, k, "role") and std.mem.eql(u8, v, "observer")) out.wants_observer = true;
+    }
+    return out;
+}
+
+fn parseHeaderLine(state: *ParseState, trimmed: []const u8) void {
+    const colon = std.mem.indexOfScalar(u8, trimmed, ':') orelse return;
+    const name = trimmed[0..colon];
+    const val = std.mem.trim(u8, trimmed[colon + 1 ..], " \r\t");
+    if (std.ascii.eqlIgnoreCase(name, "upgrade")) {
+        if (containsTokenIgnoreCase(val, "websocket")) state.is_ws = true;
+    } else if (std.ascii.eqlIgnoreCase(name, "connection")) {
+        if (containsTokenIgnoreCase(val, "upgrade")) state.conn_upgrade = true;
+    } else if (std.ascii.eqlIgnoreCase(name, "sec-websocket-key")) {
+        state.key = val;
+    } else if (std.ascii.eqlIgnoreCase(name, "sec-websocket-version")) {
+        state.has_version = true;
+        if (std.mem.eql(u8, val, "13")) state.ver_13 = true;
+    } else if (std.ascii.eqlIgnoreCase(name, "origin")) {
+        state.origin = val;
+    } else if (std.ascii.eqlIgnoreCase(name, "authorization") and val.len > 7) {
+        if (std.ascii.eqlIgnoreCase(val[0..7], "Bearer ")) {
+            const tok = std.mem.trim(u8, val[7..], " \t");
+            if (tok.len > 0) state.bearer_token = tok;
+        }
+    }
 }
 
 pub const parse = parseRequest;

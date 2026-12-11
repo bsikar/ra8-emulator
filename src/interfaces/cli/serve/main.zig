@@ -56,8 +56,7 @@ pub const usage =
     "captures every change; default 60)\n" ++
     "       --ram-budget BYTES caps the RAM-only history's share (with --history " ++
     "off; minimum 128 MiB)\n" ++
-    "       --camera-source KIND[:ARG] and --allow-webcam select the served " ++
-    "session's camera source\n";
+    "       --camera-source KIND[:ARG] and --allow-webcam select camera; --auth-token TOKEN sets bearer auth\n";
 
 const Where = flag_parser.Where;
 const Asked = struct {
@@ -75,6 +74,7 @@ const Asked = struct {
     sdhi: card_setup.Sdhi = .{},
     allow_state_files: bool = false,
     allow_shell: bool = false,
+    auth_token: ?[]const u8 = null,
     history: ?[]const u8 = null,
     history_off: bool = false,
     checkpoint_every: u32 = 64,
@@ -128,6 +128,7 @@ pub fn parseWithCatalog(argv: []const []const u8, machines: []const *const machi
         .artifacts_root = flags.artifacts_root,
         .allow_state_files = flags.allow_state,
         .allow_shell = flags.allow_shell,
+        .auth_token = flags.auth_token,
         .history = flags.history_root,
         .history_off = flags.history_off,
         .history_budget = flags.history_budget,
@@ -161,13 +162,9 @@ fn coresAllowed(asked: Asked) bool {
 /// Whether the history options make sense together.
 fn consistent(asked: Asked) bool {
     if (!asked.custodian.consistent()) return false;
-    // A cap means nothing without a persistent history to cap.
     if (asked.history_budget != null and asked.history == null) return false;
-    // Kept means nothing without a persistent history.
     if (asked.kept and asked.history == null) return false;
-    // A reopened session is one already on disk.
     if (asked.reopen != null and (asked.history == null or asked.kept)) return false;
-    // A RAM share cap means nothing without a RAM-only history to cap.
     return asked.ram_budget == null or asked.history_off;
 }
 

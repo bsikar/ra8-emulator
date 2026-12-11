@@ -30,6 +30,9 @@ pub const Connection = struct {
     frame_mask: [4]u8 = .{ 0, 0, 0, 0 },
     frame_mask_offset: usize = 0,
     in_fragmented_binary: bool = false,
+    expected_token: ?[]const u8 = null,
+    wants_observer: bool = false,
+    last_pong_ns: i96 = 0,
 
     pub fn fromFd(io: std.Io, fd: std.posix.fd_t) Connection {
         return .{ .stream = .{ .socket = .{ .handle = fd, .address = .{ .ip4 = .loopback(0) } } }, .io = io };
@@ -194,6 +197,14 @@ pub const Connection = struct {
     fn performHandshake(self: *Connection, http_data: []const u8) rpc.Transport.Error!void {
         const req = ws_handshake.parseRequest(http_data) catch return error.BadMessage;
         if (!req.is_websocket) return error.BadMessage;
+        if (!ws_handshake.verifyBearer(req, self.expected_token)) {
+            self.sendAll(ws_handshake.unauthorized_response, 100) catch |err| {
+                std.log.debug("ws: unauthorized write failed: {s}", .{@errorName(err)});
+            };
+            return error.BadMessage;
+        }
+        self.wants_observer = req.wants_observer;
+        self.last_pong_ns = std.Io.Clock.awake.now(self.io).nanoseconds;
 
         var accept_key: [ws_handshake.accept_len]u8 = undefined;
         ws_handshake.computeAccept(req.key, &accept_key);
@@ -228,7 +239,10 @@ pub const Connection = struct {
                     return self.startDataFrame(hdr, into);
                 },
                 .ping => if (!(try self.handleWsPing(hdr))) return 0,
-                .pong => if (!self.consumeControlFrame(hdr)) return 0,
+                .pong => {
+                    if (!self.consumeControlFrame(hdr)) return 0;
+                    self.last_pong_ns = std.Io.Clock.awake.now(self.io).nanoseconds;
+                },
                 .close => return self.handleWsClose(),
                 else => return error.BadMessage,
             }
@@ -305,6 +319,15 @@ pub const Connection = struct {
         self.frame_remaining -= got;
         self.frame_mask_offset += got;
         return got;
+    }
+
+    pub fn sendPing(self: *Connection, payload: []const u8) rpc.Transport.Error!void {
+        if (self.state != .websocket) return;
+        const clamped = @min(payload.len, 125);
+        var packet: [135]u8 = undefined;
+        const hdr = ws_frame.encodeServerHeader(&packet, .ping, clamped);
+        if (clamped > 0) @memcpy(packet[hdr.len..][0..clamped], payload[0..clamped]);
+        try self.sendAll(packet[0 .. hdr.len + clamped], 100);
     }
 
     fn sendPong(self: *Connection, payload: []const u8) rpc.Transport.Error!void {
