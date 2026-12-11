@@ -156,11 +156,8 @@ export class AppShellComponent implements OnInit, OnDestroy {
       });
     });
 
-    effect(() => {
-      if (this.vim.mode() === 'command') {
-        queueMicrotask(() => this.vimExInputEl()?.nativeElement.focus());
-      }
-    });
+    effect(() => { if (this.vim.mode() === 'command') queueMicrotask(() => this.vimExInputEl()?.nativeElement.focus()); });
+    effect(() => { if (this.cmdMode.hasOpenOverlay() || this.searchEverywhere.open()) this.connectionPopoverOpen.set(false); });
 
     const routerSub = this.router.events
       .pipe(filter((evt): evt is NavigationEnd => evt instanceof NavigationEnd))

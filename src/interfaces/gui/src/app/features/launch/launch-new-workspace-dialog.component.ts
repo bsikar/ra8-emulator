@@ -117,6 +117,13 @@ export class LaunchNewWorkspaceDialogComponent {
     return formatPresetArchSummary(preset);
   }
 
+  protected onDialogEscape(event: Event): void {
+    if (this.composerOpen() || this.inspectedBoard()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.closed.emit();
+  }
+
   protected boardSpecSubline(preset: BoardPreset): string {
     const stem = `${preset.targetId.replace(/-/g, '_')}.board`;
     const ospiMb = Math.max(1, Math.round(preset.profile.memory.ospi.size / (1024 * 1024)));
