@@ -236,6 +236,10 @@
   color: var(--es-text-primary);
 }
 
+.tb-slot-target {
+  position: relative;
+}
+
 .tb-exec-group,
 .tb-panel-toggles {
   display: inline-flex;

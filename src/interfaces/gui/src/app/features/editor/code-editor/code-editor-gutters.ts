@@ -1,8 +1,15 @@
 import { type Extension, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, GutterMarker, gutter } from '@codemirror/view';
 
+export interface CodeDiagnosticMarker {
+  line: number;
+  severity: 'error' | 'warning';
+  message: string;
+}
+
 export const setBreakpointsEffect = StateEffect.define<readonly number[]>();
 export const setPcLineEffect = StateEffect.define<number | null>();
+export const setDiagnosticsEffect = StateEffect.define<readonly CodeDiagnosticMarker[]>();
 
 export const breakpointLinesField = StateField.define<ReadonlySet<number>>({
   create: () => new Set<number>(),
@@ -66,6 +73,40 @@ class BreakpointGutterMarker extends GutterMarker {
 }
 
 const emptyBpSpacer = new BreakpointGutterMarker(false, 0);
+
+export function createDiagnosticsExtension(): Extension {
+  const field = StateField.define<readonly CodeDiagnosticMarker[]>({
+    create: () => [],
+    update(value, tr) {
+      for (const effect of tr.effects) {
+        if (effect.is(setDiagnosticsEffect)) return effect.value;
+      }
+      return value;
+    },
+  });
+  const decos = EditorView.decorations.compute([field], (state): DecorationSet => {
+    const items = state.field(field);
+    if (items.length === 0) return Decoration.none;
+    const byLine = new Map<number, { severity: 'error' | 'warning'; msgs: string[] }>();
+    for (const item of items) {
+      if (item.line < 1 || item.line > state.doc.lines) continue;
+      const cur = byLine.get(item.line) ?? { severity: 'warning', msgs: [] };
+      if (item.severity === 'error') cur.severity = 'error';
+      cur.msgs.push(item.message);
+      byLine.set(item.line, cur);
+    }
+    const builder = new RangeSetBuilder<Decoration>();
+    for (const lineNo of Array.from(byLine.keys()).sort((a, b) => a - b)) {
+      const info = byLine.get(lineNo);
+      if (!info) continue;
+      const from = state.doc.line(lineNo).from;
+      const cls = info.severity === 'error' ? 'cm-diag-error' : 'cm-diag-warning';
+      builder.add(from, from, Decoration.line({ class: cls, attributes: { title: info.msgs.join('\n') } }));
+    }
+    return builder.finish();
+  });
+  return [field, decos];
+}
 
 /** Creates the clickable breakpoint gutter and live PC-line highlight extensions. */
 export function createDebugGutterExtensions(onToggleLine: (lineNumber: number) => void): Extension {

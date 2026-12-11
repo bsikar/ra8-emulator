@@ -1,9 +1,10 @@
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { Subject } from 'rxjs';
 import {
-  CAP_ARTIFACTS, CAP_BUILD, CAP_PROJECT, CAP_RECOVERY, CAP_SESSION_LIFECYCLE,
-  CAP_TARGETS, CAP_TRANSPORT, CAP_WORKSPACE, Core, DEFAULT_RPC_URL, DirtyRect,
-  Hello, RA8RpcClient, SessionEvent, Stopped, Topic, TraceEvent, TransportEvent, UartEvent,
+  type BuildEvent, type BuildStatus, CAP_ARTIFACTS, CAP_BUILD, CAP_PROJECT, CAP_RECOVERY,
+  CAP_SESSION_LIFECYCLE, CAP_TARGETS, CAP_TRANSPORT, CAP_WORKSPACE, Core, DEFAULT_RPC_URL,
+  DirtyRect, Hello, RA8RpcClient, SessionEvent, Stopped, type TargetProgressEvent, Topic,
+  TraceEvent, TransportEvent, UartEvent, type WorkspaceChange,
 } from 'ra8-rpc-client';
 import { TAB_LOCK_CONFLICT_MESSAGE, TabLockService } from './tab-lock.service';
 import {
@@ -51,6 +52,10 @@ export class RpcConnectionStore implements OnDestroy {
   public readonly trace$ = new Subject<TraceEvent>();
   public readonly session$ = new Subject<SessionEvent>();
   public readonly transport$ = new Subject<TransportEvent>();
+  public readonly buildEvent$ = new Subject<BuildEvent>();
+  public readonly buildCompleted$ = new Subject<BuildStatus>();
+  public readonly workspaceChange$ = new Subject<WorkspaceChange>();
+  public readonly targetProgress$ = new Subject<TargetProgressEvent>();
 
   public readonly isConnected = computed(() => this.connectionState() === 'connected');
   public readonly capabilitiesSummary = computed<string>(() => {
@@ -262,6 +267,10 @@ export class RpcConnectionStore implements OnDestroy {
     client.on('trace', (evt) => this.trace$.next(evt));
     client.on('session', (evt) => this.session$.next(evt));
     client.on('transport', (evt) => this.transport$.next(evt));
+    client.on('build_event', (evt) => this.buildEvent$.next(evt));
+    client.on('build_completed', (evt) => this.buildCompleted$.next(evt));
+    client.on('workspace_change', (evt) => this.workspaceChange$.next(evt));
+    client.on('target_progress', (evt) => this.targetProgress$.next(evt));
   }
 
   private cleanupClient(): void {

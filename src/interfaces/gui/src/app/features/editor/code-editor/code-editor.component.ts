@@ -27,8 +27,11 @@ import { getCM, vim } from '@replit/codemirror-vim';
 import { VimStore } from '../../../core/vim/vim.store';
 import { CommandModeStore } from '../../../shell/command-mode.store';
 import {
+  type CodeDiagnosticMarker,
   createDebugGutterExtensions,
+  createDiagnosticsExtension,
   setBreakpointsEffect,
+  setDiagnosticsEffect,
   setPcLineEffect,
 } from './code-editor-gutters';
 import { resolveLanguageExtension } from './code-editor-languages';
@@ -63,6 +66,7 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
   public readonly language = input<string>('');
   public readonly readOnly = input<boolean>(false);
   public readonly breakpointLines = input<readonly number[]>([]);
+  public readonly diagnostics = input<readonly CodeDiagnosticMarker[]>([]);
   public readonly pcLine = input<number | null>(null);
   public readonly followPc = input<boolean>(true);
   public readonly jumpToLine = input<number | null>(null);
@@ -90,6 +94,7 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
 
   constructor() {
     this.setupSyncEffects();
+    this.setupOverlayEffects();
   }
 
   public get editorView(): EditorView | null {
@@ -123,6 +128,7 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
 
     this.view = new EditorView({ state, parent: host });
     this.applyBreakpoints(this.breakpointLines());
+    this.view.dispatch({ effects: setDiagnosticsEffect.of(this.diagnostics()) });
     this.lastPcLine = this.pcLine();
     this.applyPcLine(this.lastPcLine, this.followPc() && this.lastPcLine !== null);
     if (vimOn) this.bindVimBridge();
@@ -192,13 +198,14 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
         }
       });
     });
+  }
 
+  private setupOverlayEffects(): void {
     effect(() => {
       const ro = this.readOnly();
       const view = this.view;
       if (view) view.dispatch({ effects: this.readOnlyCompartment.reconfigure(EditorState.readOnly.of(ro)) });
     });
-
     effect(() => {
       const enabled = this.vimStore.enabled();
       const view = this.view;
@@ -211,22 +218,15 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
         else this.vimModeChange.emit('VIM: OFF');
       });
     });
-
-    effect(() => {
-      this.applyBreakpoints(this.breakpointLines());
-    });
-
+    effect(() => this.applyBreakpoints(this.breakpointLines()));
+    effect(() => this.view?.dispatch({ effects: setDiagnosticsEffect.of(this.diagnostics()) }));
     effect(() => {
       const line = this.pcLine();
       const shouldScroll = this.followPc() && line !== this.lastPcLine;
       this.lastPcLine = line;
       this.applyPcLine(line, shouldScroll);
     });
-
-    effect(() => {
-      this.applyJumpToLine(this.jumpToLine());
-    });
-
+    effect(() => this.applyJumpToLine(this.jumpToLine()));
     effect(() => {
       const testId = this.codeTestId();
       const label = this.ariaLabel();
@@ -257,6 +257,7 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
         EditorView.contentAttributes.of({ 'data-testid': this.codeTestId(), 'aria-label': this.ariaLabel() })
       ),
       createDebugGutterExtensions((line) => this.toggleBreakpoint.emit(line)),
+      createDiagnosticsExtension(),
       editorialSlateExtensions,
       Prec.highest(
         keymap.of([

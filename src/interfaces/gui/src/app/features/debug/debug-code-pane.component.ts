@@ -7,6 +7,7 @@ import {
   computed,
   effect,
   inject,
+  input,
   signal,
   viewChild,
 } from '@angular/core';
@@ -54,6 +55,7 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
   private loadingPaths = new Set<string>();
 
   protected readonly cpu1 = Core.Cpu1;
+  public readonly preferredMode = input<DebugCodeMode | null>(null);
   protected readonly mode = signal<DebugCodeMode>('disasm');
   protected readonly followPc = signal<boolean>(true);
   protected readonly splitCores = signal<boolean>(false);
@@ -178,6 +180,10 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
   });
 
   constructor() {
+    effect(() => {
+      const preferred = this.preferredMode();
+      if (preferred) this.mode.set(preferred);
+    });
     effect(() => {
       if (this.isCodeMirrorMode()) return;
       this.vim.updateLines(this.codeLines().map((l) => l.text), true);

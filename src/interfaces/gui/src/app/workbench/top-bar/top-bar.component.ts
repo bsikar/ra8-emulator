@@ -1,14 +1,18 @@
-import { ChangeDetectionStrategy, Component, computed, inject, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { CAP_BUILD } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { BoardStore } from '../../core/stores/board.store';
+import { BuildStore } from '../../core/stores/build.store';
 import { ExecutionStore } from '../../core/stores/execution.store';
 import type { RecentElfEntry } from '../../core/stores/recent-elf-db';
 import { RecentElfStore } from '../../core/stores/recent-elf.store';
+import { TargetsStore } from '../../core/stores/targets.store';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { StatusDotComponent } from '../../shared/ui/status-dot.component';
 import { CommandModeStore, type TopMenuId, formatShortcut } from '../../shell/command-mode.store';
 import { WorkbenchLayoutStore } from '../workbench-layout.store';
+import { TopBarRunConfigComponent } from './top-bar-run-config.component';
 
 function formatHostLabel(url: string): string {
   const clean = url.replace(/^wss?:\/\//i, '').replace(/\/+$/, '');
@@ -18,7 +22,10 @@ function formatHostLabel(url: string): string {
 @Component({
   selector: 'app-top-bar',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SectionKickerComponent, StatusDotComponent],
+  imports: [SectionKickerComponent, StatusDotComponent, TopBarRunConfigComponent],
+  host: {
+    '(document:click)': 'runConfigOpen.set(false)',
+  },
   templateUrl: './top-bar.component.html',
   styleUrl: './top-bar.component.css',
 })
@@ -26,6 +33,8 @@ export class TopBarComponent {
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly execution = inject(ExecutionStore);
   protected readonly board = inject(BoardStore);
+  protected readonly build = inject(BuildStore);
+  protected readonly targets = inject(TargetsStore);
   protected readonly recentElf = inject(RecentElfStore);
   protected readonly cmdMode = inject(CommandModeStore);
   protected readonly layout = inject(WorkbenchLayoutStore);
@@ -52,6 +61,15 @@ export class TopBarComponent {
 
   protected readonly canControlTarget = computed(
     () => this.rpc.isConnected() && this.rpc.sessionLoaded() && !this.rpc.observeOnly()
+  );
+  protected readonly canBuild = computed(
+    () => this.rpc.isConnected() && this.rpc.hasCapability(CAP_BUILD) && !this.rpc.observeOnly()
+  );
+  protected readonly runConfigOpen = signal<boolean>(false);
+  protected readonly targetChipLabel = computed(() =>
+    this.targets.selectedKey() !== 'local'
+      ? this.targets.activeTargetLabel()
+      : (this.loadedElfName() ?? 'No ELF')
   );
 
   protected toggleHamburger(event: Event): void {
@@ -102,11 +120,16 @@ export class TopBarComponent {
 
   protected onTargetChipClick(event: Event): void {
     event.stopPropagation();
-    if (this.loadedElfName()) {
-      this.toggleConnectionPopover.emit();
+    if (this.loadedElfName() || this.rpc.isConnected()) {
+      this.runConfigOpen.update((v) => !v);
       return;
     }
     void this.router.navigateByUrl('/open');
+  }
+
+  protected triggerBuild(): void {
+    this.layout.openBottomDrawer('build');
+    void this.build.startBuild();
   }
 
   protected toggleRunPause(): void {

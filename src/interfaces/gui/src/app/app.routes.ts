@@ -45,6 +45,10 @@ export const appRoutes: Routes = [
     loadComponent: () => import('./routes/hardware.route').then((m) => m.HardwareRouteComponent),
   },
   {
+    path: 'targets',
+    loadComponent: () => import('./routes/targets.route').then((m) => m.TargetsRouteComponent),
+  },
+  {
     path: 'rewind',
     loadComponent: () => import('./routes/rewind.route').then((m) => m.RewindRouteComponent),
   },

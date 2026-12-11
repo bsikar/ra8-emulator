@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
+import { CAP_BUILD } from 'ra8-rpc-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appRoutes } from '../../src/app/app.routes';
 import { RpcConnectionStore } from '../../src/app/core/rpc/rpc-connection.store';
@@ -18,7 +19,7 @@ describe('TopBarComponent', () => {
     localStorage.clear();
   });
 
-  it('routes target chip to /open without an ELF and emits popover toggle when an ELF is loaded', async () => {
+  it('routes target chip to /open without an ELF and opens run config popover when an ELF is loaded', async () => {
     TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
     const router = TestBed.inject(Router);
     const navSpy = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
@@ -37,13 +38,32 @@ describe('TopBarComponent', () => {
     expect(chip.textContent).toContain('No ELF');
     chip.click();
     expect(navSpy).toHaveBeenCalledWith('/open');
-    expect(popoverToggles).toBe(0);
+    expect(el.querySelector('[data-testid="topbar-run-config-popover"]')).toBeNull();
 
     board.cpu0ElfName.set('firmware.elf');
     await fixture.whenStable();
     expect(chip.textContent).toContain('firmware.elf');
     chip.click();
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="topbar-run-config-popover"]')).not.toBeNull();
+
+    (el.querySelector('[data-testid="run-config-connection"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
     expect(popoverToggles).toBe(1);
+  });
+
+  it('shows Build button when CAP_BUILD is present and connected', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
+    const rpc = TestBed.inject(RpcConnectionStore);
+    const fixture = TestBed.createComponent(TopBarComponent);
+    fixture.autoDetectChanges(true);
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('[data-testid="topbar-build-btn"]')).toBeNull();
+
+    rpc.connectionState.set('connected');
+    rpc.serverCaps.set(CAP_BUILD);
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="topbar-build-btn"]')).not.toBeNull();
   });
 
   it('binds execution buttons to ExecutionStore and panel toggles to WorkbenchLayoutStore', async () => {

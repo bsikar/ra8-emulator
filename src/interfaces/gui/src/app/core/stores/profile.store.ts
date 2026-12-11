@@ -45,6 +45,7 @@ export class ProfileStore implements OnDestroy {
   public readonly hostCpuHistory = signal<number[]>([]);
   public readonly hostRssHistory = signal<number[]>([]);
   public readonly pacingRatio = signal<number | null>(null);
+  public readonly profilingEnabled = signal<boolean>(true);
 
   public readonly cpu0StackMetrics = computed<StackMetrics>(() => computeStackMetrics(this.cpu0Stack()));
   public readonly cpu1StackMetrics = computed<StackMetrics>(() => computeStackMetrics(this.cpu1Stack()));
@@ -144,6 +145,23 @@ export class ProfileStore implements OnDestroy {
     } catch (err) {
       if (!isExpectedRefusal(err)) this.rpc.reportError('Folded profile unavailable', err);
       return '';
+    }
+  }
+
+  public async toggleFolded(every = 1000): Promise<boolean> {
+    const client = this.rpc.activeClient;
+    if (!client || !this.rpc.sessionLoaded() || this.rpc.observeOnly()) return false;
+    const next = !this.profilingEnabled();
+    try {
+      const ok = await client.setProfileFolded(next, every);
+      if (ok) {
+        this.profilingEnabled.set(next);
+        this.rpc.pushToast(next ? 'Live profiling enabled' : 'Live profiling paused', 'neutral');
+      }
+      return ok;
+    } catch (err) {
+      this.rpc.reportError('Toggle profiling failed', err);
+      return false;
     }
   }
 

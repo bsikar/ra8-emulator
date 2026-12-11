@@ -43,6 +43,10 @@
           <span>{{ tab.label }}</span>
           @if (tab.id === 'console' && consoleCount() > 0) {
             <span class="tab-count mono">{{ consoleCount() }}</span>
+          } @else if (tab.id === 'build' && build.isBuilding()) {
+            <span class="tab-count mono" data-testid="drawer-build-active-badge">running</span>
+          } @else if (tab.id === 'problems' && problemCount() > 0) {
+            <span class="tab-count mono" data-testid="drawer-problems-count">{{ problemCount() }}</span>
           }
         </button>
       }
@@ -100,6 +104,7 @@
       @case ('rewind') {
         @if (rewindSupported()) {
           <div class="rewind-panel" data-testid="drawer-rewind-bar">
+            <app-drawer-rewind-scrubber />
             <app-rewind-transport-bar />
           </div>
         } @else {
@@ -112,22 +117,10 @@
         }
       }
       @case ('build') {
-        <div class="drawer-placeholder" data-testid="drawer-placeholder-build">
-          <p class="placeholder-title">Build output</p>
-          <p class="es-meta">
-            {{
-              buildCapable()
-                ? 'Build log streaming into this drawer is coming in a future update.'
-                : 'Workspace build integration is coming in a future update. Compile locally and reload your ELF.'
-            }}
-          </p>
-        </div>
+        <app-drawer-build-panel />
       }
       @case ('problems') {
-        <div class="drawer-placeholder" data-testid="drawer-placeholder-problems">
-          <p class="placeholder-title">Problems</p>
-          <p class="es-meta">Compiler diagnostics and symbol issues will appear here in a future update.</p>
-        </div>
+        <app-drawer-problems-panel />
       }
       @case ('terminal') {
         <div class="drawer-placeholder" data-testid="drawer-placeholder-terminal">

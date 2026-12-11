@@ -11,6 +11,7 @@ import { ProfileStore } from '../core/stores/profile.store';
 import { parseHexAddress } from '../shared/utils/hex';
 import { DebugBoardSidebarComponent } from '../features/debug/debug-board-sidebar.component';
 import { DebugCodePaneComponent } from '../features/debug/debug-code-pane.component';
+import { type DebugCodeMode } from '../features/debug/debug-code-format';
 import { DebugInspectorPaneComponent } from '../features/debug/debug-inspector-pane.component';
 import { DebugLocalsPaneComponent } from '../features/debug/debug-locals-pane.component';
 import { DebugTargetsStackComponent } from '../features/debug/debug-targets-stack.component';
@@ -106,7 +107,7 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
           <app-split-pane primarySize="240px" persistKey="debug-left" [minPrimaryPx]="180" [minSecondaryPx]="420">
             <app-debug-targets-stack pane-primary />
             <app-split-pane pane-secondary direction="vertical" primarySize="54%" persistKey="debug-center-v" [minPrimaryPx]="160" [minSecondaryPx]="150">
-              <app-debug-code-pane pane-primary />
+              <app-debug-code-pane pane-primary [preferredMode]="requestedCodeMode()" />
               <app-split-pane pane-secondary primarySize="45%" persistKey="debug-bottom-h" [minPrimaryPx]="200" [minSecondaryPx]="240">
                 <app-debug-locals-pane pane-primary />
                 <app-debug-inspector-pane pane-secondary />
@@ -118,7 +119,7 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
             <app-debug-targets-stack pane-primary />
             <app-split-pane pane-secondary primarySize="73%" persistKey="debug-right" [minPrimaryPx]="420" [minSecondaryPx]="220">
               <app-split-pane pane-primary direction="vertical" primarySize="54%" persistKey="debug-center-v" [minPrimaryPx]="160" [minSecondaryPx]="150">
-                <app-debug-code-pane pane-primary />
+                <app-debug-code-pane pane-primary [preferredMode]="requestedCodeMode()" />
                 <app-split-pane pane-secondary primarySize="44%" persistKey="debug-bottom-h" [minPrimaryPx]="180" [minSecondaryPx]="220">
                   <app-debug-locals-pane pane-primary />
                   <app-debug-inspector-pane pane-secondary />
@@ -153,7 +154,12 @@ export class DebugRouteComponent {
   private readonly profile = inject(ProfileStore);
   private readonly board = inject(BoardStore);
   private readonly route = inject(ActivatedRoute, { optional: true });
-  private readonly pendingJump = signal<{ addr: string | null; symbol: string | null } | null>(null);
+  protected readonly requestedCodeMode = signal<DebugCodeMode | null>(null);
+  private readonly pendingJump = signal<{
+    addr: string | null;
+    symbol: string | null;
+    mode: DebugCodeMode | null;
+  } | null>(null);
 
   protected readonly layout = () => this.prefs.prefs().workbenchLayout;
 
@@ -161,7 +167,13 @@ export class DebugRouteComponent {
     this.route?.queryParamMap.pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe((params) => {
       const addr = params.get('addr');
       const symbol = params.get('symbol');
-      if (addr || symbol) this.pendingJump.set({ addr, symbol });
+      const rawMode = params.get('mode');
+      const mode: DebugCodeMode | null =
+        rawMode === 'source' || rawMode === 'mixed' || rawMode === 'disasm' || rawMode === 'decomp'
+          ? rawMode
+          : null;
+      if (mode) this.requestedCodeMode.set(mode);
+      if (addr || symbol) this.pendingJump.set({ addr, symbol, mode });
     });
     effect(() => {
       if (this.execution.inspectionEpoch() > 0 && this.rpc.isConnected() && this.rpc.sessionLoaded()) {
@@ -178,7 +190,11 @@ export class DebugRouteComponent {
       const resolved = parsedAddr ?? (symAddr !== null ? symAddr >>> 0 : null);
       if (resolved !== null) {
         this.pendingJump.set(null);
+        if (target.mode) this.requestedCodeMode.set(target.mode);
         void this.debug.refreshDisassembly(core, resolved, 32);
+        if (target.mode === 'source' || target.mode === 'mixed') {
+          void this.debug.refreshSourceAndLocals();
+        }
       }
     });
   }
