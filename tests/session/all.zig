@@ -157,6 +157,7 @@ test {
     _ = @import("breaks/list_test.zig");
     _ = @import("boot_slots_test.zig");
     _ = @import("boot_slots_dfu_test.zig");
+    _ = @import("mram_nv_test.zig");
     _ = @import("sections_test.zig");
     _ = @import("region/map/map_test.zig");
     _ = @import("region/map/text_test.zig");

@@ -43,6 +43,10 @@ pub const Options = struct {
     board_profile: ?[]const u8 = null,
     /// Where snapshots live (RA8EMU-1175); null keeps bare names in the working directory.
     state_dir: ?[]const u8 = null,
+    /// Optional bare filename under `state_dir` for durable nonvolatile extra-MRAM
+    /// persistence (OTP option cells and hardware anti-rollback counters) across
+    /// emulator restarts. Distinct from debugger snapshots.
+    nv_mram_name: ?[]const u8 = null,
     /// How many stops the rewind history keeps (RA8EMU-1170); the oldest falls off past it.
     history_frames: u32 = 240,
     /// One checkpoint every N closed rounds (RA8EMU-1196); zero disables.

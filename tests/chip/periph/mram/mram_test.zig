@@ -227,7 +227,7 @@ test "a trailer on a short stream is refused, where dev commits what arrived" {
     try std.testing.expectEqual(otp.window.erased, unit.otp.byte(otp.window.lo));
 }
 
-test "a rewrite of a programmed cell is refused" {
+test "a rewrite of a programmed cell is refused with PRGERR and command lock" {
     var unit = mram.Mram.init(std.testing.allocator);
     defer unit.deinit();
 
@@ -236,16 +236,73 @@ test "a rewrite of a programmed cell is refused" {
     try std.testing.expectEqual(@as(u32, 1), unit.rewrites);
     try std.testing.expectEqual(@as(u32, 1), unit.programs);
     try std.testing.expectEqual(@as(u8, 0x0F), unit.otp.byte(otp.window.lo));
+    try std.testing.expect(unit.locked);
+    try std.testing.expectEqual(
+        mram.field.mrdy | mram.field.prgerr,
+        unit.read(address(mram.regs.off_mstatr), 4),
+    );
+    try std.testing.expectEqual(mram.field.cmdlk, unit.read(address(mram.regs.off_mastat), 4));
 }
 
-test "a program that only clears further bits still runs" {
+test "ECC-protected OTP rejects a second distinct program even when only clearing bits" {
     var unit = mram.Mram.init(std.testing.allocator);
     defer unit.deinit();
 
     programAt(&unit, otp.window.lo, &[_]u16{0x3F3F});
     programAt(&unit, otp.window.lo, &[_]u16{0x0F0F});
+    try std.testing.expectEqual(@as(u32, 1), unit.rewrites);
+    try std.testing.expectEqual(@as(u32, 1), unit.programs);
+    try std.testing.expectEqual(@as(u8, 0x3F), unit.otp.byte(otp.window.lo));
+    try std.testing.expect(unit.locked);
+    try std.testing.expect(unit.read(address(mram.regs.off_mstatr), 4) & mram.field.prgerr != 0);
+}
+
+test "a program that only clears further bits in non-ECC OTP still runs" {
+    var unit = mram.Mram.init(std.testing.allocator);
+    defer unit.deinit();
+
+    const pbps_sec: u32 = 0x02E1_7700;
+    programAt(&unit, pbps_sec, &[_]u16{0x3F3F});
+    programAt(&unit, pbps_sec, &[_]u16{0x0F0F});
     try std.testing.expectEqual(@as(u32, 2), unit.programs);
-    try std.testing.expectEqual(@as(u8, 0x0F), unit.otp.byte(otp.window.lo));
+    try std.testing.expectEqual(@as(u8, 0x0F), unit.otp.byte(pbps_sec));
+    try std.testing.expect(!unit.locked);
+}
+
+test "status clear and forced stop release command lock while staying in PE mode" {
+    var unit = mram.Mram.init(std.testing.allocator);
+    defer unit.deinit();
+
+    programAt(&unit, 0x2700_0000, &[_]u16{0xFFFF});
+    try std.testing.expect(unit.locked);
+    unit.commandWrite(1, maci.opcode.status_clear);
+    try std.testing.expect(!unit.locked);
+    try std.testing.expectEqual(mram.field.mrdy, unit.read(address(mram.regs.off_mstatr), 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(address(mram.regs.off_mastat), 4));
+    try std.testing.expectEqual(mram.field.mentry, unit.read(address(mram.regs.off_mentryr), 4));
+
+    programAt(&unit, 0x2700_0000, &[_]u16{0xFFFF});
+    try std.testing.expect(unit.locked);
+    unit.commandWrite(1, maci.opcode.forced_stop);
+    try std.testing.expect(!unit.locked);
+    try std.testing.expectEqual(mram.field.mrdy, unit.read(address(mram.regs.off_mstatr), 4));
+}
+
+test "controller reset clears volatile state while preserving OTP cells" {
+    var unit = mram.Mram.init(std.testing.allocator);
+    defer unit.deinit();
+
+    programAt(&unit, otp.window.lo, &[_]u16{0x0001});
+    programAt(&unit, 0x2700_0000, &[_]u16{0xFFFF});
+    try std.testing.expect(unit.locked);
+
+    unit.resetController();
+    try std.testing.expect(!unit.locked);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(address(mram.regs.off_mentryr), 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(address(mram.regs.off_msaddr), 4));
+    try std.testing.expectEqual(mram.field.mrdy, unit.read(address(mram.regs.off_mstatr), 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(address(mram.regs.off_mastat), 4));
+    try std.testing.expectEqual(@as(u8, 0x01), unit.otp.byte(otp.window.lo));
 }
 
 test "firmware cannot clear the errors it raised" {

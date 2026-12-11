@@ -294,6 +294,7 @@ pub fn resetForFrom(self: *Board, source: reset.Source, issuer: chip.periph.regi
     if (self.event_sink) |sink| sink.resetFn(sink.context, issuer, source, self.time.base.now());
     self.causes.request(source);
     clearIrqLatches(self);
+    self.options.resetController();
     self.second_core.reset();
     if (self.desc().peripheralsKind() == .hx6538) self.hx.reset();
     if (self.reboot) |pending| pending.requested = true;

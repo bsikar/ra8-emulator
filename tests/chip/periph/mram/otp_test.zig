@@ -71,12 +71,31 @@ test "a program of the erased value holds no cell" {
     try std.testing.expectEqual(@as(u32, 0), cells.live());
 }
 
-test "clearing further bits is not a rewrite" {
+test "clearing further bits is not a rewrite in non-ECC OTP" {
     var cells = otp.Cells.init(std.testing.allocator);
     defer cells.deinit();
 
+    const pbps_sec: u32 = 0x02E1_7700;
+    try std.testing.expect(!otp.window.hasEcc(pbps_sec));
+    try cells.program(pbps_sec, &.{0x3F});
+    try std.testing.expect(!cells.rewrites(pbps_sec, &.{0x0F}));
+}
+
+test "reprogramming different data in ECC-protected OTP is a rewrite even when clearing bits" {
+    var cells = otp.Cells.init(std.testing.allocator);
+    defer cells.deinit();
+
+    try std.testing.expect(otp.window.hasEcc(otp.window.lo));
+    try std.testing.expect(otp.window.hasEcc(0x02E0_76A0));
     try cells.program(otp.window.lo, &.{0x3F});
-    try std.testing.expect(!cells.rewrites(otp.window.lo, &.{0x0F}));
+    try std.testing.expect(cells.rewrites(otp.window.lo, &.{0x0F}));
+    try std.testing.expect(!cells.rewrites(otp.window.lo, &.{0x3F}));
+}
+
+test "Non-Secure PBPS alias maps to canonical Secure address" {
+    try std.testing.expect(otp.window.holds(0x12E1_7780, 16));
+    try std.testing.expect(otp.window.holds(0x12E1_77F0, 16));
+    try std.testing.expectEqual(@as(u32, 0x02E1_7780), otp.window.canonical(0x12E1_7780));
 }
 
 test "asking for a bit back is a rewrite" {

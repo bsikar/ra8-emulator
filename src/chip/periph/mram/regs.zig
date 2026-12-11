@@ -13,6 +13,12 @@ pub const regs = struct {
     pub const span: u32 = 0x100;
     pub const off_mastat: u32 = 0x10;
     pub const off_msaddr: u32 = 0x30;
+    /// MCNTSELR: MRAM Counter Select Register (HUM Ch 59.5.20 p 3565).
+    pub const off_mcntselr: u32 = 0x48;
+    /// MCNTDTR0: MRAM Counter Data Register 0, LSB 32 bits (HUM Ch 59.5.21 p 3566).
+    pub const off_mcntdtr0: u32 = 0x4C;
+    /// MCNTDTR1: MRAM Counter Data Register 1, MSB 32 bits (HUM Ch 59.5.21 p 3566).
+    pub const off_mcntdtr1: u32 = 0x50;
     pub const off_mstatr: u32 = 0x80;
     pub const off_mentryr: u32 = 0x84;
     /// MENTRYR is sixteen bits wide, so only the low half of the word it
@@ -35,10 +41,22 @@ pub const field = struct {
     /// The key byte MENTRYR takes in its high half.
     pub const key: u32 = 0xAA00;
     pub const key_mask: u32 = 0xFF00;
+    /// MCNTSELR.CNTSEL[2:0] counter selector mask (HUM Ch 59.5.20 p 3565).
+    pub const cntsel_mask: u32 = 0x07;
+    /// MSTATR.CFGSETERR, configuration set error (HUM Ch 59.5.25 p 3568).
+    pub const cfgseterr: u32 = 0x0000_0020;
+    /// MSTATR.PRGERR, programming error, including illegal OTP 0->1 or ECC conflict.
+    pub const prgerr: u32 = 0x0000_1000;
+    /// MSTATR.ILGLERR, illegal command or access.
+    pub const ilglerr: u32 = 0x0000_4000;
     /// MSTATR.MRDY, command complete.
     pub const mrdy: u32 = 0x0000_8000;
-    /// MSTATR.ILGLERR, illegal.
-    pub const ilglerr: u32 = 0x0000_4000;
+    /// MSTATR.TZFERR, TrustZone filter error.
+    pub const tzferr: u32 = 0x0008_0000;
+    /// MSTATR.OTERR, other error.
+    pub const oterr: u32 = 0x0010_0000;
+    /// MSTATR.SECERR, security error.
+    pub const secerr: u32 = 0x0020_0000;
     /// MSTATR.ILGCOMERR, illegal command.
     pub const ilgcomerr: u32 = 0x0080_0000;
     /// MASTAT.MREAE, extra-MRAM access error.

@@ -16,6 +16,7 @@ fn busy() !Mram {
     var unit = Mram.init(allocator);
     errdefer unit.deinit();
     try unit.otp.program(cell, &.{ 0x12, 0x34, 0x56, 0x78 });
+    unit.counters.sec = 0b111;
     unit.shadow[2] = 0xCAFE;
     unit.stream.len = 4;
     unit.locked = true;
@@ -44,6 +45,7 @@ test "the unit reads back into a fresh one with its cells" {
     try std.testing.expect(fresh.locked);
     try std.testing.expectEqual(@as(u32, 0xCAFE), fresh.shadow[2]);
     try std.testing.expectEqual(@as(u32, 3), fresh.programs);
+    try std.testing.expectEqual(@as(u64, 0b111), fresh.counters.sec);
     try std.testing.expectEqual(@as(u32, 4), fresh.otp.live());
     try std.testing.expectEqual(@as(u8, 0x34), fresh.otp.byte(cell + 1));
     var again = std.Io.Writer.Allocating.init(allocator);
