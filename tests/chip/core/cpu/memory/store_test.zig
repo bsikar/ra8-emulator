@@ -168,3 +168,47 @@ test "configured external memory shares NOR and instruments SDRAM aliases" {
     try std.testing.expectEqual(@as(u64, 1), counters.bytes_read);
     try std.testing.expectEqual(@as(u64, 0x21), counters.read_high_water_bytes);
 }
+
+test "SDRAM gate drops writes and reads zero while SDCCR.EXENB is clear" {
+    var board = ra8.board.board.Board.init(std.testing.allocator);
+    defer board.deinit();
+    var config = ra8.board.external.memory.Config{};
+    config.ospi.size = 1024 * 1024;
+    config.sdram.size = 1024 * 1024;
+    try board.nor.resize(config.ospi.size);
+    var store = try Store.init(null);
+    defer store.deinit();
+    var external = try ra8.board.external.backing.Backing.init(try ra8.board.external.memory.Layout.init(config), board.nor.window());
+    defer external.deinit();
+    var port = external.port();
+    port.sdram_gate = board.sdram.gate();
+    store.attachExternal(port);
+    const cpu = ra8.chip.core.cpu.memory.guest.Guest{ .store = &store, .initiator = .cpu0 };
+
+    // Preload backing bytes via rawWrite; while EXENB is 0, reads return 0 and writes are ignored.
+    try store.rawWrite(memmap.sdram_base + 0x10, &.{ 0xAA, 0xBB, 0xCC, 0xDD });
+    try cpu.write(memmap.sdram_base + 0x10, &.{ 0x11, 0x22, 0x33, 0x44 });
+    try cpu.write(memmap.ns_sdram_base + 0x14, &.{ 0x55, 0x66, 0x77, 0x88 });
+    var buf: [4]u8 = @splat(0xFF);
+    try cpu.read(memmap.sdram_base + 0x10, &buf);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, &buf);
+    buf = @splat(0xFF);
+    try cpu.read(memmap.ns_sdram_base + 0x10, &buf);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, &buf);
+    try std.testing.expectEqualSlices(u8, &.{ 0xAA, 0xBB, 0xCC, 0xDD }, external.sdram[0x10..0x14]);
+    try std.testing.expectEqual(@as(u64, 0), external.fabric.counters(.sdram, 100).bytes_read);
+    try std.testing.expectEqual(@as(u64, 0), external.fabric.counters(.sdram, 100).bytes_written);
+
+    // Untimed host/debugger accesses (.none) bypass the bus gate so inspection works.
+    var host_buf: [4]u8 = undefined;
+    try store.read(.none, memmap.sdram_base + 0x10, &host_buf);
+    try std.testing.expectEqualSlices(u8, &.{ 0xAA, 0xBB, 0xCC, 0xDD }, &host_buf);
+
+    // Enabling SDCCR.EXENB opens both the Secure and Non-secure SDRAM views.
+    board.sdram.write(ra8.chip.periph.sdramc.base + ra8.chip.periph.sdramc.off.sdccr, 1, 0x11);
+    try cpu.read(memmap.sdram_base + 0x10, &buf);
+    try std.testing.expectEqualSlices(u8, &.{ 0xAA, 0xBB, 0xCC, 0xDD }, &buf);
+    try cpu.write(memmap.ns_sdram_base + 0x10, &.{ 0x12, 0x34, 0x56, 0x78 });
+    try cpu.read(memmap.sdram_base + 0x10, &buf);
+    try std.testing.expectEqualSlices(u8, &.{ 0x12, 0x34, 0x56, 0x78 }, &buf);
+}

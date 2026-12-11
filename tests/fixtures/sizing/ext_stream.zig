@@ -7,6 +7,7 @@
 
 const ospi: [*]const volatile u32 = @ptrFromInt(0x8000_0000);
 const sdram: [*]volatile u32 = @ptrFromInt(0x6800_0000);
+const sdccr: *volatile u8 = @ptrFromInt(0x4000_3C00);
 const results: [*]volatile u32 = @ptrFromInt(0x2200_0100);
 
 /// Set to 1 once the traffic is done, so `--stop-sym ext_stream_done 1`
@@ -17,6 +18,7 @@ export var ext_stream_done: u32 = 0;
 const words: usize = 16 * 1024;
 
 export fn main() noreturn {
+    sdccr.* = 0x11;
     var sum: u32 = 0;
     var i: usize = 0;
     while (i < words) : (i += 1) {

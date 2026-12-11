@@ -24,7 +24,11 @@ pub const Cpu0 = struct {
         if (mem_desc.has_external) {
             const layout = try external.Layout.init(board.external_memory);
             self.external = try backing.Backing.init(layout, board.nor.window());
-            self.store.?.attachExternal(self.external.?.port());
+            var port = self.external.?.port();
+            if (mem_desc.resolvedPeripherals() == .ra8_dual) {
+                port.sdram_gate = board.sdram.gate();
+            }
+            self.store.?.attachExternal(port);
         }
         const memory = self.own();
         try wiring.attachBlocks(board, memory);

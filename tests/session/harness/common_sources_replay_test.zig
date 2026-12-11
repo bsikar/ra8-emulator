@@ -268,6 +268,10 @@ test "COMMON QTR-003: full Harness injectable sources and interventions record o
     h.board().usb.stick.disk = &usb_disk;
     defer h.board().usb.stick.disk = &.{};
 
+    // Enable SDRAM (SDCCR.EXENB) so synthetic CEU captures to cam_frame0/1 land.
+    const sdramc = ra8.chip.periph.sdramc;
+    h.board().sdram.write(sdramc.base + sdramc.off.sdccr, 1, 0x11);
+
     var live_cam: SyntheticCam = .{};
     h.board().capture.source.close();
     h.board().capture.source = live_cam.source();

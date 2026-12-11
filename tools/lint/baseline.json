@@ -28,7 +28,6 @@
     {"count": 1, "fingerprint": "130c7d34abf297cc0e0fc8d49c2df676e2a70543be716948e0e24d7a66555413", "path": "src/chip/core/cpu/exception/secure.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "9e84c886f53f3b693e9a7b6d166c8c63d5ce020a09e80ee5327194b4eaf65967", "path": "src/chip/core/cpu/fixed_trip.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "cc4d05e984b0efdc78cc13a64935e19b42a4205247592dd340b7a61e2f01bb9b", "path": "src/chip/core/cpu/fpu/fma/fma.zig", "rule": "complexity"},
-    {"count": 1, "fingerprint": "a3bdff5fa4c7dba7159a1fca1bc3cecbcee353418e6865c361f0fc842f59b9a8", "path": "src/chip/core/cpu/memory/store.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "5735f54e65f83d087b806c359b97bb3a19eb7cef66ece2119cefe1d85fdd6bc9", "path": "src/chip/core/cpu/ops/fp/mem.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "560e46e557808fa486bb7e4c369a590953397ae026ff6ac1520d92cd0e1b0438", "path": "src/chip/core/cpu/ops/fp/move.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "1b17adb4d0834f0ceea8ebe64f7fc8cfbe0169f1270160db1c2c256eae162ce4", "path": "src/chip/core/cpu/ops/fp/system.zig", "rule": "complexity"},

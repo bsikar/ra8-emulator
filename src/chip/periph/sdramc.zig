@@ -9,9 +9,10 @@
 //! camera_capture write all of them while bringing the part up; unmodelled,
 //! the stores fell to the sparse bus and showed in the report.
 //!
-//! THE SDRAM ITSELF is the 64 MB window at 0x6800_0000 that memmap.zig maps
-//! as plain RAM, so it works before, during and after this sequence. Nothing
-//! here gates it on SDCCR.EXENB or a finished init.
+//! THE SDRAM WINDOW at 0x6800_0000 (and its 0x7800_0000 Non-secure alias) is
+//! gated by SDCCR.EXENB (bit 0, HUM Ch 15.3.11) when the board wires `gate()`
+//! onto the external port: while EXENB is 0, writes are dropped and reads
+//! return 0, matching RA8D2 silicon before SDRAM initialization completes.
 //!
 //! SDSR ALWAYS READS 0. Its MRSST (bit 0), INIST (bit 3) and SRFST (bit 4)
 //! say a mode-register set, the init sequence or a self-refresh transition is
@@ -21,12 +22,15 @@
 //! WRITABLE BITS ARE NOT READ FROM THE HUM. Every store lands at the width the
 //! firmware used and reads back as written, so a bit the hardware keeps at 0
 //! would read back 1 here. Recorded, not enforced.
+const external_port = @import("../core/cpu/memory/external_port.zig");
 const lanes = @import("lanes.zig");
 const periph = @import("registry.zig");
 
 pub const base: u32 = 0x4000_3C00;
 pub const span: u32 = 0x54;
 pub const sdckocr_address: u32 = 0x4001_E053;
+/// Bit 0 of SDCCR (HUM Ch 15.3.11): SDRAM Operation Enable.
+pub const sdccr_exenb: u32 = 0x01;
 
 pub const off = struct {
     pub const sdccr: u32 = 0x00;
@@ -53,6 +57,16 @@ pub const Sdramc = struct {
 
     pub fn quiet(self: *const Sdramc) bool {
         return self.writes == 0;
+    }
+
+    /// Whether SDCCR.EXENB enables external SDRAM transactions.
+    pub fn enabled(self: *const Sdramc) bool {
+        return (self.words[0] & sdccr_exenb) != 0;
+    }
+
+    /// External-port gate backed by SDCCR.EXENB.
+    pub fn gate(self: *const Sdramc) external_port.Gate {
+        return .{ .context = self, .enabled = gateThunk };
     }
 
     pub fn read(self: *Sdramc, address: u32, width: u3) u32 {
@@ -92,6 +106,11 @@ pub const Sdramc = struct {
         };
     }
 };
+
+fn gateThunk(context: *const anyopaque) bool {
+    const self: *const Sdramc = @ptrCast(@alignCast(context));
+    return self.enabled();
+}
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *Sdramc = @ptrCast(@alignCast(context));

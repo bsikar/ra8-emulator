@@ -86,15 +86,47 @@ pub const Meter = struct {
     }
 };
 
+/// Gate deciding whether external SDRAM transactions reach the backing store.
+/// When absent (standalone store tests without a board SDRAMC), SDRAM is open.
+pub const Gate = struct {
+    context: *const anyopaque,
+    enabled: *const fn (context: *const anyopaque) bool,
+
+    pub inline fn open(self: Gate) bool {
+        return self.enabled(self.context);
+    }
+};
+
 /// What the board puts behind the SDRAM and OSPI apertures. SDRAM reads and
-/// writes are plain copies into `sdram`; OSPI goes through the device so its
-/// erased state and program rules hold.
+/// writes are plain copies into `sdram` once `sdram_gate` (when wired) is open;
+/// OSPI goes through the device so its erased state and program rules hold.
 pub const Port = struct {
     geometry: Geometry,
     sdram: []u8,
     flash: mapped.Mapped,
     meter: Meter,
     demand_zero: bool = false,
+    sdram_gate: ?Gate = null,
+
+    pub inline fn sdramOpen(self: *const Port, initiator: Initiator) bool {
+        if (initiator == .none) return true;
+        return if (self.sdram_gate) |gate| gate.open() else true;
+    }
+
+    pub fn readExternal(self: *const Port, initiator: Initiator, hit: Hit, into: []u8) bool {
+        switch (hit.kind) {
+            .ospi => if (!self.flash.read(hit.offset, into)) return false,
+            .sdram => {
+                if (!self.sdramOpen(initiator)) {
+                    @memset(into, 0);
+                    return true;
+                }
+                @memcpy(into, self.sdram[hit.offset..][0..into.len]);
+            },
+        }
+        self.meter.note(initiator, hit, .read, into.len);
+        return true;
+    }
 };
 
 fn holds(base: u32, size: u32, address: u32, len: usize) bool {

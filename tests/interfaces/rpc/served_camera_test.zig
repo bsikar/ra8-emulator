@@ -82,6 +82,10 @@ test "a served history records the gradient and a picture, and replays the captu
     try std.testing.expectEqualStrings("still image", unit.source.label);
     try std.testing.expect(!std.mem.eql(u8, gradient_label, unit.source.label));
 
+    // Enable SDRAM (SDCCR.EXENB) so synthetic CEU captures to frame_base land.
+    const sdramc = ra8.chip.periph.sdramc;
+    served.owner.board().sdram.write(sdramc.base + sdramc.off.sdccr, 1, 0x11);
+
     // A capture at the head of the run is recorded.
     _ = try session.run(.cpu0, .run);
     capture(unit);
