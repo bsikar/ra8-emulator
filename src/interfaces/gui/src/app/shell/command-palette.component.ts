@@ -78,7 +78,7 @@ import { CommandModeStore, type ResolvedCommand } from './command-mode.store';
       }
       .palette-sheet {
         width: min(560px, calc(100vw - 24px));
-        max-height: calc(100dvh - 24px);
+        max-height: 100%;
         overflow: hidden;
         background: var(--es-container);
         border: 1px solid var(--es-border);

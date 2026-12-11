@@ -6,7 +6,7 @@
 .sb-mode-tab.is-active { color: var(--es-text-primary); border-bottom-color: var(--es-signal-cursor); background: var(--es-chrome); }
 .sb-collapse-btn { width: 32px; border: 0; border-left: 1px solid var(--es-border); background: transparent; color: var(--es-text-muted); font-size: 14px; cursor: pointer; }
 .sb-head, .sb-subhead { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.sb-head { padding: 8px 10px; border-bottom: 1px solid var(--es-divider); }
+.sb-head { padding: 8px 10px; border-bottom: 1px solid var(--es-divider); flex-wrap: wrap; }
 .sb-subhead { padding: 2px 10px 4px; }
 .sb-ws-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .sb-ws-name, .open-row-name, .tree-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

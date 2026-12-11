@@ -7,6 +7,7 @@ const FOCUSABLE_SEL =
   selector: '[appFocusTrap]',
   host: {
     '(keydown.tab)': 'onTab($event)',
+    '(keydown.shift.tab)': 'onTab($event)',
   },
 })
 export class FocusTrapDirective implements AfterViewInit, OnDestroy {
