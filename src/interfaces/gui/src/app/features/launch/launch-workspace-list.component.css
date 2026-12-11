@@ -91,6 +91,22 @@
   white-space: nowrap;
 }
 
+.ws-open-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--es-border-strong);
+  border-radius: var(--es-radius);
+  background: var(--es-interactive);
+  color: var(--es-text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ws-open-btn:hover {
+  background: var(--es-interactive-high);
+}
+
 .icon-btn {
   display: inline-flex;
   align-items: center;

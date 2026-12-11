@@ -192,12 +192,8 @@ function buildStarterJsonSnippet(): string {
             } @empty {
               <div class="ext-empty" data-testid="ext-empty-state">
                 <p class="es-meta">
-                  No extensions installed. Install a sandboxed Web Worker extension or load the example template.
+                  No extensions installed. Use the buttons above to install a sandboxed Web Worker extension or load the example template.
                 </p>
-                <div class="head-actions">
-                  <app-tonal-button (pressed)="loadExampleTemplate()">Load Example Template</app-tonal-button>
-                  <app-tonal-button variant="ghost" (pressed)="toggleDrawer()">+ Install Extension</app-tonal-button>
-                </div>
               </div>
             }
 

@@ -20,12 +20,13 @@ describe('LaunchNewWorkspaceDialogComponent', () => {
 
     (fixture.nativeElement.querySelector('[data-testid="preset-fpb-ra8e1"]') as HTMLButtonElement).click();
     const modeBtns = fixture.nativeElement.querySelectorAll('.mode-tab') as NodeListOf<HTMLButtonElement>;
-    modeBtns[2]!.click();
+    expect(modeBtns.length).toBe(2);
+    modeBtns[1]!.click();
     await fixture.whenStable();
 
     (fixture.nativeElement.querySelector('[data-testid="new-ws-create-btn"]') as HTMLButtonElement).click();
     expect(createdModel).toBe('fpb-ra8e1');
-    expect(createdMode).toBe('Prebuilt .elf');
+    expect(createdMode).toBe('Hardware (SWD / HIL)');
   });
 
   it('filters boards, opens Board Details modal, and duplicates a custom profile', async () => {
