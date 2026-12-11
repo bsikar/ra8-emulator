@@ -134,17 +134,13 @@ fn tryWalkWindowToCheckpoint(self: *Transport, pos: seek_engine.Position) bool {
     return w.walkToPosition(pos) catch false;
 }
 
-/// Restores a checkpoint base; walks the live reverse window instead of
-/// dropping reusable slots when the window already covers the checkpoint.
+/// Restores a checkpoint base through the bound history bridge and replants
+/// the reverse window at the restored machine state.
 pub fn restoreCheckpointBase(
     self: *Transport,
     bridge: transport_mod.Bridge,
     checkpoint: @FieldType(seek_engine.Base, "checkpoint"),
 ) !void {
-    if (tryWalkWindowToCheckpoint(self, checkpoint.position)) {
-        if (bridge.logBytes) |read| try self.session.loadReplayInterventions(try read(bridge.context));
-        return;
-    }
     var name: [32]u8 = undefined;
     transport_mod.objectName(checkpoint.object, &name);
     try bridge.restore(bridge.context, &name);
@@ -235,11 +231,16 @@ pub fn slice(self: *Transport, job: *Job) !?api.Ended {
     const seek_job = &job.kind.seek;
     switch (seek_job.base) {
         .current => {},
-        .checkpoint => if (!seek_job.restored) {
-            // The line changes only for a target that is not on the
-            // session's line (a prefix point an ancestor owns is), and
-            // only once the restore has landed.
-            try self.restoreBase(seek_job.base);
+        .checkpoint => |checkpoint| if (!seek_job.restored) {
+            // Walk the live reverse window instead of dropping reusable slots
+            // when a planned seek's checkpoint already lies inside the window.
+            if (tryWalkWindowToCheckpoint(self, checkpoint.position)) {
+                if (self.history) |bridge| {
+                    if (bridge.logBytes) |read| try self.session.loadReplayInterventions(try read(bridge.context));
+                }
+            } else {
+                try self.restoreBase(seek_job.base);
+            }
             seek_job.restored = true;
             if (otherLine(self, seek_job.target)) {
                 try self.session.switchLine(seek_job.target.branch);
