@@ -59,6 +59,45 @@ pub const Hit = union(enum) {
 
 pub const Report = struct { frames: usize = 0, bytes: u64 = 0 };
 
+/// A contiguous round span of cached frames on one branch (hot RAM or cold disk).
+pub const WarmSpan = struct {
+    branch: u32,
+    start_r: u64,
+    end_r: u64,
+    hot: bool,
+};
+
+/// Collects cached frame segment spans on `branch` into `out`.
+pub fn collectWarmSpans(
+    entries: []const Entry,
+    segments: []const Segment,
+    branch: u32,
+    out: []WarmSpan,
+) usize {
+    var written: usize = 0;
+    for (segments) |seg| {
+        if (seg.key.branch != branch or written >= out.len) continue;
+        out[written] = .{
+            .branch = branch,
+            .start_r = seg.key.r,
+            .end_r = segmentEndR(entries, seg, branch),
+            .hot = seg.file == null,
+        };
+        written += 1;
+    }
+    return written;
+}
+
+fn segmentEndR(entries: []const Entry, seg: Segment, branch: u32) u64 {
+    var max_r = seg.key.r;
+    for (entries) |entry| {
+        if (entry.segment == seg.id and entry.header.position.branch == branch) {
+            max_r = @max(max_r, entry.header.position.r);
+        }
+    }
+    return max_r;
+}
+
 /// The segment id every regenerate marker carries: none.
 pub const no_segment: u32 = std.math.maxInt(u32);
 

@@ -112,6 +112,7 @@ test {
     _ = @import("history/value_bisect_test.zig");
     _ = @import("history/reverse_watch_test.zig");
     _ = @import("history/prefetch_test.zig");
+    _ = @import("history/scrub_cache_test.zig");
     _ = @import("history/diff_engine_test.zig");
     _ = @import("harness_checkpoints_test.zig");
     _ = @import("harness/common_oracle_test.zig");

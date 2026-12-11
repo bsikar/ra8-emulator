@@ -25,6 +25,7 @@ pub const File = types.File;
 pub const Backing = types.Backing;
 pub const Hit = types.Hit;
 pub const Report = types.Report;
+pub const WarmSpan = types.WarmSpan;
 pub const hotBytesFor = types.hotBytesFor;
 pub const Error = frame_rebuild.Error;
 
@@ -306,6 +307,12 @@ pub const FrameCache = struct {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         return self.disk_used;
+    }
+
+    pub fn warmSpans(self: *FrameCache, branch: u32, out: []WarmSpan) usize {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        return types.collectWarmSpans(self.entries.items, self.segments.items, branch, out);
     }
 
     /// The newest frame at or before `at` on its line.

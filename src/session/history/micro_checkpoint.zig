@@ -20,7 +20,12 @@ const chip = @import("ra8_chip");
 const registry = chip.periph.registry;
 const memmap = chip.core.memmap;
 const board_bus = chip.core.cpu.board_bus;
+const micro_sections = @import("micro_sections.zig");
 
+pub const CompactCapture = micro_sections.CompactCapture;
+pub const captureCompact = micro_sections.captureCompact;
+pub const diffBoardMask = micro_sections.diffMask;
+pub const extractBoardMask = micro_sections.extractMask;
 pub const TouchedHook = board_bus.TouchedHook;
 
 pub const BlockSectionEntry = struct {

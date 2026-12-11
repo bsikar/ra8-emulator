@@ -43,6 +43,7 @@ import {
   readRegisterBatch,
 } from "../wire/debug.js";
 import {
+  BookmarkSetArgs,
   BranchItem,
   DecodedDiff,
   Direction,
@@ -50,11 +51,15 @@ import {
   FrameStatusResult,
   NavQueryArgs,
   NavQueryResult,
+  RewindViewportQueryArgs,
+  RewindViewportResult,
   decodeBranchList,
   decodeDiff,
   decodeForkStatus,
   decodeFrameStatusResult,
   decodeNavQueryResult,
+  decodeRewindViewportResult,
+  encodeBookmarkSetArgs,
   encodeBranchConfirmFork,
   encodeBranchDelete,
   encodeBranchSwitch,
@@ -62,6 +67,7 @@ import {
   encodeMarkerSetArgs,
   encodeNavQueryArgs,
   encodePlayArgs,
+  encodeRewindViewportQueryArgs,
 } from "../wire/history.js";
 import { encodeSeek } from "../wire/session.js";
 import { Access, Core, Method } from "../wire/types.js";
@@ -244,6 +250,11 @@ export class RA8RpcDebugClient extends RA8RpcSessionClient {
     return this.ack(Method.Seek, encodeSeek(target));
   }
 
+  public seekTo(target: string | number | bigint): Promise<boolean> {
+    const wire = typeof target === "string" ? target : `@r${target.toString()}`;
+    return this.seek(wire);
+  }
+
   public reverseContinue(core: Core = Core.Cpu0): Promise<boolean> {
     return this.ack(Method.Rcont, encodeCoreOnly(core));
   }
@@ -258,6 +269,16 @@ export class RA8RpcDebugClient extends RA8RpcSessionClient {
 
   public async setMarker(name: string, place: string): Promise<NavQueryResult> {
     return decodeNavQueryResult(await this.call(Method.MarkerSet, encodeMarkerSetArgs(name, place)));
+  }
+
+  public async bookmarkSet(args: BookmarkSetArgs): Promise<NavQueryResult> {
+    return decodeNavQueryResult(await this.call(Method.BookmarkSet, encodeBookmarkSetArgs(args)));
+  }
+
+  public async rewindViewportQuery(args: RewindViewportQueryArgs = {}): Promise<RewindViewportResult> {
+    return decodeRewindViewportResult(
+      await this.call(Method.RewindViewportQuery, encodeRewindViewportQueryArgs(args))
+    );
   }
 
   public async getFrameStatus(): Promise<FrameStatusResult> {

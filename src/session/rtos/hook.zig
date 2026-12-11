@@ -37,6 +37,7 @@ pub const symbol = target_model.seam_symbols.tx_thread_current_ptr;
 /// The pointer's address, the trace it feeds, and the clock it stamps from.
 pub const Tracer = struct {
     address: u32,
+    track_threads: bool = true,
     trace: rtos_trace.Trace = .{},
     /// The run's period counter, borrowed so a stamp is read as the store
     /// lands. Null stamps zero, which is every unit test.
@@ -61,7 +62,7 @@ pub const Tracer = struct {
     /// to the word itself names a thread; a narrower store is a partial
     /// update no scheduler makes, and is not taken for a switch.
     pub fn onStore(self: *Tracer, address: u32, width: u8, value: u32) void {
-        if (address != self.address or width != 4) return;
+        if (!self.track_threads or address != self.address or width != 4) return;
         self.trace.store(self.core, self.stamp(), value);
     }
 
@@ -100,6 +101,11 @@ pub const Tracer = struct {
         return if (self.now) |clock| clock.* else 0;
     }
 };
+
+/// Builds an exception-only tracer decoupled from ThreadX symbol presence.
+pub fn exceptionsOnly(core: u1) Tracer {
+    return .{ .address = 0, .track_threads = false, .core = core };
+}
 
 /// Where the pointer is, when the flag asked for a trace. An image without
 /// ThreadX is reported and traced as nothing.

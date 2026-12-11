@@ -83,6 +83,21 @@ async function checkHistoryLoadAndEvents(client, srv) {
   assert.equal(nav.gap, HistoryGap.Retired);
   assert.equal(nav.virtualNs, 1_824_000n);
 
+  const bm = await client.bookmarkSet({ name: "hot_spot" });
+  assert.equal(bm.found, true);
+  assert.equal(bm.r, 912n);
+  assert.equal(await client.seekTo(128n), true);
+  assert.equal(await client.seekTo("@r64"), true);
+
+  const vp = await client.rewindViewportQuery({ startR: 64n, endR: 256n, maxTicks: 128 });
+  assert.equal(vp.hasHistory, true);
+  assert.equal(vp.hasWindow, true);
+  assert.equal(vp.checkpoints.length, 1);
+  assert.equal(vp.warmSpans.length, 1);
+  assert.equal(vp.tags[0]?.name, "main_entered");
+  assert.ok(srv.seenMethods.includes(Method.BookmarkSet));
+  assert.ok(srv.seenMethods.includes(Method.RewindViewportQuery));
+
   const diff = await client.getDiff("a", "b");
   assert.equal(diff.frames, 12);
   assert.equal(diff.a.r, 100n);

@@ -347,10 +347,15 @@ pub const NavQueryKind = nav_wire.NavQueryKind;
 pub const NavQueryArgs = nav_wire.NavQueryArgs;
 pub const NavQueryResult = nav_wire.NavQueryResult;
 pub const MarkerSetArgs = nav_wire.MarkerSetArgs;
+pub const BookmarkSetArgs = nav_wire.BookmarkSetArgs;
 pub const FrameStatusResult = nav_wire.FrameStatusResult;
 pub const cores_wire = @import("cores_wire.zig");
 pub const diff_wire = @import("diff_wire.zig");
 pub const metrics_wire = @import("metrics_wire.zig");
+pub const rewind_viewport_wire = @import("rewind_viewport_wire.zig");
+
+pub const RewindViewportQueryArgs = rewind_viewport_wire.RewindViewportQueryArgs;
+pub const RewindViewportWire = rewind_viewport_wire.RewindViewportWire;
 
 pub const DiffWire = diff_wire.DiffWire;
 pub const DiffArgs = diff_wire.DiffArgs;

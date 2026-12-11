@@ -114,6 +114,13 @@ pub const Pool = struct {
         return self.state.takeObject(object);
     }
 
+    /// Whether `object` is already loaded and ready in the current epoch.
+    pub fn hasReady(self: *Pool, object: ObjectId) bool {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        return self.state.hasReadyObject(object);
+    }
+
     /// How the loads ended so far, read under the lock.
     pub fn counts(self: *Pool) Stats {
         self.mutex.lockUncancelable(self.io);

@@ -279,14 +279,20 @@ pub const FrameTap = struct {
         };
 
         try self.queue.push(task);
-        if (self.nav) |nav| {
-            _ = nav.addFrameIfNotBehind(pos, @intCast(@max(0, virtual_ns))) catch {};
-        }
+        if (self.nav) |nav| tagCapturedFrame(nav, pos, virtual_ns);
         self.force_keyframe = false;
         self.glcdc_dirty = false;
         self.memory_dirty = false;
         self.last_glcdc_writes = glcdc.writes;
         self.updateSpans(glcdc);
+    }
+
+    fn tagCapturedFrame(nav: *nav_index.NavIndex, pos: Position, virtual_ns: u64) void {
+        _ = nav.addFrameIfNotBehind(pos, @intCast(@max(0, virtual_ns))) catch return;
+        if (nav.getBookmark("first_frame") == null) {
+            nav.setBookmark("first_frame", pos) catch return;
+            _ = nav.addMarkerArrival("first_frame", null, pos) catch return;
+        }
     }
 
     fn onBytes(ctx: *anyopaque, write: observer.Write) void {

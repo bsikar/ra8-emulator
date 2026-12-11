@@ -54,6 +54,7 @@ pub const Window = struct {
         errdefer gpa.destroy(self);
         self.gpa = gpa;
         self.machine = .{ .session = session, .files = files, .bus = bus };
+        self.machine.initMicroTracker();
         bus.touched = .{ .context = &self.machine, .touchFn = Machine.touch };
         errdefer bus.touched = null;
         self.recording = trail.Recording.init(gpa, .{ slots, slots }, store);

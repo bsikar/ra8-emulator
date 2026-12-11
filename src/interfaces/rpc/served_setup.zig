@@ -252,6 +252,11 @@ pub const Served = struct {
                 .disk = self.history,
                 .ram = self.ram_history,
             };
+            try self.bridge.?.attachDirtyObserver();
+            errdefer {
+                self.bridge.?.deinit();
+                self.bridge = null;
+            }
             self.context.transport.?.history = .{
                 .context = &self.bridge.?,
                 .facts = &history_bridge.Bridge.facts,

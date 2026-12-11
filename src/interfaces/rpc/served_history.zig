@@ -166,19 +166,27 @@ pub fn attachNav(self: *served_setup.Served, allocator: std.mem.Allocator) !void
 }
 
 /// The run feeds the index as it goes: every closed round is an iteration,
-/// and a ThreadX image's switches and exceptions are stamped with their
-/// positions. Without ThreadX only the iterations are fed.
+/// semantic landmarks are auto-tagged with zero replay, and exceptions on
+/// CPU0/CPU1 (plus ThreadX switches when present) are stamped with positions.
 fn attachFeed(self: *served_setup.Served, allocator: std.mem.Allocator, nav: *session_nav.NavIndex) void {
     const session = self.owner.session();
     const feed = allocator.create(session_feed.NavFeed) catch return;
     feed.* = .{ .nav = nav, .session = session, .saved = self.owner.grid(), .slots = &self.owner.primaryCpu().slots };
     feed.base_slots = feed.slots.*;
+    feed.bindImage(self.owner.image(), self.owner.primaryCpu());
+    if (self.second) |cpu1| feed.slots1 = &cpu1.cpu().slots;
     self.feed = feed;
     if (session.live.checkpoints) |cp| cp.rounds = .{ .context = feed, .roundFn = &session_feed.NavFeed.onRound };
-    if (symbols.addressOf(self.owner.image(), target_model.seam_symbols.tx_thread_current_ptr) != null and
-        self.owner.traceIfRtos())
-    {
-        _ = self.owner.observeRtos(feed.observer());
+    const has_tx0 = symbols.addressOf(self.owner.image(), target_model.seam_symbols.tx_thread_current_ptr) != null;
+    const armed0 = if (has_tx0) self.owner.traceIfRtos() else self.owner.traceExceptions();
+    if (armed0) _ = self.owner.observeRtos(feed.observer());
+    if (self.second) |cpu1| {
+        const has_tx1 = if (cpu1.image) |img|
+            symbols.addressOf(img, target_model.seam_symbols.tx_thread_current_ptr) != null
+        else
+            false;
+        const armed1 = if (has_tx1) cpu1.traceIfRtos(&self.owner) else cpu1.traceExceptions(&self.owner);
+        if (armed1) _ = cpu1.observeRtos(feed.observer());
     }
 }
 
@@ -224,6 +232,7 @@ pub fn deinitNav(self: *served_setup.Served) void {
     if (self.feed) |feed| {
         if (self.owner.session().live.checkpoints) |cp| cp.rounds = null;
         _ = self.owner.observeRtos(null);
+        if (self.second) |cpu1| _ = cpu1.observeRtos(null);
         feed.deinit();
         self.gpa.destroy(feed);
         self.feed = null;
@@ -238,6 +247,7 @@ pub fn deinitNav(self: *served_setup.Served) void {
         self.gpa.destroy(rewind);
         self.rewind = null;
         self.owner.session().smooth_rewind = null;
+        self.context.nav.warm_coverage = null;
     }
     if (self.nav) |nav| {
         nav.deinit();

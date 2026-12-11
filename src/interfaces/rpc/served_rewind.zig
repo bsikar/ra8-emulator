@@ -9,7 +9,9 @@ const session = @import("ra8_session");
 const harness = session.harness;
 const history_bridge = @import("history_bridge.zig");
 const nav_hooks = @import("session/nav_hooks.zig");
+const prefetch_pool = @import("prefetch_pool.zig");
 const served_setup = @import("served_setup.zig");
+const viewport_wire = @import("session/rewind_viewport_wire.zig");
 
 const Position = session.history_position.Position;
 
@@ -17,6 +19,11 @@ pub fn attach(self: *served_setup.Served, rewind: *session.smooth_rewind.SmoothR
     if (self.frames) |frames| rewind.decoder.bindCache(&frames.cache);
     if (self.nav) |nav| rewind.decoder.bindNav(nav);
     self.context.nav.status = .{ .context = self, .readFn = &readStatus };
+    self.context.nav.warm_coverage = .{
+        .context = self,
+        .spansFn = &readWarmSpans,
+        .checkpointFlagsFn = &readCheckpointFlags,
+    };
     rewind.attachRestoreHook(.{ .context = self, .restoreFn = &restoreNearest });
     const state_file: *harness.files.StateFile = @ptrCast(@alignCast(self.owner.stateFiles().context));
     rewind.attachSources(.{
@@ -37,6 +44,57 @@ fn readStatus(context: *anyopaque) nav_hooks.FrameStatus {
         .queue_bytes = frames.queue.bytesUsed(),
         .frames = frames.cache.count(),
     };
+}
+
+fn readWarmSpans(context: *anyopaque, branch: u32, out: []nav_hooks.WarmCoverage.Span) usize {
+    const self: *served_setup.Served = @ptrCast(@alignCast(context));
+    var written: usize = 0;
+    if (self.bridge) |*bridge| {
+        var scrub_buf: [64]session.history_scrub_cache.WarmSpan = undefined;
+        const n = bridge.warmSpans(branch, &scrub_buf);
+        for (scrub_buf[0..n]) |s| {
+            if (written >= out.len) break;
+            out[written] = .{
+                .kind = @backingInt(viewport_wire.WarmSpanKind.scrub_delta),
+                .delta_count = s.delta_count,
+                .checkpoint_id = s.checkpoint_id,
+                .start_r = s.start_r,
+                .end_r = s.end_r,
+            };
+            written += 1;
+        }
+    }
+    if (self.frames) |frames| {
+        var frame_buf: [128]session.history_frame_cache.WarmSpan = undefined;
+        const n = frames.cache.warmSpans(branch, &frame_buf);
+        for (frame_buf[0..n]) |s| {
+            if (written >= out.len) break;
+            const kind: viewport_wire.WarmSpanKind = if (s.hot) .frame_hot else .frame_disk;
+            out[written] = .{
+                .kind = @backingInt(kind),
+                .delta_count = 0,
+                .checkpoint_id = 0,
+                .start_r = s.start_r,
+                .end_r = s.end_r,
+            };
+            written += 1;
+        }
+    }
+    return written;
+}
+
+fn readCheckpointFlags(context: *anyopaque, digest: [16]u8) u8 {
+    const self: *served_setup.Served = @ptrCast(@alignCast(context));
+    var flags: u8 = 0;
+    if (self.bridge) |*bridge| {
+        if (bridge.hasCachedObject(digest)) flags |= viewport_wire.cp_flag_cached;
+    }
+    if (self.prefetch) |wired| {
+        if (wired.pool.hasReady(prefetch_pool.ObjectId{ .bytes = digest })) {
+            flags |= viewport_wire.cp_flag_prefetched;
+        }
+    }
+    return flags;
 }
 
 fn bridgeOf(self: *served_setup.Served) !*history_bridge.Bridge {

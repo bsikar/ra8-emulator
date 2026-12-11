@@ -59,15 +59,20 @@ export function mapDiffRows(diff: DecodedDiff): DiffStateRow[] {
 }
 
 const SINGLE_WORDS = new Set(['prev', 'next', 'start', 'end']);
+const AT_ROUND_RE = /^@r?(\d+)$/i;
 const TIME_RE = /^\d+(ns|us|ms|s)$/i;
-const POINT_TUPLE_RE = /^\d+:\d+:(cpu0|cpu1):\d+:(retired|irq)$/i;
+const POINT_TUPLE_RE = /^\d+:\d+:(cpu0|cpu1|board):\d+:(retired|polled|irq)$/i;
 const SPACE_KW_RE = /^(frame|iter|bm)\s+\S+$/i;
 const DIR_KW_RE = /^(isr|rtos)\s+(prev|next)$/i;
 const MARKER_RE = /^marker\s+\S+\s+\d+$/i;
 
 /** Normalizes user seek input to match `src/session/history/seek_target.zig`. */
 export function normalizeSeekTarget(raw: string): string | null {
-  const clean = raw.trim().replace(/^@/, '');
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const atRound = AT_ROUND_RE.exec(trimmed);
+  if (atRound?.[1]) return `@r${atRound[1]}`;
+  const clean = trimmed.replace(/^@/, '');
   if (!clean) return null;
   if (SINGLE_WORDS.has(clean.toLowerCase())) return clean.toLowerCase();
   if (TIME_RE.test(clean) || POINT_TUPLE_RE.test(clean)) return clean.toLowerCase();

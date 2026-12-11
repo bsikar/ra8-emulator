@@ -108,7 +108,7 @@ pub const Transport = struct {
 
     /// Validate and queue a command. Nothing runs until the next `pump`.
     pub fn command(self: *Transport, cmd: Command) !Ticket {
-        if (self.hook) |hook| hook.commandFn(hook.context);
+        if (cmd != .seek) if (self.hook) |hook| hook.commandFn(hook.context);
         self.cancelled = false;
         switch (cmd) {
             .pause => {
@@ -315,18 +315,7 @@ pub const Transport = struct {
         const bridge = self.history orelse return Error.NotReady;
         switch (base) {
             .current, .window => {},
-            .checkpoint => |checkpoint| {
-                var name: [32]u8 = undefined;
-                objectName(checkpoint.object, &name);
-                try bridge.restore(bridge.context, &name);
-                // The restored position names the line it is replayed on,
-                // and the line's interventions from there on are due again.
-                self.session.stampLine();
-                // The window described the run before the restore: it
-                // starts over at the restored state, on the stamped line.
-                self.session.replantWindow();
-                if (bridge.logBytes) |read| try self.session.loadReplayInterventions(try read(bridge.context));
-            },
+            .checkpoint => |checkpoint| try seek_mod.restoreCheckpointBase(self, bridge, checkpoint),
         }
     }
 

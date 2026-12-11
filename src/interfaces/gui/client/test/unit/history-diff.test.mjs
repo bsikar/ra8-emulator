@@ -7,11 +7,16 @@ import {
   HistoryPhase,
   LineOrder,
   NavQueryKind,
+  ReverseWindowState,
+  ViewportTagKind,
+  WarmSpanKind,
   decodeBranchList,
   decodeDiff,
   decodeForkStatus,
   decodeFrameStatusResult,
   decodeNavQueryResult,
+  decodeRewindViewportResult,
+  encodeBookmarkSetArgs,
   encodeBranchConfirmFork,
   encodeBranchDelete,
   encodeBranchSwitch,
@@ -19,7 +24,9 @@ import {
   encodeMarkerSetArgs,
   encodeNavQueryArgs,
   encodePlayArgs,
+  encodeRewindViewportQueryArgs,
 } from "../../dist/index.js";
+import { buildRewindViewportPayload } from "../helpers/mock-viewport.mjs";
 import { buildDiff45Payload } from "../helpers/mock-ws.mjs";
 
 function registerBranchAndNavTests(suite) {
@@ -139,7 +146,52 @@ function registerDiffWireTests(suite) {
   });
 }
 
+function registerViewportAndBookmarkTests(suite) {
+  suite.test("BookmarkSet and RewindViewportQuery codecs round-trip and validate bounds", () => {
+    const liveBm = encodeBookmarkSetArgs({ name: "boot_done" });
+    assert.equal(liveBm.length, 4 + 9 + 19);
+    assert.equal(liveBm[4 + 9], 0);
+
+    const fixedBm = encodeBookmarkSetArgs({
+      name: "fault_site",
+      position: { branch: 2, r: 400n, phase: HistoryPhase.Cpu1, o: 7, gap: HistoryGap.Polled },
+    });
+    assert.equal(fixedBm[4 + 10], 1);
+
+    const query = encodeRewindViewportQueryArgs({
+      branch: 1,
+      useActiveBranch: false,
+      startR: 64n,
+      endR: 256n,
+      maxTicks: 128,
+    });
+    assert.equal(query.length, 23);
+    assert.equal(query[4], 0);
+
+    const vp = decodeRewindViewportResult(buildRewindViewportPayload());
+    assert.equal(vp.hasHistory, true);
+    assert.equal(vp.hasWindow, true);
+    assert.equal(vp.cursor.r, 128n);
+    assert.equal(vp.window.state, ReverseWindowState.Ready);
+    assert.equal(vp.window.slots, 48n);
+    assert.equal(vp.window.start?.r, 100n);
+    assert.equal(vp.checkpoints[0]?.cached, true);
+    assert.equal(vp.checkpoints[0]?.prefetched, true);
+    assert.equal(vp.warmSpans[0]?.kind, WarmSpanKind.ScrubDelta);
+    assert.equal(vp.warmSpans[0]?.deltaCount, 12);
+    assert.equal(vp.tags[0]?.kind, ViewportTagKind.AutoTag);
+    assert.equal(vp.tags[0]?.name, "main_entered");
+    assert.equal(vp.isrTicks[0]?.exception, 15);
+    assert.equal(vp.hilTicks[0]?.what, 7);
+
+    const trunc = new Uint8Array(4 + 100);
+    new DataView(trunc.buffer).setUint32(0, 100, true);
+    assert.throws(() => decodeRewindViewportResult(trunc), /148 bytes/);
+  });
+}
+
 export function run(suite) {
   registerBranchAndNavTests(suite);
   registerDiffWireTests(suite);
+  registerViewportAndBookmarkTests(suite);
 }

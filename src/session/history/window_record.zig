@@ -18,6 +18,7 @@ const std = @import("std");
 const delta_mod = @import("window_delta.zig");
 const digest_mod = @import("window_digest.zig");
 const engine = @import("window_engine.zig");
+const micro_sections = @import("micro_sections.zig");
 const port_mod = @import("window_port.zig");
 const slot_mod = @import("window_slot.zig");
 const trail_mod = @import("trail.zig");
@@ -103,15 +104,15 @@ fn recordSlotWith(w: *ReverseWindow, core: engine.Core, live: bool) !void {
         discardFrom(w.recording, mark);
     }
     const touches = w.port.touchCount();
+    w.port.beginMicro();
     if (live) try w.port.stepLive(core) else try w.port.step(core);
+    const micro_mask = w.port.touchedMask();
     const post_pos = w.port.position();
     if ((engine.Position.order(
         post_pos,
         pre_pos,
     ) orelse return engine.Error.OtherLine) != .gt) return engine.Error.NoProgress;
-    const post_slots0 = if (w.port.cpu(.cpu0)) |c| c.slots else 0;
-    const post_slots1 = if (w.port.cpu(.cpu1)) |c| c.slots else 0;
-    const retired = post_slots0 != pre_slots0 or post_slots1 != pre_slots1;
+    const retired = retiredChanged(w, pre_slots0, pre_slots1);
 
     const records = w.recording.records[mark..w.recording.record_count];
     var side = try sideOf(w, quiet(w, pre_pos, post_pos, touches, records));
@@ -119,23 +120,14 @@ fn recordSlotWith(w: *ReverseWindow, core: engine.Core, live: bool) !void {
     errdefer side.delta.deinit(w.allocator);
     const kind: engine.Kind = if (side.delta.board or touchesPart(records)) .complex else .ram_cpu;
     const digest: Digest = if (kind == .complex) try slotDigest(w, side.post.items, records) else @splat(0);
+    var micro = try captureSlotMicro(w, kind, side.post.items, micro_mask);
+    defer micro.deinit(w.allocator);
     try w.slots.ensureUnusedCapacity(w.allocator, 1);
     const post_arch = slot_mod.ArchState.capture(cpu);
-    try w.trail.endSlot(&post_arch, .ram_cpu);
+    const trail_kind: window_trail.SlotKind = if (kind == .complex) .complex else .ram_cpu;
+    try w.trail.endSlotWithMicro(&post_arch, trail_kind, micro.bytes);
     if (w.trail.slotAt(w.trail.count - 1).slot.kind == .barrier) {
-        side.delta.deinit(w.allocator);
-        side.delta = .{};
-        while (w.count() > 0) {
-            w.evictOldest();
-        }
-        // The barrier's own trail slot has no window slot beside it.
-        while (w.trail.count > 0) {
-            w.trail.evictOldest();
-        }
-        // A failed replant leaves no slot to describe the machine.
-        errdefer w.drop();
-        try w.plant();
-        return;
+        return resetAfterBarrier(w, &side.delta);
     }
     if (side.whole) {
         std.mem.swap(std.ArrayList(u8), &w.image, &side.post);
@@ -155,6 +147,55 @@ fn recordSlotWith(w: *ReverseWindow, core: engine.Core, live: bool) !void {
     );
     w.slot_bytes += w.slotAt(w.count() - 1).bytes();
     w.enforceBudget();
+}
+
+fn retiredChanged(w: *ReverseWindow, pre0: u64, pre1: u64) bool {
+    const post0 = if (w.port.cpu(.cpu0)) |c| c.slots else 0;
+    const post1 = if (w.port.cpu(.cpu1)) |c| c.slots else 0;
+    return post0 != pre0 or post1 != pre1;
+}
+
+fn captureSlotMicro(
+    w: *ReverseWindow,
+    kind: engine.Kind,
+    post_side: []const u8,
+    touched_mask: u64,
+) !micro_sections.CompactCapture {
+    if (kind != .complex) return .{};
+    return micro_sections.captureCompact(w.allocator, w.image.items, post_side, touched_mask);
+}
+
+fn resetAfterBarrier(w: *ReverseWindow, delta: *delta_mod.Delta) !void {
+    delta.deinit(w.allocator);
+    delta.* = .{};
+    while (w.count() > 0) {
+        w.evictOldest();
+    }
+    while (w.trail.count > 0) {
+        w.trail.evictOldest();
+    }
+    errdefer w.drop();
+    try w.plant();
+}
+
+/// Finds the exact slot boundary index matching `position` inside `w`, or null.
+pub fn findPosition(w: *ReverseWindow, position: engine.Position) ?usize {
+    if (!w.ready()) return null;
+    if (w.end()) |end_pos| {
+        if (std.meta.eql(end_pos, position)) return w.count();
+    }
+    var i: usize = 0;
+    while (i < w.count()) : (i += 1) {
+        if (std.meta.eql(w.slotAt(i).pre, position)) return i;
+    }
+    return null;
+}
+
+/// Walks `w` to `position` without dropping reusable slots if an exact match exists.
+pub fn walkToPosition(w: *ReverseWindow, position: engine.Position) !bool {
+    const idx = findPosition(w, position) orelse return false;
+    try w.walkTo(idx);
+    return true;
 }
 
 /// Redoes a complex slot: the machine stands at its pre-state, so the slot

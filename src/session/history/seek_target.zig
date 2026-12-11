@@ -120,9 +120,20 @@ pub fn parse(text: []const u8) Error!Target {
     }
     if (std.mem.eql(u8, trimmed, "prev")) return .{ .frame = .prev };
     if (std.mem.eql(u8, trimmed, "next")) return .{ .frame = .next };
+    if (trimmed[0] == '@') return parseAtRound(trimmed[1..]);
     if (std.mem.indexOfScalar(u8, trimmed, ':') != null) return parsePosition(trimmed);
     if (trimmed[trimmed.len - 1] == '%') return parsePercent(trimmed);
     return parseTime(trimmed);
+}
+
+fn parseAtRound(rest: []const u8) Error!Target {
+    if (rest.len == 0) return Error.BadValue;
+    const digits = if (rest[0] == 'r' or rest[0] == 'R') rest[1..] else rest;
+    const r = try unsigned(u64, digits);
+    return .{ .position = .{
+        .position = .{ .branch = 0, .r = r, .phase = .cpu0, .o = 0, .gap = .retired },
+        .branch_named = false,
+    } };
 }
 
 fn keyword(word: []const u8, rest: []const u8) Error!Target {

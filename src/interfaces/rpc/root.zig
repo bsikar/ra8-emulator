@@ -20,6 +20,7 @@ pub const history_bridge = @import("history_bridge.zig");
 pub const history_live = @import("history_live.zig");
 pub const history_maint = @import("history_maint.zig");
 pub const history_ram = @import("history_ram.zig");
+pub const history_restore = @import("history_restore.zig");
 pub const history_segments = @import("history_segments.zig");
 pub const history_validity = @import("history_validity.zig");
 pub const host_listener = @import("host_listener.zig");

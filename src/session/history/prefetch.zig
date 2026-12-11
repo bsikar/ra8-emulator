@@ -192,6 +192,17 @@ pub const Prefetch = struct {
         return self.queue.items.len;
     }
 
+    pub fn readyCount(self: *const Prefetch) usize {
+        return self.ready.items.len;
+    }
+
+    pub fn hasReadyObject(self: *const Prefetch, object: ObjectId) bool {
+        for (self.ready.items) |entry| {
+            if (entry.object.eql(object)) return true;
+        }
+        return false;
+    }
+
     fn release(self: *Prefetch, job: Job) void {
         for (self.claimed.items, 0..) |held, i| {
             if (held.request.id == job.request.id and held.epoch == job.epoch) {
