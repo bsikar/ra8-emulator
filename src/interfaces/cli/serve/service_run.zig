@@ -57,6 +57,7 @@ pub fn run(
     defer slot.deinit();
     workbench.bind(&slot.context);
     defer workbench.unbind(&slot.context);
+    if (asked.targets != null) try inventory.attachCustodian(allocator, io, asked.custodian, env);
     try inventory.bind(allocator, io, asked.targets, &slot.context);
     if (asked.elf) |path| {
         const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(64 * 1024 * 1024));

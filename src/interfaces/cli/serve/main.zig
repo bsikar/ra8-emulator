@@ -9,6 +9,7 @@ const std = @import("std");
 const artifact_service = @import("ra8_rpc").artifacts.service;
 const bindings = @import("bindings.zig");
 const card_setup = @import("../card/setup.zig");
+const custodian_flags = @import("../custodian_flags.zig");
 const discovery = @import("discovery.zig");
 const elf = @import("ra8_board").image.elf;
 const flag_parser = @import("flags.zig");
@@ -37,6 +38,7 @@ pub const usage =
     "       --allow-state-files lets snapshot and restore run on a non-loopback " ++
     "listener\n" ++
     "       --targets FILE enables operator-owned target bindings (incompatible with artifact replacement)\n" ++
+    "       --custodian-url URL configures the bench custodian for managed targets\n" ++
     "       --artifacts-root DIR enables bounded bundle export/import over RPC and WebSocket\n" ++
     "       --workspace DIR enables rooted workbench file operations for connected " ++
     "clients\n" ++
@@ -60,6 +62,7 @@ pub const usage =
 const Where = flag_parser.Where;
 const Asked = struct {
     targets: ?[]const u8 = null,
+    custodian: custodian_flags.Args = .{},
     artifacts_root: ?[]const u8 = null,
     build_zig: ?[]const u8 = null,
     build_toolchain_cache: ?[]const u8 = null,
@@ -115,6 +118,7 @@ pub fn parseWithCatalog(argv: []const []const u8, machines: []const *const machi
         .where = where,
         .elf = flags.elf,
         .targets = flags.targets,
+        .custodian = flags.custodian,
         .folded = flags.folded,
         .discover = flags.discover,
         .workspace = flags.workspace,
@@ -154,6 +158,7 @@ fn coresAllowed(asked: Asked) bool {
 
 /// Whether the history options make sense together.
 fn consistent(asked: Asked) bool {
+    if (!asked.custodian.consistent()) return false;
     if (asked.targets != null and asked.artifacts_root != null) return false;
     if ((asked.build_zig != null or asked.build_toolchain_cache != null) and asked.workspace == null) return false;
     // A cap means nothing without a persistent history to cap.
@@ -198,17 +203,13 @@ pub fn run(
         std.debug.print("serve: cannot open {s}: {s}\n", .{ asked.elf.?, @errorName(err) });
         return 1;
     };
-    var inventory: targets.Inventory = .{};
-    defer inventory.close();
-    inventory.bind(allocator, io, asked.targets, &setup.context) catch |err| {
-        setup.deinit();
-        std.debug.print("serve: target bindings: {s}\n", .{@errorName(err)});
-        return 1;
-    };
     var service: ?*artifact_service.Service = null;
     defer if (service) |owner| {
         owner.close() catch |err| std.log.err("serve: artifact cleanup failed: {s}", .{@errorName(err)});
     } else setup.deinit();
+    var inventory: targets.Inventory = .{};
+    defer inventory.close();
+    if (!bindInventory(&inventory, allocator, io, env, asked, &setup)) return 1;
     var workbench: Workbench = .{};
     if (!openWorkbench(&workbench, allocator, io, env, asked)) return 1;
     defer workbench.close();
@@ -237,6 +238,27 @@ pub fn run(
         return 1;
     };
     return 0;
+}
+
+fn bindInventory(
+    inventory: *targets.Inventory,
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    asked: Asked,
+    setup: *served_setup.Served,
+) bool {
+    if (asked.targets != null) {
+        inventory.attachCustodian(allocator, io, asked.custodian, env) catch |err| {
+            std.debug.print("serve: custodian: {s}\n", .{@errorName(err)});
+            return false;
+        };
+    }
+    inventory.bind(allocator, io, asked.targets, &setup.context) catch |err| {
+        std.debug.print("serve: target bindings: {s}\n", .{@errorName(err)});
+        return false;
+    };
+    return true;
 }
 
 fn openWorkbench(

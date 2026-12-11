@@ -2,6 +2,7 @@
 const std = @import("std");
 
 const card_setup = @import("../card/setup.zig");
+const custodian_flags = @import("../custodian_flags.zig");
 const host = @import("ra8_host");
 const listen = @import("listen.zig");
 const machine_mod = @import("ra8_chip").core.machine;
@@ -13,6 +14,7 @@ pub const ParsedFlags = struct {
     where: ?Where = null,
     elf: ?[]const u8 = null,
     targets: ?[]const u8 = null,
+    custodian: custodian_flags.Args = .{},
     artifacts_root: ?[]const u8 = null,
     build_zig: ?[]const u8 = null,
     build_toolchain_cache: ?[]const u8 = null,
@@ -43,8 +45,8 @@ const FlagStep = enum { taken, stop, bad };
 
 pub fn parseFlag(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
     inline for (.{
-        parseTransport,   parseTargets, parseBuildCache, parseAccess,       parseInputs,
-        parseCardHistory, parseCapture, parseHistory,    parseCameraBudget,
+        parseTransport, parseTargets,     parseCustodian, parseBuildCache, parseAccess,
+        parseInputs,    parseCardHistory, parseCapture,   parseHistory,    parseCameraBudget,
     }) |parseOne| {
         const step = parseOne(flags, argv, at);
         if (step != .stop) return step;
@@ -183,6 +185,14 @@ fn parseTargets(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagS
     if (argv[at.*].len == 0) return .bad;
     flags.targets = argv[at.*];
     return .taken;
+}
+
+fn parseCustodian(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
+    return switch (custodian_flags.parseServeFlag(&flags.custodian, argv, at)) {
+        .taken => .taken,
+        .stop => .stop,
+        .bad => .bad,
+    };
 }
 
 fn parseBuildCache(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {

@@ -4,6 +4,8 @@
 test {
     _ = @import("interfaces/cli/ctl/disasm_test.zig");
     _ = @import("host/board_profile_test.zig");
+    _ = @import("host/custodian/unit_test.zig");
+    _ = @import("host/custodian/integration_test.zig");
     _ = @import("host/targets_test.zig");
     _ = @import("host/target_lease_test.zig");
     _ = @import("host/jlink/all.zig");
@@ -22,6 +24,7 @@ test {
     _ = @import("interfaces/cli/probe_stage_test.zig");
     _ = @import("interfaces/cli/probe_dispatch_test.zig");
     _ = @import("interfaces/cli/probe_agent_test.zig");
+    _ = @import("interfaces/cli/custodian_flags_test.zig");
     _ = @import("interfaces/cli/project/flash_test.zig");
     _ = @import("interfaces/cli/artifacts/main_test.zig");
     _ = @import("snapshot/all.zig");
