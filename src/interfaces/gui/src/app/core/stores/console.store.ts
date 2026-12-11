@@ -38,6 +38,7 @@ export class ConsoleStore implements OnDestroy {
   public readonly selectedChannel = signal<number | 'all'>('all');
   public readonly activeCore = signal<Core>(Core.Cpu0);
   public readonly symbolDecoderEnabled = signal<boolean>(true);
+  public readonly preserveMonitorStream = signal<boolean>(true);
   public readonly watchRules = signal<WatchTriggerRule[]>([]);
   public readonly markedEntryIds = signal<Readonly<Record<number, WatchTriggerAction>>>({});
 
@@ -54,8 +55,30 @@ export class ConsoleStore implements OnDestroy {
   });
 
   constructor() {
-    this.subs.add(this.rpc.sessionChanged$.subscribe(() => this.clear()));
+    this.subs.add(
+      this.rpc.sessionChanged$.subscribe(() => {
+        if (this.preserveMonitorStream() && this.entries().length > 0) {
+          this.appendSystemNotice('--- Session reloaded / monitor re-attached ---');
+          return;
+        }
+        this.clear();
+      })
+    );
     this.subs.add(this.rpc.uart$.subscribe((evt) => this.pushUartEvent(evt)));
+  }
+
+  public appendSystemNotice(text: string): void {
+    const clean = text.trim();
+    if (!clean) return;
+    this.appendEntry({
+      id: this.nextId++,
+      core: this.activeCore(),
+      channel: 0,
+      virtualNs: this.execution.virtualTimeNs(),
+      bytes: this.encoder.encode(clean),
+      text: clean,
+      isInput: false,
+    });
   }
 
   public addWatchRule(evt: { pattern: string; action: WatchTriggerAction; pauseOnMatch: boolean }): void {
