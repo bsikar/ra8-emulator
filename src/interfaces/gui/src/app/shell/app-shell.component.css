@@ -82,11 +82,17 @@
   flex-shrink: 0;
   min-height: 120px;
   max-height: 70vh;
-  border-top: 1px solid var(--es-border);
   background: var(--es-chrome);
-  overflow: hidden;
+  overflow: visible;
   display: flex;
   flex-direction: column;
+}
+
+.wb-bottom-drawer.is-short-overlay app-bottom-drawer,
+.wb-bottom-drawer.is-mobile-drawer app-bottom-drawer {
+  flex: 1;
+  min-height: 0;
+  height: 100% !important;
 }
 
 .wb-bottom-drawer.is-short-overlay {
