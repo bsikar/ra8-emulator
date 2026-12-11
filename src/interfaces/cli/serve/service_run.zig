@@ -2,6 +2,7 @@
 const std = @import("std");
 
 const artifact_service = @import("ra8_rpc").artifacts.service;
+const host = @import("ra8_host");
 const listen = @import("listen.zig");
 const loop = @import("loop.zig");
 const machine = @import("ra8_chip").core.machine;
@@ -67,6 +68,12 @@ pub fn run(
         svc.close() catch |err| std.log.err("serve: artifact cleanup failed: {s}", .{@errorName(err)});
     };
     if (artifacts) |svc| slot.context.artifacts = svc;
+    var shell_mgr: ?host.shell.Manager = if (asked.allow_shell)
+        try host.shell.Manager.init(allocator, asked.workspace, env)
+    else
+        null;
+    defer if (shell_mgr) |*mgr| mgr.deinit();
+    if (shell_mgr) |*mgr| slot.context.shell_manager = mgr;
     workbench.bind(&slot.context);
     defer workbench.unbind(&slot.context);
     if (asked.targets != null) try inventory.attachCustodian(allocator, io, asked.custodian, env);
