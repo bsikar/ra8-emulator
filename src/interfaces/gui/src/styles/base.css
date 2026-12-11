@@ -13,11 +13,14 @@ body {
   background: var(--es-canvas);
   color: var(--es-text-primary);
   font-family: var(--font-sans);
-  font-size: 13px;
   font-weight: 400;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   color-scheme: dark;
+}
+
+body {
+  font-size: 0.8125rem;
 }
 
 code,

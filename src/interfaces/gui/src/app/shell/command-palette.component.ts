@@ -73,11 +73,13 @@ import { CommandModeStore, type ResolvedCommand } from './command-mode.store';
         display: flex;
         justify-content: center;
         align-items: flex-start;
-        padding-top: 76px;
+        padding: clamp(12px, 6dvh, 76px) 12px 12px;
         z-index: 70;
       }
       .palette-sheet {
-        width: min(560px, calc(100vw - 32px));
+        width: min(560px, calc(100vw - 24px));
+        max-height: calc(100dvh - 24px);
+        overflow: hidden;
         background: var(--es-container);
         border: 1px solid var(--es-border);
         border-radius: var(--es-radius-xl);
@@ -102,7 +104,8 @@ import { CommandModeStore, type ResolvedCommand } from './command-mode.store';
         cursor: pointer;
       }
       .palette-list {
-        max-height: 320px;
+        flex: 1;
+        min-height: 0;
         overflow-y: auto;
         display: flex;
         flex-direction: column;
