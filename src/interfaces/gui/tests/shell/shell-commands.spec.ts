@@ -94,6 +94,57 @@ describe('buildShellCommandActions', () => {
     expect(byMenu.get('edit')).not.toContain('exec-into');
     expect(byMenu.get('edit')).toContain('find-in-workspace');
     expect(byMenu.get('view')).toContain('toggle-explorer');
+    expect(byMenu.get('view')).toContain('toggle-bottom-drawer');
+    expect(byMenu.get('view')).toContain('toggle-right-aux');
     expect(byMenu.get('run')).toEqual(['exec-run', 'exec-over', 'exec-into', 'exec-out', 'exec-reset']);
+  });
+
+  it('wires panel toggles and numeric shortcuts 1-6 including Editor', () => {
+    const calls: string[] = [];
+    const actions = buildShellCommandActions(
+      {
+        navigateByUrl: (url) => calls.push(`nav:${url}`),
+        reloadActiveElf: () => undefined,
+        openRecentElf: () => undefined,
+        toggleFullScreen: () => undefined,
+        toggleSidebar: () => calls.push('sidebar'),
+        toggleBottomDrawer: () => calls.push('drawer'),
+        openConsoleDrawer: () => calls.push('console'),
+        toggleRightAux: () => calls.push('right-aux'),
+        openSearchEverywhere: () => undefined,
+        openExtensions: () => undefined,
+        toggleVim: () => undefined,
+        toggleRunPause: () => undefined,
+        stepOver: () => undefined,
+        stepInto: () => undefined,
+        openSettings: () => undefined,
+        openHelp: () => undefined,
+        disconnectSession: () => undefined,
+        executeExtensionCommand: () => undefined,
+      },
+      [],
+      []
+    );
+    const store = new CommandModeStore();
+    store.registerActions(actions);
+
+    store.handleKeyDown(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, cancelable: true }));
+    store.handleKeyDown(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, cancelable: true }));
+    store.handleKeyDown(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, altKey: true, cancelable: true }));
+    for (const k of ['1', '2', '3', '4', '5', '6']) {
+      store.handleKeyDown(new KeyboardEvent('keydown', { key: k, cancelable: true }));
+    }
+
+    expect(calls).toEqual([
+      'sidebar',
+      'drawer',
+      'right-aux',
+      'nav:/editor',
+      'nav:/debug',
+      'nav:/hardware',
+      'nav:/rewind',
+      'nav:/profile',
+      'console',
+    ]);
   });
 });

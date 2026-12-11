@@ -1,4 +1,14 @@
-import { type Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { type CanActivateFn, Router, type Routes } from '@angular/router';
+import { WorkbenchLayoutStore } from './workbench/workbench-layout.store';
+
+const consoleIntentGuard: CanActivateFn = () => {
+  const layout = inject(WorkbenchLayoutStore);
+  const router = inject(Router);
+  layout.recordCenterRoute(router.url);
+  layout.openBottomDrawer('console');
+  return router.parseUrl(layout.lastCenterRoute());
+};
 
 export const appRoutes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'launch' },
@@ -44,6 +54,7 @@ export const appRoutes: Routes = [
   },
   {
     path: 'console',
+    canActivate: [consoleIntentGuard],
     loadComponent: () => import('./routes/console.route').then((m) => m.ConsoleRouteComponent),
   },
   { path: '**', redirectTo: 'launch' },
