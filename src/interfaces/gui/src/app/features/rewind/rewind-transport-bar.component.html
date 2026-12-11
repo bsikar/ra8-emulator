@@ -191,8 +191,8 @@
     <div class="fork-banner" data-testid="rewind-fork-banner" role="alert">
       <span class="fork-msg">{{ forkPromptText() }}</span>
       <div class="grp">
-        <button type="button" class="mini-btn accent" data-testid="rewind-confirm-fork" (click)="rewind.confirmFork()">Confirm Fork</button>
-        <button type="button" class="mini-btn" data-testid="rewind-cancel-fork" (click)="rewind.cancelFork()">Cancel</button>
+        <button type="button" class="mini-btn accent" data-testid="rewind-confirm-fork" [disabled]="rpc.observeOnly()" (click)="rewind.confirmFork()">Confirm Fork</button>
+        <button type="button" class="mini-btn" data-testid="rewind-cancel-fork" [disabled]="rpc.observeOnly()" (click)="rewind.cancelFork()">Cancel</button>
       </div>
     </div>
   }

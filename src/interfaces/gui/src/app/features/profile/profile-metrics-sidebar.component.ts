@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import type { StackReport } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
+import { DebugStore } from '../../core/stores/debug.store';
 import { ExecutionStore } from '../../core/stores/execution.store';
 import { ProfileStore } from '../../core/stores/profile.store';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
@@ -25,8 +26,9 @@ function toSparklinePoints(values: readonly number[], maxFloor = 100): string {
     .join(' ');
 }
 
-function computePspDisplay(rep: StackReport | null): PspDisplayState {
-  const wm = computePspWatermark(rep, rep?.base ?? 0);
+function computePspDisplay(rep: StackReport | null, psplim?: number): PspDisplayState {
+  const limit = psplim !== undefined ? psplim : (rep?.base ?? 0);
+  const wm = computePspWatermark(rep, limit);
   if (!rep || !rep.hasStack || rep.size <= 0 || !wm.touched) {
     return { summary: wm.summary, percentUsed: 0, nearLimit: wm.nearLimit };
   }
@@ -170,6 +172,7 @@ export class ProfileMetricsSidebarComponent {
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly execution = inject(ExecutionStore);
   protected readonly profile = inject(ProfileStore);
+  private readonly debug = inject(DebugStore);
 
   protected readonly pacingLabel = computed(() => {
     const r = this.profile.pacingRatio();
@@ -194,8 +197,12 @@ export class ProfileMetricsSidebarComponent {
   protected readonly rssSparkPoints = computed(() => toSparklinePoints(this.profile.hostRssHistory(), 1));
   protected readonly cpu0Summary = computed(() => formatStackSummary(this.profile.cpu0Stack()));
   protected readonly cpu1Summary = computed(() => formatStackSummary(this.profile.cpu1Stack()));
-  protected readonly cpu0Psp = computed(() => computePspDisplay(this.profile.cpu0Stack()));
-  protected readonly cpu1Psp = computed(() => computePspDisplay(this.profile.cpu1Stack()));
+  protected readonly cpu0Psp = computed(() =>
+    computePspDisplay(this.profile.cpu0Stack(), this.debug.cpu0Registers()['psplim'])
+  );
+  protected readonly cpu1Psp = computed(() =>
+    computePspDisplay(this.profile.cpu1Stack(), this.debug.cpu1Registers()['psplim'])
+  );
 
   protected formatRam(usedBytes: number, totalBytes: number): string {
     const usedKb = Math.round(usedBytes / 1024);

@@ -1,8 +1,14 @@
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { Core, type UartEvent } from 'ra8-rpc-client';
+import {
+  type WatchTriggerAction,
+  type WatchTriggerRule,
+  evaluateWatchTriggers,
+} from '../../features/console/console-model';
 import { RpcConnectionStore } from '../rpc/rpc-connection.store';
 import { ExecutionStore } from './execution.store';
+import { RewindStore } from './rewind.store';
 
 export const MAX_CONSOLE_ENTRIES = 2000;
 export type ConsoleLineEnding = 'lf' | 'crlf' | 'none';
@@ -21,14 +27,19 @@ export interface ConsoleEntry {
 export class ConsoleStore implements OnDestroy {
   private readonly rpc = inject(RpcConnectionStore);
   private readonly execution = inject(ExecutionStore);
+  private readonly rewind = inject(RewindStore);
   private readonly decoder = new TextDecoder();
   private readonly encoder = new TextEncoder();
   private readonly subs = new Subscription();
   private nextId = 1;
+  private nextRuleId = 1;
 
   public readonly entries = signal<ConsoleEntry[]>([]);
   public readonly selectedChannel = signal<number | 'all'>('all');
   public readonly activeCore = signal<Core>(Core.Cpu0);
+  public readonly symbolDecoderEnabled = signal<boolean>(true);
+  public readonly watchRules = signal<WatchTriggerRule[]>([]);
+  public readonly markedEntryIds = signal<Readonly<Record<number, WatchTriggerAction>>>({});
 
   public readonly channels = computed<number[]>(() => {
     const seen = new Set<number>();
@@ -43,7 +54,20 @@ export class ConsoleStore implements OnDestroy {
   });
 
   constructor() {
+    this.subs.add(this.rpc.sessionChanged$.subscribe(() => this.clear()));
     this.subs.add(this.rpc.uart$.subscribe((evt) => this.pushUartEvent(evt)));
+  }
+
+  public addWatchRule(evt: { pattern: string; action: WatchTriggerAction; pauseOnMatch: boolean }): void {
+    const id = `r${this.nextRuleId++}`;
+    this.watchRules.update((list) => [
+      ...list,
+      { id, pattern: evt.pattern, action: evt.action, pauseOnMatch: evt.pauseOnMatch, hits: 0 },
+    ]);
+  }
+
+  public removeWatchRule(id: string): void {
+    this.watchRules.update((list) => list.filter((item) => item.id !== id));
   }
 
   public pushUartEvent(evt: UartEvent): void {
@@ -58,6 +82,7 @@ export class ConsoleStore implements OnDestroy {
       isInput: false,
     };
     this.appendEntry(entry);
+    this.evaluateEntryTriggers(entry);
   }
 
   public async sendInput(
@@ -66,6 +91,10 @@ export class ConsoleStore implements OnDestroy {
     lineEnding: ConsoleLineEnding = 'lf',
     localEcho = true
   ): Promise<boolean> {
+    if (this.rpc.observeOnly()) {
+      this.rpc.pushToast('Observe mode is read-only: Console input disabled', 'neutral');
+      return false;
+    }
     const client = this.rpc.activeClient;
     if (!client) return false;
     const payloadText =
@@ -99,6 +128,7 @@ export class ConsoleStore implements OnDestroy {
 
   public clear(): void {
     this.entries.set([]);
+    this.markedEntryIds.set({});
   }
 
   public exportLogText(): string {
@@ -126,5 +156,22 @@ export class ConsoleStore implements OnDestroy {
       }
       return [...prev, entry];
     });
+  }
+
+  private evaluateEntryTriggers(entry: ConsoleEntry): void {
+    const currentRules = this.watchRules();
+    if (currentRules.length === 0) return;
+    const res = evaluateWatchTriggers(entry.text, currentRules);
+    this.watchRules.set(res.updated);
+    if (res.shouldPause) {
+      this.markedEntryIds.update((prev) => ({ ...prev, [entry.id]: 'alert_halt' }));
+      this.rpc.pushToast('Console alert trigger matched — halting target', 'fault');
+      if (this.rpc.isConnected() && !this.rpc.observeOnly()) void this.execution.pause();
+    } else if (res.shouldMark) {
+      this.markedEntryIds.update((prev) => ({ ...prev, [entry.id]: 'marker' }));
+      if (this.rewind.historySupported() && this.rpc.isConnected() && !this.rpc.observeOnly()) {
+        void this.rewind.setMarker(`uart_mark_${entry.id}`, `${entry.virtualNs}ns`);
+      }
+    }
   }
 }
