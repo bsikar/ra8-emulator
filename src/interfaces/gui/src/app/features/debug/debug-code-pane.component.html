@@ -39,7 +39,7 @@
     </div>
   </div>
 
-  @if (openTabs().length > 0 && (mode() === 'source' || mode() === 'mixed')) {
+  @if (openTabs().length > 0 && isCodeMirrorMode()) {
     <div class="file-tab-strip mono" data-testid="debug-file-tabs">
       @for (tab of openTabs(); track tab) {
         <button
@@ -56,12 +56,17 @@
 
   @if (vim.enabled()) {
     <div class="vim-strip mono" data-testid="debug-vim-strip">
-      <span>{{ vim.statusLabel() }}</span>
-      <span>Ln {{ vim.cursor().line + 1 }}, Col {{ vim.cursor().col + 1 }}</span>
-      @if (vim.searchPromptActive()) {
-        <span>Search: {{ vim.searchBuffer() }}</span>
-      } @else if (vim.bufferState().lastSearchPattern) {
-        <span>Match: {{ vim.bufferState().lastSearchPattern }}</span>
+      @if (isCodeMirrorMode()) {
+        <span>{{ cmVimLabel() }}</span>
+        <span>Ln {{ cmCursor().line }}, Col {{ cmCursor().col }}</span>
+      } @else {
+        <span>{{ vim.statusLabel() }}</span>
+        <span>Ln {{ vim.cursor().line + 1 }}, Col {{ vim.cursor().col + 1 }}</span>
+        @if (vim.searchPromptActive()) {
+          <span>Search: {{ vim.searchBuffer() }}</span>
+        } @else if (vim.bufferState().lastSearchPattern) {
+          <span>Match: {{ vim.bufferState().lastSearchPattern }}</span>
+        }
       }
     </div>
   }
@@ -74,80 +79,104 @@
     data-testid="debug-code-viewport"
     (keydown)="onCodeKeyDown($event)"
   >
-    <div class="es-code-buffer code-col" data-testid="debug-disasm">
-      @if (codeLines().length > 0) {
-        @for (line of codeLines(); track line.key) {
-          <div
-            class="es-code-line"
-            [class.is-active]="line.isActive"
-            [class.is-vim-cursor]="vimCursorLine() === $index"
-            [class.is-search-hit]="isSearchMatch(line.text)"
-            [attr.data-vim-line]="$index"
-            [attr.data-addr]="line.address !== null ? hex(line.address) : null"
-          >
-            <button
-              type="button"
-              class="gutter-btn"
-              [attr.data-testid]="line.address !== null ? 'debug-gutter-' + hex(line.address) : null"
-              [disabled]="line.address === null || rpc.observeOnly()"
-              (click)="toggleLineBreakpoint(line.address)"
-              aria-label="Toggle breakpoint"
-            >
-              <span class="es-bp-dot" [class.is-set]="line.hasBreakpoint"></span>
-            </button>
-            @if (markLabelsByLine()[$index]; as markTag) {
-              <span class="vim-mark mono" data-testid="debug-vim-mark">'{{ markTag }}</span>
-            }
-            <span class="es-code-ln mono" [class.is-wide]="mode() !== 'source'">{{ line.address !== null ? hex(line.address) : padLine(line.lineNumber) }}</span>
-            @if (line.rawHex) {
-              <span class="raw-bytes mono">{{ line.rawHex }}</span>
-            }
-            @if (line.address !== null && line.kind !== 'source' && line.kind !== 'header') {
-              <app-debug-address-label [address]="line.address" [core]="debug.activeCore()" [name]="line.symbol" />
-            } @else if (line.symbol) {
-              <span class="sym-tag mono">&lt;{{ line.symbol }}&gt;</span>
-            }
-            <span class="code-tokens mono">
-              @for (tok of line.tokens; track $index) {
-                <span [class]="'tok-' + tok.kind">{{ tok.text }}</span>
-              }
-            </span>
-          </div>
-        }
-      } @else {
-        <p class="es-meta empty-note">{{ emptyMessage() }}</p>
-      }
-    </div>
-
-    @if (splitCores() && mode() === 'disasm') {
-      <div class="es-code-buffer code-col split-right">
-        <div class="split-core-hdr mono">CPU1 · Cortex-M33</div>
-        @for (line of cpu1Lines(); track line.key) {
-          <div class="es-code-line" [class.is-active]="line.isActive" [attr.data-addr]="line.address !== null ? hex(line.address) : null">
-            <button
-              type="button"
-              class="gutter-btn"
-              [disabled]="line.address === null || rpc.observeOnly()"
-              (click)="toggleLineBreakpoint(line.address, cpu1)"
-              aria-label="Toggle CPU1 breakpoint"
-            >
-              <span class="es-bp-dot" [class.is-set]="line.hasBreakpoint"></span>
-            </button>
-            <span class="es-code-ln mono is-wide">{{ line.address !== null ? hex(line.address) : padLine(line.lineNumber) }}</span>
-            @if (line.rawHex) {
-              <span class="raw-bytes mono">{{ line.rawHex }}</span>
-            }
-            @if (line.symbol) {
-              <span class="sym-tag mono">&lt;{{ line.symbol }}&gt;</span>
-            }
-            <span class="code-tokens mono">
-              @for (tok of line.tokens; track $index) {
-                <span [class]="'tok-' + tok.kind">{{ tok.text }}</span>
-              }
-            </span>
-          </div>
+    @if (isCodeMirrorMode()) {
+      <div class="cm-debug-col" data-testid="debug-disasm">
+        @if (editorModel().hasContent) {
+          <app-code-editor
+            data-testid="debug-code-editor"
+            codeTestId="debug-editor-code"
+            [content]="editorModel().content"
+            [path]="editorModel().path"
+            [language]="editorModel().language"
+            [readOnly]="true"
+            [breakpointLines]="editorModel().breakpointLines"
+            [pcLine]="editorModel().pcLine"
+            [followPc]="followPc()"
+            [ariaLabel]="activeFileLabel()"
+            (toggleBreakpoint)="onCodeEditorToggleBreakpoint($event)"
+            (cursorChange)="cmCursor.set($event)"
+            (vimModeChange)="cmVimLabel.set($event)"
+          />
+        } @else {
+          <p class="es-meta empty-note">{{ emptyMessage() }}</p>
         }
       </div>
+    } @else {
+      <div class="es-code-buffer code-col" data-testid="debug-disasm">
+        @if (codeLines().length > 0) {
+          @for (line of codeLines(); track line.key) {
+            <div
+              class="es-code-line"
+              [class.is-active]="line.isActive"
+              [class.is-vim-cursor]="vimCursorLine() === $index"
+              [class.is-search-hit]="isSearchMatch(line.text)"
+              [attr.data-vim-line]="$index"
+              [attr.data-addr]="line.address !== null ? hex(line.address) : null"
+            >
+              <button
+                type="button"
+                class="gutter-btn"
+                [attr.data-testid]="line.address !== null ? 'debug-gutter-' + hex(line.address) : null"
+                [disabled]="line.address === null || rpc.observeOnly()"
+                (click)="toggleLineBreakpoint(line.address)"
+                aria-label="Toggle breakpoint"
+              >
+                <span class="es-bp-dot" [class.is-set]="line.hasBreakpoint"></span>
+              </button>
+              @if (markLabelsByLine()[$index]; as markTag) {
+                <span class="vim-mark mono" data-testid="debug-vim-mark">'{{ markTag }}</span>
+              }
+              <span class="es-code-ln mono" [class.is-wide]="mode() !== 'source'">{{ line.address !== null ? hex(line.address) : padLine(line.lineNumber) }}</span>
+              @if (line.rawHex) {
+                <span class="raw-bytes mono">{{ line.rawHex }}</span>
+              }
+              @if (line.address !== null && line.kind !== 'source' && line.kind !== 'header') {
+                <app-debug-address-label [address]="line.address" [core]="debug.activeCore()" [name]="line.symbol" />
+              } @else if (line.symbol) {
+                <span class="sym-tag mono">&lt;{{ line.symbol }}&gt;</span>
+              }
+              <span class="code-tokens mono">
+                @for (tok of line.tokens; track $index) {
+                  <span [class]="'tok-' + tok.kind">{{ tok.text }}</span>
+                }
+              </span>
+            </div>
+          }
+        } @else {
+          <p class="es-meta empty-note">{{ emptyMessage() }}</p>
+        }
+      </div>
+
+      @if (splitCores() && mode() === 'disasm') {
+        <div class="es-code-buffer code-col split-right">
+          <div class="split-core-hdr mono">CPU1 · Cortex-M33</div>
+          @for (line of cpu1Lines(); track line.key) {
+            <div class="es-code-line" [class.is-active]="line.isActive" [attr.data-addr]="line.address !== null ? hex(line.address) : null">
+              <button
+                type="button"
+                class="gutter-btn"
+                [disabled]="line.address === null || rpc.observeOnly()"
+                (click)="toggleLineBreakpoint(line.address, cpu1)"
+                aria-label="Toggle CPU1 breakpoint"
+              >
+                <span class="es-bp-dot" [class.is-set]="line.hasBreakpoint"></span>
+              </button>
+              <span class="es-code-ln mono is-wide">{{ line.address !== null ? hex(line.address) : padLine(line.lineNumber) }}</span>
+              @if (line.rawHex) {
+                <span class="raw-bytes mono">{{ line.rawHex }}</span>
+              }
+              @if (line.symbol) {
+                <span class="sym-tag mono">&lt;{{ line.symbol }}&gt;</span>
+              }
+              <span class="code-tokens mono">
+                @for (tok of line.tokens; track $index) {
+                  <span [class]="'tok-' + tok.kind">{{ tok.text }}</span>
+                }
+              </span>
+            </div>
+          }
+        </div>
+      }
     }
   </div>
 </div>
