@@ -284,7 +284,7 @@ export class RpcConnectionStore implements OnDestroy {
 
   private wireClientEvents(client: RA8RpcClient, silent: boolean): void {
     client.on('error', (err: Error) => {
-      if (!silent && !isExpectedRefusal(err)) this.errorMessage.set(err.message);
+      if (this.client === client && !silent && !isExpectedRefusal(err)) this.errorMessage.set(formatConnectionError(this.serverUrl(), err));
     });
     client.on('close', () => {
       if (this.client !== client) return;

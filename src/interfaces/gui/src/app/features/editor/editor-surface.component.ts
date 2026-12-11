@@ -10,11 +10,13 @@ import {
 } from '@angular/core';
 import { type EditorTab, WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
 import { WorkspaceStore } from '../../core/stores/workspace.store';
+import { VimStore } from '../../core/vim/vim.store';
 import { formatByteSize } from '../bundles/bundle-summary';
 import { formatShortcut } from '../../shell/command-mode.store';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { StatusDotComponent } from '../../shared/ui/status-dot.component';
 import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
+import { applyVimSelectionToTextarea, handleEditorVimKeyDown, syncTextareaCaretToVim } from './editor-vim-bridge';
 
 @Component({
   selector: 'app-editor-surface',
@@ -86,6 +88,10 @@ import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
             @if (tab.kind === 'text') {
               <span class="es-meta">·</span>
               <span class="es-meta mono">{{ lineNumbers().length }} lines</span>
+              @if (vim.enabled()) {
+                <span class="es-meta">·</span>
+                <span class="es-meta mono" data-testid="editor-vim-status">{{ vim.statusLabel() }} · Ln {{ vim.cursor().line + 1 }}, Col {{ vim.cursor().col + 1 }}</span>
+              }
             }
           </div>
 
@@ -158,6 +164,7 @@ import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
               [attr.aria-label]="'Edit ' + tab.path"
               [value]="tab.content"
               (input)="onTextareaInput($event)"
+              (click)="onTextareaCaretMove()"
               (scroll)="syncGutterScroll()"
               (keydown)="onTextareaKeyDown($event)"
             ></textarea>
@@ -219,37 +226,12 @@ import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
       }
     </section>
   `,
-  styles: [
-    `
-      :host { display: block; height: 100%; min-height: 0; min-width: 0; }
-      .ed-surface { display: flex; flex-direction: column; height: 100%; min-width: 0; background: var(--es-canvas); }
-      .ed-tabbar { display: flex; align-items: stretch; height: 34px; background: var(--es-chrome); border-bottom: 1px solid var(--es-border); overflow-x: auto; flex-shrink: 0; }
-      .ed-tab { display: inline-flex; align-items: center; border-right: 1px solid var(--es-border); border-bottom: 1px solid transparent; background: var(--es-chrome); flex-shrink: 0; }
-      .ed-tab.is-active { background: var(--es-canvas); border-bottom-color: var(--es-signal-cursor); }
-      .ed-tab-select { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px 0 12px; border: 0; background: transparent; color: var(--es-text-muted); font-size: 12px; cursor: pointer; }
-      .ed-tab.is-active .ed-tab-select { color: var(--es-text-primary); }
-      .dirty-dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--es-signal-cursor); flex-shrink: 0; }
-      .ed-tab-close { width: 22px; height: 22px; margin-right: 4px; border: 0; border-radius: var(--es-radius-sm); background: transparent; color: var(--es-text-muted); font-size: 13px; cursor: pointer; line-height: 1; }
-      .ed-tab-close:hover { background: var(--es-interactive); color: var(--es-text-primary); }
-      .ed-breadcrumb-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 14px; border-bottom: 1px solid var(--es-divider); background: var(--es-canvas); flex-shrink: 0; flex-wrap: wrap; }
-      .ed-crumb-left, .ed-crumb-actions { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-      .ed-path { font-size: 12px; color: var(--es-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .ed-error-strip { display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-bottom: 1px solid var(--es-divider); background: var(--es-chrome-deep); color: var(--es-signal-fault); font-size: 12px; flex-shrink: 0; }
-      .ed-error-dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--es-signal-fault); flex-shrink: 0; }
-      .ed-code-wrap { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: hidden; background: var(--es-canvas); }
-      .ed-gutter { width: 52px; flex-shrink: 0; padding: 12px 10px 12px 6px; text-align: right; color: var(--es-code-gutter); background: var(--es-chrome-deep); border-right: 1px solid var(--es-divider); font-size: var(--es-code-font-size, 13px); line-height: 20px; overflow: hidden; user-select: none; }
-      .ed-gutter-line { height: 20px; }
-      .ed-textarea { flex: 1; min-width: 0; min-height: 0; resize: none; border: 0; outline: none; margin: 0; padding: 12px 16px; background: var(--es-canvas); color: var(--es-text-primary); font-size: var(--es-code-font-size, 13px); line-height: 20px; tab-size: 2; overflow: auto; }
-      .ed-placeholder { flex: 1; display: flex; align-items: center; justify-content: center; padding: 28px; }
-      .ed-placeholder-card { width: min(460px, 100%); background: var(--es-container); border: 1px solid var(--es-border); border-radius: var(--es-radius-xl); padding: 20px; display: flex; flex-direction: column; gap: 10px; }
-      .ed-placeholder-card p { margin: 0; }
-      .ed-placeholder-actions { display: flex; align-items: center; gap: 8px; padding-top: 4px; }
-    `,
-  ],
+  styleUrl: './editor-surface.component.css',
 })
 export class EditorSurfaceComponent {
   protected readonly editor = inject(WorkspaceEditorStore);
   protected readonly workspace = inject(WorkspaceStore);
+  protected readonly vim = inject(VimStore);
 
   public readonly inspectElf = output<string>();
   public readonly openArtifactInspector = output<void>();
@@ -277,6 +259,11 @@ export class EditorSurfaceComponent {
       });
     });
 
+    effect(() => {
+      const active = this.editor.activeTab();
+      if (!active || active.kind !== 'text') return;
+      this.vim.updateLines(active.content.split('\n'), false);
+    });
     effect(() => {
       const jump = this.editor.pendingJumpLine();
       const active = this.editor.activeTab();
@@ -308,7 +295,12 @@ export class EditorSurfaceComponent {
   protected onTextareaInput(event: Event): void {
     if (event.target instanceof HTMLTextAreaElement) {
       this.editor.updateActiveContent(event.target.value);
+      if (this.vim.enabled()) syncTextareaCaretToVim(event.target, this.vim);
     }
+  }
+  protected onTextareaCaretMove(): void {
+    const area = this.textareaEl()?.nativeElement;
+    if (area && this.vim.enabled()) syncTextareaCaretToVim(area, this.vim);
   }
 
   protected async saveAndClose(path: string): Promise<void> {
@@ -323,9 +315,12 @@ export class EditorSurfaceComponent {
 
   protected onTextareaKeyDown(event: KeyboardEvent): void {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-      event.preventDefault();
-      event.stopPropagation();
+      event.preventDefault(); event.stopPropagation();
       void this.editor.saveTab();
+      return;
+    }
+    if (event.target instanceof HTMLTextAreaElement && handleEditorVimKeyDown(event, event.target, this.vim, (v) => this.editor.updateActiveContent(v))) {
+      this.syncGutterScroll();
       return;
     }
     if (event.key === 'Tab' && event.target instanceof HTMLTextAreaElement) {
@@ -337,6 +332,7 @@ export class EditorSurfaceComponent {
       el.value = next;
       el.setSelectionRange(start + 2, start + 2);
       this.editor.updateActiveContent(next);
+      if (this.vim.enabled()) applyVimSelectionToTextarea(el, this.vim.bufferState());
     }
   }
 }

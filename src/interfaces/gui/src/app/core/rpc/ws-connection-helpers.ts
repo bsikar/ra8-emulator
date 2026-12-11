@@ -49,7 +49,10 @@ export function formatRpcConnectionError(url: string, err: unknown): string {
   if (mixed) return mixed;
   const raw = err instanceof Error ? err.message : String(err);
   const cleaned = raw.replace(/\s*\[object Event\]/gi, '').trim();
-  if (!cleaned || /^websocket error:?$/i.test(cleaned)) {
+  if (/handshake timed out/i.test(cleaned)) {
+    return `Connection handshake timed out at ${url}. Another browser tab or CLI client may already be attached to this single-client daemon — disconnect the other client or start a second daemon on another port.`;
+  }
+  if (!cleaned || /^websocket(?: connection)? error(?::|\s*\(endpoint unreachable or refused\))?$/i.test(cleaned)) {
     return `Backend unreachable at ${url}. Start the emulator with: ra8_emulator serve --listen tcp:127.0.0.1:4567 --workspace <dir>`;
   }
   return `Backend unreachable at ${url}: ${cleaned}`;
