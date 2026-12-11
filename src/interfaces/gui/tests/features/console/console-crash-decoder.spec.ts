@@ -7,6 +7,7 @@ import {
 describe('console-crash-decoder', () => {
   it('detects HardFault and crash lines and decodes ANSI + ELF symbols', () => {
     expect(isCrashOrFaultLine('*** HardFault at PC=0x02000108 ***')).toBe(true);
+    expect(isCrashOrFaultLine('\x1b[31mHardFault\x1b[0m at PC=0x02000108')).toBe(true);
     expect(isCrashOrFaultLine('uart ready')).toBe(false);
 
     const syms = [

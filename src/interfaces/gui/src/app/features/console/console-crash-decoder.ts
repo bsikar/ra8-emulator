@@ -13,7 +13,8 @@ const CRASH_RE = /\b(HardFault|MemManage|BusFault|UsageFault|Backtrace|Guru Medi
 const HEX_ADDR_RE = /\b0x[0-9a-fA-F]{6,8}\b/g;
 
 export function isCrashOrFaultLine(text: string): boolean {
-  return CRASH_RE.test(text);
+  const plain = parseAnsiSegments(text).map((s) => s.text).join('');
+  return CRASH_RE.test(plain);
 }
 
 /** Decode ANSI SGR colors and inline hex ELF symbols in one monitor stream line. */
