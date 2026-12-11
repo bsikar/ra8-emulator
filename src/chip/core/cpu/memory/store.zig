@@ -239,11 +239,7 @@ pub const Store = struct {
     pub fn read(self: *Store, initiator: Initiator, address: u32, into: []u8) AccessError!void {
         if (into.len == 0) return;
         if (self.port) |*port| if (port.geometry.locate(address, into.len)) |hit| {
-            switch (hit.kind) {
-                .ospi => if (!port.flash.read(hit.offset, into)) return AccessError.Unmapped,
-                .sdram => @memcpy(into, port.sdram[hit.offset..][0..into.len]),
-            }
-            port.meter.note(initiator, hit, .read, into.len);
+            if (!port.readExternal(initiator, hit, into)) return AccessError.Unmapped;
             return;
         };
         @memcpy(into, self.span(address, into.len) orelse return AccessError.Unmapped);
@@ -283,6 +279,7 @@ pub const Store = struct {
         switch (hit.kind) {
             .ospi => if (!(try port.flash.write(hit.offset, bytes))) return AccessError.Unmapped,
             .sdram => {
+                if (!port.sdramOpen(initiator)) return;
                 const dest = port.sdram[hit.offset..][0..bytes.len];
                 self.hookBytes(initiator, self.sdramBase(), hit.offset, dest, bytes);
                 @memcpy(dest, bytes);

@@ -68,3 +68,24 @@ test "attach claims both windows on the bus" {
     try std.testing.expectEqual(@as(u32, 0x11), unit.read(reg(sdram.off.sdccr), 1));
     try std.testing.expectEqual(@as(u32, 0x01), unit.sdckocr);
 }
+
+test "SDCCR.EXENB controls enabled and the external SDRAM gate" {
+    var unit: sdram.Sdramc = .{};
+    const gate = unit.gate();
+    try std.testing.expect(!unit.enabled());
+    try std.testing.expect(!gate.open());
+
+    // Bus-width configuration alone (BSIZE=32-bit, EXENB=0) keeps SDRAM closed.
+    unit.write(reg(sdram.off.sdccr), 1, 0x10);
+    try std.testing.expect(!unit.enabled());
+    try std.testing.expect(!gate.open());
+
+    // Setting EXENB opens the gate; clearing EXENB closes it again.
+    unit.write(reg(sdram.off.sdccr), 1, 0x11);
+    try std.testing.expect(unit.enabled());
+    try std.testing.expect(gate.open());
+
+    unit.write(reg(sdram.off.sdccr), 1, 0x00);
+    try std.testing.expect(!unit.enabled());
+    try std.testing.expect(!gate.open());
+}
