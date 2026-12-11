@@ -63,7 +63,7 @@ import { YieldTakeoverModalComponent } from './yield-takeover-modal.component';
                     type="button"
                     class="lab-btn is-primary"
                     data-testid="lab-takeover-btn"
-                    [disabled]="rpc.observeOnly() || custodian.busy()"
+                    [disabled]="rpc.observeOnly()"
                     (click)="custodian.openTakeover(board.board_id)"
                   >
                     Takeover
