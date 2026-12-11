@@ -4,6 +4,7 @@ import { Core, EventKind, type MetricsReport, type StackReport, type TraceEvent 
 import { type FlamegraphView, parseFoldedStacks } from '../../shared/utils/flamegraph';
 import { type StackMetrics, computeStackMetrics } from '../../shared/utils/stack-math';
 import { RpcConnectionStore, isExpectedRefusal } from '../rpc/rpc-connection.store';
+import { ExecutionStore } from './execution.store';
 
 export const MAX_TRACE_ENTRIES = 512;
 
@@ -29,6 +30,7 @@ export interface RtosTaskSummary {
 @Injectable({ providedIn: 'root' })
 export class ProfileStore implements OnDestroy {
   private readonly rpc = inject(RpcConnectionStore);
+  private readonly execution = inject(ExecutionStore);
   private readonly subs = new Subscription();
   private metricsTimer: ReturnType<typeof setInterval> | null = null;
   private lastVirtualNsSample: bigint | null = null;
@@ -178,6 +180,12 @@ export class ProfileStore implements OnDestroy {
   }
 
   private recordPacing(vns: bigint): void {
+    if (!this.execution.isRunning()) {
+      this.lastVirtualNsSample = null;
+      this.lastWallMsSample = null;
+      this.pacingRatio.set(null);
+      return;
+    }
     const wallMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (this.lastVirtualNsSample !== null && this.lastWallMsSample !== null) {
       const dVirt = Number(vns - this.lastVirtualNsSample);

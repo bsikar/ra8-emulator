@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { Core } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
@@ -40,6 +40,16 @@ export class ProfileFlamegraphPaneComponent {
   protected readonly selectedNodeId = signal<string | null>(null);
   protected readonly sortKey = signal<HotspotSortKey>('selfPct');
   protected readonly sortDir = signal<HotspotSortDir>('desc');
+
+  constructor() {
+    effect(() => {
+      this.view.coreFilter();
+      this.view.threadFilter();
+      this.view.brushRange();
+      this.zoomNodeId.set(null);
+      this.selectedNodeId.set(null);
+    });
+  }
 
   protected readonly modeSummary = computed(() => {
     const core = this.view.coreFilter();
@@ -150,7 +160,7 @@ export class ProfileFlamegraphPaneComponent {
   protected captureAll(): void {
     this.zoomNodeId.set(null);
     this.selectedNodeId.set(null);
-    void this.view.captureActiveWindow();
+    void this.view.resetToFullRun();
   }
 
   protected async jumpToDebug(row: HotspotRow, event: Event): Promise<void> {

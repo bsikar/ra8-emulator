@@ -12,6 +12,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { RewindStore } from '../../core/stores/rewind.store';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { get2dContext, observeHiDpiCanvas, resolveDevicePixelRatio } from '../../shared/utils/hidpi-canvas';
@@ -45,6 +46,7 @@ function loadSavedLayoutMode(): RewindLayoutMode {
   styleUrl: './rewind-dag-canvas.component.css',
 })
 export class RewindDagCanvasComponent implements AfterViewInit, OnDestroy {
+  private readonly rpc = inject(RpcConnectionStore);
   protected readonly rewind = inject(RewindStore);
 
   public readonly bookmarks = input<readonly RewindBookmark[]>([]);
@@ -146,6 +148,7 @@ export class RewindDagCanvasComponent implements AfterViewInit, OnDestroy {
       this.diffPairRequested.emit({ pointA: nodeId, pointB: this.pointBSelected() });
       return;
     }
+    if (this.rpc.observeOnly() || (!this.rewind.historySupported() && this.rewind.branches().length === 0)) return;
     void this.rewind.seekPoint(branch, round);
   }
 
