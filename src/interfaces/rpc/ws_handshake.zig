@@ -191,7 +191,13 @@ fn parseHeaderLine(state: *ParseState, trimmed: []const u8) void {
     } else if (std.ascii.eqlIgnoreCase(name, "sec-websocket-version")) {
         state.has_version = true;
         if (std.mem.eql(u8, val, "13")) state.ver_13 = true;
-    } else if (std.ascii.eqlIgnoreCase(name, "origin")) {
+    } else {
+        parseAuthOrOriginHeader(state, name, val);
+    }
+}
+
+fn parseAuthOrOriginHeader(state: *ParseState, name: []const u8, val: []const u8) void {
+    if (std.ascii.eqlIgnoreCase(name, "origin")) {
         state.origin = val;
     } else if (std.ascii.eqlIgnoreCase(name, "authorization") and val.len > 7) {
         if (std.ascii.eqlIgnoreCase(val[0..7], "Bearer ")) {
