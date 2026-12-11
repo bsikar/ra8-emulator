@@ -192,7 +192,18 @@ export class WorkspaceEditorStore {
     );
   }
 
-  public async saveTab(path = this.activeTabPath()): Promise<boolean> {
+  public async reloadTab(path = this.activeTabPath()): Promise<boolean> {
+    const client = this.rpc.activeClient;
+    if (!client || !path) return false;
+    try {
+      const fresh = await loadEditorTabFromClient(client, path, await client.workspaceMeta(path));
+      this.tabs.update((list) => list.map((t) => (t.path === path ? fresh : t)));
+      this.rpc.pushToast(`Reloaded ${path} from disk`);
+      return true;
+    } catch (err) { this.patchTab(path, { saveError: formatWorkspaceRpcError(err, path) }); return false; }
+  }
+
+  public async saveTab(path = this.activeTabPath(), force = false): Promise<boolean> {
     const client = this.rpc.activeClient;
     const tab = this.tabs().find((t) => t.path === path);
     if (!client || !tab || tab.kind !== 'text' || tab.saving) return false;
@@ -203,20 +214,12 @@ export class WorkspaceEditorStore {
     }
     this.patchTab(tab.path, { saving: true, saveError: null });
     try {
-      const nextVersion = await client.workspaceWrite({ path: tab.path, expected: tab.version, bytes });
-      this.patchTab(tab.path, {
-        saving: false,
-        dirty: false,
-        savedContent: tab.content,
-        sizeBytes: bytes.length,
-        version: nextVersion,
-        saveError: null,
-        lastSavedIso: new Date().toISOString(),
-      });
+      const nextVersion = await client.workspaceWrite({ path: tab.path, expected: force ? undefined : tab.version, bytes });
+      this.patchTab(tab.path, { saving: false, dirty: false, savedContent: tab.content, sizeBytes: bytes.length, version: nextVersion, saveError: null, lastSavedIso: new Date().toISOString() });
       this.rpc.pushToast(`Saved ${tab.path}`);
       return true;
     } catch (err) {
-      this.patchTab(tab.path, { saving: false, saveError: formatWorkspaceRpcError(err, tab.path) });
+      this.patchTab(tab.path, { saving: false, saveError: formatWorkspaceRpcError(err, tab.path, 'save') });
       return false;
     }
   }
@@ -232,7 +235,7 @@ export class WorkspaceEditorStore {
       this.rpc.pushToast(`Created ${path}`);
       return await this.openFile(path);
     } catch (err) {
-      this.fileError.set(formatWorkspaceRpcError(err, path));
+      this.fileError.set(formatWorkspaceRpcError(err, path, 'create'));
       return null;
     }
   }
@@ -248,7 +251,7 @@ export class WorkspaceEditorStore {
       this.rpc.pushToast(`Created folder ${path}`);
       return path;
     } catch (err) {
-      this.fileError.set(formatWorkspaceRpcError(err, path));
+      this.fileError.set(formatWorkspaceRpcError(err, path, 'create'));
       return null;
     }
   }
@@ -272,7 +275,7 @@ export class WorkspaceEditorStore {
       this.rpc.pushToast(`Moved ${fromPath} to ${toPath}`);
       return toPath;
     } catch (err) {
-      this.fileError.set(formatWorkspaceRpcError(err, toPath));
+      this.fileError.set(formatWorkspaceRpcError(err, toPath, 'move'));
       return null;
     }
   }

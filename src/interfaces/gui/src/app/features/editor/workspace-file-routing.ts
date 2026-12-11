@@ -134,7 +134,11 @@ export function classifyWorkspaceFile(
   return 'text';
 }
 
-export function formatWorkspaceRpcError(err: unknown, pathLabel: string): string {
+export function formatWorkspaceRpcError(
+  err: unknown,
+  pathLabel: string,
+  op: 'save' | 'create' | 'move' = 'save'
+): string {
   if (err instanceof RpcCallError) {
     switch (err.code) {
       case ErrorCode.WorkspaceInvalidPath:
@@ -142,7 +146,9 @@ export function formatWorkspaceRpcError(err: unknown, pathLabel: string): string
       case ErrorCode.WorkspaceNotFound:
         return `File not found in workspace: ${pathLabel}`;
       case ErrorCode.WorkspaceConflict:
-        return 'File changed on disk. Reload the file before saving.';
+        return op === 'save'
+          ? 'File changed on disk. Reload the file before saving.'
+          : `An entry already exists at "${pathLabel}".`;
       case ErrorCode.WorkspaceTooLarge:
         return `File "${pathLabel}" exceeds the workspace transfer size limit.`;
       case ErrorCode.WorkspaceNotFile:

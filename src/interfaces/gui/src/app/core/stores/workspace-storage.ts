@@ -26,7 +26,21 @@ export function loadWorkspaceStorage<T>(
   if (typeof localStorage === 'undefined') return fallback;
   try {
     const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
+    if (!raw) return fallback;
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      if (!Array.isArray(parsed)) return fallback;
+      if (key === RECENT_WORKSPACES_KEY) {
+        return parsed.filter(
+          (x): x is RecentWorkspaceEntry =>
+            Boolean(x) && typeof x === 'object' && typeof (x as RecentWorkspaceEntry).id === 'string' && typeof (x as RecentWorkspaceEntry).name === 'string' && typeof (x as RecentWorkspaceEntry).wsUrl === 'string'
+        ) as unknown as T;
+      }
+      if (key === SAVED_HOSTS_KEY) {
+        return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0) as unknown as T;
+      }
+    }
+    return parsed as T;
   } catch (err) {
     onError(`Storage read error (${key}): ${err instanceof Error ? err.message : String(err)}`);
     return fallback;
