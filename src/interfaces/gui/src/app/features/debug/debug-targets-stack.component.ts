@@ -164,7 +164,7 @@ import { boardHasNpu, buildCallStackEntries } from './debug-view';
             <button type="button" class="rm-btn" [disabled]="rpc.observeOnly()" (click)="removeBreakpoint(bp)">×</button>
           </div>
         }
-        @for (bp of disabledBreakpoints(); track bp.core + ':dis:' + bp.address + ':' + bp.label) {
+        @for (bp of debug.disabledBreakpoints(); track bp.core + ':dis:' + bp.address + ':' + bp.label) {
           <div class="bp-row is-disabled">
             <button
               type="button"
@@ -186,7 +186,7 @@ import { boardHasNpu, buildCallStackEntries } from './debug-view';
             <button type="button" class="rm-btn" [disabled]="rpc.observeOnly()" (click)="removeWatchpoint(wp)">×</button>
           </div>
         }
-        @if (debug.allBreakpoints().length === 0 && disabledBreakpoints().length === 0 && debug.watchpoints().length === 0) {
+        @if (debug.allBreakpoints().length === 0 && debug.disabledBreakpoints().length === 0 && debug.watchpoints().length === 0) {
           <p class="es-meta note">Click code gutter or + Add to arm.</p>
         }
       </section>
@@ -244,7 +244,6 @@ export class DebugTargetsStackComponent {
   protected readonly targetInput = signal<string>('');
   protected readonly wpAccess = signal<'write' | 'read' | 'access'>('write');
   protected readonly wpSize = signal<number>(4);
-  protected readonly disabledBreakpoints = signal<BreakpointEntry[]>([]);
 
   protected readonly hasNpu = computed(() => boardHasNpu(this.board.selectedPreset(), this.board.boardProfileRaw()));
   protected readonly stackEntries = computed(() => buildCallStackEntries(this.debug.backtrace()?.frames ?? []));
@@ -310,19 +309,16 @@ export class DebugTargetsStackComponent {
     this.addOpen.set(false);
   }
 
-  protected async disableBreakpoint(bp: BreakpointEntry): Promise<void> {
-    if (bp.deferred) return;
-    const ok = await this.debug.toggleBreakpoint(bp.address, bp.core);
-    if (ok) this.disabledBreakpoints.update((list) => [...list, bp]);
+  protected disableBreakpoint(bp: BreakpointEntry): void {
+    void this.debug.disableBreakpoint(bp);
   }
 
-  protected async enableBreakpoint(bp: BreakpointEntry): Promise<void> {
-    const ok = await this.debug.toggleBreakpoint(bp.address, bp.core, bp.label);
-    if (ok) this.dropDisabledBreakpoint(bp);
+  protected enableBreakpoint(bp: BreakpointEntry): void {
+    void this.debug.enableBreakpoint(bp);
   }
 
   protected dropDisabledBreakpoint(bp: BreakpointEntry): void {
-    this.disabledBreakpoints.update((list) => list.filter((x) => !(x.address === bp.address && x.core === bp.core)));
+    this.debug.dropDisabledBreakpoint(bp);
   }
 
   protected jumpToBreakpoint(bp: BreakpointEntry): void {
@@ -330,7 +326,7 @@ export class DebugTargetsStackComponent {
   }
 
   protected removeBreakpoint(bp: BreakpointEntry): void {
-    if (!bp.deferred) void this.debug.toggleBreakpoint(bp.address, bp.core);
+    void this.debug.removeBreakpoint(bp);
   }
 
   protected removeWatchpoint(wp: WatchpointEntry): void {
