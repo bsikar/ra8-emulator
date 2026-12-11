@@ -260,12 +260,12 @@ export class LaunchRouteComponent implements OnInit, OnDestroy {
   }
 
   protected connectNow(): void {
-    void this.connectAndRecord(this.wsInput());
+    void this.connectAndEnter(this.wsInput());
   }
 
   protected connectSavedHost(url: string): void {
     this.wsInput.set(url);
-    void this.connectAndRecord(url);
+    void this.connectAndEnter(url);
   }
 
   protected runCommandItem(item: LaunchCommandItem): void {
@@ -285,6 +285,16 @@ export class LaunchRouteComponent implements OnInit, OnDestroy {
     }
     const entry = this.filteredWorkspaces()[this.selectedIndex()] ?? this.filteredWorkspaces()[0];
     if (entry) void this.openRecentWorkspace(entry);
+  }
+
+  private async connectAndEnter(url: string): Promise<void> {
+    const ok = await this.connectAndRecord(url);
+    if (!ok) return;
+    if (this.rpc.sessionLoaded()) {
+      await this.router.navigateByUrl('/debug');
+    } else if (this.workspace.hasWorkspaceCap()) {
+      await this.router.navigateByUrl('/editor');
+    }
   }
 
   private async connectAndRecord(url: string): Promise<boolean> {

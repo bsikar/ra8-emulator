@@ -12,7 +12,7 @@
     >
       <div class="sheet-head">
         <app-section-kicker label="NEW WORKSPACE" />
-        <button type="button" class="es-ghost-link" data-testid="new-ws-cancel-btn" (click)="closed.emit()">Cancel</button>
+        <button type="button" class="es-ghost-link" data-testid="new-ws-cancel-btn" aria-label="Close dialog" (click)="closed.emit()">✕</button>
       </div>
 
       <div class="field-group">
@@ -221,7 +221,7 @@
             [checked]="recording()"
             (change)="onRecordingToggle($event)"
           />
-          <span>Session Recording (64-round checkpoints)</span>
+          <span>Enable Rewind History Recording</span>
         </label>
       </div>
 

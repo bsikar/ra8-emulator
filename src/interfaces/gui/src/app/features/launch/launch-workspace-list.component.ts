@@ -52,6 +52,15 @@ import { LaunchIconComponent } from './launch-icons.component';
 
                 <button
                   type="button"
+                  class="ws-open-btn"
+                  [attr.data-testid]="'workspace-open-' + item.id"
+                  (click)="$event.stopPropagation(); openWorkspace.emit(item)"
+                >
+                  Open
+                </button>
+
+                <button
+                  type="button"
                   class="icon-btn"
                   [class.is-pinned]="item.pinned"
                   [attr.aria-label]="item.pinned ? 'Unpin ' + item.name : 'Pin ' + item.name"
@@ -114,10 +123,6 @@ import { LaunchIconComponent } from './launch-icons.component';
 
           <div class="empty-footer">
             <p class="es-subline drop-hint">Drop .elf, .board, or .tar.gz anywhere to begin.</p>
-            <div class="empty-actions">
-              <button type="button" class="es-ghost-link" (click)="openArtifact.emit()">Open Workspace</button>
-              <button type="button" class="es-ghost-link" (click)="createWorkspace.emit()">+ New Workspace</button>
-            </div>
           </div>
         </div>
       }

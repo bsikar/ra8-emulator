@@ -53,7 +53,7 @@
 
       @if (workspace.hasWorkspaceCap()) {
         <div class="dir-meta">
-          <span class="es-meta mono">{{ currentDir() }}</span>
+          <span class="es-meta mono">{{ isRootDir() ? 'Workspace root' : currentDir() }}</span>
           <button type="button" class="es-ghost-link" data-testid="open-refresh-btn" (click)="refreshDirectory()">Refresh</button>
         </div>
       } @else {
@@ -66,7 +66,7 @@
         <div class="section-head">
           <app-section-kicker label="WORKSPACE DIRECTORY" />
           <span class="es-meta">
-            {{ workspace.hasWorkspaceCap() ? 'CAP_WORKSPACE READY' : 'OFFLINE / NO --WORKSPACE' }}
+            {{ workspace.hasWorkspaceCap() ? 'Workspace Ready' : 'Offline' }}
           </span>
         </div>
 
@@ -102,8 +102,20 @@
           </div>
         } @else {
           <div class="empty-note" data-testid="open-no-workspace-cap">
-            Connect to an emulator daemon started with <span class="mono">--workspace &lt;dir&gt;</span> to browse
-            remote files, or select a local <span class="mono">.elf</span> / <span class="mono">.board</span> file above.
+            <p>
+              Connect to an emulator daemon started with <span class="mono">--workspace &lt;dir&gt;</span> to browse
+              remote files, or select a local <span class="mono">.elf</span> / <span class="mono">.board</span> file above.
+            </p>
+            <button
+              type="button"
+              class="open-submit-btn"
+              style="margin-top: 10px"
+              data-testid="open-connect-btn"
+              [disabled]="rpc.connectionState() === 'connecting'"
+              (click)="connectTargetHost()"
+            >
+              <span>{{ rpc.connectionState() === 'connecting' ? 'Connecting...' : 'Connect to ' + (wsUrl() || 'ws://127.0.0.1:4567') }}</span>
+            </button>
           </div>
         }
 
@@ -238,6 +250,21 @@
             <span>Run to <span class="mono">main</span> after load (unchecked = halt at reset)</span>
           </label>
         </div>
+
+        @if (stagedElf() || stagedBoard()) {
+          <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
+            <button
+              type="button"
+              class="open-submit-btn"
+              data-testid="open-inspector-load-btn"
+              [disabled]="!canSubmit()"
+              (click)="openStagedArtifact()"
+            >
+              <app-launch-icon name="arrow-right" [size]="14" />
+              <span>{{ opening() ? 'Loading...' : stagedElf() ? 'Load & Debug ELF' : 'Apply Board Profile' }}</span>
+            </button>
+          </div>
+        }
 
         @if (board.uploadProgress(); as prog) {
           <div class="upload-bar-wrap" data-testid="open-upload-progress">
