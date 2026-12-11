@@ -43,7 +43,7 @@ describe('OfflineElfBufferStore', () => {
     const buffer = TestBed.inject(OfflineElfBufferStore);
 
     let probeAttempts = 0;
-    const connectSpy = vi.spyOn(rpc, 'connect').mockImplementation(async (url) => {
+    const connectSpy = vi.spyOn(rpc, 'connect').mockImplementation(async (url = rpc.serverUrl()) => {
       probeAttempts += 1;
       if (probeAttempts < 3) return false;
       rpc.serverUrl.set(url);
