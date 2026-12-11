@@ -47,6 +47,8 @@ const session_seek = @import("seek.zig");
 const session_set_var = @import("set_var.zig");
 const session_source_line = @import("source_line.zig");
 const session_stack = @import("stack.zig");
+const shell = @import("../shell.zig");
+const shell_wire = @import("../shell_wire.zig");
 const targets = @import("../targets.zig");
 const targets_wire = @import("../targets_wire.zig");
 const trace_feed = @import("trace_feed.zig");
@@ -141,7 +143,7 @@ const session_routes = .{
 };
 
 pub const routes = session_routes ++ lifecycle.routes ++ workspace.routes ++ build.routes ++ project.routes ++
-    artifact_handlers.routes ++ targets.routes;
+    artifact_handlers.routes ++ targets.routes ++ shell.routes;
 
 pub const Server = rpc.Server(Context, proto.max_payload, routes);
 
@@ -170,6 +172,7 @@ pub const Host = struct {
         if (context.project != null) caps |= project_wire.capability;
         if (context.artifacts != null) caps |= artifact_wire.capability;
         if (context.targets != null) caps |= targets_wire.capability;
+        if (context.shell_manager != null) caps |= shell_wire.capability;
 
         return .{ .server = Server.init(wire, rx, context, caps) };
     }
@@ -221,6 +224,7 @@ pub fn pumpFeeds(context: *Context, server: anytype, tx: []u8) !void {
     try build.pump(context, server, tx);
     try targets.pump(context, server, tx);
     try workspace_watch.pump(context, server, tx);
+    try shell.pump(context, server, tx);
     if (context.session == null) return;
     try uart_feed.pump(context, server, tx);
     try lcd_feed.pump(context, server, tx);

@@ -17,6 +17,7 @@ pub const profiles = @import("profiles.zig");
 pub const project = @import("project/root.zig");
 pub const read = @import("read.zig");
 pub const session_files = @import("session_files.zig");
+pub const shell = @import("shell/root.zig");
 pub const sock = @import("sock/sock.zig");
 pub const socket_flags = @import("socket_flags.zig");
 pub const stops = @import("stops.zig");

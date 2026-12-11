@@ -108,6 +108,7 @@ pub const Context = struct {
     workspace_sync: ?WorkspaceSync = null,
     workspace_watches: workspace_watch.Table = .{},
     build_runner: ?*host.build.Runner = null,
+    shell_manager: ?*host.shell.Manager = null,
     build_id: u64 = 0,
     build_completion_sent: bool = false,
     /// Holds read_memory replies; its length caps one read.

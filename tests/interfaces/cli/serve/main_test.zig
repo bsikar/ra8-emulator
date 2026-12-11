@@ -80,6 +80,9 @@ test "serve composes unified IDE daemon flags together and without a startup ELF
     try std.testing.expectEqualStrings("spool", parsed.artifacts_root.?);
     try std.testing.expectEqualStrings("hist", parsed.history.?);
     try std.testing.expect(parsed.folded);
+
+    const with_shell = cli.parse(&.{ "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--allow-shell" }).?;
+    try std.testing.expect(with_shell.allow_shell);
 }
 
 test "serve accepts --workspace and --listen and other options in any order" {
