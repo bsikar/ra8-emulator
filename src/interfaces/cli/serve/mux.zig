@@ -249,8 +249,8 @@ fn fanoutPoll(ctx: *anyopaque) usize {
     return state.peers[ctrl_idx].conn.transport().poll();
 }
 
-fn cloneObserverCtx(master: *const served.Context) served.Context {
-    var out = master.*;
+fn cloneObserverCtx(ctrl: *const served.Context) served.Context {
+    var out = ctrl.*;
     out.read_only = true;
     out.pending = null;
     out.session_change_pending = false;
