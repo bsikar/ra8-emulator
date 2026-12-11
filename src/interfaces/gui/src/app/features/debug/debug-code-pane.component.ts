@@ -292,15 +292,21 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
   }
 
   private async armBreakpointTarget(raw: string): Promise<void> {
+    const core = this.debug.activeCore();
     const addr = parseHexAddress(raw);
-    if (addr !== null) await this.debug.toggleBreakpoint(addr, this.debug.activeCore(), formatHex32(addr));
-    else await this.debug.addNamedBreakpoint(raw, this.debug.activeCore());
+    if (addr !== null) {
+      const norm = (addr & ~1) >>> 0;
+      const exists = this.debug.allBreakpoints().some((b) => !b.deferred && b.core === core && ((b.address & ~1) >>> 0) === norm);
+      if (exists) { this.rpc.pushToast(`Breakpoint already set at ${formatHex32(norm)}`); return; }
+      await this.debug.toggleBreakpoint(addr, core, formatHex32(addr));
+    } else await this.debug.addNamedBreakpoint(raw, core);
   }
 
   private resolveJumpTarget(raw: string): number | null {
     const addr = parseHexAddress(raw);
     if (addr !== null) return addr;
-    const sym = this.symbolOptions().find((s) => s.name === raw);
+    const allSyms = this.debug.activeCore() === Core.Cpu1 ? this.board.cpu1ElfSymbols() : this.board.cpu0ElfSymbols();
+    const sym = allSyms.find((s) => s.name === raw);
     return sym ? sym.address >>> 0 : null;
   }
 

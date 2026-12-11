@@ -49,6 +49,7 @@ export class DebugStore {
   public readonly cpu0Breakpoints = this.points.cpu0Breakpoints;
   public readonly cpu1Breakpoints = this.points.cpu1Breakpoints;
   public readonly deferredBreakpoints = this.points.deferredBreakpoints;
+  public readonly disabledBreakpoints = this.points.disabledBreakpoints;
   public readonly watchpoints = this.points.watchpoints;
   public readonly allBreakpoints = this.points.allBreakpoints;
 
@@ -79,6 +80,7 @@ export class DebugStore {
 
   private resetView(): void {
     this.activeCore.set(Core.Cpu0);
+    this.execution.activeCore.set(Core.Cpu0);
     this.selectedFrameIndex.set(0);
     this.cpu0Registers.set({}); this.cpu1Registers.set({});
     this.cpu0PrevRegisters.set({}); this.cpu1PrevRegisters.set({});
@@ -104,6 +106,7 @@ export class DebugStore {
 
   public async selectCore(core: Core): Promise<void> {
     this.activeCore.set(core);
+    this.execution.activeCore.set(core);
     this.selectedFrameIndex.set(0);
     if (!this.rpc.isConnected() || !this.rpc.sessionLoaded()) return;
     await Promise.all([
@@ -260,6 +263,10 @@ export class DebugStore {
   public toggleBreakpoint(address: number, core: Core = this.activeCore(), label?: string): Promise<boolean> {
     return this.points.toggleBreakpoint(address, core, label);
   }
+  public disableBreakpoint(bp: BreakpointEntry): Promise<boolean> { return this.points.disableBreakpoint(bp); }
+  public enableBreakpoint(bp: BreakpointEntry): Promise<boolean> { return this.points.enableBreakpoint(bp); }
+  public dropDisabledBreakpoint(bp: BreakpointEntry): void { this.points.dropDisabledBreakpoint(bp); }
+  public removeBreakpoint(bp: BreakpointEntry): Promise<boolean> { return this.points.removeBreakpoint(bp); }
 
   public addNamedBreakpoint(name: string, core: Core = this.activeCore()): Promise<NamedPointResult | null> {
     return this.points.addNamedBreakpoint(name, core);

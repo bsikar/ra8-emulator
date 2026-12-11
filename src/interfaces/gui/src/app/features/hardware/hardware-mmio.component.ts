@@ -196,6 +196,7 @@ export class HardwareMmioComponent {
     const val = Number.parseInt((event.target as HTMLSelectElement).value, 10);
     const core = val === Core.Cpu1 ? Core.Cpu1 : Core.Cpu0;
     this.activeCore.set(core);
+    this.rawDump.set('');
     const blk = this.hil.selectedPeriphBlock();
     if (blk) void this.hil.selectPeriphBlock(blk, core);
   }

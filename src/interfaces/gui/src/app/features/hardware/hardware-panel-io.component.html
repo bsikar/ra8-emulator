@@ -28,13 +28,13 @@
           <option value="swipe">Swipe</option>
           <option value="long_press">Longpress</option>
         </select>
-        <select class="es-select mono" aria-label="Adaptive LCD rate" data-testid="hardware-lcd-rate" [value]="adaptiveMode()" (change)="onRateChange($event)">
+        <select class="es-select mono" aria-label="Adaptive LCD rate" data-testid="hardware-lcd-rate" [value]="adaptiveMode()" [disabled]="rpc.observeOnly()" (change)="onRateChange($event)">
           <option value="slow_0_1x">0.1x · Every Frame</option>
           <option value="rate_1x">1x · 60 Hz</option>
           <option value="rate_100x">100x · 15 Hz</option>
           <option value="rate_max">Max · 5 Hz</option>
         </select>
-        <button type="button" class="mini-btn" data-testid="hardware-save-png-btn" (click)="savePng()">Save PNG</button>
+        <button type="button" class="mini-btn" data-testid="hardware-save-png-btn" [disabled]="frames().length === 0 && board.lcdFrames() === 0" (click)="savePng()">Save PNG</button>
       </div>
 
       <div class="ctrl-row">
