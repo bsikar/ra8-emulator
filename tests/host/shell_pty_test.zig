@@ -1,7 +1,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
-const shell = @import("ra8_host").shell;
+const shell = @import("ra8").host.shell;
 
 test "host shell manager spawns interactive pty and streams command output on linux" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
@@ -36,7 +36,7 @@ test "host shell manager spawns interactive pty and streams command output on li
                 },
             }
         }
-        if (!saw_marker or !saw_exit) std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch {};
+        if (!saw_marker or !saw_exit) std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch break;
     }
     try std.testing.expect(saw_marker);
     try std.testing.expect(saw_exit);
