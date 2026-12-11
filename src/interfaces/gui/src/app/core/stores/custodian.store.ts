@@ -16,6 +16,37 @@ function parseIsoRemainingSeconds(expiresAt: string | undefined): number {
   return Math.max(0, Math.floor((ms - Date.now()) / 1000));
 }
 
+function normalizeBoardEntry(raw: CustodianBoardEntry): CustodianBoardEntry {
+  const boardId = raw.board_id ?? raw.BoardID ?? '';
+  const pascalLease = raw.Lease;
+  const lease: CustodianLeaseView | null = raw.lease ?? (pascalLease?.ID
+    ? {
+        board_id: boardId,
+        lease_id: pascalLease.ID,
+        generation: pascalLease.Generation ?? 0,
+        expires_at: pascalLease.ExpiresAt ?? '',
+        holder: pascalLease.Holder,
+      }
+    : null);
+  const waiters = (raw.waiters ?? raw.Queue ?? []).map((w) => ({
+    ...w,
+    waiter_id: w.waiter_id ?? w.id ?? w.ID,
+    who: w.who ?? w.owner ?? w.Holder,
+  }));
+  return {
+    ...raw,
+    board_id: boardId,
+    state: raw.state ?? raw.status ?? raw.Phase,
+    version: raw.version ?? raw.Version,
+    holder: lease?.holder ?? raw.holder ?? raw.owner,
+    lease_id: lease?.lease_id ?? raw.lease_id,
+    generation: lease?.generation ?? raw.generation,
+    expires_at: lease?.expires_at ?? raw.expires_at,
+    lease,
+    waiters,
+  };
+}
+
 @Injectable({ providedIn: 'root' })
 export class CustodianStore implements OnDestroy {
   private readonly rpc = inject(RpcConnectionStore);
@@ -76,7 +107,7 @@ export class CustodianStore implements OnDestroy {
     this.busy.set(true);
     try {
       const res = await client.custodianOverview(boardId);
-      const list = Array.isArray(res.boards) ? res.boards : [];
+      const list = Array.isArray(res.boards) ? res.boards.map(normalizeBoardEntry) : [];
       this.boards.set(list);
       this.syncActiveLeaseFromBoards(list);
       this.errorMessage.set(null);

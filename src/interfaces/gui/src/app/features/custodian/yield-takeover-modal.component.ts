@@ -88,11 +88,11 @@ import { CustodianStore } from '../../core/stores/custodian.store';
     .yt-modal { width: min(400px, 92vw); padding: 16px; border-radius: 8px; border: 1px solid var(--border-subtle, #30363d); background: var(--surface-1, #0d1117); color: var(--text-primary, #e6edf3); display: flex; flex-direction: column; gap: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5); }
     .yt-head { display: flex; justify-content: space-between; align-items: center; }
     .yt-title { font-size: 13px; font-weight: 600; }
-    .yt-board { font-size: 11px; color: var(--accent, #58a6ff); }
-    .yt-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
+    .yt-board { font-size: 12px; color: var(--accent, #58a6ff); }
+    .yt-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
     .yt-label { color: var(--text-muted, #8b949e); }
     .yt-check { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
-    .yt-error { color: #ffa198; font-size: 11px; padding: 6px 8px; border-radius: 4px; background: rgba(248, 81, 73, 0.12); }
+    .yt-error { color: #ffa198; font-size: 12px; padding: 6px 8px; border-radius: 4px; background: rgba(248, 81, 73, 0.12); }
     .yt-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
     .yt-confirm { height: 28px; padding: 0 14px; border-radius: 5px; border: 1px solid var(--accent, #58a6ff); background: var(--accent, #58a6ff); color: #0b0f14; font-size: 12px; font-weight: 600; cursor: pointer; }
     .yt-confirm:disabled { opacity: 0.5; cursor: not-allowed; }
