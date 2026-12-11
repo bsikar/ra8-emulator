@@ -21,6 +21,7 @@ import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
 import { loadActiveSessionObserve, loadActiveSessionWsUrl } from '../core/rpc/ws-connection-helpers';
 import { SearchEverywhereStore } from '../core/search/search-everywhere.store';
 import { BoardStore } from '../core/stores/board.store';
+import { CustodianStore } from '../core/stores/custodian.store';
 import { ExecutionStore } from '../core/stores/execution.store';
 import { PreferencesStore } from '../core/stores/preferences.store';
 import type { RecentElfEntry } from '../core/stores/recent-elf-db';
@@ -78,6 +79,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
   protected readonly workspaceEditor = inject(WorkspaceEditorStore);
   protected readonly explorer = inject(WorkspaceExplorerStore);
   protected readonly recentElf = inject(RecentElfStore);
+  protected readonly custodian = inject(CustodianStore);
   protected readonly prefs = inject(PreferencesStore);
   protected readonly cmdMode = inject(CommandModeStore);
   protected readonly searchEverywhere = inject(SearchEverywhereStore);
