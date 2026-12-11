@@ -339,6 +339,8 @@
   @defer (when dragActive()) {
     <app-drop-veil [visible]="dragActive()" />
   }
-  <app-lab-drawer />
+  @defer (when custodian.hasCustodianCap() && custodian.drawerOpen()) {
+    <app-lab-drawer />
+  }
   <app-toast-region />
 </div>
