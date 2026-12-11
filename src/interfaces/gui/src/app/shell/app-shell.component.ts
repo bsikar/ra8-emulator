@@ -18,6 +18,7 @@ import { CAP_ARTIFACTS, CAP_RECOVERY } from 'ra8-rpc-client';
 import { filter } from 'rxjs/operators';
 import { ExtensionStore } from '../core/extensions/extension.store';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
+import { loadActiveSessionWsUrl } from '../core/rpc/ws-connection-helpers';
 import { SearchEverywhereStore } from '../core/search/search-everywhere.store';
 import { BoardStore } from '../core/stores/board.store';
 import { ExecutionStore } from '../core/stores/execution.store';
@@ -189,17 +190,19 @@ export class AppShellComponent implements OnInit, OnDestroy {
     }
     void this.rpc.connectFromQuerySearch().then((url) => {
       if (url && this.rpc.isConnected()) { this.workspace.addSavedHost(url); return; }
-      if (!url && !this.rpc.isConnected() && typeof sessionStorage !== 'undefined') {
-        const saved = sessionStorage.getItem('ra8.activeWsUrl.v1');
-        if (saved) void this.rpc.connect(saved, true);
-      }
+      const saved = !url && !this.rpc.isConnected() ? loadActiveSessionWsUrl() : null;
+      if (saved) void this.rpc.connect(saved, true);
     });
+    if (typeof window !== 'undefined') {
+      const probe = () => { if (document.visibilityState === 'visible') void this.rpc.probeLiveness(); };
+      window.addEventListener('online', probe); document.addEventListener('visibilitychange', probe);
+      this.cleanups.push(() => { window.removeEventListener('online', probe); document.removeEventListener('visibilitychange', probe); });
+    }
   }
 
   public ngOnDestroy(): void {
     this.explorer.shellMounted.set(false);
-    for (const cleanup of this.cleanups) cleanup();
-    this.cleanups = [];
+    this.cleanups.forEach((fn) => fn()); this.cleanups = [];
   }
 
   protected onBeforeUnload(event: BeforeUnloadEvent): void {
