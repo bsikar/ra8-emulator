@@ -374,6 +374,7 @@ pub const MockServer = struct {
 };
 
 fn readBody(req: *std.http.Server.Request, out: []u8) []const u8 {
+    if (!req.head.method.requestHasBody()) return out[0..0];
     var transfer: [2048]u8 = undefined;
     const reader = req.readerExpectNone(&transfer);
     var used: usize = 0;

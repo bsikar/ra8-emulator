@@ -253,8 +253,18 @@ fn deleteChildConfined(dir: std.Io.Dir, io: std.Io, child_name: []const u8, next
     if (child_ver.kind == .missing) return;
     if (child_ver.kind == .directory) {
         try deleteTreeConfined(dir, io, child_name, next_depth);
-    } else {
-        // Unlinks files and symlinks directly without ever following a symlink target.
-        try dir.deleteFile(io, child_name);
+        return;
     }
+    try unlinkChild(dir, io, child_name, child_ver.kind == .symlink);
+}
+
+fn unlinkChild(dir: std.Io.Dir, io: std.Io, child_name: []const u8, is_symlink: bool) !void {
+    // Unlinks files and symlinks directly without ever following a symlink target.
+    dir.deleteFile(io, child_name) catch |err| {
+        if (err == error.IsDir and is_symlink) {
+            try dir.deleteDir(io, child_name);
+            return;
+        }
+        return err;
+    };
 }
