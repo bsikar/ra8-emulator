@@ -2,7 +2,7 @@ import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { Subject } from 'rxjs';
 import {
   type BuildEvent, type BuildStatus, CAP_ARTIFACTS, CAP_BUILD, CAP_PROJECT, CAP_RECOVERY,
-  CAP_SESSION_LIFECYCLE, CAP_SHELL, CAP_TARGETS, CAP_TRANSPORT, CAP_WORKSPACE, Core, DEFAULT_RPC_URL,
+  CAP_SESSION_LIFECYCLE, CAP_TARGETS, CAP_TRANSPORT, CAP_WORKSPACE, Core, DEFAULT_RPC_URL,
   DirtyRect, Hello, RA8RpcClient, SessionEvent, type ShellDataEvent, type ShellExitEvent, Stopped, type TargetProgressEvent, Topic,
   TraceEvent, TransportEvent, UartEvent, type WorkspaceChange,
 } from 'ra8-rpc-client';
