@@ -1,6 +1,4 @@
 //! Comptime route guard enforcing server-side read-only Observer restrictions.
-const std = @import("std");
-
 const handlers = @import("handlers.zig");
 const proto = @import("rpc.zig");
 
@@ -82,5 +80,5 @@ fn WrappedTuple(comptime T: type, comptime raw_routes: T) type {
         const id: u16 = entry[0];
         fields[i] = @TypeOf(.{ id, wrapHandler(id, entry[1]) });
     }
-    return std.meta.Tuple(&fields);
+    return @Tuple(&fields);
 }
