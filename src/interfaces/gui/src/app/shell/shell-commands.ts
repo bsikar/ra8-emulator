@@ -8,6 +8,10 @@ export interface ShellCommandDeps {
   openRecentElf: (entry: RecentElfEntry) => unknown;
   toggleFullScreen: () => unknown;
   toggleExplorer?: () => unknown;
+  toggleSidebar?: () => unknown;
+  toggleBottomDrawer?: () => unknown;
+  openConsoleDrawer?: () => unknown;
+  toggleRightAux?: () => unknown;
   newWorkspaceFile?: () => unknown;
   newWorkspaceFolder?: () => unknown;
   saveActiveEditorFile?: () => unknown;
@@ -54,9 +58,11 @@ export function buildShellCommandActions(
     { id: 'toggle-vim', label: 'Toggle Vim Keybindings', category: 'session', menu: 'edit', run: () => deps.toggleVim() },
 
     // View menu
-    { id: 'toggle-explorer', label: 'Toggle File Explorer', category: 'navigation', menu: 'view', shortcut: { mod: true, key: 'b' }, run: () => deps.toggleExplorer?.() },
-    { id: 'nav-launch', label: 'Go to Launch', category: 'navigation', menu: 'view', shortcut: { key: '1' }, run: () => deps.navigateByUrl('/launch') },
-    { id: 'nav-editor', label: 'Go to Editor', category: 'navigation', menu: 'view', run: () => deps.navigateByUrl('/editor') },
+    { id: 'toggle-explorer', label: 'Toggle Primary Side Bar', category: 'navigation', menu: 'view', shortcut: { mod: true, key: 'b' }, run: () => (deps.toggleSidebar ? deps.toggleSidebar() : deps.toggleExplorer?.()) },
+    { id: 'toggle-bottom-drawer', label: 'Toggle Bottom Drawer', category: 'navigation', menu: 'view', shortcut: { mod: true, key: 'j' }, run: () => deps.toggleBottomDrawer?.() },
+    { id: 'toggle-right-aux', label: 'Toggle Right Aux Panel', category: 'navigation', menu: 'view', shortcut: { mod: true, alt: true, key: 'b' }, run: () => deps.toggleRightAux?.() },
+    { id: 'nav-launch', label: 'Show Start Page', category: 'navigation', menu: 'view', run: () => deps.navigateByUrl('/launch') },
+    { id: 'nav-editor', label: 'Go to Editor', category: 'navigation', menu: 'view', shortcut: { key: '1' }, run: () => deps.navigateByUrl('/editor') },
     { id: 'nav-debug', label: 'Go to Debug', category: 'navigation', menu: 'view', shortcut: { key: '2' }, run: () => deps.navigateByUrl('/debug') },
     { id: 'nav-hw', label: 'Go to Hardware', category: 'navigation', menu: 'view', shortcut: { key: '3' }, run: () => deps.navigateByUrl('/hardware') },
     { id: 'nav-rewind', label: 'Go to Rewind', category: 'navigation', menu: 'view', shortcut: { key: '4' }, run: () => deps.navigateByUrl('/rewind') },
@@ -72,7 +78,7 @@ export function buildShellCommandActions(
     { id: 'exec-reset', label: 'Reset Target', category: 'execution', menu: 'run', isEnabled: (c) => canExecute(c), run: () => deps.resetTarget?.() },
 
     // Terminal & Help menus
-    { id: 'nav-console', label: 'Go to Console', category: 'navigation', menu: 'terminal', shortcut: { key: '6' }, run: () => deps.navigateByUrl('/console') },
+    { id: 'nav-console', label: 'Open Console Drawer', category: 'navigation', menu: 'terminal', shortcut: { key: '6' }, run: () => (deps.openConsoleDrawer ? deps.openConsoleDrawer() : deps.navigateByUrl('/console')) },
     { id: 'open-help', label: 'Keyboard & Transport Help', category: 'help', menu: 'help', run: () => deps.openHelp() },
   ];
 
@@ -91,4 +97,17 @@ export function buildShellCommandActions(
   }));
 
   return [...base, ...recentActions, ...dynamic];
+}
+
+export function activityForWorkbenchRoute(
+  url: string
+): 'explorer' | 'debug' | 'hardware' | 'rewind' | 'profile' | 'targets' | null {
+  const path = (url || '').split('?')[0]?.split('#')[0] ?? '';
+  if (path.startsWith('/editor')) return 'explorer';
+  if (path.startsWith('/debug')) return 'debug';
+  if (path.startsWith('/hardware')) return 'hardware';
+  if (path.startsWith('/rewind')) return 'rewind';
+  if (path.startsWith('/profile')) return 'profile';
+  if (path.startsWith('/connect')) return 'targets';
+  return null;
 }

@@ -1,0 +1,68 @@
+:host {
+  display: flex;
+  flex-shrink: 0;
+  width: 44px;
+  height: 100%;
+  background: var(--es-chrome);
+  border-right: 1px solid var(--es-border);
+}
+
+.ab-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 100%;
+  padding: 6px 0;
+}
+
+.ab-top,
+.ab-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.ab-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--es-text-muted);
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease;
+}
+
+.ab-btn:hover {
+  color: var(--es-text-secondary);
+  background: var(--es-interactive);
+}
+
+.ab-btn.is-active {
+  color: var(--es-text-primary);
+}
+
+.ab-btn.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  background: var(--es-signal-cursor);
+  border-radius: 0 2px 2px 0;
+}
+
+@media (pointer: coarse) {
+  .ab-btn {
+    min-height: 44px;
+  }
+}

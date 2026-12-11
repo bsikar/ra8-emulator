@@ -1,57 +1,336 @@
-.es-shell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: var(--es-canvas); color: var(--es-text-primary); overflow: hidden; overflow-x: clip; }
-.es-topbar, .es-statusbar { background: var(--es-chrome-alpha); backdrop-filter: blur(16px); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.es-topbar { min-height: var(--es-topbar-height); padding: env(safe-area-inset-top, 0px) max(18px, env(safe-area-inset-right, 0px)) 0 max(18px, env(safe-area-inset-left, 0px)); border-bottom: 1px solid var(--es-rule-chrome); z-index: 30; }
-.es-statusbar { min-height: var(--es-statusbar-height); padding: 0 max(24px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(24px, env(safe-area-inset-left, 0px)); border-top: 1px solid var(--es-rule-chrome); color: var(--es-text-muted); font-size: 12px; }
-.topbar-left, .topbar-right, .menu-strip, .view-strip { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.topbar-right { flex-shrink: 0; }
-.status-left, .status-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
-@media (display-mode: window-controls-overlay) {
-  .es-topbar { -webkit-app-region: drag; app-region: drag; min-height: max(var(--es-topbar-height), env(titlebar-area-height, 0px)); padding-left: max(18px, env(titlebar-area-x, 0px)); padding-right: max(18px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))); }
-  .es-topbar button, .es-topbar a, .es-topbar input, .es-topbar select, .menu-dropdown { -webkit-app-region: no-drag; app-region: no-drag; }
+.es-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  max-width: 100vw;
+  background: var(--es-canvas);
+  color: var(--es-text-primary);
+  overflow: hidden;
+  overflow-x: clip;
 }
-.menu-wrap { position: relative; }
-.menu-trigger, .view-link { display: inline-flex; align-items: center; min-height: 26px; border: 0; border-bottom: 1px solid transparent; background: transparent; color: var(--es-text-secondary); font-size: 12px; text-decoration: none; padding: 4px 2px; cursor: pointer; white-space: nowrap; }
-.menu-trigger:hover, .view-link:hover, .view-link.is-active, .menu-trigger.is-open, .explorer-toggle.is-active { color: var(--es-text-primary); }
-.view-link.is-active, .explorer-toggle.is-active { border-bottom-color: var(--es-signal-cursor); }
-.topbar-sep { width: 1px; height: 14px; background: var(--es-border); flex-shrink: 0; }
-.menu-dropdown { position: absolute; top: 30px; left: 0; min-width: 270px; max-height: calc(100dvh - 56px); overflow-y: auto; background: var(--es-container); border: 1px solid var(--es-border); border-radius: var(--es-radius-md); padding: 4px 0; z-index: 50; }
-.dropdown-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 12px; border: 0; background: transparent; color: var(--es-text-secondary); font-size: 12px; text-align: left; white-space: nowrap; cursor: pointer; }
-.dropdown-item:hover:not(:disabled) { background: var(--es-interactive); color: var(--es-text-primary); }
-.dropdown-item:disabled { opacity: 0.4; cursor: not-allowed; }
-.menu-divider { height: 1px; margin: 4px 0; background: var(--es-divider); }
-.menu-subhead { padding: 4px 12px 2px; }
-.dropdown-empty { padding: 6px 12px; font-size: 12px; color: var(--es-text-muted); }
-.recent-elf-item { max-width: 280px; }
-.recent-elf-name, .vim-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmd-trigger { font-size: 12px; white-space: nowrap; flex-shrink: 0; }
-@media (max-width: 1180px) {
-  .es-topbar { padding: env(safe-area-inset-top, 0px) 10px 0; gap: 8px; }
-  .topbar-left, .topbar-right, .menu-strip, .view-strip { gap: 6px; }
-  .cmd-label { display: none; }
-  .es-explorer-pane { max-width: 200px; }
+
+.wb-workspace {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--es-canvas);
 }
-@media (max-width: 960px) {
-  .menu-strip { display: none; }
-  .topbar-left { overflow-x: auto; scrollbar-width: none; }
+
+.wb-sidebar {
+  flex-shrink: 0;
+  height: 100%;
+  min-height: 0;
+  border-right: 1px solid var(--es-border);
+  background: var(--es-chrome);
+  overflow: hidden;
 }
-@media (max-width: 768px) {
-  .es-explorer-pane { position: absolute; top: 0; bottom: 0; left: 0; z-index: 25; max-width: min(260px, 82vw); box-shadow: 8px 0 24px rgba(0, 0, 0, 0.45); }
+
+.wb-sidebar.is-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 44px;
+  z-index: 25;
+  box-shadow: 8px 0 24px rgba(0, 0, 0, 0.45);
 }
+
+.wb-sidebar.is-mobile-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(280px, 84vw);
+  z-index: 25;
+  box-shadow: 8px 0 24px rgba(0, 0, 0, 0.45);
+}
+
+.wb-sidebar-handle {
+  width: 4px;
+  margin: 0 -2px;
+  cursor: col-resize;
+  z-index: 8;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.wb-sidebar-handle:hover {
+  background: rgba(184, 196, 217, 0.22);
+}
+
+.wb-center-column {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.wb-center-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.wb-bottom-drawer {
+  flex-shrink: 0;
+  min-height: 120px;
+  max-height: 70vh;
+  border-top: 1px solid var(--es-border);
+  background: var(--es-chrome);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.wb-bottom-drawer.is-short-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: min(320px, 78%);
+  z-index: 24;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.wb-bottom-drawer.is-mobile-drawer {
+  position: absolute;
+  inset: 0;
+  max-height: none;
+  z-index: 22;
+}
+
+.wb-drawer-strip {
+  flex-shrink: 0;
+  height: 28px;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  border-top: 1px solid var(--es-border);
+  background: var(--es-chrome);
+  font-size: 12px;
+}
+
+.wb-drawer-strip-label {
+  color: var(--es-text-secondary);
+  text-transform: uppercase;
+}
+
+.wb-drawer-strip-actions,
+.wb-short-overlay-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.wb-short-overlay-bar {
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--es-divider);
+}
+
+.wb-right-aux {
+  width: 300px;
+  flex-shrink: 0;
+  height: 100%;
+  min-height: 0;
+  border-left: 1px solid var(--es-border);
+  background: var(--es-chrome);
+  overflow: auto;
+}
+
+.wb-right-aux.is-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  z-index: 25;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
+}
+
+.wb-right-aux.is-mobile-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: min(320px, 90vw);
+  z-index: 25;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
+}
+
+.wb-overlay-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(11, 14, 21, 0.55);
+  z-index: 20;
+}
+
+.wb-mobile-nav {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-around;
+  min-height: calc(48px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid var(--es-rule-chrome);
+  background: var(--es-chrome-alpha);
+  backdrop-filter: blur(16px);
+  flex-shrink: 0;
+}
+
+.wb-mobile-btn {
+  flex: 1;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-top: 2px solid transparent;
+  background: transparent;
+  color: var(--es-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.wb-mobile-btn.is-active {
+  color: var(--es-text-primary);
+  border-top-color: var(--es-signal-cursor);
+}
+
+.wb-mobile-more-sheet {
+  position: fixed;
+  right: 8px;
+  bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  min-width: 210px;
+  background: var(--es-container);
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius-md);
+  padding: 4px 0;
+  z-index: 45;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.wb-more-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--es-text-secondary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-more-item:hover {
+  background: var(--es-interactive);
+  color: var(--es-text-primary);
+}
+
+.es-statusbar {
+  background: var(--es-chrome-alpha);
+  backdrop-filter: blur(16px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--es-statusbar-height);
+  padding: 0 max(24px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(24px, env(safe-area-inset-left, 0px));
+  border-top: 1px solid var(--es-rule-chrome);
+  color: var(--es-text-muted);
+  font-size: 12px;
+}
+
+.status-left,
+.status-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.status-sep {
+  color: var(--es-border-strong);
+}
+
+.vim-badge {
+  border: 1px solid transparent;
+  border-radius: var(--es-radius-sm);
+  background: transparent;
+  color: var(--es-text-muted);
+  font-size: 12px;
+  padding: 1px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vim-badge:hover,
+.vim-badge.is-enabled {
+  color: var(--es-text-primary);
+}
+
+.vim-badge.is-enabled {
+  border-color: var(--es-border-strong);
+  background: var(--es-container);
+}
+
+.vim-ex-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--es-text-primary);
+  font-size: 12px;
+}
+
+.vim-ex-input {
+  width: 200px;
+  border: 0;
+  border-bottom: 1px solid var(--es-signal-cursor);
+  background: transparent;
+  color: var(--es-text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+.vim-msg {
+  font-size: 12px;
+  color: var(--es-text-kicker);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vim-msg.is-fault {
+  color: var(--es-signal-fault);
+}
+
+.gear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--es-icon-footer);
+  padding: 4px;
+  cursor: pointer;
+}
+
+.gear-btn:hover {
+  color: var(--es-text-primary);
+}
+
 @media (pointer: coarse) {
-  .menu-trigger, .view-link, .dropdown-item, .gear-btn { min-height: 44px; }
+  .gear-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
-.es-main { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; overflow: hidden; background: var(--es-canvas); }
-.es-explorer-pane { flex-shrink: 0; height: 100%; min-height: 0; border-right: 1px solid var(--es-border); background: var(--es-chrome); overflow: hidden; }
-.es-explorer-handle { width: 4px; margin: 0 -2px; cursor: col-resize; z-index: 8; background: transparent; flex-shrink: 0; }
-.es-explorer-handle:hover { background: rgba(184, 196, 217, 0.22); }
-.es-route-host { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
-.status-sep { color: var(--es-border-strong); }
-.vim-badge { border: 1px solid transparent; border-radius: var(--es-radius-sm); background: transparent; color: var(--es-text-muted); font-size: 12px; padding: 1px 6px; cursor: pointer; white-space: nowrap; }
-.vim-badge:hover, .vim-badge.is-enabled { color: var(--es-text-primary); }
-.vim-badge.is-enabled { border-color: var(--es-border-strong); background: var(--es-container); }
-.vim-ex-wrap { display: inline-flex; align-items: center; gap: 2px; color: var(--es-text-primary); font-size: 12px; }
-.vim-ex-input { width: 200px; border: 0; border-bottom: 1px solid var(--es-signal-cursor); background: transparent; color: var(--es-text-primary); font-size: 12px; outline: none; }
-.vim-msg { font-size: 12px; color: var(--es-text-kicker); }
-.vim-msg.is-fault { color: var(--es-signal-fault); }
-.gear-btn { display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--es-icon-footer); padding: 4px; cursor: pointer; }
-.gear-btn:hover { color: var(--es-text-primary); }

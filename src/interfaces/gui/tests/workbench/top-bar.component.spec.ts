@@ -1,0 +1,97 @@
+import { TestBed } from '@angular/core/testing';
+import { Router, provideRouter } from '@angular/router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appRoutes } from '../../src/app/app.routes';
+import { RpcConnectionStore } from '../../src/app/core/rpc/rpc-connection.store';
+import { BoardStore } from '../../src/app/core/stores/board.store';
+import { ExecutionStore } from '../../src/app/core/stores/execution.store';
+import { CommandModeStore } from '../../src/app/shell/command-mode.store';
+import { TopBarComponent } from '../../src/app/workbench/top-bar/top-bar.component';
+import { WorkbenchLayoutStore } from '../../src/app/workbench/workbench-layout.store';
+
+describe('TopBarComponent', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('routes target chip to /open without an ELF and emits popover toggle when an ELF is loaded', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
+    const router = TestBed.inject(Router);
+    const navSpy = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+    const board = TestBed.inject(BoardStore);
+
+    const fixture = TestBed.createComponent(TopBarComponent);
+    let popoverToggles = 0;
+    fixture.componentInstance.toggleConnectionPopover.subscribe(() => {
+      popoverToggles += 1;
+    });
+    fixture.autoDetectChanges(true);
+    await fixture.whenStable();
+
+    const el: HTMLElement = fixture.nativeElement;
+    const chip = el.querySelector('[data-testid="topbar-target-chip"]') as HTMLButtonElement;
+    expect(chip.textContent).toContain('No ELF');
+    chip.click();
+    expect(navSpy).toHaveBeenCalledWith('/open');
+    expect(popoverToggles).toBe(0);
+
+    board.cpu0ElfName.set('firmware.elf');
+    await fixture.whenStable();
+    expect(chip.textContent).toContain('firmware.elf');
+    chip.click();
+    expect(popoverToggles).toBe(1);
+  });
+
+  it('binds execution buttons to ExecutionStore and panel toggles to WorkbenchLayoutStore', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
+    const rpc = TestBed.inject(RpcConnectionStore);
+    const execution = TestBed.inject(ExecutionStore);
+    const layout = TestBed.inject(WorkbenchLayoutStore);
+    const cmdMode = TestBed.inject(CommandModeStore);
+
+    const runSpy = vi.spyOn(execution, 'run').mockResolvedValue();
+    const stepOverSpy = vi.spyOn(execution, 'stepOver').mockResolvedValue();
+    const resetSpy = vi.spyOn(execution, 'resetImage').mockResolvedValue();
+
+    const fixture = TestBed.createComponent(TopBarComponent);
+    fixture.autoDetectChanges(true);
+    await fixture.whenStable();
+    const el: HTMLElement = fixture.nativeElement;
+
+    const runBtn = el.querySelector('[data-testid="topbar-run-toggle"]') as HTMLButtonElement;
+    const stepBtn = el.querySelector('[data-testid="topbar-step-over"]') as HTMLButtonElement;
+    const resetBtn = el.querySelector('[data-testid="topbar-reset"]') as HTMLButtonElement;
+    expect(runBtn.disabled).toBe(true);
+    expect(stepBtn.disabled).toBe(true);
+    expect(resetBtn.disabled).toBe(true);
+
+    rpc.connectionState.set('connected');
+    rpc.sessionLoaded.set(true);
+    await fixture.whenStable();
+    expect(runBtn.disabled).toBe(false);
+    expect(stepBtn.disabled).toBe(false);
+    expect(resetBtn.disabled).toBe(false);
+
+    runBtn.click();
+    stepBtn.click();
+    resetBtn.click();
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    expect(stepOverSpy).toHaveBeenCalledTimes(1);
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+
+    rpc.setObserveOnly(true);
+    await fixture.whenStable();
+    expect(runBtn.disabled).toBe(true);
+
+    const prevDrawer = layout.bottomDrawerOpen();
+    (el.querySelector('[data-testid="toggle-drawer-btn"]') as HTMLButtonElement).click();
+    expect(layout.bottomDrawerOpen()).toBe(!prevDrawer);
+
+    (el.querySelector('[data-testid="command-palette-trigger"]') as HTMLButtonElement).click();
+    expect(cmdMode.paletteOpen()).toBe(true);
+  });
+});

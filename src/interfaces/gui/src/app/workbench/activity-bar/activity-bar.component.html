@@ -1,0 +1,78 @@
+<aside class="ab-bar" aria-label="Activity bar" data-testid="activity-bar">
+  <div class="ab-top" role="toolbar" aria-label="Workbench views" aria-orientation="vertical">
+    @for (item of items(); track item.id; let idx = $index) {
+      <button
+        #activityBtn
+        type="button"
+        class="ab-btn"
+        [class.is-active]="layout.activeActivity() === item.id"
+        [attr.aria-current]="layout.activeActivity() === item.id ? 'page' : null"
+        [attr.aria-label]="item.label"
+        [title]="item.label"
+        [attr.tabindex]="idx === activeTabStopIndex() ? 0 : -1"
+        [attr.data-testid]="'activity-' + item.id"
+        (click)="selectItem(item, idx)"
+        (keydown)="onItemKeyDown($event, idx)"
+      >
+        @switch (item.id) {
+          @case ('explorer') {
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M4 4h7l2 2h7v14H4V4Z" stroke-linejoin="round" />
+              <path d="M8 12h8M8 16h5" stroke-linecap="round" />
+            </svg>
+          }
+          @case ('debug') {
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M9 9V7a3 3 0 0 1 6 0v2" stroke-linecap="round" />
+              <rect x="7" y="9" width="10" height="10" rx="5" />
+              <path d="M4 13h3M17 13h3M5 8l2.5 2M19 8l-2.5 2M5 18l2.5-2M19 18l-2.5-2" stroke-linecap="round" />
+            </svg>
+          }
+          @case ('hardware') {
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <rect x="6" y="6" width="12" height="12" rx="2" />
+              <rect x="9.5" y="9.5" width="5" height="5" rx="0.5" />
+              <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3" stroke-linecap="round" />
+            </svg>
+          }
+          @case ('rewind') {
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M3 3v5h5M12 7v5l3 2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          }
+          @case ('profile') {
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M3 12h4l3-7 4 14 3-7h4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          }
+          @case ('targets') {
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="12" cy="12" r="8" />
+              <circle cx="12" cy="12" r="3" />
+              <path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke-linecap="round" />
+            </svg>
+          }
+        }
+      </button>
+    }
+  </div>
+
+  <div class="ab-bottom">
+    <button
+      type="button"
+      class="ab-btn"
+      aria-label="Settings"
+      title="Settings"
+      data-testid="activity-settings-btn"
+      (click)="openSettings()"
+    >
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.1 7.1 0 0 0-1.63-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.61.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94L2.83 14.52a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.4.31.61.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.09.48 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z"
+          fill="currentColor"
+        />
+      </svg>
+    </button>
+  </div>
+</aside>

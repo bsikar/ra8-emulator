@@ -2,15 +2,32 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { Core } from 'ra8-rpc-client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appRoutes } from '../../src/app/app.routes';
 import { RpcConnectionStore } from '../../src/app/core/rpc/rpc-connection.store';
 import { BoardStore } from '../../src/app/core/stores/board.store';
 import { RecentElfRepository } from '../../src/app/core/stores/recent-elf-db';
 import { RECENT_ELF_REPOSITORY, RecentElfStore } from '../../src/app/core/stores/recent-elf.store';
 import { AppShellComponent } from '../../src/app/shell/app-shell.component';
+import { WorkbenchLayoutStore } from '../../src/app/workbench/workbench-layout.store';
 
 describe('AppShellComponent and lazy router', () => {
-  it('renders anonymous Editorial Slate chrome with no fake window dots and no brand wordmarks', async () => {
+  const originalWidth = window.innerWidth;
+  const originalHeight = window.innerHeight;
+
+  beforeEach(() => {
+    localStorage.clear();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 900 });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalWidth });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: originalHeight });
+    localStorage.clear();
+  });
+
+  it('renders Editorial Slate workbench chrome with Activity Bar and Top Bar', async () => {
     TestBed.configureTestingModule({
       providers: [provideRouter(appRoutes)],
     });
@@ -22,10 +39,11 @@ describe('AppShellComponent and lazy router', () => {
     expect(el.querySelectorAll('[data-testid="window-dot"]').length).toBe(0);
     expect(el.textContent).not.toMatch(/obsidian|ra8 workbench/i);
     expect(el.querySelector('[data-testid="shell-topbar"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="activity-bar"]')).toBeTruthy();
     expect(el.querySelector('[data-testid="shell-statusbar"]')).toBeTruthy();
   });
 
-  it('navigates across lazy routes via RouterTestingHarness', async () => {
+  it('navigates across lazy routes and handles /console as a drawer intent', async () => {
     TestBed.configureTestingModule({
       providers: [provideRouter(appRoutes)],
     });
@@ -35,8 +53,11 @@ describe('AppShellComponent and lazy router', () => {
     await harness.navigateByUrl('/debug');
     expect(harness.routeNativeElement?.textContent).toContain('CORE REGISTERS');
 
+    const layout = TestBed.inject(WorkbenchLayoutStore);
     await harness.navigateByUrl('/console');
-    expect(harness.routeNativeElement?.textContent).toContain('UART SERIAL STREAM');
+    expect(layout.bottomDrawerOpen()).toBe(true);
+    expect(layout.bottomDrawerTab()).toBe('console');
+    expect(harness.routeNativeElement?.textContent).toContain('CORE REGISTERS');
 
     await harness.navigateByUrl('/connect');
     expect(harness.routeNativeElement?.textContent).toContain('LIVE SESSIONS');
@@ -70,7 +91,6 @@ describe('AppShellComponent and lazy router', () => {
   });
 
   it('wires Vim statusbar pill, settings toggle, :ex prompt, and Extensions shortcut', async () => {
-    localStorage.clear();
     TestBed.configureTestingModule({
       providers: [provideRouter(appRoutes)],
     });
@@ -86,7 +106,6 @@ describe('AppShellComponent and lazy router', () => {
     await fixture.whenStable();
     expect(vimBtn.textContent?.trim()).toBe('VIM: NORMAL');
 
-    // Open :ex prompt via keyboard
     window.dispatchEvent(new KeyboardEvent('keydown', { key: ':' }));
     await fixture.whenStable();
     const exInput = el.querySelector('[data-testid="vim-ex-input"]') as HTMLInputElement;
@@ -99,8 +118,7 @@ describe('AppShellComponent and lazy router', () => {
     expect(el.querySelector('[data-testid="extensions-sheet-dialog"]')).toBeTruthy();
   });
 
-  it('renders File > Open Recent entries and triggers Reload ELF via Ctrl+R and viewport drop', async () => {
-    localStorage.clear();
+  it('renders File > Open Recent entries and triggers Reload ELF via Ctrl+R', async () => {
     const repo = new RecentElfRepository(null);
     TestBed.configureTestingModule({
       providers: [provideRouter(appRoutes), { provide: RECENT_ELF_REPOSITORY, useValue: repo }],
@@ -143,6 +161,8 @@ describe('AppShellComponent and lazy router', () => {
     await fixture.whenStable();
 
     const el: HTMLElement = fixture.nativeElement;
+    (el.querySelector('[data-testid="topbar-menu-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
     (el.querySelector('[data-testid="menu-file"]') as HTMLButtonElement).click();
     fixture.detectChanges();
 
@@ -156,13 +176,16 @@ describe('AppShellComponent and lazy router', () => {
     expect(reloadCount).toBe(1);
   });
 
-  it('renders Run menu with execution controls, Explorer toggle button, and capabilities in Extensions sheet', async () => {
+  it('renders hamburger submenus, sidebar toggle, and panel keyboard shortcuts', async () => {
     TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
     const fixture = TestBed.createComponent(AppShellComponent);
     fixture.autoDetectChanges(true);
     await fixture.whenStable();
     const el: HTMLElement = fixture.nativeElement;
+    const layout = TestBed.inject(WorkbenchLayoutStore);
 
+    (el.querySelector('[data-testid="topbar-menu-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
     expect(el.querySelector('[data-testid="menu-run"]')).toBeTruthy();
     (el.querySelector('[data-testid="menu-run"]') as HTMLButtonElement).click();
     fixture.detectChanges();
@@ -175,14 +198,63 @@ describe('AppShellComponent and lazy router', () => {
     expect(el.querySelector('[data-testid="menuitem-exec-over"]')).toBeNull();
     expect(el.querySelector('[data-testid="menuitem-find-in-workspace"]')).toBeTruthy();
 
-    const toggleBtn = el.querySelector('[data-testid="explorer-toggle-btn"]') as HTMLButtonElement;
-    expect(toggleBtn).toBeTruthy();
-    toggleBtn.click();
-    await fixture.whenStable();
     expect(el.querySelector('[data-testid="workspace-explorer-panel"]')).toBeTruthy();
+    (el.querySelector('[data-testid="toggle-sidebar-btn"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="workspace-explorer-panel"]')).toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, cancelable: true }));
+    await fixture.whenStable();
+    expect(layout.sidebarOpen()).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, cancelable: true }));
+    await fixture.whenStable();
+    expect(layout.bottomDrawerOpen()).toBe(true);
+    expect(el.querySelector('[data-testid="bottom-drawer-host"]')).toBeTruthy();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, altKey: true, cancelable: true }));
+    await fixture.whenStable();
+    expect(layout.rightAuxOpen()).toBe(true);
+    expect(el.querySelector('[data-testid="right-aux-panel"]')).toBeTruthy();
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', ctrlKey: true, shiftKey: true, cancelable: true }));
     await fixture.whenStable();
     expect(el.querySelector('[data-testid="ext-capabilities-status"]')?.textContent).toContain('RPC CAPABILITIES');
+  });
+
+  it('adapts across 768-1279px overlay, height<640px collapsed strip, and <768px mobile nav', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 768 });
+    TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
+    const fixture = TestBed.createComponent(AppShellComponent);
+    fixture.autoDetectChanges(true);
+    await fixture.whenStable();
+    const el: HTMLElement = fixture.nativeElement;
+    const layout = TestBed.inject(WorkbenchLayoutStore);
+
+    expect(layout.sidebarOpen()).toBe(false);
+    layout.toggleSidebar();
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="workbench-overlay-backdrop"]')).toBeTruthy();
+    (el.querySelector('[data-testid="workbench-overlay-backdrop"]') as HTMLElement).click();
+    await fixture.whenStable();
+    expect(layout.sidebarOpen()).toBe(false);
+
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 580 });
+    window.dispatchEvent(new Event('resize'));
+    layout.openBottomDrawer('console');
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="bottom-drawer-collapsed-strip"]')).toBeTruthy();
+    (el.querySelector('[data-testid="bottom-drawer-expand-btn"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="bottom-drawer-host"]')).toBeTruthy();
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 844 });
+    window.dispatchEvent(new Event('resize'));
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="mobile-bottom-nav"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="activity-bar"]')).toBeNull();
+    expect(el.querySelector('[data-testid="shell-statusbar"]')).toBeNull();
   });
 });
