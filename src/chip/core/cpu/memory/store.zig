@@ -172,23 +172,24 @@ pub const Store = struct {
     }
 
     fn locateFixedRead(self: *const Store, address: u32, len: usize) ?Located {
-        const count = @min(self.map_desc.regions.len, memory_map.max_regions);
-        for (self.map_desc.regions[0..count], 0..) |entry, idx| {
+        const regions = self.map_desc.regions[0..@min(self.map_desc.regions.len, memory_map.max_regions)];
+        for (regions, 0..) |entry, idx| {
             if (!entry.covers(address, len)) continue;
             if (!entry.perms.read) return null;
-            const bytes = self.pages[idx] orelse return null;
-            const offset = address - entry.base;
-            const span_bytes = sliceAt(bytes, offset, len) orelse return null;
-            return .{ .base = entry.base, .offset = offset, .bytes = span_bytes };
+            const off = address - entry.base;
+            const bytes = sliceAt(self.pages[idx] orelse return null, off, len) orelse return null;
+            return .{ .base = entry.base, .offset = off, .bytes = bytes };
         }
-        const alias_count = @min(self.map_desc.aliases.len, memory_map.max_aliases);
-        for (self.map_desc.aliases[0..alias_count], 0..) |alias, idx| {
+        const aliases = self.map_desc.aliases[0..@min(self.map_desc.aliases.len, memory_map.max_aliases)];
+        for (aliases, 0..) |alias, idx| {
             if (!alias.covers(address, len)) continue;
             if (!alias.perms.read) return null;
-            const bytes = self.alias_pages[idx] orelse return null;
-            const offset = address - alias.view;
-            const span_bytes = sliceAt(bytes, offset, len) orelse return null;
-            return .{ .base = alias.of, .offset = offset, .bytes = span_bytes };
+            const off = address - alias.view;
+            if (self.alias_pages[idx]) |b| {
+                return .{ .base = alias.of, .offset = off, .bytes = sliceAt(b, off, len) orelse return null };
+            }
+            const hit = self.extra.locate(alias.of + off, len) orelse return null;
+            return .{ .base = hit.base, .offset = hit.offset, .bytes = hit.bytes };
         }
         return null;
     }
@@ -215,23 +216,24 @@ pub const Store = struct {
     }
 
     fn locateFixedMut(self: *Store, address: u32, len: usize, check_perm: bool) ?LocatedMut {
-        const count = @min(self.map_desc.regions.len, memory_map.max_regions);
-        for (self.map_desc.regions[0..count], 0..) |entry, idx| {
+        const regions = self.map_desc.regions[0..@min(self.map_desc.regions.len, memory_map.max_regions)];
+        for (regions, 0..) |entry, idx| {
             if (!entry.covers(address, len)) continue;
             if (check_perm and !entry.perms.write) return null;
-            const bytes = self.pages[idx] orelse return null;
-            const offset = address - entry.base;
-            const span_bytes = sliceAtMut(bytes, offset, len) orelse return null;
-            return .{ .base = entry.base, .offset = offset, .bytes = span_bytes };
+            const off = address - entry.base;
+            const bytes = sliceAtMut(self.pages[idx] orelse return null, off, len) orelse return null;
+            return .{ .base = entry.base, .offset = off, .bytes = bytes };
         }
-        const alias_count = @min(self.map_desc.aliases.len, memory_map.max_aliases);
-        for (self.map_desc.aliases[0..alias_count], 0..) |alias, idx| {
+        const aliases = self.map_desc.aliases[0..@min(self.map_desc.aliases.len, memory_map.max_aliases)];
+        for (aliases, 0..) |alias, idx| {
             if (!alias.covers(address, len)) continue;
             if (check_perm and !alias.perms.write) return null;
-            const bytes = self.alias_pages[idx] orelse return null;
-            const offset = address - alias.view;
-            const span_bytes = sliceAtMut(bytes, offset, len) orelse return null;
-            return .{ .base = alias.of, .offset = offset, .bytes = span_bytes };
+            const off = address - alias.view;
+            if (self.alias_pages[idx]) |b| {
+                return .{ .base = alias.of, .offset = off, .bytes = sliceAtMut(b, off, len) orelse return null };
+            }
+            const hit = self.extra.locateMut(alias.of + off, len) orelse return null;
+            return .{ .base = hit.base, .offset = hit.offset, .bytes = hit.bytes };
         }
         return null;
     }

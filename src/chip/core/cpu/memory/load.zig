@@ -17,7 +17,11 @@ pub fn image(memory: Guest, loaded: loaded_image.Image) Error!u32 {
     try mapRanges(memory, loaded.maps);
     var written: u32 = 0;
     for (loaded.segments) |segment| {
-        memory.program(segment.paddr, segment.bytes) catch return Error.WriteFailed;
+        if (memory.allowsExtraPages() and option_window.overlapsSpan(segment.paddr, segment.bytes.len)) {
+            option_window.programSegment(memory, segment.paddr, segment.bytes) catch return Error.WriteFailed;
+        } else {
+            memory.program(segment.paddr, segment.bytes) catch return Error.WriteFailed;
+        }
         written += @intCast(segment.bytes.len);
     }
     if (written == 0) return Error.WriteFailed;

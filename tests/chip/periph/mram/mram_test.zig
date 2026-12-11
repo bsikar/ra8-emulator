@@ -160,14 +160,20 @@ test "a program outside the window is rejected and locks the sequencer" {
     try std.testing.expect(unit.locked);
 }
 
-test "a program into the OTA demo boot record hole is rejected" {
+test "a program into the unmapped Extra-MRAM gap is rejected with ILGLERR and CMDLK" {
     var unit = mram.Mram.init(std.testing.allocator);
     defer unit.deinit();
 
-    programAt(&unit, 0x02E0_9600, &[_]u16{0xFFFF});
-    try std.testing.expectEqual(@as(u32, 1), unit.illegal);
+    for ([_]u32{ 0x02E0_7700, 0x02E0_7840, 0x02E0_9600, 0x02E1_76F0, 0x02E1_7800 }) |addr| {
+        programAt(&unit, addr, &[_]u16{0xFFFF});
+        try std.testing.expect(unit.locked);
+        try std.testing.expect(unit.read(address(mram.regs.off_mstatr), 4) & mram.field.ilglerr != 0);
+        try std.testing.expect(unit.read(address(mram.regs.off_mastat), 4) & mram.field.cmdlk != 0);
+        unit.commandWrite(1, maci.opcode.status_clear);
+        try std.testing.expect(!unit.locked);
+    }
+    try std.testing.expectEqual(@as(u32, 5), unit.illegal);
     try std.testing.expectEqual(@as(u32, 0), unit.programs);
-    try std.testing.expect(unit.locked);
 }
 
 test "a rejection is readable in MSTATR and MASTAT, where dev answers ready" {

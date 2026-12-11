@@ -69,6 +69,12 @@ test "a cell outside the OTP window is refused" {
     var cursor: fields.Cursor = .{ .bytes = bytes };
     try std.testing.expectError(error.BadValue, half.read(&cursor, &fresh));
     try std.testing.expectEqual(@as(u32, 0), fresh.otp.live());
+
+    // An address inside the unmapped Extra-MRAM gap is also refused.
+    std.mem.writeInt(u32, bytes[first..][0..4], 0x02E0_7840, .little);
+    var gap_cursor: fields.Cursor = .{ .bytes = bytes };
+    try std.testing.expectError(error.BadValue, half.read(&gap_cursor, &fresh));
+    try std.testing.expectEqual(@as(u32, 0), fresh.otp.live());
 }
 
 test "a command stream longer than its buffer does not fit" {

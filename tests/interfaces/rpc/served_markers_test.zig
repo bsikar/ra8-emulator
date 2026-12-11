@@ -153,9 +153,32 @@ test "the DFU marker prefix preserves the default board's execution with smaller
     const store = &reduced.state.cpu0.store.?;
     const loaded = try ra8.board.image.load.read(reduced.state.image);
     try std.testing.expect(loaded.count > 0);
-    for (loaded.maps.items()) |range| try std.testing.expect(store.span(range.base, range.size()) != null);
+    const option_window = ra8.chip.periph.mram.option_window;
+    for (loaded.maps.items()) |range| {
+        if (option_window.covers(range.base, range.size())) {
+            for (option_window.subwindows) |sub| {
+                if (sub.overlaps(range.base, range.size())) {
+                    try std.testing.expect(store.span(sub.base, sub.size) != null);
+                }
+            }
+        } else {
+            try std.testing.expect(store.span(range.base, range.size()) != null);
+        }
+    }
     for (loaded.segments[0..loaded.count]) |segment| {
-        try std.testing.expectEqualSlices(u8, segment.bytes, store.span(segment.paddr, segment.bytes.len).?);
+        if (option_window.overlapsSpan(segment.paddr, segment.bytes.len)) {
+            const seg_end = @as(u64, segment.paddr) + segment.bytes.len;
+            for (option_window.subwindows) |sub| {
+                if (sub.end() <= segment.paddr or sub.base >= seg_end) continue;
+                const start = @max(@as(u64, segment.paddr), @as(u64, sub.base));
+                const stop = @min(seg_end, @as(u64, sub.end()));
+                const lo: usize = @intCast(start - segment.paddr);
+                const hi: usize = @intCast(stop - segment.paddr);
+                try std.testing.expectEqualSlices(u8, segment.bytes[lo..hi], store.span(@intCast(start), hi - lo).?);
+            }
+        } else {
+            try std.testing.expectEqualSlices(u8, segment.bytes, store.span(segment.paddr, segment.bytes.len).?);
+        }
     }
     for (0..steps) |_| {
         try std.testing.expectEqual(ra8.session.api.Ended{ .stop = .stepped }, try reference.session().run(.cpu0, .step));
