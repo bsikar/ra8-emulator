@@ -2,23 +2,33 @@
 const std = @import("std");
 const scan = @import("ra8").chip.periph.adc.scan;
 
-test "a slot word decodes into its group and its source" {
-    const slot = scan.Slot.decode(0x0000_0503);
-    try std.testing.expectEqual(@as(u32, 3), slot.group);
+test "a slot word decodes 1-based SGSEL into its group and its source" {
+    const slot = scan.Slot.decode(0x0000_0504);
+    try std.testing.expectEqual(@as(u32, 4), slot.sgsel);
+    try std.testing.expectEqual(@as(?u32, 3), slot.group);
     try std.testing.expectEqual(@as(u32, 5), slot.source);
     try std.testing.expect(!slot.internal());
 }
 
+test "SGSEL zero is unassigned and SGSEL one through nine map to groups zero through eight" {
+    try std.testing.expectEqual(@as(?u32, null), scan.Slot.decode(0x0000_0000).group);
+    try std.testing.expectEqual(@as(?u32, 0), scan.Slot.decode(0x0000_0001).group);
+    try std.testing.expectEqual(@as(?u32, 8), scan.Slot.decode(0x0000_0009).group);
+    try std.testing.expectEqual(@as(?u32, null), scan.Slot.decode(0x0000_000A).group);
+}
+
 test "a source at or above the extended base is an on-chip one" {
-    const slot = scan.Slot.decode(0x0000_6400);
+    const slot = scan.Slot.decode(0x0000_6409);
     try std.testing.expect(slot.internal());
+    try std.testing.expectEqual(@as(?u32, 8), slot.group);
     try std.testing.expectEqual(@as(u32, 4), slot.extIndex());
 }
 
-test "the source field stops at seven bits" {
+test "the source field stops at seven bits and reserved SGSEL decodes as null" {
     const slot = scan.Slot.decode(0xFFFF_FFFF);
     try std.testing.expectEqual(@as(u32, 0x7F), slot.source);
-    try std.testing.expectEqual(@as(u32, 0x1F), slot.group);
+    try std.testing.expectEqual(@as(u32, 0x1F), slot.sgsel);
+    try std.testing.expectEqual(@as(?u32, null), slot.group);
 }
 
 test "each data format reports its own half scale" {

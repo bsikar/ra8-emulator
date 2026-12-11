@@ -6,6 +6,7 @@ test {
     _ = @import("adc/intr_test.zig");
     _ = @import("adc/scan_test.zig");
     _ = @import("adc/tsn_cal_test.zig");
+    _ = @import("adc/tsn_ctrl_test.zig");
     _ = @import("acmphs/acmphs_test.zig");
     _ = @import("acmphs/output_test.zig");
     _ = @import("adc/adc_test.zig");

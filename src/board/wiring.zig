@@ -60,10 +60,11 @@ pub fn attachGate(self: *Board) !void {
     self.bus.gate = self.modules.gate();
 }
 
-/// The ADC, and the TSN factory calibration words its die-temperature line
-/// is converted against (adc/tsn_cal.zig).
+/// The ADC, the TSN control register, and the TSN factory calibration words
+/// its die-temperature line is converted against (adc/tsn_cal.zig).
 fn attachAdc(self: *Board, core: Guest) !void {
     try self.bus.add(self.adc.block());
+    try self.bus.add(self.adc.tsnBlock());
     _ = tsn_cal.map(core) catch false;
 }
 

@@ -11,19 +11,25 @@
 //! codes are the IDEAL result for the armed mode, which is to say a healthy
 //! SAR. A stuck converter cannot be injected here and stays a bench test.
 
-/// ADCHCRn fields dev's own masks name.
+/// ADCHCRn fields (HUM Ch 53.2.3.1 p 3335-3336).
 pub const chcr = struct {
-    /// SGSEL[4:0], the scan group the slot is enrolled in.
+    /// SGSEL[4:0]: 0 = unassigned, 1..9 = scan group 0..8.
     pub const sgsel: u32 = 0x0000_001F;
+    pub const sgsel_none: u32 = 0;
+    pub const sgsel_base: u32 = 1;
+    pub const sgsel_max: u32 = 9;
     /// CNVCS[14:8], the physical source the slot samples.
     pub const cnvcs_mask: u32 = 0x0000_7F00;
     pub const cnvcs_shift: u5 = 8;
 };
 
-/// ADDOPCRCn.ADPRC[17:16], the slot's data format.
+/// ADDOPCRCn fields: ADPRC[17:16] data format and SIGNSEL[20] sign format
+/// (HUM Ch 53.2.3.4 p 3339-3340).
 pub const opcrc = struct {
     pub const adprc_mask: u32 = 0x0003_0000;
     pub const adprc_shift: u5 = 16;
+    pub const signsel_mask: u32 = 0x0010_0000;
+    pub const signsel_shift: u5 = 20;
 };
 
 /// ADSGDCRn.DIAGVAL[2:0], the self-diagnosis mode armed for a group.
@@ -86,12 +92,21 @@ pub const sample_code: u16 = 2048;
 
 /// One configured slot, as ADCHCRn describes it.
 pub const Slot = struct {
-    group: u32,
+    /// Raw 5-bit SGSEL field (0 = unassigned, 1..9 = scan group 0..8).
+    sgsel: u32,
+    /// Decoded 0-based scan group (0..8), or null when unassigned or reserved.
+    group: ?u32,
     source: u32,
 
     pub fn decode(word: u32) Slot {
+        const raw = word & chcr.sgsel;
+        const decoded: ?u32 = if (raw >= chcr.sgsel_base and raw <= chcr.sgsel_max)
+            raw - chcr.sgsel_base
+        else
+            null;
         return .{
-            .group = word & chcr.sgsel,
+            .sgsel = raw,
+            .group = decoded,
             .source = (word & chcr.cnvcs_mask) >> chcr.cnvcs_shift,
         };
     }
