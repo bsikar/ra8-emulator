@@ -20,7 +20,7 @@ test.describe('Live ra8_emulator serve WebSocket session', () => {
     await expect(page.getByTestId('launch-error')).toBeHidden();
     await auditEditorialSlateScreen(page, 'live-launch-connected');
 
-    await page.getByTestId('nav-debug').click();
+    await page.getByTestId('activity-debug').click();
     await expect(page).toHaveURL(/\/debug$/);
 
     const pcRow = page.locator('[data-reg="pc"]');

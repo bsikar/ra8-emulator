@@ -114,11 +114,12 @@ test.describe('Custom Board Composer, Settings Schemes, Splits & Fullscreen', ()
     await expect(dialog).toBeHidden();
 
     // Verify View > Full Screen menu command & SplitPane keyboard resize on /debug
+    await page.getByTestId('topbar-menu-btn').click();
     await page.getByTestId('menu-view').click();
     await expect(page.getByTestId('menuitem-nav-fullscreen')).toBeVisible();
     await page.getByTestId('menuitem-nav-fullscreen').click();
 
-    await page.getByTestId('nav-debug').click();
+    await page.getByTestId('activity-debug').click();
     const handle = page.getByTestId('split-pane-handle').first();
     await expect(handle).toBeVisible();
     await handle.focus();

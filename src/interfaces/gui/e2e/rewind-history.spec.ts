@@ -102,7 +102,7 @@ test.describe('Time-Travel Rewind (/rewind) with Live History Checkpoints', () =
     await page.goto(`/launch?ws=${encodeURIComponent(server.wsUrl)}`);
     await expect(page.getByTestId('statusbar-connection-btn')).toContainText('127.0.0.1', { timeout: 10_000 });
 
-    await page.getByTestId('nav-rewind').click();
+    await page.getByTestId('activity-rewind').click();
     await expect(page).toHaveURL(/\/rewind$/);
     await expect(page.locator('body')).toContainText('EXECUTION BRANCHES');
     await expect(page.getByTestId('rewind-switch-0')).toBeVisible({ timeout: 10_000 });

@@ -74,13 +74,17 @@ test.describe('Persistent Explorer, Context Menu CRUD, Workspace Regex Search & 
     await expect(page.getByTestId('explorer-breadcrumbs')).toContainText('uart.c');
 
     // Switch across workbench routes -> persistent explorer stays visible
-    for (const nav of ['nav-debug', 'nav-hardware', 'nav-console']) {
+    for (const nav of ['activity-debug', 'activity-hardware']) {
       await page.getByTestId(nav).click();
       await expect(explorer).toBeVisible();
       await expect(page.getByTestId('editor-tree-item-src/main.c')).toBeVisible();
     }
+    await page.getByTestId('toggle-drawer-btn').click();
+    await page.getByTestId('bottom-drawer-tab-console').click();
+    await expect(page.getByTestId('bottom-drawer')).toBeVisible();
+    await expect(explorer).toBeVisible();
 
-    // Clicking a file from /console opens it in /editor
+    // Clicking a file opens it in /editor
     await page.getByTestId('editor-tree-item-src/main.c').click();
     await expect(page).toHaveURL(/\/editor$/);
     await expect(page.getByTestId('editor-textarea')).toHaveValue(/return 42;/);
@@ -91,7 +95,7 @@ test.describe('Persistent Explorer, Context Menu CRUD, Workspace Regex Search & 
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Collapse & reopen via toggle button and Ctrl/Cmd+B
-    await page.getByTestId('explorer-toggle-btn').click();
+    await page.getByTestId('toggle-sidebar-btn').click();
     await expect(explorer).toBeHidden();
     await page.keyboard.press('ControlOrMeta+b');
     await expect(explorer).toBeVisible();
@@ -211,6 +215,7 @@ test.describe('Persistent Explorer, Context Menu CRUD, Workspace Regex Search & 
     await expect(page.getByTestId('shell-topbar')).toBeVisible({ timeout: 10_000 });
 
     // File menu has no execution controls
+    await page.getByTestId('topbar-menu-btn').click();
     await page.getByTestId('menu-file').click();
     await expect(page.getByTestId('menuitem-nav-open')).toBeVisible();
     await expect(page.getByTestId('menuitem-exec-run')).toHaveCount(0);

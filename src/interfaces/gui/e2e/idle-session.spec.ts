@@ -8,7 +8,7 @@ test('idle backend accepts browser firmware, closes, and loads again without res
   try {
     await page.goto(`/launch?ws=${encodeURIComponent(server.wsUrl)}`);
     await expect(page.getByTestId('statusbar-connection-btn')).toContainText(server.wsUrl);
-    await page.getByTestId('nav-debug').click();
+    await page.getByTestId('activity-debug').click();
     await expect(page.getByText('No firmware loaded', { exact: true })).toBeVisible();
     await expect(page.getByTestId('debug-step-btn')).toBeDisabled();
     await expect(page.getByTestId('topbar-run-toggle')).toBeDisabled();

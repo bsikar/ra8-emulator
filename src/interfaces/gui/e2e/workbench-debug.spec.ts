@@ -6,7 +6,7 @@ async function connectAndOpenDebug(page: Page, wsUrl: string): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/launch?ws=${encodeURIComponent(wsUrl)}`);
   await expect(page.getByTestId('statusbar-connection-btn')).toContainText('127.0.0.1', { timeout: 10_000 });
-  await page.getByTestId('nav-debug').click();
+  await page.getByTestId('activity-debug').click();
   await expect(page).toHaveURL(/\/debug$/);
   await expect(page.locator('[data-reg="pc"]')).toContainText(/0x[0-9a-f]{8}/, { timeout: 10_000 });
 }
