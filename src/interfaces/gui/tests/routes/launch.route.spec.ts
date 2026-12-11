@@ -20,7 +20,28 @@ describe('LaunchRouteComponent', () => {
     const el: HTMLElement = fixture.nativeElement;
     expect(el.querySelector('[data-testid="launch-empty-state"]')).toBeTruthy();
     expect(el.querySelector('[data-testid="launch-ws-input"]')).toBeTruthy();
-    expect(el.textContent).toContain('Connect Target Session');
+    expect(el.textContent).toContain('Debug an ELF');
+    expect(el.textContent).toContain('Open Workspace');
+    expect(el.textContent).toContain('Connect to Host');
+  });
+
+  it('dismisses and restores the Start page from /launch', async () => {
+    TestBed.configureTestingModule({
+      providers: [provideRouter(appRoutes)],
+    });
+    const fixture = TestBed.createComponent(LaunchRouteComponent);
+    fixture.autoDetectChanges(true);
+    await fixture.whenStable();
+
+    const el: HTMLElement = fixture.nativeElement;
+    (el.querySelector('[data-testid="start-dismiss-btn"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="start-dismissed-state"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="start-tab"]')).toBeNull();
+
+    (el.querySelector('[data-testid="start-restore-btn"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="start-tab"]')).toBeTruthy();
   });
 
   it('renders populated workspace index, toggles pin/remove, and switches into > command mode', async () => {

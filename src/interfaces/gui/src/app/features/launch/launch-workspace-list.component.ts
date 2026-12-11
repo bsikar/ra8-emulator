@@ -17,8 +17,8 @@ import { LaunchIconComponent } from './launch-icons.component';
   template: `
     <section class="index-card" aria-label="Workspace index" data-testid="workspace-index-card">
       <div class="card-head">
-        <span class="es-kicker">WORKSPACE INDEX</span>
-        <span class="es-kicker">{{ totalCount() > 0 ? 'MODIFIED' : 'EMPTY' }}</span>
+        <span class="es-kicker">{{ title() }}</span>
+        <span class="es-kicker">{{ totalCount() > 0 ? totalCount() + ' SAVED' : 'EMPTY' }}</span>
       </div>
 
       @if (workspaces().length > 0) {
@@ -70,6 +70,17 @@ import { LaunchIconComponent } from './launch-icons.component';
                   <app-launch-icon name="pin" [size]="15" [filled]="item.pinned" />
                 </button>
 
+                <button
+                  type="button"
+                  class="icon-btn is-remove"
+                  [attr.aria-label]="'Remove ' + item.name"
+                  [attr.data-testid]="'workspace-remove-' + item.id"
+                  title="Remove from Recent"
+                  (click)="$event.stopPropagation(); removeWorkspace.emit(item.id)"
+                >
+                  ×
+                </button>
+
                 <div class="kebab-wrap">
                   <button
                     type="button"
@@ -105,7 +116,7 @@ import { LaunchIconComponent } from './launch-icons.component';
           <p class="es-meta">No workspaces match "{{ filterQuery() }}".</p>
           <app-tonal-button variant="ghost" (pressed)="clearFilter.emit()">Clear filter</app-tonal-button>
         </div>
-      } @else {
+      } @else if (showEmptyConnectBar()) {
         <div class="empty-body" data-testid="launch-empty-state">
           <app-launch-connect-bar
             [embedded]="true"
@@ -125,11 +136,17 @@ import { LaunchIconComponent } from './launch-icons.component';
             <p class="es-subline drop-hint">Drop .elf, .board, or .tar.gz anywhere to begin.</p>
           </div>
         </div>
+      } @else {
+        <div class="empty-body" data-testid="launch-empty-state">
+          <p class="es-meta drop-hint">No recent workspaces or ELFs yet. Pick an ELF, open a workspace, or drop a file above.</p>
+        </div>
       }
     </section>
   `,
 })
 export class LaunchWorkspaceListComponent {
+  public readonly title = input<string>('RECENT');
+  public readonly showEmptyConnectBar = input<boolean>(true);
   public readonly workspaces = input.required<readonly RecentWorkspaceEntry[]>();
   public readonly totalCount = input<number>(0);
   public readonly selectedIndex = input<number>(0);
