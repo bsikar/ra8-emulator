@@ -5,6 +5,15 @@ debug sections with `arm-none-eabi-strip --strip-debug`. It is the public
 harness fixture (`tests/session/harness/harness_test.zig` and
 `files_test.zig`): open it, let it settle, and frame it.
 
+`ra8_ui_debug.elf` is the ra8-ui firmware image built at ra8-ui
+`b4950837dc42f8adb2fc4178d2a6afd8912757ef` (firmware submodule
+`eee6fbcdca11e1b1630c47ba387bc77095a85f30`) with `zig build image`
+(`-Dwidget-names` enabled by default), copied from
+`zig-out/image/ra8_ui.elf` and stripped of debug sections only with
+`arm-none-eabi-strip --strip-debug` so the symbol table retains
+`ra8_widget_debug_tree`. It is the widget-tree part-tap fixture
+(`tests/session/harness/tap_part_test.zig`).
+
 `tap.input` is the touch script the harness feeds the image. Each line is
 one tap as `x y delay_ms`.
 
@@ -24,5 +33,13 @@ zig build image
 arm-none-eabi-strip --strip-debug -o ra8_ui.elf zig-out/image/ra8_ui.elf
 ```
 
-If the image is rebuilt, update the commit hash in the harness tests' header
-comment and re-check the expected frame sizes (1072x1448).
+Rebuild `ra8_ui_debug.elf` from ra8-ui:
+
+```sh
+git checkout b4950837dc42f8adb2fc4178d2a6afd8912757ef
+zig build image
+arm-none-eabi-strip --strip-debug -o ra8_ui_debug.elf zig-out/image/ra8_ui.elf
+```
+
+If an image is rebuilt, update the commit hash in the corresponding harness
+test header comment and re-check the expected frame sizes (1072x1448).
