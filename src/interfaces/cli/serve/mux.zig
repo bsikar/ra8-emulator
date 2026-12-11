@@ -58,7 +58,7 @@ const MuxState = struct {
     buffers: loop.Buffers,
     auth_token: ?[]const u8,
     is_unix: bool,
-    peers: [max_peers]Peer = .{.{}} ** max_peers,
+    peers: [max_peers]Peer = @splat(.{}),
 
     fn hasController(self: *const MuxState) bool {
         for (self.peers) |peer| {
