@@ -105,6 +105,7 @@ const session_routes = .{
     .{ @backingInt(M.locals_at), lifecycle.guard(.locals_at, session_locals.localsAt) },
     .{ @backingInt(M.periph), lifecycle.guard(.periph, session_periph.periph) },
     .{ @backingInt(M.folded), lifecycle.guard(.folded, session_folded.folded) },
+    .{ @backingInt(M.set_profile_folded), lifecycle.guard(.set_profile_folded, session_folded.setProfileFolded) },
     .{ @backingInt(M.rtc), lifecycle.guard(.rtc, session_rtc.rtc) },
     .{ @backingInt(M.input), lifecycle.guard(.input, session_input.input) },
     .{ @backingInt(M.advance), lifecycle.guard(.advance, session_advance.advance) },
@@ -164,7 +165,8 @@ pub const Host = struct {
         if (context.lifecycle != null) caps |= proto.lifecycle_cap;
         if (context.transport_async) caps |= proto.transport_cap;
         if (context.workspace != null) caps |= workspace_wire.capability;
-        if (context.build_runner != null) caps |= build_wire.capability;
+        const can_build = if (context.workspace_sync) |sync| sync.can_build else false;
+        if (context.build_runner != null or can_build) caps |= build_wire.capability;
         if (context.project != null) caps |= project_wire.capability;
         if (context.artifacts != null) caps |= artifact_wire.capability;
         if (context.targets != null) caps |= targets_wire.capability;

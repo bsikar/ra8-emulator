@@ -320,6 +320,10 @@ fn syncContext(context: *Context, reg: *host.Registry) void {
     const active = reg.activeWorkspace();
     context.workspace = active;
     context.project_base_workspace = active;
+    if (context.workspace_sync) |sync| {
+        sync.syncFn(sync.context, context);
+        return;
+    }
     if (context.project) |proj| {
         if (active) |ws| proj.base = ws;
     }

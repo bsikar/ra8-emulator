@@ -198,10 +198,15 @@ export enum Method {
   TargetsReserve = 0x0191,
   TargetsRelease = 0x0192,
   TargetsPerform = 0x0193,
+  TargetFlashBegin = 0x0194,
+  TargetFlashChunk = 0x0195,
+  TargetFlashCommit = 0x0196,
+  TargetFlashReceipt = 0x0197,
   LabelSet = 0x01a6,
   LocalLabelSet = 0x01a7,
   BookmarkSet = 0x01a8,
   RewindViewportQuery = 0x01a9,
+  SetProfileFolded = 0x01aa,
 }
 
 export { Method as Opcode };
@@ -218,6 +223,7 @@ export enum Topic {
   WorkspaceChanged = 0x0180,
   BuildEvent = 0x0181,
   BuildCompleted = 0x0182,
+  TargetProgress = 0x0183,
 }
 
 /** Target CPU core (`Core` in `rpc.zig`). */

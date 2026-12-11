@@ -290,3 +290,11 @@ export async function uploadElfImage(
   const endResp = await call(Method.LoadEnd, encodeCoreOnly(core), 30000);
   return decodeAck(endResp).accepted !== 0;
 }
+
+export function encodeProfileToggle(enabled: boolean, every = 1000): Uint8Array {
+  const buf = new Uint8Array(5);
+  const view = new DataView(buf.buffer);
+  view.setUint8(0, enabled ? 1 : 0);
+  view.setUint32(1, every >>> 0, true);
+  return buf;
+}

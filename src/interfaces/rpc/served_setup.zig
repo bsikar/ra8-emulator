@@ -274,12 +274,9 @@ pub const Served = struct {
 
     fn attachContext(self: *Served, allocator: std.mem.Allocator, board_profile: ?[]const u8) !void {
         self.context.wall = .{ .context = self, .nowFn = callbacks.hostClock };
-        if (self.owner.session().persistent_recorder) |rec| rec.bindClock(
-            .{
-                .context = self,
-                .nowFn = callbacks.hostClock,
-            },
-        );
+        if (self.owner.session().persistent_recorder) |rec| {
+            rec.bindClock(.{ .context = self, .nowFn = callbacks.hostClock });
+        }
         self.context.listing = .{ .context = self.owner.plugs(), .listFn = callbacks.listParts };
         self.context.board_profile = self.owner.boardProfile();
         self.context.mapping = .{
@@ -299,6 +296,7 @@ pub const Served = struct {
         self.context.trace_on = .{ .context = self, .onFn = callbacks.traceOn };
         self.context.thread_names = .{ .context = self, .nameFn = callbacks.threadName };
         self.context.host_clock = .{ .context = self, .nowFn = callbacks.hostClock };
+        self.context.profile_toggle = .{ .context = self, .setFn = callbacks.setSampleStacks };
     }
 
     /// Records the USB/IP bridge the application has put on the board's USB
