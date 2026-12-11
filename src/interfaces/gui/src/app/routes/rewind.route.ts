@@ -53,9 +53,9 @@ import { SplitPaneComponent } from '../shared/ui/split-pane.component';
 })
 export class RewindRouteComponent {
   private readonly rpc = inject(RpcConnectionStore);
-  private readonly rewind = inject(RewindStore);
+  protected readonly rewind = inject(RewindStore);
 
-  protected readonly bookmarks = signal<RewindBookmark[]>([]);
+  protected readonly bookmarks = this.rewind.bookmarks;
   protected readonly pointA = signal<string>('0');
   protected readonly pointB = signal<string>('latest');
 
@@ -66,7 +66,7 @@ export class RewindRouteComponent {
   }
 
   protected onBookmarkCreated(bm: RewindBookmark): void {
-    this.bookmarks.update((list) => [...list.filter((b) => b.name !== bm.name), bm]);
+    this.rewind.addBookmark(bm);
   }
 
   protected onPointsChanged(evt: { pointA: string; pointB: string }): void {

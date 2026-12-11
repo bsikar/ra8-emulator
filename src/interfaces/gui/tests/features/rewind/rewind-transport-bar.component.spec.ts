@@ -60,8 +60,9 @@ describe('RewindTransportBarComponent', () => {
     await Promise.resolve();
 
     expect(calls).toEqual(
-      expect.arrayContaining(['rcont', 'clientPause', 'pause', 'step', 'advance:8000000', 'play:back', 'seek:rtos next'])
+      expect.arrayContaining(['rcont', 'pause', 'step', 'advance:8000000', 'play:back', 'seek:rtos next'])
     );
+    expect(calls).not.toContain('clientPause');
   });
 
   it('normalizes seek targets, opens bookmark drawer for setMarker, and confirms fork', async () => {

@@ -98,6 +98,7 @@
           type="button"
           class="bm-row mono"
           [attr.data-testid]="'rewind-bm-' + bm.name"
+          [disabled]="rpc.observeOnly() || !rewind.historySupported()"
           (click)="rewind.seekTo('bm ' + bm.name)"
         >
           <span class="bm-name">{{ bm.name }}</span>

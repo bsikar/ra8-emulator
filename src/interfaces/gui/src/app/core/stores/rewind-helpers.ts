@@ -1,5 +1,17 @@
 import { type DecodedDiff, ErrorCode } from 'ra8-rpc-client';
+import type { RecentBundleEntry } from '../../features/bundles/bundle-summary';
 import { formatHex32 } from '../../shared/utils/hex';
+
+const RECENT_BUNDLES_KEY = 'ra8.recentBundles.v1';
+
+export interface RewindBookmark {
+  name: string;
+  place: string;
+  branch: number;
+  r: bigint;
+  virtualNs: bigint;
+  count?: bigint;
+}
 
 export interface DiffStateRow {
   entity: string;
@@ -81,4 +93,26 @@ export function normalizeSeekTarget(raw: string): string | null {
   if (colonMatch?.[1] && colonMatch[2]) return `${colonMatch[1].toLowerCase()} ${colonMatch[2]}`;
   if (/^\d+$/.test(clean)) return `iter ${clean}`;
   return null;
+}
+
+export function loadRecentBundles(onError: (err: unknown, ctx: string) => void): RecentBundleEntry[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(RECENT_BUNDLES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as RecentBundleEntry[]) : [];
+  } catch (err) {
+    onError(err, 'Recent bundles storage');
+    return [];
+  }
+}
+
+export function saveRecentBundles(list: readonly RecentBundleEntry[], onError: (msg: string) => void): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(RECENT_BUNDLES_KEY, JSON.stringify(list));
+  } catch (err) {
+    onError(`Bundle storage write failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }

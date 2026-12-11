@@ -49,7 +49,7 @@ export class ProfileRouteComponent implements OnDestroy {
 
   constructor() {
     effect(() => {
-      if (this.rpc.isConnected()) {
+      if (this.rpc.isConnected() && this.rpc.sessionLoaded()) {
         this.profile.startMetricsPoll(1000);
         void this.profile.refreshMetrics();
         void this.profile.refreshStacks(this.execution.cpu1Attached());

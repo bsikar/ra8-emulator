@@ -9,7 +9,7 @@ import {
 } from 'ra8-rpc-client';
 import type { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import type { ExecutionStore } from '../../core/stores/execution.store';
-import { type RewindStore, formatSeekPoint } from '../../core/stores/rewind.store';
+import { type RewindBookmark, type RewindStore, formatSeekPoint } from '../../core/stores/rewind.store';
 import { formatHex32 } from '../../shared/utils/hex';
 import type {
   RewindLayoutMode,
@@ -21,14 +21,7 @@ import type {
 import { buildSidewaysRewindLayout } from '../../shared/utils/rewind-layout';
 import { hitTestDagCanvasNode, renderRewindDagCanvas } from './rewind-dag-render';
 
-export interface RewindBookmark {
-  name: string;
-  place: string;
-  branch: number;
-  r: bigint;
-  virtualNs: bigint;
-  count?: bigint;
-}
+export type { RewindBookmark };
 
 export interface RewindDiffSummary {
   liveBranchId: number;
@@ -119,14 +112,7 @@ export async function pauseRewind(
   rewind: RewindStore,
   rpc?: RpcConnectionStore
 ): Promise<void> {
-  const client = rpc?.activeClient;
-  if (client && !rpc?.observeOnly()) {
-    try {
-      await client.pause(Core.Cpu0);
-    } catch (err) {
-      rpc?.noteOptionalError(err, 'Pause note');
-    }
-  }
+  void rpc;
   await execution.pause();
   await rewind.refreshBranches();
 }

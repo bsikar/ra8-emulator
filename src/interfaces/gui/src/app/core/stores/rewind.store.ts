@@ -13,6 +13,7 @@ import {
   type FrameStatusResult,
   type NavQueryArgs,
   type NavQueryResult,
+  type RA8RpcClient,
   type SessionEvent,
   previewBundleArchive,
 } from 'ra8-rpc-client';
@@ -20,15 +21,16 @@ import { RpcConnectionStore } from '../rpc/rpc-connection.store';
 import { ExecutionStore } from './execution.store';
 import {
   type DiffStateRow,
+  type RewindBookmark,
   formatSeekPoint,
   isPendingForkError,
+  loadRecentBundles,
   mapDiffRows,
+  saveRecentBundles,
 } from './rewind-helpers';
 import type { RecentBundleEntry } from '../../features/bundles/bundle-summary';
 
-export { formatSeekPoint, isPendingForkError, mapDiffRows, type DiffStateRow, type RecentBundleEntry };
-
-const RECENT_BUNDLES_KEY = 'ra8.recentBundles.v1';
+export { formatSeekPoint, isPendingForkError, mapDiffRows, type DiffStateRow, type RecentBundleEntry, type RewindBookmark };
 
 @Injectable({ providedIn: 'root' })
 export class RewindStore implements OnDestroy {
@@ -37,6 +39,7 @@ export class RewindStore implements OnDestroy {
   private readonly subs = new Subscription();
 
   public readonly branches = signal<BranchItem[]>([]);
+  public readonly bookmarks = signal<RewindBookmark[]>([]);
   public readonly historySupported = signal<boolean>(false);
   public readonly forkStatus = signal<ForkStatus | null>(null);
   public readonly frameStatus = signal<FrameStatusResult | null>(null);
@@ -48,7 +51,9 @@ export class RewindStore implements OnDestroy {
   public readonly stagedBundleFileName = signal<string | null>(null);
   public readonly stagedBundleSizeBytes = signal<number>(0);
   public readonly stagedBundleError = signal<string | null>(null);
-  public readonly recentBundles = signal<RecentBundleEntry[]>(this.loadRecentBundles());
+  public readonly recentBundles = signal<RecentBundleEntry[]>(
+    loadRecentBundles((err, ctx) => this.rpc.noteOptionalError(err, ctx))
+  );
   public readonly diffRows = computed<DiffStateRow[]>(() =>
     this.activeDiff() ? mapDiffRows(this.activeDiff()!) : []
   );
@@ -86,8 +91,12 @@ export class RewindStore implements OnDestroy {
     }
   }
 
+  public addBookmark(bm: RewindBookmark): void {
+    this.bookmarks.update((list) => [...list.filter((b) => b.name !== bm.name), bm]);
+  }
+
   public async seekTo(target: string): Promise<boolean> {
-    const client = this.rpc.activeClient;
+    const client = this.writableClient('Seek');
     const clean = target.trim();
     if (!client || !clean) return false;
     try {
@@ -114,7 +123,7 @@ export class RewindStore implements OnDestroy {
   }
 
   public async switchBranch(branchId: number): Promise<boolean> {
-    const client = this.rpc.activeClient;
+    const client = this.writableClient('Switch Branch');
     if (!client) return false;
     try {
       const ok = await client.switchBranch(branchId);
@@ -127,7 +136,7 @@ export class RewindStore implements OnDestroy {
   }
 
   public async deleteBranch(branchId: number, confirm = false): Promise<boolean> {
-    const client = this.rpc.activeClient;
+    const client = this.writableClient('Delete Branch');
     if (!client) return false;
     try {
       const ok = await client.deleteBranch(branchId, confirm);
@@ -140,7 +149,7 @@ export class RewindStore implements OnDestroy {
   }
 
   public async confirmFork(): Promise<boolean> {
-    const client = this.rpc.activeClient;
+    const client = this.writableClient('Confirm Fork');
     if (!client) return false;
     try {
       const ok = await client.confirmFork(true);
@@ -154,7 +163,7 @@ export class RewindStore implements OnDestroy {
   }
 
   public async cancelFork(): Promise<boolean> {
-    const client = this.rpc.activeClient;
+    const client = this.writableClient('Cancel Fork');
     if (!client) return false;
     try {
       const ok = await client.cancelFork();
@@ -168,7 +177,7 @@ export class RewindStore implements OnDestroy {
   }
 
   public async play(dir: Direction = Direction.Fwd, speedMilli = 1000n): Promise<boolean> {
-    const client = this.rpc.activeClient;
+    const client = this.writableClient('History Play');
     if (!client) return false;
     try {
       return await client.play(dir, speedMilli);
@@ -192,7 +201,7 @@ export class RewindStore implements OnDestroy {
   }
 
   public async setMarker(name: string, place: string): Promise<NavQueryResult | null> {
-    const client = this.rpc.activeClient;
+    const client = this.writableClient('Set Marker');
     if (!client) return null;
     try {
       const res = await client.setMarker(name, place);
@@ -254,7 +263,7 @@ export class RewindStore implements OnDestroy {
     };
     this.recentBundles.update((prev) => {
       const next = [entry, ...prev.filter((b) => b.id !== entry.id)].slice(0, 12);
-      this.saveRecentBundles(next);
+      saveRecentBundles(next, (msg) => this.rpc.errorMessage.set(msg));
       return next;
     });
     return entry;
@@ -263,7 +272,7 @@ export class RewindStore implements OnDestroy {
   public removeRecentBundle(id: string): void {
     this.recentBundles.update((prev) => {
       const next = prev.filter((b) => b.id !== id);
-      this.saveRecentBundles(next);
+      saveRecentBundles(next, (msg) => this.rpc.errorMessage.set(msg));
       return next;
     });
   }
@@ -280,7 +289,7 @@ export class RewindStore implements OnDestroy {
   }
 
   public async importArtifactBundle(bytes: Uint8Array): Promise<ArtifactCommit | null> {
-    const client = this.rpc.activeClient;
+    const client = this.writableClient('Artifact Import');
     if (!client || !this.rpc.hasCapability(CAP_ARTIFACTS)) return null;
     try {
       const commit = await client.importArtifact(bytes);
@@ -311,8 +320,19 @@ export class RewindStore implements OnDestroy {
     void this.refreshAfterHistoryChange();
   }
 
+  private writableClient(action: string): RA8RpcClient | null {
+    const client = this.rpc.activeClient;
+    if (!client) return null;
+    if (this.rpc.observeOnly()) {
+      this.rpc.pushToast(`Observe mode is read-only: ${action} disabled`, 'neutral');
+      return null;
+    }
+    return client;
+  }
+
   private resetState(): void {
     this.branches.set([]);
+    this.bookmarks.set([]);
     this.historySupported.set(false);
     this.forkStatus.set(null);
     this.frameStatus.set(null);
@@ -324,27 +344,5 @@ export class RewindStore implements OnDestroy {
     this.stagedBundleFileName.set(null);
     this.stagedBundleSizeBytes.set(0);
     this.stagedBundleError.set(null);
-  }
-
-  private loadRecentBundles(): RecentBundleEntry[] {
-    if (typeof localStorage === 'undefined') return [];
-    try {
-      const raw = localStorage.getItem(RECENT_BUNDLES_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? (parsed as RecentBundleEntry[]) : [];
-    } catch (err) {
-      this.rpc.noteOptionalError(err, 'Recent bundles storage');
-      return [];
-    }
-  }
-
-  private saveRecentBundles(list: readonly RecentBundleEntry[]): void {
-    if (typeof localStorage === 'undefined') return;
-    try {
-      localStorage.setItem(RECENT_BUNDLES_KEY, JSON.stringify(list));
-    } catch (err) {
-      this.rpc.errorMessage.set(`Bundle storage write failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
   }
 }

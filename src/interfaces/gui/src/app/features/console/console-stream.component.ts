@@ -218,7 +218,7 @@ export class ConsoleStreamComponent {
   protected async onTxSubmit(event: Event): Promise<void> {
     event.preventDefault();
     const raw = this.txDraft();
-    if (!raw) return;
+    if (!raw && this.lineEnding() === 'none') return;
     this.txDraft.set('');
     await this.consoleStore.sendInput(raw, this.consoleStore.activeCore(), this.lineEnding(), this.localEcho());
   }
@@ -239,7 +239,8 @@ export class ConsoleStreamComponent {
   }
 
   protected exportLog(): void {
-    const blob = this.consoleStore.exportLogBlob();
+    const text = formatConsoleCopyText(this.filteredEntries(), this.displayMode(), this.timestampMode());
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
