@@ -71,6 +71,7 @@ describe('CodeEditorComponent', () => {
 
     expect(el.querySelector('[data-testid="editor-code"]')?.getAttribute('contenteditable')).toBe('true');
     expect(el.querySelectorAll('.cm-lineNumbers .cm-gutterElement').length).toBeGreaterThanOrEqual(4);
+    expect(el.querySelectorAll('[data-bp-line="2"]').length).toBe(1);
     expect(el.querySelector('.cm-bp-marker[data-bp-line="2"].is-set')).toBeTruthy();
 
     (el.querySelector('.cm-bp-marker[data-bp-line="3"]') as HTMLElement).click();
