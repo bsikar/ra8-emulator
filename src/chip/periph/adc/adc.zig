@@ -22,6 +22,7 @@ pub const scan = @import("scan.zig");
 pub const interrupt = intr;
 /// The TSN factory calibration words the die-temperature line pairs with.
 pub const tsn_cal = @import("tsn_cal.zig");
+
 /// The TSN control register window (TSCR at 0x4023_5000).
 pub const tsn_ctrl = @import("tsn_ctrl.zig");
 
