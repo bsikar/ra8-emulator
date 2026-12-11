@@ -49,7 +49,18 @@ export class WorkspaceEditorStore {
   public readonly hasDirtyTabs = computed<boolean>(() => this.tabs().some((tab) => tab.dirty));
 
   constructor() {
-    this.rpc.disconnected$.subscribe(() => this.resetState());
+    this.rpc.disconnected$.subscribe(() => this.handleDisconnect());
+  }
+
+  public handleDisconnect(): void {
+    const dirty = this.tabs().filter((t) => t.dirty);
+    if (dirty.length === 0) { this.resetState(); return; }
+    this.treeEntries.set([]);
+    this.treeTruncated.set(false);
+    this.searchResult.set(null);
+    this.tabs.set(dirty);
+    if (!dirty.some((t) => t.path === this.activeTabPath())) this.activeTabPath.set(dirty[0]?.path ?? null);
+    this.fileError.set('Disconnected — unsaved changes preserved locally. Reconnect to save.');
   }
 
   public resetState(): void {

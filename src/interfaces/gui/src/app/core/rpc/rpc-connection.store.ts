@@ -12,10 +12,8 @@ import {
   Core,
   DEFAULT_RPC_URL,
   DirtyRect,
-  ErrorCode,
   Hello,
   RA8RpcClient,
-  RpcCallError,
   SessionEvent,
   Stopped,
   Topic,
@@ -24,28 +22,16 @@ import {
   UartEvent,
 } from 'ra8-rpc-client';
 
-const EXPECTED_REFUSAL_CODES = new Set<number>([
-  ErrorCode.UnknownMethod,
-  ErrorCode.AppRefused,
-  ErrorCode.AppNoCore,
-  ErrorCode.AppHistory,
-  ErrorCode.AppNoSession,
-]);
+import {
+  checkMixedContentBlock,
+  clearActiveSessionWsUrl,
+  computeReconnectDelayMs,
+  formatRpcConnectionError,
+  isExpectedRefusal,
+  saveActiveSessionWsUrl,
+} from './ws-connection-helpers';
 
-export function isExpectedRefusal(err: unknown): boolean {
-  if (err instanceof RpcCallError) {
-    return EXPECTED_REFUSAL_CODES.has(err.code);
-  }
-  const msg = err instanceof Error ? err.message : String(err);
-  if (/\bcode (1|256|257|259)\b/.test(msg)) return true;
-  const lower = msg.toLowerCase();
-  return (
-    lower.includes('unknownmethod') ||
-    lower.includes('apprefused') ||
-    lower.includes('appnocore') ||
-    lower.includes('apphistory')
-  );
-}
+export { isExpectedRefusal };
 
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
@@ -56,12 +42,7 @@ export interface ToastItem {
 }
 
 export function formatConnectionError(url: string, err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  const cleaned = raw.replace(/\s*\[object Event\]/gi, '').trim();
-  if (!cleaned || /^websocket error:?$/i.test(cleaned)) {
-    return `Backend unreachable at ${url}. Start the emulator with: ra8_emulator serve --listen tcp:127.0.0.1:4567 --workspace <dir>`;
-  }
-  return `Backend unreachable at ${url}: ${cleaned}`;
+  return formatRpcConnectionError(url, err);
 }
 
 export function resolveWsUrlFromSearch(search: string): string | null {
@@ -74,7 +55,9 @@ export function resolveWsUrlFromSearch(search: string): string | null {
 @Injectable({ providedIn: 'root' })
 export class RpcConnectionStore implements OnDestroy {
   private client: RA8RpcClient | null = null;
-  private reconnectTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
+  private connectInFlight = false;
   private pendingQueryUrl: string | null = null;
   private pendingQueryPromise: Promise<boolean> | null = null;
   private manualDisconnect = true;
@@ -179,9 +162,17 @@ export class RpcConnectionStore implements OnDestroy {
     silent = false,
     opts?: { observeOnly?: boolean; profileName?: string | null; handshakeMs?: number | null }
   ): Promise<boolean> {
+    const trimmedUrl = url.trim();
+    const mixedErr = checkMixedContentBlock(trimmedUrl);
+    if (mixedErr) {
+      if (!silent) { this.connectionState.set('error'); this.errorMessage.set(mixedErr); }
+      return false;
+    }
+    this.stopReconnectLoop();
     this.cleanupClient();
     this.manualDisconnect = false;
-    this.serverUrl.set(url.trim());
+    this.connectInFlight = true;
+    this.serverUrl.set(trimmedUrl);
     if (opts?.observeOnly !== undefined) this.observeOnly.set(opts.observeOnly);
     else if (!silent) this.observeOnly.set(false);
     if (opts?.profileName !== undefined) this.activeProfileName.set(opts.profileName);
@@ -207,10 +198,10 @@ export class RpcConnectionStore implements OnDestroy {
       this.connectionState.set('connected');
       this.errorMessage.set(null);
       this.sessionEverConnected = true;
-      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('ra8.activeWsUrl.v1', this.serverUrl());
+      this.reconnectAttempt = 0;
+      saveActiveSessionWsUrl(this.serverUrl());
       await this.refreshSession(false);
       await this.subscribeCoreTopics(client, Core.Cpu0);
-      this.ensureReconnectLoop();
       this.connected$.next(hello);
       return true;
     } catch (err) {
@@ -218,8 +209,12 @@ export class RpcConnectionStore implements OnDestroy {
       if (!silent) {
         this.connectionState.set('error');
         this.errorMessage.set(formatConnectionError(this.serverUrl(), err));
+      } else if (this.sessionEverConnected && !this.manualDisconnect) {
+        this.scheduleReconnect();
       }
       return false;
+    } finally {
+      this.connectInFlight = false;
     }
   }
 
@@ -258,7 +253,8 @@ export class RpcConnectionStore implements OnDestroy {
     if (manual) {
       this.stopReconnectLoop();
       this.sessionEverConnected = false;
-      if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('ra8.activeWsUrl.v1');
+      this.reconnectAttempt = 0;
+      clearActiveSessionWsUrl();
       this.observeOnly.set(false);
       this.activeProfileName.set(null);
       this.lastHandshakeMs.set(null);
@@ -293,6 +289,7 @@ export class RpcConnectionStore implements OnDestroy {
       this.sessionLoaded.set(false);
       this.connectionState.set('disconnected');
       this.disconnected$.next();
+      if (this.sessionEverConnected && !this.manualDisconnect) this.scheduleReconnect();
     });
     client.on('stop', (evt) => this.stop$.next(evt));
     client.on('uart', (evt) => this.uart$.next(evt));
@@ -313,22 +310,39 @@ export class RpcConnectionStore implements OnDestroy {
     }
   }
 
-  private ensureReconnectLoop(): void {
-    if (this.reconnectTimer || typeof window === 'undefined') return;
-    this.reconnectTimer = setInterval(() => {
-      if (
-        this.sessionEverConnected &&
-        !this.manualDisconnect &&
-        this.connectionState() === 'disconnected'
-      ) {
+  public async probeLiveness(): Promise<void> {
+    const client = this.activeClient;
+    if (!client) {
+      if (this.sessionEverConnected && !this.manualDisconnect && !this.connectInFlight) {
+        this.reconnectAttempt = 0;
         void this.connect(this.serverUrl(), true);
       }
-    }, 3000);
+      return;
+    }
+    try {
+      await client.sessionStatus();
+    } catch (err) {
+      void err;
+      this.disconnect(false);
+      this.scheduleReconnect();
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer || this.connectInFlight || typeof window === 'undefined') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const delay = computeReconnectDelayMs(this.reconnectAttempt++);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.sessionEverConnected && !this.manualDisconnect && !this.connectInFlight && this.connectionState() === 'disconnected') {
+        void this.connect(this.serverUrl(), true);
+      }
+    }, delay);
   }
 
   private stopReconnectLoop(): void {
     if (this.reconnectTimer) {
-      clearInterval(this.reconnectTimer);
+      clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
   }

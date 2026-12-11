@@ -81,6 +81,10 @@ export class WorkspaceStore {
       this.registryWorkspaces.set([]);
       this.registryActiveId.set('');
       this.workspacePage.set(null);
+      this.workspaceWatchIds.set([]);
+      this.buildRunning.set(false);
+      this.activeBuildId.set(null);
+      this.reservedTarget.set(null);
     });
   }
 
