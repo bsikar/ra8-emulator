@@ -156,15 +156,16 @@ function drawPinGuide(
   ctx.setLineDash([]);
 
   const badgeX = tag === 'A' ? sx - 24 : sx + 4;
+  const badgeY = RULER_HEIGHT + 4;
   ctx.fillStyle = primary ? '#1C2028' : '#161920';
   ctx.strokeStyle = primary ? '#B8C4D9' : '#80848D';
-  ctx.fillRect(badgeX, 4, 20, 18);
-  ctx.strokeRect(badgeX, 4, 20, 18);
+  ctx.fillRect(badgeX, badgeY, 20, 18);
+  ctx.strokeRect(badgeX, badgeY, 20, 18);
   ctx.fillStyle = primary ? '#F2F5FC' : '#DCE0EC';
   ctx.font = '600 11px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(tag, badgeX + 10, 13);
+  ctx.fillText(tag, badgeX + 10, badgeY + 9);
   ctx.restore();
 }
 

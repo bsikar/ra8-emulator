@@ -3,7 +3,7 @@ import { Subscription } from 'rxjs';
 import { Core, EventKind, type MetricsReport, type StackReport, type TraceEvent } from 'ra8-rpc-client';
 import { type FlamegraphView, parseFoldedStacks } from '../../shared/utils/flamegraph';
 import { type StackMetrics, computeStackMetrics } from '../../shared/utils/stack-math';
-import { RpcConnectionStore } from '../rpc/rpc-connection.store';
+import { RpcConnectionStore, isExpectedRefusal } from '../rpc/rpc-connection.store';
 
 export const MAX_TRACE_ENTRIES = 512;
 
@@ -140,7 +140,7 @@ export class ProfileStore implements OnDestroy {
       this.foldedText.set(folded);
       return folded;
     } catch (err) {
-      this.rpc.reportError('Folded profile unavailable', err);
+      if (!isExpectedRefusal(err)) this.rpc.reportError('Folded profile unavailable', err);
       return '';
     }
   }

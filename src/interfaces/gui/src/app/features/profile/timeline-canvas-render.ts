@@ -51,16 +51,24 @@ function drawAxisRuler(
   ctx.fillStyle = '#989CA7';
   ctx.fillText('TIME AXIS', 10, 16);
 
-  const ticks = 5;
+  const ticks = Math.max(2, Math.min(5, Math.floor(chartW / 95)));
   const span = Number(windowEndNs > windowStartNs ? windowEndNs - windowStartNs : 1n);
   ctx.fillStyle = '#80848D';
+  const lastTxt = formatTimelineNs(windowEndNs);
+  const lastX = Math.max(labelW, labelW + chartW - ctx.measureText(lastTxt).width);
+  let prevRight = labelW - 1;
   for (let i = 0; i <= ticks; i++) {
     const ratio = i / ticks;
     const x = labelW + ratio * chartW;
     const ns = windowStartNs + BigInt(Math.round(span * ratio));
     const txt = formatTimelineNs(ns);
-    const tx = i === ticks ? Math.max(labelW, x - ctx.measureText(txt).width) : x + 3;
-    ctx.fillText(txt, tx, 15);
+    const width = ctx.measureText(txt).width;
+    const tx = i === ticks ? lastX : x + 3;
+    const fitsBeforeLast = i === ticks || tx + width + 8 < lastX;
+    if (tx >= prevRight + 6 && fitsBeforeLast) {
+      ctx.fillText(txt, tx, 15);
+      prevRight = tx + width;
+    }
     ctx.strokeStyle = '#1F2229';
     ctx.beginPath();
     ctx.moveTo(Math.round(x) + 0.5, TIMELINE_AXIS_HEIGHT - 5);

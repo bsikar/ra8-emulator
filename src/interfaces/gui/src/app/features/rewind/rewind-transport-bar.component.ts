@@ -41,7 +41,7 @@ export class RewindTransportBarComponent {
   protected readonly markerPlace = signal<string>('');
 
   protected canEdit(): boolean {
-    return this.rpc.isConnected() && !this.rpc.observeOnly();
+    return this.rpc.isConnected() && !this.rpc.observeOnly() && this.rewind.historySupported();
   }
 
   protected canExport(): boolean {
