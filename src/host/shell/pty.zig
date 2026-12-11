@@ -78,7 +78,7 @@ pub const Pty = struct {
         if (fds[0].revents & std.posix.POLL.NVAL != 0) return error.InvalidDescriptor;
         const n = std.posix.read(self.host_fd, into) catch |err| switch (err) {
             error.WouldBlock => return null,
-            error.InputOutput, error.BrokenPipe => return 0,
+            error.InputOutput, error.ConnectionResetByPeer => return 0,
             else => return err,
         };
         return n;
@@ -103,7 +103,7 @@ pub const Pty = struct {
                 var fds = [_]std.posix.pollfd{
                     .{ .fd = self.host_fd, .events = std.posix.POLL.OUT, .revents = 0 },
                 };
-                _ = std.posix.poll(&fds, 5) catch {};
+                _ = std.posix.poll(&fds, 5) catch return error.WriteFailed;
                 continue;
             }
             return error.WriteFailed;
@@ -148,7 +148,11 @@ pub const Pty = struct {
 
 fn openPtmx() !std.posix.fd_t {
     const z = try std.posix.toPosixPath("/dev/ptmx");
-    const rc = std.posix.system.open(&z, .{ .ACCMODE = .RDWR, .NOCTTY = true, .NONBLOCK = true, .CLOEXEC = true }, 0);
+    const rc = std.posix.system.open(
+        &z,
+        .{ .ACCMODE = .RDWR, .NOCTTY = true, .NONBLOCK = true, .CLOEXEC = true },
+        @as(c_uint, 0),
+    );
     return switch (std.posix.errno(rc)) {
         .SUCCESS => @intCast(rc),
         else => error.PtmxOpenFailed,
@@ -157,7 +161,7 @@ fn openPtmx() !std.posix.fd_t {
 
 fn runChild(host_fd: std.posix.fd_t, peer_z: [*:0]const u8, winsz: Winsize, opts: SpawnOpts) noreturn {
     _ = c_sys.setsid();
-    const peer_rc = std.posix.system.open(peer_z[0..std.mem.len(peer_z) :0], .{ .ACCMODE = .RDWR }, 0);
+    const peer_rc = std.posix.system.open(peer_z, .{ .ACCMODE = .RDWR }, @as(c_uint, 0));
     if (std.posix.errno(peer_rc) != .SUCCESS) c_sys._exit(126);
     const peer_fd: std.posix.fd_t = @intCast(peer_rc);
     _ = c_sys.ioctl(peer_fd, tiocsctty, @as(c_int, 0));

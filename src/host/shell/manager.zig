@@ -24,11 +24,15 @@ pub const Manager = struct {
     next_id: u32 = 1,
     poll_cursor: usize = 0,
 
-    pub fn init(allocator: std.mem.Allocator, workspace_root: ?[]const u8, env: *const std.process.Environ.Map) !Manager {
+    pub fn init(
+        allocator: std.mem.Allocator,
+        workspace_root: ?[]const u8,
+        env: *const std.process.Environ.Map,
+    ) !Manager {
         const chosen_shell = if (env.get("SHELL")) |s| if (s.len > 0) s else "/bin/sh" else "/bin/sh";
-        const shell_z = try allocator.dupeZ(u8, chosen_shell);
-        errdefer allocator.free(shell_z);
-        const root_z = if (workspace_root) |ws| try allocator.dupeZ(u8, ws) else null;
+        const shell_z = try dupeSentinel(allocator, chosen_shell);
+        errdefer freeSentinel(allocator, shell_z);
+        const root_z = if (workspace_root) |ws| try dupeSentinel(allocator, ws) else null;
         return .{
             .allocator = allocator,
             .shell_z = shell_z,
@@ -38,13 +42,13 @@ pub const Manager = struct {
 
     pub fn deinit(self: *Manager) void {
         self.closeAll();
-        self.allocator.free(self.shell_z);
-        if (self.root_z) |r| self.allocator.free(r);
+        freeSentinel(self.allocator, self.shell_z);
+        if (self.root_z) |r| freeSentinel(self.allocator, r);
     }
 
     pub fn setRoot(self: *Manager, workspace_root: ?[]const u8) !void {
-        if (self.root_z) |old| self.allocator.free(old);
-        self.root_z = if (workspace_root) |ws| try self.allocator.dupeZ(u8, ws) else null;
+        if (self.root_z) |old| freeSentinel(self.allocator, old);
+        self.root_z = if (workspace_root) |ws| try dupeSentinel(self.allocator, ws) else null;
     }
 
     pub fn open(self: *Manager, cols: u16, rows: u16, rel_cwd: []const u8) !u32 {
@@ -92,22 +96,24 @@ pub const Manager = struct {
         for (0..max_sessions) |_| {
             const idx = self.poll_cursor;
             self.poll_cursor = (idx + 1) % max_sessions;
-            const slot = &self.slots[idx];
-            if (slot.term == null) continue;
-            const term = &slot.term.?;
-            if (term.readNonBlocking(buf)) |maybe_len| {
-                if (maybe_len) |len| {
-                    if (len > 0) return .{ .data = .{ .id = slot.id, .len = len } };
-                }
-            } else |_| {}
-            if (!slot.exit_sent) {
-                if (term.pollExit()) |code| {
-                    slot.exit_sent = true;
-                    return .{ .exit = .{ .id = slot.id, .code = code } };
-                }
-            }
+            if (pollSlot(&self.slots[idx], buf)) |ev| return ev;
         }
         return null;
+    }
+
+    fn pollSlot(slot: *Slot, buf: []u8) ?Event {
+        const term = &(slot.term orelse return null);
+        const read_opt = term.readNonBlocking(buf) catch |err| blk: {
+            std.log.debug("shell: pty read failed: {s}", .{@errorName(err)});
+            break :blk null;
+        };
+        if (read_opt) |len| {
+            if (len > 0) return .{ .data = .{ .id = slot.id, .len = len } };
+        }
+        if (slot.exit_sent) return null;
+        const code = term.pollExit() orelse return null;
+        slot.exit_sent = true;
+        return .{ .exit = .{ .id = slot.id, .code = code } };
     }
 
     fn freeSlotIndex(self: *const Manager) ?usize {
@@ -138,3 +144,14 @@ pub const Manager = struct {
         return buf[0..slice.len :0].ptr;
     }
 };
+
+fn dupeSentinel(allocator: std.mem.Allocator, bytes: []const u8) ![:0]u8 {
+    const out = try allocator.alloc(u8, bytes.len + 1);
+    @memcpy(out[0..bytes.len], bytes);
+    out[bytes.len] = 0;
+    return out[0..bytes.len :0];
+}
+
+fn freeSentinel(allocator: std.mem.Allocator, buf: [:0]u8) void {
+    allocator.free(buf.ptr[0 .. buf.len + 1]);
+}
