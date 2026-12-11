@@ -1,6 +1,7 @@
 import { ErrorCode, RpcCallError } from 'ra8-rpc-client';
 
 const ACTIVE_WS_KEY = 'ra8.activeWsUrl.v1';
+const ACTIVE_OBSERVE_KEY = 'ra8.activeObserveOnly.v1';
 
 const EXPECTED_REFUSAL_CODES = new Set<number>([
   ErrorCode.UnknownMethod,
@@ -13,9 +14,9 @@ const EXPECTED_REFUSAL_CODES = new Set<number>([
 export function isExpectedRefusal(err: unknown): boolean {
   if (err instanceof RpcCallError) return EXPECTED_REFUSAL_CODES.has(err.code);
   const msg = err instanceof Error ? err.message : String(err);
-  if (/\bcode (1|256|257|259)\b/.test(msg)) return true;
+  if (/\bcode (1|256|257|259|260)\b/.test(msg)) return true;
   const lower = msg.toLowerCase();
-  return lower.includes('unknownmethod') || lower.includes('apprefused') || lower.includes('appnocore') || lower.includes('apphistory');
+  return lower.includes('unknownmethod') || lower.includes('apprefused') || lower.includes('appnocore') || lower.includes('apphistory') || lower.includes('appnosession');
 }
 
 export function isLoopbackHost(hostname: string): boolean {
@@ -64,12 +65,23 @@ export function loadActiveSessionWsUrl(): string | null {
   }
 }
 
-export function saveActiveSessionWsUrl(url: string): void {
+export function saveActiveSessionWsUrl(url: string, observeOnly = false): void {
   if (typeof sessionStorage === 'undefined') return;
   try {
     sessionStorage.setItem(ACTIVE_WS_KEY, url);
+    sessionStorage.setItem(ACTIVE_OBSERVE_KEY, observeOnly ? '1' : '0');
   } catch (err) {
     void err;
+  }
+}
+
+export function loadActiveSessionObserve(): boolean {
+  if (typeof sessionStorage === 'undefined') return false;
+  try {
+    return sessionStorage.getItem(ACTIVE_OBSERVE_KEY) === '1';
+  } catch (err) {
+    void err;
+    return false;
   }
 }
 
@@ -77,6 +89,7 @@ export function clearActiveSessionWsUrl(): void {
   if (typeof sessionStorage === 'undefined') return;
   try {
     sessionStorage.removeItem(ACTIVE_WS_KEY);
+    sessionStorage.removeItem(ACTIVE_OBSERVE_KEY);
   } catch (err) {
     void err;
   }

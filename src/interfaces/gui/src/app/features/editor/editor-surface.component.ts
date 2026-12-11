@@ -133,10 +133,12 @@ import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
           <div class="ed-error-strip" role="alert" data-testid="editor-save-error">
             <span class="ed-error-dot" aria-hidden="true"></span>
             <span class="mono">{{ saveErr }}</span>
-            <div style="display:flex;gap:8px;margin-left:auto">
-              <button type="button" class="es-ghost-link" data-testid="editor-reload-disk-btn" (click)="editor.reloadTab(tab.path)">Reload from disk</button>
-              <button type="button" class="es-ghost-link" data-testid="editor-force-save-btn" (click)="editor.saveTab(tab.path, true)">Overwrite</button>
-            </div>
+            @if (saveErr.includes('changed on disk')) {
+              <div style="display:flex;gap:8px;margin-left:auto">
+                <button type="button" class="es-ghost-link" data-testid="editor-reload-disk-btn" (click)="editor.reloadTab(tab.path)">Reload from disk</button>
+                <button type="button" class="es-ghost-link" data-testid="editor-force-save-btn" (click)="editor.saveTab(tab.path, true)">Overwrite</button>
+              </div>
+            }
           </div>
         }
 
@@ -235,9 +237,9 @@ import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
       .ed-error-strip { display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-bottom: 1px solid var(--es-divider); background: var(--es-chrome-deep); color: var(--es-signal-fault); font-size: 12px; flex-shrink: 0; }
       .ed-error-dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--es-signal-fault); flex-shrink: 0; }
       .ed-code-wrap { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: hidden; background: var(--es-canvas); }
-      .ed-gutter { width: 52px; flex-shrink: 0; padding: 12px 10px 12px 6px; text-align: right; color: var(--es-code-gutter); background: var(--es-chrome-deep); border-right: 1px solid var(--es-divider); font-size: 13px; line-height: 20px; overflow: hidden; user-select: none; }
+      .ed-gutter { width: 52px; flex-shrink: 0; padding: 12px 10px 12px 6px; text-align: right; color: var(--es-code-gutter); background: var(--es-chrome-deep); border-right: 1px solid var(--es-divider); font-size: var(--es-code-font-size, 13px); line-height: 20px; overflow: hidden; user-select: none; }
       .ed-gutter-line { height: 20px; }
-      .ed-textarea { flex: 1; min-width: 0; min-height: 0; resize: none; border: 0; outline: none; margin: 0; padding: 12px 16px; background: var(--es-canvas); color: var(--es-text-primary); font-size: 13px; line-height: 20px; tab-size: 2; overflow: auto; }
+      .ed-textarea { flex: 1; min-width: 0; min-height: 0; resize: none; border: 0; outline: none; margin: 0; padding: 12px 16px; background: var(--es-canvas); color: var(--es-text-primary); font-size: var(--es-code-font-size, 13px); line-height: 20px; tab-size: 2; overflow: auto; }
       .ed-placeholder { flex: 1; display: flex; align-items: center; justify-content: center; padding: 28px; }
       .ed-placeholder-card { width: min(460px, 100%); background: var(--es-container); border: 1px solid var(--es-border); border-radius: var(--es-radius-xl); padding: 20px; display: flex; flex-direction: column; gap: 10px; }
       .ed-placeholder-card p { margin: 0; }

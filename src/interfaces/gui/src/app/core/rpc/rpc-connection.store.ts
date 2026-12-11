@@ -132,6 +132,7 @@ export class RpcConnectionStore implements OnDestroy {
 
   public setObserveOnly(observe: boolean): void {
     this.observeOnly.set(observe);
+    if (this.isConnected()) saveActiveSessionWsUrl(this.serverUrl(), observe);
   }
 
   public async connectFromQuerySearch(search?: string): Promise<string | null> {
@@ -199,7 +200,7 @@ export class RpcConnectionStore implements OnDestroy {
       this.errorMessage.set(null);
       this.sessionEverConnected = true;
       this.reconnectAttempt = 0;
-      saveActiveSessionWsUrl(this.serverUrl());
+      saveActiveSessionWsUrl(this.serverUrl(), this.observeOnly());
       await this.refreshSession(false);
       await this.subscribeCoreTopics(client, Core.Cpu0);
       this.connected$.next(hello);
@@ -320,9 +321,10 @@ export class RpcConnectionStore implements OnDestroy {
       return;
     }
     try {
-      await client.sessionStatus();
+      if (this.supportsSessionLifecycle()) await client.sessionStatus();
+      else await client.now(Core.Cpu0);
     } catch (err) {
-      void err;
+      if (isExpectedRefusal(err)) return;
       this.disconnect(false);
       this.scheduleReconnect();
     }
@@ -341,9 +343,6 @@ export class RpcConnectionStore implements OnDestroy {
   }
 
   private stopReconnectLoop(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
   }
 }

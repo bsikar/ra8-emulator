@@ -245,7 +245,7 @@
             <button type="button" class="es-ghost-link" data-testid="settings-reset-defaults" (click)="prefsStore.resetDefaults()">Reset Defaults</button>
           </div>
           <div class="foot-right">
-            <app-tonal-button variant="ghost" (pressed)="closed.emit()">Cancel</app-tonal-button>
+            <app-tonal-button variant="ghost" testId="settings-cancel-btn" (pressed)="cancelAndClose()">Cancel</app-tonal-button>
             <app-tonal-button testId="settings-save-btn" (pressed)="saveAndClose()">Save Preferences</app-tonal-button>
           </div>
         </footer>

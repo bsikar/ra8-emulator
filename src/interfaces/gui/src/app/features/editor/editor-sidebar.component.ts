@@ -86,6 +86,13 @@ export class EditorSidebarComponent {
     });
   }
 
+  protected closeTabFromSidebar(path: string): void {
+    this.editor.requestCloseTab(path);
+    if (this.editor.pendingClosePath() === path && !this.router.url.startsWith('/editor')) {
+      void this.router.navigateByUrl('/editor');
+    }
+  }
+
   protected activeTargetPath(): string {
     return this.explorer.focusedPath() ?? this.editor.activeTabPath() ?? '';
   }
