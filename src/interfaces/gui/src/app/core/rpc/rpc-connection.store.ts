@@ -190,6 +190,7 @@ export class RpcConnectionStore implements OnDestroy {
 
     try {
       const hello = await client.connect(this.serverUrl());
+      if (this.client !== client) return false;
       const measuredMs = Math.max(
         0.1,
         Math.round((((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0) * 10)) / 10
@@ -206,6 +207,7 @@ export class RpcConnectionStore implements OnDestroy {
       this.connected$.next(hello);
       return true;
     } catch (err) {
+      if (this.client !== client) return false;
       this.cleanupClient();
       if (!silent) {
         this.connectionState.set('error');
@@ -215,7 +217,7 @@ export class RpcConnectionStore implements OnDestroy {
       }
       return false;
     } finally {
-      this.connectInFlight = false;
+      if (this.client === client || this.client === null) this.connectInFlight = false;
     }
   }
 

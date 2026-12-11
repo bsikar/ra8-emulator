@@ -7,6 +7,7 @@ import { buildBoardDetailsViewModel } from './board-details-spec';
 @Component({
   selector: 'app-board-details-modal',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:keydown.escape)': 'onDocumentEscape($event)' },
   imports: [SectionKickerComponent, TonalButtonComponent],
   template: `
     @if (preset(); as board) {
@@ -171,6 +172,13 @@ export class BoardDetailsModalComponent {
     const p = this.preset();
     return p ? buildBoardDetailsViewModel(p) : null;
   });
+
+  protected onDocumentEscape(event: Event): void {
+    if (!this.preset()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.closed.emit();
+  }
 
   protected exportBoard(board: BoardPreset): void {
     const text = serializeBoardProfile(board.profile);

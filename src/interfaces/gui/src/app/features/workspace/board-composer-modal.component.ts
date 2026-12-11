@@ -37,7 +37,7 @@ export type ComposerSubModal =
 @Component({
   selector: 'app-board-composer-modal',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(window:keydown.escape)': 'onWindowEscape($event)' },
+  host: { '(document:keydown.escape)': 'onDocumentEscape($event)' },
   imports: [
     SectionKickerComponent,
     TonalButtonComponent,
@@ -60,7 +60,7 @@ export class BoardComposerModalComponent {
   protected readonly draft = signal<ComposerDraft>(createComposerDraft(null));
   protected readonly subModal = signal<ComposerSubModal>('none');
 
-  protected onWindowEscape(event: Event): void {
+  protected onDocumentEscape(event: Event): void {
     if (!this.open()) return;
     event.preventDefault();
     event.stopPropagation();
