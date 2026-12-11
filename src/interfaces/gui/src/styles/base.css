@@ -34,7 +34,7 @@ pre,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 1px solid var(--es-signal-cursor);
+  outline: 1px solid var(--es-signal-cursor) !important;
   outline-offset: 2px;
 }
 
