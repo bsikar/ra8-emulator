@@ -191,6 +191,7 @@ test {
     _ = @import("interfaces/cli/count_pc_test.zig");
     _ = @import("interfaces/cli/camera_source_test.zig");
     _ = @import("interfaces/cli/usb_disk_option_test.zig");
+    _ = @import("interfaces/cli/sdhi_fat_test.zig");
     _ = @import("interfaces/rpc/card_apps_test.zig");
     _ = @import("interfaces/rpc/served_apps_test.zig");
     _ = @import("interfaces/rpc/served_media_test.zig");
