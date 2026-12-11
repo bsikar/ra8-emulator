@@ -69,7 +69,7 @@ test.describe('Persistent Explorer, Context Menu CRUD, Workspace Regex Search & 
     await page.getByTestId('editor-tree-item-src/drivers').click();
     await expect(page.getByTestId('editor-tree-item-src/drivers/uart.c')).toBeVisible();
     await page.getByTestId('editor-tree-item-src/drivers/uart.c').click();
-    await expect(page.getByTestId('editor-textarea')).toHaveValue(/uart_init/);
+    await expect(page.locator('.cm-content')).toContainText(/uart_init/);
     await expect(page.getByTestId('explorer-breadcrumbs')).toContainText('drivers');
     await expect(page.getByTestId('explorer-breadcrumbs')).toContainText('uart.c');
 
@@ -87,7 +87,7 @@ test.describe('Persistent Explorer, Context Menu CRUD, Workspace Regex Search & 
     // Clicking a file opens it in /editor
     await page.getByTestId('editor-tree-item-src/main.c').click();
     await expect(page).toHaveURL(/\/editor$/);
-    await expect(page.getByTestId('editor-textarea')).toHaveValue(/return 42;/);
+    await expect(page.locator('.cm-content')).toContainText(/return 42;/);
     await auditEditorialSlateScreen(page, 'persistent-explorer-1440x900');
 
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -202,7 +202,7 @@ test.describe('Persistent Explorer, Context Menu CRUD, Workspace Regex Search & 
     await matchBtn.click();
     await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(/\/editor$/);
-    await expect(page.getByTestId('editor-textarea')).toHaveValue(/return 42;/);
+    await expect(page.locator('.cm-content')).toContainText(/return 42;/);
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

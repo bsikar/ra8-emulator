@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
-import { CAP_WORKSPACE, ErrorCode, RpcCallError, WorkspaceEntryKind, type WorkspaceVersion } from 'ra8-rpc-client';
+import { CAP_WORKSPACE, ErrorCode, Method, RpcCallError, WorkspaceEntryKind, type WorkspaceVersion } from 'ra8-rpc-client';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { appRoutes } from '../../src/app/app.routes';
 import { RpcConnectionStore } from '../../src/app/core/rpc/rpc-connection.store';
@@ -50,7 +50,7 @@ function makeFakeEditorRouteClient() {
     workspaceWrite: async (args: { bytes: Uint8Array }) => {
       if (state.conflictOnce) {
         state.conflictOnce = false;
-        throw new RpcCallError(ErrorCode.WorkspaceConflict, 'conflict');
+        throw new RpcCallError(ErrorCode.WorkspaceConflict, Method.WorkspaceWrite, 1);
       }
       state.diskContent = new TextDecoder().decode(args.bytes);
       return makeVersion(args.bytes.length);
