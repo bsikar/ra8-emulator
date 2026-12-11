@@ -89,7 +89,16 @@ pub fn serveMultiplexed(
         .unix => |*u| .{ .unix = u },
         .tcp => |*t| .{ .tcp = t },
     };
-    try mux.serve(allocator, io, handle, spec == .unix, context, buffers, .{ .auth_token = auth_token }, commitRecorder);
+    try mux.serve(
+        allocator,
+        io,
+        handle,
+        spec == .unix,
+        context,
+        buffers,
+        .{ .auth_token = auth_token },
+        commitRecorder,
+    );
 }
 
 pub fn serveManaged(io: std.Io, spec: Spec, service: *Service) !void {

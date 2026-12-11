@@ -220,7 +220,9 @@ const MuxState = struct {
     }
 
     fn closeAll(self: *MuxState) void {
-        for (0..max_peers) |i| self.dropPeer(i);
+        for (0..max_peers) |i| {
+            self.dropPeer(i);
+        }
     }
 };
 
@@ -289,12 +291,10 @@ pub fn serve(
         try buffers.pump(active);
         try commitFn(active);
         try state.acceptAvailable(server);
-        if (!state.pollAll()) {
-            if (!try server.ready(io, @intCast(idle_sleep_ms))) {
-                if (active.worker) |w| {
-                    if (w.isActive()) continue;
-                }
-            }
+        if (state.pollAll()) continue;
+        if (try server.ready(io, @intCast(idle_sleep_ms))) continue;
+        if (active.worker) |w| {
+            if (w.isActive()) continue;
         }
     }
 }
