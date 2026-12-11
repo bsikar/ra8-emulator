@@ -202,7 +202,6 @@
     {"count": 1, "fingerprint": "ac32743ec772de18d6011841e1d54dcdf82ce8a29d97f8c303ba2f334f7ed7de", "path": "src/interfaces/rpc/session/trace_feed.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "1b63dc408aa6cb6213de8acc83c659032da100b391dcaad1817aa7416b73f7fc", "path": "src/interfaces/rpc/session/uart_feed.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "9bf0f96079c25d853c455fea212212a53bbf430fb9ba91e6d9cc785e321f483e", "path": "src/interfaces/rpc/ws_frame.zig", "rule": "complexity"},
-    {"count": 1, "fingerprint": "14bf8d85519a7268e9e8fd9eb9411e2cc021ff8c0b9ad34c0925960347c6cab6", "path": "src/interfaces/rpc/ws_handshake.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "53d3c33d8f4fda3fc9f1b85899f13dc5ebd66e66b459f86d9ae14bb62400a7d9", "path": "src/interfaces/rpc/ws_transport.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "62647633573e770d5f7a132f8c93a74470103912a58b5b7ca96c84a7042d2548", "path": "src/interfaces/usbip/replay.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "0a6faf130b4e8cbebde8d0b077cbaa92627c6326a39f0e0ceefc96923d612042", "path": "src/interfaces/usbip/run.zig", "rule": "no_swallow_error"},

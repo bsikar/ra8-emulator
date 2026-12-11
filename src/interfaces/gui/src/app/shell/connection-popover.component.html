@@ -32,9 +32,10 @@
       <app-tonal-button
         testId="popover-observe-toggle"
         [active]="rpc.observeOnly()"
+        [disabled]="rpc.serverObserver()"
         (pressed)="toggleObserve()"
       >
-        {{ rpc.observeOnly() ? 'Observe Only (Read-Only)' : 'Full Control' }}
+        {{ rpc.serverObserver() ? 'Observer (Server-Enforced)' : (rpc.observeOnly() ? 'Observe Only (Read-Only)' : 'Full Control') }}
       </app-tonal-button>
     </div>
 
