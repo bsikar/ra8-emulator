@@ -38,6 +38,7 @@ test {
     _ = @import("host/build/diagnostic_test.zig");
     _ = @import("host/build/pipe_test.zig");
     _ = @import("host/build/process_test.zig");
+    _ = @import("host/shell_pty_test.zig");
     _ = @import("workbench.zig");
     _ = @import("host/workspace/path_test.zig");
     _ = @import("host/workspace/entry_test.zig");
