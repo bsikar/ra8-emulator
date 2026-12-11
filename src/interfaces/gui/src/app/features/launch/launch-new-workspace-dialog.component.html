@@ -9,7 +9,7 @@
       aria-label="New Workspace"
       data-testid="new-workspace-dialog"
       (click)="$event.stopPropagation()"
-      (keydown.escape)="closed.emit()"
+      (keydown.escape)="onDialogEscape($event)"
     >
       <div class="sheet-head">
         <app-section-kicker label="NEW WORKSPACE" />
