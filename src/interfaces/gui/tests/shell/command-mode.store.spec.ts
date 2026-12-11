@@ -4,8 +4,26 @@ describe('CommandModeStore', () => {
   it('formats platform-aware shortcuts for macOS and non-macOS', () => {
     expect(formatShortcut({ mod: true, key: 'k' }, true)).toBe('Cmd+K');
     expect(formatShortcut({ mod: true, key: 'k' }, false)).toBe('Ctrl+K');
+    expect(formatShortcut({ mod: true, alt: true, key: 'b' }, true)).toBe('Cmd+Alt+B');
     expect(formatShortcut({ mod: true, shift: true, key: 'p' }, false)).toBe('Ctrl+Shift+P');
     expect(formatShortcut({ key: 'F5' }, true)).toBe('F5');
+  });
+
+  it('matches mod+alt shortcut chords without firing non-alt chords', () => {
+    const store = new CommandModeStore();
+    let sidebarCalls = 0;
+    let auxCalls = 0;
+    store.registerActions([
+      { id: 'sidebar', label: 'Sidebar', category: 'navigation', shortcut: { mod: true, key: 'b' }, run: () => { sidebarCalls += 1; } },
+      { id: 'aux', label: 'Aux', category: 'navigation', shortcut: { mod: true, alt: true, key: 'b' }, run: () => { auxCalls += 1; } },
+    ]);
+
+    expect(store.handleKeyDown(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, altKey: true, cancelable: true }))).toBe(true);
+    expect(auxCalls).toBe(1);
+    expect(sidebarCalls).toBe(0);
+
+    expect(store.handleKeyDown(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, cancelable: true }))).toBe(true);
+    expect(sidebarCalls).toBe(1);
   });
 
   it('enforces session-state enablement predicates and <input>-safe shortcut dispatch', () => {

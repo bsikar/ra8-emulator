@@ -5,6 +5,7 @@ export type CommandCategory = 'navigation' | 'session' | 'execution' | 'file' | 
 
 export interface ShortcutChord {
   mod?: boolean;
+  alt?: boolean;
   shift?: boolean;
   key: string;
 }
@@ -55,6 +56,7 @@ export function formatShortcut(chord: ShortcutChord | undefined, mac = isMacPlat
   if (!chord) return '';
   const parts: string[] = [];
   if (chord.mod) parts.push(mac ? 'Cmd' : 'Ctrl');
+  if (chord.alt) parts.push('Alt');
   if (chord.shift) parts.push('Shift');
   parts.push(chord.key.length === 1 ? chord.key.toUpperCase() : chord.key);
   return parts.join('+');
@@ -85,6 +87,7 @@ export class CommandModeStore {
   public readonly paletteOpen = signal<boolean>(false);
   public readonly query = signal<string>('');
   public readonly activeMenu = signal<TopMenuId | null>(null);
+  public readonly menuDropdownOpen = signal<boolean>(false);
   public readonly settingsOpen = signal<boolean>(false);
   public readonly helpOpen = signal<boolean>(false);
   public readonly extensionsOpen = signal<boolean>(false);
@@ -167,6 +170,7 @@ export class CommandModeStore {
   public closeOverlays(): void {
     this.paletteOpen.set(false);
     this.activeMenu.set(null);
+    this.menuDropdownOpen.set(false);
     this.settingsOpen.set(false);
     this.helpOpen.set(false);
     this.extensionsOpen.set(false);
@@ -185,6 +189,7 @@ export class CommandModeStore {
     if (!cmd.enabled) return false;
     this.paletteOpen.set(false);
     this.activeMenu.set(null);
+    this.menuDropdownOpen.set(false);
     this.query.set('');
     void cmd.action.run();
     return true;
@@ -204,7 +209,7 @@ export class CommandModeStore {
       return true;
     }
 
-    if (event.key === 'Escape' && (this.hasOpenOverlay() || this.activeMenu() !== null)) {
+    if (event.key === 'Escape' && (this.hasOpenOverlay() || this.activeMenu() !== null || this.menuDropdownOpen())) {
       event.preventDefault();
       this.closeOverlays();
       return true;
@@ -218,12 +223,17 @@ export class CommandModeStore {
       return false;
     }
 
-    if (event.altKey) return false;
-
     const match = this.resolvedCommands().find((cmd) => {
       const s = cmd.action.shortcut;
       if (!s) return false;
-      return Boolean(s.mod) === mod && Boolean(s.shift) === event.shiftKey && s.key.toLowerCase() === keyLower;
+      const chordMatches =
+        Boolean(s.mod) === mod &&
+        Boolean(s.alt) === event.altKey &&
+        Boolean(s.shift) === event.shiftKey;
+      if (!chordMatches) return false;
+      const expectedKey = s.key.toLowerCase();
+      if (expectedKey === keyLower) return true;
+      return event.altKey && s.key.length === 1 && event.code.toLowerCase() === `key${expectedKey}`;
     });
 
     if (!match) return false;

@@ -1,0 +1,246 @@
+<header class="wb-topbar" data-testid="shell-topbar">
+  <div class="tb-slot tb-slot-menu">
+    <div class="tb-menu-wrap">
+      <button
+        type="button"
+        class="tb-icon-btn tb-hamburger-btn"
+        aria-haspopup="menu"
+        aria-label="Application menu"
+        title="Menu"
+        data-testid="topbar-menu-btn"
+        [class.is-open]="cmdMode.menuDropdownOpen()"
+        [attr.aria-expanded]="cmdMode.menuDropdownOpen()"
+        (click)="toggleHamburger($event)"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+        </svg>
+      </button>
+
+      @if (cmdMode.menuDropdownOpen()) {
+        <div
+          class="tb-menu-dropdown"
+          role="menu"
+          aria-label="Application menus"
+          data-testid="topbar-menu-dropdown"
+          (click)="$event.stopPropagation()"
+        >
+          @for (menu of cmdMode.menus(); track menu.id) {
+            <div
+              class="tb-menu-category"
+              (mouseenter)="openSubmenu(menu.id)"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                class="tb-menu-item"
+                aria-haspopup="menu"
+                [class.is-open]="cmdMode.activeMenu() === menu.id"
+                [attr.aria-expanded]="cmdMode.activeMenu() === menu.id"
+                [attr.data-testid]="'menu-' + menu.id"
+                (click)="toggleSubmenu($event, menu.id)"
+                (keydown)="onMenuKeyDown($event, menu.id)"
+              >
+                <span>{{ menu.label }}</span>
+                <span class="tb-submenu-chevron" aria-hidden="true">&#8250;</span>
+              </button>
+
+              @if (cmdMode.activeMenu() === menu.id) {
+                <div
+                  class="tb-submenu"
+                  role="menu"
+                  [attr.aria-label]="menu.label + ' menu'"
+                  (click)="$event.stopPropagation()"
+                  (keydown)="onMenuKeyDown($event, menu.id)"
+                >
+                  @for (item of menu.items; track item.action.id) {
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="tb-menu-item"
+                      [attr.data-testid]="'menuitem-' + item.action.id"
+                      [disabled]="!item.enabled"
+                      (click)="cmdMode.execute(item)"
+                    >
+                      <span>{{ item.action.label }}</span>
+                      @if (item.shortcutLabel) {
+                        <kbd class="es-kbd" data-allow-11px>{{ item.shortcutLabel }}</kbd>
+                      }
+                    </button>
+                  }
+                  @if (menu.id === 'file') {
+                    <div class="tb-menu-divider" role="separator"></div>
+                    <div class="tb-menu-subhead">
+                      <app-section-kicker label="OPEN RECENT" />
+                    </div>
+                    @if (recentElf.entries().length === 0) {
+                      <div class="tb-dropdown-empty mono" data-testid="menuitem-recent-empty">No recent images</div>
+                    } @else {
+                      @for (entry of recentElf.entries(); track entry.id; let idx = $index) {
+                        <button
+                          type="button"
+                          role="menuitem"
+                          class="tb-menu-item tb-recent-item"
+                          [attr.data-testid]="'menuitem-recent-elf-' + idx"
+                          [disabled]="rpc.observeOnly()"
+                          (click)="openRecentFromMenu(entry)"
+                        >
+                          <span class="tb-recent-name mono">{{ entry.fileName }}</span>
+                          <span class="es-kbd" data-allow-11px>{{ entry.sourceKind === 'workspace' ? 'WS' : 'LOCAL' }}</span>
+                        </button>
+                      }
+                    }
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>
+  </div>
+
+  <div class="tb-slot tb-slot-cmd">
+    <button
+      type="button"
+      class="tb-cmd-pill"
+      data-testid="command-palette-trigger"
+      aria-label="Command Center"
+      (click)="cmdMode.openPalette()"
+    >
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" stroke-linecap="round" />
+      </svg>
+      <span class="tb-cmd-label">Command Center</span>
+      <kbd class="es-kbd tb-cmd-kbd" data-allow-11px>{{ commandChordLabel }}</kbd>
+    </button>
+  </div>
+
+  <div class="tb-drag-spacer" aria-hidden="true"></div>
+
+  <div class="tb-slot tb-slot-target">
+    <button
+      type="button"
+      class="tb-target-chip"
+      data-testid="topbar-target-chip"
+      [title]="loadedElfName() ? 'Connection & Session (' + hostLabel() + ')' : 'Open ELF or Workspace'"
+      (click)="onTargetChipClick($event)"
+    >
+      <app-status-dot [tone]="statusTone()" [label]="hostLabel()" />
+      <span class="tb-chip-sep" aria-hidden="true">·</span>
+      <span class="tb-chip-elf mono">{{ loadedElfName() ?? 'No ELF' }}</span>
+    </button>
+  </div>
+
+  <div class="tb-slot tb-slot-actions">
+    <div class="tb-exec-group" role="group" aria-label="Target execution">
+      <button
+        type="button"
+        class="tb-exec-btn"
+        data-testid="topbar-run-toggle"
+        [disabled]="!canControlTarget()"
+        [attr.aria-label]="execution.isRunning() ? 'Pause' : 'Continue'"
+        [title]="(execution.isRunning() ? 'Pause' : 'Continue') + ' (F5)'"
+        (click)="toggleRunPause()"
+      >
+        @if (execution.isRunning()) {
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="5" width="4" height="14" rx="1" />
+            <rect x="14" y="5" width="4" height="14" rx="1" />
+          </svg>
+        } @else {
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M7 5v14l11-7-11-7Z" />
+          </svg>
+        }
+        <span class="tb-exec-label">{{ execution.isRunning() ? 'Pause' : 'Continue' }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="tb-exec-btn"
+        data-testid="topbar-step-over"
+        [disabled]="!canControlTarget() || execution.isRunning()"
+        aria-label="Step Over"
+        title="Step Over (F10)"
+        (click)="execution.stepOver()"
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M4 13a8 8 0 0 1 15.2-3.4" stroke-linecap="round" />
+          <path d="M16 10h4V6" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="12" cy="18" r="2" fill="currentColor" stroke="none" />
+        </svg>
+        <span class="tb-exec-label">Step Over</span>
+      </button>
+
+      <button
+        type="button"
+        class="tb-exec-btn"
+        data-testid="topbar-reset"
+        [disabled]="!canControlTarget()"
+        aria-label="Reset Target"
+        title="Reset Target"
+        (click)="execution.resetImage()"
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M4 4v4.5h4.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span class="tb-exec-label">Reset</span>
+      </button>
+    </div>
+
+    <span class="tb-sep" aria-hidden="true"></span>
+
+    <div class="tb-panel-toggles" role="group" aria-label="Panel layout toggles">
+      <button
+        type="button"
+        class="tb-icon-btn"
+        data-testid="toggle-sidebar-btn"
+        [class.is-active]="layout.sidebarOpen()"
+        [attr.aria-pressed]="layout.sidebarOpen()"
+        [title]="'Toggle Primary Side Bar (' + sidebarChordLabel + ')'"
+        aria-label="Toggle Primary Side Bar"
+        (click)="layout.toggleSidebar()"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M9 4v16" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="tb-icon-btn"
+        data-testid="toggle-drawer-btn"
+        [class.is-active]="layout.bottomDrawerOpen()"
+        [attr.aria-pressed]="layout.bottomDrawerOpen()"
+        [title]="'Toggle Bottom Drawer (' + drawerChordLabel + ')'"
+        aria-label="Toggle Bottom Drawer"
+        (click)="layout.toggleBottomDrawer()"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M3 15h18" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="tb-icon-btn"
+        data-testid="toggle-right-aux-btn"
+        [class.is-active]="layout.rightAuxOpen()"
+        [attr.aria-pressed]="layout.rightAuxOpen()"
+        [title]="'Toggle Right Aux Panel (' + rightAuxChordLabel + ')'"
+        aria-label="Toggle Right Aux Panel"
+        (click)="layout.toggleRightAux()"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M15 4v16" />
+        </svg>
+      </button>
+    </div>
+  </div>
+</header>

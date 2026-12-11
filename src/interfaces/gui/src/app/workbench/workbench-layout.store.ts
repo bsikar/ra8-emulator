@@ -101,6 +101,13 @@ function saveLayoutToStorage(snapshot: PersistedLayout): void {
   }
 }
 
+const CENTER_ROUTE_PREFIXES = ['/editor', '/debug', '/hardware', '/rewind', '/profile'] as const;
+
+function normalizeRoutePath(url: string): string {
+  const clean = (url || '').split('?')[0]?.split('#')[0] ?? '';
+  return clean || '/';
+}
+
 @Injectable({ providedIn: 'root' })
 export class WorkbenchLayoutStore {
   private readonly initial = loadLayoutFromStorage();
@@ -113,6 +120,7 @@ export class WorkbenchLayoutStore {
     this.initial.bottomDrawerHeightPx
   );
   public readonly rightAuxOpen: WritableSignal<boolean> = signal<boolean>(this.initial.rightAuxOpen);
+  public readonly lastCenterRoute: WritableSignal<string> = signal<string>('/editor');
 
   constructor() {
     try {
@@ -166,6 +174,13 @@ export class WorkbenchLayoutStore {
     this.rightAuxOpen.set(next);
     if (next && isOverlayViewport()) this.sidebarOpen.set(false);
     this.persist();
+  }
+
+  public recordCenterRoute(url: string): void {
+    const path = normalizeRoutePath(url);
+    if (CENTER_ROUTE_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
+      this.lastCenterRoute.set(url);
+    }
   }
 
   private snapshot(): PersistedLayout {
