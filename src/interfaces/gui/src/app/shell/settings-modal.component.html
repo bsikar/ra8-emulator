@@ -31,15 +31,15 @@
                 <app-section-kicker label="SESSION &amp; WORKBENCH DEFAULTS" />
                 <h2 class="pane-title">General &amp; Defaults</h2>
               </div>
-              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">x</button>
+              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">✕</button>
             </div>
             <div class="pref-row">
               <div><div class="pref-label">Active RPC Endpoint</div><div class="es-meta">Live binary WebSocket daemon attachment</div></div>
-              <span class="mono">{{ rpc.serverUrl() }}</span>
+              <span class="mono">{{ rpc.isConnected() ? rpc.serverUrl() : 'Not connected' }}</span>
             </div>
             <div class="pref-row">
-              <div><div class="pref-label">Negotiated Capabilities</div><div class="es-meta">Advertised in RPC Hello bitmask</div></div>
-              <span class="mono">{{ rpc.capabilitiesSummary() }}</span>
+              <div><div class="pref-label">Session Capabilities</div><div class="es-meta">Enabled features on the connected backend</div></div>
+              <span class="mono">{{ rpc.isConnected() ? rpc.capabilitiesSummary() : 'Offline' }}</span>
             </div>
             <div class="pref-row">
               <div><div class="pref-label">Vim Modal Keybindings</div><div class="es-meta">Normal motions (j/k/gg/G/marks) and :ex bar</div></div>
@@ -60,7 +60,7 @@
                 <h2 class="pane-title">Syntax &amp; Semantic Signal Schemes</h2>
                 <p class="es-meta sub-copy">Window chrome stays monochromatic Editorial Slate; schemes tune code syntax, register deltas, and hardware state signals.</p>
               </div>
-              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">x</button>
+              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">✕</button>
             </div>
 
             <app-section-kicker label="SELECT SCHEME PRESET" />
@@ -129,7 +129,7 @@
           @case ('recording') {
             <div class="pane-head">
               <div><app-section-kicker label="DETERMINISTIC HISTORY &amp; COW CHECKPOINTS" /><h2 class="pane-title">Session Recording</h2></div>
-              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">x</button>
+              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">✕</button>
             </div>
             <div class="pref-row">
               <div><div class="pref-label">Checkpoint Cadence</div><div class="es-meta">Closed deterministic rounds between sparse RA8SNAP + CoW checkpoints</div></div>
@@ -148,7 +148,7 @@
           @case ('probes') {
             <div class="pane-head">
               <div><app-section-kicker label="HARDWARE PROBES &amp; SERIAL PORT BINDING" /><h2 class="pane-title">Target Probes &amp; Dynamic Port Persistence</h2></div>
-              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">x</button>
+              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">✕</button>
             </div>
             <app-section-kicker label="PORT PERSISTENCE &amp; RECONNECT POLICY" />
             <div class="pref-row">
@@ -207,7 +207,7 @@
           @case ('hosts') {
             <div class="pane-head">
               <div><app-section-kicker label="REMOTE DAEMONS &amp; SSH TUNNELS" /><h2 class="pane-title">Remote &amp; SSH Hosts</h2></div>
-              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">x</button>
+              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">✕</button>
             </div>
             @for (profile of remoteHosts.profiles(); track profile.id) {
               <div class="pref-row">
@@ -223,7 +223,7 @@
           @case ('toolchains') {
             <div class="pane-head">
               <div><app-section-kicker label="BUILD &amp; DEBUGGER SERVER" /><h2 class="pane-title">Toolchains &amp; Keybindings</h2></div>
-              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">x</button>
+              <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">✕</button>
             </div>
             <div class="pref-row">
               <span class="pref-label">Zig Compiler Executable</span>

@@ -8,12 +8,12 @@
 .window-dots { display: inline-flex; align-items: center; gap: 6px; margin-right: 2px; }
 .window-dot { width: 10px; height: 10px; border-radius: var(--es-radius-full); background: var(--es-window-dot); }
 .menu-wrap { position: relative; }
-.menu-trigger, .view-link { border: 0; border-bottom: 1px solid transparent; background: transparent; color: var(--es-text-secondary); font-size: 12px; text-decoration: none; padding: 4px 2px; cursor: pointer; white-space: nowrap; }
+.menu-trigger, .view-link { display: inline-flex; align-items: center; min-height: 26px; border: 0; border-bottom: 1px solid transparent; background: transparent; color: var(--es-text-secondary); font-size: 12px; text-decoration: none; padding: 4px 2px; cursor: pointer; white-space: nowrap; }
 .menu-trigger:hover, .view-link:hover, .view-link.is-active, .menu-trigger.is-open, .explorer-toggle.is-active { color: var(--es-text-primary); }
 .view-link.is-active, .explorer-toggle.is-active { border-bottom-color: var(--es-signal-cursor); }
 .topbar-sep { width: 1px; height: 14px; background: var(--es-border); flex-shrink: 0; }
-.menu-dropdown { position: absolute; top: 30px; left: 0; min-width: 230px; background: var(--es-container); border: 1px solid var(--es-border); border-radius: var(--es-radius-md); padding: 4px 0; z-index: 50; }
-.dropdown-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 12px; border: 0; background: transparent; color: var(--es-text-secondary); font-size: 12px; cursor: pointer; }
+.menu-dropdown { position: absolute; top: 30px; left: 0; min-width: 270px; background: var(--es-container); border: 1px solid var(--es-border); border-radius: var(--es-radius-md); padding: 4px 0; z-index: 50; }
+.dropdown-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 12px; border: 0; background: transparent; color: var(--es-text-secondary); font-size: 12px; text-align: left; white-space: nowrap; cursor: pointer; }
 .dropdown-item:hover:not(:disabled) { background: var(--es-interactive); color: var(--es-text-primary); }
 .dropdown-item:disabled { opacity: 0.4; cursor: not-allowed; }
 .menu-divider { height: 1px; margin: 4px 0; background: var(--es-divider); }
