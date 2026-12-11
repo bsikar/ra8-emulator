@@ -7,6 +7,7 @@ import { LaunchIconComponent } from '../launch/launch-icons.component';
 @Component({
   selector: 'app-connect-saved-hosts',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:click)': 'openMenuId.set(null)', '(window:keydown.escape)': 'openMenuId.set(null)' },
   imports: [SectionKickerComponent, LaunchIconComponent],
   styleUrl: './connect-cards.css',
   template: `

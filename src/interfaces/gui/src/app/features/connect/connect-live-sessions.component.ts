@@ -8,6 +8,7 @@ import { LaunchIconComponent } from '../launch/launch-icons.component';
 @Component({
   selector: 'app-connect-live-sessions',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:click)': 'openMenuId.set(null)', '(window:keydown.escape)': 'openMenuId.set(null)' },
   imports: [SectionKickerComponent, StatusDotComponent, TonalButtonComponent, LaunchIconComponent],
   styleUrl: './connect-cards.css',
   template: `

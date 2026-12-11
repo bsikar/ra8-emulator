@@ -199,6 +199,13 @@ export class LaunchNewWorkspaceDialogComponent {
     this.composerOpen.set(false);
   }
 
+  protected removeCustomBoardPreset(id: string): void {
+    this.boardStore.removeCustomBoard(id);
+    if (this.selectedPresetId() === id) {
+      this.selectedPresetId.set(OFFICIAL_BOARD_PRESETS[0]!.id);
+    }
+  }
+
   protected async importBoardFile(): Promise<void> {
     const file = await pickBrowserFile({
       accept: '.board',
@@ -212,6 +219,7 @@ export class LaunchNewWorkspaceDialogComponent {
       const imported = this.boardStore.duplicateBoardPreset({
         ...base,
         name: file.name.replace(/\.board$/i, ''),
+        profile: this.boardStore.boardProfile() ?? base.profile,
       });
       this.selectedPresetId.set(imported.id);
     }

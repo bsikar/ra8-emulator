@@ -37,6 +37,7 @@ export type ComposerSubModal =
 @Component({
   selector: 'app-board-composer-modal',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(window:keydown.escape)': 'onWindowEscape($event)' },
   imports: [
     SectionKickerComponent,
     TonalButtonComponent,
@@ -58,6 +59,14 @@ export class BoardComposerModalComponent {
   protected readonly siliconOptions = BUILTIN_SILICON_CATALOG;
   protected readonly draft = signal<ComposerDraft>(createComposerDraft(null));
   protected readonly subModal = signal<ComposerSubModal>('none');
+
+  protected onWindowEscape(event: Event): void {
+    if (!this.open()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.subModal() !== 'none') this.subModal.set('none');
+    else this.closed.emit();
+  }
   protected readonly editingMcuIndex = signal<number>(0);
   protected readonly editingMemoryIndex = signal<number | null>(null);
   protected readonly editingComponentIndex = signal<number | null>(null);
