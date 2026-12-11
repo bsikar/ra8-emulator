@@ -211,7 +211,11 @@ export class CommandModeStore {
       return true;
     }
 
-    if (!mod && isEditableEventTarget(event.target)) {
+    const isEditorFnKey =
+      /^F([1-9]|1[0-2])$/i.test(event.key) &&
+      event.target instanceof HTMLTextAreaElement &&
+      event.target.classList.contains('ed-textarea');
+    if (!mod && !isEditorFnKey && isEditableEventTarget(event.target)) {
       return false;
     }
 
@@ -224,6 +228,10 @@ export class CommandModeStore {
     });
 
     if (!match) return false;
+    if (!match.enabled) {
+      if (mod && keyLower === 's') event.preventDefault();
+      return false;
+    }
     event.preventDefault();
     return this.execute(match);
   }

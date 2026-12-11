@@ -2,6 +2,7 @@
   <div class="dlg-backdrop" (click)="closeIfIdle()">
     <div
       class="dlg-card"
+      appFocusTrap
       role="dialog"
       aria-modal="true"
       [attr.aria-label]="dialogTitle()"

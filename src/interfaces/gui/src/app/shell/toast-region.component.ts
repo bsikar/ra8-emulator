@@ -5,24 +5,27 @@ import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
   selector: 'app-toast-region',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (rpc.toasts().length > 0) {
-      <div class="toast-stack" role="region" aria-label="Status notifications">
-        @for (toast of rpc.toasts(); track toast.id) {
-          <div class="toast-item" role="status" [class.is-fault]="toast.tone === 'fault'">
-            <span class="toast-dot" [class.is-fault]="toast.tone === 'fault'" aria-hidden="true"></span>
-            <span class="toast-msg">{{ toast.message }}</span>
-            <button
-              type="button"
-              class="toast-close"
-              aria-label="Dismiss notification"
-              (click)="rpc.dismissToast(toast.id)"
-            >
-              ×
-            </button>
-          </div>
-        }
-      </div>
-    }
+    <div class="toast-stack" role="region" aria-label="Status notifications" aria-live="polite" aria-atomic="false">
+      @for (toast of rpc.toasts(); track toast.id) {
+        <div
+          class="toast-item"
+          [attr.role]="toast.tone === 'fault' ? 'alert' : 'status'"
+          [attr.aria-live]="toast.tone === 'fault' ? 'assertive' : 'polite'"
+          [class.is-fault]="toast.tone === 'fault'"
+        >
+          <span class="toast-dot" [class.is-fault]="toast.tone === 'fault'" aria-hidden="true"></span>
+          <span class="toast-msg">{{ toast.message }}</span>
+          <button
+            type="button"
+            class="toast-close"
+            aria-label="Dismiss notification"
+            (click)="rpc.dismissToast(toast.id)"
+          >
+            ×
+          </button>
+        </div>
+      }
+    </div>
   `,
   styles: [
     `
