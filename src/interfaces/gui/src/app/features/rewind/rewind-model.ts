@@ -6,6 +6,7 @@ import {
   type DiffSide,
   ForkReason,
   type FrameStatusResult,
+  type RewindViewportResult,
 } from 'ra8-rpc-client';
 import type { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import type { ExecutionStore } from '../../core/stores/execution.store';
@@ -199,10 +200,40 @@ export function computeDiffSummary(
   };
 }
 
+function appendViewportNodes(
+  viewport: RewindViewportResult,
+  pushUnique: (node: RewindTreeNodeInput) => void
+): void {
+  for (const cp of viewport.checkpoints) {
+    const rNum = Number(cp.r);
+    pushUnique({
+      id: formatSeekPoint(viewport.viewportBranch, cp.r),
+      label: `CP #${cp.id}`,
+      round: rNum,
+      timeSec: rNum * 0.001,
+      branch: viewport.viewportBranch,
+      isJunction: true,
+      isCursor: viewport.hasHistory && viewport.cursor.branch === viewport.viewportBranch && viewport.cursor.r === cp.r,
+    });
+  }
+  for (const tag of viewport.tags) {
+    const rNum = Number(tag.position.r);
+    pushUnique({
+      id: formatSeekPoint(tag.position.branch, tag.position.r),
+      label: tag.name,
+      round: rNum,
+      timeSec: rNum * 0.001,
+      branch: tag.position.branch,
+      faultBadge: tag.name,
+    });
+  }
+}
+
 export function buildDagLayoutFromBranches(
   branches: readonly BranchItem[],
   bookmarks: readonly RewindBookmark[],
-  mode: RewindLayoutMode
+  mode: RewindLayoutMode,
+  viewport: RewindViewportResult | null = null
 ): RewindTreeLayout {
   if (branches.length === 0) {
     return buildSidewaysRewindLayout([], [{ id: 'b0:0', label: '0', round: 0, timeSec: 0, branch: 0, isCursor: true }], mode);
@@ -238,17 +269,9 @@ export function buildDagLayoutFromBranches(
       isCursor: false,
     });
     const endRound = Number(b.recordedEndR);
-    if (endRound > startRound + 4) {
-      const midRound = startRound + Math.floor((endRound - startRound) / 2);
-      pushUnique({
-        id: formatSeekPoint(b.id, midRound),
-        label: `CP r${midRound}`,
-        round: midRound,
-        timeSec: midRound * 0.001,
-        branch: b.id,
-        isJunction: true,
-      });
-    }
+    const isLiveCursor = viewport?.hasHistory
+      ? b.id === viewport.cursor.branch && BigInt(endRound) === viewport.cursor.r
+      : b.isLive;
     if (endRound >= startRound) {
       pushUnique({
         id: formatSeekPoint(b.id, endRound),
@@ -256,10 +279,12 @@ export function buildDagLayoutFromBranches(
         round: endRound,
         timeSec: endRound * 0.001,
         branch: b.id,
-        isCursor: b.isLive,
+        isCursor: isLiveCursor,
       });
     }
   }
+
+  if (viewport) appendViewportNodes(viewport, pushUnique);
 
   for (const bm of bookmarks) {
     const rNum = Number(bm.r);

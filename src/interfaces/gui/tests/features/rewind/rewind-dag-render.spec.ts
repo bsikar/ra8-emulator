@@ -49,8 +49,8 @@ describe('rewind-dag-render', () => {
     const bmPins = resolveDagPins(layout, '0:0:cpu0:0:retired', 'bm irq_hit');
     expect(bmPins.pointBNode?.label).toBe('irq_hit');
 
-    const roundPins = resolveDagPins(layout, '0:12', '1:36');
-    expect(roundPins.pointANode?.round).toBe(12);
+    const roundPins = resolveDagPins(layout, '0:24', '1:36');
+    expect(roundPins.pointANode?.round).toBe(24);
     expect(roundPins.pointBNode?.round).toBe(36);
   });
 

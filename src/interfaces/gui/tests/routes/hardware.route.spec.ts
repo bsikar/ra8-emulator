@@ -33,5 +33,12 @@ describe('HardwareRouteComponent', () => {
     expect(el.querySelector('app-hardware-mmio')).not.toBeNull();
 
     prefs.setWorkbenchLayout('split');
+
+    const customizeBtn = el.querySelector('[data-testid="hardware-customize-board-btn"]') as HTMLButtonElement;
+    expect(customizeBtn).not.toBeNull();
+    customizeBtn.click();
+    fixture.detectChanges();
+    expect(el.querySelector('app-board-composer-modal')).not.toBeNull();
+    expect(el.textContent).toContain('Custom');
   });
 });

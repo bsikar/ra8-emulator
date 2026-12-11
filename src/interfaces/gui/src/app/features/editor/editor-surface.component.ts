@@ -10,6 +10,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { type EditorTab, WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
+import { BuildStore } from '../../core/stores/build.store';
 import { WorkspaceStore } from '../../core/stores/workspace.store';
 import { VimStore } from '../../core/vim/vim.store';
 import { formatByteSize } from '../bundles/bundle-summary';
@@ -157,6 +158,7 @@ import { CodeEditorComponent } from './code-editor/code-editor.component';
               [path]="tab.path"
               [language]="tab.language"
               [readOnly]="false"
+              [diagnostics]="build.problemsForPath(tab.path)"
               [jumpToLine]="activeJumpLine()"
               [ariaLabel]="'Edit ' + tab.path"
               (contentChange)="editor.updateActiveContent($event)"
@@ -227,6 +229,7 @@ import { CodeEditorComponent } from './code-editor/code-editor.component';
 })
 export class EditorSurfaceComponent {
   protected readonly editor = inject(WorkspaceEditorStore);
+  protected readonly build = inject(BuildStore);
   protected readonly workspace = inject(WorkspaceStore);
   protected readonly vim = inject(VimStore);
 

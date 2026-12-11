@@ -20,6 +20,7 @@ describe('target flash, progress, and profile toggle wire codecs', () => {
     expect(Method.TargetFlashChunk).toBe(0x0195);
     expect(Method.TargetFlashCommit).toBe(0x0196);
     expect(Method.TargetFlashReceipt).toBe(0x0197);
+    expect(Method.StepBack).toBe(0x01a2);
     expect(Method.SetProfileFolded).toBe(0x01aa);
     expect(Topic.TargetProgress).toBe(0x0183);
 

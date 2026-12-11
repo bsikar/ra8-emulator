@@ -158,6 +158,10 @@ export class RA8RpcDebugClient extends RA8RpcSessionClient {
     return this.ack(Method.SkipBkpt, encodeCoreOnly(core));
   }
 
+  public stepBack(core: Core = Core.Cpu0): Promise<boolean> {
+    return this.ack(Method.StepBack, encodeCoreOnly(core));
+  }
+
   public async disassemble(
     core: Core = Core.Cpu0,
     options: { address?: number; count?: number; usePc?: boolean } = {}

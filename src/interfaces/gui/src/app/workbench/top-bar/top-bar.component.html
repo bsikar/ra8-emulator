@@ -129,12 +129,31 @@
     >
       <app-status-dot [tone]="statusTone()" [label]="hostLabel()" />
       <span class="tb-chip-sep" aria-hidden="true">·</span>
-      <span class="tb-chip-elf mono">{{ loadedElfName() ?? 'No ELF' }}</span>
+      <span class="tb-chip-elf mono">{{ targetChipLabel() }}</span>
     </button>
+    @if (runConfigOpen()) {
+      <app-top-bar-run-config
+        (closePopover)="runConfigOpen.set(false)"
+        (openConnection)="toggleConnectionPopover.emit()"
+      />
+    }
   </div>
 
   <div class="tb-slot tb-slot-actions">
     <div class="tb-exec-group" role="group" aria-label="Target execution">
+      @if (canBuild()) {
+        <button
+          type="button"
+          class="tb-exec-btn"
+          data-testid="topbar-build-btn"
+          title="Build workspace"
+          aria-label="Build workspace"
+          [disabled]="build.isBuilding()"
+          (click)="triggerBuild()"
+        >
+          <span class="mono" style="font-size:11px;padding:0 4px">{{ build.isBuilding() ? 'Building' : 'Build' }}</span>
+        </button>
+      }
       <button
         type="button"
         class="tb-exec-btn"

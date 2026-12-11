@@ -56,11 +56,11 @@ describe('BottomDrawerComponent & BottomDrawerAutoOpenService', () => {
     tabs[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     fixture.detectChanges();
     expect(layout.bottomDrawerTab()).toBe('build');
-    expect(el.querySelector('[data-testid="drawer-placeholder-build"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="drawer-build-panel"]')).not.toBeNull();
 
     (el.querySelector('[data-testid="bottom-drawer-tab-problems"]') as HTMLButtonElement).click();
     fixture.detectChanges();
-    expect(el.querySelector('[data-testid="drawer-placeholder-problems"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="drawer-problems-panel"]')).not.toBeNull();
 
     (el.querySelector('[data-testid="bottom-drawer-tab-terminal"]') as HTMLButtonElement).click();
     fixture.detectChanges();
@@ -75,6 +75,7 @@ describe('BottomDrawerComponent & BottomDrawerAutoOpenService', () => {
     rpc.serverCaps.set(CAP_RECOVERY);
     fixture.detectChanges();
     expect(el.querySelector('[data-testid="drawer-rewind-notice"]')).toBeNull();
+    expect(el.querySelector('[data-testid="drawer-rewind-scrubber"]')).not.toBeNull();
     expect(el.querySelector('app-rewind-transport-bar')).not.toBeNull();
   });
 

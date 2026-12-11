@@ -13,6 +13,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
+import { RewindViewportStore } from '../../core/stores/rewind-viewport.store';
 import { RewindStore } from '../../core/stores/rewind.store';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { get2dContext, observeHiDpiCanvas, resolveDevicePixelRatio } from '../../shared/utils/hidpi-canvas';
@@ -48,6 +49,7 @@ function loadSavedLayoutMode(): RewindLayoutMode {
 export class RewindDagCanvasComponent implements AfterViewInit, OnDestroy {
   private readonly rpc = inject(RpcConnectionStore);
   protected readonly rewind = inject(RewindStore);
+  private readonly rewindViewport = inject(RewindViewportStore);
 
   public readonly bookmarks = input<readonly RewindBookmark[]>([]);
   public readonly pointASelected = input<string>('0');
@@ -60,7 +62,12 @@ export class RewindDagCanvasComponent implements AfterViewInit, OnDestroy {
   protected readonly clickAction = signal<'seek' | 'pinA' | 'pinB'>('seek');
 
   protected readonly dagLayout = computed(() =>
-    buildDagLayoutFromBranches(this.rewind.branches(), this.bookmarks(), this.layoutMode())
+    buildDagLayoutFromBranches(
+      this.rewind.branches(),
+      this.bookmarks(),
+      this.layoutMode(),
+      this.rewindViewport.viewport()
+    )
   );
 
   protected readonly resolvedPins = computed(() =>

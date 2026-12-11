@@ -95,6 +95,7 @@ export enum ErrorCode {
 
 /** Session (`0x0100..0x013F`) and backend (`0x0140..0x0193`) RPC opcodes. */
 export enum Method {
+  StepBack = 0x01a2,
   SessionStatus = 0x01a3,
   SessionClose = 0x01a4,
   SessionConfigure = 0x01a5,
