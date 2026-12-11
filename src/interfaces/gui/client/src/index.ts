@@ -11,6 +11,7 @@ export * from "./wire/debug.js";
 export * from "./wire/history.js";
 export * from "./wire/metrics.js";
 export * from "./wire/workspace.js";
+export * from "./wire/workspace-files.js";
 export * from "./wire/build.js";
 export * from "./wire/project.js";
 export * from "./wire/artifacts.js";

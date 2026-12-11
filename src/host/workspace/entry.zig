@@ -1,6 +1,8 @@
 //! Workspace metadata, independent of wire framing.
 const std = @import("std");
 
+pub const binary_sniff_bytes: usize = 8192;
+
 pub const Kind = enum(u8) { missing, file, directory, symlink, other };
 pub const Version = struct {
     kind: Kind = .missing,
@@ -12,7 +14,36 @@ pub const Version = struct {
         return std.meta.eql(self, other);
     }
 };
+pub const Meta = struct {
+    kind: Kind = .missing,
+    binary: u8 = 0,
+    size: u64 = 0,
+    modified_ns: i64 = 0,
+    identity: u64 = 0,
+
+    pub fn fromVersion(ver: Version, is_binary: bool) Meta {
+        return .{
+            .kind = ver.kind,
+            .binary = @intFromBool(is_binary),
+            .size = ver.size,
+            .modified_ns = ver.modified_ns,
+            .identity = ver.identity,
+        };
+    }
+};
 pub const Entry = struct { name: []const u8, kind: Kind };
+
+pub fn isBinaryBytes(bytes: []const u8) bool {
+    return std.mem.indexOfScalar(u8, bytes, 0) != null;
+}
+
+pub fn sniffBinary(file: std.Io.File, io: std.Io, size: u64) !bool {
+    const sample_len: usize = @intCast(@min(size, binary_sniff_bytes));
+    if (sample_len == 0) return false;
+    var buf: [binary_sniff_bytes]u8 = undefined;
+    const got = try file.readPositionalAll(io, buf[0..sample_len], 0);
+    return isBinaryBytes(buf[0..got]);
+}
 
 pub fn kind(value: std.Io.File.Kind) Kind {
     return switch (value) {

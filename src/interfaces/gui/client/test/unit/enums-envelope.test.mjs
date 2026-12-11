@@ -37,7 +37,7 @@ function registerEnumTests(suite) {
 
   suite.test("Method defines all 64 session opcodes (0x0100..0x013F) plus backend and lifecycle opcodes", () => {
     const numeric = Object.values(Method).filter((v) => typeof v === "number");
-    assert.equal(numeric.length, 92);
+    assert.equal(numeric.length, 99);
     assert.equal(Method.LabelSet, 0x01a6);
     assert.equal(Method.LocalLabelSet, 0x01a7);
     assert.equal(Method.Load, 0x0100);
@@ -51,6 +51,8 @@ function registerEnumTests(suite) {
     assert.equal(Method.ResetImage, 0x013f);
     assert.equal(Method.WorkspaceList, 0x0140);
     assert.equal(Method.WorkspaceUnwatch, 0x0145);
+    assert.equal(Method.WorkspaceTree, 0x014c);
+    assert.equal(Method.WorkspaceSearch, 0x0152);
     assert.equal(Method.BuildStart, 0x0160);
     assert.equal(Method.BuildCancel, 0x0162);
     assert.equal(Method.ProjectOpen, 0x0170);
@@ -78,6 +80,9 @@ function registerEnumTests(suite) {
 
     assert.equal(ErrorCode.WorkspaceUnavailable, 0x0150);
     assert.equal(ErrorCode.WorkspaceNotFile, 0x0157);
+    assert.equal(ErrorCode.WorkspaceBinaryFile, 0x0158);
+    assert.equal(ErrorCode.WorkspaceInvalidPattern, 0x0159);
+    assert.equal(ErrorCode.WorkspaceNotEmpty, 0x015a);
     assert.equal(ErrorCode.BuildUnavailable, 0x0160);
     assert.equal(ErrorCode.BuildIo, 0x0163);
     assert.equal(ErrorCode.ProjectUnavailable, 0x0170);
