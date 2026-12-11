@@ -54,7 +54,7 @@ test.describe('Plain Workspace Deep-Link, Auto Target Host & Text Editor CUJ', (
 
     await page.getByTestId('open-entry-notes.md').click();
     await expect(page).toHaveURL(/\/editor$/, { timeout: 10_000 });
-    await expect(page.getByTestId('editor-textarea')).toHaveValue(/Initial note line/);
+    await expect(page.locator('.cm-content')).toContainText(/Initial note line/);
     await expect(page.getByTestId('editor-active-language')).toHaveText('Markdown');
     await expect(page.getByText('REJECTED ARTIFACT')).toHaveCount(0);
     await auditEditorialSlateScreen(page, 'editor-notes-1440x900');
@@ -69,18 +69,22 @@ test.describe('Plain Workspace Deep-Link, Auto Target Host & Text Editor CUJ', (
     await expect(page.getByTestId('editor-tree-item-notes.md')).toBeVisible({ timeout: 10_000 });
 
     await page.getByTestId('editor-tree-item-notes.md').click();
-    const textarea = page.getByTestId('editor-textarea');
-    await expect(textarea).toHaveValue(/Board Notes/);
+    const cmContent = page.locator('.cm-content');
+    await expect(cmContent).toContainText(/Board Notes/);
 
-    await textarea.fill('# Board Notes\nSaved via shortcut\n');
+    await cmContent.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText('# Board Notes\nSaved via shortcut\n');
     await expect(page.getByTestId('editor-tab-dirty')).toBeVisible();
-    await textarea.press('ControlOrMeta+s');
+    await page.keyboard.press('ControlOrMeta+s');
     await expect(page.getByTestId('editor-tab-dirty')).toHaveCount(0, { timeout: 10_000 });
     expect(fs.readFileSync(path.join(tempWorkspace, 'notes.md'), 'utf8')).toContain('Saved via shortcut');
 
     await page.getByTestId('editor-tree-item-src/main.c').click();
     await expect(page.getByTestId('editor-active-language')).toHaveText('C');
-    await textarea.fill('#include <stdint.h>\nint main(void) {\n  return 42;\n}\n');
+    await cmContent.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText('#include <stdint.h>\nint main(void) {\n  return 42;\n}\n');
     await page.getByTestId('editor-save-btn').click();
     await expect(page.getByTestId('editor-saved-status')).toBeVisible({ timeout: 10_000 });
     expect(fs.readFileSync(path.join(tempWorkspace, 'src', 'main.c'), 'utf8')).toContain('return 42;');
