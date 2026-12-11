@@ -117,9 +117,10 @@
         type="button"
         class="es-ghost-link cmd-trigger"
         data-testid="command-palette-trigger"
+        aria-label="Command Mode"
         (click)="cmdMode.openPalette()"
       >
-        <span>Command Mode</span>
+        <span class="cmd-label">Command Mode</span>
         <kbd class="es-kbd" data-allow-11px>{{ commandChordLabel }}</kbd>
       </button>
 

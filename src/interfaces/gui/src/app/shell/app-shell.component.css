@@ -3,6 +3,7 @@
 .es-topbar { height: var(--es-topbar-height); min-height: var(--es-topbar-height); padding: 0 18px; border-bottom: 1px solid var(--es-rule-chrome); z-index: 30; }
 .es-statusbar { height: var(--es-statusbar-height); min-height: var(--es-statusbar-height); padding: 0 24px; border-top: 1px solid var(--es-rule-chrome); color: var(--es-text-muted); font-size: 12px; }
 .topbar-left, .topbar-right, .menu-strip, .view-strip { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.topbar-right { flex-shrink: 0; }
 .status-left, .status-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .window-dots { display: inline-flex; align-items: center; gap: 6px; margin-right: 2px; }
 .window-dot { width: 10px; height: 10px; border-radius: var(--es-radius-full); background: var(--es-window-dot); }
@@ -20,7 +21,13 @@
 .dropdown-empty { padding: 6px 12px; font-size: 12px; color: var(--es-text-muted); }
 .recent-elf-item { max-width: 280px; }
 .recent-elf-name, .vim-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmd-trigger { font-size: 12px; }
+.cmd-trigger { font-size: 12px; white-space: nowrap; flex-shrink: 0; }
+@media (max-width: 1180px) {
+  .es-topbar { padding: 0 10px; gap: 8px; }
+  .topbar-left, .topbar-right, .menu-strip, .view-strip { gap: 6px; }
+  .cmd-label { display: none; }
+  .es-explorer-pane { max-width: 200px; }
+}
 .es-main { flex: 1; min-height: 0; min-width: 0; display: flex; overflow: hidden; background: var(--es-canvas); }
 .es-explorer-pane { flex-shrink: 0; height: 100%; min-height: 0; border-right: 1px solid var(--es-border); background: var(--es-chrome); overflow: hidden; }
 .es-explorer-handle { width: 4px; margin: 0 -2px; cursor: col-resize; z-index: 8; background: transparent; flex-shrink: 0; }

@@ -31,9 +31,9 @@ export { formatMmioHexDump };
           [value]="activeCore()"
           (change)="onCoreChange($event)"
         >
-          <option [value]="cpu0">CPU0 · M85</option>
+          <option [value]="cpu0" [selected]="activeCore() === cpu0">CPU0 · M85</option>
           @if (execution.cpu1Attached()) {
-            <option [value]="cpu1">CPU1 · M33</option>
+            <option [value]="cpu1" [selected]="activeCore() === cpu1">CPU1 · M33</option>
           }
         </select>
       </div>
@@ -90,7 +90,7 @@ export { formatMmioHexDump };
         <pre class="mmio-pre mono" data-testid="hardware-mmio-raw">{{ rawDump() }}</pre>
       } @else if (parsedDump().kind === 'registers' && parsedDump().registers.length > 0) {
         <div class="reg-tree" data-testid="hardware-mmio-tree">
-          @for (reg of parsedDump().registers; track reg.name) {
+          @for (reg of parsedDump().registers; track reg.name + ':' + reg.offsetHex + ':' + $index) {
             <div class="reg-item">
               <button type="button" class="reg-row mono" (click)="toggleRegister(reg.name)">
                 <span class="reg-name">{{ isExpanded(reg.name) ? '▾' : '▸' }} {{ reg.name }} <span class="es-meta">+{{ reg.offsetHex }}</span></span>
@@ -128,6 +128,7 @@ export { formatMmioHexDump };
       .mini-btn:disabled { opacity: 0.45; cursor: not-allowed; }
       .es-select { background: var(--es-container); color: var(--es-text-secondary); border: 1px solid var(--es-border); border-radius: var(--es-radius-sm); font-size: 12px; padding: 2px 6px; }
       .es-input { flex: 1; min-width: 0; background: transparent; border: 0; border-bottom: 1px solid var(--es-border); color: var(--es-text-primary); font-size: 12px; padding: 3px 2px; }
+      .mmio-box > .es-input { flex: 0 0 auto; }
       .reg-tree { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--es-border); }
       .reg-item { border-bottom: 1px solid var(--es-divider); }
       .reg-row { width: 100%; display: flex; justify-content: space-between; gap: 8px; padding: 5px 4px; background: transparent; border: 0; color: var(--es-text-primary); font-size: 12px; cursor: pointer; text-align: left; }
