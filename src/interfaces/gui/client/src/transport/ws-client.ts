@@ -83,6 +83,17 @@ import {
   encodeWorkspaceSearch,
   encodeWorkspaceTree,
 } from "../wire/workspace-files.js";
+import {
+  WorkspaceCreateArgs,
+  WorkspaceInfo,
+  WorkspaceOpenArgs,
+  WorkspaceRegistryPage,
+  decodeWorkspaceInfo,
+  decodeWorkspaceRegistryPage,
+  encodeWorkspaceCreate,
+  encodeWorkspaceId,
+  encodeWorkspaceOpen,
+} from "../wire/workspace-lifecycle.js";
 import { RA8RpcDebugClient } from "./ws-debug.js";
 
 /** Full RA8 Emulator WebSocket RPC Client (`0x0100..0x0193`). */
@@ -109,6 +120,36 @@ export class RA8RpcClient extends RA8RpcDebugClient {
 
   public workspaceUnwatch(id: number): Promise<boolean> {
     return this.ack(Method.WorkspaceUnwatch, encodeWorkspaceWatch(id));
+  }
+
+  public async workspaceCreate(args: WorkspaceCreateArgs): Promise<WorkspaceInfo> {
+    return decodeWorkspaceInfo(
+      await this.call(Method.WorkspaceCreate, encodeWorkspaceCreate(args))
+    );
+  }
+
+  public async workspaceOpen(args: WorkspaceOpenArgs): Promise<WorkspaceInfo> {
+    return decodeWorkspaceInfo(
+      await this.call(Method.WorkspaceOpen, encodeWorkspaceOpen(args))
+    );
+  }
+
+  public async workspaceInfo(): Promise<WorkspaceInfo> {
+    return decodeWorkspaceInfo(await this.call(Method.WorkspaceInfo, new Uint8Array(0)));
+  }
+
+  public async workspaceListWorkspaces(): Promise<WorkspaceRegistryPage> {
+    return decodeWorkspaceRegistryPage(
+      await this.call(Method.WorkspaceListWorkspaces, new Uint8Array(0))
+    );
+  }
+
+  public workspaceDetach(): Promise<boolean> {
+    return this.ack(Method.WorkspaceDetach, new Uint8Array(0));
+  }
+
+  public workspaceRemove(id: string): Promise<boolean> {
+    return this.ack(Method.WorkspaceRemove, encodeWorkspaceId(id));
   }
 
   public async workspaceTree(args: WorkspaceTreeArgs = {}): Promise<WorkspaceTreePage> {

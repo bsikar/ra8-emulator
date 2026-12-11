@@ -169,12 +169,14 @@ export function registerShellExHandlers(deps: ShellBridgeDeps): () => void {
       if (ok) deps.workspace.addSavedHost(targetUrl);
       return true;
     }),
-    deps.vim.registerExHandler('edit', (cmd) => {
+    deps.vim.registerExHandler('edit', async (cmd) => {
       if (cmd.kind !== 'edit') return false;
-      if (cmd.file) {
+      if (cmd.file && deps.workspace.hasWorkspaceCap()) {
+        await deps.router.navigate(['/editor'], { queryParams: { file: cmd.file } });
+      } else if (cmd.file) {
         deps.searchEverywhere.openSearch('files', cmd.file);
       } else {
-        void deps.router.navigateByUrl('/debug');
+        await deps.router.navigateByUrl(deps.workspace.hasWorkspaceCap() ? '/editor' : '/debug');
       }
       return true;
     }),

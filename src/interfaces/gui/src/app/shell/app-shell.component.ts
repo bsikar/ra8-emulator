@@ -103,6 +103,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
   protected readonly extensionsChordLabel = formatShortcut({ mod: true, shift: true, key: 'x' });
   protected readonly viewLinks: readonly NavRouteItem[] = [
     { path: '/launch', label: 'Launch' },
+    { path: '/editor', label: 'Editor' },
     { path: '/debug', label: 'Debug' },
     { path: '/hardware', label: 'Hardware' },
     { path: '/rewind', label: 'Rewind' },
@@ -167,6 +168,9 @@ export class AppShellComponent implements OnInit, OnDestroy {
       return Promise.resolve(false);
     });
     this.syncCommands(this.recentElf.entries(), this.extStore.contributedCommands());
+    void this.rpc.connectFromQuerySearch().then((url) => {
+      if (url && this.rpc.isConnected()) this.workspace.addSavedHost(url);
+    });
   }
 
   public ngOnDestroy(): void {

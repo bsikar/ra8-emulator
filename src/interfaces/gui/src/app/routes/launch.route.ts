@@ -11,8 +11,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { Core } from 'ra8-rpc-client';
-import { RpcConnectionStore, resolveWsUrlFromSearch } from '../core/rpc/rpc-connection.store';
+import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
 import { SearchEverywhereStore } from '../core/search/search-everywhere.store';
 import { BoardStore } from '../core/stores/board.store';
 import { ExecutionStore } from '../core/stores/execution.store';
@@ -24,8 +23,8 @@ import {
   buildLaunchCommands,
   filterLaunchCommands,
   filterRecentWorkspaces,
-  formatPresetArchSummary,
 } from '../features/launch/launch-commands';
+import { createWorkspaceSession } from '../features/launch/workspace-launch-actions';
 import { LaunchCommandListComponent } from '../features/launch/launch-command-list.component';
 import { LaunchConnectBarComponent } from '../features/launch/launch-connect-bar.component';
 import { LaunchIconComponent } from '../features/launch/launch-icons.component';
@@ -112,12 +111,18 @@ export class LaunchRouteComponent implements OnInit, OnDestroy {
   }
 
   public ngOnInit(): void {
-    if (typeof window === 'undefined') return;
-    const queryUrl = resolveWsUrlFromSearch(window.location.search);
-    if (queryUrl) {
-      this.wsInput.set(queryUrl);
-      if (this.rpc.isConnected() && this.rpc.serverUrl() === queryUrl) return;
-      void this.connectAndRecord(queryUrl);
+    void this.bootstrapQueryConnection();
+  }
+
+  private async bootstrapQueryConnection(): Promise<void> {
+    const queryUrl = await this.rpc.connectFromQuerySearch();
+    if (!queryUrl) return;
+    this.wsInput.set(queryUrl);
+    if (this.rpc.isConnected()) {
+      this.workspace.addSavedHost(queryUrl);
+      if (this.router.url.startsWith('/launch')) void this.execution.refreshClock();
+    } else if (this.workspace.recentWorkspaces().length > 0) {
+      this.connectBarOpen.set(true);
     }
   }
 
@@ -211,38 +216,17 @@ export class LaunchRouteComponent implements OnInit, OnDestroy {
     void this.router.navigateByUrl('/connect');
   }
 
-  protected onWorkspaceCreated(payload: NewWorkspacePayload): void {
-    this.board.selectBoardPreset(payload.preset.targetId);
+  protected async onWorkspaceCreated(payload: NewWorkspacePayload): Promise<void> {
     this.wsInput.set(payload.wsUrl);
-    this.workspace.recordRecentWorkspace({
-      id: `ws:${Date.now().toString(36)}`,
-      name: payload.name,
-      path: payload.path,
-      wsUrl: payload.wsUrl,
-      pinned: false,
-      targetModel: payload.preset.targetId.toUpperCase(),
-      archSummary: formatPresetArchSummary(payload.preset),
-      modeLabel: payload.modeLabel,
-      artifactSummary: `${payload.preset.targetId.replace('-', '_')}.board`,
-    });
     this.newDialogOpen.set(false);
     this.selectedIndex.set(0);
-    this.rpc.pushToast(`Created workspace ${payload.name}`);
-    if (payload.cpu0ElfFile && this.rpc.isConnected()) {
-      const { name, bytes } = payload.cpu0ElfFile;
-      void this.board
-        .loadElfFile(name, bytes, Core.Cpu0, { breakAtMain: false })
-        .then(async (ok) => {
-          if (!ok) return;
-          await this.recentElf.recordLoadedElf({
-            fileName: name,
-            core: Core.Cpu0,
-            wsUrl: payload.wsUrl,
-            bytes,
-          });
-          await this.router.navigateByUrl('/debug');
-        });
-    }
+    const { targetRoute } = await createWorkspaceSession(payload, {
+      rpc: this.rpc,
+      board: this.board,
+      workspace: this.workspace,
+      recentElf: this.recentElf,
+    });
+    if (targetRoute) await this.router.navigateByUrl(targetRoute);
   }
 
   protected async openRecentWorkspace(entry: RecentWorkspaceEntry): Promise<void> {
@@ -256,10 +240,22 @@ export class LaunchRouteComponent implements OnInit, OnDestroy {
     }
     this.workspace.recordRecentWorkspace({ ...entry });
     const ok = await this.connectAndRecord(entry.wsUrl);
-    if (ok) {
+    if (!ok) {
+      if (this.workspace.recentWorkspaces().length > 0) this.connectBarOpen.set(true);
+      return;
+    }
+    if (!entry.id.startsWith('elf:') && !entry.id.startsWith('brd:') && !entry.id.startsWith('arc:')) {
+      await this.workspace.openWorkspace({
+        id: entry.id.startsWith('ws-') ? entry.id : '',
+        root: entry.path,
+      });
+    }
+    if (this.rpc.sessionLoaded()) {
       await this.router.navigateByUrl('/debug');
-    } else if (this.workspace.recentWorkspaces().length > 0) {
-      this.connectBarOpen.set(true);
+    } else if (this.workspace.hasWorkspaceCap()) {
+      await this.router.navigateByUrl('/editor');
+    } else {
+      await this.router.navigateByUrl('/debug');
     }
   }
 

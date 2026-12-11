@@ -122,4 +122,64 @@ describe('WorkspaceStore', () => {
     expect(await store.releaseTarget()).toBe(true);
     expect(await store.closeProject()).toBe(true);
   });
+
+  it('wires directory-scoped workspace lifecycle RPCs and enables workspace capability on attach', async () => {
+    TestBed.configureTestingModule({});
+    const rpc = TestBed.inject(RpcConnectionStore);
+    const store = TestBed.inject(WorkspaceStore);
+
+    const createdInfo = {
+      attached: true,
+      id: 'ws-lab01',
+      name: 'Plain Lab',
+      root: '/tmp/plain-lab',
+      preset: 'ra8d2',
+      artifact: '',
+      createdNs: 10n,
+      updatedNs: 20n,
+    };
+    const fakeClient = {
+      workspaceCreate: async () => createdInfo,
+      workspaceOpen: async () => createdInfo,
+      workspaceInfo: async () => createdInfo,
+      workspaceListWorkspaces: async () => ({
+        count: 1,
+        activeId: 'ws-lab01',
+        entriesJson: '[]',
+        entries: [
+          {
+            id: 'ws-lab01',
+            name: 'Plain Lab',
+            root: '/tmp/plain-lab',
+            preset: 'ra8d2',
+            artifact: '',
+            created_ns: 10,
+            updated_ns: 20,
+          },
+        ],
+      }),
+      workspaceDetach: async () => true,
+      workspaceRemove: async () => true,
+    };
+
+    Object.defineProperty(rpc, 'activeClient', { get: () => fakeClient });
+    expect(store.hasWorkspaceCap()).toBe(false);
+
+    const created = await store.createWorkspace({ name: 'Plain Lab', root: '/tmp/plain-lab', preset: 'ra8d2' });
+    expect(created?.attached).toBe(true);
+    expect(store.hasWorkspaceCap()).toBe(true);
+    expect(store.registryWorkspaces().length).toBe(1);
+    expect(store.registryActiveId()).toBe('ws-lab01');
+
+    expect(await store.detachWorkspace()).toBe(true);
+    expect(store.activeWorkspace()).toBeNull();
+    expect(store.hasWorkspaceCap()).toBe(false);
+
+    const reopened = await store.openWorkspace({ id: 'ws-lab01' });
+    expect(reopened?.root).toBe('/tmp/plain-lab');
+    expect(store.hasWorkspaceCap()).toBe(true);
+
+    expect(await store.removeRegistryWorkspace('ws-lab01')).toBe(true);
+    expect(store.activeWorkspace()).toBeNull();
+  });
 });

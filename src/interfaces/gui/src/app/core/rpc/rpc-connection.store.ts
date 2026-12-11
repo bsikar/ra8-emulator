@@ -66,6 +66,8 @@ export function resolveWsUrlFromSearch(search: string): string | null {
 export class RpcConnectionStore implements OnDestroy {
   private client: RA8RpcClient | null = null;
   private reconnectTimer: ReturnType<typeof setInterval> | null = null;
+  private pendingQueryUrl: string | null = null;
+  private pendingQueryPromise: Promise<boolean> | null = null;
   private manualDisconnect = true;
   private sessionEverConnected = false;
   private nextToastId = 1;
@@ -138,6 +140,29 @@ export class RpcConnectionStore implements OnDestroy {
 
   public setObserveOnly(observe: boolean): void {
     this.observeOnly.set(observe);
+  }
+
+  public async connectFromQuerySearch(search?: string): Promise<string | null> {
+    const raw = search ?? (typeof window !== 'undefined' ? window.location.search : '');
+    const queryUrl = resolveWsUrlFromSearch(raw);
+    if (!queryUrl) return null;
+    if (this.isConnected() && this.serverUrl() === queryUrl) return queryUrl;
+    if (this.pendingQueryPromise && this.pendingQueryUrl === queryUrl) {
+      await this.pendingQueryPromise;
+      return queryUrl;
+    }
+    this.pendingQueryUrl = queryUrl;
+    const task = this.connect(queryUrl);
+    this.pendingQueryPromise = task;
+    try {
+      await task;
+    } finally {
+      if (this.pendingQueryPromise === task) {
+        this.pendingQueryPromise = null;
+        this.pendingQueryUrl = null;
+      }
+    }
+    return queryUrl;
   }
 
   public async connect(
