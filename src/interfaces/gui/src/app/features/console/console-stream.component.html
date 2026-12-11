@@ -1,4 +1,4 @@
-<div class="stream-pane">
+<div class="stream-pane" (keydown)="onPaneKeyDown($event)">
   <div class="stream-head">
     <div class="head-left">
       <app-section-kicker label="UART SERIAL STREAM" />
@@ -34,6 +34,11 @@
         <option value="rx">RX only</option>
         <option value="tx">TX only</option>
       </select>
+      <button type="button" class="mini-btn" data-testid="console-monitor-reset-btn" [disabled]="!rpc.isConnected() || rpc.observeOnly()" (click)="onMonitorReset()" title="Reset target (Ctrl+T R)">Reset</button>
+      <button type="button" class="mini-btn" data-testid="console-monitor-reflash-btn" [disabled]="!rpc.isConnected() || rpc.observeOnly()" (click)="onMonitorReflash()" title="Re-flash ELF (Ctrl+T F)">Re-flash</button>
+      @if (build.hasBuildCap()) {
+        <button type="button" class="mini-btn" data-testid="console-build-flash-monitor-btn" [disabled]="build.isBuilding() || rpc.observeOnly()" (click)="onBuildFlashMonitor()">Build &amp; Monitor</button>
+      }
       <button type="button" class="mini-btn" data-testid="console-copy-btn" [disabled]="filteredEntries().length === 0" (click)="copyLog()">Copy</button>
       <button type="button" class="mini-btn" data-testid="console-export-btn" [disabled]="filteredEntries().length === 0" (click)="exportLog()">Save Log</button>
       <button type="button" class="mini-btn" data-testid="console-clear-btn" [disabled]="consoleStore.entries().length === 0" (click)="consoleStore.clear()">Clear</button>
@@ -48,7 +53,7 @@
     <div #streamViewport class="stream-viewport mono" data-testid="console-stream-viewport" (scroll)="onViewportScroll()">
       @if (visibleRows().length > 0) {
         @for (row of visibleRows(); track row.id) {
-          <div class="log-row" [class.is-tx]="row.isInput" [class.is-marked]="row.markKind !== null" [attr.data-testid]="'console-row-' + row.id">
+          <div class="log-row" [class.is-tx]="row.isInput" [class.is-crash]="row.isCrash" [class.is-marked]="row.markKind !== null" [attr.data-testid]="'console-row-' + row.id">
             <span class="ts es-meta">{{ row.timestamp }}</span>
             <span class="tag es-meta">{{ row.streamTag }} {{ row.isInput ? 'TX' : 'RX' }}</span>
             @if (row.markKind === 'alert_halt') {
@@ -58,9 +63,9 @@
             }
             <span class="payload">
               @for (seg of row.segments; track $index) {
-                <span>{{ seg.text }}</span>
+                <span [style.color]="seg.fg" [class.is-bold]="seg.bold">{{ seg.text }}</span>
                 @if (seg.symbol) {
-                  <span class="sym-badge">[{{ seg.symbol }}]</span>
+                  <button type="button" class="sym-badge" data-testid="console-symbol-link" (click)="jumpToSymbol(seg.symbol, seg.address)">[{{ seg.symbol }}]</button>
                 }
               }
             </span>

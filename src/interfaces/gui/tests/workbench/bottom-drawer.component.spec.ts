@@ -64,7 +64,8 @@ describe('BottomDrawerComponent & BottomDrawerAutoOpenService', () => {
 
     (el.querySelector('[data-testid="bottom-drawer-tab-terminal"]') as HTMLButtonElement).click();
     fixture.detectChanges();
-    expect(el.querySelector('[data-testid="drawer-placeholder-terminal"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="drawer-terminal-panel"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="terminal-unavailable-notice"]')).not.toBeNull();
 
     // Rewind shows notice without CAP_RECOVERY, then transport bar with CAP_RECOVERY
     (el.querySelector('[data-testid="bottom-drawer-tab-rewind"]') as HTMLButtonElement).click();
