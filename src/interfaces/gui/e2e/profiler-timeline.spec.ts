@@ -32,9 +32,9 @@ test.describe('Per-Core Profiler (/profile) with Folded Stacks & Telemetry', () 
     await page.getByTestId('topbar-run-toggle').click();
     await page.waitForTimeout(250);
     await page.getByTestId('topbar-run-toggle').click();
-    await expect(page.getByTestId('topbar-step')).toBeEnabled({ timeout: 10_000 });
+    await expect(page.getByTestId('topbar-step-over')).toBeEnabled({ timeout: 10_000 });
 
-    await page.getByTestId('nav-profile').click();
+    await page.getByTestId('activity-profile').click();
     await expect(page).toHaveURL(/\/profile$/);
     await expect(page.locator('body')).toContainText('METRICS & STACKS');
     await expect(page.locator('body')).toContainText('Host Memory RSS', { timeout: 10_000 });

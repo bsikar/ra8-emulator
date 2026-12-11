@@ -4,23 +4,33 @@ import { auditEditorialSlateScreen } from './helpers/editorial-slate-audit';
 test.describe('Editorial Slate Shell CUJ', () => {
   test('renders anonymous Editorial Slate chrome with zero overlaps across lazy routes', async ({ page }) => {
     await page.goto('/launch');
-    await expect(page.getByRole('heading', { name: 'Connect Target Session' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'RA8 Emulator' })).toBeVisible();
     await auditEditorialSlateScreen(page, 'launch');
 
-    const routes = [
-      { testId: 'nav-debug', expectedText: 'CORE REGISTERS', url: '/debug' },
-      { testId: 'nav-hardware', expectedText: 'FITTED PARTS', url: '/hardware' },
-      { testId: 'nav-rewind', expectedText: 'EXECUTION BRANCHES', url: '/rewind' },
-      { testId: 'nav-profile', expectedText: 'METRICS & STACKS', url: '/profile' },
-      { testId: 'nav-console', expectedText: 'UART SERIAL STREAM', url: '/console' },
-    ];
+    await page.getByTestId('activity-debug').click();
+    await expect(page).toHaveURL(/\/debug$/);
+    await expect(page.getByText('CORE REGISTERS')).toBeVisible();
+    await auditEditorialSlateScreen(page, '/debug');
 
-    for (const route of routes) {
-      await page.getByTestId(route.testId).click();
-      await expect(page).toHaveURL(new RegExp(`${route.url}$`));
-      await expect(page.getByText(route.expectedText)).toBeVisible();
-      await auditEditorialSlateScreen(page, route.url);
-    }
+    await page.getByTestId('activity-hardware').click();
+    await expect(page).toHaveURL(/\/hardware$/);
+    await expect(page.getByText('FITTED PARTS')).toBeVisible();
+    await auditEditorialSlateScreen(page, '/hardware');
+
+    await page.goto('/rewind');
+    await expect(page).toHaveURL(/\/rewind$/);
+    await expect(page.getByText('EXECUTION BRANCHES')).toBeVisible();
+    await auditEditorialSlateScreen(page, '/rewind');
+
+    await page.goto('/profile');
+    await expect(page).toHaveURL(/\/profile$/);
+    await expect(page.getByText('METRICS & STACKS')).toBeVisible();
+    await auditEditorialSlateScreen(page, '/profile');
+
+    await page.getByTestId('toggle-drawer-btn').click();
+    await page.getByTestId('bottom-drawer-tab-console').click();
+    await expect(page.getByText('UART SERIAL STREAM')).toBeVisible();
+    await auditEditorialSlateScreen(page, 'drawer-console');
   });
 
   test('supports Cmd/Ctrl+K Command Mode keyboard CUJ and input-safe shortcuts', async ({ page }) => {

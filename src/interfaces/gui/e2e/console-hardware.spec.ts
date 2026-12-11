@@ -33,7 +33,11 @@ test.describe('Console Monitor (/console) and Hardware Inspector (/hardware)', (
 
   test('streams UART RX/TX on echo.elf, switches stream tabs/modes, resolves source line, and audits Editorial Slate', async ({ page }) => {
     server = await startServeFixture('tests/fixtures/console/echo.elf');
-    await connectAndOpenNav(page, server.wsUrl, 'nav-console', /\/console$/);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/launch?ws=${encodeURIComponent(server.wsUrl)}`);
+    await expect(page.getByTestId('statusbar-connection-btn')).toContainText('127.0.0.1', { timeout: 10_000 });
+    await page.getByTestId('toggle-drawer-btn').click();
+    await page.getByTestId('bottom-drawer-tab-console').click();
     await expect(page.getByTestId('console-stream-viewport')).toBeVisible();
     await expect(page.locator('body')).toContainText('UART SERIAL STREAM');
 
@@ -64,7 +68,7 @@ test.describe('Console Monitor (/console) and Hardware Inspector (/hardware)', (
 
   test('inspects 3-column /hardware layout, adaptive rate, faults, MMIO blocks, and audits Editorial Slate', async ({ page }) => {
     server = await startServeFixture('tests/fixtures/gpio/blink.elf');
-    await connectAndOpenNav(page, server.wsUrl, 'nav-hardware', /\/hardware$/);
+    await connectAndOpenNav(page, server.wsUrl, 'activity-hardware', /\/hardware$/);
     await expect(page.locator('body')).toContainText('FITTED PARTS');
     await expect(page.getByTestId('hardware-lcd-canvas')).toBeVisible();
     await expect(page.getByTestId('hardware-mmio-filter')).toBeVisible();
