@@ -71,30 +71,28 @@ pub const vela = @import("vela/vela.zig");
 pub const win_base: u32 = 0x4014_0000;
 pub const win_span: u32 = 0x1000;
 
-/// The registers this model interprets. Everything else in the window is
-/// shadowed.
+/// Interpreted registers; other offsets in the window are shadowed.
 pub const off = struct {
     pub const id: u32 = 0x0000;
     pub const status: u32 = 0x0004;
     pub const command: u32 = 0x0008;
     pub const reset: u32 = 0x000C;
     pub const qbase: u32 = 0x0010;
+    pub const qread: u32 = 0x0018;
     pub const qsize: u32 = 0x0020;
+    pub const prot: u32 = 0x0024;
+    pub const config: u32 = 0x0028;
     pub const basep0: u32 = 0x0080;
 };
 
-/// The 64-bit registers: a low word, then a high word four bytes above it.
 pub const geometry = struct {
     pub const hi_offset: u32 = 4;
     pub const basep_stride: u32 = 8;
 };
 
 pub const field = struct {
-    /// CMD.transition_to_running_state.
     pub const cmd_run: u32 = 1 << 0;
-    /// CMD.clear_irq, write one to acknowledge.
     pub const cmd_clear_irq: u32 = 1 << 1;
-    /// STATUS.state, never set here: a job finishes inside its own kick.
     pub const status_state: u32 = 1 << 0;
     pub const status_irq: u32 = 1 << 1;
     pub const status_bus_error: u32 = 1 << 2;
@@ -103,9 +101,13 @@ pub const field = struct {
     pub const status_cmd_end: u32 = 1 << 5;
 };
 
-/// NPU_ID: arch 1.0.6, product major 0 for the U55. The driver only needs a
-/// stable non-zero identity, and nothing in the model reads it back.
+/// NPU_ID: arch 1.0.6, product major 0 for the U55.
 pub const identity: u32 = 0x1006_0000;
+/// NPU_CONFIG for RA8P1's Ethos-U55-256: macs_per_cc=8 (256 MACs/cc),
+/// cmd_stream_version=0, shram_size=48 KiB, product=0 (U55).
+/// By contrast, HX6538's Ethos-U55-64 reports 0x0000_1006 (64 MACs/cc, 16 KiB SHRAM).
+pub const config_u55_256: u32 = 0x0000_3008;
+pub const config_u55_64: u32 = 0x0000_1006;
 
 /// The NPU_IRQ event, from the RA8P1 ELC table.
 pub const event = struct {
@@ -196,6 +198,7 @@ pub const Npu = struct {
         const value = switch (aligned) {
             off.id => identity,
             off.status => self.state,
+            off.config => config_u55_256,
             else => self.reg[offset / 4],
         };
         return lanes.part(value, offset % 4, width);
@@ -206,7 +209,9 @@ pub const Npu = struct {
         if (offset >= win_span) return;
         self.writes +%= 1;
         const aligned = offset & ~@as(u32, 3);
-        if (aligned == off.id or aligned == off.status) {
+        if (aligned == off.id or aligned == off.status or aligned == off.config or
+            aligned == off.prot or aligned == off.qread)
+        {
             self.faked +%= 1;
             return;
         }
@@ -217,21 +222,24 @@ pub const Npu = struct {
             return;
         }
         self.reg[offset / 4] = merged;
-        if (aligned == off.reset) self.onReset();
+        if (aligned == off.qbase or aligned == off.qsize) self.reg[off.qread / 4] = 0;
+        if (aligned == off.reset) self.onReset(merged);
     }
 
     /// A CMD write. The acknowledge lands before the kick, so a write that
     /// carries both leaves the interrupt the new job raises standing.
     fn onCommand(self: *Npu, value: u32) void {
         if (value & field.cmd_clear_irq != 0) self.state &= ~field.status_irq;
+        self.state &= ~(value & 0xFFFF_0000);
         if (value & field.cmd_run != 0) self.execute();
     }
 
-    /// NPU_RESET discards the job state. STATUS.reset never reads asserted:
-    /// the reset is done by the time the store returns.
-    fn onReset(self: *Npu) void {
+    /// NPU_RESET discards the job state and latches pending CPL/CSL into PROT.
+    fn onReset(self: *Npu, value: u32) void {
         self.state = 0;
         self.due_irq = false;
+        self.reg[off.qread / 4] = 0;
+        self.reg[off.prot / 4] = value & 0x3;
     }
 
     /// One kick: read the stream, decode it, move the bytes, latch the

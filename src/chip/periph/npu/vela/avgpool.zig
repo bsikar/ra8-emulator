@@ -73,8 +73,15 @@ fn supportedPadded(inputs: pool.Inputs) Error!void {
     const maps = inputs.maps;
     const pad = maps.ifm_pad;
     const k = inputs.kernel;
+    const scale = inputs.quant.ofm_scale;
     try common(inputs);
-    if (maps.ofm.precision & global_scale != 0 or maps.ifm.zero_point != 0) return error.OperatorNotModelled;
+    if (maps.ifm.zero_point != 0) return error.OperatorNotModelled;
+    // Vela 3.x clears global_scale on padded average pool; Vela 5.x sets
+    // global_scale with an identity OFM_SCALE (scale=1, shift=0). Ethos-U55
+    // silicon executes both identically by dividing by the in-bounds tap count.
+    if (maps.ofm.precision & global_scale != 0 and (scale.scale != 1 or scale.shift != 0)) {
+        return error.OperatorNotModelled;
+    }
     if (@as(u32, k.height_m1) + 1 > padded_kernel_max or
         @as(u32, k.width_m1) + 1 > padded_kernel_max) return error.OperatorNotModelled;
     if (pad.top > padded_pad_before_max or pad.left > padded_pad_before_max) return error.OperatorNotModelled;

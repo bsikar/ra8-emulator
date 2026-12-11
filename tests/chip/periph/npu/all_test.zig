@@ -22,4 +22,7 @@ test {
     _ = @import("vela/avgpool_test.zig");
     _ = @import("vela/minmax_test.zig");
     _ = @import("vela/pool_test.zig");
+    _ = @import("vela/hx6538_conv_parity_test.zig");
+    _ = @import("vela/hx6538_elem_parity_test.zig");
+    _ = @import("vela/hx6538_pool_parity_test.zig");
 }

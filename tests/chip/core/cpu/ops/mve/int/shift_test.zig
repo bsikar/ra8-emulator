@@ -70,11 +70,22 @@ test "vshl.s32 q0, q7, q0 takes values from hw2 and shifts from hw1" {
     try std.testing.expectEqual(@as(u128, 0x10), q0(&cpu));
 }
 
-test "the table routes the T1 encodings here" {
-    for ([_][2]u16{ .{ 0xEF14, 0x0442 }, .{ 0xFF24, 0x0542 }, .{ 0xEF04, 0x0452 }, .{ 0xFF24, 0x0552 } }) |e| {
+test "the table routes the T1 and T2 encodings here" {
+    for ([_][2]u16{
+        .{ 0xEF14, 0x0442 }, .{ 0xFF24, 0x0542 }, .{ 0xEF04, 0x0452 }, .{ 0xFF24, 0x0552 },
+        .{ 0xEE31, 0x1E63 }, .{ 0xFE37, 0x1E63 }, .{ 0xFE39, 0x1EE3 }, .{ 0xEE3B, 0x1EE3 },
+    }) |e| {
         const hit = decode.decode(wide(e[0], e[1])) orelse return error.NotClaimed;
         try std.testing.expectEqualStrings("mve_int_shift", hit.group);
     }
+}
+
+test "T2 scalar shifts disassemble cleanly and refuse SP, PC and size 3" {
+    const out = ra8.chip.core.cpu.text.disasm.one(wide(0xEE3B, 0x1EE3)).?;
+    try std.testing.expectEqualStrings("vqrshl.s32 q0, r3", out.slice());
+    try std.testing.expect(shift.group.decode(wide(0xEE3D, 0x1EE3)) == null); // size 3
+    try std.testing.expect(shift.group.decode(wide(0xEE3B, 0x1EED)) == null); // SP
+    try std.testing.expect(shift.group.decode(wide(0xEE3B, 0x1EEF)) == null); // PC
 }
 
 test "unclaimed: size 3, Q8+, the pairwise space" {
