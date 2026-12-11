@@ -29,6 +29,7 @@ pub const board_included = .{
 pub const board_excluded = .{
     .{ .name = "run_hook", .reason = "Host pacing and soak callback wiring" },
     .{ .name = "external_memory", .reason = "Root fabric geometry checked in fabricDigest" },
+    .{ .name = "cpu0", .reason = "Guest store handle checked in CPU0 spaces" },
     .{ .name = "cpu1", .reason = "Guest store handle checked in CPU1 spaces" },
     .{ .name = "asks", .reason = "Startup attachment asks checked in attachmentsDigest" },
     .{ .name = "sd_line", .reason = "Stable line wrapper pointing to board.sd" },
