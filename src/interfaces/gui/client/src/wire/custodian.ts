@@ -35,28 +35,51 @@ export interface CustodianLeaseView {
 export interface CustodianWaiterEntry {
   waiter_id?: string;
   id?: string;
+  ID?: string;
   who?: string;
   owner?: string;
+  Holder?: string;
   why?: string;
   position?: number;
 }
 
+export interface CustodianSnapshotLease {
+  ID?: string;
+  WaiterID?: string;
+  Holder?: string;
+  Generation?: number;
+  ExpiresAt?: string;
+}
+
 export interface CustodianBoardEntry {
   board_id: string;
+  BoardID?: string;
   state?: string;
   status?: string;
+  Phase?: string;
   version?: number;
+  Version?: number;
   holder?: string;
   owner?: string;
   lease_id?: string;
   generation?: number;
   expires_at?: string;
   lease?: CustodianLeaseView | null;
+  Lease?: CustodianSnapshotLease | null;
   waiters?: CustodianWaiterEntry[];
+  Queue?: CustodianWaiterEntry[] | null;
 }
 
 export interface CustodianOverviewResult {
   boards: CustodianBoardEntry[];
+}
+
+export interface CustodianExtendResponse {
+  board_id?: string;
+  lease_id?: string;
+  generation?: number;
+  expires_at?: string;
+  snapshot?: CustodianBoardEntry;
 }
 
 export interface CustodianEvent {

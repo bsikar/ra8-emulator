@@ -36,6 +36,7 @@ import {
 import {
   type CustodianCancelWaitArgs,
   type CustodianExtendArgs,
+  type CustodianExtendResponse,
   type CustodianLeaseView,
   type CustodianOverviewResult,
   type CustodianTakeArgs,
@@ -248,7 +249,24 @@ export class RA8RpcSessionClient extends WsTransport {
 
   public async custodianExtend(args: CustodianExtendArgs): Promise<CustodianLeaseView> {
     const raw = decodeCustodianJsonText(await this.call(Method.CustodianExtend, encodeCustodianExtend(args)));
-    return JSON.parse(raw) as CustodianLeaseView;
+    const parsed = JSON.parse(raw) as CustodianExtendResponse;
+    if (parsed.snapshot) {
+      const s = parsed.snapshot;
+      const l = s.Lease ?? s.lease;
+      return {
+        board_id: s.BoardID ?? s.board_id ?? args.boardId,
+        lease_id: s.Lease?.ID ?? s.lease?.lease_id ?? s.lease_id ?? "",
+        generation: s.Lease?.Generation ?? s.lease?.generation ?? s.generation ?? 0,
+        expires_at: s.Lease?.ExpiresAt ?? s.lease?.expires_at ?? s.expires_at ?? "",
+        holder: s.Lease?.Holder ?? (l && "holder" in l ? l.holder : undefined),
+      };
+    }
+    return {
+      board_id: parsed.board_id ?? args.boardId,
+      lease_id: parsed.lease_id ?? "",
+      generation: parsed.generation ?? 0,
+      expires_at: parsed.expires_at ?? "",
+    };
   }
 
   public custodianRelease(boardId: string): Promise<boolean> {

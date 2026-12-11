@@ -110,22 +110,22 @@ import { YieldTakeoverModalComponent } from './yield-takeover-modal.component';
     .lab-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; justify-content: flex-end; z-index: 85; }
     .lab-drawer { width: min(380px, 94vw); height: 100%; background: var(--surface-1, #0d1117); border-left: 1px solid var(--border-subtle, #30363d); color: var(--text-primary, #e6edf3); padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
     .lab-head { display: flex; align-items: center; justify-content: space-between; }
-    .lab-title { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--text-muted, #8b949e); }
+    .lab-title { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: var(--text-muted, #8b949e); }
     .lab-head-actions { display: flex; gap: 8px; }
     .lab-list { display: flex; flex-direction: column; gap: 10px; }
     .lab-empty { font-size: 12px; color: var(--text-muted, #8b949e); padding: 12px 0; }
-    .lab-err { font-size: 11px; color: #ffa198; padding: 6px 8px; border-radius: 4px; background: rgba(248, 81, 73, 0.12); }
+    .lab-err { font-size: 12px; color: #ffa198; padding: 6px 8px; border-radius: 4px; background: rgba(248, 81, 73, 0.12); }
     .lab-card { padding: 10px; border-radius: 6px; border: 1px solid var(--border-subtle, #30363d); background: var(--surface-2, #161b22); display: flex; flex-direction: column; gap: 6px; }
     .lab-card-head { display: flex; justify-content: space-between; align-items: center; }
     .lab-board-id { font-size: 12px; font-weight: 600; }
-    .lab-state { font-size: 11px; color: var(--accent, #58a6ff); }
-    .lab-meta { font-size: 11px; color: var(--text-muted, #8b949e); }
+    .lab-state { font-size: 12px; color: var(--accent, #58a6ff); }
+    .lab-meta { font-size: 12px; color: var(--text-muted, #8b949e); }
     .lab-card-actions { display: flex; gap: 8px; margin-top: 4px; }
-    .lab-btn { height: 26px; padding: 0 10px; border-radius: 4px; border: 1px solid var(--border-subtle, #30363d); background: var(--surface-1, #0d1117); color: var(--text-primary, #e6edf3); font-size: 11px; cursor: pointer; }
+    .lab-btn { height: 26px; padding: 0 10px; border-radius: 4px; border: 1px solid var(--border-subtle, #30363d); background: var(--surface-1, #0d1117); color: var(--text-primary, #e6edf3); font-size: 12px; cursor: pointer; }
     .lab-btn.is-primary { border-color: var(--accent, #58a6ff); color: var(--accent, #58a6ff); }
     .lab-btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .lab-waiters { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--border-subtle, #21262d); }
-    .lab-waiter-row { display: flex; justify-content: space-between; align-items: center; font-size: 11px; }
+    .lab-waiter-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
   `],
 })
 export class LabDrawerComponent {
