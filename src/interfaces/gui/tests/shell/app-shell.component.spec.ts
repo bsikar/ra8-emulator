@@ -48,7 +48,7 @@ describe('AppShellComponent and lazy router', () => {
       providers: [provideRouter(appRoutes)],
     });
     const harness = await RouterTestingHarness.create('/launch');
-    expect(harness.routeNativeElement?.textContent).toContain('Connect Target Session');
+    expect(harness.routeNativeElement?.textContent).toContain('Connect to Host');
 
     await harness.navigateByUrl('/debug');
     expect(harness.routeNativeElement?.textContent).toContain('CORE REGISTERS');
@@ -210,12 +210,13 @@ describe('AppShellComponent and lazy router', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, cancelable: true }));
     await fixture.whenStable();
     expect(layout.bottomDrawerOpen()).toBe(true);
-    expect(el.querySelector('[data-testid="bottom-drawer-host"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="bottom-drawer-host"] app-bottom-drawer')).toBeTruthy();
+    expect(el.querySelector('[data-testid="bottom-drawer-host"]')?.textContent).toContain('UART SERIAL STREAM');
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, altKey: true, cancelable: true }));
     await fixture.whenStable();
     expect(layout.rightAuxOpen()).toBe(true);
-    expect(el.querySelector('[data-testid="right-aux-panel"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="right-aux-panel"] app-board-live-panel')).toBeTruthy();
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', ctrlKey: true, shiftKey: true, cancelable: true }));
     await fixture.whenStable();
