@@ -74,4 +74,5 @@ pub const Method = enum(u16) {
     local_label_set = 0x01A7,
     bookmark_set = 0x01A8,
     rewind_viewport_query = 0x01A9,
+    set_profile_folded = 0x01AA,
 };

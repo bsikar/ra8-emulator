@@ -4,12 +4,12 @@ const std = @import("std");
 const cli = @import("cli_app");
 const ra8 = @import("ra8");
 
-test "target bindings require explicit opt in and cannot survive artifact replacement" {
+test "target bindings require explicit opt in and compose with artifact serving" {
     try std.testing.expect(cli.serve.main.parse(&.{ "emu", "serve", "--stdio", "fw.elf" }).?.targets == null);
     const args = &.{ "emu", "serve", "--targets", "bindings.json", "--stdio", "fw.elf" };
     try std.testing.expectEqualStrings("bindings.json", cli.serve.main.parse(args).?.targets.?);
     const both = &.{ "emu", "serve", "--targets", "bindings.json", "--artifacts-root", ".", "--stdio", "fw.elf" };
-    try std.testing.expect(cli.serve.main.parse(both) == null);
+    try std.testing.expect(cli.serve.main.parse(both) != null);
 }
 
 test "operator bindings cannot advertise unimplemented flash build or NPU capabilities" {

@@ -33,6 +33,14 @@ pub fn folded(context: *handlers.Context, args: proto.FoldedAsk) Outcome {
     return .{ .ok = .{ .text = text } };
 }
 
+pub fn setProfileFolded(context: *handlers.Context, args: proto.ProfileToggleAsk) handlers.Ack {
+    const toggle = context.profile_toggle orelse return .{ .err = @fromBackingInt(handlers.app_codes.refused) };
+    toggle.setFn(toggle.context, args.enabled != 0, args.every) catch {
+        return .{ .err = @fromBackingInt(handlers.app_codes.refused) };
+    };
+    return .{ .ok = .{ .accepted = 1 } };
+}
+
 fn refuse(code: u16) Outcome {
     return .{ .err = @fromBackingInt(@intCast(code)) };
 }

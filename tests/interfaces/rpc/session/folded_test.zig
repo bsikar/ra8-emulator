@@ -90,3 +90,23 @@ test "rows longer than the scratch are too long" {
     defer opened.context.scratch = scratch;
     try std.testing.expectError(error.TooLong, ask(&opened.context, .{ .core = .cpu0 }));
 }
+
+test "set_profile_folded toggles stack sampling at runtime" {
+    var opened: setup.Served = undefined;
+    try opened.open(std.testing.allocator, std.testing.io, image, null, null);
+    defer opened.deinit();
+    try std.testing.expect(opened.stacks == null);
+    try std.testing.expect(opened.context.folding == null);
+    try std.testing.expect(folded.setProfileFolded(&opened.context, .{ .enabled = 1, .every = 500 }) == .ok);
+    try std.testing.expect(opened.stacks != null);
+    try std.testing.expect(opened.context.folding != null);
+    const session = opened.owner.session();
+    session.live.budget = 200_000;
+    _ = try session.run(.cpu0, .cont);
+    const rows = try ask(&opened.context, .{ .core = .cpu0 });
+    try std.testing.expect(rows.len > 0);
+    try std.testing.expect(folded.setProfileFolded(&opened.context, .{ .enabled = 0, .every = 0 }) == .ok);
+    try std.testing.expect(opened.stacks == null);
+    try std.testing.expect(opened.context.folding == null);
+    try std.testing.expectError(error.Refused, ask(&opened.context, .{ .core = .cpu0 }));
+}

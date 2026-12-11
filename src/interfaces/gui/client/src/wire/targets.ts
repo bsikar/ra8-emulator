@@ -1,9 +1,12 @@
 /**
- * Physical / remote target lease RPC codecs (`0x0190..0x0193`)
+ * Physical / remote target lease and flash RPC codecs (`0x0190..0x0197`, topic `0x0183`)
  * matching `src/interfaces/rpc/targets_wire.zig` and `src/host/targets.zig`.
  */
 
-import { decodeTextSlice, encodeText } from "../transport/envelope.js";
+import { decodeTextSlice, decodeUtf8, encodeSlice, encodeText, readSlice } from "../transport/envelope.js";
+
+export const TARGET_FLASH_MAX_CHUNK = 65_536;
+export const TARGET_FLASH_MAX_ELF = 4 * 1024 * 1024;
 
 export enum TargetAction {
   Registers = 0,
@@ -58,6 +61,33 @@ export interface TargetEntry {
   reserved: boolean;
 }
 
+export interface TargetFlashBeginArgs {
+  totalLen: bigint | number;
+  checksum: number;
+}
+
+export interface TargetFlashChunkArgs {
+  offset: bigint | number;
+  bytes: Uint8Array;
+}
+
+export interface TargetFlashCommitArgs extends TargetSelection {
+  reset?: boolean;
+  uart?: boolean;
+}
+
+export interface TargetFlashReceiptArgs extends TargetSelection {
+  receipt: string;
+  reset?: boolean;
+  uart?: boolean;
+}
+
+export interface TargetProgressEvent {
+  sequence: bigint;
+  stage: string;
+  json: string;
+}
+
 export function encodeTargetSelection(selection: TargetSelection): Uint8Array {
   const host = encodeText(selection.hostId, 128, "Target hostId");
   const probe = encodeText(selection.probeId, 128, "Target probeId");
@@ -93,4 +123,56 @@ export function decodeTargetsList(data: Uint8Array): { json: string; targets: Ta
   const json = decodeTextSlice(data);
   const targets = json.length > 0 ? (JSON.parse(json) as TargetEntry[]) : [];
   return { json, targets };
+}
+
+export function encodeTargetFlashBegin(args: TargetFlashBeginArgs): Uint8Array {
+  const buf = new Uint8Array(12);
+  const view = new DataView(buf.buffer);
+  view.setBigUint64(0, BigInt(args.totalLen), true);
+  view.setUint32(8, args.checksum >>> 0, true);
+  return buf;
+}
+
+export function encodeTargetFlashChunk(args: TargetFlashChunkArgs): Uint8Array {
+  if (args.bytes.length > TARGET_FLASH_MAX_CHUNK) {
+    throw new Error(`Target flash chunk exceeds ${TARGET_FLASH_MAX_CHUNK} bytes`);
+  }
+  const dataSlice = encodeSlice(args.bytes);
+  const buf = new Uint8Array(8 + dataSlice.length);
+  new DataView(buf.buffer).setBigUint64(0, BigInt(args.offset), true);
+  buf.set(dataSlice, 8);
+  return buf;
+}
+
+export function encodeTargetFlashCommit(args: TargetFlashCommitArgs): Uint8Array {
+  const base = encodeTargetSelection(args);
+  const buf = new Uint8Array(base.length + 2);
+  buf.set(base, 0);
+  buf[base.length] = args.reset ? 1 : 0;
+  buf[base.length + 1] = args.uart ? 1 : 0;
+  return buf;
+}
+
+export function encodeTargetFlashReceipt(args: TargetFlashReceiptArgs): Uint8Array {
+  const base = encodeTargetSelection(args);
+  const receiptSlice = encodeText(args.receipt, 512, "Target flash receipt");
+  const buf = new Uint8Array(base.length + receiptSlice.length + 2);
+  buf.set(base, 0);
+  buf.set(receiptSlice, base.length);
+  buf[base.length + receiptSlice.length] = args.reset ? 1 : 0;
+  buf[base.length + receiptSlice.length + 1] = args.uart ? 1 : 0;
+  return buf;
+}
+
+export function decodeTargetProgress(data: Uint8Array): TargetProgressEvent {
+  if (data.length < 16) throw new Error("Truncated TargetProgress");
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const at = { val: 8 };
+  const stage = decodeUtf8(readSlice(data, at));
+  const json = decodeUtf8(readSlice(data, at));
+  return {
+    sequence: view.getBigUint64(0, true),
+    stage,
+    json,
+  };
 }

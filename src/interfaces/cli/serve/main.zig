@@ -145,7 +145,7 @@ pub fn parseWithCatalog(argv: []const []const u8, machines: []const *const machi
         c.allow_webcam = flags.allow_webcam;
         asked.camera = c;
     }
-    if (asked.elf == null and (asked.discover or asked.artifacts_root != null or asked.reopen != null)) return null;
+    if (asked.elf == null and (asked.discover or asked.reopen != null)) return null;
     if (!coresAllowed(asked)) return null;
     return if (consistent(asked)) asked else null;
 }
@@ -159,8 +159,6 @@ fn coresAllowed(asked: Asked) bool {
 /// Whether the history options make sense together.
 fn consistent(asked: Asked) bool {
     if (!asked.custodian.consistent()) return false;
-    if (asked.targets != null and asked.artifacts_root != null) return false;
-    if ((asked.build_zig != null or asked.build_toolchain_cache != null) and asked.workspace == null) return false;
     // A cap means nothing without a persistent history to cap.
     if (asked.history_budget != null and asked.history == null) return false;
     // Kept means nothing without a persistent history.
@@ -214,7 +212,7 @@ pub fn run(
     if (!openWorkbench(&workbench, allocator, io, env, asked)) return 1;
     defer workbench.close();
     workbench.bind(&setup.context);
-    defer workbench.unbind(if (service) |owner| &owner.active.context else &setup.context);
+    defer workbench.unbind(if (service) |owner| &owner.active.?.context else &setup.context);
     if (!attachRuntime(&setup, asked, bridges.allocator(), io)) return 1;
     var imported: bindings.Bindings = .{
         .workbench = &workbench,
@@ -232,7 +230,7 @@ pub fn run(
         std.debug.print("serve: {s}\n", .{@errorName(err)});
         return 1;
     };
-    const active = if (service) |owner| owner.active else &setup;
+    const active = if (service) |owner| owner.active.? else &setup;
     active.flushHistory() catch |err| {
         std.debug.print("serve: cannot flush history: {s}\n", .{@errorName(err)});
         return 1;
@@ -288,7 +286,7 @@ fn openWorkbench(
 }
 
 fn usesService(asked: Asked) bool {
-    return !asked.discover and asked.artifacts_root == null and asked.reopen == null;
+    return !asked.discover and asked.reopen == null;
 }
 
 fn attachRuntime(

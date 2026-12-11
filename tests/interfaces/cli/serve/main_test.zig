@@ -1,9 +1,11 @@
 const std = @import("std");
 const cli = @import("cli_app").serve.main;
 
-test "backend builds require an explicit absolute compiler and workspace" {
+test "backend builds require an explicit absolute compiler and compose without initial workspace" {
     const compiler = if (@import("builtin").os.tag == .windows) "C:/tools/zig.exe" else "/tools/zig";
-    try std.testing.expect(cli.parse(&.{ "ra8", "serve", "--build-zig", compiler, "--stdio", "fw.elf" }) == null);
+    const without_ws = cli.parse(&.{ "ra8", "serve", "--build-zig", compiler, "--stdio", "fw.elf" }).?;
+    try std.testing.expectEqualStrings(compiler, without_ws.build_zig.?);
+    try std.testing.expectEqual(@as(?[]const u8, null), without_ws.workspace);
     try std.testing.expect(cli.parse(&.{ "ra8", "serve", "--workspace", ".", "--build-zig", "zig", "--stdio", "fw.elf" }) == null);
     const enabled = cli.parse(&.{ "ra8", "serve", "--build-zig", compiler, "--workspace", ".", "--stdio", "fw.elf" }).?;
     try std.testing.expectEqualStrings(compiler, enabled.build_zig.?);
@@ -60,7 +62,24 @@ test "serve accepts an idle listener without startup firmware" {
     try std.testing.expect(cli.parse(&.{ "ra8", "serve", "--listen", "tcp:127.0.0.1:4567" }) != null);
     try std.testing.expect(cli.parse(&.{ "ra8", "serve", "--stdio" }) != null);
     try std.testing.expect(cli.parse(&.{ "ra8", "serve", "--discover", "--stdio" }) == null);
-    try std.testing.expect(cli.parse(&.{ "ra8", "serve", "--artifacts-root", ".", "--stdio" }) == null);
+    try std.testing.expect(cli.parse(&.{ "ra8", "serve", "--artifacts-root", ".", "--stdio" }) != null);
+}
+
+test "serve composes unified IDE daemon flags together and without a startup ELF" {
+    const builtin = @import("builtin");
+    const compiler = if (builtin.os.tag == .windows) "C:/tools/zig.exe" else "/tools/zig";
+    const parsed = cli.parse(&.{
+        "ra8",              "serve",  "--listen",  "tcp:127.0.0.1:4567",
+        "--build-zig",      compiler, "--targets", "bindings.json",
+        "--artifacts-root", "spool",  "--history", "hist",
+        "--profile-folded",
+    }).?;
+    try std.testing.expectEqual(@as(?[]const u8, null), parsed.elf);
+    try std.testing.expectEqualStrings(compiler, parsed.build_zig.?);
+    try std.testing.expectEqualStrings("bindings.json", parsed.targets.?);
+    try std.testing.expectEqualStrings("spool", parsed.artifacts_root.?);
+    try std.testing.expectEqualStrings("hist", parsed.history.?);
+    try std.testing.expect(parsed.folded);
 }
 
 test "serve accepts --workspace and --listen and other options in any order" {

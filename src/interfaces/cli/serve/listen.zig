@@ -97,7 +97,7 @@ fn serveWith(io: std.Io, spec: Spec, context: ?*served.Context, buffers: loop.Bu
         .tcp => std.debug.print("serve: listening on tcp:{f}\n", .{server.tcp.socket.address}),
     }
     while (!loop.stopping.load(.acquire)) {
-        const active = if (service) |owner| &owner.active.context else context.?;
+        const active = if (service) |owner| &owner.active.?.context else context.?;
         try buffers.pump(active);
         try commitRecorder(active);
         if (!try server.ready(io)) continue;

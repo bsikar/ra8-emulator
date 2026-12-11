@@ -252,6 +252,7 @@ pub const FoldedText = struct {
     text: []const u8,
     pub const max_len = .{ .text = 65536 };
 };
+pub const ProfileToggleAsk = struct { enabled: u8, every: u32 = 1000 };
 /// A core's stack pointers, the lowest MSP and PSP since reset, and the
 /// main stack reservation its image names (RA8EMU-816). With `has_stack`
 /// 0 the image names none, and `base`, `size` and `overflow` are 0.

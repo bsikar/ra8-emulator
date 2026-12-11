@@ -10,6 +10,9 @@ pub const Workbench = struct {
     workspace: ?host.workspace.Workspace = null,
     runner: ?host.build.Runner = null,
     project: ?host.project.Project = null,
+    io: ?std.Io = null,
+    configured_compiler: ?[]const u8 = null,
+    configured_cache_root: ?[]const u8 = null,
     cache_root: ?[]const u8 = null,
     managed: ?host.toolchain.provision.Result = null,
     compiler_owned: ?[]u8 = null,
@@ -39,19 +42,22 @@ pub const Workbench = struct {
         cache_root: ?[]const u8,
         enable_registry: bool,
     ) !void {
-        if (root == null and (compiler != null or cache_root != null)) return error.WorkspaceRequired;
         errdefer self.close();
+        self.io = io;
+        self.configured_compiler = compiler;
+        self.configured_cache_root = cache_root;
+        self.cache_root = cache_root;
         if (enable_registry) {
             if (env) |env_map| try self.initRegistry(allocator, io, env_map);
         }
-        const path = root orelse return;
-        if (self.registry) |*reg| {
-            _ = try reg.attachExistingDir(path);
-        } else {
-            self.workspace = try host.workspace.Workspace.open(io, path);
+        if (root) |path| {
+            if (self.registry) |*reg| {
+                _ = try reg.attachExistingDir(path);
+            } else {
+                self.workspace = try host.workspace.Workspace.open(io, path);
+            }
         }
-        self.cache_root = cache_root;
-        const active = self.activeWorkspace().?;
+        const active = self.activeWorkspace() orelse return;
         try self.initRunner(io, active, compiler, cache_root);
         self.project = .{
             .allocator = std.heap.page_allocator,
@@ -122,22 +128,57 @@ pub const Workbench = struct {
         context.project_base_workspace = context.workspace;
         context.project_base_runner = context.build_runner;
         if (self.project) |*project| context.project = project;
+        context.workspace_sync = .{
+            .context = self,
+            .can_build = self.configured_compiler != null or self.configured_cache_root != null,
+            .syncFn = syncWorkspace,
+        };
     }
 
-    pub fn close(self: *Workbench) void {
+    fn syncWorkspace(ctx: *anyopaque, context: *rpc.session.handlers.Context) void {
+        const self: *Workbench = @ptrCast(@alignCast(ctx));
+        self.clearRunnerState();
+        context.build_runner = null;
+        context.project_base_runner = null;
+        context.project = null;
+        const active = self.activeWorkspace() orelse return;
+        if (self.io) |io_val| {
+            self.initRunner(io_val, active, self.configured_compiler, self.configured_cache_root) catch |err| {
+                std.log.err("serve: workspace build init failed: {s}", .{@errorName(err)});
+            };
+        }
+        self.project = .{
+            .allocator = std.heap.page_allocator,
+            .base = active,
+            .backend_compiler = self.configured_compiler orelse "",
+            .toolchain_cache = self.configured_cache_root,
+        };
+        if (self.runner) |*runner| context.build_runner = runner;
+        context.project_base_runner = context.build_runner;
+        if (self.project) |*project| context.project = project;
+    }
+
+    fn clearRunnerState(self: *Workbench) void {
         if (self.project) |*project| project.close();
         self.project = null;
         if (self.runner) |*runner| runner.clear();
-        if (self.workspace) |*workspace| workspace.close();
-        if (self.registry) |*reg| reg.deinit();
         self.runner = null;
-        self.workspace = null;
-        self.registry = null;
         if (self.managed) |held| std.heap.page_allocator.free(held.compiler_path);
         if (self.compiler_owned) |path| std.heap.page_allocator.free(path);
         self.managed = null;
         self.compiler_owned = null;
         self.admitted_fresh = false;
+    }
+
+    pub fn close(self: *Workbench) void {
+        self.clearRunnerState();
+        if (self.workspace) |*workspace| workspace.close();
+        if (self.registry) |*reg| reg.deinit();
+        self.workspace = null;
+        self.registry = null;
+        self.io = null;
+        self.configured_compiler = null;
+        self.configured_cache_root = null;
         self.cache_root = null;
     }
 
@@ -165,5 +206,6 @@ pub const Workbench = struct {
         context.build_runner = null;
         context.project_base_workspace = null;
         context.project_base_runner = null;
+        context.workspace_sync = null;
     }
 };

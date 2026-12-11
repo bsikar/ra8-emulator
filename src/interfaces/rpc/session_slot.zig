@@ -99,6 +99,7 @@ pub const Slot = struct {
         self.pending = null;
         if (self.pending_profile) |bytes| self.gpa.free(bytes);
         self.pending_profile = null;
+        if (self.context.artifacts) |svc| svc.discardPending();
         self.context.session_change_pending = false;
     }
 
@@ -116,6 +117,7 @@ pub const Slot = struct {
         if (self.profile) |old| self.gpa.free(old);
         self.profile = profile;
         self.options.startup.machine = chosen;
+        if (self.context.artifacts) |svc| svc.options.machine = chosen;
     }
 
     fn machine(ctx: *anyopaque) []const u8 {
@@ -128,14 +130,21 @@ pub const Slot = struct {
         const self: *Slot = @ptrCast(@alignCast(ctx));
         const topics = self.context.topics;
         const rates = self.context.lcd_rate;
+        var next = self.pending;
+        self.pending = null;
+        const next_profile = self.pending_profile;
+        self.pending_profile = null;
+        if (next == null) if (self.context.artifacts) |svc| {
+            next = svc.pending;
+            svc.pending = null;
+        };
         if (self.active) |source| worker.detach(source);
         connection.clearSession(&self.context);
         if (self.active) |old| self.destroy(old);
         if (self.active_profile) |old| self.gpa.free(old);
-        self.active = self.pending;
-        self.pending = null;
-        self.active_profile = self.pending_profile;
-        self.pending_profile = null;
+        self.active = next;
+        self.active_profile = next_profile;
+        if (self.context.artifacts) |svc| svc.active = next;
         attachRuntime(&self.context, if (self.active) |source| &source.context else null);
         self.context.transport_async = true;
         self.context.topics = topics;
@@ -163,9 +172,10 @@ fn attachRuntime(context: *handlers.Context, source: ?*handlers.Context) void {
     const empty: handlers.Context = .{ .scratch = context.scratch };
     const runtime = source orelse &empty;
     inline for (.{
-        "session", "pending",         "state",   "listing",  "board_profile", "camera",     "mapping",   "peripherals",
-        "folding", "clock",           "modules", "trace_on", "thread_names",  "host_clock", "transport", "wall",
-        "worker",  "transport_async", "nav",
+        "session",         "pending",      "state",      "listing",        "board_profile", "camera",
+        "mapping",         "peripherals",  "folding",    "profile_toggle", "clock",         "modules",
+        "trace_on",        "thread_names", "host_clock", "transport",      "wall",          "worker",
+        "transport_async", "nav",
     }) |field| {
         @field(context, field) = @field(runtime, field);
     }

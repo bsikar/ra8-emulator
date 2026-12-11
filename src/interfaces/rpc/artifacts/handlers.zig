@@ -19,7 +19,8 @@ pub fn exportBegin(context: *Context, args: wire.Export) rpc.Outcome(wire.Descri
     const service = context.artifacts orelse return refused(wire.Descriptor, error.Unavailable);
     if (context.artifact_transfer.file != null) return refused(wire.Descriptor, error.TransferBusy);
     if (args.recording > 1) return refused(wire.Descriptor, error.InvalidArgument);
-    const file = capture.make(service.active, service.spool, args.recording != 0) catch |err| {
+    const active = service.active orelse return refused(wire.Descriptor, error.Unavailable);
+    const file = capture.make(active, service.spool, args.recording != 0) catch |err| {
         return refused(wire.Descriptor, err);
     };
     const size = (file.stat(service.io) catch |err| {
@@ -72,6 +73,10 @@ pub fn importEnd(context: *Context, args: wire.Id) rpc.Outcome(wire.Commit) {
     const file = context.artifact_transfer.complete(args.id) catch |err| return refused(wire.Commit, err);
     defer context.artifact_transfer.drop();
     service.prepare(file) catch |err| return refused(wire.Commit, err);
+    if (context.lifecycle != null) {
+        context.session_change_pending = true;
+        return .{ .ok = .{ .accepted = 1, .reconnect = 0 } };
+    }
     return .{ .ok = .{ .accepted = 1, .reconnect = 1 } };
 }
 

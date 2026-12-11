@@ -3,6 +3,7 @@
  * project, artifact transfer, and target lease methods (`0x0140..0x0193`).
  */
 
+import { crc32 } from "../binary/crc32.js";
 import {
   ArtifactChunk,
   ArtifactCommit,
@@ -34,12 +35,23 @@ import {
   encodeProjectBuild,
   encodeProjectOpen,
 } from "../wire/project.js";
+import { encodeProfileToggle } from "../wire/session.js";
 import {
+  TARGET_FLASH_MAX_CHUNK,
+  TARGET_FLASH_MAX_ELF,
   TargetEntry,
+  TargetFlashBeginArgs,
+  TargetFlashChunkArgs,
+  TargetFlashCommitArgs,
+  TargetFlashReceiptArgs,
   TargetPerformArgs,
   TargetSelection,
   decodeTargetText,
   decodeTargetsList,
+  encodeTargetFlashBegin,
+  encodeTargetFlashChunk,
+  encodeTargetFlashCommit,
+  encodeTargetFlashReceipt,
   encodeTargetPerform,
   encodeTargetSelection,
 } from "../wire/targets.js";
@@ -294,5 +306,47 @@ export class RA8RpcClient extends RA8RpcDebugClient {
 
   public async targetsPerform(args: TargetPerformArgs): Promise<string> {
     return decodeTargetText(await this.call(Method.TargetsPerform, encodeTargetPerform(args)));
+  }
+
+  public targetFlashBegin(args: TargetFlashBeginArgs): Promise<boolean> {
+    return this.ack(Method.TargetFlashBegin, encodeTargetFlashBegin(args));
+  }
+
+  public targetFlashChunk(args: TargetFlashChunkArgs): Promise<boolean> {
+    return this.ack(Method.TargetFlashChunk, encodeTargetFlashChunk(args));
+  }
+
+  public async targetFlashCommit(args: TargetFlashCommitArgs): Promise<string> {
+    return decodeTargetText(await this.call(Method.TargetFlashCommit, encodeTargetFlashCommit(args), 60_000));
+  }
+
+  public async targetFlashReceipt(args: TargetFlashReceiptArgs): Promise<string> {
+    return decodeTargetText(await this.call(Method.TargetFlashReceipt, encodeTargetFlashReceipt(args), 60_000));
+  }
+
+  public async targetFlashElf(
+    selection: TargetSelection,
+    elfBytes: Uint8Array,
+    opts?: { reset?: boolean; uart?: boolean },
+    onChunk?: (sentBytes: number, totalBytes: number) => void
+  ): Promise<string> {
+    if (elfBytes.length === 0) throw new Error("ELF image is empty");
+    if (elfBytes.length > TARGET_FLASH_MAX_ELF) {
+      throw new Error(`ELF image exceeds ${TARGET_FLASH_MAX_ELF} byte flash limit`);
+    }
+    onChunk?.(0, elfBytes.length);
+    const began = await this.targetFlashBegin({ totalLen: elfBytes.length, checksum: crc32(elfBytes) });
+    if (!began) throw new Error("Target flash begin was refused");
+    for (let offset = 0; offset < elfBytes.length; offset += TARGET_FLASH_MAX_CHUNK) {
+      const end = Math.min(offset + TARGET_FLASH_MAX_CHUNK, elfBytes.length);
+      const sent = await this.targetFlashChunk({ offset, bytes: elfBytes.subarray(offset, end) });
+      if (!sent) throw new Error(`Target flash chunk refused at offset ${offset}`);
+      onChunk?.(end, elfBytes.length);
+    }
+    return this.targetFlashCommit({ ...selection, reset: opts?.reset, uart: opts?.uart });
+  }
+
+  public setProfileFolded(enabled: boolean, every = 1000): Promise<boolean> {
+    return this.ack(Method.SetProfileFolded, encodeProfileToggle(enabled, every));
   }
 }
