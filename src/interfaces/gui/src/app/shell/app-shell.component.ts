@@ -35,6 +35,8 @@ import { StatusDotComponent } from '../shared/ui/status-dot.component';
 import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
 import { toggleDocumentFullscreen } from '../shared/utils/fullscreen';
 import { ActivityBarComponent } from '../workbench/activity-bar/activity-bar.component';
+import { BoardLivePanelComponent } from '../workbench/board-live-panel/board-live-panel.component';
+import { BottomDrawerAutoOpenService, BottomDrawerComponent } from '../workbench/bottom-drawer';
 import { TopBarComponent } from '../workbench/top-bar/top-bar.component';
 import { WorkbenchLayoutStore } from '../workbench/workbench-layout.store';
 import { CommandModeStore, formatShortcut, isEditableEventTarget } from './command-mode.store';
@@ -62,6 +64,8 @@ import { ToastRegionComponent } from './toast-region.component';
     RouterOutlet,
     TopBarComponent,
     ActivityBarComponent,
+    BottomDrawerComponent,
+    BoardLivePanelComponent,
     EditorSidebarComponent,
     CommandPaletteComponent,
     ConnectionPopoverComponent,
@@ -91,6 +95,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
   protected readonly extStore = inject(ExtensionStore);
   protected readonly vim = inject(VimStore);
   protected readonly layout = inject(WorkbenchLayoutStore);
+  protected readonly drawerAutoOpen = inject(BottomDrawerAutoOpenService);
   private readonly router = inject(Router);
   private readonly injector = inject(EnvironmentInjector);
   private readonly swUpdate = inject(SwUpdate, { optional: true });
