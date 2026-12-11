@@ -1,0 +1,104 @@
+name: pwa-ci
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev, main]
+  pull_request:
+
+concurrency:
+  group: pwa-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  pwa-lint-and-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: src/interfaces/gui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/interfaces/gui/package-lock.json
+      - name: Install PWA dependencies
+        run: npm ci
+      - name: Build & test RPC client SDK
+        run: |
+          npm --prefix client run build
+          npm --prefix client run typecheck
+          npm --prefix client test
+      - name: Run PWA lint & quality gate
+        run: npm run gate
+      - name: Type-check Angular app & specs
+        run: |
+          npx tsc -p tsconfig.app.json --noEmit
+          npx tsc -p tsconfig.spec.json --noEmit
+      - name: Run Vitest unit tests
+        run: npm run test
+      - name: Build production Angular bundle
+        run: npm run build
+
+  pwa-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache Zig toolchain
+        id: zig-bin
+        uses: actions/cache@v6
+        with:
+          path: ~/zig-0.17.0
+          key: zig-toolchain-linux-0.17.0
+      - name: Install Zig 0.17.0
+        if: steps.zig-bin.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/zig-0.17.0
+          curl -fsSL https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz -o /tmp/zig.tar.xz
+          tar -xf /tmp/zig.tar.xz --strip-components=1 -C ~/zig-0.17.0
+          rm -f /tmp/zig.tar.xz
+      - name: Add Zig to PATH
+        run: echo "$HOME/zig-0.17.0" >> "$GITHUB_PATH"
+      - name: Cache Zig build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/zig
+            .zig-cache
+          key: ra8-emu-zig-pwa-v1-${{ runner.os }}-${{ hashFiles('build.zig', 'build.zig.zon') }}
+          restore-keys: |
+            ra8-emu-zig-pwa-v1-${{ runner.os }}-
+      - name: Build ra8_emulator binary
+        run: zig build -j2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/interfaces/gui/package-lock.json
+      - name: Install PWA dependencies & build RPC client SDK
+        working-directory: src/interfaces/gui
+        run: |
+          npm ci
+          npm --prefix client run build
+      - name: Install Playwright Chromium
+        working-directory: src/interfaces/gui
+        run: npx playwright install --with-deps chromium
+      - name: Run Playwright E2E suite
+        working-directory: src/interfaces/gui
+        env:
+          CI: '1'
+        run: npm run test:e2e
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pwa-e2e-artifacts-${{ github.run_id }}
+          path: src/interfaces/gui/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
