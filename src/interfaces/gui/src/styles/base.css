@@ -38,6 +38,12 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
+input::placeholder,
+textarea::placeholder {
+  color: #8c95a6;
+  opacity: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

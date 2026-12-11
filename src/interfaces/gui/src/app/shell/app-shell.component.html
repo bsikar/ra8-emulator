@@ -98,6 +98,8 @@
             class="view-link"
             [routerLink]="view.path"
             routerLinkActive="is-active"
+            #rla="routerLinkActive"
+            [attr.aria-current]="rla.isActive ? 'page' : null"
             [attr.data-testid]="'nav-' + view.label.toLowerCase()"
           >
             {{ view.label }}

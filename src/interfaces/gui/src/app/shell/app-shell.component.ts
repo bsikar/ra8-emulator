@@ -220,13 +220,10 @@ export class AppShellComponent implements OnInit, OnDestroy {
       this.connectionPopoverOpen.set(false);
       return;
     }
-    this.searchEverywhere.handleWindowKeyDown(event);
-    if (this.searchEverywhere.open() && event.key === 'Escape') {
-      event.preventDefault();
-      this.searchEverywhere.closeSearch();
-      return;
-    }
-    if (this.cmdMode.handleKeyDown(event)) return;
+    if (!isEditableEventTarget(event.target) || this.searchEverywhere.open()) this.searchEverywhere.handleWindowKeyDown(event);
+    if (this.searchEverywhere.open() && event.key === 'Escape') { event.preventDefault(); this.searchEverywhere.closeSearch(); return; }
+    const vimNum = this.vim.enabled() && !event.metaKey && !event.ctrlKey && !event.altKey && /^[1-6]$/.test(event.key);
+    if (!vimNum && this.cmdMode.handleKeyDown(event)) return;
     if (this.cmdMode.hasOpenOverlay() || this.searchEverywhere.open()) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.dataset['testid'] === 'vim-ex-input') {

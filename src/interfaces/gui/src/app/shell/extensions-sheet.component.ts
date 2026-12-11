@@ -9,6 +9,7 @@ import {
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
 import { BoardStore } from '../core/stores/board.store';
 import { PreferencesStore } from '../core/stores/preferences.store';
+import { FocusTrapDirective } from '../shared/ui/focus-trap.directive';
 import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
 import { StatusDotComponent, type StatusTone } from '../shared/ui/status-dot.component';
 import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
@@ -32,13 +33,14 @@ function buildStarterJsonSnippet(): string {
 @Component({
   selector: 'app-extensions-sheet',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SectionKickerComponent, StatusDotComponent, TonalButtonComponent],
+  imports: [FocusTrapDirective, SectionKickerComponent, StatusDotComponent, TonalButtonComponent],
   styleUrl: './extensions-sheet.component.css',
   template: `
     @if (open()) {
       <div class="sheet-backdrop" (click)="closed.emit()">
         <div
           class="ext-sheet"
+          appFocusTrap
           role="dialog"
           aria-modal="true"
           aria-label="Extensions"

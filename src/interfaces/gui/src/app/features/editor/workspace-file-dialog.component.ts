@@ -12,6 +12,7 @@ import {
 } from '@angular/core';
 import { WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
 import type { ExplorerDialogRequest } from '../../core/stores/workspace-explorer.store';
+import { FocusTrapDirective } from '../../shared/ui/focus-trap.directive';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
 import { validateWorkspaceRelativePath } from './workspace-file-routing';
@@ -47,7 +48,8 @@ function initialInputForRequest(req: ExplorerDialogRequest): string {
 @Component({
   selector: 'app-workspace-file-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SectionKickerComponent, TonalButtonComponent],
+  host: { '(window:keydown.escape)': 'onWindowEscape($event)' },
+  imports: [FocusTrapDirective, SectionKickerComponent, TonalButtonComponent],
   templateUrl: './workspace-file-dialog.component.html',
   styleUrl: './workspace-file-dialog.component.css',
 })
@@ -64,6 +66,12 @@ export class WorkspaceFileDialogComponent {
   protected readonly valueText = signal<string>('');
   protected readonly busy = signal<boolean>(false);
   protected readonly errorText = signal<string | null>(null);
+
+  protected onWindowEscape(event: Event): void {
+    if (!this.request() || this.busy()) return;
+    event.preventDefault();
+    this.closed.emit();
+  }
 
   protected readonly parentDir = computed<string>(() => {
     const req = this.request();

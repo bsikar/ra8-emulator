@@ -3,6 +3,7 @@
     <div
       [class.sheet-card]="!standalone()"
       [class.standalone-card]="standalone()"
+      appFocusTrap
       [attr.role]="standalone() || inspectedBoard() || composerOpen() ? null : 'dialog'"
       [attr.aria-modal]="standalone() || inspectedBoard() || composerOpen() ? null : 'true'"
       aria-label="New Workspace"
