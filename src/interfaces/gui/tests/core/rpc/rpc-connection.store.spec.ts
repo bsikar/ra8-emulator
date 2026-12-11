@@ -76,7 +76,7 @@ describe('RpcConnectionStore', () => {
     TestBed.configureTestingModule({});
     const rpc = TestBed.inject(RpcConnectionStore);
     const seen: string[] = [];
-    rpc.connect = async (url) => {
+    rpc.connect = async (url = rpc.serverUrl()) => {
       seen.push(url);
       rpc.serverUrl.set(url);
       rpc.connectionState.set('connected');
