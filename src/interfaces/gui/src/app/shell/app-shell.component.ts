@@ -225,7 +225,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
     if (this.cmdMode.hasOpenOverlay() || this.searchEverywhere.open()) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.dataset['testid'] === 'vim-ex-input') {
-      if (event.key === 'Enter' || event.key === 'Escape') {
+      if (event.key === 'Enter' || event.key === 'Escape' || (event.key === 'Backspace' && this.vim.commandBuffer().length === 0)) {
         event.preventDefault();
         this.vim.handleKeyDown({ key: event.key });
       }

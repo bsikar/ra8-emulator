@@ -189,7 +189,10 @@ export class WsTransport extends TypedEventEmitter {
         clearTimeout(this.connectTimer);
         this.connectTimer = null;
       }
-      const error = err instanceof Error ? err : new Error(`WebSocket error: ${String(err)}`);
+      const error =
+        err instanceof Error
+          ? err
+          : new Error('WebSocket connection error (endpoint unreachable or refused)');
       this.emit("error", error);
       if (this.handshakePromise) {
         this.handshakePromise.reject(error);

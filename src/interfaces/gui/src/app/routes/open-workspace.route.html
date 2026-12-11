@@ -158,7 +158,7 @@
           } @else if (stagedBoard()) {
             <app-status-dot tone="nominal" label="BOARD PROFILE VALID" data-testid="open-stage-status" />
           } @else if (validationError()) {
-            <app-status-dot tone="fault" label="REJECTED ARTIFACT" data-testid="open-stage-status" />
+            <app-status-dot tone="fault" [label]="errorKind() === 'connection' ? 'CONNECTION FAILED' : errorKind() === 'workspace' ? 'WORKSPACE ERROR' : 'REJECTED ARTIFACT'" data-testid="open-stage-status" />
           } @else {
             <app-status-dot tone="muted" label="IDLE" data-testid="open-stage-status" />
           }
@@ -166,7 +166,7 @@
 
         @if (validationError(); as err) {
           <div class="error-banner" data-testid="open-error-banner">
-            <span class="error-title">Artifact validation failed (session unchanged)</span>
+            <span class="error-title">{{ errorKind() === 'connection' ? 'Connection failed' : errorKind() === 'workspace' ? 'Unable to read workspace file' : 'Artifact validation failed (session unchanged)' }}</span>
             <span class="error-detail mono">{{ err }}</span>
           </div>
         }

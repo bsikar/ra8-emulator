@@ -225,47 +225,67 @@ export function registerShellSearchProviders(deps: ShellBridgeDeps): () => void 
 /** Registers Vim `:ex` command handlers for `:ext`, `:help`, `:connect`, `:e`, `:0x...`, and `:q`. */
 export function registerShellExHandlers(deps: ShellBridgeDeps): () => void {
   const unsubs = [
-    deps.vim.registerExHandler('extensions', () => {
-      deps.cmdMode.extensionsOpen.set(true);
-    }),
-    deps.vim.registerExHandler('help', () => {
-      deps.cmdMode.helpOpen.set(true);
-    }),
+    deps.vim.registerExHandler('extensions', () => { deps.cmdMode.extensionsOpen.set(true); }),
+    deps.vim.registerExHandler('help', () => { deps.cmdMode.helpOpen.set(true); }),
     deps.vim.registerExHandler('connect', async (cmd) => {
       if (cmd.kind !== 'connect') return false;
       const targetUrl = cmd.url.trim();
-      if (!targetUrl) {
-        await deps.router.navigateByUrl('/connect');
-        return true;
-      }
-      const ok = await deps.rpc.connect(targetUrl);
-      if (ok) deps.workspace.addSavedHost(targetUrl);
+      if (!targetUrl) { await deps.router.navigateByUrl('/connect'); return true; }
+      if (await deps.rpc.connect(targetUrl)) deps.workspace.addSavedHost(targetUrl);
       return true;
     }),
     deps.vim.registerExHandler('edit', async (cmd) => {
       if (cmd.kind !== 'edit') return false;
-      if (cmd.file && deps.workspace.hasWorkspaceCap()) {
-        await deps.router.navigate(['/editor'], { queryParams: { file: cmd.file } });
-      } else if (cmd.file) {
-        deps.searchEverywhere.openSearch('files', cmd.file);
-      } else {
-        await deps.router.navigateByUrl(deps.workspace.hasWorkspaceCap() ? '/editor' : '/debug');
-      }
+      if (cmd.file && deps.workspace.hasWorkspaceCap()) await deps.router.navigate(['/editor'], { queryParams: { file: cmd.file } });
+      else if (cmd.file) deps.searchEverywhere.openSearch('files', cmd.file);
+      else await deps.router.navigateByUrl(deps.workspace.hasWorkspaceCap() ? '/editor' : '/debug');
       return true;
     }),
     deps.vim.registerExHandler('goto-address', async (cmd) => {
       if (cmd.kind !== 'goto-address') return false;
       const debug = await resolveDebugStore(deps);
       debug?.memoryAddress.set(cmd.address >>> 0);
-      if (debug && deps.rpc.isConnected()) {
-        await debug.readMemoryPage(cmd.address >>> 0);
-      }
+      if (debug && deps.rpc.isConnected()) await debug.readMemoryPage(cmd.address >>> 0);
       deps.rpc.pushToast(`Jumped to ${formatHex32(cmd.address)}`);
       return true;
     }),
-    deps.vim.registerExHandler('quit', () => {
-      deps.cmdMode.closeOverlays();
-      deps.searchEverywhere.closeSearch();
+    deps.vim.registerExHandler('write', async (cmd) => {
+      const ed = deps.workspaceEditor;
+      if (cmd.kind !== 'write' || !ed) return false;
+      const tab = ed.activeTab();
+      if (!tab || tab.kind !== 'text') { deps.rpc.pushToast('No open text file to save', 'neutral'); return true; }
+      await ed.saveTab(tab.path, cmd.force);
+      return true;
+    }),
+    deps.vim.registerExHandler('write-quit', async () => {
+      const ed = deps.workspaceEditor;
+      const tab = ed?.activeTab();
+      if (!ed || !tab || tab.kind !== 'text') { deps.cmdMode.closeOverlays(); return true; }
+      if (!tab.dirty || (await ed.saveTab(tab.path))) ed.closeTab(tab.path);
+      return true;
+    }),
+    deps.vim.registerExHandler('goto-line', (cmd) => {
+      const ed = deps.workspaceEditor;
+      if (cmd.kind !== 'goto-line' || !ed) return false;
+      const tab = ed.activeTab();
+      if (tab && tab.kind === 'text' && deps.router.url.startsWith('/editor')) {
+        ed.pendingJumpLine.set({ path: tab.path, line: Math.max(1, cmd.line) });
+        return true;
+      }
+      return false;
+    }),
+    deps.vim.registerExHandler('quit', (cmd) => {
+      if (deps.cmdMode.hasOpenOverlay() || deps.searchEverywhere.open()) {
+        deps.cmdMode.closeOverlays(); deps.searchEverywhere.closeSearch();
+        return true;
+      }
+      const ed = deps.workspaceEditor;
+      const tab = ed?.activeTab();
+      if (ed && tab && deps.router.url.startsWith('/editor')) {
+        if (cmd.kind === 'quit' && cmd.force) ed.closeTab(tab.path);
+        else ed.requestCloseTab(tab.path);
+      }
+      return true;
     }),
   ];
 

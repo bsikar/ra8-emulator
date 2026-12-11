@@ -62,6 +62,7 @@ export class OpenWorkspaceRouteComponent implements OnInit {
   protected readonly stagedElf = signal<StagedElfArtifact | null>(null);
   protected readonly stagedBoard = signal<StagedBoardArtifact | null>(null);
   protected readonly validationError = signal<string | null>(null);
+  protected readonly errorKind = signal<'artifact' | 'connection' | 'workspace'>('artifact');
   protected readonly wsUrl = signal<string>(this.rpc.serverUrl());
   protected readonly selectedBoardId = signal<string>(OFFICIAL_BOARD_PRESETS[0]!.id);
   protected readonly selectedCore = signal<Core>(Core.Cpu0);
@@ -224,7 +225,7 @@ export class OpenWorkspaceRouteComponent implements OnInit {
     if (decision.kind === 'error') {
       this.stagedElf.set(null);
       this.stagedBoard.set(null);
-      this.validationError.set(decision.error);
+      this.errorKind.set('workspace'); this.validationError.set(decision.error);
       return;
     }
     if (decision.kind === 'stage-artifact') {
@@ -236,7 +237,7 @@ export class OpenWorkspaceRouteComponent implements OnInit {
     if (tab) {
       await this.router.navigateByUrl('/editor');
     } else if (this.workspaceEditor.fileError()) {
-      this.validationError.set(this.workspaceEditor.fileError());
+      this.errorKind.set('workspace'); this.validationError.set(this.workspaceEditor.fileError());
     }
   }
 
@@ -268,7 +269,7 @@ export class OpenWorkspaceRouteComponent implements OnInit {
     if (res.kind === 'error') {
       this.stagedElf.set(null);
       this.stagedBoard.set(null);
-      this.validationError.set(res.error);
+      this.errorKind.set('artifact'); this.validationError.set(res.error);
       return;
     }
     this.validationError.set(null);
@@ -292,7 +293,7 @@ export class OpenWorkspaceRouteComponent implements OnInit {
         await this.rpc.connect(targetUrl);
       }
       if (!this.rpc.isConnected()) {
-        this.validationError.set(this.rpc.errorMessage() ?? `Unable to connect to ${targetUrl}`);
+        this.errorKind.set('connection'); this.validationError.set(this.rpc.errorMessage() ?? `Unable to connect to ${targetUrl}`);
         return;
       }
       const preset =
@@ -317,7 +318,7 @@ export class OpenWorkspaceRouteComponent implements OnInit {
           workspace: this.workspace,
         });
         if (ok) await this.router.navigateByUrl('/debug');
-        else this.validationError.set(this.rpc.errorMessage() ?? `Failed to load ${elf.name}`);
+        else { this.errorKind.set('artifact'); this.validationError.set(this.rpc.errorMessage() ?? `Failed to load ${elf.name}`); }
       }
     } finally {
       this.opening.set(false);
@@ -336,7 +337,7 @@ export class OpenWorkspaceRouteComponent implements OnInit {
   private async stageRemoteWorkspaceArtifact(fileName: string, cleanPath: string): Promise<void> {
     const bytes = await readWorkspaceFileFully(this.workspace, cleanPath);
     if (!bytes) {
-      this.validationError.set(this.rpc.errorMessage() ?? `Failed to read ${cleanPath}`);
+      this.errorKind.set('workspace'); this.validationError.set(this.rpc.errorMessage() ?? `Failed to read ${cleanPath}`);
       return;
     }
     this.stagedHandle = null;
