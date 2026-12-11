@@ -45,7 +45,7 @@ test "export download and checked upload prepare a replacement before activation
     try std.testing.expectEqual(saved +% 1, try f.original.owner.session().register(.cpu0, .r0));
     f.service.activate();
     try std.testing.expect(f.service.active != f.original);
-    const restored = f.service.active.owner.session();
+    const restored = f.service.active.?.owner.session();
     try std.testing.expectEqual(saved, try restored.register(.cpu0, .r0));
     try std.testing.expectEqualStrings("start_here", restored.labels.at(address).?.name());
 }
@@ -60,9 +60,9 @@ test "RAM recording capture imports its root branches and checkpoint objects" {
     try f.service.prepare(file);
     try std.testing.expect(f.service.pending.?.history != null);
     f.service.activate();
-    const restored = f.service.active.owner.session();
+    const restored = f.service.active.?.owner.session();
     try std.testing.expectEqualStrings("recorded_entry", restored.labels.at(key).?.name());
-    const facts = try ra8.rpc.history_bridge.Bridge.facts(&f.service.active.bridge.?);
+    const facts = try ra8.rpc.history_bridge.Bridge.facts(&f.service.active.?.bridge.?);
     try std.testing.expect(facts.checkpoints.len > 0);
 }
 

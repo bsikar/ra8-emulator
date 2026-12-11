@@ -6,7 +6,7 @@ const cli = @import("cli_app").serve.main;
 
 const cache = if (builtin.os.tag == .windows) "C:/managed cache" else "/managed cache";
 
-test "managed builds require an absolute cache and workspace without replacing target bindings" {
+test "managed builds require an absolute cache and compose without initial workspace" {
     const valid = &.{
         "emu",       "serve",         "--build-toolchain-cache", cache,    "--workspace", ".",
         "--targets", "bindings.json", "--stdio",                 "fw.elf",
@@ -16,7 +16,7 @@ test "managed builds require an absolute cache and workspace without replacing t
     try std.testing.expectEqualStrings("bindings.json", parsed.targets.?);
     try std.testing.expect(parsed.artifacts_root == null);
     const absent_workspace = &.{ "emu", "serve", "--build-toolchain-cache", cache, "--stdio", "fw.elf" };
-    try std.testing.expect(cli.parse(absent_workspace) == null);
+    try std.testing.expectEqualStrings(cache, cli.parse(absent_workspace).?.build_toolchain_cache.?);
     const relative = &.{
         "emu", "serve", "--workspace", ".", "--build-toolchain-cache", "relative", "--stdio", "fw.elf",
     };

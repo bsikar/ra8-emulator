@@ -150,7 +150,7 @@ fn managedSession(
     fd: std.posix.fd_t,
     link: Link,
 ) !bool {
-    const source = service.active;
+    const source = service.active.?;
     var host = served.Host.init(wire, source.rx, &source.context);
     defer host.deinit();
     errdefer service.discardPending();

@@ -110,3 +110,18 @@ pub fn imageOf(context: *anyopaque, core: usize) ?symbols.Image {
     const owner: *harness.Harness = @ptrCast(@alignCast(context));
     return owner.loadedImage(if (core == 0) .cpu0 else .cpu1);
 }
+
+/// Enables or disables folded stack sampling on an active served session at runtime.
+pub fn setSampleStacks(context: *anyopaque, enabled: bool, every: u32) anyerror!void {
+    const self: *Served = @ptrCast(@alignCast(context));
+    if (enabled) {
+        if (self.stacks != null) return;
+        return self.sampleStacks(if (every == 0) 1000 else every);
+    }
+    const stacks = self.stacks orelse return;
+    self.owner.unsampleStacks(stacks);
+    if (self.second) |cpu1| stacks.unwatch(1, cpu1.cpu());
+    self.gpa.destroy(stacks);
+    self.stacks = null;
+    self.context.folding = null;
+}

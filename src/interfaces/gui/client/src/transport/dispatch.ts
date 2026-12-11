@@ -4,6 +4,7 @@
 
 import { decodeBuildEvent, decodeBuildStatus } from "../wire/build.js";
 import { decodeTraceEvent } from "../wire/metrics.js";
+import { decodeTargetProgress } from "../wire/targets.js";
 import {
   decodeDirtyRect,
   decodeSessionEvent,
@@ -49,6 +50,9 @@ export function dispatchTopicEvent(
         break;
       case Topic.BuildCompleted:
         emitter.emit("build_completed", decodeBuildStatus(payload));
+        break;
+      case Topic.TargetProgress:
+        emitter.emit("target_progress", decodeTargetProgress(payload));
         break;
       default:
         break;

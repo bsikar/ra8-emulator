@@ -5,12 +5,14 @@ const board = @import("ra8_board");
 const bundle = @import("ra8_snapshot").bundle;
 const capture = @import("capture.zig");
 const importer = @import("../bundle/import.zig");
+const session = @import("ra8_session");
 const setup = @import("../served_setup.zig");
 const Spool = @import("spool.zig").Spool;
 
 pub const Options = struct {
     enabled: bool = true,
     profile: []const u8 = board.profile.ek_ra8d2,
+    machine: ?*const session.api.Machine = null,
     context: ?*anyopaque = null,
     prepareFn: ?*const fn (?*anyopaque, *setup.Served) anyerror!void = null,
 };
@@ -18,8 +20,9 @@ pub const Options = struct {
 pub const Service = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
-    initial: *setup.Served,
-    active: *setup.Served,
+    initial: ?*setup.Served,
+    active: ?*setup.Served,
+    owns_active: bool = true,
     spool: *Spool,
     options: Options,
     pending: ?*setup.Served = null,
@@ -41,12 +44,36 @@ pub const Service = struct {
         return self;
     }
 
+    /// Opens an artifact spool owned by a `session_slot.Slot` that manages active session lifetime.
+    pub fn openIdle(
+        gpa: std.mem.Allocator,
+        io: std.Io,
+        path: []const u8,
+        options: Options,
+    ) !*Service {
+        const self = try gpa.create(Service);
+        errdefer gpa.destroy(self);
+        const spool = try Spool.open(gpa, io, path);
+        self.* = .{
+            .gpa = gpa,
+            .io = io,
+            .initial = null,
+            .active = null,
+            .owns_active = false,
+            .spool = spool,
+            .options = options,
+        };
+        return self;
+    }
+
     pub fn close(self: *Service) !void {
         const gpa = self.gpa;
         defer gpa.destroy(self);
         self.discardPending();
-        self.active.deinit();
-        if (self.active != self.initial) gpa.destroy(self.active);
+        if (self.owns_active) if (self.active) |act| {
+            act.deinit();
+            if (self.initial == null or act != self.initial.?) gpa.destroy(act);
+        };
         try self.spool.close();
     }
 
@@ -59,27 +86,17 @@ pub const Service = struct {
 
     pub fn prepare(self: *Service, file: std.Io.File) !void {
         if (self.pending != null) return error.SessionBusy;
-        try capture.quiet(self.active);
-        try self.active.flushHistory();
-        const first = self.active.owner.loadedImage(.cpu0) orelse return error.NoImage;
-        const second = self.active.owner.loadedImage(.cpu1);
-        const root = self.active.owner.session().root;
+        const recording = try isRecording(self.gpa, self.io, file);
+        const inputs = try gatherInputs(self, recording);
         var buffer: [65536]u8 = undefined;
         var reader = file.reader(self.io, &buffer);
-        const profile = if (try isRecording(self.gpa, self.io, file))
-            null
-        else if (root) |value|
-            value.board_profile
-        else
-            self.options.profile;
-        const active_desc = self.active.owner.board().desc();
         const candidate = try importer.open(self.gpa, self.io, &reader.interface, .{
             .history_root = self.spool.base.path,
-            .expected_board = active_desc.name,
-            .machine = active_desc,
-            .elf0 = first.bytes,
-            .elf1 = if (second) |value| value.bytes else null,
-            .board_profile = profile,
+            .expected_board = inputs.expected_board,
+            .machine = inputs.machine,
+            .elf0 = inputs.elf0,
+            .elf1 = inputs.elf1,
+            .board_profile = inputs.profile,
         });
         errdefer {
             candidate.deinit();
@@ -104,10 +121,45 @@ pub const Service = struct {
         self.pending = null;
         const old = self.active;
         self.active = next;
-        old.deinit();
-        if (old != self.initial) self.gpa.destroy(old);
+        if (old) |prev| {
+            prev.deinit();
+            if (self.initial == null or prev != self.initial.?) self.gpa.destroy(prev);
+        }
     }
 };
+
+const PrepareInputs = struct {
+    expected_board: ?[]const u8 = null,
+    machine: ?*const session.api.Machine = null,
+    elf0: ?[]const u8 = null,
+    elf1: ?[]const u8 = null,
+    profile: ?[]const u8 = null,
+};
+
+fn gatherInputs(self: *Service, recording: bool) !PrepareInputs {
+    const act = self.active orelse {
+        if (!recording) return error.NoImage;
+        return .{ .machine = self.options.machine };
+    };
+    try capture.quiet(act);
+    try act.flushHistory();
+    const first = act.owner.loadedImage(.cpu0) orelse return error.NoImage;
+    const second = act.owner.loadedImage(.cpu1);
+    const root = act.owner.session().root;
+    const profile = if (recording)
+        null
+    else if (root) |value|
+        value.board_profile
+    else
+        self.options.profile;
+    return .{
+        .expected_board = act.owner.board().desc().name,
+        .machine = act.owner.board().desc(),
+        .elf0 = first.bytes,
+        .elf1 = if (second) |value| value.bytes else null,
+        .profile = profile,
+    };
+}
 
 fn isRecording(gpa: std.mem.Allocator, io: std.Io, file: std.Io.File) !bool {
     var buffer: [8192]u8 = undefined;

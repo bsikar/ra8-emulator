@@ -55,6 +55,17 @@ pub const Folding = struct {
     foldFn: *const fn (*anyopaque, usize, ?u32, u64, u64, []u8) anyerror![]const u8,
 };
 
+pub const ProfileToggle = struct {
+    context: *anyopaque,
+    setFn: *const fn (*anyopaque, bool, u32) anyerror!void,
+};
+
+pub const WorkspaceSync = struct {
+    context: *anyopaque,
+    can_build: bool = false,
+    syncFn: *const fn (*anyopaque, *Context) void,
+};
+
 pub const Listing = struct {
     context: *anyopaque,
     listFn: *const fn (*anyopaque, []u8) anyerror![]const u8,
@@ -94,6 +105,7 @@ pub const Context = struct {
     project_base_runner: ?*host.build.Runner = null,
     workspace: ?*host.workspace.Workspace = null,
     workspace_registry: ?*host.workspace.Registry = null,
+    workspace_sync: ?WorkspaceSync = null,
     workspace_watches: workspace_watch.Table = .{},
     build_runner: ?*host.build.Runner = null,
     build_id: u64 = 0,
@@ -137,6 +149,7 @@ pub const Context = struct {
     peripherals: ?Peripherals = null,
     /// Folds sampled stacks for `folded`; a server that samples none refuses it.
     folding: ?Folding = null,
+    profile_toggle: ?ProfileToggle = null,
     clock: ?session_rtc.Clock = null, // rtc counters; null refuses `rtc`
     /// Loaded ThreadX modules' symbols, asked before the image's (RA8EMU-1141).
     modules: ?*session_lib.txm.debug.Table = null,
