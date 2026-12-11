@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import {
   CAP_ARTIFACTS,
+  CAP_CUSTODIAN,
   CAP_SESSION_LIFECYCLE,
   CAP_BUILD,
   CAP_PROJECT,
   CAP_RECOVERY,
+  CAP_ROLE_OBSERVER,
   CAP_SHELL,
   CAP_TARGETS,
   CAP_TRANSPORT,
@@ -38,9 +40,11 @@ function registerEnumTests(suite) {
 
   suite.test("Method defines all 64 session opcodes (0x0100..0x013F) plus backend and lifecycle opcodes", () => {
     const numeric = Object.values(Method).filter((v) => typeof v === "number");
-    assert.equal(numeric.length, 117);
+    assert.equal(numeric.length, 122);
     assert.equal(Method.ShellOpen, 0x01b0);
     assert.equal(Method.ShellClose, 0x01b3);
+    assert.equal(Method.CustodianOverview, 0x01c0);
+    assert.equal(Method.CustodianCancelWait, 0x01c4);
     assert.equal(Method.StepBack, 0x01a2);
     assert.equal(Method.TargetFlashBegin, 0x0194);
     assert.equal(Method.TargetFlashReceipt, 0x0197);
@@ -89,11 +93,14 @@ function registerCapabilityAndTopicTests(suite) {
     assert.equal(CAP_TARGETS, 1 << 21);
     assert.equal(CAP_SESSION_LIFECYCLE, 1 << 23);
     assert.equal(CAP_SHELL, 1 << 24);
+    assert.equal(CAP_CUSTODIAN, 1 << 25);
+    assert.equal(CAP_ROLE_OBSERVER, 1 << 26);
     assert.equal(Method.SessionStatus, 0x01a3);
     assert.equal(Method.SessionClose, 0x01a4);
     assert.equal(Method.SessionConfigure, 0x01a5);
     assert.equal(ErrorCode.AppNoSession, 0x0104);
-    assert.equal(DEFAULT_CLIENT_CAPS, 0x01bf_ffff);
+    assert.equal(ErrorCode.ReadOnly, 0x0105);
+    assert.equal(DEFAULT_CLIENT_CAPS, 0x03bf_ffff);
 
     assert.equal(ErrorCode.WorkspaceUnavailable, 0x0150);
     assert.equal(ErrorCode.WorkspaceNotFile, 0x0157);
@@ -110,9 +117,9 @@ function registerCapabilityAndTopicTests(suite) {
     assert.equal(ErrorCode.TargetsFailed, 0x0197);
   });
 
-  suite.test("all 13 Topic codes (0x0100..0x0106, 0x0180..0x0185) are defined", () => {
+  suite.test("all 14 Topic codes (0x0100..0x0106, 0x0180..0x0186) are defined", () => {
     const topics = Object.values(Topic).filter((v) => typeof v === "number");
-    assert.equal(topics.length, 13);
+    assert.equal(topics.length, 14);
     assert.equal(Topic.Stop, 0x0100);
     assert.equal(Topic.Transport, 0x0106);
     assert.equal(Topic.WorkspaceChanged, 0x0180);
@@ -121,6 +128,7 @@ function registerCapabilityAndTopicTests(suite) {
     assert.equal(Topic.TargetProgress, 0x0183);
     assert.equal(Topic.ShellData, 0x0184);
     assert.equal(Topic.ShellExit, 0x0185);
+    assert.equal(Topic.CustodianEvent, 0x0186);
   });
 }
 
