@@ -1,10 +1,10 @@
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { Subject } from 'rxjs';
 import {
-  type BuildEvent, type BuildStatus, CAP_ARTIFACTS, CAP_BUILD, CAP_PROJECT, CAP_RECOVERY,
-  CAP_SESSION_LIFECYCLE, CAP_TARGETS, CAP_TRANSPORT, CAP_WORKSPACE, Core, DEFAULT_RPC_URL,
-  DirtyRect, Hello, RA8RpcClient, SessionEvent, type ShellDataEvent, type ShellExitEvent, Stopped, type TargetProgressEvent, Topic,
-  TraceEvent, TransportEvent, UartEvent, type WorkspaceChange,
+  type BuildEvent, type BuildStatus, CAP_ARTIFACTS, CAP_BUILD, CAP_CUSTODIAN, CAP_PROJECT, CAP_RECOVERY,
+  CAP_ROLE_OBSERVER, CAP_SESSION_LIFECYCLE, CAP_TARGETS, CAP_TRANSPORT, CAP_WORKSPACE, Core, type CustodianEvent,
+  DEFAULT_RPC_URL, DirtyRect, Hello, RA8RpcClient, SessionEvent, type ShellDataEvent, type ShellExitEvent,
+  Stopped, type TargetProgressEvent, Topic, TraceEvent, TransportEvent, UartEvent, type WorkspaceChange,
 } from 'ra8-rpc-client';
 import { TAB_LOCK_CONFLICT_MESSAGE, TabLockService } from './tab-lock.service';
 import {
@@ -58,13 +58,14 @@ export class RpcConnectionStore implements OnDestroy {
   public readonly targetProgress$ = new Subject<TargetProgressEvent>();
   public readonly shellData$ = new Subject<ShellDataEvent>();
   public readonly shellExit$ = new Subject<ShellExitEvent>();
+  public readonly custodianEvent$ = new Subject<CustodianEvent>();
 
   public readonly isConnected = computed(() => this.connectionState() === 'connected');
   public readonly capabilitiesSummary = computed<string>(() => {
     const caps: Array<[number, string]> = [
       [CAP_TRANSPORT, 'TRANSPORT'], [CAP_WORKSPACE, 'WORKSPACE'], [CAP_BUILD, 'BUILD'],
       [CAP_PROJECT, 'PROJECT'], [CAP_RECOVERY, 'RECOVERY'], [CAP_ARTIFACTS, 'ARTIFACTS'],
-      [CAP_TARGETS, 'TARGETS'],
+      [CAP_TARGETS, 'TARGETS'], [CAP_CUSTODIAN, 'CUSTODIAN'],
     ];
     const flags = caps.filter(([f]) => this.hasCapability(f)).map(([, label]) => label);
     return flags.length > 0 ? flags.join(' · ') : 'SESSION';
@@ -102,12 +103,14 @@ export class RpcConnectionStore implements OnDestroy {
   }
 
   public readonly observeOnly = signal<boolean>(false);
+  public readonly serverObserver = signal<boolean>(false);
   public readonly activeProfileName = signal<string | null>(null);
   public readonly lastHandshakeMs = signal<number | null>(null);
 
   public setObserveOnly(observe: boolean): void {
-    this.observeOnly.set(observe);
-    if (this.isConnected()) saveActiveSessionWsUrl(this.serverUrl(), observe);
+    const effective = this.serverObserver() ? true : observe;
+    this.observeOnly.set(effective);
+    if (this.isConnected()) saveActiveSessionWsUrl(this.serverUrl(), effective);
   }
 
   public async connectFromQuerySearch(search?: string): Promise<string | null> {
@@ -168,7 +171,10 @@ export class RpcConnectionStore implements OnDestroy {
       if (this.client !== client) return false;
       const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
       this.lastHandshakeMs.set(opts?.handshakeMs ?? Math.max(0.1, Math.round(elapsed * 10) / 10));
+      const isServerObs = (hello.caps & CAP_ROLE_OBSERVER) !== 0;
       this.serverCaps.set(hello.caps);
+      this.serverObserver.set(isServerObs);
+      if (isServerObs) this.observeOnly.set(true);
       this.connectionState.set('connected');
       this.errorMessage.set(null);
       this.sessionEverConnected = true;
@@ -176,6 +182,7 @@ export class RpcConnectionStore implements OnDestroy {
       saveActiveSessionWsUrl(this.serverUrl(), this.observeOnly());
       await this.refreshSession(false);
       await this.subscribeCoreTopics(client, Core.Cpu0);
+      if (isServerObs) this.pushToast('Connected as read-only Observer (session controller active).', 'neutral', 4500);
       this.connected$.next(hello);
       return true;
     } catch (err) {
@@ -227,6 +234,7 @@ export class RpcConnectionStore implements OnDestroy {
       this.reconnectAttempt = 0;
       clearActiveSessionWsUrl();
       this.observeOnly.set(false);
+      this.serverObserver.set(false);
       this.activeProfileName.set(null);
       this.lastHandshakeMs.set(null);
       this.lockConflictUrl.set(null);
@@ -236,18 +244,14 @@ export class RpcConnectionStore implements OnDestroy {
     this.sessionLoaded.set(false);
     this.connectionState.set('disconnected');
     this.serverCaps.set(0);
+    this.serverObserver.set(false);
     this.disconnected$.next();
   }
 
-  public ngOnDestroy(): void {
-    this.stopReconnectLoop();
-    this.disconnect(true);
-  }
+  public ngOnDestroy(): void { this.stopReconnectLoop(); this.disconnect(true); }
 
   private async trySubscribe(client: RA8RpcClient, core: Core, topic: Topic, rate = 0): Promise<void> {
-    try { await client.subscribe(core, topic, rate); } catch (err) {
-      this.noteOptionalError(err, `Optional topic 0x${topic.toString(16)} unavailable`);
-    }
+    try { await client.subscribe(core, topic, rate); } catch (err) { this.noteOptionalError(err, `Optional topic 0x${topic.toString(16)} unavailable`); }
   }
 
   private wireClientEvents(client: RA8RpcClient, silent: boolean): void {
@@ -259,6 +263,7 @@ export class RpcConnectionStore implements OnDestroy {
       this.client = null;
       this.tabLock.release();
       this.sessionLoaded.set(false);
+      this.serverObserver.set(false);
       this.connectionState.set('disconnected');
       this.disconnected$.next();
       if (this.sessionEverConnected && !this.manualDisconnect) this.scheduleReconnect();
@@ -275,17 +280,14 @@ export class RpcConnectionStore implements OnDestroy {
     client.on('target_progress', (evt) => this.targetProgress$.next(evt));
     client.on('shell_data', (evt) => this.shellData$.next(evt));
     client.on('shell_exit', (evt) => this.shellExit$.next(evt));
+    client.on('custodian_event', (evt) => this.custodianEvent$.next(evt));
   }
 
   private cleanupClient(): void {
     if (!this.client) return;
     const prev = this.client;
     this.client = null;
-    try {
-      prev.disconnect();
-    } catch (err) {
-      this.errorMessage.set(err instanceof Error ? err.message : String(err));
-    }
+    try { prev.disconnect(); } catch (err) { this.errorMessage.set(err instanceof Error ? err.message : String(err)); }
   }
 
   public async probeLiveness(): Promise<void> {
@@ -319,9 +321,7 @@ export class RpcConnectionStore implements OnDestroy {
     }, delay);
   }
 
-  private stopReconnectLoop(): void {
-    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
-  }
+  private stopReconnectLoop(): void { if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; } }
 
   private async acquireTabLock(url: string, silent: boolean, steal?: boolean): Promise<boolean> {
     const res = await this.tabLock.acquire(url, { steal, onLost: () => this.handleLockStolen(url) });

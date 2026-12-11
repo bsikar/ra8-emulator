@@ -10,6 +10,7 @@ import type {
   TransportEvent,
   UartEvent,
 } from "../wire/session.js";
+import type { CustodianEvent } from "../wire/custodian.js";
 import type { TraceEvent } from "../wire/metrics.js";
 import type { ShellDataEvent, ShellExitEvent } from "../wire/shell.js";
 import type { TargetProgressEvent } from "../wire/targets.js";
@@ -37,6 +38,7 @@ export interface ClientEventMap {
   target_progress: TargetProgressEvent;
   shell_data: ShellDataEvent;
   shell_exit: ShellExitEvent;
+  custodian_event: CustodianEvent;
 }
 
 type ListenerSetMap = {

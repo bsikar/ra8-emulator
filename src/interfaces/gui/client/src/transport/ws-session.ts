@@ -34,6 +34,19 @@ import {
   uploadElfImage,
 } from "../wire/session.js";
 import {
+  type CustodianCancelWaitArgs,
+  type CustodianExtendArgs,
+  type CustodianLeaseView,
+  type CustodianOverviewResult,
+  type CustodianTakeArgs,
+  decodeCustodianJsonText,
+  encodeCustodianCancelWait,
+  encodeCustodianExtend,
+  encodeCustodianOverview,
+  encodeCustodianRelease,
+  encodeCustodianTake,
+} from "../wire/custodian.js";
+import {
   type ShellOpenArgs,
   type ShellResizeArgs,
   type ShellWriteArgs,
@@ -221,5 +234,28 @@ export class RA8RpcSessionClient extends WsTransport {
 
   public shellClose(id: number): Promise<boolean> {
     return this.ack(Method.ShellClose, encodeShellId(id));
+  }
+
+  public async custodianOverview(boardId = ""): Promise<CustodianOverviewResult> {
+    const raw = decodeCustodianJsonText(await this.call(Method.CustodianOverview, encodeCustodianOverview(boardId)));
+    return JSON.parse(raw) as CustodianOverviewResult;
+  }
+
+  public async custodianTake(args: CustodianTakeArgs): Promise<CustodianLeaseView> {
+    const raw = decodeCustodianJsonText(await this.call(Method.CustodianTake, encodeCustodianTake(args)));
+    return JSON.parse(raw) as CustodianLeaseView;
+  }
+
+  public async custodianExtend(args: CustodianExtendArgs): Promise<CustodianLeaseView> {
+    const raw = decodeCustodianJsonText(await this.call(Method.CustodianExtend, encodeCustodianExtend(args)));
+    return JSON.parse(raw) as CustodianLeaseView;
+  }
+
+  public custodianRelease(boardId: string): Promise<boolean> {
+    return this.ack(Method.CustodianRelease, encodeCustodianRelease(boardId));
+  }
+
+  public custodianCancelWait(args: CustodianCancelWaitArgs): Promise<boolean> {
+    return this.ack(Method.CustodianCancelWait, encodeCustodianCancelWait(args));
   }
 }

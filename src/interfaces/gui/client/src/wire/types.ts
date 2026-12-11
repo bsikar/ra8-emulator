@@ -18,18 +18,13 @@ export const CAP_ARTIFACTS = 1 << 20;
 export const CAP_SESSION_LIFECYCLE = 1 << 23;
 export const CAP_TARGETS = 1 << 21;
 export const CAP_SHELL = 1 << 24;
+export const CAP_CUSTODIAN = 1 << 25;
+export const CAP_ROLE_OBSERVER = 1 << 26;
 
 export const DEFAULT_CLIENT_CAPS =
-  0x0000_7fff |
-  CAP_TRANSPORT |
-  CAP_WORKSPACE |
-  CAP_BUILD |
-  CAP_PROJECT |
-  CAP_RECOVERY |
-  CAP_ARTIFACTS |
-  CAP_TARGETS |
-  CAP_SESSION_LIFECYCLE |
-  CAP_SHELL;
+  0x0000_7fff | CAP_TRANSPORT | CAP_WORKSPACE | CAP_BUILD | CAP_PROJECT |
+  CAP_RECOVERY | CAP_ARTIFACTS | CAP_TARGETS | CAP_SESSION_LIFECYCLE |
+  CAP_SHELL | CAP_CUSTODIAN;
 
 /** Wire message kinds (`Kind` in `ra8_rpc/envelope.zig`). */
 export enum Kind {
@@ -60,6 +55,7 @@ export enum ErrorCode {
   AppTooLong = 0x0102,
   AppHistory = 0x0103,
   AppNoSession = 0x0104,
+  ReadOnly = 0x0105,
   WorkspaceUnavailable = 0x0150,
   WorkspaceInvalidPath = 0x0151,
   WorkspaceConflict = 0x0152,
@@ -214,6 +210,11 @@ export enum Method {
   ShellWrite = 0x01b1,
   ShellResize = 0x01b2,
   ShellClose = 0x01b3,
+  CustodianOverview = 0x01c0,
+  CustodianTake = 0x01c1,
+  CustodianExtend = 0x01c2,
+  CustodianRelease = 0x01c3,
+  CustodianCancelWait = 0x01c4,
 }
 
 export { Method as Opcode };
@@ -233,6 +234,7 @@ export enum Topic {
   TargetProgress = 0x0183,
   ShellData = 0x0184,
   ShellExit = 0x0185,
+  CustodianEvent = 0x0186,
 }
 
 /** Target CPU core (`Core` in `rpc.zig`). */

@@ -2,6 +2,7 @@
  * Event topic decoder and emitter dispatcher for incoming RPC event frames.
  */
 
+import { decodeCustodianEvent } from "../wire/custodian.js";
 import { decodeBuildEvent, decodeBuildStatus } from "../wire/build.js";
 import { decodeTraceEvent } from "../wire/metrics.js";
 import { decodeShellData, decodeShellExit } from "../wire/shell.js";
@@ -60,6 +61,9 @@ export function dispatchTopicEvent(
         break;
       case Topic.ShellExit:
         emitter.emit("shell_exit", decodeShellExit(payload));
+        break;
+      case Topic.CustodianEvent:
+        emitter.emit("custodian_event", decodeCustodianEvent(payload));
         break;
       default:
         break;

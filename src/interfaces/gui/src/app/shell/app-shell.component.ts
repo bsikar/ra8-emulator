@@ -44,6 +44,7 @@ import { CommandPaletteComponent } from './command-palette.component';
 import { ConnectionPopoverComponent } from './connection-popover.component';
 import { DropVeilComponent } from './drop-veil.component';
 import { ExtensionsSheetComponent } from './extensions-sheet.component';
+import { LabDrawerComponent } from '../features/custodian/lab-drawer.component';
 import { SearchEverywhereComponent } from './search-everywhere.component';
 import { SettingsModalComponent } from './settings-modal.component';
 import { activityForWorkbenchRoute, buildShellCommandActions } from './shell-commands';
@@ -61,22 +62,10 @@ import { ToastRegionComponent } from './toast-region.component';
     '(window:beforeunload)': 'onBeforeUnload($event)',
   },
   imports: [
-    RouterOutlet,
-    TopBarComponent,
-    ActivityBarComponent,
-    BottomDrawerComponent,
-    BoardLivePanelComponent,
-    EditorSidebarComponent,
-    CommandPaletteComponent,
-    ConnectionPopoverComponent,
-    SearchEverywhereComponent,
-    ExtensionsSheetComponent,
-    SettingsModalComponent,
-    DropVeilComponent,
-    ToastRegionComponent,
-    StatusDotComponent,
-    SectionKickerComponent,
-    TonalButtonComponent,
+    RouterOutlet, TopBarComponent, ActivityBarComponent, BottomDrawerComponent,
+    BoardLivePanelComponent, EditorSidebarComponent, CommandPaletteComponent, ConnectionPopoverComponent,
+    SearchEverywhereComponent, ExtensionsSheetComponent, SettingsModalComponent, DropVeilComponent,
+    ToastRegionComponent, StatusDotComponent, SectionKickerComponent, TonalButtonComponent, LabDrawerComponent,
   ],
   templateUrl: './app-shell.component.html',
   styleUrl: './app-shell.component.css',
