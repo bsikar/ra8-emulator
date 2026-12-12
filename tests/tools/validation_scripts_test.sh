@@ -78,6 +78,9 @@ grep -q '^START .*binary=.*/zig-out/bin/ra8_tests timeout=800s$' "$work/repo/art
 grep -q '^COMPLETE .*exit=0$' "$work/repo/artifacts/ra8_tests.log"
 grep -q '^START .*binary=.*/zig-out/bin/ra8_host_tests timeout=1800s$' "$work/repo/artifacts/ra8_host_tests.log"
 grep -q '^COMPLETE .*exit=0$' "$work/repo/artifacts/ra8_host_tests.log"
+grep -qx 'build ra8_tests-exe -Doptimize=ReleaseFast -Dtest-filter=session.boot_auth_test' "$suites_log"
+grep -q '^START .*binary=.*/zig-out/bin/ra8_tests timeout=800s$' "$work/repo/artifacts/signed-boot-releasefast.log"
+grep -q '^COMPLETE .*exit=0$' "$work/repo/artifacts/signed-boot-releasefast.log"
 grep -q 'skipping TypeScript SDK and Angular PWA' "$work/suites_stdout.log"
 [ -f "$work/gcache/p/marker.txt" ]
 
