@@ -75,7 +75,6 @@ pub fn importEnd(context: *Context, args: wire.Id) rpc.Outcome(wire.Commit) {
     service.prepare(file) catch |err| return refused(wire.Commit, err);
     if (context.lifecycle != null) {
         context.session_change_pending = true;
-        return .{ .ok = .{ .accepted = 1, .reconnect = 0 } };
     }
     return .{ .ok = .{ .accepted = 1, .reconnect = 1 } };
 }
