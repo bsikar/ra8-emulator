@@ -3,11 +3,13 @@
 //! The emulator, CPU and disassembler use Zig. Only libc links to C;
 //! nothing is exported back to C and there is no C ABI of our own.
 //!
-//!    zig build          the emulator into zig-out/bin
-//!    zig build run      build and run it
-//!    zig build test     the unit tests under tests/
-//!    zig build gate     zig fmt --check, then the file and function length
-//!                       checks in tools/gate.zig
+//!    zig build                the emulator into zig-out/bin
+//!    zig build run            build and run it
+//!    zig build ra8_tests-exe  install the chip test binary (run via tools/test_batch.sh)
+//!    zig build ra8_host_tests-exe  install the host test binary (run via tools/test_batch.sh)
+//!    zig build test           all unit tests (monolithic; AGENTS.md requires batched steps)
+//!    zig build gate           zig fmt --check, then the file and function length
+//!                             checks in tools/gate.zig
 //!
 //! The Zig source is ten libraries and one application, each a build module
 //! rooted at root.zig in its own directory (ADR 0004, AGENTS.md):
