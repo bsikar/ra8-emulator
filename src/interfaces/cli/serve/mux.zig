@@ -114,6 +114,12 @@ const MuxState = struct {
     }
 
     fn attachStream(self: *MuxState, stream: std.Io.net.Stream) void {
+        if (self.controllerIndex()) |ctrl_idx| {
+            const ctrl = &self.peers[ctrl_idx];
+            if (loop.closedNow(self.io, ctrl.fd, ctrl.link) catch true) {
+                self.dropPeer(ctrl_idx);
+            }
+        }
         const slot_idx = self.freeSlot() orelse {
             var tmp = if (self.is_unix) Connection.fromUnix(self.io, stream) else Connection.init(self.io, stream);
             tmp.close();
@@ -174,7 +180,6 @@ const MuxState = struct {
                 continue;
             };
             if (peer.is_controller and peer.conn.wants_observer and peer.host.server.peer_caps == null) {
-                peer.host.deinit();
                 self.initObserverPeer(peer);
             }
             if (polled != .idle) {
@@ -290,8 +295,9 @@ pub fn serve(
     while (!loop.stopping.load(.acquire)) {
         try buffers.pump(active);
         try commitFn(active);
+        const worked = state.pollAll();
         try state.acceptAvailable(server);
-        if (state.pollAll()) continue;
+        if (worked) continue;
         if (try server.ready(io, @intCast(idle_sleep_ms))) continue;
         if (active.worker) |w| {
             if (w.isActive()) continue;

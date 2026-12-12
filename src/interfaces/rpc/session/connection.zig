@@ -7,6 +7,13 @@ const targets = @import("../targets.zig");
 
 /// Drop every subscription, as a new connection starts with none.
 pub fn forget(context: *Context) void {
+    if (context.read_only) {
+        context.artifact_transfer.drop();
+        context.workspace_watches.clear();
+        context.chunks.drop();
+        clearSession(context);
+        return;
+    }
     targets.forget(context);
     shell.forget(context);
     context.artifact_transfer.drop();
