@@ -37,3 +37,10 @@ test "device names follow the consent gate's rules" {
     try std.testing.expectEqualStrings("/dev/x", try opener.device("/dev/x"));
     try std.testing.expectError(error.BadDevice, opener.device("front"));
 }
+
+test "indexed platforms reject device paths before loading capture libraries" {
+    if (builtin.os.tag != .windows and builtin.os.tag != .macos) return error.SkipZigTest;
+    var said = std.Io.Writer.Allocating.init(allocator);
+    defer said.deinit();
+    try std.testing.expectError(error.BadDevice, openAnswering("/dev/video0", .allowed, "", &said));
+}

@@ -80,8 +80,9 @@ pub fn openWith(
     writer: *std.Io.Writer,
 ) !*source.Webcam {
     if (builtin.os.tag == .windows) {
+        const n = try mf_webcam.preflight(arg, grant, reader, writer);
         const calls = mf_open.system() orelse return error.NoCaptureIo;
-        return mf_webcam.openWith(allocator, calls, arg, grant, reader, writer);
+        return mf_webcam.openPrepared(allocator, calls, n, writer);
     }
     if (builtin.os.tag == .macos) {
         const n = try av_webcam.preflight(arg, grant, reader, writer);

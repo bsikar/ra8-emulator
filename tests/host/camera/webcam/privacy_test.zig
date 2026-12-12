@@ -42,3 +42,10 @@ test "hosts without the Windows setting are never blocked" {
     if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
     try std.testing.expectEqual(privacy.Verdict.unset, privacy.host());
 }
+
+test "non-packaged desktop camera key extends the consent store key" {
+    try std.testing.expect(std.mem.endsWith(u8, privacy.non_packaged_key, "\\NonPackaged"));
+    const cam = privacy.combine(.allowed, .allowed);
+    const desktop = privacy.combine(.unset, .denied);
+    try std.testing.expectEqual(privacy.Verdict.denied, privacy.combine(cam, desktop));
+}

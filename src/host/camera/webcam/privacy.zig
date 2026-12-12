@@ -14,6 +14,8 @@ pub const Verdict = enum { allowed, denied, unset };
 
 /// The consent key, under both HKEY_LOCAL_MACHINE and HKEY_CURRENT_USER.
 pub const key = "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam";
+/// Subkey storing Windows "Let desktop apps access your camera" for non-packaged apps.
+pub const non_packaged_key = key ++ "\\NonPackaged";
 
 pub const blocked_message = "webcam blocked by Windows privacy settings: turn on Settings > Privacy & " ++
     "security > Camera > Camera access and Let desktop apps access your " ++
@@ -73,12 +75,17 @@ pub fn gate(verdict: Verdict, writer: anytype) Error!void {
 pub fn host() Verdict {
     if (builtin.os.tag != .windows) return .unset;
     const windows = std.os.windows;
-    return combine(read(windows.HKEY_LOCAL_MACHINE), read(windows.HKEY_CURRENT_USER));
+    const cam = combine(read(windows.HKEY_LOCAL_MACHINE, key), read(windows.HKEY_CURRENT_USER, key));
+    const desktop = combine(
+        read(windows.HKEY_LOCAL_MACHINE, non_packaged_key),
+        read(windows.HKEY_CURRENT_USER, non_packaged_key),
+    );
+    return combine(cam, desktop);
 }
 
-fn read(root: std.os.windows.HKEY) Verdict {
+fn read(root: std.os.windows.HKEY, comptime sub_key: []const u8) Verdict {
     const windows = std.os.windows;
-    const sub = std.unicode.utf8ToUtf16LeStringLiteral(key);
+    const sub = std.unicode.utf8ToUtf16LeStringLiteral(sub_key);
     const name = std.unicode.utf8ToUtf16LeStringLiteral("Value");
     var units: [16]u16 = undefined;
     var size: windows.DWORD = @sizeOf(@TypeOf(units));

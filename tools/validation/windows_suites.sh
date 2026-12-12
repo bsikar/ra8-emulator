@@ -69,6 +69,18 @@ run_history_suite() {
     fi
 }
 
+unit_tests() {
+    if [ -f zig-out/bin/ra8_tests.exe ]; then
+        ./zig-out/bin/ra8_tests.exe
+    else
+        ./zig-out/bin/ra8_tests
+    fi
+}
+
+phase "host camera regression suite"
+zig_retry build ra8_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=host.camera
+unit_tests
+
 phase "socket regression suites"
 zig_retry build ra8_host_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=host.sock
 host_tests

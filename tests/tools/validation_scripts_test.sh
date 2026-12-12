@@ -51,6 +51,7 @@ win_log="$work/win_zig.log"
         STUB_ZIG_LOG="$win_log" \
         bash tools/validation/windows_suites.sh > "$work/win_stdout.log"
 )
+grep -qx 'build ra8_tests-exe -Dtest-filter=host.camera' "$win_log"
 grep -qx 'build ra8_host_tests-exe -Dtest-filter=host.sock' "$win_log"
 grep -qx 'build ra8_host_tests-exe -Dtest-filter=host.history.session_test' "$win_log"
 grep -qx 'build ra8_host_tests-exe -Dtest-filter=host.history.session_test -Doptimize=ReleaseFast' "$win_log"
