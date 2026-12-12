@@ -37,6 +37,7 @@ pub const MemoryBus = struct {
             .sram_writable = sram.writable,
             .enabled = self.fast_enabled,
             .checking = self.direct.checking,
+            .sram_ecc_active = if (self.store.sramEcc()) |hook| hook.active else null,
             .observer = self.store.trail(),
             .initiator = self.initiator,
             .lines = self.store.fan(),

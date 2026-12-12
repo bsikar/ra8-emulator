@@ -36,6 +36,8 @@ pub const DirectMemory = struct {
     /// The MPU check's armed flag. While it is set every access goes through
     /// the vtable, so the board bus can ask the MPU (RA8EMU-710).
     checking: ?*const bool = null,
+    /// Active when any SRAM bank is in ECC bypass mode or tracks a corrupted syndrome.
+    sram_ecc_active: ?*const bool = null,
     /// The trail hook the core's fast writes feed (H2); null records nothing.
     observer: ?*const observer.Observer = null,
     /// The initiator the core's own stores carry into the trail.
@@ -56,6 +58,7 @@ pub const DirectMemory = struct {
             address,
             len,
         )) |hit| return hit;
+        if (self.sram_ecc_active) |active| if (active.*) return null;
         return locatePair(
             self.sram,
             self.sram_base,

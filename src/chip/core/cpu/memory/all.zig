@@ -6,4 +6,5 @@ pub const initiator = @import("initiator.zig");
 pub const load = @import("load.zig");
 pub const memory_bus = @import("bus.zig");
 pub const observer = @import("observer.zig");
+pub const sram_ecc = @import("sram_ecc.zig");
 pub const store = @import("store.zig");

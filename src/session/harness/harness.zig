@@ -290,6 +290,7 @@ fn wirePrimaryScs(state: *State, primary: anytype) void {
         .state = &state.cpu.banked.current,
     };
     state.memory.armCheck(&state.check);
+    state.board.bus.attachRetired(&state.cpu.retired);
     state.machine = .{ .dwt = .{ .numcomp = numcomp }, .fpb = .{ .num_code = primary.scs.fpb_code } };
     state.driver = .{ .machine = &state.machine };
     state.watching = .{ .inner = state.memory.view(), .driver = &state.driver };

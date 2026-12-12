@@ -47,6 +47,14 @@ pub const BoardBus = struct {
 
     /// Ask `check` about every access, the direct MRAM/SRAM path included:
     /// a store that path took would land past an MPU refusal (RA8EMU-710).
+    pub fn detachRetired(board: ?*BoardBus) void {
+        if (board) |b| b.periph.detachRetired();
+    }
+
+    pub fn syncBoundary(board: ?*BoardBus) void {
+        if (board) |b| b.periph.syncBoundary();
+    }
+
     pub fn armCheck(self: *BoardBus, check: *mpu_check.Check) void {
         self.check = check;
         switch (self.memory) {

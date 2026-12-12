@@ -337,6 +337,7 @@ fn runOn(
         cpu.bus.gate = &gate;
     }
     if (board) |b| armBoard(&cpu, b, &check, watch.security);
+    defer BoardBus.detachRetired(board);
     if (wrap) |w| if (w.retiredFn) |lend| lend(w.context, &cpu.retired);
     if (wrap) |w| if (w.regsFn) |lend| lend(w.context, &cpu.regs);
     cpu.reset(vector_base) catch {
@@ -346,6 +347,7 @@ fn runOn(
     var owed: Owed = .{ .hold = if (watch.snapshot) |hook| hook.saveFn != null else false };
     if (watch.snapshot) |hook| if (hook.loadFn) |load| {
         owed.in = try load(hook.context, &cpu);
+        BoardBus.syncBoundary(board);
     };
     const stopped = try stretches(&cpu, budget, boundary, until, &owed, watch.snapshot);
     try closeSnapshot(&cpu, owed.out, boundary, watch.snapshot);
@@ -377,6 +379,7 @@ fn armWatch(cpu: *cpu_mod.Cpu, watch: Watch) void {
 }
 
 fn armBoard(cpu: *cpu_mod.Cpu, b: *BoardBus, check: *mpu_check.Check, security: bool) void {
+    b.periph.attachRetired(&cpu.retired);
     b.scs.attachFp(&cpu.fp, cpu.profile.fpu != .none or cpu.profile.mve);
     b.security = if (security) &cpu.banked else null;
     cpu.cut = b.scs.cut;

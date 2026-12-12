@@ -36,7 +36,8 @@ fn busy() Stand {
     board.cipher.channels[0].shadow[3] = 0x5A;
     board.cipher.channels[1].enables = 6;
     board.ecc.esr = 0x0101;
-    board.ecc.walk[0] = .wrote;
+    board.ecc.table.set(0x0010_0000, 0x03);
+    board.ecc.active_hook = true;
     board.ecc.shadow[1] = 0x1234_5678;
     board.ecc.lock.open_secure = true;
     board.ecc.lock.accepted = 7;

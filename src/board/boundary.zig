@@ -71,6 +71,7 @@ pub fn tickFrom(self: *Board, core: Guest, instructions: u32, issuer: chip.perip
     if (self.event_sink) |sink| sink.observeFn(sink.context, issuer, self.time.base.now(), observation(self));
     const before_ns = self.time.base.now();
     self.time.base.advance(instructions);
+    self.bus.syncBoundary();
     try tickTimers(self, mode, before_ns);
     notifyFrameTaps(self);
     core_clock.retune(self);
@@ -94,6 +95,7 @@ fn tickTimers(self: *Board, mode: chip.core.machine.memory.PeripheralSet, before
     const elapsed_ns = now - before_ns;
     self.watchdog.tickFor(elapsed_ns);
     self.heartbeat.tickFor(elapsed_ns);
+    self.monitors.advanceTo(now);
     try self.watchdog.arm(&self.time.queue, now);
     try self.heartbeat.arm(&self.time.queue, now);
     self.lowpower.tick();
@@ -329,6 +331,35 @@ fn linksWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) voi
     for (due.constSlice()) |event| {
         raise(self, core, event) catch return;
     }
+}
+
+/// Live virtual nanoseconds including instructions retired since the last boundary.
+pub fn liveNowNs(self: *const Board) u64 {
+    return self.time.base.nowAfter(self.bus.extraRetired());
+}
+
+/// PVD bus window bound to `self` so td(E-A) stabilization sees live mid-chunk time.
+pub fn monitorsBlock(self: *Board, raw: chip.periph.registry.Block) chip.periph.registry.Block {
+    return .{
+        .name = raw.name,
+        .base = raw.base,
+        .size = raw.size,
+        .context = self,
+        .readFn = monitorsReadThunk,
+        .writeFn = monitorsWriteThunk,
+    };
+}
+
+fn monitorsReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
+    const self: *Board = @ptrCast(@alignCast(context));
+    self.monitors.advanceTo(liveNowNs(self));
+    return self.monitors.read(address, width);
+}
+
+fn monitorsWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
+    const self: *Board = @ptrCast(@alignCast(context));
+    self.monitors.advanceTo(liveNowNs(self));
+    self.monitors.write(address, width, value);
 }
 
 /// The board as a Tick for the core's run loop.

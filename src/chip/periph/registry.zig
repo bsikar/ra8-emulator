@@ -149,9 +149,29 @@ pub const Bus = struct {
     nonsecure: bool = false,
     issuer: Issuer = .cpu0,
     ports: [2]Port = undefined,
+    cpu0_retired: ?*const u64 = null,
+    retired_at_boundary: u64 = 0,
 
     pub fn init(allocator: std.mem.Allocator) Bus {
         return .{ .cells = std.AutoHashMap(u32, Cell).init(allocator) };
+    }
+
+    pub fn attachRetired(self: *Bus, retired: *const u64) void {
+        self.cpu0_retired = retired;
+        self.retired_at_boundary = retired.*;
+    }
+
+    pub fn detachRetired(self: *Bus) void {
+        self.cpu0_retired = null;
+    }
+
+    pub fn syncBoundary(self: *Bus) void {
+        if (self.cpu0_retired) |r| self.retired_at_boundary = r.*;
+    }
+
+    pub fn extraRetired(self: *const Bus) u64 {
+        const r = self.cpu0_retired orelse return 0;
+        return r.* -| self.retired_at_boundary;
     }
 
     pub fn port(self: *Bus, issuer: Issuer) *Port {
