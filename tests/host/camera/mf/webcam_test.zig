@@ -75,3 +75,15 @@ test "a failed start or a missing device leaves Media Foundation stopped" {
     try std.testing.expectEqual(@as(i32, 0), running);
     try std.testing.expect(std.mem.indexOf(u8, said.written(), "capture started") == null);
 }
+
+test "preflight validates device index and consent before Media Foundation loads" {
+    var said = std.Io.Writer.Allocating.init(allocator);
+    defer said.deinit();
+    var bad_in = std.Io.Reader.fixed("y\n");
+    try std.testing.expectError(error.BadDevice, mf_webcam.preflight("front", .ask, &bad_in, &said.writer));
+    var no_in = std.Io.Reader.fixed("n\n");
+    try std.testing.expectError(error.WebcamRefused, mf_webcam.preflight("1", .ask, &no_in, &said.writer));
+    try std.testing.expect(std.mem.indexOf(u8, said.written(), "webcam 1") != null);
+    var yes_in = std.Io.Reader.fixed("y\n");
+    try std.testing.expectEqual(@as(u32, 2), try mf_webcam.preflight("2", .ask, &yes_in, &said.writer));
+}

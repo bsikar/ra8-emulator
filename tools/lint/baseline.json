@@ -77,7 +77,6 @@
     {"count": 1, "fingerprint": "1c1d2213a3fef092ea1c5af1f7a6249fe3c3f9ccf998ae1dfd8d8fbac12be58f", "path": "src/host/camera/av/permission.zig", "rule": "no_swallow_error"},
     {"count": 2, "fingerprint": "10f8c9d78073916558591ca39cfc21eb2f3e713863d1aed66eb12aa8747ac23c", "path": "src/host/camera/av/webcam.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "e212d95c397075f8ced169122771e2588caea43b0dc73ea58ade25e79f783cf8", "path": "src/host/camera/av/webcam.zig", "rule": "no_swallow_error"},
-    {"count": 1, "fingerprint": "10f8c9d78073916558591ca39cfc21eb2f3e713863d1aed66eb12aa8747ac23c", "path": "src/host/camera/mf/webcam.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "112da82d1aabcad1a132e4a3d7ea572223efe11cade20c18b37aa4e2256177b8", "path": "src/host/camera/mf/webcam.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "ca8fd2d72e15903e13a100f102b59520f6991a0d1f30e420536fa227778678cf", "path": "src/host/camera/png_decode.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "95b1aaad2da6f4c5bceaea2c89a4c4c7d968f4af168fb33b0d6ed742078f9f62", "path": "src/host/camera/webcam/consent.zig", "rule": "no_swallow_error"},
