@@ -163,6 +163,14 @@ const WinKernel = if (builtin.os.tag == .windows) struct {
     extern "kernel32" fn GetCurrentProcessId() callconv(.winapi) std.os.windows.DWORD;
 } else struct {};
 
+const PosixFifo = if (builtin.os.tag != .windows and builtin.os.tag != .linux) struct {
+    extern "c" fn mkfifo(path: [*:0]const u8, mode: std.posix.mode_t) c_int;
+} else struct {
+    fn mkfifo(_: [*:0]const u8, _: std.posix.mode_t) c_int {
+        return -1;
+    }
+};
+
 const OwnedPipe = struct {
     spec_buf: [256]u8 = undefined,
     path_buf: [256]u8 = undefined,
@@ -187,7 +195,7 @@ const OwnedPipe = struct {
         if (builtin.os.tag == .linux) {
             if (std.os.linux.errno(std.os.linux.mknod(&fifo_z, std.os.linux.S.IFIFO | 0o600, 0)) != .SUCCESS) return error.MkfifoFailed;
         } else {
-            if (std.c.mkfifo(&fifo_z, 0o600) != 0) return error.MkfifoFailed;
+            if (PosixFifo.mkfifo(&fifo_z, 0o600) != 0) return error.MkfifoFailed;
         }
         const s = try std.fmt.bufPrint(&self.spec_buf, "pipe:{s},2x1,rgb24", .{fifo});
         self.spec_len = s.len;
