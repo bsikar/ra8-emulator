@@ -14,43 +14,19 @@ SPDX-License-Identifier: MIT
 ![Zig](https://img.shields.io/badge/Zig-0.17.0-f7a41d)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-Runs real, unmodified firmware `.elf` images on emulated Cortex-M85,
-Cortex-M55, and Cortex-M33 cores over modelled Renesas RA8, RA4T1, and Himax
-HX6538 peripheral spaces. Supports dual-core **EK-RA8D2** (`ra8d2`, default),
-**RA8P1** (`ra8p1`, with Ethos-U55 NPU), and **Grove Vision AI V2** (`hx6538`,
-dual Cortex-M55), single-core **FPB-RA8E1** (`ra8e1`, Cortex-M85) and
-**FPB-RA4T1** (`ra4t1`, Cortex-M33), plus standalone generic `cortex-m85`,
-`cortex-m55`, and `cortex-m33` targets, allowing firmware to be exercised
-without physical hardware.
+Runs real, unmodified firmware `.elf` images on emulated Cortex-M85, Cortex-M55, and Cortex-M33 cores over modelled Renesas RA8, RA4T1, and Himax HX6538 peripheral spaces. Supports dual-core **EK-RA8D2** (`ra8d2`, default), **RA8P1** (`ra8p1`, with Ethos-U55 NPU), and **Grove Vision AI V2** (`hx6538`, dual Cortex-M55), single-core **FPB-RA8E1** (`ra8e1`, Cortex-M85) and **FPB-RA4T1** (`ra4t1`, Cortex-M33), plus standalone generic `cortex-m85`, `cortex-m55`, and `cortex-m33` targets.
 
-It is three things in one repository: an emulator you run from the command line,
-a debugger for the firmware it runs, and a Zig library other programs embed. The
-execution engine, CPU core, and disassembler are Zig (no C library is linked
-beyond libc), and the browser workbench is an Angular TypeScript app.
+It is three things in one repository: a headless CLI emulator, a **time-travel debugger** (persistent dual-core record, rewind, seek, branch, GDB/DAP), and an embeddable Zig library (`@import("ra8")`). The execution engine, CPU cores, and disassembler are written in Zig (zero C libraries linked beyond libc), and the browser workbench is an Angular 19 PWA.
 
 ## Install
 
-The emulator backend requires **Zig 0.17.0**. The browser workbench also
-requires **Node.js 22.13+** (22.x series) and npm.
-
-```sh
-# Linux x86_64 (swap the triple for aarch64-linux, x86_64-macos, or aarch64-macos)
-curl -fsSLO https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz
-sha256sum zig-x86_64-linux-0.17.0.tar.xz
-# x86_64-linux:  1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
-# aarch64-linux: 9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8
-# x86_64-macos:  4f9a1c5269aa17ebda5e6d3c2b89d6cbf36f7d2b22a0306e9ab98f25f95529c6
-# aarch64-macos: b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
-tar xf zig-x86_64-linux-0.17.0.tar.xz -C "$HOME/.local"
-export PATH="$HOME/.local/zig-x86_64-linux-0.17.0:$PATH"
-```
+Requires **Zig 0.17.0** (plus **Node.js 22.13+** and npm for the browser workbench).
 
 ```sh
 zig build                       # builds zig-out/bin/ra8_emulator
 ```
 
-Run `ra8_emulator` with no arguments (or `<subcommand> --help`) to list all
-flags and subcommands.
+Run `ra8_emulator` with no arguments (or `<subcommand> --help`) to list all flags and subcommands.
 
 ## Emulator
 
@@ -65,20 +41,13 @@ ra8_emulator app.elf --cpu1 cpu1.elf         # dual-core (CPU0 + CPU1)
 ra8_emulator app.elf --ms 2000 --frame-out panel.png
 ```
 
-Pass `--part NAME` (or `--device NAME`) to select a silicon target, board
-alias, or generic core (`ra8d2`, `ra8p1`, `ra8e1`/`fpb-ra8e1`,
-`ra4t1`/`fpb-ra4t1`, `hx6538`/`grove-vision-ai-v2`, `cortex-m85`,
-`cortex-m55`, `cortex-m33`), and `--board-profile PATH` to load a custom
-version-1 `.board` profile. The end-of-run report summarizes core activity,
-peripherals touched, and any mapped-but-unmodelled accesses.
+Pass `--part NAME` (or `--device NAME`) to select a silicon target, board alias, or generic core, and `--board-profile PATH` to load a custom version-1 `.board` profile. The end-of-run report summarizes core activity, peripherals touched, and any mapped-but-unmodelled accesses.
 
-Runnable example images and their source live in [examples/](examples/). Build
-them with `make -C examples` (or `make -C examples IMAGES='gpio/blink'`).
+Runnable example images and their source live in [examples/](examples/). Build them with `make -C examples` (or `make -C examples IMAGES='gpio/blink'`).
 
 ## Browser workbench
 
-The GUI is an Angular 19 app in `src/interfaces/gui/`. Run the backend RPC
-server and the frontend dev server in two terminals:
+The GUI is an Angular 19 app in `src/interfaces/gui/`. Run the backend RPC server and the frontend dev server in two terminals:
 
 ```sh
 # Terminal 1 (repository root)
@@ -93,19 +62,11 @@ npm ci
 npm start
 ```
 
-Open <http://localhost:4200/connect>, enter `ws://127.0.0.1:4567`, and click
-**Connect**. From the debugger page, choose **Open firmware…** → **Browse Local
-File…**, select an ARM `.elf` (for example `examples/gpio/blink.elf`) and one
-of the board presets (**EK-RA8D2**, **EK-RA8P1**, **FPB-RA8E1**, or
-**FPB-RA4T1**, covering Cortex-M85 and Cortex-M33 targets), and click
-**Open**.
+Open <http://localhost:4200/connect>, enter `ws://127.0.0.1:4567`, and click **Connect**. From the debugger page, choose **Open firmware…** → **Browse Local File…**, select an ARM `.elf` (for example `examples/gpio/blink.elf`) and a board preset (**EK-RA8D2**, **EK-RA8P1**, **FPB-RA8E1**, or **FPB-RA4T1**), and click **Open**.
 
 Optional `serve` flags:
-- Pass a startup ELF (`serve --listen tcp:127.0.0.1:4567 examples/gpio/blink.elf`)
-  to boot directly into a session.
-- Pass `--workspace /abs/path/to/project` to grant connected RPC clients
-  read/write access to that directory (and `--build-zig /abs/path/to/zig` to
-  enable backend builds).
+- Pass a startup ELF (`serve --listen tcp:127.0.0.1:4567 examples/gpio/blink.elf`) to boot directly into a session.
+- Pass `--workspace /abs/path/to/project` to grant connected RPC clients read/write access to that directory (and `--build-zig /abs/path/to/zig` to enable backend builds).
 
 Frontend scripts (run from `src/interfaces/gui/`):
 
@@ -115,7 +76,7 @@ npm test                      # unit tests
 npm run gate                  # frontend source checks
 ```
 
-## Debugger
+## Debugger & Time Travel
 
 ```sh
 ra8_emulator app.elf --debug                 # interactive terminal debugger
@@ -125,19 +86,9 @@ ra8_emulator dap 4711 app.elf                # DAP attach on 127.0.0.1:4711
 ra8_emulator dap 4711                        # DAP launch (client supplies program)
 ```
 
-`--cpu1` brings up the second core in terminal and GDB modes (`core 1` selects
-it). Ordinary runs also accept `--break-sym`, `--watch`, `--dump-regs`, and
-`--dump-mem`.
+`--cpu1` brings up the second core in terminal and GDB modes (`core 1` selects it). Ordinary runs also accept `--break-sym`, `--watch`, `--dump-regs`, and `--dump-mem`. The DAP listener serves one TCP client with instruction-granularity stepping, DWARF breakpoints, registers, and innermost-frame locals.
 
-The DAP listener serves one TCP client and supports instruction-granularity
-stepping (`granularity: "instruction"`), DWARF source/instruction breakpoints,
-registers, and innermost-frame locals.
-
-For remote or scripted control, `serve` and `ctl` run a session in one process
-and drive it from another over TCP or WebSocket. `ra8_emulator` also includes
-`targets`, `probe-agent`, `project`, `history`, and `toolchain` subcommands for
-hardware-in-the-loop flashing, remote probes, project build/run recipes, session replay,
-and managed Zig toolchains.
+For remote or scripted control, `serve` and `ctl` run a session in one process and drive it from another over TCP or WebSocket. `ra8_emulator` also includes `targets`, `probe-agent`, `project`, `history` (time-travel record, rewind, seek, branch), and `toolchain` subcommands for HIL flashing, remote probes, project build/run recipes, session replay, and managed Zig toolchains.
 
 ## Zig library
 
@@ -168,10 +119,7 @@ var frame = try session.frame(allocator);
 defer frame.deinit(allocator);
 ```
 
-For UI firmware with widget metadata, `Options.input_script` replays scripted
-input and `session.tapWidget` / `session.tapWidgetPart` dispatch touch events.
-Note: unlike the CLI (which defaults to `ra8d2`), `Options.device` defaults to
-`ra8p1` and `settle_window_ns` defaults to 50 ms.
+For UI firmware with widget metadata, `Options.input_script` replays scripted input and `session.tapWidget` / `session.tapWidgetPart` dispatch touch events. Unlike the CLI (which defaults to `ra8d2`), `Options.device` defaults to `ra8p1` and `settle_window_ns` defaults to 50 ms.
 
 ## Checks and linting
 
@@ -181,11 +129,14 @@ zig build lint -j1              # Zig style, line width (120 cols), complexity
 zig build lint-test -j1         # linter regression tests (requires Python 3.12+)
 ```
 
-- **Gate**: enforces `zig fmt --check`, max 400 lines per file, max 80 lines per
-  function, and inclusive terminology (`tools/terms.zig`).
-- **Lint**: enforces named imports, 120-column width, and a per-function
-  complexity cap of **branch score 15** and **nesting depth 3**. Each `if`,
-  loop, `switch`, or `catch` adds `1 + nesting` (else-if chains stay flat), each
-  boolean operator sequence adds 1, and nested functions are scored
-  independently. After fixing pre-existing baselined lint findings, run
-  `zig build lint -- --prune-baseline`.
+- **Gate**: enforces `zig fmt --check`, max 400 lines per file, max 80 lines per function, and inclusive terminology (`tools/terms.zig`).
+- **Lint**: enforces named imports, 120-column width, and a per-function complexity cap of **branch score 15** and **nesting depth 3**.
+
+## RA8 Ecosystem
+
+| Repository | Description |
+| :--- | :--- |
+| [`bsikar/ra8-firmware`](https://github.com/bsikar/ra8-firmware) | Pure-Zig bare-metal firmware for Renesas RA MCUs (`EK-RA8D2`, `FPB-RA8E1`, `FPB-RA4T1`, `RA8P1`): register-level HAL, first-party RTOS/USB/TCP-IP/BLE/TLS stacks, EIL & HIL |
+| [`bsikar/ra8-emulator`](https://github.com/bsikar/ra8-emulator) | Cortex-M85/M55/M33 emulator & time-travel debugger in Zig (Ethos-U55 NPU, GDB/DAP, Angular PWA workbench) |
+| [`bsikar/ra8-ci`](https://github.com/bsikar/ra8-ci) | Self-hosted multi-tier GitHub Actions scale-set plane (Azure, GCP Spot, Proxmox, Hyper-V), shared Zig cache, telemetry dashboard & leased HIL bench |
+| [`bsikar/ra8-hardware`](https://github.com/bsikar/ra8-hardware) | *(Private)* Rev 1 RA8P1 e-reader & portable/desktop audiophile DAP hardware design (KiCad schematics, PCB, math checks & `ngspice` sims) |
