@@ -81,8 +81,17 @@ pub fn read() !Raw {
 }
 
 /// PROC_PIDTASKINFO CPU counters use Mach absolute ticks, including on Apple Silicon.
-pub fn ticksToNs(ticks: u64, numer: u32, denom: u32) error{InvalidTimebase}!u64 {
+fn ticksToNs(ticks: u64, numer: u32, denom: u32) error{InvalidTimebase}!u64 {
     if (denom == 0) return error.InvalidTimebase;
     const ns = @as(u128, ticks) * numer / denom;
     return @intCast(@min(ns, std.math.maxInt(u64)));
+}
+
+const macos = @This();
+
+test "Mach absolute CPU time converts nonunit ratios without overflow" {
+    try std.testing.expectEqual(@as(u64, 500_000_000), try macos.ticksToNs(12_000_000, 125, 3));
+    try std.testing.expectEqual(@as(u64, 123), try macos.ticksToNs(123, 1, 1));
+    try std.testing.expectEqual(std.math.maxInt(u64), try macos.ticksToNs(std.math.maxInt(u64), 125, 3));
+    try std.testing.expectError(error.InvalidTimebase, macos.ticksToNs(1, 1, 0));
 }

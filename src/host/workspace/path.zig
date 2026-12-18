@@ -101,3 +101,27 @@ fn createChildDir(dir: std.Io.Dir, io: std.Io, name: []const u8) !void {
         else => return err,
     };
 }
+
+const self_mod = @This();
+
+test "workspace paths normalize native separators and refuse escapes and aliases" {
+    var buffer: [self_mod.capacity]u8 = undefined;
+    try std.testing.expectEqualStrings("src/main.zig", try self_mod.normalize("./src\\main.zig", &buffer));
+    try std.testing.expectEqualStrings("", try self_mod.normalize(".", &buffer));
+    for ([_][]const u8{
+        "../outside",
+        "src/../../outside",
+        "/etc/passwd",
+        "\\\\host\\share",
+        "C:main.zig",
+        "C:/main.zig",
+        "file:stream",
+        "a\x00b",
+        "name.",
+        "name ",
+    }) |name| {
+        try std.testing.expectError(error.InvalidPath, self_mod.normalize(name, &buffer));
+    }
+    var small: [2]u8 = undefined;
+    try std.testing.expectError(error.NameTooLong, self_mod.normalize("src", &small));
+}

@@ -43,3 +43,17 @@ pub fn replaceFault(io: std.Io, dir: std.Io.Dir, path: []const u8, image: anytyp
     if (fault == .before_replace) return error.InjectedReplaceFailure;
     try atomic.replace(io);
 }
+
+const disk_file = @This();
+
+test "a file is read whole up to the cap" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "d.img", .data = &(@as([512]u8, @splat(0x55))) });
+    const path = try tmp.dir.realPathFileAlloc(std.testing.io, "d.img", std.testing.allocator);
+    defer std.testing.allocator.free(path);
+    const bytes = try disk_file.read(std.testing.allocator, std.testing.io, path, 4096);
+    defer std.testing.allocator.free(bytes);
+    try std.testing.expectEqual(@as(usize, 512), bytes.len);
+    try std.testing.expectError(error.StreamTooLong, disk_file.read(std.testing.allocator, std.testing.io, path, 100));
+}

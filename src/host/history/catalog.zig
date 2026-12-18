@@ -1,16 +1,18 @@
 //! Read-only root listing and byte accounting. Host and lock state are
 //! reported separately: a remote lock never authorizes local cleanup.
-const intent = @import("move/intent.zig");
-const move = @import("move/root.zig");
-
 const std = @import("std");
 
 const Base = @import("base.zig").Base;
+const fixture = @import("test_fixture.zig");
+const intent = @import("move/intent.zig");
 const layout = @import("layout.zig");
 const lock = @import("lock.zig");
 const machine = @import("machine.zig");
+const move = @import("move/root.zig");
 const name = @import("name.zig");
 const owner = @import("owner.zig");
+const remove = @import("remove.zig");
+const test_session = @import("session.zig");
 
 pub const Status = enum { live, stale, kept, other_host, unmarked, creating, pointer, foreign };
 pub const Entry = struct {
@@ -116,4 +118,36 @@ fn directoryBytes(io: std.Io, dir: std.Io.Dir, depth: u32) anyerror!u64 {
 fn exists(io: std.Io, dir: std.Io.Dir, leaf: []const u8) bool {
     _ = dir.statFile(io, leaf, .{ .follow_symlinks = false }) catch return false;
     return true;
+}
+
+const catalog = @This();
+
+test "host lifecycle listing reports remote ownership without authorizing deletion" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('4');
+    try sess.dir.deleteFile(fixture.io, layout.files.owner);
+    try owner.write(fixture.io, sess.dir, .{ .host = "remote-fixture", .pid = 42 });
+    fixture.Fixture.abandon(&sess);
+    var entries = try catalog.Iterator.init(&f.cache);
+    const entry = (try entries.next()).?;
+    try std.testing.expectEqual(catalog.Status.other_host, entry.status);
+    try std.testing.expectEqualStrings("remote-fixture", entry.owner.?.host);
+    try std.testing.expectEqual(@as(u64, 42), entry.owner.?.pid);
+    try std.testing.expectEqual(lock.State.free, entry.lock);
+    try std.testing.expect((try entries.next()) == null);
+    try std.testing.expectError(error.OtherHost, remove.entryRemove(&f.cache, &sess.id, .{}));
+}
+
+test "host lifecycle du reports added logical payload and ignores lifecycle markers in listing" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('5');
+    const before = try catalog.du(&f.cache, &sess.id);
+    try sess.dir.writeFile(fixture.io, .{ .sub_path = "root.bin", .data = "123456789" });
+    const after = try catalog.du(&f.cache, &sess.id);
+    try std.testing.expectEqual(before + 9, after);
+    try std.testing.expectEqual(test_session.Outcome.deleted, try sess.close(null, .stay));
+    var entries = try catalog.Iterator.init(&f.cache);
+    try std.testing.expect((try entries.next()) == null);
 }

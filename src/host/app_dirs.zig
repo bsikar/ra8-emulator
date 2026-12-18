@@ -183,3 +183,67 @@ fn join(allocator: std.mem.Allocator, platform: Platform, parts: []const []const
     defer allocator.free(rest);
     return std.mem.concat(allocator, u8, &.{ head, sep, rest });
 }
+
+const dirs = @This();
+
+test "host lifecycle XDG paths separate cache kept and runtime with safe override namespaces" {
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    try env.put("HOME", "/home/fixture");
+    try env.put("XDG_RUNTIME_DIR", "/run/user/1000");
+    const cache_val = try dirs.historyCache(std.testing.allocator, &env, .xdg);
+    defer std.testing.allocator.free(cache_val);
+    const kept = try dirs.historyKept(std.testing.allocator, &env, .xdg);
+    defer std.testing.allocator.free(kept);
+    const runtime_dir = try dirs.runtime(std.testing.allocator, &env, .xdg);
+    defer std.testing.allocator.free(runtime_dir);
+    const workspaces_dir = try dirs.workspaces(std.testing.allocator, &env, .xdg);
+    defer std.testing.allocator.free(workspaces_dir);
+    try std.testing.expectEqualStrings("/home/fixture/.cache/ra8_emulator/history", cache_val);
+    try std.testing.expectEqualStrings("/home/fixture/.local/share/ra8_emulator/kept_history", kept);
+    try std.testing.expectEqualStrings("/run/user/1000/ra8_emulator", runtime_dir);
+    try std.testing.expectEqualStrings("/home/fixture/.local/share/ra8_emulator/workspaces_dir", workspaces_dir);
+    try env.put("RA8_HISTORY_DIR", "/owned/");
+    const override = try dirs.historyCache(std.testing.allocator, &env, .xdg);
+    defer std.testing.allocator.free(override);
+    try std.testing.expectEqualStrings("/owned/ra8_history", override);
+    try env.put("RA8_HISTORY_DIR", "relative");
+    try std.testing.expectError(error.RelativePath, dirs.historyCache(std.testing.allocator, &env, .xdg));
+    try env.put("RA8_WORKSPACES_DIR", "/owned-ws/");
+    const ws_override = try dirs.workspaces(std.testing.allocator, &env, .xdg);
+    defer std.testing.allocator.free(ws_override);
+    try std.testing.expectEqualStrings("/owned-ws/ra8_workspaces", ws_override);
+    try env.put("RA8_WORKSPACES_DIR", "relative");
+    try std.testing.expectError(error.RelativePath, dirs.workspaces(std.testing.allocator, &env, .xdg));
+}
+test "host lifecycle Windows paths use nonroaming local data and macOS separates data" {
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    try env.put("LOCALAPPDATA", "C:\\Users\\fixture\\AppData\\Local");
+    try env.put("APPDATA", "C:\\Users\\fixture\\AppData\\Roaming");
+    const cache_val = try dirs.historyCache(std.testing.allocator, &env, .windows);
+    defer std.testing.allocator.free(cache_val);
+    const kept = try dirs.historyKept(std.testing.allocator, &env, .windows);
+    defer std.testing.allocator.free(kept);
+    const win_ws = try dirs.workspaces(std.testing.allocator, &env, .windows);
+    defer std.testing.allocator.free(win_ws);
+    try std.testing.expectEqualStrings("C:\\Users\\fixture\\AppData\\Local\\ra8_emulator\\history", cache_val);
+    try std.testing.expectEqualStrings("C:\\Users\\fixture\\AppData\\Local\\ra8_emulator\\kept_history", kept);
+    try std.testing.expectEqualStrings("C:\\Users\\fixture\\AppData\\Local\\ra8_emulator\\workspaces_dir", win_ws);
+    try env.put("HOME", "/Users/fixture");
+    const mac_cache = try dirs.historyCache(std.testing.allocator, &env, .macos);
+    defer std.testing.allocator.free(mac_cache);
+    const mac_kept = try dirs.historyKept(std.testing.allocator, &env, .macos);
+    defer std.testing.allocator.free(mac_kept);
+    const mac_ws = try dirs.workspaces(std.testing.allocator, &env, .macos);
+    defer std.testing.allocator.free(mac_ws);
+    try std.testing.expectEqualStrings("/Users/fixture/Library/Caches/ra8_emulator/history", mac_cache);
+    try std.testing.expectEqualStrings(
+        "/Users/fixture/Library/Application Support/ra8_emulator/kept_history",
+        mac_kept,
+    );
+    try std.testing.expectEqualStrings(
+        "/Users/fixture/Library/Application Support/ra8_emulator/workspaces_dir",
+        mac_ws,
+    );
+}

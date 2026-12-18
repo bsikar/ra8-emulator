@@ -4,7 +4,11 @@
 //! A refused pin write is the quiet one. It does not fault and the driver
 //! never learns of it, so the run has to say it out loud or the bring-up bug
 //! looks like a dead peripheral rather than a missing unlock.
+const std = @import("std");
+
 const Board = @import("ra8_board").board.Board;
+const ra8_board = @import("ra8_board");
+const ra8_chip = @import("ra8_chip");
 const Writer = @import("../report.zig").Writer;
 
 pub fn sections(board: *Board, out: Writer) !void {
@@ -39,4 +43,49 @@ pub fn sections(board: *Board, out: Writer) !void {
             .{unit.guard.ignored_keys},
         );
     }
+}
+
+const pfs = ra8_chip.periph.pfs;
+const gpio = ra8_chip.periph.gpio;
+
+fn render(board: *ra8_board.board.Board) !std.Io.Writer.Allocating {
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    errdefer text.deinit();
+    try sections(board, &text.writer);
+    return text;
+}
+
+test "an untouched pin block adds no report" {
+    var board = ra8_board.board.Board.init(std.testing.allocator);
+    defer board.deinit();
+    var text = try render(&board);
+    defer text.deinit();
+    try std.testing.expectEqual(@as(usize, 0), text.written().len);
+}
+
+test "PFS direction refusal is distinct from missing write protection unlock" {
+    var board = ra8_board.board.Board.init(std.testing.allocator);
+    defer board.deinit();
+    const at = pfs.Pfs.pinAddress(2, 0);
+    board.pinfunc.guard.write(pfs.protect.off.pwprs, 0);
+    board.pinfunc.guard.write(pfs.protect.off.pwprs, pfs.protect.field.pfswe);
+    board.pinfunc.write(at, 4, 4);
+    var text = try render(&board);
+    defer text.deinit();
+    try std.testing.expect(
+        std.mem.indexOf(u8, text.written(), "PFS: REFUSED direction in 1 write(s), unsupported by the pad\n") != null,
+    );
+    try std.testing.expect(std.mem.indexOf(u8, text.written(), "PWPRS.PFSWE was never set") == null);
+}
+
+test "GPIO-only direction refusal is reported even when PFS is quiet" {
+    var board = ra8_board.board.Board.init(std.testing.allocator);
+    defer board.deinit();
+    board.pins.applyWrite(gpio.regAddress(2, gpio.pcntr1), 4, 1);
+    var text = try render(&board);
+    defer text.deinit();
+    try std.testing.expectEqualStrings(
+        "PFS: 0 pin function write(s) landed\nGPIO: REFUSED direction in 1 write(s), unsupported by the pad\n",
+        text.written(),
+    );
 }

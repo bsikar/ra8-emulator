@@ -1,11 +1,12 @@
 //! Immutable per-directory intent and destination provenance. Empty
 //! directories without this proof are never adopted or removed.
-const intent = @import("intent.zig");
-
+const builtin = @import("builtin");
 const std = @import("std");
 
+const f = @import("../test_fixture.zig");
 const file = @import("file.zig");
 const h = @import("../root.zig");
+const intent = @import("intent.zig");
 
 pub const origin = "move-origin";
 pub const ready = "move-ready";
@@ -255,4 +256,17 @@ fn ownerAt(io: std.Io, dir: std.Io.Dir, expected: file.State, links: u32, local:
     if (!expected.same(after) or after.links != links) return false;
     const owner = h.owner.parse(bytes[0..count]) catch return false;
     return std.mem.eql(u8, owner.host, local);
+}
+
+const receipt = @This();
+
+test "host move receipt refuses linked metadata without reading an outside object" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var fixture = try f.Fixture.init();
+    defer fixture.deinit();
+    try fixture.tmp.dir.writeFile(f.io, .{ .sub_path = "sentinel", .data = "preserve" });
+    try fixture.hardLink("sentinel", fixture.cache.dir, "moving");
+    try std.testing.expectError(error.OutsideRoot, receipt.read(f.allocator, f.io, fixture.cache.dir, "moving"));
+    var bytes: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("preserve", try fixture.tmp.dir.readFile(f.io, "sentinel", &bytes));
 }

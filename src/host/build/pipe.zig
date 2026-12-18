@@ -1,8 +1,8 @@
 //! Read one available compiler-output chunk without blocking the control loop.
 const builtin = @import("builtin");
-
 const std = @import("std");
 
+const pipe_pair = @import("../pipe_pair.zig");
 const windows = @import("../win32.zig");
 
 pub fn read(io: std.Io, file: std.Io.File, bytes: []u8) !?usize {
@@ -27,4 +27,23 @@ pub fn read(io: std.Io, file: std.Io.File, bytes: []u8) !?usize {
         error.EndOfStream => 0,
         else => return err,
     };
+}
+
+const pipe = @This();
+
+test "build output polling distinguishes empty pipes from EOF and preserves bytes" {
+    const ends = try pipe_pair.create(.{});
+    const input: std.Io.File = .{ .handle = ends[0], .flags = .{ .nonblocking = false } };
+    defer input.close(std.testing.io);
+    const output: std.Io.File = .{ .handle = ends[1], .flags = .{ .nonblocking = false } };
+    var output_open = true;
+    defer if (output_open) output.close(std.testing.io);
+    var bytes: [32]u8 = undefined;
+    try std.testing.expectEqual(@as(?usize, null), try pipe.read(std.testing.io, input, &bytes));
+    try output.writeStreamingAll(std.testing.io, "output");
+    const got = (try pipe.read(std.testing.io, input, &bytes)).?;
+    try std.testing.expectEqualStrings("output", bytes[0..got]);
+    output.close(std.testing.io);
+    output_open = false;
+    try std.testing.expectEqual(@as(?usize, 0), try pipe.read(std.testing.io, input, &bytes));
 }

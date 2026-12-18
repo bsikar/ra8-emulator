@@ -8,9 +8,11 @@ pub const app_dirs = @import("app_dirs.zig");
 pub const board_profile = @import("board_profile.zig");
 pub const build = @import("build/root.zig");
 pub const console = @import("console.zig");
+pub const custodian = @import("custodian/root.zig");
 pub const disk_file = @import("disk_file.zig");
 pub const folder = @import("folder.zig");
 pub const history = @import("history/root.zig");
+pub const metrics = @import("metrics/metrics.zig");
 pub const pipe = @import("camera/pipe/pipe.zig");
 pub const pipe_pair = @import("pipe_pair.zig");
 pub const profiles = @import("profiles.zig");
@@ -22,6 +24,8 @@ pub const sock = @import("sock/sock.zig");
 pub const socket_flags = @import("socket_flags.zig");
 pub const stops = @import("stops.zig");
 pub const tape_dir = @import("tape_dir.zig");
+pub const target_lease = @import("target_lease.zig");
+pub const targets = @import("targets.zig");
 pub const toolchain = @import("toolchain/root.zig");
 pub const win32 = @import("win32.zig");
 pub const worker = @import("worker.zig");
@@ -57,13 +61,38 @@ pub const camera = struct {
     pub const webcam = @import("camera/webcam/webcam.zig");
     pub const y4m = @import("camera/y4m/header.zig");
     pub const y4m_frame = @import("camera/y4m/frame.zig");
+
+    test {
+        _ = av_delegate;
+        _ = av_frame;
+        _ = av_info_plist;
+        _ = av_objc;
+        _ = av_permission;
+        _ = av_session;
+        _ = bmp;
+        _ = consent;
+        _ = decoded;
+        _ = device;
+        _ = image_file;
+        _ = mf;
+        _ = mf_com;
+        _ = mf_open;
+        _ = negotiate;
+        _ = pipe_frame;
+        _ = pipe_input;
+        _ = png;
+        _ = ppm;
+        _ = privacy;
+        _ = source_open;
+        _ = source_spec;
+        _ = stream;
+        _ = v4l2;
+        _ = video_file;
+        _ = webcam;
+        _ = y4m;
+        _ = y4m_frame;
+    }
 };
-
-pub const metrics = @import("metrics/metrics.zig");
-
-pub const custodian = @import("custodian/root.zig");
-pub const target_lease = @import("target_lease.zig");
-pub const targets = @import("targets.zig");
 
 /// Probe-host framing, OS/probe transport matrix, and `RA8PH2` per-frame HMAC (RA8EMU-1288).
 pub const probe_host = struct {
@@ -71,6 +100,13 @@ pub const probe_host = struct {
     pub const lease_token = @import("probe_host/lease_token.zig");
     pub const matrix = @import("probe_host/matrix.zig");
     pub const wire = @import("probe_host/wire.zig");
+
+    test {
+        _ = auth;
+        _ = lease_token;
+        _ = matrix;
+        _ = wire;
+    }
 };
 
 /// Onboard SEGGER J-Link discovery, identity, and serial capture by USB serial (RA8EMU-1287/1288).
@@ -89,4 +125,53 @@ pub const jlink = struct {
     pub const uart_linux = @import("jlink/uart/linux.zig");
     pub const uart_macos = @import("jlink/uart/macos.zig");
     pub const uart_windows = @import("jlink/uart/windows.zig");
+
+    test {
+        _ = commander;
+        _ = elf_image;
+        _ = emu_list;
+        _ = identity;
+        _ = memprobe;
+        _ = run;
+        _ = serial;
+        _ = serial_linux;
+        _ = serial_macos;
+        _ = serial_windows;
+        _ = uart;
+        _ = uart_linux;
+        _ = uart_macos;
+        _ = uart_windows;
+    }
 };
+
+test {
+    _ = app_dirs;
+    _ = board_profile;
+    _ = build;
+    _ = camera;
+    _ = console;
+    _ = custodian;
+    _ = disk_file;
+    _ = folder;
+    _ = history;
+    _ = jlink;
+    _ = metrics;
+    _ = pipe;
+    _ = pipe_pair;
+    _ = probe_host;
+    _ = profiles;
+    _ = project;
+    _ = read;
+    _ = session_files;
+    _ = shell;
+    _ = sock;
+    _ = socket_flags;
+    _ = stops;
+    _ = tape_dir;
+    _ = target_lease;
+    _ = targets;
+    _ = toolchain;
+    _ = win32;
+    _ = worker;
+    _ = workspace;
+}

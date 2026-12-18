@@ -9,8 +9,11 @@ const std = @import("std");
 const Board = @import("ra8_board").board.Board;
 const board_leds = @import("ra8_session").board.leds;
 const board_view = @import("ra8_render").board_view;
+const cli = @import("cli.zig");
 const eink = @import("ra8_components").eink;
 const png = @import("ra8_render").png;
+const ra8_board = @import("ra8_board");
+const ra8_components = @import("ra8_components");
 
 /// The panel's size, the size of the view that was written, and whether
 /// the GLCDC gave a frame (when it did not, the panel is drawn dark).
@@ -18,7 +21,7 @@ pub const Saved = struct { width: u32, height: u32, view: board_view.Size, frame
 
 /// A panel has no transparency: what reaches the glass is the colour, so
 /// every pixel goes out opaque. `rgba` holds four bytes per pixel.
-pub fn opaqueRgba(pixels: []const u32, rgba: []u8) png.Error!void {
+fn opaqueRgba(pixels: []const u32, rgba: []u8) png.Error!void {
     try png.fromArgb(pixels, rgba);
     var at: usize = 3;
     while (at < rgba.len) : (at += png.bytes_per_pixel) {
@@ -147,4 +150,194 @@ pub fn report(out: anytype, io: std.Io, board: *Board, path: ?[]const u8, panel_
     try out.print("frame-out: {d}x{d} panel on a {d}x{d} board view written to {s}\n", .{
         saved.width, saved.height, saved.view.width, saved.view.height, target,
     });
+}
+
+test "a saved frame goes out opaque whatever alpha the mixer left" {
+    const pixels = [_]u32{ 0x0012_3456, 0x80AB_CDEF };
+    var rgba: [8]u8 = undefined;
+    try opaqueRgba(&pixels, &rgba);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x12, 0x34, 0x56, 0xFF, 0xAB, 0xCD, 0xEF, 0xFF }, &rgba);
+}
+
+test "--frame-out takes a path and is off by default" {
+    try std.testing.expectEqual(@as(?[]const u8, null), (try cli.parse(&[_][]const u8{ "emu", "a.elf" })).frame_out);
+    const given = try cli.parse(&[_][]const u8{ "emu", "a.elf", "--frame-out", "panel.png" });
+    try std.testing.expectEqualStrings("panel.png", given.frame_out.?);
+    try std.testing.expectError(error.MissingValue, cli.parse(&[_][]const u8{ "emu", "a.elf", "--frame-out" }));
+    const panel_only = try cli.parse(&[_][]const u8{ "emu", "a.elf", "--panel-only" });
+    try std.testing.expect(panel_only.panel_only);
+}
+
+test "--eink-log takes a path and is off by default" {
+    try std.testing.expectEqual(@as(?[]const u8, null), (try cli.parse(&[_][]const u8{
+        "emu",
+        "a.elf",
+    })).frames.eink_log);
+    const given = try cli.parse(&[_][]const u8{ "emu", "a.elf", "--eink-log", "refresh.jsonl" });
+    try std.testing.expectEqualStrings("refresh.jsonl", given.frames.eink_log.?);
+    try std.testing.expectError(error.MissingValue, cli.parse(&[_][]const u8{ "emu", "a.elf", "--eink-log" }));
+}
+
+test "no path means no line and no file" {
+    var buffer: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buffer.deinit();
+    try report(&buffer.writer, std.testing.io, undefined, null, false);
+    try std.testing.expectEqual(@as(usize, 0), buffer.written().len);
+}
+
+test "a run with no panel frame still writes the board view with its LEDs" {
+    var board = ra8_board.board.Board.init(std.testing.allocator);
+    defer board.deinit();
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const root = try dir.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(root);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ root, "view.png" });
+    defer std.testing.allocator.free(path);
+    var buffer: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buffer.deinit();
+    try report(&buffer.writer, std.testing.io, &board, path, false);
+    try std.testing.expect(
+        std.mem.startsWith(u8, buffer.written(), "frame-out: no panel frame, the LEDs on a 1056x664 board view"),
+    );
+    var magic: [8]u8 = undefined;
+    var view = try dir.dir.openFile(std.testing.io, "view.png", .{});
+    defer view.close(std.testing.io);
+    _ = try view.readPositionalAll(std.testing.io, &magic, 0);
+    try std.testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", &magic);
+}
+
+test "--panel-only writes the dark fallback panel at its own size" {
+    var board = ra8_board.board.Board.init(std.testing.allocator);
+    defer board.deinit();
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const root = try dir.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(root);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ root, "panel.png" });
+    defer std.testing.allocator.free(path);
+    const saved = try save(std.testing.allocator, std.testing.io, &board, path, true);
+    try std.testing.expect(!saved.frame);
+    try std.testing.expectEqual(@as(u32, 1024), saved.view.width);
+    try std.testing.expectEqual(@as(u32, 600), saved.view.height);
+    try std.testing.expectEqual(saved.width, saved.view.width);
+    try std.testing.expectEqual(saved.height, saved.view.height);
+    var file = try dir.dir.openFile(std.testing.io, "panel.png", .{});
+    defer file.close(std.testing.io);
+    var header: [24]u8 = undefined;
+    _ = try file.readPositionalAll(std.testing.io, &header, 0);
+    try std.testing.expectEqualSlices(u8, "\x89PNG\r\n\x1a\n", header[0..8]);
+    try std.testing.expectEqual(@as(u32, 1024), std.mem.readInt(u32, header[16..20], .big));
+    try std.testing.expectEqual(@as(u32, 600), std.mem.readInt(u32, header[20..24], .big));
+}
+
+test "attached e-ink frame-out writes the refreshed glass as grey PNG pixels" {
+    const proto = ra8_components.eink.wire;
+    var board = ra8_board.board.Board.init(std.testing.allocator);
+    defer board.deinit();
+    board.asks.attached_eink = &board.panel;
+    board.panel.planes.resize(.{ .width = 128, .height = 128 });
+
+    const panel = board.asks.attached_eink.?;
+    word(panel, proto.preamble.command);
+    word(panel, @backingInt(proto.Command.load_area));
+    for ([_]u16{ 0x0030, 0, 0, 2, 1, 0x2211 }) |value| {
+        word(panel, proto.preamble.write);
+        word(panel, value);
+    }
+    word(panel, proto.preamble.command);
+    word(panel, @backingInt(proto.Command.display_area));
+    for ([_]u16{ 0, 0, 2, 1, 2 }) |value| {
+        word(panel, proto.preamble.write);
+        word(panel, value);
+    }
+
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const root = try dir.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(root);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ root, "eink.png" });
+    defer std.testing.allocator.free(path);
+    const saved = try save(std.testing.allocator, std.testing.io, &board, path, false);
+    try std.testing.expect(saved.frame);
+    try std.testing.expectEqual(@as(u32, 128), saved.width);
+
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(
+        std.testing.io,
+        path,
+        std.testing.allocator,
+        .limited(1024 * 1024),
+    );
+    defer std.testing.allocator.free(bytes);
+    try std.testing.expectEqualSlices(u8, &png.signature, bytes[0..8]);
+    const idat_len = std.mem.readInt(u32, bytes[33..37], .big);
+    try std.testing.expectEqualStrings("IDAT", bytes[37..41]);
+    var compressed: std.Io.Reader = .fixed(bytes[41 .. 41 + idat_len]);
+    var raw: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer raw.deinit();
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var inflate: std.compress.flate.Decompress = .init(&compressed, .zlib, &window);
+    _ = try inflate.reader.streamRemaining(&raw.writer);
+    try std.testing.expectEqual(@as(u8, 0), raw.written()[0]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{
+        0x11,
+        0x11,
+        0x11,
+        0xFF,
+        0x22,
+        0x22,
+        0x22,
+        0xFF,
+    }, raw.written()[1..9]);
+}
+
+fn word(panel: anytype, value: u16) void {
+    _ = panel.exchange(@intCast(value >> 8));
+    _ = panel.exchange(@intCast(value & 0xFF));
+}
+
+test "with no attach and no GLCDC frame, frame-out saves the board's refreshed e-ink glass" {
+    const proto = ra8_components.eink.wire;
+    var board = ra8_board.board.Board.init(std.testing.allocator);
+    defer board.deinit();
+    board.panel.planes.resize(.{ .width = 16, .height = 8 });
+    const panel = &board.panel;
+    word(panel, proto.preamble.command);
+    word(panel, @backingInt(proto.Command.load_area));
+    for ([_]u16{ 0x0030, 0, 0, 2, 1, 0x2211 }) |value| {
+        word(panel, proto.preamble.write);
+        word(panel, value);
+    }
+    word(panel, proto.preamble.command);
+    word(panel, @backingInt(proto.Command.display_area));
+    for ([_]u16{ 0, 0, 2, 1, 2 }) |value| {
+        word(panel, proto.preamble.write);
+        word(panel, value);
+    }
+
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const root = try dir.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(root);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ root, "board_eink.png" });
+    defer std.testing.allocator.free(path);
+    const saved = try save(std.testing.allocator, std.testing.io, &board, path, false);
+    try std.testing.expect(saved.eink);
+    try std.testing.expect(saved.frame);
+    try std.testing.expectEqual(@as(u32, 16), saved.width);
+    try std.testing.expectEqual(@as(u32, 8), saved.height);
+}
+
+test "an unrefreshed board panel leaves frame-out on the board view" {
+    var board = ra8_board.board.Board.init(std.testing.allocator);
+    defer board.deinit();
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const root = try dir.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(root);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ root, "view.png" });
+    defer std.testing.allocator.free(path);
+    const saved = try save(std.testing.allocator, std.testing.io, &board, path, false);
+    try std.testing.expect(!saved.eink);
+    try std.testing.expect(!saved.frame);
 }

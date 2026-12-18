@@ -1,6 +1,8 @@
 //! The locals wire messages (RA8EMU-805). Split out of the protocol
 //! vocabulary file so the file stays small; rpc.zig re-exports these under
 //! the same names.
+const std = @import("std");
+
 const proto = @import("rpc.zig");
 
 /// A function's locals at a stopped core (RA8EMU-805): `count` rows in
@@ -47,3 +49,21 @@ pub const local_type_cap = 40;
 /// One row's widest encoding plus the length byte before it.
 pub const local_row_bytes = 1 + local_name_cap + 4 + local_type_cap + 4 + 4 + 1 + 8 + 8;
 pub const locals_bytes = locals_rows * local_row_bytes;
+
+const locals_wire = @This();
+
+test "locals_wire constants and codec round-trip" {
+    try std.testing.expectEqual(@as(usize, 32), locals_wire.locals_rows);
+    const row: proto.LocalRow = .{
+        .name = "counter",
+        .type_name = "uint32_t",
+        .size = 4,
+        .where_kind = locals_wire.where_kinds.frame,
+        .where_a = 8,
+        .where_b = 0,
+    };
+    var buf: [256]u8 = undefined;
+    const encoded = try proto.encode(proto.LocalRow, row, &buf);
+    const decoded = try proto.decode(proto.LocalRow, encoded);
+    try std.testing.expectEqualDeep(row, decoded);
+}

@@ -1,13 +1,15 @@
 //! Resolve a session's immediate directories and files without traversing
 //! links. Capabilities do not grant access to lifecycle marker files.
-const intent = @import("move/intent.zig");
-const move = @import("move/root.zig");
-
 const std = @import("std");
 
+const fixture = @import("test_fixture.zig");
+const intent = @import("move/intent.zig");
 const layout = @import("layout.zig");
+const move = @import("move/root.zig");
 const name = @import("name.zig");
+const receipt = @import("move/receipt.zig");
 const Session = @import("session.zig").Session;
+const test_session = @import("session.zig");
 
 pub fn leaf(space: layout.Space, text: []const u8) ![]const u8 {
     _ = try name.component(text);
@@ -44,4 +46,25 @@ pub fn area(session: *const Session, space: layout.Space) !std.Io.Dir {
 pub fn regular(io: std.Io, dir: std.Io.Dir, text: []const u8) !void {
     const stat = try dir.statFile(io, text, .{ .follow_symlinks = false });
     if (stat.kind != .file) return error.OutsideRoot;
+}
+
+const paths = @This();
+
+test "host lifecycle path capabilities reserve top markers and require real directories" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('7');
+    try std.testing.expectError(error.Reserved, paths.leaf(.top, "kept"));
+    try std.testing.expectEqualStrings("root.bin", try paths.leaf(.top, "root.bin"));
+    {
+        var objects = try sess.dir.openDir(fixture.io, "objects", .{});
+        defer objects.close(fixture.io);
+        for ([_][]const u8{ receipt.origin, receipt.ready }) |marker| {
+            objects.deleteFile(fixture.io, marker) catch |err| if (err != error.FileNotFound) return err;
+        }
+    }
+    try sess.dir.deleteDir(fixture.io, "objects");
+    try sess.dir.writeFile(fixture.io, .{ .sub_path = "objects", .data = "wrong kind" });
+    try std.testing.expectError(error.OutsideRoot, paths.area(&sess, .objects));
+    try std.testing.expectEqual(test_session.Outcome.deleted, try sess.close(null, .stay));
 }

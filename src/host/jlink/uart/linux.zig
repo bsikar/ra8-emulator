@@ -29,3 +29,12 @@ pub fn matches(name: []const u8, serial: u64) bool {
     const tail = std.fmt.bufPrint(&wanted, "_{s}-if00", .{emu_list.format(serial, &digits)}) catch return false;
     return std.mem.endsWith(u8, name, tail);
 }
+
+const linux = @This();
+
+test "Linux serial-by-id matcher binds only the CDC interface of the exact J-Link serial" {
+    try std.testing.expect(linux.matches("usb-SEGGER_J-Link_OB-RA4M2_001083322193-if00", 1083322193));
+    try std.testing.expect(!linux.matches("usb-SEGGER_J-Link_OB-RA4M2_001083322193-if02", 1083322193));
+    try std.testing.expect(!linux.matches("usb-SEGGER_J-Link_OB-RA4M2_001088957027-if00", 1083322193));
+    try std.testing.expect(!linux.matches("usb-FTDI_FT232R_001083322193-if00", 1083322193));
+}

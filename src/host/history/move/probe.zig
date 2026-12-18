@@ -1,6 +1,8 @@
 //! Per-operation fault/kill observation. Null in ordinary callers.
 const std = @import("std");
 
+const f = @import("../test_fixture.zig");
+
 pub const Phase = enum {
     native_before,
     native_moved,
@@ -29,4 +31,41 @@ pub fn reach(
     to: []const u8,
 ) !void {
     if (probe) |hook| try hook.reached(hook.context, phase, source, from, target, to);
+}
+
+const self_mod = @This();
+
+test "host move observation propagates an injected interruption to its caller" {
+    var fixture = try f.Fixture.init();
+    defer fixture.deinit();
+    var observed = false;
+    const callback = struct {
+        fn reached(
+            context: *anyopaque,
+            phase: self_mod.Phase,
+            _: std.Io.Dir,
+            _: []const u8,
+            _: std.Io.Dir,
+            _: []const u8,
+        ) !void {
+            const seen: *bool = @ptrCast(@alignCast(context));
+            seen.* = phase == .file_linked;
+            return error.OwnedInterruption;
+        }
+    };
+    try std.testing.expectError(
+        error.OwnedInterruption,
+        self_mod.reach(
+            .{
+                .context = &observed,
+                .reached = callback.reached,
+            },
+            .file_linked,
+            fixture.cache.dir,
+            "source",
+            fixture.kept.dir,
+            "target",
+        ),
+    );
+    try std.testing.expect(observed);
 }

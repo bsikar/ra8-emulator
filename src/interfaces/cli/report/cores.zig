@@ -1,11 +1,15 @@
 //! The cross-core part of the end-of-run report: what went through the IPC
 //! mailbox, what the other core was supposed to hear about, and what the
 //! core's own MPU was asked to protect.
+const std = @import("std");
+
 const Board = @import("ra8_board").board.Board;
 const cpu_ctrl = @import("ra8_chip").periph.cpu_ctrl;
 const ipc = @import("ra8_chip").periph.ipc;
 const ipc_attr = @import("ra8_chip").periph.ipc.attr;
 const mpu = @import("ra8_chip").periph.mpu;
+const ra8_chip = @import("ra8_chip");
+const report_run = @import("run.zig");
 const sau = @import("ra8_chip").periph.sau;
 const second_core = @import("ra8_chip").core.second.core;
 const sync = @import("ra8_chip").periph.ipc.sync;
@@ -328,4 +332,40 @@ pub fn cpu1(out: Writer, second: ?*const second_core.Second) !void {
     // Under its own name, because this is a second map rather than more
     // detail about CPU0's. Silent on a core that never programmed one.
     try partitionsOf(out, "CPU1 SAU", &other.partitions);
+}
+
+const Second = ra8_chip.core.second.core.Second;
+
+/// Through a real file, because the SAU half of the report writes to a
+/// file writer rather than any writer.
+fn reported(second: *const Second, buffer: []u8) ![]const u8 {
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const file = try dir.dir.createFile(std.testing.io, "report.txt", .{ .read = true });
+    defer file.close(std.testing.io);
+    var held: [512]u8 = undefined;
+    var writer = file.writer(std.testing.io, &held);
+    try report_run.cpu1(&writer.interface, second);
+    try writer.interface.flush();
+    return buffer[0..try file.readPositionalAll(std.testing.io, buffer, 0)];
+}
+
+test "the report says how often CPU1 parked in WFE and what woke it" {
+    var second: Second = .{};
+    second.state.wait.parks = 3;
+    second.state.wait.wakes = .{ .interrupt = 1, .event = 1, .spurious = 1 };
+    var buffer: [1024]u8 = undefined;
+    const text = try reported(&second, &buffer);
+    try std.testing.expect(std.mem.indexOf(
+        u8,
+        text,
+        "CPU1: parked in WFE 3 time(s), woken 1 by an exception, 1 by SEV, 1 spuriously\n",
+    ) != null);
+}
+
+test "a CPU1 that never waited reports no parking line" {
+    const second: Second = .{};
+    var buffer: [1024]u8 = undefined;
+    const text = try reported(&second, &buffer);
+    try std.testing.expect(std.mem.indexOf(u8, text, "parked in WFE") == null);
 }

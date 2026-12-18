@@ -4,9 +4,11 @@
 //! `owner.lock`, never anything written here.
 const std = @import("std");
 
+const fixture = @import("test_fixture.zig");
 const layout = @import("layout.zig");
 const machine = @import("machine.zig");
 const metadata = @import("metadata.zig");
+const test_session = @import("session.zig");
 
 pub const max_bytes = 2048;
 
@@ -90,4 +92,46 @@ fn decimal(text: []const u8, signed: bool) bool {
 fn lineSafe(text: []const u8) bool {
     for (text) |byte| if (byte < 32 or byte == 127) return false;
     return true;
+}
+
+const owner = @This();
+
+test "host lifecycle owner records roundtrip and reject record injection" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('6');
+    const record: owner.Record = .{ .host = "fixture-host", .pid = 17, .boot = "boot-1", .started_s = 99 };
+    try sess.dir.deleteFile(fixture.io, layout.files.owner);
+    try owner.write(fixture.io, sess.dir, record);
+    try owner.write(fixture.io, sess.dir, record);
+    try std.testing.expectError(error.BadMetadata, owner.write(fixture.io, sess.dir, .{ .host = "different" }));
+    var buffer: [owner.max_bytes]u8 = undefined;
+    const actual = try owner.read(fixture.io, sess.dir, &buffer);
+    try std.testing.expectEqualStrings(record.host, actual.host);
+    try std.testing.expectEqualStrings(record.boot, actual.boot);
+    try std.testing.expectEqual(record.pid, actual.pid);
+    try std.testing.expectEqual(record.started_s, actual.started_s);
+    try std.testing.expectError(error.BadOwner, owner.write(fixture.io, sess.dir, .{ .host = "x\nhost=attacker" }));
+    try std.testing.expectError(error.BadOwner, owner.write(fixture.io, sess.dir, .{ .host = "" }));
+    var native: owner.Self = .{};
+    try sess.dir.deleteFile(fixture.io, layout.files.owner);
+    try owner.write(fixture.io, sess.dir, native.record(fixture.io));
+    try std.testing.expectEqual(test_session.Outcome.deleted, try sess.close(null, .stay));
+}
+
+test "host lifecycle malformed truncated and conflicting owner grammar never authorizes ownership" {
+    const bad = [_][]const u8{
+        "ra8-history-test_session 1\nhost=local\nhost=other\npid=1\nboot=x\nstarted=1\n",
+        "ra8-history-test_session 1\nhost=local\npid=bad\nboot=x\nstarted=1\n",
+        "ra8-history-test_session 1\nhost=local\npid=1\nboot=x\nstarted=1",
+        "ra8-history-test_session 1\nhost=local\npid=1\nboot=x\n",
+        "ra8-history-test_session 1\nhost=local\npid=1\nboot=x\nstarted=1\nunknown=x\n",
+        "ra8-history-test_session 1\nhost=local\npid=+1\nboot=x\nstarted=1\n",
+        "ra8-history-test_session 1\nhost=local\npid=1_0\nboot=x\nstarted=1\n",
+        "ra8-history-test_session 1\nhost=local\npid=1\nboot=x\nstarted=no\n",
+        "ra8-history-test_session 1\nhost=\npid=1\nboot=x\nstarted=1\n",
+    };
+    for (bad) |text| {
+        try std.testing.expectError(error.Unmarked, owner.parse(text));
+    }
 }

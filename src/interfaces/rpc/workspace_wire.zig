@@ -1,7 +1,10 @@
 //! Workspace RPC contract. All paths are relative to the configured root.
+const std = @import("std");
+
 const rpc_wire = @import("ra8_rpc_wire");
 
 const host = @import("ra8_host").workspace;
+const session_rpc = @import("session/rpc.zig");
 
 pub const capability: u32 = 1 << 16;
 pub const changed_topic: u16 = 0x0180;
@@ -208,3 +211,55 @@ pub const codes = struct {
     pub const invalid_pattern: u16 = 0x0159;
     pub const not_empty: u16 = 0x015a;
 };
+
+test "workspace version tokens preserve identity and reject malformed encodings" {
+    var bytes: [version_bytes]u8 = undefined;
+    const expected: Version = .{ .kind = .file, .size = 23, .modified_ns = -45, .identity = 67 };
+    const token = try encodeVersion(expected, &bytes);
+    try std.testing.expectEqual(@as(usize, 25), token.len);
+    try std.testing.expect(expected.same(try decodeVersion(token)));
+    try std.testing.expectError(error.Truncated, decodeVersion(token[0..24]));
+    var encoded: [512]u8 = undefined;
+    const request = try session_rpc.encode(
+        Write,
+        .{ .path = "src/main.zig", .expected = token, .bytes = "edited" },
+        &encoded,
+    );
+    const decoded = try session_rpc.decode(Write, request);
+    try std.testing.expectEqualStrings("src/main.zig", decoded.path);
+    try std.testing.expectEqualStrings("edited", decoded.bytes);
+    try std.testing.expect(expected.same(try decodeVersion(decoded.expected)));
+}
+
+test "workspace lifecycle wire requests and replies round-trip cleanly" {
+    var encoded: [1024]u8 = undefined;
+    const create_req = try session_rpc.encode(Create, .{
+        .id = "ws:demo",
+        .name = "Demo Project",
+        .root = "~/work/demo",
+        .preset = "ra8d2",
+        .artifact = "build/demo.elf",
+    }, &encoded);
+    const decoded_create = try session_rpc.decode(Create, create_req);
+    try std.testing.expectEqualStrings("ws:demo", decoded_create.id);
+    try std.testing.expectEqualStrings("Demo Project", decoded_create.name);
+    try std.testing.expectEqualStrings("~/work/demo", decoded_create.root);
+    try std.testing.expectEqualStrings("ra8d2", decoded_create.preset);
+    try std.testing.expectEqualStrings("build/demo.elf", decoded_create.artifact);
+
+    const info_reply = try session_rpc.encode(Info, .{
+        .attached = 1,
+        .id = "ws:demo",
+        .name = "Demo Project",
+        .root = "/tmp/demo",
+        .preset = "ra8d2",
+        .artifact = "",
+        .created_ns = 100,
+        .updated_ns = 200,
+    }, &encoded);
+    const decoded_info = try session_rpc.decode(Info, info_reply);
+    try std.testing.expectEqual(@as(u8, 1), decoded_info.attached);
+    try std.testing.expectEqualStrings("/tmp/demo", decoded_info.root);
+    try std.testing.expectEqual(@as(i64, 100), decoded_info.created_ns);
+    try std.testing.expectEqual(@as(i64, 200), decoded_info.updated_ns);
+}

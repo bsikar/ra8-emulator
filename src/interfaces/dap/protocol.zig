@@ -55,3 +55,10 @@ pub fn event(allocator: std.mem.Allocator, out: *std.Io.Writer, seq: u32, name: 
     try quote(&json.writer, .{ .seq = seq, .type = "event", .event = name, .body = body });
     try framing.write(out, json.written());
 }
+
+test "JSON access rejects wrong types and out-of-range request numbers" {
+    try std.testing.expectError(error.InvalidArguments, number(.{ .integer = -1 }));
+    try std.testing.expectError(error.InvalidArguments, number(.{ .integer = 0x1_0000_0000 }));
+    try std.testing.expectError(error.InvalidArguments, text(.null));
+    try std.testing.expectEqual(@as(u32, 1), try number(.{ .integer = 1 }));
+}

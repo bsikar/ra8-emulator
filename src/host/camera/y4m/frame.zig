@@ -5,6 +5,8 @@
 //! inverse of the YUV422 the converter hands the firmware. Chroma is
 //! sampled at the pixel's own position, so 4:2:0 and 4:2:2 repeat each
 //! chroma sample over the luma it covers.
+const std = @import("std");
+
 const decoded = @import("../decoded_image.zig");
 const header = @import("header.zig");
 
@@ -48,4 +50,35 @@ pub fn rgb(luma: u8, u: u8, v: u8) decoded.Rgb {
 
 fn clamp(value: i32) u8 {
     return @intCast(@max(0, @min(255, value)));
+}
+
+const yuv = @This();
+const y4m = header;
+
+test "studio black, white and red come back as full-range RGB" {
+    try std.testing.expectEqual([3]u8{ 0, 0, 0 }, yuv.rgb(16, 128, 128));
+    try std.testing.expectEqual([3]u8{ 255, 255, 255 }, yuv.rgb(235, 128, 128));
+    try std.testing.expectEqual([3]u8{ 255, 0, 0 }, yuv.rgb(81, 90, 240));
+}
+
+test "a 4:2:0 frame shares one chroma sample over each 2x2 block" {
+    const header_val = try y4m.parse("YUV4MPEG2 W2 H2 C420");
+    const planes = [_]u8{ 81, 81, 81, 81, 90, 240 };
+    var out: [12]u8 = undefined;
+    yuv.toRgb(header_val, &planes, &out);
+    for (0..4) |i| {
+        try std.testing.expectEqual([3]u8{ 255, 0, 0 }, out[i * 3 ..][0..3].*);
+    }
+}
+test "a mono frame is grey, a 4:4:4 frame has chroma per pixel" {
+    const mono = try y4m.parse("YUV4MPEG2 W2 H1 Cmono");
+    var grey: [6]u8 = undefined;
+    yuv.toRgb(mono, &[_]u8{ 16, 235 }, &grey);
+    try std.testing.expectEqual([3]u8{ 0, 0, 0 }, grey[0..3].*);
+    try std.testing.expectEqual([3]u8{ 255, 255, 255 }, grey[3..6].*);
+    const full = try y4m.parse("YUV4MPEG2 W2 H1 C444");
+    var colour: [6]u8 = undefined;
+    yuv.toRgb(full, &[_]u8{ 81, 235, 90, 128, 240, 128 }, &colour);
+    try std.testing.expectEqual([3]u8{ 255, 0, 0 }, colour[0..3].*);
+    try std.testing.expectEqual([3]u8{ 255, 255, 255 }, colour[3..6].*);
 }

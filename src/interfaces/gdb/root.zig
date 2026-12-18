@@ -3,3 +3,7 @@
 //! RA8EMU-A-2). It imports the session, the chip (the ITM console and the
 //! DWT and DCB units it reads) and the host.
 pub const rsp = @import("rsp/rsp.zig");
+
+test {
+    _ = rsp;
+}

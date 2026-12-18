@@ -1,15 +1,17 @@
 //! Borrowed authorities held by a lifecycle caller throughout relocation.
-const lease_api = @import("../lease.zig");
-const machine_api = @import("../machine.zig");
-const metadata = @import("../metadata.zig");
-const name = @import("../name.zig");
-const owner_api = @import("../owner.zig");
-
+const builtin = @import("builtin");
 const std = @import("std");
 
 const Base = @import("../base.zig").Base;
 const file = @import("file.zig");
+const fixture = @import("../test_fixture.zig");
 const layout = @import("../layout.zig");
+const lease_api = @import("../lease.zig");
+const lock = @import("../lock.zig");
+const machine_api = @import("../machine.zig");
+const metadata = @import("../metadata.zig");
+const name = @import("../name.zig");
+const owner_api = @import("../owner.zig");
 
 pub const Context = struct {
     source: *const Base,
@@ -87,3 +89,54 @@ pub const Context = struct {
         };
     }
 };
+
+const self_mod = @This();
+
+test "native context requires the actual named gate and source lease" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var session = try f.create('a');
+    defer fixture.Fixture.abandon(&session);
+    var gate = try f.cache.gate(.exclusive);
+    defer gate.release();
+    const ctx: self_mod.Context = .{
+        .source = &f.cache,
+        .target = &f.cache,
+        .authorities = &.{ gate.file, session.lock },
+    };
+    try ctx.validate(&session.id);
+    const wrong: self_mod.Context = .{
+        .source = &f.cache,
+        .target = &f.cache,
+        .authorities = &.{ gate.file, gate.file },
+    };
+    try std.testing.expectError(error.MissingAuthority, wrong.validate(&session.id));
+    const absent: self_mod.Context = .{ .source = &f.cache, .target = &f.cache, .authorities = &.{} };
+    try std.testing.expectError(error.MissingAuthority, absent.validate(&session.id));
+    var target_gate = try f.kept.gate(.exclusive);
+    defer target_gate.release();
+    const target_lease = try lock.create(fixture.io, f.kept.dir, &session.id);
+    defer target_lease.close(fixture.io);
+    const incomplete: self_mod.Context = .{
+        .source = &f.cache,
+        .target = &f.kept,
+        .authorities = &.{
+            gate.file,
+            target_gate.file,
+            session.lock,
+        },
+    };
+    try std.testing.expectError(error.MissingAuthority, incomplete.validate(&session.id));
+    const complete: self_mod.Context = .{
+        .source = &f.cache,
+        .target = &f.kept,
+        .authorities = &.{
+            gate.file,
+            target_gate.file,
+            session.lock,
+            target_lease,
+        },
+    };
+    try complete.validate(&session.id);
+}

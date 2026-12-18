@@ -2,10 +2,10 @@
 const std = @import("std");
 
 /// RFC 6455 magic GUID for Sec-WebSocket-Accept computation (§1.3).
-pub const rfc6455_guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const rfc6455_guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 /// Maximum length of Sec-WebSocket-Key allowed (standard Base64 key is 24 bytes).
-pub const max_key_len: usize = 64;
+const max_key_len: usize = 64;
 
 /// Length of computed Sec-WebSocket-Accept string (28 bytes).
 pub const accept_len: usize = std.base64.standard.Encoder.calcSize(std.crypto.hash.Sha1.digest_length);
@@ -64,7 +64,7 @@ pub fn isHttpUpgrade(bytes: []const u8) bool {
 
 /// Checks if an Origin header is permitted.
 /// Accepts null/empty (non-browser clients), localhost, and 127.0.0.1 on any port.
-pub fn isOriginAllowed(origin: ?[]const u8) bool {
+fn isOriginAllowed(origin: ?[]const u8) bool {
     const org = origin orelse return true;
     if (org.len == 0 or std.mem.eql(u8, org, "null")) return true;
 
@@ -87,7 +87,7 @@ pub fn isOriginAllowed(origin: ?[]const u8) bool {
 pub const isAllowedOrigin = isOriginAllowed;
 
 /// Checks if a comma/space-separated header value contains `token` (case-insensitive).
-pub fn containsTokenIgnoreCase(header_val: []const u8, token: []const u8) bool {
+fn containsTokenIgnoreCase(header_val: []const u8, token: []const u8) bool {
     var it = std.mem.tokenizeAny(u8, header_val, ", \t\r\n");
     while (it.next()) |part| {
         if (std.ascii.eqlIgnoreCase(part, token)) return true;
@@ -245,4 +245,155 @@ pub fn formatErrorResponse(status_code: u16, status_text: []const u8, out: []u8)
         "HTTP/1.1 {d} {s}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
         .{ status_code, status_text },
     );
+}
+
+const ws_handshake = @This();
+
+test "ws_handshake auto-detection detects HTTP GET vs raw TCP RPC" {
+    try std.testing.expect(ws_handshake.isHttpUpgrade("GET / HTTP/1.1\r\n"));
+    try std.testing.expect(ws_handshake.isHttpUpgrade("GET /ws HTTP/1.1\r\n"));
+    // Raw TCP RPC hello starts with 0x0A 0x00 0x00 0x00 0x01 0x00 'R' 'A' '8' 'R'
+    const raw_hello = [_]u8{ 0x0A, 0x00, 0x00, 0x00, 0x01, 0x00, 0x52, 0x38, 0x41, 0x52 };
+    try std.testing.expect(!ws_handshake.isHttpUpgrade(&raw_hello));
+    try std.testing.expect(!ws_handshake.isHttpUpgrade("POST / HTTP/1.1\r\n"));
+    try std.testing.expect(!ws_handshake.isHttpUpgrade(""));
+}
+
+test "ws_handshake parses valid RFC 6455 upgrade request" {
+    const req_text =
+        "GET /ws HTTP/1.1\r\n" ++
+        "Host: localhost:8080\r\n" ++
+        "Upgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\n" ++
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Origin: http://localhost:4200\r\n" ++
+        "Sec-WebSocket-Version: 13\r\n" ++
+        "\r\n";
+
+    const req = try ws_handshake.parseRequest(req_text);
+    try std.testing.expectEqualStrings("/ws", req.path);
+    try std.testing.expectEqualStrings("dGhlIHNhbXBsZSBub25jZQ==", req.key);
+    try std.testing.expectEqualStrings("http://localhost:4200", req.origin.?);
+    try std.testing.expect(req.is_websocket);
+    try std.testing.expect(req.connection_upgrade);
+    try std.testing.expect(req.version_13);
+}
+
+test "ws_handshake computes canonical RFC 6455 Sec-WebSocket-Accept" {
+    var accept: [ws_handshake.accept_len]u8 = undefined;
+    ws_handshake.computeAccept("dGhlIHNhbXBsZSBub25jZQ==", &accept);
+    try std.testing.expectEqualStrings("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", &accept);
+}
+
+test "ws_handshake formats HTTP 101 Switching Protocols response" {
+    var accept: [ws_handshake.accept_len]u8 = undefined;
+    ws_handshake.computeAccept("dGhlIHNhbXBsZSBub25jZQ==", &accept);
+
+    var resp_buf: [ws_handshake.response_buf_size]u8 = undefined;
+    const resp = try ws_handshake.formatResponse(&accept, &resp_buf);
+
+    try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 101 Switching Protocols\r\n"));
+    try std.testing.expect(std.mem.indexOf(u8, resp, "Upgrade: websocket\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, resp, "Connection: Upgrade\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, resp, "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n") != null);
+    try std.testing.expect(std.mem.endsWith(u8, resp, "\r\n\r\n"));
+}
+
+test "ws_handshake validates permitted and rejected origins" {
+    try std.testing.expect(isOriginAllowed(null));
+    try std.testing.expect(isOriginAllowed("http://localhost:4200"));
+    try std.testing.expect(isOriginAllowed("http://localhost"));
+    try std.testing.expect(isOriginAllowed("http://127.0.0.1:4200"));
+    try std.testing.expect(isOriginAllowed("http://127.0.0.1"));
+    try std.testing.expect(isOriginAllowed("https://localhost:8443"));
+    try std.testing.expect(!isOriginAllowed("http://evil.com"));
+    try std.testing.expect(!isOriginAllowed("http://localhost.evil.com"));
+    try std.testing.expect(!isOriginAllowed("https://evil.org:4200"));
+}
+
+test "ws_handshake handles case-insensitive headers and multi-token connection" {
+    const req_text =
+        "GET / HTTP/1.1\r\n" ++
+        "host: localhost:8080\r\n" ++
+        "upgrade: WebSocket\r\n" ++
+        "connection: keep-alive, Upgrade\r\n" ++
+        "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "\r\n";
+
+    const req = try ws_handshake.parseRequest(req_text);
+    try std.testing.expect(req.is_websocket);
+    try std.testing.expect(req.connection_upgrade);
+}
+
+test "ws_handshake error rejection for malformed and invalid requests" {
+    // Incomplete request
+    try std.testing.expectError(
+        error.IncompleteRequest,
+        ws_handshake.parseRequest("GET / HTTP/1.1\r\nUpgrade: websocket\r\n"),
+    );
+
+    // Not GET method
+    try std.testing.expectError(error.InvalidMethod, ws_handshake.parseRequest("POST / HTTP/1.1\r\n\r\n"));
+
+    // Missing key
+    const no_key =
+        "GET / HTTP/1.1\r\n" ++
+        "Upgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\n\r\n";
+    try std.testing.expectError(error.MissingKey, ws_handshake.parseRequest(no_key));
+
+    // Unsupported version
+    const bad_ver =
+        "GET / HTTP/1.1\r\n" ++
+        "Upgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\n" ++
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Sec-WebSocket-Version: 8\r\n\r\n";
+    try std.testing.expectError(error.UnsupportedVersion, ws_handshake.parseRequest(bad_ver));
+
+    // Forbidden origin
+    const bad_origin =
+        "GET / HTTP/1.1\r\n" ++
+        "Upgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\n" ++
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Origin: http://evil.attacker.com\r\n\r\n";
+    try std.testing.expectError(error.ForbiddenOrigin, ws_handshake.parseRequest(bad_origin));
+}
+
+test "ws_handshake parses bearer header, query token, and observer role" {
+    const raw_hdr =
+        "GET /rpc HTTP/1.1\r\n" ++
+        "Host: 127.0.0.1:4567\r\n" ++
+        "Upgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\n" ++
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Authorization: Bearer secret-xyz\r\n\r\n";
+    const req_hdr = try ws_handshake.parseRequest(raw_hdr);
+    try std.testing.expectEqualStrings("/rpc", req_hdr.path);
+    try std.testing.expectEqualStrings("secret-xyz", req_hdr.bearer_token.?);
+    try std.testing.expect(!req_hdr.wants_observer);
+    try std.testing.expect(ws_handshake.verifyBearer(req_hdr, "secret-xyz"));
+    try std.testing.expect(!ws_handshake.verifyBearer(req_hdr, "wrong"));
+    try std.testing.expect(ws_handshake.verifyBearer(req_hdr, null));
+
+    const raw_q =
+        "GET /rpc?token=qtok-99&role=observer HTTP/1.1\r\n" ++
+        "Host: localhost:4567\r\n" ++
+        "Upgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\n" ++
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    const req_q = try ws_handshake.parseRequest(raw_q);
+    try std.testing.expectEqualStrings("/rpc", req_q.path);
+    try std.testing.expectEqualStrings("qtok-99", req_q.bearer_token.?);
+    try std.testing.expect(req_q.wants_observer);
+    try std.testing.expect(ws_handshake.verifyBearer(req_q, "qtok-99"));
+    try std.testing.expect(!ws_handshake.verifyBearer(.{
+        .path = "/",
+        .key = "k",
+        .origin = null,
+        .is_websocket = true,
+        .connection_upgrade = true,
+        .version_13 = true,
+    }, "required"));
 }

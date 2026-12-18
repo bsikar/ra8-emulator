@@ -2,6 +2,9 @@
 const std = @import("std");
 
 const base = @import("base.zig");
+const f = @import("test_fixture.zig");
+const layout = @import("layout.zig");
+const metadata = @import("metadata.zig");
 
 pub const Pair = struct {
     first: base.Gate,
@@ -23,3 +26,23 @@ pub const Pair = struct {
         self.first.release();
     }
 };
+
+const gates = @This();
+
+test "host gates serialize both roots and deduplicate identical resolved handles" {
+    var fixture = try f.Fixture.init();
+    defer fixture.deinit();
+    var duplicate = try base.Base.existing(f.allocator, f.io, fixture.cache.path, .cache);
+    defer duplicate.close();
+    var shared = try gates.Pair.acquire(&fixture.cache, &duplicate);
+    try std.testing.expect(shared.second == null);
+    shared.release();
+    var both = try gates.Pair.acquire(&fixture.kept, &fixture.cache);
+    defer both.release();
+    try std.testing.expect(both.second != null);
+    for ([_]*const base.Base{ &fixture.cache, &fixture.kept }) |root| {
+        const file = try metadata.open(f.io, root.dir, layout.root.gate, .read_write);
+        defer file.close(f.io);
+        try std.testing.expect(!try file.tryLock(f.io, .exclusive));
+    }
+}

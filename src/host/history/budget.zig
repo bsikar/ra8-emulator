@@ -121,3 +121,57 @@ pub const relief_order = [_]Relief{ .orphans, .frames, .checkpoints, .stop };
 fn percent(value: u64, part: u64) u64 {
     return @intCast(@as(u128, value) * part / 100);
 }
+
+const budget = @This();
+
+test "host lifecycle RAM defaults clamp physical eighth and enforce override floor" {
+    try std.testing.expectEqual(256 * bytes.mib, budget.defaultRam(512 * bytes.mib));
+    try std.testing.expectEqual(512 * bytes.mib, budget.defaultRam(4 * bytes.gib));
+    try std.testing.expectEqual(bytes.gib, budget.defaultRam(64 * bytes.gib));
+    try std.testing.expectError(error.BudgetTooSmall, budget.ram(64 * bytes.gib, 127 * bytes.mib));
+    try std.testing.expectEqual(128 * bytes.mib, try budget.ram(64 * bytes.gib, 128 * bytes.mib));
+}
+
+test "host lifecycle exact four RAM tiers and intermediate degradation stay bounded" {
+    const tiers = [_][5]u64{
+        .{ 1024, 64, 256, 640, 64 },
+        .{ 512, 32, 128, 320, 32 },
+        .{ 256, 16, 48, 160, 32 },
+        .{ 128, 16, 0, 80, 32 },
+    };
+    for (tiers) |tier| {
+        const shares = try budget.partition(tier[0] * bytes.mib);
+        try std.testing.expectEqual(tier[1] * bytes.mib, shares.window);
+        try std.testing.expectEqual(tier[2] * bytes.mib, shares.frames);
+        try std.testing.expectEqual(tier[3] * bytes.mib, shares.checkpoints);
+        try std.testing.expectEqual(tier[4] * bytes.mib, shares.output);
+        try std.testing.expectEqual(tier[0] * bytes.mib, shares.total());
+    }
+    for (128..1025) |cap| {
+        const shares = try budget.partition(cap * bytes.mib);
+        try std.testing.expect(shares.total() <= cap * bytes.mib);
+        try std.testing.expect(shares.window >= 16 * bytes.mib);
+    }
+    const degraded = try budget.partition(900 * bytes.mib);
+    try std.testing.expectEqual(256 * bytes.mib, degraded.frames);
+    try std.testing.expectEqual(516 * bytes.mib, degraded.checkpoints);
+}
+
+test "host lifecycle disk share override scales the derived pieces and enforces its floor" {
+    const disk_val = try budget.diskCapped(200 * bytes.gib, 4, 2 * bytes.gib);
+    try std.testing.expectEqual(2 * bytes.gib, disk_val.session);
+    try std.testing.expectEqual(2 * bytes.gib / 5, disk_val.frames);
+    try std.testing.expectEqual(2 * bytes.gib * 60 / 100, disk_val.checkpoints);
+    try std.testing.expectEqual(10 * bytes.gib, disk_val.free_floor);
+    try std.testing.expectEqual(10 * bytes.gib, disk_val.ephemeral);
+    try std.testing.expectError(error.BudgetTooSmall, budget.diskCapped(200 * bytes.gib, 4, 127 * bytes.mib));
+}
+test "host lifecycle disk quotas warning free floor and overflow refusal" {
+    const disk_val = budget.disk(200 * bytes.gib, 4);
+    try std.testing.expectEqual(10 * bytes.gib, disk_val.ephemeral);
+    try std.testing.expectEqual(20 * bytes.gib, disk_val.kept);
+    try std.testing.expectEqual(5 * bytes.gib / 2, disk_val.session);
+    try std.testing.expectEqual(disk_val.session / 5, disk_val.frames);
+    try std.testing.expectEqual(10 * bytes.gib, disk_val.free_floor);
+    try std.testing.expectEqual(bytes.gib, budget.disk(5 * bytes.gib, 10).session);
+}

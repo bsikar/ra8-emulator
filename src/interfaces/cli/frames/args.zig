@@ -1,6 +1,7 @@
 //! CLI arguments for still and sequential panel captures.
 const std = @import("std");
 
+const cli = @import("../cli.zig");
 const world_flags = @import("../world_flags.zig");
 
 pub const Options = struct {
@@ -34,4 +35,49 @@ pub fn parse(options: *Options, argv: []const []const u8, index: *usize) !bool {
         if (options.frames_every == 0) return error.BadValue;
     } else return false;
     return true;
+}
+
+test "frame sequence flags are optional and validate the scan interval" {
+    const defaults = try cli.parse(&.{ "emu", "a.elf" });
+    try std.testing.expect(defaults.frames.frames_out == null);
+    try std.testing.expect(defaults.frames.gif_out == null);
+    try std.testing.expect(defaults.frames.video_out == null);
+    try std.testing.expectEqual(@as(usize, 1), defaults.frames.frames_every);
+
+    const asked = try cli.parse(&.{
+        "emu",
+        "a.elf",
+        "--frames-out",
+        "frames",
+        "--gif-out",
+        "movie.gif",
+        "--frames-every",
+        "2",
+    });
+    try std.testing.expectEqualStrings("frames", asked.frames.frames_out.?);
+    try std.testing.expectEqualStrings("movie.gif", asked.frames.gif_out.?);
+    try std.testing.expectEqual(@as(usize, 2), asked.frames.frames_every);
+    try std.testing.expectError(error.BadValue, cli.parse(&.{ "emu", "a.elf", "--frames-every", "0" }));
+    try std.testing.expectError(error.MissingValue, cli.parse(&.{ "emu", "a.elf", "--frames-out" }));
+    try std.testing.expectError(error.MissingValue, cli.parse(&.{ "emu", "a.elf", "--gif-out" }));
+}
+
+test "frame-on-settle captures to its own directory with a virtual stability window" {
+    const parsed = try cli.parse(&.{ "emu", "image.elf", "--frame-on-settle", "settled", "--settle-window-ms", "75" });
+    try std.testing.expectEqualStrings("settled", parsed.frames.frame_on_settle.?);
+    try std.testing.expectEqual(@as(u64, 75_000_000), parsed.frames.settle_window_ns);
+}
+
+test "the retired --gui flag is rejected" {
+    try std.testing.expectError(error.UnknownFlag, cli.parse(&.{ "emu", "a.elf", "--gui" }));
+}
+
+test "retired native window capture flags are rejected" {
+    try std.testing.expectError(error.UnknownFlag, cli.parse(&.{ "emu", "a.elf", "--window-stills", "shots" }));
+    try std.testing.expectError(error.UnknownFlag, cli.parse(&.{ "emu", "a.elf", "--window-stills-every", "30" }));
+}
+
+test "video output argument takes a path" {
+    const parsed = try cli.parse(&.{ "emu", "image.elf", "--video-out", "capture.y4m" });
+    try std.testing.expectEqualStrings("capture.y4m", parsed.frames.video_out.?);
 }

@@ -1,7 +1,7 @@
 //! Bounded DAP Content-Length framing, independent of packet boundaries.
 const std = @import("std");
 
-pub const max_body = 64 * 1024;
+const max_body = 64 * 1024;
 pub const Decoder = struct {
     header: [1024]u8 = undefined,
     used: usize = 0,
@@ -45,4 +45,36 @@ pub const Decoder = struct {
 
 pub fn write(out: *std.Io.Writer, json: []const u8) !void {
     try out.print("Content-Length: {d}\r\n\r\n{s}", .{ json.len, json });
+}
+
+test "fragmented and coalesced Content-Length frames count UTF-8 bytes" {
+    var decoder: Decoder = .{};
+    var count: usize = 0;
+    const input =
+        "Content-Length: 4\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n" ++
+        "\"é\"Content-Length: 2\r\n\r\n{}";
+    for (input) |byte| {
+        if (try decoder.push(byte)) |json| {
+            try std.testing.expectEqualStrings(if (count == 0) "\"é\"" else "{}", json);
+            count += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 2), count);
+}
+
+test "missing duplicate zero oversized and malformed lengths are rejected" {
+    const cases = .{
+        .{ "X: y\r\n\r\n", error.MissingLength },
+        .{ "Content-Length: 2\r\nContent-Length: 2\r\n\r\n", error.DuplicateLength },
+        .{ "Content-Length: 0\r\n\r\n", error.BadLength },
+        .{ "Content-Length: 65537\r\n\r\n", error.BadLength },
+        .{ "Content-Length: -1\r\n\r\n", error.BadLength },
+    };
+    inline for (cases) |case| {
+        var decoder: Decoder = .{};
+        for (case[0][0 .. case[0].len - 1]) |byte| {
+            _ = try decoder.push(byte);
+        }
+        try std.testing.expectError(case[1], decoder.push('\n'));
+    }
 }

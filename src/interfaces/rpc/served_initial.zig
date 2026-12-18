@@ -94,3 +94,48 @@ pub fn media(self: anytype, startup: served_setup.Startup) !void {
     const recorder = self.owner.session().persistent_recorder orelse return;
     self.media = try codec.save(self.gpa, self.owner.board(), recorder);
 }
+
+const test_gpa = std.testing.allocator;
+const test_io = std.testing.io;
+
+fn testRecorded() root.Root {
+    return .{
+        .snapshot_version = 1,
+        .elf0 = .{ .identity = root.identity("first"), .bytes = "first" },
+        .elf1 = .{ .identity = root.identity("second"), .bytes = "second" },
+    };
+}
+
+test "admitted file bytes stay frozen when both source paths change" {
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    try temp.dir.writeFile(test_io, .{ .sub_path = "first", .data = "first" });
+    try temp.dir.writeFile(test_io, .{ .sub_path = "second", .data = "second" });
+    const first = try temp.dir.realPathFileAlloc(test_io, "first", test_gpa);
+    defer test_gpa.free(first);
+    const second = try temp.dir.realPathFileAlloc(test_io, "second", test_gpa);
+    defer test_gpa.free(second);
+    var images = Images.init(test_gpa, test_io, first, null, .{ .path = second });
+    defer images.deinit();
+    try images.check(testRecorded());
+    try temp.dir.writeFile(test_io, .{ .sub_path = "first", .data = "changed" });
+    try temp.dir.writeFile(test_io, .{ .sub_path = "second", .data = "changed" });
+    try images.check(testRecorded());
+    try std.testing.expectEqualStrings("first", images.firstBytes().?);
+    try std.testing.expectEqualStrings("second", images.second.?.bytes);
+}
+
+test "image presence and both identities refuse incompatible startup" {
+    var absent = Images.init(test_gpa, test_io, "missing", null, null);
+    defer absent.deinit();
+    try std.testing.expectError(error.ImageMismatch, absent.check(testRecorded()));
+    var first = Images.init(test_gpa, test_io, "missing", "wrong", .{ .bytes = "second" });
+    defer first.deinit();
+    try std.testing.expectError(error.ImageMismatch, first.check(testRecorded()));
+    var second = Images.init(test_gpa, test_io, "missing", "first", .{ .bytes = "wrong" });
+    defer second.deinit();
+    try std.testing.expectError(error.ImageMismatch, second.check(testRecorded()));
+    var missing = Images.init(test_gpa, test_io, "missing", null, .{ .bytes = "second" });
+    defer missing.deinit();
+    try std.testing.expectError(error.FileNotFound, missing.check(testRecorded()));
+}

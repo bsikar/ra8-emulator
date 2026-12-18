@@ -8,6 +8,7 @@ const std = @import("std");
 const api = @import("ra8_session").api;
 const Context = @import("handlers.zig").Context;
 const proto = @import("rpc.zig");
+const ra8_session = @import("ra8_session");
 
 /// Events read from the stream per pass.
 const batch = 64;
@@ -38,7 +39,7 @@ const wire_kinds = table: {
 };
 
 /// The wire kind a stream event goes out as, or null when the wire has none.
-pub fn wireKind(kind: api.Event.Kind) ?proto.EventKind {
+fn wireKind(kind: api.Event.Kind) ?proto.EventKind {
     return wire_kinds[@backingInt(kind)];
 }
 
@@ -71,4 +72,47 @@ pub fn pump(context: *Context, server: anytype, tx: []u8) !void {
         }
         if (read.count < batch) return;
     }
+}
+
+const feed = @This();
+
+test "stream kinds the wire names map to the same wire kind" {
+    try std.testing.expectEqual(proto.EventKind.breakpoint_set, feed.wireKind(.breakpoint_set).?);
+    try std.testing.expectEqual(proto.EventKind.input_scheduled, feed.wireKind(.input_scheduled).?);
+    try std.testing.expectEqual(proto.EventKind.unplugged, feed.wireKind(.unplugged).?);
+    try std.testing.expectEqual(proto.EventKind.led_changed, feed.wireKind(.led_changed).?);
+    try std.testing.expectEqual(proto.EventKind.rewound, feed.wireKind(.rewound).?);
+}
+
+test "stream kinds with their own topic or no wire name are skipped" {
+    try std.testing.expect(feed.wireKind(.uart_byte) == null);
+    try std.testing.expect(feed.wireKind(.lcd_frame) == null);
+    // RTOS kinds carry the trace topic instead (RA8EMU-832).
+    try std.testing.expect(feed.wireKind(.rtos_switch) == null);
+    try std.testing.expect(feed.wireKind(.rtos_idle) == null);
+    try std.testing.expect(feed.wireKind(.isr_enter) == null);
+    try std.testing.expect(feed.wireKind(.isr_leave) == null);
+}
+
+test "an LED change carries its index and level in the address" {
+    const on: ra8_session.api.Event = .{
+        .core = .cpu0,
+        .kind = .led_changed,
+        .payload = .{ .led = .{ .index = 2, .level = true } },
+    };
+    try std.testing.expectEqual(@as(u32, 0x102), feed.addressOf(on));
+    const off: ra8_session.api.Event = .{
+        .core = .cpu0,
+        .kind = .led_changed,
+        .payload = .{ .led = .{ .index = 0, .level = false } },
+    };
+    try std.testing.expectEqual(@as(u32, 0), feed.addressOf(off));
+    const point: ra8_session.api.Event = .{ .core = .cpu0, .kind = .breakpoint_set, .address = 0x0200_0040 };
+    try std.testing.expectEqual(@as(u32, 0x0200_0040), feed.addressOf(point));
+}
+
+test "module loads, unloads and faults go out under their own wire kinds" {
+    try std.testing.expectEqual(proto.EventKind.module_loaded, feed.wireKind(.module_loaded).?);
+    try std.testing.expectEqual(proto.EventKind.module_unloaded, feed.wireKind(.module_unloaded).?);
+    try std.testing.expectEqual(proto.EventKind.module_faulted, feed.wireKind(.module_faulted).?);
 }

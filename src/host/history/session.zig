@@ -7,6 +7,7 @@
 const std = @import("std");
 
 const Base = @import("base.zig").Base;
+const fixture = @import("test_fixture.zig");
 const gates = @import("gates.zig");
 const layout = @import("layout.zig");
 const lock = @import("lock.zig");
@@ -16,6 +17,7 @@ const name = @import("name.zig");
 const owner = @import("owner.zig");
 const remove = @import("remove.zig");
 const rename_file = @import("rename.zig");
+const sweep = @import("sweep.zig");
 
 /// How a closed session left its root.
 pub const Outcome = enum { deleted, left, moved, pointed };
@@ -244,4 +246,134 @@ fn taken(base: *const Base, id: *const name.Id) bool {
 fn present(io: std.Io, dir: std.Io.Dir, entry: []const u8) bool {
     _ = dir.statFile(io, entry, .{ .follow_symlinks = false }) catch return false;
     return true;
+}
+
+const self_mod = @This();
+const test_rename = rename_file;
+
+test "an unsettled reopen holds the lease and leaves recovery to admission" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('8');
+    const id = sess.id;
+    try sess.keep();
+    try sess.dir.writeFile(fixture.io, .{ .sub_path = layout.files.renaming, .data = "unsettled metadata" });
+    fixture.Fixture.abandon(&sess);
+    sess = try self_mod.Session.reopenUnsettled(&f.cache, id);
+    defer fixture.Fixture.abandon(&sess);
+    try sess.dir.access(fixture.io, layout.files.renaming, .{});
+    try std.testing.expectEqual(lock.State.held, lock.probe(fixture.io, f.cache.dir, &id));
+    try std.testing.expectError(error.BadMetadata, test_rename.settle(fixture.io, sess.dir));
+    try sess.dir.access(fixture.io, layout.files.renaming, .{});
+}
+
+test "host lifecycle publishes a locked self_mod and clean exit leaves zero self_mod bytes" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('2');
+    const id = sess.id;
+    try std.testing.expectEqual(lock.State.held, lock.probe(fixture.io, sess.base.dir, &sess.id));
+    var buffer: name.Buffer = undefined;
+    try std.testing.expectError(error.FileNotFound, f.cache.dir.access(fixture.io, name.creating(&buffer, &id), .{}));
+    for (layout.spaces) |space| {
+        try sess.dir.access(fixture.io, @tagName(space), .{});
+    }
+    try std.testing.expectEqual(self_mod.Outcome.deleted, try sess.close(null, .stay));
+    try std.testing.expectError(error.NotFound, f.cache.owns(&id));
+    const report = try sweep.run(&f.cache, .{}, null);
+    try std.testing.expectEqual(@as(u64, 0), report.removed);
+}
+
+test "host lifecycle rejects colliding IDs and reopening a live directory" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('3');
+    defer _ = sess.close(null, .stay) catch @panic("self_mod cleanup failed");
+    try std.testing.expectError(error.IdTaken, f.create('3'));
+    try std.testing.expectError(error.Locked, self_mod.Session.reopen(&f.cache, sess.id));
+    const bad: name.Id = @splat('z');
+    try std.testing.expectError(error.BadName, self_mod.Session.create(&f.cache, .{ .id = bad }));
+}
+
+test "host lifecycle keep marks in place then same-filesystem exit moves to data" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('4');
+    const id = sess.id;
+    try sess.keep();
+    try f.cache.owns(&id);
+    try std.testing.expectError(error.NotFound, f.kept.owns(&id));
+    try std.testing.expectEqual(self_mod.Outcome.moved, try sess.close(&f.kept, .move));
+    try std.testing.expectError(error.NotFound, f.cache.owns(&id));
+    try f.kept.owns(&id);
+    var reopened = try self_mod.Session.reopen(&f.kept, id);
+    try std.testing.expect(reopened.kept);
+    try std.testing.expectEqual(self_mod.Outcome.left, try reopened.close(null, .stay));
+}
+
+test "host lifecycle keep stay leaves an absolute pointer without copying bytes" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('5');
+    const id = sess.id;
+    try sess.dir.writeFile(fixture.io, .{ .sub_path = layout.files.root, .data = "root payload" });
+    try sess.keep();
+    try std.testing.expectEqual(self_mod.Outcome.pointed, try sess.close(&f.kept, .stay));
+    try f.cache.owns(&id);
+    try std.testing.expectError(error.NotFound, f.kept.owns(&id));
+    const expected = try f.cache.pathOf(fixture.allocator, &id);
+    defer fixture.allocator.free(expected);
+    var pointer_buffer: name.Buffer = undefined;
+    var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        expected,
+        try f.kept.dir.readFile(
+            fixture.io,
+            name.pointer(&pointer_buffer, &id),
+            &path_buffer,
+        ),
+    );
+    try std.testing.expectEqual(@as(u64, 0), (try sweep.run(&f.cache, .{}, null)).removed);
+}
+
+test "host lifecycle keep preserves its marker and refuses an outside hardlink" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('c');
+    defer fixture.Fixture.abandon(&sess);
+    try sess.keep();
+    const before = try sess.dir.statFile(fixture.io, layout.files.kept, .{});
+    try sess.keep();
+    try std.testing.expectEqual(before.inode, (try sess.dir.statFile(fixture.io, layout.files.kept, .{})).inode);
+    try sess.dir.deleteFile(fixture.io, layout.files.kept);
+    try f.tmp.dir.writeFile(fixture.io, .{ .sub_path = "sentinel", .data = "preserved" });
+    try f.hardLink("sentinel", sess.dir, layout.files.kept);
+    sess.kept = false;
+    try std.testing.expectError(error.OutsideRoot, sess.keep());
+    try std.testing.expect(!sess.kept);
+    var buffer: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("preserved", try f.tmp.dir.readFile(fixture.io, "sentinel", &buffer));
+}
+
+test "host lifecycle keep refuses symlink dangling link and unexpected directory without outside writes" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('d');
+    defer fixture.Fixture.abandon(&sess);
+    try f.tmp.dir.writeFile(fixture.io, .{ .sub_path = "sentinel", .data = "preserved" });
+    const outside = try f.tmp.dir.realPathFileAlloc(fixture.io, "sentinel", fixture.allocator);
+    defer fixture.allocator.free(outside);
+    const missing = try std.fs.path.join(fixture.allocator, &.{ f.cache.path, "missing-sentinel" });
+    defer fixture.allocator.free(missing);
+    for ([_][]const u8{ outside, missing }) |target| {
+        try fixture.symLink(sess.dir, target, layout.files.kept);
+        try std.testing.expectError(error.OutsideRoot, sess.keep());
+        try std.testing.expect(!sess.kept);
+        var buffer: [64]u8 = undefined;
+        try std.testing.expectEqualStrings("preserved", try f.tmp.dir.readFile(fixture.io, "sentinel", &buffer));
+        try std.testing.expectError(error.FileNotFound, f.cache.dir.access(fixture.io, "missing-sentinel", .{}));
+        try sess.dir.deleteFile(fixture.io, layout.files.kept);
+    }
+    try sess.dir.createDir(fixture.io, layout.files.kept, layout.directory_permissions);
+    try std.testing.expectError(error.OutsideRoot, sess.keep());
 }

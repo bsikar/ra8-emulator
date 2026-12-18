@@ -392,3 +392,18 @@ fn dataOperations(board: *Board, out: Writer) !void {
         }
     }
 }
+
+test {
+    _ = audio_out;
+    _ = cores;
+    _ = dma;
+    _ = dtc1;
+    _ = frame_out;
+    _ = json;
+    _ = part;
+    _ = pinfunc;
+    _ = run;
+    _ = unmodelled;
+    _ = usb;
+    _ = watchdog;
+}

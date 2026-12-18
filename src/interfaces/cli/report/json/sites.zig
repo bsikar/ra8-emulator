@@ -4,11 +4,17 @@
 //! Every kept row is listed, ranked as the text ranks it, each with the
 //! symbol around it; the text's top-N cut on taken-from is not applied.
 //! Nothing feeds it on the Zig core, so it is null.
+const std = @import("std");
+
 const elf = @import("ra8_board").image.elf;
+const json_run = @import("run.zig");
 const pc_hits = @import("ra8_session").pc_hits;
+const ra8_board = @import("ra8_board");
+const ra8_session = @import("ra8_session");
 const symbol = @import("where.zig").symbol;
 const taken_in = @import("ra8_session").taken_in;
 const tally_mod = @import("ra8_session").tally;
+const test_board = @import("test_board.zig");
 
 /// The run's site tables, borrowed from the report Tally.
 pub const Sites = struct {
@@ -85,4 +91,66 @@ fn takenIn(j: anytype, image: ?elf.Image, spec: ?[]const u8, found: ?*const take
     try j.close(']');
     try j.field("missed", one.missed());
     try j.close('}');
+}
+
+const Fixture = test_board.Fixture;
+const json_sites = json_run.json_sites;
+const Value = std.json.Value;
+
+fn render(
+    board: *ra8_board.board.Board,
+    sites: ?*const json_sites.Sites,
+    buf: *std.Io.Writer.Allocating,
+) !std.json.Parsed(
+    Value,
+) {
+    try json_run.document(&buf.writer, board, .{ .engine = "zig", .elapsed = 1, .sites = sites });
+    return std.json.parseFromSlice(Value, std.testing.allocator, buf.written(), .{});
+}
+
+test "a run with no site hooks writes null" {
+    var fix: Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
+    const doc = try render(&fix.board, null, &buf);
+    defer doc.deinit();
+    try std.testing.expect(doc.value.object.get("sites").? == .null);
+}
+
+test "absent tables are null" {
+    var fix: Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    const of = json_sites.Sites{};
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
+    const doc = try render(&fix.board, &of, &buf);
+    defer doc.deinit();
+    const sites = doc.value.object.get("sites").?.object;
+    for ([_][]const u8{ "pc_hits", "taken_from", "taken_in" }) |key| {
+        try std.testing.expect(sites.get(key).? == .null);
+    }
+}
+
+test "taken-from lists every kept site" {
+    var fix: Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    var of = json_sites.Sites{};
+    var taken: ra8_session.tally.Tally = .{};
+    taken.record(0x300, 15);
+    taken.record(0x300, 15);
+    taken.record(0x400, 11);
+    of.taken = &taken;
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
+    const doc = try render(&fix.board, &of, &buf);
+    defer doc.deinit();
+    const sites = doc.value.object.get("sites").?.object;
+    const from = sites.get("taken_from").?.object.get("sites").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), from.len);
+    try std.testing.expectEqual(@as(i64, 15), from[0].object.get("exception").?.integer);
+    try std.testing.expectEqual(@as(i64, 2), from[0].object.get("entries").?.integer);
 }

@@ -1,6 +1,7 @@
 //! Project source availability and client/server remapping at debugger boundaries.
 const std = @import("std");
 
+const Fixture = @import("test_fixture.zig").Fixture;
 const map = @import("map.zig");
 const Project = @import("project.zig").Project;
 const source = @import("../build/source.zig");
@@ -70,4 +71,29 @@ fn rewrite(project: *Project, root: []const u8, name: []const u8, to_client: boo
         best = from.len;
     }
     return into[0 .. used orelse return error.SourceUnavailable];
+}
+
+test "project sources map in both directions and distinguish missing from changed source" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try f.receipt();
+    const elf = try f.project.load(Fixture.receipt_path);
+    std.testing.allocator.free(elf);
+    var out: [4096]u8 = undefined;
+    const host = try f.project.sourcePath("C:/client/project/main.zig", false, &out);
+    var mapped: [4096]u8 = undefined;
+    try std.testing.expectEqualStrings("C:/client/project/main.zig", try f.project.sourcePath(host, true, &mapped));
+    try std.testing.expectError(
+        error.SourceUnavailable,
+        f.project.sourcePath(
+            "C:/wrong/project/main.zig",
+            false,
+            &out,
+        ),
+    );
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "main.zig", .data = "changed" });
+    try std.testing.expectError(error.SourceChanged, f.project.sourcePath("C:/client/project/main.zig", false, &out));
+    try f.tmp.dir.deleteFile(std.testing.io, "main.zig");
+    try std.testing.expectError(error.SourceMissing, f.project.sourcePath("C:/client/project/main.zig", false, &out));
 }

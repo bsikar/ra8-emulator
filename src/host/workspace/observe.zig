@@ -3,6 +3,7 @@ const std = @import("std");
 
 const entry = @import("entry.zig");
 const paths = @import("path.zig");
+const workspace = @import("workspace.zig");
 
 pub const max_entries = 1024;
 pub const Snapshot = struct {
@@ -37,4 +38,15 @@ pub fn inspect(root: std.Io.Dir, io: std.Io, path: []const u8) !Snapshot {
         count += 1;
     }
     return .{ .version = version, .children = fingerprint };
+}
+
+test "directory observation sees edits to an existing child without following links" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root: workspace.Workspace = .{ .dir = tmp.dir, .io = std.testing.io };
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "child", .data = "one" });
+    const before = try root.observe("");
+    try std.testing.expect(before.same(try root.observe("")));
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "child", .data = "different contents" });
+    try std.testing.expect(!before.same(try root.observe("")));
 }
