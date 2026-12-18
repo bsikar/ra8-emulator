@@ -3,6 +3,8 @@
 //! This is the part of the machine that is not the CPU. main.zig wires a run,
 //! the engine owns the CPU, and everything behind an address in the peripheral
 //! window lives here so neither knows the list. report.zig narrates a run.
+const std = @import("std");
+
 const components = @import("ra8_components");
 const event_sink_api = @import("event_sink.zig");
 const memory = @import("external/memory.zig");
@@ -17,6 +19,7 @@ const boundary = @import("boundary.zig");
 const bus_card = @import("ra8_components").sd_card.bus_card;
 const cac = @import("ra8_chip").periph.cac;
 const cache = @import("ra8_chip").periph.cache;
+const cadence = @import("ra8_chip").core.cadence;
 const canfd = @import("ra8_chip").periph.canfd;
 const ceu = @import("ra8_chip").periph.ceu;
 const ckcr = @import("ra8_chip").periph.ckcr;
@@ -39,6 +42,7 @@ const elc = @import("ra8_chip").periph.elc;
 const esp_hosted = @import("ra8_components").esp_hosted;
 const fault_clear = @import("ra8_chip").periph.fault.clear;
 const fcache = @import("ra8_chip").vendor.renesas.ra8e1.fcache;
+const frame_source = @import("ra8_chip").periph.frame_source;
 const frame_tap = @import("frame_tap.zig");
 const glcdc = @import("ra8_chip").periph.glcdc;
 const gpio = @import("ra8_chip").periph.gpio;
@@ -55,6 +59,7 @@ const iwdt = @import("ra8_chip").periph.iwdt;
 const lpm = @import("ra8_chip").periph.lpm;
 const lvd = @import("ra8_chip").periph.lvd;
 const machine_mod = @import("ra8_chip").core.machine;
+const memmap = @import("ra8_chip").core.memmap;
 const mipi_csi = @import("ra8_chip").periph.mipi.csi;
 const mipi_dsi = @import("ra8_chip").periph.mipi.dsi;
 const mipi_phy = @import("ra8_chip").periph.mipi.phy;
@@ -94,6 +99,7 @@ const sdramc = @import("ra8_chip").periph.sdramc;
 const spi = @import("ra8_chip").periph.spi;
 const sram = @import("ra8_chip").periph.sram;
 const ssie = @import("ra8_chip").periph.ssie;
+const Store = @import("ra8_chip").core.cpu.memory.store.Store;
 const subclock = @import("ra8_chip").periph.subclock;
 const sysclk = @import("ra8_chip").periph.sysclk;
 const Tick = @import("ra8_chip").core.tick.Tick;
@@ -102,6 +108,7 @@ const usb = @import("usb/usb.zig");
 const voltage_hazard = @import("ra8_chip").periph.voltage_hazard;
 const vscr = @import("ra8_chip").periph.vscr;
 const wdt = @import("ra8_chip").periph.wdt;
+const wiring = @import("wiring.zig");
 const xspi = @import("ra8_chip").periph.xspi;
 
 pub const Board = struct {
@@ -396,3 +403,300 @@ pub const Board = struct {
         return .{ .context = self, .tickFn = boundary.tickThunk, .dueFn = boundary.cyclesToDue };
     }
 };
+
+const TestCloseProbe = struct {
+    calls: usize = 0,
+
+    fn close(context: *anyopaque) void {
+        const self: *TestCloseProbe = @ptrCast(@alignCast(context));
+        self.calls += 1;
+    }
+
+    fn frame(_: *anyopaque, _: u64, _: frame_source.Shape) void {}
+    fn fill(_: *anyopaque, _: u32, _: u32, _: []u8) void {}
+
+    const vtable: frame_source.FrameSource.VTable = .{ .frame = frame, .fill = fill, .close = close };
+};
+
+/// A board with a bus but no CPU behind it. attach() needs an engine, so the
+/// tests that only ask about the peripheral state build the board directly.
+fn testBoard() Board {
+    return Board.init(std.testing.allocator);
+}
+
+test "board shutdown closes its active camera source" {
+    var unit = testBoard();
+    var probe: TestCloseProbe = .{};
+    unit.capture.source = .{ .context = &probe, .vtable = &TestCloseProbe.vtable };
+    unit.deinit();
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+}
+
+/// The PPB words the boundary reads, standing in for the engine. AIRCR is
+/// the one this file is about; the Arm cache window is read at the same
+/// boundary, so the rest of the addresses are plain RAM here, which is what
+/// the real mapping gives them.
+const TestPpb = struct {
+    word: u32 = scb.key.status,
+    slots: [16]Slot = @splat(Slot{}),
+
+    const Slot = struct { at: u32 = 0, value: u32 = 0, used: bool = false };
+
+    pub fn readWord(self: *TestPpb, address: u32) !u32 {
+        if (address == memmap.scb.aircr) return self.word;
+        for (&self.slots) |*slot| {
+            if (slot.used and slot.at == address) return slot.value;
+        }
+        return 0;
+    }
+
+    pub fn writeWord(self: *TestPpb, address: u32, value: u32) !void {
+        if (address == memmap.scb.aircr) {
+            self.word = value;
+            return;
+        }
+        for (&self.slots) |*slot| {
+            if (slot.used and slot.at == address) {
+                slot.value = value;
+                return;
+            }
+        }
+        for (&self.slots) |*slot| {
+            if (slot.used) continue;
+            slot.* = .{ .at = address, .value = value, .used = true };
+            return;
+        }
+        return error.TooManyWords;
+    }
+
+    /// The store `ra8_reset_software_reset` makes.
+    fn requestReset(self: *TestPpb) void {
+        self.word = (scb.key.write << scb.key.shift) | scb.field.sysresetreq;
+    }
+};
+
+test "a fresh board reads back a power-on reset" {
+    var unit = testBoard();
+    defer unit.deinit();
+    try std.testing.expect(unit.causes.rstsr0 & reset.cause.porf != 0);
+    try std.testing.expect(unit.causes.quiet());
+}
+
+test "a watchdog that asked for a reset hands it to the reset block" {
+    var unit = testBoard();
+    defer unit.deinit();
+    var ppb = TestPpb{};
+    unit.watchdog.reset_requested = true;
+    try unit.takeResetRequests(&ppb);
+    try std.testing.expect(unit.causes.latched(reset.cause.wdtrf));
+    try std.testing.expect(unit.causes.rstsr0 & reset.cause.porf == 0);
+    try std.testing.expectEqual(@as(u32, 1), unit.causes.requests);
+    // Taken once: the request is cleared, so the next boundary does not
+    // latch a second reboot for the same underflow.
+    try std.testing.expect(!unit.watchdog.reset_requested);
+    try unit.takeResetRequests(&ppb);
+    try std.testing.expectEqual(@as(u32, 1), unit.causes.requests);
+}
+
+test "a watchdog that never fired leaves the boot cause alone" {
+    var unit = testBoard();
+    defer unit.deinit();
+    var ppb = TestPpb{};
+    try unit.takeResetRequests(&ppb);
+    try std.testing.expect(unit.causes.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.causes.requests);
+}
+
+test "an underflow with RSTIRQS set reaches the reset block through the board" {
+    var unit = testBoard();
+    defer unit.deinit();
+    var ppb = TestPpb{};
+    // Arm the counter the way the refresh sequence does, ask for a reset on
+    // underflow, then run it dry a watchdog count at a time.
+    unit.watchdog.wdtrcr = wdt.reset_control.rstirqs;
+    unit.watchdog.armed = true;
+    unit.watchdog.counter = 1;
+    unit.watchdog.count();
+    try unit.takeResetRequests(&ppb);
+    try std.testing.expect(unit.causes.quiet());
+    unit.watchdog.count();
+    try unit.takeResetRequests(&ppb);
+    try std.testing.expectEqual(@as(u32, 1), unit.watchdog.underflows);
+    try std.testing.expect(unit.causes.latched(reset.cause.wdtrf));
+}
+
+test "a keyed SYSRESETREQ latches a software cause and asks for the reboot" {
+    var unit = testBoard();
+    defer unit.deinit();
+    var ppb = TestPpb{};
+    var pending = reboot.Reboot{ .vector_base = 0x0200_0000 };
+    unit.reboot = &pending;
+    ppb.requestReset();
+    try unit.takeResetRequests(&ppb);
+    try std.testing.expect(unit.causes.latched(reset.cause.swrf));
+    try std.testing.expect(pending.requested);
+    try std.testing.expectEqual(@as(u32, 1), unit.control.requests);
+}
+
+test "a watchdog reset asks for the reboot, not only the cause" {
+    var unit = testBoard();
+    defer unit.deinit();
+    var ppb = TestPpb{};
+    var pending = reboot.Reboot{ .vector_base = 0x0200_0000 };
+    unit.reboot = &pending;
+    unit.watchdog.reset_requested = true;
+    try unit.takeResetRequests(&ppb);
+    try std.testing.expect(unit.causes.latched(reset.cause.wdtrf));
+    try std.testing.expect(pending.requested);
+}
+
+test "an IWDT reset asks for the reboot too" {
+    var unit = testBoard();
+    defer unit.deinit();
+    var ppb = TestPpb{};
+    var pending = reboot.Reboot{ .vector_base = 0x0200_0000 };
+    unit.reboot = &pending;
+    unit.heartbeat.reset_requested = true;
+    try unit.takeResetRequests(&ppb);
+    try std.testing.expect(unit.causes.latched(reset.cause.iwdtrf));
+    try std.testing.expect(pending.requested);
+}
+
+test "a watchdog reset takes the interrupt latches down" {
+    var unit = testBoard();
+    defer unit.deinit();
+    var ppb = TestPpb{};
+    var pending = reboot.Reboot{ .vector_base = 0x0200_0000 };
+    unit.reboot = &pending;
+    unit.events.links[3] = icu.field.ir | 7;
+    unit.watchdog.reset_requested = true;
+    try unit.takeResetRequests(&ppb);
+    try std.testing.expect(!unit.events.latched(3));
+}
+
+test "a keyless SYSRESETREQ reboots nothing" {
+    var unit = testBoard();
+    defer unit.deinit();
+    var ppb = TestPpb{};
+    var pending = reboot.Reboot{ .vector_base = 0x0200_0000 };
+    unit.reboot = &pending;
+    ppb.word = scb.field.sysresetreq;
+    try unit.takeResetRequests(&ppb);
+    try std.testing.expect(!unit.causes.latched(reset.cause.swrf));
+    try std.testing.expect(!pending.requested);
+    try std.testing.expectEqual(@as(u32, 1), unit.control.rejected);
+}
+
+test "a software reset takes the interrupt latches down" {
+    var unit = testBoard();
+    defer unit.deinit();
+    var ppb = TestPpb{};
+    unit.events.links[3] = icu.field.ir | 7;
+    try std.testing.expect(unit.events.latched(3));
+    ppb.requestReset();
+    try unit.takeResetRequests(&ppb);
+    try std.testing.expect(!unit.events.latched(3));
+    // The link itself survives: this tree keeps peripheral state across a
+    // reboot, and only the flag would have re-pended into a bare firmware.
+    try std.testing.expectEqual(@as(u32, 7), unit.events.links[3] & icu.field.iels);
+}
+
+test "an AGT underflow is raised on the boundary that closes at its due time" {
+    var store = try Store.init(null);
+    defer store.deinit();
+    const guest_mem: Guest = .{ .store = &store };
+    var unit = testBoard();
+    defer unit.deinit();
+    try wiring.attachBlocks(&unit, guest_mem);
+    const sched = agt.clock.sched;
+    // 0x1100 counts at the AGT's PCLKB lands a few thousand ns past the
+    // second whole boundary, wide enough that the floor does not round it.
+    unit.interval.channels[0] = .{ .counter = 0x1100, .reload = 0xFFFF, .cr = agt.control.tstart };
+    try sched.arm(&unit.interval, &unit.time.queue, 0);
+    var steps: usize = 0;
+    while (unit.interval.channels[0].underflows == 0) : (steps += 1) {
+        try std.testing.expect(steps < 8);
+        const due = unit.time.queue.next().?;
+        try unit.tick(guest_mem, testToDue(unit.ticker(), 50_000));
+        // Nothing before the due time underflows, and the boundary that
+        // does is the one whose end is that time, not the next whole one.
+        // The count rather than `pending`: the boundary hands that to the
+        // event path before it returns.
+        if (unit.interval.channels[0].underflows != 0) try std.testing.expectEqual(due, unit.time.base.now());
+        if (unit.interval.channels[0].underflows == 0) try std.testing.expect(unit.time.base.now() < due);
+    }
+    try std.testing.expectEqual(@as(usize, 3), steps);
+    try std.testing.expect(unit.time.base.now() % 50_000 != 0);
+}
+
+test "a WDT underflow lands on the boundary that closes at its due time, carry included" {
+    var store = try Store.init(null);
+    defer store.deinit();
+    const guest_mem: Guest = .{ .store = &store };
+    var unit = testBoard();
+    defer unit.deinit();
+    try wiring.attachBlocks(&unit, guest_mem);
+    // Three ticks from underflow, 20000 ns already carried toward the
+    // first: due at 130000 ns, off the 50000 grid.
+    unit.watchdog.wdtcr = wdt.controlWord(0, 0x1, 3, 3);
+    unit.watchdog.wdtrcr = 0;
+    unit.watchdog.armed = true;
+    unit.watchdog.counter = 0;
+    unit.watchdog.pace = wdt.clock.ticksPerCount(0x1) - 3;
+    unit.watchdog.carry_ns = 20_000;
+    try unit.watchdog.arm(&unit.time.queue, 0);
+    try std.testing.expectEqual(@as(?u64, 130_000), unit.time.queue.next());
+    var steps: usize = 0;
+    while (unit.watchdog.underflows == 0) : (steps += 1) {
+        try std.testing.expect(steps < 8);
+        try unit.tick(guest_mem, testToDue(unit.ticker(), 50_000));
+        if (unit.watchdog.underflows == 0) try std.testing.expect(unit.time.base.now() < 130_000);
+    }
+    try std.testing.expectEqual(@as(usize, 3), steps);
+    try std.testing.expectEqual(@as(u64, 130_000), unit.time.base.now());
+}
+
+/// `width`, narrowed to end on the board's next queued event when that is
+/// closer, as the run loop sizes a stretch.
+fn testToDue(tick: Tick, width: u32) u32 {
+    const cycles = tick.cyclesToDue();
+    if (cycles == 0 or cycles > std.math.maxInt(u32)) return width;
+    const configured: cadence.Cadence = .{ .per_boundary = width };
+    return configured.narrowedTo(@intCast(cycles)).per_boundary;
+}
+
+/// A bare board with its blocks attached, ready for one boundary.
+fn testAttached(unit: *Board, guest_mem: Guest) !void {
+    try wiring.attachBlocks(unit, guest_mem);
+}
+
+test "a boundary retunes the time base to CPU0's clock from the tree" {
+    var store = try Store.init(null);
+    defer store.deinit();
+    const guest_mem: Guest = .{ .store = &store };
+    var unit = testBoard();
+    defer unit.deinit();
+    try testAttached(&unit, guest_mem);
+    // The EK-RA8D2 quickstart: PLL1 at 1 GHz, CPU0 /2 and CPU1 /4.
+    unit.plls.pll1 = .{ .ccr = 0xFA02, .ccr2 = 0x451 };
+    unit.tree.cksel = @backingInt(sysclk.Source.pll1);
+    unit.tree.divcr2 = 0x2021;
+    unit.tree.selects = 1;
+    try unit.tick(guest_mem, 1_000);
+    try std.testing.expectEqual(@as(u64, 500_000_000), unit.time.base.hz);
+}
+
+test "an untouched tree and one the rate table cannot price leave the time base alone" {
+    var store = try Store.init(null);
+    defer store.deinit();
+    const guest_mem: Guest = .{ .store = &store };
+    var unit = testBoard();
+    defer unit.deinit();
+    try testAttached(&unit, guest_mem);
+    try unit.tick(guest_mem, 1_000);
+    try std.testing.expectEqual(clocks.timebase.default_hz, unit.time.base.hz);
+    unit.tree.cksel = @backingInt(sysclk.Source.loco);
+    unit.tree.selects = 1;
+    try unit.tick(guest_mem, 1_000);
+    try std.testing.expectEqual(clocks.timebase.default_hz, unit.time.base.hz);
+}

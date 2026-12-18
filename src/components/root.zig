@@ -43,3 +43,35 @@ pub const parts = @import("parts.zig");
 pub const request = @import("request.zig");
 
 pub const catalog_snapshot = @import("catalog_snapshot.zig");
+
+test {
+    _ = ov5640;
+    _ = camera.convert;
+    _ = camera.converted;
+    _ = camera.hosted;
+    _ = button;
+    _ = eink;
+    _ = eth_peer;
+    _ = eth_phy;
+    _ = gt911;
+    _ = input_script;
+    _ = led;
+    _ = lsm6dso;
+    _ = max17048;
+    _ = modem_at;
+    _ = nor_flash;
+    _ = pi4ioe;
+    _ = touch_input;
+    _ = usb;
+    _ = user_switch;
+    _ = model;
+    _ = sd_card;
+    _ = catalog;
+    _ = endpoint;
+    _ = esp_hosted;
+    _ = esp_tape;
+    _ = fault;
+    _ = parts;
+    _ = request;
+    _ = catalog_snapshot;
+}

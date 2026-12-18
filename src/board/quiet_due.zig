@@ -23,7 +23,10 @@
 const std = @import("std");
 
 const Board = @import("board.zig").Board;
+const dmac = @import("ra8_chip").periph.dmac;
+const gpt = @import("ra8_chip").periph.gpt;
 const gpt_sched = @import("ra8_chip").periph.gpt.sched;
+const ulpt = @import("ra8_chip").periph.ulpt;
 
 /// Every block that moves per boundary and is not on the event queue is
 /// idle, so nothing but a queued event can happen before the next one.
@@ -64,4 +67,70 @@ pub fn gptDue(board: *const Board) u64 {
     }
     if (soonest == std.math.maxInt(u64)) return 0;
     return @max(board.time.base.cyclesUntil(soonest), 1);
+}
+
+fn testInitBoard(board: *Board) void {
+    board.* = Board.init(std.testing.allocator);
+    board.dma = dmac.Dmac.init(&board.dma_module);
+}
+
+test "a fresh board is quiet until its next queued event" {
+    var board: Board = undefined;
+    testInitBoard(&board);
+    defer board.deinit();
+    try std.testing.expect(quietUntilDue(&board));
+}
+
+test "a running low-power timer keeps the board busy" {
+    var board: Board = undefined;
+    testInitBoard(&board);
+    defer board.deinit();
+    board.lowpower.channels[1].cr |= ulpt.control.tstart;
+    try std.testing.expect(!quietUntilDue(&board));
+}
+
+test "an armed transfer channel keeps the board busy" {
+    var board: Board = undefined;
+    testInitBoard(&board);
+    defer board.deinit();
+    board.dma.channels[3].dmcnt |= dmac.field.dte;
+    try std.testing.expect(!quietUntilDue(&board));
+}
+
+fn testOnFrame(context: *anyopaque, when_ns: u64) void {
+    _ = context;
+    _ = when_ns;
+}
+
+test "the panel's next vsync is an edge ahead of now" {
+    var board: Board = undefined;
+    testInitBoard(&board);
+    defer board.deinit();
+    // Board.init leaves the display for attach(); the output stage with a
+    // viewer on it is all vsyncDue reads.
+    board.display.output = .{ .vsync = .{ .sink = .{ .context = &board, .frame = testOnFrame } } };
+    try std.testing.expect(vsyncDue(&board) > 0);
+}
+
+test "a panel nobody watches gives no vsync edge" {
+    var board: Board = undefined;
+    testInitBoard(&board);
+    defer board.deinit();
+    board.display.output = .{};
+    try std.testing.expectEqual(@as(u64, 0), vsyncDue(&board));
+}
+
+test "stopped GPT channels give no edge" {
+    var board: Board = undefined;
+    testInitBoard(&board);
+    defer board.deinit();
+    try std.testing.expectEqual(@as(u64, 0), gptDue(&board));
+}
+
+test "a running GPT channel's next wrap is an edge ahead of now" {
+    var board: Board = undefined;
+    testInitBoard(&board);
+    defer board.deinit();
+    board.pwm.channels[0].cr |= gpt.control.cst;
+    try std.testing.expect(gptDue(&board) > 0);
 }

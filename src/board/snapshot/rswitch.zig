@@ -11,6 +11,7 @@
 //! A load keeps the target's.
 const std = @import("std");
 
+const Board = @import("../board.zig").Board;
 const fields = @import("ra8_snapshot").fields;
 const file = @import("ra8_snapshot").file;
 
@@ -42,4 +43,77 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
     try fields.readOver(&cursor, &copy, skip);
     if (!cursor.done()) return Error.BadValue;
     board.rswitch = copy;
+}
+
+const TestRswitch = @FieldType(Board, "rswitch");
+const TestMachine = @FieldType(@FieldType(TestRswitch, "gateway"), "mode");
+
+var test_fwpc_a: [3]u32 = .{ 1, 2, 3 };
+var test_fwpc_b: [3]u32 = .{ 4, 5, 6 };
+var test_mode_b: TestMachine = .{};
+
+/// The Board's switch field, under the Board's name.
+const TestStand = struct {
+    rswitch: TestRswitch = .{},
+};
+
+fn testBusy() TestStand {
+    var board: TestStand = .{};
+    board.rswitch.ports[0].mpsm = 0x11;
+    board.rswitch.ports[1].dark_reads = 4;
+    board.rswitch.forward.ports[1][0] = 5;
+    board.rswitch.gateway.inits = 2;
+    board.rswitch.gateway.mode.commands = 3;
+    board.rswitch.gateway.fwpc = &test_fwpc_a;
+    board.rswitch.pool.cabpirm = 7;
+    board.rswitch.queues.config[1] = 0x33;
+    board.rswitch.queues.rings.tx_frames = 9;
+    return board;
+}
+
+fn testSaved(board: *const TestStand, list: *std.Io.Writer.Allocating) !void {
+    try file.writeHeader(&list.writer);
+    try save(board, &list.writer);
+}
+
+test "the Ethernet switch round-trips" {
+    var board = testBusy();
+    board.rswitch.gateway.fwpc = null;
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try testSaved(&board, &list);
+    var target: TestStand = .{};
+    try load(&target, list.written());
+    try std.testing.expectEqualDeep(board, target);
+}
+
+test "a load keeps the target's wiring" {
+    const board = testBusy();
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try testSaved(&board, &list);
+    var target: TestStand = .{};
+    target.rswitch.gateway.fwpc = &test_fwpc_b;
+    target.rswitch.queues.mode = &test_mode_b;
+    try load(&target, list.written());
+    try std.testing.expectEqual(@as(u32, 9), target.rswitch.queues.rings.tx_frames);
+    try std.testing.expectEqual(@as(u32, 3), target.rswitch.gateway.mode.commands);
+    try std.testing.expect(target.rswitch.gateway.fwpc.? == &test_fwpc_b);
+    try std.testing.expect(target.rswitch.queues.mode.? == &test_mode_b);
+    try std.testing.expect(target.rswitch.ports[0].domain == null);
+    try std.testing.expect(target.rswitch.ports[0].coma == null);
+}
+
+test "a missing or short section changes nothing" {
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try file.writeHeader(&list.writer);
+    var target: TestStand = .{};
+    try std.testing.expectError(error.Missing, load(&target, list.written()));
+    list.clearRetainingCapacity();
+    const board = testBusy();
+    try testSaved(&board, &list);
+    const cut = list.written()[0 .. list.written().len - 3];
+    try std.testing.expect(std.meta.isError(load(&target, cut)));
+    try std.testing.expectEqualDeep(TestStand{}, target);
 }

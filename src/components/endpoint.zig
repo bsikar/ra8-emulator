@@ -110,3 +110,57 @@ fn prefixed(text: []const u8, prefix: []const u8, limit: u8) Error!u8 {
     if (value >= limit) return Error.OutOfRange;
     return value;
 }
+
+test "an I2C endpoint names its line and a 7-bit address" {
+    const at = try parse("i2c:touch@0x36");
+    try std.testing.expectEqual(Kind.i2c, at.kind());
+    try std.testing.expectEqual(Line.touch, at.i2c.line);
+    try std.testing.expectEqual(@as(u7, 0x36), at.i2c.address);
+    const decimal = try parse("i2c:riic@32");
+    try std.testing.expectEqual(Line.riic, decimal.i2c.line);
+    try std.testing.expectEqual(@as(u7, 32), decimal.i2c.address);
+}
+
+test "an I2C endpoint refuses reserved, too-wide and unknown-line addresses" {
+    try std.testing.expectError(error.ReservedAddress, parse("i2c:riic@0x00"));
+    try std.testing.expectError(error.ReservedAddress, parse("i2c:riic@0x78"));
+    try std.testing.expectError(error.OutOfRange, parse("i2c:riic@0x80"));
+    try std.testing.expectError(error.UnknownLine, parse("i2c:sda@0x36"));
+    try std.testing.expectError(error.BadNumber, parse("i2c:riic@x"));
+    try std.testing.expectError(error.Malformed, parse("i2c:riic"));
+}
+
+test "an SPI endpoint names a channel and a chip select" {
+    const at = try parse("spi:spi1@ssl3");
+    try std.testing.expectEqual(@as(u1, 1), at.spi.channel);
+    try std.testing.expectEqual(@as(u2, 3), at.spi.select);
+    try std.testing.expectError(error.OutOfRange, parse("spi:spi2@ssl0"));
+    try std.testing.expectError(error.OutOfRange, parse("spi:spi0@ssl4"));
+    try std.testing.expectError(error.Malformed, parse("spi:spi0"));
+}
+
+test "a UART endpoint names an SCI channel" {
+    const at = try parse("uart:sci9");
+    try std.testing.expectEqual(Kind.uart, at.kind());
+    try std.testing.expectEqual(@as(u4, 9), at.uart.channel);
+    try std.testing.expectError(error.OutOfRange, parse("uart:sci10"));
+    try std.testing.expectError(error.Malformed, parse("uart:uart3"));
+}
+
+test "a GPIO endpoint takes the RA pin name" {
+    const at = try parse("gpio:P006");
+    try std.testing.expectEqual(@as(u4, 0), at.gpio.port);
+    try std.testing.expectEqual(@as(u4, 6), at.gpio.pin);
+    const high = try parse("gpio:PB15");
+    try std.testing.expectEqual(@as(u4, 0xB), high.gpio.port);
+    try std.testing.expectEqual(@as(u4, 15), high.gpio.pin);
+    try std.testing.expectError(error.OutOfRange, parse("gpio:PC00"));
+    try std.testing.expectError(error.OutOfRange, parse("gpio:P016"));
+    try std.testing.expectError(error.Malformed, parse("gpio:006"));
+}
+
+test "a missing or unknown kind is refused" {
+    try std.testing.expectError(error.Malformed, parse("i2c"));
+    try std.testing.expectError(error.Malformed, parse("i2c:"));
+    try std.testing.expectError(error.UnknownKind, parse("can:can0"));
+}

@@ -11,7 +11,11 @@
 //! point read filled the record from whatever coordinates were left over and
 //! counted a touch, so an image that read the record without looking at the
 //! status byte first was handed a tap that never happened.
+const std = @import("std");
+
 const bus = @import("ra8_chip").periph.riic.bus;
+const gpio = @import("ra8_chip").periph.gpio;
+const user_switch = @import("../user_switch/user_switch.zig");
 
 /// Live host touches for this panel: src/components/touch_gt911/touch_input.zig.
 pub const host = @import("touch_input.zig");
@@ -200,4 +204,269 @@ fn readThunk(context: *anyopaque, into: []u8) usize {
 fn stopThunk(context: *anyopaque) void {
     const self: *Panel = @ptrCast(@alignCast(context));
     self.stop();
+}
+
+const test_switches = [_]user_switch.Switch{
+    .{ .name = "sw1", .port = 0, .pin = 9, .irq = 13 },
+    .{ .name = "sw2", .port = 0, .pin = 8, .irq = 12 },
+};
+
+fn testPulledSwitches() gpio.Gpio {
+    var pins = gpio.Gpio.init();
+    for (test_switches) |one| {
+        pins.pullUp(one.port, one.pin);
+    }
+    return pins;
+}
+
+fn point(panel: *Panel) [record.bytes]u8 {
+    var buffer: [record.bytes]u8 = undefined;
+    _ = panel.read(buffer[0..]);
+    return buffer;
+}
+
+/// Read status then the point record the way a driver frame does, and ack.
+fn frame(panel: *Panel) ?Contact {
+    panel.stop();
+    panel.write(0x81);
+    panel.write(0x4E);
+    var state: [1]u8 = undefined;
+    _ = panel.read(state[0..]);
+    panel.stop();
+    if (state[0] & status.ready == 0) return null;
+    panel.write(0x81);
+    panel.write(0x4F);
+    const rec = point(panel);
+    panel.stop();
+    return .{
+        .x = @as(u16, rec[record.x_msb]) << 8 | rec[record.x_lsb],
+        .y = @as(u16, rec[record.y_msb]) << 8 | rec[record.y_lsb],
+    };
+}
+
+test "the pointer arrives high byte first" {
+    var panel = Panel{};
+    panel.write(0x81);
+    panel.write(0x40);
+    try std.testing.expectEqual(reg.product, panel.pointer);
+}
+
+test "the product id is what a probe reads back" {
+    var panel = Panel{};
+    panel.write(0x81);
+    panel.write(0x40);
+    var buffer: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 4), panel.read(buffer[0..]));
+    try std.testing.expectEqualSlices(u8, &product_id, buffer[0..]);
+}
+
+test "a short read of the product id serves what fits" {
+    var panel = Panel{};
+    panel.write(0x81);
+    panel.write(0x40);
+    var buffer: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), panel.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u8, '9'), buffer[0]);
+}
+
+test "status reads not ready with nothing armed" {
+    var panel = Panel{};
+    panel.write(0x81);
+    panel.write(0x4E);
+    var buffer: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 1), panel.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u8, 0), buffer[0]);
+}
+
+test "status reads ready with one contact once a tap is armed" {
+    var panel = Panel{};
+    panel.press(.{ .x = 100, .y = 200 });
+    panel.write(0x81);
+    panel.write(0x4E);
+    var buffer: [1]u8 = undefined;
+    _ = panel.read(buffer[0..]);
+    try std.testing.expectEqual(status.ready | status.one_point, buffer[0]);
+}
+
+test "the point record carries the coordinate little endian" {
+    var panel = Panel{};
+    panel.press(.{ .x = 0x0123, .y = 0x0456 });
+    panel.write(0x81);
+    panel.write(0x4F);
+    const rec = point(&panel);
+    try std.testing.expectEqual(@as(u8, 0x23), rec[record.x_lsb]);
+    try std.testing.expectEqual(@as(u8, 0x01), rec[record.x_msb]);
+    try std.testing.expectEqual(@as(u8, 0x56), rec[record.y_lsb]);
+    try std.testing.expectEqual(@as(u8, 0x04), rec[record.y_msb]);
+    try std.testing.expectEqual(record.pressure, rec[record.size_lsb]);
+}
+
+test "a drained contact is counted once and not served again" {
+    var panel = Panel{};
+    panel.press(.{ .x = 7, .y = 9 });
+    panel.write(0x81);
+    panel.write(0x4F);
+    var buffer: [record.bytes]u8 = undefined;
+    try std.testing.expectEqual(record.bytes, panel.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u32, 1), panel.reported);
+    // dev served the same coordinates again and counted a second touch.
+    try std.testing.expectEqual(@as(usize, 0), panel.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u32, 1), panel.reported);
+    try std.testing.expectEqual(@as(u32, 1), panel.phantom);
+}
+
+test "a point read with nothing armed reports no touch at all" {
+    var panel = Panel{};
+    panel.write(0x81);
+    panel.write(0x4F);
+    var buffer: [record.bytes]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), panel.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u32, 0), panel.reported);
+    try std.testing.expectEqual(@as(u32, 1), panel.phantom);
+}
+
+test "a point read into a buffer too short for the record serves nothing" {
+    var panel = Panel{};
+    panel.press(.{ .x = 1, .y = 2 });
+    panel.write(0x81);
+    panel.write(0x4F);
+    var buffer: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), panel.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u32, 0), panel.reported);
+}
+
+test "writing zero to status acks the frame and drops the contact" {
+    var panel = Panel{};
+    panel.press(.{ .x = 3, .y = 4 });
+    panel.write(0x81);
+    panel.write(0x4E);
+    panel.write(0x00);
+    try std.testing.expect(panel.armed == null);
+    try std.testing.expectEqual(@as(u32, 1), panel.acked);
+}
+
+test "a command write is accepted and changes nothing else" {
+    var panel = Panel{};
+    panel.press(.{ .x = 5, .y = 6 });
+    panel.write(0x80);
+    panel.write(0x40);
+    panel.write(0x02);
+    try std.testing.expect(panel.armed != null);
+    try std.testing.expectEqual(@as(u32, 0), panel.acked);
+}
+
+test "a read at a register this model does not carry answers nothing" {
+    var panel = Panel{};
+    panel.write(0x90);
+    panel.write(0x00);
+    var buffer: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), panel.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u32, 1), panel.unknown);
+}
+
+test "stop ends the pointer capture so the next transfer names its own" {
+    var panel = Panel{};
+    panel.write(0x81);
+    panel.write(0x40);
+    panel.stop();
+    panel.write(0x81);
+    panel.write(0x4E);
+    try std.testing.expectEqual(reg.status, panel.pointer);
+}
+
+test "a queued sequence arms one contact per status read" {
+    var panel = Panel{};
+    try panel.queue(.{ .x = 11, .y = 12 });
+    try panel.queue(.{ .x = 21, .y = 22 });
+    panel.write(0x81);
+    panel.write(0x4E);
+    var st: [1]u8 = undefined;
+    _ = panel.read(st[0..]);
+    panel.stop();
+    panel.write(0x81);
+    panel.write(0x4F);
+    const first = point(&panel);
+    try std.testing.expectEqual(@as(u8, 11), first[record.x_lsb]);
+    panel.stop();
+    panel.write(0x81);
+    panel.write(0x4E);
+    _ = panel.read(st[0..]);
+    panel.stop();
+    panel.write(0x81);
+    panel.write(0x4F);
+    const second = point(&panel);
+    try std.testing.expectEqual(@as(u8, 21), second[record.x_lsb]);
+    try std.testing.expectEqual(@as(u32, 2), panel.reported);
+}
+
+test "the queue is bounded and says so" {
+    var panel = Panel{};
+    for (0..queue_depth) |_| {
+        try panel.queue(.{ .x = 1, .y = 1 });
+    }
+    try std.testing.expectError(Error.QueueFull, panel.queue(.{ .x = 2, .y = 2 }));
+}
+
+test "a panel nothing touched is quiet" {
+    var panel = Panel{};
+    try std.testing.expect(panel.quiet());
+    panel.press(.{ .x = 1, .y = 1 });
+    try std.testing.expect(panel.quiet());
+    panel.write(0x81);
+    panel.write(0x4F);
+    var buffer: [record.bytes]u8 = undefined;
+    _ = panel.read(buffer[0..]);
+    try std.testing.expect(!panel.quiet());
+}
+
+test "host touch lines that are not a contact are refused and counted" {
+    var input = host.Input{};
+    var panel = Panel{};
+    var pins = gpio.Gpio.init();
+    input.feedLine(&panel, &pins, "tap");
+    input.feedLine(&panel, &pins, "12,");
+    input.feedLine(&panel, &pins, " 7 , 9 \r");
+    try std.testing.expectEqual(@as(u32, 2), input.refused);
+    try std.testing.expectEqual(Contact{ .x = 7, .y = 9 }, frame(&panel).?);
+}
+
+test "a drained queue starts over, so a live source never fills it" {
+    var panel = Panel{};
+    var n: u16 = 0;
+    while (n < 3 * queue_depth) : (n += 1) {
+        try panel.queue(.{ .x = n, .y = n });
+        try std.testing.expectEqual(Contact{ .x = n, .y = n }, frame(&panel).?);
+    }
+}
+
+test "host switch lines press and release SW1 and SW2 on their active-low pins" {
+    var input = host.Input{ .switches = &test_switches };
+    var panel = Panel{};
+    var pins = testPulledSwitches();
+    try std.testing.expect(pins.pinLevel(test_switches[0].port, test_switches[0].pin));
+    input.feedLine(&panel, &pins, "sw1 down");
+    try std.testing.expect(!pins.pinLevel(test_switches[0].port, test_switches[0].pin));
+    try std.testing.expect(pins.pinLevel(test_switches[1].port, test_switches[1].pin));
+    input.feedLine(&panel, &pins, "sw2 down");
+    input.feedLine(&panel, &pins, "sw1 up");
+    try std.testing.expect(pins.pinLevel(test_switches[0].port, test_switches[0].pin));
+    try std.testing.expect(!pins.pinLevel(test_switches[1].port, test_switches[1].pin));
+    input.feedLine(&panel, &pins, "sw2 sideways");
+    try std.testing.expectEqual(@as(u32, 3), input.switched);
+    try std.testing.expectEqual(@as(u32, 1), input.refused);
+    try std.testing.expectEqual(@as(u32, 0), panel.queued_len);
+}
+
+test "a stream with no switches from the board refuses switch lines" {
+    var input = host.Input{};
+    var panel = Panel{};
+    var pins = testPulledSwitches();
+    input.feedLine(&panel, &pins, "sw1 down");
+    try std.testing.expect(pins.pinLevel(test_switches[0].port, test_switches[0].pin));
+    try std.testing.expectEqual(@as(u32, 0), input.switched);
+    try std.testing.expectEqual(@as(u32, 1), input.refused);
+}
+
+test {
+    _ = host;
 }

@@ -10,6 +10,7 @@
 //! switch, the NPU) are a separate section.
 const std = @import("std");
 
+const board_mod = @import("../board.zig");
 const fields = @import("ra8_snapshot").fields;
 const file = @import("ra8_snapshot").file;
 
@@ -84,4 +85,91 @@ fn Copies(comptime Board: type) type {
         types[i] = Target(Board, part);
     }
     return @Tuple(&types);
+}
+
+fn TestUnit(comptime name: []const u8) type {
+    return @FieldType(board_mod.Board, name);
+}
+
+var test_guard_a = TestUnit("protection").init();
+var test_guard_b = TestUnit("protection").init();
+
+/// The Board's wired media and comms fields, under the Board's names.
+const TestStand = struct {
+    capture: TestUnit("capture"),
+    mailbox: TestUnit("mailbox"),
+    modem: TestUnit("modem"),
+    trace: TestUnit("trace"),
+    domains: TestUnit("domains"),
+
+    fn wiredTo(guard: anytype) TestStand {
+        var stand: TestStand = .{
+            .capture = TestUnit("capture").init(),
+            .mailbox = TestUnit("mailbox").init(),
+            .modem = .{},
+            .trace = .{},
+            .domains = TestUnit("domains").init(guard),
+        };
+        stand.mailbox.attrib.protection = guard;
+        return stand;
+    }
+};
+
+fn testBusy() TestStand {
+    var board = TestStand.wiredTo(&test_guard_a);
+    board.capture.frames = 3;
+    board.capture.last_width = 320;
+    board.capture.last_decline = @fromBackingInt(@intCast(0));
+    board.mailbox.wakes = 2;
+    board.mailbox.attrib.sar = 0x55;
+    board.modem.answered = 4;
+    board.modem.len = 2;
+    board.trace.ticks = 9;
+    board.trace.found = 0x2000_0100;
+    board.domains.graphics.power_ons = 1;
+    board.domains.eswm.power_offs = 5;
+    return board;
+}
+
+fn testSaved(board: *const TestStand, list: *std.Io.Writer.Allocating) !void {
+    try file.writeHeader(&list.writer);
+    try save(board, &list.writer);
+}
+
+test "every wired media and comms unit round-trips" {
+    const board = testBusy();
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try testSaved(&board, &list);
+    var dest = TestStand.wiredTo(&test_guard_a);
+    try load(&dest, list.written());
+    try std.testing.expectEqualDeep(board, dest);
+}
+
+test "a load keeps the target's wiring" {
+    const board = testBusy();
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try testSaved(&board, &list);
+    var dest = TestStand.wiredTo(&test_guard_b);
+    try load(&dest, list.written());
+    try std.testing.expectEqual(@as(u32, 3), dest.capture.frames);
+    try std.testing.expect(dest.domains.graphics.protection == &test_guard_b);
+    try std.testing.expect(dest.domains.eswm.protection == &test_guard_b);
+    try std.testing.expect(dest.mailbox.attrib.protection.? == &test_guard_b);
+    try std.testing.expect(dest.trace.memory == null);
+}
+
+test "a missing or short section changes nothing" {
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try file.writeHeader(&list.writer);
+    var dest = TestStand.wiredTo(&test_guard_b);
+    try std.testing.expectError(error.Missing, load(&dest, list.written()));
+    list.clearRetainingCapacity();
+    const board = testBusy();
+    try testSaved(&board, &list);
+    const cut = list.written()[0 .. list.written().len - 3];
+    try std.testing.expect(std.meta.isError(load(&dest, cut)));
+    try std.testing.expectEqualDeep(TestStand.wiredTo(&test_guard_b), dest);
 }

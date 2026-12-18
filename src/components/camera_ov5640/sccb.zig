@@ -7,6 +7,7 @@
 //!
 //! There is no analog sensor behind this. It answers the probe and remembers
 //! configuration; it does not claim the board streams pixels.
+const std = @import("std");
 
 const bus = @import("ra8_chip").periph.riic.bus;
 
@@ -113,4 +114,93 @@ fn readThunk(context: *anyopaque, into: []u8) usize {
 fn stopThunk(context: *anyopaque) void {
     const self: *Sensor = @ptrCast(@alignCast(context));
     self.stop();
+}
+
+fn point(sensor: *Sensor, register: u16) void {
+    sensor.write(@truncate(register >> 8));
+    sensor.write(@truncate(register & 0xFF));
+}
+
+test "the chip id reads 0x5640 across the two registers" {
+    var sensor = Sensor{};
+    point(&sensor, reg.id_high);
+    var buffer: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 1), sensor.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u8, 0x56), buffer[0]);
+    sensor.stop();
+    point(&sensor, reg.id_low);
+    _ = sensor.read(buffer[0..]);
+    try std.testing.expectEqual(@as(u8, 0x40), buffer[0]);
+    try std.testing.expectEqual(@as(u32, 2), sensor.id_reads);
+}
+
+test "the pointer is two big-endian bytes" {
+    var sensor = Sensor{};
+    point(&sensor, reg.format);
+    try std.testing.expectEqual(reg.format, sensor.pointer);
+}
+
+test "a configuration register reads back what was written" {
+    var sensor = Sensor{};
+    point(&sensor, reg.format);
+    sensor.write(0x61);
+    var buffer: [1]u8 = undefined;
+    _ = sensor.read(buffer[0..]);
+    try std.testing.expectEqual(@as(u8, 0x61), buffer[0]);
+    try std.testing.expectEqual(@as(u32, 1), sensor.writes);
+}
+
+test "all three verified registers are latched apart" {
+    var sensor = Sensor{};
+    point(&sensor, reg.format);
+    sensor.write(0x61);
+    sensor.stop();
+    point(&sensor, reg.isp_mux);
+    sensor.write(0x01);
+    sensor.stop();
+    point(&sensor, reg.test_pattern);
+    sensor.write(0x80);
+    try std.testing.expectEqual(@as(u8, 0x61), sensor.format);
+    try std.testing.expectEqual(@as(u8, 0x01), sensor.isp_mux);
+    try std.testing.expectEqual(@as(u8, 0x80), sensor.test_pattern);
+    try std.testing.expectEqual(@as(u32, 3), sensor.writes);
+}
+
+test "a write to a register this model does not carry is counted apart" {
+    var sensor = Sensor{};
+    point(&sensor, 0x3008);
+    sensor.write(0x42);
+    try std.testing.expectEqual(@as(u32, 0), sensor.writes);
+    try std.testing.expectEqual(@as(u32, 1), sensor.unmodelled);
+    var buffer: [1]u8 = undefined;
+    _ = sensor.read(buffer[0..]);
+    try std.testing.expectEqual(@as(u8, 0), buffer[0]);
+}
+
+test "SCCB has no auto-increment: a second read serves the same register" {
+    var sensor = Sensor{};
+    point(&sensor, reg.id_high);
+    var buffer: [1]u8 = undefined;
+    _ = sensor.read(buffer[0..]);
+    try std.testing.expectEqual(@as(u8, 0x56), buffer[0]);
+    _ = sensor.read(buffer[0..]);
+    try std.testing.expectEqual(@as(u8, 0x56), buffer[0]);
+}
+
+test "a stop means the next transfer names a fresh register" {
+    var sensor = Sensor{};
+    point(&sensor, reg.format);
+    sensor.write(0x61);
+    sensor.stop();
+    try std.testing.expectEqual(@as(u8, 0), sensor.pointer_bytes);
+    point(&sensor, reg.test_pattern);
+    sensor.write(0x80);
+    try std.testing.expectEqual(@as(u8, 0x61), sensor.format);
+    try std.testing.expectEqual(@as(u8, 0x80), sensor.test_pattern);
+}
+
+test "an empty buffer is served nothing" {
+    var sensor = Sensor{};
+    var buffer: [0]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), sensor.read(buffer[0..]));
 }

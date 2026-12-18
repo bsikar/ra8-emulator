@@ -13,11 +13,13 @@
 const std = @import("std");
 
 const Board = @import("board.zig").Board;
+const button_mod = @import("ra8_components").button;
 const catalog = @import("ra8_components").catalog;
 const eink = @import("ra8_components").eink;
 const endpoint = @import("ra8_components").endpoint;
 const fault_spec = @import("ra8_components").fault.spec;
 const parts = @import("ra8_components").parts;
+const periph = @import("ra8_chip").periph.registry;
 const profile = @import("profile.zig");
 const request = @import("ra8_components").request;
 
@@ -149,4 +151,140 @@ pub fn one(board: *Board, device: catalog.Device, at: endpoint.Endpoint) !void {
             try board.pins.wired.attach(&board.pins, at.gpio.port, at.gpio.pin, part);
         },
     }
+}
+
+fn testMake(arena: std.mem.Allocator, spec: []const u8) !struct { catalog.Instance, endpoint.Endpoint } {
+    const ask = try request.parse(spec);
+    return .{ try parts.all.make(arena, ask.name, ask.at), ask.at };
+}
+
+test "an SPI model on spi1 exchanges frames through the channel" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    const made, const at = try testMake(arena.allocator(), "eink@spi:spi1@ssl0");
+    try one(&board, made.device, at);
+    const line = board.spi.channels[1].device orelse return error.NotPlugged;
+    const panel: *eink.Panel = @ptrCast(@alignCast(made.state));
+    try std.testing.expectEqual(panel.exchange(0x00), line.exchange(0x00));
+    try std.testing.expect(board.spi.channels[0].device == null);
+}
+
+test "a UART model on sci3 answers what the channel sends it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    const made, const at = try testMake(arena.allocator(), "modem@uart:sci3");
+    try one(&board, made.device, at);
+    const line = board.serial.channels[3].device orelse return error.NotPlugged;
+    try std.testing.expectEqual(@as(usize, 0), line.feed('A').len);
+    try std.testing.expectEqual(@as(usize, 0), line.feed('T').len);
+    try std.testing.expectEqualStrings("\r\nOK\r\n", line.feed('\r'));
+}
+
+test "a channel that already has a device is refused, not replaced" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    const first, const at = try testMake(arena.allocator(), "modem@uart:sci5");
+    try one(&board, first.device, at);
+    const second, _ = try testMake(arena.allocator(), "modem@uart:sci5");
+    try std.testing.expectError(error.ChannelTaken, one(&board, second.device, at));
+    const kept = board.serial.channels[5].device orelse return error.NotPlugged;
+    try std.testing.expectEqual(first.state, kept.context);
+}
+
+test "the kept asks are plugged on their lines, I2C included" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    const asks = [_]request.Request{
+        try request.parse("max17048@i2c:riic@0x37"),
+        try request.parse("eink@spi:spi1@ssl2"),
+        try request.parse("modem@uart:sci4"),
+    };
+    board.asks.keep(arena.allocator(), &asks);
+    try all(&board);
+    try std.testing.expect(board.wire.controller.devices.find(0x37) != null);
+    try std.testing.expect(board.spi.channels[1].device != null);
+    try std.testing.expect(board.asks.attached_eink != null);
+    try std.testing.expectEqual(
+        board.spi.channels[1].device.?.context,
+        @as(*anyopaque, @ptrCast(board.asks.attached_eink.?)),
+    );
+    try std.testing.expect(board.serial.channels[4].device != null);
+    try std.testing.expectEqual(@as(usize, 3), board.asks.owned_count);
+    try std.testing.expectEqualDeep(asks[1].at, board.asks.owned[1].at);
+    try std.testing.expect(board.asks.owned[1].instance.state == board.spi.channels[1].device.?.context);
+}
+
+test "an ask that lands on a fitted Click part is refused" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var bus = periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    board.wire.click = true;
+    try board.wire.attach(&bus);
+    board.asks.keep(arena.allocator(), &.{try request.parse("max17048@i2c:touch@0x36")});
+    try std.testing.expectError(error.AddressTaken, all(&board));
+}
+
+test "a button on a GPIO pin drives what the firmware reads there" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    const made, const at = try testMake(arena.allocator(), "button@gpio:P106");
+    try one(&board, made.device, at);
+    const button: *button_mod.Button = @ptrCast(@alignCast(made.state));
+    try std.testing.expect(board.pins.pinLevel(1, 6));
+    button.press();
+    try std.testing.expect(!board.pins.pinLevel(1, 6));
+    const again, _ = try testMake(arena.allocator(), "led@gpio:P106");
+    try std.testing.expectError(error.PinTaken, one(&board, again.device, at));
+}
+
+test "a model that does not fit the endpoint kind is refused" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const ask = try request.parse("led@uart:sci3");
+    try std.testing.expectError(error.WrongEndpoint, parts.all.make(arena.allocator(), ask.name, ask.at));
+}
+
+test "a fault on a fitted part wraps it where it sits, and NACKs when disconnected" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var bus = periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    try board.wire.attach(&bus);
+    const registry = &board.wire.touchline.devices;
+    try std.testing.expect(registry.answering(0x5D) != null);
+    const ask = try fault_spec.parse("@i2c:touch@0x5D=disconnected");
+    var wanted = ask.target;
+    wanted.fault = ask.mode;
+    try fitted(&board, arena.allocator(), wanted);
+    try std.testing.expect(registry.find(0x5D) != null);
+    try std.testing.expect(registry.answering(0x5D) == null);
+}
+
+test "a fault on an empty endpoint has nothing fitted to wrap" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var bus = periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    try board.wire.attach(&bus);
+    const ask = try fault_spec.parse("@i2c:riic@0x37=nack:2");
+    var wanted = ask.target;
+    wanted.fault = ask.mode;
+    try std.testing.expectError(Error.NothingFitted, fitted(&board, arena.allocator(), wanted));
 }

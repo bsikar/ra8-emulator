@@ -54,11 +54,11 @@ pub fn luma(c: Rgb) u8 {
     return clamp(((66 * @as(i32, c.r) + 129 * @as(i32, c.g) + 25 * @as(i32, c.b) + 128) >> 8) + 16);
 }
 
-pub fn blueDiff(c: Rgb) i32 {
+fn blueDiff(c: Rgb) i32 {
     return ((-38 * @as(i32, c.r) - 74 * @as(i32, c.g) + 112 * @as(i32, c.b) + 128) >> 8) + 128;
 }
 
-pub fn redDiff(c: Rgb) i32 {
+fn redDiff(c: Rgb) i32 {
     return ((112 * @as(i32, c.r) - 94 * @as(i32, c.g) - 18 * @as(i32, c.b) + 128) >> 8) + 128;
 }
 
@@ -91,4 +91,62 @@ pub fn byteAt(frame: Frame, format: Format, row: u32, index: u32, width: u32, li
             return pair[index % 4];
         },
     }
+}
+
+const red = Rgb{ .r = 255, .g = 0, .b = 0 };
+const white = Rgb{ .r = 255, .g = 255, .b = 255 };
+const black = Rgb{ .r = 0, .g = 0, .b = 0 };
+const blue = Rgb{ .r = 0, .g = 0, .b = 255 };
+
+test "RGB565 packs 5-6-5 little-endian" {
+    try std.testing.expectEqual([2]u8{ 0x00, 0xF8 }, rgb565(red));
+    try std.testing.expectEqual([2]u8{ 0xFF, 0xFF }, rgb565(white));
+    try std.testing.expectEqual([2]u8{ 0x00, 0x00 }, rgb565(black));
+    try std.testing.expectEqual([2]u8{ 0x1F, 0x00 }, rgb565(blue));
+    try std.testing.expectEqual([2]u8{ 0xE0, 0x07 }, rgb565(.{ .r = 0, .g = 255, .b = 0 }));
+}
+
+test "YUYV uses BT.601 studio range" {
+    try std.testing.expectEqual([4]u8{ 235, 128, 235, 128 }, yuyv(white, white));
+    try std.testing.expectEqual([4]u8{ 16, 128, 16, 128 }, yuyv(black, black));
+    try std.testing.expectEqual([4]u8{ 82, 90, 82, 240 }, yuyv(red, red));
+}
+
+test "YUYV averages chroma over the pair and keeps each luma" {
+    const pair = yuyv(red, blue);
+    try std.testing.expectEqual(@as(u8, 82), pair[0]);
+    try std.testing.expectEqual(luma(blue), pair[2]);
+    const u = @divFloor(blueDiff(red) + blueDiff(blue), 2);
+    try std.testing.expectEqual(@as(u8, @intCast(u)), pair[1]);
+}
+
+const quad = [_]u8{ 255, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0, 255 };
+const two_by_two = Frame{ .width = 2, .height = 2, .pixels = &quad };
+
+test "scaling up repeats each source pixel" {
+    try std.testing.expectEqual(red, sample(two_by_two, 0, 0, 4, 4));
+    try std.testing.expectEqual(red, sample(two_by_two, 1, 1, 4, 4));
+    try std.testing.expectEqual(white, sample(two_by_two, 2, 0, 4, 4));
+    try std.testing.expectEqual(black, sample(two_by_two, 1, 2, 4, 4));
+    try std.testing.expectEqual(blue, sample(two_by_two, 3, 3, 4, 4));
+}
+
+test "scaling down picks the nearest source pixel" {
+    try std.testing.expectEqual(red, sample(two_by_two, 0, 0, 1, 1));
+    const wide = [_]u8{ 255, 0, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255 };
+    const strip = Frame{ .width = 8, .height = 1, .pixels = &wide };
+    try std.testing.expectEqual(red, sample(strip, 0, 0, 4, 1));
+    try std.testing.expectEqual(white, sample(strip, 1, 0, 4, 1));
+    try std.testing.expectEqual(black, sample(strip, 2, 0, 4, 1));
+    try std.testing.expectEqual(blue, sample(strip, 3, 0, 4, 1));
+}
+
+test "byteAt walks a line in the programmed format" {
+    // 2 pixels wide (4 bytes), 2 lines; the frame is 2x2, so no scaling.
+    try std.testing.expectEqual(@as(u8, 0x00), byteAt(two_by_two, .rgb565, 0, 0, 4, 2));
+    try std.testing.expectEqual(@as(u8, 0xF8), byteAt(two_by_two, .rgb565, 0, 1, 4, 2));
+    try std.testing.expectEqual(@as(u8, 0xFF), byteAt(two_by_two, .rgb565, 0, 2, 4, 2));
+    try std.testing.expectEqual(@as(u8, 0x1F), byteAt(two_by_two, .rgb565, 1, 2, 4, 2));
+    try std.testing.expectEqual(@as(u8, 16), byteAt(two_by_two, .yuv422, 1, 0, 4, 2));
+    try std.testing.expectEqual(@as(u8, 0), byteAt(two_by_two, .rgb565, 0, 4, 5, 2));
 }

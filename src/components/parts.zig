@@ -104,3 +104,56 @@ fn I2cPart(comptime Part: type) type {
         }
     };
 }
+
+test "the catalog knows the IMU and the fuel gauge as I2C models" {
+    const imu = all.find(imu_name) orelse return error.Missing;
+    const gauge = all.find(gauge_name) orelse return error.Missing;
+    try std.testing.expectEqual(endpoint.Kind.i2c, imu.kind);
+    try std.testing.expectEqual(endpoint.Kind.i2c, gauge.kind);
+}
+
+test "a made IMU answers WHO_AM_I at the endpoint's address" {
+    const allocator = std.testing.allocator;
+    const made = try all.make(allocator, imu_name, try endpoint.parse("i2c:touch@0x6A"));
+    defer catalog.Catalog.destroy(allocator, made);
+    const device = made.device.i2c;
+    try std.testing.expectEqual(@as(u7, 0x6A), device.address);
+    device.write(lsm6dso.reg.who_am_i);
+    var byte: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 1), device.read(&byte));
+    try std.testing.expectEqual(lsm6dso.identity, byte[0]);
+    device.stop();
+}
+
+test "two gauges are two parts" {
+    const allocator = std.testing.allocator;
+    const first = try all.make(allocator, gauge_name, try endpoint.parse("i2c:touch@0x36"));
+    defer catalog.Catalog.destroy(allocator, first);
+    const second = try all.make(allocator, gauge_name, try endpoint.parse("i2c:touch@0x37"));
+    defer catalog.Catalog.destroy(allocator, second);
+    try std.testing.expect(first.state != second.state);
+    try std.testing.expectEqual(@as(u7, max17048.address), first.device.i2c.address);
+    try std.testing.expectEqual(@as(u7, 0x37), second.device.i2c.address);
+}
+
+test "binding a part the board holds leaves it the one that answers" {
+    var held: lsm6dso.Imu = .{};
+    const device = try all.bind(imu_name, &held, try endpoint.parse("i2c:touch@0x6B"));
+    device.i2c.write(lsm6dso.reg.who_am_i);
+    var byte: [1]u8 = undefined;
+    _ = device.i2c.read(&byte);
+    try std.testing.expectEqual(lsm6dso.identity, byte[0]);
+    try std.testing.expect(held.reads != 0 or held.writes != 0 or !held.quiet());
+}
+
+test "a made gauge comes up at power-on, not zeroed" {
+    const allocator = std.testing.allocator;
+    const made = try all.make(allocator, gauge_name, try endpoint.parse("i2c:touch@0x36"));
+    defer catalog.Catalog.destroy(allocator, made);
+    const gauge: *const max17048.Gauge = @ptrCast(@alignCast(made.state));
+    const soc: u16 = @as(u16, max17048.cell.default_soc) << max17048.cell.percent_shift;
+    try std.testing.expectEqual(soc, gauge.word(max17048.reg.soc));
+    try std.testing.expectEqual(max17048.cell.vcell, gauge.word(max17048.reg.vcell));
+    const rate: u16 = @bitCast(-max17048.cell.crate_magnitude);
+    try std.testing.expectEqual(rate, gauge.word(max17048.reg.crate));
+}
