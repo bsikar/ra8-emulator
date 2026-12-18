@@ -18,6 +18,7 @@ const handlers = @import("handlers.zig");
 const proto = @import("rpc.zig");
 const request = @import("ra8_components").request;
 const rpc = @import("ra8_rpc_wire");
+const session_server = @import("server.zig");
 
 const Context = handlers.Context;
 const Ack = rpc.Outcome(proto.Ack);
@@ -142,4 +143,181 @@ fn put(lines: []u8, at: *usize, text: []const u8) bool {
     @memcpy(lines[at.*..][0..text.len], text);
     at.* += text.len;
     return true;
+}
+
+fn answer(scratch: []u8) !proto.BoardParts {
+    var sess: api.Session = .{ .live = undefined };
+    var context: server.Context = .{ .session = &sess, .scratch = scratch };
+    const outcome = parts.boardParts(&context, .{ .core = .cpu0 });
+    return switch (outcome) {
+        .ok => |given| given,
+        .err => error.Refused,
+    };
+}
+
+fn countLines(text: []const u8) usize {
+    if (text.len == 0) return 0;
+    var total: usize = 1;
+    for (text) |byte| {
+        if (byte == '\n') total += 1;
+    }
+    return total;
+}
+
+fn line(text: []const u8, index: usize) []const u8 {
+    var start: usize = 0;
+    var seen: usize = 0;
+    for (text, 0..) |byte, end| {
+        if (byte != '\n') continue;
+        if (seen == index) return text[start..end];
+        seen += 1;
+        start = end + 1;
+    }
+    return if (seen == index) text[start..] else "";
+}
+
+test "board_parts answers with the served board's front-panel parts" {
+    var scratch: [proto.max_payload]u8 = undefined;
+    const given = try answer(&scratch);
+    try std.testing.expectEqual(@as(usize, chip_gpio.led_count), countLines(given.led_names));
+    try std.testing.expectEqual(chip_gpio.led_count * 2, given.led_colors.len);
+    // The LEDs come in the chip's led_changed order, each with the chip's
+    // lamp colour and the profile's label, so led_changed and the pane agree.
+    const profile = try board_lib.profile.parse(board_lib.profile.ek_ra8d2);
+    for (chip_gpio.leds, 0..) |led, index| {
+        const entry = profile.ledAt(led.port, led.pin) orelse return error.UntrackedLed;
+        try std.testing.expectEqual(led.rgb565, std.mem.readInt(u16, given.led_colors[index * 2 ..][0..2], .little));
+        try std.testing.expectEqualStrings(entry.label, line(given.led_names, index));
+    }
+    try std.testing.expectEqual(board_lib.switches.user.len, countLines(given.switch_names));
+    for (board_lib.switches.user, 0..) |one, index| {
+        const entry = profile.switchAt(one.port, one.pin) orelse return error.UntrackedSwitch;
+        try std.testing.expectEqualStrings(entry.label, line(given.switch_names, index));
+    }
+    // The panel profile the pre-frame slot fits: the ER-TFT070-6 glass.
+    try std.testing.expectEqualStrings("ER-TFT070-6", given.panel);
+    try std.testing.expectEqual(@as(u32, 1024), given.panel_width);
+    try std.testing.expectEqual(@as(u32, 600), given.panel_height);
+}
+
+test "a board parts answer round-trips through the codec" {
+    var bytes: [256]u8 = undefined;
+    const payload = try proto.encode(proto.BoardParts, .{
+        .panel = "ek_ra8d2",
+        .panel_width = 1024,
+        .panel_height = 600,
+        .led_names = "LED1 BLUE\nLED2 GREEN\nLED3 RED",
+        .led_colors = &(@as([6]u8, @splat(0))),
+        .switch_names = "SW1\nSW2",
+    }, &bytes);
+    const back = try proto.decode(proto.BoardParts, payload);
+    try std.testing.expectEqualStrings("ek_ra8d2", back.panel);
+    try std.testing.expectEqual(@as(u32, 1024), back.panel_width);
+    try std.testing.expectEqual(@as(u32, 600), back.panel_height);
+    try std.testing.expectEqualStrings("LED1 BLUE\nLED2 GREEN\nLED3 RED", back.led_names);
+    try std.testing.expectEqual(@as(usize, 6), back.led_colors.len);
+    try std.testing.expectEqualStrings("SW1\nSW2", back.switch_names);
+}
+
+/// A board that is not the shipped EK-RA8D2 default: its own memory, its
+/// own tracked pads and the small shipped panel.
+const custom =
+    \\# Test board, profile format version 1.
+    \\version=1
+    \\ospi=size:16777216,width:8,clock_hz:166666667,latency_cycles:8,burst:incrementing16
+    \\sdram=size:8388608,width:32,clock_hz:133000000,latency_cycles:3,burst:incrementing16
+    \\memory_window_cycles=1000000
+    \\led=P600,0x001F,TEST LED
+    \\switch=P009,SW9
+    \\panel=sample_480x272
+    \\companion=c6@uart:sci2
+;
+
+test "board_parts serves the chosen board profile" {
+    var scratch: [proto.max_payload]u8 = undefined;
+    var sess: api.Session = .{ .live = undefined };
+    var context: server.Context = .{ .session = &sess, .scratch = &scratch };
+    const profile = try board_lib.profile.parse(custom);
+    context.board_profile = &profile;
+
+    const outcome = parts.boardParts(&context, .{ .core = .cpu0 });
+    const given = switch (outcome) {
+        .ok => |given| given,
+        .err => return error.Refused,
+    };
+    const panel = profile.panel orelse return error.NoPanel;
+    try std.testing.expectEqualStrings(panel.name, given.panel);
+    try std.testing.expectEqual(panel.width, given.panel_width);
+    try std.testing.expectEqual(panel.height, given.panel_height);
+    try std.testing.expectEqualStrings("TEST LED", given.led_names);
+    try std.testing.expectEqualStrings("SW9", given.switch_names);
+    try std.testing.expectEqual(@as(usize, 2), given.led_colors.len);
+}
+
+test "a session without a chosen profile keeps the built-in default" {
+    var scratch: [proto.max_payload]u8 = undefined;
+    var sess: api.Session = .{ .live = undefined };
+    var context: server.Context = .{ .session = &sess, .scratch = &scratch };
+
+    const outcome = parts.boardParts(&context, .{ .core = .cpu0 });
+    const given = switch (outcome) {
+        .ok => |given| given,
+        .err => return error.Refused,
+    };
+    const profile = try board_lib.profile.parse(board_lib.profile.ek_ra8d2);
+    const panel = profile.panel orelse return error.NoPanel;
+    try std.testing.expectEqualStrings(panel.name, given.panel);
+    try std.testing.expectEqualStrings("LED1 BLUE\nLED2 GREEN\nLED3 RED", given.led_names);
+}
+
+const Stub = struct {
+    text: []const u8,
+
+    fn list(context: *anyopaque, out: []u8) anyerror![]const u8 {
+        const self: *Stub = @ptrCast(@alignCast(context));
+        if (self.text.len > out.len) return error.NoSpaceLeft;
+        @memcpy(out[0..self.text.len], self.text);
+        return out[0..self.text.len];
+    }
+};
+
+const server = session_server;
+const parts = @This();
+const api = session.api;
+
+fn code(outcome: anytype) u16 {
+    return switch (outcome) {
+        .ok => 0,
+        .err => |err_code| @backingInt(err_code),
+    };
+}
+
+test "list_parts answers with the server's listing" {
+    var sess: api.Session = .{ .live = undefined };
+    var scratch: [proto.max_payload]u8 = undefined;
+    var stub: Stub = .{ .text = "max17048@i2c:riic@0x36\nmodem@uart:sci3\n" };
+    var context: server.Context = .{
+        .session = &sess,
+        .scratch = &scratch,
+        .listing = .{ .context = &stub, .listFn = Stub.list },
+    };
+    const outcome = parts.listParts(&context, .{ .core = .cpu0 });
+    try std.testing.expectEqualStrings(stub.text, outcome.ok.text);
+}
+
+test "list_parts is refused without a listing and too_long past one reply" {
+    var sess: api.Session = .{ .live = undefined };
+    var scratch: [proto.max_payload]u8 = undefined;
+    var context: server.Context = .{ .session = &sess, .scratch = &scratch };
+    try std.testing.expectEqual(server.app_codes.refused, code(parts.listParts(&context, .{ .core = .cpu0 })));
+    var stub: Stub = .{ .text = &(@as([proto.PartList.max_len.text + 1]u8, @splat('x'))) };
+    context.listing = .{ .context = &stub, .listFn = Stub.list };
+    try std.testing.expectEqual(server.app_codes.too_long, code(parts.listParts(&context, .{ .core = .cpu0 })));
+}
+
+test "a part list round-trips through the codec" {
+    var bytes: [256]u8 = undefined;
+    const payload = try proto.encode(proto.PartList, .{ .text = "modem@uart:sci3\n" }, &bytes);
+    const back = try proto.decode(proto.PartList, payload);
+    try std.testing.expectEqualStrings("modem@uart:sci3\n", back.text);
 }

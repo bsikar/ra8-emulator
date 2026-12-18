@@ -40,3 +40,24 @@ pub fn parse(argv: []const []const u8) !Arguments {
     }
     return result;
 }
+
+test "cpu-load options become ordinary run arguments" {
+    const args = try parse(&.{ "emu", "ctl", "cpu-load", "blink.elf", "--from", "16", "--to", "32", "--cpu", "zig" });
+    try std.testing.expectEqualSlices([]const u8, &.{
+        "emu",
+        "blink.elf",
+        "--cpu-load-from",
+        "16",
+        "--cpu-load-to",
+        "32",
+        "--cpu",
+        "zig",
+    }, args.slice());
+}
+
+test "cpu-load argument normalization rejects missing commands and values" {
+    try std.testing.expectError(error.MissingCommand, parse(&.{ "emu", "ctl" }));
+    try std.testing.expectError(error.UnknownCommand, parse(&.{ "emu", "ctl", "regs" }));
+    try std.testing.expectError(error.MissingImage, parse(&.{ "emu", "ctl", "cpu-load" }));
+    try std.testing.expectError(error.MissingValue, parse(&.{ "emu", "ctl", "cpu-load", "blink.elf", "--from" }));
+}

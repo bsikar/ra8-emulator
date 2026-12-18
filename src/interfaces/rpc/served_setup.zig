@@ -20,6 +20,9 @@ const served_worker = @import("served_worker.zig");
 const symbols = @import("ra8_session").symbols;
 const target_model = @import("ra8_target_model");
 
+const camera = @import("session/camera.zig");
+const diff = @import("session/diff.zig");
+const diff_wire = @import("session/diff_wire.zig");
 const frame_cache = @import("ra8_session").history_frame_cache;
 const frame_pipeline = @import("frame_pipeline.zig");
 const history = @import("ra8_host").history;
@@ -29,6 +32,9 @@ const history_marker_store = @import("history_marker_store.zig");
 const history_ram = @import("history_ram.zig");
 const history_resources = @import("ra8_host").history.resources;
 const history_root = @import("ra8_session").history_root;
+const object_read = @import("object_read.zig");
+const ra8_board = @import("ra8_board");
+const ra8_host = @import("ra8_host");
 const served_frames = @import("served_frames.zig");
 const served_history = @import("served_history.zig");
 const served_prefetch = @import("served_prefetch.zig");
@@ -395,3 +401,328 @@ pub const Served = struct {
         if (self.ram_history) |ram| ram.deinit();
     }
 };
+
+const served_mod = @This();
+const rpc = served.rpc_lib;
+
+const test_image = "tests/fixtures/fpu/fp_basic.elf";
+
+const alias_profile =
+    \\version=1
+    \\ospi=size:1048576,width:8,clock_hz:166666667,latency_cycles:8,burst:incrementing16
+    \\sdram=size:1048576,width:32,clock_hz:133000000,latency_cycles:3,burst:incrementing16
+    \\memory_window_cycles=1000000
+    \\led=P600,0x001F,LED1 BLUE
+    \\led=P303,0x07E0,LED2 GREEN
+    \\led=PA07,0xF800,LED3 RED
+    \\switch=P009,SW1
+    \\switch=P008,SW2
+    \\panel=ek_ra8d2
+    \\companion=c6@uart:sci2
+;
+
+test "an opened test_image greets a client over a loopback" {
+    const gpa = std.testing.allocator;
+    var opened: served_mod.Served = undefined;
+    try opened.open(gpa, std.testing.io, test_image, null, null);
+    defer opened.deinit();
+    const Env = proto.Client.Env;
+    const pipes = [2][]u8{ try gpa.alloc(u8, 2 * Env.max_frame), try gpa.alloc(u8, 2 * Env.max_frame) };
+    defer {
+        for (pipes) |pipe| {
+            gpa.free(pipe);
+        }
+    }
+    const client_rx = try gpa.alloc(u8, 2 * Env.max_frame);
+    defer gpa.free(client_rx);
+    var loop = rpc.Loopback.init(pipes[0], pipes[1]);
+    var client = proto.Client.init(loop.a(), client_rx, proto.capabilities);
+    var host = served.Host.init(loop.b(), opened.rx, &opened.context);
+    try client.greet(opened.tx);
+    try std.testing.expectEqual(rpc.Step.greeted, try host.poll(opened.tx));
+    const ready = (try client.poll(opened.tx)).?;
+    try std.testing.expectEqual(proto.capabilities, ready.ready);
+}
+
+test "the map, stack, rtc, parts and camera hooks are set" {
+    var opened: served_mod.Served = undefined;
+    try opened.open(std.testing.allocator, std.testing.io, test_image, null, null);
+    defer opened.deinit();
+    const context = &opened.context;
+    try std.testing.expect(context.listing != null);
+    try std.testing.expect(context.clock != null);
+    try std.testing.expect(context.camera != null);
+    const mapping = context.mapping.?;
+    var out: [8192]u8 = undefined;
+    const text = try mapping.mapFn(mapping.context, 0, false, &out);
+    try std.testing.expect(std.mem.indexOf(u8, text, "MRAM     0x") != null);
+    const json = try mapping.mapFn(mapping.context, 0, true, &out);
+    try std.testing.expect(std.mem.startsWith(u8, json, "{\"regions\":"));
+    try std.testing.expectError(error.NoImage, mapping.mapFn(mapping.context, 1, false, &out));
+}
+
+/// A two-pixel picture on disk for the camera to open.
+fn picture(dir: std.Io.Dir, name: []const u8) !void {
+    try dir.writeFile(std.testing.io, .{ .sub_path = name, .data = "P6\n2 1\n255\n" ++ "\x10\x20\x30\x40\x50\x60" });
+}
+
+test "set_camera_source opens the source from the host and installs it on the board" {
+    const gpa = std.testing.allocator;
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    try picture(temp.dir, "still.ppm");
+    const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
+    defer gpa.free(root);
+    const path = try std.fmt.allocPrint(gpa, "test_image:{s}/still.ppm", .{root});
+    defer gpa.free(path);
+
+    var opened: served_mod.Served = undefined;
+    try opened.open(gpa, std.testing.io, test_image, null, null);
+    defer opened.deinit();
+    const source = &opened.owner.board().capture.source;
+    const before = source.label;
+    const taken = camera.setCameraSource(&opened.context, .{ .text = path });
+    try std.testing.expectEqual(@as(u8, 1), taken.ok.accepted);
+    try std.testing.expectEqualStrings("still test_image", source.label);
+    try std.testing.expect(!std.mem.eql(u8, before, source.label));
+
+    const back = camera.setCameraSource(&opened.context, .{ .text = "gradient" });
+    try std.testing.expectEqual(@as(u8, 1), back.ok.accepted);
+    try std.testing.expectEqualStrings(before, source.label);
+}
+
+test "a source that will not open is refused and the old one stays" {
+    var opened: served_mod.Served = undefined;
+    try opened.open(std.testing.allocator, std.testing.io, test_image, null, null);
+    defer opened.deinit();
+    const source = &opened.owner.board().capture.source;
+    const before = source.label;
+    const refused = camera.setCameraSource(&opened.context, .{ .text = "test_image:/nonexistent/ra8/still.ppm" });
+    try std.testing.expect(refused == .err);
+    try std.testing.expectEqualStrings(before, source.label);
+}
+
+test "Served.open cleans up scratch buffer when frame pipeline initialization fails" {
+    const gpa = std.testing.allocator;
+    const test_io = std.testing.io;
+
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const root = try temp.dir.realPathFileAlloc(test_io, ".", gpa);
+    defer gpa.free(root);
+
+    var opened: served_mod.Served = undefined;
+    const result = opened.open(gpa, test_io, test_image, null, .{
+        .root = root,
+        .ram_budget = 1,
+    });
+    try std.testing.expectError(error.BudgetTooSmall, result);
+}
+
+const FailOnEngineAlloc = struct {
+    parent: std.mem.Allocator,
+    target_size: usize,
+    has_failed: bool = false,
+
+    fn allocator(self: *FailOnEngineAlloc) std.mem.Allocator {
+        return .{
+            .ptr = self,
+            .vtable = &.{
+                .alloc = alloc,
+                .resize = resize,
+                .remap = remap,
+                .free = free,
+            },
+        };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const self: *FailOnEngineAlloc = @ptrCast(@alignCast(ctx));
+        if (len == self.target_size and !self.has_failed) {
+            self.has_failed = true;
+            return null;
+        }
+        return self.parent.vtable.alloc(self.parent.ptr, len, alignment, ret_addr);
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+        const self: *FailOnEngineAlloc = @ptrCast(@alignCast(ctx));
+        return self.parent.vtable.resize(self.parent.ptr, memory, alignment, new_len, ret_addr);
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        const self: *FailOnEngineAlloc = @ptrCast(@alignCast(ctx));
+        return self.parent.vtable.remap(self.parent.ptr, memory, alignment, new_len, ret_addr);
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+        const self: *FailOnEngineAlloc = @ptrCast(@alignCast(ctx));
+        self.parent.vtable.free(self.parent.ptr, memory, alignment, ret_addr);
+    }
+};
+
+test "Served.open error path stops compositor worker on attachNav failure" {
+    const gpa = std.testing.allocator;
+    const test_io = std.testing.io;
+
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const root = try temp.dir.realPathFileAlloc(test_io, ".", gpa);
+    defer gpa.free(root);
+
+    var fail_alloc = FailOnEngineAlloc{
+        .parent = gpa,
+        .target_size = @sizeOf(session.smooth_rewind.SmoothRewindEngine),
+    };
+
+    var opened: served_mod.Served = undefined;
+    const result = opened.open(fail_alloc.allocator(), test_io, test_image, null, .{
+        .root = root,
+    });
+    try std.testing.expectError(error.OutOfMemory, result);
+    try std.testing.expect(fail_alloc.has_failed);
+    try std.testing.expect(opened.frames == null);
+}
+
+test "attachNav error path leaves no dangling pointer on allocation failure" {
+    const gpa = std.testing.allocator;
+    const test_io = std.testing.io;
+
+    var opened: served_mod.Served = undefined;
+    try opened.open(gpa, test_io, test_image, null, null);
+    defer opened.deinit();
+
+    const live_session = opened.owner.session();
+    served_history.deinitNav(&opened);
+    try std.testing.expect(live_session.nav_index == null);
+
+    var fail_alloc = FailOnEngineAlloc{
+        .parent = gpa,
+        .target_size = @sizeOf(session.smooth_rewind.SmoothRewindEngine),
+    };
+
+    const res = served_history.attachNav(&opened, fail_alloc.allocator());
+    try std.testing.expectError(error.OutOfMemory, res);
+    try std.testing.expect(fail_alloc.has_failed);
+    try std.testing.expect(opened.nav == null);
+    try std.testing.expect(opened.rewind == null);
+    try std.testing.expect(live_session.nav_index == null);
+    try std.testing.expect(live_session.smooth_rewind == null);
+}
+
+test "unchanged boot checkpoints reuse valid metadata under one snapshot name" {
+    try checkpointAlias(false);
+}
+
+test "unchanged mid-run checkpoint aliases retain conservative touched intervals" {
+    try checkpointAlias(true);
+}
+
+fn checkpointAlias(mid_run: bool) !void {
+    const gpa = std.testing.allocator;
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
+    defer gpa.free(root);
+    var opened: served_mod.Served = undefined;
+    try opened.openInputs(gpa, std.testing.io, "tests/fixtures/gpio/blink.elf", alias_profile, .{
+        .root = root,
+        .checkpoint_every = 1,
+        .kept = true,
+        .ram_budget = 256 * 1024 * 1024,
+    }, null, .{});
+    defer opened.deinit();
+    const live_session = opened.owner.session();
+    const checkpoints = live_session.live.checkpoints.?;
+    if (mid_run) {
+        try live_session.setRunBudget(.cpu0, 50_000);
+        _ = try live_session.run(.cpu0, .run);
+    } else {
+        try checkpoints.checkpointNow();
+    }
+    try std.testing.expectEqual(@as(u32, 2), checkpoints.next_id);
+    try checkpoints.checkpointNow();
+    try std.testing.expectEqual(@as(u32, 3), checkpoints.next_id);
+    try live_session.persistent_recorder.?.force();
+    const bridge = opened.owner.transport().history.?;
+    const facts = try bridge.facts(bridge.context);
+    try std.testing.expectEqual(@as(usize, 3), facts.checkpoints.len);
+    const first = facts.checkpoints[1];
+    const second = facts.checkpoints[2];
+    try std.testing.expect(std.meta.eql(first.position, second.position));
+    try std.testing.expectEqualSlices(u8, &first.object, &second.object);
+    if (!mid_run) try std.testing.expectEqualSlices(u8, &facts.checkpoints[0].object, &second.object);
+    try std.testing.expect(first.touched != null);
+    try std.testing.expect(second.touched != null);
+    try std.testing.expectEqual(@as(u32, 0), first.touched.?.since);
+    try std.testing.expectEqual(@as(u32, 0), second.touched.?.since);
+    const key: session.history_value_bisect.PageKey = .{ .space = .cpu0_sram, .page_index = 0 };
+    try std.testing.expect(!session.history_value_bisect.untouched(second.touched, first.id, &.{key}));
+    const name = session.history_manifest.objectName(second.object);
+    const store = ra8_host.history.storage.Store.from(&opened.history.?.session);
+    const bytes = try object_read.read(store, gpa, &name);
+    defer gpa.free(bytes);
+    var retained = try session.history_manifest.decode(gpa, bytes);
+    defer retained.deinit(gpa);
+    try std.testing.expectEqual(@as(u32, if (mid_run) 1 else 0), retained.checkpoint_id);
+    const got_diff = diff.diff(&opened.context, .{ .a = "chk:1", .b = "chk:2" });
+    try std.testing.expect(got_diff == .ok);
+    var decoded = try diff_wire.decode(gpa, got_diff.ok.bytes);
+    defer decoded.deinit(gpa);
+    try std.testing.expectEqual(@as(usize, 0), decoded.regs.len);
+    try std.testing.expectEqual(@as(usize, 0), decoded.pages.len);
+}
+
+const ra8app = ra8_board.image.ra8app;
+
+const code_len = 16;
+const data_len = 8;
+const image_len = ra8app.header_len + code_len + data_len;
+
+fn sample() [image_len]u8 {
+    var bytes = @as([image_len]u8, @splat(0));
+    const words = [_]u32{ ra8app.magic, ra8app.version, 4, code_len, data_len, 0x800, 1, ra8app.Capability.display };
+    for (words, 0..) |value, index| {
+        std.mem.writeInt(u32, bytes[index * 4 ..][0..4], value, .little);
+    }
+    @memcpy(bytes[32..][0..9], "com.hello");
+    @memcpy(bytes[64..][0..5], "Hello");
+    return bytes;
+}
+
+fn staged(tmp: std.testing.TmpDir, name: []const u8, bytes: []const u8) ![]u8 {
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = name, .data = bytes });
+    return std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/{s}", .{ tmp.sub_path, name });
+}
+
+test "a served session stages an admitted app before boot" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const bytes = sample();
+    const path = try staged(tmp, "hello.ra8app", &bytes);
+    defer std.testing.allocator.free(path);
+    var srv: served_mod.Served = undefined;
+    try srv.open(std.testing.allocator, std.testing.io, test_image, null, null);
+    defer srv.deinit();
+    try srv.stageApps(std.testing.io, std.testing.allocator, &.{path});
+}
+
+test "a served session refuses a malformed app before boot" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var bytes = sample();
+    bytes[0] ^= 0xff;
+    const path = try staged(tmp, "bad.ra8app", &bytes);
+    defer std.testing.allocator.free(path);
+    var srv: served_mod.Served = undefined;
+    try srv.open(std.testing.allocator, std.testing.io, test_image, null, null);
+    defer srv.deinit();
+    try std.testing.expectError(error.Validation, srv.stageApps(std.testing.io, std.testing.allocator, &.{path}));
+}
+
+test "an apps-only stage with no app paths changes nothing" {
+    var srv: served_mod.Served = undefined;
+    try srv.open(std.testing.allocator, std.testing.io, test_image, null, null);
+    defer srv.deinit();
+    try srv.stageApps(std.testing.io, std.testing.allocator, &.{});
+}

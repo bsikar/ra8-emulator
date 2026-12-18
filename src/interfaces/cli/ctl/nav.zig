@@ -138,3 +138,50 @@ pub fn runMarkerSet(client: *Client, w: anytype, json: bool, cmd: MarkerSet) !vo
         try w.print("marker {s} armed at {s}: {d} arrival(s)\n", .{ cmd.name, cmd.place, armed.count });
     }
 }
+
+test "ctl_nav parsePlay parses directions and speeds" {
+    const p1 = try parsePlay(&.{"--dir=back"});
+    try std.testing.expectEqual(proto.Direction.back, p1.dir);
+    try std.testing.expectEqual(@as(?f64, null), p1.speed);
+
+    const p2 = try parsePlay(&.{"--dir=backward"});
+    try std.testing.expectEqual(proto.Direction.back, p2.dir);
+
+    const p3 = try parsePlay(&.{"--dir=fwd"});
+    try std.testing.expectEqual(proto.Direction.fwd, p3.dir);
+
+    const p4 = try parsePlay(&.{"--dir=forward"});
+    try std.testing.expectEqual(proto.Direction.fwd, p4.dir);
+
+    const p5 = try parsePlay(&.{"--speed=2.5"});
+    try std.testing.expectEqual(proto.Direction.fwd, p5.dir);
+    try std.testing.expectEqual(@as(?f64, 2.5), p5.speed);
+
+    const p6 = try parsePlay(&.{ "back", "1.5" });
+    try std.testing.expectEqual(proto.Direction.back, p6.dir);
+    try std.testing.expectEqual(@as(?f64, 1.5), p6.speed);
+
+    try std.testing.expectError(error.BadArguments, parsePlay(&.{"--dir=sideways"}));
+    try std.testing.expectError(error.BadArguments, parsePlay(&.{"--speed=fast"}));
+}
+
+test "ctl_nav parseSeek normalizes multi-word seek targets" {
+    const allocator = std.testing.allocator;
+
+    const s1 = try parseSeek(allocator, &.{ "frame", "42" });
+    defer allocator.free(s1);
+    try std.testing.expectEqualStrings("frame 42", s1);
+
+    const s2 = try parseSeek(allocator, &.{ "iter", "10" });
+    defer allocator.free(s2);
+    try std.testing.expectEqualStrings("iter 10", s2);
+
+    const s3 = try parseSeek(allocator, &.{ "marker", "boot_done" });
+    defer allocator.free(s3);
+    try std.testing.expectEqualStrings("bm boot_done", s3);
+
+    const s4 = try parseSeek(allocator, &.{"0.5s"});
+    try std.testing.expectEqualStrings("0.5s", s4);
+
+    try std.testing.expectError(error.BadArguments, parseSeek(allocator, &.{}));
+}

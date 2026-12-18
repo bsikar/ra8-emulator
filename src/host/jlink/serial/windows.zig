@@ -34,7 +34,7 @@ extern "kernel32" fn SetCommState(file: win32.HANDLE, dcb: *const Dcb) callconv(
 extern "kernel32" fn SetCommTimeouts(file: win32.HANDLE, to: *const Timeouts) callconv(.winapi) win32.BOOL;
 extern "kernel32" fn PurgeComm(file: win32.HANDLE, flags: u32) callconv(.winapi) win32.BOOL;
 
-pub fn allowedComName(port_name: []const u8) bool {
+fn allowedComName(port_name: []const u8) bool {
     if (port_name.len < 4 or port_name.len > 10) return false;
     if (!std.ascii.startsWithIgnoreCase(port_name, "COM")) return false;
     for (port_name[3..]) |ch| {
@@ -113,3 +113,16 @@ pub const Port = struct {
         }
     }
 };
+
+const serial_windows = @This();
+
+test "Windows serial guard refuses system COM1 COM3 COM9 and malformed device names" {
+    try std.testing.expect(serial_windows.allowedComName("COM13"));
+    try std.testing.expect(serial_windows.allowedComName("COM14"));
+    try std.testing.expect(!serial_windows.allowedComName("COM0"));
+    try std.testing.expect(!serial_windows.allowedComName("COM1"));
+    try std.testing.expect(!serial_windows.allowedComName("COM3"));
+    try std.testing.expect(!serial_windows.allowedComName("COM9"));
+    try std.testing.expect(!serial_windows.allowedComName("\\\\.\\COM13"));
+    try std.testing.expect(!serial_windows.allowedComName("LPT1"));
+}

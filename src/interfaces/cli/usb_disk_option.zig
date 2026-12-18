@@ -4,6 +4,7 @@
 const std = @import("std");
 
 const disk_file = @import("ra8_host").disk_file;
+const ra8_board = @import("ra8_board");
 const usb = @import("ra8_board").usb;
 const usb_plug = @import("ra8_board").usb.plug;
 
@@ -25,4 +26,43 @@ pub fn apply(board_usb: *usb.Usb, allocator: std.mem.Allocator, io: std.Io, spec
         return err;
     };
     usb_plug.plug(board_usb, disk);
+}
+
+const test_io = std.testing.io;
+
+test "blank needs no file" {
+    const disk = try load(std.testing.allocator, test_io, ra8_board.usb.plug.blank_spec);
+    defer std.testing.allocator.free(disk);
+    try std.testing.expectEqual(ra8_board.usb.plug.blank_len, disk.len);
+}
+
+test "an image file is read whole" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "disk.img", .data = &(@as([1024]u8, @splat(0x7E))) });
+    const path = try tmp.dir.realPathFileAlloc(test_io, "disk.img", std.testing.allocator);
+    defer std.testing.allocator.free(path);
+    const disk = try load(std.testing.allocator, test_io, path);
+    defer std.testing.allocator.free(disk);
+    try std.testing.expectEqual(@as(usize, 1024), disk.len);
+    try std.testing.expectEqual(@as(u8, 0x7E), disk[1023]);
+}
+
+test "an image that is not whole sectors is refused" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "odd.img", .data = &(@as([700]u8, @splat(0))) });
+    const path = try tmp.dir.realPathFileAlloc(test_io, "odd.img", std.testing.allocator);
+    defer std.testing.allocator.free(path);
+    try std.testing.expectError(error.NotWholeSectors, load(std.testing.allocator, test_io, path));
+}
+
+test "a missing image file is refused" {
+    try std.testing.expectError(error.FileNotFound, load(std.testing.allocator, test_io, "/nonexistent/ra8.img"));
+}
+
+test "no --usb-disk leaves the echo device in the jack" {
+    var board_usb = usb.Usb{};
+    try apply(&board_usb, std.testing.allocator, test_io, null);
+    try std.testing.expect(!board_usb.echo.hasDisk());
 }

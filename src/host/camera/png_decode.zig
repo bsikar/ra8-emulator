@@ -146,14 +146,14 @@ fn unfilter(raw: []u8, header: Header) Error!void {
                 1 => a,
                 2 => b,
                 3 => @intCast((@as(u16, a) + b) / 2),
-                4 => paeth(a, b, c),
+                4 => fixture.paeth(a, b, c),
                 else => return error.Corrupt,
             };
         }
     }
 }
 
-pub fn paeth(a: u8, b: u8, c: u8) u8 {
+fn paeth(a: u8, b: u8, c: u8) u8 {
     const p = @as(i16, a) + b - c;
     const pa = @abs(p - a);
     const pb = @abs(p - b);
@@ -177,4 +177,367 @@ fn pixels(image: Image, raw: []const u8, parts: *const Parts) Error!void {
             .palette => if (s[0] < parts.palette_len) parts.palette[s[0]] else return error.BadHeader,
         });
     }
+}
+
+const fixture = struct {
+    pub const Spec = struct {
+        width: u32,
+        height: u32,
+        colour: u8,
+        pixels: []const u8,
+        filters: []const u8,
+        palette: ?[]const u8 = null,
+        depth: u8 = 8,
+        interlace: u8 = 0,
+        split_idat: bool = false,
+        /// Leave the IDAT empty, for refusals that must fire before inflating.
+        no_data: bool = false,
+    };
+
+    fn channels(colour: u8) usize {
+        return switch (colour) {
+            2 => 3,
+            4 => 2,
+            6 => 4,
+            else => 1,
+        };
+    }
+
+    pub fn build(allocator: std.mem.Allocator, spec: Spec) ![]u8 {
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        try out.appendSlice(allocator, &.{ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' });
+        var ihdr: [13]u8 = undefined;
+        std.mem.writeInt(u32, ihdr[0..4], spec.width, .big);
+        std.mem.writeInt(u32, ihdr[4..8], spec.height, .big);
+        ihdr[8..13].* = .{ spec.depth, spec.colour, 0, 0, spec.interlace };
+        try chunk(allocator, &out, "IHDR", &ihdr);
+        if (spec.palette) |palette| try chunk(allocator, &out, "PLTE", palette);
+        const data = try compressed(allocator, spec);
+        defer allocator.free(data);
+        if (spec.split_idat and data.len > 2) {
+            try chunk(allocator, &out, "IDAT", data[0 .. data.len / 2]);
+            try chunk(allocator, &out, "IDAT", data[data.len / 2 ..]);
+        } else {
+            try chunk(allocator, &out, "IDAT", data);
+        }
+        try chunk(allocator, &out, "IEND", "");
+        return out.toOwnedSlice(allocator);
+    }
+
+    fn chunk(allocator: std.mem.Allocator, out: *std.ArrayList(u8), kind: *const [4]u8, data: []const u8) !void {
+        var word: [4]u8 = undefined;
+        std.mem.writeInt(u32, &word, @intCast(data.len), .big);
+        try out.appendSlice(allocator, &word);
+        const start = out.items.len;
+        try out.appendSlice(allocator, kind);
+        try out.appendSlice(allocator, data);
+        std.mem.writeInt(u32, &word, std.hash.Crc32.hash(out.items[start..]), .big);
+        try out.appendSlice(allocator, &word);
+    }
+
+    fn compressed(allocator: std.mem.Allocator, spec: Spec) ![]u8 {
+        var raw: std.ArrayList(u8) = .empty;
+        defer raw.deinit(allocator);
+        if (!spec.no_data) try filtered(allocator, &raw, spec);
+        // Compress.init needs a few bytes of output buffer up front.
+        var out: std.Io.Writer.Allocating = try .initCapacity(allocator, 64);
+        errdefer out.deinit();
+        const window = try allocator.alloc(u8, std.compress.flate.max_window_len);
+        defer allocator.free(window);
+        var deflater = try std.compress.flate.Compress.init(&out.writer, window, .zlib, .default);
+        try deflater.writer.writeAll(raw.items);
+        try deflater.finish();
+        return out.toOwnedSlice();
+    }
+
+    fn filtered(allocator: std.mem.Allocator, raw: *std.ArrayList(u8), spec: Spec) !void {
+        const bpp = channels(spec.colour);
+        const len = @as(usize, spec.width) * bpp;
+        for (spec.filters, 0..) |kind, row| {
+            try raw.append(allocator, kind);
+            const line = spec.pixels[row * len ..][0..len];
+            for (line, 0..) |byte, index| {
+                const a: u8 = if (index >= bpp) line[index - bpp] else 0;
+                const b: u8 = if (row > 0) spec.pixels[(row - 1) * len + index] else 0;
+                const c: u8 = if (row > 0 and index >= bpp) spec.pixels[(row - 1) * len + index - bpp] else 0;
+                const predicted: u8 = switch (kind) {
+                    1 => a,
+                    2 => b,
+                    3 => @intCast((@as(u16, a) + b) / 2),
+                    4 => fixture.paeth(a, b, c),
+                    else => 0,
+                };
+                try raw.append(allocator, byte -% predicted);
+            }
+        }
+    }
+
+    fn paeth(a: u8, b: u8, c: u8) u8 {
+        const p: i16 = @as(i16, a) + b - c;
+        const pa = @abs(p - a);
+        const pb = @abs(p - b);
+        const pc = @abs(p - c);
+        return if (pa <= pb and pa <= pc) a else if (pb <= pc) b else c;
+    }
+};
+
+/// A 2x2 RGB picture (red, green / blue, white) written by Python's zlib,
+/// so the inflate and chunk walk are checked against another encoder.
+const foreign = [_]u8{
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0xFD, 0xD4, 0x9A,
+    0x73, 0x00, 0x00, 0x00, 0x12, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0xF8, 0xCF, 0xC0, 0xC0,
+    0x00, 0xC2, 0x0C, 0xFF, 0x81, 0x00, 0x00, 0x1F, 0xEE, 0x05, 0xFB, 0xF1, 0xAB, 0xBA, 0x77, 0x00,
+    0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+};
+
+/// A 3x3 RGB picture whose bytes differ row to row and column to column,
+/// so every filter's predictor actually contributes.
+const rgb_rows = [_]u8{
+    10,  200, 30,  250, 5,  60,  128, 128, 0,
+    90,  15,  255, 33,  77, 140, 0,   1,   2,
+    255, 254, 253, 60,  70, 80,  199, 3,   47,
+};
+
+fn expectRgb(image: decoded.Image, samples: []const u8, step: usize) !void {
+    for (0..image.pixels.len / 3) |index| {
+        const s = samples[index * step ..];
+        try std.testing.expectEqual([3]u8{ s[0], s[1], s[2] }, image.get(index));
+    }
+}
+
+test "a PNG from another encoder decodes pixel for pixel" {
+    const image = try decode(std.testing.allocator, &foreign);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(u32, 2), image.width);
+    try expectRgb(image, &.{ 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255 }, 3);
+}
+
+test "each scanline filter, alone and mixed, undoes to the same RGB picture" {
+    const plans = [_][3]u8{
+        .{ 0, 0, 0 },
+        .{ 1, 1, 1 },
+        .{ 2, 2, 2 },
+        .{ 3, 3, 3 },
+        .{ 4, 4, 4 },
+        .{ 4, 1, 3 },
+        .{ 2, 3, 4 },
+    };
+    for (plans) |plan| {
+        const bytes = try fixture.build(
+            std.testing.allocator,
+            .{
+                .width = 3,
+                .height = 3,
+                .colour = 2,
+                .pixels = &rgb_rows,
+                .filters = &plan,
+            },
+        );
+        defer std.testing.allocator.free(bytes);
+        const image = try decode(std.testing.allocator, bytes);
+        defer image.deinit(std.testing.allocator);
+        try expectRgb(image, &rgb_rows, 3);
+    }
+}
+
+test "greyscale and grey+alpha spread the grey level over r, g and b" {
+    const grey = [_]u8{ 0, 64, 128, 255 };
+    const bytes = try fixture.build(
+        std.testing.allocator,
+        .{
+            .width = 2,
+            .height = 2,
+            .colour = 0,
+            .pixels = &grey,
+            .filters = &.{ 4, 2 },
+        },
+    );
+    defer std.testing.allocator.free(bytes);
+    const image = try decode(std.testing.allocator, bytes);
+    defer image.deinit(std.testing.allocator);
+    for (grey, 0..) |level, index| try std.testing.expectEqual([3]u8{ level, level, level }, image.get(index));
+
+    const pairs = [_]u8{ 7, 0, 99, 255, 180, 1, 33, 128 };
+    const ga = try fixture.build(
+        std.testing.allocator,
+        .{
+            .width = 2,
+            .height = 2,
+            .colour = 4,
+            .pixels = &pairs,
+            .filters = &.{ 1, 3 },
+        },
+    );
+    defer std.testing.allocator.free(ga);
+    const second = try decode(std.testing.allocator, ga);
+    defer second.deinit(std.testing.allocator);
+    for (0..second.pixels.len / 3) |index| {
+        const level = pairs[index * 2];
+        try std.testing.expectEqual([3]u8{ level, level, level }, second.get(index));
+    }
+}
+
+test "RGBA drops alpha and keeps the colour" {
+    const rgba = [_]u8{ 1, 2, 3, 0, 250, 251, 252, 255, 9, 8, 7, 128, 40, 50, 60, 1 };
+    const bytes = try fixture.build(
+        std.testing.allocator,
+        .{
+            .width = 2,
+            .height = 2,
+            .colour = 6,
+            .pixels = &rgba,
+            .filters = &.{ 4, 4 },
+        },
+    );
+    defer std.testing.allocator.free(bytes);
+    const image = try decode(std.testing.allocator, bytes);
+    defer image.deinit(std.testing.allocator);
+    try expectRgb(image, &rgba, 4);
+}
+
+test "palette pictures look each index up in PLTE" {
+    const palette = [_]u8{ 255, 0, 0, 0, 255, 0, 0, 0, 255 };
+    const indices = [_]u8{ 2, 0, 1, 2 };
+    const bytes = try fixture.build(
+        std.testing.allocator,
+        .{
+            .width = 2,
+            .height = 2,
+            .colour = 3,
+            .pixels = &indices,
+            .filters = &.{ 0, 2 },
+            .palette = &palette,
+        },
+    );
+    defer std.testing.allocator.free(bytes);
+    const image = try decode(std.testing.allocator, bytes);
+    defer image.deinit(std.testing.allocator);
+    try expectRgb(image, &.{ 0, 0, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255 }, 3);
+}
+
+test "IDAT data split across chunks is joined before inflating" {
+    const bytes = try fixture.build(
+        std.testing.allocator,
+        .{
+            .width = 3,
+            .height = 3,
+            .colour = 2,
+            .pixels = &rgb_rows,
+            .filters = &.{ 1, 2, 4 },
+            .split_idat = true,
+        },
+    );
+    defer std.testing.allocator.free(bytes);
+    const image = try decode(std.testing.allocator, bytes);
+    defer image.deinit(std.testing.allocator);
+    try expectRgb(image, &rgb_rows, 3);
+}
+
+test "refusals are named" {
+    try std.testing.expectError(error.BadHeader, decode(std.testing.allocator, "P6 1 1 255\n"));
+    try std.testing.expectError(error.Truncated, decode(std.testing.allocator, foreign[0 .. foreign.len - 20]));
+
+    var flipped = foreign;
+    flipped[40] ^= 0xFF; // inside the IDAT payload, so its CRC no longer holds
+    try std.testing.expectError(error.BadCrc, decode(std.testing.allocator, &flipped));
+
+    const cases = [_]struct { spec: fixture.Spec, err: anyerror }{
+        .{
+            .spec = .{
+                .width = 1,
+                .height = 1,
+                .colour = 2,
+                .pixels = &.{ 1, 2, 3 },
+                .filters = &.{0},
+                .interlace = 1,
+            },
+            .err = error.Interlaced,
+        },
+        .{
+            .spec = .{
+                .width = 1,
+                .height = 1,
+                .colour = 2,
+                .pixels = &.{ 1, 2, 3 },
+                .filters = &.{0},
+                .depth = 16,
+            },
+            .err = error.Unsupported,
+        },
+        .{
+            .spec = .{
+                .width = 1,
+                .height = 1,
+                .colour = 1,
+                .pixels = &.{1},
+                .filters = &.{0},
+            },
+            .err = error.Unsupported,
+        },
+        .{
+            .spec = .{
+                .width = 1,
+                .height = 1,
+                .colour = 2,
+                .pixels = &.{ 1, 2, 3 },
+                .filters = &.{7},
+            },
+            .err = error.Corrupt,
+        },
+        .{
+            .spec = .{
+                .width = 1,
+                .height = 1,
+                .colour = 3,
+                .pixels = &.{0},
+                .filters = &.{0},
+            },
+            .err = error.BadHeader,
+        },
+        .{
+            .spec = .{
+                .width = 1,
+                .height = 1,
+                .colour = 3,
+                .pixels = &.{5},
+                .filters = &.{0},
+                .palette = &.{ 1, 2, 3 },
+            },
+            .err = error.BadHeader,
+        },
+        .{
+            .spec = .{
+                .width = 0,
+                .height = 1,
+                .colour = 2,
+                .pixels = &.{},
+                .filters = &.{0},
+            },
+            .err = error.BadHeader,
+        },
+        .{
+            .spec = .{
+                .width = 5000,
+                .height = 5000,
+                .colour = 0,
+                .pixels = &.{},
+                .filters = &.{},
+                .no_data = true,
+            },
+            .err = error.TooLarge,
+        },
+    };
+    for (cases) |case| {
+        const bytes = try fixture.build(std.testing.allocator, case.spec);
+        defer std.testing.allocator.free(bytes);
+        try std.testing.expectError(case.err, decode(std.testing.allocator, bytes));
+    }
+}
+
+test "paeth picks the nearest of left, up and up-left" {
+    try std.testing.expectEqual(@as(u8, 10), paeth(10, 20, 20));
+    try std.testing.expectEqual(@as(u8, 20), paeth(10, 20, 10));
+    try std.testing.expectEqual(@as(u8, 150), paeth(200, 100, 150));
 }

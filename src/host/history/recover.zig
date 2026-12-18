@@ -1,8 +1,20 @@
 //! Proven recovery under root gates and the never-moved OS lease. Unknown
 //! reservations and unmarked directories are retained with diagnostics.
+const builtin = @import("builtin");
 const std = @import("std");
 
+const fixture = @import("test_fixture.zig");
 const h = @import("root.zig");
+const layout = @import("layout.zig");
+const lock = @import("lock.zig");
+const name = @import("name.zig");
+const preserve = @import("move/move.zig").preserve;
+const probe = @import("move/probe.zig");
+const remove = @import("remove.zig");
+const Session = @import("session.zig").Session;
+const sweep = @import("sweep.zig");
+const test_receipt = @import("move/receipt.zig");
+const tree = @import("move/tree.zig");
 
 const Base = h.base.Base;
 const proof = h.move.receipt;
@@ -212,4 +224,168 @@ fn movingReceipt(base: *const Base, entry: []const u8) !std.json.Parsed(proof.Re
     var source = try base.dir.openDir(base.io, entry, .{ .follow_symlinks = false });
     defer source.close(base.io);
     return proof.read(base.allocator, base.io, source, h.layout.files.moving);
+}
+
+const io = fixture.io;
+
+fn write(dir: std.Io.Dir, entry: []const u8, leaf: []const u8, data: []const u8) !void {
+    var made = try dir.openDir(io, entry, .{});
+    defer made.close(io);
+    try made.writeFile(io, .{ .sub_path = leaf, .data = data });
+}
+
+fn absent(dir: std.Io.Dir, entry: []const u8) !void {
+    try std.testing.expectError(error.FileNotFound, dir.access(io, entry, .{}));
+}
+
+/// A draft as a creator killed inside its publication leaves it: leased,
+/// owned, marked as moving, with its final name already made and marked.
+fn killedPublication(f: *fixture.Fixture, id: *const name.Id) !void {
+    const callback = struct {
+        fn reached(
+            _: *anyopaque,
+            phase: probe.Phase,
+            _: std.Io.Dir,
+            _: []const u8,
+            _: std.Io.Dir,
+            _: []const u8,
+        ) !void {
+            if (phase == .target_marked) return error.OwnedInterruption;
+        }
+    };
+    var context: u8 = 0;
+    var sess = Session.create(
+        &f.cache,
+        .{
+            .id = id.*,
+            .move_probe = .{
+                .context = &context,
+                .reached = callback.reached,
+            },
+        },
+    ) catch |err| {
+        if (err == error.OwnedInterruption) return;
+        return err;
+    };
+    // Exercise the same fallback transaction explicitly on native ext4.
+    sess.dir.close(io);
+    defer sess.lock.close(io);
+    var gate = try f.cache.gate(.exclusive);
+    defer gate.release();
+    var buffer: name.Buffer = undefined;
+    const draft = name.creating(&buffer, id);
+    try preserve(io, f.cache.dir, id, f.cache.dir, draft);
+    try std.testing.expectError(
+        error.OwnedInterruption,
+        tree.moveProbed(
+            fixture.allocator,
+            io,
+            f.cache.dir,
+            draft,
+            f.cache.dir,
+            id,
+            layout.moves.publish,
+            .{
+                .context = &context,
+                .reached = callback.reached,
+            },
+        ),
+    );
+}
+
+test "host lifecycle killed publication is protected, carried on by recovery and then swept" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    const id: name.Id = @splat('a');
+    try killedPublication(&f, &id);
+    try std.testing.expectError(error.Moving, Session.reopen(&f.cache, id));
+    try std.testing.expectError(error.Moving, remove.entryRemove(&f.cache, &id, .{}));
+    try f.cache.recover();
+    var buffer: name.Buffer = undefined;
+    try absent(f.cache.dir, name.creating(&buffer, &id));
+    try std.testing.expect(!try tree.moving(io, f.cache.dir, &id));
+    try std.testing.expectEqual(lock.State.free, lock.probe(io, f.cache.dir, &id));
+    const report = try sweep.run(&f.cache, .{}, null);
+    try std.testing.expectEqual(@as(u64, 1), report.removed);
+    try absent(f.cache.dir, &id);
+    try absent(f.cache.dir, name.lease(&buffer, &id));
+}
+
+test "host lifecycle recovery preserves foreign empty source and retires proven orphan lease" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    const live: name.Id = @splat('b');
+    const gone: name.Id = @splat('c');
+    const held = try lock.create(io, f.cache.dir, &live);
+    (try lock.create(io, f.cache.dir, &gone)).close(io);
+    // A move killed at its last step leaves its source empty and unmarked.
+    var buffer: name.Buffer = undefined;
+    try f.cache.dir.createDir(io, name.creating(&buffer, &gone), layout.directory_permissions);
+    try f.cache.recover();
+    try f.cache.dir.access(io, name.creating(&buffer, &gone), .{});
+    try f.cache.dir.access(io, name.lease(&buffer, &live), .{});
+    try std.testing.expectEqual(lock.State.held, lock.probe(io, f.cache.dir, &live));
+    try f.cache.dir.access(io, name.lease(&buffer, &gone), .{});
+    try f.cache.dir.deleteDir(io, name.creating(&buffer, &gone));
+    try f.cache.recover();
+    try absent(f.cache.dir, name.lease(&buffer, &gone));
+    held.close(io);
+    // A closed session_val keeps its lease, free, for whoever opens it next.
+    var session_val = try f.create('d');
+    const id = session_val.id;
+    fixture.Fixture.abandon(&session_val);
+    try f.cache.recover();
+    try std.testing.expectEqual(lock.State.free, lock.probe(io, f.cache.dir, &id));
+}
+test "host lifecycle killed kept move is carried on from the cache root and reopens kept" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var session_val = try f.create('e');
+    const id = session_val.id;
+    try session_val.dir.writeFile(io, .{ .sub_path = "log/events", .data = "kept bytes" });
+    try session_val.keep();
+    fixture.Fixture.abandon(&session_val);
+    var receipt: [tree.limits.receipt]u8 = undefined;
+    try test_receipt.start(
+        fixture.allocator,
+        io,
+        f.cache.dir,
+        &id,
+        f.kept.dir,
+        &id,
+        try std.fmt.bufPrint(
+            &receipt,
+            layout.moves.keep ++ "{s}\n",
+            .{f.kept.path},
+        ),
+        null,
+    );
+    try f.cache.recover();
+    var buffer: name.Buffer = undefined;
+    try absent(f.cache.dir, &id);
+    try absent(f.cache.dir, name.lease(&buffer, &id));
+    var kept_sess = try Session.reopen(&f.kept, id);
+    try std.testing.expect(kept_sess.kept);
+    var bytes: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("kept bytes", try kept_sess.dir.readFile(io, "log/events", &bytes));
+    try std.testing.expectEqual(lock.State.held, lock.probe(io, f.kept.dir, &id));
+    fixture.Fixture.abandon(&kept_sess);
+}
+test "host lifecycle recovery does not carry on a move for another host or a foreign marker" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    const id: name.Id = @splat('f');
+    try killedPublication(&f, &id);
+    var buffer: name.Buffer = undefined;
+    const draft = name.creating(&buffer, &id);
+    try write(f.cache.dir, draft, layout.files.owner, "not an owner record");
+    try f.cache.recover();
+    try std.testing.expect(try tree.moving(io, f.cache.dir, draft));
+    try std.testing.expect(try tree.moving(io, f.cache.dir, &id));
+    const report = try sweep.run(&f.cache, .{}, null);
+    try std.testing.expectEqual(@as(u64, 0), report.removed);
+    try f.cache.dir.access(io, draft, .{});
 }

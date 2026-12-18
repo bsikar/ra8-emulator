@@ -88,7 +88,7 @@ pub fn wanted(argv: []const []const u8) ?error{BadUsage}!Request {
     return wantedWithCatalog(argv, &machine_mod.catalog.all);
 }
 
-pub fn wantedWithCatalog(
+fn wantedWithCatalog(
     argv: []const []const u8,
     machines: []const *const machine_mod.Machine,
 ) ?error{BadUsage}!Request {
@@ -216,4 +216,81 @@ pub fn converse(io: std.Io, target: anytype, out: anytype) !void {
         } orelse return out.print("\n", .{});
         if (try script.one(target, line, out, false) == .quit) return;
     }
+}
+
+test "an ordinary run is left to the ordinary parser" {
+    try std.testing.expectEqual(null, wanted(&.{ "ra8_emulator", "fw.elf", "--ms", "2" }));
+}
+
+test "a script and the terminal are both asked for after the image" {
+    const scripted = try wanted(&.{ "ra8_emulator", "fw.elf", "--debug-script", "s.gdb" }).?;
+    try std.testing.expectEqualStrings("s.gdb", scripted.mode.script);
+    try std.testing.expectEqual(null, scripted.cpu1);
+    const typed = try wanted(&.{ "ra8_emulator", "fw.elf", "--debug" }).?;
+    try std.testing.expectEqual(Mode.interactive, typed.mode);
+}
+
+test "the second core's image comes before the debugger flag" {
+    const both = try wanted(&.{ "ra8_emulator", "fw.elf", "--cpu1", "cpu1.elf", "--debug-script", "s.gdb" }).?;
+    try std.testing.expectEqualStrings("cpu1.elf", both.cpu1.?);
+    try std.testing.expectEqualStrings("s.gdb", both.mode.script);
+    const typed = try wanted(&.{ "ra8_emulator", "fw.elf", "--cpu1", "cpu1.elf", "--debug" }).?;
+    try std.testing.expectEqualStrings("cpu1.elf", typed.cpu1.?);
+}
+
+test "a debugger flag mixed with run flags, or missing its file, is bad usage" {
+    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--debug-script" }).?);
+    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--debug", "--ms", "2" }).?);
+    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--ms", "2", "--debug" }).?);
+    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "--debug", "fw.elf" }).?);
+    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--cpu1", "--debug" }).?);
+    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--debug", "--cpu1", "c.elf" }).?);
+}
+
+test "--gdb takes a port, after the second core's image when there is one" {
+    const served = try wanted(&.{ "ra8_emulator", "fw.elf", "--gdb", "3333" }).?;
+    try std.testing.expectEqual(@as(u16, 3333), served.mode.gdb);
+    const both = try wanted(&.{ "ra8_emulator", "fw.elf", "--cpu1", "cpu1.elf", "--gdb", "1234" }).?;
+    try std.testing.expectEqualStrings("cpu1.elf", both.cpu1.?);
+    try std.testing.expectEqual(@as(u16, 1234), both.mode.gdb);
+    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--gdb" }).?);
+    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--gdb", "port" }).?);
+    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--gdb", "70000" }).?);
+}
+
+test "the debugger picks a machine from the catalog it is handed" {
+    const single: machine_mod.Machine = .{
+        .name = "single-m33",
+        .label = "SINGLE-M33",
+        .cores = .{ .primary = machine_mod.core.cortexM33(.{ .security = false, .fpu = .single, .systicks = 1 }) },
+        .part = .ra8d2,
+    };
+    const list = [_]*const machine_mod.Machine{ &machine_mod.catalog.ra8d2, &single };
+    const picked = try wantedWithCatalog(
+        &.{ "ra8_emulator", "fw.elf", "--debug", "--part", "single-m33" },
+        &list,
+    ).?;
+    try std.testing.expectEqual(&single, picked.machine);
+    try std.testing.expectEqual(Mode.interactive, picked.mode);
+    const defaulted = try wantedWithCatalog(&.{ "ra8_emulator", "fw.elf", "--gdb", "3333" }, &list).?;
+    try std.testing.expectEqual(&machine_mod.catalog.ra8d2, defaulted.machine);
+    const dual = try wantedWithCatalog(
+        &.{ "ra8_emulator", "--device", "ra8d2", "fw.elf", "--cpu1", "c.elf", "--debug" },
+        &list,
+    ).?;
+    try std.testing.expectEqualStrings("c.elf", dual.cpu1.?);
+    const unknown = wantedWithCatalog(&.{ "ra8_emulator", "fw.elf", "--debug", "--part", "ra8p1" }, &list);
+    try std.testing.expectError(error.BadUsage, unknown.?);
+    const trailing = wantedWithCatalog(&.{ "ra8_emulator", "fw.elf", "--debug", "--part" }, &list);
+    try std.testing.expectError(error.BadUsage, trailing.?);
+    const absent = wantedWithCatalog(
+        &.{ "ra8_emulator", "fw.elf", "--cpu1", "c.elf", "--debug", "--part", "single-m33" },
+        &list,
+    );
+    try std.testing.expectError(error.BadUsage, absent.?);
+}
+
+test "a program named like a flag is not taken as one" {
+    const request = try wanted(&.{ "--part", "fw.elf", "--debug" }).?;
+    try std.testing.expectEqualStrings("fw.elf", request.image);
 }

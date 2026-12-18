@@ -27,3 +27,38 @@ pub const scratch = @import("scratch.zig");
 pub const session = @import("session.zig");
 pub const storage = @import("storage.zig");
 pub const sweep = @import("sweep.zig");
+
+test "host lifecycle root exposes only host libraries" {
+    _ = session.Session;
+    _ = storage.Store;
+    _ = budget.Shares;
+}
+
+test {
+    _ = base;
+    _ = branches_file;
+    _ = budget;
+    _ = catalog;
+    _ = gates;
+    _ = layout;
+    _ = lease;
+    _ = lock;
+    _ = machine;
+    _ = metadata;
+    _ = move;
+    _ = name;
+    _ = owner;
+    _ = pack_file;
+    _ = paths;
+    _ = prune;
+    _ = readback;
+    _ = recover;
+    _ = remove;
+    _ = rename;
+    _ = resources;
+    _ = runtime;
+    _ = scratch;
+    _ = session;
+    _ = storage;
+    _ = sweep;
+}

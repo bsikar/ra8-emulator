@@ -39,3 +39,28 @@ pub const session_run = @import("session_run.zig");
 pub const sweep = @import("sweep/sweep.zig");
 pub const video_out = @import("video_out.zig");
 pub const zig = @import("zig/zig.zig");
+
+test {
+    _ = artifacts;
+    _ = camera_source;
+    _ = cli;
+    _ = ctl;
+    _ = debug_front;
+    _ = gif_out;
+    _ = hil_memprobe;
+    _ = history_branch_cli;
+    _ = history_cli;
+    _ = host;
+    _ = probe_agent;
+    _ = probe_ctl;
+    _ = probe_dispatch;
+    _ = probe_stage;
+    _ = report;
+    _ = serve;
+    _ = session_ctl;
+    _ = sweep;
+    _ = toolchain;
+    _ = usb_disk_option;
+    _ = video_out;
+    _ = zig;
+}

@@ -3,6 +3,7 @@
 pub const advance = @import("advance.zig");
 pub const backtrace = @import("backtrace.zig");
 pub const branch = @import("branch.zig");
+const branch_wire = @import("branch_wire.zig");
 pub const camera = @import("camera.zig");
 pub const cores = @import("cores.zig");
 pub const cores_wire = @import("cores_wire.zig");
@@ -23,6 +24,7 @@ pub const load_chunks = @import("load_chunks.zig");
 pub const locals = @import("locals.zig");
 pub const locals_wire = @import("locals_wire.zig");
 pub const map = @import("map.zig");
+const metrics = @import("metrics.zig");
 pub const nav_handlers = @import("nav_handlers.zig");
 pub const nav_marker = @import("nav_marker.zig");
 pub const nav_wire = @import("nav_wire.zig");
@@ -40,3 +42,29 @@ pub const set_var = @import("set_var.zig");
 pub const set_var_wire = @import("set_var_wire.zig");
 pub const source_line = @import("source_line.zig");
 pub const stack = @import("stack.zig");
+
+test {
+    _ = backtrace;
+    _ = branch_wire;
+    _ = camera;
+    _ = cores_wire;
+    _ = diff_wire;
+    _ = disasm_wire;
+    _ = event_feed;
+    _ = files;
+    _ = folded;
+    _ = input;
+    _ = lcd_feed;
+    _ = load_chunks;
+    _ = locals;
+    _ = locals_wire;
+    _ = metrics;
+    _ = parts;
+    _ = periph;
+    _ = rpc;
+    _ = rtc;
+    _ = server;
+    _ = set_var;
+    _ = source_line;
+    _ = stack;
+}

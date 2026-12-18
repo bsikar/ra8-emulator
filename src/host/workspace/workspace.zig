@@ -1,4 +1,5 @@
 //! One explicitly opened host workspace. Descendants never follow symlinks.
+const builtin = @import("builtin");
 const std = @import("std");
 
 pub const entry = @import("entry.zig");
@@ -155,3 +156,219 @@ pub const Workspace = struct {
         return search_mod.run(allocator, self.dir, self.io, opts, json_out);
     }
 };
+
+const workspace = @This();
+
+test "workspace lazy pages and ranged reads stay within the explicitly opened root" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(std.testing.io, "src", .default_dir);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/main.zig", .data = "abcdef" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "second", .data = "two" });
+    var files: workspace.Workspace = .{ .dir = tmp.dir, .io = std.testing.io };
+    var entries: [1]workspace.Entry = undefined;
+    var names: [512]u8 = undefined;
+    const first = try files.list("", 0, &entries, &names);
+    try std.testing.expectEqual(@as(usize, 1), first.entries.len);
+    try std.testing.expect(first.more);
+    const second = try files.list(".", 1, &entries, &names);
+    try std.testing.expectEqual(@as(usize, 1), second.entries.len);
+    try std.testing.expect(!second.more);
+    var bytes: [3]u8 = undefined;
+    const read = try files.read("src\\main.zig", 2, &bytes);
+    try std.testing.expectEqualStrings("cde", read.bytes);
+    try std.testing.expect(!read.eof);
+    try std.testing.expect((try files.read("src/main.zig", 3, &bytes)).eof);
+    try std.testing.expectEqual(workspace.entry.Kind.missing, (try files.stat("missing")).kind);
+    try std.testing.expectError(error.FileNotFound, files.read("missing", 0, &bytes));
+    try std.testing.expectError(error.FileNotFound, files.list("missing", 0, &entries, &names));
+    try std.testing.expectError(error.InvalidPath, files.read("../outside", 0, &bytes));
+    try std.testing.expectError(error.BadOffset, files.read("src/main.zig", 7, &bytes));
+    try std.testing.expectError(error.NotFile, files.read("src", 0, &bytes));
+}
+
+test "workspace refuses final and ancestor symlink escapes without modifying outside files" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var outside = std.testing.tmpDir(.{});
+    defer outside.cleanup();
+    try outside.dir.writeFile(std.testing.io, .{ .sub_path = "sentinel", .data = "preserved" });
+    var absolute: [std.fs.max_path_bytes]u8 = undefined;
+    const count = try outside.dir.realPath(std.testing.io, &absolute);
+    tmp.dir.symLink(std.testing.io, absolute[0..count], "outside", .{ .is_directory = true }) catch |err| {
+        if (builtin.os.tag == .windows and err == error.PermissionDenied) return error.SkipZigTest;
+        return err;
+    };
+    var target: [std.fs.max_path_bytes]u8 = undefined;
+    const file = try std.fmt.bufPrint(&target, "{s}/sentinel", .{absolute[0..count]});
+    try tmp.dir.symLink(std.testing.io, file, "linked", .{});
+    var root: workspace.Workspace = .{ .dir = tmp.dir, .io = std.testing.io };
+    var bytes: [32]u8 = undefined;
+    try std.testing.expectError(error.NotFile, root.read("linked", 0, &bytes));
+    try std.testing.expectError(error.NotFile, root.write("linked", "clobber", try root.stat("linked")));
+    if (root.write("outside/sentinel", "clobber", .{})) |_| return error.Escaped else |err| switch (err) {
+        error.NotDir, error.SymLinkLoop, error.AccessDenied => {},
+        else => return err,
+    }
+    const kept = try outside.dir.readFileAlloc(std.testing.io, "sentinel", std.testing.allocator, .limited(32));
+    defer std.testing.allocator.free(kept);
+    try std.testing.expectEqualStrings("preserved", kept);
+}
+
+const TreeEntryJson = struct {
+    path: []const u8,
+    name: []const u8,
+    kind: []const u8,
+    size: u64,
+    modified_ns: i64,
+};
+
+const SearchMatchJson = struct {
+    line: u32,
+    column: u32,
+    length: u32,
+    preview: []const u8,
+};
+
+const SearchGroupJson = struct {
+    path: []const u8,
+    matches: []const SearchMatchJson,
+};
+
+test "workspace tree walks deterministically, respects caps, and ignores symlinks" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var outside = std.testing.tmpDir(.{});
+    defer outside.cleanup();
+    try outside.dir.writeFile(std.testing.io, .{ .sub_path = "secret.txt", .data = "secret" });
+
+    try tmp.dir.createDir(std.testing.io, "src", .default_dir);
+    try tmp.dir.createDir(std.testing.io, "src/nested", .default_dir);
+    try tmp.dir.createDir(std.testing.io, ".git", .default_dir);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = ".git/HEAD", .data = "ref: dev\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "README.md", .data = "readme\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/main.zig", .data = "pub fn main() void {}\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/nested/deep.zig", .data = "const d = 1;\n" });
+
+    var out_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const out_path = out_buf[0..try outside.dir.realPath(std.testing.io, &out_buf)];
+    tmp.dir.symLink(std.testing.io, out_path, "outside_link", .{ .is_directory = true }) catch |err| {
+        if (builtin.os.tag != .windows or err != error.PermissionDenied) return err;
+    };
+
+    var ws: Workspace = .{ .dir = tmp.dir, .io = std.testing.io };
+    var json_buf: [32_768]u8 = undefined;
+
+    const full = try ws.tree(std.testing.allocator, .{
+        .flags = tree_mod.flag_skip_ignored,
+    }, &json_buf);
+    try std.testing.expect(!full.truncated);
+    try std.testing.expect(std.mem.indexOf(u8, full.json, ".git") == null);
+    try std.testing.expect(std.mem.indexOf(u8, full.json, "secret.txt") == null);
+
+    const parsed = try std.json.parseFromSlice([]TreeEntryJson, std.testing.allocator, full.json, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqual(@as(usize, full.count), parsed.value.len);
+    try std.testing.expectEqualStrings("src", parsed.value[0].path);
+    try std.testing.expectEqualStrings("src/nested", parsed.value[1].path);
+
+    const shallow = try ws.tree(std.testing.allocator, .{
+        .max_depth = 1,
+        .flags = tree_mod.flag_skip_ignored,
+    }, &json_buf);
+    try std.testing.expect(std.mem.indexOf(u8, shallow.json, "src/main.zig") == null);
+
+    const capped = try ws.tree(std.testing.allocator, .{
+        .max_entries = 2,
+        .flags = tree_mod.flag_skip_ignored,
+    }, &json_buf);
+    try std.testing.expect(capped.truncated);
+    try std.testing.expectEqual(@as(u32, 2), capped.count);
+}
+
+test "workspace search supports regex, literal, case folding, ignore dirs, binary skip, and caps" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var outside = std.testing.tmpDir(.{});
+    defer outside.cleanup();
+    try outside.dir.writeFile(std.testing.io, .{ .sub_path = "outside.zig", .data = "const needle_token = 1;\n" });
+
+    try tmp.dir.createDir(std.testing.io, "src", .default_dir);
+    try tmp.dir.createDir(std.testing.io, "node_modules", .default_dir);
+    try tmp.dir.createDir(std.testing.io, "zig-out", .default_dir);
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "src/main.zig",
+        .data = "const needle_01 = 1;\nconst other = 2;\nconst NEEDLE_02 = needle_03;\n",
+    });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/binary.elf", .data = "\x7fELF\x00needle_01" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "node_modules/pkg.js", .data = "needle_01" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "zig-out/out.txt", .data = "needle_01" });
+
+    var out_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const out_path = out_buf[0..try outside.dir.realPath(std.testing.io, &out_buf)];
+    tmp.dir.symLink(std.testing.io, out_path, "ext", .{ .is_directory = true }) catch |err| {
+        if (builtin.os.tag != .windows or err != error.PermissionDenied) return err;
+    };
+
+    var ws: Workspace = .{ .dir = tmp.dir, .io = std.testing.io };
+    var json_buf: [32_768]u8 = undefined;
+
+    const rx_res = try ws.search(std.testing.allocator, .{
+        .query = "needle_\\d+",
+        .flags = search_mod.flag_regex | search_mod.flag_case_insensitive,
+    }, &json_buf);
+    try std.testing.expect(!rx_res.truncated);
+    try std.testing.expectEqual(@as(u32, 1), rx_res.file_count);
+    try std.testing.expectEqual(@as(u32, 3), rx_res.match_count);
+    try std.testing.expectEqual(@as(u32, 1), rx_res.skipped_binary);
+    try std.testing.expect(std.mem.indexOf(u8, rx_res.json, "outside.zig") == null);
+
+    const parsed = try std.json.parseFromSlice([]SearchGroupJson, std.testing.allocator, rx_res.json, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("src/main.zig", parsed.value[0].path);
+    try std.testing.expectEqual(@as(u32, 1), parsed.value[0].matches[0].line);
+    try std.testing.expectEqual(@as(u32, 7), parsed.value[0].matches[0].column);
+    try std.testing.expectEqual(@as(u32, 3), parsed.value[0].matches[1].line);
+    try std.testing.expectEqual(@as(u32, 3), parsed.value[0].matches[2].line);
+
+    const lit_res = try ws.search(std.testing.allocator, .{
+        .query = "needle_01",
+        .flags = search_mod.flag_include_ignored,
+    }, &json_buf);
+    try std.testing.expectEqual(@as(u32, 3), lit_res.file_count);
+
+    const capped = try ws.search(std.testing.allocator, .{
+        .query = "needle",
+        .flags = search_mod.flag_case_insensitive,
+        .max_results = 2,
+    }, &json_buf);
+    try std.testing.expect(capped.truncated);
+    try std.testing.expectEqual(@as(u32, 2), capped.match_count);
+
+    try std.testing.expectError(
+        error.InvalidPattern,
+        ws.search(std.testing.allocator, .{ .query = "" }, &json_buf),
+    );
+    try std.testing.expectError(
+        error.InvalidPattern,
+        ws.search(std.testing.allocator, .{ .query = "(bad", .flags = search_mod.flag_regex }, &json_buf),
+    );
+    try std.testing.expectError(
+        error.InvalidPath,
+        ws.search(std.testing.allocator, .{ .path = "../outside", .query = "needle" }, &json_buf),
+    );
+}
+
+test {
+    _ = entry;
+    _ = observation;
+    _ = ops;
+    _ = path;
+    _ = regex;
+    _ = registry;
+    _ = saving;
+    _ = scaffold;
+    _ = search_mod;
+    _ = store;
+    _ = tree_mod;
+}

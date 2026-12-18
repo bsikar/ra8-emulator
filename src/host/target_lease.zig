@@ -55,3 +55,37 @@ fn checkKey(key: []const u8) !void {
     if (key.len == 0 or key.len > 64) return error.BadLeaseKey;
     for (key) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_') return error.BadLeaseKey;
 }
+
+const target_lease = @This();
+
+test "host target lease excludes concurrent holders and advances fencing tokens" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir);
+
+    var first = try target_lease.Lease.acquire(std.testing.io, dir, "jlink-001083322193");
+    try std.testing.expectEqual(@as(u64, 1), first.token);
+    try std.testing.expectError(
+        error.TargetBusy,
+        target_lease.Lease.acquire(std.testing.io, dir, "jlink-001083322193"),
+    );
+    var other = try target_lease.Lease.acquire(std.testing.io, dir, "jlink-001088957027");
+    defer other.close(std.testing.io);
+    try std.testing.expectEqual(@as(u64, 1), other.token);
+
+    first.close(std.testing.io);
+    var second = try target_lease.Lease.acquire(std.testing.io, dir, "jlink-001083322193");
+    defer second.close(std.testing.io);
+    try std.testing.expectEqual(@as(u64, 2), second.token);
+
+    var fence: target_lease.Fence = .{};
+    try std.testing.expectError(error.StaleLease, fence.admit(0));
+    try fence.admit(second.token);
+    try fence.admit(second.token);
+    try std.testing.expectError(error.StaleLease, fence.admit(first.token));
+    try std.testing.expectError(
+        error.BadLeaseKey,
+        target_lease.Lease.acquire(std.testing.io, dir, "../escape"),
+    );
+}

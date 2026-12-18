@@ -306,3 +306,49 @@ fn inspect(client: *Client, w: *std.Io.Writer, json: bool, command: Command) !vo
         else => unreachable,
     }
 }
+
+test "ctl parse: play and seek commands" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = [_][]const u8{ "ra8", "ctl", "--connect", "unix:/s" };
+
+    const play_back = try parse(a, &(base ++ [_][]const u8{ "play", "--dir=back" }));
+    try std.testing.expectEqual(proto.Direction.back, play_back.command.play.dir);
+
+    const play_speed = try parse(a, &(base ++ [_][]const u8{ "play", "--dir=fwd", "--speed=0.5" }));
+    try std.testing.expectEqual(proto.Direction.fwd, play_speed.command.play.dir);
+    try std.testing.expectEqual(@as(?f64, 0.5), play_speed.command.play.speed);
+
+    const seek_frame = try parse(a, &(base ++ [_][]const u8{ "seek", "frame", "12" }));
+    try std.testing.expectEqualStrings("frame 12", seek_frame.command.seek);
+
+    const seek_iter = try parse(a, &(base ++ [_][]const u8{ "seek", "iter", "4" }));
+    try std.testing.expectEqualStrings("iter 4", seek_iter.command.seek);
+
+    const seek_marker = try parse(a, &(base ++ [_][]const u8{ "seek", "marker", "init" }));
+    try std.testing.expectEqualStrings("bm init", seek_marker.command.seek);
+
+    const direct_frame = try parse(a, &(base ++ [_][]const u8{ "frame", "12" }));
+    try std.testing.expectEqualStrings("frame 12", direct_frame.command.seek);
+
+    const direct_iter = try parse(a, &(base ++ [_][]const u8{ "iter", "4" }));
+    try std.testing.expectEqualStrings("iter 4", direct_iter.command.seek);
+
+    const direct_marker = try parse(a, &(base ++ [_][]const u8{ "marker", "init" }));
+    try std.testing.expectEqualStrings("bm init", direct_marker.command.seek);
+}
+
+test "ctl parse: marker set and the Nth arrival of a marker" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = [_][]const u8{ "ra8", "ctl", "--connect", "unix:/s" };
+
+    const armed = try parse(a, &(base ++ [_][]const u8{ "marker", "set", "loop", "main" }));
+    try std.testing.expectEqualStrings("loop", armed.command.marker_set.name);
+    try std.testing.expectEqualStrings("main", armed.command.marker_set.place);
+
+    const nth = try parse(a, &(base ++ [_][]const u8{ "seek", "marker", "loop", "2" }));
+    try std.testing.expectEqualStrings("marker loop 2", nth.command.seek);
+}

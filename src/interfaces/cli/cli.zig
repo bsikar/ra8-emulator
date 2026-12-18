@@ -1,29 +1,30 @@
 //! The command line: the flags the emulator takes and nothing else.
-const args_api = @import("frames/args.zig");
-const audio_out = @import("audio_out.zig");
-const chip = @import("ra8_chip");
-const components = @import("ra8_components");
-const host_api = @import("ra8_host");
-const state_args = @import("state_args.zig");
-
 const std = @import("std");
 
+const args_api = @import("frames/args.zig");
+const audio_out = @import("audio_out.zig");
 pub const card = @import("card/card.zig");
+const chip = @import("ra8_chip");
+const components = @import("ra8_components");
 pub const console_output = @import("console_output.zig");
 const cpu_choice = @import("ra8_chip").core.cpu.choice;
 pub const ctl = @import("ctl/ctl.zig");
 const glcdc_vsync = @import("ra8_chip").periph.glcdc.vsync;
 const gt911 = @import("ra8_components").gt911;
 pub const host = @import("host/host.zig");
+const host_api = @import("ra8_host");
 const machine_args = @import("machine_args.zig");
 const max17048 = @import("ra8_components").max17048;
 const mem_dump = @import("ra8_session").mem_dump;
 const part = @import("ra8_chip").core.part;
 const pc_hits = @import("ra8_session").pc_hits;
+const ra8_chip = @import("ra8_chip");
+const ra8_host = @import("ra8_host");
 const request = @import("ra8_components").request;
 const rtc_start = @import("ra8_session").rtc.start;
 const rtos_load = @import("ra8_session").rtos.load;
 const sd_format = @import("ra8_components").sd_card.format;
+const state_args = @import("state_args.zig");
 pub const usage = @import("usage.zig").text;
 const world_flags = @import("world_flags.zig");
 
@@ -37,11 +38,11 @@ pub const budget: usize = 2_000_000;
 
 /// Ceiling when `--stop-sym` watches a counter: long enough for multi-tick
 /// corpus apps (blink_ra8p1 needs ~24M), bounded if the symbol never moves.
-pub const watched_budget: usize = 200_000_000;
+const watched_budget: usize = 200_000_000;
 
 /// Instructions per modelled millisecond at 1 GHz, bounding `--ms` if SysTick
 /// never arms; `budget` extra instructions cover boot (RA8EMU-526).
-pub const instructions_per_ms: usize = 1_000_000;
+const instructions_per_ms: usize = 1_000_000;
 
 pub const Options = struct {
     path: []const u8,
@@ -224,7 +225,7 @@ pub const Options = struct {
 /// The instruction ceiling a deadline of `milliseconds` gets: one period
 /// over, so the boot before SysTick arms never ends a 1 GHz run a period
 /// short (RA8EMU-526). It saturates rather than wraps into a short budget.
-pub fn ceilingFor(milliseconds: u64) usize {
+fn ceilingFor(milliseconds: u64) usize {
     if (milliseconds == 0) return 0;
     const window = milliseconds *| @as(u64, instructions_per_ms);
     const wanted = window +| @as(u64, budget);
@@ -393,4 +394,344 @@ fn reportForm(value: []const u8) !bool {
     if (std.mem.eql(u8, value, "json")) return true;
     if (std.mem.eql(u8, value, "text")) return false;
     return error.BadValue;
+}
+
+const Part = ra8_chip.core.part.Part;
+
+test "the command line takes an image and an optional instruction budget" {
+    const defaults = try parse(&[_][]const u8{ "emu", "a.elf" });
+    try std.testing.expectEqualStrings("a.elf", defaults.path);
+    try std.testing.expectEqual(@as(?usize, null), defaults.instructions);
+
+    const bounded = try parse(&[_][]const u8{ "emu", "a.elf", "--instructions", "64" });
+    try std.testing.expectEqual(@as(?usize, 64), bounded.instructions);
+
+    try std.testing.expectError(error.MissingImage, parse(&[_][]const u8{"emu"}));
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "a.elf", "--instructions" }));
+    try std.testing.expectError(error.UnknownFlag, parse(&[_][]const u8{ "emu", "a.elf", "--nope" }));
+}
+
+test "CLI usage lists webcam forms on Windows and macOS as well as Linux" {
+    try std.testing.expect(std.mem.indexOf(u8, usage, "webcam[:N|PATH] (Linux") != null);
+    try std.testing.expect(std.mem.indexOf(u8, usage, "webcam[:N] (Windows/macOS") != null);
+    try std.testing.expect(std.mem.indexOf(u8, usage, "--allow-webcam") != null);
+}
+
+test "--console streams finished SCI lines when requested" {
+    try std.testing.expect(!(try parse(&[_][]const u8{ "emu", "a.elf" })).console);
+    try std.testing.expect((try parse(&[_][]const u8{ "emu", "a.elf", "--console" })).console);
+}
+
+test "--console-reply takes PROMPT=LINE and refuses an empty prompt" {
+    const options = try parse(&[_][]const u8{ "emu", "a.elf", "--console-reply", "READY v1=RA8NET1:61:" });
+    try std.testing.expectEqualStrings("READY v1", options.console_reply.prompt);
+    try std.testing.expectEqualStrings("RA8NET1:61:", options.console_reply.text);
+    try std.testing.expect(!(try parse(&[_][]const u8{ "emu", "a.elf" })).console_reply.armed());
+    try std.testing.expectError(error.BadReply, parse(&[_][]const u8{ "emu", "a.elf", "--console-reply", "=x" }));
+}
+
+test "the part defaults to the RA8D2 and is named, never guessed" {
+    const defaults = try parse(&[_][]const u8{ "emu", "a.elf" });
+    try std.testing.expectEqual(Part.ra8d2, defaults.part);
+
+    const npu_part = try parse(&[_][]const u8{ "emu", "a.elf", "--part", "ra8p1" });
+    try std.testing.expectEqual(Part.ra8p1, npu_part.part);
+
+    try std.testing.expectError(error.UnknownPart, parse(&[_][]const u8{ "emu", "a.elf", "--part", "ra8m1" }));
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "a.elf", "--part" }));
+}
+
+test "an unwatched run gets the default budget" {
+    const options = try parse(&[_][]const u8{ "emu", "a.elf" });
+    try std.testing.expectEqual(budget, options.budgetFor(false));
+}
+
+test "a watched run gets the larger budget, because it stops on its counter" {
+    const options = try parse(&[_][]const u8{ "emu", "a.elf", "--stop-sym", "g_tick", "5" });
+    try std.testing.expectEqual(watched_budget, options.budgetFor(true));
+    try std.testing.expect(watched_budget > budget);
+}
+
+test "a timed run's ceiling leaves the default budget for boot" {
+    const options = try parse(&[_][]const u8{ "emu", "a.elf", "--ms", "1000" });
+    try std.testing.expectEqual(@as(usize, 1000) * instructions_per_ms + budget, options.budgetFor(false));
+    try std.testing.expectEqual(@as(usize, 0), ceilingFor(0));
+    try std.testing.expectEqual(std.math.maxInt(usize), ceilingFor(std.math.maxInt(u64)));
+}
+
+test "a counter that did not resolve watches nothing, so it keeps the default" {
+    const options = try parse(&[_][]const u8{ "emu", "a.elf", "--stop-sym", "g_absent", "5" });
+    try std.testing.expectEqual(budget, options.budgetFor(false));
+}
+
+test "an asked-for budget wins over either default" {
+    const options = try parse(&[_][]const u8{ "emu", "a.elf", "--instructions", "64", "--stop-sym", "g_tick", "5" });
+    try std.testing.expectEqual(@as(usize, 64), options.budgetFor(true));
+    try std.testing.expectEqual(@as(usize, 64), options.budgetFor(false));
+}
+
+test "the Click module is off unless --click fits it" {
+    const defaults = try parse(&[_][]const u8{ "emu", "a.elf" });
+    try std.testing.expect(!defaults.click);
+    const fitted = try parse(&[_][]const u8{ "emu", "a.elf", "--click" });
+    try std.testing.expect(fitted.click);
+}
+
+test "--sd selects a raw card image" {
+    const options = try parse(&[_][]const u8{ "emu", "a.elf", "--sd", "card.img" });
+    try std.testing.expectEqualStrings("card.img", options.sd_path.?);
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "a.elf", "--sd" }));
+}
+
+test "--cpu picks the CPU, defaulting to the Zig core" {
+    const Choice = ra8_chip.core.cpu.choice.Choice;
+    try std.testing.expectEqual(Choice.zig, (try parse(&[_][]const u8{ "emu", "a.elf" })).cpu);
+    try std.testing.expectError(error.BadValue, parse(&[_][]const u8{ "emu", "a.elf", "--cpu", "other" }));
+    try std.testing.expectEqual(Choice.zig, (try parse(&[_][]const u8{ "emu", "a.elf", "--cpu", "zig" })).cpu);
+    try std.testing.expectError(error.BadValue, parse(&[_][]const u8{ "emu", "a.elf", "--cpu", "arm" }));
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "a.elf", "--cpu" }));
+}
+
+test "--ns names the Non-Secure companion image, and is off by default" {
+    try std.testing.expectEqual(@as(?[]const u8, null), (try parse(&[_][]const u8{ "emu", "a.elf" })).ns_path);
+    const options = try parse(&[_][]const u8{ "emu", "s.elf", "--ns", "s_ns.elf" });
+    try std.testing.expectEqualStrings("s_ns.elf", options.ns_path.?);
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "s.elf", "--ns" }));
+}
+
+test "--cpu-load-from and --cpu-load-to set the load window and turn --cpu-load on" {
+    const plain = try parse(&[_][]const u8{ "emu", "a.elf" });
+    try std.testing.expect(plain.rtosWanted() == null);
+    const whole = try parse(&[_][]const u8{ "emu", "a.elf", "--cpu-load" });
+    try std.testing.expectEqual(@as(u64, 0), whole.rtosWanted().?.from);
+    try std.testing.expectEqual(std.math.maxInt(u64), whole.rtosWanted().?.to);
+    const windowed = try parse(&[_][]const u8{ "emu", "a.elf", "--cpu-load-from", "1000", "--cpu-load-to", "0x2000" });
+    try std.testing.expect(windowed.cpu_load);
+    try std.testing.expectEqual(@as(u64, 1000), windowed.rtosWanted().?.from);
+    try std.testing.expectEqual(@as(u64, 0x2000), windowed.rtosWanted().?.to);
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "a.elf", "--cpu-load-to" }));
+}
+
+test "precise BusFaults are on unless --no-bus-errors turns them off" {
+    const defaults = try parse(&[_][]const u8{ "emu", "a.elf" });
+    try std.testing.expect(defaults.bus_errors);
+    const asked = try parse(&[_][]const u8{ "emu", "a.elf", "--bus-errors" });
+    try std.testing.expect(asked.bus_errors);
+    const off = try parse(&[_][]const u8{ "emu", "a.elf", "--no-bus-errors" });
+    try std.testing.expect(!off.bus_errors);
+}
+
+test "the Zig core runs formed blocks unless --no-blocks turns them off" {
+    const defaults = try parse(&[_][]const u8{ "emu", "a.elf" });
+    try std.testing.expect(defaults.blocks);
+    const asked = try parse(&[_][]const u8{ "emu", "a.elf", "--blocks" });
+    try std.testing.expect(asked.blocks);
+    const off = try parse(&[_][]const u8{ "emu", "a.elf", "--no-blocks" });
+    try std.testing.expect(!off.blocks);
+}
+
+test "profile prints counts and folded profile takes an output path" {
+    const asked = try parse(&[_][]const u8{ "emu", "a.elf", "--profile" });
+    try std.testing.expect(asked.profile);
+    try std.testing.expectEqual(@as(?[]const u8, null), asked.profile_folded);
+    const folded = try parse(&[_][]const u8{ "emu", "a.elf", "--profile-folded", "out.folded" });
+    try std.testing.expect(folded.profile);
+    try std.testing.expectEqualStrings("out.folded", folded.profile_folded.?);
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "a.elf", "--profile-folded" }));
+}
+
+test "--usb-loop cables the two USB jacks together when requested" {
+    try std.testing.expect(!(try parse(&[_][]const u8{ "emu", "a.elf" })).usb_loop);
+    try std.testing.expect((try parse(&[_][]const u8{ "emu", "a.elf", "--usb-loop" })).usb_loop);
+}
+
+test "--trace-rtos-out takes a path and turns the trace on" {
+    const options = try parse(&[_][]const u8{ "emu", "a.elf", "--trace-rtos-out", "run.trace" });
+    try std.testing.expect(options.trace_rtos);
+    try std.testing.expectEqualStrings("run.trace", options.trace_rtos_out.?);
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "a.elf", "--trace-rtos-out" }));
+}
+
+test "--report takes text or json and refuses anything else" {
+    const plain = try parse(&[_][]const u8{ "emu", "a.elf" });
+    try std.testing.expect(!plain.report_json);
+    const as_json = try parse(&[_][]const u8{ "emu", "a.elf", "--report", "json" });
+    try std.testing.expect(as_json.report_json);
+    const as_text = try parse(&[_][]const u8{ "emu", "a.elf", "--report", "json", "--report", "text" });
+    try std.testing.expect(!as_text.report_json);
+    try std.testing.expectError(error.BadValue, parse(&[_][]const u8{ "emu", "a.elf", "--report", "yaml" }));
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "a.elf", "--report" }));
+}
+
+test "--sd-save attaches the image and asks for the write-back; --sd does not" {
+    const saved = try parse(&.{ "ra8_emulator", "fw.elf", "--sd-save", "card.img" });
+    try std.testing.expectEqualStrings("card.img", saved.sd_path.?);
+    try std.testing.expect(saved.sd_save);
+    const plain = try parse(&.{ "ra8_emulator", "fw.elf", "--sd", "card.img" });
+    try std.testing.expect(!plain.sd_save);
+    const labelled = try parse(&.{ "ra8_emulator", "fw.elf", "--sd-new", "fat32:BOOK" });
+    try std.testing.expectEqualStrings("BOOK", labelled.sd_label);
+    const bare = try parse(&.{ "ra8_emulator", "fw.elf", "--sd-new", "fat16" });
+    try std.testing.expectEqualStrings("RA8", bare.sd_label);
+}
+
+test "--touch @PATH names a live touch source; --touch X,Y still queues" {
+    const live = try parse(&.{ "emu", "a.elf", "--touch", "@/tmp/touches", "--touch", "3,4" });
+    try std.testing.expectEqualStrings("/tmp/touches", live.touch_in.?);
+    try std.testing.expectEqual(@as(usize, 1), live.touch_count);
+    try std.testing.expectEqual(@as(u16, 3), live.touches[0].x);
+}
+
+test "--cms and --sfs set the code MRAM and SiP flash split, nine bits at most" {
+    const unset = try parse(&[_][]const u8{ "emu", "a.elf" });
+    try std.testing.expectEqual(@as(?u9, null), unset.cms);
+    try std.testing.expectEqual(@as(?u9, null), unset.sfs);
+
+    const split = try parse(&[_][]const u8{ "emu", "a.elf", "--cms", "2", "--sfs", "0x1FF" });
+    try std.testing.expectEqual(@as(?u9, 2), split.cms);
+    try std.testing.expectEqual(@as(?u9, 0x1FF), split.sfs);
+
+    try std.testing.expectError(error.BadValue, parse(&[_][]const u8{ "emu", "a.elf", "--cms", "0x200" }));
+    try std.testing.expectError(error.BadValue, parse(&[_][]const u8{ "emu", "a.elf", "--sfs", "-1" }));
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "a.elf", "--cms" }));
+}
+
+test "the board-world flags still read the same after moving out of cli.zig" {
+    const world = try parse(&[_][]const u8{
+        "emu",
+        "a.elf",
+        "--click",
+        "--battery",
+        "40",
+        "--no-blocks",
+        "--usb-loop",
+    });
+    try std.testing.expect(world.click);
+    try std.testing.expectEqual(@as(u8, 40), world.battery.soc_pct);
+    try std.testing.expect(!world.blocks);
+    try std.testing.expect(world.usb_loop);
+}
+
+test "--until takes the console text a run ends on" {
+    const options = try parse(&[_][]const u8{ "emu", "a.elf", "--until", "decode=96x96 PASS" });
+    try std.testing.expectEqualStrings("decode=96x96 PASS", options.until.?);
+    const none = try parse(&[_][]const u8{ "emu", "a.elf" });
+    try std.testing.expectEqual(@as(?[]const u8, null), none.until);
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "a.elf", "--until" }));
+}
+
+test "the console tap hands a finished line to the --until wait" {
+    var tap = console_output.Tap{ .wait = .{ .needle = "PASS" } };
+    try std.testing.expect(tap.wanted());
+    try console_output.tapLine(&tap, "demo: boot");
+    try std.testing.expect(!tap.waiting().?.met());
+    try console_output.tapLine(&tap, "demo: PASS");
+    try std.testing.expect(tap.waiting().?.met());
+    try std.testing.expect(!(console_output.Tap{}).wanted());
+}
+
+test "--attach queues catalog models in the order asked" {
+    const none = try parse(&[_][]const u8{ "emu", "a.elf" });
+    try std.testing.expectEqual(@as(usize, 0), none.attach_count);
+    const two = try parse(&[_][]const u8{
+        "emu",
+        "a.elf",
+        "--attach",
+        "max17048@i2c:touch@0x37",
+        "--attach",
+        "lsm6dso@i2c:riic@0x6A",
+    });
+    try std.testing.expectEqual(@as(usize, 2), two.attach_count);
+    try std.testing.expectEqualStrings("max17048", two.attaches[0].name);
+    try std.testing.expectEqualStrings("lsm6dso", two.attaches[1].name);
+    try std.testing.expectError(error.UnknownModel, parse(&[_][]const u8{
+        "emu",
+        "a.elf",
+        "--attach",
+        "nope@i2c:riic@0x40",
+    }));
+    try std.testing.expectError(error.MissingValue, parse(&[_][]const u8{ "emu", "a.elf", "--attach" }));
+}
+
+test "ctl cpu-load selects an image, a load window and the requested CPU" {
+    const options = try parse(&.{
+        "emu",
+        "ctl",
+        "cpu-load",
+        "blink.elf",
+        "--from",
+        "0x10",
+        "--to",
+        "32",
+        "--instructions",
+        "128",
+        "--cpu",
+        "zig",
+    });
+    try std.testing.expectEqualStrings("blink.elf", options.path);
+    try std.testing.expect(options.ctl_cpu_load);
+    try std.testing.expect(options.cpu_load);
+    try std.testing.expectEqual(@as(u64, 16), options.cpu_load_window.from);
+    try std.testing.expectEqual(@as(u64, 32), options.cpu_load_window.to);
+    try std.testing.expectEqual(@as(?usize, 128), options.instructions);
+    try std.testing.expectEqual(ra8_chip.core.cpu.choice.Choice.zig, options.cpu);
+}
+
+test "--dump-mem repeats keep every place in order, each with its own count" {
+    const one = try parse(&[_][]const u8{ "emu", "a.elf", "--dump-mem", "0x22100034" });
+    try std.testing.expectEqual(@as(usize, 1), one.memDumps().len);
+    try std.testing.expectEqual(@as(?u32, null), one.memDumps()[0].words);
+
+    const two = try parse(&[_][]const u8{
+        "emu",
+        "a.elf",
+        "--dump-mem",
+        "0x22100034",
+        "2",
+        "--dump-mem",
+        "0x22100008",
+    });
+    const asks = two.memDumps();
+    try std.testing.expectEqual(@as(usize, 2), asks.len);
+    try std.testing.expectEqualStrings("0x22100034", asks[0].spec);
+    try std.testing.expectEqual(@as(?u32, 2), asks[0].words);
+    try std.testing.expectEqualStrings("0x22100008", asks[1].spec);
+    try std.testing.expectEqual(@as(?u32, null), asks[1].words);
+    try std.testing.expectEqual(@as(usize, 0), (try parse(&[_][]const u8{ "emu", "a.elf" })).memDumps().len);
+}
+
+test "--camera-source picks the CEU's source; unknown kinds are refused" {
+    const plain = try parse(&.{ "ra8", "app.elf" });
+    try std.testing.expectEqual(ra8_host.camera.source_spec.Kind.gradient, plain.camera.kind);
+    const chosen = try parse(&.{ "ra8", "app.elf", "--camera-source", "gradient" });
+    try std.testing.expectEqual(ra8_host.camera.source_spec.Kind.gradient, chosen.camera.kind);
+    try std.testing.expectError(error.UnknownCameraSource, parse(&.{
+        "ra8",
+        "app.elf",
+        "--camera-source",
+        "camera:0",
+    }));
+    const cam = try parse(&.{ "ra8", "app.elf", "--allow-webcam", "--camera-source", "webcam:2" });
+    try std.testing.expectEqual(ra8_host.camera.source_spec.Kind.webcam, cam.camera.kind);
+    try std.testing.expect(cam.camera.allow_webcam);
+    try std.testing.expect(!(try parse(&.{ "ra8", "app.elf", "--camera-source", "webcam" })).camera.allow_webcam);
+    try std.testing.expectError(error.MissingValue, parse(&.{ "ra8", "app.elf", "--camera-source" }));
+    const still = try parse(&.{ "ra8", "app.elf", "--camera-source", "image:pic.ppm" });
+    try std.testing.expectEqual(ra8_host.camera.source_spec.Kind.image, still.camera.kind);
+    try std.testing.expectEqualStrings("pic.ppm", still.camera.arg);
+    try std.testing.expectError(error.BadValue, parse(&.{ "ra8", "app.elf", "--camera-source", "image" }));
+}
+
+test "a timed run gets its window after boot headroom" {
+    try std.testing.expectEqual(@as(usize, 0), ceilingFor(0));
+    const options = try parse(&[_][]const u8{ "emu", "a.elf", "--ms", "1" });
+    try std.testing.expectEqual(budget + instructions_per_ms, options.budgetFor(false));
+    try std.testing.expectEqual(std.math.maxInt(usize), ceilingFor(std.math.maxInt(u64)));
+}
+
+test {
+    _ = args_api;
+    _ = audio_out;
+    _ = machine_args;
+    _ = state_args;
 }

@@ -36,7 +36,7 @@ pub fn parse(argv: []const []const u8) !plan.Request {
     return request;
 }
 
-pub fn parseProfiles(argv: []const []const u8) !?[]const u8 {
+fn parseProfiles(argv: []const []const u8) !?[]const u8 {
     if (argv.len < 3 or argv.len > 4 or
         !std.mem.eql(u8, argv[1], "toolchain") or
         !std.mem.eql(u8, argv[2], "profiles")) return error.BadArguments;
@@ -81,4 +81,51 @@ fn runProfiles(io: std.Io, argv: []const []const u8) !u8 {
     try output.interface.writeByte('\n');
     try output.interface.flush();
     return 0;
+}
+
+test "toolchain command preserves explicit override paths and rejects duplicate or incomplete flags" {
+    const request = try parse(&.{
+        "ra8",
+        "toolchain",
+        "plan",
+        "x86_64-windows",
+        "fpb-ra4t1",
+        "--offline",
+        "--backend-zig",
+        "C:/tool with spaces/zig.exe",
+    });
+    try std.testing.expect(request.offline);
+    try std.testing.expectEqualStrings("C:/tool with spaces/zig.exe", request.backend_zig.?);
+    try std.testing.expectError(error.BadArguments, parse(&.{
+        "ra8",
+        "toolchain",
+        "plan",
+        "x86_64-linux",
+        "ra8d2",
+        "--offline",
+        "--offline",
+    }));
+    try std.testing.expectError(error.BadArguments, parse(&.{
+        "ra8",
+        "toolchain",
+        "plan",
+        "x86_64-linux",
+        "ra8d2",
+        "--cache-root",
+    }));
+    try std.testing.expectError(error.BadArguments, parse(&.{
+        "ra8",
+        "toolchain",
+        "plan",
+        "x86_64-linux",
+        "ra8d2",
+        "--download",
+    }));
+
+    try std.testing.expect((try parseProfiles(&.{ "ra8", "toolchain", "profiles" })) == null);
+    try std.testing.expectEqualStrings(
+        "fpb-ra8e1",
+        (try parseProfiles(&.{ "ra8", "toolchain", "profiles", "fpb-ra8e1" })).?,
+    );
+    try std.testing.expectError(error.BadArguments, parseProfiles(&.{ "ra8", "toolchain", "profiles", "a", "b" }));
 }

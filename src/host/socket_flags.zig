@@ -13,3 +13,15 @@ else if (@hasDecl(std.posix.MSG, "NOSIGNAL"))
     std.posix.MSG.NOSIGNAL
 else
     0;
+
+const flags = @This();
+
+test "off Darwin expected_nosignal is the std.posix value, or 0 without one" {
+    if (builtin.os.tag.isDarwin()) return error.SkipZigTest;
+    const expected_nosignal: u32 = if (@hasDecl(std.posix.MSG, "NOSIGNAL")) std.posix.MSG.NOSIGNAL else 0;
+    try std.testing.expectEqual(expected_nosignal, flags.nosignal);
+}
+test "on Darwin expected_nosignal is the sys/socket.h value" {
+    if (!builtin.os.tag.isDarwin()) return error.SkipZigTest;
+    try std.testing.expectEqual(@as(u32, 0x80000), flags.nosignal);
+}

@@ -1,8 +1,10 @@
 //! Content revision of regular workspace inputs, with explicit finite limits.
+const builtin = @import("builtin");
 const std = @import("std");
 
 const Budget = @import("request.zig").Budget;
 const paths = @import("../workspace/path.zig");
+const request = @import("request.zig");
 
 const Hash = std.crypto.hash.sha2.Sha256;
 const allocator = std.heap.page_allocator;
@@ -111,4 +113,61 @@ pub fn artifact(root: std.Io.Dir, name: []const u8, budget: Budget) ![64]u8 {
         !std.mem.eql(u8, &magic, "\x7fELF")) return error.NotElf;
     var size: u64 = 0;
     return std.fmt.bytesToHex(try fileHash(file, budget, &size, 64 * 1024 * 1024), .lower);
+}
+
+const source = @This();
+
+test "build source revisions hash content and names but exclude retained outputs" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "input.zig", .data = "one" });
+    var cancel: std.atomic.Value(bool) = .init(false);
+    const budget: request.Budget = .{
+        .io = std.testing.io,
+        .cancel = &cancel,
+        .deadline = std.Io.Clock.awake.now(std.testing.io).nanoseconds + 5_000_000_000,
+    };
+    const before = try source.revision(tmp.dir, budget);
+    try tmp.dir.createDir(std.testing.io, ".ra8-builds", .default_dir);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = ".ra8-builds/old.elf", .data = "retained" });
+    try std.testing.expectEqualStrings(&before, &try source.revision(tmp.dir, budget));
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "input.zig", .data = "two" });
+    try std.testing.expect(!std.mem.eql(u8, &before, &try source.revision(tmp.dir, budget)));
+    cancel.store(true, .release);
+    try std.testing.expectError(error.BuildCanceled, source.revision(tmp.dir, budget));
+}
+
+test "build artifact hash requires fresh ELF bytes below its pinned output root" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var cancel: std.atomic.Value(bool) = .init(false);
+    const budget: request.Budget = .{
+        .io = std.testing.io,
+        .cancel = &cancel,
+        .deadline = std.Io.Clock.awake.now(std.testing.io).nanoseconds + 5_000_000_000,
+    };
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "not.elf", .data = "text" });
+    try std.testing.expectError(error.NotElf, source.artifact(tmp.dir, "not.elf", budget));
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "fw.elf", .data = "\x7fELFpayload" });
+    const hash = try source.artifact(tmp.dir, "fw.elf", budget);
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash("\x7fELFpayload", &digest, .{});
+    try std.testing.expectEqualStrings(&std.fmt.bytesToHex(digest, .lower), &hash);
+}
+
+test "build provenance refuses input links instead of claiming external source coverage" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "real.zig", .data = "source" });
+    tmp.dir.symLink(std.testing.io, "real.zig", "alias.zig", .{}) catch |err| {
+        if (builtin.os.tag == .windows and err == error.PermissionDenied) return error.SkipZigTest;
+        return err;
+    };
+    var cancel: std.atomic.Value(bool) = .init(false);
+    const budget: request.Budget = .{
+        .io = std.testing.io,
+        .cancel = &cancel,
+        .deadline = std.Io.Clock.awake.now(std.testing.io).nanoseconds + 5_000_000_000,
+    };
+    try std.testing.expectError(error.UnsupportedSourceEntry, source.revision(tmp.dir, budget));
 }

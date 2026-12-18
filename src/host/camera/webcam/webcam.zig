@@ -21,3 +21,26 @@ pub const open = @import("open.zig");
 pub const privacy = @import("privacy.zig");
 pub const stream = @import("../v4l2/stream.zig");
 pub const v4l2 = @import("../v4l2/abi.zig");
+
+test {
+    _ = av_delegate;
+    _ = av_frame;
+    _ = av_info_plist;
+    _ = av_objc;
+    _ = av_permission;
+    _ = av_session;
+    _ = av_webcam;
+    _ = consent;
+    _ = device;
+    _ = input;
+    _ = mf;
+    _ = mf_capture;
+    _ = mf_com;
+    _ = mf_open;
+    _ = mf_webcam;
+    _ = negotiate;
+    _ = open;
+    _ = privacy;
+    _ = stream;
+    _ = v4l2;
+}

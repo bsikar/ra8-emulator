@@ -2,10 +2,10 @@
 //! std.Io.net connects and reads blocking, and the bridge is polled on every
 //! emulator tick, so these calls go to the OS through std.posix.system.
 //! Windows goes through ws2_32 in sock/windows.zig (RA8EMU-829).
-const win32 = @import("../win32.zig");
-
 const builtin = @import("builtin");
 const std = @import("std");
+
+const win32 = @import("../win32.zig");
 
 const posix = std.posix;
 const system = posix.system;
@@ -13,6 +13,7 @@ const darwin = builtin.os.tag.isDarwin();
 const on_windows = builtin.os.tag == .windows;
 pub const afd = @import("afd.zig");
 pub const path = @import("path.zig");
+const posix_connect = @import("posix_connect.zig");
 pub const ready = @import("ready.zig");
 const socket_flags = @import("../socket_flags.zig");
 pub const unix = @import("unix.zig");
@@ -153,4 +154,56 @@ fn mapErrno(e: posix.E) Error {
         .ACCES, .PERM => error.AccessDenied,
         else => error.Unexpected,
     };
+}
+
+const host_sock = @This();
+
+fn pair() ![2]std.posix.fd_t {
+    var fds: [2]std.posix.fd_t = undefined;
+    if (std.c.socketpair(std.posix.AF.UNIX, std.posix.SOCK.STREAM, 0, &fds) != 0) return error.SocketPair;
+    return fds;
+}
+
+test "sent bytes arrive, and an idle socket would block" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const fds = try pair();
+    defer for (fds) |fd| {
+        host_sock.close(fd);
+    };
+    var out: [8]u8 = undefined;
+    try std.testing.expect(!try host_sock.readyFor(fds[1], .readable));
+    try std.testing.expectError(error.WouldBlock, host_sock.recv(fds[1], &out, std.posix.MSG.DONTWAIT));
+    try std.testing.expectEqual(@as(usize, 3), try host_sock.send(fds[0], "abc"));
+    try std.testing.expect(try host_sock.readyFor(fds[1], .readable));
+    try std.testing.expectEqual(@as(usize, 3), try host_sock.recv(fds[1], &out, 0));
+    try std.testing.expectEqualStrings("abc", out[0..3]);
+}
+
+test "a send to a closed peer is BrokenPipe" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const fds = try pair();
+    defer host_sock.close(fds[0]);
+    host_sock.close(fds[1]);
+    try std.testing.expectError(error.BrokenPipe, host_sock.send(fds[0], "x"));
+}
+
+test "a send after the write side is shut is BrokenPipe, and the peer reads the end" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const fds = try pair();
+    defer for (fds) |fd| {
+        host_sock.close(fd);
+    };
+    try host_sock.shutdownSend(fds[0]);
+    try std.testing.expectError(error.BrokenPipe, host_sock.send(fds[0], "x"));
+    var out: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), try host_sock.recv(fds[1], &out, 0));
+}
+
+test {
+    _ = afd;
+    _ = path;
+    _ = posix_connect;
+    _ = ready;
+    _ = unix;
+    _ = windows;
 }

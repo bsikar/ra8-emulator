@@ -4,6 +4,7 @@
 //! plist goes in the __TEXT,__info_plist section, which is where macOS
 //! looks for an unbundled binary's Info.plist. Other hosts get nothing.
 const builtin = @import("builtin");
+const std = @import("std");
 
 pub const section = "__TEXT,__info_plist";
 
@@ -29,4 +30,20 @@ const bytes: [text.len]u8 = text.*;
 
 comptime {
     if (builtin.os.tag == .macos) @export(&bytes, .{ .name = "ra8_info_plist", .section = section });
+}
+
+const plist = @This();
+
+test "the plist says why the camera is used and names the program" {
+    try std.testing.expect(std.mem.indexOf(u8, plist.text, "<key>NSCameraUsageDescription</key>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, plist.text, "--camera-source webcam") != null);
+    try std.testing.expect(std.mem.indexOf(u8, plist.text, "<key>CFBundleIdentifier</key>") != null);
+}
+
+test "the plist is one document with balanced tags in the info_plist section" {
+    try std.testing.expect(std.mem.startsWith(u8, plist.text, "<?xml"));
+    try std.testing.expect(std.mem.endsWith(u8, plist.text, "</plist>\n"));
+    try std.testing.expectEqual(std.mem.count(u8, plist.text, "<key>"), std.mem.count(u8, plist.text, "</key>"));
+    try std.testing.expectEqual(std.mem.count(u8, plist.text, "<string>"), std.mem.count(u8, plist.text, "</string>"));
+    try std.testing.expectEqualStrings("__TEXT,__info_plist", plist.section);
 }

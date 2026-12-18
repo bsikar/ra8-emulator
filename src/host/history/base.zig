@@ -1,14 +1,17 @@
 //! A history root: the one directory sessions live in, opened once and
 //! marked as ours. Everything under it is reached through this handle by a
 //! single checked name, and `owns` is the boundary every delete passes.
-const provider = @import("move/provider.zig");
-
 const std = @import("std");
 
+const fixture = @import("test_fixture.zig");
 const layout = @import("layout.zig");
+const lock = @import("lock.zig");
 const metadata = @import("metadata.zig");
 const name = @import("name.zig");
+const provider = @import("move/provider.zig");
 const recovery = @import("recover.zig");
+const sweep = @import("sweep.zig");
+const test_session = @import("session.zig");
 
 pub const Role = enum { cache, kept, runtime };
 pub const Options = struct {
@@ -150,7 +153,7 @@ pub const Base = struct {
     }
 
     /// True when the absolute path `real` is `entry` directly in this root.
-    pub fn directChild(self: *const Base, real: []const u8, entry: []const u8) bool {
+    fn directChild(self: *const Base, real: []const u8, entry: []const u8) bool {
         if (real.len != self.path.len + 1 + entry.len) return false;
         if (!std.mem.startsWith(u8, real, self.path) or real[self.path.len] != std.fs.path.sep) return false;
         return std.mem.eql(u8, real[self.path.len + 1 ..], entry);
@@ -220,4 +223,174 @@ fn empty(io: std.Io, dir: std.Io.Dir) !bool {
 fn tagged(io: std.Io, dir: std.Io.Dir) bool {
     _ = dir.statFile(io, layout.root.tag, .{ .follow_symlinks = false }) catch return false;
     return true;
+}
+
+const base = @This();
+
+test "host lifecycle roots have exact markers and cache-only tags" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var buffer: [512]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        layout.root.marker_text,
+        try f.cache.dir.readFile(
+            fixture.io,
+            layout.root.marker,
+            &buffer,
+        ),
+    );
+    try std.testing.expectEqualStrings(
+        layout.root.tag_text,
+        try f.cache.dir.readFile(
+            fixture.io,
+            layout.root.tag,
+            &buffer,
+        ),
+    );
+    try std.testing.expectError(error.FileNotFound, f.kept.dir.access(fixture.io, layout.root.tag, .{}));
+    try std.testing.expectError(
+        error.WrongRole,
+        base.Base.existing(
+            fixture.allocator,
+            fixture.io,
+            f.cache.path,
+            .kept,
+        ),
+    );
+}
+
+test "host lifecycle refuses nonempty unmarked roots empty markers and relative paths" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    try std.testing.expectError(error.RelativePath, base.Base.open(fixture.allocator, fixture.io, "relative", .cache));
+    try f.cache.dir.writeFile(fixture.io, .{ .sub_path = layout.root.marker, .data = "" });
+    try std.testing.expectError(error.Unmarked, f.cache.checkMarked());
+    try std.testing.expectError(
+        error.Unmarked,
+        base.Base.existing(
+            fixture.allocator,
+            fixture.io,
+            f.cache.path,
+            .cache,
+        ),
+    );
+    try std.testing.expectError(error.Unmarked, base.Base.open(fixture.allocator, fixture.io, f.cache.path, .cache));
+}
+
+test "host lifecycle recursive boundary requires exact direct child resolution" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('1');
+    defer _ = sess.close(null, .stay) catch @panic("test_session cleanup failed");
+    try f.cache.owns(&sess.id);
+    try std.testing.expectError(error.BadName, f.cache.owns("../outside"));
+    const child = try f.cache.pathOf(fixture.allocator, &sess.id);
+    defer fixture.allocator.free(child);
+    try std.testing.expect(f.cache.directChild(child, &sess.id));
+    try std.testing.expect(!f.cache.directChild(f.cache.path, &sess.id));
+    try std.testing.expect(!f.cache.directChild("C:\\outside\\11111111111111111111111111111111", &sess.id));
+}
+
+test "host lifecycle lease is made in the root, stays there and is the claim on the name" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('a');
+    const id = sess.id;
+    var buffer: name.Buffer = undefined;
+    const lease = name.lease(&buffer, &id);
+    const stat = try f.cache.dir.statFile(fixture.io, lease, .{ .follow_symlinks = false });
+    try std.testing.expect(stat.kind == .file);
+    try std.testing.expect(stat.size > 0);
+    try std.testing.expectError(error.FileNotFound, sess.dir.access(fixture.io, layout.files.lock, .{}));
+    const second = try f.cache.dir.openFile(fixture.io, lease, .{ .mode = .read_write });
+    try std.testing.expect(!try second.tryLock(fixture.io, .exclusive));
+    second.close(fixture.io);
+    try std.testing.expectError(error.IdTaken, f.create('a'));
+    try std.testing.expectEqual(test_session.Outcome.deleted, try sess.close(null, .stay));
+    try std.testing.expectError(error.FileNotFound, f.cache.dir.access(fixture.io, lease, .{}));
+    // A lease alone holds the name against a new test_session.
+    (try lock.create(fixture.io, f.cache.dir, &id)).close(fixture.io);
+    try std.testing.expectError(error.IdTaken, f.create('a'));
+}
+
+test "host lifecycle crashed test_session is swept with its lease and a directory without one is protected" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('b');
+    const id = sess.id;
+    fixture.Fixture.abandon(&sess);
+    var bare = try f.create('c');
+    const bare_id = bare.id;
+    fixture.Fixture.abandon(&bare);
+    var buffer: name.Buffer = undefined;
+    try f.cache.dir.deleteFile(fixture.io, name.lease(&buffer, &bare_id));
+    const report = try sweep.run(&f.cache, .{}, null);
+    try std.testing.expectEqual(@as(u64, 1), report.removed);
+    try std.testing.expectError(error.FileNotFound, f.cache.dir.access(fixture.io, name.lease(&buffer, &id), .{}));
+    try std.testing.expectError(error.FileNotFound, f.cache.dir.access(fixture.io, &id, .{}));
+    try f.cache.dir.access(fixture.io, &bare_id, .{});
+    try std.testing.expectError(error.Unmarked, test_session.Session.reopen(&f.cache, bare_id));
+}
+
+test "host lifecycle cache attach preserves valid extended tags and rejects outside hardlinks" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    try f.cache.dir.deleteFile(fixture.io, layout.root.tag);
+    const tag = "Signature: 8a477f597d28d172789f06886806bc55\n# preserved extra comments\n";
+    try metadata.ensure(fixture.io, f.cache.dir, layout.root.tag, tag);
+    var attached = try base.Base.existing(fixture.allocator, fixture.io, f.cache.path, .cache);
+    attached.close();
+    try metadata.expect(fixture.io, f.cache.dir, layout.root.tag, tag);
+    try f.cache.dir.deleteFile(fixture.io, layout.root.tag);
+    try f.tmp.dir.writeFile(fixture.io, .{ .sub_path = "sentinel", .data = "preserved" });
+    try f.hardLink("sentinel", f.cache.dir, layout.root.tag);
+    try std.testing.expectError(
+        error.OutsideRoot,
+        base.Base.existing(
+            fixture.allocator,
+            fixture.io,
+            f.cache.path,
+            .cache,
+        ),
+    );
+    var buffer: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("preserved", try f.tmp.dir.readFile(fixture.io, "sentinel", &buffer));
+}
+
+test "host lifecycle cache attach refuses linked root marker and gate metadata" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    try f.tmp.dir.writeFile(fixture.io, .{ .sub_path = "sentinel", .data = "preserved" });
+    try f.cache.dir.deleteFile(fixture.io, layout.root.gate);
+    try f.hardLink("sentinel", f.cache.dir, layout.root.gate);
+    try std.testing.expectError(error.OutsideRoot, f.cache.gate(.exclusive));
+    try f.cache.dir.deleteFile(fixture.io, layout.root.gate);
+    try f.cache.dir.deleteFile(fixture.io, layout.root.marker);
+    try f.hardLink("sentinel", f.cache.dir, layout.root.marker);
+    try std.testing.expectError(error.Unmarked, f.cache.checkMarked());
+    var buffer: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("preserved", try f.tmp.dir.readFile(fixture.io, "sentinel", &buffer));
+}
+
+test "host lifecycle cache attach rejects metadata symlink and dangling tag without outside writes" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    try f.tmp.dir.writeFile(fixture.io, .{ .sub_path = "sentinel", .data = "preserved" });
+    try f.cache.dir.deleteFile(fixture.io, layout.root.tag);
+    for ([_][]const u8{ "../sentinel", "../missing-sentinel" }) |target| {
+        try fixture.symLink(f.cache.dir, target, layout.root.tag);
+        try std.testing.expectError(
+            error.OutsideRoot,
+            base.Base.existing(
+                fixture.allocator,
+                fixture.io,
+                f.cache.path,
+                .cache,
+            ),
+        );
+        var buffer: [64]u8 = undefined;
+        try std.testing.expectEqualStrings("preserved", try f.tmp.dir.readFile(fixture.io, "sentinel", &buffer));
+        try std.testing.expectError(error.FileNotFound, f.tmp.dir.access(fixture.io, "missing-sentinel", .{}));
+        try f.cache.dir.deleteFile(fixture.io, layout.root.tag);
+    }
 }

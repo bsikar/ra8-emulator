@@ -2,6 +2,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
+const pipe = @import("pipe.zig");
 const windows = @import("../win32.zig");
 
 pub const supported = builtin.os.tag == .windows or builtin.os.tag == .linux or builtin.os.tag == .macos;
@@ -160,4 +161,68 @@ fn makeJob() !windows.HANDLE {
         @sizeOf(windows.JobLimits),
     ).toBool()) return error.JobLimitsFailed;
     return job;
+}
+
+const self_mod = @This();
+
+const test_on_windows = builtin.os.tag == .windows;
+
+test "build self_mod exit is observed without consuming output or losing ownership" {
+    if (!self_mod.supported) return error.SkipZigTest;
+    const args = if (test_on_windows) &.{
+        "cmd.exe",
+        "/d",
+        "/c",
+        "echo build-output",
+    } else &.{
+        "/bin/sh",
+        "-c",
+        "printf build-output",
+    };
+    var proc = try Process.spawn(std.testing.io, args, .cwd());
+    defer proc.close() catch @panic("owned build cleanup failed");
+    const deadline = std.Io.Clock.awake.now(std.testing.io).nanoseconds + 5_000_000_000;
+    var bytes: [128]u8 = undefined;
+    var count: usize = 0;
+    while (std.Io.Clock.awake.now(std.testing.io).nanoseconds < deadline) {
+        if (try pipe.read(std.testing.io, proc.child.stdout.?, bytes[count..])) |n| count += n;
+        if (try proc.exited()) break;
+        try std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake);
+    }
+    try std.testing.expect(try proc.exited());
+    if (try pipe.read(std.testing.io, proc.child.stdout.?, bytes[count..])) |n| count += n;
+    try std.testing.expect(std.mem.indexOf(u8, bytes[0..count], "build-output") != null);
+    try std.testing.expect(proc.child.id != null);
+    try std.testing.expect((try proc.finish()).success());
+    try std.testing.expect(proc.child.id == null);
+}
+
+test "build cancellation terminates its owned self_mod tree and reaps the root" {
+    if (!self_mod.supported) return error.SkipZigTest;
+    const args = if (test_on_windows) &.{
+        "cmd.exe",
+        "/d",
+        "/c",
+        "ping -n 60 127.0.0.1 >NUL",
+    } else &.{ "/bin/sh", "-c", "sleep 60" };
+    var proc = try Process.spawn(std.testing.io, args, .cwd());
+    defer proc.close() catch @panic("owned build cleanup failed");
+    try std.testing.expect(!try proc.exited());
+    try proc.stopTree();
+    try std.testing.expect(!(try proc.finish()).success());
+    try proc.close();
+    try std.testing.expect(proc.child.id == null and proc.job == null);
+}
+
+test "build self_mod refuses ownership loss before signalling a potentially reused self_mod id" {
+    if (builtin.os.tag != .macos and builtin.os.tag != .linux) return error.SkipZigTest;
+    var proc = try Process.spawn(std.testing.io, &.{ "/bin/sh", "-c", "exit 0" }, .cwd());
+    defer proc.close() catch @panic("lost build cleanup failed");
+    const id = proc.child.id.?;
+    var status: c_int = 0;
+    try std.testing.expectEqual(id, std.c.waitpid(id, &status, 0));
+    try std.testing.expectError(error.ChildOwnershipLost, proc.exited());
+    try std.testing.expectError(error.ChildOwnershipLost, proc.stopTree());
+    try std.testing.expectError(error.ChildOwnershipLost, proc.close());
+    try std.testing.expect(proc.child.id == null);
 }

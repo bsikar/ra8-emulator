@@ -119,3 +119,63 @@ pub fn readTokenFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8)
     try validateToken(trimmed);
     return allocator.dupe(u8, trimmed);
 }
+
+test "custodian config validates origins TLS pairs class ceilings and token files" {
+    try validate(.{ .url = "http://127.0.0.1:8080" });
+    try validate(.{ .url = "https://plane.example.internal:8443/" });
+    try validate(.{
+        .url = "https://plane.example.internal:8443",
+        .ca_file = "/etc/ra8/ca.pem",
+        .cert_file = "/etc/ra8/client.pem",
+        .key_file = "/etc/ra8/client.key",
+    });
+
+    try std.testing.expectError(error.InvalidCustodianConfig, validate(.{ .url = "" }));
+    try std.testing.expectError(error.InvalidCustodianConfig, validate(.{ .url = "ftp://127.0.0.1:8080" }));
+    try std.testing.expectError(error.InvalidCustodianConfig, validate(.{
+        .url = "https://plane.example.internal/subpath",
+    }));
+    try std.testing.expectError(error.InvalidCustodianConfig, validate(.{
+        .url = "https://user:pass@plane.example.internal",
+    }));
+    try std.testing.expectError(error.InvalidCustodianConfig, validate(.{
+        .url = "https://plane.example.internal?q=1",
+    }));
+    try std.testing.expectError(error.InvalidCustodianConfig, validate(.{
+        .url = "https://plane.example.internal",
+        .cert_file = "/etc/ra8/client.pem",
+    }));
+    try std.testing.expectError(error.InvalidCustodianConfig, validate(.{
+        .url = "https://plane.example.internal",
+        .cert_file = "/etc/ra8/client.pem",
+        .key_file = "/etc/ra8/client.key",
+    }));
+    try std.testing.expectError(error.InvalidCustodianConfig, validate(.{
+        .url = "http://127.0.0.1:8080",
+        .class = "agent",
+        .duration_seconds = 3601,
+    }));
+    try std.testing.expectError(error.InvalidCustodianConfig, validate(.{
+        .url = "http://127.0.0.1:8080",
+        .token = "bad\ntoken",
+    }));
+}
+
+test "custodian token file reader trims newlines and rejects empty or control characters" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "good.tok", .data = "  secret-token-123 \r\n" });
+    const good_path = try tmp.dir.realPathFileAlloc(io, "good.tok", alloc);
+    defer alloc.free(good_path);
+    const tok = try readTokenFile(io, alloc, good_path);
+    defer alloc.free(tok);
+    try std.testing.expectEqualStrings("secret-token-123", tok);
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "empty.tok", .data = "   \n" });
+    const empty_path = try tmp.dir.realPathFileAlloc(io, "empty.tok", alloc);
+    defer alloc.free(empty_path);
+    try std.testing.expectError(error.InvalidCustodianConfig, readTokenFile(io, alloc, empty_path));
+}

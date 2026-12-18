@@ -2,6 +2,7 @@
 const std = @import("std");
 
 const entry = @import("entry.zig");
+const workspace = @import("workspace.zig");
 
 pub fn save(dir: std.Io.Dir, io: std.Io, name: []const u8, bytes: []const u8, expected: entry.Version) !entry.Version {
     if (!expected.same(try entry.at(dir, io, name))) return error.Conflict;
@@ -32,4 +33,18 @@ pub fn save(dir: std.Io.Dir, io: std.Io, name: []const u8, bytes: []const u8, ex
         };
     }
     return entry.at(dir, io, name);
+}
+
+test "workspace saves create exclusively and reject stale versions without losing bytes" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var files: workspace.Workspace = .{ .dir = tmp.dir, .io = std.testing.io };
+    const original = try files.write("main.zig", "original", .{});
+    try std.testing.expectError(error.Conflict, files.write("main.zig", "clobber", .{}));
+    const saved = try files.write("main.zig", "edited", original);
+    try std.testing.expect(!original.same(saved));
+    try std.testing.expectError(error.Conflict, files.write("main.zig", "stale", original));
+    var bytes: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("edited", (try files.read("main.zig", 0, &bytes)).bytes);
+    try std.testing.expectError(error.NotFile, files.write("", "bad", .{}));
 }

@@ -2,6 +2,8 @@
 //! (RA8EMU-501), no C headers: a COM pointer's first word is its vtable,
 //! and each method takes the object as its first argument. The wrappers
 //! cover only what the webcam reader uses; slots come from mf_abi.
+const std = @import("std");
+
 const abi = @import("abi.zig");
 
 const Guid = abi.Guid;
@@ -80,4 +82,76 @@ pub fn lock(buffer: *anyopaque, bytes: *?[*]u8, length: *u32) HRESULT {
 pub fn unlock(buffer: *anyopaque) HRESULT {
     const F = *const fn (*anyopaque) callconv(abi.cc) HRESULT;
     return method(F, buffer, abi.slot.buffer_unlock)(buffer);
+}
+
+const mf = abi;
+const com = @This();
+
+const Fake = extern struct {
+    vtable: [*]const ?*const anyopaque,
+    hit: usize = 0,
+    value: u64 = 0,
+};
+
+fn note(self: *anyopaque, slot: usize) *Fake {
+    const fake: *Fake = @ptrCast(@alignCast(self));
+    fake.hit = slot;
+    return fake;
+}
+
+fn test_release(self: *anyopaque) callconv(mf.cc) u32 {
+    _ = note(self, mf.slot.release);
+    return 0;
+}
+
+fn test_setUint64(self: *anyopaque, key: *const mf.Guid, value: u64) callconv(mf.cc) mf.HRESULT {
+    _ = key;
+    note(self, mf.slot.set_uint64).value = value;
+    return 0;
+}
+
+fn test_getUint64(self: *anyopaque, key: *const mf.Guid, value: *u64) callconv(mf.cc) mf.HRESULT {
+    _ = key;
+    _ = note(self, mf.slot.get_uint64);
+    value.* = mf.packSize(320, 240);
+    return 0;
+}
+
+fn test_lock(self: *anyopaque, bytes: *?[*]u8, max: ?*u32, length: *u32) callconv(mf.cc) mf.HRESULT {
+    _ = note(self, mf.slot.buffer_lock);
+    if (max != null) return -1;
+    bytes.* = @ptrCast(@constCast("YUYV"));
+    length.* = 4;
+    return 0;
+}
+
+fn table() [42]?*const anyopaque {
+    var entries: [42]?*const anyopaque = @splat(null);
+    entries[mf.slot.release] = @ptrCast(&test_release);
+    entries[mf.slot.set_uint64] = @ptrCast(&test_setUint64);
+    entries[mf.slot.get_uint64] = @ptrCast(&test_getUint64);
+    entries[mf.slot.buffer_lock] = @ptrCast(&test_lock);
+    return entries;
+}
+
+test "wrappers land on their slots with the object first" {
+    const entries = table();
+    var fake = Fake{ .vtable = &entries };
+    try std.testing.expectEqual(@as(mf.HRESULT, 0), com.setUint64(&fake, &mf.mt_frame_size, mf.packSize(640, 480)));
+    try std.testing.expectEqual(@as(usize, mf.slot.set_uint64), fake.hit);
+    try std.testing.expectEqual(mf.packSize(640, 480), fake.value);
+    var got: u64 = 0;
+    _ = com.getUint64(&fake, &mf.mt_frame_size, &got);
+    try std.testing.expectEqual(@as(u32, 320), mf.unpackSize(got).width);
+    com.release(&fake);
+    try std.testing.expectEqual(@as(usize, mf.slot.release), fake.hit);
+}
+
+test "test_lock hands back the buffer bytes and skips the max length" {
+    const entries = table();
+    var fake = Fake{ .vtable = &entries };
+    var bytes: ?[*]u8 = null;
+    var length: u32 = 0;
+    try std.testing.expectEqual(@as(mf.HRESULT, 0), com.lock(&fake, &bytes, &length));
+    try std.testing.expectEqualStrings("YUYV", bytes.?[0..length]);
 }

@@ -4,6 +4,7 @@ const std = @import("std");
 const arguments = @import("arguments.zig");
 const config = @import("config.zig");
 const files = @import("files.zig");
+const Fixture = @import("test_fixture.zig").Fixture;
 const paths = @import("../workspace/path.zig");
 const Project = @import("project.zig").Project;
 const receipt = @import("receipt.zig");
@@ -79,4 +80,26 @@ fn currentBuild(project: *Project, value: receipt.Receipt) !void {
         defer current.deinit();
         if (!std.mem.eql(u8, value.directory, current.value.directory)) return error.StaleBuildSelection;
     }
+}
+
+test "project handoff binds recipe options and original success state, rather than trusting receipt claims" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try f.receipt();
+    const path = Fixture.directory ++ "/result.json";
+    const bytes = try files.read(std.testing.allocator, std.testing.io, f.tmp.dir, path, 32_768);
+    defer std.testing.allocator.free(bytes);
+    var original = try receipt.record(std.testing.allocator, bytes);
+    defer original.deinit();
+    original.value.options = &.{"-Dchanged=true"};
+    const changed = try std.json.Stringify.valueAlloc(std.testing.allocator, original.value, .{});
+    defer std.testing.allocator.free(changed);
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = path, .data = changed });
+    try std.testing.expectError(error.InvalidBuildReceipt, f.project.load(Fixture.receipt_path));
+    original.value.state = "failed";
+    const failed = try std.json.Stringify.valueAlloc(std.testing.allocator, original.value, .{});
+    defer std.testing.allocator.free(failed);
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = path, .data = failed });
+    try std.testing.expectError(error.BuildNotSuccessful, f.project.load(Fixture.receipt_path));
 }

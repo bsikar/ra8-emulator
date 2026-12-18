@@ -1,4 +1,5 @@
 //! Serve option parsing, separated from session ownership and transport setup.
+const builtin = @import("builtin");
 const std = @import("std");
 
 const card_setup = @import("../card/setup.zig");
@@ -6,6 +7,7 @@ const custodian_flags = @import("../custodian_flags.zig");
 const host = @import("ra8_host");
 const listen = @import("listen.zig");
 const machine_mod = @import("ra8_chip").core.machine;
+const serve_main = @import("main.zig");
 const source_spec = @import("ra8_host").camera.source_spec;
 
 pub const Where = union(enum) { stdio, listen: listen.Spec };
@@ -218,4 +220,37 @@ fn parseBuildCache(flags: *ParsedFlags, argv: []const []const u8, at: *usize) Fl
     host.build.Runner.validateCompiler(argv[at.*]) catch return .bad;
     flags.build_toolchain_cache = argv[at.*];
     return .taken;
+}
+
+const cache = if (builtin.os.tag == .windows) "C:/managed cache" else "/managed cache";
+
+test "managed builds require an absolute cache and compose without initial workspace" {
+    const valid = &.{
+        "emu",       "serve",         "--build-toolchain-cache", cache,    "--workspace", ".",
+        "--targets", "bindings.json", "--stdio",                 "fw.elf",
+    };
+    const parsed = serve_main.parse(valid).?;
+    try std.testing.expectEqualStrings(cache, parsed.build_toolchain_cache.?);
+    try std.testing.expectEqualStrings("bindings.json", parsed.targets.?);
+    try std.testing.expect(parsed.artifacts_root == null);
+    const absent_workspace = &.{ "emu", "serve", "--build-toolchain-cache", cache, "--stdio", "fw.elf" };
+    try std.testing.expectEqualStrings(cache, serve_main.parse(absent_workspace).?.build_toolchain_cache.?);
+    const relative = &.{
+        "emu", "serve", "--workspace", ".", "--build-toolchain-cache", "relative", "--stdio", "fw.elf",
+    };
+    try std.testing.expect(serve_main.parse(relative) == null);
+}
+
+test "managed cache preserves artifact serving and refuses duplicate options" {
+    const valid = &.{
+        "emu",                     "serve", "--artifacts-root", "spool",  "--workspace", ".",
+        "--build-toolchain-cache", cache,   "--stdio",          "fw.elf",
+    };
+    try std.testing.expectEqualStrings("spool", serve_main.parse(valid).?.artifacts_root.?);
+    const duplicate = &.{
+        "emu",                     "serve", "--workspace", ".",      "--build-toolchain-cache", cache,
+        "--build-toolchain-cache", cache,   "--stdio",     "fw.elf",
+    };
+    try std.testing.expect(serve_main.parse(duplicate) == null);
+    try std.testing.expect(serve_main.parse(&.{ "emu", "serve", "--build-toolchain-cache" }) == null);
 }
