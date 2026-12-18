@@ -1,7 +1,6 @@
 //! Offline command line branch operations for persistent histories (Slice 20.4).
 const std = @import("std");
 
-const history_cli = @import("history_cli.zig");
 const ra8_host = @import("ra8_host");
 const ra8_session = @import("ra8_session");
 

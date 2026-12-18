@@ -21,7 +21,6 @@
 const std = @import("std");
 
 const rtos_trace = @import("trace.zig");
-const test_hook = @import("hook.zig");
 
 pub const limits = struct {
     /// Distinct owners (threads, exceptions, idle) kept per core. Time for

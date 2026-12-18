@@ -9,8 +9,6 @@ const std = @import("std");
 
 const format = @import("../format.zig");
 
-const chip_root = @import("../../../../root.zig");
-
 const Format = format.Format;
 const Real = format.Real;
 const Fpscr = @import("../fpscr.zig").Fpscr;

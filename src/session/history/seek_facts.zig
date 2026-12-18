@@ -5,7 +5,6 @@
 //! which the index contracts (units 22/23) replace when they land.
 const std = @import("std");
 
-const ra8_chip = @import("ra8_chip");
 const replay_mod = @import("replay.zig");
 const seek_engine = @import("seek_engine.zig");
 const test_format = @import("format.zig");

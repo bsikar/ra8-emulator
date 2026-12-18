@@ -13,7 +13,6 @@ const line = @import("../line.zig");
 const position = @import("position.zig");
 const ra8_chip = @import("ra8_chip");
 const test_branch = @import("branch.zig");
-const test_fork = @import("../fork.zig");
 const test_fork_router = @import("fork_router.zig");
 
 pub const Source = async_queue.Source;

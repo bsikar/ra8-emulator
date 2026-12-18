@@ -229,7 +229,7 @@ test "host lifecycle Windows paths use nonroaming local data and macOS separates
     defer std.testing.allocator.free(win_ws);
     try std.testing.expectEqualStrings("C:\\Users\\fixture\\AppData\\Local\\ra8_emulator\\history", cache_val);
     try std.testing.expectEqualStrings("C:\\Users\\fixture\\AppData\\Local\\ra8_emulator\\kept_history", kept);
-    try std.testing.expectEqualStrings("C:\\Users\\fixture\\AppData\\Local\\ra8_emulator\\workspaces_dir", win_ws);
+    try std.testing.expectEqualStrings("C:\\Users\\fixture\\AppData\\Local\\ra8_emulator\\workspaces", win_ws);
     try env.put("HOME", "/Users/fixture");
     const mac_cache = try dirs.historyCache(std.testing.allocator, &env, .macos);
     defer std.testing.allocator.free(mac_cache);

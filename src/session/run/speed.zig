@@ -6,7 +6,6 @@
 //! unpaced run, which is what a run without the flag already is.
 const std = @import("std");
 
-const ra8_chip = @import("ra8_chip");
 const test_run = @import("run.zig");
 
 pub const Error = error{ NotANumber, NotPositive, TooFine, TooFast };
