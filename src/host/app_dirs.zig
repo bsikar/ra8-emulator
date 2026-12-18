@@ -202,7 +202,7 @@ test "host lifecycle XDG paths separate cache kept and runtime with safe overrid
     try std.testing.expectEqualStrings("/home/fixture/.cache/ra8_emulator/history", cache_val);
     try std.testing.expectEqualStrings("/home/fixture/.local/share/ra8_emulator/kept_history", kept);
     try std.testing.expectEqualStrings("/run/user/1000/ra8_emulator", runtime_dir);
-    try std.testing.expectEqualStrings("/home/fixture/.local/share/ra8_emulator/workspaces_dir", workspaces_dir);
+    try std.testing.expectEqualStrings("/home/fixture/.local/share/ra8_emulator/workspaces", workspaces_dir);
     try env.put("RA8_HISTORY_DIR", "/owned/");
     const override = try dirs.historyCache(std.testing.allocator, &env, .xdg);
     defer std.testing.allocator.free(override);
@@ -243,7 +243,7 @@ test "host lifecycle Windows paths use nonroaming local data and macOS separates
         mac_kept,
     );
     try std.testing.expectEqualStrings(
-        "/Users/fixture/Library/Application Support/ra8_emulator/workspaces_dir",
+        "/Users/fixture/Library/Application Support/ra8_emulator/workspaces",
         mac_ws,
     );
 }
