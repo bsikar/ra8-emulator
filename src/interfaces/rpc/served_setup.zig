@@ -422,7 +422,7 @@ const alias_profile =
     \\companion=c6@uart:sci2
 ;
 
-test "an opened test_image greets a client over a loopback" {
+test "an opened image greets a client over a loopback" {
     const gpa = std.testing.allocator;
     var opened: served_mod.Served = undefined;
     try opened.open(gpa, std.testing.io, test_image, null, null);
@@ -474,7 +474,7 @@ test "set_camera_source opens the source from the host and installs it on the bo
     try picture(temp.dir, "still.ppm");
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
-    const path = try std.fmt.allocPrint(gpa, "test_image:{s}/still.ppm", .{root});
+    const path = try std.fmt.allocPrint(gpa, "image:{s}/still.ppm", .{root});
     defer gpa.free(path);
 
     var opened: served_mod.Served = undefined;
@@ -484,7 +484,7 @@ test "set_camera_source opens the source from the host and installs it on the bo
     const before = source.label;
     const taken = camera.setCameraSource(&opened.context, .{ .text = path });
     try std.testing.expectEqual(@as(u8, 1), taken.ok.accepted);
-    try std.testing.expectEqualStrings("still test_image", source.label);
+    try std.testing.expectEqualStrings("still image", source.label);
     try std.testing.expect(!std.mem.eql(u8, before, source.label));
 
     const back = camera.setCameraSource(&opened.context, .{ .text = "gradient" });
@@ -498,7 +498,7 @@ test "a source that will not open is refused and the old one stays" {
     defer opened.deinit();
     const source = &opened.owner.board().capture.source;
     const before = source.label;
-    const refused = camera.setCameraSource(&opened.context, .{ .text = "test_image:/nonexistent/ra8/still.ppm" });
+    const refused = camera.setCameraSource(&opened.context, .{ .text = "image:/nonexistent/ra8/still.ppm" });
     try std.testing.expect(refused == .err);
     try std.testing.expectEqualStrings(before, source.label);
 }
