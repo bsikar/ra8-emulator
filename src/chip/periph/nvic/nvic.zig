@@ -397,6 +397,8 @@ pub fn setActiveBit(core: anytype, number: u16, active: bool) !void {
     try core.writeWord(address, if (active) current | mask else current & ~mask);
 }
 
+// --- tests ---
+
 const test_memmap = chip_root.core.memmap;
 
 const mod = @This();

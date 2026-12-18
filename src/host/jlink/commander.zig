@@ -350,6 +350,8 @@ fn preSwdFailure(outcome: anyerror!run_tool.Result, text: []const u8) bool {
     }
 }
 
+// --- tests ---
+
 const commander = @This();
 
 fn makeArmElf(paddr: u32, payload: []const u8, out: []u8) []const u8 {

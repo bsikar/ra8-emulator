@@ -392,6 +392,8 @@ fn pinsWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void
     }
 }
 
+// --- tests ---
+
 const icu = @This();
 
 const test_memmap = chip_root.core.memmap;

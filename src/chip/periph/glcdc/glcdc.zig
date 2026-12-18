@@ -6,11 +6,8 @@
 //! strobes in BG_EN/GR1_EN/GR2_EN; these bits do not remain set on readback.
 //! The controller checks pdctr.zig before answering while its switchable
 //! graphics power domain is off at reset (HUM 11.5.1, Table11.7 p480).
-const std = @import("std");
 
 const peek = @import("peek.zig");
-
-const chip_root = @import("../../root.zig");
 
 pub const blend = @import("blend.zig");
 pub const clut = @import("clut.zig");
@@ -399,6 +396,9 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Glcdc = @ptrCast(@alignCast(context));
     self.write(address, width, value);
 }
+// --- tests ---
+const std = @import("std");
+const chip_root = @import("../../root.zig");
 
 const glcdc = @This();
 

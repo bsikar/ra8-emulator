@@ -3,7 +3,6 @@
 //! This is the part of the machine that is not the CPU. main.zig wires a run,
 //! the engine owns the CPU, and everything behind an address in the peripheral
 //! window lives here so neither knows the list. report.zig narrates a run.
-const std = @import("std");
 
 const components = @import("ra8_components");
 const event_sink_api = @import("event_sink.zig");
@@ -19,7 +18,6 @@ const boundary = @import("boundary.zig");
 const bus_card = @import("ra8_components").sd_card.bus_card;
 const cac = @import("ra8_chip").periph.cac;
 const cache = @import("ra8_chip").periph.cache;
-const cadence = @import("ra8_chip").core.cadence;
 const canfd = @import("ra8_chip").periph.canfd;
 const ceu = @import("ra8_chip").periph.ceu;
 const ckcr = @import("ra8_chip").periph.ckcr;
@@ -42,7 +40,6 @@ const elc = @import("ra8_chip").periph.elc;
 const esp_hosted = @import("ra8_components").esp_hosted;
 const fault_clear = @import("ra8_chip").periph.fault.clear;
 const fcache = @import("ra8_chip").vendor.renesas.ra8e1.fcache;
-const frame_source = @import("ra8_chip").periph.frame_source;
 const frame_tap = @import("frame_tap.zig");
 const glcdc = @import("ra8_chip").periph.glcdc;
 const gpio = @import("ra8_chip").periph.gpio;
@@ -59,7 +56,6 @@ const iwdt = @import("ra8_chip").periph.iwdt;
 const lpm = @import("ra8_chip").periph.lpm;
 const lvd = @import("ra8_chip").periph.lvd;
 const machine_mod = @import("ra8_chip").core.machine;
-const memmap = @import("ra8_chip").core.memmap;
 const mipi_csi = @import("ra8_chip").periph.mipi.csi;
 const mipi_dsi = @import("ra8_chip").periph.mipi.dsi;
 const mipi_phy = @import("ra8_chip").periph.mipi.phy;
@@ -99,7 +95,6 @@ const sdramc = @import("ra8_chip").periph.sdramc;
 const spi = @import("ra8_chip").periph.spi;
 const sram = @import("ra8_chip").periph.sram;
 const ssie = @import("ra8_chip").periph.ssie;
-const Store = @import("ra8_chip").core.cpu.memory.store.Store;
 const subclock = @import("ra8_chip").periph.subclock;
 const sysclk = @import("ra8_chip").periph.sysclk;
 const Tick = @import("ra8_chip").core.tick.Tick;
@@ -108,7 +103,6 @@ const usb = @import("usb/usb.zig");
 const voltage_hazard = @import("ra8_chip").periph.voltage_hazard;
 const vscr = @import("ra8_chip").periph.vscr;
 const wdt = @import("ra8_chip").periph.wdt;
-const wiring = @import("wiring.zig");
 const xspi = @import("ra8_chip").periph.xspi;
 
 pub const Board = struct {
@@ -403,6 +397,13 @@ pub const Board = struct {
         return .{ .context = self, .tickFn = boundary.tickThunk, .dueFn = boundary.cyclesToDue };
     }
 };
+// --- tests ---
+const std = @import("std");
+const cadence = @import("ra8_chip").core.cadence;
+const frame_source = @import("ra8_chip").periph.frame_source;
+const memmap = @import("ra8_chip").core.memmap;
+const Store = @import("ra8_chip").core.cpu.memory.store.Store;
+const wiring = @import("wiring.zig");
 
 const TestCloseProbe = struct {
     calls: usize = 0,

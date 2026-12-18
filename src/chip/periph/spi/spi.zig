@@ -394,6 +394,8 @@ pub fn channelAddress(index: usize) u32 {
     return win_base + @as(u32, @intCast(index)) * channel_stride;
 }
 
+// --- tests ---
+
 const spi = @This();
 
 const ch0 = spi.channelAddress(0);

@@ -398,6 +398,7 @@ pub fn hash(hasher: *std.crypto.hash.Blake3, parsed: Parsed, mask: Mask) void {
     }
     hasher.update(parsed.tail);
 }
+// --- tests ---
 
 const test_self = @This();
 

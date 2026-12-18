@@ -48,7 +48,17 @@ fn testPaths(b: *std.Build, tests: *std.Build.Step.Compile, exe: *std.Build.Step
 
 /// `test` runs the unit tests and the harness checks; `test-exe` installs the
 /// same test binaries without running them, so a cross build can run on another host.
-pub fn add(b: *std.Build, tests: []const *std.Build.Step.Compile, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, emu: *std.Build.Module, exe_step: *std.Build.Step) void {
+/// One inline unit-test binary rooted at a library module itself (Zig 0.17
+/// executes `test` blocks only in `-Mroot`, not in imported `-M` modules).
+pub fn compileUnit(b: *std.Build, name: []const u8, mod: *std.Build.Module, filter: ?[]const u8) *std.Build.Step.Compile {
+    return b.addTest(.{
+        .name = name,
+        .filters = if (filter) |text| &.{text} else &.{},
+        .root_module = mod,
+    });
+}
+
+pub fn add(b: *std.Build, tests: []const *std.Build.Step.Compile, unit_tests: []const *std.Build.Step.Compile, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, emu: *std.Build.Module, exe_step: *std.Build.Step) void {
     const test_step = b.step("test", "Run the unit tests and compile the emulator");
     for (tests) |binary| {
         const run = b.addRunArtifact(binary);
@@ -58,8 +68,18 @@ pub fn add(b: *std.Build, tests: []const *std.Build.Step.Compile, target: std.Bu
             .dependOn(&b.addInstallArtifact(binary, .{}).step);
     }
     harnessChecks(b, target, optimize, emu, test_step, exe_step);
+    const unit_exe = b.step("unit-tests-exe", "Install the per-module inline unit test binaries without running them");
+    for (unit_tests) |binary| {
+        const run = b.addRunArtifact(binary);
+        test_step.dependOn(&run.step);
+        b.step(binary.name, b.fmt("Run {s} only", .{binary.name})).dependOn(&run.step);
+        const install = b.addInstallArtifact(binary, .{});
+        b.step(b.fmt("{s}-exe", .{binary.name}), b.fmt("Install {s} without running it", .{binary.name})).dependOn(&install.step);
+        unit_exe.dependOn(&install.step);
+    }
     const test_exe = b.step("test-exe", "Install the unit test binaries without running them, for a run on another host");
     for (tests) |binary| test_exe.dependOn(&b.addInstallArtifact(binary, .{}).step);
+    test_exe.dependOn(unit_exe);
 }
 
 fn harnessChecks(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, emu: *std.Build.Module, test_step: *std.Build.Step, exe_step: *std.Build.Step) void {

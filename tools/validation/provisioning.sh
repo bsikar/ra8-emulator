@@ -47,6 +47,7 @@ phase() {
 emulator="zig-out/bin/ra8_emulator${exe_suffix}"
 
 phase "toolchain provisioning and ownership unit tests"
+zig_retry build ra8_host_unit_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=toolchain
 zig_retry build ra8_host_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=host.toolchain
 
 phase "build emulator (ReleaseFast)"

@@ -395,6 +395,8 @@ pub const Type = struct {
     byte_size: ?u64 = null,
 };
 
+// --- tests ---
+
 const test_self = @This();
 
 const test_locals = test_self;

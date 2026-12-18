@@ -324,6 +324,8 @@ pub fn readable(address: u32, len: usize) bool {
         within(address, len, memmap.ns_mram_base, memmap.ns_mram_end);
 }
 
+// --- tests ---
+
 const Fake = Fake_mod.Fake;
 
 const QuietSource = chip_root.core.cpu.exception.quiet_source.QuietSource;

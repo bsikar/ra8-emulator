@@ -97,23 +97,19 @@ file. Files and functions stay short; split before a file sprawls. Abstraction
 is good, over-abstraction is bad: add a seam when a second caller needs it, not
 in anticipation of one.
 
-## No inline tests
+## Inline unit tests
 
-A `test` block at the bottom of a source file is wrong here. Tests live in
-`tests/` mirroring the source path, one file per module:
+Single-module unit tests live inline in `test "..."` blocks at the bottom of
+their matching `src/` source file (with private visibility kept private) and
+are discovered through each module's `root.zig` (`ra8_*_unit_tests`,
+`ra8_cli_unit_tests`). `tools/gate.zig` excludes top-level `test` blocks, blank lines between them,
+and private test-only helpers below a `// --- tests ---` divider (never `pub`)
+from the 400-line production cap while still enforcing the 80-line function cap.
 
-```
-src/chip/periph/crc.zig   ->  tests/chip/periph/crc_test.zig
-src/board/image/elf.zig  ->  tests/board/image/elf_test.zig
-```
-
-`tests/all.zig` and `tests/all_host.zig` are the test roots and between them
-list every test file (`ra8_tests` and `ra8_host_tests`). A test file reaches
-a library through the `ra8` module (`const crc = ra8.chip.periph.crc;`) and an
-CLI application's files through `cli_app`
-(`const cli = @import("cli_app").cli;`), never through a relative path into
-`src/`. A decl a test needs is `pub`; a fixture the test owns lives in the test
-file.
+Cross-module integration, fixture, and `test_paths` tests remain under `tests/`
+and are collected by `tests/all.zig` (`ra8_tests`) and `tests/all_host.zig`
+(`ra8_host_tests`), reaching libraries through `ra8` and the CLI through
+`cli_app`.
 
 ## Idiomatic Zig, not C habits
 

@@ -398,6 +398,7 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Drw = @ptrCast(@alignCast(context));
     self.write(address, width, value);
 }
+// --- tests ---
 
 const drw = @This();
 

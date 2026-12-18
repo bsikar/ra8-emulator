@@ -398,6 +398,7 @@ fn evalMrsMsr(instr: Instr) et.Effect {
     if (rn != 13 and rn != 15) return .{ .uses_mask = regBit(rn) };
     return .{};
 }
+// --- tests ---
 
 const bus = test_ra8_chip.core.cpu.bus;
 const test_decode = test_ra8_chip.core.cpu.decode;

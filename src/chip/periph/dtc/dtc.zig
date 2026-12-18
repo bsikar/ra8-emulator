@@ -379,6 +379,8 @@ pub fn entryAddress(vector_base: u32, slot: usize) u32 {
     return vector_base +% entry_bytes * @as(u32, @intCast(slot));
 }
 
+// --- tests ---
+
 const dtc = @This();
 
 const test_icu = chip_root.periph.icu;

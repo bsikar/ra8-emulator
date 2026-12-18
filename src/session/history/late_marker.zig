@@ -295,6 +295,8 @@ fn deserializePosition(buf: *const [24]u8) Position {
     };
 }
 
+// --- tests ---
+
 const test_self = @This();
 
 const late_marker = test_self;

@@ -394,6 +394,8 @@ pub const Windows = struct {
     extern "kernel32" fn LocalFree(?*anyopaque) callconv(.winapi) ?*anyopaque;
 };
 
+// --- tests ---
+
 const ownership = @This();
 
 const test_w = std.os.windows;

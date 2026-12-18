@@ -99,5 +99,44 @@ test "countProductionLines excludes top-level inline test blocks" {
         \\
     ;
     try std.testing.expectEqual(@as(usize, 15), gate.countLines(src));
-    try std.testing.expectEqual(@as(usize, 8), gate.countProductionLines(src));
+    try std.testing.expectEqual(@as(usize, 6), gate.countProductionLines(src));
+}
+
+test "countProductionLines skips blank lines between tests and respects divider" {
+    const src =
+        \\const std = @import("std");
+        \\
+        \\pub fn add(a: u32, b: u32) u32 {
+        \\    return a + b;
+        \\}
+        \\
+        \\// --- tests ---
+        \\
+        \\fn helper() u32 {
+        \\    return 1;
+        \\}
+        \\
+        \\test "one" {
+        \\    try std.testing.expectEqual(@as(u32, 2), add(helper(), 1));
+        \\}
+        \\
+        \\test "two" {
+        \\    try std.testing.expectEqual(@as(u32, 3), add(1, 2));
+        \\}
+        \\
+    ;
+    try std.testing.expectEqual(@as(usize, 6), gate.countProductionLines(src));
+    try std.testing.expect(gate.pubAfterTestDivider(src) == null);
+}
+
+test "pubAfterTestDivider flags top-level pub declarations below divider" {
+    const src =
+        \\pub fn ok() void {}
+        \\
+        \\// --- tests ---
+        \\
+        \\pub fn bad() void {}
+        \\
+    ;
+    try std.testing.expectEqual(@as(?usize, 5), gate.pubAfterTestDivider(src));
 }

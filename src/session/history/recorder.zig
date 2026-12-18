@@ -390,6 +390,8 @@ pub const Recorder = struct {
     }
 };
 
+// --- tests ---
+
 const test_self = @This();
 
 const recorder_mod = test_self;

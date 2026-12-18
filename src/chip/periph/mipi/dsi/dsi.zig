@@ -386,6 +386,8 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     self.write(address, width, value);
 }
 
+// --- tests ---
+
 const chip_self = @This();
 
 const dsi = @This();

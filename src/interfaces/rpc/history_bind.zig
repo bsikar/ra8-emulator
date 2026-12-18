@@ -6,7 +6,6 @@ const history_validity = @import("history_validity.zig");
 const served_initial = @import("served_initial.zig");
 const served_media = @import("served_media.zig");
 
-const builtin = @import("builtin");
 const std = @import("std");
 
 const branches_recover = @import("ra8_session").history_branches_recover;
@@ -15,11 +14,7 @@ const history_live = @import("history_live.zig");
 const history_pending = @import("history_pending.zig");
 const history_root = @import("ra8_session").history_root;
 const history_segments = @import("history_segments.zig");
-const NativeProbe = @import("test_object_stage.zig").NativeProbe;
-const object_read = @import("object_read.zig");
-const object_relief = @import("test_object_relief.zig");
 const pack_store = @import("pack_store.zig");
-const ra8_chip = @import("ra8_chip");
 const ra8_session = @import("ra8_session");
 const session_branch = @import("ra8_session").history_branch;
 const session_branches_codec = @import("ra8_session").history_branches_codec;
@@ -401,6 +396,12 @@ fn syncObjects(context: *anyopaque) anyerror!void {
 }
 
 pub const prune_referrer = history_references.prune_referrer;
+// --- tests ---
+const builtin = @import("builtin");
+const NativeProbe = @import("test_object_stage.zig").NativeProbe;
+const object_read = @import("object_read.zig");
+const object_relief = @import("test_object_relief.zig");
+const ra8_chip = @import("ra8_chip");
 
 const bind_mod = @This();
 

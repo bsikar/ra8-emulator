@@ -392,6 +392,8 @@ fn present(io: std.Io, dir: std.Io.Dir, leaf: []const u8) bool {
     return true;
 }
 
+// --- tests ---
+
 const tree = @This();
 const test_io = fixture.io;
 const test_receipt = proof;

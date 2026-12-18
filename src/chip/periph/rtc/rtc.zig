@@ -398,6 +398,8 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     self.write(address, width, value);
 }
 
+// --- tests ---
+
 const rtc = @This();
 
 fn read8(unit: *rtc.Rtc, offset: u32) u8 {

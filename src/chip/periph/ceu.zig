@@ -390,6 +390,8 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     self.write(address, width, value);
 }
 
+// --- tests ---
+
 const ceu = @This();
 
 const Store = chip_root.core.cpu.memory.store.Store;

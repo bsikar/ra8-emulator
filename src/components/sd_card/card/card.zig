@@ -391,6 +391,8 @@ fn exchangeThunk(context: *anyopaque, tx: u8) u8 {
     return self.exchange(tx);
 }
 
+// --- tests ---
+
 const block_bytes = image.geometry.block_bytes;
 
 fn unit() Card {

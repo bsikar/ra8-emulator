@@ -395,6 +395,8 @@ fn dirExists(io: std.Io, dir_path: []const u8) bool {
     return true;
 }
 
+// --- tests ---
+
 fn tempPaths(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir) !struct { base: []u8, store: []u8, home: []u8 } {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const len = try tmp.dir.realPath(std.testing.io, &buf);

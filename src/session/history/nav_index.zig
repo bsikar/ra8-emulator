@@ -389,6 +389,8 @@ fn lineOrder(a: Position, b: Position) std.math.Order {
     return if (order != .eq) order else std.math.order(a.branch, b.branch);
 }
 
+// --- tests ---
+
 const test_self = @This();
 
 const nav_index = test_self;

@@ -34,6 +34,27 @@ pub fn countLines(text: []const u8) usize {
 }
 
 const TestLine = enum { none, single, open };
+const test_divider = "// --- tests ---";
+
+fn isTestDivider(line: []const u8) bool {
+    return std.mem.eql(u8, std.mem.trimEnd(u8, line, " \r"), test_divider);
+}
+
+fn isBlankLine(line: []const u8) bool {
+    return std.mem.trim(u8, line, " \t\r").len == 0;
+}
+
+fn stepQuote(c: u8, in_str: *bool, escaped: *bool) bool {
+    if (!in_str.*) return false;
+    if (escaped.*) {
+        escaped.* = false;
+    } else if (c == '\\') {
+        escaped.* = true;
+    } else if (c == '"') {
+        in_str.* = false;
+    }
+    return true;
+}
 
 fn classifyTopLevelTest(line: []const u8) TestLine {
     const trimmed = std.mem.trimEnd(u8, line, " \r");
@@ -47,16 +68,7 @@ fn classifyTopLevelTest(line: []const u8) TestLine {
     var saw_open = false;
     while (i < trimmed.len) : (i += 1) {
         const c = trimmed[i];
-        if (in_str) {
-            if (escaped) {
-                escaped = false;
-            } else if (c == '\\') {
-                escaped = true;
-            } else if (c == '"') {
-                in_str = false;
-            }
-            continue;
-        }
+        if (stepQuote(c, &in_str, &escaped)) continue;
         if (c == '/' and i + 1 < trimmed.len and trimmed[i + 1] == '/') break;
         if (c == '"') {
             in_str = true;
@@ -71,12 +83,33 @@ fn classifyTopLevelTest(line: []const u8) TestLine {
     return if (depth == 0) .single else .open;
 }
 
-/// Production lines in `text`: excludes top-level `test` blocks so Zig's
-/// idiomatic inline tests at the bottom of source files do not count against
-/// the file-length cap.
+/// Returns the 1-based line number of the first top-level `pub ` declaration
+/// placed below `// --- tests ---`, or null when everything below is private.
+pub fn pubAfterTestDivider(text: []const u8) ?usize {
+    var pos: usize = 0;
+    var line_no: usize = 0;
+    var past_divider = false;
+    while (pos < text.len) {
+        const end = std.mem.indexOfScalarPos(u8, text, pos, '\n') orelse text.len;
+        const line = text[pos..end];
+        pos = if (end < text.len) end + 1 else text.len;
+        line_no += 1;
+        if (!past_divider) {
+            past_divider = isTestDivider(line);
+            continue;
+        }
+        if (std.mem.startsWith(u8, line, "pub ")) return line_no;
+    }
+    return null;
+}
+
+/// Production lines in `text`: excludes top-level `test` blocks, blank lines
+/// separating them, and private test-only helpers below `// --- tests ---`.
 pub fn countProductionLines(text: []const u8) usize {
     var total: usize = 0;
+    var pending_blanks: usize = 0;
     var in_test = false;
+    var saw_test = false;
     var pos: usize = 0;
     while (pos < text.len) {
         const end = std.mem.indexOfScalarPos(u8, text, pos, '\n') orelse text.len;
@@ -86,10 +119,25 @@ pub fn countProductionLines(text: []const u8) usize {
             if (line.len > 0 and line[0] == '}') in_test = false;
             continue;
         }
+        if (isTestDivider(line)) break;
         switch (classifyTopLevelTest(line)) {
-            .open => in_test = true,
-            .single => {},
-            .none => total += 1,
+            .open => {
+                in_test = true;
+                saw_test = true;
+                pending_blanks = 0;
+            },
+            .single => {
+                saw_test = true;
+                pending_blanks = 0;
+            },
+            .none => {
+                if (saw_test and isBlankLine(line)) {
+                    pending_blanks += 1;
+                } else {
+                    total += pending_blanks + 1;
+                    pending_blanks = 0;
+                }
+            },
         }
     }
     return total;
@@ -246,6 +294,11 @@ const Run = struct {
     fn check(self: *Run, path: []const u8) !void {
         const text = try std.Io.Dir.cwd().readFileAlloc(self.io, path, self.alloc, .limited(4 << 20));
         self.scanned += 1;
+
+        if (pubAfterTestDivider(text)) |pub_line| {
+            self.findings += 1;
+            try self.out.print("{s}:{d}: pub declaration is not allowed below // --- tests ---\n", .{ path, pub_line });
+        }
 
         const file_lines = countProductionLines(text);
         self.worst_file = @max(self.worst_file, file_lines);

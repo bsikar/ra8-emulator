@@ -287,6 +287,8 @@ fn streamVerifiedBody(
     try destination.sync(io);
 }
 
+// --- tests ---
+
 const archive = @This();
 const test_artifact = artifacts;
 

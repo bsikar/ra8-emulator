@@ -390,6 +390,8 @@ pub const Session = struct {
     }
 };
 
+// --- tests ---
+
 const test_self = @This();
 
 const bus = chip.core.cpu.bus;

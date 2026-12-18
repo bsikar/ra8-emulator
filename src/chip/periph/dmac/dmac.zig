@@ -338,6 +338,8 @@ pub fn channelAddress(index: usize) u32 {
     return win_base + channel_stride * @as(u32, @intCast(index));
 }
 
+// --- tests ---
+
 const dmac = @This();
 
 const test_dma_bank = chip_root.periph.dma_bank;

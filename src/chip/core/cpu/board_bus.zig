@@ -351,6 +351,8 @@ fn inNsAlias(address: u32) bool {
     return address >= 0xE002_E000 and address <= 0xE002_EFFF;
 }
 
+// --- tests ---
+
 const chip_self = @This();
 
 const test_memmap = chip_root.core.memmap;

@@ -398,6 +398,7 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 pub fn regAddress(channel: usize, offset: u32) u32 {
     return win_base + @as(u32, @intCast(channel)) * stride + offset;
 }
+// --- tests ---
 
 const sci = @This();
 

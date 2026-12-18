@@ -24,18 +24,20 @@ phase() {
 }
 
 host_tests() {
-    if [ -f zig-out/bin/ra8_host_tests.exe ]; then
-        ./zig-out/bin/ra8_host_tests.exe
+    local name="${1:-ra8_host_tests}"
+    if [ -f "zig-out/bin/${name}.exe" ]; then
+        "./zig-out/bin/${name}.exe"
     else
-        ./zig-out/bin/ra8_host_tests
+        "./zig-out/bin/${name}"
     fi
 }
 
 bin_hash() {
-    if [ -f zig-out/bin/ra8_host_tests.exe ]; then
-        sha256sum zig-out/bin/ra8_host_tests.exe | awk '{print $1}'
+    local name="${1:-ra8_host_tests}"
+    if [ -f "zig-out/bin/${name}.exe" ]; then
+        sha256sum "zig-out/bin/${name}.exe" | awk '{print $1}'
     else
-        sha256sum zig-out/bin/ra8_host_tests | awk '{print $1}'
+        sha256sum "zig-out/bin/${name}" | awk '{print $1}'
     fi
 }
 
@@ -52,14 +54,14 @@ run_history_suite() {
     local profile="$1"
     shift
     rm -rf zig-out
-    zig_retry build ra8_host_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=host.history.session_test ${@+"$@"}
-    echo "binary_sha256=$(bin_hash)"
+    zig_retry build ra8_host_unit_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=history.session ${@+"$@"}
+    echo "binary_sha256=$(bin_hash ra8_host_unit_tests)"
     local log
     log="$(log_path "$profile")"
-    host_tests >"$log" 2>&1
+    host_tests ra8_host_unit_tests >"$log" 2>&1
     echo "output_sha256=$(sha256sum "$log" | awk '{print $1}')"
     cat "$log"
-    if ! grep -Eq '^[0-9]+/[0-9]+ host\.history\.session_test\.test\.host lifecycle keep refuses symlink dangling link and unexpected directory without outside writes\.\.\.OK$' "$log"; then
+    if ! grep -Eq '^[0-9]+/[0-9]+ history\.session\.test\.host lifecycle keep refuses symlink dangling link and unexpected directory without outside writes\.\.\.OK$' "$log"; then
         echo "expected symlink test OK in $profile output" >&2
         exit 1
     fi

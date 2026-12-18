@@ -21,8 +21,6 @@ const symbols = @import("ra8_session").symbols;
 const target_model = @import("ra8_target_model");
 
 const camera = @import("session/camera.zig");
-const diff = @import("session/diff.zig");
-const diff_wire = @import("session/diff_wire.zig");
 const frame_cache = @import("ra8_session").history_frame_cache;
 const frame_pipeline = @import("frame_pipeline.zig");
 const history = @import("ra8_host").history;
@@ -32,8 +30,6 @@ const history_marker_store = @import("history_marker_store.zig");
 const history_ram = @import("history_ram.zig");
 const history_resources = @import("ra8_host").history.resources;
 const history_root = @import("ra8_session").history_root;
-const object_read = @import("object_read.zig");
-const ra8_board = @import("ra8_board");
 const ra8_host = @import("ra8_host");
 const served_frames = @import("served_frames.zig");
 const served_history = @import("served_history.zig");
@@ -401,6 +397,11 @@ pub const Served = struct {
         if (self.ram_history) |ram| ram.deinit();
     }
 };
+// --- tests ---
+const diff = @import("session/diff.zig");
+const diff_wire = @import("session/diff_wire.zig");
+const object_read = @import("object_read.zig");
+const ra8_board = @import("ra8_board");
 
 const served_mod = @This();
 const rpc = served.rpc_lib;

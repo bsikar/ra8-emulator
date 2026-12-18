@@ -396,6 +396,8 @@ fn int(payload: []const u8, at: *usize) Error!u32 {
     return value;
 }
 
+// --- tests ---
+
 test "zero page detection covers unaligned input, tails and every nonzero position" {
     var buf: [page + 33]u8 = @splat(0);
     for (0..32) |offset| {

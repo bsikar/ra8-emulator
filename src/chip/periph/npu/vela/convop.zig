@@ -347,6 +347,8 @@ pub fn runWithLut(
     return .{ .elements = ofm.len, .macs = @as(u64, ofm.len) * taps };
 }
 
+// --- tests ---
+
 const vela = chip_root.periph.npu.vela;
 
 /// A flat 4 KiB memory at bus address 0x1000 that refuses everything else.

@@ -396,6 +396,8 @@ fn findBlob(blobs: []const BlobRef, space: SpaceId) ?BlobRef {
     return null;
 }
 
+// --- tests ---
+
 const test_self = @This();
 
 const manifest_mod = test_self;

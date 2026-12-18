@@ -343,6 +343,8 @@ const Names = struct {
     }
 };
 
+// --- tests ---
+
 const bind_mod = history_bind;
 const pack_store = @This();
 

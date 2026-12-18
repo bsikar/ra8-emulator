@@ -342,6 +342,8 @@ fn nearestAtOrBefore(target: Position, checkpoints: []const Checkpoint) ?Checkpo
     return best;
 }
 
+// --- tests ---
+
 const test_self = @This();
 
 const test_engine = test_self;

@@ -398,6 +398,8 @@ fn coreOf(core: api.Core) proto.Core {
     return @fromBackingInt(@intCast(@backingInt(core)));
 }
 
+// --- tests ---
+
 const Bounded = ra8_chip.core.bounded.Bounded;
 const bus = ra8_chip.core.cpu.bus;
 const Cpu = ra8_chip.core.cpu.cpu.Cpu;

@@ -28,8 +28,9 @@
 //!    src/interfaces/cli/      cli_app          ra8_emulator
 //!    src/interfaces/gui/                       TypeScript web client
 //!
-//! src/root.zig re-exports libraries. Tests mirror source under tests/;
-//! tests/all.zig and tests/all_host.zig collect them, with no inline tests.
+//! src/root.zig re-exports libraries. Single-module unit tests live inline at
+//! the bottom of their matching src/ file and run via per-library `b.addTest`
+//! roots; cross-module integration and fixture tests stay under tests/.
 //!
 //! Zig 0.17.0, the version pinned in ra8-firmware .devcontainer/Dockerfile.
 const debug_build = @import("tools/debug_build.zig");
@@ -76,7 +77,7 @@ pub fn build(b: *std.Build) void {
     usbipAttach(b, target, optimize);
     lint_build.add(b, @This());
 
-    configureTests(b, target, optimize, emu, cli, firmware.module("ra8_target_model"), exe, move_peer, lifecycle_peer);
+    configureTests(b, target, optimize, libs, emu, cli, firmware.module("ra8_target_model"), exe, move_peer, lifecycle_peer);
 
     b.step(
         "gate",
@@ -144,6 +145,7 @@ fn configureTests(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
+    libs: modules_build.Libraries,
     emu: *std.Build.Module,
     cli: *std.Build.Module,
     target_model: *std.Build.Module,
@@ -192,7 +194,25 @@ fn configureTests(
             lifecycle_peer,
         );
     }
-    build_tests.add(b, &suites, target, optimize, emu, &exe.step);
+    const unit_specs = [_]struct { name: []const u8, mod: *std.Build.Module }{
+        .{ .name = "ra8_host_unit_tests", .mod = libs.host },
+        .{ .name = "ra8_snapshot_unit_tests", .mod = libs.snapshot },
+        .{ .name = "ra8_chip_unit_tests", .mod = libs.chip },
+        .{ .name = "ra8_components_unit_tests", .mod = libs.components },
+        .{ .name = "ra8_board_unit_tests", .mod = libs.board },
+        .{ .name = "ra8_session_unit_tests", .mod = libs.session },
+        .{ .name = "ra8_render_unit_tests", .mod = libs.render },
+        .{ .name = "ra8_rpc_unit_tests", .mod = libs.rpc },
+        .{ .name = "ra8_gdb_unit_tests", .mod = libs.gdb },
+        .{ .name = "ra8_dap_unit_tests", .mod = libs.dap },
+        .{ .name = "ra8_usbip_unit_tests", .mod = libs.usbip },
+        .{ .name = "ra8_cli_unit_tests", .mod = cli },
+    };
+    var unit_suites: [unit_specs.len]*std.Build.Step.Compile = undefined;
+    for (unit_specs, &unit_suites) |spec, *suite| {
+        suite.* = build_tests.compileUnit(b, spec.name, spec.mod, imports.filter);
+    }
+    build_tests.add(b, &suites, &unit_suites, target, optimize, emu, &exe.step);
 }
 
 fn executable(

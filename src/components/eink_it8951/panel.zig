@@ -351,6 +351,8 @@ fn exchangeThunk(context: *anyopaque, tx: u8) u8 {
     return self.exchange(tx);
 }
 
+// --- tests ---
+
 /// Clock one 16-bit word at the panel, MSB first, discarding what it drives.
 fn sendWord(panel: *Panel, value: u16) void {
     _ = panel.exchange(@intCast(value >> 8));

@@ -385,6 +385,8 @@ pub const decode = rpc.codec.decode;
 pub const Disassemble = @import("disasm_wire.zig").Request;
 pub const Disassembly = @import("disasm_wire.zig").Reply;
 
+// --- tests ---
+
 const protocol = @This();
 
 fn roundTrip(comptime T: type, value: T) !void {

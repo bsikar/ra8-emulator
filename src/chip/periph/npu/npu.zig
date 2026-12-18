@@ -61,9 +61,6 @@ const std = @import("std");
 
 const Bounded = @import("../../core/bounded.zig").Bounded;
 
-const chip_root = @import("../../root.zig");
-const store_memory = @import("../test_store_memory.zig");
-
 pub const cmd = @import("cmd.zig");
 const Guest = @import("../../core/cpu/memory/guest/guest.zig").Guest;
 const lanes = @import("../lanes.zig");
@@ -399,6 +396,9 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 pub fn regionAddress(index: usize) u32 {
     return win_base + off.basep0 + @as(u32, @intCast(index)) * geometry.basep_stride;
 }
+// --- tests ---
+const chip_root = @import("../../root.zig");
+const store_memory = @import("../test_store_memory.zig");
 
 const npu = @This();
 

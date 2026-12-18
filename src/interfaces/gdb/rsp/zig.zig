@@ -369,6 +369,8 @@ pub fn pumpTick(target: *Target, out: []u8) Error![]const u8 {
     return stopReply(target, out);
 }
 
+// --- tests ---
+
 /// A wall the legacy (no-transport) targets can carry: one millisecond per
 /// read, never actually read by the budget loop it replaces.
 var legacy_wall_ns: u64 = 0;

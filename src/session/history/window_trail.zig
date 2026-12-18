@@ -398,6 +398,8 @@ pub const WindowTrail = struct {
     }
 };
 
+// --- tests ---
+
 const test_self = @This();
 
 const testing = std.testing;

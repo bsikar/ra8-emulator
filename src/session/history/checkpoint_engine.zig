@@ -390,6 +390,8 @@ fn blobLessThan(_: void, a: manifest_mod.BlobRef, b: manifest_mod.BlobRef) bool 
     return std.mem.order(u8, &a.object.bytes, &b.object.bytes) == .lt;
 }
 
+// --- tests ---
+
 const test_self = @This();
 
 const test_CheckpointEngine = test_self.CheckpointEngine;

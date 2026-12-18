@@ -385,6 +385,8 @@ fn refuse(comptime T: type, err: anyerror) rpc.Outcome(T) {
     return .{ .err = @fromBackingInt(code) };
 }
 
+// --- tests ---
+
 const proto = session_rpc;
 const served = session_server;
 const io = std.testing.io;

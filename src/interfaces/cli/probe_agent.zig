@@ -13,7 +13,6 @@ const listen = @import("serve/listen.zig");
 const loop = @import("serve/loop.zig");
 const probe_dispatch = @import("probe_dispatch.zig");
 const probe_stage = @import("probe_stage.zig");
-const ra8_host = @import("ra8_host");
 const target_bindings = @import("serve/targets.zig");
 
 const auth = host.probe_host.auth;
@@ -399,6 +398,7 @@ fn onConsoleStop(_: win32.DWORD) callconv(.winapi) win32.BOOL {
     loop.stopping.store(true, .release);
     return .TRUE;
 }
+// --- tests ---
 
 fn noop(_: *anyopaque, _: model.Action, _: []u8) ![]const u8 {
     return "{\"ok\":true}";

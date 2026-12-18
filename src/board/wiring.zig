@@ -8,27 +8,16 @@
 //! this part and has to answer regardless of MSTPCRx; and the blocks that
 //! paint into or read out of RAM need guest memory handed to them as they go
 //! on. Keeping it here leaves board.zig as the list of what the board is.
-const std = @import("std");
 
-const BoardBus = @import("ra8_chip").core.cpu.board_bus.BoardBus;
-const Cpu = @import("ra8_chip").core.cpu.cpu.Cpu;
-const cpu_dbg = @import("ra8_chip").periph.cpu_dbg;
 const cpuid = @import("ra8_chip").periph.cpuid;
 const dwt = @import("ra8_chip").periph.dwt;
 const fpb = @import("ra8_chip").periph.fpb;
 const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
-const irq_source = @import("ra8_chip").periph.irq_source;
-const machine_mod = @import("ra8_chip").core.machine;
 const memmap = @import("ra8_chip").core.memmap;
 const mpu = @import("ra8_chip").periph.mpu;
-const mstp = @import("ra8_chip").periph.mstp;
-const Part = @import("ra8_chip").core.part.Part;
 const periph = @import("ra8_chip").periph.registry;
-const pscu = @import("ra8_chip").periph.pscu;
 const reboot = @import("ra8_chip").core.reboot;
 const sau = @import("ra8_chip").periph.sau;
-const sdhi = @import("ra8_chip").periph.sdhi;
-const Store = @import("ra8_chip").core.cpu.memory.store.Store;
 const tsn_cal = @import("ra8_chip").periph.adc.tsn_cal;
 
 const Board = @import("board.zig").Board;
@@ -406,6 +395,18 @@ fn attachProtectedClocks(self: *Board, dual_only: bool) !void {
         try self.bus.add(self.plls.block(which));
     }
 }
+// --- tests ---
+const std = @import("std");
+const BoardBus = @import("ra8_chip").core.cpu.board_bus.BoardBus;
+const Cpu = @import("ra8_chip").core.cpu.cpu.Cpu;
+const cpu_dbg = @import("ra8_chip").periph.cpu_dbg;
+const irq_source = @import("ra8_chip").periph.irq_source;
+const machine_mod = @import("ra8_chip").core.machine;
+const mstp = @import("ra8_chip").periph.mstp;
+const Part = @import("ra8_chip").core.part.Part;
+const pscu = @import("ra8_chip").periph.pscu;
+const sdhi = @import("ra8_chip").periph.sdhi;
+const Store = @import("ra8_chip").core.cpu.memory.store.Store;
 
 /// The blocks a board of this part puts on the bus, over the Zig core's
 /// store with no engine open: how a `--cpu zig` run attaches them.

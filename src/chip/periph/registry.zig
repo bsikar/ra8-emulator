@@ -368,6 +368,8 @@ fn mask(value: u32, width: u3) u32 {
     };
 }
 
+// --- tests ---
+
 const mod = @This();
 
 const test_Block = mod.Block;

@@ -1,6 +1,5 @@
 //! The Zig core: a register file, the bus it fetches through, and the
 //! fetch-decode-execute step.
-const std = @import("std");
 
 const hint = @import("ops/hint.zig");
 const StackPointers = @import("stack_pointers.zig").StackPointers;
@@ -14,8 +13,6 @@ const divide = @import("ops/divide.zig");
 const it_state = @import("it_state.zig");
 const regs_mod = @import("regs.zig");
 const reset_mod = @import("reset.zig");
-
-const chip_root = @import("../../root.zig");
 
 /// What step() does with a nonzero EPSR.ECI (RA8EMU-453).
 const banked_mod = @import("../banked.zig");
@@ -399,6 +396,9 @@ pub const Cpu = struct {
 };
 
 const Fetched = struct { instr: Instr, found: ?decode.Hit };
+// --- tests ---
+const std = @import("std");
+const chip_root = @import("../../root.zig");
 
 const test_bus = chip_root.core.cpu.bus;
 

@@ -398,6 +398,7 @@ fn overlaps(comp: u32, function: u32, address: u32, width: u32) bool {
     const start = comp & ~(size - 1);
     return address < start +% size and start < address +% width;
 }
+// --- tests ---
 
 const dwt = @This();
 

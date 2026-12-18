@@ -376,6 +376,8 @@ pub fn regAddress(port: u32, offset: u32) u32 {
     return win_base + port * port_stride + offset;
 }
 
+// --- tests ---
+
 const test_periph = chip_root.periph.registry;
 
 const mod = @This();

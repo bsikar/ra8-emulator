@@ -397,6 +397,7 @@ fn extResultAddress(index: usize) u32 {
     return win_base + off.adexdr0 + @as(u32, @intCast(index)) * limits.word_stride;
 }
 
+// --- tests ---
 const adc = @This();
 
 fn unit() adc.Adc {
