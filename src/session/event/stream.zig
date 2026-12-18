@@ -201,12 +201,14 @@ const test_gpio = ra8_chip.periph.gpio;
 test "a stalled subscriber cannot backpressure the producer and keeps the newest window" {
     var stream: stream_api.Stream = .{};
     const id = stream.subscribe().?;
-    for (0..stream_api.capacity + 10) |i| stream.publish(.{
-        .core = .cpu0,
-        .virtual_ns = i,
-        .kind = .uart_byte,
-        .payload = .{ .uart = .{ .channel = 8, .byte = @truncate(i) } },
-    });
+    for (0..stream_api.capacity + 10) |i| {
+        stream.publish(.{
+            .core = .cpu0,
+            .virtual_ns = i,
+            .kind = .uart_byte,
+            .payload = .{ .uart = .{ .channel = 8, .byte = @truncate(i) } },
+        });
+    }
     var out: [stream_api.capacity]stream_api.Event = undefined;
     const overflowed = stream.read(id, &out).?;
     try std.testing.expectEqual(stream_api.capacity, overflowed.count);
@@ -258,12 +260,14 @@ const ConcurrentPublish = struct {
     done: std.atomic.Value(bool) = .init(false),
 
     fn run(self: *ConcurrentPublish) void {
-        for (0..10_000) |i| self.stream.publish(.{
-            .core = .cpu0,
-            .virtual_ns = i,
-            .kind = .uart_byte,
-            .payload = .{ .uart = .{ .channel = 0, .byte = @truncate(i) } },
-        });
+        for (0..10_000) |i| {
+            self.stream.publish(.{
+                .core = .cpu0,
+                .virtual_ns = i,
+                .kind = .uart_byte,
+                .payload = .{ .uart = .{ .channel = 0, .byte = @truncate(i) } },
+            });
+        }
         self.done.store(true, .release);
     }
 };
@@ -312,26 +316,28 @@ test "each hardware event kind carries a virtual timestamp and source data" {
         .reset,
         .watchdog,
     };
-    for (kinds, 0..) |kind, i| stream.publish(.{
-        .core = .cpu1,
-        .virtual_ns = 500 + i,
-        .kind = kind,
-        .payload = switch (kind) {
-            .uart_byte => .{ .uart = .{ .channel = 8, .byte = 'A' } },
-            .gpio_changed => .{ .gpio = .{ .port = 6, .changed = 1, .levels = 1 } },
-            .led_changed => .{ .led = .{ .index = 0, .level = true } },
-            .lcd_frame => .{ .frame = .{
-                .width = 2,
-                .height = 1,
-                .generation = 3,
-                .dirty = .{ .x = 0, .y = 0, .width = 2, .height = 1 },
-            } },
-            .fault => .{ .fault = .{ .cause = 0x8200, .address = 0x1234 } },
-            .reset => .{ .reset = .watchdog },
-            .watchdog => .{ .watchdog = .wdt },
-            else => .none,
-        },
-    });
+    for (kinds, 0..) |kind, i| {
+        stream.publish(.{
+            .core = .cpu1,
+            .virtual_ns = 500 + i,
+            .kind = kind,
+            .payload = switch (kind) {
+                .uart_byte => .{ .uart = .{ .channel = 8, .byte = 'A' } },
+                .gpio_changed => .{ .gpio = .{ .port = 6, .changed = 1, .levels = 1 } },
+                .led_changed => .{ .led = .{ .index = 0, .level = true } },
+                .lcd_frame => .{ .frame = .{
+                    .width = 2,
+                    .height = 1,
+                    .generation = 3,
+                    .dirty = .{ .x = 0, .y = 0, .width = 2, .height = 1 },
+                } },
+                .fault => .{ .fault = .{ .cause = 0x8200, .address = 0x1234 } },
+                .reset => .{ .reset = .watchdog },
+                .watchdog => .{ .watchdog = .wdt },
+                else => .none,
+            },
+        });
+    }
     var events: [kinds.len]stream_api.Event = undefined;
     const result = stream.read(id, &events).?;
     try std.testing.expectEqual(kinds.len, result.count);
@@ -369,12 +375,14 @@ test "SCI, GPIO and LED taps publish timestamped source events" {
 test "a full queue evicts telemetry first and keeps the state changes in order" {
     var stream: stream_api.Stream = .{};
     const id = stream.subscribe().?;
-    for (0..stream_api.capacity) |i| stream.publish(.{
-        .core = .cpu0,
-        .virtual_ns = i,
-        .kind = .uart_byte,
-        .payload = .{ .uart = .{ .channel = 8, .byte = @truncate(i) } },
-    });
+    for (0..stream_api.capacity) |i| {
+        stream.publish(.{
+            .core = .cpu0,
+            .virtual_ns = i,
+            .kind = .uart_byte,
+            .payload = .{ .uart = .{ .channel = 8, .byte = @truncate(i) } },
+        });
+    }
     stream.publish(.{ .core = .cpu0, .kind = .fault_set, .payload = .{ .fault = .{ .cause = 3 } } });
     stream.publish(.{ .core = .cpu0, .kind = .fault_cleared });
     var out: [stream_api.capacity]stream_api.Event = undefined;
@@ -391,7 +399,9 @@ test "a full queue evicts telemetry first and keeps the state changes in order" 
 test "a full queue that holds no telemetry drops its oldest event instead" {
     var stream: stream_api.Stream = .{};
     const id = stream.subscribe().?;
-    for (0..stream_api.capacity) |i| stream.publish(.{ .core = .cpu0, .virtual_ns = i, .kind = .loaded });
+    for (0..stream_api.capacity) |i| {
+        stream.publish(.{ .core = .cpu0, .virtual_ns = i, .kind = .loaded });
+    }
     stream.publish(.{ .core = .cpu0, .virtual_ns = stream_api.capacity, .kind = .stopped });
     var out: [stream_api.capacity]stream_api.Event = undefined;
     const got = stream.read(id, &out).?;

@@ -226,7 +226,10 @@ test "Pack header encode and readHeader round trip" {
 test "Pack record encode and decode round trip with flate1" {
     const allocator = std.testing.allocator;
     var payload: [4096]u8 = undefined;
-    for (&payload, 0..) |*b, i| b.* = @truncate(i % 17); // highly compressible pattern
+    // highly compressible pattern
+    for (&payload, 0..) |*b, i| {
+        b.* = @truncate(i % 17);
+    }
     const id = test_ObjectId.compute(&payload);
 
     var list: std.Io.Writer.Allocating = try .initCapacity(allocator, 256);

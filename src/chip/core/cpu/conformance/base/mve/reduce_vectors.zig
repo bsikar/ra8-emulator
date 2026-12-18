@@ -180,7 +180,7 @@ fn run(in: vectors.In) vectors.Out {
     if (hi) |r| cpu.regs.set(r, in.rda_hi);
     const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
     const exec = cpu_ns.ops.mve.reduce.group.decode(instr) orelse return vectors.none;
-    exec(&cpu, instr) catch unreachable;
+    exec(&cpu, instr) catch |err| @panic(@errorName(err));
     const out_hi = if (hi) |r| cpu.regs.get(r) else 0;
     return .{
         .rda = cpu.regs.get(rda),

@@ -304,7 +304,7 @@ fn cbw(tag: u32, length: u32, cdb: []const u8) [cbw_len]u8 {
 
 fn csw(target: *Target) [csw_len]u8 {
     var out = @as([csw_len]u8, @splat(0));
-    std.testing.expectEqual(csw_len, target.reply(&out)) catch unreachable;
+    std.testing.expectEqual(csw_len, target.reply(&out)) catch |err| @panic(@errorName(err));
     return out;
 }
 

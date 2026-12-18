@@ -7,7 +7,6 @@ const std = @import("std");
 const frame_source = @import("ra8_chip").periph.frame_source;
 const hosted = @import("ra8_components").camera.hosted;
 const ra8_chip = @import("ra8_chip");
-const ra8_host = @import("ra8_host");
 const source_open = @import("ra8_host").camera.source_open;
 const source_spec = @import("ra8_host").camera.source_spec;
 

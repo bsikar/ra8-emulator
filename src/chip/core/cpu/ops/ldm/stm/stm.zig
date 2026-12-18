@@ -74,8 +74,6 @@ fn ldm(cpu: *Cpu, instr: Instr) op.Error!void {
 
 const test_bus = chip_root.core.cpu.bus;
 
-const test_regs = chip_root.core.cpu.regs;
-
 const test_Cpu = chip_root.core.cpu.cpu.Cpu;
 
 const ldm_stm = @This();

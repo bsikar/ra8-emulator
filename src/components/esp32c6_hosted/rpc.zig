@@ -17,7 +17,6 @@ pub const Error = error{ Truncated, NotRequest } || event.Error;
 
 pub const Id = struct {
     const req_fw_version: u32 = 350;
-    const resp_fw_version: u32 = 606;
     const req_base: u32 = 256;
     const resp_base: u32 = 512;
 

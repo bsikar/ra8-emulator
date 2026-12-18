@@ -7,7 +7,6 @@
 const std = @import("std");
 
 const history = @import("ra8_host").history;
-const ra8_host = @import("ra8_host");
 
 const bind = struct {
     const rpc = @import("ra8_rpc");

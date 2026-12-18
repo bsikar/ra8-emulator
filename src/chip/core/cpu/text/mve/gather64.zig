@@ -1,5 +1,4 @@
 //! Text for MVE 64-bit register-offset gather/scatter, per DDI0553 B5.
-const std = @import("std");
 
 const Instr = @import("../../instr.zig").Instr;
 const ops = @import("../../ops/mve/gather64.zig");

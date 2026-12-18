@@ -7,7 +7,6 @@ const std = @import("std");
 
 const cli = @import("cli.zig");
 const machine_mod = @import("ra8_chip").core.machine;
-const ra8_chip = @import("ra8_chip");
 
 /// Refuse `--cpu1` when the selected machine has no second core.
 pub fn checkCores(options: cli.Options) !void {

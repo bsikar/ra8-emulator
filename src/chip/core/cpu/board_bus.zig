@@ -364,7 +364,7 @@ const Store = chip_root.core.cpu.memory.store.Store;
 fn put(store: *Store, address: u32, value: u32) void {
     var bytes: [4]u8 = undefined;
     std.mem.writeInt(u32, &bytes, value, .little);
-    store.write(.none, address, &bytes) catch unreachable;
+    store.write(.none, address, &bytes) catch |err| @panic(@errorName(err));
 }
 
 fn get(store: *Store, address: u32) u32 {

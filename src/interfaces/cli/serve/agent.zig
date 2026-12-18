@@ -8,7 +8,6 @@ const std = @import("std");
 const agent_link = @import("agent_link.zig");
 const host = @import("ra8_host");
 const probe_agent = @import("../probe_agent.zig");
-const ra8_host = @import("ra8_host");
 
 const auth = host.probe_host.auth;
 const elf_image = host.jlink.elf_image;

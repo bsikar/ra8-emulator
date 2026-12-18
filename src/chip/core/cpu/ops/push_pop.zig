@@ -108,7 +108,7 @@ const Ram = struct {
     }
 
     fn word(self: *Ram, address: u32) u32 {
-        return std.mem.readInt(u32, (self.slot(address, 4) catch unreachable)[0..4], .little);
+        return std.mem.readInt(u32, (self.slot(address, 4) catch |err| @panic(@errorName(err)))[0..4], .little);
     }
 };
 

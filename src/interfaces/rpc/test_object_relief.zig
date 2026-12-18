@@ -32,6 +32,21 @@ fn orphan(bind: *Bind, name: []const u8) !void {
     try file.vtable.sync(file.context);
 }
 
+fn closeChecked(bind: *Bind) void {
+    _ = bind.close() catch |err| @panic(@errorName(err));
+}
+
+fn checkAbandonedBeforeReopen(bind: *Bind, probe: *const NativeProbe, index: usize, dir: *std.Io.Dir) !void {
+    if (index < 2) try bytes(bind, probe.from[0..probe.len], "complete bytes");
+    if (index == 0) try std.testing.expectError(error.FileNotFound, dir.access(io, "target", .{}));
+    if (index > 0) try bytes(bind, "target", "complete bytes");
+}
+
+fn checkAbandonedAfterReopen(bind: *Bind, probe: *const NativeProbe, index: usize) !void {
+    if (index == 0) try bytes(bind, probe.from[0..probe.len], "complete bytes");
+    if (index > 0) try bytes(bind, "target", "complete bytes");
+}
+
 pub fn abandoned() !void {
     const modes = [_]@FieldType(NativeProbe, "mode"){ .intent, .fallback_link, .fallback_unlink };
     const faults = [_]anyerror{ error.InjectedIntent, error.InjectedLinked, error.InjectedUnlinked };
@@ -41,7 +56,7 @@ pub fn abandoned() !void {
         const root = try temp.dir.realPathFileAlloc(io, ".", gpa);
         defer gpa.free(root);
         const bind = try Bind.open(gpa, io, root, .{});
-        defer _ = bind.close() catch unreachable;
+        defer closeChecked(bind);
         try orphan(bind, "object-put-unowned");
         var probe: NativeProbe = .{ .session = &bind.session, .mode = mode };
         bind.session.move_probe = probe.hook();
@@ -53,9 +68,7 @@ pub fn abandoned() !void {
         try std.testing.expect(before.source.inode != 0);
         try std.testing.expect(before.top.inode != 0 and before.area.inode != 0);
         var dir = try h.paths.area(&bind.session, .objects);
-        if (index < 2) try bytes(bind, probe.from[0..probe.len], "complete bytes");
-        if (index == 0) try std.testing.expectError(error.FileNotFound, dir.access(io, "target", .{}));
-        if (index > 0) try bytes(bind, "target", "complete bytes");
+        try checkAbandonedBeforeReopen(bind, &probe, index, &dir);
         // Remove live pending protection: the real sweep must independently
         // protect both names using the persisted identity, not the prefix.
         bind.pending.clear();
@@ -69,8 +82,7 @@ pub fn abandoned() !void {
         dir.close(io);
         try reopen(bind);
         try std.testing.expect((try h.rename.pending(io, bind.session.dir)) == null);
-        if (index == 0) try bytes(bind, probe.from[0..probe.len], "complete bytes");
-        if (index > 0) try bytes(bind, "target", "complete bytes");
+        try checkAbandonedAfterReopen(bind, &probe, index);
         // No log acknowledges these bytes. Once the note is settled the
         // very next production relief reclaims every remaining loose file.
         try relief(bind);
@@ -101,7 +113,7 @@ pub fn invalid() !void {
     const root = try temp.dir.realPathFileAlloc(io, ".", gpa);
     defer gpa.free(root);
     const bind = try Bind.open(gpa, io, root, .{});
-    defer _ = bind.close() catch unreachable;
+    defer closeChecked(bind);
     try orphan(bind, "object-put-unowned");
     for ([_][]const u8{ "", "{\"version\":", "{}" }) |bad| {
         try bind.session.dir.writeFile(io, .{ .sub_path = note, .data = bad });
@@ -130,7 +142,7 @@ pub fn conflicts() !void {
     const root = try temp.dir.realPathFileAlloc(io, ".", gpa);
     defer gpa.free(root);
     const bind = try Bind.open(gpa, io, root, .{});
-    defer _ = bind.close() catch unreachable;
+    defer closeChecked(bind);
     try orphan(bind, "object-put-unowned");
     var probe: NativeProbe = .{ .session = &bind.session, .mode = .intent };
     bind.session.move_probe = probe.hook();

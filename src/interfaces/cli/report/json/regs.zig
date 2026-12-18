@@ -3,7 +3,6 @@
 const std = @import("std");
 
 const Cortex = @import("ra8_chip").core.cpu.cortex.Cortex;
-const ra8_chip = @import("ra8_chip");
 const Regs = @import("ra8_chip").core.cpu.regs.Regs;
 
 pub const Reader = union(enum) {

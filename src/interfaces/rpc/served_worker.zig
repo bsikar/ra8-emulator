@@ -251,24 +251,28 @@ const Wire = struct {
         _ = try self.host.poll(self.tx);
         var reply_value: ?Reply = null;
         var refused = false;
-        while (try self.client.poll(self.tx)) |incoming| switch (incoming) {
-            .response => |response| switch (response.result) {
-                .ok => |bytes| reply_value = try proto.decode(Reply, bytes),
-                .err => refused = true,
-            },
-            .event => |event| try self.record(event.topic, event.payload),
-            .ready => return error.Unexpected,
-        };
+        while (try self.client.poll(self.tx)) |incoming| {
+            switch (incoming) {
+                .response => |response| switch (response.result) {
+                    .ok => |bytes| reply_value = try proto.decode(Reply, bytes),
+                    .err => refused = true,
+                },
+                .event => |event| try self.record(event.topic, event.payload),
+                .ready => return error.Unexpected,
+            }
+        }
         if (refused) return error.RpcRefused;
         return reply_value orelse error.NoResponse;
     }
 
     fn pumpEvents(self: *Wire) !void {
         _ = try self.host.poll(self.tx);
-        while (try self.client.poll(self.tx)) |incoming| switch (incoming) {
-            .event => |event| try self.record(event.topic, event.payload),
-            .response, .ready => return error.Unexpected,
-        };
+        while (try self.client.poll(self.tx)) |incoming| {
+            switch (incoming) {
+                .event => |event| try self.record(event.topic, event.payload),
+                .response, .ready => return error.Unexpected,
+            }
+        }
     }
 
     fn record(self: *Wire, topic: u16, payload: []const u8) !void {

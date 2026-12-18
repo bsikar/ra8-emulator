@@ -118,7 +118,6 @@ pub fn removeBranch(
     return 0;
 }
 
-const mod = history_cli;
 const branch_mod = ra8_session.history_branch;
 const Position = ra8_session.history_position.Position;
 

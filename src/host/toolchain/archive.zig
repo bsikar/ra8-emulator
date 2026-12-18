@@ -343,7 +343,9 @@ fn buildZip(allocator: std.mem.Allocator, items: []const ZipEntry) ![]u8 {
     const cd_size: u32 = @intCast(cd.items.len);
     try out.appendSlice(allocator, cd.items);
     try out.appendSlice(allocator, &.{ 'P', 'K', 5, 6 });
-    for ([_]u16{ 0, 0, @intCast(items.len), @intCast(items.len) }) |field| try writeInt(&out, allocator, u16, field);
+    for ([_]u16{ 0, 0, @intCast(items.len), @intCast(items.len) }) |field| {
+        try writeInt(&out, allocator, u16, field);
+    }
     try writeInt(&out, allocator, u32, cd_size);
     try writeInt(&out, allocator, u32, cd_offset);
     try writeInt(&out, allocator, u16, 0);

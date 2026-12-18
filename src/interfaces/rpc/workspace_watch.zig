@@ -109,7 +109,9 @@ test "workspace watch IDs are bounded, connection-owned and never reused after c
     const next = try first.add("file", .{});
     try std.testing.expect(next > id);
     try std.testing.expectError(error.InvalidWatch, first.remove(id));
-    for (1..watches.capacity) |_| _ = try first.add("another", .{});
+    for (1..watches.capacity) |_| {
+        _ = try first.add("another", .{});
+    }
     try std.testing.expectError(error.TooManyWatches, first.add("overflow", .{}));
     try first.remove(next);
     _ = try first.add("replacement", .{});

@@ -88,7 +88,7 @@ const Gate = struct {
         if (self.object) |held| if (!held.eql(object)) return self.inner.read(self.inner.context, allocator, object);
         _ = self.entered.fetchAdd(1, .acq_rel);
         while (!self.released.load(.acquire)) {
-            std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch unreachable;
+            std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch |err| @panic(@errorName(err));
         }
         return self.inner.read(self.inner.context, allocator, object);
     }
@@ -97,7 +97,7 @@ const Gate = struct {
 fn waitFor(pool: *pool_mod.Pool, comptime field: []const u8, want: u64) !void {
     for (0..5000) |_| {
         if (@field(pool.counts(), field) >= want) return;
-        std.Io.sleep(std.testing.io, .fromMilliseconds(2), .awake) catch unreachable;
+        std.Io.sleep(std.testing.io, .fromMilliseconds(2), .awake) catch |err| @panic(@errorName(err));
     }
     return error.Timeout;
 }

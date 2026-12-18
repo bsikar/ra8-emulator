@@ -16,7 +16,6 @@ const std = @import("std");
 
 const Board = @import("ra8_board").board.Board;
 const ra8_board = @import("ra8_board");
-const ra8_chip = @import("ra8_chip");
 const ssie = @import("ra8_chip").periph.ssie;
 const wav = @import("ra8_render").wav;
 const world_flags = @import("world_flags.zig");

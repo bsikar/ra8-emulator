@@ -203,15 +203,17 @@ const Wire = struct {
         self.stop = null;
         self.topics.len = 0;
         var result: ?Env.Result = null;
-        while (try self.client.poll(self.tx)) |incoming| switch (incoming) {
-            .response => |response| result = response.result,
-            .event => |event| {
-                const known: proto.Topic = @fromBackingInt(@intCast(event.topic));
-                try self.topics.append(known);
-                if (known == .stop) self.stop = try proto.decode(proto.Stopped, event.payload);
-            },
-            .ready => return error.Unexpected,
-        };
+        while (try self.client.poll(self.tx)) |incoming| {
+            switch (incoming) {
+                .response => |response| result = response.result,
+                .event => |event| {
+                    const known: proto.Topic = @fromBackingInt(@intCast(event.topic));
+                    try self.topics.append(known);
+                    if (known == .stop) self.stop = try proto.decode(proto.Stopped, event.payload);
+                },
+                .ready => return error.Unexpected,
+            }
+        }
         return result orelse error.NoResponse;
     }
 

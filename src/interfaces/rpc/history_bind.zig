@@ -420,7 +420,7 @@ fn replacedTemp(mode: @FieldType(NativeProbe, "mode")) !void {
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
     const bind = try bind_mod.Bind.open(gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
+    defer _ = bind.close() catch |err| @panic(@errorName(err));
     var dir = try history.paths.area(&bind.session, .objects);
     defer dir.close(std.testing.io);
     {

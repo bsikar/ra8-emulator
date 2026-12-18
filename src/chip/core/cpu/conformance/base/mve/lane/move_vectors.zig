@@ -165,7 +165,7 @@ fn run(in: vectors.In) vectors.Out {
     if (rt != 13 and rt != 15) cpu.regs.set(rt, in.rt);
     const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
     const exec = cpu_ns.ops.mve.lane.move.group.decode(instr) orelse return vectors.none;
-    exec(&cpu, instr) catch unreachable;
+    exec(&cpu, instr) catch |err| @panic(@errorName(err));
     return .{
         .q = readQ(&cpu, @intCast(in.hw1 >> 1 & 7)),
         .rt = cpu.regs.get(rt),

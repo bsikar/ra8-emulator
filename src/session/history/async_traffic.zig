@@ -117,10 +117,8 @@ pub fn clearOnFork(session: *api.Session) ?DiscardReport {
 const test_self = @This();
 
 const session_api = api;
-const session_fork = test_fork;
 const fork_router_mod = test_fork_router;
 const branch_mod = test_branch;
-const position_mod = position;
 const test_async_traffic = test_self;
 
 const test_Session = session_api.Session;

@@ -179,7 +179,9 @@ fn testNames(answer: proto.Locals) ![proto.locals_rows]Named {
     var found: [proto.locals_rows]Named = undefined;
     var reader: locals_wire.Reader = .{ .rest = answer.rows };
     var count: usize = 0;
-    while (try reader.next()) |row| : (count += 1) found[count] = .{ .name = row.name };
+    while (try reader.next()) |row| : (count += 1) {
+        found[count] = .{ .name = row.name };
+    }
     try std.testing.expectEqual(@as(usize, answer.count), count);
     return found;
 }

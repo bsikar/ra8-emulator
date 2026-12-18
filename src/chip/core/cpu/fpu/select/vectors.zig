@@ -214,8 +214,6 @@ const test_case = fpu.case;
 
 const vectors = fpu.select.vectors;
 
-const Cond = fpu.select.Cond;
-
 fn expectAll(comptime B: type, list: []const test_vector.Vector(test_case.Select(B), test_case.Result(B))) !void {
     for (list) |v| {
         const got = fpu.select.select(B, v.input.condition, v.input.nzcv, v.input.a, v.input.b);

@@ -293,11 +293,13 @@ const Wire = struct {
         try std.testing.expectEqual(rpc.Step.answered, try self.host.poll(self.tx));
         self.got.len = 0;
         var result: ?Env.Result = null;
-        while (try self.client.poll(self.tx)) |incoming| switch (incoming) {
-            .response => |response| result = response.result,
-            .event => |event| try self.record(event.topic, event.payload),
-            .ready => return error.Unexpected,
-        };
+        while (try self.client.poll(self.tx)) |incoming| {
+            switch (incoming) {
+                .response => |response| result = response.result,
+                .event => |event| try self.record(event.topic, event.payload),
+                .ready => return error.Unexpected,
+            }
+        }
         return result orelse error.NoResponse;
     }
 

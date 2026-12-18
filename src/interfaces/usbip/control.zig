@@ -10,9 +10,6 @@
 //! two never share endpoint 0.
 const std = @import("std");
 
-const pipe = @import("ra8_chip").periph.usbfs.pipe;
-const ra8_chip = @import("ra8_chip");
-
 const regs = @import("ra8_chip").periph.usbhs.regs;
 const urb = @import("urb.zig");
 const usbfs = @import("ra8_chip").periph.usbfs;

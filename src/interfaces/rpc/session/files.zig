@@ -185,11 +185,13 @@ const SockRig = struct {
         try self.pumpHost(.answered);
         var result: ?Env.Result = null;
         for (0..32) |_| {
-            while (try self.client.poll(self.tx)) |incoming| switch (incoming) {
-                .response => |resp| result = resp.result,
-                .event => {},
-                .ready => return error.UnexpectedReady,
-            };
+            while (try self.client.poll(self.tx)) |incoming| {
+                switch (incoming) {
+                    .response => |resp| result = resp.result,
+                    .event => {},
+                    .ready => return error.UnexpectedReady,
+                }
+            }
             if (result) |done| return done;
             _ = try sock_ready.wait(self.io, self.client_conn.stream.socket.handle, 200);
         }

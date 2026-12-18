@@ -222,7 +222,9 @@ test "a full store drops the oldest sample and counts it" {
     const store = try std.testing.allocator.create(test_Store);
     defer std.testing.allocator.destroy(store);
     store.* = .{};
-    for (0..stack_samples.limits.samples + 3) |i| store.push(0, 0, i, &.{main_fn});
+    for (0..stack_samples.limits.samples + 3) |i| {
+        store.push(0, 0, i, &.{main_fn});
+    }
     try std.testing.expectEqual(stack_samples.limits.samples, store.count);
     try std.testing.expectEqual(@as(u64, 3), store.dropped);
     try std.testing.expectEqual(@as(u64, 3), store.at(0).at_ns);

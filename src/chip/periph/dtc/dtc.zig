@@ -459,11 +459,11 @@ const byte_copy = mode(0b0000_1000, 0b0000_1000);
 /// Put a vector-table entry and a descriptor in memory and hand back a
 /// controller pointed at them, with the ICU slot linked and DTCE set.
 fn scene(memory: Memory, links: *test_icu.Icu, mr: u32, crb: u16, cra: u16) dtc.Dtc {
-    memory.writeWord(dtc.entryAddress(test_vector_base, test_slot), ti_at) catch unreachable;
-    memory.writeWord(ti_at + xfer.off.mr, mr) catch unreachable;
-    memory.writeWord(ti_at + xfer.off.sar, source_at) catch unreachable;
-    memory.writeWord(ti_at + xfer.off.dar, dest_at) catch unreachable;
-    memory.writeWord(ti_at + xfer.off.counts, @as(u32, crb) | (@as(u32, cra) << 16)) catch unreachable;
+    memory.writeWord(dtc.entryAddress(test_vector_base, test_slot), ti_at) catch |err| @panic(@errorName(err));
+    memory.writeWord(ti_at + xfer.off.mr, mr) catch |err| @panic(@errorName(err));
+    memory.writeWord(ti_at + xfer.off.sar, source_at) catch |err| @panic(@errorName(err));
+    memory.writeWord(ti_at + xfer.off.dar, dest_at) catch |err| @panic(@errorName(err));
+    memory.writeWord(ti_at + xfer.off.counts, @as(u32, crb) | (@as(u32, cra) << 16)) catch |err| @panic(@errorName(err));
     links.* = test_icu.Icu.init();
     links.links[test_slot] = test_event | test_icu.field.dtce;
     var unit = dtc.Dtc.init();
@@ -702,8 +702,8 @@ const short_fits: u32 = 0x20;
 /// end of the window.
 fn shortScene(memory: Memory, links: *test_icu.Icu) dtc.Dtc {
     const unit = scene(memory, links, block_copy, 2, @intCast(short_block << 8));
-    memory.writeWord(ti_at + xfer.off.sar, short_source) catch unreachable;
-    memory.writeWord(ti_at + xfer.off.dar, short_dest) catch unreachable;
+    memory.writeWord(ti_at + xfer.off.sar, short_source) catch |err| @panic(@errorName(err));
+    memory.writeWord(ti_at + xfer.off.dar, short_dest) catch |err| @panic(@errorName(err));
     return unit;
 }
 

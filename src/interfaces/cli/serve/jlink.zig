@@ -6,7 +6,6 @@ const builtin = @import("builtin");
 const std = @import("std");
 
 const host = @import("ra8_host");
-const ra8_host = @import("ra8_host");
 
 const board_profile = host.board_profile;
 const commander = host.jlink.commander;

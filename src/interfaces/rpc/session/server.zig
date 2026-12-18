@@ -404,7 +404,6 @@ const Bounded = ra8_chip.core.bounded.Bounded;
 const bus = ra8_chip.core.cpu.bus;
 const Cpu = ra8_chip.core.cpu.cpu.Cpu;
 const Machine = ra8_session.stop_machine.Machine;
-const zig_session = ra8_session.step_hook.zig.session;
 const timebase = ra8_chip.periph.clocks.timebase;
 const served = @This();
 
@@ -512,11 +511,13 @@ const Wire = struct {
         self.stamps.len = 0;
         self.topics.len = 0;
         var result: ?Env.Result = null;
-        while (try self.client.poll(self.tx)) |incoming| switch (incoming) {
-            .response => |response| result = response.result,
-            .event => |event| try self.record(event.topic, event.payload),
-            .ready => return error.Unexpected,
-        };
+        while (try self.client.poll(self.tx)) |incoming| {
+            switch (incoming) {
+                .response => |response| result = response.result,
+                .event => |event| try self.record(event.topic, event.payload),
+                .ready => return error.Unexpected,
+            }
+        }
         return result orelse error.NoResponse;
     }
 

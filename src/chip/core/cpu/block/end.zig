@@ -40,8 +40,6 @@ fn wideEnds(hw1: u16, hw2: u16) bool {
 
 const ends = chip_root.core.cpu.decode.block.ends;
 
-const test_Instr = chip_root.core.cpu.instr.Instr;
-
 fn narrow(hw1: u16) bool {
     return ends(.{ .address = 0, .hw1 = hw1, .size = 2 });
 }

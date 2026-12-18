@@ -170,7 +170,9 @@ const Sink = struct {
     fn flush(w: *std.Io.Writer) std.Io.Writer.Error!void {
         const self: *Sink = @alignCast(@fieldParentPtr("interface", w));
         self.flushes += 1;
-        while (w.end != 0) _ = try drain(w, &.{""}, 1);
+        while (w.end != 0) {
+            _ = try drain(w, &.{""}, 1);
+        }
     }
 };
 

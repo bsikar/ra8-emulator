@@ -251,24 +251,28 @@ const fixture = struct {
         return out.toOwnedSlice();
     }
 
+    fn filterByte(spec: Spec, kind: u8, row: usize, index: usize, bpp: usize, len: usize) u8 {
+        const line = spec.pixels[row * len ..][0..len];
+        const a: u8 = if (index >= bpp) line[index - bpp] else 0;
+        const b: u8 = if (row > 0) spec.pixels[(row - 1) * len + index] else 0;
+        const c: u8 = if (row > 0 and index >= bpp) spec.pixels[(row - 1) * len + index - bpp] else 0;
+        const predicted: u8 = switch (kind) {
+            1 => a,
+            2 => b,
+            3 => @intCast((@as(u16, a) + b) / 2),
+            4 => fixture.paeth(a, b, c),
+            else => 0,
+        };
+        return line[index] -% predicted;
+    }
+
     fn filtered(allocator: std.mem.Allocator, raw: *std.ArrayList(u8), spec: Spec) !void {
         const bpp = channels(spec.colour);
         const len = @as(usize, spec.width) * bpp;
         for (spec.filters, 0..) |kind, row| {
             try raw.append(allocator, kind);
-            const line = spec.pixels[row * len ..][0..len];
-            for (line, 0..) |byte, index| {
-                const a: u8 = if (index >= bpp) line[index - bpp] else 0;
-                const b: u8 = if (row > 0) spec.pixels[(row - 1) * len + index] else 0;
-                const c: u8 = if (row > 0 and index >= bpp) spec.pixels[(row - 1) * len + index - bpp] else 0;
-                const predicted: u8 = switch (kind) {
-                    1 => a,
-                    2 => b,
-                    3 => @intCast((@as(u16, a) + b) / 2),
-                    4 => fixture.paeth(a, b, c),
-                    else => 0,
-                };
-                try raw.append(allocator, byte -% predicted);
+            for (0..len) |index| {
+                try raw.append(allocator, filterByte(spec, kind, row, index, bpp, len));
             }
         }
     }
@@ -357,7 +361,9 @@ test "greyscale and grey+alpha spread the grey level over r, g and b" {
     defer std.testing.allocator.free(bytes);
     const image = try decode(std.testing.allocator, bytes);
     defer image.deinit(std.testing.allocator);
-    for (grey, 0..) |level, index| try std.testing.expectEqual([3]u8{ level, level, level }, image.get(index));
+    for (grey, 0..) |level, index| {
+        try std.testing.expectEqual([3]u8{ level, level, level }, image.get(index));
+    }
 
     const pairs = [_]u8{ 7, 0, 99, 255, 180, 1, 33, 128 };
     const ga = try fixture.build(

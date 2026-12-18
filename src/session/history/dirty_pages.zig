@@ -248,7 +248,6 @@ const test_self = @This();
 const test_DirtyPages = test_self.DirtyPages;
 const test_ComponentNode = test_self.ComponentNode;
 const test_memmap = test_ra8_chip.core.memmap;
-const test_observer_mod = test_ra8_chip.core.cpu.memory.observer;
 
 test "DirtyPages init, mark, isDirty, clear, and testAndClear" {
     var dirty = try test_DirtyPages.init(std.testing.allocator);

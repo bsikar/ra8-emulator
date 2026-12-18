@@ -26,7 +26,6 @@ const dwt = @import("ra8_chip").periph.dwt;
 const fpb = @import("fpb.zig");
 const itm = @import("ra8_chip").periph.itm;
 const stop_types = @import("stop_types.zig");
-const test_ra8_chip = @import("ra8_chip");
 const watch_table = @import("watch/table.zig");
 
 pub const Event = stop_types.Event;
@@ -646,10 +645,12 @@ test "a watch and a halting DWT comparator on one access both reach the report" 
     const stop = machine.onInstruction(at(0x102)).?;
     try std.testing.expectEqual(watch_table.Access.write, stop.watchpoint.access);
     var saw_unit = false;
-    for (machine.arrivals()) |arrival| switch (arrival) {
-        .unit_watch => saw_unit = true,
-        else => {},
-    };
+    for (machine.arrivals()) |arrival| {
+        switch (arrival) {
+            .unit_watch => saw_unit = true,
+            else => {},
+        }
+    }
     try std.testing.expect(saw_unit);
     try std.testing.expectEqual(@as(?usize, null), machine.unit_pending);
 }
@@ -671,10 +672,12 @@ test "a monitor cause delivered before a break keeps the unit arrival in the hit
     const stop = machine.onInstruction(at(0x104)).?;
     try std.testing.expectEqual(@as(u32, 1), stop.breakpoint);
     var saw_unit = false;
-    for (machine.arrivals()) |arrival| switch (arrival) {
-        .unit_watch => saw_unit = true,
-        else => {},
-    };
+    for (machine.arrivals()) |arrival| {
+        switch (arrival) {
+            .unit_watch => saw_unit = true,
+            else => {},
+        }
+    }
     try std.testing.expect(saw_unit);
     try std.testing.expectEqual(@as(?stop_machine.Monitor, .watchpoint), machine.takeMonitor());
 }
@@ -707,10 +710,12 @@ test "a halt request during a watched slot joins the report" {
     const stop = machine.onInstruction(at(0x102)).?;
     try std.testing.expectEqual(@as(u32, 1), stop.watchpoint.id);
     var saw_halt = false;
-    for (machine.arrivals()) |arrival| switch (arrival) {
-        .halt => saw_halt = true,
-        else => {},
-    };
+    for (machine.arrivals()) |arrival| {
+        switch (arrival) {
+            .halt => saw_halt = true,
+            else => {},
+        }
+    }
     try std.testing.expect(saw_halt);
 }
 

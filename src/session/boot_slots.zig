@@ -190,8 +190,9 @@ const Mram = struct {
             @memcpy(into, &self.trigger);
             return;
         }
-        if (address < test_layout.mram_base or address - test_layout.mram_base + into.len > self.bytes.len)
+        if (address < test_layout.mram_base or address - test_layout.mram_base + into.len > self.bytes.len) {
             return error.Unmapped;
+        }
         @memcpy(into, self.bytes[address - test_layout.mram_base ..][0..into.len]);
     }
 

@@ -143,45 +143,63 @@ fn diffPages(
     var list: std.ArrayList(PageDiff) = .empty;
     defer list.deinit(allocator);
 
-    if (current) |cur| {
-        var c_idx: usize = 0;
-        var t_idx: usize = 0;
-        while (t_idx < target.pages.len) {
-            const tp = target.pages[t_idx];
-            if (c_idx >= cur.pages.len) {
-                try appendPage(&list, allocator, tp, null, tp.object);
-                t_idx += 1;
-                continue;
-            }
-            const cp = cur.pages[c_idx];
-            switch (manifest_mod.pageOrder(tp, cp)) {
-                .lt => {
-                    try appendPage(&list, allocator, tp, null, tp.object);
-                    t_idx += 1;
-                },
-                .gt => {
-                    try appendPage(&list, allocator, cp, cp.object, null);
-                    c_idx += 1;
-                },
-                .eq => {
-                    if (!tp.object.eql(cp.object)) {
-                        try appendPage(&list, allocator, tp, cp.object, tp.object);
-                    }
-                    t_idx += 1;
-                    c_idx += 1;
-                },
-            }
-        }
-        while (c_idx < cur.pages.len) : (c_idx += 1) {
-            const cp = cur.pages[c_idx];
-            try appendPage(&list, allocator, cp, cp.object, null);
-        }
-    } else {
+    const cur = current orelse {
         for (target.pages) |tp| {
             try appendPage(&list, allocator, tp, null, tp.object);
         }
-    }
+        return list.toOwnedSlice(allocator);
+    };
+    try mergePageDiffs(&list, allocator, cur.pages, target.pages);
     return list.toOwnedSlice(allocator);
+}
+
+fn mergePageDiffs(
+    list: *std.ArrayList(PageDiff),
+    allocator: std.mem.Allocator,
+    cur_pages: []const manifest_mod.PageRef,
+    tgt_pages: []const manifest_mod.PageRef,
+) !void {
+    var t_idx: usize = 0;
+    var c_idx: usize = 0;
+    while (t_idx < tgt_pages.len) {
+        const tp = tgt_pages[t_idx];
+        if (c_idx >= cur_pages.len) {
+            try appendPage(list, allocator, tp, null, tp.object);
+            t_idx += 1;
+            continue;
+        }
+        const cp = cur_pages[c_idx];
+        try stepPageOrder(list, allocator, tp, cp, &t_idx, &c_idx);
+    }
+    while (c_idx < cur_pages.len) : (c_idx += 1) {
+        const cp = cur_pages[c_idx];
+        try appendPage(list, allocator, cp, cp.object, null);
+    }
+}
+
+fn stepPageOrder(
+    list: *std.ArrayList(PageDiff),
+    allocator: std.mem.Allocator,
+    tp: manifest_mod.PageRef,
+    cp: manifest_mod.PageRef,
+    t_idx: *usize,
+    c_idx: *usize,
+) !void {
+    switch (manifest_mod.pageOrder(tp, cp)) {
+        .lt => {
+            try appendPage(list, allocator, tp, null, tp.object);
+            t_idx.* += 1;
+        },
+        .gt => {
+            try appendPage(list, allocator, cp, cp.object, null);
+            c_idx.* += 1;
+        },
+        .eq => {
+            if (!tp.object.eql(cp.object)) try appendPage(list, allocator, tp, cp.object, tp.object);
+            t_idx.* += 1;
+            c_idx.* += 1;
+        },
+    }
 }
 
 fn appendPage(
@@ -215,26 +233,23 @@ fn diffPeripherals(
     snap_a: ?[]const u8,
     snap_b: ?[]const u8,
 ) ![]PeriphDelta {
-    if (snap_a == null and snap_b == null) return &.{};
+    const sb = snap_b orelse return &.{};
     var list: std.ArrayList(PeriphDelta) = .empty;
     defer list.deinit(allocator);
 
-    if (snap_b) |sb| {
-        var reader = file.Reader.open(sb) catch return &.{};
-        while (reader.next() catch null) |sec| {
-            if (isCoreOrMemorySection(sec.kind)) continue;
-            const pay_a = if (snap_a) |sa| findSection(sa, sec.kind) else null;
-            if (comparePayloads(sec.payload, pay_a)) |delta| {
-                try list.append(allocator, .{
-                    .unit = @tagName(sec.kind),
-                    .kind = sec.kind,
-                    .offset = delta.offset,
-                    .old_val = delta.old_val,
-                    .new_val = delta.new_val,
-                    .changed_bytes = delta.changed_bytes,
-                });
-            }
-        }
+    var reader = file.Reader.open(sb) catch return &.{};
+    while (reader.next() catch null) |sec| {
+        if (isCoreOrMemorySection(sec.kind)) continue;
+        const pay_a = if (snap_a) |sa| findSection(sa, sec.kind) else null;
+        const delta = comparePayloads(sec.payload, pay_a) orelse continue;
+        try list.append(allocator, .{
+            .unit = @tagName(sec.kind),
+            .kind = sec.kind,
+            .offset = delta.offset,
+            .old_val = delta.old_val,
+            .new_val = delta.new_val,
+            .changed_bytes = delta.changed_bytes,
+        });
     }
     return list.toOwnedSlice(allocator);
 }

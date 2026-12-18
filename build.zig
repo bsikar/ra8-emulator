@@ -77,7 +77,18 @@ pub fn build(b: *std.Build) void {
     usbipAttach(b, target, optimize);
     lint_build.add(b, @This());
 
-    configureTests(b, target, optimize, libs, emu, cli, firmware.module("ra8_target_model"), exe, move_peer, lifecycle_peer);
+    configureTests(
+        b,
+        target,
+        optimize,
+        libs,
+        emu,
+        cli,
+        firmware.module("ra8_target_model"),
+        exe,
+        move_peer,
+        lifecycle_peer,
+    );
 
     b.step(
         "gate",

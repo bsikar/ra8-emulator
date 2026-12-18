@@ -269,7 +269,9 @@ test "a quiet board has every memory key and empty lists" {
             "peak_read_bytes_per_second",
             "peak_write_bytes_per_second",
             "stall_cycles",
-        }) |key| try std.testing.expect(region.object.get(key) != null);
+        }) |key| {
+            try std.testing.expect(region.object.get(key) != null);
+        }
     }
 }
 

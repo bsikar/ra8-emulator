@@ -53,7 +53,6 @@ pub fn words(memory: anytype, land: *const fn (u32) ?u32) fault_status.Words {
     };
 }
 
-const clocks = test_ra8_chip.periph.clocks;
 const time_policy = test_run;
 const soak_fault = time_policy.soak.fault;
 const test_status = test_ra8_chip.periph.fault.status;

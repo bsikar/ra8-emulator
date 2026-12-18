@@ -74,7 +74,6 @@ const test_self = @This();
 const format = test_format;
 const test_record_2 = test_record;
 const seek_facts = test_self;
-const scheduler = ra8_chip.core.scheduler;
 
 fn at(r: u64, seq: u32) test_record_2.Header {
     return .{ .position = .{ .branch = 1, .r = r, .phase = .cpu0, .o = 0, .gap = .retired }, .seq = seq };

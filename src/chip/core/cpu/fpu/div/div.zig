@@ -64,8 +64,6 @@ const test_div = @This();
 
 const test_format = chip_root.core.cpu.fpu.format;
 
-const test_Real = test_format.Real;
-
 const test_Fpscr = chip_root.core.cpu.fpu.fpscr.Fpscr;
 
 test "an exact quotient has no sticky bit" {

@@ -5,14 +5,11 @@
 //! Its events go to stderr, beside the gdb listener's.
 const std = @import("std");
 
-const board = @import("board.zig");
 const bridge = @import("bridge.zig");
 const ra8_board = @import("ra8_board");
-const ra8_chip = @import("ra8_chip");
 const replay = @import("replay.zig");
 const usb = @import("ra8_board").usb;
 const usbfs = @import("ra8_chip").periph.usbfs;
-const wire = @import("wire.zig");
 
 const traffic = usb.traffic;
 

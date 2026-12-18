@@ -101,7 +101,7 @@ fn checkpointFrame(writer: anytype, kind: u16) !void {
 
 fn hexName(buffer: *[32]u8) void {
     for (test_digest, 0..) |byte, i| {
-        _ = std.fmt.bufPrint(buffer[i * 2 ..][0..2], "{x:0>2}", .{byte}) catch unreachable;
+        _ = std.fmt.bufPrint(buffer[i * 2 ..][0..2], "{x:0>2}", .{byte}) catch |err| @panic(@errorName(err));
     }
 }
 

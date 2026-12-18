@@ -97,7 +97,7 @@ fn run(in: vectors.In) vectors.Out {
     cpu.regs.xpsr = it_state.put(cpu.regs.xpsr, in.it);
     const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
     const exec = cpu_ns.ops.mve.vpst.group.decode(instr) orelse return vectors.none;
-    exec(&cpu, instr) catch unreachable;
+    exec(&cpu, instr) catch |err| @panic(@errorName(err));
     return .{ .vpr = @bitCast(cpu.fp.vpr), .it = it_state.get(cpu.regs.xpsr) };
 }
 

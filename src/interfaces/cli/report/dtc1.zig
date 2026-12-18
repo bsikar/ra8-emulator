@@ -5,7 +5,6 @@
 const std = @import("std");
 
 const dtc = @import("ra8_chip").periph.dtc;
-const ra8_chip = @import("ra8_chip");
 
 /// The headline, and the refusal line when CPU1 took an interrupt the DTC
 /// would not run. Takes any writer so a test can read the lines back.

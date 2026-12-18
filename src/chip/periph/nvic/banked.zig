@@ -70,8 +70,6 @@ const banked = @This();
 
 const test_icsr: u32 = 0xE000_ED04;
 
-const test_shpr3: u32 = 0xE000_ED20;
-
 const pendsvset: u32 = 1 << 28;
 
 const pendstset: u32 = 1 << 26;

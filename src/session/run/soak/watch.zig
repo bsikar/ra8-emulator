@@ -113,7 +113,9 @@ test "an unreadable word is skipped, not a change" {
 
 test "a full watch refuses another word" {
     var watch: test_soak_2.watch.Watch = .{};
-    for (0..test_soak_2.watch.max_words) |_| try watch.add(.{ .address = 0, .expected = 0, .kind = .heap_guard });
+    for (0..test_soak_2.watch.max_words) |_| {
+        try watch.add(.{ .address = 0, .expected = 0, .kind = .heap_guard });
+    }
     try std.testing.expectError(error.Full, watch.add(.{ .address = 0, .expected = 0, .kind = .heap_guard }));
 }
 

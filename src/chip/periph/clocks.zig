@@ -285,10 +285,6 @@ const test_icsr_pendstset = mod.icsr_pendstset;
 
 const test_wrap = mod.wrap;
 
-const observe = mod.observe;
-
-const Observed = mod.Observed;
-
 /// A stand-in for the PPB words this model reads and writes, so the model can
 /// be tested without a CPU behind it.
 const FakePpb = struct {

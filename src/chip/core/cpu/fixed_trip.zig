@@ -34,13 +34,12 @@ const Cpu = @import("cpu.zig").Cpu;
 const FpState = @import("fpu/state.zig").State;
 const memmap = @import("../memmap.zig");
 
+const std = @import("std");
+
 const chip_root = @import("../../root.zig");
-const test_latch_bus = @import("test_latch_bus.zig");
 const Fake_mod = @import("exception/test_fake_source.zig");
 const fixture = @import("exception/test_ram.zig");
-
-/// Public so park_test reaches park.zig without a root export.
-const std = @import("std");
+const test_latch_bus = @import("test_latch_bus.zig");
 
 const Active = @import("exception/all.zig").active.Active;
 const block_cache = @import("block/cache.zig");

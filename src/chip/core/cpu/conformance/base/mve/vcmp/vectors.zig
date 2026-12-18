@@ -82,7 +82,7 @@ fn run(in: vectors.In) vectors.Out {
     if (in.hw2 & 0x40 != 0 and rm != 13 and rm != 15) cpu.regs.set(rm, in.rm);
     const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
     const exec = cpu_ns.ops.mve.vcmp.group.decode(instr) orelse return vectors.none;
-    exec(&cpu, instr) catch unreachable;
+    exec(&cpu, instr) catch |err| @panic(@errorName(err));
     return .{ .vpr = @bitCast(cpu.fp.vpr), .it = it_state.get(cpu.regs.xpsr) };
 }
 

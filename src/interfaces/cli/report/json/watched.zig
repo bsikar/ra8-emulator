@@ -6,7 +6,6 @@ const std = @import("std");
 
 const elf = @import("ra8_board").image.elf;
 const json_mod = @import("json.zig");
-const ra8_session = @import("ra8_session");
 const symbol = @import("where.zig").symbol;
 const symbols = @import("ra8_session").symbols;
 const tally_mod = @import("ra8_session").tally;

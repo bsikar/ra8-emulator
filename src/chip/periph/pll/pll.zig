@@ -287,10 +287,6 @@ const Fixture = struct {
         self.oscillators.write(test_oscsf.win_base + test_oscsf.regs.pll2cr, 1, 0);
     }
 
-    fn stopPll2(self: *Fixture) void {
-        self.oscillators.write(test_oscsf.win_base + test_oscsf.regs.pll2cr, 1, test_oscsf.stop);
-    }
-
     fn unlock(self: *Fixture) void {
         self.protection.write(test_prcr.win_base, 2, test_prcr.unlockWord(test_pll.guard));
     }

@@ -4,7 +4,6 @@
 const std = @import("std");
 
 const host = @import("ra8_host");
-const ra8_host = @import("ra8_host");
 
 const elf_image = host.jlink.elf_image;
 const wire = host.probe_host.wire;

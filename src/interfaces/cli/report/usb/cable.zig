@@ -5,8 +5,6 @@
 const std = @import("std");
 
 pub const Loop = @import("ra8_components").usb.loop_cable.Loop;
-const ra8_chip = @import("ra8_chip");
-const ra8_components = @import("ra8_components");
 const usbfs = @import("ra8_chip").periph.usbfs;
 
 pub fn section(plugged: ?*const Loop, out: anytype) !void {

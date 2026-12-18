@@ -115,7 +115,7 @@ const Memory = struct {
 
 /// The caller's saved r4, then its saved lr, at 0x100.
 fn pushed(lr: u32) Memory {
-    const words = std.testing.allocator.alloc(u32, 2) catch unreachable;
+    const words = std.testing.allocator.alloc(u32, 2) catch |err| @panic(@errorName(err));
     words[0] = 0x44;
     words[1] = lr;
     return .{ .base = 0x100, .words = words };

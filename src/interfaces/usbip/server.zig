@@ -4,7 +4,6 @@
 //! owns the socket stays a thin shell around `serve`.
 const std = @import("std");
 
-const board = @import("board.zig");
 const exp = @import("exported.zig");
 const wire = @import("wire.zig");
 

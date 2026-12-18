@@ -9,7 +9,6 @@
 const std = @import("std");
 
 const pipe = @import("ra8_chip").periph.usbfs.pipe;
-const ra8_chip = @import("ra8_chip");
 const regs = @import("ra8_chip").periph.usbhs.regs;
 
 const control = @import("control.zig");

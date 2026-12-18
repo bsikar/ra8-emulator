@@ -206,7 +206,7 @@ fn checkpointName(bytes: []const u8) [32]u8 {
     std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
     var name: [32]u8 = undefined;
     for (digest[0..16], 0..) |byte, i| {
-        _ = std.fmt.bufPrint(name[i * 2 ..][0..2], "{x:0>2}", .{byte}) catch unreachable;
+        _ = std.fmt.bufPrint(name[i * 2 ..][0..2], "{x:0>2}", .{byte}) catch |err| @panic(@errorName(err));
     }
     return name;
 }

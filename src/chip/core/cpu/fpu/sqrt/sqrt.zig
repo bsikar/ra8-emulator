@@ -61,8 +61,6 @@ pub fn root(x: Real) Real {
 
 const test_sqrt = @This();
 
-const test_Real = chip_root.core.cpu.fpu.format.Real;
-
 test "an even exponent and a perfect square give an exact root" {
     const r = test_sqrt.root(.{ .sign = 0, .mant = 9, .exp = 4 });
     try std.testing.expectEqual(@as(u128, 0), r.mant & 1);

@@ -397,6 +397,7 @@ fn attachProtectedClocks(self: *Board, dual_only: bool) !void {
 }
 // --- tests ---
 const std = @import("std");
+
 const BoardBus = @import("ra8_chip").core.cpu.board_bus.BoardBus;
 const Cpu = @import("ra8_chip").core.cpu.cpu.Cpu;
 const cpu_dbg = @import("ra8_chip").periph.cpu_dbg;

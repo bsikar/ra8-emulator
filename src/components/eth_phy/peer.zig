@@ -145,7 +145,9 @@ test "frames leave in the order they arrived" {
 test "a full queue refuses and counts, and keeps what it holds" {
     var queue = Queue{};
     var n: usize = 0;
-    while (n < depth) : (n += 1) try std.testing.expect(queue.push(&[_]u8{1}));
+    while (n < depth) : (n += 1) {
+        try std.testing.expect(queue.push(&[_]u8{1}));
+    }
     try std.testing.expect(!queue.push(&[_]u8{2}));
     try std.testing.expectEqual(@as(u32, 1), queue.refused);
     try std.testing.expectEqual(depth, queue.count);
@@ -154,7 +156,9 @@ test "a full queue refuses and counts, and keeps what it holds" {
 test "a queue drained below its depth takes frames again" {
     var queue = Queue{};
     var n: usize = 0;
-    while (n < depth) : (n += 1) _ = queue.push(&[_]u8{1});
+    while (n < depth) : (n += 1) {
+        _ = queue.push(&[_]u8{1});
+    }
     queue.drop();
     try std.testing.expect(queue.push(&[_]u8{9}));
 }

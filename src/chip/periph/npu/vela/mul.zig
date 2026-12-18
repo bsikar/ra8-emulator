@@ -153,7 +153,7 @@ const test_regions: vela.dma.Regions = .{ 0x1000, 0x1800, 0, 0, 0, 0, 0, 0 };
 fn hexBytes(comptime hex: []const u8) [hex.len / 2]u8 {
     @setEvalBranchQuota(100_000);
     var out: [hex.len / 2]u8 = undefined;
-    _ = std.fmt.hexToBytes(&out, hex) catch unreachable;
+    _ = std.fmt.hexToBytes(&out, hex) catch |err| @panic(@errorName(err));
     return out;
 }
 

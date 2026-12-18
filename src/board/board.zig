@@ -399,6 +399,7 @@ pub const Board = struct {
 };
 // --- tests ---
 const std = @import("std");
+
 const cadence = @import("ra8_chip").core.cadence;
 const frame_source = @import("ra8_chip").periph.frame_source;
 const memmap = @import("ra8_chip").core.memmap;

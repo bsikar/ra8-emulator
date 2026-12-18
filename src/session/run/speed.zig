@@ -56,7 +56,6 @@ fn digits(text: []const u8) Error!u64 {
     return value;
 }
 
-const clocks = ra8_chip.periph.clocks;
 const time_policy = test_run;
 
 const test_speed = time_policy.speed;

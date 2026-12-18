@@ -398,6 +398,7 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 }
 // --- tests ---
 const std = @import("std");
+
 const chip_root = @import("../../root.zig");
 
 const glcdc = @This();

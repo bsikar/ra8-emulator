@@ -184,6 +184,17 @@ fn pattern(o: usize, y: usize, x: usize, i: usize) i16 {
     return @as(i16, @intCast((o * 7 + y * 5 + x * 3 + i) % 19)) - 9;
 }
 
+fn expectKernel(layout: order.Layout, o: usize, got: []const i16, n: *usize) !void {
+    for (0..layout.kernel_height) |y| {
+        for (0..layout.kernel_width) |x| {
+            for (0..layout.ifm_depth) |i| {
+                try std.testing.expectEqual(pattern(o, y, x, i), got[n.*]);
+                n.* += 1;
+            }
+        }
+    }
+}
+
 fn expectRoundTrip(layout: order.Layout, comptime hex: []const u8, padded: usize) !void {
     const gpa = std.testing.allocator;
     var bytes: [hex.len / 2]u8 = undefined;
@@ -197,14 +208,7 @@ fn expectRoundTrip(layout: order.Layout, comptime hex: []const u8, padded: usize
     try order.unpack(layout, stream, got);
     var n: usize = 0;
     for (0..layout.ofm_depth) |o| {
-        for (0..layout.kernel_height) |y| {
-            for (0..layout.kernel_width) |x| {
-                for (0..layout.ifm_depth) |i| {
-                    try std.testing.expectEqual(pattern(o, y, x, i), got[n]);
-                    n += 1;
-                }
-            }
-        }
+        try expectKernel(layout, o, got, &n);
     }
 }
 

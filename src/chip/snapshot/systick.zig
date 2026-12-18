@@ -120,7 +120,7 @@ test "a short section leaves both bases untouched" {
 fn sectionBody(bases: *const [2]clocks.Clocks) usize {
     var counter: std.Io.Writer.Discarding = .init(&.{});
     for (bases) |base| {
-        ra8_snapshot.fields.writeExcept(&counter.writer, base, .{ "per_chunk", "words" }) catch unreachable;
+        ra8_snapshot.fields.writeExcept(&counter.writer, base, .{ "per_chunk", "words" }) catch |err| @panic(@errorName(err));
     }
     return @intCast(counter.fullCount());
 }

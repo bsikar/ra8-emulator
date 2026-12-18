@@ -9,7 +9,6 @@ const std = @import("std");
 
 const json_run = @import("run.zig");
 const ra8_board = @import("ra8_board");
-const ra8_session = @import("ra8_session");
 const test_board = @import("test_board.zig");
 const txm = @import("ra8_session").txm.modules;
 const txm_report = @import("ra8_session").txm.report;

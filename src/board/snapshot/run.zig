@@ -8,7 +8,6 @@ const bus = @import("ra8_chip").core.cpu.bus;
 const cpu = @import("ra8_chip").core.cpu.snapshot;
 const Cpu = @import("ra8_chip").core.cpu.cpu.Cpu;
 pub const fields = @import("ra8_snapshot").fields;
-/// The format, for a run owner that adds sections of its own.
 pub const file = @import("ra8_snapshot").file;
 const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
 const machine_mod = @import("ra8_chip").core.machine;
@@ -257,7 +256,7 @@ const TestRam = struct {
     }
 
     fn putWord(self: *TestRam, address: u32, value: u32) void {
-        std.mem.writeInt(u32, (self.slot(address, 4) catch unreachable)[0..4], value, .little);
+        std.mem.writeInt(u32, (self.slot(address, 4) catch |err| @panic(@errorName(err)))[0..4], value, .little);
     }
 
     fn boot(self: *TestRam) !Cpu {

@@ -398,6 +398,7 @@ pub const Cpu = struct {
 const Fetched = struct { instr: Instr, found: ?decode.Hit };
 // --- tests ---
 const std = @import("std");
+
 const chip_root = @import("../../root.zig");
 
 const test_bus = chip_root.core.cpu.bus;

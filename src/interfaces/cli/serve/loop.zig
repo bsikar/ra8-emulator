@@ -4,7 +4,6 @@ const std = @import("std");
 
 const Listener = @import("ra8_rpc").host_listener.Listener;
 const ra8_host = @import("ra8_host");
-const ra8_rpc = @import("ra8_rpc");
 const ra8_session = @import("ra8_session");
 const served = @import("ra8_rpc").session.server;
 const Service = @import("ra8_rpc").artifacts.service.Service;
@@ -277,6 +276,8 @@ test "drained closed pipe completes normally after LinkDown" {
 
 test "pipe with a live writer preserves LinkDown" {
     const ends = try ra8_host.pipe_pair.create(.{});
-    defer for (ends) |fd| ra8_host.read.close(fd);
+    defer for (ends) |fd| {
+        ra8_host.read.close(fd);
+    };
     try std.testing.expectError(error.LinkDown, answerFailure(ends[0], error.LinkDown));
 }

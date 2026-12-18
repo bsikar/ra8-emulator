@@ -284,8 +284,6 @@ test "the _NS encodings are not this file's from Non-secure state" {
 
 const Cpu = chip_root.core.cpu.cpu.Cpu;
 
-const Stop = chip_root.core.cpu.cpu.Stop;
-
 const test_State = chip_root.core.cpu.cpu.attribution.State;
 
 const usgfaultena: u32 = 1 << 18;

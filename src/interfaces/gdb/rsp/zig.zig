@@ -15,7 +15,6 @@ const std = @import("std");
 const cpu_bus = @import("ra8_chip").core.cpu.bus;
 const CpuType = @import("ra8_chip").core.cpu.cpu.Cpu;
 const debug_session = @import("ra8_session").session;
-const ra8_chip = @import("ra8_chip");
 const ra8_host = @import("ra8_host");
 const ra8_session = @import("ra8_session");
 const rsp_dispatch = @import("dispatch.zig");

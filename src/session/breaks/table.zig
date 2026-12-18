@@ -183,6 +183,8 @@ test "ids are not reused after a remove" {
 test "a full table refuses another break" {
     var table = break_table.Table{};
     var at: u32 = 0;
-    while (at < break_table.limits.capacity) : (at += 1) _ = try table.add(.{ .address = at * 4 });
+    while (at < break_table.limits.capacity) : (at += 1) {
+        _ = try table.add(.{ .address = at * 4 });
+    }
     try std.testing.expectError(error.TableFull, table.add(.{ .address = 0xFFFF_0000 }));
 }

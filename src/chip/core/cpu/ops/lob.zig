@@ -174,7 +174,9 @@ test "no earlier group claims dls, wls or le" {
             if (g.decode(wide(0, pair)) == null) continue;
             try std.testing.expectEqualStrings("lob", g.name);
             break;
-        } else return error.NotClaimed;
+        } else {
+            return error.NotClaimed;
+        }
     }
 }
 

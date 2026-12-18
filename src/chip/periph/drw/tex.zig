@@ -325,8 +325,6 @@ const tex = @This();
 
 const test_texel = chip_root.periph.drw.texel;
 
-const test_Guest = store_memory.Guest;
-
 /// An SRAM address a texture can live at, which memmap.initiatorHolds admits.
 const tex_base: u32 = 0x2200_0000;
 

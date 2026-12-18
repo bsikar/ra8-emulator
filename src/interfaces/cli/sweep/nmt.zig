@@ -8,7 +8,6 @@ const std = @import("std");
 const json = @import("../report/json/json.zig");
 const matrix = @import("ra8_board").sizing.matrix;
 const nmt = @import("ra8_board").sizing.nmt;
-const ra8_board = @import("ra8_board");
 const sweep = @import("ra8_board").sizing.sweep;
 const sweep_cli = @import("cli.zig");
 const sweep_report = @import("report.zig");

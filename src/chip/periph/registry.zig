@@ -382,8 +382,6 @@ const test_base = mod.base;
 
 const test_ns_base = mod.ns_base;
 
-const test_size = mod.size;
-
 const TestBlock = struct {
     hits: u32 = 0,
     last: u32 = 0,

@@ -300,8 +300,6 @@ const test_clut = chip_root.periph.glcdc.clut;
 
 const test_pixel = chip_root.periph.glcdc.pixel;
 
-const test_Guest = store_memory.Guest;
-
 const memmap = chip_root.core.memmap;
 
 const fb_base: u32 = memmap.sram_base;

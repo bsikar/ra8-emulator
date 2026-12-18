@@ -4,8 +4,6 @@
 //! closes its connection and the next accept follows.
 const std = @import("std");
 
-const board = @import("board.zig");
-const client = @import("client.zig");
 const exp = @import("exported.zig");
 const server = @import("server.zig");
 const wire = @import("wire.zig");

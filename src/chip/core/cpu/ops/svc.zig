@@ -25,8 +25,6 @@ fn call(cpu: *Cpu, _: Instr) op.Error!void {
 
 const svc = @This();
 
-const test_Cpu = chip_root.core.cpu.cpu.Cpu;
-
 fn claims(hw1: u16) bool {
     return svc.group.decode(.{ .address = 0, .hw1 = hw1, .size = 2 }) != null;
 }

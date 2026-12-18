@@ -115,7 +115,7 @@ fn headerOnly(buffer: []u8) test_elf.Image {
     head.class = 1;
     head.data = 1;
     head.e_machine = test_elf.em_arm;
-    return test_elf.Image.init(buffer) catch unreachable;
+    return test_elf.Image.init(buffer) catch |err| @panic(@errorName(err));
 }
 
 test "a break with no count stops on the first arrival" {

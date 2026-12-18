@@ -11,7 +11,6 @@
 const std = @import("std");
 
 const console = @import("console.zig");
-const itm_mod = @import("ra8_chip").periph.itm;
 const memmap = @import("ra8_chip").core.memmap;
 const packet = @import("packet.zig");
 const ra8_chip = @import("ra8_chip");

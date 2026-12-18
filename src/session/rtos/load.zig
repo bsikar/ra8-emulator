@@ -169,7 +169,6 @@ pub const Load = struct {
 const test_self = @This();
 
 const rtos_load = test_self;
-const test_Event = test_hook.rtos.trace.Event;
 
 const blink_a: u32 = 0x2200_10F0;
 const blink_b: u32 = 0x2200_11A0;

@@ -96,7 +96,6 @@ const memmap = test_ra8_chip.core.memmap;
 
 const pointer: u32 = memmap.sram_base + 0x1ABC;
 const thread: u32 = memmap.sram_base + 0x10F0;
-const code: u32 = memmap.sram_base + 0x40;
 // str r1, [r0]   then   b .
 const store_then_park = [_]u8{ 0x01, 0x60, 0xfe, 0xe7 };
 

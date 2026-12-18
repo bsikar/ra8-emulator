@@ -56,31 +56,41 @@ fn stepQuote(c: u8, in_str: *bool, escaped: *bool) bool {
     return true;
 }
 
-fn classifyTopLevelTest(line: []const u8) TestLine {
-    const trimmed = std.mem.trimEnd(u8, line, " \r");
-    if (!std.mem.startsWith(u8, trimmed, "test ") and !std.mem.startsWith(u8, trimmed, "test{")) {
-        return .none;
-    }
-    var i: usize = 4;
-    var in_str = false;
-    var escaped = false;
-    var depth: isize = 0;
-    var saw_open = false;
-    while (i < trimmed.len) : (i += 1) {
-        const c = trimmed[i];
-        if (stepQuote(c, &in_str, &escaped)) continue;
-        if (c == '/' and i + 1 < trimmed.len and trimmed[i + 1] == '/') break;
+const BraceScan = struct {
+    in_str: bool = false,
+    escaped: bool = false,
+    depth: isize = 0,
+    saw_open: bool = false,
+
+    fn step(self: *BraceScan, c: u8) void {
+        if (stepQuote(c, &self.in_str, &self.escaped)) return;
         if (c == '"') {
-            in_str = true;
+            self.in_str = true;
         } else if (c == '{') {
-            saw_open = true;
-            depth += 1;
-        } else if (c == '}' and saw_open) {
-            depth -= 1;
+            self.saw_open = true;
+            self.depth += 1;
+        } else if (c == '}' and self.saw_open) {
+            self.depth -= 1;
         }
     }
-    if (!saw_open) return .none;
-    return if (depth == 0) .single else .open;
+};
+
+fn isTestPrefix(line: []const u8) bool {
+    return std.mem.startsWith(u8, line, "test ") or std.mem.startsWith(u8, line, "test{");
+}
+
+fn classifyTopLevelTest(line: []const u8) TestLine {
+    const trimmed = std.mem.trimEnd(u8, line, " \r");
+    if (!isTestPrefix(trimmed)) return .none;
+    var scan: BraceScan = .{};
+    var i: usize = 4;
+    while (i < trimmed.len) : (i += 1) {
+        const c = trimmed[i];
+        if (!scan.in_str and c == '/' and i + 1 < trimmed.len and trimmed[i + 1] == '/') break;
+        scan.step(c);
+    }
+    if (!scan.saw_open) return .none;
+    return if (scan.depth == 0) .single else .open;
 }
 
 /// Returns the 1-based line number of the first top-level `pub ` declaration
@@ -105,42 +115,53 @@ pub fn pubAfterTestDivider(text: []const u8) ?usize {
 
 /// Production lines in `text`: excludes top-level `test` blocks, blank lines
 /// separating them, and private test-only helpers below `// --- tests ---`.
+const ProdCounter = struct {
+    total: usize = 0,
+    pending_blanks: usize = 0,
+    in_test: bool = false,
+    saw_test: bool = false,
+
+    fn feed(self: *ProdCounter, line: []const u8) bool {
+        if (self.in_test) {
+            if (line.len > 0 and line[0] == '}') self.in_test = false;
+            return true;
+        }
+        if (isTestDivider(line)) return false;
+        switch (classifyTopLevelTest(line)) {
+            .open => {
+                self.in_test = true;
+                self.saw_test = true;
+                self.pending_blanks = 0;
+            },
+            .single => {
+                self.saw_test = true;
+                self.pending_blanks = 0;
+            },
+            .none => self.countNonTest(line),
+        }
+        return true;
+    }
+
+    fn countNonTest(self: *ProdCounter, line: []const u8) void {
+        if (self.saw_test and isBlankLine(line)) {
+            self.pending_blanks += 1;
+            return;
+        }
+        self.total += self.pending_blanks + 1;
+        self.pending_blanks = 0;
+    }
+};
+
 pub fn countProductionLines(text: []const u8) usize {
-    var total: usize = 0;
-    var pending_blanks: usize = 0;
-    var in_test = false;
-    var saw_test = false;
+    var counter: ProdCounter = .{};
     var pos: usize = 0;
     while (pos < text.len) {
         const end = std.mem.indexOfScalarPos(u8, text, pos, '\n') orelse text.len;
         const line = text[pos..end];
         pos = if (end < text.len) end + 1 else text.len;
-        if (in_test) {
-            if (line.len > 0 and line[0] == '}') in_test = false;
-            continue;
-        }
-        if (isTestDivider(line)) break;
-        switch (classifyTopLevelTest(line)) {
-            .open => {
-                in_test = true;
-                saw_test = true;
-                pending_blanks = 0;
-            },
-            .single => {
-                saw_test = true;
-                pending_blanks = 0;
-            },
-            .none => {
-                if (saw_test and isBlankLine(line)) {
-                    pending_blanks += 1;
-                } else {
-                    total += pending_blanks + 1;
-                    pending_blanks = 0;
-                }
-            },
-        }
+        if (!counter.feed(line)) break;
     }
-    return total;
+    return counter.total;
 }
 
 /// Walks the function declarations of one source file in order. Functions

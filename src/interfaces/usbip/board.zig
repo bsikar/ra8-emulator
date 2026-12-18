@@ -5,7 +5,6 @@
 //! firmware answered and never a copy kept by hand.
 const std = @import("std");
 
-const ra8_chip = @import("ra8_chip");
 const wire = @import("wire.zig");
 
 const exp = @import("exported.zig");

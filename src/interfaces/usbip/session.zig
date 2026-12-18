@@ -10,7 +10,6 @@ const std = @import("std");
 const control = @import("control.zig");
 const pipe = @import("ra8_chip").periph.usbfs.pipe;
 const ra8_board = @import("ra8_board");
-const ra8_chip = @import("ra8_chip");
 const regs = @import("ra8_chip").periph.usbhs.regs;
 const traffic = @import("ra8_board").usb.traffic;
 const urb = @import("urb.zig");
@@ -375,7 +374,7 @@ const Journal = struct {
     var count: usize = 0;
     fn note(_: *anyopaque, event: ra8_board.usb.traffic.Event) void {
         if (event.kind != .progress) return;
-        seen[count] = ra8_board.usb.traffic.Progress.decode(event.head) catch unreachable;
+        seen[count] = ra8_board.usb.traffic.Progress.decode(event.head) catch |err| @panic(@errorName(err));
         count += 1;
     }
 };

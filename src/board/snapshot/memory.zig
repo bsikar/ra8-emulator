@@ -427,7 +427,7 @@ test "zero page detection covers unaligned input, tails and every nonzero positi
 const test_window_base: u32 = 0x9000_0000;
 
 fn testPut(store: *Store, address: u32, text: []const u8) void {
-    store.write(.none, address, text) catch unreachable;
+    store.write(.none, address, text) catch |err| @panic(@errorName(err));
 }
 
 fn testSnapshot(store: *const Store, list: *std.Io.Writer.Allocating) !void {
