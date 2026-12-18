@@ -11,7 +11,11 @@
 //! NaN in the scalar or the lane is quietened with IOC before the fold (so
 //! it then loses to a number), the A forms take the lane's absolute value
 //! but not the scalar's, and an F16 result is zero-extended into Rda.
+const std = @import("std");
+
 const fpu = @import("../../../fpu/all.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 const Fpscr = fpu.fpscr.Fpscr;
 const Which = fpu.minmax.Which;
@@ -90,4 +94,29 @@ fn quieten(comptime fmt: Format, x: fmt.Bits(), work: *Fpscr) fmt.Bits() {
 
 fn signBit(comptime fmt: Format) fmt.Bits() {
     return @as(fmt.Bits(), 1) << @intCast(fmt.width() - 1);
+}
+
+const float_minmax = @This();
+
+test "a lane whose first byte is not predicated raises no flags" {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const snan: u128 = 0x7F800001;
+    try std.testing.expectEqual(
+        @as(u128, 0x7FC0FFFF),
+        float_minmax.lanes(0xFFFFFFFF, snan, 0x3F800000, .word, .max, false, 0x000C, &fpscr),
+    );
+    try std.testing.expectEqual(@as(u1, 0), fpscr.ioc);
+}
+
+test "a reduction with no predicated lanes returns the scalar untouched" {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    try std.testing.expectEqual(
+        @as(u32, 0x7F800001),
+        float_minmax.reduce(0x7F800001, 0, .word, .max, false, 0x0000, &fpscr),
+    );
+    try std.testing.expectEqual(@as(u1, 0), fpscr.ioc);
+}
+
+test {
+    _ = vectors;
 }

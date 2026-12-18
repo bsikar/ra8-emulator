@@ -10,13 +10,17 @@
 //! encoded mode to S32/U32 with IXC when inexact and saturate with IOC.
 //! VSEL with o set, VRINT{A,N,P,M,X} with N set, D16 and up, unused hw1
 //! patterns, hw2[4] set and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
+const chip_root = @import("../../../../../root.zig");
+
 pub const fpscr_reset: u32 = 0x0004_0000;
-pub const dst_reset: u64 = 0xFFFF_FFFF_FFFF_FFFF;
+const dst_reset: u64 = 0xFFFF_FFFF_FFFF_FFFF;
 pub const xpsr_thumb: u32 = 0x0100_0000;
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -34,7 +38,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, the destination and FPSCR after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     dst: u64,
     fpscr: u32 = fpscr_reset,
@@ -42,7 +46,7 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "fp_directed";
-pub const none: Out = .{ .claimed = false, .dst = 0, .fpscr = 0 };
+const none: Out = .{ .claimed = false, .dst = 0, .fpscr = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
@@ -84,7 +88,7 @@ fn round(name: []const u8, hw1: u16, hw2: u16, value: u64, expect: u64, fpscr: u
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2, .m = value }, .{ .dst = expect, .fpscr = fpscr });
 }
 
-pub const all = select ++ maxmin ++ rint ++ cvt ++ wide ++ unclaimed;
+const all = select ++ maxmin ++ rint ++ cvt ++ wide ++ unclaimed;
 
 const select = [_]V{
     pick("vseleq with z set takes sn", 0xFE00, z_flag, true),
@@ -211,3 +215,42 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const Fpscr = chip_root.core.cpu.fpu.fpscr.Fpscr;
+
+fn put(cpu: *Cpu, t_wide: bool, reg: u5, value: u64) void {
+    if (t_wide) cpu.fp.bank.writeD(@intCast(reg), value) else cpu.fp.bank.writeS(reg, @truncate(value));
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    cpu.fp.fpscr = @bitCast(in.fpscr);
+    cpu.regs.xpsr = in.xpsr;
+    put(&cpu, in.dst_wide, in.d_reg, vectors.dst_reset);
+    put(&cpu, in.double, in.n_reg, in.n);
+    put(&cpu, in.double, in.m_reg, in.m);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.fp.directed.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch return vectors.none;
+    const dst: u64 = if (in.dst_wide) cpu.fp.bank.readD(@intCast(in.d_reg)) else cpu.fp.bank.readS(in.d_reg);
+    return .{ .dst = dst, .fpscr = @as(Fpscr, cpu.fp.fpscr).bits() };
+}
+
+test "fp_directed matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("fp_directed", name);
+    }
+}

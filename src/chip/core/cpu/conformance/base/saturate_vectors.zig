@@ -5,14 +5,18 @@
 //! NZCV never change. SP or PC in Rd or Rn, the ASR #0 forms (SSAT16 and
 //! USAT16), a set hw2[5] or hw2[15] and the bitfield neighbours are left
 //! unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
-/// The flags held before the instruction (N and C), which must survive.
-pub const flags: u32 = 0xA000_0000;
-/// APSR.Q.
-pub const q: u32 = 0x0800_0000;
+const chip_root = @import("../../../../root.zig");
 
-pub const In = struct {
+/// The flags held before the instruction (N and C), which must survive.
+const flags: u32 = 0xA000_0000;
+/// APSR.Q.
+const q: u32 = 0x0800_0000;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -21,7 +25,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then Rd and NZCVQ after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = 0,
     flags: u32 = flags,
@@ -46,7 +50,7 @@ fn in(hw1: u16, hw2: u16, n: u32) In {
     return .{ .hw1 = hw1, .hw2 = hw2, .n = n };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("ssat #8 in range", in(ssat, 0x0007, 100), .{ .rd = 100 }),
     vec("ssat #8 clamps high", in(ssat, 0x0007, 200), .{ .rd = 127, .flags = sat }),
     vec("ssat #8 clamps low", in(ssat, 0x0007, 0xFFFF_FF38), .{ .rd = 0xFFFF_FF80, .flags = sat }),
@@ -81,3 +85,43 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const nzcvq: u32 = 0xF800_0000;
+
+fn run(t_in: vectors.In) vectors.Out {
+    const xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags;
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = undefined, .regs = .{ .xpsr = xpsr } };
+    const rn: u4 = @intCast(t_in.hw1 & 0xF);
+    if (rn != 13 and rn != 15) cpu.regs.set(rn, t_in.n);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = 0x1000,
+        .hw1 = t_in.hw1,
+        .hw2 = t_in.hw2,
+        .size = @intCast(t_in.size),
+    };
+    const exec = cpu_ns.ops.saturate.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1, .flags = 0 };
+    const rd: u4 = @intCast((t_in.hw2 >> 8) & 0xF);
+    return .{ .rd = cpu.regs.get(rd), .flags = cpu.regs.xpsr & nzcvq };
+}
+
+test "saturate matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "the Q bit matches the core's" {
+    try std.testing.expectEqual(cpu_ns.regs.xpsr_bits.q, vectors.q);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("saturate", name);
+    }
+}

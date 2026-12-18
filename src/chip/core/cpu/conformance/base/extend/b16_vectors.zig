@@ -5,12 +5,16 @@
 //! forms add each halfword of Rn modulo 2^16 per lane (Rn = PC is the plain
 //! form). No flags change. SP or PC in Rd or Rm, Rn of SP, a wrong
 //! hw2[15:12] or hw2[7:6] and SXTAB are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
-/// The flags held before the instruction (N and C), which must survive.
-pub const flags: u32 = 0xA000_0000;
+const chip_root = @import("../../../../../root.zig");
 
-pub const In = struct {
+/// The flags held before the instruction (N and C), which must survive.
+const flags: u32 = 0xA000_0000;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -20,7 +24,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then Rd and the NZCV flags after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = 0,
     flags: u32 = flags,
@@ -53,7 +57,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = [_]V{
+const all = [_]V{
     ext("sxtb16 sign-extends bytes 0 and 2", sxtb16, ror0, 0, 0x0080_007F, 0xFF80_007F),
     ext("uxtb16 zero-extends bytes 0 and 2", uxtb16, ror0, 0, 0x0080_007F, 0x0080_007F),
     ext("uxtb16 drops bytes 1 and 3", uxtb16, ror0, 0, 0xAABB_CCDD, 0x00BB_00DD),
@@ -87,3 +91,40 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const nzcv: u32 = 0xF000_0000;
+
+fn put(cpu: *Cpu, n: u4, value: u32) void {
+    if (n != 13 and n != 15) cpu.regs.set(n, value);
+}
+
+fn run(in: vectors.In) vectors.Out {
+    const xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags;
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{ .xpsr = xpsr } };
+    put(&cpu, @intCast(in.hw1 & 0xF), in.n);
+    put(&cpu, @intCast(in.hw2 & 0xF), in.m);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.extend.b16.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1, .flags = 0 };
+    const rd: u4 = @intCast((in.hw2 >> 8) & 0xF);
+    return .{ .rd = cpu.regs.get(rd), .flags = cpu.regs.xpsr & nzcv };
+}
+
+test "extend_b16 matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("extend_b16", name);
+    }
+}

@@ -6,23 +6,28 @@
 //! the fallback branch at the branch point does the branch. A zero boff,
 //! hw2[0] clear, hw2[15:12] other than 1100 or 1110, a register form with
 //! hw2 other than 0xE001, hw1[11] set and the 16-bit space are unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
-/// The state before every run; a claimed form must leave all of it alone.
-pub const pc_in: u32 = 0x2000_0100;
-pub const lr_in: u32 = 0x1000_000E;
-pub const r3_in: u32 = 0x2000_0241;
-/// Thumb with N and C set.
-pub const xpsr_in: u32 = 0x0100_0000 | 0xA000_0000;
+const chip_root = @import("../../../../../root.zig");
+const fixture = @import("../../../exception/test_ram.zig");
 
-pub const In = struct {
+/// The state before every run; a claimed form must leave all of it alone.
+const pc_in: u32 = 0x2000_0100;
+const lr_in: u32 = 0x1000_000E;
+const r3_in: u32 = 0x2000_0241;
+/// Thumb with N and C set.
+const xpsr_in: u32 = 0x0100_0000 | 0xA000_0000;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
 };
 
 /// Whether the group claims the encoding, and PC, LR, R3 and xPSR after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     pc: u32 = pc_in,
     lr: u32 = lr_in,
@@ -42,7 +47,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return .{ .encoding = group, .name = name, .input = .{ .hw1 = hw1, .hw2 = hw2 }, .expect = none };
 }
 
-pub const all = claimed ++ unclaimed;
+const all = claimed ++ unclaimed;
 
 const claimed = [_]V{
     nop("bf with boff 1 changes nothing", 0xF080, 0xE001),
@@ -78,3 +83,40 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    var cpu: Cpu = .{ .bus = ram.view(), .regs = .{ .xpsr = vectors.xpsr_in } };
+    cpu.regs.pc = vectors.pc_in;
+    cpu.regs.set(14, vectors.lr_in);
+    cpu.regs.set(3, vectors.r3_in);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = vectors.pc_in,
+        .hw1 = in.hw1,
+        .hw2 = in.hw2,
+        .size = @intCast(in.size),
+    };
+    const t_none: vectors.Out = .{ .claimed = false, .pc = 0, .lr = 0, .r3 = 0, .xpsr = 0 };
+    const exec = cpu_ns.ops.branch.future.group.decode(instr) orelse return t_none;
+    exec(&cpu, instr) catch return t_none;
+    return .{ .pc = cpu.regs.pc, .lr = cpu.regs.get(14), .r3 = cpu.regs.get(3), .xpsr = cpu.regs.xpsr };
+}
+
+test "branch_future matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("branch_future", name);
+    }
+}

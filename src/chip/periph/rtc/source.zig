@@ -35,9 +35,12 @@
 //! it has no clock to count six of. The bits above RCKSEL stay shadow too:
 //! the header calls the register "count source / mode" and gives no
 //! encoding for a mode field.
+const std = @import("std");
+
+const chip_root = @import("../../root.zig");
 
 /// Bit 0 of RCR4, the count source select.
-pub const rcksel: u8 = 0x01;
+const rcksel: u8 = 0x01;
 
 /// What RCKSEL picks (ra8_rtc.h).
 pub const Source = enum(u1) {
@@ -89,3 +92,84 @@ pub const Select = struct {
         return !self.chosen and self.late == 0 and self.unsourced == 0;
     }
 };
+
+const rtc = chip_root.periph.rtc;
+
+const test_source = @This();
+
+fn store(unit: *rtc.Rtc, offset: u32, byte: u8) void {
+    unit.write(rtc.win_base + offset, 1, byte);
+}
+
+test "RCKSEL picks the count source out of the byte the store carries" {
+    var select = test_source.Select{};
+    try std.testing.expect(select.quiet());
+    try std.testing.expectEqual(test_source.Source.subclock, select.source);
+
+    select.select(test_source.rcksel);
+    try std.testing.expectEqual(test_source.Source.loco, select.source);
+    try std.testing.expect(select.chosen);
+    try std.testing.expect(!select.quiet());
+
+    select.select(0);
+    try std.testing.expectEqual(test_source.Source.subclock, select.source);
+}
+
+test "a source selected before the initial settings is the driver's order" {
+    var select = test_source.Select{};
+    select.select(test_source.rcksel);
+    select.initialise();
+    try std.testing.expectEqual(@as(u32, 0), select.late);
+    try std.testing.expectEqual(@as(u32, 0), select.unsourced);
+}
+
+test "a source selected after the initial settings is counted" {
+    var select = test_source.Select{};
+    select.select(0);
+    select.initialise();
+    select.select(test_source.rcksel);
+    try std.testing.expectEqual(@as(u32, 1), select.late);
+    // The byte still lands: the source really is the LOCO now.
+    try std.testing.expectEqual(test_source.Source.loco, select.source);
+}
+
+test "a reset with no source ever selected is counted" {
+    var select = test_source.Select{};
+    select.initialise();
+    try std.testing.expectEqual(@as(u32, 1), select.unsourced);
+    try std.testing.expect(!select.chosen);
+    try std.testing.expect(!select.quiet());
+}
+
+test "the source names itself for the report" {
+    try std.testing.expectEqualStrings("sub-clock", test_source.Source.subclock.name());
+    try std.testing.expectEqualStrings("LOCO", test_source.Source.loco.name());
+}
+
+test "the RTC takes RCR4 through the select and still reads it back" {
+    var unit = rtc.Rtc.init();
+    store(&unit, rtc.off.rcr4, test_source.rcksel);
+    try std.testing.expectEqual(test_source.Source.loco, unit.count_source.source);
+    try std.testing.expectEqual(@as(u32, test_source.rcksel), unit.read(rtc.win_base + rtc.off.rcr4, 1));
+    try std.testing.expect(!unit.quiet());
+}
+
+test "the driver's own clock bring-up order is quiet on both rules" {
+    var unit = rtc.Rtc.init();
+    // RCR4 first, then the prescaler stop, then the software reset.
+    store(&unit, rtc.off.rcr4, 0);
+    store(&unit, rtc.off.rcr2, 0);
+    store(&unit, rtc.off.rcr2, chip_root.periph.rtc.reset.mask.reset);
+    try std.testing.expectEqual(@as(u32, 0), unit.count_source.late);
+    try std.testing.expectEqual(@as(u32, 0), unit.count_source.unsourced);
+    try std.testing.expect(unit.count_source.settled);
+}
+
+test "a bring-up that skips RCR4 is counted at the reset" {
+    var unit = rtc.Rtc.init();
+    store(&unit, rtc.off.rcr2, chip_root.periph.rtc.reset.mask.reset);
+    try std.testing.expectEqual(@as(u32, 1), unit.count_source.unsourced);
+    // And swapping the source afterwards is the late store.
+    store(&unit, rtc.off.rcr4, test_source.rcksel);
+    try std.testing.expectEqual(@as(u32, 1), unit.count_source.late);
+}

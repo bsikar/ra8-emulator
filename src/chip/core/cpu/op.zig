@@ -3,11 +3,15 @@
 //!
 //! The name is the class a lockstep divergence table reports under, so keep
 //! it short and stable.
+const std = @import("std");
+
 const alignment = @import("alignment.zig");
 const bus = @import("bus.zig");
 const Cpu = @import("cpu.zig").Cpu;
 const Instr = @import("instr.zig").Instr;
 const profile = @import("profile.zig");
+
+const chip_root = @import("../../root.zig");
 
 /// An encoding that decodes but must not run: UDF, taken as UNDEFINSTR.
 pub const Undefined = error{Undefined};
@@ -64,3 +68,18 @@ pub const Group = struct {
         return if (self.eci_of) |of| of(instr) else self.eci;
     }
 };
+
+const op = @This();
+
+const test_Instr = chip_root.core.cpu.instr.Instr;
+
+fn none(instr: test_Instr) ?op.Exec {
+    _ = instr;
+    return null;
+}
+
+test "a group is a class name and a decode function" {
+    const group: op.Group = .{ .name = "empty", .decode = none };
+    try std.testing.expectEqualStrings("empty", group.name);
+    try std.testing.expect(group.decode(.{ .address = 0, .hw1 = 0xBF00, .size = 2 }) == null);
+}

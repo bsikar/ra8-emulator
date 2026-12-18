@@ -12,3 +12,11 @@ pub const signals = @import("snapshot/signals.zig");
 pub const systick = @import("snapshot/systick.zig");
 pub const time = @import("snapshot/time.zig");
 pub const timers = @import("snapshot/timers.zig");
+
+test {
+    _ = clocks;
+    _ = security;
+    _ = systick;
+    _ = time;
+    _ = timers;
+}

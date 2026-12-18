@@ -6,13 +6,17 @@
 //! of a rotated value), N and Z follow the result and V is untouched. SP or
 //! PC where the ARM calls it UNPREDICTABLE, a zero byte in a repeating
 //! pattern, opcodes above EOR and the arithmetic opcodes are unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 /// The flags held before the instruction (N and C), which must survive
 /// unless S is set.
-pub const flags: u32 = 0xA000_0000;
+const flags: u32 = 0xA000_0000;
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -22,7 +26,7 @@ pub const In = struct {
 
 /// Whether the group claims the encoding, then Rd (0 when Rd is PC) and
 /// the NZCV flags after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = 0,
     flags: u32 = flags,
@@ -55,7 +59,7 @@ fn in(hw1: u16, hw2: u16, n: u32) In {
     return .{ .hw1 = hw1, .hw2 = hw2, .n = n };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("and r0, r1, #0xf0 leaves the flags", in(and_, 0x00F0, 0xFF), .{ .rd = 0xF0 }),
     vec("ands keeps the carry for a byte", in(ands, 0x000F, 0xFF), .{ .rd = 0x0F, .flags = 0x2000_0000 }),
     vec("ands to zero", in(ands, 0x000F, 0xF0), .{ .flags = 0x6000_0000 }),
@@ -89,3 +93,47 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const nzcv: u32 = 0xF000_0000;
+
+fn read(cpu: *cpu_ns.cpu.Cpu, rd: u4) u32 {
+    return switch (rd) {
+        13 => cpu.regs.sp(),
+        15 => 0,
+        else => cpu.regs.get(rd),
+    };
+}
+
+fn run(t_in: vectors.In) vectors.Out {
+    const xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags;
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = undefined, .regs = .{ .xpsr = xpsr } };
+    const rd: u4 = @intCast((t_in.hw2 >> 8) & 0xF);
+    const rn: u4 = @intCast(t_in.hw1 & 0xF);
+    if (rn == 13) cpu.regs.setSp(t_in.n) else if (rn != 15) cpu.regs.set(rn, t_in.n);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = 0x1000,
+        .hw1 = t_in.hw1,
+        .hw2 = t_in.hw2,
+        .size = @intCast(t_in.size),
+    };
+    const exec = cpu_ns.ops.imm.logic.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1, .flags = 0 };
+    return .{ .rd = read(&cpu, rd), .flags = cpu.regs.xpsr & nzcv };
+}
+
+test "imm_logic matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("imm_logic", name);
+    }
+}

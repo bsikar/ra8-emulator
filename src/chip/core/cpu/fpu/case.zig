@@ -1,9 +1,13 @@
 //! The shape of an FPU conformance vector: the operands as encoded, the FPSCR
 //! controls that change the answer (rounding mode, FZ, DN), and what the
 //! pseudocode produces, the result bits and the cumulative flags raised.
+const std = @import("std");
+
 const select = @import("select/select.zig");
 
 const fpscr_mod = @import("fpscr.zig");
+
+const chip_root = @import("../../../root.zig");
 
 const Fpscr = fpscr_mod.Fpscr;
 const RMode = fpscr_mod.RMode;
@@ -194,3 +198,20 @@ pub const flag = struct {
     pub const ixc: u32 = 1 << 4;
     pub const idc: u32 = 1 << 7;
 };
+
+const case = @This();
+
+const test_Fpscr = chip_root.core.cpu.fpu.fpscr.Fpscr;
+
+test "a case carries its rounding mode, FZ and DN into FPSCR" {
+    const c = case.Binary(u32){ .a = 0, .b = 0, .mode = .zero, .fz = 1, .dn = 1 };
+    const fpscr = c.fpscr();
+    try std.testing.expectEqual(chip_root.core.cpu.fpu.fpscr.RMode.zero, fpscr.rmode);
+    try std.testing.expectEqual(@as(u1, 1), fpscr.fz);
+    try std.testing.expectEqual(@as(u1, 1), fpscr.dn);
+}
+
+test "flagsOf keeps only the cumulative exception flags" {
+    const fpscr = test_Fpscr{ .ioc = 1, .idc = 1, .n = 1, .dn = 1 };
+    try std.testing.expectEqual(case.flag.ioc | case.flag.idc, case.flagsOf(fpscr));
+}

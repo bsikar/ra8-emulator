@@ -9,3 +9,7 @@ pub const move = @import("move.zig");
 pub const regs = @import("regs.zig");
 pub const system = @import("system.zig");
 pub const unary = @import("unary.zig");
+
+test {
+    _ = regs;
+}

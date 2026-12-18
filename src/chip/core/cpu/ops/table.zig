@@ -6,6 +6,8 @@
 //! this list. Groups must not claim each other's encodings; the first one that
 //! answers wins, so an overlap is a bug in the group, not an ordering choice.
 //! FP and MVE groups go through fp_gate.gated, which runs ExecuteFPCheck().
+const std = @import("std");
+
 const acq_rel = @import("acq_rel.zig");
 const arith = @import("imm/arith.zig");
 const arith_api = @import("fp/arith.zig");
@@ -280,4 +282,88 @@ fn eciBy(comptime of: *const fn (instr: Instr) op.Eci, comptime group: op.Group)
     var tagged = group;
     tagged.eci_of = of;
     return tagged;
+}
+
+const table = @This();
+
+test "every group has a distinct class name" {
+    for (table.groups, 0..) |a, i| {
+        try std.testing.expect(a.name.len > 0);
+        for (table.groups[i + 1 ..]) |b| {
+            try std.testing.expect(!std.mem.eql(u8, a.name, b.name));
+        }
+    }
+}
+
+test {
+    _ = arith;
+    _ = arith_api;
+    _ = b16;
+    _ = bitwise;
+    _ = convert;
+    _ = directed;
+    _ = dual;
+    _ = fixed;
+    _ = float;
+    _ = fma;
+    _ = fp;
+    _ = future;
+    _ = gate;
+    _ = gather;
+    _ = gather64;
+    _ = half;
+    _ = imm;
+    _ = imm_api;
+    _ = imm_api2;
+    _ = int;
+    _ = int_api;
+    _ = literal;
+    _ = lob_tp;
+    _ = logic;
+    _ = long_mul;
+    _ = maxnm;
+    _ = maxnma;
+    _ = maxnmv;
+    _ = modimm;
+    _ = move;
+    _ = move_api;
+    _ = mul;
+    _ = mul16;
+    _ = mulh;
+    _ = mulhi;
+    _ = pair;
+    _ = pair_api;
+    _ = reduce;
+    _ = reg;
+    _ = reg_api;
+    _ = reg_api2;
+    _ = rint;
+    _ = scalar;
+    _ = scalar_api;
+    _ = shift_api;
+    _ = shift_imm;
+    _ = shifted;
+    _ = stm;
+    _ = sub;
+    _ = unary;
+    _ = unary_api;
+    _ = vcmp;
+    _ = vctp;
+    _ = vdup;
+    _ = vld_il;
+    _ = vldr;
+    _ = vmaxv;
+    _ = vmla;
+    _ = vpred;
+    _ = vpst;
+    _ = vqdmlah;
+    _ = wide;
+    _ = wide_api;
+    _ = wide_api2;
+    _ = wide_api3;
+    _ = wide_api4;
+    _ = wide_api5;
+    _ = wide_api6;
+    _ = wide_api7;
+    _ = widen;
 }

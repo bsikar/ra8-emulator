@@ -1,4 +1,6 @@
 //! A frozen board-time interval. Sleep consumes time without consuming slots.
+const std = @import("std");
+
 pub const Stretch = struct {
     carry: u32 = 0,
     full: u32 = 0,
@@ -27,4 +29,18 @@ pub fn width(normal: u32, edges: []const u64, extend: bool) u32 {
     const base = @max(normal, 1);
     if (nearest == 0 or (!extend and nearest >= base)) return base;
     return @intCast(@min(nearest, 0xffffffff));
+}
+
+const stretch = @This();
+
+test "grid strict Stretch stays frozen and time projection includes uncharged sleep" {
+    var saved: stretch.Stretch = .{};
+    saved.open(stretch.width(100, &.{ 90, 300, 0 }, false));
+    saved.carry = 17;
+    saved.open(200);
+    try std.testing.expectEqual(@as(u32, 90), saved.full);
+    try std.testing.expectEqual(@as(u32, 73), saved.left());
+    try std.testing.expectEqual(@as(u64, 1017), saved.nowAfter(1000));
+    try std.testing.expectEqual(@as(u32, 300), stretch.width(100, &.{ 0, 300, 900 }, true));
+    try std.testing.expectEqual(@as(u32, 100), stretch.width(100, &.{ 300, 900 }, false));
 }

@@ -2,6 +2,8 @@
 //! VPT (RA8EMU-25). Each element's result sets or clears every P0 bit of
 //! the bytes it spans. EQ and NE compare the raw bits, CS and HI compare
 //! unsigned, and GE, LT, GT and LE compare signed.
+const std = @import("std");
+
 const int = @import("../int/int.zig");
 const qreg = @import("../qreg.zig");
 pub const vectors = @import("vectors.zig");
@@ -46,4 +48,29 @@ pub fn compare(a: u128, b: u128, size: Size, cond: Cond) u16 {
         if (holds(qreg.elem(a, size, e), qreg.elem(b, size, e), size, cond)) out |= ones << @intCast(e * width);
     }
     return out;
+}
+
+const test_compare = @This();
+
+test "condOf numbers the conditions as the encoding does" {
+    try std.testing.expectEqual(test_compare.Cond.eq, test_compare.condOf(false, false, false));
+    try std.testing.expectEqual(test_compare.Cond.ne, test_compare.condOf(false, false, true));
+    try std.testing.expectEqual(test_compare.Cond.hi, test_compare.condOf(false, true, true));
+    try std.testing.expectEqual(test_compare.Cond.lt, test_compare.condOf(true, false, true));
+    try std.testing.expectEqual(test_compare.Cond.le, test_compare.condOf(true, true, true));
+}
+
+test "holds reads unsigned for CS and HI and signed for GT" {
+    try std.testing.expect(test_compare.holds(0x80, 0x7F, .byte, .hi));
+    try std.testing.expect(!test_compare.holds(0x80, 0x7F, .byte, .gt));
+    try std.testing.expect(test_compare.holds(0xFFFF, 0xFFFF, .half, .cs));
+}
+
+test "a true element sets every byte it spans" {
+    try std.testing.expectEqual(@as(u16, 0xFFFF), test_compare.compare(0, 0, .word, .eq));
+    try std.testing.expectEqual(@as(u16, 0x000F), test_compare.compare(1, 0, .word, .hi) & 0x000F);
+}
+
+test {
+    _ = vectors;
 }

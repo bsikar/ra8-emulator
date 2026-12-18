@@ -3,6 +3,8 @@
 //! The firmware programs these configuration and interrupt words before it
 //! starts the gateway. The modeled MAC, gateway, forwarding and timer blocks
 //! own behavior; this bank only retains setup words with no modeled side effect.
+const std = @import("std");
+
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
 
@@ -76,4 +78,15 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Bank = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const open_regs = @This();
+
+test "setup words retain writes and reserved GWCA words read zero" {
+    var bank: open_regs.Bank = .{};
+    bank.write(0x403C_D204, 4, 0xA5);
+    bank.write(0x403C_E008, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0xA5), bank.read(0x403C_D204, 4));
+    try std.testing.expectEqual(@as(u32, 0), bank.read(0x403C_E008, 4));
+    try std.testing.expectEqual(@as(usize, 5), bank.blocks().len);
 }

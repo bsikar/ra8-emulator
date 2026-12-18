@@ -2,7 +2,11 @@
 //! worked from AdvSIMDExpandImm and the VMOV, VMVN, VORR and VBIC
 //! (immediate) pseudocode in the Arm ARM (DDI0553). Every cmode appears,
 //! with VMOV.I64, VMOV.F32 (VFPExpandImm) and the ones-fill forms.
+const std = @import("std");
+
 const vector = @import("../../conformance/vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 pub const Case = struct { op: u1, cmode: u4, imm8: u8, qd: u128 = old };
 
@@ -52,3 +56,21 @@ pub const vectors = [_]V{
 
 pub const claimed = [_][]const u8{ mov, mvn, orr, bic };
 pub const covered = vector.encodingsOf(Case, u128, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const modimm = chip_root.core.cpu.mve.modimm;
+
+const test_vectors = @This();
+
+fn run(in: test_vectors.Case) u128 {
+    return modimm.run(in.op, in.cmode, in.imm8, in.qd).?;
+}
+
+test "VMOV, VMVN, VORR and VBIC (immediate) match the pseudocode" {
+    try test_vector.expectAll(test_vectors.Case, u128, run, &test_vectors.vectors);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(test_vectors.vectors.len, test_vectors.covered.len);
+}

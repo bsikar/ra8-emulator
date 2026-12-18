@@ -162,7 +162,3 @@ test "CPU1's image and VTOR are seeded into a store with no engine open" {
     try std.testing.expectEqual(memmap.sram_base + 0x8000, try memory.readWord(memmap.mram_base));
     try std.testing.expectEqual(memmap.mram_base + 0x5, try memory.readWord(memmap.mram_base + 4));
 }
-
-test {
-    _ = @import("second/state_test.zig");
-}

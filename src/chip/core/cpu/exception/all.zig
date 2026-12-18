@@ -20,3 +20,26 @@ pub const sleep = @import("sleep.zig");
 pub const source = @import("source.zig");
 pub const stack_fault = @import("stack_fault.zig");
 pub const target = @import("target.zig");
+
+test {
+    _ = active;
+    _ = bus_fault;
+    _ = callee;
+    _ = debug_event;
+    _ = dispatch;
+    _ = entry;
+    _ = exc_return;
+    _ = fault;
+    _ = fnc_return;
+    _ = frame;
+    _ = lazy_fault;
+    _ = mem_manage;
+    _ = nvic_source;
+    _ = quiet_source;
+    _ = ret;
+    _ = secure;
+    _ = sleep;
+    _ = source;
+    _ = stack_fault;
+    _ = target;
+}

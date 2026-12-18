@@ -7,17 +7,22 @@
 //! memory faulting with the registers kept. P = 0 with W = 0, Rn = PC, SP
 //! or PC as Rt or Rt2, LDRD with Rt = Rt2, writeback with Rn equal to Rt or
 //! Rt2, the load/store-multiple space and the 16-bit space are unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
+
+const chip_root = @import("../../../../root.zig");
+const fixture = @import("../../exception/test_ram.zig");
 
 /// Rn = r0 holds In.rn; Rt = r2 and Rt2 = r3 hold `src_lo` and `src_hi`;
 /// the doubleword placed at `at` is `lo` then `hi`.
-pub const base: u32 = 0x2000_0200;
-pub const src_lo: u32 = 0x1122_3344;
-pub const src_hi: u32 = 0x5566_7788;
-pub const lo: u32 = 0x8765_C3A9;
-pub const hi: u32 = 0x0BAD_F00D;
+const base: u32 = 0x2000_0200;
+const src_lo: u32 = 0x1122_3344;
+const src_hi: u32 = 0x5566_7788;
+const lo: u32 = 0x8765_C3A9;
+const hi: u32 = 0x0BAD_F00D;
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -28,11 +33,11 @@ pub const In = struct {
 };
 
 /// How the instruction ended.
-pub const Fault = enum { none, unmapped, unaligned, other };
+const Fault = enum { none, unmapped, unaligned, other };
 
 /// Whether the group claims the encoding, how it ended, r2, r3 and r0
 /// afterwards, and the probed doubleword.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     fault: Fault = .none,
     r2: u32 = src_lo,
@@ -62,7 +67,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = loads ++ stores ++ unclaimed;
+const all = loads ++ stores ++ unclaimed;
 
 const loads = [_]V{
     ld("ldrd r2, r3, [r0, #8]", 0xE9D0, 0x2302, 0x2000_0208, base),
@@ -131,3 +136,67 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+fn observe(cpu: *const Cpu, ram: *fixture.Ram, in: vectors.In, ended: vectors.Fault) vectors.Out {
+    return .{
+        .fault = ended,
+        .r2 = cpu.regs.get(2),
+        .r3 = cpu.regs.get(3),
+        .rn = cpu.regs.get(0),
+        .mem_lo = if (in.probe != 0) ram.word(in.probe) else 0,
+        .mem_hi = if (in.probe != 0) ram.word(in.probe + 4) else 0,
+    };
+}
+
+fn faultOf(err: anyerror) vectors.Fault {
+    return switch (err) {
+        error.Unmapped => .unmapped,
+        error.Unaligned => .unaligned,
+        else => .other,
+    };
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    var cpu: Cpu = .{ .bus = ram.view(), .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    cpu.regs.set(0, in.rn);
+    cpu.regs.set(2, vectors.src_lo);
+    cpu.regs.set(3, vectors.src_hi);
+    if (in.at != 0) {
+        ram.putWord(in.at, vectors.lo);
+        ram.putWord(in.at + 4, vectors.hi);
+    }
+    const instr: cpu_ns.instr.Instr = .{
+        .address = 0x2000_0100,
+        .hw1 = in.hw1,
+        .hw2 = in.hw2,
+        .size = @intCast(in.size),
+    };
+    const exec = cpu_ns.ops.ldrd_strd.group.decode(instr) orelse return .{
+        .claimed = false,
+        .r2 = 0,
+        .r3 = 0,
+        .rn = 0,
+    };
+    exec(&cpu, instr) catch |err| return observe(&cpu, &ram, in, faultOf(err));
+    return observe(&cpu, &ram, in, .none);
+}
+
+test "ldrd_strd matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("ldrd_strd", name);
+    }
+}

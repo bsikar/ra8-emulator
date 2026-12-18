@@ -6,13 +6,17 @@
 //! for the logical ops under S, and AddWithCarry's NZCV for the arithmetic
 //! ones (the shifter's carry unused). SP or PC where the ARM calls it
 //! UNPREDICTABLE, the unallocated opcodes and PKH are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 /// The flags held before the instruction (N and C), which must survive
 /// unless S is set.
-pub const flags: u32 = 0xA000_0000;
+const flags: u32 = 0xA000_0000;
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -23,7 +27,7 @@ pub const In = struct {
 
 /// Whether the group claims the encoding, then Rd (0 when Rd is PC) and
 /// the NZCV flags after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = 0,
     flags: u32 = flags,
@@ -51,7 +55,7 @@ fn in(hw1: u16, hw2: u16, n: u32, m: u32) In {
     return .{ .hw1 = hw1, .hw2 = hw2, .n = n, .m = m };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("and r0, r1, r2 leaves the flags", in(and_, 0x0002, 0xFF, 0x0F), .{ .rd = 0x0F }),
     vec("ands lsl #4 takes C from bit 28", in(ands, 0x1002, 0xF0, 0x0F), .{ .rd = 0xF0, .flags = 0 }),
     vec("ands lsl #0 keeps the carry", in(ands, 0x0002, 1, 1), .{ .rd = 1, .flags = 0x2000_0000 }),
@@ -107,3 +111,54 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const nzcv: u32 = 0xF000_0000;
+
+fn read(cpu: *Cpu, rd: u4) u32 {
+    return switch (rd) {
+        13 => cpu.regs.sp(),
+        15 => 0,
+        else => cpu.regs.get(rd),
+    };
+}
+
+fn seed(cpu: *Cpu, t_in: vectors.In) void {
+    const rn: u4 = @intCast(t_in.hw1 & 0xF);
+    const rm: u4 = @intCast(t_in.hw2 & 0xF);
+    if (rn == 13) cpu.regs.setSp(t_in.n) else if (rn != 15) cpu.regs.set(rn, t_in.n);
+    if (rm != 13 and rm != 15) cpu.regs.set(rm, t_in.m);
+}
+
+fn run(t_in: vectors.In) vectors.Out {
+    const xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags;
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{ .xpsr = xpsr } };
+    seed(&cpu, t_in);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = 0x1000,
+        .hw1 = t_in.hw1,
+        .hw2 = t_in.hw2,
+        .size = @intCast(t_in.size),
+    };
+    const exec = cpu_ns.ops.dp.shifted.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1, .flags = 0 };
+    return .{ .rd = read(&cpu, @intCast((t_in.hw2 >> 8) & 0xF)), .flags = cpu.regs.xpsr & nzcv };
+}
+
+test "dp_shifted matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("dp_shifted", name);
+    }
+}

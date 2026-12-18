@@ -8,6 +8,8 @@ const float = @import("float.zig");
 const Out = @import("vectors.zig").Out;
 const vector = @import("../../conformance/vector.zig");
 
+const chip_root = @import("../../../../root.zig");
+
 pub const Kind = enum { abd, abs, neg };
 
 pub const Operands = struct {
@@ -88,3 +90,25 @@ pub const claimed = [_][]const u8{
 };
 
 pub const covered = vector.encodingsOf(Operands, Out, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_float = chip_root.core.cpu.mve.float;
+
+const test_vectors = @This();
+
+const test_Out = chip_root.core.cpu.mve.float.vectors.Out;
+
+fn run(in: test_vectors.Operands) test_Out {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const q = switch (in.kind) {
+        .abd => test_float.binary(in.d, in.a, in.b, in.size, .abd, in.mask, &fpscr),
+        .abs => test_float.unary(in.d, in.a, in.size, .abs, in.mask),
+        .neg => test_float.unary(in.d, in.a, in.size, .neg, in.mask),
+    };
+    return .{ .q = q, .flags = chip_root.core.cpu.fpu.case.flagsOf(fpscr) };
+}
+
+test "MVE VABD, VABS and VNEG match the pseudocode" {
+    try test_vector.expectAll(test_vectors.Operands, test_Out, run, &test_vectors.vectors);
+}

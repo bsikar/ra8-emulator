@@ -2,6 +2,8 @@
 //! in the Arm ARM (DDI0553): every lane's bits are reversed and the low
 //! Rm[7:0] bits of the reversal are kept, all of it when Rm[7:0] reaches
 //! the element width and none of it when Rm[7:0] is zero.
+const std = @import("std");
+
 const qreg = @import("../../qreg.zig");
 pub const vectors = @import("vectors.zig");
 
@@ -25,4 +27,28 @@ pub fn reverseShift(a: u128, rm: u32, size: Size) u128 {
         out = qreg.setElem(out, size, lane, element(qreg.elem(a, size, lane), width, keep));
     }
     return out;
+}
+
+const br = @This();
+
+test "a full-width reversal of one element" {
+    try std.testing.expectEqual(@as(u32, 0x80), br.element(0x01, 8, 8));
+    try std.testing.expectEqual(@as(u32, 0x8000_0000), br.element(0x1, 32, 32));
+}
+
+test "keeping fewer bits shifts the reversal right" {
+    try std.testing.expectEqual(@as(u32, 0b011), br.element(0b0000_0110, 8, 3));
+}
+
+test "zero bits kept clears the lane, a count past the width keeps all" {
+    try std.testing.expectEqual(@as(u32, 0), br.element(0xFFFF, 16, 0));
+    try std.testing.expectEqual(@as(u32, 0x8000), br.element(0x1, 16, 255));
+}
+
+test "only Rm's bottom byte counts" {
+    try std.testing.expectEqual(@as(u128, 0), br.reverseShift(0xFF, 0x100, .byte));
+}
+
+test {
+    _ = vectors;
 }

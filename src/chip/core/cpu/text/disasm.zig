@@ -9,6 +9,8 @@ const table = @import("table.zig");
 const Text = @import("text.zig").Text;
 const vpst = @import("mve/vpst.zig");
 
+const chip_root = @import("../../../root.zig");
+
 /// The text of instr, or null when it has no printer.
 pub fn one(instr: Instr) ?Text {
     const hit = decode.decode(instr) orelse return null;
@@ -78,3 +80,21 @@ pub const Stream = struct {
 };
 
 const std = @import("std");
+
+const disasm = @This();
+
+const test_Instr = chip_root.core.cpu.instr.Instr;
+
+test "a decoded instruction with a printer comes back as text" {
+    const instr: test_Instr = .{ .address = 0x0200_0100, .hw1 = 0x1888, .size = 2 };
+    try std.testing.expectEqualStrings("adds r0, r1, r2", disasm.one(instr).?.slice());
+}
+
+test "an encoding nothing decodes has no text" {
+    const instr: test_Instr = .{ .address = 0x0200_0100, .hw1 = 0xBA80, .size = 2 };
+    try std.testing.expect(disasm.one(instr) == null);
+}
+
+test {
+    _ = vpst;
+}

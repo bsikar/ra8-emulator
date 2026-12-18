@@ -4,15 +4,19 @@
 //! bitwise op of Qn and Qm over all 128 bits. Results merge byte by byte
 //! under the VPT mask, the loop tail and the beats EPSR.ECI marks done.
 //! U with sz != 0, D/N/M set and fixed bits flipped are left unclaimed.
+const std = @import("std");
+
 const mve_int = @import("int/vectors.zig");
 const vector = @import("../../vector.zig");
 
-pub const In = mve_int.In;
-pub const Out = mve_int.Out;
+const chip_root = @import("../../../../../root.zig");
+
+const In = mve_int.In;
+const Out = mve_int.Out;
 
 const V = vector.Vector(In, Out);
 const group = "mve_bitwise";
-pub const none = mve_int.none;
+const none = mve_int.none;
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
@@ -26,7 +30,7 @@ fn on(hw1: u16, hw2: u16) In {
     return .{ .hw1 = hw1, .hw2 = hw2, .qd = qd, .qn = qn, .qm = qm };
 }
 
-pub const all = ops ++ predicated ++ unclaimed;
+const all = ops ++ predicated ++ unclaimed;
 
 const ops = [_]V{
     vec("vand q0, q1, q2", on(0xEF02, 0x0154), .{ .qd = 0x02244220_00000002_80000000_00000001 }),
@@ -70,3 +74,65 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const it_state = cpu_ns.it_state;
+
+fn writeQ(cpu: *Cpu, n: u3, value: u128) void {
+    for (0..4) |k| {
+        cpu.fp.bank.writeS(@as(u5, n) * 4 + @as(u5, @intCast(k)), @truncate(value >> @intCast(32 * k)));
+    }
+}
+
+fn readQ(cpu: *const Cpu, n: u3) u128 {
+    var q: u128 = 0;
+    var k: u5 = 4;
+    while (k > 0) : (k -= 1) {
+        q = q << 32 | cpu.fp.bank.readS(@as(u5, n) * 4 + (k - 1));
+    }
+    return q;
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    const t_qd: u3 = @intCast(in.hw2 >> 13);
+    writeQ(&cpu, t_qd, in.qd);
+    writeQ(&cpu, @intCast(in.hw1 >> 1 & 7), in.qn);
+    writeQ(&cpu, @intCast(in.hw2 >> 1 & 7), in.qm);
+    cpu.fp.vpr = @bitCast(in.vpr);
+    cpu.fp.fpscr.ltpsize = in.ltpsize;
+    cpu.fp.fpscr.qc = in.qc;
+    cpu.regs.xpsr = it_state.put(cpu.regs.xpsr, in.it);
+    cpu.regs.set(14, in.lr);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.mve.bitwise.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch unreachable;
+    return .{
+        .qd = readQ(&cpu, t_qd),
+        .vpr = @bitCast(cpu.fp.vpr),
+        .it = it_state.get(cpu.regs.xpsr),
+        .qc = cpu.fp.fpscr.qc,
+    };
+}
+
+test "mve_bitwise matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("mve_bitwise", name);
+    }
+}
+
+test {
+    _ = mve_int;
+}

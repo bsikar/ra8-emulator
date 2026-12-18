@@ -5,12 +5,16 @@
 //! sign- or zero-extended, plus Rn for the A forms (wrapping), with no flag
 //! changes. SP or PC in Rd or Rm, Rn of SP, the SXTB16/UXTB16 rows, a wrong
 //! hw2[15:12] or hw2[7:6] and the misc_wide neighbours are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
-/// The flags held before the instruction (N and C), which must survive.
-pub const flags: u32 = 0xA000_0000;
+const chip_root = @import("../../../../../root.zig");
 
-pub const In = struct {
+/// The flags held before the instruction (N and C), which must survive.
+const flags: u32 = 0xA000_0000;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -20,7 +24,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then Rd and the NZCV flags after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = 0,
     flags: u32 = flags,
@@ -53,7 +57,7 @@ fn in(hw1: u16, hw2: u16, n: u32, m: u32) In {
     return .{ .hw1 = hw1, .hw2 = hw2, .n = n, .m = m };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("sxth sign-extends", in(sxth, ror0, 0, 0x0000_8000), .{ .rd = 0xFFFF_8000 }),
     vec("sxth ror #16 of a negative halfword", in(sxth, ror16, 0, 0x8000_0000), .{ .rd = 0xFFFF_8000 }),
     vec("sxth ror #16 of a positive halfword", in(sxth, ror16, 0, 0x7FFF_0000), .{ .rd = 0x7FFF }),
@@ -87,3 +91,45 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const nzcv: u32 = 0xF000_0000;
+
+fn put(cpu: *Cpu, n: u4, value: u32) void {
+    if (n != 13 and n != 15) cpu.regs.set(n, value);
+}
+
+fn run(t_in: vectors.In) vectors.Out {
+    const xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags;
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{ .xpsr = xpsr } };
+    put(&cpu, @intCast(t_in.hw1 & 0xF), t_in.n);
+    put(&cpu, @intCast(t_in.hw2 & 0xF), t_in.m);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = 0x1000,
+        .hw1 = t_in.hw1,
+        .hw2 = t_in.hw2,
+        .size = @intCast(t_in.size),
+    };
+    const exec = cpu_ns.ops.extend.wide.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1, .flags = 0 };
+    const rd: u4 = @intCast((t_in.hw2 >> 8) & 0xF);
+    return .{ .rd = cpu.regs.get(rd), .flags = cpu.regs.xpsr & nzcv };
+}
+
+test "extend_wide matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("extend_wide", name);
+    }
+}

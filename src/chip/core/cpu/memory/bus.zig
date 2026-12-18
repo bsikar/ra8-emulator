@@ -1,10 +1,14 @@
 //! The Zig core's bus over its store, retaining the Guest initiator identity
 //! and configuring the direct flash/SRAM fast path from the machine's
 //! `MemoryMap` (RA8EMU-1343).
+const std = @import("std");
+
 const bus = @import("../bus.zig");
 const Initiator = @import("initiator.zig").Initiator;
 const memory_map = @import("../../machine/memory.zig");
 const Store = @import("store.zig").Store;
+
+const chip_root = @import("../../../root.zig");
 
 const Bound = struct {
     bytes: ?[]u8 = null,
@@ -87,4 +91,43 @@ fn fastAliasBase(desc: *const memory_map.MemoryMap, target: memory_map.Region) ?
         }
     }
     return null;
+}
+
+const memmap = chip_root.core.memmap;
+
+const test_bus = chip_root.core.cpu.bus;
+
+const test_Store = chip_root.core.cpu.memory.store.Store;
+
+test "the Zig core reads and writes its own memory with no engine open" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var memory: MemoryBus = .{ .store = &store };
+    const view = memory.view();
+    try view.write(memmap.sram_base + 8, &.{ 0x0D, 0xF0, 0xAD, 0x0B });
+    try std.testing.expectEqual(@as(u32, 0x0BAD_F00D), try view.readWord(memmap.sram_base + 8));
+    try std.testing.expectEqual(@as(u32, 0x0BAD_F00D), try view.readWord(memmap.ns_sram_base + 8));
+    try std.testing.expect(!view.direct.?.enabled);
+}
+
+test "the direct path, when on, is the store's own MRAM and SRAM pages" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var memory: MemoryBus = .{ .store = &store, .fast_enabled = true };
+    const view = memory.view();
+    try std.testing.expect(view.direct.?.enabled);
+    try view.write(memmap.mram_base + 0x20, &.{ 0x12, 0x34, 0x56, 0x78 });
+    try std.testing.expectEqual(@as(u8, 0x12), store.span(memmap.mram_base + 0x20, 1).?[0]);
+    try view.write(memmap.ns_sram_base, &.{0x99});
+    try std.testing.expectEqual(@as(u8, 0x99), store.span(memmap.sram_base, 1).?[0]);
+}
+
+test "an access off the memory map, or across a region's end, is unmapped" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var memory: MemoryBus = .{ .store = &store };
+    const view = memory.view();
+    try std.testing.expectError(test_bus.Error.Unmapped, view.readWord(0x4000_0000));
+    try std.testing.expectError(test_bus.Error.Unmapped, view.readWord(memmap.dtcm_end - 2));
+    try std.testing.expectError(test_bus.Error.Unmapped, view.write(0x4000_0000, &.{0}));
 }

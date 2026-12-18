@@ -19,3 +19,25 @@ pub const vmaxv_vectors = @import("vmaxv_vectors.zig");
 pub const vpred_vectors = @import("vpred_vectors.zig");
 pub const vpst_vectors = @import("vpst_vectors.zig");
 pub const widen_vectors = @import("widen_vectors.zig");
+
+test {
+    _ = bitwise_vectors;
+    _ = float;
+    _ = gather;
+    _ = gather64_vectors;
+    _ = int;
+    _ = lane;
+    _ = lob_tp_vectors;
+    _ = modimm_vectors;
+    _ = reduce_vectors;
+    _ = shift_imm_vectors;
+    _ = vcmp;
+    _ = vctp_vectors;
+    _ = vdup_vectors;
+    _ = vld_il_vectors;
+    _ = vldr;
+    _ = vmaxv_vectors;
+    _ = vpred_vectors;
+    _ = vpst_vectors;
+    _ = widen_vectors;
+}

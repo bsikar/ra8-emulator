@@ -369,3 +369,8 @@ pub fn address(offset: u32) u32 {
 pub fn address1(offset: u32) u32 {
     return sdhi1_base + offset;
 }
+
+test {
+    _ = snapshot;
+    _ = xfer;
+}

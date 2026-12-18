@@ -8,9 +8,13 @@
 //!
 //! Per HUM Ch 31.3.1.3, ETHA and GWCA have APB read access but no APB write
 //! access while their agent clock is stopped (RCEC.RCE == 0 or RCEC.ACEi == 0).
+const std = @import("std");
+
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
 const regs = @import("regs.zig");
+
+const chip_root = @import("../../root.zig");
 
 pub const off = struct {
     pub const ric: u32 = 0x000;
@@ -96,4 +100,89 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Coma = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const test_coma = @This();
+
+fn reg(unit: *const test_coma.Coma, offset: u32) u32 {
+    return unit.base + offset;
+}
+
+test "a block nothing touched stays out of the report" {
+    const unit: test_coma.Coma = .{};
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0x403C_9000), unit.base);
+}
+
+test "the driver's RR pulse counts one reset and leaves RRC 0" {
+    var unit: test_coma.Coma = .{};
+    unit.write(reg(&unit, test_coma.off.rrc), 4, test_coma.bit.rr);
+    unit.write(reg(&unit, test_coma.off.rrc), 4, 0);
+    try std.testing.expectEqual(@as(u32, 1), unit.resets);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg(&unit, test_coma.off.rrc), 4));
+    try std.testing.expect(!unit.quiet());
+}
+
+test "holding RR high is one reset, not one per store" {
+    var unit: test_coma.Coma = .{};
+    unit.write(reg(&unit, test_coma.off.rrc), 4, test_coma.bit.rr);
+    unit.write(reg(&unit, test_coma.off.rrc), 4, test_coma.bit.rr);
+    try std.testing.expectEqual(@as(u32, 1), unit.resets);
+}
+
+test "RCEC reads back and reports the switch clock" {
+    var unit: test_coma.Coma = .{};
+    try std.testing.expect(!unit.clockEnabled());
+    unit.write(reg(&unit, test_coma.off.rcec), 4, test_coma.bit.rce | test_coma.bit.ace_mask);
+    try std.testing.expect(unit.clockEnabled());
+    try std.testing.expectEqual(@as(u32, 0x0001_007F), unit.read(reg(&unit, test_coma.off.rcec), 4));
+}
+
+test "RIC reads back what was written" {
+    var unit: test_coma.Coma = .{};
+    unit.write(reg(&unit, test_coma.off.ric), 4, 0x5);
+    try std.testing.expectEqual(@as(u32, 0x5), unit.read(reg(&unit, test_coma.off.ric), 4));
+}
+
+test "the block puts RRC on the bus" {
+    var bus = chip_root.periph.registry.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var unit: test_coma.Coma = .{};
+    try bus.add(unit.block());
+    bus.write(0x403C_9004, 4, 1);
+    try std.testing.expectEqual(@as(u32, 1), unit.resets);
+}
+
+test "RCEC sets bits monotonically and RCDC clears them" {
+    var unit: test_coma.Coma = .{};
+    const rcec_addr = reg(&unit, test_coma.off.rcec);
+    const rcdc_addr = reg(&unit, test_coma.off.rcdc);
+
+    // ACE0 without RCE keeps agent 0 internally disabled (HUM Ch 31.3.1.3).
+    unit.write(rcec_addr, 4, 1 << 0);
+    try std.testing.expect(!unit.clockEnabled());
+    try std.testing.expect(!unit.agentClockEnabled(0));
+
+    // Enabling RCE retains ACE0 and enables agent 0 without enabling agent 1.
+    unit.write(rcec_addr, 4, test_coma.bit.rce);
+    try std.testing.expect(unit.clockEnabled());
+    try std.testing.expect(unit.agentClockEnabled(0));
+    try std.testing.expect(!unit.agentClockEnabled(1));
+
+    // Writing 0 to RCEC does not clear enabled clocks.
+    unit.write(rcec_addr, 4, 0);
+    try std.testing.expect(unit.agentClockEnabled(0));
+
+    // RCDC clears individual agent clocks and reads back as 0.
+    unit.write(rcdc_addr, 4, 1 << 0);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(rcdc_addr, 4));
+    try std.testing.expect(unit.clockEnabled());
+    try std.testing.expect(!unit.agentClockEnabled(0));
+
+    // Re-enable ACE0 then clear RCE via RCDC.RCD; agent clock stops.
+    unit.write(rcec_addr, 4, 1 << 0);
+    try std.testing.expect(unit.agentClockEnabled(0));
+    unit.write(rcdc_addr, 4, test_coma.bit.rce);
+    try std.testing.expect(!unit.clockEnabled());
+    try std.testing.expect(!unit.agentClockEnabled(0));
 }

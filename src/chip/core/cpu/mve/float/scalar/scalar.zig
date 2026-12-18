@@ -7,6 +7,8 @@
 //! DO_2OP_FP_SCALAR, DO_2OP_FP_ACC_SCALAR and DO_VCMP_FP_SCALAR. An F16
 //! form reads only the low 16 bits of Rm. VFMA is d + n*Rm and VFMAS is
 //! d*n + Rm.
+const std = @import("std");
+
 const float = @import("../float.zig");
 const float_cmp = @import("../cmp/cmp.zig");
 const Fpscr = @import("../../../fpu/fpscr.zig").Fpscr;
@@ -37,4 +39,21 @@ pub fn fused(d: u128, n: u128, rm: u32, size: float.Size, op: float.Fused, mask:
 /// VCMP of each lane of `n` against the scalar `rm`: the new VPR.P0.
 pub fn compare(n: u128, rm: u32, size: float.Size, cond: float_cmp.Cond, mask: u16, fpscr: *Fpscr) u16 {
     return float_cmp.compare(n, broadcast(rm, size), size, cond, mask, fpscr);
+}
+
+const float_scalar = @This();
+
+test "broadcast fills every lane" {
+    try std.testing.expectEqual(
+        @as(u128, 0x3C00_3C00_3C00_3C00_3C00_3C00_3C00_3C00),
+        float_scalar.broadcast(0x12343C00, .half),
+    );
+    try std.testing.expectEqual(
+        @as(u128, 0x12345678_12345678_12345678_12345678),
+        float_scalar.broadcast(0x12345678, .word),
+    );
+}
+
+test {
+    _ = vectors;
 }

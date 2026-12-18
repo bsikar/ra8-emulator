@@ -9,10 +9,14 @@
 //! limits drop bits 2:0, and Secure code reaches the Non-secure bank through
 //! the _NS aliases. SP or PC as the core register, an unmodelled SYSm, an
 //! MSR mask of 00 or a non-10 mask on a non-xPSR register are unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
+const chip_root = @import("../../../../root.zig");
+
 /// The core state each vector starts from.
-pub const seed = struct {
+const seed = struct {
     pub const r0: u32 = 0xDEAD_0000;
     /// N, C and Q with GE = 0111.
     pub const apsr: u32 = 0xA807_0000;
@@ -26,7 +30,7 @@ pub const seed = struct {
     pub const ns_msp: u32 = 0x3000_0000;
 };
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -39,7 +43,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then the state after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     r0: u32 = seed.r0,
     /// r12, zero before the instruction.
@@ -92,7 +96,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = reads ++ writes ++ unclaimed;
+const all = reads ++ writes ++ unclaimed;
 
 const reads = [_]V{
     mrs("mrs apsr reads NZCVQ and GE", 0, seed.apsr),
@@ -202,3 +206,74 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const test_seed = vectors.seed;
+
+const apsr_bits: u32 = 0xF80F_0000;
+
+fn start(in: vectors.In) Cpu {
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{
+        .xpsr = cpu_ns.regs.xpsr_bits.thumb | test_seed.apsr | in.ipsr,
+        .control = @intFromBool(in.npriv),
+        .msp = test_seed.msp,
+        .psp = test_seed.psp,
+        .msplim = test_seed.msplim,
+        .psplim = test_seed.psplim,
+        .primask = test_seed.primask,
+        .basepri = test_seed.basepri,
+    } };
+    cpu.banked.other.msp = test_seed.ns_msp;
+    cpu.regs.set(0, test_seed.r0);
+    cpu.regs.set(1, in.rs);
+    return cpu;
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu = start(in);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.mrs_msr.group.decode(instr) orelse return vectors.Out{
+        .claimed = false,
+        .r0 = 0,
+        .apsr = 0,
+        .primask = 0,
+        .basepri = 0,
+        .msp = 0,
+        .psp = 0,
+        .msplim = 0,
+        .ns_msp = 0,
+    };
+    exec(&cpu, instr) catch return .{ .claimed = false };
+    const r = &cpu.regs;
+    return .{
+        .r0 = r.get(0),
+        .r12 = r.get(12),
+        .apsr = r.xpsr & apsr_bits,
+        .primask = r.primask,
+        .basepri = r.basepri,
+        .faultmask = r.faultmask,
+        .control = r.control,
+        .msp = r.msp,
+        .psp = r.psp,
+        .msplim = r.msplim,
+        .ns_msp = cpu.banked.other.msp,
+    };
+}
+
+test "mrs_msr matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("mrs_msr", name);
+    }
+}

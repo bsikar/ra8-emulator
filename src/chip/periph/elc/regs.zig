@@ -31,6 +31,8 @@
 //! could raise a software event silicon would never have raised. A store that
 //! names only reserved lanes is nothing here now, not a trigger and not a
 //! refusal, because that is what it is on the part.
+const std = @import("std");
+
 const lanes = @import("../lanes.zig");
 const route = @import("route.zig");
 
@@ -55,7 +57,7 @@ pub const links: usize = route.slots;
 /// Attribution registers: three security words then three privilege words.
 pub const attributions: usize = 6;
 /// Each attribution group is three consecutive words.
-pub const attribution_group: u32 = 3;
+const attribution_group: u32 = 3;
 
 /// Which register a word in the window holds.
 pub const Reg = union(enum) {
@@ -98,4 +100,58 @@ pub fn occupied(reg: Reg) u32 {
 /// all, rather than only the reserved lanes beside it.
 pub fn reaches(reg: Reg, at: u32, width: u3) bool {
     return lanes.named(at, width) & occupied(reg) != 0;
+}
+
+const regs = @This();
+
+test "each register decodes from the word it sits in" {
+    try std.testing.expectEqual(regs.Reg.control, regs.decode(regs.off.elcr).?);
+    try std.testing.expectEqual(@as(usize, 0), regs.decode(regs.off.elsegr).?.generator);
+    try std.testing.expectEqual(@as(usize, 3), regs.decode(regs.off.elsegr + 0x0C).?.generator);
+    try std.testing.expectEqual(@as(usize, 0), regs.decode(regs.off.elsr).?.link);
+    try std.testing.expectEqual(@as(usize, 7), regs.decode(regs.off.elsr + 7 * 4).?.link);
+}
+
+test "the two attribution groups are one run of six" {
+    try std.testing.expectEqual(@as(usize, 0), regs.decode(regs.off.elcsara).?.attribution);
+    try std.testing.expectEqual(@as(usize, 2), regs.decode(regs.off.elcsara + 8).?.attribution);
+    try std.testing.expectEqual(@as(usize, 3), regs.decode(regs.off.elcpara).?.attribution);
+    try std.testing.expectEqual(@as(usize, 5), regs.decode(regs.off.elcpara + 8).?.attribution);
+}
+
+test "a word past the last of a run is reserved, not the run's neighbour" {
+    // The gap between the four generators and ELSR0, the gap after the last
+    // slot, and the gap between the two attribution groups.
+    try std.testing.expectEqual(@as(?regs.Reg, null), regs.decode(0x014));
+    try std.testing.expectEqual(@as(?regs.Reg, null), regs.decode(regs.off.elsr + regs.links * 4));
+    try std.testing.expectEqual(@as(?regs.Reg, null), regs.decode(regs.off.elcsara + 12));
+}
+
+test "a register occupies only the lanes it is wide" {
+    try std.testing.expectEqual(@as(u32, 0xFF), regs.occupied(.control));
+    try std.testing.expectEqual(@as(u32, 0xFF), regs.occupied(.{ .generator = 0 }));
+    try std.testing.expectEqual(@as(u32, 0xFFFF), regs.occupied(.{ .link = 0 }));
+    try std.testing.expectEqual(~@as(u32, 0), regs.occupied(.{ .attribution = 0 }));
+}
+
+test "an access reaches a register only when it names an occupied lane" {
+    // ELSEGRn is one byte: the three above it are reserved space.
+    try std.testing.expect(regs.reaches(.{ .generator = 0 }, 0, 1));
+    try std.testing.expect(!regs.reaches(.{ .generator = 0 }, 1, 1));
+    try std.testing.expect(!regs.reaches(.{ .generator = 0 }, 2, 2));
+    // A word access covers the byte whatever else it covers.
+    try std.testing.expect(regs.reaches(.{ .generator = 0 }, 0, 4));
+}
+
+test "both bytes of ELSR are the register, the half above it is not" {
+    try std.testing.expect(regs.reaches(.{ .link = 0 }, 0, 1));
+    try std.testing.expect(regs.reaches(.{ .link = 0 }, 1, 1));
+    try std.testing.expect(!regs.reaches(.{ .link = 0 }, 2, 1));
+    try std.testing.expect(!regs.reaches(.{ .link = 0 }, 2, 2));
+}
+
+test "the window covers every register it decodes" {
+    try std.testing.expect(regs.off.elcpara + regs.attribution_group * 4 <= regs.win_span);
+    try std.testing.expectEqual(@as(usize, 6), regs.attributions);
+    try std.testing.expectEqual(@as(usize, 4), regs.generators);
 }

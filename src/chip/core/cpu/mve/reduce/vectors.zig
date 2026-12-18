@@ -2,12 +2,16 @@
 //! VADDV, VADDLV, VMLADAV, VMLSDAV, VMLALDAV and VMLSLDAV pseudocode in the
 //! Arm ARM (DDI0553). They cover signed and unsigned lanes, a nonzero
 //! accumulator, sums that wrap the destination, and the exchanging forms.
+const std = @import("std");
+
 const qreg = @import("../qreg.zig");
 const reduce = @import("reduce.zig");
 const vector = @import("../../conformance/vector.zig");
 
-pub const SumCase = struct { acc: u64 = 0, a: u128, size: qreg.Size, unsigned: bool = false };
-pub const DotCase = struct { acc: u64 = 0, a: u128, b: u128, size: qreg.Size, dual: reduce.Dual = .{} };
+const chip_root = @import("../../../../root.zig");
+
+const SumCase = struct { acc: u64 = 0, a: u128, size: qreg.Size, unsigned: bool = false };
+const DotCase = struct { acc: u64 = 0, a: u128, b: u128, size: qreg.Size, dual: reduce.Dual = .{} };
 
 const VSum = vector.Vector(SumCase, u64);
 const VDot = vector.Vector(DotCase, u64);
@@ -128,3 +132,46 @@ pub const covered = vector.encodingsOf(SumCase, u64, &addv) ++
     vector.encodingsOf(SumCase, u64, &addlv) ++
     vector.encodingsOf(DotCase, u64, &mladav) ++
     vector.encodingsOf(DotCase, u64, &mlaldav);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_reduce = chip_root.core.cpu.mve.reduce;
+
+const vectors = @This();
+
+fn test_addv(in: vectors.SumCase) u64 {
+    return test_reduce.addv(@truncate(in.acc), in.a, in.size, in.unsigned);
+}
+
+fn test_addlv(in: vectors.SumCase) u64 {
+    return test_reduce.addlv(in.acc, in.a, in.unsigned);
+}
+
+fn test_mladav(in: vectors.DotCase) u64 {
+    return test_reduce.mladav(@truncate(in.acc), in.a, in.b, in.size, in.dual);
+}
+
+fn test_mlaldav(in: vectors.DotCase) u64 {
+    return test_reduce.mlaldav(in.acc, in.a, in.b, in.size, in.dual);
+}
+
+test "VADDV matches the pseudocode" {
+    try test_vector.expectAll(vectors.SumCase, u64, test_addv, &vectors.addv);
+}
+
+test "VADDLV matches the pseudocode" {
+    try test_vector.expectAll(vectors.SumCase, u64, test_addlv, &vectors.addlv);
+}
+
+test "VMLADAV and VMLSDAV match the pseudocode" {
+    try test_vector.expectAll(vectors.DotCase, u64, test_mladav, &vectors.mladav);
+}
+
+test "VMLALDAV and VMLSLDAV match the pseudocode" {
+    try test_vector.expectAll(vectors.DotCase, u64, test_mlaldav, &vectors.mlaldav);
+}
+
+test "every vector is counted in covered" {
+    const total = vectors.addv.len + vectors.addlv.len + vectors.mladav.len + vectors.mlaldav.len;
+    try std.testing.expectEqual(total, vectors.covered.len);
+}

@@ -8,7 +8,11 @@
 //! Every other value goes through FPRound in the target format under the
 //! FPSCR rounding mode, so widening is exact and narrowing can raise OFC,
 //! UFC and IXC.
+const std = @import("std");
+
 const format = @import("../format.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const Format = format.Format;
 const Fpscr = @import("../fpscr.zig").Fpscr;
@@ -42,4 +46,28 @@ pub fn convertNaN(comptime from: Format, comptime to: Format, op: from.Bits()) t
         frac >> (from.frac_bits - to.frac_bits);
     const payload: to.Bits() = @truncate(moved);
     return to.pack(sign, to.expMask(), payload | nan.quietBit(to));
+}
+
+const fpu = chip_root.core.cpu.fpu;
+
+const test_convert = fpu.convert;
+
+const single = fpu.format.single;
+
+const double = fpu.format.double;
+
+test "a widened NaN keeps its payload at the top of the fraction" {
+    try std.testing.expectEqual(@as(u64, 0x7FFF_FFFF_E000_0000), test_convert.convertNaN(single, double, 0x7FFF_FFFF));
+}
+
+test "a narrowed NaN keeps the top of its payload" {
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), test_convert.convertNaN(double, single, 0xFFFF_FFFF_FFFF_FFFF));
+}
+
+test "a NaN converted to its own format is only quietened" {
+    try std.testing.expectEqual(@as(u32, 0x7FC0_0001), test_convert.convertNaN(single, single, 0x7F80_0001));
+}
+
+test {
+    _ = vectors;
 }

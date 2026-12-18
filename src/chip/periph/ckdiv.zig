@@ -49,9 +49,13 @@
 //! dropped silently (ra8_lpm.h, "discarded silently by the hardware").
 //! The order is protection first, then the window: a store nobody was
 //! allowed to make never reaches the question of when it was made.
+const std = @import("std");
+
 const ckcr = @import("ckcr.zig");
 const periph = @import("registry.zig");
 const prcr = @import("prcr.zig");
+
+const chip_root = @import("../root.zig");
 
 /// One divider: where it answers, what to call it, and the select whose
 /// switch window it is written inside.
@@ -191,4 +195,155 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Ckdiv = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const test_ckcr = chip_root.periph.ckcr;
+
+const test_ckdiv = @This();
+
+const test_prcr = chip_root.periph.prcr;
+
+/// A protection model with PRC0 already open, the state a driver reaches
+/// through RA8_PROTECTED_WRITE before it touches any of these.
+fn test_unlocked() test_prcr.Prcr {
+    var t_guard = test_prcr.Prcr.init();
+    t_guard.write(test_prcr.win_base, 2, test_prcr.key.value | test_prcr.group.cgc);
+    return t_guard;
+}
+
+/// The divider named, by the name the report uses.
+fn at(name: []const u8) u32 {
+    for (&test_ckdiv.slots) |one| {
+        if (std.mem.eql(u8, one.name, name)) return one.address;
+    }
+    unreachable;
+}
+
+fn slotOf(name: []const u8) usize {
+    return test_ckdiv.indexOf(at(name)).?;
+}
+
+/// The select this divider is written inside the window of.
+fn selectOf(name: []const u8) u32 {
+    return test_ckdiv.slots[slotOf(name)].select;
+}
+
+/// Step 1 and 2 of the switching procedure: ask, and see SRDY come up.
+fn openWindow(branches: *test_ckcr.Ckcr, name: []const u8) void {
+    branches.write(selectOf(name), 1, test_ckcr.field.sreq);
+}
+
+test "a divider reads its reset code, which is zero and means /1" {
+    var t_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&t_guard);
+    var unit = test_ckdiv.Ckdiv.init(&t_guard, &branches);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at("SCICKDIVCR"), 1));
+    try std.testing.expect(unit.quiet());
+}
+
+test "a store inside the switch window takes" {
+    var t_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&t_guard);
+    var unit = test_ckdiv.Ckdiv.init(&t_guard, &branches);
+    openWindow(&branches, "SCICKDIVCR");
+    unit.write(at("SCICKDIVCR"), 1, 3);
+    try std.testing.expectEqual(@as(u32, 3), unit.read(at("SCICKDIVCR"), 1));
+    try std.testing.expectEqual(@as(u32, 1), unit.dividers[slotOf("SCICKDIVCR")].writes);
+}
+
+test "a store with the branch running does not take, and is counted" {
+    var t_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&t_guard);
+    var unit = test_ckdiv.Ckdiv.init(&t_guard, &branches);
+    unit.write(at("ESWCKDIVCR"), 1, 2);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at("ESWCKDIVCR"), 1));
+    const slot = slotOf("ESWCKDIVCR");
+    try std.testing.expectEqual(@as(u32, 1), unit.dividers[slot].ungated);
+    try std.testing.expectEqual(@as(u32, 0), unit.dividers[slot].writes);
+}
+
+test "the driver can come back inside the window and the store lands" {
+    var t_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&t_guard);
+    var unit = test_ckdiv.Ckdiv.init(&t_guard, &branches);
+    unit.write(at("ESWCKDIVCR"), 1, 2);
+    openWindow(&branches, "ESWCKDIVCR");
+    unit.write(at("ESWCKDIVCR"), 1, 2);
+    try std.testing.expectEqual(@as(u32, 2), unit.read(at("ESWCKDIVCR"), 1));
+}
+
+test "dropping SREQ shuts the window again" {
+    var t_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&t_guard);
+    var unit = test_ckdiv.Ckdiv.init(&t_guard, &branches);
+    const select = selectOf("ESWPCKDIVCR");
+    openWindow(&branches, "ESWPCKDIVCR");
+    unit.write(at("ESWPCKDIVCR"), 1, 1);
+    branches.write(select, 1, 5);
+    unit.write(at("ESWPCKDIVCR"), 1, 4);
+    try std.testing.expectEqual(@as(u32, 1), unit.read(at("ESWPCKDIVCR"), 1));
+}
+
+test "PRC0 locked drops the store before the window is even asked about" {
+    var t_guard = test_prcr.Prcr.init();
+    var branches = test_ckcr.Ckcr.init(&t_guard);
+    var unit = test_ckdiv.Ckdiv.init(&t_guard, &branches);
+    unit.write(at("USBCKDIVCR"), 1, 6);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at("USBCKDIVCR"), 1));
+    try std.testing.expectEqual(@as(u32, 1), unit.dropped_locked);
+    try std.testing.expectEqual(@as(u32, 0), unit.dividers[slotOf("USBCKDIVCR")].ungated);
+}
+
+test "only CKDIV is retained, the reserved bits above it read zero" {
+    var t_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&t_guard);
+    var unit = test_ckdiv.Ckdiv.init(&t_guard, &branches);
+    openWindow(&branches, "CANFDCKDIVCR");
+    unit.write(at("CANFDCKDIVCR"), 1, 0xF5);
+    try std.testing.expectEqual(@as(u32, 5), unit.read(at("CANFDCKDIVCR"), 1));
+}
+
+test "each divider follows its own branch, not another one's window" {
+    var t_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&t_guard);
+    var unit = test_ckdiv.Ckdiv.init(&t_guard, &branches);
+    openWindow(&branches, "USBCKDIVCR");
+    unit.write(at("USB60CKDIVCR"), 1, 7);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at("USB60CKDIVCR"), 1));
+    try std.testing.expectEqual(@as(u32, 1), unit.dividers[slotOf("USB60CKDIVCR")].ungated);
+}
+
+test "reads are never gated, with PRC0 shut or the branch running" {
+    var t_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&t_guard);
+    var unit = test_ckdiv.Ckdiv.init(&t_guard, &branches);
+    openWindow(&branches, "OCTACKDIVCR");
+    unit.write(at("OCTACKDIVCR"), 1, 9);
+    var shut = test_prcr.Prcr.init();
+    unit.protection = &shut;
+    try std.testing.expectEqual(@as(u32, 9), unit.read(at("OCTACKDIVCR"), 1));
+}
+
+test "an address inside a window that is not a divider answers zero" {
+    var t_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&t_guard);
+    var unit = test_ckdiv.Ckdiv.init(&t_guard, &branches);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(0x4001_E070, 1));
+    try std.testing.expect(unit.quiet());
+}
+
+test "every divider names a select this model actually answers for" {
+    for (&test_ckdiv.slots) |one| {
+        try std.testing.expect(test_ckcr.indexOf(one.select) != null);
+    }
+}
+
+test "the windows cover every divider and nothing else" {
+    for (&test_ckdiv.slots) |one| {
+        var covered = false;
+        for (&test_ckdiv.windows) |win| {
+            if (one.address >= win.base and one.address < win.base + win.span) covered = true;
+        }
+        try std.testing.expect(covered);
+    }
 }

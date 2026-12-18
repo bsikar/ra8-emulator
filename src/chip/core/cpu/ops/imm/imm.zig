@@ -3,3 +3,7 @@
 pub const arith = @import("arith.zig");
 pub const fields = @import("fields.zig");
 pub const logic = @import("logic.zig");
+
+test {
+    _ = fields;
+}

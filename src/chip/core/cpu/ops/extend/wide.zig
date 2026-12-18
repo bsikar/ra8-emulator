@@ -13,6 +13,8 @@ const extend = @import("extend.zig");
 const Instr = @import("../../instr.zig").Instr;
 const op = @import("../../op.zig");
 
+const chip_root = @import("../../../../root.zig");
+
 pub const encodings = struct {
     /// hw1 with Rn ([3:0]) masked out.
     pub const mask: u16 = 0xFFF0;
@@ -76,4 +78,59 @@ fn exec(cpu: *Cpu, instr: Instr) op.Error!void {
     const f = Fields.of(instr).?;
     const rn: ?u32 = if (f.rn == 15) null else cpu.regs.get(f.rn);
     cpu.regs.set(f.rd, result(f, cpu.regs.get(f.rm), rn));
+}
+
+const test_Cpu = chip_root.core.cpu.cpu.Cpu;
+
+const extend_wide = @This();
+
+fn wide(hw1: u16, hw2: u16) chip_root.core.cpu.instr.Instr {
+    return .{ .address = 0, .hw1 = hw1, .hw2 = hw2, .size = 4 };
+}
+
+fn run(cpu: *test_Cpu, hw1: u16, hw2: u16) !void {
+    const t_exec = extend_wide.group.decode(wide(hw1, hw2)) orelse return error.NotClaimed;
+    try t_exec(cpu, wide(hw1, hw2));
+}
+
+test "uxtb.w and sxtb.w r0, r1 with no rotation" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    cpu.regs.low[1] = 0x1234_5680;
+    try run(&cpu, 0xFA5F, 0xF081);
+    try std.testing.expectEqual(@as(u32, 0x80), cpu.regs.low[0]);
+    try run(&cpu, 0xFA4F, 0xF081);
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FF80), cpu.regs.low[0]);
+}
+
+test "the rotation picks the byte or halfword" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    cpu.regs.low[1] = 0x8899_AABB;
+    try run(&cpu, 0xFA5F, 0xF0A1); // uxtb r0, r1, ror #16
+    try std.testing.expectEqual(@as(u32, 0x99), cpu.regs.low[0]);
+    try run(&cpu, 0xFA0F, 0xF0B1); // sxth r0, r1, ror #24
+    try std.testing.expectEqual(@as(u32, 0xFFFF_BB88), cpu.regs.low[0]);
+    try run(&cpu, 0xFA1F, 0xF0A1); // uxth r0, r1, ror #16
+    try std.testing.expectEqual(@as(u32, 0x8899), cpu.regs.low[0]);
+}
+
+test "the accumulating forms add Rn and wrap" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    cpu.regs.low[1] = 0x0000_00FF;
+    cpu.regs.low[2] = 0xFFFF_FF02;
+    try run(&cpu, 0xFA42, 0xF081); // sxtab r0, r2, r1
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FF01), cpu.regs.low[0]);
+    try run(&cpu, 0xFA52, 0xF081); // uxtab r0, r2, r1
+    try std.testing.expectEqual(@as(u32, 0x0000_0001), cpu.regs.low[0]);
+    cpu.regs.low[1] = 0x0001_0000;
+    try run(&cpu, 0xFA12, 0xF0A1); // uxtah r0, r2, r1, ror #16
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FF03), cpu.regs.low[0]);
+}
+
+test "sp/pc, the DSP rows and a set hw2[6] stay unclaimed" {
+    try std.testing.expect(extend_wide.group.decode(wide(0xFA5F, 0xFD81)) == null); // Rd = SP
+    try std.testing.expect(extend_wide.group.decode(wide(0xFA5F, 0xF08F)) == null); // Rm = PC
+    try std.testing.expect(extend_wide.group.decode(wide(0xFA5D, 0xF081)) == null); // Rn = SP
+    try std.testing.expect(extend_wide.group.decode(wide(0xFA2F, 0xF081)) == null); // SXTB16
+    try std.testing.expect(extend_wide.group.decode(wide(0xFA3F, 0xF081)) == null); // UXTB16
+    try std.testing.expect(extend_wide.group.decode(wide(0xFA5F, 0xF0C1)) == null); // hw2[6] set
 }

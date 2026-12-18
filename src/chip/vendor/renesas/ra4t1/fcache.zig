@@ -2,8 +2,12 @@
 //!
 //! Provides `FCACHEE` (`+0x000`), `FCACHEIV` (`+0x004`), `FLWT` (`+0x01C` = `0x4001_C11C`),
 //! and `FSAR` (`+0x040`, reset `0xFFFF`, `PRCR.PRC4`-protected).
+const std = @import("std");
+
 const chip = @import("../../../root.zig");
 const sysc = @import("sysc.zig");
+
+const chip_root = @import("../../../root.zig");
 
 const registry = chip.periph.registry;
 
@@ -89,3 +93,27 @@ pub const Fcache = struct {
         }
     }
 };
+
+const fcache = @This();
+
+const test_sysc = chip_root.vendor.renesas.ra4t1.sysc;
+
+test "FCACHE FLWT, invalidate, and FSAR PRC4 protection" {
+    var guard = test_sysc.Sysc.init();
+    var unit = fcache.Fcache.init(&guard);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base + fcache.ofs.flwt, 1));
+    try std.testing.expectEqual(@as(u32, 0xFFFF), unit.read(fcache.win_base + fcache.ofs.fsar, 2));
+
+    unit.write(fcache.win_base + fcache.ofs.flwt, 1, 1);
+    try std.testing.expectEqual(@as(u32, 1), unit.read(fcache.win_base + fcache.ofs.flwt, 1));
+
+    unit.write(fcache.win_base + fcache.ofs.fcacheiv, 2, 1);
+    try std.testing.expectEqual(@as(u32, 1), unit.invalidations);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base + fcache.ofs.fcacheiv, 2));
+
+    unit.write(fcache.win_base + fcache.ofs.fsar, 2, 0x0000);
+    try std.testing.expectEqual(@as(u16, 0xFFFF), unit.fsar);
+    guard.write(test_sysc.win_base + test_sysc.ofs.prcr, 2, 0xA510);
+    unit.write(fcache.win_base + fcache.ofs.fsar, 2, 0x0000);
+    try std.testing.expectEqual(@as(u16, 0xFEFE), unit.fsar);
+}

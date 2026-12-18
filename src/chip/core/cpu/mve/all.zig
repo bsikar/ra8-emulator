@@ -19,3 +19,24 @@ pub const qreg = @import("qreg.zig");
 pub const reduce = @import("reduce/reduce.zig");
 pub const tail = @import("tail.zig");
 pub const vpt = @import("vpt.zig");
+
+test {
+    _ = beats;
+    _ = bit;
+    _ = bitwise;
+    _ = compare;
+    _ = contiguous;
+    _ = eci;
+    _ = float;
+    _ = gather;
+    _ = gather64_vectors;
+    _ = int;
+    _ = interleave;
+    _ = memory_alignment_vectors;
+    _ = modimm;
+    _ = predicate;
+    _ = qreg;
+    _ = reduce;
+    _ = tail;
+    _ = vpt;
+}

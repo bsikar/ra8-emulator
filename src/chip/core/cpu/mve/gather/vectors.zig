@@ -2,8 +2,12 @@
 //! worked from the Arm ARM (DDI0553) pseudocode by
 //! /workspace/tools/mve_gather.py on the lane's box. Element widening and
 //! narrowing is covered by contiguous_wide_vectors.zig.
+const std = @import("std");
+
 const gather = @import("gather.zig");
 const vector = @import("../../conformance/vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const V = vector.Vector(gather.Address, u32);
 
@@ -125,3 +129,17 @@ pub const claimed = [_][]const u8{
 };
 
 pub const covered = vector.encodingsOf(gather.Address, u32, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_gather = chip_root.core.cpu.mve.gather;
+
+const test_vectors = @This();
+
+test "gather/scatter addresses match the pseudocode" {
+    try test_vector.expectAll(test_gather.Address, u32, test_gather.address, &test_vectors.vectors);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(test_vectors.vectors.len, test_vectors.covered.len);
+}

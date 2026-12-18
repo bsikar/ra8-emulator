@@ -7,6 +7,8 @@
 //! Otherwise value * 2^fbits is rounded to an integer as asked
 //! and saturated to the target range. Saturation raises IOC; an in-range
 //! result that was rounded raises IXC instead.
+const std = @import("std");
+
 const format = @import("format.zig");
 
 const Format = format.Format;
@@ -72,4 +74,13 @@ pub fn toFixedBy(
 pub fn saturate(negative: u1, unsigned: bool) u32 {
     if (unsigned) return if (negative == 1) 0 else 0xFFFF_FFFF;
     return if (negative == 1) 0x8000_0000 else 0x7FFF_FFFF;
+}
+
+const to_int = @This();
+
+test "saturation picks the nearest end of each range" {
+    try std.testing.expectEqual(@as(u32, 0x7FFF_FFFF), to_int.saturate(0, false));
+    try std.testing.expectEqual(@as(u32, 0x8000_0000), to_int.saturate(1, false));
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), to_int.saturate(0, true));
+    try std.testing.expectEqual(@as(u32, 0), to_int.saturate(1, true));
 }

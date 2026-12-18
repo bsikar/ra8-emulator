@@ -3,11 +3,15 @@
 //! Expected values are worked from the Arm ARM (DDI0553): imm7 and imm8
 //! are scaled by 4, the sums wrap modulo 2^32, ADR adds to Align(PC, 4)
 //! with PC reading as the address plus 4, and none of them touch the flags.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 /// The halfword, its size and address, SP, which low register to read
 /// back, and the flags beforehand. Every low register starts at `fill`.
-pub const In = struct {
+const In = struct {
     hw1: u16,
     size: u8 = 2,
     address: u32 = 0x1000,
@@ -17,11 +21,11 @@ pub const In = struct {
 };
 
 /// The value every low register holds before the instruction runs.
-pub const fill: u32 = 0x5555_5555;
+const fill: u32 = 0x5555_5555;
 
 /// Whether the group claims the encoding, then SP, the chosen low register
 /// and the flags afterwards (all zero when unclaimed).
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     sp: u32 = 0x2000_0400,
     rd: u32 = fill,
@@ -36,7 +40,7 @@ fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("add sp, #0", .{ .hw1 = 0xB000 }, .{}),
     vec("add sp, #4", .{ .hw1 = 0xB001 }, .{ .sp = 0x2000_0404 }),
     vec("add sp, #508", .{ .hw1 = 0xB07F }, .{ .sp = 0x2000_05FC }),
@@ -75,3 +79,37 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = undefined, .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    cpu.regs.xpsr |= @as(u32, in.nzcv) << 28;
+    for (0..8) |n| {
+        cpu.regs.set(@intCast(n), vectors.fill);
+    }
+    cpu.regs.setSp(in.sp);
+    const instr: cpu_ns.instr.Instr = .{ .address = in.address, .hw1 = in.hw1, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.sp_arith.group.decode(instr) orelse return .{ .claimed = false, .sp = 0, .rd = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .sp = 1, .rd = 1 };
+    return .{
+        .sp = cpu.regs.sp(),
+        .rd = cpu.regs.get(in.rd),
+        .nzcv = @intCast(cpu.regs.xpsr >> 28),
+    };
+}
+
+test "sp_arith matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("sp_arith", name);
+    }
+}

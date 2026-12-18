@@ -7,11 +7,15 @@
 //! and Rt2 0x2222_2222 (Rt2 last when they are the same register). Rt or
 //! Rt2 of SP or PC, the same register twice into the core, other fixed
 //! bits and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../../vector.zig");
+
+const chip_root = @import("../../../../../../root.zig");
 
 const base = [4]u8{ 0xC4, 0xD3, 0xE2, 0xF1 };
 
-pub fn bankAt(i: u5) u32 {
+fn bankAt(i: u5) u32 {
     var w: u32 = 0;
     for (base, 0..) |b, k| {
         w |= @as(u32, b +% @as(u8, i)) << @intCast(8 * k);
@@ -28,7 +32,7 @@ pub fn qAt(n: u3) u128 {
     return q;
 }
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -36,7 +40,7 @@ pub const In = struct {
     it: u8 = 0,
 };
 
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     q: u128,
     rt: u32 = 0x1111_1111,
@@ -47,13 +51,13 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "mve_lane_pair";
-pub const none: Out = .{ .claimed = false, .q = 0, .rt = 0, .rt2 = 0 };
+const none: Out = .{ .claimed = false, .q = 0, .rt = 0, .rt2 = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = to_core ++ to_vector ++ beats ++ unclaimed;
+const all = to_core ++ to_vector ++ beats ++ unclaimed;
 
 const to_core = [_]V{
     vec(
@@ -127,3 +131,60 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const it_state = cpu_ns.it_state;
+
+fn readQ(cpu: *const Cpu, n: u3) u128 {
+    var q: u128 = 0;
+    var k: u5 = 4;
+    while (k > 0) : (k -= 1) {
+        q = q << 32 | cpu.fp.bank.readS(@as(u5, n) * 4 + (k - 1));
+    }
+    return q;
+}
+
+fn usable(r: u4) bool {
+    return r != 13 and r != 15;
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    for (0..32) |i| {
+        cpu.fp.bank.writeS(@intCast(i), vectors.bankAt(@intCast(i)));
+    }
+    cpu.fp.vpr = @bitCast(in.vpr);
+    cpu.regs.xpsr = it_state.put(cpu.regs.xpsr, in.it);
+    const rt: u4 = @intCast(in.hw2 & 0xF);
+    const rt2: u4 = @intCast(in.hw1 & 0xF);
+    if (usable(rt)) cpu.regs.set(rt, 0x1111_1111);
+    if (usable(rt2)) cpu.regs.set(rt2, 0x2222_2222);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.mve.lane.pair.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch unreachable;
+    return .{
+        .q = readQ(&cpu, @intCast(in.hw2 >> 13)),
+        .rt = cpu.regs.get(rt),
+        .rt2 = cpu.regs.get(rt2),
+        .vpr = @bitCast(cpu.fp.vpr),
+        .it = it_state.get(cpu.regs.xpsr),
+    };
+}
+
+test "mve_lane_pair matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("mve_lane_pair", name);
+    }
+}

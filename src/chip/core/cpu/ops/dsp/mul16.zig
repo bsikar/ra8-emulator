@@ -7,10 +7,14 @@
 //!
 //! Left unclaimed: SP or PC in Rd, Rn or Rm and Ra = SP (UNPREDICTABLE), and
 //! nonzero hw2[7:6] (0xFB10) or hw2[7:5] (0xFB30).
+const std = @import("std");
+
 const Cpu = @import("../../cpu.zig").Cpu;
 const Instr = @import("../../instr.zig").Instr;
 const op = @import("../../op.zig");
 const xpsr_bits = @import("../../regs.zig").xpsr_bits;
+
+const chip_root = @import("../../../../root.zig");
 
 pub const encodings = struct {
     /// hw1 with Rn ([3:0]) masked out.
@@ -91,4 +95,56 @@ fn exec(cpu: *Cpu, instr: Instr) op.Error!void {
     const r = result(f, cpu.regs.get(f.rn), cpu.regs.get(f.rm), ra);
     cpu.regs.set(f.rd, r.value);
     if (r.overflow) cpu.regs.xpsr |= xpsr_bits.q;
+}
+
+const test_Cpu = chip_root.core.cpu.cpu.Cpu;
+
+const dsp_mul16 = @This();
+
+const test_xpsr_bits = chip_root.core.cpu.regs.xpsr_bits;
+
+fn test_wide(hw1: u16, hw2: u16) chip_root.core.cpu.instr.Instr {
+    return .{ .address = 0, .hw1 = hw1, .hw2 = hw2, .size = 4 };
+}
+
+/// Runs the op with r1 = rn, r2 = rm, r3 = ra; returns r0 and Q.
+fn run(hw1: u16, hw2: u16, rn: u32, rm: u32, ra: u32) !struct { u32, bool } {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    cpu.regs.low[1] = rn;
+    cpu.regs.low[2] = rm;
+    cpu.regs.low[3] = ra;
+    const t_exec = dsp_mul16.group.decode(test_wide(hw1, hw2)) orelse return error.NotClaimed;
+    try t_exec(&cpu, test_wide(hw1, hw2));
+    return .{ cpu.regs.low[0], cpu.regs.xpsr & test_xpsr_bits.q != 0 };
+}
+
+fn expectRun(hw1: u16, hw2: u16, rn: u32, rm: u32, ra: u32, value: u32, q: bool) !void {
+    const got = try run(hw1, hw2, rn, rm, ra);
+    try std.testing.expectEqual(value, got[0]);
+    try std.testing.expectEqual(q, got[1]);
+}
+
+test "smulbb, smultb and smulbt pick signed halfwords" {
+    try expectRun(0xFB11, 0xF002, 0x0005_FFFE, 0x0000_0003, 0, 0xFFFF_FFFA, false); // bb: -2*3
+    try expectRun(0xFB11, 0xF022, 0x0005_FFFE, 0x0000_0003, 0, 15, false); // tb: 5*3
+    try expectRun(0xFB11, 0xF012, 0x0000_0004, 0xFFFF_0000, 0, 0xFFFF_FFFC, false); // bt: 4*-1
+}
+
+test "smlabb adds Ra and sets Q on overflow" {
+    try expectRun(0xFB11, 0x3002, 2, 3, 10, 16, false);
+    try expectRun(0xFB11, 0x3002, 1, 1, 0x7FFF_FFFF, 0x8000_0000, true);
+}
+
+test "smulwb and smlawt keep bits 47:16" {
+    try expectRun(0xFB31, 0xF002, 0x0001_0000, 0x0000_0003, 0, 3, false);
+    try expectRun(0xFB31, 0x3012, 0x0002_0000, 0x0004_0000, 0x0000_0001, 0x0000_0009, false);
+    try expectRun(0xFB31, 0x3002, 0x7FFF_FFFF, 0x0000_7FFF, 0x7FFF_FFFF, 0xBFFF_7FFE, true);
+}
+
+test "reserved bits, sp/pc and Ra = SP stay unclaimed" {
+    try std.testing.expect(dsp_mul16.group.decode(test_wide(0xFB11, 0xF042)) == null); // hw2[6]
+    try std.testing.expect(dsp_mul16.group.decode(test_wide(0xFB31, 0xF022)) == null); // hw2[5] on W
+    try std.testing.expect(dsp_mul16.group.decode(test_wide(0xFB1D, 0xF002)) == null); // Rn = SP
+    try std.testing.expect(dsp_mul16.group.decode(test_wide(0xFB11, 0xFF02)) == null); // Rd = PC
+    try std.testing.expect(dsp_mul16.group.decode(test_wide(0xFB11, 0xD002)) == null); // Ra = SP
 }

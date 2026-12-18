@@ -6,13 +6,17 @@
 //! set in LR; a T3 branch whose condition fails leaves the PC alone. T3
 //! conditions 111x (the miscellaneous control space), the BLX and other
 //! hw2[15:14,12] forms, hw1 bit 11 and the 16-bit space are unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
-/// What the PC and LR hold before the instruction.
-pub const unmoved: u32 = 0xAAAA_0000;
-pub const lr_seed: u32 = 0xBBBB_0000;
+const chip_root = @import("../../../../../root.zig");
 
-pub const In = struct {
+/// What the PC and LR hold before the instruction.
+const unmoved: u32 = 0xAAAA_0000;
+const lr_seed: u32 = 0xBBBB_0000;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -23,7 +27,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then the PC and LR after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     pc: u32 = unmoved,
     lr: u32 = lr_seed,
@@ -53,7 +57,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = unconditional ++ conditional ++ unclaimed;
+const all = unconditional ++ conditional ++ unclaimed;
 
 const unconditional = [_]V{
     go("b.w +0", 0xF000, 0xB800, 0x1004),
@@ -114,3 +118,39 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{
+        .xpsr = cpu_ns.regs.xpsr_bits.thumb | in.flags,
+        .pc = vectors.unmoved,
+        .lr = vectors.lr_seed,
+    } };
+    const instr: cpu_ns.instr.Instr = .{
+        .address = in.address,
+        .hw1 = in.hw1,
+        .hw2 = in.hw2,
+        .size = @intCast(in.size),
+    };
+    const exec = cpu_ns.ops.branch.wide.group.decode(instr) orelse return .{ .claimed = false, .pc = 0, .lr = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .pc = 1, .lr = 0 };
+    return .{ .pc = cpu.regs.pc, .lr = cpu.regs.lr };
+}
+
+test "branch_wide matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("branch_wide", name);
+    }
+}

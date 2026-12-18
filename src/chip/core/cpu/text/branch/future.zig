@@ -10,6 +10,8 @@ const Instr = @import("../../instr.zig").Instr;
 const ops = @import("../../ops/branch/future.zig");
 const text = @import("../text.zig");
 
+const v81m = @import("../test_v81m.zig");
+
 pub fn print(instr: Instr, out: *text.Text) void {
     const hw1 = instr.hw1;
     const next = instr.address +% 4;
@@ -43,4 +45,26 @@ fn labelled(out: *text.Text, mnemonic: []const u8, point: u32, next: u32, offset
 fn signExtend(value: u32, comptime bits: u6) i32 {
     const shift: u5 = @intCast(32 - bits);
     return @as(i32, @bitCast(value << shift)) >> shift;
+}
+
+test "BF and BFL print the branch point and the target" {
+    try v81m.expectTexts(&.{
+        .{ .hw1 = 0xF140, .hw2 = 0xE011, .text = "bf #0x2000108, #0x2000124" },
+        .{ .hw1 = 0xF15F, .hw2 = 0xE7F9, .text = "bf #0x2000108, #0x20000f4" },
+        .{ .hw1 = 0xF180, .hw2 = 0xC021, .text = "bfl #0x200010a, #0x2000144" },
+    });
+}
+
+test "BFX and BFLX print the branch point and the register" {
+    try v81m.expectTexts(&.{
+        .{ .hw1 = 0xF0E3, .hw2 = 0xE001, .text = "bfx #0x2000106, r3" },
+        .{ .hw1 = 0xF0F4, .hw2 = 0xE001, .text = "bflx #0x2000106, r4" },
+    });
+}
+
+test "BFCSEL prints the else address from T and the condition" {
+    try v81m.expectTexts(&.{
+        .{ .hw1 = 0xF102, .hw2 = 0xE011, .text = "bfcsel #0x2000108, #0x2000124, #0x200010c, eq" },
+        .{ .hw1 = 0xF104, .hw2 = 0xE011, .text = "bfcsel #0x2000108, #0x2000124, #0x200010a, ne" },
+    });
 }

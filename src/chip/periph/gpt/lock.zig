@@ -45,6 +45,9 @@
 //! read. And what GTWP reads back: the key is a password, not state, so a
 //! read answers the WP bit alone. No driver in either tree ever reads the
 //! register, so nothing observes the difference.
+const std = @import("std");
+
+const chip_root = @import("../../root.zig");
 
 /// Where the register sits in a channel (ra8_gpt_regs.h line 56).
 pub const off = struct {
@@ -113,3 +116,109 @@ pub const Lock = struct {
         return !self.shut and self.refused == 0 and self.staged == 0;
     }
 };
+
+const gpt = chip_root.periph.gpt;
+
+const test_lock = gpt.protection;
+
+const channel0: u32 = gpt.win_base;
+
+fn test_word(bus: *gpt.Gpt, address: u32) u32 {
+    return bus.read(address, 4);
+}
+
+test "a store without the password leaves protection alone" {
+    var guard = test_lock.Lock{};
+    guard.store(0, 4, 0x0000_0001);
+    try std.testing.expect(!guard.shut);
+    try std.testing.expectEqual(@as(u32, 0), guard.value());
+}
+
+test "the password shuts and reopens the channel" {
+    var guard = test_lock.Lock{};
+    guard.store(0, 4, test_lock.field.lock);
+    try std.testing.expect(guard.shut);
+    try std.testing.expectEqual(test_lock.field.wp, guard.value());
+
+    guard.store(0, 4, test_lock.field.unlock);
+    try std.testing.expect(!guard.shut);
+    try std.testing.expectEqual(@as(u32, 0), guard.value());
+}
+
+test "a word of zero does not reopen a shut channel" {
+    var guard = test_lock.Lock{};
+    guard.store(0, 4, test_lock.field.lock);
+    guard.store(0, 4, 0);
+    try std.testing.expect(guard.shut);
+}
+
+test "a half-word store carrying the password still reaches WP" {
+    var guard = test_lock.Lock{};
+    guard.store(0, 2, test_lock.field.lock);
+    try std.testing.expect(guard.shut);
+    guard.store(0, 2, test_lock.field.unlock);
+    try std.testing.expect(!guard.shut);
+}
+
+test "a byte store of WP alone never carries the password" {
+    var guard = test_lock.Lock{};
+    guard.store(0, 1, 0x01);
+    try std.testing.expect(!guard.shut);
+}
+
+test "a read of GTWP answers the WP bit and never the password" {
+    var bus = gpt.Gpt.init();
+    bus.write(channel0 + test_lock.off.gtwp, 4, test_lock.field.lock);
+    try std.testing.expectEqual(test_lock.field.wp, test_word(&bus, channel0 + test_lock.off.gtwp));
+}
+
+test "a shut channel drops a store to a register this model interprets" {
+    var bus = gpt.Gpt.init();
+    bus.write(channel0 + gpt.off.gtpr, 4, 0x0000_1000);
+    bus.write(channel0 + test_lock.off.gtwp, 4, test_lock.field.lock);
+
+    bus.write(channel0 + gpt.off.gtpr, 4, 0x0000_2000);
+    try std.testing.expectEqual(@as(u32, 0x0000_1000), test_word(&bus, channel0 + gpt.off.gtpr));
+    try std.testing.expectEqual(@as(u32, 1), bus.channels[0].guard.refused);
+
+    bus.write(channel0 + test_lock.off.gtwp, 4, test_lock.field.unlock);
+    bus.write(channel0 + gpt.off.gtpr, 4, 0x0000_2000);
+    try std.testing.expectEqual(@as(u32, 0x0000_2000), test_word(&bus, channel0 + gpt.off.gtpr));
+}
+
+test "a shut channel refuses the start request, so the counter stays still" {
+    var bus = gpt.Gpt.init();
+    bus.write(channel0 + test_lock.off.gtwp, 4, test_lock.field.lock);
+    bus.write(channel0 + gpt.off.gtstr, 4, 1);
+    try std.testing.expect(!bus.channels[0].running());
+
+    bus.write(channel0 + test_lock.off.gtwp, 4, test_lock.field.unlock);
+    bus.write(channel0 + gpt.off.gtstr, 4, 1);
+    try std.testing.expect(bus.channels[0].running());
+}
+
+test "protection never covers GTWP itself, or nothing could reopen it" {
+    var bus = gpt.Gpt.init();
+    bus.write(channel0 + test_lock.off.gtwp, 4, test_lock.field.lock);
+    bus.write(channel0 + test_lock.off.gtwp, 4, test_lock.field.unlock);
+    try std.testing.expect(!bus.channels[0].guard.shut);
+    try std.testing.expectEqual(@as(u32, 0), bus.channels[0].guard.refused);
+}
+
+test "one channel's key says nothing about another's" {
+    var bus = gpt.Gpt.init();
+    bus.write(channel0 + test_lock.off.gtwp, 4, test_lock.field.lock);
+    const channel1 = gpt.win_base + gpt.stride;
+    bus.write(channel1 + gpt.off.gtpr, 4, 0x0000_4000);
+    try std.testing.expectEqual(@as(u32, 0x0000_4000), test_word(&bus, channel1 + gpt.off.gtpr));
+    try std.testing.expectEqual(@as(u32, 0), bus.channels[1].guard.refused);
+}
+
+test "a shadowed register keeps taking stores, because no table here names it" {
+    var bus = gpt.Gpt.init();
+    const gtior = channel0 + 0x34;
+    bus.write(channel0 + test_lock.off.gtwp, 4, test_lock.field.lock);
+    bus.write(gtior, 4, 0x0000_0055);
+    try std.testing.expectEqual(@as(u32, 0x0000_0055), test_word(&bus, gtior));
+    try std.testing.expectEqual(@as(u32, 0), bus.channels[0].guard.refused);
+}

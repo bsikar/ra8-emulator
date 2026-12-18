@@ -10,6 +10,10 @@
 //! ceiling, 1 GHz (core/part/clock.zig). Normal runs charge one cycle per
 //! instruction; the `--ms` boundary scales its fixed instruction cadence into
 //! cycles at the selected rate.
+const std = @import("std");
+
+const chip_root = @import("../../root.zig");
+
 pub const ns_per_s: u64 = 1_000_000_000;
 
 /// CPU0's maximum clock on both modelled parts (RA8D2 Table 1.14, RA8P1
@@ -72,4 +76,63 @@ pub fn toNs(cycles: u64, hz: u64) u64 {
 
 fn divCeil(a: u64, b: u64) u64 {
     return (a + b - 1) / b;
+}
+
+const time = @This();
+
+const test_TimeBase = time.TimeBase;
+
+test "a run starts at zero and counts one ns per cycle at 1 GHz" {
+    var base = test_TimeBase{};
+    try std.testing.expectEqual(@as(u64, 0), base.now());
+    base.advance(1500);
+    try std.testing.expectEqual(@as(u64, 1500), base.now());
+}
+
+test "a slow clock adds no drift over a long run" {
+    var base = test_TimeBase{ .hz = 120_000_000 };
+    // A week at 120 MHz, in chunks that do not divide the rate evenly.
+    const week_cycles: u64 = 120_000_000 * 60 * 60 * 24 * 7;
+    var left = week_cycles;
+    while (left > 0) {
+        const step = @min(left, 999_999_937);
+        base.advance(step);
+        left -= step;
+    }
+    try std.testing.expectEqual(@as(u64, 60 * 60 * 24 * 7) * time.ns_per_s, base.now());
+}
+
+test "a rate change keeps the time already gone by" {
+    var base = test_TimeBase{};
+    base.advance(2000);
+    base.setRate(250_000_000);
+    base.advance(250);
+    try std.testing.expectEqual(@as(u64, 3000), base.now());
+    try std.testing.expectEqual(@as(u64, 2250), base.retired);
+}
+
+test "a zero rate is ignored" {
+    var base = test_TimeBase{};
+    base.setRate(0);
+    base.advance(10);
+    try std.testing.expectEqual(@as(u64, 10), base.now());
+}
+
+test "cyclesUntil lands on the first cycle at or past the target" {
+    var base = test_TimeBase{ .hz = 3 };
+    base.advance(1);
+    const due = time.ns_per_s;
+    const cycles = base.cyclesUntil(due);
+    try std.testing.expectEqual(@as(u64, 2), cycles);
+    base.advance(cycles - 1);
+    try std.testing.expect(base.now() < due);
+    base.advance(1);
+    try std.testing.expect(base.now() >= due);
+    try std.testing.expectEqual(@as(u64, 0), base.cyclesUntil(due));
+}
+
+test "the board's clock starts at zero with nothing scheduled" {
+    const clock = chip_root.periph.clocks.Time{};
+    try std.testing.expectEqual(@as(u64, 0), clock.base.now());
+    try std.testing.expect(clock.queue.next() == null);
 }

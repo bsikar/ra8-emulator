@@ -5,15 +5,20 @@
 //! Rn of PC reads as the address plus 4. They run over 1 KiB of RAM at
 //! 0x2000_0000; a table outside it faults. Rn of SP, Rm of SP or PC, hw2
 //! bits 11:5 other than 0, and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
+const chip_root = @import("../../../../../root.zig");
+const fixture = @import("../../../exception/test_ram.zig");
+
 /// Where the RAM starts and where most tables sit in it.
-pub const ram: u32 = 0x2000_0000;
+const ram: u32 = 0x2000_0000;
 pub const table: u32 = ram + 0x200;
 
 pub const Fault = enum { none, unmapped, other };
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -28,7 +33,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, how it ended, then the PC.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     fault: Fault = .none,
     pc: u32 = 0,
@@ -57,7 +62,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = [_]V{
+const all = [_]V{
     go("tbb entry 0", tbb, 0, 0x0403_0201, 0x1006),
     go("tbb entry 3", tbb, 3, 0x0403_0201, 0x100C),
     go("tbb of 0 branches to the next instruction", tbb, 0, 0, 0x1004),
@@ -115,3 +120,42 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+fn run(in: vectors.In) vectors.Out {
+    var t_ram: fixture.Ram = .{};
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = t_ram.view(), .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    const rn: u4 = @intCast(in.hw1 & 0xF);
+    const rm: u4 = @intCast(in.hw2 & 0xF);
+    if (rn != 13 and rn != 15) cpu.regs.set(rn, in.base);
+    if (rm != 13 and rm != 15) cpu.regs.set(rm, in.index);
+    if (in.at != 0) t_ram.putWord(in.at, in.word);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = in.address,
+        .hw1 = in.hw1,
+        .hw2 = in.hw2,
+        .size = @intCast(in.size),
+    };
+    const exec = cpu_ns.ops.table_branch.group.decode(instr) orelse return .{ .claimed = false };
+    exec(&cpu, instr) catch |err| return .{
+        .fault = if (err == error.Unmapped) .unmapped else .other,
+        .pc = cpu.regs.pc,
+    };
+    return .{ .pc = cpu.regs.pc };
+}
+
+test "table_branch matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("table_branch", name);
+    }
+}

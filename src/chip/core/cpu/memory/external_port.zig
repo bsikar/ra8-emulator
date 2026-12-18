@@ -2,6 +2,8 @@
 //! The SDRAM and OSPI apertures decode here; the board supplies what sits
 //! behind them as a Port: the SDRAM backing bytes, the mapped OSPI device
 //! and a meter that charges each access to the board's timing model.
+const std = @import("std");
+
 const Initiator = @import("initiator.zig").Initiator;
 const mapped = @import("mapped.zig");
 
@@ -141,4 +143,25 @@ fn overlap(base: u32, size: u32, address: u32, len: usize) bool {
     const region_first = @as(u64, base);
     const region_last = region_first + size;
     return first < region_last and last > region_first;
+}
+
+const port = @This();
+
+test "geometry decodes both apertures and the Non-secure SDRAM alias" {
+    const geometry: port.Geometry = .{ .ospi = 1024 * 1024, .sdram = 2 * 1024 * 1024 };
+    const flash = geometry.locate(0x8000_0010, 4).?;
+    try std.testing.expectEqual(port.Kind.ospi, flash.kind);
+    try std.testing.expectEqual(@as(u32, 0x10), flash.offset);
+    const alias = geometry.locate(port.sdram_alias_base + 0x20, 4).?;
+    try std.testing.expectEqual(port.Kind.sdram, alias.kind);
+    try std.testing.expectEqual(@as(u32, 0x20), alias.offset);
+    try std.testing.expect(geometry.locate(0x6820_0000, 1) == null);
+    try std.testing.expect(geometry.overlaps(0x681F_FFFF, 2));
+    try std.testing.expect(!geometry.overlaps(0x6820_0000, 4));
+}
+
+test "the controller's whole aperture counts as external past the capacity" {
+    try std.testing.expect(port.supportedOverlap(0x8FFF_FFFF, 1));
+    try std.testing.expect(port.supportedOverlap(0x6FFF_FFFF, 1));
+    try std.testing.expect(!port.supportedOverlap(0x7000_0000, 4));
 }

@@ -7,6 +7,8 @@ const flag = @import("../../fpu/case.zig").flag;
 const float = @import("float.zig");
 const vector = @import("../../conformance/vector.zig");
 
+const chip_root = @import("../../../../root.zig");
+
 pub const Operands = struct {
     d: u128 = 0,
     a: u128,
@@ -120,3 +122,19 @@ pub const claimed = [_][]const u8{
 };
 
 pub const covered = vector.encodingsOf(Operands, Out, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_float = chip_root.core.cpu.mve.float;
+
+const test_vectors = @This();
+
+fn run(in: test_vectors.Operands) test_vectors.Out {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{ .fz16 = in.fz16 };
+    const q = test_float.binary(in.d, in.a, in.b, in.size, in.op, in.mask, &fpscr);
+    return .{ .q = q, .flags = chip_root.core.cpu.fpu.case.flagsOf(fpscr) };
+}
+
+test "MVE VADD, VSUB and VMUL (floating-point) match the pseudocode" {
+    try test_vector.expectAll(test_vectors.Operands, test_vectors.Out, run, &test_vectors.vectors);
+}

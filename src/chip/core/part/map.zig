@@ -15,8 +15,12 @@
 //! p 160. Bases are the ones src/chip/core/memmap.zig maps, which the
 //! firmware's ra8_device.h records as byte-identical on both parts.
 
+const std = @import("std");
+
 const memmap = @import("../memmap.zig");
 const Part = @import("part.zig").Part;
+
+const chip_root = @import("../../root.zig");
 
 const kib: u32 = 1024;
 
@@ -91,4 +95,51 @@ pub fn of(part: Part) Geometry {
                 "Sec 2.16.1.1 Table 2.34 (p. 160)",
         ),
     };
+}
+
+const test_memmap = chip_root.core.memmap;
+
+const part_map = @This();
+
+fn expectDualCoreRow(geometry: part_map.Geometry) !void {
+    try std.testing.expectEqual(@as(u32, 1024 * 1024), geometry.mram_bytes);
+    try std.testing.expectEqual(@as(u32, 1664 * 1024), geometry.sram_bytes);
+    try std.testing.expectEqual(@as(u32, 2048 * 1024), geometry.sramIslandBytes());
+    try std.testing.expectEqual(@as(u32, 256 * 1024), geometry.cpu0TcmBytes());
+    try std.testing.expectEqual(@as(u32, 64 * 1024), geometry.cpu0_tcm_floor_bytes);
+    try std.testing.expectEqual(@as(u32, 128 * 1024), geometry.cpu1TcmBytes());
+    try std.testing.expectEqual(@as(u32, 32 * 1024), geometry.cpu0CacheBytes());
+    try std.testing.expectEqual(@as(u32, 32 * 1024), geometry.cpu1CacheBytes());
+    try std.testing.expect(!geometry.cpu1_cache_reset_enabled);
+}
+
+test "the RA8D2 matches its datasheet's dual-core row" {
+    const geometry = part_map.of(.ra8d2);
+    try expectDualCoreRow(geometry);
+    try std.testing.expect(std.mem.indexOf(u8, geometry.source, "Table 1.14") != null);
+}
+
+test "the RA8P1 matches its datasheet and HUM R01UH1064EJ0130 citations" {
+    const geometry = part_map.of(.ra8p1);
+    try expectDualCoreRow(geometry);
+    try std.testing.expect(std.mem.indexOf(u8, geometry.source, "Table 1.15") != null);
+    try std.testing.expect(std.mem.indexOf(u8, geometry.source, "R01UH1064EJ0130") != null);
+    try std.testing.expect(std.mem.indexOf(u8, geometry.source, "Sec 2.1.1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, geometry.source, "Table 2.34") != null);
+    try std.testing.expect(std.mem.indexOf(u8, geometry.source, "split from RA8D2") == null);
+}
+
+test "the mapped SRAM is exactly the part's SRAM on both parts" {
+    for ([_]chip_root.core.part.Part{ .ra8d2, .ra8p1 }) |part| {
+        const geometry = part_map.of(part);
+        try std.testing.expectEqual(test_memmap.sram_base, geometry.sram_base);
+        try std.testing.expectEqual(test_memmap.sram_end - test_memmap.sram_base, geometry.sram_bytes);
+    }
+}
+
+test "the M85 DTCM window mapped today matches the 64 KiB ECC floor inside the 128 KiB bank" {
+    const geometry = part_map.of(.ra8p1);
+    const mapped_dtcm = test_memmap.dtcm_end - test_memmap.dtcm_base;
+    try std.testing.expectEqual(geometry.cpu0_tcm_floor_bytes, mapped_dtcm);
+    try std.testing.expect(mapped_dtcm < geometry.cpu0_tcm_bank_bytes);
 }

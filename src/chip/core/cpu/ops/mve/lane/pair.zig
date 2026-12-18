@@ -8,11 +8,15 @@
 //! and ECI moves on after.
 //! Rt or Rt2 of 13 or 15, and the same register twice when reading into
 //! the core, are UNPREDICTABLE and left unclaimed.
+const std = @import("std");
+
 const Cpu = @import("../../../cpu.zig").Cpu;
 const Instr = @import("../../../instr.zig").Instr;
 const mve = @import("../../../mve/all.zig");
 const mve_beats = @import("../beats.zig");
 const op = @import("../../../op.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 pub const group: op.Group = .{ .name = "mve_lane_pair", .decode = decode, .oracle = false };
 
@@ -76,4 +80,99 @@ fn toCore(cpu: *Cpu, instr: Instr) op.Error!void {
     if (pending(cpu, f.high)) cpu.regs.set(f.rt, mve.qreg.elem(q, .word, f.high));
     if (pending(cpu, f.low)) cpu.regs.set(f.rt2, mve.qreg.elem(q, .word, f.low));
     mve_beats.finishEci(cpu);
+}
+
+const test_Cpu = chip_root.core.cpu.cpu.Cpu;
+
+const test_Instr = chip_root.core.cpu.instr.Instr;
+
+const lane_pair = @This();
+
+const test_qreg = chip_root.core.cpu.mve.qreg;
+
+const vpt = chip_root.core.cpu.mve.vpt;
+
+const test_decode = chip_root.core.cpu.decode;
+
+fn wide(hw1: u16, hw2: u16) test_Instr {
+    return .{ .address = 0, .hw1 = hw1, .hw2 = hw2, .size = 4 };
+}
+
+fn run(cpu: *test_Cpu, hw1: u16, hw2: u16) !void {
+    const instr = wide(hw1, hw2);
+    const exec = lane_pair.group.decode(instr) orelse return error.NotClaimed;
+    try exec(cpu, instr);
+}
+
+const lanes: u128 = 0x44444444_33333333_22222222_11111111;
+
+test "vmov q0[2], q0[0], r1, r2 writes words 2 and 0 only" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    test_qreg.write(&cpu.fp.bank, 0, lanes);
+    cpu.regs.set(1, 0xAAAA_AAAA);
+    cpu.regs.set(2, 0xBBBB_BBBB);
+    try run(&cpu, 0xEC12, 0x0F01);
+    try std.testing.expectEqual(@as(u128, 0x44444444_AAAAAAAA_22222222_BBBBBBBB), test_qreg.read(&cpu.fp.bank, 0));
+}
+
+test "vmov q7[3], q7[1] through the index bit and Qd field" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    cpu.regs.set(12, 0xC);
+    cpu.regs.set(11, 0xB);
+    try run(&cpu, 0xEC1B, 0xEF1C);
+    try std.testing.expectEqual(@as(u128, 0xC_00000000_0000000B_00000000), test_qreg.read(&cpu.fp.bank, 7));
+}
+
+test "vmov r1, r11, q5[2], q5[0] reads the pair" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    test_qreg.write(&cpu.fp.bank, 5, lanes);
+    try run(&cpu, 0xEC0B, 0xAF01);
+    try std.testing.expectEqual(@as(u32, 0x3333_3333), cpu.regs.get(1));
+    try std.testing.expectEqual(@as(u32, 0x1111_1111), cpu.regs.get(11));
+}
+
+test "vmov r12, r2, q0[3], q0[1] leaves VPT alone" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    test_qreg.write(&cpu.fp.bank, 0, lanes);
+    cpu.fp.vpr = vpt.open(.{ .p0 = 0 }, 0b1000);
+    const before = cpu.fp.vpr;
+    try run(&cpu, 0xEC02, 0x0F1C);
+    try std.testing.expectEqual(@as(u32, 0x4444_4444), cpu.regs.get(12));
+    try std.testing.expectEqual(@as(u32, 0x2222_2222), cpu.regs.get(2));
+    try std.testing.expectEqual(before, cpu.fp.vpr);
+}
+
+test "the same register twice is fine into the vector" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    cpu.regs.set(1, 7);
+    try run(&cpu, 0xEC11, 0x0F01);
+    try std.testing.expectEqual(@as(u128, 7 << 64 | 7), test_qreg.read(&cpu.fp.bank, 0));
+}
+
+test "the table routes both directions here" {
+    for ([_][2]u16{ .{ 0xEC12, 0x0F01 }, .{ 0xEC02, 0x0F01 }, .{ 0xEC0B, 0xAF01 } }) |e| {
+        const hit = test_decode.decode(wide(e[0], e[1])) orelse return error.NotClaimed;
+        try std.testing.expectEqualStrings("mve_lane_pair", hit.group);
+    }
+}
+
+test "unclaimed: Rt or Rt2 of 13 or 15, a repeated core register, stray bits" {
+    try std.testing.expect(lane_pair.group.decode(wide(0xEC1D, 0x0F01)) == null);
+    try std.testing.expect(lane_pair.group.decode(wide(0xEC12, 0x0F0F)) == null);
+    try std.testing.expect(lane_pair.group.decode(wide(0xEC01, 0x0F01)) == null);
+    try std.testing.expect(lane_pair.group.decode(wide(0xEC12, 0x1F01)) == null);
+    try std.testing.expect(lane_pair.group.decode(wide(0xEC12, 0x0F21)) == null);
+    try std.testing.expect(lane_pair.group.decode(wide(0xEC32, 0x0F01)) == null);
+}
+
+test "ECI skips the lane whose beat is done and still moves the other" {
+    const it_state = chip_root.core.cpu.it_state;
+    var cpu: test_Cpu = .{ .bus = undefined };
+    test_qreg.write(&cpu.fp.bank, 0, lanes);
+    cpu.regs.xpsr = it_state.put(0, 0x10);
+    cpu.regs.set(1, 0xAAAA_AAAA);
+    cpu.regs.set(2, 0xBBBB_BBBB);
+    try run(&cpu, 0xEC12, 0x0F01);
+    try std.testing.expectEqual(@as(u128, 0x44444444_AAAAAAAA_22222222_11111111), test_qreg.read(&cpu.fp.bank, 0));
+    try std.testing.expectEqual(@as(u8, 0), it_state.get(cpu.regs.xpsr));
 }

@@ -17,8 +17,12 @@
 //! STATUS: MFWD_STS holds what was written and MFWD_ICLR clears the bits it
 //! is given, so the driver's clear sequence ends with STS 0. The model raises
 //! no forwarding events, so nothing ever sets a bit on its own. ICLR reads 0.
+const std = @import("std");
+
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
+
+const chip_root = @import("../../root.zig");
 
 pub const base: u32 = 0x403C_0000;
 
@@ -123,4 +127,69 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Forward = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const forward = @This();
+
+fn reg(offset: u32) u32 {
+    return forward.base + offset;
+}
+
+fn test_port(p: u32, word: u32) u32 {
+    return reg(forward.off.fwpbfc0 + forward.off.port_stride * p + word);
+}
+
+test "an engine nothing touched stays out of the report" {
+    var unit: forward.Forward = .{};
+    try std.testing.expect(unit.quiet());
+}
+
+test "control and enable read back what was written" {
+    var unit: forward.Forward = .{};
+    unit.write(reg(forward.off.ctrl), 4, 0x1);
+    unit.write(reg(forward.off.ie), 4, 0xF0);
+    try std.testing.expectEqual(@as(u32, 0x1), unit.read(reg(forward.off.ctrl), 4));
+    try std.testing.expectEqual(@as(u32, 0xF0), unit.read(reg(forward.off.ie), 4));
+    try std.testing.expect(!unit.quiet());
+}
+
+test "ICLR clears the status bits it is given and reads 0" {
+    var unit: forward.Forward = .{ .sts = 0x0F };
+    unit.write(reg(forward.off.iclr), 4, 0x05);
+    try std.testing.expectEqual(@as(u32, 0x0A), unit.read(reg(forward.off.sts), 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg(forward.off.iclr), 4));
+}
+
+test "each port keeps its own PBDV and PBCSD words" {
+    var unit: forward.Forward = .{};
+    unit.write(test_port(0, 0), 4, 0x03);
+    unit.write(test_port(0, 4), 4, 0x11);
+    unit.write(test_port(1, 0), 4, 0x05);
+    unit.write(test_port(2, 0), 4, 0x06);
+    try std.testing.expectEqual(@as(u32, 0x03), unit.read(test_port(0, 0), 4));
+    try std.testing.expectEqual(@as(u32, 0x11), unit.read(test_port(0, 4), 4));
+    try std.testing.expectEqual(@as(u32, 0x05), unit.read(test_port(1, 0), 4));
+    try std.testing.expectEqual(@as(u32, 0x06), unit.read(test_port(2, 0), 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_port(1, 4), 4));
+}
+
+test "the driver's read-modify-write keeps the bits above PBDV" {
+    var unit: forward.Forward = .{};
+    unit.write(test_port(1, 0), 4, 0x0001_0000);
+    const cur = unit.read(test_port(1, 0), 4) & ~@as(u32, 0x7F);
+    unit.write(test_port(1, 0), 4, cur | 0x02);
+    try std.testing.expectEqual(@as(u32, 0x0001_0002), unit.read(test_port(1, 0), 4));
+}
+
+test "the blocks put every slot on the bus" {
+    var bus = chip_root.periph.registry.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var unit: forward.Forward = .{};
+    for (unit.blocks()) |block| {
+        try bus.add(block);
+    }
+    bus.write(reg(forward.off.ctrl), 4, 0x1);
+    bus.write(test_port(2, 4), 4, 0x1F);
+    try std.testing.expectEqual(@as(u32, 0x1), unit.ctrl);
+    try std.testing.expectEqual(@as(u32, 0x1F), unit.ports[2][1]);
 }

@@ -7,6 +7,8 @@ const Out = @import("../vectors.zig").Out;
 const Rounding = @import("../../../fpu/rounding.zig").Rounding;
 const vector = @import("../../../conformance/vector.zig");
 
+const chip_root = @import("../../../../../root.zig");
+
 pub const Dir = enum { to_int, from_int };
 
 pub const Operands = struct {
@@ -189,3 +191,24 @@ pub const claimed = [_][]const u8{
 };
 
 pub const covered = vector.encodingsOf(Operands, Out, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const float_int = chip_root.core.cpu.mve.float.int;
+
+const test_vectors = @This();
+
+const test_Out = chip_root.core.cpu.mve.float.vectors.Out;
+
+fn run(in: test_vectors.Operands) test_Out {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const q = switch (in.dir) {
+        .to_int => float_int.toInt(in.d, in.m, in.size, in.unsigned, in.rounding, in.fbits, in.mask, &fpscr),
+        .from_int => float_int.fromInt(in.d, in.m, in.size, in.unsigned, in.fbits, in.mask, &fpscr),
+    };
+    return .{ .q = q, .flags = chip_root.core.cpu.fpu.case.flagsOf(fpscr) };
+}
+
+test "MVE VCVT between float and integer or fixed point matches the pseudocode" {
+    try test_vector.expectAll(test_vectors.Operands, test_Out, run, &test_vectors.vectors);
+}

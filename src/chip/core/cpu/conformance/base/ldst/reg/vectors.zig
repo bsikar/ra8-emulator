@@ -6,15 +6,20 @@
 //! and with CCR.UNALIGN_TRP clear an unaligned word or halfword is done as
 //! bytes, little-endian. An access outside memory faults and changes
 //! nothing. Rn is r1 and Rm is r2 throughout.
+const std = @import("std");
+
 const vector = @import("../../../vector.zig");
 
+const chip_root = @import("../../../../../../root.zig");
+const fixture = @import("../../../../exception/test_ram.zig");
+
 /// Where the two words of memory the vectors read and write sit.
-pub const window: u32 = 0x2000_0200;
+const window: u32 = 0x2000_0200;
 
 /// The halfword, its size, Rt, Rn's and Rm's values, Rt's value before
 /// (what a store writes) and the two words at `window`. Rt is set first,
 /// then Rn and Rm, so a vector naming Rt as Rn or Rm keeps the address.
-pub const In = struct {
+const In = struct {
     hw1: u16,
     size: u8 = 2,
     rt: u3 = 0,
@@ -27,11 +32,11 @@ pub const In = struct {
 pub const initial: [2]u32 = .{ 0x1122_3344, 0xAABB_CCDD };
 
 /// How the instruction ended.
-pub const Fault = enum { none, unmapped, other };
+const Fault = enum { none, unmapped, other };
 
 /// Whether the group claims the encoding, how it ended, Rt and the two
 /// words afterwards.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     fault: Fault = .none,
     rt: u32 = 0x8765_4321,
@@ -46,7 +51,7 @@ fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("str r0, [r1, r2]", .{ .hw1 = 0x5088 }, .{ .mem = .{ 0x8765_4321, 0xAABB_CCDD } }),
     vec("str r0, [r1, r2] with r2 = 4", .{ .hw1 = 0x5088, .offset = 4 }, .{ .mem = .{ 0x1122_3344, 0x8765_4321 } }),
     vec("strh writes two bytes", .{ .hw1 = 0x5288, .offset = 2 }, .{ .mem = .{ 0x4321_3344, 0xAABB_CCDD } }),
@@ -87,3 +92,42 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+fn observe(cpu: *const cpu_ns.cpu.Cpu, ram: *fixture.Ram, rt: u3, ended: vectors.Fault) vectors.Out {
+    return .{
+        .fault = ended,
+        .rt = cpu.regs.get(rt),
+        .mem = .{ ram.word(vectors.window), ram.word(vectors.window + 4) },
+    };
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = ram.view(), .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    cpu.regs.set(in.rt, in.value);
+    cpu.regs.set(1, in.base);
+    cpu.regs.set(2, in.offset);
+    ram.putWord(vectors.window, in.mem[0]);
+    ram.putWord(vectors.window + 4, in.mem[1]);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.ldst.reg.group.decode(instr) orelse return .{ .claimed = false, .rt = 0, .mem = .{ 0, 0 } };
+    exec(&cpu, instr) catch |err| return observe(&cpu, &ram, in.rt, if (err == error.Unmapped) .unmapped else .other);
+    return observe(&cpu, &ram, in.rt, .none);
+}
+
+test "ldst_reg matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("ldst_reg", name);
+    }
+}

@@ -12,24 +12,29 @@
 //! VLDM or any store, an empty list or one past S31, D16 and up, .16 with
 //! W set, unnamed system registers, hw2[11:9] not 101 and the 16-bit
 //! space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
-pub const base: u32 = 0x2000_0000;
+const chip_root = @import("../../../../../root.zig");
+const fixture = @import("../../../exception/test_ram.zig");
+
+const base: u32 = 0x2000_0000;
 /// R0's value unless a vector says otherwise.
 pub const a: u32 = base + 0x80;
 pub const code: u32 = base + 0x100;
 pub const fpscr_reset: u32 = 0x0004_0000;
 
 /// Every RAM word starts as 0xC000_0000 | address[15:0].
-pub fn memAt(address: u32) u32 {
+fn memAt(address: u32) u32 {
     return 0xC000_0000 | (address & 0xFFFF);
 }
 /// Si starts as 0x5A00_0000 | i * 0x0101.
-pub fn bankAt(i: u5) u32 {
+fn bankAt(i: u5) u32 {
     return 0x5A00_0000 | @as(u32, i) * 0x0101;
 }
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -45,9 +50,9 @@ pub const In = struct {
     secure: bool = true,
 };
 
-pub const Fault = enum { none, unaligned, undefined_instr, other };
+const Fault = enum { none, unaligned, undefined_instr, other };
 
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     fault: Fault = .none,
     base: u32 = a,
@@ -61,7 +66,7 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "fp_mem";
-pub const none: Out = .{ .claimed = false, .base = 0, .s_a = 0, .s_b = 0, .mem_a = 0, .mem_b = 0, .fpscr = 0 };
+const none: Out = .{ .claimed = false, .base = 0, .s_a = 0, .s_b = 0, .mem_a = 0, .mem_b = 0, .fpscr = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
@@ -71,7 +76,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = single ++ multiple ++ faults ++ system ++ unclaimed;
+const all = single ++ multiple ++ faults ++ system ++ unclaimed;
 
 const single = [_]V{
     vec("vldr s0, [r0, #8]", .{ .hw1 = 0xED90, .hw2 = 0x0A02 }, .{ .s_a = memAt(a + 8) }),
@@ -185,3 +190,71 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const Fpscr = chip_root.core.cpu.fpu.fpscr.Fpscr;
+
+fn fill(ram: *fixture.Ram) void {
+    var address: u32 = vectors.base;
+    while (address < vectors.base + 0x400) : (address += 4) {
+        ram.putWord(address, vectors.memAt(address));
+    }
+}
+
+fn faultOf(err: anyerror) vectors.Fault {
+    return switch (err) {
+        error.Unaligned => .unaligned,
+        error.Undefined => .undefined_instr,
+        else => .other,
+    };
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    fill(&ram);
+    var cpu: Cpu = .{ .bus = ram.view() };
+    cpu.regs.set(0, in.r0);
+    if (in.base_reg == 13) cpu.regs.setSp(in.r0);
+    for (0..32) |i| {
+        cpu.fp.bank.writeS(@intCast(i), vectors.bankAt(@intCast(i)));
+    }
+    cpu.fp.fpscr = @bitCast(in.fpscr);
+    cpu.fp.vpr = @bitCast(in.vpr);
+    if (!in.secure) cpu.banked.current = .non_secure;
+    const instr: cpu_ns.instr.Instr = .{
+        .address = in.address,
+        .hw1 = in.hw1,
+        .hw2 = in.hw2,
+        .size = @intCast(in.size),
+    };
+    const exec = cpu_ns.ops.fp.mem.group.decode(instr) orelse return vectors.none;
+    const ended: vectors.Fault = if (exec(&cpu, instr)) .none else |err| faultOf(err);
+    return .{
+        .fault = ended,
+        .base = cpu.regs.get(in.base_reg),
+        .s_a = cpu.fp.bank.readS(in.watch),
+        .s_b = cpu.fp.bank.readS(in.watch +% 1),
+        .mem_a = ram.word(in.at),
+        .mem_b = ram.word(in.at + 4),
+        .fpscr = @as(Fpscr, cpu.fp.fpscr).bits(),
+        .vpr = @bitCast(cpu.fp.vpr),
+    };
+}
+
+test "fp_mem matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("fp_mem", name);
+    }
+}

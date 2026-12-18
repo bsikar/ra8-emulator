@@ -279,3 +279,7 @@ pub fn seedMemory(guest: anytype) !void {
     @memset(data_opt[0..arc_start], 0xFF);
     try seedIfBlank(guest, layout.data_opt_base, &data_opt);
 }
+
+test {
+    _ = fcache;
+}

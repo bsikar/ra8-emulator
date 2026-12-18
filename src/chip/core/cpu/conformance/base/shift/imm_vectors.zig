@@ -4,10 +4,14 @@
 //! Arm ARM (DDI0553): LSR and ASR #0 shift by 32, the carry out is the last
 //! bit shifted out, LSL #0 keeps C, and inside an IT block the flags stay
 //! as they were.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
+const chip_root = @import("../../../../../root.zig");
+
 /// The instruction, the value in its Rm, and NZCV and ITSTATE beforehand.
-pub const In = struct {
+const In = struct {
     hw1: u16,
     rm: u32,
     nzcv: u4 = 0,
@@ -15,7 +19,7 @@ pub const In = struct {
 };
 
 /// Rd and NZCV afterwards.
-pub const Out = struct {
+const Out = struct {
     rd: u32,
     nzcv: u4,
 };
@@ -28,7 +32,7 @@ const z: u4 = 0b0100;
 const c: u4 = 0b0010;
 const v: u4 = 0b0001;
 
-pub const all = [_]V{
+const all = [_]V{
     .{
         .encoding = group,
         .name = "lsls r0, r1, #1: bit 31 into C",
@@ -128,3 +132,35 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const shift_imm = cpu_ns.ops.shift.imm;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = undefined, .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    cpu.regs.xpsr |= @as(u32, in.nzcv) << 28;
+    cpu.regs.xpsr = cpu_ns.it_state.put(cpu.regs.xpsr, in.it);
+    const rm: u4 = @intCast((in.hw1 >> 3) & 0x7);
+    const rd: u4 = @intCast(in.hw1 & 0x7);
+    cpu.regs.set(rm, in.rm);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0, .hw1 = in.hw1, .size = 2 };
+    const exec = shift_imm.group.decode(instr) orelse return .{ .rd = 0xDEAD_DEAD, .nzcv = 0 };
+    exec(&cpu, instr) catch return .{ .rd = 0xBAD0_BAD0, .nzcv = 0 };
+    return .{ .rd = cpu.regs.get(rd), .nzcv = @intCast(cpu.regs.xpsr >> 28) };
+}
+
+test "shift_imm matches Shift_C and DecodeImmShift" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("shift_imm", name);
+    }
+}

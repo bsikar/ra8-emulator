@@ -2,7 +2,11 @@
 //! byte (x + y) & 0xFF of the destination buffer, so a real grab always
 //! varies and a min/max/mean over it is never degenerate. It holds no state
 //! and ignores the time, so every frame is the same frame.
+const std = @import("std");
+
 const frame_source = @import("frame_source.zig");
+
+const chip_root = @import("../../root.zig");
 
 pub const pattern = struct {
     pub const mask: u32 = 0xFF;
@@ -56,3 +60,27 @@ fn fill(_: *anyopaque, row: u32, column: u32, out: []u8) void {
 }
 
 fn close(_: *anyopaque) void {}
+
+const ceu = chip_root.periph.ceu;
+
+const gradient = ceu.camera.gradient;
+
+test "the gradient is (column + row + index) & 0xFF and ignores the time" {
+    const t_source = gradient.source();
+    t_source.frame(0, .{ .width = 4, .lines = 2 });
+    var line: [4]u8 = undefined;
+    t_source.fill(3, 250, &line);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 253, 254, 255, 0 }, &line);
+    t_source.frame(999_999, .{ .width = 4, .lines = 2 });
+    var again: [4]u8 = undefined;
+    t_source.fill(3, 250, &again);
+    try std.testing.expectEqualSlices(u8, &line, &again);
+    t_source.close();
+}
+
+test "a CEU starts on the gradient source and keeps the old pattern constants" {
+    const fresh = ceu.Ceu.init();
+    try std.testing.expectEqual(gradient.source().vtable, fresh.source.vtable);
+    try std.testing.expectEqual(@as(u32, 256), ceu.pattern.chunk);
+    try std.testing.expectEqual(@as(u32, 0xFF), ceu.pattern.mask);
+}

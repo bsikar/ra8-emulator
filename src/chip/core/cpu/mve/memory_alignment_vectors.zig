@@ -1,13 +1,17 @@
 //! Conformance vectors for the MemA alignment required by MVE memory
 //! elements (DDI0553). Each family includes aligned and misaligned input.
+const std = @import("std");
+
 const alignment = @import("../alignment.zig");
 const vector = @import("../conformance/vector.zig");
+
+const chip_root = @import("../../../root.zig");
 
 pub const Access = struct { address: u32, size: u32 };
 const V = vector.Vector(Access, bool);
 const base: u32 = 0x2000_0000;
 
-pub fn isAligned(access: Access) bool {
+fn isAligned(access: Access) bool {
     alignment.memA(access.address, access.size) catch return false;
     return true;
 }
@@ -150,3 +154,15 @@ pub const vectors = [_]V{
 };
 
 pub const covered = vector.encodingsOf(Access, bool, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_alignment = @This();
+
+test "MVE memory alignment vectors match MemA" {
+    try test_vector.expectAll(test_alignment.Access, bool, test_alignment.isAligned, &test_alignment.vectors);
+}
+
+test "every MVE memory alignment vector names a claimed encoding" {
+    try std.testing.expectEqual(test_alignment.vectors.len, test_alignment.covered.len);
+}

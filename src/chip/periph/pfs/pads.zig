@@ -8,6 +8,8 @@
 //! This is the non-MIPI superset, not a package/feature-set selector:
 //! MIPI products reserve additional pads; SiP internally connects others.
 
+const std = @import("std");
+
 pub const Record = struct {
     irq: ?u5,
     analog: bool,
@@ -225,3 +227,20 @@ pub const records = [_]Record{
     .{ .irq = 18, .analog = false, .output = true, .functions = 0x00700009 }, // PD06
     .{ .irq = 17, .analog = false, .output = true, .functions = 0x00700009 }, // PD07
 };
+
+const pads = @This();
+
+test "canonical pad records preserve port order and hardware exceptions" {
+    try std.testing.expectEqual(@as(usize, 208), pads.records.len);
+    try std.testing.expectEqual(@as(?u5, 6), pads.records[0].irq); // P000
+    try std.testing.expectEqual(@as(u32, 1), pads.records[0].functions);
+    try std.testing.expect(!pads.records[32].output); // P200
+    try std.testing.expectEqual(@as(?u5, 10), pads.records[176].irq); // PB00
+    try std.testing.expectEqual(@as(?u5, 28), pads.records[184].irq); // PC00
+    try std.testing.expectEqual(@as(?u5, 23), pads.records[200].irq); // PD00
+    try std.testing.expectEqual(@as(?u5, 17), pads.records[207].irq); // PD07
+    for (pads.records) |pad| {
+        try std.testing.expect(pad.functions & 1 != 0);
+        try std.testing.expect(pad.functions & 0x8000_0000 == 0);
+    }
+}

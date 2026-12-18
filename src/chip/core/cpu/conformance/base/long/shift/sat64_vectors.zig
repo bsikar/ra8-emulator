@@ -8,14 +8,18 @@
 //! sign-extended into the pair. NZCV never change. RdaHi of SP or 1111, hw2
 //! bit 8 clear, hw2 bit 15 in the immediate form, hw2 bit 6 or types 01 and
 //! 11 in the register form, and Rm of SP, PC, RdaLo or RdaHi are unclaimed.
+const std = @import("std");
+
 const vector = @import("../../../vector.zig");
 
+const chip_root = @import("../../../../../../root.zig");
+
 /// The flags held before the instruction (N and C), which must survive.
-pub const flags: u32 = 0xA000_0000;
+const flags: u32 = 0xA000_0000;
 /// The flags after a clamp: N and C with Q set.
 pub const flags_q: u32 = 0xA800_0000;
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -27,7 +31,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then RdaHi:RdaLo and NZCVQ after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u64 = 0,
     flags: u32 = flags,
@@ -72,7 +76,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = immediates ++ registers ++ narrow ++ unclaimed;
+const all = immediates ++ registers ++ narrow ++ unclaimed;
 
 const immediates = [_]V{
     imm("uqshll #4 in range", uqshll, 4, 0x0FFF_FFFF_FFFF_FFFF, 0xFFFF_FFFF_FFFF_FFF0, false),
@@ -158,3 +162,49 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const bits = cpu_ns.regs.xpsr_bits;
+
+const nzcvq: u32 = 0xF800_0000;
+
+fn put(cpu: *Cpu, r: u4, value: u32) void {
+    if (r != 13 and r != 15) cpu.regs.set(r, value);
+}
+
+fn get(cpu: *const Cpu, r: u4) u32 {
+    return if (r == 13 or r == 15) 0 else cpu.regs.get(r);
+}
+
+fn run(in: vectors.In) vectors.Out {
+    const q: u32 = if (in.q) bits.q else 0;
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{ .xpsr = bits.thumb | vectors.flags | q } };
+    const lo: u4 = @intCast(in.hw1 & 0xE);
+    const hi: u4 = @intCast((in.hw2 >> 8) & 0xF);
+    put(&cpu, lo, @truncate(in.a));
+    put(&cpu, hi, @truncate(in.a >> 32));
+    if (in.hw2 & 0xF == 0xD) put(&cpu, @intCast(in.hw2 >> 12), in.rm);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.long.shift.sat64.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1, .flags = 0 };
+    const rd = (@as(u64, get(&cpu, hi)) << 32) | get(&cpu, lo);
+    return .{ .rd = rd, .flags = cpu.regs.xpsr & nzcvq };
+}
+
+test "long_shift_sat64 matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("long_shift_sat64", name);
+    }
+}

@@ -6,14 +6,18 @@
 //! NZCV, so each vector's flags must survive. SP in any register, Rd = 1111,
 //! the AL and 1111 conditions and kinds outside 1000-1011 are left
 //! unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const n_flag: u32 = 0x8000_0000;
 const z_flag: u32 = 0x4000_0000;
 const c_flag: u32 = 0x2000_0000;
 const v_flag: u32 = 0x1000_0000;
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -25,7 +29,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then Rd and NZCV after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = 0,
     flags: u32 = 0,
@@ -61,7 +65,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = [_]V{
+const all = [_]V{
     pick("csel eq taken", sel, 0x0, z_flag, 0x22, 0x11),
     pick("csel eq not taken", sel, 0x0, 0, 0x22, 0x22),
     pick("csinc ne not taken wraps", inc, 0x1, z_flag, 0xFFFF_FFFF, 0),
@@ -114,3 +118,39 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const nzcv: u32 = 0xF000_0000;
+
+fn put(cpu: *Cpu, r: u4, value: u32) void {
+    if (r != 13 and r != 15) cpu.regs.set(r, value);
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb | in.flags } };
+    put(&cpu, @intCast(in.hw1 & 0xF), in.n);
+    put(&cpu, @intCast(in.hw2 & 0xF), in.m);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.csel.group.decode(instr) orelse return .{ .claimed = false };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1 };
+    const rd: u4 = @intCast((in.hw2 >> 8) & 0xF);
+    return .{ .rd = cpu.regs.get(rd), .flags = cpu.regs.xpsr & nzcv };
+}
+
+test "csel matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("csel", name);
+    }
+}

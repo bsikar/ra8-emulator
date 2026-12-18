@@ -5,6 +5,8 @@
 //! block and the tests all name the same thing. Offsets are the HUM Ch 37
 //! register file, the same transcription the firmware's own driver uses.
 
+const std = @import("std");
+
 /// Where the controller sits and how much of it this tree models.
 pub const window = struct {
     pub const base: u32 = 0x4035_1000;
@@ -238,4 +240,23 @@ pub fn isPipeCtr(offset: u32) bool {
 /// one higher than the slot.
 pub fn pipeCtrIndex(offset: u32) u32 {
     return (offset - reg.pipectr) / window.word + 1;
+}
+
+const regs = @This();
+
+test "SUREQ is DCPCTR bit 14, not SQMON's bit 6" {
+    // HUM 37.2.24 DCPCTR: SUREQ b14, SUREQCLR b11, SQMON b6, CCPL b2.
+    try std.testing.expectEqual(@as(u16, 0x4000), regs.dcpctr.sureq);
+    try std.testing.expectEqual(@as(u16, 0x0800), regs.dcpctr.sureqclr);
+    try std.testing.expectEqual(@as(u16, 0x0004), regs.dcpctr.ccpl);
+}
+
+test "the bits the host driver writes into DCPCTR don't overlap" {
+    const d = regs.dcpctr;
+    const all = [_]u16{ d.pid_mask, d.ccpl, d.sureqclr, d.sureq, d.bsts };
+    for (all, 0..) |a, i| {
+        for (all[i + 1 ..]) |b| {
+            try std.testing.expectEqual(@as(u16, 0), a & b);
+        }
+    }
 }

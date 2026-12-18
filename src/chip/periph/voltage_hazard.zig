@@ -35,7 +35,11 @@
 //! of what the driver's eleven-step preamble claims. A run that never touches
 //! VSCR and never selects a PLL is silent here, and so is one that got the
 //! order right.
+const std = @import("std");
+
 const vscr = @import("vscr.zig");
+
+const chip_root = @import("../root.zig");
 
 /// What the run did about step 2, counted at the moment of each clock select.
 pub const Watch = struct {
@@ -65,3 +69,87 @@ pub const Watch = struct {
         if (self.voltage.range() == .high_voltage) self.brownouts +%= 1;
     }
 };
+
+const hazard = @This();
+
+const test_vscr = chip_root.periph.vscr;
+
+const prcr = chip_root.periph.prcr;
+
+const Fixture = struct {
+    protection: prcr.Prcr,
+    voltage: test_vscr.Unit,
+    watch: hazard.Watch,
+
+    fn init(self: *Fixture) void {
+        self.protection = prcr.Prcr.init();
+        self.voltage = test_vscr.Unit.init(&self.protection);
+        self.watch = hazard.Watch.init(&self.voltage);
+    }
+
+    fn unlock(self: *Fixture) void {
+        self.protection.write(prcr.win_base, 2, prcr.unlockWord(test_vscr.guard));
+    }
+
+    /// Step 2: drop the core out of the high-voltage range.
+    fn dropVoltage(self: *Fixture) void {
+        self.unlock();
+        self.voltage.write(test_vscr.win_base, 4, test_vscr.bit.vscm);
+    }
+};
+
+test "an untouched watch stays out of the report" {
+    var f: Fixture = undefined;
+    f.init();
+    try std.testing.expect(f.watch.quiet());
+    try std.testing.expectEqual(@as(u32, 0), f.watch.lifts);
+    try std.testing.expectEqual(@as(u32, 0), f.watch.brownouts);
+}
+
+test "a select that does not lift the core is not a hazard" {
+    var f: Fixture = undefined;
+    f.init();
+    f.watch.selecting(false);
+    f.watch.selecting(false);
+    try std.testing.expect(f.watch.quiet());
+    try std.testing.expectEqual(@as(u32, 0), f.watch.lifts);
+}
+
+test "a PLL select with the high-voltage range still selected is the brown-out" {
+    var f: Fixture = undefined;
+    f.init();
+    f.watch.selecting(true);
+    try std.testing.expect(!f.watch.quiet());
+    try std.testing.expectEqual(@as(u32, 1), f.watch.lifts);
+    try std.testing.expectEqual(@as(u32, 1), f.watch.brownouts);
+}
+
+test "the driver's order leaves the lift counted and the hazard clear" {
+    var f: Fixture = undefined;
+    f.init();
+    f.dropVoltage();
+    try std.testing.expectEqual(test_vscr.Range.not_high_voltage, f.voltage.range());
+    f.watch.selecting(true);
+    try std.testing.expectEqual(@as(u32, 1), f.watch.lifts);
+    try std.testing.expectEqual(@as(u32, 0), f.watch.brownouts);
+}
+
+test "the range is read at the instant of each select, not once" {
+    var f: Fixture = undefined;
+    f.init();
+    f.watch.selecting(true);
+    f.dropVoltage();
+    f.watch.selecting(true);
+    try std.testing.expectEqual(@as(u32, 2), f.watch.lifts);
+    try std.testing.expectEqual(@as(u32, 1), f.watch.brownouts);
+}
+
+test "a store VSCR never took leaves the core in the high-voltage range" {
+    var f: Fixture = undefined;
+    f.init();
+    // No unlock, so PRC0 is shut and the store is discarded.
+    f.voltage.write(test_vscr.win_base, 4, test_vscr.bit.vscm);
+    try std.testing.expectEqual(@as(u32, 1), f.voltage.dropped_locked);
+    f.watch.selecting(true);
+    try std.testing.expectEqual(@as(u32, 1), f.watch.brownouts);
+}

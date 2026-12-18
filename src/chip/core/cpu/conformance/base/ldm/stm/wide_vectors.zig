@@ -14,23 +14,26 @@ const std = @import("std");
 
 const vector = @import("../../../vector.zig");
 
+const chip_root = @import("../../../../../../root.zig");
+const fixture = @import("../../../../exception/test_ram.zig");
+
 /// RAM is 1 KiB at `ram_base`. Each word in it reads `pattern(address)`;
 /// R0 to R12 start as `fill + n`, LR as `fill + 14`, SP as `sp_in`, and Rn
 /// as In.base.
-pub const ram_base: u32 = 0x2000_0000;
-pub const ram_end: u32 = 0x2000_0400;
-pub const fill: u32 = 0x1000_0000;
-pub const sp_in: u32 = 0x2000_0300;
-pub const pc_in: u32 = 0x2000_0100;
+const ram_base: u32 = 0x2000_0000;
+const ram_end: u32 = 0x2000_0400;
+const fill: u32 = 0x1000_0000;
+const sp_in: u32 = 0x2000_0300;
+const pc_in: u32 = 0x2000_0100;
 const b: u32 = 0x2000_0200;
 
 /// The word RAM holds at `address` before the run; zero outside RAM.
-pub fn pattern(address: u32) u32 {
+fn pattern(address: u32) u32 {
     if (address < ram_base or address >= ram_end) return 0;
     return 0xC000_0001 + (address & 0xFFFF);
 }
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -38,12 +41,12 @@ pub const In = struct {
 };
 
 /// How the instruction ended.
-pub const Fault = enum { none, unmapped, unaligned, other };
+const Fault = enum { none, unmapped, unaligned, other };
 
 /// Whether the group claims the encoding, how it ended, R0 to R3, SP, LR,
 /// PC and the Thumb bit after, and the five words from eight below to eight
 /// above In.base (rounded down to a word).
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     fault: Fault = .none,
     r0: u32,
@@ -63,7 +66,7 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "ldm_stm_wide";
-pub const none: Out = .{
+const none: Out = .{
     .claimed = false,
     .r0 = 0,
     .r1 = 0,
@@ -124,7 +127,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return .{ .encoding = group, .name = name, .input = .{ .hw1 = hw1, .hw2 = hw2 }, .expect = none };
 }
 
-pub const all = loads ++ stores ++ unclaimed;
+const all = loads ++ stores ++ unclaimed;
 
 const loads = [_]V{
     v("ldm r0, {r1, r2}", 0xE890, 0x0006, .{ .r1 = 0xC000_0201, .r2 = 0xC000_0205 }),
@@ -187,3 +190,85 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+fn peek(ram: *fixture.Ram, address: u32) u32 {
+    if (address < vectors.ram_base or address >= vectors.ram_end) return 0;
+    return ram.word(address);
+}
+
+fn observe(cpu: *const Cpu, ram: *fixture.Ram, base: u32, ended: vectors.Fault) vectors.Out {
+    const at = base & ~@as(u32, 3);
+    return .{
+        .fault = ended,
+        .r0 = cpu.regs.get(0),
+        .r1 = cpu.regs.get(1),
+        .r2 = cpu.regs.get(2),
+        .r3 = cpu.regs.get(3),
+        .sp = cpu.regs.sp(),
+        .lr = cpu.regs.get(14),
+        .pc = cpu.regs.pc,
+        .thumb = cpu.regs.xpsr & cpu_ns.regs.xpsr_bits.thumb != 0,
+        .wm8 = peek(ram, at -% 8),
+        .wm4 = peek(ram, at -% 4),
+        .w0 = peek(ram, at),
+        .w4 = peek(ram, at +% 4),
+        .w8 = peek(ram, at +% 8),
+    };
+}
+
+fn faultOf(err: anyerror) vectors.Fault {
+    return switch (err) {
+        error.Unmapped => .unmapped,
+        error.Unaligned => .unaligned,
+        else => .other,
+    };
+}
+
+fn setUp(cpu: *Cpu, ram: *fixture.Ram, in: vectors.In) void {
+    var address = vectors.ram_base;
+    while (address < vectors.ram_end) : (address += 4) {
+        ram.putWord(address, vectors.pattern(address));
+    }
+    for (0..13) |n| {
+        cpu.regs.set(@intCast(n), vectors.fill + @as(u32, @intCast(n)));
+    }
+    cpu.regs.set(14, vectors.fill + 14);
+    cpu.regs.setSp(vectors.sp_in);
+    cpu.regs.pc = vectors.pc_in;
+    const rn: u4 = @intCast(in.hw1 & 0xF);
+    if (rn == 13) cpu.regs.setSp(in.base) else if (rn != 15) cpu.regs.set(rn, in.base);
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    var cpu: Cpu = .{ .bus = ram.view(), .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    setUp(&cpu, &ram, in);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = vectors.pc_in,
+        .hw1 = in.hw1,
+        .hw2 = in.hw2,
+        .size = @intCast(in.size),
+    };
+    const exec = cpu_ns.ops.ldm.stm.wide.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch |err| return observe(&cpu, &ram, in.base, faultOf(err));
+    return observe(&cpu, &ram, in.base, .none);
+}
+
+test "ldm_stm_wide matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("ldm_stm_wide", name);
+    }
+}
