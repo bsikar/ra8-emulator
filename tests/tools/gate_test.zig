@@ -140,3 +140,16 @@ test "pubAfterTestDivider flags top-level pub declarations below divider" {
     ;
     try std.testing.expectEqual(@as(?usize, 5), gate.pubAfterTestDivider(src));
 }
+
+test "non-strict test divider markers are ignored" {
+    const src =
+        \\pub fn ok() void {}
+        \\  // --- tests ---
+        \\// --- tests --- 
+        \\// --- tests --- extra
+        \\pub fn still_counted() void {}
+        \\
+    ;
+    try std.testing.expectEqual(@as(usize, 5), gate.countProductionLines(src));
+    try std.testing.expect(gate.pubAfterTestDivider(src) == null);
+}

@@ -37,7 +37,7 @@ const TestLine = enum { none, single, open };
 const test_divider = "// --- tests ---";
 
 fn isTestDivider(line: []const u8) bool {
-    return std.mem.eql(u8, std.mem.trimEnd(u8, line, " \r"), test_divider);
+    return std.mem.eql(u8, std.mem.trimEnd(u8, line, "\r"), test_divider);
 }
 
 fn isBlankLine(line: []const u8) bool {

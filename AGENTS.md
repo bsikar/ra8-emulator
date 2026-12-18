@@ -103,8 +103,11 @@ Single-module unit tests live inline in `test "..."` blocks at the bottom of
 their matching `src/` source file (with private visibility kept private) and
 are discovered through each module's `root.zig` (`ra8_*_unit_tests`,
 `ra8_cli_unit_tests`). `tools/gate.zig` excludes top-level `test` blocks, blank lines between them,
-and private test-only helpers below a `// --- tests ---` divider (never `pub`)
+and private test-only helpers below a strict column-0 `// --- tests ---` marker
+(exact line, no leading/trailing spaces or extra text; never `pub` below it)
 from the 400-line production cap while still enforcing the 80-line function cap.
+`tools/lint/line_width.zig` also skips the 120-column line-length check below
+the strict `// --- tests ---` marker.
 
 Cross-module integration, fixture, and `test_paths` tests remain under `tests/`
 and are collected by `tests/all.zig` (`ra8_tests`) and `tests/all_host.zig`

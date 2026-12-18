@@ -27,6 +27,7 @@ fn run(
     var offset: usize = 0;
     while (lines.next()) |raw| {
         const line = std.mem.trimEnd(u8, raw, "\r");
+        if (std.mem.eql(u8, line, "// --- tests ---")) break;
         const columns = std.unicode.utf8CountCodepoints(line) catch line.len;
         if (columns > config.max_columns) {
             try problems.append(allocator, .{
