@@ -21,6 +21,8 @@
 //! the next place to look is the engine side; a number near the 368 missing
 //! says the write-one-to-set lane is the hole.
 
+const std = @import("std");
+
 /// Stores that took a standing PendSV pend down.
 pub const Cleared = struct {
     /// Stores into ICSR that found the bit up and did not carry it along.
@@ -65,3 +67,58 @@ pub const Cleared = struct {
         return self.count -| self.asked;
     }
 };
+
+const pend_clear = @This();
+
+test "a fresh counter is quiet" {
+    const cleared = pend_clear.Cleared{};
+    try std.testing.expect(cleared.quiet());
+    try std.testing.expectEqual(@as(usize, 0), cleared.silent());
+}
+
+test "the first store places the address and is not counted as elsewhere" {
+    var cleared = pend_clear.Cleared{};
+    cleared.record(0x0200_54D0, 0, false);
+    try std.testing.expect(!cleared.quiet());
+    try std.testing.expectEqual(@as(usize, 1), cleared.count);
+    try std.testing.expectEqual(@as(u32, 0x0200_54D0), cleared.first_at);
+    try std.testing.expectEqual(@as(usize, 0), cleared.elsewhere);
+}
+
+test "a repeat of the same address is not elsewhere" {
+    var cleared = pend_clear.Cleared{};
+    cleared.record(0x0200_54D0, 0, false);
+    cleared.record(0x0200_54D0, 0, false);
+    try std.testing.expectEqual(@as(usize, 2), cleared.count);
+    try std.testing.expectEqual(@as(usize, 0), cleared.elsewhere);
+}
+
+test "a different address is counted as elsewhere" {
+    var cleared = pend_clear.Cleared{};
+    cleared.record(0x0200_54D0, 0, false);
+    cleared.record(0x0200_6BF8, 0, false);
+    try std.testing.expectEqual(@as(usize, 1), cleared.elsewhere);
+}
+
+test "a store inside a handler is told apart from a thread-mode one" {
+    var cleared = pend_clear.Cleared{};
+    cleared.record(0x0200_54D0, 0, false);
+    cleared.record(0x0200_54D0, 14, false);
+    try std.testing.expectEqual(@as(usize, 1), cleared.in_handler);
+}
+
+test "a store naming PENDSVCLR asked for the clear and is not silent" {
+    var cleared = pend_clear.Cleared{};
+    cleared.record(0x0200_54D0, 0, true);
+    try std.testing.expectEqual(@as(usize, 1), cleared.asked);
+    try std.testing.expectEqual(@as(usize, 0), cleared.silent());
+}
+
+test "silent counts only the stores that never named the clear bit" {
+    var cleared = pend_clear.Cleared{};
+    cleared.record(0x0200_54D0, 0, true);
+    cleared.record(0x0200_54D0, 0, false);
+    cleared.record(0x0200_54D0, 0, false);
+    try std.testing.expectEqual(@as(usize, 3), cleared.count);
+    try std.testing.expectEqual(@as(usize, 2), cleared.silent());
+}

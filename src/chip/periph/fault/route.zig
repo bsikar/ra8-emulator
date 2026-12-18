@@ -15,6 +15,8 @@
 //!                      (DDI0553 D1.2.10)
 //!   HFSR  0xE000_ED2C  FORCED [30]  (DDI0553 D1.2.12)
 
+const std = @import("std");
+
 const status = @import("status.zig");
 
 pub const Fault = status.Fault;
@@ -68,4 +70,54 @@ pub fn route(fault: Fault, shcsr: u32, shpr1: u32, running: ?u8) Taken {
         return .{ .number = exception(fault), .priority = own, .escalated = false };
     }
     return .{ .number = hard_fault, .priority = hard_fault_priority, .escalated = true };
+}
+
+const test_route = @This();
+
+const all_enabled: u32 = (1 << 16) | (1 << 17) | (1 << 18);
+
+/// MemManage at 0x20, BusFault at 0x40, UsageFault at 0x60.
+const test_shpr1: u32 = 0x0060_4020;
+
+test "each configurable fault has its own vector, enable and priority byte" {
+    try std.testing.expectEqual(@as(u16, 4), test_route.exception(.mem_manage));
+    try std.testing.expectEqual(@as(u16, 5), test_route.exception(.bus_fault));
+    try std.testing.expectEqual(@as(u16, 6), test_route.exception(.usage_fault));
+    try std.testing.expectEqual(@as(u32, 1 << 16), test_route.enable(.mem_manage));
+    try std.testing.expectEqual(@as(u32, 1 << 17), test_route.enable(.bus_fault));
+    try std.testing.expectEqual(@as(u32, 1 << 18), test_route.enable(.usage_fault));
+    try std.testing.expectEqual(@as(u8, 0x20), test_route.priority(.mem_manage, test_shpr1));
+    try std.testing.expectEqual(@as(u8, 0x40), test_route.priority(.bus_fault, test_shpr1));
+    try std.testing.expectEqual(@as(u8, 0x60), test_route.priority(.usage_fault, test_shpr1));
+}
+
+test "an enabled fault takes its own vector at its own priority" {
+    const taken = test_route.route(.bus_fault, all_enabled, test_shpr1, null);
+    try std.testing.expectEqual(@as(u16, 5), taken.number);
+    try std.testing.expectEqual(@as(u8, 0x40), taken.priority);
+    try std.testing.expect(!taken.escalated);
+}
+
+test "a disabled fault escalates to HardFault" {
+    // UsageFault's enable is the one left clear.
+    const taken = test_route.route(.usage_fault, (1 << 16) | (1 << 17), test_shpr1, null);
+    try std.testing.expectEqual(test_route.hard_fault, taken.number);
+    try std.testing.expectEqual(test_route.hard_fault_priority, taken.priority);
+    try std.testing.expect(taken.escalated);
+}
+
+test "each enable gates only its own fault" {
+    try std.testing.expect(!test_route.route(.mem_manage, 1 << 16, test_shpr1, null).escalated);
+    try std.testing.expect(test_route.route(.bus_fault, 1 << 16, test_shpr1, null).escalated);
+    try std.testing.expect(test_route.route(.usage_fault, 1 << 17, test_shpr1, null).escalated);
+}
+
+test "a fault no more urgent than what is running escalates" {
+    // Running at 0x40: BusFault (0x40) cannot preempt its equal, UsageFault
+    // (0x60) is lower, MemManage (0x20) is above and is taken.
+    try std.testing.expect(test_route.route(.bus_fault, all_enabled, test_shpr1, 0x40).escalated);
+    try std.testing.expect(test_route.route(.usage_fault, all_enabled, test_shpr1, 0x40).escalated);
+    const taken = test_route.route(.mem_manage, all_enabled, test_shpr1, 0x40);
+    try std.testing.expect(!taken.escalated);
+    try std.testing.expectEqual(@as(u16, 4), taken.number);
 }

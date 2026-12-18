@@ -3,6 +3,8 @@
 //! one link before it can authorize a root, owner, lock or kept marker.
 const std = @import("std");
 
+const fixture = @import("test_fixture.zig");
+const layout = @import("layout.zig");
 const name = @import("name.zig");
 
 pub fn open(io: std.Io, dir: std.Io.Dir, leaf: []const u8, mode: std.Io.Dir.OpenFileOptions.Mode) !std.Io.File {
@@ -86,4 +88,80 @@ pub fn ensureTag(io: std.Io, dir: std.Io.Dir, leaf: []const u8, text: []const u8
         if (try file.readPositionalAll(io, actual, 0) != actual.len) return error.BadMetadata;
         if (!std.mem.eql(u8, prefix, actual)) return error.BadMetadata;
     };
+}
+
+const metadata = @This();
+
+const sentinel = "owned outside bytes";
+const leaves = [_][]const u8{
+    layout.root.marker,
+    layout.root.tag,
+    layout.root.gate,
+    layout.files.owner,
+    layout.files.lock,
+    layout.files.incomplete,
+    layout.files.kept,
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.lease",
+};
+
+fn unchanged(f: *fixture.Fixture) !void {
+    var buffer: [64]u8 = undefined;
+    try std.testing.expectEqualStrings(sentinel, try f.tmp.dir.readFile(fixture.io, "sentinel", &buffer));
+}
+
+fn matrix(f: *fixture.Fixture) !std.Io.Dir {
+    try f.tmp.dir.writeFile(fixture.io, .{ .sub_path = "sentinel", .data = sentinel });
+    try f.tmp.dir.createDir(fixture.io, "metadata-matrix", layout.directory_permissions);
+    return f.tmp.dir.openDir(fixture.io, "metadata-matrix", .{});
+}
+
+test "host lifecycle every metadata leaf refuses directories and preserves exclusive bytes" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var dir = try matrix(&f);
+    defer dir.close(fixture.io);
+    for (leaves) |leaf| {
+        try dir.createDir(fixture.io, leaf, layout.directory_permissions);
+        try std.testing.expectError(error.OutsideRoot, metadata.ensure(fixture.io, dir, leaf, "new"));
+        try dir.deleteDir(fixture.io, leaf);
+        try metadata.ensure(fixture.io, dir, leaf, "original");
+        const before = try dir.statFile(fixture.io, leaf, .{});
+        try metadata.ensure(fixture.io, dir, leaf, "original");
+        try std.testing.expectEqual(before.inode, (try dir.statFile(fixture.io, leaf, .{})).inode);
+        try std.testing.expectError(error.BadMetadata, metadata.ensure(fixture.io, dir, leaf, "new"));
+        try metadata.expect(fixture.io, dir, leaf, "original");
+    }
+    try unchanged(&f);
+}
+
+test "host lifecycle every metadata leaf refuses hardlinks to an owned outside sentinel" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var dir = try matrix(&f);
+    defer dir.close(fixture.io);
+    for (leaves) |leaf| {
+        try f.hardLink("sentinel", dir, leaf);
+        try std.testing.expectError(error.OutsideRoot, metadata.ensure(fixture.io, dir, leaf, "new"));
+        try std.testing.expectError(error.OutsideRoot, metadata.open(fixture.io, dir, leaf, .read_write));
+        try unchanged(&f);
+        try dir.deleteFile(fixture.io, leaf);
+    }
+}
+
+test "host lifecycle every metadata leaf refuses symlinks and dangling links without outside writes" {
+    // Exercise the actual host capability. No privilege changes or
+    // automatic unsupported-platform skip hides a missing refusal proof.
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var dir = try matrix(&f);
+    defer dir.close(fixture.io);
+    for (leaves) |leaf| {
+        for ([_][]const u8{ "../sentinel", "../missing-sentinel" }) |target| {
+            try fixture.symLink(dir, target, leaf);
+            try std.testing.expectError(error.OutsideRoot, metadata.ensure(fixture.io, dir, leaf, "new"));
+            try unchanged(&f);
+            try std.testing.expectError(error.FileNotFound, f.tmp.dir.access(fixture.io, "missing-sentinel", .{}));
+            try dir.deleteFile(fixture.io, leaf);
+        }
+    }
 }

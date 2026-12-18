@@ -5,9 +5,11 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
+const fixture = @import("test_fixture.zig");
 const name = @import("name.zig");
 const paths = @import("paths.zig");
 const Session = @import("session.zig").Session;
+const test_session = @import("session.zig");
 const win32 = @import("../win32.zig");
 
 pub const Area = enum { frames, scratch };
@@ -67,4 +69,25 @@ fn present(session: *const Session, area: Area, leaf: []const u8) bool {
     const sub = std.fmt.bufPrint(&buffer, "{s}/{s}", .{ @tagName(area), leaf }) catch return false;
     session.dir.access(session.base.io, sub, .{}) catch return false;
     return true;
+}
+
+const scratch = @This();
+
+test "host lifecycle scratch and frames disappear on close while their handles remain usable" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('3');
+    for ([_]scratch.Area{ .scratch, .frames }) |area| {
+        const file = try scratch.open(&sess, area, "cache-1");
+        try file.writePositionalAll(fixture.io, "temporary", 0);
+        var buffer: [9]u8 = undefined;
+        try std.testing.expectEqual(@as(usize, 9), try file.readPositionalAll(fixture.io, &buffer, 0));
+        try std.testing.expectEqualStrings("temporary", &buffer);
+        file.close(fixture.io);
+        var dir = try sess.dir.openDir(fixture.io, @tagName(area), .{});
+        try std.testing.expectError(error.FileNotFound, dir.access(fixture.io, "cache-1", .{}));
+        dir.close(fixture.io);
+    }
+    try std.testing.expectError(error.BadName, scratch.open(&sess, .scratch, "../escape"));
+    try std.testing.expectEqual(test_session.Outcome.deleted, try sess.close(null, .stay));
 }

@@ -3,6 +3,8 @@
 //! Its own file rather than another section of report.zig for the reason
 //! AGENTS.md gives: report.zig had grown past the gate's 400 lines, and the
 //! watchdog's account of itself is one thing a reader looks for on its own.
+const std = @import("std");
+
 const Board = @import("ra8_board").board.Board;
 const clocks = @import("ra8_chip").periph.clocks;
 const Writer = @import("../report.zig").Writer;
@@ -72,9 +74,32 @@ pub fn cadence(refreshes: u32, timebase: clocks.Clocks, out: Writer) !void {
 /// has no answer: a run that never refreshed has no cadence, and a run whose
 /// SysTick never ran has no period to count in. Separate from the printing
 /// so the arithmetic can be pinned on its own, the way report_dma's tally is.
-pub fn everyPeriods(refreshes: u32, ticks: u64) ?f64 {
+fn everyPeriods(refreshes: u32, ticks: u64) ?f64 {
     if (refreshes == 0 or ticks == 0) return null;
     const periods: f64 = @floatFromInt(ticks);
     const count: f64 = @floatFromInt(refreshes);
     return periods / count;
+}
+
+test "a run that never refreshed has no cadence" {
+    try std.testing.expectEqual(@as(?f64, null), everyPeriods(0, 200));
+}
+
+test "a run whose SysTick never ran has no cadence, rather than dividing by zero" {
+    try std.testing.expectEqual(@as(?f64, null), everyPeriods(5, 0));
+}
+
+test "the wdt_supervisor_demo reading is one refresh every 0.7 periods" {
+    const every = everyPeriods(296, 200).?;
+    try std.testing.expect(every > 0.67 and every < 0.68);
+}
+
+test "the cadence the firmware asks for reads as one every 50 periods" {
+    const every = everyPeriods(4, 200).?;
+    try std.testing.expectEqual(@as(f64, 50.0), every);
+}
+
+test "a single refresh spans the whole run" {
+    const every = everyPeriods(1, 200).?;
+    try std.testing.expectEqual(@as(f64, 200.0), every);
 }

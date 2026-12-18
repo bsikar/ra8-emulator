@@ -5,6 +5,8 @@ const flag = @import("../../../fpu/case.zig").flag;
 const Out = @import("../vectors.zig").Out;
 const vector = @import("../../../conformance/vector.zig");
 
+const chip_root = @import("../../../../../root.zig");
+
 pub const Dir = enum { to_half, from_half };
 
 pub const Operands = struct {
@@ -79,3 +81,24 @@ pub const claimed = [_][]const u8{
 };
 
 pub const covered = vector.encodingsOf(Operands, Out, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const float_cvt = chip_root.core.cpu.mve.float.cvt;
+
+const test_vectors = @This();
+
+const test_Out = chip_root.core.cpu.mve.float.vectors.Out;
+
+fn run(in: test_vectors.Operands) test_Out {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{ .ahp = in.ahp };
+    const q = switch (in.dir) {
+        .to_half => float_cvt.toHalf(in.d, in.m, in.top, in.mask, &fpscr),
+        .from_half => float_cvt.fromHalf(in.d, in.m, in.top, in.mask, &fpscr),
+    };
+    return .{ .q = q, .flags = chip_root.core.cpu.fpu.case.flagsOf(fpscr) };
+}
+
+test "MVE VCVTB and VCVTT match the pseudocode" {
+    try test_vector.expectAll(test_vectors.Operands, test_Out, run, &test_vectors.vectors);
+}

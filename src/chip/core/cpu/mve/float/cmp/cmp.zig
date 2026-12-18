@@ -9,7 +9,11 @@
 //! signal for any NaN. As QEMU's DO_VCMP_FP does, a lane is compared when
 //! any of its bytes is predicated, its flags count only when its first
 //! byte is, and the result is masked with the predicate.
+const std = @import("std");
+
 const fpu = @import("../../../fpu/all.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 const Fpscr = fpu.fpscr.Fpscr;
 const format = fpu.format;
@@ -65,4 +69,29 @@ fn holds(cond: Cond, flags: u4) bool {
         .gt => gt,
         .le => !gt,
     };
+}
+
+const float_cmp = @This();
+
+test "a lane runs when any byte is predicated, then the mask clips its bytes" {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const ones: u128 = 0x3F800000_3F800000_3F800000_3F800000;
+    try std.testing.expectEqual(@as(u16, 0x3C3C), float_cmp.compare(ones, ones, .word, .eq, 0x3C3C, &fpscr));
+}
+
+test "a NaN lane predicated past its first byte raises no flags" {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    try std.testing.expectEqual(@as(u16, 0x0000), float_cmp.compare(0x7FC00000, 0, .word, .ge, 0x000E, &fpscr));
+    try std.testing.expectEqual(@as(u1, 0), fpscr.ioc);
+}
+
+test "a compare raises nothing for an inactive NaN lane" {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const n: u128 = 0x7F800001_00000000_00000000_00000000;
+    try std.testing.expectEqual(@as(u16, 0x0FFF), float_cmp.compare(n, 0, .word, .ge, 0x0FFF, &fpscr));
+    try std.testing.expectEqual(@as(u1, 0), fpscr.ioc);
+}
+
+test {
+    _ = vectors;
 }

@@ -6,7 +6,11 @@
 //! over anything, or anything over infinity, is a zero. The sign of every
 //! infinity and zero is the XOR of the operand signs. Everything else is the
 //! quotient, rounded once by FPRound.
+const std = @import("std");
+
 const format = @import("../format.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const Format = format.Format;
 const Real = format.Real;
@@ -54,4 +58,42 @@ pub fn quotient(x: Real, y: Real) Real {
         .mant = q | @intFromBool(r != 0),
         .exp = x.exp - y.exp - @as(i32, shift),
     };
+}
+
+const test_div = @This();
+
+const test_format = chip_root.core.cpu.fpu.format;
+
+const test_Fpscr = chip_root.core.cpu.fpu.fpscr.Fpscr;
+
+test "an exact quotient has no sticky bit" {
+    const q = test_div.quotient(.{ .sign = 0, .mant = 6, .exp = 0 }, .{ .sign = 1, .mant = 3, .exp = 0 });
+    try std.testing.expectEqual(@as(u1, 1), q.sign);
+    // 6 has 3 bits, so it shifts by 127 - 3 = 124 and 6 / 3 leaves 2 << 124.
+    try std.testing.expectEqual(@as(u128, 1) << 125, q.mant);
+    try std.testing.expectEqual(@as(i32, -124), q.exp);
+}
+
+test "a remainder sets the lowest quotient bit" {
+    const q = test_div.quotient(.{ .sign = 0, .mant = 1, .exp = 0 }, .{ .sign = 0, .mant = 3, .exp = 0 });
+    try std.testing.expectEqual(@as(u128, 1), q.mant & 1);
+    try std.testing.expect(q.mant >> 120 != 0);
+}
+
+test "a full-width dividend over a one-bit divisor still fits" {
+    const q = test_div.quotient(.{ .sign = 0, .mant = (1 << 53) - 1, .exp = 0 }, .{ .sign = 0, .mant = 1, .exp = 0 });
+    try std.testing.expectEqual(@as(u8, 127), 128 - @as(u8, @clz(q.mant)));
+}
+
+test "infinity over zero is infinity without DZC" {
+    var fpscr = test_Fpscr{};
+    try std.testing.expectEqual(
+        @as(u32, 0xFF80_0000),
+        test_div.div(test_format.single, 0x7F80_0000, 0x8000_0000, &fpscr),
+    );
+    try std.testing.expectEqual(test_Fpscr{}, fpscr);
+}
+
+test {
+    _ = vectors;
 }

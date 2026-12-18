@@ -4,7 +4,11 @@
 //! saturation at both ends (IOC, not IXC), negative values into an
 //! unsigned result, infinities, NaNs, denormals with and without FZ, and
 //! integers that need rounding to fit a float.
+const std = @import("std");
+
 const defs = @import("int_types.zig");
+
+const chip_root = @import("../../../root.zig");
 
 const case = defs.case;
 const vector = defs.vector;
@@ -63,3 +67,60 @@ pub const covered = vector.encodingsOf(case.Fixed(u32), case.Result(u32), &from_
     vector.encodingsOf(case.Fixed(u64), case.Result(u32), &from_double) ++
     vector.encodingsOf(case.Fixed(u32), case.Result(u32), &to_single) ++
     vector.encodingsOf(case.Fixed(u32), case.Result(u64), &to_double);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const fpu = chip_root.core.cpu.fpu;
+
+const test_case = fpu.case;
+
+const vectors = fpu.int_vectors;
+
+const single = fpu.format.single;
+
+const double = fpu.format.double;
+
+fn fromSingle(in: test_case.Fixed(u32)) test_case.Result(u32) {
+    var fpscr = in.fpscr();
+    const bits = fpu.to_int.toFixed(single, in.a, 0, in.unsigned, in.mode, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn fromDouble(in: test_case.Fixed(u64)) test_case.Result(u32) {
+    var fpscr = in.fpscr();
+    const bits = fpu.to_int.toFixed(double, in.a, 0, in.unsigned, in.mode, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn toSingle(in: test_case.Fixed(u32)) test_case.Result(u32) {
+    var fpscr = in.fpscr();
+    const bits = fpu.from_int.fromFixed(single, in.a, 0, in.unsigned, in.mode, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn toDouble(in: test_case.Fixed(u32)) test_case.Result(u64) {
+    var fpscr = in.fpscr();
+    const bits = fpu.from_int.fromFixed(double, in.a, 0, in.unsigned, in.mode, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+test "VCVT/VCVTR from F32 to an integer match FPToFixed" {
+    try test_vector.expectAll(test_case.Fixed(u32), test_case.Result(u32), fromSingle, &vectors.from_single);
+}
+
+test "VCVT/VCVTR from F64 to an integer match FPToFixed" {
+    try test_vector.expectAll(test_case.Fixed(u64), test_case.Result(u32), fromDouble, &vectors.from_double);
+}
+
+test "VCVT from an integer to F32 matches FixedToFP" {
+    try test_vector.expectAll(test_case.Fixed(u32), test_case.Result(u32), toSingle, &vectors.to_single);
+}
+
+test "VCVT from an integer to F64 matches FixedToFP" {
+    try test_vector.expectAll(test_case.Fixed(u32), test_case.Result(u64), toDouble, &vectors.to_double);
+}
+
+test "every vector is counted in covered" {
+    const n = vectors.from_single.len + vectors.from_double.len + vectors.to_single.len + vectors.to_double.len;
+    try std.testing.expectEqual(n, vectors.covered.len);
+}

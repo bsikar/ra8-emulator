@@ -35,3 +35,54 @@ pub fn one(target: anytype, line: []const u8, out: anytype, echo: bool) !session
     if (echo) try out.print("{s}{s}\n", .{ prompt, std.mem.trim(u8, line, " \t\r") });
     return target.apply(command, out);
 }
+
+const test_self = @This();
+
+const test_script = test_self;
+
+/// Answers each command with its name, the way a session answers with
+/// what happened; `quit` ends the script.
+const Echo = struct {
+    pub fn apply(_: *Echo, command: commands.Command, out: anytype) !session.Outcome {
+        try out.print("did {s}\n", .{@tagName(command)});
+        return if (command == .quit) .quit else .more;
+    }
+};
+
+test "a script echoes each command, reports a bad line and stops at quit" {
+    var target: Echo = .{};
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    const text =
+        \\# walk the nops
+        \\step
+        \\
+        \\  step   # the second
+        \\jump 0
+        \\quit
+        \\step
+    ;
+    try std.testing.expectEqual(session.Outcome.quit, try test_script.play(&target, text, &out.writer, true));
+    try std.testing.expectEqualStrings(
+        \\(ra8) step
+        \\did step
+        \\(ra8) step   # the second
+        \\did step
+        \\(ra8) jump 0
+        \\error: UnknownCommand
+        \\(ra8) quit
+        \\did quit
+        \\
+    , out.written());
+}
+
+test "without echo only the answers are printed, and a script may end without quit" {
+    var target: Echo = .{};
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try std.testing.expectEqual(
+        session.Outcome.more,
+        try test_script.play(&target, "step\nstep\n", &out.writer, false),
+    );
+    try std.testing.expectEqualStrings("did step\ndid step\n", out.written());
+}

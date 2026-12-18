@@ -17,6 +17,8 @@ const external_backing = @import("../external/backing.zig");
 const fields = @import("ra8_snapshot").fields;
 const file = @import("ra8_snapshot").file;
 const machine_memory = @import("ra8_chip").core.machine.memory;
+const memmap = @import("ra8_chip").core.memmap;
+const nor_flash = @import("ra8_components").nor_flash;
 const store_mod = @import("ra8_chip").core.cpu.memory.store;
 
 pub const Store = store_mod.Store;
@@ -378,7 +380,7 @@ fn regionCount(store: *const Store) u32 {
 }
 
 /// Tests every byte, including unaligned input and a partial final block.
-pub fn zero(bytes: []const u8) bool {
+fn zero(bytes: []const u8) bool {
     var at: usize = 0;
     while (bytes.len - at >= 32) : (at += 32) {
         const block: @Vector(32, u8) = bytes[at..][0..32].*;
@@ -392,4 +394,309 @@ fn int(payload: []const u8, at: *usize) Error!u32 {
     const value = std.mem.readInt(u32, payload[at.*..][0..4], .little);
     at.* += 4;
     return value;
+}
+
+// --- tests ---
+
+test "zero page detection covers unaligned input, tails and every nonzero position" {
+    var buf: [page + 33]u8 = @splat(0);
+    for (0..32) |offset| {
+        for (0..101) |which| {
+            const len: usize = switch (which) {
+                0...95 => which,
+                96 => 127,
+                97 => 128,
+                98 => page - 1,
+                99 => page,
+                else => page + 1,
+            };
+            const bytes = buf[offset..][0..len];
+            try std.testing.expect(zero(bytes));
+            for (0..len) |at| {
+                bytes[at] = @as(u8, 1) << @intCast(at % 8);
+                try std.testing.expect(!zero(bytes));
+                bytes[at] = 0;
+            }
+            @memset(bytes, 0xff);
+            try std.testing.expectEqual(len == 0, zero(bytes));
+            @memset(bytes, 0);
+        }
+    }
+}
+
+const test_window_base: u32 = 0x9000_0000;
+
+fn testPut(store: *Store, address: u32, text: []const u8) void {
+    store.write(.none, address, text) catch |err| @panic(@errorName(err));
+}
+
+fn testSnapshot(store: *const Store, list: *std.Io.Writer.Allocating) !void {
+    try file.writeHeader(&list.writer);
+    try save(store, &list.writer);
+}
+
+fn testRestore(bytes: []const u8) !Store {
+    var store = try Store.init(null);
+    errdefer store.deinit();
+    const section = (try file.Reader.find(bytes, .memory)).?;
+    try load(&store, section.payload);
+    return store;
+}
+
+// Independent format oracle: builds page records before their region header,
+// rather than sharing the production sizing/counting pass or zero helper.
+fn testLegacyRegion(base: u32, bytes: []const u8, writer: *std.Io.Writer) !void {
+    var pages = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer pages.deinit();
+    var count: u32 = 0;
+    var offset: usize = 0;
+    while (offset < bytes.len) : (offset += page) {
+        const chunk = bytes[offset..@min(offset + page, bytes.len)];
+        if (std.mem.allEqual(u8, chunk, 0)) continue;
+        try pages.writer.writeInt(u32, @intCast(offset), .little);
+        try pages.writer.writeAll(chunk);
+        count += 1;
+    }
+    try writer.writeInt(u32, base, .little);
+    try writer.writeInt(u32, @intCast(bytes.len), .little);
+    try writer.writeInt(u32, count, .little);
+    try writer.writeAll(pages.written());
+}
+
+fn testExpectLegacyEncoding(store: *const Store, kind: file.Kind) !void {
+    var payload = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer payload.deinit();
+    var count: u32 = @intFromBool(store.owns_port);
+    for (store.owned) |owned| {
+        count += @intFromBool(owned);
+    }
+    for (store.extra.windows) |held| {
+        count += @intFromBool(held != null);
+    }
+    try payload.writer.writeInt(u32, count, .little);
+    for (store.map_desc.regions, 0..) |entry, index| {
+        if (store.owned[index]) try testLegacyRegion(entry.base, store.pages[index].?, &payload.writer);
+    }
+    if (store.owns_port) try testLegacyRegion(memmap.sdram_base, store.region(memmap.sdram_base).?, &payload.writer);
+    for (store.extra.windows) |held| {
+        if (held) |window| try testLegacyRegion(window.base, window.bytes, &payload.writer);
+    }
+    const state: FabricState = if (external_backing.fabricOf(store)) |fabric| fabric.state() else null;
+    try fields.write(&payload.writer, state);
+    var expected = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer expected.deinit();
+    try file.writeSectionHeader(&expected.writer, kind, payload.written().len);
+    try expected.writer.writeAll(payload.written());
+    var actual = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer actual.deinit();
+    try saveAs(store, kind, &actual.writer);
+    try std.testing.expectEqualSlices(u8, expected.written(), actual.written());
+}
+
+test "saved memory bytes match the legacy format across sparse owned and borrowed regions" {
+    var first = try Store.init(null);
+    defer first.deinit();
+    try first.map(test_window_base, page + 17);
+    try first.map(test_window_base + 0x10000, 1);
+    for (first.map_desc.regions, 0..) |entry, index| {
+        if (!first.owned[index]) continue;
+        testPut(&first, entry.base, "first");
+        const bytes = first.pages[index].?;
+        bytes[bytes.len - 1] = 0xa5;
+    }
+    testPut(&first, test_window_base + page + 16, "x");
+    try testExpectLegacyEncoding(&first, .memory);
+    // A later save recomputes counts, including a now-zero first page and
+    // a newly nonzero, one-byte window; no count survives between calls.
+    @memset(first.pages[0].?[0..page], 0);
+    testPut(&first, test_window_base + 0x10000, "y");
+    try testExpectLegacyEncoding(&first, .memory);
+    var second = try Store.init(&first);
+    defer second.deinit();
+    testPut(&second, memmap.mram_base + page, "private");
+    try testExpectLegacyEncoding(&second, .second_memory);
+}
+
+test "saved memory bytes match the legacy format with external SDRAM and fabric state" {
+    var config = external.Config{};
+    config.ospi.size = 1024 * 1024;
+    config.sdram.size = 1024 * 1024;
+    var flash = nor_flash.Flash.init(std.testing.allocator);
+    defer flash.deinit();
+    var store = try Store.init(null);
+    defer store.deinit();
+    var ext: external_backing.Backing = undefined;
+    const layout = try testFabricStore(config, &flash, &ext, &store);
+    defer ext.deinit();
+    testPut(&store, memmap.sdram_base + config.sdram.size - 1, "x");
+    ext.fabric.note(.dmac, layout.locate(memmap.sdram_base + 64, 4).?, .write, 4);
+    try testExpectLegacyEncoding(&store, .memory);
+}
+
+test "every region and a mapped window come back byte-identical" {
+    var first = try Store.init(null);
+    defer first.deinit();
+    try first.map(test_window_base, 0x2000);
+    testPut(&first, memmap.mram_base + 0x10, "flash");
+    testPut(&first, memmap.sram_base + 0x1234, "sram");
+    testPut(&first, memmap.sdram_end - 4, "end!");
+    testPut(&first, test_window_base + 0x1ffc, "win!");
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try testSnapshot(&first, &list);
+    var second = try testRestore(list.written());
+    defer second.deinit();
+    for (memmap.ram) |entry| {
+        try std.testing.expectEqualSlices(u8, first.region(entry.base).?, second.region(entry.base).?);
+    }
+    try std.testing.expectEqualSlices(
+        u8,
+        first.span(test_window_base, 0x2000).?,
+        second.span(test_window_base, 0x2000).?,
+    );
+    try std.testing.expectEqualStrings("sram", second.span(memmap.ns_sram_base + 0x1234, 4).?);
+}
+
+test "only non-zero pages are written" {
+    var store = try Store.init(null);
+    defer store.deinit();
+    testPut(&store, memmap.sram_base, "x");
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try testSnapshot(&store, &list);
+    try std.testing.expect(list.written().len < 2 * page);
+}
+
+test "external fabric counters and pending contention survive a snapshot" {
+    var config = external.Config{};
+    config.ospi.size = 1024 * 1024;
+    config.sdram.size = 1024 * 1024;
+    const layout = try external.Layout.init(config);
+    var flash1 = nor_flash.Flash.init(std.testing.allocator);
+    defer flash1.deinit();
+    var first = try Store.init(null);
+    defer first.deinit();
+    var external1 = try external_backing.Backing.init(layout, flash1.window());
+    defer external1.deinit();
+    first.attachExternal(external1.port());
+    external1.fabric.note(.cpu0, layout.locate(0x6800_0040, 4).?, .read, 4);
+    external1.fabric.note(.dmac, layout.locate(0x6800_0060, 4).?, .write, 4);
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try testSnapshot(&first, &list);
+
+    var flash2 = nor_flash.Flash.init(std.testing.allocator);
+    defer flash2.deinit();
+    var second = try Store.init(null);
+    defer second.deinit();
+    var external2 = try external_backing.Backing.init(layout, flash2.window());
+    defer external2.deinit();
+    second.attachExternal(external2.port());
+    const section = (try file.Reader.find(list.written(), .memory)).?;
+    try load(&second, section.payload);
+    const counters = external2.fabric.counters(.sdram, 0);
+    try std.testing.expectEqual(@as(u64, 4), counters.bytes_read);
+    try std.testing.expect(external2.fabric.takePending(.cpu0) != 0);
+    try std.testing.expect(external2.fabric.takePending(.dmac) != 0);
+
+    var changed = config;
+    changed.sdram.width = 16;
+    var flash3 = nor_flash.Flash.init(std.testing.allocator);
+    defer flash3.deinit();
+    var mismatched = try Store.init(null);
+    defer mismatched.deinit();
+    var external3 = try external_backing.Backing.init(try external.Layout.init(changed), flash3.window());
+    defer external3.deinit();
+    mismatched.attachExternal(external3.port());
+    try std.testing.expectError(error.LayoutMismatch, load(&mismatched, section.payload));
+}
+
+test "a second core saves its own regions, not the SRAM it borrows" {
+    var first = try Store.init(null);
+    defer first.deinit();
+    var second = try Store.init(&first);
+    defer second.deinit();
+    testPut(&first, memmap.sram_base, "shared");
+    testPut(&second, memmap.mram_base, "cpu1");
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try testSnapshot(&second, &list);
+    var back = try Store.init(&first);
+    defer back.deinit();
+    try load(&back, (try file.Reader.find(list.written(), .memory)).?.payload);
+    try std.testing.expectEqualStrings("cpu1", back.span(memmap.mram_base, 4).?);
+    try std.testing.expectEqualStrings("shared", back.span(memmap.sram_base, 6).?);
+}
+
+test "a region whose size changed is refused" {
+    var store = try Store.init(null);
+    defer store.deinit();
+    var payload: [16]u8 = undefined;
+    for ([_]u32{ 1, memmap.sram_base, 4, 0 }, 0..) |value, index| {
+        std.mem.writeInt(u32, payload[index * 4 ..][0..4], value, .little);
+    }
+    try std.testing.expectError(error.SizeMismatch, load(&store, &payload));
+    try std.testing.expectError(error.Truncated, load(&store, payload[0..6]));
+}
+
+fn testFabricStore(
+    config: external.Config,
+    flash: *nor_flash.Flash,
+    ext: *external_backing.Backing,
+    store: *Store,
+) !external.Layout {
+    const layout = try external.Layout.init(config);
+    ext.* = try external_backing.Backing.init(layout, flash.window());
+    store.attachExternal(ext.port());
+    return layout;
+}
+
+test "the fabric section alone carries the fabric state and refuses a mismatched store" {
+    var config = external.Config{};
+    config.ospi.size = 1024 * 1024;
+    config.sdram.size = 1024 * 1024;
+    var flash1 = nor_flash.Flash.init(std.testing.allocator);
+    defer flash1.deinit();
+    var first = try Store.init(null);
+    defer first.deinit();
+    var external1: external_backing.Backing = undefined;
+    const layout = try testFabricStore(config, &flash1, &external1, &first);
+    defer external1.deinit();
+    external1.fabric.note(.cpu0, layout.locate(0x6800_0040, 4).?, .read, 4);
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try file.writeHeader(&list.writer);
+    try saveFabric(&first, &list.writer);
+
+    var flash2 = nor_flash.Flash.init(std.testing.allocator);
+    defer flash2.deinit();
+    var second = try Store.init(null);
+    defer second.deinit();
+    var external2: external_backing.Backing = undefined;
+    _ = try testFabricStore(config, &flash2, &external2, &second);
+    defer external2.deinit();
+    const state = try prepareFabric(&second, list.written());
+    commitFabric(&second, state);
+    try std.testing.expectEqual(@as(u64, 4), external2.fabric.counters(.sdram, 0).bytes_read);
+
+    // A different fabric shape, and a store with no fabric at all, refuse.
+    var changed = config;
+    changed.sdram.width = 16;
+    var flash3 = nor_flash.Flash.init(std.testing.allocator);
+    defer flash3.deinit();
+    var third = try Store.init(null);
+    defer third.deinit();
+    var external3: external_backing.Backing = undefined;
+    _ = try testFabricStore(changed, &flash3, &external3, &third);
+    defer external3.deinit();
+    try std.testing.expectError(error.LayoutMismatch, prepareFabric(&third, list.written()));
+    var bare = try Store.init(null);
+    defer bare.deinit();
+    try std.testing.expectError(error.LayoutMismatch, prepareFabric(&bare, list.written()));
+
+    // A stream with no fabric section is missing it.
+    var empty = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer empty.deinit();
+    try file.writeHeader(&empty.writer);
+    try std.testing.expectError(error.Missing, prepareFabric(&second, empty.written()));
 }

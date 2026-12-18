@@ -3,15 +3,19 @@
 //! both orders, a single quiet NaN losing to any number (infinities
 //! included), two quiet NaNs, signalling NaNs winning with IOC, DN, and FZ
 //! turning denormals into zeros.
+const std = @import("std");
+
 const case = @import("../case.zig");
 const vector = @import("../../conformance/vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const f = case.flag;
 
 pub const V32 = vector.Vector(case.Binary(u32), case.Result(u32));
 pub const V64 = vector.Vector(case.Binary(u64), case.Result(u64));
 
-pub const max32 = [_]V32{
+const max32 = [_]V32{
     .{
         .encoding = "VMAXNM",
         .name = "2 over 1",
@@ -104,7 +108,7 @@ pub const max32 = [_]V32{
     },
 };
 
-pub const min32 = [_]V32{
+const min32 = [_]V32{
     .{
         .encoding = "VMINNM",
         .name = "1 under 2",
@@ -200,3 +204,64 @@ pub const covered = vector.encodingsOf(case.Binary(u32), case.Result(u32), &max3
     vector.encodingsOf(case.Binary(u32), case.Result(u32), &min32) ++
     vector.encodingsOf(case.Binary(u64), case.Result(u64), &max64) ++
     vector.encodingsOf(case.Binary(u64), case.Result(u64), &min64);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const fpu = chip_root.core.cpu.fpu;
+
+const test_case = fpu.case;
+
+const vectors = fpu.minmax.vectors;
+
+const In32 = test_case.Binary(u32);
+
+const Out32 = test_case.Result(u32);
+
+const In64 = test_case.Binary(u64);
+
+const Out64 = test_case.Result(u64);
+
+fn test_max32(in: In32) Out32 {
+    var fpscr = in.fpscr();
+    const bits = fpu.minmax.num(fpu.format.single, in.a, in.b, .max, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn test_min32(in: In32) Out32 {
+    var fpscr = in.fpscr();
+    const bits = fpu.minmax.num(fpu.format.single, in.a, in.b, .min, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn test_max64(in: In64) Out64 {
+    var fpscr = in.fpscr();
+    const bits = fpu.minmax.num(fpu.format.double, in.a, in.b, .max, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn test_min64(in: In64) Out64 {
+    var fpscr = in.fpscr();
+    const bits = fpu.minmax.num(fpu.format.double, in.a, in.b, .min, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+test "VMAXNM.F32 matches FPMaxNum" {
+    try test_vector.expectAll(In32, Out32, test_max32, &vectors.max32);
+}
+
+test "VMINNM.F32 matches FPMinNum" {
+    try test_vector.expectAll(In32, Out32, test_min32, &vectors.min32);
+}
+
+test "VMAXNM.F64 matches FPMaxNum" {
+    try test_vector.expectAll(In64, Out64, test_max64, &vectors.max64);
+}
+
+test "VMINNM.F64 matches FPMinNum" {
+    try test_vector.expectAll(In64, Out64, test_min64, &vectors.min64);
+}
+
+test "every vector is counted in covered" {
+    const n = vectors.max32.len + vectors.min32.len + vectors.max64.len + vectors.min64.len;
+    try std.testing.expectEqual(n, vectors.covered.len);
+}

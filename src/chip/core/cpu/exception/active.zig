@@ -5,6 +5,8 @@
 //! splits each into a group priority, which decides preemption, and a
 //! subpriority, which only orders pending exceptions of the same group.
 
+const std = @import("std");
+
 /// One exception and the priority it runs at.
 pub const Entry = struct {
     number: u9,
@@ -70,4 +72,51 @@ pub fn executionPriority(active: *const Active, primask: u32, basepri: u32, faul
     if (primask & 1 != 0) priority = @min(priority, 0);
     if (faultmask & 1 != 0) priority = -1;
     return priority;
+}
+
+const test_active = @This();
+
+test "the stack pushes and pops innermost last, up to its guard" {
+    var stack: test_active.Active = .{};
+    try std.testing.expectEqual(@as(?test_active.Entry, null), stack.running());
+    try std.testing.expect(stack.push(.{ .number = 14, .priority = 0xF0 }));
+    try std.testing.expect(stack.push(.{ .number = 15, .priority = 0x80 }));
+    try std.testing.expectEqual(@as(u9, 15), stack.running().?.number);
+    try std.testing.expectEqual(@as(u9, 15), stack.pop().?.number);
+    try std.testing.expectEqual(@as(u9, 14), stack.pop().?.number);
+    try std.testing.expectEqual(@as(?test_active.Entry, null), stack.pop());
+    for (0..test_active.Active.max) |_| {
+        try std.testing.expect(stack.push(.{ .number = 16, .priority = 0 }));
+    }
+    try std.testing.expect(stack.full());
+    try std.testing.expect(!stack.push(.{ .number = 17, .priority = 0 }));
+}
+
+test "execution priority follows the running handler and the masks" {
+    var stack: test_active.Active = .{};
+    try std.testing.expectEqual(test_active.lowest, test_active.executionPriority(&stack, 0, 0, 0, 0));
+    _ = stack.push(.{ .number = 15, .priority = 0x80 });
+    try std.testing.expectEqual(@as(i16, 0x80), test_active.executionPriority(&stack, 0, 0, 0, 0));
+    try std.testing.expectEqual(@as(i16, 0x40), test_active.executionPriority(&stack, 0, 0x40, 0, 0));
+    try std.testing.expectEqual(
+        @as(i16, 0x80),
+        test_active.executionPriority(&stack, 0, 0xC0, 0, 0),
+    ); // BASEPRI below it changes nothing
+    try std.testing.expectEqual(@as(i16, 0), test_active.executionPriority(&stack, 1, 0x40, 0, 0));
+    try std.testing.expectEqual(@as(i16, -1), test_active.executionPriority(&stack, 1, 0x40, 1, 0));
+}
+
+test "PRIGROUP drops the subpriority bits from the handler and BASEPRI" {
+    var stack: test_active.Active = .{};
+    try std.testing.expect(stack.push(.{ .number = 16, .priority = 0x60 }));
+    // PRIGROUP 5: bits [5:0] are subpriority, so 0x60 is group 0x40.
+    try std.testing.expectEqual(@as(i16, 0x40), test_active.executionPriority(&stack, 0, 0, 0, 5));
+    try std.testing.expectEqual(@as(i16, 0x40), test_active.executionPriority(&stack, 0, 0x7F, 0, 5));
+    try std.testing.expectEqual(@as(i16, 0x60), test_active.executionPriority(&stack, 0, 0, 0, 0));
+}
+
+test "group keeps only the bits above PRIGROUP" {
+    try std.testing.expectEqual(@as(u8, 0xA4), test_active.group(0xA5, 0));
+    try std.testing.expectEqual(@as(u8, 0x80), test_active.group(0xA5, 5));
+    try std.testing.expectEqual(@as(u8, 0x00), test_active.group(0xFF, 7));
 }

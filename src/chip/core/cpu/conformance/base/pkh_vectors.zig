@@ -4,12 +4,16 @@
 //! keeps Rn[31:16] and takes the bottom halfword of Rm ASR #1..32 (#0
 //! encodes #32), with no flag changes. SP or PC in any register, a set
 //! hw2[4] or hw2[15], S set and the dp.shifted rows are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
-/// The flags held before the instruction (N and C), which must survive.
-pub const flags: u32 = 0xA000_0000;
+const chip_root = @import("../../../../root.zig");
 
-pub const In = struct {
+/// The flags held before the instruction (N and C), which must survive.
+const flags: u32 = 0xA000_0000;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -19,7 +23,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then Rd and the NZCV flags after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = 0,
     flags: u32 = flags,
@@ -41,7 +45,7 @@ fn in(hw2: u16, m: u32) In {
     return .{ .hw1 = pkh, .hw2 = hw2, .n = n, .m = m };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("pkhbt with no shift", in(0x0002, 0x3333_4444), .{ .rd = 0x3333_2222 }),
     vec("pkhbt lsl #8", in(0x2002, 0x0012_3400), .{ .rd = 0x1234_2222 }),
     vec("pkhbt lsl #16", in(0x4002, 0x0000_4444), .{ .rd = 0x4444_2222 }),
@@ -75,3 +79,45 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const nzcv: u32 = 0xF000_0000;
+
+fn put(cpu: *Cpu, t_n: u4, value: u32) void {
+    if (t_n != 13 and t_n != 15) cpu.regs.set(t_n, value);
+}
+
+fn run(t_in: vectors.In) vectors.Out {
+    const xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags;
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{ .xpsr = xpsr } };
+    put(&cpu, @intCast(t_in.hw1 & 0xF), t_in.n);
+    put(&cpu, @intCast(t_in.hw2 & 0xF), t_in.m);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = 0x1000,
+        .hw1 = t_in.hw1,
+        .hw2 = t_in.hw2,
+        .size = @intCast(t_in.size),
+    };
+    const exec = cpu_ns.ops.pkh.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1, .flags = 0 };
+    const rd: u4 = @intCast((t_in.hw2 >> 8) & 0xF);
+    return .{ .rd = cpu.regs.get(rd), .flags = cpu.regs.xpsr & nzcv };
+}
+
+test "pkh matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("pkh", name);
+    }
+}

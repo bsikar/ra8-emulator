@@ -190,3 +190,8 @@ fn quietRun(core: zig_core.ZigCore, watch: ?*watch_bus.WatchBus, left: u64, targ
     if (stop != .count) return .{ .ran = ran, .stop = stop };
     return .{ .ran = ran };
 }
+
+test {
+    _ = zig_cycles;
+    _ = zig_monitor;
+}

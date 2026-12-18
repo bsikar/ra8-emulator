@@ -11,6 +11,9 @@
 //!
 //! This only speeds up a search for the latest write that changed a value;
 //! a plain watch never consults it.
+const std = @import("std");
+
+const dirty_pages = @import("dirty_pages.zig");
 const touched_pages = @import("touched_pages.zig");
 
 pub const PageKey = touched_pages.PageKey;
@@ -26,4 +29,46 @@ pub fn untouched(touched: ?*const Touched, since: u32, pages: []const PageKey) b
     if (pages.len == 0) return false;
     for (pages) |key| if (record.isTouched(key)) return false;
     return true;
+}
+
+const test_self = @This();
+
+const bisect = test_self;
+const DirtyPages = dirty_pages.DirtyPages;
+
+const key_a: bisect.PageKey = .{ .space = .cpu0_sram, .page_index = 0 };
+const key_b: bisect.PageKey = .{ .space = .cpu0_sram, .page_index = 9 };
+
+fn test_record(dirty: *DirtyPages, since: u32) !bisect.Touched {
+    return bisect.Touched.fromDirty(std.testing.allocator, since, dirty);
+}
+
+test "an interval with no watched page written is skippable" {
+    var dirty = try DirtyPages.init(std.testing.allocator);
+    defer dirty.deinit();
+    dirty.markDirty(.cpu0_sram, 4);
+    var touched = try test_record(&dirty, 2);
+    defer touched.deinit();
+    try std.testing.expect(bisect.untouched(&touched, 2, &.{ key_a, key_b }));
+}
+
+test "any watched page written makes the interval replay" {
+    var dirty = try DirtyPages.init(std.testing.allocator);
+    defer dirty.deinit();
+    dirty.markDirty(.cpu0_sram, 9);
+    var touched = try test_record(&dirty, 2);
+    defer touched.deinit();
+    try std.testing.expect(!bisect.untouched(&touched, 2, &.{ key_a, key_b }));
+}
+
+test "a missing record, an empty page list or a record from another checkpoint never skips" {
+    var dirty = try DirtyPages.init(std.testing.allocator);
+    defer dirty.deinit();
+    var touched = try test_record(&dirty, 2);
+    defer touched.deinit();
+    try std.testing.expect(!bisect.untouched(null, 2, &.{key_a}));
+    try std.testing.expect(!bisect.untouched(&touched, 2, &.{}));
+    // The record starts at checkpoint 2 but the interval starts at 1: a
+    // checkpoint between was thinned, so the record covers only part of it.
+    try std.testing.expect(!bisect.untouched(&touched, 1, &.{key_a}));
 }

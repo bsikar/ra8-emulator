@@ -2,11 +2,15 @@
 //! (reduce_minmax.zig), worked from their pseudocode in the Arm ARM
 //! (DDI0553) by /workspace/tools/mve_maxv.py on the lane's box. `mask` is
 //! the VPT element mask, one bit per byte.
+const std = @import("std");
+
 const qreg = @import("../../qreg.zig");
 const reduce_minmax = @import("minmax.zig");
 const vector = @import("../../../conformance/vector.zig");
 
-pub const MaxCase = struct { acc: u32, a: u128, size: qreg.Size, mask: u16, form: reduce_minmax.Form };
+const chip_root = @import("../../../../../root.zig");
+
+const MaxCase = struct { acc: u32, a: u128, size: qreg.Size, mask: u16, form: reduce_minmax.Form };
 
 const V = vector.Vector(MaxCase, u32);
 
@@ -132,3 +136,21 @@ pub const vectors = [_]V{
 pub const claimed = [_][]const u8{ "VMAXV T1", "VMINV T1", "VMAXAV T1", "VMINAV T1" };
 
 pub const covered = vector.encodingsOf(MaxCase, u32, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const rm = chip_root.core.cpu.mve.reduce.minmax;
+
+const test_vectors = @This();
+
+fn run(in: test_vectors.MaxCase) u32 {
+    return rm.maxminv(in.acc, in.a, in.size, in.mask, in.form);
+}
+
+test "VMAXV, VMINV, VMAXAV and VMINAV match the pseudocode" {
+    try test_vector.expectAll(test_vectors.MaxCase, u32, run, &test_vectors.vectors);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(test_vectors.vectors.len, test_vectors.covered.len);
+}

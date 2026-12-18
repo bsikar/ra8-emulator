@@ -20,6 +20,8 @@
 //!   SHCSR 0xE000_ED24, MEMFAULTENA [16]  (DDI0553 D1.2.9)
 //!   HFSR  0xE000_ED2C, FORCED     [30]  (DDI0553 D1.2.12)
 
+const std = @import("std");
+
 /// HardFault, exception 3 (DDI0553 B3.6).
 const status = @import("../fault/status.zig");
 
@@ -50,7 +52,7 @@ pub const Target = enum {
 /// Read the choice out of SHCSR. Nothing else in the register is consulted:
 /// the other enables are for BusFault and UsageFault, which this model does
 /// not raise.
-pub fn targetFor(shcsr_value: u32) Target {
+fn targetFor(shcsr_value: u32) Target {
     return if (shcsr_value & shcsr.memfaultena != 0) .mem_manage else .hard_fault;
 }
 
@@ -59,4 +61,52 @@ pub fn targetFor(shcsr_value: u32) Target {
 /// register alone.
 pub fn marks(target: Target) bool {
     return target == .hard_fault;
+}
+
+const escalate = @This();
+
+test "MEMFAULTENA set takes MemManage" {
+    try std.testing.expectEqual(
+        escalate.Target.mem_manage,
+        escalate.targetFor(escalate.shcsr.memfaultena),
+    );
+}
+
+test "MEMFAULTENA clear escalates to HardFault" {
+    try std.testing.expectEqual(escalate.Target.hard_fault, escalate.targetFor(0));
+}
+
+test "the other SHCSR enables do not decide it" {
+    // BusFault and UsageFault enables sit beside MEMFAULTENA; neither says
+    // anything about whether MemManage runs.
+    const others: u32 = (1 << 17) | (1 << 18);
+    try std.testing.expectEqual(escalate.Target.hard_fault, escalate.targetFor(others));
+    try std.testing.expectEqual(
+        escalate.Target.mem_manage,
+        escalate.targetFor(others | escalate.shcsr.memfaultena),
+    );
+}
+
+test "a whole SHCSR word with MEMFAULTENA in it still takes MemManage" {
+    try std.testing.expectEqual(
+        escalate.Target.mem_manage,
+        escalate.targetFor(0xFFFF_FFFF),
+    );
+}
+
+test "only an escalation marks HFSR" {
+    try std.testing.expect(escalate.marks(.hard_fault));
+    try std.testing.expect(!escalate.marks(.mem_manage));
+}
+
+test "the fields sit where the architecture puts them" {
+    try std.testing.expectEqual(@as(u32, 0x0001_0000), escalate.shcsr.memfaultena);
+    try std.testing.expectEqual(@as(u32, 0x4000_0000), escalate.hfsr.forced);
+    try std.testing.expectEqual(@as(u16, 3), escalate.hard_fault);
+}
+
+test "an escalated HardFault runs above everything configurable" {
+    // The priority field is unsigned, so zero is the most urgent it can
+    // hold; nothing this model pends sits above it.
+    try std.testing.expectEqual(@as(u8, 0), escalate.hard_fault_priority);
 }

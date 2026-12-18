@@ -6,6 +6,8 @@
 //! on the other end is a board fact, so it is set here. The device jack has
 //! a scripted host on it, the way a PC would be, stepped once per boundary.
 
+const std = @import("std");
+
 const Bounded = @import("ra8_chip").core.bounded.Bounded;
 const periph = @import("ra8_chip").periph.registry;
 pub const plug = @import("plug.zig");
@@ -101,3 +103,144 @@ pub const Usb = struct {
         return true;
     }
 };
+
+test {
+    std.testing.refAllDecls(@This());
+}
+
+fn testAt(offset: u32) u32 {
+    return usbfs.window.base + offset;
+}
+
+fn testPulledUp() Usb {
+    const regs = usbhs.regs;
+    var board = Usb{};
+    board.device.connectVbus();
+    board.device.write(testAt(regs.reg.syscfg), 2, regs.syscfg.usbe | regs.syscfg.dprpu);
+    board.device.write(testAt(regs.reg.intsts0), 2, ~@as(u32, usbfs.intsts0.dvst | usbfs.intsts0.vbint));
+    return board;
+}
+
+test "no event while nothing is enabled" {
+    var board = testPulledUp();
+    board.tick();
+    board.tick();
+    try std.testing.expectEqual(@as(usize, 0), board.dueEvents().len);
+}
+
+test "the host's first SETUP raises USBFS_INT once CTRE is enabled" {
+    const regs = usbhs.regs;
+    var board = testPulledUp();
+    board.device.write(testAt(regs.reg.intenb0), 2, usbfs.intsts0.ctrt);
+    board.tick();
+    board.tick();
+    try std.testing.expectEqual(usbfs.host.Step.device_descriptor, board.script.step);
+    const due = board.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(event.usbfs_int, due.get(0));
+}
+
+test "the line drops once the driver clears the cause" {
+    const regs = usbhs.regs;
+    var board = testPulledUp();
+    board.device.write(testAt(regs.reg.intenb0), 2, usbfs.intsts0.ctrt);
+    board.tick();
+    board.tick();
+    board.device.write(testAt(regs.reg.intsts0), 2, ~@as(u32, usbfs.intsts0.ctrt));
+    try std.testing.expectEqual(@as(usize, 0), board.dueEvents().len);
+}
+
+test "a disabled status bit raises nothing" {
+    const regs = usbhs.regs;
+    var board = testPulledUp();
+    board.device.write(testAt(regs.reg.intenb0), 2, usbfs.intsts0.vbint);
+    board.tick();
+    board.tick();
+    try std.testing.expectEqual(@as(usize, 0), board.dueEvents().len);
+}
+
+test "loopBack cables the HS host to the board's own FS device" {
+    var board = testPulledUp();
+    try std.testing.expect(board.cable == null);
+    board.loopBack();
+    const far = board.host.xfer.far orelse return error.NoCable;
+    try std.testing.expectEqual(&board.device, board.cable.?.device);
+    try std.testing.expectEqual(@as(*anyopaque, &board.cable.?), far.context);
+}
+
+test "with the cable in, the scripted host stays off the device jack" {
+    var cabled = testPulledUp();
+    cabled.loopBack();
+    var scripted = testPulledUp();
+    var step: u32 = 0;
+    while (step < 64) : (step += 1) {
+        cabled.tick();
+        scripted.tick();
+    }
+    try std.testing.expectEqualDeep(usbfs.host.Host{}, cabled.script);
+    try std.testing.expect(!std.meta.eql(usbfs.host.Host{}, scripted.script));
+}
+
+fn testBridgeHook() Hook {
+    const Watch = struct {
+        fn poll(_: *anyopaque, _: *usbfs.Device, _: *const usbfs.host.Host) void {}
+    };
+    var seen: u8 = 0;
+    return .{ .context = &seen, .pollFn = Watch.poll };
+}
+
+test "the device jack's enumeration holds the width" {
+    // Waiting with nothing the line can offer: nothing could advance it.
+    var idle = Usb{};
+    idle.device.connectVbus();
+    try std.testing.expect(idle.quiet());
+    // The pull-up lands: the next boundary could advance the script.
+    try std.testing.expect(!testPulledUp().quiet());
+    // A step in flight moves one step per boundary.
+    var in_flight = testPulledUp();
+    in_flight.tick();
+    try std.testing.expectEqual(usbfs.host.Step.device_descriptor, in_flight.script.step);
+    try std.testing.expect(!in_flight.quiet());
+}
+
+test "the device jack's settled script is quiet" {
+    var done = testPulledUp();
+    done.script.step = .configured;
+    try std.testing.expect(done.quiet());
+    var refused = testPulledUp();
+    refused.script.step = .failed;
+    try std.testing.expect(refused.quiet());
+}
+
+test "the device jack's failed script is quiet" {
+    var board = testPulledUp();
+    board.script.patience = 1;
+    var tick: u32 = 0;
+    while (tick < 5 and board.script.step != .failed) : (tick += 1) {
+        board.tick();
+    }
+    try std.testing.expectEqual(usbfs.host.Step.failed, board.script.step);
+    try std.testing.expect(board.quiet());
+}
+
+test "the device jack's live bridge keeps the width" {
+    var idle = Usb{};
+    idle.device.connectVbus();
+    idle.bridge = testBridgeHook();
+    // Nothing attached: the bridge has nothing to poll.
+    try std.testing.expect(idle.quiet());
+    // The line comes up: the bridge polls it every boundary.
+    var live = testPulledUp();
+    live.bridge = testBridgeHook();
+    try std.testing.expect(!live.quiet());
+}
+
+test "the device jack under the loop cable holds no width" {
+    var cabled = testPulledUp();
+    cabled.loopBack();
+    // The scripted host is frozen in .waiting while the line reads Default.
+    try std.testing.expect(!cabled.quiet());
+    // Once the HS host has the device addressed, the waiting script is idle.
+    cabled.device.setup(usbfs.host.requests.set_address);
+    try std.testing.expect(cabled.quiet());
+}

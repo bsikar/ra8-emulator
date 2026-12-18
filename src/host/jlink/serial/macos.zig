@@ -3,7 +3,7 @@ const std = @import("std");
 
 const posix = std.posix;
 
-pub const callout_prefix = "/dev/cu.usbmodem";
+const callout_prefix = "/dev/cu.usbmodem";
 
 /// Admits only macOS CDC callout device paths under `/dev/cu.usbmodem<ALNUM+>`.
 pub fn allowedCalloutPath(path: []const u8) bool {
@@ -117,4 +117,19 @@ fn drainStale(fd: posix.fd_t) void {
         const n = posix.read(fd, &discard) catch return;
         if (n == 0) return;
     }
+}
+
+const serial_macos = @This();
+
+test "macOS serial guard admits only J-Link cu.usbmodem callout paths without traversal" {
+    try std.testing.expect(serial_macos.allowedCalloutPath("/dev/cu.usbmodem0010833221931"));
+    try std.testing.expect(serial_macos.allowedCalloutPath("/dev/cu.usbmodem0010889570271"));
+    try std.testing.expect(!serial_macos.allowedCalloutPath("/dev/tty.usbmodem0010833221931"));
+    try std.testing.expect(!serial_macos.allowedCalloutPath("/dev/cu.usbmodem"));
+    try std.testing.expect(!serial_macos.allowedCalloutPath("/dev/cu.usbmodem001083322193/.."));
+    try std.testing.expect(!serial_macos.allowedCalloutPath("/dev/cu.usbmodem001-2"));
+    var too_long: [64]u8 = undefined;
+    @memcpy(too_long[0..serial_macos.callout_prefix.len], serial_macos.callout_prefix);
+    @memset(too_long[serial_macos.callout_prefix.len..], '1');
+    try std.testing.expect(!serial_macos.allowedCalloutPath(&too_long));
 }

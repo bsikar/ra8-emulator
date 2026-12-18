@@ -78,3 +78,78 @@ test "the last line counts whether or not the file ends in a newline" {
     try std.testing.expectEqual(@as(usize, 2), gate.countLines("one\ntwo"));
     try std.testing.expectEqual(@as(usize, 2), gate.countLines("one\ntwo\n"));
 }
+
+test "countProductionLines excludes top-level inline test blocks" {
+    const src =
+        \\const std = @import("std");
+        \\
+        \\pub fn add(a: u32, b: u32) u32 {
+        \\    return a + b;
+        \\}
+        \\
+        \\test { _ = add; }
+        \\
+        \\test "adds {braces} cleanly" {
+        \\    try std.testing.expectEqual(@as(u32, 3), add(1, 2));
+        \\}
+        \\
+        \\test add {
+        \\    try std.testing.expectEqual(@as(u32, 5), add(2, 3));
+        \\}
+        \\
+    ;
+    try std.testing.expectEqual(@as(usize, 15), gate.countLines(src));
+    try std.testing.expectEqual(@as(usize, 6), gate.countProductionLines(src));
+}
+
+test "countProductionLines skips blank lines between tests and respects divider" {
+    const src =
+        \\const std = @import("std");
+        \\
+        \\pub fn add(a: u32, b: u32) u32 {
+        \\    return a + b;
+        \\}
+        \\
+        \\// --- tests ---
+        \\
+        \\fn helper() u32 {
+        \\    return 1;
+        \\}
+        \\
+        \\test "one" {
+        \\    try std.testing.expectEqual(@as(u32, 2), add(helper(), 1));
+        \\}
+        \\
+        \\test "two" {
+        \\    try std.testing.expectEqual(@as(u32, 3), add(1, 2));
+        \\}
+        \\
+    ;
+    try std.testing.expectEqual(@as(usize, 6), gate.countProductionLines(src));
+    try std.testing.expect(gate.pubAfterTestDivider(src) == null);
+}
+
+test "pubAfterTestDivider flags top-level pub declarations below divider" {
+    const src =
+        \\pub fn ok() void {}
+        \\
+        \\// --- tests ---
+        \\
+        \\pub fn bad() void {}
+        \\
+    ;
+    try std.testing.expectEqual(@as(?usize, 5), gate.pubAfterTestDivider(src));
+}
+
+test "non-strict test divider markers are ignored" {
+    const src =
+        \\pub fn ok() void {}
+        \\  // --- tests ---
+        \\// --- tests --- 
+        \\// --- tests --- extra
+        \\pub fn still_counted() void {}
+        \\
+    ;
+    try std.testing.expectEqual(@as(usize, 5), gate.countProductionLines(src));
+    try std.testing.expect(gate.pubAfterTestDivider(src) == null);
+}

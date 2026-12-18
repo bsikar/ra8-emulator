@@ -48,9 +48,13 @@
 //! this board has no bus arbiter and no bus-initiator MPU to refuse on behalf of,
 //! and a refusal invented out of a register value would be a register file
 //! pretending to be a decision.
+const std = @import("std");
+
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
 const prcr = @import("../prcr.zig");
+
+const chip_root = @import("../../root.zig");
 
 /// SRAMSAR, SRAMSABAR0..3 and SRAMESAR, in windows of their own.
 pub const sram = @import("sram.zig");
@@ -186,4 +190,148 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Unit = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const cpscu = @This();
+
+const test_prcr = chip_root.periph.prcr;
+
+/// A gate with PRC4 open, and one with everything locked.
+fn test_gate(open: bool) test_prcr.Prcr {
+    var unit = test_prcr.Prcr.init();
+    if (open) unit.write(test_prcr.win_base, 2, test_prcr.unlockWord(test_prcr.group.sar));
+    return unit;
+}
+
+fn test_at(offset: u32) u32 {
+    return cpscu.win_base + offset;
+}
+
+test "reset leaves every initiator Secure" {
+    var lock = test_gate(false);
+    const unit = cpscu.Unit.init(&lock);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expect(!unit.anyDelegated());
+    for (unit.words) |word| {
+        try std.testing.expectEqual(cpscu.reset, word);
+    }
+}
+
+test "an untouched unit stays out of the report" {
+    var lock = test_gate(true);
+    const unit = cpscu.Unit.init(&lock);
+    try std.testing.expect(unit.quiet());
+}
+
+test "with PRC4 open the six words land" {
+    var lock = test_gate(true);
+    var unit = cpscu.Unit.init(&lock);
+    unit.write(test_at(cpscu.off.bussara), 4, 1);
+    unit.write(test_at(cpscu.off.bussarb), 4, 1);
+    unit.write(test_at(cpscu.off.bussarc), 4, 1);
+    unit.write(test_at(cpscu.off.mmpusara), 4, 0xFFFF_FFFF);
+    unit.write(test_at(cpscu.off.mmpusarb), 4, 0xFFFF_FFFF);
+    unit.write(test_at(cpscu.off.cpusar), 4, 0);
+    try std.testing.expectEqual(@as(u32, 6), unit.writes);
+    try std.testing.expectEqual(@as(u32, 0), unit.locked_writes);
+    try std.testing.expectEqual(@as(u32, 1), unit.wordOf(.bussara));
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), unit.wordOf(.mmpusarb));
+    try std.testing.expectEqual(@as(u32, 0), unit.wordOf(.cpusar));
+    try std.testing.expect(unit.anyDelegated());
+    try std.testing.expect(!unit.quiet());
+}
+
+test "with PRC4 shut the word never lands" {
+    var lock = test_gate(false);
+    var unit = cpscu.Unit.init(&lock);
+    unit.write(test_at(cpscu.off.mmpusara), 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0), unit.wordOf(.mmpusara));
+    try std.testing.expectEqual(@as(u32, 1), unit.locked_writes);
+    try std.testing.expectEqual(@as(u32, 0), unit.writes);
+    try std.testing.expect(!unit.anyDelegated());
+    try std.testing.expect(!unit.quiet());
+}
+
+test "relocking PRC4 stops the next store, and keeps what landed" {
+    var lock = test_gate(true);
+    var unit = cpscu.Unit.init(&lock);
+    unit.write(test_at(cpscu.off.bussara), 4, 1);
+    lock.write(test_prcr.win_base, 2, test_prcr.unlockWord(0));
+    unit.write(test_at(cpscu.off.bussarb), 4, 1);
+    try std.testing.expectEqual(@as(u32, 1), unit.wordOf(.bussara));
+    try std.testing.expectEqual(@as(u32, 0), unit.wordOf(.bussarb));
+    try std.testing.expectEqual(@as(u32, 1), unit.locked_writes);
+}
+
+test "another group open is not PRC4" {
+    var open_other = test_prcr.Prcr.init();
+    open_other.write(test_prcr.win_base, 2, test_prcr.unlockWord(test_prcr.group.lpm));
+    var unit = cpscu.Unit.init(&open_other);
+    unit.write(test_at(cpscu.off.cpusar), 4, 3);
+    try std.testing.expectEqual(@as(u32, 0), unit.wordOf(.cpusar));
+    try std.testing.expectEqual(@as(u32, 1), unit.locked_writes);
+}
+
+test "a read is never gated" {
+    var lock = test_gate(true);
+    var unit = cpscu.Unit.init(&lock);
+    unit.write(test_at(cpscu.off.bussarc), 4, 0xA5A5_1234);
+    lock.write(test_prcr.win_base, 2, test_prcr.unlockWord(0));
+    try std.testing.expectEqual(@as(u32, 0xA5A5_1234), unit.read(test_at(cpscu.off.bussarc), 4));
+}
+
+test "a gap in the window is not a register" {
+    var lock = test_gate(true);
+    var unit = cpscu.Unit.init(&lock);
+    unit.write(test_at(0x08), 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 1), unit.reserved_writes);
+    try std.testing.expectEqual(@as(u32, 0), unit.writes);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_at(0x08), 4));
+    try std.testing.expect(!unit.anyDelegated());
+}
+
+test "a reserved offset is reserved whether or not PRC4 is open" {
+    var lock = test_gate(false);
+    var unit = cpscu.Unit.init(&lock);
+    unit.write(test_at(0x08), 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 1), unit.reserved_writes);
+    try std.testing.expectEqual(@as(u32, 0), unit.locked_writes);
+}
+
+test "a byte store names its own lane" {
+    var lock = test_gate(true);
+    var unit = cpscu.Unit.init(&lock);
+    unit.write(test_at(cpscu.off.mmpusarb) + 2, 1, 0xAB);
+    try std.testing.expectEqual(@as(u32, 0x00AB_0000), unit.wordOf(.mmpusarb));
+    try std.testing.expectEqual(@as(u32, 0xAB), unit.read(test_at(cpscu.off.mmpusarb) + 2, 1));
+}
+
+test "a store does not bleed into the next register" {
+    var lock = test_gate(true);
+    var unit = cpscu.Unit.init(&lock);
+    unit.write(test_at(cpscu.off.mmpusara), 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0), unit.wordOf(.mmpusarb));
+}
+
+test "an unwired unit accepts nothing" {
+    var unit = cpscu.Unit{};
+    unit.write(test_at(cpscu.off.bussara), 4, 1);
+    try std.testing.expectEqual(@as(u32, 0), unit.wordOf(.bussara));
+    try std.testing.expectEqual(@as(u32, 1), unit.locked_writes);
+}
+
+test "the block covers every register and nothing past the last" {
+    var lock = test_gate(true);
+    var unit = cpscu.Unit.init(&lock);
+    const window = unit.block();
+    try std.testing.expectEqual(cpscu.win_base, window.base);
+    try std.testing.expectEqual(cpscu.win_span, window.size);
+    for (cpscu.layout) |offset| {
+        try std.testing.expect(offset < window.size);
+    }
+    try std.testing.expectEqual(@as(usize, cpscu.register_count), cpscu.layout.len);
+}
+
+test {
+    _ = sram;
 }

@@ -6,10 +6,14 @@
 //! (DBG, ESB and CSDB included) execute as NOPs; BTI clears EPSR.B on an
 //! Armv8.1-M core. The wide PACBTI, PAC and AUT numbers belong to the
 //! PACBTI group, and a narrow encoding with a nonzero mask is IT.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
+const chip_root = @import("../../../../root.zig");
+
 /// The instruction, its size, the event register and EPSR.B beforehand.
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16 = 0,
     size: u8 = 2,
@@ -20,7 +24,7 @@ pub const In = struct {
 /// Whether the group claims the encoding, then the event register, whether
 /// the core is left waiting, and EPSR.B afterwards (all zero when
 /// unclaimed).
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     event: bool = false,
     waiting: bool = false,
@@ -39,7 +43,7 @@ fn wide(hw2: u16, event: bool, bti: bool) In {
     return .{ .hw1 = 0xF3AF, .hw2 = hw2, .size = 4, .event = event, .bti = bti };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("nop", .{ .hw1 = 0xBF00 }, .{}),
     vec("yield keeps the event register", .{ .hw1 = 0xBF10, .event = true }, .{ .event = true }),
     vec("wfe with the event set clears it", .{ .hw1 = 0xBF20, .event = true }, .{}),
@@ -63,3 +67,38 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const bti_bit = cpu_ns.regs.xpsr_bits.bti;
+
+const hint = cpu_ns.ops.hint;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = undefined, .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    cpu.event = in.event;
+    if (in.bti) cpu.regs.xpsr |= bti_bit;
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = hint.group.decode(instr) orelse return .{ .claimed = false };
+    exec(&cpu, instr) catch return .{ .claimed = false, .event = true, .waiting = true, .bti = true };
+    return .{
+        .event = cpu.event,
+        .waiting = cpu.waiting != null,
+        .bti = cpu.regs.xpsr & bti_bit != 0,
+    };
+}
+
+test "hint matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("hint", name);
+    }
+}

@@ -1,10 +1,21 @@
 //! Root-anchored native intent moves with its source, never with a lease.
+const builtin = @import("builtin");
 const std = @import("std");
 
+const bridge = @import("bridge.zig");
 const Context = @import("context.zig").Context;
 const deadline = @import("deadline.zig");
 const file = @import("file.zig");
+const fixture = @import("../test_fixture.zig");
 const h = @import("../root.zig");
+const layout = @import("../layout.zig");
+const metadata = @import("../metadata.zig");
+const name = @import("../name.zig");
+const peer = @import("peer.zig");
+const remove = @import("../remove.zig");
+const test_base = @import("../base.zig");
+const test_context = @import("context.zig");
+const test_session = @import("../session.zig");
 const wire = @import("wire.zig");
 
 pub const note = "native-moving";
@@ -330,4 +341,341 @@ fn checkNames(
             !std.mem.startsWith(u8, tail, to_path) or
             tail[tail.len - 1] != '\n') return error.BadReceipt;
     } else return error.BadReceipt;
+}
+
+const intent = @This();
+
+test "bound proof reads the pinned anchor and note and refuses missing or linked names" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('b');
+    defer fixture.Fixture.abandon(&sess);
+    var gate = try f.cache.gate(.exclusive);
+    defer gate.release();
+    const context: test_context.Context = .{
+        .source = &f.cache,
+        .target = &f.cache,
+        .authorities = &.{ gate.file, sess.lock },
+    };
+    var target_buffer: name.Buffer = undefined;
+    const target = name.trash(&target_buffer, &sess.id);
+    const started = try intent.start(fixture.allocator, context, &sess.id, target, layout.moves.trash);
+    defer started.deinit();
+    const good = try intent.boundProof(fixture.allocator, fixture.io, f.cache.dir, sess.dir, &sess.id);
+    defer good.deinit();
+    try std.testing.expectEqualStrings(&started.value.nonce, &good.record.value.nonce);
+    var anchor_buffer: name.Buffer = undefined;
+    const anchor = try intent.leaf(&anchor_buffer, &sess.id);
+    try file.link(f.cache.dir, anchor, f.cache.dir, "anchor-alias");
+    try std.testing.expectError(
+        error.OutsideRoot,
+        intent.boundProof(
+            fixture.allocator,
+            fixture.io,
+            f.cache.dir,
+            sess.dir,
+            &sess.id,
+        ),
+    );
+    try f.cache.dir.deleteFile(fixture.io, "anchor-alias");
+    try file.link(sess.dir, intent.note, sess.dir, "note-alias");
+    try std.testing.expectError(
+        error.OutsideRoot,
+        intent.boundProof(
+            fixture.allocator,
+            fixture.io,
+            f.cache.dir,
+            sess.dir,
+            &sess.id,
+        ),
+    );
+    try sess.dir.deleteFile(fixture.io, "note-alias");
+    try std.testing.expectError(
+        error.FileNotFound,
+        intent.boundProof(
+            fixture.allocator,
+            fixture.io,
+            f.kept.dir,
+            sess.dir,
+            &sess.id,
+        ),
+    );
+    try std.testing.expectError(
+        error.FileNotFound,
+        intent.boundProof(
+            fixture.allocator,
+            fixture.io,
+            f.cache.dir,
+            f.kept.dir,
+            &sess.id,
+        ),
+    );
+    const held = try metadata.open(fixture.io, f.cache.dir, anchor, .read_write);
+    defer held.close(fixture.io);
+    try held.writePositionalAll(fixture.io, "\nCOMMIT\n\nCANCEL\n", (try held.stat(fixture.io)).size);
+    try std.testing.expectError(
+        error.NativeMoveCancelled,
+        intent.boundProof(
+            fixture.allocator,
+            fixture.io,
+            f.cache.dir,
+            sess.dir,
+            &sess.id,
+        ),
+    );
+}
+
+test "a proof taken before COMMIT is stale after it, and a forged note proves nothing" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('b');
+    defer fixture.Fixture.abandon(&sess);
+    var gate = try f.cache.gate(.exclusive);
+    defer gate.release();
+    const context: test_context.Context = .{
+        .source = &f.cache,
+        .target = &f.cache,
+        .authorities = &.{ gate.file, sess.lock },
+    };
+    var target_buffer: name.Buffer = undefined;
+    const target = name.trash(&target_buffer, &sess.id);
+    const started = try intent.start(fixture.allocator, context, &sess.id, target, layout.moves.trash);
+    defer started.deinit();
+    const before = try intent.boundProof(fixture.allocator, fixture.io, f.cache.dir, sess.dir, &sess.id);
+    defer before.deinit();
+    try intent.commit(context, started.value);
+    const after = try intent.boundProof(fixture.allocator, fixture.io, f.cache.dir, sess.dir, &sess.id);
+    defer after.deinit();
+    try std.testing.expectEqualStrings(&before.digest.note, &after.digest.note);
+    try std.testing.expect(!std.meta.eql(before.digest, after.digest));
+    // A note rewritten to other bytes no longer matches the anchor's line.
+    const note_file = try metadata.open(fixture.io, sess.dir, intent.note, .read_write);
+    defer note_file.close(fixture.io);
+    try note_file.writePositionalAll(fixture.io, "[", 0);
+    try std.testing.expectError(
+        error.IdentityConflict,
+        intent.boundProof(
+            fixture.allocator,
+            fixture.io,
+            f.cache.dir,
+            sess.dir,
+            &sess.id,
+        ),
+    );
+}
+
+test "native intent binds nonce and roots and cleans only its two recorded markers" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('b');
+    defer fixture.Fixture.abandon(&sess);
+    try sess.dir.writeFile(fixture.io, .{ .sub_path = "log/events", .data = "intent payload" });
+    var gate = try f.cache.gate(.exclusive);
+    defer gate.release();
+    const context: test_context.Context = .{
+        .source = &f.cache,
+        .target = &f.cache,
+        .authorities = &.{ gate.file, sess.lock },
+    };
+    try std.testing.expectError(
+        error.BadReceipt,
+        intent.start(
+            fixture.allocator,
+            context,
+            &sess.id,
+            "foreign",
+            layout.moves.publish,
+        ),
+    );
+    try std.testing.expect(!intent.pending(fixture.io, f.cache.dir, &sess.id));
+    var target_buffer: name.Buffer = undefined;
+    const target = name.trash(&target_buffer, &sess.id);
+    const parsed = try intent.start(fixture.allocator, context, &sess.id, target, layout.moves.trash);
+    defer parsed.deinit();
+    try intent.scope(context, parsed.value, &sess.id, target);
+    var changed = parsed.value;
+    changed.nonce = @splat('c');
+    try std.testing.expectError(error.IdentityConflict, intent.scope(context, changed, &sess.id, target));
+    changed = parsed.value;
+    changed.to = "foreign";
+    try std.testing.expectError(error.BadReceipt, intent.scope(context, changed, &sess.id, "foreign"));
+    try std.testing.expect(intent.pending(fixture.io, f.cache.dir, &sess.id));
+    var buffer: name.Buffer = undefined;
+    const anchor = try intent.leaf(&buffer, &sess.id);
+    try file.link(f.cache.dir, anchor, f.cache.dir, "anchor-alias");
+    try std.testing.expectError(error.IdentityConflict, intent.cleanup(context, parsed.value, false, null));
+    try f.cache.dir.deleteFile(fixture.io, "anchor-alias");
+    try file.link(sess.dir, intent.note, sess.dir, "note-alias");
+    try std.testing.expectError(error.IdentityConflict, intent.cleanup(context, parsed.value, false, null));
+    try sess.dir.deleteFile(fixture.io, "note-alias");
+    try intent.cleanup(context, parsed.value, false, null);
+    try std.testing.expect(!intent.pending(fixture.io, f.cache.dir, &sess.id));
+    var bytes: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("intent payload", try sess.dir.readFile(fixture.io, "log/events", &bytes));
+}
+
+test "a synced cancellation survives interrupted cleanup and can never recommit" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('b');
+    const id = sess.id;
+    {
+        var gate = try f.cache.gate(.exclusive);
+        defer gate.release();
+        const context: test_context.Context = .{
+            .source = &f.cache,
+            .target = &f.cache,
+            .authorities = &.{ gate.file, sess.lock },
+        };
+        var buffer: name.Buffer = undefined;
+        const target = name.trash(&buffer, &id);
+        const parsed = try intent.start(fixture.allocator, context, &id, target, layout.moves.trash);
+        defer parsed.deinit();
+        try intent.commit(context, parsed.value);
+        // Keep cleanup from unlinking a multiply named note. The actual
+        // cancellation decision has to be durable before this failure.
+        try file.link(sess.dir, intent.note, sess.dir, "note-alias");
+        try std.testing.expectError(
+            error.IdentityConflict,
+            bridge.outcome(
+                context,
+                parsed.value,
+                .expired,
+                .{ .exited = peer.exits.rejected },
+                deadline.Deadline.after(fixture.io, 2_000),
+            ),
+        );
+        var anchor_buffer: name.Buffer = undefined;
+        const saved = try intent.read(
+            fixture.allocator,
+            fixture.io,
+            f.cache.dir,
+            try intent.leaf(&anchor_buffer, &id),
+            true,
+        );
+        defer saved.deinit();
+        try std.testing.expect(saved.value.cancelled and !saved.value.committed);
+        try std.testing.expectError(error.NativeMoveCancelled, intent.commit(context, saved.value));
+        try sess.dir.deleteFile(fixture.io, "note-alias");
+    }
+    fixture.Fixture.abandon(&sess);
+    var plain = try test_base.Base.open(fixture.allocator, fixture.io, f.cache.path, .cache);
+    defer plain.close();
+    try std.testing.expect(!intent.pending(fixture.io, plain.dir, &id));
+    var buffer: name.Buffer = undefined;
+    try std.testing.expectError(error.FileNotFound, plain.dir.access(fixture.io, name.trash(&buffer, &id), .{}));
+    var reopened = try test_session.Session.reopen(&plain, id);
+    fixture.Fixture.abandon(&reopened);
+}
+
+test "every torn COMMIT journal is retained and never treated as a cancel" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const flag = "\nCOMMIT\n";
+    for (1..flag.len) |cut| {
+        var f = try fixture.Fixture.init();
+        defer f.deinit();
+        var sess = try f.create('b');
+        const id = sess.id;
+        {
+            var gate = try f.cache.gate(.exclusive);
+            defer gate.release();
+            const context: test_context.Context = .{
+                .source = &f.cache,
+                .target = &f.cache,
+                .authorities = &.{ gate.file, sess.lock },
+            };
+            var buffer: name.Buffer = undefined;
+            const parsed = try intent.start(
+                fixture.allocator,
+                context,
+                &id,
+                name.trash(&buffer, &id),
+                layout.moves.trash,
+            );
+            defer parsed.deinit();
+            var anchor_buffer: name.Buffer = undefined;
+            const anchor = try intent.leaf(&anchor_buffer, &id);
+            const held = try metadata.open(fixture.io, f.cache.dir, anchor, .read_write);
+            defer held.close(fixture.io);
+            try held.writePositionalAll(fixture.io, flag[0..cut], (try held.stat(fixture.io)).size);
+            try held.sync(fixture.io);
+            try std.testing.expectError(
+                error.BadReceipt,
+                intent.read(
+                    fixture.allocator,
+                    fixture.io,
+                    f.cache.dir,
+                    anchor,
+                    true,
+                ),
+            );
+        }
+        fixture.Fixture.abandon(&sess);
+        var plain = try test_base.Base.open(fixture.allocator, fixture.io, f.cache.path, .cache);
+        defer plain.close();
+        try std.testing.expect(intent.pending(fixture.io, plain.dir, &id));
+        try std.testing.expectError(error.Moving, remove.entryRemove(&plain, &id, .{}));
+        var buffer: name.Buffer = undefined;
+        try std.testing.expectError(error.FileNotFound, plain.dir.access(fixture.io, name.trash(&buffer, &id), .{}));
+    }
+}
+
+test "version one intents remain unknown but verified rejection journals their cancellation" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var sess = try f.create('b');
+    defer fixture.Fixture.abandon(&sess);
+    var gate = try f.cache.gate(.exclusive);
+    defer gate.release();
+    const context: test_context.Context = .{
+        .source = &f.cache,
+        .target = &f.cache,
+        .authorities = &.{ gate.file, sess.lock },
+    };
+    var buffer: name.Buffer = undefined;
+    const parsed = try intent.start(
+        fixture.allocator,
+        context,
+        &sess.id,
+        name.trash(&buffer, &sess.id),
+        layout.moves.trash,
+    );
+    defer parsed.deinit();
+    var old = parsed.value;
+    old.version = 1;
+    const bytes = try std.json.Stringify.valueAlloc(fixture.allocator, old, .{});
+    defer fixture.allocator.free(bytes);
+    var anchor_buffer: name.Buffer = undefined;
+    const anchor = try intent.leaf(&anchor_buffer, &sess.id);
+    const held = try metadata.open(fixture.io, f.cache.dir, anchor, .read_write);
+    defer held.close(fixture.io);
+    try std.testing.expectEqual(bytes.len, (try held.stat(fixture.io)).size);
+    try held.writePositionalAll(fixture.io, bytes, 0);
+    try held.sync(fixture.io);
+    const saved = try intent.read(fixture.allocator, fixture.io, f.cache.dir, anchor, true);
+    defer saved.deinit();
+    try std.testing.expect(saved.value.committed);
+    try std.testing.expectError(error.NativeMoveUnknown, bridge.settle(context, null, saved.value));
+    try file.link(sess.dir, intent.note, sess.dir, "note-alias");
+    try std.testing.expectError(
+        error.IdentityConflict,
+        bridge.outcome(
+            context,
+            saved.value,
+            .refused,
+            .{ .exited = peer.exits.rejected },
+            deadline.Deadline.after(fixture.io, 2_000),
+        ),
+    );
+    const cancelled = try intent.read(fixture.allocator, fixture.io, f.cache.dir, anchor, true);
+    defer cancelled.deinit();
+    try std.testing.expect(cancelled.value.cancelled and !cancelled.value.committed);
+    try sess.dir.deleteFile(fixture.io, "note-alias");
+    try bridge.settle(context, null, cancelled.value);
+    try std.testing.expect(!intent.pending(fixture.io, f.cache.dir, &sess.id));
 }

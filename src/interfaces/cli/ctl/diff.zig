@@ -2,6 +2,7 @@
 const std = @import("std");
 
 const proto = @import("ra8_rpc").session.rpc;
+const session_ctl = @import("../session_ctl.zig");
 
 const diff_wire = proto.diff_wire;
 const Client = @import("client.zig").Client;
@@ -65,4 +66,49 @@ pub fn perform(client: *Client, w: anytype, json: bool, a: []const u8, b: []cons
             });
         }
     }
+}
+
+test "session_ctl parses diff command" {
+    const allocator = std.testing.allocator;
+
+    const req = try session_ctl.parse(allocator, &.{
+        "ra8_emulator",
+        "ctl",
+        "--connect",
+        "tcp:127.0.0.1:9000",
+        "diff",
+        "chk:1",
+        "chk:2",
+    });
+    switch (req.command) {
+        .diff_cmd => |cmd| {
+            try std.testing.expectEqualStrings("chk:1", cmd.a);
+            try std.testing.expectEqualStrings("chk:2", cmd.b);
+        },
+        else => unreachable,
+    }
+}
+
+test "session_ctl diff command rejects bad arguments" {
+    const allocator = std.testing.allocator;
+
+    try std.testing.expectError(error.BadArguments, session_ctl.parse(allocator, &.{
+        "ra8_emulator",
+        "ctl",
+        "--connect",
+        "tcp:127.0.0.1:9000",
+        "diff",
+        "only_one",
+    }));
+
+    try std.testing.expectError(error.BadArguments, session_ctl.parse(allocator, &.{
+        "ra8_emulator",
+        "ctl",
+        "--connect",
+        "tcp:127.0.0.1:9000",
+        "diff",
+        "a",
+        "b",
+        "c",
+    }));
 }

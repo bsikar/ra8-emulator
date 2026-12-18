@@ -6,12 +6,17 @@
 //! read the run's own tables, not the board, so each is null when that run
 //! did not collect it (the Zig core feeds no step or sample hooks, and the
 //! profile exists only under --profile).
+const std = @import("std");
+
 const elf = @import("ra8_board").image.elf;
 const hotspots = @import("ra8_session").hotspots;
+const json_run = @import("run.zig");
+const ra8_board = @import("ra8_board");
 const symbols = @import("ra8_session").symbols;
+const test_board = @import("test_board.zig");
 
 /// The sampled-pc table type, so tests can build one.
-pub const Pcs = hotspots.Table;
+const Pcs = hotspots.Table;
 const functions = @import("ra8_session").functions;
 
 const profile = functions.profile;
@@ -105,4 +110,56 @@ pub fn symbol(j: anytype, image: ?elf.Image, address: u32) !void {
     const found = if (image) |loaded| symbols.inside(loaded, address) else null;
     try j.field("symbol", if (found) |at| at.name else null);
     try j.field("offset", if (found) |at| at.offset else null);
+}
+
+const Fixture = test_board.Fixture;
+const where = json_run.json_where;
+const Value = std.json.Value;
+
+fn render(board: *ra8_board.board.Board, of: where.Where, buf: *std.Io.Writer.Allocating) !std.json.Parsed(Value) {
+    try json_run.document(&buf.writer, board, .{ .engine = "zig", .elapsed = 1, .where = of });
+    return std.json.parseFromSlice(Value, std.testing.allocator, buf.written(), .{});
+}
+
+test "a run that collected nothing writes null for every table" {
+    var fix: Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
+    const doc = try render(&fix.board, .{}, &buf);
+    defer doc.deinit();
+    for ([_][]const u8{ "steps", "hotspots", "functions", "profile" }) |key| {
+        try std.testing.expect(doc.value.object.get(key).? == .null);
+    }
+}
+
+test "steps and a sampled table carry their counts" {
+    var fix: Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    var pcs: where.Pcs = .{};
+    pcs.sample(0x1000);
+    pcs.sample(0x1000);
+    pcs.sample(0x2000);
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
+    const doc = try render(&fix.board, .{
+        .steps = .{ .loops = .{ .stepped = 3 }, .selects = .{}, .worlds = .{} },
+        .pcs = &pcs,
+    }, &buf);
+    defer doc.deinit();
+    const steps_obj = doc.value.object.get("steps").?;
+    try std.testing.expectEqual(@as(i64, 3), steps_obj.object.get("loops_stepped").?.integer);
+    const tz_obj = steps_obj.object.get("trustzone").?;
+    try std.testing.expect(tz_obj.object.get("armed_at").? == .null);
+    try std.testing.expect(!tz_obj.object.get("entered").?.bool);
+    const hot = doc.value.object.get("hotspots").?;
+    try std.testing.expectEqual(@as(i64, 3), hot.object.get("samples").?.integer);
+    const sites = hot.object.get("sites").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), sites.len);
+    try std.testing.expectEqual(@as(i64, 0x1000), sites[0].object.get("pc").?.integer);
+    try std.testing.expectEqual(@as(i64, 66), sites[0].object.get("share_percent").?.integer);
+    try std.testing.expect(sites[0].object.get("symbol").? == .null);
+    try std.testing.expect(doc.value.object.get("functions").? == .null);
 }

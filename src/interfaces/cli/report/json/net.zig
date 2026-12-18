@@ -4,9 +4,14 @@
 //! Every key is always present; lists hold only the units that did
 //! anything. The R-Switch Ethernet lines (report/ether.zig) and the USB
 //! host lines follow under their own subtask.
+const std = @import("std");
+
 const Board = @import("ra8_board").board.Board;
 const json_i2c = @import("i2c.zig");
+const json_run = @import("run.zig");
 const modem_line = @import("ra8_components").modem_at;
+const ra8_board = @import("ra8_board");
+const test_board = @import("test_board.zig");
 
 /// The whole `network` object, keyed inside the document.
 pub fn section(j: anytype, board: *Board) !void {
@@ -81,4 +86,115 @@ fn modem(j: anytype, board: *Board) !void {
     try j.field("sci_channel", modem_line.line_channel);
     try j.field("lost_reply_bytes", board.serial.channels[modem_line.line_channel].unheard);
     try j.close('}');
+}
+
+const Fixture = test_board.Fixture;
+const Value = std.json.Value;
+
+fn render(board: *ra8_board.board.Board, buf: *std.Io.Writer.Allocating) !std.json.Parsed(Value) {
+    try json_run.document(&buf.writer, board, .{ .engine = "zig", .elapsed = 1 });
+    return std.json.parseFromSlice(Value, std.testing.allocator, buf.written(), .{});
+}
+
+fn has(object: Value, keys: []const []const u8) !void {
+    for (keys) |key| {
+        if (object.object.get(key) == null) {
+            std.debug.print("missing key {s}\n", .{key});
+            return error.MissingKey;
+        }
+    }
+}
+
+test "a quiet board has every network key and empty lists" {
+    var fix: Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
+    const doc = try render(&fix.board, &buf);
+    defer doc.deinit();
+    const net = doc.value.object.get("network").?;
+    try has(net, &.{ "can", "can_wakes", "gptp", "modem", "i2c_parts" });
+    try std.testing.expectEqual(@as(usize, 0), net.object.get("can").?.array.items.len);
+    const gptp = net.object.get("gptp").?;
+    try has(gptp, &.{
+        "timers",
+        "unknown_unit_bits",
+        "denormal_offsets",
+        "refused_monitor_stores",
+        "refused_ptpipv_stores",
+    });
+    try std.testing.expectEqual(@as(usize, 0), gptp.object.get("timers").?.array.items.len);
+    try has(net.object.get("modem").?, &.{
+        "answered",
+        "cme_errors",
+        "refused_overlong",
+        "unterminated",
+        "sci_channel",
+        "lost_reply_bytes",
+    });
+    const parts = net.object.get("i2c_parts").?;
+    try has(parts, &.{ "click_fitted", "expander", "camera", "touch", "i3c", "imu", "gauge" });
+    try has(parts.object.get("i3c").?.object.get("target").?, &.{
+        "own_address",
+        "cycles",
+        "mismatched",
+        "refused_unprompted",
+        "starved_drains",
+        "refused_reserved",
+    });
+    try has(parts.object.get("imu").?, &.{
+        "bursts",
+        "writes",
+        "accel_running",
+        "gyro_running",
+        "refused_unstarted",
+        "refused_read_only",
+        "refused_bad_pointer",
+        "past_end",
+    });
+    try has(parts.object.get("gauge").?, &.{
+        "soc_pct",
+        "charging",
+        "reads",
+        "writes",
+        "refused_read_only",
+        "refused_misaligned",
+        "refused_unmapped",
+        "torn_words",
+        "resets",
+    });
+}
+
+test "a CAN controller that sent frames is listed with its index" {
+    var fix: Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    fix.board.can.units[0].sent = 3;
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
+    const doc = try render(&fix.board, &buf);
+    defer doc.deinit();
+    const list = doc.value.object.get("network").?.object.get("can").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), list.len);
+    try std.testing.expectEqual(@as(i64, 0), list[0].object.get("index").?.integer);
+    try std.testing.expectEqual(@as(i64, 3), list[0].object.get("transmitted").?.integer);
+    try has(list[0], &.{
+        "received",
+        "waiting",
+        "refused_out_of_operation",
+        "filtered",
+        "lost_no_stage",
+        "overrun_standing",
+        "overrun_acks",
+        "refused_rfsts_stores",
+        "dropped_fifo_off",
+        "refused_rfe_stores",
+        "empty_pops",
+        "dropped_tmtrf_standing",
+        "ignored_mode_writes",
+        "refused_status_stores",
+        "refused_erfl_stores",
+        "error_flags",
+    });
 }

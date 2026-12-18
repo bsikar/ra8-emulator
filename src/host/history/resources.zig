@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const std = @import("std");
 
 const budget = @import("budget.zig");
+const fixture = @import("test_fixture.zig");
 
 const MemoryStatus = extern struct {
     length: u32 = @sizeOf(MemoryStatus),
@@ -132,4 +133,23 @@ pub fn volume(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir) !Volume
         };
     }
     return error.MeasurementUnavailable;
+}
+
+const resources = @This();
+
+test "host lifecycle actual physical RAM supplies the bounded default" {
+    const physical = try resources.physicalRam();
+    try std.testing.expect(physical > 0);
+    const cap = try resources.ramBudget(null);
+    try std.testing.expectEqual(budget.defaultRam(physical), cap);
+    try std.testing.expect(cap >= 256 * budget.bytes.mib);
+    try std.testing.expect(cap <= budget.bytes.gib);
+}
+
+test "host lifecycle actual owned volume provides free-floor inputs" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    const volume_val = try resources.volume(fixture.allocator, fixture.io, f.cache.dir);
+    try std.testing.expect(volume_val.total > 0);
+    try std.testing.expect(volume_val.available <= volume_val.total);
 }

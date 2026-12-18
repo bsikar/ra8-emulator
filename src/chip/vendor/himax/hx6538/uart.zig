@@ -4,8 +4,12 @@
 //!   UART0: 0x5400_3000 / 0x4400_3000 (IRQ 90) - console UART on Grove Vision AI V2
 //!   UART1: 0x5200_0000 / 0x4200_0000 (IRQ 91)
 //!   UART2: 0x5400_4000 / 0x4400_4000 (IRQ 95)
+const std = @import("std");
+
 const registry = @import("../../../periph/registry.zig");
 const sci_line = @import("../../../periph/sci/line.zig");
+
+const chip_root = @import("../../../root.zig");
 
 pub const channel_count: usize = 3;
 pub const window_size: u32 = 0x1000;
@@ -225,4 +229,37 @@ fn writeThunk(context: *anyopaque, address: u32, _: u3, value: u32) void {
     const ch: *Uart = @ptrCast(@alignCast(context));
     const idx = indexFor(address) orelse return;
     ch.write(address - bases[idx], value);
+}
+
+const test_sci_line = chip_root.periph.sci.line;
+
+const uart = @This();
+
+test "DW APB UART exposes CPR/LSR/DLAB, emits TX lines to console, and supports loopback RX" {
+    var line: test_sci_line.Line = .{};
+    var ch: uart.Uart = .{ .console = &line };
+
+    try std.testing.expectEqual(uart.bits.cpr_reset, ch.read(uart.regs.cpr));
+    try std.testing.expectEqual(uart.bits.lsr_tx_empty, ch.read(uart.regs.lsr));
+
+    ch.write(uart.regs.lcr, uart.bits.lcr_dlab | 0x03);
+    ch.write(uart.regs.rbr_thr_dll, 0x0D);
+    ch.write(uart.regs.ier_dlh, 0x00);
+    try std.testing.expectEqual(@as(u32, 0x0D), ch.read(uart.regs.rbr_thr_dll));
+    ch.write(uart.regs.lcr, 0x03);
+
+    for ("hx6538-ok\n") |b| {
+        ch.write(uart.regs.rbr_thr_dll, b);
+    }
+    try std.testing.expectEqual(@as(u32, 1), line.lines);
+    try std.testing.expectEqualStrings("hx6538-ok", line.slice());
+
+    // Loopback + ERBFI interrupt
+    ch.write(uart.regs.mcr, uart.bits.mcr_loop);
+    ch.write(uart.regs.ier_dlh, uart.bits.ier_erbfi);
+    ch.write(uart.regs.rbr_thr_dll, 'A');
+    try std.testing.expect(ch.irqAsserted());
+    try std.testing.expectEqual(@as(u32, 0x04), ch.read(uart.regs.iir_fcr) & 0x0F);
+    try std.testing.expectEqual(@as(u32, 'A'), ch.read(uart.regs.rbr_thr_dll));
+    try std.testing.expect(!ch.irqAsserted());
 }

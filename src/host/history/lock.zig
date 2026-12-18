@@ -8,12 +8,13 @@
 //! and it is not inside the directory it guards: some filesystems refuse to
 //! move a directory with an open file in it, hide a renamed open file until
 //! it is closed, or give a second name of a file a lock of its own.
-
 const std = @import("std");
 
+const fixture = @import("test_fixture.zig");
 const metadata = @import("metadata.zig");
 const name = @import("name.zig");
 const provenance = @import("lease.zig");
+const remove = @import("remove.zig");
 
 pub const State = enum { free, held, missing };
 
@@ -88,4 +89,20 @@ pub fn retire(io: std.Io, dir: std.Io.Dir, id: []const u8, held: std.Io.File) !v
 fn leaf(buffer: *name.Buffer, id: []const u8) ![]const u8 {
     if (!name.isId(id)) return error.BadName;
     return name.lease(buffer, id);
+}
+
+const lock = @This();
+
+test "host lifecycle liveness depends on the kernel lock until its handle closes" {
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    var session = try f.create('6');
+    const id = session.id;
+    try std.testing.expectEqual(lock.State.held, lock.probe(fixture.io, f.cache.dir, &id));
+    try std.testing.expect((try lock.take(fixture.io, f.cache.dir, &id)) == null);
+    fixture.Fixture.abandon(&session);
+    try std.testing.expectEqual(lock.State.free, lock.probe(fixture.io, f.cache.dir, &id));
+    const other: name.Id = @splat('7');
+    try std.testing.expectEqual(lock.State.missing, lock.probe(fixture.io, f.cache.dir, &other));
+    try remove.discard(&f.cache, &id, &id);
 }

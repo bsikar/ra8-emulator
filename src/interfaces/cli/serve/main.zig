@@ -4,6 +4,7 @@
 //! frames on stdin/stdout (--stdio) or on one socket client at a time
 //! (--listen). Frames are the only thing written to stdout; complaints go
 //! to stderr.
+const builtin = @import("builtin");
 const std = @import("std");
 
 const artifact_service = @import("ra8_rpc").artifacts.service;
@@ -394,4 +395,424 @@ fn answer(
         .stdio => loop.answerStdio(io, context, buffers),
         .listen => |spec| listen.serve(io, spec, context, buffers),
     };
+}
+
+test "backend builds require an explicit absolute compiler and compose without initial workspace" {
+    const compiler = if (builtin.os.tag == .windows) "C:/tools/zig.exe" else "/tools/zig";
+    const without_ws = parse(&.{ "ra8", "serve", "--build-zig", compiler, "--stdio", "fw.elf" }).?;
+    try std.testing.expectEqualStrings(compiler, without_ws.build_zig.?);
+    try std.testing.expectEqual(@as(?[]const u8, null), without_ws.workspace);
+    try std.testing.expect(parse(&.{
+        "ra8",
+        "serve",
+        "--workspace",
+        ".",
+        "--build-zig",
+        "zig",
+        "--stdio",
+        "fw.elf",
+    }) == null);
+    const enabled = parse(&.{ "ra8", "serve", "--build-zig", compiler, "--workspace", ".", "--stdio", "fw.elf" }).?;
+    try std.testing.expectEqualStrings(compiler, enabled.build_zig.?);
+    if (builtin.os.tag == .windows) {
+        try std.testing.expect(parse(&.{
+            "ra8",
+            "serve",
+            "--workspace",
+            ".",
+            "--build-zig",
+            "\\tools\\zig.exe",
+            "--stdio",
+            "fw.elf",
+        }) == null);
+    }
+}
+
+test "serve workspace access requires one explicit nonempty root" {
+    const plain = parse(&.{ "ra8", "serve", "--stdio", "firmware.elf" }).?;
+    try std.testing.expectEqual(@as(?[]const u8, null), plain.workspace);
+    const enabled = parse(&.{ "ra8", "serve", "--workspace", "project with spaces", "--stdio", "firmware.elf" }).?;
+    try std.testing.expectEqualStrings("project with spaces", enabled.workspace.?);
+    try std.testing.expectEqualStrings("firmware.elf", enabled.elf.?);
+    try std.testing.expect(parse(&.{ "ra8", "serve", "--workspace", "", "--stdio", "fw.elf" }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8",
+        "serve",
+        "--workspace",
+        "one",
+        "--workspace",
+        "two",
+        "--stdio",
+        "fw.elf",
+    }) == null);
+    try std.testing.expect(parse(&.{ "ra8", "serve", "--workspace" }) == null);
+}
+
+test "artifact serving requires one explicit nonempty spool root" {
+    const plain = parse(&.{ "ra8", "serve", "--stdio", "fw.elf" }).?;
+    try std.testing.expect(plain.artifacts_root == null);
+    const enabled = parse(&.{ "ra8", "serve", "--artifacts-root", "bundle cache", "--stdio", "fw.elf" }).?;
+    try std.testing.expectEqualStrings("bundle cache", enabled.artifacts_root.?);
+    try std.testing.expect(parse(&.{ "ra8", "serve", "--artifacts-root", "", "--stdio", "fw.elf" }) == null);
+    try std.testing.expect(parse(&.{ "ra8", "serve", "--artifacts-root" }) == null);
+    const duplicate = &.{ "ra8", "serve", "--artifacts-root", "one", "--artifacts-root", "two", "--stdio", "fw.elf" };
+    try std.testing.expect(parse(duplicate) == null);
+}
+
+test "serve takes a machine from the catalog and refuses --cpu1 on a single-core one" {
+    const single: machine_mod.Machine = .{
+        .name = "single-m33",
+        .label = "SINGLE-M33",
+        .cores = .{ .primary = machine_mod.core.cortexM33(.{ .security = false, .fpu = .single, .systicks = 1 }) },
+        .part = .ra8d2,
+    };
+    const list = [_]*const machine_mod.Machine{ &machine_mod.catalog.ra8d2, &single };
+    const picked = parseWithCatalog(&.{ "ra8", "serve", "--part", "single-m33", "--stdio", "fw.elf" }, &list).?;
+    try std.testing.expectEqual(&single, picked.machine.?);
+    const absent = &.{ "ra8", "serve", "--part", "single-m33", "--cpu1", "c.elf", "--stdio", "fw.elf" };
+    try std.testing.expect(parseWithCatalog(absent, &list) == null);
+    const dual_line = &.{ "ra8", "serve", "--device", "ra8d2", "--cpu1", "c.elf", "--stdio", "fw.elf" };
+    const dual = parseWithCatalog(dual_line, &list).?;
+    try std.testing.expectEqualStrings("c.elf", dual.cpu1.?);
+    const shipped_only = &.{ "ra8", "serve", "--part", "ra8p1", "--stdio", "fw.elf" };
+    try std.testing.expect(parseWithCatalog(shipped_only, &list) == null);
+    const shipped = parse(&.{ "ra8", "serve", "--part", "ra8p1", "--stdio", "fw.elf" }).?;
+    try std.testing.expectEqual(&machine_mod.catalog.ra8p1, shipped.machine.?);
+}
+
+test "serve accepts an idle listener without startup firmware" {
+    try std.testing.expect(parse(&.{ "ra8", "serve", "--listen", "tcp:127.0.0.1:4567" }) != null);
+    try std.testing.expect(parse(&.{ "ra8", "serve", "--stdio" }) != null);
+    try std.testing.expect(parse(&.{ "ra8", "serve", "--discover", "--stdio" }) == null);
+    try std.testing.expect(parse(&.{ "ra8", "serve", "--artifacts-root", ".", "--stdio" }) != null);
+}
+
+test "serve composes unified IDE daemon flags together and without a startup ELF" {
+    const compiler = if (builtin.os.tag == .windows) "C:/tools/zig.exe" else "/tools/zig";
+    const parsed = parse(&.{
+        "ra8",              "serve",  "--listen",  "tcp:127.0.0.1:4567",
+        "--build-zig",      compiler, "--targets", "bindings.json",
+        "--artifacts-root", "spool",  "--history", "hist",
+        "--profile-folded",
+    }).?;
+    try std.testing.expectEqual(@as(?[]const u8, null), parsed.elf);
+    try std.testing.expectEqualStrings(compiler, parsed.build_zig.?);
+    try std.testing.expectEqualStrings("bindings.json", parsed.targets.?);
+    try std.testing.expectEqualStrings("spool", parsed.artifacts_root.?);
+    try std.testing.expectEqualStrings("hist", parsed.history.?);
+    try std.testing.expect(parsed.folded);
+
+    const with_shell = parse(&.{
+        "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--allow-shell", "--auth-token", "tok123",
+    }).?;
+    try std.testing.expect(with_shell.allow_shell);
+    try std.testing.expectEqualStrings("tok123", with_shell.auth_token.?);
+}
+
+test "serve accepts --workspace and --listen and other options in any order" {
+    const listen_first = parse(&.{
+        "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--workspace", "/tmp/ws",
+    }).?;
+    try std.testing.expectEqualStrings("/tmp/ws", listen_first.workspace.?);
+    try std.testing.expect(listen_first.where == .listen);
+    try std.testing.expect(listen_first.elf == null);
+
+    const workspace_first = parse(&.{
+        "ra8", "serve", "--workspace", "/tmp/ws", "--listen", "tcp:127.0.0.1:4567",
+    }).?;
+    try std.testing.expectEqualStrings("/tmp/ws", workspace_first.workspace.?);
+    try std.testing.expect(workspace_first.where == .listen);
+
+    const interleaved = parse(&.{
+        "ra8",     "serve",     "--listen", "unix:/tmp/sock", "fw.elf", "--workspace",
+        "/tmp/ws", "--history", "off",      "--part",         "ra8d2",
+    }).?;
+    try std.testing.expectEqualStrings("/tmp/ws", interleaved.workspace.?);
+    try std.testing.expectEqualStrings("fw.elf", interleaved.elf.?);
+    try std.testing.expect(interleaved.history_off);
+    try std.testing.expect(interleaved.where == .listen);
+
+    const stdio_first = parse(&.{
+        "ra8", "serve", "--stdio", "--workspace", "/tmp/ws", "fw.elf",
+    }).?;
+    try std.testing.expectEqualStrings("/tmp/ws", stdio_first.workspace.?);
+    try std.testing.expectEqualStrings("fw.elf", stdio_first.elf.?);
+    try std.testing.expect(stdio_first.where == .stdio);
+
+    try std.testing.expect(parse(&.{ "ra8", "serve", "--stdio", "--listen", "tcp:127.0.0.1:4567" }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--listen", "unix:/tmp/s",
+    }) == null);
+    try std.testing.expect(parse(&.{ "ra8", "serve", "--listen" }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--unknown-flag",
+    }) == null);
+}
+
+test "a bare transport asks for no options" {
+    const asked = parse(&.{ "ra8_emulator", "serve", "--stdio", "a.elf" }).?;
+    try std.testing.expectEqualStrings("a.elf", asked.elf.?);
+    try std.testing.expect(!asked.folded);
+    try std.testing.expect(asked.cpu1 == null);
+}
+
+test "--cpu1 and --profile-folded come in either order" {
+    const one = parse(&.{ "ra8_emulator", "serve", "--cpu1", "b.elf", "--profile-folded", "--stdio", "a.elf" }).?;
+    const two = parse(&.{ "ra8_emulator", "serve", "--profile-folded", "--cpu1", "b.elf", "--stdio", "a.elf" }).?;
+    for ([_]@TypeOf(one){ one, two }) |asked| {
+        try std.testing.expect(asked.folded);
+        try std.testing.expectEqualStrings("b.elf", asked.cpu1.?);
+        try std.testing.expectEqualStrings("a.elf", asked.elf.?);
+    }
+}
+
+test "--cpu1 works with --listen too" {
+    const asked = parse(&.{ "ra8_emulator", "serve", "--cpu1", "b.elf", "--listen", "unix:/tmp/s", "a.elf" }).?;
+    try std.testing.expectEqualStrings("b.elf", asked.cpu1.?);
+    try std.testing.expect(asked.where == .listen);
+}
+
+test "a repeated option, a --cpu1 with no image or stray words are refused" {
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--cpu1",
+        "b.elf",
+        "--cpu1",
+        "c.elf",
+        "--stdio",
+        "a.elf",
+    }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--profile-folded",
+        "--profile-folded",
+        "--stdio",
+        "a.elf",
+    }) == null);
+    try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--cpu1" }) == null);
+    try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--stdio", "a.elf", "extra" }) == null);
+    try std.testing.expect(parse(&.{ "ra8_emulator", "serve" }) == null);
+}
+
+test "--sd-dir and repeated --app fill the card the server opens with (RA8EMU-1139)" {
+    const asked = parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--app",
+        "h.ra8app",
+        "--sd-dir",
+        "card",
+        "--app",
+        "f.ra8app",
+        "--stdio",
+        "a.elf",
+    }).?;
+    try std.testing.expectEqualStrings("card", asked.sdhi.dir.?);
+    try std.testing.expectEqual(@as(usize, 2), asked.sdhi.appPaths().len);
+    try std.testing.expectEqualStrings("f.ra8app", asked.sdhi.appPaths()[1]);
+    try std.testing.expectEqualStrings("a.elf", asked.elf.?);
+}
+
+test "--sd-dir is taken at most once" {
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--sd-dir",
+        "a",
+        "--sd-dir",
+        "b",
+        "--stdio",
+        "a.elf",
+    }) == null);
+}
+
+test "--allow-state-files parses once (RA8EMU-1175)" {
+    const asked = parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--allow-state-files",
+        "--listen",
+        "tcp:0.0.0.0:7000",
+        "a.elf",
+    }).?;
+    try std.testing.expect(asked.allow_state_files);
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--allow-state-files",
+        "--allow-state-files",
+        "--stdio",
+        "a.elf",
+    }) == null);
+}
+
+test "--history-budget caps the served history's share next to --history (RA8EMU-1196)" {
+    const asked = parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--history",
+        "h",
+        "--history-budget",
+        "268435456",
+        "--stdio",
+        "a.elf",
+    }).?;
+    try std.testing.expectEqual(@as(?u64, 268435456), asked.history_budget);
+    try std.testing.expectEqualStrings("h", asked.history.?);
+}
+
+test "--history-budget without --history, twice, or non-numeric is refused" {
+    try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--history-budget", "100", "--stdio", "a.elf" }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--history",
+        "h",
+        "--history-budget",
+        "1",
+        "--history-budget",
+        "2",
+        "--stdio",
+        "a.elf",
+    }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--history",
+        "h",
+        "--history-budget",
+        "abc",
+        "--stdio",
+        "a.elf",
+    }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--history",
+        "off",
+        "--history-budget",
+        "100",
+        "--stdio",
+        "a.elf",
+    }) == null);
+}
+
+test "--ram-budget caps the RAM-only history next to --history off (RA8EMU-1196)" {
+    const asked = parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--history",
+        "off",
+        "--ram-budget",
+        "268435456",
+        "--stdio",
+        "a.elf",
+    }).?;
+    try std.testing.expectEqual(@as(?u64, 268435456), asked.ram_budget);
+    try std.testing.expect(asked.history_off);
+    try std.testing.expect(asked.history == null);
+}
+
+test "--ram-budget without --history off, twice, or non-numeric is refused" {
+    try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--ram-budget", "100", "--stdio", "a.elf" }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--history",
+        "h",
+        "--ram-budget",
+        "100",
+        "--stdio",
+        "a.elf",
+    }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--history",
+        "off",
+        "--ram-budget",
+        "1",
+        "--ram-budget",
+        "2",
+        "--stdio",
+        "a.elf",
+    }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--history",
+        "off",
+        "--ram-budget",
+        "abc",
+        "--stdio",
+        "a.elf",
+    }) == null);
+}
+
+test "a second --history after off is refused (RA8EMU-1196)" {
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--history",
+        "off",
+        "--history",
+        "h",
+        "--stdio",
+        "a.elf",
+    }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--history",
+        "h",
+        "--history",
+        "off",
+        "--stdio",
+        "a.elf",
+    }) == null);
+}
+
+test "isLoopback separates loopback from the world (RA8EMU-1175)" {
+    try std.testing.expect(listen.isLoopback(try std.Io.net.IpAddress.parse("127.0.0.1", 0)));
+    try std.testing.expect(listen.isLoopback(try std.Io.net.IpAddress.parse("127.9.9.9", 0)));
+    try std.testing.expect(listen.isLoopback(try std.Io.net.IpAddress.parse("::1", 0)));
+    try std.testing.expect(!listen.isLoopback(try std.Io.net.IpAddress.parse("0.0.0.0", 0)));
+    try std.testing.expect(!listen.isLoopback(try std.Io.net.IpAddress.parse("192.168.1.4", 0)));
+}
+
+test "--reopen names a kept session in the --history root and nothing else" {
+    const id = "0123456789abcdef0123456789abcdef";
+    const asked = parse(&.{ "ra8_emulator", "serve", "--history", "h", "--reopen", id, "--stdio", "a.elf" }).?;
+    try std.testing.expectEqualStrings(id, asked.reopen.?);
+    try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--reopen", id, "--stdio", "a.elf" }) == null);
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--history",
+        "h",
+        "--kept",
+        "--reopen",
+        id,
+        "--stdio",
+        "a.elf",
+    }) == null);
+}
+
+test "--usbip takes a port, once" {
+    const asked = parse(&.{ "ra8_emulator", "serve", "--usbip", "3240", "--stdio", "a.elf" }).?;
+    try std.testing.expectEqual(@as(?u16, 3240), asked.usbip);
+    try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--stdio", "a.elf" }).?.usbip == null);
+    try std.testing.expect(parse(&.{
+        "ra8_emulator",
+        "serve",
+        "--usbip",
+        "1",
+        "--usbip",
+        "2",
+        "--stdio",
+        "a.elf",
+    }) == null);
+    try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--usbip", "x", "--stdio", "a.elf" }) == null);
 }

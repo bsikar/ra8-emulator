@@ -8,6 +8,8 @@ const std = @import("std");
 
 const bus = @import("../bus.zig");
 
+const fixture = @import("test_ram.zig");
+
 pub const size: u32 = 0x20;
 pub const words = 8;
 /// Bit 9 of the stacked xPSR: the frame was realigned.
@@ -52,4 +54,44 @@ pub fn pop(from: bus.Bus, at: u32) bus.Error!Popped {
     }
     const pad: u32 = if (frame[slot.xpsr] & realigned != 0) 4 else 0;
     return .{ .frame = frame, .sp = (at +% size) | pad };
+}
+
+const test_frame = @This();
+
+const sample: test_frame.Frame = .{ 1, 2, 3, 4, 12, 0x14, 0x2000_0102, 0x0100_0200 };
+
+test "an 8-byte aligned stack takes the frame right below it" {
+    var ram: fixture.Ram = .{};
+    const at = try test_frame.push(ram.view(), fixture.msp_top, sample);
+    try std.testing.expectEqual(fixture.msp_top - 0x20, at);
+    try std.testing.expectEqual(@as(u32, 1), ram.word(at));
+    try std.testing.expectEqual(@as(u32, 12), ram.word(at + 16));
+    try std.testing.expectEqual(@as(u32, 0x2000_0102), ram.word(at + 24));
+    // Bit 9 of the caller's xPSR is not state; aligned, it is stacked clear.
+    try std.testing.expectEqual(@as(u32, 0x0100_0000), ram.word(at + 28));
+}
+
+test "a 4-byte aligned stack is padded down and bit 9 records it" {
+    var ram: fixture.Ram = .{};
+    const at = try test_frame.push(ram.view(), fixture.msp_top - 4, sample);
+    try std.testing.expectEqual(fixture.msp_top - 0x28, at);
+    try std.testing.expectEqual(@as(u32, 0x0100_0200), ram.word(at + 28));
+}
+
+test "pop reads the frame back and undoes the padding" {
+    var ram: fixture.Ram = .{};
+    for ([_]u32{ fixture.msp_top, fixture.msp_top - 4 }) |sp| {
+        const popped = try test_frame.pop(ram.view(), try test_frame.push(ram.view(), sp, sample));
+        try std.testing.expectEqual(sp, popped.sp);
+        try std.testing.expectEqual(
+            sample[test_frame.slot.return_address],
+            popped.frame[test_frame.slot.return_address],
+        );
+        try std.testing.expectEqual(@as(u32, 0x14), popped.frame[test_frame.slot.lr]);
+    }
+}
+
+test "a frame that would leave memory fails without moving anything" {
+    var ram: fixture.Ram = .{};
+    try std.testing.expectError(error.Unmapped, test_frame.push(ram.view(), fixture.base + 0x10, sample));
 }

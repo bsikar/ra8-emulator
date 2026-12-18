@@ -124,3 +124,25 @@ pub const Snapshot = struct {
     payload: []u8,
     key_payload: ?[]u8 = null,
 };
+
+const test_self = @This();
+
+const types = test_self;
+
+const test_mib: u64 = 1024 * 1024;
+
+test "the hot tier steps at each budget boundary" {
+    try std.testing.expectEqual(@as(u64, 256 * test_mib), types.hotBytesFor(1024 * test_mib));
+    try std.testing.expectEqual(@as(u64, 128 * test_mib), types.hotBytesFor(1024 * test_mib - 1));
+    try std.testing.expectEqual(@as(u64, 128 * test_mib), types.hotBytesFor(512 * test_mib));
+    try std.testing.expectEqual(@as(u64, 48 * test_mib), types.hotBytesFor(512 * test_mib - 1));
+    try std.testing.expectEqual(@as(u64, 48 * test_mib), types.hotBytesFor(256 * test_mib));
+    try std.testing.expectEqual(@as(u64, 0), types.hotBytesFor(256 * test_mib - 1));
+    try std.testing.expectEqual(@as(u64, 0), types.hotBytesFor(0));
+}
+
+test "a limit keeps no cold tier and a bounded marker count by default" {
+    const limits: types.Limits = .{ .ram_bytes = 5 };
+    try std.testing.expectEqual(@as(u64, 0), limits.disk_bytes);
+    try std.testing.expect(limits.max_markers > 0);
+}

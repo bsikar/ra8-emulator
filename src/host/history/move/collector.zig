@@ -67,3 +67,63 @@ pub fn collect(handle: linux.fd_t) void {
         }
     }
 }
+
+const test_linux = std.os.linux;
+
+fn test_handle(child: std.process.Child) !test_linux.fd_t {
+    const opened = test_linux.pidfd_open(child.id.?, 0);
+    try std.testing.expectEqual(test_linux.E.SUCCESS, test_linux.errno(opened));
+    return @intCast(opened);
+}
+
+fn collected(pid: i32) bool {
+    var info: test_linux.siginfo_t = undefined;
+    for (0..300) |_| {
+        if (test_linux.errno(test_linux.waitid(
+            .PID,
+            pid,
+            &info,
+            test_linux.W.EXITED | test_linux.W.NOHANG | test_linux.W.NOWAIT,
+            null,
+        )) == .CHILD) return true;
+        std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch return false;
+    }
+    return false;
+}
+
+test "a released collector ends without touching the caller's child" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var child = try std.process.spawn(
+        std.testing.io,
+        .{
+            .argv = &.{"/bin/true"},
+            .stdin = .ignore,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        },
+    );
+    const collector = try Collector.start(std.testing.io);
+    collector.release();
+    try std.Io.sleep(std.testing.io, .fromMilliseconds(100), .awake);
+    // Still the caller's to reap: the collector never waited on it.
+    try std.testing.expect((try child.wait(std.testing.io)).success());
+}
+
+test "an adopted child is continued while stopped and reaped once it ends" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const child = try std.process.spawn(
+        std.testing.io,
+        .{
+            .argv = &.{ "/bin/sleep", "0.2" },
+            .stdin = .ignore,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        },
+    );
+    const pid = child.id.?;
+    // The fixture is this test's own unreaped child.
+    _ = test_linux.kill(pid, .STOP);
+    const collector = try Collector.start(std.testing.io);
+    collector.adopt(try test_handle(child));
+    try std.testing.expect(collected(pid));
+}

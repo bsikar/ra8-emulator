@@ -6,6 +6,8 @@ const float = @import("../float.zig");
 const Out = @import("../vectors.zig").Out;
 const vector = @import("../../../conformance/vector.zig");
 
+const chip_root = @import("../../../../../root.zig");
+
 pub const Op = enum { cadd, cmla, cmul };
 
 pub const Operands = struct {
@@ -147,3 +149,25 @@ pub const vectors = [_]V{
 pub const claimed = [_][]const u8{ "VCADD (MVE, floating-point) T1", "VCMLA (MVE) T1", "VCMUL (MVE) T1" };
 
 pub const covered = vector.encodingsOf(Operands, Out, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const float_complex = chip_root.core.cpu.mve.float.complex;
+
+const test_vectors = @This();
+
+const test_Out = chip_root.core.cpu.mve.float.vectors.Out;
+
+fn run(in: test_vectors.Operands) test_Out {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const q = switch (in.op) {
+        .cadd => float_complex.cadd(in.d, in.n, in.m, in.size, in.rot == 3, in.mask, &fpscr),
+        .cmla => float_complex.cmla(in.d, in.n, in.m, in.size, in.rot, true, in.mask, &fpscr),
+        .cmul => float_complex.cmla(in.d, in.n, in.m, in.size, in.rot, false, in.mask, &fpscr),
+    };
+    return .{ .q = q, .flags = chip_root.core.cpu.fpu.case.flagsOf(fpscr) };
+}
+
+test "MVE VCADD, VCMLA and VCMUL match the pseudocode" {
+    try test_vector.expectAll(test_vectors.Operands, test_Out, run, &test_vectors.vectors);
+}

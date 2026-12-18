@@ -2,7 +2,11 @@
 //! RMAC reaches the PHY over, and the wire the gateway's DMA sends frames on
 //! and takes them from. The parts on the far side are the board's
 //! (src/components/eth_phy); the chip holds only these.
+const std = @import("std");
+
 const regs = @import("regs.zig");
+
+const chip_root = @import("../../root.zig");
 
 /// What an idle MDIO bus reads as: nobody drives it low, so it floats high.
 pub const idle_data: u16 = 0xFFFF;
@@ -53,3 +57,26 @@ pub const Wire = struct {
         self.dropFn(self.context);
     }
 };
+
+const test_regs = chip_root.periph.eth.regs;
+
+const line = chip_root.periph.eth.line;
+
+fn test_frame(op: test_regs.Op, data: u16) u32 {
+    return test_regs.rmac.psme |
+        (@as(u32, 1) << test_regs.rmac.pra_shift) |
+        (@as(u32, @backingInt(op)) << test_regs.rmac.pop_shift) |
+        (@as(u32, data) << 16);
+}
+
+test "a read on a bus with no PHY clears PSME and finds the idle level" {
+    const out = line.unanswered(test_frame(.read, 0));
+    try std.testing.expectEqual(@as(u32, 0), out & test_regs.rmac.psme);
+    try std.testing.expectEqual(line.idle_data, test_regs.dataOf(out));
+}
+
+test "a write on a bus with no PHY clears PSME and keeps its data" {
+    const out = line.unanswered(test_frame(.write, 0x0041));
+    try std.testing.expectEqual(@as(u32, 0), out & test_regs.rmac.psme);
+    try std.testing.expectEqual(@as(u16, 0x0041), test_regs.dataOf(out));
+}

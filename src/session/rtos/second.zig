@@ -14,6 +14,8 @@ const file_ops = @import("../file_ops.zig");
 const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
 const rtos_hook = @import("hook.zig");
 const second_core = @import("ra8_chip").core.second.core;
+const test_ra8_board = @import("ra8_board");
+const test_ra8_chip = @import("ra8_chip");
 
 /// CPU1's tracer state, owned by the run that armed it: a run has at most
 /// one CPU1, so its tracer and listener live inside the run instead of
@@ -80,7 +82,7 @@ pub fn armZig(
 }
 
 /// Put `tracer` in front of CPU1's Zig core and make it the one `print` reports.
-pub fn listenZig(pair: *second_core.zig.run.Driver, tracer: *rtos_hook.Tracer, tracers: *Tracers) void {
+fn listenZig(pair: *second_core.zig.run.Driver, tracer: *rtos_hook.Tracer, tracers: *Tracers) void {
     tracer.now = &pair.second.state.timebase.ticks;
     tracer.trace.fine = &pair.core.cpu.retired;
     tracers.zig_listener = .{ .tracer = tracer };
@@ -88,4 +90,48 @@ pub fn listenZig(pair: *second_core.zig.run.Driver, tracer: *rtos_hook.Tracer, t
     cpu.bus = tracers.zig_listener.onBus(cpu.bus);
     if (cpu.source) |inner| cpu.source = tracers.zig_listener.onSource(inner);
     tracers.tracer = tracer;
+}
+
+const memmap = test_ra8_chip.core.memmap;
+
+const pointer: u32 = memmap.sram_base + 0x1ABC;
+const thread: u32 = memmap.sram_base + 0x10F0;
+// str r1, [r0]   then   b .
+const store_then_park = [_]u8{ 0x01, 0x60, 0xfe, 0xe7 };
+
+const Board = test_ra8_board.board.Board;
+const test_Driver = test_ra8_chip.core.second.core.zig.run.Driver;
+const vectors: u32 = memmap.sram_base + 0x1000;
+const zig_code: u32 = vectors + 0x200;
+
+/// CPU1 on its Zig core, reset into STR r1, [r0] then B . from its own store.
+fn bring(driver: *test_Driver, board: *Board) !void {
+    driver.second = .{ .state = .{ .vector_base = vectors } };
+    driver.wiring = null;
+    driver.cycle_remainder = 0;
+    driver.store = try test_ra8_chip.core.cpu.memory.store.Store.init(null);
+    errdefer driver.close();
+    const memory: test_ra8_chip.core.cpu.memory.guest.Guest = .{ .store = &driver.store.? };
+    try memory.writeWord(vectors, vectors + 0x800);
+    try memory.writeWord(vectors + 4, zig_code | 1);
+    try memory.write(zig_code, &store_then_park);
+    try driver.core.openOn(memory, test_ra8_chip.core.second.core.zig.Units.of(&driver.second), &board.bus);
+    driver.core.cpu.regs.set(0, pointer);
+    driver.core.cpu.regs.set(1, thread);
+}
+
+test "a core-1 tracer in front of CPU1's Zig core records its switch as cpu1" {
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    var driver: test_Driver = undefined;
+    try bring(&driver, &board);
+    defer driver.close();
+    var tracer: rtos_hook.Tracer = .{ .address = pointer, .core = 1 };
+    var tracers: rtos_hook.second.Tracers = .{};
+    rtos_hook.second.listenZig(&driver, &tracer, &tracers);
+    driver.round(3);
+    const events = tracer.trace.list();
+    try std.testing.expectEqual(@as(usize, 1), events.len);
+    try std.testing.expectEqual(@as(u1, 1), events[0].core);
+    try std.testing.expectEqual(thread, events[0].thread);
 }

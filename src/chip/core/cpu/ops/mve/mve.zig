@@ -20,3 +20,7 @@ pub const vmaxv = @import("vmaxv.zig");
 pub const vpred = @import("vpred.zig");
 pub const vpst = @import("vpst.zig");
 pub const widen = @import("widen.zig");
+
+test {
+    _ = beats;
+}

@@ -33,6 +33,137 @@ pub fn countLines(text: []const u8) usize {
     return if (text[text.len - 1] == '\n') breaks else breaks + 1;
 }
 
+const TestLine = enum { none, single, open };
+const test_divider = "// --- tests ---";
+
+fn isTestDivider(line: []const u8) bool {
+    return std.mem.eql(u8, std.mem.trimEnd(u8, line, "\r"), test_divider);
+}
+
+fn isBlankLine(line: []const u8) bool {
+    return std.mem.trim(u8, line, " \t\r").len == 0;
+}
+
+fn stepQuote(c: u8, in_str: *bool, escaped: *bool) bool {
+    if (!in_str.*) return false;
+    if (escaped.*) {
+        escaped.* = false;
+    } else if (c == '\\') {
+        escaped.* = true;
+    } else if (c == '"') {
+        in_str.* = false;
+    }
+    return true;
+}
+
+const BraceScan = struct {
+    in_str: bool = false,
+    escaped: bool = false,
+    depth: isize = 0,
+    saw_open: bool = false,
+
+    fn step(self: *BraceScan, c: u8) void {
+        if (stepQuote(c, &self.in_str, &self.escaped)) return;
+        if (c == '"') {
+            self.in_str = true;
+        } else if (c == '{') {
+            self.saw_open = true;
+            self.depth += 1;
+        } else if (c == '}' and self.saw_open) {
+            self.depth -= 1;
+        }
+    }
+};
+
+fn isTestPrefix(line: []const u8) bool {
+    return std.mem.startsWith(u8, line, "test ") or std.mem.startsWith(u8, line, "test{");
+}
+
+fn classifyTopLevelTest(line: []const u8) TestLine {
+    const trimmed = std.mem.trimEnd(u8, line, " \r");
+    if (!isTestPrefix(trimmed)) return .none;
+    var scan: BraceScan = .{};
+    var i: usize = 4;
+    while (i < trimmed.len) : (i += 1) {
+        const c = trimmed[i];
+        if (!scan.in_str and c == '/' and i + 1 < trimmed.len and trimmed[i + 1] == '/') break;
+        scan.step(c);
+    }
+    if (!scan.saw_open) return .none;
+    return if (scan.depth == 0) .single else .open;
+}
+
+/// Returns the 1-based line number of the first top-level `pub ` declaration
+/// placed below `// --- tests ---`, or null when everything below is private.
+pub fn pubAfterTestDivider(text: []const u8) ?usize {
+    var pos: usize = 0;
+    var line_no: usize = 0;
+    var past_divider = false;
+    while (pos < text.len) {
+        const end = std.mem.indexOfScalarPos(u8, text, pos, '\n') orelse text.len;
+        const line = text[pos..end];
+        pos = if (end < text.len) end + 1 else text.len;
+        line_no += 1;
+        if (!past_divider) {
+            past_divider = isTestDivider(line);
+            continue;
+        }
+        if (std.mem.startsWith(u8, line, "pub ")) return line_no;
+    }
+    return null;
+}
+
+/// Production lines in `text`: excludes top-level `test` blocks, blank lines
+/// separating them, and private test-only helpers below `// --- tests ---`.
+const ProdCounter = struct {
+    total: usize = 0,
+    pending_blanks: usize = 0,
+    in_test: bool = false,
+    saw_test: bool = false,
+
+    fn feed(self: *ProdCounter, line: []const u8) bool {
+        if (self.in_test) {
+            if (line.len > 0 and line[0] == '}') self.in_test = false;
+            return true;
+        }
+        if (isTestDivider(line)) return false;
+        switch (classifyTopLevelTest(line)) {
+            .open => {
+                self.in_test = true;
+                self.saw_test = true;
+                self.pending_blanks = 0;
+            },
+            .single => {
+                self.saw_test = true;
+                self.pending_blanks = 0;
+            },
+            .none => self.countNonTest(line),
+        }
+        return true;
+    }
+
+    fn countNonTest(self: *ProdCounter, line: []const u8) void {
+        if (self.saw_test and isBlankLine(line)) {
+            self.pending_blanks += 1;
+            return;
+        }
+        self.total += self.pending_blanks + 1;
+        self.pending_blanks = 0;
+    }
+};
+
+pub fn countProductionLines(text: []const u8) usize {
+    var counter: ProdCounter = .{};
+    var pos: usize = 0;
+    while (pos < text.len) {
+        const end = std.mem.indexOfScalarPos(u8, text, pos, '\n') orelse text.len;
+        const line = text[pos..end];
+        pos = if (end < text.len) end + 1 else text.len;
+        if (!counter.feed(line)) break;
+    }
+    return counter.total;
+}
+
 /// Walks the function declarations of one source file in order. Functions
 /// nested inside another function are not reported separately; their lines
 /// count towards the function that holds them.
@@ -185,7 +316,12 @@ const Run = struct {
         const text = try std.Io.Dir.cwd().readFileAlloc(self.io, path, self.alloc, .limited(4 << 20));
         self.scanned += 1;
 
-        const file_lines = countLines(text);
+        if (pubAfterTestDivider(text)) |pub_line| {
+            self.findings += 1;
+            try self.out.print("{s}:{d}: pub declaration is not allowed below // --- tests ---\n", .{ path, pub_line });
+        }
+
+        const file_lines = countProductionLines(text);
         self.worst_file = @max(self.worst_file, file_lines);
         if (file_lines > self.max_file) try self.flag(path, 0, "the file", file_lines, self.max_file);
 

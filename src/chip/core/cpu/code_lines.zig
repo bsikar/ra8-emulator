@@ -11,6 +11,8 @@ const std = @import("std");
 const memmap = @import("../memmap.zig");
 const memory_map = @import("../machine/memory.zig");
 
+const chip_root = @import("../../root.zig");
+
 pub const line_shift: u5 = 6;
 pub const line_size: u32 = @as(u32, 1) << line_shift;
 
@@ -179,3 +181,81 @@ pub const CodeLines = struct {
         return @as(u64, 1) << @intCast(n & 63);
     }
 };
+
+const test_memmap = chip_root.core.memmap;
+
+const code_lines = @This();
+
+fn fresh() code_lines.CodeLines {
+    var t_lines: code_lines.CodeLines = undefined;
+    t_lines.init();
+    return t_lines;
+}
+
+test "a block's lines are marked and a store over one clears it and goes dirty" {
+    var t_lines = fresh();
+    t_lines.mark(test_memmap.sram_base + 0x30, test_memmap.sram_base + 0x48);
+    try std.testing.expect(t_lines.marked(test_memmap.sram_base + 0x00));
+    try std.testing.expect(t_lines.marked(test_memmap.sram_base + 0x40));
+    try std.testing.expect(!t_lines.marked(test_memmap.sram_base + 0x80));
+    t_lines.stored(test_memmap.sram_base + 0x44, 4);
+    try std.testing.expect(t_lines.dirty);
+    try std.testing.expect(!t_lines.marked(test_memmap.sram_base + 0x40));
+    try std.testing.expect(t_lines.marked(test_memmap.sram_base + 0x00));
+    try std.testing.expectEqual(code_lines.line(test_memmap.sram_base + 0x40).?, t_lines.low);
+    try std.testing.expectEqual(t_lines.low, t_lines.high);
+}
+
+test "a store to an unmarked line or an untracked address leaves nothing dirty" {
+    var t_lines = fresh();
+    t_lines.mark(test_memmap.mram_base, test_memmap.mram_base + 8);
+    t_lines.stored(test_memmap.mram_base + 0x100, 4);
+    t_lines.stored(0x4000_0000, 4);
+    try std.testing.expect(!t_lines.dirty);
+    try std.testing.expect(code_lines.line(0x4000_0000) == null);
+}
+
+test "the Non-secure SRAM alias lands on the same line" {
+    try std.testing.expectEqual(
+        code_lines.line(test_memmap.sram_base + 0x1234).?,
+        code_lines.line(test_memmap.ns_sram_base + 0x1234).?,
+    );
+    var t_lines = fresh();
+    t_lines.mark(test_memmap.sram_base + 0x200, test_memmap.sram_base + 0x210);
+    t_lines.stored(test_memmap.ns_sram_base + 0x208, 2);
+    try std.testing.expect(t_lines.dirty);
+}
+
+test "a store spanning two marked lines dirties both" {
+    var t_lines = fresh();
+    t_lines.mark(test_memmap.dtcm_base + 0x38, test_memmap.dtcm_base + 0x48);
+    t_lines.stored(test_memmap.dtcm_base + 0x3E, 4);
+    try std.testing.expectEqual(code_lines.line(test_memmap.dtcm_base).?, t_lines.low);
+    try std.testing.expectEqual(code_lines.line(test_memmap.dtcm_base + 0x40).?, t_lines.high);
+}
+
+test "the Non-secure MRAM alias lands on the same line (RA8EMU-412)" {
+    try std.testing.expectEqual(
+        code_lines.line(test_memmap.mram_base + 0x8_0040).?,
+        code_lines.line(test_memmap.ns_mram_base + 0x8_0040).?,
+    );
+    var t_lines = fresh();
+    t_lines.mark(test_memmap.mram_base + 0x8_0000, test_memmap.mram_base + 0x8_0010);
+    t_lines.stored(test_memmap.ns_mram_base + 0x8_0004, 4);
+    try std.testing.expect(t_lines.dirty);
+}
+
+test "covers holds only when every line of the range is tracked" {
+    try std.testing.expect(code_lines.covers(test_memmap.sram_base + 0x10, test_memmap.sram_base + 0x90));
+    try std.testing.expect(code_lines.covers(test_memmap.ns_mram_base, test_memmap.ns_mram_base + 4));
+    try std.testing.expect(!code_lines.covers(0, 8));
+    try std.testing.expect(!code_lines.covers(test_memmap.sram_end - 4, test_memmap.sram_end + 4));
+    try std.testing.expect(!code_lines.covers(test_memmap.sram_base, test_memmap.sram_base));
+}
+
+test "the Non-secure MRAM alias lands on the same line" {
+    try std.testing.expectEqual(
+        code_lines.line(test_memmap.mram_base + 0x400).?,
+        code_lines.line(test_memmap.ns_mram_base + 0x400).?,
+    );
+}

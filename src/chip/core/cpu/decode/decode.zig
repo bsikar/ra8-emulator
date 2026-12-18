@@ -1,5 +1,7 @@
 //! The decoder: asks each group in src/chip/core/cpu/ops/table.zig in turn and
 //! returns the first one that recognises the encoding.
+const std = @import("std");
+
 pub const fpu_gate = @import("fpu_gate.zig");
 const Instr = @import("../instr.zig").Instr;
 const op = @import("../op.zig");
@@ -59,3 +61,23 @@ pub const code_lines = @import("../code_lines.zig");
 
 /// The disassembler built on this table (RA8EMU-17).
 pub const text = @import("../text/all.zig");
+
+const test_decode = @This();
+
+test "a known encoding comes back with its class" {
+    const hit = test_decode.decode(.{ .address = 0, .hw1 = 0xBF00, .size = 2 }).?;
+    try std.testing.expectEqualStrings("hint", hit.group);
+    try std.testing.expect(hit.oracle);
+}
+
+test "an encoding no group claims is refused" {
+    // ba80, REV with op 0b10: unallocated on Armv8-M. (UDF is claimed: it
+    // decodes and is taken as UNDEFINSTR, RA8EMU-282.)
+    try std.testing.expect(test_decode.decode(.{ .address = 0, .hw1 = 0xBA80, .size = 2 }) == null);
+}
+
+test {
+    _ = fpu_gate;
+    _ = pac_gate;
+    _ = table;
+}

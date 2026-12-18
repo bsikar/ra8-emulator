@@ -2,6 +2,8 @@
 //!
 //! The C6 can owe the host more than one frame at once: an RPC answer and
 //! the event that follows it. DATA_READY stays high while any is queued.
+const std = @import("std");
+
 const frame = @import("frame.zig");
 
 /// Frames the model may hold for the host at once.
@@ -33,3 +35,33 @@ pub const Queue = struct {
         return self.len == 0;
     }
 };
+
+test "frames leave in the order they were queued" {
+    var q: Queue = .{};
+    var item: [frame.frame_size]u8 = undefined;
+    var out: [frame.frame_size]u8 = undefined;
+    try std.testing.expect(q.isEmpty());
+    for (0..capacity) |i| {
+        @memset(&item, @intCast(i));
+        try std.testing.expect(q.push(&item));
+    }
+    try std.testing.expect(!q.push(&item));
+    for (0..capacity) |i| {
+        try std.testing.expect(q.pop(&out));
+        try std.testing.expectEqual(@as(u8, @intCast(i)), out[frame.frame_size - 1]);
+    }
+    try std.testing.expect(!q.pop(&out));
+    try std.testing.expect(q.isEmpty());
+}
+
+test "the queue wraps around its slots" {
+    var q: Queue = .{};
+    var item: [frame.frame_size]u8 = undefined;
+    var out: [frame.frame_size]u8 = undefined;
+    for (0..capacity * 3) |i| {
+        @memset(&item, @intCast(i));
+        try std.testing.expect(q.push(&item));
+        try std.testing.expect(q.pop(&out));
+        try std.testing.expectEqual(@as(u8, @intCast(i)), out[0]);
+    }
+}

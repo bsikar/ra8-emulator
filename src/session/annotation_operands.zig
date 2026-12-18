@@ -41,3 +41,24 @@ pub fn memory(raw: []const u8) ?Memory {
     if (parts.next() != null) return null;
     return .{ .reg = base, .offset = offset };
 }
+
+const test_self = @This();
+
+const test_operands = test_self;
+
+test "simple memory locations and exact register tokens" {
+    try std.testing.expectEqualDeep(
+        test_operands.Memory{ .reg = 13, .offset = 4 },
+        test_operands.memory("ldr r0, [sp, #4]").?,
+    );
+    try std.testing.expectEqualDeep(
+        test_operands.Memory{ .reg = 7, .offset = -16 },
+        test_operands.memory("str r1, [r7, #-0x10]").?,
+    );
+    try std.testing.expect(test_operands.memory("ldr r0, [r7, r1]") == null);
+    try std.testing.expect(test_operands.memory("ldr r0, [r7], #4") == null);
+    try std.testing.expect(test_operands.memory("ldr r0, [r7, #4]!") == null);
+    try std.testing.expect(test_operands.usesRegister("mov r0, r1", 1));
+    try std.testing.expect(!test_operands.usesRegister("mov r0, r12", 1));
+    try std.testing.expect(!test_operands.usesRegister("b #0x100 ; r1", 1));
+}

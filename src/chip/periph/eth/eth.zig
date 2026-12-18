@@ -349,3 +349,16 @@ fn macWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void 
     const self: *Port = @ptrCast(@alignCast(context));
     self.macWrite(address, width, value);
 }
+
+test {
+    _ = agent;
+    _ = coma;
+    _ = desc;
+    _ = eth_line;
+    _ = eth_mac;
+    _ = eth_mode;
+    _ = forward;
+    _ = gateway;
+    _ = open_regs;
+    _ = queue;
+}

@@ -89,12 +89,6 @@ fn cleanupTmp(tmp: *std.testing.TmpDir) void {
     @panic("owned fixture still exists after deletion");
 }
 
-test "host lifecycle root exposes only host libraries" {
-    _ = history.session.Session;
-    _ = history.storage.Store;
-    _ = history.budget.Shares;
-}
-
 /// Record the actual current Windows link-creation privilege limitation.
 /// This is a missing native proof, not a functionality waiver; Linux runs
 /// the same metadata-link matrix. No privilege/configuration is changed.

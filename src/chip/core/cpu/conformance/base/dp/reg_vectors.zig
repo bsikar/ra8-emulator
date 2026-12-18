@@ -5,11 +5,15 @@
 //! past 32 carry nothing, ROR by a multiple of 32 carries bit 31),
 //! AddWithCarry() for ADC, SBC, RSB, CMP and CMN, logical ops and MUL
 //! keeping C and V, and TST/CMP/CMN setting flags even in an IT block.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 /// The instruction, the values in Rdn ([2:0]) and Rm ([5:3]), and NZCV and
 /// ITSTATE beforehand.
-pub const In = struct {
+const In = struct {
     hw1: u16,
     rdn: u32,
     rm: u32,
@@ -18,7 +22,7 @@ pub const In = struct {
 };
 
 /// Rdn and NZCV afterwards.
-pub const Out = struct {
+const Out = struct {
     rd: u32,
     nzcv: u4,
 };
@@ -35,7 +39,7 @@ fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec(
         "ands keeps C and V",
         .{ .hw1 = 0x4008, .rdn = 0xF0F0_F0F0, .rm = 0x8000_00FF, .nzcv = c | v },
@@ -116,3 +120,35 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const dp_reg = cpu_ns.ops.dp.reg;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = undefined, .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    cpu.regs.xpsr |= @as(u32, in.nzcv) << 28;
+    cpu.regs.xpsr = cpu_ns.it_state.put(cpu.regs.xpsr, in.it);
+    const rdn: u4 = @intCast(in.hw1 & 0x7);
+    cpu.regs.set(@intCast((in.hw1 >> 3) & 0x7), in.rm);
+    cpu.regs.set(rdn, in.rdn);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0, .hw1 = in.hw1, .size = 2 };
+    const exec = dp_reg.group.decode(instr) orelse return .{ .rd = 0xDEAD_DEAD, .nzcv = 0 };
+    exec(&cpu, instr) catch return .{ .rd = 0xBAD0_BAD0, .nzcv = 0 };
+    return .{ .rd = cpu.regs.get(rdn), .nzcv = @intCast(cpu.regs.xpsr >> 28) };
+}
+
+test "dp_reg matches Shift_C and AddWithCarry" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("dp_reg", name);
+    }
+}

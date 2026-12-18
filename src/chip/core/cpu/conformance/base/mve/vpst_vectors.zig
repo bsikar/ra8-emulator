@@ -7,9 +7,13 @@
 //! P0 in bits 15:0, MASK01 in 19:16 and MASK23 in 23:20; `it` is the IT
 //! byte (ECI in its high nibble). A zero mask, other hw2[12:0] or hw1
 //! values and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
-pub const In = struct {
+const chip_root = @import("../../../../../root.zig");
+
+const In = struct {
     hw1: u16 = 0xFE31,
     hw2: u16,
     size: u8 = 4,
@@ -17,7 +21,7 @@ pub const In = struct {
     it: u8 = 0,
 };
 
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     vpr: u32,
     it: u8 = 0,
@@ -25,13 +29,13 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "mve_vpst";
-pub const none: Out = .{ .claimed = false, .vpr = 0 };
+const none: Out = .{ .claimed = false, .vpr = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = masks ++ resumed ++ unclaimed;
+const all = masks ++ resumed ++ unclaimed;
 
 const masks = [_]V{
     vec("vpst mask 1000 (t)", .{ .hw1 = 0xFE71, .hw2 = 0x0F4D }, .{ .vpr = 0x0088_00FF }),
@@ -76,3 +80,34 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const it_state = cpu_ns.it_state;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    cpu.fp.vpr = @bitCast(in.vpr);
+    cpu.regs.xpsr = it_state.put(cpu.regs.xpsr, in.it);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.mve.vpst.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch |err| @panic(@errorName(err));
+    return .{ .vpr = @bitCast(cpu.fp.vpr), .it = it_state.get(cpu.regs.xpsr) };
+}
+
+test "mve_vpst matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("mve_vpst", name);
+    }
+}

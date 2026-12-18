@@ -15,12 +15,16 @@
 //! registers in oscsf.zig and subclock.zig: a store with PRC0 locked is
 //! dropped and counted. Reads are never gated. Nothing here stabilises: no
 //! OSCSF bit follows the LOCO in this model.
+const std = @import("std");
+
 const lanes = @import("lanes.zig");
 const periph = @import("registry.zig");
 const prcr = @import("prcr.zig");
 
+const chip_root = @import("../root.zig");
+
 pub const address: u32 = 0x4001_E400;
-pub const lcstp: u8 = 1 << 0;
+const lcstp: u8 = 1 << 0;
 pub const guard: u16 = prcr.group.cgc;
 
 pub const Unit = struct {
@@ -86,4 +90,80 @@ fn readThunk(context: *anyopaque, at: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, at: u32, width: u3, value: u32) void {
     const self: *Unit = @ptrCast(@alignCast(context));
     self.write(at, width, value);
+}
+
+const loco = @This();
+
+const test_prcr = chip_root.periph.prcr;
+
+const Fixture = struct {
+    protection: test_prcr.Prcr,
+    unit: loco.Unit,
+
+    fn init(self: *Fixture) void {
+        self.protection = test_prcr.Prcr.init();
+        self.unit = loco.Unit.init(&self.protection);
+    }
+
+    fn unlock(self: *Fixture) void {
+        self.protection.write(test_prcr.win_base, 2, test_prcr.unlockWord(loco.guard));
+    }
+
+    fn lock(self: *Fixture) void {
+        self.protection.write(test_prcr.win_base, 2, test_prcr.unlockWord(0));
+    }
+};
+
+test "the LOCO comes up running and the block is quiet" {
+    var fix: Fixture = undefined;
+    fix.init();
+    try std.testing.expect(fix.unit.running());
+    try std.testing.expect(fix.unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(loco.address, 1));
+}
+
+test "a locked store is dropped and counted" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.lock();
+    fix.unit.write(loco.address, 1, loco.lcstp);
+    try std.testing.expect(fix.unit.running());
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.dropped_locked);
+    try std.testing.expect(!fix.unit.quiet());
+}
+
+test "setting LCSTP stops the LOCO and clearing it starts it again" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.unlock();
+    fix.unit.write(loco.address, 1, loco.lcstp);
+    try std.testing.expect(!fix.unit.running());
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.read(loco.address, 1));
+    fix.unit.write(loco.address, 1, 0);
+    try std.testing.expect(fix.unit.running());
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.stops);
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.starts);
+    try std.testing.expectEqual(@as(u32, 2), fix.unit.stores);
+}
+
+test "the driver's read-modify-write of bit 0 round-trips" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.unlock();
+    const now: u8 = @truncate(fix.unit.read(loco.address, 1));
+    fix.unit.write(loco.address, 1, now | loco.lcstp);
+    const back: u8 = @truncate(fix.unit.read(loco.address, 1));
+    fix.unit.write(loco.address, 1, back & ~loco.lcstp);
+    try std.testing.expectEqual(@as(u8, 0), fix.unit.lococr);
+}
+
+test "the block puts LOCOCR on the bus" {
+    var bus = chip_root.periph.registry.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.unlock();
+    try bus.add(fix.unit.block());
+    bus.write(0x4001_E400, 1, 1);
+    try std.testing.expect(!fix.unit.running());
 }

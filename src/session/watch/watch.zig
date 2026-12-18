@@ -3,3 +3,8 @@
 pub const bus = @import("bus.zig");
 pub const link = @import("link.zig");
 pub const table = @import("table.zig");
+
+test {
+    _ = bus;
+    _ = link;
+}

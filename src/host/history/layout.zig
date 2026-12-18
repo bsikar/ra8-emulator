@@ -12,6 +12,8 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
+const name = @import("name.zig");
+
 pub const directory_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows) .default_dir else .fromMode(
     0o700,
 );
@@ -67,3 +69,16 @@ pub const moves = struct {
 };
 
 pub const owner_magic = "ra8-history-session 1";
+
+const layout = @This();
+
+test "host lifecycle cache tag uses its standard signature and spaces have safe components" {
+    try std.testing.expect(std.mem.startsWith(
+        u8,
+        layout.root.tag_text,
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    ));
+    for (layout.spaces) |space| {
+        _ = try name.component(@tagName(space));
+    }
+}

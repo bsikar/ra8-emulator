@@ -7,6 +7,8 @@
 //! src/chip/periph/passed.zig wants the candidate that LOST, and asking
 //! src/chip/periph/nvic/nvic.zig for the type would put the two files in a cycle.
 
+const std = @import("std");
+
 /// One exception that could be taken right now.
 pub const Candidate = struct {
     number: u16 = 0,
@@ -29,4 +31,49 @@ pub fn better(current: ?Candidate, candidate: Candidate) Candidate {
 pub fn loser(current: ?Candidate, candidate: Candidate, winner: Candidate) ?Candidate {
     const standing = current orelse return null;
     return if (winner.number == candidate.number) standing else candidate;
+}
+
+const test_candidate = @This();
+
+test "the first candidate wins against nothing" {
+    const won = test_candidate.better(null, .{ .number = 15, .priority = 0x40 });
+    try std.testing.expectEqual(@as(u16, 15), won.number);
+}
+
+test "lower priority is more urgent" {
+    const won = test_candidate.better(
+        .{ .number = 14, .priority = 0xFF },
+        .{ .number = 15, .priority = 0x40 },
+    );
+    try std.testing.expectEqual(@as(u16, 15), won.number);
+}
+
+test "a tie goes to the lower exception number" {
+    const won = test_candidate.better(
+        .{ .number = 15, .priority = 0x40 },
+        .{ .number = 14, .priority = 0x40 },
+    );
+    try std.testing.expectEqual(@as(u16, 14), won.number);
+}
+
+test "nothing loses when there was no standing candidate" {
+    const cand = test_candidate.Candidate{ .number = 15, .priority = 0x40 };
+    try std.testing.expectEqual(@as(?test_candidate.Candidate, null), test_candidate.loser(null, cand, cand));
+}
+
+test "the loser is whichever one the winner is not" {
+    const standing = test_candidate.Candidate{ .number = 14, .priority = 0xFF };
+    const cand = test_candidate.Candidate{ .number = 15, .priority = 0x40 };
+    const won = test_candidate.better(standing, cand);
+    const lost = test_candidate.loser(standing, cand, won).?;
+    try std.testing.expectEqual(@as(u16, 14), lost.number);
+}
+
+test "the standing candidate can be the one that loses nothing" {
+    const standing = test_candidate.Candidate{ .number = 15, .priority = 0x40 };
+    const cand = test_candidate.Candidate{ .number = 14, .priority = 0xFF };
+    const won = test_candidate.better(standing, cand);
+    const lost = test_candidate.loser(standing, cand, won).?;
+    try std.testing.expectEqual(@as(u16, 15), won.number);
+    try std.testing.expectEqual(@as(u16, 14), lost.number);
 }

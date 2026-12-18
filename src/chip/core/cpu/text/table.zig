@@ -117,6 +117,8 @@ const std = @import("std");
 const Instr = @import("../instr.zig").Instr;
 const Text = @import("text.zig").Text;
 
+const chip_root = @import("../../../root.zig");
+
 pub const Print = *const fn (instr: Instr, out: *Text) void;
 pub const PredicatedPrint = *const fn (instr: Instr, out: *Text, suffix: []const u8) void;
 
@@ -255,4 +257,67 @@ pub fn findEntry(group: []const u8) ?Entry {
 
 pub fn find(group: []const u8) ?Print {
     return if (findEntry(group)) |entry| entry.print else null;
+}
+
+const table = @This();
+
+const groups = chip_root.core.cpu.ops.table.groups;
+
+test "every printer names a group the decode table has" {
+    for (table.entries) |entry| {
+        var found = false;
+        for (groups) |group| {
+            found = found or std.mem.eql(u8, group.name, entry.group);
+        }
+        try std.testing.expect(found);
+    }
+}
+
+test "find returns null for a group with no printer yet" {
+    try std.testing.expect(table.find("no_such_group") == null);
+    try std.testing.expect(table.find("dp_reg") != null);
+}
+
+test {
+    _ = clrm;
+    _ = csel;
+    _ = fixed;
+    _ = float;
+    _ = fma;
+    _ = fp_api;
+    _ = future;
+    _ = gather;
+    _ = gather64;
+    _ = half;
+    _ = imm_api2;
+    _ = int;
+    _ = lob;
+    _ = maxnm;
+    _ = maxnma;
+    _ = maxnmv;
+    _ = move;
+    _ = mulh;
+    _ = pac;
+    _ = pair;
+    _ = pair_api;
+    _ = rint;
+    _ = scalar;
+    _ = scalar_api;
+    _ = shift;
+    _ = shift_api;
+    _ = unary;
+    _ = vcadd;
+    _ = vcmla;
+    _ = vcmul;
+    _ = vctp;
+    _ = vdup;
+    _ = vld_il;
+    _ = vldr;
+    _ = vlldm_vlstm;
+    _ = vmaxv;
+    _ = vmla;
+    _ = vpred;
+    _ = vqdmlah;
+    _ = vscclrm;
+    _ = wide_api7;
 }

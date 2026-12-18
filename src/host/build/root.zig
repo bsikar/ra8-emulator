@@ -4,5 +4,17 @@ pub const pipe = @import("pipe.zig");
 pub const process = @import("process.zig");
 pub const queue = @import("queue.zig");
 pub const request = @import("request.zig");
-pub const Runner = @import("runner.zig").Runner;
+const runner = @import("runner.zig");
 pub const source = @import("source.zig");
+
+pub const Runner = runner.Runner;
+
+test {
+    _ = diagnostic;
+    _ = pipe;
+    _ = process;
+    _ = queue;
+    _ = request;
+    _ = runner;
+    _ = source;
+}

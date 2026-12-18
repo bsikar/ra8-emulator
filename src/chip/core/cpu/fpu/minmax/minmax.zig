@@ -8,7 +8,11 @@
 //! below +0: max of two zeros is -0 only when both are, min is -0 when
 //! either is. Nothing is rounded except that a chosen finite value is
 //! repacked through FPRound, which leaves it exact.
+const std = @import("std");
+
 const format = @import("../format.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const Format = format.Format;
 const compare = @import("../compare/compare.zig");
@@ -50,4 +54,28 @@ pub fn pick(comptime fmt: Format, a: fmt.Bits(), b: fmt.Bits(), which: Which, fp
         .zero => fmt.zero(if (which == .max) ua.sign & ub.sign else ua.sign | ub.sign),
         else => round.round(fmt, u.real, fpscr, fpscr.rmode),
     };
+}
+
+const fpu = chip_root.core.cpu.fpu;
+
+const single = fpu.format.single;
+
+test "FPMax itself propagates a quiet NaN" {
+    var fpscr: fpu.fpscr.Fpscr = .{};
+    try std.testing.expectEqual(@as(u32, 0x7FC0_0000), fpu.minmax.pick(single, 0x7FC0_0000, 0x3F80_0000, .max, &fpscr));
+    try std.testing.expectEqual(@as(u32, 0), fpu.case.flagsOf(fpscr));
+}
+
+test "FPMin picks the smaller of two negatives" {
+    var fpscr: fpu.fpscr.Fpscr = .{};
+    try std.testing.expectEqual(@as(u32, 0xC000_0000), fpu.minmax.pick(single, 0xBF80_0000, 0xC000_0000, .min, &fpscr));
+}
+
+test "equal values return that value" {
+    var fpscr: fpu.fpscr.Fpscr = .{};
+    try std.testing.expectEqual(@as(u32, 0x4040_0000), fpu.minmax.num(single, 0x4040_0000, 0x4040_0000, .max, &fpscr));
+}
+
+test {
+    _ = vectors;
 }

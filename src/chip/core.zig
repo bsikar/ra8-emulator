@@ -31,3 +31,30 @@ pub const tz = @import("core/tz.zig");
 pub const undefined_ops = @import("core/undefined_ops.zig");
 pub const until = @import("core/until.zig");
 pub const windows = @import("core/windows.zig");
+
+test {
+    _ = banked;
+    _ = cadence;
+    _ = cpu;
+    _ = csel;
+    _ = deadline;
+    _ = event;
+    _ = fault;
+    _ = idle;
+    _ = lob;
+    _ = long_shift;
+    _ = machine;
+    _ = memmap;
+    _ = mpu_guard;
+    _ = part;
+    _ = pend_clear;
+    _ = scheduler;
+    _ = second;
+    _ = session;
+    _ = sleep_pace;
+    _ = stop;
+    _ = systick_bank;
+    _ = tz;
+    _ = until;
+    _ = windows;
+}

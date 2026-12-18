@@ -2,3 +2,8 @@
 
 pub const bound = @import("bound.zig");
 pub const trip = @import("trip.zig");
+
+test {
+    _ = bound;
+    _ = trip;
+}

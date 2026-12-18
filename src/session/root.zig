@@ -9,6 +9,8 @@
 //! It imports the board, the chip and the components, whose plug, fault
 //! and input types the Session API speaks. It never imports the host or opens
 //! host files: bytes and state storage come through caller slices or `file_ops`.
+const std = @import("std");
+
 pub const annotate = @import("annotate.zig");
 pub const annotation_literal = @import("annotation_literal.zig");
 pub const annotation_locals = @import("annotation_locals.zig");
@@ -160,9 +162,12 @@ pub const txm = @import("txm/txm.zig");
 pub const unwind = @import("unwind/unwind.zig");
 pub const var_write = @import("var_write.zig");
 pub const view = @import("view.zig");
-
 pub const watch = @import("watch/watch.zig");
 pub const watchpoint = @import("watchpoint.zig");
 pub const widget_tree = @import("widget_tree.zig");
 pub const write_undo = @import("write_undo.zig");
 pub const zig = @import("zig/zig.zig");
+
+test {
+    std.testing.refAllDecls(@This());
+}

@@ -3,11 +3,16 @@
 //! Arm ARM (DDI0553) they move the same frame as T1 and take the same
 //! checks, so the inputs and outputs are vlldm_vlstm_vectors'. Rn = PC,
 //! the T1 form, hw2 bits outside T and the 16-bit space are unclaimed.
+const std = @import("std");
+
 const t1 = @import("vectors.zig");
 const vector = @import("../../../vector.zig");
 
-pub const In = t1.In;
-pub const Out = t1.Out;
+const chip_root = @import("../../../../../../root.zig");
+const test_t1 = @import("vectors.zig");
+
+const In = t1.In;
+const Out = t1.Out;
 const V = t1.V;
 const a = t1.a;
 const sfpa = t1.sfpa;
@@ -16,7 +21,7 @@ fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = "vlldm_vlstm_t2", .name = name, .input = input, .expect = expect };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec(
         "vlstm t2 stores s0-s15, fpscr and vpr",
         .{ .hw1 = 0xEC20, .hw2 = 0x0A80 },
@@ -74,3 +79,24 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+fn run(in: vectors.In) vectors.Out {
+    return test_t1.runWith(cpu_ns.ops.vlldm_vlstm.group_t2, in);
+}
+
+test "vlldm_vlstm_t2 matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("vlldm_vlstm_t2", name);
+    }
+}

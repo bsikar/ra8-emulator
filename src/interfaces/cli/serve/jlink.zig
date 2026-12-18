@@ -16,8 +16,8 @@ const serial_port = host.jlink.serial;
 const target_lease = host.target_lease;
 
 pub const transport = "jlink-usb";
-pub const operations_debug: []const model.Action = &.{ .registers, .halt, .step, .@"resume", .reset };
-pub const operations_uart: []const model.Action = &.{ .registers, .halt, .step, .@"resume", .reset, .uart };
+const operations_debug: []const model.Action = &.{ .registers, .halt, .step, .@"resume", .reset };
+const operations_uart: []const model.Action = &.{ .registers, .halt, .step, .@"resume", .reset, .uart };
 pub const operations_flash_debug: []const model.Action = &.{ .registers, .halt, .step, .@"resume", .flash, .reset };
 pub const operations_flash_uart: []const model.Action = &.{
     .registers, .halt, .step, .@"resume", .flash, .reset, .uart,
@@ -230,7 +230,9 @@ fn containsSerial(listed: []const emu_list.Probe, serial: u64) bool {
 }
 
 fn owned(probes: []Probe, context: *anyopaque) ?*Probe {
-    for (probes) |*probe| if (@as(*anyopaque, probe) == context) return probe;
+    for (probes) |*probe| {
+        if (@as(*anyopaque, probe) == context) return probe;
+    }
     return null;
 }
 
@@ -374,4 +376,87 @@ fn configureFromProfile(io: std.Io, target: model.Descriptor, fields: anytype) !
         .flash_base = resolved.flash_base,
         .flash_size = resolved.flash_size,
     };
+}
+
+test "J-Link USB scan matches only pinned serials across reordering drops leases on unplug and gates unwired UART" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const scratch = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(scratch);
+
+    const has_uart = hostSupportsUart();
+    const desc_a: model.Descriptor = .{
+        .host_id = "bench",
+        .probe_id = "jlink-a",
+        .board_id = "fpb-ra8e1",
+        .probe_serial = "001083322193",
+        .transport = transport,
+        .managed = false,
+        .operations = if (has_uart) operations_uart else operations_debug,
+        .capabilities = .{ .hardware_debug = true, .uart = has_uart },
+    };
+    const desc_b: model.Descriptor = .{
+        .host_id = "bench",
+        .probe_id = "jlink-b",
+        .board_id = "fpb-ra4t1",
+        .probe_serial = "001088957027",
+        .transport = transport,
+        .managed = false,
+        .operations = operations_debug,
+        .capabilities = .{ .hardware_debug = true, .uart = false },
+    };
+    var probes = [2]Probe{
+        try configure(std.testing.io, desc_a, .{
+            .program = "JLink",
+            .scratch = scratch,
+            .device = "R7FA8E1AF",
+            .cpuid = "0x410FD232",
+            .uart_wired = true,
+        }),
+        try configure(std.testing.io, desc_b, .{
+            .program = "JLink",
+            .scratch = scratch,
+            .device = "R7FA4T1BB",
+            .cpuid = "0x410FD214",
+            .uart_wired = false,
+        }),
+    };
+    var registry: model.Registry = .{};
+    _ = try registry.add(desc_a, probes[0].provider());
+    _ = try registry.add(desc_b, probes[1].provider());
+
+    apply(&registry, &probes, &.{
+        .{ .serial = 1088957027, .product = "J-Link-OB-RA4M2" },
+        .{ .serial = 1083322193, .product = "J-Link-OB-RA4M2" },
+    });
+    const gen_a = registry.entries[0].?.generation;
+    const gen_b = registry.entries[1].?.generation;
+    var owner: u8 = 0;
+    try registry.reserve(&owner, .{
+        .host_id = "bench",
+        .probe_id = "jlink-a",
+        .board_id = "fpb-ra8e1",
+        .generation = gen_a,
+    });
+    try std.testing.expect(probes[0].lease != null);
+
+    // Unplugging serial 1083322193 drops only its lease; 1088957027 stays connected.
+    apply(&registry, &probes, &.{.{ .serial = 1088957027, .product = "J-Link-OB-RA4M2" }});
+    try std.testing.expect(probes[0].lease == null);
+    try std.testing.expectEqual(.disconnected, registry.entries[0].?.target.connection);
+    try std.testing.expectEqual(.connected, registry.entries[1].?.target.connection);
+    try std.testing.expect(registry.entries[0].?.generation > gen_a);
+
+    // Unwired VCOM board (FPB-RA4T1) rejects .uart at capability validation before touching hardware.
+    var owner_b: u8 = 0;
+    const sel_b: model.Selection = .{
+        .host_id = "bench",
+        .probe_id = "jlink-b",
+        .board_id = "fpb-ra4t1",
+        .generation = gen_b,
+    };
+    try registry.reserve(&owner_b, sel_b);
+    defer registry.release(&owner_b);
+    var out: [256]u8 = undefined;
+    try std.testing.expectError(error.Unsupported, registry.perform(&owner_b, sel_b, .uart, &out));
 }

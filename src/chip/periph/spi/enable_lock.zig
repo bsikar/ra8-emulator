@@ -17,6 +17,8 @@
 //! there. Neither shows up as an error either way, which is what makes it
 //! worth a rule rather than a comment.
 
+const std = @import("std");
+
 /// SPCR2 while the channel is running: the store lands on nothing.
 pub const Locked = struct {
     /// Stores refused because SPE was set.
@@ -38,3 +40,35 @@ pub const Locked = struct {
         return self.ignored == 0;
     }
 };
+
+const lock = @This();
+
+test "a stopped channel takes the store" {
+    var locked = lock.Locked{};
+    try std.testing.expect(locked.takes(false));
+    try std.testing.expectEqual(@as(u32, 0), locked.ignored);
+}
+
+test "a running channel does not" {
+    var locked = lock.Locked{};
+    try std.testing.expect(!locked.takes(true));
+    try std.testing.expectEqual(@as(u32, 1), locked.ignored);
+}
+
+test "every refused store is counted" {
+    var locked = lock.Locked{};
+    _ = locked.takes(true);
+    _ = locked.takes(true);
+    _ = locked.takes(false);
+    _ = locked.takes(true);
+    try std.testing.expectEqual(@as(u32, 3), locked.ignored);
+}
+
+test "a fresh lock is quiet and a refusal breaks the quiet" {
+    var locked = lock.Locked{};
+    try std.testing.expect(locked.quiet());
+    _ = locked.takes(false);
+    try std.testing.expect(locked.quiet());
+    _ = locked.takes(true);
+    try std.testing.expect(!locked.quiet());
+}

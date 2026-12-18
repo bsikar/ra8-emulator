@@ -249,7 +249,7 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !
 
 /// One line per entry the root holds: name, kind, and the state the
 /// catalog read out of it, with kept flags and pointer targets after.
-pub fn listRoot(base: *const history.base.Base, out: *std.Io.Writer) !u8 {
+fn listRoot(base: *const history.base.Base, out: *std.Io.Writer) !u8 {
     var entries = try history.catalog.Iterator.init(base);
     while (try entries.next()) |entry| {
         try out.print("{s} {s} {s}", .{ entry.name, @tagName(entry.kind), @tagName(entry.status) });
@@ -262,7 +262,7 @@ pub fn listRoot(base: *const history.base.Base, out: *std.Io.Writer) !u8 {
 
 /// The bytes an entry holds, or every session's bytes plus the total when
 /// no session was named.
-pub fn reportBytes(base: *const history.base.Base, out: *std.Io.Writer, entry: ?[]const u8) !u8 {
+fn reportBytes(base: *const history.base.Base, out: *std.Io.Writer, entry: ?[]const u8) !u8 {
     if (entry) |name| {
         try out.print("{s} {d}\n", .{ name, try history.catalog.du(base, name) });
         return 0;
@@ -281,7 +281,7 @@ pub fn reportBytes(base: *const history.base.Base, out: *std.Io.Writer, entry: ?
 
 /// Explicit rm: never a live or foreign session, and a kept one only when
 /// `--kept` said so. The lifecycle module enforces both.
-pub fn removeOne(base: *const history.base.Base, out: *std.Io.Writer, entry: []const u8, kept: bool) !u8 {
+fn removeOne(base: *const history.base.Base, out: *std.Io.Writer, entry: []const u8, kept: bool) !u8 {
     try history.remove.entryRemove(base, entry, .{ .allow_kept = kept });
     try out.print("removed {s}\n", .{entry});
     return 0;
@@ -290,7 +290,7 @@ pub fn removeOne(base: *const history.base.Base, out: *std.Io.Writer, entry: []c
 /// The quiescent prune: every closed session the root holds, swept one at
 /// a time under its own session lock. A session whose sweep fails is
 /// reported and the rest go on; the exit says the run was not clean.
-pub fn sweepClosed(allocator: std.mem.Allocator, base: *const history.base.Base, out: *std.Io.Writer) !u8 {
+fn sweepClosed(allocator: std.mem.Allocator, base: *const history.base.Base, out: *std.Io.Writer) !u8 {
     var failed = false;
     var entries = try history.catalog.Iterator.init(base);
     while (try entries.next()) |entry| {
@@ -341,4 +341,120 @@ fn sweepSession(
         "{s}: {d} packs compacted ({d} -> {d} bytes)\n",
         .{ name, compacted.packs_removed, compacted.bytes_before, compacted.bytes_after },
     );
+}
+
+test "the history command line parses its four tools" {
+    const listed = try parse(&.{ "ra8_emulator", "history", "ls", "--root", "/tmp/h" });
+    try std.testing.expectEqual(Op.ls, listed.op);
+    try std.testing.expectEqualStrings("/tmp/h", listed.root);
+    try std.testing.expectEqual(@as(?[]const u8, null), listed.entry);
+
+    try std.testing.expectError(error.Usage, parse(&.{ "ra8_emulator", "history" }));
+    try std.testing.expectError(error.Usage, parse(&.{ "ra8_emulator", "history", "du" }));
+    try std.testing.expectError(error.Usage, parse(&.{ "ra8_emulator", "history", "nope", "--root", "/h" }));
+    try std.testing.expectError(error.Usage, parse(&.{ "ra8_emulator", "history", "rm", "--root", "/h" }));
+    try std.testing.expectError(error.Usage, parse(&.{ "ra8_emulator", "history", "ls", "--root", "/h", "extra" }));
+    try std.testing.expectError(error.Usage, parse(&.{ "ra8_emulator", "history", "ls", "--kept", "--root", "/h" }));
+    try std.testing.expectError(error.Usage, parse(&.{ "ra8_emulator", "history", "ls", "--root" }));
+    try std.testing.expectError(error.Usage, parse(&.{
+        "ra8_emulator",
+        "history",
+        "ls",
+        "--root",
+        "/a",
+        "--root",
+        "/b",
+    }));
+
+    const dropped = try parse(&.{
+        "ra8_emulator",
+        "history",
+        "rm",
+        "--root",
+        "/h",
+        "--kept",
+        "deadbeef0102030405060708090a0b0c",
+    });
+    try std.testing.expectEqual(Op.rm, dropped.op);
+    try std.testing.expect(dropped.kept);
+    try std.testing.expectEqualStrings("deadbeef0102030405060708090a0b0c", dropped.entry.?);
+
+    const counted = try parse(&.{
+        "ra8_emulator",
+        "history",
+        "du",
+        "--root",
+        "/h",
+        "deadbeef0102030405060708090a0b0c",
+    });
+    try std.testing.expectEqualStrings("deadbeef0102030405060708090a0b0c", counted.entry.?);
+}
+
+test "the history command line lists, measures and removes a root's sessions" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    var base = try history.base.Base.open(allocator, io, root, .cache);
+    defer base.close();
+    var session = try history.session.Session.create(&base, .{});
+    defer session.dir.close(io);
+    defer session.lock.close(io);
+
+    var listed: [4096]u8 = undefined;
+    var list_stream: std.Io.Writer = .fixed(&listed);
+    try std.testing.expectEqual(@as(u8, 0), try listRoot(&base, &list_stream));
+    const shown = listed[0..list_stream.end];
+    try std.testing.expect(std.mem.indexOf(u8, shown, "live") != null);
+    try std.testing.expect(std.mem.indexOf(u8, shown, "kept") == null);
+
+    var entries = try history.catalog.Iterator.init(&base);
+    const entry = (try entries.next()).?;
+    try std.testing.expectEqual(history.catalog.Status.live, entry.status);
+    try std.testing.expectEqual(history.name.Kind.session, entry.kind);
+
+    var counted: [4096]u8 = undefined;
+    var du_stream: std.Io.Writer = .fixed(&counted);
+    try std.testing.expectEqual(@as(u8, 0), try reportBytes(&base, &du_stream, entry.name));
+    try std.testing.expect(std.mem.indexOf(u8, counted[0..du_stream.end], entry.name) != null);
+    var counted_all: [4096]u8 = undefined;
+    var du_all_stream: std.Io.Writer = .fixed(&counted_all);
+    try std.testing.expectEqual(@as(u8, 0), try reportBytes(&base, &du_all_stream, null));
+    try std.testing.expect(std.mem.indexOf(u8, counted_all[0..du_all_stream.end], "total ") != null);
+}
+
+test "the history command line sweeps a closed session's orphans and removes it" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    var base = try history.base.Base.open(allocator, io, root, .cache);
+    defer base.close();
+    var session = try history.session.Session.create(&base, .{});
+    const id = session.id;
+    var objects = try history.paths.area(&session, .objects);
+    var file = try objects.createFile(io, "deadbeef0102030405060708090a0b0c", .{ .read = true });
+    try file.writeStreamingAll(io, "orphan bytes");
+    file.close(io);
+    objects.close(io);
+    // An abandoned session: the owner record and every byte stay, the
+    // lock goes, so the catalog reports it stale and the sweep may take it.
+    session.dir.close(io);
+    session.lock.close(io);
+
+    var swept: [4096]u8 = undefined;
+    var sweep_stream: std.Io.Writer = .fixed(&swept);
+    try std.testing.expectEqual(@as(u8, 0), try sweepClosed(allocator, &base, &sweep_stream));
+    try std.testing.expect(std.mem.indexOf(u8, swept[0..sweep_stream.end], "1 orphan objects") != null);
+
+    var dropped: [4096]u8 = undefined;
+    var rm_stream: std.Io.Writer = .fixed(&dropped);
+    const name = try std.fmt.allocPrint(allocator, "{s}", .{&id});
+    defer allocator.free(name);
+    try std.testing.expectEqual(@as(u8, 0), try removeOne(&base, &rm_stream, name, false));
+    try std.testing.expectError(error.NotFound, base.owns(name));
 }

@@ -10,13 +10,17 @@
 //! doubles X:Vx. VMOV (register) in half precision, D16 and up, opc2
 //! values outside 0000/0001 or the immediate, hw2[7:4] with bit 6 clear
 //! but not 0000, hw2[4] set and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
-/// The destination's value before the instruction, in either width.
-pub const dst_reset: u64 = 0xFFFF_FFFF_FFFF_FFFF;
-pub const fpscr_reset: u32 = 0x0004_0000;
+const chip_root = @import("../../../../../root.zig");
 
-pub const In = struct {
+/// The destination's value before the instruction, in either width.
+const dst_reset: u64 = 0xFFFF_FFFF_FFFF_FFFF;
+const fpscr_reset: u32 = 0x0004_0000;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -29,7 +33,7 @@ pub const In = struct {
 
 /// Whether the group claims the encoding, the destination register and
 /// FPSCR after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     dst: u64,
     fpscr: u32 = fpscr_reset,
@@ -37,7 +41,7 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "fp_unary";
-pub const none: Out = .{ .claimed = false, .dst = 0, .fpscr = 0 };
+const none: Out = .{ .claimed = false, .dst = 0, .fpscr = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
@@ -50,7 +54,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
 const ioc: u32 = fpscr_reset | 1;
 const ixc: u32 = fpscr_reset | 1 << 4;
 
-pub const all = immediate ++ single ++ sqrt ++ double ++ half ++ unclaimed;
+const all = immediate ++ single ++ sqrt ++ double ++ half ++ unclaimed;
 
 const immediate = [_]V{
     vec("vmov.f32 s0, #1.0", .{ .hw1 = 0xEEB7, .hw2 = 0x0A00 }, .{ .dst = 0x3F80_0000 }),
@@ -167,3 +171,40 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const Fpscr = chip_root.core.cpu.fpu.fpscr.Fpscr;
+
+fn put(cpu: *Cpu, t_double: bool, reg: u5, value: u64) void {
+    if (t_double) cpu.fp.bank.writeD(@intCast(reg), value) else cpu.fp.bank.writeS(reg, @truncate(value));
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    cpu.fp.fpscr = @bitCast(vectors.fpscr_reset);
+    put(&cpu, in.double, in.dst_reg, vectors.dst_reset);
+    put(&cpu, in.double, in.src_reg, in.src);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.fp.unary.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch return vectors.none;
+    const dst: u64 = if (in.double) cpu.fp.bank.readD(@intCast(in.dst_reg)) else cpu.fp.bank.readS(in.dst_reg);
+    return .{ .dst = dst, .fpscr = @as(Fpscr, cpu.fp.fpscr).bits() };
+}
+
+test "fp_unary matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("fp_unary", name);
+    }
+}

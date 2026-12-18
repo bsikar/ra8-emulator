@@ -9,7 +9,11 @@
 //! predicated, its flags count only when its first byte is, and the result
 //! is merged under the mask, so an unpredicated byte keeps the
 //! destination's old value.
+const std = @import("std");
+
 const fpu = @import("../../fpu/all.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const Fpscr = fpu.fpscr.Fpscr;
 const format = fpu.format;
@@ -149,4 +153,41 @@ fn fusedLane(
         .fms => fpu.fma.vfms(fmt, d, n, m, work),
         .fmas => fpu.fma.mulAdd(fmt, m, n, d, work),
     };
+}
+
+const float = @This();
+
+const test_Fpscr = chip_root.core.cpu.fpu.fpscr.Fpscr;
+
+test "standard forces RN, DN and FZ but keeps FZ16 and AHP" {
+    const s = float.standard(.{ .rmode = .zero, .fz16 = 1, .ahp = 1, .ioc = 1 });
+    try std.testing.expectEqual(chip_root.core.cpu.fpu.fpscr.RMode.nearest, s.rmode);
+    try std.testing.expectEqual(@as(u1, 1), s.dn);
+    try std.testing.expectEqual(@as(u1, 1), s.fz);
+    try std.testing.expectEqual(@as(u1, 1), s.fz16);
+    try std.testing.expectEqual(@as(u1, 1), s.ahp);
+    try std.testing.expectEqual(@as(u1, 0), s.ioc);
+}
+
+test "the caller's controls survive and flags only accumulate" {
+    var fpscr: test_Fpscr = .{ .rmode = .zero, .ufc = 1 };
+    _ = float.binary(0, 0x7F800000, 0xFF800000, .word, .add, 0xFFFF, &fpscr);
+    try std.testing.expectEqual(chip_root.core.cpu.fpu.fpscr.RMode.zero, fpscr.rmode);
+    try std.testing.expectEqual(@as(u1, 0), fpscr.dn);
+    try std.testing.expectEqual(@as(u1, 1), fpscr.ioc);
+    try std.testing.expectEqual(@as(u1, 1), fpscr.ufc);
+}
+
+test {
+    _ = abs_vectors;
+    _ = cmp;
+    _ = complex;
+    _ = cvt;
+    _ = fma_vectors;
+    _ = int;
+    _ = minmax;
+    _ = minmaxv_vectors;
+    _ = rint;
+    _ = scalar;
+    _ = vectors;
 }

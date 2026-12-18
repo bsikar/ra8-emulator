@@ -119,3 +119,49 @@ fn openV4l2(
     consent.logStart(writer, path) catch {};
     return webcam;
 }
+
+const self_mod = @This();
+const test_device = v4l2;
+const input = source;
+
+fn openAnswering(
+    arg: []const u8,
+    grant: consent.Grant,
+    answer: []const u8,
+    said: *std.Io.Writer.Allocating,
+) !*input.Webcam {
+    var in = std.Io.Reader.fixed(answer);
+    return self_mod.openWith(std.testing.allocator, arg, grant, &in, &said.writer);
+}
+
+test "a refused question opens nothing" {
+    var said = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer said.deinit();
+    const indexed = builtin.os.tag == .macos or builtin.os.tag == .windows;
+    const arg = if (indexed) "0" else "/nonexistent/video9";
+    try std.testing.expectError(error.WebcamRefused, openAnswering(arg, .ask, "n\n", &said));
+    const question = if (indexed) "webcam 0" else "open the host camera /nonexistent/video9?";
+    try std.testing.expect(std.mem.indexOf(u8, said.written(), question) != null);
+}
+
+test "a yes reaches the device, and a node that is not V4L2 is refused" {
+    if (!test_device.supported) return error.SkipZigTest;
+    var said = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer said.deinit();
+    try std.testing.expectError(error.QueryFailed, openAnswering("/dev/null", .ask, "y\n", &said));
+    try std.testing.expectError(error.OpenFailed, openAnswering("/nonexistent/video9", .allowed, "", &said));
+    try std.testing.expect(std.mem.indexOf(u8, said.written(), "capture started") == null);
+}
+
+test "device names follow the consent gate's rules" {
+    try std.testing.expectEqualStrings("/dev/video0", try self_mod.device(""));
+    try std.testing.expectEqualStrings("/dev/x", try self_mod.device("/dev/x"));
+    try std.testing.expectError(error.BadDevice, self_mod.device("front"));
+}
+
+test "indexed platforms reject device paths before loading capture libraries" {
+    if (builtin.os.tag != .windows and builtin.os.tag != .macos) return error.SkipZigTest;
+    var said = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer said.deinit();
+    try std.testing.expectError(error.BadDevice, openAnswering("/dev/video0", .allowed, "", &said));
+}

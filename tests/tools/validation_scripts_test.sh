@@ -27,12 +27,17 @@ if [ "${STUB_HARD_FAIL:-0}" = "1" ]; then
     echo "error: expected ';' after statement" >&2
     exit 2
 fi
-if [ "${1:-}" = "build" ] && [[ " $* " == *" ra8_host_tests-exe "* || " $* " == *" ra8_tests-exe "* ]]; then
+if [ "${1:-}" = "build" ] && [[ " $* " == *" ra8_host_tests-exe "* || " $* " == *" ra8_tests-exe "* || " $* " == *" ra8_host_unit_tests-exe "* || " $* " == *" unit-tests-exe "* ]]; then
     mkdir -p zig-out/bin
-    for target in ra8_host_tests ra8_tests; do
+    for target in \
+        ra8_host_tests ra8_tests \
+        ra8_host_unit_tests ra8_snapshot_unit_tests ra8_chip_unit_tests \
+        ra8_components_unit_tests ra8_board_unit_tests ra8_session_unit_tests \
+        ra8_render_unit_tests ra8_rpc_unit_tests ra8_gdb_unit_tests \
+        ra8_dap_unit_tests ra8_usbip_unit_tests ra8_cli_unit_tests; do
         cat > "zig-out/bin/${target}" <<'BIN'
 #!/bin/bash
-echo "1/1 host.history.session_test.test.host lifecycle keep refuses symlink dangling link and unexpected directory without outside writes...OK"
+echo "1/1 history.session.test.host lifecycle keep refuses symlink dangling link and unexpected directory without outside writes...OK"
 echo "All 1 tests passed."
 BIN
         chmod +x "zig-out/bin/${target}"
@@ -53,8 +58,8 @@ win_log="$work/win_zig.log"
 )
 grep -qx 'build ra8_tests-exe -Dtest-filter=host.camera' "$win_log"
 grep -qx 'build ra8_host_tests-exe -Dtest-filter=host.sock' "$win_log"
-grep -qx 'build ra8_host_tests-exe -Dtest-filter=host.history.session_test' "$win_log"
-grep -qx 'build ra8_host_tests-exe -Dtest-filter=host.history.session_test -Doptimize=ReleaseFast' "$win_log"
+grep -qx 'build ra8_host_unit_tests-exe -Dtest-filter=history.session' "$win_log"
+grep -qx 'build ra8_host_unit_tests-exe -Dtest-filter=history.session -Doptimize=ReleaseFast' "$win_log"
 if grep -qE 'debug|releasefast' "$win_log"; then
     echo "profile label leaked into zig build args" >&2
     exit 1
@@ -76,6 +81,8 @@ suites_log="$work/suites_zig.log"
         bash tools/validation/suites.sh > "$work/suites_stdout.log"
 )
 grep -q '^START .*binary=.*/zig-out/bin/ra8_tests timeout=800s$' "$work/repo/artifacts/ra8_tests.log"
+grep -q '^START .*binary=.*/zig-out/bin/ra8_chip_unit_tests timeout=800s$' "$work/repo/artifacts/ra8_chip_unit_tests.log"
+grep -q '^COMPLETE .*exit=0$' "$work/repo/artifacts/ra8_chip_unit_tests.log"
 grep -q '^COMPLETE .*exit=0$' "$work/repo/artifacts/ra8_tests.log"
 grep -q '^START .*binary=.*/zig-out/bin/ra8_host_tests timeout=1800s$' "$work/repo/artifacts/ra8_host_tests.log"
 grep -q '^COMPLETE .*exit=0$' "$work/repo/artifacts/ra8_host_tests.log"

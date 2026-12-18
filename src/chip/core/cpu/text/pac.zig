@@ -8,6 +8,8 @@ const Instr = @import("../instr.zig").Instr;
 const ops = @import("../ops/pac.zig");
 const text = @import("text.zig");
 
+const v81m = @import("test_v81m.zig");
+
 pub fn print(instr: Instr, out: *text.Text) void {
     const e = ops.encodings;
     if (instr.hw1 == e.hint_hw1) {
@@ -25,4 +27,21 @@ pub fn print(instr: Instr, out: *text.Text) void {
     }
     const mnemonic = if (instr.hw2 & 0x0FF0 == 0x0F10) "bxaut" else "autg";
     out.put("{s} {s}, {s}, {s}", .{ mnemonic, text.names[instr.hw2 >> 12], rn, rm });
+}
+
+test "PAC, PACBTI and AUT name R12, LR and SP" {
+    try v81m.expectTexts(&.{
+        .{ .hw1 = 0xF3AF, .hw2 = 0x800D, .text = "pacbti ip, lr, sp" },
+        .{ .hw1 = 0xF3AF, .hw2 = 0x801D, .text = "pac ip, lr, sp" },
+        .{ .hw1 = 0xF3AF, .hw2 = 0x802D, .text = "aut ip, lr, sp" },
+    });
+}
+
+test "PACG, AUTG and BXAUT print their three registers" {
+    try v81m.expectTexts(&.{
+        .{ .hw1 = 0xFB61, .hw2 = 0xF002, .text = "pacg r0, r1, r2" },
+        .{ .hw1 = 0xFB6C, .hw2 = 0xFB0E, .text = "pacg fp, ip, lr" },
+        .{ .hw1 = 0xFB54, .hw2 = 0x3F05, .text = "autg r3, r4, r5" },
+        .{ .hw1 = 0xFB5E, .hw2 = 0xCF1D, .text = "bxaut ip, lr, sp" },
+    });
 }

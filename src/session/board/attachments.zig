@@ -164,3 +164,7 @@ fn readNode(g: *graph.Graph, allocator: std.mem.Allocator, board: *Board, cursor
     g.nodes[id] = node;
     g.count += 1;
 }
+
+test {
+    _ = inventory;
+}

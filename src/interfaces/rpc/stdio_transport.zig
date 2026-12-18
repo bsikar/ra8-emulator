@@ -92,3 +92,16 @@ const Windows = struct {
         return got;
     }
 };
+
+test "stdio adapter exposes the shared byte transport" {
+    var io: @This().Stdio = .{};
+    const wire = io.transport();
+    try std.testing.expect(wire.poll() <= 1);
+}
+
+test "process stdio on a posix host is stdin and stdout" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const io = @This().Stdio.process();
+    try std.testing.expectEqual(@as(std.posix.fd_t, 0), io.input);
+    try std.testing.expectEqual(@as(std.posix.fd_t, 1), io.output);
+}

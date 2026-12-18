@@ -2,6 +2,8 @@
 //! end-of-run report. It prints nothing while DTC1 is untouched, so a
 //! single-core run, or a dual-core image whose CPU1 never programs it, reads
 //! exactly as before.
+const std = @import("std");
+
 const dtc = @import("ra8_chip").periph.dtc;
 
 /// The headline, and the refusal line when CPU1 took an interrupt the DTC
@@ -24,4 +26,42 @@ pub fn section(unit: *const dtc.Dtc, out: anytype) !void {
         "DTC1 (CPU1): REFUSED {d} activation(s), last because of {s} (the core took the interrupt)\n",
         .{ unit.refused, dtc.refusalName(unit.last_refusal.?) },
     );
+}
+
+fn render(unit: *const dtc.Dtc) !std.Io.Writer.Allocating {
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    errdefer text.deinit();
+    try section(unit, &text.writer);
+    return text;
+}
+
+test "an untouched DTC1 adds nothing to the report" {
+    const unit = dtc.Dtc.init();
+    var text = try render(&unit);
+    defer text.deinit();
+    try std.testing.expectEqual(@as(usize, 0), text.written().len);
+}
+
+test "a DTC1 that moved data reports it as CPU1's" {
+    var unit = dtc.Dtc.init();
+    unit.activations = 3;
+    unit.units = 3;
+    unit.bytes = 12;
+    unit.completions = 1;
+    unit.dtcvbr = 0x2200_0400;
+    var text = try render(&unit);
+    defer text.deinit();
+    try std.testing.expectEqualStrings(
+        "DTC1 (CPU1): 3 activation(s), 3 unit(s) / 12 byte(s) moved, 1 descriptor(s) finished, DTCVBR 0x22000400\n",
+        text.written(),
+    );
+}
+
+test "a refused DTC1 activation is called out" {
+    var unit = dtc.Dtc.init();
+    unit.refused = 2;
+    unit.last_refusal = .stopped;
+    var text = try render(&unit);
+    defer text.deinit();
+    try std.testing.expect(std.mem.indexOf(u8, text.written(), "REFUSED 2 activation(s)") != null);
 }

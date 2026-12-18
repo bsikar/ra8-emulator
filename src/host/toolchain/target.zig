@@ -64,3 +64,16 @@ pub fn find(id: []const u8) !Target {
     for (targets) |target| if (std.mem.eql(u8, id, target.id)) return target;
     return error.UnknownTarget;
 }
+
+const test_targets = @This();
+
+test "toolchain test_targets inventory vendor image requirements independently of CPU compiler support" {
+    const grove = try test_targets.find("grove-vision-ai-v2");
+    try std.testing.expectEqualStrings("101021112", grove.board);
+    try std.testing.expect(std.mem.indexOf(u8, grove.image_tools, "image generator") != null);
+    try std.testing.expect(std.mem.indexOf(u8, grove.sdk, "Arm GNU and make") != null);
+    try std.testing.expectEqualStrings("not applicable", (try test_targets.find("ra8d2")).npu_tools);
+    try std.testing.expectEqualStrings("RTK7FPA8E1S00001BE", (try test_targets.find("fpb-ra8e1")).board);
+    try std.testing.expectEqualStrings("RTK7FPA4T1S00001BE", (try test_targets.find("fpb-ra4t1")).board);
+    try std.testing.expectError(error.UnknownTarget, test_targets.find("unlisted-board"));
+}

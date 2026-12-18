@@ -8,7 +8,11 @@
 //! then advances. Qm is Q1 and holds `qm`. Size 11 (VMAXNMV), U with an A
 //! form, op 01 or 11, M set, Rda of SP or PC, other fixed bits and the
 //! 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 /// Bytes 05, F0, 7F, 80 then zeros.
 pub const bytes: u128 = 0x807F_F005;
@@ -17,7 +21,7 @@ pub const halves: u128 = 0xFFFF_0001_7FFF_8000;
 /// Words 8000_0000, 7FFF_FFFF, FFFF_FFFF, 0000_0001.
 pub const words: u128 = 0x00000001_FFFFFFFF_7FFFFFFF_80000000;
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -29,7 +33,7 @@ pub const In = struct {
     lr: u32 = 0,
 };
 
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rda: u32,
     vpr: u32 = 0,
@@ -38,13 +42,13 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "mve_vmaxv";
-pub const none: Out = .{ .claimed = false, .rda = 0 };
+const none: Out = .{ .claimed = false, .rda = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = byte_forms ++ wide_forms ++ predicated ++ unclaimed;
+const all = byte_forms ++ wide_forms ++ predicated ++ unclaimed;
 
 const byte_forms = [_]V{
     vec("vmaxv.s8 r0, q1", .{ .hw1 = 0xEEE2, .hw2 = 0x0F02, .rda = 0x80 }, .{ .rda = 0x7F }),
@@ -113,3 +117,41 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const it_state = cpu_ns.it_state;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    for (0..4) |k| {
+        cpu.fp.bank.writeS(@intCast(4 + k), @truncate(in.qm >> @intCast(32 * k)));
+    }
+    cpu.fp.vpr = @bitCast(in.vpr);
+    cpu.fp.fpscr.ltpsize = in.ltpsize;
+    cpu.regs.xpsr = it_state.put(cpu.regs.xpsr, in.it);
+    cpu.regs.set(14, in.lr);
+    const rda: u4 = @intCast(in.hw2 >> 12);
+    if (rda != 13 and rda != 15) cpu.regs.set(rda, in.rda);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.mve.vmaxv.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch |err| @panic(@errorName(err));
+    return .{ .rda = cpu.regs.get(rda), .vpr = @bitCast(cpu.fp.vpr), .it = it_state.get(cpu.regs.xpsr) };
+}
+
+test "mve_vmaxv matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("mve_vmaxv", name);
+    }
+}

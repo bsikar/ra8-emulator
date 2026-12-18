@@ -3,16 +3,20 @@
 //! denormals with and without FZ, and which NaNs raise IOC for the quiet
 //! (VCMP) and signalling (VCMPE) forms, in both the register and the
 //! with-zero encodings.
+const std = @import("std");
+
 const c = @import("compare.zig").nzcv;
 const case = @import("../case.zig");
 const vector = @import("../../conformance/vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const f = case.flag;
 
 pub const V32 = vector.Vector(case.Compare(u32), case.Ordering);
 pub const V64 = vector.Vector(case.Compare(u64), case.Ordering);
 
-pub const compare32 = [_]V32{
+const compare32 = [_]V32{
     .{
         .encoding = "VCMP",
         .name = "1 = 1",
@@ -147,7 +151,7 @@ pub const compare32 = [_]V32{
     },
 };
 
-pub const compare64 = [_]V64{
+const compare64 = [_]V64{
     .{
         .encoding = "VCMP",
         .name = "1 = 1",
@@ -205,3 +209,41 @@ pub const claimed = [_][]const u8{
 
 pub const covered = vector.encodingsOf(case.Compare(u32), case.Ordering, &compare32) ++
     vector.encodingsOf(case.Compare(u64), case.Ordering, &compare64);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const fpu = chip_root.core.cpu.fpu;
+
+const test_case = fpu.case;
+
+const vectors = fpu.compare.vectors;
+
+const In32 = test_case.Compare(u32);
+
+const In64 = test_case.Compare(u64);
+
+const Out = test_case.Ordering;
+
+fn test_compare32(in: In32) Out {
+    var fpscr = in.fpscr();
+    const nzcv = fpu.compare.compare(fpu.format.single, in.a, in.b, in.e == 1, &fpscr);
+    return .{ .nzcv = nzcv, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn test_compare64(in: In64) Out {
+    var fpscr = in.fpscr();
+    const nzcv = fpu.compare.compare(fpu.format.double, in.a, in.b, in.e == 1, &fpscr);
+    return .{ .nzcv = nzcv, .flags = test_case.flagsOf(fpscr) };
+}
+
+test "VCMP and VCMPE .F32 match FPCompare" {
+    try test_vector.expectAll(In32, Out, test_compare32, &vectors.compare32);
+}
+
+test "VCMP and VCMPE .F64 match FPCompare" {
+    try test_vector.expectAll(In64, Out, test_compare64, &vectors.compare64);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(vectors.compare32.len + vectors.compare64.len, vectors.covered.len);
+}

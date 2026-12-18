@@ -11,6 +11,8 @@
 //! need them and the engine needs the hooks: with the pair in their own file
 //! that is a line, not a loop.
 
+const std = @import("std");
+
 pub const Fault = struct {
     pc: u32,
     detail: []const u8,
@@ -35,3 +37,30 @@ pub const Watch = struct {
         self.last = null;
     }
 };
+
+const fault = @This();
+
+test "a fresh watch has caught nothing" {
+    const watch = fault.Watch{};
+    try std.testing.expect(watch.last == null);
+}
+
+test "clearing a watch drops the access it was holding" {
+    var watch = fault.Watch{ .last = .{ .kind = .write, .address = 0x4013_C004, .size = 4, .value = 250 } };
+    watch.clear();
+    try std.testing.expect(watch.last == null);
+}
+
+test "a watch keeps every part of the access the hook saw" {
+    var watch = fault.Watch{};
+    watch.last = .{ .kind = .fetch, .address = 0x0200_16AA, .size = 2, .value = 0 };
+    const seen = watch.last.?;
+    try std.testing.expectEqual(@as(u64, 0x0200_16AA), seen.address);
+    try std.testing.expectEqual(@as(u8, 2), seen.size);
+    try std.testing.expect(seen.kind == .fetch);
+}
+
+test "a fault carries no access until one is found" {
+    const taken = fault.Fault{ .pc = 0x0200_0910, .detail = "unmapped" };
+    try std.testing.expect(taken.access == null);
+}

@@ -5,9 +5,13 @@
 //! - `FCACHEIV` `+0x004` (16b, reset `0x0000`): bit 0 `FCACHEIV` (self-clearing invalidate)
 //! - `FLWT`     `+0x01C` ( 8b, reset `0x00`  ): bits `[2:0]` flash wait states
 //! - `FSAR`     `+0x040` (16b, reset `0x0000`): bits `0,1,8,9,10` security attribution (`PRC4`)
+const std = @import("std");
+
 const bytelanes = @import("../../../periph/bytelanes.zig");
 const periph = @import("../../../periph/registry.zig");
 const prcr = @import("../../../periph/prcr.zig");
+
+const chip_root = @import("../../../root.zig");
 
 /// Base address and span (`FCACHE` `0x4001_C100`..`0x4001_C143`, NS `0x5001_C100`).
 pub const win_base: u32 = 0x4001_C100;
@@ -120,4 +124,57 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Fcache = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const fcache = @This();
+
+const test_prcr = chip_root.periph.prcr;
+
+const registry = chip_root.periph.registry;
+
+test "reset defaults match R01UH1129EJ0110 section 49.4" {
+    var prot = test_prcr.Prcr.init();
+    var unit = fcache.Fcache.init(&prot);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base + fcache.off.fcachee, 2));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base + fcache.off.fcacheiv, 2));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base + fcache.off.flwt, 1));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base + fcache.off.fsar, 2));
+}
+
+test "FLWT retains wait cycles bits 2:0 and FCACHEE retains enable bit 0" {
+    var unit = fcache.Fcache.init(null);
+    unit.write(fcache.win_base + fcache.off.flwt, 1, 0xFC);
+    try std.testing.expectEqual(@as(u32, 0x04), unit.read(fcache.win_base + fcache.off.flwt, 1));
+    unit.write(fcache.win_base + fcache.off.flwt, 1, 0x00);
+    try std.testing.expectEqual(@as(u32, 0x00), unit.read(fcache.win_base + fcache.off.flwt, 1));
+
+    unit.write(fcache.win_base + fcache.off.fcachee, 2, 0xFFFF);
+    try std.testing.expectEqual(@as(u32, 1), unit.read(fcache.win_base + fcache.off.fcachee, 2));
+    unit.write(fcache.win_base + fcache.off.fcacheiv, 2, 0x0001);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base + fcache.off.fcacheiv, 2));
+    try std.testing.expectEqual(@as(u32, 1), unit.invalidations);
+    try std.testing.expect(!unit.quiet());
+}
+
+test "FSAR requires PRCR.PRC4 unlock and masks valid bits" {
+    var prot = test_prcr.Prcr.init();
+    var unit = fcache.Fcache.init(&prot);
+    unit.write(fcache.win_base + fcache.off.fsar, 2, 0xFFFF);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base + fcache.off.fsar, 2));
+    try std.testing.expectEqual(@as(u32, 1), unit.dropped_locked);
+
+    prot.write(test_prcr.win_base, 2, test_prcr.unlockWord(test_prcr.group.sar));
+    unit.write(fcache.win_base + fcache.off.fsar, 2, 0xFFFF);
+    try std.testing.expectEqual(@as(u32, fcache.mask.fsar), unit.read(fcache.win_base + fcache.off.fsar, 2));
+}
+
+test "FCACHE answers via peripheral bus for secure and NS addresses" {
+    var bus = registry.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var unit = fcache.Fcache.init(null);
+    try bus.add(unit.block());
+    bus.write(0x5001_C11C, 1, 0x03);
+    try std.testing.expectEqual(@as(u32, 0x03), bus.read(0x4001_C11C, 1));
+    try std.testing.expectEqual(@as(u32, 0x03), bus.read(0x5001_C11C, 1));
 }

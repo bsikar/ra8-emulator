@@ -9,3 +9,11 @@ pub const Client = client.Client;
 pub const Config = config.Config;
 pub const LeaseView = client.LeaseView;
 pub const NeutralProducer = client.NeutralProducer;
+
+test {
+    _ = client;
+    _ = config;
+    _ = lease_ops;
+    _ = protocol;
+    _ = transport;
+}

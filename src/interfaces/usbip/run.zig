@@ -6,6 +6,7 @@
 const std = @import("std");
 
 const bridge = @import("bridge.zig");
+const ra8_board = @import("ra8_board");
 const replay = @import("replay.zig");
 const usb = @import("ra8_board").usb;
 const usbfs = @import("ra8_chip").periph.usbfs;
@@ -67,7 +68,7 @@ pub const Live = struct {
 };
 
 /// Put a bridge on the board's USB tick when `port` is set. The bridge
-/// lives as long as `allocator`; the run's arena outlives the run.
+/// lives as long as `allocator`; the run's arena outlives the
 pub fn install(target: *usb.Usb, allocator: std.mem.Allocator, io: std.Io, port: ?u16) !void {
     const wanted = port orelse return;
     const live = try allocator.create(Live);
@@ -100,4 +101,84 @@ pub fn report(out: anytype, event: bridge.Event, link: *const bridge.Bridge) !vo
         .hung_up => try out.print("usbip: the host detached; still listening on 127.0.0.1:{d}\n", .{link.port().?}),
         .unusable => try out.print("usbip: the FS device's descriptors are unusable; nothing exported\n", .{}),
     }
+}
+
+/// A CDC ACM test_device: class 0xEF/2/1 (IAD), VID 0x045B PID 0x5310, bcd 1.00.
+const test_device = [_]u8{ 18, 1, 0x00, 0x02, 0xEF, 0x02, 0x01, 64, 0x5B, 0x04, 0x10, 0x53, 0x00, 0x01, 1, 2, 3, 1 };
+
+/// Configuration 1: an IAD, a CDC communication interface with one
+/// functional descriptor and an interrupt endpoint, a data interface with
+/// two bulk endpoints, and an alternate setting that must not be listed.
+const test_config = [_]u8{
+    9,  2,  75,   0,    2,    1, 0,    0x80, 50,
+    8,  11, 0,    2,    2,    2, 1,    0,    9,
+    4,  0,  0,    1,    2,    2, 1,    0,    5,
+    36, 0,  0x10, 0x01, 7,    5, 0x83, 3,    16,
+    0,  16, 9,    4,    1,    0, 2,    0x0A, 0,
+    0,  0,  7,    5,    0x81, 2, 0,    2,    0,
+    7,  5,  0x01, 2,    0,    2, 0,    9,    4,
+    1,  1,  0,    0x0A, 0,    0, 0,
+};
+
+fn enumerated() usbfs.host.Host {
+    var script = usbfs.host.Host{};
+    script.device = test_device;
+    @memcpy(script.config[0..test_config.len], &test_config);
+    script.config_len = test_config.len;
+    script.step = .configured;
+    return script;
+}
+
+test "no port asked for leaves the USB tick alone" {
+    var emu_board = ra8_board.usb.Usb{};
+    try install(&emu_board, std.testing.allocator, std.testing.io, null);
+    try std.testing.expect(emu_board.bridge == null);
+}
+
+test "a port puts a bridge on the tick that waits for enumeration" {
+    var emu_board = ra8_board.usb.Usb{};
+    try install(&emu_board, std.testing.allocator, std.testing.io, 0);
+    const hook = emu_board.bridge.?;
+    const live: *Live = @ptrCast(@alignCast(hook.context));
+    defer {
+        live.link.deinit(std.testing.allocator);
+        std.testing.allocator.destroy(live);
+    }
+    emu_board.tick();
+    try std.testing.expectEqual(@as(?u16, null), live.link.port());
+    try std.testing.expect(!live.stopped);
+}
+
+test "the events read as plain lines" {
+    var link = try bridge.Bridge.init(std.testing.allocator, std.testing.io, 0);
+    defer link.deinit(std.testing.allocator);
+    var emu_board = usbfs.Device{};
+    const script = enumerated();
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try report(&out.writer, try link.poll(&emu_board, &script), &link);
+    try std.testing.expect(std.mem.startsWith(u8, out.written(), "usbip: exporting 1-1 (045b:5310) on 127.0.0.1:"));
+    out.clearRetainingCapacity();
+    try report(&out.writer, .attached, &link);
+    try std.testing.expectEqualStrings("usbip: a host imported 1-1\n", out.written());
+    out.clearRetainingCapacity();
+    try report(&out.writer, .none, &link);
+    try std.testing.expectEqual(@as(usize, 0), out.written().len);
+}
+
+test "uninstall releases the listener so a replacement can bind its port" {
+    var emu_board = ra8_board.usb.Usb{};
+    try install(&emu_board, std.testing.allocator, std.testing.io, 0);
+    const live: *Live = @ptrCast(@alignCast(emu_board.bridge.?.context));
+    var device_state = usbfs.Device{};
+    const script = enumerated();
+    _ = try live.link.poll(&device_state, &script);
+    const port = live.link.port().?;
+    uninstall(&emu_board, std.testing.allocator);
+    try std.testing.expect(emu_board.bridge == null);
+    try install(&emu_board, std.testing.allocator, std.testing.io, port);
+    defer uninstall(&emu_board, std.testing.allocator);
+    const replacement: *Live = @ptrCast(@alignCast(emu_board.bridge.?.context));
+    _ = try replacement.link.poll(&device_state, &script);
+    try std.testing.expectEqual(port, replacement.link.port().?);
 }

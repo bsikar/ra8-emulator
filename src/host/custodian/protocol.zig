@@ -209,3 +209,15 @@ pub fn encodeBase64Alloc(allocator: std.mem.Allocator, raw: []const u8) ![]u8 {
     _ = enc.encode(out, raw);
     return out;
 }
+
+test "custodian UUIDv7 generator matches durable server identifier validation" {
+    const a = generateUuidV7(std.testing.io);
+    const b = generateUuidV7(std.testing.io);
+    try std.testing.expect(validUuidV7(&a));
+    try std.testing.expect(validUuidV7(&b));
+    try std.testing.expect(!std.mem.eql(u8, &a, &b));
+    try std.testing.expect(!validUuidV7("not-a-uuid"));
+    try std.testing.expect(!validUuidV7("0193a8b2-0000-4000-8000-000000000001"));
+    try std.testing.expect(validBoardId("ek-ra8d2"));
+    try std.testing.expect(!validBoardId("../ek-ra8d2"));
+}

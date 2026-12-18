@@ -22,10 +22,13 @@
 //! Deliberately uncached: the image carries a few hundred functions and a
 //! boundary already costs tens of thousands of instructions, so a cache
 //! would buy nothing worth the state it would have to keep correct.
+const std = @import("std");
+
 const elf = @import("ra8_board").image.elf;
 const hotspots = @import("hotspots.zig");
 pub const profile = @import("profile.zig");
 const symbols = @import("symbols.zig");
+const test_ra8_board = @import("ra8_board");
 
 /// The sampled functions of one run.
 pub const Table = struct {
@@ -49,3 +52,50 @@ pub const Table = struct {
         self.sites.sample(pc);
     }
 };
+
+const test_self = @This();
+
+const test_functions = test_self;
+const test_elf = test_ra8_board.image.elf;
+
+/// An ELF header with no sections on it, so `symbols.inside` finds no
+/// symbol table, every pc comes back unnamed, and the path this file owns
+/// is the one under test. Zeroed rather than empty: the header is read
+/// before the section count is, so the bytes have to be there.
+const headless: [64]u8 = @splat(0);
+
+fn bare() test_elf.Image {
+    return .{ .bytes = &headless };
+}
+
+test "a pc with no function keeps its own address and is counted as unnamed" {
+    var table = test_functions.Table{ .image = bare() };
+    table.sample(0x0200_1234);
+    try std.testing.expectEqual(@as(u64, 1), table.unnamed);
+    try std.testing.expectEqual(@as(u64, 1), table.sites.total);
+}
+
+test "the same unnamed address folds into one site" {
+    var table = test_functions.Table{ .image = bare() };
+    for (0..40) |_| {
+        table.sample(0x0200_1234);
+    }
+    try std.testing.expectEqual(@as(u64, 40), table.sites.total);
+    try std.testing.expectEqual(@as(usize, 1), table.sites.used);
+    try std.testing.expectEqual(@as(u64, 40), table.unnamed);
+}
+
+test "the run's total counts every sample, named or not" {
+    var table = test_functions.Table{ .image = bare() };
+    for (0..7) |index| {
+        table.sample(@intCast(0x0200_0000 + index * 4));
+    }
+    try std.testing.expectEqual(@as(u64, 7), table.sites.total);
+    try std.testing.expectEqual(@as(usize, 7), table.sites.used);
+}
+
+test "a table nothing was sampled into stays quiet" {
+    var table = test_functions.Table{ .image = bare() };
+    try std.testing.expect(table.sites.quiet());
+    try std.testing.expectEqual(@as(u64, 0), table.unnamed);
+}

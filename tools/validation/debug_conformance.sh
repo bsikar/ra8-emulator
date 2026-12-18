@@ -112,6 +112,7 @@ fetch_verified_archive "$expected_sha" "$archive_path" "$mirror_url" "$upstream_
     --archive "$archive_path"
 
 phase "project lifecycle unit and RPC/DAP conformance"
+zig_retry build ra8_host_unit_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=project
 zig_retry build ra8_host_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=project
 "$python_bin" -B tools/project_smoke/run.py \
     --emulator "$emulator" \
@@ -129,6 +130,7 @@ zig_retry build ra8_host_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=int
     --timeout 180
 
 phase "configured target inventory unit and conformance"
+zig_retry build ra8_rpc_unit_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=targets
 zig_retry build ra8_host_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=targets
 "$python_bin" -B tools/target_smoke/run.py \
     --emulator "$emulator" \

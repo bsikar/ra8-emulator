@@ -2,12 +2,16 @@
 //! from the VSHL, VRSHL, VQSHL, VQRSHL, VSHR and VRSHR pseudocode in the Arm
 //! ARM (DDI0553). The register shift operands mix left and right shifts,
 //! zero, and amounts at and past the lane width in both directions.
+const std = @import("std");
+
 const int = @import("../int.zig");
 const qreg = @import("../../qreg.zig");
 const shift = @import("shift.zig");
 const vector = @import("../../../conformance/vector.zig");
 
-pub const RegCase = struct { a: u128, b: u128, size: qreg.Size, mode: shift.Mode };
+const chip_root = @import("../../../../../root.zig");
+
+const RegCase = struct { a: u128, b: u128, size: qreg.Size, mode: shift.Mode };
 pub const ImmCase = struct { a: u128, shift: i8, size: qreg.Size, mode: shift.Mode };
 
 const VReg = vector.Vector(RegCase, int.Sat);
@@ -138,3 +142,31 @@ pub const claimed = [_][]const u8{
 
 pub const covered = vector.encodingsOf(RegCase, int.Sat, &register) ++
     vector.encodingsOf(ImmCase, int.Sat, &immediate);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_int = chip_root.core.cpu.mve.int;
+
+const test_shift = chip_root.core.cpu.mve.int.shift;
+
+const vectors = @This();
+
+fn byRegister(in: vectors.RegCase) test_int.Sat {
+    return test_shift.byRegister(in.a, in.b, in.size, in.mode);
+}
+
+fn byImmediate(in: vectors.ImmCase) test_int.Sat {
+    return test_shift.byImmediate(in.a, in.shift, in.size, in.mode);
+}
+
+test "VSHL, VRSHL, VQSHL and VQRSHL (register) match the pseudocode" {
+    try test_vector.expectAll(vectors.RegCase, test_int.Sat, byRegister, &vectors.register);
+}
+
+test "VSHL, VSHR, VRSHR and VQSHL (immediate) match the pseudocode" {
+    try test_vector.expectAll(vectors.ImmCase, test_int.Sat, byImmediate, &vectors.immediate);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(vectors.register.len + vectors.immediate.len, vectors.covered.len);
+}

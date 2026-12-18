@@ -105,3 +105,8 @@ fn traceEnabled(address: u32, value: u32, width: u8) ?bool {
 fn inside(address: u32, from: u32, span: u32) bool {
     return address >= from and address < from + span;
 }
+
+test {
+    _ = cycle_count;
+    _ = debug_read;
+}

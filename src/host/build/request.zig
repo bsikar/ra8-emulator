@@ -65,3 +65,61 @@ pub const Budget = struct {
         if (std.Io.Clock.awake.now(self.io).nanoseconds >= self.deadline) return error.BuildTimeout;
     }
 };
+
+const self_mod = @This();
+
+test "build recipes cannot override backend paths or inject shell commands" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const good = try self_mod.parse(
+        allocator,
+        .{
+            .step = "install",
+            .options = "[\"-Dtarget=thumb-freestanding-eabi\",\"-Dname=with spaces\"]",
+            .artifact = "bin/fw.elf",
+            .timeout_ms = 1000,
+        },
+    );
+    try std.testing.expectEqual(@as(usize, 2), good.options.len);
+    for ([_][]const u8{ "[\"--prefix=/elsewhere\"]", "[\"-j99\"]", "{}", "[1]" }) |options| {
+        try std.testing.expectError(
+            error.InvalidRecipe,
+            self_mod.parse(
+                allocator,
+                .{
+                    .step = "",
+                    .options = options,
+                    .artifact = "",
+                    .timeout_ms = 1000,
+                },
+            ),
+        );
+    }
+    for ([_][]const u8{ "-h", "build;echo", "x/y" }) |step| {
+        try std.testing.expectError(
+            error.InvalidRecipe,
+            self_mod.parse(
+                allocator,
+                .{
+                    .step = step,
+                    .options = "[]",
+                    .artifact = "",
+                    .timeout_ms = 1000,
+                },
+            ),
+        );
+    }
+    try std.testing.expectError(
+        error.InvalidPath,
+        self_mod.parse(
+            allocator,
+            .{
+                .step = "",
+                .options = "[]",
+                .artifact = "../old.elf",
+                .timeout_ms = 1000,
+            },
+        ),
+    );
+}

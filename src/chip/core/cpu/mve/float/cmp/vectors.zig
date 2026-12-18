@@ -6,6 +6,8 @@ const float = @import("../float.zig");
 const float_cmp = @import("cmp.zig");
 const vector = @import("../../../conformance/vector.zig");
 
+const chip_root = @import("../../../../../root.zig");
+
 pub const Operands = struct {
     n: u128,
     m: u128,
@@ -96,3 +98,19 @@ pub const vectors = [_]V{
 pub const claimed = [_][]const u8{ "VCMP.F16 (MVE) T1", "VCMP.F32 (MVE) T1" };
 
 pub const covered = vector.encodingsOf(Operands, Out, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_float_cmp = chip_root.core.cpu.mve.float.cmp;
+
+const test_vectors = @This();
+
+fn run(in: test_vectors.Operands) test_vectors.Out {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{ .fz16 = in.fz16 };
+    const p0 = test_float_cmp.compare(in.n, in.m, in.size, in.cond, in.mask, &fpscr);
+    return .{ .p0 = p0, .flags = chip_root.core.cpu.fpu.case.flagsOf(fpscr) };
+}
+
+test "MVE floating-point VCMP matches the pseudocode" {
+    try test_vector.expectAll(test_vectors.Operands, test_vectors.Out, run, &test_vectors.vectors);
+}

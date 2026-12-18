@@ -18,7 +18,11 @@
 //! cannot be free either, or the whole sequence above is ceremony: a run
 //! that never powers the analog block gets a locked PLL and reports a PHY
 //! that came up when on the bench it never would have.
+const std = @import("std");
+
 const regs = @import("regs.zig");
+
+const chip_root = @import("../../root.zig");
 
 /// The PHY machine: what PHYSET and LPSTS hold, and whether the PLL has
 /// settled on top of them.
@@ -88,3 +92,76 @@ pub const Pll = struct {
         return regs.pllsta.plllock;
     }
 };
+
+const test_regs = chip_root.periph.usbhs.regs;
+
+const usbhs_pll = chip_root.periph.usbhs.pll;
+
+const test_clocked = true;
+
+/// The bring-up ra8_usb_phy.c walks, minus the clock, which is SYSCFG's.
+fn brought() usbhs_pll.Pll {
+    var pll = usbhs_pll.Pll{};
+    pll.setPhyset(test_regs.physet.clksel_24, test_clocked);
+    pll.setLpsts(test_regs.lpsts.suspendm, test_clocked);
+    return pll;
+}
+
+test "the PHY comes up powered down with its PLL in reset" {
+    var pll = usbhs_pll.Pll{};
+    try std.testing.expect(pll.physet & test_regs.physet.dirpd != 0);
+    try std.testing.expect(pll.physet & test_regs.physet.pllreset != 0);
+    try std.testing.expectEqual(@as(u16, 0), pll.status(test_clocked));
+    try std.testing.expectEqual(@as(u32, 1), pll.stalled);
+}
+
+test "a run that brings the PHY up gets the lock" {
+    var pll = brought();
+    try std.testing.expectEqual(test_regs.pllsta.plllock, pll.status(test_clocked));
+    try std.testing.expectEqual(@as(u32, 1), pll.locks);
+    try std.testing.expectEqual(@as(u32, 0), pll.stalled);
+}
+
+test "the lock does not wait on USBE, only on the module clock" {
+    var pll = brought();
+    try std.testing.expectEqual(@as(u16, 0), pll.status(false));
+    pll.clockChanged(test_clocked);
+    try std.testing.expectEqual(test_regs.pllsta.plllock, pll.status(test_clocked));
+}
+
+test "the analog block still powered down holds the lock off" {
+    var pll = usbhs_pll.Pll{};
+    pll.setPhyset(test_regs.physet.dirpd | test_regs.physet.clksel_24, test_clocked);
+    pll.setLpsts(test_regs.lpsts.suspendm, test_clocked);
+    try std.testing.expectEqual(@as(u16, 0), pll.status(test_clocked));
+}
+
+test "the PLL held in reset holds the lock off" {
+    var pll = usbhs_pll.Pll{};
+    pll.setPhyset(test_regs.physet.pllreset | test_regs.physet.clksel_24, test_clocked);
+    pll.setLpsts(test_regs.lpsts.suspendm, test_clocked);
+    try std.testing.expectEqual(@as(u16, 0), pll.status(test_clocked));
+}
+
+test "a PHY clock that never starts holds the lock off" {
+    var pll = usbhs_pll.Pll{};
+    pll.setPhyset(test_regs.physet.clksel_24, test_clocked);
+    try std.testing.expectEqual(@as(u16, 0), pll.status(test_clocked));
+    try std.testing.expectEqual(@as(u32, 0), pll.locks);
+}
+
+test "dropping SUSPENDM again drops the lock, and taking it back re-locks" {
+    var pll = brought();
+    pll.setLpsts(0, test_clocked);
+    try std.testing.expectEqual(@as(u16, 0), pll.status(test_clocked));
+    pll.setLpsts(test_regs.lpsts.suspendm, test_clocked);
+    try std.testing.expectEqual(test_regs.pllsta.plllock, pll.status(test_clocked));
+    try std.testing.expectEqual(@as(u32, 2), pll.locks);
+}
+
+test "an untouched PHY is quiet and a polled one is not" {
+    var pll = usbhs_pll.Pll{};
+    try std.testing.expect(pll.quiet());
+    _ = pll.status(test_clocked);
+    try std.testing.expect(!pll.quiet());
+}

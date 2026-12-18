@@ -11,12 +11,14 @@
 //! pointer that will not load, and a word that will not read each say so,
 //! because a zero printed in their place would read like a real value and
 //! this exists to settle exactly the questions a wrong value confuses.
+const std = @import("std");
 
 const Bus = @import("ra8_chip").periph.registry.Bus;
 const elf = @import("ra8_board").image.elf;
 const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
 const place = @import("place/place.zig");
 const symbols = @import("symbols.zig");
+const test_ra8_chip = @import("ra8_chip");
 
 /// One `--dump-mem` ask: the place as spelled and how many words to read.
 pub const Ask = struct {
@@ -83,4 +85,34 @@ pub fn word(core: Guest, registers: ?*Bus, at: u32) ?u32 {
     if (core.readWord(at)) |value| return value else |_| {}
     const bus = registers orelse return null;
     return bus.peek(at, 4);
+}
+
+const test_self = @This();
+
+const mem_dump = test_self;
+const test_registry = test_ra8_chip.periph.registry;
+const Store = test_ra8_chip.core.cpu.memory.store.Store;
+const test_Guest = test_ra8_chip.core.cpu.memory.guest.Guest;
+
+const sram: u32 = 0x2200_0000;
+
+test "a word memory holds is read out of memory" {
+    var store = try Store.init(null);
+    defer store.deinit();
+    const memory: test_Guest = .{ .store = &store };
+    try memory.writeWord(sram, 0xCAFE_F00D);
+    try std.testing.expectEqual(@as(?u32, 0xCAFE_F00D), mem_dump.word(memory, null, sram));
+}
+
+test "a register memory refuses is peeked off the bus" {
+    var store = try Store.init(null);
+    defer store.deinit();
+    const memory: test_Guest = .{ .store = &store };
+    var bus = test_registry.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    const at = test_registry.base + 0x40;
+    try std.testing.expectEqual(@as(?u32, null), mem_dump.word(memory, &bus, at));
+    bus.write(at, 4, 0x0000_00FF);
+    try std.testing.expectEqual(@as(?u32, 0xFF), mem_dump.word(memory, &bus, at));
+    try std.testing.expectEqual(@as(?u32, null), mem_dump.word(memory, null, at));
 }

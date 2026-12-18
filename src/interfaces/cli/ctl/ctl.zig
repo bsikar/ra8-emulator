@@ -8,3 +8,11 @@ pub const disasm = @import("disasm.zig");
 pub const discovery = @import("discovery.zig");
 pub const nav = @import("nav.zig");
 pub const write = @import("write.zig");
+
+test {
+    _ = args;
+    _ = branch;
+    _ = cores;
+    _ = diff;
+    _ = nav;
+}

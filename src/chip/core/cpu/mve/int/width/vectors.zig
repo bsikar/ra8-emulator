@@ -3,7 +3,11 @@
 //! VQSHRN, VQRSHRN, VQSHRUN, VMOVL and VSHLL pseudocode in the Arm ARM
 //! (DDI0553). The destination is a distinct byte pattern so a narrowing op
 //! that touches the half it should keep shows up.
+const std = @import("std");
+
 const defs = @import("types.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 const int = defs.int;
 const vector = defs.vector;
@@ -35,3 +39,31 @@ pub const claimed = [_][]const u8{
 
 pub const covered = vector.encodingsOf(NarrowCase, int.Sat, &narrowing) ++
     vector.encodingsOf(WidenCase, u128, &widening);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_int = chip_root.core.cpu.mve.int;
+
+const width = chip_root.core.cpu.mve.int.width;
+
+const vectors = @This();
+
+fn narrow(in: vectors.NarrowCase) test_int.Sat {
+    return width.narrow(in.d, in.m, in.size, in.half, in.spec);
+}
+
+fn widen(in: vectors.WidenCase) u128 {
+    return width.widen(in.m, in.size, in.half, in.unsigned, in.left);
+}
+
+test "the narrowing moves and shifts match the pseudocode" {
+    try test_vector.expectAll(vectors.NarrowCase, test_int.Sat, narrow, &vectors.narrowing);
+}
+
+test "VMOVL and VSHLL match the pseudocode" {
+    try test_vector.expectAll(vectors.WidenCase, u128, widen, &vectors.widening);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(vectors.narrowing.len + vectors.widening.len, vectors.covered.len);
+}

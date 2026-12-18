@@ -5,6 +5,8 @@
 //! or VBIC (op 1); every other cmode is VMOV (op 0) or VMVN (op 1), except
 //! that cmode 1110 with op 1 is VMOV.I64 and cmode 1111 with op 1 is
 //! UNDEFINED. Predication and beats are applied by whoever writes Qd.
+const std = @import("std");
+
 const fpu_imm = @import("../../fpu/imm.zig");
 const single = @import("../../fpu/format.zig").single;
 pub const vectors = @import("vectors.zig");
@@ -67,4 +69,36 @@ fn bytes(imm8: u8) u64 {
         if (imm8 >> @intCast(n) & 1 == 1) out |= @as(u64, 0xFF) << @intCast(8 * n);
     }
     return out;
+}
+
+const modimm = @This();
+
+test "cmode and op pick the instruction" {
+    try std.testing.expectEqual(modimm.Op.mov, modimm.kind(0, 0).?);
+    try std.testing.expectEqual(modimm.Op.mvn, modimm.kind(1, 12).?);
+    try std.testing.expectEqual(modimm.Op.orr, modimm.kind(0, 9).?);
+    try std.testing.expectEqual(modimm.Op.bic, modimm.kind(1, 7).?);
+    try std.testing.expectEqual(modimm.Op.mov, modimm.kind(1, 14).?);
+    try std.testing.expectEqual(modimm.Op.mov, modimm.kind(0, 13).?);
+}
+
+test "cmode 1111 with op set is UNDEFINED" {
+    try std.testing.expect(modimm.kind(1, 15) == null);
+    try std.testing.expect(modimm.expand(1, 15, 0x70) == null);
+    try std.testing.expect(modimm.run(1, 15, 0x70, 0) == null);
+}
+
+test "VMOV.I64 sets one byte per immediate bit" {
+    try std.testing.expectEqual(~@as(u128, 0), modimm.expand(1, 14, 0xFF).?);
+    try std.testing.expectEqual(@as(u128, 0), modimm.expand(1, 14, 0x00).?);
+}
+
+test "VORR and VBIC keep the bits the immediate does not touch" {
+    const x: u128 = 0x12345678_9ABCDEF0_0F1E2D3C_4B5A6978;
+    try std.testing.expectEqual(x, modimm.run(0, 1, 0, x).?);
+    try std.testing.expectEqual(x, modimm.run(1, 1, 0, x).?);
+}
+
+test {
+    _ = vectors;
 }

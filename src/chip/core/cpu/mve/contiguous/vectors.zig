@@ -1,8 +1,12 @@
 //! Conformance vectors for the MVE contiguous VLDR/VSTR address plan
 //! (contiguous.zig), worked from the Arm ARM (DDI0553) pseudocode by
 //! /workspace/tools/mve.vldr.py on the lane's box.
+const std = @import("std");
+
 const contiguous = @import("contiguous.zig");
 const vector = @import("../../conformance/vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const V = vector.Vector(contiguous.Form, contiguous.Plan);
 
@@ -135,3 +139,21 @@ pub const vectors = [_]V{
 pub const claimed = [_][]const u8{ "VLDRB.8", "VLDRH.16", "VLDRW.32", "VSTRB.8", "VSTRH.16", "VSTRW.32" };
 
 pub const covered = vector.encodingsOf(contiguous.Form, contiguous.Plan, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_contiguous = chip_root.core.cpu.mve.contiguous;
+
+const test_vectors = @This();
+
+fn run(in: test_contiguous.Form) test_contiguous.Plan {
+    return test_contiguous.plan(in);
+}
+
+test "the VLDR/VSTR address plan matches the pseudocode" {
+    try test_vector.expectAll(test_contiguous.Form, test_contiguous.Plan, run, &test_vectors.vectors);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(test_vectors.vectors.len, test_vectors.covered.len);
+}

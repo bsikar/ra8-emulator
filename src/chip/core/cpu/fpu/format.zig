@@ -68,3 +68,33 @@ pub const Real = struct {
     mant: u128,
     exp: i32,
 };
+
+const format = @This();
+
+const test_single = format.single;
+
+const test_double = format.double;
+
+test "single precision is a u32 with bias 127 and smallest normal exponent -126" {
+    try std.testing.expectEqual(u32, test_single.Bits());
+    try std.testing.expectEqual(@as(i32, 127), test_single.bias());
+    try std.testing.expectEqual(@as(i32, -126), test_single.minExp());
+}
+
+test "double precision is a u64 with bias 1023 and smallest normal exponent -1022" {
+    try std.testing.expectEqual(u64, test_double.Bits());
+    try std.testing.expectEqual(@as(i32, 1023), test_double.bias());
+    try std.testing.expectEqual(@as(i32, -1022), test_double.minExp());
+}
+
+test "the special values pack to their known bit patterns" {
+    try std.testing.expectEqual(@as(u32, 0x8000_0000), test_single.zero(1));
+    try std.testing.expectEqual(@as(u32, 0x7F80_0000), test_single.infinity(0));
+    try std.testing.expectEqual(@as(u32, 0xFF7F_FFFF), test_single.maxNormal(1));
+    try std.testing.expectEqual(@as(u64, 0x7FF0_0000_0000_0000), test_double.infinity(0));
+    try std.testing.expectEqual(@as(u64, 0x7FEF_FFFF_FFFF_FFFF), test_double.maxNormal(0));
+}
+
+test "pack keeps only the fraction's own bits" {
+    try std.testing.expectEqual(@as(u32, 0x3F80_0000), test_single.pack(0, 127, 0x0080_0000));
+}

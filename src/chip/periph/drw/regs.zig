@@ -11,6 +11,8 @@
 //! than a word names lanes of ONE register, which is the `lanes.zig` shape,
 //! not the `bytelanes.zig` shape the RIIC, DTC and ULPT windows need.
 
+const std = @import("std");
+
 /// The window: DRW sits at 0x4044_4000 (HUM Ch 62.1 p 3686).
 pub const win_base: u32 = 0x4044_4000;
 pub const win_span: u32 = 0x104;
@@ -43,3 +45,48 @@ pub const field = struct {
 /// (HUM Ch 62.2.6 p 3696). Reads 0 while the domain is gated, which is the
 /// cheapest "is my engine alive" check a driver can make.
 pub const hardware_revision: u32 = 0x0FBE_0107;
+
+const regs = @This();
+
+/// Every offset the map names, in HUM order.
+const every = [_]u32{
+    regs.off.control,
+    regs.off.control2,
+    regs.off.color1,
+    regs.off.color2,
+    regs.off.size,
+    regs.off.pitch,
+    regs.off.origin,
+    regs.off.cachectl,
+    regs.off.dliststart,
+};
+
+test "the window is the one DRW claims on the bus" {
+    try std.testing.expectEqual(@as(u32, 0x4044_4000), regs.win_base);
+    try std.testing.expectEqual(@as(u32, 0x104), regs.win_span);
+}
+
+test "every register is a whole word inside the window" {
+    for (every) |offset| {
+        try std.testing.expectEqual(@as(u32, 0), offset % 4);
+        try std.testing.expect(offset < regs.win_span);
+    }
+}
+
+test "no two names are the same register" {
+    for (every, 0..) |offset, index| {
+        for (every[index + 1 ..]) |other| {
+            try std.testing.expect(offset != other);
+        }
+    }
+}
+
+test "SIZE carries the width and the height in one word" {
+    const word = 480 | @as(u32, 272) << regs.field.height_shift;
+    try std.testing.expectEqual(@as(u32, 480), word & regs.field.size_mask);
+    try std.testing.expectEqual(@as(u32, 272), word >> regs.field.height_shift & regs.field.size_mask);
+}
+
+test "HWREVISION is the value the bench reads back" {
+    try std.testing.expectEqual(@as(u32, 0x0FBE_0107), regs.hardware_revision);
+}

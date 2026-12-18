@@ -20,6 +20,10 @@
 //!     PRIGROUP    [10:8]  retained, read/write
 //!     SYSRESETREQ [2]     write-only, asks the system for a reset
 //!     VECTCLRACTIVE [1]   write-only, and not modelled beyond being dropped
+const std = @import("std");
+
+const chip_root = @import("../../root.zig");
+
 pub const bank = @import("bank.zig");
 const memmap = @import("../../core/memmap.zig");
 
@@ -112,3 +116,173 @@ pub const Scb = struct {
         return @intCast((self.held & field.prigroup) >> 8);
     }
 };
+
+const test_memmap = chip_root.core.memmap;
+
+const test_scb = @This();
+
+/// One PPB word, which is all AIRCR needs. The real engine is a heavier
+/// fixture than this test wants and the model only ever touches one address.
+const Ppb = struct {
+    word: u32 = 0,
+
+    pub fn readWord(self: *Ppb, address: u32) !u32 {
+        try std.testing.expectEqual(test_memmap.scb.aircr, address);
+        return self.word;
+    }
+
+    pub fn writeWord(self: *Ppb, address: u32, value: u32) !void {
+        try std.testing.expectEqual(test_memmap.scb.aircr, address);
+        self.word = value;
+    }
+};
+
+/// A keyed write the firmware would make, as one word.
+fn keyed(bits: u32) u32 {
+    return (test_scb.key.write << test_scb.key.shift) | bits;
+}
+
+test "a fresh model is quiet" {
+    const unit = test_scb.Scb.init();
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.requests);
+}
+
+test "priming puts the key status in the register" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    try std.testing.expectEqual(test_scb.key.status, ppb.word);
+}
+
+test "a boundary with no write decides nothing" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    try std.testing.expect(!try unit.poll(&ppb));
+    try std.testing.expect(unit.quiet());
+}
+
+test "a keyed reset request is honoured" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    ppb.word = keyed(test_scb.field.sysresetreq);
+    try std.testing.expect(try unit.poll(&ppb));
+    try std.testing.expectEqual(@as(u32, 1), unit.requests);
+    try std.testing.expectEqual(@as(u32, 0), unit.rejected);
+}
+
+test "a reset request without the key resets nothing" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    ppb.word = test_scb.field.sysresetreq;
+    try std.testing.expect(!try unit.poll(&ppb));
+    try std.testing.expectEqual(@as(u32, 0), unit.requests);
+    try std.testing.expectEqual(@as(u32, 1), unit.rejected);
+}
+
+test "a discarded write leaves the register as it was" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    ppb.word = test_scb.field.sysresetreq;
+    _ = try unit.poll(&ppb);
+    try std.testing.expectEqual(test_scb.key.status, ppb.word);
+}
+
+test "a wrong key is as good as none" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    ppb.word = (0x05FB << test_scb.key.shift) | test_scb.field.sysresetreq;
+    try std.testing.expect(!try unit.poll(&ppb));
+    try std.testing.expectEqual(@as(u32, 1), unit.rejected);
+}
+
+test "the read-back key is the status half, not the written one" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    ppb.word = keyed(test_scb.field.sysresetreq);
+    _ = try unit.poll(&ppb);
+    try std.testing.expectEqual(test_scb.key.read, ppb.word >> test_scb.key.shift);
+}
+
+test "the reset request does not read back set" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    ppb.word = keyed(test_scb.field.sysresetreq);
+    _ = try unit.poll(&ppb);
+    try std.testing.expectEqual(@as(u32, 0), ppb.word & test_scb.field.sysresetreq);
+}
+
+test "VECTCLRACTIVE is write-only too" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    ppb.word = keyed(test_scb.field.vectclractive);
+    try std.testing.expect(!try unit.poll(&ppb));
+    try std.testing.expectEqual(@as(u32, 0), ppb.word & test_scb.field.vectclractive);
+}
+
+test "the priority group is retained" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    ppb.word = keyed(0x0000_0500);
+    try std.testing.expect(!try unit.poll(&ppb));
+    try std.testing.expectEqual(@as(u3, 5), unit.priorityGroup());
+    try std.testing.expectEqual(test_scb.key.status | 0x0000_0500, ppb.word);
+}
+
+test "a group write is a write, not a request" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    ppb.word = keyed(0x0000_0300);
+    _ = try unit.poll(&ppb);
+    try std.testing.expect(!unit.quiet());
+    try std.testing.expectEqual(@as(u32, 1), unit.writes);
+    try std.testing.expectEqual(@as(u32, 0), unit.requests);
+}
+
+test "a request keeps the group the previous write programmed" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    ppb.word = keyed(0x0000_0400);
+    _ = try unit.poll(&ppb);
+    ppb.word = keyed(0x0000_0400 | test_scb.field.sysresetreq);
+    try std.testing.expect(try unit.poll(&ppb));
+    try std.testing.expectEqual(@as(u3, 4), unit.priorityGroup());
+}
+
+test "writing the read-back value straight back unlocks nothing" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    // A driver that reads AIRCR and ORs its request in without replacing the
+    // key half writes 0xFA05....: the status half is not the write key.
+    ppb.word = test_scb.key.status | test_scb.field.sysresetreq;
+    try std.testing.expect(!try unit.poll(&ppb));
+    try std.testing.expectEqual(@as(u32, 1), unit.rejected);
+}
+
+test "two keyed requests count twice" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    ppb.word = keyed(test_scb.field.sysresetreq);
+    try std.testing.expect(try unit.poll(&ppb));
+    ppb.word = keyed(test_scb.field.sysresetreq);
+    try std.testing.expect(try unit.poll(&ppb));
+    try std.testing.expectEqual(@as(u32, 2), unit.requests);
+    try std.testing.expectEqual(@as(u32, 2), unit.writes);
+}
+
+test {
+    _ = bank;
+}

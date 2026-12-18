@@ -5,3 +5,8 @@ pub const inspection = @import("inspection.zig");
 pub const points = @import("points.zig");
 pub const protocol = @import("protocol.zig");
 pub const reverse = @import("reverse.zig");
+
+test {
+    _ = framing;
+    _ = protocol;
+}

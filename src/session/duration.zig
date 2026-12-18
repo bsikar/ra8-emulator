@@ -59,3 +59,38 @@ pub fn describe(err: Error) []const u8 {
         error.TooLong => "over the 3650d limit",
     };
 }
+
+const test_self = @This();
+
+const test_duration = test_self;
+
+const test_s: u64 = 1_000_000_000;
+
+test "a duration reads as virtual nanoseconds in s, m, h or d" {
+    try std.testing.expectEqual(30 * test_s, try test_duration.parse("30s"));
+    try std.testing.expectEqual(90 * 60 * test_s, try test_duration.parse("90m"));
+    try std.testing.expectEqual(12 * 3600 * test_s, try test_duration.parse("12h"));
+    try std.testing.expectEqual(7 * 24 * 3600 * test_s, try test_duration.parse("7d"));
+    try std.testing.expectEqual(365 * 24 * 3600 * test_s, try test_duration.parse("365d"));
+}
+
+test "a bad duration is refused with a reason" {
+    try std.testing.expectError(error.NoUnit, test_duration.parse("90"));
+    try std.testing.expectError(error.NotANumber, test_duration.parse("m"));
+    try std.testing.expectError(error.NotANumber, test_duration.parse("1.5h"));
+    try std.testing.expectError(error.NotANumber, test_duration.parse("7w"));
+    try std.testing.expectError(error.NotANumber, test_duration.parse(""));
+    try std.testing.expectError(error.NotPositive, test_duration.parse("0d"));
+    try std.testing.expectError(error.NotPositive, test_duration.parse("-5m"));
+    try std.testing.expectError(error.TooLong, test_duration.parse("3651d"));
+    try std.testing.expectError(error.TooLong, test_duration.parse("99999999999999999999s"));
+    try std.testing.expect(test_duration.describe(error.NoUnit).len > 0);
+}
+
+test "the cycle budget covers the whole duration at the core's rate" {
+    try std.testing.expectEqual(@as(u64, 90 * 60 * test_s), test_duration.cycles(90 * 60 * test_s, test_s));
+    try std.testing.expectEqual(@as(u64, 480_000_000), test_duration.cycles(test_s, 480_000_000));
+    try std.testing.expectEqual(@as(u64, 1), test_duration.cycles(1, 480_000_000));
+    const week = try test_duration.parse("7d");
+    try std.testing.expectEqual(@as(u64, 7 * 24 * 3600 * 200_000_000), test_duration.cycles(week, 200_000_000));
+}

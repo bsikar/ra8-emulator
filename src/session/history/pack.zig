@@ -17,6 +17,10 @@
 const std = @import("std");
 
 const ObjectId = @import("object_id.zig").ObjectId;
+const ra8_chip = @import("ra8_chip");
+const test_manifest = @import("manifest.zig");
+const test_object_id = @import("object_id.zig");
+const test_pack_index = @import("pack_index.zig");
 
 const Crc32c = std.hash.crc.@"CRC-32/ISCSI";
 
@@ -197,4 +201,207 @@ pub fn decodeRecordFromSlice(
         },
         .consumed = total_len,
     };
+}
+
+const test_self = @This();
+
+const test_pack = test_self;
+const test_ObjectId = test_object_id.ObjectId;
+const test_Crc32c = std.hash.crc.@"CRC-32/ISCSI";
+
+test "Pack header encode and readHeader round trip" {
+    var buf: [test_pack.header_len]u8 = undefined;
+    var stream: std.Io.Writer = .fixed(&buf);
+    try test_pack.writeHeader(&stream, 42);
+
+    const pack_id = try test_pack.readHeader(&buf);
+    try std.testing.expectEqual(@as(u32, 42), pack_id);
+
+    try std.testing.expectError(error.TruncatedPack, test_pack.readHeader(buf[0..10]));
+    var bad_magic = buf;
+    bad_magic[0] = 'X';
+    try std.testing.expectError(error.BadMagic, test_pack.readHeader(&bad_magic));
+}
+
+test "Pack record encode and decode round trip with flate1" {
+    const allocator = std.testing.allocator;
+    var payload: [4096]u8 = undefined;
+    // highly compressible pattern
+    for (&payload, 0..) |*b, i| {
+        b.* = @truncate(i % 17);
+    }
+    const id = test_ObjectId.compute(&payload);
+
+    var list: std.Io.Writer.Allocating = try .initCapacity(allocator, 256);
+    defer list.deinit();
+
+    const written = try test_pack.encodeRecord(allocator, &list.writer, id, test_pack.flags.page, &payload);
+    try std.testing.expectEqual(written, list.written().len);
+
+    const res = try test_pack.decodeRecordFromSlice(allocator, list.written());
+    var rec = res.record;
+    defer rec.deinit(allocator);
+
+    try std.testing.expect(rec.object_id.eql(id));
+    try std.testing.expectEqual(test_pack.flags.page, rec.flags);
+    try std.testing.expectEqualSlices(u8, &payload, rec.data);
+    try std.testing.expect(rec.compressed_len < payload.len);
+}
+
+test "Pack robustness: truncated pack refuses with TruncatedPack" {
+    const allocator = std.testing.allocator;
+    const payload = "Truncation test payload";
+    const id = test_ObjectId.compute(payload);
+
+    var list: std.Io.Writer.Allocating = try .initCapacity(allocator, 128);
+    defer list.deinit();
+    _ = try test_pack.encodeRecord(allocator, &list.writer, id, test_pack.flags.blob, payload);
+    const full = list.written();
+
+    // 1. Truncate in record header
+    try std.testing.expectError(error.TruncatedPack, test_pack.decodeRecordFromSlice(allocator, full[0..15]));
+    // 2. Truncate in payload
+    try std.testing.expectError(
+        error.TruncatedPack,
+        test_pack.decodeRecordFromSlice(allocator, full[0 .. full.len - 3]),
+    );
+}
+
+test "Pack robustness: flipped bit in payload refuses with CorruptCrc" {
+    const allocator = std.testing.allocator;
+    const payload = "Corrupt CRC bit flip test payload";
+    const id = test_ObjectId.compute(payload);
+
+    var list: std.Io.Writer.Allocating = try .initCapacity(allocator, 128);
+    defer list.deinit();
+    _ = try test_pack.encodeRecord(allocator, &list.writer, id, test_pack.flags.blob, payload);
+
+    var corrupted = try allocator.dupe(u8, list.written());
+    defer allocator.free(corrupted);
+
+    // Flip bit in the payload area
+    corrupted[test_pack.record_header_len + 2] ^= 0x01;
+
+    try std.testing.expectError(error.CorruptCrc, test_pack.decodeRecordFromSlice(allocator, corrupted));
+}
+
+test "Pack robustness: forged identity refuses with ForgedIdentity" {
+    const allocator = std.testing.allocator;
+    const genuine_payload = "Genuine data that has an authentic Blake3 hash";
+    const forged_payload = "Forged data attempting to masquerade under genuine id";
+    const genuine_id = test_ObjectId.compute(genuine_payload);
+
+    // Craft a forged packet that carries genuine_id in header, but forged_payload in uncompressed body,
+    // with CRC correctly computed over the forged packet to pass CRC check.
+    var forged_buf: [test_pack.record_overhead + forged_payload.len]u8 = undefined;
+    @memcpy(forged_buf[0..16], &genuine_id.bytes);
+    std.mem.writeInt(u32, forged_buf[16..20], @intCast(forged_payload.len), .little);
+    std.mem.writeInt(u32, forged_buf[20..24], @intCast(forged_payload.len), .little);
+    forged_buf[24] = 0; // uncompressed
+    forged_buf[25] = test_pack.flags.blob;
+    forged_buf[26] = 0;
+    forged_buf[27] = 0;
+    @memcpy(
+        forged_buf[test_pack.record_header_len .. test_pack.record_header_len + forged_payload.len],
+        forged_payload,
+    );
+
+    var crc = test_Crc32c.init();
+    crc.update(forged_buf[0 .. test_pack.record_header_len + forged_payload.len]);
+    std.mem.writeInt(u32, forged_buf[test_pack.record_header_len + forged_payload.len ..][0..4], crc.final(), .little);
+
+    // Decoding must reject with ForgedIdentity because computed hash does not match genuine_id
+    try std.testing.expectError(error.ForgedIdentity, test_pack.decodeRecordFromSlice(allocator, &forged_buf));
+}
+
+test "Pack and index deterministic bitflip and truncate corpus never panics or leaks" {
+    const allocator = std.testing.allocator;
+    const pack_index = test_pack_index;
+
+    const payload = "Deterministic fuzz target payload for pack, index, and manifest codecs";
+    const id = test_ObjectId.compute(payload);
+    var pack_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer pack_buf.deinit();
+    try test_pack.writeHeader(&pack_buf.writer, 7);
+    _ = try test_pack.encodeRecord(allocator, &pack_buf.writer, id, test_pack.flags.page, payload);
+    const valid_pack = pack_buf.written();
+
+    for (0..valid_pack.len) |cut| {
+        if (pack_index.rebuildFromPack(allocator, valid_pack[0..cut])) |*idx| {
+            var mut = idx.*;
+            mut.deinit(allocator);
+            return error.UnexpectedSuccessOnTruncatedPack;
+        } else |_| {}
+    }
+    for (0..valid_pack.len) |pos| {
+        const mutated = try allocator.dupe(u8, valid_pack);
+        defer allocator.free(mutated);
+        mutated[pos] ^= 0x80;
+        if (pack_index.rebuildFromPack(allocator, mutated)) |*idx| {
+            var mut = idx.*;
+            const ok = (pos >= 12 and pos < 16 and mut.pack_id != 7) or
+                (pos >= 16 and pos < test_pack.header_len and mut.pack_id == 7);
+            mut.deinit(allocator);
+            if (!ok) return error.UnexpectedSuccessOnBitflippedPack;
+        } else |_| {}
+    }
+}
+
+test "Manifest bitflip/truncate and seeded PRNG fuzz corpus never panics or leaks" {
+    const allocator = std.testing.allocator;
+    const pack_index = test_pack_index;
+    const manifest = test_manifest;
+    const id = test_ObjectId.compute("Deterministic fuzz target payload for pack, index, and manifest codecs");
+
+    var pages = [_]manifest.PageRef{.{ .space = .cpu0_sram, .page_index = 0, .object = id }};
+    const pos0 = ra8_chip.core.scheduler.Position{ .branch = 0, .r = 5 };
+    const m = manifest.Manifest{
+        .position = pos0,
+        .checkpoint_id = 1,
+        .picture = null,
+        .pages = &pages,
+        .blobs = &.{},
+        .root_hash = manifest.computeMerkleRoot(pos0, 1, null, &pages, &.{}),
+    };
+    var man_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer man_buf.deinit();
+    try manifest.encode(&m, &man_buf.writer);
+    const valid_man = man_buf.written();
+    for (0..valid_man.len) |cut| {
+        if (manifest.decode(allocator, valid_man[0..cut])) |*dec| {
+            var mut = dec.*;
+            mut.deinit(allocator);
+            return error.UnexpectedSuccessOnTruncatedManifest;
+        } else |_| {}
+    }
+    for (0..valid_man.len) |pos| {
+        const mutated = try allocator.dupe(u8, valid_man);
+        defer allocator.free(mutated);
+        mutated[pos] ^= 0x01;
+        if (manifest.decode(allocator, mutated)) |*dec| {
+            var mut = dec.*;
+            mut.deinit(allocator);
+            return error.UnexpectedSuccessOnBitflippedManifest;
+        } else |_| {}
+    }
+
+    var prng = std.Random.DefaultPrng.init(0x5EED_CAFE_1234_5678);
+    const rng = prng.random();
+    var noise: [160]u8 = undefined;
+    for (0..128) |len_seed| {
+        const n = len_seed % (noise.len + 1);
+        rng.bytes(noise[0..n]);
+        if (test_pack.decodeRecordFromSlice(allocator, noise[0..n])) |res| {
+            var r = res.record;
+            r.deinit(allocator);
+        } else |_| {}
+        if (pack_index.decode(allocator, noise[0..n])) |*idx| {
+            var mut = idx.*;
+            mut.deinit(allocator);
+        } else |_| {}
+        if (manifest.decode(allocator, noise[0..n])) |*dec| {
+            var mut = dec.*;
+            mut.deinit(allocator);
+        } else |_| {}
+    }
 }

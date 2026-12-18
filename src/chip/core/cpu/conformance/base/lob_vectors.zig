@@ -10,16 +10,21 @@
 //! reads 4. None of them touches the flags. SP or PC as the DLS/WLS
 //! source, the tail-predicated DLSTP/WLSTP/LETP and LCTP (MVE, RA8EMU-24),
 //! other second halfwords and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
+const chip_root = @import("../../../../root.zig");
+const fixture = @import("../../exception/test_ram.zig");
+
 /// The instruction sits at `pc_in`; the next one is at `after`.
-pub const pc_in: u32 = 0x2000_0100;
+const pc_in: u32 = 0x2000_0100;
 const after: u32 = pc_in + 4;
 pub const lr_in: u32 = 0x1000_000E;
 /// Thumb with N, Z, C, V and Q set.
-pub const xpsr_in: u32 = 0x0100_0000 | 0xF800_0000;
+const xpsr_in: u32 = 0x0100_0000 | 0xF800_0000;
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -32,11 +37,11 @@ pub const In = struct {
 };
 
 /// How the instruction ended.
-pub const Fault = enum { none, invalid_state, other };
+const Fault = enum { none, invalid_state, other };
 
 /// Whether the group claims the encoding, how it ended, and PC, LR and
 /// xPSR after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     fault: Fault = .none,
     pc: u32 = after,
@@ -46,7 +51,7 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "lob";
-pub const none: Out = .{ .claimed = false, .pc = 0, .lr = 0, .xpsr = 0 };
+const none: Out = .{ .claimed = false, .pc = 0, .lr = 0, .xpsr = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
@@ -61,7 +66,7 @@ const by8: u16 = 0xC005;
 const by6: u16 = 0xC803;
 const by_max: u16 = 0xCFFF;
 
-pub const all = dls ++ wls ++ le ++ unclaimed;
+const all = dls ++ wls ++ le ++ unclaimed;
 
 const dls = [_]V{
     vec("dls lr, r0 loads the count", .{ .hw1 = 0xF040, .hw2 = 0xE001, .rn = 5 }, .{ .lr = 5 }),
@@ -144,3 +149,44 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    var cpu: Cpu = .{ .bus = ram.view(), .regs = .{ .xpsr = vectors.xpsr_in } };
+    cpu.regs.pc = vectors.pc_in;
+    cpu.regs.set(0, in.rn);
+    cpu.regs.set(12, in.rn);
+    cpu.regs.lr = in.lr;
+    if (in.fpca) cpu.regs.control |= cpu_ns.regs.control_bits.fpca;
+    cpu.fp.fpscr.ltpsize = in.ltpsize;
+    const instr: cpu_ns.instr.Instr = .{
+        .address = vectors.pc_in,
+        .hw1 = in.hw1,
+        .hw2 = in.hw2,
+        .size = @intCast(in.size),
+    };
+    const exec = cpu_ns.ops.lob.group.decode(instr) orelse return vectors.none;
+    const ended: vectors.Fault = if (exec(&cpu, instr))
+        .none
+    else |err| if (err == error.InvalidState) .invalid_state else .other;
+    return .{ .fault = ended, .pc = cpu.regs.pc, .lr = cpu.regs.lr, .xpsr = cpu.regs.xpsr };
+}
+
+test "lob matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("lob", name);
+    }
+}

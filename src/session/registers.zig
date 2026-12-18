@@ -16,8 +16,10 @@
 //! printed too: without them a function like
 //! `read_block(ctx, uint64_t lba, count, buf)` shows its lba and hides its
 //! count.
+const std = @import("std");
 
 const Cortex = @import("ra8_chip").core.cpu.cortex.Cortex;
+const test_ra8_chip = @import("ra8_chip");
 
 pub const limits = struct {
     /// How many registers share one printed line.
@@ -59,4 +61,47 @@ pub fn endsLine(index: usize) bool {
 /// The address of the nth word above the stack pointer.
 pub fn stackWord(sp: u32, index: usize) u32 {
     return sp +% @as(u32, @intCast(index * @sizeOf(u32)));
+}
+
+const test_self = @This();
+
+const test_registers = test_self;
+
+test "the argument registers lead the dump" {
+    try std.testing.expectEqualStrings("r0", test_registers.dumped[0].name);
+    try std.testing.expectEqualStrings("r1", test_registers.dumped[1].name);
+    try std.testing.expectEqualStrings("r2", test_registers.dumped[2].name);
+    try std.testing.expectEqualStrings("r3", test_registers.dumped[3].name);
+}
+
+test "the dump ends on the program counter" {
+    const last = test_registers.dumped[test_registers.dumped.len - 1];
+    try std.testing.expectEqualStrings("pc", last.name);
+    try std.testing.expectEqual(test_ra8_chip.core.cpu.cortex.Cortex.pc, last.which);
+}
+
+test "a line ends every fourth register" {
+    try std.testing.expect(!test_registers.endsLine(0));
+    try std.testing.expect(!test_registers.endsLine(2));
+    try std.testing.expect(test_registers.endsLine(3));
+    try std.testing.expect(test_registers.endsLine(7));
+}
+
+test "the last register ends its line whether or not it filled one" {
+    try std.testing.expect(test_registers.endsLine(test_registers.dumped.len - 1));
+}
+
+test "stack words step one word at a time" {
+    try std.testing.expectEqual(@as(u32, 0x2008_0000), test_registers.stackWord(0x2008_0000, 0));
+    try std.testing.expectEqual(@as(u32, 0x2008_0004), test_registers.stackWord(0x2008_0000, 1));
+    try std.testing.expectEqual(@as(u32, 0x2008_000C), test_registers.stackWord(0x2008_0000, 3));
+}
+
+test "a stack pointer at the top of the address space wraps rather than trapping" {
+    try std.testing.expectEqual(@as(u32, 0), test_registers.stackWord(0xFFFF_FFFC, 1));
+}
+
+test "four registers to a line, and four stack words" {
+    try std.testing.expectEqual(@as(usize, 4), test_registers.limits.per_line);
+    try std.testing.expectEqual(@as(usize, 4), test_registers.limits.stack_words);
 }

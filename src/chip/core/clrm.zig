@@ -11,6 +11,8 @@
 //! r12, bit 14 names LR and bit 15 names the APSR. Bit 13 (SP) must be clear
 //! and an empty list is UNPREDICTABLE, so both are left to the core to fault.
 
+const std = @import("std");
+
 pub const width: u32 = 4;
 pub const first_half: u16 = 0xE89F;
 pub const apsr_bit: u16 = 1 << 15;
@@ -38,7 +40,7 @@ pub fn decode(hw1: u16, hw2: u16) ?Instruction {
 
 /// The APSR with N, Z, C, V, Q and GE cleared, as CLRM leaves it. The rest
 /// of xPSR (exception number, execution state) is not the APSR and stays.
-pub fn clearedApsr(apsr: u32) u32 {
+fn clearedApsr(apsr: u32) u32 {
     return apsr & ~@as(u32, 0xF80F_0000);
 }
 
@@ -50,3 +52,20 @@ pub const Clears = struct {
         return self.stepped == 0;
     }
 };
+
+const clrm = @This();
+
+test "decode reads the stub's list and refuses what is not CLRM" {
+    const found = clrm.decode(0xE89F, 0x900E).?;
+    try std.testing.expect(found.apsr);
+    try std.testing.expect(found.clears(1) and found.clears(2) and found.clears(3) and found.clears(12));
+    try std.testing.expect(!found.clears(0) and !found.clears(14));
+    try std.testing.expect(clrm.decode(0xE89F, 0x4000).?.clears(14));
+    try std.testing.expectEqual(@as(?clrm.Instruction, null), clrm.decode(0xE89E, 0x900E));
+    try std.testing.expectEqual(@as(?clrm.Instruction, null), clrm.decode(0xE89F, 0x2001));
+    try std.testing.expectEqual(@as(?clrm.Instruction, null), clrm.decode(0xE89F, 0x0000));
+}
+
+test "clearedApsr drops the flags and keeps the rest of xPSR" {
+    try std.testing.expectEqual(@as(u32, 0x0100_0010), clrm.clearedApsr(0xF90F_0010));
+}

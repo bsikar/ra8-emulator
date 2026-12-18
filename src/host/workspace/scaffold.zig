@@ -5,7 +5,7 @@ const entry = @import("entry.zig");
 const paths = @import("path.zig");
 
 /// Standard subdirectories created inside every managed workspace.
-pub const standard_dirs = [_][]const u8{ "src", "build", "boards" };
+const standard_dirs = [_][]const u8{ "src", "build", "boards" };
 
 /// Creates `root_path` (including any missing ancestors) and opens it for iteration.
 pub fn ensureRoot(io: std.Io, root_path: []const u8) !std.Io.Dir {
@@ -27,7 +27,7 @@ pub fn ensureStandardDirs(dir: std.Io.Dir, io: std.Io) !void {
 
 /// Ensures a workspace-relative directory path exists without following symlinks
 /// or overwriting existing files.
-pub fn ensureDir(root: std.Io.Dir, io: std.Io, rel_path: []const u8) !void {
+fn ensureDir(root: std.Io.Dir, io: std.Io, rel_path: []const u8) !void {
     var buffer: [paths.capacity]u8 = undefined;
     const normalized = try paths.normalize(rel_path, &buffer);
     if (normalized.len == 0) return;
@@ -60,4 +60,51 @@ fn ensureDirectChild(dir: std.Io.Dir, io: std.Io, name: []const u8) !void {
         if (err != error.PathAlreadyExists) return err;
         if ((try entry.at(dir, io, name)).kind != .directory) return error.NotDir;
     };
+}
+
+const scaffold = @This();
+
+test "workspace scaffold creates root and standard directories idempotently without clobbering files" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var base_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const base_len = try tmp.dir.realPath(std.testing.io, &base_buf);
+    const root_path = try std.fs.path.join(std.testing.allocator, &.{ base_buf[0..base_len], "nested", "project" });
+    defer std.testing.allocator.free(root_path);
+
+    var dir = try scaffold.ensureRoot(std.testing.io, root_path);
+    defer dir.close(std.testing.io);
+    try scaffold.ensureStandardDirs(dir, std.testing.io);
+
+    for (scaffold.standard_dirs) |name| {
+        try std.testing.expectEqual(entry.Kind.directory, (try entry.at(dir, std.testing.io, name)).kind);
+    }
+
+    try dir.writeFile(std.testing.io, .{ .sub_path = "src/main.zig", .data = "pub fn main() void {}\n" });
+    try dir.writeFile(std.testing.io, .{ .sub_path = "build/notes.txt", .data = "preserved" });
+
+    // Re-running scaffolding must be idempotent and keep existing files intact.
+    try scaffold.ensureStandardDirs(dir, std.testing.io);
+    const kept_src = try dir.readFileAlloc(std.testing.io, "src/main.zig", std.testing.allocator, .limited(1024));
+    defer std.testing.allocator.free(kept_src);
+    try std.testing.expectEqualStrings("pub fn main() void {}\n", kept_src);
+    const kept_build = try dir.readFileAlloc(std.testing.io, "build/notes.txt", std.testing.allocator, .limited(1024));
+    defer std.testing.allocator.free(kept_build);
+    try std.testing.expectEqualStrings("preserved", kept_build);
+}
+
+test "workspace scaffold refuses to overwrite regular files or traverse outside root" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src", .data = "existing file" });
+    try std.testing.expectError(error.NotDir, scaffold.ensureStandardDirs(tmp.dir, std.testing.io));
+    const kept = try tmp.dir.readFileAlloc(std.testing.io, "src", std.testing.allocator, .limited(128));
+    defer std.testing.allocator.free(kept);
+    try std.testing.expectEqualStrings("existing file", kept);
+
+    try scaffold.ensureDir(tmp.dir, std.testing.io, "nested/sub/dir");
+    try std.testing.expectEqual(entry.Kind.directory, (try entry.at(tmp.dir, std.testing.io, "nested")).kind);
+    try std.testing.expectError(error.InvalidPath, scaffold.ensureDir(tmp.dir, std.testing.io, "../escape"));
 }

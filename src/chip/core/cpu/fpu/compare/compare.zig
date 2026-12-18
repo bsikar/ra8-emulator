@@ -3,7 +3,11 @@
 //! and sets IDC), then any NaN makes the result unordered. A signalling
 //! NaN always raises IOC; VCMPE raises it for a quiet NaN as well. Zeros
 //! of either sign compare equal, and nothing is rounded.
+const std = @import("std");
+
 const format = @import("../format.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const Format = format.Format;
 const unpack_mod = @import("../unpack.zig");
@@ -45,4 +49,31 @@ pub fn key(comptime fmt: Format, u: Unpacked, bits: fmt.Bits()) i128 {
     if (u.kind == .zero) return 0;
     const magnitude: i128 = bits & ~fmt.zero(1);
     return if (u.sign == 1) -magnitude else magnitude;
+}
+
+const fpu = chip_root.core.cpu.fpu;
+
+const test_compare = fpu.compare;
+
+test "the NZCV encodings match FPCompare" {
+    try std.testing.expectEqual(@as(u4, 0b0011), test_compare.nzcv.unordered);
+    try std.testing.expectEqual(@as(u4, 0b0110), test_compare.nzcv.equal);
+    try std.testing.expectEqual(@as(u4, 0b1000), test_compare.nzcv.less);
+    try std.testing.expectEqual(@as(u4, 0b0010), test_compare.nzcv.greater);
+}
+
+test "the order key is zero for either signed zero" {
+    var fpscr: fpu.fpscr.Fpscr = .{};
+    const neg = fpu.unpack.unpack(fpu.format.single, 0x8000_0000, &fpscr);
+    try std.testing.expectEqual(@as(i128, 0), test_compare.key(fpu.format.single, neg, 0x8000_0000));
+}
+
+test "the order key negates a negative magnitude" {
+    var fpscr: fpu.fpscr.Fpscr = .{};
+    const u = fpu.unpack.unpack(fpu.format.single, 0xBF80_0000, &fpscr);
+    try std.testing.expectEqual(-@as(i128, 0x3F80_0000), test_compare.key(fpu.format.single, u, 0xBF80_0000));
+}
+
+test {
+    _ = vectors;
 }

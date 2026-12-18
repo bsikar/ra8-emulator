@@ -4,12 +4,16 @@
 //! or that product added to RdHi:RdLo modulo 2^64; none touch the flags.
 //! SP or PC in any field and RdHi == RdLo are UNPREDICTABLE and left
 //! unclaimed, as are UMAAL, the DSP long multiply-accumulates and SDIV.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
-/// The flags held before the instruction (N and C), which must survive.
-pub const flags: u32 = 0xA000_0000;
+const chip_root = @import("../../../../../root.zig");
 
-pub const In = struct {
+/// The flags held before the instruction (N and C), which must survive.
+const flags: u32 = 0xA000_0000;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -21,7 +25,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then RdLo, RdHi and NZCV after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     lo: u32 = 0,
     hi: u32 = 0,
@@ -51,7 +55,7 @@ fn mla(hw1: u16, hi: u32, lo: u32, n: u32, m: u32) In {
     return .{ .hw1 = hw1, .hw2 = r0_r1_r3, .lo = lo, .hi = hi, .n = n, .m = m };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("umull 2 * 3 overwrites RdHi:RdLo", mul(umull, 2, 3), .{ .lo = 6 }),
     vec("umull all-ones squared", mul(umull, 0xFFFF_FFFF, 0xFFFF_FFFF), .{ .lo = 1, .hi = 0xFFFF_FFFE }),
     vec("smull -1 * -1", mul(smull, 0xFFFF_FFFF, 0xFFFF_FFFF), .{ .lo = 1, .hi = 0 }),
@@ -93,3 +97,45 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const nzcv: u32 = 0xF000_0000;
+
+fn settable(n: u4) bool {
+    return n != 13 and n != 15;
+}
+
+fn put(cpu: *cpu_ns.cpu.Cpu, n: u4, value: u32) void {
+    if (settable(n)) cpu.regs.set(n, value);
+}
+
+fn run(in: vectors.In) vectors.Out {
+    const xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags;
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = undefined, .regs = .{ .xpsr = xpsr } };
+    const lo: u4 = @intCast(in.hw2 >> 12);
+    const hi: u4 = @intCast((in.hw2 >> 8) & 0xF);
+    put(&cpu, lo, in.lo);
+    put(&cpu, hi, in.hi);
+    put(&cpu, @intCast(in.hw1 & 0xF), in.n);
+    put(&cpu, @intCast(in.hw2 & 0xF), in.m);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.long.mul.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .lo = 1, .flags = 0 };
+    return .{ .lo = cpu.regs.get(lo), .hi = cpu.regs.get(hi), .flags = cpu.regs.xpsr & nzcv };
+}
+
+test "long_mul matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("long_mul", name);
+    }
+}

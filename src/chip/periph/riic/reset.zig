@@ -35,7 +35,11 @@
 //! while the reset is held; configuration takes its ordinary path, keeping
 //! the rules that do not depend on the bus (ICMR3's ACKWP write protection,
 //! the target addresses in SARLn), which is what the driver came to do.
+const std = @import("std");
+
 const flag = @import("flags.zig");
+
+const chip_root = @import("../../root.zig");
 
 /// ICE set: the register file answers. This is the gate an access passes
 /// before anything else, and failing it is the genuine uninitialised case.
@@ -52,7 +56,7 @@ pub fn running(setup: u8) bool {
 /// The registers that move the bus rather than describe it. Everything else
 /// in the window is configuration a driver is meant to program while the
 /// reset is held, so only these two are refused during it.
-pub fn movesBus(offset: u32) bool {
+fn movesBus(offset: u32) bool {
     return offset == flag.reg.iccr2 or offset == flag.reg.icdrt or
         offset == flag.reg.icdrr;
 }
@@ -75,4 +79,72 @@ pub fn verdict(setup: u8, offset: u32) Verdict {
     if (!powered(setup)) return .unpowered;
     if (running(setup)) return .answer;
     return if (movesBus(offset)) .held else .answer;
+}
+
+const testing = std.testing;
+
+const rst = chip_root.periph.riic.reset;
+
+const test_flag = chip_root.periph.riic.flags;
+
+const test_ice = test_flag.iccr1.ice;
+
+const test_iicrst = test_flag.iccr1.iicrst;
+
+test "ICE clear leaves the register file unpowered" {
+    try testing.expect(!rst.powered(0));
+    try testing.expect(!rst.powered(test_iicrst));
+}
+
+test "ICE set powers the register file whatever the reset says" {
+    try testing.expect(rst.powered(test_ice));
+    try testing.expect(rst.powered(test_ice | test_iicrst));
+}
+
+test "the machine runs only with ICE set and the reset released" {
+    try testing.expect(rst.running(test_ice));
+    try testing.expect(!rst.running(test_ice | test_iicrst));
+    try testing.expect(!rst.running(test_iicrst));
+    try testing.expect(!rst.running(0));
+}
+
+test "only the registers that move the bus are held" {
+    try testing.expect(rst.movesBus(test_flag.reg.iccr2));
+    try testing.expect(rst.movesBus(test_flag.reg.icdrt));
+    try testing.expect(rst.movesBus(test_flag.reg.icdrr));
+}
+
+test "the bit rate and mode registers do not move the bus" {
+    try testing.expect(!rst.movesBus(test_flag.reg.icmr1));
+    try testing.expect(!rst.movesBus(test_flag.reg.icbrl));
+    try testing.expect(!rst.movesBus(test_flag.reg.icbrh));
+    try testing.expect(!rst.movesBus(test_flag.reg.icfer));
+}
+
+test "an unpowered access is answered by nobody" {
+    try testing.expectEqual(rst.Verdict.unpowered, rst.verdict(0, test_flag.reg.icmr1));
+    try testing.expectEqual(rst.Verdict.unpowered, rst.verdict(test_iicrst, test_flag.reg.iccr2));
+}
+
+test "a running block answers every register through the transfer path" {
+    try testing.expectEqual(rst.Verdict.answer, rst.verdict(test_ice, test_flag.reg.iccr2));
+    try testing.expectEqual(rst.Verdict.answer, rst.verdict(test_ice, test_flag.reg.icbrl));
+}
+
+test "the open sequence programs the bit rate while the reset is held" {
+    // HUM Ch 39.3.2: ICE and IICRST both set is exactly when CKS, ICBRL,
+    // ICBRH and ICFER are written, so all four have to land. They take the
+    // ordinary path, which is what keeps ICMR3's ACKWP rule in force here.
+    const held = test_ice | test_iicrst;
+    try testing.expectEqual(rst.Verdict.answer, rst.verdict(held, test_flag.reg.icmr1));
+    try testing.expectEqual(rst.Verdict.answer, rst.verdict(held, test_flag.reg.icbrl));
+    try testing.expectEqual(rst.Verdict.answer, rst.verdict(held, test_flag.reg.icbrh));
+    try testing.expectEqual(rst.Verdict.answer, rst.verdict(held, test_flag.reg.icfer));
+}
+
+test "the bus stays held even though the settings land" {
+    const held = test_ice | test_iicrst;
+    try testing.expectEqual(rst.Verdict.held, rst.verdict(held, test_flag.reg.iccr2));
+    try testing.expectEqual(rst.Verdict.held, rst.verdict(held, test_flag.reg.icdrt));
+    try testing.expectEqual(rst.Verdict.held, rst.verdict(held, test_flag.reg.icdrr));
 }

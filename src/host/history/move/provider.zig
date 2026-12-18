@@ -1,6 +1,7 @@
 //! Borrowed, application-supplied native peer capability.
 const std = @import("std");
 
+const fixture = @import("../test_fixture.zig");
 const wire = @import("wire.zig");
 
 pub const Info = struct { proxy_pid: i32, reply: wire.Reply };
@@ -54,4 +55,38 @@ pub fn digest(io: std.Io, executable: []const u8) ![32]u8 {
         offset += count;
     }
     return hash.finalResult();
+}
+
+const provider = @This();
+
+test "native provider rejects relative paths digest drift and non-PE data" {
+    try std.testing.expectError(error.RelativePath, provider.digest(fixture.io, "peer.exe"));
+    var f = try fixture.Fixture.init();
+    defer f.deinit();
+    try f.tmp.dir.writeFile(fixture.io, .{ .sub_path = "peer", .data = "not executable" });
+    const path = try f.tmp.dir.realPathFileAlloc(fixture.io, "peer", fixture.allocator);
+    defer fixture.allocator.free(path);
+    const digest_val = try provider.digest(fixture.io, path);
+    try std.testing.expectError(
+        error.InvalidPeer,
+        provider.check(
+            fixture.io,
+            .{
+                .executable = path,
+                .sha256 = digest_val,
+            },
+        ),
+    );
+    try std.testing.expectError(
+        error.PeerDigestMismatch,
+        provider.check(
+            fixture.io,
+            .{
+                .executable = path,
+                .sha256 = @splat(0),
+            },
+        ),
+    );
+    var bytes: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("not executable", try f.tmp.dir.readFile(fixture.io, "peer", &bytes));
 }

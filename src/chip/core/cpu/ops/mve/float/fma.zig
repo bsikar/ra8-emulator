@@ -4,12 +4,16 @@
 //! (d + n*m), op=1 is VFMS (d - n*m) and sz=1 is F16. D, N and M would name
 //! Q8 and above, so they must be zero. The by-scalar VFMA and VFMAS are in
 //! mve_float_scalar.zig; the lane semantics are in src/chip/core/cpu/mve/float/float.zig.
+const std = @import("std");
+
 const Cpu = @import("../../../cpu.zig").Cpu;
 const Instr = @import("../../../instr.zig").Instr;
 const mve = @import("../../../mve/all.zig");
 const mve_beats = @import("../beats.zig");
 const mve_int = @import("../int/int.zig");
 const op = @import("../../../op.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 const Size = mve.float.Size;
 const Fused = mve.float.Fused;
@@ -55,4 +59,71 @@ fn execFor(comptime w: Fused, comptime size: Size) op.Exec {
             mve_beats.finish(cpu);
         }
     }.exec;
+}
+
+const test_Cpu = chip_root.core.cpu.cpu.Cpu;
+
+const test_Instr = chip_root.core.cpu.instr.Instr;
+
+const mve_float_fma = @This();
+
+const test_qreg = chip_root.core.cpu.mve.qreg;
+
+const test_decode = chip_root.core.cpu.decode;
+
+fn wide(hw1: u16, hw2: u16) test_Instr {
+    return .{ .address = 0, .hw1 = hw1, .hw2 = hw2, .size = 4 };
+}
+
+fn run(cpu: *test_Cpu, hw1: u16, hw2: u16) !void {
+    const instr = wide(hw1, hw2);
+    const exec = mve_float_fma.group.decode(instr) orelse return error.NotClaimed;
+    try exec(cpu, instr);
+}
+
+// q0 = 1.0, q1 = {1, 2, 3, 4} and q2 = 2.0 in every F32 lane.
+fn loaded() test_Cpu {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    test_qreg.write(&cpu.fp.bank, 0, 0x3F800000_3F800000_3F800000_3F800000);
+    test_qreg.write(&cpu.fp.bank, 1, 0x40800000_40400000_40000000_3F800000);
+    test_qreg.write(&cpu.fp.bank, 2, 0x40000000_40000000_40000000_40000000);
+    return cpu;
+}
+
+test "vfma.f32 q0, q1, q2 adds n*m to d" {
+    var cpu = loaded();
+    try run(&cpu, 0xEF02, 0x0C54);
+    // {3, 5, 7, 9}
+    try std.testing.expectEqual(@as(u128, 0x41100000_40E00000_40A00000_40400000), test_qreg.read(&cpu.fp.bank, 0));
+}
+
+test "vfms.f32 q0, q1, q2 subtracts n*m from d" {
+    var cpu = loaded();
+    try run(&cpu, 0xEF22, 0x0C54);
+    // {-1, -3, -5, -7}
+    try std.testing.expectEqual(@as(u128, 0xC0E00000_C0A00000_C0400000_BF800000), test_qreg.read(&cpu.fp.bank, 0));
+}
+
+test "vfms.f16 q3, q4, q1 runs every half lane" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    test_qreg.write(&cpu.fp.bank, 3, 0x3C00_3C00_3C00_3C00_3C00_3C00_3C00_3C00);
+    test_qreg.write(&cpu.fp.bank, 4, 0x4000_4000_4000_4000_4000_4000_4000_4000);
+    test_qreg.write(&cpu.fp.bank, 1, 0x3C00_3C00_3C00_3C00_3C00_3C00_3C00_3C00);
+    try run(&cpu, 0xEF38, 0x6C52);
+    // 1 - 2*1 = -1 in every lane.
+    try std.testing.expectEqual(@as(u128, 0xBC00_BC00_BC00_BC00_BC00_BC00_BC00_BC00), test_qreg.read(&cpu.fp.bank, 3));
+}
+
+test "the table routes VFMA and VFMS here" {
+    for ([_][2]u16{ .{ 0xEF02, 0x0C54 }, .{ 0xEF22, 0x0C54 }, .{ 0xEF1C, 0xEC5A }, .{ 0xEF38, 0x6C52 } }) |e| {
+        const hit = test_decode.decode(wide(e[0], e[1])) orelse return error.NotClaimed;
+        try std.testing.expectEqualStrings("mve_float_fma", hit.group);
+    }
+}
+
+test "unclaimed: U set, a Q8+ register bit, or another tail" {
+    try std.testing.expect(mve_float_fma.which(wide(0xFF02, 0x0C54)) == null);
+    try std.testing.expect(mve_float_fma.which(wide(0xEF42, 0x0C54)) == null);
+    try std.testing.expect(mve_float_fma.which(wide(0xEF02, 0x0C74)) == null);
+    try std.testing.expect(mve_float_fma.which(wide(0xEF02, 0x0D44)) == null);
 }

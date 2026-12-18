@@ -14,6 +14,7 @@ const std = @import("std");
 
 const hold = @import("ra8_components").esp_hosted.hold;
 const record = @import("record.zig");
+const test_ra8_components = @import("ra8_components");
 
 const Crc32c = std.hash.crc.@"CRC-32/ISCSI";
 
@@ -67,4 +68,26 @@ pub fn decode(body: []const u8) Error!Landing {
         .ordinal = std.mem.readInt(u32, body[2..6], .little),
         .frame = body[fixed_len..][0..len],
     };
+}
+
+const test_self = @This();
+
+const c6_landing = test_self;
+const hosted = test_ra8_components.esp_hosted;
+const gpa = std.testing.allocator;
+
+test "a landing round-trips through its record body and a damaged one is refused" {
+    var buf: std.Io.Writer.Allocating = .init(gpa);
+    defer buf.deinit();
+    try c6_landing.encode(&buf.writer, .{ .kind = .answer, .site = .poll, .ordinal = 3, .frame = "abc" });
+    const got = try c6_landing.decode(buf.written());
+    try std.testing.expectEqual(hosted.hold.Kind.answer, got.kind);
+    try std.testing.expectEqual(@as(u32, 3), got.ordinal);
+    try std.testing.expectEqualStrings("abc", got.frame);
+    try std.testing.expectEqual(record.Boundary.What.c6_answer, c6_landing.whatOf(.answer));
+    const bad = try gpa.dupe(u8, buf.written());
+    defer gpa.free(bad);
+    bad[9] ^= 1;
+    try std.testing.expectError(c6_landing.Error.BadCrc, c6_landing.decode(bad));
+    try std.testing.expectError(c6_landing.Error.Truncated, c6_landing.decode(bad[0..5]));
 }

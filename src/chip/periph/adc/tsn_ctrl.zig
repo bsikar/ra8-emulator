@@ -4,7 +4,11 @@
 //! MSTPD22. Its single 8-bit register, TSCR, enables the sensor (TSEN, bit 7)
 //! and routes its output to ADC_B channel 0x64 (TSOE, bit 4). Reserved bits
 //! read as zero.
+const std = @import("std");
+
 const periph = @import("../registry.zig");
+
+const chip_root = @import("../../root.zig");
 
 /// R_TSN_CTRL window geometry.
 pub const win_base: u32 = 0x4023_5000;
@@ -75,4 +79,53 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *TsnCtrl = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const adc = chip_root.periph.adc;
+
+const mstp = chip_root.periph.mstp;
+
+const test_periph = chip_root.periph.registry;
+
+const tsn_ctrl = adc.tsn_ctrl;
+
+test "TSCR resets to zero and retains only TSEN and TSOE" {
+    var ctrl = tsn_ctrl.TsnCtrl.init();
+    try std.testing.expect(ctrl.quiet());
+    try std.testing.expect(!ctrl.enabled());
+    try std.testing.expect(!ctrl.outputEnabled());
+    try std.testing.expectEqual(@as(u32, 0), ctrl.read(tsn_ctrl.win_base, 1));
+
+    ctrl.write(tsn_ctrl.win_base, 1, tsn_ctrl.field.tsen);
+    try std.testing.expect(ctrl.enabled());
+    try std.testing.expect(!ctrl.outputEnabled());
+    try std.testing.expectEqual(@as(u32, tsn_ctrl.field.tsen), ctrl.read(tsn_ctrl.win_base, 1));
+
+    ctrl.write(tsn_ctrl.win_base, 1, 0xFF);
+    try std.testing.expect(ctrl.outputEnabled());
+    try std.testing.expectEqual(@as(u32, tsn_ctrl.field.all), ctrl.read(tsn_ctrl.win_base, 1));
+
+    ctrl.write(tsn_ctrl.win_base, 1, 0);
+    try std.testing.expect(ctrl.quiet());
+}
+
+test "TSN block attaches on the bus behind MSTPD22 with zero unmodelled registers" {
+    var bus = test_periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var modules = mstp.Mstp{};
+    var unit = adc.Adc.init();
+    try bus.add(modules.block());
+    bus.gate = modules.gate();
+    try bus.add(unit.tsnBlock());
+
+    // Stopped under MSTPD22: writes drop and reads return zero.
+    bus.write(tsn_ctrl.win_base, 1, tsn_ctrl.field.all);
+    try std.testing.expectEqual(@as(u32, 0), bus.read(tsn_ctrl.win_base, 1));
+    try std.testing.expectEqual(@as(u32, 1), modules.gated_writes);
+
+    // Clear MSTPD22 (MSTPCRD bit 22) to ungate TSN.
+    bus.write(mstp.win_base + 12, 4, mstp.reset_rest & ~(@as(u32, 1) << 22));
+    bus.write(tsn_ctrl.win_base, 1, tsn_ctrl.field.tsen | tsn_ctrl.field.tsoe);
+    try std.testing.expectEqual(@as(u32, tsn_ctrl.field.all), bus.read(tsn_ctrl.win_base, 1));
+    try std.testing.expectEqual(@as(usize, 0), bus.unmodelledAddresses());
 }

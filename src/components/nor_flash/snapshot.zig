@@ -6,6 +6,8 @@
 //! capacity is refused. A load is two steps, so the board's section can read
 //! every half before it changes anything: `read` gives a `Staged` part, and
 //! `install` puts the flash built from it in place.
+const std = @import("std");
+
 const fields = @import("ra8_snapshot").fields;
 const flash = @import("flash.zig");
 const sparse = @import("ra8_snapshot").sparse;
@@ -94,4 +96,80 @@ pub fn install(live: *Flash, built: Flash) void {
 
 fn inMaximumPart(number: u32) bool {
     return number < max_capacity / sector_len;
+}
+
+fn busy() !flash.Flash {
+    var part = flash.Flash.init(std.testing.allocator);
+    errdefer part.deinit();
+    try part.program(0x2000, 0x0F);
+    try part.program(0x10_0004, 0xA5);
+    return part;
+}
+
+fn written(part: *const flash.Flash, out: *std.Io.Writer.Allocating) !void {
+    try write(&out.writer, part);
+}
+
+test "the part reads back into a fresh one with its sectors" {
+    var part = try busy();
+    defer part.deinit();
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    try written(&part, &out);
+    // Capacity, the sector count, then two sectors of a number and 4 KiB.
+    try std.testing.expectEqual(@as(usize, 4 + 4 + 2 * (4 + 0x1000)), out.written().len);
+    try std.testing.expectEqual(part.capacity, std.mem.readInt(u32, out.written()[0..4], .little));
+    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, out.written()[4..8], .little));
+
+    var fresh = flash.Flash.init(std.testing.allocator);
+    defer fresh.deinit();
+    try fresh.program(0x9000, 0x11);
+    var cursor: fields.Cursor = .{ .bytes = out.written() };
+    const staged = try read(&cursor);
+    try std.testing.expect(cursor.done());
+    try std.testing.expect(staged.fits(&fresh));
+    try std.testing.expectEqual(@as(u32, 1), fresh.live());
+
+    install(&fresh, try staged.build(&fresh));
+    try std.testing.expectEqual(@as(u32, 2), fresh.live());
+    try std.testing.expectEqual(@as(u8, 0x0F), fresh.byte(0x2000));
+    try std.testing.expectEqual(@as(u8, 0xA5), fresh.byte(0x10_0004));
+    try std.testing.expectEqual(flash.Flash.init(std.testing.allocator).byte(0x9000), fresh.byte(0x9000));
+    var again = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer again.deinit();
+    try written(&fresh, &again);
+    try std.testing.expectEqualSlices(u8, out.written(), again.written());
+}
+
+test "a file saved for another capacity does not fit" {
+    var part = try busy();
+    defer part.deinit();
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    try written(&part, &out);
+    var smaller = flash.Flash.init(std.testing.allocator);
+    defer smaller.deinit();
+    try smaller.resize(32 * 1024 * 1024);
+    var cursor: fields.Cursor = .{ .bytes = out.written() };
+    const staged = try read(&cursor);
+    try std.testing.expect(!staged.fits(&smaller));
+    try std.testing.expect(staged.fits(&part));
+}
+
+test "a sector past this part does not fit, and one past any part is refused" {
+    var part = try busy();
+    defer part.deinit();
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    try written(&part, &out);
+    const bytes = out.written();
+    // The last sector entry's number sits 4 KiB + 4 bytes from the end.
+    const at = bytes.len - 4 - 0x1000;
+    std.mem.writeInt(u32, bytes[at..][0..4], 0xFFFF, .little);
+    var cursor: fields.Cursor = .{ .bytes = bytes };
+    const staged = try read(&cursor);
+    try std.testing.expect(!staged.fits(&part));
+    std.mem.writeInt(u32, bytes[at..][0..4], 0x1_0000, .little);
+    cursor = .{ .bytes = bytes };
+    try std.testing.expectError(error.BadValue, read(&cursor));
 }

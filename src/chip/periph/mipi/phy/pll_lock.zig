@@ -32,7 +32,11 @@
 //! lands in a holding register that the next PLL start consumes, so this
 //! takes the narrower reading and drops it. The register keeps what it had,
 //! and the refusal is counted so the run can say so.
+const std = @import("std");
+
 const status = @import("status.zig");
+
+const chip_root = @import("../../../root.zig");
 
 /// DPHYPLOCR out of reset: the PLL is stopped.
 pub const plocr_reset: u32 = status.pll_control.pllstp;
@@ -57,3 +61,34 @@ pub const Locked = struct {
         return self.ignored == 0;
     }
 };
+
+const lock = @This();
+
+const test_status = chip_root.periph.mipi.phy.status;
+
+test "the PLL is stopped out of reset" {
+    try std.testing.expectEqual(test_status.pll_control.pllstp, lock.plocr_reset);
+    try std.testing.expect(!test_status.running(lock.plocr_reset));
+}
+
+test "a store carries while the PLL is stopped" {
+    var gate = lock.Locked{};
+    try std.testing.expect(gate.takes(test_status.pll_control.pllstp));
+    try std.testing.expectEqual(@as(u32, 0), gate.ignored);
+    try std.testing.expect(gate.quiet());
+}
+
+test "a store made with the PLL running is dropped and counted" {
+    var gate = lock.Locked{};
+    try std.testing.expect(!gate.takes(0));
+    try std.testing.expect(!gate.takes(0));
+    try std.testing.expectEqual(@as(u32, 2), gate.ignored);
+    try std.testing.expect(!gate.quiet());
+}
+
+test "only PLLSTP decides, not the rest of DPHYPLOCR" {
+    var gate = lock.Locked{};
+    try std.testing.expect(gate.takes(0xFFFF_FFFF));
+    try std.testing.expect(!gate.takes(0xFFFF_FFFE));
+    try std.testing.expectEqual(@as(u32, 1), gate.ignored);
+}

@@ -41,8 +41,12 @@
 //! this register, and `programmed()` is here for whatever takes it on. No
 //! clock rate is derived either: BPEN selects PCLKA as the synchronous
 //! source, and this emulator has no frequency behind PCLKA to select.
+const std = @import("std");
+
 const mstp = @import("mstp/mstp.zig");
 const periph = @import("registry.zig");
+
+const chip_root = @import("../root.zig");
 
 pub const win_base: u32 = 0x4032_3F10;
 pub const win_span: u32 = 4;
@@ -122,4 +126,96 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Unit = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const gtclkcr = @This();
+
+const test_mstp = chip_root.periph.mstp;
+
+const Fixture = struct {
+    modules: test_mstp.Mstp,
+    unit: gtclkcr.Unit,
+
+    fn init(self: *Fixture) void {
+        self.modules = .{};
+        self.unit = gtclkcr.Unit.init(&self.modules);
+    }
+
+    /// Clear MSTPCRE.MSTPE31, the way ra8_mstp_enable releases the bank.
+    fn release(self: *Fixture) void {
+        const mstpcre = test_mstp.win_base + 0x10;
+        const now = self.modules.readReg(mstpcre, 4);
+        self.modules.applyWrite(mstpcre, 4, now & ~(@as(u32, 1) << 31));
+    }
+
+    fn store(self: *Fixture, value: u32) void {
+        self.unit.write(gtclkcr.win_base, 4, value);
+    }
+};
+
+test "nothing is said before firmware writes" {
+    var fix: Fixture = undefined;
+    fix.init();
+    try std.testing.expect(fix.unit.quiet());
+    try std.testing.expect(!fix.unit.programmed());
+}
+
+test "the bank comes up module-stopped, so the store lands" {
+    var fix: Fixture = undefined;
+    fix.init();
+    try std.testing.expect(fix.modules.stopped(gtclkcr.bank_base));
+    fix.store(gtclkcr.bit.bpen);
+    try std.testing.expect(fix.unit.programmed());
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.stores);
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.prohibited_running);
+}
+
+test "a store after the module-stop release is prohibited" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.release();
+    try std.testing.expect(!fix.modules.stopped(gtclkcr.bank_base));
+    fix.store(gtclkcr.bit.bpen);
+    try std.testing.expect(!fix.unit.programmed());
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.prohibited_running);
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.stores);
+}
+
+test "a prohibited store leaves what was there" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.store(gtclkcr.bit.bpen);
+    fix.release();
+    fix.store(0);
+    try std.testing.expect(fix.unit.programmed());
+    try std.testing.expectEqual(@as(u32, gtclkcr.bit.bpen), fix.unit.read(gtclkcr.win_base, 4));
+}
+
+test "the driver's own order works and the reverse does not" {
+    var early: Fixture = undefined;
+    early.init();
+    early.store(gtclkcr.bit.bpen);
+    early.release();
+    try std.testing.expect(early.unit.programmed());
+
+    var late: Fixture = undefined;
+    late.init();
+    late.release();
+    late.store(gtclkcr.bit.bpen);
+    try std.testing.expect(!late.unit.programmed());
+}
+
+test "a prohibited store alone breaks quiet" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.release();
+    fix.store(gtclkcr.bit.bpen);
+    try std.testing.expect(!fix.unit.quiet());
+}
+
+test "the register reads back what landed" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.store(gtclkcr.bit.bpen);
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.read(gtclkcr.win_base, 4));
 }

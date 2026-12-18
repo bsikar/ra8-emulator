@@ -34,3 +34,47 @@ pub const Socket = struct {
         return true;
     }
 };
+
+test "interrupt poll consumes 03 once and preserves an ordinary GDB packet" {
+    var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(std.testing.io, .{});
+    defer listener.deinit(std.testing.io);
+    const client = try listener.socket.address.connect(std.testing.io, .{ .mode = .stream });
+    defer client.close(std.testing.io);
+    try std.testing.expect((try sock_ready.wait(std.testing.io, listener.socket.handle, 1000)).any());
+    const peer = try listener.accept(std.testing.io);
+    defer peer.close(std.testing.io);
+    var socket: Socket = .{ .handle = peer.socket.handle, .io = std.testing.io };
+    const check = socket.poll();
+    try std.testing.expect(!check.check(check.context));
+    try sock_ready.sendAll(std.testing.io, client.socket.handle, "\x03$?#3f", 1000);
+    try std.testing.expect((try sock_ready.wait(std.testing.io, peer.socket.handle, 1000)).readable);
+    try std.testing.expect(check.check(check.context));
+    for (0..16) |_| {
+        try std.testing.expect(!check.check(check.context));
+    }
+    for ("$?#3f") |expected| {
+        var byte: [1]u8 = undefined;
+        try std.testing.expectEqual(
+            @as(?usize, 1),
+            sock_ready.takeByte(std.testing.io, peer.socket.handle, &byte, false),
+        );
+        try std.testing.expectEqual(expected, byte[0]);
+    }
+    try std.testing.expect(!check.check(check.context));
+}
+
+test "debugger EOF requests a halt instead of leaving a continue running forever" {
+    var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(std.testing.io, .{});
+    defer listener.deinit(std.testing.io);
+    const client = try listener.socket.address.connect(std.testing.io, .{ .mode = .stream });
+    var client_live = true;
+    defer if (client_live) client.close(std.testing.io);
+    const peer = try listener.accept(std.testing.io);
+    defer peer.close(std.testing.io);
+    var socket: Socket = .{ .handle = peer.socket.handle, .io = std.testing.io };
+    const check = socket.poll();
+    client.close(std.testing.io);
+    client_live = false;
+    try std.testing.expect((try sock_ready.wait(std.testing.io, peer.socket.handle, 1000)).any());
+    try std.testing.expect(check.check(check.context));
+}

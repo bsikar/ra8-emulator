@@ -3,7 +3,7 @@ const std = @import("std");
 
 const posix = std.posix;
 
-pub fn allowedByIdPath(path: []const u8) bool {
+fn allowedByIdPath(path: []const u8) bool {
     return std.mem.startsWith(u8, path, "/dev/serial/by-id/usb-SEGGER_J-Link") and
         std.mem.endsWith(u8, path, "-if00") and
         std.mem.indexOf(u8, path, "..") == null;
@@ -96,4 +96,17 @@ fn configureRaw115200(fd: posix.fd_t) !void {
     tio.ispeed = .B115200;
     tio.ospeed = .B115200;
     posix.tcsetattr(fd, .NOW, tio) catch return error.SerialConfigFailed;
+}
+
+const serial_linux = @This();
+
+test "Linux serial guard admits only J-Link CDC by-id symlinks without traversal" {
+    try std.testing.expect(serial_linux.allowedByIdPath(
+        "/dev/serial/by-id/usb-SEGGER_J-Link_OB-RA4M2_001083322193-if00",
+    ));
+    try std.testing.expect(!serial_linux.allowedByIdPath(
+        "/dev/serial/by-id/usb-SEGGER_J-Link_OB-RA4M2_001083322193-if02",
+    ));
+    try std.testing.expect(!serial_linux.allowedByIdPath("/dev/ttyACM0"));
+    try std.testing.expect(!serial_linux.allowedByIdPath("/dev/serial/by-id/../ttyS0-if00"));
 }

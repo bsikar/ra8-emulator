@@ -56,7 +56,11 @@
 //! stand-in byte to the AT modem would put wire data there that no silicon
 //! would send.
 
+const std = @import("std");
+
 const lanes = @import("../lanes.zig");
+
+const chip_root = @import("../../root.zig");
 
 /// The LIN registers' offsets inside a channel (ra8_sci_regs.h).
 pub const off = struct {
@@ -69,14 +73,14 @@ pub const off = struct {
 };
 
 /// XCR0 (HUM Ch 38.2.14 p 2220).
-pub const xcr0 = struct {
+const xcr0 = struct {
     pub const tcss: u32 = 0x0000_0003;
     /// BFE, bit 8: break-field output enable.
     pub const bfe: u32 = 0x0000_0100;
 };
 
 /// XCR1 (HUM Ch 38.2.15 p 2223).
-pub const xcr1 = struct {
+const xcr1 = struct {
     /// TCST, bit 0: start break-field output. Self-clearing.
     pub const tcst: u32 = 0x0000_0001;
     pub const sdst: u32 = 0x0000_0010;
@@ -85,7 +89,7 @@ pub const xcr1 = struct {
 
 /// XCR2 (HUM Ch 38.2.16 p 2224). BFLW is the break-field length; the
 /// dominant time is (BFLW + 1) timer periods, 0xFFFF is prohibited.
-pub const xcr2 = struct {
+const xcr2 = struct {
     pub const bflw_shift: u5 = 16;
     pub const bflw_mask: u32 = 0xFFFF;
     pub const bflw_max: u32 = 0xFFFE;
@@ -93,7 +97,7 @@ pub const xcr2 = struct {
 
 /// XSR0 (HUM Ch 38.2.22 p 2235). Only BFOF is raised here; the rest are the
 /// responder's, and nothing drives a break into this block.
-pub const xsr0 = struct {
+const xsr0 = struct {
     /// BFOF, bit 8: break-field output completed.
     pub const bfof: u32 = 0x0000_0100;
     /// The W1C latches, bits 8..15, which XFCLR clears.
@@ -197,3 +201,81 @@ pub const Lin = struct {
         return breakLength(self.control[slot(off.xcr2)]);
     }
 };
+
+const sci = chip_root.periph.sci;
+
+const sci_lin = chip_root.periph.sci.lin;
+
+const channel_base = sci.win_base + sci.stride * 3;
+
+fn programmed(unit: *sci.Sci) void {
+    unit.write(channel_base + sci_lin.off.xcr0, 4, sci_lin.xcr0.bfe | 2);
+    unit.write(channel_base + sci_lin.off.xcr2, 4, 0x0013 << sci_lin.xcr2.bflw_shift);
+}
+
+test "TCST is spent on the store, so the driver's poll for the self-clear ends" {
+    var unit = sci.Sci.init();
+    programmed(&unit);
+    unit.write(channel_base + sci_lin.off.xcr1, 4, sci_lin.xcr1.tcst);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(channel_base + sci_lin.off.xcr1, 4) & sci_lin.xcr1.tcst);
+    try std.testing.expectEqual(@as(u32, 1), unit.channels[3].lin.breaks);
+}
+
+test "the break latches XSR0.BFOF and XFCLR takes it back down" {
+    var unit = sci.Sci.init();
+    programmed(&unit);
+    unit.write(channel_base + sci_lin.off.xcr1, 4, sci_lin.xcr1.tcst);
+    try std.testing.expectEqual(sci_lin.xsr0.bfof, unit.read(channel_base + sci_lin.off.xsr0, 4));
+    unit.write(channel_base + sci_lin.off.xfclr, 4, sci_lin.xsr0.bfof);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(channel_base + sci_lin.off.xsr0, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(channel_base + sci_lin.off.xfclr, 4));
+}
+
+test "the settings bits of XCR1 stay where a store put them" {
+    var unit = sci.Sci.init();
+    programmed(&unit);
+    const settings = sci_lin.xcr1.sdst | sci_lin.xcr1.bmen;
+    unit.write(channel_base + sci_lin.off.xcr1, 4, settings | sci_lin.xcr1.tcst);
+    try std.testing.expectEqual(settings, unit.read(channel_base + sci_lin.off.xcr1, 4));
+}
+
+test "a TCST pulse with XCR0.BFE clear puts no break on the wire" {
+    var unit = sci.Sci.init();
+    unit.write(channel_base + sci_lin.off.xcr1, 4, sci_lin.xcr1.tcst);
+    try std.testing.expectEqual(@as(u32, 0), unit.channels[3].lin.breaks);
+    try std.testing.expectEqual(@as(u32, 1), unit.channels[3].lin.unenabled);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(channel_base + sci_lin.off.xsr0, 4));
+}
+
+test "a byte store above TCST carries no command, whatever the word reads" {
+    var unit = sci.Sci.init();
+    programmed(&unit);
+    unit.write(channel_base + sci_lin.off.xcr1 + 2, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, 0), unit.channels[3].lin.breaks);
+    try std.testing.expectEqual(@as(u32, 0x00FF_0000), unit.read(channel_base + sci_lin.off.xcr1, 4));
+}
+
+test "XSR0 and XSR1 are the block's, and a store to either is refused" {
+    var unit = sci.Sci.init();
+    unit.write(channel_base + sci_lin.off.xsr0, 4, 0xFFFF_FFFF);
+    unit.write(channel_base + sci_lin.off.xsr1, 4, 0x1234);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(channel_base + sci_lin.off.xsr0, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(channel_base + sci_lin.off.xsr1, 4));
+    try std.testing.expectEqual(@as(u32, 2), unit.channels[3].lin.status_stores);
+}
+
+test "the break-field length is BFLW plus one, and the reset value is the max" {
+    var unit = sci.Sci.init();
+    programmed(&unit);
+    try std.testing.expectEqual(@as(u32, 0x14), unit.channels[3].lin.length());
+    unit.write(channel_base + sci_lin.off.xcr2, 4, sci_lin.xcr2.bflw_max << sci_lin.xcr2.bflw_shift);
+    try std.testing.expectEqual(@as(u32, 0xFFFF), unit.channels[3].lin.length());
+}
+
+test "a channel that never ran LIN stays quiet" {
+    var unit = sci.Sci.init();
+    programmed(&unit);
+    try std.testing.expect(unit.quiet());
+    unit.write(channel_base + sci_lin.off.xcr1, 4, sci_lin.xcr1.tcst);
+    try std.testing.expect(!unit.quiet());
+}

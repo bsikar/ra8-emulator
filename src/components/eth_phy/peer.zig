@@ -11,6 +11,7 @@
 //! The one thing this does that dev's sink does not: it is bounded and it
 //! pushes back. dev's TX sink swallows every frame, so a descriptor is
 //! completed whatever happened to it.
+const std = @import("std");
 
 const desc = @import("ra8_chip").periph.eth.desc;
 const line = @import("ra8_chip").periph.eth.line;
@@ -125,3 +126,90 @@ pub const Link = struct {
         of(context).inbound.drop();
     }
 };
+
+test "a frame comes back out the way it went in" {
+    var link = Link{};
+    try std.testing.expect(link.send(&[_]u8{ 1, 2, 3 }));
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 2, 3 }, link.sent.peek().?);
+}
+
+test "frames leave in the order they arrived" {
+    var queue = Queue{};
+    _ = queue.push(&[_]u8{0xAA});
+    _ = queue.push(&[_]u8{ 0xBB, 0xBB });
+    try std.testing.expectEqual(@as(u32, 1), queue.waiting().?);
+    queue.drop();
+    try std.testing.expectEqual(@as(u32, 2), queue.waiting().?);
+}
+
+test "a full queue refuses and counts, and keeps what it holds" {
+    var queue = Queue{};
+    var n: usize = 0;
+    while (n < depth) : (n += 1) {
+        try std.testing.expect(queue.push(&[_]u8{1}));
+    }
+    try std.testing.expect(!queue.push(&[_]u8{2}));
+    try std.testing.expectEqual(@as(u32, 1), queue.refused);
+    try std.testing.expectEqual(depth, queue.count);
+}
+
+test "a queue drained below its depth takes frames again" {
+    var queue = Queue{};
+    var n: usize = 0;
+    while (n < depth) : (n += 1) {
+        _ = queue.push(&[_]u8{1});
+    }
+    queue.drop();
+    try std.testing.expect(queue.push(&[_]u8{9}));
+}
+
+test "the ring wraps rather than running off its end" {
+    var queue = Queue{};
+    var n: usize = 0;
+    while (n < depth * 3) : (n += 1) {
+        try std.testing.expect(queue.push(&[_]u8{@intCast(n)}));
+        try std.testing.expectEqual(@as(u32, 1), queue.waiting().?);
+        queue.drop();
+    }
+    try std.testing.expectEqual(@as(usize, 0), queue.count);
+}
+
+test "an empty frame is not a frame" {
+    var queue = Queue{};
+    try std.testing.expect(!queue.push(&[_]u8{}));
+    try std.testing.expectEqual(@as(u32, 0), queue.taken);
+}
+
+test "a frame longer than the marshal buffer is refused" {
+    var queue = Queue{};
+    const big = @as([desc.limits.frame_max + 1]u8, @splat(0));
+    try std.testing.expect(!queue.push(&big));
+}
+
+test "dropping an empty queue is not an underflow" {
+    var queue = Queue{};
+    queue.drop();
+    try std.testing.expectEqual(@as(usize, 0), queue.count);
+    try std.testing.expect(queue.waiting() == null);
+}
+
+test "a link with nothing on it is quiet" {
+    var link = Link{};
+    try std.testing.expect(link.quiet());
+    _ = link.offer(&[_]u8{7});
+    try std.testing.expect(!link.quiet());
+}
+
+test "as the DMA's wire it sends out and hands inbound frames over in order" {
+    var link = Link{};
+    const wire = link.wire();
+    try std.testing.expect(wire.send(&[_]u8{ 7, 8 }));
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 7, 8 }, link.sent.peek().?);
+    try std.testing.expect(wire.waiting() == null);
+    _ = link.offer(&[_]u8{ 1, 2, 3 });
+    _ = link.offer(&[_]u8{4});
+    try std.testing.expectEqual(@as(?u32, 3), wire.waiting());
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 2, 3 }, wire.peek().?);
+    wire.drop();
+    try std.testing.expectEqualSlices(u8, &[_]u8{4}, wire.peek().?);
+}

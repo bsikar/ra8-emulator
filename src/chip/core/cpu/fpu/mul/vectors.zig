@@ -2,8 +2,12 @@
 //! Arm ARM (DDI0553): exact products, signed zeros, infinity times zero,
 //! NaN propagation, overflow under RN and RZ, exact and inexact denormal
 //! results, FZ on input and output, and VNMUL rounding before it negates.
+const std = @import("std");
+
 const case = @import("../case.zig");
 const vector = @import("../../conformance/vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const f = case.flag;
 
@@ -127,7 +131,7 @@ pub const mul32 = [_]V32{
     },
 };
 
-pub const nmul32 = [_]V32{
+const nmul32 = [_]V32{
     .{
         .encoding = "VNMUL (floating-point)",
         .name = "2*3",
@@ -193,7 +197,7 @@ pub const mul64 = [_]V64{
     },
 };
 
-pub const nmul64 = [_]V64{
+const nmul64 = [_]V64{
     .{
         .encoding = "VNMUL (floating-point)",
         .name = "2*3",
@@ -217,3 +221,66 @@ pub const covered = vector.encodingsOf(case.Binary(u32), case.Result(u32), &mul3
     vector.encodingsOf(case.Binary(u32), case.Result(u32), &nmul32) ++
     vector.encodingsOf(case.Binary(u64), case.Result(u64), &mul64) ++
     vector.encodingsOf(case.Binary(u64), case.Result(u64), &nmul64);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const format = chip_root.core.cpu.fpu.format;
+
+const mul = chip_root.core.cpu.fpu.mul;
+
+const test_case = chip_root.core.cpu.fpu.case;
+
+const vectors = @This();
+
+const In32 = test_case.Binary(u32);
+
+const Out32 = test_case.Result(u32);
+
+const In64 = test_case.Binary(u64);
+
+const Out64 = test_case.Result(u64);
+
+fn test_mul32(in: In32) Out32 {
+    var fpscr = in.fpscr();
+    const bits = mul.mul(format.single, in.a, in.b, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn test_nmul32(in: In32) Out32 {
+    var fpscr = in.fpscr();
+    const bits = mul.nmul(format.single, in.a, in.b, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn test_mul64(in: In64) Out64 {
+    var fpscr = in.fpscr();
+    const bits = mul.mul(format.double, in.a, in.b, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn test_nmul64(in: In64) Out64 {
+    var fpscr = in.fpscr();
+    const bits = mul.nmul(format.double, in.a, in.b, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+test "VMUL.F32 matches FPMul" {
+    try test_vector.expectAll(In32, Out32, test_mul32, &vectors.mul32);
+}
+
+test "VNMUL.F32 matches FPNeg(FPMul)" {
+    try test_vector.expectAll(In32, Out32, test_nmul32, &vectors.nmul32);
+}
+
+test "VMUL.F64 matches FPMul" {
+    try test_vector.expectAll(In64, Out64, test_mul64, &vectors.mul64);
+}
+
+test "VNMUL.F64 matches FPNeg(FPMul)" {
+    try test_vector.expectAll(In64, Out64, test_nmul64, &vectors.nmul64);
+}
+
+test "every vector is counted in covered" {
+    const total = vectors.mul32.len + vectors.nmul32.len + vectors.mul64.len + vectors.nmul64.len;
+    try std.testing.expectEqual(total, vectors.covered.len);
+}

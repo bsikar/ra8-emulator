@@ -6,6 +6,8 @@
 //! direction, length and request all had to be re-derived byte by byte at
 //! every use. The packet is a value here, and the questions a control
 //! transfer turns on are asked of it.
+const std = @import("std");
+
 const regs = @import("regs.zig");
 
 /// The standard chapter-9 request codes this model answers.
@@ -63,3 +65,39 @@ pub const Packet = struct {
         return @truncate(self.value);
     }
 };
+
+const test_setup = @This();
+
+test "the packet comes out of the four staging registers" {
+    // GET_DESCRIPTOR(device), 18 bytes.
+    const packet = test_setup.Packet.fromRegisters(0x0680, 0x0100, 0x0000, 18);
+    try std.testing.expectEqual(@as(u8, 0x80), packet.request_type);
+    try std.testing.expectEqual(test_setup.request.get_descriptor, packet.code);
+    try std.testing.expectEqual(@as(u16, 0x0100), packet.value);
+    try std.testing.expectEqual(@as(u16, 18), packet.length);
+}
+
+test "a control read runs device to host and owes bytes" {
+    const read = test_setup.Packet.fromRegisters(0x0680, 0x0100, 0, 18);
+    try std.testing.expect(read.deviceToHost());
+    try std.testing.expect(read.controlRead());
+}
+
+test "a device-to-host request with no data stage is not a control read" {
+    const empty = test_setup.Packet.fromRegisters(0x0680, 0x0100, 0, 0);
+    try std.testing.expect(empty.deviceToHost());
+    try std.testing.expect(!empty.controlRead());
+}
+
+test "a host-to-device request is never a control read" {
+    // SET_ADDRESS 5.
+    const write = test_setup.Packet.fromRegisters(0x0500, 0x0005, 0, 0);
+    try std.testing.expect(!write.deviceToHost());
+    try std.testing.expect(!write.controlRead());
+    try std.testing.expectEqual(@as(u8, 5), write.requestedAddress());
+}
+
+test "wValue's high byte names the descriptor" {
+    const config = test_setup.Packet.fromRegisters(0x0680, 0x0200, 0, 9);
+    try std.testing.expectEqual(test_setup.descriptor.configuration, config.descriptorType());
+}

@@ -10,13 +10,17 @@
 //! a bank where every register starts non-zero. A run past S31 or D15, an
 //! odd imm8 in the double form, a base other than PC, W set, hw2[11:9]
 //! not 101 and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
-pub const vpr_reset: u32 = 0x00AB_1234;
+const chip_root = @import("../../../../root.zig");
+
+const vpr_reset: u32 = 0x00AB_1234;
 pub const fpca: u32 = 1 << 2;
 pub const sfpa: u32 = 1 << 3;
 
-pub const In = struct {
+const In = struct {
     hw1: u16 = 0xEC9F,
     hw2: u16,
     size: u8 = 4,
@@ -25,9 +29,9 @@ pub const In = struct {
     secure: bool = true,
 };
 
-pub const Fault = enum { none, undefined_instr };
+const Fault = enum { none, undefined_instr };
 
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     fault: Fault = .none,
     cleared: u32,
@@ -37,7 +41,7 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "vscclrm";
-pub const none: Out = .{ .claimed = false, .cleared = 0, .vpr = 0, .control = 0 };
+const none: Out = .{ .claimed = false, .cleared = 0, .vpr = 0, .control = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
@@ -47,7 +51,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = singles ++ doubles ++ context ++ unclaimed;
+const all = singles ++ doubles ++ context ++ unclaimed;
 
 const singles = [_]V{
     vec("vscclrm {s0-s3, vpr}", .{ .hw2 = 0x0A04 }, .{ .cleared = 0x0000_000F }),
@@ -106,3 +110,45 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    cpu.fp.cpacr = chip_root.core.cpu.fpu.cpacr.full_access;
+    for (0..32) |i| {
+        cpu.fp.bank.writeS(@intCast(i), 0x5A00_0000 | @as(u32, @intCast(i)) * 0x0101 + 1);
+    }
+    cpu.fp.vpr = @bitCast(vectors.vpr_reset);
+    cpu.fp.context.fpccr.aspen = in.aspen;
+    cpu.regs.control = in.control;
+    if (!in.secure) cpu.banked.current = .non_secure;
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.vscclrm.group.decode(instr) orelse return vectors.none;
+    const fault: vectors.Fault = if (exec(&cpu, instr)) .none else |err| switch (err) {
+        error.Undefined => .undefined_instr,
+        else => unreachable,
+    };
+    var cleared: u32 = 0;
+    for (0..32) |i| {
+        if (cpu.fp.bank.readS(@intCast(i)) == 0) cleared |= @as(u32, 1) << @intCast(i);
+    }
+    return .{ .fault = fault, .cleared = cleared, .vpr = @bitCast(cpu.fp.vpr), .control = cpu.regs.control };
+}
+
+test "vscclrm matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("vscclrm", name);
+    }
+}

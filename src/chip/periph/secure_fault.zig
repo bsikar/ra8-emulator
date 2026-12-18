@@ -17,10 +17,15 @@
 //!
 //!   SFSR 0xE000_EDE4  SFAR 0xE000_EDE8  (Armv8-M ARM, D1.2.x)
 
+const std = @import("std");
+
 const fault_clear = @import("fault/clear.zig");
 const fault_route = @import("fault/route.zig");
 const fault_take = @import("fault/take.zig");
 const nvic = @import("nvic/nvic.zig");
+
+const chip_root = @import("../root.zig");
+const FakeCore_mod = @import("test_fake_core.zig");
 
 pub const sfsr: u32 = fault_clear.sfsr;
 pub const sfar: u32 = 0xE000_EDE8;
@@ -75,4 +80,78 @@ pub fn raise(
     try core.writeWord(sfsr, was | owed.sfsr);
     if (owed.address) |at| try core.writeWord(sfar, at);
     return fault_take.take(core, controller, .secure_fault, pc);
+}
+
+const FakeCore = FakeCore_mod.FakeCore;
+
+const memmap = chip_root.core.memmap;
+
+const fault_status = chip_root.periph.fault.status;
+
+const secure = fault_status.secure;
+
+const route = fault_status.route;
+
+const test_Nvic = chip_root.periph.nvic.Nvic;
+
+const entry: u32 = memmap.sram_base + 0x2000;
+
+const table: u32 = memmap.sram_base + 0x6000;
+
+const handlers: u32 = memmap.sram_base + 0x7000;
+
+const securefaultena: u32 = 1 << 19;
+
+/// A fake core whose vector n points at `handlers + 0x10 * n`.
+fn bench(shcsr: u32) !FakeCore {
+    var core = FakeCore.init();
+    errdefer core.deinit();
+    try core.vectors(table, handlers);
+    try core.writeWord(memmap.scb.vtor, table);
+    try core.writeWord(memmap.scb.shcsr, shcsr);
+    try core.setRegister(.sp, memmap.sram_base + 0x8000);
+    return core;
+}
+
+test "SecureFault is exception 7, enabled by SHCSR bit 19, priority SHPR1 byte 3" {
+    try std.testing.expectEqual(@as(u16, 7), route.exception(.secure_fault));
+    try std.testing.expectEqual(securefaultena, route.enable(.secure_fault));
+    try std.testing.expectEqual(@as(u8, 0xA0), route.priority(.secure_fault, 0xA000_0000));
+}
+
+test "an attribution violation latches AUVIOL, SFARVALID and SFAR" {
+    const owed = secure.latch(.auviol, 0x2200_0040);
+    try std.testing.expectEqual(@as(u32, (1 << 3) | (1 << 6)), owed.sfsr);
+    try std.testing.expectEqual(@as(?u32, 0x2200_0040), owed.address);
+}
+
+test "an invalid entry point leaves SFAR alone" {
+    const owed = secure.latch(.invep, 0x1234);
+    try std.testing.expectEqual(@as(u32, 1 << 0), owed.sfsr);
+    try std.testing.expectEqual(@as(?u32, null), owed.address);
+}
+
+test "an enabled SecureFault vectors to 7 with the instruction stacked" {
+    var core = try bench(securefaultena);
+    defer core.deinit();
+    var unit = test_Nvic{};
+    const taken = try secure.raise(&core, &unit, .auviol, 0x2200_0040, entry);
+    try std.testing.expectEqual(@as(u16, 7), taken.number);
+    try std.testing.expect(!taken.escalated);
+    try std.testing.expectEqual(handlers + 0x70, try core.register(.pc));
+    try std.testing.expectEqual(@as(u32, (1 << 3) | (1 << 6)), try core.readWord(secure.sfsr));
+    try std.testing.expectEqual(@as(u32, 0x2200_0040), try core.readWord(secure.sfar));
+    try std.testing.expectEqual(entry, try core.readWord((try core.register(.sp)) + 24));
+    try std.testing.expectEqual(@as(u32, 0), try core.readWord(memmap.scb.cfsr));
+}
+
+test "a disabled SecureFault escalates with HFSR.FORCED and keeps SFSR" {
+    var core = try bench(0);
+    defer core.deinit();
+    var unit = test_Nvic{};
+    const taken = try secure.raise(&core, &unit, .invtran, 0, entry);
+    try std.testing.expectEqual(@as(u16, 3), taken.number);
+    try std.testing.expect(taken.escalated);
+    try std.testing.expectEqual(@as(u32, 1 << 30), try core.readWord(memmap.scb.hfsr));
+    try std.testing.expectEqual(@as(u32, 1 << 4), try core.readWord(secure.sfsr));
 }

@@ -19,11 +19,15 @@
 //! a word takes the `lanes.zig` rule: a read is cut to the lanes it names, a
 //! store keeps the lanes it does not.
 
+const std = @import("std");
+
 const eth_dma = @import("dma.zig");
 const eth_mode = @import("mode.zig");
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
 const regs = @import("regs.zig");
+
+const chip_root = @import("../../root.zig");
 
 pub const Queues = struct {
     base: u32 = regs.cluster.gwca0,
@@ -204,4 +208,160 @@ fn configReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn configWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Queues = @ptrCast(@alignCast(context));
     self.configWrite(address, width, value);
+}
+
+const test_eth_mode = chip_root.periph.eth.mode;
+
+const eth_queue = @This();
+
+const test_regs = chip_root.periph.eth.regs;
+
+const test_gwca = test_regs.cluster.gwca0;
+
+/// A window whose gateway can be put in any mode the test wants.
+const Fixture = struct {
+    machine: test_eth_mode.Machine = .{},
+    window: eth_queue.Queues = .{},
+
+    fn wire(self: *Fixture, mode: test_eth_mode.Mode) void {
+        self.machine.mode = mode;
+        self.window.mode = &self.machine;
+    }
+};
+
+test "the ring base is taken in config" {
+    var fix = Fixture{};
+    fix.wire(.config);
+    fix.window.baseWrite(test_gwca + test_regs.gwca.gwdcbac1, 4, 0x2200_1000);
+    try std.testing.expectEqual(@as(u32, 0x2200_1000), fix.window.rings.linkfix);
+}
+
+test "a base written on a running gateway is refused and counted" {
+    var fix = Fixture{};
+    fix.wire(.operation);
+    fix.window.baseWrite(test_gwca + test_regs.gwca.gwdcbac1, 4, 0x2200_1000);
+    try std.testing.expectEqual(@as(u32, 0), fix.window.rings.linkfix);
+    try std.testing.expectEqual(@as(u32, 1), fix.window.base_late);
+}
+
+test "a refused base still reads back: a register does" {
+    var fix = Fixture{};
+    fix.wire(.operation);
+    fix.window.baseWrite(test_gwca + test_regs.gwca.gwdcbac1, 4, 0x2200_1000);
+    const back = fix.window.baseRead(test_gwca + test_regs.gwca.gwdcbac1, 4);
+    try std.testing.expectEqual(@as(u32, 0x2200_1000), back);
+}
+
+test "the upper half of the base is remembered and unused" {
+    var fix = Fixture{};
+    fix.wire(.config);
+    fix.window.baseWrite(test_gwca + test_regs.gwca.gwdcbac0, 4, 1);
+    try std.testing.expectEqual(@as(u32, 1), fix.window.baseRead(test_gwca + test_regs.gwca.gwdcbac0, 4));
+    try std.testing.expectEqual(@as(u32, 0), fix.window.rings.linkfix);
+}
+
+test "a queue with DQT clear is a reception queue" {
+    var fix = Fixture{};
+    fix.wire(.config);
+    fix.window.configWrite(test_gwca + test_regs.gwca.gwdcc + 8, 4, 0);
+    try std.testing.expectEqual(@as(u64, 1) << 2, fix.window.rings.receiving);
+}
+
+test "a queue turned into a transmit queue stops receiving" {
+    var fix = Fixture{};
+    fix.wire(.config);
+    fix.window.configWrite(test_gwca + test_regs.gwca.gwdcc + 8, 4, 0);
+    fix.window.configWrite(test_gwca + test_regs.gwca.gwdcc + 8, 4, test_regs.gwca.dqt);
+    try std.testing.expectEqual(@as(u64, 0), fix.window.rings.receiving);
+}
+
+test "the reload bit is finished by the time it reads back" {
+    var fix = Fixture{};
+    fix.wire(.config);
+    fix.window.configWrite(test_gwca + test_regs.gwca.gwdcc, 4, test_regs.gwca.balr | 7);
+    try std.testing.expectEqual(@as(u32, 7), fix.window.configRead(test_gwca + test_regs.gwca.gwdcc, 4));
+}
+
+test "the request register reads back consumed" {
+    var fix = Fixture{};
+    fix.wire(.operation);
+    fix.window.requestWrite(test_gwca + test_regs.gwca.gwtrc0, 4, 1);
+    try std.testing.expectEqual(@as(u32, 0), fix.window.requestRead(test_gwca + test_regs.gwca.gwtrc0, 4));
+}
+
+test "a kick with no rings behind it is still counted" {
+    var fix = Fixture{};
+    fix.wire(.operation);
+    fix.window.requestWrite(test_gwca + test_regs.gwca.gwtrc0, 4, 0b11);
+    try std.testing.expectEqual(@as(u32, 2), fix.window.rings.kicks);
+}
+
+test "the second request word starts at queue thirty-two" {
+    var fix = Fixture{};
+    fix.wire(.config);
+    fix.window.requestWrite(test_gwca + test_regs.gwca.gwtrc1, 4, 1);
+    try std.testing.expectEqual(@as(u32, 1), fix.window.rings.kicks);
+    try std.testing.expectEqual(@as(u32, 1), fix.window.rings.refused.stopped);
+}
+
+test "a window with no gateway behind it is never running" {
+    var window = eth_queue.Queues{};
+    window.requestWrite(test_gwca + test_regs.gwca.gwtrc0, 4, 1);
+    try std.testing.expectEqual(@as(u32, 1), window.rings.refused.stopped);
+}
+
+test "the three windows sit where the gateway puts them" {
+    var fix = Fixture{};
+    fix.wire(.config);
+    try std.testing.expectEqual(test_gwca + 0x194, fix.window.baseBlock().base);
+    try std.testing.expectEqual(test_gwca + 0x200, fix.window.requestBlock().base);
+    try std.testing.expectEqual(test_gwca + 0x400, fix.window.configBlock().base);
+    try std.testing.expectEqual(@as(u32, 128), fix.window.configBlock().size);
+}
+
+test "a window nothing asked of is quiet" {
+    var fix = Fixture{};
+    fix.wire(.config);
+    try std.testing.expect(fix.window.quiet());
+    fix.wire(.operation);
+    fix.window.baseWrite(test_gwca + test_regs.gwca.gwdcbac1, 4, 1);
+    try std.testing.expect(!fix.window.quiet());
+}
+
+test "a ring base laid down in two halfword stores is taken whole" {
+    var fix = Fixture{};
+    fix.wire(.config);
+    const at = test_gwca + test_regs.gwca.gwdcbac1;
+    fix.window.baseWrite(at, 2, 0x1000);
+    fix.window.baseWrite(at + 2, 2, 0x2200);
+    try std.testing.expectEqual(@as(u32, 0x2200_1000), fix.window.rings.linkfix);
+    try std.testing.expectEqual(@as(u32, 0x2200_1000), fix.window.baseRead(at, 4));
+}
+
+test "a halfword read of the base answers the half it names" {
+    var fix = Fixture{};
+    fix.wire(.config);
+    const at = test_gwca + test_regs.gwca.gwdcbac1;
+    fix.window.baseWrite(at, 4, 0x2200_1000);
+    try std.testing.expectEqual(@as(u32, 0x2200), fix.window.baseRead(at + 2, 2));
+}
+
+test "a halfword at the top of GWTRC0 kicks the queues it names" {
+    var fix = Fixture{};
+    fix.wire(.operation);
+    // Queue 16 is configured and queue 0 is not, so only a request that
+    // reaches the top half of the word finds a chain to look for.
+    fix.window.configWrite(test_gwca + test_regs.gwca.gwdcc + 16 * 4, 4, 0);
+    fix.window.requestWrite(test_gwca + test_regs.gwca.gwtrc0 + 2, 2, 1);
+    try std.testing.expectEqual(@as(u32, 1), fix.window.rings.kicks);
+}
+
+test "a narrow config store keeps the lanes it does not name" {
+    var fix = Fixture{};
+    fix.wire(.config);
+    const at = test_gwca + test_regs.gwca.gwdcc;
+    fix.window.configWrite(at, 4, test_regs.gwca.dqt | 0x00FF_0000);
+    fix.window.configWrite(at, 1, 0x12);
+    try std.testing.expectEqual(@as(u32, 0x00FF_0012 | test_regs.gwca.dqt), fix.window.configRead(at, 4));
+    try std.testing.expectEqual(@as(u64, 0), fix.window.rings.receiving & 1);
 }

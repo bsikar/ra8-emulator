@@ -1,8 +1,12 @@
 //! Conformance vectors for the MVE 64-bit gather/scatter beat addresses
 //! (gather.beatAddress), worked from the Arm ARM (DDI0553) pseudocode by
 //! /workspace/tools/mve_gather64.py on the lane's box.
+const std = @import("std");
+
 const gather = @import("gather/gather.zig");
 const vector = @import("../conformance/vector.zig");
+
+const chip_root = @import("../../../root.zig");
 
 const V = vector.Vector(gather.Beat, u32);
 
@@ -54,3 +58,17 @@ pub const vectors = [_]V{
 pub const claimed = [_][]const u8{ "VLDRD.U64 gather", "VSTRD.64 scatter" };
 
 pub const covered = vector.encodingsOf(gather.Beat, u32, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_gather = chip_root.core.cpu.mve.gather;
+
+const test_vectors = @This();
+
+test "64-bit gather/scatter beat addresses match the pseudocode" {
+    try test_vector.expectAll(test_gather.Beat, u32, test_gather.beatAddress, &test_vectors.vectors);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(test_vectors.vectors.len, test_vectors.covered.len);
+}

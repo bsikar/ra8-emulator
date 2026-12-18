@@ -51,6 +51,24 @@ zig_retry build ${zig_jobs[@]+"${zig_jobs[@]}"}
 
 mkdir -p artifacts
 
+phase "inline unit suites"
+zig_retry build unit-tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"}
+for unit_suite in \
+    ra8_host_unit_tests \
+    ra8_snapshot_unit_tests \
+    ra8_chip_unit_tests \
+    ra8_components_unit_tests \
+    ra8_board_unit_tests \
+    ra8_session_unit_tests \
+    ra8_render_unit_tests \
+    ra8_rpc_unit_tests \
+    ra8_gdb_unit_tests \
+    ra8_dap_unit_tests \
+    ra8_usbip_unit_tests \
+    ra8_cli_unit_tests; do
+    run_batch "zig-out/bin/${unit_suite}" "artifacts/${unit_suite}.log" 800
+done
+
 phase "chip suite"
 zig_retry build ra8_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"}
 run_batch zig-out/bin/ra8_tests artifacts/ra8_tests.log 800

@@ -8,7 +8,11 @@
 //! VCVTB/VCVTT read or write the bottom/top half lane, keeping the other
 //! lane. opc2 0111 with o clear, D16 and up, imm5 wider than the integer,
 //! hw2[6] clear and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const defs = @import("convert_types.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 const bad = defs.bad;
 const ixc = defs.ixc;
@@ -18,12 +22,12 @@ const vec = defs.vec;
 
 const vector = defs.vector;
 pub const fpscr_reset = defs.fpscr_reset;
-pub const dst_reset = defs.dst_reset;
-pub const In = defs.In;
-pub const Out = defs.Out;
-pub const none = defs.none;
+const dst_reset = defs.dst_reset;
+const In = defs.In;
+const Out = defs.Out;
+const none = defs.none;
 
-pub const all = precision ++ to_int ++ from_int ++ fixed ++ half ++ unclaimed;
+const all = precision ++ to_int ++ from_int ++ fixed ++ half ++ unclaimed;
 
 const precision_01 = @import("convert_precision_01.zig");
 
@@ -71,3 +75,40 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const Fpscr = chip_root.core.cpu.fpu.fpscr.Fpscr;
+
+fn put(cpu: *Cpu, wide: bool, reg: u5, value: u64) void {
+    if (wide) cpu.fp.bank.writeD(@intCast(reg), value) else cpu.fp.bank.writeS(reg, @truncate(value));
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    cpu.fp.fpscr = @bitCast(in.fpscr);
+    put(&cpu, in.dst_wide, in.dst_reg, vectors.dst_reset);
+    put(&cpu, in.src_wide, in.src_reg, in.src);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.fp.convert.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch return vectors.none;
+    const dst: u64 = if (in.dst_wide) cpu.fp.bank.readD(@intCast(in.dst_reg)) else cpu.fp.bank.readS(in.dst_reg);
+    return .{ .dst = dst, .fpscr = @as(Fpscr, cpu.fp.fpscr).bits() };
+}
+
+test "fp_convert matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("fp_convert", name);
+    }
+}

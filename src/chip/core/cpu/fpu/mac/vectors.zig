@@ -3,15 +3,19 @@
 //! of the product before the add, signed zeros under RN and RM, flags from
 //! both steps accumulating, NaN priority across the two steps, and FPNeg
 //! flipping NaN signs.
+const std = @import("std");
+
 const case = @import("../case.zig");
 const vector = @import("../../conformance/vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const f = case.flag;
 
 pub const V32 = vector.Vector(case.Ternary(u32), case.Result(u32));
 pub const V64 = vector.Vector(case.Ternary(u64), case.Result(u64));
 
-pub const mla32 = [_]V32{
+const mla32 = [_]V32{
     .{
         .encoding = "VMLA (floating-point)",
         .name = "1+2*3",
@@ -56,7 +60,7 @@ pub const mla32 = [_]V32{
     },
 };
 
-pub const mls32 = [_]V32{
+const mls32 = [_]V32{
     .{
         .encoding = "VMLS (floating-point)",
         .name = "7-2*3",
@@ -89,7 +93,7 @@ pub const mls32 = [_]V32{
     },
 };
 
-pub const nmla32 = [_]V32{
+const nmla32 = [_]V32{
     .{
         .encoding = "VNMLA (floating-point)",
         .name = "-(1+2*3)",
@@ -110,7 +114,7 @@ pub const nmla32 = [_]V32{
     },
 };
 
-pub const nmls32 = [_]V32{
+const nmls32 = [_]V32{
     .{
         .encoding = "VNMLS (floating-point)",
         .name = "2*3-1",
@@ -173,3 +177,66 @@ pub const covered = vector.encodingsOf(T32, R32, &mla32) ++
     vector.encodingsOf(T32, R32, &nmla32) ++
     vector.encodingsOf(T32, R32, &nmls32) ++
     vector.encodingsOf(case.Ternary(u64), case.Result(u64), &all64);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const format = chip_root.core.cpu.fpu.format;
+
+const mac = chip_root.core.cpu.fpu.mac;
+
+const test_case = chip_root.core.cpu.fpu.case;
+
+const vectors = @This();
+
+const In32 = test_case.Ternary(u32);
+
+const Out32 = test_case.Result(u32);
+
+const In64 = test_case.Ternary(u64);
+
+const Out64 = test_case.Result(u64);
+
+fn run32(comptime op: anytype) fn (In32) Out32 {
+    return struct {
+        fn run(in: In32) Out32 {
+            var fpscr = in.fpscr();
+            const bits = op(format.single, in.d, in.n, in.m, &fpscr);
+            return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+        }
+    }.run;
+}
+
+fn run64(comptime op: anytype, in: In64) Out64 {
+    var fpscr = in.fpscr();
+    const bits = op(format.double, in.d, in.n, in.m, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+test "VMLA.F32 matches FPAdd(d, FPMul)" {
+    try test_vector.expectAll(In32, Out32, run32(mac.mla), &vectors.mla32);
+}
+
+test "VMLS.F32 matches FPAdd(d, FPNeg(FPMul))" {
+    try test_vector.expectAll(In32, Out32, run32(mac.mls), &vectors.mls32);
+}
+
+test "VNMLA.F32 matches FPAdd(FPNeg(d), FPNeg(FPMul))" {
+    try test_vector.expectAll(In32, Out32, run32(mac.nmla), &vectors.nmla32);
+}
+
+test "VNMLS.F32 matches FPAdd(FPNeg(d), FPMul)" {
+    try test_vector.expectAll(In32, Out32, run32(mac.nmls), &vectors.nmls32);
+}
+
+test "the double-precision forms match, one vector each" {
+    const ops = .{ mac.mla, mac.mls, mac.nmla, mac.nmls };
+    inline for (ops, 0..) |op, i| {
+        const v = vectors.all64[i];
+        try std.testing.expectEqual(v.expect, run64(op, v.input));
+    }
+}
+
+test "every vector is counted in covered" {
+    const total = vectors.mla32.len + vectors.mls32.len + vectors.nmla32.len + vectors.nmls32.len + vectors.all64.len;
+    try std.testing.expectEqual(total, vectors.covered.len);
+}

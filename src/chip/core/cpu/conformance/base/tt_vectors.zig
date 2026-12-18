@@ -8,16 +8,21 @@
 //! address it marks Non-secure (NSR) gets NSR and NSRW from R and RW. Rn =
 //! PC, Rd = SP or PC, hw2[5:0] not zero, hw2[15:12] not all ones, other
 //! hw1 values and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
+const chip_root = @import("../../../../root.zig");
+const fixture = @import("../../exception/test_ram.zig");
+
 /// Rn holds `target`; Rd holds `rd_in` before the run.
-pub const target: u32 = 0x2000_0100;
-pub const rd_in: u32 = 0xDEAD_BEEF;
+const target: u32 = 0x2000_0100;
+const rd_in: u32 = 0xDEAD_BEEF;
 /// TT_RESP R and RW, and with S for a Secure answer.
 const r_rw: u32 = 0x000C_0000;
 const secure_word: u32 = 0x004C_0000;
 
-pub const In = struct {
+const In = struct {
     hw1: u16 = 0xE841,
     hw2: u16 = 0xF000,
     size: u8 = 4,
@@ -31,11 +36,11 @@ pub const In = struct {
 };
 
 /// Which security state the core asked the source about.
-pub const Asked = enum { not_asked, secure, non_secure };
+const Asked = enum { not_asked, secure, non_secure };
 
 /// Whether the group claims the encoding, Rd after, and what the source was
 /// asked.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = secure_word,
     asked: Asked = .not_asked,
@@ -43,7 +48,7 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "tt";
-pub const none: Out = .{ .claimed = false, .rd = 0 };
+const none: Out = .{ .claimed = false, .rd = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
@@ -53,7 +58,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = forms ++ sourced ++ unclaimed;
+const all = forms ++ sourced ++ unclaimed;
 
 const forms = [_]V{
     vec("tt r0, r1 in secure state", .{}, .{}),
@@ -107,3 +112,72 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const Attribution = cpu_ns.cpu.attribution.Attribution;
+
+const State = cpu_ns.cpu.attribution.State;
+
+/// Answers `resp` for every target and records the state it was asked from.
+const Echo = struct {
+    resp: u32,
+    asked: vectors.Asked = .not_asked,
+
+    fn state(context: *anyopaque, address: u32) State {
+        _ = context;
+        _ = address;
+        return .secure;
+    }
+
+    fn respond(context: *anyopaque, address: u32, secure: bool) u32 {
+        _ = address;
+        const self: *Echo = @ptrCast(@alignCast(context));
+        self.asked = if (secure) .secure else .non_secure;
+        return self.resp;
+    }
+
+    fn source(self: *Echo) Attribution {
+        return .{ .context = self, .stateFn = state, .respondFn = respond };
+    }
+};
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    var cpu: Cpu = .{ .bus = ram.view(), .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    var echo: Echo = .{ .resp = in.resp };
+    if (in.source) cpu.attribution = echo.source();
+    cpu.regs.setSp(0x2000_0300);
+    if (in.ns) cpu.banked.switchTo(&cpu.regs, .non_secure);
+    if (in.unprivileged) cpu.regs.control |= cpu_ns.regs.control_bits.npriv;
+    const rn: u4 = @truncate(in.hw1);
+    const rd: u4 = @truncate(in.hw2 >> 8);
+    cpu.regs.set(rd, vectors.rd_in);
+    if (rn == 13) cpu.regs.setSp(vectors.target) else if (rn != 15) cpu.regs.set(rn, vectors.target);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = fixture.code,
+        .hw1 = in.hw1,
+        .hw2 = in.hw2,
+        .size = @intCast(in.size),
+    };
+    const exec = cpu_ns.ops.tt.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch return vectors.none;
+    return .{ .rd = cpu.regs.get(rd), .asked = echo.asked };
+}
+
+test "tt matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("tt", name);
+    }
+}

@@ -8,8 +8,9 @@
 //! `<architecture>` comes from the inspected core's `machine.Core` descriptor:
 //! `armv8.1-m.main` when `core.profile.v8_1m`, `armv8-m.main` otherwise, with
 //! no MVE register group on M33.
-const Core = @import("ra8_chip").core.machine.Core;
 const std = @import("std");
+
+const Core = @import("ra8_chip").core.machine.Core;
 
 pub const Error = error{NoSpace};
 
@@ -46,7 +47,7 @@ const xml_head =
 
 pub const target_xml = xml_head ++ "<architecture>armv8.1-m.main</architecture>\n" ++ core_feature;
 
-pub const target_xml_v8m = xml_head ++ "<architecture>armv8-m.main</architecture>\n" ++ core_feature;
+const target_xml_v8m = xml_head ++ "<architecture>armv8-m.main</architecture>\n" ++ core_feature;
 
 pub fn xmlFor(core: ?Core) []const u8 {
     const info = core orelse return target_xml;

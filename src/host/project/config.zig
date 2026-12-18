@@ -85,3 +85,46 @@ pub fn findRecipe(config: Config, name: []const u8) !Recipe {
     for (config.recipes) |item| if (std.mem.eql(u8, name, item.name)) return item;
     return error.UnknownProjectRecipe;
 }
+
+const self_mod = @This();
+
+test "project configuration rejects incompatible versions, escaping roots and invalid explicit compilers" {
+    const a = std.testing.allocator;
+    try std.testing.expectError(
+        error.UnsupportedProjectVersion,
+        self_mod.parse(
+            a,
+            "{\"version\":2,\"target\":\"ra8d2\",\"recipes\":[]}",
+        ),
+    );
+    try std.testing.expectError(
+        error.InvalidPath,
+        self_mod.parse(
+            a,
+            "{\"version\":1,\"root\":\"../outside\",\"target\":\"ra8d2\",\"recipes\":[]}",
+        ),
+    );
+    try std.testing.expectError(
+        error.InvalidCompiler,
+        self_mod.parse(
+            a,
+            "{\"version\":1,\"compiler\":\"zig\",\"target\":\"ra8d2\",\"recipes\":[]}",
+        ),
+    );
+    try std.testing.expectError(
+        error.DuplicateProjectRecipe,
+        self_mod.parse(
+            a,
+            "{\"version\":1,\"target\":\"ra8d2\",\"recipes\":[{\"name\":\"debug" ++
+                "\",\"artifact\":\"bin/fw.elf\"},{\"name\":\"debug\",\"artifact\":\"other.elf\"}]}",
+        ),
+    );
+    const parsed = try self_mod.parse(
+        a,
+        "{\"version\":1,\"target\":\"ra8d2\",\"recipes\":[{\"name\":\"debug" ++
+            "\",\"artifact\":\"bin/fw.elf\"}],\"source_mappings\":[{\"client\":\"C:/phone/project\"}]}",
+    );
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("bin/fw.elf", (try self_mod.findRecipe(parsed.value, "debug")).artifact);
+    try std.testing.expectError(error.UnknownProjectRecipe, self_mod.findRecipe(parsed.value, "old"));
+}

@@ -8,9 +8,13 @@
 //! LTPSIZE to 4. The instruction sits at 0x100, so falling through is
 //! 0x104. Rn of SP, the plain DLS/WLS/LE encodings, a clear branch bit and
 //! the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
-pub const In = struct {
+const chip_root = @import("../../../../../root.zig");
+
+const In = struct {
     hw1: u16,
     hw2: u16 = 0xE001,
     size: u8 = 4,
@@ -20,7 +24,7 @@ pub const In = struct {
     ltpsize: u3 = 4,
 };
 
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     pc: u32 = 0x104,
     lr: u32 = 0xAAAA_AAAA,
@@ -29,13 +33,13 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "mve_lob_tp";
-pub const none: Out = .{ .claimed = false, .pc = 0, .lr = 0, .ltpsize = 0 };
+const none: Out = .{ .claimed = false, .pc = 0, .lr = 0, .ltpsize = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = setup ++ letp ++ unclaimed;
+const all = setup ++ letp ++ unclaimed;
 
 const setup = [_]V{
     vec("dlstp.8 lr, r0", .{ .hw1 = 0xF000, .rn = 100 }, .{ .lr = 100, .ltpsize = 0 }),
@@ -90,3 +94,35 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    cpu.regs.lr = in.lr;
+    cpu.regs.pc = 0x100;
+    cpu.fp.fpscr.ltpsize = in.ltpsize;
+    const rn: u4 = @intCast(in.hw1 & 0xF);
+    if (rn != 13 and rn != 14 and rn != 15) cpu.regs.set(rn, in.rn);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.mve.lob_tp.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch |err| @panic(@errorName(err));
+    return .{ .pc = cpu.regs.pc, .lr = cpu.regs.lr, .ltpsize = cpu.fp.fpscr.ltpsize };
+}
+
+test "mve_lob_tp matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("mve_lob_tp", name);
+    }
+}

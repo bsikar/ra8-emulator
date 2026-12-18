@@ -165,3 +165,49 @@ pub const Reader = struct {
         return value;
     }
 };
+
+fn build(list: *std.Io.Writer.Allocating) !void {
+    const writer = &list.writer;
+    try writeHeader(writer);
+    try writeSectionHeader(writer, @fromBackingInt(@intCast(77)), 3);
+    try writer.writeAll("abc");
+    try writeSectionHeader(writer, .memory, 2);
+    try writer.writeAll("xy");
+}
+
+test "sections come back in order, and an unknown kind is just skipped" {
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try build(&list);
+    var reader = try Reader.open(list.written());
+    const first = (try reader.next()).?;
+    try std.testing.expectEqual(@as(u32, 77), @backingInt(first.kind));
+    try std.testing.expectEqualStrings("abc", first.payload);
+    try std.testing.expectEqualStrings("xy", (try reader.next()).?.payload);
+    try std.testing.expect(try reader.next() == null);
+    const found = (try Reader.find(list.written(), .memory)).?;
+    try std.testing.expectEqualStrings("xy", found.payload);
+}
+
+test "a wrong magic or an unknown version is refused" {
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try build(&list);
+    list.written()[0] = 'X';
+    try std.testing.expectError(error.BadMagic, Reader.open(list.written()));
+    list.written()[0] = magic[0];
+    std.mem.writeInt(u32, list.written()[magic.len..][0..4], version + 1, .little);
+    try std.testing.expectError(error.BadVersion, Reader.open(list.written()));
+    std.mem.writeInt(u32, list.written()[magic.len..][0..4], version - 1, .little);
+    try std.testing.expectError(error.BadVersion, Reader.open(list.written()));
+}
+
+test "a cut-off file is truncated, not misread" {
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try build(&list);
+    try std.testing.expectError(error.Truncated, Reader.open(list.written()[0..5]));
+    var reader = try Reader.open(list.written()[0 .. list.written().len - 1]);
+    _ = try reader.next();
+    try std.testing.expectError(error.Truncated, reader.next());
+}

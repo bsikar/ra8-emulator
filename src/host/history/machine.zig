@@ -52,3 +52,15 @@ pub fn bootId(io: std.Io, buffer: *[limits.boot]u8) []const u8 {
     const text = std.Io.Dir.cwd().readFile(io, "/proc/sys/kernel/random/boot_id", buffer) catch return "";
     return std.mem.trim(u8, text, " \r\n");
 }
+
+const machine = @This();
+
+test "host lifecycle native owner has nonempty line-safe hostname and process id" {
+    var host: [machine.limits.host]u8 = undefined;
+    const text = machine.hostName(&host);
+    try std.testing.expect(text.len > 0);
+    try std.testing.expect(std.mem.indexOfAny(u8, text, "\r\n\x00") == null);
+    try std.testing.expect(machine.processId() > 0);
+    var boot: [machine.limits.boot]u8 = undefined;
+    _ = machine.bootId(std.testing.io, &boot);
+}

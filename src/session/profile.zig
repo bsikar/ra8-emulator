@@ -100,3 +100,30 @@ pub const Table = struct {
         return out;
     }
 };
+
+const test_self = @This();
+
+const test_profile = test_self;
+
+test "profile ranks functions by cycles and keeps instruction counts" {
+    var table = test_profile.Table{ .image = .{ .bytes = &.{} } };
+    table.add(0x1000, 3, 3);
+    table.add(0x2000, 8, 8);
+    table.add(0x1000, 2, 2);
+    var into: [test_profile.limits.functions]test_profile.Site = undefined;
+    const ranked = table.ranked(&into);
+    try std.testing.expectEqual(@as(u32, 0x2000), ranked[0].address);
+    try std.testing.expectEqual(@as(u64, 8), ranked[0].instructions);
+    try std.testing.expectEqual(@as(u64, 5), ranked[1].cycles);
+    try std.testing.expectEqual(@as(u64, 5), ranked[1].instructions);
+}
+
+test "profile ranks an empty table without tripping its insertion sort" {
+    const table = test_profile.Table{ .image = .{ .bytes = &.{} } };
+    var into: [test_profile.limits.functions]test_profile.Site = undefined;
+    try std.testing.expectEqual(@as(usize, 0), table.ranked(&into).len);
+}
+
+test {
+    _ = stack_samples;
+}

@@ -3,6 +3,7 @@ const std = @import("std");
 
 const Client = @import("client.zig").Client;
 const proto = @import("ra8_rpc").session.rpc;
+const session_ctl = @import("../session_ctl.zig");
 
 pub const BranchCommand = union(enum) {
     branch_ls,
@@ -172,4 +173,70 @@ fn statusFork(client: *Client, w: anytype, json: bool) !void {
             try w.writeAll("no fork pending\n");
         }
     }
+}
+
+test "branch and fork command line parsers handle valid commands and flags" {
+    // branch ls
+    const b_ls = try parseBranch(&.{"ls"});
+    try std.testing.expectEqual(BranchCommand.branch_ls, b_ls);
+
+    // branch switch
+    const b_sw = try parseBranch(&.{ "switch", "3" });
+    try std.testing.expectEqual(BranchCommand{ .branch_switch = 3 }, b_sw);
+
+    // branch rm without confirm
+    const b_rm0 = try parseBranch(&.{ "rm", "4" });
+    try std.testing.expectEqual(BranchCommand{ .branch_rm = .{ .id = 4, .confirm = false } }, b_rm0);
+
+    // branch rm with confirm
+    const b_rm1 = try parseBranch(&.{ "rm", "4", "--confirm" });
+    try std.testing.expectEqual(BranchCommand{ .branch_rm = .{ .id = 4, .confirm = true } }, b_rm1);
+
+    // fork confirm
+    const f_conf = try parseFork(&.{"confirm"});
+    try std.testing.expectEqual(BranchCommand.fork_confirm, f_conf);
+
+    // fork cancel
+    const f_canc = try parseFork(&.{"cancel"});
+    try std.testing.expectEqual(BranchCommand.fork_cancel, f_canc);
+
+    // fork status
+    const f_stat = try parseFork(&.{"status"});
+    try std.testing.expectEqual(BranchCommand.fork_status, f_stat);
+}
+
+test "branch and fork command line parsers reject bad arguments" {
+    try std.testing.expectError(error.BadArguments, parseBranch(&.{}));
+    try std.testing.expectError(error.BadArguments, parseBranch(&.{ "ls", "extra" }));
+    try std.testing.expectError(error.BadArguments, parseBranch(&.{"switch"}));
+    try std.testing.expectError(error.BadArguments, parseBranch(&.{ "rm", "1", "nope" }));
+    try std.testing.expectError(error.UnknownCommand, parseBranch(&.{"unknown"}));
+
+    try std.testing.expectError(error.BadArguments, parseFork(&.{}));
+    try std.testing.expectError(error.BadArguments, parseFork(&.{ "confirm", "extra" }));
+    try std.testing.expectError(error.UnknownCommand, parseFork(&.{"unknown"}));
+}
+
+test "session_ctl integrates branch and fork commands into Request" {
+    const allocator = std.testing.allocator;
+
+    const req_ls = try session_ctl.parse(allocator, &.{
+        "ra8_emulator",
+        "ctl",
+        "--connect",
+        "unix:ctl.sock",
+        "branch",
+        "ls",
+    });
+    try std.testing.expectEqual(BranchCommand.branch_ls, req_ls.command.branch_cmd);
+
+    const req_conf = try session_ctl.parse(allocator, &.{
+        "ra8_emulator",
+        "ctl",
+        "--connect",
+        "unix:ctl.sock",
+        "fork",
+        "confirm",
+    });
+    try std.testing.expectEqual(BranchCommand.fork_confirm, req_conf.command.branch_cmd);
 }

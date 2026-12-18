@@ -5,12 +5,16 @@
 //! the PC use ALUWritePC (bit 0 dropped, state kept), BX and BLX take
 //! EPSR.T from bit 0, BLX sets LR to the next address with bit 0 set, only
 //! CMP touches NZCV, and the UNPREDICTABLE forms stay unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 /// The instruction at `address`, the values for its first register
 /// (D:Rd or N:Rn) and second register (Rm, written after the first), and
 /// NZCV beforehand. A register that is R15 takes no value.
-pub const In = struct {
+const In = struct {
     hw1: u16,
     first: u32 = 0,
     second: u32 = 0,
@@ -20,7 +24,7 @@ pub const In = struct {
 /// Whether the group claims the encoding, then the first register (zero
 /// when it is R15), PC, LR, NZCV and EPSR.T afterwards. All zero when
 /// unclaimed.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     first: u32 = 0,
     pc: u32 = 0,
@@ -30,8 +34,8 @@ pub const Out = struct {
 };
 
 /// Where every vector's instruction sits; the PC starts at the next one.
-pub const address: u32 = 0x1000;
-pub const next: u32 = address + 2;
+const address: u32 = 0x1000;
+const next: u32 = address + 2;
 
 const V = vector.Vector(In, Out);
 const group = "special_data";
@@ -41,7 +45,7 @@ fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec(
         "add r0, r1 keeps NZCV",
         .{ .hw1 = 0x4408, .first = 5, .second = 7, .nzcv = 0xF },
@@ -95,3 +99,42 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const special_data = cpu_ns.ops.special_data;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = undefined, .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    cpu.regs.xpsr |= @as(u32, in.nzcv) << 28;
+    cpu.regs.pc = vectors.next;
+    const first: u4 = @intCast(((in.hw1 >> 4) & 0x8) | (in.hw1 & 0x7));
+    const second: u4 = @intCast((in.hw1 >> 3) & 0xF);
+    if (first != 15) cpu.regs.set(first, in.first);
+    if (second != 15) cpu.regs.set(second, in.second);
+    const instr: cpu_ns.instr.Instr = .{ .address = vectors.address, .hw1 = in.hw1, .size = 2 };
+    const exec = special_data.group.decode(instr) orelse return .{ .claimed = false };
+    exec(&cpu, instr) catch return .{ .first = 0xBAD0_BAD0 };
+    return .{
+        .first = if (first == 15) 0 else cpu.regs.get(first),
+        .pc = cpu.regs.pc,
+        .lr = cpu.regs.lr,
+        .nzcv = @intCast(cpu.regs.xpsr >> 28),
+        .thumb = cpu.regs.xpsr & cpu_ns.regs.xpsr_bits.thumb != 0,
+    };
+}
+
+test "special_data matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("special_data", name);
+    }
+}

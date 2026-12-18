@@ -3,3 +3,9 @@ pub const disasm = @import("disasm.zig");
 pub const mve = @import("mve/mve.zig");
 pub const table = @import("table.zig");
 pub const text = @import("text.zig");
+
+test {
+    _ = disasm;
+    _ = table;
+    _ = text;
+}

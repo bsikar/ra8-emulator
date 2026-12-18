@@ -4,7 +4,11 @@
 //! Connects 96 programmable event links (`IELSR0..95`) to NVIC external lines
 //! `0..95` (while `IRQ96`/`IRQ97` are `CTIIRQ[0]`/`[1]`) via the chip's `IrqSource`
 //! contract (`irq_source.zig`). Distinct from RA8, where `IELSR` sits at `0x4000_C300`.
+const std = @import("std");
+
 const chip = @import("../../../root.zig");
+
+const chip_root = @import("../../../root.zig");
 
 const irq_source = chip.periph.irq_source;
 const registry = chip.periph.registry;
@@ -28,7 +32,7 @@ pub const ofs = struct {
     pub const ielsr: u32 = 0x300;
 };
 
-pub const ielsr_field = struct {
+const ielsr_field = struct {
     pub const iels_mask: u32 = 0x0000_01FF;
     pub const ir: u32 = 1 << 16;
     pub const dtce: u32 = 1 << 24;
@@ -218,4 +222,45 @@ fn widenWrite(current: u32, byte_off: u32, width: u3, value: u32) u32 {
     };
     const shifted = width_mask << shift;
     return (current & ~shifted) | ((value & width_mask) << shift);
+}
+
+const icu = @This();
+
+test "ICU IELSR event linking sets IR, pends NVIC ISPR, and repends" {
+    var unit = icu.Icu.init();
+    var store = try chip_root.core.cpu.memory.store.Store.init(null);
+    defer store.deinit();
+    const guest = chip_root.core.cpu.memory.guest.Guest{ .store = &store };
+
+    // Bind IELSR5 to SCI9 TXI (0x1B7).
+    const ielsr5 = icu.win_base + icu.ofs.ielsr + 5 * 4;
+    unit.write(ielsr5, 4, 0x1B7);
+    try std.testing.expectEqual(@as(u32, 0x1B7), unit.read(ielsr5, 4));
+
+    const src = unit.irqSource();
+    try src.raise(&guest, 98, 0x1B7);
+    try std.testing.expect((unit.read(ielsr5, 4) & icu.ielsr_field.ir) != 0);
+    try std.testing.expect(src.asserted(5));
+
+    const ispr0 = try guest.readWord(chip_root.core.memmap.nvic.ispr);
+    try std.testing.expect((ispr0 & (1 << 5)) != 0);
+
+    // Clear NVIC pending manually; repend re-asserts because IR stays latched.
+    try guest.writeWord(chip_root.core.memmap.nvic.icpr, 1 << 5);
+    try src.repend(&guest, 98);
+    const ispr_after = try guest.readWord(chip_root.core.memmap.nvic.ispr);
+    try std.testing.expect((ispr_after & (1 << 5)) != 0);
+
+    // Writing 0 to IR clears the latch; writing 1 preserves IR.
+    unit.write(ielsr5, 4, icu.ielsr_field.ir | 0x1B7);
+    try std.testing.expect(src.asserted(5));
+    unit.write(ielsr5, 4, 0x1B7);
+    try std.testing.expect(!src.asserted(5));
+}
+
+test "ICU NMIER bits are write-once until clearLatches" {
+    var unit = icu.Icu.init();
+    unit.write(icu.win_base + icu.ofs.nmier, 2, 0x0080);
+    unit.write(icu.win_base + icu.ofs.nmier, 2, 0x0000);
+    try std.testing.expectEqual(@as(u32, 0x0080), unit.read(icu.win_base + icu.ofs.nmier, 2));
 }

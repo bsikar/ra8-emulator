@@ -7,6 +7,8 @@
 //! in the watch table. The requests are `Ztype,address,length`.
 const std = @import("std");
 
+const ra8_session = @import("ra8_session");
+
 const stop_machine = @import("ra8_session").stop_machine;
 const watch_table = @import("ra8_session").watch.table;
 
@@ -111,4 +113,57 @@ fn copy(out: []u8, text: []const u8) Error![]const u8 {
     if (text.len > out.len) return Error.NoSpace;
     @memcpy(out[0..text.len], text);
     return out[0..text.len];
+}
+
+// Z0 and Z1 both set a break, a second set is already true, and z0 clears it.
+test "Z0 and Z1 set breaks and z0 clears them" {
+    var machine = stop_machine.Machine{};
+    var out: [8]u8 = undefined;
+    try std.testing.expectEqualStrings("OK", try answer(&machine, "Z0,22000008,2", &out));
+    try std.testing.expectEqualStrings("OK", try answer(&machine, "Z0,22000008,2", &out));
+    try std.testing.expectEqualStrings("OK", try answer(&machine, "Z1,22000010,2", &out));
+    try std.testing.expectEqual(@as(usize, 2), machine.breaks.entries().len);
+    try std.testing.expect(machine.breaks.find(0x2200_0008) != null);
+    try std.testing.expectEqualStrings("OK", try answer(&machine, "z0,22000008,2", &out));
+    try std.testing.expect(machine.breaks.find(0x2200_0008) == null);
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "z0,22000008,2", &out));
+}
+
+// Z2, Z3 and Z4 are write, read and access watches over the length given.
+test "Z2, Z3 and Z4 set watches of the right kind and span" {
+    var machine = stop_machine.Machine{};
+    var out: [8]u8 = undefined;
+    try std.testing.expectEqualStrings("OK", try answer(&machine, "Z2,22000054,4", &out));
+    try std.testing.expectEqualStrings("OK", try answer(&machine, "Z3,22000060,1", &out));
+    try std.testing.expectEqualStrings("OK", try answer(&machine, "Z4,22000070,2", &out));
+    const set = machine.watches.entries();
+    try std.testing.expectEqual(@as(usize, 3), set.len);
+    try std.testing.expectEqual(ra8_session.watch.table.Kind.write, set[0].watch.kind);
+    try std.testing.expectEqual(@as(u32, 0x2200_0057), set[0].watch.last);
+    try std.testing.expectEqual(ra8_session.watch.table.Kind.read, set[1].watch.kind);
+    try std.testing.expectEqual(ra8_session.watch.table.Kind.access, set[2].watch.kind);
+}
+
+// z2 only clears the watch with the same address, length and kind.
+test "z2 clears the matching watch and nothing else" {
+    var machine = stop_machine.Machine{};
+    var out: [8]u8 = undefined;
+    _ = try answer(&machine, "Z2,22000054,4", &out);
+    _ = try answer(&machine, "Z3,22000054,4", &out);
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "z2,22000054,2", &out));
+    try std.testing.expectEqualStrings("OK", try answer(&machine, "z2,22000054,4", &out));
+    const left = machine.watches.entries();
+    try std.testing.expectEqual(@as(usize, 1), left.len);
+    try std.testing.expectEqual(ra8_session.watch.table.Kind.read, left[0].watch.kind);
+}
+
+// An unknown type is unsupported; a malformed request or empty span is an error.
+test "unknown types, bad requests and empty watches" {
+    var machine = stop_machine.Machine{};
+    var out: [8]u8 = undefined;
+    try std.testing.expectEqualStrings("", try answer(&machine, "Z9,22000000,2", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,2200zz00,2", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,22000000", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "Z2,22000000,0", &out));
+    try std.testing.expectEqualStrings("OK", try answer(&machine, "Z0,22000000,2;X1,0", &out));
 }

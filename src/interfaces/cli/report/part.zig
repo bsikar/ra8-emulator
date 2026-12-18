@@ -9,6 +9,7 @@ const std = @import("std");
 
 const machine_mod = @import("ra8_chip").core.machine;
 const part = @import("ra8_chip").core.part;
+const ra8_chip = @import("ra8_chip");
 const Writer = @import("../report.zig").Writer;
 
 const kib: u32 = 1024;
@@ -107,4 +108,32 @@ pub fn printMachine(out: Writer, which: *const machine_mod.Machine) !void {
     if (!shownMachine(which)) return;
     var buf: [512]u8 = undefined;
     try out.writeAll(try lineMachine(&buf, which));
+}
+
+const catalog = ra8_chip.core.machine.catalog;
+
+test "an RA8P1 run names its part and its cited geometry" {
+    var buf: [256]u8 = undefined;
+    const text = try line(&buf, .ra8p1);
+    try std.testing.expect(
+        std.mem.startsWith(u8, text, "PART: RA8P1 MRAM 1024 KB @0x02000000, SRAM 1664 KB @0x22000000"),
+    );
+    try std.testing.expect(
+        std.mem.indexOf(u8, text, "CPU0 TCM 256 KB + cache 32 KB, CPU1 TCM 128 KB + cache 32 KB") != null,
+    );
+    try std.testing.expect(std.mem.indexOf(u8, text, "Table 1.15") != null);
+}
+
+test "the default RA8D2 run prints no part line" {
+    try std.testing.expect(!shown(.ra8d2));
+    try std.testing.expect(shown(.ra8p1));
+}
+
+test "dual-core HX6538 machine report names both CPU0 and CPU1 geometry" {
+    var buf: [512]u8 = undefined;
+    const text = try lineMachine(&buf, &catalog.hx6538);
+    try std.testing.expect(std.mem.startsWith(u8, text, "PART: HX6538 QSPI 16384 KB @0x2A000000"));
+    try std.testing.expect(std.mem.indexOf(u8, text, "SRAM0 1024 KB @0x24000000") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "CPU0 Cortex-M55, CPU1 Cortex-M55") != null);
+    try std.testing.expect(shownMachine(&catalog.hx6538));
 }

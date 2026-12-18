@@ -4,12 +4,16 @@
 //! Ra for USADA8 (Ra = 1111 selects USAD8), modulo 2^32; no flags change. SP
 //! or PC in Rd, Rn or Rm, Ra = SP, a non-zero hw2[7:4] and the neighbouring
 //! multiply rows are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
-/// The flags held before the instruction (N and C), which must survive.
-pub const flags: u32 = 0xA000_0000;
+const chip_root = @import("../../../../root.zig");
 
-pub const In = struct {
+/// The flags held before the instruction (N and C), which must survive.
+const flags: u32 = 0xA000_0000;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -20,7 +24,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then Rd and the NZCV flags after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = 0,
     flags: u32 = flags,
@@ -51,7 +55,7 @@ fn bad(name: []const u8, h1: u16, h2: u16) V {
     return vec(name, .{ .hw1 = h1, .hw2 = h2 }, none);
 }
 
-pub const all = [_]V{
+const all = [_]V{
     sad("equal operands give zero", 0x1234_5678, 0x1234_5678, 0),
     sad("byte differences either way are absolute", 0x0102_0304, 0x0403_0201, 8),
     sad("full-range bytes in both directions", 0xFF00_FF00, 0x00FF_00FF, 0x3FC),
@@ -77,3 +81,41 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const nzcv: u32 = 0xF000_0000;
+
+fn put(cpu: *Cpu, r: u4, value: u32) void {
+    if (r != 13 and r != 15) cpu.regs.set(r, value);
+}
+
+fn run(in: vectors.In) vectors.Out {
+    const xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags;
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{ .xpsr = xpsr } };
+    put(&cpu, @intCast(in.hw2 >> 12), in.a);
+    put(&cpu, @intCast(in.hw1 & 0xF), in.n);
+    put(&cpu, @intCast(in.hw2 & 0xF), in.m);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.usad8.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1, .flags = 0 };
+    const rd: u4 = @intCast((in.hw2 >> 8) & 0xF);
+    return .{ .rd = cpu.regs.get(rd), .flags = cpu.regs.xpsr & nzcv };
+}
+
+test "usad8 matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("usad8", name);
+    }
+}

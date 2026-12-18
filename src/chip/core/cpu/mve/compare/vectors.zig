@@ -2,11 +2,15 @@
 //! pseudocode in the Arm ARM (DDI0553) by /workspace/tools/mve_cmp.py on the
 //! lane's box. T1-T3 compare two vectors (I, U, S); T4-T6 compare a vector
 //! with Rm in every lane, written here already repeated across the lanes.
+const std = @import("std");
+
 const compare = @import("compare.zig");
 const qreg = @import("../qreg.zig");
 const vector = @import("../../conformance/vector.zig");
 
-pub const CmpCase = struct { a: u128, b: u128, size: qreg.Size, cond: compare.Cond };
+const chip_root = @import("../../../../root.zig");
+
+const CmpCase = struct { a: u128, b: u128, size: qreg.Size, cond: compare.Cond };
 
 const V = vector.Vector(CmpCase, u16);
 
@@ -124,3 +128,21 @@ pub const claimed = [_][]const u8{
 };
 
 pub const covered = vector.encodingsOf(CmpCase, u16, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_compare = chip_root.core.cpu.mve.compare;
+
+const test_vectors = @This();
+
+fn run(in: test_vectors.CmpCase) u16 {
+    return test_compare.compare(in.a, in.b, in.size, in.cond);
+}
+
+test "VCMP and VPT match the pseudocode" {
+    try test_vector.expectAll(test_vectors.CmpCase, u16, run, &test_vectors.vectors);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(test_vectors.vectors.len, test_vectors.covered.len);
+}

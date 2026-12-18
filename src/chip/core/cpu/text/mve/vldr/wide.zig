@@ -5,6 +5,8 @@ const Instr = @import("../../../instr.zig").Instr;
 const ops = @import("../../../ops/mve/vldr/wide.zig");
 const text = @import("../../text.zig");
 
+const v81m = @import("../../test_v81m.zig");
+
 fn letter(size: qreg.Size) []const u8 {
     return switch (size) {
         .byte => "b",
@@ -54,4 +56,14 @@ pub fn printPredicated(instr: Instr, out: *text.Text, pred: []const u8) void {
 fn putOffset(out: *text.Text, magnitude: u32, add: bool) void {
     const bits: u32 = if (add) magnitude else 0 -% magnitude;
     out.signedImm(bits);
+}
+
+test "wide memory operations print transfer and lane types" {
+    try v81m.expectTexts(&.{
+        .{ .hw1 = 0xED91, .hw2 = 0x0E83, .text = "vldrb.s16 q0, [r1, #3]" },
+        .{ .hw1 = 0xFD32, .hw2 = 0x2E82, .text = "vldrb.u16 q1, [r2, #-2]!" },
+        .{ .hw1 = 0xECB3, .hw2 = 0x4F04, .text = "vldrb.s32 q2, [r3], #4" },
+        .{ .hw1 = 0xED99, .hw2 = 0x8F02, .text = "vldrh.s32 q4, [r1, #4]" },
+        .{ .hw1 = 0xED21, .hw2 = 0x2F01, .text = "vstrb.32 q1, [r1, #-1]!" },
+    });
 }
