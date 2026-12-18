@@ -33,6 +33,68 @@ pub fn countLines(text: []const u8) usize {
     return if (text[text.len - 1] == '\n') breaks else breaks + 1;
 }
 
+const TestLine = enum { none, single, open };
+
+fn classifyTopLevelTest(line: []const u8) TestLine {
+    const trimmed = std.mem.trimEnd(u8, line, " \r");
+    if (!std.mem.startsWith(u8, trimmed, "test ") and !std.mem.startsWith(u8, trimmed, "test{")) {
+        return .none;
+    }
+    var i: usize = 4;
+    var in_str = false;
+    var escaped = false;
+    var depth: isize = 0;
+    var saw_open = false;
+    while (i < trimmed.len) : (i += 1) {
+        const c = trimmed[i];
+        if (in_str) {
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == '"') {
+                in_str = false;
+            }
+            continue;
+        }
+        if (c == '/' and i + 1 < trimmed.len and trimmed[i + 1] == '/') break;
+        if (c == '"') {
+            in_str = true;
+        } else if (c == '{') {
+            saw_open = true;
+            depth += 1;
+        } else if (c == '}' and saw_open) {
+            depth -= 1;
+        }
+    }
+    if (!saw_open) return .none;
+    return if (depth == 0) .single else .open;
+}
+
+/// Production lines in `text`: excludes top-level `test` blocks so Zig's
+/// idiomatic inline tests at the bottom of source files do not count against
+/// the file-length cap.
+pub fn countProductionLines(text: []const u8) usize {
+    var total: usize = 0;
+    var in_test = false;
+    var pos: usize = 0;
+    while (pos < text.len) {
+        const end = std.mem.indexOfScalarPos(u8, text, pos, '\n') orelse text.len;
+        const line = text[pos..end];
+        pos = if (end < text.len) end + 1 else text.len;
+        if (in_test) {
+            if (line.len > 0 and line[0] == '}') in_test = false;
+            continue;
+        }
+        switch (classifyTopLevelTest(line)) {
+            .open => in_test = true,
+            .single => {},
+            .none => total += 1,
+        }
+    }
+    return total;
+}
+
 /// Walks the function declarations of one source file in order. Functions
 /// nested inside another function are not reported separately; their lines
 /// count towards the function that holds them.
@@ -185,7 +247,7 @@ const Run = struct {
         const text = try std.Io.Dir.cwd().readFileAlloc(self.io, path, self.alloc, .limited(4 << 20));
         self.scanned += 1;
 
-        const file_lines = countLines(text);
+        const file_lines = countProductionLines(text);
         self.worst_file = @max(self.worst_file, file_lines);
         if (file_lines > self.max_file) try self.flag(path, 0, "the file", file_lines, self.max_file);
 

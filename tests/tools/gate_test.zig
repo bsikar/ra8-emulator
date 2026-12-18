@@ -78,3 +78,26 @@ test "the last line counts whether or not the file ends in a newline" {
     try std.testing.expectEqual(@as(usize, 2), gate.countLines("one\ntwo"));
     try std.testing.expectEqual(@as(usize, 2), gate.countLines("one\ntwo\n"));
 }
+
+test "countProductionLines excludes top-level inline test blocks" {
+    const src =
+        \\const std = @import("std");
+        \\
+        \\pub fn add(a: u32, b: u32) u32 {
+        \\    return a + b;
+        \\}
+        \\
+        \\test { _ = add; }
+        \\
+        \\test "adds {braces} cleanly" {
+        \\    try std.testing.expectEqual(@as(u32, 3), add(1, 2));
+        \\}
+        \\
+        \\test add {
+        \\    try std.testing.expectEqual(@as(u32, 5), add(2, 3));
+        \\}
+        \\
+    ;
+    try std.testing.expectEqual(@as(usize, 15), gate.countLines(src));
+    try std.testing.expectEqual(@as(usize, 8), gate.countProductionLines(src));
+}
