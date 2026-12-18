@@ -12,7 +12,6 @@ const std = @import("std");
 
 const elf = @import("ra8_board").image.elf;
 const symbols = @import("../symbols.zig");
-const test_ra8_board = @import("ra8_board");
 const txm_symbols = @import("symbols.zig");
 
 /// The most modules live at once; a later load past this is not placed.
@@ -26,7 +25,7 @@ pub const max_name = 128;
 /// The most breaks waiting for their module to load.
 pub const max_deferred = 16;
 /// Pending ids start here, above the break table's own numbering.
-const pending_base: u32 = 0x8000_0000;
+pub const pending_base: u32 = 0x8000_0000;
 
 /// A break named before its module loaded, waiting to arm (RA8EMU-1141).
 pub const Deferred = struct {
@@ -160,132 +159,3 @@ pub const Table = struct {
         return null;
     }
 };
-
-const test_self = @This();
-
-const test_elf = test_ra8_board.image.elf;
-const debug = test_self;
-
-const fixture = "tests/fixtures/threadx/threadx_stkof.elf";
-const test_instance: u32 = 0x2200_5080;
-const test_placed: u32 = 0x2200_10a0;
-const test_label = "Hello M33";
-const test_function = "tx_application_define";
-
-fn read() ![]u8 {
-    return std.Io.Dir.cwd().readFileAlloc(std.testing.io, fixture, std.testing.allocator, .limited(1 << 24));
-}
-
-test "a loaded instance named like a pair resolves that ELF's code where it runs" {
-    const bytes = try read();
-    defer std.testing.allocator.free(bytes);
-    const image = try test_elf.Image.init(bytes);
-    var table: debug.Table = .{ .pairs = &.{.{ .label = test_label, .image = image }} };
-    try std.testing.expect(table.loaded(test_instance, test_label, test_placed));
-    const want = txm_symbols.Module.at(image, test_placed).?.addressOf(test_function).?;
-    try std.testing.expectEqual(want, table.addressOf(test_function).?);
-    const found = table.inside(want & ~@as(u32, 1)).?;
-    try std.testing.expectEqualStrings(test_function, found.name);
-}
-
-test "an instance with no pair of its name is not placed" {
-    const bytes = try read();
-    defer std.testing.allocator.free(bytes);
-    var table: debug.Table = .{ .pairs = &.{.{ .label = test_label, .image = try test_elf.Image.init(bytes) }} };
-    try std.testing.expect(!table.loaded(test_instance, "Fault M33", test_placed));
-    try std.testing.expectEqual(@as(?u32, null), table.addressOf(test_function));
-}
-
-test "an unload drops the module's names" {
-    const bytes = try read();
-    defer std.testing.allocator.free(bytes);
-    var table: debug.Table = .{ .pairs = &.{.{ .label = test_label, .image = try test_elf.Image.init(bytes) }} };
-    try std.testing.expect(table.loaded(test_instance, test_label, test_placed));
-    table.unloaded(test_instance);
-    try std.testing.expectEqual(@as(?u32, null), table.addressOf(test_function));
-    try std.testing.expectEqual(@as(usize, 0), table.count);
-}
-
-test "a reused instance address takes the later load" {
-    const bytes = try read();
-    defer std.testing.allocator.free(bytes);
-    const image = try test_elf.Image.init(bytes);
-    var table: debug.Table = .{ .pairs = &.{.{ .label = test_label, .image = image }} };
-    try std.testing.expect(table.loaded(test_instance, test_label, test_placed));
-    try std.testing.expect(table.loaded(test_instance, test_label, test_placed + 0x1000));
-    try std.testing.expectEqual(@as(usize, 1), table.count);
-    const want = txm_symbols.Module.at(image, test_placed + 0x1000).?.addressOf(test_function).?;
-    try std.testing.expectEqual(want, table.addressOf(test_function).?);
-}
-
-const fake = struct {
-    var state: u8 = 0;
-    var armed: usize = 0;
-    var dropped: usize = 0;
-    var last: u32 = 0;
-    fn reset() void {
-        armed = 0;
-        dropped = 0;
-        last = 0;
-    }
-    fn arm(ctx: *anyopaque, of: debug.Core, address: u32) anyerror!u32 {
-        _ = ctx;
-        _ = of;
-        armed += 1;
-        last = address;
-        return 900 + @as(u32, @intCast(armed));
-    }
-    fn drop(ctx: *anyopaque, of: debug.Core, id: u32) anyerror!void {
-        _ = ctx;
-        _ = of;
-        _ = id;
-        dropped += 1;
-    }
-};
-
-fn withArmer(table: *debug.Table) void {
-    table.armer = .{ .ctx = @ptrCast(&fake.state), .arm = fake.arm, .drop = fake.drop };
-}
-
-test "a break named before its module loads arms when the module does" {
-    fake.reset();
-    const bytes = try read();
-    defer std.testing.allocator.free(bytes);
-    const image = try test_elf.Image.init(bytes);
-    var pairs = [_]debug.Pair{.{ .label = test_label, .image = image }};
-    var table: debug.Table = .{ .pairs = &pairs };
-    withArmer(&table);
-    const id = try table.deferBreak(.cpu0, test_function);
-    try std.testing.expectEqual(debug.pending_base, id);
-    try std.testing.expectEqual(@as(usize, 0), fake.armed);
-    try std.testing.expect(table.loaded(test_instance, test_label, test_placed));
-    try std.testing.expectEqual(@as(usize, 1), fake.armed);
-    const want = txm_symbols.Module.at(image, test_placed).?.addressOf(test_function).?;
-    try std.testing.expectEqual(want & ~@as(u32, 1), fake.last & ~@as(u32, 1));
-}
-
-test "an unload drops the armed break and the pending entry stays" {
-    fake.reset();
-    const bytes = try read();
-    defer std.testing.allocator.free(bytes);
-    var pairs = [_]debug.Pair{.{ .label = test_label, .image = try test_elf.Image.init(bytes) }};
-    var table: debug.Table = .{ .pairs = &pairs };
-    withArmer(&table);
-    const id = try table.deferBreak(.cpu0, test_function);
-    _ = table.loaded(test_instance, test_label, test_placed);
-    table.unloaded(test_instance);
-    try std.testing.expectEqual(@as(usize, 1), fake.dropped);
-    _ = table.loaded(test_instance, test_label, test_placed);
-    try std.testing.expectEqual(@as(usize, 2), fake.armed);
-    try std.testing.expect(table.remove(id));
-    try std.testing.expectEqual(@as(usize, 2), fake.dropped);
-    try std.testing.expect(!table.remove(id));
-}
-
-test "a pending name longer than the cap is refused" {
-    var table: debug.Table = .{ .pairs = &.{} };
-    const long = try std.testing.allocator.alloc(u8, debug.max_name + 1);
-    defer std.testing.allocator.free(long);
-    @memset(long, 'x');
-    try std.testing.expectError(error.NameTooLong, table.deferBreak(.cpu0, long));
-}
