@@ -131,3 +131,7 @@ pub fn read(self: *api.Session, core: api.Core) Snapshot {
     const hook = self.metrics orelse return .{};
     return hook.readFn(hook.context, @intCast(@backingInt(core)));
 }
+
+test {
+    _ = load;
+}

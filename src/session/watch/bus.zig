@@ -122,3 +122,7 @@ fn value(bytes: []const u8) u32 {
     @memcpy(word[0..len], bytes[0..len]);
     return std.mem.readInt(u32, &word, .little);
 }
+
+test {
+    _ = unit_view;
+}

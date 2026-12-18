@@ -9,6 +9,7 @@
 const std = @import("std");
 
 const chip = @import("ra8_chip").periph;
+const test_ra8_chip = @import("ra8_chip");
 
 const periph = chip.registry;
 const rtc = chip.rtc;
@@ -78,7 +79,7 @@ pub fn registers(name: []const u8) ?[]const Register {
 }
 
 /// One line per block: `NAME 0xBASE 0xSIZE`.
-pub fn writeBlocks(bus: *const periph.Bus, out: []u8) error{NoSpaceLeft}![]const u8 {
+fn writeBlocks(bus: *const periph.Bus, out: []u8) error{NoSpaceLeft}![]const u8 {
     var writer: std.Io.Writer = .fixed(out);
     for (blocks(bus)) |block| {
         writer.print("{s} 0x{X:0>8} 0x{X}\n", .{ block.name, block.base, block.size }) catch return error.NoSpaceLeft;
@@ -88,7 +89,7 @@ pub fn writeBlocks(bus: *const periph.Bus, out: []u8) error{NoSpaceLeft}![]const
 
 /// One line per register of `name`: `name 0xOFFSET WIDTH`, "?" for an
 /// undeclared width.
-pub fn writeRegisters(name: []const u8, out: []u8) error{ NoSpaceLeft, UnknownBlock }![]const u8 {
+fn writeRegisters(name: []const u8, out: []u8) error{ NoSpaceLeft, UnknownBlock }![]const u8 {
     const found = registers(name) orelse return error.UnknownBlock;
     var writer: std.Io.Writer = .fixed(out);
     for (found) |register| {
@@ -141,4 +142,51 @@ fn writeRegistersJson(writer: *std.Io.Writer, name: []const u8, found: []const R
         if (register.width == 0) try writer.writeAll("null}") else try writer.print("{d}}}", .{register.width});
     }
     try writer.writeAll("]}");
+}
+
+const test_self = @This();
+
+const test_chip = test_ra8_chip.periph;
+const periph_list = test_self;
+
+test "RTC's registers are rtc.off in offset order" {
+    const found = periph_list.registers("rtc") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 19), found.len);
+    try std.testing.expectEqualStrings("r64cnt", found[0].name);
+    try std.testing.expectEqualStrings("seccnt", found[1].name);
+    try std.testing.expectEqual(test_chip.rtc.off.seccnt, found[1].offset);
+    try std.testing.expectEqualStrings("rcr4", found[found.len - 1].name);
+    try std.testing.expectEqual(test_chip.rtc.off.rcr4, found[found.len - 1].offset);
+    var index: usize = 1;
+    while (index < found.len) : (index += 1) {
+        try std.testing.expect(found[index - 1].offset < found[index].offset);
+    }
+}
+
+test "an unpaired block is unknown and an undeclared width prints ?" {
+    try std.testing.expect(periph_list.registers("NOPE") == null);
+    var out: [64]u8 = undefined;
+    try std.testing.expectError(error.UnknownBlock, periph_list.writeRegisters("NOPE", &out));
+    var big: [2048]u8 = undefined;
+    const text = try periph_list.writeRegisters("RTC", &big);
+    try std.testing.expect(std.mem.startsWith(u8, text, "r64cnt 0x00 ?\nseccnt 0x02 ?\n"));
+}
+
+test "each paired block lists the registers its model declares" {
+    for (periph_list.layouts) |layout| {
+        try std.testing.expect(layout.registers.len > 0);
+        try std.testing.expect(periph_list.registers(layout.block) != null);
+    }
+}
+
+test "the block listing has one line per block on the bus" {
+    var bus = test_chip.registry.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var rtc_dev = test_chip.rtc.Rtc{};
+    try bus.add(rtc_dev.block());
+    var out: [256]u8 = undefined;
+    const text = try periph_list.writeBlocks(&bus, &out);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "\n"));
+    try std.testing.expect(std.mem.startsWith(u8, text, "RTC 0x"));
+    try std.testing.expectEqual(@as(usize, 1), periph_list.blocks(&bus).len);
 }

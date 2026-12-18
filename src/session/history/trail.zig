@@ -22,10 +22,10 @@
 //! recording instead of dropping the record silently: the trail would
 //! otherwise restore bytes it never held, so `healthy` reports the poison
 //! and no undo past it is trustworthy.
-
 const std = @import("std");
 
 const memory = @import("ra8_chip").core.cpu.memory;
+const test_ra8_chip = @import("ra8_chip");
 
 const observer = memory.observer;
 const store_mod = memory.store;
@@ -359,3 +359,170 @@ pub const Recording = struct {
         self.hits = grown;
     }
 };
+
+const test_self = @This();
+
+const memmap = test_ra8_chip.core.memmap;
+const test_memory = test_ra8_chip.core.cpu.memory;
+const test_Store = test_memory.store.Store;
+const Initiator = test_memory.initiator.Initiator;
+const test_trail = test_self;
+const test_Recording = test_trail.Recording;
+
+fn test_recording(store: *test_Store, slots: *[2]u64) test_Recording {
+    return test_Recording.init(std.testing.allocator, .{ &slots[0], &slots[1] }, store);
+}
+
+test "a store write records its pre-image, attributed to the writing core's live slots" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var slots: [2]u64 = .{ 3, 0 };
+    var run = test_recording(&store, &slots);
+    defer run.deinit();
+    run.arm();
+    try store.write(.cpu0, memmap.sram_base + 0x10, &.{ 0xAA, 0xBB });
+    const records = run.slice();
+    try std.testing.expectEqual(@as(usize, 1), records.len);
+    switch (records[0].bytes.source) {
+        .core => |who| {
+            try std.testing.expectEqual(test_trail.Core.cpu0, who.core);
+            try std.testing.expectEqual(@as(u64, 3), who.slots);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    const replayed = try run.undo();
+    try std.testing.expectEqual(@as(usize, 1), replayed);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0 }, store.span(memmap.sram_base + 0x10, 2).?);
+    try std.testing.expectEqual(@as(usize, 0), run.slice().len);
+}
+
+test "a noncore write raises a labelled hit where a watch overlaps, a core write does not" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var slots: [2]u64 = .{ 0, 0 };
+    var run = test_recording(&store, &slots);
+    defer run.deinit();
+    run.arm();
+    try run.watch(memmap.sram_base + 0x20, 4, "ipc");
+    try store.write(.dmac, memmap.sram_base + 0x22, &.{0x5A});
+    try store.write(.cpu0, memmap.sram_base + 0x22, &.{0xA5});
+    const hits = run.hitSlice();
+    try std.testing.expectEqual(@as(usize, 1), hits.len);
+    try std.testing.expectEqualStrings("ipc", run.watchSlice()[hits[0].watch].label);
+    switch (hits[0].source) {
+        .board => |who| try std.testing.expectEqual(Initiator.dmac, who),
+        else => return error.TestUnexpectedResult,
+    }
+}
+
+test "the undo stops above the nearest barrier and keeps it as the boundary" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var slots: [2]u64 = .{ 0, 5 };
+    var run = test_recording(&store, &slots);
+    defer run.deinit();
+    run.arm();
+    try store.write(.cpu1, memmap.mram_base + 4, &.{0x11});
+    // The structural event a store wipe emits, fed through the trail's own
+    // observer: the recorded bytes below it no longer describe the storage.
+    run.observer.vtable.barrier(run.observer.ctx, .wipe);
+    try store.write(.cpu1, memmap.mram_base + 4, &.{0x22});
+    const replayed = try run.undo();
+    // Only the newest byte record replays; the barrier holds the boundary,
+    // and the wiped-over record stays below it.
+    try std.testing.expectEqual(@as(usize, 1), replayed);
+    try std.testing.expectEqual(@as(u8, 0x11), store.span(memmap.mram_base + 4, 1).?[0]);
+    const kept = run.slice();
+    try std.testing.expectEqual(@as(usize, 2), kept.len);
+    switch (kept[0]) {
+        .bytes => {},
+        .barrier => return error.TestUnexpectedResult,
+    }
+    switch (kept[1]) {
+        .barrier => {},
+        .bytes => return error.TestUnexpectedResult,
+    }
+}
+
+test "a lost record poisons the trail instead of restoring bytes it never held" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var slots: [2]u64 = .{ 0, 0 };
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    var run = test_Recording.init(failing.allocator(), .{ &slots[0], &slots[1] }, &store);
+    defer run.deinit();
+    run.arm();
+    try store.write(.cpu0, memmap.sram_base + 0x30, &.{0x77});
+    try std.testing.expectEqual(false, run.healthy());
+    try std.testing.expectEqual(@as(usize, 0), run.slice().len);
+}
+
+/// An observer that was on the store before the trail: it counts writes.
+const Counter = struct {
+    writes: usize = 0,
+
+    fn bytes(ctx: *anyopaque, _: test_memory.observer.Write) void {
+        const self: *Counter = @ptrCast(@alignCast(ctx));
+        self.writes += 1;
+    }
+    fn barrier(_: *anyopaque, _: test_memory.observer.Barrier) void {}
+    const vtable: test_memory.observer.Observer.VTable = .{ .bytes = bytes, .barrier = barrier };
+};
+
+test "the trail joins in front of the store's observer, which sees every write, armed or not" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var counter: Counter = .{};
+    const held: test_memory.observer.Observer = .{ .ctx = &counter, .vtable = &Counter.vtable };
+    store.observer = &held;
+    var slots: [2]u64 = .{ 0, 0 };
+    var run = test_recording(&store, &slots);
+
+    run.arm();
+    try store.write(.cpu0, memmap.sram_base, &.{0x11});
+    run.disarm();
+    try store.write(.cpu0, memmap.sram_base, &.{0x22});
+    run.arm();
+    try store.write(.cpu0, memmap.sram_base, &.{0x33});
+    try std.testing.expectEqual(@as(usize, 3), counter.writes);
+    try std.testing.expectEqual(@as(usize, 2), run.slice().len);
+
+    // Leaving gives the slot back to the observer it joined in front of.
+    run.deinit();
+    try std.testing.expectEqual(&held, store.observer.?);
+}
+
+test "an observer that joins above the trail and leaves first hands the head back to the trail" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var below: Counter = .{};
+    const below_observer: test_memory.observer.Observer = .{ .ctx = &below, .vtable = &Counter.vtable };
+    store.observer = &below_observer;
+    var slots: [2]u64 = .{ 0, 0 };
+    var run = test_recording(&store, &slots);
+    defer run.deinit();
+    run.arm();
+
+    // A later observer joins on top, forwarding to the trail, then leaves.
+    const Above = struct {
+        prev: ?*const test_memory.observer.Observer,
+        writes: usize = 0,
+        fn bytes(ctx: *anyopaque, write: test_memory.observer.Write) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.writes += 1;
+            if (self.prev) |prev| prev.bytes(write);
+        }
+        fn barrier(_: *anyopaque, _: test_memory.observer.Barrier) void {}
+        const vtable: test_memory.observer.Observer.VTable = .{ .bytes = bytes, .barrier = barrier };
+    };
+    var above: Above = .{ .prev = store.observer };
+    const above_observer: test_memory.observer.Observer = .{ .ctx = &above, .vtable = &Above.vtable };
+    store.observer = &above_observer;
+    try store.write(.cpu0, memmap.sram_base, &.{0x44});
+    store.observer = above.prev;
+
+    try store.write(.cpu0, memmap.sram_base, &.{0x55});
+    try std.testing.expectEqual(@as(usize, 1), above.writes);
+    try std.testing.expectEqual(@as(usize, 2), run.slice().len);
+    try std.testing.expectEqual(@as(usize, 2), below.writes);
+}

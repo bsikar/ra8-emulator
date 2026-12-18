@@ -23,6 +23,9 @@ const plug = @import("ra8_board").plug;
 const riic_bus = @import("ra8_chip").periph.riic.bus;
 const session_api = @import("../api.zig");
 const spi = @import("ra8_chip").periph.spi;
+const test_ra8_board = @import("ra8_board");
+const test_ra8_chip = @import("ra8_chip");
+const test_ra8_components = @import("ra8_components");
 
 pub const Error = error{NothingFitted};
 
@@ -209,3 +212,245 @@ pub const Plugs = struct {
         };
     }
 };
+
+const test_self = @This();
+
+const test_Board = test_ra8_board.board.Board;
+const test_model = test_ra8_components.model;
+const test_api = session_api;
+const session_plug = test_self;
+const test_Endpoint = test_model.endpoint.Endpoint;
+
+const gauge_at: test_Endpoint = .{ .i2c = .{ .line = .riic, .address = 0x36 } };
+const panel_at: test_Endpoint = .{ .spi = .{ .channel = 1, .select = 0 } };
+const modem_at: test_Endpoint = .{ .uart = .{ .channel = 3 } };
+
+const Rig = struct {
+    arena: std.heap.ArenaAllocator,
+    board: test_Board,
+    plugs: session_plug.Plugs = undefined,
+    session: test_api.Session = .{ .live = undefined },
+    subscription: usize = undefined,
+
+    fn setUp(self: *Rig) !void {
+        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        self.board = test_Board.init(std.testing.allocator);
+        self.plugs = session_plug.Plugs.init(&self.board, self.arena.allocator());
+        self.session.attachPlugs(self.plugs.hook());
+        self.subscription = try self.session.subscribe();
+    }
+
+    fn tearDown(self: *Rig) void {
+        self.board.deinit();
+        self.arena.deinit();
+    }
+
+    fn gaugeAnswers(self: *Rig) bool {
+        return self.board.wire.controller.devices.answering(0x36) != null;
+    }
+
+    fn panelLine(self: *Rig) ?test_ra8_chip.periph.spi.Device {
+        return self.board.spi.channels[1].device;
+    }
+
+    fn modemLine(self: *Rig) ?test_ra8_chip.periph.sci.device.Device {
+        return self.board.serial.channels[3].device;
+    }
+};
+
+test "an unplugged gauge stops acknowledging, and comes back when plugged" {
+    var rig: Rig = .{ .arena = undefined, .board = undefined };
+    try rig.setUp();
+    defer rig.tearDown();
+    try rig.session.plug(.cpu0, gauge_at, "max17048");
+    try std.testing.expect(rig.gaugeAnswers());
+    try rig.session.unplug(.cpu0, gauge_at);
+    try std.testing.expect(!rig.gaugeAnswers());
+    try rig.session.plug(.cpu0, gauge_at, "max17048");
+    try std.testing.expect(rig.gaugeAnswers());
+    var events: [3]test_api.Event = undefined;
+    const got = rig.session.pollEvents(rig.subscription, &events).?;
+    try std.testing.expectEqual(@as(usize, 3), got.count);
+    try std.testing.expectEqual(test_api.Event.Kind.plugged, events[0].kind);
+    try std.testing.expectEqual(test_api.Event.Kind.unplugged, events[1].kind);
+    try std.testing.expectEqual(test_api.Event.Kind.plugged, events[2].kind);
+}
+
+test "an unplugged panel leaves CIPO floating, and a new panel replaces it" {
+    var rig: Rig = .{ .arena = undefined, .board = undefined };
+    try rig.setUp();
+    defer rig.tearDown();
+    try rig.session.plug(.cpu0, panel_at, "eink");
+    const first = rig.panelLine().?.context;
+    try rig.session.unplug(.cpu0, panel_at);
+    const out = rig.panelLine().?;
+    try std.testing.expect(session_plug.floating.holds(out));
+    for (0..4) |_| {
+        try std.testing.expectEqual(@as(u8, 0xFF), out.exchange(0x12));
+    }
+    try rig.session.plug(.cpu0, panel_at, "eink");
+    const back = rig.panelLine().?;
+    try std.testing.expect(!session_plug.floating.holds(back));
+    try std.testing.expect(back.context != first);
+}
+
+test "an unplugged modem leaves the line silent until it is plugged again" {
+    var rig: Rig = .{ .arena = undefined, .board = undefined };
+    try rig.setUp();
+    defer rig.tearDown();
+    try rig.session.plug(.cpu0, modem_at, "modem");
+    try std.testing.expect(rig.modemLine() != null);
+    try rig.session.unplug(.cpu0, modem_at);
+    try std.testing.expect(rig.modemLine() == null);
+    try rig.session.plug(.cpu0, modem_at, "modem");
+    try std.testing.expect(rig.modemLine() != null);
+}
+
+test "an unplugged button lets its pin fall back to its pull state" {
+    var rig: Rig = .{ .arena = undefined, .board = undefined };
+    try rig.setUp();
+    defer rig.tearDown();
+    const plain: test_Endpoint = .{ .gpio = .{ .port = 1, .pin = 6 } };
+    try rig.session.plug(.cpu0, plain, "button");
+    try std.testing.expect(rig.board.pins.pinLevel(1, 6));
+    try rig.session.unplug(.cpu0, plain);
+    try std.testing.expect(!rig.board.pins.pinLevel(1, 6));
+    try std.testing.expectEqual(@as(usize, 0), rig.board.pins.wired.count);
+    const sw1 = test_ra8_board.switches.user[0];
+    const switch_pin: test_Endpoint = .{ .gpio = .{ .port = sw1.port, .pin = sw1.pin } };
+    try rig.session.plug(.cpu0, switch_pin, "button");
+    try rig.session.unplug(.cpu0, switch_pin);
+    try std.testing.expect(rig.board.pins.pinLevel(sw1.port, sw1.pin));
+    try rig.session.plug(.cpu0, plain, "button");
+    try std.testing.expect(rig.board.pins.pinLevel(1, 6));
+    try std.testing.expectEqual(@as(usize, 1), rig.board.pins.wired.count);
+}
+
+test "empty endpoints, taken endpoints, unknown parts and GPIO are refused" {
+    var bare: test_api.Session = .{ .live = undefined };
+    try std.testing.expectError(test_api.Error.NoPlugs, bare.unplug(.cpu0, gauge_at));
+    var rig: Rig = .{ .arena = undefined, .board = undefined };
+    try rig.setUp();
+    defer rig.tearDown();
+    const empty = session_plug.Error.NothingFitted;
+    try std.testing.expectError(empty, rig.session.unplug(.cpu0, gauge_at));
+    try std.testing.expectError(empty, rig.session.unplug(.cpu0, panel_at));
+    try std.testing.expectError(empty, rig.session.unplug(.cpu0, modem_at));
+    try rig.session.plug(.cpu0, panel_at, "eink");
+    try rig.session.unplug(.cpu0, panel_at);
+    try std.testing.expectError(empty, rig.session.unplug(.cpu0, panel_at));
+    try rig.session.plug(.cpu0, modem_at, "modem");
+    try std.testing.expectError(error.ChannelTaken, rig.session.plug(.cpu0, modem_at, "modem"));
+    try std.testing.expectError(error.UnknownModel, rig.session.plug(.cpu0, gauge_at, "nope"));
+    const pin: test_Endpoint = .{ .gpio = .{ .port = 1, .pin = 6 } };
+    try std.testing.expectError(empty, rig.session.unplug(.cpu0, pin));
+    try std.testing.expectError(error.WrongEndpoint, rig.session.plug(.cpu0, gauge_at, "led"));
+    var events: [3]test_api.Event = undefined;
+    try std.testing.expectEqual(@as(usize, 3), rig.session.pollEvents(rig.subscription, &events).?.count);
+}
+
+const test_Board_2 = test_ra8_board.board.Board;
+const test_model_2 = test_ra8_components.model;
+const test_api_2 = session_api;
+const test_session_plug_2 = test_self;
+const test_Endpoint_2 = test_model_2.endpoint.Endpoint;
+const request = test_model_2.request;
+
+const test_gauge_at_2: test_Endpoint_2 = .{ .i2c = .{ .line = .riic, .address = 0x36 } };
+const test_modem_at_2: test_Endpoint_2 = .{ .uart = .{ .channel = 3 } };
+
+const test_Rig_2 = struct {
+    arena: std.heap.ArenaAllocator,
+    board: test_Board_2,
+    plugs: test_session_plug_2.Plugs = undefined,
+    session: test_api_2.Session = undefined,
+
+    fn setUp(self: *test_Rig_2, asks: []const request.Request) void {
+        self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        self.board = test_Board_2.init(std.testing.allocator);
+        self.board.asks.keep(self.arena.allocator(), asks);
+        self.plugs = test_session_plug_2.Plugs.init(&self.board, self.arena.allocator());
+        self.session = .{ .live = undefined };
+        self.session.attachEventClock(.{ .context = self, .nowFn = zero });
+        self.session.attachPlugs(self.plugs.hook());
+    }
+
+    fn zero(_: *anyopaque) u64 {
+        return 0;
+    }
+
+    fn tearDown(self: *test_Rig_2) void {
+        self.board.deinit();
+        self.arena.deinit();
+    }
+
+    fn expectList(self: *test_Rig_2, expected: []const u8) !void {
+        var out: [256]u8 = undefined;
+        try std.testing.expectEqualStrings(expected, try self.plugs.list(&out));
+    }
+};
+
+test "the listing follows plugs and unplugs in the order parts went on" {
+    var rig: test_Rig_2 = undefined;
+    rig.setUp(&.{});
+    defer rig.tearDown();
+    try rig.expectList("");
+    try rig.session.plug(.cpu0, test_gauge_at_2, "max17048");
+    try rig.session.plug(.cpu0, test_modem_at_2, "modem");
+    try rig.expectList("max17048@i2c:riic@0x36\nmodem@uart:sci3\n");
+    try rig.session.unplug(.cpu0, test_gauge_at_2);
+    try rig.expectList("modem@uart:sci3\n");
+    try rig.session.plug(.cpu0, test_gauge_at_2, "max17048");
+    try rig.expectList("modem@uart:sci3\nmax17048@i2c:riic@0x36\n");
+}
+
+test "the run's asks start the listing, and a plug on an ask's endpoint replaces it in place" {
+    var rig: test_Rig_2 = undefined;
+    rig.setUp(&.{ .{ .name = "max17048", .at = test_gauge_at_2 }, .{ .name = "modem", .at = test_modem_at_2 } });
+    defer rig.tearDown();
+    try rig.expectList("max17048@i2c:riic@0x36\nmodem@uart:sci3\n");
+    try rig.session.plug(.cpu0, test_gauge_at_2, "max17048");
+    try rig.session.unplug(.cpu0, test_gauge_at_2);
+    try rig.expectList("modem@uart:sci3\n");
+}
+
+test "each listed line parses back with the --attach parser" {
+    var rig: test_Rig_2 = undefined;
+    rig.setUp(&.{});
+    defer rig.tearDown();
+    try rig.session.plug(.cpu0, test_gauge_at_2, "max17048");
+    try rig.session.plug(.cpu0, test_modem_at_2, "modem");
+    var out: [256]u8 = undefined;
+    var lines = std.mem.tokenizeScalar(u8, try rig.plugs.list(&out), '\n');
+    const first = try request.parse(lines.next().?);
+    try std.testing.expectEqualStrings("max17048", first.name);
+    try std.testing.expectEqual(test_gauge_at_2, first.at);
+    const second = try request.parse(lines.next().?);
+    try std.testing.expectEqual(test_modem_at_2, second.at);
+    try std.testing.expect(lines.next() == null);
+}
+
+test "a buffer too small for the listing says so" {
+    var rig: test_Rig_2 = undefined;
+    rig.setUp(&.{});
+    defer rig.tearDown();
+    try rig.session.plug(.cpu0, test_gauge_at_2, "max17048");
+    var out: [8]u8 = undefined;
+    try std.testing.expectError(error.NoSpaceLeft, rig.plugs.list(&out));
+}
+
+test "an endpoint's text reads back as the same endpoint" {
+    const all = [_]test_Endpoint_2{
+        test_gauge_at_2,
+        .{ .i2c = .{ .line = .touch, .address = 0x6B } },
+        .{ .spi = .{ .channel = 1, .select = 0 } },
+        test_modem_at_2,
+        .{ .gpio = .{ .port = 0xB, .pin = 6 } },
+    };
+    for (all) |at| {
+        var out: [32]u8 = undefined;
+        var stream: std.Io.Writer = .fixed(&out);
+        try at.write(&stream);
+        try std.testing.expectEqual(at, try test_model_2.endpoint.parse(stream.buffered()));
+    }
+}

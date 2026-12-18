@@ -1,4 +1,6 @@
 //! Exact names from the same register/constant namespaces the chip models use.
+const std = @import("std");
+
 const chip = @import("ra8_chip");
 
 const map = chip.core.memmap;
@@ -28,4 +30,16 @@ fn model(comptime T: type, comptime prefix: []const u8, value: u32) ?[]const u8 
         }
     }
     return null;
+}
+
+const test_self = @This();
+
+const test_names = test_self;
+
+test "architectural registers and reset key have exact names" {
+    try std.testing.expectEqualStrings("SCB.aircr", test_names.find(0xE000_ED0C).?);
+    try std.testing.expectEqualStrings("SysTick.rvr", test_names.find(0xE000_E014).?);
+    try std.testing.expectEqualStrings("SCB.VECTKEY", test_names.find(0x5FA).?);
+    try std.testing.expect(test_names.find(0xE000_ED0D) == null);
+    try std.testing.expect(test_names.find(0x1234) == null);
 }

@@ -5,6 +5,7 @@
 //! speed.zig): 0.001x to 1000000x. A factor between thousandths rounds to
 //! the nearest one; one that rounds to zero is refused, not paused, since
 //! pause is Session.pause.
+const std = @import("std");
 
 const debug_session = @import("session.zig");
 const speed = @import("run/run.zig").speed;
@@ -47,4 +48,35 @@ pub fn setRunBudget(session: anytype, core: anytype, instructions: u64) anyerror
     if (instructions == 0) return error.InvalidSpeed;
     try session.select(core);
     session.live.budget = instructions;
+}
+
+const test_self = @This();
+
+const test_Change = test_self.Change;
+
+test "a factor becomes a budget and thousandths" {
+    const quarter = try test_Change.of(0.25, 1_000_000);
+    try std.testing.expectEqual(@as(?u64, 250), quarter.milli);
+    try std.testing.expectEqual(@as(u64, 250_000), quarter.budget);
+    const five = try test_Change.of(5, 1_000_000);
+    try std.testing.expectEqual(@as(?u64, 5000), five.milli);
+    try std.testing.expectEqual(@as(u64, 5_000_000), five.budget);
+    const finest = try test_Change.of(0.001, 100);
+    try std.testing.expectEqual(@as(?u64, 1), finest.milli);
+    try std.testing.expectEqual(@as(u64, 1), finest.budget);
+    try std.testing.expectEqual(@as(?u64, 1235), (try test_Change.of(1.2346, 1)).milli);
+}
+
+test "zero, negative, too fine, too fast and not-a-number are refused" {
+    const refused = [_]f64{ 0, -1, 0.0004, 1_000_001, std.math.nan(f64), std.math.inf(f64) };
+    for (refused) |factor| {
+        try std.testing.expectError(error.InvalidSpeed, test_Change.of(factor, 1_000_000));
+    }
+    _ = try test_Change.of(1_000_000, 1_000_000);
+}
+
+test "max keeps the default budget and asks for no pacer" {
+    const max = try test_Change.of(null, 1_000_000);
+    try std.testing.expectEqual(@as(u64, 1_000_000), max.budget);
+    try std.testing.expectEqual(@as(?u64, null), max.milli);
 }

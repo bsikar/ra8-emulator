@@ -88,3 +88,61 @@ fn panel(x: i64, y: i64) Error!Point {
     if (x < 0 or x > limit or y < 0 or y > limit) return error.InvalidWidgetRect;
     return .{ .x = @intCast(x), .y = @intCast(y) };
 }
+
+const test_self = @This();
+
+const tap_part = test_self;
+
+fn record(name: []const u8, state: []const u8, rect: widget_tree.Rect) widget_tree.Widget {
+    var widget: widget_tree.Widget = .{ .name = @splat(0), .kind = @splat(0), .state = @splat(0), .rect = rect };
+    @memcpy(widget.name[0..name.len], name);
+    @memcpy(widget.state[0..state.len], state);
+    return widget;
+}
+
+const test_bar = record("tabs", "sel=1 n=4", .{ .x = 0, .y = 1300, .w = 1072, .h = 100 });
+const test_list = record("apps", "n=5 h=120", .{ .x = 40, .y = 200, .w = 1000, .h = 600 });
+const test_pager = record("pager", "page=2", .{ .x = 0, .y = 1380, .w = 1072, .h = 60 });
+
+fn expectPoint(expected: tap_part.Point, widget: *const widget_tree.Widget, part: tap_part.Part) !void {
+    try std.testing.expectEqual(expected, try tap_part.aim(widget, part));
+}
+
+test "centre and cells split the published width by n" {
+    try expectPoint(.{ .x = 536, .y = 1350 }, &test_bar, .centre);
+    try expectPoint(.{ .x = 134, .y = 1350 }, &test_bar, .{ .cell = 0 });
+    try expectPoint(.{ .x = 938, .y = 1350 }, &test_bar, .{ .cell = 3 });
+    try std.testing.expectError(error.NoSuchPart, tap_part.aim(&test_bar, .{ .cell = 4 }));
+}
+
+test "rows step by the published row height from the top" {
+    try expectPoint(.{ .x = 540, .y = 260 }, &test_list, .{ .row = 0 });
+    try expectPoint(.{ .x = 540, .y = 740 }, &test_list, .{ .row = 4 });
+    try std.testing.expectError(error.NoSuchPart, tap_part.aim(&test_list, .{ .row = 5 }));
+    try std.testing.expectError(error.BadPart, tap_part.aim(&test_bar, .{ .row = 0 }));
+}
+
+test "pager controls are the outer thirds and at is a percentage of the rect" {
+    try expectPoint(.{ .x = 178, .y = 1410 }, &test_pager, .previous);
+    try expectPoint(.{ .x = 893, .y = 1410 }, &test_pager, .next);
+    try expectPoint(.{ .x = 40, .y = 200 }, &test_list, .{ .at = .{ .x_pct = 0, .y_pct = 0 } });
+    try expectPoint(.{ .x = 290, .y = 650 }, &test_list, .{ .at = .{ .x_pct = 25, .y_pct = 75 } });
+    try std.testing.expectError(error.BadPart, tap_part.aim(&test_list, .{ .at = .{ .x_pct = 101, .y_pct = 0 } }));
+}
+
+test "a state without n, an empty rect and an off-panel point are refused" {
+    try std.testing.expectError(error.BadPart, tap_part.aim(&test_pager, .{ .cell = 0 }));
+    const zero = record("z", "n=0", .{ .x = 0, .y = 0, .w = 10, .h = 10 });
+    try std.testing.expectError(error.BadPart, tap_part.aim(&zero, .{ .cell = 0 }));
+    const empty = record("e", "", .{ .x = 0, .y = 0, .w = 0, .h = 10 });
+    try std.testing.expectError(error.InvalidWidgetRect, tap_part.aim(&empty, .centre));
+    const off = record("o", "", .{ .x = -50, .y = 0, .w = 20, .h = 10 });
+    try std.testing.expectError(error.InvalidWidgetRect, tap_part.aim(&off, .centre));
+}
+
+test "find wants exactly one widget with the name" {
+    const tree = [_]widget_tree.Widget{ test_bar, test_list, test_bar };
+    try std.testing.expectEqual(&tree[1], try tap_part.find(&tree, "apps"));
+    try std.testing.expectError(error.AmbiguousWidget, tap_part.find(&tree, "tabs"));
+    try std.testing.expectError(error.WidgetNotFound, tap_part.find(&tree, "pager"));
+}

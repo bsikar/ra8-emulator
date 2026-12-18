@@ -4,6 +4,7 @@ const std = @import("std");
 const dirty = @import("dirty_pages.zig");
 const manifest = @import("manifest.zig");
 const position = @import("position.zig");
+const touched_pages = @import("touched_pages.zig");
 
 pub const Kind = enum { data, manifest, touched };
 
@@ -64,4 +65,94 @@ fn sameTouched(old: []const u8, incoming: []const u8) !void {
         at = end;
     }
     if (at != old.len) return error.ObjectConflict;
+}
+
+const test_self = @This();
+
+const test_reuse = test_self;
+const test_touched = touched_pages;
+const test_gpa = std.testing.allocator;
+
+test "immutable objects require every byte including length" {
+    try test_reuse.validate(test_gpa, .data, "", "");
+    try test_reuse.validate(test_gpa, .data, "complete", "complete");
+    try std.testing.expectError(error.ObjectConflict, test_reuse.validate(test_gpa, .data, "co", "complete"));
+    try std.testing.expectError(error.ObjectConflict, test_reuse.validate(test_gpa, .data, "Complete", "complete"));
+    try std.testing.expectError(error.ObjectConflict, test_reuse.validate(test_gpa, .data, "complete!", "complete"));
+}
+
+fn manifestBytes(id: u32, round: u64) ![]u8 {
+    const pos: position.Position = .{ .r = round };
+    var pages = [_]manifest.PageRef{.{ .space = .cpu0_sram, .page_index = 0, .object = .compute("page") }};
+    const value: manifest.Manifest = .{
+        .position = pos,
+        .checkpoint_id = id,
+        .pages = &pages,
+        .blobs = &.{},
+        .root_hash = manifest.computeMerkleRoot(pos, id, null, &pages, &.{}),
+    };
+    var out: std.Io.Writer.Allocating = try .initCapacity(test_gpa, 256);
+    defer out.deinit();
+    try manifest.encode(&value, &out.writer);
+    return test_gpa.dupe(u8, out.written());
+}
+
+test "manifest aliases permit checkpoint IDs while verifying state and integrity" {
+    const a = try manifestBytes(1, 4);
+    defer test_gpa.free(a);
+    const b = try manifestBytes(2, 4);
+    defer test_gpa.free(b);
+    const other = try manifestBytes(3, 5);
+    defer test_gpa.free(other);
+    try test_reuse.validate(test_gpa, .manifest, a, a);
+    try test_reuse.validate(test_gpa, .manifest, a, b);
+    try std.testing.expectError(error.ObjectConflict, test_reuse.validate(test_gpa, .manifest, a, other));
+    try std.testing.expectError(error.ObjectConflict, test_reuse.validate(test_gpa, .manifest, a[0 .. a.len - 1], b));
+    a[a.len - 1] ^= 1;
+    try std.testing.expectError(error.BadCrc, test_reuse.validate(test_gpa, .manifest, a, b));
+    try std.testing.expectError(error.BadCrc, test_reuse.validate(test_gpa, .manifest, a, a));
+}
+
+fn touchedBytes(since: u32, words: []const u64) ![]u8 {
+    var value: test_touched.Touched = .{ .allocator = test_gpa, .since = since, .masks = @splat(&.{}) };
+    value.masks[0] = @constCast(words);
+    var out: std.Io.Writer.Allocating = try .initCapacity(test_gpa, 256);
+    defer out.deinit();
+    try value.encode(&out.writer);
+    return test_gpa.dupe(u8, out.written());
+}
+
+test "touched aliases retain first-writer intervals and reject malformed or conflicting masks" {
+    const a = try touchedBytes(0, &.{1});
+    defer test_gpa.free(a);
+    const later = try touchedBytes(1, &.{0});
+    defer test_gpa.free(later);
+    const conflict = try touchedBytes(0, &.{0});
+    defer test_gpa.free(conflict);
+    try test_reuse.validate(test_gpa, .touched, a, a);
+    try test_reuse.validate(test_gpa, .touched, a, later);
+    try std.testing.expectError(error.ObjectConflict, test_reuse.validate(test_gpa, .touched, a, conflict));
+    try std.testing.expectError(
+        error.ObjectConflict,
+        test_reuse.validate(test_gpa, .touched, a[0 .. a.len - 1], later),
+    );
+    std.mem.writeInt(u32, a[4..8], std.math.maxInt(u32), .little);
+    try std.testing.expectError(error.ObjectConflict, test_reuse.validate(test_gpa, .touched, a, later));
+    try std.testing.expectError(error.ObjectConflict, test_reuse.validate(test_gpa, .touched, a, a));
+}
+
+test "metadata shape checks reject trailing bytes and impossible counts before allocation" {
+    const original = try manifestBytes(1, 4);
+    defer test_gpa.free(original);
+    const extra = try std.mem.concat(test_gpa, u8, &.{ original, "x" });
+    defer test_gpa.free(extra);
+    try std.testing.expectError(error.ObjectConflict, test_reuse.validate(test_gpa, .manifest, extra, extra));
+    const count_at = manifest.magic.len + 4 + position.encoded_len + 5;
+    std.mem.writeInt(u32, original[count_at..][0..4], std.math.maxInt(u32), .little);
+    try std.testing.expectError(error.ObjectConflict, test_reuse.validate(test_gpa, .manifest, original, original));
+    const t = try touchedBytes(0, &.{1});
+    defer test_gpa.free(t);
+    const t_extra = try std.mem.concat(test_gpa, u8, &.{ t, "x" });
+    defer test_gpa.free(t_extra);
+    try std.testing.expectError(error.ObjectConflict, test_reuse.validate(test_gpa, .touched, t_extra, t_extra));
 }

@@ -8,6 +8,7 @@
 //! or SFSR is an event too (slice 2b, src/session/run/soak/fault.zig), and so
 //! is a watched stack canary or heap guard word that changed (RA8EMU-619,
 //! src/session/run/soak/watch.zig).
+const std = @import("std");
 
 const Calendar = @import("ra8_chip").periph.rtc.clock.Calendar;
 pub const fault = @import("fault.zig");
@@ -115,3 +116,70 @@ pub const Soak = struct {
         try out.print("\n", .{});
     }
 };
+
+const test_self = @This();
+
+const test_soak = test_self;
+
+test "an unarmed soak ignores events and prints nothing" {
+    var state = test_soak.Soak{};
+    state.note(.watchdog_reset, 5);
+    try std.testing.expect(!state.ended());
+    var buffer: [96]u8 = undefined;
+    var stream: std.Io.Writer = .fixed(&buffer);
+    try state.line(&stream);
+    try std.testing.expectEqualStrings("", stream.buffered());
+}
+
+test "an armed soak keeps its first event and ends the run on it" {
+    var state = test_soak.Soak{ .armed = true };
+    try std.testing.expect(!state.ended());
+    state.note(.iwdt_reset, 3_600_000_000_123);
+    state.note(.watchdog_reset, 3_700_000_000_000);
+    try std.testing.expect(state.ended());
+    try std.testing.expectEqual(test_soak.Kind.iwdt_reset, state.event.?.kind);
+    var buffer: [96]u8 = undefined;
+    var stream: std.Io.Writer = .fixed(&buffer);
+    try state.line(&stream);
+    try std.testing.expectEqualStrings(
+        "soak: stopped on watchdog reset (IWDT) at 3600.000000123 s virtual, core 0\n",
+        stream.buffered(),
+    );
+}
+
+test "an armed soak with nothing to report says so" {
+    const state = test_soak.Soak{ .armed = true };
+    var buffer: [96]u8 = undefined;
+    var stream: std.Io.Writer = .fixed(&buffer);
+    try state.line(&stream);
+    try std.testing.expectEqualStrings("soak: no events\n", stream.buffered());
+}
+
+test "a placed event names the PC it stopped on and the RTC date" {
+    var state = test_soak.Soak{ .armed = true };
+    state.place(0x1234, null);
+    try std.testing.expect(state.event == null);
+    state.note(.watchdog_reset, 2 * 3600 * 1_000_000_000);
+    state.place(0x0200_0F3A, .{ .second = 5, .minute = 4, .hour = 3, .day = 29, .month = 2, .year = 28 });
+    var buffer: [160]u8 = undefined;
+    var stream: std.Io.Writer = .fixed(&buffer);
+    try state.line(&stream);
+    try std.testing.expectEqualStrings(
+        "soak: stopped on watchdog reset (WDT) at 7200.000000000 s virtual, " ++
+            "core 0, pc 0x02000F3A, rtc 2028-02-29 03:04:05\n",
+        stream.buffered(),
+    );
+    stream.end = 0;
+    state.place(0x10, null);
+    try state.line(&stream);
+    try std.testing.expectEqualStrings(
+        "soak: stopped on watchdog reset (WDT) at 7200.000000000 s virtual, core 0, pc 0x00000010\n",
+        stream.buffered(),
+    );
+}
+
+test {
+    _ = fault;
+    _ = threads;
+    _ = watch;
+}

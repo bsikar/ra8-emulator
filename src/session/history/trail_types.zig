@@ -79,3 +79,20 @@ pub const PartRestore = struct {
     ctx: *anyopaque,
     raw: *const fn (ctx: *anyopaque, address: u32, bytes: []const u8) void,
 };
+
+const test_self = @This();
+
+const types = test_self;
+
+test "a byte record frees the pre-image it owns" {
+    const gpa = std.testing.allocator;
+    var record: types.Bytes = .{
+        .base = 0x2000_0000,
+        .offset = 4,
+        .initiator = .cpu0,
+        .source = .{ .core = .{ .core = .cpu0, .slots = 1 } },
+        .part = null,
+        .pre = try gpa.dupe(u8, &.{ 1, 2, 3 }),
+    };
+    record.deinit(gpa);
+}

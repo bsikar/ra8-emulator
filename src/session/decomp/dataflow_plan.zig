@@ -6,6 +6,7 @@ const bus = @import("ra8_chip").core.cpu.bus;
 const cfg_mod = @import("cfg.zig");
 const effects = @import("effects.zig");
 const it_state = @import("ra8_chip").core.cpu.it_state;
+const test_decomp = @import("decomp.zig");
 const value = @import("value.zig");
 
 pub const DefId = u32;
@@ -342,4 +343,24 @@ pub fn advanceIt(cur_it: *it_state.Itstate, group: []const u8, hw1: u16, was_in_
     } else if (was_in_it) {
         cur_it.* = it_state.advance(cur_it.*);
     }
+}
+
+const decomp = test_decomp;
+
+test "SpillCache forwards exact and masked constant slots and invalidates overlaps" {
+    var spills: decomp.dataflow_plan.SpillCache = .{};
+    spills.put(-10, 2, .{ .constant = 0x1234_ABCD });
+    const hit = spills.get(-10, 2, false) orelse return error.MissingSpill;
+    try std.testing.expectEqual(decomp.value.Value{ .constant = 0xABCD }, hit);
+
+    const signed_hit = spills.get(-10, 2, true) orelse return error.MissingSigned;
+    try std.testing.expectEqual(decomp.value.Value{ .constant = 0xFFFF_ABCD }, signed_hit);
+
+    // Overlapping word store at -12..(-8) invalidates [-10..(-8))
+    spills.put(-12, 4, .{ .constant = 0x42 });
+    try std.testing.expect(spills.get(-10, 2, false) == null);
+    try std.testing.expectEqual(decomp.value.Value{ .constant = 0x42 }, spills.get(-12, 4, false).?);
+
+    spills.clear();
+    try std.testing.expect(spills.get(-12, 4, false) == null);
 }

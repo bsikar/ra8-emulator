@@ -106,7 +106,3 @@ test "a break on a function's entry moves past the prologue, or is refused befor
     try std.testing.expectEqual(@as(?u32, 0x1002), session_source.settle(s, 0x1002, function, 4));
     try std.testing.expectEqual(@as(?u32, 0x1000), session_source.settle(s, 0x1000, null, 1));
 }
-
-test {
-    _ = @import("../info_test.zig");
-}

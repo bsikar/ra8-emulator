@@ -397,3 +397,9 @@ fn bindSnapshot(state: *State, allocator: std.mem.Allocator, io: std.Io, options
     };
     state.nv_mram = .init(allocator, io, options.state_dir, options.nv_mram_name, options.files);
 }
+
+test {
+    _ = txm_debug;
+    _ = txm_modules;
+    _ = txm_publish;
+}

@@ -15,3 +15,11 @@ pub const rtc = @import("rtc.zig");
 pub const schedule = @import("schedule.zig");
 pub const speed = @import("speed.zig");
 pub const state = @import("state.zig");
+
+test {
+    _ = boundary;
+    _ = camera;
+    _ = events;
+    _ = plug;
+    _ = state;
+}
