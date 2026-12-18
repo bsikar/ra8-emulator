@@ -36,8 +36,12 @@
 //! in progress and no page in reach gives its duration, so gating is
 //! instantaneous here and PDCSF always settles to 0. A driver polling it makes
 //! progress; one timing it would not learn anything true.
+const std = @import("std");
+
 const periph = @import("registry.zig");
 const prcr = @import("prcr.zig");
+
+const chip_root = @import("../root.zig");
 
 /// Every domain register is one byte wide.
 pub const win_span: u32 = 0x1;
@@ -184,4 +188,151 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Pdctr = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const pdctr = @This();
+
+const test_prcr = chip_root.periph.prcr;
+
+const reg = pdctr.Domain.graphics.base();
+
+/// A protection model with PRC1 already unlocked, which is what a driver does
+/// before it touches this register.
+fn unlockedGuard() test_prcr.Prcr {
+    var t_guard = test_prcr.Prcr.init();
+    t_guard.write(test_prcr.win_base, 2, test_prcr.unlockWord(pdctr.guard));
+    return t_guard;
+}
+
+test "the domain is gated off at reset and reads its documented value" {
+    const t_guard = test_prcr.Prcr.init();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    try std.testing.expectEqual(@as(u32, 0x81), unit.read(reg, 1));
+    try std.testing.expect(!unit.powered());
+    try std.testing.expect(unit.quiet());
+}
+
+test "PDDE is inverted: writing zero powers the domain on" {
+    const t_guard = unlockedGuard();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    unit.write(reg, 1, 0);
+    try std.testing.expect(unit.powered());
+    try std.testing.expectEqual(@as(u32, 1), unit.power_ons);
+}
+
+test "writing PDDE set leaves the domain gated off" {
+    const t_guard = unlockedGuard();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    unit.write(reg, 1, pdctr.field.pdde);
+    try std.testing.expect(!unit.powered());
+    try std.testing.expectEqual(@as(u32, 0), unit.power_ons);
+    // It was already off, so nothing was switched off by this write.
+    try std.testing.expectEqual(@as(u32, 0), unit.power_offs);
+}
+
+test "powering the domain back off after it came up is counted" {
+    const t_guard = unlockedGuard();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    unit.write(reg, 1, 0);
+    unit.write(reg, 1, pdctr.field.pdde);
+    try std.testing.expect(!unit.powered());
+    try std.testing.expectEqual(@as(u32, 1), unit.power_ons);
+    try std.testing.expectEqual(@as(u32, 1), unit.power_offs);
+}
+
+test "a write with PRC1 locked is dropped and the domain stays dark" {
+    const t_guard = test_prcr.Prcr.init();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    unit.write(reg, 1, 0);
+    try std.testing.expect(!unit.powered());
+    try std.testing.expectEqual(@as(u32, 1), unit.dropped_locked);
+    try std.testing.expectEqual(@as(u32, 0x81), unit.read(reg, 1));
+}
+
+test "unlocking a different group does not open this register" {
+    var t_guard = test_prcr.Prcr.init();
+    t_guard.write(test_prcr.win_base, 2, test_prcr.unlockWord(test_prcr.group.cgc));
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    unit.write(reg, 1, 0);
+    try std.testing.expect(!unit.powered());
+    try std.testing.expectEqual(@as(u32, 1), unit.dropped_locked);
+}
+
+test "a dropped write is silent: no fault, no status flag, old value stands" {
+    const t_guard = test_prcr.Prcr.init();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    const before = unit.read(reg, 1);
+    unit.write(reg, 1, 0);
+    try std.testing.expectEqual(before, unit.read(reg, 1));
+}
+
+test "PDCSF settles immediately so a driver polling it makes progress" {
+    const t_guard = unlockedGuard();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    unit.write(reg, 1, 0);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg, 1) & pdctr.field.pdcsf);
+    unit.write(reg, 1, pdctr.field.pdde);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg, 1) & pdctr.field.pdcsf);
+}
+
+test "PDPGSF follows PDDE, which is the gate state a driver checks" {
+    const t_guard = unlockedGuard();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    unit.write(reg, 1, 0);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg, 1) & pdctr.field.pdpgsf);
+    unit.write(reg, 1, pdctr.field.pdde);
+    try std.testing.expectEqual(@as(u32, pdctr.field.pdpgsf), unit.read(reg, 1) & pdctr.field.pdpgsf);
+}
+
+test "the reserved bits of a write are not retained" {
+    const t_guard = unlockedGuard();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    unit.write(reg, 1, 0x3E);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg, 1));
+}
+
+test "a read is a read whatever width asks for it" {
+    const t_guard = test_prcr.Prcr.init();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    try std.testing.expectEqual(@as(u32, 0x81), unit.read(reg, 1));
+    try std.testing.expectEqual(@as(u32, 0x81), unit.read(reg, 2));
+    try std.testing.expectEqual(@as(u32, 0x81), unit.read(reg, 4));
+}
+
+test "the block claims exactly the one byte PDCTRGD occupies" {
+    const t_guard = test_prcr.Prcr.init();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    const claimed = unit.block();
+    try std.testing.expectEqual(@as(u32, 0x4001_E110), claimed.base);
+    try std.testing.expectEqual(@as(u32, 1), claimed.size);
+    try std.testing.expect(claimed.covers(0x4001_E110));
+    try std.testing.expect(!claimed.covers(0x4001_E111));
+}
+
+test "the block answers the bus with the same value the model holds" {
+    const t_guard = unlockedGuard();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    const claimed = unit.block();
+    claimed.writeFn(claimed.context, reg, 1, 0);
+    try std.testing.expectEqual(@as(u32, 0), claimed.readFn(claimed.context, reg, 1));
+    try std.testing.expect(unit.powered());
+}
+
+test "a firmware that never writes the register leaves the domain gated" {
+    const t_guard = unlockedGuard();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    try std.testing.expect(!unit.powered());
+    try std.testing.expect(unit.quiet());
+}
+
+test "relocking PRC1 after powering on does not gate the domain again" {
+    var t_guard = unlockedGuard();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    unit.write(reg, 1, 0);
+    t_guard.write(test_prcr.win_base, 2, test_prcr.unlockWord(0));
+    try std.testing.expect(unit.powered());
+    // The next write is the one that is refused, not the state already set.
+    unit.write(reg, 1, pdctr.field.pdde);
+    try std.testing.expect(unit.powered());
+    try std.testing.expectEqual(@as(u32, 1), unit.dropped_locked);
 }

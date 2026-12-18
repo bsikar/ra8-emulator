@@ -7,6 +7,8 @@ const float = @import("../float.zig");
 const Out = @import("../vectors.zig").Out;
 const vector = @import("../../../conformance/vector.zig");
 
+const chip_root = @import("../../../../../root.zig");
+
 pub const Op = enum { add, sub, mul, fma, fmas, cmp };
 
 pub const Operands = struct {
@@ -112,3 +114,28 @@ pub const claimed = [_][]const u8{
 };
 
 pub const covered = vector.encodingsOf(Operands, Out, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const float_scalar = chip_root.core.cpu.mve.float.scalar;
+
+const test_vectors = @This();
+
+const test_Out = chip_root.core.cpu.mve.float.vectors.Out;
+
+fn run(in: test_vectors.Operands) test_Out {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const q: u128 = switch (in.op) {
+        .add => float_scalar.binary(in.d, in.n, in.rm, in.size, .add, in.mask, &fpscr),
+        .sub => float_scalar.binary(in.d, in.n, in.rm, in.size, .sub, in.mask, &fpscr),
+        .mul => float_scalar.binary(in.d, in.n, in.rm, in.size, .mul, in.mask, &fpscr),
+        .fma => float_scalar.fused(in.d, in.n, in.rm, in.size, .fma, in.mask, &fpscr),
+        .fmas => float_scalar.fused(in.d, in.n, in.rm, in.size, .fmas, in.mask, &fpscr),
+        .cmp => float_scalar.compare(in.n, in.rm, in.size, in.cond, in.mask, &fpscr),
+    };
+    return .{ .q = q, .flags = chip_root.core.cpu.fpu.case.flagsOf(fpscr) };
+}
+
+test "MVE floating-point by-scalar forms match the pseudocode" {
+    try test_vector.expectAll(test_vectors.Operands, test_Out, run, &test_vectors.vectors);
+}

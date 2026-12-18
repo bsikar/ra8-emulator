@@ -2,12 +2,16 @@
 //! src/chip/core/cpu/mve/int/shift/shift.zig, worked from their pseudocode in the Arm ARM (DDI0553).
 //! The insert vectors include the shifts at each end of the range, where
 //! VSRI keeps Qd whole and VSLI copies Qm whole.
+const std = @import("std");
+
 const int = @import("../int.zig");
 const qreg = @import("../../qreg.zig");
 const shift_vectors = @import("../shift/vectors.zig");
 const vector = @import("../../../conformance/vector.zig");
 
-pub const InsertCase = struct { d: u128, m: u128, size: qreg.Size, n: u6, right: bool };
+const chip_root = @import("../../../../../root.zig");
+
+const InsertCase = struct { d: u128, m: u128, size: qreg.Size, n: u6, right: bool };
 
 const VInsert = vector.Vector(InsertCase, u128);
 const VImm = vector.Vector(shift_vectors.ImmCase, int.Sat);
@@ -67,7 +71,7 @@ pub const inserts = [_]VInsert{
     },
 };
 
-pub const qshlu = [_]VImm{
+const qshlu = [_]VImm{
     .{
         .encoding = "VQSHLU T1",
         .name = "s8 #1",
@@ -118,3 +122,35 @@ pub const claimed = [_][]const u8{ "VSRI T1", "VSLI T1", "VQSHLU T1" };
 
 pub const covered = vector.encodingsOf(InsertCase, u128, &inserts) ++
     vector.encodingsOf(shift_vectors.ImmCase, int.Sat, &qshlu);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_int = chip_root.core.cpu.mve.int;
+
+const insert = chip_root.core.cpu.mve.int.insert;
+
+const test_shift = chip_root.core.cpu.mve.int.shift;
+
+const test_shift_vectors = chip_root.core.cpu.mve.int.shift.vectors;
+
+const vectors = @This();
+
+fn byInsert(in: vectors.InsertCase) u128 {
+    return if (in.right) insert.sri(in.d, in.m, in.size, in.n) else insert.sli(in.d, in.m, in.size, in.n);
+}
+
+fn byImmediate(in: test_shift_vectors.ImmCase) test_int.Sat {
+    return test_shift.byImmediate(in.a, in.shift, in.size, in.mode);
+}
+
+test "VSRI and VSLI match the pseudocode" {
+    try test_vector.expectAll(vectors.InsertCase, u128, byInsert, &vectors.inserts);
+}
+
+test "VQSHLU matches the pseudocode" {
+    try test_vector.expectAll(test_shift_vectors.ImmCase, test_int.Sat, byImmediate, &vectors.qshlu);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(vectors.inserts.len + vectors.qshlu.len, vectors.covered.len);
+}

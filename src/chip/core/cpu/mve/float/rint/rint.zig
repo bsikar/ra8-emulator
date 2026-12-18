@@ -7,7 +7,11 @@
 //! DO_1OP_FP, a lane is computed when any of its bytes is predicated, its
 //! flags count only when its first byte is, and the result is merged under
 //! the mask.
+const std = @import("std");
+
 const fpu = @import("../../../fpu/all.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 const Fpscr = fpu.fpscr.Fpscr;
 const Rounding = fpu.rounding.Rounding;
@@ -58,4 +62,28 @@ pub fn rint(d: u128, m: u128, size: float.Size, kind: Kind, mask: u16, fpscr: *F
         if (lane_mask & 1 == 1) float.accumulate(fpscr, work);
     }
     return predicate.merge(d, out, mask);
+}
+
+const float_rint = @This();
+
+test "each kind names its rounding" {
+    try std.testing.expectEqual(chip_root.core.cpu.fpu.rounding.Rounding.ties_away, float_rint.Kind.a.rounding());
+    try std.testing.expectEqual(chip_root.core.cpu.fpu.rounding.Rounding.nearest, float_rint.Kind.x.rounding());
+    try std.testing.expectEqual(chip_root.core.cpu.fpu.rounding.Rounding.zero, float_rint.Kind.z.rounding());
+}
+
+test "a lane whose first byte is not predicated raises no flags" {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const half: u128 = 0x3FC00000;
+    try std.testing.expectEqual(@as(u128, 0x4000FFFF), float_rint.rint(0xFFFFFFFF, half, .word, .x, 0x000C, &fpscr));
+    try std.testing.expectEqual(@as(u1, 0), fpscr.ixc);
+}
+
+test "the RMode in FPSCR does not change VRINTX" {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{ .rmode = .zero };
+    try std.testing.expectEqual(@as(u128, 0x40000000), float_rint.rint(0, 0x3FC00000, .word, .x, 0xFFFF, &fpscr));
+}
+
+test {
+    _ = vectors;
 }

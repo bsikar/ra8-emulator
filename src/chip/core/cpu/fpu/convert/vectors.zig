@@ -4,8 +4,12 @@
 //! mode. They cover exact widening (denormals included), NaN payloads in
 //! both directions, DN, FZ on either side, and narrowing that rounds,
 //! overflows and underflows.
+const std = @import("std");
+
 const case = @import("../case.zig");
 const vector = @import("../../conformance/vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const f = case.flag;
 
@@ -186,3 +190,39 @@ pub const claimed = [_][]const u8{
 
 pub const covered = vector.encodingsOf(case.Unary(u32), case.Result(u64), &widen) ++
     vector.encodingsOf(case.Unary(u64), case.Result(u32), &narrow);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const fpu = chip_root.core.cpu.fpu;
+
+const test_case = fpu.case;
+
+const vectors = fpu.convert.vectors;
+
+const single = fpu.format.single;
+
+const double = fpu.format.double;
+
+fn test_widen(in: test_case.Unary(u32)) test_case.Result(u64) {
+    var fpscr = in.fpscr();
+    const bits = fpu.convert.convert(single, double, in.a, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn test_narrow(in: test_case.Unary(u64)) test_case.Result(u32) {
+    var fpscr = in.fpscr();
+    const bits = fpu.convert.convert(double, single, in.a, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+test "VCVT.F64.F32 matches FPConvert" {
+    try test_vector.expectAll(test_case.Unary(u32), test_case.Result(u64), test_widen, &vectors.widen);
+}
+
+test "VCVT.F32.F64 matches FPConvert" {
+    try test_vector.expectAll(test_case.Unary(u64), test_case.Result(u32), test_narrow, &vectors.narrow);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(vectors.widen.len + vectors.narrow.len, vectors.covered.len);
+}

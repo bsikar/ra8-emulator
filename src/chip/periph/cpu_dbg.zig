@@ -5,6 +5,8 @@
 //! Clearing DBGAUTH0 enable bits sets RO SWDBG [31] so software-initiated
 //! debug lockdown reads back deterministically without real JTAG silicon.
 
+const std = @import("std");
+
 const lanes = @import("lanes.zig");
 const periph = @import("registry.zig");
 
@@ -18,7 +20,7 @@ pub const regs = struct {
     pub const alctrl: u32 = 0x100;
 };
 
-pub const dbgstr_bits = struct {
+const dbgstr_bits = struct {
     pub const cdbgpwrupreq: u32 = 1 << 28;
     pub const cdbgpwrupack: u32 = 1 << 29;
 };
@@ -33,7 +35,7 @@ pub const dbgauth0_bits = struct {
     pub const all_enables: u32 = dbgen0 | dbgen1 | niden0 | niden1 | deviceen;
 };
 
-pub const alctrl_bits = struct {
+const alctrl_bits = struct {
     pub const al_mask: u32 = 0x0000_00FF;
     pub const failcnt_mask: u32 = 0xC000_0000;
     pub const al0: u32 = 0x00;
@@ -105,4 +107,41 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Unit = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const cpu_dbg = @This();
+
+fn at(offset: u32) u32 {
+    return cpu_dbg.win_base + offset;
+}
+
+test "CPU_DBG starts with debug ports open, AL2 auth, and quiet status" {
+    const unit = cpu_dbg.Unit{};
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at(cpu_dbg.regs.dbgstr), 4));
+    try std.testing.expectEqual(cpu_dbg.dbgauth0_bits.all_enables, unit.read(at(cpu_dbg.regs.dbgauth0), 4));
+    try std.testing.expectEqual(cpu_dbg.alctrl_bits.al2, unit.read(at(cpu_dbg.regs.alctrl), 4));
+}
+
+test "clearing DBGAUTH0 locks debug enables and raises SWDBG bit 31" {
+    var unit = cpu_dbg.Unit{};
+    unit.write(at(cpu_dbg.regs.dbgauth0), 4, 0);
+    const val = unit.read(at(cpu_dbg.regs.dbgauth0), 4);
+    try std.testing.expectEqual(@as(u32, 0), val & cpu_dbg.dbgauth0_bits.all_enables);
+    try std.testing.expect((val & cpu_dbg.dbgauth0_bits.swdbg) != 0);
+    try std.testing.expectEqual(@as(u32, 1), unit.lockdown_writes);
+    try std.testing.expect(!unit.quiet());
+}
+
+test "ALCTRL accepts authentication level and fail count bits while DBGSTR stays RO" {
+    var unit = cpu_dbg.Unit{ .dbgstr = cpu_dbg.dbgstr_bits.cdbgpwrupreq | cpu_dbg.dbgstr_bits.cdbgpwrupack };
+    unit.write(at(cpu_dbg.regs.dbgstr), 4, 0);
+    try std.testing.expectEqual(
+        cpu_dbg.dbgstr_bits.cdbgpwrupreq | cpu_dbg.dbgstr_bits.cdbgpwrupack,
+        unit.read(at(cpu_dbg.regs.dbgstr), 4),
+    );
+    unit.write(at(cpu_dbg.regs.alctrl), 4, cpu_dbg.alctrl_bits.al0 | (2 << 30) | 0x00FF_0000);
+    try std.testing.expectEqual(cpu_dbg.alctrl_bits.al0 | (2 << 30), unit.read(at(cpu_dbg.regs.alctrl), 4));
+    unit.write(at(cpu_dbg.regs.dbgstopcr), 4, 0x0000_0003);
+    try std.testing.expectEqual(@as(u32, 0x0000_0003), unit.read(at(cpu_dbg.regs.dbgstopcr), 4));
 }

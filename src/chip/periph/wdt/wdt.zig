@@ -9,6 +9,10 @@
 //! (Ch 27.3.2; write_once.zig), including WDTCSTPR's sleep-stop policy.
 //! WDTRCR retains unimplemented bits, and odd-byte accesses above the 8-bit
 //! controls retain the model's existing narrow-access behavior.
+const std = @import("std");
+
+const chip_root = @import("../../root.zig");
+
 pub const clock = @import("clock.zig");
 const event_queue = @import("../time/event_queue.zig");
 const periph = @import("../registry.zig");
@@ -358,4 +362,407 @@ pub fn controlWord(tops: u2, cks: u4, rpss: u2, rpes: u2) u16 {
         (@as(u16, cks) << control.cks_shift) |
         (@as(u16, rpes) << control.rpes_shift) |
         (@as(u16, rpss) << control.rpss_shift);
+}
+
+const test_wdt = @This();
+
+const test_periph = chip_root.periph.registry;
+
+/// A watchdog with the shortest timeout and a window that is open from the
+/// reload, which is what a firmware that does not care about the window sets.
+fn openWindow() test_wdt.Wdt {
+    var unit = test_wdt.Wdt.init();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 0, 3, 3));
+    return unit;
+}
+
+fn test_refresh(unit: *test_wdt.Wdt) void {
+    unit.write(test_wdt.win_base + test_wdt.off.wdtrr, 1, test_wdt.refresh.first);
+    unit.write(test_wdt.win_base + test_wdt.off.wdtrr, 1, test_wdt.refresh.second);
+}
+
+fn statusOf(unit: *test_wdt.Wdt) u16 {
+    return @truncate(unit.read(test_wdt.win_base + test_wdt.off.wdtsr, 2));
+}
+
+test "a watchdog nobody has refreshed counts nothing and reads clean" {
+    var unit = openWindow();
+    for (0..64) |_| {
+        unit.tick();
+    }
+    try std.testing.expectEqual(@as(u16, 0), statusOf(&unit));
+    // Programming WDTCR is not touching the watchdog: nothing counts until a
+    // refresh arms it, so the run stays out of the report.
+    try std.testing.expect(unit.quiet());
+}
+
+test "the first refresh arms the counter at the programmed reload" {
+    var unit = openWindow();
+    test_refresh(&unit);
+    try std.testing.expect(unit.armed);
+    try std.testing.expectEqual(unit.reload(), unit.counter);
+    try std.testing.expectEqual(@as(u16, @intCast(unit.reload())), statusOf(&unit));
+}
+
+test "a lone 0xFF is not a refresh sequence" {
+    var unit = openWindow();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtrr, 1, test_wdt.refresh.second);
+    try std.testing.expect(!unit.armed);
+    try std.testing.expectEqual(@as(u32, 0), unit.refreshes);
+}
+
+test "an armed counter runs down a count at a time" {
+    var unit = openWindow();
+    test_refresh(&unit);
+    const start = unit.counter;
+    for (0..3) |_| {
+        unit.count();
+    }
+    try std.testing.expectEqual(start - 3, unit.counter);
+}
+
+test "a longer timeout period reloads further, which dev flattens to one constant" {
+    var short = test_wdt.Wdt.init();
+    short.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 0, 3, 3));
+    var long = test_wdt.Wdt.init();
+    long.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(3, 0, 3, 3));
+    try std.testing.expect(long.reload() > short.reload());
+}
+
+test "the divider slows the count and leaves the reload alone" {
+    var plain = test_wdt.Wdt.init();
+    plain.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 1, 3, 3));
+    var divided = test_wdt.Wdt.init();
+    divided.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 4, 3, 3));
+    try std.testing.expectEqual(plain.reload(), divided.reload());
+}
+
+test "a 1024-cycle period reloads CNTVAL to 1023, the count the firmware compares" {
+    var unit = openWindow();
+    test_refresh(&unit);
+    try std.testing.expectEqual(@as(u16, 1023), statusOf(&unit));
+}
+
+test "the counter moves once per ticksPerCount ticks, not once a tick" {
+    var unit = test_wdt.Wdt.init();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 1, 3, 3));
+    test_refresh(&unit);
+    const step = test_wdt.clock.ticksPerCount(1);
+    for (0..step - 1) |_| {
+        unit.tick();
+    }
+    try std.testing.expectEqual(unit.reload(), unit.counter);
+    unit.tick();
+    try std.testing.expectEqual(unit.reload() - 1, unit.counter);
+}
+
+test "a refresh starts the next count afresh" {
+    var unit = openWindow();
+    test_refresh(&unit);
+    for (0..test_wdt.clock.ticksPerCount(0) - 1) |_| {
+        unit.tick();
+    }
+    test_refresh(&unit);
+    unit.tick();
+    try std.testing.expectEqual(unit.reload(), unit.counter);
+}
+
+test "a 50 ms supervisor at TOPS 1024, CKS /4 never runs its watchdog out" {
+    // wdt_supervisor_demo: refresh every 50 ms, 1000 ticks of 50000
+    // instructions at 1e9 instructions a second.
+    var unit = test_wdt.Wdt.init();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 1, 3, 3));
+    for (0..40) |_| {
+        test_refresh(&unit);
+        for (0..1000) |_| {
+            unit.tick();
+        }
+    }
+    try std.testing.expectEqual(@as(u32, 0), unit.underflows);
+    try std.testing.expectEqual(@as(u32, 40), unit.refreshes);
+}
+
+test "a refresh before the window opens is refused and latches REFEF" {
+    var unit = test_wdt.Wdt.init();
+    // RPSS 25%: the window opens only once three quarters of the count is gone.
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 0, 0, 3));
+    test_refresh(&unit);
+    const loaded = unit.counter;
+    unit.count();
+    test_refresh(&unit);
+    try std.testing.expectEqual(@as(u32, 1), unit.early);
+    try std.testing.expectEqual(loaded - 1, unit.counter);
+    try std.testing.expect(statusOf(&unit) & test_wdt.status.refef != 0);
+}
+
+test "the same refresh inside the window reloads and latches nothing" {
+    var unit = test_wdt.Wdt.init();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 0, 0, 3));
+    test_refresh(&unit);
+    while (unit.counter > unit.reload() / 4) {
+        unit.count();
+    }
+    test_refresh(&unit);
+    try std.testing.expectEqual(@as(u32, 0), unit.early);
+    try std.testing.expectEqual(@as(u32, 2), unit.refreshes);
+    try std.testing.expectEqual(@as(u16, 0), statusOf(&unit) & test_wdt.status.flags);
+}
+
+test "a refresh after the window closes is refused as well" {
+    var unit = test_wdt.Wdt.init();
+    // RPES 75%: the window shuts once a quarter of the count has gone.
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 0, 3, 0));
+    test_refresh(&unit);
+    while (unit.counter > (unit.reload() * 3) / 4) {
+        unit.count();
+    }
+    unit.count();
+    test_refresh(&unit);
+    try std.testing.expectEqual(@as(u32, 1), unit.early);
+    try std.testing.expect(statusOf(&unit) & test_wdt.status.refef != 0);
+}
+
+test "running out latches UNDFF once and stops the counter" {
+    var unit = openWindow();
+    test_refresh(&unit);
+    for (0..unit.reload() + 8) |_| {
+        unit.count();
+    }
+    try std.testing.expectEqual(@as(u32, 1), unit.underflows);
+    try std.testing.expect(!unit.armed);
+    try std.testing.expect(statusOf(&unit) & test_wdt.status.undff != 0);
+}
+
+test "an underflow in reset mode asks for a reset, in IRQ mode it does not" {
+    var irq = openWindow();
+    test_refresh(&irq);
+    for (0..irq.reload() + 1) |_| {
+        irq.count();
+    }
+    try std.testing.expect(!irq.reset_requested);
+
+    var reset = openWindow();
+    reset.write(test_wdt.win_base + test_wdt.off.wdtrcr, 1, test_wdt.reset_control.rstirqs);
+    test_refresh(&reset);
+    for (0..reset.reload() + 1) |_| {
+        reset.count();
+    }
+    try std.testing.expect(reset.reset_requested);
+}
+
+test "a refresh error in reset mode asks for a reset too" {
+    var unit = test_wdt.Wdt.init();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 0, 0, 3));
+    unit.write(test_wdt.win_base + test_wdt.off.wdtrcr, 1, test_wdt.reset_control.rstirqs);
+    test_refresh(&unit);
+    unit.count();
+    test_refresh(&unit);
+    try std.testing.expect(unit.reset_requested);
+}
+
+test "a flag is cleared by writing zero at it, and a one clears nothing" {
+    var unit = openWindow();
+    test_refresh(&unit);
+    for (0..unit.reload() + 1) |_| {
+        unit.count();
+    }
+    try std.testing.expect(statusOf(&unit) & test_wdt.status.undff != 0);
+
+    // The ack every other flag on this part wants: write the bit as a one.
+    unit.write(test_wdt.win_base + test_wdt.off.wdtsr, 2, test_wdt.status.undff);
+    try std.testing.expect(statusOf(&unit) & test_wdt.status.undff != 0);
+    try std.testing.expectEqual(@as(u32, 1), unit.bad_acks);
+
+    unit.write(test_wdt.win_base + test_wdt.off.wdtsr, 2, 0);
+    try std.testing.expectEqual(@as(u16, 0), statusOf(&unit) & test_wdt.status.flags);
+}
+
+test "a write cannot raise a flag that is not latched" {
+    var unit = openWindow();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtsr, 2, test_wdt.status.flags);
+    try std.testing.expectEqual(@as(u16, 0), statusOf(&unit) & test_wdt.status.flags);
+}
+
+test "WDTCR and WDTRCR read back, a byte at a time as well" {
+    var unit = test_wdt.Wdt.init();
+    const word = test_wdt.controlWord(2, 5, 1, 2);
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, word);
+    try std.testing.expectEqual(@as(u32, word), unit.read(test_wdt.win_base + test_wdt.off.wdtcr, 2));
+    try std.testing.expectEqual(@as(u32, word & 0xFF), unit.read(test_wdt.win_base + test_wdt.off.wdtcr, 1));
+    try std.testing.expectEqual(@as(u32, word >> 8), unit.read(test_wdt.win_base + test_wdt.off.wdtcr + 1, 1));
+
+    unit.write(test_wdt.win_base + test_wdt.off.wdtrcr, 1, test_wdt.reset_control.rstirqs);
+    try std.testing.expectEqual(
+        @as(u32, test_wdt.reset_control.rstirqs),
+        unit.read(test_wdt.win_base + test_wdt.off.wdtrcr, 1),
+    );
+}
+
+test "an untouched watchdog stays out of the report" {
+    var unit = test_wdt.Wdt.init();
+    try std.testing.expect(unit.quiet());
+    for (0..16) |_| {
+        unit.tick();
+    }
+    try std.testing.expect(unit.quiet());
+}
+
+test "the block answers on the bus at its documented address" {
+    var bus = test_periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var unit = openWindow();
+    try bus.add(unit.block());
+
+    bus.write(test_wdt.win_base + test_wdt.off.wdtrr, 1, test_wdt.refresh.first);
+    bus.write(test_wdt.win_base + test_wdt.off.wdtrr, 1, test_wdt.refresh.second);
+    try std.testing.expect(unit.armed);
+    try std.testing.expectEqual(@as(u32, unit.reload()), bus.read(test_wdt.win_base + test_wdt.off.wdtsr, 2));
+}
+
+test "the Non-secure alias reaches the same watchdog" {
+    var bus = test_periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var unit = openWindow();
+    try bus.add(unit.block());
+
+    bus.write(test_periph.ns_offset + test_wdt.win_base + test_wdt.off.wdtrr, 1, test_wdt.refresh.first);
+    bus.write(test_periph.ns_offset + test_wdt.win_base + test_wdt.off.wdtrr, 1, test_wdt.refresh.second);
+    try std.testing.expectEqual(@as(u32, 1), unit.refreshes);
+}
+
+test "WDTCSTPR reads zero out of reset and keeps the one value it is given" {
+    var unit = test_wdt.Wdt.init();
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_wdt.win_base + test_wdt.off.wdtcstpr, 1));
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcstpr, 1, test_wdt.count_stop.slcstp);
+    try std.testing.expectEqual(
+        @as(u32, test_wdt.count_stop.slcstp),
+        unit.read(test_wdt.win_base + test_wdt.off.wdtcstpr, 1),
+    );
+    // ra8_wdt_exit_stop writes 0 here expecting the counter to run in Sleep
+    // again. HUM Ch 27.3.2 says the register has already had its one write.
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcstpr, 1, 0);
+    try std.testing.expectEqual(
+        @as(u32, test_wdt.count_stop.slcstp),
+        unit.read(test_wdt.win_base + test_wdt.off.wdtcstpr, 1),
+    );
+    try std.testing.expectEqual(@as(u32, 1), unit.locked_writes);
+}
+
+test "WDTCSTPR keeps only SLCSTP, the one bit the register implements" {
+    var unit = test_wdt.Wdt.init();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcstpr, 1, 0x7F);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_wdt.win_base + test_wdt.off.wdtcstpr, 1));
+}
+
+test "a second WDTCR store lands nowhere and the first settings stand" {
+    var unit = openWindow();
+    const first = unit.read(test_wdt.win_base + test_wdt.off.wdtcr, 2);
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(3, 8, 0, 0));
+    try std.testing.expectEqual(first, unit.read(test_wdt.win_base + test_wdt.off.wdtcr, 2));
+    try std.testing.expectEqual(@as(u32, 1), unit.locked_writes);
+}
+
+test "a second WDTRCR store cannot move the part off reset-on-underflow" {
+    var unit = openWindow();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtrcr, 1, test_wdt.reset_control.rstirqs);
+    unit.write(test_wdt.win_base + test_wdt.off.wdtrcr, 1, 0);
+    try std.testing.expectEqual(
+        @as(u32, test_wdt.reset_control.rstirqs),
+        unit.read(test_wdt.win_base + test_wdt.off.wdtrcr, 1),
+    );
+    // The underflow still asks for a reset, because RSTIRQS never came off.
+    test_refresh(&unit);
+    for (0..unit.reload() + 2) |_| {
+        unit.count();
+    }
+    try std.testing.expect(unit.reset_requested);
+}
+
+test "the three control registers are latched one by one, not together" {
+    var unit = test_wdt.Wdt.init();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(1, 0, 3, 3));
+    unit.write(test_wdt.win_base + test_wdt.off.wdtrcr, 1, test_wdt.reset_control.rstirqs);
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcstpr, 1, test_wdt.count_stop.slcstp);
+    try std.testing.expectEqual(@as(u32, 0), unit.locked_writes);
+    try std.testing.expectEqual(
+        @as(u32, test_wdt.reset_control.rstirqs),
+        unit.read(test_wdt.win_base + test_wdt.off.wdtrcr, 1),
+    );
+    try std.testing.expectEqual(
+        @as(u32, test_wdt.count_stop.slcstp),
+        unit.read(test_wdt.win_base + test_wdt.off.wdtcstpr, 1),
+    );
+}
+
+test "a byte store spends WDTCR's one write, so the other half never lands" {
+    var unit = test_wdt.Wdt.init();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 1, 0x03);
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr + 1, 1, 0x30);
+    try std.testing.expectEqual(@as(u32, 0x0003), unit.read(test_wdt.win_base + test_wdt.off.wdtcr, 2));
+    try std.testing.expectEqual(@as(u32, 1), unit.locked_writes);
+}
+
+test "the refresh register is not one of the three and takes every sequence" {
+    var unit = openWindow();
+    test_refresh(&unit);
+    for (0..unit.reload()) |_| {
+        unit.count();
+    }
+    test_refresh(&unit);
+    try std.testing.expectEqual(@as(u32, 2), unit.refreshes);
+    try std.testing.expectEqual(@as(u32, 0), unit.locked_writes);
+}
+
+test "a dropped control store alone is enough to put WDT0 in the report" {
+    var unit = test_wdt.Wdt.init();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtrcr, 1, test_wdt.reset_control.rstirqs);
+    try std.testing.expect(unit.quiet());
+    unit.write(test_wdt.win_base + test_wdt.off.wdtrcr, 1, 0);
+    try std.testing.expect(!unit.quiet());
+}
+
+test "the window edges are percentages of the full 1024, so 768 and 256 are inside" {
+    var unit = test_wdt.Wdt.init();
+    // wdt_window_demo: RPSS 75%, RPES 25%, refreshes while 256 <= CNTVAL <= 768.
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 1, 2, 2));
+    test_refresh(&unit);
+    while (unit.counter > 768) {
+        unit.count();
+    }
+    try std.testing.expect(unit.windowOpen());
+    while (unit.counter > 256) {
+        unit.count();
+    }
+    try std.testing.expect(unit.windowOpen());
+}
+
+test "one count either side of the 75%/25% window is outside it" {
+    var unit = test_wdt.Wdt.init();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 1, 2, 2));
+    test_refresh(&unit);
+    while (unit.counter > 769) {
+        unit.count();
+    }
+    try std.testing.expect(!unit.windowOpen());
+    while (unit.counter > 255) {
+        unit.count();
+    }
+    try std.testing.expect(!unit.windowOpen());
+}
+
+test "a demo that refreshes at 768 of a 75%/25% window is accepted, not refused" {
+    var unit = test_wdt.Wdt.init();
+    unit.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 1, 2, 2));
+    test_refresh(&unit);
+    while (unit.counter > 768) {
+        unit.count();
+    }
+    test_refresh(&unit);
+    try std.testing.expectEqual(@as(u32, 0), unit.early);
+    try std.testing.expectEqual(@as(u32, 2), unit.refreshes);
+    try std.testing.expectEqual(unit.reload(), unit.counter);
+}
+
+test {
+    _ = write_once;
 }

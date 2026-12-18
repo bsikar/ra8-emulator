@@ -4,7 +4,11 @@
 //! is rounded to an integral value as asked, and a zero result keeps the
 //! operand's sign. Only VRINTX (`exact`) raises IXC when that rounding
 //! changed the value.
+const std = @import("std");
+
 const format = @import("../format.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const Format = format.Format;
 const nan = @import("../nan.zig");
@@ -31,4 +35,36 @@ pub fn rint(comptime fmt: Format, op: fmt.Bits(), rounding: Rounding, exact: boo
     if (magnitude == 0) return fmt.zero(u.sign);
     var ignored: Fpscr = .{};
     return round.round(fmt, .{ .sign = u.sign, .mant = magnitude, .exp = 0 }, &ignored, .zero);
+}
+
+const fpu = chip_root.core.cpu.fpu;
+
+test "an integral value comes back unchanged without flags" {
+    var fpscr: fpu.fpscr.Fpscr = .{};
+    try std.testing.expectEqual(
+        @as(u32, 0x4B80_0001),
+        fpu.rint.rint(fpu.format.single, 0x4B80_0001, .nearest, true, &fpscr),
+    );
+    try std.testing.expectEqual(@as(u32, 0), fpu.case.flagsOf(fpscr));
+}
+
+test "rounding up across a power of two still packs exactly" {
+    var fpscr: fpu.fpscr.Fpscr = .{};
+    try std.testing.expectEqual(
+        @as(u32, 0x4000_0000),
+        fpu.rint.rint(fpu.format.single, 0x3FFF_FFFF, .plus_inf, false, &fpscr),
+    );
+    try std.testing.expectEqual(@as(u32, 0), fpu.case.flagsOf(fpscr));
+}
+
+test "a tiny value toward minus infinity becomes -1" {
+    var fpscr: fpu.fpscr.Fpscr = .{};
+    try std.testing.expectEqual(
+        @as(u64, 0xBFF0_0000_0000_0000),
+        fpu.rint.rint(fpu.format.double, 0x8000_0000_0000_0001, .minus_inf, false, &fpscr),
+    );
+}
+
+test {
+    _ = vectors;
 }

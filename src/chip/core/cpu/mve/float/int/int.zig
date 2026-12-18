@@ -10,7 +10,11 @@
 //! DO_VCVT_RMODE, a lane is computed when any of its bytes is predicated,
 //! its flags count only when its first byte is, and the result is merged
 //! under the mask.
+const std = @import("std");
+
 const fpu = @import("../../../fpu/all.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 const Fpscr = fpu.fpscr.Fpscr;
 const Rounding = fpu.rounding.Rounding;
@@ -95,4 +99,26 @@ fn toHalfInt(op: u16, unsigned: bool, rounding: Rounding, fbits: u6, work: *Fpsc
     work.ixc = before.ixc;
     work.ioc = 1;
     return if (value < 0) 0x8000 else 0x7FFF;
+}
+
+const float_int = @This();
+
+test "a lane whose first byte is not predicated raises no flags" {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const nan: u128 = 0x7FC00000;
+    try std.testing.expectEqual(
+        @as(u128, 0x0000FFFF),
+        float_int.toInt(0xFFFFFFFF, nan, .word, false, .zero, 0, 0x000C, &fpscr),
+    );
+    try std.testing.expectEqual(@as(u1, 0), fpscr.ioc);
+}
+
+test "an F16 lane converts under FZ16 without IDC" {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{ .fz16 = 1 };
+    try std.testing.expectEqual(@as(u128, 0), float_int.toInt(0, 0x0001, .half, false, .zero, 0, 0xFFFF, &fpscr));
+    try std.testing.expectEqual(@as(u32, 0), chip_root.core.cpu.fpu.case.flagsOf(fpscr));
+}
+
+test {
+    _ = vectors;
 }

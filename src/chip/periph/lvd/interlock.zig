@@ -39,7 +39,11 @@
 //! rule needs, it carries the same open question, and the driver itself
 //! only clears its OWN channel's PVDE around the write and tells the
 //! caller to serialise the rest. It belongs with that slice, not this one.
+const std = @import("std");
+
 const regs = @import("regs.zig");
+
+const chip_root = @import("../../root.zig");
 
 /// The refusals, counted per block: which channel reached for a prohibited
 /// combination is not something a reader would act on differently.
@@ -72,3 +76,78 @@ pub const Locked = struct {
         return value & ~regs.control.rn;
     }
 };
+
+const interlock = @This();
+
+const test_regs = chip_root.periph.lvd.regs;
+
+test "the rise-detect band needs the reset path armed first" {
+    var locked = interlock.Locked{};
+    const cr0: u8 = 0;
+    try std.testing.expectEqual(@as(u8, 0), locked.band(.monitor, cr0, test_regs.hysteresis.rhsel));
+    try std.testing.expectEqual(@as(u32, 1), locked.bands);
+    try std.testing.expect(!locked.quiet());
+}
+
+test "with RI set the band lands" {
+    var locked = interlock.Locked{};
+    const armed: u8 = test_regs.control.ri;
+    try std.testing.expectEqual(
+        @as(u8, test_regs.hysteresis.rhsel),
+        locked.band(.monitor, armed, test_regs.hysteresis.rhsel),
+    );
+    try std.testing.expectEqual(@as(u32, 0), locked.bands);
+}
+
+test "clearing RHSEL is always legal, armed or not" {
+    var locked = interlock.Locked{};
+    try std.testing.expectEqual(@as(u8, 0), locked.band(.monitor, 0, 0));
+    try std.testing.expectEqual(@as(u32, 0), locked.bands);
+}
+
+test "an n channel has no RI bit, so its band is never gated" {
+    var locked = interlock.Locked{};
+    try std.testing.expectEqual(
+        @as(u8, test_regs.hysteresis.rhsel),
+        locked.band(.reset_only, 0, test_regs.hysteresis.rhsel),
+    );
+    try std.testing.expectEqual(@as(u32, 0), locked.bands);
+}
+
+test "RN cannot be raised while the rise-detect band is selected" {
+    var locked = interlock.Locked{};
+    const kept = locked.negate(.monitor, test_regs.hysteresis.rhsel, 0, test_regs.control.rn | test_regs.control.rie);
+    try std.testing.expectEqual(@as(u8, test_regs.control.rie), kept);
+    try std.testing.expectEqual(@as(u32, 1), locked.negations);
+}
+
+test "RN lands in the fall-detect band" {
+    var locked = interlock.Locked{};
+    try std.testing.expectEqual(
+        @as(u8, test_regs.control.rn),
+        locked.negate(.monitor, 0, 0, test_regs.control.rn),
+    );
+    try std.testing.expectEqual(@as(u32, 0), locked.negations);
+}
+
+test "a read-modify-write carrying an RN that already stands is not a refusal" {
+    var locked = interlock.Locked{};
+    const standing: u8 = test_regs.control.rn;
+    const kept = locked.negate(
+        .monitor,
+        test_regs.hysteresis.rhsel,
+        standing,
+        test_regs.control.rn | test_regs.control.rie,
+    );
+    try std.testing.expectEqual(@as(u8, test_regs.control.rn | test_regs.control.rie), kept);
+    try std.testing.expectEqual(@as(u32, 0), locked.negations);
+}
+
+test "an n channel has no RN bit, so CR0 is never gated there" {
+    var locked = interlock.Locked{};
+    try std.testing.expectEqual(
+        @as(u8, test_regs.control.rn),
+        locked.negate(.reset_only, test_regs.hysteresis.rhsel, 0, test_regs.control.rn),
+    );
+    try std.testing.expect(locked.quiet());
+}

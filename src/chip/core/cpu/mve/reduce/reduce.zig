@@ -5,6 +5,8 @@
 //! in Qn, and the VMLSDAV forms subtract the odd-lane products. The A
 //! forms start from the accumulator; pass 0 for the plain forms. The sum is
 //! exact and then wraps to the destination width.
+const std = @import("std");
+
 const int = @import("../int/int.zig");
 pub const minmax = @import("minmax/minmax.zig");
 const qreg = @import("../qreg.zig");
@@ -62,4 +64,31 @@ pub fn mladav(acc: u32, a: u128, b: u128, size: Size, dual: Dual) u32 {
 /// VMLALDAV{A}{X} or VMLSLDAV{A}{X} into a register pair.
 pub fn mlaldav(acc: u64, a: u128, b: u128, size: Size, dual: Dual) u64 {
     return wrap64(@as(i128, acc) + sumProducts(a, b, size, dual));
+}
+
+const reduce = @This();
+
+test "VADDV of zero lanes returns the accumulator" {
+    try std.testing.expectEqual(@as(u32, 42), reduce.addv(42, 0, .byte, false));
+}
+
+test "VADDV reads lanes signed unless unsigned" {
+    const all_ones = ~@as(u128, 0);
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFF0), reduce.addv(0, all_ones, .byte, false));
+    try std.testing.expectEqual(@as(u32, 16 * 0xFF), reduce.addv(0, all_ones, .byte, true));
+}
+
+test "the exchanging dual multiply pairs lane e with lane e^1" {
+    try std.testing.expectEqual(@as(u32, 2), reduce.mladav(0, 0x1, 0x2_0000, .half, .{ .exchange = true }));
+    try std.testing.expectEqual(@as(u32, 0), reduce.mladav(0, 0x1, 0x2_0000, .half, .{}));
+}
+
+test "VMLALDAV keeps the full 64-bit sum" {
+    const r = reduce.mlaldav(0, 0x7FFF_FFFF, 0x7FFF_FFFF, .word, .{});
+    try std.testing.expectEqual(@as(u64, 0x3FFF_FFFF_0000_0001), r);
+}
+
+test {
+    _ = minmax;
+    _ = vectors;
 }

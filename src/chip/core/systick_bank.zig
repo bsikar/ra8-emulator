@@ -22,8 +22,12 @@
 //! pend in their own ICSR (Non-secure copy at 0xE002_ED04, RA8EMU-415) and
 //! take their priority from their own SHPR3 (PRI_14 [23:16], PRI_15 [31:24],
 //! Non-secure copy at 0xE002_ED20). DDI0553A.k D1.2: ICSR, SHPR3.
+const std = @import("std");
+
 const clocks = @import("../periph/clocks.zig");
 const scs_alias = @import("../periph/scs_alias.zig");
+
+const chip_root = @import("../root.zig");
 
 pub const View = scs_alias.View;
 
@@ -167,4 +171,144 @@ pub fn pends(secure: Words, non_secure: Words, two_timers: bool) Pends {
         }
     }
     return out;
+}
+
+const bank = @This();
+
+const test_clocks = chip_root.periph.clocks;
+
+const run = test_clocks.csr_enable | test_clocks.csr_tickint;
+
+test "the two timers of a bank count at their own reloads" {
+    var b = bank.Bank{};
+    b.secure = .{ .csr = run, .rvr = 9, .cvr = 9 };
+    b.non_secure = .{ .csr = run, .rvr = 99, .cvr = 99 };
+    b.advance(25);
+    try std.testing.expectEqual(@as(u32, 4), b.secure.cvr);
+    try std.testing.expectEqual(@as(u32, 74), b.non_secure.cvr);
+    try std.testing.expect(b.secure.pending);
+    try std.testing.expect(!b.non_secure.pending);
+}
+
+test "only the timer that wrapped pends and sets COUNTFLAG" {
+    var b = bank.Bank{};
+    b.secure = .{ .csr = test_clocks.csr_enable, .rvr = 3, .cvr = 3 };
+    b.non_secure = .{ .csr = run, .rvr = 3, .cvr = 3 };
+    b.advance(4);
+    try std.testing.expect(!b.secure.pending);
+    try std.testing.expect(b.non_secure.pending);
+    try std.testing.expect(b.secure.readCsr() & test_clocks.csr_countflag != 0);
+    try std.testing.expect(b.secure.readCsr() & test_clocks.csr_countflag == 0);
+}
+
+test "a disabled timer does not move while its pair runs" {
+    var b = bank.Bank{};
+    b.secure = .{ .rvr = 9, .cvr = 9 };
+    b.non_secure = .{ .csr = run, .rvr = 9, .cvr = 9 };
+    b.advance(5);
+    try std.testing.expectEqual(@as(u32, 9), b.secure.cvr);
+    try std.testing.expectEqual(@as(u32, 4), b.non_secure.cvr);
+    try std.testing.expectEqual(@as(u64, 0), b.secure.advance(100));
+}
+
+test "the normal window answers in the requester's own state" {
+    try std.testing.expectEqual(bank.Route{ .view = .secure, .register = .csr }, bank.route(0xE000_E010, .secure).?);
+    try std.testing.expectEqual(
+        bank.Route{ .view = .non_secure, .register = .cvr },
+        bank.route(0xE000_E018, .non_secure).?,
+    );
+    try std.testing.expectEqual(bank.Route{ .view = .secure, .register = .calib }, bank.route(0xE000_E01C, .secure).?);
+}
+
+test "the alias is Secure code's view of the Non-secure timer" {
+    try std.testing.expectEqual(
+        bank.Route{ .view = .non_secure, .register = .rvr },
+        bank.route(0xE002_E014, .secure).?,
+    );
+    try std.testing.expectEqual(@as(?bank.Route, null), bank.route(0xE002_E014, .non_secure));
+}
+
+test "addresses outside both windows reach no timer" {
+    try std.testing.expectEqual(@as(?bank.Route, null), bank.route(0xE000_E020, .secure));
+    try std.testing.expectEqual(@as(?bank.Route, null), bank.route(0xE002_E00C, .secure));
+}
+
+test "a bank hands out the timer for each view" {
+    var b = bank.Bank{};
+    b.of(.non_secure).rvr = 7;
+    try std.testing.expectEqual(@as(u32, 7), b.non_secure.rvr);
+    try std.testing.expectEqual(@as(u32, 0), b.of(.secure).rvr);
+}
+
+const pendsv_set: u32 = 1 << 28;
+
+const pendst_set: u32 = 1 << 26;
+
+const idle = bank.Words{ .icsr = 0, .shpr3 = 0 };
+
+test "pends: nothing pending gives no pends" {
+    try std.testing.expectEqual(@as(usize, 0), bank.pends(idle, idle, true).slice().len);
+}
+
+test "pends: each state's PendSV and SysTick carry that state's priority" {
+    const secure = bank.Words{ .icsr = pendsv_set, .shpr3 = 0x4020_0000 };
+    const ns = bank.Words{ .icsr = pendst_set, .shpr3 = 0xC0E0_0000 };
+    const got = bank.pends(secure, ns, true);
+    try std.testing.expectEqualSlices(bank.Pend, &.{
+        .{ .number = bank.pendsv, .priority = 0x20, .view = .secure },
+        .{ .number = bank.systick, .priority = 0xC0, .view = .non_secure },
+    }, got.slice());
+}
+
+test "pends: both states pending at once give four pends" {
+    const both = pendsv_set | pendst_set;
+    const got = bank.pends(.{ .icsr = both, .shpr3 = 0x1011_0000 }, .{ .icsr = both, .shpr3 = 0x2022_0000 }, true);
+    try std.testing.expectEqual(@as(usize, 4), got.slice().len);
+    try std.testing.expectEqual(
+        bank.Pend{ .number = bank.pendsv, .priority = 0x22, .view = .non_secure },
+        got.slice()[2],
+    );
+    try std.testing.expectEqual(
+        bank.Pend{ .number = bank.systick, .priority = 0x20, .view = .non_secure },
+        got.slice()[3],
+    );
+}
+
+test "pends: with one timer SysTick is only ever Secure" {
+    const ns = bank.Words{ .icsr = pendsv_set | pendst_set, .shpr3 = 0x8080_0000 };
+    const got = bank.pends(.{ .icsr = pendst_set, .shpr3 = 0x4000_0000 }, ns, false);
+    try std.testing.expectEqualSlices(bank.Pend, &.{
+        .{ .number = bank.systick, .priority = 0x40, .view = .secure },
+        .{ .number = bank.pendsv, .priority = 0x80, .view = .non_secure },
+    }, got.slice());
+}
+
+test "two armed timers ask for the shorter period, one for its own" {
+    try std.testing.expectEqual(@as(u32, 0), bank.width(0, 0));
+    try std.testing.expectEqual(@as(u32, 40), bank.width(40, 0));
+    try std.testing.expectEqual(@as(u32, 25), bank.width(0, 25));
+    try std.testing.expectEqual(@as(u32, 25), bank.width(40, 25));
+}
+
+test "the Non-secure time base counts at the alias and pends only its own ICSR" {
+    const words = bank.non_secure_words;
+    try std.testing.expectEqual(@as(u32, 0xE002_E010), words.csr);
+    try std.testing.expectEqual(@as(u32, 0xE002_ED04), words.icsr);
+    var store = try chip_root.core.cpu.memory.store.Store.init(null);
+    defer store.deinit();
+    const core: chip_root.core.cpu.memory.guest.Guest = .{ .store = &store };
+    try core.writeWord(words.rvr, 9);
+    try core.writeWord(words.cvr, 3);
+    try core.writeWord(words.csr, run);
+    try core.writeWord(0xE000_EDFC, 1 << 24); // DEMCR.TRCENA
+    try core.writeWord(0xE000_1000, 1); // DWT_CTRL.CYCCNTENA
+    var clock = test_clocks.Clocks{ .words = words };
+    try std.testing.expectEqual(@as(u32, 10), clock.period(core));
+    try clock.advanceSysTick(core, 5);
+    try std.testing.expectEqual(@as(u32, 8), try core.readWord(words.cvr));
+    try std.testing.expect(try core.readWord(words.csr) & test_clocks.csr_countflag != 0);
+    try std.testing.expectEqual(test_clocks.icsr_pendstset, try core.readWord(0xE002_ED04));
+    try std.testing.expectEqual(@as(u32, 0), try core.readWord(0xE000_ED04));
+    try std.testing.expectEqual(@as(u32, 0), try core.readWord(0xE000_E018));
+    try std.testing.expectEqual(@as(u32, 0), try core.readWord(0xE000_1004));
 }

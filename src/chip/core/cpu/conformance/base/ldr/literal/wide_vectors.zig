@@ -7,16 +7,21 @@
 //! faults and leaves Rt alone. A byte or halfword form with Rt = PC (the
 //! preloads) or Rt = SP, size 11, a signed word, Rn other than PC, stores
 //! and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../../vector.zig");
+
+const chip_root = @import("../../../../../../root.zig");
+const fixture = @import("../../../../exception/test_ram.zig");
 
 /// The value every register holds before the load, and the default literal
 /// (bytes A9 C3 65 87 in memory order).
-pub const fill: u32 = 0x5555_5555;
-pub const literal: u32 = 0x8765_C3A9;
+const fill: u32 = 0x5555_5555;
+const literal: u32 = 0x8765_C3A9;
 
 /// The instruction and its address, and the word placed at `at` (0 for
 /// nowhere).
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -26,11 +31,11 @@ pub const In = struct {
 };
 
 /// How the instruction ended.
-pub const Fault = enum { none, unmapped, other };
+const Fault = enum { none, unmapped, other };
 
 /// Whether the group claims the encoding, how it ended, and Rt afterwards
 /// (SP for Rt = 13, the PC for Rt = 15).
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     fault: Fault = .none,
     rt: u32,
@@ -56,7 +61,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = words ++ narrow ++ unclaimed;
+const all = words ++ narrow ++ unclaimed;
 
 const words = [_]V{
     load("ldr.w r0, [pc, #0]", 0xF8DF, 0x0000, 0x2000_0104, literal),
@@ -117,3 +122,51 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+fn observe(cpu: *const Cpu, rt: u4, ended: vectors.Fault) vectors.Out {
+    const value = switch (rt) {
+        13 => cpu.regs.sp(),
+        15 => cpu.regs.pc,
+        else => cpu.regs.get(rt),
+    };
+    return .{ .fault = ended, .rt = value };
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    var cpu: Cpu = .{ .bus = ram.view(), .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    for (0..15) |n| {
+        cpu.regs.set(@intCast(n), vectors.fill);
+    }
+    cpu.regs.pc = vectors.fill;
+    if (in.at != 0) ram.putWord(in.at, in.lit);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = in.address,
+        .hw1 = in.hw1,
+        .hw2 = in.hw2,
+        .size = @intCast(in.size),
+    };
+    const exec = cpu_ns.ops.ldr.literal.wide.group.decode(instr) orelse return .{ .claimed = false, .rt = 0 };
+    const rt: u4 = @intCast(in.hw2 >> 12);
+    exec(&cpu, instr) catch |err| return observe(&cpu, rt, if (err == error.Unmapped) .unmapped else .other);
+    return observe(&cpu, rt, .none);
+}
+
+test "ldr_literal_wide matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("ldr_literal_wide", name);
+    }
+}

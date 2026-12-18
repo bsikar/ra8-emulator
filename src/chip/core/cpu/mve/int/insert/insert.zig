@@ -2,6 +2,8 @@
 //! VSRI shifts each lane of Qm right by n and inserts it into Qd under a
 //! mask of the bits the shift filled, so the top n bits of each Qd lane
 //! survive. VSLI is the same leftwards, so the bottom n bits survive.
+const std = @import("std");
+
 const qreg = @import("../../qreg.zig");
 pub const vectors = @import("vectors.zig");
 
@@ -32,4 +34,29 @@ pub fn sri(d: u128, m: u128, size: Size, n: u6) u128 {
 /// VSLI with a shift of 0 to one less than the lane width.
 pub fn sli(d: u128, m: u128, size: Size, n: u6) u128 {
     return insert(d, m, size, (full(size) << n) & full(size), false, n);
+}
+
+const test_insert = @This();
+
+test "VSRI keeps the top n bits of each Qd lane" {
+    try std.testing.expectEqual(
+        @as(u128, 0xF0F0_F0F0),
+        test_insert.sri(0xFFFF_FFFF, 0x0000_0000, .byte, 4) & 0xFFFF_FFFF,
+    );
+    try std.testing.expectEqual(
+        @as(u128, 0x0FFF_FFFF),
+        test_insert.sri(0x0000_0000, 0xFFFF_FFFF, .word, 4) & 0xFFFF_FFFF,
+    );
+}
+
+test "VSLI keeps the bottom n bits of each Qd lane" {
+    try std.testing.expectEqual(
+        @as(u128, 0x0F0F_0F0F),
+        test_insert.sli(0xFFFF_FFFF, 0x0000_0000, .byte, 4) & 0xFFFF_FFFF,
+    );
+    try std.testing.expectEqual(@as(u128, 0xFFF0), test_insert.sli(0, 0xFFFF, .half, 4) & 0xFFFF);
+}
+
+test {
+    _ = vectors;
 }

@@ -70,3 +70,33 @@ pub fn splat(shift: i8, size: Size) u128 {
     }
     return out;
 }
+
+const test_shift = @This();
+
+test "shiftLane shifts left, right and rounds" {
+    try std.testing.expectEqual(@as(i128, 8), test_shift.shiftLane(1, 3, false));
+    try std.testing.expectEqual(@as(i128, -1), test_shift.shiftLane(-3, -2, false));
+    try std.testing.expectEqual(@as(i128, -1), test_shift.shiftLane(-3, -2, true));
+    try std.testing.expectEqual(@as(i128, 2), test_shift.shiftLane(3, -1, true));
+}
+
+test "shiftLane clamps huge amounts without changing the answer" {
+    try std.testing.expectEqual(@as(i128, 1) << 33, test_shift.shiftLane(1, 127, false));
+    try std.testing.expectEqual(@as(i128, -1), test_shift.shiftLane(-5, -128, false));
+    try std.testing.expectEqual(@as(i128, 0), test_shift.shiftLane(-5, -128, true));
+}
+
+test "splat puts the shift in the bottom byte of every lane" {
+    try std.testing.expectEqual(@as(u128, 0x00FD_00FD_00FD_00FD_00FD_00FD_00FD_00FD), test_shift.splat(-3, .half));
+    try std.testing.expectEqual(@as(u128, 0x0404_0404_0404_0404_0404_0404_0404_0404), test_shift.splat(4, .byte));
+}
+
+test "a register shift of zero leaves the vector alone" {
+    const r = test_shift.byRegister(0x1234_5678, 0, .word, .{ .saturate = true });
+    try std.testing.expectEqual(@as(u128, 0x1234_5678), r.value);
+    try std.testing.expect(!r.saturated);
+}
+
+test {
+    _ = vectors;
+}

@@ -6,22 +6,27 @@
 //! literal PLD with W set, a register offset of SP or PC, the other hw2
 //! forms, Rt other than PC, word or store encodings and the 16-bit space are
 //! left unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
-/// The flags held before the instruction (N, C and Q), which must survive.
-pub const flags: u32 = 0xA800_0000;
-/// Rn = r0 points nowhere; Rm = r1 holds a small index.
-pub const base: u32 = 0x1000_0000;
-pub const index: u32 = 4;
+const chip_root = @import("../../../../root.zig");
+const fixture = @import("../../exception/test_ram.zig");
 
-pub const In = struct {
+/// The flags held before the instruction (N, C and Q), which must survive.
+const flags: u32 = 0xA800_0000;
+/// Rn = r0 points nowhere; Rm = r1 holds a small index.
+const base: u32 = 0x1000_0000;
+const index: u32 = 4;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
 };
 
 /// Whether the group claims the encoding, then r0, r1 and NZCVQ after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     r0: u32 = base,
     r1: u32 = index,
@@ -44,7 +49,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = [_]V{
+const all = [_]V{
     ok("pld [r0, #16] of unmapped memory changes nothing", 0xF890, 0xF010),
     ok("pld [r0, #4095]", 0xF890, 0xFFFF),
     ok("pldw [r0, #16]", 0xF8B0, 0xF010),
@@ -77,3 +82,39 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const nzcvq: u32 = 0xF800_0000;
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = ram.view(), .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags } };
+    cpu.regs.set(0, vectors.base);
+    cpu.regs.set(1, vectors.index);
+    cpu.regs.set(12, vectors.base);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.preload.group.decode(instr) orelse return .{
+        .claimed = false,
+        .r0 = 0,
+        .r1 = 0,
+        .flags = 0,
+    };
+    exec(&cpu, instr) catch return .{ .claimed = false, .r0 = 1, .r1 = 0, .flags = 0 };
+    return .{ .r0 = cpu.regs.get(0), .r1 = cpu.regs.get(1), .flags = cpu.regs.xpsr & nzcvq };
+}
+
+test "preload matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("preload", name);
+    }
+}

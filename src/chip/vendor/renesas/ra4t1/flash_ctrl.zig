@@ -1,18 +1,20 @@
 //! RA4T1 Flash Sequencer (`FACI` command area `0x407E_0000`, Flash I/O registers
 //! `0x407F_E000`) and SRAM Control (`SRAM = 0x4000_2000`)
 //! (R01UH0999EJ0140 Rev.1.40 Ch. 37 & Ch. 38; RA8EMU-A-71).
+const std = @import("std");
+
 const chip = @import("../../../root.zig");
 
 const registry = chip.periph.registry;
 
-pub const faci_cmd_base: u32 = 0x407E_0000;
+const faci_cmd_base: u32 = 0x407E_0000;
 pub const faci_cmd_size: u32 = 0x4;
-pub const faci_reg_base: u32 = 0x407F_E000;
+const faci_reg_base: u32 = 0x407F_E000;
 pub const faci_reg_size: u32 = 0x200;
 pub const sram_base: u32 = 0x4000_2000;
 pub const sram_size: u32 = 0x100;
 
-pub const sram_ofs = struct {
+const sram_ofs = struct {
     pub const parioad: u32 = 0x00;
     pub const sramprcr: u32 = 0x04;
     pub const sramwtsc: u32 = 0x08;
@@ -20,7 +22,7 @@ pub const sram_ofs = struct {
     pub const eccmode: u32 = 0xC0;
 };
 
-pub const faci_ofs = struct {
+const faci_ofs = struct {
     pub const fastat: u32 = 0x10;
     pub const faeint: u32 = 0x14;
     pub const frdyie: u32 = 0x18;
@@ -175,4 +177,26 @@ fn maskWidth(value: u32, width: u3) u32 {
         2 => value & 0xFFFF,
         else => value,
     };
+}
+
+const fc = @This();
+
+test "FACI reports ready and SRAMWTSC requires SRAMPRCR2 key 0x78" {
+    var unit = fc.FlashCtrl.init();
+    const regs = unit.regBlock();
+    const cmd = unit.cmdBlock();
+    const sram = unit.sramBlock();
+
+    const got_fstatr = regs.readFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fstatr, 4);
+    try std.testing.expectEqual(@as(u32, 0x0000_8000), got_fstatr);
+    cmd.writeFn(cmd.context, fc.faci_cmd_base, 1, 0xE8);
+    try std.testing.expectEqual(@as(u32, 1), unit.commands);
+
+    try std.testing.expectEqual(@as(u32, 1), sram.readFn(sram.context, fc.sram_base + fc.sram_ofs.sramwtsc, 1));
+    sram.writeFn(sram.context, fc.sram_base + fc.sram_ofs.sramwtsc, 1, 0);
+    try std.testing.expectEqual(@as(u32, 1), sram.readFn(sram.context, fc.sram_base + fc.sram_ofs.sramwtsc, 1));
+
+    sram.writeFn(sram.context, fc.sram_base + fc.sram_ofs.sramprcr2, 1, (0x78 << 1) | 1);
+    sram.writeFn(sram.context, fc.sram_base + fc.sram_ofs.sramwtsc, 1, 0);
+    try std.testing.expectEqual(@as(u32, 0), sram.readFn(sram.context, fc.sram_base + fc.sram_ofs.sramwtsc, 1));
 }

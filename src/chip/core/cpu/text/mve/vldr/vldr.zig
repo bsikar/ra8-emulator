@@ -1,9 +1,14 @@
 //! Text for MVE contiguous element-sized loads/stores, per DDI0553 B5.
+const std = @import("std");
+
 const qreg = @import("../../../mve/qreg.zig");
 
 const Instr = @import("../../../instr.zig").Instr;
 const ops = @import("../../../ops/mve/vldr/vldr.zig");
 const text = @import("../../text.zig");
+
+const chip_root = @import("../../../../../root.zig");
+const v81m = @import("../../test_v81m.zig");
 
 fn suffix(size: qreg.Size) []const u8 {
     return switch (size) {
@@ -55,4 +60,25 @@ pub fn printPredicated(instr: Instr, out: *text.Text, pred: []const u8) void {
 fn putOffset(out: *text.Text, magnitude: u32, add: bool) void {
     const bits: u32 = if (add) magnitude else 0 -% magnitude;
     out.signedImm(bits);
+}
+
+const test_Instr = chip_root.core.cpu.instr.Instr;
+
+const disasm = chip_root.core.cpu.decode.text.disasm;
+
+test "contiguous memory operations print widths and indexing modes" {
+    try v81m.expectTexts(&.{
+        .{ .hw1 = 0xED91, .hw2 = 0x1E03, .text = "vldrb.u8 q0, [r1, #3]" },
+        .{ .hw1 = 0xED31, .hw2 = 0x5E82, .text = "vldrh.u16 q2, [r1, #-4]!" },
+        .{ .hw1 = 0xECB1, .hw2 = 0xFF02, .text = "vldrw.u32 q7, [r1], #8" },
+        .{ .hw1 = 0xED21, .hw2 = 0x1F02, .text = "vstrw.32 q0, [r1, #-8]!" },
+    });
+}
+
+test "contiguous loads receive VPT T suffix" {
+    const vpst: test_Instr = .{ .address = 0x0200_0100, .hw1 = 0xFE71, .hw2 = 0x8F4D, .size = 4 };
+    const load: test_Instr = .{ .address = 0x0200_0104, .hw1 = 0xED91, .hw2 = 0x1E03, .size = 4 };
+    var stream: disasm.Stream = .{};
+    try std.testing.expectEqualStrings("vpste", stream.format(vpst).?.slice());
+    try std.testing.expectEqualStrings("vldrbt.u8 q0, [r1, #3]", stream.format(load).?.slice());
 }

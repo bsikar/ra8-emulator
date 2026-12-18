@@ -10,3 +10,11 @@ pub const Choice = enum {
         return std.meta.stringToEnum(Choice, text);
     }
 };
+
+test "--cpu takes zig and nothing else (RA8EMU-606)" {
+    try std.testing.expectEqual(Choice.zig, Choice.parse("zig").?);
+    try std.testing.expect(Choice.parse("other") == null);
+    try std.testing.expect(Choice.parse("lockstep") == null);
+    try std.testing.expect(Choice.parse("Zig") == null);
+    try std.testing.expect(Choice.parse("") == null);
+}

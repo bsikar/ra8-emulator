@@ -1,6 +1,8 @@
 //! CPU1's run state, apart from whatever runs its instructions (RA8EMU-589).
 //! A Zig CPU1 on its own store (RA8EMU-588) carries one. Everything here
 //! reads and writes CPU1's memory only through a memory.Guest.
+const std = @import("std");
+
 const clocks = @import("../../periph/clocks.zig");
 const fault = @import("../fault.zig");
 const Guest = @import("../cpu/memory/guest/guest.zig").Guest;
@@ -9,6 +11,8 @@ const nvic = @import("../../periph/nvic/nvic.zig");
 const rate = @import("../rate.zig");
 const second_wait = @import("wait.zig");
 const Wiring = @import("wiring.zig").Wiring;
+
+const chip_root = @import("../../root.zig");
 
 pub const State = struct {
     /// Where CPU1 stopped at the end of its last turn.
@@ -75,3 +79,22 @@ pub const State = struct {
         memory.writeWord(memmap.scb.vtor, base) catch {};
     }
 };
+
+const test_State = chip_root.core.second.core.State;
+
+test "a state with no dividers gives CPU1 the whole round" {
+    const state: test_State = .{};
+    try std.testing.expectEqual(chip_root.core.second.core.rate.turn(1000, 0), state.turn(1000));
+}
+
+test "a state with no board is never held in reset" {
+    var state: test_State = .{};
+    var store = try chip_root.core.cpu.memory.store.Store.init(null);
+    defer store.deinit();
+    try std.testing.expect(!state.heldInReset(.{ .store = &store }));
+    try std.testing.expectEqual(@as(u32, 0), state.restarts);
+}
+
+test {
+    _ = second_wait;
+}

@@ -5,10 +5,14 @@
 //!
 //! Left unclaimed: Rd or Rn of SP or PC (UNPREDICTABLE), and the ASR #0
 //! encodings, which are SSAT16 and USAT16 from the DSP extension.
+const std = @import("std");
+
 const Cpu = @import("../cpu.zig").Cpu;
 const Instr = @import("../instr.zig").Instr;
 const op = @import("../op.zig");
 const xpsr_bits = @import("../regs.zig").xpsr_bits;
+
+const chip_root = @import("../../../root.zig");
 
 pub const encodings = struct {
     /// hw1 with sh ([5]) and Rn ([3:0]) masked out.
@@ -87,4 +91,70 @@ fn exec(cpu: *Cpu, instr: Instr) op.Error!void {
     const s = saturate(f, shifted(f, cpu.regs.get(f.rn)));
     cpu.regs.set(f.rd, s.value);
     if (s.clamped) cpu.regs.xpsr |= xpsr_bits.q;
+}
+
+const test_Cpu = chip_root.core.cpu.cpu.Cpu;
+
+const test_xpsr_bits = chip_root.core.cpu.regs.xpsr_bits;
+
+const test_saturate = @This();
+
+fn test_wide(hw1: u16, hw2: u16) chip_root.core.cpu.instr.Instr {
+    return .{ .address = 0, .hw1 = hw1, .hw2 = hw2, .size = 4 };
+}
+
+fn run(cpu: *test_Cpu, hw1: u16, hw2: u16) !void {
+    const t_exec = test_saturate.group.decode(test_wide(hw1, hw2)) orelse return error.NotClaimed;
+    try t_exec(cpu, test_wide(hw1, hw2));
+}
+
+test "ssat r0, #8, r1 clamps both ways and sets Q" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    cpu.regs.low[1] = 300;
+    try run(&cpu, 0xF301, 0x0007);
+    try std.testing.expectEqual(@as(u32, 127), cpu.regs.low[0]);
+    try std.testing.expect(cpu.regs.xpsr & test_xpsr_bits.q != 0);
+    cpu.regs.low[1] = @bitCast(@as(i32, -300));
+    try run(&cpu, 0xF301, 0x0007);
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FF80), cpu.regs.low[0]);
+}
+
+test "an in-range value passes and leaves Q clear" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    cpu.regs.low[1] = @bitCast(@as(i32, -5));
+    try run(&cpu, 0xF301, 0x0007);
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFB), cpu.regs.low[0]);
+    try std.testing.expect(cpu.regs.xpsr & test_xpsr_bits.q == 0);
+}
+
+test "usat clamps negatives to zero and applies the shifts" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    cpu.regs.low[1] = @bitCast(@as(i32, -1));
+    try run(&cpu, 0xF381, 0x0008); // usat r0, #8, r1
+    try std.testing.expectEqual(@as(u32, 0), cpu.regs.low[0]);
+    try std.testing.expect(cpu.regs.xpsr & test_xpsr_bits.q != 0);
+    cpu.regs.low[1] = 0x100;
+    try run(&cpu, 0xF3A1, 0x1008); // usat r0, #8, r1, asr #4
+    try std.testing.expectEqual(@as(u32, 0x10), cpu.regs.low[0]);
+    try run(&cpu, 0xF381, 0x0088); // usat r0, #8, r1, lsl #2
+    try std.testing.expectEqual(@as(u32, 0xFF), cpu.regs.low[0]);
+}
+
+test "ssat #32 and usat #0 are the range edges" {
+    var cpu: test_Cpu = .{ .bus = undefined };
+    cpu.regs.low[1] = 0x8000_0000;
+    try run(&cpu, 0xF301, 0x001F); // ssat r0, #32, r1
+    try std.testing.expectEqual(@as(u32, 0x8000_0000), cpu.regs.low[0]);
+    try std.testing.expect(cpu.regs.xpsr & test_xpsr_bits.q == 0);
+    cpu.regs.low[1] = 5;
+    try run(&cpu, 0xF381, 0x0000); // usat r0, #0, r1
+    try std.testing.expectEqual(@as(u32, 0), cpu.regs.low[0]);
+}
+
+test "sp/pc, the 16-bit forms and MSR stay unclaimed" {
+    try std.testing.expect(test_saturate.group.decode(test_wide(0xF30D, 0x0007)) == null); // Rn = SP
+    try std.testing.expect(test_saturate.group.decode(test_wide(0xF301, 0x0F07)) == null); // Rd = PC
+    try std.testing.expect(test_saturate.group.decode(test_wide(0xF321, 0x0007)) == null); // SSAT16
+    try std.testing.expect(test_saturate.group.decode(test_wide(0xF3A1, 0x0007)) == null); // USAT16
+    try std.testing.expect(test_saturate.group.decode(test_wide(0xF381, 0x8800)) == null); // MSR
 }

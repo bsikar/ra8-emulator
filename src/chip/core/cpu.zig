@@ -1,6 +1,8 @@
 //! The Zig CPU core (RA8EMU-10), as `ra8_chip.core.cpu`. The index file for
 //! src/chip/core/cpu; its memory, exception model, FPU, MVE and disassembler
 //! each have an index of their own.
+const fetch_guard_mod = @import("cpu/fetch_guard.zig");
+
 pub const alignment = @import("cpu/alignment.zig");
 pub const block_cache = @import("cpu/block/cache.zig");
 pub const board_bus = @import("cpu/board_bus.zig");
@@ -32,3 +34,36 @@ pub const snapshot = @import("cpu/snapshot.zig");
 pub const sysreg = @import("cpu/sysreg.zig");
 pub const text = @import("cpu/text/all.zig");
 pub const thumb_imm = @import("cpu/thumb_imm.zig");
+
+test {
+    _ = alignment;
+    _ = block_cache;
+    _ = board_bus;
+    _ = boot;
+    _ = bus;
+    _ = choice;
+    _ = cond;
+    _ = conformance;
+    _ = cortex;
+    _ = cpu;
+    _ = decode;
+    _ = exception;
+    _ = exclusive_peer;
+    _ = fetch_guard_mod;
+    _ = flags;
+    _ = fpu;
+    _ = instr;
+    _ = it_state;
+    _ = memory;
+    _ = mve;
+    _ = op;
+    _ = ops;
+    _ = reset;
+    _ = sau_source;
+    _ = scs_route;
+    _ = shift;
+    _ = snapshot;
+    _ = sysreg;
+    _ = text;
+    _ = thumb_imm;
+}

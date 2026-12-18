@@ -10,9 +10,13 @@
 //! one buffer, so an IN pipe is not ready while a committed packet waits,
 //! and a host packet for an OUT pipe still holding one is refused.
 //! The byte handling is the USBHS port's, as on the DCP.
+const std = @import("std");
+
 const fifo = @import("../usbhs/fifo.zig");
 const pipe = @import("pipe.zig");
 const regs = @import("../usbhs/regs.zig");
+
+const chip_root = @import("../../root.zig");
 
 const count = pipe.count;
 
@@ -137,4 +141,94 @@ pub fn opened(pipes: *const pipe.Pipes, n: u4) ?pipe.Pipe {
     const p = pipes.pipes[n - 1];
     if (p.kind() == .none) return null;
     return p;
+}
+
+const usbfs = chip_root.periph.usbfs;
+
+const test_pipe = usbfs.pipe;
+
+const test_regs = chip_root.periph.usbhs.regs;
+
+fn at(offset: u32) u32 {
+    return usbfs.window.base + offset;
+}
+
+fn open(device: *usbfs.Device, n: u16, endpoint: u16, in: bool) void {
+    const dir: u16 = if (in) test_pipe.cfg.dir_in else 0;
+    device.write(at(test_regs.reg.pipesel), 2, n);
+    device.write(at(test_regs.reg.pipecfg), 2, (1 << test_pipe.cfg.kind_shift) | dir | endpoint);
+    device.write(at(test_regs.reg.pipemaxp), 2, 64);
+    device.write(at(test_regs.reg.pipesel), 2, 0);
+}
+
+test "an IN pipe stages, commits with BVAL and the host takes the packet" {
+    var device = usbfs.Device{};
+    open(&device, 2, 1, true);
+    device.write(at(test_regs.reg.cfifosel), 2, 2);
+    device.write(at(test_regs.reg.cfifo), 2, 0x6968);
+    try std.testing.expectEqual(@as(u32, test_regs.fifo.frdy | 2), device.read(at(test_regs.reg.cfifoctr), 2));
+    device.write(at(test_regs.reg.cfifoctr), 2, test_regs.fifo.bval);
+    try std.testing.expectEqual(@as(u32, 0), device.read(at(test_regs.reg.cfifoctr), 2));
+    var into: [64]u8 = undefined;
+    const len = device.endpoints.hostTake(2, &into).?;
+    try std.testing.expectEqualSlices(u8, "hi", into[0..len]);
+    try std.testing.expectEqual(@as(u32, 1 << 2), device.read(at(test_regs.reg.bempsts), 2));
+    try std.testing.expect(device.read(at(test_regs.reg.intsts0), 2) & test_regs.int0.bemp != 0);
+    try std.testing.expectEqual(@as(?u16, null), device.endpoints.hostTake(2, &into));
+    try std.testing.expectEqual(@as(u32, 0), device.refusals());
+}
+
+test "an OUT pipe hands the host's packet to the driver and raises BRDY" {
+    var device = usbfs.Device{};
+    open(&device, 1, 2, false);
+    try std.testing.expect(device.endpoints.hostOut(&device.pipes, 1, "abc"));
+    try std.testing.expectEqual(@as(u32, 1 << 1), device.read(at(test_regs.reg.brdysts), 2));
+    device.write(at(test_regs.reg.cfifosel), 2, 1);
+    try std.testing.expectEqual(@as(u32, test_regs.fifo.frdy | 3), device.read(at(test_regs.reg.cfifoctr), 2));
+    try std.testing.expectEqual(@as(u32, 0x6261), device.read(at(test_regs.reg.cfifo), 2));
+    try std.testing.expectEqual(@as(u32, 0x63), device.read(at(test_regs.reg.cfifo), 1));
+    device.write(at(test_regs.reg.brdysts), 2, ~@as(u16, 1 << 1));
+    try std.testing.expectEqual(@as(u32, 0), device.read(at(test_regs.reg.brdysts), 2));
+    try std.testing.expectEqual(@as(u32, 0), device.refusals());
+}
+
+test "a second host packet before the driver drained the first is refused" {
+    var device = usbfs.Device{};
+    open(&device, 1, 2, false);
+    try std.testing.expect(device.endpoints.hostOut(&device.pipes, 1, "a"));
+    try std.testing.expect(!device.endpoints.hostOut(&device.pipes, 1, "b"));
+    try std.testing.expectEqual(@as(u32, 1), device.endpoints.overrun);
+}
+
+test "the wrong side of a pipe is refused" {
+    var device = usbfs.Device{};
+    open(&device, 1, 2, false);
+    open(&device, 2, 1, true);
+    device.write(at(test_regs.reg.cfifosel), 2, 1);
+    device.write(at(test_regs.reg.cfifo), 2, 0x1234);
+    device.write(at(test_regs.reg.cfifosel), 2, 2);
+    _ = device.read(at(test_regs.reg.cfifo), 2);
+    try std.testing.expectEqual(@as(u32, 2), device.endpoints.bad_pipe);
+    try std.testing.expect(!device.endpoints.hostOut(&device.pipes, 2, "x"));
+}
+
+test "selecting an opened pipe leaves the DCP alone" {
+    var device = usbfs.Device{};
+    open(&device, 3, 1, true);
+    device.write(at(test_regs.reg.cfifosel), 2, 3);
+    try std.testing.expectEqual(@as(u32, 0), device.control.bad_pipe);
+    device.write(at(test_regs.reg.cfifosel), 2, 0);
+    try std.testing.expectEqual(
+        @as(u32, test_regs.fifo.frdy),
+        device.read(at(test_regs.reg.cfifoctr), 2) & test_regs.fifo.frdy,
+    );
+}
+
+test "BCLR throws away a staged IN packet" {
+    var device = usbfs.Device{};
+    open(&device, 2, 1, true);
+    device.write(at(test_regs.reg.cfifosel), 2, 2);
+    device.write(at(test_regs.reg.cfifo), 2, 0xAAAA);
+    device.write(at(test_regs.reg.cfifoctr), 2, test_regs.fifo.bclr);
+    try std.testing.expectEqual(@as(u32, test_regs.fifo.frdy), device.read(at(test_regs.reg.cfifoctr), 2));
 }

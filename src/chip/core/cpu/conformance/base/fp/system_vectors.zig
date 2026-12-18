@@ -13,7 +13,11 @@
 //! SP as Rt, PC for VMSR and the MVE registers, VCMP against zero with a
 //! non-zero Vm, D16 and up, other register fields and the 16-bit space
 //! are left unclaimed. Only the group's own decode runs here.
+const std = @import("std");
+
 const defs = @import("system_types.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 const bad = defs.bad;
 const V = defs.V;
@@ -23,12 +27,12 @@ const vector = defs.vector;
 pub const fpscr_reset = defs.fpscr_reset;
 pub const r1_in = defs.r1_in;
 pub const xpsr_in = defs.xpsr_in;
-pub const In = defs.In;
-pub const Fault = defs.Fault;
-pub const Out = defs.Out;
-pub const none = defs.none;
+const In = defs.In;
+const Fault = defs.Fault;
+const Out = defs.Out;
+const none = defs.none;
 
-pub const all = compare ++ transfer ++ context ++ unclaimed;
+const all = compare ++ transfer ++ context ++ unclaimed;
 
 const compare_01 = @import("system_compare_01.zig");
 
@@ -74,3 +78,60 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const Fpscr = chip_root.core.cpu.fpu.fpscr.Fpscr;
+
+const test_sfpa = cpu_ns.regs.control_bits.sfpa;
+
+fn load(cpu: *Cpu, in: vectors.In) void {
+    if (in.double) {
+        cpu.fp.bank.writeD(0, in.a);
+        cpu.fp.bank.writeD(1, in.b);
+    } else {
+        cpu.fp.bank.writeS(0, @truncate(in.a));
+        cpu.fp.bank.writeS(1, @truncate(in.b));
+    }
+    cpu.fp.fpscr = @bitCast(in.fpscr);
+    cpu.fp.vpr = @bitCast(in.vpr);
+    cpu.regs.set(1, in.r1);
+    cpu.regs.xpsr = in.xpsr;
+    if (!in.secure) cpu.banked.current = .non_secure;
+    if (in.sfpa) cpu.regs.control |= test_sfpa;
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    load(&cpu, in);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.fp.system.group.decode(instr) orelse return vectors.none;
+    const ended: vectors.Fault = if (exec(&cpu, instr))
+        .none
+    else |err| if (err == error.Undefined) .undefined_instr else .other;
+    return .{
+        .fault = ended,
+        .fpscr = @as(Fpscr, cpu.fp.fpscr).bits(),
+        .r1 = cpu.regs.get(1),
+        .xpsr = cpu.regs.xpsr,
+        .vpr = @bitCast(cpu.fp.vpr),
+        .sfpa = cpu.regs.control & test_sfpa != 0,
+    };
+}
+
+test "fp_system matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("fp_system", name);
+    }
+}

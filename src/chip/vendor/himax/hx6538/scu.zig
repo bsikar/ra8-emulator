@@ -8,6 +8,8 @@
 //!   - `CM55M_STATE` / `CPUWAIT` / `INITSVTOR` / `INITNSVTOR`
 //!   - `CM55M_IDAU` / `CM55S_IDAU` (+0x800 / +0x804, reset 1)
 //!   - `PDLSC_CLKEN` (+0x040/+0x044, reset 0xFFFF), `TIMER_CLK_EN_CTRL` (SB +0x13C)
+const std = @import("std");
+
 const registry = @import("../../../periph/registry.zig");
 
 pub const aon_base: u32 = 0x5610_0000;
@@ -34,11 +36,11 @@ pub const aon_regs = struct {
     pub const cm55s_cpuwait: u32 = 0xD08;
 };
 
-pub const sb_regs = struct {
+const sb_regs = struct {
     pub const timer_clk_en_ctrl: u32 = 0x13C;
 };
 
-pub const lsc_regs = struct {
+const lsc_regs = struct {
     pub const cm55s_reset_mask: u32 = 0x300;
 };
 
@@ -189,4 +191,30 @@ fn lscReadThunk(context: *anyopaque, address: u32, _: u3) u32 {
 fn lscWriteThunk(context: *anyopaque, address: u32, _: u3, value: u32) void {
     const self: *Scu = @ptrCast(@alignCast(context));
     self.writeLsc(address - lsc_base, value);
+}
+
+const scu = @This();
+
+test "SCU defaults keep CM55S held in reset/CPUWAIT until both gates release" {
+    var unit: scu.Scu = .{};
+    try std.testing.expectEqual(@as(u32, 0), unit.readAon(scu.aon_regs.cm55s_state));
+    try std.testing.expectEqual(@as(u32, 1), unit.readAon(scu.aon_regs.cm55s_cpuwait));
+    try std.testing.expectEqual(@as(u32, 1), unit.readAon(scu.aon_regs.cm55m_state));
+    try std.testing.expectEqual(@as(u32, 0), unit.readAon(scu.aon_regs.cm55m_cpuwait));
+    try std.testing.expect(!unit.cm55sRunning());
+
+    unit.writeAon(scu.aon_regs.cm55s_initsvtor, 0x3401_0000);
+    unit.writeAon(scu.aon_regs.cm55s_state, 1);
+    try std.testing.expect(!unit.cm55sRunning()); // CPUWAIT still asserted
+    unit.writeAon(scu.aon_regs.cm55s_cpuwait, 0);
+    try std.testing.expect(unit.cm55sRunning());
+    try std.testing.expectEqual(@as(u32, 0x3401_0000), unit.readAon(scu.aon_regs.cm55s_initsvtor));
+}
+
+test "SCU_SB timer clock control and SCU_LSC CM55S reset mask retain written fields" {
+    var unit: scu.Scu = .{};
+    unit.writeSb(scu.sb_regs.timer_clk_en_ctrl, 0x0000_01FF);
+    try std.testing.expectEqual(@as(u32, 0x0000_01FF), unit.readSb(scu.sb_regs.timer_clk_en_ctrl));
+    unit.writeLsc(scu.lsc_regs.cm55s_reset_mask, 1);
+    try std.testing.expectEqual(@as(u32, 1), unit.readLsc(scu.lsc_regs.cm55s_reset_mask));
 }

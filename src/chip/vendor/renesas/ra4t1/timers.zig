@@ -5,6 +5,8 @@
 //! Models 16-bit up-counting `GPT16E` channels with overflow ICU events
 //! (`0x0C6 + 11 * ch`) and 16-bit down-counting `AGT` channels with underflow
 //! ICU events (`0x040 + 3 * ch`).
+const std = @import("std");
+
 const chip = @import("../../../root.zig");
 
 const registry = chip.periph.registry;
@@ -13,7 +15,7 @@ pub const gpt_base: u32 = 0x4016_9000;
 pub const gpt_channels: usize = 6;
 pub const gpt_size: u32 = @intCast(gpt_channels * 0x100);
 
-pub const agt_base: u32 = 0x400E_8000;
+const agt_base: u32 = 0x400E_8000;
 pub const agt_channels: usize = 2;
 pub const agt_size: u32 = @intCast(agt_channels * 0x100);
 
@@ -33,7 +35,7 @@ pub const Due = struct {
     }
 };
 
-pub const gpt_ofs = struct {
+const gpt_ofs = struct {
     pub const gtwp: u32 = 0x00;
     pub const gtstr: u32 = 0x04;
     pub const gtstp: u32 = 0x08;
@@ -47,7 +49,7 @@ pub const gpt_ofs = struct {
     pub const gtpr: u32 = 0x64;
 };
 
-pub const agt_ofs = struct {
+const agt_ofs = struct {
     pub const agt: u32 = 0x00;
     pub const agtcma: u32 = 0x02;
     pub const agtcmb: u32 = 0x04;
@@ -352,3 +354,29 @@ pub const Timers = struct {
         ch.agtcr = kept_flags | run_bits;
     }
 };
+
+const timers = @This();
+
+test "GPT16E0 wraps 16-bit counter and queues GPT0_OVF (0x0C6)" {
+    var unit = timers.Timers.init();
+    const ch0 = timers.gpt_base;
+    try std.testing.expectEqual(@as(u32, 0xFFFF), unit.readGpt(ch0 + timers.gpt_ofs.gtpr, 4));
+
+    unit.writeGpt(ch0 + timers.gpt_ofs.gtpr, 4, 99);
+    unit.writeGpt(ch0 + timers.gpt_ofs.gtcr, 4, 1);
+    unit.tick(10_000, 20_000_000, 20_000_000); // 200 ticks -> 2 wraps
+    try std.testing.expectEqual(@as(u64, 2), unit.gpt[0].wraps);
+    const events = unit.takeEvents();
+    try std.testing.expectEqualSlices(u16, &.{0x0C6}, events.slice());
+}
+
+test "AGT0 down-counts and queues AGT0_INT (0x040)" {
+    var unit = timers.Timers.init();
+    const ch0 = timers.agt_base;
+    unit.writeAgt(ch0 + timers.agt_ofs.agt, 2, 49);
+    unit.writeAgt(ch0 + timers.agt_ofs.agtcr, 1, 0x01);
+    unit.tick(5_000, 20_000_000, 20_000_000); // 100 ticks -> 2 underflows
+    try std.testing.expectEqual(@as(u64, 2), unit.agt[0].underflows);
+    const events = unit.takeEvents();
+    try std.testing.expectEqualSlices(u16, &.{0x040}, events.slice());
+}

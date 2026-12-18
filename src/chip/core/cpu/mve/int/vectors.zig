@@ -3,7 +3,11 @@
 //! VRHADD and VHSUB pseudocode
 //! in the Arm ARM (DDI0553). The operands mix the lane edges: zero, one,
 //! all ones, and the signed minimum and maximum of each width.
+const std = @import("std");
+
 const defs = @import("types.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const a = defs.a;
 const b = defs.b;
@@ -157,3 +161,66 @@ pub const covered = vector.encodingsOf(Operands, u128, &add) ++
     vector.encodingsOf(Operands, int.Sat, &qadd) ++
     vector.encodingsOf(Operands, int.Sat, &qsub) ++
     vector.encodingsOf(PairCase, u128, &pair);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_int = chip_root.core.cpu.mve.int;
+
+const vectors = @This();
+
+const test_Operands = vectors.Operands;
+
+fn vadd(in: test_Operands) u128 {
+    return test_int.lanewise(in.a, in.b, in.size, .add);
+}
+
+fn vsub(in: test_Operands) u128 {
+    return test_int.lanewise(in.a, in.b, in.size, .sub);
+}
+
+fn vmul(in: test_Operands) u128 {
+    return test_int.lanewise(in.a, in.b, in.size, .mul);
+}
+
+fn vqadd(in: test_Operands) test_int.Sat {
+    return test_int.saturating(in.a, in.b, in.size, in.unsigned, false);
+}
+
+fn vqsub(in: test_Operands) test_int.Sat {
+    return test_int.saturating(in.a, in.b, in.size, in.unsigned, true);
+}
+
+fn pairOp(in: vectors.PairCase) u128 {
+    const o = in.operands;
+    return test_int.pairwise(o.a, o.b, o.size, o.unsigned, in.op);
+}
+
+test "VABD, VMAX, VMIN and the halving ops match the pseudocode" {
+    try test_vector.expectAll(vectors.PairCase, u128, pairOp, &vectors.pair);
+}
+
+test "VADD (vector) matches the pseudocode" {
+    try test_vector.expectAll(test_Operands, u128, vadd, &vectors.add);
+}
+
+test "VSUB (vector) matches the pseudocode" {
+    try test_vector.expectAll(test_Operands, u128, vsub, &vectors.sub);
+}
+
+test "VMUL (vector) matches the pseudocode" {
+    try test_vector.expectAll(test_Operands, u128, vmul, &vectors.mul);
+}
+
+test "VQADD (vector) matches the pseudocode" {
+    try test_vector.expectAll(test_Operands, test_int.Sat, vqadd, &vectors.qadd);
+}
+
+test "VQSUB (vector) matches the pseudocode" {
+    try test_vector.expectAll(test_Operands, test_int.Sat, vqsub, &vectors.qsub);
+}
+
+test "every vector is counted in covered" {
+    const total = vectors.add.len + vectors.sub.len + vectors.mul.len + vectors.qadd.len + vectors.qsub.len +
+        vectors.pair.len;
+    try std.testing.expectEqual(total, vectors.covered.len);
+}

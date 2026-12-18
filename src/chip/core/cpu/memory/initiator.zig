@@ -29,3 +29,12 @@ pub const Initiator = enum(u4) {
         };
     }
 };
+
+const test_Initiator = @This().Initiator;
+
+test "timedIndex gives each timed initiator its own port and none to setup" {
+    try std.testing.expectEqual(@as(?usize, null), test_Initiator.none.timedIndex());
+    try std.testing.expectEqual(@as(?usize, 0), test_Initiator.cpu0.timedIndex());
+    try std.testing.expectEqual(@as(?usize, 1), test_Initiator.cpu1.timedIndex());
+    try std.testing.expectEqual(@as(?usize, 2), test_Initiator.ethos_u55.timedIndex());
+}

@@ -5,18 +5,23 @@
 //! and the exception number. An empty list and a list naming SP are
 //! UNPREDICTABLE and left unclaimed, as are LDM forms beside it and the
 //! 16-bit space.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
+
+const chip_root = @import("../../../../root.zig");
+const fixture = @import("../../exception/test_ram.zig");
 
 /// Before each run Rn holds `fill + n`, LR holds `lr_in`, and SP holds
 /// `sp_in`, so a zero after means the instruction cleared it.
-pub const fill: u32 = 0x5A00_0100;
-pub const lr_in: u32 = 0xFFFF_FFF9;
-pub const sp_in: u32 = 0x2000_0300;
+const fill: u32 = 0x5A00_0100;
+const lr_in: u32 = 0xFFFF_FFF9;
+const sp_in: u32 = 0x2000_0300;
 /// Thumb, N Z C V Q and GE[3:0] all set.
 pub const xpsr_in: u32 = 0x01 << 24 | 0xF800_0000 | 0xF << 16;
 pub const thumb: u32 = 1 << 24;
 
-pub const In = struct {
+const In = struct {
     hw1: u16 = 0xE89F,
     hw2: u16,
     size: u8 = 4,
@@ -26,7 +31,7 @@ pub const In = struct {
 /// Whether the group claims the encoding, which of R0 to R12 (bits 0 to
 /// 12) and LR (bit 14) read zero after, whether every other register kept
 /// its value, and xPSR after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     zeroed: u16 = 0,
     kept: bool = true,
@@ -56,7 +61,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = lists ++ flags ++ unclaimed;
+const all = lists ++ flags ++ unclaimed;
 
 const lists = [_]V{
     regs("clrm {r0}", 0x0001),
@@ -95,3 +100,54 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+fn initial(n: u4) u32 {
+    return if (n == 14) vectors.lr_in else vectors.fill + n;
+}
+
+fn observe(cpu: *const Cpu) vectors.Out {
+    var zeroed: u16 = 0;
+    var kept = cpu.regs.sp() == vectors.sp_in;
+    for ([_]u4{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14 }) |n| {
+        const value = cpu.regs.get(n);
+        if (value == 0) {
+            zeroed |= @as(u16, 1) << n;
+        } else if (value != initial(n)) {
+            kept = false;
+        }
+    }
+    return .{ .zeroed = zeroed, .kept = kept, .xpsr = cpu.regs.xpsr };
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    var cpu: Cpu = .{ .bus = ram.view(), .regs = .{ .xpsr = in.xpsr } };
+    for ([_]u4{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14 }) |n| {
+        cpu.regs.set(n, initial(n));
+    }
+    cpu.regs.setSp(vectors.sp_in);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const t_none: vectors.Out = .{ .claimed = false, .kept = false, .xpsr = 0 };
+    const exec = cpu_ns.ops.clrm.group.decode(instr) orelse return t_none;
+    exec(&cpu, instr) catch return t_none;
+    return observe(&cpu);
+}
+
+test "clrm matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("clrm", name);
+    }
+}

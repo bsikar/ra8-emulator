@@ -1,41 +1,5 @@
 //! Covers src/chip/core/cpu/text/all.zig.
 test {
-    _ = @import("text_test.zig");
-    _ = @import("table_test.zig");
-    _ = @import("disasm_test.zig");
-    _ = @import("mve/vpred_test.zig");
-    _ = @import("mve/vctp_test.zig");
-    _ = @import("mve/vdup_test.zig");
-    _ = @import("mve/lane/pair_test.zig");
-    _ = @import("mve/lane/move_test.zig");
-    _ = @import("mve/vmaxv_test.zig");
-    _ = @import("mve/int/pair_test.zig");
-    _ = @import("mve/float/float_test.zig");
-    _ = @import("mve/int/mulh_test.zig");
-    _ = @import("mve/int/shift_test.zig");
-    _ = @import("mve/int/vmla_test.zig");
-    _ = @import("mve/int/vqdmlah_test.zig");
-    _ = @import("mve/int/scalar_test.zig");
-    _ = @import("mve/vld_il_test.zig");
-    _ = @import("mve/vldr/vldr_test.zig");
-    _ = @import("mve/vldr/wide_test.zig");
-    _ = @import("mve/gather/gather_test.zig");
-    _ = @import("mve/gather64_test.zig");
-    _ = @import("mve/gather/imm_test.zig");
-    _ = @import("mve/float/cvt/fixed_test.zig");
-    _ = @import("mve/float/cvt/half_test.zig");
-    _ = @import("mve/float/cvt/int_test.zig");
-    _ = @import("mve/float/fma_test.zig");
-    _ = @import("mve/float/maxnm_test.zig");
-    _ = @import("mve/float/maxnma_test.zig");
-    _ = @import("mve/float/maxnmv_test.zig");
-    _ = @import("mve/float/rint_test.zig");
-    _ = @import("mve/float/unary_test.zig");
-    _ = @import("mve/float/scalar_test.zig");
-    _ = @import("mve/float/vcadd_test.zig");
-    _ = @import("mve/float/vcmla_test.zig");
-    _ = @import("mve/float/vcmul_test.zig");
-    _ = @import("mve/vpst_test.zig");
     _ = @import("shift/imm_test.zig");
     _ = @import("add/sub/sub_test.zig");
     _ = @import("dp/reg_test.zig");
@@ -93,13 +57,4 @@ test {
     _ = @import("usad8_test.zig");
     _ = @import("parallel_test.zig");
     _ = @import("dsp/dual_test.zig");
-    _ = @import("csel_test.zig");
-    _ = @import("clrm_test.zig");
-    _ = @import("vscclrm_test.zig");
-    _ = @import("long/shift/shift_test.zig");
-    _ = @import("lob_test.zig");
-    _ = @import("branch/future_test.zig");
-    _ = @import("pac_test.zig");
-    _ = @import("vlldm_vlstm_test.zig");
-    _ = @import("fp_test.zig");
 }

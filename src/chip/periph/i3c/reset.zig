@@ -49,6 +49,8 @@
 //! address in MSDVAD, which is configuration, and writing MSDVAD zero is how
 //! firmware gives that role back up.
 
+const std = @import("std");
+
 /// RSTCTL's offset in the channel window (ra8_i3c_regs.h).
 pub const off: u32 = 0x020;
 
@@ -87,4 +89,32 @@ pub fn requested(value: u32) bool {
 /// is not this file's to swallow and lands in the shadow as before.
 pub fn stored(value: u32) u32 {
     return value & ~mask.any;
+}
+
+const rstctl = @This();
+
+test "the two whole-block resets take the channel back to idle" {
+    try std.testing.expect(rstctl.resetsChannel(rstctl.mask.ri3crst));
+    try std.testing.expect(rstctl.resetsChannel(rstctl.mask.intlrst));
+    // A per-queue bit on its own does not: what each one resets is not in
+    // the tree to read, so it is spent and counted and no more.
+    try std.testing.expect(!rstctl.resetsChannel(rstctl.mask.tdbrst));
+    try std.testing.expect(!rstctl.resetsChannel(rstctl.mask.queues));
+    try std.testing.expect(!rstctl.resetsChannel(0));
+}
+
+test "every defined bit is a request" {
+    try std.testing.expect(rstctl.requested(rstctl.mask.ri3crst));
+    try std.testing.expect(rstctl.requested(rstctl.mask.rsqrst));
+    try std.testing.expect(rstctl.requested(rstctl.mask.intlrst));
+    try std.testing.expect(!rstctl.requested(0));
+    // Bit 7 is not one of RSTCTL's, so it asks for nothing.
+    try std.testing.expect(!rstctl.requested(0x80));
+}
+
+test "the commands are spent and an undefined bit is not swallowed" {
+    try std.testing.expectEqual(@as(u32, 0), rstctl.stored(rstctl.mask.ri3crst));
+    try std.testing.expectEqual(@as(u32, 0), rstctl.stored(rstctl.mask.any));
+    // Bit 7 and bit 17 are not defined here, so they land as before.
+    try std.testing.expectEqual(@as(u32, 0x0002_0080), rstctl.stored(0x0003_00FF));
 }

@@ -35,3 +35,8 @@ pub const CoreWindows = struct {
     /// The CFSR/HFSR clears this core's stores owe, applied at its boundary.
     clears: *fault_clear.Clears,
 };
+
+test {
+    _ = fault_clear;
+    _ = scs_mod;
+}

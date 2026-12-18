@@ -1,7 +1,11 @@
 //! Adapter exposing an `Icu` event-link table through `irq_source.IrqSource`.
+const std = @import("std");
+
 const icu = @import("icu.zig");
 const irq_source = @import("../irq_source.zig");
 const periph = @import("../registry.zig");
+
+const chip_root = @import("../../root.zig");
 
 const cpu0_vtable = makeVTable(.cpu0);
 const cpu1_vtable = makeVTable(.cpu1);
@@ -66,4 +70,42 @@ fn makeVTable(comptime issuer: periph.Issuer) irq_source.IrqSource.VTable {
         .acknowledge = Impl.acknowledge,
         .clearLatches = Impl.clearLatches,
     };
+}
+
+const test_icu = chip_root.periph.icu;
+
+const memmap = chip_root.core.memmap;
+
+const FakeNvic = struct {
+    ispr: [16]u32 = @splat(0),
+
+    pub fn readWord(self: *const FakeNvic, address: u32) !u32 {
+        return self.ispr[(address - memmap.nvic.ispr) / 4];
+    }
+
+    pub fn writeWord(self: *FakeNvic, address: u32, value: u32) !void {
+        self.ispr[(address - memmap.nvic.ispr) / 4] = value;
+    }
+};
+
+test "ICU IrqSource routes linked events, clamps to irq_lines, and re-pends latched slots" {
+    var unit = test_icu.Icu.init();
+    unit.links[5] = 0x2A;
+    unit.links[40] = 0x2B;
+    var fake: FakeNvic = .{};
+    const src = unit.irqSource();
+
+    // With irq_lines = 32, slot 40 is clamped while slot 5 pends and latches IR.
+    try src.raise(&fake, 32, 0x2B);
+    try std.testing.expectEqual(@as(u32, 0), fake.ispr[1]);
+    try src.raise(&fake, 32, 0x2A);
+    try std.testing.expect(src.asserted(5));
+    try std.testing.expectEqual(@as(u32, 1 << 5), fake.ispr[0]);
+
+    fake.ispr[0] = 0;
+    try src.repend(&fake, 32);
+    try std.testing.expectEqual(@as(u32, 1 << 5), fake.ispr[0]);
+
+    src.acknowledge(5);
+    try std.testing.expect(!src.asserted(5));
 }

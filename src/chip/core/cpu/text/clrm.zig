@@ -5,6 +5,8 @@
 const Instr = @import("../instr.zig").Instr;
 const text = @import("text.zig");
 
+const v81m = @import("test_v81m.zig");
+
 /// hw2[14:0]: R0 to R12, then SP (never set, decode refuses it) and LR.
 const core_registers = 15;
 const apsr: u16 = 1 << 15;
@@ -19,4 +21,13 @@ pub fn print(instr: Instr, out: *text.Text) void {
     }
     if (instr.hw2 & apsr != 0) out.put("{s}apsr", .{if (first) "" else ", "});
     out.put("}}", .{});
+}
+
+test "CLRM lists the low registers, then LR, then APSR" {
+    try v81m.expectTexts(&.{
+        .{ .hw1 = 0xE89F, .hw2 = 0x8003, .text = "clrm {r0, r1, apsr}" },
+        .{ .hw1 = 0xE89F, .hw2 = 0x5E00, .text = "clrm {sb, sl, fp, ip, lr}" },
+        .{ .hw1 = 0xE89F, .hw2 = 0x8000, .text = "clrm {apsr}" },
+        .{ .hw1 = 0xE89F, .hw2 = 0x0010, .text = "clrm {r4}" },
+    });
 }

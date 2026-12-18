@@ -178,3 +178,60 @@ pub const covered: []const []const u8 = &(acq_rel_vectors.covered ++
     vlldm.vlstm.t2_vectors.covered ++
     vlldm.vlstm.vectors.covered ++
     vscclrm_vectors.covered);
+
+test {
+    _ = acq_rel_vectors;
+    _ = add;
+    _ = barrier_vectors;
+    _ = bitfield_vectors;
+    _ = bkpt_vectors;
+    _ = blxns_vectors;
+    _ = branch;
+    _ = bxns_vectors;
+    _ = cbz_vectors;
+    _ = clrm_vectors;
+    _ = cps_vectors;
+    _ = csel_vectors;
+    _ = divide_vectors;
+    _ = dp;
+    _ = dsp;
+    _ = exclusive_vectors;
+    _ = extend;
+    _ = fp;
+    _ = hint_vectors;
+    _ = imm;
+    _ = it_vectors;
+    _ = ldm;
+    _ = ldr;
+    _ = ldrd_strd_vectors;
+    _ = ldst;
+    _ = lob_vectors;
+    _ = long;
+    _ = misc_wide_vectors;
+    _ = mov_wide_vectors;
+    _ = mrs_msr_vectors;
+    _ = mul_acc_vectors;
+    _ = mve;
+    _ = pac_vectors;
+    _ = parallel_vectors;
+    _ = pkh_vectors;
+    _ = preload_vectors;
+    _ = push_pop_vectors;
+    _ = reverse_vectors;
+    _ = sat16_vectors;
+    _ = sat_arith_vectors;
+    _ = saturate_vectors;
+    _ = sel_vectors;
+    _ = sg_vectors;
+    _ = shift;
+    _ = sp_arith_vectors;
+    _ = special_data_vectors;
+    _ = svc_vectors;
+    _ = table_branch_vectors;
+    _ = tt_vectors;
+    _ = udf_vectors;
+    _ = umaal_vectors;
+    _ = usad8_vectors;
+    _ = vlldm;
+    _ = vscclrm_vectors;
+}

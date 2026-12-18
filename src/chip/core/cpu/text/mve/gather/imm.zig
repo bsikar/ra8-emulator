@@ -3,6 +3,8 @@ const Instr = @import("../../../instr.zig").Instr;
 const ops = @import("../../../ops/mve/gather/imm.zig");
 const text = @import("../../text.zig");
 
+const v81m = @import("../../test_v81m.zig");
+
 pub fn print(instr: Instr, out: *text.Text) void {
     printPredicated(instr, out, "");
 }
@@ -23,4 +25,11 @@ pub fn printPredicated(instr: Instr, out: *text.Text, suffix: []const u8) void {
     const bang = if (writeback) "!" else "";
     _ = ops.group;
     out.put("{s}{s}{s}{s} q{d}, [q{d}, #{s}{d}]{s}", .{ root, letter, suffix, dtype, qd, qm, sign, imm, bang });
+}
+
+test "vector-base gather prints signed byte displacement and writeback" {
+    try v81m.expectTexts(&.{
+        .{ .hw1 = 0xFD9A, .hw2 = 0x5E03, .text = "vldrw.u32 q2, [q5, #+12]" },
+        .{ .hw1 = 0xFD38, .hw2 = 0x7F03, .text = "vldrd.u64 q3, [q4, #-24]!" },
+    });
 }

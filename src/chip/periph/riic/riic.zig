@@ -396,3 +396,9 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Riic = @ptrCast(@alignCast(context));
     self.write(address, width, value);
 }
+
+test {
+    _ = riic_reset;
+    _ = rx;
+    _ = target;
+}

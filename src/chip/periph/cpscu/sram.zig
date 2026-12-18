@@ -23,19 +23,21 @@
 //! from the manual, so RA8EMU-230 carries it as an open question rather than
 //! this file inventing a refusal. Recorded, not enforced: nothing here stops
 //! a Non-Secure access to SRAM a boundary left Secure.
+const std = @import("std");
+
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
 
 pub const cpscu_base: u32 = 0x4000_8000;
 
-pub const sar_address: u32 = cpscu_base + 0x010;
-pub const sabar_base: u32 = cpscu_base + 0x400;
-pub const esar_address: u32 = cpscu_base + 0x510;
+const sar_address: u32 = cpscu_base + 0x010;
+const sabar_base: u32 = cpscu_base + 0x400;
+const esar_address: u32 = cpscu_base + 0x510;
 pub const bank_count: usize = 4;
 
-pub const sar_mask: u32 = 0x0000_010F;
-pub const sabar_mask: u32 = 0x001F_E000;
-pub const esar_mask: u32 = 0x0000_0001;
+const sar_mask: u32 = 0x0000_010F;
+const sabar_mask: u32 = 0x001F_E000;
+const esar_mask: u32 = 0x0000_0001;
 
 pub const Unit = struct {
     sar: u32 = 0,
@@ -99,4 +101,60 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Unit = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const sram = @This();
+
+test "reset leaves every word zero and the unit quiet" {
+    var unit = sram.Unit{};
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sram.sar_address, 4));
+    for (0..sram.bank_count) |bank| {
+        try std.testing.expectEqual(@as(u32, 0), unit.read(sram.sabar_base + @as(u32, @intCast(bank)) * 4, 4));
+    }
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sram.esar_address, 4));
+}
+
+test "each boundary reads back what its bank was given" {
+    var unit = sram.Unit{};
+    const bounds = [_]u32{ 0x0004_0000, 0x000A_0000, 0x0010_0000, 0x0018_0000 };
+    for (bounds, 0..) |bound, bank| {
+        unit.write(sram.sabar_base + @as(u32, @intCast(bank)) * 4, 4, bound);
+    }
+    for (bounds, 0..) |bound, bank| {
+        try std.testing.expectEqual(bound, unit.sabar[bank]);
+        try std.testing.expectEqual(bound, unit.read(sram.sabar_base + @as(u32, @intCast(bank)) * 4, 4));
+    }
+    try std.testing.expectEqual(@as(u32, 4), unit.writes);
+    try std.testing.expect(!unit.quiet());
+}
+
+test "bits outside each word's mask are dropped" {
+    var unit = sram.Unit{};
+    unit.write(sram.sar_address, 4, 0xFFFF_FFFF);
+    unit.write(sram.sabar_base, 4, 0xFFFF_FFFF);
+    unit.write(sram.esar_address, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(sram.sar_mask, unit.read(sram.sar_address, 4));
+    try std.testing.expectEqual(sram.sabar_mask, unit.read(sram.sabar_base, 4));
+    try std.testing.expectEqual(sram.esar_mask, unit.read(sram.esar_address, 4));
+}
+
+test "a narrow store changes only the bytes it names" {
+    var unit = sram.Unit{};
+    unit.write(sram.sabar_base + 4, 4, 0x000A_0000);
+    unit.write(sram.sabar_base + 5, 1, 0xE0);
+    try std.testing.expectEqual(@as(u32, 0x000A_E000), unit.read(sram.sabar_base + 4, 4));
+    try std.testing.expectEqual(@as(u32, 0x0A), unit.read(sram.sabar_base + 6, 1));
+}
+
+test "the three windows sit at their CPSCU offsets" {
+    var unit = sram.Unit{};
+    const blocks = unit.blocks();
+    try std.testing.expectEqual(@as(u32, 0x4000_8010), blocks[0].base);
+    try std.testing.expectEqual(@as(u32, 0x4000_8400), blocks[1].base);
+    try std.testing.expectEqual(@as(u32, 0x10), blocks[1].size);
+    try std.testing.expectEqual(@as(u32, 0x4000_8510), blocks[2].base);
+    for (blocks) |block| {
+        try std.testing.expect(block.size >= 4);
+    }
 }

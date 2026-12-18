@@ -1,6 +1,8 @@
 //! The architectural registers the debugger, the report and the run loop
 //! name. A plain enum: the Zig core indexes its own register file.
 
+const std = @import("std");
+
 pub const Cortex = enum {
     pc,
     sp,
@@ -78,3 +80,14 @@ pub const Cortex = enum {
     // piece of M85 vector state the FP bank does not already hold.
     vpr,
 };
+
+test "the register enum names every register the debugger and report read" {
+    try std.testing.expectEqual(@as(usize, 59), @typeInfo(Cortex).@"enum".field_names.len);
+    try std.testing.expect(@hasField(Cortex, "fpscr"));
+    try std.testing.expect(@hasField(Cortex, "msplim"));
+    try std.testing.expect(@hasField(Cortex, "psplim"));
+    try std.testing.expect(@hasField(Cortex, "s0"));
+    try std.testing.expect(@hasField(Cortex, "s31"));
+    try std.testing.expect(@hasField(Cortex, "psp"));
+    try std.testing.expect(@hasField(Cortex, "vpr"));
+}

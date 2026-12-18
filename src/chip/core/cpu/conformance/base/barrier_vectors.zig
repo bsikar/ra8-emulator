@@ -6,21 +6,25 @@
 //! satisfied, so each vector checks the core state survives untouched. The
 //! other op values under F3BF 8Fx_ (CLREX among them), a clear hw2 bit 15
 //! or 8, the hint space and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
-/// The flags held before the instruction (N, C and Q), which must survive.
-pub const flags: u32 = 0xA800_0000;
-/// What r0 and r12 hold before the instruction, which must survive.
-pub const seed: u32 = 0x1234_5678;
+const chip_root = @import("../../../../root.zig");
 
-pub const In = struct {
+/// The flags held before the instruction (N, C and Q), which must survive.
+const flags: u32 = 0xA800_0000;
+/// What r0 and r12 hold before the instruction, which must survive.
+const seed: u32 = 0x1234_5678;
+
+const In = struct {
     hw1: u16 = 0xF3BF,
     hw2: u16,
     size: u8 = 4,
 };
 
 /// Whether the group claims the encoding, then r0, r12 and NZCVQ after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     r0: u32 = seed,
     r12: u32 = seed,
@@ -43,7 +47,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = [_]V{
+const all = [_]V{
     ok("dsb sy changes nothing", 0x8F4F),
     ok("dsb ish changes nothing", 0x8F4B),
     ok("dsb oshst changes nothing", 0x8F42),
@@ -71,3 +75,39 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const nzcvq: u32 = 0xF800_0000;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags } };
+    cpu.regs.set(0, vectors.seed);
+    cpu.regs.set(12, vectors.seed);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.barrier.group.decode(instr) orelse return .{
+        .claimed = false,
+        .r0 = 0,
+        .r12 = 0,
+        .flags = 0,
+    };
+    exec(&cpu, instr) catch return .{ .claimed = false, .r0 = 1, .r12 = 0, .flags = 0 };
+    return .{ .r0 = cpu.regs.get(0), .r12 = cpu.regs.get(12), .flags = cpu.regs.xpsr & nzcvq };
+}
+
+test "barrier matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("barrier", name);
+    }
+}

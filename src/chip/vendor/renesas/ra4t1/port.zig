@@ -6,19 +6,21 @@
 //! `P201 = 0x0000_0010`, `P300 = 0x0001_0010`) and FPB-RA4T1 board pull-ups
 //! (`P200`, `P201`, `P206`, `P208` high so `PORT2.PIDR == 0x01C3` when `P207 = 1`)
 //! match physical bench capture on `R7FA4T1BB3CFM`.
+const std = @import("std");
+
 const chip = @import("../../../root.zig");
 const sysc = @import("sysc.zig");
 
 const registry = chip.periph.registry;
 
-pub const port_base: u32 = 0x4008_0000;
+const port_base: u32 = 0x4008_0000;
 pub const port_size: u32 = 0x120;
-pub const pfs_base: u32 = 0x4008_0800;
+const pfs_base: u32 = 0x4008_0800;
 pub const pfs_size: u32 = 0x540;
 
 pub const slot_count: usize = 7; // PORT0..PORT5 and PORT8
 
-pub const reg_ofs = struct {
+const reg_ofs = struct {
     pub const pcntr1: u32 = 0x00;
     pub const pcntr2: u32 = 0x04;
     pub const pcntr3: u32 = 0x08;
@@ -314,4 +316,41 @@ fn widenWrite(current: u32, byte_off: u32, width: u3, value: u32) u32 {
     };
     const shifted_mask = width_mask << shift;
     return (current & ~shifted_mask) | ((value & width_mask) << shift);
+}
+
+const port = @This();
+
+test "PORT2 PIDR returns 0x01C3 when P207 is driven high" {
+    var unit = port.Port.init(null);
+    const port2 = port.port_base + 0x40;
+    try std.testing.expectEqual(@as(u32, 0x0143), unit.readPort(port2 + port.reg_ofs.pcntr2, 4));
+
+    unit.writePort(port2 + port.reg_ofs.pcntr1, 4, (@as(u32, 1 << 7) << 16) | (1 << 7));
+    try std.testing.expectEqual(@as(u32, 0x01C3), unit.readPort(port2 + port.reg_ofs.pcntr2, 4) & 0xFFFF);
+
+    unit.writePort(port2 + port.reg_ofs.pcntr3, 4, @as(u32, 1 << 7) << 16);
+    try std.testing.expectEqual(@as(u32, 0x0143), unit.readPort(port2 + port.reg_ofs.pcntr2, 4) & 0xFFFF);
+}
+
+test "PmnPFS reset values and PWPR two-step unlock match RA4T1 HUM" {
+    var unit = port.Port.init(null);
+    try std.testing.expectEqual(@as(u32, 0x0000_8000), unit.readPfs(port.pfs_base, 4)); // P000
+    // P108, P201, P300 have pull-ups enabled (PCR=1) so live PIDR bit 1 reads high.
+    try std.testing.expectEqual(@as(u32, 0x0001_0412), unit.readPfs(port.pfs_base + 0x40 + 8 * 4, 4)); // P108
+    try std.testing.expectEqual(@as(u32, 0x0000_0012), unit.readPfs(port.pfs_base + 0x80 + 1 * 4, 4)); // P201
+    try std.testing.expectEqual(@as(u32, 0x0001_0012), unit.readPfs(port.pfs_base + 0xC0, 4)); // P300
+
+    const p109 = port.pfs_base + 0x40 + 9 * 4;
+    // Direct PFSWE write while B0WI=1 is refused.
+    unit.writePfs(port.pfs_base + port.reg_ofs.pwpr, 1, 0x40);
+    unit.writePfs(p109, 4, 0x0501_0405);
+    try std.testing.expectEqual(@as(u32, 0), unit.readPfs(p109, 4));
+    try std.testing.expectEqual(@as(u32, 1), unit.pfs_blocked);
+
+    // Two-step unlock succeeds.
+    unit.writePfs(port.pfs_base + port.reg_ofs.pwpr, 1, 0x00);
+    unit.writePfs(port.pfs_base + port.reg_ofs.pwpr, 1, 0x40);
+    unit.writePfs(p109, 4, 0x0501_0405);
+    // Live PIDR (bit 1) reflects PODR=1 when PDR=1 -> 0x0501_0407.
+    try std.testing.expectEqual(@as(u32, 0x0501_0407), unit.readPfs(p109, 4));
 }

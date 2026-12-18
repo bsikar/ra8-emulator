@@ -65,3 +65,9 @@ pub const Machine = struct {
         return self.peripherals orelse if (self.memory.attach_ra8_blocks) .ra8 else .none;
     }
 };
+
+test {
+    _ = catalog;
+    _ = core;
+    _ = topology;
+}

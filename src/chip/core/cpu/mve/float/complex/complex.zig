@@ -10,7 +10,11 @@
 //! count only when that half's first byte is. Every result is merged under
 //! the mask. A rotation negates its operand by flipping the sign bit, which
 //! is exact, so VCMLA stays one FPMulAdd per lane.
+const std = @import("std");
+
 const fpu = @import("../../../fpu/all.zig");
+
+const chip_root = @import("../../../../../root.zig");
 
 const Fpscr = fpu.fpscr.Fpscr;
 const format = fpu.format;
@@ -120,4 +124,30 @@ fn addSub(comptime fmt: Format, x: fmt.Bits(), y: fmt.Bits(), subtract: bool, wo
 
 fn signBit(comptime fmt: Format) fmt.Bits() {
     return @as(fmt.Bits(), 1) << @intCast(fmt.width() - 1);
+}
+
+const float_complex = @This();
+
+test "a pair with no predicated byte is left alone" {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const d: u128 = 0x1111_2222;
+    try std.testing.expectEqual(
+        d,
+        float_complex.cmla(d, 0x7F800001, 0, .word, 0, true, 0xFF00, &fpscr) & 0xFFFF_FFFF_FFFF_FFFF,
+    );
+    try std.testing.expectEqual(@as(u1, 0), fpscr.ioc);
+}
+
+test "VCADD reads Qn and Qm before writing, so Qd may alias them" {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const q: u128 = 0x40000000_3F800000; // 1, 2
+    // rotate 90: (1 - 2, 2 + 1) = (-1, 3)
+    try std.testing.expectEqual(
+        @as(u128, 0x40400000_BF800000),
+        float_complex.cadd(q, q, q, .word, false, 0xFFFF, &fpscr),
+    );
+}
+
+test {
+    _ = vectors;
 }

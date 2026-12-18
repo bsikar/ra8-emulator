@@ -32,6 +32,9 @@
 //! non-secure copies are tracked separately and either one open is enough,
 //! because TrustZone partitioning is not modelled here and the bare-metal
 //! build drives the secure alias.
+const std = @import("std");
+
+const chip_root = @import("../../root.zig");
 
 /// Where the two protection registers and the registers they guard sit
 /// (ra8_sram_regs.h window table).
@@ -148,4 +151,131 @@ fn inArray(offset: u32, first: u32) bool {
     if (offset < first) return false;
     const span = guarded.stride * guarded.banks;
     return offset - first < span;
+}
+
+const testing = std.testing;
+
+const test_lock = chip_root.periph.sram.lock;
+
+test "a fresh controller is locked" {
+    const guard = test_lock.Lock{};
+    try testing.expect(!guard.open());
+    try testing.expect(guard.quiet());
+}
+
+test "the unlock value opens the secure half" {
+    var guard = test_lock.Lock{};
+    try testing.expectEqual(test_lock.Effect.accepted, guard.latch(test_lock.off.prcr_s, test_lock.key.unlock));
+    try testing.expect(guard.open_secure);
+    try testing.expect(guard.open());
+    try testing.expectEqual(@as(u32, 1), guard.accepted);
+}
+
+test "the lock value shuts it again" {
+    var guard = test_lock.Lock{};
+    _ = guard.latch(test_lock.off.prcr_s, test_lock.key.unlock);
+    try testing.expectEqual(test_lock.Effect.accepted, guard.latch(test_lock.off.prcr_s, test_lock.key.lock));
+    try testing.expect(!guard.open());
+    try testing.expectEqual(@as(u32, 2), guard.accepted);
+}
+
+test "a wrong key leaves the lock exactly as it was" {
+    var guard = test_lock.Lock{};
+    _ = guard.latch(test_lock.off.prcr_s, test_lock.key.unlock);
+    try testing.expectEqual(test_lock.Effect.ignored, guard.latch(test_lock.off.prcr_s, 0x0000));
+    try testing.expect(guard.open_secure);
+    try testing.expectEqual(@as(u32, 1), guard.ignored);
+}
+
+test "a wrong key cannot open a locked controller either" {
+    var guard = test_lock.Lock{};
+    try testing.expectEqual(test_lock.Effect.ignored, guard.latch(test_lock.off.prcr_s, 0x5A01));
+    try testing.expect(!guard.open());
+}
+
+test "the non-secure copy is its own lock" {
+    var guard = test_lock.Lock{};
+    _ = guard.latch(test_lock.off.prcr_ns, test_lock.key.unlock);
+    try testing.expect(!guard.open_secure);
+    try testing.expect(guard.open_non_secure);
+    try testing.expect(guard.open());
+}
+
+test "either half open is enough" {
+    var guard = test_lock.Lock{};
+    _ = guard.latch(test_lock.off.prcr_s, test_lock.key.unlock);
+    _ = guard.latch(test_lock.off.prcr_ns, test_lock.key.unlock);
+    _ = guard.latch(test_lock.off.prcr_s, test_lock.key.lock);
+    try testing.expect(guard.open());
+}
+
+test "an offset that is not a protection register latches nothing" {
+    var guard = test_lock.Lock{};
+    try testing.expectEqual(test_lock.Effect.elsewhere, guard.latch(test_lock.off.wtsc, test_lock.key.unlock));
+    try testing.expect(!guard.open());
+    try testing.expect(guard.quiet());
+}
+
+test "the key is read from the low half-word" {
+    var guard = test_lock.Lock{};
+    _ = guard.latch(test_lock.off.prcr_s, 0xDEAD_A501);
+    try testing.expect(guard.open_secure);
+}
+
+test "the guarded list is the wait-state register, the four CRn and the four ECCRGNn" {
+    try testing.expect(test_lock.guards(test_lock.off.wtsc));
+    for (0..test_lock.guarded.banks) |bank| {
+        const step: u32 = @intCast(bank * test_lock.guarded.stride);
+        try testing.expect(test_lock.guards(test_lock.off.cr0 + step));
+        try testing.expect(test_lock.guards(test_lock.off.eccrgn0 + step));
+    }
+}
+
+test "the error side of the block is not guarded" {
+    try testing.expect(!test_lock.guards(test_lock.off.prcr_s));
+    try testing.expect(!test_lock.guards(test_lock.off.prcr_ns));
+    try testing.expect(!test_lock.guards(0x40));
+    try testing.expect(!test_lock.guards(0x48));
+    try testing.expect(!test_lock.guards(0x50));
+}
+
+test "one past each guarded array is outside it" {
+    const span = test_lock.guarded.stride * test_lock.guarded.banks;
+    try testing.expect(!test_lock.guards(test_lock.off.cr0 + span));
+    try testing.expect(!test_lock.guards(test_lock.off.eccrgn0 + span));
+    try testing.expect(!test_lock.guards(test_lock.off.cr0 - 4));
+}
+
+test "a guarded store is blocked while locked" {
+    var guard = test_lock.Lock{};
+    try testing.expectEqual(test_lock.Verdict.blocked, guard.admit(test_lock.off.cr0));
+    try testing.expectEqual(@as(u32, 1), guard.blocked);
+    try testing.expectEqual(@as(u32, 0), guard.allowed);
+}
+
+test "a guarded store goes through once the key is in" {
+    var guard = test_lock.Lock{};
+    _ = guard.latch(test_lock.off.prcr_s, test_lock.key.unlock);
+    try testing.expectEqual(test_lock.Verdict.allowed, guard.admit(test_lock.off.cr0));
+    try testing.expectEqual(@as(u32, 1), guard.allowed);
+}
+
+test "an unguarded store is neither allowed nor blocked" {
+    var guard = test_lock.Lock{};
+    try testing.expectEqual(test_lock.Verdict.unguarded, guard.admit(0x40));
+    try testing.expect(guard.quiet());
+}
+
+test "the driver's unlock, write, re-lock leaves the controller shut" {
+    var guard = test_lock.Lock{};
+    _ = guard.latch(test_lock.off.prcr_s, test_lock.key.unlock);
+    try testing.expectEqual(test_lock.Verdict.allowed, guard.admit(test_lock.off.eccrgn0));
+    _ = guard.latch(test_lock.off.prcr_s, test_lock.key.lock);
+    try testing.expectEqual(test_lock.Verdict.blocked, guard.admit(test_lock.off.eccrgn0));
+}
+
+test "halfOf names the two protection registers and nothing else" {
+    try testing.expectEqual(test_lock.Half.secure, test_lock.halfOf(test_lock.off.prcr_s).?);
+    try testing.expectEqual(test_lock.Half.non_secure, test_lock.halfOf(test_lock.off.prcr_ns).?);
+    try testing.expect(test_lock.halfOf(test_lock.off.wtsc) == null);
 }

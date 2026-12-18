@@ -8,9 +8,13 @@
 //! RAM window a bus initiator can reach is not a framebuffer however well
 //! formed the rest of it reads, and a descriptor whose last line runs past
 //! the end of the window it started in is the failure the scan refuses on.
+const std = @import("std");
+
 const memmap = @import("../../core/memmap.zig");
 const pixel = @import("pixel.zig");
 const scan = @import("scan.zig");
+
+const chip_root = @import("../../root.zig");
 
 /// A RAM window a framebuffer may legally live in on this board.
 pub const Window = memmap.Window;
@@ -125,4 +129,56 @@ pub fn windowEnd(address: u32) ?u32 {
 /// Whether an address points into a RAM window a framebuffer can live in.
 pub fn addressIsRam(address: u32) bool {
     return memmap.initiatorWindow(address) != null;
+}
+
+const test_frame = @This();
+
+const test_memmap = chip_root.core.memmap;
+
+test "a framebuffer lives in the RAM a bus initiator can reach" {
+    try std.testing.expect(test_frame.addressIsRam(test_memmap.sram_base));
+    try std.testing.expect(test_frame.addressIsRam(test_memmap.sram_end - 4));
+    try std.testing.expect(test_frame.addressIsRam(test_memmap.sdram_base));
+    try std.testing.expect(test_frame.addressIsRam(test_memmap.ns_sdram_base));
+}
+
+test "the controller fetches over the fabric, so the core's TCM is not RAM to it" {
+    try std.testing.expect(!test_frame.addressIsRam(test_memmap.dtcm_base));
+    try std.testing.expect(!test_frame.addressIsRam(test_memmap.dtcm_end - 4));
+}
+
+test "a base past the end of the SRAM is not a framebuffer" {
+    // The private table this file used to carry ran the SRAM window a
+    // megabyte past its end, so this address decoded as a framebuffer and
+    // then faulted on the first line it tried to read.
+    try std.testing.expect(!test_frame.addressIsRam(test_memmap.sram_end));
+    try std.testing.expect(!test_frame.addressIsRam(test_memmap.sram_end + 0x8_0000));
+}
+
+test "nothing outside RAM is a framebuffer" {
+    try std.testing.expect(!test_frame.addressIsRam(0x1FFF_FFFF));
+    try std.testing.expect(!test_frame.addressIsRam(test_memmap.sdram_end));
+    try std.testing.expect(!test_frame.addressIsRam(test_memmap.ns_sdram_end));
+    try std.testing.expect(!test_frame.addressIsRam(0x4000_0000));
+}
+
+test "the window end is the end of the window the base sits in" {
+    try std.testing.expectEqual(test_memmap.sram_end, test_frame.windowEnd(test_memmap.sram_base).?);
+    try std.testing.expectEqual(test_memmap.sdram_end, test_frame.windowEnd(test_memmap.sdram_base + 0x1000).?);
+    try std.testing.expectEqual(test_memmap.ns_sdram_end, test_frame.windowEnd(test_memmap.ns_sdram_base).?);
+    try std.testing.expect(test_frame.windowEnd(test_memmap.dtcm_base) == null);
+}
+
+test "a shape carries the end of its own window" {
+    const shape = test_frame.shapeOf(.{
+        .base = test_memmap.ns_sdram_base,
+        .width = 16,
+        .height = 8,
+        .stride = 64,
+        .format = .argb8888,
+        .layer = 1,
+        .enabled = true,
+    });
+    try std.testing.expectEqual(test_memmap.ns_sdram_base, shape.base);
+    try std.testing.expectEqual(test_memmap.ns_sdram_end, shape.window_end.?);
 }

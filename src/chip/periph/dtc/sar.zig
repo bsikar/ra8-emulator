@@ -13,9 +13,13 @@
 //! here does not refuse a Non-secure access to DTCST because this word left
 //! it Secure. The word is modelled so a driver reads back what it wrote
 //! instead of the sparse bus's alternating cell.
+const std = @import("std");
+
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
 const prcr = @import("../prcr.zig");
+
+const chip_root = @import("../../root.zig");
 
 pub const win_base: u32 = 0x4000_8030;
 pub const win_span: u32 = 0x4;
@@ -89,4 +93,56 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Unit = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+const test_sar = @This();
+
+const test_prcr = chip_root.periph.prcr;
+
+fn test_gate(open: bool) test_prcr.Prcr {
+    var unit = test_prcr.Prcr.init();
+    if (open) unit.write(test_prcr.win_base, 2, test_prcr.unlockWord(test_prcr.group.sar));
+    return unit;
+}
+
+test "reset leaves both controllers Secure and the unit quiet" {
+    var lock = test_gate(true);
+    const unit = test_sar.Unit.init(&lock);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(test_sar.reset, unit.read(test_sar.win_base, 4));
+    try std.testing.expect(!unit.nonSecure(.cpu0));
+    try std.testing.expect(!unit.nonSecure(.cpu1));
+}
+
+test "with PRC4 open each bit hands one controller to the Non-secure world" {
+    var lock = test_gate(true);
+    var unit = test_sar.Unit.init(&lock);
+    unit.write(test_sar.win_base, 4, test_sar.field.dtcstsa1);
+    try std.testing.expect(!unit.nonSecure(.cpu0));
+    try std.testing.expect(unit.nonSecure(.cpu1));
+    try std.testing.expectEqual(@as(u32, 1), unit.writes);
+}
+
+test "the reserved bits read zero whatever was written" {
+    var lock = test_gate(true);
+    var unit = test_sar.Unit.init(&lock);
+    unit.write(test_sar.win_base, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(test_sar.field.writable, unit.read(test_sar.win_base, 4));
+}
+
+test "a halfword store at +2 reaches DTCSTSA1 alone" {
+    var lock = test_gate(true);
+    var unit = test_sar.Unit.init(&lock);
+    unit.write(test_sar.win_base + 2, 2, 1);
+    try std.testing.expectEqual(test_sar.field.dtcstsa1, unit.word);
+    try std.testing.expectEqual(@as(u32, 1), unit.read(test_sar.win_base + 2, 2));
+}
+
+test "with PRC4 shut a store is dropped and counted" {
+    var lock = test_gate(false);
+    var unit = test_sar.Unit.init(&lock);
+    unit.write(test_sar.win_base, 4, test_sar.field.writable);
+    try std.testing.expectEqual(test_sar.reset, unit.word);
+    try std.testing.expectEqual(@as(u32, 1), unit.locked_writes);
+    try std.testing.expect(!unit.quiet());
 }

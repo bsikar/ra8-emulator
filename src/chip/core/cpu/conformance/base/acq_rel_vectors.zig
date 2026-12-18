@@ -7,16 +7,21 @@
 //! with Rt kept. Size 11, SP or PC as Rt, PC as Rn, the fixed-ones fields
 //! not all ones, the exclusive forms beside them and the 16-bit space are
 //! left unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
+
+const chip_root = @import("../../../../root.zig");
+const fixture = @import("../../exception/test_ram.zig");
 
 /// Rn = r0 holds In.rn; Rt = r1 holds `src`; the words at `base` and
 /// `base + 4` hold `literal` (bytes A9 C3 65 87) and `next`.
-pub const base: u32 = 0x2000_0200;
-pub const src: u32 = 0x1122_3344;
-pub const literal: u32 = 0x8765_C3A9;
-pub const next: u32 = 0x0BAD_F00D;
+const base: u32 = 0x2000_0200;
+const src: u32 = 0x1122_3344;
+const literal: u32 = 0x8765_C3A9;
+const next: u32 = 0x0BAD_F00D;
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -24,11 +29,11 @@ pub const In = struct {
 };
 
 /// How the instruction ended.
-pub const Fault = enum { none, unmapped, unaligned, other };
+const Fault = enum { none, unmapped, unaligned, other };
 
 /// Whether the group claims the encoding, how it ended, r1 and r0 after,
 /// and the word at `base` after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     fault: Fault = .none,
     rt: u32 = src,
@@ -56,7 +61,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = loads ++ stores ++ unclaimed;
+const all = loads ++ stores ++ unclaimed;
 
 const loads = [_]V{
     ld("lda r1, [r0]", 0x1FAF, base, literal),
@@ -120,3 +125,52 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+fn observe(cpu: *const Cpu, ram: *fixture.Ram, ended: vectors.Fault) vectors.Out {
+    return .{ .fault = ended, .rt = cpu.regs.get(1), .rn = cpu.regs.get(0), .mem = ram.word(vectors.base) };
+}
+
+fn faultOf(err: anyerror) vectors.Fault {
+    return switch (err) {
+        error.Unmapped => .unmapped,
+        error.Unaligned => .unaligned,
+        else => .other,
+    };
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    var cpu: Cpu = .{ .bus = ram.view(), .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    cpu.regs.set(0, in.rn);
+    cpu.regs.set(1, vectors.src);
+    ram.putWord(vectors.base, vectors.literal);
+    ram.putWord(vectors.base + 4, vectors.next);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = 0x2000_0100,
+        .hw1 = in.hw1,
+        .hw2 = in.hw2,
+        .size = @intCast(in.size),
+    };
+    const exec = cpu_ns.ops.acq_rel.group.decode(instr) orelse return .{ .claimed = false, .rt = 0, .rn = 0, .mem = 0 };
+    exec(&cpu, instr) catch |err| return observe(&cpu, &ram, faultOf(err));
+    return observe(&cpu, &ram, .none);
+}
+
+test "acq_rel matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("acq_rel", name);
+    }
+}

@@ -12,6 +12,8 @@
 //! loader and the smaller tests want. Every field is a pointer rather than
 //! a copy, so the caller still owns the thing and can ask it afterwards
 //! what happened during the run.
+const std = @import("std");
+
 const clocks = @import("../periph/clocks.zig");
 const fault = @import("fault.zig");
 const idle = @import("idle.zig");
@@ -71,3 +73,15 @@ pub const Session = struct {
     /// sweep reports, it does not decide.
     undefined_sites: ?*undefined_ops.Found = null,
 };
+
+test "a bare session runs one uninterrupted stretch" {
+    const bare = Session{};
+    try std.testing.expect(bare.watch == null);
+    try std.testing.expect(bare.timebase == null);
+    try std.testing.expect(bare.interrupts == null);
+    try std.testing.expect(bare.board == null);
+    try std.testing.expect(bare.reboot == null);
+    try std.testing.expect(bare.stop == null);
+    try std.testing.expect(bare.protection == null);
+    try std.testing.expect(bare.undefined_sites == null);
+}

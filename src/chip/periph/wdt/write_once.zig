@@ -15,6 +15,8 @@
 //! This is a latch, not a lock with a key: nothing in the block reopens it.
 //! Only a reset does, and a reset builds a new unit.
 
+const std = @import("std");
+
 /// The three registers the rule covers, in offset order.
 pub const Register = enum(u2) {
     /// WDTCR at +0x02: timeout, divider and the refresh window.
@@ -51,3 +53,37 @@ pub const Once = struct {
         return self.written == 0;
     }
 };
+
+const write_once = @This();
+
+test "a fresh latch has nothing written and gives every register its write" {
+    var once = write_once.Once{};
+    try std.testing.expect(once.quiet());
+    try std.testing.expect(!once.taken(.control));
+    try std.testing.expect(once.claim(.control));
+    try std.testing.expect(once.claim(.reset_control));
+    try std.testing.expect(once.claim(.count_stop));
+}
+
+test "the second claim on a register is refused and the latch stays taken" {
+    var once = write_once.Once{};
+    try std.testing.expect(once.claim(.reset_control));
+    try std.testing.expect(!once.claim(.reset_control));
+    try std.testing.expect(!once.claim(.reset_control));
+    try std.testing.expect(once.taken(.reset_control));
+}
+
+test "the three registers are latched independently" {
+    var once = write_once.Once{};
+    try std.testing.expect(once.claim(.control));
+    try std.testing.expect(!once.taken(.reset_control));
+    try std.testing.expect(!once.taken(.count_stop));
+    try std.testing.expect(once.claim(.count_stop));
+    try std.testing.expect(!once.taken(.reset_control));
+}
+
+test "any claim at all takes the latch out of quiet" {
+    var once = write_once.Once{};
+    try std.testing.expect(once.claim(.count_stop));
+    try std.testing.expect(!once.quiet());
+}

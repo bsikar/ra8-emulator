@@ -2,8 +2,12 @@
 //! worked from the VAND, VBIC (register), VORR (register), VORN and VEOR
 //! pseudocode in the Arm ARM (DDI0553). The operands mix all-zero, all-one
 //! and alternating bytes, and include Qn == Qm (the VMOV alias of VORR).
+const std = @import("std");
+
 const bitwise = @import("bitwise.zig");
 const vector = @import("../../conformance/vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 pub const Case = struct { a: u128, b: u128, op: bitwise.Op };
 
@@ -99,3 +103,21 @@ pub const vectors = [_]V{
 pub const claimed = [_][]const u8{ "VAND T1", "VBIC (register) T1", "VORR (register) T1", "VORN T1", "VEOR T1" };
 
 pub const covered = vector.encodingsOf(Case, u128, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_bitwise = chip_root.core.cpu.mve.bitwise;
+
+const test_vectors = @This();
+
+fn run(in: test_vectors.Case) u128 {
+    return test_bitwise.apply(in.a, in.b, in.op);
+}
+
+test "VAND, VBIC, VORR, VORN and VEOR match the pseudocode" {
+    try test_vector.expectAll(test_vectors.Case, u128, run, &test_vectors.vectors);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(test_vectors.vectors.len, test_vectors.covered.len);
+}

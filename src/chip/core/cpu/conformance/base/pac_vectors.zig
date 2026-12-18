@@ -13,18 +13,23 @@
 //! 64-bit known-answer vector (tests/chip/core/cpu/qarma_test.zig). SP or PC
 //! where the Arm ARM refuses them, other hint numbers and the 16-bit
 //! space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
-pub const key_p: [4]u32 = .{ 0x0123_4567, 0x89AB_CDEF, 0xFEDC_BA98, 0x7654_3210 };
-pub const key_u: [4]u32 = .{ 0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444 };
-pub const lr_in: u32 = 0x2000_0181;
-pub const sp_in: u32 = 0x2000_0300;
+const chip_root = @import("../../../../root.zig");
+const fixture = @import("../../exception/test_ram.zig");
+
+const key_p: [4]u32 = .{ 0x0123_4567, 0x89AB_CDEF, 0xFEDC_BA98, 0x7654_3210 };
+const key_u: [4]u32 = .{ 0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444 };
+const lr_in: u32 = 0x2000_0181;
+const sp_in: u32 = 0x2000_0300;
 pub const r0_in: u32 = 0xDEAD_0000;
-pub const r1_in: u32 = 0x1234_5678;
-pub const r2_in: u32 = 0x9ABC_DEF0;
-pub const r3_in: u32 = 0x2000_0241;
+const r1_in: u32 = 0x1234_5678;
+const r2_in: u32 = 0x9ABC_DEF0;
+const r3_in: u32 = 0x2000_0241;
 pub const r12_in: u32 = 0xDEAD_BEEF;
-pub const pc_in: u32 = 0x2000_0100;
+const pc_in: u32 = 0x2000_0100;
 /// CONTROL.PAC_EN and UPAC_EN, and nPRIV.
 const both: u32 = 0xC0;
 const unpriv_on: u32 = 0x81;
@@ -38,7 +43,7 @@ const p_g: u32 = 0x50F3_3213;
 const u_g: u32 = 0xB15F_03E8;
 const p_b: u32 = 0x87BE_8711;
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -48,11 +53,11 @@ pub const In = struct {
 };
 
 /// How the instruction ended.
-pub const Fault = enum { none, invalid_state, other };
+const Fault = enum { none, invalid_state, other };
 
 /// Whether the group claims the encoding, how it ended, R0, R12, PC, the
 /// Thumb bit and EPSR.B after (B is set before every run).
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     fault: Fault = .none,
     r0: u32 = r0_in,
@@ -64,7 +69,7 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "pac";
-pub const none: Out = .{ .claimed = false, .r0 = 0, .r12 = 0, .pc = 0, .thumb = false, .bti = false };
+const none: Out = .{ .claimed = false, .r0 = 0, .r12 = 0, .pc = 0, .thumb = false, .bti = false };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
@@ -77,7 +82,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
 const hint: u16 = 0xF3AF;
 const failed: Fault = .invalid_state;
 
-pub const all = lr_forms ++ general ++ unclaimed;
+const all = lr_forms ++ general ++ unclaimed;
 
 const lr_forms = [_]V{
     vec("pac signs lr with sp under the privileged key", .{ .hw1 = hint, .hw2 = 0x801D }, .{ .r12 = p_lr }),
@@ -155,3 +160,66 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const xpsr_bits = cpu_ns.regs.xpsr_bits;
+
+const test_bti: u32 = 1 << 21;
+
+fn observe(cpu: *const Cpu, ended: vectors.Fault) vectors.Out {
+    return .{
+        .fault = ended,
+        .r0 = cpu.regs.get(0),
+        .r12 = cpu.regs.get(12),
+        .pc = cpu.regs.pc,
+        .thumb = cpu.regs.xpsr & xpsr_bits.thumb != 0,
+        .bti = cpu.regs.xpsr & test_bti != 0,
+    };
+}
+
+fn setUp(cpu: *Cpu, in: vectors.In) void {
+    cpu.regs.pac_key_p = vectors.key_p;
+    cpu.regs.pac_key_u = vectors.key_u;
+    cpu.regs.setSp(vectors.sp_in);
+    cpu.regs.control = in.control;
+    cpu.regs.set(0, in.r0);
+    cpu.regs.set(1, vectors.r1_in);
+    cpu.regs.set(2, vectors.r2_in);
+    cpu.regs.set(3, vectors.r3_in);
+    cpu.regs.set(12, in.r12);
+    cpu.regs.set(14, vectors.lr_in);
+    cpu.regs.pc = vectors.pc_in;
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var ram: fixture.Ram = .{};
+    var cpu: Cpu = .{ .bus = ram.view(), .regs = .{ .xpsr = xpsr_bits.thumb | test_bti } };
+    setUp(&cpu, in);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = vectors.pc_in,
+        .hw1 = in.hw1,
+        .hw2 = in.hw2,
+        .size = @intCast(in.size),
+    };
+    const exec = cpu_ns.ops.pac.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch |err| return observe(&cpu, if (err == error.InvalidState) .invalid_state else .other);
+    return observe(&cpu, .none);
+}
+
+test "pac matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("pac", name);
+    }
+}

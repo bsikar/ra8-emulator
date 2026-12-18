@@ -6,15 +6,19 @@
 //! and the VPT block then advances. Q registers start as S[4n..4n+3] with
 //! Si = 0x5A00_0001 + i * 0x0101. B:E = 11, Rt = SP or PC, other fixed
 //! bits and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
+const chip_root = @import("../../../../../root.zig");
+
 /// Si's starting value.
-pub fn bankAt(i: u5) u32 {
+fn bankAt(i: u5) u32 {
     return 0x5A00_0001 + @as(u32, i) * 0x0101;
 }
 
 /// Qn's starting value.
-pub fn qAt(n: u3) u128 {
+fn qAt(n: u3) u128 {
     var q: u128 = 0;
     var k: u5 = 4;
     while (k > 0) : (k -= 1) {
@@ -23,7 +27,7 @@ pub fn qAt(n: u3) u128 {
     return q;
 }
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -35,7 +39,7 @@ pub const In = struct {
     lr: u32 = 0,
 };
 
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     q: u128,
     vpr: u32 = 0,
@@ -44,13 +48,13 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "mve_vdup";
-pub const none: Out = .{ .claimed = false, .q = 0 };
+const none: Out = .{ .claimed = false, .q = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = sizes ++ predicated ++ unclaimed;
+const all = sizes ++ predicated ++ unclaimed;
 
 const sizes = [_]V{
     vec("vdup.32 q0, r1", .{ .hw1 = 0xEEA0, .hw2 = 0x1B10 }, .{ .q = 0x12345678_12345678_12345678_12345678 }),
@@ -116,3 +120,55 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const it_state = cpu_ns.it_state;
+
+fn readQ(cpu: *const Cpu, n: u3) u128 {
+    var q: u128 = 0;
+    var k: u5 = 4;
+    while (k > 0) : (k -= 1) {
+        q = q << 32 | cpu.fp.bank.readS(@as(u5, n) * 4 + (k - 1));
+    }
+    return q;
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    for (0..32) |i| {
+        cpu.fp.bank.writeS(@intCast(i), vectors.bankAt(@intCast(i)));
+    }
+    cpu.fp.vpr = @bitCast(in.vpr);
+    cpu.fp.fpscr.ltpsize = in.ltpsize;
+    cpu.regs.xpsr = it_state.put(cpu.regs.xpsr, in.it);
+    cpu.regs.set(14, in.lr);
+    const rt: u4 = @intCast(in.hw2 >> 12);
+    if (rt != 13 and rt != 15) cpu.regs.set(rt, in.rt);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.mve.vdup.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch unreachable;
+    const qd: u3 = @intCast(in.hw1 >> 1 & 7);
+    return .{ .q = readQ(&cpu, qd), .vpr = @bitCast(cpu.fp.vpr), .it = it_state.get(cpu.regs.xpsr) };
+}
+
+test "mve_vdup matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "qAt matches the bank the runner sets" {
+    try std.testing.expectEqual(@as(u128, 0x5A000304_5A000203_5A000102_5A000001), vectors.qAt(0));
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("mve_vdup", name);
+    }
+}

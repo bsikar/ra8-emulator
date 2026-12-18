@@ -44,9 +44,13 @@
 //! deliberately does not claim about silicon live in
 //! src/chip/periph/doc/operand.zig.
 
+const std = @import("std");
+
 const doc_compare = @import("compare.zig");
 const dodir = @import("operand.zig");
 const periph = @import("../registry.zig");
+
+const chip_root = @import("../../root.zig");
 
 pub const operand = dodir;
 
@@ -63,13 +67,13 @@ pub const win_span: u32 = 0x20;
 
 pub const off_docr: u32 = 0x00;
 pub const off_dosr: u32 = 0x04;
-pub const off_doscr: u32 = 0x08;
+const off_doscr: u32 = 0x08;
 pub const off_dodir: u32 = 0x0C;
 pub const off_dodsr0: u32 = 0x10;
 pub const off_dodsr1: u32 = 0x14;
 
 const oms_mask: u8 = 0x03;
-pub const dobw_32: u8 = 0x08;
+const dobw_32: u8 = 0x08;
 pub const dopcf: u8 = 0x01;
 
 /// DOCR.OMS: what a DODIR write does.
@@ -264,3 +268,231 @@ pub const reg_doscr = off_doscr;
 pub const reg_dodir = off_dodir;
 pub const reg_dodsr0 = off_dodsr0;
 pub const reg_dodsr1 = off_dodsr1;
+
+const chip_self = @This();
+
+const test_periph = chip_root.periph.registry;
+
+const mod = @This();
+
+const test_Doc = mod.Doc;
+
+const test_Mode = mod.Mode;
+
+const dcsel_shift = chip_self.compare.field.shift;
+
+const test_dobw_32 = mod.dobw_32;
+
+const test_dopcf = mod.dopcf;
+
+const test_off_docr = mod.off_docr;
+
+const test_off_dodir = mod.off_dodir;
+
+const test_off_dodsr0 = mod.off_dodsr0;
+
+const test_off_dodsr1 = mod.off_dodsr1;
+
+const test_off_doscr = mod.off_doscr;
+
+const test_off_dosr = mod.off_dosr;
+
+const test_regAddress = mod.regAddress;
+
+const docr_add_32: u32 = @backingInt(test_Mode.add) | test_dobw_32;
+
+const docr_sub_32: u32 = @backingInt(test_Mode.subtract) | test_dobw_32;
+
+test "an eight-entry add chain leaves the hardware sum in DODSR0" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    unit.write(test_regAddress(test_off_dodsr0), 4, 0);
+
+    var expected: u32 = 0;
+    const entries = [_]u32{ 1, 2, 3, 5, 8, 13, 21, 34 };
+    for (entries) |entry| {
+        unit.write(test_regAddress(test_off_dodir), 4, entry);
+        expected += entry;
+    }
+    try std.testing.expectEqual(expected, unit.read(test_regAddress(test_off_dodsr0), 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_regAddress(test_off_dosr), 1));
+    try std.testing.expectEqual(@as(u32, 8), unit.ops);
+}
+
+test "a seeded reference is the first operand, not a cleared accumulator" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    unit.write(test_regAddress(test_off_dodsr0), 4, 1000);
+    unit.write(test_regAddress(test_off_dodir), 4, 24);
+    try std.testing.expectEqual(@as(u32, 1024), unit.read(test_regAddress(test_off_dodsr0), 4));
+}
+
+test "a 16-bit add wraps at the width and latches DOPCF" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, @backingInt(test_Mode.add)); // DOBW clear
+    unit.write(test_regAddress(test_off_dodsr0), 4, 0xFFF0);
+    unit.write(test_regAddress(test_off_dodir), 4, 0x0020);
+    try std.testing.expectEqual(@as(u32, 0x0010), unit.read(test_regAddress(test_off_dodsr0), 4));
+    try std.testing.expectEqual(@as(u32, test_dopcf), unit.read(test_regAddress(test_off_dosr), 1));
+}
+
+test "a 32-bit add carries out of bit 31, which the C tree could not see" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    unit.write(test_regAddress(test_off_dodsr0), 4, 0xFFFF_FFF0);
+    unit.write(test_regAddress(test_off_dodir), 4, 0x20);
+    try std.testing.expectEqual(@as(u32, 0x10), unit.read(test_regAddress(test_off_dodsr0), 4));
+    try std.testing.expect(unit.flag);
+}
+
+test "DOPCF is sticky until DOSCR clears it" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, @backingInt(test_Mode.add));
+    unit.write(test_regAddress(test_off_dodsr0), 4, 0xFFFF);
+    unit.write(test_regAddress(test_off_dodir), 4, 1); // carries
+    try std.testing.expect(unit.flag);
+
+    unit.write(test_regAddress(test_off_dodir), 4, 1); // does not carry
+    try std.testing.expect(unit.flag); // still latched
+
+    unit.write(test_regAddress(test_off_dosr), 1, 0); // read-only, no effect
+    try std.testing.expect(unit.flag);
+
+    unit.write(test_regAddress(test_off_doscr), 1, test_dopcf);
+    try std.testing.expect(!unit.flag);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_regAddress(test_off_dosr), 1));
+}
+
+test "subtract borrows below zero and masks to the width" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_sub_32);
+    unit.write(test_regAddress(test_off_dodsr0), 4, 100);
+    unit.write(test_regAddress(test_off_dodir), 4, 40);
+    try std.testing.expectEqual(@as(u32, 60), unit.read(test_regAddress(test_off_dodsr0), 4));
+    try std.testing.expect(!unit.flag);
+
+    unit.write(test_regAddress(test_off_dodir), 4, 100); // 60 - 100 borrows
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFD8), unit.read(test_regAddress(test_off_dodsr0), 4));
+    try std.testing.expect(unit.flag);
+}
+
+test "compare leaves the accumulator alone and only moves the flag" {
+    var match = test_Doc.init();
+    match.write(test_regAddress(test_off_docr), 1, @backingInt(test_Mode.compare) | (1 << dcsel_shift) | test_dobw_32);
+    match.write(test_regAddress(test_off_dodsr0), 4, 0xABCD_1234);
+    match.write(test_regAddress(test_off_dodir), 4, 0xABCD_1234);
+    try std.testing.expect(match.flag);
+    try std.testing.expectEqual(@as(u32, 0xABCD_1234), match.read(test_regAddress(test_off_dodsr0), 4));
+
+    var differ = test_Doc.init();
+    differ.write(test_regAddress(test_off_docr), 1, @backingInt(test_Mode.compare) | test_dobw_32);
+    differ.write(test_regAddress(test_off_dodsr0), 4, 7);
+    differ.write(test_regAddress(test_off_dodir), 4, 7);
+    try std.testing.expect(!differ.flag); // mismatch relation, operands match
+    differ.write(test_regAddress(test_off_dodir), 4, 8);
+    try std.testing.expect(differ.flag);
+}
+
+test "the reference and threshold take narrow writes and read back through aliases" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_dodsr0), 4, 0xAABB_CCDD);
+    try std.testing.expectEqual(@as(u32, 0xDD), unit.read(test_regAddress(test_off_dodsr0), 1));
+    try std.testing.expectEqual(@as(u32, 0xAABB), unit.read(test_regAddress(test_off_dodsr0 + 2), 2));
+    unit.write(test_regAddress(test_off_dodsr0 + 2), 2, 0x1234);
+    try std.testing.expectEqual(@as(u32, 0x1234_CCDD), unit.read(test_regAddress(test_off_dodsr0), 4));
+
+    unit.write(test_regAddress(test_off_dodsr1), 4, 0x0000_FFFF);
+    try std.testing.expectEqual(@as(u32, 0xFFFF), unit.read(test_regAddress(test_off_dodsr1), 4));
+    try std.testing.expect(unit.quiet());
+}
+
+test "DODIR and DOSCR read zero rather than a stand-in value" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    unit.write(test_regAddress(test_off_dodir), 4, 0x1234);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_regAddress(test_off_dodir), 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_regAddress(test_off_doscr), 1));
+    try std.testing.expectEqual(@as(u32, docr_add_32), unit.read(test_regAddress(test_off_docr), 1));
+    try std.testing.expectEqual(test_Mode.add, unit.mode());
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), unit.widthMask());
+}
+
+test "the unit answers on the bus, in both windows" {
+    var bus = test_periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var unit = test_Doc.init();
+    try bus.add(unit.block());
+
+    bus.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    bus.write(test_regAddress(test_off_dodsr0), 4, 0);
+    bus.write(test_periph.ns_base + (test_regAddress(test_off_dodir) - test_periph.base), 4, 0x2000);
+    bus.write(test_regAddress(test_off_dodir), 4, 0x0024);
+    try std.testing.expectEqual(@as(u32, 0x2024), bus.read(test_regAddress(test_off_dodsr0), 4));
+    try std.testing.expectEqual(@as(usize, 0), bus.unmodelledAddresses());
+}
+
+test "a byte store at DODIR is not an operand, it is a refusal" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    unit.write(test_regAddress(test_off_dodsr0), 4, 0x1000);
+    unit.write(test_regAddress(test_off_dodir), 1, 0x24);
+    // Nothing ran: the accumulator is untouched and the store is counted.
+    try std.testing.expectEqual(@as(u32, 0x1000), unit.read(test_regAddress(test_off_dodsr0), 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.ops);
+    try std.testing.expectEqual(@as(u32, 1), unit.refused());
+}
+
+test "a halfword store above lane 0 is counted instead of vanishing" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    unit.write(test_regAddress(test_off_dodsr0), 4, 0x1000);
+    unit.write(test_regAddress(test_off_dodir) + 2, 2, 0xBEEF);
+    try std.testing.expectEqual(@as(u32, 0x1000), unit.read(test_regAddress(test_off_dodsr0), 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.ops);
+    try std.testing.expectEqual(@as(u32, 1), unit.refused());
+}
+
+test "a 32-bit operand put in as two halfwords runs nothing at all" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    unit.write(test_regAddress(test_off_dodsr0), 4, 0);
+    unit.write(test_regAddress(test_off_dodir), 2, 0xDEAD);
+    unit.write(test_regAddress(test_off_dodir) + 2, 2, 0xBEEF);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_regAddress(test_off_dodsr0), 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.ops);
+    try std.testing.expectEqual(@as(u32, 2), unit.refused());
+}
+
+test "a halfword store still carries the 16-bit operand ra8_doc.c writes" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, @backingInt(test_Mode.add)); // DOBW clear
+    unit.write(test_regAddress(test_off_dodsr0), 4, 0x0100);
+    unit.write(test_regAddress(test_off_dodir), 2, 0x0024);
+    try std.testing.expectEqual(@as(u32, 0x0124), unit.read(test_regAddress(test_off_dodsr0), 4));
+    try std.testing.expectEqual(@as(u32, 1), unit.ops);
+    try std.testing.expectEqual(@as(u32, 0), unit.refused());
+}
+
+test "a refused store keeps a unit out of quiet, so the run reports it" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    try std.testing.expect(unit.quiet());
+    unit.write(test_regAddress(test_off_dodir) + 1, 1, 0x24);
+    try std.testing.expect(!unit.quiet());
+    try std.testing.expectEqual(@as(u32, 1), unit.refused());
+}
+
+test "a word store carries either width, which is the deinit zeroing" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    unit.write(test_regAddress(test_off_dodsr0), 4, 7);
+    unit.write(test_regAddress(test_off_dodir), 4, 0);
+    try std.testing.expectEqual(@as(u32, 7), unit.read(test_regAddress(test_off_dodsr0), 4));
+    try std.testing.expectEqual(@as(u32, 1), unit.ops);
+    try std.testing.expectEqual(@as(u32, 0), unit.refused());
+}
+
+test {
+    _ = doc_compare;
+    _ = dodir;
+}

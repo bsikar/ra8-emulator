@@ -13,8 +13,12 @@
 //! and never the key, which is what lets the driver's own read-modify-write
 //! of MENTRYR work: it reads back what it may legally write again.
 
+const std = @import("std");
+
 const lanes = @import("../lanes.zig");
 const mram_regs = @import("regs.zig");
+
+const chip_root = @import("../../root.zig");
 
 const regs = mram_regs.regs;
 const field = mram_regs.field;
@@ -76,4 +80,75 @@ pub const Entry = struct {
 /// register carries it.
 pub fn namesRegister(byte: u32, width: u3) bool {
     return byte == 0 and width >= regs.mentryr_bytes;
+}
+
+const entry_reg = @This();
+
+const test_field = chip_root.periph.mram.field;
+
+test "a keyed word store enters program/erase mode" {
+    var unit: entry_reg.Entry = .{};
+    try std.testing.expectEqual(entry_reg.Outcome.entered, unit.write(0, 2, 0xAA80));
+    try std.testing.expect(unit.in_pe_mode);
+    try std.testing.expectEqual(test_field.mentry, unit.status());
+}
+
+test "the key never reads back" {
+    var unit: entry_reg.Entry = .{};
+    _ = unit.write(0, 2, 0xAA80);
+    try std.testing.expectEqual(@as(u32, 0), unit.status() & test_field.key_mask);
+}
+
+test "the keyed pause pattern raises PCKA and it reads back" {
+    var unit: entry_reg.Entry = .{};
+    _ = unit.write(0, 2, 0xAA80);
+    try std.testing.expectEqual(entry_reg.Outcome.entered, unit.write(0, 2, 0xAAC0));
+    try std.testing.expect(unit.paused);
+    try std.testing.expectEqual(test_field.mentry | test_field.pcka, unit.status());
+}
+
+test "the keyed resume pattern drops PCKA and stays in the mode" {
+    var unit: entry_reg.Entry = .{};
+    _ = unit.write(0, 2, 0xAAC0);
+    _ = unit.write(0, 2, 0xAA80);
+    try std.testing.expect(unit.in_pe_mode);
+    try std.testing.expect(!unit.paused);
+    try std.testing.expectEqual(test_field.mentry, unit.status());
+}
+
+test "leaving program/erase mode drops a standing pause" {
+    var unit: entry_reg.Entry = .{};
+    _ = unit.write(0, 2, 0xAAC0);
+    try std.testing.expectEqual(entry_reg.Outcome.left, unit.write(0, 2, 0xAA00));
+    try std.testing.expect(!unit.paused);
+    try std.testing.expectEqual(@as(u32, 0), unit.status());
+}
+
+test "a pause bit with no mode bit is not program/erase mode" {
+    var unit: entry_reg.Entry = .{};
+    try std.testing.expectEqual(entry_reg.Outcome.left, unit.write(0, 2, 0xAA40));
+    try std.testing.expect(!unit.in_pe_mode);
+    try std.testing.expectEqual(@as(u32, 0), unit.status());
+}
+
+test "a byte store carries no key and moves nothing" {
+    var unit: entry_reg.Entry = .{};
+    _ = unit.write(0, 2, 0xAA80);
+    try std.testing.expectEqual(entry_reg.Outcome.refused, unit.write(0, 1, 0xC0));
+    try std.testing.expect(!unit.paused);
+    try std.testing.expectEqual(@as(u32, 1), unit.narrow_writes);
+}
+
+test "a keyless word store is counted and moves nothing" {
+    var unit: entry_reg.Entry = .{};
+    try std.testing.expectEqual(entry_reg.Outcome.refused, unit.write(0, 4, 0x0000_00C0));
+    try std.testing.expect(!unit.in_pe_mode);
+    try std.testing.expectEqual(@as(u32, 1), unit.keyless);
+    try std.testing.expect(!unit.quiet());
+}
+
+test "a word store of the halfword register still carries the key" {
+    var unit: entry_reg.Entry = .{};
+    try std.testing.expectEqual(entry_reg.Outcome.entered, unit.write(0, 4, 0x0000_AAC0));
+    try std.testing.expect(unit.paused);
 }

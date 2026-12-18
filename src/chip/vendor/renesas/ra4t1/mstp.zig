@@ -4,6 +4,8 @@
 //! Reset values leave SRAM0 + DMAC/DTC active in `MSTPCRA = 0xFFBF_FF7E` and
 //! peripheral modules stopped (`0xFFFF_FFFF` in `MSTPCRB..E`). `SCI0`, `SCI9`,
 //! `GPT16E0..5`, and `AGT0..1` refuse register access while stopped.
+const std = @import("std");
+
 const chip = @import("../../../root.zig");
 
 const registry = chip.periph.registry;
@@ -154,3 +156,20 @@ pub const Mstp = struct {
         target.* = (target.* & ~shifted) | ((value & mask_w) << shift);
     }
 };
+
+const mstp = @This();
+
+test "MSTP reset values and peripheral gating match RA4T1 HUM Ch 10" {
+    var unit = mstp.Mstp.init();
+    try std.testing.expectEqual(@as(u32, 0xFFBF_FF7E), unit.read(mstp.win_base + mstp.ofs.a, 4));
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), unit.read(mstp.win_base + mstp.ofs.b, 4));
+    try std.testing.expect(!unit.sciActive(1));
+    try std.testing.expect(unit.isStoppedAddress(0x4011_8900));
+    try std.testing.expect(unit.isStoppedAddress(0x4016_9000));
+    try std.testing.expect(!unit.isStoppedAddress(0x4008_0040)); // PORT2 never gated
+
+    unit.write(mstp.win_base + mstp.ofs.b, 4, ~mstp.bit.sci9);
+    try std.testing.expect(unit.sciActive(1));
+    try std.testing.expect(!unit.isStoppedAddress(0x4011_8900));
+    try std.testing.expect(unit.isStoppedAddress(0x4011_8000));
+}

@@ -7,11 +7,16 @@
 //! back sign- or zero-extended to 32 bits, as it lands in the register.
 //! From fixed point reads only the low 16 bits of a 16-bit operand,
 //! extended by signedness, and rounds under the given mode (FPSCR's).
+const std = @import("std");
+
 const Format = @import("../format.zig").Format;
 const Fpscr = @import("../fpscr.zig").Fpscr;
 const from_int = @import("../from_int.zig");
 const RMode = @import("../fpscr.zig").RMode;
 const to_int = @import("../to_int.zig");
+
+const chip_root = @import("../../../../root.zig");
+
 pub const vectors = @import("vectors.zig");
 
 /// FPToFixed with `width` 16 or 32, rounding toward zero.
@@ -55,4 +60,35 @@ fn widenHalf(op: u32, unsigned: bool) u32 {
     if (unsigned) return half;
     const signed: i16 = @bitCast(half);
     return @bitCast(@as(i32, signed));
+}
+
+const fpu = chip_root.core.cpu.fpu;
+
+const single = fpu.format.single;
+
+test "a cumulative IXC survives a 16-bit saturation" {
+    var fpscr: fpu.fpscr.Fpscr = .{ .ixc = 1 };
+    _ = fpu.fixed.toFixed(single, 0x4348_0001, 16, 8, false, &fpscr);
+    try std.testing.expectEqual(@as(u1, 1), fpscr.ixc);
+    try std.testing.expectEqual(@as(u1, 1), fpscr.ioc);
+}
+
+test "width 32 matches the plain FPToFixed" {
+    var a: fpu.fpscr.Fpscr = .{};
+    var b: fpu.fpscr.Fpscr = .{};
+    const want = fpu.to_int.toFixedBy(single, 0x3FA0_0000, 3, false, .zero, &a);
+    try std.testing.expectEqual(want, fpu.fixed.toFixed(single, 0x3FA0_0000, 32, 3, false, &b));
+    try std.testing.expectEqual(@as(u32, @bitCast(a)), @as(u32, @bitCast(b)));
+}
+
+test "an unsigned 16-bit operand is not sign-extended" {
+    var fpscr: fpu.fpscr.Fpscr = .{};
+    try std.testing.expectEqual(
+        @as(u32, 0x477F_FF00),
+        fpu.fixed.fromFixed(single, 0xFFFF, 16, 0, true, .nearest, &fpscr),
+    );
+}
+
+test {
+    _ = vectors;
 }

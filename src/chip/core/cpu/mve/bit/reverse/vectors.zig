@@ -1,10 +1,14 @@
 //! Conformance vectors for VBRSR (bit.reverse.zig), worked from its
 //! pseudocode in the Arm ARM (DDI0553) by /workspace/tools/mve_brsr.py on
 //! the lane's box.
+const std = @import("std");
+
 const qreg = @import("../../qreg.zig");
 const vector = @import("../../../conformance/vector.zig");
 
-pub const BrsrCase = struct { a: u128, rm: u32, size: qreg.Size };
+const chip_root = @import("../../../../../root.zig");
+
+const BrsrCase = struct { a: u128, rm: u32, size: qreg.Size };
 
 const V = vector.Vector(BrsrCase, u128);
 
@@ -71,3 +75,21 @@ pub const vectors = [_]V{
 pub const claimed = [_][]const u8{"VBRSR T1"};
 
 pub const covered = vector.encodingsOf(BrsrCase, u128, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const br = chip_root.core.cpu.mve.bit.reverse;
+
+const test_vectors = @This();
+
+fn run(in: test_vectors.BrsrCase) u128 {
+    return br.reverseShift(in.a, in.rm, in.size);
+}
+
+test "VBRSR matches the pseudocode" {
+    try test_vector.expectAll(test_vectors.BrsrCase, u128, run, &test_vectors.vectors);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(test_vectors.vectors.len, test_vectors.covered.len);
+}

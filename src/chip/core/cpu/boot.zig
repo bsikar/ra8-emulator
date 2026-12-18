@@ -397,3 +397,7 @@ fn closeSnapshot(cpu: *cpu_mod.Cpu, carried: u32, boundary: ?Boundary, snapshot:
         if (edge.saved) |saved| saved.next();
     };
 }
+
+test {
+    _ = profile;
+}

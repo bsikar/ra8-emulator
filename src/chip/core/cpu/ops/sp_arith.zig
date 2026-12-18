@@ -1,9 +1,13 @@
 //! SP- and PC-relative address arithmetic, 16-bit: ADD and SUB SP, SP, #imm7
 //! (T2/T1), ADD Rd, SP, #imm8 (T1) and ADR Rd, #imm8 (T1). None of them
 //! touch the flags. Stack-limit checks run at the core's instruction boundary.
+const std = @import("std");
+
 const Cpu = @import("../cpu.zig").Cpu;
 const Instr = @import("../instr.zig").Instr;
 const op = @import("../op.zig");
+
+const chip_root = @import("../../../root.zig");
 
 pub const encodings = struct {
     /// ADD/SUB SP, SP, #imm7: bits [15:8] 0xB0, bit 7 picks SUB.
@@ -58,4 +62,83 @@ fn addRdSp(cpu: *Cpu, instr: Instr) op.Error!void {
 fn adr(cpu: *Cpu, instr: Instr) op.Error!void {
     const base = (instr.address +% 4) & ~@as(u32, 3);
     cpu.regs.set(rd(instr.hw1), base +% imm8(instr.hw1));
+}
+
+const bus = chip_root.core.cpu.bus;
+
+const test_regs = chip_root.core.cpu.regs;
+
+const test_Cpu = chip_root.core.cpu.cpu.Cpu;
+
+const sp_arith = @This();
+
+fn noBus() bus.Bus {
+    return .{ .ctx = undefined, .vtable = &.{ .read = refuseRead, .write = refuseWrite } };
+}
+
+fn refuseRead(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
+    _ = .{ ctx, address, into };
+    return bus.Error.Unmapped;
+}
+
+fn refuseWrite(ctx: *anyopaque, address: u32, from: []const u8) bus.Error!void {
+    _ = .{ ctx, address, from };
+    return bus.Error.Unmapped;
+}
+
+fn run(cpu: *test_Cpu, address: u32, hw1: u16) !void {
+    const instr: chip_root.core.cpu.instr.Instr = .{ .address = address, .hw1 = hw1, .size = 2 };
+    const exec = sp_arith.group.decode(instr) orelse return error.NotClaimed;
+    try exec(cpu, instr);
+}
+
+test "sub sp, #24 and add sp, #24 move MSP and leave the flags" {
+    var cpu: test_Cpu = .{ .bus = noBus() };
+    cpu.regs.msp = 0x2000_1000;
+    cpu.regs.xpsr = test_regs.xpsr_bits.thumb | 0xF000_0000;
+    try run(&cpu, 0, 0xB086);
+    try std.testing.expectEqual(@as(u32, 0x2000_0FE8), cpu.regs.msp);
+    try run(&cpu, 0, 0xB006);
+    try std.testing.expectEqual(@as(u32, 0x2000_1000), cpu.regs.msp);
+    try std.testing.expectEqual(test_regs.xpsr_bits.thumb | 0xF000_0000, cpu.regs.xpsr);
+}
+
+test "the largest imm7 is 508" {
+    var cpu: test_Cpu = .{ .bus = noBus() };
+    cpu.regs.msp = 0x2000_1000;
+    try run(&cpu, 0, 0xB0FF);
+    try std.testing.expectEqual(@as(u32, 0x2000_1000 - 508), cpu.regs.msp);
+}
+
+test "the process stack moves in Thread mode with SPSEL set" {
+    var cpu: test_Cpu = .{ .bus = noBus() };
+    cpu.regs.control = test_regs.control_bits.spsel;
+    cpu.regs.psp = 0x2000_0800;
+    cpu.regs.msp = 0x2000_1000;
+    try run(&cpu, 0, 0xB082);
+    try std.testing.expectEqual(@as(u32, 0x2000_07F8), cpu.regs.psp);
+    try std.testing.expectEqual(@as(u32, 0x2000_1000), cpu.regs.msp);
+}
+
+test "add r0, sp, #16 writes SP plus the scaled immediate" {
+    var cpu: test_Cpu = .{ .bus = noBus() };
+    cpu.regs.msp = 0x2000_0F00;
+    try run(&cpu, 0, 0xA804);
+    try std.testing.expectEqual(@as(u32, 0x2000_0F10), cpu.regs.low[0]);
+    try std.testing.expectEqual(@as(u32, 0x2000_0F00), cpu.regs.msp);
+}
+
+test "adr aligns the PC down to a word before adding" {
+    var cpu: test_Cpu = .{ .bus = noBus() };
+    try run(&cpu, 0x0800_0102, 0xA301); // adr r3, #4 at a halfword-aligned address
+    try std.testing.expectEqual(@as(u32, 0x0800_0108), cpu.regs.low[3]);
+    try run(&cpu, 0x0800_0100, 0xA700); // adr r7, #0
+    try std.testing.expectEqual(@as(u32, 0x0800_0104), cpu.regs.low[7]);
+}
+
+test "neighbouring encodings are not claimed" {
+    // b580 push, b2c0 sxth-shaped, b100 cbz, a000 is adr so take 9800 ldr sp-rel and 4a13 ldr literal
+    for ([_]u16{ 0xB580, 0xB240, 0xB100, 0x9800, 0x4A13, 0xB680 }) |hw1| {
+        try std.testing.expect(sp_arith.group.decode(.{ .address = 0, .hw1 = hw1, .size = 2 }) == null);
+    }
 }

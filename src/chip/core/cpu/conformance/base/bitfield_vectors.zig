@@ -5,12 +5,16 @@
 //! and BFC (Rn = PC) clears that field; none touch the flags. An extract
 //! running past bit 31, an insert with msb below lsb, Rd of SP or PC, Rn of
 //! SP, an extract from PC and set fixed-zero bits are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
-/// The flags held before the instruction (N and C), which must survive.
-pub const flags: u32 = 0xA000_0000;
+const chip_root = @import("../../../../root.zig");
 
-pub const In = struct {
+/// The flags held before the instruction (N and C), which must survive.
+const flags: u32 = 0xA000_0000;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -20,7 +24,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then Rd and the NZCV flags after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = 0,
     flags: u32 = flags,
@@ -45,7 +49,7 @@ fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("ubfx r0, r1, #8, #8", .{ .hw1 = ubfx, .hw2 = h2(0, 8, 7), .n = 0x1234_5678 }, .{ .rd = 0x56 }),
     vec(
         "ubfx #0, #32 is the whole word",
@@ -108,3 +112,39 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const nzcv: u32 = 0xF000_0000;
+
+fn settable(n: u4) bool {
+    return n != 13 and n != 15;
+}
+
+fn run(in: vectors.In) vectors.Out {
+    const xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags;
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = undefined, .regs = .{ .xpsr = xpsr } };
+    const rd: u4 = @intCast((in.hw2 >> 8) & 0xF);
+    const rn: u4 = @intCast(in.hw1 & 0xF);
+    if (settable(rd)) cpu.regs.set(rd, in.d);
+    if (settable(rn)) cpu.regs.set(rn, in.n);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.bitfield.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1, .flags = 0 };
+    return .{ .rd = cpu.regs.get(rd), .flags = cpu.regs.xpsr & nzcv };
+}
+
+test "bitfield matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("bitfield", name);
+    }
+}

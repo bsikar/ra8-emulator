@@ -5,14 +5,18 @@
 //! clamp sets APSR.Q, which is sticky; NZCV are untouched. SP or PC in Rd or
 //! Rn, a set hw2[15], imm3, imm2 or hw2[5:4] and plain SSAT are left
 //! unclaimed.
+const std = @import("std");
+
 const vector = @import("../vector.zig");
 
+const chip_root = @import("../../../../root.zig");
+
 /// The flags held before the instruction (N and C), which must survive.
-pub const flags: u32 = 0xA000_0000;
+const flags: u32 = 0xA000_0000;
 /// The flags after a clamp: N and C with Q set.
 pub const flags_q: u32 = 0xA800_0000;
 
-pub const In = struct {
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -23,7 +27,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then Rd and NZCVQ after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = 0,
     flags: u32 = flags,
@@ -50,7 +54,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = [_]V{
+const all = [_]V{
     sat("ssat16 #8 keeps in-range halves", ssat16, 7, 0x0010_FFF0, 0x0010_FFF0, false),
     sat("ssat16 #8 clamps both halves", ssat16, 7, 0x0100_FE00, 0x007F_FF80, true),
     sat("ssat16 #8 clamps only the high half", ssat16, 7, 0x7FFF_0005, 0x007F_0005, true),
@@ -86,3 +90,38 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const bits = cpu_ns.regs.xpsr_bits;
+
+const nzcvq: u32 = 0xF800_0000;
+
+fn run(in: vectors.In) vectors.Out {
+    const q: u32 = if (in.q) bits.q else 0;
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{ .xpsr = bits.thumb | vectors.flags | q } };
+    const rn: u4 = @intCast(in.hw1 & 0xF);
+    if (rn != 13 and rn != 15) cpu.regs.set(rn, in.n);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.sat16.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1, .flags = 0 };
+    const rd: u4 = @intCast((in.hw2 >> 8) & 0xF);
+    return .{ .rd = cpu.regs.get(rd), .flags = cpu.regs.xpsr & nzcvq };
+}
+
+test "sat16 matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("sat16", name);
+    }
+}

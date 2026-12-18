@@ -2,3 +2,8 @@
 
 pub const mul_vectors = @import("mul_vectors.zig");
 pub const shift = @import("shift/shift.zig");
+
+test {
+    _ = mul_vectors;
+    _ = shift;
+}

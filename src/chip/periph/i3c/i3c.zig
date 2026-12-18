@@ -339,3 +339,10 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *I3c = @ptrCast(@alignCast(context));
     self.write(address, width, value);
 }
+
+test {
+    _ = bus;
+    _ = regs;
+    _ = reset;
+    _ = target;
+}

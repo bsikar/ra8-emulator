@@ -7,12 +7,16 @@
 //! for an arithmetic right shift). No flags change. Rm of SP, PC, RdaLo or
 //! RdaHi, RdaHi = 1111, hw1 bit 0, types 01 and 11, a set hw2[7:6] and the
 //! immediate forms are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../../vector.zig");
 
-/// The flags held before the instruction (N and C), which must survive.
-pub const flags: u32 = 0xA000_0000;
+const chip_root = @import("../../../../../../root.zig");
 
-pub const In = struct {
+/// The flags held before the instruction (N and C), which must survive.
+const flags: u32 = 0xA000_0000;
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -23,7 +27,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then RdaLo, RdaHi and NZCV after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     lo: u32 = 0,
     hi: u32 = 0,
@@ -52,7 +56,7 @@ fn bad(name: []const u8, hw1: u16, hw2: u16) V {
     return vec(name, .{ .hw1 = hw1, .hw2 = hw2 }, none);
 }
 
-pub const all = [_]V{
+const all = [_]V{
     sh("lsll +1 carries into RdaHi", lsll, 1, 0, 0x8000_0000, 1, 0),
     sh("lsll +32 moves RdaLo up", lsll, 32, 0x1234, 0xDEAD_BEEF, 0xDEAD_BEEF, 0),
     sh("lsll +63 keeps one bit", lsll, 63, 0, 1, 0x8000_0000, 0),
@@ -94,3 +98,45 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const nzcv: u32 = 0xF000_0000;
+
+fn put(cpu: *Cpu, r: u4, value: u32) void {
+    if (r != 13 and r != 15) cpu.regs.set(r, value);
+}
+
+fn get(cpu: *const Cpu, r: u4) u32 {
+    return if (r == 13 or r == 15) 0 else cpu.regs.get(r);
+}
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined, .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb | vectors.flags } };
+    const lo: u4 = @intCast(in.hw1 & 0xE);
+    const hi: u4 = @intCast((in.hw2 >> 8) & 0xF);
+    put(&cpu, lo, in.lo);
+    put(&cpu, hi, in.hi);
+    put(&cpu, @intCast(in.hw2 >> 12), in.rm);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.long.shift.reg.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .lo = 1, .flags = 0 };
+    return .{ .lo = get(&cpu, lo), .hi = get(&cpu, hi), .flags = cpu.regs.xpsr & nzcv };
+}
+
+test "long_shift_reg matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("long_shift_reg", name);
+    }
+}

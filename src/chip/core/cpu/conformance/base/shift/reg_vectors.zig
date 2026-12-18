@@ -6,9 +6,13 @@
 //! last bit out, beyond 32 C is 0; ASR of 32 or more fills with the sign;
 //! ROR uses the amount mod 32 and C is result[31]. SP or PC in any field is
 //! UNPREDICTABLE and left unclaimed, as are the neighbouring spaces.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
-pub const In = struct {
+const chip_root = @import("../../../../../root.zig");
+
+const In = struct {
     hw1: u16,
     hw2: u16,
     size: u8 = 4,
@@ -20,7 +24,7 @@ pub const In = struct {
 };
 
 /// Whether the group claims the encoding, then Rd and the NZCV flags after.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     rd: u32 = 0,
     flags: u32 = v,
@@ -54,7 +58,7 @@ fn in(hw1: u16, n: u32, m: u32) In {
     return .{ .hw1 = hw1, .hw2 = r0_r2, .n = n, .m = m };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("lsl by 4", in(lsl, 1, 4), .{ .rd = 0x10 }),
     vec("lsl uses only Rm[7:0]", in(lsl, 1, 0x104), .{ .rd = 0x10 }),
     vec("lsls by 1 carries out bit 31", in(lsls, 0x8000_0001, 1), .{ .rd = 2, .flags = c | v }),
@@ -88,3 +92,45 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const nzcv: u32 = 0xF000_0000;
+
+fn settable(n: u4) bool {
+    return n != 13 and n != 15;
+}
+
+fn run(t_in: vectors.In) vectors.Out {
+    const xpsr = cpu_ns.regs.xpsr_bits.thumb | t_in.flags;
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = undefined, .regs = .{ .xpsr = xpsr } };
+    const rd: u4 = @intCast((t_in.hw2 >> 8) & 0xF);
+    const rn: u4 = @intCast(t_in.hw1 & 0xF);
+    const rm: u4 = @intCast(t_in.hw2 & 0xF);
+    if (settable(rn)) cpu.regs.set(rn, t_in.n);
+    if (settable(rm)) cpu.regs.set(rm, t_in.m);
+    const instr: cpu_ns.instr.Instr = .{
+        .address = 0x1000,
+        .hw1 = t_in.hw1,
+        .hw2 = t_in.hw2,
+        .size = @intCast(t_in.size),
+    };
+    const exec = cpu_ns.ops.shift.reg.group.decode(instr) orelse return .{ .claimed = false, .flags = 0 };
+    exec(&cpu, instr) catch return .{ .claimed = false, .rd = 1, .flags = 0 };
+    return .{ .rd = cpu.regs.get(rd), .flags = cpu.regs.xpsr & nzcv };
+}
+
+test "shift_reg matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("shift_reg", name);
+    }
+}

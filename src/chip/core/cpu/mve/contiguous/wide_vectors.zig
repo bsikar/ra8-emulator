@@ -3,8 +3,12 @@
 //! /workspace/tools/mve_vldr_wide.py on the lane's box. Their addresses
 //! follow contiguous.plan with the memory size, as contiguous_vectors.zig
 //! checks for the byte and halfword steps.
+const std = @import("std");
+
 const contiguous = @import("contiguous.zig");
 const vector = @import("../../conformance/vector.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const V = vector.Vector(contiguous.Element, u32);
 
@@ -84,3 +88,17 @@ pub const claimed = [_][]const u8{
 };
 
 pub const covered = vector.encodingsOf(contiguous.Element, u32, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const test_contiguous = chip_root.core.cpu.mve.contiguous;
+
+const test_vectors = @This();
+
+test "widening loads and narrowing stores match the pseudocode" {
+    try test_vector.expectAll(test_contiguous.Element, u32, test_contiguous.element, &test_vectors.vectors);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(test_vectors.vectors.len, test_vectors.covered.len);
+}

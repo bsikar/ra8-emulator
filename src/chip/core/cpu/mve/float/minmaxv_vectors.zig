@@ -6,6 +6,8 @@ const float = @import("float.zig");
 const vector = @import("../../conformance/vector.zig");
 const Which = @import("../../fpu/minmax/minmax.zig").Which;
 
+const chip_root = @import("../../../../root.zig");
+
 pub const Operands = struct {
     ra: u32,
     m: u128,
@@ -87,3 +89,19 @@ pub const vectors = [_]V{
 pub const claimed = [_][]const u8{ "VMAXNMV (MVE) T1", "VMINNMV (MVE) T1", "VMAXNMAV (MVE) T1", "VMINNMAV (MVE) T1" };
 
 pub const covered = vector.encodingsOf(Operands, Out, &vectors);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const float_minmax = chip_root.core.cpu.mve.float.minmax;
+
+const test_vectors = @This();
+
+fn run(in: test_vectors.Operands) test_vectors.Out {
+    var fpscr: chip_root.core.cpu.fpu.fpscr.Fpscr = .{};
+    const r = float_minmax.reduce(in.ra, in.m, in.size, in.which, in.abs, in.mask, &fpscr);
+    return .{ .r = r, .flags = chip_root.core.cpu.fpu.case.flagsOf(fpscr) };
+}
+
+test "MVE VMAXNMV/VMINNMV and the AV forms match the pseudocode" {
+    try test_vector.expectAll(test_vectors.Operands, test_vectors.Out, run, &test_vectors.vectors);
+}

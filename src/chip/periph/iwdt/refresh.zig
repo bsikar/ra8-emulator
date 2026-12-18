@@ -15,6 +15,10 @@
 //! own rather than "the last byte happened to be zero": IWDTRR's reset value
 //! is 0x00, so a reset-state compare would accept a lone 0xFF as the first
 //! refresh of the run, which is the one case the header warns about.
+const std = @import("std");
+
+const chip_root = @import("../../root.zig");
+
 /// The two bytes, in the order they have to arrive.
 pub const byte = struct {
     pub const first: u8 = 0x00;
@@ -63,3 +67,60 @@ pub const Sequence = struct {
         return self.primed;
     }
 };
+
+const refresh = chip_root.periph.iwdt.refresh;
+
+test "the two bytes in order reload the counter" {
+    var seq = refresh.Sequence{};
+    try std.testing.expectEqual(refresh.Step.primed, seq.accept(refresh.byte.first));
+    try std.testing.expectEqual(refresh.Step.reloaded, seq.accept(refresh.byte.second));
+}
+
+test "a lone 0xFF refreshes nothing, whatever IWDTRR reset to" {
+    var seq = refresh.Sequence{};
+    try std.testing.expectEqual(refresh.Step.ignored, seq.accept(refresh.byte.second));
+}
+
+test "the sequence does not stay armed after it completes" {
+    var seq = refresh.Sequence{};
+    _ = seq.accept(refresh.byte.first);
+    _ = seq.accept(refresh.byte.second);
+    try std.testing.expectEqual(refresh.Step.ignored, seq.accept(refresh.byte.second));
+}
+
+test "the bytes have to arrive in order" {
+    var seq = refresh.Sequence{};
+    try std.testing.expectEqual(refresh.Step.ignored, seq.accept(0x5A));
+    try std.testing.expectEqual(refresh.Step.primed, seq.accept(refresh.byte.first));
+    try std.testing.expectEqual(refresh.Step.reloaded, seq.accept(refresh.byte.second));
+}
+
+test "any other byte between the two drops the sequence" {
+    var seq = refresh.Sequence{};
+    _ = seq.accept(refresh.byte.first);
+    try std.testing.expectEqual(refresh.Step.ignored, seq.accept(0x01));
+    try std.testing.expectEqual(refresh.Step.ignored, seq.accept(refresh.byte.second));
+}
+
+test "a repeated first byte stays primed" {
+    var seq = refresh.Sequence{};
+    _ = seq.accept(refresh.byte.first);
+    try std.testing.expectEqual(refresh.Step.primed, seq.accept(refresh.byte.first));
+    try std.testing.expect(seq.pending());
+    try std.testing.expectEqual(refresh.Step.reloaded, seq.accept(refresh.byte.second));
+}
+
+test "pending is only true between the two bytes" {
+    var seq = refresh.Sequence{};
+    try std.testing.expect(!seq.pending());
+    _ = seq.accept(refresh.byte.first);
+    try std.testing.expect(seq.pending());
+    _ = seq.accept(refresh.byte.second);
+    try std.testing.expect(!seq.pending());
+}
+
+test "every step names itself" {
+    try std.testing.expectEqualStrings("dropped", refresh.Step.ignored.name());
+    try std.testing.expectEqualStrings("primed", refresh.Step.primed.name());
+    try std.testing.expectEqualStrings("reloaded", refresh.Step.reloaded.name());
+}

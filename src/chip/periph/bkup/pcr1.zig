@@ -15,12 +15,16 @@
 //! RESET STATE: the tree does not state one. This model starts at 0, the
 //! switch enabled, which is the value ra8_bkup_init writes on its default
 //! path; nothing in the corpus reads the register before writing it.
+const std = @import("std");
+
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
 const prcr = @import("../prcr.zig");
 
+const chip_root = @import("../../root.zig");
+
 pub const address: u32 = 0x4001_EA88;
-pub const bpwswstp: u8 = 1 << 0;
+const bpwswstp: u8 = 1 << 0;
 pub const guard: u16 = prcr.group.lpm;
 
 pub const Pcr1 = struct {
@@ -87,4 +91,70 @@ fn readThunk(context: *anyopaque, at: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, at: u32, width: u3, value: u32) void {
     const self: *Pcr1 = @ptrCast(@alignCast(context));
     self.write(at, width, value);
+}
+
+const pcr1 = @This();
+
+const test_prcr = chip_root.periph.prcr;
+
+const Fixture = struct {
+    protection: test_prcr.Prcr,
+    unit: pcr1.Pcr1,
+
+    fn init(self: *Fixture) void {
+        self.protection = test_prcr.Prcr.init();
+        self.unit = pcr1.Pcr1.init(&self.protection);
+    }
+
+    fn unlock(self: *Fixture) void {
+        self.protection.write(test_prcr.win_base, 2, test_prcr.unlockWord(pcr1.guard));
+    }
+};
+
+test "the switch comes up enabled and the block is quiet" {
+    var fix: Fixture = undefined;
+    fix.init();
+    try std.testing.expect(fix.unit.switchEnabled());
+    try std.testing.expect(fix.unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(pcr1.address, 1));
+}
+
+test "a store with PRC1 locked is dropped and counted" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.unit.write(pcr1.address, 1, pcr1.bpwswstp);
+    try std.testing.expect(fix.unit.switchEnabled());
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.dropped_locked);
+}
+
+test "PRC0 alone does not open the register" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.protection.write(test_prcr.win_base, 2, test_prcr.unlockWord(test_prcr.group.cgc));
+    fix.unit.write(pcr1.address, 1, pcr1.bpwswstp);
+    try std.testing.expect(fix.unit.switchEnabled());
+}
+
+test "BPWSWSTP stops the switch and clearing it enables it again" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.unlock();
+    fix.unit.write(pcr1.address, 1, pcr1.bpwswstp);
+    try std.testing.expect(!fix.unit.switchEnabled());
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.read(pcr1.address, 1));
+    fix.unit.write(pcr1.address, 1, 0);
+    try std.testing.expect(fix.unit.switchEnabled());
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.stops);
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.enables);
+}
+
+test "the block puts VBTBPCR1 on the bus" {
+    var bus = chip_root.periph.registry.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.unlock();
+    try bus.add(fix.unit.block());
+    bus.write(0x4001_EA88, 1, 1);
+    try std.testing.expect(!fix.unit.switchEnabled());
 }

@@ -9,9 +9,13 @@
 //! packs P0 [15:0], MASK01 [19:16] and MASK23 [23:20]; `it` is the IT
 //! byte (ECI in its high nibble). Rn = SP or PC, other hw2 or hw1 bits
 //! and the 16-bit space are left unclaimed.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
-pub const In = struct {
+const chip_root = @import("../../../../../root.zig");
+
+const In = struct {
     hw1: u16,
     hw2: u16 = 0xE801,
     size: u8 = 4,
@@ -23,7 +27,7 @@ pub const In = struct {
     lr: u32 = 0,
 };
 
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     vpr: u32,
     it: u8 = 0,
@@ -31,13 +35,13 @@ pub const Out = struct {
 
 const V = vector.Vector(In, Out);
 const group = "mve_vctp";
-pub const none: Out = .{ .claimed = false, .vpr = 0 };
+const none: Out = .{ .claimed = false, .vpr = 0 };
 
 fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = sizes ++ predicated ++ unclaimed;
+const all = sizes ++ predicated ++ unclaimed;
 
 const sizes = [_]V{
     vec("vctp.8 r0 = 5", .{ .hw1 = 0xF000, .rn = 5 }, .{ .vpr = 0x0000_001F }),
@@ -89,3 +93,38 @@ const unclaimed = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const Cpu = cpu_ns.cpu.Cpu;
+
+const it_state = cpu_ns.it_state;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: Cpu = .{ .bus = undefined };
+    cpu.fp.vpr = @bitCast(in.vpr);
+    cpu.fp.fpscr.ltpsize = in.ltpsize;
+    cpu.regs.xpsr = it_state.put(cpu.regs.xpsr, in.it);
+    cpu.regs.set(14, in.lr);
+    const rn: u4 = @intCast(in.hw1 & 0xF);
+    if (rn != 13 and rn != 15) cpu.regs.set(rn, in.rn);
+    const instr: cpu_ns.instr.Instr = .{ .address = 0x100, .hw1 = in.hw1, .hw2 = in.hw2, .size = @intCast(in.size) };
+    const exec = cpu_ns.ops.mve.vctp.group.decode(instr) orelse return vectors.none;
+    exec(&cpu, instr) catch unreachable;
+    return .{ .vpr = @bitCast(cpu.fp.vpr), .it = it_state.get(cpu.regs.xpsr) };
+}
+
+test "mve_vctp matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("mve_vctp", name);
+    }
+}

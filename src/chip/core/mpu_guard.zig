@@ -22,3 +22,7 @@ pub const Guard = struct {
         return .{};
     }
 };
+
+test {
+    _ = mpu_fault;
+}

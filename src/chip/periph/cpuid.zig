@@ -16,6 +16,8 @@
 //! revision fields are r0p0 here: which silicon revision the RA8 cores carry
 //! is not settled, and nothing in the tree reads them yet.
 
+const std = @import("std");
+
 /// Where every core finds its own CPUID.
 pub const address: u32 = 0xE000_ED00;
 
@@ -33,7 +35,7 @@ pub const Revision = struct {
     patch: u4 = 0,
 };
 
-pub const implementer = struct {
+const implementer = struct {
     pub const arm: u32 = 0x41;
 };
 
@@ -73,4 +75,50 @@ pub fn part(value: u32) u12 {
 /// processor rather than the zero the mapping starts at.
 pub fn prime(core: anytype, value: u32) !void {
     try core.writeWord(address, value);
+}
+
+const cpuid = @This();
+
+/// One core's CPUID word, standing in for its PPB.
+const Ppb = struct {
+    word: u32 = 0,
+
+    pub fn writeWord(self: *Ppb, t_address: u32, value: u32) !void {
+        try std.testing.expectEqual(cpuid.address, t_address);
+        self.word = value;
+    }
+};
+
+test "CPU0 reports a Cortex-M85 and CPU1 a Cortex-M33" {
+    try std.testing.expectEqual(cpuid.partno.cortex_m85, cpuid.part(cpuid.cpu0));
+    try std.testing.expectEqual(cpuid.partno.cortex_m33, cpuid.part(cpuid.cpu1));
+}
+
+test "both words carry Arm's implementer and the Armv8-M scheme at r0p0" {
+    try std.testing.expectEqual(@as(u32, 0x410F_D230), cpuid.cpu0);
+    try std.testing.expectEqual(@as(u32, 0x410F_D210), cpuid.cpu1);
+}
+
+test "each core reads the word it was primed with, not the other's" {
+    var t_cpu0 = Ppb{};
+    var t_cpu1 = Ppb{};
+    try cpuid.prime(&t_cpu0, cpuid.cpu0);
+    try cpuid.prime(&t_cpu1, cpuid.cpu1);
+    try std.testing.expectEqual(cpuid.cpu0, t_cpu0.word);
+    try std.testing.expectEqual(cpuid.cpu1, t_cpu1.word);
+}
+
+test "a primed word is never zero, which names no processor" {
+    try std.testing.expect(cpuid.cpu0 != 0);
+    try std.testing.expect(cpuid.cpu1 != 0);
+}
+
+test "Cortex-M55 CPUID identity encodes partno 0xD22 and configurable revision" {
+    const r1p1 = cpuid.wordAt(cpuid.partno.cortex_m55, .{ .variant = 1, .patch = 1 });
+    const r0p1 = cpuid.wordAt(cpuid.partno.cortex_m55, .{ .variant = 0, .patch = 1 });
+    try std.testing.expectEqual(@as(u32, 0x411F_D221), r1p1);
+    try std.testing.expectEqual(@as(u32, 0x410F_D221), r0p1);
+    try std.testing.expectEqual(cpuid.partno.cortex_m55, cpuid.part(r1p1));
+    try std.testing.expectEqual(cpuid.partno.cortex_m55, cpuid.part(r0p1));
+    try std.testing.expectEqual(@as(u12, 0xD22), cpuid.partno.cortex_m55);
 }

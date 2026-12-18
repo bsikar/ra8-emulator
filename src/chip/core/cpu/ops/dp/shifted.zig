@@ -7,11 +7,15 @@
 //!
 //! The UNPREDICTABLE register choices are left unclaimed, so the core stops
 //! rather than guess. ADD and SUB with Rn of SP are allowed.
+const std = @import("std");
+
 const Cpu = @import("../../cpu.zig").Cpu;
 const flags = @import("../../flags.zig");
 const Instr = @import("../../instr.zig").Instr;
 const op = @import("../../op.zig");
 const shift = @import("../../shift.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 pub const encodings = struct {
     /// Bits [15:9] of hw1.
@@ -122,4 +126,92 @@ fn exec(cpu: *Cpu, instr: Instr) op.Error!void {
     };
     if (f.rd != 15) cpu.regs.set(f.rd, sum.result);
     if (f.s) flags.setNZCV(&cpu.regs, sum);
+}
+
+const test_Cpu = chip_root.core.cpu.cpu.Cpu;
+
+const test_Instr = chip_root.core.cpu.instr.Instr;
+
+const test_regs = chip_root.core.cpu.regs;
+
+const test_flags = chip_root.core.cpu.flags;
+
+const dp_shifted = @This();
+
+fn wide(hw1: u16, hw2: u16) test_Instr {
+    return .{ .address = 0, .hw1 = hw1, .hw2 = hw2, .size = 4 };
+}
+
+fn run(cpu: *test_Cpu, hw1: u16, hw2: u16) !void {
+    const instr = wide(hw1, hw2);
+    const t_exec = dp_shifted.group.decode(instr) orelse return error.NotClaimed;
+    try t_exec(cpu, instr);
+}
+
+fn fresh() test_Cpu {
+    return .{ .bus = undefined, .regs = .{ .xpsr = test_regs.xpsr_bits.thumb } };
+}
+
+test "cmp.w r0, r1, lsr #24 is the blink_hal encoding and only sets flags" {
+    var cpu = fresh();
+    cpu.regs.low[0] = 0x0000_0001;
+    cpu.regs.low[1] = 0x0100_0000;
+    try run(&cpu, 0xEBB0, 0x6F11);
+    try std.testing.expectEqual(@as(u32, 0x0000_0001), cpu.regs.low[0]);
+    try std.testing.expect(cpu.regs.xpsr & test_flags.bits.z != 0);
+    try std.testing.expect(cpu.regs.xpsr & test_flags.bits.c != 0);
+}
+
+test "add.w r2, r3, r4, lsr #4 adds the shifted register without flags" {
+    var cpu = fresh();
+    cpu.regs.low[3] = 10;
+    cpu.regs.low[4] = 0x100;
+    try run(&cpu, 0xEB03, 0x1214);
+    try std.testing.expectEqual(@as(u32, 26), cpu.regs.low[2]);
+    try std.testing.expectEqual(test_regs.xpsr_bits.thumb, cpu.regs.xpsr);
+}
+
+test "ands.w takes C from the shifter" {
+    var cpu = fresh();
+    cpu.regs.low[1] = 0xFFFF_FFFF;
+    cpu.regs.low[2] = 0x0000_0003;
+    try run(&cpu, 0xEA11, 0x0052); // ands.w r0, r1, r2, lsr #1
+    try std.testing.expectEqual(@as(u32, 1), cpu.regs.low[0]);
+    try std.testing.expect(cpu.regs.xpsr & test_flags.bits.c != 0);
+}
+
+test "mov.w with Rn of PC and mvn.w with Rn of PC" {
+    var cpu = fresh();
+    cpu.regs.low[5] = 0x0000_00F0;
+    try run(&cpu, 0xEA4F, 0x1605); // mov.w r6, r5, lsl #4
+    try std.testing.expectEqual(@as(u32, 0x0F00), cpu.regs.low[6]);
+    try run(&cpu, 0xEA6F, 0x0705); // mvn.w r7, r5
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FF0F), cpu.regs.low[7]);
+}
+
+test "rsb.w and sbc.w use the carry chain" {
+    var cpu = fresh();
+    cpu.regs.low[1] = 3;
+    cpu.regs.low[2] = 10;
+    try run(&cpu, 0xEBC1, 0x0002); // rsb.w r0, r1, r2
+    try std.testing.expectEqual(@as(u32, 7), cpu.regs.low[0]);
+    try run(&cpu, 0xEB62, 0x0001); // sbc.w r0, r2, r1 with C clear
+    try std.testing.expectEqual(@as(u32, 6), cpu.regs.low[0]);
+}
+
+test "rrx through orr.w with Rn of PC" {
+    var cpu = fresh();
+    cpu.regs.xpsr |= test_flags.bits.c;
+    cpu.regs.low[1] = 2;
+    try run(&cpu, 0xEA5F, 0x0031); // movs.w r0, r1, rrx
+    try std.testing.expectEqual(@as(u32, 0x8000_0001), cpu.regs.low[0]);
+    try std.testing.expect(cpu.regs.xpsr & test_flags.bits.c == 0);
+}
+
+test "add.w with Rn of SP is claimed, SP or PC elsewhere is not" {
+    try std.testing.expect(dp_shifted.group.decode(wide(0xEB0D, 0x0001)) != null);
+    try std.testing.expect(dp_shifted.group.decode(wide(0xEA01, 0x0D02)) == null);
+    try std.testing.expect(dp_shifted.group.decode(wide(0xEA01, 0x000F)) == null);
+    try std.testing.expect(dp_shifted.group.decode(wide(0xEAC1, 0x0002)) == null); // PKH
+    try std.testing.expect(dp_shifted.group.decode(wide(0xEB01, 0x8002)) == null);
 }

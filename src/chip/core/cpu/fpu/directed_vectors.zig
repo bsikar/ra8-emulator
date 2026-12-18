@@ -3,8 +3,12 @@
 //! encoding fixes (ties away, ties to even, toward +inf, toward -inf)
 //! rather than FPSCR's. They cover ties in each direction, negatives that
 //! round into or out of an unsigned range, saturation, NaN and FZ.
+const std = @import("std");
+
 const case = @import("case.zig");
 const vector = @import("../conformance/vector.zig");
+
+const chip_root = @import("../../../root.zig");
 
 const f = case.flag;
 
@@ -206,3 +210,35 @@ pub const claimed = [_][]const u8{
 
 pub const covered = vector.encodingsOf(case.Directed(u32), case.Result(u32), &from_single) ++
     vector.encodingsOf(case.Directed(u64), case.Result(u32), &from_double);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const fpu = chip_root.core.cpu.fpu;
+
+const test_case = fpu.case;
+
+const vectors = fpu.directed_vectors;
+
+fn fromSingle(in: test_case.Directed(u32)) test_case.Result(u32) {
+    var fpscr = in.fpscr();
+    const bits = fpu.to_int.toFixedBy(fpu.format.single, in.a, 0, in.unsigned, in.rounding, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+fn fromDouble(in: test_case.Directed(u64)) test_case.Result(u32) {
+    var fpscr = in.fpscr();
+    const bits = fpu.to_int.toFixedBy(fpu.format.double, in.a, 0, in.unsigned, in.rounding, &fpscr);
+    return .{ .bits = bits, .flags = test_case.flagsOf(fpscr) };
+}
+
+test "VCVTA/N/P/M from F32 match FPToFixed" {
+    try test_vector.expectAll(test_case.Directed(u32), test_case.Result(u32), fromSingle, &vectors.from_single);
+}
+
+test "VCVTA/N/P/M from F64 match FPToFixed" {
+    try test_vector.expectAll(test_case.Directed(u64), test_case.Result(u32), fromDouble, &vectors.from_double);
+}
+
+test "every vector is counted in covered" {
+    try std.testing.expectEqual(vectors.from_single.len + vectors.from_double.len, vectors.covered.len);
+}

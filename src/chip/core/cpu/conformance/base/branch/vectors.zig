@@ -4,22 +4,26 @@
 //! SignExtend(imm8:'0') or SignExtend(imm11:'0'), the T1 branch is taken
 //! only when ConditionPassed() holds for NZCV, and conditions 0b1110 and
 //! 0b1111 of the T1 space (UDF, SVC) are not branches.
+const std = @import("std");
+
 const vector = @import("../../vector.zig");
 
+const chip_root = @import("../../../../../root.zig");
+
 /// The instruction at `address` and NZCV beforehand.
-pub const In = struct {
+const In = struct {
     hw1: u16,
     nzcv: u4 = 0,
 };
 
 /// Whether the group claims the encoding, then the PC afterwards.
-pub const Out = struct {
+const Out = struct {
     claimed: bool = true,
     pc: u32 = 0,
 };
 
-pub const address: u32 = 0x1000;
-pub const next: u32 = address + 2;
+const address: u32 = 0x1000;
+const next: u32 = address + 2;
 
 const V = vector.Vector(In, Out);
 const group = "branch";
@@ -33,7 +37,7 @@ fn vec(name: []const u8, input: In, expect: Out) V {
     return .{ .encoding = group, .name = name, .input = input, .expect = expect };
 }
 
-pub const all = [_]V{
+const all = [_]V{
     vec("b +0 lands at address + 4", .{ .hw1 = 0xE000 }, .{ .pc = 0x1004 }),
     vec("b to itself", .{ .hw1 = 0xE7FE }, .{ .pc = 0x1000 }),
     vec("b furthest forward, +2046", .{ .hw1 = 0xE3FF }, .{ .pc = 0x1802 }),
@@ -55,3 +59,32 @@ pub const all = [_]V{
 };
 
 pub const covered = vector.encodingsOf(In, Out, &all);
+
+const test_vector = chip_root.core.cpu.conformance.vector;
+
+const vectors = @This();
+
+const cpu_ns = chip_root.core.cpu;
+
+const branch = cpu_ns.ops.branch;
+
+fn run(in: vectors.In) vectors.Out {
+    var cpu: cpu_ns.cpu.Cpu = .{ .bus = undefined, .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
+    cpu.regs.xpsr |= @as(u32, in.nzcv) << 28;
+    cpu.regs.pc = vectors.next;
+    const instr: cpu_ns.instr.Instr = .{ .address = vectors.address, .hw1 = in.hw1, .size = 2 };
+    const exec = branch.group.decode(instr) orelse return .{ .claimed = false };
+    exec(&cpu, instr) catch return .{ .pc = 0xBAD0_BAD0 };
+    return .{ .pc = cpu.regs.pc };
+}
+
+test "branch matches the Arm ARM" {
+    try test_vector.expectAll(vectors.In, vectors.Out, run, &vectors.all);
+}
+
+test "every vector is counted in covered and names the group" {
+    try std.testing.expectEqual(vectors.all.len, vectors.covered.len);
+    for (vectors.covered) |name| {
+        try std.testing.expectEqualStrings("branch", name);
+    }
+}

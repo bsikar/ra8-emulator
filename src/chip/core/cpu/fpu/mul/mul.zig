@@ -6,7 +6,11 @@
 //! (default NaN, IOC); otherwise an infinity or a zero operand gives an
 //! infinity or zero whose sign is the XOR of the operand signs. Everything
 //! else is the exact product, rounded once by FPRound.
+const std = @import("std");
+
 const format = @import("../format.zig");
+
+const chip_root = @import("../../../../root.zig");
 
 const Format = format.Format;
 const Fpscr = @import("../fpscr.zig").Fpscr;
@@ -45,4 +49,46 @@ pub fn nmul(comptime fmt: Format, op1: fmt.Bits(), op2: fmt.Bits(), fpscr: *Fpsc
 
 pub fn signBit(comptime fmt: Format) fmt.Bits() {
     return @as(fmt.Bits(), 1) << @intCast(fmt.width() - 1);
+}
+
+const test_format = chip_root.core.cpu.fpu.format;
+
+const test_mul = @This();
+
+const test_Fpscr = chip_root.core.cpu.fpu.fpscr.Fpscr;
+
+test "the sign bit is the top bit of each format" {
+    try std.testing.expectEqual(@as(u32, 0x8000_0000), test_mul.signBit(test_format.single));
+    try std.testing.expectEqual(@as(u64, 0x8000_0000_0000_0000), test_mul.signBit(test_format.double));
+}
+
+test "an exact product raises no flags" {
+    var fpscr = test_Fpscr{};
+    try std.testing.expectEqual(
+        @as(u32, 0x4180_0000),
+        test_mul.mul(test_format.single, 0x4080_0000, 0x4080_0000, &fpscr),
+    );
+    try std.testing.expectEqual(test_Fpscr{}, fpscr);
+}
+
+test "a full-width double product rounds once" {
+    var fpscr = test_Fpscr{};
+    const third: u64 = 0x3FD5_5555_5555_5555;
+    try std.testing.expectEqual(
+        @as(u64, 0x3FBC_71C7_1C71_C71C),
+        test_mul.mul(test_format.double, third, third, &fpscr),
+    );
+    try std.testing.expectEqual(@as(u1, 1), fpscr.ixc);
+}
+
+test "nmul flips only the sign of the rounded product" {
+    var fpscr = test_Fpscr{};
+    try std.testing.expectEqual(
+        @as(u32, 0xC180_0000),
+        test_mul.nmul(test_format.single, 0x4080_0000, 0x4080_0000, &fpscr),
+    );
+}
+
+test {
+    _ = vectors;
 }
