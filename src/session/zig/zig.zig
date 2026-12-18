@@ -12,3 +12,7 @@ pub const snapshot = @import("snapshot.zig");
 pub const stop = @import("stop.zig");
 pub const undefined_sites = @import("undefined_sites.zig");
 pub const watch = @import("watch.zig");
+
+test {
+    _ = boundary;
+}

@@ -220,3 +220,7 @@ fn bounded(image: elf.Image, head: *align(1) const symbols.SectionHeader) ?[]con
     if (to > image.bytes.len or from > to) return null;
     return image.bytes[from..to];
 }
+
+test {
+    _ = path;
+}

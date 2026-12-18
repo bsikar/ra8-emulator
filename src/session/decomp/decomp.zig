@@ -15,3 +15,15 @@ pub const emit_format = @import("emit_format.zig");
 pub const extents = @import("extents.zig");
 pub const image_bus = @import("image_bus.zig");
 pub const value = @import("value.zig");
+
+test {
+    _ = aapcs;
+    _ = cfg;
+    _ = dataflow_plan;
+    _ = effect_types;
+    _ = effects;
+    _ = effects_mem;
+    _ = effects_wide;
+    _ = emit_expr;
+    _ = value;
+}

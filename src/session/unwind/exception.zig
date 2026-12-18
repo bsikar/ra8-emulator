@@ -13,6 +13,7 @@
 //! frame, so the interrupted sp is past the frame plus that pad. A handler
 //! always runs on the Main stack, so a Main-stack frame starts at the CFA
 //! the handler's own row gave; a Process-stack frame starts at PSP.
+const std = @import("std");
 
 pub const field = struct {
     pub const spsel: u32 = 1 << 2;
@@ -28,7 +29,7 @@ pub const bytes = struct {
 };
 
 /// Bit 9 of the stacked xPSR: entry padded the frame by four bytes.
-pub const xpsr_pad: u32 = 1 << 9;
+const xpsr_pad: u32 = 1 << 9;
 
 /// Where each stacked word goes, by DWARF register number.
 const slots = [_]usize{ 0, 1, 2, 3, 12, 14, 15 };
@@ -48,4 +49,84 @@ pub fn interrupted(exc_return: u32, registers: [16]u32, psp: u32, memory: anytyp
     next[13] = frame +% size;
     next[15] &= ~@as(u32, 1);
     return next;
+}
+
+const test_self = @This();
+
+const test_exception = test_self;
+
+const Memory = struct {
+    base: u32,
+    words: []const u32,
+
+    pub fn readWord(self: Memory, address: u32) !u32 {
+        if (address < self.base or address % 4 != 0) return error.Unreadable;
+        const index = (address - self.base) / 4;
+        if (index >= self.words.len) return error.Unreadable;
+        return self.words[index];
+    }
+};
+
+/// r0-r3, r12, lr, pc, xPSR as entry stacks them.
+fn test_frame(xpsr: u32) [8]u32 {
+    return .{ 1, 2, 3, 4, 0xC, 0x1021, 0x1005, xpsr };
+}
+
+fn test_handler(sp: u32) [16]u32 {
+    var registers = std.mem.zeroes([16]u32);
+    registers[4] = 0x99;
+    registers[13] = sp;
+    return registers;
+}
+
+test "a basic frame on the Main stack gives back the stacked registers" {
+    const words = test_frame(0x0100_0000);
+    const next = try test_exception.interrupted(
+        0xFFFF_FFF9,
+        test_handler(0x200),
+        0,
+        Memory{ .base = 0x200, .words = &words },
+    );
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3, 4 }, next[0..4]);
+    try std.testing.expectEqual(@as(u32, 0x99), next[4]);
+    try std.testing.expectEqual(@as(u32, 0xC), next[12]);
+    try std.testing.expectEqual(@as(u32, 0x220), next[13]);
+    try std.testing.expectEqual(@as(u32, 0x1021), next[14]);
+    try std.testing.expectEqual(@as(u32, 0x1004), next[15]);
+}
+
+test "the pad bit adds four bytes, and SPSEL reads the frame off PSP" {
+    const words = test_frame(0x0100_0000 | test_exception.xpsr_pad);
+    const memory = Memory{ .base = 0x300, .words = &words };
+    const next = try test_exception.interrupted(0xFFFF_FFFD, test_handler(0x200), 0x300, memory);
+    try std.testing.expectEqual(@as(u32, 0x324), next[13]);
+    try std.testing.expectEqual(@as(u32, 1), next[0]);
+}
+
+test "an extended frame is 26 words, and DCRS clear skips the callee state below" {
+    const words = test_frame(0x0100_0000);
+    const extended = try test_exception.interrupted(
+        0xFFFF_FFE9,
+        test_handler(0x200),
+        0,
+        Memory{ .base = 0x200, .words = &words },
+    );
+    try std.testing.expectEqual(@as(u32, 0x200 + 104), extended[13]);
+    const callee = try test_exception.interrupted(
+        0xFFFF_FFD9,
+        test_handler(0x200 - 40),
+        0,
+        Memory{ .base = 0x200, .words = &words },
+    );
+    try std.testing.expectEqual(@as(u32, 0x220), callee[13]);
+    try std.testing.expectEqual(@as(u32, 0x1004), callee[15]);
+}
+
+test "a frame that cannot be read is an error" {
+    const words = test_frame(0);
+    const memory = Memory{ .base = 0x400, .words = &words };
+    try std.testing.expectError(
+        error.Unreadable,
+        test_exception.interrupted(0xFFFF_FFF9, test_handler(0x200), 0, memory),
+    );
 }

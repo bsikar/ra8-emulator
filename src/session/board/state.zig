@@ -349,3 +349,7 @@ pub const saveSecond = second_state.saveSecond;
 pub const readSecond = second_state.readSecond;
 pub const PairState = second_state.PairState;
 const normalized = second_state.normalized;
+
+test {
+    _ = attachment_snapshot;
+}

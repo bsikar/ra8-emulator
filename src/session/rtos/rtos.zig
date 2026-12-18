@@ -7,3 +7,11 @@ pub const publish = @import("publish.zig");
 pub const report = @import("report.zig");
 pub const stream = @import("stream.zig");
 pub const trace = @import("trace.zig");
+
+test {
+    _ = hook;
+    _ = names;
+    _ = publish;
+    _ = report;
+    _ = stream;
+}

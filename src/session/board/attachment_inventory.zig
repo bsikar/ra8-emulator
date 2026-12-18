@@ -6,6 +6,7 @@ const c = @import("ra8_components");
 const Faults = @import("faults/faults.zig").Faults;
 const fields = @import("ra8_board").snapshot.run.fields;
 const Plugs = @import("plug.zig").Plugs;
+const test_state = @import("state.zig");
 
 pub fn complete() bool {
     return fields.complete(Plugs, .{
@@ -73,4 +74,10 @@ fn reason(comptime name: []const u8) []const u8 {
     )) return "Host flows closed only at commit; target resolver/tape/net/worker ownership reta" ++
         "ined";
     return "Allocator, clock, host callback or stable target wiring, rebound at commit";
+}
+
+const attachments = test_state.attachments;
+
+test "attachment strict reflected known arena fields are classified" {
+    try std.testing.expect(comptime attachments.inventory.complete());
 }

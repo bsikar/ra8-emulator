@@ -6,7 +6,7 @@ const target_model = @import("ra8_target_model");
 
 pub const symbol = target_model.seam_symbols.widget_debug_tree;
 pub const magic: u32 = 0x52385754;
-pub const records_offset: u32 = 16;
+const records_offset: u32 = 16;
 pub const record_bytes: usize = 88;
 /// Most records any supported version publishes (v2, RA8FW-782).
 pub const record_limit: usize = 256;
@@ -93,4 +93,48 @@ pub fn read(view: core_view.View, address: u32, allocator: std.mem.Allocator) an
 
 fn text(bytes: []const u8) []const u8 {
     return bytes[0 .. std.mem.indexOfScalar(u8, bytes, 0) orelse bytes.len];
+}
+
+const test_self = @This();
+
+const test_tree = test_self;
+
+fn test_header(version: u16, count: u16, truncated: bool) [test_tree.records_offset]u8 {
+    var bytes: [test_tree.records_offset]u8 = @splat(0);
+    std.mem.writeInt(u32, bytes[0..4], test_tree.magic, .little);
+    std.mem.writeInt(u16, bytes[4..6], version, .little);
+    std.mem.writeInt(u16, bytes[6..8], count, .little);
+    std.mem.writeInt(u32, bytes[8..12], 9, .little);
+    bytes[12] = @intFromBool(truncated);
+    return bytes;
+}
+
+test "v1 header holds at most 64 records" {
+    const full = test_header(1, 64, false);
+    try std.testing.expectEqual(@as(u16, 64), (try test_tree.parseHeader(&full)).count);
+    const over = test_header(1, 65, false);
+    try std.testing.expectError(error.InvalidWidgetTree, test_tree.parseHeader(&over));
+}
+
+test "v2 header holds up to 256 records and reports truncation" {
+    const many = test_header(2, 200, true);
+    const parsed = try test_tree.parseHeader(&many);
+    try std.testing.expectEqual(
+        test_tree.Header{ .version = 2, .count = 200, .generation = 9, .truncated = true },
+        parsed,
+    );
+    const full = test_header(2, 256, false);
+    try std.testing.expectEqual(@as(u16, 256), (try test_tree.parseHeader(&full)).count);
+    const over = test_header(2, 257, false);
+    try std.testing.expectError(error.InvalidWidgetTree, test_tree.parseHeader(&over));
+}
+
+test "unknown versions and a wrong magic are refused" {
+    const v3 = test_header(3, 1, false);
+    try std.testing.expectError(error.UnsupportedWidgetTree, test_tree.parseHeader(&v3));
+    const v0 = test_header(0, 1, false);
+    try std.testing.expectError(error.UnsupportedWidgetTree, test_tree.parseHeader(&v0));
+    var bad = test_header(2, 1, false);
+    bad[0] ^= 0xFF;
+    try std.testing.expectError(error.InvalidWidgetTree, test_tree.parseHeader(&bad));
 }

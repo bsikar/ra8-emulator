@@ -1,6 +1,8 @@
 //! Strict regular-file subset of USTAR; never interpret links or extension headers.
 const std = @import("std");
 
+const reader = @import("reader.zig");
+
 pub const Header = struct {
     raw: [@sizeOf(std.tar.Writer.Header)]u8,
 
@@ -47,4 +49,35 @@ fn octal(bytes: []const u8) !u64 {
     const value = std.mem.trim(u8, bytes, " \x00");
     if (value.len == 0) return 0;
     return std.fmt.parseInt(u64, value, 8) catch error.BadTarNumber;
+}
+
+test "links directories and GNU extension headers are rejected before payload interpretation" {
+    const kinds = [_]std.tar.Writer.Header.FileType{ .symbolic_link, .directory, .gnu_long_name, .gnu_long_link };
+    for (kinds) |kind| {
+        var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+        defer out.deinit();
+        var header = std.tar.Writer.Header.init(kind);
+        try header.setPath("", "manifest.json");
+        try header.write(&out.writer);
+        var input = std.Io.Reader.fixed(out.written());
+        try std.testing.expectError(error.UnsupportedEntry, reader.Reader.init(std.testing.allocator, &input, .{}));
+    }
+}
+
+test "bad checksums and incompatible USTAR magic are rejected" {
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    var header = std.tar.Writer.Header.init(.regular);
+    try header.setPath("", "manifest.json");
+    try header.write(&out.writer);
+    out.written()[0] ^= 1;
+    var input = std.Io.Reader.fixed(out.written());
+    try std.testing.expectError(error.BadChecksum, reader.Reader.init(std.testing.allocator, &input, .{}));
+    header = std.tar.Writer.Header.init(.regular);
+    try header.setPath("", "manifest.json");
+    header.magic = "ustar!".*;
+    out.writer.end = 0;
+    try header.write(&out.writer);
+    input = std.Io.Reader.fixed(out.written());
+    try std.testing.expectError(error.BadTarFormat, reader.Reader.init(std.testing.allocator, &input, .{}));
 }

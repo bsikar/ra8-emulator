@@ -12,8 +12,11 @@
 //! Only code moves here. Data reached through the module's own base
 //! register is a later slice of 1141, so a data symbol gives null rather
 //! than an address that would be wrong.
+const std = @import("std");
+
 const elf = @import("ra8_board").image.elf;
 const symbols = @import("../symbols.zig");
+const test_ra8_board = @import("ra8_board");
 
 /// One loaded module: its ELF, where it was linked, and where it runs.
 pub const Module = struct {
@@ -62,4 +65,54 @@ pub fn codeSegment(image: elf.Image) ?elf.Segment {
         if (segment.flags & elf.pf_x != 0) return segment;
     }
     return null;
+}
+
+const test_self = @This();
+
+const test_elf = test_ra8_board.image.elf;
+const txm_symbols = test_self;
+
+const fixture = "tests/fixtures/threadx/threadx_stkof.elf";
+const test_placed: u32 = 0x2200_10a0;
+const test_linked: u32 = 0x0200_0000;
+/// tx_application_define in the fixture: 0x0200_0200, 0x64 bytes.
+const define_linked: u32 = 0x0200_0200;
+
+fn read() ![]u8 {
+    return std.Io.Dir.cwd().readFileAlloc(std.testing.io, fixture, std.testing.allocator, .limited(1 << 24));
+}
+
+test "the module's code segment is the executable load segment" {
+    const bytes = try read();
+    defer std.testing.allocator.free(bytes);
+    const module = txm_symbols.Module.at(try test_elf.Image.init(bytes), test_placed) orelse return error.NoCode;
+    try std.testing.expectEqual(test_linked, module.link_code);
+    try std.testing.expectEqual(@as(u32, 0xd190), module.link_size);
+}
+
+test "a code symbol resolves where the manager placed the code" {
+    const bytes = try read();
+    defer std.testing.allocator.free(bytes);
+    const module = txm_symbols.Module.at(try test_elf.Image.init(bytes), test_placed) orelse return error.NoCode;
+    const at = module.addressOf("tx_application_define") orelse return error.Missing;
+    try std.testing.expectEqual(test_placed + (define_linked - test_linked), at & ~@as(u32, 1));
+    try std.testing.expectEqual(@as(?u32, null), module.addressOf("no_such_symbol"));
+}
+
+test "a guest PC inside the moved code names the ELF's function" {
+    const bytes = try read();
+    defer std.testing.allocator.free(bytes);
+    const module = txm_symbols.Module.at(try test_elf.Image.init(bytes), test_placed) orelse return error.NoCode;
+    const found = module.inside(test_placed + (define_linked - test_linked) + 6) orelse return error.Missing;
+    try std.testing.expectEqualStrings("tx_application_define", found.name);
+    try std.testing.expectEqual(@as(u32, 6), found.offset);
+}
+
+test "addresses outside the moved code are not the module's" {
+    const bytes = try read();
+    defer std.testing.allocator.free(bytes);
+    const module = txm_symbols.Module.at(try test_elf.Image.init(bytes), test_placed) orelse return error.NoCode;
+    try std.testing.expectEqual(@as(?symbols.Inside, null), module.inside(test_placed - 2));
+    try std.testing.expectEqual(@as(?symbols.Inside, null), module.inside(test_placed + 0xd190));
+    try std.testing.expectEqual(@as(?symbols.Inside, null), module.inside(define_linked));
 }

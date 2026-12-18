@@ -7,3 +7,11 @@ pub const pacing = @import("pacing.zig");
 pub const policy = @import("policy.zig");
 pub const soak = @import("soak/soak.zig");
 pub const speed = @import("speed.zig");
+
+test {
+    _ = pacer;
+    _ = pacing;
+    _ = policy;
+    _ = soak;
+    _ = speed;
+}
