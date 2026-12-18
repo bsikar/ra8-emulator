@@ -13,6 +13,8 @@
 //! and nothing at all on the bench. It also carried a flat 256-byte file
 //! that took a write anywhere, so a driver could store over WHO_AM_I and
 //! have the part identify as whatever it had just written.
+const std = @import("std");
+
 const bus = @import("ra8_chip").periph.riic.bus;
 
 pub const address: u7 = 0x6B;
@@ -206,4 +208,156 @@ fn readThunk(context: *anyopaque, into: []u8) usize {
 fn stopThunk(context: *anyopaque) void {
     const self: *Imu = @ptrCast(@alignCast(context));
     self.stop();
+}
+
+fn start(imu: *Imu) void {
+    imu.write(reg.ctrl1_xl);
+    imu.write(0x40);
+    imu.stop();
+    imu.write(reg.ctrl2_g);
+    imu.write(0x40);
+    imu.stop();
+}
+
+test "who am i reads the part's identity" {
+    var imu = Imu{};
+    imu.write(reg.who_am_i);
+    var buffer: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 1), imu.read(buffer[0..]));
+    try std.testing.expectEqual(identity, buffer[0]);
+}
+
+test "a control write lands and the pointer auto-increments" {
+    var imu = Imu{};
+    imu.write(reg.ctrl1_xl);
+    imu.write(0x40);
+    imu.write(0x4C);
+    try std.testing.expectEqual(@as(u8, 0x40), imu.registers[reg.ctrl1_xl]);
+    try std.testing.expectEqual(@as(u8, 0x4C), imu.registers[reg.ctrl2_g]);
+    try std.testing.expectEqual(@as(u32, 2), imu.writes);
+}
+
+test "a store over who am i is refused, the part keeps its identity" {
+    var imu = Imu{};
+    imu.write(reg.who_am_i);
+    imu.write(0x6B);
+    try std.testing.expectEqual(identity, imu.registers[reg.who_am_i]);
+    try std.testing.expectEqual(@as(u32, 1), imu.read_only);
+    try std.testing.expectEqual(@as(u32, 0), imu.writes);
+}
+
+test "a store into an output register is refused" {
+    var imu = Imu{};
+    imu.write(reg.outx_l_g);
+    imu.write(0xFF);
+    imu.write(0xFF);
+    try std.testing.expectEqual(@as(u32, 2), imu.read_only);
+    try std.testing.expectEqual(@as(u8, 0x00), imu.registers[reg.outx_l_g]);
+}
+
+test "a gyro read with the part in power-down answers nothing" {
+    var imu = Imu{};
+    imu.write(reg.outx_l_g);
+    var buffer: [6]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), imu.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u32, 1), imu.unstarted);
+    try std.testing.expectEqual(@as(u32, 0), imu.reads);
+}
+
+test "the same read answers once the gyro has an output data rate" {
+    var imu = Imu{};
+    start(&imu);
+    imu.write(reg.outx_l_g);
+    var buffer: [6]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 6), imu.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u8, @truncate(seed.gyro_x)), buffer[0]);
+    try std.testing.expectEqual(@as(u32, 0), imu.unstarted);
+    try std.testing.expectEqual(@as(u32, 1), imu.reads);
+}
+
+test "an accelerometer read is gated on its own control register" {
+    var imu = Imu{};
+    imu.write(reg.ctrl2_g);
+    imu.write(0x40);
+    imu.stop();
+    imu.write(reg.outz_l_a);
+    var buffer: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), imu.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u32, 1), imu.unstarted);
+}
+
+test "status reports data ready for whichever half is running" {
+    var imu = Imu{};
+    var buffer: [1]u8 = undefined;
+    imu.write(reg.status);
+    try std.testing.expectEqual(@as(usize, 1), imu.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u8, 0), buffer[0]);
+    imu.stop();
+    start(&imu);
+    imu.write(reg.status);
+    _ = imu.read(buffer[0..]);
+    try std.testing.expectEqual(ready.accel | ready.gyro, buffer[0]);
+}
+
+test "status is the part's to write" {
+    var imu = Imu{};
+    imu.write(reg.status);
+    imu.write(0x03);
+    try std.testing.expectEqual(@as(u32, 1), imu.read_only);
+}
+
+test "a pointer past the map is refused and the payload behind it lands nowhere" {
+    var imu = Imu{};
+    imu.write(0x80);
+    try std.testing.expectEqual(@as(u32, 1), imu.bad_pointer);
+    try std.testing.expect(!imu.pointed);
+    imu.write(0xAA);
+    try std.testing.expectEqual(@as(u32, 0), imu.writes);
+}
+
+test "a burst stops at the end of the map instead of serving zeros" {
+    var imu = Imu{};
+    imu.write(0x7E);
+    var buffer: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), imu.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u32, 1), imu.past_end);
+}
+
+test "the accelerometer seed is the sample dev came up holding" {
+    var imu = Imu{};
+    start(&imu);
+    imu.write(reg.outz_l_a);
+    var buffer: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), imu.read(buffer[0..]));
+    const value = @as(u16, buffer[1]) << 8 | buffer[0];
+    try std.testing.expectEqual(seed.accel_z, value);
+}
+
+test "a stop re-arms the pointer capture" {
+    var imu = Imu{};
+    imu.write(reg.ctrl1_xl);
+    imu.stop();
+    imu.write(reg.ctrl2_g);
+    imu.write(0x40);
+    try std.testing.expectEqual(@as(u8, 0x40), imu.registers[reg.ctrl2_g]);
+}
+
+test "a part nobody touched is quiet" {
+    var imu = Imu{};
+    try std.testing.expect(imu.quiet());
+    imu.write(reg.who_am_i);
+    imu.write(0x00);
+    try std.testing.expect(!imu.quiet());
+}
+
+test "the device seam answers at the part's address" {
+    var imu = Imu{};
+    const device = imu.device();
+    try std.testing.expectEqual(address, device.address);
+    device.write(reg.who_am_i);
+    var buffer: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 1), device.read(buffer[0..]));
+    try std.testing.expectEqual(identity, buffer[0]);
+    device.stop();
+    try std.testing.expect(!imu.pointed);
 }

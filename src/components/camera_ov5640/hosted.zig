@@ -102,3 +102,61 @@ pub fn Hosted(comptime Input: type) type {
         }
     };
 }
+
+/// A host input with one line, red then green, that records what it is asked.
+const Fake = struct {
+    pixels: [6]u8 = .{ 255, 0, 0, 0, 255, 0 },
+    asked: ?u64 = null,
+    closed: bool = false,
+
+    pub fn picture(self: *Fake, when: u64) convert.Frame {
+        self.asked = when;
+        return .{ .width = 2, .height = 1, .pixels = &self.pixels };
+    }
+
+    pub fn close(self: *Fake) void {
+        self.closed = true;
+    }
+};
+
+fn openTest(fake: *Fake, format_control: *const u8) !frame_source.FrameSource {
+    return Hosted(Fake).open(std.testing.allocator, fake, format_control, "fake", "fake:0");
+}
+
+test "FORMAT CONTROL picks RGB565 for 0x6x and YUV422 otherwise" {
+    try std.testing.expectEqual(convert.Format.rgb565, formatFor(0x6F));
+    try std.testing.expectEqual(convert.Format.rgb565, formatFor(0x61));
+    try std.testing.expectEqual(convert.Format.yuv422, formatFor(0x30));
+    try std.testing.expectEqual(convert.Format.yuv422, formatFor(0x00));
+}
+
+test "the format is read again at each capture" {
+    var fake: Fake = .{};
+    var format_control: u8 = 0x6F;
+    const source = try openTest(&fake, &format_control);
+    defer source.close();
+    format_control = 0x30;
+    source.frame(0, .{ .width = 4, .lines = 1 });
+    var line: [4]u8 = undefined;
+    source.fill(0, 0, &line);
+    const red = convert.Rgb{ .r = 255, .g = 0, .b = 0 };
+    const green = convert.Rgb{ .r = 0, .g = 255, .b = 0 };
+    try std.testing.expectEqualSlices(u8, &convert.yuyv(red, green), &line);
+    format_control = 0x6F;
+    source.frame(1, .{ .width = 4, .lines = 1 });
+    source.fill(0, 0, &line);
+    try std.testing.expectEqualSlices(u8, &.{ 0x00, 0xF8, 0xE0, 0x07 }, &line);
+}
+
+test "each capture asks for the picture at its time, and closing closes the input" {
+    var fake: Fake = .{};
+    var format_control: u8 = 0x30;
+    const source = try openTest(&fake, &format_control);
+    try std.testing.expectEqualStrings("fake", source.label);
+    try std.testing.expectEqualStrings("fake:0", source.detail);
+    try std.testing.expectEqual(@as(?u64, null), fake.asked);
+    source.frame(1234, .{ .width = 4, .lines = 1 });
+    try std.testing.expectEqual(@as(?u64, 1234), fake.asked);
+    source.close();
+    try std.testing.expect(fake.closed);
+}

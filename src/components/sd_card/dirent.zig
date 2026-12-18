@@ -152,3 +152,33 @@ fn legal(c: u8) bool {
 fn put16(e: *Entry, offset: usize, value: u16) void {
     std.mem.writeInt(u16, e[offset..][0..2], value, .little);
 }
+
+test "an 8.3 upper-case name is kept and takes one slot" {
+    try std.testing.expect(isShort("README.TXT"));
+    try std.testing.expectEqualStrings("README  TXT", &shortName("README.TXT", 0));
+    try std.testing.expectEqual(@as(usize, 1), try slots("README.TXT"));
+}
+
+test "a long or lower-case name gets BASE~N and long entries" {
+    try std.testing.expect(!isShort("readme.txt"));
+    try std.testing.expect(!isShort("A~1.TXT"));
+    try std.testing.expectEqualStrings("MOBYDI~1EPU", &shortName("Moby Dick.epub", 1));
+    try std.testing.expectEqualStrings("T~12       ", &shortName("été", 12));
+    try std.testing.expectEqual(@as(usize, 3), try slots("Moby Dick - Whale.epub"));
+}
+
+test "long entries run last chunk first, carry the short name's checksum and pad with FFFF" {
+    var out: [3]Entry = undefined;
+    const used = try put(&out, "Moby Dick - Whale.epub", 1, attr.archive, 7, 100);
+    try std.testing.expectEqual(@as(usize, 3), used);
+    const name11 = shortName("Moby Dick - Whale.epub", 1);
+    try std.testing.expectEqual(@as(u8, 0x42), out[0][0]);
+    try std.testing.expectEqual(@as(u8, 0x01), out[1][0]);
+    try std.testing.expectEqual(checksum(&name11), out[0][13]);
+    try std.testing.expectEqual(attr.long_name, out[1][11]);
+    // Chunk 2 holds units 13..21 ("Whale.epub" tail), a 0 terminator, then FFFF.
+    try std.testing.expectEqual(@as(u16, 0xFFFF), std.mem.readInt(u16, out[0][30..32], .little));
+    try std.testing.expectEqual(@as(u16, 7), std.mem.readInt(u16, out[2][26..28], .little));
+    try std.testing.expectEqual(@as(u32, 100), std.mem.readInt(u32, out[2][28..32], .little));
+    try std.testing.expectEqual(stamp.date, std.mem.readInt(u16, out[2][24..26], .little));
+}

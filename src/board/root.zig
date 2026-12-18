@@ -7,6 +7,8 @@
 //!
 //! The board's own files are exported by name. Each namespace below is the
 //! index file beside its directory.
+const std = @import("std");
+
 pub const board = @import("board.zig");
 pub const boundary = @import("boundary.zig");
 pub const camera_install = @import("camera_install.zig");
@@ -31,3 +33,7 @@ pub const switches = @import("switches.zig");
 pub const usb = @import("usb/usb.zig");
 pub const vendor = @import("vendor.zig");
 pub const wiring = @import("wiring.zig");
+
+test {
+    std.testing.refAllDecls(@This());
+}

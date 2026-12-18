@@ -5,6 +5,9 @@
 //! replay needs none.
 const std = @import("std");
 
+const sock_mod = @import("sock.zig");
+const tape = @import("tape/tape.zig");
+
 /// One host socket, opaque to the C6.
 pub const Handle = enum(usize) { _ };
 pub const Address = std.Io.net.Ip4Address;
@@ -94,4 +97,70 @@ fn Over(comptime Host: type) type {
             };
         }
     };
+}
+
+/// A host socket layer that records what the C6 asked of it.
+const Fake = struct {
+    pub const Fd = i32;
+    pub const Kind = enum { stream, datagram };
+    pub const Connect = enum { done, pending };
+    pub const Want = enum { readable, writable };
+
+    pub const whole_datagram: u32 = 0x20;
+
+    var opened: ?Fake.Kind = null;
+    var closed: ?Fd = null;
+    var recv_flags: u32 = 0;
+
+    pub fn open(kind: Fake.Kind) !Fd {
+        opened = kind;
+        return 7;
+    }
+    pub fn connect(fd: Fd, _: std.Io.net.Ip4Address) !Fake.Connect {
+        return if (fd == 7) .pending else error.BadSocket;
+    }
+    pub fn readyFor(fd: Fd, want: Want) !bool {
+        return fd == 7 and want == .writable;
+    }
+    pub fn finished(_: Fd) !void {}
+    pub fn send(_: Fd, bytes: []const u8) !usize {
+        return bytes.len;
+    }
+    pub fn recv(_: Fd, out: []u8, flags: u32) !usize {
+        recv_flags = flags;
+        @memcpy(out[0..2], "hi");
+        return 2;
+    }
+    pub fn shutdownSend(_: Fd) !void {}
+    pub fn close(fd: Fd) void {
+        closed = fd;
+    }
+};
+
+const test_address = std.Io.net.Ip4Address{ .bytes = .{ 127, 0, 0, 1 }, .port = 80 };
+const tcp_key = tape.Key{ .proto = .tcp, .ip = .{ 127, 0, 0, 1 }, .port = 80 };
+
+test "a socket goes through the Net the application handed over" {
+    Fake.closed = null;
+    var run: tape.Tape = .{};
+    var sock: sock_mod.Sock = .{};
+    try std.testing.expectEqual(sock_mod.Connect.pending, try sock.connect(&run, Net.of(Fake), tcp_key, test_address));
+    try std.testing.expectEqual(Fake.Kind.stream, Fake.opened.?);
+    try std.testing.expect(try sock.ready());
+    try std.testing.expectEqual(@as(usize, 3), try sock.send("abc"));
+    var out: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), try sock.recv(&out, .copied));
+    try std.testing.expectEqualStrings("hi", out[0..2]);
+    try std.testing.expectEqual(@as(u32, 0), Fake.recv_flags);
+    _ = try sock.recv(&out, .whole_datagram);
+    try std.testing.expectEqual(Fake.whole_datagram, Fake.recv_flags);
+    sock.close();
+    try std.testing.expectEqual(@as(?Fake.Fd, 7), Fake.closed);
+}
+
+test "with no host network a live run opens no socket" {
+    var run: tape.Tape = .{};
+    var sock: sock_mod.Sock = .{};
+    try std.testing.expectError(error.NoHostNetwork, sock.connect(&run, null, tcp_key, test_address));
+    sock.close();
 }

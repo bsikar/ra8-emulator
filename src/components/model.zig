@@ -5,3 +5,11 @@ pub const endpoint = @import("endpoint.zig");
 pub const fault = @import("fault/fault.zig");
 pub const parts = @import("parts.zig");
 pub const request = @import("request.zig");
+
+test {
+    _ = catalog;
+    _ = endpoint;
+    _ = fault;
+    _ = parts;
+    _ = request;
+}

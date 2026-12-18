@@ -14,7 +14,7 @@ pub const Error = error{NoRoom} || frame.Error;
 
 pub const endpoint_event: []const u8 = "RPCEvt";
 pub const endpoint_response: []const u8 = "RPCRsp";
-pub const tag_endpoint: u8 = 0x01;
+const tag_endpoint: u8 = 0x01;
 pub const tag_data: u8 = 0x02;
 
 /// `RpcType` values.
@@ -22,7 +22,7 @@ pub const Kind = enum(u32) { request = 1, response = 2, event = 3 };
 
 /// `RpcId` values this model sends.
 pub const Id = struct {
-    pub const esp_init: u32 = 769;
+    const esp_init: u32 = 769;
 };
 
 const wire_varint: u3 = 0;
@@ -88,7 +88,7 @@ pub fn rpc(w: *Writer, kind: Kind, id: u32, body: []const u8) Error!void {
 }
 
 /// Packs `Rpc_Event_ESPInit{init_data = empty, cp_reset_reason}`.
-pub fn espInit(w: *Writer, reset_reason: u32) Error!void {
+fn espInit(w: *Writer, reset_reason: u32) Error!void {
     var body_buf: [8]u8 = undefined;
     var body: Writer = .{ .buf = &body_buf };
     if (reset_reason != 0) {
@@ -113,4 +113,52 @@ pub fn espInitFrame(out: *[frame.frame_size]u8, reset_reason: u32) Error!void {
     var payload: Writer = .{ .buf = &payload_buf };
     try envelope(&payload, endpoint_event, proto.written());
     try frame.build(out, .{ .interface = .serial, .if_num = 0 }, payload.written());
+}
+
+test "varint packs 769 as two octets" {
+    var buf: [4]u8 = undefined;
+    var w: Writer = .{ .buf = &buf };
+    try w.varint(769);
+    try std.testing.expectEqualSlices(u8, &.{ 0x81, 0x06 }, w.written());
+}
+
+test "default ESPInit event packs as protobuf-c does" {
+    var buf: [16]u8 = undefined;
+    var w: Writer = .{ .buf = &buf };
+    try espInit(&w, 0);
+    // msg_type Event, msg_id 769, field 769 present and empty.
+    try std.testing.expectEqualSlices(u8, &.{ 0x08, 0x03, 0x10, 0x81, 0x06, 0x8A, 0x30, 0x00 }, w.written());
+}
+
+test "a reset reason lands in field 2 of the body" {
+    var buf: [16]u8 = undefined;
+    var w: Writer = .{ .buf = &buf };
+    try espInit(&w, 1);
+    const want = [_]u8{ 0x08, 0x03, 0x10, 0x81, 0x06, 0x8A, 0x30, 0x02, 0x10, 0x01 };
+    try std.testing.expectEqualSlices(u8, &want, w.written());
+}
+
+test "envelope carries the endpoint then the protobuf" {
+    var buf: [32]u8 = undefined;
+    var w: Writer = .{ .buf = &buf };
+    try envelope(&w, endpoint_event, &.{ 0xAA, 0xBB });
+    const want = [_]u8{ 0x01, 6, 0, 'R', 'P', 'C', 'E', 'v', 't', 0x02, 2, 0, 0xAA, 0xBB };
+    try std.testing.expectEqualSlices(u8, &want, w.written());
+}
+
+test "ESPInit frame parses on the serial interface" {
+    var buf: [frame.frame_size]u8 = undefined;
+    try espInitFrame(&buf, 0);
+    const got = try frame.parse(&buf);
+    try std.testing.expectEqual(frame.Interface.serial, got.header.interface);
+    try std.testing.expectEqual(@as(u4, 0), got.header.if_num);
+    try std.testing.expectEqual(@as(usize, 9 + 3 + 8), got.payload.len);
+    try std.testing.expectEqualSlices(u8, "RPCEvt", got.payload[3..9]);
+    try std.testing.expectEqual(@as(u8, 0x02), got.payload[9]);
+}
+
+test "a full buffer reports NoRoom" {
+    var buf: [3]u8 = undefined;
+    var w: Writer = .{ .buf = &buf };
+    try std.testing.expectError(error.NoRoom, espInit(&w, 0));
 }

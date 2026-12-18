@@ -11,6 +11,8 @@
 //! number back as a measurement, a read starting on an odd address handed
 //! back half of one register and half of the next, and the power-on-reset
 //! command landed in the file and did nothing at all.
+const std = @import("std");
+
 const bus = @import("ra8_chip").periph.riic.bus;
 
 pub const address: u7 = 0x36;
@@ -243,4 +245,152 @@ fn readThunk(context: *anyopaque, into: []u8) usize {
 fn stopThunk(context: *anyopaque) void {
     const self: *Gauge = @ptrCast(@alignCast(context));
     self.stop();
+}
+
+fn gaugeAt(soc: u8, charging: bool) !Gauge {
+    return Gauge.init(.{ .soc_pct = soc, .charging = charging });
+}
+
+test "the state-of-charge register carries the percent the run asked for" {
+    var gauge = try gaugeAt(64, false);
+    try std.testing.expectEqual(@as(u16, 64) << 8, gauge.word(reg.soc));
+}
+
+test "a percent over full is refused, not clamped" {
+    try std.testing.expectError(Error.SocOutOfRange, gaugeAt(120, false));
+}
+
+test "the charge rate carries the direction" {
+    var charging = try gaugeAt(50, true);
+    var flat = try gaugeAt(50, false);
+    const up: i16 = @bitCast(charging.word(reg.crate));
+    const down: i16 = @bitCast(flat.word(reg.crate));
+    try std.testing.expect(up > 0);
+    try std.testing.expect(down < 0);
+}
+
+test "a read serves the register the pointer names" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(reg.version);
+    var buffer: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), gauge.read(buffer[0..]));
+    const value = @as(u16, buffer[0]) << 8 | buffer[1];
+    try std.testing.expectEqual(cell.version, value);
+    try std.testing.expectEqual(@as(u32, 1), gauge.reads);
+}
+
+test "a read walks on through the following registers" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(reg.vcell);
+    var buffer: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 4), gauge.read(buffer[0..]));
+    const soc = @as(u16, buffer[2]) << 8 | buffer[3];
+    try std.testing.expectEqual(@as(u16, 72) << 8, soc);
+}
+
+test "a pointer inside a word is refused" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(reg.soc + 1);
+    try std.testing.expectEqual(@as(u32, 1), gauge.misaligned);
+    try std.testing.expect(!gauge.pointed);
+}
+
+test "a register the part does not have is refused" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(0x40);
+    try std.testing.expectEqual(@as(u32, 1), gauge.unmapped);
+    try std.testing.expect(!gauge.pointed);
+}
+
+test "a store over the state-of-charge is refused" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(reg.soc);
+    gauge.write(0x63);
+    gauge.write(0x00);
+    try std.testing.expectEqual(@as(u32, 1), gauge.read_only);
+    try std.testing.expectEqual(@as(u16, 72) << 8, gauge.word(reg.soc));
+}
+
+test "a store into config lands" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(reg.config);
+    gauge.write(0x97);
+    gauge.write(0x1C);
+    try std.testing.expectEqual(@as(u16, 0x971C), gauge.word(reg.config));
+    try std.testing.expectEqual(@as(u32, 1), gauge.writes);
+}
+
+test "a half-written word is lost at stop rather than landing" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(reg.config);
+    gauge.write(0x97);
+    gauge.stop();
+    try std.testing.expectEqual(@as(u32, 1), gauge.torn);
+    try std.testing.expectEqual(@as(u16, 0), gauge.word(reg.config));
+}
+
+test "the power-on-reset command lays the file down again" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(reg.config);
+    gauge.write(0x97);
+    gauge.write(0x1C);
+    gauge.stop();
+    gauge.write(reg.command);
+    gauge.write(@truncate(power_on_reset >> 8));
+    gauge.write(@truncate(power_on_reset));
+    try std.testing.expectEqual(@as(u32, 1), gauge.resets);
+    try std.testing.expectEqual(@as(u16, 0), gauge.word(reg.config));
+    try std.testing.expectEqual(@as(u16, 72) << 8, gauge.word(reg.soc));
+}
+
+test "a command word that is not the reset does nothing" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(reg.command);
+    gauge.write(0x00);
+    gauge.write(0x01);
+    try std.testing.expectEqual(@as(u32, 0), gauge.resets);
+    try std.testing.expectEqual(@as(u32, 0), gauge.writes);
+}
+
+test "the command register answers nothing to a read" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(reg.command);
+    var buffer: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), gauge.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u32, 1), gauge.unmapped);
+}
+
+test "a burst stops at the end of the mapped space" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(reg.status);
+    var buffer: [8]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), gauge.read(buffer[0..]));
+}
+
+test "a gauge nobody read is quiet" {
+    var gauge = try gaugeAt(72, false);
+    try std.testing.expect(gauge.quiet());
+    gauge.write(reg.soc);
+    var buffer: [2]u8 = undefined;
+    _ = gauge.read(buffer[0..]);
+    try std.testing.expect(!gauge.quiet());
+}
+
+test "the device seam answers at the part's address" {
+    var gauge = try gaugeAt(72, false);
+    const device = gauge.device();
+    try std.testing.expectEqual(address, device.address);
+    device.write(reg.soc);
+    var buffer: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), device.read(buffer[0..]));
+    try std.testing.expectEqual(@as(u8, 72), buffer[0]);
+    device.stop();
+}
+
+test "a later battery state re-lays the register file" {
+    var gauge = try gaugeAt(72, false);
+    try gauge.setBattery(.{ .soc_pct = 9, .charging = true });
+    try std.testing.expectEqual(@as(u16, 9) << 8, gauge.word(reg.soc));
+    const rate: i16 = @bitCast(gauge.word(reg.crate));
+    try std.testing.expect(rate > 0);
 }

@@ -211,3 +211,101 @@ fn be16(bytes: *const [2]u8) u16 {
 fn be32(bytes: *const [4]u8) u32 {
     return std.mem.readInt(u32, bytes, .big);
 }
+
+const test_route: Route = .{
+    .src_mac = .{ 1, 2, 3, 4, 5, 6 },
+    .dst_mac = @splat(0xFF),
+    .src_ip = .{ 10, 0, 0, 1 },
+    .dst_ip = .{ 10, 0, 0, 2 },
+    .src_port = 68,
+    .dst_port = 67,
+};
+
+fn sample(buf: []u8) usize {
+    @memcpy(buf[headers..][0..5], "hello");
+    return wrap(buf, test_route, 5);
+}
+
+test "a wrapped datagram reads back with its ports and payload" {
+    var buf: [64]u8 = undefined;
+    const len = sample(&buf);
+    try std.testing.expectEqual(headers + 5, len);
+    const got = udp(buf[0..len]).?;
+    try std.testing.expectEqual(@as(u16, 68), got.src_port);
+    try std.testing.expectEqual(@as(u16, 67), got.dst_port);
+    try std.testing.expectEqualSlices(u8, "hello", got.data);
+}
+
+test "the IPv4 header checksum verifies" {
+    var buf: [64]u8 = undefined;
+    _ = sample(&buf);
+    const ip = buf[eth_header..][0..ip_header];
+    try std.testing.expectEqual(@as(u16, 0), fold(sum(0, ip)));
+}
+
+test "the UDP checksum verifies over the pseudo header" {
+    var buf: [64]u8 = undefined;
+    const len = sample(&buf);
+    const datagram = buf[eth_header + ip_header .. len];
+    var acc = sum(0, &test_route.src_ip);
+    acc = sum(acc, &test_route.dst_ip);
+    acc += proto_udp + @as(u32, @intCast(datagram.len));
+    try std.testing.expectEqual(@as(u16, 0), fold(sum(acc, datagram)));
+}
+
+test "frames that are not UDP over IPv4 are not read" {
+    var buf: [64]u8 = undefined;
+    const len = sample(&buf);
+    var arp = buf;
+    arp[12] = 0x08;
+    arp[13] = 0x06;
+    try std.testing.expect(udp(arp[0..len]) == null);
+    var tcp_buf = buf;
+    tcp_buf[eth_header + 9] = 6;
+    try std.testing.expect(udp(tcp_buf[0..len]) == null);
+    try std.testing.expect(udp(buf[0..20]) == null);
+}
+
+test "TCP frames round-trip fields and checksums" {
+    var buf: [frame.max_payload]u8 = undefined;
+    const len = tcpFrame(
+        &buf,
+        test_route,
+        0x10203040,
+        0x50607080,
+        TcpFlag.syn | TcpFlag.ack,
+        1460,
+        "hello",
+    ).?;
+    const ip = ipv4(buf[0..len]).?;
+    const segment = tcp(ip).?;
+    try std.testing.expectEqual(@as(u32, 0x10203040), segment.seq);
+    try std.testing.expectEqual(@as(u32, 0x50607080), segment.ack);
+    try std.testing.expectEqual(TcpFlag.syn | TcpFlag.ack, segment.flags);
+    try std.testing.expectEqual(@as(u16, 1460), segment.window);
+    try std.testing.expectEqualSlices(u8, "hello", segment.data);
+}
+
+test "bad checksums fragments and oversize payloads are refused" {
+    var buf: [frame.max_payload]u8 = undefined;
+    const len = tcpFrame(&buf, test_route, 1, 2, TcpFlag.ack, 4, "x").?;
+    var bad_ip = buf;
+    bad_ip[eth_header + 10] ^= 1;
+    try std.testing.expect(ipv4(bad_ip[0..len]) == null);
+    var fragment = buf;
+    fragment[eth_header + 6] = 0x20;
+    try std.testing.expect(ipv4(fragment[0..len]) == null);
+    var bad_tcp = buf;
+    bad_tcp[len - 1] ^= 1;
+    try std.testing.expect(tcp(ipv4(bad_tcp[0..len]).?) == null);
+    const too_big = @as([tcp_payload_max + 1]u8, @splat(0));
+    try std.testing.expect(tcpFrame(&buf, test_route, 0, 0, 0, 0, &too_big) == null);
+}
+
+test "a zero UDP checksum is accepted" {
+    var buf: [64]u8 = undefined;
+    const len = sample(&buf);
+    buf[eth_header + ip_header + 6] = 0;
+    buf[eth_header + ip_header + 7] = 0;
+    try std.testing.expectEqualSlices(u8, "hello", udp(buf[0..len]).?.data);
+}

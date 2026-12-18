@@ -41,3 +41,21 @@ pub fn plug(board_usb: *usb.Usb, disk: []u8) void {
     board_usb.stick.disk = disk;
     board_usb.echo.storage = board_usb.stick.function();
 }
+
+test "blank is a formatted FAT12 volume the device then serves" {
+    const disk = try blank(std.testing.allocator);
+    defer std.testing.allocator.free(disk);
+    try std.testing.expectEqual(blank_len, disk.len);
+    try std.testing.expectEqualStrings("FAT12   ", disk[54..62]);
+    var board_usb = usb.Usb{};
+    try std.testing.expect(!board_usb.echo.hasDisk());
+    plug(&board_usb, disk);
+    try std.testing.expect(board_usb.echo.hasDisk());
+    try std.testing.expectEqual(@as(u32, 512), board_usb.stick.blocks());
+}
+
+test "image bytes must be whole sectors" {
+    try check(&(@as([1024]u8, @splat(0))));
+    try std.testing.expectError(error.NotWholeSectors, check(&(@as([700]u8, @splat(0)))));
+    try std.testing.expectError(error.EmptyImage, check(&.{}));
+}

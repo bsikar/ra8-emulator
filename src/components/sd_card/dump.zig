@@ -54,3 +54,47 @@ pub fn row(buf: *Buffer, offset: usize, bytes: []const u8) []const u8 {
     out.writeByte('|') catch return buf[0..0];
     return out.buffered();
 }
+
+test "a row carries its offset, the bytes as hex, and the bytes as text" {
+    var buf: Buffer = undefined;
+    const bytes = [_]u8{ 'R', 'A', 'E', 'P', 'U', 'B', ' ', ' ', 'E', 'P', 'B', 0x20, 0, 0, 0, 0 };
+    try std.testing.expectEqualStrings(
+        "  0000  52 41 45 50 55 42 20 20 45 50 42 20 00 00 00 00  |RAEPUB  EPB ....|",
+        row(&buf, 0, &bytes),
+    );
+}
+
+test "the offset is where the row sits in the block" {
+    var buf: Buffer = undefined;
+    const out = row(&buf, 0x1E0, &[_]u8{0xAA});
+    try std.testing.expect(std.mem.startsWith(u8, out, "  01E0  AA "));
+}
+
+test "a short final row pads its hex so the text column still lines up" {
+    var buf: Buffer = undefined;
+    var full: Buffer = undefined;
+    const short = row(&buf, 0, &[_]u8{'A'});
+    const whole = row(&full, 0, &(@as([row_bytes]u8, @splat('A'))));
+    const bar_short = std.mem.indexOfScalar(u8, short, '|').?;
+    const bar_whole = std.mem.indexOfScalar(u8, whole, '|').?;
+    try std.testing.expectEqual(bar_whole, bar_short);
+}
+
+test "a byte that is not printable text shows as a dot" {
+    var buf: Buffer = undefined;
+    const out = row(&buf, 0, &[_]u8{ 0x00, 0x7F, 0xFF, '~' });
+    try std.testing.expectEqualStrings("...~", out[out.len - 5 .. out.len - 1]);
+}
+
+test "a row of zeros is blank and anything else is not" {
+    try std.testing.expect(blank(&(@as([row_bytes]u8, @splat(0)))));
+    try std.testing.expect(!blank(&[_]u8{ 0, 0, 1, 0 }));
+    try std.testing.expect(blank(&[_]u8{}));
+}
+
+test "the widest row still fits the buffer" {
+    var buf: Buffer = undefined;
+    const out = row(&buf, 0xFFFF, &(@as([row_bytes]u8, @splat(0xFF))));
+    try std.testing.expect(out.len > 0);
+    try std.testing.expect(out.len <= width);
+}

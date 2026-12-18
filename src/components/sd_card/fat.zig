@@ -118,13 +118,13 @@ pub const value = struct {
 /// The 8.3 volume-label field is eleven bytes wide and space-padded.
 pub const label_len: usize = 11;
 
-pub const LabelError = error{BadLabel};
+const LabelError = error{BadLabel};
 
 /// Put a label in its field. A label longer than the field, or carrying a
 /// byte an 8.3 name cannot hold, is refused rather than truncated or copied
 /// through; a lowercase letter is stored uppercased, which is what a real
 /// format does with one.
-pub fn labelField(dst: *[label_len]u8, label: []const u8) LabelError!void {
+fn labelField(dst: *[label_len]u8, label: []const u8) LabelError!void {
     if (label.len > label_len) return error.BadLabel;
     dst.* = @splat(' ');
     for (label, 0..) |byte, index| {
@@ -144,7 +144,7 @@ pub fn put16(buf: *Sector, at: usize, v: u16) void {
     std.mem.writeInt(u16, buf[at..][0..2], v, .little);
 }
 
-pub fn put32(buf: *Sector, at: usize, v: u32) void {
+fn put32(buf: *Sector, at: usize, v: u32) void {
     std.mem.writeInt(u32, buf[at..][0..4], v, .little);
 }
 
@@ -238,4 +238,143 @@ pub fn fatHead32() Sector {
     put32(&buf, 4, value.fat32_end_of_chain);
     put32(&buf, 8, value.fat32_end_of_chain);
     return buf;
+}
+
+const small = Layout{
+    .total_sectors = 65536,
+    .sectors_per_cluster = 4,
+    .reserved_sectors = 1,
+    .fat_sectors = 64,
+    .root_sectors = 32,
+    .clusters = 16000,
+};
+
+const large = Layout{
+    .total_sectors = 2_097_152,
+    .sectors_per_cluster = 8,
+    .reserved_sectors = 32,
+    .fat_sectors = 2048,
+    .root_sectors = 0,
+    .clusters = 261_000,
+};
+
+fn read16(sector: *const Sector, at: usize) u16 {
+    return std.mem.readInt(u16, sector[at..][0..2], .little);
+}
+
+fn read32(sector: *const Sector, at: usize) u32 {
+    return std.mem.readInt(u32, sector[at..][0..4], .little);
+}
+
+test "a label is padded to the field and uppercased" {
+    var field: [label_len]u8 = undefined;
+    try labelField(&field, "book");
+    try std.testing.expectEqualSlices(u8, "BOOK       ", &field);
+}
+
+test "an empty label is the whole field of spaces" {
+    var field: [label_len]u8 = undefined;
+    try labelField(&field, "");
+    try std.testing.expectEqualSlices(u8, "           ", &field);
+}
+
+test "a label longer than the field is refused, not truncated" {
+    var field: [label_len]u8 = undefined;
+    try std.testing.expectError(error.BadLabel, labelField(&field, "TWELVECHARS!"));
+}
+
+test "a label carrying a byte the field cannot hold is refused" {
+    var field: [label_len]u8 = undefined;
+    try std.testing.expectError(error.BadLabel, labelField(&field, "ra8\x01"));
+    try std.testing.expectError(error.BadLabel, labelField(&field, "a/b"));
+    try std.testing.expectError(error.BadLabel, labelField(&field, "a*b"));
+    try std.testing.expectError(error.BadLabel, labelField(&field, "a.b"));
+}
+
+test "the boot frame carries the jump, the OEM name and the signature" {
+    const boot = try bootSector16(small, 2, "ra8");
+    try std.testing.expectEqualSlices(u8, &value.jump, boot[0..3]);
+    try std.testing.expectEqualSlices(u8, value.oem, boot[3..11]);
+    try std.testing.expectEqual(@as(u8, 0x55), boot[510]);
+    try std.testing.expectEqual(@as(u8, 0xAA), boot[511]);
+}
+
+test "a FAT16 boot sector states the geometry it was solved for" {
+    const boot = try bootSector16(small, 2, "ra8");
+    try std.testing.expectEqual(@as(u16, 512), read16(&boot, offset.bytes_per_sector));
+    try std.testing.expectEqual(@as(u8, 4), boot[offset.sectors_per_cluster]);
+    try std.testing.expectEqual(@as(u16, 1), read16(&boot, offset.reserved_sectors));
+    try std.testing.expectEqual(@as(u8, 2), boot[offset.fats]);
+    try std.testing.expectEqual(@as(u16, 512), read16(&boot, offset.root_entries));
+    try std.testing.expectEqual(@as(u16, 64), read16(&boot, offset.fat_sectors16));
+    try std.testing.expectEqual(@as(u8, 0xF8), boot[offset.media]);
+    try std.testing.expectEqualSlices(u8, "FAT16   ", boot[offset16.fs_type..][0..8]);
+    try std.testing.expectEqualSlices(u8, "RA8        ", boot[offset16.label..][0..11]);
+}
+
+test "a sector count too wide for the 16-bit field lands in the 32-bit one" {
+    var wide = small;
+    wide.total_sectors = 200_000;
+    const boot = try bootSector16(wide, 2, "ra8");
+    try std.testing.expectEqual(@as(u16, 0), read16(&boot, offset.total_sectors16));
+    try std.testing.expectEqual(@as(u32, 200_000), read32(&boot, offset.total_sectors32));
+
+    const narrow = try bootSector16(small, 2, "ra8");
+    try std.testing.expectEqual(@as(u16, 0), read16(&narrow, offset.total_sectors16));
+    try std.testing.expectEqual(@as(u32, 65536), read32(&narrow, offset.total_sectors32));
+}
+
+test "a small card states its sector count in the 16-bit field" {
+    var tiny = small;
+    tiny.total_sectors = 40_000;
+    const boot = try bootSector16(tiny, 2, "ra8");
+    try std.testing.expectEqual(@as(u16, 40_000), read16(&boot, offset.total_sectors16));
+    try std.testing.expectEqual(@as(u32, 0), read32(&boot, offset.total_sectors32));
+}
+
+test "a FAT32 boot sector points at the root cluster, the FSInfo and the backup" {
+    const boot = try bootSector32(large, 2, "library");
+    try std.testing.expectEqual(@as(u16, 0), read16(&boot, offset.root_entries));
+    try std.testing.expectEqual(@as(u16, 0), read16(&boot, offset.fat_sectors16));
+    try std.testing.expectEqual(@as(u32, 2048), read32(&boot, offset32.fat_sectors32));
+    try std.testing.expectEqual(@as(u32, 2), read32(&boot, offset32.root_cluster));
+    try std.testing.expectEqual(@as(u16, 1), read16(&boot, offset32.fs_info));
+    try std.testing.expectEqual(@as(u16, 6), read16(&boot, offset32.backup_boot));
+    try std.testing.expectEqualSlices(u8, "FAT32   ", boot[offset32.fs_type..][0..8]);
+    try std.testing.expectEqualSlices(u8, "LIBRARY    ", boot[offset32.label..][0..11]);
+}
+
+test "the serial number follows the card's size, so it is the same every run" {
+    const once = try bootSector32(large, 2, "ra8");
+    const again = try bootSector32(large, 2, "ra8");
+    const serial = read32(&once, offset32.volume_id);
+    try std.testing.expectEqual(serial, read32(&again, offset32.volume_id));
+    try std.testing.expectEqual(value.volume_id_seed | large.total_sectors, serial);
+}
+
+test "a bad label refuses the whole boot sector" {
+    try std.testing.expectError(error.BadLabel, bootSector16(small, 2, "WAY TOO LONG"));
+    try std.testing.expectError(error.BadLabel, bootSector32(large, 2, "WAY TOO LONG"));
+}
+
+test "the FSInfo sector carries its three signatures and the free count" {
+    const info = fsInfoSector(large.clusters);
+    try std.testing.expectEqual(value.fsinfo_lead, read32(&info, fsinfo_offset.lead));
+    try std.testing.expectEqual(value.fsinfo_structure, read32(&info, fsinfo_offset.structure));
+    try std.testing.expectEqual(value.fsinfo_trail, read32(&info, fsinfo_offset.trail));
+    try std.testing.expectEqual(large.clusters - 1, read32(&info, fsinfo_offset.free_clusters));
+    try std.testing.expectEqual(@as(u32, 3), read32(&info, fsinfo_offset.next_free));
+}
+
+test "the FAT heads reserve the first entries and allocate nothing else" {
+    const head16 = fatHead16();
+    try std.testing.expectEqual(@as(u16, 0xFFF8), read16(&head16, 0));
+    try std.testing.expectEqual(@as(u16, 0xFFFF), read16(&head16, 2));
+    try std.testing.expectEqual(@as(u16, 0), read16(&head16, 4));
+
+    const head32 = fatHead32();
+    try std.testing.expectEqual(@as(u32, 0x0FFF_FFF8), read32(&head32, 0));
+    try std.testing.expectEqual(@as(u32, 0x0FFF_FFFF), read32(&head32, 4));
+    try std.testing.expectEqual(@as(u32, 0x0FFF_FFFF), read32(&head32, 8));
+    try std.testing.expectEqual(@as(u32, 0), read32(&head32, 12));
 }

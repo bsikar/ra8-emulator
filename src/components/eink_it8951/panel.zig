@@ -5,6 +5,7 @@
 //! LUTAFSR is read-only and reports idle. Loads stop at their declared rectangle,
 //! the device-info block stops at twenty words, and stray data words are refused.
 //! Each refusal is counted in the panel report.
+const std = @import("std");
 
 pub const busy = @import("busy.zig");
 pub const image = @import("image.zig");
@@ -24,7 +25,7 @@ pub const hrdy = @import("hrdy.zig");
 
 /// How many host registers the model keeps. Small on purpose: the driver
 /// touches a handful, and one nothing ever wrote reads zero anyway.
-pub const register_slots: usize = 8;
+const register_slots: usize = 8;
 /// What the next assembled word means.
 const State = enum { preamble, command, data };
 const Register = struct {
@@ -348,4 +349,433 @@ pub const Panel = struct {
 fn exchangeThunk(context: *anyopaque, tx: u8) u8 {
     const self: *Panel = @ptrCast(@alignCast(context));
     return self.exchange(tx);
+}
+
+/// Clock one 16-bit word at the panel, MSB first, discarding what it drives.
+fn sendWord(panel: *Panel, value: u16) void {
+    _ = panel.exchange(@intCast(value >> 8));
+    _ = panel.exchange(@intCast(value & 0xFF));
+}
+
+/// A command word behind its preamble.
+fn sendCommand(panel: *Panel, code: proto.Command) void {
+    sendWord(panel, proto.preamble.command);
+    sendWord(panel, @backingInt(code));
+}
+
+/// A data word behind its preamble.
+fn data(panel: *Panel, value: u16) void {
+    sendWord(panel, proto.preamble.write);
+    sendWord(panel, value);
+}
+
+/// A read burst: the preamble, the dummy word, then the value.
+fn read(panel: *Panel) u16 {
+    sendWord(panel, proto.preamble.read);
+    _ = panel.exchange(0);
+    _ = panel.exchange(0);
+    const high = panel.exchange(0);
+    const low = panel.exchange(0);
+    return (@as(u16, high) << 8) | @as(u16, low);
+}
+
+/// The load a well-behaved image performs: one rectangle at 8 bpp.
+fn openLoad(panel: *Panel, width: u16, height: u16) void {
+    sendCommand(panel, .load_area);
+    data(panel, 0x0030); // 8 bpp in the format field
+    data(panel, 0); // x
+    data(panel, 0); // y
+    data(panel, width);
+    data(panel, height);
+}
+
+fn sendRefresh(panel: *Panel, x: u16, y: u16, width: u16, height: u16) void {
+    sendCommand(panel, .display_area);
+    data(panel, x);
+    data(panel, y);
+    data(panel, width);
+    data(panel, height);
+    data(panel, 0x0002);
+}
+
+test "4 bpp pixels reach a separate glass buffer on refresh" {
+    var panel = Panel.init();
+    defer panel.deinit();
+    sendCommand(&panel, .load_area);
+    data(&panel, 0x0020);
+    data(&panel, 0);
+    data(&panel, 0);
+    data(&panel, 2);
+    data(&panel, 2);
+    data(&panel, 0xF321);
+
+    try std.testing.expectEqual(@as(u8, 17), panel.planes.image.pixel(0, 0));
+    try std.testing.expectEqual(@as(u8, 0), panel.planes.glass.pixel(0, 0));
+    sendRefresh(&panel, 0, 0, 2, 2);
+    const expected = [_]u8{ 17, 34, 51, 255 };
+    for (0..2) |y| {
+        for (0..2) |x| {
+            const got = panel.planes.glass.pixel(@intCast(x), @intCast(y));
+            try std.testing.expectEqual(expected[y * 2 + x], got);
+        }
+    }
+}
+
+test "8 bpp pixels reach the glass plane pixel for pixel" {
+    var panel = Panel.init();
+    defer panel.deinit();
+    openLoad(&panel, 2, 2);
+    data(&panel, 0x2211);
+    data(&panel, 0x4433);
+    sendRefresh(&panel, 0, 0, 2, 2);
+
+    const expected = [_]u8{ 0x11, 0x22, 0x33, 0x44 };
+    for (0..2) |y| {
+        for (0..2) |x| {
+            const got = panel.planes.glass.pixel(@intCast(x), @intCast(y));
+            try std.testing.expectEqual(expected[y * 2 + x], got);
+        }
+    }
+}
+
+test "big endian rotated pixels map into the declared panel area" {
+    var panel = Panel.init();
+    defer panel.deinit();
+    sendCommand(&panel, .load_area);
+    data(&panel, 0x0121); // big endian, 4 bpp, rotate 90 degrees
+    data(&panel, 4);
+    data(&panel, 5);
+    data(&panel, 2);
+    data(&panel, 2);
+    data(&panel, 0x1234);
+    sendRefresh(&panel, 4, 5, 2, 2);
+
+    const expected = [_]u8{ 51, 17, 68, 34 };
+    for (0..2) |y| {
+        for (0..2) |x| {
+            const got = panel.planes.glass.pixel(@intCast(x + 4), @intCast(y + 5));
+            try std.testing.expectEqual(expected[y * 2 + x], got);
+        }
+    }
+}
+
+test "a panel nothing touched stays out of the report" {
+    var panel = Panel.init();
+    try std.testing.expect(panel.quiet());
+    try std.testing.expect(panel.awake);
+    try std.testing.expectEqual(proto.vcom.power_on_mv, panel.vcom_mv);
+}
+
+test "the panel drives the line low while the host clocks a command" {
+    var panel = Panel.init();
+    try std.testing.expectEqual(@as(u8, 0), panel.exchange(0x60));
+    try std.testing.expectEqual(@as(u8, 0), panel.exchange(0x00));
+    try std.testing.expectEqual(@as(u8, 0), panel.exchange(0x00));
+    try std.testing.expectEqual(@as(u8, 0), panel.exchange(0x01));
+    try std.testing.expectEqual(@as(u32, 1), panel.commands);
+}
+
+test "a word is assembled MSB first, so a half-clocked word is not one" {
+    var panel = Panel.init();
+    _ = panel.exchange(0x60);
+    try std.testing.expectEqual(@as(u32, 0), panel.commands);
+    sendCommand(&panel, .sys_run);
+    try std.testing.expectEqual(@as(u32, 0), panel.commands);
+}
+
+test "a refresh is counted with the waveform it named" {
+    var panel = Panel.init();
+    defer panel.deinit();
+    sendCommand(&panel, .display_area);
+    data(&panel, 0);
+    data(&panel, 0);
+    data(&panel, 128);
+    data(&panel, 128);
+    data(&panel, 0x0002);
+    try std.testing.expectEqual(@as(u32, 1), panel.refreshes);
+    try std.testing.expectEqual(@as(u16, 2), panel.last_waveform);
+}
+
+test "a load accounts its pixels at the format the mode word declared" {
+    var panel = Panel.init();
+    openLoad(&panel, 16, 2);
+    data(&panel, 0xAAAA);
+    data(&panel, 0x5555);
+    try std.testing.expectEqual(@as(u64, 4), panel.pixels);
+    try std.testing.expectEqual(@as(u32, 0), panel.overrun);
+}
+
+test "a load at 4 bpp puts four pixels in a word, not two" {
+    var panel = Panel.init();
+    defer panel.deinit();
+    sendCommand(&panel, .load_area);
+    data(&panel, 0x0020); // 4 bpp
+    data(&panel, 0);
+    data(&panel, 0);
+    data(&panel, 16);
+    data(&panel, 2);
+    data(&panel, 0xFFFF);
+    try std.testing.expectEqual(@as(u64, 4), panel.pixels);
+}
+
+// A LOAD IS BOUNDED BY THE RECTANGLE IT DECLARED.
+
+test "a pixel word past the rectangle moves nothing and is counted" {
+    var panel = Panel.init();
+    openLoad(&panel, 2, 1); // two pixels of room
+    data(&panel, 0xFFFF); // takes both
+    data(&panel, 0xFFFF); // past the end
+    data(&panel, 0xFFFF);
+    try std.testing.expectEqual(@as(u64, 2), panel.pixels);
+    try std.testing.expectEqual(@as(u32, 2), panel.overrun);
+}
+
+test "the last word in a rectangle takes only the pixels left in it" {
+    var panel = Panel.init();
+    openLoad(&panel, 3, 1); // three pixels, two per word at 8 bpp
+    data(&panel, 0xFFFF);
+    data(&panel, 0xFFFF);
+    try std.testing.expectEqual(@as(u64, 3), panel.pixels);
+    try std.testing.expectEqual(@as(u32, 0), panel.overrun);
+}
+
+test "an empty rectangle takes no pixels at all" {
+    var panel = Panel.init();
+    openLoad(&panel, 0, 0);
+    data(&panel, 0xFFFF);
+    try std.testing.expectEqual(@as(u64, 0), panel.pixels);
+    try std.testing.expectEqual(@as(u32, 1), panel.overrun);
+}
+
+test "ending the load closes the rectangle" {
+    var panel = Panel.init();
+    openLoad(&panel, 64, 64);
+    data(&panel, 0xFFFF);
+    sendCommand(&panel, .load_end);
+    openLoad(&panel, 1, 1);
+    data(&panel, 0xFFFF);
+    data(&panel, 0xFFFF);
+    try std.testing.expectEqual(@as(u64, 3), panel.pixels);
+    try std.testing.expectEqual(@as(u32, 1), panel.overrun);
+}
+
+// A COMMAND NEEDS AN AWAKE PANEL.
+
+test "sleep stops the panel taking commands" {
+    var panel = Panel.init();
+    defer panel.deinit();
+    sendCommand(&panel, .sleep);
+    try std.testing.expect(!panel.awake);
+    openLoad(&panel, 8, 8);
+    data(&panel, 0xFFFF);
+    sendCommand(&panel, .display_area);
+    data(&panel, 0);
+    try std.testing.expectEqual(@as(u64, 0), panel.pixels);
+    try std.testing.expectEqual(@as(u32, 0), panel.refreshes);
+    try std.testing.expectEqual(@as(u32, 2), panel.asleep);
+}
+
+test "sys_run wakes it back up and the next command lands" {
+    var panel = Panel.init();
+    defer panel.deinit();
+    sendCommand(&panel, .sleep);
+    sendCommand(&panel, .display_area);
+    sendCommand(&panel, .sys_run);
+    try std.testing.expect(panel.awake);
+    sendCommand(&panel, .display_area);
+    data(&panel, 0);
+    data(&panel, 0);
+    data(&panel, 0);
+    data(&panel, 0);
+    data(&panel, 0x0003);
+    try std.testing.expectEqual(@as(u32, 1), panel.refreshes);
+    try std.testing.expectEqual(@as(u32, 1), panel.asleep);
+}
+
+test "a read from a sleeping panel answers nothing" {
+    var panel = Panel.init();
+    sendCommand(&panel, .sleep);
+    sendCommand(&panel, .vcom);
+    data(&panel, proto.vcom.get);
+    try std.testing.expectEqual(@as(u16, 0), read(&panel));
+}
+
+test "a refused command's data words are not counted as strays" {
+    var panel = Panel.init();
+    sendCommand(&panel, .sleep);
+    openLoad(&panel, 8, 8);
+    try std.testing.expectEqual(@as(u32, 0), panel.stray);
+    try std.testing.expectEqual(@as(u32, 1), panel.asleep);
+}
+
+// A REGISTER KEEPS WHAT WAS WRITTEN.
+
+test "a written register reads back" {
+    var panel = Panel.init();
+    sendCommand(&panel, .reg_write);
+    data(&panel, 0x1000);
+    data(&panel, 0xABCD);
+    sendCommand(&panel, .reg_read);
+    data(&panel, 0x1000);
+    try std.testing.expectEqual(@as(u16, 0xABCD), read(&panel));
+}
+
+test "a register nothing wrote reads zero" {
+    var panel = Panel.init();
+    sendCommand(&panel, .reg_read);
+    data(&panel, 0x2000);
+    try std.testing.expectEqual(@as(u16, 0), read(&panel));
+}
+
+test "LUTAFSR stays the controller's own" {
+    var panel = Panel.init();
+    sendCommand(&panel, .reg_write);
+    data(&panel, proto.reg.lutafsr);
+    data(&panel, 0xFFFF);
+    try std.testing.expectEqual(@as(u32, 1), panel.read_only);
+    sendCommand(&panel, .reg_read);
+    data(&panel, proto.reg.lutafsr);
+    try std.testing.expectEqual(proto.reg.idle, read(&panel));
+}
+
+test "a register write rewrites the slot it already has" {
+    var panel = Panel.init();
+    sendCommand(&panel, .reg_write);
+    data(&panel, 0x1800);
+    data(&panel, 1);
+    sendCommand(&panel, .reg_write);
+    data(&panel, 0x1800);
+    data(&panel, 2);
+    try std.testing.expectEqual(@as(usize, 1), panel.register_count);
+    try std.testing.expectEqual(@as(u16, 2), panel.registerValue(0x1800));
+}
+
+test "a table with no room left drops the write and says so" {
+    var panel = Panel.init();
+    var index: u16 = 0;
+    while (index < register_slots + 2) : (index += 1) {
+        sendCommand(&panel, .reg_write);
+        data(&panel, 0x3000 + index);
+        data(&panel, index);
+    }
+    try std.testing.expectEqual(@as(usize, register_slots), panel.register_count);
+    try std.testing.expectEqual(@as(u32, 2), panel.spilled);
+}
+
+// THE DEVICE-INFO BLOCK ENDS.
+
+test "the device-info block hands over geometry and then runs out" {
+    var panel = Panel.init();
+    sendCommand(&panel, .device_info);
+    try std.testing.expectEqual(proto.panel.width, read(&panel));
+    try std.testing.expectEqual(proto.panel.height, read(&panel));
+    var index: u16 = 2;
+    while (index < proto.info.words) : (index += 1) {
+        try std.testing.expectEqual(@as(u16, 0), read(&panel));
+    }
+    try std.testing.expectEqual(@as(u32, 0), panel.overdrain);
+    try std.testing.expectEqual(@as(u16, 0), read(&panel));
+    try std.testing.expectEqual(@as(u32, 1), panel.overdrain);
+}
+
+test "asking for the block again starts it over" {
+    var panel = Panel.init();
+    sendCommand(&panel, .device_info);
+    _ = read(&panel);
+    sendCommand(&panel, .device_info);
+    try std.testing.expectEqual(proto.panel.width, read(&panel));
+}
+
+// A DATA WORD NEEDS A COMMAND IN FLIGHT.
+
+test "a data word before any command is counted" {
+    var panel = Panel.init();
+    data(&panel, 0x1234);
+    data(&panel, 0x5678);
+    try std.testing.expectEqual(@as(u32, 2), panel.stray);
+    try std.testing.expectEqual(@as(u32, 0), panel.commands);
+}
+
+// VCOM, kept from dev.
+
+test "a vcom set is read back and a get takes no value word" {
+    var panel = Panel.init();
+    sendCommand(&panel, .vcom);
+    data(&panel, proto.vcom.set);
+    data(&panel, 2000);
+    try std.testing.expectEqual(@as(u16, 2000), panel.vcom_mv);
+    sendCommand(&panel, .vcom);
+    data(&panel, proto.vcom.get);
+    data(&panel, 9999);
+    try std.testing.expectEqual(@as(u16, 2000), panel.vcom_mv);
+    try std.testing.expectEqual(@as(u16, 2000), read(&panel));
+}
+
+test "an unknown preamble word leaves the framing where it was" {
+    var panel = Panel.init();
+    sendWord(&panel, 0x4242);
+    sendCommand(&panel, .sys_run);
+    try std.testing.expectEqual(@as(u32, 1), panel.commands);
+    try std.testing.expectEqual(@as(u32, 0), panel.stray);
+}
+
+test "the panel answers through the SPI device seam" {
+    var panel = Panel.init();
+    const on_line = panel.device();
+    _ = on_line.exchange(0x60);
+    _ = on_line.exchange(0x00);
+    _ = on_line.exchange(0x00);
+    _ = on_line.exchange(0x01);
+    try std.testing.expectEqual(@as(u32, 1), panel.commands);
+}
+
+test "the panel sits on SPI_B channel 0, where the epaper app drives it" {
+    try std.testing.expectEqual(@as(usize, 0), line_channel);
+}
+
+test "a resized panel reports its own geometry in the device-info block" {
+    var panel = Panel.init();
+    panel.planes.resize(.{ .width = 1872, .height = 1404 });
+    sendCommand(&panel, .device_info);
+    try std.testing.expectEqual(@as(u16, 1872), read(&panel));
+    try std.testing.expectEqual(@as(u16, 1404), read(&panel));
+}
+
+test "one 8 bpp load fills the full panel without wrapping its data cursor" {
+    const width: u16 = 1072;
+    const height: u16 = 1448;
+    const pixel_count = @as(usize, width) * height;
+    var panel = Panel.init();
+    defer panel.deinit();
+    panel.planes.allocator = std.testing.allocator;
+    panel.planes.resize(.{ .width = width, .height = height });
+
+    sendCommand(&panel, .load_area);
+    data(&panel, 0x0030);
+    data(&panel, 0);
+    data(&panel, 0);
+    data(&panel, width);
+    data(&panel, height);
+    for (0..pixel_count / 2) |pair| {
+        const first: u8 = @truncate(pair * 2 *% 37 +% 11);
+        const second: u8 = @truncate((pair * 2 + 1) *% 37 +% 11);
+        data(&panel, @as(u16, second) << 8 | first);
+    }
+
+    for (0..pixel_count) |index| {
+        const expected: u8 = @truncate(index *% 37 +% 11);
+        try std.testing.expectEqual(expected, panel.planes.image.pixels[index]);
+    }
+    try std.testing.expectEqual(@as(u32, 0), panel.overrun);
+    try std.testing.expectEqual(@as(u32, 0), panel.stray);
+    try std.testing.expectEqual(@as(u32, 0), panel.asleep);
+}
+
+test {
+    _ = busy;
+    _ = hrdy;
+    _ = image;
+    _ = refresh;
+    _ = snapshot;
+    _ = wire;
 }

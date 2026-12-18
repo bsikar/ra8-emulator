@@ -239,3 +239,110 @@ fn parseRegion(text: []const u8) Error!external.RegionConfig {
         .burst = external.Burst.parse(values[4]) orelse return Error.BadMemory,
     };
 }
+
+test "versioned profiles parse sensor and companion endpoints" {
+    const parsed = try parse(
+        "version=1\nsensor=max17048@i2c:riic@0x37\ncompanion=c6@uart:sci2\n",
+    );
+    try std.testing.expectEqual(@as(usize, 2), parsed.count);
+    try std.testing.expectEqualStrings("max17048", parsed.fits[0].name);
+    try std.testing.expectEqualStrings("c6", parsed.fits[1].name);
+    try std.testing.expect(parsed.fits[1].at == .uart);
+    try std.testing.expectEqual(@as(u4, 2), parsed.fits[1].at.uart.channel);
+    try std.testing.expectEqual(@as(u32, 256 * 1024 * 1024), parsed.memory.ospi.size);
+}
+
+test "profiles reject unsupported versions and malformed fitted models" {
+    try std.testing.expectError(error.BadVersion, parse("version=2\n"));
+    try std.testing.expectError(error.UnknownModel, parse("version=1\nsensor=missing@uart:sci1\n"));
+}
+
+test "profiles parse controller-supported external memory" {
+    const parsed = try parse(
+        "version=1\n" ++
+            "ospi=size:67108864,width:4,clock_hz:80000000,latency_cycles:6,burst:single\n" ++
+            "sdram=size:33554432,width:16,clock_hz:66500000,latency_cycles:2,burst:incrementing16\n" ++
+            "memory_window_cycles=5000\n",
+    );
+    try std.testing.expectEqual(@as(u32, 67_108_864), parsed.memory.ospi.size);
+    try std.testing.expectEqual(@as(u8, 4), parsed.memory.ospi.width);
+    try std.testing.expectEqual(external.Burst.single, parsed.memory.ospi.burst);
+    try std.testing.expectEqual(@as(u32, 33_554_432), parsed.memory.sdram.size);
+    try std.testing.expectEqual(@as(u32, 5000), parsed.memory.window_cycles);
+}
+
+test "profiles reject malformed and impossible external memory" {
+    try std.testing.expectError(error.BadMemory, parse("version=1\nospi=size:1048576,width:8\n"));
+    try std.testing.expectError(
+        error.DuplicateMemory,
+        parse("version=1\nmemory_window_cycles=1\nmemory_window_cycles=2\n"),
+    );
+    try std.testing.expectError(
+        error.BadWidth,
+        parse("version=1\nsdram=size:1048576,width:4,clock_hz:1,latency_cycles:1,burst:single\n"),
+    );
+    try std.testing.expectError(
+        error.BadSize,
+        parse("version=1\nospi=size:3145728,width:8,clock_hz:1,latency_cycles:1,burst:single\n"),
+    );
+    try std.testing.expectError(
+        error.BadClock,
+        parse("version=1\nsdram=size:1048576,width:32,clock_hz:133000001,latency_cycles:1,burst:single\n"),
+    );
+    try std.testing.expectError(
+        error.BadLatency,
+        parse("version=1\nsdram=size:1048576,width:32,clock_hz:1,latency_cycles:0,burst:single\n"),
+    );
+    try std.testing.expectError(error.BadWindow, parse("version=1\nmemory_window_cycles=0\n"));
+}
+
+test "the shipped EK-RA8D2 profile lists its LEDs, switches and panel" {
+    const parsed = try parse(ek_ra8d2);
+    try std.testing.expectEqual(@as(usize, 3), parsed.led_count);
+    try std.testing.expectEqualStrings("LED1 BLUE", parsed.leds[0].label);
+    try std.testing.expectEqual(@as(u8, 6), parsed.leds[0].port);
+    try std.testing.expectEqual(@as(u4, 0), parsed.leds[0].pin);
+    try std.testing.expectEqual(@as(u8, 3), parsed.leds[1].port);
+    try std.testing.expectEqual(@as(u4, 3), parsed.leds[1].pin);
+    try std.testing.expectEqual(@as(u16, 0xF800), parsed.leds[2].rgb565);
+    try std.testing.expectEqual(@as(usize, 2), parsed.switch_count);
+    try std.testing.expectEqualStrings("SW1", parsed.switches[0].label);
+    try std.testing.expectEqual(@as(u8, 0), parsed.switches[0].port);
+    try std.testing.expectEqual(@as(u4, 9), parsed.switches[0].pin);
+    try std.testing.expectEqualStrings("SW2", parsed.switches[1].label);
+    try std.testing.expectEqual(@as(u4, 8), parsed.switches[1].pin);
+    const panel = parsed.panel.?;
+    try std.testing.expectEqual(panels.Kind.tft, panel.kind);
+    try std.testing.expectEqual(@as(u16, 1024), panel.width);
+    try std.testing.expectEqual(@as(u16, 600), panel.height);
+    try std.testing.expectEqual(@as(u16, 169), panel.ppi);
+}
+
+test "a board profile carries a different part count and no panel" {
+    const parsed = try parse(
+        "version=1\nled=P600,0x001F,LED1\nled=P303,0x07E0,LED2\nswitch=P009,SW1\npanel=none\n",
+    );
+    try std.testing.expectEqual(@as(usize, 2), parsed.led_count);
+    try std.testing.expectEqual(@as(usize, 1), parsed.switch_count);
+    try std.testing.expect(parsed.panel == null);
+    const legacy = try parse("version=1\nsensor=max17048@i2c:riic@0x37\n");
+    try std.testing.expectEqual(@as(usize, 0), legacy.led_count);
+    try std.testing.expectEqual(@as(usize, 0), legacy.switch_count);
+    try std.testing.expect(legacy.panel == null);
+}
+
+test "front-panel entries reject bad and untracked pads" {
+    try std.testing.expectError(error.BadLed, parse("version=1\nled=P6,0x001F,X\n"));
+    try std.testing.expectError(error.BadLed, parse("version=1\nled=P600\n"));
+    try std.testing.expectError(error.BadLed, parse("version=1\nled=P600,0x001F,LED1,\n"));
+    try std.testing.expectError(
+        error.BadLed,
+        parse("version=1\nled=P600,0x001F,LED1\nled=P600,0x07E0,LED2\n"),
+    );
+    try std.testing.expectError(error.UntrackedLed, parse("version=1\nled=P101,0x001F,X\n"));
+    try std.testing.expectError(error.BadSwitch, parse("version=1\nswitch=P009\n"));
+    try std.testing.expectError(error.BadSwitch, parse("version=1\nswitch=P009,SW1,\n"));
+    try std.testing.expectError(error.UntrackedSwitch, parse("version=1\nswitch=P101,X\n"));
+    try std.testing.expectError(error.BadPanel, parse("version=1\npanel=missing\n"));
+    try std.testing.expectError(error.BadPanel, parse("version=1\npanel=none\npanel=ek_ra8d2\n"));
+}

@@ -18,10 +18,10 @@ pub const Panel = struct {
 
 pub const Error = error{BadPanel};
 
-pub const ek_ra8d2 = @embedFile("panels/ek_ra8d2.toml");
-pub const sample_480x272 = @embedFile("panels/sample_480x272.toml");
-pub const sample_800x480 = @embedFile("panels/sample_800x480.toml");
-pub const sample_eink = @embedFile("panels/sample_eink.toml");
+const ek_ra8d2 = @embedFile("panels/ek_ra8d2.toml");
+const sample_480x272 = @embedFile("panels/sample_480x272.toml");
+const sample_800x480 = @embedFile("panels/sample_800x480.toml");
+const sample_eink = @embedFile("panels/sample_eink.toml");
 
 /// The shipped panels, by the file stem a profile's `panel=` names.
 const files = [_]struct { stem: []const u8, text: []const u8 }{
@@ -110,4 +110,81 @@ fn number(comptime T: type, value: []const u8) Error!T {
 fn commentOff(raw: []const u8) []const u8 {
     const line = std.mem.trim(u8, raw, " \t\r");
     return std.mem.trim(u8, line[0 .. std.mem.indexOfScalar(u8, line, '#') orelse line.len], " \t");
+}
+
+test "the shipped panel files parse their shape" {
+    const panel = try parse(ek_ra8d2);
+    try std.testing.expectEqualStrings("ER-TFT070-6", panel.name);
+    try std.testing.expectEqual(Kind.tft, panel.kind);
+    try std.testing.expectEqual(@as(u16, 1024), panel.width);
+    try std.testing.expectEqual(@as(u16, 600), panel.height);
+    try std.testing.expectEqual(Format.rgb565, panel.format);
+    try std.testing.expectEqual(@as(u16, 169), panel.ppi);
+
+    const eink = try parse(sample_eink);
+    try std.testing.expectEqualStrings("E-ink 1072x1448", eink.name);
+    try std.testing.expectEqual(Kind.eink, eink.kind);
+    try std.testing.expectEqual(@as(u16, 1072), eink.width);
+    try std.testing.expectEqual(@as(u16, 1448), eink.height);
+    try std.testing.expectEqual(Format.grayscale4, eink.format);
+}
+
+test "a panel stem resolves by name and unknown stems fail closed" {
+    try std.testing.expect(byName("ek_ra8d2") != null);
+    try std.testing.expectEqual(@as(u16, 800), byName("sample_800x480").?.width);
+    try std.testing.expect(byName("nope") == null);
+    try std.testing.expect(byName("") == null);
+}
+
+test "panel files reject missing, unknown and duplicate keys" {
+    try std.testing.expectError(error.BadPanel, parse(
+        \\name = "X"
+        \\type = "tft"
+        \\width = 1
+        \\height = 1
+        \\format = "rgb565"
+    ));
+    try std.testing.expectError(error.BadPanel, parse(
+        \\name = "X"
+        \\type = "tft"
+        \\width = 1
+        \\height = 1
+        \\format = "rgb565"
+        \\ppi = 1
+        \\junk = 1
+    ));
+    try std.testing.expectError(error.BadPanel, parse(
+        \\name = "X"
+        \\type = "tft"
+        \\width = 1
+        \\width = 1
+        \\height = 1
+        \\format = "rgb565"
+        \\ppi = 1
+    ));
+    try std.testing.expectError(error.BadPanel, parse(
+        \\name = "X"
+        \\type = "lcd"
+        \\width = 1
+        \\height = 1
+        \\format = "rgb565"
+        \\ppi = 1
+    ));
+    try std.testing.expectError(error.BadPanel, parse(
+        \\name = X
+        \\type = "tft"
+        \\width = 1
+        \\height = 1
+        \\format = "rgb565"
+        \\ppi = 1
+    ));
+}
+
+test "panel files tolerate comments and blank lines" {
+    const panel = try parse(
+        "# a comment\n\nname = \"X\"  # trailing\n\n" ++
+            "type = \"eink\"\nwidth = 1\nheight = 2\nformat = \"grayscale4\"\nppi = 3\n",
+    );
+    try std.testing.expectEqualStrings("X", panel.name);
+    try std.testing.expectEqual(Kind.eink, panel.kind);
 }

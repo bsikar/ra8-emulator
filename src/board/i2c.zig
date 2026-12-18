@@ -11,6 +11,8 @@
 //! with no module fitted answers nothing at 0x6B or 0x36. They go on the line
 //! only when the run asks for them with `click`; by default those addresses
 //! stay silent, the same as the bench.
+const std = @import("std");
+
 const catalog = @import("ra8_components").catalog;
 const endpoint = @import("ra8_components").endpoint;
 const gt911 = @import("ra8_components").gt911;
@@ -101,3 +103,43 @@ pub const Wire = struct {
             self.gauge.quiet();
     }
 };
+
+test "a default board answers nothing at the IMU or fuel gauge address" {
+    var bus = periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var wire = Wire{};
+    try wire.attach(&bus);
+    try std.testing.expect(wire.touchline.devices.find(lsm6dso.address) == null);
+    try std.testing.expect(wire.touchline.devices.find(max17048.address) == null);
+}
+
+test "a default board still carries the touch panel" {
+    var bus = periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var wire = Wire{};
+    try wire.attach(&bus);
+    try std.testing.expect(wire.touchline.devices.find(gt911.address) != null);
+}
+
+test "fitting the Click module puts the IMU and the fuel gauge on the line" {
+    var bus = periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var wire = Wire{ .click = true };
+    try wire.attach(&bus);
+    try std.testing.expect(wire.touchline.devices.find(lsm6dso.address) != null);
+    try std.testing.expect(wire.touchline.devices.find(max17048.address) != null);
+    try std.testing.expect(wire.touchline.devices.find(gt911.address) != null);
+}
+
+test "plug puts a catalog model on the line its endpoint names" {
+    var bus = periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var wire = Wire{};
+    try wire.attach(&bus);
+    const at = try endpoint.parse("i2c:riic@0x37");
+    const made = try parts.all.make(std.testing.allocator, parts.gauge_name, at);
+    defer catalog.Catalog.destroy(std.testing.allocator, made);
+    try wire.plug(made.device, at);
+    try std.testing.expect(wire.controller.devices.find(0x37) != null);
+    try std.testing.expect(wire.touchline.devices.find(0x37) == null);
+}

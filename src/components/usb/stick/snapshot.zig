@@ -7,6 +7,8 @@
 //! (a host attachment, like an SD image). A load is two steps, so the
 //! board's section can read every half before it changes anything: `read`
 //! gives a `Staged` target, and `install` puts it in place.
+const std = @import("std");
+
 const fields = @import("ra8_snapshot").fields;
 const stick = @import("stick.zig");
 
@@ -83,4 +85,81 @@ fn holds(target: *const Target, span: Span) bool {
     if (span.where == .none) return span.offset == 0 and span.len == 0;
     const within = base(target, span.where);
     return span.len != 0 and span.offset <= within.len and span.len <= within.len - span.offset;
+}
+
+var disk_a: [2048]u8 = @splat(0x5A);
+var disk_b: [2048]u8 = @splat(0x5A);
+
+/// Fills `target` in place: its data cursor points into its own scratch, so
+/// it must not move afterwards.
+fn fill(target: *stick.Target) void {
+    target.* = .{ .disk = &disk_a };
+    target.phase = .data_in;
+    target.tag = 0xCAFE;
+    target.commands = 4;
+    for (&target.scratch, 0..) |*byte, i| {
+        byte.* = @intCast(i);
+    }
+    target.data = target.scratch[2..10];
+    target.sink = disk_a[512..1024];
+}
+
+test "the target reads back with its cursors over the fresh target's buffers" {
+    var target: stick.Target = undefined;
+    fill(&target);
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    try write(&out.writer, &target);
+
+    var fresh: stick.Target = .{ .disk = &disk_b };
+    var cursor: fields.Cursor = .{ .bytes = out.written() };
+    const staged = try read(&cursor, &fresh);
+    try std.testing.expect(cursor.done());
+    try std.testing.expect(staged.fits());
+    try std.testing.expectEqual(@as(u32, 0), fresh.tag);
+
+    staged.install(&fresh);
+    try std.testing.expectEqual(@as(u32, 0xCAFE), fresh.tag);
+    try std.testing.expectEqual(stick.Phase.data_in, fresh.phase);
+    try std.testing.expect(fresh.disk.ptr == @as([*]u8, &disk_b));
+    try std.testing.expect(fresh.data.ptr == @as([*]const u8, &fresh.scratch) + 2);
+    try std.testing.expectEqual(@as(usize, 8), fresh.data.len);
+    try std.testing.expect(fresh.sink.ptr == @as([*]u8, &disk_b) + 512);
+    try std.testing.expectEqual(@as(usize, 512), fresh.sink.len);
+}
+
+test "a cursor into the INQUIRY data comes back into the INQUIRY data" {
+    var target: stick.Target = .{ .disk = &disk_a };
+    target.data = stick.inquiry_data[4..12];
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    try write(&out.writer, &target);
+    var fresh: stick.Target = .{};
+    var cursor: fields.Cursor = .{ .bytes = out.written() };
+    const staged = try read(&cursor, &fresh);
+    try std.testing.expect(staged.fits());
+    staged.install(&fresh);
+    try std.testing.expect(fresh.data.ptr == @as([*]const u8, &stick.inquiry_data) + 4);
+    try std.testing.expectEqual(@as(usize, 0), fresh.sink.len);
+}
+
+test "a cursor outside every buffer cannot be saved" {
+    var target: stick.Target = .{ .disk = &disk_a };
+    target.data = disk_b[0..4];
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    try std.testing.expectError(error.Stray, write(&out.writer, &target));
+}
+
+test "a cursor the target cannot hold does not fit, and the target is untouched" {
+    var target: stick.Target = undefined;
+    fill(&target);
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    try write(&out.writer, &target);
+    var diskless: stick.Target = .{};
+    var cursor: fields.Cursor = .{ .bytes = out.written() };
+    const staged = try read(&cursor, &diskless);
+    try std.testing.expect(!staged.fits());
+    try std.testing.expectEqualDeep(stick.Target{}, diskless);
 }
