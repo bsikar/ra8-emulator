@@ -98,7 +98,20 @@
             (vimModeChange)="cmVimLabel.set($event)"
           />
         } @else {
-          <p class="es-meta empty-note">{{ emptyMessage() }}</p>
+          <div class="empty-state" data-testid="debug-code-empty">
+            <p class="es-meta empty-note">{{ emptyMessage() }}</p>
+            @if (showLoadFirmwareCta()) {
+              <label class="mini-btn empty-cta">
+                Load .elf / .ra8bundle
+                <input type="file" accept=".elf,.ra8bundle" hidden (change)="onElfPicked($event)" />
+              </label>
+            } @else if (showWasmMemoryCta()) {
+              <p class="es-meta empty-sub">Inspect live bytes in Memory or connect a native daemon for full Thumb-2 disassembly.</p>
+              <button type="button" class="mini-btn empty-cta" data-testid="debug-open-mem-at-pc" (click)="openMemoryAtPc()">
+                Open Memory at PC ({{ hex(pcValue()) }})
+              </button>
+            }
+          </div>
         }
       </div>
     } @else {
@@ -143,7 +156,20 @@
             </div>
           }
         } @else {
-          <p class="es-meta empty-note">{{ emptyMessage() }}</p>
+          <div class="empty-state" data-testid="debug-code-empty">
+            <p class="es-meta empty-note">{{ emptyMessage() }}</p>
+            @if (showLoadFirmwareCta()) {
+              <label class="mini-btn empty-cta">
+                Load .elf / .ra8bundle
+                <input type="file" accept=".elf,.ra8bundle" hidden (change)="onElfPicked($event)" />
+              </label>
+            } @else if (showWasmMemoryCta()) {
+              <p class="es-meta empty-sub">Inspect live bytes in Memory or connect a native daemon for full Thumb-2 disassembly.</p>
+              <button type="button" class="mini-btn empty-cta" data-testid="debug-open-mem-at-pc" (click)="openMemoryAtPc()">
+                Open Memory at PC ({{ hex(pcValue()) }})
+              </button>
+            }
+          </div>
         }
       </div>
 

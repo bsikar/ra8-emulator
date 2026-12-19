@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Workbench",
-  "short_name": "Workbench",
+  "name": "RA8 Emulator",
+  "short_name": "RA8 Emulator",
   "theme_color": "#0B0E15",
   "background_color": "#10131A",
   "display": "standalone",

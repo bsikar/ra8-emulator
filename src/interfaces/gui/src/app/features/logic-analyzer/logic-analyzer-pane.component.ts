@@ -24,7 +24,7 @@ import {
       <div class="la-toolbar">
         <div class="la-group">
           <span class="la-title">Logic Analyzer</span>
-          <span class="es-kbd mono" data-testid="la-source-badge">{{ store.sourceLabel() }}</span>
+          <span class="es-kbd mono" [class.is-demo]="store.isDemo()" data-testid="la-source-badge">{{ store.sourceLabel() }}</span>
           <span class="es-meta mono" data-testid="la-cursor-readout">
             Cursor: {{ cursorText() }}
           </span>
@@ -38,10 +38,10 @@ import {
             type="button" class="la-btn" data-testid="la-refresh-btn"
             [disabled]="!rpc.isConnected() || store.loading()"
             (click)="store.refreshFromRpc()" >
-            Capture
+            {{ store.loading() ? 'Capturing…' : 'Capture' }}
           </button>
           <button type="button" class="la-btn" data-testid="la-demo-btn" (click)="store.loadSampleCapture()">
-            Sample Bus
+            Load Demo
           </button>
           <button type="button" class="la-btn" data-testid="la-zoom-in-btn" (click)="store.zoom(0.5)">+</button>
           <button type="button" class="la-btn" data-testid="la-zoom-out-btn" (click)="store.zoom(2)">−</button>
@@ -57,6 +57,13 @@ import {
           </label>
         </div>
       </div>
+
+      @if (store.errorMessage(); as errMsg) {
+        <div class="la-error" role="alert" data-testid="la-error-banner">
+          <span>{{ errMsg }}</span>
+          <button type="button" class="la-btn" (click)="store.errorMessage.set(null)">Dismiss</button>
+        </div>
+      }
 
       @if (store.snapshot(); as snap) {
         <div class="la-canvas-wrap">
@@ -87,7 +94,7 @@ import {
         <div class="la-empty" data-testid="la-empty-state">
           <p class="es-meta">
             No logic capture loaded. Click <strong>Capture</strong> on a connected lab
-            session or <strong>Sample Bus</strong> to inspect UART/SPI/I2C waveforms.
+            session or <strong>Load Demo</strong> to inspect sample UART/SPI/I2C waveforms.
           </p>
         </div>
       }
@@ -132,6 +139,12 @@ import {
         white-space: nowrap;
       }
       .la-chip.is-err { border-color: var(--es-signal-fault); color: var(--es-signal-fault); }
+      .la-error {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 6px 10px; font-size: 12px; color: var(--es-signal-fault);
+        border-bottom: 1px solid var(--es-signal-fault); background: var(--es-container);
+      }
+      .es-kbd.is-demo { border-color: var(--es-signal-cursor); color: var(--es-signal-cursor); }
       .la-empty { flex: 1; display: grid; place-items: center; padding: 16px; text-align: center; }
     `,
   ],

@@ -1,16 +1,6 @@
 import {
-  ChangeDetectionStrategy,
-  Component,
-  ElementRef,
-  EnvironmentInjector,
-  OnDestroy,
-  OnInit,
-  computed,
-  effect,
-  inject,
-  signal,
-  untracked,
-  viewChild,
+  ChangeDetectionStrategy, Component, ElementRef, EnvironmentInjector, OnDestroy, OnInit,
+  computed, effect, inject, signal, untracked, viewChild,
 } from '@angular/core';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { SwUpdate } from '@angular/service-worker';
@@ -106,12 +96,15 @@ export class AppShellComponent implements OnInit, OnDestroy {
   protected readonly viewportHeight = signal<number>(typeof window !== 'undefined' ? window.innerHeight : 800);
 
   protected readonly isMobileViewport = computed(() => this.viewportWidth() < 768);
-  protected readonly isTabletOverlayViewport = computed(
-    () => this.viewportWidth() >= 768 && this.viewportWidth() < 1280
-  );
+  protected readonly isTabletOverlayViewport = computed(() => this.viewportWidth() >= 768 && this.viewportWidth() < 1280);
   protected readonly isShortViewport = computed(() => this.viewportHeight() < 640);
+  protected readonly routeHasBoardPanel = computed(() => {
+    const p = this.activePath().split('?')[0]?.split('#')[0] ?? '';
+    return (p === '/debug' && this.prefs.prefs().workbenchLayout !== 'debugger') || p === '/hardware';
+  });
+  protected readonly showRightAuxPanel = computed(() => this.layout.rightAuxOpen() && !this.routeHasBoardPanel());
   protected readonly hasOverlayBackdrop = computed(
-    () => !this.isMobileViewport() && this.isTabletOverlayViewport() && (this.layout.sidebarOpen() || this.layout.rightAuxOpen())
+    () => !this.isMobileViewport() && this.isTabletOverlayViewport() && (this.layout.sidebarOpen() || this.showRightAuxPanel())
   );
 
   protected readonly commandChordLabel = formatShortcut({ mod: true, key: 'k' });
@@ -301,6 +294,8 @@ export class AppShellComponent implements OnInit, OnDestroy {
 
   private handleRouteChange(url: string): void {
     this.activePath.set(url || '/launch');
+    const cleanPath = (url || '/launch').split('?')[0]?.split('#')[0] ?? '/launch';
+    if (cleanPath === '/launch' && !this.workspace.hasWorkspaceCap()) this.layout.sidebarOpen.set(false);
     this.cmdMode.updateContext({ activePath: url });
     this.explorer.setRoutePath(url);
     this.layout.recordCenterRoute(url);

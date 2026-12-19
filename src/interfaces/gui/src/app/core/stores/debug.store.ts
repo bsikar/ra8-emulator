@@ -14,7 +14,7 @@ import {
   type SourceLineResult,
 } from 'ra8-rpc-client';
 import { type EvaluatedLocal, evaluateLocals } from '../../shared/utils/dwarf-eval';
-import { RpcConnectionStore } from '../rpc/rpc-connection.store';
+import { RpcConnectionStore, isExpectedRefusal } from '../rpc/rpc-connection.store';
 import { type BreakpointEntry, DebugPointsStore, type WatchpointEntry } from './debug-points.store';
 import { ExecutionStore } from './execution.store';
 
@@ -45,6 +45,7 @@ export class DebugStore {
   public readonly memoryBytes = signal<Uint8Array>(new Uint8Array(0));
   public readonly memoryPrevBytes = signal<Uint8Array>(new Uint8Array(0));
   public readonly watchExpressions = signal<string[]>([]);
+  public readonly requestedInspectorTab = signal<'registers' | 'memory' | 'peripherals' | null>(null);
 
   public readonly cpu0Breakpoints = this.points.cpu0Breakpoints;
   public readonly cpu1Breakpoints = this.points.cpu1Breakpoints;
@@ -120,13 +121,25 @@ export class DebugStore {
     if (this.execution.cpu1Attached()) await this.refreshCoreRegisters(Core.Cpu1);
   }
 
-  public refreshDisassembly(core: Core = this.activeCore(), address?: number, count = 32): Promise<DisasmRow[]> {
-    return this.runRpc('Disassembly failed', [], async (client) => {
+  public async refreshDisassembly(core: Core = this.activeCore(), address?: number, count = 32): Promise<DisasmRow[]> {
+    const client = this.rpc.activeClient;
+    if (!client) return [];
+    try {
       const reply = await client.disassemble(core, { address, count, usePc: address === undefined });
       if (core === Core.Cpu0) this.cpu0Disasm.set(reply.rows);
       else this.cpu1Disasm.set(reply.rows);
       return reply.rows;
-    });
+    } catch (err) {
+      if (core === Core.Cpu0) this.cpu0Disasm.set([]);
+      else this.cpu1Disasm.set([]);
+      if (isExpectedRefusal(err)) return [];
+      this.rpc.reportError('Disassembly failed', err);
+      return [];
+    }
+  }
+  public openMemoryAtAddress(address: number): void {
+    this.requestedInspectorTab.set('memory');
+    void this.readMemoryPage(address >>> 0, 256, this.activeCore(), true);
   }
 
   public async refreshBacktrace(): Promise<void> {
@@ -252,33 +265,17 @@ export class DebugStore {
 
   public addWatchExpression(expr: string): void {
     const clean = expr.trim();
-    if (!clean) return;
-    this.watchExpressions.update((arr) => (arr.includes(clean) ? arr : [...arr, clean]));
+    if (clean) this.watchExpressions.update((arr) => (arr.includes(clean) ? arr : [...arr, clean]));
   }
-
-  public removeWatchExpression(expr: string): void {
-    this.watchExpressions.update((arr) => arr.filter((item) => item !== expr));
-  }
-
-  public toggleBreakpoint(address: number, core: Core = this.activeCore(), label?: string): Promise<boolean> {
-    return this.points.toggleBreakpoint(address, core, label);
-  }
+  public removeWatchExpression(expr: string): void { this.watchExpressions.update((arr) => arr.filter((item) => item !== expr)); }
+  public toggleBreakpoint(address: number, core: Core = this.activeCore(), label?: string): Promise<boolean> { return this.points.toggleBreakpoint(address, core, label); }
   public disableBreakpoint(bp: BreakpointEntry): Promise<boolean> { return this.points.disableBreakpoint(bp); }
   public enableBreakpoint(bp: BreakpointEntry): Promise<boolean> { return this.points.enableBreakpoint(bp); }
   public dropDisabledBreakpoint(bp: BreakpointEntry): void { this.points.dropDisabledBreakpoint(bp); }
   public removeBreakpoint(bp: BreakpointEntry): Promise<boolean> { return this.points.removeBreakpoint(bp); }
-
-  public addNamedBreakpoint(name: string, core: Core = this.activeCore()): Promise<NamedPointResult | null> {
-    return this.points.addNamedBreakpoint(name, core);
-  }
-
-  public addWatchpoint(address: number, sizeBytes = 4, access: Access = Access.Write, core: Core = this.activeCore()): Promise<boolean> {
-    return this.points.addWatchpoint(address, sizeBytes, access, core);
-  }
-
-  public removeWatchpoint(wp: WatchpointEntry): Promise<void> {
-    return this.points.removeWatchpoint(wp);
-  }
+  public addNamedBreakpoint(name: string, core: Core = this.activeCore()): Promise<NamedPointResult | null> { return this.points.addNamedBreakpoint(name, core); }
+  public addWatchpoint(address: number, sizeBytes = 4, access: Access = Access.Write, core: Core = this.activeCore()): Promise<boolean> { return this.points.addWatchpoint(address, sizeBytes, access, core); }
+  public removeWatchpoint(wp: WatchpointEntry): Promise<void> { return this.points.removeWatchpoint(wp); }
 
   private async runRpc<T>(label: string, fallback: T, fn: (client: RA8RpcClient) => Promise<T>): Promise<T> {
     const client = this.rpc.activeClient;

@@ -23,17 +23,24 @@
         (pointerdown)="onCanvasPointerDown($event)"
         (pointerup)="onCanvasPointerUp($event)"
       ></canvas>
+      @if (showLcdIdleOverlay()) {
+        <div class="lcd-empty-overlay" data-testid="lcd-empty-overlay">
+          <span>{{ lcdIdleText() }}</span>
+        </div>
+      }
     </div>
 
     @if (compact()) {
       <div class="cam-row">
-        <span class="es-meta">Camera</span>
-        <span class="es-meta mono">{{ panelResolution() }}</span>
-        <select class="es-select mono" aria-label="Camera source" [value]="board.cameraSource()" (change)="onCameraChange($event)">
-          <option value="none">none</option>
-          <option value="gradient">gradient</option>
-          <option value="checker">checker</option>
-        </select>
+        <span class="es-meta mono">LCD {{ panelResolution() }}</span>
+        <label class="cam-label">
+          <span class="es-meta">Cam</span>
+          <select class="es-select mono" aria-label="Camera source" [value]="board.cameraSource()" (change)="onCameraChange($event)">
+            <option value="none">none</option>
+            <option value="gradient">gradient</option>
+            <option value="checker">checker</option>
+          </select>
+        </label>
       </div>
     } @else {
       <div class="ctrl-row">

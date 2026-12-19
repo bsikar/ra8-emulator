@@ -118,6 +118,19 @@ export class BoardLivePanelComponent implements OnDestroy {
     return pt ? `x: ${pt.x}  y: ${pt.y}` : 'x: —  y: —';
   });
 
+  protected readonly showLcdIdleOverlay = computed(
+    () => this.hasPanel() && this.board.lcdFrames() === 0 && this.scrubState().capturedCount === 0
+  );
+  protected readonly lcdIdleText = computed(() => {
+    if (!this.rpc.isConnected() || !this.rpc.sessionLoaded()) {
+      return 'Display idle — load firmware to render GLCDC frames.';
+    }
+    if (this.execution.isRunning()) {
+      return 'No GLCDC frames yet — firmware may be headless or driving SPI e-paper.';
+    }
+    return 'No GLCDC frames yet — run firmware to start display output.';
+  });
+
   protected readonly ledPreview = computed(() => this.board.ledStates().slice(0, this.compact() ? 4 : 6));
 
   protected readonly scrubberStatus = computed(() => {

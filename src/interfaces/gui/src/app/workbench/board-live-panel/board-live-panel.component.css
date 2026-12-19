@@ -31,10 +31,30 @@
 }
 
 .lcd-wrap {
+  position: relative;
   border: 1px solid var(--es-border);
   border-radius: var(--es-radius-sm);
   background: var(--es-chrome);
   overflow: hidden;
+}
+
+.lcd-empty-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 10px 14px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--es-text-muted);
+  pointer-events: none;
+}
+
+.cam-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .lcd-canvas {

@@ -31,17 +31,18 @@ import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
     `
       .toast-stack {
         position: fixed;
-        right: 24px;
+        right: 16px;
         top: 52px;
         display: flex;
         flex-direction: column;
         gap: 6px;
         z-index: 65;
-        max-width: min(440px, calc(100vw - 48px));
+        max-width: min(380px, calc(100vw - 32px));
+        pointer-events: none;
       }
       .toast-item {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
         gap: 8px;
         padding: 8px 12px;
         background: var(--es-container);
@@ -50,6 +51,9 @@ import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
         color: var(--es-text-primary);
         font-size: 12px;
         line-height: 1.35;
+        pointer-events: auto;
+        box-sizing: border-box;
+        max-width: 100%;
       }
       .toast-dot {
         width: 5px;
@@ -66,6 +70,8 @@ import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
       .toast-msg {
         flex: 1;
         min-width: 0;
+        overflow-wrap: anywhere;
+        word-break: break-word;
       }
       .toast-close {
         border: 0;

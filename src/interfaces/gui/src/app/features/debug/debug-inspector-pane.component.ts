@@ -207,6 +207,12 @@ export class DebugInspectorPaneComponent {
 
   constructor() {
     effect(() => {
+      const req = this.debug.requestedInspectorTab();
+      if (!req) return;
+      this.activeTab.set(req);
+      this.debug.requestedInspectorTab.set(null);
+    });
+    effect(() => {
       const core = this.debug.activeCore();
       const blk = this.hil.selectedPeriphBlock();
       if (this.activeTab() === 'peripherals' && this.rpc.isConnected() && blk) {

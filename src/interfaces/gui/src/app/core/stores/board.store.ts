@@ -339,6 +339,7 @@ export class BoardStore implements OnDestroy {
     this.ledStates.set(Array<boolean>(8).fill(false));
     this.uploadProgress.set(null);
     this.memoryMapText.set('');
+    this.lcdFps.set(0); this.lcdFrames.set(0);
     this.cpu0ElfName.set(null); this.cpu1ElfName.set(null);
     this.cpu0ElfSymbols.set([]); this.cpu1ElfSymbols.set([]);
     this.cpu0HasDwarf.set(false); this.cpu1HasDwarf.set(false);

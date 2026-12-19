@@ -99,7 +99,7 @@
       }
     </div>
 
-    @if (layout.rightAuxOpen()) {
+    @if (showRightAuxPanel()) {
       <aside
         class="wb-right-aux"
         [class.is-overlay]="!isMobileViewport() && isTabletOverlayViewport()"
@@ -107,7 +107,7 @@
         data-testid="right-aux-panel"
         (click)="$event.stopPropagation()"
       >
-        @defer (when layout.rightAuxOpen()) {
+        @defer (when showRightAuxPanel()) {
           <app-board-live-panel [compact]="true" />
         }
       </aside>

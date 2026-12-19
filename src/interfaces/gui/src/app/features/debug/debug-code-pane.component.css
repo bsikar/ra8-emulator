@@ -196,7 +196,27 @@ app-debug-address-label {
   background: rgba(184, 196, 217, 0.08);
 }
 
-.empty-note {
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 20px 16px;
+}
+
+.empty-note,
+.empty-sub {
   margin: 0;
-  padding: 14px 12px;
+  max-width: 56ch;
+  line-height: 1.45;
+}
+
+.empty-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--es-text-primary);
+  border-color: var(--es-border-strong);
+  background: var(--es-container);
+  padding: 4px 10px;
 }

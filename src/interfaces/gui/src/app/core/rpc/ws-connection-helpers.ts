@@ -16,7 +16,19 @@ export function isExpectedRefusal(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   if (/\bcode (1|256|257|259|260)\b/.test(msg)) return true;
   const lower = msg.toLowerCase();
-  return lower.includes('unknownmethod') || lower.includes('apprefused') || lower.includes('appnocore') || lower.includes('apphistory') || lower.includes('appnosession');
+  return (
+    lower.includes('unknownmethod') ||
+    lower.includes('unknown method') ||
+    lower.includes('method not found') ||
+    lower.includes('not supported') ||
+    lower.includes('unsupported') ||
+    lower.includes('not implemented') ||
+    lower.includes('unimplemented') ||
+    lower.includes('apprefused') ||
+    lower.includes('appnocore') ||
+    lower.includes('apphistory') ||
+    lower.includes('appnosession')
+  );
 }
 
 export function isLoopbackHost(hostname: string): boolean {

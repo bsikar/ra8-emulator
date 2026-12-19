@@ -1,15 +1,5 @@
 import {
-  ChangeDetectionStrategy,
-  Component,
-  ElementRef,
-  OnDestroy,
-  OnInit,
-  computed,
-  effect,
-  inject,
-  input,
-  signal,
-  viewChild,
+  ChangeDetectionStrategy, Component, ElementRef, OnDestroy, OnInit, computed, effect, inject, input, signal, viewChild,
 } from '@angular/core';
 import { Core, type SourceLineResult, StopReason } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
@@ -23,10 +13,7 @@ import { formatHex32, parseHexAddress } from '../../shared/utils/hex';
 import { CodeEditorComponent } from '../editor/code-editor/code-editor.component';
 import { DebugAddressLabelComponent } from './debug-address-label.component';
 import {
-  type DebugCodeMode,
-  buildCodeBufferLines,
-  buildDebugCodeEditorModel,
-  normalizeDebugSourcePath,
+  type DebugCodeMode, buildCodeBufferLines, buildDebugCodeEditorModel, normalizeDebugSourcePath,
 } from './debug-code-format';
 
 function baseFileName(raw: string): string {
@@ -167,6 +154,7 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
 
   protected readonly emptyMessage = computed(() => {
     if (!this.rpc.isConnected()) return 'Connect a session to inspect disassembly and source.';
+    if (!this.rpc.sessionLoaded()) return 'No firmware loaded — drop or pick an .elf or .ra8bundle to start debugging.';
     const sl = this.effectiveSourceLine();
     if (this.mode() === 'source') {
       if (sl?.found && sl.path && !this.workspace.hasWorkspaceCap()) {
@@ -176,8 +164,25 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
       if (err) return `Unable to read ${sl?.path}: ${err}`;
       return 'No DWARF source file mapped at PC (use --workspace or switch to Disasm).';
     }
+    if (this.rpc.isWasmMode()) {
+      return `Disassembly RPC is unavailable in Browser WASM (PC ${this.hex(this.pcValue())}).`;
+    }
     return 'No active disassembly rows.';
   });
+  protected readonly showWasmMemoryCta = computed(
+    () => this.rpc.isWasmMode() && this.rpc.sessionLoaded() && !this.isCodeMirrorMode() && this.codeLines().length === 0
+  );
+  protected readonly showLoadFirmwareCta = computed(
+    () => this.rpc.isConnected() && !this.rpc.sessionLoaded() && this.codeLines().length === 0
+  );
+  protected openMemoryAtPc(): void { this.debug.openMemoryAtAddress(this.pcValue()); }
+  protected async onElfPicked(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    await this.board.loadElfFile(file.name, new Uint8Array(await file.arrayBuffer()));
+  }
 
   constructor() {
     effect(() => {

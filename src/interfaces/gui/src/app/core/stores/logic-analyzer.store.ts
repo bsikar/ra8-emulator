@@ -22,6 +22,8 @@ export class LogicAnalyzerStore {
 
   public readonly snapshot = signal<ParsedLogicSnapshot | null>(null);
   public readonly loading = signal<boolean>(false);
+  public readonly errorMessage = signal<string | null>(null);
+  public readonly isDemo = signal<boolean>(false);
   public readonly syncToTimeTravel = signal<boolean>(true);
   public readonly uartBaudRate = signal<number>(115200);
   public readonly viewStartNs = signal<number>(0);
@@ -57,8 +59,12 @@ export class LogicAnalyzerStore {
   /** Fetch the latest logic analyzer capture via RPC `lab_logic_snapshot` (0x01AD). */
   public async refreshFromRpc(maxEvents = 4096): Promise<boolean> {
     const client = this.rpc.activeClient;
-    if (!client) return false;
+    if (!client) {
+      this.errorMessage.set('Connect a live session to capture pin waveforms, or click Load Demo.');
+      return false;
+    }
     this.loading.set(true);
+    this.errorMessage.set(null);
     try {
       const reply = await client.labLogicSnapshot({
         sinceNs: 0n,
@@ -67,9 +73,14 @@ export class LogicAnalyzerStore {
         format: LogicSnapshotFormat.Json,
       });
       const parsed = parseLogicSnapshotJson(reply.data);
+      this.isDemo.set(false);
       this.applySnapshot(parsed, 'RPC 0x01AD');
       return true;
     } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      this.errorMessage.set(
+        `Live pin trace unavailable on this target (${detail}). Click Load Demo to inspect sample UART/SPI/I2C decoding.`
+      );
       this.rpc.noteOptionalError(err, 'Logic snapshot unavailable');
       return false;
     } finally {
@@ -98,7 +109,9 @@ export class LogicAnalyzerStore {
 
   /** Load a deterministic UART/SPI/I2C sample capture for offline inspection or demos. */
   public loadSampleCapture(): void {
-    this.applySnapshot(createSampleLogicSnapshot(), 'Sample Capture');
+    this.errorMessage.set(null);
+    this.isDemo.set(true);
+    this.applySnapshot(createSampleLogicSnapshot(), 'DEMO · Sample Bus');
   }
 
   public applySnapshot(snap: ParsedLogicSnapshot, label: string): void {

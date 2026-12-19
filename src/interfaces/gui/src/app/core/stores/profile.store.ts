@@ -89,7 +89,7 @@ export class ProfileStore implements OnDestroy {
   constructor() {
     this.subs.add(this.rpc.sessionChanged$.subscribe(() => this.clear()));
     this.subs.add(this.rpc.trace$.subscribe((evt) => this.pushTraceEvent(evt)));
-    this.subs.add(this.rpc.disconnected$.subscribe(() => this.stopMetricsPoll()));
+    this.subs.add(this.rpc.disconnected$.subscribe(() => { this.stopMetricsPoll(); this.clear(); }));
   }
 
   public pushTraceEvent(evt: TraceEvent): void {
@@ -129,13 +129,15 @@ export class ProfileStore implements OnDestroy {
     try {
       this.cpu0Stack.set(await client.getStackReport(Core.Cpu0));
     } catch (err) {
-      this.rpc.reportError('CPU0 stack report failed', err);
+      if (isExpectedRefusal(err)) this.cpu0Stack.set(null);
+      else this.rpc.reportError('CPU0 stack report failed', err);
     }
     if (cpu1Attached) {
       try {
         this.cpu1Stack.set(await client.getStackReport(Core.Cpu1));
       } catch (err) {
-        this.rpc.reportError('CPU1 stack report failed', err);
+        if (isExpectedRefusal(err)) this.cpu1Stack.set(null);
+        else this.rpc.reportError('CPU1 stack report failed', err);
       }
     }
   }
