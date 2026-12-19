@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, effect, inject, input, output, sign
 import { Router } from '@angular/router';
 import { ExtensionStore } from '../core/extensions/extension.store';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
+import { type ThemeMode, ThemeService } from '../core/services/theme.service';
 import {
   type ProbeBindingIdentity,
   PreferencesStore,
@@ -39,6 +40,11 @@ const NAV_SECTIONS: readonly SettingsNavSection[] = [
 ];
 
 const FONT_SIZES: readonly number[] = [12, 12.5, 13, 14, 15];
+const THEME_MODES: ReadonlyArray<{ id: ThemeMode; label: string }> = [
+  { id: 'dark', label: 'Dark' },
+  { id: 'light', label: 'Light' },
+  { id: 'system', label: 'System' },
+];
 const SWD_MODES: ReadonlyArray<{ id: SwdConnectMode; label: string }> = [
   { id: 'under-reset', label: 'Under Reset' },
   { id: 'normal', label: 'Normal' },
@@ -54,6 +60,7 @@ const SWD_MODES: ReadonlyArray<{ id: SwdConnectMode; label: string }> = [
 })
 export class SettingsModalComponent {
   protected readonly prefsStore = inject(PreferencesStore);
+  protected readonly theme = inject(ThemeService);
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly vim = inject(VimStore);
   protected readonly extStore = inject(ExtensionStore);
@@ -66,24 +73,36 @@ export class SettingsModalComponent {
 
   protected readonly navSections = NAV_SECTIONS;
   protected readonly fontSizes = FONT_SIZES;
+  protected readonly themeModes = THEME_MODES;
   protected readonly swdModes = SWD_MODES;
   protected readonly activeTab = signal<SettingsTabId>('general');
   private initialSnapshot: WorkbenchPreferences | null = null;
+  private initialThemeMode: ThemeMode | null = null;
 
   constructor() {
     effect(() => {
       if (this.open()) {
         this.initialSnapshot = untracked(() => ({ ...this.prefsStore.prefs() }));
+        this.initialThemeMode = untracked(() => this.theme.mode());
       }
     });
   }
 
   protected cancelAndClose(): void {
+    if (this.initialThemeMode) {
+      this.theme.setMode(this.initialThemeMode);
+      this.initialThemeMode = null;
+    }
     if (this.initialSnapshot) {
       this.prefsStore.patch(this.initialSnapshot);
       this.initialSnapshot = null;
     }
     this.closed.emit();
+  }
+
+  protected selectThemeMode(mode: ThemeMode): void {
+    this.theme.setMode(mode);
+    this.prefsStore.applySchemeCssVars();
   }
 
   protected selectScheme(id: WorkbenchSchemeId): void {

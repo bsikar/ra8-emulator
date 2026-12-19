@@ -1,3 +1,4 @@
+import { buildMockCoveragePayload, buildMockMetricsPayload } from "./mock-telemetry.mjs";
 import { buildRewindViewportPayload } from "./mock-viewport.mjs";
 import {
   Core,
@@ -9,7 +10,6 @@ import {
   encodeEvent,
   encodeFrame,
   encodeHello,
-  encodeMetricsReport,
   encodeResponse,
   encodeU32,
   encodeU64,
@@ -204,11 +204,15 @@ export class MockRpcServer {
         return true;
 
       case Method.Metrics:
-        this.replyOk(req.id, encodeMetricsReport({
-          hostCpuPercent: 25, hostRssMb: 64, hostThreads: 4,
-          cpu0LoadPercent: 88, cpu0Pinned: 1, cpu0RamUsedBytes: 0x2000, cpu0RamTotalBytes: 0x10000,
-          cpu1LoadPercent: 5, cpu1Pinned: 0, cpu1RamUsedBytes: 0x1000, cpu1RamTotalBytes: 0x8000,
-        }));
+        this.replyOk(req.id, buildMockMetricsPayload());
+        return true;
+
+      case Method.CoverageSnapshot:
+        this.replyOk(req.id, buildMockCoveragePayload());
+        return true;
+
+      case Method.CoverageReset:
+        this.replyOk(req.id, new Uint8Array([1]));
         return true;
 
       default:

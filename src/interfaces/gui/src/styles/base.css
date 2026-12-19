@@ -16,7 +16,6 @@ body {
   font-weight: 400;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
-  color-scheme: dark;
 }
 
 body {
@@ -40,7 +39,7 @@ textarea:focus-visible {
 
 input::placeholder,
 textarea::placeholder {
-  color: #8c95a6;
+  color: var(--es-placeholder);
   opacity: 1;
 }
 
@@ -197,7 +196,7 @@ textarea::placeholder {
 .es-sheet-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(11, 14, 21, 0.72);
+  background: var(--es-backdrop);
   display: flex;
   align-items: center;
   justify-content: center;

@@ -32,6 +32,15 @@ describe('SettingsModalComponent', () => {
     await fixture.whenStable();
     expect(document.documentElement.style.getPropertyValue('--es-tok-kw')).toBe('#88a4bf');
 
+    expect(el.querySelector('[data-testid="settings-theme-selector"]')).toBeTruthy();
+    (el.querySelector('[data-testid="settings-theme-light"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(document.documentElement.style.getPropertyValue('--es-tok-kw')).toBe('#2f5d84');
+    (el.querySelector('[data-testid="settings-theme-dark"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+
     (el.querySelector('[data-testid="settings-tab-probes"]') as HTMLButtonElement).click();
     await fixture.whenStable();
     expect(el.querySelector('[data-testid="settings-probe-identity"]')).toBeTruthy();

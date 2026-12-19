@@ -1,5 +1,8 @@
 /* Editorial Slate Design Tokens (src/interfaces/gui/DESIGN.md) */
-:root {
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
   /* Window Chrome & Canvas Stack */
   --es-chrome: #0b0e15;
   --es-chrome-deep: #0a0d12;
@@ -10,6 +13,7 @@
   --es-interactive: #1c2028;
   --es-interactive-high: #222630;
   --es-interactive-highest: #2a2f3a;
+  --es-backdrop: rgba(11, 14, 21, 0.72);
 
   /* Hairlines, Dividers & Window Dots */
   --es-border: #21242b;
@@ -23,6 +27,7 @@
   --es-text-secondary: #dce0ec;
   --es-text-kicker: #989ca7;
   --es-text-muted: #80848d;
+  --es-placeholder: #8c95a6;
   --es-icon-footer: #a9adb8;
 
   /* Restrained Technical Micro-Signals (5px-6px dots / 1px-2px strokes only) */
@@ -31,10 +36,20 @@
   --es-signal-fault-bg: #2a1a1a;
   --es-signal-fault-text: #f2d6d3;
   --es-signal-nominal: #7fa88d;
+  --es-signal-warn: #e6b35c;
+  --es-coverage-hit-bg: rgba(127, 168, 141, 0.16);
 
-  /* Code Buffer Only Highlight Tokens */
+  /* Code Buffer Highlight & Editor Surface Tokens */
   --es-code-active-bg: #181c24;
   --es-code-gutter: #4e535e;
+  --es-code-selection-bg: rgba(184, 196, 217, 0.2);
+  --es-code-selection-match-bg: rgba(184, 196, 217, 0.12);
+  --es-code-search-match-bg: rgba(184, 196, 217, 0.22);
+  --es-code-search-match-selected-bg: rgba(184, 196, 217, 0.36);
+  --es-code-fat-cursor-bg: rgba(184, 196, 217, 0.35);
+  --es-diag-error-bg: rgba(217, 119, 108, 0.12);
+  --es-diag-warn-bg: rgba(230, 179, 92, 0.1);
+  --es-bp-hover-bg: rgba(217, 119, 108, 0.4);
   --es-tok-kw: #95a6c8;
   --es-tok-type: #7faab8;
   --es-tok-fn: #f2f5fc;
@@ -63,4 +78,63 @@
   --es-radius-lg: 0.5rem;
   --es-radius-xl: 0.75rem;
   --es-radius-full: 9999px;
+}
+
+/* Semantic Editorial Slate Light Theme */
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Window Chrome & Canvas Stack */
+  --es-chrome: #e9edf4;
+  --es-chrome-deep: #e2e7f0;
+  --es-chrome-alpha: rgba(233, 237, 244, 0.92);
+  --es-canvas: #f7f9fc;
+  --es-container: #ffffff;
+  --es-container-alpha: rgba(255, 255, 255, 0.88);
+  --es-interactive: #edf1f7;
+  --es-interactive-high: #e2e8f0;
+  --es-interactive-highest: #cbd5e1;
+  --es-backdrop: rgba(15, 23, 42, 0.42);
+
+  /* Hairlines, Dividers & Window Dots */
+  --es-border: #d4dce7;
+  --es-border-strong: #bec8d8;
+  --es-divider: #e3e8f0;
+  --es-rule-chrome: #cfd7e4;
+  --es-window-dot: #c3ccd9;
+
+  /* Text & Icon Hierarchy */
+  --es-text-primary: #141923;
+  --es-text-secondary: #334155;
+  --es-text-kicker: #4e5d73;
+  --es-text-muted: #5a6678;
+  --es-placeholder: #64748b;
+  --es-icon-footer: #475569;
+
+  /* Restrained Technical Micro-Signals */
+  --es-signal-cursor: #3b5998;
+  --es-signal-fault: #b9382e;
+  --es-signal-fault-bg: #fdeceb;
+  --es-signal-fault-text: #7f1d1d;
+  --es-signal-nominal: #2b7a4b;
+  --es-signal-warn: #9a6700;
+  --es-coverage-hit-bg: rgba(43, 122, 75, 0.14);
+
+  /* Code Buffer Highlight & Editor Surface Tokens */
+  --es-code-active-bg: #eaf0f8;
+  --es-code-gutter: #64748b;
+  --es-code-selection-bg: rgba(59, 89, 152, 0.18);
+  --es-code-selection-match-bg: rgba(59, 89, 152, 0.11);
+  --es-code-search-match-bg: rgba(59, 89, 152, 0.2);
+  --es-code-search-match-selected-bg: rgba(59, 89, 152, 0.34);
+  --es-code-fat-cursor-bg: rgba(59, 89, 152, 0.28);
+  --es-diag-error-bg: rgba(185, 56, 46, 0.11);
+  --es-diag-warn-bg: rgba(154, 103, 0, 0.12);
+  --es-bp-hover-bg: rgba(185, 56, 46, 0.35);
+  --es-tok-kw: #36528c;
+  --es-tok-type: #1d6b7a;
+  --es-tok-fn: #141923;
+  --es-tok-num: #8a5614;
+  --es-tok-id: #273244;
+  --es-tok-cmt: #687588;
 }
