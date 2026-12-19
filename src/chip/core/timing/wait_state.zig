@@ -121,6 +121,28 @@ pub const Profile = struct {
         .sram_burst_beat = 1,
     };
 
+    /// Live EK-RA8D2 silicon-calibrated Cortex-M85 @ 1 GHz profile (RA8EMU-1465).
+    /// Tuned against `star` EK-RA8D2 (`001086567198`, `CCR=0x70211`, 1 GHz)
+    /// DWT `CYCCNT` microbenchmarks (2026-12-19):
+    /// - SRAM 32B cold D$ fill: ~19.6 cyc/line (314 net / 16 lines) -> 1+3*5=16 + pipe
+    /// - MRAM 32B cold D$ fill: ~22.3 cyc/line (357 net / 16 lines) -> 11+3*4=23
+    /// - MRAM 32B cold I$ fill: ~33.8 cyc/line (540 net / 16 lines) -> I$ prefetch/fill
+    pub const ra8d2_1ghz_silicon: Profile = .{
+        .core_clock_hz = 1_000_000_000,
+        .itcm_ws = 0,
+        .dtcm_ws = 0,
+        .sram_ws = 1,
+        .mram_ws = 11,
+        .ospi_xip_ws = 18,
+        .ospi_burst_beat = 3,
+        .sdram_ws = 10,
+        .sdram_burst_beat = 2,
+        .periph_ws = 4,
+        .ppb_ws = 1,
+        .mram_burst_beat = 4,
+        .sram_burst_beat = 5,
+    };
+
     /// RA8D2 / RA8P1 Cortex-M85 @ 480 MHz lower-clock profile (fewer MRAM/XIP WS).
     pub const ra8d2_480mhz: Profile = .{
         .core_clock_hz = 480_000_000,
