@@ -83,4 +83,35 @@ describe('BoardLivePanelComponent', () => {
     expect(sendButtonSpy).toHaveBeenNthCalledWith(1, 0);
     expect(sendButtonSpy).toHaveBeenNthCalledWith(2, 1);
   });
+
+  it('uses panel aspect ratio and maps idle 1024x600 pointer coordinates accurately across the full canvas', () => {
+    const board = TestBed.inject(BoardStore);
+    const preset = findBoardPreset('ra8d2')!;
+    board.selectedPreset.set(preset);
+    board.boardProfile.set(preset.profile);
+    board.boardParts.set({
+      panel: 'glcdc',
+      panelWidth: 1024,
+      panelHeight: 600,
+      ledNames: ['LED1', 'LED2', 'LED3'],
+      ledColors: [0, 1, 2],
+      switchNames: ['SW1', 'SW2'],
+    });
+
+    const fixture = TestBed.createComponent(TestHostComponent);
+    fixture.componentInstance.compact.set(false);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+
+    const wrap = el.querySelector('.lcd-wrap') as HTMLElement;
+    expect(wrap.style.aspectRatio).toBe('1024 / 600');
+
+    const canvas = el.querySelector('[data-testid="hardware-lcd-canvas"]') as HTMLCanvasElement;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, width: 1024, height: 600, right: 1024, bottom: 600, x: 0, y: 0, toJSON: () => ({}),
+    });
+    canvas.dispatchEvent(Object.assign(new MouseEvent('pointermove', { clientX: 768, clientY: 450 }), {}));
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="hardware-crosshair-readout"]')?.textContent).toContain('x: 768  y: 450');
+  });
 });

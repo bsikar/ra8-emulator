@@ -1,3 +1,4 @@
+import { parseExtensionKeybinding } from '../../../src/app/core/extensions/extension-keybindings';
 import {
   type ExtensionManifest,
   STARTER_EXTENSION_MANIFEST,
@@ -105,5 +106,47 @@ describe('ExtensionWorkerBridge', () => {
 
     await expect(bridge.start()).rejects.toThrow('timed out');
     expect(terminatedCalled).toBe(true);
+  });
+
+  it('proxies ra8.uart and extended ra8.debug calls and parses keybinding chords', async () => {
+    const sent: Array<{ text: string; core: number }> = [];
+    const written: Array<{ addr: number; bytes: number[] }> = [];
+    const steps: number[] = [];
+    const manifest: ExtensionManifest = {
+      ...STARTER_EXTENSION_MANIFEST,
+      id: 'acme.script-api',
+      mainSource: [
+        'async function activate() {',
+        "  await ra8.commands.registerCommand('acme.test', async () => {",
+        "    await ra8.uart.send('s', 0);",
+        '    const log = await ra8.uart.readLog(5);',
+        '    const ok = await ra8.debug.writeMemory(0, 0x22000000, [1, 2, 300]);',
+        '    await ra8.debug.step(0);',
+        '    return { ok, count: log.length };',
+        '  });',
+        '}',
+      ].join('\n'),
+    };
+    const bridge = new ExtensionWorkerBridge({
+      manifest,
+      workerFactory: (_url, m) => spawnSimulatedWorker(m),
+      adapter: {
+        sendUart: (text, core) => { sent.push({ text, core }); return true; },
+        readUartLog: () => [{ id: 1, channel: 8, direction: 'rx', text: 'OK', virtualNs: '10' }],
+        writeMemory: (_core, addr, bytes) => { written.push({ addr, bytes }); return true; },
+        step: (core) => { steps.push(core); },
+      },
+    });
+    await bridge.start();
+    const res = (await bridge.invokeCommand('acme.test')) as { ok: boolean; count: number };
+    expect(res).toEqual({ ok: true, count: 1 });
+    expect(sent).toEqual([{ text: 's', core: 0 }]);
+    expect(written).toEqual([{ addr: 0x22000000, bytes: [1, 2, 44] }]);
+    expect(steps).toEqual([0]);
+    bridge.terminate();
+
+    expect(parseExtensionKeybinding('Ctrl+Alt+S')).toEqual({ mod: true, alt: true, key: 'S' });
+    expect(parseExtensionKeybinding('F9')).toEqual({ key: 'F9' });
+    expect(parseExtensionKeybinding('')).toBeUndefined();
   });
 });

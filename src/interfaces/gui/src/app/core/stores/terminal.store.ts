@@ -82,7 +82,10 @@ export class TerminalStore implements OnDestroy {
       this.activeTabId.set(id);
       return id;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const raw = err instanceof Error ? err.message : String(err);
+      const msg = /\b436\b|0x01b4/i.test(raw)
+        ? 'Host PTY shell is unsupported by the connected backend build.'
+        : raw;
       this.lastError.set(msg);
       this.rpc.reportError('Open terminal failed', err);
       return null;

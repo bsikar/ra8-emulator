@@ -1,4 +1,5 @@
 import type { WorkspaceSearchResult } from 'ra8-rpc-client';
+import { isHiddenToolPath } from '../../features/editor/workspace-tree-helpers';
 import { formatHex32 } from '../../shared/utils/hex';
 import type { RecentWorkspaceEntry } from '../stores/workspace.store';
 
@@ -224,6 +225,7 @@ export function buildWorkspaceTextSearchItems(
   if (!result || result.results.length === 0) return [];
   const items: SearchResultItem[] = [];
   for (const group of result.results) {
+    if (isHiddenToolPath(group.path)) continue;
     for (const match of group.matches) {
       const preview = match.preview.trim();
       items.push({

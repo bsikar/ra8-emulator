@@ -69,7 +69,7 @@ import { TerminalStore } from '../../core/stores/terminal.store';
           }
         </div>
       } @else {
-        <div class="term-stage">
+        <div class="term-stage" (click)="focusTerminal()">
           <div #xtermHost class="xterm-host" data-testid="terminal-xterm-host"></div>
           @if (fallbackOutput() !== null) {
             <pre class="fallback-pre mono" data-testid="terminal-fallback-output">{{ fallbackOutput() }}</pre>
@@ -130,8 +130,14 @@ export class DrawerTerminalPanelComponent implements OnDestroy {
   }
 
   protected openNewTab(): void {
-    const dims = this.term ? { cols: this.term.cols, rows: this.term.rows } : { cols: 80, rows: 24 };
+    const dims = this.term
+      ? { cols: Math.max(20, this.term.cols), rows: Math.max(5, this.term.rows) }
+      : { cols: 80, rows: 24 };
     void this.terminal.openTab(dims.cols, dims.rows);
+  }
+
+  protected focusTerminal(): void {
+    this.term?.focus();
   }
 
   protected closeTab(id: number): void {
@@ -161,6 +167,7 @@ export class DrawerTerminalPanelComponent implements OnDestroy {
       term.loadAddon(fit);
       term.open(host);
       fit.fit();
+      term.focus();
       this.term = term;
       this.fallbackOutput.set(null);
 
@@ -170,14 +177,25 @@ export class DrawerTerminalPanelComponent implements OnDestroy {
         this.resizeObserver = new ResizeObserver(() => {
           try {
             fit.fit();
-            void this.terminal.resize(tabId, term.cols, term.rows);
+            void this.terminal.resize(tabId, Math.max(20, term.cols), Math.max(5, term.rows));
           } catch (err) {
             void err;
           }
         });
         this.resizeObserver.observe(host);
       }
-      void this.terminal.resize(tabId, term.cols, term.rows);
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          if (this.attachedTabId !== tabId || this.term !== term) return;
+          try {
+            fit.fit();
+            void this.terminal.resize(tabId, Math.max(20, term.cols), Math.max(5, term.rows));
+          } catch (err) {
+            void err;
+          }
+        });
+      }
+      void this.terminal.resize(tabId, Math.max(20, term.cols), Math.max(5, term.rows));
     } catch (err) {
       void err;
       this.fallbackOutput.set(this.terminal.getBufferedText(tabId));

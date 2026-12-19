@@ -86,4 +86,57 @@ describe('shell-ide-bridge', () => {
     unsubSearch();
     unsubEx();
   });
+
+  it('opens Search Everywhere on double-Shift inside contenteditable and resets on stopPropagation keys', () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(appRoutes),
+        { provide: RECENT_ELF_REPOSITORY, useValue: new RecentElfRepository(null) },
+      ],
+    });
+    const deps = {
+      router: TestBed.inject(Router),
+      rpc: TestBed.inject(RpcConnectionStore),
+      board: TestBed.inject(BoardStore),
+      debug: TestBed.inject(DebugStore),
+      workspace: TestBed.inject(WorkspaceStore),
+      recentElf: TestBed.inject(RecentElfStore),
+      remoteHosts: TestBed.inject(RemoteHostsStore),
+      cmdMode: TestBed.inject(CommandModeStore),
+      searchEverywhere: TestBed.inject(SearchEverywhereStore),
+      vim: TestBed.inject(VimStore),
+    };
+    const unsubSearch = registerShellSearchProviders(deps);
+
+    const editable = document.createElement('div');
+    editable.setAttribute('contenteditable', 'true');
+    const stopA = (e: KeyboardEvent) => {
+      if (e.key === 'A') e.stopPropagation();
+    };
+    editable.addEventListener('keydown', stopA);
+    document.body.appendChild(editable);
+
+    try {
+      // Shift tap + Shift+A (stopped at element, simulating Vim Normal 'A') + Shift tap must NOT trigger.
+      editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+      editable.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }));
+      editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'A', shiftKey: true, bubbles: true }));
+      editable.dispatchEvent(new KeyboardEvent('keyup', { key: 'A', shiftKey: true, bubbles: true }));
+      editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+      editable.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }));
+      expect(deps.searchEverywhere.open()).toBe(false);
+
+      // Clean double-Shift inside contenteditable (CodeMirror Vim Normal mode) MUST open Search Everywhere.
+      deps.searchEverywhere.resetDoubleShift();
+      editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+      editable.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }));
+      editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+      editable.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }));
+      expect(deps.searchEverywhere.open()).toBe(true);
+    } finally {
+      editable.removeEventListener('keydown', stopA);
+      editable.remove();
+      unsubSearch();
+    }
+  });
 });

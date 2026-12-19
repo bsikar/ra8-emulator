@@ -31,6 +31,7 @@ export interface ExtensionViewState extends InstalledExtensionRecord {
 export interface ContributedCommandEntry extends ExtensionCommandContribution {
   extensionId: string;
   extensionName: string;
+  keybinding?: string;
 }
 
 export interface ContributedKeybindingEntry extends ExtensionKeybindingContribution {

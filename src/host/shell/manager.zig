@@ -30,7 +30,8 @@ pub const Manager = struct {
         workspace_root: ?[]const u8,
         env: *const std.process.Environ.Map,
     ) !Manager {
-        const chosen_shell = if (env.get("SHELL")) |s| if (s.len > 0) s else "/bin/sh" else "/bin/sh";
+        const default_shell = if (builtin.os.tag == .windows) "powershell.exe -NoLogo" else "/bin/sh";
+        const chosen_shell = if (env.get("SHELL")) |s| if (s.len > 0) s else default_shell else default_shell;
         const shell_z = try dupeSentinel(allocator, chosen_shell);
         errdefer freeSentinel(allocator, shell_z);
         const root_z = if (workspace_root) |ws| try dupeSentinel(allocator, ws) else null;
@@ -182,6 +183,45 @@ test "host shell manager spawns interactive pty and streams command output on li
                 .data => |d| {
                     try out.appendSlice(std.testing.allocator, buf[0..d.len]);
                     if (std.mem.indexOf(u8, out.items, "PTY_MARKER_42") != null) saw_marker = true;
+                },
+                .exit => |x| {
+                    try std.testing.expectEqual(id, x.id);
+                    try std.testing.expectEqual(@as(i32, 0), x.code);
+                    saw_exit = true;
+                },
+            }
+        }
+        if (!saw_marker or !saw_exit) std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch break;
+    }
+    try std.testing.expect(saw_marker);
+    try std.testing.expect(saw_exit);
+}
+
+test "host shell manager spawns interactive conpty and streams command output on windows" {
+    if (builtin.os.tag != .windows) return error.SkipZigTest;
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    try env.put("SHELL", "cmd.exe");
+
+    var mgr = try Manager.init(std.testing.allocator, null, &env);
+    defer mgr.deinit();
+
+    const id = try mgr.open(80, 24, "");
+    try mgr.resize(id, 100, 30);
+    try mgr.write(id, "echo PTY_WIN_42\r\nexit 0\r\n");
+
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(std.testing.allocator);
+    var saw_marker = false;
+    var saw_exit = false;
+    var buf: [2048]u8 = undefined;
+    var attempts: usize = 0;
+    while (attempts < 500 and (!saw_marker or !saw_exit)) : (attempts += 1) {
+        while (mgr.pollNext(&buf)) |ev| {
+            switch (ev) {
+                .data => |d| {
+                    try out.appendSlice(std.testing.allocator, buf[0..d.len]);
+                    if (std.mem.indexOf(u8, out.items, "PTY_WIN_42") != null) saw_marker = true;
                 },
                 .exit => |x| {
                     try std.testing.expectEqual(id, x.id);

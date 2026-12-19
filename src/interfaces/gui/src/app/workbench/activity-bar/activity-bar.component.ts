@@ -69,6 +69,10 @@ export class ActivityBarComponent {
     void this.router.navigateByUrl(item.route);
   }
 
+  protected openExtensions(): void {
+    this.cmdMode.extensionsOpen.set(true);
+  }
+
   protected openSettings(): void {
     this.cmdMode.settingsOpen.set(true);
   }

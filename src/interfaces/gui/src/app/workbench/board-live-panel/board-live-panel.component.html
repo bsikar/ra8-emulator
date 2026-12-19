@@ -8,11 +8,11 @@
     @if (!compact()) {
       <div class="lcd-meta-row mono es-meta">
         <span>{{ panelDimsLabel() }}</span>
-        <span data-testid="hardware-crosshair-readout">{{ crosshairLabel() }}</span>
+        <span class="lcd-readout" data-testid="hardware-crosshair-readout">{{ crosshairLabel() }}</span>
       </div>
     }
 
-    <div class="lcd-wrap" [style.aspectRatio]="compact() ? panelAspectRatio() : '16 / 10'">
+    <div class="lcd-wrap" [style.aspectRatio]="panelAspectRatio()">
       <canvas
         #lcdCanvas
         class="lcd-canvas"

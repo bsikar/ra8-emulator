@@ -16,6 +16,14 @@ export interface ExtensionExecutionSnapshot {
   virtualTimeNs: string;
 }
 
+export interface ExtensionUartLogEntry {
+  id: number;
+  channel: number;
+  direction: 'rx' | 'tx';
+  text: string;
+  virtualNs: string;
+}
+
 export interface ExtensionHostAdapter {
   onRegisterCommand?: (command: string) => void;
   onExecuteCommand?: (command: string, args: unknown[]) => Promise<unknown> | unknown;
@@ -24,6 +32,13 @@ export interface ExtensionHostAdapter {
   getExecutionState?: () => Promise<ExtensionExecutionSnapshot> | ExtensionExecutionSnapshot;
   readRegisters?: (core: number) => Promise<Record<string, number>> | Record<string, number>;
   readMemory?: (core: number, address: number, length: number) => Promise<number[]> | number[];
+  writeMemory?: (core: number, address: number, bytes: number[]) => Promise<boolean> | boolean;
+  step?: (core: number) => Promise<unknown> | unknown;
+  continue?: (core: number) => Promise<unknown> | unknown;
+  pause?: (core: number) => Promise<unknown> | unknown;
+  reset?: () => Promise<unknown> | unknown;
+  sendUart?: (text: string, core: number) => Promise<boolean> | boolean;
+  readUartLog?: (limit: number) => Promise<ExtensionUartLogEntry[]> | ExtensionUartLogEntry[];
   postPanelState?: (panelId: string, state: unknown) => Promise<void> | void;
   onRuntimeError?: (message: string) => void;
 }
@@ -255,6 +270,27 @@ export class ExtensionWorkerBridge {
         const address = asNumber(params['address'], 0) >>> 0;
         const length = Math.max(1, Math.min(MAX_READ_MEMORY_LEN, Math.trunc(asNumber(params['length'], 64))));
         return this.adapter.readMemory?.(core, address, length) ?? [];
+      }
+      case 'ra8.debug.writeMemory': {
+        const core = asNumber(params['core'], 0);
+        const address = asNumber(params['address'], 0) >>> 0;
+        const raw = Array.isArray(params['bytes']) ? params['bytes'] : [];
+        const bytes = raw.slice(0, MAX_READ_MEMORY_LEN).map((v) => asNumber(v, 0) & 0xff);
+        return (await this.adapter.writeMemory?.(core, address, bytes)) ?? false;
+      }
+      case 'ra8.debug.step':
+        return (await this.adapter.step?.(asNumber(params['core'], 0))) ?? null;
+      case 'ra8.debug.continue':
+        return (await this.adapter.continue?.(asNumber(params['core'], 0))) ?? null;
+      case 'ra8.debug.pause':
+        return (await this.adapter.pause?.(asNumber(params['core'], 0))) ?? null;
+      case 'ra8.debug.reset':
+        return (await this.adapter.reset?.()) ?? null;
+      case 'ra8.uart.send':
+        return (await this.adapter.sendUart?.(asString(params['text']), asNumber(params['core'], 0))) ?? false;
+      case 'ra8.uart.readLog': {
+        const limit = Math.max(1, Math.min(200, Math.trunc(asNumber(params['limit'], 50))));
+        return (await this.adapter.readUartLog?.(limit)) ?? [];
       }
       case 'ra8.views.postPanelState': {
         const panelId = asString(params['panelId']);

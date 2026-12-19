@@ -299,11 +299,10 @@ export class BoardLivePanelComponent implements OnDestroy {
 
   private activeFrameRgba(): { rgba: Uint8ClampedArray; width: number; height: number } {
     const st = this.scrubState();
-    if (!this.liveMode()) {
-      const snap = st.frames[this.effectiveFrameIndex()];
-      if (snap) return { rgba: snap.rgba, width: snap.width, height: snap.height };
-    }
-    return { rgba: st.backingRgba, width: st.width, height: st.height };
+    const snap = !this.liveMode() ? st.frames[this.effectiveFrameIndex()] : undefined;
+    if (snap) return { rgba: snap.rgba, width: snap.width, height: snap.height };
+    const dims = st.capturedCount === 0 ? this.panelDimensions() : { w: st.width, h: st.height };
+    return { rgba: st.backingRgba, width: dims.w, height: dims.h };
   }
 
   private scheduleRepaint(): void {
@@ -330,8 +329,8 @@ export class BoardLivePanelComponent implements OnDestroy {
   private mapPointer(event: PointerEvent): PanelCrosshair | null {
     const canvas = this.lcdCanvas()?.nativeElement;
     if (!canvas) return null;
-    const { w, h } = this.panelDimensions();
-    const hit = mapClientPointToPanel(event.clientX, event.clientY, canvas.getBoundingClientRect(), w, h, true);
+    const { width, height } = this.activeFrameRgba();
+    const hit = mapClientPointToPanel(event.clientX, event.clientY, canvas.getBoundingClientRect(), width, height, true);
     return hit.inside ? { x: hit.x, y: hit.y } : null;
   }
 

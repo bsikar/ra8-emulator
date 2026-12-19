@@ -35,6 +35,15 @@ const ra8 = {
     getExecutionState() { return __callHost('ra8.debug.getExecutionState', {}); },
     readRegisters(core = 0) { return __callHost('ra8.debug.readRegisters', { core }); },
     readMemory(core = 0, address = 0, length = 64) { return __callHost('ra8.debug.readMemory', { core, address, length }); },
+    writeMemory(core = 0, address = 0, bytes = []) { return __callHost('ra8.debug.writeMemory', { core, address, bytes }); },
+    step(core = 0) { return __callHost('ra8.debug.step', { core }); },
+    continue(core = 0) { return __callHost('ra8.debug.continue', { core }); },
+    pause(core = 0) { return __callHost('ra8.debug.pause', { core }); },
+    reset() { return __callHost('ra8.debug.reset', {}); },
+  },
+  uart: {
+    send(text, core = 0) { return __callHost('ra8.uart.send', { text: String(text), core }); },
+    readLog(limit = 50) { return __callHost('ra8.uart.readLog', { limit }); },
   },
   views: {
     postPanelState(panelId, state) { return __callHost('ra8.views.postPanelState', { panelId, state }); },

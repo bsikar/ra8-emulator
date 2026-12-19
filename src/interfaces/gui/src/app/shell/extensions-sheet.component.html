@@ -1,0 +1,286 @@
+@if (open()) {
+  <div class="sheet-backdrop" (click)="closed.emit()">
+    <div
+      class="ext-sheet"
+      appFocusTrap
+      role="dialog"
+      aria-modal="true"
+      aria-label="Scripts and Extensions"
+      data-testid="extensions-sheet-dialog"
+      (click)="$event.stopPropagation()"
+      (keydown.escape)="closed.emit()"
+    >
+      <div class="sheet-head">
+        <div class="head-left">
+          <app-section-kicker label="SCRIPTS &amp; EXTENSIONS" />
+          <div class="tab-switch" role="tablist" aria-label="Scripts and Extensions views">
+            <button
+              type="button"
+              role="tab"
+              class="tab-btn"
+              [class.is-active]="activeTab() === 'extensions'"
+              [attr.aria-selected]="activeTab() === 'extensions'"
+              data-testid="ext-tab-extensions"
+              (click)="activeTab.set('extensions')"
+            >
+              Extensions ({{ extStore.extensions().length }})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="tab-btn"
+              [class.is-active]="activeTab() === 'quick-script'"
+              [attr.aria-selected]="activeTab() === 'quick-script'"
+              data-testid="ext-tab-quick-script"
+              (click)="activeTab.set('quick-script')"
+            >
+              Quick Script
+            </button>
+          </div>
+        </div>
+        <div class="head-actions">
+          @if (activeTab() === 'extensions') {
+            <app-tonal-button variant="ghost" testId="ext-toggle-install-drawer" (pressed)="toggleDrawer()">
+              + Install Extension
+            </app-tonal-button>
+            <app-tonal-button testId="ext-load-template" (pressed)="loadExampleTemplate()">
+              Load Example Template
+            </app-tonal-button>
+          }
+          <app-tonal-button variant="ghost" testId="ext-close-btn" (pressed)="closed.emit()">
+            Close
+          </app-tonal-button>
+        </div>
+      </div>
+
+      <div class="cap-strip" data-testid="ext-capabilities-status">
+        <div class="cap-cell">
+          <span class="es-kicker">RPC CAPABILITIES</span>
+          <span class="cap-val mono">{{ rpcStatusSummary() }}</span>
+        </div>
+        <div class="cap-cell">
+          <span class="es-kicker">BOARD PACKS</span>
+          <span class="cap-val mono">{{ boardPacksSummary() }}</span>
+        </div>
+        <div class="cap-cell">
+          <span class="es-kicker">TOOLCHAIN</span>
+          <span class="cap-val mono">{{ toolchainSummary() }}</span>
+        </div>
+      </div>
+
+      @if (drawerError() || extStore.lastError()) {
+        <p class="error-text" data-testid="ext-error">{{ drawerError() || extStore.lastError() }}</p>
+      }
+
+      @if (activeTab() === 'quick-script') {
+        <div class="ext-scroll" data-testid="quick-script-panel">
+          <div class="preset-row">
+            @for (preset of presets; track preset.id) {
+              <button
+                type="button"
+                class="preset-btn"
+                [attr.data-testid]="'quick-script-preset-' + preset.id"
+                (click)="applyPreset(preset)"
+              >
+                {{ preset.label }}
+              </button>
+            }
+            <button
+              type="button"
+              class="es-ghost-link"
+              data-testid="quick-script-api-toggle"
+              (click)="apiDocsOpen.set(!apiDocsOpen())"
+            >
+              {{ apiDocsOpen() ? 'Hide API Reference' : 'ra8.* API Reference' }}
+            </button>
+          </div>
+
+          @if (apiDocsOpen()) {
+            <div class="api-box" data-testid="quick-script-api-docs">
+              @for (doc of apiDocs; track doc.sig) {
+                <div class="api-row">
+                  <code class="mono api-sig">{{ doc.sig }}</code>
+                  <span class="es-meta">{{ doc.desc }}</span>
+                </div>
+              }
+            </div>
+          }
+
+          <label class="drawer-field">
+            <span class="es-meta">JavaScript (runs inside an isolated Web Worker with async/await &amp; ra8.* API · Ctrl+Enter to run)</span>
+            <textarea
+              class="code-textarea script-editor mono"
+              data-testid="quick-script-editor"
+              [value]="quickScriptCode()"
+              (input)="onQuickScriptInput($event)"
+              (keydown)="onQuickScriptKeyDown($event)"
+            ></textarea>
+          </label>
+
+          <div class="drawer-actions">
+            <input
+              type="text"
+              class="name-input mono"
+              data-testid="quick-script-name"
+              placeholder="Extension name (e.g. my-script)"
+              [value]="quickScriptName()"
+              (input)="onQuickScriptNameInput($event)"
+            />
+            <div class="head-actions">
+              <app-tonal-button variant="ghost" testId="quick-script-save-btn" (pressed)="saveQuickScriptAsExtension()">
+                Save as Extension
+              </app-tonal-button>
+              <app-tonal-button testId="quick-script-run-btn" [disabled]="quickRunning()" (pressed)="runQuickScript()">
+                {{ quickRunning() ? 'Running…' : 'Run Script' }}
+              </app-tonal-button>
+            </div>
+          </div>
+
+          @if (quickOutput(); as out) {
+            <div class="output-box" data-testid="quick-script-output">
+              <div class="msg-head">
+                <span class="es-kicker">{{ out.ok ? 'RESULT' : 'ERROR' }} · {{ out.durationMs }} ms</span>
+                <button type="button" class="es-ghost-link" (click)="quickOutput.set(null)">Clear</button>
+              </div>
+              <pre class="panel-pre mono" [class.is-warn]="!out.ok">{{ out.text }}</pre>
+            </div>
+          }
+
+          @if (extStore.messages().length > 0) {
+            <div class="msg-box" data-testid="ext-messages">
+              <div class="msg-head">
+                <span class="es-kicker">WORKER OUTPUT</span>
+                <button type="button" class="es-ghost-link" (click)="extStore.clearMessages()">Clear</button>
+              </div>
+              @for (msg of extStore.messages(); track msg.id) {
+                <div class="msg-line mono" [class.is-warn]="msg.tone === 'warning'">
+                  [{{ msg.extensionId }}] {{ msg.text }}
+                </div>
+              }
+            </div>
+          }
+        </div>
+      } @else {
+        @if (drawerOpen()) {
+          <div class="drawer-box" data-testid="ext-install-drawer">
+            <label class="drawer-field">
+              <span class="es-meta">Manifest JSON (id, name, publisher, displayName, version, contributes)</span>
+              <textarea
+                class="code-textarea mono"
+                data-testid="ext-manifest-json"
+                [value]="manifestJsonText()"
+                (input)="onManifestInput($event)"
+              ></textarea>
+            </label>
+
+            <label class="drawer-field">
+              <span class="es-meta">Worker Script (mainSource JS)</span>
+              <textarea
+                class="code-textarea mono"
+                data-testid="ext-source-js"
+                [value]="workerJsText()"
+                (input)="onJsInput($event)"
+              ></textarea>
+            </label>
+
+            <div class="drawer-actions">
+              <button
+                type="button"
+                class="es-ghost-link"
+                data-testid="ext-prefill-template"
+                (click)="prefillTemplate()"
+              >
+                Prefill Example Template
+              </button>
+              <div class="head-actions">
+                <app-tonal-button variant="ghost" (pressed)="drawerOpen.set(false)">Cancel</app-tonal-button>
+                <app-tonal-button testId="ext-install-submit" (pressed)="installFromDrawer()">
+                  Install &amp; Activate
+                </app-tonal-button>
+              </div>
+            </div>
+          </div>
+        }
+
+        <div class="ext-scroll" data-testid="ext-list">
+          @for (ext of extStore.extensions(); track ext.manifest.id) {
+            <div class="ext-row" [attr.data-testid]="'ext-row-' + ext.manifest.id">
+              <div class="ext-top">
+                <div class="ext-title-wrap">
+                  <span class="ext-name">{{ ext.manifest.displayName }}</span>
+                  <span class="es-subline">{{ ext.manifest.id }} · v{{ ext.manifest.version }}</span>
+                  <app-status-dot [tone]="workerTone(ext.workerStatus)" [label]="ext.workerStatus" />
+                </div>
+                <div class="ext-actions">
+                  <app-tonal-button variant="ghost" [testId]="'ext-edit-' + ext.manifest.id" (pressed)="editExtension(ext)">
+                    Edit
+                  </app-tonal-button>
+                  <app-tonal-button variant="ghost" [testId]="'ext-toggle-' + ext.manifest.id" (pressed)="toggleEnabled(ext)">
+                    {{ ext.enabled ? 'Disable' : 'Enable' }}
+                  </app-tonal-button>
+                  <app-tonal-button variant="ghost" [testId]="'ext-uninstall-' + ext.manifest.id" (pressed)="extStore.uninstallExtension(ext.manifest.id)">
+                    Uninstall
+                  </app-tonal-button>
+                </div>
+              </div>
+
+              @if (ext.manifest.description) {
+                <p class="es-meta ext-desc">{{ ext.manifest.description }}</p>
+              }
+              @if (ext.lastError) {
+                <p class="error-text">{{ ext.lastError }}</p>
+              }
+
+              @if (commandsFor(ext).length > 0) {
+                <div class="cmd-list">
+                  @for (cmd of commandsFor(ext); track cmd.command) {
+                    <div class="cmd-row">
+                      <div class="cmd-info">
+                        <span class="cmd-title">{{ cmd.title }}</span>
+                        <span class="es-subline">{{ cmd.command }}</span>
+                        @if (cmd.keybinding) {
+                          <kbd class="es-kbd" data-allow-11px>{{ cmd.keybinding }}</kbd>
+                        }
+                      </div>
+                      <app-tonal-button
+                        [testId]="'ext-run-' + cmd.command"
+                        [disabled]="!ext.enabled || ext.workerStatus !== 'active'"
+                        (pressed)="runCommand(cmd.command)"
+                      >
+                        Run
+                      </app-tonal-button>
+                    </div>
+                  }
+                </div>
+              }
+
+              @for (panel of panelsFor(ext); track panel.id) {
+                <pre class="panel-pre mono" [attr.data-testid]="'ext-panel-' + panel.id">{{ panel.title }}: {{ panel.stateJson }}</pre>
+              }
+            </div>
+          } @empty {
+            <div class="ext-empty" data-testid="ext-empty-state">
+              <p class="es-meta">
+                No extensions installed. Use the buttons above to install a sandboxed Web Worker extension, load the example template, or switch to Quick Script.
+              </p>
+            </div>
+          }
+
+          @if (extStore.messages().length > 0) {
+            <div class="msg-box" data-testid="ext-messages">
+              <div class="msg-head">
+                <span class="es-kicker">WORKER OUTPUT</span>
+                <button type="button" class="es-ghost-link" (click)="extStore.clearMessages()">Clear</button>
+              </div>
+              @for (msg of extStore.messages(); track msg.id) {
+                <div class="msg-line mono" [class.is-warn]="msg.tone === 'warning'">
+                  [{{ msg.extensionId }}] {{ msg.text }}
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>
+  </div>
+}

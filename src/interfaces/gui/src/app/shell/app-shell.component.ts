@@ -47,7 +47,6 @@ import { ToastRegionComponent } from './toast-region.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '(window:keydown)': 'onWindowKeyDown($event)',
-    '(window:keyup)': 'onWindowKeyUp($event)',
     '(window:blur)': 'onWindowBlur()',
     '(window:resize)': 'onWindowResize()',
     '(window:beforeunload)': 'onBeforeUnload($event)',
@@ -216,7 +215,6 @@ export class AppShellComponent implements OnInit, OnDestroy {
   protected onWindowKeyDown(event: KeyboardEvent): void {
     if (event.ctrlKey && event.metaKey && event.key.toLowerCase() === 'f') { event.preventDefault(); void this.toggleFullScreen(); return; }
     if (this.connectionPopoverOpen() && event.key === 'Escape') { event.preventDefault(); this.connectionPopoverOpen.set(false); return; }
-    if (!isEditableEventTarget(event.target) || this.searchEverywhere.open()) this.searchEverywhere.handleWindowKeyDown(event);
     if (this.searchEverywhere.open() && event.key === 'Escape') { event.preventDefault(); this.searchEverywhere.closeSearch(); return; }
     const vimNum = this.vim.enabled() && !event.metaKey && !event.ctrlKey && !event.altKey && /^[1-6]$/.test(event.key);
     if (!vimNum && this.cmdMode.handleKeyDown(event)) return;
@@ -236,7 +234,6 @@ export class AppShellComponent implements OnInit, OnDestroy {
     if (res.handled) event.preventDefault();
   }
 
-  protected onWindowKeyUp(event: KeyboardEvent): void { if (!this.searchEverywhere.open()) this.searchEverywhere.handleWindowKeyUp(event); }
   protected onWindowBlur(): void { this.searchEverywhere.resetDoubleShift(); }
   protected closeShellMenus(): void {
     this.cmdMode.activeMenu.set(null); this.cmdMode.menuDropdownOpen.set(false);

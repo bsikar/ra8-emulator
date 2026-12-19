@@ -6,7 +6,7 @@ import {
 import { type EditorElfSummary, type EditorTab, loadEditorTabFromClient } from '../../features/editor/workspace-editor-io';
 import { formatWorkspaceRpcError, validateWorkspaceRelativePath } from '../../features/editor/workspace-file-routing';
 import {
-  ancestorsOf, pathMatchesOrDescends, pruneExpandedDirsOnDelete,
+  ancestorsOf, filterWorkspaceSearchResult, pathMatchesOrDescends, pruneExpandedDirsOnDelete,
   rewriteExpandedDirsOnMove, rewriteMovedPath, rewriteTabOnMove,
 } from '../../features/editor/workspace-tree-helpers';
 import { RpcConnectionStore } from '../rpc/rpc-connection.store';
@@ -305,8 +305,9 @@ export class WorkspaceEditorStore {
         path: '', query: trimmed, regex: this.searchRegex(),
         caseInsensitive: this.searchCaseInsensitive(), maxResults: 100, maxFiles: 50,
       });
-      this.searchResult.set(res);
-      return res;
+      const filtered = filterWorkspaceSearchResult(res);
+      this.searchResult.set(filtered);
+      return filtered;
     } catch (err) {
       this.searchError.set(formatWorkspaceRpcError(err, trimmed));
       this.searchResult.set(null);

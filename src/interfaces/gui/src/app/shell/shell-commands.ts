@@ -1,3 +1,4 @@
+import { parseExtensionKeybinding } from '../core/extensions/extension-keybindings';
 import type { ContributedCommandEntry } from '../core/extensions/extension-storage';
 import type { RecentElfEntry } from '../core/stores/recent-elf-db';
 import type { CommandAction } from './command-mode.store';
@@ -67,7 +68,7 @@ export function buildShellCommandActions(
     { id: 'nav-hw', label: 'Go to Hardware', category: 'navigation', menu: 'view', shortcut: { key: '3' }, run: () => deps.navigateByUrl('/hardware') },
     { id: 'nav-rewind', label: 'Go to Rewind', category: 'navigation', menu: 'view', shortcut: { key: '4' }, run: () => deps.navigateByUrl('/rewind') },
     { id: 'nav-profile', label: 'Go to Profile', category: 'navigation', menu: 'view', shortcut: { key: '5' }, run: () => deps.navigateByUrl('/profile') },
-    { id: 'open-extensions', label: 'Extensions & Capabilities', category: 'extensions', menu: 'view', shortcut: { mod: true, shift: true, key: 'x' }, run: () => deps.openExtensions() },
+    { id: 'open-extensions', label: 'Scripts & Extensions', category: 'extensions', menu: 'view', shortcut: { mod: true, shift: true, key: 'x' }, run: () => deps.openExtensions() },
     { id: 'nav-fullscreen', label: 'Full Screen', category: 'navigation', menu: 'view', shortcut: { mod: true, alt: true, key: 'f' }, run: () => deps.toggleFullScreen() },
 
     // Run menu
@@ -93,6 +94,7 @@ export function buildShellCommandActions(
     id: `ext:${c.extensionId}:${c.command}`,
     label: `${c.extensionName}: ${c.title}`,
     category: 'extensions',
+    shortcut: parseExtensionKeybinding(c.keybinding),
     run: () => deps.executeExtensionCommand(c.command),
   }));
 

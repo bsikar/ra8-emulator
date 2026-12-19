@@ -22,12 +22,11 @@ import {
   type VisibleTreeRow,
   buildBreadcrumbSegments,
   buildVisibleTreeRows,
+  isHiddenToolPath,
   parentDirOf,
 } from './workspace-tree-helpers';
 
 export type { VisibleTreeRow };
-
-const HIDDEN_TOOL_DIRS = new Set(['.ra8-builds', '.ra8-history', '.zig-cache', '.git']);
 
 @Component({
   selector: 'app-editor-sidebar',
@@ -71,10 +70,7 @@ export class EditorSidebarComponent {
   );
 
   protected readonly visibleRows = computed<VisibleTreeRow[]>(() => {
-    const filtered = this.editor.treeEntries().filter((entry) => {
-      const top = entry.path.split('/')[0] ?? entry.name;
-      return !HIDDEN_TOOL_DIRS.has(top);
-    });
+    const filtered = this.editor.treeEntries().filter((entry) => !isHiddenToolPath(entry.path));
     return buildVisibleTreeRows(filtered, this.editor.expandedDirs());
   });
 

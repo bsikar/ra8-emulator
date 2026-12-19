@@ -1,8 +1,9 @@
-//! Pseudoterminal host adapter (Linux `/dev/ptmx` + `/dev/pts/N`).
+//! Pseudoterminal host adapter (Linux `/dev/ptmx` + `/dev/pts/N`, Windows ConPTY).
 const builtin = @import("builtin");
 const std = @import("std");
 
-pub const supported = builtin.os.tag == .linux;
+pub const supported = builtin.os.tag == .linux or builtin.os.tag == .windows;
+pub const Pty = if (builtin.os.tag == .windows) @import("pty_win.zig").WinPty else LinuxPty;
 
 const Winsize = extern struct {
     ws_row: u16,
@@ -40,13 +41,13 @@ pub const SpawnOpts = struct {
     rows: u16 = 24,
 };
 
-pub const Pty = struct {
+pub const LinuxPty = struct {
     host_fd: std.posix.fd_t,
     child_pid: std.posix.pid_t,
     exited: bool = false,
     exit_code: i32 = 0,
 
-    pub fn spawn(opts: SpawnOpts) !Pty {
+    pub fn spawn(opts: SpawnOpts) !LinuxPty {
         if (!supported) return error.Unsupported;
         const host_fd = try openPtmx();
         errdefer _ = std.c.close(host_fd);
@@ -68,7 +69,7 @@ pub const Pty = struct {
         return .{ .host_fd = host_fd, .child_pid = pid };
     }
 
-    pub fn readNonBlocking(self: *Pty, into: []u8) !?usize {
+    pub fn readNonBlocking(self: *LinuxPty, into: []u8) !?usize {
         if (!supported) return error.Unsupported;
         var fds = [_]std.posix.pollfd{
             .{ .fd = self.host_fd, .events = std.posix.POLL.IN, .revents = 0 },
@@ -84,7 +85,7 @@ pub const Pty = struct {
         return n;
     }
 
-    pub fn writeAll(self: *Pty, data: []const u8) !void {
+    pub fn writeAll(self: *LinuxPty, data: []const u8) !void {
         if (!supported) return error.Unsupported;
         var off: usize = 0;
         var spins: usize = 0;
@@ -110,7 +111,7 @@ pub const Pty = struct {
         }
     }
 
-    pub fn resize(self: *Pty, cols: u16, rows: u16) !void {
+    pub fn resize(self: *LinuxPty, cols: u16, rows: u16) !void {
         if (!supported) return error.Unsupported;
         const winsz: Winsize = .{
             .ws_row = if (rows > 0) rows else 24,
@@ -119,7 +120,7 @@ pub const Pty = struct {
         if (c_sys.ioctl(self.host_fd, tiocswinsz, &winsz) != 0) return error.ResizeFailed;
     }
 
-    pub fn pollExit(self: *Pty) ?i32 {
+    pub fn pollExit(self: *LinuxPty) ?i32 {
         if (!supported or self.exited) return if (self.exited) self.exit_code else null;
         var status: c_int = 0;
         const res = c_sys.waitpid(self.child_pid, &status, wnohang);
@@ -133,7 +134,7 @@ pub const Pty = struct {
         return self.exit_code;
     }
 
-    pub fn close(self: *Pty) void {
+    pub fn close(self: *LinuxPty) void {
         if (!supported) return;
         if (!self.exited) {
             _ = c_sys.kill(self.child_pid, sighup);

@@ -260,7 +260,7 @@ export class RpcConnectionStore implements OnDestroy {
     client.on('close', () => {
       if (this.client !== client) return;
       this.client = null; this.tabLock.release(); this.sessionLoaded.set(false);
-      this.serverObserver.set(false); this.connectionState.set('disconnected'); this.disconnected$.next();
+      this.serverCaps.set(0); this.serverObserver.set(false); this.connectionState.set('disconnected'); this.disconnected$.next();
       if (this.sessionEverConnected && !this.manualDisconnect) this.scheduleReconnect();
     });
     client.on('stop', (evt) => this.stop$.next(evt));

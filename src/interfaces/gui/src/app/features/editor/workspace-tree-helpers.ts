@@ -1,6 +1,24 @@
-import type { WorkspaceTreeNode } from 'ra8-rpc-client';
+import type { WorkspaceSearchResult, WorkspaceTreeNode } from 'ra8-rpc-client';
 import type { EditorTab } from './workspace-editor-io';
 import { detectLanguageLabel } from './workspace-file-routing';
+
+export const HIDDEN_TOOL_DIRS = new Set(['.ra8-builds', '.ra8-history', '.zig-cache', '.git', 'node_modules']);
+
+/** Returns true when any path segment belongs to an internal tool, cache, or VCS directory. */
+export function isHiddenToolPath(relPath: string): boolean {
+  return relPath.replace(/\\/g, '/').split('/').some((seg) => HIDDEN_TOOL_DIRS.has(seg));
+}
+
+/** Strips internal tool/history directory matches from a workspace search response. */
+export function filterWorkspaceSearchResult(res: WorkspaceSearchResult): WorkspaceSearchResult {
+  const results = res.results.filter((g) => !isHiddenToolPath(g.path));
+  return {
+    ...res,
+    results,
+    fileCount: results.length,
+    matchCount: results.reduce((sum, g) => sum + g.matches.length, 0),
+  };
+}
 
 export interface VisibleTreeRow {
   node: WorkspaceTreeNode;

@@ -39,14 +39,18 @@ export function paintHiDpiPanelCanvas(
     }
   }
 
-  ctx.strokeStyle = '#21242b';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(box.x + 0.5, box.y + 0.5, Math.max(1, box.width - 1), Math.max(1, box.height - 1));
+  if (box.x > 1 || box.y > 1) {
+    ctx.strokeStyle = '#21242b';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(box.x + 0.5, box.y + 0.5, Math.max(1, box.width - 1), Math.max(1, box.height - 1));
+  }
 
   if (crosshair) {
-    const px = box.x + ((crosshair.x + 0.5) / Math.max(1, nativeWidth)) * box.width;
-    const py = box.y + ((crosshair.y + 0.5) / Math.max(1, nativeHeight)) * box.height;
-    ctx.strokeStyle = 'rgba(184, 196, 217, 0.72)';
+    const rawPx = box.x + ((crosshair.x + 0.5) / Math.max(1, nativeWidth)) * box.width;
+    const rawPy = box.y + ((crosshair.y + 0.5) / Math.max(1, nativeHeight)) * box.height;
+    const px = Math.min(box.x + box.width, Math.max(box.x, rawPx));
+    const py = Math.min(box.y + box.height, Math.max(box.y, rawPy));
+    ctx.strokeStyle = 'rgba(184, 196, 217, 0.34)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(px, box.y);
@@ -54,6 +58,16 @@ export function paintHiDpiPanelCanvas(
     ctx.moveTo(box.x, py);
     ctx.lineTo(box.x + box.width, py);
     ctx.stroke();
+
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(px, py, 5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#60a5fa';
+    ctx.beginPath();
+    ctx.arc(px, py, 2, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 

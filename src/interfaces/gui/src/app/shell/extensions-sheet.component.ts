@@ -2,6 +2,11 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import { OFFICIAL_BOARD_PRESETS } from 'ra8-rpc-client';
 import { STARTER_EXTENSION_MANIFEST } from '../core/extensions/extension-manifest';
 import {
+  QUICK_SCRIPT_PRESETS,
+  type QuickScriptPreset,
+  RA8_SCRIPT_API_DOCS,
+} from '../core/extensions/extension-script-presets';
+import {
   ExtensionStore,
   type ExtensionViewState,
   type ExtensionWorkerStatus,
@@ -17,6 +22,7 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
 interface CommandDisplay {
   command: string;
   title: string;
+  keybinding?: string;
 }
 
 interface PanelDisplay {
@@ -25,198 +31,28 @@ interface PanelDisplay {
   stateJson: string;
 }
 
-function buildStarterJsonSnippet(): string {
-  const { mainSource: _ignored, ...rest } = STARTER_EXTENSION_MANIFEST;
+interface QuickOutputDisplay {
+  ok: boolean;
+  text: string;
+  durationMs: number;
+}
+
+function buildManifestJsonSnippet(manifest = STARTER_EXTENSION_MANIFEST): string {
+  const { mainSource: _ignored, ...rest } = manifest;
   return JSON.stringify(rest, null, 2);
+}
+
+function toSlug(raw: string): string {
+  const clean = raw.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+  return clean || 'quick-script';
 }
 
 @Component({
   selector: 'app-extensions-sheet',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [FocusTrapDirective, SectionKickerComponent, StatusDotComponent, TonalButtonComponent],
+  templateUrl: './extensions-sheet.component.html',
   styleUrl: './extensions-sheet.component.css',
-  template: `
-    @if (open()) {
-      <div class="sheet-backdrop" (click)="closed.emit()">
-        <div
-          class="ext-sheet"
-          appFocusTrap
-          role="dialog"
-          aria-modal="true"
-          aria-label="Extensions"
-          data-testid="extensions-sheet-dialog"
-          (click)="$event.stopPropagation()"
-          (keydown.escape)="closed.emit()"
-        >
-          <div class="sheet-head">
-            <div class="head-left">
-              <app-section-kicker label="EXTENSIONS" />
-              <span class="es-meta">{{ extStore.extensions().length }} installed</span>
-            </div>
-            <div class="head-actions">
-              <app-tonal-button
-                variant="ghost"
-                testId="ext-toggle-install-drawer"
-                (pressed)="toggleDrawer()"
-              >
-                + Install Extension
-              </app-tonal-button>
-              <app-tonal-button
-                testId="ext-load-template"
-                (pressed)="loadExampleTemplate()"
-              >
-                Load Example Template
-              </app-tonal-button>
-              <app-tonal-button variant="ghost" testId="ext-close-btn" (pressed)="closed.emit()">
-                Close
-              </app-tonal-button>
-            </div>
-          </div>
-
-          <div class="cap-strip" data-testid="ext-capabilities-status">
-            <div class="cap-cell">
-              <span class="es-kicker">RPC CAPABILITIES</span>
-              <span class="cap-val mono">{{ rpcStatusSummary() }}</span>
-            </div>
-            <div class="cap-cell">
-              <span class="es-kicker">BOARD PACKS</span>
-              <span class="cap-val mono">{{ boardPacksSummary() }}</span>
-            </div>
-            <div class="cap-cell">
-              <span class="es-kicker">TOOLCHAIN</span>
-              <span class="cap-val mono">{{ toolchainSummary() }}</span>
-            </div>
-          </div>
-
-          @if (drawerError() || extStore.lastError()) {
-            <p class="error-text" data-testid="ext-error">{{ drawerError() || extStore.lastError() }}</p>
-          }
-
-          @if (drawerOpen()) {
-            <div class="drawer-box" data-testid="ext-install-drawer">
-              <label class="drawer-field">
-                <span class="es-meta">Manifest JSON (id, name, publisher, displayName, version, contributes)</span>
-                <textarea
-                  class="code-textarea mono"
-                  data-testid="ext-manifest-json"
-                  [value]="manifestJsonText()"
-                  (input)="onManifestInput($event)"
-                ></textarea>
-              </label>
-
-              <label class="drawer-field">
-                <span class="es-meta">Worker Script (mainSource JS)</span>
-                <textarea
-                  class="code-textarea mono"
-                  data-testid="ext-source-js"
-                  [value]="workerJsText()"
-                  (input)="onJsInput($event)"
-                ></textarea>
-              </label>
-
-              <div class="drawer-actions">
-                <button
-                  type="button"
-                  class="es-ghost-link"
-                  data-testid="ext-prefill-template"
-                  (click)="prefillTemplate()"
-                >
-                  Prefill Example Template
-                </button>
-                <div class="head-actions">
-                  <app-tonal-button variant="ghost" (pressed)="drawerOpen.set(false)">Cancel</app-tonal-button>
-                  <app-tonal-button testId="ext-install-submit" (pressed)="installFromDrawer()">
-                    Install &amp; Activate
-                  </app-tonal-button>
-                </div>
-              </div>
-            </div>
-          }
-
-          <div class="ext-scroll" data-testid="ext-list">
-            @for (ext of extStore.extensions(); track ext.manifest.id) {
-              <div class="ext-row" [attr.data-testid]="'ext-row-' + ext.manifest.id">
-                <div class="ext-top">
-                  <div class="ext-title-wrap">
-                    <span class="ext-name">{{ ext.manifest.displayName }}</span>
-                    <span class="es-subline">{{ ext.manifest.id }} · v{{ ext.manifest.version }}</span>
-                    <app-status-dot [tone]="workerTone(ext.workerStatus)" [label]="ext.workerStatus" />
-                  </div>
-                  <div class="ext-actions">
-                    <app-tonal-button
-                      variant="ghost"
-                      [testId]="'ext-toggle-' + ext.manifest.id"
-                      (pressed)="toggleEnabled(ext)"
-                    >
-                      {{ ext.enabled ? 'Disable' : 'Enable' }}
-                    </app-tonal-button>
-                    <app-tonal-button
-                      variant="ghost"
-                      [testId]="'ext-uninstall-' + ext.manifest.id"
-                      (pressed)="extStore.uninstallExtension(ext.manifest.id)"
-                    >
-                      Uninstall
-                    </app-tonal-button>
-                  </div>
-                </div>
-
-                @if (ext.manifest.description) {
-                  <p class="es-meta ext-desc">{{ ext.manifest.description }}</p>
-                }
-                @if (ext.lastError) {
-                  <p class="error-text">{{ ext.lastError }}</p>
-                }
-
-                @if (commandsFor(ext).length > 0) {
-                  <div class="cmd-list">
-                    @for (cmd of commandsFor(ext); track cmd.command) {
-                      <div class="cmd-row">
-                        <div class="cmd-info">
-                          <span class="cmd-title">{{ cmd.title }}</span>
-                          <span class="es-subline">{{ cmd.command }}</span>
-                        </div>
-                        <app-tonal-button
-                          [testId]="'ext-run-' + cmd.command"
-                          [disabled]="!ext.enabled || ext.workerStatus !== 'active'"
-                          (pressed)="runCommand(cmd.command)"
-                        >
-                          Run
-                        </app-tonal-button>
-                      </div>
-                    }
-                  </div>
-                }
-
-                @for (panel of panelsFor(ext); track panel.id) {
-                  <pre class="panel-pre mono" [attr.data-testid]="'ext-panel-' + panel.id">{{ panel.title }}: {{ panel.stateJson }}</pre>
-                }
-              </div>
-            } @empty {
-              <div class="ext-empty" data-testid="ext-empty-state">
-                <p class="es-meta">
-                  No extensions installed. Use the buttons above to install a sandboxed Web Worker extension or load the example template.
-                </p>
-              </div>
-            }
-
-            @if (extStore.messages().length > 0) {
-              <div class="msg-box" data-testid="ext-messages">
-                <div class="msg-head">
-                  <span class="es-kicker">WORKER OUTPUT</span>
-                  <button type="button" class="es-ghost-link" (click)="extStore.clearMessages()">Clear</button>
-                </div>
-                @for (msg of extStore.messages(); track msg.id) {
-                  <div class="msg-line mono" [class.is-warn]="msg.tone === 'warning'">
-                    [{{ msg.extensionId }}] {{ msg.text }}
-                  </div>
-                }
-              </div>
-            }
-          </div>
-        </div>
-      </div>
-    }
-  `,
 })
 export class ExtensionsSheetComponent {
   public readonly open = input<boolean>(false);
@@ -227,20 +63,26 @@ export class ExtensionsSheetComponent {
   private readonly board = inject(BoardStore);
   private readonly prefs = inject(PreferencesStore);
 
+  protected readonly presets = QUICK_SCRIPT_PRESETS;
+  protected readonly apiDocs = RA8_SCRIPT_API_DOCS;
+  protected readonly activeTab = signal<'extensions' | 'quick-script'>('extensions');
+  protected readonly apiDocsOpen = signal<boolean>(false);
   protected readonly drawerOpen = signal<boolean>(false);
-  protected readonly manifestJsonText = signal<string>(buildStarterJsonSnippet());
+  protected readonly manifestJsonText = signal<string>(buildManifestJsonSnippet());
   protected readonly workerJsText = signal<string>(STARTER_EXTENSION_MANIFEST.mainSource);
   protected readonly drawerError = signal<string | null>(null);
+
+  protected readonly quickScriptName = signal<string>(QUICK_SCRIPT_PRESETS[0]!.suggestedName);
+  protected readonly quickScriptCode = signal<string>(QUICK_SCRIPT_PRESETS[0]!.code);
+  protected readonly quickRunning = signal<boolean>(false);
+  protected readonly quickOutput = signal<QuickOutputDisplay | null>(null);
 
   protected readonly rpcStatusSummary = computed<string>(() =>
     this.rpc.isConnected() ? this.rpc.capabilitiesSummary() : 'Offline (no daemon attached)'
   );
-
-  protected readonly boardPacksSummary = computed<string>(() => {
-    const custom = this.board.savedBoards().length;
-    return `${OFFICIAL_BOARD_PRESETS.length} official · ${custom} custom`;
-  });
-
+  protected readonly boardPacksSummary = computed<string>(
+    () => `${OFFICIAL_BOARD_PRESETS.length} official · ${this.board.savedBoards().length} custom`
+  );
   protected readonly toolchainSummary = computed<string>(() => {
     const p = this.prefs.prefs();
     return `${p.toolchainZigPath} · GDB :${p.toolchainGdbPort}`;
@@ -253,8 +95,67 @@ export class ExtensionsSheetComponent {
 
   protected prefillTemplate(): void {
     this.drawerError.set(null);
-    this.manifestJsonText.set(buildStarterJsonSnippet());
+    this.manifestJsonText.set(buildManifestJsonSnippet());
     this.workerJsText.set(STARTER_EXTENSION_MANIFEST.mainSource);
+  }
+
+  protected editExtension(ext: ExtensionViewState): void {
+    this.drawerError.set(null);
+    this.manifestJsonText.set(buildManifestJsonSnippet(ext.manifest));
+    this.workerJsText.set(ext.manifest.mainSource);
+    this.activeTab.set('extensions');
+    this.drawerOpen.set(true);
+  }
+
+  protected applyPreset(preset: QuickScriptPreset): void {
+    this.quickScriptName.set(preset.suggestedName);
+    this.quickScriptCode.set(preset.code);
+    this.quickOutput.set(null);
+  }
+
+  protected async runQuickScript(): Promise<void> {
+    if (this.quickRunning()) return;
+    this.drawerError.set(null);
+    this.quickRunning.set(true);
+    try {
+      const res = await this.extStore.runQuickScript(this.quickScriptCode());
+      const text = res.ok
+        ? JSON.stringify(res.result ?? null, null, 2)
+        : res.error || 'Script failed';
+      this.quickOutput.set({ ok: res.ok, text, durationMs: res.durationMs });
+    } finally {
+      this.quickRunning.set(false);
+    }
+  }
+
+  protected async saveQuickScriptAsExtension(): Promise<void> {
+    this.drawerError.set(null);
+    const slug = toSlug(this.quickScriptName());
+    const cmdId = `user.${slug}.run`;
+    const record = {
+      id: `user.${slug}`,
+      name: slug,
+      publisher: 'user',
+      displayName: this.quickScriptName().trim() || slug,
+      version: '0.1.0',
+      description: 'Saved from Quick Script runner.',
+      activationEvents: ['onStartupFinished'],
+      contributes: { commands: [{ command: cmdId, title: `Run ${slug}`, category: 'Scripts' }], keybindings: [], panels: [] },
+      mainSource: `async function activate() {\n  await ra8.commands.registerCommand('${cmdId}', async () => {\n${this.quickScriptCode()}\n  });\n}\n`,
+    };
+    const res = await this.extStore.installExtension(record, { enable: true });
+    if (!res.ok) {
+      this.drawerError.set((res.errors ?? ['Save failed']).join('; '));
+      return;
+    }
+    this.activeTab.set('extensions');
+  }
+
+  protected onQuickScriptKeyDown(event: KeyboardEvent): void {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      void this.runQuickScript();
+    }
   }
 
   protected async loadExampleTemplate(): Promise<void> {
@@ -277,9 +178,7 @@ export class ExtensionsSheetComponent {
     }
     const record = { ...(parsed as Record<string, unknown>) };
     const js = this.workerJsText().trim();
-    if (js.length > 0) {
-      record['mainSource'] = js;
-    }
+    if (js.length > 0) record['mainSource'] = js;
     const res = await this.extStore.installExtension(record, { enable: true });
     if (!res.ok) {
       this.drawerError.set((res.errors ?? ['Extension installation failed']).join('; '));
@@ -289,11 +188,8 @@ export class ExtensionsSheetComponent {
   }
 
   protected toggleEnabled(ext: ExtensionViewState): void {
-    if (ext.enabled) {
-      this.extStore.disableExtension(ext.manifest.id);
-    } else {
-      void this.extStore.enableExtension(ext.manifest.id);
-    }
+    if (ext.enabled) this.extStore.disableExtension(ext.manifest.id);
+    else void this.extStore.enableExtension(ext.manifest.id);
   }
 
   protected runCommand(commandId: string): void {
@@ -301,9 +197,11 @@ export class ExtensionsSheetComponent {
   }
 
   protected commandsFor(ext: ExtensionViewState): CommandDisplay[] {
+    const kbMap = new Map(ext.manifest.contributes.keybindings.map((kb) => [kb.command, kb.key]));
     const out: CommandDisplay[] = ext.manifest.contributes.commands.map((c) => ({
       command: c.command,
       title: c.title,
+      keybinding: kbMap.get(c.command),
     }));
     const seen = new Set(out.map((c) => c.command));
     for (const dyn of ext.registeredWorkerCommands) {
@@ -317,7 +215,7 @@ export class ExtensionsSheetComponent {
     for (const panel of ext.manifest.contributes.panels) {
       const state = ext.panelStates[panel.id];
       if (state !== undefined) {
-        out.push({ id: panel.id, title: panel.title, stateJson: JSON.stringify(state) });
+        out.push({ id: panel.id, title: panel.title, stateJson: JSON.stringify(state, null, 2) });
       }
     }
     return out;
@@ -330,13 +228,16 @@ export class ExtensionsSheetComponent {
     return 'muted';
   }
 
-  protected onManifestInput(event: Event): void {
-    const target = event.target;
-    if (target instanceof HTMLTextAreaElement) this.manifestJsonText.set(target.value);
+  protected onManifestInput(e: Event): void {
+    if (e.target instanceof HTMLTextAreaElement) this.manifestJsonText.set(e.target.value);
   }
-
-  protected onJsInput(event: Event): void {
-    const target = event.target;
-    if (target instanceof HTMLTextAreaElement) this.workerJsText.set(target.value);
+  protected onJsInput(e: Event): void {
+    if (e.target instanceof HTMLTextAreaElement) this.workerJsText.set(e.target.value);
+  }
+  protected onQuickScriptInput(e: Event): void {
+    if (e.target instanceof HTMLTextAreaElement) this.quickScriptCode.set(e.target.value);
+  }
+  protected onQuickScriptNameInput(e: Event): void {
+    if (e.target instanceof HTMLInputElement) this.quickScriptName.set(e.target.value);
   }
 }

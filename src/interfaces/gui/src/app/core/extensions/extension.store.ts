@@ -4,10 +4,11 @@
  */
 
 import { EnvironmentInjector, Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
-import { Core } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../rpc/rpc-connection.store';
-import type { DebugStore } from '../stores/debug.store';
+import { ConsoleStore } from '../stores/console.store';
 import { ExecutionStore } from '../stores/execution.store';
+import { createExtensionHostAdapter } from './extension-host-adapter';
+import { type QuickScriptResult, executeQuickScriptInWorker } from './extension-quick-script';
 import {
   type ExtensionManifest,
   parseExtensionManifestJson,
@@ -25,11 +26,7 @@ import {
   loadStoredExtensions,
   saveStoredExtensions,
 } from './extension-storage';
-import type {
-  ExtensionHostAdapter,
-  ExtensionWorkerBridge,
-  WorkerFactory,
-} from './worker-host';
+import type { ExtensionWorkerBridge, WorkerFactory } from './worker-host';
 
 export type {
   ContributedCommandEntry,
@@ -40,12 +37,14 @@ export type {
   ExtensionWorkerStatus,
   InstallExtensionResult,
   InstalledExtensionRecord,
+  QuickScriptResult,
 };
 
 @Injectable({ providedIn: 'root' })
 export class ExtensionStore implements OnDestroy {
   private readonly rpc = inject(RpcConnectionStore);
   private readonly execution = inject(ExecutionStore);
+  private readonly consoleStore = inject(ConsoleStore);
   private readonly injector = inject(EnvironmentInjector);
 
   private readonly bridges = new Map<string, ExtensionWorkerBridge>();
@@ -65,9 +64,15 @@ export class ExtensionStore implements OnDestroy {
     for (const ext of this.extensions()) {
       if (!ext.enabled) continue;
       const seen = new Set<string>();
+      const kbByCmd = new Map(ext.manifest.contributes.keybindings.map((kb) => [kb.command, kb.key]));
       for (const cmd of ext.manifest.contributes.commands) {
         seen.add(cmd.command);
-        out.push({ ...cmd, extensionId: ext.manifest.id, extensionName: ext.manifest.displayName });
+        out.push({
+          ...cmd,
+          extensionId: ext.manifest.id,
+          extensionName: ext.manifest.displayName,
+          keybinding: kbByCmd.get(cmd.command),
+        });
       }
       for (const dynamicCmd of ext.registeredWorkerCommands) {
         if (!seen.has(dynamicCmd)) {
@@ -220,6 +225,18 @@ export class ExtensionStore implements OnDestroy {
     }
   }
 
+  /** Executes an ephemeral quick JS script inside an isolated Blob Web Worker with the full `ra8.*` API. */
+  public async runQuickScript(source: string): Promise<QuickScriptResult> {
+    const adapter = await this.buildAdapter('ra8.quick-script', false);
+    return executeQuickScriptInWorker({
+      source,
+      adapter,
+      workerFactory: this.workerFactory,
+      timeoutMs: this.rpcTimeoutMs,
+      onError: (msg) => this.lastError.set(msg),
+    });
+  }
+
   /** Clears recorded extension window messages. */
   public clearMessages(): void {
     this.messages.set([]);
@@ -242,17 +259,11 @@ export class ExtensionStore implements OnDestroy {
     this.stopBridge(manifest.id);
     this.updateExtension(manifest.id, (ext) => ({ ...ext, workerStatus: 'activating', lastError: null }));
 
-    const [{ ExtensionWorkerBridge }, { DebugStore }] = await Promise.all([
+    const [{ ExtensionWorkerBridge }, adapter] = await Promise.all([
       import('./worker-host'),
-      import('../stores/debug.store'),
+      this.buildAdapter(manifest.id, true),
     ]);
-    const debug = this.injector.get(DebugStore);
-    const bridge = new ExtensionWorkerBridge({
-      manifest,
-      adapter: this.createHostAdapter(manifest.id, debug),
-      workerFactory: this.workerFactory,
-      timeoutMs: this.rpcTimeoutMs,
-    });
+    const bridge = new ExtensionWorkerBridge({ manifest, adapter, workerFactory: this.workerFactory, timeoutMs: this.rpcTimeoutMs });
     this.bridges.set(manifest.id, bridge);
 
     try {
@@ -278,55 +289,37 @@ export class ExtensionStore implements OnDestroy {
     }
   }
 
-  private createHostAdapter(extensionId: string, debug: DebugStore): ExtensionHostAdapter {
-    return {
-      onRegisterCommand: (command) => {
-        this.updateExtension(extensionId, (ext) => ({
-          ...ext,
-          registeredWorkerCommands: Array.from(new Set([...ext.registeredWorkerCommands, command])),
-        }));
+  private async buildAdapter(extensionId: string, persistent: boolean) {
+    const { DebugStore } = await import('../stores/debug.store');
+    return createExtensionHostAdapter({
+      extensionId,
+      rpc: this.rpc,
+      execution: this.execution,
+      debug: this.injector.get(DebugStore),
+      consoleStore: this.consoleStore,
+      onRegisterCommand: (cmd) => {
+        if (persistent) {
+          this.updateExtension(extensionId, (e) => ({
+            ...e, registeredWorkerCommands: Array.from(new Set([...e.registeredWorkerCommands, cmd])),
+          }));
+        }
       },
-      onExecuteCommand: async (command, args) => {
-        const owns = this.extensions().some(
-          (ext) => ext.enabled && ext.registeredWorkerCommands.includes(command)
-        );
-        if (owns) return this.executeContributedCommand(command, args);
-        return this.externalCommandExecutor ? this.externalCommandExecutor(command, args) : null;
+      onExecuteCommand: async (cmd, args) => {
+        const owns = persistent && this.extensions().some((e) => e.enabled && e.registeredWorkerCommands.includes(cmd));
+        if (owns) return this.executeContributedCommand(cmd, args);
+        return this.externalCommandExecutor ? this.externalCommandExecutor(cmd, args) : null;
       },
-      showInformationMessage: (text) => this.recordMessage(extensionId, 'info', text),
-      showWarningMessage: (text) => this.recordMessage(extensionId, 'warning', text),
-      getExecutionState: () => ({
-        connected: this.rpc.isConnected(),
-        executionStatus: this.execution.executionStatus(),
-        activeCore: this.execution.activeCore(),
-        cpu1Attached: this.execution.cpu1Attached(),
-        virtualTimeNs: this.execution.virtualTimeNs().toString(),
-      }),
-      readRegisters: async (core) => {
-        const cached = core === Core.Cpu1 ? debug.cpu1Registers() : debug.cpu0Registers();
-        if (Object.keys(cached).length > 0) return { ...cached };
-        const client = this.rpc.activeClient;
-        if (!client) return {};
-        return client.readExtendedRegisters(core === Core.Cpu1 ? Core.Cpu1 : Core.Cpu0);
-      },
-      readMemory: async (core, address, length) => {
-        const client = this.rpc.activeClient;
-        if (!client) return [];
-        const targetCore = core === Core.Cpu1 ? Core.Cpu1 : Core.Cpu0;
-        const bytes = await client.readMemory(targetCore, address, length);
-        return Array.from(bytes);
-      },
+      showMessage: (tone, text) => this.recordMessage(extensionId, tone, text),
       postPanelState: (panelId, state) => {
-        this.updateExtension(extensionId, (ext) => ({
-          ...ext,
-          panelStates: { ...ext.panelStates, [panelId]: state },
-        }));
+        if (persistent) {
+          this.updateExtension(extensionId, (e) => ({ ...e, panelStates: { ...e.panelStates, [panelId]: state } }));
+        }
       },
       onRuntimeError: (detail) => {
-        this.updateExtension(extensionId, (ext) => ({ ...ext, workerStatus: 'error', lastError: detail }));
+        if (persistent) this.updateExtension(extensionId, (e) => ({ ...e, workerStatus: 'error', lastError: detail }));
         this.lastError.set(detail);
       },
-    };
+    });
   }
 
   private recordMessage(extensionId: string, tone: 'info' | 'warning', text: string): void {

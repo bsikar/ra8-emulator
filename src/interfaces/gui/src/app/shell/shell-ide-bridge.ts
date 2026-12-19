@@ -9,6 +9,7 @@ import type { RecentElfStore } from '../core/stores/recent-elf.store';
 import type { RemoteHostsStore } from '../core/stores/remote-hosts.store';
 import type { WorkspaceEditorStore } from '../core/stores/workspace-editor.store';
 import type { WorkspaceStore } from '../core/stores/workspace.store';
+import { filterWorkspaceSearchResult, isHiddenToolPath } from '../features/editor/workspace-tree-helpers';
 import type { VimStore } from '../core/vim/vim.store';
 import type { CommandModeStore } from './command-mode.store';
 
@@ -91,7 +92,7 @@ function collectWorkspaceFileCandidates(deps: ShellBridgeDeps): SearchCandidate[
   if (!editor || !deps.workspace.hasWorkspaceCap()) return [];
   const out: SearchCandidate[] = [];
   for (const node of editor.treeEntries()) {
-    if (node.kind === 'directory') continue;
+    if (node.kind === 'directory' || isHiddenToolPath(node.path)) continue;
     out.push({
       id: `ws-file:${node.path}`,
       category: 'files',
@@ -114,7 +115,7 @@ function createWorkspaceSearchRunner(deps: ShellBridgeDeps) {
     search: async ({ query, regex, caseInsensitive }: { query: string; regex: boolean; caseInsensitive: boolean }) => {
       const client = deps.rpc.activeClient;
       if (!client || !deps.workspace.hasWorkspaceCap()) return null;
-      return client.workspaceSearch({
+      const res = await client.workspaceSearch({
         path: '',
         query,
         regex,
@@ -122,6 +123,7 @@ function createWorkspaceSearchRunner(deps: ShellBridgeDeps) {
         maxResults: 100,
         maxFiles: 40,
       });
+      return res ? filterWorkspaceSearchResult(res) : null;
     },
     openMatch: async (path: string, line: number) => {
       if (deps.workspaceEditor) {
@@ -217,6 +219,25 @@ export function registerShellSearchProviders(deps: ShellBridgeDeps): () => void 
   ];
 
   registerShellJumpHandlers(deps);
+  if (typeof window !== 'undefined') {
+    const onCaptureKeyDown = (event: KeyboardEvent): void => {
+      if (deps.cmdMode.hasOpenOverlay()) {
+        deps.searchEverywhere.resetDoubleShift();
+        return;
+      }
+      deps.searchEverywhere.handleWindowKeyDown(event);
+    };
+    const onCaptureKeyUp = (event: KeyboardEvent): void => {
+      if (deps.searchEverywhere.open() || deps.cmdMode.hasOpenOverlay()) return;
+      deps.searchEverywhere.handleWindowKeyUp(event);
+    };
+    window.addEventListener('keydown', onCaptureKeyDown, true);
+    window.addEventListener('keyup', onCaptureKeyUp, true);
+    unsubs.push(
+      () => window.removeEventListener('keydown', onCaptureKeyDown, true),
+      () => window.removeEventListener('keyup', onCaptureKeyUp, true)
+    );
+  }
   return () => {
     for (const unsub of unsubs) unsub();
   };

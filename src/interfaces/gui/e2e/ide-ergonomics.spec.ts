@@ -215,7 +215,7 @@ test.describe('IDE Ergonomics: Shift+Shift, Vim, and Web Worker Extensions', () 
     await expect(page.getByTestId('ext-row-acme.ping-probe')).toContainText('active', { timeout: 10_000 });
     await page.getByTestId('ext-run-acme.ping').click();
     await expect(page.getByTestId('ext-messages')).toContainText('Worker Ping OK', { timeout: 10_000 });
-    await expect(page.getByTestId('ext-panel-acme.ping.panel')).toContainText('"status":"ok"');
+    await expect(page.getByTestId('ext-panel-acme.ping.panel')).toContainText(/"status":\s*"ok"/);
 
     for (const vp of [
       { width: 1440, height: 900 },

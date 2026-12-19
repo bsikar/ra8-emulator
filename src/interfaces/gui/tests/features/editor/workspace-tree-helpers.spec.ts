@@ -1,10 +1,13 @@
-import { WorkspaceEntryKind, type WorkspaceTreeNode } from 'ra8-rpc-client';
+import { WorkspaceEntryKind, type WorkspaceSearchResult, type WorkspaceTreeNode } from 'ra8-rpc-client';
 import { describe, expect, it } from 'vitest';
+import { buildWorkspaceTextSearchItems } from '../../../src/app/core/search/search-everywhere-helpers';
 import type { EditorTab } from '../../../src/app/features/editor/workspace-editor-io';
 import {
   ancestorsOf,
   buildBreadcrumbSegments,
   buildVisibleTreeRows,
+  filterWorkspaceSearchResult,
+  isHiddenToolPath,
   joinWorkspacePath,
   parentDirOf,
   pruneExpandedDirsOnDelete,
@@ -91,5 +94,38 @@ describe('workspace-tree-helpers', () => {
     expect(pruned.has('lib/drivers')).toBe(false);
     expect(pruned.has('lib/drivers/sub')).toBe(false);
     expect(pruned.has('lib')).toBe(true);
+  });
+
+  it('filters hidden tool and VCS directories from paths and search results', () => {
+    expect(isHiddenToolPath('.ra8-history/0001.bin')).toBe(true);
+    expect(isHiddenToolPath('sub\\.ra8-builds\\out.elf')).toBe(true);
+    expect(isHiddenToolPath('.zig-cache/o/abc')).toBe(true);
+    expect(isHiddenToolPath('.git/HEAD')).toBe(true);
+    expect(isHiddenToolPath('node_modules/pkg/index.js')).toBe(true);
+    expect(isHiddenToolPath('src/main.zig')).toBe(false);
+
+    const raw: WorkspaceSearchResult = {
+      truncated: false,
+      searchedFiles: 5,
+      skippedBinary: 0,
+      fileCount: 5,
+      matchCount: 5,
+      resultsJson: '[]',
+      results: [
+        { path: '.ra8-history/0001.log', matches: [{ line: 1, column: 1, length: 4, preview: 'main history' }] },
+        { path: '.ra8-builds/log.txt', matches: [{ line: 1, column: 1, length: 4, preview: 'main build' }] },
+        { path: '.zig-cache/cache.txt', matches: [{ line: 1, column: 1, length: 4, preview: 'main cache' }] },
+        { path: '.git/config', matches: [{ line: 1, column: 1, length: 4, preview: 'main branch' }] },
+        { path: 'src/main.zig', matches: [{ line: 3, column: 5, length: 4, preview: 'pub fn main() void' }] },
+      ],
+    };
+
+    const filtered = filterWorkspaceSearchResult(raw);
+    expect(filtered.fileCount).toBe(1);
+    expect(filtered.matchCount).toBe(1);
+    expect(filtered.results.map((r) => r.path)).toEqual(['src/main.zig']);
+
+    const items = buildWorkspaceTextSearchItems(raw, 'main', { regex: false, caseSensitive: false }, () => {});
+    expect(items.map((i) => i.path)).toEqual(['src/main.zig']);
   });
 });

@@ -115,6 +115,44 @@ pub extern "kernel32" fn SetInformationJobObject(
 pub extern "kernel32" fn TerminateJobObject(job: HANDLE, code: DWORD) callconv(.winapi) BOOL;
 pub extern "kernel32" fn GetComputerNameW(name: [*]u16, length: *DWORD) callconv(.winapi) BOOL;
 
+pub const HPCON = HANDLE;
+pub const HRESULT = i32;
+pub const COORD = extern struct { X: i16, Y: i16 };
+pub const STARTUPINFOEXW = extern struct {
+    StartupInfo: windows.STARTUPINFOW,
+    lpAttributeList: ?*anyopaque,
+};
+pub const extended_startupinfo_present: DWORD = 0x0008_0000;
+pub const proc_thread_attribute_pseudoconsole: usize = 0x0002_0016;
+pub const still_active: DWORD = 259;
+
+pub extern "kernel32" fn CreatePseudoConsole(
+    size: COORD,
+    hInput: HANDLE,
+    hOutput: HANDLE,
+    dwFlags: DWORD,
+    phPC: *HPCON,
+) callconv(.winapi) HRESULT;
+pub extern "kernel32" fn ResizePseudoConsole(hPC: HPCON, size: COORD) callconv(.winapi) HRESULT;
+pub extern "kernel32" fn ClosePseudoConsole(hPC: HPCON) callconv(.winapi) void;
+pub extern "kernel32" fn InitializeProcThreadAttributeList(
+    lpAttributeList: ?*anyopaque,
+    dwAttributeCount: DWORD,
+    dwFlags: DWORD,
+    lpSize: *usize,
+) callconv(.winapi) BOOL;
+pub extern "kernel32" fn UpdateProcThreadAttribute(
+    lpAttributeList: *anyopaque,
+    dwFlags: DWORD,
+    Attribute: usize,
+    lpValue: ?*anyopaque,
+    cbSize: usize,
+    lpPreviousValue: ?*anyopaque,
+    lpReturnSize: ?*usize,
+) callconv(.winapi) BOOL;
+pub extern "kernel32" fn DeleteProcThreadAttributeList(lpAttributeList: *anyopaque) callconv(.winapi) void;
+pub extern "kernel32" fn GetExitCodeProcess(hProcess: HANDLE, lpExitCode: *DWORD) callconv(.winapi) BOOL;
+
 /// Win32 JOBOBJECT_EXTENDED_LIMIT_INFORMATION (information class 9).
 pub const JobLimits = extern struct {
     basic: extern struct {
