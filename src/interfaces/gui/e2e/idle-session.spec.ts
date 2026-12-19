@@ -37,7 +37,7 @@ test('idle backend accepts browser firmware, closes, and loads again without res
       await expect(pc).not.toHaveText(initial);
       if (attempt === 1) {
         await page.getByTestId('topbar-run-toggle').click();
-        await expect(page.getByTestId('topbar-run-toggle')).toHaveText('Pause');
+        await expect(page.getByTestId('topbar-run-toggle')).toHaveAttribute('aria-label', 'Pause');
       }
       await page.getByTestId('debug-close-session-btn').click();
       await expect(page.getByText('No firmware loaded', { exact: true })).toBeVisible();

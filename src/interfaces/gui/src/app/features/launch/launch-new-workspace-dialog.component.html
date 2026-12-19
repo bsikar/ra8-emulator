@@ -30,7 +30,7 @@
             />
             <button
               type="button"
-              class="es-ghost-link"
+              class="mini-btn"
               data-testid="new-ws-create-board-btn"
               (click)="openNewBoardComposer()"
             >
@@ -38,7 +38,7 @@
             </button>
             <button
               type="button"
-              class="es-ghost-link"
+              class="mini-btn"
               data-testid="new-ws-import-board-btn"
               (click)="importBoardFile()"
             >
@@ -65,7 +65,7 @@
               </button>
 
               <div class="preset-actions">
-                <span class="es-meta">{{ preset.partNumber === 'CUSTOM' ? 'Custom' : 'Default' }}</span>
+                <span class="es-meta">{{ preset.partNumber === 'CUSTOM' ? 'Custom' : 'Built-in' }}</span>
                 <button
                   type="button"
                   class="mini-btn"

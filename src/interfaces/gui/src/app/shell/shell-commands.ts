@@ -54,7 +54,7 @@ export function buildShellCommandActions(
 
     // Edit menu
     { id: 'find-in-workspace', label: 'Find in Workspace...', category: 'navigation', menu: 'edit', shortcut: { mod: true, shift: true, key: 'f' }, run: () => (deps.openFindInWorkspace ? deps.openFindInWorkspace() : deps.openSearchEverywhere()) },
-    { id: 'open-search', label: 'Search Everywhere (Shift+Shift)', category: 'navigation', menu: 'edit', shortcut: { mod: true, key: 'p' }, run: () => deps.openSearchEverywhere() },
+    { id: 'open-search', label: 'Search Everywhere', category: 'navigation', menu: 'edit', shortcut: { mod: true, key: 'p' }, run: () => deps.openSearchEverywhere() },
     { id: 'toggle-vim', label: 'Toggle Vim Keybindings', category: 'session', menu: 'edit', run: () => deps.toggleVim() },
 
     // View menu
@@ -68,13 +68,13 @@ export function buildShellCommandActions(
     { id: 'nav-rewind', label: 'Go to Rewind', category: 'navigation', menu: 'view', shortcut: { key: '4' }, run: () => deps.navigateByUrl('/rewind') },
     { id: 'nav-profile', label: 'Go to Profile', category: 'navigation', menu: 'view', shortcut: { key: '5' }, run: () => deps.navigateByUrl('/profile') },
     { id: 'open-extensions', label: 'Extensions & Capabilities', category: 'extensions', menu: 'view', shortcut: { mod: true, shift: true, key: 'x' }, run: () => deps.openExtensions() },
-    { id: 'nav-fullscreen', label: 'Full Screen', category: 'navigation', menu: 'view', shortcut: { key: 'F11' }, run: () => deps.toggleFullScreen() },
+    { id: 'nav-fullscreen', label: 'Full Screen', category: 'navigation', menu: 'view', shortcut: { mod: true, alt: true, key: 'f' }, run: () => deps.toggleFullScreen() },
 
     // Run menu
     { id: 'exec-run', label: 'Continue / Pause', category: 'execution', menu: 'run', shortcut: { key: 'F5' }, isEnabled: (c) => canExecute(c), run: () => deps.toggleRunPause() },
     { id: 'exec-over', label: 'Step Over', category: 'execution', menu: 'run', shortcut: { key: 'F10' }, isEnabled: (c) => canExecute(c) && !c.running, run: () => deps.stepOver() },
-    { id: 'exec-into', label: 'Step Into', category: 'execution', menu: 'run', shortcut: { shift: true, key: 'F11' }, isEnabled: (c) => canExecute(c) && !c.running, run: () => deps.stepInto() },
-    { id: 'exec-out', label: 'Step Out', category: 'execution', menu: 'run', isEnabled: (c) => canExecute(c) && !c.running, run: () => deps.stepOut?.() },
+    { id: 'exec-into', label: 'Step Into', category: 'execution', menu: 'run', shortcut: { key: 'F11' }, isEnabled: (c) => canExecute(c) && !c.running, run: () => deps.stepInto() },
+    { id: 'exec-out', label: 'Step Out', category: 'execution', menu: 'run', shortcut: { shift: true, key: 'F11' }, isEnabled: (c) => canExecute(c) && !c.running, run: () => deps.stepOut?.() },
     { id: 'exec-reset', label: 'Reset Target', category: 'execution', menu: 'run', isEnabled: (c) => canExecute(c), run: () => deps.resetTarget?.() },
 
     // Terminal & Help menus

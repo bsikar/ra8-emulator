@@ -42,7 +42,7 @@
             </div>
             <div class="pref-row">
               <div><div class="pref-label">Sandboxed Extensions ({{ extStore.extensions().length }})</div><div class="es-meta">Isolated Web Worker plugins and contributed commands</div></div>
-              <app-tonal-button variant="ghost" testId="settings-open-extensions" (pressed)="openExtensions.emit()">Manage Extensions</app-tonal-button>
+              <app-tonal-button testId="settings-open-extensions" (pressed)="openExtensions.emit()">Manage Extensions</app-tonal-button>
             </div>
           }
 
@@ -140,7 +140,7 @@
                 <span class="pref-label">Code &amp; Console Font Size</span>
                 <select class="ctrl-select" data-testid="settings-font-size" [value]="prefsStore.prefs().codeFontSizePx" (change)="onFontSizeChange($event)">
                   @for (sz of fontSizes; track sz) {
-                    <option [value]="sz">{{ sz }} px</option>
+                    <option [value]="sz" [selected]="prefsStore.prefs().codeFontSizePx === sz">{{ sz }} px</option>
                   }
                 </select>
               </label>
@@ -153,15 +153,15 @@
 
           @case ('recording') {
             <div class="pane-head">
-              <div><app-section-kicker label="DETERMINISTIC HISTORY &amp; COW CHECKPOINTS" /><h2 class="pane-title">Session Recording</h2></div>
+              <div><app-section-kicker label="HISTORY &amp; CHECKPOINTS" /><h2 class="pane-title">Session Recording</h2></div>
               <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">✕</button>
             </div>
             <div class="pref-row">
-              <div><div class="pref-label">Checkpoint Cadence</div><div class="es-meta">Closed deterministic rounds between sparse deterministic checkpoints</div></div>
+              <div><div class="pref-label">Checkpoint Cadence</div><div class="es-meta">Rounds between sparse history checkpoints</div></div>
               <select class="ctrl-select" aria-label="Checkpoint cadence" [value]="prefsStore.prefs().checkpointEveryRounds" (change)="onCheckpointCadenceChange($event)">
-                <option [value]="16">16 rounds</option>
-                <option [value]="64">64 rounds (Default)</option>
-                <option [value]="128">128 rounds</option>
+                <option value="16" [selected]="prefsStore.prefs().checkpointEveryRounds === 16">16 rounds</option>
+                <option value="64" [selected]="prefsStore.prefs().checkpointEveryRounds === 64">64 rounds (Default)</option>
+                <option value="128" [selected]="prefsStore.prefs().checkpointEveryRounds === 128">128 rounds</option>
               </select>
             </div>
             <div class="pref-row">
@@ -208,9 +208,9 @@
             </div>
             <div class="probe-list-head">
               <app-section-kicker label="DETECTED &amp; SAVED PROBES" />
-              <button type="button" class="es-ghost-link" data-testid="settings-rescan-probes" [disabled]="prefsStore.probeScanBusy()" (click)="prefsStore.rescanProbes()">
+              <app-tonal-button testId="settings-rescan-probes" [disabled]="prefsStore.probeScanBusy()" (pressed)="prefsStore.rescanProbes()">
                 {{ prefsStore.probeScanBusy() ? 'Scanning...' : 'Rescan Probes' }}
-              </button>
+              </app-tonal-button>
             </div>
             <div class="probe-box" data-testid="settings-probes-list">
               @if (prefsStore.detectedProbes().length > 0) {
@@ -242,7 +242,7 @@
             } @empty {
               <p class="es-meta empty-note">No saved remote host profiles yet.</p>
             }
-            <div><app-tonal-button variant="ghost" (pressed)="openHostsManager()">Open Connect &amp; Host Manager</app-tonal-button></div>
+            <div><app-tonal-button (pressed)="openHostsManager()">Open Connect &amp; Host Manager</app-tonal-button></div>
           }
 
           @case ('toolchains') {
@@ -258,9 +258,9 @@
               <span class="pref-label">Default GDB RSP Port</span>
               <input type="number" class="line-field mono" aria-label="Default GDB port" [value]="prefsStore.prefs().toolchainGdbPort" (input)="onGdbPortInput($event)" />
             </div>
-            <div class="pref-row"><span class="es-meta">Execution (Continue / Over / Into / Out)</span><span class="mono">F5 · F10 · F11 · Shift+F11</span></div>
-            <div class="pref-row"><span class="es-meta">Full Screen</span><span class="mono">Ctrl+Cmd+F</span></div>
-            <div class="pref-row"><span class="es-meta">Command Mode / Search Everywhere</span><span class="mono">Ctrl/Cmd+K · Shift+Shift</span></div>
+            <div class="pref-row"><span class="pref-label">Execution (Continue / Over / Into / Out)</span><span class="mono">F5 · F10 · F11 · Shift+F11</span></div>
+            <div class="pref-row"><span class="pref-label">Full Screen</span><span class="mono">Ctrl/Cmd+Alt+F</span></div>
+            <div class="pref-row"><span class="pref-label">Command Mode / Search Everywhere</span><span class="mono">Ctrl/Cmd+K · Ctrl/Cmd+P</span></div>
           }
         }
 

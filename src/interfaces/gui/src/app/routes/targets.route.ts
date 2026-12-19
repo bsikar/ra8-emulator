@@ -134,7 +134,7 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
       .targets-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
       .target-card, .flash-card, .notice-card {
         border: 1px solid var(--es-border); border-radius: var(--es-radius-md);
-        background: var(--es-surface); padding: 14px; display: flex; flex-direction: column; gap: 10px;
+        background: var(--es-container); padding: 14px; display: flex; flex-direction: column; gap: 10px;
       }
       .target-card.is-selected { border-color: var(--es-signal-cursor); }
       .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }

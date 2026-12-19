@@ -66,6 +66,7 @@ import { CommandModeStore, type ResolvedCommand } from './command-mode.store';
   styles: [
     `
       .palette-backdrop {
+        box-sizing: border-box;
         position: fixed;
         inset: 0;
         background: rgba(11, 14, 21, 0.72);
@@ -73,12 +74,13 @@ import { CommandModeStore, type ResolvedCommand } from './command-mode.store';
         display: flex;
         justify-content: center;
         align-items: flex-start;
-        padding: clamp(12px, 6dvh, 76px) 12px 12px;
+        padding: clamp(32px, 8dvh, 76px) 12px 24px;
         z-index: 70;
       }
       .palette-sheet {
+        box-sizing: border-box;
         width: min(560px, calc(100vw - 24px));
-        max-height: 100%;
+        max-height: min(520px, calc(100dvh - 96px));
         overflow: hidden;
         background: var(--es-container);
         border: 1px solid var(--es-border);

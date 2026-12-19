@@ -57,7 +57,7 @@ test.describe('Quick ELF Switching, Viewport Drop, Open Recent, and Reload', () 
     await expect(page).toHaveURL(/\/debug$/, { timeout: 10_000 });
     await expect(page).toHaveTitle('blink.ra8app — RA8 Emulator');
     await expect(page.locator('[data-reg="pc"]')).toContainText(/0x[0-9a-f]{8}/, { timeout: 10_000 });
-    await expect(page.getByTestId('topbar-run-toggle')).toHaveText('Continue');
+    await expect(page.getByTestId('topbar-run-toggle')).toHaveAttribute('aria-label', 'Continue');
 
     await page.getByTestId('topbar-menu-btn').click();
     await page.getByTestId('menu-file').click();
@@ -74,7 +74,7 @@ test.describe('Quick ELF Switching, Viewport Drop, Open Recent, and Reload', () 
 
     await expect(page.getByTestId('statusbar-connection-btn')).toContainText('127.0.0.1', { timeout: 10_000 });
     await expect(page.locator('[data-reg="pc"]')).toContainText(/0x[0-9a-f]{8}/, { timeout: 10_000 });
-    await expect(page.getByTestId('topbar-run-toggle')).toHaveText('Continue');
+    await expect(page.getByTestId('topbar-run-toggle')).toHaveAttribute('aria-label', 'Continue');
   });
 
   test('Reload ELF via Ctrl+R re-reads rebuilt workspace ELF at reset and relocates symbol breakpoints', async ({ page }) => {
@@ -97,7 +97,7 @@ test.describe('Quick ELF Switching, Viewport Drop, Open Recent, and Reload', () 
     const pcRow = page.locator('[data-reg="pc"]');
     await expect(pcRow).toContainText(/0x[0-9a-f]{8}/, { timeout: 10_000 });
     const uartResetPc = await pcRow.innerText();
-    await expect(page.getByTestId('topbar-run-toggle')).toHaveText('Continue');
+    await expect(page.getByTestId('topbar-run-toggle')).toHaveAttribute('aria-label', 'Continue');
 
     await page.getByTestId('debug-jump-input').fill('main');
     await page.getByTestId('debug-add-break-btn').click();
@@ -120,7 +120,7 @@ test.describe('Quick ELF Switching, Viewport Drop, Open Recent, and Reload', () 
     await expect(page.getByText(/Reloaded firmware\.elf at reset/)).toBeVisible({ timeout: 10_000 });
     await expect(bpItems).toHaveCount(1, { timeout: 10_000 });
     await expect(bpItems.first()).toContainText('main');
-    await expect(page.getByTestId('topbar-run-toggle')).toHaveText('Continue');
+    await expect(page.getByTestId('topbar-run-toggle')).toHaveAttribute('aria-label', 'Continue');
     await expect(pcRow).not.toHaveText(uartResetPc, { timeout: 10_000 });
 
     await page.getByTestId('topbar-run-toggle').click();

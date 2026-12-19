@@ -64,7 +64,7 @@ import { SectionKickerComponent } from '../../shared/ui/section-kicker.component
           (click)="onToggleProfiling()"
         >
           <span>Live Folded Profiling</span>
-          <span class="mono pill" [class.is-on]="profile.profilingEnabled()">
+          <span class="mono pill" data-allow-11px [class.is-on]="profile.profilingEnabled()">
             {{ profile.profilingEnabled() ? 'ON' : 'OFF' }}
           </span>
         </button>
@@ -97,8 +97,8 @@ import { SectionKickerComponent } from '../../shared/ui/section-kicker.component
         app-region: no-drag;
         border: 1px solid var(--es-border);
         border-radius: var(--es-radius-md);
-        background: var(--es-surface);
-        box-shadow: var(--es-shadow-popover, 0 12px 28px rgba(0, 0, 0, 0.35));
+        background: var(--es-container);
+        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
         padding: 10px;
         display: flex;
         flex-direction: column;
@@ -115,7 +115,7 @@ import { SectionKickerComponent } from '../../shared/ui/section-kicker.component
       .rc-item:hover, .rc-toggle:hover:not(:disabled), .rc-link:hover { background: var(--es-interactive); }
       .rc-item.is-active { border-color: var(--es-signal-cursor); background: var(--es-interactive); }
       .rc-row { display: flex; justify-content: space-between; padding: 2px 8px; font-size: 12px; color: var(--es-text-secondary); }
-      .pill { font-size: 10px; padding: 1px 6px; border-radius: var(--es-radius-full); background: var(--es-chrome-deep); color: var(--es-text-muted); }
+      .pill { font-size: 11px; padding: 1px 6px; border-radius: var(--es-radius-full); background: var(--es-chrome-deep); color: var(--es-text-muted); }
       .pill.is-on { color: var(--es-signal-cursor); }
       .rc-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
       .rc-actions { border-top: 1px solid var(--es-divider); padding-top: 8px; display: flex; flex-direction: column; gap: 2px; }

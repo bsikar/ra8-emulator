@@ -188,7 +188,7 @@
   align-items: center;
   gap: 6px;
   height: 26px;
-  max-width: 240px;
+  max-width: 200px;
   padding: 0 10px;
   border: 1px solid var(--es-border-strong);
   border-radius: var(--es-radius-full);
@@ -214,7 +214,7 @@
   align-items: center;
   gap: 6px;
   height: 26px;
-  max-width: 260px;
+  max-width: 220px;
   padding: 0 8px;
   border: 1px solid var(--es-border);
   border-radius: var(--es-radius);
@@ -254,9 +254,10 @@
 .tb-exec-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  width: 28px;
   height: 26px;
-  padding: 0 7px;
+  padding: 0;
   border: 0;
   border-radius: var(--es-radius);
   background: transparent;
@@ -283,11 +284,8 @@
 }
 
 @media (max-width: 1120px) {
-  .tb-exec-label {
-    display: none;
-  }
   .tb-cmd-pill {
-    max-width: 176px;
+    max-width: 164px;
   }
 }
 

@@ -12,6 +12,7 @@
 
 .settings-dialog {
   width: min(860px, 100%);
+  height: min(640px, calc(100dvh - 32px));
   max-height: calc(100dvh - 32px);
   background: var(--es-container);
   border: 1px solid var(--es-border);
@@ -287,13 +288,20 @@
 .empty-note { margin: 4px 0; }
 
 .line-field {
-  width: 160px;
+  width: 180px;
   height: 28px;
-  border: 0;
-  border-bottom: 1px solid var(--es-border);
-  background: transparent;
+  padding: 0 8px;
+  border: 1px solid var(--es-border-strong);
+  border-radius: var(--es-radius);
+  background: var(--es-chrome);
   color: var(--es-text-primary);
   font-size: 12px;
+  text-align: right;
+}
+
+.line-field:focus {
+  outline: none;
+  border-color: var(--es-signal-cursor);
 }
 
 .settings-foot {
@@ -306,15 +314,9 @@
 }
 
 @media (max-width: 720px) {
-  .settings-dialog { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .settings-dialog { height: auto; grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .settings-nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--es-border); padding: 10px 12px; }
   .nav-btn { white-space: nowrap; border-left: 0; border-bottom: 2px solid transparent; border-radius: var(--es-radius); }
   .nav-btn.is-active { border-bottom-color: var(--es-signal-cursor); }
   .settings-body { padding: 14px 16px; max-height: none; }
-}
-
-.foot-left,
-.foot-right {
-  display: flex;
-  gap: 8px;
 }
