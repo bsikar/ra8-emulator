@@ -53,26 +53,12 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
 
         <div class="toolbar-right">
           @if (rpc.isConnected() && !rpc.sessionLoaded()) {
-            <a routerLink="/open" data-testid="idle-open-elf">Open firmware…</a>
+            <a routerLink="/open" class="open-fw-btn" data-testid="idle-open-elf">Open firmware…</a>
           }
           @if (rpc.supportsSessionLifecycle() && rpc.sessionLoaded()) {
             <app-tonal-button testId="debug-close-session-btn" [disabled]="rpc.observeOnly()"
               (pressed)="execution.closeSession()">Close Session</app-tonal-button>
           }
-          <app-tonal-button
-            testId="debug-step-btn"
-            [disabled]="!rpc.isConnected() || !rpc.sessionLoaded() || execution.isRunning() || rpc.observeOnly()"
-            (pressed)="execution.step(debug.activeCore())"
-          >
-            Step Into
-          </app-tonal-button>
-          <app-tonal-button
-            testId="debug-step-out-btn"
-            [disabled]="!rpc.isConnected() || !rpc.sessionLoaded() || execution.isRunning() || rpc.observeOnly()"
-            (pressed)="execution.stepOut(debug.activeCore())"
-          >
-            Step Out
-          </app-tonal-button>
         </div>
       </div>
 
@@ -121,6 +107,8 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
       .sw-tab { border: 0; background: transparent; color: var(--es-text-muted); font-size: 12px; padding: 3px 10px; cursor: pointer; }
       .sw-tab.is-active { background: var(--es-interactive); color: var(--es-text-primary); }
       .observe-pill { padding: 2px 8px; border-radius: var(--es-radius-sm); border: 1px solid var(--es-signal-cursor); color: var(--es-signal-cursor); font-size: 12px; }
+      .open-fw-btn { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: var(--es-radius); border: 1px solid var(--es-border-strong); background: var(--es-interactive); color: var(--es-text-primary); font-size: 12px; text-decoration: none; }
+      .open-fw-btn:hover { background: var(--es-interactive-high); }
       .debug-body { flex: 1; min-height: 0; min-width: 0; }
     `,
   ],

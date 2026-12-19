@@ -30,7 +30,7 @@ import { TerminalStore } from '../../core/stores/terminal.store';
               <button type="button" class="tab-select mono" (click)="terminal.selectTab(tab.id)">
                 <span>{{ tab.title }}</span>
                 @if (tab.exited) {
-                  <span class="exit-badge mono">[exit {{ tab.exitCode }}]</span>
+                  <span class="exit-badge mono" data-allow-11px>[exit {{ tab.exitCode }}]</span>
                 }
               </button>
               <button
@@ -58,7 +58,7 @@ import { TerminalStore } from '../../core/stores/terminal.store';
 
       @if (!terminal.hasShellCap()) {
         <div class="term-notice" data-testid="terminal-unavailable-notice">
-          Interactive host PTY requires starting <code class="mono">ra8_emulator serve</code> with <code class="mono">--allow-shell</code> and read/write session control.
+          Interactive host terminal requires starting <code class="mono">ra8_emulator serve</code> with <code class="mono">--allow-shell</code> in Full Control mode.
         </div>
       } @else if (terminal.activeTabId() === null) {
         <div class="term-notice" data-testid="terminal-empty-notice">
@@ -95,7 +95,7 @@ import { TerminalStore } from '../../core/stores/terminal.store';
       }
       .new-btn { border: 1px solid var(--es-border); border-radius: var(--es-radius-sm); background: var(--es-interactive); }
       .new-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-      .exit-badge { margin-left: 4px; font-size: 10px; color: var(--es-signal-fault); }
+      .exit-badge { margin-left: 4px; font-size: 11px; color: var(--es-signal-fault); }
       .term-notice { display: flex; align-items: center; gap: 10px; padding: 14px 16px; font-size: 12px; color: var(--es-text-muted); }
       .term-stage { flex: 1; min-height: 0; position: relative; padding: 4px 8px; }
       .xterm-host { width: 100%; height: 100%; }

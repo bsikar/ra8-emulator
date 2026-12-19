@@ -3,6 +3,7 @@ import { CAP_BUILD } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { BoardStore } from '../../core/stores/board.store';
 import { BuildStore } from '../../core/stores/build.store';
+import { DebugStore } from '../../core/stores/debug.store';
 import { ExecutionStore } from '../../core/stores/execution.store';
 import type { RecentElfEntry } from '../../core/stores/recent-elf-db';
 import { RecentElfStore } from '../../core/stores/recent-elf.store';
@@ -32,6 +33,7 @@ function formatHostLabel(url: string): string {
 export class TopBarComponent {
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly execution = inject(ExecutionStore);
+  protected readonly debug = inject(DebugStore);
   protected readonly board = inject(BoardStore);
   protected readonly build = inject(BuildStore);
   protected readonly targets = inject(TargetsStore);
@@ -146,5 +148,17 @@ export class TopBarComponent {
     } else {
       void this.execution.run();
     }
+  }
+
+  protected stepOver(): void {
+    void this.execution.stepOver(this.debug.activeCore());
+  }
+
+  protected stepInto(): void {
+    void this.execution.step(this.debug.activeCore());
+  }
+
+  protected stepOut(): void {
+    void this.execution.stepOut(this.debug.activeCore());
   }
 }

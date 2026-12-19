@@ -1,10 +1,11 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { CAP_BUILD } from 'ra8-rpc-client';
+import { CAP_BUILD, Core } from 'ra8-rpc-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appRoutes } from '../../src/app/app.routes';
 import { RpcConnectionStore } from '../../src/app/core/rpc/rpc-connection.store';
 import { BoardStore } from '../../src/app/core/stores/board.store';
+import { DebugStore } from '../../src/app/core/stores/debug.store';
 import { ExecutionStore } from '../../src/app/core/stores/execution.store';
 import { CommandModeStore } from '../../src/app/shell/command-mode.store';
 import { TopBarComponent } from '../../src/app/workbench/top-bar/top-bar.component';
@@ -73,7 +74,10 @@ describe('TopBarComponent', () => {
 
     const runSpy = vi.spyOn(execution, 'run').mockResolvedValue();
     const stepOverSpy = vi.spyOn(execution, 'stepOver').mockResolvedValue();
+    const stepIntoSpy = vi.spyOn(execution, 'step').mockResolvedValue();
+    const stepOutSpy = vi.spyOn(execution, 'stepOut').mockResolvedValue();
     const resetSpy = vi.spyOn(execution, 'resetImage').mockResolvedValue();
+    const debug = TestBed.inject(DebugStore);
 
     const fixture = TestBed.createComponent(TopBarComponent);
     fixture.autoDetectChanges(true);
@@ -82,23 +86,34 @@ describe('TopBarComponent', () => {
 
     const runBtn = el.querySelector('[data-testid="topbar-run-toggle"]') as HTMLButtonElement;
     const stepBtn = el.querySelector('[data-testid="topbar-step-over"]') as HTMLButtonElement;
+    const stepIntoBtn = el.querySelector('[data-testid="debug-step-btn"]') as HTMLButtonElement;
+    const stepOutBtn = el.querySelector('[data-testid="debug-step-out-btn"]') as HTMLButtonElement;
     const resetBtn = el.querySelector('[data-testid="topbar-reset"]') as HTMLButtonElement;
     expect(runBtn.disabled).toBe(true);
     expect(stepBtn.disabled).toBe(true);
+    expect(stepIntoBtn.disabled).toBe(true);
+    expect(stepOutBtn.disabled).toBe(true);
     expect(resetBtn.disabled).toBe(true);
 
     rpc.connectionState.set('connected');
     rpc.sessionLoaded.set(true);
+    debug.activeCore.set(Core.Cpu1);
     await fixture.whenStable();
     expect(runBtn.disabled).toBe(false);
     expect(stepBtn.disabled).toBe(false);
+    expect(stepIntoBtn.disabled).toBe(false);
+    expect(stepOutBtn.disabled).toBe(false);
     expect(resetBtn.disabled).toBe(false);
 
     runBtn.click();
     stepBtn.click();
+    stepIntoBtn.click();
+    stepOutBtn.click();
     resetBtn.click();
     expect(runSpy).toHaveBeenCalledTimes(1);
-    expect(stepOverSpy).toHaveBeenCalledTimes(1);
+    expect(stepOverSpy).toHaveBeenCalledWith(Core.Cpu1);
+    expect(stepIntoSpy).toHaveBeenCalledWith(Core.Cpu1);
+    expect(stepOutSpy).toHaveBeenCalledWith(Core.Cpu1);
     expect(resetSpy).toHaveBeenCalledTimes(1);
 
     rpc.setObserveOnly(true);

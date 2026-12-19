@@ -22,7 +22,7 @@ import {
     <div class="insp-pane">
       <div class="insp-head">
         <div class="head-left">
-          <app-section-kicker label="CORE REGISTERS" />
+          <app-section-kicker [label]="inspectorKicker()" />
           <span class="mono es-meta">CPU{{ debug.activeCore() }}</span>
         </div>
         <div class="tab-strip">
@@ -85,11 +85,24 @@ import {
           >
             Sys
           </button>
+          <button
+            type="button"
+            class="grp-btn"
+            [class.is-active]="onlyChanged()"
+            data-testid="debug-reg-only-changed"
+            title="Show only registers changed on last step"
+            (click)="onlyChanged.set(!onlyChanged())"
+          >
+            Δ Changed
+          </button>
         </div>
 
         @if (rpc.isConnected()) {
+          @if (onlyChanged() && visibleRegRows().length === 0) {
+            <p class="es-meta note">No registers changed on last step.</p>
+          } @else {
           <div class="reg-grid">
-            @for (row of regRows(); track row.name) {
+            @for (row of visibleRegRows(); track row.name) {
               <div
                 class="reg-cell"
                 [class.is-changed]="row.changed"
@@ -122,6 +135,7 @@ import {
               </div>
             }
           </div>
+          }
         } @else {
           <p class="es-meta note">Connect a session to inspect registers.</p>
         }
@@ -171,7 +185,7 @@ import {
       .reg-edit { display: inline-flex; }
       .reg-input { width: 92px; background: var(--es-container); border: 1px solid var(--es-signal-cursor); color: var(--es-text-primary); font-size: 12px; padding: 1px 4px; }
       .periph-box { display: flex; flex-direction: column; flex: 1; overflow: auto; }
-      .periph-pre { margin: 0; padding: 8px 12px; font-size: 12px; color: var(--es-text-secondary); white-space: pre-wrap; }
+      .periph-pre { margin: 0; padding: 8px 12px; font-size: 12px; color: var(--es-text-secondary); white-space: pre; overflow-x: auto; }
       .note { margin: 8px 12px; }
     `,
   ],
@@ -184,8 +198,14 @@ export class DebugInspectorPaneComponent {
 
   protected readonly activeTab = signal<InspectorTab>('registers');
   protected readonly regGroup = signal<RegisterGroupTab>('gpr');
+  protected readonly onlyChanged = signal<boolean>(false);
   protected readonly editingReg = signal<string | null>(null);
   protected readonly regDraft = signal<string>('');
+
+  protected readonly inspectorKicker = computed(() => {
+    const t = this.activeTab();
+    return t === 'memory' ? 'MEMORY INSPECTOR' : t === 'peripherals' ? 'PERIPHERALS' : 'CORE REGISTERS';
+  });
 
   protected readonly regRows = computed(() =>
     filterRegisterEntries(
@@ -194,6 +214,10 @@ export class DebugInspectorPaneComponent {
       this.debug.previousRegisters(),
       this.prefs.prefs().dimZeroRegisters
     )
+  );
+
+  protected readonly visibleRegRows = computed(() =>
+    this.onlyChanged() ? this.regRows().filter((r) => r.changed) : this.regRows()
   );
 
   protected readonly changedCount = computed(

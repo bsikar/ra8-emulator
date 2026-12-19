@@ -24,7 +24,7 @@ import { WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
               data-testid="drawer-problem-item"
               (click)="openProblem(item)"
             >
-              <span class="sev-badge mono">{{ item.severity }}</span>
+              <span class="sev-badge mono" data-allow-11px>{{ item.severity }}</span>
               <span class="loc mono">{{ item.path }}:{{ item.line }}:{{ item.col }}</span>
               <span class="msg">{{ item.message }}</span>
             </button>
@@ -75,7 +75,7 @@ import { WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
       .sev-badge {
         flex-shrink: 0;
         text-transform: uppercase;
-        font-size: 10px;
+        font-size: 11px;
         padding: 1px 6px;
         border-radius: var(--es-radius-sm);
         background: rgba(217, 119, 108, 0.16);

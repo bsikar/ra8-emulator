@@ -51,7 +51,8 @@ import { WorkbenchLayoutStore } from '../../workbench/workbench-layout.store';
       .console-btn { background: transparent; color: var(--es-text-secondary); }
       .sw-btn:disabled { opacity: 0.45; cursor: not-allowed; }
       .tx-form { display: flex; gap: 6px; }
-      .tx-input { flex: 1; min-width: 0; background: transparent; border: 0; border-bottom: 1px solid var(--es-border); color: var(--es-text-primary); font-size: 12px; padding: 4px 2px; }
+      .tx-input { flex: 1; min-width: 0; background: var(--es-chrome-deep); border: 1px solid var(--es-border); border-radius: var(--es-radius-sm); color: var(--es-text-primary); font-size: 12px; padding: 3px 7px; outline: none; }
+      .tx-input:focus { border-color: var(--es-text-kicker); }
     `,
   ],
 })

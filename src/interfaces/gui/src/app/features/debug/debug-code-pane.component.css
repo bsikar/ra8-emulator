@@ -97,13 +97,18 @@
 }
 
 .jump-input {
-  width: 148px;
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid var(--es-border);
+  width: 152px;
+  background: var(--es-chrome-deep);
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius-sm);
   color: var(--es-text-primary);
   font-size: 12px;
-  padding: 2px 4px;
+  padding: 2px 7px;
+  outline: none;
+}
+
+.jump-input:focus {
+  border-color: var(--es-text-kicker);
 }
 
 .vim-strip {

@@ -93,15 +93,17 @@
                   (click)="selectScheme(scheme.id)"
                 >
                   <div class="scheme-meta">
-                    <span class="pref-label">{{ scheme.name }}</span>
+                    <span class="scheme-title-row">
+                      <span class="pref-label">{{ scheme.name }}</span>
+                      @if (scheme.isDefault) {
+                        <span class="default-tag" data-allow-11px>Default</span>
+                      }
+                    </span>
                     <span class="es-meta">{{ scheme.subtitle }}</span>
                   </div>
                   <div class="swatch-group" aria-hidden="true">
                     @for (hex of scheme.swatches; track hex) {
                       <span class="swatch-dot" [style.background]="hex"></span>
-                    }
-                    @if (scheme.isDefault) {
-                      <span class="default-tag">Default</span>
                     }
                   </div>
                 </button>
@@ -109,23 +111,27 @@
             </div>
 
             <app-section-kicker label="LIVE WORKBENCH PREVIEW" />
-            <div class="preview-box es-code-buffer" data-testid="settings-scheme-preview">
-              <div class="es-code-line"><span><span class="tok-kw">const&nbsp;</span><span class="tok-id">status</span>&nbsp;=&nbsp;<span class="tok-fn">ethos.invoke</span>(&amp;<span class="tok-id">cms_buf</span>,&nbsp;<span class="tok-num">576</span>);</span></div>
-              <div class="es-code-line is-active">
-                <span class="es-bp-dot is-set"></span>
-                <span><span class="tok-kw">try&nbsp;</span><span class="tok-fn">cache.invalidateDCache</span>(<span class="tok-id">scores_tcm</span>,&nbsp;<span class="tok-num">256</span>);</span>
-                <span class="tok-cmt">&nbsp;// PC 0x02004A1C</span>
+            <div class="preview-box" data-testid="settings-scheme-preview">
+              <div class="prev-code-strip es-code-buffer">
+                <div class="prev-code-row">
+                  <span class="prev-gutter mono">41</span>
+                  <span class="prev-src"><span class="tok-kw">const&nbsp;</span><span class="tok-id">status</span>&nbsp;=&nbsp;<span class="tok-fn">ethos.invoke</span>(&amp;<span class="tok-id">cms_buf</span>,&nbsp;<span class="tok-num">576</span>);</span>
+                </div>
+                <div class="prev-code-row is-active">
+                  <span class="prev-gutter mono"><span class="es-bp-dot is-set"></span>42</span>
+                  <span class="prev-src"><span class="tok-kw">try&nbsp;</span><span class="tok-fn">cache.invalidateDCache</span>(<span class="tok-id">scores_tcm</span>,&nbsp;<span class="tok-num">256</span>);<span class="tok-cmt">&nbsp;// PC 0x02004A1C</span></span>
+                </div>
               </div>
-              <div class="es-code-line preview-reg-line" data-testid="settings-preview-reg">
-                <span class="tok-cmt">REG Δ</span>
-                <span class="prev-cur">R0 = <span class="tok-num">0x22040000</span></span>
+              <div class="prev-strip mono" data-testid="settings-preview-reg">
+                <span class="prev-kicker" data-allow-11px>REG Δ</span>
+                <span class="prev-delta-chip">R0 = <span class="tok-num">0x22040000</span></span>
                 <span [class.is-dim]="prefsStore.prefs().dimZeroRegisters">R3 = 0x00000000</span>
                 <span>PC = <span class="tok-num">0x02004A1C</span></span>
               </div>
-              <div class="es-code-line" data-testid="settings-preview-event">
+              <div class="prev-strip mono" data-testid="settings-preview-event">
                 <span class="tok-cmt">00:14.102</span>
                 <span class="prev-fault">[fault]</span>
-                <span>CMP0 tripped · <span class="prev-nom">focCurrentStep()</span> at foc_loop.zig:218</span>
+                <span class="prev-evt-msg">CMP0 tripped · <span class="prev-nom">focCurrentStep()</span> at foc_loop.zig:218</span>
               </div>
             </div>
 
@@ -151,7 +157,7 @@
               <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">✕</button>
             </div>
             <div class="pref-row">
-              <div><div class="pref-label">Checkpoint Cadence</div><div class="es-meta">Closed deterministic rounds between sparse RA8SNAP + CoW checkpoints</div></div>
+              <div><div class="pref-label">Checkpoint Cadence</div><div class="es-meta">Closed deterministic rounds between sparse deterministic checkpoints</div></div>
               <select class="ctrl-select" aria-label="Checkpoint cadence" [value]="prefsStore.prefs().checkpointEveryRounds" (change)="onCheckpointCadenceChange($event)">
                 <option [value]="16">16 rounds</option>
                 <option [value]="64">64 rounds (Default)</option>
@@ -218,7 +224,7 @@
                   </div>
                 }
               } @else {
-                <p class="es-meta empty-note">{{ prefsStore.probeScanMessage() ?? 'Click Rescan Probes when attached to a CAP_TARGETS daemon to enumerate SWD / J-Link / CMSIS-DAP hardware.' }}</p>
+                <p class="es-meta empty-note">{{ prefsStore.probeScanMessage() ?? 'Click Rescan Probes when attached to a probe-enabled daemon to enumerate SWD / J-Link / CMSIS-DAP hardware.' }}</p>
               }
             </div>
           }
@@ -252,7 +258,8 @@
               <span class="pref-label">Default GDB RSP Port</span>
               <input type="number" class="line-field mono" aria-label="Default GDB port" [value]="prefsStore.prefs().toolchainGdbPort" (input)="onGdbPortInput($event)" />
             </div>
-            <div class="pref-row"><span class="es-meta">Full Screen</span><span class="mono">F11 / Ctrl+Cmd+F</span></div>
+            <div class="pref-row"><span class="es-meta">Execution (Continue / Over / Into / Out)</span><span class="mono">F5 · F10 · F11 · Shift+F11</span></div>
+            <div class="pref-row"><span class="es-meta">Full Screen</span><span class="mono">Ctrl+Cmd+F</span></div>
             <div class="pref-row"><span class="es-meta">Command Mode / Search Everywhere</span><span class="mono">Ctrl/Cmd+K · Shift+Shift</span></div>
           }
         }

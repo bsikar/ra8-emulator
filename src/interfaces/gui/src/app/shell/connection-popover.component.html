@@ -101,19 +101,21 @@
       </div>
     }
 
-    @if (!rpc.isConnected()) {
-      <div class="pop-row">
-        <span class="es-meta">Quick Attach</span>
-        <div class="port-wrap">
+    <div class="pop-row">
+      <span class="es-meta">{{ rpc.isConnected() ? 'Switch Target' : 'Quick Attach' }}</span>
+      <div class="port-wrap">
+        @if (!rpc.isConnected() || !rpc.isWasmMode()) {
           <button type="button" class="copy-mini" data-testid="popover-quick-wasm" [disabled]="wasm.booting()" (click)="startBrowserWasm()">
-            {{ wasm.booting() ? 'Booting…' : 'Browser WASM' }}
+            {{ wasm.booting() ? 'Booting…' : (rpc.isConnected() ? 'Switch to Browser WASM' : 'Browser WASM') }}
           </button>
+        }
+        @if (!rpc.isConnected() || rpc.isWasmMode()) {
           <button type="button" class="copy-mini" data-testid="popover-quick-local" (click)="connectLocalDaemon()">
-            Local :4567
+            {{ rpc.isConnected() ? 'Switch to Local :4567' : 'Local :4567' }}
           </button>
-        </div>
+        }
       </div>
-    }
+    </div>
 
     <div class="pop-foot">
       <app-tonal-button

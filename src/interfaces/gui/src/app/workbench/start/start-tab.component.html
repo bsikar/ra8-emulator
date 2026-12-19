@@ -101,6 +101,7 @@
                 data-testid="start-import-bundle-btn"
                 (click)="importRa8BundlePicker()"
               >
+                <app-launch-icon name="import-archive" [size]="14" />
                 <span>.ra8bundle</span>
               </button>
             </div>
@@ -141,7 +142,7 @@
               </span>
               <app-status-dot
                 [tone]="rpc.isConnected() ? 'nominal' : rpc.errorMessage() ? 'fault' : 'muted'"
-                [label]="rpc.isConnected() ? 'Connected' : rpc.connectionState()"
+                [label]="rpc.isConnected() ? 'Connected' : (rpc.connectionState() === 'connecting' ? 'Connecting' : 'Offline')"
               />
             </div>
 

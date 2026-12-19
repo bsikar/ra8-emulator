@@ -183,14 +183,44 @@
         [disabled]="!canControlTarget() || execution.isRunning()"
         aria-label="Step Over"
         title="Step Over (F10)"
-        (click)="execution.stepOver()"
+        (click)="stepOver()"
       >
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
           <path d="M4 13a8 8 0 0 1 15.2-3.4" stroke-linecap="round" />
           <path d="M16 10h4V6" stroke-linecap="round" stroke-linejoin="round" />
           <circle cx="12" cy="18" r="2" fill="currentColor" stroke="none" />
         </svg>
-        <span class="tb-exec-label">Step Over</span>
+        <span class="tb-exec-label">Over</span>
+      </button>
+
+      <button
+        type="button"
+        class="tb-exec-btn"
+        data-testid="debug-step-btn"
+        [disabled]="!canControlTarget() || execution.isRunning()"
+        aria-label="Step Into"
+        title="Step Into (F11)"
+        (click)="stepInto()"
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M12 4v11m0 0-4-4m4 4 4-4" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="12" cy="19.5" r="1.8" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="tb-exec-btn"
+        data-testid="debug-step-out-btn"
+        [disabled]="!canControlTarget() || execution.isRunning()"
+        aria-label="Step Out"
+        title="Step Out (Shift+F11)"
+        (click)="stepOut()"
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M12 15V4m0 0-4 4m4-4 4 4" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="12" cy="19.5" r="1.8" fill="currentColor" stroke="none" />
+        </svg>
       </button>
 
       <button

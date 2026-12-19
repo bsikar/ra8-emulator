@@ -50,8 +50,8 @@
           <span class="es-meta">Selected Frame:</span>
           <span class="sel-name">{{ sel.name }}</span>
           <span class="es-meta">{{ selectedLocation() }}</span>
-          <span class="es-meta">Self: {{ selectedSelfPct() }}% ({{ sel.selfSamples }} samples)</span>
-          <span class="es-meta">Total: {{ sel.percentage }}% ({{ sel.samples }} samples)</span>
+          <span class="es-meta">Self: {{ selectedSelfPct() }}% ({{ sel.selfSamples }} {{ sel.selfSamples === 1 ? 'sample' : 'samples' }})</span>
+          <span class="es-meta">Total: {{ sel.percentage }}% ({{ sel.samples }} {{ sel.samples === 1 ? 'sample' : 'samples' }})</span>
         </div>
       }
 
@@ -82,7 +82,7 @@
       <div class="hotspots-box">
         <div class="hotspots-head">
           <app-section-kicker label="TOP SELF-CYCLE HOTSPOTS" />
-          <span class="mono es-meta">{{ sortedHotspots().length }} symbols</span>
+          <span class="mono es-meta">{{ sortedHotspots().length }} {{ sortedHotspots().length === 1 ? 'symbol' : 'symbols' }}</span>
         </div>
         <div class="table-wrap">
           <table class="hs-table mono" data-testid="profile-hotspots-table">

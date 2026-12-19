@@ -65,7 +65,7 @@ import { BuildStore } from '../../core/stores/build.store';
 
       @if (!build.hasBuildCap()) {
         <div class="build-empty" data-testid="drawer-build-unavailable">
-          Workspace build capability is unavailable on this connection. Start the daemon with a workspace and compiler flags to enable builds.
+          Connect a native daemon started with <code class="mono">--workspace &lt;dir&gt;</code> to run <code class="mono">zig build</code> and stream output here.
         </div>
       } @else if (build.logs().length === 0) {
         <div class="build-empty" data-testid="drawer-build-empty">

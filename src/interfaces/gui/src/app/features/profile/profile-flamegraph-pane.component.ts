@@ -55,7 +55,8 @@ export class ProfileFlamegraphPaneComponent {
     const core = this.view.coreFilter();
     const coreLabel = core === 'both' ? 'BOTH CORES' : core === 'cpu1' ? 'CPU1 M33' : 'CPU0 M85';
     const orient = this.mode() === 'icicle' ? 'TOP-DOWN' : 'BOTTOM-UP';
-    return `${coreLabel} · ${orient} · ${this.profile.flamegraph().totalSamples} SAMPLES`;
+    const total = this.profile.flamegraph().totalSamples;
+    return `${coreLabel} · ${orient} · ${total} ${total === 1 ? 'SAMPLE' : 'SAMPLES'}`;
   });
 
   protected readonly zoomedNode = computed<FlamegraphNode | null>(() => {
