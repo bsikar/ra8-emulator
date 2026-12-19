@@ -7,6 +7,7 @@ const branch_wire = @import("branch_wire.zig");
 pub const camera = @import("camera.zig");
 pub const cores = @import("cores.zig");
 pub const cores_wire = @import("cores_wire.zig");
+pub const coverage_handlers = @import("coverage_handlers.zig");
 pub const diff = @import("diff.zig");
 pub const diff_wire = @import("diff_wire.zig");
 pub const disasm = @import("disasm.zig");
@@ -48,6 +49,7 @@ test {
     _ = branch_wire;
     _ = camera;
     _ = cores_wire;
+    _ = coverage_handlers;
     _ = diff_wire;
     _ = disasm_wire;
     _ = event_feed;

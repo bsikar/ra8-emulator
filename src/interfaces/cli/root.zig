@@ -5,6 +5,7 @@ pub const artifacts = @import("artifacts/main.zig");
 pub const camera_source = @import("camera_source.zig");
 pub const card = @import("card/card.zig");
 pub const cli = @import("cli.zig");
+pub const coverage = @import("coverage/root.zig");
 pub const ctl = @import("ctl/ctl.zig");
 pub const custodian_flags = @import("custodian_flags.zig");
 pub const eink_log = @import("eink_log.zig");
@@ -44,6 +45,7 @@ test {
     _ = artifacts;
     _ = camera_source;
     _ = cli;
+    _ = coverage;
     _ = ctl;
     _ = debug_front;
     _ = gif_out;

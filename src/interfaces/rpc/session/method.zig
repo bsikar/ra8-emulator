@@ -75,4 +75,6 @@ pub const Method = enum(u16) {
     bookmark_set = 0x01A8,
     rewind_viewport_query = 0x01A9,
     set_profile_folded = 0x01AA,
+    coverage_snapshot = 0x01AB,
+    coverage_reset = 0x01AC,
 };
