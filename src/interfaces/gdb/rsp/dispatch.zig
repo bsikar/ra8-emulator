@@ -16,6 +16,7 @@ const std = @import("std");
 const Cortex = @import("ra8_chip").core.cpu.cortex.Cortex;
 const features = @import("features.zig");
 const memmap = @import("ra8_chip").core.memmap;
+pub const multi_arch = @import("multi_arch.zig");
 const ra8_session = @import("ra8_session");
 const stop_machine = @import("ra8_session").stop_machine;
 const test_ram = @import("test_ram.zig");
@@ -68,42 +69,46 @@ pub const Dispatch = struct {
     view: ?core_view.View = null,
     session: ?*session_api.Session = null,
     core: session_api.Core = .cpu0,
+    multi_arch: ?*multi_arch.MultiArch = null,
 
     /// The reply payload for `request`, written into `out`.
     pub fn answer(self: Dispatch, request: []const u8, out: []u8) Error![]const u8 {
         if (request.len == 0) return out[0..0];
-        if (std.mem.startsWith(u8, request, "qSupported")) return copy(out, if (self.supportsReverse())
-            reverse_supported
-        else
-            supported);
-        if (self.zig) |live| {
-            if (zig_run.handles(request)) return zig_run.answer(live, request, out);
-            // The transport's read gate: while a job moves the machine is
-            // mid-run, so core-touching reads refuse rather than read it.
-            // The busy state rides the transport report; the honest reply
-            // here is that the read did not happen.
-            if (live.transport) |plane| {
-                if (plane.busy() != null and needsCore(request[0])) {
-                    return copy(out, switch (request[0]) {
-                        'm', 'M', 'X' => memory_error,
-                        else => request_error,
-                    });
-                }
-            }
-            const core = live.session.currentCore();
-            const machine = live.session.machine(core) catch return copy(out, request_error);
-            const view = live.session.view(core) catch return copy(out, request_error);
-            const selected = Dispatch{
-                .machine = machine,
-                .view = view,
-                .session = live.session,
-                .core = core,
-            };
-            return selected.answer(request, out);
+        if (self.multi_arch) |ma| {
+            var arm = self;
+            arm.multi_arch = null;
+            return ma.answer(arm, request, out);
         }
+        if (std.mem.startsWith(u8, request, "qSupported")) {
+            return copy(out, if (self.supportsReverse()) reverse_supported else supported);
+        }
+        if (self.zig) |live| return answerZig(live, request, out);
         if (std.mem.startsWith(u8, request, xfer)) return self.readFeatures(request[xfer.len..], out);
         if (std.mem.eql(u8, request, "qAttached")) return copy(out, "1");
         if (needsCore(request[0]) and self.view == null) return out[0..0];
+        return self.answerPacket(request, out);
+    }
+
+    fn answerZig(live: *zig_run.Target, request: []const u8, out: []u8) Error![]const u8 {
+        if (zig_run.handles(request)) return zig_run.answer(live, request, out);
+        if (busyReply(live, request[0])) |err_code| return copy(out, err_code);
+        const core = live.session.currentCore();
+        const machine = live.session.machine(core) catch return copy(out, request_error);
+        const view = live.session.view(core) catch return copy(out, request_error);
+        const selected = Dispatch{ .machine = machine, .view = view, .session = live.session, .core = core };
+        return selected.answer(request, out);
+    }
+
+    fn busyReply(live: *zig_run.Target, op: u8) ?[]const u8 {
+        const plane = live.transport orelse return null;
+        if (plane.busy() == null or !needsCore(op)) return null;
+        return switch (op) {
+            'm', 'M', 'X' => memory_error,
+            else => request_error,
+        };
+    }
+
+    fn answerPacket(self: Dispatch, request: []const u8, out: []u8) Error![]const u8 {
         return switch (request[0]) {
             '?' => copy(out, halted),
             'g' => self.allRegisters(out),

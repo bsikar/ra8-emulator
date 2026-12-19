@@ -3,7 +3,9 @@ import {
   computed, effect, inject, input, output, signal, viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
+import { Ra8BundleService } from '../../core/bundles/ra8-bundle.service';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
+import { WasmSessionService } from '../../core/wasm/wasm-session.service';
 import { SearchEverywhereStore } from '../../core/search/search-everywhere.store';
 import { BoardStore } from '../../core/stores/board.store';
 import { ExecutionStore } from '../../core/stores/execution.store';
@@ -50,6 +52,8 @@ export class StartTabComponent implements OnInit, OnDestroy {
   protected readonly board = inject(BoardStore);
   protected readonly recentElf = inject(RecentElfStore);
   protected readonly offlineBuffer = inject(OfflineElfBufferStore);
+  protected readonly wasm = inject(WasmSessionService);
+  private readonly bundles = inject(Ra8BundleService);
   protected readonly cmdMode = inject(CommandModeStore);
   protected readonly searchEverywhere = inject(SearchEverywhereStore);
   protected readonly vim = inject(VimStore);
@@ -227,6 +231,15 @@ export class StartTabComponent implements OnInit, OnDestroy {
   protected openImportArchivePicker(): void { void this.router.navigateByUrl('/import'); }
   protected openConnectPage(): void { void this.router.navigateByUrl('/connect'); }
   protected connectNow(): void { void this.connectAndEnter(this.wsInput()); }
+  protected async startBrowserWasm(): Promise<void> {
+    if (await this.wasm.connectWasm()) await this.router.navigateByUrl('/debug');
+  }
+  protected async importRa8BundlePicker(): Promise<void> {
+    const picked = await pickBrowserFileWithHandle({
+      accept: '.ra8bundle', description: 'RA8 Bundle (.ra8bundle)', extensions: ['.ra8bundle'],
+    });
+    if (picked) await this.bundles.importBundleBytes(await readBlobBytes(picked.file), picked.file.name);
+  }
   protected takeControl(): void { void this.takeControlAndEnter(); }
 
   protected connectSavedHost(url: string): void {

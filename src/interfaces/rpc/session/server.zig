@@ -150,7 +150,7 @@ const session_routes = .{
 };
 
 const all_routes = session_routes ++ lifecycle.routes ++ workspace.routes ++ build.routes ++ project.routes ++
-    artifact_handlers.routes ++ targets.routes ++ shell.routes ++ custodian.routes ++ handlers.coverage.routes;
+    artifact_handlers.routes ++ targets.routes ++ shell.routes ++ custodian.routes ++ handlers.extension_routes;
 
 pub const routes = observer_guard.wrapAll(all_routes);
 

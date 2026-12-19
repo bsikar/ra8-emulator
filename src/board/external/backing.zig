@@ -2,6 +2,7 @@
 //! (RA8EMU-1041): the SDRAM backing bytes and the fabric that meters every
 //! SDRAM and OSPI access. CPU0's store attaches the port and CPU1's borrows
 //! it, so both cores share one SDRAM and one timing model.
+const builtin = @import("builtin");
 const std = @import("std");
 
 const Board = @import("../board.zig").Board;
@@ -30,14 +31,8 @@ pub const Backing = struct {
     pub fn init(layout: external.Layout, flash: mapped.Mapped) Error!Backing {
         try flash.resize(layout.size(.ospi));
         const sdram_len = layout.size(.sdram);
-        const ptr = std.heap.PageAllocator.map(
-            sdram_len,
-            .fromByteUnits(
-                std.heap.page_size_min,
-            ),
-        ) orelse return Error.OutOfMemory;
-        const sdram = ptr[0..sdram_len];
-        errdefer std.heap.PageAllocator.unmap(@alignCast(sdram));
+        const sdram = mapPage(sdram_len) orelse return Error.OutOfMemory;
+        errdefer unmapPage(sdram);
         const fabric = std.heap.page_allocator.create(external.Fabric) catch return Error.OutOfMemory;
         fabric.* = external.Fabric.init(layout);
         return .{ .sdram = sdram, .fabric = fabric, .flash = flash };
@@ -45,7 +40,7 @@ pub const Backing = struct {
 
     /// Free the backing. Every store that attached it must be gone first.
     pub fn deinit(self: *Backing) void {
-        std.heap.PageAllocator.unmap(@alignCast(self.sdram));
+        unmapPage(self.sdram);
         std.heap.page_allocator.destroy(self.fabric);
         self.* = undefined;
     }
@@ -78,6 +73,21 @@ fn charge(
 ) void {
     const fabric: *external.Fabric = @ptrCast(@alignCast(context));
     fabric.note(initiator, hit, direction, len);
+}
+
+fn mapPage(size: u32) ?[]u8 {
+    if (builtin.os.tag == .freestanding) {
+        const bytes = std.heap.page_allocator.alloc(u8, size) catch return null;
+        @memset(bytes, 0);
+        return bytes;
+    }
+    const ptr = std.heap.PageAllocator.map(size, .fromByteUnits(std.heap.page_size_min)) orelse return null;
+    return ptr[0..size];
+}
+
+fn unmapPage(bytes: []u8) void {
+    if (builtin.os.tag == .freestanding) return std.heap.page_allocator.free(bytes);
+    std.heap.PageAllocator.unmap(@alignCast(bytes));
 }
 
 test "a borrowing store shares the backing's SDRAM and fabric" {

@@ -1,5 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy, Component, EnvironmentInjector, computed, inject, input, output, signal,
+} from '@angular/core';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
+import { WasmSessionService } from '../core/wasm/wasm-session.service';
 import { ExecutionStore } from '../core/stores/execution.store';
 import { deriveCtlAttachCommand, deriveGdbAttachCommand } from '../core/stores/remote-hosts.types';
 import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
@@ -16,6 +19,8 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
 export class ConnectionPopoverComponent {
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly execution = inject(ExecutionStore);
+  protected readonly wasm = inject(WasmSessionService);
+  private readonly injector = inject(EnvironmentInjector);
 
   public readonly open = input.required<boolean>();
   public readonly closed = output<void>();
@@ -53,6 +58,21 @@ export class ConnectionPopoverComponent {
       void navigator.clipboard.writeText(cmd);
     }
     this.rpc.pushToast(`Copied ${label} command`, 'neutral');
+  }
+
+  protected async exportBundle(): Promise<void> {
+    const { Ra8BundleService } = await import('../core/bundles/ra8-bundle.service');
+    await this.injector.get(Ra8BundleService).downloadCurrentBundle();
+  }
+
+  protected async copyPermalink(): Promise<void> {
+    try {
+      const { Ra8BundleService } = await import('../core/bundles/ra8-bundle.service');
+      const url = await this.injector.get(Ra8BundleService).createSharePermalink();
+      this.copyCommand(url, 'share permalink');
+    } catch (err) {
+      this.rpc.reportError('Permalink generation failed', err);
+    }
   }
 
   protected disconnectSession(): void {

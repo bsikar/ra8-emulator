@@ -186,3 +186,50 @@ export function computeLcdSubscribeRateHz(preset: LcdRatePreset): number | null 
   if (preset === 'hz15') return 15;
   return null;
 }
+
+export function pushRgbaFrameAdaptive(
+  state: LcdScrubberState,
+  width: number,
+  height: number,
+  rgba: Uint8ClampedArray,
+  virtualNs: bigint,
+  policy: AdaptiveLcdPolicy,
+  nowWallMs: number
+): LcdScrubberState {
+  const safeW = Math.max(1, Math.round(width));
+  const safeH = Math.max(1, Math.round(height));
+  if (rgba.byteLength < safeW * safeH * 4) return state;
+  const backing =
+    state.width === safeW && state.height === safeH
+      ? state.backingRgba
+      : new Uint8ClampedArray(safeW * safeH * 4);
+  backing.set(rgba.subarray(0, safeW * safeH * 4));
+  const shouldCapture =
+    policy.captureEveryFrame ||
+    state.lastCaptureWallMs === 0 ||
+    nowWallMs - state.lastCaptureWallMs >= policy.minFrameIntervalMs;
+  if (!shouldCapture) {
+    return { ...state, width: safeW, height: safeH, backingRgba: backing, skippedCount: state.skippedCount + 1 };
+  }
+  const snap: LcdFrameSnapshot = {
+    seq: state.nextSeq,
+    virtualNs,
+    width: safeW,
+    height: safeH,
+    rgba: new Uint8ClampedArray(backing),
+  };
+  const nextFrames =
+    state.frames.length >= MAX_LCD_SCRUB_FRAMES
+      ? [...state.frames.slice(state.frames.length - MAX_LCD_SCRUB_FRAMES + 1), snap]
+      : [...state.frames, snap];
+  return {
+    width: safeW,
+    height: safeH,
+    backingRgba: backing,
+    frames: nextFrames,
+    nextSeq: state.nextSeq + 1,
+    capturedCount: state.capturedCount + 1,
+    skippedCount: state.skippedCount,
+    lastCaptureWallMs: nowWallMs,
+  };
+}

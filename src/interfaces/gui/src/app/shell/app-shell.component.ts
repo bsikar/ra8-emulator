@@ -174,11 +174,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
       const r = this.swUpdate.unrecoverable.subscribe(() => { if (typeof window !== 'undefined') window.location.reload(); });
       this.cleanups.push(() => u.unsubscribe(), () => r.unsubscribe());
     }
-    void this.rpc.connectFromQuerySearch().then((url) => {
-      if (url && this.rpc.isConnected()) { this.workspace.addSavedHost(url); return; }
-      const saved = !url && !this.rpc.isConnected() ? loadActiveSessionWsUrl() : null;
-      if (saved) void this.rpc.connect(saved, true, { observeOnly: loadActiveSessionObserve() });
-    });
+    void this.bootInitialSession();
     if (typeof window !== 'undefined') {
       const probe = () => { if (document.visibilityState === 'visible') void this.rpc.probeLiveness(); };
       window.addEventListener('online', probe); document.addEventListener('visibilitychange', probe);
@@ -186,9 +182,23 @@ export class AppShellComponent implements OnInit, OnDestroy {
     }
   }
 
+  private async bootInitialSession(): Promise<void> {
+    if (typeof window !== 'undefined' && window.location.hash.startsWith('#ra8bundle=')) {
+      const { Ra8BundleService } = await import('../core/bundles/ra8-bundle.service');
+      if (await this.injector.get(Ra8BundleService).tryLoadFromLocationHash()) return;
+    }
+    const sp = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    if (sp && (sp.get('mode') === 'wasm' || sp.get('wasm') === '1')) {
+      const { WasmSessionService } = await import('../core/wasm/wasm-session.service');
+      await this.injector.get(WasmSessionService).connectWasm(); return;
+    }
+    const url = await this.rpc.connectFromQuerySearch();
+    if (url && this.rpc.isConnected()) { this.workspace.addSavedHost(url); return; }
+    const saved = !url && !this.rpc.isConnected() ? loadActiveSessionWsUrl() : null;
+    if (saved) await this.rpc.connect(saved, true, { observeOnly: loadActiveSessionObserve() });
+  }
   public ngOnDestroy(): void {
-    this.explorer.shellMounted.set(false);
-    this.cleanups.forEach((fn) => fn()); this.cleanups = [];
+    this.explorer.shellMounted.set(false); this.cleanups.forEach((fn) => fn()); this.cleanups = [];
   }
 
   protected onBeforeUnload(event: BeforeUnloadEvent): void {

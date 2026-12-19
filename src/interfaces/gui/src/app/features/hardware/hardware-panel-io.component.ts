@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } 
 import { Core, type RtcReport } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { BoardStore } from '../../core/stores/board.store';
+import { SdCardStore } from '../../core/stores/sd-card.store';
+import { AudioPlayerBarComponent } from './audio-player-bar.component';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { BoardLivePanelComponent } from '../../workbench/board-live-panel/board-live-panel.component';
 import {
@@ -15,7 +17,7 @@ import {
 @Component({
   selector: 'app-hardware-panel-io',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SectionKickerComponent, BoardLivePanelComponent],
+  imports: [SectionKickerComponent, BoardLivePanelComponent, AudioPlayerBarComponent],
   templateUrl: './hardware-panel-io.component.html',
   styles: [
     `
@@ -37,6 +39,7 @@ import {
 export class HardwarePanelIoComponent implements OnInit {
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly board = inject(BoardStore);
+  protected readonly sdCard = inject(SdCardStore);
 
   protected readonly cameraKind = signal<CameraSourceKind>('gradient');
   protected readonly cameraArg = signal<string>('');

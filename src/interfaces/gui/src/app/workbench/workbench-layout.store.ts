@@ -1,7 +1,7 @@
 import { Injectable, effect, signal, type WritableSignal } from '@angular/core';
 
 export type ActivityId = 'explorer' | 'debug' | 'hardware' | 'rewind' | 'profile' | 'targets';
-export type DrawerTab = 'console' | 'build' | 'problems' | 'terminal' | 'rewind';
+export type DrawerTab = 'console' | 'build' | 'problems' | 'terminal' | 'rewind' | 'logic';
 
 export const WORKBENCH_LAYOUT_STORAGE_KEY = 'ra8.workbench.layout.v1';
 export const DEFAULT_DRAWER_HEIGHT_PX = 240;
@@ -23,6 +23,7 @@ const VALID_DRAWER_TABS: readonly DrawerTab[] = [
   'problems',
   'terminal',
   'rewind',
+  'logic',
 ];
 
 interface PersistedLayout {

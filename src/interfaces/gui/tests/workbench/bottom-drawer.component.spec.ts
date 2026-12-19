@@ -45,7 +45,7 @@ describe('BottomDrawerComponent & BottomDrawerAutoOpenService', () => {
     const tablist = el.querySelector('[role="tablist"]');
     const tabs = Array.from(el.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
     expect(tablist).not.toBeNull();
-    expect(tabs.length).toBe(5);
+    expect(tabs.length).toBe(6);
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
     expect(el.querySelector('[role="tabpanel"]')?.getAttribute('aria-labelledby')).toBe(tabs[0]?.id);
     expect(el.textContent).toContain('uart ready');

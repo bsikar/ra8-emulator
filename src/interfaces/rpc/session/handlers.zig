@@ -9,6 +9,7 @@ const cores = @import("cores.zig");
 const coverage_handlers = @import("coverage_handlers.zig");
 const custodian_rpc = @import("../custodian.zig");
 const host = @import("ra8_host");
+const lab_handlers = @import("lab_handlers.zig");
 const lifecycle = @import("lifecycle.zig");
 const load_chunks = @import("load_chunks.zig");
 const nav_hooks = @import("nav_hooks.zig");
@@ -30,6 +31,9 @@ const workspace_watch = @import("../workspace_watch.zig");
 pub const app_codes = proto.app_codes;
 pub const coverage = coverage_handlers;
 pub const Coverage = coverage_handlers.Coverage;
+pub const lab = lab_handlers;
+pub const Lab = lab_handlers.Lab;
+pub const extension_routes = coverage_handlers.routes ++ lab_handlers.routes;
 
 /// Writes the fitted parts as `MODEL@ENDPOINT` lines; sets a camera source.
 pub const Camera = struct {
@@ -183,6 +187,7 @@ pub const Context = struct {
     transport_last_emit_ns: u64 = 0,
     nav: nav_hooks.Hooks = .{}, // application hooks of the navigation requests
     coverage: ?Coverage = null,
+    lab: ?Lab = null,
 
     pub fn wants(self: *const Context, of: proto.Core, topic: proto.Topic) bool {
         return self.topics[@backingInt(of)] & bit(topic) != 0;

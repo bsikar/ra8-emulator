@@ -1,0 +1,202 @@
+//! Pure in-memory audio PCM ring buffer & WAV encoder (RA8EMU-1460, ADR 0004 D20).
+//!
+//! Collects signed 16-bit interleaved PCM samples from emulated I2S/SSIE or
+//! 12-bit DAC peripherals with monotonic sequence indexing. Serves both:
+//! - CLI WAV dump (`writeWav`), and
+//! - Stage 2 PWA WebAudio live streaming via `lab_audio_poll` (`0x01AE`).
+const std = @import("std");
+
+pub const default_sample_rate: u32 = 48_000;
+pub const default_channels: u8 = 2;
+pub const ring_capacity: usize = 16_384; // power of two; ~170 ms stereo @ 48 kHz
+const ring_mask: usize = ring_capacity - 1;
+const wav_header_len: u32 = 44;
+
+pub const PollResult = struct {
+    sample_rate: u32,
+    channels: u8,
+    next_seq: u64,
+    dropped_samples: u64,
+    samples_written: usize,
+};
+
+pub const AudioRing = struct {
+    sample_rate: u32 = default_sample_rate,
+    channels: u8 = default_channels,
+    samples: [ring_capacity]i16 = @splat(0),
+    total_written: u64 = 0,
+    overruns: u64 = 0,
+
+    pub fn init(sample_rate: u32, channels: u8) AudioRing {
+        return .{
+            .sample_rate = if (sample_rate == 0) default_sample_rate else sample_rate,
+            .channels = if (channels == 0) default_channels else channels,
+        };
+    }
+
+    pub fn reset(self: *AudioRing) void {
+        self.total_written = 0;
+        self.overruns = 0;
+    }
+
+    /// Push one signed 16-bit PCM sample into the ring.
+    pub fn pushSample(self: *AudioRing, sample: i16) void {
+        const idx: usize = @intCast(self.total_written & ring_mask);
+        if (self.total_written >= ring_capacity) {
+            self.overruns += 1;
+        }
+        self.samples[idx] = sample;
+        self.total_written += 1;
+    }
+
+    /// Push a slice of interleaved signed 16-bit PCM samples.
+    pub fn pushSamples(self: *AudioRing, pcm: []const i16) void {
+        for (pcm) |s| {
+            self.pushSample(s);
+        }
+    }
+
+    /// Convert an SSIE shift word (`data_bits` in 8..32) to signed `i16` and push it.
+    pub fn pushSsieWord(self: *AudioRing, data_bits: u6, right_justified: bool, word: u32) void {
+        self.pushSample(ssieWordToI16(data_bits, right_justified, word));
+    }
+
+    /// Convert a 12-bit unsigned DAC code (`0..4095`) to centered signed `i16` and push it.
+    pub fn pushDacCode(self: *AudioRing, code_12bit: u16) void {
+        const clamped: i32 = @intCast(code_12bit & 0x0FFF);
+        const centered: i32 = (clamped - 2048) << 4;
+        self.pushSample(@intCast(std.math.clamp(centered, -32768, 32767)));
+    }
+
+    /// Stateless consumer poll: reads up to `out_pcm.len` samples starting at `since_seq`.
+    pub fn pollSince(self: *const AudioRing, since_seq: u64, out_pcm: []i16) PollResult {
+        const head = self.total_written;
+        const oldest = head -| @as(u64, ring_capacity);
+        var cursor = since_seq;
+        var dropped: u64 = 0;
+        if (cursor < oldest) {
+            dropped = oldest - cursor;
+            cursor = oldest;
+        }
+        if (cursor >= head) {
+            return .{
+                .sample_rate = self.sample_rate,
+                .channels = self.channels,
+                .next_seq = head,
+                .dropped_samples = dropped,
+                .samples_written = 0,
+            };
+        }
+        const avail: usize = @intCast(@min(head - cursor, @as(u64, out_pcm.len)));
+        var i: usize = 0;
+        while (i < avail) : (i += 1) {
+            const idx: usize = @intCast((cursor + i) & ring_mask);
+            out_pcm[i] = self.samples[idx];
+        }
+        return .{
+            .sample_rate = self.sample_rate,
+            .channels = self.channels,
+            .next_seq = cursor + avail,
+            .dropped_samples = dropped,
+            .samples_written = avail,
+        };
+    }
+
+    /// Encode all currently retained complete frames in the ring as a 16-bit PCM WAV.
+    pub fn writeWav(self: *const AudioRing, out: *std.Io.Writer) !usize {
+        const oldest = self.total_written -| @as(u64, ring_capacity);
+        const total_avail: usize = @intCast(self.total_written - oldest);
+        const ch: usize = @max(@as(usize, self.channels), 1);
+        const aligned_samples = (total_avail / ch) * ch;
+        const data_bytes: u32 = @intCast(aligned_samples * 2);
+
+        try writeWavHeader(out, self.sample_rate, @intCast(ch), data_bytes);
+        var i: usize = 0;
+        while (i < aligned_samples) : (i += 1) {
+            const idx: usize = @intCast((oldest + i) & ring_mask);
+            try out.writeInt(i16, self.samples[idx], .little);
+        }
+        return aligned_samples;
+    }
+};
+
+/// Convert an SSIE word of width `data_bits` (8, 16, 18, 20, 22, 24, 32) to signed `i16`.
+pub fn ssieWordToI16(data_bits: u6, right_justified: bool, word: u32) i16 {
+    const raw: u32 = if (data_bits >= 32)
+        word
+    else if (right_justified)
+        word & ((@as(u32, 1) << @intCast(data_bits)) - 1)
+    else
+        word >> @intCast(32 - @as(u6, data_bits));
+
+    if (data_bits == 16) return @bitCast(@as(u16, @truncate(raw)));
+    if (data_bits < 16) {
+        const shift: u4 = @intCast(16 - data_bits);
+        return @bitCast(@as(u16, @truncate(raw << shift)));
+    }
+    const down: u5 = @intCast(data_bits - 16);
+    return @bitCast(@as(u16, @truncate(raw >> down)));
+}
+
+/// Write a standard 44-byte RIFF/WAVE header for signed 16-bit little-endian PCM.
+pub fn writeWavHeader(out: *std.Io.Writer, sample_rate: u32, channels: u16, data_bytes: u32) !void {
+    const block_align: u16 = channels * 2;
+    const byte_rate: u32 = sample_rate * @as(u32, block_align);
+    try out.writeAll("RIFF");
+    try out.writeInt(u32, wav_header_len - 8 + data_bytes, .little);
+    try out.writeAll("WAVEfmt ");
+    try out.writeInt(u32, 16, .little);
+    try out.writeInt(u16, 1, .little);
+    try out.writeInt(u16, channels, .little);
+    try out.writeInt(u32, sample_rate, .little);
+    try out.writeInt(u32, byte_rate, .little);
+    try out.writeInt(u16, block_align, .little);
+    try out.writeInt(u16, 16, .little);
+    try out.writeAll("data");
+    try out.writeInt(u32, data_bytes, .little);
+}
+
+// --- tests ---
+
+test "audio ring converts SSIE and DAC samples, polls incrementally, and writes WAV" {
+    var ring = AudioRing.init(48_000, 2);
+    ring.pushSsieWord(16, true, 0x1234);
+    ring.pushSsieWord(24, true, 0x007F_FF00);
+    ring.pushDacCode(4095);
+    ring.pushDacCode(0);
+
+    var buf: [8]i16 = undefined;
+    const p1 = ring.pollSince(0, buf[0..2]);
+    try std.testing.expectEqual(@as(usize, 2), p1.samples_written);
+    try std.testing.expectEqual(@as(u64, 2), p1.next_seq);
+    try std.testing.expectEqual(@as(i16, 0x1234), buf[0]);
+    try std.testing.expectEqual(@as(i16, 0x7FFF), buf[1]);
+
+    const p2 = ring.pollSince(p1.next_seq, buf[0..4]);
+    try std.testing.expectEqual(@as(usize, 2), p2.samples_written);
+    try std.testing.expectEqual(@as(u64, 4), p2.next_seq);
+    try std.testing.expect(buf[0] > 30_000);
+    try std.testing.expectEqual(@as(i16, -32768), buf[1]);
+
+    var wav_out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer wav_out.deinit();
+    const written = try ring.writeWav(&wav_out.writer);
+    try std.testing.expectEqual(@as(usize, 4), written);
+    const bytes = wav_out.written();
+    try std.testing.expectEqualStrings("RIFF", bytes[0..4]);
+    try std.testing.expectEqualStrings("WAVE", bytes[8..12]);
+    try std.testing.expectEqual(@as(usize, 44 + 8), bytes.len);
+}
+
+test "audio ring reports dropped_samples when consumer falls behind ring capacity" {
+    var ring = AudioRing.init(44_100, 1);
+    var i: usize = 0;
+    while (i < ring_capacity + 100) : (i += 1) {
+        ring.pushSample(@intCast(@as(isize, @intCast(i % 1000)) - 500));
+    }
+    var out: [16]i16 = undefined;
+    const res = ring.pollSince(0, &out);
+    try std.testing.expectEqual(@as(u64, 100), res.dropped_samples);
+    try std.testing.expectEqual(@as(usize, 16), res.samples_written);
+    try std.testing.expectEqual(@as(u64, 116), res.next_seq);
+}

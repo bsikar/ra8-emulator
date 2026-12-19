@@ -14,6 +14,7 @@ import {
 
 export { isExpectedRefusal };
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
+export type TransportKind = 'websocket' | 'wasm';
 export interface ToastItem { id: number; message: string; tone: 'neutral' | 'fault'; }
 export function formatConnectionError(url: string, err: unknown): string { return formatRpcConnectionError(url, err); }
 export function resolveWsUrlFromSearch(search: string): string | null {
@@ -35,6 +36,7 @@ export class RpcConnectionStore implements OnDestroy {
   private nextToastId = 1;
 
   public readonly connectionState = signal<ConnectionState>('disconnected');
+  public readonly transportKind = signal<TransportKind>('websocket');
   public readonly serverUrl = signal<string>(DEFAULT_RPC_URL);
   public readonly errorMessage = signal<string | null>(null);
   public readonly lockConflictUrl = signal<string | null>(null);
@@ -61,6 +63,7 @@ export class RpcConnectionStore implements OnDestroy {
   public readonly custodianEvent$ = new Subject<CustodianEvent>();
 
   public readonly isConnected = computed(() => this.connectionState() === 'connected');
+  public readonly isWasmMode = computed(() => this.isConnected() && this.transportKind() === 'wasm');
   public readonly capabilitiesSummary = computed<string>(() => {
     const caps: Array<[number, string]> = [
       [CAP_TRANSPORT, 'TRANSPORT'], [CAP_WORKSPACE, 'WORKSPACE'], [CAP_BUILD, 'BUILD'],
@@ -71,13 +74,9 @@ export class RpcConnectionStore implements OnDestroy {
     return flags.length > 0 ? flags.join(' · ') : 'SESSION';
   });
 
-  public get activeClient(): RA8RpcClient | null {
-    return this.connectionState() === 'connected' ? this.client : null;
-  }
+  public get activeClient(): RA8RpcClient | null { return this.connectionState() === 'connected' ? this.client : null; }
 
-  public hasCapability(flag: number): boolean {
-    return (this.serverCaps() & flag) !== 0;
-  }
+  public hasCapability(flag: number): boolean { return (this.serverCaps() & flag) !== 0; }
 
   public pushToast(message: string, tone: 'neutral' | 'fault' = 'neutral', ttlMs = 3200): void {
     const id = this.nextToastId++;
@@ -85,9 +84,7 @@ export class RpcConnectionStore implements OnDestroy {
     setTimeout(() => this.dismissToast(id), ttlMs);
   }
 
-  public dismissToast(id: number): void {
-    this.toasts.update((items) => items.filter((item) => item.id !== id));
-  }
+  public dismissToast(id: number): void { this.toasts.update((items) => items.filter((item) => item.id !== id)); }
 
   public noteOptionalError(err: unknown, context?: string): void {
     if (isExpectedRefusal(err)) return;
@@ -156,45 +153,54 @@ export class RpcConnectionStore implements OnDestroy {
     else if (!silent) this.observeOnly.set(false);
     if (opts?.profileName !== undefined) this.activeProfileName.set(opts.profileName);
     else if (!silent) this.activeProfileName.set(null);
-    if (!silent) {
-      this.connectionState.set('connecting');
-      this.errorMessage.set(null);
-    }
+    if (!silent) { this.connectionState.set('connecting'); this.errorMessage.set(null); }
 
+    this.transportKind.set('websocket');
     const client = new RA8RpcClient({ timeoutMs: silent ? 2500 : 5000 });
-    this.client = client;
-    this.wireClientEvents(client, silent);
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return this.finishConnect(client, this.serverUrl(), silent, opts?.handshakeMs ?? null, true);
+  }
 
+  public async connectCustomClient(
+    url: string,
+    client: RA8RpcClient,
+    opts?: { transportKind?: TransportKind; profileName?: string | null }
+  ): Promise<boolean> {
+    this.stopReconnectLoop(); this.cleanupClient(); this.tabLock.release();
+    this.manualDisconnect = true; this.connectInFlight = true;
+    this.transportKind.set(opts?.transportKind ?? 'wasm');
+    this.serverUrl.set(url); this.observeOnly.set(false);
+    this.activeProfileName.set(opts?.profileName ?? null);
+    this.connectionState.set('connecting'); this.errorMessage.set(null);
+    return this.finishConnect(client, url, false, null, false);
+  }
+
+  private async finishConnect(
+    client: RA8RpcClient, url: string, silent: boolean, handshakeMs: number | null, persistWs: boolean
+  ): Promise<boolean> {
+    this.client = client; this.wireClientEvents(client, silent);
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
-      const hello = await client.connect(this.serverUrl());
+      const hello = await client.connect(url);
       if (this.client !== client) return false;
       const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
-      this.lastHandshakeMs.set(opts?.handshakeMs ?? Math.max(0.1, Math.round(elapsed * 10) / 10));
+      this.lastHandshakeMs.set(handshakeMs ?? Math.max(0.1, Math.round(elapsed * 10) / 10));
       const isServerObs = (hello.caps & CAP_ROLE_OBSERVER) !== 0;
-      this.serverCaps.set(hello.caps);
-      this.serverObserver.set(isServerObs);
+      this.serverCaps.set(hello.caps); this.serverObserver.set(isServerObs);
       if (isServerObs) this.observeOnly.set(true);
-      this.connectionState.set('connected');
-      this.errorMessage.set(null);
-      this.sessionEverConnected = true;
-      this.reconnectAttempt = 0;
-      saveActiveSessionWsUrl(this.serverUrl(), this.observeOnly());
-      await this.refreshSession(false);
-      await this.subscribeCoreTopics(client, Core.Cpu0);
+      this.connectionState.set('connected'); this.errorMessage.set(null);
+      if (persistWs) {
+        this.sessionEverConnected = true; this.reconnectAttempt = 0;
+        saveActiveSessionWsUrl(url, this.observeOnly());
+      }
+      await this.refreshSession(false); await this.subscribeCoreTopics(client, Core.Cpu0);
       if (isServerObs) this.pushToast('Connected as read-only Observer (session controller active).', 'neutral', 4500);
       this.connected$.next(hello);
       return true;
     } catch (err) {
       if (this.client !== client) return false;
-      this.cleanupClient();
-      this.tabLock.release();
-      if (!silent) {
-        this.connectionState.set('error');
-        this.errorMessage.set(formatConnectionError(this.serverUrl(), err));
-      } else if (this.sessionEverConnected && !this.manualDisconnect) {
-        this.scheduleReconnect();
-      }
+      this.cleanupClient(); this.tabLock.release();
+      if (!silent) { this.connectionState.set('error'); this.errorMessage.set(formatConnectionError(url, err)); }
+      else if (this.sessionEverConnected && !this.manualDisconnect) { this.scheduleReconnect(); }
       return false;
     } finally {
       if (this.client === client || this.client === null) this.connectInFlight = false;
@@ -243,9 +249,8 @@ export class RpcConnectionStore implements OnDestroy {
     this.tabLock.release();
     this.sessionLoaded.set(false);
     this.connectionState.set('disconnected');
-    this.serverCaps.set(0);
-    this.serverObserver.set(false);
-    this.disconnected$.next();
+    this.serverCaps.set(0); this.serverObserver.set(false);
+    this.transportKind.set('websocket'); this.disconnected$.next();
   }
 
   public ngOnDestroy(): void { this.stopReconnectLoop(); this.disconnect(true); }

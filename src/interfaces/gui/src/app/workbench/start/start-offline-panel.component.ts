@@ -2,6 +2,10 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { formatByteSize } from '../../features/bundles/bundle-summary';
 import { LaunchIconComponent } from '../../features/launch/launch-icons.component';
 import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
+import { Core } from 'ra8-rpc-client';
+import { Router } from '@angular/router';
+import { BoardStore } from '../../core/stores/board.store';
+import { WasmSessionService } from '../../core/wasm/wasm-session.service';
 import { OfflineElfBufferStore } from './offline-elf-buffer.store';
 
 @Component({
@@ -35,6 +39,9 @@ import { OfflineElfBufferStore } from './offline-elf-buffer.store';
           </div>
 
           <div class="offline-actions">
+            <app-tonal-button testId="offline-elf-run-wasm-btn" (pressed)="runBufferedInWasm()">
+              Run in Browser (WASM)
+            </app-tonal-button>
             <app-tonal-button testId="offline-elf-retry-btn" (pressed)="buffer.retryNow()">
               Retry Now
             </app-tonal-button>
@@ -154,7 +161,20 @@ import { OfflineElfBufferStore } from './offline-elf-buffer.store';
 })
 export class StartOfflinePanelComponent {
   protected readonly buffer = inject(OfflineElfBufferStore);
+  private readonly wasm = inject(WasmSessionService);
+  private readonly board = inject(BoardStore);
+  private readonly router = inject(Router);
   protected readonly copied = signal<boolean>(false);
+
+  protected async runBufferedInWasm(): Promise<void> {
+    const entry = this.buffer.bufferedElf();
+    if (!entry) return;
+    this.buffer.cancel();
+    const ok = await this.wasm.connectWasm();
+    if (!ok) return;
+    const loaded = await this.board.loadElfFile(entry.fileName, entry.bytes, Core.Cpu0, { breakAtMain: false });
+    if (loaded) await this.router.navigateByUrl('/debug');
+  }
 
   protected sizeLabel(bytes: number): string {
     return formatByteSize(bytes);

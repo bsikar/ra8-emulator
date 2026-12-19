@@ -76,6 +76,7 @@ pub fn build(b: *std.Build) void {
     debug_build.add(b);
     usbipAttach(b, target, optimize);
     benchStep(b, target, optimize, libs);
+    wasmStep(b, optimize, firmware);
     lint_build.add(b, @This());
 
     configureTests(
@@ -274,4 +275,61 @@ fn executable(
     });
     b.installArtifact(exe);
     return exe;
+}
+
+fn wasmModule(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    path: []const u8,
+    imports: []const std.Build.Module.Import,
+) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path(path),
+        .target = target,
+        .optimize = optimize,
+        .single_threaded = true,
+        .imports = imports,
+    });
+}
+
+fn wasmStep(
+    b: *std.Build,
+    optimize: std.builtin.OptimizeMode,
+    firmware: *std.Build.Dependency,
+) void {
+    const t = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
+    const snapshot = wasmModule(b, t, optimize, "src/snapshot/root.zig", &.{});
+    const chip = wasmModule(b, t, optimize, "src/chip/root.zig", &.{.{ .name = "ra8_snapshot", .module = snapshot }});
+    const components = wasmModule(b, t, optimize, "src/components/root.zig", &.{
+        .{ .name = "ra8_chip", .module = chip },
+        .{ .name = "ra8_snapshot", .module = snapshot },
+    });
+    const board = wasmModule(b, t, optimize, "src/board/root.zig", &.{
+        .{ .name = "ra8_chip", .module = chip },
+        .{ .name = "ra8_components", .module = components },
+        .{ .name = "ra8_snapshot", .module = snapshot },
+    });
+    const session = wasmModule(b, t, optimize, "src/session/root.zig", &.{
+        .{ .name = "ra8_board", .module = board },
+        .{ .name = "ra8_chip", .module = chip },
+        .{ .name = "ra8_components", .module = components },
+        .{ .name = "ra8_target_model", .module = firmware.module("ra8_target_model") },
+    });
+    const root = wasmModule(b, t, optimize, "src/interfaces/wasm/entry.zig", &.{
+        .{ .name = "ra8_snapshot", .module = snapshot },
+        .{ .name = "ra8_chip", .module = chip },
+        .{ .name = "ra8_components", .module = components },
+        .{ .name = "ra8_board", .module = board },
+        .{ .name = "ra8_session", .module = session },
+        .{ .name = "ra8_rpc_wire", .module = firmware.module("ra8_rpc") },
+        .{ .name = "ra8_target_model", .module = firmware.module("ra8_target_model") },
+    });
+    const wasm_exe = b.addExecutable(.{ .name = "ra8_emulator", .root_module = root });
+    wasm_exe.entry = .disabled;
+    wasm_exe.rdynamic = true;
+    wasm_exe.export_memory = true;
+    wasm_exe.stack_size = 1024 * 1024;
+    const install = b.addInstallArtifact(wasm_exe, .{});
+    b.step("wasm", "Build the wasm32-freestanding emulator module (ra8_emulator.wasm)").dependOn(&install.step);
 }

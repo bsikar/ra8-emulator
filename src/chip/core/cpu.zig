@@ -21,6 +21,7 @@ pub const flags = @import("cpu/flags.zig");
 pub const fpu = @import("cpu/fpu/all.zig");
 pub const instr = @import("cpu/instr.zig");
 pub const it_state = @import("cpu/it_state.zig");
+pub const jit = @import("cpu/jit/root.zig");
 pub const mapped = @import("cpu/memory/mapped.zig");
 pub const memory = @import("cpu/memory/all.zig");
 pub const mve = @import("cpu/mve/all.zig");
@@ -56,6 +57,7 @@ test {
     _ = fpu;
     _ = instr;
     _ = it_state;
+    _ = jit;
     _ = memory;
     _ = mve;
     _ = op;

@@ -41,12 +41,19 @@ fn dispatch(init: std.process.Init, argv: []const []const u8) !?u8 {
     if (std.mem.eql(u8, verb, "toolchain")) return try app.toolchain.run(allocator, io, argv);
     if (argv.len == 2 and std.mem.eql(u8, argv[1], "--internal-host-move")) return try app.host.relocation.peer(init);
     if (try control(init, argv)) |code| return code;
+    return try dispatchTool(init, argv, verb);
+}
+
+fn dispatchTool(init: std.process.Init, argv: []const []const u8, verb: []const u8) !?u8 {
+    const allocator = init.arena.allocator();
+    const io = init.io;
     if (std.mem.eql(u8, verb, "--map")) return try app.map_main.run(allocator, io, argv);
     if (std.mem.eql(u8, verb, "probe-agent")) {
         return try app.probe_agent.runWithEnv(allocator, io, init.environ_map, argv);
     }
     if (std.mem.eql(u8, verb, "serve")) return try app.serve.main.run(allocator, io, init.environ_map, argv);
     if (std.mem.eql(u8, verb, "dap")) return try app.dap.run(allocator, io, argv);
+    if (std.mem.eql(u8, verb, "fuzz")) return try app.fuzz.run(allocator, io, argv);
     if (std.mem.eql(u8, verb, "sweep")) return try app.sweep.cli.run(io, init.environ_map, argv);
     if (std.mem.eql(u8, verb, "history")) return try app.history_cli.run(allocator, io, argv);
     if (std.mem.eql(u8, verb, "hil")) return try app.hil_memprobe.run(allocator, io, init.environ_map, argv);
