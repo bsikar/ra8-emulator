@@ -5,6 +5,7 @@ const hint = @import("ops/hint.zig");
 const StackPointers = @import("stack_pointers.zig").StackPointers;
 
 const block_cache = @import("block/cache.zig");
+const block_run = @import("block/run.zig");
 const bus = @import("bus.zig");
 const cond = @import("cond.zig");
 const decode = @import("decode/decode.zig");
@@ -23,7 +24,10 @@ const exception = @import("exception/all.zig");
 pub const fixed_trip = @import("fixed_trip.zig");
 const fp_state = @import("fpu/state.zig");
 const Instr = @import("instr.zig").Instr;
+const memory_store = @import("memory/store.zig");
+const memory_tlb = @import("memory/tlb.zig");
 const mpu_check = @import("mpu_check.zig");
+const op_mod = @import("op.zig");
 const sysreg = @import("sysreg.zig");
 pub const trip_decode = @import("trip_decode.zig");
 const Until = @import("../until.zig").Until;
@@ -40,29 +44,19 @@ pub const tt_mpu = @import("tt_mpu.zig");
 pub const Stop = union(enum) {
     /// Ran every instruction it was asked to.
     count,
-    /// No group in the decode table knows this encoding. The PC is left on
-    /// it and nothing has changed.
+    /// No group in the decode table knows this encoding; PC stays on it.
     unknown: Instr,
-    /// EPSR.T is clear at this address and the INVSTATE UsageFault it raises
-    /// locked up or could not be stacked.
+    /// EPSR.T is clear and the INVSTATE UsageFault locked up or failed to stack.
     invalid_state: u32,
-    /// The fetch at this address, or an access the instruction there made,
-    /// reached memory nothing answers for. The PC is left on it.
+    /// Fetch or data access reached unmapped memory; PC stays on it.
     bus_fault: u32,
-    /// The instruction at this address branched to an EXC_RETURN value the
-    /// core cannot honour, or to one whose stacked frame contradicts it, and
-    /// the INVPC UsageFault it raises locked up or could not be taken.
+    /// Illegal EXC_RETURN or contradictory frame whose INVPC UsageFault locked up.
     invalid_return: u32,
-    /// The instruction at this address made an unaligned access and the
-    /// UNALIGNED UsageFault it raises locked up or could not be stacked. The
-    /// PC is left on it.
+    /// Unaligned access whose UNALIGNED UsageFault locked up; PC stays on it.
     unaligned: u32,
-    /// A BKPT at this address halted the core for an attached debugger
-    /// (DHCSR.C_DEBUGEN), or the HardFault it escalated to locked up. The PC
-    /// is left on it.
+    /// BKPT halted for debugger (DHCSR.C_DEBUGEN) or escalated HardFault locked up.
     breakpoint: u32,
-    /// The instruction crossed MSPLIM or PSPLIM and its STKOF UsageFault
-    /// locked up or could not be stacked.
+    /// Instruction crossed MSPLIM/PSPLIM and STKOF UsageFault locked up.
     stack_overflow: u32,
 };
 
@@ -82,95 +76,86 @@ pub const RetireListener = struct {
 pub const Cpu = struct {
     regs: regs_mod.Regs = .{},
     bus: bus.Bus,
-    /// S0-S31/D0-D15 and FPSCR, for the FPU groups (RA8EMU-26).
     fp: fp_state.State = .{},
-    /// Cumulative instruction retirements; warm reset preserves them.
     retired: u64 = 0,
-    /// Architectural slots, including synchronous entries, across warm reset.
     slots: u64 = 0,
-    /// Virtual cycles spent asleep without executing an architectural slot.
     idle_cycles: u64 = 0,
     metrics_epoch: u64 = 0,
-    /// Slots which entered a synchronous exception without retiring.
     sync_entries: u64 = 0,
-    /// Optional observer for each retired instruction (profiling/debugging).
     retire_listener: ?RetireListener = null,
-    /// Optional check before each instruction; a held one ends the stretch.
     fetch_guard: ?FetchGuard = null,
-    /// The vector table the core reset from, for exception entry while
-    /// nothing answers at VTOR.
+    /// Vector table base from reset, used when nothing answers at VTOR.
     vtor: u32 = 0,
-    /// An exception the instruction just executed raises (SVC), taken once
-    /// it retires.
+    /// Exception raised by the current instruction (SVC), taken on retire.
     raised: ?exception.entry.Number = null,
     /// The exceptions the core is inside.
     active: exception.active.Active = .{},
-    /// What is pending, asked before each instruction `run` executes. Null
-    /// runs with no asynchronous exceptions, as a lockstep step does.
+    /// Pending exception source polled before each step; null means none.
     source: ?exception.source.Source = null,
-    /// The poll shortcut `source` and `bus` go through on the board, stirred
-    /// as each `run` starts because the board moves between stretches.
+    /// Board poll shortcut stirred at each `run` start.
     quiet: ?*exception.quiet_source.QuietSource = null,
-    /// Latched by a store that arms SysTick; `run` ends the stretch after
-    /// the instruction that made it (RA8EMU-464). Null never cuts.
+    /// Latched when a store arms SysTick to end the stretch (RA8EMU-464).
     cut: ?*systick_cut.Cut = null,
-    /// Stops after the instruction that completes a requested console line.
     until: ?*Until = null,
-    /// Decodes kept per address on the board; null decodes every step.
     decoded: ?*decode_cache.DecodeCache = null,
-    /// Formed blocks, under `--blocks` (RA8EMU-405); null fetches and
-    /// decodes every step.
+    /// Formed blocks (RA8EMU-405, RA8EMU-1418); null decodes every step.
     blocks: ?*block_cache.BlockCache = null,
-    /// The local exclusive monitor: the address a load-exclusive tagged.
     exclusive: ?u32 = null,
-    /// The other Security state's banked registers, which Secure code reaches
-    /// through the _NS forms of MRS and MSR.
+    /// Other Security state's banked registers for _NS MRS/MSR.
     banked: banked_mod.Banked = .{},
-    /// Set while a SysTick or PendSV from the Non-secure copy is being
-    /// taken, so it goes to Non-secure state (RA8EMU-438).
+    /// Set while taking Non-secure SysTick or PendSV (RA8EMU-438).
     entering_non_secure: bool = false,
-    /// Which security state an address belongs to; null means all Secure.
     attribution: ?attribution.Attribution = null,
-    /// How many SecureFaults this core has taken.
     secure_faults: u32 = 0,
-    /// The MPU check the board bus asks during an instruction's own accesses;
-    /// null checks nothing.
+    /// MPU check armed around each instruction's accesses; null checks nothing.
     mpu: ?*mpu_check.Check = null,
-    /// The event register WFE waits on: set by SEV and by exception entry
-    /// and return, cleared by a WFE that finds it set.
+    /// Event register for WFE/SEV and exception entry/return.
     event: bool = false,
-    /// Embedding wiring for SEV broadcast; excluded from architectural state.
     event_sender: ?hint.EventSender = null,
-    /// Whether reset has run. The first one keeps the SCS configuration the
-    /// board seeded; every later one is a warm reboot that clears it.
+    /// True after first reset; subsequent resets perform a warm reboot.
     booted: bool = false,
-    /// What a WFI or WFE left the core waiting for, or null while it runs.
     waiting: ?exception.sleep.Wait = null,
-    /// Which encodings this core implements: an M85's unless the board
-    /// says otherwise (src/chip/core/part/part.zig, RA8EMU-233).
+    /// Architecture profile implemented by this core (RA8EMU-233).
     profile: decode.profile.Profile = decode.profile.Profile.m85,
-    /// One trip of a calm loop under watch (RA8EMU-463).
     trip: fixed_trip.Watch = .{},
 
     pub fn reset(self: *Cpu, vtor: u32) bus.Error!void {
         try reset_mod.cpu(self, vtor);
     }
 
-    /// The instruction at `address` and its decode: from the block cache
-    /// when there is one and it answers, else fetched and decoded here.
-    fn fetchDecoded(self: *Cpu, address: u32) bus.Error!Fetched {
+    /// Attach a fast-path TLB wrapper for aligned unguarded DTCM/SRAM/MRAM.
+    pub fn attachFastTlb(
+        self: *Cpu,
+        fast: *memory_tlb.FastBus,
+        store: *memory_store.Store,
+        watch_active: ?*const bool,
+    ) void {
+        const mpu_armed = if (self.mpu) |m| &m.armed else null;
+        fast.* = memory_tlb.FastBus.init(self.bus, store, .cpu0, mpu_armed, watch_active);
+        self.bus = fast.view();
+    }
+
+    pub fn detachFastTlb(self: *Cpu, fast: *const memory_tlb.FastBus) void {
+        self.bus = fast.inner;
+    }
+
+    inline fn fetchDecoded(self: *Cpu, address: u32) bus.Error!Fetched {
         if (self.blocks) |cache| if (cache.next(self.bus, self.profile, address)) |kept| {
-            return .{ .instr = kept.instr, .found = kept.hit };
+            return .{ .instr = kept.instr, .found = kept.hit, .is_divide = kept.is_divide };
         };
+        return self.fetchSlow(address);
+    }
+
+    fn fetchSlow(self: *Cpu, address: u32) bus.Error!Fetched {
         const instr = try Instr.fetch(self.bus, address);
         const found = if (self.decoded) |cache|
             cache.findFor(self.profile, instr)
         else
             decode.decodeFor(self.profile, instr);
-        return .{ .instr = instr, .found = found };
+        const is_div = instr.size == 4 and divide.group.decode(instr) != null;
+        return .{ .instr = instr, .found = found, .is_divide = is_div };
     }
 
-    /// One instruction, or the reason there was none.
     pub fn step(self: *Cpu) ?Stop {
         const before = self.retired;
         if (self.execute()) |stopped| return stopped;
@@ -181,80 +166,107 @@ pub const Cpu = struct {
 
     fn execute(self: *Cpu) ?Stop {
         const address = self.regs.pc;
-        if (self.regs.xpsr & regs_mod.xpsr_bits.thumb == 0) return self.usageFault(
-            .invstate,
-            address,
-            .{ .invalid_state = address },
-        );
-        if (self.mpu) |m| if (m.unit.on() and m.refusesFetch(address, sysreg.privileged(&self.regs), self.boosted())) {
-            return self.fetchRefused(address);
-        };
+        if (self.regs.xpsr & regs_mod.xpsr_bits.thumb == 0) {
+            return self.usageFault(.invstate, address, .{ .invalid_state = address });
+        }
+        if (self.fetchBlocked(address)) return self.fetchRefused(address);
         const fetched = self.fetchDecoded(address) catch return self.fetchBusFault(address);
         const instr = fetched.instr;
+        if (self.checkAttribution(address, instr)) |stopped| return stopped;
+        const it = it_state.get(self.regs.xpsr);
+        const runs = it == 0 or !it_state.active(it) or cond.passed(it_state.condition(it), self.regs.xpsr);
+        if (self.preExecFault(address, instr, it, runs, fetched)) |stopped| return stopped;
+        self.regs.pc = address +% instr.size;
+        if (self.runIfActive(runs, address, instr, fetched.found)) |stopped| return stopped;
+        if (it != 0 and it_state.active(it)) self.regs.xpsr = it_state.put(self.regs.xpsr, it_state.advance(it));
+        if (self.finishIfPending(address)) |stopped| return stopped;
+        self.retired += 1;
+        if (self.retire_listener) |listener| listener.instruction(address);
+        return null;
+    }
+
+    inline fn fetchBlocked(self: *const Cpu, address: u32) bool {
+        const m = self.mpu orelse return false;
+        return m.unit.on() and m.refusesFetch(address, sysreg.privileged(&self.regs), self.boosted());
+    }
+
+    inline fn checkAttribution(self: *Cpu, address: u32, instr: Instr) ??Stop {
+        return if (self.attribution == null) null else self.checkAttributionSlow(address, instr);
+    }
+
+    fn checkAttributionSlow(self: *Cpu, address: u32, instr: Instr) ??Stop {
         if (self.banked.current == .non_secure and attribution.refusesEntry(self.attribution, instr)) {
             return self.secureFault(.invep, address, 0, .{ .invalid_state = address });
         }
         if (self.banked.current == .secure and attribution.refusesTransition(self.attribution, address)) {
             return self.secureFault(.invtran, address, 0, .{ .invalid_state = address });
         }
-        const it = it_state.get(self.regs.xpsr);
-        const runs = !it_state.active(it) or cond.passed(it_state.condition(it), self.regs.xpsr);
-        if (runs and
-            self.regs.xpsr & regs_mod.xpsr_bits.bti != 0 and
-            bti.enabled(&self.regs, self.profile.pacbti) and
-            !bti.allowed(instr))
-        {
-            return self.usageFault(.invstate, address, .{ .invalid_state = address });
-        }
+        return null;
+    }
+
+    inline fn preExecFault(self: *Cpu, address: u32, instr: Instr, it: u8, runs: bool, fetched: Fetched) ??Stop {
+        if (runs and self.btiRefuses(instr)) return self.usageFault(.invstate, address, .{ .invalid_state = address });
         const found = fetched.found;
-        // An encoding whose IT condition failed never runs, so it is skipped
-        // whether or not any group knows it.
-        if (found == null and runs) {
-            if (decode.refused(
-                self.profile,
-                instr,
-            )) return self.usageFault(
-                .undefinstr,
-                address,
-                .{
-                    .unknown = instr,
-                },
-            );
-            return .{ .unknown = instr };
-        }
-        if (found) |hit| switch (eci_gate.action(it, hit.eci)) {
-            .run => {},
-            .fault => return self.usageFault(.invstate, address, .{ .invalid_state = address }),
-            .restart => self.regs.xpsr = it_state.put(self.regs.xpsr, 0),
-        };
-        if (runs and divide.group.decode(instr) != null and divide.traps(self, instr)) {
+        if (found == null and runs) return self.unknownEncoding(address, instr);
+        if (it != 0 and found != null) if (self.applyEci(address, it, found.?.eci)) |done| return done;
+        if (runs and fetched.is_divide and divide.traps(self, instr)) {
             return self.usageFault(.divbyzero, address, .{ .unknown = instr });
         }
-        self.regs.pc = address +% instr.size;
-        if (runs) {
-            const before = StackPointers.read(self);
-            if (self.mpu) |m| if (m.unit.on()) m.arm(sysreg.privileged(&self.regs), self.boosted());
-            self.armGate(true);
-            const ran = found.?.exec(self, instr);
-            self.armGate(false);
-            if (self.mpu) |m| m.disarm();
-            ran catch |err| {
-                self.regs.pc = address;
-                return self.executionFault(err, address, instr);
-            };
-            if (before.overrun(self)) {
-                before.restore(self);
-                self.regs.pc = address;
-                return self.usageFault(.stkof, address, .{ .stack_overflow = address });
-            }
-        }
-        // An instruction an IT block governs moves the block on whether it
-        // ran or not. IT itself leaves the state it just wrote.
-        if (it_state.active(it)) self.regs.xpsr = it_state.put(self.regs.xpsr, it_state.advance(it));
-        if (self.finish(address)) |stopped| return stopped;
-        self.retired += 1;
-        if (self.retire_listener) |listener| listener.instruction(address);
         return null;
+    }
+
+    inline fn btiRefuses(self: *const Cpu, instr: Instr) bool {
+        return self.regs.xpsr & regs_mod.xpsr_bits.bti != 0 and
+            bti.enabled(&self.regs, self.profile.pacbti) and !bti.allowed(instr);
+    }
+
+    fn unknownEncoding(self: *Cpu, address: u32, instr: Instr) ?Stop {
+        if (decode.refused(self.profile, instr)) return self.usageFault(.undefinstr, address, .{ .unknown = instr });
+        return .{ .unknown = instr };
+    }
+
+    fn applyEci(self: *Cpu, address: u32, it: u8, eci: op_mod.Eci) ??Stop {
+        return switch (eci_gate.action(it, eci)) {
+            .run => null,
+            .fault => self.usageFault(.invstate, address, .{ .invalid_state = address }),
+            .restart => blk: {
+                self.regs.xpsr = it_state.put(self.regs.xpsr, 0);
+                break :blk null;
+            },
+        };
+    }
+
+    inline fn runIfActive(self: *Cpu, runs: bool, address: u32, instr: Instr, hit: ?decode.Hit) ??Stop {
+        if (!runs) return null;
+        const lim = (self.regs.msplim | self.regs.psplim | self.banked.other.msplim | self.banked.other.psplim) != 0;
+        const before = if (lim) StackPointers.read(self) else undefined;
+        const armed_mpu = self.armMpu();
+        self.armGate(true);
+        const ran = hit.?.exec(self, instr);
+        self.armGate(false);
+        if (armed_mpu) self.mpu.?.disarm();
+        ran catch |err| {
+            self.regs.pc = address;
+            return self.executionFault(err, address, instr);
+        };
+        if (lim and before.overrun(self)) {
+            before.restore(self);
+            self.regs.pc = address;
+            return self.usageFault(.stkof, address, .{ .stack_overflow = address });
+        }
+        return null;
+    }
+
+    inline fn armMpu(self: *Cpu) bool {
+        const m = self.mpu orelse return false;
+        if (!m.unit.on()) return false;
+        m.arm(sysreg.privileged(&self.regs), self.boosted());
+        return true;
+    }
+
+    pub inline fn finishIfPending(self: *Cpu, address: u32) ?Stop {
+        const idle = self.regs.exc_return == null and self.regs.fnc_return == null and self.raised == null;
+        return if (idle) null else self.finish(address);
     }
 
     /// Restore fault dispatch after an instruction fails; the caller has restored PC.
@@ -285,8 +297,7 @@ pub const Cpu = struct {
         };
     }
 
-    /// What an instruction leaves for after it retires and its IT state has
-    /// moved on: an exception return, or an exception it raised.
+    /// Post-retire exception return or raised exception (SVC).
     fn finish(self: *Cpu, address: u32) ?Stop {
         if (self.regs.exc_return) |value| {
             self.regs.exc_return = null;
@@ -320,82 +331,67 @@ pub const Cpu = struct {
         exception.fault.unstack(self, cause, value) catch return .{ .bus_fault = address };
         return null;
     }
-    /// Take a UsageFault caused by the current instruction, or stop.
     fn usageFault(self: *Cpu, cause: exception.fault.Cause, address: u32, otherwise: Stop) ?Stop {
         exception.fault.usage(self, cause, address) catch return otherwise;
         return null;
     }
-
-    /// Take MemManage or BusFault for a refused data access, or stop.
     fn refusedOr(self: *Cpu, address: u32) ?Stop {
         exception.bus_fault.refused(self, address) catch return .{ .bus_fault = address };
         return null;
     }
-
-    /// Take BusFault for a refused fetch when the run records it.
     fn fetchBusFault(self: *Cpu, address: u32) ?Stop {
         return exception.bus_fault.instructionOrStop(self, address);
     }
-
-    /// Take MemManage for an MPU-refused fetch, or stop.
     fn fetchRefused(self: *Cpu, address: u32) ?Stop {
         exception.mem_manage.instruction(self, address) catch return .{ .bus_fault = address };
         return null;
     }
 
-    /// A negative execution priority: HardFault, NMI, or FAULTMASK set.
     pub fn boosted(self: *const Cpu) bool {
         return self.regs.faultmask != 0 or exception.fault.inHardFaultOrNmi(self);
     }
 
-    /// Take a SecureFault the instruction at `address` caused, or stop.
-    /// `sfar` is the address AUVIOL reports; the other causes ignore it.
     fn secureFault(self: *Cpu, cause: exception.secure.Cause, address: u32, sfar: u32, otherwise: Stop) ?Stop {
         exception.secure.raise(self, cause, address, sfar) catch return otherwise;
         self.secure_faults +%= 1;
         return null;
     }
 
-    /// Chain the SecureFault a refused exception return of `value` owes
-    /// over the frame it left, or stop when that locks up.
-    fn chainedSecure(
-        self: *Cpu,
-        chain: *const fn (
-            *Cpu,
-            u32,
-        ) exception.secure.Error!void,
-        value: u32,
-        address: u32,
-    ) ?Stop {
+    const SecureChain = *const fn (*Cpu, u32) exception.secure.Error!void;
+    fn chainedSecure(self: *Cpu, chain: SecureChain, value: u32, address: u32) ?Stop {
         chain(self, value) catch return .{ .invalid_return = address };
         self.secure_faults +%= 1;
         return null;
     }
-
-    /// Arm the data gate for the instruction executing, or disarm it after.
     fn armGate(self: *Cpu, on: bool) void {
         if (self.bus.gate) |gate| gate.armed = on;
     }
 
-    /// Take the debug event a BKPT at `address` raises, or stop on it for an
-    /// attached debugger or when the HardFault it escalates to locks up.
     fn breakpoint(self: *Cpu, address: u32) ?Stop {
         const taken = exception.debug_event.breakpoint(self, address) catch return .{ .breakpoint = address };
         return if (taken) null else .{ .breakpoint = address };
     }
 
+    pub fn takeDivideFault(self: *Cpu, address: u32, instr: Instr) ?Stop {
+        return self.usageFault(.divbyzero, address, .{ .unknown = instr });
+    }
+    pub fn takeExecFault(self: *Cpu, err: anyerror, address: u32, instr: Instr) ?Stop {
+        return self.executionFault(err, address, instr);
+    }
+    pub fn takeStackFault(self: *Cpu, address: u32) ?Stop {
+        return self.usageFault(.stkof, address, .{ .stack_overflow = address });
+    }
     pub fn run(self: *Cpu, count: u64) Stop {
+        if (block_run.canRun(self)) return block_run.run(self, count);
         return count_mod.run(self, count, null);
     }
 
-    /// Stop at the first awake polled gap at or after absolute `target`.
-    /// Exhausting this phase's budget leaves its last gap unpolled.
     pub fn runToCount(self: *Cpu, count: u64, target: u64) Stop {
         return count_mod.run(self, count, target);
     }
 };
 
-const Fetched = struct { instr: Instr, found: ?decode.Hit };
+const Fetched = struct { instr: Instr, found: ?decode.Hit, is_divide: bool = false };
 // --- tests ---
 const std = @import("std");
 
@@ -612,8 +608,54 @@ test "Cortex-M55 runs LOB and MVE integer while checking FPB/DWT/PRIO config" {
     try std.testing.expectEqual(@as(u32, 0x1011_0021), try board.view().readWord(chip_root.periph.id_regs.addr.mvfr0));
 }
 
+test "Cpu with attachFastTlb and BlockCache executes DTCM/SRAM workload cleanly" {
+    const BlockCache = chip_root.core.cpu.block_cache.BlockCache;
+    const BoardBus = chip_root.core.cpu.board_bus.BoardBus;
+    const Guest = chip_root.core.cpu.memory.guest.Guest;
+    const GuestBus = chip_root.core.cpu.memory.guest.bus.GuestBus;
+    const memmap = chip_root.core.memmap;
+    const registry = chip_root.periph.registry;
+
+    var store = try memory_store.Store.init(null);
+    defer store.deinit();
+    const ram: Guest = .{ .store = &store };
+    var periph = registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+    var board: BoardBus = .{ .memory = GuestBus.of(&ram, true), .periph = &periph };
+
+    const cache = try std.testing.allocator.create(BlockCache);
+    defer std.testing.allocator.destroy(cache);
+    cache.init();
+    try store.fanMut().attach(&cache.lines);
+    defer store.fanMut().detach(&cache.lines);
+
+    const base = memmap.mram_base;
+    try programWord(ram, base + 0x00, memmap.dtcm_base + 0x2000);
+    try programWord(ram, base + 0x04, base + 0x81);
+    try board.view().writeWord(0xE000_EDF0, 1); // DHCSR.C_DEBUGEN
+    // str r0, [r1, #0]; ldr r2, [r1, #0]; str r2, [r3, #0]; bkpt #0
+    const code = [_]u16{ 0x6008, 0x680A, 0x601A, 0xBE00 };
+    for (code, 0..) |hw, i| {
+        try programHalf(ram, base + 0x80 + @as(u32, @intCast(i * 2)), hw);
+    }
+
+    var cpu: Cpu = .{ .bus = board.view(), .blocks = cache };
+    var fast_bus: memory_tlb.FastBus = undefined;
+    cpu.attachFastTlb(&fast_bus, &store, null);
+    defer cpu.detachFastTlb(&fast_bus);
+    try cpu.reset(base);
+    cpu.regs.set(0, 0x1357_2468);
+    cpu.regs.set(1, memmap.dtcm_base + 0x100);
+    cpu.regs.set(3, memmap.sram_base + 0x100);
+    try std.testing.expectEqual(.breakpoint, std.meta.activeTag(cpu.run(8)));
+    try std.testing.expectEqual(@as(u32, 0x1357_2468), try ram.readWord(memmap.dtcm_base + 0x100));
+    try std.testing.expectEqual(@as(u32, 0x1357_2468), try ram.readWord(memmap.sram_base + 0x100));
+    try std.testing.expect(fast_bus.tlb.hits > 0);
+}
+
 test {
     _ = attribution;
+    _ = block_run;
     _ = bti;
     _ = count_mod;
     _ = counted;

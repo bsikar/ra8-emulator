@@ -1,37 +1,61 @@
 //! A decoded block (RA8EMU-403): the straight run of instructions from one
 //! address up to the first that can change control flow.
 //!
-//! Formation only. RA8EMU-405 runs blocks from Cpu.run behind a switch and
-//! RA8EMU-404 invalidates them on writes and turns them on.
+//! Formation only. RA8EMU-405 runs blocks from Cpu.run behind a switch,
+//! RA8EMU-404 invalidates them on writes and turns them on, and RA8EMU-1418
+//! adds cached line bounds and epoch-guarded block chaining metadata.
 const std = @import("std");
 
 const block_end = @import("end.zig");
 const bus = @import("../bus.zig");
 const decode = @import("../decode/decode.zig");
-
-const chip_root = @import("../../../root.zig");
+const divide = @import("../ops/divide.zig");
+const Instr = @import("../instr.zig").Instr;
 
 pub const flow = @import("flow.zig");
-const Instr = @import("../instr.zig").Instr;
+
+const chip_root = @import("../../../root.zig");
 
 /// The most instructions one block holds.
 pub const cap: usize = 32;
 
+/// Direct block-to-block transition hint guarded by the cache epoch so writes
+/// or invalidations never dispatch into a stale block (RA8EMU-1418).
+pub const ChainHint = struct {
+    epoch: u32 = 0,
+    set: u16 = 0,
+    way: u8 = 0,
+    valid: bool = false,
+};
+
 pub const Entry = struct {
     instr: Instr,
     hit: decode.Hit,
+    /// Pre-classified divide check so `Cpu.execute` skips `divide.group.decode`
+    /// on non-divide instructions.
+    is_divide: bool = false,
 };
 
 pub const Block = struct {
     start: u32 = 0,
     len: usize = 0,
+    /// Cached address immediately after the last instruction in this block.
+    end_addr: u32 = 0,
     /// Every line it covers is tracked, so writes over it drop it and its
     /// entries are handed out without a re-check (RA8EMU-409).
     tracked: bool = false,
+    /// Whether `first_line..=last_line` hold valid `CodeLines` indices.
+    has_lines: bool = false,
+    /// Cached `CodeLines` inclusive line range for O(1) store-drop checks.
+    first_line: u32 = 0,
+    last_line: u32 = 0,
     /// Arrivals at this block's head the fixed-trip watch still passes by,
     /// after a trip watched from it ended with no skip (fixed_trip.zig).
     /// A block formed afresh starts at none.
     miss_wait: u16 = 0,
+    /// Direct chaining hints for fallthrough (`pc == end_addr`) and branch exits.
+    next_fallthrough: ChainHint = .{},
+    next_branch: ChainHint = .{},
     entries: [cap]Entry = undefined,
 
     /// Fetch and decode forward from `start` through `cache`. The block ends
@@ -39,16 +63,18 @@ pub const Block = struct {
     /// encoding that fails to fetch or decode, which the caller then steps
     /// one at a time and faults on as it does today. It can be empty.
     pub fn form(from: bus.Bus, cache: *decode.cache.DecodeCache, core: decode.profile.Profile, start: u32) Block {
-        var block: Block = .{ .start = start };
+        var block: Block = .{ .start = start, .end_addr = start };
         var at = start;
         while (block.len < cap) {
             const instr = Instr.fetch(from, at) catch break;
             const hit = cache.findFor(core, instr) orelse break;
-            block.entries[block.len] = .{ .instr = instr, .hit = hit };
+            const is_div = instr.size == 4 and divide.group.decode(instr) != null;
+            block.entries[block.len] = .{ .instr = instr, .hit = hit, .is_divide = is_div };
             block.len += 1;
-            if (block_end.endsBlock(instr)) break;
             at +%= instr.size;
+            if (block_end.endsBlock(instr)) break;
         }
+        block.end_addr = at;
         return block;
     }
 
@@ -66,6 +92,8 @@ pub const Block = struct {
 
 /// The block-end test, for callers and tests.
 pub const ends = block_end.endsBlock;
+
+// --- tests ---
 
 const test_bus = chip_root.core.cpu.bus;
 

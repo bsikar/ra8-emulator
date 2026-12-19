@@ -8,10 +8,12 @@ pub const memory_bus = @import("bus.zig");
 pub const observer = @import("observer.zig");
 pub const sram_ecc = @import("sram_ecc.zig");
 pub const store = @import("store.zig");
+pub const tlb = @import("tlb.zig");
 
 test {
     _ = extra;
     _ = guest;
     _ = initiator;
     _ = memory_bus;
+    _ = tlb;
 }

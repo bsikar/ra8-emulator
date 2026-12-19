@@ -1,12 +1,13 @@
-//! The Zig core's bus over its store, retaining the Guest initiator identity
-//! and configuring the direct flash/SRAM fast path from the machine's
-//! `MemoryMap` (RA8EMU-1343).
+//! The Zig core's bus over its store, retaining the Guest initiator identity,
+//! caching direct flash/SRAM bindings, and accelerating DTCM/SRAM/MRAM via a
+//! per-bus fast-path TLB (RA8EMU-1343, RA8EMU-1418).
 const std = @import("std");
 
 const bus = @import("../bus.zig");
 const Initiator = @import("initiator.zig").Initiator;
 const memory_map = @import("../../machine/memory.zig");
 const Store = @import("store.zig").Store;
+const tlb_mod = @import("tlb.zig");
 
 const chip_root = @import("../../../root.zig");
 
@@ -23,10 +24,19 @@ pub const MemoryBus = struct {
     initiator: Initiator = .none,
     fast_enabled: bool = false,
     direct: bus.DirectMemory = .{},
+    tlb: tlb_mod.FastTlb = .{},
+    bound_epoch: u32 = 0,
+    flash_bound: Bound = .{},
+    sram_bound: Bound = .{},
 
     pub fn view(self: *MemoryBus) bus.Bus {
-        const flash = bindRole(self.store, .flash);
-        const sram = bindRole(self.store, .sram);
+        if (self.bound_epoch != self.store.tlb_epoch) {
+            self.flash_bound = bindRole(self.store, .flash);
+            self.sram_bound = bindRole(self.store, .sram);
+            self.bound_epoch = self.store.tlb_epoch;
+        }
+        const flash = self.flash_bound;
+        const sram = self.sram_bound;
         self.direct = .{
             .touched = self.store.touchesMut(),
             .flash = flash.bytes,
@@ -56,11 +66,15 @@ pub const MemoryBus = struct {
 
     fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
         const self: *MemoryBus = @ptrCast(@alignCast(ctx));
+        const ecc = if (self.store.sramEcc()) |hook| hook.active else null;
+        if (self.tlb.tryRead(self.store, ecc, address, into)) return;
         self.store.read(self.initiator, address, into) catch return bus.Error.Unmapped;
     }
 
     fn write(ctx: *anyopaque, address: u32, bytes: []const u8) bus.Error!void {
         const self: *MemoryBus = @ptrCast(@alignCast(ctx));
+        const ecc = if (self.store.sramEcc()) |hook| hook.active else null;
+        if (self.tlb.tryWrite(self.store, self.initiator, ecc, false, address, bytes)) return;
         self.store.write(self.initiator, address, bytes) catch return bus.Error.Unmapped;
     }
 
@@ -69,6 +83,16 @@ pub const MemoryBus = struct {
         return self.store.allowsExec(address, len);
     }
 };
+
+/// Allowlisted backing-slice lookup for `tlb.zig` (RA8EMU-1234, RA8EMU-1418).
+pub fn fastBacking(store: *Store, base: u32) ?[]u8 {
+    return store.mutRegion(base);
+}
+
+/// Allowlisted touched-page hook for `tlb.zig` (RA8EMU-1234, RA8EMU-1418).
+pub inline fn noteTouched(store: *Store, base: u32, offset: usize, len: usize) void {
+    store.touchesMut().note(base, offset, len);
+}
 
 fn bindRole(store: *Store, role: memory_map.Role) Bound {
     const desc = store.map_desc;
@@ -92,6 +116,8 @@ fn fastAliasBase(desc: *const memory_map.MemoryMap, target: memory_map.Region) ?
     }
     return null;
 }
+
+// --- tests ---
 
 const memmap = chip_root.core.memmap;
 
