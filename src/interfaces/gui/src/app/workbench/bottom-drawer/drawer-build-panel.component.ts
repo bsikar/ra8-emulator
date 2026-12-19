@@ -1,6 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
+import { Core } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
+import { BoardStore } from '../../core/stores/board.store';
 import { BuildStore } from '../../core/stores/build.store';
+import { RecentElfStore, readWorkspaceFileFully } from '../../core/stores/recent-elf.store';
+import { WorkspaceStore } from '../../core/stores/workspace.store';
 
 @Component({
   selector: 'app-drawer-build-panel',
@@ -62,6 +67,31 @@ import { BuildStore } from '../../core/stores/build.store';
           {{ statusLabel() }}
         </span>
       </div>
+
+      @if (build.builtArtifactPath(); as elfPath) {
+        @if (!build.isBuilding()) {
+          <div class="artifact-bar" data-testid="build-artifact-bar">
+            <span class="artifact-name mono" [title]="elfPath">{{ artifactBaseName(elfPath) }}</span>
+            <button
+              type="button"
+              class="run-btn is-primary"
+              data-testid="build-load-elf-btn"
+              [disabled]="loadingElf() || rpc.observeOnly()"
+              (click)="loadBuiltElf(elfPath)"
+            >
+              {{ loadingElf() ? 'Loading…' : 'Load Built ELF' }}
+            </button>
+            <button
+              type="button"
+              class="clear-btn"
+              data-testid="build-inspect-elf-btn"
+              (click)="inspectBuiltElf(elfPath)"
+            >
+              Inspect…
+            </button>
+          </div>
+        }
+      }
 
       @if (!build.hasBuildCap()) {
         <div class="build-empty" data-testid="drawer-build-unavailable">
@@ -146,6 +176,27 @@ import { BuildStore } from '../../core/stores/build.store';
         border-color: var(--es-signal-fault);
         color: var(--es-signal-fault);
       }
+      .run-btn.is-primary {
+        border-color: var(--es-signal-cursor);
+        color: var(--es-text-primary);
+      }
+      .artifact-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        border-bottom: 1px solid var(--es-divider);
+        background: var(--es-chrome);
+        flex-shrink: 0;
+      }
+      .artifact-name {
+        font-size: 12px;
+        color: var(--es-text-secondary);
+        margin-right: auto;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .status-pill {
         margin-left: auto;
         font-size: 11px;
@@ -193,7 +244,13 @@ import { BuildStore } from '../../core/stores/build.store';
 })
 export class DrawerBuildPanelComponent {
   protected readonly build = inject(BuildStore);
-  private readonly rpc = inject(RpcConnectionStore);
+  protected readonly rpc = inject(RpcConnectionStore);
+  private readonly router = inject(Router);
+  private readonly board = inject(BoardStore);
+  private readonly workspace = inject(WorkspaceStore);
+  private readonly recentElf = inject(RecentElfStore);
+
+  protected readonly loadingElf = signal<boolean>(false);
 
   protected readonly canTriggerBuild = computed(
     () => this.build.hasBuildCap() && !this.rpc.observeOnly()
@@ -207,6 +264,41 @@ export class DrawerBuildPanelComponent {
     if (state === 'canceled') return 'canceled';
     return 'idle';
   });
+
+  protected artifactBaseName(path: string): string {
+    const parts = path.split(/[\\/]/);
+    return parts[parts.length - 1] || path;
+  }
+
+  protected async loadBuiltElf(elfPath: string): Promise<void> {
+    if (this.loadingElf() || this.rpc.observeOnly()) return;
+    this.loadingElf.set(true);
+    try {
+      const bytes = await readWorkspaceFileFully(this.workspace, elfPath);
+      if (!bytes) {
+        this.rpc.pushToast(`Could not read built ELF: ${elfPath}`, 'fault');
+        return;
+      }
+      const fileName = this.artifactBaseName(elfPath);
+      const ok = await this.board.loadElfFile(fileName, bytes, Core.Cpu0);
+      if (!ok) return;
+      await this.recentElf.recordLoadedElf({
+        fileName,
+        core: Core.Cpu0,
+        wsUrl: this.rpc.serverUrl(),
+        handle: null,
+        workspacePath: elfPath,
+        bytes,
+      });
+      await this.router.navigateByUrl('/debug');
+    } finally {
+      this.loadingElf.set(false);
+    }
+  }
+
+  protected inspectBuiltElf(elfPath: string): void {
+    void this.router.navigate(['/open'], { queryParams: { file: elfPath } });
+  }
 
   protected onStepInput(event: Event): void {
     const target = event.target as HTMLInputElement | null;

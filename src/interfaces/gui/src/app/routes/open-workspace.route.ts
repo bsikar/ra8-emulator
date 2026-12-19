@@ -74,6 +74,7 @@ export class OpenWorkspaceRouteComponent implements OnInit {
       return aDir !== bDir ? aDir - bDir : a.name.localeCompare(b.name);
     });
     return items.filter((entry) => {
+      if (this.isRootDir() && !query.startsWith('.') && /^\.(?:ra8-|zig-cache$|git$)/.test(entry.name)) return false;
       if (query && !entry.name.toLowerCase().includes(query)) return false;
       if (filter === 'folders') return entry.kind === 'directory';
       if (filter === 'elf') return entry.kind === 'directory' || /\.(elf|axf|ra8app)$/i.test(entry.name);

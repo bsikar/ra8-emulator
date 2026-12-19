@@ -75,7 +75,8 @@ export class DebugBoardSidebarComponent {
     event.preventDefault();
     const text = this.txDraft().trim();
     if (!text) return;
-    await this.console.sendInput(text);
     this.txDraft.set('');
+    if (event.target instanceof HTMLFormElement) event.target.reset();
+    await this.console.sendInput(text);
   }
 }

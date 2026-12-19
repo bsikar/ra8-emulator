@@ -29,7 +29,7 @@
         aria-label="Collapse file explorer"
         title="Collapse Explorer (Ctrl/Cmd+B)"
         data-testid="explorer-collapse-btn"
-        (click)="explorer.collapse()"
+        (click)="collapseExplorer()"
       >
         ×
       </button>
@@ -119,7 +119,7 @@
         type="text"
         class="sb-line-input mono"
         data-testid="editor-open-path-input"
-        placeholder="Open relative path..."
+        placeholder="Open relative path…"
         aria-label="Open file by workspace path"
         [value]="quickOpenPath()"
         (input)="onQuickOpenInput($event)"
@@ -195,7 +195,7 @@
           No workspace attached. Connect to a workspace-enabled backend or start a local scratch project.
         </div>
       } @else if (editor.treeLoading() && visibleRows().length === 0) {
-        <div class="sb-empty">Loading files...</div>
+        <div class="sb-empty">Loading files…</div>
       } @else if (visibleRows().length === 0) {
         <div class="sb-empty" data-testid="editor-empty-tree">Workspace directory is empty.</div>
       } @else {

@@ -55,7 +55,7 @@ test.describe('Quick ELF Switching, Viewport Drop, Open Recent, and Reload', () 
     await page.locator('.es-shell').dispatchEvent('drop', { dataTransfer });
 
     await expect(page).toHaveURL(/\/debug$/, { timeout: 10_000 });
-    await expect(page).toHaveTitle('blink.ra8app — RA8 Emulator');
+    await expect(page).toHaveTitle('blink.ra8app');
     await expect(page.locator('[data-reg="pc"]')).toContainText(/0x[0-9a-f]{8}/, { timeout: 10_000 });
     await expect(page.getByTestId('topbar-run-toggle')).toHaveAttribute('aria-label', 'Continue');
 

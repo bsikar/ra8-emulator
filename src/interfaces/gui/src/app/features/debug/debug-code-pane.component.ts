@@ -162,7 +162,8 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
       }
       const err = sl?.path ? this.workspaceErrors()[sl.path] : null;
       if (err) return `Unable to read ${sl?.path}: ${err}`;
-      return 'No DWARF source file mapped at PC (use --workspace or switch to Disasm).';
+      const suffix = this.workspace.hasWorkspaceCap() ? 'switch to Disasm or Mixed' : 'use --workspace or switch to Disasm';
+      return `No DWARF source file mapped at PC (${suffix}).`;
     }
     if (this.rpc.isWasmMode()) {
       return `Disassembly RPC is unavailable in Browser WASM (PC ${this.hex(this.pcValue())}).`;

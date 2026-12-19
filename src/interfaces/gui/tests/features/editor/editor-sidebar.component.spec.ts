@@ -7,13 +7,15 @@ import { RpcConnectionStore } from '../../../src/app/core/rpc/rpc-connection.sto
 import { WorkspaceEditorStore } from '../../../src/app/core/stores/workspace-editor.store';
 import { WorkspaceExplorerStore } from '../../../src/app/core/stores/workspace-explorer.store';
 import { EditorSidebarComponent } from '../../../src/app/features/editor/editor-sidebar.component';
+import { WorkbenchLayoutStore } from '../../../src/app/workbench/workbench-layout.store';
 
 function createCrudClient() {
   const files = new Map<string, string>([
     ['src/main.c', 'int main(void) { return 0; }\n'],
     ['notes.md', '# Notes\n'],
+    ['.ra8-builds/hash/result.json', '{}'],
   ]);
-  const dirs = new Set<string>(['src']);
+  const dirs = new Set<string>(['src', '.ra8-builds']);
   const deletedCalls: string[] = [];
 
   const buildTree = (): WorkspaceTreeNode[] => {
@@ -155,5 +157,31 @@ describe('EditorSidebarComponent persistent explorer and context menu CRUD', () 
     await flush(fixture);
     expect(deletedCalls).toEqual(['src/app.c']);
     expect(editor.tabs().length).toBe(0);
+  });
+
+  it('hides internal tool directories and collapses both explorer and layout sidebar', async () => {
+    TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
+    const rpc = TestBed.inject(RpcConnectionStore);
+    const editor = TestBed.inject(WorkspaceEditorStore);
+    const explorer = TestBed.inject(WorkspaceExplorerStore);
+    const layout = TestBed.inject(WorkbenchLayoutStore);
+    const { client } = createCrudClient();
+
+    rpc.connectionState.set('connected');
+    rpc.serverCaps.set(CAP_WORKSPACE);
+    Object.defineProperty(rpc, 'activeClient', { get: () => client });
+    await editor.refreshTree();
+
+    const fixture = TestBed.createComponent(EditorSidebarComponent);
+    layout.sidebarOpen.set(true);
+    fixture.componentRef.setInput('inShell', true);
+    fixture.autoDetectChanges(true);
+    await flush(fixture);
+
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('[data-testid="editor-tree-item-.ra8-builds"]')).toBeNull();
+    (el.querySelector('[data-testid="explorer-collapse-btn"]') as HTMLButtonElement).click();
+    expect(explorer.userPreference()).toBe('collapsed');
+    expect(layout.sidebarOpen()).toBe(false);
   });
 });

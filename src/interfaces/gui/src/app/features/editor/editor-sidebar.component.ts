@@ -9,6 +9,7 @@ import {
   WorkspaceExplorerStore,
 } from '../../core/stores/workspace-explorer.store';
 import { WorkspaceStore } from '../../core/stores/workspace.store';
+import { WorkbenchLayoutStore } from '../../workbench/workbench-layout.store';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { EditorSidebarSearchComponent } from './editor-sidebar-search.component';
 import {
@@ -26,6 +27,8 @@ import {
 
 export type { VisibleTreeRow };
 
+const HIDDEN_TOOL_DIRS = new Set(['.ra8-builds', '.ra8-history', '.zig-cache', '.git']);
+
 @Component({
   selector: 'app-editor-sidebar',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -39,6 +42,7 @@ export class EditorSidebarComponent {
   protected readonly workspace = inject(WorkspaceStore);
   protected readonly editor = inject(WorkspaceEditorStore);
   protected readonly explorer = inject(WorkspaceExplorerStore);
+  private readonly layout = inject(WorkbenchLayoutStore);
   private readonly offlineBuffer = inject(OfflineElfBufferStore);
   private readonly injector = inject(EnvironmentInjector);
 
@@ -66,9 +70,13 @@ export class EditorSidebarComponent {
     () => this.workspace.activeWorkspace()?.root || ''
   );
 
-  protected readonly visibleRows = computed<VisibleTreeRow[]>(() =>
-    buildVisibleTreeRows(this.editor.treeEntries(), this.editor.expandedDirs())
-  );
+  protected readonly visibleRows = computed<VisibleTreeRow[]>(() => {
+    const filtered = this.editor.treeEntries().filter((entry) => {
+      const top = entry.path.split('/')[0] ?? entry.name;
+      return !HIDDEN_TOOL_DIRS.has(top);
+    });
+    return buildVisibleTreeRows(filtered, this.editor.expandedDirs());
+  });
 
   protected readonly breadcrumbPath = computed<string>(
     () => this.explorer.focusedPath() ?? this.editor.activeTabPath() ?? ''
@@ -122,11 +130,13 @@ export class EditorSidebarComponent {
     return match?.kind === 'directory' ? 'directory' : 'file';
   }
 
+  protected collapseExplorer(): void {
+    this.explorer.collapse();
+    this.layout.sidebarOpen.set(false);
+  }
+
   protected isRowHighlighted(row: VisibleTreeRow): boolean {
-    return (
-      this.explorer.focusedPath() === row.node.path ||
-      this.editor.activeTabPath() === row.node.path
-    );
+    return (this.explorer.focusedPath() ?? this.editor.activeTabPath()) === row.node.path;
   }
 
   protected onQuickOpenInput(event: Event): void {
@@ -151,10 +161,12 @@ export class EditorSidebarComponent {
   }
 
   protected async openFileAndNavigate(path: string, line?: number): Promise<boolean> {
-    this.explorer.focusedPath.set(path);
     const opened = await this.editor.openFile(path, line);
-    if (opened && !this.router.url.startsWith('/editor')) {
-      await this.router.navigateByUrl('/editor');
+    if (opened) {
+      this.explorer.focusedPath.set(path);
+      if (!this.router.url.startsWith('/editor')) {
+        await this.router.navigateByUrl('/editor');
+      }
     }
     return Boolean(opened);
   }

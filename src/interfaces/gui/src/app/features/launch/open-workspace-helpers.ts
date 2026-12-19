@@ -92,7 +92,7 @@ export async function commitStagedElf(
     breakAtMain: opts.breakAtMain,
   });
   if (!ok) return false;
-  if (typeof document !== 'undefined') document.title = `${elf.name} — RA8 Emulator`;
+  if (typeof document !== 'undefined') document.title = elf.name;
   await opts.recentElf.recordLoadedElf({
     fileName: elf.name,
     core: opts.core,

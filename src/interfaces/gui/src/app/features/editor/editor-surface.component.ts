@@ -11,6 +11,7 @@ import {
 } from '@angular/core';
 import { canPickLocalDirectory } from '../../core/stores/local-workspace.service';
 import { type EditorTab, WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
+import { type ExplorerDialogKind, WorkspaceExplorerStore } from '../../core/stores/workspace-explorer.store';
 import { BuildStore } from '../../core/stores/build.store';
 import { WorkspaceStore } from '../../core/stores/workspace.store';
 import { VimStore } from '../../core/vim/vim.store';
@@ -90,7 +91,7 @@ import { CodeEditorComponent } from './code-editor/code-editor.component';
             <span class="es-meta mono">{{ formatSize(tab.sizeBytes) }}</span>
             @if (tab.kind === 'text') {
               <span class="es-meta">·</span>
-              <span class="es-meta mono">{{ lineCount() }} lines</span>
+              <span class="es-meta mono">{{ lineCount() }} {{ lineCount() === 1 ? 'line' : 'lines' }}</span>
               @if (vim.enabled()) {
                 <span class="es-meta">·</span>
                 <span class="es-meta mono" data-testid="editor-vim-status">{{ vimModeLabel() }} · Ln {{ cursorPos().line }}, Col {{ cursorPos().col }}</span>
@@ -101,7 +102,7 @@ import { CodeEditorComponent } from './code-editor/code-editor.component';
           <div class="ed-crumb-actions">
             @if (tab.kind === 'text') {
               @if (tab.saving) {
-                <app-status-dot tone="cursor" label="Saving..." />
+                <app-status-dot tone="cursor" label="Saving…" />
               } @else if (tab.dirty) {
                 <app-status-dot tone="cursor" label="Modified" data-testid="editor-dirty-status" />
               } @else {
@@ -217,17 +218,31 @@ import { CodeEditorComponent } from './code-editor/code-editor.component';
               }
             </p>
             <div class="ed-placeholder-actions">
-              <app-tonal-button testId="editor-empty-scratch-btn" (pressed)="editor.openScratchWorkspace()">
-                Open Scratch Zig Project
-              </app-tonal-button>
-              @if (canPickLocalDir) {
-                <app-tonal-button variant="ghost" testId="editor-empty-folder-btn" (pressed)="editor.openLocalFolderWorkspace()">
-                  Open Local Folder…
+              @if (workspace.hasWorkspaceCap() || editor.local.mode() !== 'none') {
+                <app-tonal-button testId="editor-empty-new-file-btn" (pressed)="requestNew('new-file')">
+                  + New File
+                </app-tonal-button>
+                @if (workspace.hasWorkspaceCap()) {
+                  <app-tonal-button testId="editor-empty-new-folder-btn" (pressed)="requestNew('new-folder')">
+                    + New Folder
+                  </app-tonal-button>
+                }
+                <app-tonal-button testId="editor-empty-open-btn" (pressed)="openArtifactInspector.emit()">
+                  Load ELF…
+                </app-tonal-button>
+              } @else {
+                <app-tonal-button testId="editor-empty-scratch-btn" (pressed)="editor.openScratchWorkspace()">
+                  Open Scratch Zig Project
+                </app-tonal-button>
+                @if (canPickLocalDir) {
+                  <app-tonal-button testId="editor-empty-folder-btn" (pressed)="editor.openLocalFolderWorkspace()">
+                    Open Local Folder…
+                  </app-tonal-button>
+                }
+                <app-tonal-button testId="editor-empty-open-btn" (pressed)="openArtifactInspector.emit()">
+                  Open File / Stage ELF…
                 </app-tonal-button>
               }
-              <app-tonal-button variant="ghost" testId="editor-empty-open-btn" (pressed)="openArtifactInspector.emit()">
-                Open File / Stage ELF...
-              </app-tonal-button>
             </div>
           </div>
         </div>
@@ -238,6 +253,7 @@ import { CodeEditorComponent } from './code-editor/code-editor.component';
 })
 export class EditorSurfaceComponent {
   protected readonly editor = inject(WorkspaceEditorStore);
+  private readonly explorer = inject(WorkspaceExplorerStore);
   protected readonly build = inject(BuildStore);
   protected readonly workspace = inject(WorkspaceStore);
   protected readonly vim = inject(VimStore);
@@ -282,6 +298,10 @@ export class EditorSurfaceComponent {
 
   protected formatSize(bytes: number): string {
     return formatByteSize(bytes);
+  }
+
+  protected requestNew(kind: ExplorerDialogKind): void {
+    this.explorer.requestDialog({ kind, targetPath: '', targetKind: 'root' });
   }
 
   protected async saveAndClose(path: string): Promise<void> {

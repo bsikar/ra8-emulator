@@ -137,7 +137,7 @@ test.describe('Bundle Import, New Workspace & Board Details, and Remote ELF Load
 
     await page.getByTestId('open-submit-btn').click();
     await expect(page).toHaveURL(/\/debug$/, { timeout: 10_000 });
-    await expect(page).toHaveTitle('large_firmware.elf — RA8 Emulator');
+    await expect(page).toHaveTitle('large_firmware.elf');
     await expect(page.locator('[data-reg="pc"]')).toBeVisible();
     await auditEditorialSlateScreen(page, 'open-loaded-debug-1440x900');
     await saveScreenshot(page, 'chunked-elf-loaded-debug.png');

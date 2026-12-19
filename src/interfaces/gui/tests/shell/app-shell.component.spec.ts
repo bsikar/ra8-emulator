@@ -76,6 +76,8 @@ describe('AppShellComponent and lazy router', () => {
     TestBed.configureTestingModule({
       providers: [provideRouter(appRoutes)],
     });
+    const rpc = TestBed.inject(RpcConnectionStore);
+    rpc.connectionState.set('connected');
     const fixture = TestBed.createComponent(AppShellComponent);
     fixture.autoDetectChanges(true);
     await fixture.whenStable();

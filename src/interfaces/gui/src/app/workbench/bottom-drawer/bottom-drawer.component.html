@@ -109,10 +109,22 @@
           </div>
         } @else {
           <div class="drawer-placeholder" data-testid="drawer-rewind-notice">
-            <p class="placeholder-title">Rewind transport unavailable</p>
-            <p class="es-meta">
-              Start the emulator with <code class="mono">--history DIR</code> and connect a session to enable deterministic rewind controls.
-            </p>
+            @if (!rpc.isConnected()) {
+              <p class="placeholder-title">Rewind transport unavailable</p>
+              <p class="es-meta">
+                Connect to an emulator session started with <code class="mono">--history DIR</code> to enable deterministic rewind controls.
+              </p>
+            } @else if (!rpc.sessionLoaded()) {
+              <p class="placeholder-title">No firmware loaded</p>
+              <p class="es-meta">
+                Load a firmware ELF to begin recording deterministic rewind history.
+              </p>
+            } @else {
+              <p class="placeholder-title">Rewind transport unavailable</p>
+              <p class="es-meta">
+                Start the emulator with <code class="mono">--history DIR</code> to enable deterministic rewind controls.
+              </p>
+            }
           </div>
         }
       }

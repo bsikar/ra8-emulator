@@ -52,7 +52,7 @@ import { TerminalStore } from '../../core/stores/terminal.store';
           [disabled]="!terminal.hasShellCap() || terminal.opening()"
           (click)="openNewTab()"
         >
-          {{ terminal.opening() ? 'Opening...' : '+ New Terminal' }}
+          {{ terminal.opening() ? 'Opening…' : '+ New Terminal' }}
         </button>
       </div>
 
@@ -64,6 +64,9 @@ import { TerminalStore } from '../../core/stores/terminal.store';
         <div class="term-notice" data-testid="terminal-empty-notice">
           <span>No active shell sessions.</span>
           <button type="button" class="new-btn" (click)="openNewTab()">Launch Shell</button>
+          @if (terminal.lastError(); as err) {
+            <span class="term-err mono" role="alert" data-testid="terminal-open-error">{{ err }}</span>
+          }
         </div>
       } @else {
         <div class="term-stage">
@@ -96,7 +99,8 @@ import { TerminalStore } from '../../core/stores/terminal.store';
       .new-btn { border: 1px solid var(--es-border); border-radius: var(--es-radius-sm); background: var(--es-interactive); }
       .new-btn:disabled { opacity: 0.45; cursor: not-allowed; }
       .exit-badge { margin-left: 4px; font-size: 11px; color: var(--es-signal-fault); }
-      .term-notice { display: flex; align-items: center; gap: 10px; padding: 14px 16px; font-size: 12px; color: var(--es-text-muted); }
+      .term-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px 16px; font-size: 12px; color: var(--es-text-muted); }
+      .term-err { color: var(--es-signal-fault); }
       .term-stage { flex: 1; min-height: 0; position: relative; padding: 4px 8px; }
       .xterm-host { width: 100%; height: 100%; }
       .fallback-pre { margin: 0; font-size: 12px; color: var(--es-text-primary); white-space: pre-wrap; }

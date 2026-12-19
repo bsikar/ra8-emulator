@@ -17,4 +17,4 @@
 .ed-placeholder { flex: 1; display: flex; align-items: center; justify-content: center; padding: 28px; }
 .ed-placeholder-card { width: min(460px, 100%); background: var(--es-container); border: 1px solid var(--es-border); border-radius: var(--es-radius-xl); padding: 20px; display: flex; flex-direction: column; gap: 10px; }
 .ed-placeholder-card p { margin: 0; }
-.ed-placeholder-actions { display: flex; align-items: center; gap: 8px; padding-top: 4px; }
+.ed-placeholder-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 4px; }

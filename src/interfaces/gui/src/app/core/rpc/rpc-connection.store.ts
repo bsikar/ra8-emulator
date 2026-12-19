@@ -78,6 +78,7 @@ export class RpcConnectionStore implements OnDestroy {
   public hasCapability(flag: number): boolean { return (this.serverCaps() & flag) !== 0; }
 
   public pushToast(message: string, tone: 'neutral' | 'fault' = 'neutral', ttlMs = 3200): void {
+    if (this.toasts().some((item) => item.message === message && item.tone === tone)) return;
     const id = this.nextToastId++;
     this.toasts.update((items) => [...items.slice(-3), { id, message, tone }]);
     setTimeout(() => this.dismissToast(id), ttlMs);

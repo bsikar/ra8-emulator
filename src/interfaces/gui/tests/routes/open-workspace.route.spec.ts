@@ -104,7 +104,7 @@ describe('OpenWorkspaceRouteComponent', () => {
     (el.querySelector('[data-testid="open-submit-btn"]') as HTMLButtonElement).click();
     await fixture.whenStable();
     expect(loadedSize).toBe(70_000);
-    expect(document.title).toBe('app_large.elf — RA8 Emulator');
+    expect(document.title).toBe('app_large.elf');
     expect(router.url).toBe('/debug');
   });
 

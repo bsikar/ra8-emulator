@@ -43,6 +43,9 @@ const EDITORIAL_SLATE_THEME_SPEC = {
     backgroundColor: 'var(--es-diag-warn-bg)',
     borderRight: '3px solid var(--es-signal-warn)',
   },
+  '.cm-line.cm-diag-note': {
+    borderRight: '3px solid var(--es-border-strong, var(--es-border))',
+  },
   '&.cm-focused .cm-cursor, .cm-cursor': {
     borderLeftColor: 'var(--es-signal-cursor)',
     borderLeftWidth: '2px',

@@ -27,6 +27,7 @@ export class TerminalStore implements OnDestroy {
   public readonly tabs = signal<TerminalTab[]>([]);
   public readonly activeTabId = signal<number | null>(null);
   public readonly opening = signal<boolean>(false);
+  public readonly lastError = signal<string | null>(null);
 
   public readonly hasShellCap = computed(
     () => this.rpc.isConnected() && this.rpc.hasCapability(CAP_SHELL) && !this.rpc.observeOnly()
@@ -71,6 +72,7 @@ export class TerminalStore implements OnDestroy {
     const client = this.rpc.activeClient;
     if (!client || !this.hasShellCap() || this.opening()) return null;
     this.opening.set(true);
+    this.lastError.set(null);
     try {
       const id = await client.shellOpen({ cols, rows, cwd });
       const label = `Shell ${this.tabCounter++}`;
@@ -80,6 +82,8 @@ export class TerminalStore implements OnDestroy {
       this.activeTabId.set(id);
       return id;
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.lastError.set(msg);
       this.rpc.reportError('Open terminal failed', err);
       return null;
     } finally {
@@ -153,5 +157,6 @@ export class TerminalStore implements OnDestroy {
     this.buffers.clear();
     this.sinks.clear();
     this.opening.set(false);
+    this.lastError.set(null);
   }
 }

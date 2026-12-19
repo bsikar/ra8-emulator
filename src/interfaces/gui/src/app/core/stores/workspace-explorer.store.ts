@@ -1,4 +1,7 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RpcConnectionStore } from '../rpc/rpc-connection.store';
+import { WorkbenchLayoutStore } from '../../workbench/workbench-layout.store';
 import { WorkspaceStore } from './workspace.store';
 
 export type ExplorerVisibilityPreference = 'auto' | 'open' | 'collapsed';
@@ -50,6 +53,15 @@ function normalizeRoutePath(url: string): string {
 @Injectable({ providedIn: 'root' })
 export class WorkspaceExplorerStore {
   private readonly workspace = inject(WorkspaceStore);
+  private readonly rpc = inject(RpcConnectionStore);
+  private readonly layout = inject(WorkbenchLayoutStore);
+  private readonly destroyRef = inject(DestroyRef);
+
+  constructor() {
+    this.rpc.disconnected$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.focusedPath.set(null);
+    });
+  }
 
   public readonly shellMounted = signal<boolean>(false);
   public readonly userPreference = signal<ExplorerVisibilityPreference>('auto');
@@ -100,6 +112,7 @@ export class WorkspaceExplorerStore {
 
   public requestDialog(request: ExplorerDialogRequest): void {
     if (!this.visible()) this.userPreference.set('open');
+    this.layout.sidebarOpen.set(true);
     this.dialogRequest.set(request);
   }
 

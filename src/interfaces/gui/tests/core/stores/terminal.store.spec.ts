@@ -46,5 +46,9 @@ describe('TerminalStore', () => {
     await store.closeTab(42);
     expect(store.tabs().length).toBe(0);
     expect(fakeClient.shellClose).toHaveBeenCalledWith(42);
+
+    fakeClient.shellOpen.mockRejectedValueOnce(new Error('PTY unavailable'));
+    expect(await store.openTab(80, 24)).toBeNull();
+    expect(store.lastError()).toContain('PTY unavailable');
   });
 });

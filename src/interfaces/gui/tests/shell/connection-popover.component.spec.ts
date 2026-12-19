@@ -57,4 +57,21 @@ describe('ConnectionPopoverComponent', () => {
     expect(fixture.componentInstance.openedManager).toBe(true);
     expect(fixture.componentInstance.closedCount).toBe(1);
   });
+
+  it('hides stale live-session telemetry and CLI blocks while Offline', async () => {
+    TestBed.configureTestingModule({});
+    const rpc = TestBed.inject(RpcConnectionStore);
+    rpc.connectionState.set('disconnected');
+
+    const fixture = TestBed.createComponent(PopoverHostComponent);
+    fixture.autoDetectChanges(true);
+    await fixture.whenStable();
+
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('[data-testid="popover-endpoint-value"]')).toBeNull();
+    expect(el.querySelector('[data-testid="popover-gdb-command"]')).toBeNull();
+    expect(el.querySelector('[data-testid="popover-ctl-command"]')).toBeNull();
+    expect(el.querySelector('[data-testid="popover-quick-wasm"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="popover-quick-local"]')).not.toBeNull();
+  });
 });

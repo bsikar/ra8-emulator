@@ -230,7 +230,7 @@ export class BoardStore implements OnDestroy {
         this.rpc.noteOptionalError(err);
       }
       if (core === Core.Cpu0 && typeof document !== 'undefined') {
-        document.title = `${fileName} — RA8 Emulator`;
+        document.title = fileName;
       }
       this.execution.inspectionEpoch.update((n) => n + 1);
 

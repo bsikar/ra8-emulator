@@ -9,7 +9,14 @@ import {
   WorkspaceChangeState,
 } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../rpc/rpc-connection.store';
-import { type BuildProblem, matchesDiagnosticPath, parseDiagnosticLines } from './build-diagnostics';
+import {
+  type BuildProblem,
+  type ParsedBuildResult,
+  matchesDiagnosticPath,
+  parseBuildResultSummary,
+  parseDiagnosticLines,
+  stripSeverityPrefix,
+} from './build-diagnostics';
 import { RecentElfStore } from './recent-elf.store';
 import { WorkspaceStore } from './workspace.store';
 
@@ -42,6 +49,7 @@ export class BuildStore implements OnDestroy {
   public readonly watchedElfPath = signal<string | null>(null);
   public readonly watchId = signal<number | null>(null);
   public readonly lastResult = signal<string>('');
+  public readonly builtArtifactPath = signal<string | null>(null);
 
   public readonly hasBuildCap = computed(
     () => this.rpc.isConnected() && this.rpc.hasCapability(CAP_BUILD)
@@ -52,6 +60,9 @@ export class BuildStore implements OnDestroy {
   );
   public readonly warningCount = computed(
     () => this.problems().filter((p) => p.severity === 'warning').length
+  );
+  public readonly noteCount = computed(
+    () => this.problems().filter((p) => p.severity === 'note').length
   );
 
   constructor() {
@@ -81,6 +92,7 @@ export class BuildStore implements OnDestroy {
     this.logs.set([]);
     this.problems.set([]);
     this.lastResult.set('');
+    this.builtArtifactPath.set(null);
     if (this.status() !== 'building') this.status.set('idle');
   }
 
@@ -97,8 +109,9 @@ export class BuildStore implements OnDestroy {
     this.logs.set([]);
     this.problems.set([]);
     this.lastResult.set('');
+    this.builtArtifactPath.set(null);
     this.status.set('building');
-    this.appendLog(0n, 'status', `Starting build step "${cleanStep}"...`);
+    this.appendLog(0n, 'status', `Starting build step "${cleanStep}"…`);
 
     try {
       const id = await client.buildStart({ step: cleanStep, options, artifact });
@@ -186,16 +199,55 @@ export class BuildStore implements OnDestroy {
     if (active !== null && done.id !== active) return;
     this.activeBuildId.set(null);
     this.lastResult.set(done.result);
-    const parsed = parseDiagnosticLines(done.result);
-    if (parsed.length > 0) this.appendProblems(parsed);
+    const { parsed, summaryLine } = parseBuildResultSummary(done.result);
+    if (!parsed) {
+      const diag = parseDiagnosticLines(done.result);
+      if (diag.length > 0) this.appendProblems(diag);
+    }
 
-    const ok = isSuccessResult(done.result, this.errorCount());
+    const ok = parsed?.state
+      ? parsed.state.toLowerCase() === 'succeeded' && (parsed.exitCode ?? 0) === 0
+      : isSuccessResult(done.result, this.errorCount());
     if (this.status() !== 'canceled') {
       this.status.set(ok ? 'succeeded' : 'failed');
     }
-    const summary = done.result.trim() || (ok ? 'Build succeeded.' : 'Build failed.');
+    const summary = summaryLine || (ok ? 'Build succeeded.' : 'Build failed.');
     this.appendLog(0n, 'status', summary);
     this.rpc.pushToast(ok ? 'Build succeeded' : 'Build failed', ok ? 'neutral' : 'fault');
+    if (ok && parsed) void this.discoverBuiltArtifact(parsed);
+  }
+
+  private async discoverBuiltArtifact(parsed: ParsedBuildResult): Promise<void> {
+    const direct = parsed.artifact?.trim();
+    if (direct) {
+      this.builtArtifactPath.set(direct);
+      return;
+    }
+    const dir = parsed.directory?.trim().replace(/\/+$/, '');
+    const client = this.rpc.activeClient;
+    if (!dir || !client || !this.workspace.hasWorkspaceCap()) return;
+    const outPath = `${dir}/out`;
+    try {
+      const page = await client.workspaceTree({ path: outPath, maxDepth: 4, maxEntries: 100, skipIgnored: false });
+      const match = page.entries.find(
+        (e) => e.kind === 'file' && /\.(elf|axf|ra8app)$/i.test(e.name)
+      );
+      if (match) {
+        this.builtArtifactPath.set(match.path.startsWith(dir) ? match.path : `${outPath}/${match.path}`);
+        return;
+      }
+    } catch (err) {
+      void err;
+    }
+    try {
+      const binPage = await client.workspaceList({ path: `${outPath}/bin`, offset: 0, limit: 64 });
+      const match = binPage.entries.find(
+        (e) => e.kind === 'file' && /\.(elf|axf|ra8app)$/i.test(e.name)
+      );
+      if (match) this.builtArtifactPath.set(`${outPath}/bin/${match.name}`);
+    } catch (err) {
+      void err;
+    }
   }
 
   private async handleWorkspaceChange(chg: WorkspaceChange): Promise<void> {
@@ -215,7 +267,11 @@ export class BuildStore implements OnDestroy {
     this.activeBuildId.set(null);
     this.watchId.set(null);
     this.watchedElfPath.set(null);
-    if (this.status() === 'building') this.status.set('failed');
+    this.logs.set([]);
+    this.problems.set([]);
+    this.lastResult.set('');
+    this.builtArtifactPath.set(null);
+    this.status.set('idle');
   }
 
   private appendLog(sequence: bigint, kind: BuildLogEntry['kind'], text: string): void {
@@ -225,13 +281,16 @@ export class BuildStore implements OnDestroy {
 
   private appendProblems(next: BuildProblem[]): void {
     this.problems.update((prev) => {
-      const seen = new Set(prev.map((p) => `${p.path}:${p.line}:${p.col}:${p.message}`));
+      const keyOf = (p: BuildProblem) => `${p.path}:${p.line}:${p.col}:${p.severity}:${stripSeverityPrefix(p.message)}`;
+      const seen = new Set(prev.map(keyOf));
       const merged = [...prev];
       for (const item of next) {
-        const key = `${item.path}:${item.line}:${item.col}:${item.message}`;
+        const cleanMsg = stripSeverityPrefix(item.message);
+        const normalized = cleanMsg === item.message ? item : { ...item, message: cleanMsg };
+        const key = keyOf(normalized);
         if (!seen.has(key)) {
           seen.add(key);
-          merged.push(item);
+          merged.push(normalized);
         }
       }
       return merged.slice(-200);

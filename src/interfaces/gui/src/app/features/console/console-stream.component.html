@@ -18,7 +18,7 @@
 
     <div class="head-right">
       <div class="search-wrap">
-        <input type="text" class="filter-input mono" data-testid="console-filter-input" [value]="searchQuery()" (input)="onSearchInput($event)" placeholder="Filter output..." />
+        <input type="text" class="filter-input mono" data-testid="console-filter-input" [value]="searchQuery()" (input)="onSearchInput($event)" placeholder="Filter output…" />
         <button type="button" class="chip-btn mono" [class.is-active]="useRegex()" data-testid="console-regex-toggle" title="Toggle regex filter" (click)="useRegex.set(!useRegex())">.*</button>
       </div>
       <div class="seg-group">

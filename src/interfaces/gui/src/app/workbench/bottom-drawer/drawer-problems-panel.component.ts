@@ -14,13 +14,20 @@ import { WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
           No compiler errors or warnings. Run a build to inspect structured diagnostics.
         </div>
       } @else {
+        <div class="problems-summary mono" data-testid="drawer-problems-summary">
+          {{ build.errorCount() }} {{ build.errorCount() === 1 ? 'error' : 'errors' }} ·
+          {{ build.warningCount() }} {{ build.warningCount() === 1 ? 'warning' : 'warnings' }}@if (build.noteCount() > 0) {
+            · {{ build.noteCount() }} {{ build.noteCount() === 1 ? 'note' : 'notes' }}
+          }
+        </div>
         <div class="problems-list" role="list">
-          @for (item of build.problems(); track item.path + ':' + item.line + ':' + item.col + ':' + $index) {
+          @for (item of build.problems(); track item.path + ':' + item.line + ':' + item.col + ':' + item.severity + ':' + $index) {
             <button
               type="button"
               class="problem-row"
               role="listitem"
               [class.is-warning]="item.severity === 'warning'"
+              [class.is-note]="item.severity === 'note'"
               data-testid="drawer-problem-item"
               (click)="openProblem(item)"
             >
@@ -50,6 +57,13 @@ import { WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
         padding: 14px 16px;
         font-size: 12px;
         color: var(--es-text-muted);
+      }
+      .problems-summary {
+        padding: 4px 12px;
+        font-size: 12px;
+        color: var(--es-text-muted);
+        border-bottom: 1px solid var(--es-divider);
+        background: var(--es-chrome-deep);
       }
       .problems-list {
         display: flex;
@@ -84,6 +98,11 @@ import { WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
       .problem-row.is-warning .sev-badge {
         background: rgba(230, 179, 92, 0.16);
         color: var(--es-signal-warn, #e6b35c);
+      }
+      .problem-row.is-note .sev-badge {
+        background: var(--es-interactive);
+        border: 1px solid var(--es-border);
+        color: var(--es-text-muted);
       }
       .loc {
         flex-shrink: 0;

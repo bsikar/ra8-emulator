@@ -3,7 +3,7 @@ import { Decoration, type DecorationSet, EditorView, GutterMarker, gutter } from
 
 export interface CodeDiagnosticMarker {
   line: number;
-  severity: 'error' | 'warning';
+  severity: 'error' | 'warning' | 'note';
   message: string;
 }
 
@@ -87,11 +87,12 @@ export function createDiagnosticsExtension(): Extension {
   const decos = EditorView.decorations.compute([field], (state): DecorationSet => {
     const items = state.field(field);
     if (items.length === 0) return Decoration.none;
-    const byLine = new Map<number, { severity: 'error' | 'warning'; msgs: string[] }>();
+    const byLine = new Map<number, { severity: 'error' | 'warning' | 'note'; msgs: string[] }>();
     for (const item of items) {
       if (item.line < 1 || item.line > state.doc.lines) continue;
-      const cur = byLine.get(item.line) ?? { severity: 'warning', msgs: [] };
+      const cur = byLine.get(item.line) ?? { severity: 'note', msgs: [] };
       if (item.severity === 'error') cur.severity = 'error';
+      else if (item.severity === 'warning' && cur.severity === 'note') cur.severity = 'warning';
       cur.msgs.push(item.message);
       byLine.set(item.line, cur);
     }
@@ -100,7 +101,12 @@ export function createDiagnosticsExtension(): Extension {
       const info = byLine.get(lineNo);
       if (!info) continue;
       const from = state.doc.line(lineNo).from;
-      const cls = info.severity === 'error' ? 'cm-diag-error' : 'cm-diag-warning';
+      const cls =
+        info.severity === 'error'
+          ? 'cm-diag-error'
+          : info.severity === 'warning'
+            ? 'cm-diag-warning'
+            : 'cm-diag-note';
       builder.add(from, from, Decoration.line({ class: cls, attributes: { title: info.msgs.join('\n') } }));
     }
     return builder.finish();
