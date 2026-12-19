@@ -93,6 +93,8 @@ import { SectionKickerComponent } from '../../shared/ui/section-kicker.component
         left: 0;
         z-index: 40;
         width: 280px;
+        -webkit-app-region: no-drag;
+        app-region: no-drag;
         border: 1px solid var(--es-border);
         border-radius: var(--es-radius-md);
         background: var(--es-surface);
@@ -104,6 +106,7 @@ import { SectionKickerComponent } from '../../shared/ui/section-kicker.component
       }
       .rc-section { display: flex; flex-direction: column; gap: 6px; }
       .rc-item, .rc-toggle, .rc-link {
+        -webkit-app-region: no-drag; app-region: no-drag;
         display: flex; align-items: center; justify-content: space-between; width: 100%;
         border: 1px solid transparent; border-radius: var(--es-radius-sm);
         background: transparent; color: var(--es-text-primary);

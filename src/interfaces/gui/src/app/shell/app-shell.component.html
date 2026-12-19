@@ -6,7 +6,7 @@
   (drop)="onDrop($event)"
   (click)="closeShellMenus()"
 >
-  <app-top-bar (toggleConnectionPopover)="toggleConnectionPopover()" />
+  <app-top-bar [connectionOpen]="connectionPopoverOpen()" (toggleConnectionPopover)="toggleConnectionPopover()" />
 
   <div class="wb-workspace">
     @if (!isMobileViewport()) {

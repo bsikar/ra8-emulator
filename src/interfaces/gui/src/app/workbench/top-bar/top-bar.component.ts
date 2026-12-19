@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { CAP_BUILD } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { BoardStore } from '../../core/stores/board.store';
@@ -39,7 +39,16 @@ export class TopBarComponent {
   protected readonly cmdMode = inject(CommandModeStore);
   protected readonly layout = inject(WorkbenchLayoutStore);
 
+  public readonly connectionOpen = input<boolean>(false);
   public readonly toggleConnectionPopover = output<void>();
+
+  constructor() {
+    effect(() => {
+      if (this.connectionOpen() || (!this.rpc.isConnected() && !this.loadedElfName())) {
+        this.runConfigOpen.set(false);
+      }
+    });
+  }
 
   protected readonly commandChordLabel = formatShortcut({ mod: true, key: 'k' });
   protected readonly sidebarChordLabel = formatShortcut({ mod: true, key: 'b' });
