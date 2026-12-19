@@ -44,6 +44,10 @@ pub const Result = struct {
     macs: u64 = 0,
     /// Total Ethos-U55-256 compute + DMA cycles estimated for this stream.
     cycles: u64 = 0,
+    /// Active compute + DMA cycles executed by the NPU.
+    active_cycles: u64 = 0,
+    /// Stall cycles spent waiting on DMA/kernel synchronization or external AXI waits.
+    stall_cycles: u64 = 0,
     /// Total block operators executed.
     ops: u64 = 0,
 };
@@ -61,6 +65,9 @@ const Machine = struct {
     elements: u64 = 0,
     macs: u64 = 0,
     cycles: u64 = 0,
+    active_cycles: u64 = 0,
+    stall_cycles: u64 = 0,
+    pending_dma_cycles: u64 = 0,
     ops: u64 = 0,
 };
 
@@ -82,6 +89,12 @@ fn ceilDiv(n: u64, d: u64) u64 {
     return if (n == 0) 0 else (n + d - 1) / d;
 }
 
+fn isExternalRegion(regions: *const dma.Regions, reg: dma.Region) bool {
+    if (reg.internal or reg.index >= regions.len) return false;
+    const base = regions[reg.index];
+    return base >= 0x6000_0000 and base < 0xA000_0000;
+}
+
 fn runPool(machine: *Machine, memory: anytype, regions: *const dma.Regions, mode: u16) Error!void {
     const inputs = pool.Inputs{
         .bases = machine.state,
@@ -100,7 +113,9 @@ fn runPool(machine: *Machine, memory: anytype, regions: *const dma.Regions, mode
         (@as(u64, machine.kernel.width_m1) + 1) * (@as(u64, machine.kernel.height_m1) + 1);
     machine.elements += elems;
     machine.ops += 1;
-    machine.cycles += @max(1, ceilDiv(elems * taps, elem_lanes_per_cycle));
+    const cyc = @max(1, ceilDiv(elems * taps, elem_lanes_per_cycle));
+    machine.cycles += cyc;
+    machine.active_cycles += cyc;
 }
 
 fn runElem(machine: *Machine, memory: anytype, regions: *const dma.Regions, mode: u16) Error!void {
@@ -113,7 +128,9 @@ fn runElem(machine: *Machine, memory: anytype, regions: *const dma.Regions, mode
     };
     machine.elements += elems;
     machine.ops += 1;
-    machine.cycles += @max(1, ceilDiv(elems, elem_lanes_per_cycle));
+    const cyc = @max(1, ceilDiv(elems, elem_lanes_per_cycle));
+    machine.cycles += cyc;
+    machine.active_cycles += cyc;
 }
 
 fn operate(machine: *Machine, memory: anytype, regions: *const dma.Regions, op: vela.Op, word: u32) Error!void {
@@ -129,7 +146,9 @@ fn operate(machine: *Machine, memory: anytype, regions: *const dma.Regions, op: 
             machine.elements += stats.elements;
             machine.macs += stats.macs;
             machine.ops += 1;
-            machine.cycles += @max(1, ceilDiv(stats.macs, macs_per_cycle));
+            const cyc = @max(1, ceilDiv(stats.macs, macs_per_cycle));
+            machine.cycles += cyc;
+            machine.active_cycles += cyc;
         },
         .pool => try runPool(machine, memory, regions, vela.param(word)),
         .elementwise => try runElem(machine, memory, regions, vela.param(word)),
@@ -139,9 +158,25 @@ fn operate(machine: *Machine, memory: anytype, regions: *const dma.Regions, op: 
             else
                 try dma.copy(memory, regions, machine.src, machine.dst, machine.state.dma0);
             machine.moved += bytes;
-            machine.cycles += ceilDiv(bytes, dma_bytes_per_cycle);
+            const dma_cyc = ceilDiv(bytes, dma_bytes_per_cycle);
+            machine.cycles += dma_cyc;
+            machine.active_cycles += dma_cyc;
+            machine.pending_dma_cycles += dma_cyc;
+            if (isExternalRegion(regions, machine.src) or isExternalRegion(regions, machine.dst)) {
+                machine.stall_cycles += dma_cyc;
+            }
         },
-        .stop, .irq, .dma_wait, .kernel_wait, .pmu_mask => {},
+        .dma_wait => {
+            machine.stall_cycles += machine.pending_dma_cycles;
+            machine.pending_dma_cycles = 0;
+        },
+        .kernel_wait => {
+            if (machine.pending_dma_cycles > 0) {
+                machine.stall_cycles += machine.pending_dma_cycles;
+                machine.pending_dma_cycles = 0;
+            }
+        },
+        .stop, .irq, .pmu_mask => {},
     }
 }
 
@@ -177,9 +212,13 @@ pub fn run(memory: anytype, regions: *const dma.Regions, words: []const u32) Err
         .elements = machine.elements,
         .macs = machine.macs,
         .cycles = machine.cycles,
+        .active_cycles = machine.active_cycles,
+        .stall_cycles = machine.stall_cycles,
         .ops = machine.ops,
     };
 }
+
+// --- tests ---
 
 const test_vela = chip_root.periph.npu.vela;
 

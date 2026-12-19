@@ -60,6 +60,7 @@ pub fn regions(unit: *const npu.Npu) vela.dma.Regions {
 fn fault(unit: *npu.Npu, bit: u32, counter: *u32) void {
     unit.state = bit | npu.field.status_irq;
     counter.* +%= 1;
+    unit.npu_stall_cycles += 1;
     unit.due_irq = true;
 }
 
@@ -107,8 +108,12 @@ pub fn kick(unit: *npu.Npu, memory: Guest) void {
     counters.cycles +%= result.cycles;
     counters.ops +%= result.ops;
     counters.macs +%= result.macs;
+    unit.npu_active_cycles += result.active_cycles;
+    unit.npu_stall_cycles += result.stall_cycles;
     unit.due_irq = true;
 }
+
+// --- tests ---
 
 const chip_self = @This();
 

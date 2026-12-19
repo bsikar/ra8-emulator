@@ -16,6 +16,8 @@ const std = @import("std");
 const bus_mod = @import("../bus.zig");
 const Entry = @import("active.zig").Entry;
 const external_port = @import("../memory/external_port.zig");
+const latency = @import("latency.zig");
+const nvic_registers = @import("../nvic_registers.zig");
 const Source = @import("source.zig").Source;
 
 const chip_root = @import("../../../root.zig");
@@ -86,6 +88,11 @@ pub const QuietSource = struct {
     /// set by a store to either, a latch, or `stirAll`, and cleared by the
     /// source once it folds (NvicSource.clear_due, RA8EMU-1120).
     clear_due: bool = true,
+    /// Last CPU cycle observed by `dispatch.poll`, used to timestamp bus-level
+    /// ISPR/ICSR pending writes and latches.
+    last_cycle: u64 = 0,
+    /// Bus-level pending timestamps recorded on ISPR/ICPR/ICSR writes and latches.
+    pending_stamps: latency.PendingStamps = .{},
 
     pub fn source(self: *QuietSource) Source {
         return .{ .ctx = self, .vtable = &.{ .winner = winner, .taken = taken, .returned = returned } };
@@ -143,6 +150,14 @@ pub const QuietSource = struct {
         return self.hushed and (self.clear or self.key.same(key));
     }
 
+    pub fn updateCycle(self: *QuietSource, cycle: u64) void {
+        self.last_cycle = cycle;
+    }
+
+    pub fn takePendingCycle(self: *QuietSource, number: u9) ?u64 {
+        return self.pending_stamps.take(number);
+    }
+
     fn winner(ctx: *anyopaque, through: bus_mod.Bus) bus_mod.Error!?Entry {
         const self: *QuietSource = @ptrCast(@alignCast(ctx));
         if (self.settled) return null;
@@ -193,12 +208,17 @@ pub const QuietSource = struct {
         const self: *QuietSource = @ptrCast(@alignCast(ctx));
         if (stirs(address)) self.stir();
         if (clearRegister(address)) self.clear_due = true;
+        if (bytes.len == 4) {
+            const value = std.mem.readInt(u32, bytes[0..4], .little);
+            nvic_registers.notePendingWrite(&self.pending_stamps, address, value, self.last_cycle);
+        }
         return self.memory.write(address, bytes);
     }
 
     fn latch(ctx: *anyopaque, address: u32, bits: u32) bus_mod.Error!void {
         const self: *QuietSource = @ptrCast(@alignCast(ctx));
         self.stirAll();
+        nvic_registers.notePendingWrite(&self.pending_stamps, address, bits, self.last_cycle);
         return self.memory.latch(address, bits);
     }
 
@@ -218,6 +238,8 @@ pub const QuietSource = struct {
         return (at >= icer and at < icer + clear_span) or (at >= icpr and at < icpr + clear_span);
     }
 };
+
+// --- tests ---
 
 const Fake = Fake_mod.Fake;
 

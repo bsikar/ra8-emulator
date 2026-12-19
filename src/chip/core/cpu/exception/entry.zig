@@ -66,6 +66,7 @@ pub fn takeDetailed(cpu: *Cpu, number: Number, return_address: u32) bus.Error!Re
         // DDI0553 B3.21: exception entry sets SP to the limit and does not
         // push frame words below it. Dispatch selects the derived STKOF.
         r.setSp(limit);
+        cpu.active.stack_hwm.observe(r.msp, r.psp);
         if (fp and cpu.fp.context.fpccr.lspen == 1) armLazy(cpu, at, from_secure, true);
     } else {
         stack_fault.beginEntry(cpu, number);
@@ -78,6 +79,7 @@ pub fn takeDetailed(cpu: *Cpu, number: Number, return_address: u32) bus.Error!Re
             break :blk at;
         };
         r.setSp(pushed);
+        cpu.active.stack_hwm.observe(r.msp, r.psp);
         if (failed == null and from_secure and !to_secure) hideSecure(cpu, fp, ts) catch {
             failed = stack_fault.failure(cpu);
         };

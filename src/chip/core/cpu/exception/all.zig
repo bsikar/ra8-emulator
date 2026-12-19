@@ -10,6 +10,7 @@ pub const fault = @import("fault.zig");
 pub const fnc_return = @import("fnc_return.zig");
 pub const fp = @import("fp/fp.zig");
 pub const frame = @import("frame.zig");
+pub const latency = @import("latency.zig");
 pub const lazy_fault = @import("lazy_fault.zig");
 pub const mem_manage = @import("mem_manage.zig");
 pub const nvic_source = @import("nvic_source.zig");
@@ -32,6 +33,7 @@ test {
     _ = fault;
     _ = fnc_return;
     _ = frame;
+    _ = latency;
     _ = lazy_fault;
     _ = mem_manage;
     _ = nvic_source;
