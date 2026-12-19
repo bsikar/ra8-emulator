@@ -64,6 +64,32 @@
               <button type="button" class="close-btn" aria-label="Close settings" (click)="closed.emit()">✕</button>
             </div>
 
+            <div class="pref-row">
+              <div>
+                <div class="pref-label">Workbench Color Theme</div>
+                <div class="es-meta" data-testid="settings-theme-resolved">
+                  @if (theme.mode() === 'system') {
+                    Following system ({{ theme.resolvedTheme() === 'light' ? 'Light' : 'Dark' }})
+                  } @else {
+                    Active palette: {{ theme.resolvedTheme() === 'light' ? 'Light' : 'Dark' }}
+                  }
+                </div>
+              </div>
+              <div class="seg-strip" role="radiogroup" aria-label="Color theme" data-testid="settings-theme-selector">
+                @for (tm of themeModes; track tm.id) {
+                  <button
+                    type="button"
+                    role="radio"
+                    class="seg-btn"
+                    [class.is-active]="theme.mode() === tm.id"
+                    [attr.aria-checked]="theme.mode() === tm.id"
+                    [attr.data-testid]="'settings-theme-' + tm.id"
+                    (click)="selectThemeMode(tm.id)"
+                  >{{ tm.label }}</button>
+                }
+              </div>
+            </div>
+
             <app-section-kicker label="SELECT SCHEME PRESET" />
             <div class="scheme-list">
               @for (scheme of prefsStore.schemes; track scheme.id) {

@@ -7,7 +7,8 @@ export const PROTOCOL_MAGIC = 0x52384152; // 'RA8R' little-endian
 export const PROTOCOL_VERSION = 1;
 export const MAX_PAYLOAD = 1_048_576; // 1 MiB
 export const HEADER_BYTES = 6;
-export const METRICS_REPORT_BYTES = 32;
+export const LEGACY_METRICS_REPORT_BYTES = 32;
+export const METRICS_REPORT_BYTES = 184;
 
 export const CAP_TRANSPORT = 1 << 15;
 export const CAP_WORKSPACE = 1 << 16;
@@ -206,6 +207,8 @@ export enum Method {
   BookmarkSet = 0x01a8,
   RewindViewportQuery = 0x01a9,
   SetProfileFolded = 0x01aa,
+  CoverageSnapshot = 0x01ab,
+  CoverageReset = 0x01ac,
   ShellOpen = 0x01b0,
   ShellWrite = 0x01b1,
   ShellResize = 0x01b2,

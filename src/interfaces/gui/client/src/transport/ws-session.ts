@@ -3,6 +3,11 @@
  */
 
 import {
+  type CoverageSnapshot,
+  decodeCoverageSnapshotPayload,
+  encodeCoverageRequest,
+} from "../wire/coverage.js";
+import {
   MetricsReport,
   StackReport,
   decodeMetricsReport,
@@ -161,6 +166,15 @@ export class RA8RpcSessionClient extends WsTransport {
 
   public async getStackReport(core: Core = Core.Cpu0): Promise<StackReport> {
     return decodeStackReport(await this.call(Method.Stack, encodeCoreOnly(core)));
+  }
+
+  public async getCoverageSnapshot(core: Core = Core.Cpu0): Promise<CoverageSnapshot> {
+    const payload = await this.call(Method.CoverageSnapshot, encodeCoverageRequest(core));
+    return decodeCoverageSnapshotPayload(payload).snapshot;
+  }
+
+  public resetCoverage(core: Core = Core.Cpu0): Promise<boolean> {
+    return this.ack(Method.CoverageReset, encodeCoverageRequest(core));
   }
 
   public async getFolded(

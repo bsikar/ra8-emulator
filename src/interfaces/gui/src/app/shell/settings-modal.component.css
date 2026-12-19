@@ -1,7 +1,7 @@
 .settings-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(11, 14, 21, 0.78);
+  background: var(--es-backdrop);
   backdrop-filter: blur(8px);
   display: flex;
   align-items: center;

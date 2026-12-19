@@ -1,35 +1,18 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { CAP_TARGETS, type TargetEntry } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../rpc/rpc-connection.store';
+import { ThemeService } from '../services/theme.service';
+import {
+  WORKBENCH_SCHEMES,
+  type WorkbenchSchemeId,
+  type WorkbenchSchemeSpec,
+} from './preferences-schemes';
 
-export type WorkbenchSchemeId =
-  | 'editorial-slate-vivid'
-  | 'tokyo-slate'
-  | 'nordic-frost'
-  | 'high-contrast-mono';
+export { WORKBENCH_SCHEMES, type WorkbenchSchemeId, type WorkbenchSchemeSpec } from './preferences-schemes';
 
 export type ProbeBindingIdentity = 'usb-serial-vid-pid' | 'uid-only' | 'os-port-path';
 export type SwdConnectMode = 'under-reset' | 'normal' | 'hot-plug';
 export type WorkbenchLayoutMode = 'split' | 'debugger' | 'board';
-
-export interface WorkbenchSchemeSpec {
-  id: WorkbenchSchemeId;
-  name: string;
-  subtitle: string;
-  isDefault?: boolean;
-  swatches: readonly [string, string, string, string, string, string];
-  tokens: {
-    tokKw: string;
-    tokType: string;
-    tokFn: string;
-    tokNum: string;
-    tokId: string;
-    tokCmt: string;
-    signalCursor: string;
-    signalNominal: string;
-    signalFault: string;
-  };
-}
 
 export interface WorkbenchPreferences {
   colorScheme: WorkbenchSchemeId;
@@ -46,78 +29,6 @@ export interface WorkbenchPreferences {
 }
 
 const PREFS_STORAGE_KEY = 'ra8.preferences.v1';
-
-export const WORKBENCH_SCHEMES: readonly WorkbenchSchemeSpec[] = [
-  {
-    id: 'editorial-slate-vivid',
-    name: 'Editorial Slate Vivid',
-    subtitle: 'Balanced architectural chroma · 9.5:1 contrast',
-    isDefault: true,
-    swatches: ['#95a6c8', '#7faab8', '#f2f5fc', '#c4aa84', '#7fa88d', '#d9776c'],
-    tokens: {
-      tokKw: '#95a6c8',
-      tokType: '#7faab8',
-      tokFn: '#f2f5fc',
-      tokNum: '#c4aa84',
-      tokId: '#c8cdd8',
-      tokCmt: '#5a606d',
-      signalCursor: '#b8c4d9',
-      signalNominal: '#7fa88d',
-      signalFault: '#d9776c',
-    },
-  },
-  {
-    id: 'tokyo-slate',
-    name: 'Tokyo Slate',
-    subtitle: 'Higher-saturation indigo, cyan, and warm amber',
-    swatches: ['#9d8ec7', '#73b7c9', '#eef2fc', '#d4a672', '#82b39a', '#de7d78'],
-    tokens: {
-      tokKw: '#9d8ec7',
-      tokType: '#73b7c9',
-      tokFn: '#eef2fc',
-      tokNum: '#d4a672',
-      tokId: '#c6cee0',
-      tokCmt: '#5c6375',
-      signalCursor: '#a9b9de',
-      signalNominal: '#82b39a',
-      signalFault: '#de7d78',
-    },
-  },
-  {
-    id: 'nordic-frost',
-    name: 'Nordic Frost',
-    subtitle: 'Cool arctic blues, sage, and muted aurora accents',
-    swatches: ['#88a4bf', '#8ebbb8', '#edf3f8', '#ccb28b', '#8fb59b', '#cf7975'],
-    tokens: {
-      tokKw: '#88a4bf',
-      tokType: '#8ebbb8',
-      tokFn: '#edf3f8',
-      tokNum: '#ccb28b',
-      tokId: '#d2dae4',
-      tokCmt: '#616c7a',
-      signalCursor: '#a7c0d4',
-      signalNominal: '#8fb59b',
-      signalFault: '#cf7975',
-    },
-  },
-  {
-    id: 'high-contrast-mono',
-    name: 'High-Contrast Mono',
-    subtitle: 'Achromatic weight & luminance hierarchy (WCAG AAA)',
-    swatches: ['#ffffff', '#dce2ee', '#e4e8f2', '#adb4c2', '#96bfa4', '#e3887e'],
-    tokens: {
-      tokKw: '#ffffff',
-      tokType: '#dce2ee',
-      tokFn: '#ffffff',
-      tokNum: '#e4e8f2',
-      tokId: '#cad0dc',
-      tokCmt: '#7e8594',
-      signalCursor: '#e6ecf8',
-      signalNominal: '#96bfa4',
-      signalFault: '#e3887e',
-    },
-  },
-];
 
 export function defaultWorkbenchPreferences(): WorkbenchPreferences {
   return {
@@ -166,6 +77,7 @@ function loadPreferences(): WorkbenchPreferences {
 @Injectable({ providedIn: 'root' })
 export class PreferencesStore {
   private readonly rpc = inject(RpcConnectionStore);
+  private readonly theme = inject(ThemeService);
 
   public readonly schemes = WORKBENCH_SCHEMES;
   public readonly prefs = signal<WorkbenchPreferences>(loadPreferences());
@@ -179,6 +91,10 @@ export class PreferencesStore {
 
   constructor() {
     this.applySchemeCssVars();
+    effect(() => {
+      this.theme.resolvedTheme();
+      this.applySchemeCssVars();
+    });
   }
 
   public patch(partial: Partial<WorkbenchPreferences>): void {
@@ -203,6 +119,7 @@ export class PreferencesStore {
     const defaults = defaultWorkbenchPreferences();
     this.prefs.set(defaults);
     this.persist(defaults);
+    this.theme.resetDefault();
     this.applySchemeCssVars();
   }
 
@@ -210,16 +127,17 @@ export class PreferencesStore {
     const el = rootEl ?? (typeof document !== 'undefined' ? document.documentElement : null);
     if (!el) return;
     const scheme = this.activeScheme();
+    const palette = this.theme.resolvedTheme() === 'light' ? scheme.lightTokens : scheme.tokens;
     const fontPx = this.prefs().codeFontSizePx;
-    el.style.setProperty('--es-tok-kw', scheme.tokens.tokKw);
-    el.style.setProperty('--es-tok-type', scheme.tokens.tokType);
-    el.style.setProperty('--es-tok-fn', scheme.tokens.tokFn);
-    el.style.setProperty('--es-tok-num', scheme.tokens.tokNum);
-    el.style.setProperty('--es-tok-id', scheme.tokens.tokId);
-    el.style.setProperty('--es-tok-cmt', scheme.tokens.tokCmt);
-    el.style.setProperty('--es-signal-cursor', scheme.tokens.signalCursor);
-    el.style.setProperty('--es-signal-nominal', scheme.tokens.signalNominal);
-    el.style.setProperty('--es-signal-fault', scheme.tokens.signalFault);
+    el.style.setProperty('--es-tok-kw', palette.tokKw);
+    el.style.setProperty('--es-tok-type', palette.tokType);
+    el.style.setProperty('--es-tok-fn', palette.tokFn);
+    el.style.setProperty('--es-tok-num', palette.tokNum);
+    el.style.setProperty('--es-tok-id', palette.tokId);
+    el.style.setProperty('--es-tok-cmt', palette.tokCmt);
+    el.style.setProperty('--es-signal-cursor', palette.signalCursor);
+    el.style.setProperty('--es-signal-nominal', palette.signalNominal);
+    el.style.setProperty('--es-signal-fault', palette.signalFault);
     el.style.setProperty('--es-code-font-size', `${fontPx}px`);
   }
 
@@ -259,6 +177,7 @@ export class PreferencesStore {
       {
         version: 1,
         exportedAt: new Date().toISOString(),
+        theme: this.theme.mode(),
         preferences: this.prefs(),
       },
       null,

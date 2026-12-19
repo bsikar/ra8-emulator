@@ -24,6 +24,7 @@ import {
   lineNumbers,
 } from '@codemirror/view';
 import { getCM, vim } from '@replit/codemirror-vim';
+import { ThemeService } from '../../../core/services/theme.service';
 import { VimStore } from '../../../core/vim/vim.store';
 import { CommandModeStore } from '../../../shell/command-mode.store';
 import {
@@ -35,7 +36,7 @@ import {
   setPcLineEffect,
 } from './code-editor-gutters';
 import { resolveLanguageExtension } from './code-editor-languages';
-import { editorialSlateExtensions } from './code-editor-theme';
+import { createEditorialSlateTheme } from './code-editor-theme';
 import { attachCodeMirrorVimBridge } from './code-editor-vim';
 
 const ExternalContentSync = Annotation.define<boolean>();
@@ -57,6 +58,7 @@ const FILTERED_DEFAULT_KEYMAP: readonly KeyBinding[] = defaultKeymap.filter(
   ],
 })
 export class CodeEditorComponent implements OnInit, OnDestroy {
+  private readonly themeService = inject(ThemeService);
   private readonly vimStore = inject(VimStore);
   private readonly cmdMode = inject(CommandModeStore, { optional: true });
   private readonly cmHost = viewChild.required<ElementRef<HTMLDivElement>>('cmHost');
@@ -85,6 +87,7 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
   private readonly vimCompartment = new Compartment();
   private readonly historyCompartment = new Compartment();
   private readonly contentAttrCompartment = new Compartment();
+  private readonly themeCompartment = new Compartment();
 
   private view: EditorView | null = null;
   private detachVimBridge: (() => void) | null = null;
@@ -227,6 +230,7 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
       this.applyPcLine(line, shouldScroll);
     });
     effect(() => this.applyJumpToLine(this.jumpToLine()));
+    effect(() => this.view?.dispatch({ effects: this.themeCompartment.reconfigure(createEditorialSlateTheme(this.themeService.isDark())) }));
     effect(() => {
       const testId = this.codeTestId();
       const label = this.ariaLabel();
@@ -258,7 +262,7 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
       ),
       createDebugGutterExtensions((line) => this.toggleBreakpoint.emit(line)),
       createDiagnosticsExtension(),
-      editorialSlateExtensions,
+      this.themeCompartment.of(createEditorialSlateTheme(this.themeService.isDark())),
       Prec.highest(
         keymap.of([
           { key: 'Mod-s', run: () => { this.save.emit(); return true; } },
