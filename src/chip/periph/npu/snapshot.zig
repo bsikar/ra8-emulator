@@ -33,6 +33,8 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
     board.npu = copy;
 }
 
+// --- tests ---
+
 const test_npu = chip_root.periph.npu;
 
 const Store = chip_root.core.cpu.memory.store.Store;
@@ -56,6 +58,8 @@ fn busy() Stand {
     board.npu.malformed = 2;
     board.npu.vela.jobs = 3;
     board.npu.vela.moved = 1 << 33;
+    board.npu.npu_active_cycles = 1234;
+    board.npu.npu_stall_cycles = 567;
     board.npu.reads = 11;
     board.npu.due_irq = true;
     return board;
@@ -79,6 +83,8 @@ test "a busy NPU round-trips byte for byte" {
     try saved(&fresh, &second);
     try std.testing.expectEqualSlices(u8, first.written(), second.written());
     try std.testing.expectEqual(@as(u64, 1 << 33), fresh.npu.vela.moved);
+    try std.testing.expectEqual(@as(u64, 1234), fresh.npu.npu_active_cycles);
+    try std.testing.expectEqual(@as(u64, 567), fresh.npu.npu_stall_cycles);
     try std.testing.expectEqual(chip_root.periph.npu.cmd.Op.add_constant, fresh.npu.last_op.?);
     try std.testing.expect(fresh.npu.due_irq);
 }
