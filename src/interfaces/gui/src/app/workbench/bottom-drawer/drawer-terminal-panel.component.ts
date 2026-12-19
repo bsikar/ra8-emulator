@@ -9,8 +9,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { FitAddon } from '@xterm/addon-fit';
-import { Terminal } from '@xterm/xterm';
+import type { Terminal } from '@xterm/xterm';
 import { TerminalStore } from '../../core/stores/terminal.store';
 
 @Component({
@@ -118,7 +117,7 @@ export class DrawerTerminalPanelComponent implements OnDestroy {
     effect(() => {
       const tabId = this.terminal.activeTabId();
       const host = this.xtermHost()?.nativeElement ?? null;
-      untracked(() => this.attachTerminal(tabId, host));
+      untracked(() => { void this.attachTerminal(tabId, host); });
     });
   }
 
@@ -135,14 +134,19 @@ export class DrawerTerminalPanelComponent implements OnDestroy {
     void this.terminal.closeTab(id);
   }
 
-  private attachTerminal(tabId: number | null, host: HTMLDivElement | null): void {
+  private async attachTerminal(tabId: number | null, host: HTMLDivElement | null): Promise<void> {
     if (tabId === this.attachedTabId && (host !== null || tabId === null)) return;
     this.detachTerminal();
     if (tabId === null || !host) return;
     this.attachedTabId = tabId;
 
     try {
-      const term = new Terminal({
+      const [{ Terminal: XtermTerminal }, { FitAddon }] = await Promise.all([
+        import('@xterm/xterm'),
+        import('@xterm/addon-fit'),
+      ]);
+      if (this.attachedTabId !== tabId) return;
+      const term = new XtermTerminal({
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
         fontSize: 12,
         cursorBlink: true,

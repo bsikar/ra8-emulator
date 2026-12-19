@@ -14,6 +14,7 @@ import {
 import { Core, InputKind, Topic } from 'ra8-rpc-client';
 import { Subscription } from 'rxjs';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
+import { WasmSessionService } from '../../core/wasm/wasm-session.service';
 import { BoardStore } from '../../core/stores/board.store';
 import { ExecutionStore } from '../../core/stores/execution.store';
 import {
@@ -26,6 +27,7 @@ import {
   computeAdaptiveLcdPolicy,
   createLcdScrubberState,
   pushDirtyRectAdaptive,
+  pushRgbaFrameAdaptive,
   selectAdaptiveModeForSpeed,
   speedMilliForAdaptiveMode,
 } from '../../features/hardware/lcd-scrubber-model';
@@ -46,6 +48,7 @@ export class BoardLivePanelComponent implements OnDestroy {
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly board = inject(BoardStore);
   protected readonly execution = inject(ExecutionStore);
+  protected readonly wasmSession = inject(WasmSessionService);
 
   public readonly compact = input<boolean>(false);
 
@@ -146,6 +149,17 @@ export class BoardLivePanelComponent implements OnDestroy {
         const policy = computeAdaptiveLcdPolicy(this.adaptiveMode());
         const frameNs = rect.virtualNs > 0n ? rect.virtualNs : this.execution.virtualTimeNs();
         this.scrubState.update((st) => pushDirtyRectAdaptive(st, rect, frameNs, policy, Date.now()));
+      })
+    );
+    this.subs.add(
+      this.wasmSession.wasmFrame$.subscribe((frame) => {
+        if (this.compact()) return;
+        const policy = computeAdaptiveLcdPolicy(this.adaptiveMode());
+        this.scrubState.update((st) =>
+          pushRgbaFrameAdaptive(
+            st, frame.width, frame.height, frame.rgba, this.execution.virtualTimeNs(), policy, Date.now()
+          )
+        );
       })
     );
 

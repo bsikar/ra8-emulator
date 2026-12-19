@@ -6,6 +6,7 @@
 //! and a full queue discards its oldest telemetry first (RA8EMU-1179): those
 //! kinds are lossy. State-change kinds are dropped only when the queue holds
 //! no telemetry, and events preserve publication order.
+const builtin = @import("builtin");
 const std = @import("std");
 
 const drive = @import("../zig/drive.zig");
@@ -94,15 +95,34 @@ fn telemetry(kind: Event.Kind) bool {
 pub const capacity = 128;
 pub const subscribers = 8;
 pub const Read = struct { count: usize, dropped: u64 };
+const DropCounter = struct {
+    const use_plain = builtin.target.cpu.arch == .wasm32 and builtin.single_threaded;
+    raw: if (use_plain) u64 else std.atomic.Value(u64) = if (use_plain) 0 else .init(0),
+    fn inc(self: *DropCounter) void {
+        if (use_plain) {
+            self.raw += 1;
+        } else {
+            _ = self.raw.fetchAdd(1, .monotonic);
+        }
+    }
+    fn take(self: *DropCounter) u64 {
+        if (use_plain) {
+            const out = self.raw;
+            self.raw = 0;
+            return out;
+        }
+        return self.raw.swap(0, .monotonic);
+    }
+};
 const Queue = struct {
     items: [capacity]Event = undefined,
     mutex: std.atomic.Mutex = .unlocked,
-    dropped: std.atomic.Value(u64) = .init(0),
+    dropped: DropCounter = .{},
     head: usize = 0,
     len: usize = 0,
     fn push(self: *Queue, event: Event) void {
         if (!self.mutex.tryLock()) {
-            _ = self.dropped.fetchAdd(1, .monotonic);
+            self.dropped.inc();
             return;
         }
         defer self.mutex.unlock();
@@ -138,7 +158,7 @@ const Queue = struct {
                 self.items[(self.head + move) % capacity] = self.items[(self.head + move + 1) % capacity];
             }
         }
-        _ = self.dropped.fetchAdd(1, .monotonic);
+        self.dropped.inc();
     }
     fn read(self: *Queue, out: []Event) Read {
         while (!self.mutex.tryLock()) {
@@ -151,7 +171,7 @@ const Queue = struct {
         }
         self.head = (self.head + count) % capacity;
         self.len -= count;
-        return .{ .count = count, .dropped = self.dropped.swap(0, .monotonic) };
+        return .{ .count = count, .dropped = self.dropped.take() };
     }
 };
 pub const Stream = struct {

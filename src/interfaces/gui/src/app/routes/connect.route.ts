@@ -11,6 +11,7 @@ import {
 import { Router } from '@angular/router';
 import { DEFAULT_RPC_URL } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
+import { WasmSessionService } from '../core/wasm/wasm-session.service';
 import { RemoteHostsStore } from '../core/stores/remote-hosts.store';
 import {
   type LiveSessionItem,
@@ -49,6 +50,7 @@ export class ConnectRouteComponent implements OnInit {
   private readonly cmdMode = inject(CommandModeStore);
   private readonly searchEverywhere = inject(SearchEverywhereStore);
   protected readonly rpc = inject(RpcConnectionStore);
+  protected readonly wasm = inject(WasmSessionService);
   protected readonly remoteHosts = inject(RemoteHostsStore);
   protected readonly vim = inject(VimStore);
 
@@ -79,6 +81,10 @@ export class ConnectRouteComponent implements OnInit {
     this.observeOnly.set(this.rpc.observeOnly());
     void this.remoteHosts.rescanLiveSessions();
     queueMicrotask(() => this.urlInputEl()?.nativeElement.focus());
+  }
+
+  protected async connectWasmMode(): Promise<void> {
+    if (await this.wasm.connectWasm()) await this.router.navigateByUrl('/debug');
   }
 
   protected goBack(): void {

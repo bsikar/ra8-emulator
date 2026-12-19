@@ -29,6 +29,17 @@ export async function handleShellViewportDrop(
     deps.board.importBoardProfileText(file.name, rawText);
     return;
   }
+  if (lower.endsWith('.ra8bundle')) {
+    const { Ra8BundleService } = await import('../core/bundles/ra8-bundle.service');
+    await deps.injector.get(Ra8BundleService).importBundleBytes(await readBlobBytes(file), file.name);
+    return;
+  }
+  if (/\.(img|sd|fat|vhd)$/i.test(lower)) {
+    const { SdCardStore } = await import('../core/stores/sd-card.store');
+    const staged = deps.injector.get(SdCardStore).stageImage(file.name, await readBlobBytes(file));
+    deps.rpc.pushToast(`Staged SD image ${staged.name} (${staged.fsLabel}, ${staged.sizeBytes} B)`);
+    return;
+  }
   if (lower.endsWith('.tar') || lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
     const { RewindStore } = await import('../core/stores/rewind.store');
     const rewind = deps.injector.get(RewindStore);
@@ -45,7 +56,7 @@ export async function handleShellViewportDrop(
     bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46;
   if (!hasElfExt && !hasElfMagic) {
     deps.rpc.pushToast(
-      `Unsupported file "${file.name}". Drop a .elf, .axf, .ra8app, .board, or .tar/.tgz archive.`,
+      `Unsupported file "${file.name}". Drop .elf, .ra8app, .ra8bundle, .sd/.img, .board, or .tar/.tgz.`,
       'fault',
       5000
     );

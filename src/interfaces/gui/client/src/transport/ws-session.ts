@@ -39,6 +39,16 @@ import {
   uploadElfImage,
 } from "../wire/session.js";
 import {
+  type AudioPollArgs,
+  type AudioPollReply,
+  type LogicSnapshotArgs,
+  type LogicSnapshotReply,
+  decodeAudioPollReply,
+  decodeLogicSnapshotReply,
+  encodeAudioPollArgs,
+  encodeLogicSnapshotArgs,
+} from "../wire/lab.js";
+import {
   type CustodianCancelWaitArgs,
   type CustodianExtendArgs,
   type CustodianExtendResponse,
@@ -289,5 +299,17 @@ export class RA8RpcSessionClient extends WsTransport {
 
   public custodianCancelWait(args: CustodianCancelWaitArgs): Promise<boolean> {
     return this.ack(Method.CustodianCancelWait, encodeCustodianCancelWait(args));
+  }
+
+  public async labLogicSnapshot(args?: LogicSnapshotArgs): Promise<LogicSnapshotReply> {
+    return decodeLogicSnapshotReply(
+      await this.call(Method.LabLogicSnapshot, encodeLogicSnapshotArgs(args))
+    );
+  }
+
+  public async labAudioPoll(args?: AudioPollArgs): Promise<AudioPollReply> {
+    return decodeAudioPollReply(
+      await this.call(Method.LabAudioPoll, encodeAudioPollArgs(args))
+    );
   }
 }

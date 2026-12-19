@@ -7,6 +7,7 @@ import { run as runBinaryFormats } from "./unit/binary-formats.test.mjs";
 import { run as runClientSession } from "./unit/client-session.test.mjs";
 import { run as runClientBackend } from "./unit/client-backend.test.mjs";
 import { run as runEmulatorBin } from "./unit/emulator-bin.test.mjs";
+import { run as runLabWasm } from "./unit/lab-wasm.test.mjs";
 
 async function main() {
   const suite = createRunner("RA8 Emulator RPC Client Tests");
@@ -18,6 +19,7 @@ async function main() {
   await runClientSession(suite);
   await runClientBackend(suite);
   runEmulatorBin(suite);
+  await runLabWasm(suite);
   suite.finish();
 }
 

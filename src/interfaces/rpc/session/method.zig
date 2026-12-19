@@ -77,4 +77,6 @@ pub const Method = enum(u16) {
     set_profile_folded = 0x01AA,
     coverage_snapshot = 0x01AB,
     coverage_reset = 0x01AC,
+    lab_logic_snapshot = 0x01AD,
+    lab_audio_poll = 0x01AE,
 };

@@ -10,6 +10,7 @@ pub const console_output = @import("console_output.zig");
 const coverage_cli = @import("coverage/root.zig");
 const cpu_choice = @import("ra8_chip").core.cpu.choice;
 pub const ctl = @import("ctl/ctl.zig");
+pub const fuzz = @import("fuzz/root.zig");
 const glcdc_vsync = @import("ra8_chip").periph.glcdc.vsync;
 const gt911 = @import("ra8_components").gt911;
 pub const host = @import("host/host.zig");

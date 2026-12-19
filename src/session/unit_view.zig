@@ -34,10 +34,14 @@ pub fn overlay(machine: *const stop_machine.Machine, address: u32, into: []u8) v
         var bytes: [4]u8 = .{ 0, 0, 0, 0 };
         const from = @max(at, address);
         const to = @min(at + 4, end);
-        copy(bytes[from - at .. to - at], into[from - address .. to - address]);
+        const byte_from: usize = @intCast(from - at);
+        const byte_to: usize = @intCast(to - at);
+        const into_from: usize = @intCast(from - address);
+        const into_to: usize = @intCast(to - address);
+        copy(bytes[byte_from..byte_to], into[into_from..into_to]);
         const seen = word(machine, @intCast(at), readLittle(bytes)) orelse continue;
         bytes = writeLittle(seen);
-        copy(into[from - address .. to - address], bytes[from - at .. to - at]);
+        copy(into[into_from..into_to], bytes[byte_from..byte_to]);
     }
 }
 

@@ -18,6 +18,7 @@ pub const folded = @import("folded.zig");
 pub const handlers = @import("handlers.zig");
 pub const input = @import("input.zig");
 pub const intervene = @import("intervene.zig");
+pub const lab_handlers = @import("lab_handlers.zig");
 pub const label = @import("label.zig");
 pub const lcd_feed = @import("lcd_feed.zig");
 pub const lifecycle = @import("lifecycle.zig");
@@ -56,6 +57,7 @@ test {
     _ = files;
     _ = folded;
     _ = input;
+    _ = lab_handlers;
     _ = lcd_feed;
     _ = load_chunks;
     _ = locals;

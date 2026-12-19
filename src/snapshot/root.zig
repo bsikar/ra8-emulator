@@ -8,6 +8,7 @@ const std = @import("std");
 
 pub const blocks = @import("blocks.zig");
 pub const bundle = @import("bundle/root.zig");
+pub const cow = @import("cow.zig");
 pub const fields = @import("fields.zig");
 pub const file = @import("file.zig");
 pub const sparse = @import("sparse.zig");

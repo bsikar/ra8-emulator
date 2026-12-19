@@ -16,7 +16,12 @@
 
     <div class="pop-row">
       <span class="es-meta">RPC Endpoint</span>
-      <span class="mono val-text">{{ rpc.serverUrl() }}</span>
+      <span class="mono val-text" data-testid="popover-endpoint-value">
+        {{ rpc.serverUrl() }}
+        @if (wasm.modeBadge()) {
+          <span class="es-kbd" data-testid="popover-wasm-mode-badge">{{ wasm.modeBadge() }}</span>
+        }
+      </span>
     </div>
 
     <div class="pop-row">
@@ -81,6 +86,20 @@
       </div>
       <div class="cmd-line mono" data-testid="popover-ctl-command">{{ ctlCommand() }}</div>
     </div>
+
+    @if (rpc.isConnected()) {
+      <div class="pop-row">
+        <span class="es-meta">Zero-Backend Bundle</span>
+        <div class="port-wrap">
+          <button type="button" class="copy-mini" data-testid="popover-export-bundle" (click)="exportBundle()">
+            Export .ra8bundle
+          </button>
+          <button type="button" class="copy-mini" data-testid="popover-copy-permalink" (click)="copyPermalink()">
+            Copy Permalink
+          </button>
+        </div>
+      </div>
+    }
 
     <div class="pop-foot">
       <app-tonal-button
