@@ -40,7 +40,7 @@
     <div class="sb-head">
       <div class="sb-ws-info">
         <app-section-kicker label="WORKSPACE" />
-        @if (!workspace.hasWorkspaceCap()) {
+        @if (!editor.hasAnyWorkspace()) {
           <span class="sb-ws-name mono" [title]="workspaceRoot()">{{ workspaceLabel() }}</span>
         }
       </div>
@@ -179,9 +179,9 @@
       (keydown)="onTreeKeyDown($event)"
       (contextmenu)="onRootContextMenu($event)"
     >
-      @if (!workspace.hasWorkspaceCap()) {
+      @if (!editor.hasAnyWorkspace()) {
         <div class="sb-empty" data-testid="editor-no-workspace">
-          No workspace attached. Connect to a workspace-enabled backend or create a workspace.
+          No workspace attached. Connect to a workspace-enabled backend or start a local scratch project.
         </div>
       } @else if (editor.treeLoading() && visibleRows().length === 0) {
         <div class="sb-empty">Loading files...</div>
@@ -231,14 +231,10 @@
   }
 
   <div class="sb-footer">
-    <button
-      type="button"
-      class="es-ghost-link sb-footer-btn"
-      data-testid="editor-stage-elf-btn"
-      (click)="openArtifactInspector.emit()"
-    >
-      Stage Firmware (.elf)...
-    </button>
+    <label class="es-ghost-link sb-footer-btn" data-testid="editor-stage-elf-btn">
+      Stage Firmware (.elf)…
+      <input type="file" accept=".elf,.axf,.ra8bundle" hidden (change)="onElfPicked($event)" />
+    </label>
   </div>
 
   <app-workspace-context-menu

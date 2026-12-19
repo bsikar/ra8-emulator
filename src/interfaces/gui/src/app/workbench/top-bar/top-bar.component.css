@@ -24,7 +24,11 @@
     min-height: max(40px, env(titlebar-area-height, 40px));
     height: auto;
     padding-left: max(8px, env(titlebar-area-x, 0px));
-    padding-right: max(12px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+    padding-right: max(12px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 16px));
+  }
+  .wb-topbar .tb-drag-spacer {
+    flex: 1 1 8px;
+    min-width: 8px;
   }
 
   .wb-topbar button,
@@ -281,6 +285,9 @@
 @media (max-width: 1120px) {
   .tb-exec-label {
     display: none;
+  }
+  .tb-cmd-pill {
+    max-width: 176px;
   }
 }
 

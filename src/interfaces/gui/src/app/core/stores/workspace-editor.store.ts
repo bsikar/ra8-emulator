@@ -1,22 +1,16 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import {
-  WORKSPACE_MAX_FILE_BYTES,
-  WorkspaceCreateKind,
-  WorkspaceEntryKind,
-  type WorkspaceSearchResult,
-  type WorkspaceTreeNode,
+  WORKSPACE_MAX_FILE_BYTES, WorkspaceCreateKind, WorkspaceEntryKind,
+  type WorkspaceSearchResult, type WorkspaceTreeNode,
 } from 'ra8-rpc-client';
 import { type EditorElfSummary, type EditorTab, loadEditorTabFromClient } from '../../features/editor/workspace-editor-io';
 import { formatWorkspaceRpcError, validateWorkspaceRelativePath } from '../../features/editor/workspace-file-routing';
 import {
-  ancestorsOf,
-  pathMatchesOrDescends,
-  pruneExpandedDirsOnDelete,
-  rewriteExpandedDirsOnMove,
-  rewriteMovedPath,
-  rewriteTabOnMove,
+  ancestorsOf, pathMatchesOrDescends, pruneExpandedDirsOnDelete,
+  rewriteExpandedDirsOnMove, rewriteMovedPath, rewriteTabOnMove,
 } from '../../features/editor/workspace-tree-helpers';
 import { RpcConnectionStore } from '../rpc/rpc-connection.store';
+import { LocalWorkspaceService } from './local-workspace.service';
 import { WorkspaceStore } from './workspace.store';
 
 export type { EditorElfSummary, EditorTab };
@@ -25,6 +19,8 @@ export type { EditorElfSummary, EditorTab };
 export class WorkspaceEditorStore {
   private readonly rpc = inject(RpcConnectionStore);
   private readonly workspace = inject(WorkspaceStore);
+  public readonly local = inject(LocalWorkspaceService);
+  public readonly hasAnyWorkspace = computed<boolean>(() => this.workspace.hasWorkspaceCap() || this.local.mode() !== 'none');
 
   public readonly treeEntries = signal<WorkspaceTreeNode[]>([]);
   public readonly treeLoading = signal<boolean>(false);
@@ -53,80 +49,62 @@ export class WorkspaceEditorStore {
   }
 
   public handleDisconnect(): void {
+    if (this.local.active()) return;
     const dirty = this.tabs().filter((t) => t.dirty);
     if (dirty.length === 0) { this.resetState(); return; }
-    this.treeEntries.set([]);
-    this.treeTruncated.set(false);
-    this.searchResult.set(null);
-    this.pendingClosePath.set(null);
+    this.treeEntries.set([]); this.treeTruncated.set(false); this.searchResult.set(null); this.pendingClosePath.set(null);
     this.tabs.set(dirty);
     if (!dirty.some((t) => t.path === this.activeTabPath())) this.activeTabPath.set(dirty[0]?.path ?? null);
     this.fileError.set('Disconnected — unsaved changes preserved locally. Reconnect to save.');
   }
-
   public resetState(): void {
-    this.treeEntries.set([]); this.treeTruncated.set(false); this.expandedDirs.set(new Set());
+    this.local.clear(); this.treeEntries.set([]); this.treeTruncated.set(false); this.expandedDirs.set(new Set());
     this.tabs.set([]); this.activeTabPath.set(null); this.fileError.set(null);
     this.searchResult.set(null); this.searchError.set(null); this.pendingJumpLine.set(null); this.pendingClosePath.set(null);
   }
-
+  public async openScratchWorkspace(): Promise<void> {
+    const entries = this.local.openScratch(); this.treeEntries.set(entries); this.treeTruncated.set(false);
+    this.expandedDirs.set(new Set(['src'])); this.fileError.set(null); this.tabs.set([]);
+    await this.openFile('src/main.zig');
+  }
+  public async openLocalFolderWorkspace(): Promise<boolean> {
+    try {
+      const entries = await this.local.openLocalFolder(); if (!entries) return false;
+      this.treeEntries.set(entries); this.treeTruncated.set(false); this.expandedDirs.set(new Set());
+      this.tabs.set([]); this.activeTabPath.set(null); this.fileError.set(null); return true;
+    } catch (err) { if ((err as Error)?.name !== 'AbortError') this.fileError.set(String(err)); return false; }
+  }
   public async refreshTree(): Promise<WorkspaceTreeNode[]> {
+    if (this.local.active()) return this.treeEntries();
     const client = this.rpc.activeClient;
-    if (!client || !this.workspace.hasWorkspaceCap()) {
-      this.treeEntries.set([]);
-      return [];
-    }
+    if (!client || !this.workspace.hasWorkspaceCap()) { this.treeEntries.set([]); return []; }
     this.treeLoading.set(true);
     try {
       const page = await client.workspaceTree({ maxDepth: 8, maxEntries: 500, skipIgnored: true });
-      this.treeEntries.set(page.entries);
-      this.treeTruncated.set(page.truncated);
+      this.treeEntries.set(page.entries); this.treeTruncated.set(page.truncated);
       if (this.expandedDirs().size === 0) {
-        const topDirs = page.entries
-          .filter((entry) => entry.kind === 'directory' && !entry.path.includes('/'))
-          .map((entry) => entry.path);
-        this.expandedDirs.set(new Set(topDirs));
+        this.expandedDirs.set(new Set(page.entries.filter((e) => e.kind === 'directory' && !e.path.includes('/')).map((e) => e.path)));
       }
       return page.entries;
-    } catch (err) {
-      this.fileError.set(formatWorkspaceRpcError(err, '.'));
-      return [];
-    } finally {
-      this.treeLoading.set(false);
-    }
+    } catch (err) { this.fileError.set(formatWorkspaceRpcError(err, '.')); return []; }
+    finally { this.treeLoading.set(false); }
   }
 
-  public toggleDir(dirPath: string): void {
-    this.expandedDirs.update((prev) => { const next = new Set(prev); next.has(dirPath) ? next.delete(dirPath) : next.add(dirPath); return next; });
-  }
+  public toggleDir(dirPath: string): void { this.expandedDirs.update((prev) => { const n = new Set(prev); n.has(dirPath) ? n.delete(dirPath) : n.add(dirPath); return n; }); }
   public expandDir(dirPath: string): void { if (dirPath) this.expandedDirs.update((prev) => new Set([...prev, ...ancestorsOf(dirPath), dirPath])); }
-  public collapseDir(dirPath: string): void { this.expandedDirs.update((prev) => { const next = new Set(prev); next.delete(dirPath); return next; }); }
+  public collapseDir(dirPath: string): void { this.expandedDirs.update((prev) => { const n = new Set(prev); n.delete(dirPath); return n; }); }
   public collapseAllDirs(): void { this.expandedDirs.set(new Set()); }
-
-  public selectTab(path: string): void {
-    if (this.tabs().some((tab) => tab.path === path)) {
-      this.activeTabPath.set(path);
-      this.fileError.set(null);
-    }
-  }
-
+  public selectTab(path: string): void { if (this.tabs().some((t) => t.path === path)) { this.activeTabPath.set(path); this.fileError.set(null); } }
   public requestCloseTab(path: string): void {
     const tab = this.tabs().find((t) => t.path === path);
     if (!tab) return;
-    if (tab.dirty) { this.pendingClosePath.set(path); return; }
-    this.closeTab(path);
+    if (tab.dirty) this.pendingClosePath.set(path); else this.closeTab(path);
   }
-
   public closeTab(path: string): void {
     if (this.pendingClosePath() === path) this.pendingClosePath.set(null);
-    const list = this.tabs();
-    const idx = list.findIndex((tab) => tab.path === path);
-    if (idx < 0) return;
-    const next = list.filter((tab) => tab.path !== path);
-    this.tabs.set(next);
-    if (this.activeTabPath() === path) {
-      this.activeTabPath.set(next[Math.min(idx, next.length - 1)]?.path ?? null);
-    }
+    const list = this.tabs(); const idx = list.findIndex((t) => t.path === path); if (idx < 0) return;
+    const next = list.filter((t) => t.path !== path); this.tabs.set(next);
+    if (this.activeTabPath() === path) this.activeTabPath.set(next[Math.min(idx, next.length - 1)]?.path ?? null);
   }
 
   public async openFile(rawPath: string, line?: number): Promise<EditorTab | null> {
@@ -137,6 +115,13 @@ export class WorkspaceEditorStore {
       this.activeTabPath.set(cleanPath);
       if (line && line > 0) this.pendingJumpLine.set({ path: cleanPath, line });
       return existing;
+    }
+    if (this.local.active() && !this.workspace.hasWorkspaceCap()) {
+      const tab = await this.local.readTab(cleanPath);
+      if (!tab) { this.fileError.set(`File not found: ${cleanPath}`); return null; }
+      this.tabs.update((prev) => [...prev.filter((t) => t.path !== cleanPath), tab]);
+      this.activeTabPath.set(cleanPath); if (line && line > 0) this.pendingJumpLine.set({ path: cleanPath, line });
+      return tab;
     }
     const client = this.rpc.activeClient;
     if (!client || !this.workspace.hasWorkspaceCap()) {
@@ -164,27 +149,12 @@ export class WorkspaceEditorStore {
   }
 
   public updateActiveContent(nextContent: string): void {
-    const active = this.activeTabPath();
-    if (!active) return;
-    this.tabs.update((list) =>
-      list.map((tab) =>
-        tab.path === active && tab.kind === 'text'
-          ? { ...tab, content: nextContent, dirty: nextContent !== tab.savedContent, saveError: null }
-          : tab
-      )
-    );
+    const active = this.activeTabPath(); if (!active) return;
+    this.tabs.update((l) => l.map((t) => t.path === active && t.kind === 'text' ? { ...t, content: nextContent, dirty: nextContent !== t.savedContent, saveError: null } : t));
   }
-
   public revertActiveTab(): void {
-    const active = this.activeTabPath();
-    if (!active) return;
-    this.tabs.update((list) =>
-      list.map((tab) =>
-        tab.path === active && tab.kind === 'text'
-          ? { ...tab, content: tab.savedContent, dirty: false, saveError: null }
-          : tab
-      )
-    );
+    const active = this.activeTabPath(); if (!active) return;
+    this.tabs.update((l) => l.map((t) => t.path === active && t.kind === 'text' ? { ...t, content: t.savedContent, dirty: false, saveError: null } : t));
   }
 
   public async reloadTab(path = this.activeTabPath()): Promise<boolean> {
@@ -199,10 +169,20 @@ export class WorkspaceEditorStore {
   }
 
   public async saveTab(path = this.activeTabPath(), force = false): Promise<boolean> {
+    const tab = this.tabs().find((t) => t.path === path);
+    if (!tab || tab.kind !== 'text' || tab.saving) return false;
+    if (this.local.active() && !this.workspace.hasWorkspaceCap()) {
+      const ok = await this.local.saveFile(tab.path, tab.content);
+      if (ok) {
+        const sizeBytes = new TextEncoder().encode(tab.content).length;
+        this.patchTab(tab.path, { dirty: false, savedContent: tab.content, sizeBytes, saveError: null, lastSavedIso: new Date().toISOString() });
+        this.rpc.pushToast(this.local.mode() === 'scratch' ? `Saved ${tab.path} (in-browser)` : `Saved ${tab.path}`);
+      }
+      return ok;
+    }
     if (this.rpc.observeOnly()) { this.rpc.pushToast('Observe-only mode: cannot save files.', 'fault'); return false; }
     const client = this.rpc.activeClient;
-    const tab = this.tabs().find((t) => t.path === path);
-    if (!client || !tab || tab.kind !== 'text' || tab.saving) return false;
+    if (!client) return false;
     const bytes = new TextEncoder().encode(tab.content);
     if (bytes.length > WORKSPACE_MAX_FILE_BYTES) {
       this.patchTab(tab.path, { saveError: `File exceeds ${WORKSPACE_MAX_FILE_BYTES} byte limit.` });
@@ -223,8 +203,13 @@ export class WorkspaceEditorStore {
 
   public async createFile(rawPath: string): Promise<EditorTab | null> {
     const path = this.validateOrFail(rawPath);
-    const client = path ? this.requireWorkspaceClient() : null;
-    if (!path || !client) return null;
+    if (!path) return null;
+    if (this.local.mode() === 'scratch' && !this.workspace.hasWorkspaceCap()) {
+      this.treeEntries.set(this.local.createFile(path)); this.expandDir(ancestorsOf(path).at(-1) ?? '');
+      return this.openFile(path);
+    }
+    const client = this.requireWorkspaceClient();
+    if (!client) return null;
     try {
       await client.workspaceCreateEntry({ path, kind: WorkspaceCreateKind.File, mkdirP: true });
       this.expandDir(ancestorsOf(path).at(-1) ?? '');

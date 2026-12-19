@@ -9,20 +9,13 @@ import { RecentElfStore, readWorkspaceFileFully } from '../core/stores/recent-el
 import { RemoteHostsStore } from '../core/stores/remote-hosts.store';
 import { WorkspaceEditorStore } from '../core/stores/workspace-editor.store';
 import { type RecentWorkspaceEntry, WorkspaceStore } from '../core/stores/workspace.store';
+import { canPickLocalDirectory } from '../core/stores/local-workspace.service';
 import { formatByteSize } from '../features/bundles/bundle-summary';
 import { buildHostSelectOptions, resolveSelectedHostValue } from '../features/launch/host-select-options';
-import {
-  type StagedBoardArtifact,
-  type StagedElfArtifact,
-  parseArtifactForStaging,
-} from '../features/launch/launch-artifact';
+import { type StagedBoardArtifact, type StagedElfArtifact, parseArtifactForStaging } from '../features/launch/launch-artifact';
 import { formatRelativeTime } from '../features/launch/launch-commands';
 import { LaunchIconComponent } from '../features/launch/launch-icons.component';
-import {
-  commitStagedBoard,
-  commitStagedElf,
-  decideRemoteWorkspaceOpen,
-} from '../features/launch/open-workspace-helpers';
+import { commitStagedBoard, commitStagedElf, decideRemoteWorkspaceOpen } from '../features/launch/open-workspace-helpers';
 import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
 import { StatusDotComponent } from '../shared/ui/status-dot.component';
 import { type BrowserFileHandleLike, pickBrowserFileWithHandle, readBlobBytes } from '../shared/utils/file-picker';
@@ -68,18 +61,9 @@ export class OpenWorkspaceRouteComponent implements OnInit {
   protected readonly selectedCore = signal<Core>(Core.Cpu0);
   protected readonly breakAtMain = signal<boolean>(false);
 
-  protected readonly allBoards = computed<BoardPreset[]>(() => [
-    ...OFFICIAL_BOARD_PRESETS,
-    ...this.board.savedBoards(),
-  ]);
-
-  protected readonly hostSelectOptions = computed(() =>
-    buildHostSelectOptions(this.rpc.isConnected(), this.rpc.serverUrl(), this.remoteHosts.profiles())
-  );
-
-  protected readonly selectedHostOptionValue = computed(() =>
-    resolveSelectedHostValue(this.wsUrl(), this.hostSelectOptions())
-  );
+  protected readonly allBoards = computed<BoardPreset[]>(() => [...OFFICIAL_BOARD_PRESETS, ...this.board.savedBoards()]);
+  protected readonly hostSelectOptions = computed(() => buildHostSelectOptions(this.rpc.isConnected(), this.rpc.serverUrl(), this.remoteHosts.profiles()));
+  protected readonly selectedHostOptionValue = computed(() => resolveSelectedHostValue(this.wsUrl(), this.hostSelectOptions()));
 
   protected readonly filteredEntries = computed<WorkspaceEntry[]>(() => {
     const filter = this.activeFilter();
@@ -99,12 +83,18 @@ export class OpenWorkspaceRouteComponent implements OnInit {
   });
 
   protected readonly recentElfRows = computed<RecentElfEntry[]>(() => this.recentElf.entries().slice(0, 6));
-  protected readonly recentArtifactRows = computed<RecentWorkspaceEntry[]>(() =>
-    this.workspace.recentWorkspaces().slice(0, 6)
-  );
-  protected readonly canSubmit = computed<boolean>(
-    () => !this.opening() && (this.stagedElf() !== null || this.stagedBoard() !== null)
-  );
+  protected readonly recentArtifactRows = computed<RecentWorkspaceEntry[]>(() => this.workspace.recentWorkspaces().slice(0, 6));
+  protected readonly canPickLocalDir = canPickLocalDirectory();
+  protected readonly workspaceStatusLabel = computed<string>(() => {
+    if (this.workspace.hasWorkspaceCap()) return 'Workspace Ready';
+    if (this.rpc.isWasmMode()) return 'Browser WASM (No Host Workspace)';
+    return this.rpc.isConnected() ? 'Connected (No Host Workspace)' : 'Offline';
+  });
+  protected readonly connectTargetUrl = computed<string>(() => {
+    const raw = this.wsUrl().trim();
+    return /^wss?:\/\//i.test(raw) ? raw : 'ws://127.0.0.1:4567';
+  });
+  protected readonly canSubmit = computed<boolean>(() => !this.opening() && (this.stagedElf() !== null || this.stagedBoard() !== null));
 
   constructor() {
     effect(() => {
@@ -142,8 +132,15 @@ export class OpenWorkspaceRouteComponent implements OnInit {
 
   protected goBack(): void { void this.router.navigateByUrl('/launch'); }
   protected openWorkspaceEditor(): void { void this.router.navigateByUrl('/editor'); }
+  protected async openScratchWorkspace(): Promise<void> {
+    await this.workspaceEditor.openScratchWorkspace();
+    await this.router.navigateByUrl('/editor');
+  }
+  protected async openLocalFolderWorkspace(): Promise<void> {
+    if (await this.workspaceEditor.openLocalFolderWorkspace()) await this.router.navigateByUrl('/editor');
+  }
   protected async connectTargetHost(): Promise<void> {
-    const targetUrl = this.wsUrl().trim() || 'ws://127.0.0.1:4567';
+    const targetUrl = this.connectTargetUrl();
     const ok = await this.rpc.connect(targetUrl);
     if (ok) {
       this.workspace.addSavedHost(targetUrl);
@@ -158,19 +155,8 @@ export class OpenWorkspaceRouteComponent implements OnInit {
   protected formatAge(iso: string): string { return formatRelativeTime(iso); }
   protected openRecentElf(entry: RecentElfEntry): void { void this.recentElf.openRecent(entry); }
 
-  protected onWsUrlInput(e: Event): void {
-    if (e.target instanceof HTMLInputElement) {
-      this.wsUrlManuallyEdited = true;
-      this.wsUrl.set(e.target.value);
-    }
-  }
-
-  protected onHostPresetSelect(e: Event): void {
-    if (e.target instanceof HTMLSelectElement && e.target.value) {
-      this.wsUrlManuallyEdited = true;
-      this.wsUrl.set(e.target.value);
-    }
-  }
+  protected onWsUrlInput(e: Event): void { if (e.target instanceof HTMLInputElement) { this.wsUrlManuallyEdited = true; this.wsUrl.set(e.target.value); } }
+  protected onHostPresetSelect(e: Event): void { if (e.target instanceof HTMLSelectElement && e.target.value) { this.wsUrlManuallyEdited = true; this.wsUrl.set(e.target.value); } }
 
   protected onPathKeyDown(event: KeyboardEvent): void {
     if (event.key !== 'Enter') return;

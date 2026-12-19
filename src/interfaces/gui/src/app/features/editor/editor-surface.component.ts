@@ -9,6 +9,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { canPickLocalDirectory } from '../../core/stores/local-workspace.service';
 import { type EditorTab, WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
 import { BuildStore } from '../../core/stores/build.store';
 import { WorkspaceStore } from '../../core/stores/workspace.store';
@@ -206,17 +207,25 @@ import { CodeEditorComponent } from './code-editor/code-editor.component';
           <div class="ed-placeholder-card">
             <app-section-kicker label="WORKSPACE EDITOR" />
             <div class="es-title">
-              {{ workspace.activeWorkspace()?.name || (workspace.hasWorkspaceCap() ? 'Workspace Ready' : 'No Workspace Open') }}
+              {{ workspace.activeWorkspace()?.name || (editor.local.mode() !== 'none' ? editor.local.name() : (workspace.hasWorkspaceCap() ? 'Workspace Ready' : 'No Workspace Open')) }}
             </div>
             <p class="es-meta">
-              @if (workspace.hasWorkspaceCap()) {
+              @if (workspace.hasWorkspaceCap() || editor.local.mode() !== 'none') {
                 Select a file from the explorer, create a new file, or stage an optional firmware image.
               } @else {
-                Create or open a workspace directory to browse and edit project files.
+                Open a scratch Zig project right in the browser, mount a local folder, or attach a <span class="mono">--workspace</span> daemon.
               }
             </p>
             <div class="ed-placeholder-actions">
-              <app-tonal-button testId="editor-empty-open-btn" (pressed)="openArtifactInspector.emit()">
+              <app-tonal-button testId="editor-empty-scratch-btn" (pressed)="editor.openScratchWorkspace()">
+                Open Scratch Zig Project
+              </app-tonal-button>
+              @if (canPickLocalDir) {
+                <app-tonal-button variant="ghost" testId="editor-empty-folder-btn" (pressed)="editor.openLocalFolderWorkspace()">
+                  Open Local Folder…
+                </app-tonal-button>
+              }
+              <app-tonal-button variant="ghost" testId="editor-empty-open-btn" (pressed)="openArtifactInspector.emit()">
                 Open File / Stage ELF...
               </app-tonal-button>
             </div>
@@ -239,6 +248,7 @@ export class EditorSurfaceComponent {
   private readonly tabbarEl = viewChild<ElementRef<HTMLElement>>('tabbarEl');
 
   protected readonly saveChordLabel = formatShortcut({ mod: true, key: 's' });
+  protected readonly canPickLocalDir = canPickLocalDirectory();
   protected readonly cursorPos = signal<{ line: number; col: number }>({ line: 1, col: 1 });
   protected readonly vimModeLabel = signal<string>('VIM: NORMAL');
 

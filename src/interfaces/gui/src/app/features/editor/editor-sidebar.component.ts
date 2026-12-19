@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { EnvironmentInjector, ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { OfflineElfBufferStore } from '../../workbench/start/offline-elf-buffer.store';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
 import {
@@ -38,6 +39,8 @@ export class EditorSidebarComponent {
   protected readonly workspace = inject(WorkspaceStore);
   protected readonly editor = inject(WorkspaceEditorStore);
   protected readonly explorer = inject(WorkspaceExplorerStore);
+  private readonly offlineBuffer = inject(OfflineElfBufferStore);
+  private readonly injector = inject(EnvironmentInjector);
 
   public readonly inShell = input<boolean>(false);
   public readonly openArtifactInspector = output<void>();
@@ -54,6 +57,7 @@ export class EditorSidebarComponent {
   protected readonly workspaceLabel = computed<string>(() => {
     const active = this.workspace.activeWorkspace();
     if (active?.name) return active.name;
+    if (this.editor.local.mode() !== 'none') return this.editor.local.name();
     if (this.workspace.hasWorkspaceCap()) return 'Workspace';
     return 'No Workspace';
   });
@@ -84,6 +88,20 @@ export class EditorSidebarComponent {
         this.mode.set('files');
       }
     });
+  }
+
+  protected async onElfPicked(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (/\.ra8bundle$/i.test(file.name)) {
+      const { Ra8BundleService } = await import('../../core/bundles/ra8-bundle.service');
+      await this.injector.get(Ra8BundleService).importBundleBytes(bytes, file.name);
+      return;
+    }
+    await this.offlineBuffer.loadOrBufferElf({ fileName: file.name, bytes });
   }
 
   protected closeTabFromSidebar(path: string): void {

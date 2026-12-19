@@ -65,8 +65,8 @@
       <section class="panel-card" data-testid="open-browser-card">
         <div class="section-head">
           <app-section-kicker label="WORKSPACE DIRECTORY" />
-          <span class="es-meta">
-            {{ workspace.hasWorkspaceCap() ? 'Workspace Ready' : 'Offline' }}
+          <span class="es-meta" data-testid="open-workspace-status-label">
+            {{ workspaceStatusLabel() }}
           </span>
         </div>
 
@@ -103,19 +103,36 @@
         } @else {
           <div class="empty-note" data-testid="open-no-workspace-cap">
             <p>
-              Connect to an emulator daemon started with <span class="mono">--workspace &lt;dir&gt;</span> to browse
-              remote files, or select a local <span class="mono">.elf</span> / <span class="mono">.board</span> file above.
+              @if (rpc.isWasmMode()) {
+                Browser WASM does not include a host filesystem. Open a local folder or start an in-browser scratch Zig workspace, or connect a native daemon with <span class="mono">--workspace &lt;dir&gt;</span> for <span class="mono">zig build</span>.
+              } @else if (rpc.isConnected()) {
+                Connected daemon was started without <span class="mono">--workspace &lt;dir&gt;</span>. You can still edit locally in your browser.
+              } @else {
+                Connect to an emulator daemon started with <span class="mono">--workspace &lt;dir&gt;</span> to browse
+                remote files, or select a local <span class="mono">.elf</span> / <span class="mono">.board</span> file above.
+              }
             </p>
-            <button
-              type="button"
-              class="open-submit-btn"
-              style="margin-top: 10px"
-              data-testid="open-connect-btn"
-              [disabled]="rpc.connectionState() === 'connecting'"
-              (click)="connectTargetHost()"
-            >
-              <span>{{ rpc.connectionState() === 'connecting' ? 'Connecting...' : 'Connect to ' + (wsUrl() || 'ws://127.0.0.1:4567') }}</span>
-            </button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+              <button type="button" class="open-submit-btn" data-testid="open-scratch-ws-btn" (click)="openScratchWorkspace()">
+                <span>Open Scratch Zig Workspace</span>
+              </button>
+              @if (canPickLocalDir) {
+                <button type="button" class="es-ghost-link" data-testid="open-local-folder-btn" (click)="openLocalFolderWorkspace()">
+                  <span>Open Local Folder…</span>
+                </button>
+              }
+              @if (!rpc.isConnected()) {
+                <button
+                  type="button"
+                  class="es-ghost-link"
+                  data-testid="open-connect-btn"
+                  [disabled]="rpc.connectionState() === 'connecting'"
+                  (click)="connectTargetHost()"
+                >
+                  <span>{{ rpc.connectionState() === 'connecting' ? 'Connecting...' : 'Connect to ' + connectTargetUrl() }}</span>
+                </button>
+              }
+            </div>
           </div>
         }
 
