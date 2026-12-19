@@ -78,7 +78,24 @@ Measured output from `calibration.runSuite(Profile.ra8d2_480mhz)`:
 | `mram_branch_loop` | MRAM (L1 ON) | 256 | 256 | 268 | 1.046 | 0.0% | 99.6% | 0.0% | PENDING (physical hardware) |
 | `ospi_xip_cold_walk` | OSPI-XIP (Cold) | 128 | 128 | 1088 | 8.500 | 50.0% | 50.0% | 0.0% | PENDING (physical hardware) |
 
-> **Hardware Calibration Status:** Live EK-RA8D2 silicon `DWT->CYCCNT` reference measurements are **pending physical hardware bench access** (`SiliconMeasurement.pending_physical_hardware`). Once collected on the `star` HIL bench (SEGGER J-Link attached to EK-RA8D2), the measured cycle counts can be populated into `SiliconMeasurement.measured` to tune wait-state and burst-beat constants against real silicon without changing the harness schema.
+> **Hardware Calibration Status (2026-12-19, `star` EK-RA8D2 `001086567198`):**
+> Live Cortex-M85 `DWT->CYCCNT` reference measurements were captured on physical EK-RA8D2 silicon (`R7KA8D2KF_CPU0`, `cpu_hz=1000000000`, `pclka_hz=125000000`, `CCR=0x70211` [`IC=1, DC=1, BP=1`], `ITCMCR=0`, `DTCMCR=0`, back-to-back DWT read overhead = `4` cycles).
+>
+> Calibrated 1 GHz model (`wait_state.Profile.ra8d2_1ghz_silicon` + `calibration.runCalibratedSuite()`):
+>
+> | Benchmark | Instrs | Model CYCCNT | Live Silicon Net (Raw) | Rel. Error | Notes |
+> |---|---:|---:|---:|---:|---|
+> | `sram_stream_cached` | 640 | 272 | 265 (269) | 2.6% | Warm L1 dual-issue + branch fold |
+> | `sram_stream_uncached` | 640 | 4096 | 4103 (4107) | 0.2% | `CCR.DC=0` uncached AXI round-trips (~15.5× slower) |
+> | `mram_branch_loop` | 320 | 195 | 193 (197) | 1.0% | Warm L1 3-dep ALU + folded `subs+bne` |
+> | `mram_icache_cold16` | 16 lines | 544 | 540 (544) | 0.7% | 33.8 cyc/line cold 32 B MRAM I$ fill |
+> | `sram_dcache_cold16` | 16 lines | 304 | 314 (318) | 3.2% | 19.6 cyc/line cold 32 B SRAM D$ fill |
+> | `mram_dcache_cold16` | 16 lines | 368 | 357 (361) | 3.1% | 22.3 cyc/line cold 32 B MRAM D$ fill |
+> | `itcm_alu_dual_issue` | — | 198 | PENDING | — | Stock OFS boot reports `ITCMCR=0` |
+> | `dtcm_mac_loop` | — | 454 | PENDING | — | Stock OFS boot reports `DTCMCR=0` |
+> | `ospi_xip_cold_walk` | — | 1792 | PENDING | — | OSPI XIP uninitialized at reset |
+>
+> Every live measured EK-RA8D2 benchmark meets the `<= 10%` error target (worst case `3.2%`). Raw UART capture header: `DWT_CAL_BEGIN|cpu_hz=1000000000|pclka_hz=125000000|ccr=459281|itcmcr=0|dtcmcr=0` ... `DWT_CAL_END PASS`.
 
 ---
 
