@@ -69,7 +69,7 @@ describe('ActivityBarComponent', () => {
     expect(debugBtn.getAttribute('aria-current')).toBe('page');
     expect(navSpy).toHaveBeenCalledWith('/debug');
 
-    (el.querySelector('[data-testid="activity-settings-btn"]') as HTMLButtonElement).click();
+    (el.querySelector('[data-testid="settings-trigger"]') as HTMLButtonElement).click();
     expect(cmdMode.settingsOpen()).toBe(true);
   });
 });

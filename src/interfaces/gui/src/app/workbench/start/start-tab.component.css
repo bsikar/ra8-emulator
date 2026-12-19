@@ -172,15 +172,35 @@
   gap: 10px;
 }
 
-.connect-input-row {
+.card-actions.is-compact-links {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.secondary-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.connect-input-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.connect-btn-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .ws-input {
-  flex: 1;
-  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
   height: 30px;
   border: 0;
   border-bottom: 1px solid var(--es-border);

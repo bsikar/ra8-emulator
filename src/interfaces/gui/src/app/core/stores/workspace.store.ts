@@ -51,6 +51,7 @@ export class WorkspaceStore {
   );
   public readonly savedHosts = signal<string[]>(
     loadWorkspaceStorage<string[]>(SAVED_HOSTS_KEY, defaultSavedHosts(), this.onStorageError)
+      .filter((u) => /^wss?:\/\//i.test(u.trim()))
   );
   public readonly activeWorkspace = signal<WorkspaceInfo | null>(null);
   public readonly registryWorkspaces = signal<WorkspaceRegistryRecord[]>([]);
@@ -119,7 +120,7 @@ export class WorkspaceStore {
 
   public addSavedHost(wsUrl: string): void {
     const clean = wsUrl.trim();
-    if (!clean) return;
+    if (!clean || !/^wss?:\/\//i.test(clean)) return;
     this.savedHosts.update((prev) => {
       const next = [clean, ...prev.filter((u) => u !== clean)].slice(0, 12);
       saveWorkspaceStorage(SAVED_HOSTS_KEY, next, this.onStorageError);

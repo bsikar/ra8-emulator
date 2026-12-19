@@ -17,12 +17,16 @@ import { OfflineElfBufferStore } from './offline-elf-buffer.store';
       <section class="offline-panel" role="status" aria-live="polite" data-testid="offline-elf-panel">
         <div class="offline-head">
           <div class="offline-title-row">
-            @if (buffer.retrying()) {
+            @if (buffer.retrying() || buffer.status() === 'loading') {
               <span class="spinner" aria-hidden="true" data-testid="offline-elf-spinner"></span>
             }
             <div>
               <p class="offline-title">
-                Buffered <span class="mono">{{ entry.fileName }}</span>
+                @if (buffer.status() === 'loading') {
+                  Loading <span class="mono">{{ entry.fileName }}</span>
+                } @else {
+                  Buffered <span class="mono">{{ entry.fileName }}</span>
+                }
                 <span class="es-meta">({{ sizeLabel(entry.bytes.length) }})</span>
               </p>
               <p class="es-meta offline-sub">
@@ -39,12 +43,14 @@ import { OfflineElfBufferStore } from './offline-elf-buffer.store';
           </div>
 
           <div class="offline-actions">
-            <app-tonal-button testId="offline-elf-run-wasm-btn" (pressed)="runBufferedInWasm()">
-              Run in Browser (WASM)
-            </app-tonal-button>
-            <app-tonal-button testId="offline-elf-retry-btn" (pressed)="buffer.retryNow()">
-              Retry Now
-            </app-tonal-button>
+            @if (buffer.status() !== 'loading') {
+              <app-tonal-button testId="offline-elf-run-wasm-btn" (pressed)="runBufferedInWasm()">
+                Run in Browser (WASM)
+              </app-tonal-button>
+              <app-tonal-button testId="offline-elf-retry-btn" (pressed)="buffer.retryNow()">
+                Retry Now
+              </app-tonal-button>
+            }
             <button
               type="button"
               class="es-ghost-link"
@@ -56,18 +62,20 @@ import { OfflineElfBufferStore } from './offline-elf-buffer.store';
           </div>
         </div>
 
-        <div class="cmd-row">
-          <code class="cmd-code mono" data-testid="offline-elf-cmd">{{ buffer.command }}</code>
-          <button
-            type="button"
-            class="copy-btn"
-            data-testid="offline-elf-copy-btn"
-            (click)="copyCommand()"
-          >
-            <app-launch-icon name="copy" [size]="14" />
-            <span>{{ copied() ? 'Copied' : 'Copy' }}</span>
-          </button>
-        </div>
+        @if (buffer.status() !== 'loading') {
+          <div class="cmd-row">
+            <code class="cmd-code mono" data-testid="offline-elf-cmd">{{ buffer.command }}</code>
+            <button
+              type="button"
+              class="copy-btn"
+              data-testid="offline-elf-copy-btn"
+              (click)="copyCommand()"
+            >
+              <app-launch-icon name="copy" [size]="14" />
+              <span>{{ copied() ? 'Copied' : 'Copy' }}</span>
+            </button>
+          </div>
+        }
       </section>
     }
   `,

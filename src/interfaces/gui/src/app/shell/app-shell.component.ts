@@ -100,7 +100,11 @@ export class AppShellComponent implements OnInit, OnDestroy {
   protected readonly isShortViewport = computed(() => this.viewportHeight() < 640);
   protected readonly routeHasBoardPanel = computed(() => {
     const p = this.activePath().split('?')[0]?.split('#')[0] ?? '';
-    return (p === '/debug' && this.prefs.prefs().workbenchLayout !== 'debugger') || p === '/hardware';
+    return (
+      (p === '/debug' && this.prefs.prefs().workbenchLayout !== 'debugger') ||
+      p === '/hardware' ||
+      (p === '/launch' && !this.rpc.isConnected())
+    );
   });
   protected readonly showRightAuxPanel = computed(() => this.layout.rightAuxOpen() && !this.routeHasBoardPanel());
   protected readonly hasOverlayBackdrop = computed(

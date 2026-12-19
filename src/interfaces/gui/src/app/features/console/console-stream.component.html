@@ -18,7 +18,7 @@
 
     <div class="head-right">
       <div class="search-wrap">
-        <input type="text" class="filter-input mono" data-testid="console-filter-input" [value]="searchQuery()" (input)="onSearchInput($event)" placeholder="Filter output or regex..." />
+        <input type="text" class="filter-input mono" data-testid="console-filter-input" [value]="searchQuery()" (input)="onSearchInput($event)" placeholder="Filter output..." />
         <button type="button" class="chip-btn mono" [class.is-active]="useRegex()" data-testid="console-regex-toggle" title="Toggle regex filter" (click)="useRegex.set(!useRegex())">.*</button>
       </div>
       <div class="seg-group">
@@ -34,8 +34,6 @@
         <option value="rx">RX only</option>
         <option value="tx">TX only</option>
       </select>
-      <button type="button" class="mini-btn" data-testid="console-monitor-reset-btn" [disabled]="!rpc.isConnected() || rpc.observeOnly()" (click)="onMonitorReset()" title="Reset target (Ctrl+T R)">Reset</button>
-      <button type="button" class="mini-btn" data-testid="console-monitor-reflash-btn" [disabled]="!rpc.isConnected() || rpc.observeOnly()" (click)="onMonitorReflash()" title="Re-flash ELF (Ctrl+T F)">Re-flash</button>
       @if (build.hasBuildCap()) {
         <button type="button" class="mini-btn" data-testid="console-build-flash-monitor-btn" [disabled]="build.isBuilding() || rpc.observeOnly()" (click)="onBuildFlashMonitor()">Build &amp; Monitor</button>
       }

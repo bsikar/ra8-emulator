@@ -79,4 +79,14 @@ export class ConnectionPopoverComponent {
     this.rpc.disconnect(true);
     this.closed.emit();
   }
+
+  protected async connectLocalDaemon(): Promise<void> {
+    const ok = await this.rpc.connect('ws://127.0.0.1:4567');
+    if (ok) this.closed.emit();
+  }
+
+  protected async startBrowserWasm(): Promise<void> {
+    const ok = await this.wasm.connectWasm();
+    if (ok) this.closed.emit();
+  }
 }

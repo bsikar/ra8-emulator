@@ -64,14 +64,7 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
             [disabled]="!rpc.isConnected() || !rpc.sessionLoaded() || execution.isRunning() || rpc.observeOnly()"
             (pressed)="execution.step(debug.activeCore())"
           >
-            Step
-          </app-tonal-button>
-          <app-tonal-button
-            testId="debug-step-over-btn"
-            [disabled]="!rpc.isConnected() || !rpc.sessionLoaded() || execution.isRunning() || rpc.observeOnly()"
-            (pressed)="execution.stepOver(debug.activeCore())"
-          >
-            Step Over
+            Step Into
           </app-tonal-button>
           <app-tonal-button
             testId="debug-step-out-btn"
@@ -79,20 +72,6 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
             (pressed)="execution.stepOut(debug.activeCore())"
           >
             Step Out
-          </app-tonal-button>
-          <app-tonal-button
-            testId="debug-run-btn"
-            [disabled]="!rpc.isConnected() || !rpc.sessionLoaded() || rpc.observeOnly()"
-            (pressed)="toggleRun()"
-          >
-            {{ execution.isRunning() ? 'Pause' : 'Continue' }}
-          </app-tonal-button>
-          <app-tonal-button
-            testId="debug-reset-btn"
-            [disabled]="!rpc.isConnected() || !rpc.sessionLoaded() || rpc.observeOnly()"
-            (pressed)="execution.resetImage()"
-          >
-            Reset
           </app-tonal-button>
         </div>
       </div>

@@ -30,8 +30,8 @@ import { DebugLabelsStore } from '../../core/stores/debug-labels.store';
       font-size: 12px;
     }
     button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-    button.is-empty { opacity: 0.25; border-color: transparent; background: transparent; }
-    button.is-empty:hover, button.is-empty:focus-visible { opacity: 1; border-color: var(--es-border); background: var(--es-chrome); }
+    button.is-empty { opacity: 0; border-color: transparent; background: transparent; }
+    button.is-empty:hover, button.is-empty:focus-visible, :host-context(.es-code-line:hover) button.is-empty, :host-context(.es-code-line:focus-within) button.is-empty { opacity: 0.9; border-color: var(--es-border); background: var(--es-chrome); }
     input { width: 8rem; }
   `,
 })

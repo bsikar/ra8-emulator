@@ -9,16 +9,6 @@
       </div>
 
       <div class="start-header-actions">
-        <button
-          type="button"
-          class="es-ghost-link"
-          data-testid="start-command-palette-btn"
-          (click)="cmdMode.openPalette()"
-        >
-          <span>Commands</span>
-          <kbd class="es-kbd" data-allow-11px>{{ commandChordLabel }}</kbd>
-        </button>
-
         @if (dismissible()) {
           <button
             type="button"
@@ -91,27 +81,29 @@
               Pick a firmware image (.elf / .axf) and halt at main(), or drop one below even while offline.
             </p>
           </div>
-          <div class="card-actions">
+          <div class="card-actions is-compact-links">
             <app-tonal-button testId="start-debug-elf-btn" (pressed)="debugElfFromPicker()">
               Debug an ELF
             </app-tonal-button>
-            <button
-              type="button"
-              class="es-ghost-link"
-              data-testid="launch-action-import"
-              (click)="openImportArchivePicker()"
-            >
-              <app-launch-icon name="import-archive" [size]="14" />
-              <span>Import .tar</span>
-            </button>
-            <button
-              type="button"
-              class="es-ghost-link"
-              data-testid="start-import-bundle-btn"
-              (click)="importRa8BundlePicker()"
-            >
-              <span>.ra8bundle</span>
-            </button>
+            <div class="secondary-links">
+              <button
+                type="button"
+                class="es-ghost-link"
+                data-testid="launch-action-import"
+                (click)="openImportArchivePicker()"
+              >
+                <app-launch-icon name="import-archive" [size]="14" />
+                <span>Import .tar</span>
+              </button>
+              <button
+                type="button"
+                class="es-ghost-link"
+                data-testid="start-import-bundle-btn"
+                (click)="importRa8BundlePicker()"
+              >
+                <span>.ra8bundle</span>
+              </button>
+            </div>
           </div>
         </article>
 
@@ -153,7 +145,7 @@
               />
             </div>
 
-            <div class="connect-input-row">
+            <div class="connect-input-stack">
               <input
                 type="text"
                 class="ws-input mono"
@@ -164,34 +156,38 @@
                 (keydown.enter)="connectNow()"
                 placeholder="ws://127.0.0.1:4567"
               />
-              @if (rpc.isConnected()) {
-                <app-tonal-button testId="launch-disconnect-btn" (pressed)="rpc.disconnect(true)">
-                  Disconnect
-                </app-tonal-button>
-              } @else {
-                <app-tonal-button testId="launch-connect-btn" (pressed)="connectNow()">
-                  Connect
-                </app-tonal-button>
-                <app-tonal-button
-                  testId="start-wasm-mode-btn"
-                  [disabled]="wasm.booting()"
-                  (pressed)="startBrowserWasm()" >
-                  {{ wasm.booting() ? 'Booting...' : 'Browser WASM' }}
-                </app-tonal-button>
-              }
+              <div class="connect-btn-row">
+                @if (rpc.isConnected()) {
+                  <app-tonal-button testId="launch-disconnect-btn" (pressed)="rpc.disconnect(true)">
+                    Disconnect
+                  </app-tonal-button>
+                } @else {
+                  <app-tonal-button testId="launch-connect-btn" (pressed)="connectNow()">
+                    Connect
+                  </app-tonal-button>
+                  <app-tonal-button
+                    testId="start-wasm-mode-btn"
+                    [disabled]="wasm.booting()"
+                    (pressed)="startBrowserWasm()" >
+                    {{ wasm.booting() ? 'Booting...' : 'Browser WASM' }}
+                  </app-tonal-button>
+                }
+              </div>
             </div>
 
             @if (workspace.savedHosts().length > 0) {
               <div class="saved-hosts-row">
                 @for (host of workspace.savedHosts().slice(0, 4); track host) {
-                  <button
-                    type="button"
-                    class="host-chip mono"
-                    [attr.data-testid]="'start-saved-host-' + $index"
-                    (click)="connectSavedHost(host)"
-                  >
-                    {{ host }}
-                  </button>
+                  @if (host !== wsInput().trim()) {
+                    <button
+                      type="button"
+                      class="host-chip mono"
+                      [attr.data-testid]="'start-saved-host-' + $index"
+                      (click)="connectSavedHost(host)"
+                    >
+                      {{ host }}
+                    </button>
+                  }
                 }
               </div>
             }
@@ -235,7 +231,7 @@
         (drop)="onDropZoneDrop($event)"
       >
         <span class="drop-zone-label">
-          Drop <span class="mono">.elf</span>, <span class="mono">.board</span>, or
+          Drop <span class="mono">.elf</span>, <span class="mono">.ra8bundle</span>, <span class="mono">.board</span>, or
           <span class="mono">.tar.gz</span> here to start immediately
         </span>
       </div>

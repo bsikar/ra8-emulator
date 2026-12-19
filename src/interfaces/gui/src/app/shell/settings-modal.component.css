@@ -151,6 +151,8 @@
   width: 8px;
   height: 8px;
   border-radius: var(--es-radius-full);
+  border: 1px solid var(--es-border-strong);
+  box-sizing: border-box;
 }
 
 .default-tag {

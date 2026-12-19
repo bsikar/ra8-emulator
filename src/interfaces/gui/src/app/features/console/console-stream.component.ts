@@ -60,7 +60,9 @@ const SCI_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
       .seg-tab { border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--es-text-muted); font-size: 12px; padding: 2px 5px; cursor: pointer; }
       .seg-tab.is-active { color: var(--es-text-primary); border-bottom-color: var(--es-signal-cursor); }
       .filter-input, .tx-input { background: transparent; border: 0; border-bottom: 1px solid var(--es-border); color: var(--es-text-primary); font-size: 12px; padding: 3px 4px; min-width: 0; }
-      .filter-input { width: 148px; }
+      .search-wrap { flex-wrap: nowrap; }
+      .filter-input { width: 132px; flex: 0 1 132px; padding-right: 6px; }
+      .chip-btn { flex-shrink: 0; }
       .tx-input { flex: 1; }
       .es-select { background: var(--es-container); color: var(--es-text-secondary); border: 1px solid var(--es-border); border-radius: var(--es-radius-sm); font-size: 12px; padding: 2px 6px; }
       .regex-err { padding: 4px 12px; font-size: 12px; color: var(--es-signal-fault); border-bottom: 1px solid var(--es-border); }

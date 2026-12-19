@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
-import { Router } from '@angular/router';
 import { CAP_BUILD } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { BoardStore } from '../../core/stores/board.store';
@@ -39,7 +38,6 @@ export class TopBarComponent {
   protected readonly recentElf = inject(RecentElfStore);
   protected readonly cmdMode = inject(CommandModeStore);
   protected readonly layout = inject(WorkbenchLayoutStore);
-  private readonly router = inject(Router);
 
   public readonly toggleConnectionPopover = output<void>();
 
@@ -125,7 +123,7 @@ export class TopBarComponent {
       this.runConfigOpen.update((v) => !v);
       return;
     }
-    void this.router.navigateByUrl('/open');
+    this.toggleConnectionPopover.emit();
   }
 
   protected triggerBuild(): void {

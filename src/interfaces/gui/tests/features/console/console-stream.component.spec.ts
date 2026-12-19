@@ -95,7 +95,7 @@ describe('ConsoleStreamComponent', () => {
     await fixture.whenStable();
     const el: HTMLElement = fixture.nativeElement;
     expect(el.querySelector('.log-row.is-crash')).not.toBeNull();
-    expect(el.querySelector('[data-testid="console-monitor-reset-btn"]')).not.toBeNull();
-    expect(el.querySelector('[data-testid="console-monitor-reflash-btn"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="console-copy-btn"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="console-clear-btn"]')).not.toBeNull();
   });
 });

@@ -25,17 +25,20 @@ import { WebAudioService } from '../../core/audio/web-audio.service';
         >
           {{ audio.muted() ? 'Unmute' : 'Mute' }}
         </button>
-        <input
-          type="range"
-          min="0"
-          max="1"
-          step="0.05"
-          class="vol-slider"
-          aria-label="Audio output volume"
-          data-testid="audio-volume-slider"
-          [value]="audio.volume()"
-          (input)="onVolumeInput($event)"
-        />
+        <label class="vol-wrap">
+          <span class="es-meta">Vol</span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            class="vol-slider"
+            aria-label="Audio output volume"
+            data-testid="audio-volume-slider"
+            [value]="audio.volume()"
+            (input)="onVolumeInput($event)"
+          />
+        </label>
         <span class="es-kbd mono" data-testid="audio-source-badge">{{ audio.sourceBadge() }}</span>
       </div>
       <div class="audio-meta mono" data-testid="audio-telemetry">
@@ -60,6 +63,7 @@ import { WebAudioService } from '../../core/audio/web-audio.service';
       }
       .mini-btn.is-active { background: var(--es-interactive); color: var(--es-text-primary); }
       .mini-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+      .vol-wrap { display: inline-flex; align-items: center; gap: 4px; }
       .vol-slider { width: 84px; accent-color: var(--es-signal-cursor); }
       .audio-meta { display: flex; gap: 10px; font-size: 12px; color: var(--es-text-muted); flex-wrap: wrap; }
       .audio-err { margin: 0; font-size: 12px; color: var(--es-signal-fault); }

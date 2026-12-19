@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
+import { provideRouter } from '@angular/router';
 import { CAP_BUILD } from 'ra8-rpc-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appRoutes } from '../../src/app/app.routes';
@@ -19,10 +19,8 @@ describe('TopBarComponent', () => {
     localStorage.clear();
   });
 
-  it('routes target chip to /open without an ELF and opens run config popover when an ELF is loaded', async () => {
+  it('opens connection popover without an ELF and run config popover when an ELF is loaded', async () => {
     TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
-    const router = TestBed.inject(Router);
-    const navSpy = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
     const board = TestBed.inject(BoardStore);
 
     const fixture = TestBed.createComponent(TopBarComponent);
@@ -37,7 +35,7 @@ describe('TopBarComponent', () => {
     const chip = el.querySelector('[data-testid="topbar-target-chip"]') as HTMLButtonElement;
     expect(chip.textContent).toContain('No ELF');
     chip.click();
-    expect(navSpy).toHaveBeenCalledWith('/open');
+    expect(popoverToggles).toBe(1);
     expect(el.querySelector('[data-testid="topbar-run-config-popover"]')).toBeNull();
 
     board.cpu0ElfName.set('firmware.elf');
@@ -49,7 +47,7 @@ describe('TopBarComponent', () => {
 
     (el.querySelector('[data-testid="run-config-connection"]') as HTMLButtonElement).click();
     await fixture.whenStable();
-    expect(popoverToggles).toBe(1);
+    expect(popoverToggles).toBe(2);
   });
 
   it('shows Build button when CAP_BUILD is present and connected', async () => {

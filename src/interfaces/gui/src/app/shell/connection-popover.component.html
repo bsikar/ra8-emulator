@@ -101,12 +101,26 @@
       </div>
     }
 
+    @if (!rpc.isConnected()) {
+      <div class="pop-row">
+        <span class="es-meta">Quick Attach</span>
+        <div class="port-wrap">
+          <button type="button" class="copy-mini" data-testid="popover-quick-wasm" [disabled]="wasm.booting()" (click)="startBrowserWasm()">
+            {{ wasm.booting() ? 'Booting…' : 'Browser WASM' }}
+          </button>
+          <button type="button" class="copy-mini" data-testid="popover-quick-local" (click)="connectLocalDaemon()">
+            Local :4567
+          </button>
+        </div>
+      </div>
+    }
+
     <div class="pop-foot">
       <app-tonal-button
         testId="popover-open-connect"
         (pressed)="openConnectManager.emit(); closed.emit()"
       >
-        Connect Manager (/connect)
+        Manage Remote Hosts…
       </app-tonal-button>
       @if (rpc.isConnected()) {
         <app-tonal-button variant="ghost" testId="popover-disconnect" (pressed)="disconnectSession()">
