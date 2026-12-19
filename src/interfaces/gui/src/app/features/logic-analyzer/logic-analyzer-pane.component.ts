@@ -110,13 +110,13 @@ import {
       .la-btn {
         border: 1px solid var(--es-border); background: var(--es-container);
         color: var(--es-text-secondary); border-radius: var(--es-radius-sm);
-        font-size: 11px; padding: 2px 8px; cursor: pointer;
+        font-size: 12px; padding: 2px 8px; cursor: pointer;
       }
       .la-btn:hover:not(:disabled) { background: var(--es-interactive); color: var(--es-text-primary); }
       .la-btn:disabled { opacity: 0.45; cursor: not-allowed; }
       .la-toggle {
         display: inline-flex; align-items: center; gap: 4px;
-        font-size: 11px; color: var(--es-text-secondary);
+        font-size: 12px; color: var(--es-text-secondary);
       }
       .la-canvas-wrap { flex: 1; min-height: 120px; overflow: auto; position: relative; }
       .la-canvas { display: block; width: 100%; cursor: crosshair; }
@@ -127,7 +127,7 @@ import {
       }
       .la-chips { display: inline-flex; gap: 5px; flex-wrap: nowrap; }
       .la-chip {
-        font-size: 11px; padding: 1px 6px; border-radius: 3px;
+        font-size: 12px; padding: 1px 6px; border-radius: 3px;
         background: var(--es-container); border: 1px solid var(--es-border);
         white-space: nowrap;
       }

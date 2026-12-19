@@ -61,8 +61,8 @@ import { WebAudioService } from '../../core/audio/web-audio.service';
       .mini-btn.is-active { background: var(--es-interactive); color: var(--es-text-primary); }
       .mini-btn:disabled { opacity: 0.45; cursor: not-allowed; }
       .vol-slider { width: 84px; accent-color: var(--es-signal-cursor); }
-      .audio-meta { display: flex; gap: 10px; font-size: 11px; color: var(--es-text-muted); flex-wrap: wrap; }
-      .audio-err { margin: 0; font-size: 11px; color: var(--es-signal-fault); }
+      .audio-meta { display: flex; gap: 10px; font-size: 12px; color: var(--es-text-muted); flex-wrap: wrap; }
+      .audio-err { margin: 0; font-size: 12px; color: var(--es-signal-fault); }
     `,
   ],
 })
