@@ -4,7 +4,7 @@
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
-    "prebuild": "npm --prefix client run build",
+    "prebuild": "npm --prefix client run build && node tools/sync-wasm.mjs",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "pretest": "npm --prefix client run build",
@@ -17,7 +17,9 @@
     "bench:lcd": "node tools/bench-lcd.mjs",
     "prebench:sustained": "npm --prefix client run build",
     "bench:sustained": "node tools/bench-sustained.mjs",
-    "gate": "node tools/gate.mjs"
+    "gate": "node tools/gate.mjs",
+    "prestart": "node tools/sync-wasm.mjs",
+    "pretest:e2e": "npm --prefix client run build && node tools/sync-wasm.mjs --build-if-missing"
   },
   "private": true,
   "dependencies": {

@@ -104,6 +104,14 @@
               <app-launch-icon name="import-archive" [size]="14" />
               <span>Import .tar</span>
             </button>
+            <button
+              type="button"
+              class="es-ghost-link"
+              data-testid="start-import-bundle-btn"
+              (click)="importRa8BundlePicker()"
+            >
+              <span>.ra8bundle</span>
+            </button>
           </div>
         </article>
 
@@ -163,6 +171,12 @@
               } @else {
                 <app-tonal-button testId="launch-connect-btn" (pressed)="connectNow()">
                   Connect
+                </app-tonal-button>
+                <app-tonal-button
+                  testId="start-wasm-mode-btn"
+                  [disabled]="wasm.booting()"
+                  (pressed)="startBrowserWasm()" >
+                  {{ wasm.booting() ? 'Booting...' : 'Browser WASM' }}
                 </app-tonal-button>
               }
             </div>

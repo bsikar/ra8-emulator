@@ -149,7 +149,6 @@
     {"count": 1, "fingerprint": "3581c598702915a58eb03da265b7cc4d47b3b120467c65b596fa61c2f0ffa1f1", "path": "src/interfaces/dap/points.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "ebe24855c6dee5442d97da3c7069130d1c3de0b0d312490e935ff1dce06d5822", "path": "src/interfaces/dap/points.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "c2a82c4e6985c604e0b2c742d7821630686a363d59e2d4b0d130ed435c190859", "path": "src/interfaces/gdb/rsp/dispatch.zig", "rule": "complexity"},
-    {"count": 1, "fingerprint": "cf46fc0035a46424ac7f1bee4006baefbadfb9e009d24029d2df0e3c19ef2a09", "path": "src/interfaces/gdb/rsp/dispatch.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "52adf00113166e187e7bf4dac375d7e6685e9c0140fad0e6bc69f03707dadff2", "path": "src/interfaces/gdb/rsp/server.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "0a6ae0edc4a70e505e2fce05439486045297c7ac15f1954cd24b466bee132851", "path": "src/interfaces/gdb/rsp/server.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "db68391cc9e9eb074739b42e30d8540591bd3385b4ca940a56b7038e7a0ea6f8", "path": "src/interfaces/gdb/rsp/zig.zig", "rule": "complexity"},

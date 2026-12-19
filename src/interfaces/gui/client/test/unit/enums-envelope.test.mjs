@@ -40,7 +40,9 @@ function registerEnumTests(suite) {
 
   suite.test("Method defines all 64 session opcodes (0x0100..0x013F) plus backend and lifecycle opcodes", () => {
     const numeric = Object.values(Method).filter((v) => typeof v === "number");
-    assert.equal(numeric.length, 124);
+    assert.equal(numeric.length, 126);
+    assert.equal(Method.LabLogicSnapshot, 0x01ad);
+    assert.equal(Method.LabAudioPoll, 0x01ae);
     assert.equal(Method.ShellOpen, 0x01b0);
     assert.equal(Method.ShellClose, 0x01b3);
     assert.equal(Method.CustodianOverview, 0x01c0);

@@ -29,5 +29,16 @@
     <div class="kv-row"><span>Silicon Target</span><span class="mono val-right">{{ siliconSummary() }}</span></div>
     <div class="kv-row"><span>External Memory</span><span class="mono val-right">{{ memorySummary() }}</span></div>
     <div class="kv-row"><span>RTC Oscillator</span><span class="mono val-right" data-testid="hardware-rtc-readout">{{ rtcText() }}</span></div>
+    @if (sdCard.stagedImage(); as sd) {
+      <div class="kv-row" data-testid="hardware-sd-row">
+        <span>Staged SD Image</span>
+        <span class="mono val-right">{{ sd.name }} Â· {{ sd.fsLabel }} ({{ sd.sizeBytes }} B)</span>
+      </div>
+    }
+  </div>
+
+  <div class="sec">
+    <app-section-kicker label="AUDIO OUTPUT (SSIE / I2S / DAC)" />
+    <app-audio-player-bar />
   </div>
 </div>

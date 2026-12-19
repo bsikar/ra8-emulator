@@ -16,6 +16,7 @@ const std = @import("std");
 
 const Board = @import("ra8_board").board.Board;
 const ra8_board = @import("ra8_board");
+const ra8_session = @import("ra8_session");
 const ssie = @import("ra8_chip").periph.ssie;
 const wav = @import("ra8_render").wav;
 const world_flags = @import("world_flags.zig");
@@ -141,6 +142,17 @@ pub const Run = struct {
         if (self.stop != .none) try out.print("audio-out: recording stopped early: {s}\n", .{self.stop.said()});
     }
 };
+
+/// Write a 16-bit PCM WAV file from a Virtual Lab `AudioRing` (RA8EMU-1460).
+pub fn writePcmRingWav(ring: *const ra8_session.lab.audio_ring.AudioRing, path: []const u8, io: std.Io) !usize {
+    const file = try std.Io.Dir.cwd().createFile(io, path, .{});
+    defer file.close(io);
+    var staging: [4096]u8 = undefined;
+    var writer = file.writer(io, &staging);
+    const written = try ring.writeWav(&writer.interface);
+    try writer.interface.flush();
+    return written;
+}
 
 fn writeFile(recorder: *const wav.Recorder, io: std.Io, path: []const u8) !void {
     const file = try std.Io.Dir.cwd().createFile(io, path, .{});

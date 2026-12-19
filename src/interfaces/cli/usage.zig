@@ -12,6 +12,8 @@ pub const text =
     "       ra8_emulator ctl probe HOST PORT capabilities|registers|read ADDRESS " ++
     "LENGTH|halt|step|resume\n" ++
     "       ra8_emulator ctl cpu-load <firmware.elf> [--from N --to N]\n" ++
+    "       ra8_emulator fuzz <firmware.elf> [--jobs N] [--corpus DIR] [--crashes DIR] [--target SPEC]\n" ++
+    "       ra8_emulator fuzz --smoke [<firmware.elf>] [--iterations N] [--json]\n" ++
     "                    [--sd IMAGE | --sd-save IMAGE] [--sd-size MB] [--sd-new " ++
     "FS[:LABEL]] [--trace-sd]\n" ++
     "                    [--dump-sd BLOCK] [--touch X,Y | --touch @PATH | " ++
@@ -206,4 +208,5 @@ pub const text =
     "                     is still accepted)\n" ++
     "  --coverage-lcov P  write LCOV .info structural coverage report to P\n" ++
     "  --coverage-json P  write JSON coverage summary report to P\n" ++
-    "  --coverage-mcdc P  write DO-178C/IEC 61508 MC/DC report JSON to P\n";
+    "  --coverage-mcdc P  write DO-178C/IEC 61508 MC/DC report JSON to P\n" ++
+    "  fuzz --smoke       CI bare-metal fuzz regression smoke test (e.g. `ra8_emulator fuzz --smoke`)\n";

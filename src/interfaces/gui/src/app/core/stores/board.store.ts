@@ -20,7 +20,8 @@ import {
 } from 'ra8-rpc-client';
 import { formatHex32 } from '../../shared/utils/hex';
 import { get2dContext } from '../../shared/utils/hidpi-canvas';
-import { RpcConnectionStore } from '../rpc/rpc-connection.store';
+import { RpcConnectionStore, isExpectedRefusal } from '../rpc/rpc-connection.store';
+import { WasmSessionService } from '../wasm/wasm-session.service';
 import type { StoredCustomBoardPreset } from './board-composer.types';
 import { loadSavedBoards, saveSavedBoards } from './board-storage';
 import { ExecutionStore } from './execution.store';
@@ -38,16 +39,14 @@ export interface LoadElfOptions {
 }
 
 export function decodeLedEvent(address: number): { index: number; on: boolean } {
-  return {
-    index: address & 0xff,
-    on: (address & 0x100) !== 0,
-  };
+  return { index: address & 0xff, on: (address & 0x100) !== 0 };
 }
 
 @Injectable({ providedIn: 'root' })
 export class BoardStore implements OnDestroy {
   private readonly rpc = inject(RpcConnectionStore);
   private readonly execution = inject(ExecutionStore);
+  private readonly wasmSession = inject(WasmSessionService);
   private readonly subs = new Subscription();
   private renderer: FramebufferRenderer | null = null;
   public readonly boardParts = signal<BoardParts | null>(null);
@@ -85,9 +84,7 @@ export class BoardStore implements OnDestroy {
     if (!get2dContext(canvas)) { this.renderer = null; return; }
     this.renderer = new FramebufferRenderer(canvas, { defaultWidth, defaultHeight });
   }
-  public detachCanvas(): void {
-    this.renderer = null;
-  }
+  public detachCanvas(): void { this.renderer = null; }
   public importBoardProfileText(fileName: string, rawText: string): boolean {
     try {
       const parsed = parseBoardProfile(rawText);
@@ -237,15 +234,8 @@ export class BoardStore implements OnDestroy {
       }
       this.execution.inspectionEpoch.update((n) => n + 1);
 
-      if (options.breakAtMain) {
-        const bp = await client.setBreakpointByName(core, 'main');
-        if (!bp.deferred) {
-          await client.continueRun(core, 2_000_000n);
-          this.execution.inspectionEpoch.update((n) => n + 1);
-          this.rpc.pushToast(`Loaded ${fileName} and halted at main (${formatHex32(bp.address)})`);
-          this.uploadProgress.set(null);
-          return true;
-        }
+      if (options.breakAtMain && (await this.tryBreakAtMain(client, core, fileName, bytes))) {
+        this.uploadProgress.set(null); return true;
       }
       this.uploadProgress.set(null);
       this.rpc.pushToast(`Loaded ${fileName} at reset`);
@@ -296,21 +286,34 @@ export class BoardStore implements OnDestroy {
     }
   }
 
-  public ngOnDestroy(): void {
-    this.subs.unsubscribe();
+  public ngOnDestroy(): void { this.subs.unsubscribe(); }
+
+  private async tryBreakAtMain(
+    client: NonNullable<RpcConnectionStore['activeClient']>, core: Core, fileName: string, bytes: Uint8Array
+  ): Promise<boolean> {
+    let addr: number | null = null;
+    try {
+      const bp = await client.setBreakpointByName(core, 'main');
+      if (!bp.deferred) addr = bp.address;
+    } catch (err) {
+      if (!isExpectedRefusal(err)) throw err;
+      const mainSym = parseElfSymbols(bytes).find((sym) => sym.name === 'main');
+      if (mainSym) { await client.setBreakpoint(core, mainSym.address); addr = mainSym.address; }
+    }
+    if (addr === null) return false;
+    await client.continueRun(core, 2_000_000n);
+    this.execution.inspectionEpoch.update((n) => n + 1);
+    this.rpc.pushToast(`Loaded ${fileName} and halted at main (${formatHex32(addr)})`);
+    return true;
   }
 
   private recordLoadedElfMetadata(core: Core, fileName: string, bytes: Uint8Array, hasDwarf: boolean): void {
     const syms = parseElfSymbols(bytes);
+    this.wasmSession.recordElfBytes(core, bytes);
     if (core === Core.Cpu0) {
-      this.cpu0ElfName.set(fileName);
-      this.cpu0ElfSymbols.set(syms);
-      this.cpu0HasDwarf.set(hasDwarf);
-    } else {
-      this.cpu1ElfName.set(fileName);
-      this.cpu1ElfSymbols.set(syms);
-      this.cpu1HasDwarf.set(hasDwarf);
+      this.cpu0ElfName.set(fileName); this.cpu0ElfSymbols.set(syms); this.cpu0HasDwarf.set(hasDwarf);
     }
+    else { this.cpu1ElfName.set(fileName); this.cpu1ElfSymbols.set(syms); this.cpu1HasDwarf.set(hasDwarf); }
   }
 
   private handleSessionEvent(evt: SessionEvent): void {
@@ -339,8 +342,6 @@ export class BoardStore implements OnDestroy {
     this.cpu0ElfName.set(null); this.cpu1ElfName.set(null);
     this.cpu0ElfSymbols.set([]); this.cpu1ElfSymbols.set([]);
     this.cpu0HasDwarf.set(false); this.cpu1HasDwarf.set(false);
-    if (typeof document !== 'undefined') {
-      document.title = 'RA8 Emulator';
-    }
+    if (typeof document !== 'undefined') document.title = 'RA8 Emulator';
   }
 }

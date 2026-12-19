@@ -209,6 +209,8 @@ export enum Method {
   SetProfileFolded = 0x01aa,
   CoverageSnapshot = 0x01ab,
   CoverageReset = 0x01ac,
+  LabLogicSnapshot = 0x01ad,
+  LabAudioPoll = 0x01ae,
   ShellOpen = 0x01b0,
   ShellWrite = 0x01b1,
   ShellResize = 0x01b2,
@@ -311,10 +313,7 @@ export enum InputKind {
   Button = 3,
 }
 
-export interface RpcHeader {
-  length: number;
-  kind: Kind;
-}
+export interface RpcHeader { length: number; kind: Kind; }
 
 export interface Hello {
   magic: number;
@@ -345,6 +344,4 @@ export interface RpcEventEnvelope {
   payload: Uint8Array;
 }
 
-export interface Ack {
-  accepted: number;
-}
+export interface Ack { accepted: number; }

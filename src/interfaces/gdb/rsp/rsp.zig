@@ -3,6 +3,7 @@
 pub const console = @import("console.zig");
 pub const dispatch = @import("dispatch.zig");
 pub const features = @import("features.zig");
+pub const multi_arch = @import("multi_arch.zig");
 pub const packet = @import("packet.zig");
 const points = @import("points.zig");
 pub const poll = @import("poll.zig");
@@ -14,6 +15,7 @@ test {
     _ = console;
     _ = dispatch;
     _ = features;
+    _ = multi_arch;
     _ = packet;
     _ = points;
     _ = poll;

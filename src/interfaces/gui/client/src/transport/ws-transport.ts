@@ -53,6 +53,7 @@ export interface ClientOptions {
   timeoutMs?: number;
   caps?: number;
   WebSocketClass?: RpcWebSocketConstructor;
+  socketFactory?: (url: string) => RpcWebSocket;
 }
 
 export class RpcCallError extends Error {
@@ -111,13 +112,18 @@ export class WsTransport extends TypedEventEmitter {
 
   public readonly defaultTimeoutMs: number;
   public readonly clientCaps: number;
-  private readonly wsClass: RpcWebSocketConstructor;
+  private readonly socketFactory: (url: string) => RpcWebSocket;
 
   constructor(options: ClientOptions = {}) {
     super();
     this.defaultTimeoutMs = options.timeoutMs ?? 10000;
     this.clientCaps = options.caps ?? DEFAULT_CLIENT_CAPS;
-    this.wsClass = resolveWebSocketClass(options.WebSocketClass);
+    if (options.socketFactory) {
+      this.socketFactory = options.socketFactory;
+    } else {
+      const wsClass = resolveWebSocketClass(options.WebSocketClass);
+      this.socketFactory = (url: string) => new wsClass(url);
+    }
   }
 
   public get isConnected(): boolean {
@@ -134,7 +140,7 @@ export class WsTransport extends TypedEventEmitter {
     }
     return new Promise<Hello>((resolve, reject) => {
       try {
-        const socket = new this.wsClass(url);
+        const socket = this.socketFactory(url);
         socket.binaryType = "arraybuffer";
         this.ws = socket;
       } catch (err) {
@@ -162,10 +168,15 @@ export class WsTransport extends TypedEventEmitter {
   }
 
   private attachSocketHandlers(socket: RpcWebSocket): void {
-    socket.onopen = () => {
+    const onOpen = () => {
+      if (this.ws !== socket || this.serverHello) return;
       this.sendRaw(encodeFrame(Kind.Hello, encodeHello(this.clientCaps)));
       this.emit("open", undefined);
     };
+    socket.onopen = onOpen;
+    if (socket.readyState === 1) {
+      queueMicrotask(onOpen);
+    }
     socket.onmessage = (event) => {
       this.onData(toBytes(event.data));
     };

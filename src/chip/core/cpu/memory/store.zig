@@ -1,8 +1,7 @@
 //! The Zig core's host-backed memory store. Region ownership, aliases, and
 //! permissions come from the machine's `MemoryMap` (RA8EMU-1343); off-chip
 //! SDRAM and OSPI sit behind the external port when attached (RA8EMU-1041).
-const touched_api = @import("touched.zig");
-
+const builtin = @import("builtin");
 const std = @import("std");
 
 const code_lines = @import("../code_lines.zig");
@@ -12,6 +11,7 @@ const Initiator = @import("initiator.zig").Initiator;
 const memory_map = @import("../../machine/memory.zig");
 const observer = @import("observer.zig");
 const sram_ecc = @import("sram_ecc.zig");
+const touched_api = @import("touched.zig");
 
 pub const Error = error{OutOfMemory};
 pub const AccessError = error{Unmapped} || Error;
@@ -69,7 +69,7 @@ pub const Store = struct {
 
     pub fn attachExternal(self: *Store, port: external_port.Port) void {
         if (self.sdramIndex()) |idx| {
-            if (self.owned[idx]) if (self.pages[idx]) |old| std.heap.PageAllocator.unmap(@alignCast(old));
+            if (self.owned[idx]) if (self.pages[idx]) |old| unmapPage(old);
             self.pages[idx] = port.sdram;
             self.owned[idx] = false;
         }
@@ -80,20 +80,18 @@ pub const Store = struct {
         self.sdram_resident = .empty;
         self.barrier(.attach_external);
     }
-
     fn syncAliases(self: *Store) void {
         const count = @min(self.map_desc.aliases.len, memory_map.max_aliases);
         for (self.map_desc.aliases[0..count], 0..) |alias, idx| {
             self.alias_pages[idx] = if (self.map_desc.indexOf(alias.of)) |target| self.pages[target] else null;
         }
     }
-
     pub fn deinit(self: *Store) void {
         if (self.owns_port) if (self.sdramIndex()) |idx| {
             self.pages[idx] = null;
         };
         for (&self.pages, &self.owned) |*held, *mine| {
-            if (mine.*) if (held.*) |bytes| std.heap.PageAllocator.unmap(@alignCast(bytes));
+            if (mine.*) if (held.*) |bytes| unmapPage(bytes);
             held.* = null;
             mine.* = false;
         }
@@ -346,30 +344,24 @@ pub const Store = struct {
     pub fn sramEcc(self: *const Store) ?sram_ecc.Hook {
         return if (self.lender) |first| first.sramEcc() else self.sram_ecc;
     }
-
     pub fn notifyCodeRanges(self: *const Store) void {
         const count = @min(self.map_desc.regions.len, memory_map.max_regions);
         for (self.map_desc.regions[0..count], self.owned[0..count]) |entry, mine| {
             if (mine and entry.track_code) self.fan().notify(entry.base, entry.size);
         }
     }
-
     pub fn mutRegion(self: *Store, base: u32) ?[]u8 {
         return self.pages[self.canonicalIndex(base) orelse return null];
     }
-
     fn canonicalIndex(self: *const Store, base: u32) ?usize {
         return self.map_desc.indexOf(self.map_desc.targetOf(base) orelse base);
     }
-
     fn sdramIndex(self: *const Store) ?usize {
         return self.map_desc.indexOf((self.map_desc.regionByRole(.sdram) orelse return null).base);
     }
-
     pub fn sdramBase(self: *const Store) u32 {
         return self.map_desc.sdramBase();
     }
-
     inline fn hookBytes(
         self: *Store,
         initiator: Initiator,
@@ -387,9 +379,18 @@ pub const Store = struct {
 };
 
 fn allocate(size: u32) Error![]u8 {
-    const align_min: std.mem.Alignment = .fromByteUnits(std.heap.page_size_min);
-    const ptr = std.heap.PageAllocator.map(size, align_min) orelse return Error.OutOfMemory;
+    if (builtin.os.tag == .freestanding) {
+        const bytes = std.heap.page_allocator.alloc(u8, size) catch return Error.OutOfMemory;
+        @memset(bytes, 0);
+        return bytes;
+    }
+    const ptr = std.heap.PageAllocator.map(size, .fromByteUnits(std.heap.page_size_min)) orelse
+        return Error.OutOfMemory;
     return ptr[0..size];
+}
+fn unmapPage(bytes: []u8) void {
+    if (builtin.os.tag == .freestanding) return std.heap.page_allocator.free(bytes);
+    std.heap.PageAllocator.unmap(@alignCast(bytes));
 }
 
 fn sliceOf(comptime T: type, bytes: T, offset: usize, len: usize) ?T {

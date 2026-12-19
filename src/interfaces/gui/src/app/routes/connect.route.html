@@ -52,6 +52,16 @@
 
         <button
           type="button"
+          class="es-ghost-link"
+          data-testid="connect-wasm-btn"
+          [disabled]="wasm.booting()"
+          (click)="connectWasmMode()"
+        >
+          <span>{{ wasm.booting() ? 'Booting WASM...' : 'Browser WASM' }}</span>
+        </button>
+
+        <button
+          type="button"
           class="connect-submit-btn"
           data-testid="connect-submit-btn"
           [disabled]="rpc.connectionState() === 'connecting'"

@@ -1,5 +1,6 @@
 //! The octal NOR part behind XSPI0: a configurable array stored inverted so fresh erased flash
 //! is demand-zero host memory and mapped accesses allocate nothing.
+const builtin = @import("builtin");
 const std = @import("std");
 
 const lines = @import("lines.zig");
@@ -50,7 +51,7 @@ pub const Flash = struct {
     }
 
     pub fn deinit(self: *Flash) void {
-        if (self.inverted.len != 0) std.heap.PageAllocator.unmap(@alignCast(self.inverted));
+        if (self.inverted.len != 0) unmapPage(self.inverted);
         if (self.dirty.len != 0) self.allocator.free(self.dirty);
         self.inverted = &.{};
         self.dirty = &.{};
@@ -66,17 +67,11 @@ pub const Flash = struct {
             return;
         }
         if (self.capacity == capacity and self.inverted.len != 0) return;
-        const ptr = std.heap.PageAllocator.map(
-            capacity,
-            .fromByteUnits(
-                std.heap.page_size_min,
-            ),
-        ) orelse return error.OutOfMemory;
-        const bytes = ptr[0..capacity];
-        errdefer std.heap.PageAllocator.unmap(@alignCast(bytes));
+        const bytes = mapPage(capacity) orelse return error.OutOfMemory;
+        errdefer unmapPage(bytes);
         const sectors = capacity / part.sector_len;
         const bits = try self.allocator.alloc(u8, (sectors + 7) / 8);
-        if (self.inverted.len != 0) std.heap.PageAllocator.unmap(@alignCast(self.inverted));
+        if (self.inverted.len != 0) unmapPage(self.inverted);
         if (self.dirty.len != 0) self.allocator.free(self.dirty);
         @memset(bits, 0);
         self.capacity = capacity;
@@ -168,8 +163,7 @@ pub const Flash = struct {
                 break;
             };
             if (all_erased) return;
-            const ptr = std.heap.PageAllocator.map(self.capacity, .fromByteUnits(std.heap.page_size_min)) orelse return;
-            self.inverted = ptr[0..self.capacity];
+            self.inverted = mapPage(self.capacity) orelse return;
             if (self.dirty.len == 0) {
                 const sectors = self.capacity / part.sector_len;
                 self.dirty = self.allocator.alloc(u8, (sectors + 7) / 8) catch return;
@@ -255,6 +249,21 @@ pub const Flash = struct {
         if (set) self.dirty[index / 8] |= bit else self.dirty[index / 8] &= ~bit;
     }
 };
+
+fn mapPage(size: u32) ?[]u8 {
+    if (builtin.os.tag == .freestanding) {
+        const bytes = std.heap.page_allocator.alloc(u8, size) catch return null;
+        @memset(bytes, 0);
+        return bytes;
+    }
+    const ptr = std.heap.PageAllocator.map(size, .fromByteUnits(std.heap.page_size_min)) orelse return null;
+    return ptr[0..size];
+}
+
+fn unmapPage(bytes: []u8) void {
+    if (builtin.os.tag == .freestanding) return std.heap.page_allocator.free(bytes);
+    std.heap.PageAllocator.unmap(@alignCast(bytes));
+}
 
 test "an untouched dev reads erased everywhere and holds nothing" {
     var dev = Flash.init(std.testing.allocator);

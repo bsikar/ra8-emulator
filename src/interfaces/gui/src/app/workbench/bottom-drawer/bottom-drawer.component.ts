@@ -14,6 +14,7 @@ import { ConsoleStore } from '../../core/stores/console.store';
 import { type WatchTriggerAction } from '../../features/console/console-model';
 import { ConsoleSidebarComponent } from '../../features/console/console-sidebar.component';
 import { ConsoleStreamComponent } from '../../features/console/console-stream.component';
+import { LogicAnalyzerPaneComponent } from '../../features/logic-analyzer/logic-analyzer-pane.component';
 import { RewindTransportBarComponent } from '../../features/rewind/rewind-transport-bar.component';
 import { SplitPaneComponent } from '../../shared/ui/split-pane.component';
 import {
@@ -39,6 +40,7 @@ export const DRAWER_TABS: readonly DrawerTabDef[] = [
   { id: 'problems', label: 'Problems' },
   { id: 'terminal', label: 'Terminal' },
   { id: 'rewind', label: 'Rewind' },
+  { id: 'logic', label: 'Logic Analyzer' },
 ];
 
 @Component({
@@ -53,6 +55,7 @@ export const DRAWER_TABS: readonly DrawerTabDef[] = [
     DrawerProblemsPanelComponent,
     DrawerRewindScrubberComponent,
     DrawerTerminalPanelComponent,
+    LogicAnalyzerPaneComponent,
   ],
   host: {
     '[style.height.px]': 'effectiveHeightPx()',
