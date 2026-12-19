@@ -82,6 +82,11 @@ inline fn fallbackStep(cpu: *Cpu) LoopStep {
 }
 
 inline fn readyBlock(cpu: *Cpu, cache: *block_cache.BlockCache, active: ?*block.Block, left: u64) ?*block.Block {
+    if (active == null) {
+        if (cache.current) |walking| {
+            if (cache.index < walking.len and walking.entries[cache.index].instr.address == cpu.regs.pc) return null;
+        }
+    }
     const blk = active orelse cache.acquireBlock(cpu.bus, cpu.profile, cpu.regs.pc) orelse return null;
     if (!blk.tracked or left < blk.len) return null;
     return blk;
