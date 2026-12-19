@@ -77,9 +77,8 @@ export class LogicAnalyzerStore {
       this.applySnapshot(parsed, 'RPC 0x01AD');
       return true;
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
       this.errorMessage.set(
-        `Live pin trace unavailable on this target (${detail}). Click Load Demo to inspect sample UART/SPI/I2C decoding.`
+        'Live pin trace is unavailable on this target. Click Load Demo to preview sample UART/SPI/I2C decoding.'
       );
       this.rpc.noteOptionalError(err, 'Logic snapshot unavailable');
       return false;

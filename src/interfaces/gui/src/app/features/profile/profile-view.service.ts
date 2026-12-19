@@ -45,9 +45,10 @@ export class ProfileViewService {
 
   public readonly brushSummary = computed<string>(() => {
     const samples = this.profile.flamegraph().totalSamples;
+    const unit = samples === 1 ? 'sample' : 'samples';
     const brush = this.brushRange();
-    if (!brush) return `Full Run (${samples} samples)`;
-    return `${formatTimelineNs(brush.fromNs)} – ${formatTimelineNs(brush.toNs)} (${samples} samples)`;
+    if (!brush) return `Full Run (${samples} ${unit})`;
+    return `${formatTimelineNs(brush.fromNs)} – ${formatTimelineNs(brush.toNs)} (${samples} ${unit})`;
   });
 
   public async selectCoreFilter(filter: TimelineCoreFilter): Promise<void> {

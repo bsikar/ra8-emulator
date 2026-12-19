@@ -66,6 +66,8 @@ export function formatCompactCount(value: bigint): string {
   return n.toLocaleString('en-US');
 }
 
+const SHORT_IRQ_LABELS = ['<8', '<16', '<32', '<64', '<128', '<256', '<512', '≥512'] as const;
+
 export function buildIrqHistogram(buckets: IrqLatencyBuckets): IrqHistogramBar[] {
   let maxVal = 0n;
   let total = 0n;
@@ -73,10 +75,11 @@ export function buildIrqHistogram(buckets: IrqLatencyBuckets): IrqHistogramBar[]
     if (v > maxVal) maxVal = v;
     total += v;
   }
-  return IRQ_LATENCY_BUCKET_LABELS.map((label, idx) => {
+  return IRQ_LATENCY_BUCKET_LABELS.map((rawLabel, idx) => {
     const count = buckets[idx] ?? 0n;
     const heightPct = maxVal > 0n ? Math.max(count > 0n ? 8 : 0, Math.round(Number((count * 100n) / maxVal))) : 0;
     const sharePct = total > 0n ? Math.round(Number((count * 1000n) / total)) / 10 : 0;
+    const label = SHORT_IRQ_LABELS[idx] ?? rawLabel;
     return { label, count, heightPct, sharePct };
   });
 }

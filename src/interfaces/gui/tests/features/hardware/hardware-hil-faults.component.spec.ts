@@ -44,7 +44,7 @@ describe('HardwareHilFaultsComponent', () => {
     plugInput.closest('form')!.dispatchEvent(new Event('submit'));
     await fixture.whenStable();
     expect(plugged).toBe('tmp102@i2c:riic@0x48');
-
+    fixture.detectChanges();
     (el.querySelector('[data-testid="hardware-fault-chip-stretch"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     const paramInput = el.querySelector('[data-testid="hardware-fault-param"]') as HTMLInputElement;

@@ -196,7 +196,8 @@ import { boardHasNpu, buildCallStackEntries } from './debug-view';
     `
       .sidebar-wrap { display: flex; flex-direction: column; min-width: 0; }
       .sec { padding: 10px 12px; border-bottom: 1px solid var(--es-border); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-      .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; }
+      .sec-head > app-section-kicker, .sec-head > .es-meta { white-space: nowrap; }
       .target-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; border: 0; border-left: 2px solid transparent; background: transparent; color: var(--es-text-secondary); padding: 4px 6px; cursor: pointer; text-align: left; font-size: 12px; min-width: 0; }
       .frame-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; border: 0; border-left: 2px solid transparent; background: transparent; color: var(--es-text-secondary); padding: 4px 6px; cursor: pointer; text-align: left; font-size: 12px; min-width: 0; }
       .target-row:hover, .frame-row:hover { background: var(--es-interactive); }

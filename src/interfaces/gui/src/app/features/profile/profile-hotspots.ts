@@ -84,7 +84,7 @@ export function aggregateHotspots(
       selfPct: Math.round((stats.selfSamples / view.totalSamples) * 1000) / 10,
       totalSamples: stats.totalSamples,
       totalPct: Math.round((stats.totalSamples / view.totalSamples) * 1000) / 10,
-      sourceLocation: address !== null ? formatHex32(address) : `${symbol} -> /debug`,
+      sourceLocation: address !== null ? formatHex32(address) : `${symbol} · Debug`,
       address,
       core,
     });

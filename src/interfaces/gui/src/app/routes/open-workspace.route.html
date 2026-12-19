@@ -117,14 +117,14 @@
                 <span>Open Scratch Zig Workspace</span>
               </button>
               @if (canPickLocalDir) {
-                <button type="button" class="es-ghost-link" data-testid="open-local-folder-btn" (click)="openLocalFolderWorkspace()">
+                <button type="button" class="filter-pill" data-testid="open-local-folder-btn" (click)="openLocalFolderWorkspace()">
                   <span>Open Local Folder…</span>
                 </button>
               }
               @if (!rpc.isConnected()) {
                 <button
                   type="button"
-                  class="es-ghost-link"
+                  class="filter-pill"
                   data-testid="open-connect-btn"
                   [disabled]="rpc.connectionState() === 'connecting'"
                   (click)="connectTargetHost()"

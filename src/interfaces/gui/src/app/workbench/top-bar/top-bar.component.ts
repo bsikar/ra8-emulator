@@ -68,7 +68,7 @@ export class TopBarComponent {
   protected readonly targetChipLabel = computed(() =>
     this.targets.selectedKey() !== 'local'
       ? this.targets.activeTargetLabel()
-      : (this.loadedElfName() ?? 'No ELF')
+      : (this.loadedElfName() ?? (this.rpc.isConnected() && this.rpc.sessionLoaded() ? 'Target Loaded' : 'No ELF'))
   );
 
   protected toggleHamburger(event: Event): void {

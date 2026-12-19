@@ -135,7 +135,7 @@ export { formatMmioHexDump };
       .reg-row:hover { background: var(--es-interactive); }
       .reg-fields { padding: 4px 12px 6px; display: flex; flex-direction: column; gap: 2px; background: var(--es-chrome); font-size: 12px; color: var(--es-text-secondary); }
       .field-row { display: flex; justify-content: space-between; }
-      .mmio-pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 8px; background: var(--es-chrome); border: 1px solid var(--es-border); border-radius: var(--es-radius-sm); font-size: 12px; color: var(--es-text-secondary); white-space: pre-wrap; word-break: break-word; }
+      .mmio-pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 8px; background: var(--es-chrome); border: 1px solid var(--es-border); border-radius: var(--es-radius-sm); font-size: 12px; color: var(--es-text-secondary); white-space: pre; }
       .note { margin: 0; font-size: 12px; }
     `,
   ],

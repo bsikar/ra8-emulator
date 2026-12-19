@@ -61,14 +61,16 @@ import type { TimelineCoreFilter } from './timeline-model';
       <div class="bar-grp">
         <span class="es-meta">Brushed Window:</span>
         <span class="mono win-val" data-testid="profile-brushed-indicator">{{ view.brushSummary() }}</span>
-        <button
-          type="button"
-          class="ghost-act"
-          data-testid="profile-full-run-btn"
-          (click)="fullRun()"
-        >
-          Full Run
-        </button>
+        @if (view.brushRange()) {
+          <button
+            type="button"
+            class="ghost-act"
+            data-testid="profile-full-run-btn"
+            (click)="fullRun()"
+          >
+            Reset Window
+          </button>
+        }
       </div>
 
       <div class="bar-grp">
@@ -135,7 +137,7 @@ import type { TimelineCoreFilter } from './timeline-model';
         border-bottom-color: var(--es-signal-cursor);
       }
       .seg-btn:disabled {
-        opacity: 0.4;
+        opacity: 0.55;
         cursor: not-allowed;
       }
       .thread-wrap {

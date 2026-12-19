@@ -148,10 +148,11 @@
 .inline-ctrl { gap: 10px; }
 
 .swatch-dot {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: var(--es-radius-full);
-  border: 1px solid var(--es-border-strong);
+  border: 1px solid rgba(100, 116, 139, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.12);
   box-sizing: border-box;
 }
 

@@ -57,6 +57,7 @@ function drawAxisRuler(
   const lastTxt = formatTimelineNs(windowEndNs);
   const lastX = Math.max(labelW, labelW + chartW - ctx.measureText(lastTxt).width);
   let prevRight = labelW - 1;
+  let prevTxt = '';
   for (let i = 0; i <= ticks; i++) {
     const ratio = i / ticks;
     const x = labelW + ratio * chartW;
@@ -65,9 +66,10 @@ function drawAxisRuler(
     const width = ctx.measureText(txt).width;
     const tx = i === ticks ? lastX : x + 3;
     const fitsBeforeLast = i === ticks || tx + width + 8 < lastX;
-    if (tx >= prevRight + 6 && fitsBeforeLast) {
+    if (tx >= prevRight + 6 && fitsBeforeLast && (i === ticks || txt !== prevTxt)) {
       ctx.fillText(txt, tx, 15);
       prevRight = tx + width;
+      prevTxt = txt;
     }
     ctx.strokeStyle = '#1F2229';
     ctx.beginPath();

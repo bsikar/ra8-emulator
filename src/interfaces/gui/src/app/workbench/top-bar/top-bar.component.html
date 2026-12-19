@@ -124,7 +124,7 @@
       type="button"
       class="tb-target-chip"
       data-testid="topbar-target-chip"
-      [title]="loadedElfName() ? 'Connection & Session (' + hostLabel() + ')' : 'Open ELF or Workspace'"
+      [title]="rpc.isConnected() ? 'Run Config & Connection (' + hostLabel() + ')' : 'Connection & Quick Attach'"
       (click)="onTargetChipClick($event)"
     >
       <app-status-dot [tone]="statusTone()" [label]="hostLabel()" />

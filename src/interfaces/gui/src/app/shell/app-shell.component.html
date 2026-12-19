@@ -17,7 +17,7 @@
       <aside
         #sidebarPaneEl
         class="wb-sidebar"
-        [class.is-overlay]="!isMobileViewport() && isTabletOverlayViewport()"
+        [class.is-overlay]="!isMobileViewport() && isSidebarOverlayViewport()"
         [class.is-mobile-overlay]="isMobileViewport()"
         data-testid="workspace-explorer-panel"
         [style.width.px]="isMobileViewport() ? null : explorer.panelWidthPx()"
@@ -30,7 +30,7 @@
           />
         }
       </aside>
-      @if (!isTabletOverlayViewport() && !isMobileViewport()) {
+      @if (!isSidebarOverlayViewport() && !isMobileViewport()) {
         <div
           class="wb-sidebar-handle"
           role="separator"
@@ -102,7 +102,7 @@
     @if (showRightAuxPanel()) {
       <aside
         class="wb-right-aux"
-        [class.is-overlay]="!isMobileViewport() && isTabletOverlayViewport()"
+        [class.is-overlay]="!isMobileViewport() && isRightAuxOverlayViewport()"
         [class.is-mobile-overlay]="isMobileViewport()"
         data-testid="right-aux-panel"
         (click)="$event.stopPropagation()"

@@ -100,7 +100,11 @@ function buildDisasmLines(
         hasBreakpoint: false,
       });
     }
-    const pseudo = row.pseudo?.trim() ?? '';
+    const rawPseudo = row.pseudo?.trim() ?? '';
+    const unwrapped = rawPseudo.startsWith('/*') && rawPseudo.endsWith('*/')
+      ? rawPseudo.slice(2, -2).trim()
+      : rawPseudo;
+    const pseudo = unwrapped && unwrapped !== row.text.trim() ? unwrapped : '';
     const displayText = pseudo ? `${row.text}  // ${pseudo}` : row.text;
     lines.push({
       key: `asm_${addr}_${lineNo}`,

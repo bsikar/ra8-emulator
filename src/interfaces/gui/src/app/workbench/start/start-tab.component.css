@@ -175,6 +175,7 @@
 .card-actions.is-compact-links {
   flex-direction: column;
   align-items: flex-start;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -202,16 +203,17 @@
   width: 100%;
   box-sizing: border-box;
   height: 30px;
-  border: 0;
-  border-bottom: 1px solid var(--es-border);
-  background: transparent;
+  padding: 0 8px;
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius);
+  background: var(--es-chrome-deep);
   color: var(--es-text-primary);
   font-size: 12px;
   outline: none;
 }
 
 .ws-input:focus {
-  border-bottom-color: var(--es-text-kicker);
+  border-color: var(--es-text-kicker);
 }
 
 .saved-hosts-row {

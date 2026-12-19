@@ -223,8 +223,8 @@ describe('AppShellComponent and lazy router', () => {
     expect(el.querySelector('[data-testid="ext-capabilities-status"]')?.textContent).toContain('RPC CAPABILITIES');
   });
 
-  it('adapts across 768-1279px overlay, height<640px collapsed strip, and <768px mobile nav', async () => {
-    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 });
+  it('adapts across 768-959px sidebar overlay, docked >=960px, height<640px strip, and <768px mobile nav', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 900 });
     Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 768 });
     TestBed.configureTestingModule({ providers: [provideRouter(appRoutes)] });
     const fixture = TestBed.createComponent(AppShellComponent);

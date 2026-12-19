@@ -79,7 +79,7 @@ import { SectionKickerComponent } from '../../shared/ui/section-kicker.component
             Targets &amp; Flash...
           </button>
         }
-        <button type="button" class="rc-link" data-testid="run-config-connection" (click)="onOpenConnection()">
+        <button type="button" class="rc-link" data-testid="run-config-connection" (click)="onOpenConnection($event)">
           Connection &amp; Auth...
         </button>
       </div>
@@ -147,7 +147,8 @@ export class TopBarRunConfigComponent {
     void this.router.navigateByUrl(route);
   }
 
-  protected onOpenConnection(): void {
+  protected onOpenConnection(event?: Event): void {
+    event?.stopPropagation();
     this.closePopover.emit();
     this.openConnection.emit();
   }

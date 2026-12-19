@@ -96,7 +96,8 @@ export class AppShellComponent implements OnInit, OnDestroy {
   protected readonly viewportHeight = signal<number>(typeof window !== 'undefined' ? window.innerHeight : 800);
 
   protected readonly isMobileViewport = computed(() => this.viewportWidth() < 768);
-  protected readonly isTabletOverlayViewport = computed(() => this.viewportWidth() >= 768 && this.viewportWidth() < 1280);
+  protected readonly isSidebarOverlayViewport = computed(() => this.viewportWidth() >= 768 && this.viewportWidth() < 960);
+  protected readonly isRightAuxOverlayViewport = computed(() => this.viewportWidth() >= 768 && this.viewportWidth() < 1280);
   protected readonly isShortViewport = computed(() => this.viewportHeight() < 640);
   protected readonly suppressRightAuxPanel = computed(() => {
     const p = this.activePath().split('?')[0]?.split('#')[0] ?? '';
@@ -105,8 +106,9 @@ export class AppShellComponent implements OnInit, OnDestroy {
     return isRouteWithBoard || isFullPageFlow;
   });
   protected readonly showRightAuxPanel = computed(() => this.layout.rightAuxOpen() && !this.suppressRightAuxPanel());
-  protected readonly hasOverlayBackdrop = computed(
-    () => !this.isMobileViewport() && this.isTabletOverlayViewport() && (this.layout.sidebarOpen() || this.showRightAuxPanel())
+  protected readonly hasOverlayBackdrop = computed(() =>
+    !this.isMobileViewport() &&
+    ((this.isSidebarOverlayViewport() && this.layout.sidebarOpen()) || (this.isRightAuxOverlayViewport() && this.showRightAuxPanel()))
   );
 
   protected readonly commandChordLabel = formatShortcut({ mod: true, key: 'k' });
@@ -298,7 +300,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
     this.activePath.set(url || '/launch');
     const cleanPath = (url || '/launch').split('?')[0]?.split('#')[0] ?? '/launch';
     if (cleanPath === '/launch' && !this.workspace.hasWorkspaceCap()) this.layout.sidebarOpen.set(false);
-    else if (cleanPath === '/editor' && this.viewportWidth() >= 1280) this.layout.sidebarOpen.set(true);
+    else if (cleanPath === '/editor' && this.viewportWidth() >= 960) this.layout.sidebarOpen.set(true);
     this.cmdMode.updateContext({ activePath: url });
     this.explorer.setRoutePath(url);
     this.layout.recordCenterRoute(url);
