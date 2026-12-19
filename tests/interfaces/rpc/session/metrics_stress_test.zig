@@ -217,9 +217,9 @@ test "stress: wire serialization exact binary layout and boundary values" {
         .cpu1_ram_total_bytes = std.math.maxInt(u32),
     };
 
-    var buf: [64]u8 = undefined;
+    var buf: [256]u8 = undefined;
     const encoded = try proto.encode(proto.MetricsReport, max_report, &buf);
-    try std.testing.expectEqual(@as(usize, 32), encoded.len);
+    try std.testing.expectEqual(@as(usize, 184), encoded.len);
 
     const decoded = try proto.decode(proto.MetricsReport, encoded);
     try std.testing.expectEqual(max_report.host_cpu_percent, decoded.host_cpu_percent);
