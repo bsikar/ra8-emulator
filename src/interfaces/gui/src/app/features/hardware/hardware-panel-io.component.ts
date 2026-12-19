@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { Core, type RtcReport } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { BoardStore } from '../../core/stores/board.store';
@@ -36,7 +36,7 @@ import {
     `,
   ],
 })
-export class HardwarePanelIoComponent implements OnInit {
+export class HardwarePanelIoComponent {
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly board = inject(BoardStore);
   protected readonly sdCard = inject(SdCardStore);
@@ -50,8 +50,14 @@ export class HardwarePanelIoComponent implements OnInit {
   protected readonly siliconSummary = computed(() => formatSiliconSummary(this.board.selectedPreset()));
   protected readonly memorySummary = computed(() => formatBoardMemorySummary(this.board.boardProfile()));
 
-  public ngOnInit(): void {
-    if (this.rpc.isConnected()) void this.refreshRtc();
+  constructor() {
+    effect(() => {
+      if (this.rpc.isConnected() && this.rpc.sessionLoaded()) {
+        void this.refreshRtc();
+      } else {
+        this.rtcReport.set(null);
+      }
+    });
   }
 
   protected onCameraKindChange(event: Event): void {

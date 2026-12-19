@@ -151,7 +151,7 @@
           [disabled]="build.isBuilding()"
           (click)="triggerBuild()"
         >
-          <span class="mono" style="font-size:11px;padding:0 4px">{{ build.isBuilding() ? 'Building' : 'Build' }}</span>
+          <span class="mono" style="font-size:12px;padding:0 4px">{{ build.isBuilding() ? 'Building' : 'Build' }}</span>
         </button>
       }
       <button
@@ -278,9 +278,10 @@
         type="button"
         class="tb-icon-btn"
         data-testid="toggle-right-aux-btn"
-        [class.is-active]="layout.rightAuxOpen()"
-        [attr.aria-pressed]="layout.rightAuxOpen()"
-        [title]="'Toggle Right Aux Panel (' + rightAuxChordLabel + ')'"
+        [class.is-active]="layout.rightAuxOpen() && !rightAuxSuppressed()"
+        [attr.aria-pressed]="layout.rightAuxOpen() && !rightAuxSuppressed()"
+        [disabled]="rightAuxSuppressed()"
+        [title]="rightAuxSuppressed() ? 'Right Aux Panel hidden on this view' : 'Toggle Right Aux Panel (' + rightAuxChordLabel + ')'"
         aria-label="Toggle Right Aux Panel"
         (click)="layout.toggleRightAux()"
       >

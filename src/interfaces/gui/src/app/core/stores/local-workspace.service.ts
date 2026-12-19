@@ -1,7 +1,13 @@
 import { Injectable, signal } from '@angular/core';
-import { WorkspaceEntryKind, type WorkspaceTreeNode } from 'ra8-rpc-client';
+import {
+  WorkspaceEntryKind,
+  type WorkspaceSearchFileGroup,
+  type WorkspaceSearchResult,
+  type WorkspaceTreeNode,
+} from 'ra8-rpc-client';
 import type { EditorTab } from '../../features/editor/workspace-editor-io';
 import { detectLanguageLabel } from '../../features/editor/workspace-file-routing';
+import { isHiddenToolPath } from '../../features/editor/workspace-tree-helpers';
 
 export type LocalWorkspaceMode = 'none' | 'scratch' | 'folder';
 
@@ -152,6 +158,63 @@ export class LocalWorkspaceService {
     return this.buildMemoryTree();
   }
 
+  public deleteFile(path: string): WorkspaceTreeNode[] {
+    const prefix = `${path}/`;
+    for (const key of Array.from(this.memoryFiles.keys())) {
+      if (key === path || key.startsWith(prefix)) this.memoryFiles.delete(key);
+    }
+    return this.buildMemoryTree();
+  }
+
+  public moveFile(from: string, to: string): WorkspaceTreeNode[] {
+    const prefix = `${from}/`;
+    for (const key of Array.from(this.memoryFiles.keys())) {
+      if (key === from) {
+        this.memoryFiles.set(to, this.memoryFiles.get(key) ?? '');
+        this.memoryFiles.delete(key);
+      } else if (key.startsWith(prefix)) {
+        this.memoryFiles.set(`${to}/${key.slice(prefix.length)}`, this.memoryFiles.get(key) ?? '');
+        this.memoryFiles.delete(key);
+      }
+    }
+    return this.buildMemoryTree();
+  }
+
+  public searchFiles(query: string, opts: { regex: boolean; caseInsensitive: boolean }): WorkspaceSearchResult {
+    const flags = opts.caseInsensitive ? 'i' : '';
+    const pattern = opts.regex ? new RegExp(query, flags) : null;
+    const needle = opts.caseInsensitive ? query.toLowerCase() : query;
+    const results: WorkspaceSearchFileGroup[] = [];
+    let matchCount = 0;
+    let searchedFiles = 0;
+    for (const [path, body] of Array.from(this.memoryFiles.entries()).sort(([a], [b]) => a.localeCompare(b))) {
+      if (isHiddenToolPath(path)) continue;
+      searchedFiles += 1;
+      const matches: WorkspaceSearchFileGroup['matches'] = [];
+      const lines = body.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i] ?? '';
+        const found = pattern ? pattern.exec(line) : null;
+        const col = pattern ? (found ? found.index : -1) : (opts.caseInsensitive ? line.toLowerCase() : line).indexOf(needle);
+        const length = pattern ? (found?.[0].length ?? query.length) : query.length;
+        if (col >= 0) matches.push({ line: i + 1, column: col + 1, length, preview: line.slice(0, 140) });
+      }
+      if (matches.length > 0) {
+        results.push({ path, matches });
+        matchCount += matches.length;
+      }
+    }
+    return {
+      fileCount: results.length,
+      matchCount,
+      searchedFiles,
+      skippedBinary: 0,
+      truncated: false,
+      resultsJson: JSON.stringify(results),
+      results,
+    };
+  }
+
   private buildMemoryTree(): WorkspaceTreeNode[] {
     const dirs = new Set<string>();
     const out: WorkspaceTreeNode[] = [];
@@ -169,7 +232,7 @@ export class LocalWorkspaceService {
   private async walkDirectory(dir: DirHandleLike, prefix: string, depth: number, out: WorkspaceTreeNode[]): Promise<void> {
     if (depth > 4 || out.length >= 250) return;
     for await (const [entryName, handle] of dir.entries()) {
-      if (out.length >= 250 || entryName === '.git' || entryName === 'node_modules' || entryName === 'zig-cache') continue;
+      if (out.length >= 250 || entryName === 'node_modules' || isHiddenToolPath(entryName)) continue;
       const rel = prefix ? `${prefix}/${entryName}` : entryName;
       if (handle.kind === 'directory') {
         out.push({ path: rel, name: entryName, kind: 'directory', size: 0, modified_ns: 0 });

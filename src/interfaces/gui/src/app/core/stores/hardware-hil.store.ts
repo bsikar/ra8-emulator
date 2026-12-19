@@ -77,7 +77,7 @@ export class HardwareHilStore implements OnDestroy {
 
   public async refreshPartsAndPeripherals(core: Core = Core.Cpu0): Promise<void> {
     const client = this.rpc.activeClient;
-    if (!client) return;
+    if (!client || !this.rpc.sessionLoaded()) return;
     try {
       const raw = await client.getListParts(core);
       const faultByEndpoint = new Map(this.fittedParts().map((p) => [p.endpoint, p.activeFault]));

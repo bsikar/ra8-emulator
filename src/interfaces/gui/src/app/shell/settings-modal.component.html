@@ -267,7 +267,7 @@
         <footer class="settings-foot">
           <div class="foot-left">
             <button type="button" class="es-ghost-link" data-testid="settings-export-json" (click)="exportJson()">Export Settings JSON</button>
-            <button type="button" class="es-ghost-link" data-testid="settings-reset-defaults" (click)="prefsStore.resetDefaults()">Reset Defaults</button>
+            <button type="button" class="es-ghost-link" data-testid="settings-reset-defaults" (click)="resetAllDefaults()">Reset Defaults</button>
           </div>
           <div class="foot-right">
             <app-tonal-button variant="ghost" testId="settings-cancel-btn" (pressed)="cancelAndClose()">Cancel</app-tonal-button>

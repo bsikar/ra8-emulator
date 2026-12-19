@@ -6,7 +6,11 @@
   (drop)="onDrop($event)"
   (click)="closeShellMenus()"
 >
-  <app-top-bar [connectionOpen]="connectionPopoverOpen()" (toggleConnectionPopover)="toggleConnectionPopover()" />
+  <app-top-bar
+    [connectionOpen]="connectionPopoverOpen()"
+    [rightAuxSuppressed]="suppressRightAuxPanel()"
+    (toggleConnectionPopover)="toggleConnectionPopover()"
+  />
 
   <div class="wb-workspace">
     @if (!isMobileViewport()) {
@@ -148,7 +152,7 @@
           </button>
         }
         @if (canShowTargets()) {
-          <button type="button" role="menuitem" class="wb-more-item" (click)="navigateMobile('/connect')">
+          <button type="button" role="menuitem" class="wb-more-item" (click)="navigateMobile('/targets')">
             Targets
           </button>
         }

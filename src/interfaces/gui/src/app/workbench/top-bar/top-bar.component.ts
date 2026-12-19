@@ -42,6 +42,7 @@ export class TopBarComponent {
   protected readonly layout = inject(WorkbenchLayoutStore);
 
   public readonly connectionOpen = input<boolean>(false);
+  public readonly rightAuxSuppressed = input<boolean>(false);
   public readonly toggleConnectionPopover = output<void>();
 
   constructor() {
@@ -131,6 +132,11 @@ export class TopBarComponent {
   protected onTargetChipClick(event: Event): void {
     event.stopPropagation();
     if (this.loadedElfName() || this.rpc.isConnected()) {
+      if (this.connectionOpen()) {
+        this.toggleConnectionPopover.emit();
+        this.runConfigOpen.set(true);
+        return;
+      }
       this.runConfigOpen.update((v) => !v);
       return;
     }

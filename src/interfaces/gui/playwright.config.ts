@@ -1,7 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const PORT = 4319;
-const BASE_URL = `http://127.0.0.1:${PORT}`;
+const EXTERNAL_BASE_URL = process.env['RA8_E2E_BASE_URL']?.trim() || '';
+const BASE_URL = EXTERNAL_BASE_URL || `http://127.0.0.1:${PORT}`;
 
 export default defineConfig({
   testDir: './e2e',
@@ -22,10 +23,12 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  webServer: {
-    command: `npx ng serve --host 127.0.0.1 --port ${PORT}`,
-    url: BASE_URL,
-    reuseExistingServer: !process.env['CI'],
-    timeout: 120_000,
-  },
+  webServer: EXTERNAL_BASE_URL
+    ? undefined
+    : {
+        command: `npx ng serve --host 127.0.0.1 --port ${PORT}`,
+        url: BASE_URL,
+        reuseExistingServer: !process.env['CI'],
+        timeout: 120_000,
+      },
 });

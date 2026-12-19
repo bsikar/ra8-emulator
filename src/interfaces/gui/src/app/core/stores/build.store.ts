@@ -241,9 +241,9 @@ export class BuildStore implements OnDestroy {
     }
     try {
       const binPage = await client.workspaceList({ path: `${outPath}/bin`, offset: 0, limit: 64 });
-      const match = binPage.entries.find(
-        (e) => e.kind === 'file' && /\.(elf|axf|ra8app)$/i.test(e.name)
-      );
+      const match =
+        binPage.entries.find((e) => e.kind === 'file' && /\.(elf|axf|ra8app)$/i.test(e.name)) ??
+        binPage.entries.find((e) => e.kind === 'file' && !/\.(pdb|map|txt|json|md|o|a|lib|d)$/i.test(e.name));
       if (match) this.builtArtifactPath.set(`${outPath}/bin/${match.name}`);
     } catch (err) {
       void err;

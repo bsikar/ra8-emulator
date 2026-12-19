@@ -339,10 +339,5 @@ export class RewindStore implements OnDestroy {
     this.pendingForkPrompt.set(false);
     this.activeDiff.set(null);
     this.lastNavResult.set(null);
-    this.stagedBundlePreview.set(null);
-    this.stagedBundleBytes.set(null);
-    this.stagedBundleFileName.set(null);
-    this.stagedBundleSizeBytes.set(0);
-    this.stagedBundleError.set(null);
   }
 }

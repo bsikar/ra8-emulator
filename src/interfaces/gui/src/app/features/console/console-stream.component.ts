@@ -22,8 +22,9 @@ import {
   ConsoleStore,
 } from '../../core/stores/console.store';
 import { ExecutionStore } from '../../core/stores/execution.store';
-import { RecentElfStore } from '../../core/stores/recent-elf.store';
+import { RecentElfStore, readWorkspaceFileFully } from '../../core/stores/recent-elf.store';
 import { TargetsStore } from '../../core/stores/targets.store';
+import { WorkspaceStore } from '../../core/stores/workspace.store';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { formatHex32 } from '../../shared/utils/hex';
 import { decodeConsoleSegments, isCrashOrFaultLine } from './console-crash-decoder';
@@ -92,6 +93,7 @@ export class ConsoleStreamComponent {
   protected readonly board = inject(BoardStore);
   protected readonly build = inject(BuildStore);
   protected readonly targets = inject(TargetsStore);
+  private readonly workspace = inject(WorkspaceStore);
   protected readonly consoleStore = inject(ConsoleStore);
   protected readonly execution = inject(ExecutionStore);
   private readonly recentElf = inject(RecentElfStore);
@@ -224,7 +226,20 @@ export class ConsoleStreamComponent {
       await this.targets.flashWorkspaceReceipt(physical, wsPath, { reset: true, uart: true });
       return;
     }
-    await this.recentElf.reloadActiveElf();
+    if (this.recentElf.canReload()) {
+      await this.recentElf.reloadActiveElf();
+      return;
+    }
+    const builtPath = this.build.builtArtifactPath();
+    if (!builtPath) return;
+    const bytes = await readWorkspaceFileFully(this.workspace, builtPath);
+    if (!bytes) return;
+    const name = builtPath.split(/[\\/]/).pop() || builtPath;
+    if (await this.board.loadElfFile(name, bytes, Core.Cpu0)) {
+      await this.recentElf.recordLoadedElf({
+        fileName: name, core: Core.Cpu0, wsUrl: this.rpc.serverUrl(), handle: null, workspacePath: builtPath, bytes,
+      });
+    }
   }
 
   protected async onBuildFlashMonitor(): Promise<void> {

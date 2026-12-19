@@ -10,6 +10,7 @@ import {
   viewChild,
 } from '@angular/core';
 import type { Terminal } from '@xterm/xterm';
+import { ThemeService } from '../../core/services/theme.service';
 import { TerminalStore } from '../../core/stores/terminal.store';
 
 @Component({
@@ -109,6 +110,7 @@ import { TerminalStore } from '../../core/stores/terminal.store';
 })
 export class DrawerTerminalPanelComponent implements OnDestroy {
   protected readonly terminal = inject(TerminalStore);
+  private readonly theme = inject(ThemeService);
   private readonly xtermHost = viewChild<ElementRef<HTMLDivElement>>('xtermHost');
 
   protected readonly fallbackOutput = signal<string | null>(null);
@@ -122,6 +124,10 @@ export class DrawerTerminalPanelComponent implements OnDestroy {
       const tabId = this.terminal.activeTabId();
       const host = this.xtermHost()?.nativeElement ?? null;
       untracked(() => { void this.attachTerminal(tabId, host); });
+    });
+    effect(() => {
+      const resolved = this.theme.resolvedTheme();
+      if (this.term) this.term.options.theme = this.buildTerminalTheme(resolved);
     });
   }
 
@@ -164,7 +170,7 @@ export class DrawerTerminalPanelComponent implements OnDestroy {
         fontSize: 12,
         cursorBlink: true,
         convertEol: false,
-        theme: { background: '#11151d', foreground: '#dce3f0', cursor: '#b8c4d9' },
+        theme: this.buildTerminalTheme(this.theme.resolvedTheme()),
       });
       const fit = new FitAddon();
       term.loadAddon(fit);
@@ -206,6 +212,20 @@ export class DrawerTerminalPanelComponent implements OnDestroy {
         this.fallbackOutput.set(this.terminal.getBufferedText(tabId));
       });
     }
+  }
+
+  private buildTerminalTheme(resolved: 'dark' | 'light') {
+    const style = typeof getComputedStyle === 'function' && typeof document !== 'undefined'
+      ? getComputedStyle(document.documentElement)
+      : null;
+    const read = (name: string, fb: string) => style?.getPropertyValue(name).trim() || fb;
+    const isLight = resolved === 'light';
+    return {
+      background: read('--es-canvas', isLight ? '#f4f6fa' : '#10131a'),
+      foreground: read('--es-text-primary', isLight ? '#182030' : '#dce3f0'),
+      cursor: read('--es-signal-cursor', isLight ? '#2b5ca8' : '#b8c4d9'),
+      selectionBackground: read('--es-interactive', isLight ? '#d8e2f3' : '#2a3345'),
+    };
   }
 
   private detachTerminal(): void {

@@ -176,3 +176,15 @@ export async function auditEditorialSlateScreen(page: Page, contextLabel: string
   }
   expect(overlaps, `${contextLabel}: zero text bounding-box overlap`).toEqual([]);
 }
+
+export function attachPageErrorGuard(page: Page): { assertNoPageErrors: () => void } {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => {
+    errors.push(err.message || String(err));
+  });
+  return {
+    assertNoPageErrors: () => {
+      expect(errors, 'uncaught pageerror events').toEqual([]);
+    },
+  };
+}

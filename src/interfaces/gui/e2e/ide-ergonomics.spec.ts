@@ -16,7 +16,7 @@ async function seedWorkspaces(page: Page): Promise<void> {
       id: 'ws-ra8p1',
       name: 'RA8P1 Vision & Ethos-U55 HMI',
       path: '~/work/ra8p1-vision-hmi',
-      wsUrl: 'ws://127.0.0.1:4567',
+      wsUrl: 'ws://127.0.0.1:45991',
       pinned: true,
       lastOpenedIso: new Date(now - 8 * 60_000).toISOString(),
       targetModel: 'EK-RA8P1',
@@ -124,7 +124,7 @@ test.describe('IDE Ergonomics: Shift+Shift, Vim, and Web Worker Extensions', () 
     // Pressing Enter on a workspace result invokes SearchJumpHandlers.onWorkspace
     await page.keyboard.press('Enter');
     await expect(dialog).toBeHidden();
-    await expect(page.getByTestId('launch-error')).toContainText('ws://127.0.0.1:4567');
+    await expect(page.getByTestId('launch-error')).toContainText('ws://127.0.0.1:45991');
 
     await page.keyboard.press('Shift');
     await page.keyboard.press('Shift');
@@ -136,6 +136,7 @@ test.describe('IDE Ergonomics: Shift+Shift, Vim, and Web Worker Extensions', () 
     await page.keyboard.press('Enter');
     await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(/\/debug$/);
+    await expect(page.getByTestId('debug-tab-memory')).toHaveClass(/is-active/);
   });
 
   test('supports Vim modal navigation, marks, settings toggle, and :ex commands', async ({ page }) => {

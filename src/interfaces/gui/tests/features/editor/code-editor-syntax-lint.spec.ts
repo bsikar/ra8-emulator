@@ -41,13 +41,20 @@ describe('code-editor-syntax-lint', () => {
 
     const badComment = '/* open comment\nint x = 1;';
     expect(lintSourceSyntax(badComment, 'src/foo.c', 'C')[0]?.message).toBe("Unclosed '/*' comment");
+
+    const badChar = "const ch = 'a\n";
+    expect(lintSourceSyntax(badChar, 'src/foo.zig', 'Zig')[0]?.message).toBe('Unterminated character literal');
   });
 
-  it('validates JSON and skips plain text / markdown / assembly', () => {
+  it('validates JSON including multiline position mapping and skips plain text / markdown / assembly', () => {
     expect(lintSourceSyntax('{"ok": true}', 'config.json', 'JSON')).toEqual([]);
-    const badJson = lintSourceSyntax('{"ok": }', 'config.json', 'JSON');
+    const badJson = lintSourceSyntax('{\n  "ok": }\n', 'config.json', 'JSON');
     expect(badJson.length).toBe(1);
     expect(badJson[0]?.severity).toBe('error');
+    expect(badJson[0]?.line).toBe(2);
+
+    const missingComma = lintSourceSyntax('{\n  "ok": 1\n  "bad": 2\n}', 'config.json', 'JSON');
+    expect(missingComma[0]?.line).toBe(3);
 
     expect(lintSourceSyntax('((({{{', 'notes.md', 'Markdown')).toEqual([]);
     expect(lintSourceSyntax('((({{{', 'boot.s', 'Assembly')).toEqual([]);

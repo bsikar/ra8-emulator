@@ -247,54 +247,46 @@ export class WorkspaceEditorStore {
     const toPath = fromPath ? this.validateOrFail(rawTo) : null;
     if (!fromPath || !toPath) return null;
     if (fromPath === toPath) return toPath;
+    if (this.local.mode() === 'scratch' && !this.workspace.hasWorkspaceCap()) {
+      this.treeEntries.set(this.local.moveFile(fromPath, toPath));
+      this.applyMoveToState(fromPath, toPath); return toPath;
+    }
     const client = this.requireWorkspaceClient();
     if (!client) return null;
     try {
       await client.workspaceMoveEntry({ from: fromPath, to: toPath, overwrite });
-      this.tabs.update((list) => list.map((tab) => rewriteTabOnMove(tab, fromPath, toPath)));
-      const active = this.activeTabPath();
-      if (active && pathMatchesOrDescends(active, fromPath)) this.activeTabPath.set(rewriteMovedPath(active, fromPath, toPath));
-      const pending = this.pendingClosePath();
-      if (pending && pathMatchesOrDescends(pending, fromPath)) this.pendingClosePath.set(rewriteMovedPath(pending, fromPath, toPath));
-      this.expandedDirs.update((dirs) => rewriteExpandedDirsOnMove(dirs, fromPath, toPath));
-      await this.refreshTree();
+      this.applyMoveToState(fromPath, toPath); await this.refreshTree();
       this.rpc.pushToast(`Moved ${fromPath} to ${toPath}`);
       return toPath;
-    } catch (err) {
-      this.fileError.set(formatWorkspaceRpcError(err, toPath, 'move'));
-      return null;
-    }
+    } catch (err) { this.fileError.set(formatWorkspaceRpcError(err, toPath, 'move')); return null; }
   }
 
   public async deleteEntry(rawPath: string, recursive = true): Promise<boolean> {
     const path = this.validateOrFail(rawPath);
-    const client = path ? this.requireWorkspaceClient() : null;
-    if (!path || !client) return false;
+    if (!path) return false;
+    if (this.local.mode() === 'scratch' && !this.workspace.hasWorkspaceCap()) {
+      this.treeEntries.set(this.local.deleteFile(path));
+      this.applyDeleteToState(path); return true;
+    }
+    const client = this.requireWorkspaceClient();
+    if (!client) return false;
     try {
       if (!(await client.workspaceDeleteEntry({ path, recursive }))) return false;
-      const remaining = this.tabs().filter((tab) => !pathMatchesOrDescends(tab.path, path));
-      this.tabs.set(remaining);
-      const active = this.activeTabPath();
-      if (active && pathMatchesOrDescends(active, path)) this.activeTabPath.set(remaining[0]?.path ?? null);
-      const pending = this.pendingClosePath();
-      if (pending && pathMatchesOrDescends(pending, path)) this.pendingClosePath.set(null);
-      this.expandedDirs.update((dirs) => pruneExpandedDirsOnDelete(dirs, path));
-      await this.refreshTree();
+      this.applyDeleteToState(path); await this.refreshTree();
       this.rpc.pushToast(`Deleted ${path}`);
       return true;
-    } catch (err) {
-      this.fileError.set(formatWorkspaceRpcError(err, path));
-      return false;
-    }
+    } catch (err) { this.fileError.set(formatWorkspaceRpcError(err, path)); return false; }
   }
 
   public async runSearch(query = this.searchQuery()): Promise<WorkspaceSearchResult | null> {
     this.searchQuery.set(query);
     const trimmed = query.trim();
-    if (!trimmed) {
-      this.searchResult.set(null);
-      this.searchError.set(null);
-      return null;
+    if (!trimmed) { this.searchResult.set(null); this.searchError.set(null); return null; }
+    if (this.local.mode() === 'scratch' && !this.workspace.hasWorkspaceCap()) {
+      try {
+        const res = this.local.searchFiles(trimmed, { regex: this.searchRegex(), caseInsensitive: this.searchCaseInsensitive() });
+        this.searchResult.set(res); this.searchError.set(null); return res;
+      } catch (err) { this.searchError.set(String(err)); this.searchResult.set(null); return null; }
     }
     const client = this.rpc.activeClient;
     if (!client || !this.workspace.hasWorkspaceCap()) return null;
@@ -312,9 +304,26 @@ export class WorkspaceEditorStore {
       this.searchError.set(formatWorkspaceRpcError(err, trimmed));
       this.searchResult.set(null);
       return null;
-    } finally {
-      this.searchLoading.set(false);
-    }
+    } finally { this.searchLoading.set(false); }
+  }
+
+  private applyMoveToState(fromPath: string, toPath: string): void {
+    this.tabs.update((list) => list.map((tab) => rewriteTabOnMove(tab, fromPath, toPath)));
+    const active = this.activeTabPath();
+    if (active && pathMatchesOrDescends(active, fromPath)) this.activeTabPath.set(rewriteMovedPath(active, fromPath, toPath));
+    const pending = this.pendingClosePath();
+    if (pending && pathMatchesOrDescends(pending, fromPath)) this.pendingClosePath.set(rewriteMovedPath(pending, fromPath, toPath));
+    this.expandedDirs.update((dirs) => rewriteExpandedDirsOnMove(dirs, fromPath, toPath));
+  }
+
+  private applyDeleteToState(path: string): void {
+    const remaining = this.tabs().filter((tab) => !pathMatchesOrDescends(tab.path, path));
+    this.tabs.set(remaining);
+    const active = this.activeTabPath();
+    if (active && pathMatchesOrDescends(active, path)) this.activeTabPath.set(remaining[0]?.path ?? null);
+    const pending = this.pendingClosePath();
+    if (pending && pathMatchesOrDescends(pending, path)) this.pendingClosePath.set(null);
+    this.expandedDirs.update((dirs) => pruneExpandedDirsOnDelete(dirs, path));
   }
 
   private validateOrFail(rawPath: string): string | null {

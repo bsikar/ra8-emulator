@@ -132,6 +132,8 @@ export class ExtensionsSheetComponent {
     this.drawerError.set(null);
     const slug = toSlug(this.quickScriptName());
     const cmdId = `user.${slug}.run`;
+    const panelId = `${cmdId}.out`;
+    const body = this.quickScriptCode();
     const record = {
       id: `user.${slug}`,
       name: slug,
@@ -140,8 +142,23 @@ export class ExtensionsSheetComponent {
       version: '0.1.0',
       description: 'Saved from Quick Script runner.',
       activationEvents: ['onStartupFinished'],
-      contributes: { commands: [{ command: cmdId, title: `Run ${slug}`, category: 'Scripts' }], keybindings: [], panels: [] },
-      mainSource: `async function activate() {\n  await ra8.commands.registerCommand('${cmdId}', async () => {\n${this.quickScriptCode()}\n  });\n}\n`,
+      contributes: {
+        commands: [{ command: cmdId, title: `Run ${slug}`, category: 'Scripts' }],
+        keybindings: [],
+        panels: [{ id: panelId, title: 'Script Output', location: 'panel' }],
+      },
+      mainSource: [
+        'async function activate() {',
+        `  await ra8.commands.registerCommand('${cmdId}', async () => {`,
+        '    const result = await (async () => {',
+        body,
+        '    })();',
+        `    await ra8.views.postPanelState('${panelId}', { result: result ?? null });`,
+        `    await ra8.window.showInformationMessage('Ran ${slug}');`,
+        '    return result;',
+        '  });',
+        '}',
+      ].join('\n'),
     };
     const res = await this.extStore.installExtension(record, { enable: true });
     if (!res.ok) {

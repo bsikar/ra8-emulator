@@ -89,7 +89,7 @@ export function collectTextCandidates(deps: ShellBridgeDeps): SearchCandidate[] 
 
 function collectWorkspaceFileCandidates(deps: ShellBridgeDeps): SearchCandidate[] {
   const editor = deps.workspaceEditor;
-  if (!editor || !deps.workspace.hasWorkspaceCap()) return [];
+  if (!editor || !editor.hasAnyWorkspace()) return [];
   const out: SearchCandidate[] = [];
   for (const node of editor.treeEntries()) {
     if (node.kind === 'directory' || isHiddenToolPath(node.path)) continue;
@@ -140,9 +140,9 @@ function registerShellJumpHandlers(deps: ShellBridgeDeps): void {
   deps.searchEverywhere.registerJumpHandlers({
     onAddress: async (address) => {
       const debug = await resolveDebugStore(deps);
-      debug?.memoryAddress.set(address >>> 0);
-      if (debug && deps.rpc.isConnected()) {
-        await debug.readMemoryPage(address >>> 0);
+      if (debug) {
+        if (deps.rpc.isConnected() && deps.rpc.sessionLoaded()) debug.openMemoryAtAddress(address >>> 0);
+        else { debug.requestedInspectorTab.set('memory'); debug.memoryAddress.set(address >>> 0); }
       }
       deps.rpc.pushToast(`Jumped to ${formatHex32(address)}`);
       await deps.router.navigateByUrl('/debug');
@@ -257,7 +257,9 @@ export function registerShellExHandlers(deps: ShellBridgeDeps): () => void {
     }),
     deps.vim.registerExHandler('edit', async (cmd) => {
       if (cmd.kind !== 'edit') return false;
-      if (cmd.file && deps.workspace.hasWorkspaceCap()) await deps.router.navigate(['/editor'], { queryParams: { file: cmd.file } });
+      if (cmd.file && (deps.workspaceEditor?.hasAnyWorkspace() ?? deps.workspace.hasWorkspaceCap())) {
+        await deps.router.navigate(['/editor'], { queryParams: { file: cmd.file } });
+      }
       else if (cmd.file) deps.searchEverywhere.openSearch('files', cmd.file);
       else await deps.router.navigateByUrl(deps.workspace.hasWorkspaceCap() ? '/editor' : '/debug');
       return true;

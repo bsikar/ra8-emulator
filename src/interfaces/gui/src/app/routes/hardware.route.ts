@@ -105,7 +105,7 @@ export class HardwareRouteComponent {
       if (params.get('compose') === '1') this.composerOpen.set(true);
     });
     effect(() => {
-      if (this.rpc.isConnected()) void this.hil.refreshPartsAndPeripherals();
+      if (this.rpc.isConnected() && this.rpc.sessionLoaded()) void this.hil.refreshPartsAndPeripherals();
     });
   }
 

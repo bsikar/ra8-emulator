@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { type TargetEntry } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
+import { BuildStore } from '../core/stores/build.store';
 import { RecentElfStore } from '../core/stores/recent-elf.store';
 import { TargetsStore, targetKeyFor } from '../core/stores/targets.store';
 import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
@@ -18,7 +19,7 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
           <h1 class="targets-title">Target Probes &amp; Flash</h1>
           <p class="es-meta">Active run target: <strong class="mono">{{ targets.activeTargetLabel() }}</strong></p>
         </div>
-        <app-tonal-button testId="targets-refresh-btn" [disabled]="targets.loading()" (pressed)="targets.refresh()">
+        <app-tonal-button testId="targets-refresh-btn" [disabled]="!targets.hasTargetsCap() || targets.loading()" (pressed)="targets.refresh()">
           {{ targets.loading() ? 'Scanning...' : 'Refresh Probes' }}
         </app-tonal-button>
       </header>
@@ -30,12 +31,12 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
               <div class="card-name">Local Emulator</div>
               <div class="es-meta mono">deterministic in-process Cortex-M85</div>
             </div>
-            <span class="badge mono">{{ targets.selectedKey() === 'local' ? 'selected' : 'ready' }}</span>
+            <span class="badge mono" data-allow-11px>{{ targets.selectedKey() === 'local' ? 'selected' : 'ready' }}</span>
           </div>
           <div class="cap-row">
-            <span class="cap-pill">emulation</span>
-            <span class="cap-pill">rewind</span>
-            <span class="cap-pill">debug</span>
+            <span class="cap-pill" data-allow-11px>emulation</span>
+            <span class="cap-pill" data-allow-11px>rewind</span>
+            <span class="cap-pill" data-allow-11px>debug</span>
           </div>
           <div class="card-actions">
             <app-tonal-button testId="target-select-local-btn" (pressed)="targets.selectTarget('local')">
@@ -51,16 +52,16 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
                 <div class="card-name">{{ entry.target.vendor }} {{ entry.target.model }}</div>
                 <div class="es-meta mono">{{ entry.target.board_id }} · {{ entry.target.transport }}</div>
               </div>
-              <span class="badge mono" [class.is-reserved]="entry.reserved">
+              <span class="badge mono" data-allow-11px [class.is-reserved]="entry.reserved">
                 {{ entry.reserved ? 'reserved' : entry.target.connection }}
               </span>
             </div>
             <div class="es-meta mono">Probe: {{ entry.target.probe_id }} · Host: {{ entry.target.host_id }}</div>
             <div class="cap-row">
-              @if (entry.target.capabilities.flash) { <span class="cap-pill">flash</span> }
-              @if (entry.target.capabilities.hardware_debug) { <span class="cap-pill">hw-debug</span> }
-              @if (entry.target.capabilities.build) { <span class="cap-pill">build</span> }
-              @if (entry.target.capabilities.npu) { <span class="cap-pill">npu</span> }
+              @if (entry.target.capabilities.flash) { <span class="cap-pill" data-allow-11px>flash</span> }
+              @if (entry.target.capabilities.hardware_debug) { <span class="cap-pill" data-allow-11px>hw-debug</span> }
+              @if (entry.target.capabilities.build) { <span class="cap-pill" data-allow-11px>build</span> }
+              @if (entry.target.capabilities.npu) { <span class="cap-pill" data-allow-11px>npu</span> }
             </div>
             <div class="card-actions">
               <app-tonal-button (pressed)="targets.selectTarget(keyOf(entry))">Select</app-tonal-button>
@@ -154,8 +155,10 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
 export class TargetsRouteComponent implements OnInit {
   protected readonly targets = inject(TargetsStore);
   private readonly rpc = inject(RpcConnectionStore);
+  private readonly build = inject(BuildStore);
   private readonly recentElf = inject(RecentElfStore);
 
+  private receiptManuallyEdited = false;
   protected readonly receiptPath = signal<string>('');
   protected readonly uploadedBytes = signal<Uint8Array | null>(null);
   protected readonly resetAfter = signal<boolean>(true);
@@ -168,8 +171,17 @@ export class TargetsRouteComponent implements OnInit {
       (this.uploadedBytes() !== null || this.receiptPath().trim().length > 0)
   );
 
+  constructor() {
+    effect(() => {
+      const candidate = this.recentElf.activeSource()?.workspacePath || this.build.builtArtifactPath() || '';
+      if (!this.receiptManuallyEdited && candidate) {
+        this.receiptPath.set(candidate);
+      }
+    });
+  }
+
   public ngOnInit(): void {
-    const wsPath = this.recentElf.activeSource()?.workspacePath ?? '';
+    const wsPath = this.recentElf.activeSource()?.workspacePath || this.build.builtArtifactPath() || '';
     if (wsPath) this.receiptPath.set(wsPath);
     if (this.targets.hasTargetsCap()) void this.targets.refresh();
   }
@@ -179,6 +191,7 @@ export class TargetsRouteComponent implements OnInit {
   }
 
   protected onReceiptInput(event: Event): void {
+    this.receiptManuallyEdited = true;
     const target = event.target as HTMLInputElement | null;
     this.receiptPath.set(target?.value ?? '');
   }

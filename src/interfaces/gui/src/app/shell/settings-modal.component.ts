@@ -182,8 +182,15 @@ export class SettingsModalComponent {
     void this.router.navigateByUrl('/connect');
   }
 
+  protected resetAllDefaults(): void {
+    this.prefsStore.resetDefaults();
+    this.theme.setMode('dark');
+    this.prefsStore.applySchemeCssVars();
+  }
+
   protected saveAndClose(): void {
     this.initialSnapshot = null;
+    this.initialThemeMode = null;
     this.prefsStore.applySchemeCssVars();
     this.rpc.pushToast('Saved workbench preferences');
     this.closed.emit();

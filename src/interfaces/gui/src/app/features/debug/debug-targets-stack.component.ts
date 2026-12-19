@@ -176,7 +176,7 @@ import { boardHasNpu, buildCallStackEntries } from './debug-view';
               <span class="bp-dot is-off"></span>
             </button>
             <span class="mono ellipsis">{{ bp.label }}</span>
-            <button type="button" class="rm-btn" (click)="dropDisabledBreakpoint(bp)">×</button>
+            <button type="button" class="rm-btn" [disabled]="rpc.observeOnly()" (click)="dropDisabledBreakpoint(bp)">×</button>
           </div>
         }
         @for (wp of debug.watchpoints(); track wp.core + ':' + wp.id) {
@@ -302,9 +302,15 @@ export class DebugTargetsStackComponent {
       } else {
         await this.debug.addNamedBreakpoint(raw, core);
       }
-    } else if (addr !== null) {
+    } else {
+      const syms = this.debug.activeCore() === Core.Cpu1 ? this.board.cpu1ElfSymbols() : this.board.cpu0ElfSymbols();
+      const resolved = addr ?? (syms.find((s) => s.name === raw)?.address ?? null);
+      if (resolved === null) {
+        this.rpc.pushToast('Watchpoint requires a hex address or known symbol', 'fault');
+        return;
+      }
       const acc = this.wpAccess() === 'read' ? Access.Read : this.wpAccess() === 'access' ? Access.Access : Access.Write;
-      await this.debug.addWatchpoint(addr, this.wpSize(), acc, this.debug.activeCore());
+      await this.debug.addWatchpoint(resolved >>> 0, this.wpSize(), acc, this.debug.activeCore());
     }
     this.targetInput.set('');
     this.addOpen.set(false);

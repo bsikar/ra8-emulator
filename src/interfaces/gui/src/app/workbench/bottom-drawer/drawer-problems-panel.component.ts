@@ -1,27 +1,52 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { type BuildProblem } from '../../core/stores/build-diagnostics';
 import { BuildStore } from '../../core/stores/build.store';
 import { WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
+import { lintSourceSyntax } from '../../features/editor/code-editor/code-editor-syntax-lint';
+
+export function collectMergedProblems(
+  compilerProblems: readonly BuildProblem[],
+  editor: WorkspaceEditorStore
+): BuildProblem[] {
+  const taken = new Set(compilerProblems.map((p) => `${p.path}:${p.line}`));
+  const merged = [...compilerProblems];
+  for (const tab of editor.tabs()) {
+    if (tab.kind !== 'text') continue;
+    for (const marker of lintSourceSyntax(tab.content, tab.path, tab.language)) {
+      const key = `${tab.path}:${marker.line}`;
+      if (taken.has(key)) continue;
+      taken.add(key);
+      merged.push({
+        path: tab.path,
+        line: marker.line,
+        col: marker.col ?? 1,
+        severity: marker.severity,
+        message: marker.message,
+      });
+    }
+  }
+  return merged;
+}
 
 @Component({
   selector: 'app-drawer-problems-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="problems-panel" data-testid="drawer-problems-panel">
-      @if (build.problems().length === 0) {
+      @if (problems().length === 0) {
         <div class="problems-empty" data-testid="drawer-problems-empty">
           No compiler errors or warnings. Run a build to inspect structured diagnostics.
         </div>
       } @else {
         <div class="problems-summary mono" data-testid="drawer-problems-summary">
-          {{ build.errorCount() }} {{ build.errorCount() === 1 ? 'error' : 'errors' }} ·
-          {{ build.warningCount() }} {{ build.warningCount() === 1 ? 'warning' : 'warnings' }}@if (build.noteCount() > 0) {
-            · {{ build.noteCount() }} {{ build.noteCount() === 1 ? 'note' : 'notes' }}
+          {{ errorCount() }} {{ errorCount() === 1 ? 'error' : 'errors' }} ·
+          {{ warningCount() }} {{ warningCount() === 1 ? 'warning' : 'warnings' }}@if (noteCount() > 0) {
+            · {{ noteCount() }} {{ noteCount() === 1 ? 'note' : 'notes' }}
           }
         </div>
         <div class="problems-list" role="list">
-          @for (item of build.problems(); track item.path + ':' + item.line + ':' + item.col + ':' + item.severity + ':' + $index) {
+          @for (item of problems(); track item.path + ':' + item.line + ':' + item.col + ':' + item.severity + ':' + $index) {
             <button
               type="button"
               class="problem-row"
@@ -119,6 +144,11 @@ export class DrawerProblemsPanelComponent {
   protected readonly build = inject(BuildStore);
   private readonly editor = inject(WorkspaceEditorStore);
   private readonly router = inject(Router);
+
+  protected readonly problems = computed(() => collectMergedProblems(this.build.problems(), this.editor));
+  protected readonly errorCount = computed(() => this.problems().filter((p) => p.severity === 'error').length);
+  protected readonly warningCount = computed(() => this.problems().filter((p) => p.severity === 'warning').length);
+  protected readonly noteCount = computed(() => this.problems().filter((p) => p.severity === 'note').length);
 
   protected async openProblem(problem: BuildProblem): Promise<void> {
     await this.editor.openFile(problem.path);

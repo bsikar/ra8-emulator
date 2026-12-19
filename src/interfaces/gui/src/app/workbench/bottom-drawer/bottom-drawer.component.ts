@@ -11,6 +11,7 @@ import { CAP_BUILD, CAP_RECOVERY } from 'ra8-rpc-client';
 import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { BuildStore } from '../../core/stores/build.store';
 import { ConsoleStore } from '../../core/stores/console.store';
+import { WorkspaceEditorStore } from '../../core/stores/workspace-editor.store';
 import { type WatchTriggerAction } from '../../features/console/console-model';
 import { ConsoleSidebarComponent } from '../../features/console/console-sidebar.component';
 import { ConsoleStreamComponent } from '../../features/console/console-stream.component';
@@ -25,7 +26,7 @@ import {
 } from '../workbench-layout.store';
 import { BottomDrawerAutoOpenService } from './bottom-drawer-auto-open.service';
 import { DrawerBuildPanelComponent } from './drawer-build-panel.component';
-import { DrawerProblemsPanelComponent } from './drawer-problems-panel.component';
+import { DrawerProblemsPanelComponent, collectMergedProblems } from './drawer-problems-panel.component';
 import { DrawerRewindScrubberComponent } from './drawer-rewind-scrubber.component';
 import { DrawerTerminalPanelComponent } from './drawer-terminal-panel.component';
 
@@ -69,6 +70,7 @@ export class BottomDrawerComponent {
   protected readonly autoOpen = inject(BottomDrawerAutoOpenService);
   protected readonly consoleStore = inject(ConsoleStore);
   protected readonly build = inject(BuildStore);
+  private readonly editor = inject(WorkspaceEditorStore);
   protected readonly rpc = inject(RpcConnectionStore);
 
   private readonly tabButtons = viewChildren<ElementRef<HTMLButtonElement>>('tabBtn');
@@ -104,8 +106,10 @@ export class BottomDrawerComponent {
   );
 
   protected readonly consoleCount = computed(() => this.consoleStore.entries().length);
-  protected readonly problemCount = computed(
-    () => this.build.errorCount() + this.build.warningCount()
+  protected readonly problemCount = computed(() =>
+    collectMergedProblems(this.build.problems(), this.editor).filter(
+      (p) => p.severity === 'error' || p.severity === 'warning'
+    ).length
   );
 
   protected selectTab(tab: DrawerTab): void {

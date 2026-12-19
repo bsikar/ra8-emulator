@@ -110,6 +110,6 @@ export function activityForWorkbenchRoute(
   if (path.startsWith('/hardware')) return 'hardware';
   if (path.startsWith('/rewind')) return 'rewind';
   if (path.startsWith('/profile')) return 'profile';
-  if (path.startsWith('/connect')) return 'targets';
+  if (path.startsWith('/targets') || path.startsWith('/connect')) return 'targets';
   return null;
 }

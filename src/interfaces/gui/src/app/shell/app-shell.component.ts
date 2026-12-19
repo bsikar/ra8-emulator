@@ -133,7 +133,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
         connected: this.rpc.isConnected(), sessionLoaded: this.rpc.sessionLoaded(), observeOnly: this.rpc.observeOnly(),
         running: this.execution.isRunning(), canReload: this.recentElf.canReload(),
         hasDirtyEditorTab: Boolean(this.workspaceEditor.activeTab()?.dirty),
-        historySupported: this.rpc.hasCapability(CAP_RECOVERY), workspaceSupported: this.workspace.hasWorkspaceCap(),
+        historySupported: this.rpc.hasCapability(CAP_RECOVERY), workspaceSupported: this.workspaceEditor.hasAnyWorkspace(),
         artifactsSupported: this.rpc.hasCapability(CAP_ARTIFACTS),
       });
     });

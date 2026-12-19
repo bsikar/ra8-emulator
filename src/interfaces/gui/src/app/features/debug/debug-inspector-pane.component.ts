@@ -97,7 +97,7 @@ import {
           </button>
         </div>
 
-        @if (rpc.isConnected()) {
+        @if (rpc.isConnected() && rpc.sessionLoaded()) {
           @if (onlyChanged() && visibleRegRows().length === 0) {
             <p class="es-meta note">No registers changed on last step.</p>
           } @else {
@@ -137,7 +137,7 @@ import {
           </div>
           }
         } @else {
-          <p class="es-meta note">Connect a session to inspect registers.</p>
+          <p class="es-meta note">{{ rpc.isConnected() ? 'No firmware loaded — open or build an ELF to inspect registers.' : 'Connect a session to inspect registers.' }}</p>
         }
       } @else if (activeTab() === 'memory') {
         <app-debug-memory-pane />
@@ -149,6 +149,7 @@ import {
                 type="button"
                 class="grp-btn mono"
                 [class.is-active]="hil.selectedPeriphBlock() === blk"
+                [disabled]="!rpc.isConnected() || !rpc.sessionLoaded()"
                 (click)="hil.selectPeriphBlock(blk, debug.activeCore())"
               >
                 {{ blk }}

@@ -53,6 +53,16 @@ export function computeDiagnosticSpan(lineText: string, col?: number): { startOf
   return { startOff: first, endOff: last };
 }
 
+function offsetToLineCol(source: string, offset: number): { line: number; col: number } {
+  const clamped = Math.max(0, Math.min(source.length, offset));
+  let line = 1;
+  let col = 1;
+  for (let i = 0; i < clamped; i++) {
+    if (source[i] === '\n') { line += 1; col = 1; } else { col += 1; }
+  }
+  return { line, col };
+}
+
 function lintJson(source: string): CodeDiagnosticMarker[] {
   if (!source.trim()) return [];
   try {
@@ -60,10 +70,24 @@ function lintJson(source: string): CodeDiagnosticMarker[] {
     return [];
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const posMatch = /line\s+(\d+)(?:\s+column\s+(\d+))?/i.exec(message);
-    const line = posMatch?.[1] ? Math.max(1, Number.parseInt(posMatch[1], 10)) : 1;
-    const col = posMatch?.[2] ? Math.max(1, Number.parseInt(posMatch[2], 10)) : 1;
-    return [{ line, col, severity: 'error', message }];
+    const lineColMatch = /line\s+(\d+)(?:\s+column\s+(\d+))?/i.exec(message);
+    if (lineColMatch?.[1]) {
+      const line = Math.max(1, Number.parseInt(lineColMatch[1], 10));
+      const col = lineColMatch[2] ? Math.max(1, Number.parseInt(lineColMatch[2], 10)) : 1;
+      return [{ line, col, severity: 'error', message }];
+    }
+    const posMatch = /at\s+position\s+(\d+)/i.exec(message);
+    if (posMatch?.[1]) {
+      const { line, col } = offsetToLineCol(source, Number.parseInt(posMatch[1], 10));
+      return [{ line, col, severity: 'error', message }];
+    }
+    const emptyVal = /:\s*([}\],])/.exec(source);
+    if (emptyVal) {
+      const tokIdx = emptyVal.index + emptyVal[0].length - 1;
+      const { line, col } = offsetToLineCol(source, tokIdx);
+      return [{ line, col, severity: 'error', message }];
+    }
+    return [{ line: 1, col: 1, severity: 'error', message }];
   }
 }
 
@@ -127,8 +151,9 @@ function scanCodeSyntax(source: string, mode: 'zig' | 'c'): CodeDiagnosticMarker
     }
     if (ch === '"' || ch === "'") {
       const res = scanQuotedLiteral(source, i, col, ch);
-      if (ch === '"' && !res.closed) {
-        push({ line, col, severity: 'error', message: 'Unterminated string literal' });
+      if (!res.closed) {
+        const msg = ch === '"' ? 'Unterminated string literal' : 'Unterminated character literal';
+        push({ line, col, severity: 'error', message: msg });
       }
       i = res.nextIdx;
       col = res.nextCol;

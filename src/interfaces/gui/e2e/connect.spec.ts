@@ -141,6 +141,7 @@ test.describe('Connect Remote (/connect), Saved Hosts, Observe Mode, & Multi-Cli
     await page.getByTestId('connect-profile-name-input').fill('ci-runner-arm-02');
     await page.getByTestId('connect-auth-mode').selectOption('none');
     await page.getByTestId('connect-url-input').fill('ssh://build@10.0.4.18:4568');
+    await page.getByTestId('connect-ssh-local-port').fill('45992');
     await page.getByTestId('connect-save-ssh-btn').click();
     await page.getByTestId('connect-auth-toggle').click();
     await page.getByTestId('connect-ssh-toggle').click();
@@ -149,14 +150,14 @@ test.describe('Connect Remote (/connect), Saved Hosts, Observe Mode, & Multi-Cli
     await page.getByTestId('connect-url-input').fill(server.wsUrl);
     await page.getByTestId('connect-rescan-btn').click();
 
-    const liveRow = page.getByTestId('live-session-row-0');
+    const liveRow = page.locator('[data-testid^="live-session-row-"]', { hasText: server.wsUrl });
     await expect(liveRow).toBeVisible({ timeout: 10_000 });
     await expect(liveRow).toContainText(/Loopback · \d+\.\d ms/);
     await auditEditorialSlateScreen(page, 'connect-populated-live');
     await saveScreenshot(page, 'connect-remote-populated.png');
 
     // Attach via Observe button -> /debug in read-only mode
-    await page.getByTestId('live-session-observe-0').click();
+    await liveRow.getByRole('button', { name: 'Observe' }).click();
     await expect(page).toHaveURL(/\/debug$/, { timeout: 10_000 });
 
     const pcRow = page.locator('[data-reg="pc"]');

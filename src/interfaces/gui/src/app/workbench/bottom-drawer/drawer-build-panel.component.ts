@@ -59,6 +59,7 @@ import { WorkspaceStore } from '../../core/stores/workspace.store';
 
         <span
           class="status-pill mono"
+          data-allow-11px
           [class.is-ok]="build.status() === 'succeeded'"
           [class.is-fail]="build.status() === 'failed'"
           [class.is-live]="build.status() === 'building'"
