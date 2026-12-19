@@ -7,6 +7,7 @@ import { getCM } from '@replit/codemirror-vim';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { VimStore } from '../../../src/app/core/vim/vim.store';
 import { CodeEditorComponent } from '../../../src/app/features/editor/code-editor/code-editor.component';
+import type { CodeDiagnosticMarker } from '../../../src/app/features/editor/code-editor/code-editor-gutters';
 import { CommandModeStore } from '../../../src/app/shell/command-mode.store';
 
 @Component({
@@ -21,6 +22,7 @@ import { CommandModeStore } from '../../../src/app/shell/command-mode.store';
       [language]="language()"
       [readOnly]="readOnly()"
       [breakpointLines]="breakpointLines()"
+      [diagnostics]="diagnostics()"
       [pcLine]="pcLine()"
       [jumpToLine]="jumpToLine()"
       (contentChange)="onContent($event)"
@@ -38,6 +40,7 @@ class CodeEditorHostComponent {
   public readonly language = signal('C');
   public readonly readOnly = signal(false);
   public readonly breakpointLines = signal<number[]>([2]);
+  public readonly diagnostics = signal<CodeDiagnosticMarker[]>([]);
   public readonly pcLine = signal<number | null>(null);
   public readonly jumpToLine = signal<number | null>(null);
 
@@ -70,6 +73,21 @@ describe('CodeEditorComponent', () => {
     const { fixture, host, el } = mountHost();
 
     expect(el.querySelector('[data-testid="editor-code"]')?.getAttribute('contenteditable')).toBe('true');
+    const cmContent = el.querySelector('[data-testid="editor-code"]') as HTMLElement;
+    expect(cmContent.getAttribute('spellcheck')).toBe('false');
+    expect(cmContent.getAttribute('data-gramm')).toBe('false');
+    expect(cmContent.getAttribute('data-gramm_editor')).toBe('false');
+    expect(cmContent.getAttribute('data-enable-grammarly')).toBe('false');
+    expect(cmContent.getAttribute('data-lt-active')).toBe('false');
+    expect(cmContent.getAttribute('data-ms-editor')).toBe('false');
+
+    host.diagnostics.set([{ line: 2, col: 7, severity: 'error', message: 'unused local variable' }]);
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.cm-line')[1]?.classList.contains('cm-diag-error')).toBe(true);
+    expect(el.querySelector('.cm-diag-squiggle-error')).toBeTruthy();
+    expect(el.querySelector('.cm-diag-lens-error')?.textContent).toContain('unused local variable');
+    host.diagnostics.set([]);
+    fixture.detectChanges();
     expect(el.querySelectorAll('.cm-lineNumbers .cm-gutterElement').length).toBeGreaterThanOrEqual(4);
     expect(el.querySelectorAll('[data-bp-line="2"]').length).toBe(1);
     expect(el.querySelector('.cm-bp-marker[data-bp-line="2"].is-set')).toBeTruthy();

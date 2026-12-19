@@ -227,3 +227,12 @@ textarea::placeholder {
   border-top: 1px solid var(--es-divider);
   font-size: 12px;
 }
+
+/* Hide injected browser grammar/writing extension overlays inside code editors. */
+grammarly-extension,
+grammarly-desktop-integration,
+grammarly-popups,
+grammarly-mirror {
+  display: none !important;
+  pointer-events: none !important;
+}

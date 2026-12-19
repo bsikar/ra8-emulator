@@ -1,10 +1,57 @@
 import { type Extension, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
-import { Decoration, type DecorationSet, EditorView, GutterMarker, gutter } from '@codemirror/view';
+import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, gutter } from '@codemirror/view';
+import { computeDiagnosticSpan } from './code-editor-syntax-lint';
 
 export interface CodeDiagnosticMarker {
   line: number;
+  col?: number;
   severity: 'error' | 'warning' | 'note';
   message: string;
+}
+
+/** Content attributes disabling browser spellcheck and grammar extensions on code surfaces. */
+export function buildCodeContentAttributes(testId: string, ariaLabel: string): Record<string, string> {
+  return {
+    'data-testid': testId,
+    'aria-label': ariaLabel,
+    spellcheck: 'false',
+    autocorrect: 'off',
+    autocapitalize: 'off',
+    autocomplete: 'off',
+    translate: 'no',
+    'data-gramm': 'false',
+    'data-gramm_editor': 'false',
+    'data-enable-grammarly': 'false',
+    'data-lt-active': 'false',
+    'data-ms-editor': 'false',
+  };
+}
+
+class DiagnosticLensWidget extends WidgetType {
+  public constructor(
+    private readonly severity: 'error' | 'warning' | 'note',
+    private readonly message: string
+  ) {
+    super();
+  }
+
+  public override eq(other: WidgetType): boolean {
+    return (
+      other instanceof DiagnosticLensWidget &&
+      other.severity === this.severity &&
+      other.message === this.message
+    );
+  }
+
+  public override toDOM(): HTMLElement {
+    const span = document.createElement('span');
+    span.className = `cm-diag-lens cm-diag-lens-${this.severity}`;
+    const trimmed = this.message.trim();
+    const text = trimmed.length > 96 ? `${trimmed.slice(0, 95)}…` : trimmed;
+    span.textContent = ` — ${text}`;
+    span.setAttribute('aria-hidden', 'true');
+    return span;
+  }
 }
 
 export const setBreakpointsEffect = StateEffect.define<readonly number[]>();
@@ -87,12 +134,17 @@ export function createDiagnosticsExtension(): Extension {
   const decos = EditorView.decorations.compute([field], (state): DecorationSet => {
     const items = state.field(field);
     if (items.length === 0) return Decoration.none;
-    const byLine = new Map<number, { severity: 'error' | 'warning' | 'note'; msgs: string[] }>();
+    const byLine = new Map<number, { severity: 'error' | 'warning' | 'note'; col?: number; msgs: string[] }>();
     for (const item of items) {
       if (item.line < 1 || item.line > state.doc.lines) continue;
-      const cur = byLine.get(item.line) ?? { severity: 'note', msgs: [] };
-      if (item.severity === 'error') cur.severity = 'error';
-      else if (item.severity === 'warning' && cur.severity === 'note') cur.severity = 'warning';
+      const cur = byLine.get(item.line) ?? { severity: 'note', col: item.col, msgs: [] };
+      if (item.severity === 'error') {
+        if (cur.severity !== 'error') cur.col = item.col;
+        cur.severity = 'error';
+      } else if (item.severity === 'warning' && cur.severity === 'note') {
+        cur.severity = 'warning';
+        cur.col = item.col;
+      }
       cur.msgs.push(item.message);
       byLine.set(item.line, cur);
     }
@@ -100,14 +152,33 @@ export function createDiagnosticsExtension(): Extension {
     for (const lineNo of Array.from(byLine.keys()).sort((a, b) => a - b)) {
       const info = byLine.get(lineNo);
       if (!info) continue;
-      const from = state.doc.line(lineNo).from;
+      const lineObj = state.doc.line(lineNo);
       const cls =
         info.severity === 'error'
           ? 'cm-diag-error'
           : info.severity === 'warning'
             ? 'cm-diag-warning'
             : 'cm-diag-note';
-      builder.add(from, from, Decoration.line({ class: cls, attributes: { title: info.msgs.join('\n') } }));
+      const title = info.msgs.join('\n');
+      builder.add(lineObj.from, lineObj.from, Decoration.line({ class: cls, attributes: { title } }));
+      if (info.severity !== 'note') {
+        const span = computeDiagnosticSpan(lineObj.text, info.col);
+        if (span.endOff > span.startOff) {
+          const sqCls = info.severity === 'error' ? 'cm-diag-squiggle-error' : 'cm-diag-squiggle-warning';
+          builder.add(
+            lineObj.from + span.startOff,
+            lineObj.from + span.endOff,
+            Decoration.mark({ class: sqCls, attributes: { title } })
+          );
+        }
+      }
+      if (info.msgs[0]) {
+        builder.add(
+          lineObj.to,
+          lineObj.to,
+          Decoration.widget({ widget: new DiagnosticLensWidget(info.severity, info.msgs[0]), side: 1 })
+        );
+      }
     }
     return builder.finish();
   });

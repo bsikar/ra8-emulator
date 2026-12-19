@@ -21,6 +21,8 @@ import { SectionKickerComponent } from '../../shared/ui/section-kicker.component
 import { StatusDotComponent } from '../../shared/ui/status-dot.component';
 import { TonalButtonComponent } from '../../shared/ui/tonal-button.component';
 import { CodeEditorComponent } from './code-editor/code-editor.component';
+import type { CodeDiagnosticMarker } from './code-editor/code-editor-gutters';
+import { lintSourceSyntax } from './code-editor/code-editor-syntax-lint';
 
 @Component({
   selector: 'app-editor-surface',
@@ -160,7 +162,7 @@ import { CodeEditorComponent } from './code-editor/code-editor.component';
               [path]="tab.path"
               [language]="tab.language"
               [readOnly]="false"
-              [diagnostics]="build.problemsForPath(tab.path)"
+              [diagnostics]="activeDiagnostics()"
               [jumpToLine]="activeJumpLine()"
               [ariaLabel]="'Edit ' + tab.path"
               (contentChange)="editor.updateActiveContent($event)"
@@ -272,6 +274,16 @@ export class EditorSurfaceComponent {
     const tab = this.editor.activeTab();
     if (!tab || tab.kind !== 'text') return 1;
     return Math.max(1, tab.content.split('\n').length);
+  });
+
+  protected readonly activeDiagnostics = computed<readonly CodeDiagnosticMarker[]>(() => {
+    const tab = this.editor.activeTab();
+    if (!tab || tab.kind !== 'text') return [];
+    const compiler = this.build.problemsForPath(tab.path);
+    const live = lintSourceSyntax(tab.content, tab.path, tab.language);
+    if (compiler.length === 0) return live;
+    const taken = new Set(compiler.map((p) => p.line));
+    return [...compiler, ...live.filter((m) => !taken.has(m.line))];
   });
 
   protected readonly activeJumpLine = computed<number | null>(() => {

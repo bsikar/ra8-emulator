@@ -46,6 +46,34 @@ const EDITORIAL_SLATE_THEME_SPEC = {
   '.cm-line.cm-diag-note': {
     borderRight: '3px solid var(--es-border-strong, var(--es-border))',
   },
+  '.cm-diag-squiggle-error': {
+    textDecorationLine: 'underline',
+    textDecorationStyle: 'wavy',
+    textDecorationColor: 'var(--es-signal-fault)',
+    textUnderlineOffset: '2px',
+  },
+  '.cm-diag-squiggle-warning': {
+    textDecorationLine: 'underline',
+    textDecorationStyle: 'wavy',
+    textDecorationColor: 'var(--es-signal-warn)',
+    textUnderlineOffset: '2px',
+  },
+  '.cm-diag-lens': {
+    fontStyle: 'italic',
+    fontSize: '12px',
+    marginLeft: '12px',
+    pointerEvents: 'none',
+    opacity: '0.88',
+  },
+  '.cm-diag-lens-error': {
+    color: 'var(--es-signal-fault)',
+  },
+  '.cm-diag-lens-warning': {
+    color: 'var(--es-signal-warn)',
+  },
+  '.cm-diag-lens-note': {
+    color: 'var(--es-text-muted)',
+  },
   '&.cm-focused .cm-cursor, .cm-cursor': {
     borderLeftColor: 'var(--es-signal-cursor)',
     borderLeftWidth: '2px',

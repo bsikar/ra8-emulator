@@ -29,6 +29,7 @@ import { VimStore } from '../../../core/vim/vim.store';
 import { CommandModeStore } from '../../../shell/command-mode.store';
 import {
   type CodeDiagnosticMarker,
+  buildCodeContentAttributes,
   createDebugGutterExtensions,
   createDiagnosticsExtension,
   setBreakpointsEffect,
@@ -238,7 +239,7 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
       if (!view) return;
       view.dispatch({
         effects: this.contentAttrCompartment.reconfigure(
-          EditorView.contentAttributes.of({ 'data-testid': testId, 'aria-label': label })
+          EditorView.contentAttributes.of(buildCodeContentAttributes(testId, label))
         ),
       });
     });
@@ -258,7 +259,7 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
       this.readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
       this.vimCompartment.of(vimOn ? vim({ status: false }) : []),
       this.contentAttrCompartment.of(
-        EditorView.contentAttributes.of({ 'data-testid': this.codeTestId(), 'aria-label': this.ariaLabel() })
+        EditorView.contentAttributes.of(buildCodeContentAttributes(this.codeTestId(), this.ariaLabel()))
       ),
       createDebugGutterExtensions((line) => this.toggleBreakpoint.emit(line)),
       createDiagnosticsExtension(),
