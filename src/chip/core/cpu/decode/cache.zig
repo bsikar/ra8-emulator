@@ -1,11 +1,12 @@
-//! The decoded-instruction cache (RA8EMU-317).
+//! The decoded-instruction cache (RA8EMU-317, RA8EMU-1418).
 //!
-//! The decoder asks every group in ops/table.zig in turn, which is most of
-//! what a step costs once the interrupt poll is quiet. Firmware spends its
-//! time in loops, so the same addresses come round again and again: keep the
-//! last decode for each address in a direct-mapped table and reuse it while
-//! the fetched halfwords still match. The halfwords are fetched every step
-//! anyway, so code rewritten under the cache can never run a stale decode.
+//! `decode` walks the groups in order on every instruction, which is a few
+//! dozen comparisons each step. A program executes the same addresses over
+//! and over, so keeping the last decode of each slot turns almost every step
+//! into an index and a packed halfword check.
+//!
+//! Matching the packed halfwords as well as the address handles code copied
+//! into RAM over earlier code without needing an invalidation hook.
 const std = @import("std");
 
 const decode = @import("decode.zig");
@@ -18,8 +19,7 @@ pub const slots: usize = 4096;
 
 const Slot = struct {
     address: u32 = 0,
-    hw1: u16 = 0,
-    hw2: u16 = 0,
+    raw: u32 = 0,
     /// Null for a slot nothing has been decoded into.
     hit: ?decode.Hit = null,
 };
@@ -39,20 +39,31 @@ pub const DecodeCache = struct {
 
     /// `find` for a core with profile `core`. One cache serves one core, so
     /// the slots need not remember the profile they were filled under.
-    pub fn findFor(self: *DecodeCache, core: decode.profile.Profile, instr: Instr) ?decode.Hit {
+    pub inline fn findFor(self: *DecodeCache, core: decode.profile.Profile, instr: Instr) ?decode.Hit {
+        const packed_hw = packHalfwords(instr);
         const slot = &self.table[(instr.address >> 1) & (slots - 1)];
         if (slot.hit) |hit| {
-            if (slot.address == instr.address and slot.hw1 == instr.hw1 and slot.hw2 == instr.hw2) {
+            if (slot.address == instr.address and slot.raw == packed_hw) {
                 self.hits += 1;
                 return hit;
             }
         }
+        return self.miss(core, slot, instr, packed_hw);
+    }
+
+    fn miss(self: *DecodeCache, core: decode.profile.Profile, slot: *Slot, instr: Instr, packed_hw: u32) ?decode.Hit {
         self.misses += 1;
         const hit = decode.decodeFor(core, instr) orelse return null;
-        slot.* = .{ .address = instr.address, .hw1 = instr.hw1, .hw2 = instr.hw2, .hit = hit };
+        slot.* = .{ .address = instr.address, .raw = packed_hw, .hit = hit };
         return hit;
     }
+
+    inline fn packHalfwords(instr: Instr) u32 {
+        return @as(u32, instr.hw1) | (@as(u32, instr.hw2) << 16);
+    }
 };
+
+// --- tests ---
 
 const test_decode = chip_root.core.cpu.decode;
 
