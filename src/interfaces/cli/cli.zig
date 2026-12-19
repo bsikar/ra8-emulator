@@ -7,6 +7,7 @@ pub const card = @import("card/card.zig");
 const chip = @import("ra8_chip");
 const components = @import("ra8_components");
 pub const console_output = @import("console_output.zig");
+const coverage_cli = @import("coverage/root.zig");
 const cpu_choice = @import("ra8_chip").core.cpu.choice;
 pub const ctl = @import("ctl/ctl.zig");
 const glcdc_vsync = @import("ra8_chip").periph.glcdc.vsync;
@@ -28,16 +29,12 @@ const state_args = @import("state_args.zig");
 pub const usage = @import("usage.zig").text;
 const world_flags = @import("world_flags.zig");
 
-/// How many `--dump-sym` names one run will carry: the suite asks for at most
-/// two (progress and failure counters), so this is a little room above that.
+/// How many `--dump-sym` names one run will carry.
 pub const dump_limit: usize = 8;
-/// Instructions a run gets when nothing tells it when to stop. Long enough
-/// for an app to reach whatever it prints and short enough that a sweep of
-/// the whole corpus stays quick.
+/// Default instruction budget when nothing stops the run earlier.
 pub const budget: usize = 2_000_000;
 
-/// Ceiling when `--stop-sym` watches a counter: long enough for multi-tick
-/// corpus apps (blink_ra8p1 needs ~24M), bounded if the symbol never moves.
+/// Ceiling when `--stop-sym` watches a counter.
 const watched_budget: usize = 200_000_000;
 
 /// Instructions per modelled millisecond at 1 GHz, bounding `--ms` if SysTick
@@ -192,6 +189,7 @@ pub const Options = struct {
     ms: ?u64 = null,
     /// `--camera-source KIND[:ARG]`: where the CEU's pixels come from (RA8EMU-525).
     camera: host_api.camera.source_spec.Spec = .{},
+    coverage: coverage_cli.Options = .{},
 
     /// The names asked for, as a slice rather than the fixed array.
     pub fn dumps(self: *const Options) []const []const u8 {
@@ -316,8 +314,7 @@ fn parseRun(argv: []const []const u8) !Options {
     return options;
 }
 
-/// Parse the available one-shot CPU-load command through the ordinary run
-/// options, translating its shorter window flags.
+/// Parse one-shot CPU-load command flags.
 fn parseCtl(argv: []const []const u8) !Options {
     const args = try ctl.args.parse(argv);
     var options = try parseRun(args.slice());
@@ -326,12 +323,10 @@ fn parseCtl(argv: []const []const u8) !Options {
     return options;
 }
 
-/// The flags that inspect a run rather than shape the board, split out of
-/// `parse` to keep each chain inside the length gate. True when the flag was
-/// one of these and `index` has been walked past any value it took.
+/// Flags that inspect a run rather than shape the board.
 fn parseDebug(options: *Options, argv: []const []const u8, index: *usize) !bool {
     if (try args_api.parse(&options.frames, argv, index)) return true;
-    if (try state_args.parse(&options.state, argv, index)) return true;
+    if (try parseStateOrCoverage(options, argv, index)) return true;
     const flag = argv[index.*];
     if (std.mem.eql(u8, flag, "--cpu1")) {
         options.cpu1_path = try world_flags.next(argv, index);
@@ -389,7 +384,11 @@ fn parseDebug(options: *Options, argv: []const []const u8, index: *usize) !bool 
     return true;
 }
 
-/// `--report text` or `--report json`; anything else is refused.
+fn parseStateOrCoverage(options: *Options, argv: []const []const u8, index: *usize) !bool {
+    if (try state_args.parse(&options.state, argv, index)) return true;
+    return coverage_cli.parse(&options.coverage, argv, index);
+}
+
 fn reportForm(value: []const u8) !bool {
     if (std.mem.eql(u8, value, "json")) return true;
     if (std.mem.eql(u8, value, "text")) return false;

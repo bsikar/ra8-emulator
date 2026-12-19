@@ -203,4 +203,7 @@ pub const text =
     "  --ram-budget B     cap RAM-only Session history share in bytes\n" ++
     "  --no-blocks        the Zig core steps one instruction at a time instead\n" ++
     "                     of running formed blocks (the default; --blocks\n" ++
-    "                     is still accepted)\n";
+    "                     is still accepted)\n" ++
+    "  --coverage-lcov P  write LCOV .info structural coverage report to P\n" ++
+    "  --coverage-json P  write JSON coverage summary report to P\n" ++
+    "  --coverage-mcdc P  write DO-178C/IEC 61508 MC/DC report JSON to P\n";

@@ -12,6 +12,7 @@ pub const choice = @import("cpu/choice.zig");
 pub const cond = @import("cpu/cond.zig");
 pub const conformance = @import("cpu/conformance/all.zig");
 pub const cortex = @import("cpu/cortex.zig");
+pub const coverage = @import("cpu/coverage/root.zig");
 pub const cpu = @import("cpu/cpu.zig");
 pub const decode = @import("cpu/decode/decode.zig");
 pub const exception = @import("cpu/exception/all.zig");
@@ -45,6 +46,7 @@ test {
     _ = cond;
     _ = conformance;
     _ = cortex;
+    _ = coverage;
     _ = cpu;
     _ = decode;
     _ = exception;
