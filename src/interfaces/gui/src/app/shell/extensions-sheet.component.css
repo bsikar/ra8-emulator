@@ -9,7 +9,7 @@
   z-index: 73;
 }
 .ext-sheet {
-  width: min(760px, calc(100vw - 32px));
+  width: min(840px, calc(100vw - 32px));
   max-height: calc(100vh - 64px);
   background: var(--es-container);
   border: 1px solid var(--es-border);
@@ -27,6 +27,8 @@
   gap: 8px;
 }
 .head-left, .head-actions, .ext-actions, .preset-row { justify-content: flex-start; flex-wrap: wrap; }
+.head-left { flex-wrap: nowrap; min-width: 0; }
+.head-actions { justify-content: flex-end; flex-wrap: nowrap; flex-shrink: 0; }
 .tab-switch { display: inline-flex; gap: 4px; margin-left: 8px; }
 .tab-btn, .preset-btn {
   border: 1px solid var(--es-border);

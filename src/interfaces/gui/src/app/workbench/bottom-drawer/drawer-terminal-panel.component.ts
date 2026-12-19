@@ -151,10 +151,13 @@ export class DrawerTerminalPanelComponent implements OnDestroy {
     this.attachedTabId = tabId;
 
     try {
-      const [{ Terminal: XtermTerminal }, { FitAddon }] = await Promise.all([
+      const [xtermMod, fitMod] = await Promise.all([
         import('@xterm/xterm'),
         import('@xterm/addon-fit'),
       ]);
+      const XtermTerminal = xtermMod.Terminal ?? xtermMod.default?.Terminal;
+      const FitAddon = fitMod.FitAddon ?? fitMod.default?.FitAddon;
+      if (!XtermTerminal || !FitAddon) throw new Error('xterm runtime unavailable');
       if (this.attachedTabId !== tabId) return;
       const term = new XtermTerminal({
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
