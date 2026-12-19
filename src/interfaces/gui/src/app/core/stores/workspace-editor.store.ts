@@ -10,6 +10,7 @@ import {
   rewriteExpandedDirsOnMove, rewriteMovedPath, rewriteTabOnMove,
 } from '../../features/editor/workspace-tree-helpers';
 import { RpcConnectionStore } from '../rpc/rpc-connection.store';
+import { WorkbenchLayoutStore } from '../../workbench/workbench-layout.store';
 import { LocalWorkspaceService } from './local-workspace.service';
 import { WorkspaceStore } from './workspace.store';
 
@@ -19,6 +20,7 @@ export type { EditorElfSummary, EditorTab };
 export class WorkspaceEditorStore {
   private readonly rpc = inject(RpcConnectionStore);
   private readonly workspace = inject(WorkspaceStore);
+  private readonly layout = inject(WorkbenchLayoutStore);
   public readonly local = inject(LocalWorkspaceService);
   public readonly hasAnyWorkspace = computed<boolean>(() => this.workspace.hasWorkspaceCap() || this.local.mode() !== 'none');
 
@@ -65,13 +67,15 @@ export class WorkspaceEditorStore {
   public async openScratchWorkspace(): Promise<void> {
     const entries = this.local.openScratch(); this.treeEntries.set(entries); this.treeTruncated.set(false);
     this.expandedDirs.set(new Set(['src'])); this.fileError.set(null); this.tabs.set([]);
+    this.layout.sidebarOpen.set(true);
     await this.openFile('src/main.zig');
   }
   public async openLocalFolderWorkspace(): Promise<boolean> {
     try {
       const entries = await this.local.openLocalFolder(); if (!entries) return false;
       this.treeEntries.set(entries); this.treeTruncated.set(false); this.expandedDirs.set(new Set());
-      this.tabs.set([]); this.activeTabPath.set(null); this.fileError.set(null); return true;
+      this.tabs.set([]); this.activeTabPath.set(null); this.fileError.set(null);
+      this.layout.sidebarOpen.set(true); return true;
     } catch (err) { if ((err as Error)?.name !== 'AbortError') this.fileError.set(String(err)); return false; }
   }
   public async refreshTree(): Promise<WorkspaceTreeNode[]> {

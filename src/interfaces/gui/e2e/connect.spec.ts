@@ -165,7 +165,7 @@ test.describe('Connect Remote (/connect), Saved Hosts, Observe Mode, & Multi-Cli
     await expect(page.getByTestId('debug-observe-pill')).toContainText('OBSERVE');
     await expect(page.getByTestId('statusbar-observe-pill')).toHaveText('OBSERVE');
     await expect(page.getByTestId('debug-step-btn')).toBeDisabled();
-    await expect(page.getByTestId('debug-run-btn')).toBeDisabled();
+    await expect(page.getByTestId('topbar-run-toggle')).toBeDisabled();
     await auditEditorialSlateScreen(page, 'connect-observe-debug');
     await saveScreenshot(page, 'connect-observe-readonly.png');
 

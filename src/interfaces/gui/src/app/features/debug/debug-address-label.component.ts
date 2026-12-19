@@ -13,8 +13,8 @@ import { DebugLabelsStore } from '../../core/stores/debug-labels.store';
         <button type="submit" [disabled]="saving()">Save</button>
       </form>
     } @else if (!rpc.observeOnly()) {
-      <button type="button" [class.is-empty]="!name()" (click)="editing.set(true)" aria-label="Edit debugger label">
-        {{ name() || 'Label' }}
+      <button type="button" [class.is-empty]="!name()" (click)="editing.set(true)" aria-label="Edit debugger label" title="Add or edit label">
+        {{ name() || '+' }}
       </button>
     } @else if (name()) {
       <span>{{ name() }}</span>
@@ -30,7 +30,7 @@ import { DebugLabelsStore } from '../../core/stores/debug-labels.store';
       font-size: 12px;
     }
     button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-    button.is-empty { opacity: 0; border-color: transparent; background: transparent; }
+    button.is-empty { width: 18px; padding: 0; text-align: center; opacity: 0; border-color: transparent; background: transparent; }
     button.is-empty:hover, button.is-empty:focus-visible, :host-context(.es-code-line:hover) button.is-empty, :host-context(.es-code-line:focus-within) button.is-empty { opacity: 0.9; border-color: var(--es-border); background: var(--es-chrome); }
     input { width: 8rem; }
   `,

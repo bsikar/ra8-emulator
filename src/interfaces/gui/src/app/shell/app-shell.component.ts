@@ -98,15 +98,13 @@ export class AppShellComponent implements OnInit, OnDestroy {
   protected readonly isMobileViewport = computed(() => this.viewportWidth() < 768);
   protected readonly isTabletOverlayViewport = computed(() => this.viewportWidth() >= 768 && this.viewportWidth() < 1280);
   protected readonly isShortViewport = computed(() => this.viewportHeight() < 640);
-  protected readonly routeHasBoardPanel = computed(() => {
+  protected readonly suppressRightAuxPanel = computed(() => {
     const p = this.activePath().split('?')[0]?.split('#')[0] ?? '';
-    return (
-      (p === '/debug' && this.prefs.prefs().workbenchLayout !== 'debugger') ||
-      p === '/hardware' ||
-      (p === '/launch' && !this.rpc.isConnected())
-    );
+    const isRouteWithBoard = (p === '/debug' && this.prefs.prefs().workbenchLayout !== 'debugger') || p === '/hardware';
+    const isFullPageFlow = p === '/launch' || p === '/open' || p === '/connect' || p === '/workspace/new' || p === '/import';
+    return isRouteWithBoard || isFullPageFlow;
   });
-  protected readonly showRightAuxPanel = computed(() => this.layout.rightAuxOpen() && !this.routeHasBoardPanel());
+  protected readonly showRightAuxPanel = computed(() => this.layout.rightAuxOpen() && !this.suppressRightAuxPanel());
   protected readonly hasOverlayBackdrop = computed(
     () => !this.isMobileViewport() && this.isTabletOverlayViewport() && (this.layout.sidebarOpen() || this.showRightAuxPanel())
   );
@@ -300,6 +298,7 @@ export class AppShellComponent implements OnInit, OnDestroy {
     this.activePath.set(url || '/launch');
     const cleanPath = (url || '/launch').split('?')[0]?.split('#')[0] ?? '/launch';
     if (cleanPath === '/launch' && !this.workspace.hasWorkspaceCap()) this.layout.sidebarOpen.set(false);
+    else if (cleanPath === '/editor' && this.viewportWidth() >= 1280) this.layout.sidebarOpen.set(true);
     this.cmdMode.updateContext({ activePath: url });
     this.explorer.setRoutePath(url);
     this.layout.recordCenterRoute(url);

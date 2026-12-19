@@ -79,40 +79,51 @@ export function formatFaultModeRule(mode: FaultModeKey, param: string): string {
       </section>
 
       <section class="sec">
-        <details class="fault-disclosure" [open]="faultPanelOpen()" (toggle)="onFaultToggle($event)" data-testid="hardware-fault-accordion">
-          <summary class="fault-summary" data-testid="hardware-fault-toggle">
-            <app-section-kicker label="FAULT INJECTOR" />
+        <div class="fault-disclosure" data-testid="hardware-fault-accordion">
+          <button
+            type="button"
+            class="fault-summary"
+            [attr.aria-expanded]="faultPanelOpen()"
+            data-testid="hardware-fault-toggle"
+            (click)="faultPanelOpen.set(!faultPanelOpen())"
+          >
+            <span class="fault-summary-left">
+              <span class="fault-chevron mono" aria-hidden="true">{{ faultPanelOpen() ? '▾' : '▸' }}</span>
+              <app-section-kicker label="FAULT INJECTOR" />
+            </span>
             <span class="es-meta">Advanced Bus Faults</span>
-          </summary>
-          <div class="fault-body">
-            <div class="sec-head">
-              <span class="es-meta">Inject transient I2C/SPI/bus errors</span>
-              <button type="button" class="ghost-btn" data-testid="hardware-fault-clear-btn" [disabled]="!rpc.isConnected() || rpc.observeOnly()" (click)="clearFault()">Clear Fault</button>
+          </button>
+          @if (faultPanelOpen()) {
+            <div class="fault-body">
+              <div class="sec-head">
+                <span class="es-meta">Inject transient I2C/SPI/bus errors</span>
+                <button type="button" class="ghost-btn" data-testid="hardware-fault-clear-btn" [disabled]="!rpc.isConnected() || rpc.observeOnly()" (click)="clearFault()">Clear Fault</button>
+              </div>
+              <input type="text" class="es-input mono" data-testid="hardware-fault-part" [value]="faultPart()" (input)="onFaultPartInput($event)" placeholder="part@endpoint or @endpoint" />
+              <div class="chip-grid" role="group" aria-label="Fault injection modes">
+                @for (chip of faultChips; track chip.id) {
+                  <button
+                    type="button"
+                    class="chip-btn mono"
+                    [class.is-active]="selectedMode() === chip.id"
+                    [attr.data-testid]="'hardware-fault-chip-' + chip.id"
+                    (click)="selectMode(chip)"
+                  >
+                    {{ chip.label }}
+                  </button>
+                }
+              </div>
+              <div class="fault-apply-row">
+                @if (activeChipSpec().paramLabel; as pLabel) {
+                  <span class="es-meta">{{ pLabel }}:</span>
+                  <input type="text" class="es-input mono param-input" data-testid="hardware-fault-param" [value]="faultParam()" (input)="onFaultParamInput($event)" />
+                }
+                <input type="text" class="es-input mono rule-preview" data-testid="hardware-fault-rule" [value]="assembledRule()" (input)="onManualRuleInput($event)" aria-label="Fault rule" />
+                <button type="button" class="mini-btn is-primary" data-testid="hardware-fault-inject-btn" [disabled]="!rpc.isConnected() || rpc.observeOnly()" (click)="injectFault()">Apply Fault</button>
+              </div>
             </div>
-            <input type="text" class="es-input mono" data-testid="hardware-fault-part" [value]="faultPart()" (input)="onFaultPartInput($event)" placeholder="part@endpoint or @endpoint" />
-            <div class="chip-grid" role="group" aria-label="Fault injection modes">
-              @for (chip of faultChips; track chip.id) {
-                <button
-                  type="button"
-                  class="chip-btn mono"
-                  [class.is-active]="selectedMode() === chip.id"
-                  [attr.data-testid]="'hardware-fault-chip-' + chip.id"
-                  (click)="selectMode(chip)"
-                >
-                  {{ chip.label }}
-                </button>
-              }
-            </div>
-            <div class="fault-apply-row">
-              @if (activeChipSpec().paramLabel; as pLabel) {
-                <span class="es-meta">{{ pLabel }}:</span>
-                <input type="text" class="es-input mono param-input" data-testid="hardware-fault-param" [value]="faultParam()" (input)="onFaultParamInput($event)" />
-              }
-              <input type="text" class="es-input mono rule-preview" data-testid="hardware-fault-rule" [value]="assembledRule()" (input)="onManualRuleInput($event)" aria-label="Fault rule" />
-              <button type="button" class="mini-btn is-primary" data-testid="hardware-fault-inject-btn" [disabled]="!rpc.isConnected() || rpc.observeOnly()" (click)="injectFault()">Apply Fault</button>
-            </div>
-          </div>
-        </details>
+          }
+        </div>
       </section>
 
       <section class="sec">
@@ -165,7 +176,9 @@ export function formatFaultModeRule(mode: FaultModeKey, param: string): string {
       .param-input { max-width: 84px; }
       .rule-preview { max-width: 120px; }
       .fault-disclosure { display: flex; flex-direction: column; gap: 8px; }
-      .fault-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; }
+      .fault-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; border: 0; background: transparent; padding: 0; cursor: pointer; text-align: left; }
+      .fault-summary-left { display: inline-flex; align-items: center; gap: 6px; }
+      .fault-chevron { color: var(--es-text-muted); font-size: 12px; width: 10px; }
       .fault-body { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
       .evt-list { display: flex; flex-direction: column; gap: 4px; }
       .evt-row { font-size: 12px; color: var(--es-text-secondary); }
@@ -184,10 +197,6 @@ export class HardwareHilFaultsComponent {
   protected readonly faultParam = signal<string>('8');
   protected readonly manualRuleOverride = signal<string | null>(null);
   protected readonly faultPanelOpen = signal<boolean>(false);
-
-  protected onFaultToggle(event: Event): void {
-    this.faultPanelOpen.set((event.target as HTMLDetailsElement).open);
-  }
 
   protected readonly activeChipSpec = computed(
     () => FAULT_CHIPS.find((c) => c.id === this.selectedMode()) ?? FAULT_CHIPS[1]!

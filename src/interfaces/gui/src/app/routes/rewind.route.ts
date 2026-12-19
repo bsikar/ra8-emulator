@@ -52,8 +52,7 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
             <app-section-kicker label="EXECUTION BRANCHES" />
             <h2 class="rewind-empty-title">Time-Travel History Not Enabled</h2>
             <p class="es-meta rewind-empty-desc">
-              Start the native emulator daemon with <span class="mono">--history</span> to record deterministic checkpoints,
-              branch timelines, and state diffs.
+              Start the native emulator daemon with --history to record deterministic checkpoints, branch timelines, and state diffs.
             </p>
             <code class="rewind-cmd mono" data-testid="rewind-history-cmd">{{ historyCmd }}</code>
             <div class="rewind-empty-actions">

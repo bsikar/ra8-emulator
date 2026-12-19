@@ -14,17 +14,16 @@
         <option value="pipe">pipe</option>
         <option value="webcam">webcam</option>
       </select>
-      <input type="text" class="es-input mono" data-testid="hardware-camera-path" [value]="cameraArg()" (input)="onCameraArgInput($event)" placeholder="Path, WxH, or device (optional)" />
-      <label class="toggle-lbl">
-        <input type="checkbox" data-testid="hardware-camera-webcam" [checked]="allowWebcam()" (change)="onWebcamConsentToggle($event)" />
-        <span>Webcam Consent</span>
-      </label>
-      <button type="submit" class="mini-btn" data-testid="hardware-camera-apply" [disabled]="!rpc.isConnected() || rpc.observeOnly()">Apply</button>
+      <input type="text" class="es-input mono" data-testid="hardware-camera-path" [value]="cameraArg()" (input)="onCameraArgInput($event)" placeholder="Path, WxH, or device" />
+      <div class="sw-row">
+        <label class="toggle-lbl">
+          <input type="checkbox" data-testid="hardware-camera-webcam" [checked]="allowWebcam()" (change)="onWebcamConsentToggle($event)" />
+          <span>Webcam Consent</span>
+        </label>
+        <button type="submit" class="mini-btn" data-testid="hardware-camera-apply" [disabled]="!rpc.isConnected() || rpc.observeOnly()">Apply</button>
+        <button type="button" class="mini-btn" data-testid="hardware-rtc-refresh" [disabled]="!rpc.isConnected()" (click)="refreshRtc()">Read RTC</button>
+      </div>
     </form>
-
-    <div class="sw-row">
-      <button type="button" class="mini-btn" data-testid="hardware-rtc-refresh" [disabled]="!rpc.isConnected()" (click)="refreshRtc()">Read RTC</button>
-    </div>
 
     <div class="kv-row"><span>Silicon Target</span><span class="mono val-right">{{ siliconSummary() }}</span></div>
     <div class="kv-row"><span>External Memory</span><span class="mono val-right">{{ memorySummary() }}</span></div>

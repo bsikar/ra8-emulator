@@ -82,8 +82,10 @@ function routeCustodianMock(st: MockCustodianState, req: http.IncomingMessage, r
 async function startMockCustodian(boardId: string): Promise<MockCustodianHandle> {
   const st: MockCustodianState = { boardId, version: 1, generation: 0, phase: 'ready', activeLease: null };
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ra8-mock-custodian-'));
-  const helperPath = path.join(tempDir, 'neutral.sh');
-  fs.writeFileSync(helperPath, '#!/bin/sh\nprintf \'{"ok":true}\'\n', { mode: 0o755 });
+  const isWin = process.platform === 'win32';
+  const helperPath = path.join(tempDir, isWin ? 'neutral.cmd' : 'neutral.sh');
+  const helperBody = isWin ? '@echo off\r\necho {"ok":true}\r\n' : '#!/bin/sh\nprintf \'{"ok":true}\'\n';
+  fs.writeFileSync(helperPath, helperBody, { mode: 0o755 });
 
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];

@@ -40,7 +40,11 @@
     <div class="sb-head">
       <div class="sb-ws-info">
         <app-section-kicker label="WORKSPACE" />
-        @if (!editor.hasAnyWorkspace()) {
+        @if (editor.local.mode() !== 'none' && !workspace.hasWorkspaceCap()) {
+          <span class="sb-ws-name mono" data-testid="editor-local-mode-badge">
+            {{ editor.local.mode() === 'scratch' ? 'LOCAL SCRATCH' : 'LOCAL FOLDER' }}
+          </span>
+        } @else if (!workspace.hasWorkspaceCap()) {
           <span class="sb-ws-name mono" [title]="workspaceRoot()">{{ workspaceLabel() }}</span>
         }
       </div>
@@ -50,7 +54,7 @@
           class="sb-icon-btn"
           data-testid="editor-new-file-toggle"
           title="New File"
-          [disabled]="!workspace.hasWorkspaceCap()"
+          [disabled]="!workspace.hasWorkspaceCap() && editor.local.mode() !== 'scratch'"
           (click)="openDialog('new-file', activeTargetPath(), activeTargetKind())"
         >
           + File
@@ -77,6 +81,13 @@
         </button>
       </div>
     </div>
+
+    @if (editor.local.mode() !== 'none' && !workspace.hasWorkspaceCap()) {
+      <div class="sb-local-note es-meta" data-testid="editor-local-build-note">
+        <span>Connect --workspace for zig build.</span>
+        <button type="button" class="es-ghost-link" data-testid="editor-close-local-btn" (click)="editor.resetState()">Close</button>
+      </div>
+    }
 
     @if (workspace.hasWorkspaceCap()) {
       <nav class="sb-breadcrumbs mono" aria-label="Workspace path breadcrumbs" data-testid="explorer-breadcrumbs">

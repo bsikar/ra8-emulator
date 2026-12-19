@@ -11,6 +11,7 @@
 .sb-ws-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .sb-ws-name, .open-row-name, .tree-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-ws-name { color: var(--es-text-secondary); }
+.sb-local-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--es-divider); font-size: 12px; }
 .sb-head-actions, .sb-inline-form { display: flex; align-items: center; gap: 5px; }
 .sb-head-actions, .tree-glyph, .row-action-btn, .open-dirty-dot { flex-shrink: 0; }
 .sb-icon-btn { border: 1px solid var(--es-border); border-radius: var(--es-radius); background: var(--es-container); color: var(--es-text-secondary); font-size: 12px; padding: 2px 7px; height: 24px; cursor: pointer; white-space: nowrap; }

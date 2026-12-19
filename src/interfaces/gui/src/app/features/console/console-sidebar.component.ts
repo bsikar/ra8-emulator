@@ -25,15 +25,6 @@ import {
       <section class="sec">
         <div class="sec-head">
           <app-section-kicker label="SERIAL & PROBE LINK" />
-          <button
-            type="button"
-            class="mini-btn"
-            data-testid="console-reset-btn"
-            [disabled]="!rpc.isConnected() || rpc.observeOnly()"
-            (click)="resetImage()"
-          >
-            Reset Image
-          </button>
         </div>
         <div class="kv-row">
           <span>Session Link</span>
@@ -257,9 +248,5 @@ export class ConsoleSidebarComponent {
     const action = this.triggerAction();
     this.addRule.emit({ pattern, action, pauseOnMatch: action === 'alert_halt' });
     this.patternDraft.set('');
-  }
-
-  protected resetImage(): void {
-    void this.execution.resetImage();
   }
 }

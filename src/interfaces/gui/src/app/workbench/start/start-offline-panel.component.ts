@@ -44,10 +44,10 @@ import { OfflineElfBufferStore } from './offline-elf-buffer.store';
 
           <div class="offline-actions">
             @if (buffer.status() !== 'loading') {
-              <app-tonal-button testId="offline-elf-run-wasm-btn" (pressed)="runBufferedInWasm()">
+              <app-tonal-button testId="offline-elf-run-wasm-btn" [active]="true" (pressed)="runBufferedInWasm()">
                 Run in Browser (WASM)
               </app-tonal-button>
-              <app-tonal-button testId="offline-elf-retry-btn" (pressed)="buffer.retryNow()">
+              <app-tonal-button variant="ghost" testId="offline-elf-retry-btn" (pressed)="buffer.retryNow()">
                 Retry Now
               </app-tonal-button>
             }
