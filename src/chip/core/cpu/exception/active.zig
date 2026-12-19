@@ -7,6 +7,9 @@
 
 const std = @import("std");
 
+const latency = @import("latency.zig");
+const stack_pointers = @import("../stack_pointers.zig");
+
 /// One exception and the priority it runs at.
 pub const Entry = struct {
     number: u9,
@@ -25,6 +28,10 @@ pub const Active = struct {
 
     stack: [max]Entry = undefined,
     depth: usize = 0,
+    /// NVIC interrupt entry latency histogram and pending-cycle timestamps.
+    irq_latency: latency.Tracker = .{},
+    /// MSP/PSP lowest observed SP and high-water mark tracker.
+    stack_hwm: stack_pointers.HighWater = .{},
 
     pub fn full(self: *const Active) bool {
         return self.depth == max;
@@ -73,6 +80,8 @@ pub fn executionPriority(active: *const Active, primask: u32, basepri: u32, faul
     if (faultmask & 1 != 0) priority = -1;
     return priority;
 }
+
+// --- tests ---
 
 const test_active = @This();
 

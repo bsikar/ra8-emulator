@@ -12,6 +12,7 @@ const Board = @import("ra8_board").board.Board;
 const board_wiring = @import("ra8_board").wiring;
 const cli = @import("../cli.zig");
 const clocks = @import("ra8_chip").periph.clocks;
+const coverage_cli = @import("../coverage/root.zig");
 const eink_log = @import("../eink_log.zig");
 const elf = @import("ra8_board").image.elf;
 const file_ops = @import("ra8_session").file_ops;
@@ -88,15 +89,18 @@ pub fn run(
     defer audio.deinit();
     const budget = options.budgetFor(ends.stop != null);
     loop_open = true;
-    try loop.run(
-        BootWriter{ .output = out, .quiet = options.ctl_cpu_load },
+    var cov: coverage_cli.Capture = .{};
+    try runCore(
+        &cov,
+        &loop,
         out,
         io,
         memory,
         board,
         timebase,
         image,
-        loopOptions(options, budget),
+        options,
+        budget,
         vector_base,
         profile_table,
         until,
@@ -104,7 +108,7 @@ pub fn run(
         cpu1_identity,
         ends,
     );
-    return run_report.afterRun(
+    const exit_status = try run_report.afterRun(
         out,
         io,
         board,
@@ -118,6 +122,71 @@ pub fn run(
         &second_tracers,
         &eink_recorder,
         &audio,
+    );
+    if (options.coverage.wanted()) try coverage_cli.writeReports(
+        std.heap.page_allocator,
+        io,
+        image,
+        &cov.recorder,
+        &cov.mcdc,
+        options.coverage,
+    );
+    return exit_status;
+}
+
+fn runCore(
+    cov: *coverage_cli.Capture,
+    loop: *run_loop.Loop,
+    out: *std.Io.Writer,
+    io: std.Io,
+    memory: Guest,
+    board: *Board,
+    timebase: *clocks.Clocks,
+    image: elf.Image,
+    options: cli.Options,
+    budget: usize,
+    vector_base: u32,
+    profile_table: ?*profile.Table,
+    until: ?*Until,
+    cpu1: ?*second_core.zig.run.Driver,
+    cpu1_identity: ?[16]u8,
+    ends: Ends,
+) !void {
+    const boot_out = BootWriter{ .output = out, .quiet = options.ctl_cpu_load };
+    const loop_opts = loopOptions(options, budget);
+    if (options.coverage.wanted()) {
+        return coverage_cli.capture.runInstrumented(
+            cov,
+            loop,
+            boot_out,
+            io,
+            memory,
+            board,
+            timebase,
+            image,
+            loop_opts,
+            vector_base,
+            until,
+            cpu1,
+            cpu1_identity,
+            ends,
+        );
+    }
+    try loop.run(
+        boot_out,
+        out,
+        io,
+        memory,
+        board,
+        timebase,
+        image,
+        loop_opts,
+        vector_base,
+        profile_table,
+        until,
+        cpu1,
+        cpu1_identity,
+        ends,
     );
 }
 

@@ -12,49 +12,18 @@
 //! this model pretending to do inference. Ported from board_periph_npu.c on
 //! dev, with five things that model does not do.
 //!
-//! AN UNKNOWN OPCODE IS NOT A COPY. dev checks the marker, masks the opcode
-//! out of the first word, and then runs anything that is not add-constant
-//! down the copy path. So a stream carrying opcode 7 moves its bytes, sets
-//! cmd_end, raises the interrupt and lands in the report as a completed job
-//! named "unknown". That is the one thing the C file's own header promises
-//! it will not do. Here an opcode outside the two implemented ones is a
-//! parse fault: nothing moves, and it is counted.
-//!
-//! A FAULT RAISES THE INTERRUPT. dev sets STATUS.irq_raised on a fault and
-//! then returns without raising the event, so the status register says an
-//! interrupt was raised and no interrupt ever arrives. A driver that submits
-//! a bad stream and waits on the NPU line waits for the rest of the run.
-//! Here a fault raises the same event a completion does, because on silicon
-//! the interrupt is that status bit.
-//!
-//! THE COMMAND BIT IS SPENT. dev stores the CMD write into its shadow before
-//! acting on it, so NPU_CMD reads back with the run bit still set. The
-//! driver's own acknowledge, read CMD, set clear_irq, write it back, then
-//! kicks the job a second time from the bit it just read. Here CMD is a
-//! command register: it is acted on and never kept, and reads back zero.
-//!
-//! ID AND STATUS ARE THE CONTROLLER'S. dev takes stores anywhere in the
-//! window, NPU_ID and NPU_STATUS included, into the shadow its read path
-//! then ignores, so the store is swallowed without a word. Refused and
-//! counted here, the way this tree already treats CETCR, SRAMESR and INTS.
+//! Model invariants (corrected from legacy C stand-in):
+//! - Unknown opcodes raise a parse fault without moving bytes.
+//! - Faults raise the NPU interrupt just like job completions.
+//! - NPU_CMD is write-only/spent and reads back zero.
+//! - Stores to NPU_ID/NPU_STATUS/CONFIG/PROT/QREAD are refused and counted.
 //!
 //! NARROW ACCESSES KEEP THEIR SHAPE. dev's reg[off / 4] = value makes a
 //! halfword store to QBASE's low half wipe the high half of the address, and
 //! its read hands back the whole word whatever the access width was.
 //!
-//! A REFUSED ARENA DOES NOT UNDO THE BYTES THAT LANDED. The copy runs in
-//! bounded chunks, so an arena that walks off mapped memory partway through
-//! leaves everything before that address transformed and written, and the
-//! kick still faults with no cmd_end, which is right. What was wrong was the
-//! book-keeping: the chunks that landed were forgotten with the rest, so a
-//! run whose destination ended mid-job said nothing moved while a kilobyte
-//! of it sat in the arena. A short job now books what got through and is
-//! counted as its own kind, separately from the jobs that finished.
-//!
-//! MODEL RULES, stated rather than implied: execution is instantaneous, so
-//! STATUS.state never reads running and STATUS.reset never reads asserted;
-//! and a guest address is 32 bits here, so a BASEPn with anything in its
-//! high word is refused rather than truncated into a plausible pointer.
+//! A refused arena leaves written chunks booked as a short job; execution is
+//! instantaneous and guest addresses are 32-bit.
 const peek = @import("peek.zig");
 
 const std = @import("std");
@@ -64,9 +33,12 @@ const Bounded = @import("../../core/bounded.zig").Bounded;
 pub const cmd = @import("cmd.zig");
 const Guest = @import("../../core/cpu/memory/guest/guest.zig").Guest;
 const lanes = @import("../lanes.zig");
+pub const metrics_mod = @import("metrics.zig");
 const periph = @import("../registry.zig");
 pub const snapshot = @import("snapshot.zig");
 pub const vela = @import("vela/vela.zig");
+
+pub const Metrics = metrics_mod.Metrics;
 
 /// The window, from ra8_npu_regs.h on dev.
 pub const win_base: u32 = 0x4014_0000;
@@ -161,12 +133,18 @@ pub const Npu = struct {
     faked: u32 = 0,
     /// Kicks whose stream had no stand-in marker, run as Vela programs.
     vela: vela.hook.Counters = .{},
+    npu_active_cycles: u64 = 0,
+    npu_stall_cycles: u64 = 0,
     reads: u32 = 0,
     writes: u32 = 0,
     due_irq: bool = false,
 
     pub fn init() Npu {
         return .{};
+    }
+
+    pub fn metrics(self: *const Npu) Metrics {
+        return .{ .npu_active_cycles = self.npu_active_cycles, .npu_stall_cycles = self.npu_stall_cycles };
     }
 
     pub fn quiet(self: *const Npu) bool {
@@ -340,6 +318,8 @@ pub const Npu = struct {
         self.last_bytes = program.count;
         self.last_check = check;
         if (program.inPlace()) self.in_place +%= 1;
+        self.npu_active_cycles += metrics_mod.standInActive(program.count);
+        self.npu_stall_cycles += metrics_mod.standInStall(program.count, program.inPlace(), false);
         self.due_irq = true;
     }
 
@@ -351,7 +331,11 @@ pub const Npu = struct {
     fn cutShort(self: *Npu, moved: Moved) void {
         self.short_jobs +%= 1;
         self.short_bytes +%= moved.bytes;
-        self.fault(field.status_bus_error, &self.unreachable_memory);
+        self.npu_active_cycles += metrics_mod.standInActive(moved.bytes);
+        self.npu_stall_cycles += metrics_mod.standInStall(moved.bytes, false, true);
+        self.state = field.status_bus_error | field.status_irq;
+        self.unreachable_memory +%= 1;
+        self.due_irq = true;
     }
 
     /// A kick that produced no job: the fault bit, the interrupt, and the
@@ -360,6 +344,7 @@ pub const Npu = struct {
     fn fault(self: *Npu, bit: u32, counter: *u32) void {
         self.state = bit | field.status_irq;
         counter.* +%= 1;
+        self.npu_stall_cycles += 1;
         self.due_irq = true;
     }
 
@@ -393,6 +378,11 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 
 /// The address of one region's base-pointer pair, so a test or a later slice
 /// does not do the arithmetic itself.
+pub fn fromBlock(blk: periph.Block) ?*const Npu {
+    if (blk.readFn != readThunk) return null;
+    return @ptrCast(@alignCast(blk.context));
+}
+
 pub fn regionAddress(index: usize) u32 {
     return win_base + off.basep0 + @as(u32, @intCast(index)) * geometry.basep_stride;
 }
@@ -806,4 +796,35 @@ test {
     _ = cmd;
     _ = snapshot;
     _ = vela;
+}
+
+test "NPU tracks npu_active_cycles and npu_stall_cycles for stand-in jobs, faults, and fromBlock" {
+    const core = try store_memory.open();
+    defer store_memory.close(core);
+    var unit = npu.Npu.init();
+    unit.memory = core;
+
+    try std.testing.expectEqual(@as(u64, 0), unit.npu_active_cycles);
+    try std.testing.expectEqual(@as(u64, 0), unit.npu_stall_cycles);
+    try std.testing.expectEqual(&unit, npu.fromBlock(unit.block()).?);
+
+    // Run a 64-byte stand-in copy job (4 AXI beats active, 2 AXI stall cycles).
+    const program = npu.cmd.Command{ .op = .copy, .source = 0, .destination = 1, .count = 64, .addend = 0 };
+    const encoded = npu.cmd.encode(program);
+    for (encoded, 0..) |w, i| {
+        try core.writeWord(stream_at + @as(u32, @intCast(i)) * 4, w);
+    }
+    unit.write(npu.win_base + npu.off.qbase, 4, stream_at);
+    unit.write(npu.win_base + npu.off.qsize, 4, npu.cmd.header.bytes);
+    unit.write(npu.win_base + npu.regionAddress(0) - npu.win_base, 4, source_at);
+    unit.write(npu.win_base + npu.regionAddress(1) - npu.win_base, 4, source_at + 0x200);
+    unit.write(npu.win_base + npu.off.command, 4, npu.field.cmd_run);
+
+    const m = unit.metrics();
+    try std.testing.expectEqual(@as(u64, 4), m.npu_active_cycles);
+    try std.testing.expectEqual(@as(u64, 2), m.npu_stall_cycles);
+}
+
+test {
+    _ = metrics_mod;
 }

@@ -37,6 +37,18 @@ async function checkSessionControl(client) {
   assert.equal(rtc.year, 2026);
   assert.equal(rtc.month, 11);
 
+  const metrics = await client.getMetrics();
+  assert.equal(metrics.dmaTransfers, 42n);
+  assert.equal(metrics.npuActiveCycles, 7500n);
+  assert.equal(metrics.irqLatencyBuckets[2], 30n);
+  assert.equal(metrics.cpu0MspLowestSp, 0x2000_1c00);
+
+  const cov = await client.getCoverageSnapshot(Core.Cpu0);
+  assert.equal(cov.schema_version, 1);
+  assert.equal(cov.summary.line_pct, 100);
+  assert.equal(cov.files[0]?.path, "src/app.c");
+  assert.equal(await client.resetCoverage(Core.Cpu0), true);
+
   const queued = await client.advanceAsync(Core.Cpu0, 50_000n);
   assert.equal(queued.core, Core.Cpu0);
   assert.equal(queued.fromNs, 1000n);

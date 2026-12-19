@@ -10,6 +10,7 @@ export * from "./wire/session.js";
 export * from "./wire/debug.js";
 export * from "./wire/history.js";
 export * from "./wire/metrics.js";
+export * from "./wire/coverage.js";
 export * from "./wire/workspace.js";
 export * from "./wire/workspace-lifecycle.js";
 export * from "./wire/workspace-files.js";

@@ -75,6 +75,7 @@ pub fn build(b: *std.Build) void {
 
     debug_build.add(b);
     usbipAttach(b, target, optimize);
+    benchStep(b, target, optimize, libs);
     lint_build.add(b, @This());
 
     configureTests(
@@ -150,6 +151,28 @@ fn usbipAttach(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
     const usbip = b.addRunArtifact(b.addExecutable(.{ .name = "usbip_attach", .root_module = usbip_mod }));
     usbip.addPassthruArgs();
     b.step("usbip-attach", "Attach --usbip PORT and check it end to end: -- PORT").dependOn(&usbip.step);
+}
+
+/// tools/bench/main.zig measures CPU MIPS, real-time ratio, and BlockCache counters (RA8EMU-1417).
+fn benchStep(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    libs: modules_build.Libraries,
+) void {
+    const bench_mod = b.createModule(.{
+        .root_source_file = b.path("tools/bench/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "ra8_chip", .module = libs.chip },
+            .{ .name = "ra8_board", .module = libs.board },
+        },
+    });
+    const bench_exe = b.addExecutable(.{ .name = "ra8_bench", .root_module = bench_mod });
+    const run = b.addRunArtifact(bench_exe);
+    run.addPassthruArgs();
+    b.step("bench", "Run reproducible CPU, memory, and BlockCache benchmarks").dependOn(&run.step);
 }
 
 fn configureTests(

@@ -45,6 +45,7 @@ pub fn isReadOnlyMethod(id: u16) bool {
         0x01a1, // list_cores
         0x01a3, // session_status
         0x01a9, // rewind_viewport_query
+        0x01ab, // coverage_snapshot
         0x01c0, // custodian.overview
         => true,
         else => false,

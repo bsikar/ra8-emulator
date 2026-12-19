@@ -1,6 +1,13 @@
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
-import { Core, EventKind, type MetricsReport, type StackReport, type TraceEvent } from 'ra8-rpc-client';
+import {
+  Core,
+  EventKind,
+  type CoverageSnapshot,
+  type MetricsReport,
+  type StackReport,
+  type TraceEvent,
+} from 'ra8-rpc-client';
 import { type FlamegraphView, parseFoldedStacks } from '../../shared/utils/flamegraph';
 import { type StackMetrics, computeStackMetrics } from '../../shared/utils/stack-math';
 import { RpcConnectionStore, isExpectedRefusal } from '../rpc/rpc-connection.store';
@@ -46,6 +53,9 @@ export class ProfileStore implements OnDestroy {
   public readonly hostRssHistory = signal<number[]>([]);
   public readonly pacingRatio = signal<number | null>(null);
   public readonly profilingEnabled = signal<boolean>(true);
+  public readonly coverage = signal<CoverageSnapshot | null>(null);
+  public readonly coverageLoading = signal<boolean>(false);
+  public readonly coverageError = signal<string | null>(null);
 
   public readonly cpu0StackMetrics = computed<StackMetrics>(() => computeStackMetrics(this.cpu0Stack()));
   public readonly cpu1StackMetrics = computed<StackMetrics>(() => computeStackMetrics(this.cpu1Stack()));
@@ -165,6 +175,51 @@ export class ProfileStore implements OnDestroy {
     }
   }
 
+  public async refreshCoverage(core: Core = Core.Cpu0, silent = false): Promise<CoverageSnapshot | null> {
+    const client = this.rpc.activeClient;
+    if (!client || !this.rpc.sessionLoaded()) return null;
+    this.coverageLoading.set(true);
+    this.coverageError.set(null);
+    try {
+      const snap = await client.getCoverageSnapshot(core);
+      this.coverage.set(snap);
+      return snap;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isExpectedRefusal(err)) {
+        this.coverageError.set('Coverage tracking unavailable for this session.');
+      } else {
+        this.coverageError.set(msg);
+        if (!silent) this.rpc.reportError('Coverage snapshot unavailable', err);
+      }
+      return null;
+    } finally {
+      this.coverageLoading.set(false);
+    }
+  }
+
+  public async resetCoverage(core: Core = Core.Cpu0): Promise<boolean> {
+    const client = this.rpc.activeClient;
+    if (!client || !this.rpc.sessionLoaded() || this.rpc.observeOnly()) return false;
+    this.coverageLoading.set(true);
+    this.coverageError.set(null);
+    try {
+      const ok = await client.resetCoverage(core);
+      if (ok) {
+        this.rpc.pushToast('Coverage counters reset', 'neutral');
+        await this.refreshCoverage(core, true);
+      }
+      return ok;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.coverageError.set(msg);
+      this.rpc.reportError('Coverage reset failed', err);
+      return false;
+    } finally {
+      this.coverageLoading.set(false);
+    }
+  }
+
   public startMetricsPoll(intervalMs = 1000): void {
     this.stopMetricsPoll();
     this.metricsTimer = setInterval(() => {
@@ -188,6 +243,8 @@ export class ProfileStore implements OnDestroy {
     this.hostCpuHistory.set([]);
     this.hostRssHistory.set([]);
     this.pacingRatio.set(null);
+    this.coverage.set(null);
+    this.coverageError.set(null);
     this.lastVirtualNsSample = null;
     this.lastWallMsSample = null;
   }

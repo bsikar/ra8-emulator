@@ -23,10 +23,33 @@ const fixture = @import("test_ram.zig");
 /// Take the pending winner if it may preempt. True when one was taken.
 pub const Error = fault.Error;
 
+fn cycleNow(cpu: *const Cpu) u64 {
+    return cpu.slots + cpu.idle_cycles;
+}
+
+fn hushedAt(cpu: *Cpu, now_cycle: u64) bool {
+    const q = cpu.quiet orelse return false;
+    q.updateCycle(now_cycle);
+    return q.hushed and (q.clear or q.holds(key(cpu)));
+}
+
+fn recordSourceLatency(cpu: *Cpu, number: u9) void {
+    const ext_stamp = if (cpu.quiet) |q| q.takePendingCycle(number) else null;
+    _ = cpu.active.irq_latency.recordEntry(number, cycleNow(cpu), ext_stamp);
+}
+
+fn pollExternal(cpu: *Cpu, now_cycle: u64) Error!?active.Entry {
+    const from = cpu.source orelse return null;
+    const found = try from.winner(cpu.bus);
+    if (found) |ext| cpu.active.irq_latency.notePending(ext.number, now_cycle);
+    return found;
+}
+
 pub fn poll(cpu: *Cpu) Error!bool {
-    if (cpu.quiet) |q| if (q.hushed and (q.clear or q.holds(key(cpu)))) return false;
+    const now_cycle = cycleNow(cpu);
+    if (hushedAt(cpu, now_cycle)) return false;
     const now = key(cpu);
-    const external = if (cpu.source) |from| try from.winner(cpu.bus) else null;
+    const external = try pollExternal(cpu, now_cycle);
     const pending_fault = fault.pendingFor(cpu.bus, cpu.profile.prioMask());
     if (external == null and pending_fault == null) return hush(cpu, now, true);
     const split = prigroup(cpu.bus);
@@ -119,6 +142,7 @@ fn enterInternal(cpu: *Cpu, which: active.Entry, return_address: u32, origin: Or
         fault.clearPending(cpu.bus, which.number);
     }
     _ = cpu.active.push(which);
+    if (origin == .source) recordSourceLatency(cpu, which.number);
     if (origin != .pending_fault) {
         if (cpu.source) |from| try from.taken(cpu.bus, which.number);
     }
@@ -135,6 +159,7 @@ pub fn chain(cpu: *Cpu, which: active.Entry, lr: u32) Error!void {
     defer cpu.entering_non_secure = false;
     try entry.chain(cpu, which.number, lr);
     _ = cpu.active.push(which);
+    recordSourceLatency(cpu, which.number);
     if (cpu.source) |from| try from.taken(cpu.bus, which.number);
 }
 
@@ -150,6 +175,8 @@ pub fn left(cpu: *Cpu) bus.Error!void {
     const done = cpu.active.pop() orelse return;
     if (cpu.source) |from| try from.returned(cpu.bus, done.number);
 }
+
+// --- tests ---
 
 const Fake = Fake_mod.Fake;
 
@@ -356,4 +383,27 @@ test "taking an exception and returning from it both set the event register" {
     _ = cpu.run(1); // BX LR
     try std.testing.expect(!cpu.regs.handlerMode());
     try std.testing.expect(cpu.event);
+}
+
+test "dispatch records real IRQ entry latency histogram when masked IRQ becomes runnable" {
+    var ram: fixture.Ram = .{};
+    var fake: Fake = .{};
+    var cpu = try setup(&ram, &fake);
+    // Mask interrupts via PRIMASK=1 while PendSV is pended at cycle 10.
+    cpu.regs.primask = 1;
+    cpu.slots = 10;
+    fake.pending = .{ .number = pendsv, .priority = 0x80 };
+    try std.testing.expect(!try poll(&cpu));
+    try std.testing.expectEqual(@as(u64, 0), cpu.active.irq_latency.irq_count);
+
+    // 45 cycles elapse while masked, then interrupts are unmasked.
+    cpu.slots = 55;
+    cpu.regs.primask = 0;
+    try std.testing.expect(try poll(&cpu));
+
+    const snap = cpu.active.irq_latency.snapshot();
+    try std.testing.expectEqual(@as(u64, 1), snap.irq_count);
+    try std.testing.expectEqual(@as(u64, 45), snap.irq_max_latency_cycles);
+    // 45 cycles falls in bucket 3 (32..63).
+    try std.testing.expectEqual(@as(u64, 1), snap.buckets[3]);
 }

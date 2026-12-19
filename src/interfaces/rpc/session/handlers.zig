@@ -6,6 +6,7 @@ const artifact_service = @import("../artifacts/service.zig");
 const artifact_transfer = @import("../artifacts/transfer.zig");
 const board_lib = @import("ra8_board");
 const cores = @import("cores.zig");
+const coverage_handlers = @import("coverage_handlers.zig");
 const custodian_rpc = @import("../custodian.zig");
 const host = @import("ra8_host");
 const lifecycle = @import("lifecycle.zig");
@@ -27,6 +28,8 @@ const workspace_watch = @import("../workspace_watch.zig");
 
 /// The refusal codes live with the wire (RA8EMU-998): both ends agree on them.
 pub const app_codes = proto.app_codes;
+pub const coverage = coverage_handlers;
+pub const Coverage = coverage_handlers.Coverage;
 
 /// Writes the fitted parts as `MODEL@ENDPOINT` lines; sets a camera source.
 pub const Camera = struct {
@@ -179,6 +182,7 @@ pub const Context = struct {
     transport_epoch: u64 = 0, // epoch last reported on the transport topic
     transport_last_emit_ns: u64 = 0,
     nav: nav_hooks.Hooks = .{}, // application hooks of the navigation requests
+    coverage: ?Coverage = null,
 
     pub fn wants(self: *const Context, of: proto.Core, topic: proto.Topic) bool {
         return self.topics[@backingInt(of)] & bit(topic) != 0;

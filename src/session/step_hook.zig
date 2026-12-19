@@ -4,44 +4,90 @@
 //! the machine a run is driven by and how the last run ended, and routes the
 //! firmware's stores to the debug units (FPB, DWT, ITM, DCB). The Zig core
 //! feeds it through watch.bus.zig and zig.drive.zig.
+const std = @import("std");
+
 const breakpoint = @import("breakpoint.zig");
-
-/// Re-exported for tests/session/zig/drive_test.zig, for the same reason.
-/// Re-exported for tests/session/core_view_test.zig, for the same reason.
 pub const core_view = @import("core_view.zig");
-
-/// Re-exported for tests/session/cycle_count_test.zig; src/root.zig is full.
+pub const coverage = @import("coverage/root.zig");
+const cpu_coverage = @import("ra8_chip").core.cpu.coverage;
+const cpu_mod = @import("ra8_chip").core.cpu.cpu;
 pub const cycle_count = @import("cycle_count.zig");
-
-/// A debugger read split over peripheral windows (RA8EMU-948).
+const dcb = @import("ra8_chip").periph.dcb;
 pub const debug_read = @import("debug_read.zig");
+const dwt = @import("ra8_chip").periph.dwt;
 const fpb = @import("fpb.zig");
-
-/// One call stack for a sample, CFI first, else the frame records (RA8EMU-956).
-/// Stacks sampled every Nth retired instruction (RA8EMU-953).
-/// Re-exported for tests/session/zig/session_test.zig, for the same reason.
-/// Re-exported for tests/session/report_test.zig, for the same reason.
+const itm = @import("ra8_chip").periph.itm;
 pub const report = @import("report.zig");
-
-/// Tagged call-stack samples and their fold (RA8EMU-952).
-pub const stack = @import("stack/stack.zig");
-
-/// `--watch` matched through the stop machine's watch table (RA8EMU-58).
-/// Re-exported for tests/session/rtos/trace_test.zig (RA8EMU-222).
 pub const rtos = @import("rtos/rtos.zig");
+pub const stack = @import("stack/stack.zig");
 const stop_machine = @import("stop_machine.zig");
-
-/// Re-exported for tests/session/zig/script_test.zig, for the same reason.
-/// Re-exported for tests/session/watch/bus_test.zig, for the same reason.
 pub const watch = @import("watch/watch.zig");
-
-/// Re-exported for tests/session/zig/core_test.zig, for the same reason.
 pub const zig = @import("zig/zig.zig");
 
-/// `--trace-rtos`: the tracer and its report (RA8EMU-221).
-const dcb = @import("ra8_chip").periph.dcb;
-const dwt = @import("ra8_chip").periph.dwt;
-const itm = @import("ra8_chip").periph.itm;
+/// Optional structural coverage and MC/DC step hook wired beside `Driver`.
+/// Zero overhead when both pointers are null or disabled.
+pub const CoverageHook = struct {
+    recorder: ?*cpu_coverage.Recorder = null,
+    mcdc: ?*cpu_coverage.McdcTracker = null,
+
+    /// Attach optional coverage and MC/DC trackers.
+    pub fn attach(
+        self: *CoverageHook,
+        recorder: ?*cpu_coverage.Recorder,
+        mcdc: ?*cpu_coverage.McdcTracker,
+    ) void {
+        self.recorder = recorder;
+        self.mcdc = mcdc;
+    }
+
+    /// Detach coverage hooks, restoring the zero-overhead disabled path.
+    pub fn detach(self: *CoverageHook) void {
+        self.recorder = null;
+        self.mcdc = null;
+    }
+
+    /// Record a basic-block / PC execution when a recorder is attached.
+    pub inline fn recordBlock(self: *const CoverageHook, pc: u32) void {
+        const rec = self.recorder orelse return;
+        rec.recordBlock(pc);
+    }
+
+    /// Record a conditional branch edge when a recorder is attached.
+    pub inline fn recordBranch(self: *const CoverageHook, pc: u32, taken: bool) void {
+        const rec = self.recorder orelse return;
+        rec.recordBranch(pc, taken);
+    }
+
+    /// Record an MC/DC decision evaluation when an MC/DC tracker is attached.
+    pub inline fn recordConditionOutcome(
+        self: *const CoverageHook,
+        decision_id: u32,
+        cond_count: u8,
+        outcome_mask: u32,
+        decision_result: bool,
+    ) void {
+        const tracker = self.mcdc orelse return;
+        tracker.recordConditionOutcome(decision_id, cond_count, outcome_mask, decision_result);
+    }
+
+    /// Reset attached coverage and MC/DC tables.
+    pub fn reset(self: *const CoverageHook) void {
+        if (self.recorder) |rec| rec.reset();
+        if (self.mcdc) |tracker| tracker.reset();
+    }
+
+    /// Return a `RetireListener` feeding `recorder`, or null when disabled.
+    pub fn retireListener(self: *const CoverageHook) ?cpu_mod.RetireListener {
+        const rec = self.recorder orelse return null;
+        if (!rec.enabled) return null;
+        return .{ .context = rec, .instructionFn = coverageRetireThunk };
+    }
+};
+
+fn coverageRetireThunk(context: *anyopaque, address: u32) void {
+    const rec: *cpu_coverage.Recorder = @ptrCast(@alignCast(context));
+    rec.recordBlock(address);
+}
 
 /// The machine a run is driven by, and how the last run ended.
 pub const Driver = struct {
@@ -106,7 +152,42 @@ fn inside(address: u32, from: u32, span: u32) bool {
     return address >= from and address < from + span;
 }
 
+// --- tests ---
+
 test {
+    _ = coverage;
     _ = cycle_count;
     _ = debug_read;
+}
+
+test "CoverageHook is zero-overhead when detached and records when attached" {
+    var hook: CoverageHook = .{};
+    try std.testing.expectEqual(@as(?cpu_mod.RetireListener, null), hook.retireListener());
+    hook.recordBlock(0x0200_0008);
+    hook.recordBranch(0x0200_000C, true);
+    hook.recordConditionOutcome(1, 2, 0b11, true);
+
+    var rec: cpu_coverage.Recorder = .{};
+    var mcdc: cpu_coverage.McdcTracker = .{};
+    rec.enable();
+    mcdc.enable();
+    hook.attach(&rec, &mcdc);
+
+    const listener = hook.retireListener() orelse return error.TestUnexpectedResult;
+    listener.instruction(0x0200_0010);
+    hook.recordBranch(0x0200_0014, false);
+    hook.recordConditionOutcome(1, 2, 0b11, true);
+    hook.recordConditionOutcome(1, 2, 0b10, false);
+    hook.recordConditionOutcome(1, 2, 0b01, false);
+
+    try std.testing.expectEqual(@as(u64, 1), rec.blockCount(0x0200_0010));
+    try std.testing.expectEqual(@as(u64, 1), rec.branchCounts(0x0200_0014).?.not_taken);
+    try std.testing.expect(mcdc.verifyDecision(1).?.mcdc_covered);
+
+    hook.reset();
+    try std.testing.expectEqual(@as(usize, 0), rec.blocks_used);
+    try std.testing.expectEqual(@as(usize, 0), mcdc.decisions_used);
+
+    hook.detach();
+    try std.testing.expectEqual(@as(?cpu_mod.RetireListener, null), hook.retireListener());
 }

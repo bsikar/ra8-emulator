@@ -75,6 +75,22 @@ pub fn sampleHost(sampler: *const ra8_host.metrics.Sampler) HostTelemetry {
     };
 }
 
+fn mergeIrqLatency(
+    snap0: *const device_metrics.Snapshot,
+    snap1: *const device_metrics.Snapshot,
+) device_metrics.IrqLatency {
+    var out: device_metrics.IrqLatency = .{};
+    for ([_]*const device_metrics.Snapshot{ snap0, snap1 }) |snap| {
+        if (!snap.attached) continue;
+        out.irq_count += snap.irq_latency.irq_count;
+        out.irq_max_latency_cycles = @max(out.irq_max_latency_cycles, snap.irq_latency.irq_max_latency_cycles);
+        for (&out.buckets, snap.irq_latency.buckets) |*dst, src| {
+            dst.* += src;
+        }
+    }
+    return out;
+}
+
 fn createReport(
     sampler: *const ra8_host.metrics.Sampler,
     snap0: *const device_metrics.Snapshot,
@@ -85,6 +101,9 @@ fn createReport(
     const host = sampleHost(sampler);
     const c0 = sampleCore(snap0, w0);
     const c1 = sampleCore(snap1, w1);
+    const dma = if (snap0.attached) snap0.dma else if (snap1.attached) snap1.dma else device_metrics.DmaMetrics{};
+    const npu = if (snap0.attached) snap0.npu else if (snap1.attached) snap1.npu else device_metrics.NpuMetrics{};
+    const irq = mergeIrqLatency(snap0, snap1);
     return .{
         .host_cpu_percent = host.cpu_percent,
         .host_rss_mb = host.rss_mb,
@@ -97,6 +116,29 @@ fn createReport(
         .cpu1_pinned = c1.pinned,
         .cpu1_ram_used_bytes = c1.ram_used_bytes,
         .cpu1_ram_total_bytes = c1.ram_total_bytes,
+        .dma_transfers = dma.dma_transfers,
+        .dma_stall_cycles = dma.dma_stall_cycles,
+        .bus_contention_cycles = dma.bus_contention_cycles,
+        .irq_count = irq.irq_count,
+        .irq_max_latency_cycles = irq.irq_max_latency_cycles,
+        .irq_latency_bucket_0 = irq.buckets[0],
+        .irq_latency_bucket_1 = irq.buckets[1],
+        .irq_latency_bucket_2 = irq.buckets[2],
+        .irq_latency_bucket_3 = irq.buckets[3],
+        .irq_latency_bucket_4 = irq.buckets[4],
+        .irq_latency_bucket_5 = irq.buckets[5],
+        .irq_latency_bucket_6 = irq.buckets[6],
+        .irq_latency_bucket_7 = irq.buckets[7],
+        .npu_active_cycles = npu.npu_active_cycles,
+        .npu_stall_cycles = npu.npu_stall_cycles,
+        .cpu0_msp_lowest_sp = if (snap0.attached) snap0.msp.lowest else 0,
+        .cpu0_msp_max_used_bytes = if (snap0.attached) snap0.msp.max_used_bytes else 0,
+        .cpu0_psp_lowest_sp = if (snap0.attached) snap0.psp.lowest else 0,
+        .cpu0_psp_max_used_bytes = if (snap0.attached) snap0.psp.max_used_bytes else 0,
+        .cpu1_msp_lowest_sp = if (snap1.attached) snap1.msp.lowest else 0,
+        .cpu1_msp_max_used_bytes = if (snap1.attached) snap1.msp.max_used_bytes else 0,
+        .cpu1_psp_lowest_sp = if (snap1.attached) snap1.psp.lowest else 0,
+        .cpu1_psp_max_used_bytes = if (snap1.attached) snap1.psp.max_used_bytes else 0,
     };
 }
 
@@ -128,6 +170,8 @@ pub fn resetState() void {
     cpu1_window = .{};
 }
 
+// --- tests ---
+
 const server = session_server;
 const host_metrics = ra8_host.metrics;
 
@@ -148,9 +192,9 @@ test "MetricsReport wire layout and codec roundtrip" {
         .cpu1_ram_total_bytes = 2097152,
     };
 
-    var buf: [64]u8 = undefined;
+    var buf: [256]u8 = undefined;
     const encoded = try proto.encode(proto.MetricsReport, report, &buf);
-    try std.testing.expectEqual(@as(usize, 32), encoded.len);
+    try std.testing.expectEqual(proto.metrics_wire.metrics_report_bytes, encoded.len);
 
     const decoded = try proto.decode(proto.MetricsReport, encoded);
     try std.testing.expectEqual(report.host_cpu_percent, decoded.host_cpu_percent);
@@ -277,7 +321,7 @@ test "metrics RPC handler responds successfully on session harness" {
     );
     defer opened.deinit();
 
-    var scratch: [64]u8 = undefined;
+    var scratch: [256]u8 = undefined;
     var context: server.Context = .{ .session = opened.session(), .scratch = &scratch };
 
     @This().resetState();
@@ -293,7 +337,7 @@ test "metrics RPC handler responds successfully on session harness" {
     _ = report.host_threads;
 }
 
-test "MetricsReport boundary values wire roundtrip and exact 32 bytes size" {
+test "MetricsReport boundary values wire roundtrip and exact 184 bytes size" {
     const boundary_report: proto.MetricsReport = .{
         .host_cpu_percent = std.math.maxInt(u32),
         .host_rss_mb = 4096,
@@ -308,9 +352,9 @@ test "MetricsReport boundary values wire roundtrip and exact 32 bytes size" {
         .cpu1_ram_total_bytes = std.math.maxInt(u32),
     };
 
-    var buf: [64]u8 = undefined;
+    var buf: [256]u8 = undefined;
     const encoded = try proto.encode(proto.MetricsReport, boundary_report, &buf);
-    try std.testing.expectEqual(@as(usize, 32), encoded.len);
+    try std.testing.expectEqual(proto.metrics_wire.metrics_report_bytes, encoded.len);
 
     const decoded = try proto.decode(proto.MetricsReport, encoded);
     try std.testing.expectEqual(boundary_report.host_cpu_percent, decoded.host_cpu_percent);
@@ -327,7 +371,7 @@ test "MetricsReport boundary values wire roundtrip and exact 32 bytes size" {
 
     const zero_report: proto.MetricsReport = .{};
     const zero_encoded = try proto.encode(proto.MetricsReport, zero_report, &buf);
-    try std.testing.expectEqual(@as(usize, 32), zero_encoded.len);
+    try std.testing.expectEqual(proto.metrics_wire.metrics_report_bytes, zero_encoded.len);
     for (zero_encoded) |byte| {
         try std.testing.expectEqual(@as(u8, 0), byte);
     }
@@ -338,26 +382,27 @@ test "MetricsReport boundary values wire roundtrip and exact 32 bytes size" {
 
 test "MetricsReport codec strictly rejects under-read and over-read" {
     const valid: proto.MetricsReport = .{ .host_cpu_percent = 50, .cpu0_load_percent = 25 };
-    var buf: [64]u8 = undefined;
+    var buf: [256]u8 = undefined;
     const encoded = try proto.encode(proto.MetricsReport, valid, &buf);
-    try std.testing.expectEqual(@as(usize, 32), encoded.len);
+    try std.testing.expectEqual(proto.metrics_wire.metrics_report_bytes, encoded.len);
 
+    const wire_len = proto.metrics_wire.metrics_report_bytes;
     // Under-reads must fail with Truncated
     try std.testing.expectError(error.Truncated, proto.decode(proto.MetricsReport, encoded[0..0]));
     try std.testing.expectError(error.Truncated, proto.decode(proto.MetricsReport, encoded[0..1]));
-    try std.testing.expectError(error.Truncated, proto.decode(proto.MetricsReport, encoded[0..16]));
-    try std.testing.expectError(error.Truncated, proto.decode(proto.MetricsReport, encoded[0..31]));
+    try std.testing.expectError(error.Truncated, proto.decode(proto.MetricsReport, encoded[0..32]));
+    try std.testing.expectError(error.Truncated, proto.decode(proto.MetricsReport, encoded[0 .. wire_len - 1]));
 
     // Over-reads must fail with Trailing
-    var over_buf: [48]u8 = undefined;
-    @memcpy(over_buf[0..32], encoded);
-    @memset(over_buf[32..48], 0xFF);
-    try std.testing.expectError(error.Trailing, proto.decode(proto.MetricsReport, over_buf[0..33]));
-    try std.testing.expectError(error.Trailing, proto.decode(proto.MetricsReport, over_buf[0..40]));
-    try std.testing.expectError(error.Trailing, proto.decode(proto.MetricsReport, over_buf[0..48]));
+    var over_buf: [200]u8 = undefined;
+    @memcpy(over_buf[0..wire_len], encoded);
+    @memset(over_buf[wire_len..200], 0xFF);
+    try std.testing.expectError(error.Trailing, proto.decode(proto.MetricsReport, over_buf[0 .. wire_len + 1]));
+    try std.testing.expectError(error.Trailing, proto.decode(proto.MetricsReport, over_buf[0 .. wire_len + 8]));
+    try std.testing.expectError(error.Trailing, proto.decode(proto.MetricsReport, over_buf[0..200]));
 
     // Exact length must succeed
-    const ok = try proto.decode(proto.MetricsReport, encoded[0..32]);
+    const ok = try proto.decode(proto.MetricsReport, encoded[0..wire_len]);
     try std.testing.expectEqual(@as(u32, 50), ok.host_cpu_percent);
     try std.testing.expectEqual(@as(u8, 25), ok.cpu0_load_percent);
 }
@@ -370,11 +415,11 @@ test "rapid repeated RPC queries stress test (10,000 iterations)" {
     );
     defer opened.deinit();
 
-    var scratch: [64]u8 = undefined;
+    var scratch: [256]u8 = undefined;
     var context: server.Context = .{ .session = opened.session(), .scratch = &scratch };
     @This().resetState();
 
-    var encode_buf: [64]u8 = undefined;
+    var encode_buf: [256]u8 = undefined;
     var i: usize = 0;
     while (i < 10000) : (i += 1) {
         const outcome = @This().metrics(&context, .{ .core = .cpu0 });
@@ -383,7 +428,7 @@ test "rapid repeated RPC queries stress test (10,000 iterations)" {
             .err => return error.TestUnexpectedResult,
         };
         const wire_slice = try proto.encode(proto.MetricsReport, report, &encode_buf);
-        try std.testing.expectEqual(@as(usize, 32), wire_slice.len);
+        try std.testing.expectEqual(proto.metrics_wire.metrics_report_bytes, wire_slice.len);
         const decoded = try proto.decode(proto.MetricsReport, wire_slice);
         try std.testing.expectEqual(report.cpu0_ram_total_bytes, decoded.cpu0_ram_total_bytes);
     }
@@ -495,4 +540,62 @@ test "sampleHost stress: boundary CPU percent, 4GB RSS, and 1024 threads" {
     try std.testing.expectEqual(@as(u32, 800), host.cpu_percent);
     try std.testing.expectEqual(@as(u32, 4096), host.rss_mb);
     try std.testing.expectEqual(@as(u32, 1024), host.threads);
+}
+
+test "MetricsReport hardware profiling fields encode at exact byte offsets and round-trip" {
+    var sampler: host_metrics.Sampler = .{};
+    var s0: device_metrics.Snapshot = .{
+        .attached = true,
+        .active = 90,
+        .idle = 10,
+        .dma = .{ .dma_transfers = 11, .dma_stall_cycles = 22, .bus_contention_cycles = 33 },
+        .npu = .{ .npu_active_cycles = 440, .npu_stall_cycles = 55 },
+        .msp = .{ .lowest = 0x2200_1800, .max_used_bytes = 2048 },
+        .psp = .{ .lowest = 0x2200_2A00, .max_used_bytes = 512 },
+    };
+    s0.irq_latency = .{
+        .buckets = .{ 1, 2, 3, 4, 5, 6, 7, 8 },
+        .irq_count = 36,
+        .irq_max_latency_cycles = 777,
+    };
+    var s1: device_metrics.Snapshot = .{
+        .attached = true,
+        .active = 20,
+        .idle = 80,
+        .msp = .{ .lowest = 0x2200_3800, .max_used_bytes = 256 },
+        .psp = .{ .lowest = 0x2200_4400, .max_used_bytes = 128 },
+    };
+    s1.irq_latency = .{
+        .buckets = .{ 10, 0, 0, 0, 0, 0, 0, 1 },
+        .irq_count = 11,
+        .irq_max_latency_cycles = 900,
+    };
+    var w0: device_metrics.Window = .{};
+    var w1: device_metrics.Window = .{};
+
+    const report = createReport(&sampler, &s0, &w0, &s1, &w1);
+    var buf: [256]u8 = undefined;
+    const encoded = try proto.encode(proto.MetricsReport, report, &buf);
+    try std.testing.expectEqual(@as(usize, 184), encoded.len);
+
+    try std.testing.expectEqual(@as(u64, 11), std.mem.readInt(u64, encoded[32..40], .little));
+    try std.testing.expectEqual(@as(u64, 22), std.mem.readInt(u64, encoded[40..48], .little));
+    try std.testing.expectEqual(@as(u64, 33), std.mem.readInt(u64, encoded[48..56], .little));
+    try std.testing.expectEqual(@as(u64, 47), std.mem.readInt(u64, encoded[56..64], .little));
+    try std.testing.expectEqual(@as(u64, 900), std.mem.readInt(u64, encoded[64..72], .little));
+    try std.testing.expectEqual(@as(u64, 11), std.mem.readInt(u64, encoded[72..80], .little));
+    try std.testing.expectEqual(@as(u64, 9), std.mem.readInt(u64, encoded[128..136], .little));
+    try std.testing.expectEqual(@as(u64, 440), std.mem.readInt(u64, encoded[136..144], .little));
+    try std.testing.expectEqual(@as(u64, 55), std.mem.readInt(u64, encoded[144..152], .little));
+    try std.testing.expectEqual(@as(u32, 0x2200_1800), std.mem.readInt(u32, encoded[152..156], .little));
+    try std.testing.expectEqual(@as(u32, 2048), std.mem.readInt(u32, encoded[156..160], .little));
+    try std.testing.expectEqual(@as(u32, 0x2200_2A00), std.mem.readInt(u32, encoded[160..164], .little));
+    try std.testing.expectEqual(@as(u32, 512), std.mem.readInt(u32, encoded[164..168], .little));
+    try std.testing.expectEqual(@as(u32, 0x2200_3800), std.mem.readInt(u32, encoded[168..172], .little));
+    try std.testing.expectEqual(@as(u32, 256), std.mem.readInt(u32, encoded[172..176], .little));
+    try std.testing.expectEqual(@as(u32, 0x2200_4400), std.mem.readInt(u32, encoded[176..180], .little));
+    try std.testing.expectEqual(@as(u32, 128), std.mem.readInt(u32, encoded[180..184], .little));
+
+    const decoded = try proto.decode(proto.MetricsReport, encoded);
+    try std.testing.expectEqualDeep(report, decoded);
 }

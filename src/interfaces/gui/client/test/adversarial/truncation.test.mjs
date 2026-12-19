@@ -102,9 +102,9 @@ function registerPayloadTruncationTests(t) {
     assert.throws(() => decodeEvent(buf), /Truncated Event payload body/);
   });
 
-  t.test("decodeMetricsReport rejects truncated inputs (< 32 bytes)", () => {
-    for (const len of [0, 1, 10, 20, 31]) {
-      assert.throws(() => decodeMetricsReport(new Uint8Array(len)), /Truncated MetricsReport: requires 32 bytes/);
+  t.test("decodeMetricsReport rejects truncated inputs (< 32 bytes or 33..183 bytes)", () => {
+    for (const len of [0, 1, 10, 20, 31, 33, 64, 150, 183]) {
+      assert.throws(() => decodeMetricsReport(new Uint8Array(len)), /Truncated MetricsReport: requires 184 bytes/);
     }
   });
 

@@ -146,6 +146,60 @@ pub fn walk(address: u32, delta: i64) u32 {
     return @truncate(@as(u64, @bitCast(signed)));
 }
 
+/// Bus region classification for deterministic DMA contention and stall accounting.
+pub const BusRegion = enum { tcm, sram, mram, periph, external, other };
+
+/// Hardware counters accumulated for one DMA transfer request.
+pub const BusCost = struct {
+    dma_transfers: u64 = 0,
+    dma_stall_cycles: u64 = 0,
+    bus_contention_cycles: u64 = 0,
+};
+
+pub fn busRegion(address: u32) BusRegion {
+    if (address < 0x0200_0000) return .tcm;
+    if ((address >= 0x0200_0000 and address < 0x0400_0000) or
+        (address >= 0x1200_0000 and address < 0x1400_0000)) return .mram;
+    if (address >= 0x2000_0000 and address < 0x2200_0000) return .tcm;
+    if ((address >= 0x2200_0000 and address < 0x2400_0000) or
+        (address >= 0x3200_0000 and address < 0x3400_0000)) return .sram;
+    if (address >= 0x4000_0000 and address < 0x6000_0000) return .periph;
+    if (address >= 0x6000_0000 and address < 0xA000_0000) return .external;
+    return .other;
+}
+
+fn regionWait(region: BusRegion) u64 {
+    return switch (region) {
+        .tcm, .sram => 0,
+        .mram, .periph, .other => 1,
+        .external => 3,
+    };
+}
+
+/// Compute deterministic DMA transfer, stall, and bus contention cycles from
+/// source/destination regions, moved units, competing armed channels, and fault state.
+pub fn transferCost(src: u32, dst: u32, moved: u32, other_armed: u32, short: bool) BusCost {
+    if (moved == 0) {
+        if (!short) return .{};
+        return .{ .dma_transfers = 0, .dma_stall_cycles = 2, .bus_contention_cycles = 1 };
+    }
+    const units: u64 = moved;
+    const src_reg = busRegion(src);
+    const dst_reg = busRegion(dst);
+    const same_port = src_reg == dst_reg;
+    const contention = units * @as(u64, if (same_port) 2 else 1);
+    const wait_per_unit = regionWait(src_reg) + regionWait(dst_reg) +
+        @as(u64, if (same_port) 1 else 0) + @as(u64, other_armed);
+    const fault_stall: u64 = if (short) 2 else 0;
+    return .{
+        .dma_transfers = 1,
+        .dma_stall_cycles = units * wait_per_unit + fault_stall,
+        .bus_contention_cycles = contention,
+    };
+}
+
+// --- tests ---
+
 const xfer = @This();
 
 /// DMTMD for a given mode and width, the fields a driver actually sets.
@@ -264,4 +318,31 @@ test "walking an address takes a signed step and wraps like the register" {
     try std.testing.expectEqual(@as(u32, 0x2000_0004), xfer.walk(0x2000_0000, 4));
     try std.testing.expectEqual(@as(u32, 0x1FFF_FFFC), xfer.walk(0x2000_0000, -4));
     try std.testing.expectEqual(@as(u32, 0), xfer.walk(0xFFFF_FFFF, 1));
+}
+
+test "transferCost models region wait states, same-port contention, arbitration, and faults" {
+    const sram_a: u32 = 0x2200_0100;
+    const sram_b: u32 = 0x2200_0200;
+    const sdram_a: u32 = 0x6800_0000;
+    const periph_a: u32 = 0x4000_0000;
+
+    const same = xfer.transferCost(sram_a, sram_b, 8, 0, false);
+    try std.testing.expectEqual(@as(u64, 1), same.dma_transfers);
+    try std.testing.expectEqual(@as(u64, 16), same.bus_contention_cycles);
+    try std.testing.expectEqual(@as(u64, 8), same.dma_stall_cycles);
+
+    const contended = xfer.transferCost(sram_a, sram_b, 8, 2, false);
+    try std.testing.expectEqual(@as(u64, 24), contended.dma_stall_cycles);
+
+    const ext = xfer.transferCost(sram_a, sdram_a, 4, 0, false);
+    try std.testing.expectEqual(@as(u64, 4), ext.bus_contention_cycles);
+    try std.testing.expectEqual(@as(u64, 12), ext.dma_stall_cycles);
+
+    const periph_short = xfer.transferCost(sram_a, periph_a, 2, 0, true);
+    try std.testing.expectEqual(@as(u64, 4), periph_short.dma_stall_cycles);
+
+    const zero_ok = xfer.transferCost(sram_a, sram_b, 0, 0, false);
+    try std.testing.expectEqual(@as(u64, 0), zero_ok.dma_transfers);
+    try std.testing.expectEqual(@as(u64, 0), zero_ok.dma_stall_cycles);
+    try std.testing.expectEqual(@as(u64, 0), zero_ok.bus_contention_cycles);
 }

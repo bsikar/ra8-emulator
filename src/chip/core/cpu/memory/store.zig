@@ -35,6 +35,7 @@ pub const Store = struct {
     sram_ecc: ?sram_ecc.Hook = null,
     fanout: code_lines.Fanout = .{},
     lender: ?*Store = null,
+    tlb_epoch: u32 = 1,
 
     pub fn init(lender: ?*Store) Error!Store {
         return initFor(lender, if (lender) |first| first.map_desc else &memory_map.ra8);
@@ -103,6 +104,7 @@ pub const Store = struct {
         self.observer = null;
         self.sram_ecc = null;
         self.lender = null;
+        self.tlb_epoch +%= 1;
     }
 
     pub fn wipe(self: *Store) void {
@@ -110,7 +112,7 @@ pub const Store = struct {
         self.touched = .{ .sram_base = self.map_desc.sramBase(), .sdram_base = self.map_desc.sdramBase() };
         self.barrier(.wipe);
         for (self.pages, self.owned) |held, mine| {
-            if (mine) if (held) |bytes| @memset(bytes, 0);
+            if (mine and held != null) @memset(held.?, 0);
         }
         self.extra.deinit();
         self.notifyCodeRanges();
@@ -257,7 +259,6 @@ pub const Store = struct {
     pub fn write(self: *Store, initiator: Initiator, address: u32, bytes: []const u8) AccessError!void {
         return self.writeMode(initiator, address, bytes, true);
     }
-
     pub fn program(self: *Store, initiator: Initiator, address: u32, bytes: []const u8) AccessError!void {
         return self.writeMode(initiator, address, bytes, false);
     }
@@ -294,6 +295,7 @@ pub const Store = struct {
 
     pub fn rawWrite(self: *Store, address: u32, bytes: []const u8) AccessError!void {
         if (bytes.len == 0) return;
+        self.tlb_epoch +%= 1;
         self.touchesMut().invalidate();
         if (self.port) |*port| if (port.geometry.locate(address, bytes.len)) |hit| {
             switch (hit.kind) {
@@ -311,6 +313,7 @@ pub const Store = struct {
     }
 
     pub fn barrier(self: *Store, event: observer.Barrier) void {
+        self.tlb_epoch +%= 1;
         if (event == .snapshot_load) self.touchesMut().invalidate();
         if (self.trail()) |o| o.barrier(event);
     }
@@ -334,15 +337,12 @@ pub const Store = struct {
     pub fn fan(self: *const Store) *const code_lines.Fanout {
         return if (self.lender) |first| first.fan() else &self.fanout;
     }
-
     pub fn fanMut(self: *Store) *code_lines.Fanout {
         return if (self.lender) |first| first.fanMut() else &self.fanout;
     }
-
     pub fn trail(self: *const Store) ?*const observer.Observer {
         return if (self.lender) |first| first.trail() else self.observer;
     }
-
     pub fn sramEcc(self: *const Store) ?sram_ecc.Hook {
         return if (self.lender) |first| first.sramEcc() else self.sram_ecc;
     }

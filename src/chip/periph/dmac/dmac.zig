@@ -81,6 +81,12 @@ pub fn refusalName(reason: Refusal) []const u8 {
 
 pub const Due = Bounded(u16, channel_count);
 
+pub const Metrics = struct {
+    dma_transfers: u64 = 0,
+    dma_stall_cycles: u64 = 0,
+    bus_contention_cycles: u64 = 0,
+};
+
 /// A channel's two running counts, taken together so they can be put back as
 /// they stood.
 pub const Counts = struct {
@@ -175,6 +181,9 @@ pub const Dmac = struct {
     due: Due = Due{},
     refused: u32 = 0,
     last_refusal: ?Refusal = null,
+    dma_transfers: u64 = 0,
+    dma_stall_cycles: u64 = 0,
+    bus_contention_cycles: u64 = 0,
 
     pub fn init(bank: *const dma_bank.Bank) Dmac {
         return .{ .bank = bank };
@@ -182,6 +191,14 @@ pub const Dmac = struct {
 
     pub fn started(self: *const Dmac) bool {
         return self.bank.started();
+    }
+
+    pub fn metrics(self: *const Dmac) Metrics {
+        return .{
+            .dma_transfers = self.dma_transfers,
+            .dma_stall_cycles = self.dma_stall_cycles,
+            .bus_contention_cycles = self.bus_contention_cycles,
+        };
     }
 
     pub fn quiet(self: *const Dmac) bool {
@@ -234,12 +251,22 @@ pub const Dmac = struct {
     fn transfer(self: *Dmac, index: usize, shape: xfer.Plan) bool {
         const channel = &self.channels[index];
         const saved = channel.latched();
+        const start_src = channel.dmsar;
+        const start_dst = channel.dmdar;
         const units = @min(channel.spend(shape), max_units);
         const moved = self.copy(channel, shape, units);
         channel.requests +%= 1;
         channel.units += moved;
         channel.bytes += moved * shape.unit();
         const short = moved != units;
+        var other_armed: u32 = 0;
+        for (&self.channels, 0..) |*ch, idx| {
+            if (idx != index and ch.armed()) other_armed += 1;
+        }
+        const cost = xfer.transferCost(start_src, start_dst, moved, other_armed, short);
+        self.dma_transfers += cost.dma_transfers;
+        self.dma_stall_cycles += cost.dma_stall_cycles;
+        self.bus_contention_cycles += cost.bus_contention_cycles;
         if (short) {
             channel.faults +%= 1;
             channel.relatch(saved);
@@ -331,6 +358,12 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Dmac = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+/// Recover the owning Dmac from a peripheral registry block if it matches.
+pub fn fromBlock(blk: periph.Block) ?*const Dmac {
+    if (blk.readFn != readThunk) return null;
+    return @ptrCast(@alignCast(blk.context));
 }
 
 /// The base address of one channel's registers.
@@ -742,4 +775,37 @@ test "a request nothing refuses still ends the transfer as it did" {
 test {
     _ = regs;
     _ = xfer;
+}
+
+test "DMAC records real dma_transfers, dma_stall_cycles, and bus_contention_cycles" {
+    var bank = test_dma_bank.Bank{};
+    bank.write(test_dma_bank.win_base, 1, 1);
+    var unit = dmac.Dmac.init(&bank);
+    const core = try store_memory.open();
+    defer store_memory.close(core);
+    unit.memory = core;
+
+    try std.testing.expectEqual(@as(u64, 0), unit.dma_transfers);
+    try std.testing.expectEqual(@as(u64, 0), unit.dma_stall_cycles);
+    try std.testing.expectEqual(@as(u64, 0), unit.bus_contention_cycles);
+
+    // Arm channel 1 as a competing channel to exercise arbitration stalls.
+    unit.write(dmac.channelAddress(1) + dmac.off.dmcnt, 1, dmac.field.dte);
+
+    // Program channel 0 for a 4-byte block copy within SRAM.
+    try core.writeWord(source_at, 0x1122_3344);
+    unit.write(test_at(dmac.off.dmsar), 4, source_at);
+    unit.write(test_at(dmac.off.dmdar), 4, source_at + 0x40);
+    unit.write(test_at(dmac.off.dmcra), 4, (4 << xfer.count.high_shift) | 4);
+    unit.write(test_at(dmac.off.dmcrb), 4, 1);
+    unit.write(test_at(dmac.off.dmtmd), 2, 2 << xfer.field.md_shift);
+    unit.write(test_at(dmac.off.dmamd), 2, (2 << xfer.field.sm_shift) | (2 << xfer.field.dm_shift));
+    unit.write(test_at(dmac.off.dmcnt), 1, dmac.field.dte);
+    unit.write(test_at(dmac.off.dmreq), 1, dmac.field.swreq);
+
+    const m = unit.metrics();
+    try std.testing.expectEqual(@as(u64, 1), m.dma_transfers);
+    try std.testing.expectEqual(@as(u64, 8), m.bus_contention_cycles);
+    try std.testing.expectEqual(@as(u64, 8), m.dma_stall_cycles);
+    try std.testing.expectEqual(&unit, dmac.fromBlock(unit.block()).?);
 }

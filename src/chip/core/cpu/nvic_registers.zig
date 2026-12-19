@@ -5,6 +5,7 @@ const std = @import("std");
 
 const alias = @import("../../periph/scs_alias.zig");
 const bus = @import("bus.zig");
+const latency = @import("exception/latency.zig");
 const memmap = @import("../memmap.zig");
 const nvic = @import("../../periph/nvic/nvic.zig");
 const scs_mod = @import("../machine/scs.zig");
@@ -81,6 +82,20 @@ pub fn write(memory: bus.Bus, address: u32, secure: bool, bytes: []const u8) bus
 }
 
 pub fn writeFor(memory: bus.Bus, address: u32, secure: bool, irq_lines: u16, bytes: []const u8) bus.Error!void {
+    return writeTracked(memory, address, secure, irq_lines, bytes, null, 0);
+}
+
+/// Write an NVIC command register and record ISPR/ICPR pending cycle timestamps
+/// into `stamps` when provided.
+pub fn writeTracked(
+    memory: bus.Bus,
+    address: u32,
+    secure: bool,
+    irq_lines: u16,
+    bytes: []const u8,
+    stamps: ?*latency.PendingStamps,
+    cycle: u64,
+) bus.Error!void {
     const target = view(address, secure) orelse return;
     try width(address, bytes.len);
     const cmd = command(target.address) orelse return error.Unmapped;
@@ -88,7 +103,60 @@ pub fn writeFor(memory: bus.Bus, address: u32, secure: bool, irq_lines: u16, byt
     if (bits == 0) return;
     const old = try memory.readWord(cmd.state);
     try memory.writeWord(cmd.state, if (cmd.clear) old & ~bits else old | bits);
+    if (stamps) |tracker| {
+        const is_pending = target.address >= memmap.nvic.ispr and target.address - memmap.nvic.ispr < span;
+        const is_clear_pending = target.address >= memmap.nvic.icpr and target.address - memmap.nvic.icpr < span;
+        if (is_pending or is_clear_pending) {
+            applyPendingBits(tracker, cmd.word, bits, is_clear_pending, cycle);
+        }
+    }
 }
+
+/// Observe a 32-bit bus write or latch to ISPR, ICPR, or ICSR (including the
+/// Non-secure SCS alias) and update pending cycle timestamps in `stamps`.
+pub fn notePendingWrite(stamps: *latency.PendingStamps, address: u32, value: u32, cycle: u64) void {
+    if (value == 0) return;
+    const at = if (address >= alias.scs_ns.first and address <= alias.scs_ns.last)
+        address - alias.offset
+    else
+        address;
+    if (at >= memmap.nvic.ispr and at - memmap.nvic.ispr < span) {
+        applyPendingBits(stamps, (at - memmap.nvic.ispr) / 4, value, false, cycle);
+        return;
+    }
+    if (at >= memmap.nvic.icpr and at - memmap.nvic.icpr < span) {
+        applyPendingBits(stamps, (at - memmap.nvic.icpr) / 4, value, true, cycle);
+        return;
+    }
+    if (at == memmap.scb.icsr) noteIcsrWrite(stamps, value, cycle);
+}
+
+fn noteIcsrWrite(stamps: *latency.PendingStamps, value: u32, cycle: u64) void {
+    if (value & (1 << 31) != 0) stamps.note(2, cycle);
+    if (value & (1 << 28) != 0) stamps.note(14, cycle);
+    if (value & (1 << 27) != 0) stamps.clear(14);
+    if (value & (1 << 26) != 0) stamps.note(15, cycle);
+    if (value & (1 << 25) != 0) stamps.clear(15);
+}
+
+fn applyPendingBits(stamps: *latency.PendingStamps, word: u32, bits: u32, clear: bool, cycle: u64) void {
+    var remaining = bits;
+    while (remaining != 0) {
+        const bit: u32 = @ctz(remaining);
+        remaining &= remaining - 1;
+        const exc_num = 16 + word * 32 + bit;
+        if (exc_num <= std.math.maxInt(u9)) {
+            const number: u9 = @intCast(exc_num);
+            if (clear) {
+                stamps.clear(number);
+            } else {
+                stamps.note(number, cycle);
+            }
+        }
+    }
+}
+
+// --- tests ---
 
 const regs = @This();
 
@@ -160,4 +228,25 @@ test "unimplemented IRQ words are RES0 and narrow or unaligned commands are refu
     }
     try std.testing.expect(!regs.covers(map.nvic.iser - 1));
     try std.testing.expect(!regs.covers(map.nvic.ipr));
+}
+
+test "writeTracked and notePendingWrite record and clear ISPR, ICPR, and ICSR pending timestamps" {
+    var memory: ram.Ram = .{};
+    var stamps: latency.PendingStamps = .{};
+    var bytes: [4]u8 = undefined;
+    std.mem.writeInt(u32, &bytes, (1 << 3) | (1 << 7), .little);
+    try regs.writeTracked(memory.view(), map.nvic.ispr, true, nvic.irq_lines, &bytes, &stamps, 42);
+    try std.testing.expectEqual(@as(?u64, 42), stamps.peek(16 + 3));
+    try std.testing.expectEqual(@as(?u64, 42), stamps.peek(16 + 7));
+
+    std.mem.writeInt(u32, &bytes, 1 << 3, .little);
+    try regs.writeTracked(memory.view(), map.nvic.icpr, true, nvic.irq_lines, &bytes, &stamps, 50);
+    try std.testing.expectEqual(@as(?u64, null), stamps.peek(16 + 3));
+    try std.testing.expectEqual(@as(?u64, 42), stamps.peek(16 + 7));
+
+    regs.notePendingWrite(&stamps, map.scb.icsr, (1 << 28) | (1 << 26), 99);
+    try std.testing.expectEqual(@as(?u64, 99), stamps.peek(14));
+    try std.testing.expectEqual(@as(?u64, 99), stamps.peek(15));
+    regs.notePendingWrite(&stamps, map.scb.icsr, 1 << 27, 105);
+    try std.testing.expectEqual(@as(?u64, null), stamps.peek(14));
 }

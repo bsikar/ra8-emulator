@@ -3,6 +3,7 @@ import {
   Access,
   Core,
   LocalWhereKind,
+  LEGACY_METRICS_REPORT_BYTES,
   METRICS_REPORT_BYTES,
   Register,
   SetVarScope,
@@ -14,6 +15,7 @@ import {
   decodeDirtyRect,
   decodeDisasmReply,
   decodeLocals,
+  decodeCoverageSnapshotPayload,
   decodeMetricsReport,
   decodeNamedPoint,
   decodeRtcReport,
@@ -33,7 +35,10 @@ import {
   encodeLoadBegin,
   encodeLoadChunk,
   encodeMapAsk,
+  encodeCoverageRequest,
   encodeMetricsReport,
+  encodeText,
+  parseCoverageSnapshot,
   encodeNamedBreak,
   encodePartSpec,
   encodePeriphAsk,
@@ -170,15 +175,55 @@ function registerDebugCodecTests(suite) {
 }
 
 function registerMetricsCodecTests(suite) {
-  suite.test("MetricsReport (32B), StackReport (30B), DirtyRect, and RGB565 helpers", () => {
+  suite.test("MetricsReport (184B + 32B legacy), CoverageSnapshot, StackReport (30B), DirtyRect, and RGB565 helpers", () => {
     const report = {
       hostCpuPercent: 45, hostRssMb: 128, hostThreads: 8,
       cpu0LoadPercent: 72, cpu0Pinned: 1, cpu0RamUsedBytes: 0x40000, cpu0RamTotalBytes: 0x200000,
       cpu1LoadPercent: 15, cpu1Pinned: 0, cpu1RamUsedBytes: 0x10000, cpu1RamTotalBytes: 0x100000,
+      dmaTransfers: 120n, dmaStallCycles: 48n, busContentionCycles: 19n,
+      irqCount: 512n, irqMaxLatencyCycles: 280n,
+      irqLatencyBuckets: [10n, 40n, 120n, 200n, 80n, 42n, 18n, 2n],
+      npuActiveCycles: 90_000n, npuStallCycles: 10_000n,
+      cpu0MspLowestSp: 0x2000_1400, cpu0MspMaxUsedBytes: 3072,
+      cpu0PspLowestSp: 0x2000_3800, cpu0PspMaxUsedBytes: 2048,
+      cpu1MspLowestSp: 0x2001_0c00, cpu1MspMaxUsedBytes: 1024,
+      cpu1PspLowestSp: 0x2001_1e00, cpu1PspMaxUsedBytes: 512,
     };
     const encoded = encodeMetricsReport(report);
     assert.equal(encoded.length, METRICS_REPORT_BYTES);
+    assert.equal(METRICS_REPORT_BYTES, 184);
     assert.deepEqual(decodeMetricsReport(encoded), report);
+
+    const legacy = encoded.subarray(0, LEGACY_METRICS_REPORT_BYTES);
+    const decodedLegacy = decodeMetricsReport(legacy);
+    assert.equal(decodedLegacy.hostCpuPercent, 45);
+    assert.equal(decodedLegacy.dmaTransfers, 0n);
+    assert.deepEqual(decodedLegacy.irqLatencyBuckets, [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]);
+    assert.equal(decodedLegacy.cpu0MspLowestSp, 0);
+
+    assert.deepEqual(Array.from(encodeCoverageRequest(Core.Cpu1)), [Core.Cpu1]);
+    const covJson = JSON.stringify({
+      schema_version: 1,
+      summary: {
+        files: 1, functions_found: 2, functions_hit: 1, function_pct: 50,
+        lines_found: 4, lines_hit: 3, line_pct: 75,
+        branches_found: 2, branches_hit: 1, branch_pct: 50,
+        mcdc_decisions_total: 1, mcdc_decisions_covered: 1,
+        mcdc_conditions_total: 2, mcdc_conditions_covered: 2, mcdc_pct: 100,
+        unmapped_blocks: 0, unmapped_branches: 0,
+      },
+      files: [{
+        path: "src/main.c", functions_found: 2, functions_hit: 1,
+        lines_found: 4, lines_hit: 3, branches_found: 2, branches_hit: 1,
+        functions: [{ name: "main", start_line: 10, start_pc: 0x02000100, hits: 5 }],
+        lines: [{ line: 10, hits: 5 }, { line: 11, hits: 0 }],
+        branches: [{ line: 11, pc: 0x02000108, block_id: 2, taken: 3, not_taken: 0 }],
+      }],
+    });
+    const decodedCov = decodeCoverageSnapshotPayload(encodeText(covJson));
+    assert.equal(decodedCov.snapshot.summary.line_pct, 75);
+    assert.equal(decodedCov.snapshot.files[0]?.path, "src/main.c");
+    assert.equal(parseCoverageSnapshot(covJson).summary.mcdc_pct, 100);
 
     const srBuf = new Uint8Array(30);
     new DataView(srBuf.buffer).setUint8(17, 1);
