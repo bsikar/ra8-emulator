@@ -123,6 +123,7 @@ pub const STARTUPINFOEXW = extern struct {
     lpAttributeList: ?*anyopaque,
 };
 pub const extended_startupinfo_present: DWORD = 0x0008_0000;
+pub const startf_usestdhandles: DWORD = 0x0000_0100;
 pub const proc_thread_attribute_pseudoconsole: usize = 0x0002_0016;
 pub const still_active: DWORD = 259;
 

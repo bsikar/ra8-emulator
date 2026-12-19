@@ -75,6 +75,7 @@ pub const WinPty = struct {
 
         var si: win32.STARTUPINFOEXW = std.mem.zeroes(win32.STARTUPINFOEXW);
         si.StartupInfo.cb = @sizeOf(win32.STARTUPINFOEXW);
+        si.StartupInfo.dwFlags = win32.startf_usestdhandles;
         si.lpAttributeList = &attr_buf;
 
         var cwd_w: [512:0]u16 = undefined;
