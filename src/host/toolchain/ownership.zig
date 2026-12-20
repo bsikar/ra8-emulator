@@ -465,9 +465,12 @@ test "Windows private ACL accepts inherited files and refuses null and broad wri
     var everyone: [68]u8 align(4) = undefined;
     var size: u32 = everyone.len;
     try std.testing.expect(Windows.CreateWellKnownSid(1, null, &everyone, &size).toBool());
-    try std.testing.expect(Windows.Windows.InitializeAcl(@ptrCast(&bytes), bytes.len, 2).toBool());
+    try std.testing.expect(Windows.InitializeAcl(@ptrCast(&bytes), bytes.len, 2).toBool());
     try std.testing.expect(Windows.AddAccessAllowedAceEx(@ptrCast(&bytes), 2, 3, 0x001F01FF, &everyone).toBool());
-    try std.testing.expectEqual(@as(u32, 0), Windows.SetSecurityInfo(handle, 1, 0x80000004, null, null, &bytes, null));
+    try std.testing.expectEqual(
+        @as(u32, 0),
+        Windows.SetSecurityInfo(handle, 1, 0x80000004, null, null, @ptrCast(&bytes), null),
+    );
     try std.testing.expectError(error.UnsafeCacheOwnership, ownership.directory(io, temp.dir));
     try ownership.makePrivate(io, temp.dir);
     try ownership.directory(io, temp.dir);
@@ -518,9 +521,12 @@ fn everyoneAcl(handle: test_w.HANDLE, mask: u32, flags: u32) !void {
     var everyone: [68]u8 align(4) = undefined;
     var size: u32 = everyone.len;
     try std.testing.expect(Windows.CreateWellKnownSid(1, null, &everyone, &size).toBool());
-    try std.testing.expect(Windows.Windows.InitializeAcl(@ptrCast(&bytes), bytes.len, 2).toBool());
+    try std.testing.expect(Windows.InitializeAcl(@ptrCast(&bytes), bytes.len, 2).toBool());
     try std.testing.expect(Windows.AddAccessAllowedAceEx(@ptrCast(&bytes), 2, flags, mask, &everyone).toBool());
-    try std.testing.expectEqual(@as(u32, 0), Windows.SetSecurityInfo(handle, 1, 0x80000004, null, null, &bytes, null));
+    try std.testing.expectEqual(
+        @as(u32, 0),
+        Windows.SetSecurityInfo(handle, 1, 0x80000004, null, null, @ptrCast(&bytes), null),
+    );
 }
 
 test "Windows security edits stay on a pinned directory after rename and replacement" {
