@@ -1,10 +1,10 @@
 # Cortex-M85 Cycle-Accurate Timing Mode & Dual-ISA RISC-V Co-Simulation
 
-This document covers the optional Cortex-M85 timing engine (`src/chip/core/timing/`), the standalone ESP32-C6 RISC-V RV32IMC co-processor core and dual-ISA co-simulation scheduler (`src/chip/core/riscv/`), and the multi-architecture GDB Remote Serial Protocol helper (`src/interfaces/gdb/rsp/multi_arch.zig`) delivered under `RA8EMU-1462..1471`.
+This document covers the optional Cortex-M85 timing engine (`src/chip/core/timing/`), the standalone ESP32-C6 RISC-V RV32IMC co-processor core and dual-ISA co-simulation scheduler (`src/chip/core/riscv/`), and the multi-architecture GDB Remote Serial Protocol helper (`src/interfaces/gdb/rsp/multi_arch.zig`).
 
 ---
 
-## 1. Cortex-M85 Optional Cycle-Accurate Timing Mode (`RA8EMU-1463..1465`)
+## 1. Cortex-M85 Optional Cycle-Accurate Timing Mode
 
 By default the emulator runs in **ideal mode** (`CycleEngine.initIdeal()`, 1 cycle per retired instruction, zero wait states) so fast functional and CI runs pay no timing overhead. Opting into cycle-accurate mode via `CycleEngine.initAccurate(profile, icache, dcache)` enables three composable layers:
 
@@ -99,7 +99,7 @@ Measured output from `calibration.runSuite(Profile.ra8d2_480mhz)`:
 
 ---
 
-## 2. Standalone RISC-V RV32IMC Core & ESP32-C6 Co-Simulation (`RA8EMU-1466..1468`, `1470`)
+## 2. Standalone RISC-V RV32IMC Core & ESP32-C6 Co-Simulation
 
 ### 2.1 RV32IMC CPU Architecture (`src/chip/core/riscv/`)
 
@@ -145,7 +145,7 @@ Edge-triggered C6 TX_COMMIT doorbell ──► Host IRQ callback to RA8 master
 
 ---
 
-## 3. Multi-Architecture GDB RSP Debugging (`RA8EMU-1469`)
+## 3. Multi-Architecture GDB RSP Debugging
 
 `src/interfaces/gdb/rsp/multi_arch.zig` attaches as an optional field (`Dispatch.multi_arch`) in `src/interfaces/gdb/rsp/dispatch.zig` without altering existing Arm-only behavior when unset.
 

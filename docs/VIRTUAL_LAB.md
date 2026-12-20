@@ -1,6 +1,6 @@
 # RA8 Emulator Virtual Lab Guide
 
-The Virtual Lab subsystem (`RA8EMU-1453`, `1454`, `1456..1461`) turns `ra8_emulator` into a deterministic multi-board hardware-in-the-loop (HIL) laboratory with live protocol capture, logic-analyzer waveform export, programmable network impairment, and audio capture/streaming.
+The Virtual Lab subsystem turns `ra8_emulator` into a deterministic multi-board hardware-in-the-loop (HIL) laboratory with live protocol capture, logic-analyzer waveform export, programmable network impairment, and audio capture/streaming.
 
 ## Architecture & Boundary Rules (ADR 0004 D20)
 

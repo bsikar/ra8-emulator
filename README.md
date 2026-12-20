@@ -16,7 +16,7 @@ SPDX-License-Identifier: MIT
 
 Runs real, unmodified firmware `.elf` images on emulated Cortex-M85, Cortex-M55, and Cortex-M33 cores over modelled Renesas RA8, RA4T1, and Himax HX6538 peripheral spaces. Supports dual-core **EK-RA8D2** (`ra8d2`, default), **RA8P1** (`ra8p1`, with Ethos-U55 NPU), and **Grove Vision AI V2** (`hx6538`, dual Cortex-M55), single-core **FPB-RA8E1** (`ra8e1`, Cortex-M85) and **FPB-RA4T1** (`ra4t1`, Cortex-M33), plus standalone generic `cortex-m85`, `cortex-m55`, and `cortex-m33` targets.
 
-It is three things in one repository: a headless CLI emulator, a **time-travel debugger** (persistent dual-core record, rewind, seek, branch, GDB/DAP), and an embeddable Zig library (`@import("ra8")`). The execution engine, CPU cores, and disassembler are written in Zig (zero C libraries linked beyond libc), and the browser workbench is an Angular 19 PWA.
+It is three things in one repository: a headless CLI emulator, a **time-travel debugger** (persistent dual-core record, rewind, seek, branch, GDB/DAP), and an embeddable Zig library (`@import("ra8")`). The execution engine, CPU cores, and disassembler are written in Zig, and the browser workbench is an Angular 19 PWA.
 
 ## Install
 
