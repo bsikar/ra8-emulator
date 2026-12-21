@@ -92,7 +92,8 @@ pub const Cpu1 = struct {
         chip.core.scheduler.pairEvents(opened.primaryCpu(), cpu1);
         self.paired = opened.primaryCpu();
         const live = opened.session();
-        live.widget_tree_addresses[1] = symbols.addressOf(self.image.?, widget_tree.symbol);
+        live.widget_tree_addresses[1] = symbols.addressOf(self.image.?, widget_tree.symbol) orelse
+            symbols.addressOf(self.image.?, widget_tree.legacy_symbol);
         live.live.other = .{
             .core = .{ .cpu = cpu1 },
             .machine = &self.machine,
