@@ -285,7 +285,10 @@ const Run = struct {
 
         if (pubAfterFirstTest(text)) |pub_line| {
             self.findings += 1;
-            try self.out.print("{s}:{d}: pub declaration is not allowed below the first test block\n", .{ path, pub_line });
+            try self.out.print(
+                "{s}:{d}: pub declaration is not allowed below the first test block\n",
+                .{ path, pub_line },
+            );
         }
 
         const file_lines = countProductionLines(text);
