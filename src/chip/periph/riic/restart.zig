@@ -1,34 +1,9 @@
-//! The RIIC restart window: ICCR2.RS stands until the driver reads it back,
-//! and an ICDRT store made inside that window is dropped.
+//! RIIC restart window: ICCR2.RS remains set until cleared by a subsequent
+//! ICCR2 read/access (HUM Ch 39.11 Note, p 2434).
 //!
-//! ICCR2.RS auto-clears once the restart condition is issued, and the manual
-//! is explicit about what happens before that: "The peripheral address must
-//! be written to ICDRT only after RS reads 0 -- a write while RS = 1 is
-//! silently dropped (HUM Ch 39.11 Issuing a Restart Condition Note, p 2434)",
-//! quoted from `ra8_i2c.c` internal_i2c_restart, which spins on the readback
-//! for exactly that reason and says so in place: after a send_stop=false
-//! write TDRE is already 1, so without the wait the address would go in
-//! before the restart completed and the transmit would never happen.
-//!
-//! RS used to auto-clear inside the same store, so the window did not exist
-//! in this model: the driver's spin loop was satisfied on its first look, and
-//! an address written with no wait at all worked. Now the request stands
-//! until ICCR2 is read once, and a store while it stands is DROPPED AND
-//! COUNTED, the way the page says.
-//!
-//! THE REFUSAL IS DOCUMENTED; THE WINDOW'S LENGTH IS NOT. One readback is
-//! this model's choice, the smallest non-zero window that makes a documented
-//! rule observable in an instruction-stepped emulator with no bus clock to
-//! count. The page does not say how many cycles the condition takes, so no
-//! number is invented here. A driver that waits, which every in-tree one
-//! does, sees no change at all.
-//!
-//! THE WINDOW CLOSES ON ANY LATER TOUCH OF ICCR2, not only the readback the
-//! driver spins on. Silicon clears RS once the condition is issued whether or
-//! not anybody looks, so a window that outlived the transaction would be a
-//! worse invention than the gap it replaced: a driver that never reads ICCR2
-//! back would have had every later store swallowed, including the next
-//! transaction's address. Requesting any condition retires a standing one.
+//! ICDRT writes issued while RS = 1 are dropped and counted. One readback is
+//! the minimal observable window; any later touch of ICCR2 retires a standing
+//! restart condition.
 const flag = @import("flags.zig");
 
 /// One channel's restart window.

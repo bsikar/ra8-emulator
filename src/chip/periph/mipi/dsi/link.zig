@@ -2,8 +2,7 @@
 //! sequence-channel status words say, given what the firmware has actually
 //! programmed. Decode only, no window and no state; `dsi.zig` owns both.
 //!
-//! Bit positions are from ra8-firmware `libs/ra8_hal/inc/ra8_mipi_dsi_regs.h`
-//! on `zig/dev`, which cites HUM Ch 65.2 page by page.
+//! Bit positions per HUM Ch 65.2.
 
 const std = @import("std");
 

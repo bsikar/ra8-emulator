@@ -39,7 +39,7 @@ pub const budget: usize = 2_000_000;
 const watched_budget: usize = 200_000_000;
 
 /// Instructions per modelled millisecond at 1 GHz, bounding `--ms` if SysTick
-/// never arms; `budget` extra instructions cover boot (RA8EMU-526).
+/// never arms; `budget` extra instructions cover boot.
 const instructions_per_ms: usize = 1_000_000;
 
 pub const Options = struct {
@@ -57,7 +57,7 @@ pub const Options = struct {
     part_name: ?[]const u8 = null,
     history: world_flags.HistoryFlags = .{},
     /// CMSAMON.CMS and SFSAMON.SFS, the Secure code MRAM and SiP flash in
-    /// 32 KB units. Null leaves the part unprogrammed (RA8EMU-428).
+    /// 32 KB units. Null leaves the part unprogrammed.
     cms: ?u9 = null,
     sfs: ?u9 = null,
     /// Format the card on the SPI line before the run. Null leaves it the
@@ -75,7 +75,7 @@ pub const Options = struct {
     usb_disk: ?[]const u8 = null,
     /// `--usbip PORT`: export the FS device to usbip hosts during the run.
     usbip: ?u16 = null,
-    /// `--frame-out PATH`: the panel as a PNG at the end of the run (RA8EMU-73).
+    /// `--frame-out PATH`: the panel as a PNG at the end of the run.
     frame_out: ?[]const u8 = null,
     panel_only: bool = false, // `--panel-only`: only the glass, at its own size
     frames: args_api.Options = .{},
@@ -86,15 +86,15 @@ pub const Options = struct {
     /// session and a restored session. Null is off, the default.
     panel_vsync: ?glcdc_vsync.Config = null,
     speed: ?u64 = null, // `--speed`/`--realtime`: thousandths of 1x; null runs flat out
-    run_for: bool = false, // `--run-for`: a watchdog reset ends the run (RA8EMU-186)
+    run_for: bool = false, // `--run-for`: a watchdog reset ends the run
     idle_skip: bool = true, // a sleeping core runs to its next edge; `--no-idle-skip` steps it
     usb_loop: bool = false, // cable the HS host jack to the board's own FS device jack
     trace_sd: bool = false, // write one line per SD command to stderr
-    state: state_args.Options = .{}, // `--save-state`, `--load-state` (RA8EMU-696)
+    state: state_args.Options = .{}, // `--save-state`, `--load-state`
     console: bool = false, // `--console`: stream finished SCI console lines to stdout
-    console_reply: chip.periph.sci.reply.Reply = .{}, // RA8EMU-626
+    console_reply: chip.periph.sci.reply.Reply = .{},
     dump_sd: ?u32 = null, // print this card block back as hex once the run is over
-    faults: ?[]const u8 = null, // `--faults FILE`: hardware changes at virtual times (RA8EMU-207)
+    faults: ?[]const u8 = null, // `--faults FILE`: hardware changes at virtual times
     /// Contacts queued on the touch panel, one drained per frame read.
     touches: [gt911.queue_depth]gt911.Contact = @splat(gt911.Contact{}),
     touch_count: usize = 0,
@@ -106,7 +106,7 @@ pub const Options = struct {
     click: bool = false,
     board_profile: ?[]const u8 = null,
     detach_c6: bool = false,
-    /// `--net-record DIR` / `--net-replay DIR`: the C6's host traffic (RA8EMU-560).
+    /// `--net-record DIR` / `--net-replay DIR`: the C6's host traffic.
     net_tape: ?components.esp_tape.Spec = null,
     /// `--attach NAME@ENDPOINT`: extra catalog models, in the order asked.
     attaches: [request.max]request.Request = undefined,
@@ -115,7 +115,7 @@ pub const Options = struct {
     /// instead of ending the run; src/chip/core/cpu/exception/bus_fault.zig. On by default;
     /// `--no-bus-errors` brings back the old end-of-run fault report.
     bus_errors: bool = true,
-    /// The Zig core runs from formed blocks (RA8EMU-408); `--no-blocks` steps.
+    /// The Zig core runs from formed blocks; `--no-blocks` steps.
     blocks: bool = true,
     /// Globals to read out of RAM once the run is over, in the order asked.
     dump: [dump_limit][]const u8 = @splat(""),
@@ -138,7 +138,7 @@ pub const Options = struct {
     /// End the run at the first undefined instruction, before it executes.
     /// Off by default: the sweep reports, it does not decide.
     stop_on_undefined: bool = false,
-    /// `--dump-mem` places read after the run, in order (RA8EMU-488).
+    /// `--dump-mem` places read after the run, in order.
     dump_mem: [mem_dump.limit]mem_dump.Ask = undefined,
     dump_mem_count: usize = 0,
     /// A place whose stores to record, as the command line spelled it.
@@ -146,9 +146,9 @@ pub const Options = struct {
     watch_place: ?[]const u8 = null,
     /// `--trace-rtos`: record ThreadX thread switches. src/session/rtos.hook.zig.
     trace_rtos: bool = false,
-    /// `--trace-rtos-out FILE`: also write the trace there (RA8EMU-345).
+    /// `--trace-rtos-out FILE`: also write the trace there.
     trace_rtos_out: ?[]const u8 = null,
-    /// `--report json`: the end-of-run report as one JSON line (RA8EMU-347).
+    /// `--report json`: the end-of-run report as one JSON line.
     report_json: bool = false,
     /// `--cpu-load`: CPU load per thread and ISR, per core, from the same
     /// hook. src/session/rtos.report.zig.
@@ -161,7 +161,7 @@ pub const Options = struct {
     profile_folded: ?[]const u8 = null,
     /// `--profile-thread`: fold only the samples taken while this RTOS
     /// thread (its TCB address, as `--trace-rtos` prints it) was running;
-    /// 0 takes those taken while none was (RA8EMU-954).
+    /// 0 takes those taken while none was.
     profile_thread: ?u32 = null,
     /// `--cpu-load-from` / `--cpu-load-to`: the virtual instructions the
     /// load is charged over. Either one turns `--cpu-load` on.
@@ -188,7 +188,7 @@ pub const Options = struct {
     /// Milliseconds of modelled time the run is allowed, counted in SysTick
     /// periods. Null is untimed and the run goes to its instruction budget.
     ms: ?u64 = null,
-    /// `--camera-source KIND[:ARG]`: where the CEU's pixels come from (RA8EMU-525).
+    /// `--camera-source KIND[:ARG]`: where the CEU's pixels come from.
     camera: host_api.camera.source_spec.Spec = .{},
     coverage: coverage_cli.Options = .{},
 
@@ -223,7 +223,7 @@ pub const Options = struct {
 
 /// The instruction ceiling a deadline of `milliseconds` gets: one period
 /// over, so the boot before SysTick arms never ends a 1 GHz run a period
-/// short (RA8EMU-526). It saturates rather than wraps into a short budget.
+/// short. It saturates rather than wraps into a short budget.
 fn ceilingFor(milliseconds: u64) usize {
     if (milliseconds == 0) return 0;
     const window = milliseconds *| @as(u64, instructions_per_ms);

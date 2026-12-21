@@ -16,7 +16,7 @@
 //!
 //! threadx_mpu_partition_demo never reached `_tx_initialize_kernel_enter` for
 //! this reason: no SysTick armed, no interrupt taken, nothing to show for a
-//! whole budget. dev's C emulator seeds the same word for the same reason, and
+//! whole budget. Seeded for 8 data regions matching Cortex-M85 on RA8D2
 //! says so at `k_mpu_type_seed` in emu_exc.h: 8 data regions, matching the
 //! Cortex-M85 the RA8D2 carries. That count is taken from there, not guessed.
 //!

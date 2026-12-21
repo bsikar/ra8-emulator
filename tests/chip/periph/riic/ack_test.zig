@@ -42,7 +42,7 @@ test "the enable and the set in one store do not carry the set" {
     try std.testing.expectEqual(@as(u32, 1), unit.channels[1].ack.protected);
 }
 
-// internal_i2c_set_nack in ra8_i2c.c, the order HUM Ch 39.2.5 Note 1 asks
+// HUM Ch 39.2.5 Note 1 order:
 // for: enable, set, disable, as three separate register writes.
 test "the driver's three separate writes set ACKBT and leave it set" {
     var unit = riic.Riic.init();

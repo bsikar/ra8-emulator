@@ -1,4 +1,4 @@
-//! The interrupt poll's shortcut (RA8EMU-318).
+//! The interrupt poll's shortcut.
 //!
 //! `Cpu.run` asks its source what is pending before every instruction, and
 //! on the board that answer costs a dozen reads of the NVIC and SCB through
@@ -45,7 +45,7 @@ fn stirs(address: u32) bool {
 
 /// The first address of the PPB. Reading the SCB or NVIC never changes what
 /// is pending, so a read from here on leaves the answer standing; the poll
-/// itself reads AIRCR and SHCSR every instruction (RA8EMU-418).
+/// itself reads AIRCR and SHCSR every instruction.
 pub const ppb_base: u32 = 0xE000_0000;
 
 /// ICER and ICPR, sixteen words each, and the SCS's Non-secure alias.
@@ -56,7 +56,7 @@ const scs_alias_offset: u32 = 0x0002_0000;
 
 /// What a poll's decision read outside the bus. A hush holds only while
 /// this is unchanged: CPSIE, MSR BASEPRI or an exception entry or return
-/// the source never heard about all move it (RA8EMU-437).
+/// the source never heard about all move it.
 pub const Key = struct {
     primask: u32,
     basepri: u32,
@@ -86,7 +86,7 @@ pub const QuietSource = struct {
     key: Key = .{ .primask = 0, .basepri = 0, .faultmask = 0, .depth = 0, .running = 0 },
     /// ICER or ICPR may hold a write the NVIC source has not folded yet:
     /// set by a store to either, a latch, or `stirAll`, and cleared by the
-    /// source once it folds (NvicSource.clear_due, RA8EMU-1120).
+    /// source once it folds (NvicSource.clear_due).
     clear_due: bool = true,
     /// Last CPU cycle observed by `dispatch.poll`, used to timestamp bus-level
     /// ISPR/ICSR pending writes and latches.
@@ -133,8 +133,8 @@ pub const QuietSource = struct {
         self.stir();
     }
 
-    /// The poll could take nothing: nothing pending (RA8EMU-429), or a
-    /// pend that cannot preempt under `key` (RA8EMU-437). Until the next
+    /// The poll could take nothing: nothing pending, or a
+    /// pend that cannot preempt under `key`. Until the next
     /// stir or a changed key it need not look again. Only an answered
     /// source hushes, so a pend found since the last stir is never held.
     pub fn hush(self: *QuietSource, key: Key, clear: bool) void {
@@ -188,10 +188,10 @@ pub const QuietSource = struct {
     }
 
     /// A repeat answers as the real bus does, so a watched poll on a
-    /// peripheral still retires its trips (RA8EMU-602). Repeated reads stir
+    /// peripheral still retires its trips. Repeated reads stir
     /// as the reads themselves would; asking stirs nothing.
     /// An inspection forwards as a peek: it answers from state without a
-    /// read, so it never stirs the answer a poll is resting on (RA8EMU-948).
+    /// read, so it never stirs the answer a poll is resting on.
     fn peek(ctx: *anyopaque, address: u32, into: []u8) bool {
         const self: *QuietSource = @ptrCast(@alignCast(ctx));
         return self.memory.peek(address, into);

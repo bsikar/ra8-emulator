@@ -1,4 +1,4 @@
-//! Session RPC messages carried by the shared RA8 wire protocol (RA8EMU-194).
+//! Session RPC messages carried by the shared RA8 wire protocol.
 const std = @import("std");
 
 const rpc = @import("ra8_rpc_wire");
@@ -9,8 +9,8 @@ pub const protocol_version: u16 = 1;
 /// Bit 2: advance. Bit 3: snapshot and restore. Bit 6: stack. Bit 7: rtc.
 /// Bit 8: input. Bit 9: backtrace. Bit 10: periph. Bit 11: folded.
 /// Bit 12: break by name. Bit 13: board parts.
-/// Bit 14: the locals_at op (RA8EMU-1187), locals at a chosen frame.
-/// Bit 15: the transport topic and advance_async (RA8EMU-1196, slice 14):
+/// Bit 14: the locals_at op, locals at a chosen frame.
+/// Bit 15: the transport topic and advance_async (slice 14):
 /// host answers advance_async by queueing and reports on transport topic.
 /// Bit 19: debugger write undo and clean image reset.
 /// Bit 22: bounded annotated disassembly, shared with CLI/embedding views.
@@ -91,7 +91,7 @@ pub const Load = struct {
     pub const max_len = .{ .image = max_payload };
 };
 
-/// The chunked load protocol (RA8EMU-1174): an image larger than one
+/// The chunked load protocol: an image larger than one
 /// payload streams in ordered chunks and commits with load_end; small
 /// images keep the single Load wire format above.
 pub const LoadBegin = struct { core: Core, total_len: u64, checksum: u32 };
@@ -121,7 +121,7 @@ pub const WriteMemory = struct {
 pub const Point = struct { core: Core, address: u32 };
 pub const PointId = struct { core: Core, id: u32 };
 /// `break NAME`, resolved against the module table and then the image
-/// (RA8EMU-1141); unknown names wait for their module to load.
+///; unknown names wait for their module to load.
 pub const NamedBreak = struct {
     core: Core,
     name: []const u8,
@@ -132,7 +132,7 @@ pub const NamedBreak = struct {
 pub const NamedPoint = struct { id: u32, address: u32, deferred: u8 };
 pub const Watch = struct { core: Core, first: u32, last: u32, access: Access };
 /// Subscribing one core to one topic. For lcd_dirty, `rate` is the frames
-/// per second the client wants (RA8EMU-822); zero is every frame.
+/// per second the client wants; zero is every frame.
 pub const Subscription = struct { core: Core, topic: Topic, rate: u16 = 0 };
 pub const Now = struct { core: Core };
 pub const RunBudget = struct { core: Core, instructions: u64 };
@@ -169,7 +169,7 @@ pub const TransportEvent = struct {
 pub const Advance = struct { core: Core, ns: u64 };
 /// Where an advance began and ended in virtual time, and how it stopped.
 pub const Advanced = struct { core: Core, from_ns: u64, to_ns: u64, reason: StopReason, address: u32 };
-/// A run file on the serving host, for snapshot and restore (RA8EMU-768).
+/// A run file on the serving host, for snapshot and restore.
 pub const StatePath = struct {
     path: []const u8,
     pub const max_len = .{ .path = 4096 };
@@ -200,12 +200,12 @@ pub const PartSpec = struct {
     text: []const u8,
     pub const max_len = .{ .text = 256 };
 };
-/// The fitted parts, one `MODEL@ENDPOINT` line each (RA8EMU-791).
+/// The fitted parts, one `MODEL@ENDPOINT` line each.
 pub const PartList = struct {
     text: []const u8,
     pub const max_len = .{ .text = 4096 };
 };
-/// The served board's front-panel parts (RA8EMU-1151): LED labels one per
+/// The served board's front-panel parts: LED labels one per
 /// line in the chip's led_changed order with one lamp colour per LED as 2
 /// little-endian RGB565 bytes, switch labels one per line in the board's
 /// switch order, and the panel profile the pre-frame slot fits (or no
@@ -245,7 +245,7 @@ pub const PeriphText = struct {
 /// `thread` in a FoldedAsk that takes every thread.
 pub const all_threads: u32 = 0xFFFF_FFFF;
 /// A core's sampled call stacks folded over the virtual-time window
-/// [from_ns, to_ns), for one thread or all of them (RA8EMU-833).
+/// [from_ns, to_ns), for one thread or all of them.
 pub const FoldedAsk = struct {
     core: Core,
     thread: u32 = all_threads,
@@ -259,7 +259,7 @@ pub const FoldedText = struct {
 };
 pub const ProfileToggleAsk = struct { enabled: u8, every: u32 = 1000 };
 /// A core's stack pointers, the lowest MSP and PSP since reset, and the
-/// main stack reservation its image names (RA8EMU-816). With `has_stack`
+/// main stack reservation its image names. With `has_stack`
 /// 0 the image names none, and `base`, `size` and `overflow` are 0.
 pub const StackReport = struct {
     core: Core,
@@ -280,7 +280,7 @@ pub const frame_file_cap = @import("backtrace_wire.zig").frame_file_cap;
 pub const frame_name_cap = @import("backtrace_wire.zig").frame_name_cap;
 pub const StackFrame = @import("backtrace_wire.zig").StackFrame;
 
-/// The source place of a core's pc (RA8EMU-1125): the file and line the pc
+/// The source place of a core's pc: the file and line the pc
 /// belongs to, looked up in the image's .debug_line. `found` is 0 and the
 /// path empty when there is no image or the line table does not cover the
 /// pc; the leaf reads the file's rows itself.
@@ -304,7 +304,7 @@ pub const local_name_cap = locals_wire_types.local_name_cap;
 pub const local_type_cap = locals_wire_types.local_type_cap;
 pub const local_row_bytes = locals_wire_types.local_row_bytes;
 pub const locals_bytes = locals_wire_types.locals_bytes;
-/// The board's RTC calendar (RA8EMU-809). With `valid` 0 the counters hold
+/// The board's RTC calendar. With `valid` 0 the counters hold
 /// no date and every date field is 0; `running` is RCR2.START.
 pub const RtcReport = struct {
     running: u8,
@@ -316,7 +316,7 @@ pub const RtcReport = struct {
     minute: u8,
     second: u8,
 };
-/// One host input event for the board's input script (RA8EMU-810). A tap
+/// One host input event for the board's input script. A tap
 /// uses x and y; a swipe goes from x, y to to_x, to_y over duration_ns; a
 /// long press holds x, y for duration_ns; a button presses `button` (0 is
 /// SW1, 1 is SW2) and the script releases it.

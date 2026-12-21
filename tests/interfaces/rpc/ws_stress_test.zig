@@ -17,9 +17,7 @@ fn testPair() ![2]Connection {
     return .{ .{ .stream = try listener.accept(io), .io = io }, client };
 }
 
-// ---------------------------------------------------------------------------
 // 1. Raw TCP vs WebSocket auto-detection boundaries
-// ---------------------------------------------------------------------------
 
 test "stress: raw TCP binary hello [0x0A, 0x00, ...] delivered with zero delay and exact content" {
     var peers = try testPair();
@@ -72,9 +70,7 @@ test "stress: raw TCP beginning with 'GET_' (not 'GET ') transitions to raw" {
     try std.testing.expectEqual(ws_transport.State.raw, peers[0].state);
 }
 
-// ---------------------------------------------------------------------------
 // 2. Partial HTTP GET, pauses, and non-WebSocket HTTP requests
-// ---------------------------------------------------------------------------
 
 test "stress: partial HTTP 'G' then pause then 'ET ' then pause then headers" {
     var peers = try testPair();
@@ -155,9 +151,7 @@ test "stress: HTTP GET without WebSocket upgrade fails with BadMessage" {
     try std.testing.expectError(error.BadMessage, err);
 }
 
-// ---------------------------------------------------------------------------
 // 3. Forbidden Origin validation and rejection
-// ---------------------------------------------------------------------------
 
 test "stress: forbidden Origin http://evil.com fails handshake" {
     var peers = try testPair();
@@ -203,9 +197,7 @@ test "stress: forbidden Origin prefix evasion http://localhost.evil.com rejected
     try std.testing.expectError(error.BadMessage, result);
 }
 
-// ---------------------------------------------------------------------------
 // 4. Close handshake and socket teardown
-// ---------------------------------------------------------------------------
 
 test "stress: Close frame with status 1000 echoes close reply and closes transport" {
     var peers = try testPair();
@@ -268,9 +260,7 @@ test "stress: unmasked client frame in websocket mode is rejected with BadMessag
     try std.testing.expectError(error.BadMessage, server_t.vtable.receive(server_t.ctx, &rx_buf));
 }
 
-// ---------------------------------------------------------------------------
 // 5. Pipelining, fragmentation, and large frames
-// ---------------------------------------------------------------------------
 
 test "stress: pipelined frames in single TCP segment delivered sequentially" {
     var peers = try testPair();

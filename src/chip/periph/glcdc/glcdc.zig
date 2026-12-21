@@ -724,7 +724,7 @@ test "BG_EN.VEN reads back clear so the driver's vblank poll finishes" {
     const domain = poweredDomain(&guard);
     var unit = glcdc.Glcdc.init(&domain);
     // ra8_glcdc_bg_color_set: set VEN on top of the running output stage,
-    // then poll it back down. dev kept the bit and burned all 0x40000
+    // then poll it back down.
     // iterations before returning a timeout.
     unit.write(test_bg_en, 4, 1);
     unit.write(test_bg_en, 4, 0x101);

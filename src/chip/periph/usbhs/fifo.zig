@@ -228,7 +228,7 @@ test "a read past the staged length is refused, not served with zeros" {
     port.select(0);
     port.in[0].fill(&[_]u8{ 0x01, 0x02 });
     _ = port.readData(2);
-    // dev kept serving zeros here forever, and the driver counted them.
+    // Empty FIFO read: must not return synthetic zeros indefinitely.
     try std.testing.expectEqual(@as(u32, 0), port.readData(2));
     try std.testing.expectEqual(@as(u32, 1), port.not_ready);
 }

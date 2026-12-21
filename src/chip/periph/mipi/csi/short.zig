@@ -5,8 +5,7 @@
 //! the counters; everything here is a pure function of the words, so the
 //! clear handshake can be stated once and tested on its own.
 //!
-//! Field positions are from ra8-firmware libs/ra8_hal/inc/ra8_mipi_csi_regs.h
-//! on zig/dev, which cites HUM Ch 66.3.24-66.3.29 pp 3956-3960.
+//! Field positions per HUM Ch 66.3.24-66.3.29 pp 3956-3960.
 
 const std = @import("std");
 

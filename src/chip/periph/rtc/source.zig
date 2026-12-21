@@ -4,7 +4,7 @@
 //! RCR4 sits at +0x28 in the RTC window (ra8_rtc_regs.h, which also records
 //! that there is no RCR3 on this part and that +0x26 is reserved). Bit 0 is
 //! RCKSEL: 0 selects the 32.768 kHz sub-clock crystal, 1 the internal LOCO
-//! (ra8_rtc.h, k_ra8_rtc_clk_subclock and k_ra8_rtc_clk_loco, which the
+//! (sub-clock and LOCO sources, which the
 //! driver stores into the register unchanged).
 //!
 //! The whole register was a plain shadow here: a store landed, a load read
@@ -28,7 +28,7 @@
 //! and does not say what the part does to a driver that ignores it, and
 //! inventing a refusal would put words in its mouth. The byte still lands.
 //!
-//! NOT MODELLED, AND NOT GUESSED: the six-clock settle. ra8_rtc.c waits
+//! NOT MODELLED: the six-clock settle delay after switching source.
 //! k_ra8_rtc_clk_six_clocks_ms after the RCKSEL store because HUM Ch 26.3.2
 //! p 1243 asks for at least six clocks of the count source, but this model
 //! counts a second of its own rather than running a 32.768 kHz source, so
@@ -42,7 +42,7 @@ const chip_root = @import("../../root.zig");
 /// Bit 0 of RCR4, the count source select.
 const rcksel: u8 = 0x01;
 
-/// What RCKSEL picks (ra8_rtc.h).
+/// Clock source selected by RCKSEL.
 pub const Source = enum(u1) {
     subclock = 0,
     loco = 1,

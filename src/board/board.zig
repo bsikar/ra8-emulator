@@ -106,7 +106,7 @@ const wdt = @import("ra8_chip").periph.wdt;
 const xspi = @import("ra8_chip").periph.xspi;
 
 pub const Board = struct {
-    /// Where a catalog model's device goes on this board (RA8EMU-490).
+    /// Where a catalog model's device goes on this board.
     pub const plug = @import("plug.zig");
 
     bus: periph.Bus,
@@ -114,8 +114,8 @@ pub const Board = struct {
     attribution: pscu.Unit = .{},
     /// GTCLKCR, the GPT bank's clock domain, writable only while stopped.
     gpt_clock: gtclkcr.Unit,
-    time: clocks.Time = .{}, // RA8EMU-179 virtual time and its event queue
-    run_hook: ?run_hook_api.RunHook = null, // RA8EMU-1047 pacing and soak, session-held
+    time: clocks.Time = .{}, // virtual time and its event queue
+    run_hook: ?run_hook_api.RunHook = null, // pacing and soak, session-held
     events: icu.Icu,
     /// The event link controller: where a source event drives a peripheral
     /// rather than an NVIC line, and the only way firmware raises an event.
@@ -163,14 +163,14 @@ pub const Board = struct {
     /// windows and CPUs the Secure boot gave away. Built in attach(): every
     /// store is PRC4-gated, so it needs this board's own protection.
     chip_attribution: cpscu.Unit,
-    /// SRAMSAR, SRAMSABAR0..3 and SRAMESAR (RA8EMU-230).
+    /// SRAMSAR, SRAMSABAR0..3 and SRAMESAR.
     sram_attribution: cpscu.sram.Unit = .{},
     /// CMSAMON/SFSAMON, the code MRAM and SiP flash split the OEM programmed.
-    /// An unset CMS keeps the IDAU's bit-28 answer for code (RA8EMU-389/420).
+    /// An unset CMS keeps the IDAU's bit-28 answer for code.
     memory_monitors: pscu.samon.Unit = .{},
-    /// OSPI/SDRAM geometry and timing from the board profile (RA8EMU-643).
+    /// OSPI/SDRAM geometry and timing from the board profile.
     external_memory: memory.Config = .{},
-    /// The IDAU over those words and address bit 28 (RA8EMU-277). Pointed
+    /// The IDAU over those words and address bit 28. Pointed
     /// at sram_attribution in attach(), where the board's address is final.
     idau: sau.idau.Map = .{},
     /// The handshake CPU0 uses to take the second core out of reset. Keyed,
@@ -348,7 +348,7 @@ pub const Board = struct {
     /// The MPU window, beside the cache one and primed the same way: TYPE is
     /// hardwired, so nothing would have put the region count there.
     regions: mpu.Mpu,
-    /// The Non-secure MPU the Zig core banks into (RA8EMU-446).
+    /// The Non-secure MPU the Zig core banks into.
     regions_ns: mpu.Mpu,
     /// MPU enforcement: the traps kept over the read-only regions while
     /// CTRL.ENABLE stands, and what they caught. Beside the table because

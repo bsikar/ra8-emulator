@@ -1,4 +1,4 @@
-//! Per-user RPC and GDB discovery for `serve --discover` (RA8EMU-1156).
+//! Per-user RPC and GDB discovery for `serve --discover`.
 //! The daemon owns these sockets and pumps them beside its primary transport.
 //! Unix hosts bind under $HOME/.config/ra8_emulator; Windows uses loopback TCP.
 //! The discovery file lists the RPC address and GDB session ports and is removed
@@ -49,13 +49,13 @@ pub const Listener = struct {
         rx: []u8,
         /// The client's own context: the served hooks, session and transport
         /// are shared with the daemon; subscriptions belong to this client
-        /// alone (RA8EMU-1196) and never clobber the primary connection's feeds.
+        /// alone and never clobber the primary connection's feeds.
         context: served.Context,
         /// The context's reply scratch, freed on hangup.
         scratch: []u8,
     };
 
-    /// A fresh per-connection context for one listener client (RA8EMU-1196):
+    /// A fresh per-connection context for one listener client:
     /// the served hooks, session and transport are shared with the daemon;
     /// subscription state (topics, feeds, pending stop, lcd rate, chunked
     /// load) starts empty, and `scratch` is the client's own reply buffer.
@@ -88,7 +88,7 @@ pub const Listener = struct {
         errdefer gpa.free(dir);
         try std.Io.Dir.cwd().createDirPath(io, dir);
         // Owner-only, so other users cannot reach the listener's sockets or
-        // the discovery file through the directory (RA8EMU-1175).
+        // the discovery file through the directory.
         host_api.session_files.harden(io, std.Io.Dir.cwd(), dir) catch {};
 
         if (builtin.os.tag == .windows) {
@@ -149,7 +149,7 @@ pub const Listener = struct {
     }
 
     /// Bind a loopback gdb port for a session and list it in the
-    /// discovery file (RA8EMU-1156). `live` is the daemon's served session;
+    /// discovery file. `live` is the daemon's served session;
     /// its runs get the gdb budget while a client is attached.
     pub fn addGdb(self: *Listener, elf: []const u8, live: ?*session_api.Session) !u16 {
         var address = std.Io.net.IpAddress.parse("127.0.0.1", 0) catch unreachable;
@@ -182,7 +182,7 @@ pub const Listener = struct {
     /// Accept a waiting client, then answer what a connected client has
     /// sent, once per turn. `context` is the daemon's Served context;
     /// the client gets its own context over the same
-    /// hooks (RA8EMU-1196), `tx` the daemon's reply buffer. A second client
+    /// hooks, `tx` the daemon's reply buffer. A second client
     /// waits until the connected one hangs up.
     pub fn answer(self: *Listener, context: *served.Context, tx: []u8) !void {
         if (self.client == null) try self.acceptClient(context);
@@ -241,7 +241,7 @@ pub const Listener = struct {
     fn dropClient(self: *Listener) void {
         const c = &(self.client orelse return);
         // Give up the client's own subscriptions and lcd state; the primary
-        // context the hooks share is untouched (RA8EMU-1196).
+        // context the hooks share is untouched.
         served.forget(&c.context);
         c.context.chunks.drop();
         c.conn.close();

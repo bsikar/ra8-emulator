@@ -197,7 +197,7 @@ test "a read past what the part had to say is refused, not served as zeros" {
     address(&unit, 0x43, true);
     var buffer: [1]u8 = undefined;
     drain(&unit, buffer[0..]);
-    // dev kept the buffer flagged full here and served zeros forever.
+    // Buffer must report empty after draining.
     try std.testing.expectEqual(@as(u32, 0), unit.readOffset(flag.reg.ntdtbp0));
     try std.testing.expectEqual(@as(u32, 1), unit.overdrain);
     try std.testing.expectEqual(@as(u32, 1), unit.received);

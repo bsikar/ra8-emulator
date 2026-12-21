@@ -1,7 +1,7 @@
 //! The eight-byte SETUP packet the host stages into USBREQ..USBLENG, and what
 //! a control transfer is once it has been read.
 //!
-//! dev kept the four registers in its shadow and copied them into a byte
+//! Tracks the four SETUP registers directly rather than copying shadow words
 //! array at launch, so nothing in the model could say what the transfer WAS:
 //! direction, length and request all had to be re-derived byte by byte at
 //! every use. The packet is a value here, and the questions a control

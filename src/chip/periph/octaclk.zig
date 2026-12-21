@@ -1,38 +1,9 @@
-//! OCTACLK: the clock the OSPI module-stop bits have to wait for.
+//! OCTACLK stability check for OSPI module-stop release (HUM Ch 11.2.7 Note 3).
 //!
-//! HUM Ch 11.2.7 "MSTPCRB" Note 3 (p 444) says MSTPB16 and MSTPB17, the two
-//! per-instance OSPI module-stop bits, must be written AFTER the OCTACLK is
-//! stable. ra8_system_regs.h quotes that note against OCTACKCR and names the
-//! SREQ -> SRDY -> SREQ-clear handshake as "the documented way to confirm
-//! stability"; ra8_xspi.c's block-level clock init carries the same citation
-//! and is headed "run BEFORE the first MSTP release".
-//!
-//! It is not a prohibition with an unstated consequence. ra8_xspi.c records
-//! what happens when the order is wrong, from the bench rather than from the
-//! manual: without the handshake "the OSPI manual-command engine's internal
-//! state machine cannot retire CDCTL0.TRREQ after the first CDBUF[0].CDT
-//! write", and the symptom seen on HIL is every ra8_xspi_flash_* operation
-//! surfacing as k_ra8_err_hw_timeout on CMDCMP, with flash_journal's
-//! g_fj_match and g_fj_mismatch both reading 0 across the 5 s memprobe
-//! window. So the release is not refused here: MSTPCRB takes the store the
-//! way it always did, and the engine it uncovered is the thing that does not
-//! work.
-//!
-//! OCTACKCR resets to 0x01, MOCO selected and never handshaken, so out of
-//! reset the clock is NOT stable however much MOCO is running: what this
-//! asks is whether the handshake has been driven, not what source is picked.
-//! src/chip/periph/ckcr.zig already models that handshake for all seven selects,
-//! and one completed SREQ round on OCTACKCR is what makes the clock stable.
-//! The state is read live off that model rather than copied, so a handshake
-//! driven after an early release still counts for the next one.
-//!
-//! NOT MODELLED, AND NOT GUESSED: how far the wedge reaches. The one bench
-//! symptom recorded is the manual-command engine, so that is all that stalls
-//! here. Memory-mapped reads through the XSPI window, the second command
-//! slot, and the calibration path are left alone, because nothing in this
-//! tree says what they do. Nor does the wedge clear: nothing written down
-//! says a late handshake un-sticks an engine that already came up wrong, so
-//! once a run has released early it stays reported that way.
+//! MSTPB16/MSTPB17 must be released after OCTACKCR completes an SREQ -> SRDY ->
+//! SREQ-clear handshake (`ckcr.zig`). OCTACKCR resets to 0x01 (un-handshaken).
+//! Early release is allowed on MSTPCRB but stalls the OSPI manual-command
+//! engine (CDCTL0.TRREQ never retires).
 const std = @import("std");
 
 const ckcr = @import("ckcr.zig");

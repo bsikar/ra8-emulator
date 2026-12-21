@@ -1,4 +1,4 @@
-//! The snapshot file (RA8EMU-561, RA8EMU-659): a magic, a format version,
+//! The snapshot file: a magic, a format version,
 //! then sections. Each section is a kind and a length ahead of its bytes,
 //! so a later slice (CPU state, peripheral state) adds a kind without
 //! breaking a reader that does not know it: an unknown kind is skipped. An
@@ -10,7 +10,7 @@ const std = @import("std");
 pub const magic = "RA8SNAP\x00".*;
 /// Version 3 adds external-memory fabric configuration and timing state.
 /// Version 4 moves the Ethernet PHYs and the wire peer out of the ports and
-/// the DMA into the rswitch section's own fields (RA8EMU-1042), so a version 3
+/// the DMA into the rswitch section's own fields, so a version 3
 /// rswitch section would read in the wrong order and is refused.
 /// Version 5 adds registry state, private CPU1 memory and image identity.
 /// Version 6 saves actual slot counters and the CPU's first/warm-reset state.
@@ -37,55 +37,55 @@ pub const Error = error{ BadMagic, BadVersion, Truncated, DuplicateSection };
 /// What a section holds. Values are part of the format and never reused.
 pub const Kind = enum(u32) {
     memory = 1,
-    /// One core's architectural state (RA8EMU-658).
+    /// One core's architectural state.
     cpu = 2,
-    /// The virtual time base and its event queue (RA8EMU-661).
+    /// The virtual time base and its event queue.
     time = 3,
-    /// The board's timer units (RA8EMU-662).
+    /// The board's timer units.
     timers = 4,
-    /// The board's SCI channels and line buffer (RA8EMU-663).
+    /// The board's SCI channels and line buffer.
     serial = 5,
-    /// The SPI-mode SD card and the SD host controller's card (RA8EMU-664).
+    /// The SPI-mode SD card and the SD host controller's card.
     sd = 6,
-    /// The I2C wire: RIIC, the I3C touch line and their parts (RA8EMU-666).
+    /// The I2C wire: RIIC, the I3C touch line and their parts.
     wire = 7,
-    /// The DRW 2D engine (RA8EMU-667).
+    /// The DRW 2D engine.
     raster = 8,
-    /// The GLCDC display controller (RA8EMU-668).
+    /// The GLCDC display controller.
     display = 9,
-    /// The e-paper panel (RA8EMU-669).
+    /// The e-paper panel.
     panel = 10,
-    /// The clock generation units and their protection (RA8EMU-670).
+    /// The clock generation units and their protection.
     clocks = 11,
-    /// Security attribution, MPU, SAU and system control (RA8EMU-671).
+    /// Security attribution, MPU, SAU and system control.
     security = 12,
-    /// The fixed-size memory controllers (RA8EMU-672).
+    /// The fixed-size memory controllers.
     controllers = 13,
-    /// The option MRAM and the xSPI flash with their sparse contents (RA8EMU-674).
+    /// The option MRAM and the xSPI flash with their sparse contents.
     storage = 14,
-    /// The self-contained data path units (RA8EMU-675).
+    /// The self-contained data path units.
     signals = 15,
-    /// The data path units that carry wiring (RA8EMU-676).
+    /// The data path units that carry wiring.
     datapath = 16,
-    /// The self-contained media and comms units (RA8EMU-678).
+    /// The self-contained media and comms units.
     media = 17,
-    /// The media and comms units with top-level wiring (RA8EMU-679).
+    /// The media and comms units with top-level wiring.
     wired = 18,
-    /// The units with wiring in their channel arrays (RA8EMU-681).
+    /// The units with wiring in their channel arrays.
     channels = 19,
-    /// The board's USB side (RA8EMU-682).
+    /// The board's USB side.
     usb = 20,
-    /// The Ethernet switch (RA8EMU-683).
+    /// The Ethernet switch.
     rswitch = 21,
-    /// The NPU (RA8EMU-685).
+    /// The NPU.
     npu = 22,
-    /// The ESP32-C6 companion (RA8EMU-687).
+    /// The ESP32-C6 companion.
     c6 = 23,
-    /// Which part the board was (RA8EMU-688); a load refuses another part.
+    /// Which part the board was; a load refuses another part.
     part = 24,
-    /// The run's secure and Non-secure SysTick time bases (RA8EMU-694).
+    /// The run's secure and Non-secure SysTick time bases.
     systick = 25,
-    /// What the run owed its clocks when it saved (RA8EMU-700).
+    /// What the run owed its clocks when it saved.
     stretch = 26,
     registry = 27,
     second_memory = 28,

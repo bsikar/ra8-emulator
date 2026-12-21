@@ -87,7 +87,7 @@ pub const Ports = struct {
         return false;
     }
 
-    /// Whether an access of this width is the one MBW asked for. dev had no
+    /// Whether an access width matches MBW.
     /// data port to get this wrong on, but the hardware does: a 32-bit store
     /// into a port programmed for byte access does not put four bytes on the
     /// wire, it faults the transfer.

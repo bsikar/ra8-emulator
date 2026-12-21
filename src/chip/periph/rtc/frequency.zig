@@ -11,7 +11,7 @@
 //! back, and nothing else. Neither rule the driver follows was checked, so
 //! a run could not tell a correct bring-up from one that skipped both.
 //!
-//! RULE ONE, THE PRESCALER MUST BE STOPPED. ra8_rtc.c lines 282-286 clear
+//! RULE ONE: the prescaler must be stopped before changing RFRH/RFRL.
 //! RCR2.START and wait for the bit to fall before touching the pair, and
 //! says why in its own comment: "HUM Ch 26.2.21 RCR2 p 1232 -- stop the
 //! prescaler (START = 0) before the frequency register and software
@@ -22,7 +22,7 @@
 //! precondition and does not say what the part does to a driver that
 //! ignores it, and inventing a refusal would put words in its mouth.
 //!
-//! RULE TWO, RFRH GOES FIRST ON A COLD START. ra8_rtc.c lines 288-294 write
+//! RULE TWO: on a cold start, RFRH is written before RFRL.
 //! RFRH before RFRL and cites "HUM Ch 26.2.25 RFRH p 1237 -- clear RFRH
 //! before RFRL on a cold start". Counted the one way this model can see it:
 //! an RFRL store with RFRH untouched since the last reset. A driver that

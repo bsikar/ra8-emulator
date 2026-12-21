@@ -1,54 +1,13 @@
-//! The peripheral clock dividers that sit beside the source selects.
+//! Peripheral clock dividers paired with `ckcr.zig` selects (PRCR.PRC0).
 //!
-//! Seven 8-bit registers, one per select modelled in ckcr.zig, scale the
-//! branch after the source is chosen (ra8_system_regs.h, the
-//! `k_ra8_sys_off_*ckdivcr` run):
+//!   SCICKDIVCR   (+0x054)  USBCKDIVCR   (+0x06C)  OCTACKDIVCR (+0x06D, HUM Ch 9.2.40)
+//!   CANFDCKDIVCR (+0x06E, HUM Ch 9.2.41)          USB60CKDIVCR (+0x06F)
+//!   ESWCKDIVCR   (+0x0D5)  ESWPCKDIVCR  (+0x0D6)
 //!
-//!   SCICKDIVCR   (+0x054)  beside SCICKCR    (+0x055)
-//!   USBCKDIVCR   (+0x06C)  beside USBCKCR    (+0x074)
-//!   OCTACKDIVCR  (+0x06D)  beside OCTACKCR   (+0x075)  HUM Ch 9.2.40 p 357
-//!   CANFDCKDIVCR (+0x06E)  beside CANFDCKCR  (+0x076)  HUM Ch 9.2.41 p 363
-//!   USB60CKDIVCR (+0x06F)  beside USB60CKCR  (+0x077)
-//!   ESWCKDIVCR   (+0x0D5)  beside ESWCKCR    (+0x0DB)
-//!   ESWPCKDIVCR  (+0x0D6)  beside ESWPCKCR   (+0x0DC)
-//!
-//! CKDIV is bits 3:0 and the rest of the byte is reserved, so a read gives
-//! back the code alone. The code is a ratio, not a shift: ra8_cgc.c calls
-//! it "the same code-to-ratio map as PLODIV: code N selects /N+1 for codes
-//! 0..5, /8 = 7, /9 = 8, /16 = 15", and ra8_cgc_eswclk.c's own enum agrees
-//! for its half of the range. NO RATE IS DERIVED HERE: nothing downstream
-//! of this model reads a frequency, so the code is retained, reported and
-//! left at that. Naming the ratio would be inventing a clock tree.
-//!
-//! A DIVIDER IS WRITTEN INSIDE THE SWITCH WINDOW, NOT WHENEVER. The HUM
-//! "Clock Selection Switching Procedure" puts it at step 3, between the
-//! wait for SRDY = 1 and the write of SEL, and the firmware writes that
-//! sequence out four separate times: ra8_cgc.h step 3 "Write ESWCKDIVCR"
-//! and step 3 "Write USBCKDIVCR", both between the two waits;
-//! ra8_cgc_eswclk.c's inline step 3 "Programme CKDIVCR (peripheral clock
-//! now stopped)"; and internal_route_sciclk, which writes `*divcr` only
-//! after ra8_hw_wait_flag_set8 has seen CKSRDY. ra8_cgc.h says what the
-//! window is FOR in so many words: after reset "the source-select
-//! handshake (CKSREQ -> CKSRDY) must still be exercised for the divider
-//! write to take effect". So a store that arrives while the paired branch
-//! is running does not take: it is counted and the code is left alone, and
-//! the driver can come back inside the window. Reads are never gated.
-//!
-//! TWO IN-TREE CALLERS WRITE THEIRS EARLY, and the report names them rather
-//! than hiding it: ra8_xspi.c internal_xspi_clock_block_init and
-//! ra8_canfd.c internal_canfd_clock_block_init both set the divider before
-//! they assert SREQ, not after SRDY. Both write 0, which is /1 and is the
-//! reset code, so the branch ends up where they wanted it either way and
-//! neither is broken today; ra8_cgc.h says the surrounding precondition is
-//! needed "whenever USBCKDIVCR is moved off 1/1", which is exactly the case
-//! these two avoid. The counter is what would catch the day one of them
-//! moves off /1.
-//!
-//! PRC0 gates these the way it gates the selects: they are the same clock
-//! generation family behind the same bit, so a store with PRCR locked is
-//! dropped silently (ra8_lpm.h, "discarded silently by the hardware").
-//! The order is protection first, then the window: a store nobody was
-//! allowed to make never reaches the question of when it was made.
+//! CKDIV is bits [3:0] (code N selects /N+1 for 0..5, /8=7, /9=8, /16=15).
+//! Writes require PRC0 unlocked and must occur while the paired branch is
+//! gated (CKSRDY = 1); out-of-window writes are dropped and counted. No clock
+//! rates are derived here.
 const std = @import("std");
 
 const ckcr = @import("ckcr.zig");

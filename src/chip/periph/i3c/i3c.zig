@@ -76,14 +76,14 @@ pub const I3c = struct {
     /// Repeated START on an idle bus. There is no condition to repeat; dev
     /// treated it as a plain START.
     rs_idle: u32 = 0,
-    /// Buffer read past what the device had to say. dev kept the buffer
+    /// Buffer read past available device data.
     /// flagged full and served zeros, so a driver reading too far got data
     /// that looked real.
     overdrain: u32 = 0,
     /// Software resets asked for through RSTCTL.
     resets: u32 = 0,
     /// Resets that arrived with a transaction still open. The reset is the
-    /// point, so this is a count rather than a refusal: dev kept the
+    /// point, so this is a count rather than a refusal.
     /// transfer and the bit both.
     reset_busy: u32 = 0,
     /// A role change asked for while the other role was in the middle of

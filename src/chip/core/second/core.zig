@@ -1,52 +1,12 @@
-//! The second core: CPU1 put in front of the same board as CPU0.
+//! Second core (CPU1) sharing CPU0's board RAM and peripheral bus.
 //!
-//! The RA8D2 carries two Cortex-M cores against ONE board. CPU0 comes out of
-//! reset owning the part; CPU1 is started by CPU0 and, in every image in this
-//! tree, runs as a permanent-Non-secure controller out of its own ELF. Up to
-//! now this model could only step one of them, so the four dual-core images
-//! ran with their second half missing: `cpu1_pingpong_ipc_cpu1` spun 799993
-//! times on a semaphore nobody was ever going to release, and the run called
-//! that a clean pass.
+//! CPU1 borrows CPU0's backing store (`Store.init(&cpu0)`) and peripheral bus
+//! for shared SRAM and IPC. CPU0 owns virtual time, ticks, and the NVIC; CPU1
+//! runs without its own clock or interrupts. CPU1 keeps a private SAU instance
+//! so its PPB writes do not overwrite CPU0's map.
 //!
-//! TWO STORES, ONE BOARD, and that is the whole design. CPU1's memory is
-//! a store that borrows the board RAM CPU0's store already owns
-//! (`Store.init(&cpu0)`), so a store CPU1 makes in shared SRAM is there for
-//! CPU0 with nothing in between, and it is attached to the SAME peripheral
-//! bus, so IPCSEM and the IPC channels are one block that both cores reach
-//! rather than two models kept in step. That is the point of the pingpong
-//! app and it is what the silicon does.
-//!
-//! WHAT CPU0 KEEPS. Modelled time is charged once, by CPU0: it owns the time
-//! base, the board tick and the interrupt controller, and CPU1 runs with
-//! neither a clock of its own nor exception dispatch. Two cores charging the
-//! same clocks would run modelled time at twice the rate for no reason, and
-//! an NVIC per core is a real modelling decision this slice does not need to
-//! make to get the handshake running. CPU1 therefore executes, reads and
-//! writes, and reaches the same peripherals; it does not yet take
-//! interrupts. Said plainly here so a later slice does not read the silence
-//! as an oversight.
-//!
-//! WHAT CPU1 OWNS ALONE. The blocks on the bus are shared, but the windows
-//! inside the core are not: a Cortex-M carries its own SAU, reached through
-//! its own PPB, and two cores programme two different maps. CPU1 therefore
-//! holds an SAU of its own here. Sharing one model let CPU1's bring-up land
-//! on top of CPU0's: `cpu1_pingpong_ipc` programmes five regions and two
-//! Non-Secure Callable entries on CPU0, and once its second half was mapped
-//! the run reported five regions and NO callable entries, because CPU1 had
-//! overwritten the first four with its own four. The count was right and
-//! every value in it was wrong.
-//!
-//! THIS CORE IS NOT COPYABLE once it is open, and that is why `open` fills a
-//! caller's `Second` in place instead of returning one. Its watch, its SAU
-//! and its MPU guard are registered BY ADDRESS, so a `Second` returned by
-//! value leaves both hooks pointing at the temporary they were taken from
-//! and every record they make lands in freed memory.
-//!
-//! THE INTERLEAVE IS ROUND ROBIN at the chunk boundary: CPU0 runs a round,
-//! then CPU1 runs a round, until CPU0's budget is spent or something ends
-//! its run. It is not concurrency and does not pretend to be. What it buys
-//! is the only thing the firmware actually needs: neither core can spin
-//! forever without the other getting a turn, so a handshake completes.
+//! Not copyable once opened (`open` initializes in place because watch/SAU/MPU
+//! hooks take self addresses). Scheduling is round-robin per chunk boundary.
 
 const cadence = @import("../cadence.zig");
 const fault = @import("../fault.zig");

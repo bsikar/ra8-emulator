@@ -1,27 +1,11 @@
-//! The `--report json` document: the run and cores sections (RA8EMU-347),
-//! then protection (src/interfaces/cli/report/json/protect.zig, RA8EMU-349) and memory
-//! (src/interfaces/cli/report/json/mem.zig, RA8EMU-350), then clocks (src/interfaces/cli/report/json/clock.zig,
-//! RA8EMU-355) and timers (src/interfaces/cli/report/json/timers.zig, RA8EMU-356), then serial,
-//! storage and riic (src/interfaces/cli/report/json/serial.zig, json_storage.zig and
-//! json_riic.zig, RA8EMU-360), then network (src/interfaces/cli/report/json/net.zig and
-//! json_i2c.zig, RA8EMU-362), ethernet and usb (src/interfaces/cli/report/json/ether.zig,
-//! json_usb.zig and json_usbfs.zig, RA8EMU-364), graphics
-//! (src/interfaces/cli/report/json/glcdc/glcdc.zig and src/interfaces/cli/report/json/glcdc/out.zig, RA8EMU-366;
-//! json_drw.zig, RA8EMU-371),
-//! audio, mipi_phy, capture (src/interfaces/cli/report/json/media.zig, RA8EMU-371), icu, pinfunc,
-//! options, part, backup (src/interfaces/cli/report/json/system.zig, json_options.zig) and
-//! analog (src/interfaces/cli/report/json/analog.zig, RA8EMU-373), compute
-//! (src/interfaces/cli/report/json/compute.zig, RA8EMU-377), steps, hotspots, functions,
-//! profile (src/interfaces/cli/report/json/where.zig, RA8EMU-378), timing (src/interfaces/cli/report/json/timing.zig,
-//! RA8EMU-383), sites (src/interfaces/cli/report/json/sites.zig, RA8EMU-382),
-//! dumps (src/interfaces/cli/report/json/dumps.zig, RA8EMU-381), cpu_load (src/interfaces/cli/report/json/load.zig,
-//! RA8EMU-266).
+//! The `--report json` document (`"schema": "ra8-report/1"`), one JSON object per line.
 //!
-//! One line, one object, `"schema": "ra8-report/1"` first. Every key in a
-//! section is always present, quiet or not, so an agent can index without
-//! checking; lists (IPC channels, semaphores, doorbells) carry only the
-//! units that saw traffic, each with its index. The other report sections
-//! join this document under RA8EMU-198's later subtasks.
+//! Sections live in sibling files under `src/interfaces/cli/report/json/`:
+//! `protect`, `mem`, `clock`, `timers`, `serial`, `storage`, `riic`, `net`,
+//! `i2c`, `ether`, `usb`, `usbfs`, `glcdc/`, `drw`, `media`, `icu`, `pinfunc`,
+//! `system`, `options`, `analog`, `compute`, `where`, `timing`, `sites`,
+//! `dumps`, and `load`. Every key in a section is always present; lists
+//! (IPC channels, semaphores, doorbells) carry only units that saw traffic.
 const std = @import("std");
 
 const Board = @import("ra8_board").board.Board;
@@ -68,17 +52,17 @@ pub const Run = struct {
     elapsed_cycles: u64 = 0,
     external: ?Guest = null,
     bus_errors: bus_fault.Tally = .{},
-    /// The run's own tables (RA8EMU-378); each null when not collected.
+    /// The run's own tables; each null when not collected.
     where: json_where.Where = .{},
-    /// The run's timing hooks (RA8EMU-383); null on the Zig core.
+    /// The run's timing hooks; null on the Zig core.
     timing: ?*const json_timing.Timing = null,
-    /// The addresses behind the counters (RA8EMU-382); null on the Zig core.
+    /// The addresses behind the counters; null on the Zig core.
     sites: ?*const json_sites.Sites = null,
-    /// The requested symbol, register and memory reads (RA8EMU-381).
+    /// The requested symbol, register and memory reads.
     dumps: ?*const json_dumps.Dumps = null,
-    /// The `--cpu-load` table per core (RA8EMU-266); null when not asked.
+    /// The `--cpu-load` table per core; null when not asked.
     load: ?*const json_load.Load = null,
-    /// The loaded ThreadX modules (RA8EMU-1139); no key when none.
+    /// The loaded ThreadX modules; no key when none.
     modules: ?*const txm_report.Listed = null,
     eink_log: ?*const eink_log.Run = null,
 };
