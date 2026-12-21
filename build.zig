@@ -322,7 +322,7 @@ fn wasmStep(
         .{ .name = "ra8_components", .module = components },
         .{ .name = "ra8_board", .module = board },
         .{ .name = "ra8_session", .module = session },
-        .{ .name = "ra8_rpc_wire", .module = firmware.module("ra8_rpc") },
+        .{ .name = "ra8_rpc_wire", .module = firmware.module("fw_rpc") },
         .{ .name = "ra8_target_model", .module = firmware.module("ra8_target_model") },
     });
     const wasm_exe = b.addExecutable(.{ .name = "ra8_emulator", .root_module = root });
