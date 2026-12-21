@@ -64,8 +64,8 @@ describe('RewindBranchSidebarComponent', () => {
 
     expect(el.querySelector('[data-testid="rewind-branch-count"]')?.textContent).toContain('2 ACTIVE');
     expect(el.querySelector('[data-testid="rewind-switch-0"]')).not.toBeNull();
-    expect(el.querySelector('[data-testid="rewind-delete-1"]')?.textContent?.trim()).toBe('Prune');
-    expect(el.querySelector('[data-testid="rewind-frame-status"]')?.textContent).toContain('14 hot');
+    expect(el.querySelector('[data-testid="rewind-delete-1"]')?.textContent?.trim()).toBe('Delete');
+    expect(el.querySelector('[data-testid="rewind-frame-status"]')?.textContent).toContain('14 in memory');
     expect(el.querySelector('[data-testid="rewind-frame-status"]')?.textContent).toContain('2.0 MiB');
 
     (el.querySelector('[data-testid="rewind-bm-boot_ok"]') as HTMLButtonElement).click();

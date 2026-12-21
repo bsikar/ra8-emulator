@@ -100,8 +100,11 @@ describe('EditorRouteComponent', () => {
     fixture.detectChanges();
     expect(el.querySelector('[data-testid="editor-tab-dirty"]')).toBeTruthy();
 
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     (el.querySelector('[data-testid="editor-revert-btn"]') as HTMLButtonElement).click();
     fixture.detectChanges();
+    expect(confirmSpy).toHaveBeenCalledOnce();
+    confirmSpy.mockRestore();
     expect(codeEditor.getText()).toContain('return 0');
     expect(el.querySelector('[data-testid="editor-tab-dirty"]')).toBeNull();
 

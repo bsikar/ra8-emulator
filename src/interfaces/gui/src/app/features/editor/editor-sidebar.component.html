@@ -192,7 +192,11 @@
     >
       @if (!editor.hasAnyWorkspace()) {
         <div class="sb-empty" data-testid="editor-no-workspace">
-          No workspace attached. Connect to a workspace-enabled backend or start a local scratch project.
+          <span>No workspace attached.</span>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+            <button type="button" class="es-tonal-btn" (click)="editor.openScratchWorkspace()">New Scratch</button>
+            <button type="button" class="es-tonal-btn" (click)="openConnectRoute()">Connect…</button>
+          </div>
         </div>
       } @else if (editor.treeLoading() && visibleRows().length === 0) {
         <div class="sb-empty">Loading files…</div>

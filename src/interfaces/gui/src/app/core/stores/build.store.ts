@@ -267,11 +267,7 @@ export class BuildStore implements OnDestroy {
     this.activeBuildId.set(null);
     this.watchId.set(null);
     this.watchedElfPath.set(null);
-    this.logs.set([]);
-    this.problems.set([]);
-    this.lastResult.set('');
-    this.builtArtifactPath.set(null);
-    this.status.set('idle');
+    if (this.status() === 'building') this.status.set('idle');
   }
 
   private appendLog(sequence: bigint, kind: BuildLogEntry['kind'], text: string): void {

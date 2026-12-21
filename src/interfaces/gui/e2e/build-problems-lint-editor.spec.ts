@@ -183,6 +183,7 @@ test.describe('Build, Problems, Live Syntax Lint, Editor & Scratch Workspace', (
     await expect(page.getByTestId('editor-unsaved-confirm-dialog')).toBeVisible();
     await page.getByTestId('editor-unsaved-cancel-btn').click();
     await expect(page.getByTestId('editor-unsaved-confirm-dialog')).toBeHidden();
+    page.once('dialog', (dialog) => void dialog.accept());
     await page.getByTestId('editor-revert-btn').click();
     await expect(page.getByTestId('editor-saved-status')).toBeVisible();
     await expect(page.locator('.cm-diag-squiggle-error')).toHaveCount(0);

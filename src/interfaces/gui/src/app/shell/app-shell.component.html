@@ -147,6 +147,18 @@
           </button>
         }
         @if (rpc.isConnected()) {
+          <button type="button" role="menuitem" class="wb-more-item" (click)="mobileMoreOpen.set(false); layout.openBottomDrawer('build')">
+            Build Workspace
+          </button>
+          <button type="button" role="menuitem" class="wb-more-item" [disabled]="!rpc.sessionLoaded() || rpc.observeOnly()" (click)="mobileMoreOpen.set(false); toggleRunPause()">
+            {{ execution.isRunning() ? 'Pause Execution' : 'Continue / Run' }}
+          </button>
+          <button type="button" role="menuitem" class="wb-more-item" [disabled]="!rpc.sessionLoaded() || rpc.observeOnly() || execution.isRunning()" (click)="mobileMoreOpen.set(false); execution.stepOver()">
+            Step Over
+          </button>
+          <button type="button" role="menuitem" class="wb-more-item" [disabled]="!rpc.sessionLoaded() || rpc.observeOnly()" (click)="mobileMoreOpen.set(false); execution.resetImage()">
+            Reset Target
+          </button>
           <button type="button" role="menuitem" class="wb-more-item" (click)="navigateMobile('/profile')">
             Profile
           </button>

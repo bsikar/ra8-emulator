@@ -191,6 +191,7 @@ export class RecentElfStore {
       const symbols =
         src.core === Core.Cpu1 ? this.board.cpu1ElfSymbols() : this.board.cpu0ElfSymbols();
       const symbolNames = this.debugPoints.collectSymbolBreakpointNames(src.core, symbols);
+      const addrPoints = this.debugPoints.collectAddressBreakpoints(src.core, symbols);
 
       const allowFallback = src.sourceKind === 'bytes';
       const bytes = await this.resolveEntryBytes(src, allowFallback);
@@ -214,11 +215,13 @@ export class RecentElfStore {
       });
 
       const restored = await this.debugPoints.restoreNamedBreakpoints(src.core, symbolNames);
+      const restoredAddrs = await this.debugPoints.restoreAddressBreakpoints(src.core, addrPoints);
       this.execution.inspectionEpoch.update((n) => n + 1);
-      const totalRestored = restored.applied + restored.deferred;
-      if (symbolNames.length > 0) {
+      const totalRestored = restored.applied + restored.deferred + restoredAddrs;
+      const totalExpected = symbolNames.length + addrPoints.length;
+      if (totalExpected > 0) {
         this.rpc.pushToast(
-          `Reloaded ${src.fileName} at reset (${totalRestored}/${symbolNames.length} symbol breakpoints restored)`
+          `Reloaded ${src.fileName} at reset (${totalRestored}/${totalExpected} breakpoints restored)`
         );
       } else {
         this.rpc.pushToast(`Reloaded ${src.fileName} at reset`);

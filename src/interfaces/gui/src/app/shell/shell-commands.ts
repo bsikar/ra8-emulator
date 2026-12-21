@@ -48,9 +48,9 @@ export function buildShellCommandActions(
     { id: 'nav-open', label: 'Open ELF or Workspace...', category: 'session', menu: 'file', shortcut: { mod: true, key: 'o' }, run: () => deps.navigateByUrl('/open') },
     { id: 'editor-save', label: 'Save File', category: 'file', menu: 'file', shortcut: { mod: true, key: 's' }, isEnabled: (c) => c.hasDirtyEditorTab, run: () => deps.saveActiveEditorFile?.() },
     { id: 'reload-elf', label: 'Reload ELF', category: 'session', menu: 'file', shortcut: { mod: true, key: 'r' }, isEnabled: (c) => c.canReload, run: () => deps.reloadActiveElf() },
-    { id: 'nav-import', label: 'Import Session Bundle (.tar)...', category: 'session', menu: 'file', shortcut: { mod: true, key: 'i' }, run: () => deps.navigateByUrl('/import') },
+    { id: 'nav-import', label: 'Import Session Archive (.tar)...', category: 'session', menu: 'file', shortcut: { mod: true, key: 'i' }, run: () => deps.navigateByUrl('/import') },
     { id: 'nav-connect', label: 'Connect Remote Host...', category: 'session', menu: 'file', shortcut: { mod: true, shift: true, key: 'r' }, run: () => deps.navigateByUrl('/connect') },
-    { id: 'open-settings', label: 'Session Settings', category: 'session', menu: 'file', shortcut: { mod: true, key: ',' }, run: () => deps.openSettings() },
+    { id: 'open-settings', label: 'Settings', category: 'session', menu: 'file', shortcut: { mod: true, key: ',' }, run: () => deps.openSettings() },
     { id: 'disconnect', label: 'Disconnect Session', category: 'session', menu: 'file', isEnabled: (c) => c.connected, run: () => deps.disconnectSession() },
 
     // Edit menu
@@ -59,9 +59,9 @@ export function buildShellCommandActions(
     { id: 'toggle-vim', label: 'Toggle Vim Keybindings', category: 'session', menu: 'edit', run: () => deps.toggleVim() },
 
     // View menu
-    { id: 'toggle-explorer', label: 'Toggle Primary Side Bar', category: 'navigation', menu: 'view', shortcut: { mod: true, key: 'b' }, run: () => (deps.toggleSidebar ? deps.toggleSidebar() : deps.toggleExplorer?.()) },
+    { id: 'toggle-explorer', label: 'Toggle File Explorer', category: 'navigation', menu: 'view', shortcut: { mod: true, key: 'b' }, run: () => (deps.toggleSidebar ? deps.toggleSidebar() : deps.toggleExplorer?.()) },
     { id: 'toggle-bottom-drawer', label: 'Toggle Bottom Drawer', category: 'navigation', menu: 'view', shortcut: { mod: true, key: 'j' }, run: () => deps.toggleBottomDrawer?.() },
-    { id: 'toggle-right-aux', label: 'Toggle Right Aux Panel', category: 'navigation', menu: 'view', shortcut: { mod: true, alt: true, key: 'b' }, run: () => deps.toggleRightAux?.() },
+    { id: 'toggle-right-aux', label: 'Toggle Board Preview Panel', category: 'navigation', menu: 'view', shortcut: { mod: true, alt: true, key: 'b' }, run: () => deps.toggleRightAux?.() },
     { id: 'nav-launch', label: 'Show Start Page', category: 'navigation', menu: 'view', run: () => deps.navigateByUrl('/launch') },
     { id: 'nav-editor', label: 'Go to Editor', category: 'navigation', menu: 'view', shortcut: { key: '1' }, run: () => deps.navigateByUrl('/editor') },
     { id: 'nav-debug', label: 'Go to Debug', category: 'navigation', menu: 'view', shortcut: { key: '2' }, run: () => deps.navigateByUrl('/debug') },

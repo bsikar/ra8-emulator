@@ -42,7 +42,7 @@ describe('shared Editorial Slate UI primitives', () => {
     expect(handle).toBeTruthy();
     handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
     await paneFixture.whenStable();
-    expect(localStorage.getItem('ra8.split.v1.unit-test-split')).toBe('38.00');
+    expect(localStorage.getItem('ra8.split.v1.unit-test-split')).toBe('53.00');
     paneFixture.componentInstance.resetSize();
     expect(localStorage.getItem('ra8.split.v1.unit-test-split')).toBeNull();
 

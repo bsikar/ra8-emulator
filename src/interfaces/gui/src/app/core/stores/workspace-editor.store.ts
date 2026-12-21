@@ -22,7 +22,10 @@ export class WorkspaceEditorStore {
   private readonly workspace = inject(WorkspaceStore);
   private readonly layout = inject(WorkbenchLayoutStore);
   public readonly local = inject(LocalWorkspaceService);
-  public readonly hasAnyWorkspace = computed<boolean>(() => this.workspace.hasWorkspaceCap() || this.local.mode() !== 'none');
+  public readonly activeSource = computed<'remote' | 'scratch' | 'folder' | 'none'>(() =>
+    this.local.active() ? this.local.mode() : (this.workspace.hasWorkspaceCap() ? 'remote' : 'none')
+  );
+  public readonly hasAnyWorkspace = computed<boolean>(() => this.activeSource() !== 'none');
 
   public readonly treeEntries = signal<WorkspaceTreeNode[]>([]);
   public readonly treeLoading = signal<boolean>(false);
@@ -41,14 +44,9 @@ export class WorkspaceEditorStore {
   public readonly pendingJumpLine = signal<{ path: string; line: number } | null>(null);
   public readonly pendingClosePath = signal<string | null>(null);
 
-  public readonly activeTab = computed<EditorTab | null>(
-    () => this.tabs().find((tab) => tab.path === this.activeTabPath()) ?? null
-  );
+  public readonly activeTab = computed<EditorTab | null>(() => this.tabs().find((t) => t.path === this.activeTabPath()) ?? null);
   public readonly hasDirtyTabs = computed<boolean>(() => this.tabs().some((tab) => tab.dirty));
-
-  constructor() {
-    this.rpc.disconnected$.subscribe(() => this.handleDisconnect());
-  }
+  constructor() { this.rpc.disconnected$.subscribe(() => this.handleDisconnect()); }
 
   public handleDisconnect(): void {
     if (this.local.active()) return;
@@ -65,18 +63,24 @@ export class WorkspaceEditorStore {
     this.searchResult.set(null); this.searchError.set(null); this.pendingJumpLine.set(null); this.pendingClosePath.set(null);
   }
   public async openScratchWorkspace(): Promise<void> {
+    if (!this.confirmDiscardDirty()) return;
     const entries = this.local.openScratch(); this.treeEntries.set(entries); this.treeTruncated.set(false);
     this.expandedDirs.set(new Set(['src'])); this.fileError.set(null); this.tabs.set([]);
     this.layout.sidebarOpen.set(true);
     await this.openFile('src/main.zig');
   }
   public async openLocalFolderWorkspace(): Promise<boolean> {
+    if (!this.confirmDiscardDirty()) return false;
     try {
       const entries = await this.local.openLocalFolder(); if (!entries) return false;
-      this.treeEntries.set(entries); this.treeTruncated.set(false); this.expandedDirs.set(new Set());
+      this.treeEntries.set(entries); this.treeTruncated.set(this.local.lastWalkTruncated()); this.expandedDirs.set(new Set());
       this.tabs.set([]); this.activeTabPath.set(null); this.fileError.set(null);
       this.layout.sidebarOpen.set(true); return true;
     } catch (err) { if ((err as Error)?.name !== 'AbortError') this.fileError.set(String(err)); return false; }
+  }
+  private confirmDiscardDirty(): boolean {
+    if (!this.hasDirtyTabs() || typeof window === 'undefined' || typeof window.confirm !== 'function') return true;
+    return window.confirm('Discard unsaved open tabs and switch workspace?');
   }
   public async refreshTree(): Promise<WorkspaceTreeNode[]> {
     if (this.local.active()) return this.treeEntries();
@@ -86,9 +90,7 @@ export class WorkspaceEditorStore {
     try {
       const page = await client.workspaceTree({ maxDepth: 8, maxEntries: 500, skipIgnored: true });
       this.treeEntries.set(page.entries); this.treeTruncated.set(page.truncated);
-      if (this.expandedDirs().size === 0) {
-        this.expandedDirs.set(new Set(page.entries.filter((e) => e.kind === 'directory' && !e.path.includes('/')).map((e) => e.path)));
-      }
+      if (this.expandedDirs().size === 0) this.expandedDirs.set(new Set(page.entries.filter((e) => e.kind === 'directory' && !e.path.includes('/')).map((e) => e.path)));
       return page.entries;
     } catch (err) { this.fileError.set(formatWorkspaceRpcError(err, '.')); return []; }
     finally { this.treeLoading.set(false); }
@@ -120,7 +122,7 @@ export class WorkspaceEditorStore {
       if (line && line > 0) this.pendingJumpLine.set({ path: cleanPath, line });
       return existing;
     }
-    if (this.local.active() && !this.workspace.hasWorkspaceCap()) {
+    if (this.activeSource() === 'scratch' || this.activeSource() === 'folder') {
       const tab = await this.local.readTab(cleanPath);
       if (!tab) { this.fileError.set(`File not found: ${cleanPath}`); return null; }
       this.tabs.update((prev) => [...prev.filter((t) => t.path !== cleanPath), tab]);
@@ -175,7 +177,7 @@ export class WorkspaceEditorStore {
   public async saveTab(path = this.activeTabPath(), force = false): Promise<boolean> {
     const tab = this.tabs().find((t) => t.path === path);
     if (!tab || tab.kind !== 'text' || tab.saving) return false;
-    if (this.local.active() && !this.workspace.hasWorkspaceCap()) {
+    if (this.activeSource() === 'scratch' || this.activeSource() === 'folder') {
       const ok = await this.local.saveFile(tab.path, tab.content);
       if (ok) {
         const sizeBytes = new TextEncoder().encode(tab.content).length;
@@ -208,7 +210,7 @@ export class WorkspaceEditorStore {
   public async createFile(rawPath: string): Promise<EditorTab | null> {
     const path = this.validateOrFail(rawPath);
     if (!path) return null;
-    if (this.local.mode() === 'scratch' && !this.workspace.hasWorkspaceCap()) {
+    if (this.activeSource() === 'scratch') {
       this.treeEntries.set(this.local.createFile(path)); this.expandDir(ancestorsOf(path).at(-1) ?? '');
       return this.openFile(path);
     }
@@ -247,7 +249,7 @@ export class WorkspaceEditorStore {
     const toPath = fromPath ? this.validateOrFail(rawTo) : null;
     if (!fromPath || !toPath) return null;
     if (fromPath === toPath) return toPath;
-    if (this.local.mode() === 'scratch' && !this.workspace.hasWorkspaceCap()) {
+    if (this.activeSource() === 'scratch') {
       this.treeEntries.set(this.local.moveFile(fromPath, toPath));
       this.applyMoveToState(fromPath, toPath); return toPath;
     }
@@ -264,7 +266,7 @@ export class WorkspaceEditorStore {
   public async deleteEntry(rawPath: string, recursive = true): Promise<boolean> {
     const path = this.validateOrFail(rawPath);
     if (!path) return false;
-    if (this.local.mode() === 'scratch' && !this.workspace.hasWorkspaceCap()) {
+    if (this.activeSource() === 'scratch') {
       this.treeEntries.set(this.local.deleteFile(path));
       this.applyDeleteToState(path); return true;
     }
@@ -282,29 +284,21 @@ export class WorkspaceEditorStore {
     this.searchQuery.set(query);
     const trimmed = query.trim();
     if (!trimmed) { this.searchResult.set(null); this.searchError.set(null); return null; }
-    if (this.local.mode() === 'scratch' && !this.workspace.hasWorkspaceCap()) {
+    if (this.activeSource() === 'scratch') {
       try {
         const res = this.local.searchFiles(trimmed, { regex: this.searchRegex(), caseInsensitive: this.searchCaseInsensitive() });
         this.searchResult.set(res); this.searchError.set(null); return res;
       } catch (err) { this.searchError.set(String(err)); this.searchResult.set(null); return null; }
     }
+    if (this.activeSource() === 'folder') { this.searchError.set('Workspace search requires a Scratch or daemon-backed workspace.'); this.searchResult.set(null); return null; }
     const client = this.rpc.activeClient;
     if (!client || !this.workspace.hasWorkspaceCap()) return null;
-    this.searchLoading.set(true);
-    this.searchError.set(null);
+    this.searchLoading.set(true); this.searchError.set(null);
     try {
-      const res = await client.workspaceSearch({
-        path: '', query: trimmed, regex: this.searchRegex(),
-        caseInsensitive: this.searchCaseInsensitive(), maxResults: 100, maxFiles: 50,
-      });
-      const filtered = filterWorkspaceSearchResult(res);
-      this.searchResult.set(filtered);
-      return filtered;
-    } catch (err) {
-      this.searchError.set(formatWorkspaceRpcError(err, trimmed));
-      this.searchResult.set(null);
-      return null;
-    } finally { this.searchLoading.set(false); }
+      const res = await client.workspaceSearch({ path: '', query: trimmed, regex: this.searchRegex(), caseInsensitive: this.searchCaseInsensitive(), maxResults: 100, maxFiles: 50 });
+      const filtered = filterWorkspaceSearchResult(res); this.searchResult.set(filtered); return filtered;
+    } catch (err) { this.searchError.set(formatWorkspaceRpcError(err, trimmed)); this.searchResult.set(null); return null; }
+    finally { this.searchLoading.set(false); }
   }
 
   private applyMoveToState(fromPath: string, toPath: string): void {

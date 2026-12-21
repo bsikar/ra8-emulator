@@ -124,8 +124,8 @@ describe('build-diagnostics', () => {
     expect(build.builtArtifactPath()).toBe('.ra8-builds/abc123/out/bin/app.elf');
 
     rpc.disconnected$.next();
-    expect(build.status()).toBe('idle');
-    expect(build.logs().length).toBe(0);
-    expect(build.builtArtifactPath()).toBeNull();
+    expect(build.status()).toBe('succeeded');
+    expect(build.logs().length).toBeGreaterThan(0);
+    expect(build.builtArtifactPath()).toBe('.ra8-builds/abc123/out/bin/app.elf');
   });
 });

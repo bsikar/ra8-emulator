@@ -81,11 +81,13 @@ export class LocalWorkspaceService {
 
   public readonly mode = signal<LocalWorkspaceMode>('none');
   public readonly name = signal<string>('');
+  public readonly lastWalkTruncated = signal<boolean>(false);
   public readonly active = (): boolean => this.mode() !== 'none';
 
   public openScratch(): WorkspaceTreeNode[] {
     this.memoryFiles.clear();
     this.fileHandles.clear();
+    this.lastWalkTruncated.set(false);
     for (const [path, body] of Object.entries(SCRATCH_FILES)) this.memoryFiles.set(path, body);
     this.mode.set('scratch');
     this.name.set('Scratch Zig Project');
@@ -230,9 +232,10 @@ export class LocalWorkspaceService {
   }
 
   private async walkDirectory(dir: DirHandleLike, prefix: string, depth: number, out: WorkspaceTreeNode[]): Promise<void> {
-    if (depth > 4 || out.length >= 250) return;
+    if (depth > 4 || out.length >= 250) { this.lastWalkTruncated.set(true); return; }
     for await (const [entryName, handle] of dir.entries()) {
-      if (out.length >= 250 || entryName === 'node_modules' || isHiddenToolPath(entryName)) continue;
+      if (out.length >= 250) { this.lastWalkTruncated.set(true); break; }
+      if (entryName === 'node_modules' || isHiddenToolPath(entryName)) continue;
       const rel = prefix ? `${prefix}/${entryName}` : entryName;
       if (handle.kind === 'directory') {
         out.push({ path: rel, name: entryName, kind: 'directory', size: 0, modified_ns: 0 });

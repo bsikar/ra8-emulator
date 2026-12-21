@@ -61,7 +61,7 @@
               [disabled]="b.id === 0 || b.isLive || rpc.observeOnly()"
               (click)="rewind.deleteBranch(b.id, true)"
             >
-              Prune
+              Delete
             </button>
           </div>
         </div>
@@ -77,7 +77,7 @@
     @if (rewind.frameStatus(); as fs) {
       <div class="cache-grid mono" data-testid="rewind-frame-status">
         <span>Frames</span>
-        <span class="val">{{ fs.frames.toString() }} hot · {{ fs.decodedSegments.toString() }} dec</span>
+        <span class="val">{{ fs.frames.toString() }} in memory · {{ fs.decodedSegments.toString() }} decoded</span>
         <span>RAM Cache</span>
         <span class="val">{{ formatBytes(fs.ramBytes) }}</span>
         <span>Disk Store</span>

@@ -94,6 +94,10 @@ export class EditorSidebarComponent {
     });
   }
 
+  protected openConnectRoute(): void {
+    void this.router.navigateByUrl('/connect');
+  }
+
   protected async onElfPicked(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];

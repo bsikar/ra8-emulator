@@ -95,3 +95,9 @@
 .api-box { padding: 8px 10px; background: var(--es-chrome); border: 1px solid var(--es-divider); border-radius: var(--es-radius-md); gap: 4px; }
 .api-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; flex-wrap: wrap; }
 .api-sig { color: var(--es-text-primary); }
+@media (max-width: 720px) {
+  .sheet-backdrop { inset: 0 0 calc(48px + env(safe-area-inset-bottom, 0px)) 0; }
+  .ext-sheet { width: calc(100vw - 16px); max-height: calc(100dvh - 76px); padding: 14px; }
+  .cap-strip { grid-template-columns: 1fr; }
+  .name-input { width: 100%; }
+}

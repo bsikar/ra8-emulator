@@ -116,7 +116,7 @@ import { lintSourceSyntax } from './code-editor/code-editor-syntax-lint';
                   type="button"
                   class="es-ghost-link"
                   data-testid="editor-revert-btn"
-                  (click)="editor.revertActiveTab()"
+                  (click)="confirmRevert()"
                 >
                   Revert
                 </button>
@@ -314,6 +314,13 @@ export class EditorSurfaceComponent {
 
   protected requestNew(kind: ExplorerDialogKind): void {
     this.explorer.requestDialog({ kind, targetPath: '', targetKind: 'root' });
+  }
+
+  protected confirmRevert(): void {
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (!window.confirm('Discard unsaved edits and revert to the last saved version?')) return;
+    }
+    this.editor.revertActiveTab();
   }
 
   protected async saveAndClose(path: string): Promise<void> {

@@ -4,6 +4,7 @@ import {
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
 import { WasmSessionService } from '../core/wasm/wasm-session.service';
 import { ExecutionStore } from '../core/stores/execution.store';
+import { PreferencesStore } from '../core/stores/preferences.store';
 import { deriveCtlAttachCommand, deriveGdbAttachCommand } from '../core/stores/remote-hosts.types';
 import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
 import { StatusDotComponent } from '../shared/ui/status-dot.component';
@@ -20,6 +21,7 @@ export class ConnectionPopoverComponent {
   protected readonly rpc = inject(RpcConnectionStore);
   protected readonly execution = inject(ExecutionStore);
   protected readonly wasm = inject(WasmSessionService);
+  private readonly prefsStore = inject(PreferencesStore);
   private readonly injector = inject(EnvironmentInjector);
 
   public readonly open = input.required<boolean>();
@@ -28,7 +30,7 @@ export class ConnectionPopoverComponent {
 
   protected readonly customGdbPort = signal<number | null>(null);
   protected readonly gdbCommand = computed(() =>
-    deriveGdbAttachCommand(this.rpc.serverUrl(), this.customGdbPort())
+    deriveGdbAttachCommand(this.rpc.serverUrl(), this.customGdbPort() ?? this.prefsStore.prefs().toolchainGdbPort)
   );
   protected readonly ctlCommand = computed(() => deriveCtlAttachCommand());
 

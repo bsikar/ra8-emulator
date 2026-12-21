@@ -336,7 +336,10 @@ export class AppShellComponent implements OnInit, OnDestroy {
         openSettings: () => this.cmdMode.settingsOpen.set(true),
         openHelp: () => this.cmdMode.helpOpen.set(true),
         disconnectSession: () => this.rpc.disconnect(true),
-        executeExtensionCommand: (command) => this.extStore.executeContributedCommand(command),
+        executeExtensionCommand: (command) =>
+          this.extStore.executeContributedCommand(command).catch((err) => {
+            this.rpc.reportError('Extension command failed', err); return undefined;
+          }),
       },
       recentElfs, extCmds
     );

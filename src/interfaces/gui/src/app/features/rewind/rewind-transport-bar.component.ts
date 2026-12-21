@@ -138,9 +138,9 @@ export class RewindTransportBarComponent {
   protected forkPromptText(): string {
     const st = this.rewind.forkStatus();
     if (!st) {
-      return 'Target stopped at historical state. Confirm counterfactual branch fork before continuing or writing state?';
+      return 'Paused in past history. Continuing or editing will start a new timeline branch from here (keeping the original intact).';
     }
-    return `Historical position b${st.branch}:r${st.r.toString()} (${forkReasonLabel(st.reason)}). Confirm counterfactual fork?`;
+    return `Paused at Branch ${st.branch} · Step ${st.r.toString()} (${forkReasonLabel(st.reason)}). Start a new branch from here?`;
   }
 
   protected onMarkerNameInput(event: Event): void {

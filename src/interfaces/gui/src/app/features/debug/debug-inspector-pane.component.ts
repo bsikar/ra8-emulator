@@ -63,6 +63,7 @@ import {
             class="grp-btn"
             [class.is-active]="regGroup() === 'gpr'"
             data-testid="debug-reg-group-gpr"
+            title="General-Purpose Registers (R0–R12, SP, LR, PC)"
             (click)="regGroup.set('gpr')"
           >
             GPR
@@ -72,6 +73,7 @@ import {
             class="grp-btn"
             [class.is-active]="regGroup() === 'mve'"
             data-testid="debug-reg-group-mve"
+            title="Helium MVE Vector &amp; Floating-Point Registers"
             (click)="regGroup.set('mve')"
           >
             MVE
@@ -81,6 +83,7 @@ import {
             class="grp-btn"
             [class.is-active]="regGroup() === 'sys'"
             data-testid="debug-reg-group-sys"
+            title="System &amp; Special Registers (PSR, MSP, PSP, PRIMASK)"
             (click)="regGroup.set('sys')"
           >
             Sys

@@ -28,9 +28,9 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
     <div class="hw-shell">
       <div class="hw-toolbar">
         <div class="layout-switcher" data-testid="hardware-layout-switcher">
-          <button type="button" class="sw-tab" [class.is-active]="layout() === 'board'" (click)="setLayout('board')">Board</button>
-          <button type="button" class="sw-tab" [class.is-active]="layout() === 'debugger'" (click)="setLayout('debugger')">Debugger</button>
-          <button type="button" class="sw-tab" [class.is-active]="layout() === 'split'" (click)="setLayout('split')">Split</button>
+          <button type="button" class="sw-tab" title="Interactive panel &amp; fitted parts" [class.is-active]="layout() === 'board'" (click)="setLayout('board')">Board</button>
+          <button type="button" class="sw-tab" title="Fault injector &amp; MMIO registers" [class.is-active]="layout() === 'debugger'" (click)="setLayout('debugger')">Debugger</button>
+          <button type="button" class="sw-tab" title="3-column split view" [class.is-active]="layout() === 'split'" (click)="setLayout('split')">Split</button>
         </div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
           <span class="es-meta mono">{{ statusSummary() }}</span>
@@ -91,7 +91,7 @@ export class HardwareRouteComponent {
 
   protected readonly composerOpen = signal<boolean>(false);
 
-  protected readonly layout = () => this.prefs.prefs().workbenchLayout;
+  protected readonly layout = signal<WorkbenchLayoutMode>(this.loadHardwareLayout());
 
   protected readonly statusSummary = computed(() => {
     const target = this.board.selectedPreset()?.targetId.toUpperCase() || this.board.boardProfileName().toUpperCase();
@@ -120,6 +120,15 @@ export class HardwareRouteComponent {
   }
 
   protected setLayout(mode: WorkbenchLayoutMode): void {
-    this.prefs.setWorkbenchLayout(mode);
+    this.layout.set(mode);
+    try { localStorage.setItem('ra8.hardwareLayout.v1', mode); } catch (err) { void err; }
+  }
+
+  private loadHardwareLayout(): WorkbenchLayoutMode {
+    try {
+      const raw = localStorage.getItem('ra8.hardwareLayout.v1');
+      if (raw === 'board' || raw === 'debugger' || raw === 'split') return raw;
+    } catch (err) { void err; }
+    return this.prefs.prefs().workbenchLayout;
   }
 }

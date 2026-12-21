@@ -20,14 +20,16 @@ describe('HardwareRouteComponent', () => {
     const buttons = el.querySelectorAll('[data-testid="hardware-layout-switcher"] button');
     (buttons[0] as HTMLButtonElement).click();
     fixture.detectChanges();
-    expect(prefs.prefs().workbenchLayout).toBe('board');
+    expect(localStorage.getItem('ra8.hardwareLayout.v1')).toBe('board');
+    expect(prefs.prefs().workbenchLayout).toBe('split');
     expect(el.textContent).toContain('FITTED PARTS');
     expect(el.querySelector('app-hardware-panel-io')).not.toBeNull();
     expect(el.querySelector('app-hardware-mmio')).toBeNull();
 
     (buttons[1] as HTMLButtonElement).click();
     fixture.detectChanges();
-    expect(prefs.prefs().workbenchLayout).toBe('debugger');
+    expect(localStorage.getItem('ra8.hardwareLayout.v1')).toBe('debugger');
+    expect(prefs.prefs().workbenchLayout).toBe('split');
     expect(el.textContent).toContain('FITTED PARTS');
     expect(el.querySelector('app-hardware-panel-io')).toBeNull();
     expect(el.querySelector('app-hardware-mmio')).not.toBeNull();

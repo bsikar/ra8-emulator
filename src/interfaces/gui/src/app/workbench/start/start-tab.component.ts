@@ -24,7 +24,7 @@ import { pickBrowserFileWithHandle, readBlobBytes } from '../../shared/utils/fil
 import { CommandModeStore, formatShortcut, isEditableEventTarget } from '../../shell/command-mode.store';
 import { OfflineElfBufferStore } from './offline-elf-buffer.store';
 import { StartOfflinePanelComponent } from './start-offline-panel.component';
-import { buildStartTabCommands, mergeRecentStartEntries, navigateAfterStartConnect, openStartRecentEntry } from './start-tab-helpers';
+import { buildStartTabCommands, loadDismissedRecentElfIds, mergeRecentStartEntries, navigateAfterStartConnect, openStartRecentEntry, saveDismissedRecentElfIds } from './start-tab-helpers';
 
 @Component({
   selector: 'app-start-tab',
@@ -72,7 +72,7 @@ export class StartTabComponent implements OnInit, OnDestroy {
   protected readonly selectedIndex = signal<number>(0);
   protected readonly newDialogOpen = signal<boolean>(false);
   protected readonly dropActive = signal<boolean>(false);
-  protected readonly dismissedRecentElfIds = signal<ReadonlySet<string>>(new Set());
+  protected readonly dismissedRecentElfIds = signal<ReadonlySet<string>>(loadDismissedRecentElfIds());
   protected readonly commandChordLabel = formatShortcut({ mod: true, key: 'k' });
 
   protected readonly combinedRecents = computed<RecentWorkspaceEntry[]>(() =>
@@ -284,9 +284,9 @@ export class StartTabComponent implements OnInit, OnDestroy {
     this.workspace.removeWorkspace(id);
     if (!id.startsWith('elf:')) return;
     const match = this.recentElf.findMatchingEntry(id.slice(4));
-    if (match) {
-      this.dismissedRecentElfIds.update((prev) => new Set([...prev, match.id]));
-    }
+    if (match) this.dismissedRecentElfIds.update((prev) => {
+      const next = new Set([...prev, match.id]); saveDismissedRecentElfIds(next); return next;
+    });
   }
 
   protected runCommandItem(item: LaunchCommandItem): void { this.exitCommandMode(); void item.run(); }

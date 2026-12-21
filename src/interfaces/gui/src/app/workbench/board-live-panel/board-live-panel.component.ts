@@ -86,7 +86,6 @@ export class BoardLivePanelComponent implements OnDestroy {
     if (parts && parts.panelWidth > 0 && parts.panelHeight > 0) {
       return { w: parts.panelWidth, h: parts.panelHeight };
     }
-    if (this.compact()) return { w: 800, h: 480 };
     const st = this.scrubState();
     return { w: st.width, h: st.height };
   });
@@ -131,7 +130,7 @@ export class BoardLivePanelComponent implements OnDestroy {
     return 'No GLCDC frames yet — run firmware to start display output.';
   });
 
-  protected readonly ledPreview = computed(() => this.board.ledStates().slice(0, this.compact() ? 4 : 6));
+  protected readonly ledPreview = computed(() => this.board.ledStates().slice(0, 6));
 
   protected readonly scrubberStatus = computed(() => {
     const list = this.frames();

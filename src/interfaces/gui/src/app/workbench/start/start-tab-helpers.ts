@@ -8,6 +8,21 @@ import type { SearchEverywhereStore } from '../../core/search/search-everywhere.
 import type { VimStore } from '../../core/vim/vim.store';
 import type { CommandModeStore } from '../../shell/command-mode.store';
 
+const DISMISSED_ELFS_KEY = 'ra8.dismissedRecentElfs.v1';
+
+export function loadDismissedRecentElfIds(): ReadonlySet<string> {
+  if (typeof localStorage === 'undefined') return new Set();
+  try {
+    const raw = JSON.parse(localStorage.getItem(DISMISSED_ELFS_KEY) ?? '[]');
+    return Array.isArray(raw) ? new Set(raw.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch { return new Set(); }
+}
+
+export function saveDismissedRecentElfIds(ids: ReadonlySet<string>): void {
+  if (typeof localStorage === 'undefined') return;
+  try { localStorage.setItem(DISMISSED_ELFS_KEY, JSON.stringify([...ids])); } catch (err) { void err; }
+}
+
 /** Merge workspace recent entries with unrepresented recent ELF entries for the Start Recent list. */
 export function mergeRecentStartEntries(
   workspaces: readonly RecentWorkspaceEntry[],

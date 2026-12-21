@@ -219,7 +219,17 @@ export class SplitPaneComponent implements OnInit {
           : 0;
     if (delta === 0) return;
     event.preventDefault();
-    const current = this.ratioPct() ?? 35;
+    const existing = this.ratioPct();
+    let current = existing ?? 50;
+    if (existing === null) {
+      const host = this.hostRef.nativeElement;
+      const primary = host.querySelector(':scope > .split-primary') as HTMLElement | null;
+      const hRect = host.getBoundingClientRect();
+      const pRect = primary?.getBoundingClientRect();
+      const total = horiz ? hRect.width : hRect.height;
+      const part = pRect ? (horiz ? pRect.width : pRect.height) : 0;
+      if (total > 0 && part > 0) current = (part / total) * 100;
+    }
     const next = Math.min(85, Math.max(12, current + delta));
     this.ratioPct.set(next);
     savePersistedRatio(this.persistKey(), next);

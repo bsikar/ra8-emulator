@@ -185,6 +185,29 @@ export class DebugPointsStore {
     return [...names];
   }
 
+  public collectAddressBreakpoints(core: Core, elfSymbols: readonly ElfSymbol[]): number[] {
+    const out: number[] = [];
+    const sig = core === Core.Cpu1 ? this.cpu1Breakpoints : this.cpu0Breakpoints;
+    const labels = core === Core.Cpu1 ? this.bpLabelsCpu1 : this.bpLabelsCpu0;
+    for (const addr of sig().keys()) {
+      const explicit = labels.get(addr)?.trim();
+      const norm = (addr & ~1) >>> 0;
+      const hasSym = (explicit && !isHexAddressLabel(explicit)) || elfSymbols.some((s) => ((s.address & ~1) >>> 0) === norm);
+      if (!hasSym) out.push(norm);
+    }
+    return out;
+  }
+
+  public async restoreAddressBreakpoints(core: Core, addresses: readonly number[]): Promise<number> {
+    const client = this.rpc.activeClient;
+    if (!client || addresses.length === 0) return 0;
+    let restored = 0;
+    for (const addr of addresses) {
+      if (await this.toggleBreakpoint(addr, core)) restored += 1;
+    }
+    return restored;
+  }
+
   public async clearBreakpointsForCore(core: Core): Promise<void> {
     const client = this.rpc.activeClient;
     const sig = core === Core.Cpu1 ? this.cpu1Breakpoints : this.cpu0Breakpoints;
