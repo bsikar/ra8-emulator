@@ -152,6 +152,7 @@ fn tickBare(self: *Board, core: Guest, instructions: u32, issuer: chip.periph.re
     if (self.desc().peripheralsKind() == .hx6538) {
         try board_hx6538.tick(
             &self.hx,
+            &self.npu,
             &self.time.base,
             &self.console_input,
             core,

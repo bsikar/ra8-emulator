@@ -252,9 +252,7 @@ test "workspace tree walks deterministically, respects caps, and ignores symlink
 
     var out_buf: [std.fs.max_path_bytes]u8 = undefined;
     const out_path = out_buf[0..try outside.dir.realPath(std.testing.io, &out_buf)];
-    tmp.dir.symLink(std.testing.io, out_path, "outside_link", .{ .is_directory = true }) catch |err| {
-        if (builtin.os.tag != .windows or err != error.PermissionDenied) return err;
-    };
+    const link_created = try tryCreateDirSymlink(tmp.dir, std.testing.io, out_path, "outside_link");
 
     var ws: Workspace = .{ .dir = tmp.dir, .io = std.testing.io };
     var json_buf: [32_768]u8 = undefined;
@@ -271,6 +269,12 @@ test "workspace tree walks deterministically, respects caps, and ignores symlink
     try std.testing.expectEqual(@as(usize, full.count), parsed.value.len);
     try std.testing.expectEqualStrings("src", parsed.value[0].path);
     try std.testing.expectEqualStrings("src/nested", parsed.value[1].path);
+    for (parsed.value) |item| {
+        if (std.mem.eql(u8, item.path, "outside_link")) {
+            try std.testing.expect(link_created);
+            try std.testing.expectEqualStrings("symlink", item.kind);
+        }
+    }
 
     const shallow = try ws.tree(std.testing.allocator, .{
         .max_depth = 1,
@@ -306,9 +310,7 @@ test "workspace search supports regex, literal, case folding, ignore dirs, binar
 
     var out_buf: [std.fs.max_path_bytes]u8 = undefined;
     const out_path = out_buf[0..try outside.dir.realPath(std.testing.io, &out_buf)];
-    tmp.dir.symLink(std.testing.io, out_path, "ext", .{ .is_directory = true }) catch |err| {
-        if (builtin.os.tag != .windows or err != error.PermissionDenied) return err;
-    };
+    _ = try tryCreateDirSymlink(tmp.dir, std.testing.io, out_path, "ext");
 
     var ws: Workspace = .{ .dir = tmp.dir, .io = std.testing.io };
     var json_buf: [32_768]u8 = undefined;
@@ -357,6 +359,48 @@ test "workspace search supports regex, literal, case folding, ignore dirs, binar
         error.InvalidPath,
         ws.search(std.testing.allocator, .{ .path = "../outside", .query = "needle" }, &json_buf),
     );
+}
+
+/// Creates a directory symlink, returning `false` on Windows when privilege is absent.
+/// Deletes the empty placeholder directory Zig's `dirSymLinkWindows` leaves behind on failure.
+fn tryCreateDirSymlink(dir: std.Io.Dir, io: std.Io, target: []const u8, link_name: []const u8) !bool {
+    dir.symLink(io, target, link_name, .{ .is_directory = true }) catch |err| {
+        if (builtin.os.tag != .windows or err != error.PermissionDenied) return err;
+        dir.deleteDir(io, link_name) catch |del_err| switch (del_err) {
+            error.FileNotFound => {},
+            else => return del_err,
+        };
+        return false;
+    };
+    return true;
+}
+
+test "workspace tree omits leftover dir symlink placeholder when creation lacks privilege" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var outside = std.testing.tmpDir(.{});
+    defer outside.cleanup();
+    try outside.dir.writeFile(std.testing.io, .{ .sub_path = "hidden.txt", .data = "no" });
+    try tmp.dir.createDir(std.testing.io, "src", .default_dir);
+
+    var out_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const out_path = out_buf[0..try outside.dir.realPath(std.testing.io, &out_buf)];
+    const created = try tryCreateDirSymlink(tmp.dir, std.testing.io, out_path, "outside_link");
+
+    var ws: Workspace = .{ .dir = tmp.dir, .io = std.testing.io };
+    var json_buf: [4096]u8 = undefined;
+    const res = try ws.tree(std.testing.allocator, .{}, &json_buf);
+    const parsed = try std.json.parseFromSlice([]TreeEntryJson, std.testing.allocator, res.json, .{});
+    defer parsed.deinit();
+
+    try std.testing.expectEqualStrings("src", parsed.value[0].path);
+    try std.testing.expect(std.mem.indexOf(u8, res.json, "hidden.txt") == null);
+    if (!created) {
+        try std.testing.expectEqual(entry.Kind.missing, (try ws.stat("outside_link")).kind);
+        try std.testing.expectEqual(@as(usize, 1), parsed.value.len);
+    } else {
+        try std.testing.expectEqual(entry.Kind.symlink, (try ws.stat("outside_link")).kind);
+    }
 }
 
 test {

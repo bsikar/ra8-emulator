@@ -11,13 +11,13 @@ pub fn thunk(context: *anyopaque, address: u32, width: u3) u32 {
 }
 
 pub fn peek(self: *const npu.Npu, address: u32, width: u3) u32 {
-    const offset = address -% npu.win_base;
+    const offset = address -% self.base;
     if (offset >= npu.win_span) return 0;
     const aligned = offset & ~@as(u32, 3);
     const value = switch (aligned) {
         npu.off.id => npu.identity,
         npu.off.status => self.state,
-        npu.off.config => npu.config_u55_256,
+        npu.off.config => self.config,
         else => self.reg[offset / 4],
     };
     return lanes.part(value, offset % 4, width);

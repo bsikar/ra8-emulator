@@ -108,7 +108,7 @@ test "catalog machines carry accurate core topologies and NPU capability" {
     try std.testing.expect(!catalog.ra4t1.hasNpu());
     try std.testing.expectEqual(@as(u32, 0x410F_D214), catalog.ra4t1.primary().cpuid);
     try std.testing.expect(catalog.hx6538.hasSecond());
-    try std.testing.expect(!catalog.hx6538.hasNpu());
+    try std.testing.expect(catalog.hx6538.hasNpu());
     try std.testing.expect(!catalog.cortex_m33.hasSecond());
     try std.testing.expect(!catalog.cortex_m85.hasSecond());
 }

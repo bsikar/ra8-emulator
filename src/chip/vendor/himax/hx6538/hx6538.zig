@@ -8,6 +8,9 @@ pub const scu = @import("scu.zig");
 pub const timer = @import("timer.zig");
 pub const uart = @import("uart.zig");
 
+/// Canonical Secure MMIO base for the Ethos-U55-64 NPU (`0x4302_0000` NS alias).
+pub const ethos_u55_base: u32 = 0x5302_0000;
+
 pub const irqs = struct {
     pub const mailbox: u16 = 7;
     pub const timer_base_0: u16 = 34;

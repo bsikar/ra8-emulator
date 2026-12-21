@@ -162,7 +162,7 @@ test "HX6538 dual-M55 fixture enforces cold hold, SCU release, mailbox, timer0, 
     try cpu1.openBytes(gpa, &h, hx_cm55s);
     defer cpu1.close(gpa);
 
-    try std.testing.expect(!h.board().desc().hasNpu());
+    try std.testing.expect(h.board().desc().hasNpu());
     try std.testing.expect(cpu1.pair.second.state.held);
     try std.testing.expectEqual(@as(usize, 0), cpu1.pair.second.state.ran);
 
@@ -184,7 +184,7 @@ test "HX6538 dual-M55 fixture enforces cold hold, SCU release, mailbox, timer0, 
     try std.testing.expect(words[6] >= 1); // cm55m_mbox_irqs
     try std.testing.expect(words[7] >= 1); // cm55s_mbox_irqs
     try std.testing.expectEqual(@as(u32, 1), words[8]); // u55_bus_faults
-    try std.testing.expectEqual(@as(u32, 0x5302_0000), words[9]); // u55_bfar
+    try std.testing.expectEqual(@as(u32, 0x5303_0000), words[9]); // unmapped_mmio bfar
     try std.testing.expectEqual(@as(u32, 1), words[10]); // pac_usage_faults
     try std.testing.expectEqual(@as(u32, 110), words[11]); // mve_lob_sum
     try std.testing.expectEqual(@as(u32, 0b0101), words[12]); // tt_flags (0x1.. S, 0x0.. NS, 0x5.. S, 0x4.. NS)

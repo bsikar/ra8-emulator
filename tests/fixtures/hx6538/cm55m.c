@@ -38,6 +38,8 @@
 #define SHARED_BASE      0x34080000U
 #define SHARED_NS_BASE   0x24080000U
 #define U55_BASE_ADDR    0x53020000U
+#define U55_CONFIG_ADDR  (U55_BASE_ADDR + 0x28U)
+#define UNMAPPED_MMIO    0x53030000U
 
 typedef struct {
     volatile uint32_t magic;
@@ -255,8 +257,13 @@ void Reset_Handler(void) {
         uart0_puts("HX6538 M55 DUAL BOOT\n");
     }
 
-    /* Probe negative boundaries: unmapped U55 @0x53020000 BusFault, absent PACBTI UsageFault. */
-    probe_bus_fault_read(U55_BASE_ADDR);
+    /* Verify mapped U55-64 @0x53020000 ID/CONFIG, unmapped @0x53030000 BusFault, absent PACBTI UsageFault. */
+    const uint32_t u55_id = *(volatile uint32_t *)U55_BASE_ADDR;
+    const uint32_t u55_cfg = *(volatile uint32_t *)U55_CONFIG_ADDR;
+    if (u55_id != 0x10060000U || u55_cfg != 0x00001006U) {
+        Default_Handler();
+    }
+    probe_bus_fault_read(UNMAPPED_MMIO);
     probe_pacbti_mrs();
 
     shared->mve_lob_sum = mve_lob_kernel();
