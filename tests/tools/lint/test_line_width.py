@@ -40,8 +40,9 @@ class LineWidthTests(unittest.TestCase):
             "named": ('test "case" {\n' + long_line + "}\n", 0),
             "anon": ("test {\n" + long_line + "}\n", 0),
             "ident": ("test ident {\n" + long_line + "}\n", 0),
-            "indented": ('  test "case" {\n' + long_line + "}\n", 1),
-            "comment_only": ('test "case" // {\n' + long_line, 1),
+            "indented": ('pub const S = struct {\n    test "case" {\n' + long_line + "    }\n};\n", 1),
+            "commented": ('// test "case" {\n' + long_line, 1),
+            "var_prefix": ("const test_var = 1;\n" + long_line, 1),
         }
         with tempfile.TemporaryDirectory(prefix=".width-test-tail-", dir=ROOT / "tests") as temporary:
             directory = Path(temporary)
