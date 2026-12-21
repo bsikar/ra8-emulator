@@ -12,10 +12,10 @@ Addresses, IRQs, and register layouts follow `WE2_device_addr.h`,
 
 | Artifact | Core | Link Regions | Size | SHA-256 |
 |---|---|---|---:|---|
-| `cm55m.elf` | `CM55M` (Cortex-M55, `400 MHz`) | `ITCM_S` `0x1000_0000` (256 KiB), stack `DTCM_S` `0x3004_0000` | 9,780 B | `ba602d24abe60b5fd673e21086e232847f2bbbb257dabe71f624316f669d7ca7` |
+| `cm55m.elf` | `CM55M` (Cortex-M55, `400 MHz`) | `ITCM_S` `0x1000_0000` (256 KiB), stack `DTCM_S` `0x3004_0000` | 9,780 B | `028ff60ce261d729eb4bf4f13a45e07dcc572dcd59c362b1560669906c604723` |
 | `cm55s.elf` | `CM55S` (Cortex-M55, `150 MHz`) | `SRAM0_S` `0x3400_0000` (256 KiB), stack `DTCM_S` `0x3004_0000` | 9,356 B | `c00efa20c7fba6aa536065d496865ed7f331eb2f48ed7e3cdca92f25f6e569a3` |
 
-## Reproducible rebuild (`arm-none-eabi-gcc 14.2.1`)
+## Reproducible rebuild (`arm-none-eabi-gcc 13.3.1`)
 
 From `tests/fixtures/hx6538/`:
 
@@ -31,9 +31,11 @@ arm-none-eabi-gcc -mcpu=cortex-m55 -mthumb -mfloat-abi=hard -O2 -ffreestanding -
    plus hardware low-overhead loops (`DLS`/`LE`), and queries `TT` with
    `SAU_CTRL.ALLNS = 1` to prove inverted HX bit-28 polarity (`0x1000_0000` &
    `0x5400_A000` Secure; `0x0000_0000` & `0x4400_A000` Non-secure).
-2. **Negative boundaries**:
-   - Reading unmapped Ethos-U55 MMIO (`0x5302_0000`) takes a precise `BusFault`
-     (`BFAR = 0x5302_0000`), verifying `hasNpu() == false` and absent NPU MMIO.
+2. **Ethos-U55-64 & negative boundaries**:
+   - Reading mapped Ethos-U55-64 MMIO (`0x5302_0000` ID `0x1006_0000` and
+     `0x5302_0028` CONFIG `0x0000_1006`) succeeds without faulting.
+   - Reading unmapped MMIO (`0x5303_0000`) takes a precise `BusFault`
+     (`BFAR = 0x5303_0000`).
    - Executing `MRS r0, PAC_KEY_P_0` (`0xF3EF 0x8020`) takes `UsageFault.UNDEFINSTR`,
      verifying Cortex-M55 omits PACBTI.
 3. **Timer0 IRQ34 + DW APB UART0 console**: programs `TIMER0` (`0x5500_A000`) for

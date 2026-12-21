@@ -103,6 +103,10 @@ pub const Npu = struct {
     reg: [words]u32 = @splat(0),
     /// STATUS as this model computes it, held rather than shadowed.
     state: u32 = 0,
+    /// Base address of this instance's 4 KiB MMIO aperture.
+    base: u32 = win_base,
+    /// Value reported by `NPU_CONFIG` (RA8P1 U55-256 by default).
+    config: u32 = config_u55_256,
     /// The arenas a job moves bytes between. A board built by a test without
     /// an engine leaves it null and a kick is refused rather than faked.
     memory: ?Guest = null,
@@ -143,6 +147,10 @@ pub const Npu = struct {
         return .{};
     }
 
+    pub fn initAt(base: u32, config: u32) Npu {
+        return .{ .base = base, .config = config };
+    }
+
     pub fn metrics(self: *const Npu) Metrics {
         return .{ .npu_active_cycles = self.npu_active_cycles, .npu_stall_cycles = self.npu_stall_cycles };
     }
@@ -170,21 +178,21 @@ pub const Npu = struct {
     }
 
     pub fn read(self: *Npu, address: u32, width: u3) u32 {
-        const offset = address -% win_base;
+        const offset = address -% self.base;
         if (offset >= win_span) return 0;
         self.reads +%= 1;
         const aligned = offset & ~@as(u32, 3);
         const value = switch (aligned) {
             off.id => identity,
             off.status => self.state,
-            off.config => config_u55_256,
+            off.config => self.config,
             else => self.reg[offset / 4],
         };
         return lanes.part(value, offset % 4, width);
     }
 
     pub fn write(self: *Npu, address: u32, width: u3, value: u32) void {
-        const offset = address -% win_base;
+        const offset = address -% self.base;
         if (offset >= win_span) return;
         self.writes +%= 1;
         const aligned = offset & ~@as(u32, 3);
@@ -351,7 +359,7 @@ pub const Npu = struct {
     pub fn block(self: *Npu) periph.Block {
         return .{
             .name = "NPU",
-            .base = win_base,
+            .base = self.base,
             .size = win_span,
             .context = self,
             .readFn = readThunk,
@@ -385,6 +393,18 @@ pub fn fromBlock(blk: periph.Block) ?*const Npu {
 
 pub fn regionAddress(index: usize) u32 {
     return win_base + off.basep0 + @as(u32, @intCast(index)) * geometry.basep_stride;
+}
+
+test "initAt relocates MMIO base and reports the configured U55 variant" {
+    const hx_base: u32 = 0x5302_0000;
+    var unit = npu.Npu.initAt(hx_base, npu.config_u55_64);
+    try std.testing.expectEqual(hx_base, unit.block().base);
+    try std.testing.expectEqual(npu.identity, unit.read(hx_base + npu.off.id, 4));
+    try std.testing.expectEqual(npu.config_u55_64, unit.read(hx_base + npu.off.config, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(npu.win_base + npu.off.id, 4));
+    unit.write(hx_base + npu.off.qbase, 4, 0x2400_1000);
+    try std.testing.expectEqual(@as(u32, 0x2400_1000), peek.peek(&unit, hx_base + npu.off.qbase, 4));
+    try std.testing.expectEqual(npu.config_u55_64, peek.peek(&unit, hx_base + npu.off.config, 4));
 }
 
 test "a fresh block is quiet and answers with its identity" {

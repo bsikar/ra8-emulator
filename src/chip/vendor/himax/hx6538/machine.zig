@@ -5,9 +5,8 @@
 //! and bit-28 aliases, inverted HX bit-28 IDAU polarity, documented SCU,
 //! Mailbox, DW APB UART0..2, and Arm CMSDK Timer0..8 blocks, and
 //! `.unknown_mmio = .fault`. Runs in loader-established RAM/TCM/XIP fixture
-//! mode (no BootROM emulation). Ethos-U55 (`0x4302_0000`, 64 MAC/cycle) is
-//! intentionally excluded (`hasNpu() == false`, faulting on MMIO access)
-//! until separately qualified against physical Seeed 101021112 hardware.
+//! mode (no BootROM emulation). Ethos-U55-64 (`0x4302_0000` / `0x5302_0000`,
+//! 64 MAC/cycle, IRQ 192) reuses the shared Ethos-U55 peripheral model.
 const std = @import("std");
 
 const core = @import("../../../core/machine/core.zig");
@@ -196,12 +195,12 @@ pub const machine: Machine = .{
     .cores = .{ .primary = cm55m, .second = cm55s },
     .memory = &memory_map,
     .part = .ra8d2,
-    .npu_enabled = false,
+    .npu_enabled = true,
     .peripherals = .hx6538,
     .cpu0_hz = 400_000_000,
     .cpu1_hz = 150_000_000,
     .source = "HX6538-A-DS V01, WE2 SDK WE2_device_addr.h/WE2_ARMCM55.h " ++
-        "(loader RAM/TCM mode, no BootROM, U55 @0x43020000 unimplemented; " ++
+        "(loader RAM/TCM mode, no BootROM, U55 @0x43020000/0x53020000; " ++
         "r0p1/r1p1 and FP32/FP64 pending bench read)",
 };
 
@@ -213,11 +212,11 @@ const hx = @This();
 
 const Store = chip_root.core.cpu.memory.store.Store;
 
-test "HX6538 configures dual Cortex-M55 cores with WE2 SCS/DWT/FPB limits and no NPU" {
+test "HX6538 configures dual Cortex-M55 cores with WE2 SCS/DWT/FPB limits and Ethos-U55" {
     const m = &hx.machine;
     try std.testing.expectEqualStrings("hx6538", m.name);
     try std.testing.expect(m.hasSecond());
-    try std.testing.expect(!m.hasNpu());
+    try std.testing.expect(m.hasNpu());
     try std.testing.expectEqual(@as(u32, 400_000_000), m.cpu0_hz);
     try std.testing.expectEqual(@as(u32, 150_000_000), m.cpu1_hz);
 

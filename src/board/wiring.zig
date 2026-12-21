@@ -106,7 +106,7 @@ pub fn attachBlocks(self: *Board, memory: Guest) !void {
         .ra8_dual => try attachRa8Blocks(self, memory),
         .ra8e1 => try fpb_ra8e1.attach(self, memory),
         .ra4t1 => try fpb_ra4t1.attachBlocks(self, memory),
-        .hx6538 => try board_hx6538.attachBlocks(&self.hx, &self.bus),
+        .hx6538 => try board_hx6538.attachBlocks(&self.hx, &self.npu, memory, &self.bus),
     }
 }
 
