@@ -12,6 +12,18 @@ pub fn buildRule(_: zlinter.rules.RuleOptions) zlinter.rules.LintRule {
     return .{ .rule_id = "line_width", .run = &run };
 }
 
+fn stepQuote(c: u8, in_str: *bool, escaped: *bool) bool {
+    if (!in_str.*) return false;
+    if (escaped.*) {
+        escaped.* = false;
+    } else if (c == '\\') {
+        escaped.* = true;
+    } else if (c == '"') {
+        in_str.* = false;
+    }
+    return true;
+}
+
 fn isTopLevelTestStart(line: []const u8) bool {
     const trimmed = std.mem.trimEnd(u8, line, " \r");
     if (!std.mem.startsWith(u8, trimmed, "test ") and !std.mem.startsWith(u8, trimmed, "test{")) return false;
@@ -20,16 +32,7 @@ fn isTopLevelTestStart(line: []const u8) bool {
     var i: usize = 4;
     while (i < trimmed.len) : (i += 1) {
         const c = trimmed[i];
-        if (in_str) {
-            if (escaped) {
-                escaped = false;
-            } else if (c == '\\') {
-                escaped = true;
-            } else if (c == '"') {
-                in_str = false;
-            }
-            continue;
-        }
+        if (stepQuote(c, &in_str, &escaped)) continue;
         if (c == '/' and i + 1 < trimmed.len and trimmed[i + 1] == '/') break;
         if (c == '"') {
             in_str = true;

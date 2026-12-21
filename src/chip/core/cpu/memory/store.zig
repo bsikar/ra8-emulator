@@ -8,6 +8,7 @@ const code_lines = @import("../code_lines.zig");
 const external_port = @import("external_port.zig");
 const extra = @import("extra.zig");
 const Initiator = @import("initiator.zig").Initiator;
+const memmap = @import("../../memmap.zig");
 const memory_map = @import("../../machine/memory.zig");
 const observer = @import("observer.zig");
 const sram_ecc = @import("sram_ecc.zig");
@@ -399,7 +400,6 @@ fn sliceOf(comptime T: type, bytes: T, offset: usize, len: usize) ?T {
 }
 
 test "written page accounting includes zero bytes, boundaries and aliases but ignores reads" {
-    const memmap = @import("../../memmap.zig");
     var store = try Store.init(null);
     defer store.deinit();
     const zero = [_]u8{ 0, 0 };
@@ -415,7 +415,6 @@ test "written page accounting includes zero bytes, boundaries and aliases but ig
 }
 
 test "snapshot and undo restoration mark page provenance unavailable until wipe" {
-    const memmap = @import("../../memmap.zig");
     var store = try Store.init(null);
     defer store.deinit();
     try store.write(.cpu0, memmap.sram_base, &.{0});
