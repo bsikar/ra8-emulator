@@ -398,37 +398,6 @@ const order = struct {
     }
 };
 
-// --- tests ---
-
-const TestResolver = struct {
-    fn resolve(_: *anyopaque, pc: u32, _: []u8) ?Location {
-        return switch (pc) {
-            0x0200_0100 => .{
-                .path = "src/main.zig",
-                .line = 10,
-                .function_name = "main",
-                .function_start_line = 9,
-                .function_start_pc = 0x0200_0100,
-            },
-            0x0200_0104 => .{
-                .path = "src/main.zig",
-                .line = 12,
-                .function_name = "main",
-                .function_start_line = 9,
-                .function_start_pc = 0x0200_0100,
-            },
-            0x0200_0200 => .{
-                .path = "src/driver.zig",
-                .line = 42,
-                .function_name = "step",
-                .function_start_line = 40,
-                .function_start_pc = 0x0200_0200,
-            },
-            else => null,
-        };
-    }
-};
-
 test "mapper groups PCs into sorted files, lines, functions, and branches" {
     var rec: cpu_coverage.Recorder = .{};
     rec.enable();
@@ -484,3 +453,32 @@ test "build with null image counts all hits as unmapped cleanly" {
     try std.testing.expectEqual(@as(u64, 1), report.unmapped_blocks);
     try std.testing.expectEqual(@as(u64, 1), report.unmapped_branches);
 }
+
+const TestResolver = struct {
+    fn resolve(_: *anyopaque, pc: u32, _: []u8) ?Location {
+        return switch (pc) {
+            0x0200_0100 => .{
+                .path = "src/main.zig",
+                .line = 10,
+                .function_name = "main",
+                .function_start_line = 9,
+                .function_start_pc = 0x0200_0100,
+            },
+            0x0200_0104 => .{
+                .path = "src/main.zig",
+                .line = 12,
+                .function_name = "main",
+                .function_start_line = 9,
+                .function_start_pc = 0x0200_0100,
+            },
+            0x0200_0200 => .{
+                .path = "src/driver.zig",
+                .line = 42,
+                .function_name = "step",
+                .function_start_line = 40,
+                .function_start_pc = 0x0200_0200,
+            },
+            else => null,
+        };
+    }
+};

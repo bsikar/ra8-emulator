@@ -304,8 +304,6 @@ fn writeJsonStr(out: *std.Io.Writer, text: []const u8) !void {
     try out.writeByte('"');
 }
 
-// --- tests ---
-
 test "logic recorder deduplicates transitions and produces valid snapshot JSON" {
     const alloc = std.testing.allocator;
     var rec: LogicRecorder = .{};

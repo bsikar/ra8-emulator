@@ -245,8 +245,6 @@ fn readInt(comptime T: type, bytes: []const u8, at: *usize) T {
     return val;
 }
 
-// --- tests ---
-
 test "trace encode and decode round-trips and catches corruption" {
     const allocator = std.testing.allocator;
     const pcs = [_]u32{ 0x0200_0100, 0x0200_0104, 0x0200_0110 };

@@ -147,8 +147,6 @@ fn parseUartLink(rest: []const u8) !LinkSpec {
     return .{ .kind = .uart_cross, .node_a = a, .node_b = b, .baud_rate = baud };
 }
 
-// --- tests ---
-
 test "cluster config parses 2+ nodes, links, impairment, and capture outputs" {
     const argv = [_][]const u8{
         "--node",        "a=fw_a.elf",

@@ -77,8 +77,6 @@ fn writeChange(out: *std.Io.Writer, channel_id: u16, width: u8, value: u32) !voi
     try out.print(" {s}\n", .{code});
 }
 
-// --- tests ---
-
 test "vcd writer emits valid IEEE 1364 header, dumpvars, scalar and vector changes" {
     const alloc = std.testing.allocator;
     var rec: logic.LogicRecorder = .{};

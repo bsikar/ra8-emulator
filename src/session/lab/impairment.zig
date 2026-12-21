@@ -232,20 +232,6 @@ fn applyKeyValue(profile: *Profile, key: []const u8, val: []const u8) error{Inva
     }
 }
 
-// --- tests ---
-
-const Collector = struct {
-    seen: usize = 0,
-    last_ts: u64 = 0,
-    last_first_byte: u8 = 0,
-
-    fn onPacket(self: *Collector, pkt: *const QueuedPacket) !void {
-        self.seen += 1;
-        self.last_ts = pkt.deliver_at_ns;
-        self.last_first_byte = if (pkt.len > 0) pkt.data[0] else 0;
-    }
-};
-
 test "impairment queue applies deterministic latency, drop_every_n, and exact bit flip" {
     const alloc = std.testing.allocator;
     var q = Queue.init(.{
@@ -279,3 +265,15 @@ test "parseSpec parses CLI impairment syntax cleanly" {
     try std.testing.expectEqual(@as(u64, 99), p.seed);
     try std.testing.expectError(error.InvalidImpairmentSpec, parseSpec("unknown=1"));
 }
+
+const Collector = struct {
+    seen: usize = 0,
+    last_ts: u64 = 0,
+    last_first_byte: u8 = 0,
+
+    fn onPacket(self: *Collector, pkt: *const QueuedPacket) !void {
+        self.seen += 1;
+        self.last_ts = pkt.deliver_at_ns;
+        self.last_first_byte = if (pkt.len > 0) pkt.data[0] else 0;
+    }
+};

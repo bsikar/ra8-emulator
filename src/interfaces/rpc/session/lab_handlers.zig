@@ -168,31 +168,6 @@ fn refuseAudio(code: u16) AudioOutcome {
     return .{ .err = @fromBackingInt(@intCast(code)) };
 }
 
-// --- tests ---
-
-const Harness = struct {
-    recorder: lab.logic.LogicRecorder = .{},
-    audio: lab.audio_ring.AudioRing = lab.audio_ring.AudioRing.init(48_000, 2),
-
-    fn hook(self: *Harness) Lab {
-        return .{
-            .context = self,
-            .logicFn = getLogic,
-            .audioFn = getAudio,
-        };
-    }
-
-    fn getLogic(ctx: *anyopaque) ?*const lab.logic.LogicRecorder {
-        const self: *Harness = @ptrCast(@alignCast(ctx));
-        return &self.recorder;
-    }
-
-    fn getAudio(ctx: *anyopaque) ?*const lab.audio_ring.AudioRing {
-        const self: *Harness = @ptrCast(@alignCast(ctx));
-        return &self.audio;
-    }
-};
-
 test "lab opcodes 0x01AD and 0x01AE are registered in server routes and observer guard" {
     try std.testing.expectEqual(@as(u16, 0x01AD), @backingInt(proto.Method.lab_logic_snapshot));
     try std.testing.expectEqual(@as(u16, 0x01AE), @backingInt(proto.Method.lab_audio_poll));
@@ -275,3 +250,26 @@ test "lab_audio_poll streams PCM chunks incrementally and round-trips on wire" {
     try std.testing.expectEqual(@as(u64, 4), r2.next_seq);
     try std.testing.expectEqual(@as(usize, 4), r2.pcm_le16.len);
 }
+
+const Harness = struct {
+    recorder: lab.logic.LogicRecorder = .{},
+    audio: lab.audio_ring.AudioRing = lab.audio_ring.AudioRing.init(48_000, 2),
+
+    fn hook(self: *Harness) Lab {
+        return .{
+            .context = self,
+            .logicFn = getLogic,
+            .audioFn = getAudio,
+        };
+    }
+
+    fn getLogic(ctx: *anyopaque) ?*const lab.logic.LogicRecorder {
+        const self: *Harness = @ptrCast(@alignCast(ctx));
+        return &self.recorder;
+    }
+
+    fn getAudio(ctx: *anyopaque) ?*const lab.audio_ring.AudioRing {
+        const self: *Harness = @ptrCast(@alignCast(ctx));
+        return &self.audio;
+    }
+};

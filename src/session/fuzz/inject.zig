@@ -263,8 +263,6 @@ fn applyFlash(fl: FlashTarget, board: *Board, data: []const u8) anyerror!usize {
     return count;
 }
 
-// --- tests ---
-
 test "parseTarget parses all supported injection target forms" {
     const ram = try parseTarget("ram:0x22000000:128:r0,r1");
     try std.testing.expectEqual(@as(u32, 0x2200_0000), ram.ram.address);

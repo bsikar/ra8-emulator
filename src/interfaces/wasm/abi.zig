@@ -147,8 +147,6 @@ comptime {
     std.debug.assert((audio_ring_capacity_samples & audio_ring_mask) == 0);
 }
 
-// --- tests ---
-
 test "FbHeader and AudioRingHeader pack fields at pinned ABI offsets" {
     var fb: FbHeader = .{};
     fb.setDirty(12, 34, 480, 320);

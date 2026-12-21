@@ -156,8 +156,6 @@ pub fn writeWavHeader(out: *std.Io.Writer, sample_rate: u32, channels: u16, data
     try out.writeInt(u32, data_bytes, .little);
 }
 
-// --- tests ---
-
 test "audio ring converts SSIE and DAC samples, polls incrementally, and writes WAV" {
     var ring = AudioRing.init(48_000, 2);
     ring.pushSsieWord(16, true, 0x1234);

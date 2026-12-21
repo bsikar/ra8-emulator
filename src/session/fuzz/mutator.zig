@@ -392,8 +392,6 @@ pub const Mutator = struct {
     }
 };
 
-// --- tests ---
-
 test "Dictionary parses AFL quoted tokens and hex escapes" {
     var dict: Dictionary = .{};
     const text =

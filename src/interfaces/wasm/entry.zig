@@ -165,8 +165,6 @@ export fn ra8_wasm_audio_consume(count: u32) callconv(.c) u32 {
     return rt.media.audio.consume(count);
 }
 
-// --- tests ---
-
 test {
     std.testing.refAllDecls(@This());
 }

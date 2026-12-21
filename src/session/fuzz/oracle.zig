@@ -248,8 +248,6 @@ fn readWord(store: *const Store, addr: u32) u32 {
     return 0;
 }
 
-// --- tests ---
-
 test "classifyStop and classifyScb identify fault classes accurately" {
     const b: Baseline = .{};
     const cfg: Config = .{ .treat_bkpt_as_crash = true };

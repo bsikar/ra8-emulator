@@ -212,8 +212,6 @@ pub fn read(self: *api.Session, core: api.Core) Snapshot {
     return hook.readFn(hook.context, @intCast(@backingInt(core)));
 }
 
-// --- tests ---
-
 test "collect surfaces IRQ latency, stack high-water marks, and BoardBus DMAC/NPU counters" {
     var store = try Store.init(null);
     defer store.deinit();

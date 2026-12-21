@@ -295,128 +295,6 @@ fn deserializePosition(buf: *const [24]u8) Position {
     };
 }
 
-// --- tests ---
-
-const test_self = @This();
-
-const late_marker = test_self;
-const scheduler = ra8_chip.core.scheduler;
-
-const Pos = scheduler.Position;
-
-const test_Position = late_marker.Position;
-
-/// Replays hits the caller already holds, so a late marker is armed with
-/// no machine behind it.
-const SliceReplay = struct {
-    hits: []const test_Position,
-
-    fn run(
-        context: *anyopaque,
-        allocator: std.mem.Allocator,
-        _: u32,
-        out: *std.ArrayListUnmanaged(test_Position),
-    ) anyerror!void {
-        const self: *SliceReplay = @ptrCast(@alignCast(context));
-        try out.appendSlice(allocator, self.hits);
-    }
-};
-
-const arming = struct {
-    fn indexLateMarker(
-        allocator: std.mem.Allocator,
-        storage: ?late_marker.Storage,
-        index_file: []const u8,
-        name: []const u8,
-        address: u32,
-        simulated_replay_hits: []const test_Position,
-        target_nav: *nav_index.NavIndex,
-    ) !void {
-        var slice: SliceReplay = .{ .hits = simulated_replay_hits };
-        _ = try late_marker.armLate(allocator, storage, index_file, name, address, 0, .{
-            .context = &slice,
-            .runFn = &SliceReplay.run,
-        }, target_nav);
-    }
-};
-
-fn test_pos(branch: u32, r: u64) Pos {
-    return .{ .branch = branch, .r = r, .phase = .cpu0, .o = 0, .gap = .retired };
-}
-
-const MemFile = struct {
-    allocator: std.mem.Allocator,
-    data: std.ArrayListUnmanaged(u8) = .empty,
-
-    fn read(ctx: *anyopaque, offset: u64, buffer: []u8) anyerror!usize {
-        const self: *MemFile = @ptrCast(@alignCast(ctx));
-        if (offset >= self.data.items.len) return 0;
-        const available = self.data.items.len - @as(usize, @intCast(offset));
-        const to_read = @min(buffer.len, available);
-        @memcpy(buffer[0..to_read], self.data.items[@intCast(offset)..][0..to_read]);
-        return to_read;
-    }
-
-    fn write(ctx: *anyopaque, offset: u64, bytes: []const u8) anyerror!void {
-        const self: *MemFile = @ptrCast(@alignCast(ctx));
-        const needed = @as(usize, @intCast(offset)) + bytes.len;
-        if (needed > self.data.items.len) {
-            try self.data.resize(self.allocator, needed);
-        }
-        @memcpy(self.data.items[@intCast(offset)..][0..bytes.len], bytes);
-    }
-
-    fn close(_: *anyopaque) void {}
-
-    const vtable = late_marker.File.Vtable{
-        .read = read,
-        .write = write,
-        .close = close,
-    };
-
-    fn asFile(self: *MemFile) late_marker.File {
-        return .{ .context = self, .vtable = &vtable };
-    }
-};
-
-const MemStorage = struct {
-    allocator: std.mem.Allocator,
-    file: ?*MemFile = null,
-
-    fn open(ctx: *anyopaque, _: []const u8) anyerror!late_marker.File {
-        const self: *MemStorage = @ptrCast(@alignCast(ctx));
-        const f = self.file orelse return error.NotFound;
-        return f.asFile();
-    }
-
-    fn create(ctx: *anyopaque, _: []const u8) anyerror!late_marker.File {
-        const self: *MemStorage = @ptrCast(@alignCast(ctx));
-        if (self.file == null) {
-            self.file = try self.allocator.create(MemFile);
-            self.file.?.* = .{ .allocator = self.allocator };
-        } else {
-            self.file.?.data.clearRetainingCapacity();
-        }
-        return self.file.?.asFile();
-    }
-
-    const vtable = late_marker.Storage.Vtable{
-        .open = open,
-        .create = create,
-    };
-
-    fn asStorage(self: *MemStorage) late_marker.Storage {
-        return .{ .context = self, .vtable = &vtable };
-    }
-
-    fn deinit(self: *MemStorage) void {
-        if (self.file) |f| {
-            f.data.deinit(self.allocator);
-            self.allocator.destroy(f);
-        }
-    }
-};
-
 test "late marker indexing matches on-time armed marker counts and positions" {
     const allocator = std.testing.allocator;
     var mem_storage = MemStorage{ .allocator = allocator };
@@ -621,3 +499,123 @@ test "armLate replays once and a cached marker is fed back without a replay" {
     try std.testing.expectEqual(@as(usize, 0), third.markerArrivalCount("m"));
     try std.testing.expectEqual(@as(usize, 1), third.markerArrivalCount("boot"));
 }
+
+const test_self = @This();
+
+const late_marker = test_self;
+const scheduler = ra8_chip.core.scheduler;
+
+const Pos = scheduler.Position;
+
+const test_Position = late_marker.Position;
+
+/// Replays hits the caller already holds, so a late marker is armed with
+/// no machine behind it.
+const SliceReplay = struct {
+    hits: []const test_Position,
+
+    fn run(
+        context: *anyopaque,
+        allocator: std.mem.Allocator,
+        _: u32,
+        out: *std.ArrayListUnmanaged(test_Position),
+    ) anyerror!void {
+        const self: *SliceReplay = @ptrCast(@alignCast(context));
+        try out.appendSlice(allocator, self.hits);
+    }
+};
+
+const arming = struct {
+    fn indexLateMarker(
+        allocator: std.mem.Allocator,
+        storage: ?late_marker.Storage,
+        index_file: []const u8,
+        name: []const u8,
+        address: u32,
+        simulated_replay_hits: []const test_Position,
+        target_nav: *nav_index.NavIndex,
+    ) !void {
+        var slice: SliceReplay = .{ .hits = simulated_replay_hits };
+        _ = try late_marker.armLate(allocator, storage, index_file, name, address, 0, .{
+            .context = &slice,
+            .runFn = &SliceReplay.run,
+        }, target_nav);
+    }
+};
+
+fn test_pos(branch: u32, r: u64) Pos {
+    return .{ .branch = branch, .r = r, .phase = .cpu0, .o = 0, .gap = .retired };
+}
+
+const MemFile = struct {
+    allocator: std.mem.Allocator,
+    data: std.ArrayListUnmanaged(u8) = .empty,
+
+    fn read(ctx: *anyopaque, offset: u64, buffer: []u8) anyerror!usize {
+        const self: *MemFile = @ptrCast(@alignCast(ctx));
+        if (offset >= self.data.items.len) return 0;
+        const available = self.data.items.len - @as(usize, @intCast(offset));
+        const to_read = @min(buffer.len, available);
+        @memcpy(buffer[0..to_read], self.data.items[@intCast(offset)..][0..to_read]);
+        return to_read;
+    }
+
+    fn write(ctx: *anyopaque, offset: u64, bytes: []const u8) anyerror!void {
+        const self: *MemFile = @ptrCast(@alignCast(ctx));
+        const needed = @as(usize, @intCast(offset)) + bytes.len;
+        if (needed > self.data.items.len) {
+            try self.data.resize(self.allocator, needed);
+        }
+        @memcpy(self.data.items[@intCast(offset)..][0..bytes.len], bytes);
+    }
+
+    fn close(_: *anyopaque) void {}
+
+    const vtable = late_marker.File.Vtable{
+        .read = read,
+        .write = write,
+        .close = close,
+    };
+
+    fn asFile(self: *MemFile) late_marker.File {
+        return .{ .context = self, .vtable = &vtable };
+    }
+};
+
+const MemStorage = struct {
+    allocator: std.mem.Allocator,
+    file: ?*MemFile = null,
+
+    fn open(ctx: *anyopaque, _: []const u8) anyerror!late_marker.File {
+        const self: *MemStorage = @ptrCast(@alignCast(ctx));
+        const f = self.file orelse return error.NotFound;
+        return f.asFile();
+    }
+
+    fn create(ctx: *anyopaque, _: []const u8) anyerror!late_marker.File {
+        const self: *MemStorage = @ptrCast(@alignCast(ctx));
+        if (self.file == null) {
+            self.file = try self.allocator.create(MemFile);
+            self.file.?.* = .{ .allocator = self.allocator };
+        } else {
+            self.file.?.data.clearRetainingCapacity();
+        }
+        return self.file.?.asFile();
+    }
+
+    const vtable = late_marker.Storage.Vtable{
+        .open = open,
+        .create = create,
+    };
+
+    fn asStorage(self: *MemStorage) late_marker.Storage {
+        return .{ .context = self, .vtable = &vtable };
+    }
+
+    fn deinit(self: *MemStorage) void {
+        if (self.file) |f| {
+            f.data.deinit(self.allocator);
+            self.allocator.destroy(f);
+        }
+    }
+};

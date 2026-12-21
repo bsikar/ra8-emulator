@@ -125,23 +125,6 @@ pub const Cluster = struct {
     }
 };
 
-// --- tests ---
-
-const DummyBoard = struct {
-    ticks: u64 = 0,
-    last_end_ns: u64 = 0,
-
-    fn driver(self: *DummyBoard) NodeDriver {
-        return .{ .context = self, .stepFn = step };
-    }
-
-    fn step(ctx: *anyopaque, _: u16, now_ns: u64, quantum_ns: u64) !void {
-        const self: *DummyBoard = @ptrCast(@alignCast(ctx));
-        self.ticks += 1;
-        self.last_end_ns = now_ns + quantum_ns;
-    }
-};
-
 test "cluster advances multiple boards in deterministic lock-step quanta" {
     const alloc = std.testing.allocator;
     var cluster = Cluster.init(5_000);
@@ -162,3 +145,18 @@ test "cluster advances multiple boards in deterministic lock-step quanta" {
     try std.testing.expectEqual(@as(u64, 25_000), b0.last_end_ns);
     try std.testing.expectEqual(@as(u64, 25_000), b2.last_end_ns);
 }
+
+const DummyBoard = struct {
+    ticks: u64 = 0,
+    last_end_ns: u64 = 0,
+
+    fn driver(self: *DummyBoard) NodeDriver {
+        return .{ .context = self, .stepFn = step };
+    }
+
+    fn step(ctx: *anyopaque, _: u16, now_ns: u64, quantum_ns: u64) !void {
+        const self: *DummyBoard = @ptrCast(@alignCast(ctx));
+        self.ticks += 1;
+        self.last_end_ns = now_ns + quantum_ns;
+    }
+};

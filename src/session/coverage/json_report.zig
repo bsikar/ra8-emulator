@@ -120,8 +120,6 @@ pub fn writeJsonString(out: *std.Io.Writer, text: []const u8) !void {
     try out.writeByte('"');
 }
 
-// --- tests ---
-
 test "json_report emits valid parseable JSON with exact summary and file rows" {
     var fns = [_]mapper.FunctionCoverage{
         .{

@@ -398,156 +398,6 @@ pub fn hash(hasher: *std.crypto.hash.Blake3, parsed: Parsed, mask: Mask) void {
     }
     hasher.update(parsed.tail);
 }
-// --- tests ---
-
-const test_self = @This();
-
-const test_memory = test_self;
-const test_memmap = test_ra8_chip.core.memmap;
-const test_elf = test_ra8_board.image.elf;
-
-const gpa = std.testing.allocator;
-
-const rom_base: u32 = 0x1000;
-const flash_copy: u32 = 0x1100;
-const ram_base: u32 = 0x2000_0000;
-
-/// A one-region section: the page at offset 0 holds `bytes`, the rest of
-/// the 4 KiB region is left out.
-fn test_section(out: *std.ArrayList(u8), base: u32, bytes: []const u8) !void {
-    for ([_]u32{ 1, base, test_memory.page, 1, 0 }) |word| {
-        try out.appendSlice(gpa, std.mem.asBytes(&std.mem.nativeToLittle(u32, word)));
-    }
-    var page_buf: [test_memory.page]u8 = @splat(0);
-    @memcpy(page_buf[0..bytes.len], bytes);
-    try out.appendSlice(gpa, &page_buf);
-}
-
-fn emptyRegionSection(out: *std.ArrayList(u8), base: u32) !void {
-    for ([_]u32{ 1, base, test_memory.page, 0 }) |word| {
-        try out.appendSlice(gpa, std.mem.asBytes(&std.mem.nativeToLittle(u32, word)));
-    }
-}
-
-/// An ELF with a read-only code segment at `rom_base` and an initialised
-/// data segment that runs in RAM and is loaded at `flash_copy`.
-fn test_image(out: *std.ArrayList(u8), code: u8, data: u8) !void {
-    var head = std.mem.zeroes(test_elf.Header);
-    head.magic = "\x7fELF".*;
-    head.class = 1;
-    head.data = 1;
-    head.e_machine = test_elf.em_arm;
-    head.e_phoff = @sizeOf(test_elf.Header);
-    head.e_phentsize = @sizeOf(test_elf.ProgramHeader);
-    head.e_phnum = 2;
-    const body = @sizeOf(test_elf.Header) + 2 * @sizeOf(test_elf.ProgramHeader);
-    const loads = [_]test_elf.ProgramHeader{
-        .{
-            .p_type = test_elf.pt_load,
-            .p_offset = body,
-            .p_vaddr = rom_base,
-            .p_paddr = rom_base,
-            .p_filesz = 4,
-            .p_memsz = 4,
-            .p_flags = 5,
-            .p_align = 4,
-        },
-        .{
-            .p_type = test_elf.pt_load,
-            .p_offset = body + 4,
-            .p_vaddr = ram_base,
-            .p_paddr = flash_copy,
-            .p_filesz = 4,
-            .p_memsz = 4,
-            .p_flags = 6,
-            .p_align = 4,
-        },
-    };
-    try out.appendSlice(gpa, std.mem.asBytes(&head));
-    for (loads) |load| {
-        try out.appendSlice(gpa, std.mem.asBytes(&load));
-    }
-    try out.appendSlice(gpa, &[_]u8{ code, code, code, code, data, data, data, data });
-}
-
-fn singleSegImage(
-    out: *std.ArrayList(u8),
-    vaddr: u32,
-    paddr: u32,
-    filesz: u32,
-    memsz: u32,
-    flags: u32,
-    fill: u8,
-) !void {
-    var head = std.mem.zeroes(test_elf.Header);
-    head.magic = "\x7fELF".*;
-    head.class = 1;
-    head.data = 1;
-    head.e_machine = test_elf.em_arm;
-    head.e_phoff = @sizeOf(test_elf.Header);
-    head.e_phentsize = @sizeOf(test_elf.ProgramHeader);
-    head.e_phnum = 1;
-    const body = @sizeOf(test_elf.Header) + @sizeOf(test_elf.ProgramHeader);
-    const load = test_elf.ProgramHeader{
-        .p_type = test_elf.pt_load,
-        .p_offset = body,
-        .p_vaddr = vaddr,
-        .p_paddr = paddr,
-        .p_filesz = filesz,
-        .p_memsz = memsz,
-        .p_flags = flags,
-        .p_align = 4,
-    };
-    try out.appendSlice(gpa, std.mem.asBytes(&head));
-    try out.appendSlice(gpa, std.mem.asBytes(&load));
-    try out.appendNTimes(gpa, fill, filesz);
-}
-
-const Sides = struct {
-    original: std.ArrayList(u8) = .empty,
-    rebuilt: std.ArrayList(u8) = .empty,
-
-    fn deinit(self: *Sides) void {
-        self.original.deinit(gpa);
-        self.rebuilt.deinit(gpa);
-    }
-};
-
-const Compare = struct { spot: ?test_memory.Spot, same_hash: bool };
-
-fn compareRawSections(a_bytes: []const u8, b_bytes: []const u8, mask: test_memory.Mask) !Compare {
-    const parsed_a = try test_memory.parse(a_bytes);
-    const parsed_b = try test_memory.parse(b_bytes);
-    var ha = std.crypto.hash.Blake3.init(.{});
-    var hb = std.crypto.hash.Blake3.init(.{});
-    test_memory.hash(&ha, parsed_a, mask);
-    test_memory.hash(&hb, parsed_b, mask.flipped());
-    var da: [16]u8 = undefined;
-    var db: [16]u8 = undefined;
-    ha.final(&da);
-    hb.final(&db);
-    return .{ .spot = test_memory.firstDifference(parsed_a, parsed_b, mask), .same_hash = std.mem.eql(u8, &da, &db) };
-}
-
-/// The first difference between two runs' memory, and whether they hash
-/// alike, with each run's image built from its code and initial data bytes.
-fn test_compare(base: u32, left: []const u8, right: []const u8, code: [2]u8, data: [2]u8) !Compare {
-    var images: Sides = .{};
-    defer images.deinit();
-    try test_image(&images.original, code[0], data[0]);
-    try test_image(&images.rebuilt, code[1], data[1]);
-    const mask: test_memory.Mask = .{
-        .a = try test_elf.Image.init(images.original.items),
-        .b = try test_elf.Image.init(images.rebuilt.items),
-    };
-    var a: std.ArrayList(u8) = .empty;
-    defer a.deinit(gpa);
-    var b: std.ArrayList(u8) = .empty;
-    defer b.deinit(gpa);
-    try test_section(&a, base, left);
-    try test_section(&b, base, right);
-    return compareRawSections(a.items, b.items, mask);
-}
 
 test "a rebuilt image's own code and flash copy are not a difference" {
     const code = try test_compare(rom_base, &.{ 1, 1, 1, 1 }, &.{ 2, 2, 2, 2 }, .{ 1, 2 }, .{ 0, 0 });
@@ -745,4 +595,153 @@ test "RO in original overlapping writable .bss in rebuilt compares raw" {
         out.spot.?,
     );
     try std.testing.expect(!out.same_hash);
+}
+
+const test_self = @This();
+
+const test_memory = test_self;
+const test_memmap = test_ra8_chip.core.memmap;
+const test_elf = test_ra8_board.image.elf;
+
+const gpa = std.testing.allocator;
+
+const rom_base: u32 = 0x1000;
+const flash_copy: u32 = 0x1100;
+const ram_base: u32 = 0x2000_0000;
+
+/// A one-region section: the page at offset 0 holds `bytes`, the rest of
+/// the 4 KiB region is left out.
+fn test_section(out: *std.ArrayList(u8), base: u32, bytes: []const u8) !void {
+    for ([_]u32{ 1, base, test_memory.page, 1, 0 }) |word| {
+        try out.appendSlice(gpa, std.mem.asBytes(&std.mem.nativeToLittle(u32, word)));
+    }
+    var page_buf: [test_memory.page]u8 = @splat(0);
+    @memcpy(page_buf[0..bytes.len], bytes);
+    try out.appendSlice(gpa, &page_buf);
+}
+
+fn emptyRegionSection(out: *std.ArrayList(u8), base: u32) !void {
+    for ([_]u32{ 1, base, test_memory.page, 0 }) |word| {
+        try out.appendSlice(gpa, std.mem.asBytes(&std.mem.nativeToLittle(u32, word)));
+    }
+}
+
+/// An ELF with a read-only code segment at `rom_base` and an initialised
+/// data segment that runs in RAM and is loaded at `flash_copy`.
+fn test_image(out: *std.ArrayList(u8), code: u8, data: u8) !void {
+    var head = std.mem.zeroes(test_elf.Header);
+    head.magic = "\x7fELF".*;
+    head.class = 1;
+    head.data = 1;
+    head.e_machine = test_elf.em_arm;
+    head.e_phoff = @sizeOf(test_elf.Header);
+    head.e_phentsize = @sizeOf(test_elf.ProgramHeader);
+    head.e_phnum = 2;
+    const body = @sizeOf(test_elf.Header) + 2 * @sizeOf(test_elf.ProgramHeader);
+    const loads = [_]test_elf.ProgramHeader{
+        .{
+            .p_type = test_elf.pt_load,
+            .p_offset = body,
+            .p_vaddr = rom_base,
+            .p_paddr = rom_base,
+            .p_filesz = 4,
+            .p_memsz = 4,
+            .p_flags = 5,
+            .p_align = 4,
+        },
+        .{
+            .p_type = test_elf.pt_load,
+            .p_offset = body + 4,
+            .p_vaddr = ram_base,
+            .p_paddr = flash_copy,
+            .p_filesz = 4,
+            .p_memsz = 4,
+            .p_flags = 6,
+            .p_align = 4,
+        },
+    };
+    try out.appendSlice(gpa, std.mem.asBytes(&head));
+    for (loads) |load| {
+        try out.appendSlice(gpa, std.mem.asBytes(&load));
+    }
+    try out.appendSlice(gpa, &[_]u8{ code, code, code, code, data, data, data, data });
+}
+
+fn singleSegImage(
+    out: *std.ArrayList(u8),
+    vaddr: u32,
+    paddr: u32,
+    filesz: u32,
+    memsz: u32,
+    flags: u32,
+    fill: u8,
+) !void {
+    var head = std.mem.zeroes(test_elf.Header);
+    head.magic = "\x7fELF".*;
+    head.class = 1;
+    head.data = 1;
+    head.e_machine = test_elf.em_arm;
+    head.e_phoff = @sizeOf(test_elf.Header);
+    head.e_phentsize = @sizeOf(test_elf.ProgramHeader);
+    head.e_phnum = 1;
+    const body = @sizeOf(test_elf.Header) + @sizeOf(test_elf.ProgramHeader);
+    const load = test_elf.ProgramHeader{
+        .p_type = test_elf.pt_load,
+        .p_offset = body,
+        .p_vaddr = vaddr,
+        .p_paddr = paddr,
+        .p_filesz = filesz,
+        .p_memsz = memsz,
+        .p_flags = flags,
+        .p_align = 4,
+    };
+    try out.appendSlice(gpa, std.mem.asBytes(&head));
+    try out.appendSlice(gpa, std.mem.asBytes(&load));
+    try out.appendNTimes(gpa, fill, filesz);
+}
+
+const Sides = struct {
+    original: std.ArrayList(u8) = .empty,
+    rebuilt: std.ArrayList(u8) = .empty,
+
+    fn deinit(self: *Sides) void {
+        self.original.deinit(gpa);
+        self.rebuilt.deinit(gpa);
+    }
+};
+
+const Compare = struct { spot: ?test_memory.Spot, same_hash: bool };
+
+fn compareRawSections(a_bytes: []const u8, b_bytes: []const u8, mask: test_memory.Mask) !Compare {
+    const parsed_a = try test_memory.parse(a_bytes);
+    const parsed_b = try test_memory.parse(b_bytes);
+    var ha = std.crypto.hash.Blake3.init(.{});
+    var hb = std.crypto.hash.Blake3.init(.{});
+    test_memory.hash(&ha, parsed_a, mask);
+    test_memory.hash(&hb, parsed_b, mask.flipped());
+    var da: [16]u8 = undefined;
+    var db: [16]u8 = undefined;
+    ha.final(&da);
+    hb.final(&db);
+    return .{ .spot = test_memory.firstDifference(parsed_a, parsed_b, mask), .same_hash = std.mem.eql(u8, &da, &db) };
+}
+
+/// The first difference between two runs' memory, and whether they hash
+/// alike, with each run's image built from its code and initial data bytes.
+fn test_compare(base: u32, left: []const u8, right: []const u8, code: [2]u8, data: [2]u8) !Compare {
+    var images: Sides = .{};
+    defer images.deinit();
+    try test_image(&images.original, code[0], data[0]);
+    try test_image(&images.rebuilt, code[1], data[1]);
+    const mask: test_memory.Mask = .{
+        .a = try test_elf.Image.init(images.original.items),
+        .b = try test_elf.Image.init(images.rebuilt.items),
+    };
+    var a: std.ArrayList(u8) = .empty;
+    defer a.deinit(gpa);
+    var b: std.ArrayList(u8) = .empty;
+    defer b.deinit(gpa);
+    try test_section(&a, base, left);
+    try test_section(&b, base, right);
+    return compareRawSections(a.items, b.items, mask);
 }

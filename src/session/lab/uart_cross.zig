@@ -111,25 +111,6 @@ pub const UartCrossover = struct {
     }
 };
 
-// --- tests ---
-
-const ByteSink = struct {
-    buf: [64]u8 = undefined,
-    len: usize = 0,
-
-    fn cb(self: *ByteSink) ByteCallback {
-        return .{ .context = self, .onByteFn = onByte };
-    }
-
-    fn onByte(ctx: *anyopaque, _: Side, _: u64, byte: u8) !void {
-        const self: *ByteSink = @ptrCast(@alignCast(ctx));
-        if (self.len < self.buf.len) {
-            self.buf[self.len] = byte;
-            self.len += 1;
-        }
-    }
-};
-
 test "uart crossover delivers full-duplex bytes with baud timing and RTS gating" {
     const alloc = std.testing.allocator;
     var link = UartCrossover.init(1_000_000, .{});
@@ -152,3 +133,20 @@ test "uart crossover delivers full-duplex bytes with baud timing and RTS gating"
     link.rts_b_ready = false;
     try std.testing.expect(!try link.sendByte(alloc, .a, 25_000, 'X'));
 }
+
+const ByteSink = struct {
+    buf: [64]u8 = undefined,
+    len: usize = 0,
+
+    fn cb(self: *ByteSink) ByteCallback {
+        return .{ .context = self, .onByteFn = onByte };
+    }
+
+    fn onByte(ctx: *anyopaque, _: Side, _: u64, byte: u8) !void {
+        const self: *ByteSink = @ptrCast(@alignCast(ctx));
+        if (self.len < self.buf.len) {
+            self.buf[self.len] = byte;
+            self.len += 1;
+        }
+    }
+};

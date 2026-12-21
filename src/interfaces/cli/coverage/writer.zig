@@ -81,8 +81,6 @@ pub fn writeMcdcFile(io: std.Io, path: []const u8, tracker: *const cpu_coverage.
     try file_writer.interface.flush();
 }
 
-// --- tests ---
-
 test "writeReports writes valid LCOV, JSON, and MC/DC files to disk" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;

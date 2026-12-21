@@ -196,8 +196,6 @@ fn appendLine(lines: []u8, at: *usize, text: []const u8) bool {
     return true;
 }
 
-// --- tests ---
-
 test "putCoreItem packs 26-byte CoreItem wire layout cleanly" {
     var buf: [proto.core_item_bytes]u8 = @splat(0);
     const info = chip.core.machine.catalog.ra8d2.primary();

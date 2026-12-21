@@ -346,8 +346,6 @@ pub fn appCode(raw: u16) rpc.Code {
     return @fromBackingInt(raw);
 }
 
-// --- tests ---
-
 test "proto wire sizes match desktop RPC and GUI TypeScript codecs" {
     try std.testing.expectEqual(@as(usize, 10), rpc.codec.maxSize(rpc.Hello));
     try std.testing.expectEqual(@as(usize, 1), rpc.codec.maxSize(Ack));

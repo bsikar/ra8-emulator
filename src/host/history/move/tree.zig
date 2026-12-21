@@ -392,40 +392,6 @@ fn present(io: std.Io, dir: std.Io.Dir, leaf: []const u8) bool {
     return true;
 }
 
-// --- tests ---
-
-const tree = @This();
-const test_io = fixture.io;
-const test_receipt = proof;
-const test_probe = hooks;
-
-/// A source with a file at the top and one a directory down.
-fn seed(dir: std.Io.Dir, leaf: []const u8) !void {
-    try dir.createDir(test_io, leaf, .default_dir);
-    var made = try dir.openDir(test_io, leaf, .{});
-    defer made.close(test_io);
-    try made.writeFile(test_io, .{ .sub_path = "payload", .data = "owner bytes" });
-    try made.createDir(test_io, "log", .default_dir);
-    var log = try made.openDir(test_io, "log", .{});
-    defer log.close(test_io);
-    try log.writeFile(test_io, .{ .sub_path = "events", .data = "event bytes" });
-}
-
-fn write(dir: std.Io.Dir, entry: []const u8, leaf: []const u8, data: []const u8) !void {
-    var made = try dir.openDir(test_io, entry, .{});
-    defer made.close(test_io);
-    try made.writeFile(test_io, .{ .sub_path = leaf, .data = data });
-}
-
-fn expectWhole(dir: std.Io.Dir, leaf: []const u8) !void {
-    var made = try dir.openDir(test_io, leaf, .{});
-    defer made.close(test_io);
-    var buffer: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("owner bytes", try made.readFile(test_io, "payload", &buffer));
-    try std.testing.expectEqualStrings("event bytes", try made.readFile(test_io, "log/events", &buffer));
-    try std.testing.expectError(error.FileNotFound, made.access(test_io, test_moving, .{}));
-}
-
 test "host relocation tree move keeps every file one file and leaves no marker" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f = try fixture.Fixture.init();
@@ -617,4 +583,36 @@ test "host relocation injected target mkdir ENOSPC retains source and resumes af
     try std.testing.expectEqualStrings("owner bytes", try f.tmp.dir.readFile(test_io, "source/payload", &bytes));
     try tree.directory(fixture.allocator, test_io, f.tmp.dir, "source", f.tmp.dir, "target", "publish\n");
     try expectWhole(f.tmp.dir, "target");
+}
+
+const tree = @This();
+const test_io = fixture.io;
+const test_receipt = proof;
+const test_probe = hooks;
+
+/// A source with a file at the top and one a directory down.
+fn seed(dir: std.Io.Dir, leaf: []const u8) !void {
+    try dir.createDir(test_io, leaf, .default_dir);
+    var made = try dir.openDir(test_io, leaf, .{});
+    defer made.close(test_io);
+    try made.writeFile(test_io, .{ .sub_path = "payload", .data = "owner bytes" });
+    try made.createDir(test_io, "log", .default_dir);
+    var log = try made.openDir(test_io, "log", .{});
+    defer log.close(test_io);
+    try log.writeFile(test_io, .{ .sub_path = "events", .data = "event bytes" });
+}
+
+fn write(dir: std.Io.Dir, entry: []const u8, leaf: []const u8, data: []const u8) !void {
+    var made = try dir.openDir(test_io, entry, .{});
+    defer made.close(test_io);
+    try made.writeFile(test_io, .{ .sub_path = leaf, .data = data });
+}
+
+fn expectWhole(dir: std.Io.Dir, leaf: []const u8) !void {
+    var made = try dir.openDir(test_io, leaf, .{});
+    defer made.close(test_io);
+    var buffer: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("owner bytes", try made.readFile(test_io, "payload", &buffer));
+    try std.testing.expectEqualStrings("event bytes", try made.readFile(test_io, "log/events", &buffer));
+    try std.testing.expectError(error.FileNotFound, made.access(test_io, test_moving, .{}));
 }

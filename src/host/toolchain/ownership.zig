@@ -394,12 +394,6 @@ pub const Windows = struct {
     extern "kernel32" fn LocalFree(?*anyopaque) callconv(.winapi) ?*anyopaque;
 };
 
-// --- tests ---
-
-const ownership = @This();
-
-const test_w = std.os.windows;
-
 test "private permissions reopen a non-iterable pinned directory after rename" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
@@ -566,3 +560,7 @@ test "Windows new file ownership refuses an entry different from the exclusive c
     try ownership.makeFilePrivate(io, temp.dir, "first", first);
     try ownership.file(io, first);
 }
+
+const ownership = @This();
+
+const test_w = std.os.windows;

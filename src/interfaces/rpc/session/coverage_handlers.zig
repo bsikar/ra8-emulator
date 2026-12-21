@@ -96,41 +96,6 @@ fn refuse(code: u16) Outcome {
     return .{ .err = @fromBackingInt(@intCast(code)) };
 }
 
-// --- tests ---
-
-const Harness = struct {
-    recorder: cpu_coverage.Recorder = .{},
-    mcdc: cpu_coverage.McdcTracker = .{},
-
-    fn hook(self: *Harness) Coverage {
-        return .{
-            .context = self,
-            .recorderFn = getRecorder,
-            .mcdcFn = getMcdc,
-            .resetFn = doReset,
-        };
-    }
-
-    fn getRecorder(ctx: *anyopaque, core_idx: usize) ?*const cpu_coverage.Recorder {
-        if (core_idx != 0) return null;
-        const self: *Harness = @ptrCast(@alignCast(ctx));
-        return &self.recorder;
-    }
-
-    fn getMcdc(ctx: *anyopaque, core_idx: usize) ?*const cpu_coverage.McdcTracker {
-        if (core_idx != 0) return null;
-        const self: *Harness = @ptrCast(@alignCast(ctx));
-        return &self.mcdc;
-    }
-
-    fn doReset(ctx: *anyopaque, core_idx: usize) void {
-        if (core_idx != 0) return;
-        const self: *Harness = @ptrCast(@alignCast(ctx));
-        self.recorder.reset();
-        self.mcdc.reset();
-    }
-};
-
 test "coverage opcodes are registered in server routes and observer guard" {
     try std.testing.expectEqual(@as(u16, 0x01AB), @backingInt(proto.Method.coverage_snapshot));
     try std.testing.expectEqual(@as(u16, 0x01AC), @backingInt(proto.Method.coverage_reset));
@@ -215,3 +180,36 @@ test "coverage.snapshot refuses missing hook and reports too_long on small buffe
         .err => |code| try std.testing.expectEqual(handlers.app_codes.too_long, @backingInt(code)),
     }
 }
+
+const Harness = struct {
+    recorder: cpu_coverage.Recorder = .{},
+    mcdc: cpu_coverage.McdcTracker = .{},
+
+    fn hook(self: *Harness) Coverage {
+        return .{
+            .context = self,
+            .recorderFn = getRecorder,
+            .mcdcFn = getMcdc,
+            .resetFn = doReset,
+        };
+    }
+
+    fn getRecorder(ctx: *anyopaque, core_idx: usize) ?*const cpu_coverage.Recorder {
+        if (core_idx != 0) return null;
+        const self: *Harness = @ptrCast(@alignCast(ctx));
+        return &self.recorder;
+    }
+
+    fn getMcdc(ctx: *anyopaque, core_idx: usize) ?*const cpu_coverage.McdcTracker {
+        if (core_idx != 0) return null;
+        const self: *Harness = @ptrCast(@alignCast(ctx));
+        return &self.mcdc;
+    }
+
+    fn doReset(ctx: *anyopaque, core_idx: usize) void {
+        if (core_idx != 0) return;
+        const self: *Harness = @ptrCast(@alignCast(ctx));
+        self.recorder.reset();
+        self.mcdc.reset();
+    }
+};

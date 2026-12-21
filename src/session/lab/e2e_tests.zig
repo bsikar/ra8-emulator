@@ -20,107 +20,6 @@ const sigrok = @import("sigrok.zig");
 const uart_cross = @import("uart_cross.zig");
 const vcd = @import("vcd.zig");
 
-// --- tests ---
-
-const PcapTapSink = struct {
-    stream: *pcapng.Stream,
-    writer: *std.Io.Writer,
-    iface_id: u32,
-
-    fn ethTap(self: *PcapTapSink) eth_switch.TapCallback {
-        return .{ .context = self, .onPacketFn = onPkt };
-    }
-
-    fn bleTap(self: *PcapTapSink) ble_air.TapCallback {
-        return .{ .context = self, .onBlePacketFn = onPkt };
-    }
-
-    fn canTap(self: *PcapTapSink) canfd_bus.TapCallback {
-        return .{ .context = self, .onSocketCanFn = onPkt };
-    }
-
-    fn onPkt(ctx: *anyopaque, ts_ns: u64, bytes: []const u8) !void {
-        const self: *PcapTapSink = @ptrCast(@alignCast(ctx));
-        try self.stream.writePacket(self.writer, self.iface_id, ts_ns, bytes);
-    }
-};
-
-const TcpPeer = struct {
-    allocator: std.mem.Allocator,
-    sw: *eth_switch.EthSwitch,
-    port_id: u16 = 0,
-    mac: [6]u8,
-    peer_mac: [6]u8,
-    is_client: bool,
-    state: enum { init, syn_sent, syn_rx, established, done } = .init,
-    retransmits: usize = 0,
-    last_tx_ns: u64 = 0,
-    rx_payload: [32]u8 = @splat(0),
-    rx_payload_len: usize = 0,
-
-    fn driver(self: *TcpPeer) cluster_mod.NodeDriver {
-        return .{ .context = self, .stepFn = step };
-    }
-
-    fn rxCb(self: *TcpPeer) eth_switch.RxCallback {
-        return .{ .context = self, .onFrameFn = onFrame };
-    }
-
-    fn sendTcp(self: *TcpPeer, now_ns: u64, flags: u8, payload: []const u8) !void {
-        var frame: [128]u8 = @splat(0);
-        @memcpy(frame[0..6], &self.peer_mac);
-        @memcpy(frame[6..12], &self.mac);
-        std.mem.writeInt(u16, frame[12..14], 0x0800, .big); // IPv4
-        frame[14] = 0x45; // IPv4 header 20B
-        frame[23] = 6; // TCP proto
-        // Minimal 20-byte TCP header starting at offset 34
-        std.mem.writeInt(u16, frame[34..36], if (self.is_client) 40000 else 8080, .big);
-        std.mem.writeInt(u16, frame[36..38], if (self.is_client) 8080 else 40000, .big);
-        frame[46] = 0x50; // data offset = 5 words
-        frame[47] = flags;
-        @memcpy(frame[54 .. 54 + payload.len], payload);
-        self.last_tx_ns = now_ns;
-        try self.sw.transmit(self.allocator, self.port_id, now_ns, frame[0 .. 54 + payload.len]);
-    }
-
-    fn step(ctx: *anyopaque, _: u16, now_ns: u64, _: u64) !void {
-        const self: *TcpPeer = @ptrCast(@alignCast(ctx));
-        if (!self.is_client) return;
-        if (self.state == .init) {
-            self.state = .syn_sent;
-            try self.sendTcp(now_ns, 0x02, "");
-        } else if (self.state == .syn_sent and now_ns -| self.last_tx_ns >= 30_000) {
-            self.retransmits += 1;
-            try self.sendTcp(now_ns, 0x02, "");
-        } else if (self.state == .established and now_ns -| self.last_tx_ns >= 30_000) {
-            self.retransmits += 1;
-            try self.sendTcp(now_ns, 0x18, "RA8-TCP-OK");
-        }
-    }
-
-    fn onFrame(ctx: *anyopaque, _: u16, now_ns: u64, frame: []const u8) !void {
-        const self: *TcpPeer = @ptrCast(@alignCast(ctx));
-        if (frame.len < 54 or std.mem.readInt(u16, frame[12..14], .big) != 0x0800) return;
-        const flags = frame[47];
-        const payload = frame[54..];
-        if (!self.is_client and flags == 0x02) {
-            self.state = .syn_rx;
-            try self.sendTcp(now_ns, 0x12, ""); // SYN+ACK
-        } else if (self.is_client and flags == 0x12 and self.state == .syn_sent) {
-            self.state = .established;
-            try self.sendTcp(now_ns, 0x18, "RA8-TCP-OK"); // PSH+ACK
-        } else if (!self.is_client and flags == 0x18) {
-            self.state = .done;
-            const n = @min(payload.len, self.rx_payload.len);
-            @memcpy(self.rx_payload[0..n], payload[0..n]);
-            self.rx_payload_len = n;
-            try self.sendTcp(now_ns, 0x10, ""); // ACK
-        } else if (self.is_client and flags == 0x10 and self.state == .established) {
-            self.state = .done;
-        }
-    }
-};
-
 test "E2E: Board A <-> B Ethernet TCP handshake recovers from drop and captures PCAP-NG" {
     const alloc = std.testing.allocator;
     var pcap_out: std.Io.Writer.Allocating = .init(alloc);
@@ -438,3 +337,102 @@ test "E2E: UART crossover echo populates LogicRecorder and exports VCD + Sigrok 
     try std.testing.expect(sr_out.written().len > 100);
     try std.testing.expectEqual(@as(u32, 0x0403_4B50), std.mem.readInt(u32, sr_out.written()[0..4], .little));
 }
+
+const PcapTapSink = struct {
+    stream: *pcapng.Stream,
+    writer: *std.Io.Writer,
+    iface_id: u32,
+
+    fn ethTap(self: *PcapTapSink) eth_switch.TapCallback {
+        return .{ .context = self, .onPacketFn = onPkt };
+    }
+
+    fn bleTap(self: *PcapTapSink) ble_air.TapCallback {
+        return .{ .context = self, .onBlePacketFn = onPkt };
+    }
+
+    fn canTap(self: *PcapTapSink) canfd_bus.TapCallback {
+        return .{ .context = self, .onSocketCanFn = onPkt };
+    }
+
+    fn onPkt(ctx: *anyopaque, ts_ns: u64, bytes: []const u8) !void {
+        const self: *PcapTapSink = @ptrCast(@alignCast(ctx));
+        try self.stream.writePacket(self.writer, self.iface_id, ts_ns, bytes);
+    }
+};
+
+const TcpPeer = struct {
+    allocator: std.mem.Allocator,
+    sw: *eth_switch.EthSwitch,
+    port_id: u16 = 0,
+    mac: [6]u8,
+    peer_mac: [6]u8,
+    is_client: bool,
+    state: enum { init, syn_sent, syn_rx, established, done } = .init,
+    retransmits: usize = 0,
+    last_tx_ns: u64 = 0,
+    rx_payload: [32]u8 = @splat(0),
+    rx_payload_len: usize = 0,
+
+    fn driver(self: *TcpPeer) cluster_mod.NodeDriver {
+        return .{ .context = self, .stepFn = step };
+    }
+
+    fn rxCb(self: *TcpPeer) eth_switch.RxCallback {
+        return .{ .context = self, .onFrameFn = onFrame };
+    }
+
+    fn sendTcp(self: *TcpPeer, now_ns: u64, flags: u8, payload: []const u8) !void {
+        var frame: [128]u8 = @splat(0);
+        @memcpy(frame[0..6], &self.peer_mac);
+        @memcpy(frame[6..12], &self.mac);
+        std.mem.writeInt(u16, frame[12..14], 0x0800, .big); // IPv4
+        frame[14] = 0x45; // IPv4 header 20B
+        frame[23] = 6; // TCP proto
+        // Minimal 20-byte TCP header starting at offset 34
+        std.mem.writeInt(u16, frame[34..36], if (self.is_client) 40000 else 8080, .big);
+        std.mem.writeInt(u16, frame[36..38], if (self.is_client) 8080 else 40000, .big);
+        frame[46] = 0x50; // data offset = 5 words
+        frame[47] = flags;
+        @memcpy(frame[54 .. 54 + payload.len], payload);
+        self.last_tx_ns = now_ns;
+        try self.sw.transmit(self.allocator, self.port_id, now_ns, frame[0 .. 54 + payload.len]);
+    }
+
+    fn step(ctx: *anyopaque, _: u16, now_ns: u64, _: u64) !void {
+        const self: *TcpPeer = @ptrCast(@alignCast(ctx));
+        if (!self.is_client) return;
+        if (self.state == .init) {
+            self.state = .syn_sent;
+            try self.sendTcp(now_ns, 0x02, "");
+        } else if (self.state == .syn_sent and now_ns -| self.last_tx_ns >= 30_000) {
+            self.retransmits += 1;
+            try self.sendTcp(now_ns, 0x02, "");
+        } else if (self.state == .established and now_ns -| self.last_tx_ns >= 30_000) {
+            self.retransmits += 1;
+            try self.sendTcp(now_ns, 0x18, "RA8-TCP-OK");
+        }
+    }
+
+    fn onFrame(ctx: *anyopaque, _: u16, now_ns: u64, frame: []const u8) !void {
+        const self: *TcpPeer = @ptrCast(@alignCast(ctx));
+        if (frame.len < 54 or std.mem.readInt(u16, frame[12..14], .big) != 0x0800) return;
+        const flags = frame[47];
+        const payload = frame[54..];
+        if (!self.is_client and flags == 0x02) {
+            self.state = .syn_rx;
+            try self.sendTcp(now_ns, 0x12, ""); // SYN+ACK
+        } else if (self.is_client and flags == 0x12 and self.state == .syn_sent) {
+            self.state = .established;
+            try self.sendTcp(now_ns, 0x18, "RA8-TCP-OK"); // PSH+ACK
+        } else if (!self.is_client and flags == 0x18) {
+            self.state = .done;
+            const n = @min(payload.len, self.rx_payload.len);
+            @memcpy(self.rx_payload[0..n], payload[0..n]);
+            self.rx_payload_len = n;
+            try self.sendTcp(now_ns, 0x10, ""); // ACK
+        } else if (self.is_client and flags == 0x10 and self.state == .established) {
+            self.state = .done;
+        }
+    }
+};

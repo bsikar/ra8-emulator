@@ -389,20 +389,6 @@ fn lineOrder(a: Position, b: Position) std.math.Order {
     return if (order != .eq) order else std.math.order(a.branch, b.branch);
 }
 
-// --- tests ---
-
-const test_self = @This();
-
-const nav_index = test_self;
-const scheduler = ra8_chip.core.scheduler;
-
-const Pos = scheduler.Position;
-const Phase = position_mod.Phase;
-
-fn test_pos(branch: u32, r: u64, phase: Phase) Pos {
-    return .{ .branch = branch, .r = r, .phase = phase, .o = 0, .gap = .retired };
-}
-
 test "nav index records and looks up frames with line-aware prev and next" {
     const allocator = std.testing.allocator;
     var idx = nav_index.NavIndex.init(allocator);
@@ -507,4 +493,16 @@ test "rtos thread switches and isr events are indexed by position" {
     const next_isr = idx.nextIsr(test_pos(0, 25, .cpu0), null, null);
     try std.testing.expect(next_isr != null);
     try std.testing.expectEqual(test_pos(0, 28, .cpu0), next_isr.?);
+}
+
+const test_self = @This();
+
+const nav_index = test_self;
+const scheduler = ra8_chip.core.scheduler;
+
+const Pos = scheduler.Position;
+const Phase = position_mod.Phase;
+
+fn test_pos(branch: u32, r: u64, phase: Phase) Pos {
+    return .{ .branch = branch, .r = r, .phase = phase, .o = 0, .gap = .retired };
 }

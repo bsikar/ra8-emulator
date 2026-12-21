@@ -102,8 +102,6 @@ fn writeFileBytes(io: std.Io, dir: std.Io.Dir, name: []const u8, data: []const u
     try w.interface.flush();
 }
 
-// --- tests ---
-
 test "io_store saves and reloads corpus and crash .ra8trace files" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

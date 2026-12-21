@@ -396,14 +396,6 @@ fn syncObjects(context: *anyopaque) anyerror!void {
 }
 
 pub const prune_referrer = history_references.prune_referrer;
-// --- tests ---
-const builtin = @import("builtin");
-const NativeProbe = @import("test_object_stage.zig").NativeProbe;
-const object_read = @import("object_read.zig");
-const object_relief = @import("test_object_relief.zig");
-const ra8_chip = @import("ra8_chip");
-
-const bind_mod = @This();
 
 test "successful probe cannot publish a replacement temporary file" {
     try replacedTemp(.replace);
@@ -789,3 +781,11 @@ test "relief through the bind's referrer drops orphans and keeps checkpoint pict
     try std.testing.expectEqual(@as(usize, 1), report.pictures_kept);
     try std.testing.expect(report.intact());
 }
+
+const builtin = @import("builtin");
+const NativeProbe = @import("test_object_stage.zig").NativeProbe;
+const object_read = @import("object_read.zig");
+const object_relief = @import("test_object_relief.zig");
+const ra8_chip = @import("ra8_chip");
+
+const bind_mod = @This();

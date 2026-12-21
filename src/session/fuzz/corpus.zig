@@ -137,8 +137,6 @@ fn scoreEntry(entry: *const Entry) u64 {
     return if (score > penalty) score - penalty else 1;
 }
 
-// --- tests ---
-
 test "Corpus deduplicates inputs and prioritizes fresher favored entries" {
     const allocator = std.testing.allocator;
     var corpus = Corpus.init(allocator);

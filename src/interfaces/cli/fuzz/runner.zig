@@ -396,8 +396,6 @@ fn printSummary(opts: args_mod.Options, s: CampaignSummary) void {
     );
 }
 
-// --- tests ---
-
 test "multi-core fuzz smoke runs across 2 worker threads using CowSnapshot and writes .ra8trace" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

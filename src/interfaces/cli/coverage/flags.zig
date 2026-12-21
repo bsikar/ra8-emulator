@@ -33,8 +33,6 @@ pub fn parse(options: *Options, argv: []const []const u8, index: *usize) !bool {
     return true;
 }
 
-// --- tests ---
-
 test "coverage flags parse --coverage-lcov, --coverage-json, and --coverage-mcdc" {
     const argv = [_][]const u8{
         "--coverage-lcov",

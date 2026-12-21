@@ -257,25 +257,6 @@ pub const CanFdBus = struct {
     }
 };
 
-// --- tests ---
-
-const CanCollector = struct {
-    ids: [8]u32 = @splat(0),
-    count: usize = 0,
-
-    fn cb(self: *CanCollector) RxCallback {
-        return .{ .context = self, .onFrameFn = onFrame };
-    }
-
-    fn onFrame(ctx: *anyopaque, _: u16, frame: *const Frame) !void {
-        const self: *CanCollector = @ptrCast(@alignCast(ctx));
-        if (self.count < self.ids.len) {
-            self.ids[self.count] = frame.can_id;
-            self.count += 1;
-        }
-    }
-};
-
 test "CAN-FD bus enforces bitwise arbitration order and retries losing nodes" {
     const alloc = std.testing.allocator;
     var bus = CanFdBus.init(.{});
@@ -310,3 +291,20 @@ test "CAN-FD bus enforces bitwise arbitration order and retries losing nodes" {
     try std.testing.expectEqual(@as(u32, 0x100), c0.ids[0]);
     try std.testing.expectEqual(@as(u32, (0x100 << 18) | 0x0001), c0.ids[1]);
 }
+
+const CanCollector = struct {
+    ids: [8]u32 = @splat(0),
+    count: usize = 0,
+
+    fn cb(self: *CanCollector) RxCallback {
+        return .{ .context = self, .onFrameFn = onFrame };
+    }
+
+    fn onFrame(ctx: *anyopaque, _: u16, frame: *const Frame) !void {
+        const self: *CanCollector = @ptrCast(@alignCast(ctx));
+        if (self.count < self.ids.len) {
+            self.ids[self.count] = frame.can_id;
+            self.count += 1;
+        }
+    }
+};

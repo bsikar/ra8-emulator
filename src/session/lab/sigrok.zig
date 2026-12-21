@@ -182,28 +182,6 @@ fn writeEndOfCentral(out: *std.Io.Writer, count: u16, cd_size: u32, cd_offset: u
     try out.writeInt(u16, 0, .little);
 }
 
-// --- tests ---
-
-fn findZipEntry(archive: []const u8, wanted_name: []const u8) ![]const u8 {
-    var pos: usize = 0;
-    while (pos + 30 <= archive.len) {
-        const sig = std.mem.readInt(u32, archive[pos..][0..4], .little);
-        if (sig != 0x0403_4B50) break;
-        const expected_crc = std.mem.readInt(u32, archive[pos + 14 ..][0..4], .little);
-        const data_len = std.mem.readInt(u32, archive[pos + 18 ..][0..4], .little);
-        const name_len = std.mem.readInt(u16, archive[pos + 26 ..][0..2], .little);
-        const extra_len = std.mem.readInt(u16, archive[pos + 28 ..][0..2], .little);
-        const name_start = pos + 30;
-        const data_start = name_start + name_len + extra_len;
-        const name = archive[name_start .. name_start + name_len];
-        const data = archive[data_start .. data_start + data_len];
-        try std.testing.expectEqual(expected_crc, crc32(data));
-        if (std.mem.eql(u8, name, wanted_name)) return data;
-        pos = data_start + data_len;
-    }
-    return error.EntryNotFound;
-}
-
 test "sigrok writer emits valid .sr ZIP with version, metadata, and logic-1-1" {
     const alloc = std.testing.allocator;
     var rec: logic.LogicRecorder = .{};
@@ -232,4 +210,24 @@ test "sigrok writer emits valid .sr ZIP with version, metadata, and logic-1-1" {
 
     const samples = try findZipEntry(bytes, "logic-1-1");
     try std.testing.expectEqualSlices(u8, &.{ 0b10, 0b11, 0b01, 0b00 }, samples);
+}
+
+fn findZipEntry(archive: []const u8, wanted_name: []const u8) ![]const u8 {
+    var pos: usize = 0;
+    while (pos + 30 <= archive.len) {
+        const sig = std.mem.readInt(u32, archive[pos..][0..4], .little);
+        if (sig != 0x0403_4B50) break;
+        const expected_crc = std.mem.readInt(u32, archive[pos + 14 ..][0..4], .little);
+        const data_len = std.mem.readInt(u32, archive[pos + 18 ..][0..4], .little);
+        const name_len = std.mem.readInt(u16, archive[pos + 26 ..][0..2], .little);
+        const extra_len = std.mem.readInt(u16, archive[pos + 28 ..][0..2], .little);
+        const name_start = pos + 30;
+        const data_start = name_start + name_len + extra_len;
+        const name = archive[name_start .. name_start + name_len];
+        const data = archive[data_start .. data_start + data_len];
+        try std.testing.expectEqual(expected_crc, crc32(data));
+        if (std.mem.eql(u8, name, wanted_name)) return data;
+        pos = data_start + data_len;
+    }
+    return error.EntryNotFound;
 }

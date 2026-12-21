@@ -396,38 +396,6 @@ fn findBlob(blobs: []const BlobRef, space: SpaceId) ?BlobRef {
     return null;
 }
 
-// --- tests ---
-
-const test_self = @This();
-
-const manifest_mod = test_self;
-const test_ObjectId = test_object_id.ObjectId;
-const test_Position = ra8_chip.core.scheduler.Position;
-
-fn sampleManifest(allocator: std.mem.Allocator) !manifest_mod.Manifest {
-    const pos = test_Position{ .branch = 1, .r = 42, .phase = .cpu0, .o = 10, .gap = .retired };
-    const pages = try allocator.alloc(manifest_mod.PageRef, 3);
-    pages[0] = .{ .space = .cpu0_sram, .page_index = 0, .object = test_ObjectId.compute("page0_data") };
-    pages[1] = .{ .space = .cpu0_sram, .page_index = 1, .object = test_ObjectId.compute("page1_data") };
-    pages[2] = .{ .space = .cpu0_sdram, .page_index = 5, .object = test_ObjectId.compute("page5_data") };
-
-    const blobs = try allocator.alloc(manifest_mod.BlobRef, 2);
-    blobs[0] = .{ .space = .cpu_registers, .size = 128, .object = test_ObjectId.compute("cpu_reg_data") };
-    blobs[1] = .{ .space = .stretch_state, .size = 32, .object = test_ObjectId.compute("stretch_data") };
-
-    const pic = test_ObjectId.compute("thumbnail_picture");
-    const root = manifest_mod.computeMerkleRoot(pos, 100, pic, pages, blobs);
-
-    return .{
-        .position = pos,
-        .checkpoint_id = 100,
-        .picture = pic,
-        .pages = pages,
-        .blobs = blobs,
-        .root_hash = root,
-    };
-}
-
 test "Manifest Merkle root changes when any page or blob changes" {
     const allocator = std.testing.allocator;
     var m = try sampleManifest(allocator);
@@ -568,4 +536,34 @@ test "Manifest diffing operates in O(N) linear time on realistic 35,000 page cou
         try std.testing.expectEqual(@as(u32, @intCast(idx * 5000)), p.page_index);
         try std.testing.expectEqual(mutated_obj, p.object);
     }
+}
+
+const test_self = @This();
+
+const manifest_mod = test_self;
+const test_ObjectId = test_object_id.ObjectId;
+const test_Position = ra8_chip.core.scheduler.Position;
+
+fn sampleManifest(allocator: std.mem.Allocator) !manifest_mod.Manifest {
+    const pos = test_Position{ .branch = 1, .r = 42, .phase = .cpu0, .o = 10, .gap = .retired };
+    const pages = try allocator.alloc(manifest_mod.PageRef, 3);
+    pages[0] = .{ .space = .cpu0_sram, .page_index = 0, .object = test_ObjectId.compute("page0_data") };
+    pages[1] = .{ .space = .cpu0_sram, .page_index = 1, .object = test_ObjectId.compute("page1_data") };
+    pages[2] = .{ .space = .cpu0_sdram, .page_index = 5, .object = test_ObjectId.compute("page5_data") };
+
+    const blobs = try allocator.alloc(manifest_mod.BlobRef, 2);
+    blobs[0] = .{ .space = .cpu_registers, .size = 128, .object = test_ObjectId.compute("cpu_reg_data") };
+    blobs[1] = .{ .space = .stretch_state, .size = 32, .object = test_ObjectId.compute("stretch_data") };
+
+    const pic = test_ObjectId.compute("thumbnail_picture");
+    const root = manifest_mod.computeMerkleRoot(pos, 100, pic, pages, blobs);
+
+    return .{
+        .position = pos,
+        .checkpoint_id = 100,
+        .picture = pic,
+        .pages = pages,
+        .blobs = blobs,
+        .root_hash = root,
+    };
 }

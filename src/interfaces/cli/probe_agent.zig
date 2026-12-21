@@ -398,11 +398,6 @@ fn onConsoleStop(_: win32.DWORD) callconv(.winapi) win32.BOOL {
     loop.stopping.store(true, .release);
     return .TRUE;
 }
-// --- tests ---
-
-fn noop(_: *anyopaque, _: model.Action, _: []u8) ![]const u8 {
-    return "{\"ok\":true}";
-}
 
 test "probe-agent CLI supports matrix stdio and tcp modes and rejects invalid flag combinations" {
     const mat = try parse(&.{ "emu", "probe-agent", "--matrix" });
@@ -611,4 +606,8 @@ test "probe-agent dispatch enforces external lease tokens and fencing when lease
         .board_id = "ek-ra8d2",
         .lease_token = tok1,
     }, &snaps, &out));
+}
+
+fn noop(_: *anyopaque, _: model.Action, _: []u8) ![]const u8 {
+    return "{\"ok\":true}";
 }

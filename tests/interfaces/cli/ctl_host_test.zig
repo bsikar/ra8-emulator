@@ -66,6 +66,42 @@ const Rig = struct {
     }
 };
 
+// Native executable stand-in for the SSH fixture. Compiled from this owner
+// file on Windows; the POSIX tests retain their real shell script above.
+pub fn main(init: std.process.Init) !u8 {
+    const gpa = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(gpa);
+    if (args.len != 4 or !std.mem.eql(u8, args[1], "-T")) return 255;
+    const log_path = try std.fs.path.join(gpa, &.{ args[2], "ssh.log" });
+    const log = try std.Io.Dir.cwd().createFile(init.io, log_path, .{ .truncate = false, .read = true });
+    defer log.close(init.io);
+    const line = try std.fmt.allocPrint(gpa, "{s}\n", .{args[3]});
+    try log.writePositionalAll(init.io, line, (try log.stat(init.io)).size);
+    const words = try remoteWords(gpa, args[3]);
+    if (words.len == 8 and std.mem.eql(u8, words[0], "test") and std.mem.eql(u8, words[1], "-f")) {
+        const stat = std.Io.Dir.cwd().statFile(init.io, words[2], .{ .follow_symlinks = false }) catch |err| return switch (err) {
+            error.FileNotFound => 1,
+            else => err,
+        };
+        if (stat.kind != .file) return 1;
+        try pauseProbe(init.io, args[2]);
+        return 0;
+    }
+    if (words.len == 12 and std.mem.eql(u8, words[0], "sh") and std.mem.eql(u8, words[1], "-c") and std.mem.eql(u8, words[3], "ra8-image-cache")) {
+        if (std.mem.eql(u8, words[7], "hit")) {
+            const failure = try std.fs.path.join(gpa, &.{ args[2], "hit.fail" });
+            if (std.Io.Dir.cwd().access(init.io, failure, .{})) |_| return 7 else |err| if (err != error.FileNotFound) return err;
+        }
+        return cacheImage(gpa, init.io, words);
+    }
+    if (words.len != 4 or !std.mem.eql(u8, words[1], "serve") or !std.mem.eql(u8, words[2], "--stdio")) return 255;
+    var child = try std.process.spawn(init.io, .{ .argv = words, .stdin = .inherit, .stdout = .inherit, .stderr = .inherit });
+    return switch (try child.wait(init.io)) {
+        .exited => |code| code,
+        else => 255,
+    };
+}
+
 test "a run over an ssh profile matches the same run over a local profile" {
     const gpa = std.testing.allocator;
     var rig = try Rig.init(gpa);
@@ -104,42 +140,6 @@ test "an unknown profile names the hosts file problem and exits 1" {
     try std.testing.expectEqual(std.process.Child.Term{ .exited = 1 }, result.term);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "\"error\":\"UnknownHost\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "\"message\":") != null);
-}
-
-// Native executable stand-in for the SSH fixture. Compiled from this owner
-// file on Windows; the POSIX tests retain their real shell script above.
-pub fn main(init: std.process.Init) !u8 {
-    const gpa = init.arena.allocator();
-    const args = try init.minimal.args.toSlice(gpa);
-    if (args.len != 4 or !std.mem.eql(u8, args[1], "-T")) return 255;
-    const log_path = try std.fs.path.join(gpa, &.{ args[2], "ssh.log" });
-    const log = try std.Io.Dir.cwd().createFile(init.io, log_path, .{ .truncate = false, .read = true });
-    defer log.close(init.io);
-    const line = try std.fmt.allocPrint(gpa, "{s}\n", .{args[3]});
-    try log.writePositionalAll(init.io, line, (try log.stat(init.io)).size);
-    const words = try remoteWords(gpa, args[3]);
-    if (words.len == 8 and std.mem.eql(u8, words[0], "test") and std.mem.eql(u8, words[1], "-f")) {
-        const stat = std.Io.Dir.cwd().statFile(init.io, words[2], .{ .follow_symlinks = false }) catch |err| return switch (err) {
-            error.FileNotFound => 1,
-            else => err,
-        };
-        if (stat.kind != .file) return 1;
-        try pauseProbe(init.io, args[2]);
-        return 0;
-    }
-    if (words.len == 12 and std.mem.eql(u8, words[0], "sh") and std.mem.eql(u8, words[1], "-c") and std.mem.eql(u8, words[3], "ra8-image-cache")) {
-        if (std.mem.eql(u8, words[7], "hit")) {
-            const failure = try std.fs.path.join(gpa, &.{ args[2], "hit.fail" });
-            if (std.Io.Dir.cwd().access(init.io, failure, .{})) |_| return 7 else |err| if (err != error.FileNotFound) return err;
-        }
-        return cacheImage(gpa, init.io, words);
-    }
-    if (words.len != 4 or !std.mem.eql(u8, words[1], "serve") or !std.mem.eql(u8, words[2], "--stdio")) return 255;
-    var child = try std.process.spawn(init.io, .{ .argv = words, .stdin = .inherit, .stdout = .inherit, .stderr = .inherit });
-    return switch (try child.wait(init.io)) {
-        .exited => |code| code,
-        else => 255,
-    };
 }
 
 fn cacheImage(gpa: std.mem.Allocator, io: std.Io, words: []const []const u8) !u8 {

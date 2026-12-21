@@ -368,58 +368,6 @@ pub fn pumpTick(target: *Target, out: []u8) Error![]const u8 {
     return stopReply(target, out);
 }
 
-// --- tests ---
-
-/// A wall the legacy (no-transport) targets can carry: one millisecond per
-/// read, never actually read by the budget loop it replaces.
-var legacy_wall_ns: u64 = 0;
-fn legacyWallNow(context: *anyopaque) u64 {
-    _ = context;
-    legacy_wall_ns += 1_000_000;
-    return legacy_wall_ns;
-}
-fn legacyWall() transport_mod.Wall {
-    return .{ .context = &legacy_wall_ns, .nowFn = legacyWallNow };
-}
-
-/// 64 bytes of RAM at address 0, the vector table first.
-const Ram = struct {
-    bytes: [64]u8,
-
-    fn view(self: *Ram) cpu_bus.Bus {
-        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
-    }
-
-    fn read(ctx: *anyopaque, address: u32, into: []u8) cpu_bus.Error!void {
-        const self: *Ram = @ptrCast(@alignCast(ctx));
-        if (address + into.len > self.bytes.len) return cpu_bus.Error.Unmapped;
-        @memcpy(into, self.bytes[address..][0..into.len]);
-    }
-
-    fn write(ctx: *anyopaque, address: u32, from: []const u8) cpu_bus.Error!void {
-        const self: *Ram = @ptrCast(@alignCast(ctx));
-        if (address + from.len > self.bytes.len) return cpu_bus.Error.Unmapped;
-        @memcpy(self.bytes[address..][0..from.len], from);
-    }
-};
-
-// sp 0x40, reset 0x09 ; 0x08 bf00 nop ; 0x0A f3af 8000 nop.w ; 0x0E bf00 nop ; 0x10 ba80 (unallocated)
-fn ram() Ram {
-    var r: Ram = .{ .bytes = @as([64]u8, @splat(0)) };
-    const image = [_]u8{
-        0x40, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00,
-        0x00, 0xBF, 0xAF, 0xF3, 0x00, 0x80, 0x00, 0xBF,
-        0x80, 0xBA,
-    };
-    @memcpy(r.bytes[0..image.len], &image);
-    return r;
-}
-
-fn expectReply(target: *Target, request: []const u8, want: []const u8) !void {
-    var out: [64]u8 = undefined;
-    try std.testing.expectEqualStrings(want, try answer(target, request, &out));
-}
-
 test "one thread: thread queries and selecting any other thread" {
     var memory = ram();
     var cpu: CpuType = .{ .bus = memory.view() };
@@ -741,4 +689,54 @@ test "GDB register and memory writes route through Session choke point" {
 
     // Reading r3 now returns the value applied upon confirmation
     try std.testing.expectEqualStrings("78563412", try stub.answer("p3", &out));
+}
+
+/// A wall the legacy (no-transport) targets can carry: one millisecond per
+/// read, never actually read by the budget loop it replaces.
+var legacy_wall_ns: u64 = 0;
+fn legacyWallNow(context: *anyopaque) u64 {
+    _ = context;
+    legacy_wall_ns += 1_000_000;
+    return legacy_wall_ns;
+}
+fn legacyWall() transport_mod.Wall {
+    return .{ .context = &legacy_wall_ns, .nowFn = legacyWallNow };
+}
+
+/// 64 bytes of RAM at address 0, the vector table first.
+const Ram = struct {
+    bytes: [64]u8,
+
+    fn view(self: *Ram) cpu_bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) cpu_bus.Error!void {
+        const self: *Ram = @ptrCast(@alignCast(ctx));
+        if (address + into.len > self.bytes.len) return cpu_bus.Error.Unmapped;
+        @memcpy(into, self.bytes[address..][0..into.len]);
+    }
+
+    fn write(ctx: *anyopaque, address: u32, from: []const u8) cpu_bus.Error!void {
+        const self: *Ram = @ptrCast(@alignCast(ctx));
+        if (address + from.len > self.bytes.len) return cpu_bus.Error.Unmapped;
+        @memcpy(self.bytes[address..][0..from.len], from);
+    }
+};
+
+// sp 0x40, reset 0x09 ; 0x08 bf00 nop ; 0x0A f3af 8000 nop.w ; 0x0E bf00 nop ; 0x10 ba80 (unallocated)
+fn ram() Ram {
+    var r: Ram = .{ .bytes = @as([64]u8, @splat(0)) };
+    const image = [_]u8{
+        0x40, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00,
+        0x00, 0xBF, 0xAF, 0xF3, 0x00, 0x80, 0x00, 0xBF,
+        0x80, 0xBA,
+    };
+    @memcpy(r.bytes[0..image.len], &image);
+    return r;
+}
+
+fn expectReply(target: *Target, request: []const u8, want: []const u8) !void {
+    var out: [64]u8 = undefined;
+    try std.testing.expectEqualStrings(want, try answer(target, request, &out));
 }

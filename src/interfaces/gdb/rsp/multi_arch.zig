@@ -384,8 +384,6 @@ fn printBuf(out: []u8, comptime fmt: []const u8, args: anytype) Error![]const u8
     return std.fmt.bufPrint(out, fmt, args) catch return error.NoSpace;
 }
 
-// --- tests ---
-
 test "MultiArch lists Arm + RV32IMC threads and serves dynamic target.xml per selected core" {
     var arm_rig: test_ram.Rig = .{};
     arm_rig.wire();

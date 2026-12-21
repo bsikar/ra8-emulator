@@ -325,29 +325,6 @@ const MinCtx = struct {
     }
 };
 
-// --- tests ---
-
-const CrashCapture = struct {
-    allocator: std.mem.Allocator,
-    count: usize = 0,
-    last_input: []u8 = &.{},
-    last_trace: []u8 = &.{},
-
-    fn deinit(self: *CrashCapture) void {
-        if (self.last_input.len > 0) self.allocator.free(self.last_input);
-        if (self.last_trace.len > 0) self.allocator.free(self.last_trace);
-    }
-
-    fn onCrash(ctx: *anyopaque, crash: *const CrashArtifact) void {
-        const self: *CrashCapture = @ptrCast(@alignCast(ctx));
-        self.count += 1;
-        if (self.last_input.len > 0) self.allocator.free(self.last_input);
-        if (self.last_trace.len > 0) self.allocator.free(self.last_trace);
-        self.last_input = self.allocator.dupe(u8, crash.minimized_input) catch &.{};
-        self.last_trace = self.allocator.dupe(u8, crash.trace_bytes) catch &.{};
-    }
-};
-
 test "Engine discovers, minimizes, and traces bare-metal Cortex-M85 crash via CoW resets" {
     const allocator = std.testing.allocator;
     const elf_bytes = try smoke.buildElf(allocator);
@@ -390,3 +367,24 @@ test "Engine discovers, minimizes, and traces bare-metal Cortex-M85 crash via Co
     try std.testing.expect(decoded.repro.pc_trace.len > 0);
     try std.testing.expect(elapsed_ns < 2_000_000_000);
 }
+
+const CrashCapture = struct {
+    allocator: std.mem.Allocator,
+    count: usize = 0,
+    last_input: []u8 = &.{},
+    last_trace: []u8 = &.{},
+
+    fn deinit(self: *CrashCapture) void {
+        if (self.last_input.len > 0) self.allocator.free(self.last_input);
+        if (self.last_trace.len > 0) self.allocator.free(self.last_trace);
+    }
+
+    fn onCrash(ctx: *anyopaque, crash: *const CrashArtifact) void {
+        const self: *CrashCapture = @ptrCast(@alignCast(ctx));
+        self.count += 1;
+        if (self.last_input.len > 0) self.allocator.free(self.last_input);
+        if (self.last_trace.len > 0) self.allocator.free(self.last_trace);
+        self.last_input = self.allocator.dupe(u8, crash.minimized_input) catch &.{};
+        self.last_trace = self.allocator.dupe(u8, crash.trace_bytes) catch &.{};
+    }
+};
