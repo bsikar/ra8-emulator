@@ -46,6 +46,7 @@ pub const DirtyPages = struct {
     allocator: std.mem.Allocator,
     masks: [space_count][]u64,
     prev_observer: ?*const observer_mod.Observer = null,
+    overflowed: bool = false,
 
     pub fn init(allocator: std.mem.Allocator) !DirtyPages {
         var self: DirtyPages = .{
@@ -93,14 +94,27 @@ pub const DirtyPages = struct {
     pub fn markDirty(self: *DirtyPages, space: SpaceId, page_index: u32) void {
         const s_idx = SpaceMap.indexOf(space) orelse return;
         const word_idx = page_index / 64;
-        self.ensureCapacity(s_idx, word_idx + 1) catch return;
+        self.ensureCapacity(s_idx, word_idx + 1) catch {
+            self.overflowed = true;
+            return;
+        };
         self.masks[s_idx][word_idx] |= @as(u64, 1) << @intCast(page_index % 64);
     }
 
     pub fn markRangeDirty(self: *DirtyPages, space: SpaceId, offset: u64, size: u64) void {
         if (size == 0) return;
-        const start = @as(u32, @intCast(offset >> 12));
-        const last = @as(u32, @intCast((offset + size - 1) >> 12));
+        const end = std.math.add(u64, offset, size - 1) catch {
+            self.overflowed = true;
+            return;
+        };
+        const start = std.math.cast(u32, offset >> 12) orelse {
+            self.overflowed = true;
+            return;
+        };
+        const last = std.math.cast(u32, end >> 12) orelse {
+            self.overflowed = true;
+            return;
+        };
         if (start == last) {
             const s_idx = SpaceMap.indexOf(space) orelse return;
             const word_idx = start >> 6;
@@ -110,8 +124,10 @@ pub const DirtyPages = struct {
             }
         }
         var p = start;
-        while (p <= last) : (p += 1) {
+        while (true) {
             self.markDirty(space, p);
+            if (p == last) break;
+            p += 1;
         }
     }
 
@@ -365,4 +381,14 @@ fn testDirtyPagesInitAllocFailure(allocator: std.mem.Allocator) !void {
 
 test "DirtyPages init cleans up allocated masks on allocation failure" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, testDirtyPagesInitAllocFailure, .{});
+}
+
+test "DirtyPages markRangeDirty latches overflowed on u64 or u32 page overflow" {
+    var dp = try DirtyPages.init(std.testing.allocator);
+    defer dp.deinit();
+    dp.markRangeDirty(.cpu0_sram, std.math.maxInt(u64) - 4, 16);
+    try std.testing.expect(dp.overflowed);
+    dp.overflowed = false;
+    dp.markRangeDirty(.cpu0_sram, @as(u64, std.math.maxInt(u32) + 1) << 12, 4);
+    try std.testing.expect(dp.overflowed);
 }

@@ -237,7 +237,9 @@ pub const Mram = struct {
 
     pub fn attach(self: *Mram, bus: *periph.Bus, machine: Guest) periph.Error!void {
         self.memory = machine;
-        _ = option_window.map(machine) catch 0;
+        _ = option_window.map(machine) catch {
+            self.faulted +%= 1;
+        };
         self.counters.mapAndSync(machine) catch {
             self.faulted +%= 1;
         };

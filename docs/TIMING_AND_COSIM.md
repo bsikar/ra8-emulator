@@ -112,7 +112,7 @@ Measured output from `calibration.runSuite(Profile.ra8d2_480mhz)`:
 | `cpu.zig` | Complete RV32IMC fetch/decode/execute loop supporting mixed 16-bit and unaligned 32-bit instruction fetches, Zicsr, `FENCE`, `ECALL`, `EBREAK`, `MRET`, `WFI`, and `MEI > MSI > MTI` interrupt priority. |
 | `arch_test.zig` | Built-in `riscv-arch-test`-style signature-region conformance suite covering RV32I, RV32M, RV32C, Zicsr, traps, and interrupts. |
 
-### 2.2 Minimal ESP32-C6 Peripheral & SPI/SDIO Slave Transport (`src/chip/core/riscv/esp32c6.zig`)
+### 2.2 Minimal ESP32-C6 Peripheral & SPI/SDIO Device Transport (`src/chip/core/riscv/esp32c6.zig`)
 
 `Esp32C6` implements `bus.Bus` with zero heap allocation, routing SRAM and four compact MMIO blocks:
 
@@ -120,11 +120,11 @@ Measured output from `calibration.runSuite(Profile.ra8d2_480mhz)`:
 |---|---|---|
 | **SRAM** | `0x4080_0000` | Caller-backed RV32IMC instruction and data RAM. |
 | **UART0** | `0x6000_0000` | 256-byte diagnostic TX ring buffer (`+0x00` TX, `+0x04` count). |
-| **SPI/SDIO Slave Transport** | `0x6000_3000` | Bidirectional host↔C6 packet queues (`512 B` RX/TX FIFOs), `TX_COMMIT` host doorbell IRQ, `RX_IRQ` → RV32IMC `MEIP`, and SDIO CMD53 `(func, reg_addr)` metadata. |
+| **SPI/SDIO Device Transport** | `0x6000_3000` | Bidirectional host↔C6 packet queues (`512 B` RX/TX FIFOs), `TX_COMMIT` host doorbell IRQ, `RX_IRQ` → RV32IMC `MEIP`, and SDIO CMD53 `(func, reg_addr)` metadata. |
 | **SYSTIMER** | `0x6000_A000` | 64-bit cycle counter + compare alarm driving RV32IMC `MTIP`. |
 | **INTC** | `0x600C_2000` | Interrupt enable/status and software trigger routing to `MEIP`/`MTIP`/`MSIP`. |
 
-On the host (RA8 master) side, callers interact through `hostSendSpiFrame`, `hostSpiTransfer`, `hostSdioCmd53Write`, `hostSdioCmd53Read`, `hostReadFrame`, and `hostIrqAsserted`.
+On the host (RA8 controller) side, callers interact through `hostSendSpiFrame`, `hostSpiTransfer`, `hostSdioCmd53Write`, `hostSdioCmd53Read`, `hostReadFrame`, and `hostIrqAsserted`.
 
 ### 2.3 Synchronized Dual-ISA Co-Simulation Scheduler (`src/chip/core/riscv/cosim.zig`)
 
@@ -138,7 +138,7 @@ CoSim Bresenham Accumulator (u128 exact rational scaling: ra8_hz : rv32_hz)
 ESP32-C6 Tick + RV32IMC Cpu.step() loop
    │  updates SYSTIMER (MTIP), Transport RX IRQ (MEIP), executes RV32IMC steps
    ▼
-Edge-triggered C6 TX_COMMIT doorbell ──► Host IRQ callback to RA8 master
+Edge-triggered C6 TX_COMMIT doorbell ──► Host IRQ callback to RA8 controller
 ```
 
 `CoSim.asTick()` directly adapts the co-simulator to `src/chip/core/tick.zig`'s `Tick` vtable (including `dueFn` projecting the C6 `SYSTIMER` deadline back into RA8 clock cycles). Integer Bresenham scaling (`accum += ra8_cycles * rv32_hz; steps = accum / ra8_hz; accum %= ra8_hz`) guarantees exact long-term clock ratio fidelity (e.g., 25,000 RA8 cycles at 1 GHz yield exactly 4,000 ESP32-C6 cycles at 160 MHz with 0 remainder).

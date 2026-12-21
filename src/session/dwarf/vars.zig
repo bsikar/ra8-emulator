@@ -272,7 +272,7 @@ fn resolveType(sections: locals.Sections, unit: UnitHeader, sec_offset: u64, dep
         },
         dwarf.TAG.pointer_type => .{
             .name = if (attrs.name.len > 0) attrs.name else "*",
-            .size = @intCast(attrs.byte_size orelse target_unit.addr_size),
+            .size = @intCast(@min(attrs.byte_size orelse target_unit.addr_size, std.math.maxInt(u32))),
             .encoding = .address,
             .is_scalar = true,
         },

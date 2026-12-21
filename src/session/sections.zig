@@ -147,8 +147,10 @@ fn lmaOf(image: elf.Image, head: *align(1) const symbols.SectionHeader) ?u32 {
 fn program(image: elf.Image, index: u16) ?*align(1) const elf.ProgramHeader {
     const head = image.header();
     if (head.e_phentsize < @sizeOf(elf.ProgramHeader)) return null;
-    const start = @as(usize, head.e_phoff) + @as(usize, index) * @as(usize, head.e_phentsize);
-    if (start + @sizeOf(elf.ProgramHeader) > image.bytes.len) return null;
+    const start64 = @as(u64, head.e_phoff) + @as(u64, index) * @as(u64, head.e_phentsize);
+    const stop64 = std.math.add(u64, start64, @sizeOf(elf.ProgramHeader)) catch return null;
+    if (stop64 > image.bytes.len) return null;
+    const start: usize = @intCast(start64);
     return std.mem.bytesAsValue(elf.ProgramHeader, image.bytes[start..][0..@sizeOf(elf.ProgramHeader)]);
 }
 
@@ -156,10 +158,10 @@ fn program(image: elf.Image, index: u16) ?*align(1) const elf.ProgramHeader {
 /// table or the offset is out of range.
 fn nameOf(image: elf.Image, offset: u32) []const u8 {
     const names = symbols.section(image, image.header().e_shstrndx) orelse return "";
-    const from = @as(usize, names.sh_offset);
-    const to = from + @as(usize, names.sh_size);
-    if (to > image.bytes.len or offset >= names.sh_size) return "";
-    const strings = image.bytes[from..to];
+    const from64 = @as(u64, names.sh_offset);
+    const to64 = from64 + @as(u64, names.sh_size);
+    if (to64 > image.bytes.len or offset >= names.sh_size) return "";
+    const strings = image.bytes[@intCast(from64)..@intCast(to64)];
     const end = std.mem.indexOfScalarPos(u8, strings, offset, 0) orelse return "";
     return strings[offset..end];
 }

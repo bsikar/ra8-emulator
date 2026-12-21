@@ -94,17 +94,17 @@ pub const GptChannel = struct {
     pub fn tick(self: *GptChannel, elapsed_ns: u64, pclkd_hz: u32) bool {
         if (!self.running()) return false;
         const hz = @max(@as(u64, 1), pclkd_hz) >> self.prescaleShift();
-        const scaled = self.rem_ns + elapsed_ns * @max(@as(u64, 1), hz);
+        const scaled: u128 = @as(u128, self.rem_ns) + @as(u128, elapsed_ns) * @as(u128, @max(@as(u64, 1), hz));
         const ticks = scaled / 1_000_000_000;
-        self.rem_ns = scaled % 1_000_000_000;
+        self.rem_ns = @intCast(scaled % 1_000_000_000);
         if (ticks == 0) return false;
-        const period: u64 = @as(u64, self.gtpr) + 1;
-        const sum = @as(u64, self.gtcnt) + ticks;
+        const period: u128 = @as(u128, self.gtpr) + 1;
+        const sum: u128 = @as(u128, self.gtcnt) + ticks;
         if (sum < period) {
             self.gtcnt = @intCast(sum);
             return false;
         }
-        self.wraps +%= sum / period;
+        self.wraps +%= @truncate(sum / period);
         self.gtcnt = @intCast(sum % period);
         self.gtst |= 1 << 6; // TCFPO
         return true;
@@ -379,4 +379,10 @@ test "AGT0 down-counts and queues AGT0_INT (0x040)" {
     try std.testing.expectEqual(@as(u64, 2), unit.agt[0].underflows);
     const events = unit.takeEvents();
     try std.testing.expectEqualSlices(u16, &.{0x040}, events.slice());
+}
+
+test "GptChannel.tick handles >184s at 100 MHz without u64 overflow" {
+    var ch: timers.GptChannel = .{ .gtcr = 1, .gtpr = 999 };
+    try std.testing.expect(ch.tick(200_000_000_000, 100_000_000));
+    try std.testing.expectEqual(@as(u64, 20_000_000), ch.wraps);
 }

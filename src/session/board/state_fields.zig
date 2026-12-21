@@ -36,6 +36,7 @@ pub fn complete() bool {
         "turn_state",
     }, .{
         .{ .name = "wiring", .reason = "Boundary wiring" },
+        .{ .name = "timebase_errors", .reason = "Diagnostic counter; not guest state" },
     }) and fields.complete(
         chip.core.scheduler.State,
         .{ "at", "stretch", "base", "lengths", "cut", "cut_pending" },

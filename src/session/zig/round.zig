@@ -1,4 +1,6 @@
 //! CPU0, then the latched CPU1 turn, then one atomic board completion.
+const std = @import("std");
+
 const chip = @import("ra8_chip");
 
 const scheduler = chip.core.scheduler;
@@ -13,12 +15,17 @@ pub const SlotStep = struct { ended: drive.Ended, cpu0_elapsed: u64 = 0 };
 pub fn run(live: *session.ZigSession, edge: boundary.Boundary, target: ?Target) session.Error!drive.Ended {
     const selected = live.index;
     const budget = live.budget;
-    defer live.switchTo(selected) catch unreachable;
+    errdefer {
+        live.switchTo(selected) catch |err| {
+            std.log.debug("switchTo({d}) failed: {s}", .{ selected, @errorName(err) });
+        };
+    }
     const saved = edge.saved orelse &live.saved;
     try live.switchTo(0);
     const cpu0 = live.core.cpu;
     var cutting: CutBus = undefined;
     const inner = cpu0.bus;
+    const prev_cut = cpu0.cut;
     if (edge.cut) |cut| {
         cut.requester = &cpu0.banked;
         cut.instruction = &cpu0.slots;
@@ -26,10 +33,17 @@ pub fn run(live: *session.ZigSession, edge: boundary.Boundary, target: ?Target) 
         cpu0.bus = cutting.view();
         cpu0.cut = cut;
     }
-    defer cpu0.bus = inner;
+    defer {
+        cpu0.bus = inner;
+        cpu0.cut = prev_cut;
+    }
     if (live.other) |other| scheduler.pairEvents(cpu0, other.core.cpu);
     var running: Round = .{ .live = live, .saved = saved, .edge = edge, .left = budget, .target = target };
-    while (true) if (try running.advance()) |ended| return ended;
+    const ended = while (true) if (try running.advance()) |hit| break hit;
+    cpu0.bus = inner;
+    cpu0.cut = prev_cut;
+    try live.switchTo(selected);
+    return ended;
 }
 
 pub fn runSlot(
@@ -39,12 +53,17 @@ pub fn runSlot(
     target: ?Target,
 ) session.Error!SlotStep {
     const selected = live.index;
-    defer live.switchTo(selected) catch unreachable;
+    errdefer {
+        live.switchTo(selected) catch |err| {
+            std.log.debug("switchTo({d}) failed: {s}", .{ selected, @errorName(err) });
+        };
+    }
     const saved = edge.saved orelse &live.saved;
     try live.switchTo(0);
     const cpu0 = live.core.cpu;
     var cutting: CutBus = undefined;
     const inner = cpu0.bus;
+    const prev_cut = cpu0.cut;
     if (edge.cut) |cut| {
         cut.requester = &cpu0.banked;
         cut.instruction = &cpu0.slots;
@@ -52,14 +71,21 @@ pub fn runSlot(
         cpu0.bus = cutting.view();
         cpu0.cut = cut;
     }
-    defer cpu0.bus = inner;
+    defer {
+        cpu0.bus = inner;
+        cpu0.cut = prev_cut;
+    }
     if (live.other) |other| scheduler.pairEvents(cpu0, other.core.cpu);
     if (saved.at.phase == .board) try closeBoard(saved, edge);
-    return switch (saved.at.phase) {
-        .cpu0 => slotCpu0(live, saved, edge, cpu0_budget, target),
-        .cpu1 => slotCpu1(live, saved, edge, target),
+    const step = switch (saved.at.phase) {
+        .cpu0 => try slotCpu0(live, saved, edge, cpu0_budget, target),
+        .cpu1 => try slotCpu1(live, saved, edge, target),
         .board => unreachable,
     };
+    cpu0.bus = inner;
+    cpu0.cut = prev_cut;
+    try live.switchTo(selected);
+    return step;
 }
 
 fn limitOf(target: ?Target, core: u1) ?u64 {

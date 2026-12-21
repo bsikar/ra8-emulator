@@ -71,12 +71,9 @@ pub const Table = struct {
     ) dma.Error!u64 {
         if (src.stride != dma.stride_1d or dst.stride != dma.stride_1d) return error.StrideNotModelled;
         if (src.internal or !dst.internal or dst.index != lut_region_index) return error.InternalNotModelled;
-        if (src.index >= dma.region_count) return error.RegionOutOfRange;
-        const start = regions[src.index] +% d.src;
-        if (start < d.src or start + d.len > @as(u64, std.math.maxInt(u32)) + 1) return error.AddressTooHigh;
+        const from = try dma.externalRange(regions, src.index, d.src, d.len);
         const lut_off: usize = @intCast(d.dst & (size - 1));
         if (d.len > size or lut_off + d.len > size) return error.InternalNotModelled;
-        const from: u32 = @intCast(start);
         var done: u64 = 0;
         while (done < d.len) {
             const step: usize = @intCast(@min(d.len - done, dma.chunk));

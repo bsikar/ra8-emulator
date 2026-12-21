@@ -48,6 +48,7 @@ pub const Driver = struct {
     /// CPU1 cycles charged by the last round, for the shared 1 ns wall clock
     ///.
     last_ran: u64 = 0,
+    timebase_errors: u64 = 0,
     turn_state: Turn = .{},
 
     /// CPU1 from `image`, which the board's loader read, on `wiring`'s board,
@@ -185,12 +186,11 @@ pub const Driver = struct {
         const second = &self.second;
         const turn = self.turn_state;
         second.state.ran += turn.slots;
-        const value = @as(u64, turn.elapsed) * turn.hz + self.cycle_remainder;
-        self.cycle_remainder = value % clocks.timebase.default_hz;
-        const cycles: u32 = @intCast(value / clocks.timebase.default_hz);
+        const value = @as(u128, turn.elapsed) * @as(u128, turn.hz) + self.cycle_remainder;
+        self.cycle_remainder = @intCast(value % clocks.timebase.default_hz);
+        const cycles: u64 = @intCast(value / clocks.timebase.default_hz);
         self.last_ran = cycles;
-        second.state.timebase.advance(self.core.memory, cycles) catch {};
-        self.ns_timebase.advanceSysTick(self.core.memory, cycles) catch {};
+        self.advanceTime(cycles);
         second.state.pc = self.core.cpu.regs.pc;
         second.takeResetRequest(self.core.memory);
         self.turn_state = .{};
@@ -199,8 +199,12 @@ pub const Driver = struct {
         var left = cycles;
         while (left != 0) {
             const piece: u32 = @intCast(@min(left, std.math.maxInt(u32)));
-            self.second.state.timebase.advance(self.core.memory, piece) catch {};
-            self.ns_timebase.advanceSysTick(self.core.memory, piece) catch {};
+            self.second.state.timebase.advance(self.core.memory, piece) catch {
+                self.timebase_errors +%= 1;
+            };
+            self.ns_timebase.advanceSysTick(self.core.memory, piece) catch {
+                self.timebase_errors +%= 1;
+            };
             left -= piece;
         }
     }

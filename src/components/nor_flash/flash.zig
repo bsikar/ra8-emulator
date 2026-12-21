@@ -154,22 +154,34 @@ pub const Flash = struct {
     /// The undo trail's restore: bytes land past NOR program semantics and
     /// record nothing; the sectors they touch re-execute through the
     /// store's fanout.
-    pub fn rawWrite(self: *Flash, address: u32, bytes: []const u8) void {
-        if (bytes.len == 0 or !self.holds(address, @intCast(bytes.len))) return;
-        if (self.inverted.len == 0) {
-            var all_erased = true;
-            for (bytes) |b| if (b != part.erased) {
-                all_erased = false;
-                break;
-            };
-            if (all_erased) return;
-            self.inverted = mapPage(self.capacity) orelse return;
-            if (self.dirty.len == 0) {
-                const sectors = self.capacity / part.sector_len;
-                self.dirty = self.allocator.alloc(u8, (sectors + 7) / 8) catch return;
-                @memset(self.dirty, 0);
+    fn ensureDirtyBits(self: *Flash) bool {
+        if (self.dirty.len != 0) return true;
+        const sectors = self.capacity / part.sector_len;
+        self.dirty = self.allocator.alloc(u8, (sectors + 7) / 8) catch return false;
+        @memset(self.dirty, 0);
+        return true;
+    }
+
+    fn ensureBackingForRaw(self: *Flash, bytes: []const u8) bool {
+        if (self.inverted.len != 0) return self.ensureDirtyBits();
+        for (bytes) |b| {
+            if (b == part.erased) continue;
+            const pages = mapPage(self.capacity) orelse return false;
+            if (!self.ensureDirtyBits()) {
+                unmapPage(pages);
+                return false;
             }
+            self.inverted = pages;
+            return true;
         }
+        return false;
+    }
+
+    pub fn rawWrite(self: *Flash, address: u32, bytes: []const u8) void {
+        if (bytes.len == 0) return;
+        const byte_len = std.math.cast(u32, bytes.len) orelse return;
+        if (!self.holds(address, byte_len)) return;
+        if (!self.ensureBackingForRaw(bytes)) return;
         // The array holds the read view's complement, so the restore lands
         // the bytes' inverse: a restored 0xFF reads back as 0xFF.
         for (bytes, 0..) |restored, i| {
@@ -241,7 +253,7 @@ pub const Flash = struct {
     }
 
     fn ensure(self: *Flash) !void {
-        if (self.inverted.len == 0) try self.resize(self.capacity);
+        if (self.inverted.len == 0 or self.dirty.len == 0) try self.resize(self.capacity);
     }
 
     fn mark(self: *Flash, index: u32, set: bool) void {

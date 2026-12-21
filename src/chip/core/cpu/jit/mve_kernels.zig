@@ -136,16 +136,26 @@ fn mladavHalves(va: [4]u32, vb: [4]u32, unsigned: bool, exchange: bool, subtract
 }
 
 fn mladavWords(va: [4]u32, vb: [4]u32, unsigned: bool, exchange: bool, subtract: bool) u32 {
-    var a_vec: @Vector(4, i64) = undefined;
-    var b_vec: @Vector(4, i64) = undefined;
+    // Low 32 bits of signed and unsigned products are identical, so wrapping
+    // u32 arithmetic matches the 32-bit VMLADAV/VMLSDAV result without overflow.
+    _ = unsigned;
+    var a_vec: @Vector(4, u32) = undefined;
+    var b_vec: @Vector(4, u32) = undefined;
     inline for (0..4) |i| {
         const bi = if (exchange) i ^ 1 else i;
-        a_vec[i] = if (unsigned) va[i] else @as(i32, @bitCast(va[i]));
-        b_vec[i] = if (unsigned) vb[bi] else @as(i32, @bitCast(vb[bi]));
+        a_vec[i] = va[i];
+        b_vec[i] = vb[bi];
     }
-    const signs: @Vector(4, i64) = if (subtract) .{ 1, -1, 1, -1 } else @splat(1);
-    const total: i64 = @reduce(.Add, a_vec * b_vec * signs);
-    return @truncate(@as(u64, @bitCast(total)));
+    var prod: @Vector(4, u32) = a_vec *% b_vec;
+    if (subtract) {
+        const signs: @Vector(4, u32) = .{ 1, ~@as(u32, 0), 1, ~@as(u32, 0) };
+        prod *%= signs;
+    }
+    var total: u32 = 0;
+    inline for (0..4) |i| {
+        total +%= prod[i];
+    }
+    return total;
 }
 
 /// Vectorized saturating/rounding register shift kernel (`VQRSHL`/`VQSHL`/`VRSHL`/`VSHL`).
@@ -274,4 +284,12 @@ test "mladavSimd matches mve.reduce.mladav across byte, half, word, exchange, an
             }
         }
     }
+}
+
+test "mladavWords handles unsigned and extreme 32-bit lanes without overflow" {
+    const max_u = [4]u32{ 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF };
+    try std.testing.expectEqual(@as(u32, 4), mladavWords(max_u, max_u, true, false, false));
+    try std.testing.expectEqual(@as(u32, 0), mladavWords(max_u, max_u, true, false, true));
+    const min_s = [4]u32{ 0x8000_0000, 0x8000_0000, 0x8000_0000, 0x8000_0000 };
+    try std.testing.expectEqual(@as(u32, 0), mladavWords(min_s, min_s, false, false, false));
 }

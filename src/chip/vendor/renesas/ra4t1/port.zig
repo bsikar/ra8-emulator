@@ -148,7 +148,8 @@ pub const Port = struct {
         const idx = slotOf(port_num) orelse return;
         const reg = off % 0x20;
         const aligned = reg & ~@as(u32, 3);
-        const word = widenWrite(self.readPort(port_base + port_num * 0x20 + aligned, 4), reg & 3, width, value);
+        const base = port_base + @as(u32, port_num) * 0x20;
+        const word = widenWrite(self.readPort(base + aligned, 4), reg & 3, width, value);
         switch (aligned) {
             reg_ofs.pcntr1 => self.applyPcntr1(idx, word),
             reg_ofs.pcntr3 => self.applyPcntr3(idx, word),
@@ -353,4 +354,14 @@ test "PmnPFS reset values and PWPR two-step unlock match RA4T1 HUM" {
     unit.writePfs(p109, 4, 0x0501_0405);
     // Live PIDR (bit 1) reflects PODR=1 when PDR=1 -> 0x0501_0407.
     try std.testing.expectEqual(@as(u32, 0x0501_0407), unit.readPfs(p109, 4));
+}
+
+test "PORT8 byte write does not overflow or corrupt PORT0" {
+    var unit = port.Port.init(null);
+    const port0 = port.port_base;
+    const port8 = port.port_base + 8 * 0x20;
+    unit.writePort(port0 + port.reg_ofs.pcntr1, 4, 0x0003_0003);
+    unit.writePort(port8 + port.reg_ofs.pcntr1, 1, 0x01);
+    try std.testing.expectEqual(@as(u32, 0x0003_0003), unit.readPort(port0 + port.reg_ofs.pcntr1, 4));
+    try std.testing.expectEqual(@as(u32, 0x01), unit.readPort(port8 + port.reg_ofs.pcntr1, 1));
 }

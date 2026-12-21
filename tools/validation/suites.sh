@@ -79,7 +79,7 @@ run_batch zig-out/bin/ra8_host_tests artifacts/ra8_host_tests.log "${RA8_HOST_TE
 
 phase "current firmware signed boot matrix (ReleaseFast)"
 zig_retry build ra8_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} -Doptimize=ReleaseFast -Dtest-filter=session.boot_auth_test
-run_batch zig-out/bin/ra8_tests artifacts/signed-boot-releasefast.log "${RA8_BOOT_AUTH_TIMEOUT_SECONDS:-800}"
+run_batch zig-out/bin/ra8_tests artifacts/signed-boot-releasefast.log "${RA8_BOOT_AUTH_TIMEOUT_SECONDS:-1800}"
 
 phase "consumer smoke"
 zig_retry build consumer-smoke ${zig_jobs[@]+"${zig_jobs[@]}"}

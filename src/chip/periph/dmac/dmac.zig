@@ -180,6 +180,7 @@ pub const Dmac = struct {
     bank: *const dma_bank.Bank,
     due: Due = Due{},
     refused: u32 = 0,
+    dropped_events: u32 = 0,
     last_refusal: ?Refusal = null,
     dma_transfers: u64 = 0,
     dma_stall_cycles: u64 = 0,
@@ -308,7 +309,9 @@ pub const Dmac = struct {
         channel.dmsts |= field.dtif;
         channel.completions +%= 1;
         if (channel.dmint & field.dtie == 0) return;
-        self.due.append(event_base + @as(u16, @intCast(index))) catch {};
+        self.due.append(event_base + @as(u16, @intCast(index))) catch {
+            self.dropped_events +%= 1;
+        };
     }
 
     fn refuse(self: *Dmac, reason: Refusal) void {

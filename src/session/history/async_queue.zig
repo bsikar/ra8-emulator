@@ -471,19 +471,24 @@ test "overflow latch and counters" {
     // Tail-drop keeps older queued prefix untouched.
     const PrefixChecker = struct {
         seen: usize = 0,
+        failed: ?anyerror = null,
+        fn fail(self: *@This(), err: anyerror) void {
+            if (self.failed == null) self.failed = err;
+        }
         pub fn visit(self: *@This(), item: test_Item) void {
             if (self.seen == 0) {
-                std.testing.expectEqual(test_Source.c6_bytes, item.source) catch {};
-                std.testing.expectEqualStrings("12345678", item.data) catch {};
+                std.testing.expectEqual(test_Source.c6_bytes, item.source) catch |err| self.fail(err);
+                std.testing.expectEqualStrings("12345678", item.data) catch |err| self.fail(err);
             } else if (self.seen == 1) {
-                std.testing.expectEqual(test_Source.usbip, item.source) catch {};
-                std.testing.expectEqualStrings("abcdefgh", item.data) catch {};
+                std.testing.expectEqual(test_Source.usbip, item.source) catch |err| self.fail(err);
+                std.testing.expectEqualStrings("abcdefgh", item.data) catch |err| self.fail(err);
             }
             self.seen += 1;
         }
     };
     var checker = PrefixChecker{};
     const drained = try q.drain(&checker);
+    if (checker.failed) |err| return err;
     try std.testing.expectEqual(@as(usize, 2), drained);
     try std.testing.expectEqual(@as(usize, 2), checker.seen);
 }

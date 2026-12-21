@@ -31,7 +31,10 @@ pub fn image(memory: Guest, loaded: loaded_image.Image) Error!u32 {
 fn mapRanges(memory: Guest, ranges: []const loaded_image.Range) Error!void {
     for (ranges) |range| {
         if (memory.backed(range.base, range.size())) continue;
-        if (memory.allowsExtraPages() and option_window.claim(memory, range.base, range.size())) continue;
+        if (memory.allowsExtraPages()) {
+            const claimed = option_window.claim(memory, range.base, range.size()) catch return Error.MapFailed;
+            if (claimed) continue;
+        }
         if (!memory.allowsExtraPages()) return Error.MapFailed;
         try mapPages(memory, range);
     }

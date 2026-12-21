@@ -4,6 +4,7 @@
 //! Replays forward from a checkpoint base one instruction at a time: each rest
 //! is a canonical stop on that core's retire path, and the last one strictly
 //! before the job's cursor is the stop the reverse step lands on.
+const std = @import("std");
 
 const canonical_step = @import("../history/canonical_step.zig");
 const trail = @import("../history/trail.zig");
@@ -169,8 +170,11 @@ pub fn restoreOriginPair(self: *Transport, origin: seek_engine.Base, fallback_cp
         .window => |win| {
             if (self.session.window) |w| {
                 if (w.ready() and w.covers(win.position)) {
-                    walkWindowTo(self.session, w, win.position) catch {};
-                    return;
+                    if (walkWindowTo(self.session, w, win.position)) |_| {
+                        return;
+                    } else |err| {
+                        std.log.debug("walkWindowTo failed, falling back: {s}", .{@errorName(err)});
+                    }
                 }
             }
             if (fallback_cp) |cp| self.restoreBase(cp) catch {};

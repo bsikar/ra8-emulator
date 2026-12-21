@@ -85,21 +85,23 @@ pub const Image = struct {
         const head = self.header();
         if (index >= head.e_phnum) return null;
         if (head.e_phentsize < @sizeOf(ProgramHeader)) return null;
-        const start = @as(usize, head.e_phoff) + @as(usize, index) * @as(usize, head.e_phentsize);
-        if (start + @sizeOf(ProgramHeader) > self.bytes.len) return null;
+        const start64 = @as(u64, head.e_phoff) + @as(u64, index) * @as(u64, head.e_phentsize);
+        const end64 = std.math.add(u64, start64, @sizeOf(ProgramHeader)) catch return null;
+        if (end64 > self.bytes.len) return null;
+        const start: usize = @intCast(start64);
         const ph: *align(1) const ProgramHeader = std.mem.bytesAsValue(
             ProgramHeader,
             self.bytes[start..][0..@sizeOf(ProgramHeader)],
         );
         if (ph.p_type != pt_load or ph.p_filesz == 0) return null;
-        const from = @as(usize, ph.p_offset);
-        const to = from + @as(usize, ph.p_filesz);
-        if (to > self.bytes.len) return null;
+        const from64 = @as(u64, ph.p_offset);
+        const to64 = from64 + @as(u64, ph.p_filesz);
+        if (to64 > self.bytes.len) return null;
         return .{
             .vaddr = ph.p_vaddr,
             .paddr = ph.p_paddr,
             .flags = ph.p_flags,
-            .bytes = self.bytes[from..to],
+            .bytes = self.bytes[@intCast(from64)..@intCast(to64)],
             .memsz = ph.p_memsz,
         };
     }

@@ -97,18 +97,19 @@ pub fn section(image: elf.Image, index: u16) ?*align(1) const SectionHeader {
     const head = image.header();
     if (index >= head.e_shnum) return null;
     if (head.e_shentsize < @sizeOf(SectionHeader)) return null;
-    const start = @as(usize, head.e_shoff) + @as(usize, index) * @as(usize, head.e_shentsize);
-    const stop = start + @sizeOf(SectionHeader);
-    if (stop > image.bytes.len) return null;
+    const start64 = @as(u64, head.e_shoff) + @as(u64, index) * @as(u64, head.e_shentsize);
+    const stop64 = std.math.add(u64, start64, @sizeOf(SectionHeader)) catch return null;
+    if (stop64 > image.bytes.len) return null;
+    const start: usize = @intCast(start64);
     return std.mem.bytesAsValue(SectionHeader, image.bytes[start..][0..@sizeOf(SectionHeader)]);
 }
 
 /// The bytes a section covers, bounds-checked against the image.
 fn contents(image: elf.Image, head: *align(1) const SectionHeader) ?[]const u8 {
-    const from = @as(usize, head.sh_offset);
-    const to = from + @as(usize, head.sh_size);
-    if (to > image.bytes.len or from > to) return null;
-    return image.bytes[from..to];
+    const from64 = @as(u64, head.sh_offset);
+    const to64 = from64 + @as(u64, head.sh_size);
+    if (to64 > image.bytes.len) return null;
+    return image.bytes[@intCast(from64)..@intCast(to64)];
 }
 
 /// The symbol table and its string table, or null when the image carries

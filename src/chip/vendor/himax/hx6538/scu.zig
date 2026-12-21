@@ -10,6 +10,7 @@
 //!   - `PDLSC_CLKEN` (+0x040/+0x044, reset 0xFFFF), `TIMER_CLK_EN_CTRL` (SB +0x13C)
 const std = @import("std");
 
+const lanes = @import("../../../periph/lanes.zig");
 const registry = @import("../../../periph/registry.zig");
 
 pub const aon_base: u32 = 0x5610_0000;
@@ -163,34 +164,43 @@ pub const Scu = struct {
     }
 };
 
-fn aonReadThunk(context: *anyopaque, address: u32, _: u3) u32 {
+fn aonReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *const Scu = @ptrCast(@alignCast(context));
-    return self.readAon(address - aon_base);
+    const off = address - aon_base;
+    return lanes.part(self.readAon(lanes.word(off)), lanes.lane(off), width);
 }
 
-fn aonWriteThunk(context: *anyopaque, address: u32, _: u3, value: u32) void {
+fn aonWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Scu = @ptrCast(@alignCast(context));
-    self.writeAon(address - aon_base, value);
+    const off = address - aon_base;
+    const woff = lanes.word(off);
+    self.writeAon(woff, lanes.merge(self.readAon(woff), lanes.lane(off), width, value));
 }
 
-fn sbReadThunk(context: *anyopaque, address: u32, _: u3) u32 {
+fn sbReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *const Scu = @ptrCast(@alignCast(context));
-    return self.readSb(address - sb_base);
+    const off = address - sb_base;
+    return lanes.part(self.readSb(lanes.word(off)), lanes.lane(off), width);
 }
 
-fn sbWriteThunk(context: *anyopaque, address: u32, _: u3, value: u32) void {
+fn sbWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Scu = @ptrCast(@alignCast(context));
-    self.writeSb(address - sb_base, value);
+    const off = address - sb_base;
+    const woff = lanes.word(off);
+    self.writeSb(woff, lanes.merge(self.readSb(woff), lanes.lane(off), width, value));
 }
 
-fn lscReadThunk(context: *anyopaque, address: u32, _: u3) u32 {
+fn lscReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *const Scu = @ptrCast(@alignCast(context));
-    return self.readLsc(address - lsc_base);
+    const off = address - lsc_base;
+    return lanes.part(self.readLsc(lanes.word(off)), lanes.lane(off), width);
 }
 
-fn lscWriteThunk(context: *anyopaque, address: u32, _: u3, value: u32) void {
+fn lscWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Scu = @ptrCast(@alignCast(context));
-    self.writeLsc(address - lsc_base, value);
+    const off = address - lsc_base;
+    const woff = lanes.word(off);
+    self.writeLsc(woff, lanes.merge(self.readLsc(woff), lanes.lane(off), width, value));
 }
 
 const scu = @This();

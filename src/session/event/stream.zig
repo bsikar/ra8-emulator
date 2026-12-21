@@ -120,12 +120,22 @@ const Queue = struct {
     dropped: DropCounter = .{},
     head: usize = 0,
     len: usize = 0,
-    fn push(self: *Queue, event: Event) void {
-        if (!self.mutex.tryLock()) {
+    fn lockForPush(self: *Queue, kind: Event.Kind, active: *const std.atomic.Value(bool)) bool {
+        if (telemetry(kind)) {
+            if (self.mutex.tryLock()) return true;
             self.dropped.inc();
-            return;
+            return false;
         }
+        while (!self.mutex.tryLock()) {
+            if (!active.load(.acquire)) return false;
+            std.atomic.spinLoopHint();
+        }
+        return true;
+    }
+    fn push(self: *Queue, event: Event, active: *const std.atomic.Value(bool)) void {
+        if (!self.lockForPush(event.kind, active)) return;
         defer self.mutex.unlock();
+        if (!active.load(.acquire)) return;
         if (event.kind == .lcd_frame) {
             for (0..self.len) |i| {
                 const at = (self.head + i) % capacity;
@@ -175,38 +185,60 @@ const Queue = struct {
     }
 };
 pub const Stream = struct {
-    queues: [subscribers]?Queue = @splat(null),
+    queues: [subscribers]Queue = @splat(.{}),
+    active: [subscribers]std.atomic.Value(bool) = @splat(.init(false)),
     pub fn subscribe(self: *Stream) ?usize {
-        for (&self.queues, 0..) |*slot, id| {
-            if (slot.* != null) continue;
-            slot.* = .{};
+        for (&self.active, &self.queues, 0..) |*flag, *queue, id| {
+            if (flag.load(.acquire)) continue;
+            while (!queue.mutex.tryLock()) {
+                std.atomic.spinLoopHint();
+            }
+            defer queue.mutex.unlock();
+            if (flag.load(.acquire)) continue;
+            queue.head = 0;
+            queue.len = 0;
+            _ = queue.dropped.take();
+            flag.store(true, .release);
             return id;
         }
         return null;
     }
     pub fn unsubscribe(self: *Stream, id: usize) void {
-        if (id < self.queues.len) self.queues[id] = null;
+        if (id >= self.queues.len) return;
+        const queue = &self.queues[id];
+        while (!queue.mutex.tryLock()) {
+            std.atomic.spinLoopHint();
+        }
+        defer queue.mutex.unlock();
+        self.active[id].store(false, .release);
+        queue.head = 0;
+        queue.len = 0;
+        _ = queue.dropped.take();
     }
     pub fn publish(self: *Stream, event: Event) void {
-        for (&self.queues) |*slot| if (slot.*) |*queue| queue.push(event);
+        for (&self.queues, &self.active) |*queue, *flag| {
+            if (flag.load(.acquire)) queue.push(event, flag);
+        }
     }
     pub fn read(self: *Stream, id: usize, out: []Event) ?Read {
         if (id >= self.queues.len) return null;
-        if (self.queues[id]) |*queue| return queue.read(out);
-        return null;
+        if (!self.active[id].load(.acquire)) return null;
+        return self.queues[id].read(out);
     }
 
     /// Whether any subscriber queue holds half its capacity or more: the
     /// owner should drain before telemetry starts losing to eviction
     /// (RA8EMU-1179).
     pub fn nearFull(self: *Stream) bool {
-        for (&self.queues) |*slot| if (slot.*) |*queue| {
+        for (&self.queues, &self.active) |*queue, *flag| {
+            if (!flag.load(.acquire)) continue;
             while (!queue.mutex.tryLock()) {
                 std.atomic.spinLoopHint();
             }
             defer queue.mutex.unlock();
+            if (!flag.load(.acquire)) continue;
             if (queue.len * 2 >= capacity) return true;
-        };
+        }
         return false;
     }
 };
