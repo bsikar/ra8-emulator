@@ -238,10 +238,10 @@ test "HX6538 Ethos-U55 runs a stand-in job via 0x4302_0000 and asserts/clears IR
     try std.testing.expect(status & npu_mod.field.status_irq != 0);
 
     try tick(&board.hx, &board.npu, &board.time.base, &board.console_input, memory, null, 224, 0, 0);
-    try std.testing.expect(board.hx.direct_irqs[0].irqSource().isLatched(hx_periph.irqs.ethos_u55));
+    try std.testing.expect(board.hx.direct_irqs[0].irqSource().asserted(hx_periph.irqs.ethos_u55));
     try std.testing.expect(board.bus.tryWrite(0x4302_0000 + npu_mod.off.command, 4, npu_mod.field.cmd_clear_irq));
     try tick(&board.hx, &board.npu, &board.time.base, &board.console_input, memory, null, 224, 0, 0);
-    try std.testing.expect(!board.hx.direct_irqs[0].irqSource().isLatched(hx_periph.irqs.ethos_u55));
+    try std.testing.expect(!board.hx.direct_irqs[0].irqSource().asserted(hx_periph.irqs.ethos_u55));
 }
 
 test "HX6538 CM55S boots held at 150:400 MHz ratio until SCU INITSVTOR/STATE/CPUWAIT release" {

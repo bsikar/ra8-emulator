@@ -366,7 +366,10 @@ test "workspace search supports regex, literal, case folding, ignore dirs, binar
 fn tryCreateDirSymlink(dir: std.Io.Dir, io: std.Io, target: []const u8, link_name: []const u8) !bool {
     dir.symLink(io, target, link_name, .{ .is_directory = true }) catch |err| {
         if (builtin.os.tag != .windows or err != error.PermissionDenied) return err;
-        dir.deleteDir(io, link_name) catch {};
+        dir.deleteDir(io, link_name) catch |del_err| switch (del_err) {
+            error.FileNotFound => {},
+            else => return del_err,
+        };
         return false;
     };
     return true;
