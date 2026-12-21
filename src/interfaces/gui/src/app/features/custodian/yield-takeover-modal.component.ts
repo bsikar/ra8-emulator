@@ -11,12 +11,12 @@ import { CustodianStore } from '../../core/stores/custodian.store';
           class="yt-modal"
           role="dialog"
           aria-modal="true"
-          aria-label="Bench Yield Takeover"
+          aria-label="Reserve Shared Board"
           data-testid="yield-takeover-modal"
           (click)="$event.stopPropagation()"
         >
           <div class="yt-head">
-            <span class="yt-title">Take Bench Lease</span>
+            <span class="yt-title">Reserve Shared Board</span>
             <span class="mono yt-board">{{ boardId }}</span>
           </div>
 
@@ -53,7 +53,7 @@ import { CustodianStore } from '../../core/stores/custodian.store';
               [checked]="haltPreservedHuman()"
               (change)="onHaltToggle($event)"
             />
-            <span>Halt &amp; preserve human session state</span>
+            <span>Pause &amp; save the current user&#39;s session before taking over</span>
           </label>
 
           @if (custodian.errorMessage(); as err) {
@@ -76,7 +76,7 @@ import { CustodianStore } from '../../core/stores/custodian.store';
               [disabled]="custodian.busy()"
               (click)="confirm(boardId)"
             >
-              Take
+              Reserve Board
             </button>
           </div>
         </div>

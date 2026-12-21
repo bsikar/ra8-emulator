@@ -14,12 +14,12 @@ import { YieldTakeoverModalComponent } from './yield-takeover-modal.component';
         <aside
           class="lab-drawer"
           role="dialog"
-          aria-label="Bench Custodian Lab Drawer"
+          aria-label="Shared Lab Boards"
           data-testid="lab-bench-drawer"
           (click)="$event.stopPropagation()"
         >
           <div class="lab-head">
-            <span class="lab-title">LAB BENCHES</span>
+            <span class="lab-title">SHARED LAB BOARDS</span>
             <div class="lab-head-actions">
               <button
                 type="button"
@@ -47,7 +47,7 @@ import { YieldTakeoverModalComponent } from './yield-takeover-modal.component';
 
           <div class="lab-list">
             @if (custodian.boards().length === 0) {
-              <div class="lab-empty mono">No bench custodian boards reported.</div>
+              <div class="lab-empty mono">No shared hardware boards are registered on this server.</div>
             }
             @for (board of custodian.boards(); track board.board_id) {
               <div class="lab-card" [attr.data-testid]="'lab-board-' + board.board_id">
@@ -66,7 +66,7 @@ import { YieldTakeoverModalComponent } from './yield-takeover-modal.component';
                     [disabled]="rpc.observeOnly()"
                     (click)="custodian.openTakeover(board.board_id)"
                   >
-                    Takeover
+                    Take Over
                   </button>
                   @if (custodian.activeLease()?.board_id === board.board_id) {
                     <button

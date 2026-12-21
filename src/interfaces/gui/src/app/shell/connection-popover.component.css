@@ -1,9 +1,9 @@
 .conn-popover {
   position: fixed;
-  left: 20px;
-  bottom: 40px;
-  width: min(540px, calc(100vw - 32px));
-  max-height: calc(100dvh - 56px);
+  top: 46px;
+  right: 12px;
+  width: min(520px, calc(100vw - 24px));
+  max-height: calc(100dvh - 80px);
   overflow-y: auto;
   background: var(--es-container);
   border: 1px solid var(--es-border-strong);

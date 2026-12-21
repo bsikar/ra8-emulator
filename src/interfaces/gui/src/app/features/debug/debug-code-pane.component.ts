@@ -158,7 +158,7 @@ export class DebugCodePaneComponent implements OnInit, OnDestroy {
     const sl = this.effectiveSourceLine();
     if (this.mode() === 'source') {
       if (sl?.found && sl.path && !this.workspace.hasWorkspaceCap()) {
-        return `Source mapped (${sl.path}:${sl.line}) — start daemon with --workspace to stream file via CAP_WORKSPACE.`;
+        return `Source mapped (${sl.path}:${sl.line}) — start daemon with --workspace <dir> to view source files.`;
       }
       const err = sl?.path ? this.workspaceErrors()[sl.path] : null;
       if (err) return `Unable to read ${sl?.path}: ${err}`;

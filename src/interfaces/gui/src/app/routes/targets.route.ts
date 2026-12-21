@@ -80,7 +80,8 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
 
       @if (!targets.hasTargetsCap()) {
         <div class="notice-card" data-testid="targets-unavailable-notice">
-          Physical target catalog requires a daemon started with <code class="mono">--targets</code>.
+          Physical board discovery requires starting the daemon with
+          <code class="mono">ra8_emulator serve --targets</code>.
         </div>
       }
 
@@ -89,11 +90,12 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
           <app-section-kicker label="FLASH ELF TO TARGET" />
           <div class="flash-controls">
             <label class="ctrl-row">
-              <span class="es-meta">Workspace ELF receipt</span>
+              <span class="es-meta">Built firmware path in workspace</span>
               <input
                 type="text"
                 class="text-input mono"
                 data-testid="targets-receipt-input"
+                placeholder="zig-out/bin/app.elf"
                 [value]="receiptPath()"
                 (input)="onReceiptInput($event)"
               />
@@ -104,7 +106,7 @@ import { TonalButtonComponent } from '../shared/ui/tonal-button.component';
             </label>
             <div class="check-row">
               <label><input type="checkbox" [checked]="resetAfter()" (change)="resetAfter.set(!resetAfter())" /> Reset after flash</label>
-              <label><input type="checkbox" [checked]="attachUart()" (change)="attachUart.set(!attachUart())" /> Attach UART</label>
+              <label><input type="checkbox" [checked]="attachUart()" (change)="attachUart.set(!attachUart())" /> Open serial console after flashing</label>
             </div>
             <app-tonal-button
               testId="targets-flash-btn"

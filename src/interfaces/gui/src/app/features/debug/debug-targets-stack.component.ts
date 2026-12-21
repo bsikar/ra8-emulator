@@ -95,7 +95,7 @@ import { boardHasNpu, buildCallStackEntries } from './debug-view';
             }
           }
         } @else {
-          <p class="es-meta note">No stack frames sampled.</p>
+          <p class="es-meta note">{{ emptyStackMessage() }}</p>
         }
       </section>
 
@@ -142,7 +142,9 @@ import { boardHasNpu, buildCallStackEntries } from './debug-view';
                 </select>
               </div>
             }
-            <button type="button" class="submit-btn" data-testid="debug-bp-submit-btn" (click)="submitPoint()">Arm</button>
+            <button type="button" class="submit-btn" data-testid="debug-bp-submit-btn" (click)="submitPoint()">
+              {{ pointKind() === 'wp' ? 'Add Watchpoint' : 'Add Breakpoint' }}
+            </button>
           </div>
         }
 
@@ -259,16 +261,16 @@ export class DebugTargetsStackComponent {
   protected readonly pspInfo = computed(() =>
     computePspWatermark(this.activeStack(), this.debug.registers()['psplim'] ?? 0)
   );
-
-  protected hex(val: number): string {
-    return formatHex32(val);
-  }
-
+  protected readonly emptyStackMessage = computed(() =>
+    !this.rpc.isConnected() ? 'Connect to a daemon to inspect the call stack.'
+      : !this.rpc.sessionLoaded() ? 'Load an ELF firmware image to inspect stack frames.'
+        : this.execution.isRunning() ? 'Pause execution to inspect stack frames.'
+          : 'No stack frames available (rebuild with debug info if stripped).'
+  );
+  protected hex(val: number): string { return formatHex32(val); }
   protected formatFrameLoc(file: string, line: number, pc: number): string {
-    if (!file) return this.hex(pc);
-    return line > 0 ? `${file}:${line}` : file;
+    return !file ? this.hex(pc) : (line > 0 ? `${file}:${line}` : file);
   }
-
   protected selectStackFrame(frameIndex: number, offset: number): void {
     void this.debug.selectFrame(frameIndex, offset > 0 ? offset : undefined);
   }

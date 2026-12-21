@@ -217,8 +217,8 @@ export class CommandModeStore {
 
     const isEditorFnKey =
       /^F([1-9]|1[0-2])$/i.test(event.key) &&
-      event.target instanceof HTMLTextAreaElement &&
-      event.target.classList.contains('ed-textarea');
+      ((event.target instanceof HTMLTextAreaElement && event.target.classList.contains('ed-textarea')) ||
+        (event.target instanceof HTMLElement && event.target.classList.contains('cm-content')));
     if (!mod && !isEditorFnKey && isEditableEventTarget(event.target)) {
       return false;
     }

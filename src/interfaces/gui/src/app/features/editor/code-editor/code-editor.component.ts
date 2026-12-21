@@ -157,7 +157,7 @@ export class CodeEditorComponent implements OnInit, OnDestroy {
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const keyLower = event.key.toLowerCase();
-    if (keyLower !== 'f5' && keyLower !== 'f10' && !(keyLower === 'f11' && event.shiftKey)) return;
+    if (keyLower !== 'f5' && keyLower !== 'f10' && keyLower !== 'f11') return;
     const match = this.cmdMode?.resolvedCommands().find((cmd) => {
       const s = cmd.action.shortcut;
       return Boolean(s && !s.mod && Boolean(s.shift) === event.shiftKey && s.key.toLowerCase() === keyLower);

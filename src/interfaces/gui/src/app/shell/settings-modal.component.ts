@@ -78,12 +78,14 @@ export class SettingsModalComponent {
   protected readonly activeTab = signal<SettingsTabId>('general');
   private initialSnapshot: WorkbenchPreferences | null = null;
   private initialThemeMode: ThemeMode | null = null;
+  private initialVimEnabled: boolean | null = null;
 
   constructor() {
     effect(() => {
       if (this.open()) {
         this.initialSnapshot = untracked(() => ({ ...this.prefsStore.prefs() }));
         this.initialThemeMode = untracked(() => this.theme.mode());
+        this.initialVimEnabled = untracked(() => this.vim.enabled());
       }
     });
   }
@@ -92,6 +94,10 @@ export class SettingsModalComponent {
     if (this.initialThemeMode) {
       this.theme.setMode(this.initialThemeMode);
       this.initialThemeMode = null;
+    }
+    if (this.initialVimEnabled !== null) {
+      if (this.vim.enabled() !== this.initialVimEnabled) this.vim.toggleEnabled();
+      this.initialVimEnabled = null;
     }
     if (this.initialSnapshot) {
       this.prefsStore.patch(this.initialSnapshot);
@@ -191,6 +197,7 @@ export class SettingsModalComponent {
   protected saveAndClose(): void {
     this.initialSnapshot = null;
     this.initialThemeMode = null;
+    this.initialVimEnabled = null;
     this.prefsStore.applySchemeCssVars();
     this.rpc.pushToast('Saved workbench preferences');
     this.closed.emit();

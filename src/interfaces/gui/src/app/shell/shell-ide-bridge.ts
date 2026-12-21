@@ -268,6 +268,7 @@ export function registerShellExHandlers(deps: ShellBridgeDeps): () => void {
       if (cmd.kind !== 'goto-address') return false;
       const debug = await resolveDebugStore(deps);
       debug?.memoryAddress.set(cmd.address >>> 0);
+      await deps.router.navigateByUrl('/debug');
       if (debug && deps.rpc.isConnected()) await debug.readMemoryPage(cmd.address >>> 0);
       deps.rpc.pushToast(`Jumped to ${formatHex32(cmd.address)}`);
       return true;

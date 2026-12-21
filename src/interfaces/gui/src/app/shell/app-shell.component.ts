@@ -213,7 +213,6 @@ export class AppShellComponent implements OnInit, OnDestroy {
   }
 
   protected onWindowKeyDown(event: KeyboardEvent): void {
-    if (event.ctrlKey && event.metaKey && event.key.toLowerCase() === 'f') { event.preventDefault(); void this.toggleFullScreen(); return; }
     if (this.connectionPopoverOpen() && event.key === 'Escape') { event.preventDefault(); this.connectionPopoverOpen.set(false); return; }
     if (this.searchEverywhere.open() && event.key === 'Escape') { event.preventDefault(); this.searchEverywhere.closeSearch(); return; }
     const vimNum = this.vim.enabled() && !event.metaKey && !event.ctrlKey && !event.altKey && /^[1-6]$/.test(event.key);

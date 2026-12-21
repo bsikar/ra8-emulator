@@ -9,9 +9,15 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import type { Terminal } from '@xterm/xterm';
+import { CAP_SHELL } from 'ra8-rpc-client';
+import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import { ThemeService } from '../../core/services/theme.service';
 import { TerminalStore } from '../../core/stores/terminal.store';
+import {
+  type CachedTerminalView,
+  TerminalViewCacheService,
+  buildXtermTheme,
+} from './terminal-view-cache.service';
 
 @Component({
   selector: 'app-drawer-terminal-panel',
@@ -19,7 +25,7 @@ import { TerminalStore } from '../../core/stores/terminal.store';
   template: `
     <div class="term-panel" data-testid="drawer-terminal-panel">
       <div class="term-tabbar">
-        <div class="term-tabs" role="tablist" aria-label="PTY terminals">
+        <div class="term-tabs" role="tablist" aria-label="Host terminals">
           @for (tab of terminal.tabs(); track tab.id) {
             <div
               class="term-tab"
@@ -59,7 +65,14 @@ import { TerminalStore } from '../../core/stores/terminal.store';
 
       @if (!terminal.hasShellCap()) {
         <div class="term-notice" data-testid="terminal-unavailable-notice">
-          Interactive host terminal requires starting <code class="mono">ra8_emulator serve</code> with <code class="mono">--allow-shell</code> in Full Control mode.
+          <span>
+            Interactive host terminal requires starting <code class="mono">ra8_emulator serve</code> with
+            <code class="mono">--allow-shell</code> in Full Control mode.
+          </span>
+          <button type="button" class="new-btn mono" (click)="copyServeCmd()">Copy command</button>
+          @if (canSwitchToFullControl()) {
+            <button type="button" class="new-btn" (click)="switchToFullControl()">Switch to Full Control</button>
+          }
         </div>
       } @else if (terminal.activeTabId() === null) {
         <div class="term-notice" data-testid="terminal-empty-notice">
@@ -110,14 +123,16 @@ import { TerminalStore } from '../../core/stores/terminal.store';
 })
 export class DrawerTerminalPanelComponent implements OnDestroy {
   protected readonly terminal = inject(TerminalStore);
+  private readonly rpc = inject(RpcConnectionStore);
   private readonly theme = inject(ThemeService);
+  private readonly cache = inject(TerminalViewCacheService);
   private readonly xtermHost = viewChild<ElementRef<HTMLDivElement>>('xtermHost');
 
   protected readonly fallbackOutput = signal<string | null>(null);
-  private term: Terminal | null = null;
   private resizeObserver: ResizeObserver | null = null;
-  private unsubscribeSink: (() => void) | null = null;
+  private fallbackUnsub: (() => void) | null = null;
   private attachedTabId: number | null = null;
+  private activeView: CachedTerminalView | null = null;
 
   constructor() {
     effect(() => {
@@ -127,34 +142,72 @@ export class DrawerTerminalPanelComponent implements OnDestroy {
     });
     effect(() => {
       const resolved = this.theme.resolvedTheme();
-      if (this.term) this.term.options.theme = this.buildTerminalTheme(resolved);
+      this.cache.applyTheme(resolved);
+    });
+    effect(() => {
+      const openIds = new Set(this.terminal.tabs().map((t) => t.id));
+      untracked(() => {
+        if (this.activeView && !openIds.has(this.activeView.tabId)) {
+          this.activeView = null;
+          this.attachedTabId = null;
+        }
+        if (openIds.size === 0) this.cache.disposeAll();
+      });
     });
   }
 
   public ngOnDestroy(): void {
-    this.detachTerminal();
+    this.detachHostOnly();
+  }
+
+  protected canSwitchToFullControl(): boolean {
+    return this.rpc.isConnected() && this.rpc.hasCapability(CAP_SHELL) && this.rpc.observeOnly() && !this.rpc.serverObserver();
+  }
+
+  protected switchToFullControl(): void {
+    this.rpc.setObserveOnly(false);
+    this.rpc.pushToast(
+      this.rpc.observeOnly() ? 'Server enforces read-only Observer mode' : 'Switched to Full Control mode',
+      'neutral'
+    );
+  }
+
+  protected copyServeCmd(): void {
+    const cmd = 'ra8_emulator serve --workspace <dir> --allow-shell';
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(cmd);
+    }
+    this.rpc.pushToast('Copied terminal server command', 'neutral');
   }
 
   protected openNewTab(): void {
-    const dims = this.term
-      ? { cols: Math.max(20, this.term.cols), rows: Math.max(5, this.term.rows) }
+    const dims = this.activeView
+      ? { cols: Math.max(20, this.activeView.term.cols), rows: Math.max(5, this.activeView.term.rows) }
       : { cols: 80, rows: 24 };
     void this.terminal.openTab(dims.cols, dims.rows);
   }
 
   protected focusTerminal(): void {
-    this.term?.focus();
+    this.activeView?.term.focus();
   }
 
   protected closeTab(id: number): void {
+    if (this.activeView?.tabId === id) this.detachHostOnly();
+    this.cache.dispose(id);
     void this.terminal.closeTab(id);
   }
 
   private async attachTerminal(tabId: number | null, host: HTMLDivElement | null): Promise<void> {
     if (tabId === this.attachedTabId && (host !== null || tabId === null)) return;
-    this.detachTerminal();
+    this.detachHostOnly();
     if (tabId === null || !host) return;
     this.attachedTabId = tabId;
+
+    const cached = this.cache.get(tabId);
+    if (cached) {
+      this.mountCachedView(cached, host);
+      return;
+    }
 
     try {
       const [xtermMod, fitMod] = await Promise.all([
@@ -165,76 +218,70 @@ export class DrawerTerminalPanelComponent implements OnDestroy {
       const FitAddon = fitMod.FitAddon ?? fitMod.default?.FitAddon;
       if (!XtermTerminal || !FitAddon) throw new Error('xterm runtime unavailable');
       if (this.attachedTabId !== tabId) return;
+
+      const container = document.createElement('div');
+      container.style.width = '100%';
+      container.style.height = '100%';
+      host.replaceChildren(container);
+
       const term = new XtermTerminal({
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
         fontSize: 12,
         cursorBlink: true,
         convertEol: false,
-        theme: this.buildTerminalTheme(this.theme.resolvedTheme()),
+        theme: buildXtermTheme(this.theme.resolvedTheme()),
       });
       const fit = new FitAddon();
       term.loadAddon(fit);
-      term.open(host);
-      fit.fit();
-      term.focus();
-      this.term = term;
-      this.fallbackOutput.set(null);
-
+      term.open(container);
       term.onData((chunk) => void this.terminal.write(tabId, chunk));
-      this.unsubscribeSink = this.terminal.registerSink(tabId, (chunk) => term.write(chunk));
-      if (typeof ResizeObserver !== 'undefined') {
-        this.resizeObserver = new ResizeObserver(() => {
-          try {
-            fit.fit();
-            void this.terminal.resize(tabId, Math.max(20, term.cols), Math.max(5, term.rows));
-          } catch (err) {
-            void err;
-          }
-        });
-        this.resizeObserver.observe(host);
-      }
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => {
-          if (this.attachedTabId !== tabId || this.term !== term) return;
-          try {
-            fit.fit();
-            void this.terminal.resize(tabId, Math.max(20, term.cols), Math.max(5, term.rows));
-          } catch (err) {
-            void err;
-          }
-        });
-      }
-      void this.terminal.resize(tabId, Math.max(20, term.cols), Math.max(5, term.rows));
+      const unsubscribeSink = this.terminal.registerSink(tabId, (chunk) => term.write(chunk));
+      const view: CachedTerminalView = { tabId, term, fit, container, unsubscribeSink };
+      this.cache.set(view);
+      this.mountCachedView(view, host);
     } catch (err) {
       void err;
       this.fallbackOutput.set(this.terminal.getBufferedText(tabId));
-      this.unsubscribeSink = this.terminal.registerSink(tabId, () => {
+      this.fallbackUnsub = this.terminal.registerSink(tabId, () => {
         this.fallbackOutput.set(this.terminal.getBufferedText(tabId));
       });
     }
   }
 
-  private buildTerminalTheme(resolved: 'dark' | 'light') {
-    const style = typeof getComputedStyle === 'function' && typeof document !== 'undefined'
-      ? getComputedStyle(document.documentElement)
-      : null;
-    const read = (name: string, fb: string) => style?.getPropertyValue(name).trim() || fb;
-    const isLight = resolved === 'light';
-    return {
-      background: read('--es-canvas', isLight ? '#f4f6fa' : '#10131a'),
-      foreground: read('--es-text-primary', isLight ? '#182030' : '#dce3f0'),
-      cursor: read('--es-signal-cursor', isLight ? '#2b5ca8' : '#b8c4d9'),
-      selectionBackground: read('--es-interactive', isLight ? '#d8e2f3' : '#2a3345'),
-    };
+  private mountCachedView(view: CachedTerminalView, host: HTMLDivElement): void {
+    this.activeView = view;
+    this.fallbackOutput.set(null);
+    if (view.container.parentElement !== host) host.replaceChildren(view.container);
+    view.term.options.theme = buildXtermTheme(this.theme.resolvedTheme());
+    this.fitAndSync(view);
+    view.term.focus();
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.fitAndSync(view));
+      this.resizeObserver.observe(host);
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (this.attachedTabId === view.tabId && this.activeView === view) this.fitAndSync(view);
+      });
+    }
   }
 
-  private detachTerminal(): void {
-    this.unsubscribeSink?.();
-    this.unsubscribeSink = null;
+  private fitAndSync(view: CachedTerminalView): void {
+    try {
+      view.fit.fit();
+      void this.terminal.resize(view.tabId, Math.max(20, view.term.cols), Math.max(5, view.term.rows));
+    } catch (err) {
+      void err;
+    }
+  }
+
+  private detachHostOnly(): void {
+    this.fallbackUnsub?.();
+    this.fallbackUnsub = null;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
-    this.term?.dispose();
-    this.term = null;
+    this.activeView?.container.remove();
+    this.activeView = null;
     this.attachedTabId = null;
     this.fallbackOutput.set(null);
   }

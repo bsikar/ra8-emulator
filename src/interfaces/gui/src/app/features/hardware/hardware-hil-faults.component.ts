@@ -51,7 +51,7 @@ export function formatFaultModeRule(mode: FaultModeKey, param: string): string {
         </div>
 
         <form class="inline-form" (submit)="onPlugSubmit($event)">
-          <input type="text" class="es-input mono" data-testid="hardware-plug-input" [value]="plugSpec()" (input)="onPlugInput($event)" placeholder="model@endpoint (e.g. max17048@i2c:riic@0x36)" />
+          <input type="text" class="es-input mono" data-testid="hardware-plug-input" [value]="plugSpec()" (input)="onPlugInput($event)" placeholder="max17048@i2c:riic@0x36" title="Format: model@endpoint (e.g. max17048@i2c:riic@0x36)" />
           <button type="submit" class="mini-btn" data-testid="hardware-plug-btn" [disabled]="!rpc.isConnected() || rpc.observeOnly()">+ Plug Component</button>
         </form>
 
@@ -68,13 +68,13 @@ export function formatFaultModeRule(mode: FaultModeKey, param: string): string {
                 <span class="mono" [class.fault-tag]="part.activeFault !== null">{{ part.activeFault ?? 'Nominal' }}</span>
               </div>
               <div class="part-actions">
-                <button type="button" class="mini-btn" (click)="selectFaultTarget(part.spec)">Target</button>
+                <button type="button" class="mini-btn" (click)="selectFaultTarget(part.spec)">Inject Fault…</button>
                 <button type="button" class="mini-btn" [disabled]="!rpc.isConnected() || rpc.observeOnly()" (click)="hil.unplugPart(part.endpoint)">Unplug</button>
               </div>
             </div>
           }
         } @else {
-          <p class="es-meta note">{{ rpc.isConnected() ? 'No external parts fitted.' : 'Connect a session to inspect HIL peripherals.' }}</p>
+          <p class="es-meta note">{{ rpc.isConnected() ? 'No external parts fitted yet.' : 'Connect a session to inspect simulated external parts (HIL).' }}</p>
         }
       </section>
 

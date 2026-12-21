@@ -1,4 +1,4 @@
-import { Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
+import { EnvironmentInjector, Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { Core, type WorkspaceContents } from 'ra8-rpc-client';
 import {
@@ -77,6 +77,7 @@ function buildRecentEntryId(params: RecordLoadedElfParams, core: Core, wsUrl: st
 @Injectable({ providedIn: 'root' })
 export class RecentElfStore {
   private readonly rpc = inject(RpcConnectionStore);
+  private readonly injector = inject(EnvironmentInjector);
   private readonly board = inject(BoardStore);
   private readonly workspace = inject(WorkspaceStore);
   private readonly debugPoints = inject(DebugPointsStore);
@@ -150,7 +151,9 @@ export class RecentElfStore {
     }
     const targetUrl = entry.wsUrl || this.rpc.serverUrl();
     if (!this.rpc.isConnected()) {
-      const connected = await this.rpc.connect(targetUrl);
+      const connected = targetUrl.startsWith('wasm://')
+        ? await this.connectWasmForRecent()
+        : await this.rpc.connect(targetUrl);
       if (!connected) return false;
     }
 
@@ -196,9 +199,10 @@ export class RecentElfStore {
         return false;
       }
 
-      await this.debugPoints.clearBreakpointsForCore(src.core);
       const ok = await this.board.loadElfFile(src.fileName, bytes, src.core, { breakAtMain: false });
       if (!ok) return false;
+
+      await this.debugPoints.clearBreakpointsForCore(src.core);
 
       await this.recordLoadedElf({
         fileName: src.fileName,
@@ -223,6 +227,11 @@ export class RecentElfStore {
     } finally {
       this.reloading.set(false);
     }
+  }
+
+  private async connectWasmForRecent(): Promise<boolean> {
+    const { WasmSessionService } = await import('../wasm/wasm-session.service');
+    return this.injector.get(WasmSessionService).connectWasm();
   }
 
   private async resolveEntryBytes(

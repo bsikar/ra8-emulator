@@ -11,7 +11,7 @@ import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
         <div class="drop-sheet">
           <app-section-kicker label="ARTIFACT DROP" />
           <p class="drop-title">Drop firmware image, board profile, or session archive</p>
-          <p class="drop-meta mono">.elf · .ra8app · .board · .tar.gz</p>
+          <p class="drop-meta mono">.elf · .axf · .ra8app · .ra8bundle · .board · .tar.gz</p>
         </div>
       </div>
     }
@@ -21,7 +21,7 @@ import { SectionKickerComponent } from '../shared/ui/section-kicker.component';
       .drop-veil {
         position: fixed;
         inset: 0;
-        background: rgba(11, 14, 21, 0.82);
+        background: var(--es-backdrop);
         backdrop-filter: blur(8px);
         display: flex;
         align-items: center;

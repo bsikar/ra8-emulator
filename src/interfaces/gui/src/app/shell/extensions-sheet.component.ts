@@ -210,7 +210,9 @@ export class ExtensionsSheetComponent {
   }
 
   protected runCommand(commandId: string): void {
-    void this.extStore.executeContributedCommand(commandId);
+    void this.extStore.executeContributedCommand(commandId).catch((err) => {
+      this.rpc.reportError('Extension command failed', err);
+    });
   }
 
   protected commandsFor(ext: ExtensionViewState): CommandDisplay[] {

@@ -32,7 +32,7 @@ import { RewindStore } from '../../core/stores/rewind.store';
         />
 
         <span class="readout mono" data-testid="drawer-rewind-readout">
-          b{{ activeBranch() }}:r{{ cursorRound() }} / r{{ bounds().max }} ({{ checkpointCount() }} CPs)
+          Branch {{ activeBranch() }} · Step {{ cursorRound() }} / {{ bounds().max }} ({{ checkpointCount() }} checkpoints)
         </span>
       </div>
 
@@ -46,7 +46,7 @@ import { RewindStore } from '../../core/stores/rewind.store';
               [disabled]="!canModify()"
               (click)="seekRound(cp.r)"
             >
-              CP #{{ cp.id }} &#64; r{{ cp.r }}
+              Checkpoint #{{ cp.id }} &#64; {{ cp.r }}
             </button>
           }
         </div>

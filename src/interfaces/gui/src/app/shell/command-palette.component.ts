@@ -56,7 +56,10 @@ import { CommandModeStore, type ResolvedCommand } from './command-mode.store';
                 </span>
               </button>
             } @empty {
-              <div class="palette-empty">No matching commands.</div>
+              <div class="palette-empty">
+                No matching commands. Press <kbd class="row-kbd" data-allow-11px>Ctrl+P</kbd> or
+                <kbd class="row-kbd" data-allow-11px>Shift+Shift</kbd> to search files, symbols, and text.
+              </div>
             }
           </div>
         </div>
@@ -69,7 +72,7 @@ import { CommandModeStore, type ResolvedCommand } from './command-mode.store';
         box-sizing: border-box;
         position: fixed;
         inset: 0;
-        background: rgba(11, 14, 21, 0.72);
+        background: var(--es-backdrop);
         backdrop-filter: blur(8px);
         display: flex;
         justify-content: center;

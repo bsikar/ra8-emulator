@@ -16,10 +16,12 @@
       </select>
       <input type="text" class="es-input mono" data-testid="hardware-camera-path" [value]="cameraArg()" (input)="onCameraArgInput($event)" placeholder="Path, WxH, or device" />
       <div class="sw-row">
-        <label class="toggle-lbl">
-          <input type="checkbox" data-testid="hardware-camera-webcam" [checked]="allowWebcam()" (change)="onWebcamConsentToggle($event)" />
-          <span>Webcam Consent</span>
-        </label>
+        @if (cameraKind() === 'webcam') {
+          <label class="toggle-lbl">
+            <input type="checkbox" data-testid="hardware-camera-webcam" [checked]="allowWebcam()" (change)="onWebcamConsentToggle($event)" />
+            <span>Allow browser webcam access</span>
+          </label>
+        }
         <button type="submit" class="mini-btn" data-testid="hardware-camera-apply" [disabled]="!rpc.isConnected() || rpc.observeOnly()">Apply</button>
         <button type="button" class="mini-btn" data-testid="hardware-rtc-refresh" [disabled]="!rpc.isConnected()" (click)="refreshRtc()">Read RTC</button>
       </div>

@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, OnInit, effect, inject, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, effect, inject, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { RpcConnectionStore } from '../core/rpc/rpc-connection.store';
 import { WorkspaceEditorStore } from '../core/stores/workspace-editor.store';
@@ -58,6 +59,7 @@ export class EditorRouteComponent implements OnInit {
   protected readonly editor = inject(WorkspaceEditorStore);
   protected readonly explorer = inject(WorkspaceExplorerStore);
 
+  private readonly destroyRef = inject(DestroyRef);
   private pendingFileQuery: string | null = null;
 
   constructor() {
@@ -73,8 +75,12 @@ export class EditorRouteComponent implements OnInit {
   }
 
   public ngOnInit(): void {
-    const fileParam = this.route.snapshot.queryParamMap.get('file')?.trim() ?? null;
-    if (fileParam) this.pendingFileQuery = fileParam;
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
+      const fileParam = params.get('file')?.trim() ?? null;
+      if (!fileParam) return;
+      this.pendingFileQuery = fileParam;
+      if (this.editor.hasAnyWorkspace()) void this.hydrateWorkspaceFiles();
+    });
     void this.bootstrapConnection();
   }
 

@@ -49,12 +49,12 @@ import { LaunchIconComponent } from '../launch/launch-icons.component';
           </label>
 
           <label class="field">
-            <span class="field-label">Token / Cert Label</span>
+            <span class="field-label">Token / Cert Note (display only)</span>
             <input
-              type="password"
+              type="text"
               class="drawer-input mono"
               data-testid="connect-token-input"
-              placeholder="Token hint or cert label"
+              placeholder="Label only — never store raw secrets here"
               [value]="tokenHint()"
               (input)="tokenHintChange.emit(asInputVal($event))"
             />

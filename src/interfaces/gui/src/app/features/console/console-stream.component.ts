@@ -144,10 +144,11 @@ export class ConsoleStreamComponent {
 
   protected readonly emptyMessage = computed(() => {
     if (!this.rpc.isConnected()) return 'Connect a session to stream device output.';
-    const tab = this.streamTab();
-    if (tab === 'swo') return 'No SWO trace packets received in this session.';
-    if (tab === 'rtt') return 'No RTT channel frames received in this session.';
-    return 'No UART bytes matching current filter.';
+    if (this.streamTab() === 'swo') return 'No SWO trace packets received in this session.';
+    if (this.streamTab() === 'rtt') return 'No RTT channel frames received in this session.';
+    return this.consoleStore.filteredEntries().length === 0
+      ? 'No UART output received yet — run firmware that writes to UART/SCI.'
+      : 'No UART lines match your current filter.';
   });
 
   protected readonly visibleRows = computed(() => {

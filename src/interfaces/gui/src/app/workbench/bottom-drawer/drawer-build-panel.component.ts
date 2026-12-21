@@ -13,12 +13,13 @@ import { WorkspaceStore } from '../../core/stores/workspace.store';
   template: `
     <div class="build-panel" data-testid="drawer-build-panel">
       <div class="build-toolbar">
-        <label class="step-label">
-          <span>Step</span>
+        <label class="step-label" title="Optional zig build step name">
+          <span>Target</span>
           <input
             type="text"
             class="step-input mono"
             data-testid="drawer-build-step-input"
+            placeholder="default"
             [value]="build.step()"
             [disabled]="build.isBuilding()"
             (input)="onStepInput($event)"
@@ -88,7 +89,7 @@ import { WorkspaceStore } from '../../core/stores/workspace.store';
               data-testid="build-inspect-elf-btn"
               (click)="inspectBuiltElf(elfPath)"
             >
-              Inspect…
+              Inspect &amp; Options…
             </button>
           </div>
         }
@@ -96,7 +97,9 @@ import { WorkspaceStore } from '../../core/stores/workspace.store';
 
       @if (!build.hasBuildCap()) {
         <div class="build-empty" data-testid="drawer-build-unavailable">
-          Connect a native daemon started with <code class="mono">--workspace &lt;dir&gt;</code> to run <code class="mono">zig build</code> and stream output here.
+          Connect a native daemon started with <code class="mono">ra8_emulator serve --workspace &lt;dir&gt;</code>
+          to run <code class="mono">zig build</code> and stream output here. Browser-only workspaces cannot run
+          the host Zig compiler.
         </div>
       } @else if (build.logs().length === 0) {
         <div class="build-empty" data-testid="drawer-build-empty">

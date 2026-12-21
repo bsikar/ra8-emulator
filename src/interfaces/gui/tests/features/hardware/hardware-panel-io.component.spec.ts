@@ -66,6 +66,7 @@ describe('HardwarePanelIoComponent', () => {
     const camKind = el.querySelector('[data-testid="hardware-camera-select"]') as HTMLSelectElement;
     camKind.value = 'webcam';
     camKind.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
     const camPath = el.querySelector('[data-testid="hardware-camera-path"]') as HTMLInputElement;
     camPath.value = '0';
     camPath.dispatchEvent(new Event('input'));

@@ -1,7 +1,7 @@
 .sheet-backdrop {
   position: fixed;
   inset: 0 0 var(--es-statusbar-height) 0;
-  background: rgba(11, 14, 21, 0.76);
+  background: var(--es-backdrop);
   backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
@@ -27,8 +27,8 @@
   gap: 8px;
 }
 .head-left, .head-actions, .ext-actions, .preset-row { justify-content: flex-start; flex-wrap: wrap; }
-.head-left { flex-wrap: nowrap; min-width: 0; }
-.head-actions { justify-content: flex-end; flex-wrap: nowrap; flex-shrink: 0; }
+.head-left { flex-wrap: wrap; min-width: 0; }
+.head-actions { justify-content: flex-end; flex-wrap: wrap; flex-shrink: 0; }
 .tab-switch { display: inline-flex; gap: 4px; margin-left: 8px; }
 .tab-btn, .preset-btn {
   border: 1px solid var(--es-border);

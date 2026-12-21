@@ -47,8 +47,13 @@ export class ConnectionPopoverComponent {
   protected toggleObserve(): void {
     const next = !this.rpc.observeOnly();
     this.rpc.setObserveOnly(next);
+    const actual = this.rpc.observeOnly();
+    if (!next && actual) {
+      this.rpc.pushToast('Server enforces read-only Observer mode', 'neutral');
+      return;
+    }
     this.rpc.pushToast(
-      next ? 'Switched to Observe mode (read-only)' : 'Switched to Full Control mode',
+      actual ? 'Switched to Observe mode (read-only)' : 'Switched to Full Control mode',
       'neutral'
     );
   }

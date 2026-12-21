@@ -150,7 +150,12 @@ export class ExtensionStore implements OnDestroy {
     saveStoredExtensions(this.extensions(), (msg) => this.lastError.set(msg));
     this.lastError.set(null);
 
-    if (shouldEnable) await this.startExtensionBridge(manifest);
+    if (shouldEnable) {
+      const started = await this.startExtensionBridge(manifest);
+      if (!started) {
+        return { ok: false, id: manifest.id, errors: [this.lastError() ?? 'Extension worker failed to start'] };
+      }
+    }
     return { ok: true, id: manifest.id };
   }
 

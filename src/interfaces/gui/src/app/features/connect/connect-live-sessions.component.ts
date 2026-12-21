@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
+import { RpcConnectionStore } from '../../core/rpc/rpc-connection.store';
 import type { LiveSessionItem } from '../../core/stores/remote-hosts.types';
 import { SectionKickerComponent } from '../../shared/ui/section-kicker.component';
 import { StatusDotComponent } from '../../shared/ui/status-dot.component';
@@ -75,9 +76,21 @@ import { LaunchIconComponent } from '../launch/launch-icons.component';
 
             <div class="connect-row-right">
               <app-status-dot
-                [tone]="session.status === 'in-use' ? 'cursor' : 'nominal'"
-                [label]="statusLabel(session)"
+                [tone]="isCurrentSession(session) ? 'nominal' : (session.status === 'in-use' ? 'cursor' : 'nominal')"
+                [label]="isCurrentSession(session) ? 'Connected' : statusLabel(session)"
               />
+
+              @if (!isCurrentSession(session)) {
+                <button
+                  type="button"
+                  class="observe-btn"
+                  [attr.data-testid]="'live-session-connect-' + idx"
+                  [attr.aria-label]="'Connect to ' + session.title"
+                  (click)="attach.emit({ session, observe: false })"
+                >
+                  <span>Connect</span>
+                </button>
+              }
 
               <button
                 type="button"
@@ -152,6 +165,8 @@ import { LaunchIconComponent } from '../launch/launch-icons.component';
   `,
 })
 export class ConnectLiveSessionsComponent {
+  private readonly rpc = inject(RpcConnectionStore);
+
   public readonly sessions = input.required<readonly LiveSessionItem[]>();
   public readonly rescanning = input<boolean>(false);
   public readonly selectedIndex = input<number>(0);
@@ -164,6 +179,10 @@ export class ConnectLiveSessionsComponent {
   public readonly copyUrl = output<string>();
 
   protected readonly openMenuId = signal<string | null>(null);
+
+  protected isCurrentSession(session: LiveSessionItem): boolean {
+    return this.rpc.isConnected() && this.rpc.serverUrl() === session.wsUrl;
+  }
 
   protected statusLabel(session: LiveSessionItem): string {
     if (session.status === 'in-use') return 'In use';
