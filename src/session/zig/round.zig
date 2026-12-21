@@ -1,5 +1,6 @@
 //! CPU0, then the latched CPU1 turn, then one atomic board completion.
 const std = @import("std");
+
 const chip = @import("ra8_chip");
 
 const scheduler = chip.core.scheduler;
