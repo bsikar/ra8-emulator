@@ -43,7 +43,7 @@ fn fakeLookup(_: ?*anyopaque, _: ?std.Io, _: []const u8, _: *[esp_hosted.dns.max
 
 const Lifecycle = struct {
     var sockets_closed: usize = 0;
-    var jobs_detached: usize = 0;
+    var jobs_joined: usize = 0;
     var roots_released: usize = 0;
 
     fn close(_: esp_hosted.host_net.Handle) void {
@@ -53,10 +53,10 @@ const Lifecycle = struct {
         return error.UnexpectedSpawn;
     }
     fn join(_: esp_hosted.worker.Handle) void {
-        @panic("unexpected join");
+        jobs_joined += 1;
     }
     fn detach(_: esp_hosted.worker.Handle) void {
-        jobs_detached += 1;
+        @panic("unexpected detach");
     }
     fn create(_: esp_hosted.tape.Handle, _: []const u8) !esp_hosted.tape.Handle {
         return error.UnexpectedCreate;
@@ -80,7 +80,7 @@ const Lifecycle = struct {
 
 test "state strict C6 closes old TCP UDP DNS only after success and retains all host attachments" {
     Lifecycle.sockets_closed = 0;
-    Lifecycle.jobs_detached = 0;
+    Lifecycle.jobs_joined = 0;
     Lifecycle.roots_released = 0;
     var source = fresh();
     fill(&source);
@@ -127,11 +127,11 @@ test "state strict C6 closes old TCP UDP DNS only after success and retains all 
     try std.testing.expect(std.meta.isError(section.load(&target, bytes.written()[0 .. bytes.written().len - 1])));
     try std.testing.expect(bridge.active());
     try std.testing.expectEqual(@as(usize, 0), Lifecycle.sockets_closed);
-    try std.testing.expectEqual(@as(usize, 0), Lifecycle.jobs_detached);
+    try std.testing.expectEqual(@as(usize, 0), Lifecycle.jobs_joined);
     try section.load(&target, bytes.written());
     try std.testing.expect(!bridge.active());
     try std.testing.expectEqual(@as(usize, 2), Lifecycle.sockets_closed);
-    try std.testing.expectEqual(@as(usize, 1), Lifecycle.jobs_detached);
+    try std.testing.expectEqual(@as(usize, 1), Lifecycle.jobs_joined);
     try std.testing.expectEqual(@as(usize, 0), Lifecycle.roots_released);
     try std.testing.expect(bridge.resolver.context == @as(?*anyopaque, @ptrCast(&context)) and bridge.resolver.io != null);
     try std.testing.expect(bridge.resolver.lookupFn == fakeLookup);
