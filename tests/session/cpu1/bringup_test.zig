@@ -11,7 +11,7 @@ const tree_address: u32 = 0x20000200;
 /// Keep the executable segments, replacing only the debug symbol tables.
 fn widgetImage() ![]u8 {
     const start = (second.len + 3) & ~@as(usize, 3);
-    const name = "\x00ra8_widget_debug_tree\x00";
+    const name = "\x00fw_widget_debug_tree\x00";
     const bytes = try gpa.alloc(u8, start + 152 + name.len);
     @memset(bytes, 0);
     @memcpy(bytes[0..second.len], second);
