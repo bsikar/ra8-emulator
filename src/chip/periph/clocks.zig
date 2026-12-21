@@ -9,7 +9,7 @@
 //! and the run burns its whole budget in one loop.
 //!
 //! So the run loop is chunked, and one chunk of execution is charged as one
-//! chunk of time: the C emulator on dev charges DWT_CYCCNT
+//! chunk of time: charges DWT_CYCCNT
 //! `k_dwt_cyccnt_per_chunk` (500000, the same number as its chunk budget) per
 //! outer chunk and arms one SysTick period in the same place. This is that
 //! cadence, with SysTick counted down properly rather than armed.

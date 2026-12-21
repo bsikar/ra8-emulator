@@ -1,8 +1,8 @@
-//! Debugger commands on the Zig core (RA8EMU-114). This carries the
+//! Debugger commands on the Zig core. This carries the
 //! commands out on a ZigSession, and
 //! prints through session_report and session_view, so one script gives one
 //! transcript on either CPU. `core 0|1` hands the session to the other
-//! core (RA8EMU-337), its image and temporary breaks with it.
+//! core, its image and temporary breaks with it.
 const std = @import("std");
 
 const Bounded = @import("ra8_chip").core.bounded.Bounded;
@@ -29,7 +29,7 @@ pub const ZigScript = struct {
     /// The parked core's image and temporary breaks, swapped in by `core`.
     other_image: ?elf.Image = null,
     other_temporary: Temporary = .{},
-    /// Stops behind the live end the run sits on (RA8EMU-1170); a forward
+    /// Stops behind the live end the run sits on; a forward
     /// run clears it, matching the reverse packets' window cursor.
     back: u32 = 0,
 
@@ -93,7 +93,7 @@ pub const ZigScript = struct {
     }
 
     /// `speed FACTOR`: the run budget scales, and a paced run's pacer moves
-    /// to the new rate from here on (RA8EMU-184).
+    /// to the new rate from here on.
     fn speed(self: *ZigScript, wanted: ?f64, out: anytype) !void {
         try self.session.setSpeed(self.session.currentCore(), wanted);
         if (wanted) |factor| return out.print("Speed {d}x\n", .{factor});
@@ -127,7 +127,7 @@ pub const ZigScript = struct {
         try session_report.line(view, self.image, try view.register(.pc), out);
     }
 
-    /// `step-back` and `rewind COUNT` (RA8EMU-1170): the run goes back
+    /// `step-back` and `rewind COUNT`: the run goes back
     /// COUNT recorded stops from where it sits and lands where that stop
     /// showed it. A count that runs past the window's oldest lands there.
     fn rewind(self: *ZigScript, count: u32, out: anytype) !void {
@@ -145,7 +145,7 @@ pub const ZigScript = struct {
 
     /// `rewind` with no count: to the newest breakpoint or fault behind the
     /// run in the recorded window, the window's oldest stop when it finds
-    /// neither (the reverse packets' `bc`, RA8EMU-1170).
+    /// neither (the reverse packets' `bc`).
     fn rewindBreak(self: *ZigScript, out: anytype) !void {
         const history = self.session.history orelse return session_api.Error.NoHistory;
         if (history.len() == 0) return session_api.Error.NoHistory;
@@ -164,7 +164,7 @@ pub const ZigScript = struct {
         return machine.breaks.hit(pc) != null;
     }
 
-    /// `timeline`: the recorded stops, newest first (RA8EMU-1170).
+    /// `timeline`: the recorded stops, newest first.
     fn timeline(self: *ZigScript, out: anytype) !void {
         const history = self.session.history orelse return session_api.Error.NoHistory;
         if (history.len() == 0) return out.writeAll("The recorded window is empty\n");

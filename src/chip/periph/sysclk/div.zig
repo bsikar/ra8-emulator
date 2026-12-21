@@ -2,9 +2,7 @@
 //!
 //! (HUM Ch 9.2.6 "SCKDIVCR" and 9.2.7 "SCKDIVCR2".) Both registers are bags of
 //! four-bit fields, one per clock domain, and each field holds a divider code
-//! rather than a ratio. The shifts come from ra8_cgc_regs.h: the
-//! ra8_sckdivcr_shift_t enum for the eight in SCKDIVCR, and
-//! ra8_sckdivcr2_shift_t for the four in SCKDIVCR2.
+//! rather than a ratio (8 fields in SCKDIVCR, 4 fields in SCKDIVCR2).
 //!
 //! TWO RUNS OF CODES. ra8_clock_div_t runs div_1 = 0 through div_64 = 6, so a
 //! code of N up to 6 divides by 2^N. The HUM's own field tables (RA8D2
@@ -119,9 +117,7 @@ test "the nibble shifts match ra8_sckdivcr_shift_t" {
 }
 
 test "the word the bring-up driver writes decodes to its own dividers" {
-    // internal_program_dividers (ra8_cgc.c:527) builds exactly this word:
-    // FCLK /8, ICLK /4, PCLKE /4, BCLK /8, PCLKA /8, PCLKB /16, PCLKC /8,
-    // PCLKD /4. It is also the value all 26 programming images write.
+    // FCLK /8, ICLK /4, PCLKE /4, BCLK /8, PCLKA /8, PCLKB /16, PCLKC /8, PCLKD /4.
     const word: u32 = 0x3223_3432;
     try std.testing.expectEqual(@as(?u32, 8), div.ratio(div.codeAt(word, div.shift.fck)));
     try std.testing.expectEqual(@as(?u32, 4), div.ratio(div.codeAt(word, div.shift.ick)));

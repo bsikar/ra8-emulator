@@ -1,4 +1,4 @@
-//! The RA8 IDAU (RA8EMU-277): what the part itself says about an address
+//! The RA8 IDAU: what the part itself says about an address
 //! before the SAU is asked.
 //!
 //! ADDRESS BIT 28 DECIDES IT below 0x5000_0000 (HUM 51.3.3.1, p3265). With
@@ -18,7 +18,7 @@
 //! The code MRAM split comes from option-setting memory and is not
 //! modelled; the bit-28 rule alone answers for code.
 //!
-//! EVERY ANSWER NAMES ITS REGION (RA8EMU-392), so TT sets IRVALID and
+//! EVERY ANSWER NAMES ITS REGION, so TT sets IRVALID and
 //! IREGION. RA8D2 HUM 51.3.3.4 "Region Number", Figure 51.5 p3268 (RA8P1
 //! HUM Figure 52.5 is the same): code 1 (Secure alias) and 2 (Non-secure),
 //! SRAM 3 and 4, peripherals 5 (Secure) and 6, where 6 runs on through
@@ -48,7 +48,7 @@ pub const ra8d2_banks = [cpscu_sram.bank_count]Bank{
     .{ .first = 0x18_0000, .size = 0x2_0000 },
 };
 
-/// RA8P1 (RA8EMU-390): SRAM0 1024 KiB and SRAM1 640 KiB, 0x2200_0000..
+/// RA8P1: SRAM0 1024 KiB and SRAM1 640 KiB, 0x2200_0000..
 /// 0x221A_0000, the datasheet's 1664 KB (ra8_board_ra8p1 linker_script.ld
 /// and ra8_board_memmap.h). SRAMSABARn guards SRAMn, as the RA8D2 HUM 58.2.1
 /// names each word after its bank; the RA8P1 HUM is not in hand, so that
@@ -92,14 +92,14 @@ pub const Callback = struct {
 };
 
 pub const Map = struct {
-    /// Pluggable vendor IDAU attribution callback (RA8EMU-1343); null uses
+    /// Pluggable vendor IDAU attribution callback; null uses
     /// the RA8 bit-28 + SRAMSABARn/CMSAMON model below.
     custom: ?Callback = null,
     /// The SRAMSABARn words. With none, SRAM follows the bit-28 rule alone.
     sram: ?*const cpscu_sram.Unit = null,
     banks: *const [cpscu_sram.bank_count]Bank = &ra8d2_banks,
     /// Bytes of Secure code MRAM from CMSAMON.CMS (cmsBytes). Null leaves
-    /// code to the bit-28 rule, the emulator default (RA8EMU-389).
+    /// code to the bit-28 rule, the emulator default.
     code_secure: ?u32 = null,
 
     /// The map for one part: RA8P1 banks when `ra8p1`, RA8D2 otherwise.
@@ -115,7 +115,7 @@ pub const Map = struct {
     }
 
     /// Figure 51.5's attribute per region: only Secure code (1) and SRAM (3)
-    /// may become callable, peripherals (5) stay Secure (RA8EMU-417), and
+    /// may become callable, peripherals (5) stay Secure, and
     /// everything from 0x5000_0000 up to the exempt space is Non-secure.
     fn stateOf(self: Map, address: u32, region: u8) sau_attr.State {
         return switch (region) {
@@ -134,7 +134,7 @@ pub const Map = struct {
     }
 
     /// The Non-secure code alias below the CMSAMON boundary is Secure code
-    /// MRAM (HUM Table 51.1, RA8EMU-389). With no boundary set it follows
+    /// MRAM (HUM Table 51.1). With no boundary set it follows
     /// the bit-28 rule alone.
     fn codeState(self: Map, address: u32) sau_attr.State {
         const bytes = self.code_secure orelse return .non_secure;

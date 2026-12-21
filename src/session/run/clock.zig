@@ -63,25 +63,25 @@ pub const Clock = struct {
     memory: Guest,
     board: *Board,
     timebase: *clocks.Clocks,
-    /// The run's pacing and soak (RA8EMU-1047), or null for a bare run.
+    /// The run's pacing and soak, or null for a bare run.
     policy: ?*RunPolicy = null,
-    /// CPU0's Non-secure SysTick (RA8EMU-449). Only its timer is charged:
+    /// CPU0's Non-secure SysTick. Only its timer is charged:
     /// DWT_CYCCNT and the run's own count belong to `timebase`.
     ns_timebase: clocks.Clocks = .{ .words = systick_bank.non_secure_words },
-    /// CPU1 on its Zig core under --cpu zig --cpu1, or null (RA8EMU-234).
+    /// CPU1 on its Zig core under --cpu zig --cpu1, or null.
     cpu1: ?*second_core.zig.run.Driver = null,
-    /// The `--stop-sym` counter, read at each boundary (RA8EMU-603).
+    /// The `--stop-sym` counter, read at each boundary.
     stop: ?*Stop = null,
     /// The `--break-sym` arrival, which ends the run once met.
     point: ?*break_sym.Break = null,
     /// The `--ms` window, which ends the run once modelled time runs out.
     timed: ?*Deadline = null,
     undefined_sites: ?*undefined_sites.Found = null,
-    /// The BusFaults a `--bus-errors` run raised (RA8EMU-641).
+    /// The BusFaults a `--bus-errors` run raised.
     bus_tally: bus_fault.Tally = .{},
-    /// `--idle-skip`: a sleeping CPU0 runs straight to the next edge (RA8EMU-185).
+    /// `--idle-skip`: a sleeping CPU0 runs straight to the next edge.
     idle_skip: bool = false,
-    /// `--save-state` / `--load-state` (RA8EMU-696): zig_snapshot.zig.
+    /// `--save-state` / `--load-state`: zig_snapshot.zig.
     state: state_options.Options = .{},
     /// Identity of the loaded ELF, fixed before executing or restoring.
     image_identity: ?[16]u8 = null,
@@ -126,7 +126,7 @@ pub const Clock = struct {
     /// wrap, turn or match. CPU1 shares each boundary, so a run with
     /// it keeps the normal width, as does a board with a block mid-work.
     /// The first edge at or inside `normal` settles it, so the rest are not
-    /// looked up: a ticking image's stretch already ends at the tick (RA8EMU-730).
+    /// looked up: a ticking image's stretch already ends at the tick.
     pub fn asleepWidth(self: *Clock, normal: u32) u32 {
         if (self.cpu1 != null or !quiet_due.quietUntilDue(self.board)) return normal;
         var edges: [5]u64 = undefined;
@@ -162,7 +162,7 @@ pub const Clock = struct {
     }
 
     /// Note a fault the core latched, or a watched canary or guard word that
-    /// changed (RA8EMU-619), as the soak's event, when it is armed and has
+    /// changed, as the soak's event, when it is armed and has
     /// none yet. Also asked once after the run, for a core that stopped
     /// inside a stretch and never reached its boundary.
     pub fn soakFaults(self: *Clock) void {

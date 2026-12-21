@@ -1,5 +1,5 @@
 //! Which word of the PPB an SCS access from the Zig core lands on, by the
-//! Security state of the core making it (RA8EMU-272).
+//! Security state of the core making it.
 //!
 //! The rules are src/chip/periph/scs_alias.zig (which bank the access names) and
 //! src/chip/periph/scb/bank.zig (where that bank's copy lives). Secure code on
@@ -8,11 +8,11 @@
 //! Non-secure copy, and on the alias window reads zero and writes nothing.
 //!
 //! A register banked bit by bit, or one the bank table does not list yet,
-//! keeps the address it was given. `Split` (RA8EMU-365, RA8EMU-415) says
+//! keeps the address it was given. `Split` says
 //! where its two halves live: the normal word holds the shared bits and the
 //! Secure copy of the banked ones, and the Non-secure copy of the banked
 //! bits sits at the same word + scs_alias.offset, where wholly banked words
-//! already keep theirs. `wired` (RA8EMU-419) hands the bus the split for
+//! already keep theirs. `wired` hands the bus the split for
 //! the registers wired so far.
 
 const std = @import("std");
@@ -120,8 +120,8 @@ pub fn split(target: alias.Target, systicks: scb_bank.SysTicks) ?Split {
     };
 }
 
-/// AIRCR, SCR, CCR and SHPR1 (RA8EMU-419), ICSR and SHPR3 (RA8EMU-439), then
-/// SHCSR (RA8EMU-441), then CFSR (RA8EMU-444): the bit-by-bit registers
+/// AIRCR, SCR, CCR and SHPR1, ICSR and SHPR3, then
+/// SHCSR, then CFSR: the bit-by-bit registers
 /// wired through the split.
 const wired_words = [_]u32{ 0xE000_ED0C, 0xE000_ED10, 0xE000_ED14, 0xE000_ED18, icsr, shpr3, shcsr, cfsr };
 
@@ -208,7 +208,7 @@ test "a bit-by-bit register and anything outside the SCS keep their address" {
     try std.testing.expect(scs_route.wired(&ns, aircr) != null);
     try std.testing.expect(scs_route.wired(null, aircr) == null);
     // With a SysTick per Security state, ICSR, SHPR3 and SHCSR bank its bits
-    // too (RA8EMU-154).
+    // too.
     try std.testing.expectEqual(@as(u32, 0x1E00_0000), scs_route.wired(&ns, test_icsr).?.mask);
     try std.testing.expectEqual(@as(u32, 0xFFFF_0000), scs_route.wired(&ns, 0xE000_ED20).?.mask);
     try std.testing.expectEqual(@as(u32, 0x0025_BC8D), scs_route.wired(&ns, 0xE000_ED24).?.mask);

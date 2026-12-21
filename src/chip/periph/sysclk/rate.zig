@@ -5,10 +5,9 @@
 //! (CPUCLK0 bits 3:0, CPUCLK1 bits 7:4; HUM R01UH1065EJ0130 9.2.3). A PLL
 //! source is its own input / PLIDIV x PLLMUL / PLODIVP.
 //!
-//! Only frequencies the firmware tree states are used:
-//!   MOCO 8 MHz and HOCO 20 MHz   ra8_cgc.h lines 11, 13 and 53
-//!   main XTAL 24 MHz             ra8_cgc.h line 204, and the EK-RA8D2
-//!                                quickstart PLLCCR 0xFA02 / PLLCCR2 0x451
+//! Reference board frequencies:
+//!   MOCO 8 MHz, HOCO 20 MHz
+//!   main XTAL 24 MHz (EK-RA8D2 quickstart PLLCCR 0xFA02 / PLLCCR2 0x451
 //!                                (24 / 3 x 250 / 2 = 1 GHz, pll.zig)
 //! LOCO and the sub-clock have no frequency there, so they answer null, as
 //! does a prohibited divider or PLL code. Null means "rate unknown": a

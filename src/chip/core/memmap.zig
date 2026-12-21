@@ -125,8 +125,8 @@ pub const alias_of = [_]View{
 };
 
 /// The Cortex-M Private Peripheral Bus: SCB, NVIC, SysTick, MPU, SAU and the
-/// debug block. The C emulator maps this as plain RAM rather than callback
-/// MMIO, so a write lands and a read gives it back. Several of the registers
+/// debug block, mapped as plain RAM so written values (VTOR, SHPRn,
+/// MPU_RBAR/RLAR) read back directly. Several of the registers
 /// the firmware touches (VTOR, SHPRn, MPU_RBAR/RLAR) are read back by the very
 /// code that wrote them, and that is the behaviour plain RAM gives for free.
 pub const ppb_base: u32 = 0xE000_0000;

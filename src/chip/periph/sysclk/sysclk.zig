@@ -23,7 +23,7 @@
 //! can say it happened.
 //!
 //! The firmware is careful here and that is exactly why the gate matters.
-//! internal_cgc_init_protected (ra8_cgc.c:688) runs the whole bring-up inside
+//! Clock bring-up runs inside
 //! RA8_PROTECTED_WRITE(k_ra8_prcr_unlock_cgc), and its last two steps are
 //! internal_program_dividers (both divider words) then SCKSCR = PLL1 at line
 //! 722; ra8_cgc_use_hoco wraps its lone SCKSCR store at line 773; and
@@ -44,7 +44,7 @@
 //! tree, so nothing here claims one: both answer zero until firmware programmes
 //! them, and the report stays silent about a tree that was never written. That
 //! zero is the model's starting point, not a claim about silicon. SCKSCR is
-//! different and is cited: ra8_cgc.h lines 241 and 380 both record that the
+//! different:
 //! reset value "reads as 0 (... = HOCO ~20 MHz)", so CKSEL starts at HOCO.
 //!
 //! NO FREQUENCY IS DERIVED. The dividers are decoded to ratios for the report
@@ -115,8 +115,7 @@ pub const Source = enum(u3) {
     }
 
     /// Whether running the tree on this source lifts CPUCLK0 far enough for
-    /// the core voltage range to matter. ra8_cgc.c's step 2 exists for the
-    /// PLL bring-up and for nothing else, so only a PLL answers true; see
+    /// the core voltage range to matter. Only a PLL source answers true; see
     /// voltage_hazard.zig.
     pub fn liftsCore(self: Source) bool {
         return switch (self) {

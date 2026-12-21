@@ -1,33 +1,8 @@
-//! The 32.768 kHz sub-clock crystal oscillator: SOSCCR, which stops and
-//! starts it, and SOMCR, which picks the drive strength feeding the crystal.
+//! 32.768 kHz sub-clock registers behind PRCR.PRC0: SOSCCR and SOMCR.
 //!
-//! Neither register was in the model before. Both fell through to plain
-//! backing store, which got two things wrong at once. SOSCCR came up reading
-//! zero, so firmware that asked whether the sub-clock was running before it
-//! had started one was told yes; the reset value is 1, stopped
-//! (ra8_system_regs.h, "Reset value is 1 (stopped)", HUM Ch 9.2.14 p 339).
-//! And SOMCR took a store at any time, which silicon does not allow.
-//!
-//! THE ORDERING RULE. SOMCR must be written while SOSCCR.SOSTP is 1, that is
-//! while the oscillator is stopped (HUM Ch 9.2.29 p 351, recorded in
-//! ra8_system_regs.h:160 in those words). ra8_rtc.c's
-//! internal_start_count_source writes the pair in exactly that order and says
-//! why in its own comment: "set the crystal drive (standard, SOSEL =
-//! resonator) while SOSTP is still 1", then SOSTP = 0 to start the crystal,
-//! then wait t_SUBOSCWT. A drive change made while the crystal swings does
-//! not take on the part, so a model that takes it hands firmware a drive
-//! setting the hardware never adopted.
-//!
-//! BOTH SIT BEHIND PRC0, the same group as the rest of the clock generation
-//! circuit: ra8_rtc.c makes both writes inside
-//! RA8_PROTECTED_WRITE(k_ra8_prcr_unlock_cgc).
-//!
-//! WHAT THIS DOES NOT DO. No stabilization time is modelled, and the
-//! sub-clock raises no OSCSF flag, because it has none: OSCSF carries HOCO,
-//! the main oscillator and the two PLLs, and the sub-clock is not among them.
-//! Starting it here is immediate, so t_SUBOSCWT is a wait firmware takes and
-//! the model does not enforce. No rate is derived either; nothing downstream
-//! counts on 32.768 kHz yet.
+//! SOSCCR resets to 1 (stopped, HUM Ch 9.2.14 p 339). SOMCR drive strength may
+//! only be written while SOSCCR.SOSTP = 1 (HUM Ch 9.2.29 p 351); writes while
+//! running are dropped. No stabilization time or OSCSF flag is modelled.
 const std = @import("std");
 
 const periph = @import("registry.zig");
@@ -206,7 +181,7 @@ const Fixture = struct {
         self.unit.write(subclock.win_base + subclock.regs.sosccr, 1, value);
     }
 
-    /// What ra8_rtc.c's internal_start_count_source writes, in its own order.
+    /// Standard sub-clock start order: set drive strength while stopped, then clear SOSTP.
     fn startSubClock(self: *Fixture) void {
         self.storeMode(@backingInt(subclock.Drive.standard));
         self.storeControl(0);

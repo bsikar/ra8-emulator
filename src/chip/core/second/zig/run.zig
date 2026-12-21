@@ -1,8 +1,8 @@
-//! CPU1's half of a --cpu zig run (RA8EMU-234). CPU0 runs on its own store,
+//! CPU1's half of a --cpu zig run. CPU0 runs on its own store,
 //! so CPU1 gets a store of its own that borrows CPU0's shared SRAM, and no
-//! engine is opened for it (RA8EMU-588); its `Second` only carries its run
-//! state and units. The engine arm is gone (RA8EMU-607). The Zig half reads
-//! and writes only through CPU1's memory.Guest (RA8EMU-535). The
+//! engine is opened for it; its `Second` only carries its run
+//! state and units. The engine arm is gone. The Zig half reads
+//! and writes only through CPU1's memory.Guest. The
 //! instructions themselves run on CPU1's Zig core
 //! (src/chip/core/second/zig/zig.zig), which takes one turn per CPU0 round. Turns
 //! are sized by CPUCLK1 against CPUCLK0 (src/chip/core/rate.zig). CPU1's own timebase (its SysTick) advances by what it
@@ -33,20 +33,20 @@ pub const Turn = struct {
 pub const Driver = struct {
     second: second_core.Second,
     core: SecondZig,
-    /// CPU1's Non-secure SysTick (RA8EMU-449); `second.state.timebase` is its
+    /// CPU1's Non-secure SysTick; `second.state.timebase` is its
     /// Secure one and keeps DWT_CYCCNT.
     ns_timebase: clocks.Clocks,
-    /// CPU1's own store; `second`'s engine is never opened (RA8EMU-588).
+    /// CPU1's own store; `second`'s engine is never opened.
     /// Null only once `close` has dropped it.
     store: ?Store,
     /// The board wiring CPU1's store is handed to, so INTSELR events reach
-    /// CPU1's NVIC and DTC1 (RA8EMU-614). Null before `open` and after
+    /// CPU1's NVIC and DTC1. Null before `open` and after
     /// `close`.
     wiring: ?Wiring,
     /// Fractional CPU1 cycles carried between fixed-cadence rounds.
     cycle_remainder: u64 = 0,
     /// CPU1 cycles charged by the last round, for the shared 1 ns wall clock
-    /// (RA8EMU-643).
+    ///.
     last_ran: u64 = 0,
     turn_state: Turn = .{},
 

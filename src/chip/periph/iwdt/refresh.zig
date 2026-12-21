@@ -1,7 +1,6 @@
 //! The IWDT refresh protocol: two bytes, in order, or nothing happens.
 //!
-//! IWDTRR is not a value register. HUM Ch 28.2.1 p 1273 (quoted in
-//! ra8-firmware `libs/ra8_hal/inc/ra8_iwdt_regs.h`) gives the counter one way
+//! IWDTRR is not a value register. HUM Ch 28.2.1 p 1273 gives the counter one way
 //! to reload: a write of 0x00 followed by a write of 0xFF. The header states
 //! the failure outright, "A SINGLE write to IWDTRR does NOT refresh the
 //! counter; both bytes are required, in order", and silicon drops anything

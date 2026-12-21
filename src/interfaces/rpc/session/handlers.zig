@@ -1,4 +1,4 @@
-//! Session RPC handlers and per-connection resources (RA8EMU-735).
+//! Session RPC handlers and per-connection resources.
 const std = @import("std");
 
 const api = @import("ra8_session").api;
@@ -27,7 +27,7 @@ const target_progress = @import("../target_progress.zig");
 const transport_mod = @import("ra8_session").transport;
 const workspace_watch = @import("../workspace_watch.zig");
 
-/// The refusal codes live with the wire (RA8EMU-998): both ends agree on them.
+/// The refusal codes live with the wire: both ends agree on them.
 pub const app_codes = proto.app_codes;
 pub const coverage = coverage_handlers;
 pub const Coverage = coverage_handlers.Coverage;
@@ -41,23 +41,23 @@ pub const Camera = struct {
     setFn: *const fn (*anyopaque, source_spec.Spec) anyerror!void,
 };
 
-/// Writes a core's memory map (RA8EMU-794): core index, JSON or text.
+/// Writes a core's memory map: core index, JSON or text.
 pub const Mapping = struct {
     context: *anyopaque,
     mapFn: *const fn (*anyopaque, usize, bool, []u8) anyerror![]const u8,
-    /// A core's last loaded image's main stack reservation (RA8EMU-816).
+    /// A core's last loaded image's main stack reservation.
     stackFn: ?*const fn (*anyopaque, usize) ?region_map.Stack = null,
-    /// A core's last loaded image, for backtrace names (RA8EMU-1125).
+    /// A core's last loaded image, for backtrace names.
     imageFn: ?*const fn (*anyopaque, usize) ?session_symbols.Image = null,
 };
 
-/// Writes peripheral blocks or one block's registers (RA8EMU-818).
+/// Writes peripheral blocks or one block's registers.
 pub const Peripherals = struct {
     context: *anyopaque,
     listFn: *const fn (*anyopaque, usize, []const u8, bool, []u8) anyerror![]const u8,
 };
 
-/// Folds stacks; error.NothingSampled on an empty window/thread (RA8EMU-833).
+/// Folds stacks; error.NothingSampled on an empty window/thread.
 pub const Folding = struct {
     context: *anyopaque,
     foldFn: *const fn (*anyopaque, usize, ?u32, u64, u64, []u8) anyerror![]const u8,
@@ -79,7 +79,7 @@ pub const Listing = struct {
     listFn: *const fn (*anyopaque, []u8) anyerror![]const u8,
 };
 
-/// Turns RTOS tracing on (RA8EMU-832); reads names from TX_THREAD.
+/// Turns RTOS tracing on; reads names from TX_THREAD.
 pub const TraceOn = struct {
     context: *anyopaque,
     onFn: *const fn (*anyopaque) bool,
@@ -90,10 +90,10 @@ pub const ThreadNames = struct {
     nameFn: *const fn (*anyopaque, usize, u32, []u8) ?[]const u8,
 };
 
-/// The dirty rectangle an lcd_dirty feed holds between sends (RA8EMU-822).
+/// The dirty rectangle an lcd_dirty feed holds between sends.
 pub const LcdDue = struct { rect: api.Event.Rect, virtual_ns: u64 };
 
-/// The host clock for the lcd_dirty rate (RA8EMU-822).
+/// The host clock for the lcd_dirty rate.
 pub const HostClock = struct {
     context: *anyopaque,
     nowFn: *const fn (*anyopaque) u64,
@@ -131,28 +131,28 @@ pub const Context = struct {
     uart_feed: ?usize = null,
     /// The event-stream queue panel refreshes are read from for lcd_dirty.
     lcd_feed: ?usize = null,
-    /// Each core's lcd_dirty fps (RA8EMU-822); zero is every frame.
+    /// Each core's lcd_dirty fps; zero is every frame.
     lcd_rate: [2]u16 = .{ 0, 0 },
-    /// The dirty rectangle a rate-limited lcd_dirty subscriber holds between sends (RA8EMU-822).
+    /// The dirty rectangle a rate-limited lcd_dirty subscriber holds between sends.
     lcd_pending: [2]?LcdDue = .{ null, null },
-    /// Host time of the last lcd_dirty send per core (RA8EMU-822).
+    /// Host time of the last lcd_dirty send per core.
     lcd_last_ns: [2]u64 = .{ 0, 0 },
-    /// Captures skipped while no lcd_dirty subscriber was due (RA8EMU-822).
+    /// Captures skipped while no lcd_dirty subscriber was due.
     lcd_holds: u32 = 0,
     /// The host clock for the lcd_dirty rate; none means every pass.
     host_clock: ?HostClock = null,
-    /// The event-stream queue read for the session topic (RA8EMU-942).
+    /// The event-stream queue read for the session topic.
     session_feed: ?usize = null,
-    /// The event-stream queue read for the trace topic (RA8EMU-832).
+    /// The event-stream queue read for the trace topic.
     trace_feed: ?usize = null,
-    chunks: load_chunks.Assembler = .{}, // in-flight chunked load (RA8EMU-1174)
-    target_flash: target_progress.State = .{}, // hardware flash chunks + stage ring (RA8EMU-1252)
+    chunks: load_chunks.Assembler = .{}, // in-flight chunked load
+    target_flash: target_progress.State = .{}, // hardware flash chunks + stage ring
     /// Owns captured panel frames; null, or no display, refuses lcd_dirty.
     gpa: ?std.mem.Allocator = null,
     /// The run file's snapshot and restore, when the server has one.
     state: ?session_lib.board.state.Hook = null,
     listing: ?Listing = null, // fitted parts; null refuses list_parts
-    board_profile: ?*const board_lib.profile.Profile = null, // board_parts (RA8EMU-1152)
+    board_profile: ?*const board_lib.profile.Profile = null, // board_parts
     camera: ?Camera = null, // camera source; null refuses set_camera_source
     /// Writes the memory map for `map`; null refuses it.
     mapping: ?Mapping = null,
@@ -162,7 +162,7 @@ pub const Context = struct {
     folding: ?Folding = null,
     profile_toggle: ?ProfileToggle = null,
     clock: ?session_rtc.Clock = null, // rtc counters; null refuses `rtc`
-    /// Loaded ThreadX modules' symbols, asked before the image's (RA8EMU-1141).
+    /// Loaded ThreadX modules' symbols, asked before the image's.
     modules: ?*session_lib.txm.debug.Table = null,
     /// Turns RTOS tracing on when a client first wants the trace topic.
     trace_on: ?TraceOn = null,
@@ -172,9 +172,9 @@ pub const Context = struct {
     transport: ?*transport_mod.Transport = null,
     /// The wall the transport's blocking finish reads against.
     wall: ?transport_mod.Wall = null,
-    /// Dedicated execution worker owning continuous `plane.pump` slices (`RA8EMU-1238`).
+    /// Dedicated execution worker owning continuous `plane.pump` slices.
     worker: ?*served_worker.Worker = null,
-    /// True when this host pumps between frames, so advances queue (RA8EMU-1196).
+    /// True when this host pumps between frames, so advances queue.
     transport_async: bool = false,
     /// This connection's queued advance; null once ended or preempted.
     advance_ticket: ?transport_mod.Ticket = null,
@@ -318,7 +318,7 @@ pub fn clearBreakpoint(context: *Context, args: proto.PointId) Ack {
     return ack;
 }
 
-/// `break NAME` resolves modules before the image, waiting if unknown (RA8EMU-1141).
+/// `break NAME` resolves modules before the image, waiting if unknown.
 pub fn setBreakpointNamed(context: *Context, args: proto.NamedBreak) rpc.Outcome(proto.NamedPoint) {
     const which = core(args.core);
     if (cores.absent(context.session.?, which)) return .{ .err = code(app_codes.no_core) };

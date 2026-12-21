@@ -1,67 +1,16 @@
-//! CAN-FD: the two controllers, the mode state machine a driver waits on,
-//! and the difference between a frame that was transmitted and one that was
-//! received.
+//! CAN-FD controllers: CANFD0 at 0x4038_0000, CANFD1 at 0x4038_2000 (0x1920 span).
 //!
-//! CANFD0 sits at 0x4038_0000 and CANFD1 at 0x4038_2000, each a 0x1920-byte
-//! channel window (ra8_canfd_regs.h, FSP R_CANFD_Type). There is no bus and
-//! no other node here, so what a headless run can observe is the internal
-//! loopback the `canfd_loopback` and `canfd_filter` examples drive: out of
-//! reset mode, program the filter, write a frame into TX message buffer 0,
-//! assert CFDTMC[0].TMTR, then poll RX FIFO 0 and read the frame back.
+//! Internal loopback only (no external bus). Both global and channel state
+//! machines reset into reset mode; TX via CFDTMC[0].TMTR requires operation
+//! mode or is refused and counted. RX FIFO 0 queues frames oldest-first (full
+//! drops are counted; empty CFDRFPCTR pops are refused and counted, reading 0
+//! once drained).
 //!
-//! Ported from board_periph_canfd.c on dev, with five things that model does
-//! not do.
-//!
-//! THE PART COMES UP IN RESET MODE. dev powers every register up at zero, and
-//! zero in CFDGSTS reads as operation mode, so an image that never programmed
-//! the state machine transmits there and would sit in global reset on
-//! silicon. Here both machines power up in reset, which is also what the
-//! driver's first poll is waiting to see.
-//!
-//! A TRANSMIT NEEDS AN OPERATING CHANNEL. dev copies the TX buffer into the
-//! receive stage on any TMTR whatever the two mode registers say. Here a
-//! request made while either machine is out of operation mode moves nothing:
-//! it is refused and counted, so the run says the channel was never started.
-//!
-//! THE RECEIVE SIDE IS A FIFO. dev keeps one stage and overwrites it, so a
-//! second frame delivered before the firmware reads silently replaces the
-//! first and the reader never learns it missed one. Here the stages queue,
-//! oldest first, and a delivery with no stage free is counted as lost.
-//!
-//! A POP TAKES A FRAME THAT WAS THERE. dev's CFDRFPCTR write sets RFEMP and
-//! drops RFIF whatever the FIFO holds, so a pop with nothing queued reports
-//! an empty FIFO the firmware never drained, and the window keeps answering
-//! with the frame it last held. Here a pop of an empty FIFO is refused and
-//! counted, and the window reads zero once the last frame has been taken.
-//!
-//! STATUS IS WHAT THE CONTROLLER RAISED. dev drops every store into the flat
-//! register array, so firmware can write CFDRFSTS itself and read back a
-//! frame that never arrived. Refused and counted here, the SRAMESR / CETCR /
-//! INTS pattern, and narrow writes keep the bytes they do not name, which
-//! dev's reg[off / 4] = value wipes.
-//!
-//! AN ERROR FLAG IS THE CONTROLLER'S TO RAISE. CFDCnERFL was not interpreted
-//! at all, so it fell into the flat shadow and read back whatever was last
-//! written at it. The flags are write-ZERO-to-clear, so a driver that acks
-//! them the way most CAN parts want, by writing ones, SET all fifteen here,
-//! and the driver's own clear writes the inverse of its mask so the rest
-//! survived their own acknowledgement. The dispatch then hands that word to
-//! the application as errors that never happened. The rule and its evidence
-//! live in src/chip/periph/canfd/error_flags.zig.
-//!
-//! A MODE WRITE LANDS ON NOTHING WHILE THE MACHINE IS ASLEEP. Neither model
-//! knew the sleep request beside the mode field, so a driver that leaves it
-//! set reached operation mode here and hangs on silicon. The rule and its
-//! evidence live in src/chip/periph/canfd/sleep.zig.
-//!
-//! KEPT FROM DEV DELIBERATELY: the acceptance filter and its open-when-empty
-//! rule, so an image that programs no CFDGAFL entry keeps receiving
-//! everything, and a programmed entry drops the identifier it does not match.
-//!
-//! NOT MODELLED, AND NOT GUESSED: bit timing and the rate registers, the
-//! other RX FIFOs and the receive buffers, TX queues and history, error
-//! counters and the bus-off machine, and every interrupt besides the
-//! RX-FIFO one. The rest of the window is shadowed, and never read.
+//! Status registers reject direct writes, narrow stores merge byte lanes,
+//! CFDCnERFL uses write-0-to-clear (`error_flags.zig`), and mode transitions
+//! are ignored while asleep (`sleep.zig`). Acceptance filter passes all frames
+//! when CFDGAFL is empty. Bit timing, other FIFOs/TX queues, error counters,
+//! and non-RX-FIFO interrupts are not modelled.
 const std = @import("std");
 
 const errors = @import("error_flags.zig");
@@ -76,22 +25,22 @@ pub const tx_status = @import("tx_status.zig");
 /// The geometry, the offsets and the field masks, split into
 /// regs.zig and reached through the block the way the other parts of
 /// it are.
-pub const unit0_base = regs.unit0_base;
-pub const unit1_base = regs.unit1_base;
+const unit0_base = regs.unit0_base;
+const unit1_base = regs.unit1_base;
 pub const win_span = regs.win_span;
-pub const unit_count = regs.unit_count;
+const unit_count = regs.unit_count;
 pub const off_cnctr = regs.off_cnctr;
 pub const off_cnsts = regs.off_cnsts;
 pub const off_gctr = regs.off_gctr;
 pub const off_gsts = regs.off_gsts;
-pub const off_rfsts0 = regs.off_rfsts0;
-pub const off_rfpctr0 = regs.off_rfpctr0;
-pub const off_tmc0 = regs.off_tmc0;
+const off_rfsts0 = regs.off_rfsts0;
+const off_rfpctr0 = regs.off_rfpctr0;
+const off_tmc0 = regs.off_tmc0;
 pub const off_tmsts0 = regs.off_tmsts0;
-pub const off_afl = regs.off_afl;
-pub const off_rf0 = regs.off_rf0;
-pub const off_tm0 = regs.off_tm0;
-pub const afl = regs.afl;
+const off_afl = regs.off_afl;
+const off_rf0 = regs.off_rf0;
+const off_tm0 = regs.off_tm0;
+const afl = regs.afl;
 pub const field = regs.field;
 pub const event = regs.event;
 pub const Due = regs.Due;
@@ -100,9 +49,6 @@ pub const Mode = regs.Mode;
 /// The error-flag rule, reached as `canfd.error_flags` the way the other
 /// split parts of this block are reached through it.
 pub const error_flags = errors;
-
-/// The CFDRFSTS rule, reached the same way.
-pub const rx_flags = rx.status;
 
 const part = lanes.part;
 const merge = lanes.merge;

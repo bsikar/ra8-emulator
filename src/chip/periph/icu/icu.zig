@@ -208,7 +208,7 @@ pub const Icu = struct {
 
     /// IR is WRITE-ZERO-to-clear: a written 0 takes the latched flag down and
     /// a written 1 leaves it standing. Every other bit takes the written
-    /// value. This is the polarity dev had inverted (its issue #170): a driver
+    /// value (active-low/high polarity per HUM): a driver
     /// that ORs a 1 into IR to "clear" it clears nothing on silicon, and the
     /// re-pend above then re-enters the handler forever, which is the storm
     /// the bench hit while the emulator ran the same image clean.

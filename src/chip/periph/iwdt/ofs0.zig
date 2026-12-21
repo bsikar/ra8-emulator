@@ -5,7 +5,7 @@
 //! is the stopped selection (ra8_iwdt_regs.h, ra8_iwdt_ofs0_layout_t). A
 //! blank part reads 0xFFFFFFFF there, so an image that leaves
 //! BSP_CFG_OPTION_SETTING_OFS0 at its in-tree erased default
-//! (libs/ra8_hal/src/ra8_ofs.c) gets an IWDT that never counts, however
+//! gets an IWDT that never counts, however
 //! often it refreshes. Only the start bit is read here; the period, window
 //! and NMI-versus-reset fields stay unmodelled, the same as in iwdt.zig.
 const std = @import("std");

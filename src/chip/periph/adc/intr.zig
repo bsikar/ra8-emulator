@@ -9,7 +9,7 @@
 //!
 //! That is not a corner: the in-tree driver writes ADINTCR = 0 in
 //! `ra8_adc_init`, again in `ra8_adc_init_configured`, and again in
-//! `ra8_adc_deinit` (libs/ra8_hal/src/adc.c), so every polling image the HAL
+//! `ra8_adc_deinit`, so every polling image the HAL
 //! brings up runs with scan-end interrupts off. A model that raises the
 //! event anyway hands those images an interrupt silicon never gives them,
 //! and an image that links the event and polls IELSR.IR sees a flag latch

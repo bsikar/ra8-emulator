@@ -1,61 +1,13 @@
-//! PDM-IF: the digital MEMS microphone port, and the FIFO that decides
-//! whether a sample a capture loop reads was ever produced.
+//! PDM-IF digital microphone port at 0x4025_6000 (common + 3 channel banks).
 //!
-//! The single PDM-IF block sits at 0x4025_6000 with a common bank and three
-//! channel banks above it (ra8_pdm_regs.h). A driver starts a channel with a
-//! bit in PDCSTRTR, arms the read port with PDDRCR.DATRE, polls PDDSR.NUM for
-//! the number of samples waiting, drains that many 20-bit words out of PDDRR,
-//! and stops the channel by writing PDCSTPTR and spinning on PDCSR until the
-//! run bit clears. There is no microphone behind this model and no PDM clock,
-//! so the sample values are a synthetic tone: the port is a run-headless
-//! enabler, not a claim about an analog input.
+//! Each channel requires both start (PDCSTRTR) and read-enable (PDDRCR.DATRE)
+//! before producing synthetic samples (triangle + LCG dither) into a finite
+//! FIFO at board chunk boundaries. PDDSR.NUM tracks occupancy; empty reads and
+//! full writes are counted. PDCSR is computed read-only (writes refused),
+//! trigger registers read 0, narrow writes merge, and narrow PDDRR reads slice
+//! the 20-bit sample per lane while consuming one sample per access.
 //!
-//! Ported from board_periph_pdm.c on dev, with three things that model does
-//! not do.
-//!
-//! THE FIFO IS FINITE AND HAS TO FILL. dev pins PDDSR.NUM at the full depth
-//! for as long as a channel is live, so the FIFO never empties and PDDRR
-//! manufactures a fresh sample on every read. A capture loop can then ask for
-//! any number of samples and always get them, which is the one thing a
-//! microphone run is worth checking: an image that drains faster than the mic
-//! produces should starve. Here samples are produced at the board's chunk
-//! boundary, NUM is the level the FIFO actually holds, a read past it is
-//! refused and counted, and production into a full FIFO is an overrun and
-//! counted too.
-//!
-//! PDCSR IS STATUS AND THE TRIGGERS ARE TRIGGERS. dev drops every store in
-//! the window into a flat shadow array, so PDCSR takes a write its own read
-//! path then ignores, and PDCSTRTR reads back whatever bit pattern was last
-//! written to it as if that were run state. Here PDCSR is computed on read
-//! and refuses a store, and the two trigger registers read zero: the run
-//! state is in PDCSR, which is where the stop path already looks for it.
-//!
-//! A NARROW WRITE KEEPS THE BYTES IT DOES NOT NAME. dev stores the whole
-//! 32-bit value into the addressed word, so a byte store to PDDRCR.DATRE
-//! wipes the bytes above it, and a byte store one past a register lands on
-//! the register itself. Here narrow accesses merge.
-//!
-//! A NARROW READ OF THE DATA PORT IS THE LANES IT NAMES. PDDRR carries one
-//! 20-bit sample, so bits 31:20 are zero, the top halfword is bits 19:16 and
-//! the top byte is nothing at all. A read of the port served the sample's
-//! LOW bits whatever lane it named, so a capture loop taking the sample in
-//! two halfword reads was handed the low half twice and bits 19:16 were
-//! unreachable. The read is now cut to the lanes the access names, the way
-//! `lanes.zig` states the rule for the rest of the tree. The take itself is
-//! per access and stays that way: the port is a FIFO and a read of it is a
-//! read, so a loop that reads it twice has taken two samples.
-//!
-//! KEPT FROM DEV DELIBERATELY: a channel produces nothing until it has BOTH
-//! been started and had its read path enabled, and the tone is dev's own
-//! triangle plus LCG dither with the same constants, so a given channel's
-//! nth sample is the same value it was under the C model.
-//!
-//! NOT MODELLED, AND NOT GUESSED: the sampling-rate, filter and gain
-//! registers, the interrupt and error-status fields, and the receive-format
-//! control. No header for this part is in this tree to say which bits those
-//! are, so only the three fields dev's own masks name are interpreted,
-//! PDDRCR.DATRE, PDDSR.NUM and PDDRR's 20-bit data field. The rest of the
-//! window is shadowed so a read-modify-write survives, and never read.
+//! Filter, gain, rate, error, and format registers are shadowed only.
 
 const std = @import("std");
 

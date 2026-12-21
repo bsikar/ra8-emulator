@@ -7,8 +7,7 @@
 
 const std = @import("std");
 
-/// PLLCCR.PLIDIV[1:0], the input divider (ra8_cgc_regs.h, from the FSP CMSIS
-/// header and bsp_clocks.c). Code is ratio - 1 for the three ratios the part
+/// PLLCCR.PLIDIV[1:0] input divider. Code is ratio - 1 for the three ratios the part
 /// supports; code 3 is not one of them.
 pub fn inputRatio(code: u2) ?u8 {
     return switch (code) {

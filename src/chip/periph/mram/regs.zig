@@ -1,9 +1,5 @@
-//! Where the extra-MRAM controller's registers sit and what their bits mean.
-//! Split out of src/chip/periph/mram/mram.zig so the block file holds the rules and
-//! this one holds the numbers, the way eth/regs.zig sits beside eth.zig.
-//! Offsets are ra8_flash_regs.h's, relative to the MRMS program-mode
-//! sub-window rather than to the MRAM base the header counts from: the
-//! header's k_ra8_mram_off_msaddr = 0x2030 is this file's 0x30.
+//! Extra-MRAM controller register offsets and bitfields (relative to the MRMS
+//! program-mode sub-window; e.g. MSADDR is 0x30 here vs 0x2030 from MRAM base).
 
 /// The MRMS program-mode sub-window (ra8_flash_regs.h). Deliberately narrow:
 /// it covers only the program-mode registers, not the configuration page

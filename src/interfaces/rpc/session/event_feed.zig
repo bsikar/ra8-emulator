@@ -1,7 +1,7 @@
-//! Session events for subscribed clients (RA8EMU-942). The session event
-//! stream (RA8EMU-192) already publishes every load, pause, stop, write,
+//! Session events for subscribed clients. The session event
+//! stream already publishes every load, pause, stop, write,
 //! breakpoint, speed change, scheduled input, fault switch, plug and LED
-//! change (RA8EMU-811); this drains its own queue and sends each kind the wire names as a `session`
+//! change; this drains its own queue and sends each kind the wire names as a `session`
 //! event. Kinds with their own topic (uart, lcd, trace) or no wire name are skipped.
 const std = @import("std");
 
@@ -13,7 +13,7 @@ const ra8_session = @import("ra8_session");
 /// Events read from the stream per pass.
 const batch = 64;
 
-/// Stream kinds the trace topic serves instead of the session topic (RA8EMU-832).
+/// Stream kinds the trace topic serves instead of the session topic.
 const trace_kinds = [_][]const u8{ "rtos_switch", "rtos_idle", "isr_enter", "isr_leave" };
 
 fn onTrace(name: []const u8) bool {
@@ -23,7 +23,7 @@ fn onTrace(name: []const u8) bool {
 
 /// The wire kind of each stream kind, by the stream kind's value; built by
 /// name, so a wire kind with no stream event fails the build. Trace kinds
-/// have wire names but go out on Topic.trace (RA8EMU-832), so they map null.
+/// have wire names but go out on Topic.trace, so they map null.
 const wire_kinds = table: {
     for (@typeInfo(proto.EventKind).@"enum".field_names) |name| {
         if (!onTrace(name) and
@@ -63,7 +63,7 @@ pub fn pump(context: *Context, server: anytype, tx: []u8) !void {
             .{read.dropped},
         );
         for (events[0..read.count]) |event| {
-            if (event.payload == .rtos) continue; // its own trace topic (RA8EMU-832)
+            if (event.payload == .rtos) continue; // its own trace topic
             const kind = wireKind(event.kind) orelse continue;
             const of: proto.Core = @fromBackingInt(@intCast(@backingInt(event.core)));
             if (!context.wants(of, .session)) continue;
@@ -87,7 +87,7 @@ test "stream kinds the wire names map to the same wire kind" {
 test "stream kinds with their own topic or no wire name are skipped" {
     try std.testing.expect(feed.wireKind(.uart_byte) == null);
     try std.testing.expect(feed.wireKind(.lcd_frame) == null);
-    // RTOS kinds carry the trace topic instead (RA8EMU-832).
+    // RTOS kinds carry the trace topic instead.
     try std.testing.expect(feed.wireKind(.rtos_switch) == null);
     try std.testing.expect(feed.wireKind(.rtos_idle) == null);
     try std.testing.expect(feed.wireKind(.isr_enter) == null);

@@ -80,7 +80,7 @@ pub const Channel = struct {
     /// ICDRT written with no transaction open. dev took the byte as an
     /// address and began a transfer nobody asked for.
     no_start: u32 = 0,
-    /// ICDRR read past what the device had to say. dev kept RDRF asserted and
+    /// ICDRR read past available device data.
     /// served zeros, so a driver reading too far got data that looked real.
     overread: u32 = 0,
 

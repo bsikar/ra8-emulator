@@ -1,42 +1,8 @@
-//! The Secure to Non-Secure world switch: BLXNS, performed by hand.
+//! Hooked Secure-to-Non-Secure `BLXNS` transition for flat-address-space runs.
 //!
-//! WHAT THE INSTRUCTION DOES. `BLXNS Rm` is Armv8-M's call into the
-//! Non-Secure world: it branches to the address in Rm (bit 0 clear, which is
-//! what marks the target as Non-Secure rather than Thumb), switches the core
-//! to Non-Secure state, banks the stack pointer over to SP_NS, and leaves
-//! FNC_RETURN in LR so the callee can come back. The RA8D2's secure boot
-//! ends with exactly one of them, in `ra8_tz_secure_boot_jump_ns`, right
-//! after it has written VTOR_NS and set MSP_NS from the Non-Secure vector
-//! table.
-//!
-//! WHY IT IS NOT LEFT TO THE CPU MODEL. An Armv8.0-M CPU model does execute the
-//! instruction: the branch lands, the stack banks, LR comes back 0xFEFFFFFF.
-//! What it cannot do is make the target Non-Secure. Its M33 has an SAU of
-//! its own, reached through the core rather than over the bus, and this
-//! emulator maps the whole PPB as ordinary RAM, so every SAU register the
-//! firmware programs lands in memory and the core's own SAU stays at its
-//! reset state: disabled, which attributes the entire address space as
-//! Secure. The core therefore arrives in Non-Secure state at an address it
-//! considers Secure, and the very first instruction of the Non-Secure reset
-//! handler raises a fault. On the firmware this emulator is built for, that
-//! is `push {r7, lr}` at the Non-Secure reset handler and the run ends
-//! there.
-//!
-//! WHAT IS MODELLED INSTEAD. This emulator has one flat, fully accessible
-//! address space and no Secure and Non-Secure worlds to place an access in
-//! (the same call src/chip/periph/sau/sau.zig records: the map is kept, attribution
-//! is not enforced). In a single domain, entering the Non-Secure world *is*
-//! a branch. So the site is hooked, the branch is performed here, and the
-//! core never executes the BLXNS: it stays in Secure state, where every
-//! address is reachable, and carries on into the Non-Secure image. Nothing
-//! about the firmware's own sequence is skipped or patched.
-//!
-//! WHAT THIS DELIBERATELY DOES NOT DO. Not a step towards real attribution:
-//! there is no state to switch to, so a Non-Secure access that should fault
-//! still will not. And no SG veneer handling: an image whose Non-Secure half
-//! calls back into Secure through a Non-Secure-Callable entry needs the
-//! range check those veneers make to pass in a flat space, which is its own
-//! seam and not this one.
+//! Because the flat PPB does not enforce SAU attribution, `BLXNS` is executed
+//! as a branch staying in Secure state (no stack banking, FNC_RETURN, or SG
+//! veneer checks). Does not model real TrustZone isolation.
 const std = @import("std");
 
 /// The secure boot routine that holds the one BLXNS. Named here rather than
@@ -79,13 +45,7 @@ pub fn decode(halfword: u16) ?u4 {
 /// The offset of the first BLXNS in a stretch of code, or null when it
 /// holds none.
 ///
-/// The walk is halfword by halfword and knows nothing about instruction
-/// boundaries, so in principle it could match the tail halfword of a 32-bit
-/// encoding or a word of a literal pool. It is bounded to one function the
-/// symbol table sized, which issues exactly one BLXNS, and the pattern it
-/// looks for has 0x47 in its high byte: a register-operand branch, not a
-/// value. The first match is the one taken; a second would be a different
-/// function's.
+/// Halfword scan bounded to one symbol-sized function; returns the first 0x47xx BLXNS match.
 fn findBlxns(code: []const u8) ?u32 {
     var offset: usize = 0;
     while (offset + encoding.width <= code.len) : (offset += encoding.width) {

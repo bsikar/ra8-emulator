@@ -26,7 +26,7 @@ fn range(board: *const Board, out: anytype) !void {
 }
 
 /// A PLL select with the high-voltage range still in force is the brown-out
-/// ra8_cgc.c's step 2 exists to avoid. The select landed, so this is the only
+/// voltage-scaling step is meant to avoid. The select landed, so this is the only
 /// place the run can say the order was wrong.
 fn hazard(board: *const Board, out: anytype) !void {
     const watch = &board.brownout;

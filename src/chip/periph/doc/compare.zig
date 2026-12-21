@@ -9,8 +9,7 @@
 //! encoding but "match" collapsed into "mismatch", so a window comparison
 //! latched DOPCF on every value outside `DODIR == DODSR0`, window or not.
 //!
-//! The live consumers are ra8_doc_set_window() and ra8_doc_window_compare() in
-//! libs/ra8_hal/src/ra8_doc.c on zig/dev: set_window writes DOCR with DCSEL 4
+//! Window compare uses DOCR DCSEL 4
 //! or 5, DODSR0 = lower, DODSR1 = upper, and window_compare then writes DODIR
 //! and reads DOPCF back out of DOSR.
 //!

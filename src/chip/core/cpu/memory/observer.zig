@@ -1,25 +1,11 @@
-//! The hook sites a recording run feeds the trail through (RA8EMU-D1).
+//! Per-machine memory mutation hooks for recording runs.
 //!
-//! Two byte hooks and a set of barriers cover every guest-visible mutation
-//! the trail must catch:
+//! - `Store.write` (H1): pre-image + initiator; OSPI defers to Flash hooks (H3).
+//! - `DirectMemory.write` (H2): fast-path pre-image (or disable fast writes).
+//! - Barriers (H5): `Store.wipe`, `Store.attachExternal`, `Store.map`, snapshot load.
 //!
-//!  - `Store.write` (H1): the pre-image from the store's own backing, with
-//!    the initiator that made the write. OSPI-backed writes defer to the
-//!    Flash model's own hooks (H3): a NOR write is not a byte overwrite
-//!    and must not be recorded as one.
-//!  - `DirectMemory.write` (H2): the core's fast path, the same pre-image
-//!    contract. A run may instead disable fast writes while recording.
-//!  - Barriers (H5): `Store.wipe`, `Store.attachExternal`, `Store.map`,
-//!    and a snapshot load's commit. `Extra.deinit` happens inside a wipe
-//!    or teardown, so the wipe barrier covers it.
-//!
-//! The identity of a write is the canonical backing region's base plus the
-//! offset inside it, so the Non-secure aliases and a borrower's shared
-//! regions fold onto the same storage a restore replays into. The
-//! pre-image is valid only during the call; the trail copies it.
-//!
-//! Hooks are per machine: each store holds its own observer, a borrower
-//! store feeds its lender's, and nothing here is global.
+//! Addresses are canonicalized to backing-region base + offset so aliases fold
+//! together. Pre-image slices are valid only for the duration of the callback.
 const Initiator = @import("initiator.zig").Initiator;
 
 /// A byte write about to happen: the storage it lands on, where inside it,

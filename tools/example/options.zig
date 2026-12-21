@@ -1,65 +1,15 @@
-//! Per-image emulator flags for the example table (RA8EMU-84).
+//! Per-image emulator CLI flags for the example table (Click module, FAT card
+//! format/size, USB loop cable, target device, `--ms` dwell, and `--sd-dir`).
 //!
-//! The LSM6DSO and the MAX17048 sit on a Click module, not on the EK-RA8D2,
-//! so the emulator leaves 0x6B and 0x36 silent unless the run passes
-//! `--click`, the same as a bench with no module fitted. The examples written
-//! for that module (battery_monitor_demo, smbus_demo, imu_lsm6dso_demo) NAK
-//! without it, which says nothing about the model, so the table fits the
-//! module for them and only for them.
-//!
-//! import_reader differs from the EPUB demos: it reads a source file that
-//! must already be on the card. Its EIL/matrix harness exports the baked
-//! image as RA8_EMU_IMPORT_READER_IMG, which the example table also consumes.
-//!
-//! The SD card on the SPI line starts blank, like a card fresh out of its
-//! packet, and a firmware that only mounts reports "FAIL mount" on it. The
-//! examples that provision their own files onto an existing FAT volume
-//! (epub_open, epub_toc, tz_secure_only_sd) get a card formatted FAT16, the
-//! filesystem that fits the default 32 MB card (RA8EMU-82). sd_font_render
-//! self-provisions its font onto "any FAT card" but never formats one, so it
-//! gets the same card (RA8EMU-400).
-//!
-//! ra8_io_sd_demo formats the card FAT32 itself before it mounts, and its
-//! formatter gives up without touching the card on anything under 4 GB, so it
-//! gets a blank 4096 MB card, the smallest size it formats (RA8EMU-82).
-//!
-//! tz_nsc_cgc_usb's verdict is its NS host's USB self-loop round count, and
-//! the bench gets there with the loop cable fitted and a boot dwell before
-//! the probe window. The table fits the loop and runs two seconds of target
-//! time: rounds start between 1.0 and 1.5 s and read 358 at 2.0 s
-//! (RA8EMU-289). A caller budget passes --instructions, which wins
-//! over --ms, so that row only reaches its verdict at the table's own budget.
-//!
-//! pagecache mounts with format-if-blank and its README asks for a blank
-//! 64 MB FAT32 card; on the default blank card the mount fails (g_pc_err 3)
-//! and the heartbeat never moves, so it gets that card (RA8EMU-400).
-//!
-//! cpu1_pingpong_ra8p1 is built for the RA8P1, whose map and CPU1 window the
-//! default RA8D2 part does not carry, so it runs on `--device ra8p1`
-//! (RA8EMU-135).
-//!
-//! widget_keyboard_demo brings its GLCDC panel up before the keyboard legs,
-//! and the panel's power-on delays are counted in modelled milliseconds that
-//! the 2M default never reaches: at 200M instructions it still reads only
-//! "boot". A second of target time prints "keyboard widget PASS" on the
-//! README's console-only run (500 ms was the shortest seen to, RA8EMU-400).
-//!
-//! blink_m33_hal and lowpower_holdpage hand LED1 to the M33,
-//! which the M85 releases only after its own low-power set-up; at 10M
-//! instructions no LED has moved. A second of target time shows the M33's
-//! LED1 (RA8EMU-400). gpt_edge_capture_count's liveness word, the GPT
-//! free-run tick its README names, reads 0 at the 2M default and about one
-//! per 5 ms of target time, so it gets 200 ms. ereader_m33's mailbox shows
-//! all three page turns done by 200 ms too. lcd_draw_x and
-//! display_pal_animation get a second so their probes read a painted frame.
-//! lcd_color_cycle gets two: its backdrop is red near 1.0 s, green by 1.6 s
-//! and blue by 2.0 s (RA8EMU-489).
-//! usb_host_file_ops mounts a drive on the HS host jack: a blank FAT12
-//! stick there and two seconds let it finish all nine file steps.
-//! txm_sd_hello_m85 reads a signed module off the SDHI card, so it runs
-//! with `--sd-dir` on the directory beside it named in card_dirs; the
-//! modules corpus copies txm_hello_m33.ra8app there (RA8EMU-158). With no
-//! such directory it runs on the bare card and reports "FAIL open".
+//! Notable overrides:
+//! - `--click`: LSM6DSO/MAX17048 examples (`battery_monitor_demo`, `smbus_demo`, `imu_lsm6dso_demo`).
+//! - `import_reader`: reads baked image path from `RA8_EMU_IMPORT_READER_IMG`.
+//! - FAT16 32 MB: `epub_open`, `epub_toc`, `tz_secure_only_sd`, `sd_font_render`.
+//! - FAT32 blank: `ra8_io_sd_demo` (4096 MB), `pagecache` (64 MB).
+//! - `tz_nsc_cgc_usb`: USB loop cable, 2 s target time (`--instructions` overrides `--ms`).
+//! - `cpu1_pingpong_ra8p1`: `--device ra8p1`.
+//! - Display/M33/USB dwell: 200 ms-2 s so deferred bring-up/frames finish.
+//! - `txm_sd_hello_m85`: `--sd-dir` pointing at signed module directory.
 const std = @import("std");
 
 pub const Extra = struct {
@@ -98,7 +48,7 @@ pub const card_images = [_]CardImage{
 };
 
 /// Images whose ThreadX module apps are staged beside them with --app
-/// (RA8EMU-1140): each file sits in the run directory beside the image,
+///: each file sits in the run directory beside the image,
 /// the way `zig build txm-hello-m33` leaves them in zig-out/arm.
 pub const app_files = [_]AppFiles{
     .{ .image = "txm_sd_hello_m85.elf", .apps = &.{ "txm_hello_m33.ra8app", "txm_fault_m33.ra8app" } },

@@ -1,76 +1,15 @@
-//! OSCSF: the oscillation stabilisation flags, and the four stop bits they
-//! follow.
+//! OSCSF oscillation stabilization flags and oscillator stop controls (PRCR.PRC0).
 //!
-//! Every clock source on this part is started by CLEARING a stop bit in its
-//! own control register, and the driver then waits for the matching bit in
-//! OSCSF to come up before it dares select that source. OSCSF is read-only:
-//! hardware sets each bit "when the corresponding oscillator has stabilised"
-//! (ra8_system_regs.h, the ra8_oscsf_bit_t doc comment).
+//!   PLLCR  (+0x02A, 8b) PLLSTP   b0  (1 = stopped, 0 = running)
+//!   MOSCCR (+0x032, 8b) MOSTP    b0  (1 = stopped, 0 = running)
+//!   HOCOCR (+0x036, 8b) HCSTP    b0  (1 = stopped, 0 = running)
+//!   OSCSF  (+0x03C, 8b) HOCOSF b0, MOSCSF b3, PLL1SF b5, PLL2SF b6 (RO, HUM Ch 9.2.21)
+//!   PLL2CR (+0x04A, 8b) PLL2STP  b0  (1 = stopped, 0 = running)
 //!
-//!   PLLCR  (+0x02A, 8b) PLLSTP   b0   1 stops PLL1, 0 runs it
-//!   MOSCCR (+0x032, 8b) MOSTP    b0   0 starts the XTAL, 1 stops it
-//!   HOCOCR (+0x036, 8b) HCSTP    b0   0 operating, 1 stopped
-//!   OSCSF  (+0x03C, 8b) HOCOSF b0, MOSCSF b3, PLL1SF b5, PLL2SF b6
-//!   PLL2CR (+0x04A, 8b) PLL2STP  b0   1 stops PLL2, 0 runs it
-//!
-//! Bit positions are cited, not guessed: the stop bits from ra8_cgc_regs.h
-//! line 287 (HCSTP), ra8_system_regs.h line 135 (MOSTP) and line 395
-//! (PLL2STP), and ra8_cgc.c lines 180/188/189 (PLLSTP); the flag positions
-//! from the ra8_oscsf_bit_t enum (hocosf 0, moscsf 3, pll1sf 5, pll2sf 6).
-//! HUM Ch 9.2.21 p 344 is the OSCSF page the driver cites at each wait.
-//!
-//! THE GAP THIS CLOSES. None of these five registers was modelled, so all of
-//! them fell to the bus catch-all, which answers an unmodelled address by
-//! alternating zero and all-ones on successive reads so that a ready-bit poll
-//! of either polarity eventually completes. That rescues a POLL and ruins a
-//! CHECK. `priv_ra8_cgc_wait_oscsf_set` loops, so it got through on the second
-//! read; but any single read of OSCSF is a coin flip, and the CGC driver does
-//! exactly that in ra8_cgc_usb.c line 271, which tests PLL2SF once to decide
-//! whether PLL2 is already running and skips the start when it reads set. On
-//! the alternating fallback that answer had nothing to do with PLL2. Worse,
-//! the flags did not follow the stop bits at all: firmware could stop PLL1 and
-//! still read PLL1SF as set, or never start the main oscillator and read
-//! MOSCSF as set, so a model that was supposed to catch a missing bring-up
-//! step waved it through.
-//!
-//! Now the flag is computed from the stop bit every read: source running means
-//! flag set, source stopped means flag clear, with no free-running component.
-//! There is no stabilisation DELAY here and that is deliberate: this model has
-//! no wall clock behind the oscillators, and a wait that never finishes would
-//! be a worse lie than one that finishes at once. The driver's bounded spin
-//! (k_ra8_cgc_osc_spin_limit, 0x40000) completes on its first read either way.
-//!
-//! RESET STATE. HOCO comes up running and the other three come up stopped.
-//! The HOCO half is stated in the tree rather than assumed: ra8_cgc.h lines
-//! 241 and 380 both record that a reset-value clock-source register "reads as
-//! 0 (... = HOCO ~20 MHz)", which only makes sense with HOCO already running,
-//! and ra8_cgc_use_hoco read-modify-writes HCSTP rather than assuming it. The
-//! other three are stopped because every path that uses them starts them first
-//! and waits, and ra8_cgc_usb.c line 271 exists precisely to find PLL2 down.
-//!
-//! PRCR.PRC0 GATES EVERY STORE HERE. These four control registers are in the
-//! clock-generation family, which PRC0 protects: ra8_lpm.h lines 572-573 name
-//! the group and state that "a write issued while PRC0 is locked is discarded
-//! silently by the hardware" (HUM Ch 13.1 Table 13.1), and k_ra8_prcr_grp0_cgc
-//! is that bit. So a store arriving with PRC0 locked is dropped and counted,
-//! exactly as ckcr.zig right next door already does for the clock selects.
-//! Reads are never gated, which is prcr.zig's rule and the hardware's.
-//!
-//! That silence is the point. ra8_cgc_use_hoco clears HCSTP at ra8_cgc.c:765
-//! OUTSIDE any RA8_PROTECTED_WRITE window, wrapping only the SCKSCR store that
-//! follows it (line 773), while the MOSCCR and PLLCR stores in the bring-up
-//! path run inside ra8_cgc_init's protected core. A caller that reaches
-//! ra8_cgc_use_hoco with PRC0 shut therefore loses its HOCOCR write on silicon
-//! and keeps it in a model that gates nothing. This is the shape of the C
-//! tree's issue #131, where a whole VBATT backup file was written with PRCR
-//! locked: the bench reported failure and the emulator reported success.
-//!
-//! NOT MODELLED, AND NOT GUESSED: MOSCWTCR, PLLCCR, PLLCCR2, PLL2CCR and
-//! PLL2CCR2 all sit inside this window and are retained as written, nothing
-//! more. The multiplier and divider fields are not interpreted, no frequency
-//! is derived from them, and OSCSF does not depend on them: a PLL whose
-//! multiplier was never programmed still reports stable here. Wiring the
-//! dividers into the modelled clock tree is its own slice.
+//! OSCSF flags track each stop bit immediately (no stabilization delay): HOCO
+//! resets running; MOSC, PLL1, and PLL2 reset stopped. All four control
+//! registers are gated by PRCR.PRC0 (HUM Ch 13.1 Table 13.1); locked writes are
+//! silently dropped and counted. Reads are never gated.
 
 const std = @import("std");
 
@@ -389,7 +328,7 @@ test "a store with PRC0 locked is discarded, so the oscillator never starts" {
 test "PRC0 locked drops the HOCOCR store ra8_cgc_use_hoco leaves unwrapped" {
     var t_guard = test_prcr.Prcr.init();
     var osc = test_oscsf.Oscillators.init(&t_guard);
-    // ra8_cgc.c:765 clears HCSTP outside any RA8_PROTECTED_WRITE window.
+    // Clearing HCSTP without PRC0 unlocked must be dropped.
     osc.write(test_base + test_oscsf.regs.hococr, 1, 0x01);
     try std.testing.expect(osc.running(test_oscsf.flag.hocosf));
     try std.testing.expectEqual(@as(u32, 1), osc.dropped_locked);

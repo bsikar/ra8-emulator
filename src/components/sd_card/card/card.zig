@@ -1,67 +1,14 @@
-//! The SD card on the SPI line: the SPI-mode command set a card answers, and
-//! the difference between a card that was brought up and one that was not.
+//! SPI-mode SD card state machine attached to one SPI channel (self-framed on
+//! `01xxxxxx` lead bits; no CS pin modelled).
 //!
-//! The driver clocks one byte at a time through SPDR: a six-byte command
-//! frame goes out, the card answers R1, and a block arrives behind a data
-//! token with a CRC16 after it. There is no chip select in this tree, so a
-//! command self-frames off its `01xxxxxx` lead bits, which is what dev does
-//! too and what the firmware's own `ra8_sdmmc_spi` driver makes work.
+//! - CMD17/CMD24 require prior CMD0/CMD8/CMD55+ACMD41 init (else idle R1, counted).
+//! - Out-of-bounds blocks return parameter-error R1 and error token (counted).
+//! - CMD59 toggles write CRC16 checking (off at reset; unchecked writes counted).
+//!   Reads always emit a valid CRC16.
+//! - CMD38 erase requires both CMD32 and CMD33 bounds latched first.
 //!
-//! Ported from board_periph_sd.c on dev, with five things that model does
-//! not do.
-//!
-//! A DATA COMMAND NEEDS A CARD THAT CAME UP. dev answers CMD17 with a real
-//! block, and CMD24 with a ready R1, from reset: the initialisation sequence
-//! its own header documents (CMD0, CMD8, CMD55 + ACMD41) changes nothing it
-//! checks. An image that skips or fumbles bring-up reads plausible blocks
-//! there and nothing on silicon. Here a transfer command before ACMD41 has
-//! completed is refused with an idle R1 and no data token, and counted.
-//!
-//! A BLOCK PAST THE END OF THE CARD IS NOT A BLOCK. dev zero-fills anything
-//! past the image and hands it over behind a success token, so a run reading
-//! off the end of a short card gets clean zeros and believes them. Here the
-//! read is answered with the parameter-error R1 and the read data-error
-//! token, the write is refused, and both are counted.
-//!
-//! THE BLOCK CRC IS CHECKED ONLY ONCE THE HOST ASKS FOR IT. A card in SPI
-//! mode comes up with CRC checking OFF and CMD59 is what turns it on, so the
-//! two bytes behind a write payload are not a checksum until the host has
-//! said they are. dev swallows them without looking and always answers
-//! "accepted", which is right by accident and wrong on purpose: a host that
-//! did send CMD59 is then told a corrupt block is safe. Checking them
-//! unconditionally is the other error, and the one this model made: a host
-//! that never sent CMD59 and parks a placeholder in those two bytes, which
-//! the spec lets it do, had every block refused. Here CMD59 latches the
-//! flag, a mismatch is refused with the CRC-error data response only while
-//! the flag is set, and a block taken with an unchecked checksum is counted
-//! so the report says the model let one through.
-//!
-//! THIS MOVES NO IMAGE IN THE TREE TODAY, and the commit says so. The one
-//! driver here, `ra8_sdmmc_spi`, never sends CMD59 but does compute a real
-//! CRC16 over the payload before it clocks the two bytes out
-//! (ra8_sdmmc_spi_io.c around the write block), so the old unconditional
-//! check happened to agree with it every time. The two idle bytes in that
-//! file are the READ path, where the driver clocks 0xFF twice to take the
-//! card's own CRC16 and verify it; that direction is untouched, and the card
-//! still always sends a real checksum.
-//!
-//! AN ERASE NEEDS A RANGE. CMD32 and CMD33 latch the bounds and CMD38
-//! performs it; dev's bounds power up at zero and its `end >= start` test
-//! passes, so a bare CMD38 with no range ever latched erases block zero, the
-//! one block a filesystem cannot afford to lose. Here CMD38 without both
-//! bounds is refused and counted.
-//!
-//! ONE CARD, ONE LINE. dev's card is a single global that SPI0, SPI1 and SCI
-//! in SPI mode all clock into, so two channels talking at once interleave
-//! into one command framer and neither notices. Here the card is attached to
-//! one channel, and that is the model's own rule rather than a register:
-//! nothing in this tree says which chip select the card sits on.
-//!
-//! NOT MODELLED, AND NOT GUESSED: the command CRC7 (the driver sends the two
-//! frames that need one with a valid checksum and no test sends a bad one),
-//! CMD6 switch, the SD status commands, and card detect or write protect,
-//! which are pins rather than protocol. The capacity is the image's own,
-//! declared there.
+//! Command CRC7, CMD6, SD status, card detect, and write protect are not
+//! modelled.
 const std = @import("std");
 
 pub const bus_card = @import("../bus/card.zig");

@@ -53,14 +53,14 @@ pub const Boundary = struct {
     /// means the boundary charges one cycle per instruction.
     cyclesFn: ?*const fn (context: *anyopaque, cycles: u64) u64 = null,
     /// The reset a block asked for at this boundary (a watchdog underflow,
-    /// AIRCR.SYSRESETREQ), performed before the next stretch (RA8EMU-508).
+    /// AIRCR.SYSRESETREQ), performed before the next stretch.
     reboot: ?*Reboot = null,
     /// Asked after each closed stretch whether the run is over, which is
-    /// how `--stop-sym` ends a Zig run on its counter (RA8EMU-603).
+    /// how `--stop-sym` ends a Zig run on its counter.
     doneFn: ?*const fn (context: *anyopaque) bool = null,
     /// Handed the width a stretch would get while the core sleeps with
-    /// nothing to wake it, and returns the width it gets (`--idle-skip`,
-    /// RA8EMU-185). Null keeps every stretch at `widthFn`.
+    /// nothing to wake it, and returns the width it gets (`--idle-skip`).
+    /// Null keeps every stretch at `widthFn`.
     sleepFn: ?*const fn (context: *anyopaque, normal: u32) u32 = null,
     /// The open interval survives caller budgets and stops.
     saved: ?*scheduler.State = null,
@@ -68,16 +68,16 @@ pub const Boundary = struct {
 
 /// A debugger listening to a `--cpu zig` run: handed the bus and the
 /// exception source the core would use, it returns the ones the core uses
-/// instead (src/session/rtos/zig.zig, RA8EMU-261).
+/// instead (src/session/rtos/zig.zig).
 pub const Wrap = struct {
     context: *anyopaque,
     busFn: *const fn (context: *anyopaque, inner: Bus) Bus,
     sourceFn: *const fn (context: *anyopaque, inner: Source) Source,
     /// Lent the core's retired-instruction count for the run, so a listener
-    /// can time what it sees per instruction (RA8EMU-284).
+    /// can time what it sees per instruction.
     retiredFn: ?*const fn (context: *anyopaque, retired: *const u64) void = null,
     /// Lent the core's registers for the run, so a listener can name who
-    /// made an access (`--watch`'s lr, RA8EMU-639).
+    /// made an access (`--watch`'s lr).
     regsFn: ?*const fn (context: *anyopaque, regs: *const Regs) void = null,
 };
 
@@ -87,7 +87,7 @@ pub const Snapshot = struct {
     context: *anyopaque,
     loadFn: ?*const fn (context: *anyopaque, core: *cpu_mod.Cpu) anyerror!u32 = null,
     saveFn: ?*const fn (context: *anyopaque, core: *const cpu_mod.Cpu, owed: u32) anyerror!void = null,
-    /// `--snapshot-at` (RA8EMU-769): asked after each closed stretch, where
+    /// `--snapshot-at`: asked after each closed stretch, where
     /// the run owes its clocks nothing, and `atFn` writes the run there.
     dueFn: ?*const fn (context: *anyopaque) bool = null,
     atFn: ?*const fn (context: *anyopaque, core: *const cpu_mod.Cpu) anyerror!void = null,
@@ -110,34 +110,34 @@ pub const Wiring = struct {
     /// Asked before each instruction (`--stop-on-undefined`).
     fetch_guard: ?cpu_mod.FetchGuard = null,
     partitions: ?*sau.Sau = null,
-    /// The part's IDAU map beside the SAU (RA8EMU-277).
+    /// The part's IDAU map beside the SAU.
     idau: ?*const sau.idau.Map = null,
     regions: ?*mpu.Mpu = null,
-    /// The Non-secure MPU (RA8EMU-446), banked beside `regions`.
+    /// The Non-secure MPU, banked beside `regions`.
     regions_ns: ?*mpu.Mpu = null,
     clears: ?*fault_clear.Clears = null,
-    /// The SysTick timers whose arming ends a stretch (RA8EMU-464).
+    /// The SysTick timers whose arming ends a stretch.
     cut: ?*cpu_mod.systick_cut.Cut = null,
     /// Direct MRAM/SRAM access is enabled only when the run has no memory
     /// watch or fault instrumentation that must observe each access.
     fast_memory: bool = false,
-    /// `--blocks`: run from formed blocks (RA8EMU-405).
+    /// `--blocks`: run from formed blocks.
     blocks: bool = false,
     /// Filled with the core's registers as the run left them, for the
-    /// `--report json` register dump (RA8EMU-579).
+    /// `--report json` register dump.
     final: ?*Regs = null,
     /// CPU1's core: each core's stores clear the other's exclusive monitor
-    /// (RA8EMU-134). Null on a single-core run.
+    ///. Null on a single-core run.
     peer: ?*cpu_mod.Cpu = null,
     /// Filled with the core the run builds, before reset, and cleared when
-    /// the run returns, for a retire listener that reads it (RA8EMU-971).
+    /// the run returns, for a retire listener that reads it.
     core: ?*?*cpu_mod.Cpu = null,
-    /// Port 0 of the ITM, kept as text on a plain run (RA8EMU-629).
+    /// Port 0 of the ITM, kept as text on a plain run.
     itm: ?*itm_api.Itm = null,
     /// `--bus-errors`: a refused data and fetch accesses raise BusFaults,
-    /// counted here (RA8EMU-641); null ends the run on them instead.
+    /// counted here; null ends the run on them instead.
     bus_errors: ?*bus_fault.Tally = null,
-    /// `--save-state` / `--load-state` (RA8EMU-660).
+    /// `--save-state` / `--load-state`.
     snapshot: ?Snapshot = null,
     /// Instruction groups and Security Extension for the primary core.
     profile: profile.Profile = profile.Profile.m85,

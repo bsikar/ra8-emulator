@@ -1,6 +1,6 @@
-//! CPU1 on the Zig core (RA8EMU-234). Its memory is a memory.Guest
-//! (RA8EMU-535) over CPU1's own Store, which borrows CPU0's SRAM
-//! (RA8EMU-572). A second Zig Cpu reads and writes through a BoardBus
+//! CPU1 on the Zig core. Its memory is a memory.Guest
+//! over CPU1's own Store, which borrows CPU0's SRAM
+//!. A second Zig Cpu reads and writes through a BoardBus
 //! over that Guest, so it reaches the same shared SRAM and the same
 //! peripheral blocks as CPU0. The bus names CPU1 as the issuer, so a
 //! block that answers per core (IPCSEM, the ICU's per-core view) sees the
@@ -9,7 +9,7 @@
 //! The core carries the M33's profile (src/chip/core/part/part.zig), so an Armv8.1-M
 //! encoding takes UsageFault UNDEFINSTR here, where CPU0 would run it.
 //! Its NVIC, decode cache and block cache are its own too, and it polls
-//! the NVIC through its own quiet source, as CPU0 does (RA8EMU-440).
+//! the NVIC through its own quiet source, as CPU0 does.
 const std = @import("std");
 
 const BlockCache = @import("../../cpu/block/cache.zig").BlockCache;
@@ -70,11 +70,11 @@ pub const SecondZig = struct {
     decoded: DecodeCache = .{},
     cpu: cpu_mod.Cpu,
     check: mpu_check.Check = undefined,
-    /// CPU1's formed blocks, when the run uses them (RA8EMU-408).
+    /// CPU1's formed blocks, when the run uses them.
     formed: ?*BlockCache = null,
 
     /// CPU1's Zig core over `memory` (its own store), reset from its vector
-    /// table, so CPU1 runs with no engine open (RA8EMU-572). Built in storage
+    /// table, so CPU1 runs with no engine open. Built in storage
     /// the caller holds: the core keeps pointers to this struct's bus, quiet
     /// source, interrupt source and decode cache.
     pub fn openOn(self: *SecondZig, memory: Guest, units: Units, periph: *registry.Bus) !void {
@@ -109,7 +109,7 @@ pub const SecondZig = struct {
         };
         self.cpu.decoded = &self.decoded;
         self.board.security = if (units.security) &self.cpu.banked else null;
-        // CPACR reaches CPU1's own FP state (RA8EMU-950).
+        // CPACR reaches CPU1's own FP state.
         self.board.scs.attachFp(&self.cpu.fp, units.profile.fpu != .none or units.profile.mve);
         self.pending.banked = &self.cpu.banked;
         self.pending.clear_due = &self.quiet.clear_due;
@@ -144,7 +144,7 @@ pub const SecondZig = struct {
     }
 };
 
-/// CPU1 with memory of its own (RA8EMU-574): a Store that borrows CPU0's
+/// CPU1 with memory of its own: a Store that borrows CPU0's
 /// shared regions from `lender`, and its own SAU, MPU table, guard, AIRCR
 /// model and fault clears, so it comes up with no engine open. Built in
 /// storage the caller holds: the core keeps pointers into it.
@@ -188,7 +188,7 @@ pub const Parts = struct {
 
 /// Prime CPU1's PPB windows into `memory` as an M33, load `image` there,
 /// and open `core` over it reset from the image's vector table
-/// (RA8EMU-574, shared with the run path by RA8EMU-588).
+/// (shared with the run path).
 pub fn bringUp(
     core: *SecondZig,
     memory: Guest,

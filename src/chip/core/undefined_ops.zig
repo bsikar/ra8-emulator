@@ -1,35 +1,8 @@
-//! Instructions the architecture does not define, found before they run.
+//! Best-effort ELF load sweep for architecturally UNPREDICTABLE Thumb encodings.
 //!
-//! WHY THIS EXISTS. Four sessions went into a filesystem that would not
-//! mount, and the answer turned out to be one instruction in the app image:
-//! `orrs.w r3, r2, pc, lsl #2`, sitting where a cluster-times-four shift
-//! belongs. Naming the program counter as the shifted register operand of a
-//! data-processing instruction is UNPREDICTABLE in ARMv7-M and ARMv8-M, so
-//! there is no right answer to execute; this core ORs in the program counter
-//! and carries on, and every sector number computed downstream of it is
-//! garbage. The run reported a refused read, which is true and useless.
-//!
-//! A core that executes an undefined instruction quietly makes its own
-//! faithfulness unfalsifiable: the firmware misbehaves, and nothing
-//! distinguishes "the model is wrong" from "the image asked for something
-//! the architecture does not define". So the image is swept once at load
-//! and the sites are named. It costs one linear pass and answers the
-//! question up front instead of four sessions in.
-//!
-//! THE SWEEP IS BEST EFFORT AND SAYS SO. Stepping through an executable
-//! segment cannot tell code from a literal pool or from data the linker
-//! parked between functions, and a mis-stepped halfword can look like any
-//! encoding at all. A site named here is a place to point objdump, not a
-//! proof that anything executes it. Nothing here changes what runs.
-//!
-//! WHICH IS WHY EACH SITE COUNTS ITS OWN ARRIVALS. The sweep alone cannot
-//! separate an undefined encoding that sits in a literal pool from one the
-//! firmware really runs, and the difference is the whole question: an image
-//! can carry ten of these and execute none. So every swept site is watched
-//! for the length of the run and reports how many times it was reached. A
-//! site with no arrivals is data or a path not taken; a site with arrivals
-//! is a run whose results downstream of it mean nothing, and the report no
-//! longer calls such a run clean without qualification.
+//! Flags sites for objdump inspection without altering execution. Because linear
+//! sweeps can match literal pools or data, each site counts runtime arrivals so
+//! reports distinguish reached undefined instructions from inert data.
 const std = @import("std");
 
 const loaded_image = @import("loaded_image.zig");
@@ -147,11 +120,8 @@ pub fn isWide(halfword: u16) bool {
 /// EOR, ADD, SUB, the lot. Bit 15 of the second halfword is zero on every
 /// member, which is what keeps a coprocessor or branch encoding out.
 ///
-/// Armv8.1-M takes part of that space back: the long shifts (LSLL, LSRL,
-/// ASRL and the saturating forms) are ORRS-with-PC encodings to Armv7-M, and
-/// the `orrs.w r3, r2, pc, lsl #2` that started this file was really
-/// `lsll r2, r3, #2`. They are defined, the Zig core runs them
-/// (src/chip/core/cpu/ops/long_shift*.zig), and they are not reported here.
+/// Armv8.1-M long shifts (LSLL, LSRL, ASRL, and saturating forms) reuse part
+/// of this space and are excluded (`src/chip/core/cpu/ops/long_shift*.zig`).
 pub fn shiftedPc(first: u16, second: u16) bool {
     if (long_shift.decode(first, second) != null) return false;
     if (first >> 9 != 0b1110101) return false;

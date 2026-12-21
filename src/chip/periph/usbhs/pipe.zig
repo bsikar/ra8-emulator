@@ -1,7 +1,7 @@
 //! The host's pipe table: the DCP and PIPE1..PIPE9, and what the host
 //! programs into each through the PIPESEL window.
 //!
-//! dev kept the table as flat arrays indexed by `selected % 10`, so PIPESEL
+//! Tracks per-pipe state by explicit pipe index; out-of-range PIPESEL
 //! naming a pipe the part does not have wrapped onto the control pipe and a
 //! bulk endpoint's config landed on the DCP. Here a selection out of range is
 //! refused and the window answers zero until a real pipe is selected.

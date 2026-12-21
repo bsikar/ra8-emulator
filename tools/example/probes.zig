@@ -1,4 +1,4 @@
-//! Memory-probe verdicts for examples with no console (RA8EMU-37).
+//! Memory-probe verdicts for examples with no console.
 //!
 //! The dual-core ping-pongs print nothing: on the bench, HIL reads a match
 //! counter and a mismatch counter over J-Link (each example's hil.conf names
@@ -43,22 +43,22 @@ pub const probes = [_]Probe{
     // secure side never records a denied handover. The heartbeat lives in
     // the _ns image; --dump-sym looks there when the secure image lacks it.
     // No console: the README's pin-independent liveness word is the GPT
-    // free-run tick (RA8EMU-400); the capture counters need an edge source.
+    // free-run tick; the capture counters need an edge source.
     .{ .image = "gpt_edge_capture_count.elf", .symbol = "g_gpt_ecc_tick", .min = 5 },
     // ereader_m33: a release build logs nothing (ra8_log_info is a no-op),
     // so the verdict is the shared SRAM2 mailbox: turn_done (0x22100034)
     // reaches k_erm33_max_turns = 3, which the M33 publishes only after a
-    // re-render per turn (RA8EMU-400). The CLI keeps one --dump-mem, so the
+    // re-render per turn. The CLI keeps one --dump-mem, so the
     // status word is not read alongside it.
     .{ .image = "ereader_m33.elf", .symbol = "0x22100034", .min = 3 },
     // Display examples verified by eye on the bench (hw_validated/manual).
     // lcd_draw_x: a yellow X on a blue 512x512 square; the RGB565 word at
     // the X's centre, pixels (256,256) and (257,256) of s_framebuffer
-    // 0x22001540, is two yellow pixels 0xFFE0FFE0 (RA8EMU-400).
+    // 0x22001540, is two yellow pixels 0xFFE0FFE0.
     .{ .image = "lcd_draw_x.elf", .symbol = "0x22041740", .min = 0, .want = 0xFFE0FFE0 },
     // lcd_color_cycle drives no layer, only the backdrop: BG_BGC at
     // 0x40343014 has stepped red, green, blue by 2.0 s, and blue (0x0000FF)
-    // is the third colour, so it proves two latched changes (RA8EMU-489).
+    // is the third colour, so it proves two latched changes.
     .{ .image = "lcd_color_cycle.elf", .symbol = "0x40343014", .min = 0, .want = 0x0000FF },
     // display_pal_animation scrolls its colour bars one row per frame.
     .{ .image = "display_pal_animation.elf", .symbol = "s_scroll_offset", .min = 2 },
@@ -66,9 +66,9 @@ pub const probes = [_]Probe{
     // No console and no hil.conf: its NSC log veneer only copies into a
     // secure scratch buffer. The README's verdict is that the Non-Secure
     // ThreadX kernel runs and the secure fallback main is never reached, so
-    // the tick count in the _ns image is the heartbeat (RA8EMU-287).
+    // the tick count in the _ns image is the heartbeat.
     // hil.conf's probe: the NS USB host's verified bulk-echo rounds, and the
-    // NSC CGC veneers never returning non-OK (RA8EMU-289). Both words live
+    // NSC CGC veneers never returning non-OK. Both words live
     // in the _ns image.
     .{
         .image = "tz_nsc_cgc_usb.elf",
@@ -88,7 +88,7 @@ pub const Judgement = enum { pass, fail, unknown };
 
 /// The probe hil.conf names for an image the list above leaves out: the
 /// bench's HIL_PROBE_MIN_ADVANCE is taken as a total, like `min` above,
-/// because the counters start at zero (RA8EMU-400).
+/// because the counters start at zero.
 pub fn fromConf(image: []const u8, symbol: ?[]const u8, min: ?u32, failure: ?[]const u8, max_failure: ?u32) ?Probe {
     return .{
         .image = image,

@@ -1,46 +1,8 @@
-//! GTCLKCR: the GPT bank's clock-domain register, which silicon will only let
-//! firmware change while the block is still module-stopped.
+//! GTCLKCR GPT clock-domain register (0x4032_3F10, 32b, HUM Ch 22.2.47/22.10.1).
 //!
-//! The last address in the EIL corpus nothing modelled: six of the 36 images
-//! write 0x4032_3F10 with 1 and nothing answered, so the store fell through
-//! to the anonymous shadow. It is the first thing ra8_gpt.c does, before any
-//! GPT channel exists:
-//!
-//!   GTCLKCR (0x4032_3F10, 32b)  BPEN bit 0, ties GTCLK to PCLKA
-//!
-//! The address is k_ra8_gpt_gtclk_addr in libs/ra8_hal/inc/ra8_gpt_regs.h and
-//! the bit is k_ra8_gptclkcr_bpen in ra8_gpt.c, which cites HUM Ch 22.2.47
-//! p 974 for the register and Ch 22.10.1 p 1146 for the ordering.
-//!
-//! THE RULE, quoted by internal_gpt_clock_block_init from HUM Ch 22.2.47:
-//! "Set first of initial setting after resetting. If MSTPCRE.MSTPE31 bit is
-//! 0, changing this register is prohibited." An MSTP bit reads 1 while the
-//! module is stopped and 0 once firmware has released it, so the register is
-//! writable only BEFORE the release, which is why ra8_gpt.c programs it with
-//! a static one-shot guard ahead of the first ra8_mstp_enable call and
-//! Ch 22.10.1 says "Set GTCLKCR register before releasing the module-stop
-//! state" in so many words.
-//!
-//! A shadow cell takes the store whenever it arrives, so firmware that
-//! released the GPT block first and programmed the clock domain afterwards
-//! came up here with BPEN set and came up on the bench with the block in the
-//! undefined clock-domain-crossing state ra8_gpt.c's own comment describes,
-//! where "writes to GTWP / GTCR / etc. silently drop" and "every J-Link or
-//! firmware read of 0x40322000 onward returns 0 even after MSTPCR is
-//! cleared". That is a bring-up bug the emulator would have hidden. Now a
-//! store arriving after the release is prohibited: rejected, counted, and the
-//! register keeps what it had.
-//!
-//! MSTPE31 is asked of the live module-stop model rather than tracked here,
-//! and it is asked through the GPT family's own base address, so the bit this
-//! consults is the one the HUM names.
-//!
-//! DELIBERATELY NOT MODELLED. The consequence, which is the bigger half: a
-//! GPT channel whose bank never had BPEN programmed should drop its register
-//! writes and read back zero. That belongs to the per-channel block, not to
-//! this register, and `programmed()` is here for whatever takes it on. No
-//! clock rate is derived either: BPEN selects PCLKA as the synchronous
-//! source, and this emulator has no frequency behind PCLKA to select.
+//! BPEN (b0) ties GTCLK to PCLKA. Writable only while MSTPCRE.MSTPE31 = 1
+//! (module-stopped); writes after module release are rejected and counted.
+//! Downstream write-drop consequences and PCLKA frequency are not modelled.
 const std = @import("std");
 
 const mstp = @import("mstp/mstp.zig");

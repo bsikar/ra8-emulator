@@ -12,7 +12,7 @@
 //! this model pretending to do inference. Ported from board_periph_npu.c on
 //! dev, with five things that model does not do.
 //!
-//! Model invariants (corrected from legacy C stand-in):
+//! Model invariants:
 //! - Unknown opcodes raise a parse fault without moving bytes.
 //! - Faults raise the NPU interrupt just like job completions.
 //! - NPU_CMD is write-only/spent and reads back zero.

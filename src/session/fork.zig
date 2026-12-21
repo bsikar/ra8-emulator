@@ -37,7 +37,7 @@ const Endpoint = api.Endpoint;
 const FaultMode = api.FaultMode;
 
 pub const ForkRouter = fork_router_mod.ForkRouter;
-pub const PendingFork = fork_router_mod.PendingFork;
+const PendingFork = fork_router_mod.PendingFork;
 pub const Action = fork_router_mod.Action;
 pub const RouteDecision = fork_router_mod.RouteDecision;
 pub const ForkReason = history_record.ForkReason;
@@ -58,8 +58,6 @@ pub const failReplay = line.failReplay;
 pub const outputMuted = line.outputMuted;
 pub const comparePositions = line.comparePositions;
 pub const run = run_slice.run;
-pub const advanceBoard = run_slice.advanceBoard;
-pub const recordStop = run_slice.recordStop;
 pub const checkAndApplyReplayIntervention = run_slice.deliverDue;
 
 /// Loads the active line's interventions for a machine just restored to

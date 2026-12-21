@@ -1,41 +1,11 @@
-//! PDCTRn: a switchable power domain, and the register that gates it.
+//! Switchable power-domain registers behind PRCR.PRC1 (HUM Ch 11.2.14, Ch 13.1).
 //!
-//! The RA8D2 puts whole peripheral families behind a power switch and gates
-//! each one with a single 8-bit register in the SYSC window. Two of them are
-//! modelled here, because two of them decide whether a block this emulator
-//! already carries answers at all:
+//!   PDCTRGD   (+0x110, 8b)  graphics domain (MIPI DSI/CSI, VIN, DRW, GLCDC)
+//!   PDCTRESWM (+0x118, 8b)  Ethernet switch domain (ETHA, RMAC)
 //!
-//!   PDCTRGD   (+0x110, 8b)  MIPI DSI, MIPI CSI, VIN, DRW and GLCDC
-//!   PDCTRESWM (+0x118, 8b)  the Ethernet switch: ETHA and RMAC, both ports
-//!
-//! Both carry the same three fields, PDDE b0, PDCSF b6 and PDPGSF b7, and both
-//! come out of reset at 0x81: PDPGSF set, meaning the domain is gated off, and
-//! PDDE set, meaning "power off the target domain". So every block inside one
-//! is unpowered out of reset, and cancelling a module-stop bit is not enough
-//! to wake it. PDCTRGD is HUM Ch 11.2.14 p 452 and was ported from
-//! board_periph_pdctr.c on dev; PDCTRESWM is HUM Ch 9.2 "General Power Domain
-//! ESWM Control Register", cited by ra8_system_regs.h at +0x118.
-//!
-//! PDDE has inverted polarity: a write of 0 powers the domain ON. That is the
-//! whole trap. Without a model the sparse register file answers the register,
-//! so a firmware reads back whatever it wrote and believes the domain came up,
-//! and a firmware that never wrote it at all reads 0 and believes the same
-//! thing. On the bench the domain is dark either way: the C tree's issue #247
-//! was a D/AVE 2D engine that had never rasterised a pixel because nothing
-//! cleared PDDE, while the emulator, modelling no power domain at all, let the
-//! firmware drive it happily. ra8_cgc_eswclk.c records the same failure for
-//! the other domain in so many words: "every per-port RMAC / ETHA register
-//! read returns 0 and writes are silently dropped until PDCTRESWM.PDDE = 0",
-//! marked as observed on EK-RA8D2 hardware.
-//!
-//! Both registers are PRC1-protected (HUM Ch 13.1 Table 13.1 p 521), so a
-//! write made with that group locked is discarded with no fault and no status
-//! flag, exactly the silence PRCR gives everywhere else on this part.
-//!
-//! NOT MODELLED, AND NOT GUESSED: the settling time. PDCSF reports a transition
-//! in progress and no page in reach gives its duration, so gating is
-//! instantaneous here and PDCSF always settles to 0. A driver polling it makes
-//! progress; one timing it would not learn anything true.
+//! Fields: PDDE (b0, active-low power enable), PDCSF (b6), PDPGSF (b7).
+//! Both reset to 0x81 (powered off, gated). Locked PRC1 writes are silently
+//! dropped. Gating transitions settle immediately (PDCSF reads 0).
 const std = @import("std");
 
 const periph = @import("registry.zig");

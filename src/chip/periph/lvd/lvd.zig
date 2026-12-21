@@ -25,12 +25,12 @@ const std = @import("std");
 
 const periph = @import("../registry.zig");
 
-pub const status_base = regs.status_base;
-pub const status_span = regs.status_span;
-pub const control_base = regs.control_base;
+const status_base = regs.status_base;
+const status_span = regs.status_span;
+const control_base = regs.control_base;
 pub const control_span = regs.control_span;
-pub const filter_base = regs.filter_base;
-pub const filter_span = regs.filter_span;
+const filter_base = regs.filter_base;
+const filter_span = regs.filter_span;
 
 /// The supply the board model presents to every comparator. The EK-RA8D2 runs
 /// VCC at 3.3 V; there is no analog rail to sample in an instruction-stepped
@@ -51,9 +51,8 @@ pub const status = regs.status;
 pub const hysteresis = regs.hysteresis;
 pub const lock = regs.lock;
 pub const Edge = regs.Edge;
-pub const level_min = regs.level_min;
-pub const level_max = regs.level_max;
-pub const detect_millivolts = regs.detect_millivolts;
+const level_min = regs.level_min;
+const level_max = regs.level_max;
 pub const detectVoltage = regs.detectVoltage;
 pub const interlock = @import("interlock.zig");
 
@@ -332,12 +331,9 @@ pub const Lvd = struct {
     }
 };
 
-pub const cmpcr_offsets = regs.cmpcr_offsets;
-pub const cr0_offsets = regs.cr0_offsets;
-pub const fcr_offsets = regs.fcr_offsets;
 pub const Register = regs.Register;
 pub const at = regs.at;
-pub const pvdlr_at = regs.pvdlr_at;
+const pvdlr_at = regs.pvdlr_at;
 const decode = regs.decode;
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {

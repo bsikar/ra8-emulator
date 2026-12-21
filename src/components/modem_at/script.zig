@@ -1,11 +1,7 @@
 //! What the modelled modem says back: the AT script an answer is looked up
 //! in, and the one error every command outside it gets.
 //!
-//! Ported from the table at the top of board_periph_modem.c on dev, with the
-//! matching rule V.250 states rather than the exact byte compare dev used. A
-//! command line is case-insensitive on the wire, so `at+csq` is the same
-//! command as `AT+CSQ`; dev answered the lower-case form "operation not
-//! supported", which is a refusal the bench would never give.
+//! Case-insensitive AT command matching per ITU-T V.250.
 //!
 //! Responses are framed the way a modem frames them: a leading CRLF, the
 //! payload line, a blank line, then the final OK. `AT+CREG=1` carries the

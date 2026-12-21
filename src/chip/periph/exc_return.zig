@@ -1,27 +1,12 @@
-//! EXC_RETURN: the value a handler branches to, and what it asks the core for.
+//! ARMv8-M EXC_RETURN decoding (DDI0553 B3.19.3).
 //!
-//! Exception entry hands the handler an EXC_RETURN in LR instead of a return
-//! address. Bits [31:8] are all ones, which is why no real code lives there
-//! and why a branch to one is unambiguous; the low bits say what the return
-//! should restore.
+//! Bits [31:8] are all 1s. Low bits select target mode and stack:
+//!   [3] MODE   1 = Thread mode, 0 = Handler mode
+//!   [2] SPSEL  1 = unstack from PSP (Thread mode only), 0 = MSP
+//!   [4] FTYPE  not modelled (extended frame)
+//!   [0] ES     not modelled (core runs Secure)
 //!
-//! Until this file existed the model only ever issued 0xFFFF_FFF9 and only
-//! ever unstacked from the Main stack, which is right for a bare-metal image
-//! with one stack and wrong for anything with a scheduler. An RTOS thread runs
-//! on the Process stack: ThreadX's PendSV handler rebuilds a thread's context,
-//! puts its stack pointer in PSP, and branches to 0xFFFF_FFFD. Returning that
-//! onto MSP resumed whatever happened to be on the main stack instead of the
-//! thread, so no thread ever ran.
-//!
-//!   EXC_RETURN (DDI0553 B3.19.3)
-//!     [3] MODE   1 = return to Thread mode, 0 = back into a handler
-//!     [2] SPSEL  1 = unstack from the Process stack (Thread mode only)
-//!     [4] FTYPE  0 = an extended frame was stacked; not modelled
-//!     [0] ES     Secure/Non-secure; not modelled, this core runs Secure
-//!
-//! CONTROL.SPSEL is the other half of the pair: it says which stack Thread
-//! mode is using right now, and the return writes it to match the value the
-//! handler branched to.
+//! CONTROL.SPSEL is updated on return to match the selected Thread stack.
 
 const std = @import("std");
 

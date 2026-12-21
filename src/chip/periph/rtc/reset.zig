@@ -10,7 +10,7 @@
 //! not. The header calls it "Software reset (write 1, auto-clear)", and the
 //! driver's clock bring-up leans on exactly that: ra8_rtc_clk_init writes
 //! the bit on its own, waits the settle the part asks for, and then POLLS
-//! THE BIT UNTIL IT FALLS (ra8_rtc.c lines 297-302):
+//! THE BIT UNTIL IT FALLS:
 //!
 //!     rtc->RCR2 = (uint8_t)(1U << k_ra8_rcr2_bit_reset);
 //!     ra8_delay_ms((uint32_t)k_ra8_rtc_clk_reset_ms);
@@ -56,7 +56,7 @@ pub const mask = struct {
 };
 
 /// What the counters count in. CNTMD picks it, and the driver confirms the
-/// mode by polling the bit back (ra8_rtc.c line 317).
+/// mode by polling the bit back.
 pub const Mode = enum {
     calendar,
     binary,
@@ -90,7 +90,7 @@ pub fn running(byte: u8) bool {
 }
 
 /// Whether the hour counter is 24-hour. The driver polls this one back too
-/// (ra8_rtc.c lines 327-330).
+/// (polled back after write).
 fn hours24(byte: u8) bool {
     return byte & mask.hr24 != 0;
 }

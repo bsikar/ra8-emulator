@@ -155,7 +155,7 @@ test "reading past what the device staged is refused, not served as data" {
     address(&unit, ov5640.address, true);
     _ = unit.read(at(flag.reg.icdrr), 1);
     try std.testing.expectEqual(@as(u32, 0x56), unit.read(at(flag.reg.icdrr), 1));
-    // The sensor had one byte to say. dev kept RDRF up and served zeros.
+    // Sensor sent one byte; subsequent read clears RDRF and increments overread.
     try std.testing.expectEqual(@as(u32, 0), unit.read(at(flag.reg.icdrr), 1) & flag.icsr2.rdrf);
     const channel = &unit.channels[flag.line_channel];
     try std.testing.expectEqual(@as(u32, 1), channel.rx.overread);

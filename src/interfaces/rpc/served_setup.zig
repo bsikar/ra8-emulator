@@ -38,7 +38,7 @@ const served_second = @import("served_second.zig");
 const session_branch = @import("ra8_session").history_branch;
 const session_fork = @import("ra8_session").history_fork_router;
 
-/// How a served session's persistent or RAM-only history is rooted (RA8EMU-1196).
+/// How a served session's persistent or RAM-only history is rooted.
 pub const HistoryOpts = struct {
     /// Consumed even on open failure; an admitted import keeps its existing lease.
     imported: ?*history_bind.Bind = null,
@@ -76,22 +76,22 @@ pub const Served = struct {
     gpa: std.mem.Allocator,
     /// What camera sources are opened with.
     io: std.Io,
-    /// CPU0's sampled call stacks, once sampleStacks asked (RA8EMU-833).
+    /// CPU0's sampled call stacks, once sampleStacks asked.
     stacks: ?*harness.stacks.Stacks = null,
-    /// CPU1, once openSecond brought it up (RA8EMU-1147).
+    /// CPU1, once openSecond brought it up.
     second: ?*cpu1_bringup.Cpu1 = null,
     /// The persistent history's host side, once history asked for a root
-    /// (RA8EMU-1196). The harness's armed checkpoints write through it.
+    ///. The harness's armed checkpoints write through it.
     history: ?*history_bind.Bind = null,
     /// The RAM-only history's host side, once history asked to stay off
-    /// disk (RA8EMU-1196). The harness's armed checkpoints write through it.
+    /// disk. The harness's armed checkpoints write through it.
     ram_history: ?*history_ram.RamHistory = null,
     ram_graph: ?*session_branch.BranchGraph = null,
     ram_router: ?*session_fork.ForkRouter = null,
     root: history_root.Root = undefined,
     media: ?[16]u8 = null,
     card_arena: ?*std.heap.ArenaAllocator = null,
-    /// The transport's history bridge (RA8EMU-1196, slice 17), once
+    /// The transport's history bridge (slice 17), once
     /// history records: a seek plans from the committed log and restores
     /// through the checkpoint objects. Points into `self`.
     bridge: ?history_bridge.Bridge = null,
@@ -103,7 +103,7 @@ pub const Served = struct {
     rewind: ?*session.smooth_rewind.SmoothRewindEngine = null,
     /// The prefetch pool and its transport hook, once a disk history opened one.
     prefetch: ?*served_prefetch.Wired = null,
-    /// Dedicated single-producer execution worker thread (`RA8EMU-1238`).
+    /// Dedicated single-producer execution worker thread.
     worker: ?*served_worker.Worker = null,
 
     /// Open `elf_path` and fill the context. The context points into
@@ -247,7 +247,7 @@ pub const Served = struct {
     }
 
     fn attachHistory(self: *Served, allocator: std.mem.Allocator, io: std.Io, history_opts: ?HistoryOpts) !void {
-        // The history bridge (RA8EMU-1196, slice 17): a session that
+        // The history bridge (slice 17): a session that
         // records history binds it, so a seek plans from the committed
         // log and puts the machine back through the checkpoint objects.
         // The bridge points into `self`, which stays put until deinit.
@@ -308,15 +308,15 @@ pub const Served = struct {
     }
 
     /// Sample CPU0's call stacks every `every` instructions and answer `folded`
-    /// from them (RA8EMU-833), tagged with the ThreadX thread when the image has one.
-    /// Name loaded ThreadX modules from their paired ELFs (RA8EMU-1141);
+    /// from them, tagged with the ThreadX thread when the image has one.
+    /// Name loaded ThreadX modules from their paired ELFs;
     /// `pairs` outlives the server.
     pub fn pairModules(self: *Served, pairs: []const session.txm.debug.Pair) void {
         self.context.modules = self.owner.pairModules(pairs);
     }
 
     /// Fill the board's SDHI card with the apps in `app_paths` and pair each
-    /// app's module ELF with the loaded-module table (RA8EMU-1142), the way
+    /// app's module ELF with the loaded-module table, the way
     /// the CLI's serve does for `--app`. Call once, after open.
     pub fn stageApps(self: *Served, io: std.Io, allocator: std.mem.Allocator, app_paths: []const []const u8) !void {
         _ = io;
@@ -335,7 +335,7 @@ pub const Served = struct {
         const stacks = try self.gpa.create(harness.stacks.Stacks);
         stacks.* = .{ .every = @max(every, 1) };
         self.stacks = stacks;
-        // A ThreadX image tags each sample with its thread (RA8EMU-1149).
+        // A ThreadX image tags each sample with its thread.
         if (symbols.addressOf(self.owner.image(), target_model.seam_symbols.tx_thread_current_ptr) != null) {
             _ = self.owner.traceRtos();
         }
@@ -345,7 +345,7 @@ pub const Served = struct {
     }
 
     /// Bring CPU1 up from the ELF at `path`, parked until a request runs
-    /// it (RA8EMU-1147). Call once, after open and before sampleStacks.
+    /// it. Call once, after open and before sampleStacks.
     pub fn openSecond(self: *Served, path: []const u8) !void {
         try served_second.open(self, .{ .path = path });
         self.owner.session().history.?.edits.loaded();

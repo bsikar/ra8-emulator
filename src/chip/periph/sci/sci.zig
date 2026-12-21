@@ -38,8 +38,8 @@ pub const win_span: u32 = stride * channels;
 pub const console_channel: usize = 8;
 /// The FPB-RA8E1 console channel and event map live in `event.zig`.
 pub const ra8e1_console_channel = event.ra8e1_console_channel;
-pub const ConsoleEvents = event.ConsoleEvents;
-pub const ra8e1_console_events = event.ra8e1_console;
+const ConsoleEvents = event.ConsoleEvents;
+const ra8e1_console_events = event.ra8e1_console;
 
 pub const off_rdr: u32 = 0x00;
 pub const off_tdr: u32 = 0x04;
