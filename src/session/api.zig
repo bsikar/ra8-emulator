@@ -697,7 +697,7 @@ fn widgetTreeElf(out: []u8, address: u32) void {
     const strings = out[132..172];
     std.mem.writeInt(u32, strings[4..8], 3, .little);
     std.mem.writeInt(u32, strings[16..20], 204, .little);
-    const symbol_name = "\x00ra8_widget_debug_tree\x00";
+    const symbol_name = "\x00fw_widget_debug_tree\x00";
     std.mem.writeInt(u32, strings[20..24], @intCast(symbol_name.len), .little);
     std.mem.writeInt(u32, out[188..192], 1, .little);
     std.mem.writeInt(u32, out[192..196], address, .little);
