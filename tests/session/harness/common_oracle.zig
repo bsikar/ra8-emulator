@@ -86,6 +86,7 @@ comptime {
     })) @compileError("Unclassified Driver field in COMMON oracle");
     if (!hash.classified(Pair, .{ "second", "core", "ns_timebase", "store", "cycle_remainder", "last_ran", "turn_state" }, .{
         .{ .name = "wiring", .reason = "Boundary wiring pointers" },
+        .{ .name = "timebase_errors", .reason = "Diagnostic counter; not guest state" },
     })) @compileError("Unclassified Pair field in COMMON oracle");
     if (!hash.classified(BoardBoundary, .{ "timebase", "ns_timebase", "saved", "chunk" }, .{
         .{ .name = "board", .reason = "Board pointer" },
