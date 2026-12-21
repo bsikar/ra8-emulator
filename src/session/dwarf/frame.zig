@@ -198,19 +198,19 @@ const Machine = struct {
             },
             0x0d => self.row.cfa.register = try register(try cursor.uleb()),
             0x0e => self.row.cfa.offset = std.math.cast(i64, try cursor.uleb()) orelse return Error.Unsupported,
-            0x11 => {
-                const reg = try cursor.uleb();
-                const off = std.math.mul(i64, try cursor.sleb(), self.cie.data_align) catch return Error.Unsupported;
-                try self.save(reg, off);
-            },
+            0x11 => try self.save(try cursor.uleb(), try scaledSleb(cursor, self.cie.data_align)),
             0x12 => {
                 self.row.cfa.register = try register(try cursor.uleb());
-                self.row.cfa.offset = std.math.mul(i64, try cursor.sleb(), self.cie.data_align) catch return Error.Unsupported;
+                self.row.cfa.offset = try scaledSleb(cursor, self.cie.data_align);
             },
-            0x13 => self.row.cfa.offset = std.math.mul(i64, try cursor.sleb(), self.cie.data_align) catch return Error.Unsupported,
+            0x13 => self.row.cfa.offset = try scaledSleb(cursor, self.cie.data_align),
             else => return Error.Unsupported,
         }
         return true;
+    }
+
+    fn scaledSleb(cursor: *Cursor, data_align: i64) Error!i64 {
+        return std.math.mul(i64, try cursor.sleb(), data_align) catch return Error.Unsupported;
     }
 
     fn factored(cursor: *Cursor, data_align: i64) Error!i64 {

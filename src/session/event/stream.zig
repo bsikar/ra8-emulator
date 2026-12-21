@@ -120,18 +120,20 @@ const Queue = struct {
     dropped: DropCounter = .{},
     head: usize = 0,
     len: usize = 0,
-    fn push(self: *Queue, event: Event, active: *const std.atomic.Value(bool)) void {
-        if (telemetry(event.kind)) {
-            if (!self.mutex.tryLock()) {
-                self.dropped.inc();
-                return;
-            }
-        } else {
-            while (!self.mutex.tryLock()) {
-                if (!active.load(.acquire)) return;
-                std.atomic.spinLoopHint();
-            }
+    fn lockForPush(self: *Queue, kind: Event.Kind, active: *const std.atomic.Value(bool)) bool {
+        if (telemetry(kind)) {
+            if (self.mutex.tryLock()) return true;
+            self.dropped.inc();
+            return false;
         }
+        while (!self.mutex.tryLock()) {
+            if (!active.load(.acquire)) return false;
+            std.atomic.spinLoopHint();
+        }
+        return true;
+    }
+    fn push(self: *Queue, event: Event, active: *const std.atomic.Value(bool)) void {
+        if (!self.lockForPush(event.kind, active)) return;
         defer self.mutex.unlock();
         if (!active.load(.acquire)) return;
         if (event.kind == .lcd_frame) {

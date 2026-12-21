@@ -1,4 +1,5 @@
 //! CPU0, then the latched CPU1 turn, then one atomic board completion.
+const std = @import("std");
 const chip = @import("ra8_chip");
 
 const scheduler = chip.core.scheduler;
@@ -13,7 +14,11 @@ pub const SlotStep = struct { ended: drive.Ended, cpu0_elapsed: u64 = 0 };
 pub fn run(live: *session.ZigSession, edge: boundary.Boundary, target: ?Target) session.Error!drive.Ended {
     const selected = live.index;
     const budget = live.budget;
-    errdefer live.switchTo(selected) catch {};
+    errdefer {
+        live.switchTo(selected) catch |err| {
+            std.log.debug("switchTo({d}) failed: {s}", .{ selected, @errorName(err) });
+        };
+    }
     const saved = edge.saved orelse &live.saved;
     try live.switchTo(0);
     const cpu0 = live.core.cpu;
@@ -47,7 +52,11 @@ pub fn runSlot(
     target: ?Target,
 ) session.Error!SlotStep {
     const selected = live.index;
-    errdefer live.switchTo(selected) catch {};
+    errdefer {
+        live.switchTo(selected) catch |err| {
+            std.log.debug("switchTo({d}) failed: {s}", .{ selected, @errorName(err) });
+        };
+    }
     const saved = edge.saved orelse &live.saved;
     try live.switchTo(0);
     const cpu0 = live.core.cpu;

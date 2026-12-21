@@ -63,7 +63,14 @@ fn fingerprint(b: *std.Build) ![]const u8 {
         hash.update(bytes);
         hash.update(&.{0});
     }
-    for ([_][]const u8{ "build.zig", "build_tests.zig", "build.zig.zon", "tools/history_build.zig", "tools/modules_build.zig" }) |path| {
+    const root_files = [_][]const u8{
+        "build.zig",
+        "build_tests.zig",
+        "build.zig.zon",
+        "tools/history_build.zig",
+        "tools/modules_build.zig",
+    };
+    for (root_files) |path| {
         var file_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer file_arena.deinit();
         const joined = try b.root.joinString(tmp, path);
