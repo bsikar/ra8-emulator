@@ -52,8 +52,6 @@ fn remSigned(lhs: u32, rhs: u32) u32 {
     return @bitCast(@rem(a, b));
 }
 
-// --- tests ---
-
 test "RV32M multiply variants match exact 64-bit signed/unsigned high halves" {
     try std.testing.expectEqual(@as(u32, 42), exec(0b000, 6, 7));
     // (-2) * (-3) = +6 -> high word 0

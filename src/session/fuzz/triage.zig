@@ -186,15 +186,6 @@ fn simplifyBytes(best: []u8, check: ReproCheck, attempts: *usize, max_attempts: 
     }
 }
 
-// --- tests ---
-
-const MagicCtx = struct { needle: []const u8 };
-
-fn containsMagic(context: *anyopaque, candidate: []const u8) bool {
-    const magic: *const MagicCtx = @ptrCast(@alignCast(context));
-    return std.mem.indexOf(u8, candidate, magic.needle) != null;
-}
-
 test "Deduplicator separates distinct crashes and prefers shorter reproducers" {
     const allocator = std.testing.allocator;
     var dedup = Deduplicator.init(allocator);
@@ -223,4 +214,11 @@ test "minimize shrinks crashing payload down to the essential bytes" {
     const minimal = try minimize(allocator, input, check, 256);
     defer allocator.free(minimal);
     try std.testing.expectEqualStrings("RA8!", minimal);
+}
+
+const MagicCtx = struct { needle: []const u8 };
+
+fn containsMagic(context: *anyopaque, candidate: []const u8) bool {
+    const magic: *const MagicCtx = @ptrCast(@alignCast(context));
+    return std.mem.indexOf(u8, candidate, magic.needle) != null;
 }

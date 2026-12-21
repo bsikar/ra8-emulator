@@ -5,8 +5,6 @@ pub const recorder = @import("recorder.zig");
 pub const McdcTracker = mcdc.McdcTracker;
 pub const Recorder = recorder.Recorder;
 
-// --- tests ---
-
 test {
     _ = recorder;
     _ = mcdc;

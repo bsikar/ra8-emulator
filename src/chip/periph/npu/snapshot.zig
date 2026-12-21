@@ -33,43 +33,6 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
     board.npu = copy;
 }
 
-// --- tests ---
-
-const test_npu = chip_root.periph.npu;
-
-const Store = chip_root.core.cpu.memory.store.Store;
-
-const Guest = chip_root.core.cpu.memory.guest.Guest;
-
-const test_file = ra8_snapshot.file;
-
-const test_section = @This();
-
-const Stand = struct { npu: test_npu.Npu };
-
-fn busy() Stand {
-    var board: Stand = .{ .npu = test_npu.Npu.init() };
-    board.npu.reg[3] = 0xCAFE_0001;
-    board.npu.state = 0x0000_0004;
-    board.npu.jobs = 5;
-    board.npu.moved = 4096;
-    board.npu.last_op = .add_constant;
-    board.npu.last_bytes = 64;
-    board.npu.malformed = 2;
-    board.npu.vela.jobs = 3;
-    board.npu.vela.moved = 1 << 33;
-    board.npu.npu_active_cycles = 1234;
-    board.npu.npu_stall_cycles = 567;
-    board.npu.reads = 11;
-    board.npu.due_irq = true;
-    return board;
-}
-
-fn saved(board: *const Stand, list: *std.Io.Writer.Allocating) !void {
-    try test_file.writeHeader(&list.writer);
-    try test_section.save(board, &list.writer);
-}
-
 test "a busy NPU round-trips byte for byte" {
     const board = busy();
     var first = std.Io.Writer.Allocating.init(std.testing.allocator);
@@ -117,4 +80,39 @@ test "a missing or short section leaves the NPU alone" {
     try saved(&board, &bytes);
     try std.testing.expect(std.meta.isError(test_section.load(&target, bytes.written()[0 .. bytes.written().len - 3])));
     try std.testing.expectEqual(@as(u32, 0), target.npu.jobs);
+}
+
+const test_npu = chip_root.periph.npu;
+
+const Store = chip_root.core.cpu.memory.store.Store;
+
+const Guest = chip_root.core.cpu.memory.guest.Guest;
+
+const test_file = ra8_snapshot.file;
+
+const test_section = @This();
+
+const Stand = struct { npu: test_npu.Npu };
+
+fn busy() Stand {
+    var board: Stand = .{ .npu = test_npu.Npu.init() };
+    board.npu.reg[3] = 0xCAFE_0001;
+    board.npu.state = 0x0000_0004;
+    board.npu.jobs = 5;
+    board.npu.moved = 4096;
+    board.npu.last_op = .add_constant;
+    board.npu.last_bytes = 64;
+    board.npu.malformed = 2;
+    board.npu.vela.jobs = 3;
+    board.npu.vela.moved = 1 << 33;
+    board.npu.npu_active_cycles = 1234;
+    board.npu.npu_stall_cycles = 567;
+    board.npu.reads = 11;
+    board.npu.due_irq = true;
+    return board;
+}
+
+fn saved(board: *const Stand, list: *std.Io.Writer.Allocating) !void {
+    try test_file.writeHeader(&list.writer);
+    try test_section.save(board, &list.writer);
 }

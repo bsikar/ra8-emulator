@@ -253,25 +253,6 @@ fn writeZeros(out: *std.Io.Writer, count: usize) !void {
     if (count > 0) try out.writeAll(zeros[0..count]);
 }
 
-// --- tests ---
-
-fn verifyBlockFraming(bytes: []const u8) !usize {
-    var pos: usize = 0;
-    var blocks: usize = 0;
-    while (pos < bytes.len) {
-        try std.testing.expect(pos + 12 <= bytes.len);
-        const total = std.mem.readInt(u32, bytes[pos + 4 ..][0..4], .little);
-        try std.testing.expect(total >= 12);
-        try std.testing.expectEqual(@as(u32, 0), total % 4);
-        try std.testing.expect(pos + total <= bytes.len);
-        const trailer = std.mem.readInt(u32, bytes[pos + total - 4 ..][0..4], .little);
-        try std.testing.expectEqual(total, trailer);
-        pos += total;
-        blocks += 1;
-    }
-    return blocks;
-}
-
 test "pcapng stream writes valid SHB, multi-link IDBs, and aligned EPBs" {
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
@@ -318,4 +299,21 @@ test "encodeBleLeLl writes RF pseudo-header and access address" {
     try std.testing.expectEqual(@as(u8, 37), encoded[0]);
     try std.testing.expectEqual(@as(i8, -42), @as(i8, @bitCast(encoded[1])));
     try std.testing.expectEqual(@as(u32, 0x8E89_BED6), std.mem.readInt(u32, encoded[10..14], .little));
+}
+
+fn verifyBlockFraming(bytes: []const u8) !usize {
+    var pos: usize = 0;
+    var blocks: usize = 0;
+    while (pos < bytes.len) {
+        try std.testing.expect(pos + 12 <= bytes.len);
+        const total = std.mem.readInt(u32, bytes[pos + 4 ..][0..4], .little);
+        try std.testing.expect(total >= 12);
+        try std.testing.expectEqual(@as(u32, 0), total % 4);
+        try std.testing.expect(pos + total <= bytes.len);
+        const trailer = std.mem.readInt(u32, bytes[pos + total - 4 ..][0..4], .little);
+        try std.testing.expectEqual(total, trailer);
+        pos += total;
+        blocks += 1;
+    }
+    return blocks;
 }

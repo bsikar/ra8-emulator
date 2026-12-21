@@ -36,8 +36,6 @@ pub const ClockIo = struct {
     };
 };
 
-// --- tests ---
-
 test "ClockIo reports host timestamps without host OS syscalls" {
     var clock: ClockIo = .{};
     try std.testing.expectEqual(@as(i96, 0), std.Io.Timestamp.now(clock.io(), .real).toNanoseconds());

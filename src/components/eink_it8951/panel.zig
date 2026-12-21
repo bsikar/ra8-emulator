@@ -351,55 +351,6 @@ fn exchangeThunk(context: *anyopaque, tx: u8) u8 {
     return self.exchange(tx);
 }
 
-// --- tests ---
-
-/// Clock one 16-bit word at the panel, MSB first, discarding what it drives.
-fn sendWord(panel: *Panel, value: u16) void {
-    _ = panel.exchange(@intCast(value >> 8));
-    _ = panel.exchange(@intCast(value & 0xFF));
-}
-
-/// A command word behind its preamble.
-fn sendCommand(panel: *Panel, code: proto.Command) void {
-    sendWord(panel, proto.preamble.command);
-    sendWord(panel, @backingInt(code));
-}
-
-/// A data word behind its preamble.
-fn data(panel: *Panel, value: u16) void {
-    sendWord(panel, proto.preamble.write);
-    sendWord(panel, value);
-}
-
-/// A read burst: the preamble, the dummy word, then the value.
-fn read(panel: *Panel) u16 {
-    sendWord(panel, proto.preamble.read);
-    _ = panel.exchange(0);
-    _ = panel.exchange(0);
-    const high = panel.exchange(0);
-    const low = panel.exchange(0);
-    return (@as(u16, high) << 8) | @as(u16, low);
-}
-
-/// The load a well-behaved image performs: one rectangle at 8 bpp.
-fn openLoad(panel: *Panel, width: u16, height: u16) void {
-    sendCommand(panel, .load_area);
-    data(panel, 0x0030); // 8 bpp in the format field
-    data(panel, 0); // x
-    data(panel, 0); // y
-    data(panel, width);
-    data(panel, height);
-}
-
-fn sendRefresh(panel: *Panel, x: u16, y: u16, width: u16, height: u16) void {
-    sendCommand(panel, .display_area);
-    data(panel, x);
-    data(panel, y);
-    data(panel, width);
-    data(panel, height);
-    data(panel, 0x0002);
-}
-
 test "4 bpp pixels reach a separate glass buffer on refresh" {
     var panel = Panel.init();
     defer panel.deinit();
@@ -780,4 +731,51 @@ test {
     _ = refresh;
     _ = snapshot;
     _ = wire;
+}
+
+/// Clock one 16-bit word at the panel, MSB first, discarding what it drives.
+fn sendWord(panel: *Panel, value: u16) void {
+    _ = panel.exchange(@intCast(value >> 8));
+    _ = panel.exchange(@intCast(value & 0xFF));
+}
+
+/// A command word behind its preamble.
+fn sendCommand(panel: *Panel, code: proto.Command) void {
+    sendWord(panel, proto.preamble.command);
+    sendWord(panel, @backingInt(code));
+}
+
+/// A data word behind its preamble.
+fn data(panel: *Panel, value: u16) void {
+    sendWord(panel, proto.preamble.write);
+    sendWord(panel, value);
+}
+
+/// A read burst: the preamble, the dummy word, then the value.
+fn read(panel: *Panel) u16 {
+    sendWord(panel, proto.preamble.read);
+    _ = panel.exchange(0);
+    _ = panel.exchange(0);
+    const high = panel.exchange(0);
+    const low = panel.exchange(0);
+    return (@as(u16, high) << 8) | @as(u16, low);
+}
+
+/// The load a well-behaved image performs: one rectangle at 8 bpp.
+fn openLoad(panel: *Panel, width: u16, height: u16) void {
+    sendCommand(panel, .load_area);
+    data(panel, 0x0030); // 8 bpp in the format field
+    data(panel, 0); // x
+    data(panel, 0); // y
+    data(panel, width);
+    data(panel, height);
+}
+
+fn sendRefresh(panel: *Panel, x: u16, y: u16, width: u16, height: u16) void {
+    sendCommand(panel, .display_area);
+    data(panel, x);
+    data(panel, y);
+    data(panel, width);
+    data(panel, height);
+    data(panel, 0x0002);
 }

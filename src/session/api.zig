@@ -390,61 +390,6 @@ pub const Session = struct {
     }
 };
 
-// --- tests ---
-
-const test_self = @This();
-
-const bus = chip.core.cpu.bus;
-const Cpu = chip.core.cpu.cpu.Cpu;
-const test_Store = chip.core.cpu.memory.store.Store;
-const test_Guest = chip.core.cpu.memory.guest.Guest;
-const api = test_self;
-const test_Machine = stop_machine.Machine;
-const test_input_script = test_ra8_components.input_script;
-const test_gt911 = test_ra8_components.gt911;
-const gpio = chip.periph.gpio;
-const touch_input = test_ra8_components.touch_input;
-const switches = ra8_board.switches;
-const test_timebase = chip.periph.clocks.timebase;
-
-/// A small RAM image with an initial vector table and three Thumb instructions.
-const Ram = struct {
-    bytes: [8192]u8 = @splat(0),
-
-    fn init() Ram {
-        var memory: Ram = .{};
-        const code = [_]u8{ 0x40, 0, 0, 0, 0x09, 0, 0, 0, 0x00, 0xBF, 0xAF, 0xF3, 0x00, 0x80, 0x00, 0xBF, 0x80, 0xBA };
-        @memcpy(memory.bytes[0..code.len], &code);
-        return memory;
-    }
-
-    fn view(self: *Ram) bus.Bus {
-        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
-    }
-
-    fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
-        const self: *Ram = @ptrCast(@alignCast(ctx));
-        if (address + into.len > self.bytes.len) return error.Unmapped;
-        @memcpy(into, self.bytes[address..][0..into.len]);
-    }
-
-    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) bus.Error!void {
-        const self: *Ram = @ptrCast(@alignCast(ctx));
-        if (address + bytes.len > self.bytes.len) return error.Unmapped;
-        @memcpy(self.bytes[address..][0..bytes.len], bytes);
-    }
-};
-
-const LoadLog = struct {
-    calls: [2]usize = .{ 0, 0 },
-
-    fn load(context: *anyopaque, core: api.Core, image: []const u8) anyerror!void {
-        const self: *LoadLog = @ptrCast(@alignCast(context));
-        if (image.len == 0) return error.EmptyImage;
-        self.calls[@backingInt(core)] += 1;
-    }
-};
-
 test "grid strict register memory unit and point reads preserve the selected core" {
     var memory0 = Ram.init();
     var memory1 = Ram.init();
@@ -814,3 +759,56 @@ test {
     _ = zig_drive;
     _ = zig_session;
 }
+
+const test_self = @This();
+
+const bus = chip.core.cpu.bus;
+const Cpu = chip.core.cpu.cpu.Cpu;
+const test_Store = chip.core.cpu.memory.store.Store;
+const test_Guest = chip.core.cpu.memory.guest.Guest;
+const api = test_self;
+const test_Machine = stop_machine.Machine;
+const test_input_script = test_ra8_components.input_script;
+const test_gt911 = test_ra8_components.gt911;
+const gpio = chip.periph.gpio;
+const touch_input = test_ra8_components.touch_input;
+const switches = ra8_board.switches;
+const test_timebase = chip.periph.clocks.timebase;
+
+/// A small RAM image with an initial vector table and three Thumb instructions.
+const Ram = struct {
+    bytes: [8192]u8 = @splat(0),
+
+    fn init() Ram {
+        var memory: Ram = .{};
+        const code = [_]u8{ 0x40, 0, 0, 0, 0x09, 0, 0, 0, 0x00, 0xBF, 0xAF, 0xF3, 0x00, 0x80, 0x00, 0xBF, 0x80, 0xBA };
+        @memcpy(memory.bytes[0..code.len], &code);
+        return memory;
+    }
+
+    fn view(self: *Ram) bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
+        const self: *Ram = @ptrCast(@alignCast(ctx));
+        if (address + into.len > self.bytes.len) return error.Unmapped;
+        @memcpy(into, self.bytes[address..][0..into.len]);
+    }
+
+    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) bus.Error!void {
+        const self: *Ram = @ptrCast(@alignCast(ctx));
+        if (address + bytes.len > self.bytes.len) return error.Unmapped;
+        @memcpy(self.bytes[address..][0..bytes.len], bytes);
+    }
+};
+
+const LoadLog = struct {
+    calls: [2]usize = .{ 0, 0 },
+
+    fn load(context: *anyopaque, core: api.Core, image: []const u8) anyerror!void {
+        const self: *LoadLog = @ptrCast(@alignCast(context));
+        if (image.len == 0) return error.EmptyImage;
+        self.calls[@backingInt(core)] += 1;
+    }
+};

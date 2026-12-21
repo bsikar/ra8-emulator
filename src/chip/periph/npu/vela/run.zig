@@ -218,43 +218,6 @@ pub fn run(memory: anytype, regions: *const dma.Regions, words: []const u32) Err
     };
 }
 
-// --- tests ---
-
-const test_vela = chip_root.periph.npu.vela;
-
-/// A flat 4 KiB memory at bus address 0x1000 that refuses everything else.
-const Memory = struct {
-    bytes: [4096]u8 = @splat(0),
-
-    const base: u32 = 0x1000;
-
-    fn slot(self: *Memory, address: u32, len: usize) error{Refused}![]u8 {
-        if (address < base or address - base + len > self.bytes.len) return error.Refused;
-        return self.bytes[address - base ..][0..len];
-    }
-
-    pub fn read(self: *Memory, address: u32, into: []u8) error{Refused}!void {
-        @memcpy(into, try self.slot(address, into.len));
-    }
-
-    pub fn write(self: *Memory, address: u32, bytes: []const u8) error{Refused}!void {
-        @memcpy(try self.slot(address, bytes.len), bytes);
-    }
-};
-
-const test_regions: test_vela.dma.Regions = .{ 0x1000, 0x1800, 0, 0, 0, 0, 0, 0 };
-
-/// Region 0 to region 1, 0x40 bytes from offset 0x10 to offset 0x20.
-const dma_program = [_]u32{
-    0x0000_0130, // DMA0_SRC_REGION region 0
-    0x0001_0131, // DMA0_DST_REGION region 1
-    0x0000_4030, 0x0000_0010, // DMA0_SRC
-    0x0000_4031, 0x0000_0020, // DMA0_DST
-    0x0000_4032, 0x0000_0040, // DMA0_LEN
-    0x0000_0010, // DMA_START
-    0x0000_0011, // DMA_WAIT
-};
-
 test "a DMA-only program moves its bytes between regions and stops" {
     var memory = Memory{};
     for (memory.bytes[0x10..0x50], 0..) |*b, i| {
@@ -433,3 +396,38 @@ test "a conv whose scale records run short is refused" {
     words[70] = 0x00000032; // SCALE_LENGTH 0x40 -> 0x32: five records
     try std.testing.expectError(error.BadScales, test_vela.run.run(&memory, &test_regions, &words));
 }
+
+const test_vela = chip_root.periph.npu.vela;
+
+/// A flat 4 KiB memory at bus address 0x1000 that refuses everything else.
+const Memory = struct {
+    bytes: [4096]u8 = @splat(0),
+
+    const base: u32 = 0x1000;
+
+    fn slot(self: *Memory, address: u32, len: usize) error{Refused}![]u8 {
+        if (address < base or address - base + len > self.bytes.len) return error.Refused;
+        return self.bytes[address - base ..][0..len];
+    }
+
+    pub fn read(self: *Memory, address: u32, into: []u8) error{Refused}!void {
+        @memcpy(into, try self.slot(address, into.len));
+    }
+
+    pub fn write(self: *Memory, address: u32, bytes: []const u8) error{Refused}!void {
+        @memcpy(try self.slot(address, bytes.len), bytes);
+    }
+};
+
+const test_regions: test_vela.dma.Regions = .{ 0x1000, 0x1800, 0, 0, 0, 0, 0, 0 };
+
+/// Region 0 to region 1, 0x40 bytes from offset 0x10 to offset 0x20.
+const dma_program = [_]u32{
+    0x0000_0130, // DMA0_SRC_REGION region 0
+    0x0001_0131, // DMA0_DST_REGION region 1
+    0x0000_4030, 0x0000_0010, // DMA0_SRC
+    0x0000_4031, 0x0000_0020, // DMA0_DST
+    0x0000_4032, 0x0000_0040, // DMA0_LEN
+    0x0000_0010, // DMA_START
+    0x0000_0011, // DMA_WAIT
+};

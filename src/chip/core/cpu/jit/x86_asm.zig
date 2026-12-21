@@ -320,8 +320,6 @@ pub const Buf = struct {
     }
 };
 
-// --- tests ---
-
 test "x86_asm encodes mov imm32 and ret" {
     var raw: [64]u8 = undefined;
     var a = Buf.init(&raw);

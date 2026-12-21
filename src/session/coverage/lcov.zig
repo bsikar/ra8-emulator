@@ -58,8 +58,6 @@ fn writeBranchEdge(
     }
 }
 
-// --- tests ---
-
 test "lcov emits valid SF, FN, FNDA, BRDA, DA, and end_of_record lines" {
     var fns = [_]mapper.FunctionCoverage{
         .{

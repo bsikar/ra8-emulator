@@ -81,10 +81,6 @@ pub fn executionPriority(active: *const Active, primask: u32, basepri: u32, faul
     return priority;
 }
 
-// --- tests ---
-
-const test_active = @This();
-
 test "the stack pushes and pops innermost last, up to its guard" {
     var stack: test_active.Active = .{};
     try std.testing.expectEqual(@as(?test_active.Entry, null), stack.running());
@@ -129,3 +125,5 @@ test "group keeps only the bits above PRIGROUP" {
     try std.testing.expectEqual(@as(u8, 0x80), test_active.group(0xA5, 5));
     try std.testing.expectEqual(@as(u8, 0x00), test_active.group(0xFF, 7));
 }
+
+const test_active = @This();

@@ -397,30 +397,6 @@ pub const Served = struct {
         if (self.ram_history) |ram| ram.deinit();
     }
 };
-// --- tests ---
-const diff = @import("session/diff.zig");
-const diff_wire = @import("session/diff_wire.zig");
-const object_read = @import("object_read.zig");
-const ra8_board = @import("ra8_board");
-
-const served_mod = @This();
-const rpc = served.rpc_lib;
-
-const test_image = "tests/fixtures/fpu/fp_basic.elf";
-
-const alias_profile =
-    \\version=1
-    \\ospi=size:1048576,width:8,clock_hz:166666667,latency_cycles:8,burst:incrementing16
-    \\sdram=size:1048576,width:32,clock_hz:133000000,latency_cycles:3,burst:incrementing16
-    \\memory_window_cycles=1000000
-    \\led=P600,0x001F,LED1 BLUE
-    \\led=P303,0x07E0,LED2 GREEN
-    \\led=PA07,0xF800,LED3 RED
-    \\switch=P009,SW1
-    \\switch=P008,SW2
-    \\panel=ek_ra8d2
-    \\companion=c6@uart:sci2
-;
 
 test "an opened image greets a client over a loopback" {
     const gpa = std.testing.allocator;
@@ -727,3 +703,27 @@ test "an apps-only stage with no app paths changes nothing" {
     defer srv.deinit();
     try srv.stageApps(std.testing.io, std.testing.allocator, &.{});
 }
+
+const diff = @import("session/diff.zig");
+const diff_wire = @import("session/diff_wire.zig");
+const object_read = @import("object_read.zig");
+const ra8_board = @import("ra8_board");
+
+const served_mod = @This();
+const rpc = served.rpc_lib;
+
+const test_image = "tests/fixtures/fpu/fp_basic.elf";
+
+const alias_profile =
+    \\version=1
+    \\ospi=size:1048576,width:8,clock_hz:166666667,latency_cycles:8,burst:incrementing16
+    \\sdram=size:1048576,width:32,clock_hz:133000000,latency_cycles:3,burst:incrementing16
+    \\memory_window_cycles=1000000
+    \\led=P600,0x001F,LED1 BLUE
+    \\led=P303,0x07E0,LED2 GREEN
+    \\led=PA07,0xF800,LED3 RED
+    \\switch=P009,SW1
+    \\switch=P008,SW2
+    \\panel=ek_ra8d2
+    \\companion=c6@uart:sci2
+;

@@ -367,8 +367,6 @@ fn release(session: *api.Session, feed: *?usize) void {
     feed.* = null;
 }
 
-// --- tests ---
-
 test "FrameWriter encodes contiguous ra8_rpc event frames" {
     var out_buf: [256]u8 = undefined;
     var scratch: [128]u8 = undefined;

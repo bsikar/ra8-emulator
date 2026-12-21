@@ -204,8 +204,6 @@ pub const EdgeBitmap = struct {
     }
 };
 
-// --- tests ---
-
 test "EdgeBitmap detects new edges, new hit-count buckets, and saturates" {
     const allocator = std.testing.allocator;
     const bmp = try allocator.create(EdgeBitmap);

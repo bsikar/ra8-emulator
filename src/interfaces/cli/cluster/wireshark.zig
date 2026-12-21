@@ -95,8 +95,6 @@ pub const Sink = struct {
     }
 };
 
-// --- tests ---
-
 test "wireshark parseTarget distinguishes file/pipe paths from tcp:// endpoints" {
     const f = try parseTarget("/tmp/ra8.pcapng");
     try std.testing.expectEqualStrings("/tmp/ra8.pcapng", f.file);

@@ -96,8 +96,6 @@ fn writeCondition(out: *std.Io.Writer, cond: cpu_coverage.mcdc.ConditionStatus) 
     }
 }
 
-// --- tests ---
-
 test "mcdc_report emits valid SVR JSON for full and partial MC/DC" {
     var tracker: cpu_coverage.McdcTracker = .{};
     tracker.enable();

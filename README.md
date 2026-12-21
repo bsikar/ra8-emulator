@@ -129,7 +129,7 @@ zig build lint -j1              # Zig style, line width (120 cols), complexity
 zig build lint-test -j1         # linter regression tests (requires Python 3.12+)
 ```
 
-- **Gate**: enforces `zig fmt --check`, max 400 lines per file, max 80 lines per function, and inclusive terminology (`tools/terms.zig`).
+- **Gate**: enforces `zig fmt --check`, max 400 production lines per file (stopping at the first column-0 `test` block; no top-level `pub` declarations below it), max 80 lines per function, and inclusive terminology (`tools/terms.zig`).
 - **Lint**: enforces named imports, 120-column width, and a per-function complexity cap of **branch score 15** and **nesting depth 3**.
 
 ## RA8 Ecosystem

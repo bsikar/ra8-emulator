@@ -95,8 +95,6 @@ fn putWord(buf: []u8, offset: usize, val: u32) void {
     std.mem.writeInt(u32, buf[offset..][0..4], val, .little);
 }
 
-// --- tests ---
-
 test "buildElf emits a valid ARM ELF32 loadable by elf.Image" {
     const allocator = std.testing.allocator;
     const bytes = try buildElf(allocator);

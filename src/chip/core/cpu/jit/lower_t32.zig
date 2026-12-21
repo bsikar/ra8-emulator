@@ -275,8 +275,6 @@ fn isMveShift(instr: Instr) bool {
     return (tail & mask) == mve_shift.encodings.vshl;
 }
 
-// --- tests ---
-
 test "lower_t32 decodes BL, MOVW, VLDRW, VADD.I32" {
     // BL +0x100 from 0x1000 -> target 0x1104
     const bl = lower(0x1000, 0xF000, 0xF880, true);

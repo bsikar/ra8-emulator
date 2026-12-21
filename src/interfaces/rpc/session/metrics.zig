@@ -170,13 +170,6 @@ pub fn resetState() void {
     cpu1_window = .{};
 }
 
-// --- tests ---
-
-const server = session_server;
-const host_metrics = ra8_host.metrics;
-
-const image = "tests/fixtures/fpu/fp_basic.elf";
-
 test "MetricsReport wire layout and codec roundtrip" {
     const report: proto.MetricsReport = .{
         .host_cpu_percent = 45,
@@ -599,3 +592,8 @@ test "MetricsReport hardware profiling fields encode at exact byte offsets and r
     const decoded = try proto.decode(proto.MetricsReport, encoded);
     try std.testing.expectEqualDeep(report, decoded);
 }
+
+const server = session_server;
+const host_metrics = ra8_host.metrics;
+
+const image = "tests/fixtures/fpu/fp_basic.elf";

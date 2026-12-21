@@ -393,8 +393,6 @@ pub const Esp32C6 = struct {
     }
 };
 
-// --- tests ---
-
 test "ESP32-C6 SPI target transport round-trips frame between host and RV32IMC firmware" {
     var sram: [1024]u8 = @splat(0);
     var c6 = Esp32C6.init(&sram);

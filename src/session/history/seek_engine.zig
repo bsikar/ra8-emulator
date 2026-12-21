@@ -342,45 +342,6 @@ fn nearestAtOrBefore(target: Position, checkpoints: []const Checkpoint) ?Checkpo
     return best;
 }
 
-// --- tests ---
-
-const test_self = @This();
-
-const test_engine = test_self;
-const target_mod = seek_target;
-const scheduler = ra8_chip.core.scheduler;
-
-const Pos = scheduler.Position;
-
-fn test_pos(branch: u32, r: u64) Pos {
-    return .{ .branch = branch, .r = r, .phase = .cpu0, .o = 0, .gap = .retired };
-}
-
-fn ckpt(branch: u32, r: u64, id: u32) test_engine.Checkpoint {
-    return .{
-        .position = test_pos(branch, r),
-        .id = id,
-        .object = [_]u8{
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-            0xAB,
-        },
-    };
-}
-
 test "seek engine plans frame target when nav index is provided" {
     const allocator = std.testing.allocator;
     var nav = nav_index.NavIndex.init(allocator);
@@ -746,4 +707,41 @@ test "backBase chooses window undo when cursor is covered and not at start" {
     const outcome_at_start = test_engine_3.backBase(test_pos_3(0, 80), facts);
     try std.testing.expectEqualStrings("plan", @tagName(outcome_at_start));
     try std.testing.expectEqualStrings("checkpoint", @tagName(outcome_at_start.plan.base));
+}
+
+const test_self = @This();
+
+const test_engine = test_self;
+const target_mod = seek_target;
+const scheduler = ra8_chip.core.scheduler;
+
+const Pos = scheduler.Position;
+
+fn test_pos(branch: u32, r: u64) Pos {
+    return .{ .branch = branch, .r = r, .phase = .cpu0, .o = 0, .gap = .retired };
+}
+
+fn ckpt(branch: u32, r: u64, id: u32) test_engine.Checkpoint {
+    return .{
+        .position = test_pos(branch, r),
+        .id = id,
+        .object = [_]u8{
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+            0xAB,
+        },
+    };
 }

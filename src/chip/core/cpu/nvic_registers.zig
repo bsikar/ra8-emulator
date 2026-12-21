@@ -156,26 +156,6 @@ fn applyPendingBits(stamps: *latency.PendingStamps, word: u32, bits: u32, clear:
     }
 }
 
-// --- tests ---
-
-const regs = @This();
-
-const map = chip_root.core.memmap;
-
-const test_offset = chip_root.periph.scs_alias.offset;
-
-fn test_read(memory: *ram.Ram, address: u32, secure: bool) !u32 {
-    var bytes: [4]u8 = undefined;
-    try regs.read(memory.view(), address, secure, &bytes);
-    return std.mem.readInt(u32, &bytes, .little);
-}
-
-fn test_write(memory: *ram.Ram, address: u32, secure: bool, value: u32) !void {
-    var bytes: [4]u8 = undefined;
-    std.mem.writeInt(u32, &bytes, value, .little);
-    try regs.write(memory.view(), address, secure, &bytes);
-}
-
 test "all implemented words accumulate sets, ignore zeros and read clear aliases as state" {
     var memory: ram.Ram = .{};
     for ([_]u32{ map.nvic.iser, map.nvic.ispr }) |base| {
@@ -249,4 +229,22 @@ test "writeTracked and notePendingWrite record and clear ISPR, ICPR, and ICSR pe
     try std.testing.expectEqual(@as(?u64, 99), stamps.peek(15));
     regs.notePendingWrite(&stamps, map.scb.icsr, 1 << 27, 105);
     try std.testing.expectEqual(@as(?u64, null), stamps.peek(14));
+}
+
+const regs = @This();
+
+const map = chip_root.core.memmap;
+
+const test_offset = chip_root.periph.scs_alias.offset;
+
+fn test_read(memory: *ram.Ram, address: u32, secure: bool) !u32 {
+    var bytes: [4]u8 = undefined;
+    try regs.read(memory.view(), address, secure, &bytes);
+    return std.mem.readInt(u32, &bytes, .little);
+}
+
+fn test_write(memory: *ram.Ram, address: u32, secure: bool, value: u32) !void {
+    var bytes: [4]u8 = undefined;
+    std.mem.writeInt(u32, &bytes, value, .little);
+    try regs.write(memory.view(), address, secure, &bytes);
 }

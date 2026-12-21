@@ -335,8 +335,6 @@ fn emitUpdateCarryFromReg(a: *Buf, bit_reg: x86.Reg) x86.Error!void {
     try a.aluRR(false, 0x09, .r12, bit_reg);
 }
 
-// --- tests ---
-
 test "emit_x86_64_alu emits NZCV update for SUBS" {
     var raw: [256]u8 = undefined;
     var a = Buf.init(&raw);

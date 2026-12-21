@@ -371,59 +371,6 @@ pub fn channelAddress(index: usize) u32 {
     return win_base + channel_stride * @as(u32, @intCast(index));
 }
 
-// --- tests ---
-
-const dmac = @This();
-
-const test_dma_bank = chip_root.periph.dma_bank;
-
-const memmap = chip_root.core.memmap;
-
-const source_at: u32 = memmap.sram_base + 0x100;
-
-const dest_at: u32 = memmap.sram_base + 0x200;
-
-const test_channel: usize = 0;
-
-fn test_at(offset: u32) u32 {
-    return dmac.channelAddress(test_channel) + offset;
-}
-
-/// A started module: DMAST.DMST up, the store a driver makes before arming
-/// any channel and the one dev never looks at.
-fn startedBank() test_dma_bank.Bank {
-    var bank = test_dma_bank.Bank.init();
-    bank.write(test_dma_bank.win_base, 1, test_dma_bank.field.dmst);
-    return bank;
-}
-
-/// Program channel 0 for a byte copy of `count` units, both sides counting
-/// up, and arm it. Nothing is triggered.
-fn programCopy(unit: *dmac.Dmac, count: u32) void {
-    unit.write(test_at(dmac.off.dmsar), 4, source_at);
-    unit.write(test_at(dmac.off.dmdar), 4, dest_at);
-    unit.write(test_at(dmac.off.dmcra), 4, count);
-    unit.write(test_at(dmac.off.dmtmd), 2, 0);
-    unit.write(test_at(dmac.off.dmamd), 2, 2 << xfer.field.sm_shift | 2 << xfer.field.dm_shift);
-    unit.write(test_at(dmac.off.dmcnt), 1, dmac.field.dte);
-}
-
-/// A machine with board RAM and a known pattern at the source.
-fn scene(core: store_memory.Guest) !void {
-    var pattern: [16]u8 = undefined;
-    for (&pattern, 0..) |*cell, index| {
-        cell.* = @intCast(0xA0 + index);
-    }
-    try core.write(source_at, &pattern);
-    try core.write(dest_at, &@as([16]u8, @splat(0)));
-}
-
-fn byteAt(core: store_memory.Guest, address: u32) !u8 {
-    var cell: [1]u8 = undefined;
-    try core.read(address, &cell);
-    return cell[0];
-}
-
 test "a request with the module never started moves nothing" {
     const core = try store_memory.open();
     defer store_memory.close(core);
@@ -808,4 +755,55 @@ test "DMAC records real dma_transfers, dma_stall_cycles, and bus_contention_cycl
     try std.testing.expectEqual(@as(u64, 8), m.bus_contention_cycles);
     try std.testing.expectEqual(@as(u64, 8), m.dma_stall_cycles);
     try std.testing.expectEqual(&unit, dmac.fromBlock(unit.block()).?);
+}
+
+const dmac = @This();
+
+const test_dma_bank = chip_root.periph.dma_bank;
+
+const memmap = chip_root.core.memmap;
+
+const source_at: u32 = memmap.sram_base + 0x100;
+
+const dest_at: u32 = memmap.sram_base + 0x200;
+
+const test_channel: usize = 0;
+
+fn test_at(offset: u32) u32 {
+    return dmac.channelAddress(test_channel) + offset;
+}
+
+/// A started module: DMAST.DMST up, the store a driver makes before arming
+/// any channel and the one dev never looks at.
+fn startedBank() test_dma_bank.Bank {
+    var bank = test_dma_bank.Bank.init();
+    bank.write(test_dma_bank.win_base, 1, test_dma_bank.field.dmst);
+    return bank;
+}
+
+/// Program channel 0 for a byte copy of `count` units, both sides counting
+/// up, and arm it. Nothing is triggered.
+fn programCopy(unit: *dmac.Dmac, count: u32) void {
+    unit.write(test_at(dmac.off.dmsar), 4, source_at);
+    unit.write(test_at(dmac.off.dmdar), 4, dest_at);
+    unit.write(test_at(dmac.off.dmcra), 4, count);
+    unit.write(test_at(dmac.off.dmtmd), 2, 0);
+    unit.write(test_at(dmac.off.dmamd), 2, 2 << xfer.field.sm_shift | 2 << xfer.field.dm_shift);
+    unit.write(test_at(dmac.off.dmcnt), 1, dmac.field.dte);
+}
+
+/// A machine with board RAM and a known pattern at the source.
+fn scene(core: store_memory.Guest) !void {
+    var pattern: [16]u8 = undefined;
+    for (&pattern, 0..) |*cell, index| {
+        cell.* = @intCast(0xA0 + index);
+    }
+    try core.write(source_at, &pattern);
+    try core.write(dest_at, &@as([16]u8, @splat(0)));
+}
+
+fn byteAt(core: store_memory.Guest, address: u32) !u8 {
+    var cell: [1]u8 = undefined;
+    try core.read(address, &cell);
+    return cell[0];
 }

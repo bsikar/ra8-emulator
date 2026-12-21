@@ -343,23 +343,6 @@ const Names = struct {
     }
 };
 
-// --- tests ---
-
-const bind_mod = history_bind;
-const pack_store = @This();
-
-fn object(seed: u8) [64]u8 {
-    var bytes: [64]u8 = undefined;
-    for (&bytes, 0..) |*b, i| {
-        b.* = seed +% @as(u8, @intCast(i));
-    }
-    return bytes;
-}
-
-fn openBind(gpa: std.mem.Allocator, root: []const u8) !*bind_mod.Bind {
-    return bind_mod.Bind.open(gpa, std.testing.io, root, .{ .kept = true });
-}
-
 test "objects wait unsealed, then seal into an indexed pack" {
     const gpa = std.testing.allocator;
     var temp = std.testing.tmpDir(.{});
@@ -742,4 +725,19 @@ test "child-safe thinning and compaction keep fork-base and child pages; ephemer
     const rr_rep = try history_maint.reroot(gpa, store, &bind.graph, 4, true);
     try std.testing.expectEqual(@as(usize, 2), rr_rep.dropped);
     try std.testing.expectEqual(@as(usize, 2), rr_rep.kept);
+}
+
+const bind_mod = history_bind;
+const pack_store = @This();
+
+fn object(seed: u8) [64]u8 {
+    var bytes: [64]u8 = undefined;
+    for (&bytes, 0..) |*b, i| {
+        b.* = seed +% @as(u8, @intCast(i));
+    }
+    return bytes;
+}
+
+fn openBind(gpa: std.mem.Allocator, root: []const u8) !*bind_mod.Bind {
+    return bind_mod.Bind.open(gpa, std.testing.io, root, .{ .kept = true });
 }

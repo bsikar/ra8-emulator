@@ -286,8 +286,6 @@ fn branchLessThan(_: void, lhs: BranchHit, rhs: BranchHit) bool {
     return lhs.pc < rhs.pc;
 }
 
-// --- tests ---
-
 test "disabled recorder has zero side effects" {
     var rec: Recorder = .{};
     rec.recordBlock(0x0200_0010);

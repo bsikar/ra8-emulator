@@ -240,24 +240,6 @@ fn named(out: anytype, allocator: std.mem.Allocator, core: u8, folded_rows: []co
     }
 }
 
-// --- tests ---
-
-fn sampleCounters() profile.HardwareCounters {
-    return .{
-        .dma = .{ .dma_transfers = 5, .dma_stall_cycles = 18, .bus_contention_cycles = 30 },
-        .irq_latency = .{
-            .buckets = .{ 2, 1, 0, 3, 0, 0, 0, 1 },
-            .irq_count = 7,
-            .irq_max_latency_cycles = 640,
-        },
-        .npu = .{ .npu_active_cycles = 1200, .npu_stall_cycles = 85 },
-        .msp_lowest = 0x2200_1C00,
-        .msp_max_used_bytes = 1024,
-        .psp_lowest = 0x2200_2E00,
-        .psp_max_used_bytes = 512,
-    };
-}
-
 test "print surfaces human-readable DMA, IRQ latency, NPU, and stack HWM counters" {
     const table = profile.Table{ .image = .{ .bytes = &.{} }, .counters = sampleCounters() };
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
@@ -298,4 +280,20 @@ test "writeJson emits valid JSON with all hardware profiling counters" {
     try std.testing.expectEqual(@as(i64, 1024), stk.get("msp_max_used_bytes").?.integer);
     try std.testing.expectEqual(@as(i64, 0x2200_2E00), stk.get("psp_lowest_sp").?.integer);
     try std.testing.expectEqual(@as(i64, 512), stk.get("psp_max_used_bytes").?.integer);
+}
+
+fn sampleCounters() profile.HardwareCounters {
+    return .{
+        .dma = .{ .dma_transfers = 5, .dma_stall_cycles = 18, .bus_contention_cycles = 30 },
+        .irq_latency = .{
+            .buckets = .{ 2, 1, 0, 3, 0, 0, 0, 1 },
+            .irq_count = 7,
+            .irq_max_latency_cycles = 640,
+        },
+        .npu = .{ .npu_active_cycles = 1200, .npu_stall_cycles = 85 },
+        .msp_lowest = 0x2200_1C00,
+        .msp_max_used_bytes = 1024,
+        .psp_lowest = 0x2200_2E00,
+        .psp_max_used_bytes = 512,
+    };
 }

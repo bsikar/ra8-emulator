@@ -153,8 +153,6 @@ fn earliest(a: ?u64, b: ?u64) ?u64 {
     return b;
 }
 
-// --- tests ---
-
 test "bucketIndex maps all 8 power-of-2 cycle ranges accurately" {
     try std.testing.expectEqual(@as(u3, 0), bucketIndex(0));
     try std.testing.expectEqual(@as(u3, 0), bucketIndex(7));

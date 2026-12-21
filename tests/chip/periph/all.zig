@@ -9,7 +9,6 @@ test {
     _ = @import("glcdc/event_test.zig");
     _ = @import("gpio/pins_test.zig");
     _ = @import("time/all.zig");
-    _ = @import("i3c/held_test.zig");
     _ = @import("i3c/i3c_test.zig");
     _ = @import("npu/all_test.zig");
     _ = @import("rsip_test.zig");
@@ -23,7 +22,6 @@ test {
     _ = @import("usbhs/dfifo_test.zig");
     _ = @import("usbhs/hold_test.zig");
     _ = @import("usbhs/storage_test.zig");
-    _ = @import("usbhs/tail_test.zig");
     _ = @import("usbhs/xfer/xfer_test.zig");
     _ = @import("usbhs/xfer_summary_test.zig");
     _ = @import("xspi/xspi_test.zig");

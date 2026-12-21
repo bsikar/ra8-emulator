@@ -34,16 +34,17 @@ class LineWidthTests(unittest.TestCase):
                         self.assertEqual(1, messages[0]["line"])
                         self.assertIn("121 columns", messages[0]["message"])
 
-    def test_strict_tests_divider_skips_line_width_below_marker(self):
+    def test_first_test_block_skips_line_width_below_boundary(self):
         long_line = "//" + "x" * 119 + "\n"
         cases = {
-            "strict": ("// --- tests ---\n" + long_line, 0),
-            "strict_crlf": ("// --- tests ---\r\n" + long_line, 0),
-            "leading_space": (" // --- tests ---\n" + long_line, 1),
-            "trailing_space": ("// --- tests --- \n" + long_line, 1),
-            "extra_text": ("// --- tests --- extra\n" + long_line, 1),
+            "named": ('test "case" {\n' + long_line + "}\n", 0),
+            "anon": ("test {\n" + long_line + "}\n", 0),
+            "ident": ("test ident {\n" + long_line + "}\n", 0),
+            "indented": ('pub const S = struct {\n    test "case" {\n' + long_line + "    }\n};\n", 1),
+            "commented": ('// test "case" {\n' + long_line, 1),
+            "var_prefix": ("const test_var = 1;\n" + long_line, 1),
         }
-        with tempfile.TemporaryDirectory(prefix=".width-divider-", dir=ROOT / "tests") as temporary:
+        with tempfile.TemporaryDirectory(prefix=".width-test-tail-", dir=ROOT / "tests") as temporary:
             directory = Path(temporary)
             for name, (source, _) in cases.items():
                 (directory / (name + ".zig")).write_bytes(source.encode("utf-8"))

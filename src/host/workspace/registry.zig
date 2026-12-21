@@ -395,19 +395,6 @@ fn dirExists(io: std.Io, dir_path: []const u8) bool {
     return true;
 }
 
-// --- tests ---
-
-fn tempPaths(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir) !struct { base: []u8, store: []u8, home: []u8 } {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const len = try tmp.dir.realPath(std.testing.io, &buf);
-    const base = try allocator.dupe(u8, buf[0..len]);
-    errdefer allocator.free(base);
-    const store_path = try std.fs.path.join(allocator, &.{ base, "registry" });
-    errdefer allocator.free(store_path);
-    const home = try std.fs.path.join(allocator, &.{ base, "home" });
-    return .{ .base = base, .store = store_path, .home = home };
-}
-
 test "workspace registry creates directory-scoped project and persists metadata across restarts" {
     const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -554,4 +541,15 @@ test "workspace registry rejects traversal paths and preserves files on detach a
     const kept = try dir.readFileAlloc(std.testing.io, "src/hello.txt", gpa, .limited(64));
     defer gpa.free(kept);
     try std.testing.expectEqualStrings("hello", kept);
+}
+
+fn tempPaths(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir) !struct { base: []u8, store: []u8, home: []u8 } {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(std.testing.io, &buf);
+    const base = try allocator.dupe(u8, buf[0..len]);
+    errdefer allocator.free(base);
+    const store_path = try std.fs.path.join(allocator, &.{ base, "registry" });
+    errdefer allocator.free(store_path);
+    const home = try std.fs.path.join(allocator, &.{ base, "home" });
+    return .{ .base = base, .store = store_path, .home = home };
 }

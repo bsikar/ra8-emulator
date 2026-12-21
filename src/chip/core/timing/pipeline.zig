@@ -243,8 +243,6 @@ pub const CycleEngine = struct {
     }
 };
 
-// --- tests ---
-
 test "independent ALU pair in ITCM dual-issues in 1 cycle total" {
     var eng = CycleEngine.initAccurate(wait_state.Profile.ra8d2_1ghz, true, true);
     const c0 = eng.retire(.{ .pc = 0x0000_0000, .class = .alu, .rd = 0, .rn = 1, .rm = 2 });

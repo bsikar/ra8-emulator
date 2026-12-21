@@ -390,49 +390,6 @@ pub const Recorder = struct {
     }
 };
 
-// --- tests ---
-
-const test_self = @This();
-
-const recorder_mod = test_self;
-const budget_mod = budget;
-const scheduler = ra8_chip.core.scheduler;
-
-const base: scheduler.Position = .{ .branch = 1, .r = 4, .phase = .cpu0, .o = 0, .gap = .retired };
-
-fn test_header(seq: u32) record.Header {
-    return .{ .position = base, .seq = seq };
-}
-
-/// The in-memory storage a test fills: bytes land in one buffer, every
-/// flush counts, and every truncation records the length it cut to.
-const Sink = struct {
-    gpa: std.mem.Allocator,
-    bytes: std.ArrayList(u8) = .empty,
-    flushes: usize = 0,
-    truncations: std.ArrayList(usize) = .empty,
-
-    fn append(context: *anyopaque, data: []const u8) anyerror!void {
-        const self: *Sink = @ptrCast(@alignCast(context));
-        try self.bytes.appendSlice(self.gpa, data);
-    }
-
-    fn flush(context: *anyopaque) anyerror!void {
-        const self: *Sink = @ptrCast(@alignCast(context));
-        self.flushes += 1;
-    }
-
-    fn truncate(context: *anyopaque, len: u64) anyerror!void {
-        const self: *Sink = @ptrCast(@alignCast(context));
-        self.bytes.shrinkRetainingCapacity(@intCast(len));
-        try self.truncations.append(self.gpa, @intCast(len));
-    }
-
-    fn storage(self: *Sink) recorder_mod.Storage {
-        return .{ .context = self, .append = append, .flush = flush, .truncate = truncate };
-    }
-};
-
 test "boundary and intervention frames land in order and decode back" {
     const gpa = std.testing.allocator;
     var sink: Sink = .{ .gpa = gpa };
@@ -785,3 +742,44 @@ test "a relief that frees nothing keeps the refusal" {
     try std.testing.expectEqual(@as(usize, 2), watch.reads);
     try std.testing.expectEqual(@as(usize, 0), sink.flushes);
 }
+
+const test_self = @This();
+
+const recorder_mod = test_self;
+const budget_mod = budget;
+const scheduler = ra8_chip.core.scheduler;
+
+const base: scheduler.Position = .{ .branch = 1, .r = 4, .phase = .cpu0, .o = 0, .gap = .retired };
+
+fn test_header(seq: u32) record.Header {
+    return .{ .position = base, .seq = seq };
+}
+
+/// The in-memory storage a test fills: bytes land in one buffer, every
+/// flush counts, and every truncation records the length it cut to.
+const Sink = struct {
+    gpa: std.mem.Allocator,
+    bytes: std.ArrayList(u8) = .empty,
+    flushes: usize = 0,
+    truncations: std.ArrayList(usize) = .empty,
+
+    fn append(context: *anyopaque, data: []const u8) anyerror!void {
+        const self: *Sink = @ptrCast(@alignCast(context));
+        try self.bytes.appendSlice(self.gpa, data);
+    }
+
+    fn flush(context: *anyopaque) anyerror!void {
+        const self: *Sink = @ptrCast(@alignCast(context));
+        self.flushes += 1;
+    }
+
+    fn truncate(context: *anyopaque, len: u64) anyerror!void {
+        const self: *Sink = @ptrCast(@alignCast(context));
+        self.bytes.shrinkRetainingCapacity(@intCast(len));
+        try self.truncations.append(self.gpa, @intCast(len));
+    }
+
+    fn storage(self: *Sink) recorder_mod.Storage {
+        return .{ .context = self, .append = append, .flush = flush, .truncate = truncate };
+    }
+};

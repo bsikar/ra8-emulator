@@ -159,8 +159,6 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8, o
     return 0;
 }
 
-// --- tests ---
-
 test "writeVcdFile and writeSigrokFile round-trip captured waveforms on host filesystem" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;

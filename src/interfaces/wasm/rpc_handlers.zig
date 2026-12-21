@@ -363,8 +363,6 @@ fn refuse(comptime Reply: type, err: anyerror) rpc.Outcome(Reply) {
     return .{ .err = proto.appCode(proto.app_codes.refused) };
 }
 
-// --- tests ---
-
 test "registerOf maps every wire Register enum to Session api.Register" {
     inline for (@typeInfo(proto.Register).@"enum".field_names) |name| {
         const reg = @field(proto.Register, name);

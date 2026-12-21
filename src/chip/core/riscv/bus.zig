@@ -122,8 +122,6 @@ pub const SliceRam = struct {
     }
 };
 
-// --- tests ---
-
 test "SliceRam enforces alignment, bounds, and little-endian layout" {
     var backing: [64]u8 = @splat(0);
     var ram: SliceRam = .{ .base = 0x4080_0000, .data = &backing };

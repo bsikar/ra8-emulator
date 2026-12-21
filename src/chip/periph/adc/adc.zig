@@ -397,31 +397,6 @@ fn extResultAddress(index: usize) u32 {
     return win_base + off.adexdr0 + @as(u32, @intCast(index)) * limits.word_stride;
 }
 
-// --- tests ---
-const adc = @This();
-
-fn unit() adc.Adc {
-    return adc.Adc.init();
-}
-
-/// Enrol a slot the way a driver does: the source and 1-based scan group in
-/// ADCHCRn, and the data format in that slot's ADDOPCRCn.
-fn enrol(block: *adc.Adc, slot: usize, group: u32, source: u32, format: scan.Format) void {
-    const word = (source << scan.chcr.cnvcs_shift) | (group + scan.chcr.sgsel_base);
-    block.write(adc.slotAddress(slot), 4, word);
-    const code: u32 = @backingInt(format);
-    block.write(adc.formatAddress(slot), 4, code << scan.opcrc.adprc_shift);
-}
-
-fn enableGroup(block: *adc.Adc, group: u5) void {
-    const current = block.read(adc.win_base + adc.off.adsger, 4);
-    block.write(adc.win_base + adc.off.adsger, 4, current | (@as(u32, 1) << group));
-}
-
-fn test_start(block: *adc.Adc, group: usize) void {
-    block.write(adc.startAddress(group), 4, adc.field.adst);
-}
-
 test "a fresh converter is quiet and its results are empty" {
     var block = unit();
     try std.testing.expect(block.quiet());
@@ -758,4 +733,28 @@ test {
     _ = scan;
     _ = tsn_cal;
     _ = tsn_ctrl;
+}
+
+const adc = @This();
+
+fn unit() adc.Adc {
+    return adc.Adc.init();
+}
+
+/// Enrol a slot the way a driver does: the source and 1-based scan group in
+/// ADCHCRn, and the data format in that slot's ADDOPCRCn.
+fn enrol(block: *adc.Adc, slot: usize, group: u32, source: u32, format: scan.Format) void {
+    const word = (source << scan.chcr.cnvcs_shift) | (group + scan.chcr.sgsel_base);
+    block.write(adc.slotAddress(slot), 4, word);
+    const code: u32 = @backingInt(format);
+    block.write(adc.formatAddress(slot), 4, code << scan.opcrc.adprc_shift);
+}
+
+fn enableGroup(block: *adc.Adc, group: u5) void {
+    const current = block.read(adc.win_base + adc.off.adsger, 4);
+    block.write(adc.win_base + adc.off.adsger, 4, current | (@as(u32, 1) << group));
+}
+
+fn test_start(block: *adc.Adc, group: usize) void {
+    block.write(adc.startAddress(group), 4, adc.field.adst);
 }

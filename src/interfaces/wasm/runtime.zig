@@ -279,8 +279,6 @@ fn resolveMachine(name: []const u8) ?*const chip.core.machine.Machine {
     return chip.core.machine.catalog.find(name);
 }
 
-// --- tests ---
-
 test "Runtime performs Hello handshake and session_status over binary RPC" {
     var rt = try Runtime.init(std.testing.allocator);
     defer rt.deinit();

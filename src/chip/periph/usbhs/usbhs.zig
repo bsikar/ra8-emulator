@@ -522,3 +522,38 @@ test {
     _ = usbhs_phy;
     _ = usbhs_pll;
 }
+
+test "a seven-byte packet lands whole through CFIFO, CFIFOH and CFIFOHH" {
+    var host: Host = .{};
+    liveHostForTailTest(&host);
+    aimAtBulkForTailTest(&host);
+    host.write(at(regs.reg.cfifo), 4, 0x4342_5355);
+    host.write(at(regs.reg.cfifo + 2), 2, 0x0201);
+    host.write(at(regs.reg.cfifo + 3), 1, 0x03);
+    const staged = host.xfer.port.out[1].staged();
+    try std.testing.expectEqualSlices(u8, &.{ 0x55, 0x53, 0x42, 0x43, 0x01, 0x02, 0x03 }, staged);
+    try std.testing.expectEqual(@as(u32, 0), host.misaligned);
+}
+
+test "an odd address outside the FIFO port is still refused" {
+    var host: Host = .{};
+    liveHostForTailTest(&host);
+    host.write(at(regs.reg.cfifosel + 1), 1, 0x01);
+    try std.testing.expectEqual(@as(u32, 1), host.misaligned);
+}
+
+fn liveHostForTailTest(host: *Host) void {
+    host.attachDevice();
+    host.write(at(regs.reg.syscfg), 2, regs.syscfg.usbe | regs.syscfg.scke |
+        regs.syscfg.dcfm | regs.syscfg.cnen);
+    host.write(at(regs.reg.dvstctr0), 2, regs.port.vbusen | regs.port.usbrst);
+    host.write(at(regs.reg.dvstctr0), 2, regs.port.vbusen | regs.port.uact);
+}
+
+fn aimAtBulkForTailTest(host: *Host) void {
+    host.write(at(regs.reg.pipesel), 2, 1);
+    host.write(at(regs.reg.pipecfg), 2, regs.pipe.dir_transmit | 2);
+    host.write(at(regs.reg.pipemaxp), 2, 64);
+    host.write(at(regs.reg.pipesel), 2, 0);
+    host.write(at(regs.reg.cfifosel), 2, regs.fifo.isel | 1);
+}

@@ -287,71 +287,6 @@ fn streamVerifiedBody(
     try destination.sync(io);
 }
 
-// --- tests ---
-
-const archive = @This();
-const test_artifact = artifacts;
-
-const ZipEntry = struct {
-    name: []const u8,
-    data: []const u8,
-    attrs: u32 = 0o100644 << 16,
-};
-
-fn writeInt(list: *std.ArrayList(u8), allocator: std.mem.Allocator, comptime T: type, value: T) !void {
-    var bytes: [@sizeOf(T)]u8 = undefined;
-    std.mem.writeInt(T, &bytes, value, .little);
-    try list.appendSlice(allocator, &bytes);
-}
-
-fn buildZip(allocator: std.mem.Allocator, items: []const ZipEntry) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
-    var cd: std.ArrayList(u8) = .empty;
-    defer cd.deinit(allocator);
-    for (items) |item| {
-        const offset: u32 = @intCast(out.items.len);
-        const crc = std.hash.Crc32.hash(item.data);
-        const size: u32 = @intCast(item.data.len);
-        const name_len: u16 = @intCast(item.name.len);
-        try out.appendSlice(allocator, &.{ 'P', 'K', 3, 4 });
-        for ([_]u16{ 20, 0, 0, 0, 0 }) |field| {
-            try writeInt(&out, allocator, u16, field);
-        }
-        for ([_]u32{ crc, size, size }) |field| {
-            try writeInt(&out, allocator, u32, field);
-        }
-        try writeInt(&out, allocator, u16, name_len);
-        try writeInt(&out, allocator, u16, 0);
-        try out.appendSlice(allocator, item.name);
-        try out.appendSlice(allocator, item.data);
-        try cd.appendSlice(allocator, &.{ 'P', 'K', 1, 2 });
-        for ([_]u16{ 0x031e, 20, 0, 0, 0, 0 }) |field| {
-            try writeInt(&cd, allocator, u16, field);
-        }
-        for ([_]u32{ crc, size, size }) |field| {
-            try writeInt(&cd, allocator, u32, field);
-        }
-        for ([_]u16{ name_len, 0, 0, 0, 0 }) |field| {
-            try writeInt(&cd, allocator, u16, field);
-        }
-        try writeInt(&cd, allocator, u32, item.attrs);
-        try writeInt(&cd, allocator, u32, offset);
-        try cd.appendSlice(allocator, item.name);
-    }
-    const cd_offset: u32 = @intCast(out.items.len);
-    const cd_size: u32 = @intCast(cd.items.len);
-    try out.appendSlice(allocator, cd.items);
-    try out.appendSlice(allocator, &.{ 'P', 'K', 5, 6 });
-    for ([_]u16{ 0, 0, @intCast(items.len), @intCast(items.len) }) |field| {
-        try writeInt(&out, allocator, u16, field);
-    }
-    try writeInt(&out, allocator, u32, cd_size);
-    try writeInt(&out, allocator, u32, cd_offset);
-    try writeInt(&out, allocator, u16, 0);
-    return out.toOwnedSlice(allocator);
-}
-
 test "zip walk handles stored entries past reader buffer boundaries and admits installed tree" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -621,4 +556,67 @@ test "archive download falls back from failing mirror to upstream and rejects 40
         }),
     );
     try std.testing.expectEqual(@as(usize, 2), bad_server.served.load(.seq_cst));
+}
+
+const archive = @This();
+const test_artifact = artifacts;
+
+const ZipEntry = struct {
+    name: []const u8,
+    data: []const u8,
+    attrs: u32 = 0o100644 << 16,
+};
+
+fn writeInt(list: *std.ArrayList(u8), allocator: std.mem.Allocator, comptime T: type, value: T) !void {
+    var bytes: [@sizeOf(T)]u8 = undefined;
+    std.mem.writeInt(T, &bytes, value, .little);
+    try list.appendSlice(allocator, &bytes);
+}
+
+fn buildZip(allocator: std.mem.Allocator, items: []const ZipEntry) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var cd: std.ArrayList(u8) = .empty;
+    defer cd.deinit(allocator);
+    for (items) |item| {
+        const offset: u32 = @intCast(out.items.len);
+        const crc = std.hash.Crc32.hash(item.data);
+        const size: u32 = @intCast(item.data.len);
+        const name_len: u16 = @intCast(item.name.len);
+        try out.appendSlice(allocator, &.{ 'P', 'K', 3, 4 });
+        for ([_]u16{ 20, 0, 0, 0, 0 }) |field| {
+            try writeInt(&out, allocator, u16, field);
+        }
+        for ([_]u32{ crc, size, size }) |field| {
+            try writeInt(&out, allocator, u32, field);
+        }
+        try writeInt(&out, allocator, u16, name_len);
+        try writeInt(&out, allocator, u16, 0);
+        try out.appendSlice(allocator, item.name);
+        try out.appendSlice(allocator, item.data);
+        try cd.appendSlice(allocator, &.{ 'P', 'K', 1, 2 });
+        for ([_]u16{ 0x031e, 20, 0, 0, 0, 0 }) |field| {
+            try writeInt(&cd, allocator, u16, field);
+        }
+        for ([_]u32{ crc, size, size }) |field| {
+            try writeInt(&cd, allocator, u32, field);
+        }
+        for ([_]u16{ name_len, 0, 0, 0, 0 }) |field| {
+            try writeInt(&cd, allocator, u16, field);
+        }
+        try writeInt(&cd, allocator, u32, item.attrs);
+        try writeInt(&cd, allocator, u32, offset);
+        try cd.appendSlice(allocator, item.name);
+    }
+    const cd_offset: u32 = @intCast(out.items.len);
+    const cd_size: u32 = @intCast(cd.items.len);
+    try out.appendSlice(allocator, cd.items);
+    try out.appendSlice(allocator, &.{ 'P', 'K', 5, 6 });
+    for ([_]u16{ 0, 0, @intCast(items.len), @intCast(items.len) }) |field| {
+        try writeInt(&out, allocator, u16, field);
+    }
+    try writeInt(&out, allocator, u32, cd_size);
+    try writeInt(&out, allocator, u32, cd_offset);
+    try writeInt(&out, allocator, u16, 0);
+    return out.toOwnedSlice(allocator);
 }

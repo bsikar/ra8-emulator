@@ -8,8 +8,6 @@ pub const Options = flags.Options;
 pub const parse = flags.parse;
 pub const writeReports = writer.writeReports;
 
-// --- tests ---
-
 test {
     _ = flags;
     _ = writer;

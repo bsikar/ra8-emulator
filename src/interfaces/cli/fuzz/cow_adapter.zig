@@ -80,8 +80,6 @@ pub const Adapter = struct {
     }
 };
 
-// --- tests ---
-
 test "Adapter bridges CowSnapshot stats and clearCache through CowBackend" {
     var adapter = Adapter.init(std.testing.allocator);
     defer adapter.deinit();

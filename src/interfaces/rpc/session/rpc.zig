@@ -385,17 +385,6 @@ pub const decode = rpc.codec.decode;
 pub const Disassemble = @import("disasm_wire.zig").Request;
 pub const Disassembly = @import("disasm_wire.zig").Reply;
 
-// --- tests ---
-
-const protocol = @This();
-
-fn roundTrip(comptime T: type, value: T) !void {
-    var bytes: [protocol.max_payload]u8 = undefined;
-    const encoded = try protocol.encode(T, value, &bytes);
-    const decoded = try protocol.decode(T, encoded);
-    try std.testing.expectEqualDeep(value, decoded);
-}
-
 test "every request, result, and event message round-trips" {
     try roundTrip(protocol.Load, .{ .core = .cpu0, .image = "elf" });
     try roundTrip(protocol.Run, .{ .core = .cpu0, .mode = .next, .budget = 123 });
@@ -480,4 +469,13 @@ test "every strict prefix of a valid frame body is rejected" {
     for (0..encoded.len) |cut| {
         try std.testing.expect(std.meta.isError(protocol.decode(protocol.DirtyRect, encoded[0..cut])));
     }
+}
+
+const protocol = @This();
+
+fn roundTrip(comptime T: type, value: T) !void {
+    var bytes: [protocol.max_payload]u8 = undefined;
+    const encoded = try protocol.encode(T, value, &bytes);
+    const decoded = try protocol.decode(T, encoded);
+    try std.testing.expectEqualDeep(value, decoded);
 }

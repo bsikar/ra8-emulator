@@ -239,53 +239,6 @@ pub const QuietSource = struct {
     }
 };
 
-// --- tests ---
-
-const Fake = Fake_mod.Fake;
-
-const test_bus = chip_root.core.cpu.bus;
-
-const systick: chip_root.core.cpu.exception.active.Entry = .{ .number = 15, .priority = 0x80 };
-
-const LatchProbe = struct {
-    writes: u32 = 0,
-    latches: u32 = 0,
-    value: u32 = 0,
-
-    fn view(self: *LatchProbe) test_bus.Bus {
-        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write, .latch = latch } };
-    }
-
-    fn read(ctx: *anyopaque, address: u32, into: []u8) test_bus.Error!void {
-        _ = address;
-        const self: *LatchProbe = @ptrCast(@alignCast(ctx));
-        var word: [4]u8 = undefined;
-        std.mem.writeInt(u32, &word, self.value, .little);
-        @memcpy(into, word[0..into.len]);
-    }
-
-    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) test_bus.Error!void {
-        _ = address;
-        const self: *LatchProbe = @ptrCast(@alignCast(ctx));
-        self.writes += 1;
-        var word: [4]u8 = @splat(0);
-        @memcpy(word[0..bytes.len], bytes);
-        self.value = std.mem.readInt(u32, &word, .little);
-    }
-
-    fn latch(ctx: *anyopaque, address: u32, bits: u32) test_bus.Error!void {
-        _ = address;
-        const self: *LatchProbe = @ptrCast(@alignCast(ctx));
-        self.latches += 1;
-        self.value |= bits;
-    }
-};
-
-fn test_settled(ram: *fixture.Ram, fake: *Fake) QuietSource {
-    fake.pending = null;
-    return .{ .inner = fake.source(), .memory = ram.view() };
-}
-
 test "a nothing-pending answer stands until something stirs" {
     var ram: fixture.Ram = .{};
     var fake: Fake = .{};
@@ -536,4 +489,49 @@ test "stirAll and a latch mark the clear registers due; a plain stir does not" {
     quiet.clear_due = false;
     try quiet.bus().latch(0xE000_ED28, 1);
     try std.testing.expect(quiet.clear_due);
+}
+
+const Fake = Fake_mod.Fake;
+
+const test_bus = chip_root.core.cpu.bus;
+
+const systick: chip_root.core.cpu.exception.active.Entry = .{ .number = 15, .priority = 0x80 };
+
+const LatchProbe = struct {
+    writes: u32 = 0,
+    latches: u32 = 0,
+    value: u32 = 0,
+
+    fn view(self: *LatchProbe) test_bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write, .latch = latch } };
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) test_bus.Error!void {
+        _ = address;
+        const self: *LatchProbe = @ptrCast(@alignCast(ctx));
+        var word: [4]u8 = undefined;
+        std.mem.writeInt(u32, &word, self.value, .little);
+        @memcpy(into, word[0..into.len]);
+    }
+
+    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) test_bus.Error!void {
+        _ = address;
+        const self: *LatchProbe = @ptrCast(@alignCast(ctx));
+        self.writes += 1;
+        var word: [4]u8 = @splat(0);
+        @memcpy(word[0..bytes.len], bytes);
+        self.value = std.mem.readInt(u32, &word, .little);
+    }
+
+    fn latch(ctx: *anyopaque, address: u32, bits: u32) test_bus.Error!void {
+        _ = address;
+        const self: *LatchProbe = @ptrCast(@alignCast(ctx));
+        self.latches += 1;
+        self.value |= bits;
+    }
+};
+
+fn test_settled(ram: *fixture.Ram, fake: *Fake) QuietSource {
+    fake.pending = null;
+    return .{ .inner = fake.source(), .memory = ram.view() };
 }

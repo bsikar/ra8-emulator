@@ -258,8 +258,6 @@ fn uncondBranch(pc: u32, hw: u16) ir.Kind {
     return .{ .branch = .{ .target = pc +% 4 +% @as(u32, @bitCast(delta)) } };
 }
 
-// --- tests ---
-
 test "lower_t16 decodes ALU, branches, push/pop, and bkpt" {
     const adds = lower(0x100, 0x1840); // adds r0, r0, r1
     try std.testing.expectEqual(ir.AluOp.add, adds.kind.alu_reg.op);

@@ -398,163 +398,6 @@ fn coreOf(core: api.Core) proto.Core {
     return @fromBackingInt(@intCast(@backingInt(core)));
 }
 
-// --- tests ---
-
-const Bounded = ra8_chip.core.bounded.Bounded;
-const bus = ra8_chip.core.cpu.bus;
-const Cpu = ra8_chip.core.cpu.cpu.Cpu;
-const Machine = ra8_session.stop_machine.Machine;
-const timebase = ra8_chip.periph.clocks.timebase;
-const served = @This();
-
-/// Vector table (SP 0x40, reset 0x09) then nop, nop.w, nop at 0x08.
-const Ram = struct {
-    bytes: [256]u8 = @splat(0),
-
-    fn init() Ram {
-        var memory: Ram = .{};
-        const code = [_]u8{ 0x40, 0, 0, 0, 0x09, 0, 0, 0, 0x00, 0xBF, 0xAF, 0xF3, 0x00, 0x80, 0x00, 0xBF, 0x80, 0xBA };
-        @memcpy(memory.bytes[0..code.len], &code);
-        return memory;
-    }
-
-    fn view(self: *Ram) bus.Bus {
-        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
-    }
-
-    fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
-        const self: *Ram = @ptrCast(@alignCast(ctx));
-        if (address + into.len > self.bytes.len) return error.Unmapped;
-        @memcpy(into, self.bytes[address..][0..into.len]);
-    }
-
-    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) bus.Error!void {
-        const self: *Ram = @ptrCast(@alignCast(ctx));
-        if (address + bytes.len > self.bytes.len) return error.Unmapped;
-        @memcpy(self.bytes[address..][0..bytes.len], bytes);
-    }
-};
-
-const LoadLog = struct {
-    calls: usize = 0,
-    last: [16]u8 = undefined,
-    len: usize = 0,
-
-    fn load(context: *anyopaque, core: api.Core, image: []const u8) anyerror!void {
-        _ = core;
-        const self: *LoadLog = @ptrCast(@alignCast(context));
-        self.calls += 1;
-        self.len = @min(image.len, self.last.len);
-        @memcpy(self.last[0..self.len], image[0..self.len]);
-    }
-};
-
-const Env = proto.Client.Env;
-
-/// Both ends of one served connection, with buffers off the stack.
-const Wire = struct {
-    gpa: std.mem.Allocator,
-    pipes: [2][]u8,
-    rx: [2][]u8,
-    tx: []u8,
-    loop: rpc.Loopback = undefined,
-    client: proto.Client = undefined,
-    host: served.Host = undefined,
-    /// The stop event the last call produced, if any.
-    stop: ?proto.Stopped = null,
-    /// UART bytes the last call's events carried, and the topics in arrival order.
-    uart: Bounded(u8, 64) = .{},
-    channels: Bounded(u8, 8) = .{},
-    stamps: Bounded(u64, 8) = .{},
-    topics: Bounded(proto.Topic, 8) = .{},
-
-    fn init(gpa: std.mem.Allocator) !*Wire {
-        const self = try gpa.create(Wire);
-        self.* = .{ .gpa = gpa, .pipes = undefined, .rx = undefined, .tx = try gpa.alloc(u8, Env.max_frame) };
-        for (&self.pipes) |*pipe| {
-            pipe.* = try gpa.alloc(u8, 2 * Env.max_frame);
-        }
-        for (&self.rx) |*rx| {
-            rx.* = try gpa.alloc(u8, 2 * Env.max_frame);
-        }
-        self.loop = rpc.Loopback.init(self.pipes[0], self.pipes[1]);
-        return self;
-    }
-
-    fn deinit(self: *Wire) void {
-        for (self.pipes ++ self.rx) |buffer| {
-            self.gpa.free(buffer);
-        }
-        self.gpa.free(self.tx);
-        self.gpa.destroy(self);
-    }
-
-    fn open(self: *Wire, context: *served.Context) !void {
-        self.client = proto.Client.init(self.loop.a(), self.rx[0], proto.capabilities);
-        self.host = served.Host.init(self.loop.b(), self.rx[1], context);
-        try self.client.greet(self.tx);
-        try std.testing.expectEqual(rpc.Step.greeted, try self.host.poll(self.tx));
-        const ready = (try self.client.poll(self.tx)).?;
-        try std.testing.expectEqual(proto.capabilities, ready.ready);
-    }
-
-    fn call(self: *Wire, comptime Args: type, method: proto.Method, args: Args) !Env.Result {
-        _ = try self.client.call(Args, @backingInt(method), args, 0, self.tx);
-        return self.finish();
-    }
-
-    fn finish(self: *Wire) !Env.Result {
-        try std.testing.expectEqual(rpc.Step.answered, try self.host.poll(self.tx));
-        self.stop = null;
-        self.uart.len = 0;
-        self.channels.len = 0;
-        self.stamps.len = 0;
-        self.topics.len = 0;
-        var result: ?Env.Result = null;
-        while (try self.client.poll(self.tx)) |incoming| {
-            switch (incoming) {
-                .response => |response| result = response.result,
-                .event => |event| try self.record(event.topic, event.payload),
-                .ready => return error.Unexpected,
-            }
-        }
-        return result orelse error.NoResponse;
-    }
-
-    fn record(self: *Wire, topic: u16, payload: []const u8) !void {
-        const known: proto.Topic = @fromBackingInt(@intCast(topic));
-        try self.topics.append(known);
-        switch (known) {
-            .stop => self.stop = try proto.decode(proto.Stopped, payload),
-            .uart => {
-                const sent = try proto.decode(proto.Uart, payload);
-                try std.testing.expectEqual(proto.Core.cpu0, sent.core);
-                try self.channels.append(sent.channel);
-                try self.stamps.append(sent.virtual_ns);
-                try self.uart.appendSlice(sent.bytes);
-            },
-            else => return error.Unexpected,
-        }
-    }
-};
-
-fn reply(comptime T: type, result: Env.Result) !T {
-    return switch (result) {
-        .ok => |bytes| try proto.decode(T, bytes),
-        .err => |code| {
-            std.debug.print("refused with {d}\n", .{@backingInt(code)});
-            return error.Refused;
-        },
-    };
-}
-
-fn refusal(result: Env.Result) !u16 {
-    return switch (result) {
-        .ok => error.Accepted,
-        .err => |refused| @backingInt(refused),
-    };
-}
-
 test "a served session loads, runs to a breakpoint, pauses and answers register, memory and time reads" {
     var memory = Ram.init();
     var cpu: Cpu = .{ .bus = memory.view() };
@@ -774,4 +617,159 @@ test "observer route wrapper permits read-only calls and blocks mutating ops wit
             try std.testing.expectEqual(custodian_wire.codes.unavailable, @backingInt(out.err));
         }
     }
+}
+
+const Bounded = ra8_chip.core.bounded.Bounded;
+const bus = ra8_chip.core.cpu.bus;
+const Cpu = ra8_chip.core.cpu.cpu.Cpu;
+const Machine = ra8_session.stop_machine.Machine;
+const timebase = ra8_chip.periph.clocks.timebase;
+const served = @This();
+
+/// Vector table (SP 0x40, reset 0x09) then nop, nop.w, nop at 0x08.
+const Ram = struct {
+    bytes: [256]u8 = @splat(0),
+
+    fn init() Ram {
+        var memory: Ram = .{};
+        const code = [_]u8{ 0x40, 0, 0, 0, 0x09, 0, 0, 0, 0x00, 0xBF, 0xAF, 0xF3, 0x00, 0x80, 0x00, 0xBF, 0x80, 0xBA };
+        @memcpy(memory.bytes[0..code.len], &code);
+        return memory;
+    }
+
+    fn view(self: *Ram) bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
+        const self: *Ram = @ptrCast(@alignCast(ctx));
+        if (address + into.len > self.bytes.len) return error.Unmapped;
+        @memcpy(into, self.bytes[address..][0..into.len]);
+    }
+
+    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) bus.Error!void {
+        const self: *Ram = @ptrCast(@alignCast(ctx));
+        if (address + bytes.len > self.bytes.len) return error.Unmapped;
+        @memcpy(self.bytes[address..][0..bytes.len], bytes);
+    }
+};
+
+const LoadLog = struct {
+    calls: usize = 0,
+    last: [16]u8 = undefined,
+    len: usize = 0,
+
+    fn load(context: *anyopaque, core: api.Core, image: []const u8) anyerror!void {
+        _ = core;
+        const self: *LoadLog = @ptrCast(@alignCast(context));
+        self.calls += 1;
+        self.len = @min(image.len, self.last.len);
+        @memcpy(self.last[0..self.len], image[0..self.len]);
+    }
+};
+
+const Env = proto.Client.Env;
+
+/// Both ends of one served connection, with buffers off the stack.
+const Wire = struct {
+    gpa: std.mem.Allocator,
+    pipes: [2][]u8,
+    rx: [2][]u8,
+    tx: []u8,
+    loop: rpc.Loopback = undefined,
+    client: proto.Client = undefined,
+    host: served.Host = undefined,
+    /// The stop event the last call produced, if any.
+    stop: ?proto.Stopped = null,
+    /// UART bytes the last call's events carried, and the topics in arrival order.
+    uart: Bounded(u8, 64) = .{},
+    channels: Bounded(u8, 8) = .{},
+    stamps: Bounded(u64, 8) = .{},
+    topics: Bounded(proto.Topic, 8) = .{},
+
+    fn init(gpa: std.mem.Allocator) !*Wire {
+        const self = try gpa.create(Wire);
+        self.* = .{ .gpa = gpa, .pipes = undefined, .rx = undefined, .tx = try gpa.alloc(u8, Env.max_frame) };
+        for (&self.pipes) |*pipe| {
+            pipe.* = try gpa.alloc(u8, 2 * Env.max_frame);
+        }
+        for (&self.rx) |*rx| {
+            rx.* = try gpa.alloc(u8, 2 * Env.max_frame);
+        }
+        self.loop = rpc.Loopback.init(self.pipes[0], self.pipes[1]);
+        return self;
+    }
+
+    fn deinit(self: *Wire) void {
+        for (self.pipes ++ self.rx) |buffer| {
+            self.gpa.free(buffer);
+        }
+        self.gpa.free(self.tx);
+        self.gpa.destroy(self);
+    }
+
+    fn open(self: *Wire, context: *served.Context) !void {
+        self.client = proto.Client.init(self.loop.a(), self.rx[0], proto.capabilities);
+        self.host = served.Host.init(self.loop.b(), self.rx[1], context);
+        try self.client.greet(self.tx);
+        try std.testing.expectEqual(rpc.Step.greeted, try self.host.poll(self.tx));
+        const ready = (try self.client.poll(self.tx)).?;
+        try std.testing.expectEqual(proto.capabilities, ready.ready);
+    }
+
+    fn call(self: *Wire, comptime Args: type, method: proto.Method, args: Args) !Env.Result {
+        _ = try self.client.call(Args, @backingInt(method), args, 0, self.tx);
+        return self.finish();
+    }
+
+    fn finish(self: *Wire) !Env.Result {
+        try std.testing.expectEqual(rpc.Step.answered, try self.host.poll(self.tx));
+        self.stop = null;
+        self.uart.len = 0;
+        self.channels.len = 0;
+        self.stamps.len = 0;
+        self.topics.len = 0;
+        var result: ?Env.Result = null;
+        while (try self.client.poll(self.tx)) |incoming| {
+            switch (incoming) {
+                .response => |response| result = response.result,
+                .event => |event| try self.record(event.topic, event.payload),
+                .ready => return error.Unexpected,
+            }
+        }
+        return result orelse error.NoResponse;
+    }
+
+    fn record(self: *Wire, topic: u16, payload: []const u8) !void {
+        const known: proto.Topic = @fromBackingInt(@intCast(topic));
+        try self.topics.append(known);
+        switch (known) {
+            .stop => self.stop = try proto.decode(proto.Stopped, payload),
+            .uart => {
+                const sent = try proto.decode(proto.Uart, payload);
+                try std.testing.expectEqual(proto.Core.cpu0, sent.core);
+                try self.channels.append(sent.channel);
+                try self.stamps.append(sent.virtual_ns);
+                try self.uart.appendSlice(sent.bytes);
+            },
+            else => return error.Unexpected,
+        }
+    }
+};
+
+fn reply(comptime T: type, result: Env.Result) !T {
+    return switch (result) {
+        .ok => |bytes| try proto.decode(T, bytes),
+        .err => |code| {
+            std.debug.print("refused with {d}\n", .{@backingInt(code)});
+            return error.Refused;
+        },
+    };
+}
+
+fn refusal(result: Env.Result) !u16 {
+    return switch (result) {
+        .ok => error.Accepted,
+        .err => |refused| @backingInt(refused),
+    };
 }

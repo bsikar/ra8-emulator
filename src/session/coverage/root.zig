@@ -6,8 +6,6 @@ pub const lcov = @import("lcov.zig");
 pub const mapper = @import("mapper.zig");
 pub const mcdc_report = @import("mcdc_report.zig");
 
-// --- tests ---
-
 test {
     _ = mapper;
     _ = lcov;

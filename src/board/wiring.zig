@@ -395,31 +395,6 @@ fn attachProtectedClocks(self: *Board, dual_only: bool) !void {
         try self.bus.add(self.plls.block(which));
     }
 }
-// --- tests ---
-const std = @import("std");
-
-const BoardBus = @import("ra8_chip").core.cpu.board_bus.BoardBus;
-const Cpu = @import("ra8_chip").core.cpu.cpu.Cpu;
-const cpu_dbg = @import("ra8_chip").periph.cpu_dbg;
-const irq_source = @import("ra8_chip").periph.irq_source;
-const machine_mod = @import("ra8_chip").core.machine;
-const mstp = @import("ra8_chip").periph.mstp;
-const Part = @import("ra8_chip").core.part.Part;
-const pscu = @import("ra8_chip").periph.pscu;
-const sdhi = @import("ra8_chip").periph.sdhi;
-const Store = @import("ra8_chip").core.cpu.memory.store.Store;
-
-/// The blocks a board of this part puts on the bus, over the Zig core's
-/// store with no engine open: how a `--cpu zig` run attaches them.
-fn testAttachedBlocks(which: Part) !usize {
-    var store = try Store.init(null);
-    defer store.deinit();
-    var board = Board.init(std.testing.allocator);
-    defer board.deinit();
-    board.part = which;
-    try attachBlocks(&board, .{ .store = &store });
-    return board.bus.count;
-}
 
 test "an RA8P1 board attaches under the registry limit" {
     const count = try testAttachedBlocks(.ra8p1);
@@ -688,4 +663,29 @@ test "Cortex-M85 software crypto arithmetic remains decoupled from reserved RSIP
     try std.testing.expectEqual(@as(u32, 0), cpu.regs.low[2]);
     try std.testing.expectEqual(expected, cpu.regs.low[0]);
     try std.testing.expectEqual(@as(usize, 0), board.bus.unmodelledAddresses());
+}
+
+const std = @import("std");
+
+const BoardBus = @import("ra8_chip").core.cpu.board_bus.BoardBus;
+const Cpu = @import("ra8_chip").core.cpu.cpu.Cpu;
+const cpu_dbg = @import("ra8_chip").periph.cpu_dbg;
+const irq_source = @import("ra8_chip").periph.irq_source;
+const machine_mod = @import("ra8_chip").core.machine;
+const mstp = @import("ra8_chip").periph.mstp;
+const Part = @import("ra8_chip").core.part.Part;
+const pscu = @import("ra8_chip").periph.pscu;
+const sdhi = @import("ra8_chip").periph.sdhi;
+const Store = @import("ra8_chip").core.cpu.memory.store.Store;
+
+/// The blocks a board of this part puts on the bus, over the Zig core's
+/// store with no engine open: how a `--cpu zig` run attaches them.
+fn testAttachedBlocks(which: Part) !usize {
+    var store = try Store.init(null);
+    defer store.deinit();
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    board.part = which;
+    try attachBlocks(&board, .{ .store = &store });
+    return board.bus.count;
 }

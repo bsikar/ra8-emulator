@@ -163,7 +163,58 @@ fn mixU64(h: u64, v: u64) u64 {
     return (h ^ v) *% 0x0000_0100_0000_01B3;
 }
 
-// --- tests ---
+test "checkpoint bridge records every write to trail and replays bit-exactly after rewind" {
+    if (!engine_mod.supported_host) return;
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var trail: TrailCounter = .{};
+    const obs = trail.observer();
+    store.observer = &obs;
+
+    const ram: test_Guest = .{ .store = &store };
+    var periph = test_registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+    var board: test_BoardBus = .{ .memory = test_GuestBus.of(&ram, false), .periph = &periph };
+
+    const code_base = test_memmap.mram_base + 0x100;
+    try ram.program(test_memmap.mram_base + 0, &std.mem.toBytes(test_memmap.dtcm_base + 0x4000));
+    try ram.program(test_memmap.mram_base + 4, &std.mem.toBytes(code_base | 1));
+    // adds r0, #1; str r0, [r1, #0]; b -6
+    const code = [_]u16{ 0x3001, 0x6008, 0xE7FC };
+    for (code, 0..) |hw, i| {
+        try ram.program(code_base + @as(u32, @intCast(i * 2)), &std.mem.toBytes(hw));
+    }
+
+    var cpu: Cpu = .{ .bus = board.view() };
+    try cpu.reset(test_memmap.mram_base);
+    cpu.regs.set(0, 10);
+    cpu.regs.set(1, test_memmap.sram_base);
+
+    var eng: engine_mod.Engine = undefined;
+    try eng.init(64 * 1024);
+    defer eng.deinit();
+    try eng.attachStore(&store);
+
+    var bridge = Bridge.init(&eng);
+    bridge.beginRecord();
+    trail = .{};
+
+    var cap: SnapCapture = .{};
+    try std.testing.expectEqual(Stop.count, bridge.runCheckpointed(&cpu, 30, 15, cap.hook()));
+    try std.testing.expectEqual(@as(u32, 2), cap.hits);
+    try std.testing.expectEqual(@as(u64, 10), trail.writes); // 30 / 3 = 10 stores recorded!
+    const digest_end_1 = architecturalDigest(&cpu);
+
+    // Rewind to checkpoint 1 and replay 15 steps: must reach exact same end digest!
+    cpu.regs = cap.saved_regs;
+    cpu.retired = cap.saved_retired;
+    cpu.slots = cap.saved_slots;
+    try ram.writeWord(test_memmap.sram_base, cap.saved_sram_word);
+    bridge.onRewind(.{ .pages = &.{test_memmap.sram_base} });
+
+    try std.testing.expectEqual(Stop.count, eng.run(&cpu, 15));
+    try std.testing.expectEqual(digest_end_1, architecturalDigest(&cpu));
+}
 
 const test_BoardBus = chip_root.core.cpu.board_bus.BoardBus;
 const test_Guest = chip_root.core.cpu.memory.guest.Guest;
@@ -217,56 +268,3 @@ const SnapCapture = struct {
         return true;
     }
 };
-
-test "checkpoint bridge records every write to trail and replays bit-exactly after rewind" {
-    if (!engine_mod.supported_host) return;
-    var store = try test_Store.init(null);
-    defer store.deinit();
-    var trail: TrailCounter = .{};
-    const obs = trail.observer();
-    store.observer = &obs;
-
-    const ram: test_Guest = .{ .store = &store };
-    var periph = test_registry.Bus.init(std.testing.allocator);
-    defer periph.deinit();
-    var board: test_BoardBus = .{ .memory = test_GuestBus.of(&ram, false), .periph = &periph };
-
-    const code_base = test_memmap.mram_base + 0x100;
-    try ram.program(test_memmap.mram_base + 0, &std.mem.toBytes(test_memmap.dtcm_base + 0x4000));
-    try ram.program(test_memmap.mram_base + 4, &std.mem.toBytes(code_base | 1));
-    // adds r0, #1; str r0, [r1, #0]; b -6
-    const code = [_]u16{ 0x3001, 0x6008, 0xE7FC };
-    for (code, 0..) |hw, i| {
-        try ram.program(code_base + @as(u32, @intCast(i * 2)), &std.mem.toBytes(hw));
-    }
-
-    var cpu: Cpu = .{ .bus = board.view() };
-    try cpu.reset(test_memmap.mram_base);
-    cpu.regs.set(0, 10);
-    cpu.regs.set(1, test_memmap.sram_base);
-
-    var eng: engine_mod.Engine = undefined;
-    try eng.init(64 * 1024);
-    defer eng.deinit();
-    try eng.attachStore(&store);
-
-    var bridge = Bridge.init(&eng);
-    bridge.beginRecord();
-    trail = .{};
-
-    var cap: SnapCapture = .{};
-    try std.testing.expectEqual(Stop.count, bridge.runCheckpointed(&cpu, 30, 15, cap.hook()));
-    try std.testing.expectEqual(@as(u32, 2), cap.hits);
-    try std.testing.expectEqual(@as(u64, 10), trail.writes); // 30 / 3 = 10 stores recorded!
-    const digest_end_1 = architecturalDigest(&cpu);
-
-    // Rewind to checkpoint 1 and replay 15 steps: must reach exact same end digest!
-    cpu.regs = cap.saved_regs;
-    cpu.retired = cap.saved_retired;
-    cpu.slots = cap.saved_slots;
-    try ram.writeWord(test_memmap.sram_base, cap.saved_sram_word);
-    bridge.onRewind(.{ .pages = &.{test_memmap.sram_base} });
-
-    try std.testing.expectEqual(Stop.count, eng.run(&cpu, 15));
-    try std.testing.expectEqual(digest_end_1, architecturalDigest(&cpu));
-}

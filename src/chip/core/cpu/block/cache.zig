@@ -356,51 +356,6 @@ fn linkChain(prev: *block.Block, prev_start: u32, target_pc: u32, epoch: u32, se
     }
 }
 
-// --- tests ---
-
-const test_bus = chip_root.core.cpu.bus;
-
-const test_decode = chip_root.core.cpu.decode;
-
-const test_BlockCache = test_decode.block_cache.BlockCache;
-
-const Ram = struct {
-    bytes: [64]u8 = @splat(0),
-
-    fn view(self: *Ram) test_bus.Bus {
-        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
-    }
-
-    fn put(self: *Ram, at: u32, half: u16) void {
-        std.mem.writeInt(u16, self.bytes[at..][0..2], half, .little);
-    }
-
-    fn read(ctx: *anyopaque, address: u32, into: []u8) test_bus.Error!void {
-        const self: *Ram = @ptrCast(@alignCast(ctx));
-        if (address + into.len > self.bytes.len) return test_bus.Error.Unmapped;
-        @memcpy(into, self.bytes[address..][0..into.len]);
-    }
-
-    fn write(ctx: *anyopaque, address: u32, from: []const u8) test_bus.Error!void {
-        _ = .{ ctx, address, from };
-        return test_bus.Error.Unmapped;
-    }
-};
-
-const m85 = test_decode.profile.Profile.m85;
-
-fn freshCache() !*test_BlockCache {
-    const cache = try std.testing.allocator.create(test_BlockCache);
-    cache.init();
-    return cache;
-}
-
-fn straightRun(ram: *Ram) void {
-    ram.put(0, 0x2001); // movs r0,#1
-    ram.put(2, 0x2102); // movs r1,#2
-    ram.put(4, 0xE7FA); // b 0
-}
-
 test "a walk through a block forms it once and reuses it" {
     var ram: Ram = .{};
     straightRun(&ram);
@@ -636,4 +591,47 @@ test "direct block chaining links fallthrough and branch and invalidates on stor
 test {
     _ = block;
     _ = code_lines;
+}
+
+const test_bus = chip_root.core.cpu.bus;
+
+const test_decode = chip_root.core.cpu.decode;
+
+const test_BlockCache = test_decode.block_cache.BlockCache;
+
+const Ram = struct {
+    bytes: [64]u8 = @splat(0),
+
+    fn view(self: *Ram) test_bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn put(self: *Ram, at: u32, half: u16) void {
+        std.mem.writeInt(u16, self.bytes[at..][0..2], half, .little);
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) test_bus.Error!void {
+        const self: *Ram = @ptrCast(@alignCast(ctx));
+        if (address + into.len > self.bytes.len) return test_bus.Error.Unmapped;
+        @memcpy(into, self.bytes[address..][0..into.len]);
+    }
+
+    fn write(ctx: *anyopaque, address: u32, from: []const u8) test_bus.Error!void {
+        _ = .{ ctx, address, from };
+        return test_bus.Error.Unmapped;
+    }
+};
+
+const m85 = test_decode.profile.Profile.m85;
+
+fn freshCache() !*test_BlockCache {
+    const cache = try std.testing.allocator.create(test_BlockCache);
+    cache.init();
+    return cache;
+}
+
+fn straightRun(ram: *Ram) void {
+    ram.put(0, 0x2001); // movs r0,#1
+    ram.put(2, 0x2102); // movs r1,#2
+    ram.put(4, 0xE7FA); // b 0
 }

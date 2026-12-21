@@ -398,20 +398,6 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 pub fn regAddress(channel: usize, offset: u32) u32 {
     return win_base + @as(u32, @intCast(channel)) * stride + offset;
 }
-// --- tests ---
-
-const sci = @This();
-
-/// Open a channel the way ra8_sci_open does: receiver and transmitter on.
-fn open(unit: *sci.Sci, channel: usize) void {
-    unit.write(sci.regAddress(channel, sci.off_ccr0), 4, sci.ccr0.te | sci.ccr0.re);
-}
-
-fn put(unit: *sci.Sci, channel: usize, text: []const u8) void {
-    for (text) |byte| {
-        unit.write(sci.regAddress(channel, sci.off_tdr), 4, byte);
-    }
-}
 
 test "the transmitter reads drained so a polled put falls through" {
     var unit = sci.Sci.init();
@@ -810,4 +796,17 @@ test {
     _ = snapshot;
     _ = spi;
     _ = tap;
+}
+
+const sci = @This();
+
+/// Open a channel the way ra8_sci_open does: receiver and transmitter on.
+fn open(unit: *sci.Sci, channel: usize) void {
+    unit.write(sci.regAddress(channel, sci.off_ccr0), 4, sci.ccr0.te | sci.ccr0.re);
+}
+
+fn put(unit: *sci.Sci, channel: usize, text: []const u8) void {
+    for (text) |byte| {
+        unit.write(sci.regAddress(channel, sci.off_tdr), 4, byte);
+    }
 }

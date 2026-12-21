@@ -148,10 +148,6 @@ pub const Tracker = struct {
     }
 };
 
-// --- tests ---
-
-const test_memmap = chip_root.core.memmap;
-
 test "tracker marks pages and detects self-modifying writes via CodeLines" {
     var t: Tracker = undefined;
     t.init();
@@ -184,3 +180,5 @@ test "explicit page invalidation bumps generation and reports span" {
     t.untrackBlock(addr, addr + 32);
     try std.testing.expect(!t.pageHasCode(addr));
 }
+
+const test_memmap = chip_root.core.memmap;

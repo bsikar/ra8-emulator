@@ -376,44 +376,6 @@ pub fn regAddress(port: u32, offset: u32) u32 {
     return win_base + port * port_stride + offset;
 }
 
-// --- tests ---
-
-const test_periph = chip_root.periph.registry;
-
-const mod = @This();
-
-const test_Gpio = mod.Gpio;
-
-const test_pcntr1 = mod.pcntr1;
-
-const test_pcntr2 = mod.pcntr2;
-
-const test_pcntr3 = mod.pcntr3;
-
-const test_pcntr4 = mod.pcntr4;
-
-const test_regAddress = mod.regAddress;
-
-/// The EK-RA8D2 switch pins (SW1 = P009, SW2 = P008), which the board pulls
-/// high; the chip model knows them only through pullUp.
-const sw_port: u8 = 0;
-
-const sw1_pin: u4 = 9;
-
-const sw2_pin: u4 = 8;
-
-const test_win_base = mod.win_base;
-
-const test_win_span = mod.win_span;
-
-/// A port block wired as the board wires it: both switch pins pulled high.
-fn pulled() test_Gpio {
-    var gpio = test_Gpio.init();
-    gpio.pullUp(sw_port, sw1_pin);
-    gpio.pullUp(sw_port, sw2_pin);
-    return gpio;
-}
-
 test "a bare port block pulls nothing up; a pulled pin survives reset and release" {
     var gpio = test_Gpio.init();
     try std.testing.expect(!gpio.pinLevel(sw_port, sw1_pin));
@@ -669,4 +631,40 @@ test "GPIO masks only unsupported directions and counts one refusal per store" {
 test {
     _ = capabilities;
     _ = regs;
+}
+
+const test_periph = chip_root.periph.registry;
+
+const mod = @This();
+
+const test_Gpio = mod.Gpio;
+
+const test_pcntr1 = mod.pcntr1;
+
+const test_pcntr2 = mod.pcntr2;
+
+const test_pcntr3 = mod.pcntr3;
+
+const test_pcntr4 = mod.pcntr4;
+
+const test_regAddress = mod.regAddress;
+
+/// The EK-RA8D2 switch pins (SW1 = P009, SW2 = P008), which the board pulls
+/// high; the chip model knows them only through pullUp.
+const sw_port: u8 = 0;
+
+const sw1_pin: u4 = 9;
+
+const sw2_pin: u4 = 8;
+
+const test_win_base = mod.win_base;
+
+const test_win_span = mod.win_span;
+
+/// A port block wired as the board wires it: both switch pins pulled high.
+fn pulled() test_Gpio {
+    var gpio = test_Gpio.init();
+    gpio.pullUp(sw_port, sw1_pin);
+    gpio.pullUp(sw_port, sw2_pin);
+    return gpio;
 }

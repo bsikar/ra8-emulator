@@ -148,31 +148,6 @@ pub const CoSim = struct {
     }
 };
 
-// --- tests ---
-
-const DummyHost = struct {
-    c6: *esp32c6.Esp32C6,
-    sent: bool = false,
-    got_irq: bool = false,
-    reply: [8]u8 = @splat(0),
-    reply_len: usize = 0,
-
-    fn step(ctx: *anyopaque, budget: u32) anyerror!u32 {
-        const self: *DummyHost = @ptrCast(@alignCast(ctx));
-        if (!self.sent) {
-            try self.c6.hostSendSpiFrame("Z");
-            self.sent = true;
-        }
-        return budget;
-    }
-
-    fn onIrq(ctx: *anyopaque) void {
-        const self: *DummyHost = @ptrCast(@alignCast(ctx));
-        self.got_irq = true;
-        self.reply_len = self.c6.hostReadFrame(&self.reply);
-    }
-};
-
 test "Bresenham clock ratio stays drift-free over 1000 rounds at 1000 MHz : 160 MHz" {
     var sram: [256]u8 = @splat(0);
     var c6 = esp32c6.Esp32C6.init(&sram);
@@ -247,3 +222,26 @@ test "asTick integrates cleanly with RA8 core Tick vtable" {
     _ = cosim.advanceFromRa8(10);
     try std.testing.expectEqual(@as(u32, 5), cpu.readReg(5));
 }
+
+const DummyHost = struct {
+    c6: *esp32c6.Esp32C6,
+    sent: bool = false,
+    got_irq: bool = false,
+    reply: [8]u8 = @splat(0),
+    reply_len: usize = 0,
+
+    fn step(ctx: *anyopaque, budget: u32) anyerror!u32 {
+        const self: *DummyHost = @ptrCast(@alignCast(ctx));
+        if (!self.sent) {
+            try self.c6.hostSendSpiFrame("Z");
+            self.sent = true;
+        }
+        return budget;
+    }
+
+    fn onIrq(ctx: *anyopaque) void {
+        const self: *DummyHost = @ptrCast(@alignCast(ctx));
+        self.got_irq = true;
+        self.reply_len = self.c6.hostReadFrame(&self.reply);
+    }
+};

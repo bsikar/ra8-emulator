@@ -267,8 +267,6 @@ fn emitChainToReg(a: *Buf, exec_count: usize) x86.Error!void {
     try a.jmpReg(.rdx);
 }
 
-// --- tests ---
-
 test "emit_x86_64 emits trampoline entry, exit stub, and self-loop block" {
     var raw: [1024]u8 = undefined;
     var a = Buf.init(&raw);

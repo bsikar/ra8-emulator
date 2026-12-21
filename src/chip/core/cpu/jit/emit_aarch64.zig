@@ -393,8 +393,6 @@ fn emitExit(a: *Buf, retired: usize, reason: ?trampoline.ExitReason, exit_pc: u3
     try a.br(0);
 }
 
-// --- tests ---
-
 test "emit_aarch64 emits valid 4-byte aligned trampoline and ALU loop on x86_64 host" {
     var raw: [1024]u8 = undefined;
     var a = Buf.init(&raw);

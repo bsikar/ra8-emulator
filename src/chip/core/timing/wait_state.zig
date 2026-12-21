@@ -275,8 +275,6 @@ pub const WaitStateModel = struct {
     }
 };
 
-// --- tests ---
-
 test "classify maps Secure and Non-Secure aliases across all RA8D2 regions" {
     try std.testing.expectEqual(RegionKind.itcm, classify(0x0000_0100));
     try std.testing.expectEqual(RegionKind.dtcm, classify(0x2000_4000));

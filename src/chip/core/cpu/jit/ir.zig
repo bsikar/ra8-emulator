@@ -349,8 +349,6 @@ fn writesSp(kind: Kind) bool {
     };
 }
 
-// --- tests ---
-
 test "BlockIr tracks op metadata and executableCount" {
     var blk: BlockIr = .{ .start_pc = 0x0200_0100, .end_pc = 0x0200_0100 };
     try std.testing.expect(blk.push(.{

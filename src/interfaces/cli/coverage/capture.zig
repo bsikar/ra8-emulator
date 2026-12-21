@@ -170,8 +170,6 @@ pub fn runInstrumented(
     );
 }
 
-// --- tests ---
-
 test "classifyThumb recognizes B<cond> T1, CBZ/CBNZ, and B<cond>.W T3" {
     // BEQ +4 (T1): 0xD002
     const beq = classifyThumb(0xD002, 0);

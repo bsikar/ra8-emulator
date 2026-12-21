@@ -224,23 +224,6 @@ fn deserializeFrame(raw: []const u8, ts_ns: u64) Frame {
     return f;
 }
 
-// --- tests ---
-
-const BleSink = struct {
-    last_type: ?PduType = null,
-    count: usize = 0,
-
-    fn cb(self: *BleSink) RxCallback {
-        return .{ .context = self, .onFrameFn = onFrame };
-    }
-
-    fn onFrame(ctx: *anyopaque, _: u16, frame: *const Frame) !void {
-        const self: *BleSink = @ptrCast(@alignCast(ctx));
-        self.last_type = frame.pdu_type;
-        self.count += 1;
-    }
-};
-
 test "ble air medium routes advertising, establishes connection, and delivers SMP frames" {
     const alloc = std.testing.allocator;
     var air = BleAirMedium.init(.{ .base_latency_ns = 500 });
@@ -268,3 +251,18 @@ test "ble air medium routes advertising, establishes connection, and delivers SM
     _ = try air.pump(2_500);
     try std.testing.expectEqual(@as(?PduType, .smp_pairing_req), periph_sink.last_type);
 }
+
+const BleSink = struct {
+    last_type: ?PduType = null,
+    count: usize = 0,
+
+    fn cb(self: *BleSink) RxCallback {
+        return .{ .context = self, .onFrameFn = onFrame };
+    }
+
+    fn onFrame(ctx: *anyopaque, _: u16, frame: *const Frame) !void {
+        const self: *BleSink = @ptrCast(@alignCast(ctx));
+        self.last_type = frame.pdu_type;
+        self.count += 1;
+    }
+};

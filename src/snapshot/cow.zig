@@ -232,43 +232,6 @@ pub const CowSnapshot = struct {
     }
 };
 
-// --- tests ---
-
-const SliceBacking = struct {
-    base: u32,
-    bytes: []u8,
-
-    fn reader(self: *SliceBacking) PageReader {
-        return .{ .context = self, .readFn = readSlice };
-    }
-
-    fn writer(self: *SliceBacking) PageWriter {
-        return .{ .context = self, .writeFn = writeSlice };
-    }
-
-    fn readSlice(context: *anyopaque, base: u32, offset: u64, into: []u8) bool {
-        const self: *SliceBacking = @ptrCast(@alignCast(context));
-        if (base != self.base) return false;
-        const off: usize = @intCast(offset);
-        if (off + into.len > self.bytes.len) return false;
-        @memcpy(into, self.bytes[off..][0..into.len]);
-        return true;
-    }
-
-    fn writeSlice(context: *anyopaque, base: u32, offset: u64, bytes: []const u8) anyerror!void {
-        const self: *SliceBacking = @ptrCast(@alignCast(context));
-        if (base != self.base) return error.BadBase;
-        const off: usize = @intCast(offset);
-        if (off + bytes.len > self.bytes.len) return error.OutOfBounds;
-        @memcpy(self.bytes[off..][0..bytes.len], bytes);
-    }
-
-    fn writeThrough(self: *SliceBacking, cow: *CowSnapshot, offset: usize, data: []const u8) !void {
-        try cow.onWrite(self.base, offset, data.len, self.reader());
-        @memcpy(self.bytes[offset..][0..data.len], data);
-    }
-};
-
 test "CowSnapshot restores only dirtied pages and preserves clean pages" {
     const allocator = std.testing.allocator;
     const ram = try allocator.alloc(u8, 64 * page_size);
@@ -340,3 +303,38 @@ test "CowSnapshot handles barriers, non-memory state, and sub-ms throughput" {
     try std.testing.expect(elapsed_ns < 2_000_000_000);
     try std.testing.expectEqual(@as(u64, 8000), cow.stats().pages_restored);
 }
+
+const SliceBacking = struct {
+    base: u32,
+    bytes: []u8,
+
+    fn reader(self: *SliceBacking) PageReader {
+        return .{ .context = self, .readFn = readSlice };
+    }
+
+    fn writer(self: *SliceBacking) PageWriter {
+        return .{ .context = self, .writeFn = writeSlice };
+    }
+
+    fn readSlice(context: *anyopaque, base: u32, offset: u64, into: []u8) bool {
+        const self: *SliceBacking = @ptrCast(@alignCast(context));
+        if (base != self.base) return false;
+        const off: usize = @intCast(offset);
+        if (off + into.len > self.bytes.len) return false;
+        @memcpy(into, self.bytes[off..][0..into.len]);
+        return true;
+    }
+
+    fn writeSlice(context: *anyopaque, base: u32, offset: u64, bytes: []const u8) anyerror!void {
+        const self: *SliceBacking = @ptrCast(@alignCast(context));
+        if (base != self.base) return error.BadBase;
+        const off: usize = @intCast(offset);
+        if (off + bytes.len > self.bytes.len) return error.OutOfBounds;
+        @memcpy(self.bytes[off..][0..bytes.len], bytes);
+    }
+
+    fn writeThrough(self: *SliceBacking, cow: *CowSnapshot, offset: usize, data: []const u8) !void {
+        try cow.onWrite(self.base, offset, data.len, self.reader());
+        @memcpy(self.bytes[offset..][0..data.len], data);
+    }
+};

@@ -176,31 +176,6 @@ pub fn isBroadcastOrMulticast(mac: [6]u8) bool {
     return (mac[0] & 1) != 0;
 }
 
-// --- tests ---
-
-const Sink = struct {
-    rx_count: usize = 0,
-    last_len: usize = 0,
-
-    fn cb(self: *Sink) RxCallback {
-        return .{ .context = self, .onFrameFn = onFrame };
-    }
-
-    fn onFrame(ctx: *anyopaque, _: u16, _: u64, frame: []const u8) !void {
-        const self: *Sink = @ptrCast(@alignCast(ctx));
-        self.rx_count += 1;
-        self.last_len = frame.len;
-    }
-};
-
-fn buildEthFrame(dst: [6]u8, src: [6]u8, ethertype: u16, payload: []const u8, out: []u8) []const u8 {
-    @memcpy(out[0..6], &dst);
-    @memcpy(out[6..12], &src);
-    std.mem.writeInt(u16, out[12..14], ethertype, .big);
-    @memcpy(out[14 .. 14 + payload.len], payload);
-    return out[0 .. 14 + payload.len];
-}
-
 test "ethernet switch floods unknown unicast, learns MACs, and unicasts replies" {
     const alloc = std.testing.allocator;
     var sw = EthSwitch.init(.{ .base_latency_ns = 1_000 });
@@ -233,4 +208,27 @@ test "ethernet switch floods unknown unicast, learns MACs, and unicasts replies"
     try std.testing.expectEqual(@as(usize, 1), s2.rx_count);
     try std.testing.expectEqual(@as(?u16, p1), sw.lookupMac(mac_b, 3_000));
     _ = p2;
+}
+
+const Sink = struct {
+    rx_count: usize = 0,
+    last_len: usize = 0,
+
+    fn cb(self: *Sink) RxCallback {
+        return .{ .context = self, .onFrameFn = onFrame };
+    }
+
+    fn onFrame(ctx: *anyopaque, _: u16, _: u64, frame: []const u8) !void {
+        const self: *Sink = @ptrCast(@alignCast(ctx));
+        self.rx_count += 1;
+        self.last_len = frame.len;
+    }
+};
+
+fn buildEthFrame(dst: [6]u8, src: [6]u8, ethertype: u16, payload: []const u8, out: []u8) []const u8 {
+    @memcpy(out[0..6], &dst);
+    @memcpy(out[6..12], &src);
+    std.mem.writeInt(u16, out[12..14], ethertype, .big);
+    @memcpy(out[14 .. 14 + payload.len], payload);
+    return out[0 .. 14 + payload.len];
 }

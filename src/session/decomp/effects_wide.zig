@@ -398,34 +398,6 @@ fn evalMrsMsr(instr: Instr) et.Effect {
     if (rn != 13 and rn != 15) return .{ .uses_mask = regBit(rn) };
     return .{};
 }
-// --- tests ---
-
-const bus = test_ra8_chip.core.cpu.bus;
-const test_decode = test_ra8_chip.core.cpu.decode;
-const decomp = test_decomp;
-const test_Instr = test_ra8_chip.core.cpu.instr.Instr;
-
-const DummyBus = struct {
-    fn view(self: *DummyBus) bus.Bus {
-        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
-    }
-
-    fn read(ctx: *anyopaque, addr: u32, into: []u8) bus.Error!void {
-        _ = .{ ctx, addr, into };
-        return bus.Error.Unmapped;
-    }
-
-    fn write(ctx: *anyopaque, addr: u32, from: []const u8) bus.Error!void {
-        _ = .{ ctx, addr, from };
-        return bus.Error.Unmapped;
-    }
-};
-
-fn evalWide(state: *const decomp.effects.State, addr: u32, hw1: u16, hw2: u16) decomp.effects.Effect {
-    const instr: test_Instr = .{ .address = addr, .hw1 = hw1, .hw2 = hw2, .size = 4 };
-    const hit = test_decode.decode(instr).?;
-    return decomp.effects.evaluate(state, instr, hit);
-}
 
 test "wide movw/movt pair, bfi bitfield folding, csel, ldrd, and umull pairs evaluate accurately" {
     var regs: [16]decomp.value.Value = @splat(.unknown);
@@ -459,4 +431,31 @@ test "wide movw/movt pair, bfi bitfield folding, csel, ldrd, and umull pairs eva
     const cset = evalWide(&st, 0x30, 0xEA5F, 0x901F);
     try std.testing.expectEqual(@as(?u4, 1), cset.consumes_cond);
     try std.testing.expect(cset.writes_flags == null);
+}
+
+const bus = test_ra8_chip.core.cpu.bus;
+const test_decode = test_ra8_chip.core.cpu.decode;
+const decomp = test_decomp;
+const test_Instr = test_ra8_chip.core.cpu.instr.Instr;
+
+const DummyBus = struct {
+    fn view(self: *DummyBus) bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn read(ctx: *anyopaque, addr: u32, into: []u8) bus.Error!void {
+        _ = .{ ctx, addr, into };
+        return bus.Error.Unmapped;
+    }
+
+    fn write(ctx: *anyopaque, addr: u32, from: []const u8) bus.Error!void {
+        _ = .{ ctx, addr, from };
+        return bus.Error.Unmapped;
+    }
+};
+
+fn evalWide(state: *const decomp.effects.State, addr: u32, hw1: u16, hw2: u16) decomp.effects.Effect {
+    const instr: test_Instr = .{ .address = addr, .hw1 = hw1, .hw2 = hw2, .size = 4 };
+    const hit = test_decode.decode(instr).?;
+    return decomp.effects.evaluate(state, instr, hit);
 }

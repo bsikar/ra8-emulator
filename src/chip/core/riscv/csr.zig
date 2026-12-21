@@ -169,8 +169,6 @@ pub const CsrFile = struct {
     }
 };
 
-// --- tests ---
-
 test "CSR file reports RV32IMC misa and rejects read-only writes" {
     var csrs: CsrFile = .{};
     try std.testing.expectEqual(misa_rv32imc, try csrs.read(addr.misa));

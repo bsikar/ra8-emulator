@@ -21,6 +21,8 @@
 //! condition-detect flags it declared were never raised at all, so a driver
 //! waiting on one of them waited forever. Each of those is refused and
 //! counted here instead.
+const std = @import("std");
+
 const bus = @import("../riic/bus.zig");
 pub const flags = @import("flags.zig");
 const periph = @import("../registry.zig");
@@ -345,4 +347,23 @@ test {
     _ = regs;
     _ = reset;
     _ = target;
+}
+
+test "a held line never reads free" {
+    var unit = I3c{};
+    unit.devices.hold(true);
+    try std.testing.expectEqual(@as(u32, 0), unit.readOffset(flags.reg.bcst));
+    unit.devices.hold(false);
+    try std.testing.expectEqual(flags.bcst.bfref, unit.readOffset(flags.reg.bcst));
+}
+
+test "a start on a held line opens nothing and is counted" {
+    var unit = I3c{};
+    unit.devices.hold(true);
+    unit.writeOffset(flags.reg.cndctl, flags.cndctl.stcnd);
+    try std.testing.expect(!unit.busy);
+    try std.testing.expect(unit.readOffset(flags.reg.bst) & flags.bst.stcnddf == 0);
+    try std.testing.expect(unit.readOffset(flags.reg.cndctl) & flags.cndctl.stcnd != 0);
+    try std.testing.expectEqual(@as(u32, 1), unit.held_starts);
+    try std.testing.expect(!unit.quiet());
 }

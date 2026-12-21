@@ -398,41 +398,6 @@ pub const WindowTrail = struct {
     }
 };
 
-// --- tests ---
-
-const test_self = @This();
-
-const testing = std.testing;
-const memmap = test_ra8_chip.core.memmap;
-const test_memory = test_ra8_chip.core.cpu.memory;
-const test_Store = test_memory.store.Store;
-const code_lines = test_ra8_chip.core.cpu.decode.code_lines;
-const bus = test_ra8_chip.core.cpu.bus;
-const test_Cpu = test_ra8_chip.core.cpu.cpu.Cpu;
-const test_trail_2 = test_trail;
-const test_Recording = test_trail_2.Recording;
-const window_trail_mod = test_self;
-const test_WindowTrail = window_trail_mod.WindowTrail;
-const test_slot_mod = test_window_slot;
-const test_ArchState = test_slot_mod.ArchState;
-const test_Position = test_slot_mod.Position;
-
-const DummyBus = struct {
-    fn view() bus.Bus {
-        return .{ .ctx = undefined, .vtable = &.{ .read = read, .write = write } };
-    }
-    fn read(_: *anyopaque, _: u32, _: []u8) bus.Error!void {
-        return bus.Error.Unmapped;
-    }
-    fn write(_: *anyopaque, _: u32, _: []const u8) bus.Error!void {
-        return bus.Error.Unmapped;
-    }
-};
-
-fn makeCpu() test_Cpu {
-    return test_Cpu{ .bus = DummyBus.view() };
-}
-
 test "window trail: eviction at the byte bound" {
     var store = try test_Store.init(null);
     defer store.deinit();
@@ -742,4 +707,37 @@ test "window trail: large memory write (>256 bytes) chunked without heap alloc" 
     try testing.expectEqual(@as(u8, 0), store.span(memmap.sram_base, 1).?[0]);
     try testing.expect(try wtrail.redoOne(&cpu, null));
     try testing.expectEqual(@as(u8, 0x77), store.span(memmap.sram_base, 1).?[0]);
+}
+
+const test_self = @This();
+
+const testing = std.testing;
+const memmap = test_ra8_chip.core.memmap;
+const test_memory = test_ra8_chip.core.cpu.memory;
+const test_Store = test_memory.store.Store;
+const code_lines = test_ra8_chip.core.cpu.decode.code_lines;
+const bus = test_ra8_chip.core.cpu.bus;
+const test_Cpu = test_ra8_chip.core.cpu.cpu.Cpu;
+const test_trail_2 = test_trail;
+const test_Recording = test_trail_2.Recording;
+const window_trail_mod = test_self;
+const test_WindowTrail = window_trail_mod.WindowTrail;
+const test_slot_mod = test_window_slot;
+const test_ArchState = test_slot_mod.ArchState;
+const test_Position = test_slot_mod.Position;
+
+const DummyBus = struct {
+    fn view() bus.Bus {
+        return .{ .ctx = undefined, .vtable = &.{ .read = read, .write = write } };
+    }
+    fn read(_: *anyopaque, _: u32, _: []u8) bus.Error!void {
+        return bus.Error.Unmapped;
+    }
+    fn write(_: *anyopaque, _: u32, _: []const u8) bus.Error!void {
+        return bus.Error.Unmapped;
+    }
+};
+
+fn makeCpu() test_Cpu {
+    return test_Cpu{ .bus = DummyBus.view() };
 }

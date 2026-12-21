@@ -257,8 +257,6 @@ fn resolvePart(name: []const u8) ?struct { part: part.Part, machine: ?*const mac
     return null;
 }
 
-// --- tests ---
-
 test "fuzz args parses multi-core CLI flags and smoke defaults" {
     const opts = try parse(&.{
         "ra8_emulator",  "fuzz",        "fw.elf",

@@ -398,26 +398,6 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     self.write(address, width, value);
 }
 
-// --- tests ---
-
-const rtc = @This();
-
-fn read8(unit: *rtc.Rtc, offset: u32) u8 {
-    return @truncate(unit.read(rtc.win_base + offset, 1));
-}
-
-fn write8(unit: *rtc.Rtc, offset: u32, value: u8) void {
-    unit.write(rtc.win_base + offset, 1, value);
-}
-
-/// Stop the clock, set the time, arm nothing. The order firmware uses.
-fn setTime(unit: *rtc.Rtc, hour: u8, minute: u8, second: u8) void {
-    write8(unit, rtc.off.rcr2, 0);
-    write8(unit, rtc.off.hrcnt, hour);
-    write8(unit, rtc.off.mincnt, minute);
-    write8(unit, rtc.off.seccnt, second);
-}
-
 test "reset publishes a date that exists and a stopped clock holds it" {
     var unit = rtc.Rtc.init();
     try std.testing.expectEqual(@as(u8, 0x01), read8(&unit, rtc.off.daycnt));
@@ -641,4 +621,22 @@ test {
     _ = rtc_pace;
     _ = sched;
     _ = source;
+}
+
+const rtc = @This();
+
+fn read8(unit: *rtc.Rtc, offset: u32) u8 {
+    return @truncate(unit.read(rtc.win_base + offset, 1));
+}
+
+fn write8(unit: *rtc.Rtc, offset: u32, value: u8) void {
+    unit.write(rtc.win_base + offset, 1, value);
+}
+
+/// Stop the clock, set the time, arm nothing. The order firmware uses.
+fn setTime(unit: *rtc.Rtc, hour: u8, minute: u8, second: u8) void {
+    write8(unit, rtc.off.rcr2, 0);
+    write8(unit, rtc.off.hrcnt, hour);
+    write8(unit, rtc.off.mincnt, minute);
+    write8(unit, rtc.off.seccnt, second);
 }

@@ -390,45 +390,6 @@ fn blobLessThan(_: void, a: manifest_mod.BlobRef, b: manifest_mod.BlobRef) bool 
     return std.mem.order(u8, &a.object.bytes, &b.object.bytes) == .lt;
 }
 
-// --- tests ---
-
-const test_self = @This();
-
-const test_CheckpointEngine = test_self.CheckpointEngine;
-const test_SpaceSpan = test_self.SpaceSpan;
-const test_ObjectSink = test_self.ObjectSink;
-const test_DirtyPages = test_dirty_pages.DirtyPages;
-const test_Position = test_position.Position;
-const test_ObjectId = test_object_id.ObjectId;
-const memmap = ra8_chip.core.memmap;
-
-const CountingSink = struct {
-    stored: std.AutoHashMap([16]u8, usize),
-
-    pub fn init(allocator: std.mem.Allocator) CountingSink {
-        return .{ .stored = std.AutoHashMap([16]u8, usize).init(allocator) };
-    }
-
-    pub fn deinit(self: *CountingSink) void {
-        self.stored.deinit();
-    }
-
-    pub fn sink(self: *CountingSink) test_ObjectSink {
-        return .{ .context = self, .putFn = &putImpl };
-    }
-
-    fn putImpl(ctx: *anyopaque, id: test_ObjectId, bytes: []const u8) anyerror!void {
-        _ = bytes;
-        const self: *CountingSink = @ptrCast(@alignCast(ctx));
-        const res = try self.stored.getOrPut(id.bytes);
-        if (res.found_existing) {
-            res.value_ptr.* += 1;
-        } else {
-            res.value_ptr.* = 1;
-        }
-    }
-};
-
 test "CheckpointEngine unchanged machine produces zero hashed pages and identical Merkle root" {
     const allocator = std.testing.allocator;
     var dirty = try test_DirtyPages.init(allocator);
@@ -677,3 +638,40 @@ test "CheckpointEngine records the pages written since the previous capture" {
     try std.testing.expectEqual(@as(u32, 2), quiet.since);
     try std.testing.expect(!quiet.isTouched(.{ .space = .cpu0_mram, .page_index = 2 }));
 }
+
+const test_self = @This();
+
+const test_CheckpointEngine = test_self.CheckpointEngine;
+const test_SpaceSpan = test_self.SpaceSpan;
+const test_ObjectSink = test_self.ObjectSink;
+const test_DirtyPages = test_dirty_pages.DirtyPages;
+const test_Position = test_position.Position;
+const test_ObjectId = test_object_id.ObjectId;
+const memmap = ra8_chip.core.memmap;
+
+const CountingSink = struct {
+    stored: std.AutoHashMap([16]u8, usize),
+
+    pub fn init(allocator: std.mem.Allocator) CountingSink {
+        return .{ .stored = std.AutoHashMap([16]u8, usize).init(allocator) };
+    }
+
+    pub fn deinit(self: *CountingSink) void {
+        self.stored.deinit();
+    }
+
+    pub fn sink(self: *CountingSink) test_ObjectSink {
+        return .{ .context = self, .putFn = &putImpl };
+    }
+
+    fn putImpl(ctx: *anyopaque, id: test_ObjectId, bytes: []const u8) anyerror!void {
+        _ = bytes;
+        const self: *CountingSink = @ptrCast(@alignCast(ctx));
+        const res = try self.stored.getOrPut(id.bytes);
+        if (res.found_existing) {
+            res.value_ptr.* += 1;
+        } else {
+            res.value_ptr.* = 1;
+        }
+    }
+};

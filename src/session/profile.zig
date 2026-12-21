@@ -131,12 +131,6 @@ pub const Table = struct {
     }
 };
 
-// --- tests ---
-
-const test_self = @This();
-
-const test_profile = test_self;
-
 test "profile ranks functions by cycles and keeps instruction counts" {
     var table = test_profile.Table{ .image = .{ .bytes = &.{} } };
     table.add(0x1000, 3, 3);
@@ -180,3 +174,7 @@ test "profile Table attaches hardware counters from a device_metrics Snapshot" {
     try std.testing.expectEqual(@as(u32, 1024), hw.msp_max_used_bytes);
     try std.testing.expectEqual(@as(u32, 512), hw.psp_max_used_bytes);
 }
+
+const test_self = @This();
+
+const test_profile = test_self;

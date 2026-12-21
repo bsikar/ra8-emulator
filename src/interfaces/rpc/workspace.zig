@@ -385,66 +385,6 @@ fn refuse(comptime T: type, err: anyerror) rpc.Outcome(T) {
     return .{ .err = @fromBackingInt(code) };
 }
 
-// --- tests ---
-
-const proto = session_rpc;
-const served = session_server;
-const io = std.testing.io;
-
-const Fixture = struct {
-    session: ra8_session.api.Session = .{ .live = undefined }, // never run by filesystem routes
-    context: served.Context = undefined,
-    loop: rpc.Loopback = undefined,
-    client: proto.Client = undefined,
-    server: served.Host = undefined,
-    tx: []u8 = undefined,
-    client_rx: []u8 = undefined,
-    server_rx: []u8 = undefined,
-
-    fn init(self: *Fixture, gpa: std.mem.Allocator, root: ?*ra8_host.workspace.Workspace) !void {
-        const size = proto.Client.Env.max_frame;
-        self.tx = try gpa.alloc(u8, size);
-        self.client_rx = try gpa.alloc(u8, 2 * size);
-        self.server_rx = try gpa.alloc(u8, 2 * size);
-        self.loop = rpc.Loopback.init(try gpa.alloc(u8, 2 * size), try gpa.alloc(u8, 2 * size));
-        self.context = .{
-            .session = &self.session,
-            .scratch = try gpa.alloc(u8, proto.max_payload),
-            .workspace = root,
-        };
-        try self.connect();
-    }
-
-    fn connect(self: *Fixture) !void {
-        self.client = proto.Client.init(self.loop.a(), self.client_rx, proto.capabilities);
-        self.server = served.Host.init(self.loop.b(), self.server_rx, &self.context);
-        try self.client.greet(self.tx);
-        try std.testing.expectEqual(rpc.Step.greeted, try self.server.poll(self.tx));
-        const ready = (try self.client.poll(self.tx)).?.ready;
-        try std.testing.expectEqual(self.context.workspace != null, ready & wire.capability != 0);
-    }
-
-    fn call(self: *Fixture, comptime T: type, method: wire.Method, args: T) !proto.Client.Env.Result {
-        _ = try self.client.call(T, @backingInt(method), args, 0, self.tx);
-        try std.testing.expectEqual(rpc.Step.answered, try self.server.poll(self.tx));
-        return (try self.client.poll(self.tx)).?.response.result;
-    }
-};
-
-fn answer(comptime T: type, result: proto.Client.Env.Result) !T {
-    return switch (result) {
-        .ok => |bytes| try proto.decode(T, bytes),
-        .err => error.Refused,
-    };
-}
-
-fn refused(result: proto.Client.Env.Result, expected: u16) !void {
-    switch (result) {
-        .ok => return error.UnexpectedSuccess,
-        .err => |code| try std.testing.expectEqual(expected, @as(u16, @backingInt(code))),
-    }
-}
-
 test "workspace RPC creates reads lists and saves with conflict protection" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -764,4 +704,62 @@ test "workspace RPC file and search routes enforce error codes and unavailabilit
         try attached.call(wire.Tree, .tree, .{ .path = "../escape" }),
         wire.codes.invalid_path,
     );
+}
+
+const proto = session_rpc;
+const served = session_server;
+const io = std.testing.io;
+
+const Fixture = struct {
+    session: ra8_session.api.Session = .{ .live = undefined }, // never run by filesystem routes
+    context: served.Context = undefined,
+    loop: rpc.Loopback = undefined,
+    client: proto.Client = undefined,
+    server: served.Host = undefined,
+    tx: []u8 = undefined,
+    client_rx: []u8 = undefined,
+    server_rx: []u8 = undefined,
+
+    fn init(self: *Fixture, gpa: std.mem.Allocator, root: ?*ra8_host.workspace.Workspace) !void {
+        const size = proto.Client.Env.max_frame;
+        self.tx = try gpa.alloc(u8, size);
+        self.client_rx = try gpa.alloc(u8, 2 * size);
+        self.server_rx = try gpa.alloc(u8, 2 * size);
+        self.loop = rpc.Loopback.init(try gpa.alloc(u8, 2 * size), try gpa.alloc(u8, 2 * size));
+        self.context = .{
+            .session = &self.session,
+            .scratch = try gpa.alloc(u8, proto.max_payload),
+            .workspace = root,
+        };
+        try self.connect();
+    }
+
+    fn connect(self: *Fixture) !void {
+        self.client = proto.Client.init(self.loop.a(), self.client_rx, proto.capabilities);
+        self.server = served.Host.init(self.loop.b(), self.server_rx, &self.context);
+        try self.client.greet(self.tx);
+        try std.testing.expectEqual(rpc.Step.greeted, try self.server.poll(self.tx));
+        const ready = (try self.client.poll(self.tx)).?.ready;
+        try std.testing.expectEqual(self.context.workspace != null, ready & wire.capability != 0);
+    }
+
+    fn call(self: *Fixture, comptime T: type, method: wire.Method, args: T) !proto.Client.Env.Result {
+        _ = try self.client.call(T, @backingInt(method), args, 0, self.tx);
+        try std.testing.expectEqual(rpc.Step.answered, try self.server.poll(self.tx));
+        return (try self.client.poll(self.tx)).?.response.result;
+    }
+};
+
+fn answer(comptime T: type, result: proto.Client.Env.Result) !T {
+    return switch (result) {
+        .ok => |bytes| try proto.decode(T, bytes),
+        .err => error.Refused,
+    };
+}
+
+fn refused(result: proto.Client.Env.Result, expected: u16) !void {
+    switch (result) {
+        .ok => return error.UnexpectedSuccess,
+        .err => |code| try std.testing.expectEqual(expected, @as(u16, @backingInt(code))),
+    }
 }

@@ -173,8 +173,6 @@ fn clampU16(val: u32) u16 {
     return @intCast(@min(val, std.math.maxInt(u16)));
 }
 
-// --- tests ---
-
 test "argbToRgba and grayToRgba produce Canvas2D ImageData RGBA8888 byte order" {
     const argb = [_]u32{ 0x0011_2233, 0xFFAA_BBCC };
     var rgba: [8]u8 = undefined;
