@@ -93,47 +93,6 @@ pub const Block = struct {
 /// The block-end test, for callers and tests.
 pub const ends = block_end.endsBlock;
 
-// --- tests ---
-
-const test_bus = chip_root.core.cpu.bus;
-
-const test_decode = chip_root.core.cpu.decode;
-
-const test_block = test_decode.block;
-
-const test_Instr = chip_root.core.cpu.instr.Instr;
-
-const test_DecodeCache = test_decode.cache.DecodeCache;
-
-const Rom = struct {
-    bytes: []const u8,
-
-    fn view(self: *Rom) test_bus.Bus {
-        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
-    }
-
-    fn read(ctx: *anyopaque, address: u32, into: []u8) test_bus.Error!void {
-        const self: *Rom = @ptrCast(@alignCast(ctx));
-        if (address + into.len > self.bytes.len) return test_bus.Error.Unmapped;
-        @memcpy(into, self.bytes[address..][0..into.len]);
-    }
-
-    fn write(ctx: *anyopaque, address: u32, from: []const u8) test_bus.Error!void {
-        _ = .{ ctx, address, from };
-        return test_bus.Error.Unmapped;
-    }
-};
-
-fn formFrom(halves: []const u16) test_block.Block {
-    var bytes: [256]u8 = undefined;
-    for (halves, 0..) |h, i| {
-        std.mem.writeInt(u16, bytes[i * 2 ..][0..2], h, .little);
-    }
-    var rom: Rom = .{ .bytes = bytes[0 .. halves.len * 2] };
-    var cache: test_DecodeCache = .{};
-    return test_block.Block.form(rom.view(), &cache, test_decode.profile.Profile.m85, 0);
-}
-
 test "a straight run ends after its branch" {
     // movs r0,#1; movs r1,#2; b .; movs r2,#3
     const b = formFrom(&.{ 0x2001, 0x2102, 0xE7FE, 0x2203 });
@@ -193,4 +152,43 @@ test "running off mapped memory ends the block" {
 test {
     _ = block_end;
     _ = flow;
+}
+
+const test_bus = chip_root.core.cpu.bus;
+
+const test_decode = chip_root.core.cpu.decode;
+
+const test_block = test_decode.block;
+
+const test_Instr = chip_root.core.cpu.instr.Instr;
+
+const test_DecodeCache = test_decode.cache.DecodeCache;
+
+const Rom = struct {
+    bytes: []const u8,
+
+    fn view(self: *Rom) test_bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) test_bus.Error!void {
+        const self: *Rom = @ptrCast(@alignCast(ctx));
+        if (address + into.len > self.bytes.len) return test_bus.Error.Unmapped;
+        @memcpy(into, self.bytes[address..][0..into.len]);
+    }
+
+    fn write(ctx: *anyopaque, address: u32, from: []const u8) test_bus.Error!void {
+        _ = .{ ctx, address, from };
+        return test_bus.Error.Unmapped;
+    }
+};
+
+fn formFrom(halves: []const u16) test_block.Block {
+    var bytes: [256]u8 = undefined;
+    for (halves, 0..) |h, i| {
+        std.mem.writeInt(u16, bytes[i * 2 ..][0..2], h, .little);
+    }
+    var rom: Rom = .{ .bytes = bytes[0 .. halves.len * 2] };
+    var cache: test_DecodeCache = .{};
+    return test_block.Block.form(rom.view(), &cache, test_decode.profile.Profile.m85, 0);
 }

@@ -190,8 +190,6 @@ fn genRandomOp(rng: std.Random) u16 {
     };
 }
 
-// --- tests ---
-
 test "differential fuzzer: 40 randomized Armv8.1-M programs match interpreter bit-exactly" {
     if (!engine_mod.supported_host) return;
     var h: DualHarness = undefined;

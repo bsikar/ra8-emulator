@@ -275,8 +275,6 @@ pub const L1CacheModel = struct {
     }
 };
 
-// --- tests ---
-
 test "I-Cache misses once per 32-byte MRAM line then hits for remaining words" {
     var ws: wait_state.WaitStateModel = .{ .enabled = true, .profile = wait_state.Profile.ra8d2_1ghz };
     var cache: L1CacheModel = .{};

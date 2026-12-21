@@ -79,7 +79,7 @@ test "the last line counts whether or not the file ends in a newline" {
     try std.testing.expectEqual(@as(usize, 2), gate.countLines("one\ntwo\n"));
 }
 
-test "countProductionLines excludes top-level inline test blocks" {
+test "countProductionLines stops at the first column-0 test block" {
     const src =
         \\const std = @import("std");
         \\
@@ -90,7 +90,11 @@ test "countProductionLines excludes top-level inline test blocks" {
         \\test { _ = add; }
         \\
         \\test "adds {braces} cleanly" {
-        \\    try std.testing.expectEqual(@as(u32, 3), add(1, 2));
+        \\    try std.testing.expectEqual(@as(u32, 3), add(helper(), 2));
+        \\}
+        \\
+        \\fn helper() u32 {
+        \\    return 1;
         \\}
         \\
         \\test add {
@@ -98,58 +102,52 @@ test "countProductionLines excludes top-level inline test blocks" {
         \\}
         \\
     ;
-    try std.testing.expectEqual(@as(usize, 15), gate.countLines(src));
-    try std.testing.expectEqual(@as(usize, 6), gate.countProductionLines(src));
+    try std.testing.expectEqual(@as(usize, 19), gate.countLines(src));
+    try std.testing.expectEqual(@as(usize, 5), gate.countProductionLines(src));
+    try std.testing.expect(gate.pubAfterFirstTest(src) == null);
 }
 
-test "countProductionLines skips blank lines between tests and respects divider" {
-    const src =
-        \\const std = @import("std");
-        \\
-        \\pub fn add(a: u32, b: u32) u32 {
-        \\    return a + b;
-        \\}
-        \\
-        \\// --- tests ---
-        \\
-        \\fn helper() u32 {
-        \\    return 1;
-        \\}
-        \\
-        \\test "one" {
-        \\    try std.testing.expectEqual(@as(u32, 2), add(helper(), 1));
-        \\}
-        \\
-        \\test "two" {
-        \\    try std.testing.expectEqual(@as(u32, 3), add(1, 2));
-        \\}
-        \\
-    ;
-    try std.testing.expectEqual(@as(usize, 6), gate.countProductionLines(src));
-    try std.testing.expect(gate.pubAfterTestDivider(src) == null);
-}
-
-test "pubAfterTestDivider flags top-level pub declarations below divider" {
+test "countProductionLines keeps trailing blank lines when there is no test block" {
     const src =
         \\pub fn ok() void {}
         \\
-        \\// --- tests ---
+        \\
+    ;
+    try std.testing.expectEqual(@as(usize, 2), gate.countProductionLines(src));
+    try std.testing.expect(gate.pubAfterFirstTest(src) == null);
+}
+
+test "pubAfterFirstTest flags top-level pub declarations below first test block" {
+    const src =
+        \\pub fn ok() void {}
+        \\
+        \\test "anchor" {
+        \\    ok();
+        \\}
         \\
         \\pub fn bad() void {}
         \\
     ;
-    try std.testing.expectEqual(@as(?usize, 5), gate.pubAfterTestDivider(src));
+    try std.testing.expectEqual(@as(?usize, 7), gate.pubAfterFirstTest(src));
 }
 
-test "non-strict test divider markers are ignored" {
+test "non-column-0 and non-block test forms do not start the test tail" {
     const src =
         \\pub fn ok() void {}
-        \\  // --- tests ---
-        \\// --- tests --- 
-        \\// --- tests --- extra
+        \\  test "indented" {
+        \\// test "commented" {
+        \\test "no brace" // {
+        \\test_helper() {
         \\pub fn still_counted() void {}
         \\
     ;
-    try std.testing.expectEqual(@as(usize, 5), gate.countProductionLines(src));
-    try std.testing.expect(gate.pubAfterTestDivider(src) == null);
+    try std.testing.expectEqual(@as(usize, 6), gate.countProductionLines(src));
+    try std.testing.expect(gate.pubAfterFirstTest(src) == null);
+}
+
+test "first test block forms include anonymous, named, and identifier" {
+    try std.testing.expectEqual(@as(?usize, 3), gate.pubAfterFirstTest("test {\n}\npub const a = 1;\n"));
+    try std.testing.expectEqual(@as(?usize, 3), gate.pubAfterFirstTest("test \"n\" {\n}\npub fn b() void {}\n"));
+    try std.testing.expectEqual(@as(?usize, 3), gate.pubAfterFirstTest("test ident {\n}\npub var c: u8 = 0;\n"));
+    try std.testing.expectEqual(@as(usize, 1), gate.countProductionLines("const x = 1;\n\ntest{\n}\nfn h() void {}\n"));
 }

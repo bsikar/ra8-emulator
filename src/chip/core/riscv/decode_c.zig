@@ -190,8 +190,6 @@ fn encJ(opcode: u7, rd: u5, imm: u32) u32 {
     return (b20 << 31) | (b10_1 << 21) | (b11 << 20) | (b19_12 << 12) | (@as(u32, rd) << 7) | opcode;
 }
 
-// --- tests ---
-
 test "RVC expands canonical Q0, Q1, and Q2 instructions accurately" {
     // C.NOP (0x0001) -> ADDI x0, x0, 0 (0x0000_0013)
     try std.testing.expectEqual(@as(?u32, 0x0000_0013), expand(0x0001));

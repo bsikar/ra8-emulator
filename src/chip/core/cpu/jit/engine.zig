@@ -356,8 +356,6 @@ pub const Engine = struct {
     }
 };
 
-// --- tests ---
-
 test "Engine initializes and compiles native stubs cleanly" {
     if (!supported_host) return;
     var eng: Engine = undefined;

@@ -398,51 +398,6 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Drw = @ptrCast(@alignCast(context));
     self.write(address, width, value);
 }
-// --- tests ---
-
-const drw = @This();
-
-const test_pdctr = chip_root.periph.pdctr;
-
-const prcr = chip_root.periph.prcr;
-
-const test_Guest = store_memory.Guest;
-
-/// The SDRAM address the graphics examples draw into.
-const fb_base: u32 = 0x6800_0000;
-
-fn unlockedGuard() prcr.Prcr {
-    var guard = prcr.Prcr.init();
-    guard.write(prcr.win_base, 2, prcr.unlockWord(test_pdctr.guard));
-    return guard;
-}
-
-/// A powered graphics domain: PDDE written as 0, which is the polarity trap.
-fn poweredDomain(guard: *const prcr.Prcr) test_pdctr.Pdctr {
-    var domain = test_pdctr.Pdctr.init(guard, .graphics);
-    domain.write(test_pdctr.Domain.graphics.base(), 1, 0);
-    return domain;
-}
-
-fn test_at(offset: u32) u32 {
-    return drw.win_base + offset;
-}
-
-/// CONTROL2 for a 32-bit replacing fill that keeps its own alpha: BDI so the
-/// fill replaces instead of adding, and WRITEALPHA = 01 so the stored alpha
-/// is the source's. Both are corrections the driver had to make; leaving
-/// either at its reset value is a bench divergence, not a detail.
-const opaque_fill = @as(u32, 2) << blend.control2.format_low_shift |
-    blend.control2.dst_invert |
-    @as(u32, 1) << blend.control2.write_alpha_shift;
-
-/// Program an opaque fill of `width` x `height`, without triggering it.
-fn programFill(unit: *drw.Drw, width: u32, height: u32, pitch: u32, color: u32) void {
-    unit.write(test_at(drw.off.control2), 4, opaque_fill);
-    unit.write(test_at(drw.off.color1), 4, color);
-    unit.write(test_at(drw.off.size), 4, width | height << 16);
-    unit.write(test_at(drw.off.pitch), 4, pitch);
-}
 
 test "the block is dark until the graphics domain is powered" {
     const guard = unlockedGuard();
@@ -804,4 +759,48 @@ test {
     _ = snapshot;
     _ = tex;
     _ = texel;
+}
+
+const drw = @This();
+
+const test_pdctr = chip_root.periph.pdctr;
+
+const prcr = chip_root.periph.prcr;
+
+const test_Guest = store_memory.Guest;
+
+/// The SDRAM address the graphics examples draw into.
+const fb_base: u32 = 0x6800_0000;
+
+fn unlockedGuard() prcr.Prcr {
+    var guard = prcr.Prcr.init();
+    guard.write(prcr.win_base, 2, prcr.unlockWord(test_pdctr.guard));
+    return guard;
+}
+
+/// A powered graphics domain: PDDE written as 0, which is the polarity trap.
+fn poweredDomain(guard: *const prcr.Prcr) test_pdctr.Pdctr {
+    var domain = test_pdctr.Pdctr.init(guard, .graphics);
+    domain.write(test_pdctr.Domain.graphics.base(), 1, 0);
+    return domain;
+}
+
+fn test_at(offset: u32) u32 {
+    return drw.win_base + offset;
+}
+
+/// CONTROL2 for a 32-bit replacing fill that keeps its own alpha: BDI so the
+/// fill replaces instead of adding, and WRITEALPHA = 01 so the stored alpha
+/// is the source's. Both are corrections the driver had to make; leaving
+/// either at its reset value is a bench divergence, not a detail.
+const opaque_fill = @as(u32, 2) << blend.control2.format_low_shift |
+    blend.control2.dst_invert |
+    @as(u32, 1) << blend.control2.write_alpha_shift;
+
+/// Program an opaque fill of `width` x `height`, without triggering it.
+fn programFill(unit: *drw.Drw, width: u32, height: u32, pitch: u32, color: u32) void {
+    unit.write(test_at(drw.off.control2), 4, opaque_fill);
+    unit.write(test_at(drw.off.color1), 4, color);
+    unit.write(test_at(drw.off.size), 4, width | height << 16);
+    unit.write(test_at(drw.off.pitch), 4, pitch);
 }

@@ -277,8 +277,6 @@ fn decisionLessThan(_: void, lhs: DecisionStatus, rhs: DecisionStatus) bool {
     return lhs.decision_id < rhs.decision_id;
 }
 
-// --- tests ---
-
 test "disabled MC/DC tracker ignores evaluations" {
     var tracker: McdcTracker = .{};
     tracker.recordConditionOutcome(1, 2, 0b11, true);

@@ -198,28 +198,6 @@ pub fn transferCost(src: u32, dst: u32, moved: u32, other_armed: u32, short: boo
     };
 }
 
-// --- tests ---
-
-const xfer = @This();
-
-/// DMTMD for a given mode and width, the fields a driver actually sets.
-fn tmd(mode: u16, width: u16) u16 {
-    return mode << xfer.field.md_shift | width << xfer.field.sz_shift;
-}
-
-/// DMAMD for a source and destination address mode.
-fn amd(source: u16, destination: u16) u16 {
-    return source << xfer.field.sm_shift | destination << xfer.field.dm_shift;
-}
-
-/// The memcopy demo's channel: normal mode, byte units, both sides counting up.
-const memcopy = xfer.Plan{
-    .mode = .normal,
-    .width = .byte,
-    .source = .increment,
-    .destination = .increment,
-};
-
 test "a plan decodes out of DMTMD and DMAMD" {
     const plan = xfer.Plan.decode(tmd(0, 2), amd(2, 2));
     try std.testing.expectEqual(xfer.Mode.normal, plan.mode);
@@ -346,3 +324,23 @@ test "transferCost models region wait states, same-port contention, arbitration,
     try std.testing.expectEqual(@as(u64, 0), zero_ok.dma_stall_cycles);
     try std.testing.expectEqual(@as(u64, 0), zero_ok.bus_contention_cycles);
 }
+
+const xfer = @This();
+
+/// DMTMD for a given mode and width, the fields a driver actually sets.
+fn tmd(mode: u16, width: u16) u16 {
+    return mode << xfer.field.md_shift | width << xfer.field.sz_shift;
+}
+
+/// DMAMD for a source and destination address mode.
+fn amd(source: u16, destination: u16) u16 {
+    return source << xfer.field.sm_shift | destination << xfer.field.dm_shift;
+}
+
+/// The memcopy demo's channel: normal mode, byte units, both sides counting up.
+const memcopy = xfer.Plan{
+    .mode = .normal,
+    .width = .byte,
+    .source = .increment,
+    .destination = .increment,
+};

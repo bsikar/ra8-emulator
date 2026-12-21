@@ -341,52 +341,6 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     self.write(address, width, value);
 }
 
-// --- tests ---
-
-const chip_self = @This();
-
-const canfd = @This();
-
-const rx_config = chip_self.rx.config;
-
-/// CFDRFCC.RFDC = 001b, the four-message depth ra8_canfd.c programs.
-const depth_4: u32 = 1 << 8;
-
-const unit0 = canfd.unit0_base;
-
-const unit1 = canfd.unit1_base;
-
-/// Bring both mode machines of one unit into operation, the way the driver
-/// does: global first, then the channel.
-fn test_start(model: *canfd.Canfd, base: u32) void {
-    // ra8_canfd.c programs the FIFO depth while the global machine is still
-    // in reset, brings both machines up, and only then sets RFE, which does
-    // not take in GL_RESET. See src/chip/periph/canfd/rx/config.zig.
-    model.write(base + rx_config.off_rfcc0, 4, depth_4);
-    model.write(base + canfd.off_gctr, 4, 0);
-    model.write(base + canfd.off_cnctr, 4, 0);
-    model.write(base + rx_config.off_rfcc0, 4, depth_4 | rx_config.field.rfe);
-}
-
-/// Load TX message buffer 0 with an identifier, a length code and one data
-/// word, then assert the transmit request.
-fn send(model: *canfd.Canfd, base: u32, id: u32, dlc: u32, payload: u32) void {
-    // ra8_canfd_transmit clears the previous result first: TMTR is only
-    // honoured while TMTRF reads 00b. See src/chip/periph/canfd/tx_status.zig.
-    model.write(base + canfd.off_tmsts0, 1, 0);
-    model.write(base + canfd.off_tm0, 4, id);
-    model.write(base + canfd.off_tm0 + 4, 4, dlc << fifo.ptr.dlc_shift);
-    model.write(base + canfd.off_tm0 + 12, 4, payload);
-    model.write(base + canfd.off_tmc0, 4, canfd.field.tmtr);
-}
-
-/// Program acceptance-filter slot `slot` with an identifier and its mask.
-fn filter(model: *canfd.Canfd, base: u32, slot: u32, id: u32, mask: u32) void {
-    const entry = canfd.off_afl + slot * canfd.afl.stride;
-    model.write(base + entry, 4, id);
-    model.write(base + entry + 4, 4, mask);
-}
-
 test "both machines power up in reset, and the FIFO powers up empty" {
     var model = canfd.Canfd.init();
     // Unit 0 was never started, so it is still asleep beside its reset status.
@@ -690,4 +644,48 @@ test {
     _ = rx;
     _ = sleep;
     _ = tx_status;
+}
+
+const chip_self = @This();
+
+const canfd = @This();
+
+const rx_config = chip_self.rx.config;
+
+/// CFDRFCC.RFDC = 001b, the four-message depth ra8_canfd.c programs.
+const depth_4: u32 = 1 << 8;
+
+const unit0 = canfd.unit0_base;
+
+const unit1 = canfd.unit1_base;
+
+/// Bring both mode machines of one unit into operation, the way the driver
+/// does: global first, then the channel.
+fn test_start(model: *canfd.Canfd, base: u32) void {
+    // ra8_canfd.c programs the FIFO depth while the global machine is still
+    // in reset, brings both machines up, and only then sets RFE, which does
+    // not take in GL_RESET. See src/chip/periph/canfd/rx/config.zig.
+    model.write(base + rx_config.off_rfcc0, 4, depth_4);
+    model.write(base + canfd.off_gctr, 4, 0);
+    model.write(base + canfd.off_cnctr, 4, 0);
+    model.write(base + rx_config.off_rfcc0, 4, depth_4 | rx_config.field.rfe);
+}
+
+/// Load TX message buffer 0 with an identifier, a length code and one data
+/// word, then assert the transmit request.
+fn send(model: *canfd.Canfd, base: u32, id: u32, dlc: u32, payload: u32) void {
+    // ra8_canfd_transmit clears the previous result first: TMTR is only
+    // honoured while TMTRF reads 00b. See src/chip/periph/canfd/tx_status.zig.
+    model.write(base + canfd.off_tmsts0, 1, 0);
+    model.write(base + canfd.off_tm0, 4, id);
+    model.write(base + canfd.off_tm0 + 4, 4, dlc << fifo.ptr.dlc_shift);
+    model.write(base + canfd.off_tm0 + 12, 4, payload);
+    model.write(base + canfd.off_tmc0, 4, canfd.field.tmtr);
+}
+
+/// Program acceptance-filter slot `slot` with an identifier and its mask.
+fn filter(model: *canfd.Canfd, base: u32, slot: u32, id: u32, mask: u32) void {
+    const entry = canfd.off_afl + slot * canfd.afl.stride;
+    model.write(base + entry, 4, id);
+    model.write(base + entry + 4, 4, mask);
 }

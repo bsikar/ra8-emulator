@@ -141,8 +141,6 @@ fn syncIcache(ptr: [*]const u8, len: usize) void {
     }
 }
 
-// --- tests ---
-
 test "arena enforces strict W^X transitions and 16-byte alignment" {
     if (!is_posix_jit) return;
     var arena = try Arena.init(8192);

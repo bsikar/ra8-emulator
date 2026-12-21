@@ -323,87 +323,6 @@ pub fn readable(address: u32, len: usize) bool {
         within(address, len, memmap.ns_mram_base, memmap.ns_mram_end);
 }
 
-// --- tests ---
-
-const Fake = Fake_mod.Fake;
-
-const QuietSource = chip_root.core.cpu.exception.quiet_source.QuietSource;
-
-const BlockCache = chip_root.core.cpu.decode.block_cache.BlockCache;
-
-const test_Cpu = chip_root.core.cpu.cpu.Cpu;
-
-const test_memmap = chip_root.core.memmap;
-
-const bus_fault = chip_root.periph.fault.status.bus;
-
-const status = chip_root.periph.fault.status;
-
-const Stop = chip_root.core.cpu.cpu.Stop;
-
-const fixed_trip = @This();
-
-/// A core on the fixture RAM polling through a settled quiet source, with
-/// formed blocks, as park_test.zig builds it.
-const Rig = struct {
-    ram: fixture.Ram = .{},
-    fake: Fake = .{},
-    quiet: QuietSource = undefined,
-    cache: *BlockCache = undefined,
-    cpu: test_Cpu = undefined,
-
-    fn init(self: *Rig, code: []const u16) !void {
-        for (code, 0..) |half, i| {
-            self.ram.putHalf(fixture.code + @as(u32, @intCast(2 * i)), half);
-        }
-        self.cpu = try fixture.boot(&self.ram);
-        self.quiet = .{ .inner = self.fake.source(), .memory = self.ram.view() };
-        self.cache = try std.testing.allocator.create(BlockCache);
-        self.cache.init();
-        self.cpu.bus = self.quiet.bus();
-        self.cpu.source = self.quiet.source();
-        self.cpu.quiet = &self.quiet;
-        self.cpu.blocks = self.cache;
-        aim(&self.cpu);
-    }
-
-    fn deinit(self: *Rig) void {
-        std.testing.allocator.destroy(self.cache);
-    }
-};
-
-const flag: u32 = fixture.base + 0x200;
-
-const copy: u32 = fixture.base + 0x204;
-
-fn aim(cpu: *test_Cpu) void {
-    cpu.regs.set(0, copy);
-    cpu.regs.set(1, 0);
-    cpu.regs.set(2, flag);
-}
-
-/// The same code stepped one instruction at a time, with no shortcut.
-fn plain(ram: *fixture.Ram, code: []const u16, count: u64) !test_Cpu {
-    for (code, 0..) |half, i| {
-        ram.putHalf(fixture.code + @as(u32, @intCast(2 * i)), half);
-    }
-    var cpu = try fixture.boot(ram);
-    aim(&cpu);
-    try std.testing.expectEqual(Stop.count, cpu.run(count));
-    return cpu;
-}
-
-// ThreadX's __tx_ts_wait, from arm-none-eabi-as 13.3:
-// head: cpsid i; ldr r1, [r2]; str r1, [r0]; cbnz r1, ready; cpsie i;
-// b head; ready: b ready.
-const ts_wait = [_]u16{ 0xB672, 0x6811, 0x6001, 0xB909, 0xB662, 0xE7F9, 0xE7FE };
-
-// adds r3, #1; b back.
-const count_loop = [_]u16{ 0x3301, 0xE7FD };
-
-// adds r3, #1; str r3, [r0]; b back.
-const store_loop = [_]u16{ 0x3301, 0x6003, 0xE7FC };
-
 test "an idle __tx_ts_wait retires whole trips at once and ends where stepping would" {
     var rig: Rig = .{};
     try rig.init(&ts_wait);
@@ -699,3 +618,82 @@ test "a head's wait runs out and it is watched again" {
     try std.testing.expectEqual(Stop.count, rig.cpu.run(2 * 2));
     try std.testing.expectEqual(fixed_trip.backoff - 1, waitAt(rig.cache, fixture.code));
 }
+
+const Fake = Fake_mod.Fake;
+
+const QuietSource = chip_root.core.cpu.exception.quiet_source.QuietSource;
+
+const BlockCache = chip_root.core.cpu.decode.block_cache.BlockCache;
+
+const test_Cpu = chip_root.core.cpu.cpu.Cpu;
+
+const test_memmap = chip_root.core.memmap;
+
+const bus_fault = chip_root.periph.fault.status.bus;
+
+const status = chip_root.periph.fault.status;
+
+const Stop = chip_root.core.cpu.cpu.Stop;
+
+const fixed_trip = @This();
+
+/// A core on the fixture RAM polling through a settled quiet source, with
+/// formed blocks, as park_test.zig builds it.
+const Rig = struct {
+    ram: fixture.Ram = .{},
+    fake: Fake = .{},
+    quiet: QuietSource = undefined,
+    cache: *BlockCache = undefined,
+    cpu: test_Cpu = undefined,
+
+    fn init(self: *Rig, code: []const u16) !void {
+        for (code, 0..) |half, i| {
+            self.ram.putHalf(fixture.code + @as(u32, @intCast(2 * i)), half);
+        }
+        self.cpu = try fixture.boot(&self.ram);
+        self.quiet = .{ .inner = self.fake.source(), .memory = self.ram.view() };
+        self.cache = try std.testing.allocator.create(BlockCache);
+        self.cache.init();
+        self.cpu.bus = self.quiet.bus();
+        self.cpu.source = self.quiet.source();
+        self.cpu.quiet = &self.quiet;
+        self.cpu.blocks = self.cache;
+        aim(&self.cpu);
+    }
+
+    fn deinit(self: *Rig) void {
+        std.testing.allocator.destroy(self.cache);
+    }
+};
+
+const flag: u32 = fixture.base + 0x200;
+
+const copy: u32 = fixture.base + 0x204;
+
+fn aim(cpu: *test_Cpu) void {
+    cpu.regs.set(0, copy);
+    cpu.regs.set(1, 0);
+    cpu.regs.set(2, flag);
+}
+
+/// The same code stepped one instruction at a time, with no shortcut.
+fn plain(ram: *fixture.Ram, code: []const u16, count: u64) !test_Cpu {
+    for (code, 0..) |half, i| {
+        ram.putHalf(fixture.code + @as(u32, @intCast(2 * i)), half);
+    }
+    var cpu = try fixture.boot(ram);
+    aim(&cpu);
+    try std.testing.expectEqual(Stop.count, cpu.run(count));
+    return cpu;
+}
+
+// ThreadX's __tx_ts_wait, from arm-none-eabi-as 13.3:
+// head: cpsid i; ldr r1, [r2]; str r1, [r0]; cbnz r1, ready; cpsie i;
+// b head; ready: b ready.
+const ts_wait = [_]u16{ 0xB672, 0x6811, 0x6001, 0xB909, 0xB662, 0xE7F9, 0xE7FE };
+
+// adds r3, #1; b back.
+const count_loop = [_]u16{ 0x3301, 0xE7FD };
+
+// adds r3, #1; str r3, [r0]; b back.
+const store_loop = [_]u16{ 0x3301, 0x6003, 0xE7FC };

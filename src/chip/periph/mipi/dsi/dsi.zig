@@ -386,24 +386,6 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     self.write(address, width, value);
 }
 
-// --- tests ---
-
-const chip_self = @This();
-
-const dsi = @This();
-
-const rule = chip_self.link;
-
-const test_base = dsi.win_base;
-
-fn at(part: *dsi.MipiDsi, offset: u32) u32 {
-    return part.read(test_base + offset, 4);
-}
-
-fn put(part: *dsi.MipiDsi, offset: u32, value: u32) void {
-    part.write(test_base + offset, 4, value);
-}
-
 test "a fresh host is quiet and reports an idle link" {
     var part = dsi.MipiDsi.init();
     try std.testing.expect(part.quiet());
@@ -621,4 +603,20 @@ test "the block advertises the window the bus needs" {
 
 test {
     _ = link;
+}
+
+const chip_self = @This();
+
+const dsi = @This();
+
+const rule = chip_self.link;
+
+const test_base = dsi.win_base;
+
+fn at(part: *dsi.MipiDsi, offset: u32) u32 {
+    return part.read(test_base + offset, 4);
+}
+
+fn put(part: *dsi.MipiDsi, offset: u32, value: u32) void {
+    part.write(test_base + offset, 4, value);
 }

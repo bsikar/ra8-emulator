@@ -146,8 +146,6 @@ pub fn paddd(a: *Buf, dst: u3, src: u3) Error!void {
     try a.modrm(3, dst, src);
 }
 
-// --- tests ---
-
 test "x86_asm_ext encodes SSE2 paddd and bswap32" {
     var raw: [32]u8 = undefined;
     var a = Buf.init(&raw);

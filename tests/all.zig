@@ -9,7 +9,6 @@ test {
     _ = @import("session/write_undo_test.zig");
     _ = @import("session/dwarf/compilation_test.zig");
     _ = @import("session/device_metrics_test.zig");
-    _ = @import("chip/core/cpu/memory/touched_test.zig");
     _ = @import("session/run/all.zig");
     _ = @import("session/harness/harness_test.zig");
     _ = @import("session/harness/tap_part_test.zig");
@@ -24,7 +23,6 @@ test {
     _ = @import("session/board/core_stream_test.zig");
     _ = @import("chip/core/cpu/conformance/coverage_test.zig");
     _ = @import("chip/core/cpu/conformance/suite_test.zig");
-    _ = @import("chip/core/cpu/mve/all_test.zig");
     _ = @import("chip/core/cpu/boot_test.zig");
     _ = @import("chip/core/cpu/fp_corpus_test.zig");
     _ = @import("chip/core/cpu/fp_cmp_corpus_test.zig");

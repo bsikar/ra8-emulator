@@ -396,49 +396,6 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Glcdc = @ptrCast(@alignCast(context));
     self.write(address, width, value);
 }
-// --- tests ---
-const std = @import("std");
-
-const chip_root = @import("../../root.zig");
-
-const glcdc = @This();
-
-const test_pdctr = chip_root.periph.pdctr;
-
-const prcr = chip_root.periph.prcr;
-
-const test_layer1 = glcdc.win_base + glcdc.off.layer_base;
-
-const test_layer2 = test_layer1 + glcdc.off.layer_stride;
-
-const test_bg_en = glcdc.win_base + glcdc.off.bg_en;
-
-/// The SDRAM address the display examples draw their framebuffer into.
-const fb_base: u32 = 0x6800_0000;
-
-/// A protection model with PRC1 unlocked, which is what a driver does before
-/// it can touch the power domain at all.
-fn unlockedGuard() prcr.Prcr {
-    var guard = prcr.Prcr.init();
-    guard.write(prcr.win_base, 2, prcr.unlockWord(test_pdctr.guard));
-    return guard;
-}
-
-/// A powered graphics domain: PDDE written as 0, which is the polarity trap.
-fn poweredDomain(guard: *const prcr.Prcr) test_pdctr.Pdctr {
-    var domain = test_pdctr.Pdctr.init(guard, .graphics);
-    domain.write(test_pdctr.Domain.graphics.base(), 1, 0);
-    return domain;
-}
-
-/// Program one layer for a 480x272 RGB565 panel out of SDRAM.
-fn programLayer(unit: *glcdc.Glcdc, layer: u32, base: u32) void {
-    unit.write(layer + glcdc.off.flm2, 4, base);
-    unit.write(layer + glcdc.off.flm3, 4, 960 << 16);
-    unit.write(layer + glcdc.off.flm5, 4, 271 << 16);
-    unit.write(layer + glcdc.off.flm6, 4, @as(u32, @backingInt(glcdc.Format.rgb565)) << 28);
-    unit.write(layer + glcdc.off.flmrd, 4, 1);
-}
 
 test "the block answers from the documented base and span" {
     const guard = prcr.Prcr.init();
@@ -804,4 +761,47 @@ test {
     _ = snapshot;
     _ = sys;
     _ = tcon;
+}
+
+const std = @import("std");
+
+const chip_root = @import("../../root.zig");
+
+const glcdc = @This();
+
+const test_pdctr = chip_root.periph.pdctr;
+
+const prcr = chip_root.periph.prcr;
+
+const test_layer1 = glcdc.win_base + glcdc.off.layer_base;
+
+const test_layer2 = test_layer1 + glcdc.off.layer_stride;
+
+const test_bg_en = glcdc.win_base + glcdc.off.bg_en;
+
+/// The SDRAM address the display examples draw their framebuffer into.
+const fb_base: u32 = 0x6800_0000;
+
+/// A protection model with PRC1 unlocked, which is what a driver does before
+/// it can touch the power domain at all.
+fn unlockedGuard() prcr.Prcr {
+    var guard = prcr.Prcr.init();
+    guard.write(prcr.win_base, 2, prcr.unlockWord(test_pdctr.guard));
+    return guard;
+}
+
+/// A powered graphics domain: PDDE written as 0, which is the polarity trap.
+fn poweredDomain(guard: *const prcr.Prcr) test_pdctr.Pdctr {
+    var domain = test_pdctr.Pdctr.init(guard, .graphics);
+    domain.write(test_pdctr.Domain.graphics.base(), 1, 0);
+    return domain;
+}
+
+/// Program one layer for a 480x272 RGB565 panel out of SDRAM.
+fn programLayer(unit: *glcdc.Glcdc, layer: u32, base: u32) void {
+    unit.write(layer + glcdc.off.flm2, 4, base);
+    unit.write(layer + glcdc.off.flm3, 4, 960 << 16);
+    unit.write(layer + glcdc.off.flm5, 4, 271 << 16);
+    unit.write(layer + glcdc.off.flm6, 4, @as(u32, @backingInt(glcdc.Format.rgb565)) << 28);
+    unit.write(layer + glcdc.off.flmrd, 4, 1);
 }

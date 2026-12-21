@@ -390,68 +390,6 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     self.write(address, width, value);
 }
 
-// --- tests ---
-
-const ceu = @This();
-
-const Store = chip_root.core.cpu.memory.store.Store;
-
-const test_Guest = chip_root.core.cpu.memory.guest.Guest;
-
-/// The last page of SDRAM. The Zig core's store backs all of SDRAM, so the
-/// buffer sits at its top: the tests that run a capture off the end of
-/// memory still reach an address nothing backs.
-const frame_base: u32 = chip_root.core.memmap.sdram_end - 0x1000;
-
-fn test_at(offset: u32) u32 {
-    return ceu.win_base + offset;
-}
-
-/// CAPWR: a capture window `width` bytes by `lines` lines.
-fn window(width: u32, lines: u32) u32 {
-    return width | lines << ceu.field.vertical_shift;
-}
-
-/// A CEU with memory behind it, and the frame buffer it captures into. The
-/// Zig core's store backs SDRAM, so the buffer needs no map of its own.
-const Bench = struct {
-    store: *Store = undefined,
-    core: test_Guest = undefined,
-    unit: ceu.Ceu = undefined,
-
-    fn open(self: *Bench) !void {
-        self.store = try std.testing.allocator.create(Store);
-        errdefer std.testing.allocator.destroy(self.store);
-        self.store.* = try Store.init(null);
-        self.core = .{ .store = self.store };
-        self.unit = ceu.Ceu.init();
-        self.unit.memory = self.core;
-    }
-
-    fn close(self: *Bench) void {
-        self.store.deinit();
-        std.testing.allocator.destroy(self.store);
-    }
-
-    /// Program a capture of `width` x `lines` into `destination`, with a
-    /// destination line stride of `stride`, without arming it.
-    fn program(self: *Bench, width: u32, lines: u32, stride: u32, destination: u32) void {
-        self.unit.write(test_at(ceu.off.capwr), 4, window(width, lines));
-        self.unit.write(test_at(ceu.off.cdwdr), 4, stride);
-        self.unit.write(test_at(ceu.off.cdayr), 4, destination);
-    }
-
-    fn arm(self: *Bench) void {
-        self.unit.write(test_at(ceu.off.capsr), 4, ceu.field.capture_enable);
-    }
-
-    fn byte(self: *Bench, address: u32) !u8 {
-        var cell: [1]u8 = undefined;
-        try self.core.read(address, &cell);
-        return cell[0];
-    }
-};
-
 test "at reset nothing has been captured and the status reads idle" {
     var unit = ceu.Ceu.init();
     try std.testing.expect(unit.quiet());
@@ -745,3 +683,63 @@ test "a CEU with no clock hands its source time 0" {
     try std.testing.expectEqual(@as(usize, 1), stamp.frames);
     try std.testing.expectEqual(@as(u64, 0), stamp.seen[0]);
 }
+
+const ceu = @This();
+
+const Store = chip_root.core.cpu.memory.store.Store;
+
+const test_Guest = chip_root.core.cpu.memory.guest.Guest;
+
+/// The last page of SDRAM. The Zig core's store backs all of SDRAM, so the
+/// buffer sits at its top: the tests that run a capture off the end of
+/// memory still reach an address nothing backs.
+const frame_base: u32 = chip_root.core.memmap.sdram_end - 0x1000;
+
+fn test_at(offset: u32) u32 {
+    return ceu.win_base + offset;
+}
+
+/// CAPWR: a capture window `width` bytes by `lines` lines.
+fn window(width: u32, lines: u32) u32 {
+    return width | lines << ceu.field.vertical_shift;
+}
+
+/// A CEU with memory behind it, and the frame buffer it captures into. The
+/// Zig core's store backs SDRAM, so the buffer needs no map of its own.
+const Bench = struct {
+    store: *Store = undefined,
+    core: test_Guest = undefined,
+    unit: ceu.Ceu = undefined,
+
+    fn open(self: *Bench) !void {
+        self.store = try std.testing.allocator.create(Store);
+        errdefer std.testing.allocator.destroy(self.store);
+        self.store.* = try Store.init(null);
+        self.core = .{ .store = self.store };
+        self.unit = ceu.Ceu.init();
+        self.unit.memory = self.core;
+    }
+
+    fn close(self: *Bench) void {
+        self.store.deinit();
+        std.testing.allocator.destroy(self.store);
+    }
+
+    /// Program a capture of `width` x `lines` into `destination`, with a
+    /// destination line stride of `stride`, without arming it.
+    fn program(self: *Bench, width: u32, lines: u32, stride: u32, destination: u32) void {
+        self.unit.write(test_at(ceu.off.capwr), 4, window(width, lines));
+        self.unit.write(test_at(ceu.off.cdwdr), 4, stride);
+        self.unit.write(test_at(ceu.off.cdayr), 4, destination);
+    }
+
+    fn arm(self: *Bench) void {
+        self.unit.write(test_at(ceu.off.capsr), 4, ceu.field.capture_enable);
+    }
+
+    fn byte(self: *Bench, address: u32) !u8 {
+        var cell: [1]u8 = undefined;
+        try self.core.read(address, &cell);
+        return cell[0];
+    }
+};

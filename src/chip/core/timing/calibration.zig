@@ -348,8 +348,6 @@ fn runOspiColdWalk(eng: *pipeline.CycleEngine) void {
     }
 }
 
-// --- tests ---
-
 test "calibration suite runs deterministically and orders ITCM < SRAM cached < OSPI cold" {
     const rows = runSuite(wait_state.Profile.ra8d2_1ghz);
     try std.testing.expectEqual(@as(usize, 6), rows.len);

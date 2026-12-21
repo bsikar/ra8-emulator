@@ -392,40 +392,6 @@ pub const Cpu = struct {
 };
 
 const Fetched = struct { instr: Instr, found: ?decode.Hit, is_divide: bool = false };
-// --- tests ---
-const std = @import("std");
-
-const chip_root = @import("../../root.zig");
-
-const test_bus = chip_root.core.cpu.bus;
-
-const test_regs = chip_root.core.cpu.regs;
-
-/// A little image at address 0: a vector table, then code at 0x08.
-const Image = struct {
-    bytes: []const u8,
-
-    fn view(self: *Image) test_bus.Bus {
-        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
-    }
-
-    fn read(ctx: *anyopaque, address: u32, into: []u8) test_bus.Error!void {
-        const self: *Image = @ptrCast(@alignCast(ctx));
-        if (address + into.len > self.bytes.len) return test_bus.Error.Unmapped;
-        @memcpy(into, self.bytes[address..][0..into.len]);
-    }
-
-    fn write(ctx: *anyopaque, address: u32, from: []const u8) test_bus.Error!void {
-        _ = .{ ctx, address, from };
-        return test_bus.Error.Unmapped;
-    }
-};
-
-// sp 0x20001000, reset 0x09 ; bf00 nop ; f3af 8000 nop.w ; ba80 (unallocated)
-const boots_to_udf = [_]u8{
-    0x00, 0x10, 0x00, 0x20, 0x09, 0x00, 0x00, 0x00,
-    0x00, 0xBF, 0xAF, 0xF3, 0x00, 0x80, 0x80, 0xBA,
-};
 
 test "a run goes through the nops and stops on the first unknown encoding" {
     var image: Image = .{ .bytes = &boots_to_udf };
@@ -670,3 +636,37 @@ test {
     _ = trip_decode;
     _ = tt_mpu;
 }
+
+const std = @import("std");
+
+const chip_root = @import("../../root.zig");
+
+const test_bus = chip_root.core.cpu.bus;
+
+const test_regs = chip_root.core.cpu.regs;
+
+/// A little image at address 0: a vector table, then code at 0x08.
+const Image = struct {
+    bytes: []const u8,
+
+    fn view(self: *Image) test_bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) test_bus.Error!void {
+        const self: *Image = @ptrCast(@alignCast(ctx));
+        if (address + into.len > self.bytes.len) return test_bus.Error.Unmapped;
+        @memcpy(into, self.bytes[address..][0..into.len]);
+    }
+
+    fn write(ctx: *anyopaque, address: u32, from: []const u8) test_bus.Error!void {
+        _ = .{ ctx, address, from };
+        return test_bus.Error.Unmapped;
+    }
+};
+
+// sp 0x20001000, reset 0x09 ; bf00 nop ; f3af 8000 nop.w ; ba80 (unallocated)
+const boots_to_udf = [_]u8{
+    0x00, 0x10, 0x00, 0x20, 0x09, 0x00, 0x00, 0x00,
+    0x00, 0xBF, 0xAF, 0xF3, 0x00, 0x80, 0x80, 0xBA,
+};

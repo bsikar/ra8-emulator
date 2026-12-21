@@ -259,8 +259,6 @@ pub fn execContig(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr, is_store: bool)
     return true;
 }
 
-// --- tests ---
-
 test "mladavSimd matches mve.reduce.mladav across byte, half, word, exchange, and subtract" {
     const va = [4]u32{ 0x0403_0201, 0xFFFE_8001, 0x1234_5678, 0xABCD_EF01 };
     const vb = [4]u32{ 0x0807_0605, 0x0002_0003, 0x7654_3210, 0x0011_2233 };

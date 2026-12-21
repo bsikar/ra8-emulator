@@ -94,12 +94,6 @@ pub const Harness = struct {
     }
 };
 
-// --- tests ---
-
-fn swSig(reg: u5, slot: i12) u32 {
-    return asm32.s(0b010, 31, reg, slot * 4);
-}
-
 test "riscv-arch-test RV32I ALU, shifts, comparisons, and x0 immutability" {
     var h: Harness = .{};
     const prog = [_]u32{
@@ -347,4 +341,8 @@ test "riscv-arch-test Zicsr read/write/set/clear and ECALL/illegal trap handlers
         csr.cause.ecall_m,
         csr.cause.illegal_insn,
     });
+}
+
+fn swSig(reg: u5, slot: i12) u32 {
+    return asm32.s(0b010, 31, reg, slot * 4);
 }

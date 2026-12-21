@@ -338,71 +338,6 @@ fn exchangeThunk(context: *anyopaque, tx: u8) u8 {
     return self.exchange(tx);
 }
 
-// --- tests ---
-
-const block_bytes = image.geometry.block_bytes;
-
-fn unit() Card {
-    return Card.init(std.testing.allocator);
-}
-
-/// Clock a six-byte command frame and hand back the first reply byte, which
-/// is R1 for everything that answers with one.
-fn sendCommand(card: *Card, index: u8, arg: u32) u8 {
-    var cmd_frame: [6]u8 = @splat(0);
-    cmd_frame[0] = frame.start_bits | index;
-    std.mem.writeInt(u32, cmd_frame[1..5], arg, .big);
-    cmd_frame[5] = 0x01;
-    for (cmd_frame) |byte| {
-        _ = card.exchange(byte);
-    }
-    return card.exchange(token.idle);
-}
-
-/// Take the rest of a staged reply, the way a driver reads a whole response
-/// before sending the next command.
-fn drain(card: *Card, count: usize) void {
-    var index: usize = 0;
-    while (index < count) : (index += 1) {
-        _ = card.exchange(token.idle);
-    }
-}
-
-/// The bring-up the driver does: idle, interface condition, then CMD55 and
-/// ACMD41 until the card says it is ready.
-fn bringUp(card: *Card) !void {
-    try std.testing.expectEqual(r1.idle, sendCommand(card, 0, 0));
-    try std.testing.expectEqual(r1.idle, sendCommand(card, 8, 0x1AA));
-    drain(card, 4);
-    try std.testing.expectEqual(r1.idle, sendCommand(card, 55, 0));
-    try std.testing.expectEqual(r1.ready, sendCommand(card, 41, 0));
-    try std.testing.expect(card.ready);
-}
-
-/// Drain a staged block reply: the data token, the payload, and the CRC.
-fn takeBlock(card: *Card, payload: []u8) !void {
-    try std.testing.expectEqual(token.data, card.exchange(token.idle));
-    for (payload) |*slot| {
-        slot.* = card.exchange(token.idle);
-    }
-    const high = card.exchange(token.idle);
-    const low = card.exchange(token.idle);
-    const sent = (@as(u16, high) << 8) | low;
-    try std.testing.expectEqual(crc.crc16(payload), sent);
-}
-
-/// Send a block down the write path: token, payload, checksum.
-fn sendBlock(card: *Card, fill: u8, crc16: u16) u8 {
-    _ = card.exchange(sd_write.host_token.data);
-    var index: usize = 0;
-    while (index < block_bytes) : (index += 1) {
-        _ = card.exchange(fill);
-    }
-    _ = card.exchange(@intCast(crc16 >> 8));
-    _ = card.exchange(@intCast(crc16 & 0xFF));
-    return card.exchange(token.idle);
-}
-
 test "a card nobody has talked to is quiet" {
     var card = unit();
     defer card.deinit();
@@ -703,4 +638,67 @@ test {
     _ = snapshot;
     _ = trace;
     _ = write;
+}
+
+const block_bytes = image.geometry.block_bytes;
+
+fn unit() Card {
+    return Card.init(std.testing.allocator);
+}
+
+/// Clock a six-byte command frame and hand back the first reply byte, which
+/// is R1 for everything that answers with one.
+fn sendCommand(card: *Card, index: u8, arg: u32) u8 {
+    var cmd_frame: [6]u8 = @splat(0);
+    cmd_frame[0] = frame.start_bits | index;
+    std.mem.writeInt(u32, cmd_frame[1..5], arg, .big);
+    cmd_frame[5] = 0x01;
+    for (cmd_frame) |byte| {
+        _ = card.exchange(byte);
+    }
+    return card.exchange(token.idle);
+}
+
+/// Take the rest of a staged reply, the way a driver reads a whole response
+/// before sending the next command.
+fn drain(card: *Card, count: usize) void {
+    var index: usize = 0;
+    while (index < count) : (index += 1) {
+        _ = card.exchange(token.idle);
+    }
+}
+
+/// The bring-up the driver does: idle, interface condition, then CMD55 and
+/// ACMD41 until the card says it is ready.
+fn bringUp(card: *Card) !void {
+    try std.testing.expectEqual(r1.idle, sendCommand(card, 0, 0));
+    try std.testing.expectEqual(r1.idle, sendCommand(card, 8, 0x1AA));
+    drain(card, 4);
+    try std.testing.expectEqual(r1.idle, sendCommand(card, 55, 0));
+    try std.testing.expectEqual(r1.ready, sendCommand(card, 41, 0));
+    try std.testing.expect(card.ready);
+}
+
+/// Drain a staged block reply: the data token, the payload, and the CRC.
+fn takeBlock(card: *Card, payload: []u8) !void {
+    try std.testing.expectEqual(token.data, card.exchange(token.idle));
+    for (payload) |*slot| {
+        slot.* = card.exchange(token.idle);
+    }
+    const high = card.exchange(token.idle);
+    const low = card.exchange(token.idle);
+    const sent = (@as(u16, high) << 8) | low;
+    try std.testing.expectEqual(crc.crc16(payload), sent);
+}
+
+/// Send a block down the write path: token, payload, checksum.
+fn sendBlock(card: *Card, fill: u8, crc16: u16) u8 {
+    _ = card.exchange(sd_write.host_token.data);
+    var index: usize = 0;
+    while (index < block_bytes) : (index += 1) {
+        _ = card.exchange(fill);
+    }
+    _ = card.exchange(@intCast(crc16 >> 8));
+    _ = card.exchange(@intCast(crc16 & 0xFF));
+    return card.exchange(token.idle);
 }

@@ -344,39 +344,6 @@ fn buildEntry(
     };
 }
 
-// --- tests ---
-
-const test_memmap = chip_root.core.memmap;
-const test_BlockCache = chip_root.core.cpu.block_cache.BlockCache;
-const test_Gate = chip_root.core.cpu.cpu.data_gate.Gate;
-const test_Banked = chip_root.core.banked.State;
-
-const SlowSpy = struct {
-    store: *Store,
-    reads: usize = 0,
-    writes: usize = 0,
-
-    fn view(self: *SlowSpy) bus.Bus {
-        return .{
-            .ctx = self,
-            .vtable = &.{ .read = read, .write = write },
-            .lines = self.store.fanMut(),
-        };
-    }
-
-    fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
-        const self: *SlowSpy = @ptrCast(@alignCast(ctx));
-        self.reads += 1;
-        self.store.read(.cpu0, address, into) catch return bus.Error.Unmapped;
-    }
-
-    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) bus.Error!void {
-        const self: *SlowSpy = @ptrCast(@alignCast(ctx));
-        self.writes += 1;
-        self.store.write(.cpu0, address, bytes) catch return bus.Error.Unmapped;
-    }
-};
-
 test "FastBus bypasses slow dispatch for aligned DTCM, SRAM, and MRAM accesses" {
     var store = try Store.init(null);
     defer store.deinit();
@@ -477,3 +444,34 @@ test "FastBus respects TrustZone SAU/IDAU gate and invalidates CodeLines on fast
     try std.testing.expectEqual(@as(u32, 0), try view.readWord(test_memmap.dtcm_base + 0x100));
     try std.testing.expect(fast.tlb.store_epoch != epoch_before);
 }
+
+const test_memmap = chip_root.core.memmap;
+const test_BlockCache = chip_root.core.cpu.block_cache.BlockCache;
+const test_Gate = chip_root.core.cpu.cpu.data_gate.Gate;
+const test_Banked = chip_root.core.banked.State;
+
+const SlowSpy = struct {
+    store: *Store,
+    reads: usize = 0,
+    writes: usize = 0,
+
+    fn view(self: *SlowSpy) bus.Bus {
+        return .{
+            .ctx = self,
+            .vtable = &.{ .read = read, .write = write },
+            .lines = self.store.fanMut(),
+        };
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
+        const self: *SlowSpy = @ptrCast(@alignCast(ctx));
+        self.reads += 1;
+        self.store.read(.cpu0, address, into) catch return bus.Error.Unmapped;
+    }
+
+    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) bus.Error!void {
+        const self: *SlowSpy = @ptrCast(@alignCast(ctx));
+        self.writes += 1;
+        self.store.write(.cpu0, address, bytes) catch return bus.Error.Unmapped;
+    }
+};

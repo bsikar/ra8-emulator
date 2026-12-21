@@ -386,70 +386,6 @@ pub fn fromBlock(blk: periph.Block) ?*const Npu {
 pub fn regionAddress(index: usize) u32 {
     return win_base + off.basep0 + @as(u32, @intCast(index)) * geometry.basep_stride;
 }
-// --- tests ---
-const chip_root = @import("../../root.zig");
-const store_memory = @import("../test_store_memory.zig");
-
-const npu = @This();
-
-const test_Guest = store_memory.Guest;
-
-/// The arenas and command stream sit in the top 16 KiB of DTCM, so a walk
-/// off the arena's end reaches memory nothing backs.
-const arena_base: u32 = chip_root.core.memmap.dtcm_end - arena_size;
-
-const arena_size: u32 = 0x4000;
-
-const stream_at: u32 = arena_base;
-
-const source_at: u32 = arena_base + 0x100;
-
-const destination_at: u32 = arena_base + 0x200;
-
-fn test_at(offset: u32) u32 {
-    return npu.win_base + offset;
-}
-
-fn poke(unit: *npu.Npu, offset: u32, value: u32) void {
-    unit.write(test_at(offset), 4, value);
-}
-
-fn test_peek(unit: *npu.Npu, offset: u32) u32 {
-    return unit.read(test_at(offset), 4);
-}
-
-/// The NPU with guest memory behind it, the way attach() wires it on an
-/// RA8P1 run.
-const Bench = struct {
-    core: test_Guest,
-    unit: npu.Npu,
-
-    fn open(self: *Bench) !void {
-        self.core = try store_memory.open();
-        self.unit = npu.Npu.init();
-        self.unit.memory = self.core;
-    }
-
-    fn close(self: *Bench) void {
-        store_memory.close(self.core);
-    }
-
-    /// Point the queue at a stream and give it the two regions it names.
-    fn submit(self: *Bench, program: cmd.Command) !void {
-        const t_words = cmd.encode(program);
-        for (t_words, 0..) |word, index| {
-            try self.core.writeWord(stream_at + @as(u32, @intCast(index)) * 4, word);
-        }
-        poke(&self.unit, npu.off.qbase, stream_at);
-        poke(&self.unit, npu.off.qsize, cmd.header.bytes);
-        self.unit.write(npu.regionAddress(program.source), 4, source_at);
-        self.unit.write(npu.regionAddress(program.destination), 4, destination_at);
-    }
-
-    fn kick(self: *Bench) void {
-        poke(&self.unit, npu.off.command, npu.field.cmd_run);
-    }
-};
 
 test "a fresh block is quiet and answers with its identity" {
     var unit = npu.Npu.init();
@@ -828,3 +764,67 @@ test "NPU tracks npu_active_cycles and npu_stall_cycles for stand-in jobs, fault
 test {
     _ = metrics_mod;
 }
+
+const chip_root = @import("../../root.zig");
+const store_memory = @import("../test_store_memory.zig");
+
+const npu = @This();
+
+const test_Guest = store_memory.Guest;
+
+/// The arenas and command stream sit in the top 16 KiB of DTCM, so a walk
+/// off the arena's end reaches memory nothing backs.
+const arena_base: u32 = chip_root.core.memmap.dtcm_end - arena_size;
+
+const arena_size: u32 = 0x4000;
+
+const stream_at: u32 = arena_base;
+
+const source_at: u32 = arena_base + 0x100;
+
+const destination_at: u32 = arena_base + 0x200;
+
+fn test_at(offset: u32) u32 {
+    return npu.win_base + offset;
+}
+
+fn poke(unit: *npu.Npu, offset: u32, value: u32) void {
+    unit.write(test_at(offset), 4, value);
+}
+
+fn test_peek(unit: *npu.Npu, offset: u32) u32 {
+    return unit.read(test_at(offset), 4);
+}
+
+/// The NPU with guest memory behind it, the way attach() wires it on an
+/// RA8P1 run.
+const Bench = struct {
+    core: test_Guest,
+    unit: npu.Npu,
+
+    fn open(self: *Bench) !void {
+        self.core = try store_memory.open();
+        self.unit = npu.Npu.init();
+        self.unit.memory = self.core;
+    }
+
+    fn close(self: *Bench) void {
+        store_memory.close(self.core);
+    }
+
+    /// Point the queue at a stream and give it the two regions it names.
+    fn submit(self: *Bench, program: cmd.Command) !void {
+        const t_words = cmd.encode(program);
+        for (t_words, 0..) |word, index| {
+            try self.core.writeWord(stream_at + @as(u32, @intCast(index)) * 4, word);
+        }
+        poke(&self.unit, npu.off.qbase, stream_at);
+        poke(&self.unit, npu.off.qsize, cmd.header.bytes);
+        self.unit.write(npu.regionAddress(program.source), 4, source_at);
+        self.unit.write(npu.regionAddress(program.destination), 4, destination_at);
+    }
+
+    fn kick(self: *Bench) void {
+        poke(&self.unit, npu.off.command, npu.field.cmd_run);
+    }
+};

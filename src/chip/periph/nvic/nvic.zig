@@ -397,89 +397,6 @@ pub fn setActiveBit(core: anytype, number: u16, active: bool) !void {
     try core.writeWord(address, if (active) current | mask else current & ~mask);
 }
 
-// --- tests ---
-
-const test_memmap = chip_root.core.memmap;
-
-const mod = @This();
-
-const test_Error = mod.Error;
-
-const test_Nvic = mod.Nvic;
-
-const test_exc_return_handler_msp = mod.exc_return_handler_msp;
-
-const test_exc_return_thread_msp = mod.exc_return_thread_msp;
-
-const test_first_irq = mod.first_irq;
-
-const test_frame_bytes = mod.frame_bytes;
-
-const test_icsr_pendstclr = mod.icsr_pendstclr;
-
-const test_icsr_pendstset = mod.icsr_pendstset;
-
-const test_ipsr_mask = mod.ipsr_mask;
-
-const test_isExceptionReturn = mod.isExceptionReturn;
-
-const test_primask_pm = mod.primask_pm;
-
-const test_systick = mod.systick;
-
-const test_xpsr_stack_align = mod.xpsr_stack_align;
-
-/// A core-shaped stand-in: PPB words in a map, registers in an array, so the
-/// controller can be tested without a CPU underneath it.
-const FakeCore = struct {
-    const Name = enum { pc, sp, lr, r0, r1, r2, r3, r12, xpsr, primask, psp };
-
-    words: std.AutoHashMap(u32, u32),
-    registers: std.EnumArray(Name, u32) = std.EnumArray(Name, u32).initFill(0),
-    /// The rule for an unprivileged thread: a PSP write from Thread
-    /// mode is dropped, so only one made from Handler mode lands.
-    unprivileged: bool = false,
-
-    fn init(allocator: std.mem.Allocator) FakeCore {
-        return .{ .words = std.AutoHashMap(u32, u32).init(allocator) };
-    }
-
-    fn deinit(self: *FakeCore) void {
-        self.words.deinit();
-    }
-
-    pub fn readWord(self: *FakeCore, address: u32) !u32 {
-        return self.words.get(address) orelse 0;
-    }
-
-    pub fn writeWord(self: *FakeCore, address: u32, value: u32) !void {
-        try self.words.put(address, value);
-    }
-
-    pub fn register(self: *FakeCore, which: Name) !u32 {
-        return self.registers.get(which);
-    }
-
-    pub fn setRegister(self: *FakeCore, which: Name, value: u32) !void {
-        const thread = self.registers.get(.xpsr) & test_ipsr_mask == 0;
-        if (which == .psp and self.unprivileged and thread) return;
-        self.registers.set(which, value);
-    }
-
-    /// A vector table at 0x22000000 whose every handler is `base + 0x100 * n`.
-    fn plantVectorTable(self: *FakeCore) !void {
-        try self.writeWord(test_memmap.scb.vtor, 0x2200_0000);
-        var number: u32 = 0;
-        while (number < 48) : (number += 1) {
-            try self.writeWord(0x2200_0000 + 4 * number, 0x2200_1000 + 0x100 * number + 1);
-        }
-    }
-
-    fn handlerFor(number: u32) u32 {
-        return 0x2200_1000 + 0x100 * number;
-    }
-};
-
 test "a pended SysTick is entered with a stacked frame and an EXC_RETURN" {
     var core = FakeCore.init(std.testing.allocator);
     defer core.deinit();
@@ -746,3 +663,84 @@ test {
     _ = debug_monitor;
     _ = itns;
 }
+
+const test_memmap = chip_root.core.memmap;
+
+const mod = @This();
+
+const test_Error = mod.Error;
+
+const test_Nvic = mod.Nvic;
+
+const test_exc_return_handler_msp = mod.exc_return_handler_msp;
+
+const test_exc_return_thread_msp = mod.exc_return_thread_msp;
+
+const test_first_irq = mod.first_irq;
+
+const test_frame_bytes = mod.frame_bytes;
+
+const test_icsr_pendstclr = mod.icsr_pendstclr;
+
+const test_icsr_pendstset = mod.icsr_pendstset;
+
+const test_ipsr_mask = mod.ipsr_mask;
+
+const test_isExceptionReturn = mod.isExceptionReturn;
+
+const test_primask_pm = mod.primask_pm;
+
+const test_systick = mod.systick;
+
+const test_xpsr_stack_align = mod.xpsr_stack_align;
+
+/// A core-shaped stand-in: PPB words in a map, registers in an array, so the
+/// controller can be tested without a CPU underneath it.
+const FakeCore = struct {
+    const Name = enum { pc, sp, lr, r0, r1, r2, r3, r12, xpsr, primask, psp };
+
+    words: std.AutoHashMap(u32, u32),
+    registers: std.EnumArray(Name, u32) = std.EnumArray(Name, u32).initFill(0),
+    /// The rule for an unprivileged thread: a PSP write from Thread
+    /// mode is dropped, so only one made from Handler mode lands.
+    unprivileged: bool = false,
+
+    fn init(allocator: std.mem.Allocator) FakeCore {
+        return .{ .words = std.AutoHashMap(u32, u32).init(allocator) };
+    }
+
+    fn deinit(self: *FakeCore) void {
+        self.words.deinit();
+    }
+
+    pub fn readWord(self: *FakeCore, address: u32) !u32 {
+        return self.words.get(address) orelse 0;
+    }
+
+    pub fn writeWord(self: *FakeCore, address: u32, value: u32) !void {
+        try self.words.put(address, value);
+    }
+
+    pub fn register(self: *FakeCore, which: Name) !u32 {
+        return self.registers.get(which);
+    }
+
+    pub fn setRegister(self: *FakeCore, which: Name, value: u32) !void {
+        const thread = self.registers.get(.xpsr) & test_ipsr_mask == 0;
+        if (which == .psp and self.unprivileged and thread) return;
+        self.registers.set(which, value);
+    }
+
+    /// A vector table at 0x22000000 whose every handler is `base + 0x100 * n`.
+    fn plantVectorTable(self: *FakeCore) !void {
+        try self.writeWord(test_memmap.scb.vtor, 0x2200_0000);
+        var number: u32 = 0;
+        while (number < 48) : (number += 1) {
+            try self.writeWord(0x2200_0000 + 4 * number, 0x2200_1000 + 0x100 * number + 1);
+        }
+    }
+
+    fn handlerFor(number: u32) u32 {
+        return 0x2200_1000 + 0x100 * number;
+    }
+};

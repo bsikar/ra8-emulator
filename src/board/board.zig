@@ -397,34 +397,6 @@ pub const Board = struct {
         return .{ .context = self, .tickFn = boundary.tickThunk, .dueFn = boundary.cyclesToDue };
     }
 };
-// --- tests ---
-const std = @import("std");
-
-const cadence = @import("ra8_chip").core.cadence;
-const frame_source = @import("ra8_chip").periph.frame_source;
-const memmap = @import("ra8_chip").core.memmap;
-const Store = @import("ra8_chip").core.cpu.memory.store.Store;
-const wiring = @import("wiring.zig");
-
-const TestCloseProbe = struct {
-    calls: usize = 0,
-
-    fn close(context: *anyopaque) void {
-        const self: *TestCloseProbe = @ptrCast(@alignCast(context));
-        self.calls += 1;
-    }
-
-    fn frame(_: *anyopaque, _: u64, _: frame_source.Shape) void {}
-    fn fill(_: *anyopaque, _: u32, _: u32, _: []u8) void {}
-
-    const vtable: frame_source.FrameSource.VTable = .{ .frame = frame, .fill = fill, .close = close };
-};
-
-/// A board with a bus but no CPU behind it. attach() needs an engine, so the
-/// tests that only ask about the peripheral state build the board directly.
-fn testBoard() Board {
-    return Board.init(std.testing.allocator);
-}
 
 test "board shutdown closes its active camera source" {
     var unit = testBoard();
@@ -701,4 +673,32 @@ test "an untouched tree and one the rate table cannot price leave the time base 
     unit.tree.selects = 1;
     try unit.tick(guest_mem, 1_000);
     try std.testing.expectEqual(clocks.timebase.default_hz, unit.time.base.hz);
+}
+
+const std = @import("std");
+
+const cadence = @import("ra8_chip").core.cadence;
+const frame_source = @import("ra8_chip").periph.frame_source;
+const memmap = @import("ra8_chip").core.memmap;
+const Store = @import("ra8_chip").core.cpu.memory.store.Store;
+const wiring = @import("wiring.zig");
+
+const TestCloseProbe = struct {
+    calls: usize = 0,
+
+    fn close(context: *anyopaque) void {
+        const self: *TestCloseProbe = @ptrCast(@alignCast(context));
+        self.calls += 1;
+    }
+
+    fn frame(_: *anyopaque, _: u64, _: frame_source.Shape) void {}
+    fn fill(_: *anyopaque, _: u32, _: u32, _: []u8) void {}
+
+    const vtable: frame_source.FrameSource.VTable = .{ .frame = frame, .fill = fill, .close = close };
+};
+
+/// A board with a bus but no CPU behind it. attach() needs an engine, so the
+/// tests that only ask about the peripheral state build the board directly.
+fn testBoard() Board {
+    return Board.init(std.testing.allocator);
 }

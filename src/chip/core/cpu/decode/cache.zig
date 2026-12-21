@@ -63,18 +63,6 @@ pub const DecodeCache = struct {
     }
 };
 
-// --- tests ---
-
-const test_decode = chip_root.core.cpu.decode;
-
-const test_DecodeCache = test_decode.cache.DecodeCache;
-
-const test_Instr = chip_root.core.cpu.instr.Instr;
-
-const nop: test_Instr = .{ .address = 0x0200_0100, .hw1 = 0xBF00, .size = 2 };
-
-const movs: test_Instr = .{ .address = 0x0200_0100, .hw1 = 0x2001, .size = 2 };
-
 test "the second decode of an address comes from the table" {
     var cache: test_DecodeCache = .{};
     const first = cache.find(nop).?;
@@ -124,3 +112,13 @@ test "an encoding no group knows is not cached" {
     try std.testing.expect(cache.find(unknown) == null);
     try std.testing.expectEqual(@as(u64, 2), cache.misses);
 }
+
+const test_decode = chip_root.core.cpu.decode;
+
+const test_DecodeCache = test_decode.cache.DecodeCache;
+
+const test_Instr = chip_root.core.cpu.instr.Instr;
+
+const nop: test_Instr = .{ .address = 0x0200_0100, .hw1 = 0xBF00, .size = 2 };
+
+const movs: test_Instr = .{ .address = 0x0200_0100, .hw1 = 0x2001, .size = 2 };

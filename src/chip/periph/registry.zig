@@ -368,50 +368,6 @@ fn mask(value: u32, width: u3) u32 {
     };
 }
 
-// --- tests ---
-
-const mod = @This();
-
-const test_Block = mod.Block;
-
-const test_Bus = mod.Bus;
-
-const test_Error = mod.Error;
-
-const test_base = mod.base;
-
-const test_ns_base = mod.ns_base;
-
-const TestBlock = struct {
-    hits: u32 = 0,
-    last: u32 = 0,
-
-    fn read(context: *anyopaque, address: u32, width: u3) u32 {
-        _ = width;
-        const self: *TestBlock = @ptrCast(@alignCast(context));
-        self.hits += 1;
-        return address;
-    }
-
-    fn write(context: *anyopaque, address: u32, width: u3, value: u32) void {
-        _ = address;
-        _ = width;
-        const self: *TestBlock = @ptrCast(@alignCast(context));
-        self.last = value;
-    }
-
-    fn descriptor(self: *TestBlock, at: u32, span: u32) test_Block {
-        return .{
-            .name = "test",
-            .base = at,
-            .size = span,
-            .context = self,
-            .readFn = read,
-            .writeFn = write,
-        };
-    }
-};
-
 test "an unwritten register alternates so a ready-bit poll completes" {
     var bus = test_Bus.init(std.testing.allocator);
     defer bus.deinit();
@@ -625,3 +581,45 @@ test "fault unknown policy faults unmapped gated addresses before the module-sto
     try std.testing.expectEqual(@as(?u32, null), bus.peek(test_base + 0x2000, 4));
     try std.testing.expect(!bus.tryWrite(test_base + 0x2000, 4, 1));
 }
+
+const mod = @This();
+
+const test_Block = mod.Block;
+
+const test_Bus = mod.Bus;
+
+const test_Error = mod.Error;
+
+const test_base = mod.base;
+
+const test_ns_base = mod.ns_base;
+
+const TestBlock = struct {
+    hits: u32 = 0,
+    last: u32 = 0,
+
+    fn read(context: *anyopaque, address: u32, width: u3) u32 {
+        _ = width;
+        const self: *TestBlock = @ptrCast(@alignCast(context));
+        self.hits += 1;
+        return address;
+    }
+
+    fn write(context: *anyopaque, address: u32, width: u3, value: u32) void {
+        _ = address;
+        _ = width;
+        const self: *TestBlock = @ptrCast(@alignCast(context));
+        self.last = value;
+    }
+
+    fn descriptor(self: *TestBlock, at: u32, span: u32) test_Block {
+        return .{
+            .name = "test",
+            .base = at,
+            .size = span,
+            .context = self,
+            .readFn = read,
+            .writeFn = write,
+        };
+    }
+};

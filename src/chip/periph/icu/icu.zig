@@ -392,39 +392,6 @@ fn pinsWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void
     }
 }
 
-// --- tests ---
-
-const icu = @This();
-
-const test_memmap = chip_root.core.memmap;
-
-/// A stand-in for the core: the ICU only ever reaches the PPB, so a word map
-/// is the whole of what it needs. Its two methods are called through `anytype`
-/// from src/chip/periph/icu/icu.zig, so both are pub.
-const FakeCore = struct {
-    words: std.AutoHashMap(u32, u32),
-
-    fn init(allocator: std.mem.Allocator) FakeCore {
-        return .{ .words = std.AutoHashMap(u32, u32).init(allocator) };
-    }
-
-    fn deinit(self: *FakeCore) void {
-        self.words.deinit();
-    }
-
-    pub fn readWord(self: *FakeCore, address: u32) !u32 {
-        return self.words.get(address) orelse 0;
-    }
-
-    pub fn writeWord(self: *FakeCore, address: u32, value: u32) !void {
-        try self.words.put(address, value);
-    }
-};
-
-fn pendingBits(core: *FakeCore, word: u32) !u32 {
-    return core.readWord(test_memmap.nvic.ispr + 4 * word);
-}
-
 test "an event pends the line whose IELSR listens for it" {
     var core = FakeCore.init(std.testing.allocator);
     defer core.deinit();
@@ -751,4 +718,35 @@ test {
     _ = irqcr;
     _ = nmi;
     _ = source;
+}
+
+const icu = @This();
+
+const test_memmap = chip_root.core.memmap;
+
+/// A stand-in for the core: the ICU only ever reaches the PPB, so a word map
+/// is the whole of what it needs. Its two methods are called through `anytype`
+/// from src/chip/periph/icu/icu.zig, so both are pub.
+const FakeCore = struct {
+    words: std.AutoHashMap(u32, u32),
+
+    fn init(allocator: std.mem.Allocator) FakeCore {
+        return .{ .words = std.AutoHashMap(u32, u32).init(allocator) };
+    }
+
+    fn deinit(self: *FakeCore) void {
+        self.words.deinit();
+    }
+
+    pub fn readWord(self: *FakeCore, address: u32) !u32 {
+        return self.words.get(address) orelse 0;
+    }
+
+    pub fn writeWord(self: *FakeCore, address: u32, value: u32) !void {
+        try self.words.put(address, value);
+    }
+};
+
+fn pendingBits(core: *FakeCore, word: u32) !u32 {
+    return core.readWord(test_memmap.nvic.ispr + 4 * word);
 }

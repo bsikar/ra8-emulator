@@ -117,14 +117,6 @@ fn fastAliasBase(desc: *const memory_map.MemoryMap, target: memory_map.Region) ?
     return null;
 }
 
-// --- tests ---
-
-const memmap = chip_root.core.memmap;
-
-const test_bus = chip_root.core.cpu.bus;
-
-const test_Store = chip_root.core.cpu.memory.store.Store;
-
 test "the Zig core reads and writes its own memory with no engine open" {
     var store = try test_Store.init(null);
     defer store.deinit();
@@ -157,3 +149,9 @@ test "an access off the memory map, or across a region's end, is unmapped" {
     try std.testing.expectError(test_bus.Error.Unmapped, view.readWord(memmap.dtcm_end - 2));
     try std.testing.expectError(test_bus.Error.Unmapped, view.write(0x4000_0000, &.{0}));
 }
+
+const memmap = chip_root.core.memmap;
+
+const test_bus = chip_root.core.cpu.bus;
+
+const test_Store = chip_root.core.cpu.memory.store.Store;

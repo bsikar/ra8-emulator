@@ -56,7 +56,23 @@ fn hasBreakpoint(breakpoints: []const u32, pc: u32) bool {
     return false;
 }
 
-// --- tests ---
+test "lowerBlock stops at branch and respects breakpoints" {
+    var raw: [16]u8 = undefined;
+    // adds r0, #1; eors r0, r1; bne -4
+    const code = [_]u16{ 0x3001, 0x4048, 0xD1FC };
+    for (code, 0..) |hw, i| {
+        std.mem.writeInt(u16, raw[i * 2 ..][0..2], hw, .little);
+    }
+    var rom: SliceRom = .{ .base = 0x1000, .bytes = raw[0..6] };
+    const blk = lowerBlock(rom.view(), 0x1000, .{});
+    try std.testing.expectEqual(@as(usize, 3), blk.len);
+    try std.testing.expectEqual(@as(u32, 0x1006), blk.end_pc);
+
+    const bp_blk = lowerBlock(rom.view(), 0x1000, .{ .breakpoints = &.{0x1002} });
+    try std.testing.expectEqual(@as(usize, 2), bp_blk.len);
+    try std.testing.expect(bp_blk.ops[1].kind == .breakpoint);
+    try std.testing.expectEqual(@as(usize, 1), bp_blk.executableCount());
+}
 
 const SliceRom = struct {
     base: u32,
@@ -79,21 +95,3 @@ const SliceRom = struct {
         return error.Unmapped;
     }
 };
-
-test "lowerBlock stops at branch and respects breakpoints" {
-    var raw: [16]u8 = undefined;
-    // adds r0, #1; eors r0, r1; bne -4
-    const code = [_]u16{ 0x3001, 0x4048, 0xD1FC };
-    for (code, 0..) |hw, i| {
-        std.mem.writeInt(u16, raw[i * 2 ..][0..2], hw, .little);
-    }
-    var rom: SliceRom = .{ .base = 0x1000, .bytes = raw[0..6] };
-    const blk = lowerBlock(rom.view(), 0x1000, .{});
-    try std.testing.expectEqual(@as(usize, 3), blk.len);
-    try std.testing.expectEqual(@as(u32, 0x1006), blk.end_pc);
-
-    const bp_blk = lowerBlock(rom.view(), 0x1000, .{ .breakpoints = &.{0x1002} });
-    try std.testing.expectEqual(@as(usize, 2), bp_blk.len);
-    try std.testing.expect(bp_blk.ops[1].kind == .breakpoint);
-    try std.testing.expectEqual(@as(usize, 1), bp_blk.executableCount());
-}

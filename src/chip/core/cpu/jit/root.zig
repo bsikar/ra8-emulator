@@ -26,8 +26,6 @@ pub const Stats = engine.Stats;
 pub const RunOutcome = engine.RunOutcome;
 pub const Bridge = checkpoint.Bridge;
 
-// --- tests ---
-
 test {
     _ = a64_asm;
     _ = arena;

@@ -176,34 +176,6 @@ pub fn left(cpu: *Cpu) bus.Error!void {
     if (cpu.source) |from| try from.returned(cpu.bus, done.number);
 }
 
-// --- tests ---
-
-const Fake = Fake_mod.Fake;
-
-const pendsv: u9 = 14;
-
-const systick: u9 = 15;
-
-const nop: u16 = 0xBF00;
-
-const bx_lr: u16 = 0x4770;
-
-/// Thread code is a run of NOPs; PendSV and SysTick both go to a handler
-/// that is a NOP and BX LR.
-fn setup(ram: *fixture.Ram, fake: *Fake) !chip_root.core.cpu.cpu.Cpu {
-    var at = fixture.code;
-    while (at < fixture.code + 0x40) : (at += 2) {
-        ram.putHalf(at, nop);
-    }
-    ram.putHalf(fixture.handler, nop);
-    ram.putHalf(fixture.handler + 2, bx_lr);
-    ram.putWord(fixture.base + 4 * @as(u32, pendsv), fixture.handler | 1);
-    ram.putWord(fixture.base + 4 * @as(u32, systick), fixture.handler | 1);
-    var cpu = try fixture.boot(ram);
-    cpu.source = fake.source();
-    return cpu;
-}
-
 test "a pending exception is taken before the next instruction and returns to it" {
     var ram: fixture.Ram = .{};
     var fake: Fake = .{};
@@ -406,4 +378,30 @@ test "dispatch records real IRQ entry latency histogram when masked IRQ becomes 
     try std.testing.expectEqual(@as(u64, 45), snap.irq_max_latency_cycles);
     // 45 cycles falls in bucket 3 (32..63).
     try std.testing.expectEqual(@as(u64, 1), snap.buckets[3]);
+}
+
+const Fake = Fake_mod.Fake;
+
+const pendsv: u9 = 14;
+
+const systick: u9 = 15;
+
+const nop: u16 = 0xBF00;
+
+const bx_lr: u16 = 0x4770;
+
+/// Thread code is a run of NOPs; PendSV and SysTick both go to a handler
+/// that is a NOP and BX LR.
+fn setup(ram: *fixture.Ram, fake: *Fake) !chip_root.core.cpu.cpu.Cpu {
+    var at = fixture.code;
+    while (at < fixture.code + 0x40) : (at += 2) {
+        ram.putHalf(at, nop);
+    }
+    ram.putHalf(fixture.handler, nop);
+    ram.putHalf(fixture.handler + 2, bx_lr);
+    ram.putWord(fixture.base + 4 * @as(u32, pendsv), fixture.handler | 1);
+    ram.putWord(fixture.base + 4 * @as(u32, systick), fixture.handler | 1);
+    var cpu = try fixture.boot(ram);
+    cpu.source = fake.source();
+    return cpu;
 }

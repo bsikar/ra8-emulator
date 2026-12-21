@@ -379,99 +379,6 @@ pub fn entryAddress(vector_base: u32, slot: usize) u32 {
     return vector_base +% entry_bytes * @as(u32, @intCast(slot));
 }
 
-// --- tests ---
-
-const dtc = @This();
-
-const test_icu = chip_root.periph.icu;
-
-/// The bytes of a run, and a handle onto them. The controller takes its
-/// memory by value the way it takes a real engine, so the handle holds a
-/// pointer: a copy of it still reaches the same storage.
-const Cells = struct {
-    base: u32 = 0x2000_0000,
-    bytes: [512]u8 = @splat(0),
-};
-
-/// A stand-in for the machine's memory: one flat window, with the four calls
-/// the controller makes of a core. A real engine is the other implementation;
-/// this one keeps a descriptor test off the core.
-const Memory = struct {
-    cells: *Cells,
-
-    fn window(self: Memory, address: u32, span: u32) ?[]u8 {
-        if (address < self.cells.base) return null;
-        const start = address - self.cells.base;
-        if (start + span > self.cells.bytes.len) return null;
-        return self.cells.bytes[start .. start + span];
-    }
-
-    pub fn read(self: Memory, address: u32, into: []u8) !void {
-        const from = self.window(address, @intCast(into.len)) orelse return error.Unmapped;
-        @memcpy(into, from);
-    }
-
-    pub fn write(self: Memory, address: u32, bytes: []const u8) !void {
-        const into = self.window(address, @intCast(bytes.len)) orelse return error.Unmapped;
-        @memcpy(into, bytes);
-    }
-
-    pub fn readWord(self: Memory, address: u32) !u32 {
-        var word: [4]u8 = undefined;
-        try self.read(address, &word);
-        return std.mem.readInt(u32, &word, .little);
-    }
-
-    pub fn writeWord(self: Memory, address: u32, value: u32) !void {
-        var word: [4]u8 = undefined;
-        std.mem.writeInt(u32, &word, value, .little);
-        try self.write(address, &word);
-    }
-
-    pub fn byteAt(self: Memory, address: u32) u8 {
-        return self.cells.bytes[address - self.cells.base];
-    }
-
-    pub fn poke(self: Memory, address: u32, value: u8) void {
-        self.cells.bytes[address - self.cells.base] = value;
-    }
-};
-
-const test_vector_base: u32 = 0x2000_0000;
-
-const ti_at: u32 = 0x2000_0100;
-
-const source_at: u32 = 0x2000_0140;
-
-const dest_at: u32 = 0x2000_0180;
-
-const test_event: u16 = 0x0CC;
-
-const test_slot: usize = 7;
-
-fn mode(mra: u8, mrb: u8) u32 {
-    return (@as(u32, mra) << 24) | (@as(u32, mrb) << 16);
-}
-
-/// A byte copy, both addresses incrementing, interrupt on the last transfer.
-const byte_copy = mode(0b0000_1000, 0b0000_1000);
-
-/// Put a vector-table entry and a descriptor in memory and hand back a
-/// controller pointed at them, with the ICU slot linked and DTCE set.
-fn scene(memory: Memory, links: *test_icu.Icu, mr: u32, crb: u16, cra: u16) dtc.Dtc {
-    memory.writeWord(dtc.entryAddress(test_vector_base, test_slot), ti_at) catch |err| @panic(@errorName(err));
-    memory.writeWord(ti_at + xfer.off.mr, mr) catch |err| @panic(@errorName(err));
-    memory.writeWord(ti_at + xfer.off.sar, source_at) catch |err| @panic(@errorName(err));
-    memory.writeWord(ti_at + xfer.off.dar, dest_at) catch |err| @panic(@errorName(err));
-    memory.writeWord(ti_at + xfer.off.counts, @as(u32, crb) | (@as(u32, cra) << 16)) catch |err| @panic(@errorName(err));
-    links.* = test_icu.Icu.init();
-    links.links[test_slot] = test_event | test_icu.field.dtce;
-    var unit = dtc.Dtc.init();
-    unit.write(dtc.win_base + dtc.off.dtcvbr, 4, test_vector_base);
-    unit.write(dtc.win_base + dtc.off.dtcst, 1, dtc.field.start);
-    return unit;
-}
-
 test "the control registers read back what the driver wrote" {
     var unit = dtc.Dtc.init();
     unit.write(dtc.win_base + dtc.off.dtccr, 1, 0x08);
@@ -792,4 +699,95 @@ test {
     _ = regs;
     _ = skip;
     _ = xfer;
+}
+
+const dtc = @This();
+
+const test_icu = chip_root.periph.icu;
+
+/// The bytes of a run, and a handle onto them. The controller takes its
+/// memory by value the way it takes a real engine, so the handle holds a
+/// pointer: a copy of it still reaches the same storage.
+const Cells = struct {
+    base: u32 = 0x2000_0000,
+    bytes: [512]u8 = @splat(0),
+};
+
+/// A stand-in for the machine's memory: one flat window, with the four calls
+/// the controller makes of a core. A real engine is the other implementation;
+/// this one keeps a descriptor test off the core.
+const Memory = struct {
+    cells: *Cells,
+
+    fn window(self: Memory, address: u32, span: u32) ?[]u8 {
+        if (address < self.cells.base) return null;
+        const start = address - self.cells.base;
+        if (start + span > self.cells.bytes.len) return null;
+        return self.cells.bytes[start .. start + span];
+    }
+
+    pub fn read(self: Memory, address: u32, into: []u8) !void {
+        const from = self.window(address, @intCast(into.len)) orelse return error.Unmapped;
+        @memcpy(into, from);
+    }
+
+    pub fn write(self: Memory, address: u32, bytes: []const u8) !void {
+        const into = self.window(address, @intCast(bytes.len)) orelse return error.Unmapped;
+        @memcpy(into, bytes);
+    }
+
+    pub fn readWord(self: Memory, address: u32) !u32 {
+        var word: [4]u8 = undefined;
+        try self.read(address, &word);
+        return std.mem.readInt(u32, &word, .little);
+    }
+
+    pub fn writeWord(self: Memory, address: u32, value: u32) !void {
+        var word: [4]u8 = undefined;
+        std.mem.writeInt(u32, &word, value, .little);
+        try self.write(address, &word);
+    }
+
+    pub fn byteAt(self: Memory, address: u32) u8 {
+        return self.cells.bytes[address - self.cells.base];
+    }
+
+    pub fn poke(self: Memory, address: u32, value: u8) void {
+        self.cells.bytes[address - self.cells.base] = value;
+    }
+};
+
+const test_vector_base: u32 = 0x2000_0000;
+
+const ti_at: u32 = 0x2000_0100;
+
+const source_at: u32 = 0x2000_0140;
+
+const dest_at: u32 = 0x2000_0180;
+
+const test_event: u16 = 0x0CC;
+
+const test_slot: usize = 7;
+
+fn mode(mra: u8, mrb: u8) u32 {
+    return (@as(u32, mra) << 24) | (@as(u32, mrb) << 16);
+}
+
+/// A byte copy, both addresses incrementing, interrupt on the last transfer.
+const byte_copy = mode(0b0000_1000, 0b0000_1000);
+
+/// Put a vector-table entry and a descriptor in memory and hand back a
+/// controller pointed at them, with the ICU slot linked and DTCE set.
+fn scene(memory: Memory, links: *test_icu.Icu, mr: u32, crb: u16, cra: u16) dtc.Dtc {
+    memory.writeWord(dtc.entryAddress(test_vector_base, test_slot), ti_at) catch |err| @panic(@errorName(err));
+    memory.writeWord(ti_at + xfer.off.mr, mr) catch |err| @panic(@errorName(err));
+    memory.writeWord(ti_at + xfer.off.sar, source_at) catch |err| @panic(@errorName(err));
+    memory.writeWord(ti_at + xfer.off.dar, dest_at) catch |err| @panic(@errorName(err));
+    memory.writeWord(ti_at + xfer.off.counts, @as(u32, crb) | (@as(u32, cra) << 16)) catch |err| @panic(@errorName(err));
+    links.* = test_icu.Icu.init();
+    links.links[test_slot] = test_event | test_icu.field.dtce;
+    var unit = dtc.Dtc.init();
+    unit.write(dtc.win_base + dtc.off.dtcvbr, 4, test_vector_base);
+    unit.write(dtc.win_base + dtc.off.dtcst, 1, dtc.field.start);
+    return unit;
 }

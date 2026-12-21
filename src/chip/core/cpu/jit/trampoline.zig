@@ -180,8 +180,6 @@ pub const offsets = struct {
     pub const sp_check_enabled: u32 = @offsetOf(RuntimeContext, "sp_check_enabled");
 };
 
-// --- tests ---
-
 test "RuntimeContext ABI layout and dispatch hash avoid 2048-byte stride collision" {
     try std.testing.expectEqual(@as(usize, 16), @sizeOf(FastPageEntry));
     try std.testing.expectEqual(@as(usize, 16), @sizeOf(DispatchEntry));

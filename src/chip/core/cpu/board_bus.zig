@@ -351,60 +351,6 @@ fn inNsAlias(address: u32) bool {
     return address >= 0xE002_E000 and address <= 0xE002_EFFF;
 }
 
-// --- tests ---
-
-const chip_self = @This();
-
-const test_memmap = chip_root.core.memmap;
-
-const test_registry = chip_root.periph.registry;
-
-const Store = chip_root.core.cpu.memory.store.Store;
-
-fn put(store: *Store, address: u32, value: u32) void {
-    var bytes: [4]u8 = undefined;
-    std.mem.writeInt(u32, &bytes, value, .little);
-    store.write(.none, address, &bytes) catch |err| @panic(@errorName(err));
-}
-
-fn get(store: *Store, address: u32) u32 {
-    return std.mem.readInt(u32, store.span(address, 4).?[0..4], .little);
-}
-
-/// One register block that remembers the last access it saw.
-const Probe = struct {
-    address: u32 = 0,
-    width: u3 = 0,
-    value: u32 = 0,
-
-    fn read(context: *anyopaque, address: u32, width: u3) u32 {
-        const self: *Probe = @ptrCast(@alignCast(context));
-        self.address = address;
-        self.width = width;
-        return 0xA1B2_C3D4;
-    }
-
-    fn write(context: *anyopaque, address: u32, width: u3, value: u32) void {
-        const self: *Probe = @ptrCast(@alignCast(context));
-        self.address = address;
-        self.width = width;
-        self.value = value;
-    }
-};
-
-const test_at = test_registry.base + 0x8_0000;
-
-fn attach(periph: *test_registry.Bus, probe: *Probe) !void {
-    try periph.add(.{
-        .name = "probe",
-        .base = test_at,
-        .size = 0x100,
-        .context = probe,
-        .readFn = Probe.read,
-        .writeFn = Probe.write,
-    });
-}
-
 test "a halfword store in the peripheral window reaches the peripheral" {
     var store = try Store.init(null);
     defer store.deinit();
@@ -708,4 +654,56 @@ test {
     _ = mpu_check;
     _ = nvic_registers;
     _ = scs_regs;
+}
+
+const chip_self = @This();
+
+const test_memmap = chip_root.core.memmap;
+
+const test_registry = chip_root.periph.registry;
+
+const Store = chip_root.core.cpu.memory.store.Store;
+
+fn put(store: *Store, address: u32, value: u32) void {
+    var bytes: [4]u8 = undefined;
+    std.mem.writeInt(u32, &bytes, value, .little);
+    store.write(.none, address, &bytes) catch |err| @panic(@errorName(err));
+}
+
+fn get(store: *Store, address: u32) u32 {
+    return std.mem.readInt(u32, store.span(address, 4).?[0..4], .little);
+}
+
+/// One register block that remembers the last access it saw.
+const Probe = struct {
+    address: u32 = 0,
+    width: u3 = 0,
+    value: u32 = 0,
+
+    fn read(context: *anyopaque, address: u32, width: u3) u32 {
+        const self: *Probe = @ptrCast(@alignCast(context));
+        self.address = address;
+        self.width = width;
+        return 0xA1B2_C3D4;
+    }
+
+    fn write(context: *anyopaque, address: u32, width: u3, value: u32) void {
+        const self: *Probe = @ptrCast(@alignCast(context));
+        self.address = address;
+        self.width = width;
+        self.value = value;
+    }
+};
+
+const test_at = test_registry.base + 0x8_0000;
+
+fn attach(periph: *test_registry.Bus, probe: *Probe) !void {
+    try periph.add(.{
+        .name = "probe",
+        .base = test_at,
+        .size = 0x100,
+        .context = probe,
+        .readFn = Probe.read,
+        .writeFn = Probe.write,
+    });
 }

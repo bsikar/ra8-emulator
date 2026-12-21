@@ -353,8 +353,6 @@ fn immJ(insn: u32) u32 {
     return @bitCast(signed >> 11);
 }
 
-// --- tests ---
-
 test "Cpu executes RV32I + M + C program and stops on EBREAK" {
     var mem_buf: [256]u8 = @splat(0);
     var ram: bus.SliceRam = .{ .base = 0x4080_0000, .data = &mem_buf };

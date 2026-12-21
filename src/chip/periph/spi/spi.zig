@@ -330,38 +330,6 @@ pub fn channelAddress(index: usize) u32 {
     return win_base + @as(u32, @intCast(index)) * channel_stride;
 }
 
-// --- tests ---
-
-const spi = @This();
-
-const ch0 = spi.channelAddress(0);
-
-const ch1 = spi.channelAddress(1);
-
-fn test_unit() spi.Spi {
-    return spi.Spi.init();
-}
-
-/// Bring a channel up the way the polling driver does: arm the non-inverting
-/// tie while SPE is still clear, then enable.
-fn startLoopback(block: *spi.Spi, base: u32) void {
-    block.write(base + spi.off_spcr2, 4, spi.field.splp2);
-    block.write(base + spi.off_spcr, 4, spi.field.spe);
-}
-
-/// Programme SPCMD0's data length the way the driver does before a transfer.
-fn setWidth(block: *spi.Spi, base: u32, encoding: u32) void {
-    block.write(base + spi.frame.off.spcmd0, 4, encoding << spi.frame.field.spb_shift);
-}
-
-/// One frame, driver order: wait for TX empty, store, wait for RX full, read.
-fn test_exchange(block: *spi.Spi, base: u32, word: u32) !u32 {
-    try std.testing.expect(block.read(base + spi.off_spsr, 4) & spi.field.sptef != 0);
-    block.write(base + spi.off_spdr, 4, word);
-    try std.testing.expect(block.read(base + spi.off_spsr, 4) & spi.field.sprf != 0);
-    return block.read(base + spi.off_spdr, 4);
-}
-
 test "a fresh channel is quiet and reports no status at all" {
     var block = test_unit();
     try std.testing.expectEqual(@as(u32, 0), block.read(ch0 + spi.off_spsr, 4));
@@ -612,4 +580,34 @@ test "the lock is per channel" {
 test {
     _ = enable_lock;
     _ = frames;
+}
+
+const spi = @This();
+
+const ch0 = spi.channelAddress(0);
+
+const ch1 = spi.channelAddress(1);
+
+fn test_unit() spi.Spi {
+    return spi.Spi.init();
+}
+
+/// Bring a channel up the way the polling driver does: arm the non-inverting
+/// tie while SPE is still clear, then enable.
+fn startLoopback(block: *spi.Spi, base: u32) void {
+    block.write(base + spi.off_spcr2, 4, spi.field.splp2);
+    block.write(base + spi.off_spcr, 4, spi.field.spe);
+}
+
+/// Programme SPCMD0's data length the way the driver does before a transfer.
+fn setWidth(block: *spi.Spi, base: u32, encoding: u32) void {
+    block.write(base + spi.frame.off.spcmd0, 4, encoding << spi.frame.field.spb_shift);
+}
+
+/// One frame, driver order: wait for TX empty, store, wait for RX full, read.
+fn test_exchange(block: *spi.Spi, base: u32, word: u32) !u32 {
+    try std.testing.expect(block.read(base + spi.off_spsr, 4) & spi.field.sptef != 0);
+    block.write(base + spi.off_spdr, 4, word);
+    try std.testing.expect(block.read(base + spi.off_spsr, 4) & spi.field.sprf != 0);
+    return block.read(base + spi.off_spdr, 4);
 }

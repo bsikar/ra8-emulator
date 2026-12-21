@@ -24,8 +24,6 @@ pub fn standInStall(bytes: u32, in_place: bool, faulted: bool) u64 {
     return if (in_place) beats else (beats + 1) / 2;
 }
 
-// --- tests ---
-
 test "standInActive and standInStall derive cycles deterministically from byte count" {
     try std.testing.expectEqual(@as(u64, 0), standInActive(0));
     try std.testing.expectEqual(@as(u64, 1), standInActive(1));

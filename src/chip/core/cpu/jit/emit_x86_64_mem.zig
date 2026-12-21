@@ -362,8 +362,6 @@ fn emitMveCall(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32) x86.Error!void {
     a.patchHere(ok);
 }
 
-// --- tests ---
-
 test "emit_x86_64_mem emits compact fast-path load and SSE2 VADD.I32" {
     var raw: [512]u8 = undefined;
     var a = Buf.init(&raw);

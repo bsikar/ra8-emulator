@@ -118,8 +118,6 @@ pub const Watchpoints = struct {
     }
 };
 
-// --- tests ---
-
 test "Breakpoints deduplicate and align Thumb PCs" {
     var bps: Breakpoints = .{};
     try std.testing.expect(try bps.add(0x0200_0101));

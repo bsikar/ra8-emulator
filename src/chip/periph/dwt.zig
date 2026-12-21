@@ -398,17 +398,6 @@ fn overlaps(comp: u32, function: u32, address: u32, width: u32) bool {
     const start = comp & ~(size - 1);
     return address < start +% size and start < address +% width;
 }
-// --- tests ---
-
-const dwt = @This();
-
-const word_size: u32 = 2 << dwt.function_bits.size_shift;
-
-const halts: u32 = dwt.function_bits.action_debug << dwt.function_bits.action_shift;
-
-fn test_function(n: u32) u32 {
-    return dwt.offsets.function0 + n * dwt.offsets.stride;
-}
 
 test "only the comparator registers are claimed, not CTRL or CYCCNT" {
     var unit = dwt.Dwt{};
@@ -706,4 +695,14 @@ test "Cortex-M55 defaults to four DWT comparators" {
     );
     try std.testing.expectEqual(@as(u4, 4), dwt.numcompOf(m55_id));
     try std.testing.expectEqual(@as(u32, 0x4000_0000), dwt.ctrlValue(dwt.numcompOf(m55_id)));
+}
+
+const dwt = @This();
+
+const word_size: u32 = 2 << dwt.function_bits.size_shift;
+
+const halts: u32 = dwt.function_bits.action_debug << dwt.function_bits.action_shift;
+
+fn test_function(n: u32) u32 {
+    return dwt.offsets.function0 + n * dwt.offsets.stride;
 }

@@ -222,8 +222,6 @@ pub const Buf = struct {
     }
 };
 
-// --- tests ---
-
 test "a64_asm encodes ARMv8-A instructions matching ARM ARM bit layouts" {
     var raw: [64]u8 = undefined;
     var a = Buf.init(&raw);

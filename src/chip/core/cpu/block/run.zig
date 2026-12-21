@@ -183,28 +183,6 @@ fn finishCont(cpu: *Cpu, retired: u64, completed: bool) BlockOutcome {
     return .{ .cont = .{ .slots = retired, .completed = completed } };
 }
 
-// --- tests ---
-
-const test_BlockCache = chip_root.core.cpu.block_cache.BlockCache;
-const test_BoardBus = chip_root.core.cpu.board_bus.BoardBus;
-const test_Guest = chip_root.core.cpu.memory.guest.Guest;
-const test_GuestBus = chip_root.core.cpu.memory.guest.bus.GuestBus;
-const test_memmap = chip_root.core.memmap;
-const test_registry = chip_root.periph.registry;
-const test_Store = chip_root.core.cpu.memory.store.Store;
-
-fn putWord(ram: test_Guest, addr: u32, v: u32) !void {
-    var buf: [4]u8 = undefined;
-    std.mem.writeInt(u32, &buf, v, .little);
-    try ram.program(addr, &buf);
-}
-
-fn putHalf(ram: test_Guest, addr: u32, v: u16) !void {
-    var buf: [2]u8 = undefined;
-    std.mem.writeInt(u16, &buf, v, .little);
-    try ram.program(addr, &buf);
-}
-
 test "chained block run matches single-step execution across self-modifying store" {
     var store_fast = try test_Store.init(null);
     defer store_fast.deinit();
@@ -266,4 +244,24 @@ test "chained block run matches single-step execution across self-modifying stor
     try std.testing.expectEqual(cpu_slow.retired, cpu_fast.retired);
     try std.testing.expectEqual(cpu_slow.slots, cpu_fast.slots);
     try std.testing.expect(cache.dropped >= 1);
+}
+
+const test_BlockCache = chip_root.core.cpu.block_cache.BlockCache;
+const test_BoardBus = chip_root.core.cpu.board_bus.BoardBus;
+const test_Guest = chip_root.core.cpu.memory.guest.Guest;
+const test_GuestBus = chip_root.core.cpu.memory.guest.bus.GuestBus;
+const test_memmap = chip_root.core.memmap;
+const test_registry = chip_root.periph.registry;
+const test_Store = chip_root.core.cpu.memory.store.Store;
+
+fn putWord(ram: test_Guest, addr: u32, v: u32) !void {
+    var buf: [4]u8 = undefined;
+    std.mem.writeInt(u32, &buf, v, .little);
+    try ram.program(addr, &buf);
+}
+
+fn putHalf(ram: test_Guest, addr: u32, v: u16) !void {
+    var buf: [2]u8 = undefined;
+    std.mem.writeInt(u16, &buf, v, .little);
+    try ram.program(addr, &buf);
 }

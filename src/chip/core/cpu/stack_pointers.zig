@@ -176,8 +176,6 @@ pub const StackPointers = struct {
     }
 };
 
-// --- tests ---
-
 test "HighWater tracks lowest SP and max bytes used even after stack unwinds" {
     var hwm: HighWater = .{};
     const limit = memmap.sram_base + 0x1000;
