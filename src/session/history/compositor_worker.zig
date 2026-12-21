@@ -58,6 +58,7 @@ pub const CompositorWorker = struct {
 
     thread: ?std.Thread = null,
     running: std.atomic.Value(bool) = .init(false),
+    errors: std.atomic.Value(u64) = .init(0),
 
     pub fn init(allocator: std.mem.Allocator, queue: *Queue, sink: ?FrameSink) CompositorWorker {
         return .{
@@ -78,6 +79,7 @@ pub const CompositorWorker = struct {
     pub fn start(self: *CompositorWorker) !void {
         if (self.running.load(.acquire)) return;
         self.running.store(true, .release);
+        errdefer self.running.store(false, .release);
         self.thread = try std.Thread.spawn(.{}, threadEntry, .{self});
     }
 
@@ -90,11 +92,17 @@ pub const CompositorWorker = struct {
         }
     }
 
+    pub fn errorCount(self: *const CompositorWorker) u64 {
+        return self.errors.load(.acquire);
+    }
+
     fn threadEntry(self: *CompositorWorker) void {
         while (self.queue.pop()) |task| {
             var t = task;
             defer t.deinit(self.allocator);
-            self.processTask(&t) catch {};
+            self.processTask(&t) catch {
+                _ = self.errors.fetchAdd(1, .monotonic);
+            };
         }
     }
 

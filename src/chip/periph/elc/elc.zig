@@ -100,6 +100,7 @@ pub const Elc = struct {
     inhibited: u32 = 0,
     unarmed: u32 = 0,
     disabled: u32 = 0,
+    dropped_events: u32 = 0,
 
     pub fn init() Elc {
         return .{};
@@ -230,7 +231,9 @@ pub const Elc = struct {
             return;
         }
         self.generated +%= 1;
-        self.pending.append(softwareEvent(index)) catch {};
+        self.pending.append(softwareEvent(index)) catch {
+            self.dropped_events +%= 1;
+        };
     }
 
     pub fn block(self: *Elc) periph.Block {

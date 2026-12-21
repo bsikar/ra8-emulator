@@ -192,11 +192,11 @@ pub const Rtt = struct {
         const want = @min(pending, cadence.drain);
         const got = self.take(memory, up, want);
         if (got == 0) return;
+        const advanced = (up.read + got) % up.size;
+        memory.writeWord(at + block.layout.up0 + block.layout.desc_read, advanced) catch return;
         for (self.segment[0..got]) |byte| {
             self.line.feed(byte);
         }
-        const advanced = (up.read + got) % up.size;
-        memory.writeWord(at + block.layout.up0 + block.layout.desc_read, advanced) catch return;
         self.drained += got;
     }
 

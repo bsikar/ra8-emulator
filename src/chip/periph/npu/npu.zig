@@ -292,11 +292,13 @@ pub const Npu = struct {
             const left = program.count - done;
             const take = @min(left, @as(u32, cmd.limits.chunk_bytes));
             const slice = buffer[0..take];
-            memory.read(source + done, slice) catch return cut(done, check);
+            const src_addr = std.math.add(u32, source, done) catch return cut(done, check);
+            memory.read(src_addr, slice) catch return cut(done, check);
             for (slice) |*byte| {
                 byte.* = program.transform(byte.*);
             }
-            memory.write(destination + done, slice) catch return cut(done, check);
+            const dst_addr = std.math.add(u32, destination, done) catch return cut(done, check);
+            memory.write(dst_addr, slice) catch return cut(done, check);
             check.fold(slice);
             done += take;
         }

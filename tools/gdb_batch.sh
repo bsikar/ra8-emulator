@@ -52,11 +52,11 @@ cd "$work"
 
 cat >fw.zig <<'ZIG'
 var counter: u32 = 0;
-export fn target(x: u32) callconv(.C) u32 {
+export fn target(x: u32) callconv(.c) u32 {
     counter +%= x;
     return counter;
 }
-export fn reset() callconv(.C) noreturn {
+export fn reset() callconv(.c) noreturn {
     var i: u32 = 0;
     while (i < 5) : (i += 1) _ = @call(.never_inline, target, .{i});
     while (true) {
@@ -82,10 +82,10 @@ cat >itm.zig <<'ZIG'
 const stim0: *volatile u8 = @ptrFromInt(0xE000_0000);
 const ter: *volatile u32 = @ptrFromInt(0xE000_0E00);
 const tcr: *volatile u32 = @ptrFromInt(0xE000_0E80);
-export fn done() callconv(.C) noreturn {
+export fn done() callconv(.c) noreturn {
     while (true) {}
 }
-export fn reset() callconv(.C) noreturn {
+export fn reset() callconv(.c) noreturn {
     tcr.* = 1;
     ter.* = 1;
     for ("hello from itm\n") |c| stim0.* = c;

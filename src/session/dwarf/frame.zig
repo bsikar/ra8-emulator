@@ -165,7 +165,7 @@ const Machine = struct {
     /// Move the location on; false once it has passed the pc asked about.
     fn advance(self: *Machine, delta: u64) bool {
         const step = std.math.mul(u64, delta, self.cie.code_align) catch return false;
-        const next = @as(u64, self.location) + step;
+        const next = std.math.add(u64, self.location, step) catch return false;
         if (next > self.stop) return false;
         self.location = @intCast(next);
         return true;
@@ -194,16 +194,20 @@ const Machine = struct {
             0x0b => try self.recall(),
             0x0c => {
                 self.row.cfa.register = try register(try cursor.uleb());
-                self.row.cfa.offset = @intCast(try cursor.uleb());
+                self.row.cfa.offset = std.math.cast(i64, try cursor.uleb()) orelse return Error.Unsupported;
             },
             0x0d => self.row.cfa.register = try register(try cursor.uleb()),
-            0x0e => self.row.cfa.offset = @intCast(try cursor.uleb()),
-            0x11 => try self.save(try cursor.uleb(), try cursor.sleb() * self.cie.data_align),
+            0x0e => self.row.cfa.offset = std.math.cast(i64, try cursor.uleb()) orelse return Error.Unsupported,
+            0x11 => {
+                const reg = try cursor.uleb();
+                const off = std.math.mul(i64, try cursor.sleb(), self.cie.data_align) catch return Error.Unsupported;
+                try self.save(reg, off);
+            },
             0x12 => {
                 self.row.cfa.register = try register(try cursor.uleb());
-                self.row.cfa.offset = try cursor.sleb() * self.cie.data_align;
+                self.row.cfa.offset = std.math.mul(i64, try cursor.sleb(), self.cie.data_align) catch return Error.Unsupported;
             },
-            0x13 => self.row.cfa.offset = try cursor.sleb() * self.cie.data_align,
+            0x13 => self.row.cfa.offset = std.math.mul(i64, try cursor.sleb(), self.cie.data_align) catch return Error.Unsupported,
             else => return Error.Unsupported,
         }
         return true;
@@ -211,7 +215,7 @@ const Machine = struct {
 
     fn factored(cursor: *Cursor, data_align: i64) Error!i64 {
         const value = std.math.cast(i64, try cursor.uleb()) orelse return Error.Unsupported;
-        return value * data_align;
+        return std.math.mul(i64, value, data_align) catch return Error.Unsupported;
     }
 
     fn save(self: *Machine, which: u64, offset: i64) Error!void {

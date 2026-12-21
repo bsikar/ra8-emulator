@@ -166,7 +166,7 @@ pub const Dtc = struct {
         const moved = self.copy(core, info);
         if (moved.short) return self.stopShort(core, at, &info, vector, moved.units);
         info.advance();
-        writeInfo(core, at, info);
+        if (!writeInfo(core, at, info)) return self.refuse(.unreadable);
         self.cache.keep(vector, info);
         return self.settle(events, slot, info, moved.units * info.unit());
     }
@@ -248,7 +248,7 @@ pub const Dtc = struct {
     /// the CPU gets the interrupt the controller could not absorb.
     fn stopShort(self: *Dtc, core: anytype, at: u32, info: *xfer.Info, vector: u8, units: u32) ?Outcome {
         info.walkBy(units);
-        writeInfo(core, at, info.*);
+        _ = writeInfo(core, at, info.*);
         self.cache.keep(vector, info.*);
         return self.refuse(.unreadable);
     }
@@ -337,10 +337,11 @@ fn readInfo(core: anytype, at: u32) ?xfer.Info {
 /// Put the walked addresses and the spent counts back where the controller
 /// found them. dev never does this, so a second activation there re-reads the
 /// original descriptor and copies the same bytes to the same place forever.
-fn writeInfo(core: anytype, at: u32, info: xfer.Info) void {
-    core.writeWord(at +% xfer.off.sar, info.sar) catch {};
-    core.writeWord(at +% xfer.off.dar, info.dar) catch {};
-    core.writeWord(at +% xfer.off.counts, info.packedCounts()) catch {};
+fn writeInfo(core: anytype, at: u32, info: xfer.Info) bool {
+    core.writeWord(at +% xfer.off.sar, info.sar) catch return false;
+    core.writeWord(at +% xfer.off.dar, info.dar) catch return false;
+    core.writeWord(at +% xfer.off.counts, info.packedCounts()) catch return false;
+    return true;
 }
 
 /// Put one byte back into a wider register at its own lane.

@@ -40,10 +40,10 @@ pub const Link = struct {
 
 /// Put `watched`'s window in a fresh machine's watch table and set it
 /// running. The window is the four bytes the flag has always watched.
-pub fn link(watched: *watchpoint.Watched) Link {
+pub fn link(watched: *watchpoint.Watched) watch_table.Error!Link {
     var made = Link{ .watched = watched };
-    const window = watch_table.Watch.span(watched.address, watchpoint.limits.window, .write) catch unreachable;
-    made.id = made.machine.addWatch(window) catch unreachable;
+    const window = try watch_table.Watch.span(watched.address, watchpoint.limits.window, .write);
+    made.id = try made.machine.addWatch(window);
     made.machine.begin();
     return made;
 }
@@ -54,7 +54,7 @@ const watch_link = test_self;
 
 test "a store in the window is recorded with its pc and lr" {
     var watched = watchpoint.Watched{ .address = 0x2200_0040 };
-    var made = watch_link.link(&watched);
+    var made = try watch_link.link(&watched);
     made.store(0x0200_0100, 0x0200_0201, 0x2200_0040, 4, 7);
     try std.testing.expectEqual(@as(usize, 1), watched.seen);
     const one = watched.opening()[0];
@@ -66,7 +66,7 @@ test "a store in the window is recorded with its pc and lr" {
 
 test "a matching store leaves the machine running" {
     var watched = watchpoint.Watched{ .address = 0x2200_0040 };
-    var made = watch_link.link(&watched);
+    var made = try watch_link.link(&watched);
     made.store(0x0200_0100, 0, 0x2200_0042, 2, 0xBEEF);
     try std.testing.expectEqual(@as(usize, 0), made.machine.arrivals().len);
     const event = stop_machine.Event{ .pc = 0x0200_0104, .size = 2, .sp = 0 };
@@ -75,7 +75,7 @@ test "a matching store leaves the machine running" {
 
 test "a store outside the window is not recorded" {
     var watched = watchpoint.Watched{ .address = 0x2200_0040 };
-    var made = watch_link.link(&watched);
+    var made = try watch_link.link(&watched);
     made.store(0x0200_0100, 0, 0x2200_0044, 4, 1);
     made.store(0x0200_0100, 0, 0x2200_003C, 2, 1);
     try std.testing.expectEqual(@as(usize, 0), watched.seen);
@@ -84,10 +84,18 @@ test "a store outside the window is not recorded" {
 
 test "every store in a loop is counted, not only the first" {
     var watched = watchpoint.Watched{ .address = 0x2200_0040 };
-    var made = watch_link.link(&watched);
+    var made = try watch_link.link(&watched);
     for (0..20) |n| {
         made.store(0x0200_0100, 0, 0x2200_0040, 4, @intCast(n));
     }
     try std.testing.expectEqual(@as(usize, 20), watched.seen);
     try std.testing.expectEqual(@as(u32, 20), made.seen());
+}
+
+test "linking a watch address at the top of memory saturates without crashing" {
+    var watched = watchpoint.Watched{ .address = 0xFFFF_FFFE };
+    const made = try watch_link.link(&watched);
+    const entry = made.machine.watches.get(made.id).?;
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFE), entry.first);
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), entry.last);
 }

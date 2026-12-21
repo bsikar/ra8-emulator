@@ -151,9 +151,17 @@ pub const Reset = struct {
     }
 
     pub fn write(self: *Reset, address: u32, width: u3, value: u32) void {
-        _ = width;
         if (address >= rstsr1.base and address < rstsr1.base + rstsr1.span) {
-            self.rstsr1 = self.ack(u32, self.rstsr1, value);
+            const lane_bits: u32 = switch (width) {
+                1 => 0xFF,
+                2 => 0xFFFF,
+                else => 0xFFFF_FFFF,
+            };
+            const shift: u5 = if (width >= 4) 0 else @intCast((address - rstsr1.base) * 8);
+            const lane_mask: u32 = lane_bits << shift;
+            const held_lane = self.rstsr1 & lane_mask;
+            const kept_lane = self.ack(u32, held_lane, (value & lane_bits) << shift);
+            self.rstsr1 = (self.rstsr1 & ~lane_mask) | kept_lane;
             return;
         }
         switch (address -% rstsr0.base) {
@@ -354,4 +362,15 @@ test "the cause names are the ones the report prints" {
     try std.testing.expectEqualStrings("WDT", reset.name(.watchdog));
     try std.testing.expectEqualStrings("IWDT", reset.name(.iwdt));
     try std.testing.expectEqualStrings("SW", reset.name(.software));
+}
+
+test "narrow W0C write to RSTSR1 clears only the addressed byte lane" {
+    var unit = reset.Reset.init();
+    unit.rstsr1 = 0x0102_0304;
+    unit.write(r1 + 1, 1, 0x00);
+    try std.testing.expectEqual(@as(u32, 0x0102_0004), unit.read(r1, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.bad_acks);
+    unit.write(r1 + 2, 2, 0x0000);
+    try std.testing.expectEqual(@as(u32, 0x0000_0004), unit.read(r1, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.bad_acks);
 }

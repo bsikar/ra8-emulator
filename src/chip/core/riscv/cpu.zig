@@ -267,6 +267,7 @@ pub const Cpu = struct {
 
     fn execSystem(self: *Cpu, insn: u32, rd: u5, rs1: u5, funct3: u3, next_pc: u32) StepOutcome {
         if (funct3 == 0) return self.execPriv(insn, next_pc);
+        if (funct3 == 0b100) return self.takeTrap(csr.cause.illegal_insn, insn);
         const csr_addr: u12 = @truncate(insn >> 20);
         const is_imm = (funct3 & 0b100) != 0;
         const src: u32 = if (is_imm) rs1 else self.readReg(rs1);
@@ -397,4 +398,20 @@ test "Cpu wakes from WFI on pending timer interrupt and returns via MRET" {
     try std.testing.expectEqual(StepOutcome.ebreak, res.last);
     try std.testing.expectEqual(@as(u32, 99), cpu.readReg(6));
     try std.testing.expectEqual(@as(u32, 1), cpu.readReg(5));
+}
+
+test "RV32I SYSTEM funct3=0b100 traps illegal_insn" {
+    for ([_]u32{ 0, 1 }) |rs1| {
+        var mem: [16]u8 = @splat(0);
+        const insn: u32 = (0x300 << 20) | (rs1 << 15) | (0b100 << 12) | (5 << 7) | 0x73;
+        var ram: bus.SliceRam = .{ .base = 0, .data = &mem };
+        try ram.loadWords(0, &.{insn});
+        var cpu: Cpu = .{};
+        cpu.reset(0);
+        cpu.csrs.mtvec = 0x100;
+        try std.testing.expectEqual(StepOutcome.trap, cpu.step(ram.bus()));
+        try std.testing.expectEqual(csr.cause.illegal_insn, cpu.csrs.mcause);
+        try std.testing.expectEqual(insn, cpu.csrs.mtval);
+        try std.testing.expectEqual(@as(u32, 0), cpu.readReg(5));
+    }
 }

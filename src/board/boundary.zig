@@ -330,7 +330,10 @@ fn linksWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) voi
     const core = self.cpu0 orelse return;
     const due = self.links.takeEvents();
     for (due.constSlice()) |event| {
-        raise(self, core, event) catch return;
+        raise(self, core, event) catch {
+            self.links.dropped_events +%= 1;
+            continue;
+        };
     }
 }
 

@@ -245,6 +245,7 @@ test {
     _ = bitop;
     _ = conv;
     _ = convop;
+    _ = dma;
     _ = fm;
     _ = hook;
     _ = lut;

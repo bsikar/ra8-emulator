@@ -11,6 +11,7 @@
 //!   +0x200..+0x25C  24 x atomic hardware mutexes (1=free/claim-on-read, write 1=release)
 const std = @import("std");
 
+const lanes = @import("../../../periph/lanes.zig");
 const registry = @import("../../../periph/registry.zig");
 
 pub const base: u32 = 0x5400_A000;
@@ -121,19 +122,24 @@ pub const Mailbox = struct {
     }
 };
 
-fn readThunk(context: *anyopaque, address: u32, _: u3) u32 {
+fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *Mailbox = @ptrCast(@alignCast(context));
-    return self.read(address - base);
+    const off = address - base;
+    return lanes.part(self.read(lanes.word(off)), lanes.lane(off), width);
 }
 
-fn peekThunk(context: *anyopaque, address: u32, _: u3) u32 {
+fn peekThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *const Mailbox = @ptrCast(@alignCast(context));
-    return self.peek(address - base);
+    const off = address - base;
+    return lanes.part(self.peek(lanes.word(off)), lanes.lane(off), width);
 }
 
-fn writeThunk(context: *anyopaque, address: u32, _: u3, value: u32) void {
+fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Mailbox = @ptrCast(@alignCast(context));
-    self.write(address - base, value);
+    const off = address - base;
+    const woff = lanes.word(off);
+    const current = if (Mailbox.shareIndex(woff) != null) self.peek(woff) else 0;
+    self.write(woff, lanes.merge(current, lanes.lane(off), width, value));
 }
 
 const mailbox = @This();
@@ -173,4 +179,16 @@ test "mailbox shared words and read-to-claim atomic mutexes" {
 
     mb.write(mailbox.regs.mutex_base + 4, 1);
     try std.testing.expectEqual(@as(u32, 1), mb.read(mailbox.regs.mutex_base + 4));
+}
+
+test "mailbox thunks respect byte lanes and isolate W1C narrow writes" {
+    var mb: mailbox.Mailbox = .{};
+    const blk = mb.block();
+    blk.writeFn(blk.context, mailbox.base + mailbox.regs.share_base, 4, 0x1122_3344);
+    blk.writeFn(blk.context, mailbox.base + mailbox.regs.share_base + 1, 1, 0xAA);
+    try std.testing.expectEqual(@as(u32, 0x1122_AA44), blk.readFn(blk.context, mailbox.base + mailbox.regs.share_base, 4));
+    try std.testing.expectEqual(@as(u32, 0xAA), blk.readFn(blk.context, mailbox.base + mailbox.regs.share_base + 1, 1));
+    blk.writeFn(blk.context, mailbox.base + mailbox.regs.cm55m_trig, 4, 0x0101);
+    blk.writeFn(blk.context, mailbox.base + mailbox.regs.cm55m_clr, 1, 0x01);
+    try std.testing.expectEqual(@as(u32, 0x0100), mb.cm55m_status);
 }

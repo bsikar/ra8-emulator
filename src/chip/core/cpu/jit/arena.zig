@@ -24,8 +24,10 @@ pub const Protection = enum {
     executable,
 };
 
+// Exclude .macos until MAP_JIT + pthread_jit_write_protect_np + sys_icache_invalidate
+// are wired and verified on Apple Silicon.
 const is_posix_jit = switch (builtin.os.tag) {
-    .linux, .macos, .freebsd, .netbsd, .openbsd => true,
+    .linux, .freebsd, .netbsd, .openbsd => true,
     else => false,
 };
 
@@ -40,7 +42,9 @@ pub const Arena = struct {
     pub fn init(requested_capacity: usize) Error!Arena {
         if (!is_posix_jit) return error.UnsupportedPlatform;
         if (requested_capacity == 0) return error.InvalidCapacity;
-        const cap = std.mem.alignForward(usize, requested_capacity, page_size);
+        const runtime_page = std.heap.pageSize();
+        if (requested_capacity > std.math.maxInt(usize) - (runtime_page - 1)) return error.InvalidCapacity;
+        const cap = std.mem.alignForward(usize, requested_capacity, runtime_page);
         const prot: std.posix.PROT = .{ .READ = true, .WRITE = true };
         const flags: std.posix.MAP = .{ .TYPE = .PRIVATE, .ANONYMOUS = true };
         const mapped = std.posix.mmap(null, cap, prot, flags, -1, 0) catch return error.OutOfMemory;
@@ -81,8 +85,7 @@ pub const Arena = struct {
     pub fn unsealWrite(self: *Arena) Error!void {
         if (self.prot == .writable) return;
         if (!is_posix_jit) return error.UnsupportedPlatform;
-        const prot: std.c.PROT = .{ .READ = true, .WRITE = true };
-        if (std.c.mprotect(self.mem.ptr, self.mem.len, prot) != 0) return error.ProtectFailed;
+        if (!protectPages(self.mem.ptr, self.mem.len, .{ .READ = true, .WRITE = true })) return error.ProtectFailed;
         self.prot = .writable;
     }
 
@@ -91,8 +94,7 @@ pub const Arena = struct {
         if (self.prot == .executable) return;
         if (!is_posix_jit) return error.UnsupportedPlatform;
         syncIcache(self.mem.ptr, self.cursor);
-        const prot: std.c.PROT = .{ .READ = true, .EXEC = true };
-        if (std.c.mprotect(self.mem.ptr, self.mem.len, prot) != 0) return error.ProtectFailed;
+        if (!protectPages(self.mem.ptr, self.mem.len, .{ .READ = true, .EXEC = true })) return error.ProtectFailed;
         self.prot = .executable;
         self.seal_count += 1;
     }
@@ -117,21 +119,34 @@ pub const Arena = struct {
     }
 };
 
+fn protectPages(ptr: [*]align(page_size) u8, len: usize, prot: std.posix.PROT) bool {
+    if (comptime builtin.os.tag == .linux) {
+        return std.os.linux.errno(std.os.linux.mprotect(ptr, len, prot)) == .SUCCESS;
+    }
+    return std.c.mprotect(ptr, len, prot) == 0;
+}
+
 fn syncIcache(ptr: [*]const u8, len: usize) void {
     if (len == 0) return;
     if (comptime builtin.cpu.arch == .aarch64) {
+        var ctr: usize = 0;
+        asm volatile ("mrs %[ctr], ctr_el0"
+            : [ctr] "=r" (ctr),
+        );
+        const dline = @as(usize, 4) << @intCast((ctr >> 16) & 0xF);
+        const iline = @as(usize, 4) << @intCast(ctr & 0xF);
         const start = @intFromPtr(ptr);
         const end = start + len;
-        var addr = start & ~@as(usize, 63);
-        while (addr < end) : (addr += 64) {
+        var addr = start & ~(dline - 1);
+        while (addr < end) : (addr += dline) {
             asm volatile ("dc cvau, %[addr]"
                 :
                 : [addr] "r" (addr),
                 : .{ .memory = true });
         }
         asm volatile ("dsb ish" ::: .{ .memory = true });
-        addr = start & ~@as(usize, 63);
-        while (addr < end) : (addr += 64) {
+        addr = start & ~(iline - 1);
+        while (addr < end) : (addr += iline) {
             asm volatile ("ic ivau, %[addr]"
                 :
                 : [addr] "r" (addr),

@@ -54,15 +54,20 @@ pub const Error = error{
     Refused,
 };
 
-fn busAddress(regions: *const Regions, region: Region, offset: u64, len: u64) Error!u32 {
-    if (region.stride != stride_1d) return error.StrideNotModelled;
-    if (region.internal) return error.InternalNotModelled;
-    if (region.index >= region_count) return error.RegionOutOfRange;
-    const start = regions[region.index] +% offset;
-    if (start < offset or start + len > @as(u64, std.math.maxInt(u32)) + 1) {
+pub fn externalRange(regions: *const Regions, index: u8, offset: u64, len: u64) Error!u32 {
+    if (index >= region_count) return error.RegionOutOfRange;
+    const start = regions[index] +% offset;
+    const max_end: u64 = @as(u64, std.math.maxInt(u32)) + 1;
+    if (start < offset or start > std.math.maxInt(u32) or len > max_end - start) {
         return error.AddressTooHigh;
     }
     return @intCast(start);
+}
+
+fn busAddress(regions: *const Regions, region: Region, offset: u64, len: u64) Error!u32 {
+    if (region.stride != stride_1d) return error.StrideNotModelled;
+    if (region.internal) return error.InternalNotModelled;
+    return externalRange(regions, region.index, offset, len);
 }
 
 /// Copy dma.len bytes from dma.src in `src` to dma.dst in `dst`. Returns
@@ -81,4 +86,10 @@ pub fn copy(memory: anytype, regions: *const Regions, src: Region, dst: Region, 
         done += step;
     }
     return done;
+}
+
+test "externalRange rejects huge len without u64 overflow" {
+    const regions: Regions = .{ 0x2200_0000, 0, 0, 0, 0, 0, 0, 0 };
+    try std.testing.expectError(error.AddressTooHigh, externalRange(&regions, 0, 0x100, std.math.maxInt(u64)));
+    try std.testing.expectEqual(@as(u32, 0x2200_0100), try externalRange(&regions, 0, 0x100, 16));
 }

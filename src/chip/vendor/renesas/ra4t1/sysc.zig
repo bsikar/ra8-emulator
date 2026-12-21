@@ -298,9 +298,11 @@ pub const Sysc = struct {
                 self.ignored_protected +%= 1;
                 return;
             }
-            const shift: u5 = @intCast((offset - ofs.sckdivcr) * 8);
+            const byte_index = offset - ofs.sckdivcr;
+            const shift: u5 = @intCast(byte_index * 8);
+            const byte_mask: u8 = if (byte_index == 2) 0x00 else 0x77;
             const mask_32: u32 = @as(u32, 0xFF) << shift;
-            self.sckdivcr = (self.sckdivcr & ~mask_32) | (@as(u32, byte & 0x77) << shift);
+            self.sckdivcr = (self.sckdivcr & ~mask_32) | (@as(u32, byte & byte_mask) << shift);
             return;
         }
         switch (offset) {
@@ -439,4 +441,11 @@ test "PLL multiplier decodes full 6-bit PLLMUL range above 16x" {
     unit.write(sysc.win_base + sysc.ofs.sckdivcr, 4, 0x0000_0000);
     unit.write(sysc.win_base + sysc.ofs.sckscr, 1, sysc.cksel.pll);
     try std.testing.expectEqual(@as(u32, 100_000_000), unit.iclkHz());
+}
+
+test "SCKDIVCR byte 2 stays reserved zero on narrow write" {
+    var unit = sysc.Sysc.init();
+    unit.write(sysc.win_base + sysc.ofs.prcr, 2, 0xA501);
+    unit.write(sysc.win_base + sysc.ofs.sckdivcr + 2, 1, 0x77);
+    try std.testing.expectEqual(@as(u32, 0x2200_2222), unit.read(sysc.win_base + sysc.ofs.sckdivcr, 4));
 }

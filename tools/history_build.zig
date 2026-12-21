@@ -35,33 +35,55 @@ fn fingerprint(b: *std.Build) ![]const u8 {
     defer dir.close(io);
     var walker = try dir.walk(gpa);
     defer walker.deinit();
+    var scratch = std.heap.ArenaAllocator.init(gpa);
+    defer scratch.deinit();
+    const tmp = scratch.allocator();
     var names: std.ArrayList([]const u8) = .empty;
     while (try walker.next(io)) |entry| {
         if (entry.kind != .file) continue;
-        const path = try gpa.dupe(u8, entry.path);
+        if (isIgnored(entry.path)) continue;
+        const path = try tmp.dupe(u8, entry.path);
         // Normalize before sorting too: separators otherwise change the
         // relative order of a directory and a similarly named file.
         for (path) |*c| if (c.* == '\\') {
             c.* = '/';
         };
-        try names.append(gpa, path);
+        try names.append(tmp, path);
     }
     std.mem.sort([]const u8, names.items, {}, less);
     var hash = std.crypto.hash.Blake3.init(.{});
     hash.update(builtin.zig_version_string);
+    const read_limit: std.Io.Limit = .limited(64 * 1024 * 1024);
     for (names.items) |path| {
-        const bytes = try dir.readFileAlloc(io, path, gpa, .unlimited);
+        var file_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer file_arena.deinit();
+        const bytes = try dir.readFileAlloc(io, path, file_arena.allocator(), read_limit);
         hash.update(path);
         hash.update(&.{0});
         hash.update(bytes);
         hash.update(&.{0});
     }
-    for ([_][]const u8{ "build.zig", "build_tests.zig", "build.zig.zon", "tools/history_build.zig" }) |path| {
-        hash.update(try std.Io.Dir.cwd().readFileAlloc(io, try b.root.joinString(gpa, path), gpa, .unlimited));
+    for ([_][]const u8{ "build.zig", "build_tests.zig", "build.zig.zon", "tools/history_build.zig", "tools/modules_build.zig" }) |path| {
+        var file_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer file_arena.deinit();
+        const joined = try b.root.joinString(tmp, path);
+        hash.update(try std.Io.Dir.cwd().readFileAlloc(io, joined, file_arena.allocator(), read_limit));
     }
     var digest: [32]u8 = undefined;
     hash.final(&digest);
     return gpa.dupe(u8, &std.fmt.bytesToHex(digest, .lower));
+}
+
+fn isIgnored(path: []const u8) bool {
+    var parts = std.mem.tokenizeAny(u8, path, "/\\");
+    while (parts.next()) |part| {
+        if (std.mem.eql(u8, part, "node_modules") or
+            std.mem.eql(u8, part, ".angular") or
+            std.mem.eql(u8, part, "dist") or
+            std.mem.eql(u8, part, "zig-out") or
+            std.mem.eql(u8, part, "zig-pkg")) return true;
+    }
+    return false;
 }
 
 fn less(_: void, a: []const u8, b: []const u8) bool {

@@ -209,10 +209,14 @@ pub const Panel = struct {
                 self.load_mode = word;
                 self.pixels_per_word = proto.pixelsPerWord(word >> proto.wire.format_shift);
                 self.loaded_pixels = 0;
+                self.load_left = 0;
             },
             proto.arg.load_x => self.load_x = word,
             proto.arg.load_y => self.load_y = word,
-            proto.arg.load_width => self.load_width = word,
+            proto.arg.load_width => {
+                self.load_width = word;
+                self.load_left = 0;
+            },
             proto.arg.load_height => {
                 self.load_height = word;
                 self.load_left = @as(u32, self.load_width) * @as(u32, word);
@@ -226,7 +230,7 @@ pub const Panel = struct {
     /// One data word of image. The rectangle bounds it: past the area the
     /// load declared, the word moves nothing.
     fn takePixels(self: *Panel, word: u16) void {
-        if (self.load_left == 0) {
+        if (self.load_left == 0 or self.load_width == 0) {
             self.overrun +%= 1;
             return;
         }
@@ -778,4 +782,17 @@ fn sendRefresh(panel: *Panel, x: u16, y: u16, width: u16, height: u16) void {
     data(panel, width);
     data(panel, height);
     data(panel, 0x0002);
+}
+
+test "setting load_width to zero resets load_left and avoids divide by zero" {
+    var p = Panel.init();
+    defer p.deinit();
+    openLoad(&p, 4, 4);
+    sendCommand(&p, .load_area);
+    data(&p, 0x0030);
+    data(&p, 0);
+    data(&p, 0);
+    data(&p, 0); // load_width = 0
+    data(&p, 0x1234); // load_height omitted -> must not divide by zero
+    try std.testing.expectEqual(@as(u32, 0), p.load_left);
 }

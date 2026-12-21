@@ -169,8 +169,7 @@ pub fn restoreOriginPair(self: *Transport, origin: seek_engine.Base, fallback_cp
         .window => |win| {
             if (self.session.window) |w| {
                 if (w.ready() and w.covers(win.position)) {
-                    walkWindowTo(self.session, w, win.position) catch {};
-                    return;
+                    if (walkWindowTo(self.session, w, win.position)) |_| return else |_| {}
                 }
             }
             if (fallback_cp) |cp| self.restoreBase(cp) catch {};

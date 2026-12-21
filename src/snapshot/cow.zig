@@ -148,8 +148,8 @@ pub const CowSnapshot = struct {
         const key: PageKey = .{ .base = base, .page_index = page_index };
         if (self.golden_pages.get(key)) |idx| {
             if (!self.pool.items[idx].dirty) {
-                self.pool.items[idx].dirty = true;
                 try self.dirty_indices.append(self.allocator, idx);
+                self.pool.items[idx].dirty = true;
                 self.stats_data.dirty_pages = self.dirty_indices.items.len;
             }
             return;
@@ -208,7 +208,10 @@ pub const CowSnapshot = struct {
         for (self.dirty_indices.items) |idx| {
             const entry = &self.pool.items[idx];
             const page_offset = @as(u64, entry.key.page_index) << page_shift;
-            try writer.write(entry.key.base, page_offset, entry.bytes);
+            writer.write(entry.key.base, page_offset, entry.bytes) catch |err| {
+                self.needs_full_restore = true;
+                return err;
+            };
             entry.dirty = false;
         }
         self.dirty_indices.clearRetainingCapacity();
@@ -338,3 +341,20 @@ const SliceBacking = struct {
         @memcpy(self.bytes[offset..][0..data.len], data);
     }
 };
+
+test "CowSnapshot restoreDirty marks needs_full_restore when writer fails" {
+    var cow = CowSnapshot.init(std.testing.allocator);
+    defer cow.deinit();
+    var mem: [page_size]u8 = @splat(0x11);
+    var backing = SliceBacking{ .base = 0x2200_0000, .bytes = &mem };
+    try cow.onWrite(backing.base, 0, 1, backing.reader());
+    const FailWriter = struct {
+        fn write(_: *anyopaque, _: u32, _: u64, _: []const u8) anyerror!void {
+            return error.DiskFull;
+        }
+    };
+    var ctx: u8 = 0;
+    const err = cow.restoreDirty(.{ .context = &ctx, .writeFn = FailWriter.write });
+    try std.testing.expectError(error.DiskFull, err);
+    try std.testing.expect(cow.needs_full_restore);
+}

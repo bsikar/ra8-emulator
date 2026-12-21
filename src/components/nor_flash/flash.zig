@@ -155,7 +155,9 @@ pub const Flash = struct {
     /// record nothing; the sectors they touch re-execute through the
     /// store's fanout.
     pub fn rawWrite(self: *Flash, address: u32, bytes: []const u8) void {
-        if (bytes.len == 0 or !self.holds(address, @intCast(bytes.len))) return;
+        if (bytes.len == 0) return;
+        const byte_len = std.math.cast(u32, bytes.len) orelse return;
+        if (!self.holds(address, byte_len)) return;
         if (self.inverted.len == 0) {
             var all_erased = true;
             for (bytes) |b| if (b != part.erased) {
@@ -163,12 +165,20 @@ pub const Flash = struct {
                 break;
             };
             if (all_erased) return;
-            self.inverted = mapPage(self.capacity) orelse return;
+            const pages = mapPage(self.capacity) orelse return;
             if (self.dirty.len == 0) {
                 const sectors = self.capacity / part.sector_len;
-                self.dirty = self.allocator.alloc(u8, (sectors + 7) / 8) catch return;
+                self.dirty = self.allocator.alloc(u8, (sectors + 7) / 8) catch {
+                    unmapPage(pages);
+                    return;
+                };
                 @memset(self.dirty, 0);
             }
+            self.inverted = pages;
+        } else if (self.dirty.len == 0) {
+            const sectors = self.capacity / part.sector_len;
+            self.dirty = self.allocator.alloc(u8, (sectors + 7) / 8) catch return;
+            @memset(self.dirty, 0);
         }
         // The array holds the read view's complement, so the restore lands
         // the bytes' inverse: a restored 0xFF reads back as 0xFF.
@@ -241,7 +251,7 @@ pub const Flash = struct {
     }
 
     fn ensure(self: *Flash) !void {
-        if (self.inverted.len == 0) try self.resize(self.capacity);
+        if (self.inverted.len == 0 or self.dirty.len == 0) try self.resize(self.capacity);
     }
 
     fn mark(self: *Flash, index: u32, set: bool) void {

@@ -7,6 +7,7 @@
 //!   +0x0C INTSTATUS / INTCLEAR (RO status bit 0, W1C clear bit 0)
 const std = @import("std");
 
+const lanes = @import("../../../periph/lanes.zig");
 const registry = @import("../../../periph/registry.zig");
 
 pub const channel_count: usize = 9;
@@ -138,22 +139,24 @@ fn indexFor(address: u32) ?usize {
     return null;
 }
 
-fn readThunk(context: *anyopaque, address: u32, _: u3) u32 {
+fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const ch: *const Channel = @ptrCast(@alignCast(context));
     const idx = indexFor(address) orelse return 0;
-    return ch.read(address - bases[idx]);
+    const off = address - bases[idx];
+    return lanes.part(ch.read(lanes.word(off)), lanes.lane(off), width);
 }
 
-fn peekThunk(context: *anyopaque, address: u32, _: u3) u32 {
-    const ch: *const Channel = @ptrCast(@alignCast(context));
-    const idx = indexFor(address) orelse return 0;
-    return ch.read(address - bases[idx]);
+fn peekThunk(context: *anyopaque, address: u32, width: u3) u32 {
+    return readThunk(context, address, width);
 }
 
-fn writeThunk(context: *anyopaque, address: u32, _: u3, value: u32) void {
+fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const ch: *Channel = @ptrCast(@alignCast(context));
     const idx = indexFor(address) orelse return;
-    ch.write(address - bases[idx], value);
+    const off = address - bases[idx];
+    const woff = lanes.word(off);
+    const current = if (woff == regs.int_status) 0 else ch.read(woff);
+    ch.write(woff, lanes.merge(current, lanes.lane(off), width, value));
 }
 
 const timer = @This();

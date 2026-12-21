@@ -70,7 +70,7 @@ pub const Host = struct {
     pub fn deinit(self: *Host) void {
         const job = self.job orelse return;
         job.canceled.store(true, .release);
-        if (self.thread) |thread| self.worker.?.detach(thread);
+        if (self.thread) |thread| self.worker.?.join(thread);
         self.thread = null;
         self.job = null;
         job.release();

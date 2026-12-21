@@ -94,11 +94,11 @@ pub fn covers(base: u32, size: u32) bool {
 /// claimed here so unmapped gap pages are never mapped as RAM. Overlapping
 /// Table 59.15 sub-windows are mapped and filled with the erased value if
 /// attach has not mapped them yet. Returns false outside the Extra-MRAM span.
-pub fn claim(machine: Guest.Guest, base: u32, size: u32) bool {
+pub fn claim(machine: Guest.Guest, base: u32, size: u32) Guest.Error!bool {
     if (!covers(base, size)) return false;
     for (subwindows) |sub| {
         if (!sub.overlaps(base, size)) continue;
-        _ = mapSubwindow(machine, sub) catch false;
+        _ = try mapSubwindow(machine, sub);
     }
     return true;
 }
@@ -270,9 +270,9 @@ test "image claim and segment programming work in both orders without mapping ga
         defer store_memory.close(core);
 
         try std.testing.expectEqual(@as(u32, option_window.subwindows.len), try option_window.map(core));
-        try std.testing.expect(option_window.claim(core, 0x02E0_7000, option_window.page));
-        try std.testing.expect(option_window.claim(core, 0x02E1_7000, option_window.page));
-        try std.testing.expect(!option_window.claim(core, 0x0200_0000, option_window.page));
+        try std.testing.expect(try option_window.claim(core, 0x02E0_7000, option_window.page));
+        try std.testing.expect(try option_window.claim(core, 0x02E1_7000, option_window.page));
+        try std.testing.expect(!try option_window.claim(core, 0x0200_0000, option_window.page));
 
         // Combined PBPS_SEC/PBPS/ZHUK segment with zero linker padding across 0x02E1_7800..0x02E1_78FF.
         var seg: [0x224]u8 = @splat(0);
@@ -295,7 +295,7 @@ test "image claim and segment programming work in both orders without mapping ga
         const core = try store_memory.open();
         defer store_memory.close(core);
 
-        try std.testing.expect(option_window.claim(core, 0x02E0_7000, option_window.page));
+        try std.testing.expect(try option_window.claim(core, 0x02E0_7000, option_window.page));
         try option_window.programSegment(core, 0x02E0_7600, &.{ 0x5A, 0xA5 });
         try std.testing.expectEqual(@as(u32, option_window.subwindows.len - 1), try option_window.map(core));
         try std.testing.expectEqual(@as(u32, 0xFFFF_A55A), try core.readWord(mram.window.lo));
