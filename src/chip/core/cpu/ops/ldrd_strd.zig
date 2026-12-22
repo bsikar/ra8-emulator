@@ -15,6 +15,7 @@ const Instr = @import("../instr.zig").Instr;
 const op = @import("../op.zig");
 
 const chip_root = @import("../../../root.zig");
+const fixture = @import("../exception/test_ram.zig");
 
 pub const encodings = struct {
     /// hw1[15:9] = 0b1110100 with bit 6 set.
@@ -84,7 +85,7 @@ fn addresses(cpu: *const Cpu, form: Form) struct { access: u32, after: u32 } {
 fn ldrd(cpu: *Cpu, instr: Instr) op.Error!void {
     const form = Form.of(instr).?;
     const at = addresses(cpu, form);
-    try alignment.memA(at.access, 8);
+    try alignment.memA(at.access, 4);
     const low = try cpu.bus.readWord(at.access);
     const high = try cpu.bus.readWord(at.access +% 4);
     cpu.regs.set(form.rt, low);
@@ -95,7 +96,7 @@ fn ldrd(cpu: *Cpu, instr: Instr) op.Error!void {
 fn strd(cpu: *Cpu, instr: Instr) op.Error!void {
     const form = Form.of(instr).?;
     const at = addresses(cpu, form);
-    try alignment.memA(at.access, 8);
+    try alignment.memA(at.access, 4);
     var bytes: [8]u8 = undefined;
     std.mem.writeInt(u32, bytes[0..4], cpu.regs.get(form.rt), .little);
     std.mem.writeInt(u32, bytes[4..8], cpu.regs.get(form.rt2), .little);
@@ -192,4 +193,43 @@ test "unpredictable and neighbouring encodings stay unclaimed" {
     try std.testing.expect(!claimed(0xE9D4, 0x0001)); // LDRD Rt = Rt2
     try std.testing.expect(!claimed(0xE9C4, 0xD101)); // SP as Rt
     try std.testing.expect(!claimed(0xE9E4, 0x4101)); // writeback with Rn = Rt
+}
+
+test "ldrd and strd succeed at both 8-byte and 4-byte aligned addresses" {
+    const ccr_values = [_]u32{ 0, 1 << 3 };
+    const offsets = [_]u32{ 0x200, 0x204 };
+    for (ccr_values) |ccr_val| {
+        for (offsets) |off| {
+            var ram: fixture.Ram = .{};
+            ram.putWord(alignment.ccr, ccr_val);
+            var cpu = try fixture.boot(&ram);
+            const addr = fixture.base + off;
+            cpu.regs.low[4] = addr;
+            cpu.regs.low[0] = 0xDEAD_BEEF ^ off;
+            cpu.regs.low[1] = 0xCAFE_BABE ^ ccr_val;
+            try run(&cpu, 0xE9C4, 0x0100); // strd r0, r1, [r4, #0]
+            try std.testing.expectEqual(cpu.regs.low[0], ram.word(addr));
+            try std.testing.expectEqual(cpu.regs.low[1], ram.word(addr + 4));
+            cpu.regs.low[2] = 0;
+            cpu.regs.low[3] = 0;
+            try run(&cpu, 0xE9D4, 0x2300); // ldrd r2, r3, [r4, #0]
+            try std.testing.expectEqual(cpu.regs.low[0], cpu.regs.low[2]);
+            try std.testing.expectEqual(cpu.regs.low[1], cpu.regs.low[3]);
+        }
+    }
+}
+
+test "ldrd and strd raise Unaligned on non-word addresses regardless of CCR.UNALIGN_TRP" {
+    const ccr_values = [_]u32{ 0, 1 << 3 };
+    const bad_offsets = [_]u32{ 1, 2, 3, 5, 6, 7 };
+    for (ccr_values) |ccr_val| {
+        var ram: fixture.Ram = .{};
+        ram.putWord(alignment.ccr, ccr_val);
+        var cpu = try fixture.boot(&ram);
+        for (bad_offsets) |off| {
+            cpu.regs.low[4] = fixture.base + 0x200 + off;
+            try std.testing.expectError(error.Unaligned, run(&cpu, 0xE9D4, 0x2300));
+            try std.testing.expectError(error.Unaligned, run(&cpu, 0xE9C4, 0x0100));
+        }
+    }
 }
