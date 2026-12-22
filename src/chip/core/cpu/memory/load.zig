@@ -17,7 +17,7 @@ pub fn image(memory: Guest, loaded: loaded_image.Image) Error!u32 {
     try mapRanges(memory, loaded.maps);
     var written: u32 = 0;
     for (loaded.segments) |segment| {
-        if (memory.allowsExtraPages() and option_window.overlapsSpan(segment.paddr, segment.bytes.len)) {
+        if (memory.allowsExtraPages() and option_window.overlapsExtraMram(segment.paddr, segment.bytes.len)) {
             option_window.programSegment(memory, segment.paddr, segment.bytes) catch return Error.WriteFailed;
         } else {
             memory.program(segment.paddr, segment.bytes) catch return Error.WriteFailed;
@@ -45,6 +45,10 @@ fn mapPages(memory: Guest, range: loaded_image.Range) Error!void {
     const end: u64 = range.base + range.size();
     while (at < end) : (at += page_bytes) {
         if (memory.backed(@intCast(at), page_bytes)) continue;
+        if (option_window.overlapsExtraMram(@intCast(at), page_bytes)) {
+            _ = option_window.claim(memory, @intCast(at), page_bytes) catch return Error.MapFailed;
+            continue;
+        }
         memory.map(@intCast(at), page_bytes) catch return Error.MapFailed;
     }
 }

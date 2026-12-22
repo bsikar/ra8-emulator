@@ -79,6 +79,7 @@ pub const MemoryMap = struct {
     peripheral_set: ?PeripheralSet = null,
     has_external: bool = false,
     allow_extra_pages: bool = false,
+    enforce_extra_mram_holes: bool = false,
     idau: ?IdauCallback = null,
 
     pub fn resolvedPeripherals(self: *const MemoryMap) PeripheralSet {
@@ -264,4 +265,5 @@ pub const ra8: MemoryMap = .{
     .attach_ra8_blocks = true,
     .has_external = true,
     .allow_extra_pages = true,
+    .enforce_extra_mram_holes = true,
 };

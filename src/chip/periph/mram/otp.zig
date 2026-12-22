@@ -201,11 +201,13 @@ test "Program targets are the sparse Table 59.15 addresses" {
     try std.testing.expect(!otp.window.holds(0x02E0_9600, 16));
     try std.testing.expect(!otp.window.holds(0x02E1_76F0, 16));
     try std.testing.expect(!otp.window.holds(0x02E1_7800, 16));
+    try std.testing.expect(!otp.window.holds(0x02E1_7940, 16));
     try std.testing.expect(otp.window.holdsByte(0x02E0_76FF));
     try std.testing.expect(otp.window.holdsByte(0x12E1_77FF));
     try std.testing.expect(!otp.window.holdsByte(0x02E0_7700));
     try std.testing.expect(!otp.window.holdsByte(0x02E0_7840));
     try std.testing.expect(!otp.window.holdsByte(0x02E1_7800));
+    try std.testing.expect(!otp.window.holdsByte(0x02E1_7940));
 }
 
 test "a Program command is one aligned 16-byte target unit" {
