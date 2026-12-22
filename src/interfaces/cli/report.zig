@@ -36,6 +36,7 @@ pub const pinfunc = @import("report/pinfunc.zig");
 const pll1 = @import("report/pll.zig");
 pub const png = @import("ra8_render").png;
 pub const profile = @import("report/profile.zig");
+pub const rsip = @import("report/rsip.zig");
 const serial = @import("report/serial.zig");
 const storage = @import("report/storage.zig");
 const sysclock = @import("report/sysclk.zig");
@@ -62,6 +63,7 @@ pub fn bus(board: *Board, out: Writer) !void {
         .{ board.bus.counters.reads, board.bus.counters.writes, board.bus.unmodelledAddresses() },
     );
     try unmodelled.section(&board.bus, out);
+    try rsip.section(board, out);
     try modules.section(board, out);
 }
 
@@ -402,6 +404,7 @@ test {
     _ = json;
     _ = part;
     _ = pinfunc;
+    _ = rsip;
     _ = run;
     _ = unmodelled;
     _ = usb;
