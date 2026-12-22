@@ -15,3 +15,5 @@ started the slot. The test writes each body at its slot base and builds the
 The private key is not committed; it was generated for this fixture and only
 ever signs these two images. The public key's SHA-256 is
 `980a0103...166a` (full value on the ticket).
+
+See [current/README.md](current/README.md) for the current signed A/B boot fixture and [dfu_bootloader/README.md](dfu_bootloader/README.md) for the bootloader design.

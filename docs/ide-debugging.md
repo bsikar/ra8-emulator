@@ -1,4 +1,4 @@
-## Debugging the emulator from your IDE
+# Debugging the emulator from your IDE
 
 <p align="center">
   <img src="diagrams/debug_ide_transports.svg" alt="GDB RSP, DAP, RA8PH2 hardware probe, and WASM32 browser transports" width="1060">
@@ -23,7 +23,7 @@ ra8_emulator ctl gdb-address threadx_blink
 With no discoverable daemon running, both commands ask you to start
 `ra8_emulator serve --discover` and exit 1.
 
-### VS Code (cortex-debug)
+## VS Code (cortex-debug)
 
 `.vscode/launch.json` in this repository has two ready configurations.
 The `Attach to hosted session (cortex-debug)` one uses the
@@ -32,7 +32,7 @@ line `ctl gdb-address` prints into its `overrideLaunchCommands` (and `gdbTarget`
 The `Attach to hosted session (extended-remote)` one launches a plain
 cppdbg-style gdb and is the fallback if the extension is not installed.
 
-### gdb on the command line
+## gdb on the command line
 
 ```sh
 gdb <the session's ELF>
@@ -48,7 +48,7 @@ dropped, and run control (continue, step, interrupts) belongs to the
 client that holds it. The daemon pumps GDB and RPC connections together. The browser frontend
 can remain connected while GDB controls the shared session.
 
-### CLion and Zed
+## CLion and Zed
 
 CLion's "Remote Debug (GDB)" run configuration takes the same
 `target extended-remote` line. Zed's debugger accepts it as a

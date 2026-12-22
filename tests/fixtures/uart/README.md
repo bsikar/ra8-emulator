@@ -13,4 +13,4 @@ cmake --build build
 
 On the Zig core it prints `uart_irq_echo ready` on SCI8 after about 17,500
 instructions, then echoes every byte it receives. Its option-setting segments (OFS, SAS, BPS, OTP) make it the session
-load test image, and `ctl events --until` waits on its banner.
+load test image, and `ctl events --until` waits on its banner. See [uart_irq_echo/README.md](uart_irq_echo/README.md) for firmware behavior.

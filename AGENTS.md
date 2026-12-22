@@ -29,7 +29,7 @@ ra8_gdb         src/interfaces/gdb/     ra8_session, ra8_chip, ra8_host
 ra8_dap         src/interfaces/dap/     ra8_session
 ra8_usbip       src/interfaces/usbip/   ra8_board, ra8_chip, ra8_host
 cli_app         src/interfaces/cli/     every library and ra8_rpc_wire
-tests/          one test file per source file, on the mirrored path
+tests/          cross-module integration & fixture tests, on mirrored paths
 ```
 
 A module imports only modules below it, and only the adapters and the
@@ -67,10 +67,6 @@ file that carries the directory's name is the block's or the part's own
 (`canfd/canfd.zig`). A name Zig keeps for itself gets a fuller one:
 `canfd/error_flags.zig`, not `error.zig`.
 
-`tests/` mirrors the source on the same paths, all the way down:
-`src/chip/periph/bytelanes.zig` is exercised by
-`tests/chip/periph/bytelanes_test.zig`.
-
 Vendor-neutral Arm machines (`cortex-m33`, `cortex-m55`, `cortex-m85`) live in
 `src/chip/core/machine/generic.zig`. Vendor MCU definitions and board wiring
 live under `src/chip/vendor/<vendor>/` and `src/board/vendor/<vendor>/`,
@@ -81,12 +77,10 @@ There is no `@cImport` in the tree and no SDL or translate-c dependency.
 ## Documentation
 
 The repository keeps only what code, tests, tools, or users read:
-`README.md`, this file, `tools/README.md`, the guides and blueprint SVGs under
-`docs/` (`HOST_LAYER.md`, `RPC_AND_SERVE.md`, `VIRTUAL_LAB.md`,
-`TIMING_AND_COSIM.md`, `ide-debugging.md`, `diagrams/*.svg`), fixture provenance
-READMEs under `tests/fixtures/`, and test goldens such as `tools/*_expected.md`
-and `tests/chip/core/cpu/conformance/coverage.md`. Design records and hardware
-reference notes are maintained separately by the maintainer.
+the guides and blueprint SVGs indexed in [README.md](README.md#documentation),
+fixture provenance READMEs under `tests/fixtures/`, and test goldens
+(`tools/*_expected.md`, `tests/chip/core/cpu/conformance/coverage.md`).
+Design records and hardware reference notes are maintained separately by the maintainer.
 
 ## One file, one purpose
 
@@ -104,15 +98,14 @@ are discovered through each module's `root.zig` (`ra8_*_unit_tests`,
 `ra8_cli_unit_tests`). `tools/gate.zig` treats the first column-0 `test` block (`test "..." {`,
 `test {`, or `test ident {`) as the test-tail boundary: production code lives
 above it, every `test` block and private test-only helper below it is excluded
-from the 400-line production cap (while still enforcing the 80-line function
-cap), and any top-level `pub ` declaration below the first `test` block fails
-the gate. `tools/lint/line_width.zig` also skips the 120-column line-length
-check from the first column-0 `test` block onward.
+from the file-length and 120-column line-width checks (while still enforcing
+the function-length cap), and any top-level `pub ` declaration below the first
+`test` block fails the gate.
 
 Cross-module integration, fixture, and `test_paths` tests remain under `tests/`
-and are collected by `tests/all.zig` (`ra8_tests`) and `tests/all_host.zig`
-(`ra8_host_tests`), reaching libraries through `ra8` and the CLI through
-`cli_app`.
+on mirrored paths and are collected by `tests/all.zig` (`ra8_tests`) and
+`tests/all_host.zig` (`ra8_host_tests`), reaching libraries through `ra8` and
+the CLI through `cli_app`.
 
 ## Idiomatic Zig, not C habits
 
@@ -137,30 +130,18 @@ Rules per PR (each command gets its own window):
 4. Run `zig build consumer-smoke -j1`, `bash tests/tools/test_batch_test.sh`, and `bash tests/tools/validation_scripts_test.sh` separately. Keep the corpus golden comparisons (`tools/dualcore_corpus.sh`, `tools/modules_corpus.sh`, `tools/fault_corpus.sh`, and `tools/plug_corpus.sh`) as separate commands.
 5. Coverage net: a full batched sweep (steps 3+4) on the latest `main` at least once per 90-minute monitor window, run by the monitor or emu-core. A failed or incomplete sweep halts merges until triaged or completed.
 
-`zig build gate` carries `zig fmt --check`, simple file and function length
-checks (longest file 400 lines, longest function 80 lines), and a terminology check
-(`tools/terms.zig`), and nothing else.
+### Static gate & linter
 
-Run `zig build lint -j1` and `zig build lint-test -j1` separately for every PR.
-These use pinned zlinter rules plus import-style, 120-column line-width,
-and per-function complexity rules in `tools/lint/`.
-Keep imports in named namespace declarations, followed by a blank line before
-other declarations. Namespace reexports and test-root comptime registration
-are supported. The lint scope excludes GUI/render code and fetched packages.
-The checked-in baseline records existing findings; new findings fail CI.
-Complexity is limited to branch score 15 and nesting depth 3
-(`tools/lint/complexity.zig`). An increased score changes the diagnostic fingerprint
-and fails even when the function already has an allowance.
-After fixing an existing finding, use `zig build lint -- --prune-baseline`
-to remove its allowance. `--update-baseline` accepts new debt and requires
-explicit review of the baseline diff; never use it to make a PR pass silently.
+- `zig build gate` runs `zig fmt --check`, file/function length checks (**400 lines/file**, **80 lines/function**), and the terminology check (`tools/terms.zig`).
+- `zig build lint -j1` and `zig build lint-test -j1` run separately for every PR, applying pinned `zlinter` rules plus `tools/lint/` import-style (named namespace imports followed by a blank line; re-exports and test-root comptime registration allowed), **120-column** line width, and per-function complexity (**branch score ≤ 15**, **nesting depth ≤ 3**; excludes GUI/render code and fetched packages).
+- The checked-in `tools/lint/baseline.json` records existing findings; new findings or increased complexity scores fail CI. Prune resolved allowances with `zig build lint -- --prune-baseline`; `--update-baseline` accepts new debt and requires explicit review—never use it to silence CI.
 
 ## Terminology
 
 The emulator uses ra8-firmware's inclusive vocabulary: bus initiator for
 anything that drives the fabric, controller and peripheral for SPI and I2C
 roles, CS (chip select) for the select line, and COPI and CIPO for the data
-lines. `zig build gate` fails on the old words (tools/terms.zig lists them), so
+lines. `zig build gate` fails on the old words (`tools/terms.zig` lists them), so
 a hardware manual's name is reworded rather than copied.
 
 ## Commits and pull requests

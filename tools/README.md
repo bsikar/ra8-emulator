@@ -5,16 +5,16 @@ SPDX-License-Identifier: MIT
 
 # `tools/` Layout & Entrypoints
 
-This directory holds the repository's build wiring helpers, static gates and linters, benchmarks, CI validation wrappers, end-to-end smoke/conformance harnesses, and firmware corpus golden checks.
+Build wiring helpers, static gates and linters, benchmarks, CI validation wrappers, smoke/conformance harnesses, and firmware corpus golden checks. See [AGENTS.md](../AGENTS.md#build-and-test-gate) for canonical gate/lint thresholds, baseline workflow, and batched test-runner rules.
 
 ## Build Wiring, Gates & Linting
 
 | Path | Entrypoint / Wiring | Purpose |
 | :--- | :--- | :--- |
 | `modules_build.zig` | imported by `build.zig` | Declares named Zig library modules and ADR 0004 dependency boundaries. |
-| `gate_build.zig`, `gate.zig`, `terms.zig` | `zig build gate` | Enforces `zig fmt --check`, production file/function length limits (400 / 80 lines), and inclusive terminology. |
+| `gate_build.zig`, `gate.zig`, `terms.zig` | `zig build gate` | Enforces `zig fmt --check`, production length caps, and inclusive terminology. |
 | `memory_writer_guard.zig` | `zig run tools/memory_writer_guard.zig -- src` | Scans `src/` to keep mutable memory-backing writes confined to allowlisted hooked-writer modules. |
-| `lint/` (`build.zig`, `run.py`, `baseline.py`, `baseline.json`, `complexity.zig`, `import_style.zig`, `line_width.zig`) | `zig build lint`, `zig build lint-test` | Runs pinned `zlinter` plus import-style, 120-column width, and per-function complexity (score ≤ 15, nesting ≤ 3) checks against the reviewed baseline. |
+| `lint/` (`build.zig`, `run.py`, `baseline.py`, `baseline.json`, `complexity.zig`, `import_style.zig`, `line_width.zig`) | `zig build lint`, `zig build lint-test` | Runs pinned `zlinter` plus import-style, line-width, and complexity checks against the reviewed baseline. |
 | `debug_build.zig` | `zig build debug-fixtures` | Builds deterministic ARM Cortex-M85/M33 firmware ELFs used by GDB/DAP conformance suites. |
 | `history_build.zig` | imported by `modules_build.zig` | Embeds source provenance hash into frozen history roots. |
 | `bench/` | `zig build bench` | Measures CPU MIPS, real-time ratio, and `BlockCache` counters. |

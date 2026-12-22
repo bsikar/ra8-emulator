@@ -16,44 +16,12 @@ globals in `.symtab`, `--build-id=none`).
 Built with Zig `0.17.0` from the repository root:
 
 ```bash
-zig build-obj tests/fixtures/generic_machines/cortex_m33.zig \
-  -target thumb-freestanding-eabihf \
-  -mcpu=cortex_m33+fp_armv8d16sp \
-  -O ReleaseSmall -fno-stack-check -fno-unwind-tables -fstrip \
-  -fno-compiler-rt -ffunction-sections \
-  -femit-bin=/tmp/cortex_m33.o
-
-zig cc -target thumb-freestanding-eabihf -nostdlib -fuse-ld=lld \
-  -Wl,-T,tests/fixtures/generic_machines/generic.ld \
-  -Wl,-e,Reset_Handler -Wl,-z,max-page-size=4 \
-  -Wl,--gc-sections -Wl,--build-id=none \
-  -o tests/fixtures/generic_machines/cortex_m33.elf /tmp/cortex_m33.o
-
-zig build-obj tests/fixtures/generic_machines/cortex_m55.zig \
-  -target thumb-freestanding-eabihf \
-  -mcpu=cortex_m55+fp_armv8d16+mve_fp \
-  -O ReleaseSmall -fno-stack-check -fno-unwind-tables -fstrip \
-  -fno-compiler-rt -ffunction-sections \
-  -femit-bin=/tmp/cortex_m55.o
-
-zig cc -target thumb-freestanding-eabihf -nostdlib -fuse-ld=lld \
-  -Wl,-T,tests/fixtures/generic_machines/generic.ld \
-  -Wl,-e,Reset_Handler -Wl,-z,max-page-size=4 \
-  -Wl,--gc-sections -Wl,--build-id=none \
-  -o tests/fixtures/generic_machines/cortex_m55.elf /tmp/cortex_m55.o
-
-zig build-obj tests/fixtures/generic_machines/cortex_m85.zig \
-  -target thumb-freestanding-eabihf \
-  -mcpu=cortex_m85+fp_armv8d16+mve_fp \
-  -O ReleaseSmall -fno-stack-check -fno-unwind-tables -fstrip \
-  -fno-compiler-rt -ffunction-sections \
-  -femit-bin=/tmp/cortex_m85.o
-
-zig cc -target thumb-freestanding-eabihf -nostdlib -fuse-ld=lld \
-  -Wl,-T,tests/fixtures/generic_machines/generic.ld \
-  -Wl,-e,Reset_Handler -Wl,-z,max-page-size=4 \
-  -Wl,--gc-sections -Wl,--build-id=none \
-  -o tests/fixtures/generic_machines/cortex_m85.elf /tmp/cortex_m85.o
+for spec in   "cortex_m33:cortex_m33+fp_armv8d16sp"   "cortex_m55:cortex_m55+fp_armv8d16+mve_fp"   "cortex_m85:cortex_m85+fp_armv8d16+mve_fp"
+do
+  name="${spec%%:*}"; cpu="${spec#*:}"
+  zig build-obj "tests/fixtures/generic_machines/${name}.zig"     -target thumb-freestanding-eabihf -mcpu="${cpu}"     -O ReleaseSmall -fno-stack-check -fno-unwind-tables -fstrip     -fno-compiler-rt -ffunction-sections     -femit-bin="/tmp/${name}.o"
+  zig cc -target thumb-freestanding-eabihf -nostdlib -fuse-ld=lld     -Wl,-T,tests/fixtures/generic_machines/generic.ld     -Wl,-e,Reset_Handler -Wl,-z,max-page-size=4     -Wl,--gc-sections -Wl,--build-id=none     -o "tests/fixtures/generic_machines/${name}.elf" "/tmp/${name}.o"
+done
 ```
 
 Checksums and sizes:
