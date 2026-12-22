@@ -189,6 +189,10 @@ fn capturePlanned(
     )).manifest;
 }
 
+fn restoreFailed(what: []const u8, err: anyerror) void {
+    std.log.err("diff: restoring the {s} failed: {s}", .{ what, @errorName(err) });
+}
+
 fn captureReadOnly(
     gpa: std.mem.Allocator,
     session: *api.Session,
@@ -231,10 +235,10 @@ fn captureReadOnly(
     session.setReplaying(true);
     defer {
         s.history_replay_feeder.release(session);
-        files.readParts(saved_live.written(), .{}) catch {};
+        files.readParts(saved_live.written(), .{}) catch |err| restoreFailed("live session", err);
         if (session.fork_router) |r| r.switchActiveLine(saved.line);
         if (session.grid) |g| @constCast(g).at.branch = saved.grid_b;
-        session.setRunBudget(.cpu0, saved.budget) catch {};
+        session.setRunBudget(.cpu0, saved.budget) catch |err| restoreFailed("run budget", err);
         session.live.machine.breaks = saved.breaks;
         session.live.machine.watches = saved.watches;
         if (session.live.checkpoints) |cp| {

@@ -4,7 +4,7 @@
 //! board boundaries, so a read with nothing waiting has to come back at once.
 //! On POSIX that is poll() with a zero timeout ahead of the read. Windows has
 //! no poll() for pipes or files, so there the handle goes through the camera
-//! pipe's reader (pipe_windows.zig): PeekNamedPipe for a pipe, and a plain
+//! pipe's reader (camera/pipe/windows.zig): PeekNamedPipe for a pipe, and a plain
 //! read for a file, which never waits. An interactive Windows console is
 //! neither, and goes through console.zig (RA8EMU-723).
 const builtin = @import("builtin");
@@ -105,7 +105,7 @@ test "an idle pipe reads as nothing waiting, not as the end" {
     try std.testing.expectEqual(@as(?usize, null), self_mod.read(ends[0], &bytes));
 }
 
-test "bytes waiting on a pipe are test_read, then its closed writer reads as the end" {
+test "bytes waiting on a pipe are read, then its closed writer reads as the end" {
     const ends = try pipe_pair.create(.{});
     defer self_mod.close(ends[0]);
     try send(ends[1], "ok");

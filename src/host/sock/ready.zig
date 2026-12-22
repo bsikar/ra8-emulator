@@ -102,6 +102,17 @@ fn pair() ![2]std.Io.net.Stream {
     return .{ try listener.accept(std.testing.io), client };
 }
 
+/// True when a read on the pipe would find no bytes (FIONREAD is zero). Zig
+/// 0.17's std names the request for Linux; Darwin's <sys/filio.h> gives
+/// _IOR('f', 127, int). Windows pipes are asked through `win32.pipeWaiting`.
+pub fn pipeDrained(pipe: std.posix.fd_t) bool {
+    if (builtin.os.tag == .windows) return false;
+    const request: c_int = if (builtin.os.tag.isDarwin()) 0x4004667f else std.posix.T.FIONREAD;
+    var waiting: c_int = 0;
+    if (std.c.ioctl(pipe, request, &waiting) != 0) return false;
+    return waiting == 0;
+}
+
 test "native listener and stream idle, data, peek, take and EOF" {
     const streams = try pair();
     defer streams[0].close(std.testing.io);
@@ -224,4 +235,15 @@ test "expired send deadline sends no bytes to a writable native stream" {
     // EOF proves the peer received no prefix, even if sendAll reports Timeout.
     try std.testing.expectEqual(@as(?usize, 0), sock_ready.takeByte(std.testing.io, peer, &byte, true));
     try std.testing.expectError(error.Timeout, result);
+}
+
+test "pipeDrained is true for an empty pipe and false once bytes are waiting" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var fds: [2]std.posix.fd_t = undefined;
+    if (std.c.pipe(&fds) != 0) return error.SkipZigTest;
+    defer _ = std.c.close(fds[0]);
+    defer _ = std.c.close(fds[1]);
+    try std.testing.expect(pipeDrained(fds[0]));
+    _ = std.c.write(fds[1], "x", 1);
+    try std.testing.expect(!pipeDrained(fds[0]));
 }

@@ -52,7 +52,9 @@ fn fullPath(allocator: std.mem.Allocator, base: []const u8, leaf: []const u8) ![
     const extended = std.mem.startsWith(u8, base, "\\\\?\\");
     const unc = !extended and std.mem.startsWith(u8, base, "\\\\");
     const prefix = if (extended) "" else if (unc) "\\\\?\\UNC\\" else "\\\\?\\";
-    const path = try std.fmt.allocPrint(allocator, "{s}{s}\\{s}", .{ prefix, if (unc) base[2..] else base, leaf });
+    const bare = if (unc) base[2..] else base;
+    const joined = std.mem.trimEnd(u8, bare, "\\");
+    const path = try std.fmt.allocPrint(allocator, "{s}{s}\\{s}", .{ prefix, joined, leaf });
     defer allocator.free(path);
     return std.unicode.wtf8ToWtf16LeAllocZ(allocator, path);
 }

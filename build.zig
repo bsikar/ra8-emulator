@@ -11,7 +11,7 @@
 //!    zig build gate           zig fmt --check, then the file and function length
 //!                             checks in tools/gate.zig
 //!
-//! The Zig source is ten libraries and one application, each a build module
+//! The Zig source is eleven libraries and one application, each a build module
 //! rooted at root.zig in its own directory (ADR 0004, AGENTS.md):
 //!
 //!    src/host/                ra8_host        the host OS: sockets, files, cameras
@@ -25,6 +25,7 @@
 //!    src/interfaces/rpc/      ra8_rpc          the session over a wire
 //!    src/interfaces/gdb/      ra8_gdb          the GDB remote server
 //!    src/interfaces/usbip/    ra8_usbip        the USB/IP bridge
+//!    src/interfaces/dap/      ra8_dap          the Debug Adapter Protocol server
 //!    src/interfaces/cli/      cli_app          ra8_emulator
 //!    src/interfaces/gui/                       TypeScript web client
 //!
@@ -86,7 +87,7 @@ pub fn build(b: *std.Build) void {
         libs,
         emu,
         cli,
-        firmware.module("ra8_target_model"),
+        firmware,
         exe,
         move_peer,
         lifecycle_peer,
@@ -183,11 +184,12 @@ fn configureTests(
     libs: modules_build.Libraries,
     emu: *std.Build.Module,
     cli: *std.Build.Module,
-    target_model: *std.Build.Module,
+    firmware: *std.Build.Dependency,
     exe: *std.Build.Step.Compile,
     move_peer: *std.Build.Step.Compile,
     lifecycle_peer: *std.Build.Step.Compile,
 ) void {
+    const target_model = firmware.module("ra8_target_model");
     // The gate executable and its tests share the scanner modules.
     const gate_mod = toolModule(b, target, optimize, "tools/gate.zig");
     // tools/terms.zig is the terminology half, tested the same way.
@@ -242,6 +244,7 @@ fn configureTests(
         .{ .name = "ra8_dap_unit_tests", .mod = libs.dap },
         .{ .name = "ra8_usbip_unit_tests", .mod = libs.usbip },
         .{ .name = "ra8_cli_unit_tests", .mod = cli },
+        .{ .name = "ra8_wasm_unit_tests", .mod = wasmHostModule(b, target, optimize, libs, firmware) },
     };
     var unit_suites: [unit_specs.len]*std.Build.Step.Compile = undefined;
     for (unit_specs, &unit_suites) |spec, *suite| {
@@ -290,6 +293,26 @@ fn wasmModule(
         .optimize = optimize,
         .single_threaded = true,
         .imports = imports,
+    });
+}
+
+/// The wasm entry's inline tests on the host target, so they run in
+/// `zig build test` instead of only being compiled for wasm32-freestanding.
+fn wasmHostModule(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    libs: modules_build.Libraries,
+    firmware: *std.Build.Dependency,
+) *std.Build.Module {
+    return wasmModule(b, target, optimize, "src/interfaces/wasm/entry.zig", &.{
+        .{ .name = "ra8_snapshot", .module = libs.snapshot },
+        .{ .name = "ra8_chip", .module = libs.chip },
+        .{ .name = "ra8_components", .module = libs.components },
+        .{ .name = "ra8_board", .module = libs.board },
+        .{ .name = "ra8_session", .module = libs.session },
+        .{ .name = "ra8_rpc_wire", .module = firmware.module("fw_rpc") },
+        .{ .name = "ra8_target_model", .module = firmware.module("ra8_target_model") },
     });
 }
 

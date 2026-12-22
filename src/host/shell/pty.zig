@@ -18,6 +18,9 @@ const tiocsctty: c_ulong = 0x540E;
 const wnohang: c_int = 1;
 const sighup: c_int = 1;
 const sigterm: c_int = 15;
+const sigkill: c_int = 9;
+const close_grace_ms: u32 = 500;
+const close_poll_ms: u32 = 10;
 
 const c_sys = if (builtin.os.tag == .linux) struct {
     extern "c" fn ioctl(fd: c_int, req: c_ulong, ...) c_int;
@@ -31,6 +34,7 @@ const c_sys = if (builtin.os.tag == .linux) struct {
     extern "c" fn kill(pid: std.posix.pid_t, sig: c_int) c_int;
     extern "c" fn write(fd: c_int, buf: [*]const u8, count: usize) isize;
     extern "c" fn _exit(status: c_int) noreturn;
+    extern "c" fn usleep(usec: c_uint) c_int;
 } else struct {};
 
 pub const SpawnOpts = struct {
@@ -133,16 +137,37 @@ pub const Pty = struct {
         return self.exit_code;
     }
 
+    /// Close the host end first so the shell reads EOF/SIGHUP, ask its whole
+    /// session (the child is a session leader, so its process group id is its
+    /// pid) to exit, wait a bounded time, then SIGKILL. Never blocks forever on
+    /// a shell that ignores SIGTERM.
     pub fn close(self: *Pty) void {
         if (!supported) return;
-        if (!self.exited) {
-            _ = c_sys.kill(self.child_pid, sighup);
-            _ = c_sys.kill(self.child_pid, sigterm);
-            var status: c_int = 0;
-            _ = c_sys.waitpid(self.child_pid, &status, 0);
-            self.exited = true;
-        }
         _ = std.c.close(self.host_fd);
+        if (self.exited) return;
+        _ = c_sys.kill(-self.child_pid, sighup);
+        _ = c_sys.kill(-self.child_pid, sigterm);
+        var waited_ms: u32 = 0;
+        while (waited_ms < close_grace_ms) : (waited_ms += close_poll_ms) {
+            if (self.reaped()) return;
+            _ = c_sys.usleep(close_poll_ms * 1000);
+        }
+        if (self.reaped()) return;
+        _ = c_sys.kill(-self.child_pid, sigkill);
+        _ = c_sys.kill(self.child_pid, sigkill);
+        var status: c_int = 0;
+        while (c_sys.waitpid(self.child_pid, &status, 0) < 0 and
+            std.posix.errno(@as(isize, -1)) == .INTR)
+        {}
+        self.exited = true;
+    }
+
+    fn reaped(self: *Pty) bool {
+        var status: c_int = 0;
+        const res = c_sys.waitpid(self.child_pid, &status, wnohang);
+        if (res == 0) return false;
+        self.exited = true;
+        return true;
     }
 };
 

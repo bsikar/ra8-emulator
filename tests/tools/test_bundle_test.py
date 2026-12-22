@@ -64,9 +64,13 @@ class BundleTests(unittest.TestCase):
         for name in ["../outside", str(self.root / "cache/guest")]:
             with self.assertRaises(ValueError):
                 BUNDLE.relative(self.root, name)
-        (self.root / "linked").symlink_to(self.root / "cache/guest")
-        with self.assertRaises(ValueError):
-            BUNDLE.relative(self.root, "linked")
+        try:
+            (self.root / "linked").symlink_to(self.root / "cache/guest")
+        except (OSError, NotImplementedError):
+            pass  # Windows without Developer Mode or elevation cannot create symlinks.
+        else:
+            with self.assertRaises(ValueError):
+                BUNDLE.relative(self.root, "linked")
         self.output.mkdir()
         (self.output / "sentinel").write_text("leave alone")
         with self.assertRaises(FileExistsError):

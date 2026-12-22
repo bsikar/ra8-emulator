@@ -304,3 +304,33 @@ test "an async advance queues over the socket and completes on the transport top
     try std.testing.expectEqual(span.target_ns, done.target_ns);
     try std.testing.expect(done.to_ns >= span.target_ns);
 }
+
+test "bind replaces a stale socket path a crashed daemon left behind" {
+    const builtin = @import("builtin");
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const home = try tempHome(gpa);
+    defer {
+        std.Io.Dir.cwd().deleteTree(std.testing.io, home) catch {};
+        gpa.free(home);
+    }
+    var env = try envWithHome(gpa, home);
+    defer env.deinit();
+    var crashed = try listener_mod.Listener.bind(gpa, std.testing.io, &env);
+    // A SIGKILLed daemon closes its socket but never unlinks the path.
+    crashed.server.deinit(std.testing.io);
+    defer {
+        gpa.free(crashed.discovery_path);
+        gpa.free(crashed.socket_path.?);
+        gpa.free(crashed.dir);
+    }
+    var again = try listener_mod.Listener.bind(gpa, std.testing.io, &env);
+    defer again.deinit();
+    try again.announce();
+    const text = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, again.discovery_path, gpa, .limited(4096));
+    defer gpa.free(text);
+    try std.testing.expect(std.mem.startsWith(u8, text, "rpc unix:"));
+    var temp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const temp = try std.fmt.bufPrint(&temp_buf, "{s}.tmp", .{again.discovery_path});
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(std.testing.io, temp, .{}));
+}

@@ -98,21 +98,11 @@ fn closedWait(io: std.Io, fd: std.posix.fd_t, link: Link, wait_ms: i32) !bool {
     else
         try sock_ready.wait(io, fd, wait_ms);
     if (!ready.readable) return ready.hung_up;
-    if (link == .pipe) return ready.hung_up and pipeDrained(fd);
+    if (link == .pipe) return ready.hung_up and sock_ready.pipeDrained(fd);
     return peerGone(io, fd, link == .unix_socket);
 }
 
 const on_windows = builtin.os.tag == .windows;
-
-/// FIONREAD, the bytes a read would take now. Zig 0.17's std names the
-/// request for Linux; Darwin's <sys/filio.h> gives _IOR('f', 127, int).
-fn pipeDrained(pipe: std.posix.fd_t) bool {
-    if (on_windows) return false;
-    const request: c_int = if (builtin.os.tag.isDarwin()) 0x4004667f else std.posix.T.FIONREAD;
-    var waiting: c_int = 0;
-    if (std.c.ioctl(pipe, request, &waiting) != 0) return false;
-    return waiting == 0;
-}
 
 /// Windows pipes have no wait; an empty pipe sleeps the wait instead.
 fn pipeClosed(pipe: std.posix.fd_t, wait_ms: u32) bool {

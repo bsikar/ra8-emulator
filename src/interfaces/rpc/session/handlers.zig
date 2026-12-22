@@ -12,6 +12,7 @@ const host = @import("ra8_host");
 const lab_handlers = @import("lab_handlers.zig");
 const lifecycle = @import("lifecycle.zig");
 const load_chunks = @import("load_chunks.zig");
+const metrics = @import("metrics.zig");
 const nav_hooks = @import("nav_hooks.zig");
 const proto = @import("rpc.zig");
 const region_map = @import("ra8_session").region.map;
@@ -141,6 +142,8 @@ pub const Context = struct {
     lcd_holds: u32 = 0,
     /// The host clock for the lcd_dirty rate; none means every pass.
     host_clock: ?HostClock = null,
+    /// The metrics request's host sampler and per-core load windows.
+    metrics_state: metrics.State = .{},
     /// The event-stream queue read for the session topic.
     session_feed: ?usize = null,
     /// The event-stream queue read for the trace topic.

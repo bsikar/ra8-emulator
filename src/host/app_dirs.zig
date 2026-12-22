@@ -163,7 +163,7 @@ fn absolute(env: *const Env, key: []const u8, platform: Platform) ?[]const u8 {
 
 fn isAbsolute(path: []const u8, platform: Platform) bool {
     return switch (platform) {
-        .windows => std.fs.path.isAbsoluteWindows(path),
+        .windows => std.fs.path.isAbsoluteWindows(path) and std.fs.path.diskDesignatorWindows(path).len != 0,
         .xdg, .macos => std.fs.path.isAbsolutePosix(path),
     };
 }
@@ -177,7 +177,8 @@ fn trimmed(path: []const u8, platform: Platform) []const u8 {
 
 fn join(allocator: std.mem.Allocator, platform: Platform, parts: []const []const u8) Error![]u8 {
     const sep: []const u8 = if (platform == .windows) "\\" else "/";
-    const root = std.mem.endsWith(u8, parts[0], sep);
+    const root = std.mem.endsWith(u8, parts[0], sep) or
+        (platform == .windows and std.mem.endsWith(u8, parts[0], "/"));
     const head = if (root) parts[0][0 .. parts[0].len - 1] else parts[0];
     const rest = try std.mem.join(allocator, sep, parts[1..]);
     defer allocator.free(rest);
@@ -215,6 +216,18 @@ test "host lifecycle XDG paths separate cache kept and runtime with safe overrid
     try std.testing.expectEqualStrings("/owned-ws/ra8_workspaces", ws_override);
     try env.put("RA8_WORKSPACES_DIR", "relative");
     try std.testing.expectError(error.RelativePath, dirs.workspaces(std.testing.allocator, &env, .xdg));
+}
+test "Windows overrides reject drive-relative paths and join a drive root once" {
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    try env.put("RA8_HISTORY_DIR", "\\foo");
+    try std.testing.expectError(error.RelativePath, dirs.historyCache(std.testing.allocator, &env, .windows));
+    try env.put("RA8_HISTORY_DIR", "/foo");
+    try std.testing.expectError(error.RelativePath, dirs.historyCache(std.testing.allocator, &env, .windows));
+    try env.put("RA8_HISTORY_DIR", "C:/");
+    const cache_val = try dirs.historyCache(std.testing.allocator, &env, .windows);
+    defer std.testing.allocator.free(cache_val);
+    try std.testing.expectEqualStrings("C:\\ra8_history", cache_val);
 }
 test "host lifecycle Windows paths use nonroaming local data and macOS separates data" {
     var env = std.process.Environ.Map.init(std.testing.allocator);

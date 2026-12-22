@@ -121,7 +121,9 @@ pub const AudioRing = struct {
 };
 
 /// Convert an SSIE word of width `data_bits` (8, 16, 18, 20, 22, 24, 32) to signed `i16`.
+/// A width of 0 or over 32 bits is no SSIE frame and converts to silence.
 pub fn ssieWordToI16(data_bits: u6, right_justified: bool, word: u32) i16 {
+    if (data_bits == 0 or data_bits > 32) return 0;
     const raw: u32 = if (data_bits >= 32)
         word
     else if (right_justified)
@@ -140,8 +142,8 @@ pub fn ssieWordToI16(data_bits: u6, right_justified: bool, word: u32) i16 {
 
 /// Write a standard 44-byte RIFF/WAVE header for signed 16-bit little-endian PCM.
 pub fn writeWavHeader(out: *std.Io.Writer, sample_rate: u32, channels: u16, data_bytes: u32) !void {
-    const block_align: u16 = channels * 2;
-    const byte_rate: u32 = sample_rate * @as(u32, block_align);
+    const block_align = std.math.mul(u16, channels, 2) catch return error.InvalidWavFormat;
+    const byte_rate = std.math.mul(u32, sample_rate, block_align) catch return error.InvalidWavFormat;
     try out.writeAll("RIFF");
     try out.writeInt(u32, wav_header_len - 8 + data_bytes, .little);
     try out.writeAll("WAVEfmt ");
@@ -197,4 +199,14 @@ test "audio ring reports dropped_samples when consumer falls behind ring capacit
     try std.testing.expectEqual(@as(u64, 100), res.dropped_samples);
     try std.testing.expectEqual(@as(usize, 16), res.samples_written);
     try std.testing.expectEqual(@as(u64, 116), res.next_seq);
+}
+
+test "SSIE widths outside 1..32 bits convert to silence and an overflowing WAV header is refused" {
+    try std.testing.expectEqual(@as(i16, 0), ssieWordToI16(0, true, 0xFFFF_FFFF));
+    try std.testing.expectEqual(@as(i16, 0), ssieWordToI16(47, false, 0xFFFF_FFFF));
+    try std.testing.expectEqual(@as(i16, 0), ssieWordToI16(63, true, 0xFFFF_FFFF));
+    var buf: [64]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    try std.testing.expectError(error.InvalidWavFormat, writeWavHeader(&w, 48_000, 0x8000, 0));
+    try std.testing.expectError(error.InvalidWavFormat, writeWavHeader(&w, std.math.maxInt(u32), 2, 0));
 }

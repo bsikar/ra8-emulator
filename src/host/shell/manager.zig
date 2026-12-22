@@ -132,9 +132,14 @@ pub const Manager = struct {
     }
 
     fn resolveCwdZ(self: *const Manager, rel_cwd: []const u8, buf: *[std.fs.max_path_bytes]u8) !?[*:0]const u8 {
+        if (!pty.supported) return error.Unsupported;
         if (rel_cwd.len == 0) return if (self.root_z) |r| r.ptr else null;
-        if (std.mem.indexOf(u8, rel_cwd, "..") != null or std.fs.path.isAbsolute(rel_cwd)) {
+        if (std.mem.indexOfScalar(u8, rel_cwd, 0) != null or std.fs.path.isAbsolute(rel_cwd)) {
             return error.InvalidPath;
+        }
+        var parts = std.mem.splitAny(u8, rel_cwd, "/\\");
+        while (parts.next()) |part| {
+            if (std.mem.eql(u8, part, "..")) return error.InvalidPath;
         }
         const slice = if (self.root_z) |r|
             try std.fmt.bufPrint(buf, "{s}/{s}", .{ r, rel_cwd })
@@ -142,7 +147,23 @@ pub const Manager = struct {
             try std.fmt.bufPrint(buf, "{s}", .{rel_cwd});
         if (slice.len >= buf.len) return error.NameTooLong;
         buf[slice.len] = 0;
-        return buf[0..slice.len :0].ptr;
+        const cwd_z = buf[0..slice.len :0];
+        try confine(if (self.root_z) |r| r.ptr else ".", cwd_z);
+        return cwd_z.ptr;
+    }
+
+    /// Reject a cwd whose symlinks resolve outside `root_z`'s real path.
+    fn confine(root_z: [*:0]const u8, cwd_z: [*:0]const u8) !void {
+        var real_root: [std.fs.max_path_bytes]u8 = undefined;
+        var real_cwd: [std.fs.max_path_bytes]u8 = undefined;
+        const root = std.c.realpath(root_z, &real_root) orelse return error.InvalidPath;
+        const cwd = std.c.realpath(cwd_z, &real_cwd) orelse return error.InvalidPath;
+        const root_path = std.mem.span(root);
+        const cwd_path = std.mem.span(cwd);
+        const inside = std.mem.eql(u8, root_path, "/") or
+            (std.mem.startsWith(u8, cwd_path, root_path) and
+                (cwd_path.len == root_path.len or cwd_path[root_path.len] == '/'));
+        if (!inside) return error.InvalidPath;
     }
 };
 
@@ -194,4 +215,44 @@ test "host shell manager spawns interactive pty and streams command output on li
     }
     try std.testing.expect(saw_marker);
     try std.testing.expect(saw_exit);
+}
+
+test "shell cwd resolves inside the workspace and refuses dotdot, absolute, and symlink escapes" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "v1..v2/inner");
+    try tmp.dir.symLink(io, "/", "escape", .{ .is_directory = true });
+    const root = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(root);
+
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    var mgr = try Manager.init(std.testing.allocator, root, &env);
+    defer mgr.deinit();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+
+    const ok = (try mgr.resolveCwdZ("v1..v2/inner", &buf)).?;
+    try std.testing.expect(std.mem.endsWith(u8, std.mem.span(ok), "v1..v2/inner"));
+    try std.testing.expectError(error.InvalidPath, mgr.resolveCwdZ("../x", &buf));
+    try std.testing.expectError(error.InvalidPath, mgr.resolveCwdZ("v1..v2/../..", &buf));
+    try std.testing.expectError(error.InvalidPath, mgr.resolveCwdZ("/etc", &buf));
+    try std.testing.expectError(error.InvalidPath, mgr.resolveCwdZ("escape", &buf));
+    try std.testing.expectError(error.InvalidPath, mgr.resolveCwdZ("missing", &buf));
+}
+
+test "pty close reaps a shell that ignores SIGTERM without hanging" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var term = try pty.Pty.spawn(.{});
+    try term.writeAll("trap '' HUP TERM; echo ready\n");
+    var buf: [256]u8 = undefined;
+    var seen: usize = 0;
+    var attempts: usize = 0;
+    while (attempts < 200 and seen == 0) : (attempts += 1) {
+        seen = (term.readNonBlocking(&buf) catch null) orelse 0;
+        if (seen == 0) std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch break;
+    }
+    term.close();
+    try std.testing.expect(term.exited);
 }
