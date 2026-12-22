@@ -1,5 +1,9 @@
 ## Debugging the emulator from your IDE
 
+<p align="center">
+  <img src="diagrams/debug_ide_transports.svg" alt="GDB RSP, DAP, RA8PH2 hardware probe, and WASM32 browser transports" width="1060">
+</p>
+
 Start `ra8_emulator serve` with `--discover` enabled to publish a per-user RPC address and loopback GDB port (see [RPC_AND_SERVE.md](RPC_AND_SERVE.md) for `--listen`, `--auth-token`, and transport details). `ctl` reads that discovery file; remote RPC clients connect separately without owning the emulator process.
 
 ```sh

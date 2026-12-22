@@ -106,6 +106,17 @@ For UI firmware with widget metadata, `Options.input_script` replays scripted in
 | [docs/ide-debugging.md](docs/ide-debugging.md) | Attaching VS Code, CLion, Zed, or `gdb` to a `--discover` session |
 | [tools/README.md](tools/README.md) | Build helpers, linters, CI validation runners, smoke/conformance harnesses, and corpus goldens |
 
+### Architecture Diagrams (`docs/diagrams/`)
+
+| Diagram | Shows |
+| :--- | :--- |
+| [emulator_architecture.svg](docs/diagrams/emulator_architecture.svg) | Layered Zig modules, ADR 0004 pure-core boundary, and `ra8_host` callback injection |
+| [cpu_execution_memory.svg](docs/diagrams/cpu_execution_memory.svg) | Armv8-M & RV32IMC execution, TrustZone SAU/IDAU + PMSAv8 MPU, `MemoryMap`, and peripheral fabric |
+| [session_history_rewind.svg](docs/diagrams/session_history_rewind.svg) | Session deltas/checkpoints, `host/history/` pack & branch store, and deterministic rewind/fork |
+| [cosim_timing_peripherals.svg](docs/diagrams/cosim_timing_peripherals.svg) | Dual-core scheduler, `CycleEngine` timing model, ESP32-C6 co-sim, and virtual device bridges |
+| [virtual_lab_rpc.svg](docs/diagrams/virtual_lab_rpc.svg) | `serve` transports, `--auth-token` / non-loopback gates, 1-Controller + N-Observer mux, and Virtual Lab |
+| [debug_ide_transports.svg](docs/diagrams/debug_ide_transports.svg) | GDB RSP, DAP, `RA8PH2` probe-agent / J-Link HIL, and `wasm32` browser runtime |
+
 ## Checks and linting
 
 ```sh

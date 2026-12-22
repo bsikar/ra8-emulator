@@ -2,6 +2,10 @@
 
 This document covers the optional Cortex-M85 timing engine (`src/chip/core/timing/`), the standalone ESP32-C6 RISC-V RV32IMC co-processor core and dual-ISA co-simulation scheduler (`src/chip/core/riscv/`), and the multi-architecture GDB Remote Serial Protocol helper (`src/interfaces/gdb/rsp/multi_arch.zig`).
 
+<p align="center">
+  <img src="diagrams/cpu_execution_memory.svg" alt="CPU execution pipeline, TrustZone SAU/IDAU and PMSAv8 MPU gating, MemoryMap, and peripheral fabric" width="1060">
+</p>
+
 ---
 
 ## 1. Cortex-M85 Optional Cycle-Accurate Timing Mode
@@ -98,6 +102,10 @@ Measured output from `calibration.runSuite(Profile.ra8d2_480mhz)`:
 > Every live measured EK-RA8D2 benchmark meets the `<= 10%` error target (worst case `3.2%`). Raw UART capture header: `DWT_CAL_BEGIN|cpu_hz=1000000000|pclka_hz=125000000|ccr=459281|itcmcr=0|dtcmcr=0` ... `DWT_CAL_END PASS`.
 
 ---
+
+<p align="center">
+  <img src="diagrams/cosim_timing_peripherals.svg" alt="Dual-core cycle-budgeted scheduling, cycle-accurate timing engine, ESP32-C6 co-simulation, and virtual peripheral bridges" width="1060">
+</p>
 
 ## 2. Standalone RISC-V RV32IMC Core & ESP32-C6 Co-Simulation
 

@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 568" width="1060" role="img" aria-label="Debugger, IDE, hardware probe, and WASM browser transports. Left column lists external debuggers and runtimes: GDB clients (VS Code cortex-debug, CLion, Zed, gdb-multiarch), DAP clients, remote hardware probe-host setups with SEGGER J-Link and bench custodian, and browser tabs running ra8_emulator.wasm. Center column shows the four interface adapters in src/interfaces/: ra8_gdb RSP server with multi-core and multi-ISA XML support, ra8_dap TCP attach/launch server with DWARF inspection and reverse stepping, probe_ctl and probe_agent with RA8PH2 mutual HMAC-SHA256 framing and signed lease tokens, and the wasm32-freestanding C-ABI runtime with shared linear-memory framebuffer and SPSC PCM audio ring. Right column shows the shared ra8_session / DWARF core and physical HIL bench targets.">
+  <defs>
+    <marker id="aInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1b1f24"/>
+    </marker>
+    <marker id="aAcc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0969da"/>
+    </marker>
+    <marker id="aWarm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/>
+    </marker>
+    <marker id="aGrn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+    <marker id="aVnr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8250df"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1060" height="568" fill="#fdfdfb"/>
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
+    <text x="24" y="32" fill="#1b1f24" font-size="14" font-weight="bold">Debug, IDE, hardware-probe, and WASM browser transports</text>
+
+    <rect x="20" y="54" width="232" height="106" rx="6" fill="none" stroke="#1a7f37" stroke-width="1.3"/>
+    <text x="136" y="75" text-anchor="middle" fill="#1a7f37" font-size="10" font-weight="bold">GDB Clients &amp; IDEs</text>
+    <text x="136" y="94" text-anchor="middle" fill="#57606a" font-size="9">VS Code (cortex-debug)</text>
+    <text x="136" y="110" text-anchor="middle" fill="#57606a" font-size="9">CLion, Zed, gdb-multiarch</text>
+    <text x="136" y="126" text-anchor="middle" fill="#57606a" font-size="9">ctl gdb-address discovery</text>
+    <text x="136" y="142" text-anchor="middle" fill="#57606a" font-size="9">extended-remote 127.0.0.1</text>
+
+    <rect x="20" y="178" width="232" height="106" rx="6" fill="none" stroke="#0969da" stroke-width="1.3"/>
+    <text x="136" y="199" text-anchor="middle" fill="#0969da" font-size="10" font-weight="bold">DAP IDE Clients</text>
+    <text x="136" y="218" text-anchor="middle" fill="#57606a" font-size="9">Content-Length JSON framing</text>
+    <text x="136" y="234" text-anchor="middle" fill="#57606a" font-size="9">Attach (ELF given) or</text>
+    <text x="136" y="250" text-anchor="middle" fill="#57606a" font-size="9">Launch (client supplies ELF)</text>
+    <text x="136" y="266" text-anchor="middle" fill="#57606a" font-size="9">Verified project receipts</text>
+
+    <rect x="20" y="302" width="232" height="114" rx="6" fill="none" stroke="#bc4c00" stroke-width="1.3"/>
+    <text x="136" y="323" text-anchor="middle" fill="#bc4c00" font-size="10" font-weight="bold">CLI &amp; Remote IDE Targets</text>
+    <text x="136" y="342" text-anchor="middle" fill="#57606a" font-size="9">ra8_emulator ctl targets</text>
+    <text x="136" y="358" text-anchor="middle" fill="#57606a" font-size="9">ra8_emulator serve --targets</text>
+    <text x="136" y="374" text-anchor="middle" fill="#57606a" font-size="9">Flash, reset, halt, step, UART</text>
+    <text x="136" y="390" text-anchor="middle" fill="#57606a" font-size="9">Emulate-then-flash parity</text>
+
+    <rect x="20" y="434" width="232" height="112" rx="6" fill="none" stroke="#8250df" stroke-width="1.3"/>
+    <text x="136" y="455" text-anchor="middle" fill="#8250df" font-size="10" font-weight="bold">Browser Standalone (pwa)</text>
+    <text x="136" y="474" text-anchor="middle" fill="#57606a" font-size="9">In-browser Web Worker</text>
+    <text x="136" y="490" text-anchor="middle" fill="#57606a" font-size="9">No native daemon required</text>
+    <text x="136" y="506" text-anchor="middle" fill="#57606a" font-size="9">Canvas LCD + AudioWorklet</text>
+    <text x="136" y="522" text-anchor="middle" fill="#57606a" font-size="9">Same binary RPC messages</text>
+
+    <rect x="330" y="54" width="388" height="106" rx="6" fill="none" stroke="#1a7f37" stroke-width="1.4"/>
+    <text x="524" y="75" text-anchor="middle" fill="#1a7f37" font-size="10" font-weight="bold">GDB RSP Adapter (src/interfaces/gdb/rsp/)</text>
+    <text x="524" y="94" text-anchor="middle" fill="#57606a" font-size="9">--gdb PORT or serve --discover (rpc/host_gdb.zig)</text>
+    <text x="524" y="110" text-anchor="middle" fill="#57606a" font-size="9">Each core is a GDB thread; multi_arch.zig (ARM + RV32)</text>
+    <text x="524" y="126" text-anchor="middle" fill="#57606a" font-size="9">monitor reset halt / reload; pumped alongside RPC</text>
+    <text x="524" y="142" text-anchor="middle" fill="#57606a" font-size="9">Loopback TCP only (127.0.0.1); 1 active client at a time</text>
+
+    <rect x="330" y="178" width="388" height="106" rx="6" fill="none" stroke="#0969da" stroke-width="1.4"/>
+    <text x="524" y="199" text-anchor="middle" fill="#0969da" font-size="10" font-weight="bold">DAP Adapter (src/interfaces/dap/)</text>
+    <text x="524" y="218" text-anchor="middle" fill="#57606a" font-size="9">ra8_emulator dap PORT [ELF] (loopback TCP)</text>
+    <text x="524" y="234" text-anchor="middle" fill="#57606a" font-size="9">framing.zig, protocol.zig, adapter.zig, points.zig</text>
+    <text x="524" y="250" text-anchor="middle" fill="#57606a" font-size="9">inspection.zig (DWARF stack, registers, frame locals)</text>
+    <text x="524" y="266" text-anchor="middle" fill="#57606a" font-size="9">reverse.zig (stepBack / reverseContinue)</text>
+
+    <rect x="330" y="302" width="388" height="114" rx="6" fill="none" stroke="#bc4c00" stroke-width="1.4" stroke-dasharray="6 3"/>
+    <text x="524" y="323" text-anchor="middle" fill="#bc4c00" font-size="10" font-weight="bold">Probe &amp; Custodian Bridge (probe_agent, probe_host/)</text>
+    <text x="524" y="342" text-anchor="middle" fill="#57606a" font-size="9">probe_ctl.zig &lt;-&gt; probe_agent.zig / probe_dispatch.zig</text>
+    <text x="524" y="358" text-anchor="middle" fill="#57606a" font-size="9">RA8PH2 mutual HMAC-SHA256 handshake (--secret-file)</text>
+    <text x="524" y="374" text-anchor="middle" fill="#57606a" font-size="9">Per-frame signed wire (SEQ MAC JSON) + chunked ELF stage</text>
+    <text x="524" y="390" text-anchor="middle" fill="#57606a" font-size="9">lease_token.zig monotonic fencing + custodian heartbeats</text>
+
+    <rect x="330" y="434" width="388" height="112" rx="6" fill="none" stroke="#8250df" stroke-width="1.4"/>
+    <text x="524" y="455" text-anchor="middle" fill="#8250df" font-size="10" font-weight="bold">WASM32 Runtime (src/interfaces/wasm/)</text>
+    <text x="524" y="474" text-anchor="middle" fill="#57606a" font-size="9">entry.zig + abi.zig + runtime.zig (wasm32-freestanding)</text>
+    <text x="524" y="490" text-anchor="middle" fill="#57606a" font-size="9">rpc_handlers.zig + proto.zig over linear-memory staging</text>
+    <text x="524" y="506" text-anchor="middle" fill="#57606a" font-size="9">32B shared FB header (ra8_wasm_fb_header_ptr)</text>
+    <text x="524" y="522" text-anchor="middle" fill="#57606a" font-size="9">Lock-free SPSC PCM ring (ra8_wasm_audio_header_ptr)</text>
+
+    <line x1="254" y1="107" x2="328" y2="107" stroke="#1a7f37" stroke-width="1.3" marker-start="url(#aGrn)" marker-end="url(#aGrn)"/>
+    <text x="291" y="98" text-anchor="middle" fill="#1a7f37" font-size="9">RSP/TCP</text>
+
+    <line x1="254" y1="231" x2="328" y2="231" stroke="#0969da" stroke-width="1.3" marker-start="url(#aAcc)" marker-end="url(#aAcc)"/>
+    <text x="291" y="222" text-anchor="middle" fill="#0969da" font-size="9">DAP/TCP</text>
+
+    <line x1="254" y1="359" x2="328" y2="359" stroke="#bc4c00" stroke-width="1.3" marker-start="url(#aWarm)" marker-end="url(#aWarm)"/>
+    <text x="291" y="350" text-anchor="middle" fill="#bc4c00" font-size="9">RPC/CLI</text>
+
+    <line x1="254" y1="490" x2="328" y2="490" stroke="#8250df" stroke-width="1.3" marker-start="url(#aVnr)" marker-end="url(#aVnr)"/>
+    <text x="291" y="481" text-anchor="middle" fill="#8250df" font-size="9">C-ABI</text>
+
+    <rect x="794" y="54" width="246" height="230" rx="8" fill="none" stroke="#1a7f37" stroke-width="1.4"/>
+    <text x="917" y="76" text-anchor="middle" fill="#1a7f37" font-size="11" font-weight="bold">Emulated Session</text>
+    <text x="917" y="96" text-anchor="middle" fill="#57606a" font-size="9">src/session/ + src/chip/</text>
+    <rect x="810" y="110" width="214" height="72" rx="5" fill="none" stroke="#1a7f37" stroke-width="1"/>
+    <text x="917" y="130" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Debug &amp; DWARF Core</text>
+    <text x="917" y="147" text-anchor="middle" fill="#57606a" font-size="9">Breakpoints, watchpoints</text>
+    <text x="917" y="162" text-anchor="middle" fill="#57606a" font-size="9">Symbols, unwind, locals</text>
+    <rect x="810" y="196" width="214" height="72" rx="5" fill="none" stroke="#1a7f37" stroke-width="1"/>
+    <text x="917" y="216" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">History &amp; Reverse Run</text>
+    <text x="917" y="233" text-anchor="middle" fill="#57606a" font-size="9">Dual-core checkpoints</text>
+    <text x="917" y="248" text-anchor="middle" fill="#57606a" font-size="9">Deterministic seek/rcont</text>
+
+    <rect x="794" y="302" width="246" height="114" rx="8" fill="none" stroke="#bc4c00" stroke-width="1.4"/>
+    <text x="917" y="324" text-anchor="middle" fill="#bc4c00" font-size="11" font-weight="bold">Physical HIL Bench</text>
+    <text x="917" y="344" text-anchor="middle" fill="#57606a" font-size="9">src/host/jlink/ (USB serial)</text>
+    <text x="917" y="360" text-anchor="middle" fill="#57606a" font-size="9">EK-RA8D2 / FPB-RA8E1 / RA4T1</text>
+    <text x="917" y="376" text-anchor="middle" fill="#57606a" font-size="9">Verified ELF window + CDC UART</text>
+    <text x="917" y="392" text-anchor="middle" fill="#57606a" font-size="9">Custodian exclusive leases</text>
+
+    <rect x="794" y="434" width="246" height="112" rx="8" fill="none" stroke="#8250df" stroke-width="1.4"/>
+    <text x="917" y="456" text-anchor="middle" fill="#8250df" font-size="11" font-weight="bold">In-Browser Core</text>
+    <text x="917" y="476" text-anchor="middle" fill="#57606a" font-size="9">Same pure ra8_session +</text>
+    <text x="917" y="492" text-anchor="middle" fill="#57606a" font-size="9">ra8_board + ra8_chip</text>
+    <text x="917" y="508" text-anchor="middle" fill="#57606a" font-size="9">(zero ra8_host / OS calls;</text>
+    <text x="917" y="524" text-anchor="middle" fill="#57606a" font-size="9">ADR 0004 pure simulation)</text>
+
+    <line x1="720" y1="107" x2="792" y2="107" stroke="#1a7f37" stroke-width="1.3" marker-start="url(#aGrn)" marker-end="url(#aGrn)"/>
+    <text x="756" y="98" text-anchor="middle" fill="#1a7f37" font-size="9">session</text>
+
+    <line x1="720" y1="231" x2="792" y2="231" stroke="#0969da" stroke-width="1.3" marker-start="url(#aAcc)" marker-end="url(#aAcc)"/>
+    <text x="756" y="222" text-anchor="middle" fill="#0969da" font-size="9">session</text>
+
+    <line x1="720" y1="359" x2="792" y2="359" stroke="#bc4c00" stroke-width="1.3" marker-start="url(#aWarm)" marker-end="url(#aWarm)"/>
+    <text x="756" y="350" text-anchor="middle" fill="#bc4c00" font-size="9">RA8PH2</text>
+
+    <line x1="720" y1="490" x2="792" y2="490" stroke="#8250df" stroke-width="1.3" marker-start="url(#aVnr)" marker-end="url(#aVnr)"/>
+    <text x="756" y="481" text-anchor="middle" fill="#8250df" font-size="9">wasm32</text>
+  </g>
+</svg>

@@ -11,6 +11,12 @@ SPDX-License-Identifier: MIT
 
 As declared in [AGENTS.md](../AGENTS.md) and enforced by `tools/modules_build.zig`, `ra8_host` imports only `std` (plus OS bindings via `std.posix` / `win32.zig`). Core simulation libraries never import it; outer adapters ([RPC_AND_SERVE.md](RPC_AND_SERVE.md), `ra8_gdb`, `ra8_usbip`) and `cli_app` inject host-backed callbacks into `ra8_session` and `ra8_components`.
 
+## Persistent Time-Travel & Rewind Store
+
+<p align="center">
+  <img src="diagrams/session_history_rewind.svg" alt="Session snapshots, host persistent pack/branch history store, and deterministic rewind architecture" width="1060">
+</p>
+
 ## Subsystem Inventory
 
 | Path | Responsibility |

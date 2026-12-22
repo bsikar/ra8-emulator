@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 568" width="1060" role="img" aria-label="Dual-core cycle-budgeted scheduling, optional Cortex-M85 cycle-accurate timing engine, ESP32-C6 dual-ISA co-simulation, and virtual peripheral bridges. Top-left shows the lock-step scheduler and sleep/clock pacing across CPU0 and CPU1. Top-right shows the optional CycleEngine with L1 I/D cache tag models, AXI memory-region wait states, dual-issue pipeline and 64-entry branch history table feeding DWT CYCCNT. Bottom-left shows the ESP32-C6 RV32IMC co-simulation scheduler bridged to ARM SPI and network replay tapes. Bottom-right shows off-chip virtual peripheral bridges including SPI/UART/I2C/CAN-FD/BLE/Ethernet Virtual Lab fabrics, USB/IP export, camera capture, GLCDC display/touch, SDHI media, and fault/hot-plug schedules.">
+  <defs>
+    <marker id="aInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1b1f24"/>
+    </marker>
+    <marker id="aAcc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0969da"/>
+    </marker>
+    <marker id="aWarm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/>
+    </marker>
+    <marker id="aGrn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+    <marker id="aVnr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8250df"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1060" height="568" fill="#fdfdfb"/>
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
+    <text x="24" y="32" fill="#1b1f24" font-size="14" font-weight="bold">Co-simulation, cycle-accurate timing, and virtual peripheral bridges</text>
+
+    <rect x="20" y="50" width="490" height="218" rx="8" fill="none" stroke="#1b1f24" stroke-width="1.4"/>
+    <text x="36" y="72" fill="#1b1f24" font-size="11" font-weight="bold">Dual-Core Tick Scheduler &amp; Pacing (core/scheduler/)</text>
+
+    <rect x="36" y="86" width="218" height="76" rx="5" fill="none" stroke="#1b1f24" stroke-width="1"/>
+    <text x="145" y="106" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">CPU0 &amp; CPU1 Lock-Step</text>
+    <text x="145" y="123" text-anchor="middle" fill="#57606a" font-size="9">scheduler.zig + stretch.zig</text>
+    <text x="145" y="138" text-anchor="middle" fill="#57606a" font-size="9">position.zig clock-ratio grid</text>
+    <text x="145" y="152" text-anchor="middle" fill="#57606a" font-size="9">Deterministic IPC &amp; SysTick</text>
+
+    <rect x="272" y="86" width="222" height="76" rx="5" fill="none" stroke="#1a7f37" stroke-width="1"/>
+    <text x="383" y="106" text-anchor="middle" fill="#1a7f37" font-size="10" font-weight="bold">Sleep &amp; Speed Pacing</text>
+    <text x="383" y="123" text-anchor="middle" fill="#57606a" font-size="9">sleep_pace.zig (WFI fast-fwd)</text>
+    <text x="383" y="138" text-anchor="middle" fill="#57606a" font-size="9">rate.zig + cadence.zig</text>
+    <text x="383" y="152" text-anchor="middle" fill="#57606a" font-size="9">session/run/ (--speed, soak)</text>
+
+    <rect x="36" y="176" width="458" height="76" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="265" y="196" text-anchor="middle" fill="#0969da" font-size="10" font-weight="bold">Multi-Board Cluster Timeline (session/lab/cluster.zig)</text>
+    <text x="265" y="214" text-anchor="middle" fill="#57606a" font-size="9">--quantum-us (default 10 us = 1000 insns/board @ 100 MIPS)</text>
+    <text x="265" y="230" text-anchor="middle" fill="#57606a" font-size="9">Advances all nodes in lock-step; pumps virtual media &amp; impairment</text>
+
+    <line x1="510" y1="158" x2="546" y2="158" stroke="#0969da" stroke-width="1.3" marker-end="url(#aAcc)"/>
+    <text x="528" y="148" text-anchor="middle" fill="#0969da" font-size="9">retire</text>
+
+    <rect x="548" y="50" width="492" height="218" rx="8" fill="none" stroke="#0969da" stroke-width="1.4"/>
+    <text x="564" y="72" fill="#0969da" font-size="11" font-weight="bold">Optional Cycle-Accurate Timing (src/chip/core/timing/)</text>
+
+    <rect x="564" y="86" width="222" height="76" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="675" y="106" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">L1 Cache Tag Model</text>
+    <text x="675" y="123" text-anchor="middle" fill="#57606a" font-size="9">cache_model.zig (32B lines)</text>
+    <text x="675" y="138" text-anchor="middle" fill="#57606a" font-size="9">16 KiB 2-way I$ / 4-way D$</text>
+    <text x="675" y="152" text-anchor="middle" fill="#57606a" font-size="9">SCB CCR.IC/DC + maintenance</text>
+
+    <line x1="786" y1="124" x2="806" y2="124" stroke="#0969da" stroke-width="1.2" marker-end="url(#aAcc)"/>
+
+    <rect x="808" y="86" width="216" height="76" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="916" y="106" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">AXI Wait-State Model</text>
+    <text x="916" y="123" text-anchor="middle" fill="#57606a" font-size="9">wait_state.zig (64-bit AXI)</text>
+    <text x="916" y="138" text-anchor="middle" fill="#57606a" font-size="9">ITCM 0, SRAM 1, MRAM 5/2</text>
+    <text x="916" y="152" text-anchor="middle" fill="#57606a" font-size="9">SDRAM 10/2, OSPI XIP 18/3</text>
+
+    <rect x="564" y="176" width="460" height="76" rx="5" fill="none" stroke="#1a7f37" stroke-width="1.1"/>
+    <text x="794" y="196" text-anchor="middle" fill="#1a7f37" font-size="10" font-weight="bold">Dual-Issue Pipeline &amp; DWT CYCCNT (pipeline.zig, timing.zig)</text>
+    <text x="794" y="214" text-anchor="middle" fill="#57606a" font-size="9">Default initIdeal() = 1 cyc/instr; initAccurate() adds dual-issue,</text>
+    <text x="794" y="230" text-anchor="middle" fill="#57606a" font-size="9">load-use stalls, 64-entry BHT, and calibration.zig suite</text>
+
+    <line x1="265" y1="268" x2="265" y2="306" stroke="#bc4c00" stroke-width="1.3" marker-start="url(#aWarm)" marker-end="url(#aWarm)"/>
+    <text x="172" y="291" text-anchor="middle" fill="#bc4c00" font-size="9">SPI / dual-ISA step</text>
+
+    <line x1="794" y1="268" x2="794" y2="306" stroke="#1a7f37" stroke-width="1.3" marker-start="url(#aGrn)" marker-end="url(#aGrn)"/>
+    <text x="890" y="291" text-anchor="middle" fill="#1a7f37" font-size="9">virtual time &amp; bus taps</text>
+
+    <rect x="20" y="308" width="490" height="240" rx="8" fill="none" stroke="#bc4c00" stroke-width="1.4"/>
+    <text x="36" y="330" fill="#bc4c00" font-size="11" font-weight="bold">ESP32-C6 Dual-ISA Co-Simulation (src/chip/core/riscv/)</text>
+
+    <rect x="36" y="344" width="458" height="86" rx="5" fill="none" stroke="#bc4c00" stroke-width="1.1"/>
+    <text x="265" y="364" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Dual-ISA Scheduler (cosim.zig + esp32c6.zig)</text>
+    <text x="265" y="382" text-anchor="middle" fill="#57606a" font-size="9">Interleaves Cortex-M85 and RV32IMC (160 MHz) quanta</text>
+    <text x="265" y="398" text-anchor="middle" fill="#57606a" font-size="9">SPI peripheral handshake &amp; GPIO data-ready signaling</text>
+    <text x="265" y="414" text-anchor="middle" fill="#57606a" font-size="9">Multi-arch GDB RSP thread view (gdb/rsp/multi_arch.zig)</text>
+
+    <rect x="36" y="446" width="458" height="86" rx="5" fill="none" stroke="#8250df" stroke-width="1.1" stroke-dasharray="6 3"/>
+    <text x="265" y="466" text-anchor="middle" fill="#8250df" font-size="10" font-weight="bold">Host Network &amp; Tape Bridges (ra8_host)</text>
+    <text x="265" y="484" text-anchor="middle" fill="#57606a" font-size="9">Nonblocking C6 host sockets (src/host/sock/sock.zig)</text>
+    <text x="265" y="500" text-anchor="middle" fill="#57606a" font-size="9">Deterministic --net-record / --net-replay (tape_dir.zig)</text>
+    <text x="265" y="516" text-anchor="middle" fill="#57606a" font-size="9">Zero host sockets inside src/chip/ or src/session/</text>
+
+    <rect x="548" y="308" width="492" height="240" rx="8" fill="none" stroke="#1a7f37" stroke-width="1.4"/>
+    <text x="564" y="330" fill="#1a7f37" font-size="11" font-weight="bold">Virtual Device &amp; Off-Chip Bridges (components/, lab/, interfaces/)</text>
+
+    <rect x="564" y="344" width="224" height="86" rx="5" fill="none" stroke="#1a7f37" stroke-width="1"/>
+    <text x="676" y="364" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Board Parts &amp; Faults</text>
+    <text x="676" y="382" text-anchor="middle" fill="#57606a" font-size="9">GLCDC display + GT911 touch</text>
+    <text x="676" y="398" text-anchor="middle" fill="#57606a" font-size="9">SDHI / OSPI / MAX17048</text>
+    <text x="676" y="414" text-anchor="middle" fill="#57606a" font-size="9">--fault / --faults hot-plug</text>
+
+    <rect x="802" y="344" width="222" height="86" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="913" y="364" text-anchor="middle" fill="#0969da" font-size="10" font-weight="bold">Virtual Lab Fabrics</text>
+    <text x="913" y="382" text-anchor="middle" fill="#57606a" font-size="9">eth-switch / canfd / ble</text>
+    <text x="913" y="398" text-anchor="middle" fill="#57606a" font-size="9">UART crossover + impairment</text>
+    <text x="913" y="414" text-anchor="middle" fill="#57606a" font-size="9">PCAP-NG, VCD, Sigrok, WAV</text>
+
+    <rect x="564" y="446" width="224" height="86" rx="5" fill="none" stroke="#bc4c00" stroke-width="1"/>
+    <text x="676" y="466" text-anchor="middle" fill="#bc4c00" font-size="10" font-weight="bold">USB/IP Export (ra8_usbip)</text>
+    <text x="676" y="484" text-anchor="middle" fill="#57606a" font-size="9">--usbip PORT loopback server</text>
+    <text x="676" y="500" text-anchor="middle" fill="#57606a" font-size="9">FS CDC-ACM &amp; vendor bulk</text>
+    <text x="676" y="516" text-anchor="middle" fill="#57606a" font-size="9">tools/usbip_attach.zig</text>
+
+    <rect x="802" y="446" width="222" height="86" rx="5" fill="none" stroke="#8250df" stroke-width="1"/>
+    <text x="913" y="466" text-anchor="middle" fill="#8250df" font-size="10" font-weight="bold">Camera &amp; Media Sources</text>
+    <text x="913" y="484" text-anchor="middle" fill="#57606a" font-size="9">V4L2 / MediaFound / AVF</text>
+    <text x="913" y="500" text-anchor="middle" fill="#57606a" font-size="9">Pipe, Y4M, PNG/BMP/PPM</text>
+    <text x="913" y="516" text-anchor="middle" fill="#57606a" font-size="9">--allow-webcam privacy gate</text>
+  </g>
+</svg>
