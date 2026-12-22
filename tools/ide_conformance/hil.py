@@ -11,17 +11,11 @@ import threading
 import gdb_debug
 import parity
 from rpc_client import IdeClient
+from target_specs import ALLOWED_SERIALS, BOARDS, select_target as _sel, write_targets as _write_target_rows
 import workspace_setup
 
 ROOT = Path(__file__).resolve().parents[2]
-ALLOWED_SERIALS = ("001083322193", "001088957027")
 FORBIDDEN_COM_PORTS = {"COM1", "COM3", "COM9"}
-
-
-def _sel(entry):
-    t = entry["target"]
-    return dict(host_id=t["host_id"], probe_id=t["probe_id"], board_id=t["board_id"],
-                generation=entry["generation"], disambiguation=t.get("disambiguation", ""))
 
 
 def _find(entries, board_id, serial):
@@ -32,29 +26,17 @@ def _find(entries, board_id, serial):
 
 
 def _write_targets(path: Path, jlink: Path, scratch: Path, host_id: str):
-    items = [
-        ("jlink-ra8e1", "fpb-ra8e1", "001083322193", "FPB-RA8E1", "Cortex-M85 r0p2"),
-        ("jlink-ra4t1", "fpb-ra4t1", "001088957027", "FPB-RA4T1", "Cortex-M33 r0p4"),
-    ]
-    rows = [dict(
-        kind="jlink", program=str(jlink), scratch=str(scratch), use_board_profile=True,
-        target=dict(managed=False, host_id=host_id, probe_id=pid, board_id=bid, probe_serial=sn,
-                    vendor="Renesas", model=mdl, cores=core, transport="jlink-usb"),
-    ) for pid, bid, sn, mdl, core in items]
-    path.write_text(json.dumps(rows, indent=2), encoding="utf8")
+    _write_target_rows(
+        path, "jlink", host_id, boards=BOARDS,
+        program=str(jlink), scratch=str(scratch), use_board_profile=True,
+    )
 
 
 def _write_remote_targets(local_path: Path, port: int, remote_secret: str, host_id: str):
-    items = [
-        ("jlink-ra8e1", "fpb-ra8e1", "001083322193", "FPB-RA8E1", "Cortex-M85 r0p2"),
-        ("jlink-ra4t1", "fpb-ra4t1", "001088957027", "FPB-RA4T1", "Cortex-M33 r0p4"),
-    ]
-    rows = [dict(
-        kind="agent", host="127.0.0.1", port=port, secret_file=remote_secret,
-        target=dict(managed=False, host_id=host_id, probe_id=pid, board_id=bid, probe_serial=sn,
-                    vendor="Renesas", model=mdl, cores=core, transport="jlink-usb"),
-    ) for pid, bid, sn, mdl, core in items]
-    local_path.write_text(json.dumps(rows, indent=2), encoding="utf8")
+    _write_target_rows(
+        local_path, "agent", host_id, boards=BOARDS,
+        host="127.0.0.1", port=port, secret_file=remote_secret,
+    )
 
 
 class _SshTunnel:

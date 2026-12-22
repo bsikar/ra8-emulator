@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import struct
+import sys
 import threading
 
 KNOWN_BANNER = (
@@ -225,8 +226,9 @@ class SimProbeAgent:
                 elif op == "perform":
                     send_reply(dict(ok=True, chunk=True, stream=req["action"]))
                     send_reply(self._perform(req, token))
-        except Exception:
-            pass
+        except (OSError, ValueError, KeyError, TypeError) as err:
+            if not self.done.is_set():
+                self._log_peer_error(err)
         finally:
             with self.lock:
                 for k, v in list(self.reserved_by.items()):
@@ -236,6 +238,28 @@ class SimProbeAgent:
                 conn.close()
             except OSError:
                 pass
+
+    def _log_peer_error(self, err: Exception):
+        event = dict(
+            type="sim_agent_peer_error",
+            host_id=self.host_id,
+            error_type=type(err).__name__,
+            errno=getattr(err, "errno", None),
+        )
+        if isinstance(err, OSError) and err.strerror:
+            event["detail"] = err.strerror
+        elif isinstance(err, KeyError) and err.args:
+            event["missing_key"] = str(err.args[0])
+        elif isinstance(err, ValueError) and str(err) == "line exceeds limit":
+            event["detail"] = "line exceeds limit"
+        if self.trace is not None:
+            try:
+                with self.lock:
+                    self.trace(event)
+                return
+            except (OSError, ValueError):
+                pass
+        sys.stderr.write(f"sim_agent[{self.host_id}]: peer error {event['error_type']}\n")
 
     def _snapshots(self):
         with self.lock:

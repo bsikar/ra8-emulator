@@ -16,7 +16,11 @@ SPDX-License-Identifier: MIT
 
 Runs real, unmodified firmware `.elf` images on emulated Cortex-M85, Cortex-M55, and Cortex-M33 cores over modelled Renesas RA8, RA4T1, and Himax HX6538 peripheral spaces. Supports dual-core **EK-RA8D2** (`ra8d2`, default), **RA8P1** (`ra8p1`, with Ethos-U55 NPU), and **Grove Vision AI V2** (`hx6538`, dual Cortex-M55), single-core **FPB-RA8E1** (`ra8e1`, Cortex-M85) and **FPB-RA4T1** (`ra4t1`, Cortex-M33), plus standalone generic `cortex-m85`, `cortex-m55`, and `cortex-m33` targets.
 
-It is three things in one repository: a headless CLI emulator, a **time-travel debugger** (persistent dual-core record, rewind, seek, branch, GDB/DAP), and an embeddable Zig library (`@import("ra8")`). The execution engine, CPU cores, disassembler, and RPC/GDB/DAP servers are written in Zig.
+It is three things in one repository: a headless CLI emulator, a **time-travel debugger** (persistent dual-core record, rewind, seek, branch, GDB/DAP), and an embeddable Zig library (`@import("ra8")`). The execution engine, CPU cores, disassembler, and RPC/GDB/DAP/WASM backends are written in Zig.
+
+<p align="center">
+  <img src="docs/diagrams/emulator_architecture.svg" alt="ra8-emulator layered architecture and ADR 0004 host boundary" width="1060">
+</p>
 
 ## Install
 
@@ -90,16 +94,38 @@ defer frame.deinit(allocator);
 
 For UI firmware with widget metadata, `Options.input_script` replays scripted input and `session.tapWidget` / `session.tapWidgetPart` dispatch touch events. Unlike the CLI (which defaults to `ra8d2`), `Options.device` defaults to `ra8p1` and `settle_window_ns` defaults to 50 ms.
 
+## Documentation
+
+| Guide | Covers |
+| :--- | :--- |
+| [AGENTS.md](AGENTS.md) | Module layout (ADR 0004), coding conventions, test batching, and gate/lint rules |
+| [docs/HOST_LAYER.md](docs/HOST_LAYER.md) | `ra8_host` (`src/host/`) OS boundary and subsystem inventory |
+| [docs/RPC_AND_SERVE.md](docs/RPC_AND_SERVE.md) | `ra8_rpc` (`src/interfaces/rpc/`), `serve` transports, Observer guard, and non-loopback `--listen` / `--auth-token` security posture |
+| [docs/VIRTUAL_LAB.md](docs/VIRTUAL_LAB.md) | Multi-board `cluster`, PCAP-NG / Wireshark, VCD / Sigrok, audio WAV/PCM, and `0x01AD`/`0x01AE` wire schemas |
+| [docs/TIMING_AND_COSIM.md](docs/TIMING_AND_COSIM.md) | Optional Cortex-M85 cycle-accurate timing engine and ESP32-C6 RV32IMC co-simulation |
+| [docs/ide-debugging.md](docs/ide-debugging.md) | Attaching VS Code, CLion, Zed, or `gdb` to a `--discover` session |
+| [tools/README.md](tools/README.md) | Build helpers, linters, CI validation runners, smoke/conformance harnesses, and corpus goldens |
+
+### Architecture Diagrams (`docs/diagrams/`)
+
+| Diagram | Shows |
+| :--- | :--- |
+| [emulator_architecture.svg](docs/diagrams/emulator_architecture.svg) | Layered Zig modules, ADR 0004 pure-core boundary, and `ra8_host` callback injection |
+| [cpu_execution_memory.svg](docs/diagrams/cpu_execution_memory.svg) | Armv8-M & RV32IMC execution, TrustZone SAU/IDAU + PMSAv8 MPU, `MemoryMap`, and peripheral fabric |
+| [session_history_rewind.svg](docs/diagrams/session_history_rewind.svg) | Session deltas/checkpoints, `host/history/` pack & branch store, and deterministic rewind/fork |
+| [cosim_timing_peripherals.svg](docs/diagrams/cosim_timing_peripherals.svg) | Dual-core scheduler, `CycleEngine` timing model, ESP32-C6 co-sim, and virtual device bridges |
+| [virtual_lab_rpc.svg](docs/diagrams/virtual_lab_rpc.svg) | `serve` transports, `--auth-token` / non-loopback gates, 1-Controller + N-Observer mux, and Virtual Lab |
+| [debug_ide_transports.svg](docs/diagrams/debug_ide_transports.svg) | GDB RSP, DAP, `RA8PH2` probe-agent / J-Link HIL, and `wasm32` browser runtime |
+
 ## Checks and linting
 
 ```sh
 zig build gate                  # formatting, file/function length, terminology
-zig build lint -j1              # Zig style, line width (120 cols), complexity
-zig build lint-test -j1         # linter regression tests (requires Python 3.12+)
+zig build lint -j1              # Zig style, line width, complexity against baseline
+zig build lint-test -j1         # linter regression tests
 ```
 
-- **Gate**: enforces `zig fmt --check`, max 400 production lines per file (stopping at the first column-0 `test` block; no top-level `pub` declarations below it), max 80 lines per function, and inclusive terminology (`tools/terms.zig`).
-- **Lint**: enforces named imports, 120-column width, and a per-function complexity cap of **branch score 15** and **nesting depth 3**.
+See [AGENTS.md](AGENTS.md) for the canonical gate/lint thresholds, baseline workflow, and batched test-runner rules, and [tools/README.md](tools/README.md) for validation scripts.
 
 ## RA8 Ecosystem
 

@@ -5,13 +5,9 @@ from pathlib import Path
 
 import fake_jlink, gdb_debug, parity, sim_agent, workspace_setup
 from rpc_client import IdeClient
+from target_specs import BOARDS, SIM_BOARDS, select_target as _sel, write_targets as _write_targets
 
 ROOT = Path(__file__).resolve().parents[2]
-BOARDS = (
-    ("jlink-ra8e1", "fpb-ra8e1", "001083322193", "FPB-RA8E1", "Cortex-M85 r0p2"),
-    ("jlink-ra4t1", "fpb-ra4t1", "001088957027", "FPB-RA4T1", "Cortex-M33 r0p4"),
-)
-SIM_BOARDS = (("sim-jlink-ra8e1",) + BOARDS[0][1:], ("sim-jlink-ra4t1",) + BOARDS[1][1:])
 
 
 def _load(name: str, rel: str):
@@ -37,20 +33,6 @@ def _host():
 
 def _sha(p: Path) -> str: return hashlib.sha256(p.read_bytes()).hexdigest()
 def _find(entries, board_id): return next(e for e in entries if e["target"]["board_id"] == board_id)
-
-
-def _sel(entry):
-    t = entry["target"]
-    return dict(host_id=t["host_id"], probe_id=t["probe_id"], board_id=t["board_id"],
-                generation=entry["generation"], disambiguation=t.get("disambiguation", ""))
-
-
-def _write_targets(path: Path, kind: str, host_id: str, boards=BOARDS, **extra):
-    rows = [dict(kind=kind, **extra, target=dict(
-        managed=False, host_id=host_id, probe_id=pid, board_id=bid, probe_serial=sn,
-        vendor="Renesas", model=mdl, cores=core, transport="jlink-usb",
-    )) for pid, bid, sn, mdl, core in boards]
-    path.write_text(json.dumps(rows, indent=2), encoding="utf8")
 
 
 def _offline_env(h, tag):

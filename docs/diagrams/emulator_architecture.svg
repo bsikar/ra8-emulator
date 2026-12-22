@@ -1,0 +1,177 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 664" width="1060" role="img" aria-label="ra8-emulator architecture diagram. On the left, four layered simulation tiers sit inside the ADR 0004 pure-core boundary: ra8_chip and ra8_snapshot (Cortex-M85, M55, M33, RV32IMC co-sim, memory/MMIO fabric, silicon peripherals), ra8_components and ra8_board (pluggable off-chip parts and ELF/board assembly), ra8_session and ra8_render (session harness, time-travel history, Virtual Lab, and encoders), and outer adapters (cli_app, ra8_rpc, ra8_gdb, ra8_dap, ra8_usbip, and wasm32). On the right, ra8_host isolates all OS interactions (sockets, PTY, camera, persistent history, workspace/build/toolchain, and J-Link/RA8PH2/custodian probes) and injects callbacks only into the outer adapters and CLI.">
+  <defs>
+    <marker id="aInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1b1f24"/>
+    </marker>
+    <marker id="aAcc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0969da"/>
+    </marker>
+    <marker id="aWarm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/>
+    </marker>
+    <marker id="aGrn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+    <marker id="aVnr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8250df"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1060" height="664" fill="#fdfdfb"/>
+
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
+    <text x="24" y="32" fill="#1b1f24" font-size="14" font-weight="bold">ra8-emulator architecture -- pure simulation core, host boundary, and interfaces</text>
+
+    <!-- ================= Left: Layered Zig modules ================= -->
+    <rect x="20" y="50" width="718" height="594" rx="8" fill="none" stroke="#1b1f24" stroke-width="1.4"/>
+    <text x="36" y="72" fill="#1b1f24" font-size="11" font-weight="bold">Simulation libraries &amp; interfaces (ADR 0004: pure core above, host adapters at bottom)</text>
+
+    <!-- Tier 1: ra8_chip + ra8_snapshot -->
+    <rect x="36" y="86" width="686" height="134" rx="6" fill="none" stroke="#1b1f24" stroke-width="1.2"/>
+    <text x="50" y="106" fill="#1b1f24" font-size="11" font-weight="bold">ra8_chip (src/chip/) + ra8_snapshot (src/snapshot/) -- std only</text>
+
+    <rect x="50" y="118" width="210" height="90" rx="5" fill="none" stroke="#1b1f24" stroke-width="1"/>
+    <text x="155" y="138" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">CPU Cores &amp; Co-Sim</text>
+    <text x="155" y="155" text-anchor="middle" fill="#57606a" font-size="9">Cortex-M85 / M55 / M33</text>
+    <text x="155" y="169" text-anchor="middle" fill="#57606a" font-size="9">RV32IMC (ESP32-C6 co-sim)</text>
+    <text x="155" y="183" text-anchor="middle" fill="#57606a" font-size="9">TrustZone / MPU / FPU / MVE</text>
+    <text x="155" y="197" text-anchor="middle" fill="#57606a" font-size="9">BlockCache + CycleEngine</text>
+
+    <rect x="274" y="118" width="210" height="90" rx="5" fill="none" stroke="#1b1f24" stroke-width="1"/>
+    <text x="379" y="138" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Memory &amp; MMIO Fabric</text>
+    <text x="379" y="155" text-anchor="middle" fill="#57606a" font-size="9">ITCM / DTCM / SRAM / MRAM</text>
+    <text x="379" y="169" text-anchor="middle" fill="#57606a" font-size="9">SDRAM / OSPI XIP / IDAU</text>
+    <text x="379" y="183" text-anchor="middle" fill="#57606a" font-size="9">Hooked writers (H1-H6)</text>
+    <text x="379" y="197" text-anchor="middle" fill="#57606a" font-size="9">Bus, DMA &amp; NVIC matrix</text>
+
+    <rect x="498" y="118" width="210" height="90" rx="5" fill="none" stroke="#1b1f24" stroke-width="1"/>
+    <text x="603" y="138" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Silicon Peripherals</text>
+    <text x="603" y="155" text-anchor="middle" fill="#57606a" font-size="9">RA8D2 / RA8P1 / RA8E1</text>
+    <text x="603" y="169" text-anchor="middle" fill="#57606a" font-size="9">RA4T1 / HX6538</text>
+    <text x="603" y="183" text-anchor="middle" fill="#57606a" font-size="9">Ethos-U55 NPU / GLCDC</text>
+    <text x="603" y="197" text-anchor="middle" fill="#57606a" font-size="9">SCI / SPI / I2C / USB / ETH</text>
+
+    <!-- Arrows Tier 2 -> Tier 1 -->
+    <line x1="210" y1="250" x2="210" y2="222" stroke="#1b1f24" stroke-width="1.2" marker-end="url(#aInk)"/>
+    <line x1="548" y1="250" x2="548" y2="222" stroke="#1b1f24" stroke-width="1.2" marker-end="url(#aInk)"/>
+    <text x="379" y="239" text-anchor="middle" fill="#57606a" font-size="9">@import("ra8_chip"), @import("ra8_snapshot")</text>
+
+    <!-- Tier 2: ra8_components + ra8_board -->
+    <rect x="36" y="250" width="686" height="108" rx="6" fill="none" stroke="#1b1f24" stroke-width="1.2"/>
+    <text x="50" y="270" fill="#1b1f24" font-size="11" font-weight="bold">ra8_components (src/components/) + ra8_board (src/board/)</text>
+
+    <rect x="50" y="282" width="322" height="64" rx="5" fill="none" stroke="#1b1f24" stroke-width="1"/>
+    <text x="211" y="302" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Pluggable Off-Chip Components</text>
+    <text x="211" y="318" text-anchor="middle" fill="#57606a" font-size="9">Displays, GT911 touch, SDHI / OSPI flash</text>
+    <text x="211" y="333" text-anchor="middle" fill="#57606a" font-size="9">MAX17048 gauge, Wi-Fi/BLE, fault &amp; plug hooks</text>
+
+    <rect x="386" y="282" width="322" height="64" rx="5" fill="none" stroke="#1b1f24" stroke-width="1"/>
+    <text x="547" y="302" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Board Assembly &amp; Image Loader</text>
+    <text x="547" y="318" text-anchor="middle" fill="#57606a" font-size="9">ELF loader, .board profiles, dual-core + TZ</text>
+    <text x="547" y="333" text-anchor="middle" fill="#57606a" font-size="9">Zero host I/O (abstract frame / byte interfaces)</text>
+
+    <!-- Arrows Tier 3 -> Tier 2 -->
+    <line x1="210" y1="388" x2="210" y2="360" stroke="#1a7f37" stroke-width="1.2" marker-end="url(#aGrn)"/>
+    <line x1="548" y1="388" x2="548" y2="360" stroke="#1a7f37" stroke-width="1.2" marker-end="url(#aGrn)"/>
+    <text x="379" y="377" text-anchor="middle" fill="#1a7f37" font-size="9">@import("ra8_board"), @import("ra8_components")</text>
+
+    <!-- Tier 3: ra8_session + ra8_render -->
+    <rect x="36" y="388" width="686" height="114" rx="6" fill="none" stroke="#1a7f37" stroke-width="1.3"/>
+    <text x="50" y="408" fill="#1a7f37" font-size="11" font-weight="bold">ra8_session (src/session/) + ra8_render (src/interfaces/render/)</text>
+
+    <rect x="50" y="420" width="210" height="70" rx="5" fill="none" stroke="#1a7f37" stroke-width="1"/>
+    <text x="155" y="440" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Session &amp; Run Policy</text>
+    <text x="155" y="457" text-anchor="middle" fill="#57606a" font-size="9">Harness API, pacing / soak</text>
+    <text x="155" y="473" text-anchor="middle" fill="#57606a" font-size="9">Breakpoints, DWARF, cov</text>
+
+    <rect x="274" y="420" width="210" height="70" rx="5" fill="none" stroke="#1a7f37" stroke-width="1"/>
+    <text x="379" y="440" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Time-Travel &amp; History</text>
+    <text x="379" y="457" text-anchor="middle" fill="#57606a" font-size="9">Checkpoints, seek, rcont</text>
+    <text x="379" y="473" text-anchor="middle" fill="#57606a" font-size="9">Branches, diff, snapshots</text>
+
+    <rect x="498" y="420" width="210" height="70" rx="5" fill="none" stroke="#1a7f37" stroke-width="1"/>
+    <text x="603" y="440" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Virtual Lab &amp; Render</text>
+    <text x="603" y="457" text-anchor="middle" fill="#57606a" font-size="9">Cluster, PCAP-NG, VCD/.sr</text>
+    <text x="603" y="473" text-anchor="middle" fill="#57606a" font-size="9">AudioRing, LCD / PNG tap</text>
+
+    <!-- Arrows Tier 4 -> Tier 3 -->
+    <line x1="155" y1="532" x2="155" y2="504" stroke="#0969da" stroke-width="1.2" marker-end="url(#aAcc)"/>
+    <line x1="379" y1="532" x2="379" y2="504" stroke="#0969da" stroke-width="1.2" marker-end="url(#aAcc)"/>
+    <line x1="603" y1="532" x2="603" y2="504" stroke="#0969da" stroke-width="1.2" marker-end="url(#aAcc)"/>
+    <text x="267" y="521" text-anchor="middle" fill="#0969da" font-size="9">@import("ra8_session")</text>
+
+    <!-- Tier 4: Outer Adapters & Entrypoints -->
+    <rect x="36" y="532" width="686" height="98" rx="6" fill="none" stroke="#0969da" stroke-width="1.3"/>
+    <text x="50" y="552" fill="#0969da" font-size="11" font-weight="bold">Outer Adapters &amp; Entrypoints (src/interfaces/)</text>
+
+    <rect x="50" y="564" width="122" height="54" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="111" y="585" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">cli_app</text>
+    <text x="111" y="603" text-anchor="middle" fill="#57606a" font-size="9">CLI / TUI / ctl</text>
+
+    <rect x="184" y="564" width="122" height="54" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="245" y="585" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">ra8_rpc</text>
+    <text x="245" y="603" text-anchor="middle" fill="#57606a" font-size="9">Binary / WS RPC</text>
+
+    <rect x="318" y="564" width="122" height="54" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="379" y="585" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">ra8_gdb</text>
+    <text x="379" y="603" text-anchor="middle" fill="#57606a" font-size="9">GDB RSP server</text>
+
+    <rect x="452" y="564" width="122" height="54" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="513" y="585" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">ra8_dap</text>
+    <text x="513" y="603" text-anchor="middle" fill="#57606a" font-size="9">DAP TCP server</text>
+
+    <rect x="586" y="564" width="122" height="54" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="647" y="585" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">usbip + wasm</text>
+    <text x="647" y="603" text-anchor="middle" fill="#57606a" font-size="9">USB/IP / wasm32</text>
+
+    <!-- ================= Corridor: ADR 0004 Boundary ================= -->
+    <line x1="769" y1="62" x2="769" y2="540" stroke="#8250df" stroke-width="1" stroke-dasharray="4 4"/>
+    <text x="769" y="290" text-anchor="middle" fill="#8250df" font-size="9">no OS</text>
+    <text x="769" y="303" text-anchor="middle" fill="#8250df" font-size="9">imports</text>
+    <text x="769" y="316" text-anchor="middle" fill="#8250df" font-size="9">in core</text>
+
+    <line x1="800" y1="588" x2="724" y2="588" stroke="#8250df" stroke-width="1.4" marker-end="url(#aVnr)"/>
+    <text x="769" y="572" text-anchor="middle" fill="#8250df" font-size="9">inject</text>
+    <text x="769" y="604" text-anchor="middle" fill="#8250df" font-size="9">hooks</text>
+
+    <!-- ================= Right: ra8_host OS boundary ================= -->
+    <rect x="800" y="50" width="240" height="594" rx="8" fill="none" stroke="#8250df" stroke-width="1.4" stroke-dasharray="6 3"/>
+    <text x="920" y="72" text-anchor="middle" fill="#8250df" font-size="11" font-weight="bold">ra8_host (src/host/)</text>
+    <text x="920" y="88" text-anchor="middle" fill="#57606a" font-size="9">std only -- sole OS layer</text>
+
+    <rect x="816" y="104" width="208" height="92" rx="5" fill="none" stroke="#8250df" stroke-width="1"/>
+    <text x="920" y="124" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Sockets, PTY &amp; Console</text>
+    <text x="920" y="142" text-anchor="middle" fill="#57606a" font-size="9">sock/ (TCP, Unix, AFD)</text>
+    <text x="920" y="157" text-anchor="middle" fill="#57606a" font-size="9">shell/ (opt-in PTY)</text>
+    <text x="920" y="172" text-anchor="middle" fill="#57606a" font-size="9">console, stops, win32</text>
+    <text x="920" y="187" text-anchor="middle" fill="#57606a" font-size="9">app_dirs, metrics</text>
+
+    <rect x="816" y="210" width="208" height="92" rx="5" fill="none" stroke="#8250df" stroke-width="1"/>
+    <text x="920" y="230" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Camera &amp; File Media</text>
+    <text x="920" y="248" text-anchor="middle" fill="#57606a" font-size="9">V4L2 / MediaFound / AVF</text>
+    <text x="920" y="263" text-anchor="middle" fill="#57606a" font-size="9">webcam/ consent gate</text>
+    <text x="920" y="278" text-anchor="middle" fill="#57606a" font-size="9">BMP / PNG / PPM / Y4M</text>
+    <text x="920" y="293" text-anchor="middle" fill="#57606a" font-size="9">disk_file, folder, tape_dir</text>
+
+    <rect x="816" y="316" width="208" height="92" rx="5" fill="none" stroke="#8250df" stroke-width="1"/>
+    <text x="920" y="336" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Persistent History</text>
+    <text x="920" y="354" text-anchor="middle" fill="#57606a" font-size="9">history/ pack_file store</text>
+    <text x="920" y="369" text-anchor="middle" fill="#57606a" font-size="9">branches, budgets, sweep</text>
+    <text x="920" y="384" text-anchor="middle" fill="#57606a" font-size="9">advisory locks &amp; leases</text>
+    <text x="920" y="399" text-anchor="middle" fill="#57606a" font-size="9">crash recovery &amp; move/</text>
+
+    <rect x="816" y="422" width="208" height="92" rx="5" fill="none" stroke="#8250df" stroke-width="1"/>
+    <text x="920" y="442" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Workspace &amp; Builds</text>
+    <text x="920" y="460" text-anchor="middle" fill="#57606a" font-size="9">rooted workspace/ (no links)</text>
+    <text x="920" y="475" text-anchor="middle" fill="#57606a" font-size="9">build/ explicit Zig runner</text>
+    <text x="920" y="490" text-anchor="middle" fill="#57606a" font-size="9">project/ SHA-256 receipts</text>
+    <text x="920" y="505" text-anchor="middle" fill="#57606a" font-size="9">toolchain/ verified cache</text>
+
+    <rect x="816" y="528" width="208" height="100" rx="5" fill="none" stroke="#bc4c00" stroke-width="1.2"/>
+    <text x="920" y="548" text-anchor="middle" fill="#bc4c00" font-size="10" font-weight="bold">Probes &amp; Custodian</text>
+    <text x="920" y="566" text-anchor="middle" fill="#57606a" font-size="9">jlink/ USB serial + UART</text>
+    <text x="920" y="581" text-anchor="middle" fill="#57606a" font-size="9">probe_host/ RA8PH2 HMAC</text>
+    <text x="920" y="596" text-anchor="middle" fill="#57606a" font-size="9">custodian/ lease fencing</text>
+    <text x="920" y="611" text-anchor="middle" fill="#57606a" font-size="9">targets &amp; board_profile</text>
+  </g>
+</svg>
