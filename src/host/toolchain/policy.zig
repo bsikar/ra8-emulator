@@ -46,7 +46,7 @@ pub const decision = .{
         "files, debug/flash tools, drivers and model inputs required for that operation " ++
         "are present and " ++
         "verified",
-    .remote = "resolve tools/cache on build host; probe tools/drivers on probe host; phone/PWA " ++
+    .remote = "resolve tools/cache on build host; probe tools/drivers on probe host; remote RPC client " ++
         "is a client and needs no compiler; physical USB access and reservation remain " ++
         "separate " ++
         "gates",

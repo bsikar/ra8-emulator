@@ -2,11 +2,11 @@
 //!
 //! `lab_logic_snapshot` (0x01AD) exports deterministic pin/bus transitions from the
 //! active `ra8_session.lab.logic.LogicRecorder` as either compact JSON (default,
-//! for Stage 2 PWA waveform rendering) or IEEE 1364 VCD text.
+//! for remote RPC waveform rendering) or IEEE 1364 VCD text.
 //!
 //! `lab_audio_poll` (0x01AE) streams interleaved signed 16-bit little-endian PCM
 //! chunks from the emulated I2S/SSIE/DAC `ra8_session.lab.audio_ring.AudioRing`
-//! using stateless `since_seq` cursors for Stage 2 PWA WebAudio playback.
+//! using stateless `since_seq` cursors for remote RPC WebAudio playback.
 const std = @import("std");
 
 const handlers = @import("handlers.zig");

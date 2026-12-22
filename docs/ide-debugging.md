@@ -2,7 +2,7 @@
 
 Start the emulator daemon with discovery enabled. It publishes a per-user
 RPC address and a loopback GDB port for its loaded session. `ctl` reads that
-file; the PWA is a separate client and does not own the emulator process.
+file; remote RPC clients connect separately and do not own the emulator process.
 The discovery listener is opt-in so independent ordinary `serve` processes
 do not compete for the same per-user socket.
 

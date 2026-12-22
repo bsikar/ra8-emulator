@@ -84,10 +84,7 @@ fn fingerprint(b: *std.Build) ![]const u8 {
 fn isIgnored(path: []const u8) bool {
     var parts = std.mem.tokenizeAny(u8, path, "/\\");
     while (parts.next()) |part| {
-        if (std.mem.eql(u8, part, "node_modules") or
-            std.mem.eql(u8, part, ".angular") or
-            std.mem.eql(u8, part, "dist") or
-            std.mem.eql(u8, part, "zig-out") or
+        if (std.mem.eql(u8, part, "zig-out") or
             std.mem.eql(u8, part, "zig-pkg")) return true;
     }
     return false;

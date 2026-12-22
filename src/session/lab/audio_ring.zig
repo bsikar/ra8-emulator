@@ -3,7 +3,7 @@
 //! Collects signed 16-bit interleaved PCM samples from emulated I2S/SSIE or
 //! 12-bit DAC peripherals with monotonic sequence indexing. Serves both:
 //! - CLI WAV dump (`writeWav`), and
-//! - Stage 2 PWA WebAudio live streaming via `lab_audio_poll` (`0x01AE`).
+//! - Remote RPC live audio streaming via `lab_audio_poll` (`0x01AE`).
 const std = @import("std");
 
 pub const default_sample_rate: u32 = 48_000;

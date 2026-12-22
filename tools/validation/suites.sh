@@ -5,9 +5,6 @@
 # Run from the repository root with Zig 0.17.0 on PATH. Phases run in order
 # and any failure stops the
 # run. Set RA8_ZIG_JOBS=-j1 to cap build parallelism on tight-memory hosts.
-# ra8-ci runners run the Zig phases (Node/Playwright are not baked into the
-# Linux VM template); set RA8_RUN_GUI_SUITES=1 to also run TypeScript SDK and
-# Angular PWA suites.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -92,30 +89,3 @@ if [ "${RA8_SKIP_VALIDATION_SELFTEST:-0}" != "1" ]; then
     bash tests/tools/validation_scripts_test.sh
 fi
 
-if [ "${RA8_RUN_GUI_SUITES:-0}" = "1" ]; then
-    phase "TypeScript SDK"
-    (
-        cd src/interfaces/gui/client
-        npm ci
-        npm run typecheck
-        npm run build
-        npm test
-        node test/adversarial.test.js
-        node test/adversarial_stress.test.mjs
-        node test/live_emulator.test.mjs
-        node test/raw_tcp_auto_detect.test.mjs
-    )
-
-    phase "Angular PWA"
-    (
-        cd src/interfaces/gui
-        npm ci
-        npm run gate
-        npm run build
-        npm test
-        npx playwright install --with-deps chromium
-        npm run test:e2e
-    )
-else
-    phase "skipping TypeScript SDK and Angular PWA (Zig-only ra8-ci scope; set RA8_RUN_GUI_SUITES=1 to enable)"
-fi

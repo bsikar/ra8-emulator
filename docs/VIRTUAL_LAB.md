@@ -136,7 +136,7 @@ Comma-separated deterministic fault profile applied to virtual fabric delivery q
 - **Single-board SSIE0 WAV capture** (`--audio-out path.wav --audio-rate 48000`): taps SSIE0 shifts directly with virtual-time silence padding on underruns.
 - **Virtual Lab PCM Ring (`AudioRing`)**: normalizes SSIE (8/16/18/20/22/24/32-bit, left- or right-justified) and 12-bit unsigned DAC codes into signed interleaved 16-bit PCM (`ring_capacity = 16_384` samples, monotonic `total_written` sequence index).
   - CLI WAV dump: `audio_out.writePcmRingWav(&ring, "audio.wav", io)` (also wired to `cluster --wav`).
-  - Live WebAudio playback: Stage 2 PWA polls `lab_audio_poll` (`0x01AE`) and feeds `Int16Array` PCM frames into an `AudioWorklet` jitter buffer.
+  - Live WebAudio playback: WebSocket RPC clients can poll `lab_audio_poll` (`0x01AE`) and feeds `Int16Array` PCM frames into an `AudioWorklet` jitter buffer.
 
 ---
 

@@ -16,11 +16,11 @@ SPDX-License-Identifier: MIT
 
 Runs real, unmodified firmware `.elf` images on emulated Cortex-M85, Cortex-M55, and Cortex-M33 cores over modelled Renesas RA8, RA4T1, and Himax HX6538 peripheral spaces. Supports dual-core **EK-RA8D2** (`ra8d2`, default), **RA8P1** (`ra8p1`, with Ethos-U55 NPU), and **Grove Vision AI V2** (`hx6538`, dual Cortex-M55), single-core **FPB-RA8E1** (`ra8e1`, Cortex-M85) and **FPB-RA4T1** (`ra4t1`, Cortex-M33), plus standalone generic `cortex-m85`, `cortex-m55`, and `cortex-m33` targets.
 
-It is three things in one repository: a headless CLI emulator, a **time-travel debugger** (persistent dual-core record, rewind, seek, branch, GDB/DAP), and an embeddable Zig library (`@import("ra8")`). The execution engine, CPU cores, and disassembler are written in Zig, and the browser workbench is an Angular 19 PWA.
+It is three things in one repository: a headless CLI emulator, a **time-travel debugger** (persistent dual-core record, rewind, seek, branch, GDB/DAP), and an embeddable Zig library (`@import("ra8")`). The execution engine, CPU cores, disassembler, and RPC/GDB/DAP servers are written in Zig.
 
 ## Install
 
-Requires **Zig 0.17.0** (plus **Node.js 22.13+** and npm for the browser workbench).
+Requires **Zig 0.17.0**.
 
 ```sh
 zig build                       # builds zig-out/bin/ra8_emulator
@@ -44,37 +44,6 @@ ra8_emulator app.elf --ms 2000 --frame-out panel.png
 Pass `--part NAME` (or `--device NAME`) to select a silicon target, board alias, or generic core, and `--board-profile PATH` to load a custom version-1 `.board` profile. The end-of-run report summarizes core activity, peripherals touched, and any mapped-but-unmodelled accesses.
 
 Runnable example images and their source live in [examples/](examples/). Build them with `make -C examples` (or `make -C examples IMAGES='gpio/blink'`).
-
-## Browser workbench
-
-The GUI is an Angular 19 app in `src/interfaces/gui/`. Run the backend RPC server and the frontend dev server in two terminals:
-
-```sh
-# Terminal 1 (repository root)
-zig build -j1
-zig-out/bin/ra8_emulator serve --listen tcp:127.0.0.1:4567
-```
-
-```sh
-# Terminal 2 (frontend)
-cd src/interfaces/gui
-npm ci
-npm start
-```
-
-Open <http://localhost:4200/connect>, enter `ws://127.0.0.1:4567`, and click **Connect**. From the debugger page, choose **Open firmware…** → **Browse Local File…**, select an ARM `.elf` (for example `examples/gpio/blink.elf`) and a board preset (**EK-RA8D2**, **EK-RA8P1**, **FPB-RA8E1**, or **FPB-RA4T1**), and click **Open**.
-
-Optional `serve` flags:
-- Pass a startup ELF (`serve --listen tcp:127.0.0.1:4567 examples/gpio/blink.elf`) to boot directly into a session.
-- Pass `--workspace /abs/path/to/project` to grant connected RPC clients read/write access to that directory (and `--build-zig /abs/path/to/zig` to enable backend builds).
-
-Frontend scripts (run from `src/interfaces/gui/`):
-
-```sh
-npm run build                 # production PWA in dist/ra8-gui/browser/
-npm test                      # unit tests
-npm run gate                  # frontend source checks
-```
 
 ## Debugger & Time Travel
 
@@ -137,6 +106,6 @@ zig build lint-test -j1         # linter regression tests (requires Python 3.12+
 | Repository | Description |
 | :--- | :--- |
 | [`bsikar/ra8-firmware`](https://github.com/bsikar/ra8-firmware) | Pure-Zig bare-metal firmware for Renesas RA MCUs (`EK-RA8D2`, `FPB-RA8E1`, `FPB-RA4T1`, `RA8P1`): register-level HAL, first-party RTOS/USB/TCP-IP/BLE/TLS stacks, EIL & HIL |
-| [`bsikar/ra8-emulator`](https://github.com/bsikar/ra8-emulator) | Cortex-M85/M55/M33 emulator & time-travel debugger in Zig (Ethos-U55 NPU, GDB/DAP, Angular PWA workbench) |
+| [`bsikar/ra8-emulator`](https://github.com/bsikar/ra8-emulator) | Cortex-M85/M55/M33 emulator & time-travel debugger in Zig (Ethos-U55 NPU, GDB/DAP, WebSocket RPC) |
 | [`bsikar/ra8-ci`](https://github.com/bsikar/ra8-ci) | Self-hosted multi-tier GitHub Actions scale-set plane (Azure, GCP Spot, Proxmox, Hyper-V), shared Zig cache, telemetry dashboard & leased HIL bench |
 | [`bsikar/ra8-hardware`](https://github.com/bsikar/ra8-hardware) | Rev 1 RA8P1 e-reader & portable/desktop audiophile DAP hardware design (KiCad schematics, PCB, math checks & `ngspice` sims) |

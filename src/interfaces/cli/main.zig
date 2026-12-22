@@ -1,5 +1,5 @@
 //! ra8_emulator: the RA8D2 board emulator's command line.
-//! The CLI and headless daemon expose the emulator independently of the PWA.
+//! The CLI and headless daemon expose the emulator independently of remote RPC clients.
 //!
 //! This file opens the ELF and hands the run to the Zig core
 //! (src/interfaces/cli/zig/main.zig). A debugger command line goes to the
