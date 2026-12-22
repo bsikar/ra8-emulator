@@ -156,13 +156,17 @@ pub fn attachNav(self: *served_setup.Served, allocator: std.mem.Allocator) !void
     }
 
     const cur = self.owner.session().currentPosition();
-    _ = nav.addFrame(cur, 0) catch {};
-    _ = nav.addIteration(cur) catch {};
+    _ = nav.addFrame(cur, 0) catch |err| warnNav("boot frame", err);
+    _ = nav.addIteration(cur) catch |err| warnNav("boot iteration", err);
     const boot_addr = symbols.addressOf(self.owner.image(), target_model.seam_symbols.reset_handler) orelse 0;
-    _ = nav.addMarkerArrival("boot", boot_addr, cur) catch {};
-    nav.setBookmark("boot", cur) catch {};
+    _ = nav.addMarkerArrival("boot", boot_addr, cur) catch |err| warnNav("boot marker", err);
+    nav.setBookmark("boot", cur) catch |err| warnNav("boot bookmark", err);
     attachMarkers(self, allocator, nav, reopened);
     attachFeed(self, allocator, nav);
+}
+
+fn warnNav(what: []const u8, err: anyerror) void {
+    std.log.warn("history: nav index {s} not set: {s}", .{ what, @errorName(err) });
 }
 
 /// The run feeds the index as it goes: every closed round is an iteration,
@@ -201,7 +205,9 @@ fn standAtFirstCheckpoint(self: *served_setup.Served) void {
         if (first == null or c.position.r < first.?.position.r) first = c;
     }
     const c = first orelse return;
-    plane.restoreBase(.{ .checkpoint = .{ .id = c.id, .object = c.object, .position = c.position } }) catch {};
+    plane.restoreBase(.{ .checkpoint = .{ .id = c.id, .object = c.object, .position = c.position } }) catch |err| {
+        std.log.warn("history: reopened session base restore failed: {s}", .{@errorName(err)});
+    };
 }
 
 /// Binds the late-marker cache to the history's index space. A reopened
@@ -221,10 +227,14 @@ fn attachMarkers(
     if (!reopened) return;
     standAtFirstCheckpoint(self);
     const end = nav_marker.historyEnd(self.owner.transport());
-    late_marker.loadInto(allocator, cache.storage(), nav_marker.cache_file, end, nav) catch {};
+    late_marker.loadInto(allocator, cache.storage(), nav_marker.cache_file, end, nav) catch |err| {
+        warnNav("late markers", err);
+    };
     const log = history_segments.readAll(allocator, cache.store) catch return;
     defer allocator.free(log);
-    self.owner.session().loadReplayInterventions(log) catch {};
+    self.owner.session().loadReplayInterventions(log) catch |err| {
+        std.log.warn("history: replay interventions not loaded: {s}", .{@errorName(err)});
+    };
 }
 
 pub fn deinitNav(self: *served_setup.Served) void {
@@ -267,7 +277,9 @@ pub fn hostHeld(context: *anyopaque) bool {
 /// Routes console keystrokes from stdin through the fork router choke point.
 pub fn routeConsoleStdin(context: *anyopaque, bytes: []const u8) void {
     const session: *session_api.Session = @ptrCast(@alignCast(context));
-    session.consoleInput(.cpu0, bytes) catch {};
+    session.consoleInput(.cpu0, bytes) catch |err| {
+        std.log.warn("history: recorded console input not replayed: {s}", .{@errorName(err)});
+    };
 }
 
 /// A different program was loaded: marks the old history detached so its

@@ -23,34 +23,180 @@ pub const Summary = struct {
     audio_samples: usize = 0,
 };
 
+/// Nominal guest time one instruction takes (100 MIPS), used to turn a lock-step
+/// quantum into a per-board instruction budget. 10 us -> 1000 instructions.
+const nominal_instruction_ns: u64 = 10;
+
 const BoardActor = struct {
     harness: ra8_session.harness.Harness,
-    instructions_per_quantum: u64 = 1000,
 
     fn driver(self: *BoardActor) lab.cluster.NodeDriver {
         return .{ .context = self, .stepFn = step };
     }
 
-    fn step(ctx: *anyopaque, _: u16, _: u64, _: u64) !void {
+    fn budgetFor(quantum_ns: u64) u64 {
+        return @max(1, quantum_ns / nominal_instruction_ns);
+    }
+
+    fn step(ctx: *anyopaque, _: u16, _: u64, quantum_ns: u64) !void {
         const self: *BoardActor = @ptrCast(@alignCast(ctx));
-        _ = self.harness.session().run(.cpu0, .{ .mode = .run, .budget = self.instructions_per_quantum }) catch |err| {
+        const session = self.harness.session();
+        session.setRunBudget(.cpu0, budgetFor(quantum_ns)) catch |err| {
+            if (err == error.CoreNotAttached) return;
+            return err;
+        };
+        // .cont begins the first quantum and resumes every later one; .run is refused once started.
+        _ = session.run(.cpu0, .cont) catch |err| {
             if (err == error.CoreNotAttached) return;
             return err;
         };
     }
 };
 
+/// Forwards fabric tap frames into the `--pcap` sink under one PCAP-NG interface.
+const PcapTap = struct {
+    sink: *wireshark.Sink,
+    iface: u32,
+
+    fn onPacket(ctx: *anyopaque, now_ns: u64, frame: []const u8) anyerror!void {
+        const self: *PcapTap = @ptrCast(@alignCast(ctx));
+        try self.sink.writePacket(self.iface, now_ns, frame);
+    }
+};
+
+fn nodeIndex(cfg: *const config.Config, name: []const u8) ?usize {
+    for (cfg.nodeSlice(), 0..) |spec, idx| {
+        if (std.mem.eql(u8, spec.name, name)) return idx;
+    }
+    return null;
+}
+
+/// Reject `--link uart:A:B` endpoints that name no `--node`, before any board boots.
+fn validateLinks(cfg: *const config.Config) !void {
+    for (cfg.linkSlice()) |link| {
+        if (link.kind != .uart_cross) continue;
+        if (nodeIndex(cfg, link.node_a) == null or nodeIndex(cfg, link.node_b) == null) {
+            return error.UnknownLinkNode;
+        }
+        if (std.mem.eql(u8, link.node_a, link.node_b)) return error.InvalidLinkSpec;
+    }
+}
+
+fn wantsLink(cfg: *const config.Config, kind: config.LinkKind) bool {
+    for (cfg.linkSlice()) |link| {
+        if (link.kind == kind) return true;
+    }
+    return false;
+}
+
+/// The fabrics, recorders, and capture sink one run wires onto its cluster. It
+/// holds pointers into itself, so it is opened in place and never moved.
+const Rig = struct {
+    eth: lab.eth_switch.EthSwitch,
+    can: lab.canfd_bus.CanFdBus,
+    ble: lab.ble_air.BleAirMedium,
+    uarts: [config.max_links]lab.uart_cross.UartCrossover = undefined,
+    uart_count: usize = 0,
+    logic_rec: lab.logic.LogicRecorder = .{},
+    audio_ring: lab.audio_ring.AudioRing,
+    pcap_sink: ?wireshark.Sink = null,
+    taps: [3]PcapTap = undefined,
+    cluster: lab.cluster.Cluster,
+
+    fn open(self: *Rig, io: std.Io, cfg: *const config.Config) !void {
+        self.* = .{
+            .eth = lab.eth_switch.EthSwitch.init(cfg.impairment_profile),
+            .can = lab.canfd_bus.CanFdBus.init(cfg.impairment_profile),
+            .ble = lab.ble_air.BleAirMedium.init(cfg.impairment_profile),
+            .audio_ring = lab.audio_ring.AudioRing.init(cfg.audio_rate_hz, 2),
+            .cluster = lab.cluster.Cluster.init(cfg.quantum_us * std.time.ns_per_us),
+        };
+        self.cluster.logic_recorder = &self.logic_rec;
+        if (cfg.pcap_target) |target| self.pcap_sink = try wireshark.Sink.open(io, target);
+    }
+
+    fn close(self: *Rig, allocator: std.mem.Allocator) void {
+        if (self.pcap_sink) |*sink| sink.close();
+        for (self.uarts[0..self.uart_count]) |*link| {
+            link.deinit(allocator);
+        }
+        self.logic_rec.deinit(allocator);
+        self.ble.deinit(allocator);
+        self.can.deinit(allocator);
+        self.eth.deinit(allocator);
+    }
+
+    /// Put each requested `--link` fabric on the timeline, tapping it into the pcap sink.
+    fn attachLinks(self: *Rig, allocator: std.mem.Allocator, cfg: *const config.Config) !void {
+        if (wantsLink(cfg, .eth_switch)) {
+            self.cluster.eth = &self.eth;
+            if (try self.tap(.ethernet, "eth-switch", 0)) {
+                self.eth.tap = .{ .context = &self.taps[0], .onPacketFn = PcapTap.onPacket };
+            }
+        }
+        if (wantsLink(cfg, .canfd)) {
+            self.cluster.canfd = &self.can;
+            if (try self.tap(.can_socketcan, "canfd", 1)) {
+                self.can.tap = .{ .context = &self.taps[1], .onSocketCanFn = PcapTap.onPacket };
+            }
+        }
+        if (wantsLink(cfg, .ble)) {
+            self.cluster.ble = &self.ble;
+            if (try self.tap(.bluetooth_le_ll, "ble", 2)) {
+                self.ble.tap = .{ .context = &self.taps[2], .onBlePacketFn = PcapTap.onPacket };
+            }
+        }
+        for (cfg.linkSlice()) |spec| {
+            if (spec.kind == .uart_cross) try self.attachUart(allocator, cfg, spec);
+        }
+    }
+
+    /// Register `slot`'s PCAP-NG interface when a sink is open; false when there is none.
+    fn tap(self: *Rig, link_type: lab.pcapng.LinkType, name: []const u8, slot: usize) !bool {
+        const sink = &(self.pcap_sink orelse return false);
+        self.taps[slot] = .{ .sink = sink, .iface = try sink.addInterface(link_type, name) };
+        return true;
+    }
+
+    fn attachUart(
+        self: *Rig,
+        allocator: std.mem.Allocator,
+        cfg: *const config.Config,
+        spec: config.LinkSpec,
+    ) !void {
+        const link = &self.uarts[self.uart_count];
+        link.* = lab.uart_cross.UartCrossover.init(spec.baud_rate, cfg.impairment_profile);
+        self.uart_count += 1;
+        var label: [48]u8 = undefined;
+        const a_name = try std.fmt.bufPrint(&label, "{s}_tx", .{spec.node_a});
+        const a_ch = try self.logic_rec.addChannel(a_name, .uart, 1, 1);
+        const b_name = try std.fmt.bufPrint(&label, "{s}_tx", .{spec.node_b});
+        const b_ch = try self.logic_rec.addChannel(b_name, .uart, 1, 1);
+        link.logic_tap = .{ .recorder = &self.logic_rec, .allocator = allocator, .a_tx_ch = a_ch, .b_tx_ch = b_ch };
+        try self.cluster.addUartLink(link);
+    }
+
+    fn writeArtifacts(self: *Rig, allocator: std.mem.Allocator, io: std.Io, cfg: *const config.Config) !usize {
+        if (cfg.vcd_path) |path| try writeVcdFile(io, path, &self.logic_rec);
+        if (cfg.sigrok_path) |path| try writeSigrokFile(allocator, io, path, &self.logic_rec, cfg.sigrok_rate_hz);
+        const path = cfg.wav_path orelse return 0;
+        return audio_out.writePcmRingWav(&self.audio_ring, path, io);
+    }
+};
+
 /// Execute a multi-board cluster run according to `cfg` and write requested artifacts.
 pub fn execute(allocator: std.mem.Allocator, io: std.Io, cfg: *const config.Config) !Summary {
-    const file_ops = ra8_host.session_files.ops(ra8_session.file_ops.Ops);
+    try validateLinks(cfg);
+    const file_ops = ra8_host.session_files.cwd(ra8_session.file_ops.Ops);
     var actors: [config.max_nodes]BoardActor = undefined;
     var booted: usize = 0;
-    errdefer {
+    // One defer covers a partial boot and a finished run alike: it frees exactly
+    // the boards opened so far, once.
+    defer {
         for (actors[0..booted]) |*actor| {
             actor.harness.deinit();
         }
     }
-
     for (cfg.nodeSlice()) |spec| {
         actors[booted] = .{
             .harness = try ra8_session.harness.open(allocator, io, .{
@@ -60,61 +206,27 @@ pub fn execute(allocator: std.mem.Allocator, io: std.Io, cfg: *const config.Conf
         };
         booted += 1;
     }
-    defer {
-        for (actors[0..booted]) |*actor| {
-            actor.harness.deinit();
-        }
+
+    var rig: Rig = undefined;
+    try rig.open(io, cfg);
+    defer rig.close(allocator);
+    for (actors[0..booted], cfg.nodeSlice()) |*actor, spec| {
+        _ = try rig.cluster.addNode(spec.name, actor.driver());
+        _ = try rig.logic_rec.addChannel(spec.name, .gpio, 1, 0);
     }
+    try rig.attachLinks(allocator, cfg);
 
-    var eth = lab.eth_switch.EthSwitch.init(cfg.impairment_profile);
-    defer eth.deinit(allocator);
-    var can = lab.canfd_bus.CanFdBus.init(cfg.impairment_profile);
-    defer can.deinit(allocator);
-    var ble = lab.ble_air.BleAirMedium.init(cfg.impairment_profile);
-    defer ble.deinit(allocator);
-    var logic_rec: lab.logic.LogicRecorder = .{};
-    defer logic_rec.deinit(allocator);
-    var audio_ring = lab.audio_ring.AudioRing.init(cfg.audio_rate_hz, 2);
-
-    var pcap_sink: ?wireshark.Sink = if (cfg.pcap_target) |target| try wireshark.Sink.open(io, target) else null;
-    defer if (pcap_sink) |*sink| sink.close();
-
-    var cluster = lab.cluster.Cluster.init(cfg.quantum_us * std.time.ns_per_us);
-    cluster.eth = &eth;
-    cluster.canfd = &can;
-    cluster.ble = &ble;
-    cluster.logic_recorder = &logic_rec;
-
-    for (actors[0..booted], 0..) |*actor, idx| {
-        const name = cfg.nodes[idx].name;
-        _ = try cluster.addNode(name, actor.driver());
-        _ = try logic_rec.addChannel(name, .gpio, 1, 0);
-    }
-
-    const target_ns = cfg.duration_ms * std.time.ns_per_ms;
-    const stats = try cluster.runUntil(allocator, target_ns);
-
-    if (cfg.vcd_path) |path| {
-        try writeVcdFile(io, path, &logic_rec);
-    }
-    if (cfg.sigrok_path) |path| {
-        try writeSigrokFile(allocator, io, path, &logic_rec, cfg.sigrok_rate_hz);
-    }
-    var wav_samples: usize = 0;
-    if (cfg.wav_path) |path| {
-        wav_samples = try audio_out.writePcmRingWav(&audio_ring, path, io);
-    }
-
+    const stats = try rig.cluster.runUntil(allocator, cfg.duration_ms * std.time.ns_per_ms);
+    const wav_samples = try rig.writeArtifacts(allocator, io, cfg);
     return .{
         .nodes_booted = booted,
         .quanta_executed = stats.quanta_executed,
         .final_ns = stats.final_ns,
-        .pcap_packets = if (pcap_sink) |*sink| sink.stream.packets_written else 0,
-        .logic_events = logic_rec.total_recorded,
+        .pcap_packets = if (rig.pcap_sink) |*sink| sink.stream.packets_written else 0,
+        .logic_events = rig.logic_rec.total_recorded,
         .audio_samples = wav_samples,
     };
 }
-
 /// Write `rec` to a host `.vcd` file at `path`.
 pub fn writeVcdFile(io: std.Io, path: []const u8, rec: *const lab.logic.LogicRecorder) !void {
     const file = try std.Io.Dir.cwd().createFile(io, path, .{});
@@ -141,10 +253,7 @@ pub fn writeSigrokFile(
     try fw.interface.flush();
 }
 
-/// CLI entrypoint for `ra8_emulator cluster ...`.
-pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8, out: *std.Io.Writer) !u8 {
-    const cfg = try config.parse(argv);
-    const summary = try execute(allocator, io, &cfg);
+fn printSummary(out: *std.Io.Writer, cfg: config.Config, summary: Summary) !void {
     try out.print(
         "cluster: {d} board(s), {d} quanta ({d} ns), {d} pcap pkt(s), {d} logic event(s), {d} wav sample(s)\n",
         .{
@@ -156,8 +265,39 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8, o
             summary.audio_samples,
         },
     );
+    if (cfg.link_count != 0) {
+        try out.writeAll("note: virtual fabrics run on the shared timeline; board peripherals are not yet " ++
+            "attached to them, so they carry no guest traffic\n");
+    }
+}
+
+/// `ra8_emulator cluster ...`: `argv` is the full process argv (verb at index 1).
+/// Usage and run errors go to stderr with exit code 2 (bad arguments) or 1 (run failure).
+pub fn main(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !u8 {
+    var stdout_buf: [512]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(io, &stdout_buf);
+    var stderr = std.Io.File.stderr().writerStreaming(io, &.{});
+    const rest = if (argv.len > 2) argv[2..] else argv[0..0];
+    const cfg = config.parse(rest) catch |err| {
+        try stderr.interface.print("cluster: {s}\n{s}", .{ @errorName(err), usage });
+        return 2;
+    };
+    const summary = execute(allocator, io, &cfg) catch |err| {
+        try stderr.interface.print("cluster: run failed: {s}\n", .{@errorName(err)});
+        return 1;
+    };
+    try printSummary(&stdout.interface, cfg, summary);
+    try stdout.interface.flush();
     return 0;
 }
+
+pub const usage =
+    \\usage: ra8_emulator cluster --node NAME=ELF --node NAME=ELF [--node ...]
+    \\       [--link eth-switch|canfd|ble|uart:A:B[:BAUD]]... [--impair SPEC]
+    \\       [--pcap FILE|tcp://HOST:PORT] [--vcd FILE] [--sr FILE] [--wav FILE]
+    \\       [--duration-ms N] [--quantum-us N] [--sr-rate HZ] [--audio-rate HZ]
+    \\
+;
 
 test "writeVcdFile and writeSigrokFile round-trip captured waveforms on host filesystem" {
     const alloc = std.testing.allocator;

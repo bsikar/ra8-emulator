@@ -7,7 +7,6 @@ const served = ra8.rpc.session.server;
 const rpc = served.rpc_lib;
 const proto = ra8.rpc.session.rpc;
 const setup = ra8.rpc.served_setup;
-const metrics = served.session_metrics;
 
 const Env = proto.Client.Env;
 const image0 = test_paths.threadx_dual;
@@ -80,7 +79,7 @@ test "rapid: live dual-core execution under 1000 rapid metrics samples has zero 
     defer wire.deinit();
     try wire.open(&opened.context);
 
-    metrics.resetState();
+    opened.context.metrics_state = .{};
 
     for (0..20) |batch| {
         const step_budget: u64 = if (batch % 2 == 0) 100 else 250;
@@ -114,7 +113,7 @@ test "rapid: repeated dual-core session lifecycle with metrics produces zero mem
         defer wire.deinit();
         try wire.open(&opened.context);
 
-        metrics.resetState();
+        opened.context.metrics_state = .{};
         for (0..20) |_| {
             const rep = try reply(proto.MetricsReport, try wire.call(proto.CoreOnly, .metrics, .{ .core = .cpu0 }));
             try std.testing.expect(rep.cpu0_ram_total_bytes > 0);

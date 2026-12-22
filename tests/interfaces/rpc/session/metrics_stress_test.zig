@@ -83,7 +83,7 @@ test "stress: dual-core live served session reflects active cycles, RAM pages to
     defer wire.deinit();
     try wire.open(&opened.context);
 
-    metrics.resetState();
+    opened.context.metrics_state = .{};
 
     // 1. Initial metrics query over wire RPC before execution
     const m0 = try reply(proto.MetricsReport, try wire.call(proto.CoreOnly, .metrics, .{ .core = .cpu0 }));
@@ -126,7 +126,7 @@ test "stress: host telemetry reflects live Darwin process metrics under load and
     defer wire.deinit();
     try wire.open(&opened.context);
 
-    metrics.resetState();
+    opened.context.metrics_state = .{};
 
     const m0 = try reply(proto.MetricsReport, try wire.call(proto.CoreOnly, .metrics, .{ .core = .cpu0 }));
     try std.testing.expect(m0.host_rss_mb > 0);
@@ -192,7 +192,7 @@ test "stress: single-core session with unattached CPU1 returns clean zeroed tele
     defer wire.deinit();
     try wire.open(&opened.context);
 
-    metrics.resetState();
+    opened.context.metrics_state = .{};
 
     const report = try reply(proto.MetricsReport, try wire.call(proto.CoreOnly, .metrics, .{ .core = .cpu0 }));
     try std.testing.expect(report.cpu0_ram_total_bytes > 0);

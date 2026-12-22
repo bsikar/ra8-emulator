@@ -4,6 +4,8 @@ const std = @import("std");
 const Raw = @import("metrics.zig").Raw;
 
 extern "c" fn sysconf(c_int) c_long;
+/// _SC_NPROCESSORS_ONLN, the same value in glibc and musl.
+const sc_nprocessors_onln = 84;
 pub fn read() !Raw {
     var stat_buf: [4096]u8 = undefined;
     var status_buf: [16384]u8 = undefined;
@@ -11,7 +13,10 @@ pub fn read() !Raw {
     const status = try readFile("/proc/self/status", &status_buf);
     const ticks = sysconf(2); // _SC_CLK_TCK
     if (ticks <= 0) return error.Unavailable;
-    return parse(stat, status, @intCast(ticks));
+    var raw = try parse(stat, status, @intCast(ticks));
+    const online = sysconf(sc_nprocessors_onln); // so cpu_total_percent is machine normalized
+    if (online > 0) raw.cores = @intCast(@min(online, std.math.maxInt(u32)));
+    return raw;
 }
 fn readFile(path: [*:0]const u8, into: []u8) ![]const u8 {
     const fd = std.c.open(path, .{ .CLOEXEC = true }, @as(c_uint, 0));
@@ -38,10 +43,23 @@ pub fn parse(stat: []const u8, status: []const u8, ticks: u64) !Raw {
         const name = words.next() orelse continue;
         const number = words.next() orelse continue;
         const value = std.fmt.parseInt(u64, number, 10) catch continue;
-        if (std.mem.eql(u8, name, "VmRSS:")) raw.rss = value *| 1024;
-        if (std.mem.eql(u8, name, "Threads:")) raw.threads = @intCast(value);
+        applyStatus(&raw, name, value);
     }
+    raw.footprint = raw.rss;
     return raw;
+}
+
+/// One `/proc/self/status` line: the sizes are in kB, `Threads` is a count.
+fn applyStatus(raw: *Raw, name: []const u8, value: u64) void {
+    const bytes = value *| 1024;
+    if (std.mem.eql(u8, name, "VmRSS:")) raw.rss = bytes;
+    if (std.mem.eql(u8, name, "VmSize:")) raw.vsz = bytes;
+    if (std.mem.eql(u8, name, "VmHWM:")) raw.peak_footprint = bytes;
+    if (std.mem.eql(u8, name, "VmSwap:")) {
+        raw.swap = bytes;
+        raw.swap_available = true;
+    }
+    if (std.mem.eql(u8, name, "Threads:")) raw.threads = @intCast(@min(value, std.math.maxInt(u32)));
 }
 
 const linux = @This();
@@ -55,6 +73,11 @@ test "proc parser handles parentheses in command name and byte units" {
     try std.testing.expectEqual(@as(u64, 750_000_000), raw.cpu_ns);
     try std.testing.expectEqual(@as(u64, 12 * 1024), raw.rss);
     try std.testing.expectEqual(@as(u32, 7), raw.threads);
+    try std.testing.expectEqual(@as(u64, 90 * 1024), raw.vsz);
+    try std.testing.expectEqual(@as(u64, 14 * 1024), raw.peak_footprint);
+    try std.testing.expectEqual(@as(u64, 2 * 1024), raw.swap);
+    try std.testing.expect(raw.swap_available);
+    try std.testing.expectEqual(@as(u64, 12 * 1024), raw.footprint);
     try std.testing.expectError(error.InvalidStat, linux.parse("broken", "", 100));
     try std.testing.expectError(error.Unavailable, linux.parse("1 (x)", "", 0));
 }

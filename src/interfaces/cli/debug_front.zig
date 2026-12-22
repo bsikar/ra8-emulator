@@ -19,11 +19,7 @@
 //! same board from its own image, the way an ordinary run brings it up,
 //! and `core 1` selects it. Either flag takes over the whole invocation, so
 //! neither mixes with the run-and-report flags.
-//!
-//! The session steps the core on its own, without the run loop that drives
-//! SysTick and the interrupt controller, so firmware that waits on an
-//! interrupt waits forever here. Bringing the run loop under the session is
-//! the next step for this front end.
+
 const std = @import("std");
 
 const cli = @import("cli.zig");

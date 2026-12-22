@@ -26,7 +26,10 @@ All Virtual Lab core simulation and format encoders live in `src/session/lab/` a
 
 ## 1. Multi-Board Cluster Workflows (`ra8_emulator cluster`)
 
-Boot two or more synchronized RA8 boards on a single deterministic virtual timeline (`--quantum-us`, default `10` us):
+Boot two or more synchronized RA8 boards on a single deterministic virtual timeline (`--quantum-us`, default `10` us). Each quantum gives every board `quantum_ns / 10` instructions (a nominal 100 MIPS), so the default quantum runs 1000 instructions per board.
+
+> [!NOTE]
+> **Experimental.** The boards, the shared timeline, the fabrics (`--link`), the `--pcap` taps on the Ethernet, CAN-FD, and BLE media, and the `uart:` crossover waveforms in `--vcd`/`--sr` are wired. The boards' own Ethernet, CAN-FD, BLE, and UART peripherals are **not yet attached** to those fabrics, so a firmware image does not yet send traffic through them: captures hold only what the fabrics themselves carry, and `--wav` holds no board audio (the ring is never fed). `uart:A:B` must name two different `--node`s; an unknown node is refused before any board boots.
 
 ```sh
 ra8_emulator cluster \

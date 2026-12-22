@@ -3,7 +3,7 @@ pub const config = @import("config.zig");
 pub const runner = @import("runner.zig");
 pub const wireshark = @import("wireshark.zig");
 
-pub const run = runner.run;
+pub const run = runner.main;
 
 test {
     _ = config;

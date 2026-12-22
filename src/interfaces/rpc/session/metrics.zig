@@ -1,5 +1,4 @@
 //! The metrics request (0x012E, RA8EMU-1241): samples host and guest device telemetry.
-const builtin = @import("builtin");
 const std = @import("std");
 
 const device_metrics = @import("ra8_session").device_metrics;
@@ -12,10 +11,13 @@ const session_server = @import("server.zig");
 
 pub const Outcome = rpc.Outcome(proto.MetricsReport);
 
-var host_sampler: ra8_host.metrics.Sampler = .{};
-var cpu0_window: device_metrics.Window = .{};
-var cpu1_window: device_metrics.Window = .{};
-
+/// Rolling metrics state of one served context: the host sampler and each
+/// core's load window. Per-context so sessions never share samples.
+pub const State = struct {
+    host_sampler: ra8_host.metrics.Sampler = .{},
+    cpu0_window: device_metrics.Window = .{},
+    cpu1_window: device_metrics.Window = .{},
+};
 const CoreMetrics = struct {
     load_percent: u8 = 0,
     pinned: u8 = 0,
@@ -145,29 +147,19 @@ fn createReport(
 fn hostNow(context: *const handlers.Context) u64 {
     if (context.host_clock) |clock| return clock.nowFn(clock.context);
     if (context.wall) |wall| return wall.nowFn(wall.context);
-    if (builtin.os.tag != .windows) {
-        var ts: std.c.timespec = undefined;
-        if (std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts) == 0) {
-            return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
-        }
-    }
-    return 0;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    return @intCast(@max(0, std.Io.Timestamp.now(io, .awake).nanoseconds));
 }
 
 pub fn metrics(context: *handlers.Context, args: proto.CoreOnly) Outcome {
     _ = args;
     const now_ns = hostNow(context);
-    host_sampler.refresh(now_ns);
+    const state = &context.metrics_state;
+    state.host_sampler.refresh(now_ns);
     const snap0 = context.session.?.deviceMetrics(.cpu0);
     const snap1 = context.session.?.deviceMetrics(.cpu1);
-    const report = createReport(&host_sampler, &snap0, &cpu0_window, &snap1, &cpu1_window);
+    const report = createReport(&state.host_sampler, &snap0, &state.cpu0_window, &snap1, &state.cpu1_window);
     return .{ .ok = report };
-}
-
-pub fn resetState() void {
-    host_sampler = .{};
-    cpu0_window = .{};
-    cpu1_window = .{};
 }
 
 test "MetricsReport wire layout and codec roundtrip" {
@@ -317,7 +309,6 @@ test "metrics RPC handler responds successfully on session harness" {
     var scratch: [256]u8 = undefined;
     var context: server.Context = .{ .session = opened.session(), .scratch = &scratch };
 
-    @This().resetState();
     const outcome = @This().metrics(&context, .{ .core = .cpu0 });
     const report = switch (outcome) {
         .ok => |r| r,
@@ -410,7 +401,6 @@ test "rapid repeated RPC queries stress test (10,000 iterations)" {
 
     var scratch: [256]u8 = undefined;
     var context: server.Context = .{ .session = opened.session(), .scratch = &scratch };
-    @This().resetState();
 
     var encode_buf: [256]u8 = undefined;
     var i: usize = 0;

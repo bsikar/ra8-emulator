@@ -63,7 +63,7 @@ pub const PackStore = struct {
 
     /// Writes any pending objects and frees the store.
     pub fn close(self: *PackStore) void {
-        self.seal() catch {};
+        self.seal() catch |err| std.log.warn("history: pack seal on close failed: {s}", .{@errorName(err)});
         for (self.sealed.items) |*index| {
             index.deinit(self.gpa);
         }

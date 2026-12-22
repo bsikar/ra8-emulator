@@ -246,7 +246,9 @@ pub const Bind = struct {
         defer allocator.free(log_bytes);
         const rec = try branches_recover.recoverWithLog(allocator, candidates.current, candidates.temp, log_bytes);
         switch (rec.action) {
-            .use_temp => history.branches_file.settle(io, self.session.dir) catch {},
+            .use_temp => history.branches_file.settle(io, self.session.dir) catch |err| {
+                std.log.warn("history: branch file settle failed: {s}", .{@errorName(err)});
+            },
             else => history.branches_file.cleanupTemp(io, self.session.dir),
         }
         return rec.graph;

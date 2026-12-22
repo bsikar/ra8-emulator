@@ -13,13 +13,13 @@ pub fn bareName(path: []const u8) !void {
     if (std.mem.eql(u8, path, ".") or std.mem.eql(u8, path, "..")) return error.BadStatePath;
 }
 
-/// Create `dir_path` under `root` and restrict permissions to owner-only on
-/// Linux (RA8EMU-1175). Skips mode bits on Windows.
+/// Create `dir_path` under `root` and restrict permissions to owner-only
+/// (`0o700`) on every POSIX target. Windows has no mode bits and is skipped.
+/// The chmod is relative to `root`, and its failure is returned.
 pub fn harden(io: std.Io, root: std.Io.Dir, dir_path: []const u8) !void {
     try root.createDirPath(io, dir_path);
-    if (builtin.os.tag != .linux) return;
-    const path = std.posix.toPosixPath(dir_path) catch return;
-    _ = std.posix.system.fchmodat(std.posix.AT.FDCWD, &path, 0o700, 0);
+    if (comptime builtin.os.tag == .windows or std.posix.mode_t == u0) return;
+    try root.setFilePermissions(io, dir_path, .fromMode(0o700), .{});
 }
 
 fn dirOf(context: ?*anyopaque) std.Io.Dir {

@@ -288,7 +288,7 @@ pub const FrameTap = struct {
     }
 
     fn tagCapturedFrame(nav: *nav_index.NavIndex, pos: Position, virtual_ns: u64) void {
-        _ = nav.addFrameIfNotBehind(pos, @intCast(@max(0, virtual_ns))) catch return;
+        _ = nav.addFrameIfNotBehind(pos, virtual_ns) catch return;
         if (nav.getBookmark("first_frame") == null) {
             nav.setBookmark("first_frame", pos) catch return;
             _ = nav.addMarkerArrival("first_frame", null, pos) catch return;

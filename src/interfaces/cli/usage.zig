@@ -12,6 +12,11 @@ pub const text =
     "       ra8_emulator ctl probe HOST PORT capabilities|registers|read ADDRESS " ++
     "LENGTH|halt|step|resume\n" ++
     "       ra8_emulator ctl cpu-load <firmware.elf> [--from N --to N]\n" ++
+    "       ra8_emulator cluster --node NAME=ELF --node NAME=ELF [--link KIND]... [--pcap TARGET]\n" ++
+    "                    [--vcd FILE] [--sr FILE] [--wav FILE] [--duration-ms N] [--quantum-us N]\n" ++
+    "       ra8_emulator project|toolchain|history|sweep|hil|dap|probe-agent ...\n" ++
+    "       ra8_emulator export-session|import-session ...\n" ++
+    "       ra8_emulator ctl sessions|gdb-address\n" ++
     "       ra8_emulator fuzz <firmware.elf> [--jobs N] [--corpus DIR] [--crashes DIR] [--target SPEC]\n" ++
     "       ra8_emulator fuzz --smoke [<firmware.elf>] [--iterations N] [--json]\n" ++
     "                    [--sd IMAGE | --sd-save IMAGE] [--sd-size MB] [--sd-new " ++
@@ -108,7 +113,7 @@ pub const text =
     "  --frame-on-settle DIR capture numbered P6 frames as the panel settles\n" ++
     "  --video-out PATH   write a 10 fps grayscale Y4M or ffmpeg MP4\n" ++
     "  --settle-window-ms N require N ms of unchanged GLCDC pixels (default 50)\n" ++
-    "  --audio-out PATH   write what SSIE0 transmitted as a WAV (Zig core)\n" ++
+    "  --audio-out PATH   write what SSIE0 transmitted as a WAV\n" ++
     "  --audio-rate HZ    the WAV's sample rate; no audio clock (default 48000)\n" ++
     "  --report json      print the run and cores report as one JSON line\n" ++
     "  --cpu-load         CPU load per ThreadX thread and per ISR, on each\n" ++

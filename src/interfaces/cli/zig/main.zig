@@ -1,5 +1,4 @@
-//! Every run from main, on the Zig core
-//! (RA8EMU-592, slice 4e-2 of RA8EMU-481).
+//! Every run from main, on the Zig core.
 //!
 //! CPU0 goes on its own store (src/board/cpu0_store.zig), the
 //! opening line reads SP and the reset vector off that store, option memory
@@ -23,12 +22,12 @@ const session_files = @import("ra8_host").session_files;
 const Stop = @import("ra8_chip").core.stop.Stop;
 const zig_run = @import("run.zig");
 
-/// Fitting the board is shared with main's engine path.
+/// Fitting the board is shared with the other run paths.
 pub const fit = @import("../board_fit.zig").fit;
 const fit_verdict = @import("../board_fit.zig").tapeVerdict;
 const policyOf = @import("../board_fit.zig").policy;
 
-/// The whole run, in the order main's engine path takes it: fit the board,
+/// The whole run: fit the board,
 /// load, announce, then run on the Zig core.
 pub fn run(allocator: std.mem.Allocator, io: std.Io, image: elf.Image, options: cli.Options) !u8 {
     var board = Board.init(allocator);
@@ -93,7 +92,7 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, image: elf.Image, options: 
 }
 
 /// CPU0's store, the console tap, the profile table and option memory: what
-/// main's `loadAll` sets up that a Zig run reads. Returns the bytes loaded.
+/// what a Zig run reads. Returns the bytes loaded.
 pub fn prepare(cpu0: *Cpu0, board: *Board, io: std.Io, image: elf.Image, parts: *Parts, options: cli.Options) !u32 {
     const written = try cpu0.attachStore(board, image);
     if (options.console) board.console_input.source = cli.host.bytes.stdin();
@@ -108,7 +107,7 @@ pub fn prepare(cpu0: *Cpu0, board: *Board, io: std.Io, image: elf.Image, parts: 
         io,
         image,
         options.profile_folded != null,
-        if (options.cpu == .zig) options.cpu1_path else null,
+        options.cpu1_path,
     );
     option_memory.applyForMachine(&board.heartbeat, cpu0.own(), board.desc().memory);
     if (!options.ctl_cpu_load) _ = try report.frames.out.Armed.armForCli(
@@ -121,7 +120,7 @@ pub fn prepare(cpu0: *Cpu0, board: *Board, io: std.Io, image: elf.Image, parts: 
 }
 
 /// Where the image's vector table is, or a printed complaint when it has
-/// no executable segment to reset into. Shared with main's engine path.
+/// no executable segment to reset into.
 pub fn vectorBase(image: elf.Image) error{NoVectors}!u32 {
     return vectorBaseFor(image, &machine_memory.ra8);
 }

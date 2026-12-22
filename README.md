@@ -88,7 +88,7 @@ ra8_emulator dap 4711                        # DAP launch (client supplies progr
 
 `--cpu1` brings up the second core in terminal and GDB modes (`core 1` selects it). Ordinary runs also accept `--break-sym`, `--watch`, `--dump-regs`, and `--dump-mem`. The DAP listener serves one TCP client with instruction-granularity stepping, DWARF breakpoints, registers, and innermost-frame locals.
 
-For remote or scripted control, `serve` and `ctl` run a session in one process and drive it from another over TCP or WebSocket. `ra8_emulator` also includes `targets`, `probe-agent`, `project`, `history` (time-travel record, rewind, seek, branch), and `toolchain` subcommands for HIL flashing, remote probes, project build/run recipes, session replay, and managed Zig toolchains.
+For remote or scripted control, `serve` and `ctl` run a session in one process and drive it from another over TCP or WebSocket. `ra8_emulator` also includes `probe-agent`, `project`, `history` (time-travel record, rewind, seek, branch), `toolchain`, and `cluster` (multi-board [Virtual Lab](docs/VIRTUAL_LAB.md)) subcommands, and `ctl targets`, for HIL flashing, remote probes, project build/run recipes, session replay, and managed Zig toolchains.
 
 ## Zig library
 

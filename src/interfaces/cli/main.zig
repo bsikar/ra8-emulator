@@ -1,5 +1,4 @@
-//! ra8_emulator: the RA8D2 board emulator's command line (#14, the Zig
-//! rewrite; moved here from src/main.zig by RA8EMU-1087, ADR 0004 step 6).
+//! ra8_emulator: the RA8D2 board emulator's command line.
 //! The CLI and headless daemon expose the emulator independently of the PWA.
 //!
 //! This file opens the ELF and hands the run to the Zig core
@@ -38,6 +37,7 @@ fn dispatch(init: std.process.Init, argv: []const []const u8) !?u8 {
         return try app.artifacts.run(allocator, io, argv);
     }
     if (std.mem.eql(u8, verb, "project")) return try app.project.run(allocator, io, argv);
+    if (std.mem.eql(u8, verb, "cluster")) return try app.cluster.run(allocator, io, argv);
     if (std.mem.eql(u8, verb, "toolchain")) return try app.toolchain.run(allocator, io, argv);
     if (argv.len == 2 and std.mem.eql(u8, argv[1], "--internal-host-move")) return try app.host.relocation.peer(init);
     if (try control(init, argv)) |code| return code;
