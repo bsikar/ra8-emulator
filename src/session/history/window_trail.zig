@@ -289,17 +289,10 @@ pub const WindowTrail = struct {
         try re_exec();
         const target = if (peer) |p| (if (payload.slot.core == .cpu0) cpu else p) else cpu;
         const post_arch = ArchState.capture(target);
-        try digest_mod.verifyRedoDigest(
-            payload.slot.post_digest,
-            &post_arch,
-            payload.micro_bytes,
-            payload.slot.position,
-            payload.slot.core,
-            null,
-        );
+        const s = payload.slot;
+        try digest_mod.verifyRedoDigest(s.post_digest, &post_arch, payload.micro_bytes, s.position, s.core, null);
         self.cursor += 1;
     }
-
     pub fn slotAt(self: *WindowTrail, idx: usize) *SlotPayload {
         return &self.slots[(self.head + idx) % self.slots.len];
     }
@@ -351,13 +344,10 @@ pub const WindowTrail = struct {
 
     pub fn pureReadFrom(store: *store_mod.Store, address: u32, into: []u8) !void {
         if (into.len == 0) return;
-        if (store.port) |*port| {
-            if (try pureReadPort(port, address, into)) return;
-        }
+        if (store.port) |*port| if (try pureReadPort(port, address, into)) return;
         const loc = store.locate(address, into.len) orelse return error.Unmapped;
         @memcpy(into, loc.bytes);
     }
-
     fn pureReadPort(port: anytype, address: u32, into: []u8) !bool {
         const hit = port.geometry.locate(address, into.len) orelse return false;
         switch (hit.kind) {
@@ -366,7 +356,6 @@ pub const WindowTrail = struct {
         }
         return true;
     }
-
     pub fn truncateFuture(self: *WindowTrail) void {
         while (self.count > self.cursor) {
             const last_idx = (self.head + self.count - 1) % self.slots.len;

@@ -259,14 +259,7 @@ fn popScope(depth: *usize, collect: *?usize) void {
     if (collect.* != null and depth.* == collect.*.?) collect.* = null;
 }
 
-fn recordLocalIfMatching(
-    spec_tag: u64,
-    die: Die,
-    sections: Sections,
-    unit: u64,
-    into: []Local,
-    written: *usize,
-) void {
+fn recordLocalIfMatching(spec_tag: u64, die: Die, sections: Sections, unit: u64, into: []Local, written: *usize) void {
     if (spec_tag != tag.variable and spec_tag != tag.formal_parameter) return;
     if (written.* >= into.len) return;
     var local = Local{
@@ -388,17 +381,7 @@ fn readTypeDie(sections: Sections, at: usize) Error!?Die {
     var cursor = Cursor{ .bytes = sections.info, .at = at };
     const code = try cursor.uleb();
     if (code == 0) return null;
-    const spec = try specOf(sections.abbrev, code);
-    var die = Die{};
-    var abbrev_cursor = spec.cursor;
-    while (true) {
-        const name = try abbrev_cursor.uleb();
-        const kind = try abbrev_cursor.uleb();
-        if (name == 0 and kind == 0) break;
-        const implicit: i64 = if (kind == form.implicit_const) try abbrev_cursor.sleb() else 0;
-        die.take(name, try read(&cursor, kind, implicit, sections.str));
-    }
-    return die;
+    return try readDieAttrs(&cursor, try specOf(sections.abbrev, code), sections.str);
 }
 
 fn mergeTypeFallback(found: *Type, next: ?Type) void {

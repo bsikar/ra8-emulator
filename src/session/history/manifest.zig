@@ -269,10 +269,10 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Manifest {
     }
 
     const body = bytes[0 .. bytes.len - 4];
-    const pages = try decodePages(allocator, body, &at);
+    const pages = try decodeRefs(PageRef, allocator, body, &at);
     errdefer allocator.free(pages);
 
-    const blobs = try decodeBlobs(allocator, body, &at);
+    const blobs = try decodeRefs(BlobRef, allocator, body, &at);
     errdefer allocator.free(blobs);
 
     if (at + 16 > bytes.len - 4) return Error.Truncated;
@@ -291,40 +291,24 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Manifest {
     };
 }
 
-fn decodePages(allocator: std.mem.Allocator, body: []const u8, at: *usize) Error![]PageRef {
+fn decodeRefs(comptime T: type, allocator: std.mem.Allocator, body: []const u8, at: *usize) Error![]T {
     if (at.* + 4 > body.len) return Error.Truncated;
     const count = std.mem.readInt(u32, body[at.*..][0..4], .little);
     at.* += 4;
-    const pages = try allocator.alloc(PageRef, count);
-    errdefer allocator.free(pages);
-    for (pages) |*page| {
+    const items = try allocator.alloc(T, count);
+    errdefer allocator.free(items);
+    for (items) |*item| {
         if (at.* + 21 > body.len) return Error.Truncated;
-        page.* = .{
-            .space = @fromBackingInt(@intCast(body[at.*])),
-            .page_index = std.mem.readInt(u32, body[at.* + 1 ..][0..4], .little),
-            .object = .{ .bytes = body[at.* + 5 ..][0..16].* },
-        };
+        const space: SpaceId = @fromBackingInt(@intCast(body[at.*]));
+        const word = std.mem.readInt(u32, body[at.* + 1 ..][0..4], .little);
+        const obj = ObjectId{ .bytes = body[at.* + 5 ..][0..16].* };
+        item.* = if (T == PageRef)
+            .{ .space = space, .page_index = word, .object = obj }
+        else
+            .{ .space = space, .size = word, .object = obj };
         at.* += 21;
     }
-    return pages;
-}
-
-fn decodeBlobs(allocator: std.mem.Allocator, body: []const u8, at: *usize) Error![]BlobRef {
-    if (at.* + 4 > body.len) return Error.Truncated;
-    const count = std.mem.readInt(u32, body[at.*..][0..4], .little);
-    at.* += 4;
-    const blobs = try allocator.alloc(BlobRef, count);
-    errdefer allocator.free(blobs);
-    for (blobs) |*blob| {
-        if (at.* + 21 > body.len) return Error.Truncated;
-        blob.* = .{
-            .space = @fromBackingInt(@intCast(body[at.*])),
-            .size = std.mem.readInt(u32, body[at.* + 1 ..][0..4], .little),
-            .object = .{ .bytes = body[at.* + 5 ..][0..16].* },
-        };
-        at.* += 21;
-    }
-    return blobs;
+    return items;
 }
 
 pub fn pageOrder(a: PageRef, b: PageRef) std.math.Order {

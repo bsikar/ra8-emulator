@@ -126,82 +126,50 @@ fn searchUnitLocal(sections: locals.Sections, unit: UnitHeader, pc: u32, wanted:
         const parent_active = depth == 0 or scopes[depth - 1].active;
 
         if (ab.tag == dwarf.TAG.subprogram or ab.tag == dwarf.TAG.lexical_block) {
-            pushCodeScope(&scopes, &depth, ab.tag, ab.children, attrs, pc, parent_active);
+            pushCodeScope(&scopes, &depth, ab, attrs, pc, parent_active);
             continue;
         }
         if (matchesLocalVar(scopes[0..depth], parent_active, ab.tag, attrs, wanted)) {
             matched = try buildLocalVar(sections, unit, die_offset, attrs, scopes[0..depth]);
         }
-        pushContainerScope(&scopes, &depth, ab.tag, ab.children, parent_active);
+        pushContainerScope(&scopes, &depth, ab, parent_active);
     }
     return matched;
 }
 
-fn pushCodeScope(
-    scopes: *[32]ScopeFrame,
-    depth: *usize,
-    tag: u64,
-    has_children: bool,
-    attrs: AttrRecord,
-    pc: u32,
-    parent_active: bool,
-) void {
-    if (!has_children or depth.* >= scopes.len) return;
-    const is_func = tag == dwarf.TAG.subprogram;
+fn pushCodeScope(scopes: *[32]ScopeFrame, depth: *usize, ab: locals.Spec, attrs: AttrRecord, pc: u32, act: bool) void {
+    if (!ab.children or depth.* >= scopes.len) return;
+    const is_func = ab.tag == dwarf.TAG.subprogram;
     const in_range = rangeContains(attrs, pc);
-    const active = parent_active and (in_range orelse (!is_func and attrs.low_pc == null));
-    const fb = if (is_func)
-        (attrs.frame_base orelse "")
-    else if (depth.* > 0)
-        scopes[depth.* - 1].frame_base
-    else
-        "";
+    const active = act and (in_range orelse (!is_func and attrs.low_pc == null));
+    const fb = if (is_func) (attrs.frame_base orelse "") else if (depth.* > 0) scopes[depth.* - 1].frame_base else "";
     scopes[depth.*] = .{ .is_func = is_func, .active = active, .frame_base = fb };
     depth.* += 1;
 }
 
-fn pushContainerScope(
-    scopes: *[32]ScopeFrame,
-    depth: *usize,
-    tag: u64,
-    has_children: bool,
-    parent_active: bool,
-) void {
-    if (!has_children or depth.* >= scopes.len) return;
-    const unit_root = tag == dwarf.TAG.compile_unit or
-        tag == dwarf.TAG.partial_unit or
-        tag == dwarf.TAG.namespace;
+fn pushContainerScope(scopes: *[32]ScopeFrame, depth: *usize, ab: locals.Spec, parent_active: bool) void {
+    if (!ab.children or depth.* >= scopes.len) return;
+    const unit_root = ab.tag == dwarf.TAG.compile_unit or ab.tag == dwarf.TAG.partial_unit or
+        ab.tag == dwarf.TAG.namespace;
     scopes[depth.*] = .{ .is_func = false, .active = parent_active and unit_root, .frame_base = "" };
     depth.* += 1;
 }
 
-fn matchesLocalVar(
-    scopes: []const ScopeFrame,
-    parent_active: bool,
-    tag: u64,
-    attrs: AttrRecord,
-    wanted: []const u8,
-) bool {
-    if (!parent_active or attrs.is_decl or !hasActiveFunc(scopes)) return false;
+fn matchesLocalVar(scopes: []const ScopeFrame, p_act: bool, tag: u64, attrs: AttrRecord, wanted: []const u8) bool {
+    if (!p_act or attrs.is_decl or !hasActiveFunc(scopes)) return false;
     if (tag != dwarf.TAG.variable and tag != dwarf.TAG.formal_parameter) return false;
     return std.mem.eql(u8, attrs.name, wanted);
 }
 
-fn buildLocalVar(
-    sections: locals.Sections,
-    unit: UnitHeader,
-    die_offset: usize,
-    attrs: AttrRecord,
-    scopes: []const ScopeFrame,
-) !Variable {
-    const ti = if (attrs.type_ref) |ref| try resolveType(sections, unit, ref, 0) else TypeInfo{};
+fn buildLocalVar(sec: locals.Sections, unit: UnitHeader, off: usize, a: AttrRecord, sc: []const ScopeFrame) !Variable {
+    const ti = if (a.type_ref) |ref| try resolveType(sec, unit, ref, 0) else TypeInfo{};
     return .{
-        .name = attrs.name,
+        .name = a.name,
         .scope = .local,
-        .die_offset = die_offset,
-        .location = var_loc.classify(attrs.loc_form, attrs.loc_bytes, attrs.has_const_val, unit.addr_size),
+        .die_offset = off,
+        .location = var_loc.classify(a.loc_form, a.loc_bytes, a.has_const_val, unit.addr_size),
         .type_info = ti,
-        .frame_base_expr = activeFrameBase(scopes),
+        .frame_base_expr = activeFrameBase(sc),
     };
 }
 
@@ -346,18 +314,9 @@ fn resolveType(sections: locals.Sections, unit: UnitHeader, sec_offset: u64, dep
     };
 }
 
-fn resolveQualifierType(
-    sections: locals.Sections,
-    target_unit: UnitHeader,
-    tag: u64,
-    attrs: AttrRecord,
-    depth: usize,
-) anyerror!TypeInfo {
-    var inner = if (attrs.type_ref) |ref|
-        try resolveType(sections, target_unit, ref, depth + 1)
-    else
-        TypeInfo{};
-    if (tag == dwarf.TAG.typedef and attrs.name.len > 0) inner.name = attrs.name;
+fn resolveQualifierType(sec: locals.Sections, u: UnitHeader, tag: u64, a: AttrRecord, d: usize) anyerror!TypeInfo {
+    var inner = if (a.type_ref) |ref| try resolveType(sec, u, ref, d + 1) else TypeInfo{};
+    if (tag == dwarf.TAG.typedef and a.name.len > 0) inner.name = a.name;
     if (tag == dwarf.TAG.const_type) inner.is_const = true;
     if (tag == dwarf.TAG.volatile_type) inner.is_volatile = true;
     return inner;

@@ -308,7 +308,6 @@ pub const Dwt = struct {
             (@as(u32, 1) << @intCast(width)) - 1;
         return matchValueLanes(value & ~self.vmasks[index], self.comps[index], lanes, vsize);
     }
-
     fn linkedMatchLanes(self: *const Dwt, index: usize, vsize: u32, address: u32, width: u32, kind: Access) ?u32 {
         if (index == 0) return null;
         const lower = index - 1;
@@ -317,7 +316,6 @@ pub const Dwt = struct {
         if (!overlaps(self.comps[lower], self.functions[lower], address, width)) return null;
         return linkedLanes(vsize, width, self.comps[lower]);
     }
-
     fn matchValueLanes(masked: u32, comp: u32, lanes: u32, vsize: u32) bool {
         var equal: [4]bool = undefined;
         for (&equal, 0..) |*lane, n| {
@@ -331,17 +329,14 @@ pub const Dwt = struct {
             else => equal[0] and equal[1] and equal[2] and equal[3],
         };
     }
-
     fn code(self: *const Dwt, index: usize) u32 {
         return self.functions[index] & function_bits.match_mask;
     }
 };
-
 /// DATAVSIZE in bytes.
 fn sizeOf(function: u32) u32 {
     return @as(u32, 1) << @intCast((function >> function_bits.size_shift) & function_bits.size_mask);
 }
-
 /// The byte lanes a Linked Data Value comparator looks at, picked by the
 /// low bits of the linked address (the byte_mask cases of E2.1.109). Null
 /// when DATAVSIZE is wider than the access.
@@ -357,19 +352,14 @@ fn linkedLanes(vsize: u32, width: u32, linked_address: u32) ?u32 {
         else => null,
     };
 }
-
-/// MATCH 0b10xx: Data Value, its read and write forms, and Linked Data
-/// Value.
+/// MATCH 0b10xx: Data Value, its read and write forms, and Linked Data Value.
 fn isDataValue(code: u32) bool {
     return code >> 2 == 0b10;
 }
-
 fn isDataAddress(code: u32) bool {
     return code == match.data or code == match.data_write or code == match.data_read;
 }
-
 const Register = enum { comp, function, vmask };
-
 const Slot = struct {
     index: usize,
     register: Register,

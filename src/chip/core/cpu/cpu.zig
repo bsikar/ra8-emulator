@@ -313,7 +313,6 @@ pub const Cpu = struct {
         }
         return null;
     }
-
     fn finishExcReturn(self: *Cpu, value: u32, address: u32) ?Stop {
         exception.ret.from(self, value) catch |err| return switch (err) {
             error.InvalidReturn => {
@@ -329,7 +328,6 @@ pub const Cpu = struct {
         exception.dispatch.left(self) catch return .{ .bus_fault = address };
         return null;
     }
-
     fn finishFncReturn(self: *Cpu, address: u32) ?Stop {
         exception.fnc_return.from(self) catch |err| return switch (err) {
             error.InconsistentFrame => self.usageFault(.invpc, address, .{ .invalid_return = address }),
@@ -356,17 +354,14 @@ pub const Cpu = struct {
         exception.mem_manage.instruction(self, address) catch return .{ .bus_fault = address };
         return null;
     }
-
     pub fn boosted(self: *const Cpu) bool {
         return self.regs.faultmask != 0 or exception.fault.inHardFaultOrNmi(self);
     }
-
     fn secureFault(self: *Cpu, cause: exception.secure.Cause, address: u32, sfar: u32, otherwise: Stop) ?Stop {
         exception.secure.raise(self, cause, address, sfar) catch return otherwise;
         self.secure_faults +%= 1;
         return null;
     }
-
     const SecureChain = *const fn (*Cpu, u32) exception.secure.Error!void;
     fn chainedSecure(self: *Cpu, chain: SecureChain, value: u32, address: u32) ?Stop {
         chain(self, value) catch return .{ .invalid_return = address };
