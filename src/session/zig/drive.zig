@@ -3,6 +3,7 @@
 //! asks the machine, and only then lets the core execute.
 const std = @import("std");
 
+const bus_mod = @import("ra8_chip").core.cpu.bus;
 const call_decode = @import("../call_decode.zig");
 const cpu_mod = @import("ra8_chip").core.cpu.cpu;
 const stop_machine = @import("../stop_machine.zig");
@@ -30,7 +31,12 @@ pub fn event(core: zig_core.ZigCore) stop_machine.Event {
     var bytes: [4]u8 = .{ 0, 0, 0, 0 };
     core.read(pc, bytes[0..2]) catch return .{ .pc = pc, .size = 2, .sp = sp };
     const width: u8 = if (wide(bytes[0..2].*)) 4 else 2;
-    if (width == 4) core.read(pc +% 2, bytes[2..4]) catch {};
+    if (width == 4) {
+        core.read(pc +% 2, bytes[2..4]) catch |err| {
+            std.log.debug("drive: upper halfword fetch failed at 0x{x:0>8}: {s}", .{ pc +% 2, @errorName(err) });
+            return .{ .pc = pc, .size = 2, .sp = sp };
+        };
+    }
     return .{ .pc = pc, .size = width, .sp = sp, .call = call_decode.isCall(bytes[0..width]) };
 }
 
@@ -189,6 +195,35 @@ fn quietRun(core: zig_core.ZigCore, watch: ?*watch_bus.WatchBus, left: u64, targ
     const ran = cpu.slots - before;
     if (stop != .count) return .{ .ran = ran, .stop = stop };
     return .{ .ran = ran };
+}
+
+test "event handles unmapped upper halfword without misclassifying a 32-bit call" {
+    const PartialBus = struct {
+        bytes: []const u8,
+        fn read(ctx: *anyopaque, address: u32, into: []u8) bus_mod.Error!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (address + into.len > self.bytes.len) return bus_mod.Error.Unmapped;
+            @memcpy(into, self.bytes[address..][0..into.len]);
+        }
+        fn write(_: *anyopaque, _: u32, _: []const u8) bus_mod.Error!void {
+            return bus_mod.Error.Unmapped;
+        }
+    };
+    var partial: PartialBus = .{ .bytes = &.{ 0x00, 0xF0 } };
+    var cpu: cpu_mod.Cpu = .{ .bus = .{ .ctx = &partial, .vtable = &.{ .read = PartialBus.read, .write = PartialBus.write } } };
+    cpu.regs.pc = 0;
+    cpu.regs.msp = 0x2000;
+    const ev = event(.{ .cpu = &cpu });
+    try std.testing.expectEqual(@as(u32, 0), ev.pc);
+    try std.testing.expectEqual(@as(u8, 2), ev.size);
+    try std.testing.expectEqual(@as(u32, 0x2000), ev.sp);
+    try std.testing.expect(!ev.call);
+
+    var full: PartialBus = .{ .bytes = &.{ 0x00, 0xF0, 0x0C, 0xF8 } };
+    cpu.bus.ctx = &full;
+    const wide_ev = event(.{ .cpu = &cpu });
+    try std.testing.expectEqual(@as(u8, 4), wide_ev.size);
+    try std.testing.expect(wide_ev.call);
 }
 
 test {

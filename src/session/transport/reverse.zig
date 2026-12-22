@@ -8,6 +8,8 @@
 //! with no checkpoint behind, the run settles at the history's beginning
 //! with history_start.
 
+const std = @import("std");
+
 const back = @import("back.zig");
 
 const api = @import("../api.zig");
@@ -121,7 +123,9 @@ pub fn queue(self: *Transport) !Ticket {
 }
 
 pub fn restoreOrigin(self: *Transport, rc: *const Rc) void {
-    back.restoreOriginPair(self, rc.origin, rc.origin_checkpoint);
+    back.restoreOriginPair(self, rc.origin, rc.origin_checkpoint) catch |err| {
+        std.log.warn("transport: restore reverse origin failed: {s}", .{@errorName(err)});
+    };
 }
 
 fn earlierCheckpoint(

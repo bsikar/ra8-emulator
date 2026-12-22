@@ -385,3 +385,7 @@ pub fn saved(session: *const api.Session) u64 {
     const grid = session.grid orelse return 0;
     return grid.stretch.carry;
 }
+
+test {
+    _ = back_mod;
+}

@@ -103,7 +103,9 @@ fn undoFork(self: *Session, undo: Undo) void {
         line.stampLine(self);
     }
     if (@backingInt(undo.stage) >= @backingInt(Stage.segment)) {
-        if (self.persistent_recorder) |rec| rec.abandonSegment(undo.segment, undo.mark);
+        if (self.persistent_recorder) |rec| rec.abandonSegment(undo.segment, undo.mark) catch |err| {
+            std.log.warn("fork: abandonSegment failed during undo: {s}", .{@errorName(err)});
+        };
     }
     if (@backingInt(undo.stage) >= @backingInt(Stage.node)) {
         _ = graph.nodes.remove(undo.new_id);
