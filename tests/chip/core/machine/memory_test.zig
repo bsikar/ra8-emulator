@@ -372,3 +372,8 @@ test "loader rejects unmapped segments on strict map and vendor IDAU callback at
     try std.testing.expectEqual(sau_attr.State.callable, attr.of(flash_base));
     try std.testing.expectEqual(sau_attr.State.non_secure, attr.of(ns_flash_base));
 }
+
+test "MemoryMap defaults unknown_mmio to strict fault mode" {
+    const map: ra8.chip.core.machine.memory.MemoryMap = .{ .regions = &.{} };
+    try std.testing.expectEqual(ra8.chip.core.machine.memory.UnknownMmio.fault, map.unknown_mmio);
+}

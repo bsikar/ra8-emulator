@@ -15,6 +15,7 @@ const fault = @import("fault.zig");
 const memmap = @import("../../memmap.zig");
 const quiet_source = @import("quiet_source.zig");
 const stack_fault = @import("stack_fault.zig");
+const status = @import("../../../periph/fault/status.zig");
 
 const chip_root = @import("../../../root.zig");
 const Fake_mod = @import("test_fake_source.zig");
@@ -76,12 +77,18 @@ pub fn poll(cpu: *Cpu) Error!bool {
         false,
     );
     if (cpu.active.full()) return hush(cpu, now, false);
-    // An image with no handler for what it pended keeps the pend rather than
-    // branching to address zero.
+    // Invalid vector fetches and zero-vector entries latch HFSR.VECTTBL and
+    // fault instead of silently returning and continuing execution.
     cpu.entering_non_secure = candidate.non_secure;
     defer cpu.entering_non_secure = false;
-    const handler = entry.handlerOf(cpu, candidate.number) catch return false;
-    if (handler == 0) return false;
+    const handler = entry.handlerOf(cpu, candidate.number) catch |err| {
+        try latchVectorFault(cpu);
+        return err;
+    };
+    if (handler == 0) {
+        try latchVectorFault(cpu);
+        return error.Unmapped;
+    }
     try enterInternal(cpu, candidate, r.pc, if (selected_fault) .pending_fault else .source);
     return true;
 }
@@ -136,16 +143,22 @@ fn enterInternal(cpu: *Cpu, which: active.Entry, return_address: u32, origin: Or
             _ = cpu.active.push(derived);
             return;
         }
-        if (origin == .pending_fault) fault.clearPending(cpu.bus, which.number);
+        if (origin == .pending_fault) try fault.clearPending(cpu.bus, which.number);
         try fault.pendIn(cpu, derived_cause, result.from);
     } else if (origin == .pending_fault) {
-        fault.clearPending(cpu.bus, which.number);
+        try fault.clearPending(cpu.bus, which.number);
     }
     _ = cpu.active.push(which);
     if (origin == .source) recordSourceLatency(cpu, which.number);
     if (origin != .pending_fault) {
         if (cpu.source) |from| try from.taken(cpu.bus, which.number);
     }
+}
+
+fn latchVectorFault(cpu: *Cpu) bus.Error!void {
+    var reg_bus = cpu.bus;
+    reg_bus.miss = null;
+    try fault.orInto(reg_bus, memmap.scb.hfsr, status.Hard.vecttbl.bit());
 }
 
 fn derivedWins(derived: active.Entry, original: active.Entry, split: u3) bool {
@@ -233,13 +246,27 @@ test "a running handler is preempted only by something more urgent" {
     try std.testing.expectEqual(@as(u32, 0xFFFF_FFF1), cpu.regs.lr);
 }
 
-test "a pend with no vector is left pending" {
+test "a pend with no vector latches HFSR.VECTTBL and faults" {
     var ram: fixture.Ram = .{};
     var fake: Fake = .{ .pending = .{ .number = 20, .priority = 0 } };
     var cpu = try setup(&ram, &fake);
-    _ = cpu.run(2);
+    const stop = cpu.run(2);
+    try std.testing.expectEqual(fixture.code, stop.bus_fault);
     try std.testing.expectEqual(@as(u32, 0), fake.taken);
-    try std.testing.expectEqual(fixture.code + 4, cpu.regs.pc);
+    try std.testing.expectEqual(status.Hard.vecttbl.bit(), ram.word(memmap.scb.hfsr));
+}
+
+test "an unmapped vector fetch latches HFSR.VECTTBL and returns Unmapped" {
+    var ram: fixture.Ram = .{};
+    var fake: Fake = .{ .pending = .{ .number = pendsv, .priority = 0 } };
+    var cpu = try setup(&ram, &fake);
+    ram.putWord(memmap.scb.vtor, 0x1000_0000);
+    var missed: u32 = 0;
+    cpu.bus.miss = &missed;
+    try std.testing.expectError(error.Unmapped, poll(&cpu));
+    try std.testing.expectEqual(@as(u32, 0), fake.taken);
+    try std.testing.expectEqual(@as(u32, 0x1000_0000) + @as(u32, pendsv) * 4, missed);
+    try std.testing.expectEqual(status.Hard.vecttbl.bit(), ram.word(memmap.scb.hfsr));
 }
 
 test "SVC runs at the priority SHPR2 gives it and leaves the stack on return" {

@@ -145,6 +145,8 @@ pub const Bus = struct {
     counters: Counters = .{},
     windows: []const MmioWindow = &default_windows,
     unknown: UnknownPolicy = .shadow_alternating,
+    unmodelled_faults: u64 = 0,
+    last_unmodelled_fault: ?u32 = null,
     gate: ?Gate = null,
     nonsecure: bool = false,
     issuer: Issuer = .cpu0,
@@ -280,7 +282,10 @@ pub const Bus = struct {
         self.counters.reads += 1;
         self.nonsecure = hit.nonsecure;
         const block = self.blockFor(hit.canonical);
-        if (block == null and self.unknown == .fault) return null;
+        if (block == null and self.unknown == .fault) {
+            self.noteUnmodelledFault(hit.canonical);
+            return null;
+        }
         if (self.gate) |gate| {
             if (gate.drops(hit.canonical, .read)) return 0;
         }
@@ -330,7 +335,10 @@ pub const Bus = struct {
         self.counters.writes += 1;
         self.nonsecure = hit.nonsecure;
         const block = self.blockFor(hit.canonical);
-        if (block == null and self.unknown == .fault) return false;
+        if (block == null and self.unknown == .fault) {
+            self.noteUnmodelledFault(hit.canonical);
+            return false;
+        }
         if (self.gate) |gate| {
             if (gate.drops(hit.canonical, .write)) return true;
         }
@@ -348,6 +356,11 @@ pub const Bus = struct {
 
     pub fn write(self: *Bus, address: u32, width: u3, value: u32) void {
         _ = self.tryWrite(address, width, value);
+    }
+
+    fn noteUnmodelledFault(self: *Bus, address: u32) void {
+        self.unmodelled_faults +%= 1;
+        self.last_unmodelled_fault = address;
     }
 
     pub fn unmodelledAddresses(self: *const Bus) usize {
@@ -580,6 +593,9 @@ test "fault unknown policy faults unmapped gated addresses before the module-sto
     try std.testing.expectEqual(@as(?u32, null), bus.tryRead(test_base + 0x2000, 4));
     try std.testing.expectEqual(@as(?u32, null), bus.peek(test_base + 0x2000, 4));
     try std.testing.expect(!bus.tryWrite(test_base + 0x2000, 4, 1));
+    try std.testing.expectEqual(@as(u64, 2), bus.unmodelled_faults);
+    try std.testing.expectEqual(@as(?u32, test_base + 0x2000), bus.last_unmodelled_fault);
+    try std.testing.expectEqual(@as(usize, 0), bus.unmodelledAddresses());
 }
 
 const mod = @This();

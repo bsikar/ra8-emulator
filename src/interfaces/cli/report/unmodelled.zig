@@ -44,6 +44,10 @@ fn insert(out: []Entry, count: usize, entry: Entry) usize {
 
 /// One line per listed address, then how many were left off.
 pub fn section(bus: *const registry.Bus, out: anytype) !void {
+    if (bus.unmodelled_faults != 0) {
+        const last = bus.last_unmodelled_fault orelse 0;
+        try out.print("unmodelled MMIO faults: {d} refused (last: 0x{X:0>8})\n", .{ bus.unmodelled_faults, last });
+    }
     var buffer: [limit]Entry = undefined;
     const shown = lowest(bus, &buffer);
     for (shown) |entry| {

@@ -60,15 +60,15 @@ fn raise(cpu: *Cpu, pc: u32, bits: u32, bfar: ?u32) Error!bool {
         fault.running(level),
     );
     if (route.escalated and (level < 0 or fault.inHardFaultOrNmi(cpu))) return error.Lockup;
-    fault.orInto(cpu.bus, memmap.scb.cfsr, bits);
+    try fault.orInto(cpu.bus, memmap.scb.cfsr, bits);
     if (bfar) |at| {
         var bytes: [4]u8 = undefined;
         std.mem.writeInt(u32, &bytes, at, .little);
-        cpu.bus.write(memmap.scb.bfar, &bytes) catch {};
+        try cpu.bus.write(memmap.scb.bfar, &bytes);
         const aux = afsr.forData(at);
-        if (aux != 0) fault.orInto(cpu.bus, memmap.scb.afsr, aux);
+        if (aux != 0) try fault.orInto(cpu.bus, memmap.scb.afsr, aux);
     }
-    if (route.escalated) fault.orInto(cpu.bus, memmap.scb.hfsr, status.Hard.forced.bit());
+    if (route.escalated) try fault.orInto(cpu.bus, memmap.scb.hfsr, status.Hard.forced.bit());
     cpu.regs.pc = pc;
     try dispatch.enter(cpu, .{ .number = @intCast(route.number), .priority = route.priority }, pc);
     return route.escalated;
@@ -260,4 +260,33 @@ test "a refused load from the ITCM window also raises AFSR.PPOISON" {
         try std.testing.expectEqual(@as(u32, 0), ram.word(test_memmap.scb.bfar));
         try std.testing.expectEqual(@as(u32, 1 << 19), ram.word(test_memmap.scb.afsr));
     }
+}
+
+const DenyWord = struct {
+    ram: *fixture.Ram,
+    blocked: u32,
+
+    fn view(self: *DenyWord) chip_root.core.cpu.bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) chip_root.core.cpu.bus.Error!void {
+        const self: *DenyWord = @ptrCast(@alignCast(ctx));
+        return self.ram.view().read(address, into);
+    }
+
+    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) chip_root.core.cpu.bus.Error!void {
+        const self: *DenyWord = @ptrCast(@alignCast(ctx));
+        if (address == self.blocked) return error.Unmapped;
+        return self.ram.view().write(address, bytes);
+    }
+};
+
+test "a refused BFAR write propagates Unmapped instead of swallowing it" {
+    var ram: fixture.Ram = .{};
+    ram.putWord(test_memmap.scb.shcsr, busfaultena);
+    var deny: DenyWord = .{ .ram = &ram, .blocked = test_memmap.scb.bfar };
+    var cpu = try bootWith(&ram, Profile.m85, ldr_r1_r0, null);
+    cpu.bus = deny.view();
+    try std.testing.expectError(error.Unmapped, data(&cpu, fixture.code, 0x1000_0000));
 }

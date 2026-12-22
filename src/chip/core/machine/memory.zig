@@ -74,7 +74,7 @@ pub const MemoryMap = struct {
     regions: []const Region,
     aliases: []const Alias = &.{},
     mmio: []const MmioWindow = &.{},
-    unknown_mmio: UnknownMmio = .shadow_alternating,
+    unknown_mmio: UnknownMmio = .fault,
     attach_ra8_blocks: bool = false,
     peripheral_set: ?PeripheralSet = null,
     has_external: bool = false,

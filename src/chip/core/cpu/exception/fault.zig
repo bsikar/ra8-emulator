@@ -90,7 +90,7 @@ pub fn precedes(a: active.Entry, b: active.Entry) bool {
     return a.priority < b.priority or (a.priority == b.priority and a.number < b.number);
 }
 
-pub fn clearPending(on: bus.Bus, number: u9) void {
+pub fn clearPending(on: bus.Bus, number: u9) bus.Error!void {
     const bit: u32 = switch (number) {
         4 => 1 << 13,
         5 => 1 << 14,
@@ -102,7 +102,7 @@ pub fn clearPending(on: bus.Bus, number: u9) void {
     const value = on.readWord(memmap.scb.shcsr) catch return;
     var bytes: [4]u8 = undefined;
     std.mem.writeInt(u32, &bytes, value & ~bit, .little);
-    on.write(memmap.scb.shcsr, &bytes) catch {};
+    try on.write(memmap.scb.shcsr, &bytes);
 }
 fn pendingBit(kind: fault_route.Fault) u32 {
     return switch (kind) {
@@ -176,8 +176,8 @@ fn latch(cpu: *Cpu, cause: status.Cause) Error!active.Entry {
         running(level),
     );
     if (route.escalated and (level < 0 or inHardFaultOrNmi(cpu))) return error.Lockup;
-    orInto(cpu.bus, memmap.scb.cfsr, cause.bit());
-    if (route.escalated) orInto(cpu.bus, memmap.scb.hfsr, status.Hard.forced.bit());
+    try orInto(cpu.bus, memmap.scb.cfsr, cause.bit());
+    if (route.escalated) try orInto(cpu.bus, memmap.scb.hfsr, status.Hard.forced.bit());
     return .{ .number = @intCast(route.number), .priority = route.priority };
 }
 
@@ -196,10 +196,9 @@ pub fn running(level: i16) ?u8 {
 }
 
 /// Set `bits` in the status word at `address` as a latch, never as a store
-/// (Bus.latch). A bus with no SCS behind it keeps no status, so a refused
-/// access is dropped.
-pub fn orInto(on: bus.Bus, address: u32, bits: u32) void {
-    on.latch(address, bits) catch {};
+/// (Bus.latch). Propagates bus errors when the status register write fails.
+pub fn orInto(on: bus.Bus, address: u32, bits: u32) bus.Error!void {
+    try on.latch(address, bits);
 }
 
 const test_memmap = chip_root.core.memmap;
@@ -516,4 +515,30 @@ test "a refused coprocessor op latches NOCP and runs the UsageFault handler" {
     try std.testing.expectEqual(@as(?chip_root.core.cpu.cpu.Stop, null), cpu.step());
     try std.testing.expectEqual(@as(u32, 42), cpu.regs.low[0]);
     try std.testing.expectEqual(usage_handler + 2, cpu.regs.pc);
+}
+
+const DenyScbWrite = struct {
+    ram: *fixture.Ram,
+
+    fn view(self: *DenyScbWrite) chip_root.core.cpu.bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) chip_root.core.cpu.bus.Error!void {
+        const self: *DenyScbWrite = @ptrCast(@alignCast(ctx));
+        return self.ram.view().read(address, into);
+    }
+
+    fn write(_: *anyopaque, _: u32, _: []const u8) chip_root.core.cpu.bus.Error!void {
+        return error.Unmapped;
+    }
+};
+
+test "orInto and clearPending propagate SCB write errors" {
+    var ram: fixture.Ram = .{};
+    ram.putWord(test_memmap.scb.shcsr, 1 << 14);
+    var deny: DenyScbWrite = .{ .ram = &ram };
+    const view = deny.view();
+    try std.testing.expectError(error.Unmapped, orInto(view, test_memmap.scb.cfsr, 1 << 9));
+    try std.testing.expectError(error.Unmapped, clearPending(view, 5));
 }
