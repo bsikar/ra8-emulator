@@ -17,18 +17,18 @@ const std = @import("std");
 
 const vela = @import("vela.zig");
 
-pub const set_ifm_base0: u10 = 0x000;
-pub const set_ofm_base0: u10 = 0x010;
-pub const set_weight_base: u10 = 0x020;
-pub const set_weight_length: u10 = 0x021;
-pub const set_scale_base: u10 = 0x022;
-pub const set_scale_length: u10 = 0x023;
-pub const set_dma0_src: u10 = 0x030;
-pub const set_dma0_dst: u10 = 0x031;
-pub const set_dma0_len: u10 = 0x032;
-pub const set_dma0_skip0: u10 = 0x033;
-pub const set_dma0_skip1: u10 = 0x034;
-pub const set_ifm2_base0: u10 = 0x080;
+const set_ifm_base0: u10 = 0x000;
+const set_ofm_base0: u10 = 0x010;
+const set_weight_base: u10 = 0x020;
+const set_weight_length: u10 = 0x021;
+const set_scale_base: u10 = 0x022;
+const set_scale_length: u10 = 0x023;
+const set_dma0_src: u10 = 0x030;
+const set_dma0_dst: u10 = 0x031;
+const set_dma0_len: u10 = 0x032;
+const set_dma0_skip0: u10 = 0x033;
+const set_dma0_skip1: u10 = 0x034;
+const set_ifm2_base0: u10 = 0x080;
 
 /// The four tile bases a feature map is split across.
 pub const Tiles = [4]u64;

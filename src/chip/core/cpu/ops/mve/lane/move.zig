@@ -26,15 +26,15 @@ pub const group: op.Group = .{ .name = "mve_lane_move", .decode = decode, .oracl
 pub const encodings = struct {
     pub const to_lane_hw1_mask: u16 = 0xFF90;
     pub const to_lane_hw1: u16 = 0xEE00;
-    pub const to_core_hw1_mask: u16 = 0xFF10;
-    pub const to_core_hw1: u16 = 0xEE10;
+    const to_core_hw1_mask: u16 = 0xFF10;
+    const to_core_hw1: u16 = 0xEE10;
     /// Rt, D/N and opc2 masked out.
     pub const hw2_mask: u16 = 0x0F1F;
     pub const hw2: u16 = 0x0B10;
 };
 
 /// Which Q register and which element of it a scalar Dd[x] names.
-pub const Lane = struct { size: Size, q: u3, elem: u8 };
+const Lane = struct { size: Size, q: u3, elem: u8 };
 
 /// Decodes opc1:opc2 and the D register into a lane, or null when undefined.
 pub fn laneOf(instr: Instr) ?Lane {

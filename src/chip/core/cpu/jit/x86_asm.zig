@@ -32,7 +32,7 @@ pub const Reg = enum(u4) {
     }
 };
 
-pub const Cc = enum(u4) {
+const Cc = enum(u4) {
     o = 0x0,
     no = 0x1,
     b = 0x2,
@@ -74,13 +74,13 @@ pub const Buf = struct {
         self.len += 1;
     }
 
-    pub fn emitU32(self: *Buf, v: u32) Error!void {
+    fn emitU32(self: *Buf, v: u32) Error!void {
         if (self.len + 4 > self.data.len) return error.BufferOverflow;
         std.mem.writeInt(u32, self.data[self.len..][0..4], v, .little);
         self.len += 4;
     }
 
-    pub fn emitI32(self: *Buf, v: i32) Error!void {
+    fn emitI32(self: *Buf, v: i32) Error!void {
         try self.emitU32(@bitCast(v));
     }
 

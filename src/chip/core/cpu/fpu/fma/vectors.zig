@@ -18,7 +18,7 @@ pub const V64 = defs.V64;
 const fma32_01 = @import("fma32_01.zig");
 const fma32_02 = @import("fma32_02.zig");
 
-pub const fma32 = fma32_01.values ++
+const fma32 = fma32_01.values ++
     fma32_02.values;
 
 const others32_01 = @import("others32_01.zig");

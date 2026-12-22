@@ -199,7 +199,7 @@ pub const MemReg = struct {
     width: MemWidth,
 };
 
-pub const PushPop = struct {
+const PushPop = struct {
     reg_mask: u16,
 };
 
@@ -285,7 +285,7 @@ pub const Op = struct {
     }
 
     /// True if this op retires cleanly without exiting to the interpreter first.
-    pub fn isSideExitOnly(self: Op) bool {
+    fn isSideExitOnly(self: Op) bool {
         return switch (self.kind) {
             .breakpoint, .fallback => true,
             else => false,

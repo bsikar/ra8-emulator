@@ -17,7 +17,7 @@ pub const Manifest = manifest_mod.Manifest;
 /// Default bidirectional round radius around a cached checkpoint base.
 pub const default_delta_radius: u64 = 32;
 /// Maximum retained micro-checkpoint deltas per cached checkpoint base.
-pub const default_max_deltas: usize = 64;
+const default_max_deltas: usize = 64;
 /// Default LRU entry cap.
 pub const default_max_entries: usize = 8;
 /// Default byte budget for retained checkpoint bases and deltas.
@@ -31,7 +31,7 @@ pub const WarmSpan = struct {
     delta_count: u16,
 };
 
-pub const DeltaSlot = struct {
+const DeltaSlot = struct {
     position: Position,
     touched_mask: u64,
     bytes: []u8,
@@ -103,7 +103,7 @@ pub const ScrubCache = struct {
         self.used_bytes = 0;
     }
 
-    pub fn entryCount(self: *const ScrubCache) usize {
+    fn entryCount(self: *const ScrubCache) usize {
         return self.entries.items.len;
     }
 
@@ -219,7 +219,7 @@ pub const ScrubCache = struct {
     }
 
     /// Find an exact micro-checkpoint delta for `pos` under `object`.
-    pub fn findDelta(self: *const ScrubCache, object: [16]u8, pos: Position) ?*const DeltaSlot {
+    fn findDelta(self: *const ScrubCache, object: [16]u8, pos: Position) ?*const DeltaSlot {
         const entry = self.peek(object) orelse return null;
         for (entry.deltas.items) |*slot| {
             if (std.meta.eql(slot.position, pos)) return slot;

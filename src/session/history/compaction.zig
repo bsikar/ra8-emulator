@@ -14,11 +14,11 @@ const pack_mod = @import("pack.zig");
 const ra8_chip = @import("ra8_chip");
 const test_object_id = @import("object_id.zig");
 
-pub const trigger_percent: u32 = 30;
+const trigger_percent: u32 = 30;
 
 pub const LiveSet = std.AutoHashMap([16]u8, void);
 
-pub const LiveObject = struct {
+const LiveObject = struct {
     object_id: ObjectId,
     pack_id: u32,
     pack_offset: u64,
@@ -26,7 +26,7 @@ pub const LiveObject = struct {
     uncompressed_len: u32,
 };
 
-pub const PackStats = struct {
+const PackStats = struct {
     pack_id: u32,
     total_entries: usize,
     live_entries: usize,
@@ -42,7 +42,7 @@ pub const PackStats = struct {
     }
 };
 
-pub const CompactionPlan = struct {
+const CompactionPlan = struct {
     new_pack_id: u32,
     copy_objects: []LiveObject,
     obsolete_packs: []u32,
@@ -64,7 +64,7 @@ fn shouldCompact(dead_bytes: u64, total_bytes: u64) bool {
 
 /// Builds the comprehensive set of live object identities across all manifests
 /// from all branches plus pinned bookmark objects and pictures.
-pub fn buildLiveSet(
+fn buildLiveSet(
     allocator: std.mem.Allocator,
     manifests: []const *const manifest_mod.Manifest,
     pinned_objects: []const ObjectId,
@@ -90,7 +90,7 @@ pub fn buildLiveSet(
 }
 
 /// Analyzes an individual pack index against the live set.
-pub fn inspectPack(pack: pack_index.Index, live_set: *const LiveSet) PackStats {
+fn inspectPack(pack: pack_index.Index, live_set: *const LiveSet) PackStats {
     var live_entries: usize = 0;
     var dead_entries: usize = 0;
     var live_bytes: u64 = 0;
@@ -158,20 +158,7 @@ pub fn planCompaction(
         obsolete_packs[obs_idx] = pack.pack_id;
         obs_idx += 1;
 
-        for (pack.entries) |entry| {
-            if (live_set.contains(entry.object_id.bytes)) {
-                const gop = try seen_live.getOrPut(entry.object_id.bytes);
-                if (!gop.found_existing) {
-                    try copy_list.append(allocator, .{
-                        .object_id = entry.object_id,
-                        .pack_id = pack.pack_id,
-                        .pack_offset = entry.pack_offset,
-                        .compressed_len = entry.compressed_len,
-                        .uncompressed_len = entry.uncompressed_len,
-                    });
-                }
-            }
-        }
+        try appendLivePackEntries(allocator, pack, live_set, &seen_live, &copy_list);
     }
 
     std.mem.sort(LiveObject, copy_list.items, {}, struct {
@@ -189,6 +176,27 @@ pub fn planCompaction(
         .obsolete_packs = obsolete_packs,
         .pack_stats = stats_slice,
     };
+}
+
+fn appendLivePackEntries(
+    allocator: std.mem.Allocator,
+    pack: pack_index.Index,
+    live_set: *const LiveSet,
+    seen_live: *std.AutoHashMap([16]u8, void),
+    copy_list: *std.ArrayList(LiveObject),
+) !void {
+    for (pack.entries) |entry| {
+        if (!live_set.contains(entry.object_id.bytes)) continue;
+        const gop = try seen_live.getOrPut(entry.object_id.bytes);
+        if (gop.found_existing) continue;
+        try copy_list.append(allocator, .{
+            .object_id = entry.object_id,
+            .pack_id = pack.pack_id,
+            .pack_offset = entry.pack_offset,
+            .compressed_len = entry.compressed_len,
+            .uncompressed_len = entry.uncompressed_len,
+        });
+    }
 }
 
 const test_self = @This();

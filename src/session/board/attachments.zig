@@ -16,7 +16,7 @@ pub const inventory = @import("attachment_inventory.zig");
 pub const nodes = @import("attachment_nodes.zig");
 pub const topology = @import("attachment_topology.zig");
 
-pub const section_kind: file.Kind = .attachments;
+const section_kind: file.Kind = .attachments;
 pub const layout: u16 = 1;
 pub const Binding = struct {
     arena: *std.heap.ArenaAllocator,
@@ -113,36 +113,56 @@ pub fn prepare(board: *Board, binding: ?Binding, bytes: []const u8) !Prepared {
     for (0..count) |id| {
         try readNode(next, arena.allocator(), board, &cursor, id);
     }
-    next.runtime_count = try fields.read(u16, &cursor);
-    if (next.runtime_count > next.runtime.len) return error.BadValue;
-    for (next.runtime[0..next.runtime_count], 0..) |*entry, index| {
-        const id = try fields.read(u16, &cursor);
-        if (id >= count or next.nodes[id].kind != .part) return error.BadValue;
-        for (next.runtime[0..index]) |previous_id| if (previous_id == id) return error.BadValue;
-        entry.* = id;
-    }
-    next.wrapped = try fields.read(@TypeOf(next.wrapped), &cursor);
-    next.spi_held = try fields.read(@TypeOf(next.spi_held), &cursor);
-    next.uart_held = try fields.read(@TypeOf(next.uart_held), &cursor);
-    inline for (.{
-        .{ next.wrapped, .i2c_fault },
-        .{ next.spi_held, .spi_fault },
-        .{ next.uart_held, .uart_fault },
-    }) |group| {
-        for (group[0], 0..) |entry, index| if (entry) |id| {
-            if (id >= count or std.meta.activeTag(next.nodes[id].kind) != group[1]) return error.BadValue;
-            for (group[0][0..index]) |previous_id| if (previous_id == id) return error.BadValue;
-        };
-    }
+    try readRuntimeIds(next, count, &cursor);
+    try readFaultHolders(next, count, &cursor);
     const top = try topology.Topology.read(&cursor, next);
     if (!cursor.done()) return error.BadValue;
-    if (binding == null) for (next.nodes[0..next.count]) |node| {
+    if (binding == null) try requireOwnerFreeNodes(next);
+    return .{ .allocator = allocator, .arena = arena, .next = next, .previous = previous, .top = top };
+}
+
+fn readRuntimeIds(next: *graph.Graph, count: u16, cursor: *fields.Cursor) !void {
+    next.runtime_count = try fields.read(u16, cursor);
+    if (next.runtime_count > next.runtime.len) return error.BadValue;
+    for (next.runtime[0..next.runtime_count], 0..) |*entry, index| {
+        const id = try fields.read(u16, cursor);
+        if (id >= count or next.nodes[id].kind != .part) return error.BadValue;
+        if (containsOptionalId(next.runtime[0..index], id)) return error.BadValue;
+        entry.* = id;
+    }
+}
+
+fn readFaultHolders(next: *graph.Graph, count: u16, cursor: *fields.Cursor) !void {
+    next.wrapped = try fields.read(@TypeOf(next.wrapped), cursor);
+    next.spi_held = try fields.read(@TypeOf(next.spi_held), cursor);
+    next.uart_held = try fields.read(@TypeOf(next.uart_held), cursor);
+    try validateFaultGroup(next, count, &next.wrapped, .i2c_fault);
+    try validateFaultGroup(next, count, &next.spi_held, .spi_fault);
+    try validateFaultGroup(next, count, &next.uart_held, .uart_fault);
+}
+
+fn validateFaultGroup(next: *const graph.Graph, count: u16, group: anytype, expected: anytype) !void {
+    for (group, 0..) |entry, index| {
+        const id = entry orelse continue;
+        if (id >= count or std.meta.activeTag(next.nodes[id].kind) != expected) return error.BadValue;
+        if (containsOptionalId(group[0..index], id)) return error.BadValue;
+    }
+}
+
+fn containsOptionalId(slice: anytype, id: u16) bool {
+    for (slice) |previous_id| {
+        if (previous_id == id) return true;
+    }
+    return false;
+}
+
+fn requireOwnerFreeNodes(next: *const graph.Graph) !void {
+    for (next.nodes[0..next.count]) |node| {
         switch (node.kind) {
             .builtin, .floating => {},
             else => return error.AttachmentOwnerRequired,
         }
-    };
-    return .{ .allocator = allocator, .arena = arena, .next = next, .previous = previous, .top = top };
+    }
 }
 
 fn readNode(g: *graph.Graph, allocator: std.mem.Allocator, board: *Board, cursor: *fields.Cursor, id: usize) !void {

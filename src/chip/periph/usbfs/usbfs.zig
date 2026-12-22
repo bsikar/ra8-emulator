@@ -30,11 +30,11 @@ pub const window = struct {
 /// INTSTS0: the bits a device driver polls and clears.
 pub const intsts0 = struct {
     pub const vbint: u16 = 1 << 15;
-    pub const resm: u16 = 1 << 14;
-    pub const sofr: u16 = 1 << 13;
+    const resm: u16 = 1 << 14;
+    const sofr: u16 = 1 << 13;
     pub const dvst: u16 = 1 << 12;
     pub const ctrt: u16 = 1 << 11;
-    pub const vbsts: u16 = 1 << 7;
+    const vbsts: u16 = 1 << 7;
     pub const valid: u16 = 1 << 3;
     /// DVSQ[2:0]: the device state the controller tracks on its own.
     pub const dvsq_mask: u16 = 0x0070;
@@ -48,10 +48,10 @@ pub const intsts0 = struct {
     pub const ctsq_idle: u16 = 0b000;
     pub const ctsq_read_data: u16 = 0b001;
     pub const ctsq_read_status: u16 = 0b010;
-    pub const ctsq_write_data: u16 = 0b011;
+    const ctsq_write_data: u16 = 0b011;
     pub const ctsq_write_status: u16 = 0b100;
-    pub const ctsq_no_data_status: u16 = 0b101;
-    pub const write_zero_clears: u16 = vbint | resm | sofr | dvst | ctrt | valid;
+    const ctsq_no_data_status: u16 = 0b101;
+    const write_zero_clears: u16 = vbint | resm | sofr | dvst | ctrt | valid;
 };
 
 /// The standard requests the SIE acts on by itself, and what it keeps of them.
@@ -61,7 +61,7 @@ pub const request = struct {
     pub const address_mask: u8 = 0x7F;
 
     /// A standard host-to-device request addressed to the device itself.
-    pub fn standardOut(packet: [8]u8, code: u8) bool {
+    fn standardOut(packet: [8]u8, code: u8) bool {
         return packet[0] == 0x00 and packet[1] == code;
     }
 };

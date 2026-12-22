@@ -114,23 +114,25 @@ fn vcont(target: *Target, actions: []const u8, out: []u8) Error![]const u8 {
 /// With a transport plane bound both go through the plane's own jobs, the
 /// reverse-continue over the committed log; without one the in-session
 /// ring answers, and without a history the reply is the error.
+fn findReverseTarget(target: *Target, history: anytype, step: bool) ?u32 {
+    const total = history.len();
+    if (total == 0) return null;
+    var at = target.back + 1;
+    if (step) return if (at < total) at else null;
+    while (at < total) : (at += 1) {
+        const frame = history.frame(at) catch break;
+        if (frame.tag == 1 or breakAt(target, frame.pc)) break;
+    }
+    if (at >= total) at = total - 1;
+    return if (at > target.back) at else null;
+}
+
 fn reverse(target: *Target, request: []const u8, out: []u8) Error![]const u8 {
     const step = std.mem.eql(u8, request, "bs");
     if (!step and !std.mem.eql(u8, request, "bc")) return copy(out, request_error);
     if (target.transport) |plane| return transportReverse(target, plane, step, out);
     const history = target.session.history orelse return copy(out, request_error);
-    if (history.len() == 0) return copy(out, request_error);
-    var at = target.back + 1;
-    if (step) {
-        if (at >= history.len()) return copy(out, request_error);
-    } else {
-        while (at < history.len()) : (at += 1) {
-            const frame = history.frame(at) catch break;
-            if (frame.tag == 1 or breakAt(target, frame.pc)) break;
-        }
-        if (at >= history.len()) at = history.len() - 1;
-        if (at <= target.back) return copy(out, request_error);
-    }
+    const at = findReverseTarget(target, history, step) orelse return copy(out, request_error);
     target.session.rewind(target.session.currentCore(), at) catch return copy(out, request_error);
     target.back = at;
     return reply(target, out, sigtrap);

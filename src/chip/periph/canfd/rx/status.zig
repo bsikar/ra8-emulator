@@ -55,9 +55,9 @@ pub const field = struct {
     /// RFEMP b0: the FIFO holds nothing.
     pub const rfemp: u32 = 1 << 0;
     /// RFFLL b1: the FIFO holds all it can.
-    pub const rffll: u32 = 1 << 1;
+    const rffll: u32 = 1 << 1;
     /// RFMLT b2: a frame was lost for want of a stage.
-    pub const rfmlt: u32 = 1 << 2;
+    const rfmlt: u32 = 1 << 2;
     /// RFIF b3: a frame is waiting.
     pub const rfif: u32 = 1 << 3;
 };

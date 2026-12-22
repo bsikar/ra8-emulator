@@ -86,27 +86,11 @@ pub const Base = struct {
         if (!std.fs.path.isAbsolute(path)) return error.RelativePath;
         var dir = try std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true, .follow_symlinks = false });
         errdefer dir.close(io);
-        if (!marked(io, dir) and (!adopt or !try empty(io, dir))) {
-            // A concurrent creator may be writing its marker while it
-            // holds the gate. Wait on that existing file before deciding.
-            const stat = dir.statFile(io, layout.root.gate, .{ .follow_symlinks = false }) catch return error.Unmarked;
-            if (stat.kind != .file) return error.Unmarked;
-        }
+        try verifyPreGate(io, dir, adopt);
         const gate_file = try acquire(io, dir, .exclusive);
         var gate_open = true;
         defer if (gate_open) gate_file.close(io);
-        if (!marked(io, dir)) {
-            if (!adopt or !try empty(io, dir)) return error.Unmarked;
-            try metadata.ensure(io, dir, layout.root.marker, markerText(role));
-        }
-        if (!markedAs(io, dir, role)) return error.WrongRole;
-        if (role != .cache) {
-            dir.access(io, layout.root.tag, .{}) catch |err| switch (err) {
-                error.FileNotFound => {},
-                else => return err,
-            };
-            if (tagged(io, dir)) return error.WrongRole;
-        } else try metadata.ensureTag(io, dir, layout.root.tag, layout.root.tag_text);
+        try verifyRoleAndTag(io, dir, role, adopt);
         var buffer: [std.fs.max_path_bytes]u8 = undefined;
         const len = try dir.realPath(io, &buffer);
         var result: Base = .{
@@ -122,6 +106,32 @@ pub const Base = struct {
         gate_open = false;
         if (role != .runtime and options.recover) try result.recoverLocked();
         return result;
+    }
+
+    fn verifyPreGate(io: std.Io, dir: std.Io.Dir, adopt: bool) !void {
+        if (marked(io, dir)) return;
+        if (adopt and try empty(io, dir)) return;
+        // A concurrent creator may be writing its marker while it
+        // holds the gate. Wait on that existing file before deciding.
+        const stat = dir.statFile(io, layout.root.gate, .{ .follow_symlinks = false }) catch return error.Unmarked;
+        if (stat.kind != .file) return error.Unmarked;
+    }
+
+    fn verifyRoleAndTag(io: std.Io, dir: std.Io.Dir, role: Role, adopt: bool) !void {
+        if (!marked(io, dir)) {
+            if (!adopt or !try empty(io, dir)) return error.Unmarked;
+            try metadata.ensure(io, dir, layout.root.marker, markerText(role));
+        }
+        if (!markedAs(io, dir, role)) return error.WrongRole;
+        if (role == .cache) {
+            try metadata.ensureTag(io, dir, layout.root.tag, layout.root.tag_text);
+            return;
+        }
+        dir.access(io, layout.root.tag, .{}) catch |err| switch (err) {
+            error.FileNotFound => {},
+            else => return err,
+        };
+        if (tagged(io, dir)) return error.WrongRole;
     }
 
     pub fn close(self: *Base) void {

@@ -8,8 +8,8 @@ const std = @import("std");
 const cpu_coverage = @import("ra8_chip").core.cpu.coverage;
 const json_report = @import("json_report.zig");
 
-pub const standard_label = "DO-178C Level B / IEC 61508 SIL 3";
-pub const criterion_label = "MC/DC (Unique-Cause Independence Pairs)";
+const standard_label = "DO-178C Level B / IEC 61508 SIL 3";
+const criterion_label = "MC/DC (Unique-Cause Independence Pairs)";
 
 /// Write an MC/DC verification report from a default `McdcTracker`.
 pub fn write(out: *std.Io.Writer, tracker: *const cpu_coverage.McdcTracker) !void {
@@ -19,7 +19,7 @@ pub fn write(out: *std.Io.Writer, tracker: *const cpu_coverage.McdcTracker) !voi
 }
 
 /// Write an MC/DC verification report from an already-collected summary and decision list.
-pub fn writeFromSnapshot(
+fn writeFromSnapshot(
     out: *std.Io.Writer,
     summary: cpu_coverage.mcdc.Summary,
     decisions: []const cpu_coverage.mcdc.DecisionStatus,

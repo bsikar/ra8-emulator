@@ -136,20 +136,23 @@ fn unfilter(raw: []u8, header: Header) Error!void {
     while (row < header.height) : (row += 1) {
         const line = raw[row * stride + 1 ..][0..len];
         const above: ?[]const u8 = if (row == 0) null else raw[(row - 1) * stride + 1 ..][0..len];
-        const kind = raw[row * stride];
-        for (line, 0..) |*byte, index| {
-            const a: u8 = if (index >= bpp) line[index - bpp] else 0;
-            const b: u8 = if (above) |up| up[index] else 0;
-            const c: u8 = if (above != null and index >= bpp) above.?[index - bpp] else 0;
-            byte.* +%= switch (kind) {
-                0 => 0,
-                1 => a,
-                2 => b,
-                3 => @intCast((@as(u16, a) + b) / 2),
-                4 => fixture.paeth(a, b, c),
-                else => return error.Corrupt,
-            };
-        }
+        try unfilterRow(line, above, raw[row * stride], bpp);
+    }
+}
+
+fn unfilterRow(line: []u8, above: ?[]const u8, kind: u8, bpp: usize) Error!void {
+    for (line, 0..) |*byte, index| {
+        const a: u8 = if (index >= bpp) line[index - bpp] else 0;
+        const b: u8 = if (above) |up| up[index] else 0;
+        const c: u8 = if (above != null and index >= bpp) above.?[index - bpp] else 0;
+        byte.* +%= switch (kind) {
+            0 => 0,
+            1 => a,
+            2 => b,
+            3 => @intCast((@as(u16, a) + b) / 2),
+            4 => fixture.paeth(a, b, c),
+            else => return error.Corrupt,
+        };
     }
 }
 

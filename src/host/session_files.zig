@@ -72,7 +72,12 @@ pub fn saveState(
     const temp = try std.mem.concat(gpa, u8, &.{ full, ".tmp" });
     defer gpa.free(temp);
     var committed = false;
-    defer if (!committed) root.deleteFile(io, temp) catch {};
+    defer if (!committed) {
+        root.deleteFile(io, temp) catch |err| switch (err) {
+            error.FileNotFound => {},
+            else => std.log.warn("session_files: failed to remove temp {s}: {t}", .{ temp, err }),
+        };
+    };
     {
         var out = try root.createFile(io, temp, .{});
         defer out.close(io);
@@ -114,14 +119,6 @@ pub fn writer(comptime W: type) W {
 
 pub fn writerInDir(comptime W: type, dir: *const std.Io.Dir) W {
     return .{ .context = @constCast(dir), .writeFn = writeStream };
-}
-
-pub fn stateStore(comptime S: type) S {
-    return .{ .context = null, .saveFn = saveState, .restoreFn = restoreState };
-}
-
-pub fn stateStoreInDir(comptime S: type, dir: *const std.Io.Dir) S {
-    return .{ .context = @constCast(dir), .saveFn = saveState, .restoreFn = restoreState };
 }
 
 pub fn cwd(comptime Ops: type) Ops {

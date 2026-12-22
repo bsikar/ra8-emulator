@@ -78,7 +78,7 @@ pub const event = @import("event.zig");
 /// there are exactly three of them.
 pub const Due = Bounded(u16, 3);
 
-pub const data_mask: u32 = 0xFF;
+const data_mask: u32 = 0xFF;
 
 /// Model sizing, and the receive ring itself: src/chip/periph/sci/ring.zig.
 pub const limits = ring.limits;

@@ -35,8 +35,8 @@ pub const limits = struct {
     pub const sram0_bytes: u32 = 0x000F_FF00;
     pub const noinit_bytes: u32 = 0x0000_0100;
     pub const ns_sram_bytes: u32 = 0x000A_0000;
-    pub const cpu1_mram_bytes: u32 = 0x0004_0000;
-    pub const cpu1_sram_bytes: u32 = 0x0001_0000;
+    const cpu1_mram_bytes: u32 = 0x0004_0000;
+    const cpu1_sram_bytes: u32 = 0x0001_0000;
     pub const sdram_bytes: u32 = 0x0400_0000;
 };
 

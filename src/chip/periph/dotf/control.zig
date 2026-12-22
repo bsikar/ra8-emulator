@@ -26,8 +26,8 @@ const std = @import("std");
 
 /// REG00 fields.
 pub const mask = struct {
-    pub const aes_enable: u32 = 0x0000_0200;
-    pub const sca_enable: u32 = 0x0001_0000;
+    const aes_enable: u32 = 0x0000_0200;
+    const sca_enable: u32 = 0x0001_0000;
     pub const sca_mode: u32 = 0x0002_0000;
     pub const self_test: u32 = 0x0010_0000;
     pub const key_size: u32 = 0x0300_0000;
@@ -37,7 +37,7 @@ pub const mask = struct {
 /// The value FSP writes to turn a channel on, and the one it writes to stop.
 pub const value = struct {
     pub const disable: u32 = 0x0000_0000;
-    pub const default_field: u32 = 0x2200_0000;
+    const default_field: u32 = 0x2200_0000;
     pub const enable: u32 = 0x2200_0200;
 };
 

@@ -69,16 +69,17 @@ pub const Bridge = struct {
     /// The committed log's facts for the transport's planner: the
     /// checkpoints the log names, with the live cursor from the session's
     /// grid (the log proves the rest; the cursor is the run's own).
-    pub fn facts(context: *anyopaque) anyerror!seek_engine.Facts {
-        const self: *Bridge = @ptrCast(@alignCast(context));
-        if (self.session.persistent_recorder) |rec| {
-            try rec.force();
-            const key = cacheKeyOf(rec);
-            if (self.cached_key) |prev| if (std.meta.eql(prev, key)) if (self.facts_scratch) |cached| {
-                const cur: ra8_session.api.Position = if (self.session.grid) |grid| grid.at else .{};
-                return .{ .current = cur, .checkpoints = cached.checkpoints, .window = windowFacts(self.session) };
-            };
-        }
+    fn cachedFacts(self: *Bridge) !?seek_engine.Facts {
+        const rec = self.session.persistent_recorder orelse return null;
+        try rec.force();
+        const prev = self.cached_key orelse return null;
+        if (!std.meta.eql(prev, cacheKeyOf(rec))) return null;
+        const cached = self.facts_scratch orelse return null;
+        const cur: ra8_session.api.Position = if (self.session.grid) |grid| grid.at else .{};
+        return .{ .current = cur, .checkpoints = cached.checkpoints, .window = windowFacts(self.session) };
+    }
+
+    fn resetFactsScratch(self: *Bridge) void {
         self.cached_key = null;
         if (self.facts_scratch) |old| self.gpa.free(old.checkpoints);
         self.facts_scratch = null;
@@ -87,18 +88,24 @@ pub const Bridge = struct {
             self.gpa.destroy(t);
         }
         self.touched_scratch.clearRetainingCapacity();
+    }
+
+    fn readAllLogBytes(self: *Bridge, disk_buf: *?[]u8) ![]const u8 {
+        if (self.ram) |r| return r.log_bytes.items;
+        const d = self.disk orelse return error.NoHistory;
+        // Every line's segments: a line's prefix checkpoints sit in
+        // its ancestors' segments.
+        disk_buf.* = try history_segments.readAll(self.gpa, history.storage.Store.from(&d.session));
+        return disk_buf.*.?;
+    }
+
+    pub fn facts(context: *anyopaque) anyerror!seek_engine.Facts {
+        const self: *Bridge = @ptrCast(@alignCast(context));
+        if (try self.cachedFacts()) |hit| return hit;
+        self.resetFactsScratch();
         var disk_buf: ?[]u8 = null;
         defer if (disk_buf) |b| self.gpa.free(b);
-        const bytes: []const u8 = blk: {
-            if (self.ram) |r| break :blk r.log_bytes.items;
-            if (self.disk) |d| {
-                // Every line's segments: a line's prefix checkpoints sit in
-                // its ancestors' segments.
-                disk_buf = try history_segments.readAll(self.gpa, history.storage.Store.from(&d.session));
-                break :blk disk_buf.?;
-            }
-            return error.NoHistory;
-        };
+        const bytes = try self.readAllLogBytes(&disk_buf);
         const gathered = try seek_facts.gather(self.gpa, bytes);
         self.facts_scratch = gathered;
         try self.loadTouchedRecords(gathered.checkpoints);
@@ -106,13 +113,8 @@ pub const Bridge = struct {
         // A never-run machine has no grid: its cursor sits at or before
         // every checkpoint, which a zeroed position says. A session with
         // no log still refuses above.
-        const window = windowFacts(self.session);
-        if (self.session.grid) |grid| return .{
-            .current = grid.at,
-            .checkpoints = gathered.checkpoints,
-            .window = window,
-        };
-        return .{ .current = .{}, .checkpoints = gathered.checkpoints, .window = window };
+        const cur: ra8_session.api.Position = if (self.session.grid) |grid| grid.at else .{};
+        return .{ .current = cur, .checkpoints = gathered.checkpoints, .window = windowFacts(self.session) };
     }
 
     /// The session's reverse window as the planners see it: its span, the
@@ -129,42 +131,54 @@ pub const Bridge = struct {
         };
     }
 
+    fn attachTouched(self: *Bridge, c: *seek_engine.Checkpoint, decoded: touched_pages.Touched) !void {
+        var t_val = decoded;
+        errdefer t_val.deinit();
+        const ptr = try self.gpa.create(touched_pages.Touched);
+        errdefer self.gpa.destroy(ptr);
+        ptr.* = t_val;
+        try self.touched_scratch.append(self.gpa, ptr);
+        c.touched = ptr;
+    }
+
+    fn readDiskTouched(self: *Bridge, d: *history_bind.Bind, name: []const u8) !touched_pages.Touched {
+        const store = history.storage.Store.from(&d.session);
+        const file = try store.vtable.open(store.context, .objects, name, .read);
+        defer file.vtable.close(file.context);
+        const len = try file.vtable.length(file.context);
+        const buf = try self.gpa.alloc(u8, @intCast(len));
+        defer self.gpa.free(buf);
+        const total = try readAll(file, buf);
+        return touched_pages.Touched.decodeSlice(self.gpa, buf[0..total]);
+    }
+
+    fn decodeOptionalTouched(self: *Bridge, name: []const u8) !?touched_pages.Touched {
+        if (self.ram) |r| {
+            const bytes = r.get(name) orelse return null;
+            return touched_pages.Touched.decodeSlice(self.gpa, bytes) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => {
+                    std.log.warn("history_bridge: skip ram touched record {s}: {s}", .{ name, @errorName(err) });
+                    return null;
+                },
+            };
+        }
+        const d = self.disk orelse return null;
+        return self.readDiskTouched(d, name) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.FileNotFound => return null,
+            else => {
+                std.log.warn("history_bridge: skip disk touched record {s}: {s}", .{ name, @errorName(err) });
+                return null;
+            },
+        };
+    }
+
     pub fn loadTouchedRecords(self: *Bridge, checkpoints: []seek_engine.Checkpoint) !void {
         for (checkpoints) |*c| {
             const t_name = touched_pages.objectName(c.object);
-            if (self.ram) |r| {
-                if (r.get(&t_name)) |bytes| {
-                    if (touched_pages.Touched.decodeSlice(self.gpa, bytes)) |t| {
-                        var t_val = t;
-                        errdefer t_val.deinit();
-                        const ptr = try self.gpa.create(touched_pages.Touched);
-                        errdefer self.gpa.destroy(ptr);
-                        ptr.* = t_val;
-                        try self.touched_scratch.append(self.gpa, ptr);
-                        c.touched = ptr;
-                    } else |_| {}
-                }
-            } else if (self.disk) |d| {
-                const store = history.storage.Store.from(&d.session);
-                if (store.vtable.open(store.context, .objects, &t_name, .read)) |file| {
-                    defer file.vtable.close(file.context);
-                    if (file.vtable.length(file.context)) |len| {
-                        if (self.gpa.alloc(u8, @intCast(len))) |buf| {
-                            defer self.gpa.free(buf);
-                            if (readAll(file, buf)) |total| {
-                                if (touched_pages.Touched.decodeSlice(self.gpa, buf[0..total])) |t| {
-                                    var t_val = t;
-                                    errdefer t_val.deinit();
-                                    const ptr = try self.gpa.create(touched_pages.Touched);
-                                    errdefer self.gpa.destroy(ptr);
-                                    ptr.* = t_val;
-                                    try self.touched_scratch.append(self.gpa, ptr);
-                                    c.touched = ptr;
-                                } else |_| {}
-                            } else |_| {}
-                        } else |_| {}
-                    } else |_| {}
-                } else |_| {}
+            if (try self.decodeOptionalTouched(&t_name)) |decoded| {
+                try self.attachTouched(c, decoded);
             }
         }
     }
@@ -215,15 +229,19 @@ pub const Bridge = struct {
 
     /// The committed log's bytes across every segment, for the replay
     /// feeder; the bridge owns them until the next call.
+    fn cachedLogBytes(self: *Bridge) !?[]const u8 {
+        const rec = self.session.persistent_recorder orelse return null;
+        try rec.force();
+        const prev = self.log_cached_key orelse return null;
+        if (!std.meta.eql(prev, cacheKeyOf(rec))) return null;
+        return self.log_scratch;
+    }
+
     pub fn logBytes(context: *anyopaque) anyerror![]const u8 {
         const self: *Bridge = @ptrCast(@alignCast(context));
         // Interventions stage between commits; a replay needs every one
         // the line holds, so the staged ones commit before the read.
-        if (self.session.persistent_recorder) |rec| {
-            try rec.force();
-            const key = cacheKeyOf(rec);
-            if (self.log_cached_key) |prev| if (std.meta.eql(prev, key)) if (self.log_scratch) |cached| return cached;
-        }
+        if (try self.cachedLogBytes()) |cached| return cached;
         if (self.ram) |r| return r.log_bytes.items;
         const d = self.disk orelse return error.NoHistory;
         const bytes = try history_segments.readAll(self.gpa, history.storage.Store.from(&d.session));

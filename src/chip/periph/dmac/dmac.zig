@@ -53,7 +53,7 @@ pub const field = regs.field;
 
 /// A ceiling on one continuous request, so a mis-programmed channel stops
 /// instead of walking the whole address space.
-pub const max_units: u32 = 0x1_0000;
+const max_units: u32 = 0x1_0000;
 
 /// Why a request moved nothing. Every one of these reads back to the firmware
 /// as a channel that simply did not transfer, so they are counted and
@@ -89,7 +89,7 @@ pub const Metrics = struct {
 
 /// A channel's two running counts, taken together so they can be put back as
 /// they stood.
-pub const Counts = struct {
+const Counts = struct {
     /// Units left in the current block.
     pending: u32,
     /// Blocks left.
@@ -145,7 +145,7 @@ pub const Channel = struct {
         return .{ .pending = self.pending, .blocks = self.blocks };
     }
 
-    pub fn relatch(self: *Channel, saved: Counts) void {
+    fn relatch(self: *Channel, saved: Counts) void {
         self.pending = saved.pending;
         self.blocks = saved.blocks;
     }

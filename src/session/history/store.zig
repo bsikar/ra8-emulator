@@ -77,7 +77,7 @@ pub const Store = struct {
     /// Keeps only the front `frames` frames. A rewind that forks drops
     /// the records the new line rewrites this way: they sit after the
     /// fork, which is to say at the back.
-    pub fn keepFrames(self: *Store, frames: usize) void {
+    fn keepFrames(self: *Store, frames: usize) void {
         var at: usize = 0;
         var i: usize = 0;
         while (i < frames and at < self.held) : (i += 1) {

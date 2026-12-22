@@ -72,7 +72,7 @@ pub const win_span: u32 = 0x7;
 /// Register offsets from `win_base`.
 pub const regs = struct {
     pub const sckdivcr: u32 = 0x00;
-    pub const sckdivcr2: u32 = 0x04;
+    const sckdivcr2: u32 = 0x04;
     pub const sckscr: u32 = 0x06;
 };
 
@@ -104,7 +104,7 @@ pub const Source = enum(u3) {
     /// The OSCSF flag that says this source has stabilised, for the four that
     /// have one. MOCO, LOCO and the sub-clock do not appear in OSCSF, so they
     /// cannot be checked and answer null.
-    pub fn stability(self: Source) ?u8 {
+    fn stability(self: Source) ?u8 {
         return switch (self) {
             .hoco => oscsf.flag.hocosf,
             .main => oscsf.flag.moscsf,
@@ -117,7 +117,7 @@ pub const Source = enum(u3) {
     /// Whether running the tree on this source lifts CPUCLK0 far enough for
     /// the core voltage range to matter. Only a PLL source answers true; see
     /// voltage_hazard.zig.
-    pub fn liftsCore(self: Source) bool {
+    fn liftsCore(self: Source) bool {
         return switch (self) {
             .pll1, .pll2 => true,
             .hoco, .moco, .loco, .main, .subck, .reserved => false,
@@ -126,7 +126,7 @@ pub const Source = enum(u3) {
 };
 
 /// CKSEL[2:0]; the bits above it are reserved and read zero.
-pub const cksel_mask: u8 = 0x07;
+const cksel_mask: u8 = 0x07;
 
 /// The PRCR group that has to be open for a store to land: PRC0, the clock
 /// generation circuit (k_ra8_prcr_grp0_cgc).

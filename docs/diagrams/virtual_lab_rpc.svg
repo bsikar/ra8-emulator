@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 568" width="1060" role="img" aria-label="ra8_emulator serve transport, authentication, and Virtual Lab RPC topology. External clients on the left (standalone pwa browser workbench over WebSocket with bearer token, CLI ctl over unix/tcp/stdio, IDEs over GDB RSP and DAP, lab capture tools like Wireshark/GTKWave/PulseView/usbip-attach, and remote clients via SSH tunnel or TLS reverse proxy) connect to the center ra8_emulator serve daemon. Inside serve, the listener and auth gate enforces --listen, auto-detected WebSocket vs raw binary framing, constant-time --auth-token verification on WS upgrades, and --allow-state-files gating on non-loopback binds; the multiplexer manages 1 Controller plus up to 7 read-only Observers guarded at comptime by observer_guard; and RPC/protocol bridges connect on the right to the served simulation session, the pure in-memory Virtual Lab fabrics and encoders, and host/bench hardware backends including RA8PH2 probe agents and J-Link HIL.">
+  <defs>
+    <marker id="aInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1b1f24"/>
+    </marker>
+    <marker id="aAcc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0969da"/>
+    </marker>
+    <marker id="aWarm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/>
+    </marker>
+    <marker id="aGrn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+    <marker id="aVnr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8250df"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1060" height="568" fill="#fdfdfb"/>
+
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
+    <text x="24" y="32" fill="#1b1f24" font-size="14" font-weight="bold">ra8_emulator serve -- transports, auth boundary, and Virtual Lab / IDE clients</text>
+
+    <!-- ================= Left Column: External Clients ================= -->
+    <rect x="20" y="58" width="248" height="82" rx="6" fill="none" stroke="#0969da" stroke-width="1.3"/>
+    <text x="144" y="78" text-anchor="middle" fill="#0969da" font-size="10" font-weight="bold">Browser Workbench (pwa)</text>
+    <text x="144" y="96" text-anchor="middle" fill="#57606a" font-size="9">WS binary RPC + LCD / audio</text>
+    <text x="144" y="111" text-anchor="middle" fill="#57606a" font-size="9">Authorization: Bearer / ?token=</text>
+    <text x="144" y="126" text-anchor="middle" fill="#57606a" font-size="9">Origin: localhost / 127.0.0.1</text>
+
+    <rect x="20" y="156" width="248" height="82" rx="6" fill="none" stroke="#1b1f24" stroke-width="1.2"/>
+    <text x="144" y="176" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">CLI (ctl) &amp; Automation</text>
+    <text x="144" y="194" text-anchor="middle" fill="#57606a" font-size="9">--stdio or raw framed RPC</text>
+    <text x="144" y="209" text-anchor="middle" fill="#57606a" font-size="9">unix:PATH / tcp:127.0.0.1</text>
+    <text x="144" y="224" text-anchor="middle" fill="#57606a" font-size="9">Discovery (~/.config/ra8_emulator)</text>
+
+    <rect x="20" y="254" width="248" height="82" rx="6" fill="none" stroke="#1a7f37" stroke-width="1.2"/>
+    <text x="144" y="274" text-anchor="middle" fill="#1a7f37" font-size="10" font-weight="bold">IDEs (VS Code / CLion / Zed)</text>
+    <text x="144" y="292" text-anchor="middle" fill="#57606a" font-size="9">GDB RSP (extended-remote)</text>
+    <text x="144" y="307" text-anchor="middle" fill="#57606a" font-size="9">DAP (ra8_emulator dap)</text>
+    <text x="144" y="322" text-anchor="middle" fill="#57606a" font-size="9">Workspace / build / project RPC</text>
+
+    <rect x="20" y="352" width="248" height="82" rx="6" fill="none" stroke="#bc4c00" stroke-width="1.2"/>
+    <text x="144" y="372" text-anchor="middle" fill="#bc4c00" font-size="10" font-weight="bold">Lab Capture &amp; USB Tools</text>
+    <text x="144" y="390" text-anchor="middle" fill="#57606a" font-size="9">Wireshark (PCAP-NG / FIFO / TCP)</text>
+    <text x="144" y="405" text-anchor="middle" fill="#57606a" font-size="9">GTKWave (.vcd) / PulseView (.sr)</text>
+    <text x="144" y="420" text-anchor="middle" fill="#57606a" font-size="9">usbip-attach (--usbip PORT)</text>
+
+    <rect x="20" y="450" width="248" height="90" rx="6" fill="none" stroke="#8250df" stroke-width="1.2" stroke-dasharray="6 3"/>
+    <text x="144" y="470" text-anchor="middle" fill="#8250df" font-size="10" font-weight="bold">Remote / Non-Loopback Access</text>
+    <text x="144" y="488" text-anchor="middle" fill="#57606a" font-size="9">SSH tunnel or TLS reverse proxy</text>
+    <text x="144" y="503" text-anchor="middle" fill="#57606a" font-size="9">Required for non-loopback binds</text>
+    <text x="144" y="518" text-anchor="middle" fill="#57606a" font-size="9">(raw TCP bypasses WS bearer auth)</text>
+
+    <!-- ================= Center Column: serve Daemon ================= -->
+    <rect x="344" y="50" width="370" height="498" rx="8" fill="none" stroke="#1b1f24" stroke-width="1.4"/>
+    <text x="360" y="72" fill="#1b1f24" font-size="11" font-weight="bold">ra8_emulator serve (src/interfaces/rpc/)</text>
+
+    <!-- Auth & Listener Gate -->
+    <rect x="360" y="86" width="338" height="122" rx="6" fill="none" stroke="#bc4c00" stroke-width="1.3" stroke-dasharray="6 3"/>
+    <text x="529" y="106" text-anchor="middle" fill="#bc4c00" font-size="10" font-weight="bold">Listener &amp; Auth Gate (listen.zig, ws_handshake.zig)</text>
+    <text x="529" y="126" text-anchor="middle" fill="#57606a" font-size="9">--listen unix:PATH | tcp:[HOST]:PORT  or  --stdio</text>
+    <text x="529" y="143" text-anchor="middle" fill="#57606a" font-size="9">ws_transport.zig: auto-detect GET (WS) vs raw</text>
+    <text x="529" y="160" text-anchor="middle" fill="#57606a" font-size="9">--auth-token: timing_safe verifyBearer (401 on fail)</text>
+    <text x="529" y="177" text-anchor="middle" fill="#57606a" font-size="9">Non-loopback: state files off unless --allow-state-files</text>
+    <text x="529" y="194" text-anchor="middle" fill="#57606a" font-size="9">Browser Origin allowlist: localhost / 127.0.0.1 only</text>
+
+    <line x1="529" y1="208" x2="529" y2="228" stroke="#bc4c00" stroke-width="1.2" marker-end="url(#aWarm)"/>
+
+    <!-- Multiplexer & Observer Guard -->
+    <rect x="360" y="230" width="338" height="120" rx="6" fill="none" stroke="#8250df" stroke-width="1.3"/>
+    <text x="529" y="250" text-anchor="middle" fill="#8250df" font-size="10" font-weight="bold">Multiplexer &amp; Role Guard (mux.zig)</text>
+    <text x="529" y="270" text-anchor="middle" fill="#57606a" font-size="9">Up to 8 peers: 1 Controller + N Read-Only Observers</text>
+    <text x="529" y="287" text-anchor="middle" fill="#57606a" font-size="9">?role=observer  -&gt;  context.read_only = true</text>
+    <text x="529" y="304" text-anchor="middle" fill="#57606a" font-size="9">observer_guard.wrapAll: comptime err_read_only</text>
+    <text x="529" y="321" text-anchor="middle" fill="#57606a" font-size="9">fanout_vtable event broadcast + 15s WS Ping</text>
+    <text x="529" y="338" text-anchor="middle" fill="#57606a" font-size="9">45s stale-Pong custodian liveness check</text>
+
+    <line x1="529" y1="350" x2="529" y2="370" stroke="#8250df" stroke-width="1.2" marker-end="url(#aVnr)"/>
+
+    <!-- Protocol Bridges -->
+    <rect x="360" y="372" width="338" height="160" rx="6" fill="none" stroke="#0969da" stroke-width="1.3"/>
+    <text x="529" y="392" text-anchor="middle" fill="#0969da" font-size="10" font-weight="bold">RPC Routes &amp; Protocol Bridges</text>
+    <text x="529" y="412" text-anchor="middle" fill="#57606a" font-size="9">session/server.zig (0x0100..0x01AE: debug &amp; rewind)</text>
+    <text x="529" y="429" text-anchor="middle" fill="#57606a" font-size="9">lab_logic_snapshot (0x01AD) + lab_audio_poll (0x01AE)</text>
+    <text x="529" y="446" text-anchor="middle" fill="#57606a" font-size="9">workspace / build / project / artifacts / shell</text>
+    <text x="529" y="463" text-anchor="middle" fill="#57606a" font-size="9">host_gdb.zig (--discover loopback GDB) + usbip</text>
+    <text x="529" y="480" text-anchor="middle" fill="#57606a" font-size="9">targets.zig + custodian.zig (reservation leases)</text>
+    <text x="529" y="497" text-anchor="middle" fill="#57606a" font-size="9">served_setup.zig: async worker + LCD/camera taps</text>
+    <text x="529" y="514" text-anchor="middle" fill="#57606a" font-size="9">ra8_rpc_wire binary framing (little-endian)</text>
+
+    <!-- ================= Left Corridor Arrows ================= -->
+    <line x1="270" y1="99" x2="358" y2="99" stroke="#0969da" stroke-width="1.3" marker-start="url(#aAcc)" marker-end="url(#aAcc)"/>
+    <text x="306" y="90" text-anchor="middle" fill="#0969da" font-size="9">WS + token</text>
+
+    <line x1="270" y1="197" x2="358" y2="197" stroke="#1b1f24" stroke-width="1.2" marker-start="url(#aInk)" marker-end="url(#aInk)"/>
+    <text x="306" y="188" text-anchor="middle" fill="#1b1f24" font-size="9">raw / stdio</text>
+
+    <line x1="270" y1="295" x2="358" y2="295" stroke="#1a7f37" stroke-width="1.2" marker-start="url(#aGrn)" marker-end="url(#aGrn)"/>
+    <text x="306" y="286" text-anchor="middle" fill="#1a7f37" font-size="9">GDB / RPC</text>
+
+    <line x1="270" y1="393" x2="358" y2="393" stroke="#bc4c00" stroke-width="1.2" marker-start="url(#aWarm)"/>
+    <text x="306" y="384" text-anchor="middle" fill="#bc4c00" font-size="9">capture</text>
+
+    <line x1="270" y1="495" x2="358" y2="495" stroke="#8250df" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#aVnr)"/>
+    <text x="306" y="486" text-anchor="middle" fill="#8250df" font-size="9">SSH / TLS</text>
+
+    <!-- ================= Right Column: Runtime & Hardware ================= -->
+    <rect x="786" y="58" width="254" height="130" rx="6" fill="none" stroke="#1a7f37" stroke-width="1.3"/>
+    <text x="913" y="78" text-anchor="middle" fill="#1a7f37" font-size="10" font-weight="bold">Served Session &amp; Time Travel</text>
+    <text x="913" y="98" text-anchor="middle" fill="#57606a" font-size="9">Cortex-M85 / M55 / M33 + RV32</text>
+    <text x="913" y="114" text-anchor="middle" fill="#57606a" font-size="9">Persistent history &amp; branches</text>
+    <text x="913" y="130" text-anchor="middle" fill="#57606a" font-size="9">DWARF locals / backtrace / cov</text>
+    <text x="913" y="146" text-anchor="middle" fill="#57606a" font-size="9">LCD frame tap + audio capture</text>
+    <text x="913" y="162" text-anchor="middle" fill="#57606a" font-size="9">ra8_session + ra8_snapshot</text>
+
+    <rect x="786" y="206" width="254" height="140" rx="6" fill="none" stroke="#0969da" stroke-width="1.3"/>
+    <text x="913" y="226" text-anchor="middle" fill="#0969da" font-size="10" font-weight="bold">Virtual Lab (src/session/lab/)</text>
+    <text x="913" y="246" text-anchor="middle" fill="#57606a" font-size="9">cluster: eth-switch / canfd / ble</text>
+    <text x="913" y="262" text-anchor="middle" fill="#57606a" font-size="9">Full-duplex UART crossover</text>
+    <text x="913" y="278" text-anchor="middle" fill="#57606a" font-size="9">Seeded link impairment queue</text>
+    <text x="913" y="294" text-anchor="middle" fill="#57606a" font-size="9">PCAP-NG / VCD / Sigrok .sr</text>
+    <text x="913" y="310" text-anchor="middle" fill="#57606a" font-size="9">AudioRing PCM + WAV encoder</text>
+    <text x="913" y="326" text-anchor="middle" fill="#57606a" font-size="9">100% pure in-memory encoders</text>
+
+    <rect x="786" y="364" width="254" height="176" rx="6" fill="none" stroke="#bc4c00" stroke-width="1.3"/>
+    <text x="913" y="384" text-anchor="middle" fill="#bc4c00" font-size="10" font-weight="bold">Host &amp; Bench Hardware (ra8_host)</text>
+    <text x="913" y="404" text-anchor="middle" fill="#57606a" font-size="9">Rooted --workspace (no symlinks)</text>
+    <text x="913" y="420" text-anchor="middle" fill="#57606a" font-size="9">Explicit --build-zig / toolchain</text>
+    <text x="913" y="436" text-anchor="middle" fill="#57606a" font-size="9">probe-agent (RA8PH2 HMAC stream)</text>
+    <text x="913" y="452" text-anchor="middle" fill="#57606a" font-size="9">SEGGER J-Link HIL + custodian</text>
+    <text x="913" y="468" text-anchor="middle" fill="#57606a" font-size="9">Opt-in --allow-shell (PTY)</text>
+    <text x="913" y="484" text-anchor="middle" fill="#57606a" font-size="9">Opt-in --allow-webcam capture</text>
+    <text x="913" y="500" text-anchor="middle" fill="#57606a" font-size="9">Signed lease token fencing</text>
+
+    <!-- ================= Right Corridor Arrows ================= -->
+    <line x1="716" y1="123" x2="784" y2="123" stroke="#1a7f37" stroke-width="1.2" marker-start="url(#aGrn)" marker-end="url(#aGrn)"/>
+    <text x="750" y="114" text-anchor="middle" fill="#1a7f37" font-size="9">session</text>
+
+    <line x1="716" y1="276" x2="784" y2="276" stroke="#0969da" stroke-width="1.2" marker-start="url(#aAcc)" marker-end="url(#aAcc)"/>
+    <text x="750" y="267" text-anchor="middle" fill="#0969da" font-size="9">0x01AD/E</text>
+
+    <line x1="716" y1="452" x2="784" y2="452" stroke="#bc4c00" stroke-width="1.2" marker-start="url(#aWarm)" marker-end="url(#aWarm)"/>
+    <text x="750" y="443" text-anchor="middle" fill="#bc4c00" font-size="9">RA8PH2</text>
+  </g>
+</svg>

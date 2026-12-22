@@ -63,11 +63,11 @@ pub const Sink = struct {
     }
 };
 
-pub fn pendingWord(line: u16) u32 {
+fn pendingWord(line: u16) u32 {
     return memmap.nvic.ispr + 4 * (@as(u32, line) / 32);
 }
 
-pub fn pendingBit(line: u16) u32 {
+fn pendingBit(line: u16) u32 {
     return @as(u32, 1) << @intCast(line % 32);
 }
 

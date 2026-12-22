@@ -21,7 +21,7 @@ pub const Module = struct {
 };
 
 /// The Armv8-M MPU region granule.
-pub const granule: u32 = 32;
+const granule: u32 = 32;
 
 pub const Error = error{
     /// The region base is not on a granule boundary.

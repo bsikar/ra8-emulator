@@ -10,10 +10,10 @@ const std = @import("std");
 /// The registers that carry a VEN, and which bit it is in each.
 pub const latch = struct {
     pub const bg_en: u32 = 0x1000;
-    pub const bg_ven: u32 = 0x0000_0100;
-    pub const gr1_en: u32 = 0x1100;
-    pub const gr2_en: u32 = 0x1200;
-    pub const gr_ven: u32 = 0x0000_0001;
+    const bg_ven: u32 = 0x0000_0100;
+    const gr1_en: u32 = 0x1100;
+    const gr2_en: u32 = 0x1200;
+    const gr_ven: u32 = 0x0000_0001;
 };
 
 /// The VEN bit of the register at this offset, or zero when the register

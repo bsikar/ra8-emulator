@@ -15,7 +15,7 @@ pub const Pattern = struct {
 };
 
 /// The architectural mask encodings and then/else decorators from DDI0553.
-pub const patterns = [_]Pattern{
+const patterns = [_]Pattern{
     .{ .name = "", .suffixes = .{ 0, 0, 0, 0 }, .len = 0 },
     .{ .name = "vpstttt", .suffixes = .{ 't', 't', 't', 't' }, .len = 4 },
     .{ .name = "vpsttt", .suffixes = .{ 't', 't', 't', 0 }, .len = 3 },

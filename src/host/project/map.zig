@@ -2,18 +2,11 @@
 const std = @import("std");
 
 pub fn normalize(name: []const u8, into: []u8) ![]const u8 {
-    if (name.len == 0 or
-        name.len > 4096 or
-        name.len > into.len or
-        std.mem.indexOfScalar(u8, name, 0) != null) return error.SourceUnavailable;
-    const drive = name.len >= 3 and std.ascii.isAlphabetic(name[0]) and name[1] == ':' and slash(name[2]);
-    if (!drive and !slash(name[0])) return error.SourceUnavailable;
-    var used: usize = if (drive) 3 else if (name.len > 1 and slash(name[1])) 2 else 1;
-    if (drive) @memcpy(into[0..3], &[_]u8{ name[0], ':', '/' }) else @memset(into[0..used], '/');
-    const floor = used;
+    const floor = try writePrefix(name, into);
+    var used = floor;
     var ends: [512]usize = undefined;
     var count: usize = 0;
-    var parts = std.mem.tokenizeAny(u8, name[used..], "/\\");
+    var parts = std.mem.tokenizeAny(u8, name[floor..], "/\\");
     while (parts.next()) |part| {
         if (std.mem.eql(u8, part, ".")) continue;
         if (std.mem.eql(u8, part, "..")) {
@@ -22,17 +15,42 @@ pub fn normalize(name: []const u8, into: []u8) ![]const u8 {
             used = ends[count];
             continue;
         }
-        if (count == ends.len) return error.SourceUnavailable;
-        ends[count] = used;
-        count += 1;
-        if (used > floor) {
-            into[used] = '/';
-            used += 1;
-        }
-        @memcpy(into[used..][0..part.len], part);
-        used += part.len;
+        try appendComponent(into, &used, floor, &ends, &count, part);
     }
     return into[0..used];
+}
+
+fn writePrefix(name: []const u8, into: []u8) !usize {
+    if (name.len == 0 or name.len > 4096 or name.len > into.len) return error.SourceUnavailable;
+    if (std.mem.indexOfScalar(u8, name, 0) != null) return error.SourceUnavailable;
+    const drive = name.len >= 3 and std.ascii.isAlphabetic(name[0]) and name[1] == ':' and slash(name[2]);
+    if (drive) {
+        @memcpy(into[0..3], &[_]u8{ name[0], ':', '/' });
+        return 3;
+    }
+    if (!slash(name[0])) return error.SourceUnavailable;
+    const used: usize = if (name.len > 1 and slash(name[1])) 2 else 1;
+    @memset(into[0..used], '/');
+    return used;
+}
+
+fn appendComponent(
+    into: []u8,
+    used: *usize,
+    floor: usize,
+    ends: *[512]usize,
+    count: *usize,
+    part: []const u8,
+) !void {
+    if (count.* == ends.len) return error.SourceUnavailable;
+    ends[count.*] = used.*;
+    count.* += 1;
+    if (used.* > floor) {
+        into[used.*] = '/';
+        used.* += 1;
+    }
+    @memcpy(into[used.*..][0..part.len], part);
+    used.* += part.len;
 }
 
 pub fn prefix(name: []const u8, root: []const u8) bool {

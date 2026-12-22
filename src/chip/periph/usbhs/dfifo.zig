@@ -13,7 +13,7 @@
 const regs = @import("regs.zig");
 
 /// One data port's aim.
-pub const DataPort = struct {
+const DataPort = struct {
     /// DnFIFOSEL as written, minus a CURPIPE that named nothing.
     sel: u16 = 0,
     /// True once a pipe in range has been selected.

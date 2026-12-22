@@ -39,7 +39,9 @@ pub fn gate(answer: Status, writer: anytype) privacy.Error!void {
         .restricted => restricted_message,
         else => return,
     };
-    writer.print("{s}\n", .{message}) catch {};
+    writer.print("{s}\n", .{message}) catch |err| {
+        std.log.warn("camera: failed to write macOS privacy guidance: {t}", .{err});
+    };
     return error.PrivacyBlocked;
 }
 

@@ -11,10 +11,10 @@ const code_lines = @import("../code_lines.zig");
 
 const chip_root = @import("../../../root.zig");
 
-pub const page_shift: u5 = 12;
+const page_shift: u5 = 12;
 pub const page_size: u32 = 1 << page_shift;
-pub const lines_per_page: usize = page_size >> code_lines.line_shift;
-pub const max_pages: usize = (code_lines.max_lines + lines_per_page - 1) / lines_per_page;
+const lines_per_page: usize = page_size >> code_lines.line_shift;
+const max_pages: usize = (code_lines.max_lines + lines_per_page - 1) / lines_per_page;
 
 pub const DirtySpan = struct {
     low_line: usize,
@@ -88,7 +88,7 @@ pub const Tracker = struct {
     }
 
     /// Current invalidation generation for the 4 KiB page containing `addr`.
-    pub fn pageGeneration(self: *const Tracker, addr: u32) u32 {
+    fn pageGeneration(self: *const Tracker, addr: u32) u32 {
         const l = self.lines.layout.line(addr) orelse return 0;
         const p = l / lines_per_page;
         return if (p < max_pages) self.page_gen[p] else 0;

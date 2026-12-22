@@ -19,7 +19,7 @@ const memmap = @import("../core/memmap.zig");
 const chip_root = @import("../root.zig");
 
 /// What a store into the SysTick window means for the stretch in flight.
-pub const Observed = enum { none, rearm };
+const Observed = enum { none, rearm };
 
 /// Does this store re-size the period the stretch in flight was cut from?
 ///

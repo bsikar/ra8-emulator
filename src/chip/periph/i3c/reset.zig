@@ -14,12 +14,12 @@ pub const off: u32 = 0x020;
 pub const mask = struct {
     /// RI3CRST: the block's own software reset.
     pub const ri3crst: u32 = 0x0000_0001;
-    pub const cmdqrst: u32 = 0x0000_0002;
-    pub const rspqrst: u32 = 0x0000_0004;
+    const cmdqrst: u32 = 0x0000_0002;
+    const rspqrst: u32 = 0x0000_0004;
     pub const tdbrst: u32 = 0x0000_0008;
-    pub const rdbrst: u32 = 0x0000_0010;
-    pub const ibiqrst: u32 = 0x0000_0020;
-    pub const rsqrst: u32 = 0x0000_0040;
+    const rdbrst: u32 = 0x0000_0010;
+    const ibiqrst: u32 = 0x0000_0020;
+    const rsqrst: u32 = 0x0000_0040;
     /// INTLRST: flushes the internal state machines.
     pub const intlrst: u32 = 0x0001_0000;
     /// The six per-queue resets as one.

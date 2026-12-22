@@ -61,35 +61,52 @@ pub fn takeDetailed(cpu: *Cpu, number: Number, return_address: u32) bus.Error!Re
     const at = frameAddress(r.sp(), size);
     const limit = r.spLimit();
     const overflow = limit != 0 and at < limit;
-    var failed: ?stack_fault.Failure = null;
-    if (overflow) {
-        // DDI0553 B3.21: exception entry sets SP to the limit and does not
-        // push frame words below it. Dispatch selects the derived STKOF.
-        r.setSp(limit);
-        cpu.active.stack_hwm.observe(r.msp, r.psp);
-        if (fp and cpu.fp.context.fpccr.lspen == 1) armLazy(cpu, at, from_secure, true);
-    } else {
-        stack_fault.beginEntry(cpu, number);
-        defer stack_fault.end(cpu);
-        const pushed = (if (fp)
-            pushFp(cpu, stacked, from_secure, ts)
-        else
-            frame.push(cpu.bus, r.sp(), stacked)) catch blk: {
-            failed = stack_fault.failure(cpu);
-            break :blk at;
-        };
-        r.setSp(pushed);
-        cpu.active.stack_hwm.observe(r.msp, r.psp);
-        if (failed == null and from_secure and !to_secure) hideSecure(cpu, fp, ts) catch {
-            failed = stack_fault.failure(cpu);
-        };
-    }
+    const failed = pushEntryFrame(cpu, number, stacked, at, limit, overflow, from_secure, to_secure, fp, ts);
     if (from_secure and !to_secure and (overflow or failed != null)) scrubSecure(cpu, ts);
     r.lr = exc_return.forEntry(from);
     cpu.banked.switchTo(r, if (to_secure) .secure else .non_secure);
     r.control &= ~(regs_mod.control_bits.spsel | regs_mod.control_bits.fpca);
     land(cpu, number, handler);
     return .{ .overflow = overflow, .from = if (from_secure) .secure else .non_secure, .failed = failed };
+}
+
+fn pushEntryFrame(
+    cpu: *Cpu,
+    number: Number,
+    stacked: frame.Frame,
+    at: u32,
+    limit: u32,
+    overflow: bool,
+    from_secure: bool,
+    to_secure: bool,
+    fp: bool,
+    ts: bool,
+) ?stack_fault.Failure {
+    const r = &cpu.regs;
+    if (overflow) {
+        // DDI0553 B3.21: exception entry sets SP to the limit and does not
+        // push frame words below it. Dispatch selects the derived STKOF.
+        r.setSp(limit);
+        cpu.active.stack_hwm.observe(r.msp, r.psp);
+        if (fp and cpu.fp.context.fpccr.lspen == 1) armLazy(cpu, at, from_secure, true);
+        return null;
+    }
+    var failed: ?stack_fault.Failure = null;
+    stack_fault.beginEntry(cpu, number);
+    defer stack_fault.end(cpu);
+    const pushed = (if (fp)
+        pushFp(cpu, stacked, from_secure, ts)
+    else
+        frame.push(cpu.bus, r.sp(), stacked)) catch blk: {
+        failed = stack_fault.failure(cpu);
+        break :blk at;
+    };
+    r.setSp(pushed);
+    cpu.active.stack_hwm.observe(r.msp, r.psp);
+    if (failed == null and from_secure and !to_secure) hideSecure(cpu, fp, ts) catch {
+        failed = stack_fault.failure(cpu);
+    };
+    return failed;
 }
 
 /// Build EXC_RETURN fields for an entry. Per DDI0553 B3.19, EXC_RETURN.SPSEL

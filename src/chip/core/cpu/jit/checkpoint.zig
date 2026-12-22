@@ -25,7 +25,7 @@ pub const Boundary = struct {
     digest: u64,
 };
 
-pub const RewindScope = union(enum) {
+const RewindScope = union(enum) {
     /// Full snapshot restore: drop all compiled blocks and fast-page TLBs.
     full,
     /// Incremental dirty-page restore: invalidate only the listed 4 KiB pages.
@@ -56,7 +56,7 @@ pub const Bridge = struct {
     /// Enter deterministic recording mode: forces all guest stores through
     /// `cpu.bus.write` so write-trail observers capture every byte identically
     /// to interpreter execution.
-    pub fn beginRecord(self: *Bridge) void {
+    fn beginRecord(self: *Bridge) void {
         self.record_active = true;
         self.engine.setRecording(true);
     }
@@ -81,7 +81,7 @@ pub const Bridge = struct {
 
     /// Notify the JIT after a time-travel rewind or snapshot restore so stale
     /// native blocks and fast-page caches cannot leak pre-rewind state.
-    pub fn onRewind(self: *Bridge, scope: RewindScope) void {
+    fn onRewind(self: *Bridge, scope: RewindScope) void {
         self.rewinds_handled += 1;
         switch (scope) {
             .full => self.engine.invalidateAll(),
@@ -107,7 +107,7 @@ pub const Bridge = struct {
 
     /// Execute up to `total_steps`, yielding at exact `interval`-step boundaries
     /// for deterministic checkpoint capture. Stops early if `cb` returns false.
-    pub fn runCheckpointed(
+    fn runCheckpointed(
         self: *Bridge,
         cpu: *Cpu,
         total_steps: u64,

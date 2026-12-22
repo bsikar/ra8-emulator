@@ -246,19 +246,32 @@ const Decoder = struct {
         const z_len: u5 = if (h.zdiv < 3) 12 else 8;
         const z_div: u5 = if (zero_run) @intCast(h.zdiv) else 0;
         const w_max: u5 = if (h.uncompressed and h.wdiv > 5) 8 else 12;
-        while (true) {
-            const balance: i64 = if (zero_run) @as(i64, w.pos) - @as(i64, z.pos) else 0;
-            w.enable = (balance < 8 or !zero_run) and w.pos < w_values.len;
-            z.enable = balance >= 0 and zero_run and z.pos < z_values.len;
-            const unary0: u32 = if (w.enable and !h.uncompressed) try self.bits.get(12) else 0;
-            if (z.enable) try z.zeroUnary(&self.bits, z_len);
-            if (w.enable) try w.weightUnary(&self.bits, unary0, w_max, h.trunc);
-            if (w.prev_enable) try w.remainders(&self.bits, h.wdiv, w_values);
-            if (z.prev_enable) try z.remainders(&self.bits, z_div, z_values);
-            w.shift();
-            z.shift();
-            if (!w.prev_enable and !z.prev_enable) return;
-        }
+        while (try self.stepChunk(h, &w, &z, w_values, z_values, zero_run, z_len, z_div, w_max)) {}
+    }
+
+    fn stepChunk(
+        self: *Decoder,
+        h: Header,
+        w: *Side,
+        z: *Side,
+        w_values: []u32,
+        z_values: []u32,
+        zero_run: bool,
+        z_len: u5,
+        z_div: u5,
+        w_max: u5,
+    ) Error!bool {
+        const balance: i64 = if (zero_run) @as(i64, w.pos) - @as(i64, z.pos) else 0;
+        w.enable = (balance < 8 or !zero_run) and w.pos < w_values.len;
+        z.enable = balance >= 0 and zero_run and z.pos < z_values.len;
+        const unary0: u32 = if (w.enable and !h.uncompressed) try self.bits.get(12) else 0;
+        if (z.enable) try z.zeroUnary(&self.bits, z_len);
+        if (w.enable) try w.weightUnary(&self.bits, unary0, w_max, h.trunc);
+        if (w.prev_enable) try w.remainders(&self.bits, h.wdiv, w_values);
+        if (z.prev_enable) try z.remainders(&self.bits, z_div, z_values);
+        w.shift();
+        z.shift();
+        return w.prev_enable or z.prev_enable;
     }
 
     fn interleave(self: *Decoder, h: Header, w_values: []const u32, z_values: []const u32) Error!void {

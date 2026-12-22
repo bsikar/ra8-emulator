@@ -30,7 +30,7 @@ pub const Flags = struct {
     pub const pumped: u8 = 1;
 };
 
-pub const fixed_len: usize = 1 + 1 + 2 + 4;
+const fixed_len: usize = 1 + 1 + 2 + 4;
 const crc_len: usize = 4;
 
 /// The record for `event`, appended to `writer`.

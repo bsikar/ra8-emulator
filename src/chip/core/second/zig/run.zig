@@ -22,7 +22,7 @@ const systick_bank = @import("../../systick_bank.zig");
 const Wiring = @import("../wiring.zig").Wiring;
 
 /// A latched turn survives debugger stops without consulting the divider again.
-pub const Turn = struct {
+const Turn = struct {
     open: bool = false,
     share: u32 = 0,
     elapsed: u32 = 0,
@@ -163,7 +163,7 @@ pub const Driver = struct {
         second.state.turns += 1;
     }
 
-    pub fn continueTurn(self: *Driver, count: u64, target: ?u64) cpu_mod.Stop {
+    fn continueTurn(self: *Driver, count: u64, target: ?u64) cpu_mod.Stop {
         if (!self.turn_state.open) return .count;
         const want = @min(count, self.turn_state.share - self.turn_state.elapsed);
         const cpu = &self.core.cpu;

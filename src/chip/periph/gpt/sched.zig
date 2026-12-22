@@ -106,7 +106,7 @@ fn nsAtCount(count: u128, divider: u32) ?u64 {
 
 /// The two places a triangle turns: the peak sets TCFPO, the trough TCFPU
 /// and ends the cycle.
-pub const Turn = enum { peak, trough };
+const Turn = enum { peak, trough };
 
 /// The virtual ns a running triangle next reaches its peak or its trough,
 /// from `now_ns`. Null for a stopped channel or one that is not a triangle.

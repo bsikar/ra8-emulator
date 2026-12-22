@@ -98,7 +98,7 @@ pub fn extractCrop(frame: []const u8, frame_width: u32, rect: Rect, out: []u8) v
 }
 
 /// Apply `crop` pixels inside `rect` onto `target` in place.
-pub fn applyCrop(target: []u8, frame_width: u32, rect: Rect, crop: []const u8) void {
+fn applyCrop(target: []u8, frame_width: u32, rect: Rect, crop: []const u8) void {
     const expected = @as(usize, rect.width) * rect.height;
     std.debug.assert(crop.len == expected);
     var src_at: usize = 0;
@@ -131,22 +131,22 @@ pub fn decompress(allocator: std.mem.Allocator, compressed: []const u8, uncompre
     defer allocator.free(window);
     var reader: std.Io.Reader = .fixed(compressed);
     var inflater: std.compress.flate.Decompress = .init(&reader, .raw, window);
-    inflater.reader.readSliceAll(uncompressed) catch |err| return switch (err) {
-        error.EndOfStream => Error.Truncated,
-        error.ReadFailed,
-        => if (inflater.err) |ie|
-            (if (ie == error.EndOfStream)
-                Error.Truncated
-            else
-                Error.Corrupt)
-        else
-            Error.Corrupt,
-    };
+    inflater.reader.readSliceAll(uncompressed) catch |err| return mapInflateError(err, inflater.err);
     _ = inflater.reader.takeByte() catch |err| switch (err) {
         error.EndOfStream => {},
         else => return Error.Corrupt,
     };
     if (reader.seek < reader.end) return Error.Corrupt;
+}
+
+fn mapInflateError(err: anytype, inner: anytype) Error {
+    return switch (err) {
+        error.EndOfStream => Error.Truncated,
+        error.ReadFailed => if (inner) |ie|
+            (if (ie == error.EndOfStream) Error.Truncated else Error.Corrupt)
+        else
+            Error.Corrupt,
+    };
 }
 
 /// Reconstruct a full frame by copying `keyframe`, decompressing delta crop,

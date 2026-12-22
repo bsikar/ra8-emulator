@@ -77,7 +77,7 @@ const PendingTx = struct {
 
 /// Exact CAN / CAN-FD non-destructive bitwise arbitration comparison.
 /// Returns `.lt` if `a` wins arbitration over `b` (dominant 0 beats recessive 1).
-pub fn compareArbitration(a: Frame, b: Frame) std.math.Order {
+fn compareArbitration(a: Frame, b: Frame) std.math.Order {
     const a_base: u32 = if (a.extended) (a.can_id >> 18) & 0x7FF else a.can_id & 0x7FF;
     const b_base: u32 = if (b.extended) (b.can_id >> 18) & 0x7FF else b.can_id & 0x7FF;
     if (a_base != b_base) return std.math.order(a_base, b_base);
@@ -146,7 +146,7 @@ pub const CanFdBus = struct {
     }
 
     /// Estimate bus occupancy time in nanoseconds for `frame`.
-    pub fn frameDurationNs(self: *const CanFdBus, frame: Frame) u64 {
+    fn frameDurationNs(self: *const CanFdBus, frame: Frame) u64 {
         const nom_bits: u64 = if (frame.extended) 67 else 47;
         const data_bits: u64 = @as(u64, frame.len) * 8 + 21;
         const nom_rate = @max(@as(u64, self.nominal_bitrate), 1);

@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 568" width="1060" role="img" aria-label="CPU execution, TrustZone and MPU attribution, MemoryMap resolution, and peripheral fabric inside ra8_chip. Top tier shows Armv8-M Cortex-M85, M55, and M33 fetch/decode/BlockCache/JIT execution alongside the ESP32-C6 RV32IMC co-processor core. Middle tier shows security and permission gating through TrustZone SAU/IDAU attribution and PMSAv8 MPU fetch/data/BTI guards. Lower-left tier shows MemoryMap resolution across ITCM/DTCM, MRAM with extra-MRAM and IDAU alias holes, SRAM/SDRAM/OSPI XIP, hooked writers H1-H6, and strict UnknownPolicy MMIO handling. Lower-right tier shows the on-chip peripheral fabric including RSIP security engine, NVIC/ICU interrupts, DMA, GPT/AGT/SysTick timers, IPC mailbox, and serial/display/NPU controllers.">
+  <defs>
+    <marker id="aInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1b1f24"/>
+    </marker>
+    <marker id="aAcc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0969da"/>
+    </marker>
+    <marker id="aWarm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/>
+    </marker>
+    <marker id="aGrn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+    <marker id="aVnr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8250df"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1060" height="568" fill="#fdfdfb"/>
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
+    <text x="24" y="32" fill="#1b1f24" font-size="14" font-weight="bold">CPU execution, TrustZone / MPU gating, MemoryMap, and peripheral fabric (src/chip/)</text>
+
+    <rect x="20" y="50" width="668" height="122" rx="8" fill="none" stroke="#1b1f24" stroke-width="1.4"/>
+    <text x="36" y="72" fill="#1b1f24" font-size="11" font-weight="bold">Armv8-M Execution Pipeline (src/chip/core/cpu/ &amp; second/)</text>
+
+    <rect x="36" y="84" width="198" height="74" rx="5" fill="none" stroke="#1b1f24" stroke-width="1"/>
+    <text x="135" y="104" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Fetch &amp; Decode</text>
+    <text x="135" y="121" text-anchor="middle" fill="#57606a" font-size="9">Cortex-M85 / M55 / M33</text>
+    <text x="135" y="135" text-anchor="middle" fill="#57606a" font-size="9">cpu/decode/, trip_decode</text>
+    <text x="135" y="149" text-anchor="middle" fill="#57606a" font-size="9">Thumb-2, IT, LOB, ECI</text>
+
+    <line x1="234" y1="121" x2="254" y2="121" stroke="#1b1f24" stroke-width="1.2" marker-end="url(#aInk)"/>
+
+    <rect x="256" y="84" width="198" height="74" rx="5" fill="none" stroke="#0969da" stroke-width="1.2"/>
+    <text x="355" y="104" text-anchor="middle" fill="#0969da" font-size="10" font-weight="bold">BlockCache &amp; JIT</text>
+    <text x="355" y="121" text-anchor="middle" fill="#57606a" font-size="9">cpu/block/cache.zig</text>
+    <text x="355" y="135" text-anchor="middle" fill="#57606a" font-size="9">cpu/jit/ native lowering</text>
+    <text x="355" y="149" text-anchor="middle" fill="#57606a" font-size="9">Invalidated on flash/code wr</text>
+
+    <line x1="454" y1="121" x2="474" y2="121" stroke="#0969da" stroke-width="1.2" marker-end="url(#aAcc)"/>
+
+    <rect x="476" y="84" width="196" height="74" rx="5" fill="none" stroke="#1b1f24" stroke-width="1"/>
+    <text x="574" y="104" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">ALU / FPU / MVE / Exc</text>
+    <text x="574" y="121" text-anchor="middle" fill="#57606a" font-size="9">cpu/ops/, fpu/, mve/</text>
+    <text x="574" y="135" text-anchor="middle" fill="#57606a" font-size="9">cpu/exception/, banked.zig</text>
+    <text x="574" y="149" text-anchor="middle" fill="#57606a" font-size="9">Optional CycleEngine hook</text>
+
+    <rect x="708" y="50" width="332" height="122" rx="8" fill="none" stroke="#bc4c00" stroke-width="1.4"/>
+    <text x="724" y="72" fill="#bc4c00" font-size="11" font-weight="bold">RISC-V Co-Sim Core (src/chip/core/riscv/)</text>
+
+    <rect x="724" y="84" width="300" height="74" rx="5" fill="none" stroke="#bc4c00" stroke-width="1"/>
+    <text x="874" y="104" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">ESP32-C6 RV32IMC Engine</text>
+    <text x="874" y="121" text-anchor="middle" fill="#57606a" font-size="9">cpu.zig, decode_c.zig, exec_m.zig, csr.zig</text>
+    <text x="874" y="135" text-anchor="middle" fill="#57606a" font-size="9">Standalone bus.zig (SRAM / ROM / MMIO)</text>
+    <text x="874" y="149" text-anchor="middle" fill="#57606a" font-size="9">cosim.zig lock-step bridge to ARM SPI</text>
+
+    <line x1="250" y1="172" x2="250" y2="202" stroke="#8250df" stroke-width="1.3" marker-end="url(#aVnr)"/>
+    <text x="148" y="191" text-anchor="middle" fill="#8250df" font-size="9">instruction fetch / load-store</text>
+
+    <line x1="574" y1="172" x2="574" y2="202" stroke="#8250df" stroke-width="1.3" marker-end="url(#aVnr)"/>
+    <text x="646" y="191" text-anchor="middle" fill="#8250df" font-size="9">TT / privilege checks</text>
+
+    <line x1="874" y1="172" x2="874" y2="348" stroke="#bc4c00" stroke-width="1.3" stroke-dasharray="5 3" marker-end="url(#aWarm)"/>
+    <text x="954" y="264" text-anchor="middle" fill="#bc4c00" font-size="9">SPI / C6 link</text>
+
+    <rect x="20" y="204" width="796" height="114" rx="8" fill="none" stroke="#8250df" stroke-width="1.4" stroke-dasharray="6 3"/>
+    <text x="36" y="225" fill="#8250df" font-size="11" font-weight="bold">Security Attribution &amp; Memory Protection Gate</text>
+
+    <rect x="36" y="238" width="368" height="66" rx="5" fill="none" stroke="#8250df" stroke-width="1.1"/>
+    <text x="220" y="257" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">TrustZone SAU + IDAU (periph/sau/, idau.zig)</text>
+    <text x="220" y="274" text-anchor="middle" fill="#57606a" font-size="9">sau_source.zig + attribution.zig: S / NS / NSC check</text>
+    <text x="220" y="290" text-anchor="middle" fill="#57606a" font-size="9">SG / BXNS / BLXNS gateways; SecFault on violation</text>
+
+    <line x1="404" y1="271" x2="430" y2="271" stroke="#8250df" stroke-width="1.2" marker-end="url(#aVnr)"/>
+
+    <rect x="432" y="238" width="368" height="66" rx="5" fill="none" stroke="#8250df" stroke-width="1.1"/>
+    <text x="616" y="257" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">PMSAv8 MPU &amp; Guards (mpu_check.zig, mpu_guard.zig)</text>
+    <text x="616" y="274" text-anchor="middle" fill="#57606a" font-size="9">fetch_guard.zig, data_gate.zig, tt_mpu.zig, bti.zig</text>
+    <text x="616" y="290" text-anchor="middle" fill="#57606a" font-size="9">Banked S/NS regions, XN/PXN, alignment -&gt; MemManage</text>
+
+    <line x1="250" y1="318" x2="250" y2="348" stroke="#1a7f37" stroke-width="1.3" marker-end="url(#aGrn)"/>
+    <text x="150" y="337" text-anchor="middle" fill="#1a7f37" font-size="9">RAM / flash / XIP address</text>
+
+    <line x1="616" y1="318" x2="616" y2="348" stroke="#0969da" stroke-width="1.3" marker-end="url(#aAcc)"/>
+    <text x="708" y="337" text-anchor="middle" fill="#0969da" font-size="9">MMIO / PPB dispatch</text>
+
+    <rect x="20" y="350" width="498" height="198" rx="8" fill="none" stroke="#1a7f37" stroke-width="1.4"/>
+    <text x="36" y="372" fill="#1a7f37" font-size="11" font-weight="bold">MemoryMap &amp; Backing Store (machine/memory.zig, cpu/memory/)</text>
+
+    <rect x="36" y="384" width="224" height="70" rx="5" fill="none" stroke="#1a7f37" stroke-width="1"/>
+    <text x="148" y="403" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">TCM &amp; Code MRAM</text>
+    <text x="148" y="419" text-anchor="middle" fill="#57606a" font-size="9">ITCM (0x0000_0000), DTCM</text>
+    <text x="148" y="434" text-anchor="middle" fill="#57606a" font-size="9">MRAM (0x0200_0000 / NS alias)</text>
+    <text x="148" y="448" text-anchor="middle" fill="#57606a" font-size="9">Extra-MRAM holes &amp; ROM/OTP</text>
+
+    <rect x="274" y="384" width="228" height="70" rx="5" fill="none" stroke="#1a7f37" stroke-width="1"/>
+    <text x="388" y="403" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">SRAM, SDRAM &amp; OSPI XIP</text>
+    <text x="388" y="419" text-anchor="middle" fill="#57606a" font-size="9">SRAM (0x2200_0000 / 0x3200_0000)</text>
+    <text x="388" y="434" text-anchor="middle" fill="#57606a" font-size="9">SDRAM (0x6800_0000), OSPI XIP</text>
+    <text x="388" y="448" text-anchor="middle" fill="#57606a" font-size="9">Shared IPC SRAM + DOTF regions</text>
+
+    <rect x="36" y="466" width="466" height="68" rx="5" fill="none" stroke="#bc4c00" stroke-width="1.1"/>
+    <text x="269" y="485" text-anchor="middle" fill="#bc4c00" font-size="10" font-weight="bold">Hooked Writers (H1-H6) &amp; Unmodeled MMIO Policy</text>
+    <text x="269" y="502" text-anchor="middle" fill="#57606a" font-size="9">memory_writer_guard.zig confines all raw backing writes to allowlist</text>
+    <text x="269" y="518" text-anchor="middle" fill="#57606a" font-size="9">UnknownPolicy: strict .fault vs .zero_ok + access telemetry counter</text>
+
+    <line x1="518" y1="450" x2="546" y2="450" stroke="#0969da" stroke-width="1.3" marker-start="url(#aAcc)" marker-end="url(#aAcc)"/>
+    <text x="532" y="440" text-anchor="middle" fill="#0969da" font-size="9">DMA</text>
+
+    <rect x="548" y="350" width="492" height="198" rx="8" fill="none" stroke="#0969da" stroke-width="1.4"/>
+    <text x="564" y="372" fill="#0969da" font-size="11" font-weight="bold">Peripheral &amp; Interrupt Fabric (src/chip/periph/)</text>
+
+    <rect x="564" y="384" width="224" height="70" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="676" y="403" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Security &amp; System Control</text>
+    <text x="676" y="419" text-anchor="middle" fill="#57606a" font-size="9">rsip/ (AES, SHA, ECC, TRNG)</text>
+    <text x="676" y="434" text-anchor="middle" fill="#57606a" font-size="9">nvic + icu (IRQ / ELC routing)</text>
+    <text x="676" y="448" text-anchor="middle" fill="#57606a" font-size="9">clocks, lpm, wdt, mram ctrl</text>
+
+    <rect x="802" y="384" width="222" height="70" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="913" y="403" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">DMA, Timers &amp; IPC</text>
+    <text x="913" y="419" text-anchor="middle" fill="#57606a" font-size="9">dmac / dtc bus initiators</text>
+    <text x="913" y="434" text-anchor="middle" fill="#57606a" font-size="9">gpt, agt, rtc, systick_bank</text>
+    <text x="913" y="448" text-anchor="middle" fill="#57606a" font-size="9">ipc mailbox (CPU0 &lt;-&gt; CPU1)</text>
+
+    <rect x="564" y="466" width="460" height="68" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="794" y="485" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">I/O, Media &amp; Accelerator Peripherals</text>
+    <text x="794" y="502" text-anchor="middle" fill="#57606a" font-size="9">sci / spi / i3c / canfd / usb / eth / sdhi / ospi / ssie / adc / dac</text>
+    <text x="794" y="518" text-anchor="middle" fill="#57606a" font-size="9">glcdc / drw2d / ceu camera / Ethos-U55 NPU (ra8p1)</text>
+  </g>
+</svg>

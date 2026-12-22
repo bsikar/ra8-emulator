@@ -16,7 +16,7 @@ const Regs = regs.Regs;
 
 pub const sysm = struct {
     pub const xpsr_last: u8 = 7;
-    pub const reserved_psr: u8 = 4;
+    const reserved_psr: u8 = 4;
     pub const msp: u8 = 8;
     pub const psp: u8 = 9;
     pub const msplim: u8 = 10;
@@ -30,18 +30,18 @@ pub const sysm = struct {
     pub const pac_key_u_0: u8 = 0x24;
 };
 
-pub const psr_bits = struct {
+const psr_bits = struct {
     /// N, Z, C, V and Q.
-    pub const nzcvq: u32 = 0xF800_0000;
+    const nzcvq: u32 = 0xF800_0000;
     /// GE[3:0], from the DSP extension both RA8 cores carry.
     pub const ge: u32 = 0x000F_0000;
 };
 
 /// The bits MSPLIM and PSPLIM keep: the limit is 8-byte aligned.
-pub const limit_bits: u32 = 0xFFFF_FFF8;
+const limit_bits: u32 = 0xFFFF_FFF8;
 
 /// CONTROL bits MSR may change: nPRIV, SPSEL, FPCA and PACBTI enables.
-pub const control_writable: u32 = 0xF7;
+const control_writable: u32 = 0xF7;
 
 /// Whether SYSm names a privileged/unprivileged PAC key register (0x20..0x27).
 pub fn isPacKey(n: u8) bool {

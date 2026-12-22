@@ -145,7 +145,7 @@ pub const Bus = struct {
     lines: ?*code_lines.Fanout = null,
     register_state: ?RegisterState = null,
 
-    pub const RegisterState = struct { ctx: *anyopaque, vtable: *const VTable };
+    const RegisterState = struct { ctx: *anyopaque, vtable: *const VTable };
 
     pub fn registers(self: Bus) Bus {
         const state = self.register_state orelse return self;

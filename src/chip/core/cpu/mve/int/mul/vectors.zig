@@ -11,9 +11,9 @@ const chip_root = @import("../../../../../root.zig");
 
 const int = defs.int;
 const vector = defs.vector;
-pub const HighCase = defs.HighCase;
-pub const ScalarCase = defs.ScalarCase;
-pub const DoublingCase = defs.DoublingCase;
+const HighCase = defs.HighCase;
+const ScalarCase = defs.ScalarCase;
+const DoublingCase = defs.DoublingCase;
 
 const high_01 = @import("high_01.zig");
 
@@ -25,7 +25,7 @@ pub const scalar = scalar_01.values;
 
 const doubling_01 = @import("doubling_01.zig");
 
-pub const doubling = doubling_01.values;
+const doubling = doubling_01.values;
 
 pub const claimed = [_][]const u8{
     "VMULH T1",

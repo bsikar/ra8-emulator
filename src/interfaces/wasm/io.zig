@@ -12,10 +12,6 @@ pub const ClockIo = struct {
         self.host_time_ns = now_ns;
     }
 
-    pub fn hostTimeNs(self: *const ClockIo) u64 {
-        return self.host_time_ns;
-    }
-
     pub fn io(self: *ClockIo) std.Io {
         return .{
             .userdata = self,

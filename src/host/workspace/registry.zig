@@ -186,30 +186,6 @@ pub const Registry = struct {
         }, dir);
     }
 
-    /// Attempts to re-attach the last persisted active workspace after a restart.
-    /// Returns null if none was active or its directory is no longer present.
-    pub fn attachActive(self: *Registry) !?Record {
-        const id = self.active_id orelse return null;
-        const idx = self.findById(id) orelse return null;
-        return self.openAtIndex(idx, false) catch |err| switch (err) {
-            error.FileNotFound, error.NotDir => null,
-            else => return err,
-        };
-    }
-
-    /// Updates the optional staged artifact path on the active workspace.
-    pub fn updateArtifact(self: *Registry, artifact: []const u8) !Record {
-        try store.validateArtifact(artifact);
-        const id = self.active_id orelse return error.Unavailable;
-        const idx = self.findById(id) orelse return error.FileNotFound;
-        const next = try self.allocator.dupe(u8, artifact);
-        self.allocator.free(self.records.items[idx].artifact);
-        self.records.items[idx].artifact = next;
-        self.records.items[idx].updated_ns = store.nowNs(self.io);
-        try self.save();
-        return self.records.items[idx].view();
-    }
-
     /// Detaches the active workspace handle without removing its directory or metadata.
     pub fn detach(self: *Registry) !void {
         if (self.active_workspace) |*ws| ws.close();

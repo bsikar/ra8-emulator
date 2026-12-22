@@ -9,7 +9,7 @@ const std = @import("std");
 const impairment = @import("impairment.zig");
 const pcapng = @import("pcapng.zig");
 
-pub const max_radios: usize = 16;
+const max_radios: usize = 16;
 pub const adv_access_addr: u32 = 0x8E89_BED6;
 
 pub const Role = enum(u8) {
@@ -19,7 +19,7 @@ pub const Role = enum(u8) {
     connected = 3,
 };
 
-pub const PduType = enum(u8) {
+const PduType = enum(u8) {
     adv_ind = 0,
     adv_nonconn_ind = 2,
     scan_req = 3,
@@ -32,7 +32,7 @@ pub const PduType = enum(u8) {
     smp_pairing_random = 20,
     att_pdu = 21,
 
-    pub fn isAdvertising(self: PduType) bool {
+    fn isAdvertising(self: PduType) bool {
         return @backingInt(self) <= 5;
     }
 };
@@ -83,7 +83,7 @@ pub const TapCallback = struct {
     onBlePacketFn: *const fn (*anyopaque, u64, []const u8) anyerror!void,
 };
 
-pub const Radio = struct {
+const Radio = struct {
     id: u16,
     bd_addr: [6]u8,
     role: Role = .idle,

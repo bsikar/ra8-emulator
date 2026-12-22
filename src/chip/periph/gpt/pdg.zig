@@ -41,14 +41,14 @@ pub const off = struct {
 };
 
 pub const mask = struct {
-    pub const dllen: u16 = 1 << 0;
-    pub const dlyrst: u16 = 1 << 1;
-    pub const frange: u16 = 0x3 << 8;
+    const dllen: u16 = 1 << 0;
+    const dlyrst: u16 = 1 << 1;
+    const frange: u16 = 0x3 << 8;
     pub const gtdlycr: u16 = dllen | dlyrst | frange;
-    pub const dlybs: u16 = 0x000F;
-    pub const dlyen: u16 = 0x0F00;
-    pub const gtdlycr2: u16 = dlybs | dlyen;
-    pub const dly: u16 = 0x007F;
+    const dlybs: u16 = 0x000F;
+    const dlyen: u16 = 0x0F00;
+    const gtdlycr2: u16 = dlybs | dlyen;
+    const dly: u16 = 0x007F;
 };
 
 pub const Edge = enum { rise, fall };
@@ -76,7 +76,7 @@ pub const Pdg = struct {
         return self.gtdlycr & mask.dllen != 0 and self.gtdlycr & mask.dlyrst == 0;
     }
 
-    pub fn frange(self: *const Pdg) u2 {
+    fn frange(self: *const Pdg) u2 {
         return @truncate(self.gtdlycr >> 8);
     }
 

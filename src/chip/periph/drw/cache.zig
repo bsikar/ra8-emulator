@@ -33,7 +33,7 @@ pub const bits = struct {
     pub const enable_fb: u32 = 1 << 0;
     pub const flush_fb: u32 = 1 << 1;
     pub const enable_tx: u32 = 1 << 2;
-    pub const flush_tx: u32 = 1 << 3;
+    const flush_tx: u32 = 1 << 3;
 };
 
 /// STATUS bit this side owns (HUM Ch 62.2.5 p 3695).

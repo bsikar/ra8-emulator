@@ -14,6 +14,34 @@ const batch = 64;
 
 const Run = struct { core: proto.Core = .cpu0, channel: u8 = 0, virtual_ns: u64 = 0, len: usize = 0 };
 
+fn flushEvents(
+    context: *const Context,
+    server: anytype,
+    events: []const api.Event,
+    bytes: *[batch]u8,
+    tx: []u8,
+) !void {
+    var run: Run = .{};
+    for (events) |event| {
+        const uart = switch (event.payload) {
+            .uart => |sent| sent,
+            else => continue,
+        };
+        const of: proto.Core = @fromBackingInt(@intCast(@backingInt(event.core)));
+        if (!context.wants(of, .uart)) continue;
+        if (run.len != 0 and (run.core != of or run.channel != uart.channel)) {
+            try send(server, run, bytes, tx);
+            run.len = 0;
+        }
+        run.core = of;
+        run.channel = uart.channel;
+        run.virtual_ns = event.virtual_ns;
+        bytes[run.len] = uart.byte;
+        run.len += 1;
+    }
+    if (run.len != 0) try send(server, run, bytes, tx);
+}
+
 /// Send every queued UART byte a subscribed core wrote through `server`.
 pub fn pump(context: *Context, server: anytype, tx: []u8) !void {
     const id = context.uart_feed orelse return;
@@ -25,25 +53,7 @@ pub fn pump(context: *Context, server: anytype, tx: []u8) !void {
             "serve: {d} session events dropped before a client read them\n",
             .{read.dropped},
         );
-        var run: Run = .{};
-        for (events[0..read.count]) |event| {
-            const uart = switch (event.payload) {
-                .uart => |sent| sent,
-                else => continue,
-            };
-            const of: proto.Core = @fromBackingInt(@intCast(@backingInt(event.core)));
-            if (!context.wants(of, .uart)) continue;
-            if (run.len != 0 and (run.core != of or run.channel != uart.channel)) {
-                try send(server, run, &bytes, tx);
-                run.len = 0;
-            }
-            run.core = of;
-            run.channel = uart.channel;
-            run.virtual_ns = event.virtual_ns;
-            bytes[run.len] = uart.byte;
-            run.len += 1;
-        }
-        if (run.len != 0) try send(server, run, &bytes, tx);
+        try flushEvents(context, server, events[0..read.count], &bytes, tx);
         if (read.count < batch) return;
     }
 }

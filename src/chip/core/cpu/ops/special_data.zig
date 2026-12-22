@@ -24,7 +24,7 @@ pub const encodings = struct {
     pub const cmp: u16 = 0x4500;
     pub const mov: u16 = 0x4600;
     /// BX and BLX keep bits [2:0] zero; bit 7 picks BLX.
-    pub const bx_mask: u16 = 0xFF87;
+    const bx_mask: u16 = 0xFF87;
     pub const bx: u16 = 0x4700;
     pub const blx: u16 = 0x4780;
 };

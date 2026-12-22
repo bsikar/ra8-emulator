@@ -26,7 +26,7 @@ pub const encodings = struct {
     pub const hw2_zero: u16 = 0x00E0;
     pub const round_bit: u16 = 0x0010;
     pub const no_ra: u4 = 15;
-    pub const round_add: u64 = 0x8000_0000;
+    const round_add: u64 = 0x8000_0000;
 };
 
 pub const group: op.Group = .{ .name = "dsp_mulhi", .decode = decode };

@@ -27,39 +27,46 @@ pub const max_pixels: usize = proto.DirtyRect.max_len.pixels;
 const Rect = api.Event.Rect;
 const Due = @import("handlers.zig").LcdDue;
 
-/// Send the pixels of every panel change a subscribed core saw through `server`.
-pub fn pump(context: *Context, server: anytype, tx: []u8) !void {
-    const id = context.lcd_feed orelse return;
-    var due: [2]?Due = .{ null, null };
+fn collectDue(context: *Context, id: anytype, due: *[2]?Due) bool {
     var whole = false;
     var events: [batch]api.Event = undefined;
     while (context.session.?.pollEvents(id, &events)) |read| {
         whole = whole or read.dropped != 0;
         for (events[0..read.count]) |event| {
             whole = whole or event.kind == .rewound;
-            note(context, &due, event);
+            note(context, due, event);
         }
         if (read.count < batch) break;
     }
-    // A rate-limited subscriber holds its rectangles merged between sends
-    // (RA8EMU-822); a due one takes them, and a dropped stream sends whole.
-    const now_ns = hostNow(context);
-    for (due, 0..) |fresh, index| {
+    return whole;
+}
+
+fn applyRateLimits(context: *Context, due: *[2]?Due, whole: bool, now_ns: u64) void {
+    for (due, 0..) |*pending, index| {
         const slot = &context.lcd_pending[index];
-        if (fresh) |f| slot.* = if (slot.*) |held|
+        if (pending.*) |f| slot.* = if (slot.*) |held|
             .{ .rect = merge(held.rect, f.rect), .virtual_ns = f.virtual_ns }
         else
             f;
         const held = slot.* orelse continue;
         const limited = context.host_clock != null and context.lcd_rate[index] != 0;
         if (whole or !limited or now_ns >= context.lcd_last_ns[index] + interval(context.lcd_rate[index])) {
-            due[index] = held;
+            pending.* = held;
             slot.* = null;
         } else {
             context.lcd_holds += 1;
-            due[index] = null;
+            pending.* = null;
         }
     }
+}
+
+/// Send the pixels of every panel change a subscribed core saw through `server`.
+pub fn pump(context: *Context, server: anytype, tx: []u8) !void {
+    const id = context.lcd_feed orelse return;
+    var due: [2]?Due = .{ null, null };
+    const whole = collectDue(context, id, &due);
+    const now_ns = hostNow(context);
+    applyRateLimits(context, &due, whole, now_ns);
     if (due[0] == null and due[1] == null) return;
     const gpa = context.gpa orelse return;
     var frame = context.session.?.frame(gpa) catch |err| return skip("capture", err);

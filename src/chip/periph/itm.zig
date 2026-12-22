@@ -23,7 +23,7 @@ pub const base: u32 = 0xE000_0000;
 pub const offsets = struct {
     pub const stim0: u32 = 0x000;
     pub const ter: u32 = 0xE00;
-    pub const tpr: u32 = 0xE40;
+    const tpr: u32 = 0xE40;
     pub const tcr: u32 = 0xE80;
 };
 

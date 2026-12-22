@@ -116,7 +116,10 @@ pub fn writeAtomic(session: *const Session, leaf: []const u8, bytes: []const u8)
     });
     errdefer {
         tmp_file.close(io);
-        dir.deleteFile(io, tmp_name) catch {};
+        dir.deleteFile(io, tmp_name) catch |err| switch (err) {
+            error.FileNotFound => {},
+            else => std.log.warn("history: failed to remove temp {s}: {t}", .{ tmp_name, err }),
+        };
     }
 
     try tmp_file.writeStreamingAll(io, bytes);

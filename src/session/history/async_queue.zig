@@ -68,7 +68,7 @@ pub const Source = enum(u8) {
 };
 
 /// Total number of distinct source categories.
-pub const source_count: usize = 4;
+const source_count: usize = 4;
 
 /// An item delivered to a drain visitor.
 pub const Item = struct {
@@ -113,12 +113,12 @@ pub const OverflowState = struct {
     }
 
     /// Count of dropped items for a specific source.
-    pub fn droppedItemsFor(self: OverflowState, source: Source) u64 {
+    fn droppedItemsFor(self: OverflowState, source: Source) u64 {
         return self.dropped_items[@backingInt(source)];
     }
 
     /// Count of dropped payload bytes for a specific source.
-    pub fn droppedBytesFor(self: OverflowState, source: Source) u64 {
+    fn droppedBytesFor(self: OverflowState, source: Source) u64 {
         return self.dropped_bytes[@backingInt(source)];
     }
 };
@@ -140,7 +140,7 @@ pub const DiscardReport = struct {
     }
 
     /// Count of discarded payload bytes for a specific source.
-    pub fn bytesFor(self: DiscardReport, source: Source) usize {
+    fn bytesFor(self: DiscardReport, source: Source) usize {
         return self.bytes_by_source[@backingInt(source)];
     }
 };
@@ -287,7 +287,7 @@ pub const AsyncQueue = struct {
     }
 
     /// Returns the remaining available capacity in bytes.
-    pub fn availableBytes(self: *const AsyncQueue) usize {
+    fn availableBytes(self: *const AsyncQueue) usize {
         if (self.used_bytes >= self.max_capacity) return 0;
         return self.max_capacity - self.used_bytes;
     }
@@ -298,7 +298,7 @@ pub const AsyncQueue = struct {
     }
 
     /// Returns whether any traffic was dropped due to overflow.
-    pub fn hasOverflow(self: *const AsyncQueue) bool {
+    fn hasOverflow(self: *const AsyncQueue) bool {
         return self.overflow.hasDropped();
     }
 

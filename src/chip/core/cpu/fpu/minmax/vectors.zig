@@ -165,7 +165,7 @@ const min32 = [_]V32{
     },
 };
 
-pub const max64 = [_]V64{
+const max64 = [_]V64{
     .{
         .encoding = "VMAXNM",
         .name = "1.5 over 1",
@@ -180,7 +180,7 @@ pub const max64 = [_]V64{
     },
 };
 
-pub const min64 = [_]V64{
+const min64 = [_]V64{
     .{
         .encoding = "VMINNM",
         .name = "-0 under +0",

@@ -26,12 +26,12 @@ const fixture = @import("test_ram.zig");
 
 /// The first address of peripheral space. Everything below it is flash and
 /// RAM, which never decides what is pending.
-pub const peripheral_base: u32 = 0x4000_0000;
+const peripheral_base: u32 = 0x4000_0000;
 
 /// The SDRAM aperture or its Non-secure alias: RAM that sits above
 /// `peripheral_base`. A framebuffer lives there, so a paint is a store per
 /// pixel, and none of them decides what is pending either.
-pub fn offChipRam(address: u32) bool {
+fn offChipRam(address: u32) bool {
     const base = external_port.Kind.sdram.base();
     const alias = external_port.sdram_alias_base;
     return (address >= base and address - base < external_port.sdram_max) or

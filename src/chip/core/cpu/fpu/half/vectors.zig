@@ -14,9 +14,9 @@ const f = defs.f;
 const case = defs.case;
 const vector = defs.vector;
 pub const ToHalf32 = defs.ToHalf32;
-pub const ToHalf64 = defs.ToHalf64;
+const ToHalf64 = defs.ToHalf64;
 pub const FromHalf32 = defs.FromHalf32;
-pub const FromHalf64 = defs.FromHalf64;
+const FromHalf64 = defs.FromHalf64;
 
 const from_single_01 = @import("from_single_01.zig");
 const from_single_02 = @import("from_single_02.zig");

@@ -34,7 +34,7 @@ pub const View = scs_alias.View;
 /// The two windows a SysTick register shows up in.
 pub const window = struct {
     pub const normal = scs_alias.Span{ .first = 0xE000_E010, .last = 0xE000_E01F };
-    pub const alias = scs_alias.Span{ .first = 0xE002_E010, .last = 0xE002_E01F };
+    const alias = scs_alias.Span{ .first = 0xE002_E010, .last = 0xE002_E01F };
 };
 
 pub const Register = enum { csr, rvr, cvr, calib };
@@ -65,7 +65,7 @@ pub const Timer = struct {
     }
 
     /// A CSR read returns COUNTFLAG and clears it, as on hardware.
-    pub fn readCsr(self: *Timer) u32 {
+    fn readCsr(self: *Timer) u32 {
         const value = self.csr;
         self.csr &= ~clocks.csr_countflag;
         return value;

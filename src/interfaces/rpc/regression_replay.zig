@@ -352,7 +352,9 @@ const HaltAt = struct {
     fn fire(context: *anyopaque, at: Position) void {
         const self: *HaltAt = @ptrCast(@alignCast(context));
         if (at.r < self.round) return;
-        if (at.r == self.round) self.session.history.?.files.writeTo(&self.stream.writer) catch {};
+        if (at.r == self.round) self.session.history.?.files.writeTo(&self.stream.writer) catch |err| {
+            std.log.err("regression_replay: checkpoint capture failed: {s}", .{@errorName(err)});
+        };
         self.session.live.machine.requestHalt();
     }
 };

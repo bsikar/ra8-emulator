@@ -119,16 +119,14 @@ fn stepToward(
     return session.run(core, .step);
 }
 
-fn capturePlanned(
-    gpa: std.mem.Allocator,
+fn restorePlannedBase(
     session: *api.Session,
+    files: anytype,
     bridge: transport_mod.Bridge,
     saved_live: []const u8,
     saved_line: u32,
     planned: seek_engine.Plan,
-    blobs: *Blobs,
-) !manifest_mod.Manifest {
-    const files = (session.history orelse return error.NoHistory).files;
+) !u32 {
     switch (planned.base) {
         .current => {
             try files.readParts(saved_live, .{});
@@ -146,47 +144,56 @@ fn capturePlanned(
     if (session.fork_router) |router| {
         if (router.graph) |g| if (g.canonicalize(saved_line, planned.target)) |_| {
             target_line = saved_line;
-        } else |_| {};
+        } else |err| std.log.debug("diff: canonicalize skipped: {s}", .{@errorName(err)});
         router.switchActiveLine(target_line);
         session.stampLine();
     }
     if (bridge.logBytes) |read_log| {
         try session.loadReplayInterventions(try read_log(bridge.context));
-        s.fork.checkAndApplyReplayIntervention(session) catch {};
+        s.fork.checkAndApplyReplayIntervention(session) catch |err| std.log.warn("diff: {s}", .{@errorName(err)});
     }
-    const core = session.currentCore();
+    return target_line;
+}
+
+fn advanceToTarget(session: *api.Session, target: api.Position) !void {
     while (true) {
-        const grid = session.grid orelse return error.NoGrid;
-        const ord = session.comparePositions(grid.at, planned.target) catch return error.OtherLine;
-        if (ord == .eq) break;
+        const at = (session.grid orelse return error.NoGrid).at;
+        const ord = session.comparePositions(at, target) catch return error.OtherLine;
+        if (ord == .eq) return;
         if (ord == .gt) return error.OvershotTarget;
-        const ended = try stepToward(session, core, grid.at, planned.target);
-        switch (ended) {
+        switch (try stepToward(session, session.currentCore(), at, target)) {
             .count => {},
             .stop => |st| if (st != .stepped and st != .halt_requested) return error.UnexpectedStop,
             .core => return error.CoreFault,
         }
     }
-    const grid = session.grid orelse return error.NoGrid;
-    var pos = grid.at;
+}
+
+fn capturePlanned(
+    gpa: std.mem.Allocator,
+    session: *api.Session,
+    bridge: transport_mod.Bridge,
+    saved_live: []const u8,
+    saved_line: u32,
+    planned: seek_engine.Plan,
+    blobs: *Blobs,
+) !manifest_mod.Manifest {
+    const files = (session.history orelse return error.NoHistory).files;
+    const target_line = try restorePlannedBase(session, files, bridge, saved_live, saved_line, planned);
+    try advanceToTarget(session, planned.target);
+    var pos = (session.grid orelse return error.NoGrid).at;
     pos.branch = target_line;
     if (session.fork_router) |r| if (r.graph) |g| {
-        pos = g.canonicalize(target_line, grid.at) catch pos;
+        pos = g.canonicalize(target_line, pos) catch pos;
     };
     var engine = s.history_checkpoint_engine.CheckpointEngine.init(gpa);
     defer engine.deinit();
     var dirty = try s.history_dirty_pages.DirtyPages.init(gpa);
     defer dirty.deinit();
-    return (try engine.captureFromFiles(
-        files,
-        &dirty,
-        null,
-        pos,
-        0,
-        null,
-        .{ .context = blobs, .putFn = &Blobs.putMem },
-        null,
-    )).manifest;
+    return (try engine.captureFromFiles(files, &dirty, null, pos, 0, null, .{
+        .context = blobs,
+        .putFn = &Blobs.putMem,
+    }, null)).manifest;
 }
 
 fn restoreFailed(what: []const u8, err: anyerror) void {

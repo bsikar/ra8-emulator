@@ -33,10 +33,10 @@ pub const encodings = struct {
     pub const round_bit: u16 = 0x0100;
     pub const saturate_bit: u16 = 0x0010;
     /// T2 (vector by scalar GPR) masks and fixed bits.
-    pub const scalar_hw1_mask: u16 = 0xEFF1;
-    pub const scalar_hw1: u16 = 0xEE31;
-    pub const scalar_hw2_mask: u16 = 0x1F70;
-    pub const scalar_hw2: u16 = 0x1E60;
+    const scalar_hw1_mask: u16 = 0xEFF1;
+    const scalar_hw1: u16 = 0xEE31;
+    const scalar_hw2_mask: u16 = 0x1F70;
+    const scalar_hw2: u16 = 0x1E60;
     pub const scalar_round_bit: u16 = 0x0002;
     pub const scalar_saturate_bit: u16 = 0x0080;
 };

@@ -43,7 +43,7 @@ pub const Clock = struct {
 };
 
 /// The DFSR bits a halt records.
-pub fn dfsrFor(stop: stop_machine.Stop) u32 {
+fn dfsrFor(stop: stop_machine.Stop) u32 {
     return switch (stop) {
         .breakpoint, .unit_break => dcb.dfsr_bits.bkpt,
         .watchpoint, .unit_watch => dcb.dfsr_bits.dwttrap,

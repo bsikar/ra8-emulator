@@ -31,7 +31,7 @@ pub const encodings = struct {
     /// hw1 with D ([6]) masked out.
     pub const mask: u16 = 0xFFBF;
     pub const vscclrm: u16 = 0xEC9F;
-    pub const d_bit: u16 = 1 << 6;
+    const d_bit: u16 = 1 << 6;
     /// hw2[11:9] = 0b101, the FP register-transfer coprocessor space.
     pub const hw2_mask: u16 = 0x0E00;
     pub const hw2_fixed: u16 = 0x0A00;

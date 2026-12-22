@@ -57,7 +57,7 @@ pub fn verifyBearer(req: Request, expected_opt: ?[]const u8) bool {
 }
 
 /// Checks if incoming bytes begin with an HTTP GET request (auto-detection).
-pub fn isHttpUpgrade(bytes: []const u8) bool {
+fn isHttpUpgrade(bytes: []const u8) bool {
     if (bytes.len < 4) return false;
     return std.mem.startsWith(u8, bytes, "GET ");
 }
@@ -83,8 +83,6 @@ fn isOriginAllowed(origin: ?[]const u8) bool {
     }
     return false;
 }
-
-pub const isAllowedOrigin = isOriginAllowed;
 
 /// Checks if a comma/space-separated header value contains `token` (case-insensitive).
 fn containsTokenIgnoreCase(header_val: []const u8, token: []const u8) bool {
@@ -238,15 +236,6 @@ pub fn formatResponse(accept_key: *const [accept_len]u8, out: []u8) Error![]cons
     return out[0..total_len];
 }
 
-/// Formats an HTTP error response (e.g. 403 Forbidden or 400 Bad Request).
-pub fn formatErrorResponse(status_code: u16, status_text: []const u8, out: []u8) ![]const u8 {
-    return std.fmt.bufPrint(
-        out,
-        "HTTP/1.1 {d} {s}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
-        .{ status_code, status_text },
-    );
-}
-
 const ws_handshake = @This();
 
 test "ws_handshake auto-detection detects HTTP GET vs raw TCP RPC" {
@@ -396,4 +385,5 @@ test "ws_handshake parses bearer header, query token, and observer role" {
         .connection_upgrade = true,
         .version_13 = true,
     }, "required"));
+    try std.testing.expect(!ws_handshake.verifyBearer(req_hdr, ""));
 }

@@ -23,11 +23,11 @@ const chip_root = @import("../../../root.zig");
 pub const Error = vela.Error || dma.Error || minmax.Error || convop.Error;
 
 /// Ethos-U55-256 peak MAC throughput per cycle (256 8x8 MACs/cycle).
-pub const macs_per_cycle: u64 = 256;
+const macs_per_cycle: u64 = 256;
 /// Ethos-U55-256 elementwise/pool lane width per cycle.
-pub const elem_lanes_per_cycle: u64 = 16;
+const elem_lanes_per_cycle: u64 = 16;
 /// Ethos-U55 AXI beat width in bytes (128-bit bus = 16 bytes/cycle).
-pub const dma_bytes_per_cycle: u64 = 16;
+const dma_bytes_per_cycle: u64 = 16;
 
 pub const Result = struct {
     summary: vela.Summary,

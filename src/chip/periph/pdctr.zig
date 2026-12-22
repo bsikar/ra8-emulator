@@ -55,11 +55,11 @@ pub const field = struct {
     /// PDDE, bit 0: 1 = power the target domain OFF. Inverted polarity.
     pub const pdde: u8 = 0x01;
     /// PDCSF, bit 6: a power-control transition is in progress.
-    pub const pdcsf: u8 = 0x40;
+    const pdcsf: u8 = 0x40;
     /// PDPGSF, bit 7: 1 = the domain is gated off right now.
-    pub const pdpgsf: u8 = 0x80;
+    const pdpgsf: u8 = 0x80;
     /// "Value after reset": gated off, and asked to stay off.
-    pub const reset_value: u8 = pdde | pdpgsf;
+    const reset_value: u8 = pdde | pdpgsf;
 };
 
 /// The group both registers sit behind: PRC1, low-power modes.

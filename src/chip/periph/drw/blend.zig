@@ -25,28 +25,28 @@ pub const control2 = struct {
     pub const pattern_enable: u32 = 1 << 0;
     pub const texture_enable: u32 = 1 << 1;
     /// USEACB: blend the alpha channel instead of using the WRITEALPHA mux.
-    pub const use_acb: u32 = 1 << 3;
-    pub const alpha_src_factor: u32 = 1 << 6;
-    pub const alpha_dst_factor: u32 = 1 << 7;
+    const use_acb: u32 = 1 << 3;
+    const alpha_src_factor: u32 = 1 << 6;
+    const alpha_dst_factor: u32 = 1 << 7;
     /// WRITEFORMAT[2] sits on its own, eleven bits below the low two.
-    pub const format_high: u32 = 1 << 8;
-    pub const src_factor: u32 = 1 << 9;
-    pub const dst_factor: u32 = 1 << 10;
-    pub const src_invert: u32 = 1 << 11;
+    const format_high: u32 = 1 << 8;
+    const src_factor: u32 = 1 << 9;
+    const dst_factor: u32 = 1 << 10;
+    const src_invert: u32 = 1 << 11;
     pub const dst_invert: u32 = 1 << 12;
     pub const format_low_shift: u5 = 20;
-    pub const format_low_mask: u32 = 0x3;
+    const format_low_mask: u32 = 0x3;
     pub const write_alpha_shift: u5 = 22;
-    pub const write_alpha_mask: u32 = 0x3;
-    pub const alpha_src_invert: u32 = 1 << 28;
-    pub const alpha_dst_invert: u32 = 1 << 29;
+    const write_alpha_mask: u32 = 0x3;
+    const alpha_src_invert: u32 = 1 << 28;
+    const alpha_dst_invert: u32 = 1 << 29;
 };
 
 /// ARGB8888 channel positions, and the fixed-point constants the bench
 /// composite is reproduced bit-exactly with.
 pub const channel = struct {
     pub const mask: u32 = 0xFF;
-    pub const alpha_shift: u5 = 24;
+    const alpha_shift: u5 = 24;
     pub const red_shift: u5 = 16;
     pub const green_shift: u5 = 8;
     /// Factor 1.0, expressed over 255.
@@ -81,7 +81,7 @@ pub const Format = enum(u3) {
 /// clear (HUM Ch 62.2.2 p 3694, Figure 62.23 p 3734). Bench-measured with
 /// COLOR1 = 0xFF00FF00: code 0 took COLOR2's alpha byte and COLOR2's RGB did
 /// not leak into the result.
-pub const WriteAlpha = enum(u2) {
+const WriteAlpha = enum(u2) {
     color2 = 0,
     source = 1,
     zero = 2,
@@ -96,7 +96,7 @@ const Factor = struct {
     /// HUM Ch 62.6.5.1 p 3733: 1 when both bits are clear, alpha when
     /// is_alpha stands alone, 0 when invert stands alone, 1 - alpha when
     /// both are set.
-    pub fn numerator(self: Factor, alpha: u32) u32 {
+    fn numerator(self: Factor, alpha: u32) u32 {
         if (self.is_alpha) return if (self.invert) channel.one - alpha else alpha;
         return if (self.invert) 0 else channel.one;
     }

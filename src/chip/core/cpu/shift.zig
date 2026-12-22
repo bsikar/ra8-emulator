@@ -57,7 +57,7 @@ fn ror(value: u32, amount: u32) Shifted {
 }
 
 /// RRX: a rotate right by one through the carry flag, what ROR #0 encodes.
-pub fn rrx(value: u32, carry_in: bool) Shifted {
+fn rrx(value: u32, carry_in: bool) Shifted {
     const top: u32 = if (carry_in) 1 << 31 else 0;
     return .{ .result = top | (value >> 1), .carry = value & 1 != 0 };
 }

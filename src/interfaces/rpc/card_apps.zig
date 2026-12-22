@@ -136,15 +136,6 @@ pub fn buildCard(board: *Board, allocator: std.mem.Allocator, root: Root, label:
     return .{ .files = built.files, .dirs = built.dirs, .blocks = img.capacity_blocks };
 }
 
-/// Fill `board`'s host card from the `--app` values alone (RA8EMU-1142):
-/// the card the GUI and an apps-only serve run boot from.
-pub fn fillCard(board: *Board, io: std.Io, allocator: std.mem.Allocator, values: []const []const u8) !void {
-    var staged: [max_apps]Staged = undefined;
-    const apps = try load(io, allocator, values, &staged);
-    defer unload(allocator, apps);
-    _ = try buildCard(board, allocator, .{ .base = null, .apps = apps }, "--app");
-}
-
 /// The debugger pairs for `apps`' module ELFs (RA8EMU-1141): the app's
 /// instance name and its ELF image.
 pub fn pairs(apps: []const Staged, into: *[max_apps]txm_debug.Pair) ![]const txm_debug.Pair {

@@ -66,7 +66,7 @@ pub const ek_ra8d2 = [_]Region{
 pub const max_regions = 16;
 
 /// The linker symbols that reserve the main stack.
-pub const stack_symbols = struct {
+const stack_symbols = struct {
     pub const top = "g_ra8_ls_stack_top";
     pub const size = "g_ra8_ls_stack_size";
 };

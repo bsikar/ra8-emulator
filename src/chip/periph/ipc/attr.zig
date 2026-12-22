@@ -93,12 +93,12 @@ pub const Attribution = struct {
         return gate.unlocked(prcr.group.sar);
     }
 
-    pub fn worldOf(self: *const Attribution, channel: usize) World {
+    fn worldOf(self: *const Attribution, channel: usize) World {
         const bit = @as(u32, 1) << @intCast(channel);
         return if (self.sar & bit != 0) .non_secure else .secure;
     }
 
-    pub fn accessOf(self: *const Attribution, channel: usize) Access {
+    fn accessOf(self: *const Attribution, channel: usize) Access {
         const bit = @as(u32, 1) << @intCast(channel);
         return if (self.par & bit != 0) .unprivileged else .privileged;
     }

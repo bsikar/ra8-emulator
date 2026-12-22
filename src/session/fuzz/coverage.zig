@@ -12,7 +12,7 @@ const cpu_mod = @import("ra8_chip").core.cpu.cpu;
 
 /// Standard AFL 64 KiB edge bitmap size.
 pub const map_size: usize = 65536;
-pub const map_mask: u32 = map_size - 1;
+const map_mask: u32 = map_size - 1;
 pub const pc_ring_len: usize = 64;
 
 /// Result of comparing a single execution's trace bitmap against `virgin_bits`.
@@ -54,7 +54,7 @@ const count_class_lookup: [256]u8 = blk: {
 };
 
 /// Mix a 32-bit Thumb-2 PC into a 16-bit location ID with strong avalanche.
-pub inline fn hashPc(pc: u32) u32 {
+inline fn hashPc(pc: u32) u32 {
     var x = (pc >> 1) ^ (pc >> 17);
     x *%= 0x9E37_79B1;
     x ^= x >> 16;
@@ -90,7 +90,7 @@ pub const EdgeBitmap = struct {
     }
 
     /// Record one retired instruction PC into the edge bitmap and PC ring.
-    pub inline fn recordPc(self: *EdgeBitmap, pc: u32) void {
+    inline fn recordPc(self: *EdgeBitmap, pc: u32) void {
         const cur_loc = hashPc(pc);
         const edge = (cur_loc ^ self.prev_loc) & map_mask;
         self.trace_bits[edge] +|= 1;
@@ -113,7 +113,7 @@ pub const EdgeBitmap = struct {
     }
 
     /// Classify raw hit counts into AFL logarithmic buckets in place.
-    pub fn classifyCounts(self: *EdgeBitmap) void {
+    fn classifyCounts(self: *EdgeBitmap) void {
         for (&self.trace_bits) |*slot| {
             if (slot.* != 0) slot.* = count_class_lookup[slot.*];
         }
@@ -154,7 +154,7 @@ pub const EdgeBitmap = struct {
 
     /// Merge another worker's `virgin_bits` into this bitmap.
     /// Returns true if any previously unseen edge/bucket was imported.
-    pub fn mergeVirginFrom(self: *EdgeBitmap, other: *const [map_size]u8) bool {
+    fn mergeVirginFrom(self: *EdgeBitmap, other: *const [map_size]u8) bool {
         var changed = false;
         const word_count = map_size / 8;
         const dst: *align(1) [word_count]u64 = std.mem.bytesAsValue([word_count]u64, &self.virgin_bits);

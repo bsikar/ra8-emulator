@@ -70,7 +70,7 @@ fn decode(instr: Instr) ?op.Exec {
 
 /// `src` shifted left by `shift` as an unsigned value, saturating to 32
 /// bits; a negative `shift` goes right, rounding when `round` is set.
-pub fn unsignedShift(src: u32, shift: i16, round: bool) Result {
+fn unsignedShift(src: u32, shift: i16, round: bool) Result {
     if (shift <= -32 - @as(i16, @intFromBool(round))) return .{ .value = 0 };
     if (shift < 0) {
         if (!round) return .{ .value = src >> @as(u5, @intCast(-shift)) };
@@ -87,7 +87,7 @@ pub fn unsignedShift(src: u32, shift: i16, round: bool) Result {
 
 /// The signed counterpart of unsignedShift: saturates to the 32-bit signed
 /// range, and a rounded shift of 32 or more is zero.
-pub fn signedShift(src: i32, shift: i16, round: bool) Result {
+fn signedShift(src: i32, shift: i16, round: bool) Result {
     if (shift <= -32) return .{ .value = if (round) 0 else @bitCast(src >> 31) };
     if (shift < 0) {
         if (!round) return .{ .value = @bitCast(src >> @as(u5, @intCast(-shift))) };

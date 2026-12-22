@@ -46,7 +46,7 @@ pub const opcode = struct {
 
 /// One command carries eight halfwords, which is what the driver's unit
 /// write issues and the most this model will hold.
-pub const max_halfwords: usize = 8;
+const max_halfwords: usize = 8;
 pub const max_payload: usize = max_halfwords * 2;
 
 /// Which opener started the stream.

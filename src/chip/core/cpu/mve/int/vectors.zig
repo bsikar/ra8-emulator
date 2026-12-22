@@ -18,7 +18,7 @@ const VSat = defs.VSat;
 const int = defs.int;
 const vector = defs.vector;
 pub const Operands = defs.Operands;
-pub const PairCase = defs.PairCase;
+const PairCase = defs.PairCase;
 
 pub const add = [_]VPlain{
     .{
@@ -83,7 +83,7 @@ pub const mul = [_]VPlain{
     },
 };
 
-pub const qadd = [_]VSat{
+const qadd = [_]VSat{
     .{
         .encoding = "VQADD (vector) T1",
         .name = "s8 clamps",

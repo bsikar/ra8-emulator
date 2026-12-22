@@ -22,7 +22,7 @@ pub const vectors = @import("vectors.zig");
 
 /// The dividend is shifted until its top bit is this bit, so the quotient
 /// of two mantissas of at most 53 bits keeps at least 73 bits.
-pub const dividend_top: u7 = 126;
+const dividend_top: u7 = 126;
 
 pub fn div(comptime fmt: Format, op1: fmt.Bits(), op2: fmt.Bits(), fpscr: *Fpscr) fmt.Bits() {
     const a = unpack_mod.unpack(fmt, op1, fpscr);
@@ -47,7 +47,7 @@ pub fn div(comptime fmt: Format, op1: fmt.Bits(), op2: fmt.Bits(), fpscr: *Fpscr
 
 /// x / y for nonzero mantissas: a long-enough integer quotient whose lowest
 /// bit is set when the division left a remainder, so rounding sees it.
-pub fn quotient(x: Real, y: Real) Real {
+fn quotient(x: Real, y: Real) Real {
     const len: u8 = 128 - @as(u8, @clz(x.mant));
     const shift: u7 = @intCast(@as(u8, dividend_top) + 1 - len);
     const num = x.mant << shift;

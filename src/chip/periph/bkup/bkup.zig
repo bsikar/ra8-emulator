@@ -39,15 +39,15 @@ pub const win_base: u32 = 0x4001_EC40;
 pub const win_span: u32 = 0x180;
 
 pub const off_vbtber: u32 = ctrl.off.vbtber;
-pub const off_vbtbkr0: u32 = 0x0C0;
-pub const reg_count: u32 = 128;
+const off_vbtbkr0: u32 = 0x0C0;
+const reg_count: u32 = 128;
 
 /// VBTBER fields, owned by the control file next door.
 pub const vbtber = ctrl.vbtber;
 
 /// Why a write was dropped, so the report can name the cause instead of
 /// leaving it to be inferred from a failing banner.
-pub const Drop = enum { none, locked, disabled };
+const Drop = enum { none, locked, disabled };
 
 /// The battery-backed domain: the retained bytes, the access-enable byte and
 /// the counters behind the end-of-run line.
@@ -77,7 +77,7 @@ pub const Bkup = struct {
 
     /// A peripheral reset clears the control state and keeps the data, which
     /// is what makes the domain survive a reboot into the same process.
-    pub fn resetControl(self: *Bkup) void {
+    fn resetControl(self: *Bkup) void {
         self.control.reset();
         self.writes = 0;
         self.dropped_locked = 0;

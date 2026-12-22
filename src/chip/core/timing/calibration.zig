@@ -13,12 +13,12 @@ const std = @import("std");
 const pipeline = @import("pipeline.zig");
 const wait_state = @import("wait_state.zig");
 
-pub const SiliconMeasurement = union(enum) {
+const SiliconMeasurement = union(enum) {
     pending_physical_hardware,
     measured: u32,
 };
 
-pub const BenchmarkId = enum(u3) {
+const BenchmarkId = enum(u3) {
     itcm_alu_dual_issue,
     dtcm_mac_loop,
     sram_stream_cached,
@@ -46,7 +46,7 @@ pub const BenchmarkId = enum(u3) {
         };
     }
 
-    pub fn regionLabel(self: BenchmarkId) []const u8 {
+    fn regionLabel(self: BenchmarkId) []const u8 {
         return switch (self) {
             .itcm_alu_dual_issue => "ITCM",
             .dtcm_mac_loop => "ITCM+DTCM",
@@ -58,11 +58,11 @@ pub const BenchmarkId = enum(u3) {
     }
 };
 
-pub const suite_len = BenchmarkId.all.len;
+const suite_len = BenchmarkId.all.len;
 
 /// Cold 32-byte line-fill silicon measurements on EK-RA8D2 @ 1 GHz
 /// (`star`, `001086567198`, `CCR=0x70211`, DWT overhead = 4 cycles, 2026-12-19).
-pub const ColdLineMeasurement = struct {
+const ColdLineMeasurement = struct {
     name: []const u8,
     lines: u32,
     silicon_raw_cyccnt: u32,
@@ -70,13 +70,13 @@ pub const ColdLineMeasurement = struct {
     model_cyccnt: u32,
 };
 
-pub const dwt_overhead_cycles: u32 = 4;
+const dwt_overhead_cycles: u32 = 4;
 
 /// Live EK-RA8D2 1 GHz silicon measurements (net of 4-cycle DWT read overhead).
 /// `itcm_alu_dual_issue`, `dtcm_mac_loop`, and `ospi_xip_cold_walk` remain
 /// `.pending_physical_hardware` because stock EK-RA8D2 OFS boot reports
 /// `ITCMCR=0`, `DTCMCR=0`, and leaves OSPI XIP uninitialized.
-pub fn ekRa8d2Silicon1Ghz(id: BenchmarkId) SiliconMeasurement {
+fn ekRa8d2Silicon1Ghz(id: BenchmarkId) SiliconMeasurement {
     return switch (id) {
         .itcm_alu_dual_issue => .pending_physical_hardware,
         .dtcm_mac_loop => .pending_physical_hardware,
@@ -101,7 +101,7 @@ pub const Row = struct {
 
 /// Relative absolute error in basis points (1000 bps = 10.0%) between `row`'s
 /// cycle-accurate estimate and its live silicon measurement, if present.
-pub fn errorBps(row: Row) ?u32 {
+fn errorBps(row: Row) ?u32 {
     return switch (row.silicon) {
         .pending_physical_hardware => null,
         .measured => |sil| blk: {
@@ -143,7 +143,7 @@ pub fn runOne(id: BenchmarkId, profile: wait_state.Profile) Row {
 }
 
 /// Run the full calibration suite for `profile`.
-pub fn runSuite(profile: wait_state.Profile) [suite_len]Row {
+fn runSuite(profile: wait_state.Profile) [suite_len]Row {
     var rows: [suite_len]Row = undefined;
     for (BenchmarkId.all, 0..) |id, i| {
         rows[i] = runOne(id, profile);
@@ -154,7 +154,7 @@ pub fn runSuite(profile: wait_state.Profile) [suite_len]Row {
 /// Execute the silicon-matched 1 GHz workload sequence (including calibrated
 /// Cortex-M85 branch-folding and uncached SRAM AXI round-trip cost) so every
 /// measured EK-RA8D2 benchmark can be checked directly against live silicon.
-pub fn runCalibratedSuite() [suite_len]Row {
+fn runCalibratedSuite() [suite_len]Row {
     var rows: [suite_len]Row = undefined;
     for (BenchmarkId.all, 0..) |id, i| {
         rows[i] = runCalibratedOne(id);
@@ -194,7 +194,7 @@ fn runCalibratedOne(id: BenchmarkId) Row {
 }
 
 /// Live cold 32-byte line-fill calibration rows from EK-RA8D2 @ 1 GHz.
-pub fn coldLineMeasurements() [3]ColdLineMeasurement {
+fn coldLineMeasurements() [3]ColdLineMeasurement {
     var ws = wait_state.WaitStateModel{
         .enabled = true,
         .profile = wait_state.Profile.ra8d2_1ghz_silicon,
@@ -227,7 +227,7 @@ pub fn coldLineMeasurements() [3]ColdLineMeasurement {
 }
 
 /// Format `rows` as a Markdown comparison table into `out` (no host I/O).
-pub fn formatMarkdownTable(rows: []const Row, out: []u8) error{NoSpace}![]const u8 {
+fn formatMarkdownTable(rows: []const Row, out: []u8) error{NoSpace}![]const u8 {
     var used: usize = 0;
     used = try appendStr(
         out,

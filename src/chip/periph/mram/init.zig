@@ -56,14 +56,14 @@ pub const off: u32 = 0x8C;
 
 pub const bit = struct {
     /// SUINIT, bit 0: start the set-up init. Cleared by the sequencer.
-    pub const suinit: u32 = 0x0001;
+    const suinit: u32 = 0x0001;
 };
 
 /// MSUINITR is sixteen bits, like MENTRYR beside it.
-pub const register_bytes: u32 = 2;
+const register_bytes: u32 = 2;
 
 /// Whether an access names the whole register, so it can carry a key.
-pub fn namesRegister(byte: u32, width: u3) bool {
+fn namesRegister(byte: u32, width: u3) bool {
     return byte == 0 and width >= register_bytes;
 }
 

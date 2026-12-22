@@ -5,8 +5,8 @@
 //! through guarded helper checks before architectural state mutates.
 const std = @import("std");
 
-pub const max_breakpoints: usize = 32;
-pub const max_watchpoints: usize = 16;
+const max_breakpoints: usize = 32;
+const max_watchpoints: usize = 16;
 
 pub const Watchpoint = struct {
     addr: u32,

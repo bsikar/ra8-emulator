@@ -13,7 +13,7 @@ pub const wide = @import("wide.zig");
 
 pub const encodings = struct {
     pub const mask: u16 = 0xF800;
-    pub const ldr_literal_t1: u16 = 0x4800;
+    const ldr_literal_t1: u16 = 0x4800;
 };
 
 pub const group: op.Group = .{ .name = "ldr_literal", .decode = decode };

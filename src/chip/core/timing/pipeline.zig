@@ -13,8 +13,8 @@ const std = @import("std");
 const cache_model = @import("cache_model.zig");
 const wait_state = @import("wait_state.zig");
 
-pub const mispredict_penalty: u32 = 3;
-pub const load_use_penalty: u32 = 1;
+const mispredict_penalty: u32 = 3;
+const load_use_penalty: u32 = 1;
 
 pub const OpClass = enum(u4) {
     alu,
@@ -30,7 +30,7 @@ pub const OpClass = enum(u4) {
     system,
 };
 
-pub const InstrInfo = struct {
+const InstrInfo = struct {
     pc: u32,
     class: OpClass,
     rd: ?u5 = null,
@@ -42,7 +42,7 @@ pub const InstrInfo = struct {
 };
 
 /// 64-entry 2-bit saturating Branch History Table.
-pub const BranchPredictor = struct {
+const BranchPredictor = struct {
     /// 0 = strongly NT, 1 = weakly NT, 2 = weakly T, 3 = strongly T.
     bht: [64]u2 = @splat(1),
 
@@ -52,7 +52,7 @@ pub const BranchPredictor = struct {
 
     /// Predict branch at `pc`, update counter with actual `taken` outcome,
     /// and return `true` if the prediction missed.
-    pub fn predictAndUpdate(self: *BranchPredictor, pc: u32, taken: bool) bool {
+    fn predictAndUpdate(self: *BranchPredictor, pc: u32, taken: bool) bool {
         const idx: usize = @intCast((pc >> 1) & 0x3F);
         const state = self.bht[idx];
         const predicted_taken = state >= 2;
@@ -65,7 +65,7 @@ pub const BranchPredictor = struct {
     }
 };
 
-pub const PipelineStats = struct {
+const PipelineStats = struct {
     instructions: u64 = 0,
     cycles: u64 = 0,
     dual_issued: u64 = 0,
@@ -91,7 +91,7 @@ pub const PipelineStats = struct {
 };
 
 /// In-order Cortex-M85 dual-issue pipeline stall tracker.
-pub const PipelineModel = struct {
+const PipelineModel = struct {
     predictor: BranchPredictor = .{},
     stats: PipelineStats = .{},
     prev_valid: bool = false,

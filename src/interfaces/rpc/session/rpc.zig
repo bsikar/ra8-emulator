@@ -15,7 +15,6 @@ pub const protocol_version: u16 = 1;
 /// Bit 19: debugger write undo and clean image reset.
 /// Bit 22: bounded annotated disassembly, shared with CLI/embedding views.
 pub const capabilities: u32 = 0x0048_7FFF;
-pub const recovery_cap: u32 = 1 << 19;
 /// Capability bit 15, the transport topic (ORed in when frame loop pumps).
 pub const lifecycle_cap: u32 = 1 << 23;
 pub const observer_cap: u32 = 1 << 26;

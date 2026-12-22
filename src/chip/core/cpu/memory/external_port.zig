@@ -79,7 +79,7 @@ pub fn supportedOverlap(address: u32, len: usize) bool {
 }
 
 /// Charges one access to whatever timing model the board keeps.
-pub const Meter = struct {
+const Meter = struct {
     context: *anyopaque,
     charge: *const fn (context: *anyopaque, initiator: Initiator, hit: Hit, direction: Direction, len: usize) void,
 

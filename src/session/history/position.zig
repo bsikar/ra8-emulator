@@ -23,7 +23,7 @@ pub const encoded_len: usize = 18;
 /// What the round a position names actually ran, straight from the state
 /// scheduler's round record. The codec validates against these facts and
 /// nothing else; it holds no opinion of its own about rounds.
-pub const RoundFacts = struct {
+const RoundFacts = struct {
     /// Slots CPU0 ran in the round.
     cpu0: u32 = 0,
     /// Slots CPU1 ran in the round. Zero in a cut round and whenever CPU1

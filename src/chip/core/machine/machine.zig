@@ -17,7 +17,7 @@ const Part = @import("../part/part.zig").Part;
 
 pub const Core = core.Core;
 pub const MemoryMap = memory.MemoryMap;
-pub const Peripherals = enum { ra8, hx6538, none };
+const Peripherals = enum { ra8, hx6538, none };
 pub const Slot = topology.Slot;
 pub const Topology = topology.Topology;
 

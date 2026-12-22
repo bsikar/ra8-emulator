@@ -12,7 +12,7 @@ const chip = @import("../../../root.zig");
 const registry = chip.periph.registry;
 
 pub const win_base: u32 = 0x4001_E000;
-pub const win_size: u32 = 0x500;
+const win_size: u32 = 0x500;
 
 pub const ofs = struct {
     pub const sbycr: u32 = 0x00C;
@@ -23,12 +23,12 @@ pub const ofs = struct {
     pub const mosccr: u32 = 0x032;
     pub const hococr: u32 = 0x036;
     pub const hococr2: u32 = 0x037;
-    pub const mococr: u32 = 0x038;
+    const mococr: u32 = 0x038;
     pub const oscsf: u32 = 0x03C;
-    pub const ckocr: u32 = 0x03E;
+    const ckocr: u32 = 0x03E;
     pub const rstsr1: u32 = 0x0C0;
-    pub const momcr: u32 = 0x413;
-    pub const prcrn: u32 = 0x3FA;
+    const momcr: u32 = 0x413;
+    const prcrn: u32 = 0x3FA;
     pub const prcr: u32 = 0x3FE;
     pub const rstsr0: u32 = 0x410;
     pub const rstsr2: u32 = 0x411;
@@ -40,9 +40,9 @@ pub const ofs = struct {
     pub const locoutcr: u32 = 0x492;
 };
 
-pub const prcr_key: u16 = 0xA500;
-pub const prcr_mask: u16 = 0x001B; // PRC0 | PRC1 | PRC3 | PRC4
-pub const prcrn_mask: u16 = 0x000B; // PRC0 | PRC1 | PRC3
+const prcr_key: u16 = 0xA500;
+const prcr_mask: u16 = 0x001B; // PRC0 | PRC1 | PRC3 | PRC4
+const prcrn_mask: u16 = 0x000B; // PRC0 | PRC1 | PRC3
 
 pub const prc = struct {
     pub const clock: u16 = 1 << 0; // PRC0
@@ -55,14 +55,14 @@ pub const cksel = struct {
     pub const hoco: u8 = 0;
     pub const moco: u8 = 1;
     pub const loco: u8 = 2;
-    pub const mosc: u8 = 3;
-    pub const sosc: u8 = 4;
+    const mosc: u8 = 3;
+    const sosc: u8 = 4;
     pub const pll: u8 = 5;
 };
 
-pub const oscsf_bit = struct {
+const oscsf_bit = struct {
     pub const hoco: u8 = 1 << 0;
-    pub const mosc: u8 = 1 << 3;
+    const mosc: u8 = 1 << 3;
     pub const pll: u8 = 1 << 5;
 };
 
@@ -157,7 +157,7 @@ pub const Sysc = struct {
     }
 
     /// Divide ratio encoded in `SCKDIVCR` at shift `bit_shift` (`ICK=24`, `PCKA=12`, `PCKB=8`, `PCKD=0`).
-    pub fn dividerFor(self: *const Sysc, bit_shift: u5) u32 {
+    fn dividerFor(self: *const Sysc, bit_shift: u5) u32 {
         const code: u3 = @truncate(self.sckdivcr >> bit_shift);
         if (code > 6) return 1;
         return @as(u32, 1) << code;

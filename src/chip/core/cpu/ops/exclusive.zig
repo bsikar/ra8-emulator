@@ -26,8 +26,8 @@ pub const encodings = struct {
     pub const ldrex: u16 = 0xE850;
     pub const strex: u16 = 0xE840;
     /// LDREXB/H, LDAEX/B/H and STREXB/H, STLEX/B/H, picked by hw2[7:4].
-    pub const ldrex_narrow: u16 = 0xE8D0;
-    pub const strex_narrow: u16 = 0xE8C0;
+    const ldrex_narrow: u16 = 0xE8D0;
+    const strex_narrow: u16 = 0xE8C0;
     pub const clrex_hw1: u16 = 0xF3BF;
     pub const clrex_hw2: u16 = 0x8F2F;
 };

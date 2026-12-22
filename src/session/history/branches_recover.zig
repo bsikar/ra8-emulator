@@ -19,7 +19,7 @@ pub const Action = enum {
     use_base,
 };
 
-pub const RecoveryResult = struct {
+const RecoveryResult = struct {
     graph: branch_mod.BranchGraph,
     action: Action,
 };
@@ -76,7 +76,7 @@ const replay_mod = @import("replay.zig");
 /// holds. branches.bin is rewritten on structural changes only, so the
 /// ends it carries can trail the log; the log's canonical positions are
 /// where the ends are recovered from.
-pub fn raiseEnds(graph: *branch_mod.BranchGraph, log_bytes: []const u8) !void {
+fn raiseEnds(graph: *branch_mod.BranchGraph, log_bytes: []const u8) !void {
     _ = try replay_mod.replay(log_bytes, graph, raiseOne);
 }
 
@@ -91,7 +91,7 @@ fn raiseOne(graph: *branch_mod.BranchGraph, entry: replay_mod.Entry) anyerror!vo
 
 /// The frames of a committed log stream, decoded up to its torn tail; the
 /// payloads borrow `log_bytes`.
-pub fn framesOf(allocator: std.mem.Allocator, log_bytes: []const u8) ![]history_format.Frame {
+fn framesOf(allocator: std.mem.Allocator, log_bytes: []const u8) ![]history_format.Frame {
     var frames: std.ArrayList(history_format.Frame) = .empty;
     errdefer frames.deinit(allocator);
     var at: usize = 0;

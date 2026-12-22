@@ -8,9 +8,9 @@ const vector = @import("../conformance/vector.zig");
 
 const chip_root = @import("../../../root.zig");
 
-pub const Imm32 = vector.Vector(case.Imm, case.Result(u32));
-pub const Imm64 = vector.Vector(case.Imm, case.Result(u64));
-pub const Move = vector.Vector(case.Word, case.Result(u32));
+const Imm32 = vector.Vector(case.Imm, case.Result(u32));
+const Imm64 = vector.Vector(case.Imm, case.Result(u64));
+const Move = vector.Vector(case.Word, case.Result(u32));
 
 const imm_single = [_]Imm32{
     .{ .encoding = "VMOV (immediate)", .name = "1.0", .input = .{ .imm8 = 0x70 }, .expect = .{ .bits = 0x3F80_0000 } },

@@ -14,35 +14,35 @@ const lanes = @import("../../../periph/lanes.zig");
 const registry = @import("../../../periph/registry.zig");
 
 pub const aon_base: u32 = 0x5610_0000;
-pub const sb_base: u32 = 0x5600_6000;
-pub const lsc_base: u32 = 0x5200_1000;
+const sb_base: u32 = 0x5600_6000;
+const lsc_base: u32 = 0x5200_1000;
 pub const size: u32 = 0x1000;
 
 pub const aon_regs = struct {
-    pub const pdsb_clk: u32 = 0x004;
-    pub const pdlsc_clken0: u32 = 0x040;
-    pub const pdlsc_clken1: u32 = 0x044;
+    const pdsb_clk: u32 = 0x004;
+    const pdlsc_clken0: u32 = 0x040;
+    const pdlsc_clken1: u32 = 0x044;
     pub const cm55s_state: u32 = 0x210;
-    pub const u55_state: u32 = 0x214;
-    pub const cm55m_state: u32 = 0x218;
-    pub const cm55s_por_state: u32 = 0x220;
-    pub const cm55m_por_state: u32 = 0x228;
-    pub const cm55m_idau: u32 = 0x800;
-    pub const cm55s_idau: u32 = 0x804;
-    pub const cm55m_initsvtor: u32 = 0xC00;
-    pub const cm55m_initnsvtor: u32 = 0xC04;
-    pub const cm55m_cpuwait: u32 = 0xC08;
+    const u55_state: u32 = 0x214;
+    const cm55m_state: u32 = 0x218;
+    const cm55s_por_state: u32 = 0x220;
+    const cm55m_por_state: u32 = 0x228;
+    const cm55m_idau: u32 = 0x800;
+    const cm55s_idau: u32 = 0x804;
+    const cm55m_initsvtor: u32 = 0xC00;
+    const cm55m_initnsvtor: u32 = 0xC04;
+    const cm55m_cpuwait: u32 = 0xC08;
     pub const cm55s_initsvtor: u32 = 0xD00;
-    pub const cm55s_initnsvtor: u32 = 0xD04;
+    const cm55s_initnsvtor: u32 = 0xD04;
     pub const cm55s_cpuwait: u32 = 0xD08;
 };
 
 const sb_regs = struct {
-    pub const timer_clk_en_ctrl: u32 = 0x13C;
+    const timer_clk_en_ctrl: u32 = 0x13C;
 };
 
 const lsc_regs = struct {
-    pub const cm55s_reset_mask: u32 = 0x300;
+    const cm55s_reset_mask: u32 = 0x300;
 };
 
 pub const Scu = struct {
@@ -103,7 +103,7 @@ pub const Scu = struct {
         return (self.cm55s_state & 1) == 1 and (self.cm55s_cpuwait & 1) == 0;
     }
 
-    pub fn readAon(self: *const Scu, offset: u32) u32 {
+    fn readAon(self: *const Scu, offset: u32) u32 {
         return switch (offset) {
             aon_regs.pdsb_clk => self.pdsb_clk,
             aon_regs.pdlsc_clken0 => self.pdlsc_clken0,
@@ -125,7 +125,7 @@ pub const Scu = struct {
         };
     }
 
-    pub fn writeAon(self: *Scu, offset: u32, value: u32) void {
+    fn writeAon(self: *Scu, offset: u32, value: u32) void {
         switch (offset) {
             aon_regs.pdsb_clk => self.pdsb_clk = value,
             aon_regs.pdlsc_clken0 => self.pdlsc_clken0 = value,
@@ -147,19 +147,19 @@ pub const Scu = struct {
         }
     }
 
-    pub fn readSb(self: *const Scu, offset: u32) u32 {
+    fn readSb(self: *const Scu, offset: u32) u32 {
         return if (offset == sb_regs.timer_clk_en_ctrl) self.timer_clk_en_ctrl else 0;
     }
 
-    pub fn writeSb(self: *Scu, offset: u32, value: u32) void {
+    fn writeSb(self: *Scu, offset: u32, value: u32) void {
         if (offset == sb_regs.timer_clk_en_ctrl) self.timer_clk_en_ctrl = value;
     }
 
-    pub fn readLsc(self: *const Scu, offset: u32) u32 {
+    fn readLsc(self: *const Scu, offset: u32) u32 {
         return if (offset == lsc_regs.cm55s_reset_mask) self.cm55s_reset_mask & 1 else 0;
     }
 
-    pub fn writeLsc(self: *Scu, offset: u32, value: u32) void {
+    fn writeLsc(self: *Scu, offset: u32, value: u32) void {
         if (offset == lsc_regs.cm55s_reset_mask) self.cm55s_reset_mask = value & 1;
     }
 };

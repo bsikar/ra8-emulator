@@ -14,7 +14,7 @@ pub const fast_page_size: u32 = 1 << fast_page_shift;
 pub const fast_page_mask: u32 = fast_page_size - 1;
 pub const fast_page_count: usize = 64;
 pub const dispatch_count: usize = 4096;
-pub const invalid_tag: u32 = 0xFFFF_FFFF;
+const invalid_tag: u32 = 0xFFFF_FFFF;
 
 pub const ExitReason = enum(u32) {
     none = 0,
@@ -28,13 +28,13 @@ pub const ExitReason = enum(u32) {
     checkpoint = 8,
 };
 
-pub const FastPageEntry = extern struct {
+const FastPageEntry = extern struct {
     tag: u32 = invalid_tag,
     _pad: u32 = 0,
     host: usize = 0,
 };
 
-pub const DispatchEntry = extern struct {
+const DispatchEntry = extern struct {
     guest_pc: u32 = invalid_tag,
     _pad: u32 = 0,
     code_ptr: usize = 0,
@@ -167,7 +167,7 @@ pub const offsets = struct {
     pub const exit_pc: u32 = @offsetOf(RuntimeContext, "exit_pc");
     pub const exit_addr: u32 = @offsetOf(RuntimeContext, "exit_addr");
     pub const budget_left: u32 = @offsetOf(RuntimeContext, "budget_left");
-    pub const retired_delta: u32 = @offsetOf(RuntimeContext, "retired_delta");
+    const retired_delta: u32 = @offsetOf(RuntimeContext, "retired_delta");
     pub const fast_read_ptr: u32 = @offsetOf(RuntimeContext, "fast_read_ptr");
     pub const fast_write_ptr: u32 = @offsetOf(RuntimeContext, "fast_write_ptr");
     pub const dispatch_ptr: u32 = @offsetOf(RuntimeContext, "dispatch_ptr");

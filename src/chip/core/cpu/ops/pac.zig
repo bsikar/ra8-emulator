@@ -19,7 +19,7 @@ pub const encodings = struct {
     pub const aut: u8 = 0x2D;
     pub const pacg_mask: u16 = 0xFFF0;
     pub const pacg: u16 = 0xFB60;
-    pub const autg_mask: u16 = 0xFFF0;
+    const autg_mask: u16 = 0xFFF0;
     pub const autg: u16 = 0xFB50;
 };
 
@@ -27,33 +27,41 @@ pub const group: op.Group = .{ .name = "pac", .decode = decode, .oracle = false 
 
 fn decode(instr: Instr) ?op.Exec {
     if (instr.size != 4) return null;
-    if (instr.hw1 == encodings.hint_hw1 and instr.hw2 & 0xFF00 == 0x8000) {
-        return switch (@as(u8, @truncate(instr.hw2))) {
-            encodings.pac => pac,
-            encodings.pacbti => pacbti,
-            encodings.aut => aut,
-            else => null,
-        };
-    }
+    if (instr.hw1 == encodings.hint_hw1 and instr.hw2 & 0xFF00 == 0x8000) return decodeHint(instr.hw2);
     if (instr.hw1 & encodings.pacg_mask == encodings.pacg and instr.hw2 & 0xF0F0 == 0xF000) {
-        const rd: u4 = @truncate(instr.hw2 >> 8);
-        const rn: u4 = @truncate(instr.hw1);
-        const rm: u4 = @truncate(instr.hw2);
-        return if (general(rd) and source(rn) and source(rm)) pacg else null;
+        return decodePacg(instr);
     }
-    if (instr.hw1 & encodings.autg_mask == encodings.autg) {
-        const form = instr.hw2 & 0x0FF0;
-        if (form != 0x0F00 and form != 0x0F10) return null;
-        const ra: u4 = @truncate(instr.hw2 >> 12);
-        const rn: u4 = @truncate(instr.hw1);
-        const rm: u4 = @truncate(instr.hw2);
-        const valid = if (form == 0x0F00)
-            general(ra) and source(rn) and source(rm)
-        else
-            general(ra) and general(rn) and source(rm);
-        return if (valid) (if (form == 0x0F00) autg else bxaut) else null;
-    }
+    if (instr.hw1 & encodings.autg_mask == encodings.autg) return decodeAutg(instr);
     return null;
+}
+
+fn decodeHint(hw2: u16) ?op.Exec {
+    return switch (@as(u8, @truncate(hw2))) {
+        encodings.pac => pac,
+        encodings.pacbti => pacbti,
+        encodings.aut => aut,
+        else => null,
+    };
+}
+
+fn decodePacg(instr: Instr) ?op.Exec {
+    const rd: u4 = @truncate(instr.hw2 >> 8);
+    const rn: u4 = @truncate(instr.hw1);
+    const rm: u4 = @truncate(instr.hw2);
+    return if (general(rd) and source(rn) and source(rm)) pacg else null;
+}
+
+fn decodeAutg(instr: Instr) ?op.Exec {
+    const form = instr.hw2 & 0x0FF0;
+    if (form != 0x0F00 and form != 0x0F10) return null;
+    const ra: u4 = @truncate(instr.hw2 >> 12);
+    const rn: u4 = @truncate(instr.hw1);
+    const rm: u4 = @truncate(instr.hw2);
+    const valid = if (form == 0x0F00)
+        general(ra) and source(rn) and source(rm)
+    else
+        general(ra) and general(rn) and source(rm);
+    return if (valid) (if (form == 0x0F00) autg else bxaut) else null;
 }
 
 /// R0-R12 or LR: the Arm ARM refuses SP and PC as Rd, Ra and BXAUT's Rn

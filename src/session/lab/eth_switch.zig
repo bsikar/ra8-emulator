@@ -7,11 +7,11 @@ const std = @import("std");
 
 const impairment = @import("impairment.zig");
 
-pub const max_ports: usize = 16;
-pub const max_mac_entries: usize = 64;
-pub const min_frame_bytes: usize = 14;
-pub const max_frame_bytes: usize = 1522;
-pub const default_mac_age_ns: u64 = 300 * std.time.ns_per_s;
+const max_ports: usize = 16;
+const max_mac_entries: usize = 64;
+const min_frame_bytes: usize = 14;
+const max_frame_bytes: usize = 1522;
+const default_mac_age_ns: u64 = 300 * std.time.ns_per_s;
 
 pub const RxCallback = struct {
     context: *anyopaque,
@@ -23,14 +23,14 @@ pub const TapCallback = struct {
     onPacketFn: *const fn (*anyopaque, u64, []const u8) anyerror!void,
 };
 
-pub const MacEntry = struct {
+const MacEntry = struct {
     mac: [6]u8,
     port_id: u16,
     last_seen_ns: u64,
     valid: bool = false,
 };
 
-pub const PortStats = struct {
+const PortStats = struct {
     tx_frames: u64 = 0,
     rx_frames: u64 = 0,
     flooded_frames: u64 = 0,
@@ -106,7 +106,7 @@ pub const EthSwitch = struct {
         return try self.queue.drainDue(now_ns, self, deliverOne);
     }
 
-    pub fn lookupMac(self: *const EthSwitch, mac: [6]u8, now_ns: u64) ?u16 {
+    fn lookupMac(self: *const EthSwitch, mac: [6]u8, now_ns: u64) ?u16 {
         for (self.mac_table) |entry| {
             if (!entry.valid) continue;
             if (now_ns -| entry.last_seen_ns > self.mac_age_ns) continue;
@@ -172,7 +172,7 @@ pub const EthSwitch = struct {
     }
 };
 
-pub fn isBroadcastOrMulticast(mac: [6]u8) bool {
+fn isBroadcastOrMulticast(mac: [6]u8) bool {
     return (mac[0] & 1) != 0;
 }
 

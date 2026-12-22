@@ -16,7 +16,7 @@ const memmap = @import("../../memmap.zig");
 const fixture = @import("test_ram.zig");
 
 /// AIRCR.BFHFNMINS.
-pub const bfhfnmins: u32 = 1 << 13;
+const bfhfnmins: u32 = 1 << 13;
 
 /// NVIC_ITNS0; one bit per interrupt, 32 to a word. A bus with no NVIC
 /// behind it reads zero, so every interrupt stays Secure.

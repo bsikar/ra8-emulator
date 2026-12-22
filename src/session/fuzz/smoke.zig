@@ -11,12 +11,12 @@ const std = @import("std");
 
 const elf = @import("ra8_board").image.elf;
 
-pub const load_base: u32 = 0x0200_0000;
+const load_base: u32 = 0x0200_0000;
 pub const target_buf_addr: u32 = 0x2200_0000;
-pub const initial_sp: u32 = 0x2200_4000;
+const initial_sp: u32 = 0x2200_4000;
 pub const trigger_pc: u32 = load_base + 0x40;
 pub const stop_pc: u32 = load_base + 0x6A;
-pub const hardfault_pc: u32 = load_base + 0x70;
+const hardfault_pc: u32 = load_base + 0x70;
 
 const seg_size: usize = 0x80;
 const seg_offset: usize = @sizeOf(elf.Header) + @sizeOf(elf.ProgramHeader);

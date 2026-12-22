@@ -19,13 +19,13 @@ pub const LinkType = enum(u16) {
 };
 
 pub const shb_type: u32 = 0x0A0D_0D0A;
-pub const idb_type: u32 = 0x0000_0001;
-pub const epb_type: u32 = 0x0000_0006;
+const idb_type: u32 = 0x0000_0001;
+const epb_type: u32 = 0x0000_0006;
 pub const byte_order_magic: u32 = 0x1A2B_3C4D;
-pub const default_snap_len: u32 = 65535;
-pub const max_interfaces: usize = 16;
+const default_snap_len: u32 = 65535;
+const max_interfaces: usize = 16;
 
-pub const InterfaceDesc = struct {
+const InterfaceDesc = struct {
     link_type: LinkType,
     snap_len: u32 = default_snap_len,
     name_buf: [32]u8 = @splat(0),
@@ -37,13 +37,13 @@ pub const InterfaceDesc = struct {
 };
 
 /// Direction flag for `LINKTYPE_BLUETOOTH_HCI_H4_WITH_PHDR` (201).
-pub const HciDirection = enum(u32) {
+const HciDirection = enum(u32) {
     host_to_controller = 0,
     controller_to_host = 1,
 };
 
 /// CAN-FD frame metadata for `LINKTYPE_CAN_SOCKETCAN` (227) encoding.
-pub const CanFdPacket = struct {
+const CanFdPacket = struct {
     can_id: u32,
     extended: bool = false,
     rtr: bool = false,
@@ -54,7 +54,7 @@ pub const CanFdPacket = struct {
 };
 
 /// Round `len` up to the next 32-bit PCAP-NG alignment boundary.
-pub fn pad32(len: usize) usize {
+fn pad32(len: usize) usize {
     return (len + 3) & ~@as(usize, 3);
 }
 
@@ -78,7 +78,7 @@ pub fn writeSectionHeader(out: *std.Io.Writer, user_appl: []const u8) !void {
 }
 
 /// Write a PCAP-NG Interface Description Block (IDB) with nanosecond timestamps.
-pub fn writeInterfaceDescription(
+fn writeInterfaceDescription(
     out: *std.Io.Writer,
     link_type: LinkType,
     snap_len: u32,
@@ -104,7 +104,7 @@ pub fn writeInterfaceDescription(
 }
 
 /// Write a PCAP-NG Enhanced Packet Block (EPB) at `timestamp_ns`.
-pub fn writeEnhancedPacket(
+fn writeEnhancedPacket(
     out: *std.Io.Writer,
     interface_id: u32,
     timestamp_ns: u64,
@@ -148,7 +148,7 @@ pub fn encodeCanFdSocketCan(pkt: CanFdPacket, out_buf: *[72]u8) usize {
 }
 
 /// Encode a BLE HCI H4 packet with 4-byte direction pseudo-header (LINKTYPE 201).
-pub fn encodeBleHciH4(
+fn encodeBleHciH4(
     direction: HciDirection,
     h4_type: u8,
     payload: []const u8,
@@ -204,7 +204,7 @@ pub const Stream = struct {
     }
 
     /// Emit SHB and all registered IDBs to `out` (useful on new TCP client connect).
-    pub fn writeHeaders(self: *Stream, out: *std.Io.Writer) !void {
+    fn writeHeaders(self: *Stream, out: *std.Io.Writer) !void {
         try writeSectionHeader(out, self.user_appl);
         for (self.interfaces[0..self.interface_count]) |*desc| {
             try writeInterfaceDescription(out, desc.link_type, desc.snap_len, desc.name());

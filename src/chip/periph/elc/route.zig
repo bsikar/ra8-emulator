@@ -21,11 +21,11 @@ const Bounded = @import("../../core/bounded.zig").Bounded;
 pub const slots: usize = 53;
 
 /// ELSR.ELS [9:0]: the source event a slot listens for.
-pub const els_mask: u16 = 0x03FF;
+const els_mask: u16 = 0x03FF;
 
 /// The slots that take one event. Bounded by the table, because nothing stops
 /// a firmware from pointing every slot at the same source.
-pub const Takers = Bounded(u8, slots);
+const Takers = Bounded(u8, slots);
 
 /// What happened to one event offered to the table.
 pub const Arrival = enum {
@@ -72,7 +72,7 @@ pub const Table = struct {
 
     /// Every slot linked to `event`. Event 0 is "link disabled", so it never
     /// matches, however many slots hold zero.
-    pub fn takers(self: *const Table, event: u16) Takers {
+    fn takers(self: *const Table, event: u16) Takers {
         var found = Takers{};
         if (event == 0) return found;
         for (self.els, 0..) |slot, index| {

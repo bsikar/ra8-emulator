@@ -39,7 +39,7 @@ pub const max_irq_words: u16 = scs_mod.max_irq_words;
 /// ICSR's pend and unpend bits for the two system exceptions.
 const icsr_pendstclr: u32 = 1 << 25;
 pub const icsr_pendstset: u32 = clocks.icsr_pendstset;
-pub const icsr_pendsvclr: u32 = 1 << 27;
+const icsr_pendsvclr: u32 = 1 << 27;
 pub const icsr_pendsvset: u32 = 1 << 28;
 
 /// The same four, in the shape src/chip/periph/nvic/clear.zig takes them.
@@ -57,7 +57,7 @@ const xpsr_stack_align: u32 = 1 << 9;
 
 /// PRIMASK bit 0: interrupts at priority 0 and below are masked. `cpsid i`
 /// sets it, and early bring-up runs under it for long stretches.
-pub const primask_pm: u32 = 1 << 0;
+const primask_pm: u32 = 1 << 0;
 
 /// EXC_RETURN and CONTROL live in exc_return.zig; these are the names the
 /// rest of the tree already reaches for.

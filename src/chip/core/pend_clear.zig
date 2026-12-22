@@ -24,7 +24,7 @@
 const std = @import("std");
 
 /// Stores that took a standing PendSV pend down.
-pub const Cleared = struct {
+const Cleared = struct {
     /// Stores into ICSR that found the bit up and did not carry it along.
     count: usize = 0,
     /// Of those, the ones made while an exception was executing.

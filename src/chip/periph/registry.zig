@@ -68,7 +68,7 @@ pub const UnknownPolicy = enum {
     fault,
 };
 
-pub const default_windows = [_]MmioWindow{
+const default_windows = [_]MmioWindow{
     .{ .base = base, .size = size, .ns_alias = ns_base },
 };
 

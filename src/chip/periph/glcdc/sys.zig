@@ -50,12 +50,12 @@ pub const state = struct {
     pub const vpos: u32 = 1 << 0;
     /// GR1UF / GR2UF: that layer's fetch did not keep up with the scan.
     pub const gr1_underflow: u32 = 1 << 1;
-    pub const gr2_underflow: u32 = 1 << 2;
+    const gr2_underflow: u32 = 1 << 2;
     /// Every state this block models.
     pub const all: u32 = vpos | gr1_underflow | gr2_underflow;
 
     /// The underflow bit belonging to graphics layer 1 or 2.
-    pub fn underflowOf(layer: u8) u32 {
+    fn underflowOf(layer: u8) u32 {
         return if (layer == 1) gr1_underflow else gr2_underflow;
     }
 };
@@ -63,10 +63,10 @@ pub const state = struct {
 /// PANEL_CLK fields, as the driver writes them (ra8_glcdc.c: CLKSEL at bit
 /// 8, CLKEN at bit 6, the divider in the low bits).
 pub const clock = struct {
-    pub const source_shift: u5 = 8;
+    const source_shift: u5 = 8;
     pub const source_mask: u32 = 0x3;
     pub const enable: u32 = 1 << 6;
-    pub const divider_mask: u32 = 0x3F;
+    const divider_mask: u32 = 0x3F;
 };
 
 /// Where the pixel clock is taken from. Non-exhaustive: the field is two

@@ -45,7 +45,7 @@ const code_page = code.page;
 pub const command = mram_regs.command;
 pub const entry_reg = entry;
 pub const field = mram_regs.field;
-pub const init_reg = init;
+const init_reg = init;
 pub const regs = mram_regs.regs;
 pub const window = otp.window;
 
@@ -192,11 +192,11 @@ pub const Mram = struct {
         self.stream.reset();
     }
 
-    pub fn codeRead(self: *Mram, address: u32, width: u3) u32 {
+    fn codeRead(self: *Mram, address: u32, width: u3) u32 {
         return self.code.read(address, width);
     }
 
-    pub fn codeWrite(self: *Mram, address: u32, width: u3, value: u32) void {
+    fn codeWrite(self: *Mram, address: u32, width: u3, value: u32) void {
         self.code.write(address, width, value);
     }
 
@@ -260,7 +260,7 @@ pub const Mram = struct {
         };
     }
 
-    pub fn commandBlock(self: *Mram) periph.Block {
+    fn commandBlock(self: *Mram) periph.Block {
         return .{
             .name = "MACI",
             .base = command.base,

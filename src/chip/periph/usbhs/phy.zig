@@ -19,7 +19,7 @@ pub const Speed = enum {
     full,
     high,
 
-    pub fn rhst(self: Speed) u16 {
+    fn rhst(self: Speed) u16 {
         return switch (self) {
             .none => 0,
             .full => regs.port.rhst_full,
@@ -80,20 +80,20 @@ pub const Phy = struct {
 
     /// DPRPU: the device's own pull-up on D+, which is what holds the line
     /// in J-state for the host to see. Device role only.
-    pub fn pullingUp(self: *const Phy) bool {
+    fn pullingUp(self: *const Phy) bool {
         return self.syscfg & regs.syscfg.dprpu != 0;
     }
 
     /// VBUSEN: the jack's external VBUS switch. An unpowered device holds
     /// neither line up, so the pair reads SE0 whatever is plugged in.
-    pub fn supplying(self: *const Phy) bool {
+    fn supplying(self: *const Phy) bool {
         return self.dvstctr0 & regs.port.vbusen != 0;
     }
 
     /// Whether the controller can observe the far end at all: the receiver
     /// in either role, plus the jack's switch as a host or its own pull-up
     /// as a device.
-    pub fn sees(self: *const Phy) bool {
+    fn sees(self: *const Phy) bool {
         if (!self.powered() or !self.receiving()) return false;
         return if (self.host()) self.supplying() else self.pullingUp();
     }

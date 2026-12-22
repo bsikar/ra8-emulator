@@ -11,10 +11,10 @@ const oracle = @import("oracle.zig");
 
 pub const magic = "RA8TRACE".*;
 pub const format_version: u16 = 1;
-pub const header_bytes: usize = 8 + 2 + 2 + 4 + 32 + 8 + 2 + 2 + (9 * 4) + 8 + 8 + (3 * 4);
+const header_bytes: usize = 8 + 2 + 2 + 4 + 32 + 8 + 2 + 2 + (9 * 4) + 8 + 8 + (3 * 4);
 pub const max_input_bytes: usize = 1024 * 1024;
-pub const max_pc_trace: usize = 4096;
-pub const max_meta_bytes: usize = 64 * 1024;
+const max_pc_trace: usize = 4096;
+const max_meta_bytes: usize = 64 * 1024;
 
 pub const Error = error{
     Truncated,
@@ -25,7 +25,7 @@ pub const Error = error{
     OutOfMemory,
 };
 
-pub const Reproducer = struct {
+const Reproducer = struct {
     part_id: u32 = 0,
     elf_digest: [32]u8 = @splat(0),
     signature: u64 = 0,

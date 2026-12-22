@@ -24,11 +24,11 @@ const key_p: [4]u32 = .{ 0x0123_4567, 0x89AB_CDEF, 0xFEDC_BA98, 0x7654_3210 };
 const key_u: [4]u32 = .{ 0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444 };
 const lr_in: u32 = 0x2000_0181;
 const sp_in: u32 = 0x2000_0300;
-pub const r0_in: u32 = 0xDEAD_0000;
+const r0_in: u32 = 0xDEAD_0000;
 const r1_in: u32 = 0x1234_5678;
 const r2_in: u32 = 0x9ABC_DEF0;
 const r3_in: u32 = 0x2000_0241;
-pub const r12_in: u32 = 0xDEAD_BEEF;
+const r12_in: u32 = 0xDEAD_BEEF;
 const pc_in: u32 = 0x2000_0100;
 /// CONTROL.PAC_EN and UPAC_EN, and nPRIV.
 const both: u32 = 0xC0;

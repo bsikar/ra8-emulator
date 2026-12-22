@@ -49,7 +49,7 @@ pub const Pcr1 = struct {
     }
 
     /// Whether the battery power-supply switch is enabled.
-    pub fn switchEnabled(self: *const Pcr1) bool {
+    fn switchEnabled(self: *const Pcr1) bool {
         return self.value & bpwswstp == 0;
     }
 

@@ -26,9 +26,9 @@ pub const CompactCapture = micro_sections.CompactCapture;
 pub const captureCompact = micro_sections.captureCompact;
 pub const diffBoardMask = micro_sections.diffMask;
 pub const extractBoardMask = micro_sections.extractMask;
-pub const TouchedHook = board_bus.TouchedHook;
+const TouchedHook = board_bus.TouchedHook;
 
-pub const BlockSectionEntry = struct {
+const BlockSectionEntry = struct {
     base: u32,
     size: u32,
     section: file.Kind,
@@ -68,7 +68,7 @@ pub const BlockSectionTable = struct {
     }
 };
 
-pub fn classifyPpb(address: u32) file.Kind {
+fn classifyPpb(address: u32) file.Kind {
     if ((address >= 0xE000_E010 and address <= 0xE000_E01F) or
         (address >= 0xE002_E010 and address <= 0xE002_E01F))
     {
@@ -87,33 +87,44 @@ pub fn classifyPpb(address: u32) file.Kind {
     return .debug_units;
 }
 
+const BlockKindRule = struct {
+    kind: file.Kind,
+    needles: []const []const u8,
+};
+
+const block_kind_rules = [_]BlockKindRule{
+    .{ .kind = .timers, .needles = &.{ "AGT", "RTC", "ULPT", "WDT", "IWDT", "PTP", "PWM", "GPT" } },
+    .{ .kind = .serial, .needles = &.{ "SCI", "UART" } },
+    .{ .kind = .sd, .needles = &.{ "SDHI", "SD" } },
+    .{ .kind = .wire, .needles = &.{ "RIIC", "I3C" } },
+    .{ .kind = .raster, .needles = &.{ "DRW", "RASTER" } },
+    .{ .kind = .display, .needles = &.{ "GLCDC", "DISPLAY" } },
+    .{ .kind = .panel, .needles = &.{ "EINK", "PANEL" } },
+    .{
+        .kind = .clocks,
+        .needles = &.{ "SYSC", "SOSC", "LOCO", "CKCR", "CKDIV", "PLL", "MOSC", "VSCR", "LPM", "DPS", "PDCTR" },
+    },
+    .{ .kind = .security, .needles = &.{ "CPSCU", "PSCU", "IDAU", "SAU", "MPU" } },
+    .{ .kind = .controllers, .needles = &.{ "MSTP", "CPU_CTRL", "SDRAM", "MRMS", "GTCLKCR" } },
+    .{ .kind = .storage, .needles = &.{ "XSPI", "FLASH", "OCTA", "OPTIONS" } },
+    .{
+        .kind = .signals,
+        .needles = &.{ "PFS", "GPIO", "CRC", "DOC", "CAC", "ACMP", "POEG", "VBATT", "MONITOR", "CAUSE" },
+    },
+    .{ .kind = .datapath, .needles = &.{ "DMAC", "DMA", "DTC", "ELC", "ICU" } },
+    .{ .kind = .media, .needles = &.{ "CEU", "SSIE", "AUDIO", "PDM" } },
+    .{ .kind = .wired, .needles = &.{ "SPI", "CAN", "MAILBOX", "ECC" } },
+    .{ .kind = .channels, .needles = &.{ "ADC", "DAC" } },
+    .{ .kind = .usb, .needles = &.{ "USBFS", "USBHS", "USB" } },
+    .{ .kind = .rswitch, .needles = &.{ "ETHA", "RMAC", "GWCA", "COMA", "RSWITCH", "GWARIRM", "ETH" } },
+    .{ .kind = .npu, .needles = &.{ "NPU", "ETHOS" } },
+    .{ .kind = .c6, .needles = &.{ "C6", "ESP" } },
+};
+
 pub fn sectionForBlockName(name: []const u8) file.Kind {
-    if (containsAny(name, &.{ "AGT", "RTC", "ULPT", "WDT", "IWDT", "PTP", "PWM", "GPT" })) return .timers;
-    if (containsAny(name, &.{ "SCI", "UART" })) return .serial;
-    if (containsAny(name, &.{ "SDHI", "SD" })) return .sd;
-    if (containsAny(name, &.{ "RIIC", "I3C" })) return .wire;
-    if (containsAny(name, &.{ "DRW", "RASTER" })) return .raster;
-    if (containsAny(name, &.{ "GLCDC", "DISPLAY" })) return .display;
-    if (containsAny(name, &.{ "EINK", "PANEL" })) return .panel;
-    if (containsAny(
-        name,
-        &.{ "SYSC", "SOSC", "LOCO", "CKCR", "CKDIV", "PLL", "MOSC", "VSCR", "LPM", "DPS", "PDCTR" },
-    )) return .clocks;
-    if (containsAny(name, &.{ "CPSCU", "PSCU", "IDAU", "SAU", "MPU" })) return .security;
-    if (containsAny(name, &.{ "MSTP", "CPU_CTRL", "SDRAM", "MRMS", "GTCLKCR" })) return .controllers;
-    if (containsAny(name, &.{ "XSPI", "FLASH", "OCTA", "OPTIONS" })) return .storage;
-    if (containsAny(
-        name,
-        &.{ "PFS", "GPIO", "CRC", "DOC", "CAC", "ACMP", "POEG", "VBATT", "MONITOR", "CAUSE" },
-    )) return .signals;
-    if (containsAny(name, &.{ "DMAC", "DMA", "DTC", "ELC", "ICU" })) return .datapath;
-    if (containsAny(name, &.{ "CEU", "SSIE", "AUDIO", "PDM" })) return .media;
-    if (containsAny(name, &.{ "SPI", "CAN", "MAILBOX", "ECC" })) return .wired;
-    if (containsAny(name, &.{ "ADC", "DAC" })) return .channels;
-    if (containsAny(name, &.{ "USBFS", "USBHS", "USB" })) return .usb;
-    if (containsAny(name, &.{ "ETHA", "RMAC", "GWCA", "COMA", "RSWITCH", "GWARIRM", "ETH" })) return .rswitch;
-    if (containsAny(name, &.{ "NPU", "ETHOS" })) return .npu;
-    if (containsAny(name, &.{ "C6", "ESP" })) return .c6;
+    for (block_kind_rules) |rule| {
+        if (containsAny(name, rule.needles)) return rule.kind;
+    }
     return .registry;
 }
 
@@ -231,152 +242,63 @@ pub fn restoreBytes(bytes: []const u8, board: anytype) !void {
     }
 }
 
-pub fn saveBoardSection(board: anytype, kind: file.Kind, writer: anytype) !void {
+const board_section_codecs = .{
+    .{ .kind = file.Kind.timers, .field = "clock", .mod = chip.snapshot.timers },
+    .{ .kind = file.Kind.serial, .field = "serial", .mod = chip.periph.sci.snapshot },
+    .{ .kind = file.Kind.sd, .field = "sd", .mod = board_api.snapshot.sd },
+    .{ .kind = file.Kind.wire, .field = "wire", .mod = board_api.snapshot.wire },
+    .{ .kind = file.Kind.raster, .field = "raster", .mod = chip.periph.drw.snapshot },
+    .{ .kind = file.Kind.display, .field = "display", .mod = chip.periph.glcdc.snapshot },
+    .{ .kind = file.Kind.panel, .field = "panel", .mod = components.eink.snapshot },
+    .{ .kind = file.Kind.clocks, .field = "branches", .mod = chip.snapshot.clocks },
+    .{ .kind = file.Kind.security, .field = "attribution", .mod = chip.snapshot.security },
+    .{ .kind = file.Kind.controllers, .field = "modules", .mod = chip.snapshot.controllers },
+    .{ .kind = file.Kind.storage, .field = "flash", .mod = board_api.snapshot.storage },
+    .{ .kind = file.Kind.signals, .field = "pins", .mod = chip.snapshot.signals },
+    .{ .kind = file.Kind.datapath, .field = "events", .mod = chip.snapshot.datapath },
+    .{ .kind = file.Kind.media, .field = "capture", .mod = chip.snapshot.media },
+    .{ .kind = file.Kind.wired, .field = "spi", .mod = board_api.snapshot.wired },
+    .{ .kind = file.Kind.channels, .field = "analog", .mod = chip.snapshot.channels },
+    .{ .kind = file.Kind.usb, .field = "usb", .mod = board_api.snapshot.usb },
+    .{ .kind = file.Kind.rswitch, .field = "rswitch", .mod = board_api.snapshot.rswitch },
+    .{ .kind = file.Kind.npu, .field = "npu", .mod = chip.periph.npu.snapshot },
+    .{ .kind = file.Kind.c6, .field = "c6", .mod = components.esp_hosted.snapshot },
+};
+
+fn saveBoardSection(board: anytype, kind: file.Kind, writer: anytype) !void {
     const B = @TypeOf(board.*);
-    if (@hasDecl(B, "saveSection")) {
-        return board.saveSection(kind, writer);
-    }
-    switch (kind) {
-        .registry => if (@hasField(B, "bus")) {
+    if (@hasDecl(B, "saveSection")) return board.saveSection(kind, writer);
+    if (kind == .registry) {
+        if (@hasField(B, "bus")) {
             var counter: std.Io.Writer.Discarding = .init(&.{});
             try board.bus.saveSnapshot(&counter.writer);
             try file.writeSectionHeader(writer, .registry, counter.fullCount());
             try board.bus.saveSnapshot(writer);
-        },
-        .timers => if (@hasField(B, "clock")) {
-            try chip.snapshot.timers.save(board, writer);
-        },
-        .serial => if (@hasField(B, "serial")) {
-            try chip.periph.sci.snapshot.save(board, writer);
-        },
-        .sd => if (@hasField(B, "sd")) {
-            try board_api.snapshot.sd.save(board, writer);
-        },
-        .wire => if (@hasField(B, "wire")) {
-            try board_api.snapshot.wire.save(board, writer);
-        },
-        .raster => if (@hasField(B, "raster")) {
-            try chip.periph.drw.snapshot.save(board, writer);
-        },
-        .display => if (@hasField(B, "display")) {
-            try chip.periph.glcdc.snapshot.save(board, writer);
-        },
-        .panel => if (@hasField(B, "panel")) {
-            try components.eink.snapshot.save(board, writer);
-        },
-        .clocks => if (@hasField(B, "branches")) {
-            try chip.snapshot.clocks.save(board, writer);
-        },
-        .security => if (@hasField(B, "attribution")) {
-            try chip.snapshot.security.save(board, writer);
-        },
-        .controllers => if (@hasField(B, "modules")) {
-            try chip.snapshot.controllers.save(board, writer);
-        },
-        .storage => if (@hasField(B, "flash")) {
-            try board_api.snapshot.storage.save(board, writer);
-        },
-        .signals => if (@hasField(B, "pins")) {
-            try chip.snapshot.signals.save(board, writer);
-        },
-        .datapath => if (@hasField(B, "events")) {
-            try chip.snapshot.datapath.save(board, writer);
-        },
-        .media => if (@hasField(B, "capture")) {
-            try chip.snapshot.media.save(board, writer);
-        },
-        .wired => if (@hasField(B, "spi")) {
-            try board_api.snapshot.wired.save(board, writer);
-        },
-        .channels => if (@hasField(B, "analog")) {
-            try chip.snapshot.channels.save(board, writer);
-        },
-        .usb => if (@hasField(B, "usb")) {
-            try board_api.snapshot.usb.save(board, writer);
-        },
-        .rswitch => if (@hasField(B, "rswitch")) {
-            try board_api.snapshot.rswitch.save(board, writer);
-        },
-        .npu => if (@hasField(B, "npu")) {
-            try chip.periph.npu.snapshot.save(board, writer);
-        },
-        .c6 => if (@hasField(B, "c6")) {
-            try components.esp_hosted.snapshot.save(board, writer);
-        },
-        else => {},
+        }
+        return;
+    }
+    inline for (board_section_codecs) |entry| {
+        if (kind == entry.kind) {
+            if (@hasField(B, entry.field)) try entry.mod.save(board, writer);
+            return;
+        }
     }
 }
 
-pub fn loadBoardSection(board: anytype, kind: file.Kind, bytes: []const u8) !void {
+fn loadBoardSection(board: anytype, kind: file.Kind, bytes: []const u8) !void {
     const B = @TypeOf(board.*);
-    if (@hasDecl(B, "loadSection")) {
-        return board.loadSection(kind, bytes);
-    }
-    switch (kind) {
-        .registry => if (@hasField(B, "bus")) {
+    if (@hasDecl(B, "loadSection")) return board.loadSection(kind, bytes);
+    if (kind == .registry) {
+        if (@hasField(B, "bus")) {
             const sec = try file.Reader.find(bytes, .registry) orelse return error.Missing;
             try board.bus.loadSnapshot(sec.payload);
-        },
-        .timers => if (@hasField(B, "clock")) {
-            try chip.snapshot.timers.load(board, bytes);
-        },
-        .serial => if (@hasField(B, "serial")) {
-            try chip.periph.sci.snapshot.load(board, bytes);
-        },
-        .sd => if (@hasField(B, "sd")) {
-            try board_api.snapshot.sd.load(board, bytes);
-        },
-        .wire => if (@hasField(B, "wire")) {
-            try board_api.snapshot.wire.load(board, bytes);
-        },
-        .raster => if (@hasField(B, "raster")) {
-            try chip.periph.drw.snapshot.load(board, bytes);
-        },
-        .display => if (@hasField(B, "display")) {
-            try chip.periph.glcdc.snapshot.load(board, bytes);
-        },
-        .panel => if (@hasField(B, "panel")) {
-            try components.eink.snapshot.load(board, bytes);
-        },
-        .clocks => if (@hasField(B, "branches")) {
-            try chip.snapshot.clocks.load(board, bytes);
-        },
-        .security => if (@hasField(B, "attribution")) {
-            try chip.snapshot.security.load(board, bytes);
-        },
-        .controllers => if (@hasField(B, "modules")) {
-            try chip.snapshot.controllers.load(board, bytes);
-        },
-        .storage => if (@hasField(B, "flash")) {
-            try board_api.snapshot.storage.load(board, bytes);
-        },
-        .signals => if (@hasField(B, "pins")) {
-            try chip.snapshot.signals.load(board, bytes);
-        },
-        .datapath => if (@hasField(B, "events")) {
-            try chip.snapshot.datapath.load(board, bytes);
-        },
-        .media => if (@hasField(B, "capture")) {
-            try chip.snapshot.media.load(board, bytes);
-        },
-        .wired => if (@hasField(B, "spi")) {
-            try board_api.snapshot.wired.load(board, bytes);
-        },
-        .channels => if (@hasField(B, "analog")) {
-            try chip.snapshot.channels.load(board, bytes);
-        },
-        .usb => if (@hasField(B, "usb")) {
-            try board_api.snapshot.usb.load(board, bytes);
-        },
-        .rswitch => if (@hasField(B, "rswitch")) {
-            try board_api.snapshot.rswitch.load(board, bytes);
-        },
-        .npu => if (@hasField(B, "npu")) {
-            try chip.periph.npu.snapshot.load(board, bytes);
-        },
-        .c6 => if (@hasField(B, "c6")) {
-            try components.esp_hosted.snapshot.load(board, bytes);
-        },
-        else => {},
+        }
+        return;
+    }
+    inline for (board_section_codecs) |entry| {
+        if (kind == entry.kind) {
+            if (@hasField(B, entry.field)) try entry.mod.load(board, bytes);
+            return;
+        }
     }
 }

@@ -47,11 +47,6 @@ pub const Manager = struct {
         if (self.root_z) |r| freeSentinel(self.allocator, r);
     }
 
-    pub fn setRoot(self: *Manager, workspace_root: ?[]const u8) !void {
-        if (self.root_z) |old| freeSentinel(self.allocator, old);
-        self.root_z = if (workspace_root) |ws| try dupeSentinel(self.allocator, ws) else null;
-    }
-
     pub fn open(self: *Manager, cols: u16, rows: u16, rel_cwd: []const u8) !u32 {
         if (!pty.supported) return error.Unsupported;
         const slot_idx = self.freeSlotIndex() orelse return error.TooManyShells;

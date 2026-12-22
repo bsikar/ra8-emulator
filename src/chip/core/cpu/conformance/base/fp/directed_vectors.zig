@@ -18,7 +18,7 @@ const chip_root = @import("../../../../../root.zig");
 
 pub const fpscr_reset: u32 = 0x0004_0000;
 const dst_reset: u64 = 0xFFFF_FFFF_FFFF_FFFF;
-pub const xpsr_thumb: u32 = 0x0100_0000;
+const xpsr_thumb: u32 = 0x0100_0000;
 
 const In = struct {
     hw1: u16,

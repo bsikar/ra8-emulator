@@ -14,7 +14,7 @@ const case = defs.case;
 const vector = defs.vector;
 pub const Single = defs.Single;
 pub const Double = defs.Double;
-pub const ToDouble = defs.ToDouble;
+const ToDouble = defs.ToDouble;
 
 const from_single_01 = @import("int_from_single_01.zig");
 const from_single_02 = @import("int_from_single_02.zig");

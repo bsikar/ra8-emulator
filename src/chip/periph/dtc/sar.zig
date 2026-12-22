@@ -26,8 +26,8 @@ pub const win_span: u32 = 0x4;
 pub const reset: u32 = 0;
 
 pub const field = struct {
-    pub const dtcstsa0: u32 = 0x0000_0001;
-    pub const dtcstsa1: u32 = 0x0001_0000;
+    const dtcstsa0: u32 = 0x0000_0001;
+    const dtcstsa1: u32 = 0x0001_0000;
     pub const writable: u32 = dtcstsa0 | dtcstsa1;
 };
 

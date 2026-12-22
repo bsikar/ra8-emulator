@@ -55,7 +55,7 @@ pub const Module = struct {
 
 /// The first executable load segment of `image`, the part the manager
 /// moves as the module's code.
-pub fn codeSegment(image: elf.Image) ?elf.Segment {
+fn codeSegment(image: elf.Image) ?elf.Segment {
     var index: u16 = 0;
     while (index < image.segmentCount()) : (index += 1) {
         const segment = image.loadSegment(index) orelse continue;

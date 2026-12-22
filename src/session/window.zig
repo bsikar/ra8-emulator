@@ -59,7 +59,7 @@ fn toTrailCore(core: api.Core) window_engine.Core {
 
 /// Checks whether the reverse window holds at least `count` canonical stops
 /// behind the cursor for `core`.
-pub fn canStepBack(w: *window_engine.ReverseWindow, core: api.Core, count: u32) bool {
+fn canStepBack(w: *window_engine.ReverseWindow, core: api.Core, count: u32) bool {
     if (count == 0) return true;
     const tc = toTrailCore(core);
     var remaining = count;

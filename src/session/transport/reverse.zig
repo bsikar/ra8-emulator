@@ -160,31 +160,35 @@ pub fn slice(self: *Transport, job: *Job) !?api.Ended {
     // An armed watch searches by replay over the checkpoint intervals: the
     // window's undo only sees breakpoints, so it would miss a watch hit.
     if (rc.has_watch) return watch_search.watchSearchSlice(self, rc);
-    if (rc.base == .window) {
-        if (self.session.window) |w| {
-            while (w.cursor() > 0) {
-                _ = try w.undo();
-                const at = self.session.grid orelse return error.NoGrid;
-                if (rcBaseHit(self, at.at)) {
-                    return try rcHitStop(self, at.at.phase);
-                }
-            }
+    if (rc.base == .window) return searchWindowReverse(self, rc);
+    if (!rc.restored) return restoreReverseBase(self, rc, grid);
+    return stepReverseReplay(self, job, rc, grid);
+}
+
+fn searchWindowReverse(self: *Transport, rc: *Rc) !?api.Ended {
+    if (self.session.window) |w| {
+        while (w.cursor() > 0) {
+            _ = try w.undo();
+            const at = self.session.grid orelse return error.NoGrid;
+            if (rcBaseHit(self, at.at)) return try rcHitStop(self, at.at.phase);
         }
-        if (rc.prior) |earlier| {
-            return fallback(self, rc, earlier);
-        }
-        return .{ .stop = .history_start };
     }
-    if (!rc.restored) {
-        try self.restoreBase(rc.base);
-        rc.restored = true;
-        // A base that itself sits at an armed breakpoint is a hit at
-        // the base's position: the replay's first resume executes
-        // through it, so ask the state before running.
-        const before = self.session.comparePositions(grid.at, rc.cursor) catch return error.OtherLine;
-        if (before == .lt and rcBaseHit(self, grid.at)) rc.note(grid.at, self.session);
-        return null;
-    }
+    if (rc.prior) |earlier| return fallback(self, rc, earlier);
+    return .{ .stop = .history_start };
+}
+
+fn restoreReverseBase(self: *Transport, rc: *Rc, grid: anytype) !?api.Ended {
+    try self.restoreBase(rc.base);
+    rc.restored = true;
+    // A base that itself sits at an armed breakpoint is a hit at
+    // the base's position: the replay's first resume executes
+    // through it, so ask the state before running.
+    const before = self.session.comparePositions(grid.at, rc.cursor) catch return error.OtherLine;
+    if (before == .lt and rcBaseHit(self, grid.at)) rc.note(grid.at, self.session);
+    return null;
+}
+
+fn stepReverseReplay(self: *Transport, job: *Job, rc: *Rc, grid: anytype) !?api.Ended {
     const before = self.session.comparePositions(grid.at, rc.upper) catch return error.OtherLine;
     if (before != .lt) {
         if (rc.found != null) {
@@ -243,7 +247,7 @@ pub fn fallback(self: *Transport, rc: *Rc, earlier: seek_engine.Base) !?api.Ende
     return null;
 }
 
-pub fn rcBaseHit(self: *Transport, position: seek_engine.Position) bool {
+fn rcBaseHit(self: *Transport, position: seek_engine.Position) bool {
     const core = switch (position.phase) {
         .cpu0 => api.Core.cpu0,
         .cpu1 => api.Core.cpu1,
@@ -254,7 +258,7 @@ pub fn rcBaseHit(self: *Transport, position: seek_engine.Position) bool {
     return machine.breaks.hit(pc) != null;
 }
 
-pub fn rcHitStop(self: *Transport, phase: position_mod.Phase) !api.Ended {
+fn rcHitStop(self: *Transport, phase: position_mod.Phase) !api.Ended {
     const core = switch (phase) {
         .cpu0 => api.Core.cpu0,
         .cpu1 => api.Core.cpu1,

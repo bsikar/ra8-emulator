@@ -52,11 +52,11 @@ pub const Geometry = struct {
         return 2 * self.cpu1_tcm_bank_bytes;
     }
 
-    pub fn cpu0CacheBytes(self: Geometry) u32 {
+    fn cpu0CacheBytes(self: Geometry) u32 {
         return 2 * self.cpu0_cache_bank_bytes;
     }
 
-    pub fn cpu1CacheBytes(self: Geometry) u32 {
+    fn cpu1CacheBytes(self: Geometry) u32 {
         return 2 * self.cpu1_cache_bank_bytes;
     }
 

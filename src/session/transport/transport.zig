@@ -239,32 +239,35 @@ pub const Transport = struct {
     /// A ticket that was preempted, or one the poll cancels, is Cancelled.
     pub fn finish(self: *Transport, ticket: Ticket, wall: Wall, poll: ?Poll) !api.Ended {
         while (true) {
-            if (self.done) |done| {
-                if (done.ticket == ticket) {
-                    if (self.session.persistent_recorder) |rec| try rec.force();
-                    if (self.pending_finish) |pending| if (pending.ticket == ticket) {
-                        self.pending_finish = null;
-                    };
-                    return done.ended;
-                }
-            }
+            if (try self.takeDone(ticket)) |ended| return ended;
             if (self.job == null or self.job.?.ticket != ticket) return Error.Cancelled;
             const start = wall.nowFn(wall.context);
             _ = try self.pump(wall, start + finish_slice_ns);
             // The pump may have finished the job; only a live one interrupts.
             if (self.job == null or self.job.?.ticket != ticket) continue;
-            if (poll) |p| {
-                if (p.pollFn(p.context)) {
-                    // The application wants the thread back: halt the core
-                    // like a front end's interrupt and settle the job with
-                    // that stop, so the machine is stopped and reported.
-                    const stopped = try self.session.interrupt(self.job.?.core);
-                    const job = &self.job.?;
-                    const finished = self.settle(job, .{ .stop = stopped });
-                    return finished.ended;
-                }
-            }
+            if (try self.interruptIfPolled(poll)) |ended| return ended;
         }
+    }
+
+    fn takeDone(self: *Transport, ticket: Ticket) !?api.Ended {
+        const done = self.done orelse return null;
+        if (done.ticket != ticket) return null;
+        if (self.session.persistent_recorder) |rec| try rec.force();
+        if (self.pending_finish) |pending| {
+            if (pending.ticket == ticket) self.pending_finish = null;
+        }
+        return done.ended;
+    }
+
+    fn interruptIfPolled(self: *Transport, poll: ?Poll) !?api.Ended {
+        const p = poll orelse return null;
+        if (!p.pollFn(p.context)) return null;
+        // The application wants the thread back: halt the core
+        // like a front end's interrupt and settle the job with
+        // that stop, so the machine is stopped and reported.
+        const stopped = try self.session.interrupt(self.job.?.core);
+        const finished = self.settle(&self.job.?, .{ .stop = stopped });
+        return finished.ended;
     }
 
     fn drive(self: *Transport, job: *Job, wall: Wall, until_ns: u64) !?Finished {
@@ -288,24 +291,27 @@ pub const Transport = struct {
 
     fn stepSlice(self: *Transport, job: *Job) !?api.Ended {
         if (job.dir == .back) return back_mod.slice(self, job);
-        if (self.session.window) |w| {
-            if (w.cursor() < w.count()) {
-                const canonical = canonical_step;
-                const tc: trail.Core = if (job.core == .cpu0) .cpu0 else .cpu1;
-                if (canonical.stepForward(w, tc)) |_| {
-                    job.left -= 1;
-                    return if (job.left == 0) .{ .stop = .stepped } else null;
-                } else |err| switch (err) {
-                    error.OutsideWindow => try w.walkTo(w.count()),
-                    else => return err,
-                }
-            }
-        }
+        if (try self.stepForwardWindow(job)) |ended| return ended;
         const ended = try self.session.run(job.core, .step);
         job.left -= 1;
         const point = ended == .stop and ended.stop != .stepped;
         if (job.left == 0 or point) return ended;
         return null;
+    }
+
+    fn stepForwardWindow(self: *Transport, job: *Job) !??api.Ended {
+        const w = self.session.window orelse return null;
+        if (w.cursor() >= w.count()) return null;
+        const tc: trail.Core = if (job.core == .cpu0) .cpu0 else .cpu1;
+        _ = canonical_step.stepForward(w, tc) catch |err| switch (err) {
+            error.OutsideWindow => {
+                try w.walkTo(w.count());
+                return null;
+            },
+            else => return err,
+        };
+        job.left -= 1;
+        return @as(?api.Ended, if (job.left == 0) .{ .stop = .stepped } else null);
     }
 
     /// Restores one base's checkpoint object through the bridge;

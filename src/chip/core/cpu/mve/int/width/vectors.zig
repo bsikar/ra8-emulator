@@ -11,18 +11,18 @@ const chip_root = @import("../../../../../root.zig");
 
 const int = defs.int;
 const vector = defs.vector;
-pub const NarrowCase = defs.NarrowCase;
-pub const WidenCase = defs.WidenCase;
+const NarrowCase = defs.NarrowCase;
+const WidenCase = defs.WidenCase;
 
 const narrowing_01 = @import("narrowing_01.zig");
 const narrowing_02 = @import("narrowing_02.zig");
 
-pub const narrowing = narrowing_01.values ++
+const narrowing = narrowing_01.values ++
     narrowing_02.values;
 
 const widening_01 = @import("widening_01.zig");
 
-pub const widening = widening_01.values;
+const widening = widening_01.values;
 
 pub const claimed = [_][]const u8{
     "VMOVN T1",

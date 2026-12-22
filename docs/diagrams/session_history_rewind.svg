@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 540" width="1060" role="img" aria-label="Session history, persistent pack storage, and deterministic rewind architecture. On the left, live Session execution emits H1-H6 dirty-page deltas, input/camera/USB-IP event logs, and periodic checkpoints via ra8_snapshot. In the center, src/host/history manages disk-backed pack_file archives, branches_file lineage, catalog metadata, disk/RAM budget enforcement, advisory locks/leases, crash recovery, and atomic cross-directory moves. On the right, timeline scrubber and RPC navigation routes (seek, rcont, step_back, rewind_viewport_query, branch_switch, branch_confirm_fork, diff) drive deterministic replay from the nearest checkpoint without mutating archived history.">
+  <defs>
+    <marker id="aInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1b1f24"/>
+    </marker>
+    <marker id="aAcc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0969da"/>
+    </marker>
+    <marker id="aWarm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/>
+    </marker>
+    <marker id="aGrn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+    <marker id="aVnr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8250df"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1060" height="540" fill="#fdfdfb"/>
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
+    <text x="24" y="32" fill="#1b1f24" font-size="14" font-weight="bold">Session time-travel -- snapshots, persistent pack store, and deterministic rewind</text>
+
+    <rect x="20" y="52" width="286" height="466" rx="8" fill="none" stroke="#1a7f37" stroke-width="1.4"/>
+    <text x="36" y="74" fill="#1a7f37" font-size="11" font-weight="bold">Live Session (src/session/)</text>
+
+    <rect x="36" y="88" width="254" height="96" rx="5" fill="none" stroke="#1a7f37" stroke-width="1"/>
+    <text x="163" y="108" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Deterministic Rounds</text>
+    <text x="163" y="126" text-anchor="middle" fill="#57606a" font-size="9">session.zig + run_slice.zig</text>
+    <text x="163" y="142" text-anchor="middle" fill="#57606a" font-size="9">Dual-core CPU0 + CPU1 grid</text>
+    <text x="163" y="158" text-anchor="middle" fill="#57606a" font-size="9">Recorded inputs: UART, touch,</text>
+    <text x="163" y="172" text-anchor="middle" fill="#57606a" font-size="9">camera frames, C6, USB/IP</text>
+
+    <line x1="163" y1="184" x2="163" y2="206" stroke="#1a7f37" stroke-width="1.2" marker-end="url(#aGrn)"/>
+
+    <rect x="36" y="208" width="254" height="106" rx="5" fill="none" stroke="#1b1f24" stroke-width="1.1"/>
+    <text x="163" y="228" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Snapshots &amp; Checkpoints</text>
+    <text x="163" y="246" text-anchor="middle" fill="#57606a" font-size="9">ra8_snapshot (pure in-memory)</text>
+    <text x="163" y="262" text-anchor="middle" fill="#57606a" font-size="9">H1-H6 dirty-page delta capture</text>
+    <text x="163" y="278" text-anchor="middle" fill="#57606a" font-size="9">--checkpoint-every N (def: 64)</text>
+    <text x="163" y="294" text-anchor="middle" fill="#57606a" font-size="9">RAM-only mode (--history off)</text>
+
+    <line x1="163" y1="314" x2="163" y2="336" stroke="#1b1f24" stroke-width="1.2" marker-end="url(#aInk)"/>
+
+    <rect x="36" y="338" width="254" height="164" rx="5" fill="none" stroke="#0969da" stroke-width="1.1"/>
+    <text x="163" y="358" text-anchor="middle" fill="#0969da" font-size="10" font-weight="bold">Rewind &amp; Fork Engine</text>
+    <text x="163" y="376" text-anchor="middle" fill="#57606a" font-size="9">rewind_segment.zig</text>
+    <text x="163" y="392" text-anchor="middle" fill="#57606a" font-size="9">smooth_rewind.zig</text>
+    <text x="163" y="408" text-anchor="middle" fill="#57606a" font-size="9">fork.zig + write_undo.zig</text>
+    <text x="163" y="426" text-anchor="middle" fill="#57606a" font-size="9">Restore nearest checkpoint,</text>
+    <text x="163" y="442" text-anchor="middle" fill="#57606a" font-size="9">re-execute to exact target PC</text>
+    <text x="163" y="460" text-anchor="middle" fill="#57606a" font-size="9">Mutation in past raises</text>
+    <text x="163" y="476" text-anchor="middle" fill="#bc4c00" font-size="9">ForkNeedsConfirmation</text>
+
+    <rect x="372" y="52" width="332" height="466" rx="8" fill="none" stroke="#8250df" stroke-width="1.4" stroke-dasharray="6 3"/>
+    <text x="388" y="74" fill="#8250df" font-size="11" font-weight="bold">Host History Store (src/host/history/)</text>
+
+    <rect x="388" y="88" width="300" height="92" rx="5" fill="none" stroke="#8250df" stroke-width="1.1"/>
+    <text x="538" y="108" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Pack &amp; Branch Files</text>
+    <text x="538" y="126" text-anchor="middle" fill="#57606a" font-size="9">pack_file.zig (delta + checkpoint packs)</text>
+    <text x="538" y="142" text-anchor="middle" fill="#57606a" font-size="9">branches_file.zig (branch lineage tree)</text>
+    <text x="538" y="158" text-anchor="middle" fill="#57606a" font-size="9">history_build.zig source provenance hash</text>
+
+    <rect x="388" y="196" width="300" height="96" rx="5" fill="none" stroke="#8250df" stroke-width="1.1"/>
+    <text x="538" y="216" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Catalog, Budgets &amp; Lifecycle</text>
+    <text x="538" y="234" text-anchor="middle" fill="#57606a" font-size="9">catalog.zig, metadata.zig, layout.zig</text>
+    <text x="538" y="250" text-anchor="middle" fill="#57606a" font-size="9">budget.zig (min 128 MiB disk / RAM cap)</text>
+    <text x="538" y="266" text-anchor="middle" fill="#57606a" font-size="9">prune.zig, sweep.zig, --kept / --reopen</text>
+    <text x="538" y="280" text-anchor="middle" fill="#57606a" font-size="9">app_dirs.zig cache vs kept data dir</text>
+
+    <rect x="388" y="308" width="300" height="92" rx="5" fill="none" stroke="#bc4c00" stroke-width="1.1"/>
+    <text x="538" y="328" text-anchor="middle" fill="#bc4c00" font-size="10" font-weight="bold">Locks, Leases &amp; Recovery</text>
+    <text x="538" y="346" text-anchor="middle" fill="#57606a" font-size="9">lock.zig + lease.zig + owner.zig</text>
+    <text x="538" y="362" text-anchor="middle" fill="#57606a" font-size="9">recover.zig (crash-safe journal replay)</text>
+    <text x="538" y="378" text-anchor="middle" fill="#57606a" font-size="9">readback.zig + gates.zig verification</text>
+
+    <rect x="388" y="416" width="300" height="86" rx="5" fill="none" stroke="#8250df" stroke-width="1.1"/>
+    <text x="538" y="436" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Atomic Store Moves (history/move/)</text>
+    <text x="538" y="454" text-anchor="middle" fill="#57606a" font-size="9">preflight, reservation, intent, receipt</text>
+    <text x="538" y="470" text-anchor="middle" fill="#57606a" font-size="9">linux.zig / windows.zig atomic rename</text>
+    <text x="538" y="486" text-anchor="middle" fill="#57606a" font-size="9">verify.zig + recovery.zig rollback</text>
+
+    <rect x="768" y="52" width="272" height="466" rx="8" fill="none" stroke="#0969da" stroke-width="1.4"/>
+    <text x="784" y="74" fill="#0969da" font-size="11" font-weight="bold">Timeline &amp; RPC (rpc/session/)</text>
+
+    <rect x="784" y="88" width="240" height="122" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="904" y="108" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Navigation &amp; Scrubber</text>
+    <text x="904" y="126" text-anchor="middle" fill="#57606a" font-size="9">seek.zig (0x012C) -&gt; any ns</text>
+    <text x="904" y="142" text-anchor="middle" fill="#57606a" font-size="9">rcont.zig (0x012D) rev cont</text>
+    <text x="904" y="158" text-anchor="middle" fill="#57606a" font-size="9">step_back (0x01A2)</text>
+    <text x="904" y="174" text-anchor="middle" fill="#57606a" font-size="9">nav_query / marker_set</text>
+    <text x="904" y="190" text-anchor="middle" fill="#57606a" font-size="9">bookmark_set / label_set</text>
+
+    <rect x="784" y="226" width="240" height="122" rx="5" fill="none" stroke="#0969da" stroke-width="1"/>
+    <text x="904" y="246" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Rewind Viewport &amp; Prefetch</text>
+    <text x="904" y="264" text-anchor="middle" fill="#57606a" font-size="9">rewind_viewport_query (0x01A9)</text>
+    <text x="904" y="280" text-anchor="middle" fill="#57606a" font-size="9">rewind_feed.zig live stream</text>
+    <text x="904" y="296" text-anchor="middle" fill="#57606a" font-size="9">prefetch_pool.zig worker cache</text>
+    <text x="904" y="312" text-anchor="middle" fill="#57606a" font-size="9">frame_pipeline.zig LCD thumbs</text>
+    <text x="904" y="328" text-anchor="middle" fill="#57606a" font-size="9">Observer-safe read-only query</text>
+
+    <rect x="784" y="364" width="240" height="138" rx="5" fill="none" stroke="#1a7f37" stroke-width="1"/>
+    <text x="904" y="384" text-anchor="middle" fill="#1a7f37" font-size="10" font-weight="bold">Branches, Diff &amp; Bundles</text>
+    <text x="904" y="402" text-anchor="middle" fill="#57606a" font-size="9">branch_list / switch / delete</text>
+    <text x="904" y="418" text-anchor="middle" fill="#57606a" font-size="9">branch_confirm_fork / cancel</text>
+    <text x="904" y="434" text-anchor="middle" fill="#57606a" font-size="9">diff.zig (reg &amp; mem compare)</text>
+    <text x="904" y="450" text-anchor="middle" fill="#57606a" font-size="9">artifacts/ export &amp; import</text>
+    <text x="904" y="466" text-anchor="middle" fill="#57606a" font-size="9">CLI: ra8_emulator history ...</text>
+    <text x="904" y="482" text-anchor="middle" fill="#57606a" font-size="9">regression_replay.zig</text>
+
+    <line x1="306" y1="136" x2="370" y2="136" stroke="#8250df" stroke-width="1.3" marker-end="url(#aVnr)"/>
+    <text x="339" y="126" text-anchor="middle" fill="#8250df" font-size="9">commit</text>
+
+    <line x1="370" y1="262" x2="308" y2="262" stroke="#1a7f37" stroke-width="1.3" marker-end="url(#aGrn)"/>
+    <text x="339" y="252" text-anchor="middle" fill="#1a7f37" font-size="9">restore</text>
+
+    <line x1="704" y1="150" x2="766" y2="150" stroke="#0969da" stroke-width="1.3" marker-start="url(#aAcc)" marker-end="url(#aAcc)"/>
+    <text x="736" y="140" text-anchor="middle" fill="#0969da" font-size="9">bridge</text>
+
+    <line x1="704" y1="286" x2="766" y2="286" stroke="#0969da" stroke-width="1.3" marker-start="url(#aAcc)" marker-end="url(#aAcc)"/>
+    <text x="736" y="276" text-anchor="middle" fill="#0969da" font-size="9">packs</text>
+
+    <line x1="704" y1="434" x2="766" y2="434" stroke="#1a7f37" stroke-width="1.3" marker-start="url(#aGrn)" marker-end="url(#aGrn)"/>
+    <text x="736" y="424" text-anchor="middle" fill="#1a7f37" font-size="9">fork</text>
+  </g>
+</svg>

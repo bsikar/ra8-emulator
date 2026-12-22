@@ -25,7 +25,7 @@ pub const vpr_in: u32 = 0x00AB_1234;
 /// The FPSCR and VPR words the runner leaves in the frame at `a`.
 pub const frame_fpscr: u32 = 0x8004_0010;
 pub const frame_vpr: u32 = 0x0000_5678;
-pub const cp_full: u32 = 0x00F0_0000;
+const cp_full: u32 = 0x00F0_0000;
 
 /// Every RAM word starts as 0xC000_0000 | address[15:0].
 pub fn memAt(address: u32) u32 {

@@ -39,7 +39,10 @@ pub fn writeAtomic(io: std.Io, dir: std.Io.Dir, bytes: []const u8) !void {
     });
     errdefer {
         temp_file.close(io);
-        dir.deleteFile(io, temp_name) catch {};
+        dir.deleteFile(io, temp_name) catch |err| switch (err) {
+            error.FileNotFound => {},
+            else => std.log.warn("history: failed to remove temp {s}: {t}", .{ temp_name, err }),
+        };
     }
 
     try temp_file.writeStreamingAll(io, bytes);
@@ -107,5 +110,8 @@ pub fn settle(io: std.Io, dir: std.Io.Dir) !void {
 
 /// Deletes any leftover temporary file.
 pub fn cleanupTemp(io: std.Io, dir: std.Io.Dir) void {
-    dir.deleteFile(io, temp_name) catch {};
+    dir.deleteFile(io, temp_name) catch |err| switch (err) {
+        error.FileNotFound => {},
+        else => std.log.warn("history: failed to remove temp {s}: {t}", .{ temp_name, err }),
+    };
 }

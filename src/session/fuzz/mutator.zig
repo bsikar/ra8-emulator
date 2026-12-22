@@ -7,8 +7,8 @@
 //! Ethernet inputs. Pure in-memory (no host file I/O).
 const std = @import("std");
 
-pub const max_dict_tokens: usize = 256;
-pub const max_token_len: usize = 64;
+const max_dict_tokens: usize = 256;
+const max_token_len: usize = 64;
 
 /// Optional framing discipline maintained after byte-level mutations.
 pub const StructureHint = enum {
@@ -40,11 +40,11 @@ const Token = struct {
 };
 
 /// Bounded dictionary of fuzzing tokens (embedded protocol defaults + user tokens).
-pub const Dictionary = struct {
+const Dictionary = struct {
     tokens: [max_dict_tokens]Token = undefined,
     count: usize = 0,
 
-    pub fn initDefault() Dictionary {
+    fn initDefault() Dictionary {
         var dict: Dictionary = .{};
         const defaults = [_][]const u8{
             "\x00\x00\x00\x00",

@@ -45,11 +45,11 @@ pub const off = struct {
 
 pub const field = struct {
     /// MRMAC0.MAU, the top two octets (k_ra8_rmac_mask_mrmac0_mau).
-    pub const mau: u32 = 0x0000_FFFF;
+    const mau: u32 = 0x0000_FFFF;
 };
 
 /// An IEEE 802 address is six octets.
-pub const octet_count: usize = 6;
+const octet_count: usize = 6;
 
 /// Whether a store to the pair reaches the registers at all. CONFIG only:
 /// RESET and DISABLE have not brought the port far enough and OPERATION is

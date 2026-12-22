@@ -20,12 +20,12 @@ const Size = mve.qreg.Size;
 pub const group: op.Group = .{ .name = "mve_widen", .decode = decode, .oracle = false };
 
 pub const encodings = struct {
-    pub const t1_hw1: u16 = 0xEEA0;
-    pub const t1_hw1_mask: u16 = 0xEFE0;
-    pub const t1_hw2: u16 = 0x0F40;
-    pub const t2_hw1: u16 = 0xEE31;
-    pub const t2_hw1_mask: u16 = 0xEFF3;
-    pub const t2_hw2: u16 = 0x0E01;
+    const t1_hw1: u16 = 0xEEA0;
+    const t1_hw1_mask: u16 = 0xEFE0;
+    const t1_hw2: u16 = 0x0F40;
+    const t2_hw1: u16 = 0xEE31;
+    const t2_hw1_mask: u16 = 0xEFF3;
+    const t2_hw2: u16 = 0x0E01;
     /// Shared by both: Qd (15:13), T (12) and Qm (3:1) masked out.
     pub const hw2_mask: u16 = 0x0FF1;
 };

@@ -33,15 +33,15 @@ const sau_attr = @import("sau/attribution.zig");
 
 const chip_root = @import("../root.zig");
 
-pub const alias_bit: u32 = 1 << 28;
-pub const sram_ns_base: u32 = 0x3200_0000;
+const alias_bit: u32 = 1 << 28;
+const sram_ns_base: u32 = 0x3200_0000;
 
 /// One SRAM bank as an offset span from the SRAM base.
 pub const Bank = struct { first: u32, size: u32 };
 
 /// RA8D2: SRAM0..2 512 KiB each and SRAM3 128 KiB, 0x2200_0000..0x221A_0000
 /// (ra8_board_ek_ra8d2, ereader_m33.h).
-pub const ra8d2_banks = [cpscu_sram.bank_count]Bank{
+const ra8d2_banks = [cpscu_sram.bank_count]Bank{
     .{ .first = 0x00_0000, .size = 0x8_0000 },
     .{ .first = 0x08_0000, .size = 0x8_0000 },
     .{ .first = 0x10_0000, .size = 0x8_0000 },
@@ -54,7 +54,7 @@ pub const ra8d2_banks = [cpscu_sram.bank_count]Bank{
 /// names each word after its bank; the RA8P1 HUM is not in hand, so that
 /// pairing is carried over. With no SRAM2 or SRAM3, words 2 and 3 guard
 /// nothing (an empty span never matches).
-pub const ra8p1_banks = [cpscu_sram.bank_count]Bank{
+const ra8p1_banks = [cpscu_sram.bank_count]Bank{
     .{ .first = 0x00_0000, .size = 0x10_0000 },
     .{ .first = 0x10_0000, .size = 0xA_0000 },
     .{ .first = 0x1A_0000, .size = 0 },
@@ -62,18 +62,18 @@ pub const ra8p1_banks = [cpscu_sram.bank_count]Bank{
 };
 
 /// The IDAU region number of `address`, HUM Figure 51.5.
-pub fn regionOf(address: u32) u8 {
+fn regionOf(address: u32) u8 {
     if (address >= exempt_base) return 0;
     if (address >= last_region_base) return 6;
     return @as(u8, @intCast(address >> 28)) + 1;
 }
 
-pub const exempt_base: u32 = 0xE000_0000;
+const exempt_base: u32 = 0xE000_0000;
 
 /// Code MRAM's Non-secure alias base (HUM Table 51.1 p3270).
-pub const code_ns_base: u32 = 0x1200_0000;
+const code_ns_base: u32 = 0x1200_0000;
 /// CMSAMON.CMS counts 32 KB units (HUM Table 51.1, 51.8.11 p3299).
-pub const cms_unit: u32 = 32 * 1024;
+const cms_unit: u32 = 32 * 1024;
 
 /// Bytes of Secure code MRAM a CMSAMON.CMS value names. A blank part reads
 /// 0x1FF, which covers the whole MRAM.

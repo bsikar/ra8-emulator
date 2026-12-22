@@ -14,14 +14,14 @@ const wait_state = @import("wait_state.zig");
 
 pub const line_bytes: u32 = 32;
 pub const line_shift: u5 = 5;
-pub const icache_sets: usize = 256;
-pub const icache_ways: usize = 2;
-pub const dcache_sets: usize = 128;
-pub const dcache_ways: usize = 4;
+const icache_sets: usize = 256;
+const icache_ways: usize = 2;
+const dcache_sets: usize = 128;
+const dcache_ways: usize = 4;
 
 /// SCB CCR bits matching `src/chip/periph/cache/geometry.zig`.
-pub const ccr_dc_bit: u32 = 1 << 16;
-pub const ccr_ic_bit: u32 = 1 << 17;
+const ccr_dc_bit: u32 = 1 << 16;
+const ccr_ic_bit: u32 = 1 << 17;
 
 pub const Outcome = enum(u2) {
     hit,
@@ -30,19 +30,19 @@ pub const Outcome = enum(u2) {
     bypass,
 };
 
-pub const AccessResult = struct {
+const AccessResult = struct {
     outcome: Outcome,
     stall_cycles: u32,
 };
 
-pub const CacheStats = struct {
+const CacheStats = struct {
     hits: u64 = 0,
     misses: u64 = 0,
     bypasses: u64 = 0,
     writebacks: u64 = 0,
     maintenance_ops: u64 = 0,
 
-    pub fn totalLookups(self: CacheStats) u64 {
+    fn totalLookups(self: CacheStats) u64 {
         return self.hits + self.misses;
     }
 
@@ -54,14 +54,14 @@ pub const CacheStats = struct {
     }
 };
 
-pub const TagResult = struct {
+const TagResult = struct {
     outcome: Outcome,
     evicted_addr: u32 = 0,
 };
 
 /// Pure tag array for a set-associative cache with deterministic per-set
 /// round-robin replacement (zero heap allocation).
-pub fn TagArray(comptime num_sets: usize, comptime num_ways: usize) type {
+fn TagArray(comptime num_sets: usize, comptime num_ways: usize) type {
     const set_bits: u5 = @intCast(std.math.log2_int(usize, num_sets));
     const set_mask: u32 = @intCast(num_sets - 1);
 
@@ -78,15 +78,15 @@ pub fn TagArray(comptime num_sets: usize, comptime num_ways: usize) type {
             self.next_victim = @splat(0);
         }
 
-        pub fn lookupAndFill(self: *Self, addr: u32, is_write: bool) TagResult {
+        fn lookupAndFill(self: *Self, addr: u32, is_write: bool) TagResult {
             return tagLookupFill(num_sets, num_ways, set_bits, set_mask, self, addr, is_write);
         }
 
-        pub fn invalidateLine(self: *Self, addr: u32) void {
+        fn invalidateLine(self: *Self, addr: u32) void {
             _ = tagMaintain(num_sets, num_ways, set_bits, set_mask, self, addr, true, false);
         }
 
-        pub fn cleanLine(self: *Self, addr: u32, also_invalidate: bool) bool {
+        fn cleanLine(self: *Self, addr: u32, also_invalidate: bool) bool {
             return tagMaintain(num_sets, num_ways, set_bits, set_mask, self, addr, also_invalidate, true);
         }
     };
@@ -171,7 +171,7 @@ pub const L1CacheModel = struct {
     d_stats: CacheStats = .{},
 
     /// Mirror SCB CCR.IC and CCR.DC enable bits.
-    pub fn syncCcr(self: *L1CacheModel, ccr: u32) void {
+    fn syncCcr(self: *L1CacheModel, ccr: u32) void {
         self.icache_enabled = (ccr & ccr_ic_bit) != 0;
         self.dcache_enabled = (ccr & ccr_dc_bit) != 0;
     }
@@ -251,12 +251,12 @@ pub const L1CacheModel = struct {
         self.d_stats.maintenance_ops += 1;
     }
 
-    pub fn invalidateDByAddr(self: *L1CacheModel, addr: u32) void {
+    fn invalidateDByAddr(self: *L1CacheModel, addr: u32) void {
         self.dcache.invalidateLine(addr);
         self.d_stats.maintenance_ops += 1;
     }
 
-    pub fn cleanDByAddr(self: *L1CacheModel, addr: u32, ws: *wait_state.WaitStateModel) u32 {
+    fn cleanDByAddr(self: *L1CacheModel, addr: u32, ws: *wait_state.WaitStateModel) u32 {
         self.d_stats.maintenance_ops += 1;
         if (self.dcache.cleanLine(addr, false)) {
             self.d_stats.writebacks += 1;

@@ -12,40 +12,40 @@ const sci_line = @import("../../../periph/sci/line.zig");
 const chip_root = @import("../../../root.zig");
 
 pub const channel_count: usize = 3;
-pub const window_size: u32 = 0x1000;
-pub const rx_capacity: usize = 64;
+const window_size: u32 = 0x1000;
+const rx_capacity: usize = 64;
 
 pub const bases = [channel_count]u32{ 0x5400_3000, 0x5200_0000, 0x5400_4000 };
 pub const irqs = [channel_count]u16{ 90, 91, 95 };
 
 pub const regs = struct {
-    pub const rbr_thr_dll: u32 = 0x00;
-    pub const ier_dlh: u32 = 0x04;
-    pub const iir_fcr: u32 = 0x08;
-    pub const lcr: u32 = 0x0C;
-    pub const mcr: u32 = 0x10;
+    const rbr_thr_dll: u32 = 0x00;
+    const ier_dlh: u32 = 0x04;
+    const iir_fcr: u32 = 0x08;
+    const lcr: u32 = 0x0C;
+    const mcr: u32 = 0x10;
     pub const lsr: u32 = 0x14;
     pub const msr: u32 = 0x18;
     pub const scr: u32 = 0x1C;
-    pub const usr: u32 = 0x7C;
-    pub const srr: u32 = 0x88;
-    pub const dlf: u32 = 0xC0;
-    pub const cpr: u32 = 0xF4;
-    pub const ucv: u32 = 0xFC;
+    const usr: u32 = 0x7C;
+    const srr: u32 = 0x88;
+    const dlf: u32 = 0xC0;
+    const cpr: u32 = 0xF4;
+    const ucv: u32 = 0xFC;
 };
 
 pub const bits = struct {
-    pub const lcr_dlab: u32 = 0x80;
-    pub const mcr_loop: u32 = 0x10;
-    pub const ier_erbfi: u32 = 0x01;
-    pub const ier_etbei: u32 = 0x02;
+    const lcr_dlab: u32 = 0x80;
+    const mcr_loop: u32 = 0x10;
+    const ier_erbfi: u32 = 0x01;
+    const ier_etbei: u32 = 0x02;
     pub const lsr_dr: u32 = 0x01;
-    pub const lsr_tx_empty: u32 = 0x60; // THRE | TEMT
-    pub const usr_tfnf: u32 = 0x02;
-    pub const usr_tfe: u32 = 0x04;
-    pub const usr_rfne: u32 = 0x08;
-    pub const cpr_reset: u32 = 0x0001_0422;
-    pub const ucv_reset: u32 = 0x3430_332A;
+    const lsr_tx_empty: u32 = 0x60; // THRE | TEMT
+    const usr_tfnf: u32 = 0x02;
+    const usr_tfe: u32 = 0x04;
+    const usr_rfne: u32 = 0x08;
+    const cpr_reset: u32 = 0x0001_0422;
+    const ucv_reset: u32 = 0x3430_332A;
 };
 
 pub const Uart = struct {

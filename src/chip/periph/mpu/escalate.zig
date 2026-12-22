@@ -34,7 +34,7 @@ pub const hard_fault: u16 = 3;
 pub const hard_fault_priority: u8 = 0;
 
 pub const shcsr = struct {
-    pub const memfaultena: u32 = 1 << 16;
+    const memfaultena: u32 = 1 << 16;
 };
 
 pub const hfsr = struct {

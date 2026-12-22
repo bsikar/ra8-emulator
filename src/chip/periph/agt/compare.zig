@@ -37,11 +37,11 @@ pub const off_cmsr: u32 = 0x0E;
 /// AGTCMSR bit masks (HUM Ch 24.2.9 p 1172).
 pub const mask = struct {
     pub const tcmea: u8 = 0x01;
-    pub const toea: u8 = 0x02;
-    pub const topola: u8 = 0x04;
+    const toea: u8 = 0x02;
+    const topola: u8 = 0x04;
     pub const tcmeb: u8 = 0x10;
-    pub const toeb: u8 = 0x20;
-    pub const topolb: u8 = 0x40;
+    const toeb: u8 = 0x20;
+    const topolb: u8 = 0x40;
 };
 
 /// The two compare sides, each with its own three bits.

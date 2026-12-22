@@ -121,7 +121,7 @@ pub fn decide(
 
 /// Router state holding confirmation status, pending fork, and sequence counter.
 /// Told when the active line changes, with the new line.
-pub const SwitchObserver = struct {
+const SwitchObserver = struct {
     context: *anyopaque,
     switchedFn: *const fn (context: *anyopaque, line: BranchId) void,
 };
@@ -192,7 +192,7 @@ pub const ForkRouter = struct {
     }
 
     /// Pops the pending fork, giving ownership of the allocated action to the caller.
-    pub fn popPending(self: *ForkRouter) ?PendingFork {
+    fn popPending(self: *ForkRouter) ?PendingFork {
         const pending = self.pending_fork orelse return null;
         self.pending_fork = null;
         return pending;

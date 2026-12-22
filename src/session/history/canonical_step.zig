@@ -21,7 +21,7 @@ const Core = engine.Core;
 pub const Error = error{OutsideWindow};
 
 /// What one step crossed besides the stepping core's own slot.
-pub const Landed = struct {
+const Landed = struct {
     /// Slots of the other core run on the way.
     other_core_slots: usize = 0,
     /// Slots that touched the board or a part (a tick, an MMIO write).

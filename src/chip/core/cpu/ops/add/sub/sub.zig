@@ -22,7 +22,7 @@ pub const encodings = struct {
     pub const imm8_mask: u16 = 0xF800;
     pub const mov_imm8: u16 = 0x2000;
     pub const cmp_imm8: u16 = 0x2800;
-    pub const add_imm8: u16 = 0x3000;
+    const add_imm8: u16 = 0x3000;
     pub const sub_imm8: u16 = 0x3800;
 };
 

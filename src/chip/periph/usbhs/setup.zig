@@ -46,7 +46,7 @@ pub const Packet = struct {
     }
 
     /// The data stage runs device to host.
-    pub fn deviceToHost(self: Packet) bool {
+    fn deviceToHost(self: Packet) bool {
         return self.request_type & regs.setup.dir_in != 0;
     }
 

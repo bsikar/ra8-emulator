@@ -9,6 +9,7 @@ const std = @import("std");
 const Attribution = @import("attribution.zig").Attribution;
 const BlockCache = @import("block/cache.zig").BlockCache;
 const BoardBus = @import("board_bus.zig").BoardBus;
+const boot_hooks = @import("boot_hooks.zig");
 const Bus = @import("bus.zig").Bus;
 const bus_fault = @import("../../periph/bus_fault.zig");
 const Choice = @import("choice.zig").Choice;
@@ -18,7 +19,6 @@ const DataGate = @import("data_gate.zig").Gate;
 const DecodeCache = @import("decode/cache.zig").DecodeCache;
 const exclusive_peer = @import("exclusive_peer.zig");
 const fault_clear = @import("../../periph/fault/clear.zig");
-const fault_status = @import("../../periph/fault/status.zig");
 const Guest = @import("memory/guest/guest.zig").Guest;
 const GuestBus = @import("memory/guest/bus.zig").GuestBus;
 const mpu = @import("../../periph/mpu/mpu.zig");
@@ -324,41 +324,48 @@ fn runOn(
     defer if (watch.core) |slot| {
         slot.* = null;
     };
-    armWatch(&cpu, watch);
     var miss: u32 = 0;
-    if (watch.bus_errors) |tally| cpu.bus.tally = tally;
-    if (watch.bus_errors != null) cpu.bus.miss = &miss;
-    cpu.until = until;
-    cpu.attribution = source;
     var check: mpu_check.Check = undefined;
     var gate: DataGate = undefined;
-    if (source) |from| {
-        gate = .{ .source = from, .current = &cpu.banked.current };
-        cpu.bus.gate = &gate;
-    }
-    if (board) |b| armBoard(&cpu, b, &check, watch.security);
+    attachRunHooks(&cpu, watch, board, source, wrap, &check, &gate, &miss, until);
     defer BoardBus.detachRetired(board);
-    if (wrap) |w| if (w.retiredFn) |lend| lend(w.context, &cpu.retired);
-    if (wrap) |w| if (w.regsFn) |lend| lend(w.context, &cpu.regs);
     cpu.reset(vector_base) catch {
         try out.print("zig core: no vector table at 0x{X:0>8}\n", .{vector_base});
         return 1;
     };
-    var owed: Owed = .{ .hold = if (watch.snapshot) |hook| hook.saveFn != null else false };
-    if (watch.snapshot) |hook| if (hook.loadFn) |load| {
-        owed.in = try load(hook.context, &cpu);
-        BoardBus.syncBoundary(board);
-    };
+    var owed = try boot_hooks.loadSnapshot(&cpu, watch.snapshot, board);
     const stopped = try stretches(&cpu, budget, boundary, until, &owed, watch.snapshot);
-    try closeSnapshot(&cpu, owed.out, boundary, watch.snapshot);
-    if (ran) |count| count.* = cpu.retired;
-    if (final) |into| into.* = cpu.regs;
-    const code = try report(out, cpu, stopped);
-    if (until) |wait| if (wait.reached) {
-        try out.print("stopped clean on the console line \"{s}\", pc 0x{X:0>8}\n", .{ wait.needle, cpu.regs.pc });
-    };
-    if (board) |b| try fault_status.line(out, b.faults());
-    return code;
+    try boot_hooks.closeSnapshot(&cpu, owed.out, boundary, watch.snapshot);
+    return boot_hooks.finishReport(out, cpu, stopped, ran, final, until, board);
+}
+
+fn attachRunHooks(
+    cpu: *cpu_mod.Cpu,
+    watch: Watch,
+    board: ?*BoardBus,
+    source: ?Attribution,
+    wrap: ?Wrap,
+    check: *mpu_check.Check,
+    gate: *DataGate,
+    miss: *u32,
+    until: ?*Until,
+) void {
+    armWatch(cpu, watch);
+    if (watch.bus_errors) |tally| {
+        cpu.bus.tally = tally;
+        cpu.bus.miss = miss;
+    }
+    cpu.until = until;
+    cpu.attribution = source;
+    if (source) |from| {
+        gate.* = .{ .source = from, .current = &cpu.banked.current };
+        cpu.bus.gate = gate;
+    }
+    if (board) |b| boot_hooks.armBoard(cpu, b, check, watch.security);
+    if (wrap) |w| {
+        if (w.retiredFn) |lend| lend(w.context, &cpu.retired);
+        if (w.regsFn) |lend| lend(w.context, &cpu.regs);
+    }
 }
 
 pub const stretches = stretch_run.stretches;
@@ -376,26 +383,6 @@ fn armWatch(cpu: *cpu_mod.Cpu, watch: Watch) void {
     cpu.profile = watch.profile;
     cpu.retire_listener = watch.retire;
     cpu.fetch_guard = watch.fetch;
-}
-
-fn armBoard(cpu: *cpu_mod.Cpu, b: *BoardBus, check: *mpu_check.Check, security: bool) void {
-    b.periph.attachRetired(&cpu.retired);
-    b.scs.attachFp(&cpu.fp, cpu.profile.fpu != .none or cpu.profile.mve);
-    b.security = if (security) &cpu.banked else null;
-    cpu.cut = b.scs.cut;
-    if (b.scs.regions) |unit| {
-        check.* = .{ .unit = unit, .unit_ns = b.scs.regions_ns, .state = &cpu.banked.current };
-        b.armCheck(check);
-        cpu.mpu = check;
-    }
-}
-
-fn closeSnapshot(cpu: *cpu_mod.Cpu, carried: u32, boundary: ?Boundary, snapshot: ?Snapshot) !void {
-    if (snapshot) |hook| if (hook.saveFn) |save| try save(hook.context, cpu, carried);
-    if (carried != 0) if (boundary) |edge| {
-        try edge.closeFn(edge.context, carried);
-        if (edge.saved) |saved| saved.next();
-    };
 }
 
 test {

@@ -17,8 +17,8 @@ const fixture = @import("../test_ram.zig");
 pub const size: u32 = 0x68;
 pub const words = 26;
 /// The frame with the additional Secure FP state, S16-S31.
-pub const size_ts: u32 = 0xA8;
-pub const words_ts = words + 16;
+const size_ts: u32 = 0xA8;
+const words_ts = words + 16;
 
 /// The frame size for an FP context, with or without S16-S31.
 pub fn sizeFor(ts: bool) u32 {

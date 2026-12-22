@@ -3,6 +3,7 @@
 //! answered y on the terminal or passed `--allow-webcam` for an unattended
 //! run. Anything else, including an empty answer or a closed terminal,
 //! refuses, and nothing is opened. Capture start and stop are logged.
+const builtin = @import("builtin");
 const std = @import("std");
 
 /// How the run may answer the consent question.
@@ -16,7 +17,7 @@ pub const Grant = enum {
 pub const Decision = enum { granted, refused };
 
 /// The device a webcam source opens when no DEVICE is named.
-pub const default_device = "/dev/video0";
+pub const default_device = if (builtin.os.tag == .linux) "/dev/video0" else "webcam 0";
 
 pub const DeviceError = error{BadDevice};
 
@@ -59,9 +60,15 @@ pub fn logStop(writer: *std.Io.Writer, dev: []const u8) !void {
 /// logStop to stderr, for a capture's close, which has no io: the same
 /// stderr path std.debug.print takes.
 pub fn logStopStderr(dev: []const u8) void {
-    const locked = std.debug.lockStderr(&.{});
-    defer std.debug.unlockStderr();
-    logStop(&locked.file_writer.interface, dev) catch {};
+    const write_err: ?anyerror = blk: {
+        const locked = std.debug.lockStderr(&.{});
+        defer std.debug.unlockStderr();
+        logStop(&locked.file_writer.interface, dev) catch |err| break :blk err;
+        break :blk null;
+    };
+    if (write_err) |err| {
+        std.log.warn("camera: failed to log webcam capture stop for {s}: {t}", .{ dev, err });
+    }
 }
 
 const consent = @This();
@@ -108,7 +115,7 @@ test "--allow-webcam grants without asking" {
 
 test "the device defaults, takes an index or a path, and refuses junk" {
     var buf: [32]u8 = undefined;
-    try std.testing.expectEqualStrings("/dev/video0", try consent.device(&buf, ""));
+    try std.testing.expectEqualStrings(consent.default_device, try consent.device(&buf, ""));
     try std.testing.expectEqualStrings("/dev/video3", try consent.device(&buf, "3"));
     try std.testing.expectEqualStrings("/dev/v4l/by-id/cam", try consent.device(&buf, "/dev/v4l/by-id/cam"));
     try std.testing.expectError(error.BadDevice, consent.device(&buf, "cam"));

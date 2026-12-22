@@ -88,7 +88,7 @@ pub fn snapshot(core: anytype) !State {
 }
 
 /// What a probe found.
-pub const Look = struct {
+const Look = struct {
     /// Instructions actually stepped, which the caller still owes the
     /// clocks whether or not the loop closed.
     ran: usize = 0,
@@ -133,14 +133,14 @@ pub const Seam = struct {
     skipped: u64 = 0,
 
     /// Called by the hook. Anything it cannot show harmless lands here.
-    pub fn disturb(self: *Seam) void {
+    fn disturb(self: *Seam) void {
         self.disturbed = true;
     }
 
     /// Is the machine still in the state a probe already proved closed?
     /// One snapshot, no stepping: this is the case that carries a long
     /// idle stretch, so it has to be the cheap one.
-    pub fn resting(self: *Seam, core: anytype) !bool {
+    fn resting(self: *Seam, core: anytype) !bool {
         const held = self.known orelse return false;
         const now = try snapshot(core);
         if (now.same(held)) return true;
@@ -174,7 +174,7 @@ pub const Seam = struct {
     /// and 639936 is exactly 64 (this budget) times the 9999 stretches
     /// that carried any. The stop a hook asks for during a probe is now
     /// the end of the probe.
-    pub fn look(self: *Seam, core: anytype, pc: u32, budget: usize) !Look {
+    fn look(self: *Seam, core: anytype, pc: u32, budget: usize) !Look {
         const opening = try snapshot(core);
         self.disturbed = false;
         self.armed = true;
@@ -256,7 +256,7 @@ const Fake = struct {
         return self.script[self.at % self.script.len];
     }
 
-    pub fn runChunk(self: *Fake, start: u32, instructions: usize, watch: ?*test_fault.Watch) !?test_fault.Fault {
+    fn runChunk(self: *Fake, start: u32, instructions: usize, watch: ?*test_fault.Watch) !?test_fault.Fault {
         _ = start;
         _ = watch;
         self.steps += instructions;

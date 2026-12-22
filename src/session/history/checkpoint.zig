@@ -18,7 +18,7 @@ const touched_pages = @import("touched_pages.zig");
 /// serializer (the run's own save stream, the bytes a state file carries)
 /// and the recorder; the policy checkpoints every N closed rounds.
 /// Sees each closed round's boundary.
-pub const RoundObserver = struct {
+const RoundObserver = struct {
     context: *anyopaque,
     roundFn: *const fn (context: *anyopaque, at: scheduler.Position) void,
 };

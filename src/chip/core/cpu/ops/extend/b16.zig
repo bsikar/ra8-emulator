@@ -15,8 +15,8 @@ const chip_root = @import("../../../../root.zig");
 pub const encodings = struct {
     /// hw1 with Rn ([3:0]) masked out.
     pub const mask: u16 = 0xFFF0;
-    pub const sxtb16: u16 = 0xFA20;
-    pub const uxtb16: u16 = 0xFA30;
+    const sxtb16: u16 = 0xFA20;
+    const uxtb16: u16 = 0xFA30;
     /// hw2 with Rd ([11:8]), rotate ([5:4]) and Rm ([3:0]) masked out.
     pub const hw2_mask: u16 = 0xF0C0;
     pub const hw2_fixed: u16 = 0xF080;

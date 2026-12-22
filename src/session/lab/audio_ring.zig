@@ -6,13 +6,13 @@
 //! - Remote RPC live audio streaming via `lab_audio_poll` (`0x01AE`).
 const std = @import("std");
 
-pub const default_sample_rate: u32 = 48_000;
-pub const default_channels: u8 = 2;
+const default_sample_rate: u32 = 48_000;
+const default_channels: u8 = 2;
 pub const ring_capacity: usize = 16_384; // power of two; ~170 ms stereo @ 48 kHz
 const ring_mask: usize = ring_capacity - 1;
 const wav_header_len: u32 = 44;
 
-pub const PollResult = struct {
+const PollResult = struct {
     sample_rate: u32,
     channels: u8,
     next_seq: u64,
@@ -40,7 +40,7 @@ pub const AudioRing = struct {
     }
 
     /// Push one signed 16-bit PCM sample into the ring.
-    pub fn pushSample(self: *AudioRing, sample: i16) void {
+    fn pushSample(self: *AudioRing, sample: i16) void {
         const idx: usize = @intCast(self.total_written & ring_mask);
         if (self.total_written >= ring_capacity) {
             self.overruns += 1;
@@ -57,12 +57,12 @@ pub const AudioRing = struct {
     }
 
     /// Convert an SSIE shift word (`data_bits` in 8..32) to signed `i16` and push it.
-    pub fn pushSsieWord(self: *AudioRing, data_bits: u6, right_justified: bool, word: u32) void {
+    fn pushSsieWord(self: *AudioRing, data_bits: u6, right_justified: bool, word: u32) void {
         self.pushSample(ssieWordToI16(data_bits, right_justified, word));
     }
 
     /// Convert a 12-bit unsigned DAC code (`0..4095`) to centered signed `i16` and push it.
-    pub fn pushDacCode(self: *AudioRing, code_12bit: u16) void {
+    fn pushDacCode(self: *AudioRing, code_12bit: u16) void {
         const clamped: i32 = @intCast(code_12bit & 0x0FFF);
         const centered: i32 = (clamped - 2048) << 4;
         self.pushSample(@intCast(std.math.clamp(centered, -32768, 32767)));
@@ -122,7 +122,7 @@ pub const AudioRing = struct {
 
 /// Convert an SSIE word of width `data_bits` (8, 16, 18, 20, 22, 24, 32) to signed `i16`.
 /// A width of 0 or over 32 bits is no SSIE frame and converts to silence.
-pub fn ssieWordToI16(data_bits: u6, right_justified: bool, word: u32) i16 {
+fn ssieWordToI16(data_bits: u6, right_justified: bool, word: u32) i16 {
     if (data_bits == 0 or data_bits > 32) return 0;
     const raw: u32 = if (data_bits >= 32)
         word
@@ -141,7 +141,7 @@ pub fn ssieWordToI16(data_bits: u6, right_justified: bool, word: u32) i16 {
 }
 
 /// Write a standard 44-byte RIFF/WAVE header for signed 16-bit little-endian PCM.
-pub fn writeWavHeader(out: *std.Io.Writer, sample_rate: u32, channels: u16, data_bytes: u32) !void {
+fn writeWavHeader(out: *std.Io.Writer, sample_rate: u32, channels: u16, data_bytes: u32) !void {
     const block_align = std.math.mul(u16, channels, 2) catch return error.InvalidWavFormat;
     const byte_rate = std.math.mul(u32, sample_rate, block_align) catch return error.InvalidWavFormat;
     try out.writeAll("RIFF");

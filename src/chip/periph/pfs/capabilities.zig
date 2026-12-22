@@ -20,7 +20,7 @@ pub const Pad = struct {
     irq: ?u5 = null,
     functions: u32 = 0,
 
-    pub fn supportsFunction(self: Pad, select: u5) bool {
+    fn supportsFunction(self: Pad, select: u5) bool {
         return self.functions & (@as(u32, 1) << select) != 0;
     }
 

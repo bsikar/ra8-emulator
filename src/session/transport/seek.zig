@@ -23,13 +23,13 @@ const Error = command_mod.Error;
 const Ticket = command_mod.Ticket;
 
 /// The wall span a seek's ETA rate window covers before it slides.
-pub const rate_window_ns: u64 = 5 * std.time.ns_per_s;
+const rate_window_ns: u64 = 5 * std.time.ns_per_s;
 
 /// The two moments a seek's ETA divides by: the window's opening
 /// sample and the newest one. The opening sample slides forward
 /// whenever the span would outgrow the contract's five seconds, so
 /// the rate stays a recent one.
-pub const RateWindow = struct {
+const RateWindow = struct {
     window_wall_ns: u64 = 0,
     window_r: u64 = 0,
     last_wall_ns: u64 = 0,
@@ -154,71 +154,83 @@ fn seekWindowBase(self: *Transport, seek_job: *SeekKind, win: anytype) !?api.End
     const grid = self.session.grid orelse return error.NoGrid;
     const ord = self.session.comparePositions(grid.at, seek_job.target) catch return error.OtherLine;
     if (ord == .eq) return transport_mod.reached();
-    if (win.dir == .undo or ord == .gt) {
-        var moved = false;
-        var had_complex = false;
-        errdefer if (moved) w.flushSide(had_complex) catch {};
-        while (true) {
-            const at = w.at() orelse return error.NoGrid;
-            const cmp = self.session.comparePositions(at, seek_job.target) catch return error.OtherLine;
-            if (cmp != .gt) break;
-            if (w.cursor() == 0) break;
-            const slot = w.slotAt(w.cursor() - 1);
-            if (slot.kind == .complex) had_complex = true;
-            if (!try w.undoStep()) break;
-            moved = true;
-        }
-        if (moved) try w.flushSide(had_complex);
-        const final_at = self.session.grid orelse return error.NoGrid;
-        const final_cmp = self.session.comparePositions(final_at.at, seek_job.target) catch return error.OtherLine;
-        if (final_cmp == .eq) return transport_mod.reached();
-        const bridge = self.history orelse return error.TargetBeforeHistory;
-        var facts = bridge.facts(bridge.context) catch return error.TargetBeforeHistory;
-        if (self.session.fork_router) |router| {
-            facts.graph = router.graph;
-            facts.active_line = router.active_line;
-        }
-        var earlier: ?seek_engine.Checkpoint = null;
-        for (facts.checkpoints) |c| {
-            const before = self.session.comparePositions(c.position, seek_job.target) catch continue;
-            if (before == .gt) continue;
-            const better = earlier == null or c.position.r > earlier.?.position.r;
-            if (better) earlier = c;
-        }
-        if (earlier) |c| {
-            seek_job.base = .{ .checkpoint = .{ .id = c.id, .object = c.object, .position = c.position } };
-            seek_job.restored = false;
-            return null;
-        }
-        return error.TargetBeforeHistory;
-    } else {
-        var moved = false;
-        var had_complex = false;
-        errdefer if (moved) w.flushSide(had_complex) catch {};
-        while (true) {
-            const at = w.at() orelse return error.NoGrid;
-            const cmp = self.session.comparePositions(at, seek_job.target) catch return error.OtherLine;
-            if (cmp != .lt) break;
-            if (w.cursor() == w.count()) break;
-            const slot = w.slotAt(w.cursor());
-            if (slot.kind == .complex) {
-                if (moved) {
-                    try w.flushSide(had_complex);
-                    moved = false;
-                    had_complex = false;
-                }
-                _ = try w.redo();
-            } else {
-                if (!try w.redoStep()) break;
-                moved = true;
-            }
-        }
-        if (moved) try w.flushSide(had_complex);
-        const final_at = self.session.grid orelse return error.NoGrid;
-        const final_cmp = self.session.comparePositions(final_at.at, seek_job.target) catch return error.OtherLine;
-        if (final_cmp == .eq) return transport_mod.reached();
-        return null;
+    if (win.dir == .undo or ord == .gt) return seekWindowUndo(self, w, seek_job);
+    return seekWindowRedo(self, w, seek_job);
+}
+
+fn flushSideWarn(w: anytype, had_complex: bool) void {
+    w.flushSide(had_complex) catch |err| {
+        std.log.warn("seek: flushSide on error path failed: {s}", .{@errorName(err)});
+    };
+}
+
+fn seekWindowUndo(self: *Transport, w: anytype, seek_job: *SeekKind) !?api.Ended {
+    var moved = false;
+    var had_complex = false;
+    errdefer if (moved) flushSideWarn(w, had_complex);
+    while (w.cursor() > 0) {
+        const at = w.at() orelse return error.NoGrid;
+        const cmp = self.session.comparePositions(at, seek_job.target) catch return error.OtherLine;
+        if (cmp != .gt) break;
+        if (w.slotAt(w.cursor() - 1).kind == .complex) had_complex = true;
+        if (!try w.undoStep()) break;
+        moved = true;
     }
+    if (moved) try w.flushSide(had_complex);
+    const final_at = self.session.grid orelse return error.NoGrid;
+    const final_cmp = self.session.comparePositions(final_at.at, seek_job.target) catch return error.OtherLine;
+    if (final_cmp == .eq) return transport_mod.reached();
+    return fallbackSeekToCheckpoint(self, seek_job);
+}
+
+fn fallbackSeekToCheckpoint(self: *Transport, seek_job: *SeekKind) !?api.Ended {
+    const bridge = self.history orelse return error.TargetBeforeHistory;
+    var facts = bridge.facts(bridge.context) catch return error.TargetBeforeHistory;
+    if (self.session.fork_router) |router| {
+        facts.graph = router.graph;
+        facts.active_line = router.active_line;
+    }
+    var earlier: ?seek_engine.Checkpoint = null;
+    for (facts.checkpoints) |c| {
+        const before = self.session.comparePositions(c.position, seek_job.target) catch continue;
+        if (before == .gt) continue;
+        if (earlier == null or c.position.r > earlier.?.position.r) earlier = c;
+    }
+    const c = earlier orelse return error.TargetBeforeHistory;
+    seek_job.base = .{ .checkpoint = .{ .id = c.id, .object = c.object, .position = c.position } };
+    seek_job.restored = false;
+    return null;
+}
+
+fn seekWindowRedo(self: *Transport, w: anytype, seek_job: *SeekKind) !?api.Ended {
+    var moved = false;
+    var had_complex = false;
+    errdefer if (moved) flushSideWarn(w, had_complex);
+    while (w.cursor() < w.count()) {
+        const at = w.at() orelse return error.NoGrid;
+        const cmp = self.session.comparePositions(at, seek_job.target) catch return error.OtherLine;
+        if (cmp != .lt) break;
+        if (!try stepWindowRedoSlot(w, &moved, &had_complex)) break;
+    }
+    if (moved) try w.flushSide(had_complex);
+    const final_at = self.session.grid orelse return error.NoGrid;
+    const final_cmp = self.session.comparePositions(final_at.at, seek_job.target) catch return error.OtherLine;
+    return if (final_cmp == .eq) transport_mod.reached() else null;
+}
+
+fn stepWindowRedoSlot(w: anytype, moved: *bool, had_complex: *bool) !bool {
+    if (w.slotAt(w.cursor()).kind == .complex) {
+        if (moved.*) {
+            try w.flushSide(had_complex.*);
+            moved.* = false;
+            had_complex.* = false;
+        }
+        _ = try w.redo();
+        return true;
+    }
+    if (!try w.redoStep()) return false;
+    moved.* = true;
+    return true;
 }
 
 fn restoreSeekCheckpoint(

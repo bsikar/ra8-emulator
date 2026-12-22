@@ -69,8 +69,8 @@ pub const encoding = struct {
     /// The second halfword: kind in [15:12], Rd in [11:8], condition in
     /// [7:4], else-source in [3:0].
     pub const kind_shift: u4 = 12;
-    pub const destination_shift: u4 = 8;
-    pub const condition_shift: u4 = 4;
+    const destination_shift: u4 = 8;
+    const condition_shift: u4 = 4;
     pub const nibble: u16 = 0xF;
     /// The kind field's four values, in the order the architecture numbers
     /// them.
@@ -83,8 +83,8 @@ pub const encoding = struct {
     /// SP in any of the three register fields is UNPREDICTABLE, and so is AL
     /// or the unconditional encoding in the condition field: a select with no
     /// condition is a move, and a compiler emits the move.
-    pub const stack_register: u4 = 0b1101;
-    pub const first_unconditional: u4 = 0b1110;
+    const stack_register: u4 = 0b1101;
+    const first_unconditional: u4 = 0b1110;
 };
 
 /// The four APSR flags, by the bit each sits on.
@@ -129,16 +129,17 @@ pub fn passes(condition: u4, apsr: u32) bool {
     const z = apsr & flag.zero != 0;
     const c = apsr & flag.carry != 0;
     const v = apsr & flag.overflow != 0;
-    return switch (condition >> 1) {
-        0b000 => if (condition & 1 == 0) z else !z,
-        0b001 => if (condition & 1 == 0) c else !c,
-        0b010 => if (condition & 1 == 0) n else !n,
-        0b011 => if (condition & 1 == 0) v else !v,
-        0b100 => if (condition & 1 == 0) c and !z else !(c and !z),
-        0b101 => if (condition & 1 == 0) n == v else n != v,
-        0b110 => if (condition & 1 == 0) !z and n == v else !(!z and n == v),
-        else => true,
+    const base = switch (condition >> 1) {
+        0b000 => z,
+        0b001 => c,
+        0b010 => n,
+        0b011 => v,
+        0b100 => c and !z,
+        0b101 => n == v,
+        0b110 => !z and n == v,
+        else => return true,
     };
+    return if (condition & 1 == 0) base else !base;
 }
 
 /// What lands in the destination, given both source values already read.

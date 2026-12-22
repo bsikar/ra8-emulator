@@ -164,25 +164,33 @@ fn inspect(io: std.Io, top: std.Io.Dir, note: Note) !Inspected {
     );
     errdefer dir.close(io);
     if (!note.area.same(try file.here(dir))) return error.IdentityConflict;
-    const source = file.state(dir, note.from) catch |err| switch (err) {
-        error.FileNotFound => null,
-        else => return err,
-    };
-    const target = file.state(dir, note.to) catch |err| switch (err) {
-        error.FileNotFound => null,
-        else => return err,
-    };
-    if (source) |old| {
-        if (!note.source.same(old)) return error.IdentityConflict;
-        if (target) |new| {
-            if (!note.source.same(new)) return error.IdentityConflict;
-            if (old.links != 2 or new.links != 2) return error.UnexpectedLinkCount;
-        } else if (old.links != 1) return error.UnexpectedLinkCount;
-    } else {
-        const new = target orelse return error.IdentityConflict;
-        if (!note.source.same(new) or new.links != 1) return error.IdentityConflict;
-    }
+    const source = try optionalFileState(dir, note.from);
+    const target = try optionalFileState(dir, note.to);
+    try verifyRenameLinks(note.source, source, target);
     return .{ .dir = dir, .source = source != null, .target = target != null };
+}
+
+fn optionalFileState(dir: std.Io.Dir, leaf: []const u8) !?file.State {
+    return file.state(dir, leaf) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => return err,
+    };
+}
+
+fn verifyRenameLinks(expected: file.State, source: ?file.State, target: ?file.State) !void {
+    if (source) |old| return verifySourcePresent(expected, old, target);
+    const new = target orelse return error.IdentityConflict;
+    if (!expected.same(new) or new.links != 1) return error.IdentityConflict;
+}
+
+fn verifySourcePresent(expected: file.State, old: file.State, target: ?file.State) !void {
+    if (!expected.same(old)) return error.IdentityConflict;
+    const new = target orelse {
+        if (old.links != 1) return error.UnexpectedLinkCount;
+        return;
+    };
+    if (!expected.same(new)) return error.IdentityConflict;
+    if (old.links != 2 or new.links != 2) return error.UnexpectedLinkCount;
 }
 fn erase(io: std.Io, top: std.Io.Dir, inode: std.Io.File.INode) !void {
     const stat = try top.statFile(io, h.layout.files.renaming, .{ .follow_symlinks = false });

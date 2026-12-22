@@ -54,12 +54,12 @@ pub const field = struct {
     pub const spb: u32 = 0x001F_0000;
     pub const spb_shift: u5 = 16;
     /// LSBF, bit 12.
-    pub const lsbf: u32 = 0x0000_1000;
+    const lsbf: u32 = 0x0000_1000;
 };
 
 /// The SPB encodings ra8_spi_regs.h names.
 pub const spb = struct {
-    pub const eight: u32 = 0x07;
+    const eight: u32 = 0x07;
     pub const sixteen: u32 = 0x0F;
     pub const thirty_two: u32 = 0x1F;
 };

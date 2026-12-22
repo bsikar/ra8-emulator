@@ -16,11 +16,11 @@ const test_ra8_chip = @import("ra8_chip");
 const test_run = @import("../run.zig");
 
 /// SFSR, the SecureFault status word (DDI0553 D1.2.226).
-pub const sfsr_address: u32 = 0xE000_EDE4;
+const sfsr_address: u32 = 0xE000_EDE4;
 /// The Non-secure copy of a banked SCB word sits this far above it.
 pub const ns_offset: u32 = 0x2_0000;
 /// The CFSR bits each security state keeps its own copy of: MMFSR, UFSR.
-pub const cfsr_banked: u32 = 0xFFFF_00FF;
+const cfsr_banked: u32 = 0xFFFF_00FF;
 
 /// The event the words name, or null when all three are clear.
 pub fn kind(latched: fault_status.Words) ?Kind {

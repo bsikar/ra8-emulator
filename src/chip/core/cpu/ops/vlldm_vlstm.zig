@@ -40,10 +40,10 @@ const fixture = @import("../exception/test_ram.zig");
 pub const encodings = struct {
     pub const mask: u16 = 0xFFE0;
     pub const first: u16 = 0xEC20;
-    pub const load_bit: u16 = 1 << 4;
-    pub const second_mask: u16 = 0xFF7F;
+    const load_bit: u16 = 1 << 4;
+    const second_mask: u16 = 0xFF7F;
     pub const second: u16 = 0x0A00;
-    pub const t2_bit: u16 = 1 << 7;
+    const t2_bit: u16 = 1 << 7;
     pub const pc: u4 = 15;
 };
 

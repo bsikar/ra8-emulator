@@ -41,7 +41,7 @@ pub const win_span: u32 = 0x1000;
 pub const max_tracked_offsets: usize = 16;
 
 /// Aggregated access counters for one canonical offset within the RSIP window.
-pub const TrackedOffset = struct {
+const TrackedOffset = struct {
     offset: u32,
     reads: u64 = 0,
     writes: u64 = 0,
@@ -92,7 +92,7 @@ pub const Rsip = struct {
         return !self.quiet();
     }
 
-    pub fn totalAccesses(self: *const Rsip) u64 {
+    fn totalAccesses(self: *const Rsip) u64 {
         return self.reads + self.writes;
     }
 

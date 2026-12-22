@@ -19,7 +19,7 @@ pub const count: u4 = regs.reg.pipectr_count;
 
 /// PIPECFG fields.
 pub const cfg = struct {
-    pub const epnum: u16 = 0x000F;
+    const epnum: u16 = 0x000F;
     pub const dir_in: u16 = 1 << 4;
     pub const kind_shift: u4 = 14;
 };
@@ -27,10 +27,10 @@ pub const cfg = struct {
 /// PIPEnCTR fields.
 pub const ctr = struct {
     pub const pid: u16 = 0x0003;
-    pub const sqmon: u16 = 1 << 6;
-    pub const sqset: u16 = 1 << 7;
-    pub const sqclr: u16 = 1 << 8;
-    pub const aclrm: u16 = 1 << 9;
+    const sqmon: u16 = 1 << 6;
+    const sqset: u16 = 1 << 7;
+    const sqclr: u16 = 1 << 8;
+    const aclrm: u16 = 1 << 9;
     /// The bits that read back as written.
     pub const kept: u16 = pid | aclrm;
 };

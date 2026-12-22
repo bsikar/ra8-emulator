@@ -23,7 +23,7 @@ pub const MemoryRange = struct {
     len: usize,
 };
 
-pub const TrackedRegion = struct {
+const TrackedRegion = struct {
     base: u32,
     memory: []const u8,
     hashes: []u64,
@@ -48,7 +48,7 @@ pub const ShadowOracle = struct {
     }
 
     /// Adds a memory region to track. Takes a snapshot of the current page hashes.
-    pub fn trackRegion(self: *ShadowOracle, base: u32, memory: []const u8) !void {
+    fn trackRegion(self: *ShadowOracle, base: u32, memory: []const u8) !void {
         const page_count = if (memory.len == 0) 0 else (memory.len + page_size - 1) / page_size;
         const hashes = try self.allocator.alloc(u64, page_count);
         errdefer self.allocator.free(hashes);
@@ -89,14 +89,11 @@ pub const ShadowOracle = struct {
                 const start = p * page_size;
                 const end = @min(start + page_size, reg.memory.len);
                 const cur_hash = hashPage(reg.memory[start..end]);
-                if (cur_hash != reg.hashes[p]) {
-                    const page_start = reg.base + @as(u32, @intCast(start));
-                    const page_end = reg.base + @as(u32, @intCast(end));
-                    if (!isCovered(page_start, page_end, trail_records)) {
-                        return error.UnhookedWrite;
-                    }
-                    reg.hashes[p] = cur_hash;
-                }
+                if (cur_hash == reg.hashes[p]) continue;
+                const page_start = reg.base + @as(u32, @intCast(start));
+                const page_end = reg.base + @as(u32, @intCast(end));
+                if (!isCovered(page_start, page_end, trail_records)) return error.UnhookedWrite;
+                reg.hashes[p] = cur_hash;
             }
         }
     }

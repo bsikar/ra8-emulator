@@ -19,7 +19,7 @@ const timebase = @import("../time/timebase.zig");
 const chip_root = @import("../../root.zig");
 
 /// How much of a device's answer one transfer can hold.
-pub const stage_bytes = 64;
+const stage_bytes = 64;
 
 pub const Rx = struct {
     /// What the addressed device staged for this read.

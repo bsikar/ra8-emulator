@@ -52,7 +52,7 @@ pub const floor: u32 = 2_000;
 ///
 /// A width of zero is refused rather than honoured: a boundary every no
 /// instructions is not a finer model, it is a loop that never advances.
-pub fn configuredFrom(asked: ?u32, clock: ?u32) Cadence {
+fn configuredFrom(asked: ?u32, clock: ?u32) Cadence {
     if (asked) |width| {
         if (width > 0) return .{ .per_boundary = width };
     }

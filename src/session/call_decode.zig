@@ -11,17 +11,17 @@ const std = @import("std");
 
 pub const encoding = struct {
     /// The first halfword of every 32-bit BL and BLX(imm): 11110 S imm10.
-    pub const bl_prefix_mask: u16 = 0xF800;
-    pub const bl_prefix: u16 = 0xF000;
+    const bl_prefix_mask: u16 = 0xF800;
+    const bl_prefix: u16 = 0xF000;
     /// The second halfword of BL: 11 J1 1 J2 imm11.
-    pub const bl_suffix_mask: u16 = 0xD000;
-    pub const bl_suffix: u16 = 0xD000;
+    const bl_suffix_mask: u16 = 0xD000;
+    const bl_suffix: u16 = 0xD000;
     /// The second halfword of BLX(imm): 11 J1 0 J2 imm10H 0.
-    pub const blx_imm_suffix_mask: u16 = 0xD001;
-    pub const blx_imm_suffix: u16 = 0xC000;
+    const blx_imm_suffix_mask: u16 = 0xD001;
+    const blx_imm_suffix: u16 = 0xC000;
     /// BLX Rm: 0100 0111 1 Rm 000.
-    pub const blx_reg_mask: u16 = 0xFF87;
-    pub const blx_reg: u16 = 0x4780;
+    const blx_reg_mask: u16 = 0xFF87;
+    const blx_reg: u16 = 0x4780;
 };
 
 /// Whether the instruction in `bytes` is a call. `bytes` holds the

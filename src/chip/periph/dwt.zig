@@ -86,19 +86,19 @@ pub const match = struct {
     pub const instruction: u32 = 0b0010;
     pub const data: u32 = 0b0100;
     pub const data_write: u32 = 0b0101;
-    pub const data_read: u32 = 0b0110;
-    pub const instruction_limit: u32 = 0b0011;
-    pub const data_limit: u32 = 0b0111;
-    pub const data_value: u32 = 0b1000;
-    pub const data_value_write: u32 = 0b1001;
+    const data_read: u32 = 0b0110;
+    const instruction_limit: u32 = 0b0011;
+    const data_limit: u32 = 0b0111;
+    const data_value: u32 = 0b1000;
+    const data_value_write: u32 = 0b1001;
     pub const data_value_read: u32 = 0b1010;
-    pub const linked_data_value: u32 = 0b1011;
+    const linked_data_value: u32 = 0b1011;
 };
 
 pub const function_bits = struct {
     pub const match_mask: u32 = 0xF;
     pub const action_shift: u5 = 4;
-    pub const action_mask: u32 = 0x3;
+    const action_mask: u32 = 0x3;
     /// ACTION: generate a debug event, which halts the core.
     pub const action_debug: u32 = 0b01;
     pub const size_shift: u5 = 10;
@@ -112,14 +112,14 @@ pub const function_bits = struct {
 /// DWT_FUNCTION.ID values (DDI0553B.y D1.2.64).
 pub const id = struct {
     /// Cycle Counter, Instruction Address, Data Address, Data Address With Value.
-    pub const cycles_instruction_data: u32 = 0b01011;
+    const cycles_instruction_data: u32 = 0b01011;
     /// Instruction Address and its Limit, Data Address and its Limit, Data
     /// Address With Value.
-    pub const instruction_data_limits: u32 = 0b11010;
+    const instruction_data_limits: u32 = 0b11010;
     /// All of the above plus Data Value and Linked Data Value.
-    pub const instruction_data_values: u32 = 0b11110;
+    const instruction_data_values: u32 = 0b11110;
     /// ID<2>: the comparator takes Data Value and Linked Data Value.
-    pub const value_bit: u32 = 1 << 2;
+    const value_bit: u32 = 1 << 2;
 
     /// The ID comparator `index` reads. Comparator 0 never links and Arm
     /// recommends the odd comparators link, so only those take values.
@@ -129,7 +129,7 @@ pub const id = struct {
     }
 
     /// Whether comparator `index` takes the Data Value kinds.
-    pub fn takesValues(index: usize) bool {
+    fn takesValues(index: usize) bool {
         return of(index) & value_bit != 0;
     }
 };
@@ -302,21 +302,26 @@ pub const Dwt = struct {
         if (code_now == match.data_value_read and kind != .read) return false;
         const vsize = sizeOf(self.functions[index]);
         if (vsize > width) return false;
-        var lanes: u32 = (@as(u32, 1) << @intCast(width)) - 1;
-        if (code_now == match.linked_data_value) {
-            if (index == 0) return false;
-            const lower = index - 1;
-            if (!isDataAddress(self.code(lower)) or !covers(self.functions[lower], kind)) return false;
-            if (sizeOf(self.functions[lower]) != vsize) return false;
-            if (!overlaps(self.comps[lower], self.functions[lower], address, width)) return false;
-            lanes = linkedLanes(vsize, width, self.comps[lower]) orelse return false;
-        }
-        const masked = value & ~self.vmasks[index];
+        const lanes: u32 = if (code_now == match.linked_data_value)
+            self.linkedMatchLanes(index, vsize, address, width, kind) orelse return false
+        else
+            (@as(u32, 1) << @intCast(width)) - 1;
+        return matchValueLanes(value & ~self.vmasks[index], self.comps[index], lanes, vsize);
+    }
+    fn linkedMatchLanes(self: *const Dwt, index: usize, vsize: u32, address: u32, width: u32, kind: Access) ?u32 {
+        if (index == 0) return null;
+        const lower = index - 1;
+        if (!isDataAddress(self.code(lower)) or !covers(self.functions[lower], kind)) return null;
+        if (sizeOf(self.functions[lower]) != vsize) return null;
+        if (!overlaps(self.comps[lower], self.functions[lower], address, width)) return null;
+        return linkedLanes(vsize, width, self.comps[lower]);
+    }
+    fn matchValueLanes(masked: u32, comp: u32, lanes: u32, vsize: u32) bool {
         var equal: [4]bool = undefined;
         for (&equal, 0..) |*lane, n| {
             const shift: u5 = @intCast(n * 8);
             const used = lanes >> @intCast(n) & 1 != 0;
-            lane.* = used and (masked >> shift) & 0xFF == (self.comps[index] >> shift) & 0xFF;
+            lane.* = used and (masked >> shift) & 0xFF == (comp >> shift) & 0xFF;
         }
         return switch (vsize) {
             1 => equal[0] or equal[1] or equal[2] or equal[3],
@@ -324,17 +329,14 @@ pub const Dwt = struct {
             else => equal[0] and equal[1] and equal[2] and equal[3],
         };
     }
-
     fn code(self: *const Dwt, index: usize) u32 {
         return self.functions[index] & function_bits.match_mask;
     }
 };
-
 /// DATAVSIZE in bytes.
 fn sizeOf(function: u32) u32 {
     return @as(u32, 1) << @intCast((function >> function_bits.size_shift) & function_bits.size_mask);
 }
-
 /// The byte lanes a Linked Data Value comparator looks at, picked by the
 /// low bits of the linked address (the byte_mask cases of E2.1.109). Null
 /// when DATAVSIZE is wider than the access.
@@ -350,19 +352,14 @@ fn linkedLanes(vsize: u32, width: u32, linked_address: u32) ?u32 {
         else => null,
     };
 }
-
-/// MATCH 0b10xx: Data Value, its read and write forms, and Linked Data
-/// Value.
+/// MATCH 0b10xx: Data Value, its read and write forms, and Linked Data Value.
 fn isDataValue(code: u32) bool {
     return code >> 2 == 0b10;
 }
-
 fn isDataAddress(code: u32) bool {
     return code == match.data or code == match.data_write or code == match.data_read;
 }
-
 const Register = enum { comp, function, vmask };
-
 const Slot = struct {
     index: usize,
     register: Register,

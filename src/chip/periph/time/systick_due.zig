@@ -23,7 +23,7 @@ const chip_root = @import("../../root.zig");
 const ns_per_s: u64 = 1_000_000_000;
 
 /// The three SysTick words that decide the next wrap.
-pub const Counter = struct { csr: u32, rvr: u32, cvr: u32 };
+const Counter = struct { csr: u32, rvr: u32, cvr: u32 };
 
 /// The virtual ns of the next wrap of a counter on a core clocked at `hz`,
 /// or null when it never wraps (disabled, a zero reload) or the rate is

@@ -29,7 +29,7 @@ pub const DefSite = struct {
     address: u32,
 };
 
-pub const BlockSpan = struct {
+const BlockSpan = struct {
     first_insn: u32 = 0,
     clobber_start: ?u32 = null,
     has_call_clobber: bool = false,

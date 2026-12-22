@@ -50,7 +50,7 @@ pub const masks = struct {
     /// FPDSCR's writable fields: AHP, DN, FZ, RMode and FZ16.
     pub const fpdscr: u32 = 0x07C8_0000;
     /// FPDSCR.LTPSIZE reads as 0b100 and ignores writes.
-    pub const fpdscr_ltpsize: u32 = 0b100 << 16;
+    const fpdscr_ltpsize: u32 = 0b100 << 16;
 };
 
 pub const Context = struct {

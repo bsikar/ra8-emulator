@@ -32,26 +32,26 @@ pub const win_base: u32 = 0x4000_2000;
 pub const win_span: u32 = 0x100;
 
 pub const off_cr0: u32 = 0x10;
-pub const off_eccrgn0: u32 = 0x30;
+const off_eccrgn0: u32 = 0x30;
 const off_esr: u32 = 0x40;
 const off_esclr: u32 = 0x48;
-pub const off_ear0: u32 = 0x50;
+const off_ear0: u32 = 0x50;
 
 pub const bank_count: usize = 4;
-pub const slots_per_bank: usize = 2;
-pub const cr_stride: u32 = 4;
-pub const ear_slot_stride: u32 = 4;
-pub const ear_bank_stride: u32 = ear_slot_stride * @as(u32, slots_per_bank);
+const slots_per_bank: usize = 2;
+const cr_stride: u32 = 4;
+const ear_slot_stride: u32 = 4;
+const ear_bank_stride: u32 = ear_slot_stride * @as(u32, slots_per_bank);
 
 /// SRAMCRn bit fields (HUM Ch 58.2.7 p 3532).
 pub const cr = struct {
     pub const oad: u8 = 0x01;
-    pub const eccmod_mask: u8 = 0x0C;
+    const eccmod_mask: u8 = 0x0C;
     pub const eccmod_disabled: u8 = 0x00;
-    pub const eccmod_no_check: u8 = 0x08;
-    pub const eccmod_with_chk: u8 = 0x0C;
-    pub const e1stsen: u8 = 0x10;
-    pub const tstbyp: u8 = 0x80;
+    const eccmod_no_check: u8 = 0x08;
+    const eccmod_with_chk: u8 = 0x0C;
+    const e1stsen: u8 = 0x10;
+    const tstbyp: u8 = 0x80;
 };
 
 /// SRAMCRn values driven by the HUM Ch 58.3.4 ECC decoder self-test.
@@ -114,7 +114,7 @@ pub const Sram = struct {
             self.lock.quiet();
     }
 
-    pub fn flagged(self: *const Sram, bank: usize, slot: Slot) bool {
+    fn flagged(self: *const Sram, bank: usize, slot: Slot) bool {
         return self.esr & bit(bank, slot) != 0;
     }
 
@@ -157,7 +157,7 @@ pub const Sram = struct {
 
     /// Intercept a CPU SRAM read when active_hook is set.
     /// Returns true if TSTBYP bypass mode satisfied the read directly.
-    pub fn onMemoryRead(self: *Sram, sram_bytes: []const u8, offset: usize, into: []u8) bool {
+    fn onMemoryRead(self: *Sram, sram_bytes: []const u8, offset: usize, into: []u8) bool {
         const bank = bankOf(offset) orelse return false;
         const reg_cr = self.crOf(bank);
         const line_off: u32 = @intCast(offset & ~@as(usize, 7));
@@ -184,7 +184,7 @@ pub const Sram = struct {
 
     /// Intercept a CPU SRAM write when active_hook is set.
     /// Returns true if TSTBYP bypass mode absorbed the write into the ECC syndrome.
-    pub fn onMemoryWrite(self: *Sram, sram_bytes: []const u8, offset: usize, bytes: []const u8) bool {
+    fn onMemoryWrite(self: *Sram, sram_bytes: []const u8, offset: usize, bytes: []const u8) bool {
         const bank = bankOf(offset) orelse return false;
         const reg_cr = self.crOf(bank);
         const line_off: u32 = @intCast(offset & ~@as(usize, 7));

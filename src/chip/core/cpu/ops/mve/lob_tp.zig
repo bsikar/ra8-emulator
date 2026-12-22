@@ -22,13 +22,13 @@ pub const encodings = struct {
     pub const setup: u16 = 0xF000;
     pub const size_shift: u4 = 4;
     pub const rn_mask: u16 = 0x000F;
-    pub const dlstp_second: u16 = 0xE001;
+    const dlstp_second: u16 = 0xE001;
     /// WLSTP and LETP carry a branch: 0b1100 xxxx xxxx xxx1.
     pub const branch_mask: u16 = 0xF001;
     pub const branch: u16 = 0xC001;
     pub const letp_first: u16 = 0xF01F;
-    pub const lctp_first: u16 = 0xF00F;
-    pub const lctp_second: u16 = 0xE001;
+    const lctp_first: u16 = 0xF00F;
+    const lctp_second: u16 = 0xE001;
     pub const sp: u4 = 13;
     pub const pc: u4 = 15;
 };

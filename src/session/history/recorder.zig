@@ -160,7 +160,7 @@ pub const Recorder = struct {
     }
 
     /// Drops every staged byte without committing it.
-    pub fn discardStaged(self: *Recorder) void {
+    fn discardStaged(self: *Recorder) void {
         self.staging.writer.end = 0;
         self.log.pending_bytes = 0;
     }
@@ -239,7 +239,7 @@ pub const Recorder = struct {
 
     /// What a caller needs to undo a group of staged pins that did not
     /// all land (a picture staged, then its checkpoint refused).
-    pub const Mark = struct { end: usize, pending: usize, object_bytes: u64 };
+    const Mark = struct { end: usize, pending: usize, object_bytes: u64 };
 
     pub fn mark(self: *const Recorder) Mark {
         return .{

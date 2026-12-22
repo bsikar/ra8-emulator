@@ -158,6 +158,20 @@ const OpenedTemp = struct {
     file: ?storage.ByteFile,
 };
 
+fn nextTempName(
+    final: []const u8,
+    buf: *[history.name.limits.component]u8,
+    temp_gen: ?TempGen,
+    fallback: *FallbackTemp,
+) ![]const u8 {
+    const candidate = if (temp_gen) |gen| try gen.next(gen.context, buf) else try fallback.next(buf);
+    _ = try history.paths.leaf(.objects, candidate);
+    if (!std.mem.startsWith(u8, candidate, prefix) or std.ascii.eqlIgnoreCase(candidate, final)) {
+        return error.BadName;
+    }
+    return candidate;
+}
+
 fn createTemp(
     store: storage.Store,
     final: []const u8,
@@ -168,13 +182,7 @@ fn createTemp(
     var fallback: FallbackTemp = .{};
     var attempt: usize = 0;
     while (attempt < max_attempts) : (attempt += 1) {
-        const candidate = if (temp_gen) |gen|
-            try gen.next(gen.context, buf)
-        else
-            try fallback.next(buf);
-        _ = try history.paths.leaf(.objects, candidate);
-        if (!std.mem.startsWith(u8, candidate, prefix) or
-            std.ascii.eqlIgnoreCase(candidate, final)) return error.BadName;
+        const candidate = try nextTempName(final, buf, temp_gen, &fallback);
         const file = store.vtable.open(store.context, .objects, candidate, .create) catch |err| switch (err) {
             error.PathAlreadyExists => continue,
             else => return err,

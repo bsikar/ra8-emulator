@@ -209,9 +209,16 @@ pub const Listener = struct {
 
     /// Close everything: the client, the listener, the discovery file and
     /// the socket path.
+    fn removeFileBestEffort(io: std.Io, path: []const u8) void {
+        std.Io.Dir.cwd().deleteFile(io, path) catch |err| switch (err) {
+            error.FileNotFound => {},
+            else => std.log.warn("host_listener: failed to remove {s}: {s}", .{ path, @errorName(err) }),
+        };
+    }
+
     pub fn deinit(self: *Listener) void {
-        std.Io.Dir.cwd().deleteFile(self.io, self.discovery_path) catch {};
-        if (self.socket_path) |path| std.Io.Dir.cwd().deleteFile(self.io, path) catch {};
+        removeFileBestEffort(self.io, self.discovery_path);
+        if (self.socket_path) |path| removeFileBestEffort(self.io, path);
         self.releaseSession();
         self.gdb.deinit(self.gpa);
         self.server.deinit(self.io);

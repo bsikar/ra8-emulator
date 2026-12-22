@@ -21,7 +21,7 @@ pub const layout = struct {
     pub const dt: u32 = 2;
     pub const ptr: u32 = 4;
     pub const nibble: u8 = 0x0F;
-    pub const dt_shift: u3 = 4;
+    const dt_shift: u3 = 4;
 };
 
 /// The descriptor types the gateway understands. Three of the sixteen codes

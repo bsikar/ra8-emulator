@@ -3,7 +3,8 @@
 //! readback words (`PNR0..3`), PC, and SP.
 const std = @import("std");
 
-pub const cpuid_address: u32 = 0xE000ED00;
+const cpuid_address: u32 = 0xE000ED00;
+const cpuid_line_prefix = std.fmt.comptimePrint("{X:0>8} = ", .{cpuid_address});
 
 pub const Identity = struct {
     serial: u64,
@@ -88,8 +89,8 @@ fn serialLine(line: []const u8) !?u64 {
 }
 
 fn cpuidLine(line: []const u8) !?u32 {
-    if (!std.mem.startsWith(u8, line, "E000ED00 = ")) return null;
-    const word = std.mem.trim(u8, line["E000ED00 = ".len..], " ");
+    if (!std.mem.startsWith(u8, line, cpuid_line_prefix)) return null;
+    const word = std.mem.trim(u8, line[cpuid_line_prefix.len..], " ");
     if (word.len != 8) return error.BadIdentity;
     return std.fmt.parseInt(u32, word, 16) catch error.BadIdentity;
 }

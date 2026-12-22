@@ -30,9 +30,9 @@ pub const geometry = struct {
 /// The packing inside a LUT or AREA register, and the pipeline it feeds.
 pub const field = struct {
     pub const gain_shift: u5 = 16;
-    pub const gain_mask: u32 = 0x7FF;
-    pub const threshold_shift: u5 = 16;
-    pub const threshold_mask: u32 = 0x3FF;
+    const gain_mask: u32 = 0x7FF;
+    const threshold_shift: u5 = 16;
+    const threshold_mask: u32 = 0x3FF;
     /// An 11-bit gain of 1024 is unity, so a ramp of these is identity.
     pub const unity: u32 = 1024;
     /// The correction runs in 10 bits; the panel takes 8.

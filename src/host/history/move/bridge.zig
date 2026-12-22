@@ -123,8 +123,11 @@ fn exchange(
         child.close();
         // Nothing was committed, so no COMMIT can arrive and nothing has
         // moved: the intent is cancelled whatever became of the child.
-        if (!flagged and
-            admission.open(io)) intent.cancel(context, record, admission.phase(io, peer.bounds.settle)) catch {};
+        if (!flagged and admission.open(io)) {
+            intent.cancel(context, record, admission.phase(io, peer.bounds.settle)) catch |err| {
+                std.log.warn("history move: failed to cancel uncommitted intent {s}: {t}", .{ record.from, err });
+            };
+        }
     }
     try intent.scope(context, record, record.from, record.to);
     try context.validate(record.from);

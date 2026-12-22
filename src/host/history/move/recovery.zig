@@ -34,18 +34,7 @@ pub fn root(base: *const Base, id: []const u8) anyerror!void {
     };
     defer saved.deinit();
     const record = saved.value;
-    var other: ?Base = null;
-    if (!std.mem.eql(u8, base.path, record.to_path)) {
-        if (base.role != .cache or
-            !std.mem.startsWith(u8, record.purpose, h.layout.moves.keep)) return error.BadReceipt;
-        other = try Base.existingConfigured(
-            base.allocator,
-            base.io,
-            record.to_path,
-            .kept,
-            .{ .native_provider = base.native_provider, .recover = false },
-        );
-    }
+    var other = try openOtherTarget(base, record);
     defer if (other) |*target| target.close();
     const target: *const Base = if (other) |*value| value else base;
     var gates = try h.gates.Pair.acquire(base, target);
@@ -53,46 +42,91 @@ pub fn root(base: *const Base, id: []const u8) anyerror!void {
     const lease = (try h.lock.take(base.io, base.dir, id)) orelse return error.Locked;
     var source_open = true;
     defer if (source_open) lease.close(base.io);
-    const arrived = if (other != null) h.lock.create(base.io, target.dir, id) catch |err| switch (err) {
-        error.PathAlreadyExists => (try h.lock.take(base.io, target.dir, id)) orelse return error.Locked,
-        else => return err,
-    } else null;
+    const arrived = if (other != null) try takeTargetLease(base.io, target, id) else null;
     var target_open = true;
-    defer if (target_open) if (arrived) |held| held.close(base.io);
-    var authorities: [4]std.Io.File = undefined;
-    var count: usize = 0;
-    authorities[count] = gates.first.file;
-    count += 1;
-    if (gates.second) |gate| {
-        authorities[count] = gate.file;
-        count += 1;
-    }
-    authorities[count] = lease;
-    count += 1;
-    if (arrived) |held| {
-        authorities[count] = held;
-        count += 1;
-    }
-    const context: Context = .{ .source = base, .target = target, .authorities = authorities[0..count] };
+    defer if (target_open) {
+        if (arrived) |held| held.close(base.io);
+    };
+    var auth_buf: [4]std.Io.File = undefined;
+    const context: Context = .{
+        .source = base,
+        .target = target,
+        .authorities = buildAuthorities(&gates, lease, arrived, &auth_buf),
+    };
     const current = try intent.read(base.allocator, base.io, base.dir, anchor, true);
     defer current.deinit();
     if (!current.value.anchor.same(record.anchor)) return error.IdentityConflict;
     if (!current.value.committed and !try intent.arrived(context, current.value)) {
-        // Keep the source lease in its original root. A cancelled keep did
-        // not arrive at the other root and must not retire source authority.
-        // The cancellation is a settle-bounded publication of its own.
-        const settle_ms = (wire.Bounds{}).settle;
-        try intent.cancel(context, current.value, deadline.Deadline.after(base.io, settle_ms));
-        if (arrived) |held| if (try empty(target, id)) {
-            target_open = false;
-            try h.lock.retire(base.io, target.dir, id, held);
-        };
+        try cancelUncommitted(base.io, context, current.value, target, id, arrived, &target_open);
         return;
     }
     try bridge.settle(context, base.native_provider, current.value);
     if (other != null) {
         source_open = false;
         try h.lock.retire(base.io, base.dir, id, lease);
+    }
+}
+
+fn openOtherTarget(base: *const Base, record: intent.Record) !?Base {
+    if (std.mem.eql(u8, base.path, record.to_path)) return null;
+    if (base.role != .cache or !std.mem.startsWith(u8, record.purpose, h.layout.moves.keep)) return error.BadReceipt;
+    return try Base.existingConfigured(
+        base.allocator,
+        base.io,
+        record.to_path,
+        .kept,
+        .{ .native_provider = base.native_provider, .recover = false },
+    );
+}
+
+fn takeTargetLease(io: std.Io, target: *const Base, id: []const u8) !std.Io.File {
+    return h.lock.create(io, target.dir, id) catch |err| switch (err) {
+        error.PathAlreadyExists => (try h.lock.take(io, target.dir, id)) orelse return error.Locked,
+        else => return err,
+    };
+}
+
+fn buildAuthorities(
+    gates: *const h.gates.Pair,
+    lease: std.Io.File,
+    arrived: ?std.Io.File,
+    buf: *[4]std.Io.File,
+) []const std.Io.File {
+    var count: usize = 0;
+    buf[count] = gates.first.file;
+    count += 1;
+    if (gates.second) |gate| {
+        buf[count] = gate.file;
+        count += 1;
+    }
+    buf[count] = lease;
+    count += 1;
+    if (arrived) |held| {
+        buf[count] = held;
+        count += 1;
+    }
+    return buf[0..count];
+}
+
+fn cancelUncommitted(
+    io: std.Io,
+    context: Context,
+    record: intent.Record,
+    target: *const Base,
+    id: []const u8,
+    arrived: ?std.Io.File,
+    target_open: *bool,
+) !void {
+    // Keep the source lease in its original root. A cancelled keep did
+    // not arrive at the other root and must not retire source authority.
+    // The cancellation is a settle-bounded publication of its own.
+    const settle_ms = (wire.Bounds{}).settle;
+    try intent.cancel(context, record, deadline.Deadline.after(io, settle_ms));
+    if (arrived) |held| {
+        if (try empty(target, id)) {
+            target_open.* = false;
+            try h.lock.retire(io, target.dir, id, held);
+        }
     }
 }
 

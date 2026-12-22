@@ -201,7 +201,7 @@ pub const Shape = struct {
     /// End of the RAM window the base sits in, or null when it sits in none.
     window_end: ?u32,
 
-    pub fn needsPalette(self: Shape) bool {
+    fn needsPalette(self: Shape) bool {
         return self.indexed;
     }
 

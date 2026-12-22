@@ -21,7 +21,7 @@ pub const Clocks = struct {
     /// Where the ceilings come from.
     source: []const u8,
 
-    pub fn maxHz(self: Clocks, core: Core) u32 {
+    fn maxHz(self: Clocks, core: Core) u32 {
         return switch (core) {
             .cpu0 => self.cpu0_max_hz,
             .cpu1 => self.cpu1_max_hz,

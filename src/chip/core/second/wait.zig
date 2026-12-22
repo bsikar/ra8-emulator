@@ -20,7 +20,7 @@ const chip_root = @import("../../root.zig");
 
 pub const limits = struct {
     /// Idle turns before a parked core wakes on its own.
-    pub const spurious_after: u32 = 16;
+    const spurious_after: u32 = 16;
 };
 
 /// The second core's index in `core_event.Events`.
@@ -34,7 +34,7 @@ pub const Wait = struct {
     parks: usize = 0,
     wakes: Wakes = .{},
 
-    pub const Wakes = struct {
+    const Wakes = struct {
         interrupt: usize = 0,
         event: usize = 0,
         spurious: usize = 0,
@@ -62,7 +62,7 @@ pub const Wait = struct {
 
     /// One parked turn has passed; `entered` is whether an exception was
     /// taken on the core at its boundary.
-    pub fn idled(self: *Wait, entered: bool) void {
+    fn idled(self: *Wait, entered: bool) void {
         if (entered) {
             self.wakes.interrupt += 1;
             self.events.post(cpu1);

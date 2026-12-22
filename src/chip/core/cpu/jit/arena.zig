@@ -19,7 +19,7 @@ pub const Error = error{
     ArenaFull,
 };
 
-pub const Protection = enum {
+const Protection = enum {
     writable,
     executable,
 };

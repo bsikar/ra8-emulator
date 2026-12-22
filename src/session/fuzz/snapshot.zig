@@ -17,7 +17,7 @@ const observer_mod = @import("ra8_chip").core.cpu.memory.observer;
 const Store = @import("ra8_chip").core.cpu.memory.store.Store;
 
 pub const page_size: usize = 4096;
-pub const page_shift: u6 = 12;
+const page_shift: u6 = 12;
 pub const Page = [page_size]u8;
 
 /// Callback used on first touch of a page to fetch its pre-write golden image.

@@ -42,51 +42,38 @@ pub const Iterator = struct {
             const found = name.classify(entry.name);
             // A lease is the root's own file, read through its session.
             if (found.kind == .reserved or found.kind == .lease or found.kind == .native_move) continue;
-            var result: Entry = .{ .name = entry.name, .kind = found.kind, .status = .foreign };
-            if (found.kind == .pointer) {
-                const stat = try self.base.dir.statFile(self.base.io, entry.name, .{ .follow_symlinks = false });
-                if (stat.kind != .file) return result;
-                result.pointer = try self.base.dir.readFile(self.base.io, entry.name, &self.pointer_buffer);
-                result.status = .pointer;
-                return result;
-            }
-            if (found.kind != .session and found.kind != .creating and found.kind != .trash) return result;
-            self.base.owns(entry.name) catch {
-                result.status = .unmarked;
-                return result;
+            return switch (found.kind) {
+                .pointer => try self.readPointer(entry.name),
+                .session, .creating, .trash => try self.inspectSession(entry.name, found),
+                else => .{ .name = entry.name, .kind = found.kind, .status = .foreign },
             };
-            var dir = try self.base.dir.openDir(self.base.io, entry.name, .{ .follow_symlinks = false });
-            defer dir.close(self.base.io);
-            // One end of a move that has not ended is not a session yet.
-            if (intent.pending(self.base.io, self.base.dir, found.id) or
-                (move.tree.moving(self.base.io, self.base.dir, entry.name) catch true))
-            {
-                result.status = .unmarked;
-                return result;
-            }
-            const record = owner.read(self.base.io, dir, &self.record_buffer) catch {
-                result.status = .unmarked;
-                return result;
-            };
-            result.owner = record;
-            result.lock = lock.probe(self.base.io, self.base.dir, found.id);
-            result.kept = exists(self.base.io, dir, layout.files.kept) or self.base.role == .kept;
-            var buffer: [machine.limits.host]u8 = undefined;
-            const local = machine.hostName(&buffer);
-            result.status = if (!std.mem.eql(u8, record.host, local) or
-                std.mem.eql(u8, local, machine.unknown)) .other_host else if (result.lock == .held)
-                .live
-            else if (result.kept)
-                .kept
-            else if (result.lock == .missing)
-                .unmarked
-            else if (found.kind == .creating)
-                .creating
-            else
-                .stale;
-            return result;
         }
         return null;
+    }
+
+    fn readPointer(self: *Iterator, entry_name: []const u8) !Entry {
+        var result: Entry = .{ .name = entry_name, .kind = .pointer, .status = .foreign };
+        const stat = try self.base.dir.statFile(self.base.io, entry_name, .{ .follow_symlinks = false });
+        if (stat.kind != .file) return result;
+        result.pointer = try self.base.dir.readFile(self.base.io, entry_name, &self.pointer_buffer);
+        result.status = .pointer;
+        return result;
+    }
+
+    fn inspectSession(self: *Iterator, entry_name: []const u8, found: name.Entry) !Entry {
+        var result: Entry = .{ .name = entry_name, .kind = found.kind, .status = .unmarked };
+        self.base.owns(entry_name) catch return result;
+        var dir = try self.base.dir.openDir(self.base.io, entry_name, .{ .follow_symlinks = false });
+        defer dir.close(self.base.io);
+        // One end of a move that has not ended is not a session yet.
+        if (intent.pending(self.base.io, self.base.dir, found.id) or
+            (move.tree.moving(self.base.io, self.base.dir, entry_name) catch true)) return result;
+        const record = owner.read(self.base.io, dir, &self.record_buffer) catch return result;
+        result.owner = record;
+        result.lock = lock.probe(self.base.io, self.base.dir, found.id);
+        result.kept = exists(self.base.io, dir, layout.files.kept) or self.base.role == .kept;
+        result.status = classifyStatus(record.host, result.lock, result.kept, found.kind);
+        return result;
     }
 };
 
@@ -113,6 +100,16 @@ fn directoryBytes(io: std.Io, dir: std.Io.Dir, depth: u32) anyerror!u64 {
         }
     }
     return total;
+}
+
+fn classifyStatus(record_host: []const u8, lock_state: lock.State, kept: bool, kind: name.Kind) Status {
+    var buffer: [machine.limits.host]u8 = undefined;
+    const local = machine.hostName(&buffer);
+    if (!std.mem.eql(u8, record_host, local) or std.mem.eql(u8, local, machine.unknown)) return .other_host;
+    if (lock_state == .held) return .live;
+    if (kept) return .kept;
+    if (lock_state == .missing) return .unmarked;
+    return if (kind == .creating) .creating else .stale;
 }
 
 fn exists(io: std.Io, dir: std.Io.Dir, leaf: []const u8) bool {

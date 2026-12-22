@@ -44,26 +44,28 @@ pub fn frameBaseAddress(frame_bytes: []const u8, expr: []const u8, regs: unwind.
     if (expr.len == 0) return error.MissingFrameBase;
     var cur = Cursor{ .bytes = expr };
     const op = cur.byte() catch return error.MissingFrameBase;
-    if (op == dwarf.OP.call_frame_cfa and cur.done()) {
-        const pc = regs[15] & ~@as(u32, 1);
-        const found = frame.find(frame_bytes, pc) catch return error.MissingFrameBase;
-        const fde = found orelse return error.MissingFrameBase;
-        const row = frame.rowAt(fde, pc) catch return error.MissingFrameBase;
-        if (row.cfa.register >= regs.len) return error.MissingFrameBase;
-        return addSigned(regs[row.cfa.register], row.cfa.offset);
-    }
-    if (op >= dwarf.OP.reg0 and op <= dwarf.OP.reg0 + 15 and cur.done()) {
-        return regs[op - dwarf.OP.reg0];
-    }
-    if (op >= dwarf.OP.breg0 and op <= dwarf.OP.breg0 + 15) {
-        const off = cur.sleb() catch return error.MissingFrameBase;
-        if (cur.done()) return addSigned(regs[op - dwarf.OP.breg0], off);
-    }
+    if (op == dwarf.OP.call_frame_cfa and cur.done()) return cfaFrameBase(frame_bytes, regs);
+    if (op >= dwarf.OP.reg0 and op <= dwarf.OP.reg0 + 15 and cur.done()) return regs[op - dwarf.OP.reg0];
+    if (op >= dwarf.OP.breg0 and op <= dwarf.OP.breg0 + 15) return bregFrameBase(&cur, regs, op - dwarf.OP.breg0);
     if (op == dwarf.OP.addr and expr.len == 5) {
         const addr = cur.int(u32) catch return error.MissingFrameBase;
         if (cur.done()) return addr;
     }
     return error.MissingFrameBase;
+}
+
+fn bregFrameBase(cur: *Cursor, regs: unwind.Registers, reg: usize) error{MissingFrameBase}!u32 {
+    const off = cur.sleb() catch return error.MissingFrameBase;
+    if (!cur.done()) return error.MissingFrameBase;
+    return addSigned(regs[reg], off);
+}
+
+fn cfaFrameBase(frame_bytes: []const u8, regs: unwind.Registers) error{MissingFrameBase}!u32 {
+    const pc = regs[15] & ~@as(u32, 1);
+    const fde = (frame.find(frame_bytes, pc) catch return error.MissingFrameBase) orelse return error.MissingFrameBase;
+    const row = frame.rowAt(fde, pc) catch return error.MissingFrameBase;
+    if (row.cfa.register >= regs.len) return error.MissingFrameBase;
+    return addSigned(regs[row.cfa.register], row.cfa.offset);
 }
 
 /// Classify a variable's DWARF `DW_AT_location` into a mutable storage target or read-only reason.
@@ -79,26 +81,43 @@ pub fn classify(loc_form: ?u64, loc_bytes: ?[]const u8, has_const_val: bool, add
 fn parseSingleOp(expr: []const u8, addr_size: u8) ?Location {
     var cur = Cursor{ .bytes = expr };
     const op = cur.byte() catch return null;
-    if (op == dwarf.OP.fbreg) {
-        const off = cur.sleb() catch return null;
-        if (cur.done()) return .{ .frame = off };
-    } else if (op >= dwarf.OP.reg0 and op <= dwarf.OP.reg31) {
-        if (cur.done()) return .{ .in_register = op - dwarf.OP.reg0 };
-    } else if (op == dwarf.OP.regx) {
-        const reg = cur.uleb() catch return null;
-        if (cur.done() and reg <= 31) return .{ .in_register = @intCast(reg) };
-    } else if (op >= dwarf.OP.breg0 and op <= dwarf.OP.breg31) {
-        const off = cur.sleb() catch return null;
-        if (cur.done()) return .{ .register_offset = .{ .reg = op - dwarf.OP.breg0, .offset = off } };
-    } else if (op == dwarf.OP.bregx) {
-        const reg = cur.uleb() catch return null;
-        const off = cur.sleb() catch return null;
-        if (cur.done() and reg <= 31) return .{ .register_offset = .{ .reg = @intCast(reg), .offset = off } };
-    } else if (op == dwarf.OP.addr and addr_size == 4) {
-        const addr = cur.int(u32) catch return null;
-        if (cur.done()) return .{ .address = addr };
+    if (op >= dwarf.OP.reg0 and op <= dwarf.OP.reg31) {
+        return if (cur.done()) .{ .in_register = op - dwarf.OP.reg0 } else null;
     }
-    return null;
+    if (op >= dwarf.OP.breg0 and op <= dwarf.OP.breg31) {
+        const off = cur.sleb() catch return null;
+        return if (cur.done()) .{ .register_offset = .{ .reg = op - dwarf.OP.breg0, .offset = off } } else null;
+    }
+    return parseNamedOp(&cur, op, addr_size);
+}
+
+fn parseNamedOp(cur: *Cursor, op: u8, addr_size: u8) ?Location {
+    return switch (op) {
+        dwarf.OP.fbreg => blk: {
+            const off = cur.sleb() catch return null;
+            break :blk if (cur.done()) .{ .frame = off } else null;
+        },
+        dwarf.OP.regx => blk: {
+            const reg = cur.uleb() catch return null;
+            break :blk if (cur.done() and reg <= 31) .{ .in_register = @intCast(reg) } else null;
+        },
+        dwarf.OP.bregx => parseBregx(cur),
+        dwarf.OP.addr => parseAddrOp(cur, addr_size),
+        else => null,
+    };
+}
+
+fn parseBregx(cur: *Cursor) ?Location {
+    const reg = cur.uleb() catch return null;
+    const off = cur.sleb() catch return null;
+    if (!cur.done() or reg > 31) return null;
+    return .{ .register_offset = .{ .reg = @intCast(reg), .offset = off } };
+}
+
+fn parseAddrOp(cur: *Cursor, addr_size: u8) ?Location {
+    if (addr_size != 4) return null;
+    const addr = cur.int(u32) catch return null;
+    return if (cur.done()) .{ .address = addr } else null;
 }
 
 fn classifyComplexExpr(expr: []const u8, addr_size: u8) ReadOnlyReason {

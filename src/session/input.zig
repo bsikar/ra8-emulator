@@ -61,6 +61,6 @@ pub fn button(self: *Session, core: Core, at_ns: u64, which: Button) anyerror!vo
     try scheduleInput(self, core, at_ns, .{ .button = .{ .down = true, .button_id = which } });
 }
 
-pub fn scheduleInput(self: *Session, core: Core, at_ns: u64, event: input_script.Event) anyerror!void {
+fn scheduleInput(self: *Session, core: Core, at_ns: u64, event: input_script.Event) anyerror!void {
     return session_fork.scheduleInput(self, core, at_ns, event);
 }

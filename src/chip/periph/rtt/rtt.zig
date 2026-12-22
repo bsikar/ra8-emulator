@@ -66,7 +66,7 @@ pub const search = memmap.Window{
 };
 
 /// Bytes the scan covers.
-pub fn searchSize() u32 {
+fn searchSize() u32 {
     return search.end - search.base;
 }
 
@@ -78,9 +78,9 @@ pub const cadence = struct {
     /// banner and stops is never looked for there. The probe starts looking
     /// at the first boundary here, and the backoff below is what keeps a
     /// firmware with no RTT in it from paying for a scan every chunk.
-    pub const first_scan: u32 = 1;
+    const first_scan: u32 = 1;
     /// Longest gap the backoff grows to.
-    pub const max_gap: u32 = 1024;
+    const max_gap: u32 = 1024;
     /// Bytes staged per scan sub-read.
     pub const step: u32 = 4096;
     /// Bytes drained per tick.

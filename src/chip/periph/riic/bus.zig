@@ -12,7 +12,7 @@ const std = @import("std");
 /// direction in bit 0 (HUM Ch 39.3.2).
 pub const wire = struct {
     pub const addr_shift: u3 = 1;
-    pub const rnw: u8 = 0x01;
+    const rnw: u8 = 0x01;
     pub const addr_mask: u8 = 0x7F;
 
     /// The address byte a controller puts on the line for this target.
@@ -34,8 +34,8 @@ pub const wire = struct {
 /// 10-bit addressing and device ID. Nothing on a board owns one, so nothing
 /// may be registered at one.
 pub const reserved = struct {
-    pub const general_call: u7 = 0x00;
-    pub const first_high: u7 = 0x78;
+    const general_call: u7 = 0x00;
+    const first_high: u7 = 0x78;
 
     pub fn holds(address: u7) bool {
         return address == general_call or address >= first_high;

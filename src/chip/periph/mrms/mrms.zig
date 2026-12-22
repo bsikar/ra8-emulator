@@ -23,7 +23,7 @@ pub const win_span: u32 = 0x0C;
 
 /// Register offsets from `win_base` (ra8_mrms_offset_t).
 pub const regs = struct {
-    pub const mrcpfb: u32 = 0x00;
+    const mrcpfb: u32 = 0x00;
     pub const mrcfreq: u32 = 0x04;
     pub const mrefreq: u32 = 0x08;
 };

@@ -62,7 +62,13 @@ pub fn parse(options: *Options, argv: []const []const u8, index: *usize) !bool {
         options.blocks = flag[2] == 'b';
     } else if (std.mem.eql(u8, flag, "--sd-size")) {
         options.sd_size_mb = try std.fmt.parseInt(u32, try next(argv, index), 10);
-    } else if (std.mem.eql(u8, flag, "--sd") or std.mem.eql(u8, flag, "--sd-save")) {
+    } else return parseTimingAndDevices(options, argv, index);
+    return true;
+}
+
+fn parseTimingAndDevices(options: *Options, argv: []const []const u8, index: *usize) !bool {
+    const flag = argv[index.*];
+    if (std.mem.eql(u8, flag, "--sd") or std.mem.eql(u8, flag, "--sd-save")) {
         options.sd_path = try next(argv, index);
         options.sd_save = flag.len > "--sd".len;
     } else if (std.mem.eql(u8, flag, "--dump-sd")) {
@@ -110,7 +116,13 @@ fn parseInputs(options: *Options, argv: []const []const u8, index: *usize) !bool
         const name = try next(argv, index);
         if (!std.mem.eql(u8, name, "c6")) return error.UnknownFittedPart;
         options.detach_c6 = true;
-    } else if (std.mem.eql(u8, flag, "--net-record") or std.mem.eql(u8, flag, "--net-replay")) {
+    } else return parseExternalInputs(options, argv, index);
+    return true;
+}
+
+fn parseExternalInputs(options: *Options, argv: []const []const u8, index: *usize) !bool {
+    const flag = argv[index.*];
+    if (std.mem.eql(u8, flag, "--net-record") or std.mem.eql(u8, flag, "--net-replay")) {
         if (options.net_tape != null) return error.NetTapeTwice;
         options.net_tape = .{
             .dir = try next(argv, index),

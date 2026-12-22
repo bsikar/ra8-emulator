@@ -141,7 +141,7 @@ pub const MipiCsi = struct {
     }
 
     /// GSST as it stands right now, without counting a read.
-    pub fn gsst(self: *const MipiCsi) u32 {
+    fn gsst(self: *const MipiCsi) u32 {
         return short.value(self.queued, short.thresholdOf(self.gsct), self.cleared, self.storing());
     }
 

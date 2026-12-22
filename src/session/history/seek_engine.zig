@@ -74,7 +74,7 @@ pub const Plan = struct {
     target: Position = .{ .branch = 0, .r = 0, .phase = .board, .o = 0 },
 };
 
-pub const WindowDirection = enum { undo, redo };
+const WindowDirection = enum { undo, redo };
 
 pub const Base = union(enum) {
     /// The live cursor's state, replayed forward to the target.
@@ -101,58 +101,47 @@ pub const Outcome = union(enum) {
 };
 
 fn factsCmp(ctx: ?*const anyopaque, a: Position, b: Position) std.math.Order {
-    if (ctx) |ptr| {
-        const facts: *const Facts = @ptrCast(@alignCast(ptr));
-        if (facts.graph) |graph| {
-            return graph.compareOnLine(facts.active_line, a, b) catch position_mod.compare(a, b) catch .eq;
-        }
-    }
-    return position_mod.compare(a, b) catch .eq;
+    const ptr = ctx orelse return position_mod.compare(a, b) catch .eq;
+    const facts: *const Facts = @ptrCast(@alignCast(ptr));
+    const graph = facts.graph orelse return position_mod.compare(a, b) catch .eq;
+    return graph.compareOnLine(facts.active_line, a, b) catch position_mod.compare(a, b) catch .eq;
 }
 
 /// Plans one seek. Target forms resolve through available indexes or facts.
 pub fn plan(target: seek_target.Target, facts: Facts) Outcome {
-    switch (target) {
-        .position => |pt| return planPosition(pt.position, facts),
-        .time => return .{ .pending = .{ .what = "the virtual-time index" } },
-        .percent => return .{ .pending = .{ .what = "the virtual-time index" } },
-        .frame => |fr| {
-            const nav = facts.nav orelse return .{ .pending = .{ .what = "the frame index" } };
-            const maybe_pos: ?Position = switch (fr) {
-                .index => |idx| nav.getFrame(idx),
-                .prev => nav.prevFrame(facts.current, &facts, factsCmp),
-                .next => nav.nextFrame(facts.current, &facts, factsCmp),
-            };
-            if (maybe_pos) |pos| return planPosition(pos, facts);
-            return .{ .pending = .{ .what = "the frame index" } };
+    if (resolveNavTarget(target, facts)) |pos| return planPosition(pos, facts);
+    return .{ .pending = .{ .what = pendingLabel(target) } };
+}
+
+fn pendingLabel(target: seek_target.Target) []const u8 {
+    return switch (target) {
+        .position => unreachable,
+        .time, .percent => "the virtual-time index",
+        .frame => "the frame index",
+        .iteration => "the round-boundary index",
+        .bookmark => "bookmark storage",
+        .step => "the navigation index",
+        .marker, .point => "the arrival index",
+    };
+}
+
+fn resolveNavTarget(target: seek_target.Target, facts: Facts) ?Position {
+    if (target == .position) return target.position.position;
+    const nav = facts.nav orelse return null;
+    return switch (target) {
+        .position => unreachable,
+        .time, .percent => null,
+        .frame => |fr| switch (fr) {
+            .index => |idx| nav.getFrame(idx),
+            .prev => nav.prevFrame(facts.current, &facts, factsCmp),
+            .next => nav.nextFrame(facts.current, &facts, factsCmp),
         },
-        .iteration => |it| {
-            const nav = facts.nav orelse return .{ .pending = .{ .what = "the round-boundary index" } };
-            if (nav.getIteration(it.n)) |pos| return planPosition(pos, facts);
-            return .{ .pending = .{ .what = "the round-boundary index" } };
-        },
-        .bookmark => |bm| {
-            const nav = facts.nav orelse return .{ .pending = .{ .what = "bookmark storage" } };
-            if (nav.getBookmark(bm.name)) |pos| return planPosition(pos, facts);
-            if (nav.getMarkerArrival(bm.name, 1)) |pos| return planPosition(pos, facts);
-            return .{ .pending = .{ .what = "bookmark storage" } };
-        },
-        .step => |st| {
-            const nav = facts.nav orelse return .{ .pending = .{ .what = "the navigation index" } };
-            if (nav.stepFrom(st.kind, st.dir, facts.current, &facts, factsCmp)) |pos| return planPosition(pos, facts);
-            return .{ .pending = .{ .what = "the navigation index" } };
-        },
-        .marker => |mk| {
-            const nav = facts.nav orelse return .{ .pending = .{ .what = "the arrival index" } };
-            if (nav.getMarkerArrival(mk.name, mk.nth)) |pos| return planPosition(pos, facts);
-            return .{ .pending = .{ .what = "the arrival index" } };
-        },
-        .point => |pt| {
-            const nav = facts.nav orelse return .{ .pending = .{ .what = "the arrival index" } };
-            if (nav.getPointArrival(pt.address, pt.nth)) |pos| return planPosition(pos, facts);
-            return .{ .pending = .{ .what = "the arrival index" } };
-        },
-    }
+        .iteration => |it| nav.getIteration(it.n),
+        .bookmark => |bm| nav.getBookmark(bm.name) orelse nav.getMarkerArrival(bm.name, 1),
+        .step => |st| nav.stepFrom(st.kind, st.dir, facts.current, &facts, factsCmp),
+        .marker => |mk| nav.getMarkerArrival(mk.name, mk.nth),
+        .point => |pt| nav.getPointArrival(pt.address, pt.nth),
+    };
 }
 
 const WindowCover = struct {
@@ -163,34 +152,37 @@ const WindowCover = struct {
 
 fn windowCovers(facts: Facts, target: Position) ?WindowCover {
     const win = facts.window orelse return null;
-    if (facts.graph) |graph| {
-        if (win.line) |wl| {
-            if (wl != facts.active_line) return null;
-        }
-        const target_canon = graph.canonicalize(facts.active_line, target) catch return null;
-        const win_start = graph.canonicalize(facts.active_line, win.start) catch return null;
-        const win_end = graph.canonicalize(facts.active_line, win.end) catch return null;
-        const win_at = graph.canonicalize(facts.active_line, win.at) catch return null;
-        if (branch_mod.scalarOrder(target_canon, win_start) == .lt) return null;
-        if (branch_mod.scalarOrder(target_canon, win_end) == .gt) return null;
-        const ord = branch_mod.scalarOrder(target_canon, win_at);
-        const dir: WindowDirection = if (ord == .lt) .undo else .redo;
-        const rounds = if (ord == .lt) win_at.r -| target_canon.r else target_canon.r -| win_at.r;
-        return .{ .dir = dir, .rounds = rounds, .slots = win.slots };
-    }
-    if (win.line) |wl| {
-        if (target.branch != wl) return null;
-    } else if (target.branch != win.start.branch) {
-        return null;
-    }
-    const cmp_start = position_mod.compare(target, win.start) catch return null;
-    if (cmp_start == .lt) return null;
-    const cmp_end = position_mod.compare(target, win.end) catch return null;
-    if (cmp_end == .gt) return null;
+    if (facts.graph) |graph| return windowCoversGraph(graph, facts.active_line, win, target);
+    const expected_branch = win.line orelse win.start.branch;
+    if (target.branch != expected_branch) return null;
+    if ((position_mod.compare(target, win.start) catch return null) == .lt) return null;
+    if ((position_mod.compare(target, win.end) catch return null) == .gt) return null;
     const ord = position_mod.compare(target, win.at) catch return null;
+    return makeWindowCover(ord, target.r, win.at.r, win.slots);
+}
+
+fn windowCoversGraph(
+    graph: *const branch_mod.BranchGraph,
+    active_line: branch_mod.BranchId,
+    win: anytype,
+    target: Position,
+) ?WindowCover {
+    if (win.line) |wl| {
+        if (wl != active_line) return null;
+    }
+    const target_canon = graph.canonicalize(active_line, target) catch return null;
+    const win_start = graph.canonicalize(active_line, win.start) catch return null;
+    const win_end = graph.canonicalize(active_line, win.end) catch return null;
+    const win_at = graph.canonicalize(active_line, win.at) catch return null;
+    if (branch_mod.scalarOrder(target_canon, win_start) == .lt) return null;
+    if (branch_mod.scalarOrder(target_canon, win_end) == .gt) return null;
+    return makeWindowCover(branch_mod.scalarOrder(target_canon, win_at), target_canon.r, win_at.r, win.slots);
+}
+
+fn makeWindowCover(ord: std.math.Order, target_r: u64, win_at_r: u64, slots: usize) WindowCover {
     const dir: WindowDirection = if (ord == .lt) .undo else .redo;
-    const rounds = if (ord == .lt) win.at.r -| target.r else target.r -| win.at.r;
-    return .{ .dir = dir, .rounds = rounds, .slots = win.slots };
+    const rounds = if (ord == .lt) win_at_r -| target_r else target_r -| win_at_r;
+    return .{ .dir = dir, .rounds = rounds, .slots = slots };
 }
 
 fn windowPlan(win: WindowCover, target: Position) Outcome {
@@ -208,43 +200,33 @@ fn windowPlan(win: WindowCover, target: Position) Outcome {
 }
 
 fn planPosition(target: Position, facts: Facts) Outcome {
-    if (facts.graph) |graph| {
-        if (graph.canonicalize(facts.active_line, target)) |target_canon| {
-            const canon_current = graph.canonicalize(facts.active_line, facts.current) catch facts.current;
-            const order = branch_mod.scalarOrder(target_canon, canon_current);
-            if (order == .eq) return .{ .plan = .{ .base = .current, .replay_rounds = 0, .target = target } };
-            if (windowCovers(facts, target)) |win| return windowPlan(win, target);
-            const best = nearestOnLine(graph, facts.active_line, target, facts.checkpoints);
-            if (order == .gt) {
-                const live_rounds = target.r -| facts.current.r;
-                if (best == null or live_rounds <= target.r -| best.?.position.r) {
-                    return .{ .plan = .{ .base = .current, .replay_rounds = live_rounds, .target = target } };
-                }
-                return checkpointPlan(best.?, target);
-            }
-            const chosen = best orelse return .{ .pending = .{ .what = "the reverse window's undo base" } };
-            return checkpointPlan(chosen, target);
-        } else |_| {
-            return cross_seek.planCrossLine(graph, facts, target);
-        }
-    }
+    if (facts.graph) |graph| return planPositionOnGraph(graph, target, facts);
     const order = position_mod.compare(target, facts.current) catch
         return .{ .pending = .{ .what = "another line's seek" } };
+    const best = nearestAtOrBefore(target, facts.checkpoints);
+    return finishPositionPlan(order, target, facts, best);
+}
+
+fn planPositionOnGraph(graph: *const branch_mod.BranchGraph, target: Position, facts: Facts) Outcome {
+    const target_canon = graph.canonicalize(facts.active_line, target) catch {
+        return cross_seek.planCrossLine(graph, facts, target);
+    };
+    const canon_current = graph.canonicalize(facts.active_line, facts.current) catch facts.current;
+    const order = branch_mod.scalarOrder(target_canon, canon_current);
+    const best = nearestOnLine(graph, facts.active_line, target, facts.checkpoints);
+    return finishPositionPlan(order, target, facts, best);
+}
+
+fn finishPositionPlan(order: std.math.Order, target: Position, facts: Facts, best: ?Checkpoint) Outcome {
     if (order == .eq) return .{ .plan = .{ .base = .current, .replay_rounds = 0, .target = target } };
     if (windowCovers(facts, target)) |win| return windowPlan(win, target);
-    const best = nearestAtOrBefore(target, facts.checkpoints);
     if (order == .gt) {
-        // Forward: the live cursor is a candidate too, and the tie goes
-        // to it. With no checkpoint the cursor is the only base.
-        const live_rounds = target.r - facts.current.r;
-        if (best == null or live_rounds <= target.r - best.?.position.r) {
+        const live_rounds = target.r -| facts.current.r;
+        if (best == null or live_rounds <= target.r -| best.?.position.r) {
             return .{ .plan = .{ .base = .current, .replay_rounds = live_rounds, .target = target } };
         }
         return checkpointPlan(best.?, target);
     }
-    // Backward: the cursor cannot go back, so the plan replays forward
-    // from a checkpoint; with none, the only base is the reverse
-    // window's undo, which is still to land.
     const chosen = best orelse return .{ .pending = .{ .what = "the reverse window's undo base" } };
     return checkpointPlan(chosen, target);
 }

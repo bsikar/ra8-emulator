@@ -71,14 +71,14 @@ pub const off = struct {
 /// Offsets inside one unit's block.
 pub const unit_off = struct {
     pub const ptptivc: u32 = 0x00;
-    pub const ptptovcl: u32 = 0x10;
-    pub const ptptovcm: u32 = 0x14;
-    pub const ptptovcu: u32 = 0x18;
-    pub const ptpavtptml: u32 = 0x20;
-    pub const ptpavtptmu: u32 = 0x24;
+    const ptptovcl: u32 = 0x10;
+    const ptptovcm: u32 = 0x14;
+    const ptptovcu: u32 = 0x18;
+    const ptpavtptml: u32 = 0x20;
+    const ptpavtptmu: u32 = 0x24;
     pub const ptpgptptml: u32 = 0x30;
-    pub const ptpgptptmm: u32 = 0x34;
-    pub const ptpgptptmu: u32 = 0x38;
+    const ptpgptptmm: u32 = 0x34;
+    const ptpgptptmu: u32 = 0x38;
 };
 
 /// PTPIPV is read-only and resets nonzero; the apps read it to decide the
@@ -261,7 +261,7 @@ pub const Gptp = struct {
         };
     }
 
-    pub fn enableMask(self: *const Gptp) u32 {
+    fn enableMask(self: *const Gptp) u32 {
         var value: u32 = 0;
         for (&self.units, 0..) |*unit, index| {
             if (unit.enabled) value |= @as(u32, 1) << @intCast(index);
@@ -309,7 +309,7 @@ pub fn decode(base: u32) ?Spot {
 }
 
 /// The five registers the timer owns and firmware only reads.
-pub fn isMonitor(inoff: u32) bool {
+fn isMonitor(inoff: u32) bool {
     return switch (inoff) {
         unit_off.ptpavtptml,
         unit_off.ptpavtptmu,

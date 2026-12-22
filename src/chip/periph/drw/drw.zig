@@ -131,7 +131,7 @@ pub const Drw = struct {
         return self.writes == 0 and self.dropped_unpowered == 0 and self.dark_reads == 0;
     }
 
-    pub fn style(self: *const Drw) blend.Style {
+    fn style(self: *const Drw) blend.Style {
         return blend.Style.decode(self.control2);
     }
 
@@ -343,7 +343,7 @@ pub const Drw = struct {
 
     /// Run a display list: dlist.zig reads it, this executes what it
     /// hands back, exactly as a CPU write to the same register would.
-    pub fn runList(self: *Drw, at: u32) void {
+    fn runList(self: *Drw, at: u32) void {
         const memory = self.memory orelse {
             self.decline(.unbacked);
             return;

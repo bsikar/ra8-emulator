@@ -94,7 +94,8 @@ fn parseAccess(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagSt
 fn parseAccessValues(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
     const idx = at.*;
     const valued = idx + 1 < argv.len;
-    if (std.mem.eql(u8, argv[idx], "--auth-token") and flags.auth_token == null and valued) {
+    const is_token = std.mem.eql(u8, argv[idx], "--auth-token") or std.mem.eql(u8, argv[idx], "--token");
+    if (is_token and flags.auth_token == null and valued) {
         at.* += 1;
         if (argv[at.*].len == 0) return .bad;
         flags.auth_token = argv[at.*];

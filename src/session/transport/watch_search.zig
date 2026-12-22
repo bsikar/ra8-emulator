@@ -131,20 +131,7 @@ pub fn landingSlice(self: *Transport, rc: *reverse_mod.Rc, grid: anytype) !?api.
     const at = self.session.comparePositions(grid.at, found) catch return error.OtherLine;
     if (at == .gt) return error.OtherLine;
     if (at == .eq) return try watchStop(self, hit);
-    if (grid.at.r == found.r) {
-        if (found.phase == .cpu0 and grid.at.phase == .cpu0 and found.o > grid.at.o) {
-            try self.session.setRunBudget(api.Core.cpu0, found.o - grid.at.o);
-        } else if (found.phase == .cpu1 and grid.at.phase == .cpu1 and found.o > grid.at.o) {
-            try self.session.setRunBudget(api.Core.cpu1, found.o - grid.at.o);
-        } else if (found.phase == .board or (found.phase == .cpu1 and grid.at.phase == .cpu0)) {
-            // Persistent history is single-core (armCheckpoints enforces Error.SecondCore);
-            // reaching .board phase requires running CPU0 to the end of its turn to trigger
-            // the boundary transition to board phase.
-            const edge = self.session.live.boundary orelse return error.NoGrid;
-            const w = session_root.zig.boundary.widthOf(edge);
-            if (w > grid.at.o) try self.session.setRunBudget(api.Core.cpu0, w - grid.at.o);
-        }
-    }
+    if (grid.at.r == found.r) try setSameRoundLandingBudget(self, grid.at, found);
     const target_core = if (grid.at.phase == .cpu1) api.Core.cpu1 else api.Core.cpu0;
     _ = try self.session.run(target_core, .cont);
     const landed = self.session.comparePositions(grid.at, found) catch return error.OtherLine;
@@ -153,7 +140,22 @@ pub fn landingSlice(self: *Transport, rc: *reverse_mod.Rc, grid: anytype) !?api.
     return null;
 }
 
-pub fn watchStop(self: *Transport, hit: reverse_watch.Hit) !api.Ended {
+fn setSameRoundLandingBudget(self: *Transport, cur: anytype, found: anytype) !void {
+    if (found.phase == .cpu0 and cur.phase == .cpu0 and found.o > cur.o) {
+        try self.session.setRunBudget(api.Core.cpu0, found.o - cur.o);
+    } else if (found.phase == .cpu1 and cur.phase == .cpu1 and found.o > cur.o) {
+        try self.session.setRunBudget(api.Core.cpu1, found.o - cur.o);
+    } else if (found.phase == .board or (found.phase == .cpu1 and cur.phase == .cpu0)) {
+        // Persistent history is single-core (armCheckpoints enforces Error.SecondCore);
+        // reaching .board phase requires running CPU0 to the end of its turn to trigger
+        // the boundary transition to board phase.
+        const edge = self.session.live.boundary orelse return error.NoGrid;
+        const w = session_root.zig.boundary.widthOf(edge);
+        if (w > cur.o) try self.session.setRunBudget(api.Core.cpu0, w - cur.o);
+    }
+}
+
+fn watchStop(self: *Transport, hit: reverse_watch.Hit) !api.Ended {
     const slot = matchingWatch(self.session, hit.address, hit.len) orelse return error.NoHit;
     return .{
         .stop = .{
@@ -175,16 +177,20 @@ fn checkWatches(session: *api.Session, address: ?u32, len: u32, out_range: ?*rev
     const count: usize = if (session.hasCore(.cpu1)) 2 else 1;
     for (cores[0..count]) |c| {
         const m = session.machine(c) catch continue;
-        for (m.watches.entries()) |slot| {
-            if (!slot.enabled or !slot.watch.kind.covers(.write)) continue;
-            if (min_first == null or slot.watch.first < min_first.?) min_first = slot.watch.first;
-            if (slot.watch.last > max_last) max_last = slot.watch.last;
-        }
+        expandWriteWatchBounds(m.watches.entries(), &min_first, &max_last);
     }
-    if (out_range) |r| if (min_first) |first| {
-        r.* = .{ .address = first, .size = (max_last - first) +| 1 };
-    };
+    if (out_range) |r| {
+        if (min_first) |first| r.* = .{ .address = first, .size = (max_last - first) +| 1 };
+    }
     return null;
+}
+
+fn expandWriteWatchBounds(entries: anytype, min_first: *?u32, max_last: *u32) void {
+    for (entries) |slot| {
+        if (!slot.enabled or !slot.watch.kind.covers(.write)) continue;
+        if (min_first.* == null or slot.watch.first < min_first.*.?) min_first.* = slot.watch.first;
+        if (slot.watch.last > max_last.*) max_last.* = slot.watch.last;
+    }
 }
 
 pub fn armedWriteRange(session: *api.Session) ?reverse_watch.Range {

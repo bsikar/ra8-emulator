@@ -3,7 +3,7 @@
 //! latency across 8 power-of-2 cycle buckets on exception entry.
 const std = @import("std");
 
-pub const bucket_count: usize = 8;
+const bucket_count: usize = 8;
 
 pub const bucket_labels = [bucket_count][]const u8{
     "<8",
@@ -92,7 +92,7 @@ pub const PendingStamps = struct {
 };
 
 /// Map a cycle latency count to one of 8 power-of-2 buckets.
-pub fn bucketIndex(latency: u64) u3 {
+fn bucketIndex(latency: u64) u3 {
     if (latency < 8) return 0;
     if (latency < 16) return 1;
     if (latency < 32) return 2;
@@ -118,7 +118,7 @@ pub const Tracker = struct {
         self.pending.clear(number);
     }
 
-    pub fn recordLatency(self: *Tracker, latency: u64) void {
+    fn recordLatency(self: *Tracker, latency: u64) void {
         self.buckets[bucketIndex(latency)] += 1;
         self.irq_count += 1;
         if (latency > self.irq_max_latency_cycles) {

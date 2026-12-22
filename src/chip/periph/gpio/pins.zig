@@ -7,7 +7,7 @@
 const gpio = @import("gpio.zig");
 
 /// As many pin models as a run can ask for with --attach.
-pub const max_pins: usize = 4;
+const max_pins: usize = 4;
 
 /// One pin, as a model sees it.
 pub const Link = struct {

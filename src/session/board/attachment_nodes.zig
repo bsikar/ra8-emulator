@@ -13,7 +13,7 @@ const Board = @import("ra8_board").board.Board;
 const floating = @import("plug.zig").floating;
 
 pub const limit = 512;
-pub const Builtin = enum { expander, sensor, touch, imu, gauge, panel, modem, c6, sd };
+const Builtin = enum { expander, sensor, touch, imu, gauge, panel, modem, c6, sd };
 pub const Kind = union(enum) { builtin: Builtin, part: codec.Tag, i2c_fault, spi_fault, uart_fault, floating };
 pub const Node = struct {
     kind: Kind,
@@ -42,28 +42,33 @@ pub fn classify(board: *Board, device: catalog.Device, at: Endpoint) !Kind {
         if (codec.context(device) == codec.context(bound) and
             codec.sameCallbacks(device, bound)) return .{ .builtin = tag };
     }
+    if (try classifyWrapper(board, device)) |kind| return kind;
+    return .{ .part = codec.identify(device, at) orelse return error.UnsupportedAttachment };
+}
+
+fn classifyWrapper(board: *Board, device: catalog.Device) !?Kind {
     switch (device) {
         .i2c => {
             var probe: fault.I2c = .{ .inner = device.i2c };
-            if (codec.sameCallbacks(device, .{ .i2c = probe.device() })) {
-                const wrapper = codec.cast(fault.I2c, codec.context(device));
-                if (wrapper.clock != null and wrapper.clock != &board.time.base) return error.UnsupportedAttachment;
-                return .i2c_fault;
-            }
+            if (!codec.sameCallbacks(device, .{ .i2c = probe.device() })) return null;
+            const wrapper = codec.cast(fault.I2c, codec.context(device));
+            if (wrapper.clock != null and wrapper.clock != &board.time.base) return error.UnsupportedAttachment;
+            return .i2c_fault;
         },
         .spi => {
             if (floating.holds(device.spi) and
                 codec.sameCallbacks(device, .{ .spi = floating.device })) return .floating;
             var probe = fault.lines.Spi.wrap(device.spi);
             if (codec.sameCallbacks(device, .{ .spi = probe.device() })) return .spi_fault;
+            return null;
         },
         .uart => {
             var probe = fault.lines.Uart.wrap(device.uart);
             if (codec.sameCallbacks(device, .{ .uart = probe.device() })) return .uart_fault;
+            return null;
         },
-        .gpio => {},
+        .gpio => return null,
     }
-    return .{ .part = codec.identify(device, at) orelse return error.UnsupportedAttachment };
 }
 
 pub fn innerOf(node: Node) ?catalog.Device {
@@ -108,35 +113,46 @@ pub fn readNode(
             try codec.readPayload(tag, made.state, &board.pins, cursor);
             break :blk made.device;
         },
-        .i2c_fault => blk: {
-            if (inner == null or inner.? != .i2c) return error.BadValue;
-            const wrapper = try allocator.create(fault.I2c);
-            const timed = try fields.read(bool, cursor);
-            wrapper.* = fault.I2c.wrap(inner.?.i2c);
-            wrapper.clock = if (timed) &board.time.base else null;
-            try fields.readOver(cursor, wrapper, .{ "inner", "clock" });
-            if (wrapper.mode == .nack_every and wrapper.mode.nack_every == 0) return error.BadValue;
-            break :blk .{ .i2c = wrapper.device() };
-        },
-        .spi_fault => blk: {
-            if (inner == null or inner.? != .spi) return error.BadValue;
-            const wrapper = try allocator.create(fault.lines.Spi);
-            wrapper.* = fault.lines.Spi.wrap(inner.?.spi);
-            try fields.readOver(cursor, wrapper, .{"inner"});
-            break :blk .{ .spi = wrapper.device() };
-        },
-        .uart_fault => blk: {
-            if (inner == null or inner.? != .uart) return error.BadValue;
-            const wrapper = try allocator.create(fault.lines.Uart);
-            wrapper.* = fault.lines.Uart.wrap(inner.?.uart);
-            @memset(&wrapper.reply, 0);
-            try fields.readOver(cursor, wrapper, .{ "inner", "reply" });
-            break :blk .{ .uart = wrapper.device() };
-        },
+        .i2c_fault => try readI2cFault(allocator, board, inner, cursor),
+        .spi_fault => try readSpiFault(allocator, inner, cursor),
+        .uart_fault => try readUartFault(allocator, inner, cursor),
     };
     if (!cursor.done() or codec.kindOf(device) != at.kind()) return error.BadValue;
     if (device == .i2c and device.i2c.address != at.i2c.address) return error.BadValue;
     return .{ .kind = kind, .at = at, .device = device };
+}
+
+fn readI2cFault(
+    allocator: std.mem.Allocator,
+    board: *Board,
+    inner: ?catalog.Device,
+    cursor: *fields.Cursor,
+) !catalog.Device {
+    if (inner == null or inner.? != .i2c) return error.BadValue;
+    const wrapper = try allocator.create(fault.I2c);
+    const timed = try fields.read(bool, cursor);
+    wrapper.* = fault.I2c.wrap(inner.?.i2c);
+    wrapper.clock = if (timed) &board.time.base else null;
+    try fields.readOver(cursor, wrapper, .{ "inner", "clock" });
+    if (wrapper.mode == .nack_every and wrapper.mode.nack_every == 0) return error.BadValue;
+    return .{ .i2c = wrapper.device() };
+}
+
+fn readSpiFault(allocator: std.mem.Allocator, inner: ?catalog.Device, cursor: *fields.Cursor) !catalog.Device {
+    if (inner == null or inner.? != .spi) return error.BadValue;
+    const wrapper = try allocator.create(fault.lines.Spi);
+    wrapper.* = fault.lines.Spi.wrap(inner.?.spi);
+    try fields.readOver(cursor, wrapper, .{"inner"});
+    return .{ .spi = wrapper.device() };
+}
+
+fn readUartFault(allocator: std.mem.Allocator, inner: ?catalog.Device, cursor: *fields.Cursor) !catalog.Device {
+    if (inner == null or inner.? != .uart) return error.BadValue;
+    const wrapper = try allocator.create(fault.lines.Uart);
+    wrapper.* = fault.lines.Uart.wrap(inner.?.uart);
+    @memset(&wrapper.reply, 0);
+    try fields.readOver(cursor, wrapper, .{ "inner", "reply" });
+    return .{ .uart = wrapper.device() };
 }
 
 pub fn validEndpoint(at: Endpoint) bool {

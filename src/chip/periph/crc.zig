@@ -46,7 +46,7 @@ const chip_root = @import("../root.zig");
 pub const win_base: u32 = 0x4031_0000;
 pub const win_span: u32 = 0x20;
 
-pub const off_cr0: u32 = 0x00;
+const off_cr0: u32 = 0x00;
 const off_cr1: u32 = 0x01;
 const off_dir: u32 = 0x04;
 const off_dor: u32 = 0x08;

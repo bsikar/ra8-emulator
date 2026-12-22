@@ -10,35 +10,35 @@ const chip = @import("../../../root.zig");
 
 const registry = chip.periph.registry;
 
-pub const win_size: u32 = 0x100;
+const win_size: u32 = 0x100;
 pub const base0: u32 = 0x4011_8000;
-pub const base9: u32 = 0x4011_8900;
+const base9: u32 = 0x4011_8900;
 
 pub const ofs = struct {
-    pub const smr: u32 = 0x00;
-    pub const brr: u32 = 0x01;
+    const smr: u32 = 0x00;
+    const brr: u32 = 0x01;
     pub const scr: u32 = 0x02;
     pub const tdr: u32 = 0x03;
-    pub const ssr: u32 = 0x04;
+    const ssr: u32 = 0x04;
     pub const rdr: u32 = 0x05;
-    pub const scmr: u32 = 0x06;
-    pub const semr: u32 = 0x07;
-    pub const snfr: u32 = 0x08;
-    pub const simr1: u32 = 0x09;
-    pub const simr2: u32 = 0x0A;
-    pub const simr3: u32 = 0x0B;
-    pub const sisr: u32 = 0x0C;
-    pub const spmr: u32 = 0x0D;
-    pub const tdrhl: u32 = 0x0E;
-    pub const rdrhl: u32 = 0x10;
-    pub const mddr: u32 = 0x12;
+    const scmr: u32 = 0x06;
+    const semr: u32 = 0x07;
+    const snfr: u32 = 0x08;
+    const simr1: u32 = 0x09;
+    const simr2: u32 = 0x0A;
+    const simr3: u32 = 0x0B;
+    const sisr: u32 = 0x0C;
+    const spmr: u32 = 0x0D;
+    const tdrhl: u32 = 0x0E;
+    const rdrhl: u32 = 0x10;
+    const mddr: u32 = 0x12;
     pub const fcr: u32 = 0x14;
-    pub const fdr: u32 = 0x16;
+    const fdr: u32 = 0x16;
     pub const lsr: u32 = 0x18;
-    pub const cdr: u32 = 0x1A;
-    pub const dccr: u32 = 0x1C;
-    pub const actr: u32 = 0x1D;
-    pub const sptr: u32 = 0x20;
+    const cdr: u32 = 0x1A;
+    const dccr: u32 = 0x1C;
+    const actr: u32 = 0x1D;
+    const sptr: u32 = 0x20;
 };
 
 const ssr_bit = struct {
@@ -48,10 +48,10 @@ const ssr_bit = struct {
     pub const orer: u8 = 1 << 5;
     pub const rdrf: u8 = 1 << 6;
     pub const tdre: u8 = 1 << 7;
-    pub const fifo_tend: u8 = 1 << 3;
+    const fifo_tend: u8 = 1 << 3;
 };
 
-pub const scr_bit = struct {
+const scr_bit = struct {
     pub const teie: u8 = 1 << 2;
     pub const re: u8 = 1 << 4;
     pub const te: u8 = 1 << 5;
@@ -60,20 +60,20 @@ pub const scr_bit = struct {
 };
 
 pub const events = struct {
-    pub const sci0_rxi: u16 = 0x180;
-    pub const sci0_txi: u16 = 0x181;
-    pub const sci0_tei: u16 = 0x182;
-    pub const sci9_rxi: u16 = 0x1B6;
-    pub const sci9_txi: u16 = 0x1B7;
-    pub const sci9_tei: u16 = 0x1B8;
+    const sci0_rxi: u16 = 0x180;
+    const sci0_txi: u16 = 0x181;
+    const sci0_tei: u16 = 0x182;
+    const sci9_rxi: u16 = 0x1B6;
+    const sci9_txi: u16 = 0x1B7;
+    const sci9_tei: u16 = 0x1B8;
 };
 
-pub const TxSink = struct {
+const TxSink = struct {
     context: *anyopaque,
     onByteFn: *const fn (context: *anyopaque, sci_index: u4, byte: u8) void,
 };
 
-pub const IrqSink = struct {
+const IrqSink = struct {
     context: *anyopaque,
     raiseFn: *const fn (context: *anyopaque, event_no: u16) void,
 };
@@ -105,11 +105,11 @@ pub const Channel = struct {
     rx_count: u64 = 0,
     last_tx: u8 = 0,
 
-    pub fn fifoEnabled(self: *const Channel) bool {
+    fn fifoEnabled(self: *const Channel) bool {
         return (self.fcr & 0x0001) != 0;
     }
 
-    pub fn receiveByte(self: *Channel, byte: u8) bool {
+    fn receiveByte(self: *Channel, byte: u8) bool {
         if ((self.scr & scr_bit.re) == 0) return false;
         if ((self.ssr & ssr_bit.rdrf) != 0) self.ssr |= ssr_bit.orer;
         self.rdr = byte;
@@ -152,7 +152,7 @@ pub const Sci = struct {
         };
     }
 
-    pub fn channelNumber(slot: usize) u4 {
+    fn channelNumber(slot: usize) u4 {
         return if (slot == 0) 0 else 9;
     }
 

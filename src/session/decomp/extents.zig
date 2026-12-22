@@ -13,7 +13,7 @@ pub const FunctionExtent = struct {
 };
 
 /// Resolved call or branch target summary through the symbol layer.
-pub const TargetSymbol = struct {
+const TargetSymbol = struct {
     address: u32,
     entry: u32,
     name: ?[]const u8 = null,

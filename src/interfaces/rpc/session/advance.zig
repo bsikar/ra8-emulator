@@ -40,7 +40,9 @@ pub fn advance(context: *handlers.Context, args: proto.Advance) Outcome {
     }
     const kept = budgetOf(session, which) catch |err| return refuse(err);
     const ended = rounds(session, which, target) catch |err| {
-        session.setRunBudget(which, kept) catch {};
+        session.setRunBudget(which, kept) catch |restore_err| {
+            std.log.warn("advance: restore run budget failed: {s}", .{@errorName(restore_err)});
+        };
         return refuse(err);
     };
     session.setRunBudget(which, kept) catch |err| return refuse(err);

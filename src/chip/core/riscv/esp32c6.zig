@@ -15,59 +15,59 @@ const csr = @import("csr.zig");
 
 pub const map = struct {
     pub const sram_base: u32 = 0x4080_0000;
-    pub const uart0_base: u32 = 0x6000_0000;
-    pub const uart0_end: u32 = 0x6000_1000;
-    pub const transport_base: u32 = 0x6000_3000;
-    pub const transport_end: u32 = 0x6000_4000;
-    pub const systimer_base: u32 = 0x6000_A000;
-    pub const systimer_end: u32 = 0x6000_B000;
-    pub const intc_base: u32 = 0x600C_2000;
-    pub const intc_end: u32 = 0x600C_3000;
+    const uart0_base: u32 = 0x6000_0000;
+    const uart0_end: u32 = 0x6000_1000;
+    const transport_base: u32 = 0x6000_3000;
+    const transport_end: u32 = 0x6000_4000;
+    const systimer_base: u32 = 0x6000_A000;
+    const systimer_end: u32 = 0x6000_B000;
+    const intc_base: u32 = 0x600C_2000;
+    const intc_end: u32 = 0x600C_3000;
 };
 
 /// SPI/SDIO Target Transport register offsets from `map.transport_base`.
-pub const transport_reg = struct {
+const transport_reg = struct {
     pub const ctrl: u32 = 0x00;
     pub const status: u32 = 0x04;
     pub const rx_len: u32 = 0x08;
-    pub const rx_data: u32 = 0x0C;
-    pub const tx_len: u32 = 0x10;
-    pub const tx_data: u32 = 0x14;
-    pub const tx_commit: u32 = 0x18;
-    pub const irq_ena: u32 = 0x1C;
-    pub const irq_clr: u32 = 0x20;
-    pub const sdio_meta: u32 = 0x24;
+    const rx_data: u32 = 0x0C;
+    const tx_len: u32 = 0x10;
+    const tx_data: u32 = 0x14;
+    const tx_commit: u32 = 0x18;
+    const irq_ena: u32 = 0x1C;
+    const irq_clr: u32 = 0x20;
+    const sdio_meta: u32 = 0x24;
 };
 
-pub const status_bits = struct {
-    pub const rx_ready: u32 = 1 << 0;
-    pub const tx_empty: u32 = 1 << 1;
-    pub const tx_full: u32 = 1 << 2;
-    pub const mode_sdio: u32 = 1 << 3;
-    pub const host_irq: u32 = 1 << 4;
-    pub const rx_irq: u32 = 1 << 5;
+const status_bits = struct {
+    const rx_ready: u32 = 1 << 0;
+    const tx_empty: u32 = 1 << 1;
+    const tx_full: u32 = 1 << 2;
+    const mode_sdio: u32 = 1 << 3;
+    const host_irq: u32 = 1 << 4;
+    const rx_irq: u32 = 1 << 5;
 };
 
-pub const systimer_reg = struct {
-    pub const count_lo: u32 = 0x00;
-    pub const count_hi: u32 = 0x04;
-    pub const cmp_lo: u32 = 0x08;
-    pub const cmp_hi: u32 = 0x0C;
+const systimer_reg = struct {
+    const count_lo: u32 = 0x00;
+    const count_hi: u32 = 0x04;
+    const cmp_lo: u32 = 0x08;
+    const cmp_hi: u32 = 0x0C;
     pub const ctrl: u32 = 0x10;
-    pub const int_clr: u32 = 0x14;
+    const int_clr: u32 = 0x14;
 };
 
-pub const TransportMode = enum(u1) {
+const TransportMode = enum(u1) {
     spi_target = 0,
     sdio_target = 1,
 };
 
-pub const TransportError = error{
+const TransportError = error{
     QueueFull,
 };
 
-pub const fifo_capacity: usize = 512;
-pub const uart_capacity: usize = 256;
+const fifo_capacity: usize = 512;
+const uart_capacity: usize = 256;
 
 const ByteRing = struct {
     buf: [fifo_capacity]u8 = @splat(0),
@@ -162,7 +162,7 @@ pub const Esp32C6 = struct {
     }
 
     /// Host (RA8 host) writes an SDIO CMD53 payload to `(func, reg_addr)`.
-    pub fn hostSdioCmd53Write(self: *Esp32C6, func: u3, reg_addr: u17, data: []const u8) TransportError!void {
+    fn hostSdioCmd53Write(self: *Esp32C6, func: u3, reg_addr: u17, data: []const u8) TransportError!void {
         self.mode = .sdio_target;
         self.sdio_meta = (@as(u32, func) << 24) | @as(u32, reg_addr);
         if (data.len > fifo_capacity - self.rx_fifo.count) return error.QueueFull;
@@ -195,7 +195,7 @@ pub const Esp32C6 = struct {
     }
 
     /// Diagnostic UART0 output written by RV32IMC firmware.
-    pub fn uartOutput(self: *const Esp32C6) []const u8 {
+    fn uartOutput(self: *const Esp32C6) []const u8 {
         return self.uart_tx[0..self.uart_tx_len];
     }
 

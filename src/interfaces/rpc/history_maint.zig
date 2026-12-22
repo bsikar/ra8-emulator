@@ -169,7 +169,9 @@ const Cut = struct {
             const payload = frame[session.history_format.header_len..];
             if (record.decodeCheckpoint(payload)) |hit| {
                 if (std.mem.indexOfScalar(u32, self.ids, hit.checkpoint.id) != null) return;
-            } else |_| {}
+            } else |err| {
+                std.log.warn("history_maint: preserving undecodable checkpoint record: {s}", .{@errorName(err)});
+            }
         }
         self.out.appendSlice(self.allocator, frame) catch |err| {
             self.failed = err;

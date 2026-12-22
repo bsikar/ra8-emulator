@@ -9,13 +9,13 @@ const it_state = @import("ra8_chip").core.cpu.it_state;
 const plan_mod = @import("dataflow_plan.zig");
 const value = @import("value.zig");
 
-pub const DefId = plan_mod.DefId;
+const DefId = plan_mod.DefId;
 pub const InsnIndex = plan_mod.InsnIndex;
 pub const DefKind = plan_mod.DefKind;
-pub const DefSite = plan_mod.DefSite;
+const DefSite = plan_mod.DefSite;
 
 /// Reaching definition IDs for one source register read by an instruction.
-pub const RegUseDefs = struct {
+const RegUseDefs = struct {
     reg: u4,
     defs: []const DefId,
 };

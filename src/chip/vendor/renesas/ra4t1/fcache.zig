@@ -12,7 +12,7 @@ const chip_root = @import("../../../root.zig");
 const registry = chip.periph.registry;
 
 pub const win_base: u32 = 0x4001_C100;
-pub const win_size: u32 = 0x100;
+const win_size: u32 = 0x100;
 
 pub const ofs = struct {
     pub const fcachee: u32 = 0x000;

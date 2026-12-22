@@ -105,7 +105,7 @@ pub fn emitStoreRegOp(a: *Buf, m: ir.MemReg, op_idx: usize, op_pc: u32, next_pc:
 }
 
 /// Input: `esi` = guest addr. Output: `eax` = zero/sign-extended value.
-pub fn emitFastOrSlowLoad(a: *Buf, width: ir.MemWidth, op_idx: usize, op_pc: u32) x86.Error!void {
+fn emitFastOrSlowLoad(a: *Buf, width: ir.MemWidth, op_idx: usize, op_pc: u32) x86.Error!void {
     var align_miss: ?x86.Patch = null;
     if (width == .u32) {
         try a.testRImm32(.rsi, 3);
@@ -153,7 +153,7 @@ pub fn emitFastOrSlowLoad(a: *Buf, width: ir.MemWidth, op_idx: usize, op_pc: u32
 }
 
 /// Input: `esi` = guest addr, `r9d` = value.
-pub fn emitFastOrSlowStore(a: *Buf, width: ir.MemWidth, op_idx: usize, op_pc: u32, next_pc: u32) x86.Error!void {
+fn emitFastOrSlowStore(a: *Buf, width: ir.MemWidth, op_idx: usize, op_pc: u32, next_pc: u32) x86.Error!void {
     var align_miss: ?x86.Patch = null;
     if (width == .u32) {
         try a.testRImm32(.rsi, 3);

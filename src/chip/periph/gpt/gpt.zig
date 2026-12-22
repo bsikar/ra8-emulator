@@ -84,7 +84,7 @@ pub const status = ch.status;
 
 /// GPT0's counter-overflow event (RA8D2 ELC signal table; FSP bsp_elc.h).
 pub const event = struct {
-    pub const gpt0_overflow: u16 = 0x0C1;
+    const gpt0_overflow: u16 = 0x0C1;
 };
 
 /// The advance one chunk boundary stands for, and the period GTPR = 0 counts

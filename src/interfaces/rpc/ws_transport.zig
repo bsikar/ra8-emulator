@@ -170,11 +170,13 @@ pub const Connection = struct {
 
         const available = self.rx_buf[self.rx_start .. self.rx_start + self.rx_len];
         if (available[0] != 'G') {
+            if (self.expected_token != null) return error.BadMessage;
             self.state = .raw;
             return self.drainRaw(into);
         }
         if (available.len < 4) return 0;
         if (!std.mem.startsWith(u8, available, "GET ")) {
+            if (self.expected_token != null) return error.BadMessage;
             self.state = .raw;
             return self.drainRaw(into);
         }
@@ -281,7 +283,9 @@ pub const Connection = struct {
     fn handleWsClose(self: *Connection) rpc.Transport.Error!usize {
         var close_hdr: [10]u8 = undefined;
         const close_bytes = ws_frame.encodeServerHeader(&close_hdr, .close, 0);
-        self.sendAll(close_bytes, 100) catch {};
+        self.sendAll(close_bytes, 100) catch |err| {
+            std.log.debug("ws_transport: close frame send failed: {s}", .{@errorName(err)});
+        };
         self.state = .closed;
         return error.LinkDown;
     }

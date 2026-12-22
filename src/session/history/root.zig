@@ -150,7 +150,7 @@ fn matches(hash: [16]u8, bytes: []const u8) bool {
     return std.mem.eql(u8, &hash, &got);
 }
 
-pub fn encodedLen(root: *const Root) (std.Io.Writer.Error || Error)!usize {
+fn encodedLen(root: *const Root) (std.Io.Writer.Error || Error)!usize {
     try check(root);
     var counter: std.Io.Writer.Discarding = .init(&.{});
     try writeAll(root, &counter.writer);

@@ -55,17 +55,17 @@ pub const Multiplier = struct {
 };
 
 pub const pllccr = struct {
-    pub const plidiv_mask: u32 = 0x0000_0003;
-    pub const plsrcsel_bit: u32 = 0x0000_0010;
-    pub const quarters_shift: u5 = 6;
-    pub const quarters_mask: u32 = 0x0000_07FF;
+    const plidiv_mask: u32 = 0x0000_0003;
+    const plsrcsel_bit: u32 = 0x0000_0010;
+    const quarters_shift: u5 = 6;
+    const quarters_mask: u32 = 0x0000_07FF;
 };
 
 pub const pllccr2 = struct {
-    pub const field_mask: u16 = 0x000F;
-    pub const plodivp_shift: u4 = 0;
-    pub const plodivq_shift: u4 = 4;
-    pub const plodivr_shift: u4 = 8;
+    const field_mask: u16 = 0x000F;
+    const plodivp_shift: u4 = 0;
+    const plodivq_shift: u4 = 4;
+    const plodivr_shift: u4 = 8;
 };
 
 /// PLLCCR.PLSRCSEL, bit 4: what feeds the PLL.

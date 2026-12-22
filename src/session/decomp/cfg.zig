@@ -91,7 +91,7 @@ pub const Cfg = struct {
     }
 
     /// Find the basic block whose byte span `[start, end)` covers normalized `address`.
-    pub fn blockContaining(self: *const Cfg, address: u32) ?BlockId {
+    fn blockContaining(self: *const Cfg, address: u32) ?BlockId {
         const norm = address & ~@as(u32, 1);
         var low: usize = 0;
         var high: usize = self.blocks.len;

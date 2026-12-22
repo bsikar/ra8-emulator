@@ -22,7 +22,7 @@ pub const limits = struct {
 
     /// The low halfword of the first 32-bit Thumb encoding. Below this a
     /// halfword is a 16-bit instruction all by itself.
-    pub const wide_floor: u16 = 0xE800;
+    const wide_floor: u16 = 0xE800;
 };
 
 /// One place in the image that carries an instruction the architecture
