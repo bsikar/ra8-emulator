@@ -176,7 +176,7 @@ fn attachDualOnlyBlocks(self: *Board, memory: Guest) !void {
     self.trace.memory = memory;
     try self.bus.add(self.flash.block());
     try self.bus.add(self.cipher.block());
-    try self.bus.add(rsip.block());
+    try self.rsip.attach(&self.bus);
     try self.options.attach(&self.bus, memory);
     if (self.desc().hasSecond()) try self.bus.add(self.second_core.block());
     try self.bus.add(self.memory_rates.block());
@@ -568,7 +568,7 @@ test "PSCU.DLMMON and CPU_DBG answer on the bus across Secure and NS views" {
     );
 }
 
-test "RSIP aperture is reserved RAZ/WI on RA8D2 and RA8P1 across Secure and NS views" {
+test "RSIP aperture enforces observable contract on RA8D2 and RA8P1 across Secure and NS views" {
     const ns = periph.ns_offset;
 
     for ([_]Part{ .ra8d2, .ra8p1 }) |which| {
@@ -616,8 +616,24 @@ test "RSIP aperture is reserved RAZ/WI on RA8D2 and RA8P1 across Secure and NS v
             try std.testing.expectEqual(@as(u32, 0), try view.readWord(ns_addr));
         }
 
-        // No synthetic shadow cells or fabricated state may appear on the bus.
+        // No synthetic shadow cells or false modelled counts may appear on the bus.
         try std.testing.expectEqual(@as(usize, 0), board.bus.unmodelledAddresses());
+        try std.testing.expect(board.rsip.contractViolation());
+        try std.testing.expectEqual(@as(u64, 40), board.rsip.reads);
+        try std.testing.expectEqual(@as(u64, 10), board.rsip.writes);
+        try std.testing.expectEqual(@as(u64, 20), board.rsip.ns_reads);
+        try std.testing.expectEqual(@as(u64, 5), board.rsip.ns_writes);
+        try std.testing.expectEqual(@as(u64, 5), board.rsip.distinctOffsets());
+        try std.testing.expectEqual(@as(u64, 0), board.rsip.faulted_reads);
+        try std.testing.expectEqual(@as(u64, 0), board.rsip.faulted_writes);
+
+        // Opting into strict mode raises bus faults while keeping telemetry.
+        board.rsip.strict = true;
+        try std.testing.expectError(error.Unmapped, view.readWord(rsip.win_base));
+        try std.testing.expectError(error.Unmapped, view.writeWord(rsip.win_base + ns, 0xDEAD_BEEF));
+        try std.testing.expectEqual(@as(u64, 1), board.rsip.faulted_reads);
+        try std.testing.expectEqual(@as(u64, 1), board.rsip.faulted_writes);
+        try std.testing.expectEqual(@as(u64, 6), board.rsip.ns_writes);
     }
 }
 
@@ -663,6 +679,9 @@ test "Cortex-M85 software crypto arithmetic remains decoupled from reserved RSIP
     try std.testing.expectEqual(@as(u32, 0), cpu.regs.low[2]);
     try std.testing.expectEqual(expected, cpu.regs.low[0]);
     try std.testing.expectEqual(@as(usize, 0), board.bus.unmodelledAddresses());
+    try std.testing.expectEqual(@as(u64, 1), board.rsip.writes);
+    try std.testing.expectEqual(@as(u64, 1), board.rsip.reads);
+    try std.testing.expectEqual(@as(u32, 0x6A09_E667), board.rsip.last_write_value);
 }
 
 const std = @import("std");

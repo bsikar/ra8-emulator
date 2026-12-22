@@ -82,6 +82,7 @@ const pscu = @import("ra8_chip").periph.pscu;
 const ra4t1_periph = @import("ra8_chip").vendor.renesas.ra4t1;
 const reboot = @import("ra8_chip").core.reboot;
 const reset = @import("ra8_chip").periph.reset;
+const rsip = @import("ra8_chip").periph.rsip;
 const rtc = @import("ra8_chip").periph.rtc;
 const rtt = @import("ra8_chip").periph.rtt;
 const sau = @import("ra8_chip").periph.sau;
@@ -281,15 +282,15 @@ pub const Board = struct {
     /// Whether the OSPI was uncovered on a stable OCTACLK. Built in attach():
     /// it reads the clock-select model live, so it cannot exist before it.
     octa: octaclk.Octa,
-    /// The decryption-on-the-fly stage in front of each xSPI controller.
-    /// No AES core here, so what it answers for is the control word the
-    /// driver polls and the conversion area it programmes.
+    /// Decryption-on-the-fly stage ahead of each xSPI controller (no AES core;
+    /// tracks control word and conversion area programming).
     cipher: dotf.Dotf,
+    /// Observable unmodelled RSIP-E50D crypto/TRNG aperture (0x403B_0000..0x403B_0FFF).
+    rsip: rsip.Rsip = .{},
     /// The SD host controller, and the card in its slot (plugged in attach()).
     card: sdhi.Sdhi,
     host_card: bus_card.Card,
-    /// The SRAM controller's ECC side: what the decoder self-test latched.
-    /// The banks themselves are host memory, so this is the whole window.
+    /// SRAM controller ECC side (decoder self-test latches; banks are host memory).
     ecc: sram.Sram,
     /// The two I2S channels. No audio clock in the model, so the observable
     /// is the transmit handshake and the sample stream behind it.

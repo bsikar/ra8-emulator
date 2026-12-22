@@ -41,6 +41,7 @@ pub const board_excluded = .{
     .{ .name = "panel_vsync", .reason = "Root vsync config; live phase is in display.output.vsync" },
     .{ .name = "machine", .reason = "Root machine topology; hashed by name alongside board.part" },
     .{ .name = "debug_auth", .reason = "CoreSight CPU_DBG latches excluded from RA8 snapshot sections" },
+    .{ .name = "rsip", .reason = "Unmodelled RSIP-E50D telemetry and strict flag excluded from RA8 snapshot sections" },
     .{ .name = "irq_override", .reason = "Optional embedder external interrupt source wiring" },
 };
 
