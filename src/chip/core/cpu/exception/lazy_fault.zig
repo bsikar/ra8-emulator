@@ -53,8 +53,8 @@ pub fn raise(cpu: *Cpu, kind: fault_route.Fault, cause: status.Cause, pc: u32) E
     else
         .{ .number = fault_route.hard_fault, .priority = fault_route.hard_fault_priority, .escalated = true };
     const r = &cpu.regs;
-    fault.orInto(cpu.bus, memmap.scb.cfsr, cause.bit());
-    if (route.escalated) fault.orInto(cpu.bus, memmap.scb.hfsr, status.Hard.forced.bit());
+    try fault.orInto(cpu.bus, memmap.scb.cfsr, cause.bit());
+    if (route.escalated) try fault.orInto(cpu.bus, memmap.scb.hfsr, status.Hard.forced.bit());
     r.pc = pc;
     try dispatch.enter(cpu, .{ .number = @intCast(route.number), .priority = route.priority }, pc);
 }

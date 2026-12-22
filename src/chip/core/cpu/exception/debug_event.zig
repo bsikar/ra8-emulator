@@ -35,7 +35,7 @@ pub const hard_fault: u9 = 3;
 /// core halts for the debugger instead. error.Lockup when the HardFault it
 /// escalates to cannot be taken.
 pub fn breakpoint(cpu: *Cpu, pc: u32) fault.Error!bool {
-    fault.orInto(cpu.bus, dfsr, dfsr_bkpt);
+    try fault.orInto(cpu.bus, dfsr, dfsr_bkpt);
     cpu.regs.pc = pc;
     if (read(cpu, dhcsr) & c_debugen != 0) return false;
     const r = &cpu.regs;
@@ -49,7 +49,7 @@ pub fn breakpoint(cpu: *Cpu, pc: u32) fault.Error!bool {
         }
     }
     if (level < 0 or fault.inHardFaultOrNmi(cpu)) return error.Lockup;
-    fault.orInto(cpu.bus, memmap.scb.hfsr, status.Hard.debugevt.bit());
+    try fault.orInto(cpu.bus, memmap.scb.hfsr, status.Hard.debugevt.bit());
     try dispatch.enter(cpu, .{ .number = hard_fault, .priority = 0 }, pc);
     return true;
 }

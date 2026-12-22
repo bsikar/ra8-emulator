@@ -11,6 +11,7 @@ const Initiator = @import("initiator.zig").Initiator;
 const memmap = @import("../../memmap.zig");
 const memory_map = @import("../../machine/memory.zig");
 const observer = @import("observer.zig");
+const option_window = @import("../../../periph/mram/window.zig");
 const sram_ecc = @import("sram_ecc.zig");
 const touched_api = @import("touched.zig");
 
@@ -132,7 +133,6 @@ pub const Store = struct {
     pub fn sdramResident(self: *const Store) *const SdramSet {
         return if (self.lender) |first| first.sdramResident() else &self.sdram_resident;
     }
-
     pub fn noteSdramResident(self: *Store, offset: usize, len: usize) void {
         if (len == 0) return;
         if (self.lender) |first| return first.noteSdramResident(offset, len);
@@ -142,24 +142,21 @@ pub const Store = struct {
             self.sdram_resident.set(page);
         }
     }
-
     pub fn touches(self: *const Store) *const touched_api.Tracker {
         return if (self.lender) |first| first.touches() else &self.touched;
     }
-
     pub fn touchesMut(self: *Store) *touched_api.Tracker {
         return if (self.lender) |first| first.touchesMut() else &self.touched;
     }
-
     pub fn region(self: *const Store, base: u32) ?[]const u8 {
         return self.pages[self.canonicalIndex(base) orelse return null];
     }
-
     pub fn span(self: *const Store, address: u32, len: usize) ?[]const u8 {
         return (self.locate(address, len) orelse return null).bytes;
     }
 
     pub fn locate(self: *const Store, address: u32, len: usize) ?Located {
+        if (self.map_desc.enforce_extra_mram_holes and option_window.isHoleAccess(address, len)) return null;
         if (self.port) |*port| {
             if (port.geometry.locate(address, len)) |hit| {
                 if (hit.kind == .sdram) return .{
@@ -205,6 +202,7 @@ pub const Store = struct {
     }
 
     fn locateWritable(self: *Store, address: u32, len: usize, check_perm: bool) ?LocatedMut {
+        if (self.map_desc.enforce_extra_mram_holes and option_window.isHoleAccess(address, len)) return null;
         if (self.port) |*port| {
             if (port.geometry.locate(address, len)) |hit| {
                 if (hit.kind == .sdram) return .{

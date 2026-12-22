@@ -27,6 +27,7 @@ const json_mem = @import("mem.zig");
 const json_net = @import("net.zig");
 const json_protect = @import("protect.zig");
 const json_riic = @import("riic.zig");
+const json_rsip = @import("rsip.zig");
 const json_serial = @import("serial.zig");
 pub const json_sites = @import("sites.zig");
 const json_storage = @import("storage.zig");
@@ -92,6 +93,7 @@ pub fn document(out: anytype, board: *Board, of: Run) !void {
     try json_system.section(&j, board);
     try json_analog.section(&j, board);
     try json_compute.section(&j, board);
+    try json_rsip.section(&j, board);
     try json_where.section(&j, of.where);
     try json_timing.section(&j, of.timing);
     try json_sites.section(&j, of.sites);
@@ -299,6 +301,7 @@ test {
     _ = json_mem;
     _ = json_net;
     _ = json_protect;
+    _ = json_rsip;
     _ = json_serial;
     _ = json_sites;
     _ = json_system;

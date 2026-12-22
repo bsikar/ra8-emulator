@@ -128,6 +128,7 @@ pub const omitted = .{
     .{ .name = "panel_vsync", .reason = "Root configuration; the display's vsync section carries the clock state" },
     .{ .name = "machine", .reason = "Root machine topology; part section validates the fabric part" },
     .{ .name = "debug_auth", .reason = "CoreSight CPU_DBG authentication latches outside RA8 snapshot sections" },
+    .{ .name = "rsip", .reason = "Unmodelled RSIP-E50D telemetry and strict flag outside RA8 snapshot sections" },
     .{ .name = "irq_override", .reason = "Optional embedder external interrupt source wiring" },
     .{ .name = "hx", .reason = "Optional HX6538 peripheral bank and direct IRQ latches outside RA8 sections" },
 };

@@ -78,17 +78,17 @@ fn latch(cpu: *Cpu, cause: Cause, address: u32) Error!active.Entry {
     );
     if (route.escalated and (level < 0 or fault.inHardFaultOrNmi(cpu))) return error.Lockup;
     const owed = secure_fault.latch(cause, address);
-    fault.orInto(cpu.bus, secure_fault.sfsr, owed.sfsr);
-    if (owed.address) |at| putWord(cpu.bus, secure_fault.sfar, at);
-    if (route.escalated) fault.orInto(cpu.bus, memmap.scb.hfsr, status.Hard.forced.bit());
+    try fault.orInto(cpu.bus, secure_fault.sfsr, owed.sfsr);
+    if (owed.address) |at| try putWord(cpu.bus, secure_fault.sfar, at);
+    if (route.escalated) try fault.orInto(cpu.bus, memmap.scb.hfsr, status.Hard.forced.bit());
     return .{ .number = @intCast(route.number), .priority = route.priority };
 }
 
-/// A bus with no SCS behind it keeps no SFAR, so a refused write is dropped.
-fn putWord(on: bus.Bus, address: u32, value: u32) void {
+/// Write a 32-bit SecureFault register, propagating bus errors.
+fn putWord(on: bus.Bus, address: u32, value: u32) bus.Error!void {
     var bytes: [4]u8 = undefined;
     std.mem.writeInt(u32, &bytes, value, .little);
-    on.write(address, &bytes) catch {};
+    try on.write(address, &bytes);
 }
 
 const test_memmap = chip_root.core.memmap;
@@ -164,4 +164,32 @@ test "a SecureFault that cannot preempt from HardFault is lockup" {
     var cpu = try booted(&ram);
     try test_secure.raise(&cpu, .invep, fixture.code, 0);
     try std.testing.expectError(error.Lockup, test_secure.raise(&cpu, .invep, hard_handler, 0));
+}
+
+const DenySfar = struct {
+    ram: *fixture.Ram,
+
+    fn view(self: *DenySfar) chip_root.core.cpu.bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) chip_root.core.cpu.bus.Error!void {
+        const self: *DenySfar = @ptrCast(@alignCast(ctx));
+        return self.ram.view().read(address, into);
+    }
+
+    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) chip_root.core.cpu.bus.Error!void {
+        const self: *DenySfar = @ptrCast(@alignCast(ctx));
+        if (address == test_sfar) return error.Unmapped;
+        return self.ram.view().write(address, bytes);
+    }
+};
+
+test "a refused SFAR write propagates Unmapped instead of swallowing it" {
+    var ram: fixture.Ram = .{};
+    ram.putWord(test_memmap.scb.shcsr, securefaultena);
+    var deny: DenySfar = .{ .ram = &ram };
+    var cpu = try booted(&ram);
+    cpu.bus = deny.view();
+    try std.testing.expectError(error.Unmapped, test_secure.raise(&cpu, .auviol, fixture.code, 0x1000_0040));
 }

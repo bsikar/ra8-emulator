@@ -165,20 +165,28 @@ pub const Recorder = struct {
         self.log.pending_bytes = 0;
     }
 
-    /// Undoes what a fork that did not complete wrote: the staged bytes go,
-    /// the segment is cut back to `cut_at` (its length when the fork opened
-    /// it), and appends return to `back`. Best effort: the fork's own
-    /// error is the one its caller reports, and bytes left behind name a
-    /// branch no graph holds, which every reader skips.
-    pub fn abandonSegment(self: *Recorder, back: Segment, cut_at: u64) void {
+    /// Undoes what a failed fork wrote: discards staged bytes, truncates the
+    /// segment to `cut_at`, and switches appends back to `back`. Returns the
+    /// first storage error after attempting both cleanup steps.
+    pub fn abandonSegment(self: *Recorder, back: Segment, cut_at: u64) anyerror!void {
         self.discardStaged();
+        var first_err: ?anyerror = null;
         if (self.committed_bytes > cut_at) {
-            self.storage.truncate(self.storage.context, cut_at) catch {};
-            self.history_bytes -|= self.committed_bytes - cut_at;
-            self.committed_bytes = cut_at;
+            if (self.storage.truncate(self.storage.context, cut_at)) |_| {
+                self.history_bytes -|= self.committed_bytes - cut_at;
+                self.committed_bytes = cut_at;
+            } else |err| {
+                std.log.warn("history: abandonSegment truncate failed: {s}", .{@errorName(err)});
+                first_err = err;
+            }
         }
-        if (self.segment.branch != back.branch or self.segment.index != back.index)
-            self.switchSegment(0, back.branch, back.index) catch {};
+        if (self.segment.branch != back.branch or self.segment.index != back.index) {
+            self.switchSegment(0, back.branch, back.index) catch |err| {
+                std.log.warn("history: abandonSegment switchSegment failed: {s}", .{@errorName(err)});
+                first_err = first_err orelse err;
+            };
+        }
+        if (first_err) |err| return err;
     }
 
     /// Records a host-originated mutation that crossed a dispatching
@@ -783,3 +791,69 @@ const Sink = struct {
         return .{ .context = self, .append = append, .flush = flush, .truncate = truncate };
     }
 };
+
+const FailingSink = struct {
+    fail_truncate: bool = false,
+    fail_switch: bool = false,
+    switched_to: ?recorder_mod.Segment = null,
+
+    fn append(_: *anyopaque, _: []const u8) anyerror!void {}
+    fn flush(_: *anyopaque) anyerror!void {}
+
+    fn truncate(context: *anyopaque, _: u64) anyerror!void {
+        const self: *FailingSink = @ptrCast(@alignCast(context));
+        if (self.fail_truncate) return error.TruncateFailed;
+    }
+
+    fn switchSeg(context: *anyopaque, branch: u32, seg: u32) anyerror!u64 {
+        const self: *FailingSink = @ptrCast(@alignCast(context));
+        if (self.fail_switch) return error.SwitchFailed;
+        self.switched_to = .{ .branch = branch, .index = seg };
+        return 12;
+    }
+
+    fn storage(self: *FailingSink) recorder_mod.Storage {
+        return .{
+            .context = self,
+            .append = append,
+            .flush = flush,
+            .truncate = truncate,
+            .switchSegment = switchSeg,
+        };
+    }
+};
+
+test "abandonSegment propagates truncate failure without corrupting counts and still switches" {
+    const gpa = std.testing.allocator;
+    var sink: FailingSink = .{ .fail_truncate = true };
+    var rec = try recorder_mod.Recorder.init(gpa, sink.storage(), .{});
+    defer rec.deinit();
+    rec.segment = .{ .branch = 2, .index = 0 };
+    rec.committed_bytes = 64;
+    rec.history_bytes = 100;
+
+    try std.testing.expectError(error.TruncateFailed, rec.abandonSegment(.{ .branch = 1, .index = 0 }, 16));
+    try std.testing.expectEqual(@as(u64, 100), rec.history_bytes);
+    try std.testing.expectEqual(@as(u32, 1), rec.segment.branch);
+    try std.testing.expectEqual(@as(u64, 12), rec.committed_bytes);
+    try std.testing.expectEqual(@as(?recorder_mod.Segment, .{ .branch = 1, .index = 0 }), sink.switched_to);
+}
+
+test "abandonSegment propagates switchSegment failure" {
+    const gpa = std.testing.allocator;
+    var sink: FailingSink = .{ .fail_switch = true };
+    var rec = try recorder_mod.Recorder.init(gpa, sink.storage(), .{});
+    defer rec.deinit();
+    rec.segment = .{ .branch = 2, .index = 0 };
+    rec.committed_bytes = 64;
+    rec.history_bytes = 100;
+
+    try std.testing.expectError(error.SwitchFailed, rec.abandonSegment(.{ .branch = 1, .index = 0 }, 16));
+    try std.testing.expectEqual(@as(u64, 52), rec.history_bytes);
+    try std.testing.expectEqual(@as(u64, 16), rec.committed_bytes);
+    try std.testing.expectEqual(@as(u32, 2), rec.segment.branch);
+}
+
+test {
+    _ = commit_batch;
+}

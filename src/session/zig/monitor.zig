@@ -16,23 +16,26 @@ const zig_core = @import("core.zig");
 /// Pend DebugMonitor for the event the last instruction raised, if any.
 pub fn take(core: zig_core.ZigCore, machine: *stop_machine.Machine) void {
     while (machine.takeMonitor()) |cause| {
-        pend(core, machine, cause);
+        pend(core, machine, cause) catch |err| {
+            std.log.warn("monitor: failed to pend DebugMonitor ({s}): {s}", .{ @tagName(cause), @errorName(err) });
+        };
     }
 }
 
 /// Set DEMCR.MON_PEND and latch DFSR for `cause` when DEMCR.MON_EN is set.
-pub fn pend(core: zig_core.ZigCore, machine: *stop_machine.Machine, cause: stop_machine.Monitor) void {
-    const demcr = core.readWord(dcb.demcr_address) catch return;
+pub fn pend(core: zig_core.ZigCore, machine: *stop_machine.Machine, cause: stop_machine.Monitor) !void {
+    const demcr = try core.readWord(dcb.demcr_address);
     if (demcr & dcb.demcr_bits.mon_en == 0) return;
-    store(core, dcb.demcr_address, demcr | dcb.demcr_bits.mon_pend);
-    machine.dcb.latch(if (cause == .breakpoint) dcb.dfsr_bits.bkpt else dcb.dfsr_bits.dwttrap);
-    store(core, dcb.dfsr_address, machine.dcb.dfsr);
+    try store(core, dcb.demcr_address, demcr | dcb.demcr_bits.mon_pend);
+    const bit: u32 = if (cause == .breakpoint) dcb.dfsr_bits.bkpt else dcb.dfsr_bits.dwttrap;
+    try store(core, dcb.dfsr_address, machine.dcb.dfsr | bit);
+    machine.dcb.latch(bit);
 }
 
-fn store(core: zig_core.ZigCore, address: u32, word: u32) void {
+fn store(core: zig_core.ZigCore, address: u32, word: u32) !void {
     var bytes: [4]u8 = undefined;
     std.mem.writeInt(u32, &bytes, word, .little);
-    core.write(address, &bytes) catch {};
+    try core.write(address, &bytes);
 }
 
 const test_self = @This();
@@ -48,6 +51,7 @@ const test_dcb = test_ra8_chip.periph.dcb;
 const Rig = struct {
     demcr: u32 = 0,
     dfsr: u32 = 0,
+    fail_write_address: ?u32 = null,
     cpu: Cpu = undefined,
 
     fn core(self: *Rig) test_ZigCore {
@@ -69,6 +73,7 @@ const Rig = struct {
 
     fn write(ctx: *anyopaque, address: u32, from: []const u8) bus.Error!void {
         const self: *Rig = @ptrCast(@alignCast(ctx));
+        if (self.fail_write_address) |bad| if (address == bad) return bus.Error.Unmapped;
         if (from.len != 4) return bus.Error.Unmapped;
         (try self.word(address)).* = std.mem.readInt(u32, from[0..4], .little);
     }
@@ -77,7 +82,7 @@ const Rig = struct {
 test "a breakpoint event with MON_EN set pends DebugMonitor and latches DFSR.BKPT" {
     var rig: Rig = .{ .demcr = test_dcb.demcr_bits.mon_en };
     var machine: test_Machine = .{ .halting = false };
-    zig_monitor.pend(rig.core(), &machine, .breakpoint);
+    try zig_monitor.pend(rig.core(), &machine, .breakpoint);
     try std.testing.expectEqual(test_dcb.demcr_bits.mon_en | test_dcb.demcr_bits.mon_pend, rig.demcr);
     try std.testing.expect(rig.dfsr & test_dcb.dfsr_bits.bkpt != 0);
     try std.testing.expectEqual(machine.dcb.dfsr, rig.dfsr);
@@ -86,7 +91,7 @@ test "a breakpoint event with MON_EN set pends DebugMonitor and latches DFSR.BKP
 test "a watchpoint event with MON_EN set latches DFSR.DWTTRAP" {
     var rig: Rig = .{ .demcr = test_dcb.demcr_bits.mon_en };
     var machine: test_Machine = .{ .halting = false };
-    zig_monitor.pend(rig.core(), &machine, .watchpoint);
+    try zig_monitor.pend(rig.core(), &machine, .watchpoint);
     try std.testing.expect(rig.demcr & test_dcb.demcr_bits.mon_pend != 0);
     try std.testing.expect(rig.dfsr & test_dcb.dfsr_bits.dwttrap != 0);
     try std.testing.expect(rig.dfsr & test_dcb.dfsr_bits.bkpt == 0);
@@ -95,9 +100,22 @@ test "a watchpoint event with MON_EN set latches DFSR.DWTTRAP" {
 test "with MON_EN clear the event is dropped" {
     var rig: Rig = .{};
     var machine: test_Machine = .{ .halting = false };
-    zig_monitor.pend(rig.core(), &machine, .breakpoint);
+    try zig_monitor.pend(rig.core(), &machine, .breakpoint);
     try std.testing.expectEqual(@as(u32, 0), rig.demcr);
     try std.testing.expectEqual(@as(u32, 0), rig.dfsr);
+}
+
+test "pend propagates DEMCR and DFSR write errors without desyncing local DFSR" {
+    var rig: Rig = .{ .demcr = test_dcb.demcr_bits.mon_en, .fail_write_address = test_dcb.demcr_address };
+    var machine: test_Machine = .{ .halting = false };
+    try std.testing.expectError(bus.Error.Unmapped, zig_monitor.pend(rig.core(), &machine, .breakpoint));
+    try std.testing.expectEqual(@as(u32, 0), machine.dcb.dfsr);
+    try std.testing.expectEqual(@as(u32, 0), rig.dfsr);
+
+    rig.fail_write_address = test_dcb.dfsr_address;
+    try std.testing.expectError(bus.Error.Unmapped, zig_monitor.pend(rig.core(), &machine, .watchpoint));
+    try std.testing.expect(rig.demcr & test_dcb.demcr_bits.mon_pend != 0);
+    try std.testing.expectEqual(@as(u32, 0), machine.dcb.dfsr);
 }
 
 test "take pends only when the machine holds an event, and only once" {

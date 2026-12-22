@@ -52,7 +52,7 @@ pub fn parked(cpu: *Cpu) bool {
 /// The width the next stretch gets. `normal` is what the run would use
 /// otherwise; `edges` are cycles until each known next event.
 pub fn width(normal: u32, asleep: bool, edges: []const u64) u32 {
-    if (!asleep) return normal;
+    if (!asleep or normal == 0) return normal;
     var nearest: u64 = 0;
     for (edges) |edge| {
         if (edge == 0) continue;
@@ -62,9 +62,10 @@ pub fn width(normal: u32, asleep: bool, edges: []const u64) u32 {
     // Whole stretches only: the boundary lands where an unskipped run's
     // would, the first one at or after the edge, so skipping changes speed
     // and nothing else.
-    const most = std.math.maxInt(u32) / normal;
-    const stretches = @min(std.math.divCeil(u64, nearest, normal) catch unreachable, most);
-    return @intCast(stretches * normal);
+    const step: u64 = normal;
+    const most: u64 = std.math.maxInt(u32) / step;
+    const stretches = @min((nearest - 1) / step + 1, most);
+    return @intCast(stretches * step);
 }
 
 const sleep_pace = @This();
@@ -114,6 +115,17 @@ test "an edge past the counter's reach stops at the largest stretch" {
 test "an edge between boundaries rounds up to the next whole stretch" {
     try std.testing.expectEqual(@as(u32, 300_000), sleep_pace.width(50_000, true, &.{260_000}));
     try std.testing.expectEqual(@as(u32, 250_000), sleep_pace.width(50_000, true, &.{250_000}));
+}
+
+test "a zero normal width returns zero without dividing by zero" {
+    try std.testing.expectEqual(@as(u32, 0), sleep_pace.width(0, true, &.{1_000_000}));
+    try std.testing.expectEqual(@as(u32, 0), sleep_pace.width(0, false, &.{1_000_000}));
+    try std.testing.expectEqual(@as(u32, 0), sleep_pace.width(0, true, &.{}));
+}
+
+test "a max u64 edge saturates to the largest whole stretch" {
+    try std.testing.expectEqual(std.math.maxInt(u32), sleep_pace.width(1, true, &.{std.math.maxInt(u64)}));
+    try std.testing.expectEqual(@as(u32, 4_294_950_000), sleep_pace.width(50_000, true, &.{std.math.maxInt(u64)}));
 }
 
 test "a core in wfi with nothing pending is still" {

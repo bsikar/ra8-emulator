@@ -481,7 +481,7 @@ test "a program into the unmapped Extra-MRAM gap is rejected with ILGLERR and CM
     var unit = mram.Mram.init(std.testing.allocator);
     defer unit.deinit();
 
-    for ([_]u32{ 0x02E0_7700, 0x02E0_7840, 0x02E0_9600, 0x02E1_76F0, 0x02E1_7800 }) |addr| {
+    for ([_]u32{ 0x02E0_7700, 0x02E0_7840, 0x02E0_9600, 0x02E1_76F0, 0x02E1_7800, 0x02E1_7940 }) |addr| {
         programAt(&unit, addr, &[_]u16{0xFFFF});
         try std.testing.expect(unit.locked);
         try std.testing.expect(unit.read(test_address(mram.regs.off_mstatr), 4) & mram.field.ilglerr != 0);
@@ -489,7 +489,7 @@ test "a program into the unmapped Extra-MRAM gap is rejected with ILGLERR and CM
         unit.commandWrite(1, test_maci.opcode.status_clear);
         try std.testing.expect(!unit.locked);
     }
-    try std.testing.expectEqual(@as(u32, 5), unit.illegal);
+    try std.testing.expectEqual(@as(u32, 6), unit.illegal);
     try std.testing.expectEqual(@as(u32, 0), unit.programs);
 }
 

@@ -108,6 +108,13 @@ pub const Block = struct {
     writeFn: *const fn (context: *anyopaque, address: u32, width: u3, value: u32) void,
     repeatFn: ?*const fn (context: *anyopaque, address: u32, width: u3, times: u64) bool = null,
     peekFn: ?*const fn (context: *anyopaque, address: u32, width: u3) u32 = null,
+    /// Optional policy hook checked after `readFn`/`writeFn` runs. Returning
+    /// `true` causes `tryRead`/`tryWrite` to report the access as faulted
+    /// (`null`/`false`) so callers raise a precise BusFault.
+    faultFn: ?*const fn (context: *anyopaque) bool = null,
+    /// True for reserved unmodelled apertures (e.g. RSIP-E50D) that capture
+    /// telemetry instead of allocating shadow cells, excluded from `modelled`.
+    unmodelled: bool = false,
 
     pub fn end(self: Block) u64 {
         return @as(u64, self.base) + self.size;
@@ -145,6 +152,8 @@ pub const Bus = struct {
     counters: Counters = .{},
     windows: []const MmioWindow = &default_windows,
     unknown: UnknownPolicy = .shadow_alternating,
+    unmodelled_faults: u64 = 0,
+    last_unmodelled_fault: ?u32 = null,
     gate: ?Gate = null,
     nonsecure: bool = false,
     issuer: Issuer = .cpu0,
@@ -280,20 +289,27 @@ pub const Bus = struct {
         self.counters.reads += 1;
         self.nonsecure = hit.nonsecure;
         const block = self.blockFor(hit.canonical);
-        if (block == null and self.unknown == .fault) return null;
+        if (block == null and self.unknown == .fault) {
+            self.noteUnmodelledFault(hit.canonical);
+            return null;
+        }
         if (self.gate) |gate| {
             if (gate.drops(hit.canonical, .read)) return 0;
         }
-        if (block) |present| {
-            self.counters.modelled += 1;
-            return present.readFn(present.context, hit.canonical, width);
-        }
+        if (block) |present| return self.readBlock(present, hit.canonical, width);
         const entry = self.cells.getOrPut(hit.canonical) catch return 0;
         if (!entry.found_existing) entry.value_ptr.* = .{};
         const cell = entry.value_ptr;
         if (cell.written) return mask(cell.value, width);
         cell.reads += 1;
         return if (cell.reads % 2 == 0) mask(0xFFFF_FFFF, width) else 0;
+    }
+
+    fn readBlock(self: *Bus, present: *const Block, canonical: u32, width: u3) ?u32 {
+        if (!present.unmodelled) self.counters.modelled += 1;
+        const value = present.readFn(present.context, canonical, width);
+        if (present.faultFn) |fault| if (fault(present.context)) return null;
+        return value;
     }
 
     pub fn read(self: *Bus, address: u32, width: u3) u32 {
@@ -330,13 +346,17 @@ pub const Bus = struct {
         self.counters.writes += 1;
         self.nonsecure = hit.nonsecure;
         const block = self.blockFor(hit.canonical);
-        if (block == null and self.unknown == .fault) return false;
+        if (block == null and self.unknown == .fault) {
+            self.noteUnmodelledFault(hit.canonical);
+            return false;
+        }
         if (self.gate) |gate| {
             if (gate.drops(hit.canonical, .write)) return true;
         }
         if (block) |present| {
-            self.counters.modelled += 1;
+            if (!present.unmodelled) self.counters.modelled += 1;
             present.writeFn(present.context, hit.canonical, width, value);
+            if (present.faultFn) |fault| if (fault(present.context)) return false;
             return true;
         }
         const entry = self.cells.getOrPut(hit.canonical) catch return true;
@@ -348,6 +368,11 @@ pub const Bus = struct {
 
     pub fn write(self: *Bus, address: u32, width: u3, value: u32) void {
         _ = self.tryWrite(address, width, value);
+    }
+
+    fn noteUnmodelledFault(self: *Bus, address: u32) void {
+        self.unmodelled_faults +%= 1;
+        self.last_unmodelled_fault = address;
     }
 
     pub fn unmodelledAddresses(self: *const Bus) usize {
@@ -580,6 +605,9 @@ test "fault unknown policy faults unmapped gated addresses before the module-sto
     try std.testing.expectEqual(@as(?u32, null), bus.tryRead(test_base + 0x2000, 4));
     try std.testing.expectEqual(@as(?u32, null), bus.peek(test_base + 0x2000, 4));
     try std.testing.expect(!bus.tryWrite(test_base + 0x2000, 4, 1));
+    try std.testing.expectEqual(@as(u64, 2), bus.unmodelled_faults);
+    try std.testing.expectEqual(@as(?u32, test_base + 0x2000), bus.last_unmodelled_fault);
+    try std.testing.expectEqual(@as(usize, 0), bus.unmodelledAddresses());
 }
 
 const mod = @This();
