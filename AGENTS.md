@@ -29,7 +29,6 @@ ra8_gdb         src/interfaces/gdb/     ra8_session, ra8_chip, ra8_host
 ra8_dap         src/interfaces/dap/     ra8_session
 ra8_usbip       src/interfaces/usbip/   ra8_board, ra8_chip, ra8_host
 cli_app         src/interfaces/cli/     every library and ra8_rpc_wire
-Angular PWA     src/interfaces/gui/     browser client of WebSocket RPC; no Zig module
 tests/          one test file per source file, on the mirrored path
 ```
 
@@ -40,9 +39,7 @@ own directory. The run policy (pacing, speed, soak) is `src/session/run/` and th
 image loader is `src/board/image/`.
 
 The CLI executable's entry file is `src/interfaces/cli/main.zig`
-(ra8_emulator), which imports `cli_app` and `ra8_host`. The Angular PWA
-workspace is `src/interfaces/gui/`, with the shared TypeScript SDK under
-`client/`. The PWA reads and changes the machine through WebSocket RPC.
+(ra8_emulator), which imports `cli_app` and `ra8_host`.
 There is no native GUI executable, SDL module, or Zig GUI test suite.
 
 Nothing below the applications opens host files or devices. A component that

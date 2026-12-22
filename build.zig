@@ -27,7 +27,6 @@
 //!    src/interfaces/usbip/    ra8_usbip        the USB/IP bridge
 //!    src/interfaces/dap/      ra8_dap          the Debug Adapter Protocol server
 //!    src/interfaces/cli/      cli_app          ra8_emulator
-//!    src/interfaces/gui/                       TypeScript web client
 //!
 //! src/root.zig re-exports libraries. Single-module unit tests live inline at
 //! the bottom of their matching src/ file and run via per-library `b.addTest`

@@ -2,7 +2,6 @@
 //!
 //! Opcodes, topics, register IDs, and payload layouts match
 //! `src/interfaces/rpc/session/{method,register,rpc,lifecycle,cores_wire,metrics_wire}.zig`
-//! and `src/interfaces/gui/client/src/wire/{types,session,registers,session-events}.ts`
 //! byte-for-byte over the shared `ra8_rpc_wire` framing protocol (`RA8R`, v1).
 const std = @import("std");
 
@@ -18,7 +17,7 @@ pub const protocol_version: u16 = 1;
 /// - bit 23: session lifecycle (session_status, session_configure, session_close)
 pub const capabilities: u32 = 0x0088_2105;
 
-/// Bounded per-frame body cap for WASM linear memory (matches PWA 64 KiB upload chunks).
+/// Bounded per-frame body cap for WASM linear memory (64 KiB upload chunks).
 pub const max_body: usize = 65_536 + 256;
 pub const max_chunk_bytes: usize = 65_536;
 pub const max_memory_bytes: usize = 65_536;
