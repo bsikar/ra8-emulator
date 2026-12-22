@@ -16,21 +16,9 @@ pub const Opcode = enum(u4) {
     }
 };
 
-/// Maximum server header size in bytes: 1 (fin/opcode) + 1 (len byte) + 8 (ext len) = 10.
-pub const max_server_header_bytes: usize = 10;
-
-/// Maximum client header size in bytes: 10 + 4 (mask key) = 14.
-pub const max_client_header_bytes: usize = 14;
-
 /// Standard WebSocket Close Status Codes (RFC 6455 §7.4.1).
 pub const CloseCode = struct {
     pub const normal_closure: u16 = 1000;
-    pub const going_away: u16 = 1001;
-    pub const protocol_error: u16 = 1002;
-    pub const unsupported_data: u16 = 1003;
-    pub const policy_violation: u16 = 1008;
-    pub const message_too_big: u16 = 1009;
-    pub const internal_error: u16 = 1011;
 };
 
 /// Frame parsing error set.
@@ -61,6 +49,33 @@ pub const Header = struct {
     frame_len: usize,
 };
 
+fn decodeOpcode(opcode_val: u8) Error!Opcode {
+    return switch (opcode_val) {
+        0x00 => .continuation,
+        0x01 => .text,
+        0x02 => .binary,
+        0x08 => .close,
+        0x09 => .ping,
+        0x0A => .pong,
+        else => error.InvalidOpcode,
+    };
+}
+
+const PayloadExtent = struct { payload_len: usize, ext_end: usize };
+
+fn decodePayloadLen(bytes: []const u8, len_code: u8) Error!PayloadExtent {
+    if (len_code < 126) return .{ .payload_len = len_code, .ext_end = 2 };
+    if (len_code == 126) {
+        const ext = std.mem.readInt(u16, bytes[2..4], .big);
+        if (ext < 126) return error.NonMinimalEncoding;
+        return .{ .payload_len = ext, .ext_end = 4 };
+    }
+    const ext = std.mem.readInt(u64, bytes[2..10], .big);
+    if (ext <= 0xFFFF) return error.NonMinimalEncoding;
+    if ((ext & (@as(u64, 1) << 63)) != 0 or ext > std.math.maxInt(usize)) return error.PayloadTooLarge;
+    return .{ .payload_len = @intCast(ext), .ext_end = 10 };
+}
+
 /// Parses a frame header from `bytes`. Returns null if incomplete.
 pub fn parseHeader(bytes: []const u8) Error!?Header {
     if (bytes.len < 2) return null;
@@ -70,75 +85,37 @@ pub fn parseHeader(bytes: []const u8) Error!?Header {
     const rsv: u3 = @truncate((b0 >> 4) & 0x07);
     if (rsv != 0) return error.ReservedBitsSet;
 
-    const opcode_val = b0 & 0x0F;
-    const opcode: Opcode = switch (opcode_val) {
-        0x00 => .continuation,
-        0x01 => .text,
-        0x02 => .binary,
-        0x08 => .close,
-        0x09 => .ping,
-        0x0A => .pong,
-        else => return error.InvalidOpcode,
-    };
-
+    const opcode = try decodeOpcode(b0 & 0x0F);
     if (opcode.isControl() and !fin) return error.FragmentedControlFrame;
 
     const b1 = bytes[1];
     const masked = (b1 & 0x80) != 0;
     const len_code = b1 & 0x7F;
-
-    var header_len: usize = 2;
-    if (len_code == 126) {
-        header_len += 2;
-    } else if (len_code == 127) {
-        header_len += 8;
-    }
-    if (masked) header_len += 4;
-
+    const ext_bytes: usize = if (len_code == 126) 2 else if (len_code == 127) 8 else 0;
+    const header_len: usize = 2 + ext_bytes + @as(usize, if (masked) 4 else 0);
     if (bytes.len < header_len) return null;
 
-    var payload_len: usize = 0;
-    var ext_offset: usize = 2;
-    if (len_code < 126) {
-        payload_len = len_code;
-    } else if (len_code == 126) {
-        const ext = std.mem.readInt(u16, bytes[ext_offset..][0..2], .big);
-        if (ext < 126) return error.NonMinimalEncoding;
-        payload_len = ext;
-        ext_offset += 2;
-    } else {
-        const ext = std.mem.readInt(u64, bytes[ext_offset..][0..8], .big);
-        if (ext <= 0xFFFF) return error.NonMinimalEncoding;
-        if ((ext & (@as(u64, 1) << 63)) != 0) return error.PayloadTooLarge;
-        if (ext > std.math.maxInt(usize)) return error.PayloadTooLarge;
-        payload_len = @intCast(ext);
-        ext_offset += 8;
-    }
-
-    if (opcode.isControl() and payload_len > 125) return error.ControlFrameTooLarge;
+    const extent = try decodePayloadLen(bytes, len_code);
+    if (opcode.isControl() and extent.payload_len > 125) return error.ControlFrameTooLarge;
 
     var mask_key = [_]u8{ 0, 0, 0, 0 };
-    if (masked) {
-        @memcpy(&mask_key, bytes[ext_offset..][0..4]);
-    }
-
-    const frame_len = header_len + payload_len;
+    if (masked) @memcpy(&mask_key, bytes[extent.ext_end..][0..4]);
 
     return Header{
         .fin = fin,
         .rsv = rsv,
         .opcode = opcode,
         .masked = masked,
-        .payload_len = payload_len,
+        .payload_len = extent.payload_len,
         .mask = mask_key,
         .mask_key = mask_key,
         .header_len = header_len,
-        .frame_len = frame_len,
+        .frame_len = header_len + extent.payload_len,
     };
 }
 
 /// Parses a client frame header and enforces that client frames are masked.
-pub fn parseClientHeader(bytes: []const u8) Error!?Header {
+fn parseClientHeader(bytes: []const u8) Error!?Header {
     const hdr = (try parseHeader(bytes)) orelse return null;
     if (!hdr.masked) return error.UnmaskedClientFrame;
     return hdr;
@@ -176,7 +153,7 @@ pub fn encodeServerHeader(out: []u8, opcode: Opcode, payload_len: usize) []const
 }
 
 /// Formats a complete unmasked binary server frame (opcode 0x02) into `out`.
-pub fn encodeServerBinary(payload: []const u8, out: []u8) Error!usize {
+fn encodeServerBinary(payload: []const u8, out: []u8) Error!usize {
     if (out.len < 2 + payload.len) return error.BufferTooSmall;
     var hdr_buf: [10]u8 = undefined;
     const hdr = encodeServerHeader(&hdr_buf, .binary, payload.len);
@@ -187,7 +164,7 @@ pub fn encodeServerBinary(payload: []const u8, out: []u8) Error!usize {
 }
 
 /// Formats an unmasked Pong response frame (opcode 0x0A) into `out`.
-pub fn encodePong(payload: []const u8, out: []u8) Error!usize {
+fn encodePong(payload: []const u8, out: []u8) Error!usize {
     if (payload.len > 125) return error.ControlFrameTooLarge;
     if (out.len < 2 + payload.len) return error.BufferTooSmall;
     out[0] = 0x8A;
@@ -197,7 +174,7 @@ pub fn encodePong(payload: []const u8, out: []u8) Error!usize {
 }
 
 /// Formats an unmasked Close frame (opcode 0x08) with optional reason into `out`.
-pub fn encodeClose(code: u16, reason: []const u8, out: []u8) Error!usize {
+fn encodeClose(code: u16, reason: []const u8, out: []u8) Error!usize {
     const payload_len = 2 + reason.len;
     if (payload_len > 125) return error.ControlFrameTooLarge;
     if (out.len < 2 + payload_len) return error.BufferTooSmall;

@@ -18,7 +18,9 @@ pub const Points = struct {
 
     pub fn deinit(self: *Points, allocator: std.mem.Allocator, live: ?*session.api.Session) void {
         for (self.entries.items) |entry| {
-            if (live) |s| s.clearBreakpoint(entry.core, entry.id) catch {};
+            if (live) |s| s.clearBreakpoint(entry.core, entry.id) catch |err| {
+                std.log.warn("dap: clearBreakpoint failed: {s}", .{@errorName(err)});
+            };
             allocator.free(entry.source);
         }
         self.entries.deinit(allocator);

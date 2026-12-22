@@ -20,19 +20,7 @@ pub fn init(
 ) !void {
     const store = if (bind_inst) |b| history_storage.Store.from(&b.session) else null;
     const ram_val = try history_resources.ramBudget(if (history_opts) |o| o.ram_budget else null);
-    const disk_val = if (bind_inst) |b|
-        (if (b.disk) |d|
-            d.cap
-        else
-            (if (history_opts) |o|
-                o.budget orelse 0
-            else
-                0))
-    else
-        (if (history_opts) |o|
-            o.budget orelse 0
-        else
-            0);
+    const disk_val = resolveDiskBudget(bind_inst, history_opts);
     const state_file: *harness.files.StateFile = @ptrCast(@alignCast(self.owner.stateFiles().context));
     const grid_ptr = &state_file.files.edge.saved;
     const cpu_store = self.owner.guest().store;
@@ -50,7 +38,17 @@ pub fn init(
         clock,
     );
     if (self.nav) |n| self.frames.?.bindNav(n);
-    if (history_opts) |opts| if (opts.frame_hz) |hz| {
-        self.frames.?.setIntervalNs(if (hz == 0) 0 else @divTrunc(std.time.ns_per_s, hz));
-    };
+    applyFrameRate(self.frames.?, history_opts);
+}
+
+fn resolveDiskBudget(bind_inst: ?*history_bind.Bind, history_opts: ?served_setup.HistoryOpts) u64 {
+    if (bind_inst) |b| if (b.disk) |d| return d.cap;
+    const opts = history_opts orelse return 0;
+    return opts.budget orelse 0;
+}
+
+fn applyFrameRate(frames: *frame_pipeline.FramePipeline, history_opts: ?served_setup.HistoryOpts) void {
+    const opts = history_opts orelse return;
+    const hz = opts.frame_hz orelse return;
+    frames.setIntervalNs(if (hz == 0) 0 else @divTrunc(std.time.ns_per_s, hz));
 }

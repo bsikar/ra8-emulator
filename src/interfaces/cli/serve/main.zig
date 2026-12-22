@@ -57,7 +57,8 @@ pub const usage =
     "captures every change; default 60)\n" ++
     "       --ram-budget BYTES caps the RAM-only history's share (with --history " ++
     "off; minimum 128 MiB)\n" ++
-    "       --camera-source KIND[:ARG] and --allow-webcam select camera; --auth-token TOKEN sets bearer auth\n";
+    "       --camera-source KIND[:ARG] and --allow-webcam select camera; " ++
+    "--token/--auth-token TOKEN sets bearer auth (required on non-loopback --listen)\n";
 
 const Where = flag_parser.Where;
 const Asked = struct {
@@ -170,6 +171,23 @@ fn consistent(asked: Asked) bool {
 }
 
 /// Each paired app's display name and module ELF, as the session places them.
+/// Verify bearer auth is configured whenever `--listen` binds non-loopback (RA8EMU-1496).
+pub fn requireAuthToken(where: Where, auth_token: ?[]const u8) error{AuthTokenRequired}!void {
+    if (where == .listen) try listen.requireAuth(where.listen, auth_token);
+}
+
+fn parseAndCheckAuth(argv: []const []const u8) ?Asked {
+    const asked = parse(argv) orelse {
+        std.debug.print("{s}", .{usage});
+        return null;
+    };
+    requireAuthToken(asked.where, asked.auth_token) catch {
+        std.debug.print("serve: non-loopback --listen requires bearer authentication; pass --token TOKEN\n", .{});
+        return null;
+    };
+    return asked;
+}
+
 /// Serve `argv` (`ra8_emulator serve ...`) and return the exit code.
 pub fn run(
     allocator: std.mem.Allocator,
@@ -177,10 +195,7 @@ pub fn run(
     env: *const std.process.Environ.Map,
     argv: []const []const u8,
 ) !u8 {
-    const asked = parse(argv) orelse {
-        std.debug.print("{s}", .{usage});
-        return 2;
-    };
+    const asked = parseAndCheckAuth(argv) orelse return 2;
     if (usesService(asked)) {
         return service_run.run(allocator, io, env, asked, historyOptions(asked), attachRuntime);
     }
@@ -260,25 +275,14 @@ fn bindInventory(
 }
 
 fn openWorkbench(
-    workbench: *Workbench,
-    allocator: std.mem.Allocator,
+    wb: *Workbench,
+    gpa: std.mem.Allocator,
     io: std.Io,
     env: *const std.process.Environ.Map,
-    asked: Asked,
+    a: Asked,
 ) bool {
-    const allow_registry = switch (asked.where) {
-        .stdio => true,
-        .listen => |spec| listen.allowsState(spec, asked.allow_state_files),
-    };
-    workbench.openManaged(
-        allocator,
-        io,
-        env,
-        asked.workspace,
-        asked.build_zig,
-        asked.build_toolchain_cache,
-        allow_registry,
-    ) catch |err| {
+    const allow = if (a.where == .listen) listen.allowsState(a.where.listen, a.allow_state_files) else true;
+    wb.openManaged(gpa, io, env, a.workspace, a.build_zig, a.build_toolchain_cache, allow) catch |err| {
         std.debug.print("serve: cannot open workbench: {s}\n", .{@errorName(err)});
         return false;
     };
@@ -323,7 +327,7 @@ fn serveWithDiscovery(
     else
         null;
     defer if (hosted) |*listener| listener.deinit();
-    try answer(io, asked.where, setup, service, if (hosted) |*listener| listener else null);
+    try answer(io, asked, setup, service, if (hosted) |*listener| listener else null);
 }
 
 fn attachDevices(setup: *served_setup.Served, asked: Asked, allocator: std.mem.Allocator, io: std.Io) bool {
@@ -379,21 +383,14 @@ fn historyOptions(asked: Asked) ?served_setup.HistoryOpts {
         null;
 }
 
-fn answer(
-    io: std.Io,
-    where: Where,
-    setup: *served_setup.Served,
-    service: ?*artifact_service.Service,
-    listener: ?*Listener,
-) !void {
-    const buffers: loop.Buffers = .{ .rx = setup.rx, .tx = setup.tx, .listener = listener };
-    const context = &setup.context;
-    return if (service) |owner| switch (where) {
+fn answer(io: std.Io, asked: Asked, setup: *served_setup.Served, svc: ?*artifact_service.Service, l: ?*Listener) !void {
+    const buffers: loop.Buffers = .{ .rx = setup.rx, .tx = setup.tx, .listener = l };
+    return if (svc) |owner| switch (asked.where) {
         .stdio => loop.answerStdioManaged(io, owner),
-        .listen => |spec| listen.serveManaged(io, spec, owner),
-    } else switch (where) {
-        .stdio => loop.answerStdio(io, context, buffers),
-        .listen => |spec| listen.serve(io, spec, context, buffers),
+        .listen => |spec| listen.serveManaged(io, spec, owner, asked.auth_token),
+    } else switch (asked.where) {
+        .stdio => loop.answerStdio(io, &setup.context, buffers),
+        .listen => |spec| listen.serve(io, spec, &setup.context, buffers, asked.auth_token),
     };
 }
 
@@ -780,6 +777,35 @@ test "isLoopback separates loopback from the world (RA8EMU-1175)" {
     try std.testing.expect(listen.isLoopback(try std.Io.net.IpAddress.parse("::1", 0)));
     try std.testing.expect(!listen.isLoopback(try std.Io.net.IpAddress.parse("0.0.0.0", 0)));
     try std.testing.expect(!listen.isLoopback(try std.Io.net.IpAddress.parse("192.168.1.4", 0)));
+}
+
+test "non-loopback --listen fails closed without --token or --auth-token (RA8EMU-1496)" {
+    const no_tok = parse(&.{ "ra8", "serve", "--listen", "tcp:0.0.0.0:7000" }).?;
+    try std.testing.expectError(error.AuthTokenRequired, requireAuthToken(no_tok.where, no_tok.auth_token));
+    try std.testing.expectError(error.AuthTokenRequired, requireAuthToken(no_tok.where, ""));
+
+    const lan = parse(&.{ "ra8", "serve", "--listen", "tcp:192.168.1.4:7000" }).?;
+    try std.testing.expectError(error.AuthTokenRequired, requireAuthToken(lan.where, lan.auth_token));
+
+    const with_token = parse(&.{ "ra8", "serve", "--listen", "tcp:0.0.0.0:7000", "--token", "s3cr3t" }).?;
+    try std.testing.expectEqualStrings("s3cr3t", with_token.auth_token.?);
+    try requireAuthToken(with_token.where, with_token.auth_token);
+
+    const loopback = parse(&.{ "ra8", "serve", "--listen", "tcp:127.0.0.1:7000" }).?;
+    try requireAuthToken(loopback.where, loopback.auth_token);
+
+    const unix_spec = parse(&.{ "ra8", "serve", "--listen", "unix:/tmp/ra8.sock" }).?;
+    try requireAuthToken(unix_spec.where, unix_spec.auth_token);
+
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    const rc = try run(
+        std.testing.allocator,
+        std.testing.io,
+        &env,
+        &.{ "ra8", "serve", "--listen", "tcp:0.0.0.0:7000" },
+    );
+    try std.testing.expectEqual(@as(u8, 2), rc);
 }
 
 test "--reopen names a kept session in the --history root and nothing else" {

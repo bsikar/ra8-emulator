@@ -23,46 +23,37 @@ const zig_main = @import("zig/main.zig");
 
 /// Returns a refusal message when `options` mixes incompatible raw-board
 /// flags or invalid Session-history flags, or null when valid.
-pub fn validate(options: cli.Options) ?[]const u8 {
-    if (options.history.kept and options.history.root == null) {
-        return "--kept requires --history DIR";
-    }
-    if (options.history.budget != null and options.history.root == null) {
-        return "--history-budget requires --history DIR";
-    }
-    if (options.history.ram_budget != null and options.history.root != null) {
+fn validateHistoryFlags(o: cli.Options) ?[]const u8 {
+    if (o.history.kept and o.history.root == null) return "--kept requires --history DIR";
+    if (o.history.budget != null and o.history.root == null) return "--history-budget requires --history DIR";
+    if (o.history.ram_budget != null and o.history.root != null) {
         return "--ram-budget requires RAM-only history (--history off or default)";
     }
-    if (options.history.checkpoint_every) |every| {
-        if (every == 0) return "--checkpoint-every must be at least 1";
-    }
-    if (options.part_set and options.part != .ra8p1) {
+    if (o.history.checkpoint_every) |every| if (every == 0) return "--checkpoint-every must be at least 1";
+    if (o.part_set and o.part != .ra8p1) {
         return "Session history models ra8p1 only; omit --part ra8d2 or pass --part ra8p1";
     }
-    if (options.state.save != null or options.state.load != null or options.state.at != null) {
+    return null;
+}
+
+pub fn validate(o: cli.Options) ?[]const u8 {
+    if (validateHistoryFlags(o)) |msg| return msg;
+    if (o.state.save != null or o.state.load != null or o.state.at != null) {
         return "--save-state/--load-state/--snapshot-at/--restore cannot combine with Session " ++
-            "history; use --history " ++
-            "DIR";
+            "history; use --history DIR";
     }
-    if (options.net_tape != null) {
+    if (o.net_tape != null) {
         return "--net-record/--net-replay cannot combine with Session history; Session records C6 traffic directly";
     }
-    if (options.sd_path != null or
-        options.sd_new != null or
-        options.sd_size_mb != null or
-        options.trace_sd or
-        options.dump_sd != null)
-    {
+    if (o.sd_path != null or o.sd_new != null or o.sd_size_mb != null or o.trace_sd or o.dump_sd != null) {
         return "SPI --sd flags are not recorded by Session history; use --sd-image or --sd-dir";
     }
-    if (options.sdhi.writable) {
-        return "--sd-writable cannot combine with Session history; startup SDHI media is immutable";
-    }
-    if (options.ns_path != null) return "--ns cannot combine with Session history";
-    if (options.usb_disk != null or options.usb_loop) {
+    if (o.sdhi.writable) return "--sd-writable cannot combine with Session history; startup SDHI media is immutable";
+    if (o.ns_path != null) return "--ns cannot combine with Session history";
+    if (o.usb_disk != null or o.usb_loop) {
         return "--usb-disk/--usb-loop cannot combine with Session history; use --usbip PORT";
     }
-    return validateRawOnly(options);
+    return validateRawOnly(o);
 }
 
 fn validateRawOnly(options: cli.Options) ?[]const u8 {
@@ -195,42 +186,60 @@ pub fn openSession(
 pub fn driveSession(setup: *served_setup.Served, sink: *ConsoleSink, options: cli.Options) !session_api.Ended {
     const session = setup.owner.session();
     const bp = break_sym.resolve(setup.owner.image(), options.break_place, options.break_arrival);
-    const bp_id = if (bp) |point| try session.setBreakpoint(
-        .cpu0,
-        .{ .address = @intCast(point.watchedAddress()) },
-    ) else null;
-    defer if (bp_id) |id| session.clearBreakpoint(.cpu0, id) catch {};
+    const bp_id = if (bp) |p| try session.setBreakpoint(.cpu0, .{ .address = @intCast(p.watchedAddress()) }) else null;
+    defer if (bp_id) |id| session.clearBreakpoint(.cpu0, id) catch |err| {
+        std.log.warn("session_run: clearBreakpoint failed: {s}", .{@errorName(err)});
+    };
+    const target_ns: ?u64 = if (options.ms) |ms| std.math.mul(u64, ms, 1_000_000) catch std.math.maxInt(u64) else null;
+    const last = try runBudgetLoop(setup, session, sink, options, target_ns);
+    try setup.flushHistory();
+    return last;
+}
 
-    const total_budget: u64 = @intCast(options.budgetFor(false));
-    const target_ns: ?u64 = if (options.ms) |ms|
-        std.math.mul(u64, ms, std.time.ns_per_ms) catch std.math.maxInt(u64)
-    else
-        null;
-    var remaining = total_budget;
+fn shouldStopEarly(session: *session_api.Session, sink: *ConsoleSink, target_ns: ?u64) !bool {
+    if (sink.tap.waiting()) |wait| if (wait.met()) return true;
+    if (target_ns) |limit_ns| if ((try session.now()) >= limit_ns) return true;
+    return false;
+}
+
+fn runOneSlice(
+    setup: *served_setup.Served,
+    s: *session_api.Session,
+    sink: *ConsoleSink,
+    rem: *u64,
+    lim: ?u64,
+) !session_api.Ended {
+    try s.setRunBudget(.cpu0, if (sink.tap.waiting() != null or lim != null) @min(rem.*, 50_000) else rem.*);
+    const start_inst = setup.owner.primaryCpu().retired;
+    const ended = try s.run(.cpu0, if (!s.live.started) .run else .cont);
+    const retired = setup.owner.primaryCpu().retired -| start_inst;
+    rem.* -|= if (retired == 0) 1 else retired;
+    if (s.persistent_recorder) |rec| try rec.maybeCommit(rec.now());
+    return ended;
+}
+
+fn runBudgetLoop(
+    setup: *served_setup.Served,
+    session: *session_api.Session,
+    sink: *ConsoleSink,
+    opts: cli.Options,
+    target_ns: ?u64,
+) !session_api.Ended {
+    var remaining: u64 = @intCast(opts.budgetFor(false));
     var hits: u32 = 0;
     var last: session_api.Ended = .count;
-
     while (remaining > 0) {
-        if (sink.tap.waiting()) |wait| if (wait.met()) break;
-        if (target_ns) |limit_ns| if ((try session.now()) >= limit_ns) break;
-        const step_budget = if (sink.tap.waiting() != null or target_ns != null) @min(remaining, 50_000) else remaining;
-        try session.setRunBudget(.cpu0, step_budget);
-        const start_inst = setup.owner.primaryCpu().retired;
-        const cmd: session_api.Run = if (!session.live.started) .run else .cont;
-        last = try session.run(.cpu0, cmd);
-        const retired = setup.owner.primaryCpu().retired -| start_inst;
-        remaining -|= if (retired == 0) 1 else retired;
-        if (session.persistent_recorder) |rec| try rec.maybeCommit(rec.now());
+        if (try shouldStopEarly(session, sink, target_ns)) break;
+        last = try runOneSlice(setup, session, sink, &remaining, target_ns);
         if (last == .stop and last.stop == .breakpoint) {
             hits += 1;
-            if (hits >= options.break_arrival) break;
+            if (hits >= opts.break_arrival) break;
             _ = try session.step(.cpu0);
             remaining -|= 1;
             continue;
         }
         if (last != .count) break;
     }
-    try setup.flushHistory();
     return last;
 }
 

@@ -59,11 +59,6 @@ pub const Sink = struct {
         };
     }
 
-    /// Wrap an already accepted TCP stream (e.g. from a live Wireshark listener).
-    pub fn fromTcpStream(io: std.Io, conn: std.Io.net.Stream) Sink {
-        return .{ .io = io, .backend = .{ .tcp_stream = conn } };
-    }
-
     pub fn close(self: *Sink) void {
         switch (self.backend) {
             .none => {},
