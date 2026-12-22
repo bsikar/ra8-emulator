@@ -4,7 +4,7 @@ The Virtual Lab subsystem turns `ra8_emulator` into a deterministic multi-board 
 
 ## Architecture & Boundary Rules (ADR 0004 D20)
 
-All Virtual Lab core simulation and format encoders live in `src/session/lab/` and are **100% pure in-memory / `*std.Io.Writer`** with zero host filesystem or POSIX tokens:
+All Virtual Lab core simulation and format encoders live in `src/session/lab/` and are **100% pure in-memory / `*std.Io.Writer`** with zero host OS imports (see [HOST_LAYER.md](HOST_LAYER.md) for the ADR 0004 boundary and [RPC_AND_SERVE.md](RPC_AND_SERVE.md) for the `serve` transport/auth diagram):
 
 | Module | Responsibility |
 | --- | --- |
@@ -142,7 +142,7 @@ Comma-separated deterministic fault profile applied to virtual fabric delivery q
 
 ## 5. Session RPC Wire Schemas (`0x01AD` & `0x01AE`)
 
-Both opcodes are registered in `src/interfaces/rpc/session/server.zig` and permitted for read-only Observers in `observer_guard.zig`. All multi-byte integers are **little-endian**; byte slices (`[]const u8`) are encoded as `u32` byte-length followed by raw bytes (`ra8_rpc_wire`).
+Both opcodes are registered in `src/interfaces/rpc/session/server.zig` and permitted for read-only Observers (see [RPC_AND_SERVE.md](RPC_AND_SERVE.md)). All multi-byte integers are **little-endian**; byte slices (`[]const u8`) are encoded as `u32` byte-length followed by raw bytes (`ra8_rpc_wire`).
 
 ### `lab_logic_snapshot` — Opcode `0x01AD`
 

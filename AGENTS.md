@@ -81,10 +81,11 @@ There is no `@cImport` in the tree and no SDL or translate-c dependency.
 ## Documentation
 
 The repository keeps only what code, tests, tools, or users read:
-`README.md`, this file, the guides under `docs/` (`ide-debugging.md`,
-`VIRTUAL_LAB.md`, `TIMING_AND_COSIM.md`), fixture provenance READMEs under
-`tests/fixtures/`, and test goldens such as `tools/*_expected.md` and
-`tests/chip/core/cpu/conformance/coverage.md`. Design records and hardware
+`README.md`, this file, `tools/README.md`, the guides and blueprint SVGs under
+`docs/` (`HOST_LAYER.md`, `RPC_AND_SERVE.md`, `VIRTUAL_LAB.md`,
+`TIMING_AND_COSIM.md`, `ide-debugging.md`, `diagrams/*.svg`), fixture provenance
+READMEs under `tests/fixtures/`, and test goldens such as `tools/*_expected.md`
+and `tests/chip/core/cpu/conformance/coverage.md`. Design records and hardware
 reference notes are maintained separately by the maintainer.
 
 ## One file, one purpose
@@ -147,8 +148,8 @@ Keep imports in named namespace declarations, followed by a blank line before
 other declarations. Namespace reexports and test-root comptime registration
 are supported. The lint scope excludes GUI/render code and fetched packages.
 The checked-in baseline records existing findings; new findings fail CI.
-Complexity is limited to branch score 15 and nesting depth 3; README.md
-defines the metric. An increased score changes the diagnostic fingerprint
+Complexity is limited to branch score 15 and nesting depth 3
+(`tools/lint/complexity.zig`). An increased score changes the diagnostic fingerprint
 and fails even when the function already has an allowance.
 After fixing an existing finding, use `zig build lint -- --prune-baseline`
 to remove its allowance. `--update-baseline` accepts new debt and requires

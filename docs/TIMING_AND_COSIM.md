@@ -54,7 +54,7 @@ Cache geometry matches `src/chip/core/part/map.zig` (16 KiB per CPU0 L1 bank) an
 
 ### 1.4 DWT `CYCCNT` Calibration Harness & Microbenchmark Table (`src/chip/core/timing/calibration.zig`)
 
-`calibration.runSuite(profile)` executes six deterministic microbenchmarks in both ideal and cycle-accurate modes and formats a Markdown comparison table into a caller buffer (zero host file I/O in `src/chip/`).
+`calibration.runSuite(profile)` executes six deterministic microbenchmarks in both ideal and cycle-accurate modes and formats a Markdown comparison table into a caller buffer (zero host I/O in `src/chip/`; see [HOST_LAYER.md](HOST_LAYER.md)).
 
 Measured output from `calibration.runSuite(Profile.ra8d2_1ghz)`:
 

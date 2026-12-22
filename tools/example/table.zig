@@ -329,6 +329,24 @@ fn runImage(
 ) ![]const u8 {
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(allocator, &.{ emulator, path });
+    try appendImageOptions(allocator, io, env, path, &argv);
+    try appendRunOptions(allocator, halves, run, budget, &argv);
+    const limit: std.Io.Limit = .limited(16 * 1024 * 1024);
+    const result = try std.process.run(
+        allocator,
+        io,
+        .{ .argv = argv.items, .stdout_limit = limit, .stderr_limit = limit },
+    );
+    return std.mem.concat(allocator, u8, &.{ result.stdout, "\n", result.stderr });
+}
+
+fn appendImageOptions(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    path: []const u8,
+    argv: *std.ArrayList([]const u8),
+) !void {
     const image = std.fs.path.basename(path);
     try argv.appendSlice(allocator, options.flags(image));
     if (options.cardImage(image, env)) |card| try argv.appendSlice(allocator, &.{ "--sd", card });
@@ -338,10 +356,21 @@ fn runImage(
         std.Io.Dir.cwd().access(io, app_path, .{}) catch continue;
         try argv.appendSlice(allocator, &.{ "--app", app_path });
     }
+}
+
+fn appendRunOptions(
+    allocator: std.mem.Allocator,
+    halves: Halves,
+    run: Run,
+    budget: ?[]const u8,
+    argv: *std.ArrayList([]const u8),
+) !void {
     if (halves.cpu1) |cpu1| try argv.appendSlice(allocator, &.{ "--cpu1", cpu1 });
     if (halves.ns) |ns| try argv.appendSlice(allocator, &.{ "--ns", ns });
-    if (run.probe) |wanted| try argv.appendSlice(allocator, &.{ probes.flag(wanted.symbol), wanted.symbol });
-    if (run.probe) |wanted| if (wanted.failure) |name| try argv.appendSlice(allocator, &.{ probes.flag(name), name });
+    if (run.probe) |wanted| {
+        try argv.appendSlice(allocator, &.{ probes.flag(wanted.symbol), wanted.symbol });
+        if (wanted.failure) |name| try argv.appendSlice(allocator, &.{ probes.flag(name), name });
+    }
     if (run.console) try argv.append(allocator, "--console");
     if (run.until) |text| try argv.appendSlice(allocator, &.{ "--until", text });
     if (run.reply) |spec| try argv.appendSlice(allocator, &.{ "--console-reply", spec });
@@ -353,13 +382,6 @@ fn runImage(
     }
     if (run.ms) |ms| try argv.appendSlice(allocator, &.{ "--ms", try std.fmt.allocPrint(allocator, "{d}", .{ms}) });
     if (budget) |count| try argv.appendSlice(allocator, &.{ "--instructions", count });
-    const limit: std.Io.Limit = .limited(16 * 1024 * 1024);
-    const result = try std.process.run(
-        allocator,
-        io,
-        .{ .argv = argv.items, .stdout_limit = limit, .stderr_limit = limit },
-    );
-    return std.mem.concat(allocator, u8, &.{ result.stdout, "\n", result.stderr });
 }
 
 /// The existing card directory beside path that options.cardDir names.

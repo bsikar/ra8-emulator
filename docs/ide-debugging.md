@@ -1,10 +1,6 @@
 ## Debugging the emulator from your IDE
 
-Start the emulator daemon with discovery enabled. It publishes a per-user
-RPC address and a loopback GDB port for its loaded session. `ctl` reads that
-file; remote RPC clients connect separately and do not own the emulator process.
-The discovery listener is opt-in so independent ordinary `serve` processes
-do not compete for the same per-user socket.
+Start `ra8_emulator serve` with `--discover` enabled to publish a per-user RPC address and loopback GDB port (see [RPC_AND_SERVE.md](RPC_AND_SERVE.md) for `--listen`, `--auth-token`, and transport details). `ctl` reads that discovery file; remote RPC clients connect separately without owning the emulator process.
 
 ```sh
 ra8_emulator serve --discover --listen tcp:127.0.0.1:4567 firmware.elf
