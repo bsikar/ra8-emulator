@@ -76,7 +76,9 @@ pub const State = struct {
         self.vector_base = base;
         self.interrupts = .{ .vector_base = base };
         self.wait = .{};
-        memory.writeWord(memmap.scb.vtor, base) catch {};
+        memory.writeWord(memmap.scb.vtor, base) catch |err| {
+            self.fault = .{ .pc = base, .detail = @errorName(err) };
+        };
     }
 };
 
@@ -93,6 +95,17 @@ test "a state with no board is never held in reset" {
     defer store.deinit();
     try std.testing.expect(!state.heldInReset(.{ .store = &store }));
     try std.testing.expectEqual(@as(u32, 0), state.restarts);
+}
+
+test "leaveReset records a fault when seeding VTOR fails" {
+    var state: test_State = .{};
+    const empty_map: chip_root.core.machine.memory.MemoryMap = .{ .regions = &.{} };
+    var store = try chip_root.core.cpu.memory.store.Store.initFor(null, &empty_map);
+    defer store.deinit();
+    state.leaveReset(.{ .store = &store }, 0x0200_0000);
+    try std.testing.expect(state.fault != null);
+    try std.testing.expectEqual(@as(u32, 0x0200_0000), state.fault.?.pc);
+    try std.testing.expectEqualStrings("Unmapped", state.fault.?.detail);
 }
 
 test {

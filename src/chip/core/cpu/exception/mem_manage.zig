@@ -45,13 +45,13 @@ fn take(cpu: *Cpu, pc: u32, cause: u32, mmfar: ?u32) Error!void {
         fault.running(level),
     );
     if (route.escalated and (level < 0 or fault.inHardFaultOrNmi(cpu))) return error.Lockup;
-    fault.orInto(cpu.bus, memmap.scb.cfsr, cause);
+    try fault.orInto(cpu.bus, memmap.scb.cfsr, cause);
     if (mmfar) |at| {
         var bytes: [4]u8 = undefined;
         std.mem.writeInt(u32, &bytes, at, .little);
-        cpu.bus.write(memmap.scb.mmfar, &bytes) catch {};
+        try cpu.bus.write(memmap.scb.mmfar, &bytes);
     }
-    if (route.escalated) fault.orInto(cpu.bus, memmap.scb.hfsr, status.Hard.forced.bit());
+    if (route.escalated) try fault.orInto(cpu.bus, memmap.scb.hfsr, status.Hard.forced.bit());
     cpu.regs.pc = pc;
     try dispatch.enter(cpu, .{ .number = @intCast(route.number), .priority = route.priority }, pc);
 }
@@ -463,4 +463,31 @@ test "FPCCR.USER, not the running code, decides the deferred push's privilege" {
     try std.testing.expectEqual(fixture.code + 4, cpu.regs.pc);
     try std.testing.expectEqual(@as(u32, 0), rig.ram.word(test_memmap.scb.cfsr));
     try std.testing.expectEqual(@as(u1, 0), cpu.fp.context.fpccr.lspact);
+}
+
+const DenyMmfar = struct {
+    ram: *fixture.Ram,
+
+    fn view(self: *DenyMmfar) chip_root.core.cpu.bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) chip_root.core.cpu.bus.Error!void {
+        const self: *DenyMmfar = @ptrCast(@alignCast(ctx));
+        return self.ram.view().read(address, into);
+    }
+
+    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) chip_root.core.cpu.bus.Error!void {
+        const self: *DenyMmfar = @ptrCast(@alignCast(ctx));
+        if (address == test_memmap.scb.mmfar) return error.Unmapped;
+        return self.ram.view().write(address, bytes);
+    }
+};
+
+test "a refused MMFAR write propagates Unmapped instead of swallowing it" {
+    var ram: fixture.Ram = .{};
+    var deny: DenyMmfar = .{ .ram = &ram };
+    var cpu = try fixture.boot(&ram);
+    cpu.bus = deny.view();
+    try std.testing.expectError(error.Unmapped, data(&cpu, fixture.code, 0x2000_0100));
 }
