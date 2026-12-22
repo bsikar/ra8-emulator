@@ -164,7 +164,7 @@ const m55_scs: core.scs.ScsConfig = .{
     .syst_calib = 0,
 };
 
-pub const cm55m = core.cortexM55(.{
+const cm55m = core.cortexM55(.{
     .security = true,
     .fpu = .double,
     .mve = true,
@@ -176,7 +176,7 @@ pub const cm55m = core.cortexM55(.{
     .scs = m55_scs,
 });
 
-pub const cm55s = core.cortexM55(.{
+const cm55s = core.cortexM55(.{
     .security = true,
     .fpu = .double,
     .mve = true,

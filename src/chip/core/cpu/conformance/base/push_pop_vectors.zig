@@ -13,7 +13,7 @@ const chip_root = @import("../../../../root.zig");
 const fixture = @import("../../exception/test_ram.zig");
 
 /// Where SP starts, and the window PUSH writes into just below it.
-pub const stack_top: u32 = 0x2000_0300;
+const stack_top: u32 = 0x2000_0300;
 const window: u32 = stack_top - 16;
 
 /// Before the instruction: rN holds `reg_base + N` for r0..r12, LR holds
@@ -45,7 +45,7 @@ const Out = struct {
     thumb: bool = true,
 };
 
-pub const initial_low: [8]u32 = .{
+const initial_low: [8]u32 = .{
     reg_base,
     reg_base + 1,
     reg_base + 2,

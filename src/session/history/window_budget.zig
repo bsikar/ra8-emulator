@@ -10,14 +10,14 @@
 //! Default ram_budget is clamp(physical RAM / 8, 256 MiB, 1 GiB).
 const std = @import("std");
 
-pub const min_ram_budget: usize = 128 * 1024 * 1024;
-pub const default_ram_budget_min: usize = 256 * 1024 * 1024;
-pub const default_ram_budget_max: usize = 1024 * 1024 * 1024;
+const min_ram_budget: usize = 128 * 1024 * 1024;
+const default_ram_budget_min: usize = 256 * 1024 * 1024;
+const default_ram_budget_max: usize = 1024 * 1024 * 1024;
 
-pub const min_window_bytes: usize = 16 * 1024 * 1024;
+const min_window_bytes: usize = 16 * 1024 * 1024;
 pub const default_window_bytes: usize = 64 * 1024 * 1024;
 
-pub const BudgetTier = struct {
+const BudgetTier = struct {
     ram_budget: usize,
     window_bytes: usize,
     hot_frames_bytes: usize,
@@ -27,7 +27,7 @@ pub const BudgetTier = struct {
 };
 
 /// Computes the default ram_budget from host physical RAM.
-pub fn defaultRamBudget(physical_ram: u64) usize {
+fn defaultRamBudget(physical_ram: u64) usize {
     const eighth = physical_ram / 8;
     if (eighth < default_ram_budget_min) return default_ram_budget_min;
     if (eighth > default_ram_budget_max) return default_ram_budget_max;
@@ -35,12 +35,12 @@ pub fn defaultRamBudget(physical_ram: u64) usize {
 }
 
 /// Clamps a user-specified ram_budget to the hard floor of 128 MiB.
-pub fn clampRamBudget(requested_budget: usize) usize {
+fn clampRamBudget(requested_budget: usize) usize {
     return @max(min_ram_budget, requested_budget);
 }
 
 /// Derives the reverse window capacity in bytes from the configured RAM budget.
-pub fn windowCapacity(ram_budget: usize) usize {
+fn windowCapacity(ram_budget: usize) usize {
     const budget = clampRamBudget(ram_budget);
     if (budget >= 1024 * 1024 * 1024) return 64 * 1024 * 1024;
     if (budget >= 512 * 1024 * 1024) return 32 * 1024 * 1024;
@@ -48,7 +48,7 @@ pub fn windowCapacity(ram_budget: usize) usize {
 }
 
 /// Resolves the full budget tier breakdown for the given RAM budget.
-pub fn tierFor(ram_budget: usize) BudgetTier {
+fn tierFor(ram_budget: usize) BudgetTier {
     const budget = clampRamBudget(ram_budget);
     if (budget >= 1024 * 1024 * 1024) {
         return .{

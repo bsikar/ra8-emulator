@@ -17,7 +17,7 @@ pub const Options = struct {
 };
 
 /// Pseudocode-lite annotation attached to a single instruction address inside a function.
-pub const LineEmit = struct {
+const LineEmit = struct {
     address: u32,
     block_id: cfg_mod.BlockId,
     is_block_leader: bool,
@@ -38,7 +38,7 @@ pub const FunctionEmit = struct {
     }
 
     /// Binary-search the emitted line record for normalized `address`.
-    pub fn lineAt(self: *const FunctionEmit, address: u32) ?*const LineEmit {
+    fn lineAt(self: *const FunctionEmit, address: u32) ?*const LineEmit {
         const norm = address & ~@as(u32, 1);
         var low: usize = 0;
         var high: usize = self.lines.len;

@@ -52,18 +52,18 @@ pub const off = struct {
 
 /// Field positions the blend stage reads out of those registers.
 pub const field = struct {
-    pub const dispsel: u32 = 0x3;
+    const dispsel: u32 = 0x3;
     pub const grcdispon: u32 = 1 << 4;
-    pub const arcon: u32 = 1 << 12;
+    const arcon: u32 = 1 << 12;
     /// A position and size pair: start in [26:16], size in [10:0].
     pub const start_shift: u5 = 16;
     pub const size_mask: u32 = 0x7FF;
     pub const start_mask: u32 = 0x7FF;
     /// AB7.ARCDEF, the alpha a pixel gets when its format carries none.
     pub const arcdef_shift: u5 = 16;
-    pub const arcdef_mask: u32 = 0xFF;
+    const arcdef_mask: u32 = 0xFF;
     /// AB7.CKON.
-    pub const ckon: u32 = 1 << 0;
+    const ckon: u32 = 1 << 0;
     /// AB8 and AB9 carry colour channels in the usual ARGB byte order.
     pub const rgb_mask: u32 = 0x00FF_FFFF;
 };
@@ -186,7 +186,7 @@ pub const Layer = struct {
 
     /// The alpha rectangle, which narrows the blend inside the layer's own
     /// rectangle. Only consulted when AB1.ARCON is set.
-    pub fn alphaRect(self: *const Layer) Rect {
+    fn alphaRect(self: *const Layer) Rect {
         return self.placed(self.ab4, self.ab5);
     }
 
@@ -195,22 +195,22 @@ pub const Layer = struct {
         return if (self.implicit) raw else raw.from(self.origin);
     }
 
-    pub fn alphaRectOn(self: *const Layer) bool {
+    fn alphaRectOn(self: *const Layer) bool {
         return self.ab1 & field.arcon != 0;
     }
 
     /// AB7.ARCDEF: the alpha a pixel is given when its format carries none,
     /// and the alpha the alpha rectangle applies.
-    pub fn defaultAlpha(self: *const Layer) u32 {
+    fn defaultAlpha(self: *const Layer) u32 {
         return self.ab7 >> field.arcdef_shift & field.arcdef_mask;
     }
 
-    pub fn keyOn(self: *const Layer) bool {
+    fn keyOn(self: *const Layer) bool {
         return self.ab7 & field.ckon != 0;
     }
 
     /// A keyed pixel's replacement, or null when the colour is not the key.
-    pub fn keyReplace(self: *const Layer, colour: u32) ?u32 {
+    fn keyReplace(self: *const Layer, colour: u32) ?u32 {
         if (!self.keyOn()) return null;
         if (colour & field.rgb_mask != self.ab8 & field.rgb_mask) return null;
         return self.ab9;
@@ -224,7 +224,7 @@ pub const Layer = struct {
     /// outside its image rectangle the in-tree driver leaves a layer
     /// standing aside, and painting a plane colour there would blanket the
     /// layer below it.
-    pub fn contribution(self: *Layer, colour: ?u32, column: u32, row: u32) ?u32 {
+    fn contribution(self: *Layer, colour: ?u32, column: u32, row: u32) ?u32 {
         return self.contributionIn(self.rect(), colour, column, row);
     }
 

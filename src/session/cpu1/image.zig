@@ -30,7 +30,7 @@ pub fn open(
 
 /// Open CPU1 on the image at `path` read through `reader` and return the
 /// identity of the exact ELF bytes it consumed.
-pub fn openIdentified(
+fn openIdentified(
     driver: *Driver,
     allocator: std.mem.Allocator,
     io: std.Io,

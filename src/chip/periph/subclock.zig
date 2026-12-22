@@ -27,14 +27,14 @@ pub const regs = struct {
 
 pub const field = struct {
     /// SOSCCR.SOSTP: 0 operates the crystal, 1 stops it.
-    pub const sostp: u8 = 1 << 0;
+    const sostp: u8 = 1 << 0;
     /// SOMCR.SODRV[1:0]: the drive-capability code.
-    pub const sodrv: u8 = 0x03;
+    const sodrv: u8 = 0x03;
 };
 
 /// The four SODRV codes, from ra8_somcr_drv_t. Standard is the cold-reset
 /// default and the one the EK-RA8D2 watch crystal wants.
-pub const Drive = enum(u2) {
+const Drive = enum(u2) {
     standard,
     lp1,
     lp2,

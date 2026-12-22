@@ -14,9 +14,9 @@ const vector = @import("../../vector.zig");
 const chip_root = @import("../../../../../root.zig");
 
 /// Words FE02FF7F, FFFF0001, 80000000, 7FFFFFFF.
-pub const qm_value: u128 = 0x7FFFFFFF_80000000_FFFF0001_FE02FF7F;
+const qm_value: u128 = 0x7FFFFFFF_80000000_FFFF0001_FE02FF7F;
 /// Words 05FF0204, 00020003, FFFFFFFE, 00000003.
-pub const qn_value: u128 = 0x00000003_FFFFFFFE_00020003_05FF0204;
+const qn_value: u128 = 0x00000003_FFFFFFFE_00020003_05FF0204;
 
 const In = struct {
     hw1: u16,

@@ -26,7 +26,7 @@ pub const Sink = struct {
 /// Whether the host may hear the console right now. A line the host must
 /// not hear is still captured for the guest-visible run; only the sink is
 /// skipped.
-pub const Mute = struct {
+const Mute = struct {
     context: *anyopaque,
     mutedFn: *const fn (*anyopaque) bool,
 };

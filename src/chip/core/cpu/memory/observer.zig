@@ -41,7 +41,7 @@ pub const Barrier = union(enum) {
 };
 
 /// Which structural change a component barrier names.
-pub const Component = struct {
+const Component = struct {
     owner: *const anyopaque,
     what: enum { reset, install, resize, release, reformat, owner_replaced },
 };

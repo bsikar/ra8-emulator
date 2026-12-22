@@ -33,7 +33,7 @@ pub const CheckpointEntry = struct {
     pinned: bool = false,
 };
 
-pub const RerootPlan = struct {
+const RerootPlan = struct {
     new_root_checkpoint: u32,
     new_root_position: Position,
     dropped_checkpoints: []u32,
@@ -67,21 +67,16 @@ fn checkPinProtections(
     graph: ?*const branch_mod.BranchGraph,
 ) Error!void {
     for (checkpoints) |cp| {
-        if (isPriorToTarget(graph, cp.position, target_pos)) {
-            if (cp.pinned) return Error.PinnedHistory;
-        }
+        if (cp.pinned and isPriorToTarget(graph, cp.position, target_pos)) return Error.PinnedHistory;
     }
-
-    if (graph) |g| {
-        var it = g.nodes.valueIterator();
-        while (it.next()) |node| {
-            if (node.pins > 0) {
-                if (isPriorToTarget(graph, node.fork_at, target_pos) or
-                    isPriorToTarget(graph, node.recorded_end, target_pos))
-                {
-                    return Error.PinnedHistory;
-                }
-            }
+    const g = graph orelse return;
+    var it = g.nodes.valueIterator();
+    while (it.next()) |node| {
+        if (node.pins == 0) continue;
+        if (isPriorToTarget(graph, node.fork_at, target_pos) or
+            isPriorToTarget(graph, node.recorded_end, target_pos))
+        {
+            return Error.PinnedHistory;
         }
     }
 }
@@ -97,15 +92,7 @@ fn collectUnreachableObjects(
     defer kept_set.deinit();
 
     for (checkpoints) |cp| {
-        if (!isPriorToTarget(graph, cp.position, target_pos)) {
-            for (cp.manifest.pages) |p| {
-                try kept_set.put(p.object.bytes, {});
-            }
-            for (cp.manifest.blobs) |b| {
-                try kept_set.put(b.object.bytes, {});
-            }
-            if (cp.manifest.picture) |pic| try kept_set.put(pic.bytes, {});
-        }
+        if (!isPriorToTarget(graph, cp.position, target_pos)) try addKeptManifest(&kept_set, cp.manifest);
     }
     for (extra_live_objects) |obj| {
         try kept_set.put(obj.bytes, {});
@@ -115,23 +102,7 @@ fn collectUnreachableObjects(
     defer dead_map.deinit();
 
     for (checkpoints) |cp| {
-        if (isPriorToTarget(graph, cp.position, target_pos)) {
-            for (cp.manifest.pages) |p| {
-                if (!kept_set.contains(p.object.bytes)) {
-                    try dead_map.put(p.object.bytes, p.object);
-                }
-            }
-            for (cp.manifest.blobs) |b| {
-                if (!kept_set.contains(b.object.bytes)) {
-                    try dead_map.put(b.object.bytes, b.object);
-                }
-            }
-            if (cp.manifest.picture) |pic| {
-                if (!kept_set.contains(pic.bytes)) {
-                    try dead_map.put(pic.bytes, pic);
-                }
-            }
-        }
+        if (isPriorToTarget(graph, cp.position, target_pos)) try addDeadManifest(&kept_set, &dead_map, cp.manifest);
     }
 
     const dead_list = try allocator.alloc(ObjectId, dead_map.count());
@@ -142,6 +113,32 @@ fn collectUnreachableObjects(
         idx += 1;
     }
     return dead_list;
+}
+
+fn addKeptManifest(kept_set: *std.AutoHashMap([16]u8, void), manifest: anytype) !void {
+    for (manifest.pages) |p| {
+        try kept_set.put(p.object.bytes, {});
+    }
+    for (manifest.blobs) |b| {
+        try kept_set.put(b.object.bytes, {});
+    }
+    if (manifest.picture) |pic| try kept_set.put(pic.bytes, {});
+}
+
+fn addDeadManifest(
+    kept_set: *const std.AutoHashMap([16]u8, void),
+    dead_map: *std.AutoHashMap([16]u8, ObjectId),
+    manifest: anytype,
+) !void {
+    for (manifest.pages) |p| {
+        if (!kept_set.contains(p.object.bytes)) try dead_map.put(p.object.bytes, p.object);
+    }
+    for (manifest.blobs) |b| {
+        if (!kept_set.contains(b.object.bytes)) try dead_map.put(b.object.bytes, b.object);
+    }
+    if (manifest.picture) |pic| {
+        if (!kept_set.contains(pic.bytes)) try dead_map.put(pic.bytes, pic);
+    }
 }
 
 fn collectDroppedBranches(
@@ -155,27 +152,28 @@ fn collectDroppedBranches(
     const g = graph orelse return allocator.alloc(branch_mod.BranchId, 0);
     var it = g.nodes.valueIterator();
     while (it.next()) |node| {
-        if (node.id != branch_mod.root_branch_id) {
-            if (isPriorToTarget(graph, node.recorded_end, target_pos) and
-                !g.isAncestorOrSelf(node.id, target_pos.branch))
-            {
-                var has_surviving_child = false;
-                var cit = g.nodes.valueIterator();
-                while (cit.next()) |other| {
-                    if (other.id != node.id and g.isAncestorOrSelf(node.id, other.id)) {
-                        if (!isPriorToTarget(graph, other.recorded_end, target_pos)) {
-                            has_surviving_child = true;
-                            break;
-                        }
-                    }
-                }
-                if (!has_surviving_child) {
-                    try dropped_branches_list.append(allocator, node.id);
-                }
-            }
+        if (node.id == branch_mod.root_branch_id) continue;
+        if (!isPriorToTarget(graph, node.recorded_end, target_pos)) continue;
+        if (g.isAncestorOrSelf(node.id, target_pos.branch)) continue;
+        if (!hasSurvivingChild(g, graph, node.id, target_pos)) {
+            try dropped_branches_list.append(allocator, node.id);
         }
     }
     return try dropped_branches_list.toOwnedSlice(allocator);
+}
+
+fn hasSurvivingChild(
+    g: *const branch_mod.BranchGraph,
+    graph: ?*const branch_mod.BranchGraph,
+    node_id: branch_mod.BranchId,
+    target_pos: Position,
+) bool {
+    var cit = g.nodes.valueIterator();
+    while (cit.next()) |other| {
+        if (other.id == node_id or !g.isAncestorOrSelf(node_id, other.id)) continue;
+        if (!isPriorToTarget(graph, other.recorded_end, target_pos)) return true;
+    }
+    return false;
 }
 
 /// Computes the re-root plan, validating confirmations and pin protections.

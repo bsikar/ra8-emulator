@@ -17,17 +17,17 @@ pub const size = struct {
     pub const entries: u32 = 256;
     pub const index_mask: u32 = 0xFF;
     pub const address_mask: u32 = 0xFF;
-    pub const offset_mask: u32 = 0xFF;
+    const offset_mask: u32 = 0xFF;
 };
 
 /// RGB565 entry unpacking, for when CONTROL2.CLUTFORMAT is set.
 pub const rgb565 = struct {
     pub const red_shift: u5 = 11;
     pub const green_shift: u5 = 5;
-    pub const red_bits: u32 = 0x1F;
-    pub const green_bits: u32 = 0x3F;
-    pub const blue_bits: u32 = 0x1F;
-    pub const opaque_alpha: u32 = 0xFF00_0000;
+    const red_bits: u32 = 0x1F;
+    const green_bits: u32 = 0x3F;
+    const blue_bits: u32 = 0x1F;
+    const opaque_alpha: u32 = 0xFF00_0000;
 };
 
 /// The palette and its load cursor.

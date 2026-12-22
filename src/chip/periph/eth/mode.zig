@@ -18,7 +18,7 @@ pub const Mode = enum(u2) {
 };
 
 /// Whether the request follows the ETHA/GWCA transition graph in the manual.
-pub fn reachable(from: Mode, to: Mode) bool {
+fn reachable(from: Mode, to: Mode) bool {
     if (from == to) return true;
     return switch (from) {
         .reset => to == .disable,

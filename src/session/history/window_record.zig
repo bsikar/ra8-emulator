@@ -233,7 +233,7 @@ pub fn reexecute(w: *ReverseWindow, slot: *engine.Slot) !void {
 
 /// The post digest of one slot: the side image, then every write's place
 /// and, for a store write, the bytes it left.
-pub fn slotDigest(w: *ReverseWindow, image: []const u8, records: []const trail_mod.Record) !Digest {
+fn slotDigest(w: *ReverseWindow, image: []const u8, records: []const trail_mod.Record) !Digest {
     const wtrail_mod = window_trail;
     var hasher = std.crypto.hash.Blake3.init(.{});
     hasher.update(image);
@@ -300,21 +300,25 @@ fn rollback(w: *ReverseWindow, mark: usize) !void {
         i -= 1;
         switch (w.recording.records[i]) {
             .barrier => {},
-            .bytes => |b| if (b.part) |part| {
-                if (part < w.recording.part_count) {
-                    const restore = w.recording.parts[part];
-                    restore.raw(restore.ctx, @truncate(b.offset), b.pre);
-                }
-            } else {
-                const s = w.trail.storeFor(b.initiator);
-                const address: u32 = @intCast(b.base + b.offset);
-                try s.rawWrite(address, b.pre);
-                s.fan().notify(address, b.pre.len);
-            },
+            .bytes => |b| try rollbackBytes(w, b),
         }
     }
     discardFrom(w.recording, mark);
     try w.port.loadSide(w.image.items, true);
+}
+
+fn rollbackBytes(w: *ReverseWindow, b: anytype) !void {
+    if (b.part) |part| {
+        if (part < w.recording.part_count) {
+            const restore = w.recording.parts[part];
+            restore.raw(restore.ctx, @truncate(b.offset), b.pre);
+        }
+        return;
+    }
+    const s = w.trail.storeFor(b.initiator);
+    const address: u32 = @intCast(b.base + b.offset);
+    try s.rawWrite(address, b.pre);
+    s.fan().notify(address, b.pre.len);
 }
 
 /// Frees the records from `mark` on: they belong to no slot.

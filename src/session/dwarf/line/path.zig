@@ -32,23 +32,21 @@ pub fn write(out: anytype, file: File) !void {
     const windows = windowsPath(file.compilation_directory) or windowsPath(file.directory) or windowsPath(file.name);
     if (!absolute(file.name) and !drive(file.name)) {
         const base = if (absolute(file.directory) or drive(file.directory)) "" else file.compilation_directory;
-        if (base.len != 0) {
-            try out.writeAll(base);
-            if ((file.directory.len != 0 or
-                file.name.len != 0) and
-                !separator(base[base.len - 1], windows) and
-                !(drive(base) and
-                    base.len == 2)) try out.writeByte('/');
-        }
-        if (file.directory.len != 0) {
-            try out.writeAll(file.directory);
-            if (file.name.len != 0 and
-                !separator(file.directory[file.directory.len - 1], windows) and
-                !(drive(file.directory) and
-                    file.directory.len == 2)) try out.writeByte('/');
-        }
+        try writeSegment(out, base, file.directory.len != 0 or file.name.len != 0, windows);
+        try writeSegment(out, file.directory, file.name.len != 0, windows);
     }
     try out.writeAll(file.name);
+}
+
+fn writeSegment(out: anytype, segment: []const u8, has_next: bool, windows: bool) !void {
+    if (segment.len == 0) return;
+    try out.writeAll(segment);
+    if (has_next and needsSlash(segment, windows)) try out.writeByte('/');
+}
+
+fn needsSlash(segment: []const u8, windows: bool) bool {
+    if (separator(segment[segment.len - 1], windows)) return false;
+    return !(drive(segment) and segment.len == 2);
 }
 
 pub fn named(file: File, wanted: []const u8) bool {
@@ -81,21 +79,9 @@ fn matches(actual: []const u8, query: []const u8) bool {
 
 fn normalize(path: []const u8, windows: bool, into: []u8) ![]const u8 {
     if (path.len > max_bytes or path.len > into.len) return error.NameTooLong;
-    const rooted = path.len != 0 and separator(path[0], windows);
-    var used: usize = 0;
-    if (rooted) {
-        into[used] = '/';
-        used += 1;
-        if (windows and path.len > 1 and separator(path[1], true)) {
-            into[used] = '/';
-            used += 1;
-        }
-    }
+    var used = writeRootPrefix(path, windows, into);
     const root_len = used;
-    const protected: usize = if (windows and
-        root_len == 2) 2 else if (windows and
-        path.len >= 2 and
-        path[1] == ':') 1 else 0;
+    const protected = protectedSegments(path, windows, root_len);
     var starts: [max_bytes / 2 + 1]usize = undefined;
     var count: usize = 0;
     var parts = std.mem.tokenizeAny(u8, path, if (windows) "/\\" else "/");
@@ -103,24 +89,46 @@ fn normalize(path: []const u8, windows: bool, into: []u8) ![]const u8 {
         if (std.mem.eql(u8, part, ".")) continue;
         if (std.mem.eql(u8, part, "..")) {
             if (count <= protected) return error.UnknownParent;
-            used = starts[count - 1];
             count -= 1;
+            used = starts[count];
             continue;
         }
-        const start = used;
-        if (used > root_len) {
-            into[used] = '/';
-            used += 1;
-        }
-        if (part.len > into.len - used) return error.NameTooLong;
-        starts[count] = start;
+        starts[count] = used;
         count += 1;
-        for (part) |byte| {
-            into[used] = if (windows) std.ascii.toLower(byte) else byte;
-            used += 1;
-        }
+        used = try appendPart(into, used, root_len, part, windows);
     }
     return into[0..used];
+}
+
+fn writeRootPrefix(path: []const u8, windows: bool, into: []u8) usize {
+    if (path.len == 0 or !separator(path[0], windows)) return 0;
+    into[0] = '/';
+    if (windows and path.len > 1 and separator(path[1], true)) {
+        into[1] = '/';
+        return 2;
+    }
+    return 1;
+}
+
+fn protectedSegments(path: []const u8, windows: bool, root_len: usize) usize {
+    if (!windows) return 0;
+    if (root_len == 2) return 2;
+    if (path.len >= 2 and path[1] == ':') return 1;
+    return 0;
+}
+
+fn appendPart(into: []u8, used_in: usize, root_len: usize, part: []const u8, windows: bool) !usize {
+    var used = used_in;
+    if (used > root_len) {
+        into[used] = '/';
+        used += 1;
+    }
+    if (part.len > into.len - used) return error.NameTooLong;
+    for (part) |byte| {
+        into[used] = if (windows) std.ascii.toLower(byte) else byte;
+        used += 1;
+    }
+    return used;
 }
 
 const line = test_line;

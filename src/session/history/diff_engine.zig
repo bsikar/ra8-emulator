@@ -24,7 +24,7 @@ pub const RegDiff = struct {
     val_b: u32,
 };
 
-pub const PageDiff = struct {
+const PageDiff = struct {
     space: manifest_mod.SpaceId,
     page_index: u32,
     address: u32,
@@ -32,7 +32,7 @@ pub const PageDiff = struct {
     obj_b: ?ObjectId = null,
 };
 
-pub const PeriphDelta = struct {
+const PeriphDelta = struct {
     unit: []const u8,
     kind: file.Kind,
     offset: u32,
@@ -83,7 +83,7 @@ const CoreRegs = struct {
     values: [reg_names.len]u32 = @splat(0),
     present: bool = false,
 
-    pub fn fromRegs(r: *const regs_mod.Regs) CoreRegs {
+    fn fromRegs(r: *const regs_mod.Regs) CoreRegs {
         var cr = CoreRegs{ .present = true };
         for (0..13) |i| {
             cr.values[i] = r.low[i];
@@ -101,7 +101,7 @@ const CoreRegs = struct {
     }
 };
 
-pub fn decodeCoreRegs(bytes: []const u8, target_core: u8) ?CoreRegs {
+fn decodeCoreRegs(bytes: []const u8, target_core: u8) ?CoreRegs {
     var reader = file.Reader.open(bytes) catch return null;
     while (reader.next() catch null) |sec| {
         if (sec.kind != .cpu) continue;
@@ -347,21 +347,8 @@ pub fn diffManifests(
     const pages = try diffPages(allocator, manifest_a, manifest_b);
     errdefer allocator.free(pages);
 
-    var snap_a: ?[]const u8 = null;
-    var snap_b: ?[]const u8 = null;
-
-    if (get_blob) |getter| {
-        if (blob_ctx) |ctx| {
-            if (manifest_a) |ma| {
-                for (ma.blobs) |b| {
-                    if (b.space == .run_state) snap_a = getter(ctx, b.object);
-                }
-            }
-            for (manifest_b.blobs) |b| {
-                if (b.space == .run_state) snap_b = getter(ctx, b.object);
-            }
-        }
-    }
+    const snap_a = fetchRunStateBlob(manifest_a, get_blob, blob_ctx);
+    const snap_b = fetchRunStateBlob(manifest_b, get_blob, blob_ctx);
 
     const c0_a = if (snap_a) |s| decodeCoreRegs(s, 0) else null;
     const c0_b = if (snap_b) |s| decodeCoreRegs(s, 0) else null;
@@ -383,6 +370,21 @@ pub fn diffManifests(
         .pages = pages,
         .periphs = periphs,
     };
+}
+
+fn fetchRunStateBlob(
+    manifest: ?*const manifest_mod.Manifest,
+    get_blob: ?*const fn (ctx: *anyopaque, id: ObjectId) ?[]const u8,
+    blob_ctx: ?*anyopaque,
+) ?[]const u8 {
+    const m = manifest orelse return null;
+    const getter = get_blob orelse return null;
+    const ctx = blob_ctx orelse return null;
+    var out: ?[]const u8 = null;
+    for (m.blobs) |b| {
+        if (b.space == .run_state) out = getter(ctx, b.object);
+    }
+    return out;
 }
 
 const test_self = @This();

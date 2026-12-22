@@ -24,7 +24,7 @@ pub const HardwareCounters = struct {
     psp_lowest: u32 = 0,
     psp_max_used_bytes: u32 = 0,
 
-    pub fn fromSnapshot(snap: device_metrics.Snapshot) HardwareCounters {
+    fn fromSnapshot(snap: device_metrics.Snapshot) HardwareCounters {
         return .{
             .dma = snap.dma,
             .irq_latency = snap.irq_latency,
@@ -53,7 +53,7 @@ pub const Table = struct {
     /// Optional hardware profiling counters (DMAC, NVIC IRQ latency, NPU, stack HWM).
     counters: ?HardwareCounters = null,
 
-    pub fn attachMetrics(self: *Table, snap: device_metrics.Snapshot) void {
+    fn attachMetrics(self: *Table, snap: device_metrics.Snapshot) void {
         self.counters = HardwareCounters.fromSnapshot(snap);
     }
 

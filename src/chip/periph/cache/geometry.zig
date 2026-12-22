@@ -34,27 +34,27 @@ pub const word_bytes: u32 = 4;
 /// CTR: the cache line sizes, as log2 word counts.
 pub const ctr = struct {
     /// DminLine[19:16]: smallest D-cache line, log2 words.
-    pub const dmin_shift: u5 = 16;
-    pub const dmin_mask: u32 = 0xF;
+    const dmin_shift: u5 = 16;
+    const dmin_mask: u32 = 0xF;
     /// IminLine[3:0]: smallest I-cache line, log2 words.
-    pub const imin_shift: u5 = 0;
-    pub const imin_mask: u32 = 0xF;
+    const imin_shift: u5 = 0;
+    const imin_mask: u32 = 0xF;
 };
 
 /// CCSIDR: the set/way geometry of whichever cache CSSELR selected.
 pub const ccsidr = struct {
     /// NumSets[27:13], held as sets minus one.
-    pub const sets_shift: u5 = 13;
-    pub const sets_mask: u32 = 0x7FFF;
+    const sets_shift: u5 = 13;
+    const sets_mask: u32 = 0x7FFF;
     /// Associativity[12:3], held as ways minus one.
-    pub const assoc_shift: u5 = 3;
-    pub const assoc_mask: u32 = 0x3FF;
+    const assoc_shift: u5 = 3;
+    const assoc_mask: u32 = 0x3FF;
     /// LineSize[2:0], log2 of the line in words, minus two.
     pub const line_shift: u5 = 0;
     pub const line_mask: u32 = 0x7;
     /// What the driver treats as no geometry at all, both spellings of it.
     pub const unavailable: u32 = 0;
-    pub const unavailable_ones: u32 = 0xFFFF_FFFF;
+    const unavailable_ones: u32 = 0xFFFF_FFFF;
 };
 
 /// CCR: the two cache enables the driver read-modify-writes.
@@ -68,7 +68,7 @@ pub const ccr = struct {
 
 /// The RA8D2's Cortex-M85 D-cache line, in bytes. `ra8_cache.h`:
 /// "On the RA8D2's Cortex-M85 this is 32 bytes."
-pub const dcache_line_bytes: u32 = 32;
+const dcache_line_bytes: u32 = 32;
 
 /// Line size in bytes from a CTR value, the same arithmetic the driver does.
 pub fn lineBytes(value: u32) u32 {

@@ -8,31 +8,31 @@ const chip = @import("../../../root.zig");
 const registry = chip.periph.registry;
 
 const faci_cmd_base: u32 = 0x407E_0000;
-pub const faci_cmd_size: u32 = 0x4;
+const faci_cmd_size: u32 = 0x4;
 const faci_reg_base: u32 = 0x407F_E000;
-pub const faci_reg_size: u32 = 0x200;
+const faci_reg_size: u32 = 0x200;
 pub const sram_base: u32 = 0x4000_2000;
 pub const sram_size: u32 = 0x100;
 
 const sram_ofs = struct {
-    pub const parioad: u32 = 0x00;
-    pub const sramprcr: u32 = 0x04;
-    pub const sramwtsc: u32 = 0x08;
-    pub const sramprcr2: u32 = 0x0C;
-    pub const eccmode: u32 = 0xC0;
+    const parioad: u32 = 0x00;
+    const sramprcr: u32 = 0x04;
+    const sramwtsc: u32 = 0x08;
+    const sramprcr2: u32 = 0x0C;
+    const eccmode: u32 = 0xC0;
 };
 
 const faci_ofs = struct {
-    pub const fastat: u32 = 0x10;
-    pub const faeint: u32 = 0x14;
-    pub const frdyie: u32 = 0x18;
-    pub const fsaddr: u32 = 0x30;
-    pub const feaddr: u32 = 0x34;
-    pub const fstatr: u32 = 0x80;
-    pub const fentryr: u32 = 0x84;
+    const fastat: u32 = 0x10;
+    const faeint: u32 = 0x14;
+    const frdyie: u32 = 0x18;
+    const fsaddr: u32 = 0x30;
+    const feaddr: u32 = 0x34;
+    const fstatr: u32 = 0x80;
+    const fentryr: u32 = 0x84;
     pub const fsuinitr: u32 = 0x8C;
     pub const fcmdr: u32 = 0xA0;
-    pub const fckmhz: u32 = 0xD0;
+    const fckmhz: u32 = 0xD0;
 };
 
 pub const FlashCtrl = struct {

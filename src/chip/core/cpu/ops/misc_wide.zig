@@ -17,14 +17,14 @@ const chip_root = @import("../../../root.zig");
 pub const encodings = struct {
     /// hw1 with Rm ([3:0]) masked out.
     pub const mask: u16 = 0xFFF0;
-    pub const rev_rbit: u16 = 0xFA90;
+    const rev_rbit: u16 = 0xFA90;
     pub const clz: u16 = 0xFAB0;
     /// hw2 with Rd ([11:8]) and Rm ([3:0]) masked out.
     pub const hw2_mask: u16 = 0xF0F0;
-    pub const op2_rev: u16 = 0xF080;
-    pub const op2_rev16: u16 = 0xF090;
-    pub const op2_rbit: u16 = 0xF0A0;
-    pub const op2_revsh: u16 = 0xF0B0;
+    const op2_rev: u16 = 0xF080;
+    const op2_rev16: u16 = 0xF090;
+    const op2_rbit: u16 = 0xF0A0;
+    const op2_revsh: u16 = 0xF0B0;
 };
 
 pub const group: op.Group = .{ .name = "misc_wide", .decode = decode };

@@ -41,17 +41,17 @@ const std = @import("std");
 /// The two PmnPFS fields this rule is about (ra8_pfs_regs.h: PMR at bit 16,
 /// PSEL at bits 28:24).
 pub const field = struct {
-    pub const pmr: u32 = 1 << 16;
-    pub const psel: u32 = 0x1F00_0000;
+    const pmr: u32 = 1 << 16;
+    const psel: u32 = 0x1F00_0000;
 };
 
 /// Whether a pin is in peripheral mode.
-pub fn routed(entry: u32) bool {
+fn routed(entry: u32) bool {
     return entry & field.pmr != 0;
 }
 
 /// Which peripheral function a pin carries.
-pub fn functionOf(entry: u32) u32 {
+fn functionOf(entry: u32) u32 {
     return (entry & field.psel) >> 24;
 }
 

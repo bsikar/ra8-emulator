@@ -48,13 +48,13 @@ pub fn ticksIn(carry: *u64, elapsed_ns: u64) u64 {
 
 /// The bench reading, and the divider it was taken at.
 pub const bench = struct {
-    pub const counts_per_second: u32 = 40;
+    const counts_per_second: u32 = 40;
     pub const divider: u32 = 4;
 };
 
 /// Modelled instructions per second: src/interfaces/cli/cli.zig budgets
 /// 1_000_000 instructions per millisecond.
-pub const instructions_per_second: u64 = 1_000_000_000;
+const instructions_per_second: u64 = 1_000_000_000;
 
 /// CKS[3:0] to its divider. ra8_wdt.h lists the six legal encodings
 /// (HUM Ch 27.2.2 p 1258); the rest are "setting prohibited" and count at

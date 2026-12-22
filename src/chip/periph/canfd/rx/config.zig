@@ -36,8 +36,8 @@ pub const off_rfcc0: u32 = 0x03C;
 
 pub const field = struct {
     pub const rfe: u32 = 1 << 0;
-    pub const rfie: u32 = 1 << 1;
-    pub const rfdc: u32 = 0x7 << 8;
+    const rfie: u32 = 1 << 1;
+    const rfdc: u32 = 0x7 << 8;
 };
 
 /// CFDRFCC[0] as the firmware left it, and the enables it did not get.
@@ -54,7 +54,7 @@ pub const Config = struct {
 
     /// Would a receive raise the line? Nothing in this model routes it yet,
     /// so this is read by the report rather than by the event path.
-    pub fn interrupting(self: Config) bool {
+    fn interrupting(self: Config) bool {
         return self.word & field.rfie != 0;
     }
 

@@ -19,13 +19,13 @@ const chip_root = @import("../../../../root.zig");
 pub const group: op.Group = .{ .name = "mve_vpred", .decode = decode, .oracle = false };
 
 pub const encodings = struct {
-    pub const vpnot_hw1: u16 = 0xFE31;
-    pub const vpnot_hw2: u16 = 0x0F4D;
+    const vpnot_hw1: u16 = 0xFE31;
+    const vpnot_hw2: u16 = 0x0F4D;
     /// VPSEL with D, Qn, Qd, N, M and Qm masked out.
-    pub const vpsel_hw1_mask: u16 = 0xFFF1;
-    pub const vpsel_hw1: u16 = 0xFE31;
-    pub const vpsel_hw2_mask: u16 = 0x1FF1;
-    pub const vpsel_hw2: u16 = 0x0F01;
+    const vpsel_hw1_mask: u16 = 0xFFF1;
+    const vpsel_hw1: u16 = 0xFE31;
+    const vpsel_hw2_mask: u16 = 0x1FF1;
+    const vpsel_hw2: u16 = 0x0F01;
 };
 
 fn decode(instr: Instr) ?op.Exec {

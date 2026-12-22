@@ -7,13 +7,13 @@
 //! decision outcomes (`a.result != b.result`).
 const std = @import("std");
 
-pub const max_conditions: u8 = 16;
-pub const max_observations_per_decision: usize = 64;
-pub const decision_capacity: usize = 256;
+const max_conditions: u8 = 16;
+const max_observations_per_decision: usize = 64;
+const decision_capacity: usize = 256;
 
 /// Concrete independence pair witnessing that a condition independently affects
 /// the decision outcome.
-pub const IndependencePair = struct {
+const IndependencePair = struct {
     true_mask: u32,
     false_mask: u32,
 };

@@ -66,7 +66,7 @@ pub const geometry = struct {
 pub const field = struct {
     pub const cmd_run: u32 = 1 << 0;
     pub const cmd_clear_irq: u32 = 1 << 1;
-    pub const status_state: u32 = 1 << 0;
+    const status_state: u32 = 1 << 0;
     pub const status_irq: u32 = 1 << 1;
     pub const status_bus_error: u32 = 1 << 2;
     pub const status_reset: u32 = 1 << 3;
@@ -93,7 +93,7 @@ const words: usize = win_span / 4;
 
 /// What a copy actually moved. `short` means an arena refused an access and
 /// the job ended there; the bytes counted are in the destination already.
-pub const Moved = struct {
+const Moved = struct {
     bytes: u32 = 0,
     check: u32 = 0,
     short: bool = false,

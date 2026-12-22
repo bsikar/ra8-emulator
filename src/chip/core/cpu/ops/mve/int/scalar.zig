@@ -24,8 +24,8 @@ pub const group: op.Group = .{ .name = "mve_int_scalar", .decode = decode, .orac
 
 pub const encodings = struct {
     /// hw1 under mve_int.encodings.hw1_mask: B set, then B clear.
-    pub const modulo_hw1: u16 = 0xEE01;
-    pub const sat_hw1: u16 = 0xEE00;
+    const modulo_hw1: u16 = 0xEE01;
+    const sat_hw1: u16 = 0xEE00;
     /// hw2 with Qd (15:13) and Rm (3:0) masked out.
     pub const hw2_mask: u16 = 0x1FF0;
     pub const vadd: u16 = 0x0F40;

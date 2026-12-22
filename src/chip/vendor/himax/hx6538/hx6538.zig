@@ -13,11 +13,11 @@ pub const ethos_u55_base: u32 = 0x5302_0000;
 
 pub const irqs = struct {
     pub const mailbox: u16 = 7;
-    pub const timer_base_0: u16 = 34;
-    pub const timer_base_6: u16 = 47;
-    pub const uart0: u16 = 90;
-    pub const uart1: u16 = 91;
-    pub const uart2: u16 = 95;
+    const timer_base_0: u16 = 34;
+    const timer_base_6: u16 = 47;
+    const uart0: u16 = 90;
+    const uart1: u16 = 91;
+    const uart2: u16 = 95;
     pub const ethos_u55: u16 = 192;
     pub const lines: u16 = 224;
 };

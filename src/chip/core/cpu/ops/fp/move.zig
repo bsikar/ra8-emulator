@@ -49,14 +49,7 @@ fn unpredictable(r: u4) bool {
 
 fn decode(instr: Instr) ?op.Exec {
     if (instr.size != 4) return null;
-    if (instr.hw1 & 0xFFE0 == 0xEE00 and instr.hw2 & 0x0C7F == 0x0810) {
-        if (unpredictable(single(instr).rt)) return null;
-        return switch (instr.hw2 >> 8 & 0xF) {
-            0b1010 => &moveSingle,
-            0b1001 => &moveHalf,
-            else => null,
-        };
-    }
+    if (instr.hw1 & 0xFFE0 == 0xEE00 and instr.hw2 & 0x0C7F == 0x0810) return decodeSingle(instr);
     if (instr.hw1 & 0xFFE0 != 0xEC40 or instr.hw2 & 0x0ED0 != 0x0A10) return null;
     const f = pair(instr);
     if (unpredictable(f.rt) or unpredictable(f.rt2)) return null;
@@ -67,6 +60,15 @@ fn decode(instr: Instr) ?op.Exec {
     }
     if (f.fp == 31) return null;
     return &movePair;
+}
+
+fn decodeSingle(instr: Instr) ?op.Exec {
+    if (unpredictable(single(instr).rt)) return null;
+    return switch (instr.hw2 >> 8 & 0xF) {
+        0b1010 => &moveSingle,
+        0b1001 => &moveHalf,
+        else => null,
+    };
 }
 
 fn moveSingle(cpu: *Cpu, instr: Instr) op.Error!void {

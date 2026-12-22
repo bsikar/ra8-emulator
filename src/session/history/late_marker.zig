@@ -46,14 +46,14 @@ pub const Storage = struct {
 /// One cached marker. `end` is the length of the committed log its arrivals
 /// were indexed over: a log that has grown past it has arrivals the cache
 /// does not hold, so the cache no longer answers.
-pub const MarkerData = struct {
+const MarkerData = struct {
     name: []const u8,
     address: u32,
     end: u64,
     arrivals: []const Position,
 };
 
-pub fn saveDiskCache(
+fn saveDiskCache(
     allocator: std.mem.Allocator,
     storage: Storage,
     filename: []const u8,
@@ -102,7 +102,7 @@ pub fn saveDiskCache(
     try file.vtable.write(file.context, 0, buf.items);
 }
 
-pub fn loadDiskCache(
+fn loadDiskCache(
     allocator: std.mem.Allocator,
     storage: Storage,
     filename: []const u8,
@@ -130,54 +130,50 @@ pub fn loadDiskCache(
     var offset: u64 = 12;
     var i: usize = 0;
     while (i < count) : (i += 1) {
-        var n_len_buf: [4]u8 = undefined;
-        if (try file.vtable.read(file.context, offset, &n_len_buf) < 4) return error.BadFormat;
-        offset += 4;
-        const n_len = std.mem.readInt(u32, &n_len_buf, .little);
-
-        const name = try allocator.alloc(u8, n_len);
-        errdefer allocator.free(name);
-        if (try file.vtable.read(file.context, offset, name) < n_len) return error.BadFormat;
-        offset += n_len;
-
-        var addr_buf: [4]u8 = undefined;
-        if (try file.vtable.read(file.context, offset, &addr_buf) < 4) return error.BadFormat;
-        offset += 4;
-        const address = std.mem.readInt(u32, &addr_buf, .little);
-
-        var end_buf: [8]u8 = undefined;
-        if (try file.vtable.read(file.context, offset, &end_buf) < 8) return error.BadFormat;
-        offset += 8;
-        const end = std.mem.readInt(u64, &end_buf, .little);
-
-        var a_len_buf: [4]u8 = undefined;
-        if (try file.vtable.read(file.context, offset, &a_len_buf) < 4) return error.BadFormat;
-        offset += 4;
-        const a_len = std.mem.readInt(u32, &a_len_buf, .little);
-
-        const arrivals = try allocator.alloc(Position, a_len);
-        errdefer allocator.free(arrivals);
-
-        var j: usize = 0;
-        while (j < a_len) : (j += 1) {
-            var p_buf: [24]u8 = undefined;
-            if (try file.vtable.read(file.context, offset, &p_buf) < 24) return error.BadFormat;
-            offset += 24;
-            arrivals[j] = deserializePosition(&p_buf);
-        }
-
-        try list.append(allocator, .{
-            .name = name,
-            .address = address,
-            .end = end,
-            .arrivals = arrivals,
-        });
+        try list.append(allocator, try readCachedMarker(allocator, file, &offset));
     }
 
     return list.toOwnedSlice(allocator);
 }
 
-pub fn freeDiskCache(allocator: std.mem.Allocator, data: []MarkerData) void {
+fn readExactCache(file: anytype, offset: *u64, buf: []u8) !void {
+    if (try file.vtable.read(file.context, offset.*, buf) < buf.len) return error.BadFormat;
+    offset.* += buf.len;
+}
+
+fn readCacheInt(comptime T: type, file: anytype, offset: *u64) !T {
+    var buf: [@sizeOf(T)]u8 = undefined;
+    try readExactCache(file, offset, &buf);
+    return std.mem.readInt(T, &buf, .little);
+}
+
+fn readCachedMarker(allocator: std.mem.Allocator, file: anytype, offset: *u64) !MarkerData {
+    const n_len = try readCacheInt(u32, file, offset);
+    const name = try allocator.alloc(u8, n_len);
+    errdefer allocator.free(name);
+    try readExactCache(file, offset, name);
+
+    const address = try readCacheInt(u32, file, offset);
+    const end = try readCacheInt(u64, file, offset);
+    const a_len = try readCacheInt(u32, file, offset);
+
+    const arrivals = try allocator.alloc(Position, a_len);
+    errdefer allocator.free(arrivals);
+    for (arrivals) |*slot| {
+        var p_buf: [24]u8 = undefined;
+        try readExactCache(file, offset, &p_buf);
+        slot.* = deserializePosition(&p_buf);
+    }
+
+    return .{
+        .name = name,
+        .address = address,
+        .end = end,
+        .arrivals = arrivals,
+    };
+}
+
+fn freeDiskCache(allocator: std.mem.Allocator, data: []MarkerData) void {
     for (data) |item| {
         allocator.free(item.name);
         allocator.free(item.arrivals);
@@ -188,7 +184,7 @@ pub fn freeDiskCache(allocator: std.mem.Allocator, data: []MarkerData) void {
 /// The replay a late marker is indexed by, supplied by the application
 /// layer that owns the machine: it appends the position of every arrival at
 /// `address` over the recorded history, in order.
-pub const Replay = struct {
+const Replay = struct {
     context: *anyopaque,
     runFn: *const fn (
         context: *anyopaque,
@@ -218,18 +214,9 @@ pub fn armLate(
     defer if (existing_cached) |cached| freeDiskCache(allocator, cached);
 
     if (storage) |st| {
-        if (loadDiskCache(allocator, st, index_file)) |cached| {
-            for (cached) |m| {
-                if (std.mem.eql(u8, m.name, name) and m.address == address and m.end == end) {
-                    defer freeDiskCache(allocator, cached);
-                    for (m.arrivals) |p| {
-                        _ = try target_nav.addMarkerArrivalAt(m.name, m.address, p, end);
-                    }
-                    return m.arrivals.len;
-                }
-            }
-            existing_cached = cached;
-        } else |_| {}
+        if (try loadCachedArrivals(allocator, st, index_file, name, address, end, target_nav, &existing_cached)) |n| {
+            return n;
+        }
     }
 
     var arrivals: std.ArrayListUnmanaged(Position) = .empty;
@@ -240,17 +227,58 @@ pub fn armLate(
     }
 
     if (storage) |st| {
-        var to_save: std.ArrayListUnmanaged(MarkerData) = .empty;
-        defer to_save.deinit(allocator);
-        if (existing_cached) |prev| {
-            for (prev) |m| {
-                if (!std.mem.eql(u8, m.name, name) and m.end == end) try to_save.append(allocator, m);
-            }
-        }
-        try to_save.append(allocator, .{ .name = name, .address = address, .end = end, .arrivals = arrivals.items });
-        saveDiskCache(allocator, st, index_file, to_save.items) catch {};
+        try persistMarkerCache(allocator, st, index_file, existing_cached, name, address, end, arrivals.items);
     }
     return arrivals.items.len;
+}
+
+fn loadCachedArrivals(
+    allocator: std.mem.Allocator,
+    st: Storage,
+    index_file: []const u8,
+    name: []const u8,
+    address: u32,
+    end: u64,
+    target_nav: *NavIndex,
+    existing_cached: *?[]MarkerData,
+) !?usize {
+    const cached = loadDiskCache(allocator, st, index_file) catch |err| {
+        std.log.debug("late_marker: disk cache miss for {s}: {s}", .{ index_file, @errorName(err) });
+        return null;
+    };
+    for (cached) |m| {
+        if (!std.mem.eql(u8, m.name, name) or m.address != address or m.end != end) continue;
+        defer freeDiskCache(allocator, cached);
+        for (m.arrivals) |p| {
+            _ = try target_nav.addMarkerArrivalAt(m.name, m.address, p, end);
+        }
+        return m.arrivals.len;
+    }
+    existing_cached.* = cached;
+    return null;
+}
+
+fn persistMarkerCache(
+    allocator: std.mem.Allocator,
+    st: Storage,
+    index_file: []const u8,
+    existing_cached: ?[]MarkerData,
+    name: []const u8,
+    address: u32,
+    end: u64,
+    arrivals: []const Position,
+) !void {
+    var to_save: std.ArrayListUnmanaged(MarkerData) = .empty;
+    defer to_save.deinit(allocator);
+    if (existing_cached) |prev| {
+        for (prev) |m| {
+            if (!std.mem.eql(u8, m.name, name) and m.end == end) try to_save.append(allocator, m);
+        }
+    }
+    try to_save.append(allocator, .{ .name = name, .address = address, .end = end, .arrivals = arrivals });
+    saveDiskCache(allocator, st, index_file, to_save.items) catch |err| {
+        std.log.warn("late_marker: failed to save disk cache {s}: {s}", .{ index_file, @errorName(err) });
+    };
 }
 
 /// Feeds every cached marker into `target_nav`, as a reopened history does

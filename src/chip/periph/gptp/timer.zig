@@ -26,7 +26,7 @@ pub const scale = struct {
     /// PTPTIVCt is 5.27 fixed-point nanoseconds per clk.
     pub const subns_shift: u6 = 27;
     pub const ns_per_sec: u64 = 1_000_000_000;
-    pub const one_second_fixed: u64 = ns_per_sec << subns_shift;
+    const one_second_fixed: u64 = ns_per_sec << subns_shift;
 };
 
 /// Field widths of the 78-bit GPTP time: nanoseconds in [29:0], seconds
@@ -44,7 +44,7 @@ pub const Time = struct {
     nsec: u32 = 0,
 
     /// The same instant flattened to nanoseconds, which is the AVTP view.
-    pub fn avtp(self: Time) u64 {
+    fn avtp(self: Time) u64 {
         return (self.sec *% scale.ns_per_sec) +% @as(u64, self.nsec);
     }
 

@@ -40,7 +40,7 @@
 const std = @import("std");
 
 /// The 4 KB granule the address registers are scaled in.
-pub const granule: u32 = 0x0000_1000;
+const granule: u32 = 0x0000_1000;
 
 /// CONVAREAST / CONVAREAD field split: the high twenty bits carry the value.
 pub const field = struct {
@@ -49,7 +49,7 @@ pub const field = struct {
 };
 
 /// What the reserved field of each register reads back as.
-pub const reserved_reads = struct {
+const reserved_reads = struct {
     pub const start: u32 = 0x0000_0000;
     pub const end: u32 = field.reserved;
 };

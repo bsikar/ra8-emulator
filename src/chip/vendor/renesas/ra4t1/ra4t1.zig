@@ -21,15 +21,15 @@ pub const snapshot = @import("snapshot.zig");
 pub const sysc = @import("sysc.zig");
 pub const timers = @import("timers.zig");
 
-pub const part_number_text = "R7FA4T1BB3CFM   ";
+const part_number_text = "R7FA4T1BB3CFM   ";
 
 pub const rom_addr = struct {
     pub const code_flash: u32 = 0x0000_0000;
     pub const code_flash_size: u32 = 256 * 1024;
     pub const factory_flash: u32 = 0x0100_80F0;
     pub const factory_flash_size: u32 = 0xC4;
-    pub const uidr0: u32 = 0x0100_8190;
-    pub const mcuver: u32 = 0x0100_81B0;
+    const uidr0: u32 = 0x0100_8190;
+    const mcuver: u32 = 0x0100_81B0;
     pub const option_memory: u32 = 0x0100_A100;
     pub const option_memory_size: u32 = 0x200;
     pub const data_flash: u32 = 0x0800_0000;

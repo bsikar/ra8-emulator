@@ -70,7 +70,7 @@ fn decode(instr: Instr) ?op.Exec {
 }
 
 /// A mask of `width` ones starting at bit 0; `width` is 1 to 32.
-pub fn ones(width: u6) u32 {
+fn ones(width: u6) u32 {
     return if (width == 32) ~@as(u32, 0) else (@as(u32, 1) << @intCast(width)) - 1;
 }
 

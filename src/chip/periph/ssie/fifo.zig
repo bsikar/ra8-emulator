@@ -45,11 +45,11 @@ pub const depth = struct {
 /// SSIFSR fields (HUM Ch 46.2.4 p 3083).
 pub const status = struct {
     pub const rdf: u32 = 0x0000_0001;
-    pub const rdc_mask: u32 = 0x0000_3F00;
-    pub const rdc_shift: u5 = 8;
+    const rdc_mask: u32 = 0x0000_3F00;
+    const rdc_shift: u5 = 8;
     pub const tde: u32 = 0x0001_0000;
     pub const tdc_mask: u32 = 0x3F00_0000;
-    pub const tdc_shift: u5 = 24;
+    const tdc_shift: u5 = 24;
 };
 
 /// SSIFCR's FIFO resets (HUM Ch 46.2.3 p 3077).

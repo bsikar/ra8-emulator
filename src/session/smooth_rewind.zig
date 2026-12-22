@@ -13,7 +13,7 @@ const window_engine = @import("history/window_engine.zig");
 pub const Position = position_mod.Position;
 pub const FrameDecoder = frame_decoder.FrameDecoder;
 pub const DecodedFrame = frame_decoder.DecodedFrame;
-pub const TickResult = frame_decoder.TickResult;
+const TickResult = frame_decoder.TickResult;
 pub const Status = frame_decoder.Status;
 pub const ReverseWindow = window_engine.ReverseWindow;
 /// Where a scan of the panel as the machine stands comes from.
@@ -22,7 +22,7 @@ pub const ScanSource = checkpoint_picture.Source;
 /// The history's pinned pictures, as the application serves them: a refresh
 /// that reads the committed log's picture records into the index, and the
 /// object space's bytes by name.
-pub const PictureSources = struct {
+const PictureSources = struct {
     context: *anyopaque,
     refreshFn: *const fn (context: *anyopaque, index: *checkpoint_picture.Index) anyerror!void,
     objectFn: *const fn (context: *anyopaque, allocator: std.mem.Allocator, name: []const u8) anyerror![]u8,
@@ -35,7 +35,7 @@ pub const State = enum {
 };
 
 /// Custom restore handler for checkpoint replay when outside reverse window.
-pub const CheckpointRestoreHook = struct {
+const CheckpointRestoreHook = struct {
     context: *anyopaque,
     restoreFn: *const fn (context: *anyopaque, target: Position) anyerror!void,
 
@@ -216,7 +216,7 @@ pub const SmoothRewindEngine = struct {
     /// Materializes exact machine state at `target_pos`.
     /// 1. Uses ReverseWindow if it covers the position.
     /// 2. Otherwise restores nearest checkpoint and replays forward.
-    pub fn materialize(self: *SmoothRewindEngine, target_pos: Position) !void {
+    fn materialize(self: *SmoothRewindEngine, target_pos: Position) !void {
         if (self.reverse_window) |win| {
             if (win.covers(target_pos)) {
                 if (try self.walkWindowTo(win, target_pos)) {

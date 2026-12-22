@@ -53,18 +53,18 @@ pub const field = struct {
     /// ELCR.ELCON b7: with this clear the block conducts nothing.
     pub const elcon: u8 = 0x80;
     /// ELSEGRn.WI b7: write inhibit. A write that sets it is discarded whole.
-    pub const wi: u8 = 0x80;
+    const wi: u8 = 0x80;
     /// ELSEGRn.WE b6: write enable for SEG. Has to be set by an earlier write.
-    pub const we: u8 = 0x40;
+    const we: u8 = 0x40;
     /// ELSEGRn.SEG b0: generate the software event. Self-clearing.
-    pub const seg: u8 = 0x01;
+    const seg: u8 = 0x01;
     /// ELSR.ELS [9:0]: the source event this peripheral slot listens for.
     pub const els: u16 = 0x03FF;
 };
 
 /// ELC_SWEVT0 is event 0x0CC (HUM Ch 19 Table 19.3), and the other three
 /// follow it, so ELSEGRn generates event 0x0CC + n.
-pub const swevt_base: u16 = 0x0CC;
+const swevt_base: u16 = 0x0CC;
 
 fn softwareEvent(index: usize) u16 {
     return swevt_base + @as(u16, @intCast(index));

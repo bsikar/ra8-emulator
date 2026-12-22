@@ -15,14 +15,14 @@ const target_model = @import("ra8_target_model");
 pub const layout = struct {
     pub const mram_base: u32 = target_model.device.mem.mram_base;
     pub const bootloader_size: u32 = 0x0002_0000;
-    pub const slot_a_base: u32 = 0x0202_0000;
-    pub const slot_b_base: u32 = 0x0209_0000;
-    pub const slot_size: u32 = 0x0007_0000;
+    const slot_a_base: u32 = 0x0202_0000;
+    const slot_b_base: u32 = 0x0209_0000;
+    const slot_size: u32 = 0x0007_0000;
     pub const page_size: u32 = 0x0000_0020;
     pub const header_size: u32 = 0x0000_0020;
     /// The header is the slot's last page, so the body starts at the base.
     pub const header_offset: u32 = slot_size - header_size;
-    pub const image_max: u32 = slot_size - header_size;
+    const image_max: u32 = slot_size - header_size;
     /// "RA8D".
     pub const header_magic: u32 = 0x5241_3844;
     pub const trigger_magic: u32 = 0xDF00_B007;
@@ -35,7 +35,7 @@ pub const layout = struct {
 
 pub const Which = enum { a, b };
 pub const Action = enum { dfu, boot_a, boot_b };
-pub const Trigger = enum { unknown, clear, set };
+const Trigger = enum { unknown, clear, set };
 
 pub const Header = struct {
     magic: u32,
@@ -84,7 +84,7 @@ pub fn baseOf(which: Which) u32 {
     };
 }
 
-pub fn lengthValid(img_len: u32) bool {
+fn lengthValid(img_len: u32) bool {
     return img_len != 0 and img_len <= layout.image_max and img_len % layout.page_size == 0;
 }
 
@@ -113,7 +113,7 @@ pub fn decide(trigger: bool, a: Slot, b: Slot) Action {
     return .boot_b;
 }
 
-pub fn readSlot(source: anytype, which: Which) !Slot {
+fn readSlot(source: anytype, which: Which) !Slot {
     const base = baseOf(which);
     var raw: [layout.header_size]u8 = undefined;
     try source.read(base + layout.header_offset, &raw);

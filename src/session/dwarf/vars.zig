@@ -126,45 +126,83 @@ fn searchUnitLocal(sections: locals.Sections, unit: UnitHeader, pc: u32, wanted:
         const parent_active = depth == 0 or scopes[depth - 1].active;
 
         if (ab.tag == dwarf.TAG.subprogram or ab.tag == dwarf.TAG.lexical_block) {
-            const in_range = rangeContains(attrs, pc);
-            const active = parent_active and
-                (in_range orelse (ab.tag == dwarf.TAG.lexical_block and
-                    attrs.low_pc == null));
-            if (ab.children and depth < scopes.len) {
-                const fb = if (ab.tag == dwarf.TAG.subprogram)
-                    (attrs.frame_base orelse "")
-                else if (depth > 0)
-                    scopes[depth - 1].frame_base
-                else
-                    "";
-                scopes[depth] = .{ .is_func = ab.tag == dwarf.TAG.subprogram, .active = active, .frame_base = fb };
-                depth += 1;
-            }
+            pushCodeScope(&scopes, &depth, ab.tag, ab.children, attrs, pc, parent_active);
             continue;
         }
-        if (hasActiveFunc(scopes[0..depth]) and parent_active and !attrs.is_decl and
-            (ab.tag == dwarf.TAG.variable or ab.tag == dwarf.TAG.formal_parameter) and
-            std.mem.eql(u8, attrs.name, wanted))
-        {
-            const ti = if (attrs.type_ref) |ref| try resolveType(sections, unit, ref, 0) else TypeInfo{};
-            matched = .{
-                .name = attrs.name,
-                .scope = .local,
-                .die_offset = die_offset,
-                .location = var_loc.classify(attrs.loc_form, attrs.loc_bytes, attrs.has_const_val, unit.addr_size),
-                .type_info = ti,
-                .frame_base_expr = activeFrameBase(scopes[0..depth]),
-            };
+        if (matchesLocalVar(scopes[0..depth], parent_active, ab.tag, attrs, wanted)) {
+            matched = try buildLocalVar(sections, unit, die_offset, attrs, scopes[0..depth]);
         }
-        if (ab.children and depth < scopes.len) {
-            const unit_root = ab.tag == dwarf.TAG.compile_unit or
-                ab.tag == dwarf.TAG.partial_unit or
-                ab.tag == dwarf.TAG.namespace;
-            scopes[depth] = .{ .is_func = false, .active = parent_active and unit_root, .frame_base = "" };
-            depth += 1;
-        }
+        pushContainerScope(&scopes, &depth, ab.tag, ab.children, parent_active);
     }
     return matched;
+}
+
+fn pushCodeScope(
+    scopes: *[32]ScopeFrame,
+    depth: *usize,
+    tag: u64,
+    has_children: bool,
+    attrs: AttrRecord,
+    pc: u32,
+    parent_active: bool,
+) void {
+    if (!has_children or depth.* >= scopes.len) return;
+    const is_func = tag == dwarf.TAG.subprogram;
+    const in_range = rangeContains(attrs, pc);
+    const active = parent_active and (in_range orelse (!is_func and attrs.low_pc == null));
+    const fb = if (is_func)
+        (attrs.frame_base orelse "")
+    else if (depth.* > 0)
+        scopes[depth.* - 1].frame_base
+    else
+        "";
+    scopes[depth.*] = .{ .is_func = is_func, .active = active, .frame_base = fb };
+    depth.* += 1;
+}
+
+fn pushContainerScope(
+    scopes: *[32]ScopeFrame,
+    depth: *usize,
+    tag: u64,
+    has_children: bool,
+    parent_active: bool,
+) void {
+    if (!has_children or depth.* >= scopes.len) return;
+    const unit_root = tag == dwarf.TAG.compile_unit or
+        tag == dwarf.TAG.partial_unit or
+        tag == dwarf.TAG.namespace;
+    scopes[depth.*] = .{ .is_func = false, .active = parent_active and unit_root, .frame_base = "" };
+    depth.* += 1;
+}
+
+fn matchesLocalVar(
+    scopes: []const ScopeFrame,
+    parent_active: bool,
+    tag: u64,
+    attrs: AttrRecord,
+    wanted: []const u8,
+) bool {
+    if (!parent_active or attrs.is_decl or !hasActiveFunc(scopes)) return false;
+    if (tag != dwarf.TAG.variable and tag != dwarf.TAG.formal_parameter) return false;
+    return std.mem.eql(u8, attrs.name, wanted);
+}
+
+fn buildLocalVar(
+    sections: locals.Sections,
+    unit: UnitHeader,
+    die_offset: usize,
+    attrs: AttrRecord,
+    scopes: []const ScopeFrame,
+) !Variable {
+    const ti = if (attrs.type_ref) |ref| try resolveType(sections, unit, ref, 0) else TypeInfo{};
+    return .{
+        .name = attrs.name,
+        .scope = .local,
+        .die_offset = die_offset,
+        .location = var_loc.classify(attrs.loc_form, attrs.loc_bytes, attrs.has_const_val, unit.addr_size),
+        .type_info = ti,
+        .frame_base_expr = activeFrameBase(scopes),
+    };
 }
 
 fn searchUnitGlobal(sections: locals.Sections, unit: UnitHeader, wanted: []const u8) !?Variable {
@@ -181,14 +219,8 @@ fn searchUnitGlobal(sections: locals.Sections, unit: UnitHeader, wanted: []const
         }
         const ab = locals.specOf(cu_abbrev, code) catch return null;
         const attrs = try readAttrs(&cur, ab, unit, sections);
-        if (depth == 1 and ab.tag == dwarf.TAG.variable and !attrs.is_decl and std.mem.eql(u8, attrs.name, wanted)) {
-            const ti = if (attrs.type_ref) |ref| try resolveType(sections, unit, ref, 0) else TypeInfo{};
-            return .{
-                .name = attrs.name,
-                .scope = .global,
-                .location = var_loc.classify(attrs.loc_form, attrs.loc_bytes, attrs.has_const_val, unit.addr_size),
-                .type_info = ti,
-            };
+        if (matchesGlobalVar(depth, ab.tag, attrs, wanted)) {
+            return try buildGlobalVar(sections, unit, attrs);
         }
         if (ab.children) depth += 1;
     }
@@ -217,6 +249,20 @@ fn readUnitHeader(bytes: []const u8, offset: usize) !?UnitHeader {
     };
 }
 
+fn matchesGlobalVar(depth: usize, tag: u64, attrs: AttrRecord, wanted: []const u8) bool {
+    return depth == 1 and tag == dwarf.TAG.variable and !attrs.is_decl and std.mem.eql(u8, attrs.name, wanted);
+}
+
+fn buildGlobalVar(sections: locals.Sections, unit: UnitHeader, attrs: AttrRecord) !Variable {
+    const ti = if (attrs.type_ref) |ref| try resolveType(sections, unit, ref, 0) else TypeInfo{};
+    return .{
+        .name = attrs.name,
+        .scope = .global,
+        .location = var_loc.classify(attrs.loc_form, attrs.loc_bytes, attrs.has_const_val, unit.addr_size),
+        .type_info = ti,
+    };
+}
+
 fn readAttrs(cur: *Cursor, spec: locals.Spec, unit: UnitHeader, sections: locals.Sections) !AttrRecord {
     var rec: AttrRecord = .{};
     var sc = spec.cursor;
@@ -226,29 +272,33 @@ fn readAttrs(cur: *Cursor, spec: locals.Spec, unit: UnitHeader, sections: locals
         if (name == 0 and kind == 0) break;
         const implicit: i64 = if (kind == dwarf.FORM.implicit_const) try sc.sleb() else 0;
         const val = try locals.readAttr(cur, kind, implicit, sections.str);
-        switch (name) {
-            dwarf.AT.name => rec.name = val.text orelse "",
-            dwarf.AT.type => rec.type_ref = if (val.global) val.number else unit.cu_start + val.number,
-            dwarf.AT.low_pc => if (val.address) {
-                rec.low_pc = val.number;
-            },
-            dwarf.AT.high_pc => if (val.address or kind != dwarf.FORM.addr) {
-                rec.high_pc = val.number;
-                rec.high_is_len = !val.address;
-            },
-            dwarf.AT.location => {
-                rec.loc_form = kind;
-                rec.loc_bytes = val.block;
-            },
-            dwarf.AT.frame_base => rec.frame_base = val.block,
-            dwarf.AT.const_value => rec.has_const_val = true,
-            dwarf.AT.declaration => rec.is_decl = val.number != 0,
-            dwarf.AT.byte_size => rec.byte_size = val.number,
-            dwarf.AT.encoding => rec.encoding = val.number,
-            else => {},
-        }
+        applyAttr(&rec, name, kind, val, unit);
     }
     return rec;
+}
+
+fn applyAttr(rec: *AttrRecord, name: u64, kind: u64, val: anytype, unit: UnitHeader) void {
+    switch (name) {
+        dwarf.AT.name => rec.name = val.text orelse "",
+        dwarf.AT.type => rec.type_ref = if (val.global) val.number else unit.cu_start + val.number,
+        dwarf.AT.low_pc => if (val.address) {
+            rec.low_pc = val.number;
+        },
+        dwarf.AT.high_pc => if (val.address or kind != dwarf.FORM.addr) {
+            rec.high_pc = val.number;
+            rec.high_is_len = !val.address;
+        },
+        dwarf.AT.location => {
+            rec.loc_form = kind;
+            rec.loc_bytes = val.block;
+        },
+        dwarf.AT.frame_base => rec.frame_base = val.block,
+        dwarf.AT.const_value => rec.has_const_val = true,
+        dwarf.AT.declaration => rec.is_decl = val.number != 0,
+        dwarf.AT.byte_size => rec.byte_size = val.number,
+        dwarf.AT.encoding => rec.encoding = val.number,
+        else => {},
+    }
 }
 
 fn resolveType(sections: locals.Sections, unit: UnitHeader, sec_offset: u64, depth: usize) anyerror!TypeInfo {
@@ -287,22 +337,30 @@ fn resolveType(sections: locals.Sections, unit: UnitHeader, sec_offset: u64, dep
         dwarf.TAG.volatile_type,
         dwarf.TAG.restrict_type,
         dwarf.TAG.atomic_type,
-        => {
-            var inner = if (attrs.type_ref) |ref|
-                try resolveType(sections, target_unit, ref, depth + 1)
-            else
-                TypeInfo{};
-            if (ab.tag == dwarf.TAG.typedef and attrs.name.len > 0) inner.name = attrs.name;
-            if (ab.tag == dwarf.TAG.const_type) inner.is_const = true;
-            if (ab.tag == dwarf.TAG.volatile_type) inner.is_volatile = true;
-            return inner;
-        },
+        => try resolveQualifierType(sections, target_unit, ab.tag, attrs, depth),
         else => .{
             .name = attrs.name,
             .size = @intCast(@min(attrs.byte_size orelse 0, std.math.maxInt(u32))),
             .is_scalar = false,
         },
     };
+}
+
+fn resolveQualifierType(
+    sections: locals.Sections,
+    target_unit: UnitHeader,
+    tag: u64,
+    attrs: AttrRecord,
+    depth: usize,
+) anyerror!TypeInfo {
+    var inner = if (attrs.type_ref) |ref|
+        try resolveType(sections, target_unit, ref, depth + 1)
+    else
+        TypeInfo{};
+    if (tag == dwarf.TAG.typedef and attrs.name.len > 0) inner.name = attrs.name;
+    if (tag == dwarf.TAG.const_type) inner.is_const = true;
+    if (tag == dwarf.TAG.volatile_type) inner.is_volatile = true;
+    return inner;
 }
 
 fn unitContaining(info_bytes: []const u8, offset: u64) !?UnitHeader {

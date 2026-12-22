@@ -5,8 +5,8 @@
 //! zero overhead when disabled (`enabled == false`).
 const std = @import("std");
 
-pub const block_capacity: usize = 4096;
-pub const branch_capacity: usize = 2048;
+const block_capacity: usize = 4096;
+const branch_capacity: usize = 2048;
 
 /// One basic-block PC execution count entry returned in a snapshot.
 pub const BlockHit = struct {

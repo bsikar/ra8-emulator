@@ -22,7 +22,7 @@ pub const Word = struct {
 };
 
 /// The first watched word found changed: what it was and where.
-pub const Changed = struct {
+const Changed = struct {
     kind: Kind,
     address: u32,
 };

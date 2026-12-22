@@ -45,7 +45,7 @@ pub const off = struct {
 };
 
 /// Both registers are 16 bits wide.
-pub const reg_bytes: u32 = 2;
+const reg_bytes: u32 = 2;
 
 /// Whether an offset lands anywhere in the frequency pair.
 pub fn names(offset: u32) bool {

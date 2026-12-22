@@ -61,7 +61,7 @@ pub const window = struct {
     /// bits to flip 0 -> 1. OTP areas without ECC (PBPS_SEC, PBPS, POFSPS,
     /// REVOKE, ZHUK, ARCLS/ARCCS, Reserved) allow repeated bit-clearing
     /// programs as long as no bit transitions 0 -> 1.
-    pub fn hasEcc(address: u32) bool {
+    fn hasEcc(address: u32) bool {
         const target = canonical(address);
         return inRange(target, 0x02E0_7600, 0x02E0_76FF);
     }
@@ -113,7 +113,7 @@ pub const Cells = struct {
     }
 
     /// Whether any byte in the 16-byte unit holding `address` was already programmed.
-    pub fn unitProgrammed(self: *const Cells, address: u32) bool {
+    fn unitProgrammed(self: *const Cells, address: u32) bool {
         const base = address & ~(window.program_bytes - 1);
         var offset: u32 = 0;
         while (offset < window.program_bytes) : (offset += 1) {

@@ -37,7 +37,7 @@ pub const Octa = struct {
     }
 
     /// True once OCTACKCR has completed one SREQ -> SRDY -> SREQ-clear round.
-    pub fn stable(self: *const Octa) bool {
+    fn stable(self: *const Octa) bool {
         return self.clocks.completed(select_address) != 0;
     }
 

@@ -23,12 +23,12 @@ pub const Core = @import("../event/stream.zig").Core;
 /// The most characters a deferred break's name keeps.
 pub const max_name = 128;
 /// The most breaks waiting for their module to load.
-pub const max_deferred = 16;
+const max_deferred = 16;
 /// Pending ids start here, above the break table's own numbering.
 pub const pending_base: u32 = 0x8000_0000;
 
 /// A break named before its module loaded, waiting to arm (RA8EMU-1141).
-pub const Deferred = struct {
+const Deferred = struct {
     core: Core,
     name: [max_name]u8,
     name_len: usize,
@@ -40,7 +40,7 @@ pub const Deferred = struct {
 
 /// Places and clears real breakpoints for pending names, so the table
 /// never reaches into the session.
-pub const Armer = struct {
+const Armer = struct {
     ctx: *anyopaque,
     arm: *const fn (*anyopaque, Core, u32) anyerror!u32,
     drop: *const fn (*anyopaque, Core, u32) anyerror!void,
@@ -121,12 +121,20 @@ pub const Table = struct {
     pub fn remove(self: *Table, id: u32) bool {
         for (self.deferred[0..self.deferred_count], 0..) |one, index| {
             if (one.id != id) continue;
-            if (one.armed_id) |armed| if (self.armer) |armer| armer.drop(armer.ctx, one.core, armed) catch {};
+            self.dropDeferredArmed(one);
             self.deferred_count -= 1;
             self.deferred[index] = self.deferred[self.deferred_count];
             return true;
         }
         return false;
+    }
+
+    fn dropDeferredArmed(self: *Table, one: anytype) void {
+        const armed = one.armed_id orelse return;
+        const armer = self.armer orelse return;
+        armer.drop(armer.ctx, one.core, armed) catch |err| {
+            std.log.warn("txm: failed to drop armed breakpoint {}: {s}", .{ armed, @errorName(err) });
+        };
     }
 
     /// Arm pending breaks the live table can now resolve.

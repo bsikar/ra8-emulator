@@ -29,7 +29,7 @@ const nop: u16 = 0xBF00;
 /// How many instructions `run` may retire at once from the PC: a whole
 /// number of trips round a park loop, no more than `left`. 0 when the PC is
 /// not on one or the core cannot be sure nothing changes meanwhile.
-pub fn skippable(cpu: *const Cpu, left: u64) u64 {
+fn skippable(cpu: *const Cpu, left: u64) u64 {
     const found = calmHead(cpu) orelse return 0;
     const trip = tripLength(found) orelse return 0;
     if (left < trip) return 0;

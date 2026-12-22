@@ -25,7 +25,7 @@ pub const lr_in: u32 = 0x2000_0181;
 
 /// Which state the attribution source answers for the fetch address, or
 /// no source at all.
-pub const Attr = enum { none, secure, non_secure, callable };
+const Attr = enum { none, secure, non_secure, callable };
 
 const In = struct {
     hw1: u16 = 0xE97F,

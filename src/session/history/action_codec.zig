@@ -133,15 +133,7 @@ pub fn decode(allocator: std.mem.Allocator, what: What, body: []const u8) !Actio
             const name: ?[]const u8 = if (what == .plug) try allocator.dupe(u8, r.rest()) else null;
             return .{ .plug = .{ .core = core, .at = at, .name = name } };
         },
-        .fault => {
-            const core = try r.core();
-            const at = endpoint.parse(try r.text()) catch return Error.BadValue;
-            const mode: ?fault_spec.Mode = if (r.done())
-                null
-            else
-                fault_spec.parseMode(try r.text()) catch return Error.BadValue;
-            return .{ .fault = .{ .core = core, .at = at, .mode = mode } };
-        },
+        .fault => return decodeFaultAction(&r),
         .skip_bkpt => return .{ .skip_bkpt = .{ .core = try r.core() } },
         .load => {
             const core = try r.core();
@@ -149,6 +141,16 @@ pub fn decode(allocator: std.mem.Allocator, what: What, body: []const u8) !Actio
         },
         else => return Error.BadValue,
     }
+}
+
+fn decodeFaultAction(r: *Reader) !Action {
+    const core = try r.core();
+    const at = endpoint.parse(try r.text()) catch return Error.BadValue;
+    const mode: ?fault_spec.Mode = if (r.done())
+        null
+    else
+        fault_spec.parseMode(try r.text()) catch return Error.BadValue;
+    return .{ .fault = .{ .core = core, .at = at, .mode = mode } };
 }
 
 const Endpoint = endpoint.Endpoint;

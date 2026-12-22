@@ -20,7 +20,7 @@ pub const limits = struct {
     /// Default instruction comparators on the RA8 M85 and M33.
     pub const comparators: usize = 8;
     /// Maximum 5-bit NUM_CODE value an Armv8-M FPB unit can advertise.
-    pub const max_comparators: usize = 31;
+    const max_comparators: usize = 31;
     /// Default register file span from `base` for 8 comparators.
     pub const span: u32 = offsets.comp0 + comparators * 4;
     /// Full architectural comparator span from `base`.
@@ -31,7 +31,7 @@ pub const ctrl_bits = struct {
     pub const enable: u32 = 1 << 0;
     pub const key: u32 = 1 << 1;
     /// FPB version 2, the Armv8-M layout, in FP_CTRL.REV.
-    pub const rev_v2: u32 = 1 << 28;
+    const rev_v2: u32 = 1 << 28;
 };
 
 /// FP_COMPn.BE: this comparator breaks.

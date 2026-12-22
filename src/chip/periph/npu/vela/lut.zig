@@ -17,8 +17,8 @@ const regs = @import("regs.zig");
 const chip_root = @import("../../../root.zig");
 
 pub const size: usize = 2048;
-pub const slot_size: usize = 256;
-pub const lut_region_index: u8 = 3;
+const slot_size: usize = 256;
+const lut_region_index: u8 = 3;
 
 const clip_ofm_precision: u4 = 0;
 const clip_force_int8: u4 = 3;
@@ -84,7 +84,7 @@ pub const Table = struct {
         return done;
     }
 
-    pub fn lookup8(self: *const Table, slot: u3, value: i32, signed: bool) i32 {
+    fn lookup8(self: *const Table, slot: u3, value: i32, signed: bool) i32 {
         const idx: usize = if (signed)
             @intCast(std.math.clamp(value, -128, 127) + 128)
         else
@@ -93,7 +93,7 @@ pub const Table = struct {
         return if (signed) @as(i8, @bitCast(raw)) else raw;
     }
 
-    pub fn lookup32(self: *const Table, slot: u3, value: i32) i32 {
+    fn lookup32(self: *const Table, slot: u3, value: i32) i32 {
         const idx: usize = @intCast(std.math.clamp(value, -128, 127) + 128);
         const base = @as(usize, slot) * slot_size + idx * 4;
         return std.mem.readInt(i32, self.bytes[base..][0..4], .little);

@@ -8,10 +8,10 @@ const position_mod = @import("position.zig");
 pub const Position = position_mod.Position;
 
 /// Segments exceeding this virtual duration are split with temporary checkpoints.
-pub const slow_threshold_ns: u64 = 250 * std.time.ns_per_ms;
+const slow_threshold_ns: u64 = 250 * std.time.ns_per_ms;
 
 /// The cadence at which temporary checkpoints are laid down within a slow segment.
-pub const temp_interval_ns: u64 = 100 * std.time.ns_per_ms;
+const temp_interval_ns: u64 = 100 * std.time.ns_per_ms;
 
 /// Whether a segment duration warrants temporary checkpoint splitting.
 fn isSlow(duration_ns: u64) bool {
@@ -19,7 +19,7 @@ fn isSlow(duration_ns: u64) bool {
 }
 
 /// One in-memory temporary checkpoint holding a saved machine snapshot.
-pub const TempCheckpoint = struct {
+const TempCheckpoint = struct {
     position: Position,
     virtual_ns: u64,
     bytes: []u8,
@@ -81,17 +81,16 @@ pub const TempCheckpoints = struct {
     }
 
     /// Finds the newest temporary checkpoint at or before `pos`.
-    pub fn nearestAtOrBefore(self: *const TempCheckpoints, pos: Position) ?TempCheckpoint {
+    fn nearestAtOrBefore(self: *const TempCheckpoints, pos: Position) ?TempCheckpoint {
         var best: ?TempCheckpoint = null;
         for (self.items.items) |entry| {
             if (entry.position.branch != pos.branch) continue;
             const ord = Position.order(entry.position, pos) orelse continue;
-            if (ord != .gt) {
-                if (best == null) {
-                    best = entry;
-                } else if (Position.order(entry.position, best.?.position)) |diff| {
-                    if (diff == .gt) best = entry;
-                }
+            if (ord == .gt) continue;
+            if (best == null) {
+                best = entry;
+            } else if (Position.order(entry.position, best.?.position)) |diff| {
+                if (diff == .gt) best = entry;
             }
         }
         return best;

@@ -16,9 +16,9 @@ const div = @import("div.zig");
 const pll_config = @import("../pll/config.zig");
 const sysclk = @import("sysclk.zig");
 
-pub const moco_hz: u64 = 8_000_000;
+const moco_hz: u64 = 8_000_000;
 pub const hoco_hz: u64 = 20_000_000;
-pub const xtal_hz: u64 = 24_000_000;
+const xtal_hz: u64 = 24_000_000;
 
 /// One PLL's configuration words, as the board's PLL unit holds them.
 pub const PllConfig = pll_config.Config;
@@ -58,7 +58,7 @@ pub fn sourceHz(inputs: Inputs) ?u64 {
 }
 
 /// A PLL's P output with an explicit HOCO frequency in Hz.
-pub fn pllPFor(config: pll_config.Config, selected_hoco_hz: u64) ?u64 {
+fn pllPFor(config: pll_config.Config, selected_hoco_hz: u64) ?u64 {
     const input: u64 = switch (config.source()) {
         .main => xtal_hz,
         .hoco => selected_hoco_hz,

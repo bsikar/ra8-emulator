@@ -14,12 +14,12 @@ pub const Position = position_mod.Position;
 pub const BranchGraph = branch_mod.BranchGraph;
 pub const BranchId = branch_mod.BranchId;
 
-pub const FrameEntry = nav_entry.FrameEntry;
-pub const IterationEntry = nav_entry.IterationEntry;
-pub const MarkerArrival = nav_entry.MarkerArrival;
-pub const RtosSwitch = nav_entry.RtosSwitch;
+const FrameEntry = nav_entry.FrameEntry;
+const IterationEntry = nav_entry.IterationEntry;
+const MarkerArrival = nav_entry.MarkerArrival;
+const RtosSwitch = nav_entry.RtosSwitch;
 pub const IsrTransition = nav_entry.IsrTransition;
-pub const CompareFn = nav_entry.CompareFn;
+const CompareFn = nav_entry.CompareFn;
 
 pub const NavIndex = struct {
     allocator: std.mem.Allocator,
@@ -150,7 +150,7 @@ pub const NavIndex = struct {
         return self.iterations.items.len;
     }
 
-    pub fn prevIteration(
+    fn prevIteration(
         self: *const NavIndex,
         cursor: Position,
         cmp_ctx: ?*const anyopaque,
@@ -159,7 +159,7 @@ pub const NavIndex = struct {
         return findAdjacent(self.iterations.items, cursor, cmp_ctx, cmp_fn, .prev);
     }
 
-    pub fn nextIteration(
+    fn nextIteration(
         self: *const NavIndex,
         cursor: Position,
         cmp_ctx: ?*const anyopaque,
@@ -306,7 +306,7 @@ pub const NavIndex = struct {
         return self.rtos_switches.items.len;
     }
 
-    pub fn prevRtosSwitch(
+    fn prevRtosSwitch(
         self: *const NavIndex,
         cursor: Position,
         cmp_ctx: ?*const anyopaque,
@@ -315,7 +315,7 @@ pub const NavIndex = struct {
         return findAdjacent(self.rtos_switches.items, cursor, cmp_ctx, cmp_fn, .prev);
     }
 
-    pub fn nextRtosSwitch(
+    fn nextRtosSwitch(
         self: *const NavIndex,
         cursor: Position,
         cmp_ctx: ?*const anyopaque,
@@ -347,7 +347,7 @@ pub const NavIndex = struct {
         return findAdjacent(self.isr_transitions.items, cursor, cmp_ctx, cmp_fn, .prev);
     }
 
-    pub fn nextIsr(self: *const NavIndex, cursor: Position, cmp_ctx: ?*const anyopaque, cmp_fn: ?CompareFn) ?Position {
+    fn nextIsr(self: *const NavIndex, cursor: Position, cmp_ctx: ?*const anyopaque, cmp_fn: ?CompareFn) ?Position {
         return findAdjacent(self.isr_transitions.items, cursor, cmp_ctx, cmp_fn, .next);
     }
 };

@@ -68,16 +68,16 @@ const cfme: u8 = 0x01;
 /// clears it.
 pub const status = struct {
     pub const ferrf: u8 = 0x01;
-    pub const mendf: u8 = 0x02;
-    pub const ovff: u8 = 0x04;
+    const mendf: u8 = 0x02;
+    const ovff: u8 = 0x04;
     pub const all: u8 = ferrf | mendf | ovff;
 };
 
 /// CAICR write-1-to-clear strobes, and the enable bits that read back.
 pub const clear = struct {
-    pub const ferrfcl: u8 = 0x10;
-    pub const mendfcl: u8 = 0x20;
-    pub const ovffcl: u8 = 0x40;
+    const ferrfcl: u8 = 0x10;
+    const mendfcl: u8 = 0x20;
+    const ovffcl: u8 = 0x40;
     pub const all: u8 = ferrfcl | mendfcl | ovffcl;
     /// FERRIE, MENDIE and OVFIE keep their value; the strobes always read 0.
     pub const enables: u8 = 0x07;
@@ -107,7 +107,7 @@ pub const Cac = struct {
     }
 
     /// Whether a measurement is enabled right now.
-    pub fn measuring(self: *const Cac) bool {
+    fn measuring(self: *const Cac) bool {
         return self.cacr0 & cfme != 0;
     }
 

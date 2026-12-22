@@ -19,7 +19,7 @@ pub const scs_regs = @import("scs_regs.zig");
 pub const scs_route = @import("scs_route.zig");
 const std = @import("std");
 
-pub const Scs = scs_files.Scs;
+const Scs = scs_files.Scs;
 
 /// CFSR's banked bits, UFSR and MMFSR (src/chip/periph/scb/bank.zig).
 const cfsr_banked: u32 = 0xFFFF_00FF;

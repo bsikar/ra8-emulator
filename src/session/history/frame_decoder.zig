@@ -14,8 +14,8 @@ const temp_cp_mod = @import("temp_checkpoints.zig");
 
 pub const Position = position_mod.Position;
 pub const FrameCache = frame_cache_mod.FrameCache;
-pub const PictureIndex = checkpoint_picture.Index;
-pub const PictureReader = checkpoint_picture.Reader;
+const PictureIndex = checkpoint_picture.Index;
+const PictureReader = checkpoint_picture.Reader;
 
 pub const PresentationMode = enum {
     smooth,
@@ -26,7 +26,7 @@ pub const SourceKind = decoded_frame.SourceKind;
 pub const DecodedFrame = decoded_frame.DecodedFrame;
 
 /// One presentation bucket: holds the last frame of a speed/60 s window.
-pub const Bucket = struct {
+const Bucket = struct {
     start_ns: u64,
     end_ns: u64,
     frame: ?DecodedFrame = null,
@@ -112,7 +112,7 @@ pub const FrameDecoder = struct {
         self.mode = .keyframes_only;
     }
 
-    pub fn effectiveSpeed(self: *const FrameDecoder) f64 {
+    fn effectiveSpeed(self: *const FrameDecoder) f64 {
         if (self.is_max) return 1000.0;
         return honestThroughputLimit(self.speed, self.replay_rate, self.restore_ratio);
     }
@@ -147,7 +147,7 @@ pub const FrameDecoder = struct {
         self.picture_reader = reader;
     }
 
-    pub fn clearBuckets(self: *FrameDecoder) void {
+    fn clearBuckets(self: *FrameDecoder) void {
         for (self.buckets.items) |*b| {
             b.deinit(self.allocator);
         }
@@ -352,7 +352,7 @@ pub const FrameDecoder = struct {
         return best;
     }
 
-    pub fn lookupPicture(self: *FrameDecoder, virtual_ns: u64, pos: ?Position) !?DecodedFrame {
+    fn lookupPicture(self: *FrameDecoder, virtual_ns: u64, pos: ?Position) !?DecodedFrame {
         const idx = self.pictures orelse return null;
         const reader = self.picture_reader orelse return null;
         const query_pos = self.positionAt(virtual_ns, pos);

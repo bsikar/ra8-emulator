@@ -10,20 +10,20 @@ const std = @import("std");
 const memmap = @import("../memmap.zig");
 
 /// OSPI / XSPI XIP windows on RA8D2/RA8P1 (HUM Ch 45.3 / dotf/region.zig).
-pub const ospi0_xip_base: u32 = 0x8000_0000;
-pub const ospi0_xip_end: u32 = 0xA000_0000;
-pub const ospi1_xip_base: u32 = 0xA000_0000;
-pub const ospi1_xip_end: u32 = 0xC000_0000;
+const ospi0_xip_base: u32 = 0x8000_0000;
+const ospi0_xip_end: u32 = 0xA000_0000;
+const ospi1_xip_base: u32 = 0xA000_0000;
+const ospi1_xip_end: u32 = 0xC000_0000;
 
 /// Peripheral MMIO windows (Secure 0x4000_0000, Non-Secure 0x5000_0000).
 pub const periph_base: u32 = 0x4000_0000;
-pub const periph_end: u32 = 0x6000_0000;
+const periph_end: u32 = 0x6000_0000;
 
 /// Architectural CPU0 ITCM/DTCM physical bank ceiling (128 KiB, part/map.zig).
-pub const tcm_bank_limit: u32 = 0x0002_0000;
+const tcm_bank_limit: u32 = 0x0002_0000;
 
 /// Physical memory class determining wait states and cacheability.
-pub const RegionKind = enum(u4) {
+const RegionKind = enum(u4) {
     itcm,
     dtcm,
     sram,
@@ -161,7 +161,7 @@ pub const Profile = struct {
     };
 
     /// First-beat wait states for `region`.
-    pub fn waitStates(self: Profile, region: RegionKind) u16 {
+    fn waitStates(self: Profile, region: RegionKind) u16 {
         return switch (region) {
             .itcm => self.itcm_ws,
             .dtcm => self.dtcm_ws,
@@ -176,7 +176,7 @@ pub const Profile = struct {
     }
 
     /// Additional cycles per 8-byte AXI burst beat during a cache line fill.
-    pub fn burstBeat(self: Profile, region: RegionKind) u16 {
+    fn burstBeat(self: Profile, region: RegionKind) u16 {
         return switch (region) {
             .itcm, .dtcm => 0,
             .sram => self.sram_burst_beat,
@@ -189,7 +189,7 @@ pub const Profile = struct {
 };
 
 /// Per-region access and wait-state telemetry counters.
-pub const RegionStats = struct {
+const RegionStats = struct {
     accesses: u64 = 0,
     stall_cycles: u64 = 0,
 };
@@ -249,7 +249,7 @@ pub const WaitStateModel = struct {
     }
 
     /// Total wait-state stall cycles summed across every region.
-    pub fn totalStallCycles(self: WaitStateModel) u64 {
+    fn totalStallCycles(self: WaitStateModel) u64 {
         var total: u64 = 0;
         for (self.stats) |s| {
             total += s.stall_cycles;
@@ -258,7 +258,7 @@ pub const WaitStateModel = struct {
     }
 
     /// Telemetry snapshot for `region`.
-    pub fn regionStats(self: WaitStateModel, region: RegionKind) RegionStats {
+    fn regionStats(self: WaitStateModel, region: RegionKind) RegionStats {
         return self.stats[@backingInt(region)];
     }
 

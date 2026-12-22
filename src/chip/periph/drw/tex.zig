@@ -59,32 +59,32 @@ pub const off = struct {
 
 /// CONTROL2 bits this file owns (HUM Ch 62.2.2 p 3690).
 pub const control2 = struct {
-    pub const clamp_x: u32 = 1 << 14;
-    pub const clamp_y: u32 = 1 << 15;
-    pub const filter_x: u32 = 1 << 16;
-    pub const filter_y: u32 = 1 << 17;
-    pub const rle_enable: u32 = 1 << 24;
+    const clamp_x: u32 = 1 << 14;
+    const clamp_y: u32 = 1 << 15;
+    const filter_x: u32 = 1 << 16;
+    const filter_y: u32 = 1 << 17;
+    const rle_enable: u32 = 1 << 24;
     pub const clut_enable: u32 = 1 << 25;
     pub const colkey_enable: u32 = 1 << 26;
-    pub const clut_565: u32 = 1 << 27;
+    const clut_565: u32 = 1 << 27;
 };
 
 /// The fixed point the coordinates arrive in, and the clamps the HUM puts
 /// on the texture geometry registers (ra8_drw_regs.h pp 642-644, 690-691).
 pub const limits = struct {
-    pub const subpixel_shift: u5 = 4;
-    pub const texpitch_max: u32 = 2048;
+    const subpixel_shift: u5 = 4;
+    const texpitch_max: u32 = 2048;
     /// TEXUMASK[10:0] and TEXVMASK[31:11], the fields the HUM puts TEXMASK
     /// in (Ch 62.2.16 p 3700). The texture width and height maximums sit
     /// behind those fields and are the programmer's to respect; the hardware
     /// only masks with what it was given.
-    pub const umask_field: u32 = 0x7FF;
-    pub const vmask_shift: u5 = 11;
-    pub const vmask_field: u32 = 0x1F_FFFF;
+    const umask_field: u32 = 0x7FF;
+    const vmask_shift: u5 = 11;
+    const vmask_field: u32 = 0x1F_FFFF;
     /// The fraction fields of LVSTARTF and LVYXADDF: 16 bits each, holding
     /// TEXPITCH-scaled texel counts (HUM Ch 62.2.21 p 3702, 62.2.24 p 3703).
-    pub const fraction_field: u32 = 0xFFFF;
-    pub const fraction_half_shift: u5 = 16;
+    const fraction_field: u32 = 0xFFFF;
+    const fraction_half_shift: u5 = 16;
     /// RGB of an ARGB8888 word, which is what the colour key compares.
     pub const rgb_mask: u32 = 0x00FF_FFFF;
 };
@@ -108,7 +108,7 @@ pub const Refusal = enum {
 };
 
 /// One texture coordinate pair for one pixel of the bounding box.
-pub const Coord = struct {
+const Coord = struct {
     u: i64,
     v: i64,
 };
@@ -207,7 +207,7 @@ pub const Source = struct {
     /// linear texel index the address adder consumes (HUM Ch 62.6.3.2
     /// p 3731), with the fraction fields added in as the scaled counts they
     /// hold rather than shifted as a sub-texel fixed point.
-    pub fn coordinate(self: *const Source, column: u32, row: u32) Coord {
+    fn coordinate(self: *const Source, column: u32, row: u32) Coord {
         const x: i64 = column;
         const y: i64 = row;
         const u_sub = @as(i64, self.lustart) + x * self.luxadd + y * self.luyadd;

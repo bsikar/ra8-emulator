@@ -21,7 +21,7 @@ pub const sfs_address: u32 = 0x4020_403C;
 /// The area field's place in the word, a blank part's area, and reset DLM OEM state.
 pub const area_shift: u5 = 15;
 pub const blank: u9 = 0x1FF;
-pub const dlm_oem: u4 = 0x4;
+const dlm_oem: u4 = 0x4;
 
 /// The register word a monitor reads for `area`.
 pub fn word(area: ?u9) u32 {

@@ -60,11 +60,11 @@ pub const field = struct {
     /// DTCSTS.VECN[7:0]: the vector number of that transfer.
     pub const vector: u16 = 0x00FF;
     /// A vector-table entry's b0 is a privilege attribute, not address.
-    pub const ti_address: u32 = 0xFFFF_FFFE;
+    const ti_address: u32 = 0xFFFF_FFFE;
 };
 
 /// One vector-table entry per ICU slot, four bytes each.
-pub const entry_bytes: u32 = 4;
+const entry_bytes: u32 = 4;
 
 /// Why an activation moved nothing. All of these read as a plain interrupt to
 /// the firmware, so they are counted and reported rather than passed over.
@@ -93,7 +93,7 @@ pub fn refusalName(reason: Refusal) []const u8 {
 /// What one copy got through. `short` means memory refused a unit partway
 /// into a block: the units before it are in the destination and stay there,
 /// because a transfer is not a transaction on silicon either.
-pub const Moved = struct {
+const Moved = struct {
     units: u32,
     short: bool,
 };
@@ -370,7 +370,7 @@ fn serving(context: *anyopaque) *Dtc {
 
 /// The vector number behind an ICU slot, which is what DTCSTS reports and
 /// what the read skip compares one activation against the next.
-pub fn vectorOf(slot: usize) u8 {
+fn vectorOf(slot: usize) u8 {
     return @truncate(@as(u16, @intCast(icu.exceptionFor(slot))) & field.vector);
 }
 

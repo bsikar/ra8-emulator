@@ -38,9 +38,9 @@ pub const off = struct {
 /// The bits ra8_dac_b_regs.h names (FSP `R_DAC_B0_DACR*_*_Msk`).
 pub const mask = struct {
     pub const dacen: u32 = 0x0000_0001;
-    pub const dae: u32 = 0x0000_8000;
+    const dae: u32 = 0x0000_8000;
     pub const daoutdis: u32 = 0x8000_0000;
-    pub const dpsel: u32 = 0x0001_0000;
+    const dpsel: u32 = 0x0001_0000;
 };
 
 /// Where the twelve bits sit inside the sixteen-bit DADR field.

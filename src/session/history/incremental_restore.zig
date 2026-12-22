@@ -50,17 +50,25 @@ pub fn getSpaceSlice(files: *Files, space: manifest_mod.SpaceId, accessor: ?Spac
         .cpu0_sram => files.store.mutRegion(memmap.sram_base),
         .cpu0_ppb => files.store.mutRegion(memmap.ppb_base),
         .cpu0_sdram => if (files.store.port) |port| port.sdram else files.store.mutRegion(memmap.sdram_base),
-        .cpu1_mram => if (files.pair) |pair| if (pair.store) |*s| s.mutRegion(memmap.mram_base) else null else null,
-        .cpu1_dtcm => if (files.pair) |pair| if (pair.store) |*s| s.mutRegion(memmap.dtcm_base) else null else null,
-        .cpu1_ppb => if (files.pair) |pair| if (pair.store) |*s| s.mutRegion(memmap.ppb_base) else null else null,
-        .store_extra => blk: {
-            for (files.store.extra.windows) |w| {
-                if (w) |win| break :blk win.bytes;
-            }
-            break :blk null;
-        },
+        .cpu1_mram => peerRegion(files, memmap.mram_base),
+        .cpu1_dtcm => peerRegion(files, memmap.dtcm_base),
+        .cpu1_ppb => peerRegion(files, memmap.ppb_base),
+        .store_extra => firstExtraWindow(files),
         else => null,
     };
+}
+
+fn peerRegion(files: *Files, base: u32) ?[]u8 {
+    const pair = files.pair orelse return null;
+    if (pair.store) |*s| return s.mutRegion(base);
+    return null;
+}
+
+fn firstExtraWindow(files: *Files) ?[]u8 {
+    for (files.store.extra.windows) |w| {
+        if (w) |win| return win.bytes;
+    }
+    return null;
 }
 
 /// Captures a complete Manifest from a machine's Files state, storing all page
@@ -92,17 +100,7 @@ pub fn capture(
         const total_pages = slice.len / page_size;
         for (0..total_pages) |p_idx| {
             const page_data = slice[p_idx * page_size .. (p_idx + 1) * page_size];
-            const obj_id = if (isZeroPage(page_data)) blk: {
-                if (!zero_stored) {
-                    try objects.put(objects.context, zero_id, page_data);
-                    zero_stored = true;
-                }
-                break :blk zero_id;
-            } else blk: {
-                const id = ObjectId.compute(page_data);
-                try objects.put(objects.context, id, page_data);
-                break :blk id;
-            };
+            const obj_id = try storeCapturedPage(objects, page_data, zero_id, &zero_stored);
             try p_list.append(allocator, .{
                 .space = space,
                 .page_index = @intCast(p_idx),
@@ -141,6 +139,24 @@ pub fn capture(
     };
 }
 
+fn storeCapturedPage(
+    objects: ObjectStore,
+    page_data: []const u8,
+    zero_id: ObjectId,
+    zero_stored: *bool,
+) !ObjectId {
+    if (isZeroPage(page_data)) {
+        if (!zero_stored.*) {
+            try objects.put(objects.context, zero_id, page_data);
+            zero_stored.* = true;
+        }
+        return zero_id;
+    }
+    const id = ObjectId.compute(page_data);
+    try objects.put(objects.context, id, page_data);
+    return id;
+}
+
 /// Applies an incremental restore diff to the machine. Only differing pages are
 /// copied into memory, and non-paged state blobs are committed.
 ///
@@ -153,51 +169,62 @@ pub fn applyDiff(
     objects: ObjectStore,
     accessor: ?SpaceAccessor,
 ) Error!void {
-    // 1. Validate all memory page references before modifying state
-    for (diff_manifest.pages) |p_ref| {
-        const space_slice = getSpaceSlice(files, p_ref.space, accessor) orelse return Error.BadSpace;
-        const offset = @as(usize, p_ref.page_index) * page_size;
-        if (offset + page_size > space_slice.len) return Error.OffsetOutOfBounds;
-
-        const page_bytes = objects.get(objects.context, p_ref.object) orelse return Error.MissingObject;
-        if (page_bytes.len != page_size) return Error.RestoreFailed;
-    }
-
-    // 2. Validate all blob references before modifying state
-    var run_state_bytes: ?[]const u8 = null;
-    for (diff_manifest.blobs) |b_ref| {
-        if (b_ref.space == .run_state) {
-            if (run_state_bytes != null) return Error.RestoreFailed;
-            const snap_bytes = objects.get(objects.context, b_ref.object) orelse return Error.MissingObject;
-            if (snap_bytes.len != b_ref.size) return Error.RestoreFailed;
-            run_state_bytes = snap_bytes;
-        } else {
-            return Error.BadSpace;
-        }
-    }
-
-    // 3. Stage and commit run_state blob first.
-    // readParts performs internal staging and validation before committing non-memory state.
-    // If readParts fails, files is untouched and no memory pages have been copied.
+    try validateDiffPages(files, diff_manifest.pages, objects, accessor);
+    const run_state_bytes = try validateDiffBlobs(diff_manifest.blobs, objects);
     if (run_state_bytes) |snap_bytes| {
         files.readParts(snap_bytes, .{ .memory = false }) catch |err| switch (err) {
             error.OutOfMemory => return Error.OutOfMemory,
             else => return Error.RestoreFailed,
         };
     }
+    commitDiffPages(files, diff_manifest.pages, objects, accessor);
+}
 
-    // 4. Commit differing 4 KiB memory pages.
-    // All pages, offsets, and objects were pre-validated in step 1, so memory copying is safe.
-    for (diff_manifest.pages) |p_ref| {
+fn validateDiffPages(
+    files: *Files,
+    pages: []const manifest_mod.PageRef,
+    objects: ObjectStore,
+    accessor: ?SpaceAccessor,
+) Error!void {
+    for (pages) |p_ref| {
+        const space_slice = getSpaceSlice(files, p_ref.space, accessor) orelse return Error.BadSpace;
+        const offset = @as(usize, p_ref.page_index) * page_size;
+        if (offset + page_size > space_slice.len) return Error.OffsetOutOfBounds;
+        const page_bytes = objects.get(objects.context, p_ref.object) orelse return Error.MissingObject;
+        if (page_bytes.len != page_size) return Error.RestoreFailed;
+    }
+}
+
+fn validateDiffBlobs(blobs: []const manifest_mod.BlobRef, objects: ObjectStore) Error!?[]const u8 {
+    var run_state_bytes: ?[]const u8 = null;
+    for (blobs) |b_ref| {
+        if (b_ref.space != .run_state) return Error.BadSpace;
+        if (run_state_bytes != null) return Error.RestoreFailed;
+        const snap_bytes = objects.get(objects.context, b_ref.object) orelse return Error.MissingObject;
+        if (snap_bytes.len != b_ref.size) return Error.RestoreFailed;
+        run_state_bytes = snap_bytes;
+    }
+    return run_state_bytes;
+}
+
+fn commitDiffPages(
+    files: *Files,
+    pages: []const manifest_mod.PageRef,
+    objects: ObjectStore,
+    accessor: ?SpaceAccessor,
+) void {
+    for (pages) |p_ref| {
         const space_slice = getSpaceSlice(files, p_ref.space, accessor).?;
         const offset = @as(usize, p_ref.page_index) * page_size;
         const page_bytes = objects.get(objects.context, p_ref.object).?;
         @memcpy(space_slice[offset .. offset + page_size], page_bytes);
         if (p_ref.space == .cpu0_sdram) files.store.noteSdramResident(offset, page_size);
     }
-    if (diff_manifest.pages.len > 0) {
+    if (pages.len > 0) {
         files.store.notifyCodeRanges();
-        if (files.pair) |pair| if (pair.store) |s| s.notifyCodeRanges();
+        if (files.pair) |pair| {
+            if (pair.store) |s| s.notifyCodeRanges();
+        }
     }
 }
 

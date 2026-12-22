@@ -13,11 +13,11 @@ const csr = @import("csr.zig");
 
 pub const code_base: u32 = 0x4080_0000;
 pub const data_base: u32 = 0x4080_0600;
-pub const sig_base: u32 = 0x4080_0800;
+const sig_base: u32 = 0x4080_0800;
 
 /// Minimal RV32I/M/Zicsr instruction encoders for programmatic conformance tests.
-pub const asm32 = struct {
-    pub const ecall: u32 = 0x0000_0073;
+const asm32 = struct {
+    const ecall: u32 = 0x0000_0073;
     pub const ebreak: u32 = 0x0010_0073;
     pub const mret: u32 = 0x3020_0073;
     pub const fence: u32 = 0x0000_000F;
@@ -50,14 +50,14 @@ pub const asm32 = struct {
         return (imm_hi20 & 0xFFFF_F000) | (@as(u32, rd) << 7) | opcode;
     }
 
-    pub fn j(rd: u5, imm: i21) u32 {
+    fn j(rd: u5, imm: i21) u32 {
         const raw: u32 = @as(u21, @bitCast(imm));
         return (((raw >> 20) & 1) << 31) | (((raw >> 1) & 0x3FF) << 21) |
             (((raw >> 11) & 1) << 20) | (((raw >> 12) & 0xFF) << 12) |
             (@as(u32, rd) << 7) | 0x6F;
     }
 
-    pub fn csrOp(funct3: u3, rd: u5, rs1_or_uimm: u5, csr_addr: u12) u32 {
+    fn csrOp(funct3: u3, rd: u5, rs1_or_uimm: u5, csr_addr: u12) u32 {
         return (@as(u32, csr_addr) << 20) | (@as(u32, rs1_or_uimm) << 15) |
             (@as(u32, funct3) << 12) | (@as(u32, rd) << 7) | 0x73;
     }
@@ -72,7 +72,7 @@ pub const Harness = struct {
         return .{ .base = code_base, .data = &self.mem };
     }
 
-    pub fn runWords(self: *Harness, words: []const u32, max_steps: u32) !cpu_mod.StepOutcome {
+    fn runWords(self: *Harness, words: []const u32, max_steps: u32) !cpu_mod.StepOutcome {
         var r = self.ram();
         try r.loadWords(code_base, words);
         self.cpu.reset(code_base);
@@ -81,12 +81,12 @@ pub const Harness = struct {
         return self.cpu.run(r.bus(), max_steps).last;
     }
 
-    pub fn sigWord(self: *Harness, index: u32) !u32 {
+    fn sigWord(self: *Harness, index: u32) !u32 {
         var r = self.ram();
         return r.bus().read32(sig_base + index * 4);
     }
 
-    pub fn expectSignature(self: *Harness, expected: []const u32) !void {
+    fn expectSignature(self: *Harness, expected: []const u32) !void {
         for (expected, 0..) |want, idx| {
             const got = try self.sigWord(@intCast(idx));
             try std.testing.expectEqual(want, got);

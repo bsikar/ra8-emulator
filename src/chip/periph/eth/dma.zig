@@ -45,7 +45,7 @@ const memmap = @import("../../core/memmap.zig");
 
 /// What the engine would not do, and why. Every one of these is a case dev
 /// carries out silently or not at all.
-pub const Refusals = struct {
+const Refusals = struct {
     stopped: u32 = 0,
     fragment: u32 = 0,
     runt: u32 = 0,

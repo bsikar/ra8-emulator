@@ -301,30 +301,40 @@ pub const Cpu = struct {
     fn finish(self: *Cpu, address: u32) ?Stop {
         if (self.regs.exc_return) |value| {
             self.regs.exc_return = null;
-            exception.ret.from(self, value) catch |err| return switch (err) {
-                error.InvalidReturn => {
-                    exception.fault.invalidReturn(self, value) catch return .{ .invalid_return = address };
-                    return null;
-                },
-                error.Integrity => self.chainedSecure(exception.secure.invalidIntegrity, value, address),
-                error.SecureReturn => self.chainedSecure(exception.secure.invalidReturn, value, address),
-                error.MemManageUnstack => self.derivedUnstack(.munstkerr, value, address),
-                error.BusUnstack => self.derivedUnstack(.unstkerr, value, address),
-                else => .{ .bus_fault = address },
-            };
-            exception.dispatch.left(self) catch return .{ .bus_fault = address };
+            if (self.finishExcReturn(value, address)) |stopped| return stopped;
         }
         if (self.regs.fnc_return) |_| {
             self.regs.fnc_return = null;
-            exception.fnc_return.from(self) catch |err| return switch (err) {
-                error.InconsistentFrame => self.usageFault(.invpc, address, .{ .invalid_return = address }),
-                else => .{ .bus_fault = address },
-            };
+            if (self.finishFncReturn(address)) |stopped| return stopped;
         }
         if (self.raised) |number| {
             self.raised = null;
             exception.dispatch.supervisorCall(self, number, self.regs.pc) catch return .{ .bus_fault = address };
         }
+        return null;
+    }
+
+    fn finishExcReturn(self: *Cpu, value: u32, address: u32) ?Stop {
+        exception.ret.from(self, value) catch |err| return switch (err) {
+            error.InvalidReturn => {
+                exception.fault.invalidReturn(self, value) catch return .{ .invalid_return = address };
+                return null;
+            },
+            error.Integrity => self.chainedSecure(exception.secure.invalidIntegrity, value, address),
+            error.SecureReturn => self.chainedSecure(exception.secure.invalidReturn, value, address),
+            error.MemManageUnstack => self.derivedUnstack(.munstkerr, value, address),
+            error.BusUnstack => self.derivedUnstack(.unstkerr, value, address),
+            else => .{ .bus_fault = address },
+        };
+        exception.dispatch.left(self) catch return .{ .bus_fault = address };
+        return null;
+    }
+
+    fn finishFncReturn(self: *Cpu, address: u32) ?Stop {
+        exception.fnc_return.from(self) catch |err| return switch (err) {
+            error.InconsistentFrame => self.usageFault(.invpc, address, .{ .invalid_return = address }),
+            else => .{ .bus_fault = address },
+        };
         return null;
     }
     fn derivedUnstack(self: *Cpu, cause: exception.fault.Cause, value: u32, address: u32) ?Stop {

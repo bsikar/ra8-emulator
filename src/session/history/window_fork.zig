@@ -37,7 +37,7 @@ pub fn noteBranchSwitch(session: anytype, target_branch: u32) !void {
 }
 
 /// Rebuilds the reverse window for `target_branch` at the session's position.
-pub fn rebuildWindowForLine(session: anytype, target_branch: u32) !void {
+fn rebuildWindowForLine(session: anytype, target_branch: u32) !void {
     const w = session.window orelse return;
     w.drop();
     try w.plant();

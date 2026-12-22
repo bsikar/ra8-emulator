@@ -16,7 +16,7 @@ const f = case.flag;
 pub const V32 = vector.Vector(case.Unary(u32), case.Result(u32));
 pub const V64 = vector.Vector(case.Unary(u64), case.Result(u64));
 
-pub const sqrt32 = [_]V32{
+const sqrt32 = [_]V32{
     .{ .encoding = "VSQRT", .name = "sqrt 4", .input = .{ .a = 0x4080_0000 }, .expect = .{ .bits = 0x4000_0000 } },
     .{
         .encoding = "VSQRT",
@@ -119,7 +119,7 @@ pub const sqrt32 = [_]V32{
     },
 };
 
-pub const sqrt64 = [_]V64{
+const sqrt64 = [_]V64{
     .{
         .encoding = "VSQRT",
         .name = "sqrt 4",

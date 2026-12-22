@@ -48,7 +48,7 @@ fn supported(mode: u16, inputs: Inputs) Error!Config {
 }
 
 /// Shift `a` left by `shift`, saturating to signed 32-bit range on overflow.
-pub fn shiftLeft(a: i32, shift: i32) i32 {
+fn shiftLeft(a: i32, shift: i32) i32 {
     if (shift <= 0) return a;
     if (shift >= 32) {
         if (a > 0) return std.math.maxInt(i32);

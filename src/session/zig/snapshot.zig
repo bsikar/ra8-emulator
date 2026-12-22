@@ -50,24 +50,11 @@ fn load(context: *anyopaque, core: *Cpu) anyerror!u32 {
     _ = try run_file.file.Reader.find(bytes, .stretch) orelse return error.Missing;
     const debt = try stretch.load(bytes);
     const grid = try stretch.loadGrid(bytes);
-    if (debt.owed != grid.stretch.carry) return error.BadValue;
-    if (grid.cut) {
-        const selected = if (grid.cut_pending.bank == .secure) bases[0] else bases[1];
-        if (selected.rearms == 0) return error.BadValue;
-    }
+    try validateLoadGridCut(debt, grid, bases);
     const pair = clock.cpu1;
     try checkMode(bytes, pair != null);
     const count: usize = if (pair != null) 2 else 1;
-    const stores: [2]*Store = .{
-        clock.memory.store,
-        if (pair) |second|
-            if (second.store != null)
-                &second.store.?
-            else
-                return Error.SecondCoreNotSaved
-        else
-            clock.memory.store,
-    };
+    const stores = try loadStores(clock, pair);
     const cores: [2]*Cpu = .{ core, if (pair) |second| &second.core.cpu else core };
     const second = if (pair) |held| try state.readSecond(held, bytes) else null;
     var staged = try run_file.prepareAttached(
@@ -78,27 +65,65 @@ fn load(context: *anyopaque, core: *Cpu) anyerror!u32 {
         try identities(clock),
     );
     defer staged.deinit();
-    if (grid.stretch.full != 0) {
-        for (0..count) |index| {
-            if (grid.base[index] +| grid.lengths[index] != staged.cores[index].slots) return error.BadValue;
-        }
-    }
-    if (second) |saved| {
-        if (saved.turn.open and grid.at.phase != .cpu1) return error.BadValue;
-        if (saved.turn.open and saved.turn.slots != grid.lengths[1]) return error.BadValue;
-        if (saved.turn.open and
-            (!scheduler.validTurnShare(grid.stretch.carry, saved.turn.share) or
-                saved.last_ran != 0)) return error.BadValue;
-        if (saved.second.state.ran > std.math.maxInt(u64) - @as(u64, saved.turn.slots)) return error.BadValue;
-        if (grid.stretch.full != 0 and
-            saved.second.state.ran + saved.turn.slots != staged.cores[1].slots) return error.BadValue;
-        if (!saved.turn.open and grid.at.phase == .cpu1 and grid.lengths[1] != 0) return error.BadValue;
-    } else if (grid.at.phase == .cpu1 or grid.lengths[1] != 0) return error.BadValue;
+    try validateLoadSlots(grid, count, &staged, second);
     const binding = clock.snapshotBinding();
     var attachment_state = try attachments.prepare(clock.board, binding, bytes);
     defer attachment_state.deinit();
     staged.commit(stores[0..count], cores[0..count], clock.board);
     attachment_state.commit(clock.board, binding);
+    commitLoadClock(clock, core, pair, second, bases, grid, debt);
+    return debt.owed;
+}
+
+fn validateLoadGridCut(debt: anytype, grid: scheduler.State, bases: anytype) !void {
+    if (debt.owed != grid.stretch.carry) return error.BadValue;
+    if (grid.cut) {
+        const selected = if (grid.cut_pending.bank == .secure) bases[0] else bases[1];
+        if (selected.rearms == 0) return error.BadValue;
+    }
+}
+
+fn loadStores(clock: *Clock, pair: anytype) ![2]*Store {
+    const second_store: *Store = if (pair) |second|
+        if (second.store != null) &second.store.? else return Error.SecondCoreNotSaved
+    else
+        clock.memory.store;
+    return .{ clock.memory.store, second_store };
+}
+
+fn validateLoadSlots(grid: scheduler.State, count: usize, staged: anytype, second: anytype) !void {
+    if (grid.stretch.full != 0) {
+        for (0..count) |index| {
+            if (grid.base[index] +| grid.lengths[index] != staged.cores[index].slots) return error.BadValue;
+        }
+    }
+    try validateLoadSecond(grid, staged, second);
+}
+
+fn validateLoadSecond(grid: scheduler.State, staged: anytype, second: anytype) !void {
+    const saved = second orelse {
+        if (grid.at.phase == .cpu1 or grid.lengths[1] != 0) return error.BadValue;
+        return;
+    };
+    if (saved.turn.open) {
+        if (grid.at.phase != .cpu1 or saved.turn.slots != grid.lengths[1]) return error.BadValue;
+        if (!scheduler.validTurnShare(grid.stretch.carry, saved.turn.share) or
+            saved.last_ran != 0) return error.BadValue;
+    } else if (grid.at.phase == .cpu1 and grid.lengths[1] != 0) return error.BadValue;
+    if (saved.second.state.ran > std.math.maxInt(u64) - @as(u64, saved.turn.slots)) return error.BadValue;
+    if (grid.stretch.full != 0 and
+        saved.second.state.ran + saved.turn.slots != staged.cores[1].slots) return error.BadValue;
+}
+
+fn commitLoadClock(
+    clock: *Clock,
+    core: *Cpu,
+    pair: anytype,
+    second: anytype,
+    bases: anytype,
+    grid: scheduler.State,
+    debt: anytype,
+) void {
     if (second) |saved| saved.commit(pair.?);
     clock.timebase.* = bases[0];
     clock.ns_timebase = bases[1];
@@ -112,7 +137,6 @@ fn load(context: *anyopaque, core: *Cpu) anyerror!u32 {
             clock.resume_unscaled = debt.boundary_hz == null;
         } else clock.resume_boundary = true;
     }
-    return debt.owed;
 }
 
 fn save(context: *anyopaque, core: *const Cpu, owed: u32) anyerror!void {

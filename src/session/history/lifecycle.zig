@@ -21,7 +21,7 @@ pub const ForkReason = branch_mod.ForkReason;
 pub const BranchId = branch_mod.BranchId;
 pub const BranchGraph = branch_mod.BranchGraph;
 pub const TruncationKind = branch_prune.TruncationKind;
-pub const TruncationPlan = branch_prune.TruncationPlan;
+const TruncationPlan = branch_prune.TruncationPlan;
 pub const Session = api.Session;
 pub const Transport = transport_mod.Transport;
 
@@ -132,10 +132,14 @@ pub fn switchBranch(session: *Session, transport: ?*Transport, target_id: Branch
     try session.switchLine(target_id);
     try persistGraph(session);
     if (bridge.logBytes) |read| try session.loadReplayInterventions(try read(bridge.context));
+    try replayToBranchEnd(session, target_node.recorded_end);
+}
+
+fn replayToBranchEnd(session: *Session, recorded_end: Position) !void {
     session.setReplaying(true);
     defer session.setReplaying(false);
     while (session.grid != null) {
-        const ord = try session.comparePositions(session.currentPosition(), target_node.recorded_end);
+        const ord = try session.comparePositions(session.currentPosition(), recorded_end);
         if (ord != .lt) break;
         // A stop the replay meets (an armed point) rests the machine on
         // the target's line short of its end, which is still on the line.

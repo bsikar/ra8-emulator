@@ -44,7 +44,7 @@ pub const port_stride: u32 = 0x20;
 pub const port_count: u32 = 15;
 pub const win_span: u32 = port_stride * port_count;
 
-pub const pins_per_port: u32 = 16;
+const pins_per_port: u32 = 16;
 
 pub const pcntr1: u32 = regs.off.pcntr1;
 pub const pcntr2: u32 = regs.off.pcntr2;
@@ -199,7 +199,7 @@ pub const Gpio = struct {
         if (self.ports[port].level() != before) self.notify(port, before, .external);
     }
 
-    pub fn getInput(self: *const Gpio, port: u8, pin: u4) bool {
+    fn getInput(self: *const Gpio, port: u8, pin: u4) bool {
         if (port >= port_count) return false;
         return (self.ports[port].in_lvl & (@as(u16, 1) << pin)) != 0;
     }

@@ -19,12 +19,12 @@ pub const V64 = defs.V64;
 const div32_01 = @import("div32_01.zig");
 const div32_02 = @import("div32_02.zig");
 
-pub const div32 = div32_01.values ++
+const div32 = div32_01.values ++
     div32_02.values;
 
 const div64_01 = @import("div64_01.zig");
 
-pub const div64 = div64_01.values;
+const div64 = div64_01.values;
 
 pub const claimed = [_][]const u8{
     "VDIV",

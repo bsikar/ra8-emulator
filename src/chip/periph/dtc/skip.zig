@@ -38,12 +38,12 @@ const chip_root = @import("../../root.zig");
 /// DTCCR fields (ra8_dtc_regs.h).
 pub const field = struct {
     /// RRS b4: skip the transfer-information read on a repeated vector.
-    pub const rrs: u8 = 0x10;
+    const rrs: u8 = 0x10;
     /// b3: reserved, read-as-1 and write-as-1.
     pub const reserved: u8 = 0x08;
     /// The two values FSP writes, kept so a caller can name them.
-    pub const rrs_off: u8 = reserved;
-    pub const rrs_on: u8 = reserved | rrs;
+    const rrs_off: u8 = reserved;
+    const rrs_on: u8 = reserved | rrs;
 };
 
 /// Whether DTCCR as written has the read skip switched on.

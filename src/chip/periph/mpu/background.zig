@@ -47,7 +47,7 @@ pub fn refuses(unit: *const mpu.Mpu, privileged: bool) bool {
 
 /// The spans no enabled region covers, lowest first, written into `out` and
 /// returned as the slice of it that was filled.
-pub fn gaps(unit: *const mpu.Mpu, out: *[limits.spans]Span) []Span {
+fn gaps(unit: *const mpu.Mpu, out: *[limits.spans]Span) []Span {
     var covered: [mpu.geometry.max_regions]Span = undefined;
     const taken = collect(unit, &covered);
     sortByBase(taken);

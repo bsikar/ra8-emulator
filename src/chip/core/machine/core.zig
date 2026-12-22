@@ -21,7 +21,7 @@ pub const scs = @import("scs.zig");
 pub const Fpu = profile.Fpu;
 
 /// What an MCU fixes for a Cortex-M85 when it builds it.
-pub const M85Options = struct {
+const M85Options = struct {
     security: bool,
     fpu: Fpu,
     mve: bool = true,
@@ -36,7 +36,7 @@ pub const M85Options = struct {
 /// Default revision is r1p1 (Arm TRM 101051_0101_02_en and HX6538 DS);
 /// override `revision` (e.g. r0p1 for CMSIS headers) or FP/MVE/SCS options
 /// per integration.
-pub const M55Options = struct {
+const M55Options = struct {
     security: bool,
     fpu: Fpu,
     fp16: ?bool = null,
@@ -50,7 +50,7 @@ pub const M55Options = struct {
 };
 
 /// What an MCU fixes for a Cortex-M33 when it builds it.
-pub const M33Options = struct {
+const M33Options = struct {
     security: bool,
     fpu: Fpu,
     /// Zero to two. A core with the Security Extension that implements
@@ -82,7 +82,7 @@ pub const Core = struct {
         return self.fpu != .none;
     }
 
-    pub fn hasPacBti(self: Core) bool {
+    fn hasPacBti(self: Core) bool {
         return self.profile.pacbti;
     }
 

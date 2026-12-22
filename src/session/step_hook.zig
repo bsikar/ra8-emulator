@@ -26,7 +26,7 @@ pub const zig = @import("zig/zig.zig");
 
 /// Optional structural coverage and MC/DC step hook wired beside `Driver`.
 /// Zero overhead when both pointers are null or disabled.
-pub const CoverageHook = struct {
+const CoverageHook = struct {
     recorder: ?*cpu_coverage.Recorder = null,
     mcdc: ?*cpu_coverage.McdcTracker = null,
 
@@ -116,14 +116,26 @@ pub const Driver = struct {
             _ = self.machine.itm.write(address - itm.base, value, width);
         } else if (inside(address, fpb.base, fpb.limits.max_span)) {
             if (self.machine.fpb.write(address - fpb.base, value)) self.unit_dirty = true;
-        } else if (address == dwt.base + dwt.offsets.cyccnt and width == 4) {
-            if (self.machine.dwt.cycleWritten(value)) |index| self.machine.onUnitMatch(index);
         } else if (inside(address, dwt.base, dwt.limits.end)) {
-            // A DWT_CTRL store lands after this hook, so NUMCOMP is put
-            // back over it before the next instruction reads it.
-            if (!self.machine.dwt.write(address - dwt.base, value) and
-                address - dwt.base < 4) self.machine.dwt.changed = true;
-        } else if (inside(address, dcb.demcr_address, 4)) {
+            self.storedDwt(address, value, width);
+        } else {
+            self.storedDcb(address, value, width);
+        }
+    }
+
+    fn storedDwt(self: *Driver, address: u32, value: u32, width: u8) void {
+        if (address == dwt.base + dwt.offsets.cyccnt and width == 4) {
+            if (self.machine.dwt.cycleWritten(value)) |index| self.machine.onUnitMatch(index);
+            return;
+        }
+        // A DWT_CTRL store lands after this hook, so NUMCOMP is put
+        // back over it before the next instruction reads it.
+        if (!self.machine.dwt.write(address - dwt.base, value) and
+            address - dwt.base < 4) self.machine.dwt.changed = true;
+    }
+
+    fn storedDcb(self: *Driver, address: u32, value: u32, width: u8) void {
+        if (inside(address, dcb.demcr_address, 4)) {
             if (traceEnabled(address, value, width)) |on| self.machine.dwt.trcena = on;
         } else if (address == dcb.dfsr_address) {
             self.machine.dcb.clearStatus(value);

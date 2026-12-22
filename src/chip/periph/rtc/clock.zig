@@ -18,12 +18,12 @@ const std = @import("std");
 
 /// Calendar moduli. The day and month ones are the model's own rule above.
 pub const limit = struct {
-    pub const seconds_per_minute: u8 = 60;
-    pub const minutes_per_hour: u8 = 60;
-    pub const hours_per_day: u8 = 24;
-    pub const months_per_year: u8 = 12;
+    const seconds_per_minute: u8 = 60;
+    const minutes_per_hour: u8 = 60;
+    const hours_per_day: u8 = 24;
+    const months_per_year: u8 = 12;
     /// The counter holds two BCD digits, so it wraps a century.
-    pub const years_per_century: u8 = 100;
+    const years_per_century: u8 = 100;
 };
 
 /// Days in each month of a common year, January first.
@@ -31,7 +31,7 @@ const month_days = [12]u8{ 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
 
 /// Whether a 2000-based counter year is a leap year. Exact across the
 /// counter's whole century; see the header.
-pub fn leap(year: u8) bool {
+fn leap(year: u8) bool {
     return year % 4 == 0;
 }
 

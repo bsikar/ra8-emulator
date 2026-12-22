@@ -17,7 +17,7 @@ const periph = @import("registry.zig");
 pub const win_base: u32 = 0x4025_6000;
 pub const win_span: u32 = 0x400;
 pub const channel_count: usize = 3;
-pub const channel_base: u32 = 0x100;
+const channel_base: u32 = 0x100;
 pub const channel_stride: u32 = 0x100;
 
 /// The common bank.
@@ -33,7 +33,7 @@ const off_ddsr: u32 = 0xEC;
 /// The fields dev's own masks name.
 pub const field = struct {
     /// PDDRCR[0], the data-read enable.
-    pub const datre: u32 = 0x0000_0001;
+    const datre: u32 = 0x0000_0001;
     /// PDDSR[7:0], the FIFO fill count.
     pub const num: u32 = 0x0000_00FF;
     /// PDDRR[19:0], one two's-complement PCM sample.
@@ -42,16 +42,16 @@ pub const field = struct {
 
 /// The synthetic tone, ported value for value from dev so a channel's nth
 /// sample does not change with the language.
-pub const tone = struct {
+const tone = struct {
     pub const period: u32 = 64;
     pub const half: u32 = 32;
-    pub const amplitude: i32 = 20000;
+    const amplitude: i32 = 20000;
     pub const step: i32 = 1250;
-    pub const lcg_multiplier: u32 = 1664525;
-    pub const lcg_increment: u32 = 1013904223;
-    pub const lcg_shift: u5 = 16;
+    const lcg_multiplier: u32 = 1664525;
+    const lcg_increment: u32 = 1013904223;
+    const lcg_shift: u5 = 16;
     pub const dither_mask: u32 = 0x3FF;
-    pub const dither_centre: i32 = 512;
+    const dither_centre: i32 = 512;
 };
 
 /// Stages in a channel's receive FIFO, dev's own k_pdm_fifo_depth. dev
@@ -115,7 +115,7 @@ pub const Channel = struct {
     /// One window of microphone input. A full FIFO is an overrun:
     /// the sample is lost, which is what silicon does and what a capture
     /// loop too slow to keep up needs to be told.
-    pub fn produce(self: *Channel, count: usize) void {
+    fn produce(self: *Channel, count: usize) void {
         if (!self.live()) return;
         for (0..count) |_| {
             const sample = self.nextSample();
@@ -211,7 +211,7 @@ pub const Pdm = struct {
     }
 
     /// PDCSR: one bit per channel currently started.
-    pub fn runState(self: *const Pdm) u32 {
+    fn runState(self: *const Pdm) u32 {
         var state: u32 = 0;
         for (&self.channels, 0..) |*unit, index| {
             if (unit.running) state |= @as(u32, 1) << @intCast(index);

@@ -18,13 +18,13 @@ pub const V64 = defs.V64;
 
 const add32_01 = @import("add32_01.zig");
 
-pub const add32 = add32_01.values;
+const add32 = add32_01.values;
 
 const sub32_01 = @import("sub32_01.zig");
 
-pub const sub32 = sub32_01.values;
+const sub32 = sub32_01.values;
 
-pub const add64 = [_]V64{
+const add64 = [_]V64{
     .{
         .encoding = "VADD (floating-point)",
         .name = "1+1",
@@ -45,7 +45,7 @@ pub const add64 = [_]V64{
     },
 };
 
-pub const sub64 = [_]V64{
+const sub64 = [_]V64{
     .{
         .encoding = "VSUB (floating-point)",
         .name = "1-1, RM",

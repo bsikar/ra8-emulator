@@ -9,8 +9,8 @@ const Initiator = @import("../initiator.zig").Initiator;
 const Store = @import("../store.zig").Store;
 
 pub const Error = error{Unmapped};
-pub const MapError = error{ Mapped, Full, OutOfMemory };
-pub const ReadFn = *const fn (ctx: *anyopaque, address: u32, into: []u8) Error!void;
+const MapError = error{ Mapped, Full, OutOfMemory };
+const ReadFn = *const fn (ctx: *anyopaque, address: u32, into: []u8) Error!void;
 
 pub const Guest = struct {
     store: *Store,

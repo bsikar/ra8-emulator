@@ -19,7 +19,7 @@ pub const encodings = struct {
     /// Bits [15:9] of the first halfword.
     pub const mask: u16 = 0xFE00;
     pub const push_t1: u16 = 0xB400;
-    pub const pop_t1: u16 = 0xBC00;
+    const pop_t1: u16 = 0xBC00;
     /// Bit 8: LR for PUSH, PC for POP.
     pub const extra: u16 = 1 << 8;
 };

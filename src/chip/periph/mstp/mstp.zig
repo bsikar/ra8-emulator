@@ -43,7 +43,7 @@ pub const reg_count: u32 = 5;
 
 /// Reset values (HUM Ch 11.2.6 p 443). MSTPCRA keeps SRAM0..3 (bits 0..3)
 /// running because the stack lives there; everything else resets stopped.
-pub const reset_a: u32 = 0xFFFF_FFF0;
+const reset_a: u32 = 0xFFFF_FFF0;
 pub const reset_rest: u32 = 0xFFFF_FFFF;
 
 /// A module-stop id packed the way the firmware's own header packs it:
@@ -118,7 +118,7 @@ const Family = struct {
 /// (PORT, ICU, SYSC), a memory controller, an always-on block, and the shared
 /// DMAC+DTC pair are deliberately absent: they are not gated on silicon, or
 /// gating them would model a trap the firmware cannot fall into.
-pub const families = [_]Family{
+const families = [_]Family{
     .{ .base = 0x4035_8000, .stride = 0x100, .ids = &ids_sci, .name = "SCI" },
     .{ .base = 0x4035_C000, .stride = 0x100, .ids = &ids_spi, .name = "SPI_B" },
     .{ .base = 0x4025_E000, .stride = 0x100, .ids = &ids_riic, .name = "RIIC" },

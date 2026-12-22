@@ -35,7 +35,7 @@ const filter_span = regs.filter_span;
 /// The supply the board model presents to every comparator. The EK-RA8D2 runs
 /// VCC at 3.3 V; there is no analog rail to sample in an instruction-stepped
 /// emulator, so this is the one number the whole block is measured against.
-pub const rail_millivolts: u16 = 3300;
+const rail_millivolts: u16 = 3300;
 /// Maximum comparator stabilization delay td(E-A) from PVDE=1 to CMPE=1 (HUM Table 69.118).
 const stabilize_ns: u64 = 20_000;
 
@@ -155,7 +155,7 @@ pub const Channel = struct {
 
 /// PVD1, PVD2, PVD4, PVD5 in that order; channels 0 and 3 are not on this part
 /// (HUM Ch 8.1 Table 8.1 p 300).
-pub const series_of = [4]Series{ .monitor, .monitor, .reset_only, .reset_only };
+const series_of = [4]Series{ .monitor, .monitor, .reset_only, .reset_only };
 
 pub const Lvd = struct {
     channels: [4]Channel,
@@ -185,7 +185,7 @@ pub const Lvd = struct {
         return self.dropped == 0 and self.fields.quiet() and self.bands.quiet();
     }
 
-    pub fn setRail(self: *Lvd, millivolts: u16) void {
+    fn setRail(self: *Lvd, millivolts: u16) void {
         self.rail_mv = millivolts;
         for (&self.channels) |*channel| {
             channel.evaluate(self.rail_mv);

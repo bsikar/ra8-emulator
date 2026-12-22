@@ -27,7 +27,7 @@ pub const off = struct {
 pub const bit = struct {
     pub const rr: u32 = 1 << 0;
     pub const rce: u32 = 1 << 16;
-    pub const ace_mask: u32 = 0x7F;
+    const ace_mask: u32 = 0x7F;
 };
 
 pub const Coma = struct {
@@ -42,7 +42,7 @@ pub const Coma = struct {
         return self.writes == 0;
     }
 
-    pub fn clockEnabled(self: *const Coma) bool {
+    fn clockEnabled(self: *const Coma) bool {
         return self.words[2] & bit.rce != 0;
     }
 

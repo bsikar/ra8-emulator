@@ -72,7 +72,7 @@ pub const nmi = struct {
     pub const stride: u32 = 0x10;
     pub const span: u32 = stride * units;
     pub const off_sta: u32 = 0x00;
-    pub const off_set: u32 = 0x04;
+    const off_set: u32 = 0x04;
     pub const off_clr: u32 = 0x08;
     /// The single request bit each of the three registers carries.
     pub const bit: u32 = 0x0000_0001;
@@ -80,10 +80,10 @@ pub const nmi = struct {
 
 /// What a read of a semaphore told the reader, which is not what it left
 /// behind: the value returned is the state before the read took the lock.
-pub const Claim = enum { won, contended };
+const Claim = enum { won, contended };
 
 /// One semaphore: a lock bit, and enough counting to say who lost.
-pub const Semaphore = struct {
+const Semaphore = struct {
     locked: bool = false,
     /// Reads that found it free and therefore took it.
     takes: u32 = 0,
@@ -129,7 +129,7 @@ pub const Semaphore = struct {
 };
 
 /// One NMI doorbell: the latched request, and the traffic over it.
-pub const Doorbell = struct {
+const Doorbell = struct {
     pending: bool = false,
     /// Writes of a one at NMISET.
     sends: u32 = 0,

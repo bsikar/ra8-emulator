@@ -38,13 +38,13 @@ pub const refresh = struct {
 
 /// WDTCR fields (HUM Ch 27.2.2 p 1072).
 pub const control = struct {
-    pub const tops: u16 = 0x0003;
-    pub const cks: u16 = 0x00F0;
-    pub const cks_shift: u4 = 4;
-    pub const rpes: u16 = 0x0300;
-    pub const rpes_shift: u4 = 8;
-    pub const rpss: u16 = 0x3000;
-    pub const rpss_shift: u4 = 12;
+    const tops: u16 = 0x0003;
+    const cks: u16 = 0x00F0;
+    const cks_shift: u4 = 4;
+    const rpes: u16 = 0x0300;
+    const rpes_shift: u4 = 8;
+    const rpss: u16 = 0x3000;
+    const rpss_shift: u4 = 12;
 };
 
 /// WDTSR fields (HUM Ch 27.2.3 p 1076). Both flags are write-ZERO-to-clear.
@@ -67,17 +67,17 @@ pub const count_stop = struct {
 };
 
 /// TOPS[1:0]: the counter's full reload, in watchdog cycles.
-pub const tops_cycles = [4]u32{ 1024, 4096, 8192, 16384 };
+const tops_cycles = [4]u32{ 1024, 4096, 8192, 16384 };
 
 /// RPSS[1:0]: where the permitted window opens, as a percentage of the count
 /// still to run. 100% means the window is open from the reload.
-pub const window_start_percent = [4]u8{ 25, 50, 75, 100 };
+const window_start_percent = [4]u8{ 25, 50, 75, 100 };
 
 /// RPES[1:0]: where the window closes. 0% means it stays open to underflow.
-pub const window_end_percent = [4]u8{ 75, 50, 25, 0 };
+const window_end_percent = [4]u8{ 75, 50, 25, 0 };
 
 /// The largest count CNTVAL can hold.
-pub const max_count: u32 = status.cntval;
+const max_count: u32 = status.cntval;
 
 pub const Wdt = struct {
     pub const EventHook = struct {
@@ -143,7 +143,7 @@ pub const Wdt = struct {
     }
 
     /// The counter values the window opens and closes at, both inclusive.
-    pub fn windowCounts(self: *const Wdt) struct { opens: u32, closes: u32 } {
+    fn windowCounts(self: *const Wdt) struct { opens: u32, closes: u32 } {
         const full = tops_cycles[self.wdtcr & control.tops];
         return .{
             .opens = percentOf(full, window_start_percent[(self.wdtcr & control.rpss) >> control.rpss_shift]),

@@ -58,9 +58,9 @@ pub const off = struct {
 /// HUM Ch 22.2.1 p 883..884).
 pub const field = struct {
     /// WP, bit 0: set means the channel is shut.
-    pub const wp: u32 = 0x0000_0001;
+    const wp: u32 = 0x0000_0001;
     /// PRKEY, the upper byte of the low half-word.
-    pub const prkey: u32 = 0x0000_FF00;
+    const prkey: u32 = 0x0000_FF00;
     /// The password a store must carry to reach WP.
     pub const password: u32 = 0x0000_A500;
     pub const unlock: u32 = 0x0000_A500;

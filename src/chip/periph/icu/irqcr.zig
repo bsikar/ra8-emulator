@@ -39,10 +39,10 @@ const chip_root = @import("../../root.zig");
 /// Channel counts and where the two runs sit inside R_ICU
 /// (ra8_icu_regs.h, verified there against FSP R_ICU_Type).
 pub const channels: usize = 32;
-pub const first_run: usize = 16;
-pub const off_a: u32 = 0x0000;
+const first_run: usize = 16;
+const off_a: u32 = 0x0000;
 pub const off_nmicr: u32 = 0x0010;
-pub const off_b: u32 = 0x0014;
+const off_b: u32 = 0x0014;
 
 /// The window covers both runs and the four reserved bytes between them.
 pub const win_span: u32 = off_b + first_run;
@@ -50,11 +50,11 @@ pub const win_span: u32 = off_b + first_run;
 /// IRQCRi and NMICR fields (R01UH1129EJ0110 §13.2). Bits 2, 3 and 6 are reserved.
 pub const field = struct {
     pub const irqmd: u8 = 0x03;
-    pub const fclksel: u8 = 0x30;
-    pub const flten: u8 = 0x80;
+    const fclksel: u8 = 0x30;
+    const flten: u8 = 0x80;
     pub const occupied: u8 = irqmd | fclksel | flten;
-    pub const nmimd: u8 = 0x01;
-    pub const nmicr_occupied: u8 = nmimd | fclksel | flten;
+    const nmimd: u8 = 0x01;
+    const nmicr_occupied: u8 = nmimd | fclksel | flten;
 };
 
 /// The ELC event number an IRQ channel raises. ra8_elc_regs.h gives IRQ0 as

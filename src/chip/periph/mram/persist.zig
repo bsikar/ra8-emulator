@@ -16,9 +16,9 @@ const ra8_snapshot = @import("ra8_snapshot");
 const store_memory = @import("../test_store_memory.zig");
 
 pub const magic = "RA8MRAM\x01".*;
-pub const header_bytes: usize = magic.len + 6 * @sizeOf(u64) + @sizeOf(u32);
-pub const entry_bytes: usize = @sizeOf(u32) + 1;
-pub const trailer_bytes: usize = @sizeOf(u32);
+const header_bytes: usize = magic.len + 6 * @sizeOf(u64) + @sizeOf(u32);
+const entry_bytes: usize = @sizeOf(u32) + 1;
+const trailer_bytes: usize = @sizeOf(u32);
 
 pub const Error = error{
     Truncated,

@@ -44,7 +44,7 @@ pub const group = struct {
     /// PRC1: low-power modes and the VBATT backup file.
     pub const lpm: u16 = 0x0002;
     /// PRC3: the power-voltage detector.
-    pub const pvd: u16 = 0x0008;
+    const pvd: u16 = 0x0008;
     /// PRC4: security and privilege attribution.
     pub const sar: u16 = 0x0010;
     /// PRC5: reset control.

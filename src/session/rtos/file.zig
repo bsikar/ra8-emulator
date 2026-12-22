@@ -29,7 +29,7 @@ pub const Error = error{ BadHeader, BadLine, TooMany, Truncated };
 
 /// What `read` took back: the events, in the caller's buffer, and the count
 /// the trace dropped.
-pub const Loaded = struct {
+const Loaded = struct {
     events: []const Event,
     dropped: usize,
 };

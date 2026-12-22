@@ -14,7 +14,7 @@ pub const Error = error{ NotANumber, NoUnit, NotPositive, TooLong };
 const ns_per_s = timebase.ns_per_s;
 
 /// Ten years of virtual time, in nanoseconds.
-pub const max_ns: u64 = 3650 * 24 * 3600 * ns_per_s;
+const max_ns: u64 = 3650 * 24 * 3600 * ns_per_s;
 
 /// Virtual nanoseconds for text like "30s", "90m", "12h" or "7d".
 pub fn parse(text: []const u8) Error!u64 {

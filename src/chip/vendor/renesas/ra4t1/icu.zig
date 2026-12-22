@@ -14,26 +14,26 @@ const irq_source = chip.periph.irq_source;
 const registry = chip.periph.registry;
 
 pub const win_base: u32 = 0x4000_6000;
-pub const win_size: u32 = 0x500;
-pub const ielsr_count: usize = 96;
-pub const irqcr_count: usize = 15;
-pub const delsr_count: usize = 8;
+const win_size: u32 = 0x500;
+const ielsr_count: usize = 96;
+const irqcr_count: usize = 15;
+const delsr_count: usize = 8;
 
 pub const ofs = struct {
-    pub const irqcr: u32 = 0x000;
+    const irqcr: u32 = 0x000;
     pub const nmicr: u32 = 0x100;
     pub const nmier: u32 = 0x120;
     pub const nmiclr: u32 = 0x130;
     pub const nmisr: u32 = 0x140;
     pub const wupen0: u32 = 0x1A0;
     pub const wupen1: u32 = 0x1A4;
-    pub const selsr0: u32 = 0x200;
-    pub const delsr: u32 = 0x280;
-    pub const ielsr: u32 = 0x300;
+    const selsr0: u32 = 0x200;
+    const delsr: u32 = 0x280;
+    const ielsr: u32 = 0x300;
 };
 
 const ielsr_field = struct {
-    pub const iels_mask: u32 = 0x0000_01FF;
+    const iels_mask: u32 = 0x0000_01FF;
     pub const ir: u32 = 1 << 16;
     pub const dtce: u32 = 1 << 24;
     pub const writemask: u32 = iels_mask | dtce;

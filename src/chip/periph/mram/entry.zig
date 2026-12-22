@@ -78,7 +78,7 @@ pub const Entry = struct {
 /// An access carries the key only when it starts at lane 0 and is at least
 /// as wide as the register. Wider is still fine: a word store of a halfword
 /// register carries it.
-pub fn namesRegister(byte: u32, width: u3) bool {
+fn namesRegister(byte: u32, width: u3) bool {
     return byte == 0 and width >= regs.mentryr_bytes;
 }
 

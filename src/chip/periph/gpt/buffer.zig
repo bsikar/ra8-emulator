@@ -63,10 +63,10 @@ pub const off = struct {
 
 /// GTBER's buffer-enable fields (ra8_gpt.c, HUM Ch 22.2.17 p 932..935).
 pub const field = struct {
-    pub const ccra: u32 = 0x0003_0000;
+    const ccra: u32 = 0x0003_0000;
     pub const ccrb: u32 = 0x000C_0000;
-    pub const ccra_single: u32 = 0x0001_0000;
-    pub const ccrb_single: u32 = 0x0004_0000;
+    const ccra_single: u32 = 0x0001_0000;
+    const ccrb_single: u32 = 0x0004_0000;
 };
 
 /// Which compare a buffer belongs to. The same two sides compare.zig

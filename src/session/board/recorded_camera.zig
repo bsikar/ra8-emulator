@@ -43,7 +43,7 @@ pub const Later = struct {
     freeFn: *const fn (context: *anyopaque) void,
 };
 
-pub const RecordedCamera = struct {
+const RecordedCamera = struct {
     gpa: std.mem.Allocator,
     inner: frame_source.FrameSource,
     session: *api.Session,

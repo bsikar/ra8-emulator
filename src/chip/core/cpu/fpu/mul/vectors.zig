@@ -170,7 +170,7 @@ const nmul32 = [_]V32{
     },
 };
 
-pub const mul64 = [_]V64{
+const mul64 = [_]V64{
     .{
         .encoding = "VMUL (floating-point)",
         .name = "2*3",

@@ -11,7 +11,7 @@ const registers_list = @import("registers.zig");
 
 pub const limits = struct {
     /// Words on one line of `x`.
-    pub const words_per_line: u32 = 4;
+    const words_per_line: u32 = 4;
 };
 
 pub const encoding = struct {

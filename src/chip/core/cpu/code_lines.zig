@@ -14,7 +14,7 @@ const memory_map = @import("../machine/memory.zig");
 const chip_root = @import("../../root.zig");
 
 pub const line_shift: u5 = 6;
-pub const line_size: u32 = @as(u32, 1) << line_shift;
+const line_size: u32 = @as(u32, 1) << line_shift;
 
 const dtcm_lines: usize = (memmap.dtcm_end - memmap.dtcm_base) >> line_shift;
 const mram_lines: usize = (memmap.mram_end - memmap.mram_base) >> line_shift;
@@ -24,7 +24,7 @@ const sram_lines: usize = (memmap.sram_end - memmap.sram_base) >> line_shift;
 pub const lines: usize = dtcm_lines + mram_lines + sram_lines;
 /// Capacity of `CodeLines.marks` (64K lines = 4 MiB of tracked code space).
 pub const max_lines: usize = 65_536;
-pub const max_ranges: usize = 24;
+const max_ranges: usize = 24;
 
 pub const Range = struct { base: u32, end: u32, first: usize };
 

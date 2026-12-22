@@ -16,7 +16,7 @@ pub const encodings = struct {
     pub const mask: u16 = 0xFFF0;
     pub const umaal: u16 = 0xFBE0;
     pub const hw2_op_mask: u16 = 0x00F0;
-    pub const hw2_op: u16 = 0x0060;
+    const hw2_op: u16 = 0x0060;
 };
 
 pub const group: op.Group = .{ .name = "umaal", .decode = decode };

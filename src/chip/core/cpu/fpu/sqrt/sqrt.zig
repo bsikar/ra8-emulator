@@ -19,7 +19,7 @@ pub const vectors = @import("vectors.zig");
 
 /// The radicand is shifted until its top bit is at or just below this bit
 /// (by an even amount), so the integer root keeps at least 62 bits.
-pub const radicand_top: u8 = 126;
+const radicand_top: u8 = 126;
 
 pub fn sqrt(comptime fmt: Format, op: fmt.Bits(), fpscr: *Fpscr) fmt.Bits() {
     const u = unpack_mod.unpack(fmt, op, fpscr);

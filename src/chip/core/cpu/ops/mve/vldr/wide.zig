@@ -34,7 +34,7 @@ pub const encodings = struct {
     pub const hw2: u16 = 0x0E00;
 };
 
-pub const Sizes = struct { memory: Size, element: Size };
+const Sizes = struct { memory: Size, element: Size };
 
 /// The memory and register element sizes, or null for other encodings.
 pub fn sizesOf(instr: Instr) ?Sizes {

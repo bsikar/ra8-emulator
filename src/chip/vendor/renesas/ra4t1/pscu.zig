@@ -19,30 +19,30 @@ const registry = chip.periph.registry;
 const sau_attr = chip.periph.sau.attribution;
 
 pub const win_base: u32 = 0x400E_0000;
-pub const win_size: u32 = 0x100;
+const win_size: u32 = 0x100;
 
 pub const ofs = struct {
-    pub const psarb: u32 = 0x04;
-    pub const psarc: u32 = 0x08;
-    pub const psard: u32 = 0x0C;
-    pub const psare: u32 = 0x10;
-    pub const mssar: u32 = 0x14;
-    pub const cfsamona: u32 = 0x18;
-    pub const cfsamonb: u32 = 0x1C;
-    pub const dfsamon: u32 = 0x20;
-    pub const ssamona: u32 = 0x24;
-    pub const ssamonb: u32 = 0x28;
+    const psarb: u32 = 0x04;
+    const psarc: u32 = 0x08;
+    const psard: u32 = 0x0C;
+    const psare: u32 = 0x10;
+    const mssar: u32 = 0x14;
+    const cfsamona: u32 = 0x18;
+    const cfsamonb: u32 = 0x1C;
+    const dfsamon: u32 = 0x20;
+    const ssamona: u32 = 0x24;
+    const ssamonb: u32 = 0x28;
 };
 
-pub const iregion = struct {
-    pub const code_ns: u8 = 0x05;
-    pub const code_nsc: u8 = 0x06;
-    pub const code_s: u8 = 0x07;
-    pub const data_ns: u8 = 0x09;
-    pub const data_s: u8 = 0x0B;
-    pub const sram_ns: u8 = 0x0D;
-    pub const sram_nsc: u8 = 0x0E;
-    pub const sram_s: u8 = 0x0F;
+const iregion = struct {
+    const code_ns: u8 = 0x05;
+    const code_nsc: u8 = 0x06;
+    const code_s: u8 = 0x07;
+    const data_ns: u8 = 0x09;
+    const data_s: u8 = 0x0B;
+    const sram_ns: u8 = 0x0D;
+    const sram_nsc: u8 = 0x0E;
+    const sram_s: u8 = 0x0F;
 };
 
 pub const range = struct {
@@ -55,11 +55,11 @@ pub const range = struct {
 };
 
 const reset_val = struct {
-    pub const cfsamona: u32 = 0x00FF_8000;
-    pub const cfsamonb: u32 = 0x00FF_FC00;
-    pub const dfsamon: u32 = 0x0000_FC00;
-    pub const ssamona: u32 = 0x001F_E000;
-    pub const ssamonb: u32 = 0x001F_FC00;
+    const cfsamona: u32 = 0x00FF_8000;
+    const cfsamonb: u32 = 0x00FF_FC00;
+    const dfsamon: u32 = 0x0000_FC00;
+    const ssamona: u32 = 0x001F_E000;
+    const ssamonb: u32 = 0x001F_FC00;
 };
 
 pub const Pscu = struct {
@@ -138,27 +138,27 @@ pub const Pscu = struct {
         return .{ .state = .non_secure, .exempt = true, .region = null };
     }
 
-    pub fn codeSecBytes(self: *const Pscu) u32 {
+    fn codeSecBytes(self: *const Pscu) u32 {
         const units = (self.cfsamonb >> 10) & 0x3FFF;
         return @min(range.code_size, units * 1024);
     }
 
-    pub fn codeNscEndBytes(self: *const Pscu) u32 {
+    fn codeNscEndBytes(self: *const Pscu) u32 {
         const units = (self.cfsamona >> 15) & 0x1FF;
         return @min(range.code_size, units * 32 * 1024);
     }
 
-    pub fn dataSecBytes(self: *const Pscu) u32 {
+    fn dataSecBytes(self: *const Pscu) u32 {
         const units = (self.dfsamon >> 10) & 0x3F;
         return @min(range.data_size, units * 1024);
     }
 
-    pub fn sramSecBytes(self: *const Pscu) u32 {
+    fn sramSecBytes(self: *const Pscu) u32 {
         const units = (self.ssamonb >> 10) & 0x7FF;
         return @min(range.sram_size, units * 1024);
     }
 
-    pub fn sramNscEndBytes(self: *const Pscu) u32 {
+    fn sramNscEndBytes(self: *const Pscu) u32 {
         const units = (self.ssamona >> 13) & 0xFF;
         return @min(range.sram_size, units * 8 * 1024);
     }

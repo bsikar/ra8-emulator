@@ -39,7 +39,7 @@ pub const Bytes = types.Bytes;
 pub const Record = types.Record;
 pub const Watch = types.Watch;
 pub const Hit = types.Hit;
-pub const PartRestore = types.PartRestore;
+const PartRestore = types.PartRestore;
 
 const machine_hooks = observer.Observer.VTable{ .bytes = machineBytes, .barrier = machineBarrier };
 const part_hooks = observer.Observer.VTable{ .bytes = partBytes, .barrier = partBarrier };
@@ -224,13 +224,7 @@ pub const Recording = struct {
         while (self.record_count > 0) {
             switch (self.records[self.record_count - 1]) {
                 .bytes => |*bytes| {
-                    if (bytes.part) |index| {
-                        const restore = self.parts[index];
-                        restore.raw(restore.ctx, @intCast(bytes.offset), bytes.pre);
-                    } else {
-                        const s = if (bytes.initiator == .cpu1) (self.peer_store orelse self.store) else self.store;
-                        try s.rawWrite(@intCast(bytes.base + bytes.offset), bytes.pre);
-                    }
+                    try self.undoBytes(bytes);
                     bytes.deinit(self.allocator);
                     self.record_count -= 1;
                     replayed += 1;
@@ -239,6 +233,16 @@ pub const Recording = struct {
             }
         }
         return replayed;
+    }
+
+    fn undoBytes(self: *Recording, bytes: anytype) !void {
+        if (bytes.part) |index| {
+            const restore = self.parts[index];
+            restore.raw(restore.ctx, @intCast(bytes.offset), bytes.pre);
+            return;
+        }
+        const s = if (bytes.initiator == .cpu1) (self.peer_store orelse self.store) else self.store;
+        try s.rawWrite(@intCast(bytes.base + bytes.offset), bytes.pre);
     }
 
     fn takeBytes(self: *Recording, write: observer.Write, part: ?u16) void {

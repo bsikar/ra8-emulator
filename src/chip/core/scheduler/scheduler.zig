@@ -79,19 +79,23 @@ pub const State = struct {
         if (self.at.r == 0xffffffffffffffff) return false;
         for (self.base, self.lengths) |base, length| if (base > 0xffffffffffffffff - @as(u64, length)) return false;
         if (self.stretch.carry > self.stretch.full or self.lengths[0] > self.stretch.carry) return false;
-        if (self.cut and (self.stretch.carry == 0 or self.lengths[1] != 0)) return false;
-        if (!self.cut and
-            (self.cut_pending.bank != .secure or
-                self.cut_pending.old_reload != 0 or
-                self.cut_pending.old_control != 0)) return false;
-        if (!self.cut and (self.cut_pending.old_current != 0 or self.cut_pending.current_written)) return false;
-        if (!self.cut_pending.valid()) return false;
+        if (!self.cutValid()) return false;
         const spent = self.stretch.full != 0 and self.stretch.left() == 0;
         return switch (self.at.phase) {
             .cpu0 => self.at.o == self.lengths[0] and self.lengths[1] == 0,
             .cpu1 => spent and !self.cut and self.at.o == self.lengths[1],
             .board => (spent or self.cut) and self.at.o <= 1 and self.at.gap == .retired,
         };
+    }
+
+    fn cutValid(self: State) bool {
+        if (!self.cut_pending.valid()) return false;
+        if (self.cut) return self.stretch.carry != 0 and self.lengths[1] == 0;
+        return self.cut_pending.bank == .secure and
+            self.cut_pending.old_reload == 0 and
+            self.cut_pending.old_control == 0 and
+            self.cut_pending.old_current == 0 and
+            !self.cut_pending.current_written;
     }
 };
 

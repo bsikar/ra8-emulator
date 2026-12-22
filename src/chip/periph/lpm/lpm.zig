@@ -37,9 +37,9 @@ pub const slots = [_]Slot{
 
 pub const index = struct {
     pub const sbycr: usize = 0;
-    pub const dpsbycr: usize = 1;
+    const dpsbycr: usize = 1;
     pub const lpscr: usize = 2;
-    pub const sscr1: usize = 3;
+    const sscr1: usize = 3;
 };
 
 /// Which register an access names, if any. A wider access is answered by the
@@ -53,32 +53,32 @@ pub fn indexOf(address: u32) ?usize {
 
 pub const field = struct {
     /// SBYCR.OPE, bit 6. The rest of SBYCR is not software-writable.
-    pub const ope: u8 = 0x40;
+    const ope: u8 = 0x40;
     /// DPSBYCR.IOKEEP, bit 6.
-    pub const iokeep: u8 = 0x40;
+    const iokeep: u8 = 0x40;
     /// DPSBYCR.DCSSMODE, bits 3:2.
-    pub const dcssmode: u8 = 0x0C;
-    pub const dcssmode_shift: u3 = 2;
+    const dcssmode: u8 = 0x0C;
+    const dcssmode_shift: u3 = 2;
     /// DPSBYCR bit 4 reads as 1, so it is part of every readback.
-    pub const dpsbycr_read_as_one: u8 = 0x10;
+    const dpsbycr_read_as_one: u8 = 0x10;
     /// LPSCR.LPMD, bits 3:0.
     pub const lpmd: u8 = 0x0F;
     /// SSCR1.SS2FR, bit 0: fast return from Software Standby.
-    pub const ss2fr: u8 = 0x01;
+    const ss2fr: u8 = 0x01;
     /// SSCR1.SS2LP, bits 3:2: the Software Standby low-power setting.
-    pub const ss2lp: u8 = 0x0C;
-    pub const ss2lp_shift: u3 = 2;
+    const ss2lp: u8 = 0x0C;
+    const ss2lp_shift: u3 = 2;
 };
 
 pub const reset = struct {
     /// OPE = 1, everything else 0 (HUM Ch 11.2.18 p 456).
     pub const sbycr: u8 = 0x40;
     /// Bit 4 reads as 1 plus DCSSMODE = 01b, 128 us soft-start.
-    pub const dpsbycr: u8 = 0x14;
+    const dpsbycr: u8 = 0x14;
     /// LPMD = 0, System Active.
     pub const lpscr: u8 = 0x00;
     /// SS2FR = 0, SS2LP = 00b, default mode.
-    pub const sscr1: u8 = 0x00;
+    const sscr1: u8 = 0x00;
 };
 
 /// The three retained bytes, plus what the run did to them.
@@ -125,12 +125,12 @@ pub const Unit = struct {
     }
 
     /// SSCR1.SS2FR: whether a return from Software Standby takes the fast path.
-    pub fn fastReturn(self: *const Unit) bool {
+    fn fastReturn(self: *const Unit) bool {
         return self.sscr1 & field.ss2fr != 0;
     }
 
     /// SSCR1.SS2LP as its two-bit code.
-    pub fn standbyLowPower(self: *const Unit) u2 {
+    fn standbyLowPower(self: *const Unit) u2 {
         return @truncate((self.sscr1 & field.ss2lp) >> field.ss2lp_shift);
     }
 

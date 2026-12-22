@@ -306,7 +306,7 @@ pub const Session = struct {
     pub fn write(self: *Session, core: Core, address: u32, bytes: []const u8) anyerror!void {
         return session_fork.write(self, core, address, bytes);
     }
-    pub const RemovedPoint = session_points.RemovedPoint;
+    const RemovedPoint = session_points.RemovedPoint;
     pub fn setBreakpoint(self: *Session, core: Core, point: breakpoint.Break) anyerror!BreakId {
         return session_points.setBreakpoint(self, core, point);
     }

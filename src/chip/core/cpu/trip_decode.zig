@@ -159,28 +159,32 @@ fn decodeWide(hw1: u16, hw2: u16) Step {
     if (hw1 & 0xFFF0 == 0xF8C0) return mem(.store, rt, rn, hw2 & 0xFFF, 4);
     if (hw1 & 0xFFE0 == 0xF840 and hw2 & 0x0800 != 0 and rn != 15) return indexed(hw1, hw2);
     if (hw2 & 0x8000 != 0) return .{};
-    switch (hw1 & 0xFBE0) {
-        0xF000 => return .{ .form = .opaque_alu, .rd = if (rd == 15) null else rd, .rn = rn, .sets_flags = sets },
-        0xF100, 0xF1A0 => {
-            const imm = modified(hw1, hw2) orelse return .{};
-            if (rd == 15) {
-                if (hw1 & 0xFBF0 != 0xF1B0) return .{};
-                return .{ .form = .compare, .rn = rn, .imm = imm, .sets_flags = true };
-            }
-            return arith(if (hw1 & 0xFBE0 == 0xF100) .add else .sub, rd, rn, null, imm, sets);
-        },
-        0xF040 => {
-            if (rn != 15) return .{};
-            const imm = modified(hw1, hw2) orelse return .{};
-            return .{ .form = .move, .rd = rd, .imm = imm, .sets_flags = sets };
-        },
-        else => {},
-    }
+    if (decodeWideModified(hw1, hw2, rd, rn, sets)) |step| return step;
     return switch (hw1 & 0xFBF0) {
         0xF200 => arith(.add, rd, rn, null, plain12(hw1, hw2), false),
         0xF2A0 => arith(.sub, rd, rn, null, plain12(hw1, hw2), false),
         0xF240 => .{ .form = .move, .rd = rd, .imm = @as(u32, rn) << 12 | plain12(hw1, hw2) },
         else => .{},
+    };
+}
+
+fn decodeWideModified(hw1: u16, hw2: u16, rd: u4, rn: u4, sets: bool) ?Step {
+    return switch (hw1 & 0xFBE0) {
+        0xF000 => .{ .form = .opaque_alu, .rd = if (rd == 15) null else rd, .rn = rn, .sets_flags = sets },
+        0xF100, 0xF1A0 => blk: {
+            const imm = modified(hw1, hw2) orelse break :blk .{};
+            if (rd == 15) {
+                if (hw1 & 0xFBF0 != 0xF1B0) break :blk .{};
+                break :blk .{ .form = .compare, .rn = rn, .imm = imm, .sets_flags = true };
+            }
+            break :blk arith(if (hw1 & 0xFBE0 == 0xF100) .add else .sub, rd, rn, null, imm, sets);
+        },
+        0xF040 => blk: {
+            if (rn != 15) break :blk .{};
+            const imm = modified(hw1, hw2) orelse break :blk .{};
+            break :blk .{ .form = .move, .rd = rd, .imm = imm, .sets_flags = sets };
+        },
+        else => null,
     };
 }
 

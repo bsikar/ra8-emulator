@@ -88,7 +88,7 @@ pub const Engine = struct {
         self.clearFastTlbs();
     }
 
-    pub fn detachStore(self: *Engine) void {
+    fn detachStore(self: *Engine) void {
         if (self.store) |s| {
             if (self.store_attached) s.fanMut().detach(&self.invalidation.lines);
         }

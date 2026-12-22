@@ -42,10 +42,10 @@ pub const off = struct {
 
 /// TEMPRCR bits (HUM Ch 6.2.9 p 264).
 const temprcr = struct {
-    pub const tempren: u8 = 0x01;
-    pub const tsnen: u8 = 0x02;
-    pub const cmpen: u8 = 0x04;
-    pub const tsnkeep: u8 = 0x08;
+    const tempren: u8 = 0x01;
+    const tsnen: u8 = 0x02;
+    const cmpen: u8 = 0x04;
+    const tsnkeep: u8 = 0x08;
     pub const all: u8 = tempren | tsnen | cmpen | tsnkeep;
 };
 
@@ -60,22 +60,22 @@ const msk0 = struct {
     pub const wdt0: u8 = 0x02;
     pub const sw: u8 = 0x04;
     pub const clu0: u8 = 0x10;
-    pub const lm0: u8 = 0x20;
-    pub const cm: u8 = 0x40;
+    const lm0: u8 = 0x20;
+    const cm: u8 = 0x40;
     pub const bus: u8 = 0x80;
 };
 
 /// SYRSTMSK1, the CPU1 side.
 const msk1 = struct {
-    pub const wdt1: u8 = 0x02;
-    pub const clu1: u8 = 0x10;
+    const wdt1: u8 = 0x02;
+    const clu1: u8 = 0x10;
     pub const lm1: u8 = 0x20;
 };
 
 /// SYRSTMSK2, the two voltage monitors.
 const msk2 = struct {
-    pub const pvd1: u8 = 0x01;
-    pub const pvd2: u8 = 0x02;
+    const pvd1: u8 = 0x01;
+    const pvd2: u8 = 0x02;
 };
 
 /// PRCR.PRC5 guards the whole reset-control group.
@@ -128,7 +128,7 @@ pub const Mask = struct {
     }
 
     /// Whether the reset named by `bit` in SYRSTMSK0 is currently disabled.
-    pub fn disabled0(self: *const Mask, bit: u8) bool {
+    fn disabled0(self: *const Mask, bit: u8) bool {
         return self.m0 & bit != 0;
     }
 

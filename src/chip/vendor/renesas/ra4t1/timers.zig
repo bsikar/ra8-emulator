@@ -11,13 +11,13 @@ const chip = @import("../../../root.zig");
 
 const registry = chip.periph.registry;
 
-pub const gpt_base: u32 = 0x4016_9000;
-pub const gpt_channels: usize = 6;
-pub const gpt_size: u32 = @intCast(gpt_channels * 0x100);
+const gpt_base: u32 = 0x4016_9000;
+const gpt_channels: usize = 6;
+const gpt_size: u32 = @intCast(gpt_channels * 0x100);
 
 const agt_base: u32 = 0x400E_8000;
-pub const agt_channels: usize = 2;
-pub const agt_size: u32 = @intCast(agt_channels * 0x100);
+const agt_channels: usize = 2;
+const agt_size: u32 = @intCast(agt_channels * 0x100);
 
 pub const Due = struct {
     items: [16]u16 = @splat(0),
@@ -41,7 +41,7 @@ const gpt_ofs = struct {
     pub const gtstp: u32 = 0x08;
     pub const gtclr: u32 = 0x0C;
     pub const gtcr: u32 = 0x2C;
-    pub const gtuddtyc: u32 = 0x30;
+    const gtuddtyc: u32 = 0x30;
     pub const gtst: u32 = 0x3C;
     pub const gtcnt: u32 = 0x48;
     pub const gtccra: u32 = 0x4C;
@@ -51,14 +51,14 @@ const gpt_ofs = struct {
 
 const agt_ofs = struct {
     pub const agt: u32 = 0x00;
-    pub const agtcma: u32 = 0x02;
-    pub const agtcmb: u32 = 0x04;
-    pub const agtcr: u32 = 0x08;
-    pub const agtmr1: u32 = 0x09;
-    pub const agtmr2: u32 = 0x0A;
+    const agtcma: u32 = 0x02;
+    const agtcmb: u32 = 0x04;
+    const agtcr: u32 = 0x08;
+    const agtmr1: u32 = 0x09;
+    const agtmr2: u32 = 0x0A;
 };
 
-pub const GptChannel = struct {
+const GptChannel = struct {
     gtwp: u32 = 0,
     gtcr: u32 = 0,
     gtuddtyc: u32 = 1,
@@ -74,11 +74,11 @@ pub const GptChannel = struct {
         return (self.gtcr & 1) != 0;
     }
 
-    pub fn writeProtected(self: *const GptChannel) bool {
+    fn writeProtected(self: *const GptChannel) bool {
         return (self.gtwp & 1) != 0;
     }
 
-    pub fn prescaleShift(self: *const GptChannel) u5 {
+    fn prescaleShift(self: *const GptChannel) u5 {
         const tpcs: u3 = @truncate(self.gtcr >> 24);
         return switch (tpcs) {
             0 => 0,
@@ -111,7 +111,7 @@ pub const GptChannel = struct {
     }
 };
 
-pub const AgtChannel = struct {
+const AgtChannel = struct {
     agt: u16 = 0xFFFF,
     reload: u16 = 0xFFFF,
     agtcma: u16 = 0xFFFF,
@@ -221,7 +221,7 @@ pub const Timers = struct {
         self.writeGpt(address, width, value);
     }
 
-    pub fn readGpt(self: *const Timers, address: u32, _: u3) u32 {
+    fn readGpt(self: *const Timers, address: u32, _: u3) u32 {
         if (address < gpt_base or address - gpt_base >= gpt_size) return 0;
         const off = address - gpt_base;
         const idx = off >> 8;
@@ -250,7 +250,7 @@ pub const Timers = struct {
         return mask;
     }
 
-    pub fn writeGpt(self: *Timers, address: u32, _: u3, value: u32) void {
+    fn writeGpt(self: *Timers, address: u32, _: u3, value: u32) void {
         if (address < gpt_base or address - gpt_base >= gpt_size) return;
         const off = address - gpt_base;
         const idx = off >> 8;
@@ -305,7 +305,7 @@ pub const Timers = struct {
         self.writeAgt(address, width, value);
     }
 
-    pub fn readAgt(self: *const Timers, address: u32, width: u3) u32 {
+    fn readAgt(self: *const Timers, address: u32, width: u3) u32 {
         if (address < agt_base or address - agt_base >= agt_size) return 0;
         const off = address - agt_base;
         const idx = off >> 8;
@@ -323,7 +323,7 @@ pub const Timers = struct {
         return if (width == 1) val & 0xFF else val & 0xFFFF;
     }
 
-    pub fn writeAgt(self: *Timers, address: u32, _: u3, value: u32) void {
+    fn writeAgt(self: *Timers, address: u32, _: u3, value: u32) void {
         if (address < agt_base or address - agt_base >= agt_size) return;
         const off = address - agt_base;
         const idx = off >> 8;

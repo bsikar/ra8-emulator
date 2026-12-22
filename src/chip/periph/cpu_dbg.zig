@@ -14,33 +14,33 @@ pub const win_base: u32 = 0x4001_B000;
 pub const win_span: u32 = 0x104;
 
 pub const regs = struct {
-    pub const dbgstr: u32 = 0x000;
-    pub const dbgstopcr: u32 = 0x010;
+    const dbgstr: u32 = 0x000;
+    const dbgstopcr: u32 = 0x010;
     pub const dbgauth0: u32 = 0x020;
-    pub const alctrl: u32 = 0x100;
+    const alctrl: u32 = 0x100;
 };
 
 const dbgstr_bits = struct {
-    pub const cdbgpwrupreq: u32 = 1 << 28;
-    pub const cdbgpwrupack: u32 = 1 << 29;
+    const cdbgpwrupreq: u32 = 1 << 28;
+    const cdbgpwrupack: u32 = 1 << 29;
 };
 
 pub const dbgauth0_bits = struct {
-    pub const dbgen0: u32 = 1 << 0;
-    pub const dbgen1: u32 = 1 << 1;
-    pub const niden0: u32 = 1 << 4;
-    pub const niden1: u32 = 1 << 5;
-    pub const deviceen: u32 = 1 << 16;
+    const dbgen0: u32 = 1 << 0;
+    const dbgen1: u32 = 1 << 1;
+    const niden0: u32 = 1 << 4;
+    const niden1: u32 = 1 << 5;
+    const deviceen: u32 = 1 << 16;
     pub const swdbg: u32 = 1 << 31;
-    pub const all_enables: u32 = dbgen0 | dbgen1 | niden0 | niden1 | deviceen;
+    const all_enables: u32 = dbgen0 | dbgen1 | niden0 | niden1 | deviceen;
 };
 
 const alctrl_bits = struct {
-    pub const al_mask: u32 = 0x0000_00FF;
-    pub const failcnt_mask: u32 = 0xC000_0000;
-    pub const al0: u32 = 0x00;
+    const al_mask: u32 = 0x0000_00FF;
+    const failcnt_mask: u32 = 0xC000_0000;
+    const al0: u32 = 0x00;
     pub const al1: u32 = 0x05;
-    pub const al2: u32 = 0xA5;
+    const al2: u32 = 0xA5;
 };
 
 pub const Unit = struct {

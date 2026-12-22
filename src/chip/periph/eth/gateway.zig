@@ -31,7 +31,7 @@ pub const Gateway = struct {
     arirm: u32 = 0,
     fwpc: ?*const [3]u32 = null,
 
-    pub fn modeRead(self: *Gateway, address: u32, width: u3) u32 {
+    fn modeRead(self: *Gateway, address: u32, width: u3) u32 {
         const offset = address -% self.base;
         const whole: u32 = switch (lanes.word(offset)) {
             regs.gwca.gwmc, regs.gwca.gwms => self.mode.status(),
@@ -40,7 +40,7 @@ pub const Gateway = struct {
         return lanes.part(whole, lanes.lane(offset), width);
     }
 
-    pub fn modeWrite(self: *Gateway, address: u32, width: u3, value: u32) void {
+    fn modeWrite(self: *Gateway, address: u32, width: u3, value: u32) void {
         const offset = address -% self.base;
         if (lanes.word(offset) != regs.gwca.gwmc) return;
         const at = lanes.lane(offset);
@@ -53,7 +53,7 @@ pub const Gateway = struct {
 
     /// ARR follows ARIOG: the init the firmware asked for has finished by the
     /// time it reads back.
-    pub fn arirmRead(self: *Gateway, address: u32, width: u3) u32 {
+    fn arirmRead(self: *Gateway, address: u32, width: u3) u32 {
         const whole = if (self.arirm & regs.gwca.ariog == 0)
             self.arirm
         else if (self.extendedDescriptors())
@@ -63,7 +63,7 @@ pub const Gateway = struct {
         return lanes.part(whole, lanes.lane(address -% self.arirmBase()), width);
     }
 
-    pub fn arirmWrite(self: *Gateway, address: u32, width: u3, value: u32) void {
+    fn arirmWrite(self: *Gateway, address: u32, width: u3, value: u32) void {
         const at = lanes.lane(address -% self.arirmBase());
         const asked = lanes.merge(self.arirm, at, width, value);
         if (asked & regs.gwca.ariog != 0 and self.arirm & regs.gwca.ariog == 0) self.inits += 1;

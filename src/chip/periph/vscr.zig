@@ -22,7 +22,7 @@ pub const bit = struct {
     /// VSCM: 1 selects the not-high-voltage range.
     pub const vscm: u32 = 1 << 0;
     /// VSCMTSF: set by hardware while the transition is in flight.
-    pub const vscmtsf: u32 = 1 << 4;
+    const vscmtsf: u32 = 1 << 4;
 };
 
 /// Which core voltage range VSCM selects.

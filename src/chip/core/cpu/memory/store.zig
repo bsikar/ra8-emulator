@@ -16,10 +16,10 @@ const sram_ecc = @import("sram_ecc.zig");
 const touched_api = @import("touched.zig");
 
 pub const Error = error{OutOfMemory};
-pub const AccessError = error{Unmapped} || Error;
-pub const MapError = extra.Error;
-pub const Located = struct { base: u32, offset: usize, bytes: []const u8 };
-pub const LocatedMut = struct { base: u32, offset: usize, bytes: []u8 };
+const AccessError = error{Unmapped} || Error;
+const MapError = extra.Error;
+const Located = struct { base: u32, offset: usize, bytes: []const u8 };
+const LocatedMut = struct { base: u32, offset: usize, bytes: []u8 };
 pub const SdramSet = std.StaticBitSet(128 * 1024 * 1024 / 4096);
 
 pub const Store = struct {

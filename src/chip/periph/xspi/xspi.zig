@@ -26,7 +26,7 @@ pub const win_span: u32 = 0x200;
 /// The registers this model interprets. Everything else in the window is
 /// shadow.
 pub const off_cdctl0: u32 = 0x070;
-pub const off_cdbuf: u32 = 0x080;
+const off_cdbuf: u32 = 0x080;
 pub const off_ints: u32 = 0x190;
 pub const off_intc: u32 = 0x194;
 
@@ -50,12 +50,12 @@ pub const slot = struct {
 
 /// CDT field positions and widths (ra8_ospi_regs.h).
 pub const descriptor = struct {
-    pub const pos_cmdsize: u5 = 0;
-    pub const mask_cmdsize: u32 = 0x3;
+    const pos_cmdsize: u5 = 0;
+    const mask_cmdsize: u32 = 0x3;
     pub const pos_datasize: u5 = 5;
-    pub const mask_datasize: u32 = 0xF;
+    const mask_datasize: u32 = 0xF;
     pub const pos_cmd: u5 = 16;
-    pub const mask_cmd: u32 = 0xFFFF;
+    const mask_cmd: u32 = 0xFFFF;
 
     /// The opcode byte, recovered from the left-justified CMD field: the
     /// driver puts a one-byte opcode in the high half of CMD and a two-byte

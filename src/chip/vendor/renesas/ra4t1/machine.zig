@@ -76,7 +76,7 @@ pub const memory_map: memory.MemoryMap = .{
     .idau = pscu.Pscu.resetCallback(),
 };
 
-pub const primary_core: core.Core = core.cortexM33(.{
+const primary_core: core.Core = core.cortexM33(.{
     .security = true,
     .fpu = .single,
     .systicks = 2,

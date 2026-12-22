@@ -67,7 +67,7 @@ pub const geometry = struct {
     pub const regions: u8 = 8;
     /// Maximum configurable data regions supported by the table.
     pub const max_regions: usize = 16;
-    pub const dregion_shift: u5 = 8;
+    const dregion_shift: u5 = 8;
     /// What a read of TYPE gives back for the default 8-region count.
     pub const type_value: u32 = @as(u32, regions) << dregion_shift;
 

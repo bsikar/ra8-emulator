@@ -76,10 +76,10 @@ pub const field = struct {
 /// The lanes of a word a register occupies.
 pub const lane = struct {
     pub const half: u32 = 0x0000_FFFF;
-    pub const byte0: u32 = 0x0000_00FF;
-    pub const byte1: u32 = 0x0000_FF00;
-    pub const byte2: u32 = 0x00FF_0000;
-    pub const byte3: u32 = 0xFF00_0000;
+    const byte0: u32 = 0x0000_00FF;
+    const byte1: u32 = 0x0000_FF00;
+    const byte2: u32 = 0x00FF_0000;
+    const byte3: u32 = 0xFF00_0000;
 };
 
 /// What a store asked the controller for beyond the registers it wrote.

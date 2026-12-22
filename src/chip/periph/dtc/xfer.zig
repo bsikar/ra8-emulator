@@ -29,12 +29,12 @@ pub const off = struct {
 
 /// MR is one word holding two byte-wide mode registers, MRA then MRB.
 pub const field = struct {
-    pub const mra_shift: u5 = 24;
-    pub const mrb_shift: u5 = 16;
+    const mra_shift: u5 = 24;
+    const mrb_shift: u5 = 16;
     /// MRB.DISEL b5: interrupt the CPU on every transfer, not only the last.
-    pub const disel: u8 = 0x20;
+    const disel: u8 = 0x20;
     /// MRB.CHNE b7: a chain transfer follows this descriptor.
-    pub const chne: u8 = 0x80;
+    const chne: u8 = 0x80;
 };
 
 /// MRA.MD[7:6]: how much one activation moves and which count comes down.

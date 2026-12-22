@@ -14,9 +14,9 @@ const op = @import("../../op.zig");
 pub const wide = @import("wide.zig");
 
 pub const encodings = struct {
-    pub const cond_mask: u16 = 0xF000;
+    const cond_mask: u16 = 0xF000;
     pub const b_cond: u16 = 0xD000;
-    pub const b_mask: u16 = 0xF800;
+    const b_mask: u16 = 0xF800;
     pub const b: u16 = 0xE000;
 };
 

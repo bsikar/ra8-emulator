@@ -44,16 +44,16 @@ pub const key = struct {
 
 pub const field = struct {
     /// VECTCLRACTIVE[1]: write-only, and only meaningful in debug halt.
-    pub const vectclractive: u32 = 1 << 1;
+    const vectclractive: u32 = 1 << 1;
     /// SYSRESETREQ[2]: ask the system for a reset.
     pub const sysresetreq: u32 = 1 << 2;
     /// SYSRESETREQS[3]: whether a Non-secure reset request is honoured.
-    pub const sysresetreqs: u32 = 1 << 3;
+    const sysresetreqs: u32 = 1 << 3;
     /// PRIGROUP[10:8]: the split between group and sub-priority.
     pub const prigroup: u32 = 0x0000_0700;
     /// BFHFNMINS[13] and PRIS[14]: the Secure-side configuration bits.
     pub const bfhfnmins: u32 = 1 << 13;
-    pub const pris: u32 = 1 << 14;
+    const pris: u32 = 1 << 14;
     /// Everything the register actually holds between writes. The reset
     /// request and VECTCLRACTIVE are write-only: they take effect and are
     /// gone, so neither survives into the next read.

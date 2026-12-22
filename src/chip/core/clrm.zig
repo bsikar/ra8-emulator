@@ -14,8 +14,8 @@
 const std = @import("std");
 
 pub const width: u32 = 4;
-pub const first_half: u16 = 0xE89F;
-pub const apsr_bit: u16 = 1 << 15;
+const first_half: u16 = 0xE89F;
+const apsr_bit: u16 = 1 << 15;
 pub const lr_bit: u16 = 1 << 14;
 const sp_bit: u16 = 1 << 13;
 

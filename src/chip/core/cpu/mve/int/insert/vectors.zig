@@ -20,7 +20,7 @@ const a: u128 = 0x80000000_7FFFFFFF_00FF7F80_FFFF0001;
 const d: u128 = 0x11223344_55667788_99AABBCC_DDEEFF00;
 const p: u128 = 0x01010101_00000000_00000000_00000101;
 
-pub const inserts = [_]VInsert{
+const inserts = [_]VInsert{
     .{
         .encoding = "VSRI T1",
         .name = "i8 #1",

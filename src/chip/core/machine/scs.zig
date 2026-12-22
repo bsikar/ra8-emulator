@@ -21,7 +21,7 @@ pub fn irqWordsOf(lines: u16) u16 {
 }
 
 /// Bitmask of implemented lines in the last active 32-bit NVIC register word.
-pub fn tailIrqMaskOf(lines: u16) u32 {
+fn tailIrqMaskOf(lines: u16) u32 {
     const clamped = @min(lines, max_irq_lines);
     if (clamped == 0) return 0;
     const rem: u5 = @intCast(clamped % 32);
@@ -59,7 +59,7 @@ pub const ScsConfig = struct {
         return irqWordsOf(self.irq_lines);
     }
 
-    pub fn tailIrqMask(self: ScsConfig) u32 {
+    fn tailIrqMask(self: ScsConfig) u32 {
         return tailIrqMaskOf(self.irq_lines);
     }
 

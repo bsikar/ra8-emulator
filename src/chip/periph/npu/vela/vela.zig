@@ -66,8 +66,8 @@ pub const avgpool = @import("avgpool.zig");
 pub const opcode_mask: u32 = 0x03FF;
 pub const mode_mask: u32 = 0xC000;
 pub const mode_payload32: u32 = 0x4000;
-pub const first_cmd0_set: u10 = 0x100;
-pub const last_cmd0_set: u10 = 0x18F;
+const first_cmd0_set: u10 = 0x100;
+const last_cmd0_set: u10 = 0x18F;
 
 /// The cmd0 opcodes the Ethos-U55 defines (ethos_u55_regs.py `cmd0`).
 pub const Op = enum(u10) {

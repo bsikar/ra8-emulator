@@ -49,33 +49,33 @@ pub const attribute = struct {
 
 pub const form = struct {
     pub const addr: u64 = 0x01;
-    pub const block2: u64 = 0x03;
-    pub const block4: u64 = 0x04;
+    const block2: u64 = 0x03;
+    const block4: u64 = 0x04;
     pub const data2: u64 = 0x05;
     pub const data4: u64 = 0x06;
     pub const data8: u64 = 0x07;
     pub const string: u64 = 0x08;
     pub const block1: u64 = 0x0a;
     pub const data1: u64 = 0x0b;
-    pub const flag_present: u64 = 0x19;
+    const flag_present: u64 = 0x19;
     pub const sdata: u64 = 0x0d;
     pub const strp: u64 = 0x0e;
     pub const udata: u64 = 0x0f;
     pub const indirect: u64 = 0x16;
     pub const exprloc: u64 = 0x18;
-    pub const ref_addr: u64 = 0x10;
-    pub const ref1: u64 = 0x11;
-    pub const ref2: u64 = 0x12;
-    pub const ref4: u64 = 0x13;
-    pub const ref8: u64 = 0x14;
-    pub const ref_udata: u64 = 0x15;
+    const ref_addr: u64 = 0x10;
+    const ref1: u64 = 0x11;
+    const ref2: u64 = 0x12;
+    const ref4: u64 = 0x13;
+    const ref8: u64 = 0x14;
+    const ref_udata: u64 = 0x15;
     pub const implicit_const: u64 = 0x21;
 };
 
 pub const op = struct {
     pub const addr: u8 = 0x03;
     pub const reg_base: u8 = 0x50;
-    pub const breg_base: u8 = 0x70;
+    const breg_base: u8 = 0x70;
     pub const fbreg: u8 = 0x91;
 };
 
@@ -147,30 +147,37 @@ pub fn atAddress(sections: Sections, address: u32) Error!?[]const u8 {
 /// Every variable and parameter DIE in the unit, matched on a fixed
 /// address location. No scope gating: a DW_OP_addr address is absolute,
 /// so a local anywhere in the tree can answer.
+fn readDieAttrs(cursor: *Cursor, spec: Spec, str: []const u8) Error!Die {
+    var die = Die{};
+    var abbrev_cursor = spec.cursor;
+    while (true) {
+        const name = try abbrev_cursor.uleb();
+        const kind = try abbrev_cursor.uleb();
+        if (name == 0 and kind == 0) break;
+        const implicit: i64 = if (kind == form.implicit_const) try abbrev_cursor.sleb() else 0;
+        die.take(name, try read(cursor, kind, implicit, str));
+    }
+    return die;
+}
+
+fn fixedNameAt(spec_tag: u64, die: Die, address: u32) ?[]const u8 {
+    if (spec_tag != tag.variable and spec_tag != tag.formal_parameter) return null;
+    const name = die.name orelse return null;
+    const bytes = die.location orelse return null;
+    const place = where(bytes) orelse return null;
+    return switch (place) {
+        .address => |at| if (at == address) name else null,
+        else => null,
+    };
+}
+
 fn scanFixed(cursor: *Cursor, table: []const u8, sections: Sections, address: u32) Error!?[]const u8 {
     while (!cursor.done()) {
         const code = try cursor.uleb();
         if (code == 0) continue;
         const spec = try specOf(table, code);
-        var die = Die{};
-        var abbrev_cursor = spec.cursor;
-        while (true) {
-            const name = try abbrev_cursor.uleb();
-            const kind = try abbrev_cursor.uleb();
-            if (name == 0 and kind == 0) break;
-            const implicit: i64 = if (kind == form.implicit_const) try abbrev_cursor.sleb() else 0;
-            die.take(name, try read(cursor, kind, implicit, sections.str));
-        }
-        if (spec.tag == tag.variable or spec.tag == tag.formal_parameter) {
-            if (die.name) |name| {
-                if (die.location) |bytes| {
-                    if (where(bytes)) |place| switch (place) {
-                        .address => |at| if (at == address) return name,
-                        else => {},
-                    };
-                }
-            }
-        }
+        const die = try readDieAttrs(cursor, spec, sections.str);
+        if (fixedNameAt(spec.tag, die, address)) |name| return name;
     }
     return null;
 }
@@ -232,43 +239,49 @@ fn scan(
     while (!cursor.done()) {
         const code = try cursor.uleb();
         if (code == 0) {
-            if (depth > 0) {
-                depth -= 1;
-                if (collect != null and depth == collect.?) collect = null;
-            }
+            popScope(&depth, &collect);
             continue;
         }
         const spec = try specOf(table, code);
-        var die = Die{};
-        var abbrev_cursor = spec.cursor;
-        while (true) {
-            const name = try abbrev_cursor.uleb();
-            const kind = try abbrev_cursor.uleb();
-            if (name == 0 and kind == 0) break;
-            const implicit: i64 = if (kind == form.implicit_const) try abbrev_cursor.sleb() else 0;
-            die.take(name, try read(cursor, kind, implicit, sections.str));
-        }
+        const die = try readDieAttrs(cursor, spec, sections.str);
         if (collect != null) {
-            if ((spec.tag == tag.variable or spec.tag == tag.formal_parameter) and written.* < into.len) {
-                var local = Local{
-                    .name = die.name orelse "",
-                    .where = if (die.location) |bytes| where(bytes) else null,
-                };
-                if (die.type_ref) |ref| {
-                    const found = describeType(sections, unit, ref, die.type_global, 0) catch null;
-                    if (found) |kind| {
-                        if (kind.name) |text| local.type_name = text;
-                        if (kind.byte_size) |bytes| local.size = @truncate(bytes);
-                    }
-                }
-                into[written.*] = local;
-                written.* += 1;
-            }
+            recordLocalIfMatching(spec.tag, die, sections, unit, into, written);
         } else if (spec.tag == dwarf_info.tag_subprogram and spec.children and die.covers(address)) {
             collect = depth;
         }
         if (spec.children) depth += 1;
     }
+}
+
+fn popScope(depth: *usize, collect: *?usize) void {
+    if (depth.* == 0) return;
+    depth.* -= 1;
+    if (collect.* != null and depth.* == collect.*.?) collect.* = null;
+}
+
+fn recordLocalIfMatching(
+    spec_tag: u64,
+    die: Die,
+    sections: Sections,
+    unit: u64,
+    into: []Local,
+    written: *usize,
+) void {
+    if (spec_tag != tag.variable and spec_tag != tag.formal_parameter) return;
+    if (written.* >= into.len) return;
+    var local = Local{
+        .name = die.name orelse "",
+        .where = if (die.location) |bytes| where(bytes) else null,
+    };
+    if (die.type_ref) |ref| attachLocalType(&local, sections, unit, ref, die.type_global);
+    into[written.*] = local;
+    written.* += 1;
+}
+
+fn attachLocalType(local: *Local, sections: Sections, unit: u64, ref: u64, global: bool) void {
+    const kind = (describeType(sections, unit, ref, global, 0) catch null) orelse return;
+    if (kind.name) |text| local.type_name = text;
+    if (kind.byte_size) |bytes| local.size = @truncate(bytes);
 }
 
 pub const Spec = struct { tag: u64, children: bool, cursor: Cursor };
@@ -291,7 +304,7 @@ pub fn specOf(abbrev: []const u8, code: u64) Error!Spec {
     }
 }
 
-pub const Attr = struct {
+const Attr = struct {
     number: u64 = 0,
     address: bool = false,
     global: bool = false,
@@ -358,11 +371,21 @@ fn where(bytes: []const u8) ?Where {
 /// name and byte size, or the nearest the chain of DW_AT_type links
 /// carries, depth-bounded so a cycle answers empty. Absolute offsets
 /// (DW_FORM_ref_addr) skip the unit arithmetic.
-pub fn describeType(sections: Sections, unit: u64, offset: u64, global: bool, depth: usize) Error!?Type {
+fn describeType(sections: Sections, unit: u64, offset: u64, global: bool, depth: usize) Error!?Type {
     if (depth >= 4) return null;
     const at = if (global) offset else unit + offset;
     if (at >= sections.info.len) return null;
-    var cursor = Cursor{ .bytes = sections.info, .at = @intCast(at) };
+    const die = (try readTypeDie(sections, @intCast(at))) orelse return null;
+    var found = Type{ .name = die.name, .byte_size = die.byte_size };
+    if (die.type_ref) |ref| {
+        mergeTypeFallback(&found, describeType(sections, unit, ref, die.type_global, depth + 1) catch null);
+    }
+    if (found.name == null and found.byte_size == null) return null;
+    return found;
+}
+
+fn readTypeDie(sections: Sections, at: usize) Error!?Die {
+    var cursor = Cursor{ .bytes = sections.info, .at = at };
     const code = try cursor.uleb();
     if (code == 0) return null;
     const spec = try specOf(sections.abbrev, code);
@@ -375,22 +398,17 @@ pub fn describeType(sections: Sections, unit: u64, offset: u64, global: bool, de
         const implicit: i64 = if (kind == form.implicit_const) try abbrev_cursor.sleb() else 0;
         die.take(name, try read(&cursor, kind, implicit, sections.str));
     }
-    var found = Type{};
-    if (die.name) |text| found.name = text;
-    if (die.byte_size) |bytes| found.byte_size = bytes;
-    if (die.type_ref) |ref| {
-        const next = describeType(sections, unit, ref, die.type_global, depth + 1) catch null;
-        if (next) |later| {
-            if (found.name == null) found.name = later.name;
-            if (found.byte_size == null) found.byte_size = later.byte_size;
-        }
-    }
-    if (found.name == null and found.byte_size == null) return null;
-    return found;
+    return die;
+}
+
+fn mergeTypeFallback(found: *Type, next: ?Type) void {
+    const later = next orelse return;
+    if (found.name == null) found.name = later.name;
+    if (found.byte_size == null) found.byte_size = later.byte_size;
 }
 
 /// One type DIE's answer.
-pub const Type = struct {
+const Type = struct {
     name: ?[]const u8 = null,
     byte_size: ?u64 = null,
 };

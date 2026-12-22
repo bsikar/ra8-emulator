@@ -64,7 +64,7 @@ pub const field = struct {
     /// SREQ, bit 6: ask for a switch.
     pub const sreq: u8 = 0x40;
     /// SRDY, bit 7: read-only, the branch is gated and switchable.
-    pub const srdy: u8 = 0x80;
+    const srdy: u8 = 0x80;
 };
 
 /// The group these sit behind: PRC0, the clock generation circuit.

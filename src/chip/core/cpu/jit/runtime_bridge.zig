@@ -20,12 +20,12 @@ const x86_asm = @import("x86_asm.zig");
 const Engine = engine_mod.Engine;
 const RuntimeContext = trampoline.RuntimeContext;
 
-pub fn canFastRead(eng: *const Engine, cpu: *const Cpu) bool {
+fn canFastRead(eng: *const Engine, cpu: *const Cpu) bool {
     if (eng.store == null or eng.watchpoints.hasRead()) return false;
     return cpu.mpu == null and cpu.bus.gate == null;
 }
 
-pub fn canFastWrite(eng: *const Engine, cpu: *const Cpu, addr: u32) bool {
+fn canFastWrite(eng: *const Engine, cpu: *const Cpu, addr: u32) bool {
     const s = eng.store orelse return false;
     if (eng.recording or eng.watchpoints.hasWrite()) return false;
     if (s.trail() != null or s.sramEcc() != null) return false;
@@ -33,7 +33,7 @@ pub fn canFastWrite(eng: *const Engine, cpu: *const Cpu, addr: u32) bool {
     return !eng.invalidation.pageHasCode(addr);
 }
 
-pub fn fillFastRead(eng: *Engine, addr: u32) void {
+fn fillFastRead(eng: *Engine, addr: u32) void {
     const s = eng.store orelse return;
     if (s.sramEcc() != null) return;
     const page = addr & ~trampoline.fast_page_mask;
@@ -43,7 +43,7 @@ pub fn fillFastRead(eng: *Engine, addr: u32) void {
     eng.fast_read[idx] = .{ .tag = page, .host = @intFromPtr(entry.host) };
 }
 
-pub fn fillFastWrite(eng: *Engine, addr: u32) void {
+fn fillFastWrite(eng: *Engine, addr: u32) void {
     const s = eng.store orelse return;
     const page = addr & ~trampoline.fast_page_mask;
     const entry = tlb.resolvePage(s, page) orelse return;

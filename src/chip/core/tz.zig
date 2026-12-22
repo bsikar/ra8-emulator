@@ -27,8 +27,8 @@ pub const encoding = struct {
     pub const mask: u16 = 0xFF87;
     pub const match: u16 = 0x4784;
     /// Where Rm sits once the fixed bits are masked off.
-    pub const register_mask: u16 = 0x0078;
-    pub const register_shift: u4 = 3;
+    const register_mask: u16 = 0x0078;
+    const register_shift: u4 = 3;
     /// Bit 0 of the target is clear on a real BLXNS and has to be set on a
     /// program counter, which reads it as the Thumb bit.
     pub const thumb: u32 = 1;

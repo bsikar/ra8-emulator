@@ -51,13 +51,13 @@ pub const control = struct {
     pub const enables: u32 = 0x3F;
     pub const quads: u32 = 0x7 << 6;
     pub const thresholds: u32 = 0x3F << 9;
-    pub const band1: u32 = 1 << 15;
-    pub const band2: u32 = 1 << 16;
-    pub const union12: u32 = 1 << 17;
-    pub const union34: u32 = 1 << 18;
-    pub const union56: u32 = 1 << 19;
-    pub const union_ab: u32 = 1 << 20;
-    pub const union_cd: u32 = 1 << 21;
+    const band1: u32 = 1 << 15;
+    const band2: u32 = 1 << 16;
+    const union12: u32 = 1 << 17;
+    const union34: u32 = 1 << 18;
+    const union56: u32 = 1 << 19;
+    const union_ab: u32 = 1 << 20;
+    const union_cd: u32 = 1 << 21;
 };
 
 /// One pixel is sixteen sub-pixels (ra8_drw_regs.h `ra8_drw_subpixel_t`).

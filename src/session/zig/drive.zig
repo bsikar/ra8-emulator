@@ -111,60 +111,122 @@ pub fn runTarget(
     // grace step must not project again (RA8EMU-1196).
     var grace_ticked = false;
     while (left > 0) {
-        // Nothing armed: run as a plain run does. The watch bus stays armed
-        // so firmware that programs the FPB or DWT still reaches them.
         if (machine.quiet()) {
-            if (clock) |counting| if (!grace_ticked) counting.tick(core, machine);
-            grace_ticked = false;
-            const went = quietRun(core, watch, left, target);
-            retired.* += went.ran;
-            left -= went.ran;
-            if (went.stop) |stopped| return .{ .core = stopped };
-            if (went.ran == 0 or core.cpu.waiting != null) return .count;
-            if (target) |at| if (core.cpu.slots >= at) return .count;
-            if (core.cpu.cut) |cut| if (cut.fired) return .count;
+            if (runQuietChunk(core, machine, watch, clock, retired, &left, target, &grace_ticked)) |ended| return ended;
             continue;
         }
-        const resumed_step = machine.resumed;
-        if (!resumed_step) grace_ticked = false;
-        if (!machine.resumed and (machine.pendingData() or machine.halt_pending)) {
-            const stop = machine.onInstruction(event(core));
-            zig_monitor.take(core, machine);
-            if (stop) |why| {
-                if (clock) |counting| counting.halted(core, machine, why);
-                return .{ .stop = why };
-            }
-        }
-        const pc = core.cpu.regs.pc;
-        const polled = core.cpu.runToCount(1, core.cpu.slots);
-        if (polled != .count) return .{ .core = polled };
-        if (core.cpu.waiting != null) return .count;
-        if (target) |at| if (core.cpu.slots >= at) return .count;
-        if (core.cpu.fetch_guard) |guard| if (guard.holds(core.cpu.regs.pc)) return .count;
-        if (clock) |counting| counting.tick(core, machine);
-        if (resumed_step) grace_ticked = true;
-        const now = event(core);
-        // The poll entered an exception: the resume grace belongs to the old
-        // PC, and a step ends here, before the handler's first instruction.
-        if (machine.resumed and pc != now.pc) machine.resumed = false;
-        const stop = machine.onInstruction(now);
-        // A unit event with halting off pends DebugMonitor, as step_hook does.
-        zig_monitor.take(core, machine);
-        if (stop) |why| {
-            if (clock) |counting| counting.halted(core, machine, why);
-            return .{ .stop = why };
-        }
-        if (watch) |listening| listening.arm(now.pc, now.size);
-        defer if (watch) |listening| listening.disarm();
-        const before = core.cpu.slots;
-        if (core.cpu.step()) |stopped| return .{ .core = stopped };
-        const ran = core.cpu.slots - before;
-        retired.* += ran;
-        left -= ran;
-        if (core.cpu.until) |wait| if (wait.met()) return .count;
-        if (core.cpu.cut) |cut| if (cut.fired) return .count;
+        if (runArmedStep(core, machine, watch, clock, retired, &left, target, &grace_ticked)) |ended| return ended;
     }
     return .count;
+}
+
+fn runQuietChunk(
+    core: zig_core.ZigCore,
+    machine: *stop_machine.Machine,
+    watch: ?*watch_bus.WatchBus,
+    clock: ?*zig_cycles.Clock,
+    retired: *u64,
+    left: *u64,
+    target: ?u64,
+    grace_ticked: *bool,
+) ?Ended {
+    if (clock) |counting| {
+        if (!grace_ticked.*) counting.tick(core, machine);
+    }
+    grace_ticked.* = false;
+    const went = quietRun(core, watch, left.*, target);
+    retired.* += went.ran;
+    left.* -= went.ran;
+    if (went.stop) |stopped| return .{ .core = stopped };
+    if (went.ran == 0 or core.cpu.waiting != null) return .count;
+    if (reachedTargetOrCut(core, target)) return .count;
+    return null;
+}
+
+fn reachedTargetOrCut(core: zig_core.ZigCore, target: ?u64) bool {
+    if (target) |at| {
+        if (core.cpu.slots >= at) return true;
+    }
+    if (core.cpu.cut) |cut| {
+        if (cut.fired) return true;
+    }
+    return false;
+}
+
+fn checkInstructionStop(
+    core: zig_core.ZigCore,
+    machine: *stop_machine.Machine,
+    clock: ?*zig_cycles.Clock,
+    now: anytype,
+) ?Ended {
+    const stop = machine.onInstruction(now);
+    zig_monitor.take(core, machine);
+    const why = stop orelse return null;
+    if (clock) |counting| counting.halted(core, machine, why);
+    return .{ .stop = why };
+}
+
+fn pollBeforeStep(core: zig_core.ZigCore, target: ?u64) ?Ended {
+    const polled = core.cpu.runToCount(1, core.cpu.slots);
+    if (polled != .count) return .{ .core = polled };
+    if (core.cpu.waiting != null) return .count;
+    if (target) |at| {
+        if (core.cpu.slots >= at) return .count;
+    }
+    if (core.cpu.fetch_guard) |guard| {
+        if (guard.holds(core.cpu.regs.pc)) return .count;
+    }
+    return null;
+}
+
+fn runArmedStep(
+    core: zig_core.ZigCore,
+    machine: *stop_machine.Machine,
+    watch: ?*watch_bus.WatchBus,
+    clock: ?*zig_cycles.Clock,
+    retired: *u64,
+    left: *u64,
+    target: ?u64,
+    grace_ticked: *bool,
+) ?Ended {
+    const resumed_step = machine.resumed;
+    if (!resumed_step) grace_ticked.* = false;
+    if (!machine.resumed and (machine.pendingData() or machine.halt_pending)) {
+        if (checkInstructionStop(core, machine, clock, event(core))) |ended| return ended;
+    }
+    const pc = core.cpu.regs.pc;
+    if (pollBeforeStep(core, target)) |ended| return ended;
+    if (clock) |counting| counting.tick(core, machine);
+    if (resumed_step) grace_ticked.* = true;
+    const now = event(core);
+    // The poll entered an exception: the resume grace belongs to the old
+    // PC, and a step ends here, before the handler's first instruction.
+    if (machine.resumed and pc != now.pc) machine.resumed = false;
+    if (checkInstructionStop(core, machine, clock, now)) |ended| return ended;
+    return stepAndTrack(core, watch, now, retired, left);
+}
+
+fn stepAndTrack(
+    core: zig_core.ZigCore,
+    watch: ?*watch_bus.WatchBus,
+    now: anytype,
+    retired: *u64,
+    left: *u64,
+) ?Ended {
+    if (watch) |listening| listening.arm(now.pc, now.size);
+    defer if (watch) |listening| listening.disarm();
+    const before = core.cpu.slots;
+    if (core.cpu.step()) |stopped| return .{ .core = stopped };
+    const ran = core.cpu.slots - before;
+    retired.* += ran;
+    left.* -= ran;
+    if (core.cpu.until) |wait| {
+        if (wait.met()) return .count;
+    }
+    if (core.cpu.cut) |cut| {
+        if (cut.fired) return .count;
+    }
+    return null;
 }
 
 /// What a quiet interval did: architectural slots and the core's own stop.

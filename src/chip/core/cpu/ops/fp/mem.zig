@@ -49,7 +49,7 @@ pub fn bits(instr: Instr) Bits {
 }
 
 /// The system-register forms use regh:regl in hw1[6]:hw2[15:12].
-pub const SystemBits = struct { p: u1, add: u1, regh: u1, w: u1, load: bool, rn: u4, regl: u4, imm: u7 };
+const SystemBits = struct { p: u1, add: u1, regh: u1, w: u1, load: bool, rn: u4, regl: u4, imm: u7 };
 
 pub fn systemBits(instr: Instr) SystemBits {
     return .{
@@ -157,18 +157,22 @@ fn runSystem(cpu: *Cpu, instr: Instr) op.Error!void {
 
     try alignment.memA(address, 4);
 
-    if (b.load) {
+    try transferSystem(cpu, b.load, reg, address, inactive);
+    updateBase(cpu, b);
+}
+
+fn transferSystem(cpu: *Cpu, load: bool, reg: u4, address: u32, inactive: bool) op.Error!void {
+    if (load) {
         const value = try readWord(cpu, address);
         loadSystem(cpu, reg, value, inactive);
-    } else {
-        const value = storeSystem(cpu, reg, inactive);
-        try writeWord(cpu, address, value);
-        if (reg == 15 or (reg == 14 and !inactive and cpu.regs.control & regs.control_bits.sfpa == 0)) {
-            cpu.fp.fpscr = cpu.fp.context.defaultFpscr();
-            if (reg == 15) cpu.regs.control &= ~regs.control_bits.sfpa;
-        }
+        return;
     }
-    updateBase(cpu, b);
+    const value = storeSystem(cpu, reg, inactive);
+    try writeWord(cpu, address, value);
+    if (reg == 15 or (reg == 14 and !inactive and cpu.regs.control & regs.control_bits.sfpa == 0)) {
+        cpu.fp.fpscr = cpu.fp.context.defaultFpscr();
+        if (reg == 15) cpu.regs.control &= ~regs.control_bits.sfpa;
+    }
 }
 
 fn updateBase(cpu: *Cpu, b: SystemBits) void {
@@ -247,7 +251,7 @@ fn decodeHalf(instr: Instr) ?op.Exec {
 }
 
 /// The address VLDR/VSTR.16 reaches: a PC base is Align(PC, 4).
-pub fn halfAddress(instr: Instr, base: u32) u32 {
+fn halfAddress(instr: Instr, base: u32) u32 {
     const aligned = if (instr.hw1 & 0xF == 15) base & ~@as(u32, 3) else base;
     const imm32: u32 = @as(u32, instr.hw2 & 0xFF) << 1;
     return if (instr.hw1 >> 7 & 1 == 1) aligned +% imm32 else aligned -% imm32;

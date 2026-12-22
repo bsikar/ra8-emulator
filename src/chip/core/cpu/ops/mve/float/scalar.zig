@@ -24,8 +24,8 @@ pub const group: op.Group = .{ .name = "mve_float_scalar", .decode = decode, .or
 pub const encodings = struct {
     /// hw1 with s (bit 12) and Qn (3:1) masked out: B clear, then B set.
     pub const hw1_mask: u16 = 0xEFF1;
-    pub const add_sub_hw1: u16 = 0xEE30;
-    pub const mul_fma_hw1: u16 = 0xEE31;
+    const add_sub_hw1: u16 = 0xEE30;
+    const mul_fma_hw1: u16 = 0xEE31;
     /// hw2 with Qd (15:13) and Rm (3:0) masked out.
     pub const hw2_mask: u16 = 0x1FF0;
     pub const vadd: u16 = 0x0F40;

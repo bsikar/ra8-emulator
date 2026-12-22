@@ -34,8 +34,8 @@ const chip_root = @import("../../../root.zig");
 
 pub const max_words: usize = 8;
 /// The largest per-trip step followed; anything faster is refused.
-pub const max_delta: i64 = 0xFFFF;
-pub const unbounded: u64 = std.math.maxInt(u64);
+const max_delta: i64 = 0xFFFF;
+const unbounded: u64 = std.math.maxInt(u64);
 
 pub const Word = struct { address: u32, delta: i64 };
 
@@ -148,18 +148,24 @@ fn arithmetic(self: *State, i: usize, s: td.Step, now: [16]u32) bool {
         else => unreachable,
     };
     if (s.sets_flags and (a != 0 or b != 0) and !dead(self.trace.steps, i)) {
-        if (a != 0 and b != 0) return false;
-        const moving = if (a != 0) a else b;
-        const x = if (a != 0) now[s.rn.?] else other;
-        const still: u32 = switch (s.form) {
-            .move => 0,
-            .add => 0 -% (if (a != 0) other else now[s.rn.?]),
-            else => if (a != 0) other else now[s.rn.?],
-        };
-        if (moving > max_delta or moving < -max_delta) return false;
-        self.bound = @min(self.bound, limit(x, moving, still));
+        if (!boundFlagged(self, s, now, a, b, other)) return false;
     }
     if (s.form != .compare) self.taint[s.rd.?] = result;
+    return true;
+}
+
+fn boundFlagged(self: *State, s: td.Step, now: [16]u32, a: i64, b: i64, other: u32) bool {
+    if (a != 0 and b != 0) return false;
+    const moving = if (a != 0) a else b;
+    if (moving > max_delta or moving < -max_delta) return false;
+    const x = if (a != 0) now[s.rn.?] else other;
+    const peer = if (a != 0) other else now[s.rn.?];
+    const still: u32 = switch (s.form) {
+        .move => 0,
+        .add => 0 -% peer,
+        else => peer,
+    };
+    self.bound = @min(self.bound, limit(x, moving, still));
     return true;
 }
 

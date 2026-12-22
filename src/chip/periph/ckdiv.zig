@@ -65,7 +65,7 @@ pub const field = struct {
 pub const guard: u16 = ckcr.guard;
 
 /// One divider: the retained code and what the run did to it.
-pub const Divider = struct {
+const Divider = struct {
     /// Reset is 0, which is /1 on the shared code-to-ratio map.
     code: u8 = 0,
     /// Stores that landed inside the paired branch's switch window.

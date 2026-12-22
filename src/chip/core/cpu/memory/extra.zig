@@ -16,8 +16,8 @@ pub const Error = error{ Mapped, Full, OutOfMemory };
 /// window alone filled it, so an image page there failed to map (RA8EMU-580).
 pub const capacity = 32;
 
-pub const Located = struct { base: u32, offset: usize, bytes: []const u8 };
-pub const LocatedMut = struct { base: u32, offset: usize, bytes: []u8 };
+const Located = struct { base: u32, offset: usize, bytes: []const u8 };
+const LocatedMut = struct { base: u32, offset: usize, bytes: []u8 };
 
 const Window = struct {
     base: u32,

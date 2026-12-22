@@ -34,19 +34,7 @@ pub fn computeTruncation(graph: *const BranchGraph, id: BranchId) Error!Truncati
     if (node.pins > 0) return Error.BranchPinned;
     if (node.kept) return Error.BranchKept;
 
-    var latest: ?Position = null;
-    var it = graph.nodes.valueIterator();
-    while (it.next()) |child| {
-        if (child.parent == id and child.id != id) {
-            if (latest) |cur_latest| {
-                if (branch_mod.scalarOrder(child.fork_at, cur_latest) == .gt) {
-                    latest = child.fork_at;
-                }
-            } else {
-                latest = child.fork_at;
-            }
-        }
-    }
+    const latest = latestChildFork(graph, id);
 
     if (latest) |fork_pos| {
         var parent_end = fork_pos;
@@ -71,6 +59,18 @@ pub fn computeTruncation(graph: *const BranchGraph, id: BranchId) Error!Truncati
         .discard_start = node.fork_at,
         .discard_end = node.recorded_end,
     };
+}
+
+fn latestChildFork(graph: *const BranchGraph, id: BranchId) ?Position {
+    var latest: ?Position = null;
+    var it = graph.nodes.valueIterator();
+    while (it.next()) |child| {
+        if (child.parent != id or child.id == id) continue;
+        if (latest == null or branch_mod.scalarOrder(child.fork_at, latest.?) == .gt) {
+            latest = child.fork_at;
+        }
+    }
+    return latest;
 }
 
 /// Applies a computed truncation plan to the graph, updating tail boundaries or removing node.

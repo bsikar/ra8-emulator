@@ -49,7 +49,7 @@ pub const Buf = struct {
     }
 
     /// `MOVZ Rd, #imm16, LSL #(hw*16)`.
-    pub fn movz(self: *Buf, sf64: bool, rd: u5, imm16: u16, hw: u2) Error!void {
+    fn movz(self: *Buf, sf64: bool, rd: u5, imm16: u16, hw: u2) Error!void {
         const sf: u32 = if (sf64) 1 << 31 else 0;
         try self.emit(sf | 0x5280_0000 | (@as(u32, hw) << 21) | (@as(u32, imm16) << 5) | rd);
     }
@@ -175,7 +175,7 @@ pub const Buf = struct {
         try self.emit(0x1400_0000 | @as(u32, @as(u26, @bitCast(imm26))));
     }
 
-    pub fn bForward(self: *Buf) Error!Patch {
+    fn bForward(self: *Buf) Error!Patch {
         const off = self.len;
         try self.emit(0x1400_0000);
         return .{ .byte_offset = off, .is_cond = false };

@@ -50,7 +50,7 @@ pub const Queues = struct {
         return self.rings.quiet() and self.base_late == 0;
     }
 
-    pub fn baseRead(self: *Queues, address: u32, width: u3) u32 {
+    fn baseRead(self: *Queues, address: u32, width: u3) u32 {
         const offset = address -% self.base;
         const whole: u32 = switch (lanes.word(offset)) {
             regs.gwca.gwdcbac0 => self.chain_base[0],
@@ -63,7 +63,7 @@ pub const Queues = struct {
     /// A ring base is an address, and a driver is entitled to lay one down in
     /// two halfword stores. The engine takes the whole register afterwards,
     /// not the half that happened to arrive last.
-    pub fn baseWrite(self: *Queues, address: u32, width: u3, value: u32) void {
+    fn baseWrite(self: *Queues, address: u32, width: u3, value: u32) void {
         const offset = address -% self.base;
         const at = lanes.lane(offset);
         switch (lanes.word(offset)) {
@@ -85,7 +85,7 @@ pub const Queues = struct {
     }
 
     /// The request register reads back zero: it is consumed when written.
-    pub fn requestRead(self: *Queues, address: u32, width: u3) u32 {
+    fn requestRead(self: *Queues, address: u32, width: u3) u32 {
         _ = self;
         _ = address;
         _ = width;
@@ -95,7 +95,7 @@ pub const Queues = struct {
     /// One bit per queue, so which lanes a store names is which queues it
     /// kicks: a halfword at the top of GWTRC0 asks for queues 16 to 31, not
     /// for the sixteen at the bottom of the word.
-    pub fn requestWrite(self: *Queues, address: u32, width: u3, value: u32) void {
+    fn requestWrite(self: *Queues, address: u32, width: u3, value: u32) void {
         const offset = address -% self.base;
         const register = lanes.word(offset);
         if (register != regs.gwca.gwtrc0 and register != regs.gwca.gwtrc1) return;
@@ -108,7 +108,7 @@ pub const Queues = struct {
 
     /// GWDCC.BALR is the reload request, and it is finished by the time the
     /// driver reads the register back.
-    pub fn configRead(self: *Queues, address: u32, width: u3) u32 {
+    fn configRead(self: *Queues, address: u32, width: u3) u32 {
         const queue = self.queueOf(address) orelse return 0;
         const whole = self.config[queue] & ~regs.gwca.balr;
         return lanes.part(whole, lanes.lane(address), width);
@@ -117,7 +117,7 @@ pub const Queues = struct {
     /// DQT decides which way a queue runs, and it is the register that says
     /// so, not the store: a narrow write that never reaches DQT's lane leaves
     /// the direction where the configuration already had it.
-    pub fn configWrite(self: *Queues, address: u32, width: u3, value: u32) void {
+    fn configWrite(self: *Queues, address: u32, width: u3, value: u32) void {
         const queue = self.queueOf(address) orelse return;
         const asked = lanes.merge(self.config[queue], lanes.lane(address), width, value);
         self.config[queue] = asked;

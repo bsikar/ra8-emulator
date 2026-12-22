@@ -55,7 +55,7 @@ pub const win_span: u32 = 0x66;
 /// Register offsets from `win_base` (ra8_dual_core_off_t).
 pub const regs = struct {
     pub const initvtor: u32 = 0x044;
-    pub const waitcr: u32 = 0x054;
+    const waitcr: u32 = 0x054;
     pub const actcsr: u32 = 0x064;
 };
 
@@ -70,7 +70,7 @@ pub const key = struct {
 pub const bits = struct {
     pub const actreq: u32 = 1 << 0;
     pub const act: u32 = 1 << 7;
-    pub const cpuwait: u32 = 1 << 0;
+    const cpuwait: u32 = 1 << 0;
 };
 
 /// The release handshake, and what the run did with it.

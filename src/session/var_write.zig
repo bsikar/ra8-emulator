@@ -45,8 +45,8 @@ pub const Result = struct {
     message: []const u8,
 };
 
-pub const EncodeError = var_value.EncodeError;
-pub const inferKind = var_value.inferKind;
+const EncodeError = var_value.EncodeError;
+const inferKind = var_value.inferKind;
 pub const encodeValue = var_value.encodeValue;
 
 /// Resolve and write `name=value` against `core` and `frame_idx`.
@@ -132,65 +132,68 @@ fn writeLocal(
     var buf: [8]u8 = undefined;
     const encoded = encodeValue(value, width, kind, &buf) catch |err| return mapEncodeError(err, .local);
 
-    switch (local.location) {
-        .in_register => |reg_num| {
-            if (frame_idx > 0) return fail(
-                .read_only,
-                .local,
-                "register local in non-top frame cannot be written directly",
-            );
-            const reg = dwarfToProtoReg(reg_num) orelse {
-                return fail(.read_only, .local, "extended register cannot be written");
-            };
-            if (width == 8) return fail(.unsupported_type, .local, "8-byte value does not fit in one 32-bit register");
-            const val_u32 = decodeToU32(encoded, kind == .signed);
-            session.setRegister(core, reg, val_u32) catch |err| return mapWriteError(err, .local);
-            return .{
-                .status = .ok,
-                .scope = .local,
-                .in_register = reg_num,
-                .size = width,
-                .message = "updated local register",
-            };
-        },
-        .frame => |fb_off| {
+    return switch (local.location) {
+        .in_register => |reg_num| writeLocalReg(session, core, frame_idx, reg_num, width, kind, encoded),
+        .frame => |fb_off| blk: {
             const base = vars.frameBaseAddress(frame_bytes, local.frame_base_expr, regs) catch {
-                return fail(.read_only, .local, vars.reasonText(.missing_frame_base));
+                break :blk fail(.read_only, .local, vars.reasonText(.missing_frame_base));
             };
-            const addr = addSigned(base, fb_off);
-            session.write(core, addr, encoded) catch |err| return mapWriteError(err, .local);
-            return .{
-                .status = .ok,
-                .scope = .local,
-                .address = addr,
-                .size = width,
-                .message = "updated local variable",
-            };
+            break :blk writeLocalMem(session, core, addSigned(base, fb_off), width, encoded, "updated local variable");
         },
-        .register_offset => |ro| {
-            if (ro.reg >= regs.len) return fail(.read_only, .local, "register base unavailable for local variable");
-            const addr = addSigned(regs[ro.reg], ro.offset);
-            session.write(core, addr, encoded) catch |err| return mapWriteError(err, .local);
-            return .{
-                .status = .ok,
-                .scope = .local,
-                .address = addr,
-                .size = width,
-                .message = "updated local variable",
-            };
-        },
-        .address => |addr| {
-            session.write(core, addr, encoded) catch |err| return mapWriteError(err, .local);
-            return .{
-                .status = .ok,
-                .scope = .local,
-                .address = addr,
-                .size = width,
-                .message = "updated static local variable",
-            };
-        },
+        .register_offset => |ro| if (ro.reg >= regs.len)
+            fail(.read_only, .local, "register base unavailable for local variable")
+        else
+            writeLocalMem(session, core, addSigned(regs[ro.reg], ro.offset), width, encoded, "updated local variable"),
+        .address => |addr| writeLocalMem(session, core, addr, width, encoded, "updated static local variable"),
         .read_only => unreachable,
-    }
+    };
+}
+
+fn writeLocalReg(
+    session: *Session,
+    core: Core,
+    frame_idx: u32,
+    reg_num: u8,
+    width: u32,
+    kind: ScalarKind,
+    encoded: []const u8,
+) Result {
+    if (frame_idx > 0) return fail(
+        .read_only,
+        .local,
+        "register local in non-top frame cannot be written directly",
+    );
+    const reg = dwarfToProtoReg(reg_num) orelse {
+        return fail(.read_only, .local, "extended register cannot be written");
+    };
+    if (width == 8) return fail(.unsupported_type, .local, "8-byte value does not fit in one 32-bit register");
+    const val_u32 = decodeToU32(encoded, kind == .signed);
+    session.setRegister(core, reg, val_u32) catch |err| return mapWriteError(err, .local);
+    return .{
+        .status = .ok,
+        .scope = .local,
+        .in_register = reg_num,
+        .size = width,
+        .message = "updated local register",
+    };
+}
+
+fn writeLocalMem(
+    session: *Session,
+    core: Core,
+    addr: u32,
+    width: u32,
+    encoded: []const u8,
+    message: []const u8,
+) Result {
+    session.write(core, addr, encoded) catch |err| return mapWriteError(err, .local);
+    return .{
+        .status = .ok,
+        .scope = .local,
+        .address = addr,
+        .size = width,
+        .message = message,
+    };
 }
 
 fn writeGlobal(
@@ -200,17 +203,7 @@ fn writeGlobal(
     dglob: ?vars.Variable,
     value: []const u8,
 ) Result {
-    if (sym) |s| {
-        if (s.kind == symbols.symbol_type.func) {
-            return fail(.unsupported_type, .global, "symbol is a function, not a writable variable");
-        }
-    }
-    if (dglob) |g| {
-        switch (g.location) {
-            .read_only => |reason| if (sym == null) return fail(.read_only, .global, vars.reasonText(reason)),
-            else => {},
-        }
-    }
+    if (checkGlobalWritable(sym, dglob)) |err_result| return err_result;
     const type_info = if (dglob) |g| g.type_info else vars.TypeInfo{};
     const kind = inferKind(type_info) catch return fail(.unsupported_type, .global, "non-scalar global cannot be set");
     const width = if (sym != null and sym.?.size > 0) sym.?.size else type_info.size;
@@ -224,6 +217,20 @@ fn writeGlobal(
     const encoded = encodeValue(value, width, kind, &buf) catch |err| return mapEncodeError(err, .global);
     session.write(core, addr, encoded) catch |err| return mapWriteError(err, .global);
     return .{ .status = .ok, .scope = .global, .address = addr, .size = width, .message = "updated global variable" };
+}
+
+fn checkGlobalWritable(sym: ?symbols.Named, dglob: ?vars.Variable) ?Result {
+    if (sym) |s| {
+        if (s.kind == symbols.symbol_type.func) {
+            return fail(.unsupported_type, .global, "symbol is a function, not a writable variable");
+        }
+    }
+    if (sym == null) {
+        if (dglob) |g| {
+            if (g.location == .read_only) return fail(.read_only, .global, vars.reasonText(g.location.read_only));
+        }
+    }
+    return null;
 }
 
 fn writeAddressLabel(session: *Session, core: Core, address: u32, width: u8, value: []const u8) Result {

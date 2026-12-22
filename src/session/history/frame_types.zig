@@ -9,7 +9,7 @@ const std = @import("std");
 const position_mod = @import("position.zig");
 
 pub const Position = position_mod.Position;
-pub const Crc32c = std.hash.crc.@"CRC-32/ISCSI";
+const Crc32c = std.hash.crc.@"CRC-32/ISCSI";
 
 pub const FrameKind = enum(u8) {
     keyframe = 1,

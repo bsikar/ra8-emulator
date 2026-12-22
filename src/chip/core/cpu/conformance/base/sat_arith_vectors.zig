@@ -14,7 +14,7 @@ const chip_root = @import("../../../../root.zig");
 /// The flags held before the instruction (N and C), which must survive.
 const flags: u32 = 0xA000_0000;
 /// The flags after a clamp: N and C with Q set.
-pub const flags_q: u32 = 0xA800_0000;
+const flags_q: u32 = 0xA800_0000;
 
 const In = struct {
     hw1: u16,

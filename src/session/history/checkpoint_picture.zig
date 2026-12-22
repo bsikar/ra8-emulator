@@ -24,7 +24,7 @@ pub const Position = frame_types.Position;
 pub const Error = error{ NotAKeyframe, BadPixelCount } || frame_types.Error || frame_crop.Error;
 
 /// A gray picture borrowed from its owner, the input of a capture.
-pub const Gray = struct {
+const Gray = struct {
     position: Position,
     virtual_ns: u64,
     width: u16,

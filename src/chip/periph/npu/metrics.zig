@@ -8,7 +8,7 @@ pub const Metrics = struct {
 };
 
 /// 128-bit AXI beat width in bytes for Ethos-U55.
-pub const axi_beat_bytes: u64 = 16;
+const axi_beat_bytes: u64 = 16;
 
 /// Compute stand-in command active cycles from bytes moved.
 pub fn standInActive(bytes: u32) u64 {

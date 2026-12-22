@@ -158,36 +158,71 @@ fn slotCpu0(
         return checkStepTarget(live, saved, edge, target, 0);
     }
     const cpu = live.core.cpu;
-    const canonical = if (limitOf(target, 0)) |at| cpu.slots >= at else false;
-    if (cpu0_budget == 0 and !canonical and target == null) return .{ .ended = .count };
-    if (cpu0_budget == 0 and limitOf(target, 0) != null and cpu.waiting != null) return .{ .ended = .count };
-    if (saved.stretch.full == 0) {
-        saved.open(boundary.widthOf(edge), cpu.slots);
-        saved.base[1] = if (live.other) |other| other.core.cpu.slots else 0;
-    }
-    const max_stretch = if (target != null and
-        cpu0_budget == 0) @as(u64, saved.stretch.left()) else @min(cpu0_budget, saved.stretch.left());
+    if (cpu0Exhausted(cpu, cpu0_budget, target)) return .{ .ended = .count };
+    ensureCpu0Stretch(live, saved, edge);
+    const max_stretch = cpu0StretchWant(saved, cpu0_budget, target);
     const want = @min(@as(u64, 1), max_stretch);
+    const slice = runCpu0Slice(live, saved, edge, want, max_stretch, limitOf(target, 0));
+    if (slice.stopped_ended) |done| return .{ .ended = done, .cpu0_elapsed = slice.elapsed };
+    if (slice.cut or saved.stretch.left() == 0) {
+        saved.endCpu0(slice.cut, edge.pair != null);
+        try finishCpu0Phase(saved, edge);
+    }
+    return checkStepTarget(live, saved, edge, target, slice.elapsed);
+}
+
+const Cpu0SliceResult = struct {
+    elapsed: u64,
+    cut: bool,
+    stopped_ended: ?drive.Ended = null,
+};
+
+fn cpu0Exhausted(cpu: anytype, budget: u64, target: ?Target) bool {
+    if (budget != 0) return false;
+    const lim = limitOf(target, 0);
+    if (target == null and (lim == null or cpu.slots < lim.?)) return true;
+    return lim != null and cpu.waiting != null;
+}
+
+fn ensureCpu0Stretch(live: *session.ZigSession, saved: *scheduler.State, edge: boundary.Boundary) void {
+    if (saved.stretch.full != 0) return;
+    saved.open(boundary.widthOf(edge), live.core.cpu.slots);
+    saved.base[1] = if (live.other) |other| other.core.cpu.slots else 0;
+}
+
+fn cpu0StretchWant(saved: *const scheduler.State, budget: u64, target: ?Target) u64 {
+    if (target != null and budget == 0) return saved.stretch.left();
+    return @min(budget, saved.stretch.left());
+}
+
+fn runCpu0Slice(
+    live: *session.ZigSession,
+    saved: *scheduler.State,
+    edge: boundary.Boundary,
+    want: u64,
+    idle_span: u64,
+    lim: ?u64,
+) Cpu0SliceResult {
+    const cpu = live.core.cpu;
     var slots: u64 = 0;
-    const ended = drive.runTarget(live.core, live.machine, want, live.watch, &live.clock, &slots, limitOf(target, 0));
-    const elapsed = if (ended == .count and cpu.waiting != null) max_stretch else slots;
+    const ended = drive.runTarget(live.core, live.machine, want, live.watch, &live.clock, &slots, lim);
+    const elapsed = if (ended == .count and cpu.waiting != null) idle_span else slots;
     cpu.idle_cycles +|= elapsed -| slots;
     saved.advance(@intCast(elapsed), @intCast(slots));
     const pending = if (edge.cut) |latch| latch.takePending() else null;
     const cut = pending != null;
     saved.cut = cut;
     saved.cut_pending = pending orelse .{};
-    if (ended != .count) return .{ .ended = stopped(live, saved, ended), .cpu0_elapsed = elapsed };
+    if (ended != .count) return .{ .elapsed = elapsed, .cut = cut, .stopped_ended = stopped(live, saved, ended) };
+    // A store can both cut the interval and trigger a data comparator.
     if (cut and live.machine.halting and live.machine.pendingData()) {
         var none: u64 = 0;
         const polled = drive.runTarget(live.core, live.machine, 0, live.watch, &live.clock, &none, cpu.slots);
-        if (polled != .count) return .{ .ended = stopped(live, saved, polled), .cpu0_elapsed = elapsed };
+        if (polled != .count) {
+            return .{ .elapsed = elapsed, .cut = cut, .stopped_ended = stopped(live, saved, polled) };
+        }
     }
-    if (cut or saved.stretch.left() == 0) {
-        saved.endCpu0(cut, edge.pair != null);
-        try finishCpu0Phase(saved, edge);
-    }
-    return checkStepTarget(live, saved, edge, target, elapsed);
+    return .{ .elapsed = elapsed, .cut = cut };
 }
 
 fn slotCpu1(
@@ -260,40 +295,20 @@ const Round = struct {
             return null;
         }
         const cpu = live.core.cpu;
-        const canonical = if (self.limit(0)) |at| cpu.slots >= at else false;
-        if (self.left == 0 and !canonical and self.target == null) return .count;
-        if (self.left == 0 and self.limit(0) != null and cpu.waiting != null) return .count;
-        if (saved.stretch.full == 0) {
-            saved.open(boundary.widthOf(self.edge), cpu.slots);
-            saved.base[1] = if (live.other) |other| other.core.cpu.slots else 0;
-        }
-        const want = if (self.target != null and
-            self.left == 0) saved.stretch.left() else @min(self.left, saved.stretch.left());
-        var slots: u64 = 0;
-        const ended = drive.runTarget(live.core, live.machine, want, live.watch, &live.clock, &slots, self.limit(0));
-        const elapsed = if (ended == .count and cpu.waiting != null) want else slots;
-        cpu.idle_cycles +|= elapsed -| slots;
-        saved.advance(@intCast(elapsed), @intCast(slots));
-        self.left -|= elapsed;
-        const pending = if (self.edge.cut) |latch| latch.takePending() else null;
-        const cut = pending != null;
-        saved.cut = cut;
-        saved.cut_pending = pending orelse .{};
-        if (ended != .count) return stopped(live, saved, ended);
-        // A store can both cut the interval and trigger a data comparator.
-        // Deliver that stop at the following instruction before board close;
-        // the saved cut then owns the deferred timer charge on resume.
-        if (cut and live.machine.halting and live.machine.pendingData()) {
-            var none: u64 = 0;
-            const polled = drive.runTarget(live.core, live.machine, 0, live.watch, &live.clock, &none, cpu.slots);
-            if (polled != .count) return stopped(live, saved, polled);
-        }
-        if (cut or saved.stretch.left() == 0) {
-            saved.endCpu0(cut, self.edge.pair != null);
+        if (cpu0Exhausted(cpu, self.left, self.target)) return .count;
+        ensureCpu0Stretch(live, saved, self.edge);
+        const want = cpu0StretchWant(saved, self.left, self.target);
+        const slice = runCpu0Slice(live, saved, self.edge, want, want, self.limit(0));
+        self.left -|= slice.elapsed;
+        if (slice.stopped_ended) |done| return done;
+        if (slice.cut or saved.stretch.left() == 0) {
+            saved.endCpu0(slice.cut, self.edge.pair != null);
             return null;
         }
-        if (self.limit(0)) |at| if (cpu.slots >= at and cpu.waiting == null) return stepped(live, saved);
-        return if (elapsed == 0) drive.Ended.count else null;
+        if (self.limit(0)) |at| {
+            if (cpu.slots >= at and cpu.waiting == null) return stepped(live, saved);
+        }
+        return if (slice.elapsed == 0) drive.Ended.count else null;
     }
 
     fn cpu1(self: *Round) session.Error!?drive.Ended {
@@ -318,17 +333,25 @@ const Round = struct {
         saved.at.o = saved.lengths[1];
         if (ended == .core) pair.second.state.fault = .{ .pc = cpu.regs.pc, .detail = @tagName(ended.core) };
         if (ended != .count) return stopped(live, saved, ended);
+        return self.settleCpu1(pair, cpu, elapsed);
+    }
+
+    fn settleCpu1(self: *Round, pair: anytype, cpu: anytype, elapsed: u64) ?drive.Ended {
         if (pair.turn_state.elapsed == pair.turn_state.share) {
             pair.closeTurn();
             self.boardPhase();
             return null;
         }
-        if (self.limit(1)) |at| if (cpu.slots >= at and cpu.waiting == null) {
-            const settled = stepped(live, saved);
-            if (settled == .core) pair.second.state.fault = .{ .pc = cpu.regs.pc, .detail = @tagName(settled.core) };
-            return settled;
-        };
-        if (self.limit(1) != null and self.left == 0 and cpu.waiting != null) return .count;
+        if (self.limit(1)) |at| {
+            if (cpu.slots >= at and cpu.waiting == null) {
+                const settled = stepped(self.live, self.saved);
+                if (settled == .core) {
+                    pair.second.state.fault = .{ .pc = cpu.regs.pc, .detail = @tagName(settled.core) };
+                }
+                return settled;
+            }
+            if (self.left == 0 and cpu.waiting != null) return .count;
+        }
         return if (elapsed == 0) drive.Ended.count else null;
     }
 

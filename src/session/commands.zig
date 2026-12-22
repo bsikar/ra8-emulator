@@ -47,11 +47,11 @@ pub const limits = struct {
     /// Words `x` prints when no count is given.
     pub const default_words: u32 = 4;
     /// Instructions `disassemble` prints when no count is given.
-    pub const default_instructions: u32 = 8;
+    const default_instructions: u32 = 8;
     /// How many CPUs `core` can pick between.
     pub const cores: u8 = 2;
     /// Everything from this character on is a comment.
-    pub const comment: u8 = '#';
+    const comment: u8 = '#';
 };
 
 /// Where a break goes, and which arrival it stops on.
@@ -65,7 +65,7 @@ pub const Watch = struct {
     kind: watch_table.Kind,
 };
 
-pub const Examine = struct {
+const Examine = struct {
     place: []const u8,
     words: u32 = limits.default_words,
 };

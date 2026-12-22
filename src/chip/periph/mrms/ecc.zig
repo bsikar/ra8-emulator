@@ -59,16 +59,16 @@ pub const off = struct {
 };
 
 pub const field = struct {
-    pub const dececen: u32 = 0x02;
-    pub const eccen: u32 = 0x01;
-    pub const mhspen: u32 = 0x01;
+    const dececen: u32 = 0x02;
+    const eccen: u32 = 0x01;
+    const mhspen: u32 = 0x01;
     /// INTENBDC | INTENBTC, and DECERRC | TEDERRC.
     pub const pair: u32 = 0x03;
 };
 
 /// One keyed 16-bit control: KEY[15:8] gates the store, `keep` is the bits
 /// the register holds.
-pub const Keyed = struct {
+const Keyed = struct {
     key: u32,
     keep: u32,
     value: u32 = 0,

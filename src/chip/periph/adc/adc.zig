@@ -67,37 +67,37 @@ pub const off = struct {
 pub const limits = struct {
     pub const slots: usize = 24;
     pub const results: usize = 23;
-    pub const ext_results: usize = 23;
+    const ext_results: usize = 23;
     pub const groups: usize = 9;
     /// ADCHCRn and ADDOPCRCn share a 16-byte per-slot stride.
-    pub const slot_stride: u32 = 0x10;
-    pub const word_stride: u32 = 4;
+    const slot_stride: u32 = 0x10;
+    const word_stride: u32 = 4;
 };
 
 pub const field = struct {
     /// ADCLKENR.CLKEN, ADCLK enable.
-    pub const clken: u32 = 0x0000_0001;
+    const clken: u32 = 0x0000_0001;
     /// ADCLKSR.CLKSR, ADCLK supplied status.
-    pub const clksr: u32 = 0x0000_0001;
+    const clksr: u32 = 0x0000_0001;
     /// ADREFCR.VDE, internal reference voltage monitor enable.
-    pub const vde: u32 = 0x0000_0001;
+    const vde: u32 = 0x0000_0001;
     /// ADCALSTR bits for ADC0 (internal circuit + gain/offset) and ADC1.
-    pub const cal_adc0: u32 = 0x0000_0003;
-    pub const cal_adc1: u32 = 0x0000_0300;
+    const cal_adc0: u32 = 0x0000_0003;
+    const cal_adc1: u32 = 0x0000_0300;
     /// ADCALENDSR / ADCALENDSCR bits for ADC0 and ADC1.
-    pub const calend0: u32 = 0x0000_0001;
-    pub const calend1: u32 = 0x0000_0002;
-    pub const calend_all: u32 = calend0 | calend1;
+    const calend0: u32 = 0x0000_0001;
+    const calend1: u32 = 0x0000_0002;
+    const calend_all: u32 = calend0 | calend1;
     /// ADSCANENDSR / ADSCANENDSCR bits SCENDF0..8.
-    pub const scend_all: u32 = 0x0000_01FF;
+    const scend_all: u32 = 0x0000_01FF;
     /// ADSTR[n].ADST, the software start.
     pub const adst: u32 = 0x0000_0001;
     /// ADSR active bits (conversion and calibration busy); held clear.
-    pub const adact0: u32 = 0x0000_0001;
-    pub const adact1: u32 = 0x0000_0002;
-    pub const calact0: u32 = 0x0001_0000;
-    pub const calact1: u32 = 0x0002_0000;
-    pub const adsr_active: u32 = adact0 | adact1 | calact0 | calact1;
+    const adact0: u32 = 0x0000_0001;
+    const adact1: u32 = 0x0000_0002;
+    const calact0: u32 = 0x0001_0000;
+    const calact1: u32 = 0x0002_0000;
+    const adsr_active: u32 = adact0 | adact1 | calact0 | calact1;
 };
 
 /// The ADC0 scan-complete (ADI) event, from the RA8D2 ELC table (HUM Ch 19).

@@ -46,13 +46,13 @@ const off_ssifrdr: u32 = 0x1C;
 /// The fields dev's own masks name.
 pub const field = struct {
     /// SSICR.REN, the receiver enable.
-    pub const ren: u32 = 0x0000_0001;
+    const ren: u32 = 0x0000_0001;
     /// SSICR.TEN, the transmitter enable.
     pub const ten: u32 = 0x0000_0002;
     /// SSISR.IIRQ, the idle flag the driver waits on before enabling.
-    pub const iirq: u32 = 0x0200_0000;
+    const iirq: u32 = 0x0200_0000;
     /// SSIFSR.TDE, transmit FIFO empty.
-    pub const tde: u32 = fifo.status.tde;
+    const tde: u32 = fifo.status.tde;
 };
 
 /// Stages in the transmit FIFO, from the part's own header.

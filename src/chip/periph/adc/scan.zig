@@ -16,27 +16,27 @@ const std = @import("std");
 /// ADCHCRn fields (HUM Ch 53.2.3.1 p 3335-3336).
 pub const chcr = struct {
     /// SGSEL[4:0]: 0 = unassigned, 1..9 = scan group 0..8.
-    pub const sgsel: u32 = 0x0000_001F;
+    const sgsel: u32 = 0x0000_001F;
     pub const sgsel_none: u32 = 0;
     pub const sgsel_base: u32 = 1;
-    pub const sgsel_max: u32 = 9;
+    const sgsel_max: u32 = 9;
     /// CNVCS[14:8], the physical source the slot samples.
-    pub const cnvcs_mask: u32 = 0x0000_7F00;
+    const cnvcs_mask: u32 = 0x0000_7F00;
     pub const cnvcs_shift: u5 = 8;
 };
 
 /// ADDOPCRCn fields: ADPRC[17:16] data format and SIGNSEL[20] sign format
 /// (HUM Ch 53.2.3.4 p 3339-3340).
 pub const opcrc = struct {
-    pub const adprc_mask: u32 = 0x0003_0000;
+    const adprc_mask: u32 = 0x0003_0000;
     pub const adprc_shift: u5 = 16;
     pub const signsel_mask: u32 = 0x0010_0000;
     pub const signsel_shift: u5 = 20;
 };
 
 /// ADSGDCRn.DIAGVAL[2:0], the self-diagnosis mode armed for a group.
-pub const sgdcr = struct {
-    pub const diagval: u32 = 0x0000_0007;
+const sgdcr = struct {
+    const diagval: u32 = 0x0000_0007;
 };
 
 /// ADDR / ADEXDR carry the code in DATA[15:0]; the bits above it are status.
@@ -74,12 +74,12 @@ pub const ext = struct {
 
 /// The self-diagnosis modes and their ideal results (HUM Table 53.19 p 3412).
 pub const diag = struct {
-    pub const mode1: u32 = 0x4;
-    pub const mode2: u32 = 0x5;
+    const mode1: u32 = 0x4;
+    const mode2: u32 = 0x5;
     pub const mode3: u32 = 0x6;
 
     pub const zero: u16 = 0x0000;
-    pub const negative_full_scale: u16 = 0x8000;
+    const negative_full_scale: u16 = 0x8000;
     pub const positive_full_scale: u16 = 0x7FFF;
 };
 

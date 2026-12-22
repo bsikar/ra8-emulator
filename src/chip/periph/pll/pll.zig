@@ -55,11 +55,11 @@ pub const slots = [_]Slot{
 };
 
 pub const index = struct {
-    pub const pllccr2: usize = 0;
-    pub const pll2ccr2: usize = 1;
+    const pllccr2: usize = 0;
+    const pll2ccr2: usize = 1;
     pub const moscwtcr: usize = 2;
     pub const pllccr: usize = 3;
-    pub const pll2ccr: usize = 4;
+    const pll2ccr: usize = 4;
 };
 
 /// The OSCSF flag whose standing bit shuts a PLL's configuration barrier.

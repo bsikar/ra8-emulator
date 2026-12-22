@@ -42,20 +42,20 @@ pub const off = struct {
 /// Field positions the driver writes through (HUM Ch 63 p 3805).
 pub const field = struct {
     /// STVA1/STHA1 carry a pulse width in lines or pixel clocks.
-    pub const pulse_mask: u32 = 0x7FF;
+    const pulse_mask: u32 = 0x7FF;
     /// STVB1/STHB1 pack the active-area start high and its size low.
     pub const start_shift: u5 = 16;
     pub const start_mask: u32 = 0x7FF;
-    pub const active_mask: u32 = 0x7FF;
+    const active_mask: u32 = 0x7FF;
     /// STxx2.SEL [2:0]: which internal signal drives this pin.
-    pub const sel_mask: u32 = 0x7;
+    const sel_mask: u32 = 0x7;
     /// STxx2.INV, bit 4: the pin is inverted on the way out.
     pub const invert: u32 = 0x10;
 };
 
 /// The internal timing signal a pin is driven from. Non-exhaustive: the
 /// field is three bits wide and the driver names four of the eight.
-pub const Signal = enum(u3) {
+const Signal = enum(u3) {
     stva = 0,
     stvb = 1,
     stha = 2,
@@ -105,11 +105,11 @@ pub const Timing = struct {
     /// Where the first active pixel of a line sits, counted from the start
     /// of the sync pulse. This is the number STHB1 actually carries; the
     /// back porch is what is left once the pulse is taken off it.
-    pub fn hStart(self: Timing) u32 {
+    fn hStart(self: Timing) u32 {
         return self.h_sync + self.h_back;
     }
 
-    pub fn vStart(self: Timing) u32 {
+    fn vStart(self: Timing) u32 {
         return self.v_sync + self.v_back;
     }
 };
@@ -188,7 +188,7 @@ pub const Tcon = struct {
 
     /// Which pin carries a signal, or null when none is routed to it. The
     /// driver's own question: is VSYNC actually leaving the part?
-    pub fn pinFor(self: *const Tcon, signal: Signal) ?usize {
+    fn pinFor(self: *const Tcon, signal: Signal) ?usize {
         for (self.pin, 0..) |one, index| {
             if (one.programmed and one.signal == signal) return index;
         }

@@ -19,7 +19,7 @@ pub const Event = stream_mod.Event;
 const Stream = stream_mod.Stream;
 const Context = struct { sources: *Sources, core: ?Core };
 
-pub const Mute = struct { context: *anyopaque, mutedFn: *const fn (*anyopaque) bool };
+const Mute = struct { context: *anyopaque, mutedFn: *const fn (*anyopaque) bool };
 
 pub const Sources = struct {
     stream: ?*Stream = null,

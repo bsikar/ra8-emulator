@@ -43,7 +43,7 @@ pub const Error = error{
     UnrecordedTraffic,
 };
 
-pub const RecordedUsbip = struct {
+const RecordedUsbip = struct {
     gpa: std.mem.Allocator,
     session: *api.Session,
     /// The bridge being recorded; never polled while replaying.

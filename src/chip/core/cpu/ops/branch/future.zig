@@ -15,8 +15,8 @@ pub const encodings = struct {
     pub const hw1: u16 = 0xF000;
     pub const boff_mask: u16 = 0x0780;
     pub const bfl_hw2: u16 = 0xC000;
-    pub const other_hw2: u16 = 0xE000;
-    pub const reg_hw2: u16 = 0xE001;
+    const other_hw2: u16 = 0xE000;
+    const reg_hw2: u16 = 0xE001;
 };
 
 pub const group: op.Group = .{ .name = "branch_future", .decode = decode };

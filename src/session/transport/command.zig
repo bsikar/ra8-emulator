@@ -30,7 +30,7 @@ pub const Step = struct {
     dir: Direction = .fwd,
 };
 
-pub const Cont = struct {};
+const Cont = struct {};
 
 pub const Advance = struct {
     core: api.Core,
@@ -45,7 +45,7 @@ pub const Seek = struct {
     target: []const u8 = "",
 };
 
-pub const RunTo = struct {
+const RunTo = struct {
     core: api.Core,
     address: u32,
 };

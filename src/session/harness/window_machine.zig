@@ -95,7 +95,7 @@ pub const Machine = struct {
 
     /// Runs one scheduler slot of the live run, arming `command` on the first
     /// slot and carrying on across subsequent slots of the same command.
-    pub fn rawSlot(self: *Machine) !api.Ended {
+    fn rawSlot(self: *Machine) !api.Ended {
         const live = &self.session.live;
         if (self.first) {
             if (live.boundary) |edge| if (live.index == 1 and edge.pair == null) return error.CoreNotAttached;

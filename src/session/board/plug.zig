@@ -48,7 +48,7 @@ const max_instances = 256;
 const max_fitted = max_instances + @typeInfo(@FieldType(plug.Asks, "asked")).array.len;
 
 /// One endpoint and the catalog part on it, by name.
-pub const Fitted = struct { at: endpoint.Endpoint, name: []const u8 };
+const Fitted = struct { at: endpoint.Endpoint, name: []const u8 };
 
 pub const Plugs = struct {
     board: *Board,
@@ -177,22 +177,7 @@ pub const Plugs = struct {
             .i2c => |where| {
                 _ = self.line(where.line).detach(where.address) orelse return Error.NothingFitted;
             },
-            .spi => |where| {
-                const unit = &self.board.spi.channels[where.channel];
-                const part = unit.device orelse return Error.NothingFitted;
-                if (floating.holds(part)) return Error.NothingFitted;
-                unit.device = floating.device;
-                if (self.panels[where.channel]) |removed| {
-                    self.panels[where.channel] = null;
-                    if (self.board.asks.attached_eink == removed) {
-                        self.board.asks.attached_eink = null;
-                        for (self.panels) |panel| if (panel) |remaining| {
-                            self.board.asks.attached_eink = remaining;
-                            break;
-                        };
-                    }
-                }
-            },
+            .spi => |where| try self.unplugSpi(where.channel),
             .uart => |where| {
                 const unit = &self.board.serial.channels[where.channel];
                 if (unit.device == null) return Error.NothingFitted;
@@ -202,6 +187,23 @@ pub const Plugs = struct {
                 if (!self.board.pins.wired.detach(where.port, where.pin)) return Error.NothingFitted;
                 self.board.pins.release(where.port, where.pin);
             },
+        }
+    }
+
+    fn unplugSpi(self: *Plugs, channel: usize) Error!void {
+        const unit = &self.board.spi.channels[channel];
+        const part = unit.device orelse return Error.NothingFitted;
+        if (floating.holds(part)) return Error.NothingFitted;
+        unit.device = floating.device;
+        const removed = self.panels[channel] orelse return;
+        self.panels[channel] = null;
+        if (self.board.asks.attached_eink != removed) return;
+        self.board.asks.attached_eink = null;
+        for (self.panels) |panel| {
+            if (panel) |remaining| {
+                self.board.asks.attached_eink = remaining;
+                break;
+            }
         }
     }
 

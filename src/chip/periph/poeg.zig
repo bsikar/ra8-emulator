@@ -24,13 +24,13 @@ pub const off_poegg: u32 = 0x00;
 
 /// POEGG fields (HUM Ch 21.2.1 pp. 872-873).
 pub const field = struct {
-    pub const pidf: u32 = 0x0000_0001;
-    pub const iocf: u32 = 0x0000_0002;
-    pub const ostpf: u32 = 0x0000_0004;
-    pub const ssf: u32 = 0x0000_0008;
-    pub const pide: u32 = 0x0000_0010;
-    pub const ioce: u32 = 0x0000_0020;
-    pub const ostpe: u32 = 0x0000_0040;
+    const pidf: u32 = 0x0000_0001;
+    const iocf: u32 = 0x0000_0002;
+    const ostpf: u32 = 0x0000_0004;
+    const ssf: u32 = 0x0000_0008;
+    const pide: u32 = 0x0000_0010;
+    const ioce: u32 = 0x0000_0020;
+    const ostpe: u32 = 0x0000_0040;
     pub const st: u32 = 0x0001_0000;
     pub const inv: u32 = 0x1000_0000;
     /// Output-disable request flags that force GPT outputs high-impedance.
@@ -38,7 +38,7 @@ pub const field = struct {
     /// The three request flags only an external trigger source raises.
     pub const external: u32 = pidf | iocf | ostpf;
     /// Enable/polarity bits that can be modified only once after reset.
-    pub const write_once: u32 = pide | ioce | ostpe | inv;
+    const write_once: u32 = pide | ioce | ostpe | inv;
 };
 
 /// What asked for the shutoff.
@@ -82,7 +82,7 @@ pub const Group = struct {
     }
 
     /// POEGG as firmware reads it: live flags, config bits, and read-only ST.
-    pub fn poegg(self: *const Group) u32 {
+    fn poegg(self: *const Group) u32 {
         return self.requests | self.others | (if (self.st()) field.st else 0);
     }
 
@@ -114,7 +114,7 @@ pub const Poeg = struct {
     }
 
     /// Update the raw GTETRGn pin level presented to POEGGn.ST.
-    pub fn setPin(self: *Poeg, group: usize, high: bool) void {
+    fn setPin(self: *Poeg, group: usize, high: bool) void {
         if (group >= group_count) return;
         self.groups[group].pin_high = high;
     }

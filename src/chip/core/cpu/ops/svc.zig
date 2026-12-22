@@ -12,7 +12,7 @@ const fixture = @import("../exception/test_ram.zig");
 
 pub const group: op.Group = .{ .name = "svc", .decode = decode, .oracle = false };
 
-pub const exception_number = 11;
+const exception_number = 11;
 
 fn decode(instr: Instr) ?op.Exec {
     if (instr.size != 2 or instr.hw1 & 0xFF00 != 0xDF00) return null;

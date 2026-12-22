@@ -33,7 +33,7 @@ pub const Narrow = struct {
 };
 
 /// The lane size twice as wide as `size`.
-pub fn wider(size: Size) Size {
+fn wider(size: Size) Size {
     return switch (size) {
         .byte => .half,
         .half => .word,

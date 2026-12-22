@@ -39,7 +39,7 @@ pub const decodeAction = action_codec.decode;
 
 /// One camera frame the line recorded: the `camera_frame` record's body,
 /// owned here, due at the position the capture armed.
-pub const RecordedFrame = struct {
+const RecordedFrame = struct {
     position: Position,
     seq: u32 = 0,
     body: []u8,
@@ -194,26 +194,19 @@ pub const ReplayFeeder = struct {
     /// restored to `pos` has none of the interventions made at `pos` yet
     /// (`.at`); a machine that is already there live has them all (`.after`).
     pub fn seekTo(self: *ReplayFeeder, pos: Position, from: From) void {
-        self.cursor = 0;
-        while (self.cursor < self.items.items.len) : (self.cursor += 1) {
-            const ord = branch_mod.scalarOrder(self.items.items[self.cursor].position, pos);
+        self.cursor = seekSlice(self.items.items, pos, from);
+        self.frame_cursor = seekSlice(self.frames.items, pos, from);
+        self.traffic_cursor = seekSlice(self.traffic.items, pos, from);
+        self.c6_cursor = seekSlice(self.c6.items, pos, from);
+    }
+
+    fn seekSlice(slice: anytype, pos: Position, from: From) usize {
+        var idx: usize = 0;
+        while (idx < slice.len) : (idx += 1) {
+            const ord = branch_mod.scalarOrder(slice[idx].position, pos);
             if (ord == .gt or (ord == .eq and from == .at)) break;
         }
-        self.frame_cursor = 0;
-        while (self.frame_cursor < self.frames.items.len) : (self.frame_cursor += 1) {
-            const ord = branch_mod.scalarOrder(self.frames.items[self.frame_cursor].position, pos);
-            if (ord == .gt or (ord == .eq and from == .at)) break;
-        }
-        self.traffic_cursor = 0;
-        while (self.traffic_cursor < self.traffic.items.len) : (self.traffic_cursor += 1) {
-            const ord = branch_mod.scalarOrder(self.traffic.items[self.traffic_cursor].position, pos);
-            if (ord == .gt or (ord == .eq and from == .at)) break;
-        }
-        self.c6_cursor = 0;
-        while (self.c6_cursor < self.c6.items.len) : (self.c6_cursor += 1) {
-            const ord = branch_mod.scalarOrder(self.c6.items[self.c6_cursor].position, pos);
-            if (ord == .gt or (ord == .eq and from == .at)) break;
-        }
+        return idx;
     }
 
     pub fn count(self: *const ReplayFeeder) usize {
@@ -257,7 +250,7 @@ pub const ReplayFeeder = struct {
 };
 
 /// Where a load starts delivering, relative to the session's position.
-pub const From = enum { at, after };
+const From = enum { at, after };
 
 const api = @import("../api.zig");
 const apply = @import("../apply.zig");

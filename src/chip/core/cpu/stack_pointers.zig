@@ -6,7 +6,7 @@ const memmap = @import("../memmap.zig");
 
 /// Normalize Non-secure SRAM and SDRAM aliases to their backing Secure address
 /// so high-water marks compare consistently with ELF stack bounds.
-pub fn canonicalAddress(address: u32) u32 {
+fn canonicalAddress(address: u32) u32 {
     if (address >= memmap.ns_sram_base and address <= memmap.ns_sram_end) return address - memmap.ns_offset;
     if (address >= memmap.ns_sdram_base and address <= memmap.ns_sdram_end) return address - memmap.ns_offset;
     return address;
@@ -14,14 +14,14 @@ pub fn canonicalAddress(address: u32) u32 {
 
 /// Per-stack high-water mark: lowest observed non-zero SP and maximum bytes
 /// used against known stack bounds (`top > limit`).
-pub const Watermark = struct {
+const Watermark = struct {
     lowest: u32 = 0,
     seen: bool = false,
     limit: u32 = 0,
     top: u32 = 0,
     max_used_bytes: u32 = 0,
 
-    pub fn knownBounds(self: Watermark) bool {
+    fn knownBounds(self: Watermark) bool {
         return canonicalAddress(self.top) > canonicalAddress(self.limit);
     }
 
@@ -46,7 +46,7 @@ pub const Watermark = struct {
     }
 
     /// Lowest SP observed across execution and `current_sp`, ignoring zero.
-    pub fn lowestWith(self: Watermark, current_sp: u32) u32 {
+    fn lowestWith(self: Watermark, current_sp: u32) u32 {
         if (!self.seen) return current_sp;
         if (current_sp == 0) return self.lowest;
         return if (canonicalAddress(current_sp) < canonicalAddress(self.lowest)) current_sp else self.lowest;
@@ -54,7 +54,7 @@ pub const Watermark = struct {
 
     /// Maximum bytes used given stack `[limit, top]` and `current_sp`.
     /// Returns 0 when bounds are unknown (`top <= limit`).
-    pub fn maxUsedFor(self: Watermark, limit: u32, top: u32, current_sp: u32) u32 {
+    fn maxUsedFor(self: Watermark, limit: u32, top: u32, current_sp: u32) u32 {
         const c_limit = canonicalAddress(limit);
         const c_top = canonicalAddress(top);
         if (c_top <= c_limit) return 0;
@@ -94,7 +94,7 @@ pub const HighWater = struct {
         self.psp.observe(psp);
     }
 
-    pub fn observeInitial(self: *HighWater, msp: u32, psp: u32) void {
+    fn observeInitial(self: *HighWater, msp: u32, psp: u32) void {
         if (!self.msp.seen) self.msp.observe(msp);
         if (!self.psp.seen) self.psp.observe(psp);
     }

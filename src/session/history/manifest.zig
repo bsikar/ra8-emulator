@@ -268,39 +268,12 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Manifest {
         at += 16;
     }
 
-    if (at + 4 > bytes.len - 4) return Error.Truncated;
-    const pages_count = std.mem.readInt(u32, bytes[at..][0..4], .little);
-    at += 4;
-
-    const pages = try allocator.alloc(PageRef, pages_count);
+    const body = bytes[0 .. bytes.len - 4];
+    const pages = try decodePages(allocator, body, &at);
     errdefer allocator.free(pages);
 
-    for (0..pages_count) |i| {
-        if (at + 21 > bytes.len - 4) return Error.Truncated;
-        pages[i] = .{
-            .space = @fromBackingInt(@intCast(bytes[at])),
-            .page_index = std.mem.readInt(u32, bytes[at + 1 ..][0..4], .little),
-            .object = .{ .bytes = bytes[at + 5 ..][0..16].* },
-        };
-        at += 21;
-    }
-
-    if (at + 4 > bytes.len - 4) return Error.Truncated;
-    const blobs_count = std.mem.readInt(u32, bytes[at..][0..4], .little);
-    at += 4;
-
-    const blobs = try allocator.alloc(BlobRef, blobs_count);
+    const blobs = try decodeBlobs(allocator, body, &at);
     errdefer allocator.free(blobs);
-
-    for (0..blobs_count) |i| {
-        if (at + 21 > bytes.len - 4) return Error.Truncated;
-        blobs[i] = .{
-            .space = @fromBackingInt(@intCast(bytes[at])),
-            .size = std.mem.readInt(u32, bytes[at + 1 ..][0..4], .little),
-            .object = .{ .bytes = bytes[at + 5 ..][0..16].* },
-        };
-        at += 21;
-    }
 
     if (at + 16 > bytes.len - 4) return Error.Truncated;
     const root_hash = ObjectId{ .bytes = bytes[at..][0..16].* };
@@ -316,6 +289,42 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Manifest {
         .blobs = blobs,
         .root_hash = root_hash,
     };
+}
+
+fn decodePages(allocator: std.mem.Allocator, body: []const u8, at: *usize) Error![]PageRef {
+    if (at.* + 4 > body.len) return Error.Truncated;
+    const count = std.mem.readInt(u32, body[at.*..][0..4], .little);
+    at.* += 4;
+    const pages = try allocator.alloc(PageRef, count);
+    errdefer allocator.free(pages);
+    for (pages) |*page| {
+        if (at.* + 21 > body.len) return Error.Truncated;
+        page.* = .{
+            .space = @fromBackingInt(@intCast(body[at.*])),
+            .page_index = std.mem.readInt(u32, body[at.* + 1 ..][0..4], .little),
+            .object = .{ .bytes = body[at.* + 5 ..][0..16].* },
+        };
+        at.* += 21;
+    }
+    return pages;
+}
+
+fn decodeBlobs(allocator: std.mem.Allocator, body: []const u8, at: *usize) Error![]BlobRef {
+    if (at.* + 4 > body.len) return Error.Truncated;
+    const count = std.mem.readInt(u32, body[at.*..][0..4], .little);
+    at.* += 4;
+    const blobs = try allocator.alloc(BlobRef, count);
+    errdefer allocator.free(blobs);
+    for (blobs) |*blob| {
+        if (at.* + 21 > body.len) return Error.Truncated;
+        blob.* = .{
+            .space = @fromBackingInt(@intCast(body[at.*])),
+            .size = std.mem.readInt(u32, body[at.* + 1 ..][0..4], .little),
+            .object = .{ .bytes = body[at.* + 5 ..][0..16].* },
+        };
+        at.* += 21;
+    }
+    return blobs;
 }
 
 pub fn pageOrder(a: PageRef, b: PageRef) std.math.Order {
@@ -337,38 +346,9 @@ pub fn diff(
     defer p_list.deinit(allocator);
 
     if (current) |cur| {
-        var c_idx: usize = 0;
-        var t_idx: usize = 0;
-        while (t_idx < target.pages.len) {
-            const t_page = target.pages[t_idx];
-            if (c_idx >= cur.pages.len) {
-                try p_list.append(allocator, t_page);
-                t_idx += 1;
-                continue;
-            }
-            const c_page = cur.pages[c_idx];
-            const ord = pageOrder(t_page, c_page);
-            switch (ord) {
-                .lt => {
-                    try p_list.append(allocator, t_page);
-                    t_idx += 1;
-                },
-                .gt => {
-                    c_idx += 1;
-                },
-                .eq => {
-                    if (!t_page.object.eql(c_page.object)) {
-                        try p_list.append(allocator, t_page);
-                    }
-                    t_idx += 1;
-                    c_idx += 1;
-                },
-            }
-        }
+        try diffPagesAgainst(allocator, &p_list, cur.pages, target.pages);
     } else {
-        for (target.pages) |t_page| {
-            try p_list.append(allocator, t_page);
-        }
+        try p_list.appendSlice(allocator, target.pages);
     }
 
     var b_list: std.ArrayList(BlobRef) = .empty;
@@ -387,6 +367,37 @@ pub fn diff(
         .pages = try p_list.toOwnedSlice(allocator),
         .blobs = try b_list.toOwnedSlice(allocator),
     };
+}
+
+fn diffPagesAgainst(
+    allocator: std.mem.Allocator,
+    p_list: *std.ArrayList(PageRef),
+    cur_pages: []const PageRef,
+    target_pages: []const PageRef,
+) !void {
+    var c_idx: usize = 0;
+    var t_idx: usize = 0;
+    while (t_idx < target_pages.len) {
+        const t_page = target_pages[t_idx];
+        if (c_idx >= cur_pages.len) {
+            try p_list.append(allocator, t_page);
+            t_idx += 1;
+            continue;
+        }
+        const c_page = cur_pages[c_idx];
+        switch (pageOrder(t_page, c_page)) {
+            .lt => {
+                try p_list.append(allocator, t_page);
+                t_idx += 1;
+            },
+            .gt => c_idx += 1,
+            .eq => {
+                if (!t_page.object.eql(c_page.object)) try p_list.append(allocator, t_page);
+                t_idx += 1;
+                c_idx += 1;
+            },
+        }
+    }
 }
 
 fn findBlob(blobs: []const BlobRef, space: SpaceId) ?BlobRef {

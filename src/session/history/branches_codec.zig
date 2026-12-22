@@ -32,12 +32,12 @@ const ra8_chip = @import("ra8_chip");
 const Crc32c = std.hash.crc.@"CRC-32/ISCSI";
 
 pub const header_magic = "RA8BRAN1";
-pub const trailer_magic = "EDBR";
+const trailer_magic = "EDBR";
 pub const version: u32 = 1;
 
 pub const header_len: usize = 32;
-pub const record_len: usize = 56;
-pub const trailer_len: usize = 8;
+const record_len: usize = 56;
+const trailer_len: usize = 8;
 
 pub const Error = error{
     Truncated,

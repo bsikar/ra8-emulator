@@ -144,7 +144,7 @@ pub const MipiDsi = struct {
         return self.channel[0].sends +% self.channel[1].sends;
     }
 
-    pub fn darkSends(self: *const MipiDsi) u32 {
+    fn darkSends(self: *const MipiDsi) u32 {
         return self.channel[0].dark_sends +% self.channel[1].dark_sends;
     }
 
@@ -165,11 +165,11 @@ pub const MipiDsi = struct {
     }
 
     /// LINKSR as it stands right now, without counting a read.
-    pub fn linksr(self: *const MipiDsi) u32 {
+    fn linksr(self: *const MipiDsi) u32 {
         return link.linkWord(false, false, self.video_running, self.lanes());
     }
 
-    pub fn plsr(self: *const MipiDsi) u32 {
+    fn plsr(self: *const MipiDsi) u32 {
         return link.phyWord(self.lanes(), self.phy_latched);
     }
 

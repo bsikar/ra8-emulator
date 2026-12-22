@@ -18,7 +18,7 @@ pub const CompactCapture = struct {
 };
 
 /// Whether `kind` is a board/peripheral section handled by `micro_checkpoint`.
-pub fn isBoardSection(kind: file.Kind) bool {
+fn isBoardSection(kind: file.Kind) bool {
     return switch (kind) {
         .registry,
         .timers,
@@ -47,7 +47,7 @@ pub fn isBoardSection(kind: file.Kind) bool {
 }
 
 /// Bitmask bit for `kind` when it fits in a 64-bit mask.
-pub fn bitOf(kind: file.Kind) u64 {
+fn bitOf(kind: file.Kind) u64 {
     const k: u32 = @backingInt(kind);
     if (k >= 64) return 0;
     return @as(u64, 1) << @intCast(k);

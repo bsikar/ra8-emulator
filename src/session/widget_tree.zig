@@ -9,11 +9,11 @@ pub const symbol = target_model.seam_symbols.widget_debug_tree;
 pub const legacy_symbol = "ra8_widget_debug_tree";
 pub const magic: u32 = 0x52385754;
 const records_offset: u32 = 16;
-pub const record_bytes: usize = 88;
+const record_bytes: usize = 88;
 /// Most records any supported version publishes (v2, RA8FW-782).
-pub const record_limit: usize = 256;
-pub const name_bytes: usize = 32;
-pub const kind_bytes: usize = 16;
+const record_limit: usize = 256;
+const name_bytes: usize = 32;
+const kind_bytes: usize = 16;
 pub const state_bytes: usize = 24;
 
 pub const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
@@ -45,7 +45,7 @@ pub const Header = struct {
 };
 
 /// Record capacity of a protocol version: v1 carries 64, v2 carries 256.
-pub fn limitFor(version: u16) ?usize {
+fn limitFor(version: u16) ?usize {
     return switch (version) {
         1 => 64,
         2 => record_limit,

@@ -36,8 +36,8 @@ pub const mask = struct {
     pub const cinv: u8 = 0x01;
     pub const coe: u8 = 0x02;
     pub const csten: u8 = 0x04;
-    pub const ceg: u8 = 0x18;
-    pub const cdfs: u8 = 0x60;
+    const ceg: u8 = 0x18;
+    const cdfs: u8 = 0x60;
     pub const hcmpon: u8 = 0x80;
 };
 

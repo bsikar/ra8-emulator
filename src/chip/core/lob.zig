@@ -35,12 +35,12 @@ pub const encoding = struct {
     pub const setup: u16 = 0xF040;
     pub const source_mask: u16 = 0x000F;
     /// LE has no source register, so its Rn field reads as 0xF.
-    pub const le_first: u16 = 0xF00F;
+    const le_first: u16 = 0xF00F;
     /// LETP, the MVE tail-predicated loop end. Named to be refused, not run.
     pub const letp_first: u16 = 0xF01F;
     /// The second halfword tells the two apart: 0xE001 sets a counter and
     /// stays put, 0xCxxx carries a branch.
-    pub const dls_second: u16 = 0xE001;
+    const dls_second: u16 = 0xE001;
     pub const branch_mask: u16 = 0xF000;
     pub const branch: u16 = 0xC000;
     /// The branch distance sits in bits [10:1], already scaled by two, with

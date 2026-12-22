@@ -22,11 +22,11 @@ const std = @import("std");
 pub const address: u32 = 0xE000_ED00;
 
 pub const field = struct {
-    pub const implementer_shift: u5 = 24;
-    pub const variant_shift: u5 = 20;
-    pub const architecture_shift: u5 = 16;
-    pub const partno_shift: u5 = 4;
-    pub const partno_mask: u32 = 0xFFF << partno_shift;
+    const implementer_shift: u5 = 24;
+    const variant_shift: u5 = 20;
+    const architecture_shift: u5 = 16;
+    const partno_shift: u5 = 4;
+    const partno_mask: u32 = 0xFFF << partno_shift;
     pub const revision_mask: u32 = 0xF;
 };
 
@@ -40,7 +40,7 @@ const implementer = struct {
 };
 
 /// The CPUID scheme Armv7-M and Armv8-M cores report in Architecture.
-pub const architecture: u32 = 0xF;
+const architecture: u32 = 0xF;
 
 pub const partno = struct {
     pub const cortex_m85: u12 = 0xD23;

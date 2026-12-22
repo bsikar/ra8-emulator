@@ -27,7 +27,7 @@ pub const CheckpointRef = struct {
     picture: ?ObjectId = null,
 };
 
-pub const ThinningOptions = struct {
+const ThinningOptions = struct {
     max_replay_gap: u64,
     dense_window_rounds: u64 = 16,
     base_window_rounds: u64 = 32,
@@ -36,7 +36,7 @@ pub const ThinningOptions = struct {
     age_gap_multiplier: u32 = 2,
 };
 
-pub const ThinningPlan = struct {
+const ThinningPlan = struct {
     dropped_checkpoints: []u32,
     kept_checkpoints: []u32,
     kept_pictures: []ObjectId,
@@ -50,7 +50,7 @@ pub const ThinningPlan = struct {
 };
 
 /// Calculates the target spacing between checkpoints at a given distance from the cursor.
-pub fn calculateTargetGap(
+fn calculateTargetGap(
     cp_round: u64,
     cursor_round: u64,
     created_ns: u64,
