@@ -324,8 +324,9 @@ test "live relief protects pre-staging and failed-flush objects until durable co
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", test_gpa);
     defer test_gpa.free(root);
     const bind = try Bind.open(test_gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
+    errdefer closeBindOnErr(bind);
     try exercise(bind);
+    _ = try bind.close();
 }
 
 const Capture = struct {
@@ -370,38 +371,41 @@ test "failed checkpoint pages survive an unrelated commit and capture seen-ID re
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", test_gpa);
     defer test_gpa.free(root);
     const bind = try Bind.open(test_gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
-    var rec = try recorder.Recorder.init(test_gpa, bind.storage, .{});
-    defer rec.deinit();
-    rec.observe(0);
-    var capture: Capture = .{ .bind = bind };
-    rec.objects = .{ .context = &capture, .put = &Capture.put, .sync = &Capture.sync };
-    var saved: ra8_chip.core.scheduler.State = .{ .at = .{ .r = 2 } };
-    var cp: ra8_session.history_checkpoint.Checkpoint = .{
-        .context = &capture,
-        .saveFn = &Capture.save,
-        .recorder = &rec,
-        .saved = &saved,
-        .next_id = 1,
-        .picture = .{ .context = &capture, .lastScanFn = &Capture.picture },
-    };
-    capture.cp = &cp;
-    // Picture sync seals the page, then the machine pin fails. stagePair
-    // rolls back the picture record while the capture keeps its seen ID.
-    try std.testing.expectError(error.InjectedCheckpoint, cp.checkpointNow());
-    try std.testing.expectEqual(@as(usize, 0), rec.pendingBytes());
-    try std.testing.expectEqual(@as(usize, 2), bind.pending.names.count());
-    try rec.recordIntervention(.{ .position = .{ .r = 2 }, .seq = 0 }, .{ .what = .tap, .body = "event" });
-    try rec.commit(1);
-    try std.testing.expectEqual(@as(usize, 2), bind.pending.names.count());
-    try relief(bind);
-    try expectPack(bind, pageId(), "pending page");
-    try expectPendingLoose(bind);
-    capture.fail = false;
-    try cp.checkpointNow();
-    try std.testing.expectEqual(@as(usize, 0), bind.pending.names.count());
-    try relief(bind);
-    try expectPack(bind, pageId(), "pending page");
+    errdefer closeBindOnErr(bind);
+    {
+        var rec = try recorder.Recorder.init(test_gpa, bind.storage, .{});
+        defer rec.deinit();
+        rec.observe(0);
+        var capture: Capture = .{ .bind = bind };
+        rec.objects = .{ .context = &capture, .put = &Capture.put, .sync = &Capture.sync };
+        var saved: ra8_chip.core.scheduler.State = .{ .at = .{ .r = 2 } };
+        var cp: ra8_session.history_checkpoint.Checkpoint = .{
+            .context = &capture,
+            .saveFn = &Capture.save,
+            .recorder = &rec,
+            .saved = &saved,
+            .next_id = 1,
+            .picture = .{ .context = &capture, .lastScanFn = &Capture.picture },
+        };
+        capture.cp = &cp;
+        // Picture sync seals the page, then the machine pin fails. stagePair
+        // rolls back the picture record while the capture keeps its seen ID.
+        try std.testing.expectError(error.InjectedCheckpoint, cp.checkpointNow());
+        try std.testing.expectEqual(@as(usize, 0), rec.pendingBytes());
+        try std.testing.expectEqual(@as(usize, 2), bind.pending.names.count());
+        try rec.recordIntervention(.{ .position = .{ .r = 2 }, .seq = 0 }, .{ .what = .tap, .body = "event" });
+        try rec.commit(1);
+        try std.testing.expectEqual(@as(usize, 2), bind.pending.names.count());
+        try relief(bind);
+        try expectPack(bind, pageId(), "pending page");
+        try expectPendingLoose(bind);
+        capture.fail = false;
+        try cp.checkpointNow();
+        try std.testing.expectEqual(@as(usize, 0), bind.pending.names.count());
+        try relief(bind);
+        try expectPack(bind, pageId(), "pending page");
+    }
+    _ = try bind.close();
 }
 
 const BatchStore = struct {
@@ -448,44 +452,47 @@ test "batch acknowledgment succeeds with all prior log reads and listing forbidd
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", test_gpa);
     defer test_gpa.free(root);
     const bind = try Bind.open(test_gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
-    var old = try recorder.Recorder.init(test_gpa, bind.storage, .{});
-    defer old.deinit();
-    old.objects = bind.objects;
-    old.observe(0);
-    try old.checkpoint(.{ .position = .{ .r = 1 }, .seq = 0 }, 0, "old machine");
-    try old.commit(1);
-    _ = try bind.storage.switchSegment.?(bind.storage.context, 1, 0);
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash("old machine", &digest, .{});
-    var old_name: [32]u8 = undefined;
-    (ObjectId{ .bytes = digest[0..16].* }).formatHex(&old_name);
-    try bind.objects.put(bind.objects.context, .data, &old_name, "old machine");
-    var rec = try recorder.Recorder.init(test_gpa, bind.storage, .{});
-    defer rec.deinit();
-    rec.observe(1);
-    rec.objects = bind.objects;
-    try bind.objects.putPacked.?(bind.objects.context, pageId().bytes, "pending page");
-    try stage(&rec);
-    try bind.storage.append(bind.storage.context, rec.staging.writer.buffered());
-    // Exercise the same preparation helper with a store that refuses all old
-    // log access, then flush through the actual Bind storage callback.
-    var bounded: BatchStore = .{ .original = history.storage.Store.from(&bind.session) };
-    bind.sink.prepared.clear();
-    bounded.fail_top = true;
-    try std.testing.expect(bind.sink.prepared.prepare(bounded.store(), rec.staging.writer.buffered()));
-    try std.testing.expectEqual(@as(usize, 0), bind.sink.prepared.names.count());
-    try bind.storage.flush(bind.storage.context);
-    try std.testing.expectEqual(@as(usize, 6), bind.pending.names.count());
-    bounded.fail_top = false;
-    try std.testing.expect(bind.sink.prepared.prepare(bounded.store(), rec.staging.writer.buffered()));
-    try std.testing.expectEqual(@as(usize, 5), bind.sink.prepared.names.count());
-    try bind.storage.flush(bind.storage.context);
-    try std.testing.expectEqual(@as(usize, 0), bounded.old_log_accesses);
-    try std.testing.expectEqual(@as(usize, 1), bind.pending.names.count());
-    try std.testing.expect(bind.pending.names.contains(&old_name));
-    try relief(bind);
-    try expectPack(bind, pageId(), "pending page");
+    errdefer closeBindOnErr(bind);
+    {
+        var old = try recorder.Recorder.init(test_gpa, bind.storage, .{});
+        defer old.deinit();
+        old.objects = bind.objects;
+        old.observe(0);
+        try old.checkpoint(.{ .position = .{ .r = 1 }, .seq = 0 }, 0, "old machine");
+        try old.commit(1);
+        _ = try bind.storage.switchSegment.?(bind.storage.context, 1, 0);
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash("old machine", &digest, .{});
+        var old_name: [32]u8 = undefined;
+        (ObjectId{ .bytes = digest[0..16].* }).formatHex(&old_name);
+        try bind.objects.put(bind.objects.context, .data, &old_name, "old machine");
+        var rec = try recorder.Recorder.init(test_gpa, bind.storage, .{});
+        defer rec.deinit();
+        rec.observe(1);
+        rec.objects = bind.objects;
+        try bind.objects.putPacked.?(bind.objects.context, pageId().bytes, "pending page");
+        try stage(&rec);
+        try bind.storage.append(bind.storage.context, rec.staging.writer.buffered());
+        // Exercise the same preparation helper with a store that refuses all old
+        // log access, then flush through the actual Bind storage callback.
+        var bounded: BatchStore = .{ .original = history.storage.Store.from(&bind.session) };
+        bind.sink.prepared.clear();
+        bounded.fail_top = true;
+        try std.testing.expect(bind.sink.prepared.prepare(bounded.store(), rec.staging.writer.buffered()));
+        try std.testing.expectEqual(@as(usize, 0), bind.sink.prepared.names.count());
+        try bind.storage.flush(bind.storage.context);
+        try std.testing.expectEqual(@as(usize, 6), bind.pending.names.count());
+        bounded.fail_top = false;
+        try std.testing.expect(bind.sink.prepared.prepare(bounded.store(), rec.staging.writer.buffered()));
+        try std.testing.expectEqual(@as(usize, 5), bind.sink.prepared.names.count());
+        try bind.storage.flush(bind.storage.context);
+        try std.testing.expectEqual(@as(usize, 0), bounded.old_log_accesses);
+        try std.testing.expectEqual(@as(usize, 1), bind.pending.names.count());
+        try std.testing.expect(bind.pending.names.contains(&old_name));
+        try relief(bind);
+        try expectPack(bind, pageId(), "pending page");
+    }
+    _ = try bind.close();
 }
 
 test "torn raw prefix prevents acknowledgment of a following complete batch" {
@@ -494,23 +501,26 @@ test "torn raw prefix prevents acknowledgment of a following complete batch" {
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", test_gpa);
     defer test_gpa.free(root);
     const bind = try Bind.open(test_gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
-    var rec = try recorder.Recorder.init(test_gpa, bind.storage, .{});
-    defer rec.deinit();
-    rec.observe(0);
-    rec.objects = bind.objects;
-    try bind.objects.putPacked.?(bind.objects.context, pageId().bytes, "pending page");
-    try stage(&rec);
-    const held = bind.pending.names.count();
-    try bind.storage.append(bind.storage.context, "x");
-    try bind.storage.append(bind.storage.context, rec.staging.writer.buffered());
-    try bind.storage.flush(bind.storage.context);
-    try std.testing.expectEqual(held, bind.pending.names.count());
-    try bind.storage.truncate(bind.storage.context, 0);
-    try rec.commit(1);
-    try std.testing.expectEqual(@as(usize, 0), bind.pending.names.count());
-    try relief(bind);
-    try expectPack(bind, pageId(), "pending page");
+    errdefer closeBindOnErr(bind);
+    {
+        var rec = try recorder.Recorder.init(test_gpa, bind.storage, .{});
+        defer rec.deinit();
+        rec.observe(0);
+        rec.objects = bind.objects;
+        try bind.objects.putPacked.?(bind.objects.context, pageId().bytes, "pending page");
+        try stage(&rec);
+        const held = bind.pending.names.count();
+        try bind.storage.append(bind.storage.context, "x");
+        try bind.storage.append(bind.storage.context, rec.staging.writer.buffered());
+        try bind.storage.flush(bind.storage.context);
+        try std.testing.expectEqual(held, bind.pending.names.count());
+        try bind.storage.truncate(bind.storage.context, 0);
+        try rec.commit(1);
+        try std.testing.expectEqual(@as(usize, 0), bind.pending.names.count());
+        try relief(bind);
+        try expectPack(bind, pageId(), "pending page");
+    }
+    _ = try bind.close();
 }
 
 test "existing segment certification releases new references and rejects a corrupt target" {
@@ -519,35 +529,44 @@ test "existing segment certification releases new references and rejects a corru
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", test_gpa);
     defer test_gpa.free(root);
     const bind = try Bind.open(test_gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
-    var rec = try recorder.Recorder.init(test_gpa, bind.storage, .{});
-    defer rec.deinit();
-    rec.observe(0);
-    rec.objects = bind.objects;
-    try rec.recordIntervention(.{ .position = .{ .r = 1 }, .seq = 0 }, .{ .what = .tap, .body = "old" });
-    try rec.commit(1);
-    const old_length = try bind.logLength();
-    const switch_segment = bind.storage.switchSegment.?;
-    _ = try switch_segment(bind.storage.context, 1, 0);
-    try std.testing.expectEqual(old_length, try switch_segment(bind.storage.context, 0, 0));
-    try bind.objects.putPacked.?(bind.objects.context, pageId().bytes, "pending page");
-    try stage(&rec);
-    try std.testing.expectEqual(@as(usize, 5), bind.pending.names.count());
-    try rec.commit(2);
-    try std.testing.expectEqual(@as(usize, 0), bind.pending.names.count());
-    try relief(bind);
-    try expectPack(bind, pageId(), "pending page");
-    // A whole header with an oversized payload must be rejected before any
-    // large allocation, even after a valid nonempty prefix.
-    const safe_length = try bind.logLength();
-    try bind.storage.append(bind.storage.context, &.{ 255, 255, 255, 255, 0, 0, 0, 0, 0, 0 });
-    try bind.storage.flush(bind.storage.context);
-    _ = try switch_segment(bind.storage.context, 2, 0);
-    try std.testing.expectEqual(safe_length + 10, try switch_segment(bind.storage.context, 0, 0));
-    try bind.objects.putPacked.?(bind.objects.context, pageId().bytes, "pending page");
-    try stage(&rec);
-    try rec.commit(3);
-    try std.testing.expectEqual(@as(usize, 5), bind.pending.names.count());
-    try expectPack(bind, pageId(), "pending page");
-    try bind.storage.truncate(bind.storage.context, safe_length);
+    errdefer closeBindOnErr(bind);
+    {
+        var rec = try recorder.Recorder.init(test_gpa, bind.storage, .{});
+        defer rec.deinit();
+        rec.observe(0);
+        rec.objects = bind.objects;
+        try rec.recordIntervention(.{ .position = .{ .r = 1 }, .seq = 0 }, .{ .what = .tap, .body = "old" });
+        try rec.commit(1);
+        const old_length = try bind.logLength();
+        const switch_segment = bind.storage.switchSegment.?;
+        _ = try switch_segment(bind.storage.context, 1, 0);
+        try std.testing.expectEqual(old_length, try switch_segment(bind.storage.context, 0, 0));
+        try bind.objects.putPacked.?(bind.objects.context, pageId().bytes, "pending page");
+        try stage(&rec);
+        try std.testing.expectEqual(@as(usize, 5), bind.pending.names.count());
+        try rec.commit(2);
+        try std.testing.expectEqual(@as(usize, 0), bind.pending.names.count());
+        try relief(bind);
+        try expectPack(bind, pageId(), "pending page");
+        // A whole header with an oversized payload must be rejected before any
+        // large allocation, even after a valid nonempty prefix.
+        const safe_length = try bind.logLength();
+        try bind.storage.append(bind.storage.context, &.{ 255, 255, 255, 255, 0, 0, 0, 0, 0, 0 });
+        try bind.storage.flush(bind.storage.context);
+        _ = try switch_segment(bind.storage.context, 2, 0);
+        try std.testing.expectEqual(safe_length + 10, try switch_segment(bind.storage.context, 0, 0));
+        try bind.objects.putPacked.?(bind.objects.context, pageId().bytes, "pending page");
+        try stage(&rec);
+        try rec.commit(3);
+        try std.testing.expectEqual(@as(usize, 5), bind.pending.names.count());
+        try expectPack(bind, pageId(), "pending page");
+        try bind.storage.truncate(bind.storage.context, safe_length);
+    }
+    _ = try bind.close();
+}
+
+fn closeBindOnErr(bind: *Bind) void {
+    _ = bind.close() catch |err| {
+        std.log.err("history_pending: test bind.close cleanup failed: {s}", .{@errorName(err)});
+    };
 }

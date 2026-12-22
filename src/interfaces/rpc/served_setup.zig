@@ -155,7 +155,7 @@ pub const Served = struct {
         // through its shapes until the harness's teardown disarms, so on
         // an error the harness goes first and the history closes second.
         var bind: ?*history_bind.Bind = if (history_opts) |opts| opts.imported else null;
-        errdefer if (bind) |b| if (b.close()) |_| {} else |_| {};
+        errdefer if (bind) |b| if (b.close()) |_| {} else |err| std.log.err("served: close: {s}", .{@errorName(err)});
         var ram: ?*history_ram.RamHistory = null;
         errdefer if (ram) |r| r.deinit();
         if (history_opts) |opts| if (bind == null) {
@@ -393,7 +393,7 @@ pub const Served = struct {
             g.deinit();
             self.gpa.destroy(g);
         }
-        if (self.history) |bind| if (bind.close()) |_| {} else |_| {};
+        if (self.history) |b| if (b.close()) |_| {} else |err| std.log.err("served: close: {s}", .{@errorName(err)});
         if (self.ram_history) |ram| ram.deinit();
     }
 };

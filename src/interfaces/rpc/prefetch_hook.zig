@@ -4,6 +4,8 @@
 //! the one just behind the seek's base and the one just past its target.
 //! The base itself is not asked for: the seek restores it at once.
 
+const std = @import("std");
+
 const history_bridge = @import("history_bridge.zig");
 const ObjectId = @import("ra8_session").history_object_id.ObjectId;
 const pool_mod = @import("prefetch_pool.zig");
@@ -62,7 +64,9 @@ pub const Hook = struct {
         if (self.pool.hasReady(oid)) return;
         if (self.bridge) |bridge| if (bridge.hasCachedObject(c.object)) return;
         const req: prefetch.Request = .{ .id = c.id, .object = oid };
-        self.pool.request(self.session, req) catch {};
+        self.pool.request(self.session, req) catch |err| {
+            std.log.debug("prefetch_hook: request skipped: {s}", .{@errorName(err)});
+        };
     }
 };
 

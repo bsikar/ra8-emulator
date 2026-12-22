@@ -192,8 +192,10 @@ fn parseSpeed(word: []const u8) !u64 {
 
 fn parseBreak(allocator: std.mem.Allocator, args: []const []const u8) !Command {
     if (args.len == 1) {
-        if (std.fmt.parseInt(u32, args[0], 0)) |address| return .{ .set_break = address } else |_| {}
-        return .{ .set_break_name = try allocator.dupe(u8, args[0]) };
+        return if (std.fmt.parseInt(u32, args[0], 0)) |address|
+            .{ .set_break = address }
+        else |_|
+            .{ .set_break_name = try allocator.dupe(u8, args[0]) };
     }
     if (args.len == 2 and
         std.mem.eql(u8, args[0], "--clear")) return .{ .clear_break = try std.fmt.parseInt(u32, args[1], 0) };

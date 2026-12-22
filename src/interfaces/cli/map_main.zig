@@ -19,7 +19,9 @@ const usage = "usage: ra8_emulator --map <firmware.elf>\n";
 /// The whole command: argv[1] is "--map", argv[2] the image.
 pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !u8 {
     if (argv.len != 3) {
-        std.Io.File.stderr().writeStreamingAll(io, usage) catch {};
+        std.Io.File.stderr().writeStreamingAll(io, usage) catch |err| {
+            std.log.err("map: failed to write usage: {s}", .{@errorName(err)});
+        };
         return 2;
     }
     const bytes = std.Io.Dir.cwd().readFileAlloc(io, argv[2], allocator, .limited(1 << 30)) catch |err| {

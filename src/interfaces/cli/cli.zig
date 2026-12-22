@@ -25,6 +25,7 @@ const ra8_host = @import("ra8_host");
 const request = @import("ra8_components").request;
 const rtc_start = @import("ra8_session").rtc.start;
 const rtos_load = @import("ra8_session").rtos.load;
+const run_flags = @import("run_flags.zig");
 const sd_format = @import("ra8_components").sd_card.format;
 const state_args = @import("state_args.zig");
 pub const usage = @import("usage.zig").text;
@@ -249,68 +250,10 @@ fn parseRun(argv: []const []const u8) !Options {
     while (index < argv.len) : (index += 1) {
         if (try world_flags.parse(&options, argv, &index)) continue;
         if (try parseDebug(&options, argv, &index)) continue;
-        if (std.mem.eql(u8, argv[index], "--instructions")) {
-            index += 1;
-            if (index >= argv.len) return error.MissingValue;
-            options.instructions = try std.fmt.parseInt(usize, argv[index], 10);
-        } else if (std.mem.eql(u8, argv[index], "--dump-sym")) {
-            index += 1;
-            if (index >= argv.len) return error.MissingValue;
-            if (options.dump_count >= options.dump.len) return error.TooManyDumps;
-            options.dump[options.dump_count] = argv[index];
-            options.dump_count += 1;
-        } else if (std.mem.eql(u8, argv[index], "--until")) {
-            index += 1;
-            if (index >= argv.len) return error.MissingValue;
-            options.until = argv[index];
-        } else if (std.mem.eql(u8, argv[index], "--stop-sym")) {
-            if (index + 2 >= argv.len) return error.MissingValue;
-            options.stop_symbol = argv[index + 1];
-            options.stop_at = try std.fmt.parseInt(u32, argv[index + 2], 10);
-            index += 2;
-        } else if (std.mem.eql(u8, argv[index], "--break-sym") or
-            std.mem.eql(u8, argv[index], "--break-at"))
-        {
-            index += 1;
-            if (index >= argv.len) return error.MissingValue;
-            options.break_place = argv[index];
-            // The count is optional, so it is taken only when the next
-            // argument is one. A place that is itself a number is written
-            // 0x-prefixed or not, and either way it has already been
-            // taken by the line above; the flag that may follow instead
-            // always starts with a dash.
-            if (index + 1 < argv.len) {
-                if (std.fmt.parseInt(u32, argv[index + 1], 0) catch null) |nth| {
-                    if (nth == 0) return error.BadValue;
-                    options.break_arrival = nth;
-                    index += 1;
-                }
-            }
-        } else if (std.mem.eql(u8, argv[index], "--ms")) {
-            index += 1;
-            if (index >= argv.len) return error.MissingValue;
-            options.ms = try std.fmt.parseInt(u64, argv[index], 10);
-        } else if (std.mem.eql(u8, argv[index], "--part") or
-            std.mem.eql(u8, argv[index], "--device"))
-        {
-            index += 1;
-            if (index >= argv.len) return error.MissingValue;
-            options.part_name = argv[index];
-        } else if (std.mem.eql(u8, argv[index], "--dump-mem")) {
-            index += 1;
-            if (index >= argv.len) return error.MissingValue;
-            if (options.dump_mem_count >= options.dump_mem.len) return error.TooManyDumps;
-            var ask: mem_dump.Ask = .{ .spec = argv[index] };
-            if (index + 1 < argv.len) {
-                if (std.fmt.parseInt(u32, argv[index + 1], 0) catch null) |count| {
-                    if (count == 0) return error.BadValue;
-                    ask.words = count;
-                    index += 1;
-                }
-            }
-            options.dump_mem[options.dump_mem_count] = ask;
-            options.dump_mem_count += 1;
-        } else return error.UnknownFlag;
+        if (try run_flags.parseLimits(&options, argv, &index)) continue;
+        if (try run_flags.parseStops(&options, argv, &index)) continue;
+        if (try run_flags.parseDumps(&options, argv, &index)) continue;
+        return error.UnknownFlag;
     }
     return options;
 }
@@ -346,7 +289,13 @@ fn parseDebug(options: *Options, argv: []const []const u8, index: *usize) !bool 
         options.trace_rtos_out = try world_flags.next(argv, index);
     } else if (std.mem.eql(u8, flag, "--report")) {
         options.report_json = try reportForm(try world_flags.next(argv, index));
-    } else if (std.mem.eql(u8, flag, "--cpu-load")) {
+    } else return parseProfileAndCpu(options, argv, index);
+    return true;
+}
+
+fn parseProfileAndCpu(options: *Options, argv: []const []const u8, index: *usize) !bool {
+    const flag = argv[index.*];
+    if (std.mem.eql(u8, flag, "--cpu-load")) {
         options.cpu_load = true;
     } else if (std.mem.eql(u8, flag, "--profile")) {
         options.profile = true;
@@ -361,7 +310,13 @@ fn parseDebug(options: *Options, argv: []const []const u8, index: *usize) !bool 
     } else if (std.mem.eql(u8, flag, "--cpu-load-to")) {
         options.cpu_load = true;
         options.cpu_load_window.to = try std.fmt.parseInt(u64, try world_flags.next(argv, index), 0);
-    } else if (std.mem.eql(u8, flag, "--taken-in")) {
+    } else return parseCpuAndCounters(options, argv, index);
+    return true;
+}
+
+fn parseCpuAndCounters(options: *Options, argv: []const []const u8, index: *usize) !bool {
+    const flag = argv[index.*];
+    if (std.mem.eql(u8, flag, "--taken-in")) {
         options.taken_in_place = try world_flags.next(argv, index);
     } else if (std.mem.eql(u8, flag, "--count-pc")) {
         const at = try std.fmt.parseInt(u32, try world_flags.next(argv, index), 0);

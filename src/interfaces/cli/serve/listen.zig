@@ -65,9 +65,27 @@ const Server = union(enum) {
     }
 };
 
+/// Fail closed when binding a non-loopback TCP listener without a bearer token (RA8EMU-1496).
+pub fn requireAuth(spec: Spec, auth_token: ?[]const u8) error{AuthTokenRequired}!void {
+    switch (spec) {
+        .unix => return,
+        .tcp => |address| {
+            if (isLoopback(address)) return;
+            if (auth_token) |tok| if (tok.len > 0) return;
+            return error.AuthTokenRequired;
+        },
+    }
+}
+
 /// Bind `spec` and answer multiplexed clients until a stop signal.
-pub fn serve(io: std.Io, spec: Spec, context: *served.Context, buffers: loop.Buffers) !void {
-    return serveMultiplexed(std.heap.page_allocator, io, spec, context, buffers, null);
+pub fn serve(
+    io: std.Io,
+    spec: Spec,
+    context: *served.Context,
+    buffers: loop.Buffers,
+    auth_token: ?[]const u8,
+) !void {
+    return serveMultiplexed(std.heap.page_allocator, io, spec, context, buffers, auth_token);
 }
 
 pub fn serveMultiplexed(
@@ -78,6 +96,7 @@ pub fn serveMultiplexed(
     buffers: loop.Buffers,
     auth_token: ?[]const u8,
 ) !void {
+    try requireAuth(spec, auth_token);
     var server = try bindServer(io, spec);
     defer server.deinit(io);
     catchStops();
@@ -101,8 +120,8 @@ pub fn serveMultiplexed(
     );
 }
 
-pub fn serveManaged(io: std.Io, spec: Spec, service: *Service) !void {
-    return serveWith(io, spec, null, .{ .rx = &.{}, .tx = &.{} }, service);
+pub fn serveManaged(io: std.Io, spec: Spec, service: *Service, auth_token: ?[]const u8) !void {
+    return serveWith(io, spec, null, .{ .rx = &.{}, .tx = &.{} }, service, auth_token);
 }
 
 fn bindServer(io: std.Io, spec: Spec) !Server {
@@ -120,7 +139,15 @@ fn commitRecorder(active: *served.Context) !void {
     try rec.maybeCommit(rec.now());
 }
 
-fn serveWith(io: std.Io, spec: Spec, context: ?*served.Context, buffers: loop.Buffers, service: ?*Service) !void {
+fn serveWith(
+    io: std.Io,
+    spec: Spec,
+    context: ?*served.Context,
+    buffers: loop.Buffers,
+    service: ?*Service,
+    auth_token: ?[]const u8,
+) !void {
+    try requireAuth(spec, auth_token);
     var server = try bindServer(io, spec);
     defer server.deinit(io);
     catchStops();
@@ -137,7 +164,7 @@ fn serveWith(io: std.Io, spec: Spec, context: ?*served.Context, buffers: loop.Bu
             error.WouldBlock => continue,
             else => return err,
         };
-        answerClient(io, spec, client, active, buffers, service);
+        answerClient(io, spec, client, active, buffers, service, auth_token);
     }
 }
 
@@ -195,8 +222,10 @@ fn answerClient(
     active: *served.Context,
     buffers: loop.Buffers,
     service: ?*Service,
+    auth_token: ?[]const u8,
 ) void {
     var connection = if (spec == .unix) Connection.fromUnix(io, client) else Connection.init(io, client);
+    connection.expected_token = auth_token;
     defer connection.close();
     const link: loop.Link = if (spec == .unix and builtin.os.tag == .windows) .unix_socket else .socket;
     const done = if (service) |owner|

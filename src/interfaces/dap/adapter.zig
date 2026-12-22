@@ -234,7 +234,9 @@ pub const Adapter = struct {
         const live = self.target.?.session;
         try live.switchTo(job.core);
         const prior = live.live.budget;
-        defer live.setRunBudget(job.core, prior) catch {};
+        defer live.setRunBudget(job.core, prior) catch |err| {
+            std.log.warn("dap: restore run budget failed: {s}", .{@errorName(err)});
+        };
         try live.setRunBudget(job.core, 20_000);
         const ended = if (job.first) |cmd| try live.run(job.core, cmd) else try live.continueRun(job.core);
         self.pending.?.first = null;

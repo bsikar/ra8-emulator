@@ -163,16 +163,23 @@ pub fn rtc(w: anytype, json: bool, r: proto.RtcReport) !void {
     try w.print(" ({s})\n", .{state});
 }
 
+fn writeJsonError(w: *std.Io.Writer, err: anyerror, code: u16, why: []const u8) !void {
+    try w.print("{{\"error\":\"{s}\",\"code\":{d}", .{ @errorName(err), code });
+    if (why.len != 0) try w.print(",\"message\":{f}", .{std.json.fmt(why, .{})});
+    try w.writeAll("}\n");
+}
+
 /// Report `err` (with the server's refusal `code` when it refused) and
 /// return ctl's failure exit code.
 pub fn failed(io: std.Io, json: bool, err: anyerror, code: u16) u8 {
     const why = explain(err);
     if (json) {
         var stdout = std.Io.File.stdout().writerStreaming(io, &.{});
-        const w = &stdout.interface;
-        w.print("{{\"error\":\"{s}\",\"code\":{d}", .{ @errorName(err), code }) catch {};
-        if (why.len != 0) w.print(",\"message\":{f}", .{std.json.fmt(why, .{})}) catch {};
-        w.writeAll("}\n") catch {};
+        writeJsonError(&stdout.interface, err, code, why) catch |write_err| {
+            std.debug.print("ctl: {s} (code {d}; stdout write failed: {s})\n", .{
+                @errorName(err), code, @errorName(write_err),
+            });
+        };
     } else if (why.len != 0) {
         std.debug.print("ctl: {s} (code {d}): {s}\n", .{ @errorName(err), code, why });
     } else {

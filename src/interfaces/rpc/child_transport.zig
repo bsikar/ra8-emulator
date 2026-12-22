@@ -32,6 +32,8 @@ pub const Child = struct {
     pub fn close(self: *Child) void {
         if (self.process.stdin) |file| file.close(self.io);
         self.process.stdin = null;
-        _ = self.process.wait(self.io) catch {};
+        _ = self.process.wait(self.io) catch |err| {
+            std.log.warn("child_transport: wait failed: {s}", .{@errorName(err)});
+        };
     }
 };

@@ -215,7 +215,7 @@ test "probe control shared RSP adapter checks checksums and escapes response JSO
     var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer listener.deinit(io);
     var future = try io.concurrent(answer, .{ &listener, "$\"#22" });
-    defer future.cancel(io) catch |err| std.debug.panic("cancel: {}", .{err});
+    defer cancelAnswer(io, &future);
     var storage: [256]u8 = undefined;
     var out: std.Io.Writer = .fixed(&storage);
     try execute(io, .{ .host = "127.0.0.1", .port = listener.socket.address.getPort(), .action = .registers }, &out);
@@ -225,12 +225,18 @@ test "probe control shared RSP adapter checks checksums and escapes response JSO
     try std.testing.expectEqualStrings("\"", parsed.value.object.get("registers_rsp").?.string);
 }
 
+fn cancelAnswer(io: std.Io, future: *std.Io.Future(anyerror!void)) void {
+    future.cancel(io) catch |err| {
+        std.log.err("probe_ctl: test answer cancel failed: {s}", .{@errorName(err)});
+    };
+}
+
 test "probe control rejects corrupt RSP replies" {
     const io = std.testing.io;
     var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer listener.deinit(io);
     var future = try io.concurrent(answer, .{ &listener, "$00#00" });
-    defer future.cancel(io) catch |err| std.debug.panic("cancel: {}", .{err});
+    defer cancelAnswer(io, &future);
     var storage: [256]u8 = undefined;
     var out: std.Io.Writer = .fixed(&storage);
     try std.testing.expectError(

@@ -27,15 +27,31 @@ else
     std.Io.Threaded.global_single_threaded.io();
 
 var g_runtime: ?*runtime.Runtime = null;
+var g_last_error: i32 = abi.status.ok;
 
 fn wasmAllocator() std.mem.Allocator {
     return if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else std.heap.page_allocator;
 }
 
-fn ensureRuntime() ?*runtime.Runtime {
+fn statusForError(err: anyerror) i32 {
+    return switch (err) {
+        error.OutOfMemory => abi.status.err_no_space,
+        else => abi.status.err_runtime,
+    };
+}
+
+fn ensureRuntimeWith(allocator: std.mem.Allocator) ?*runtime.Runtime {
     if (g_runtime) |rt| return rt;
-    g_runtime = runtime.Runtime.init(wasmAllocator()) catch return null;
+    g_runtime = runtime.Runtime.init(allocator) catch |err| {
+        g_last_error = statusForError(err);
+        return null;
+    };
+    g_last_error = abi.status.ok;
     return g_runtime;
+}
+
+fn ensureRuntime() ?*runtime.Runtime {
+    return ensureRuntimeWith(wasmAllocator());
 }
 
 /// Returns the ABI version (`1`).
@@ -43,13 +59,21 @@ export fn ra8_wasm_abi_version() callconv(.c) u32 {
     return abi.abi_version;
 }
 
+/// Last recorded status code from an entrypoint that cannot return an `i32`
+/// error directly (`ra8_wasm_init`, `ra8_wasm_alloc`, `ra8_wasm_fb_refresh`).
+export fn ra8_wasm_last_error() callconv(.c) i32 {
+    return g_last_error;
+}
+
 /// Initialize the singleton WASM runtime (idempotent). Returns `0` on success.
 export fn ra8_wasm_init() callconv(.c) i32 {
-    return if (ensureRuntime() != null) abi.status.ok else abi.status.err_no_space;
+    if (ensureRuntime() != null) return abi.status.ok;
+    return if (g_last_error != abi.status.ok) g_last_error else abi.status.err_no_space;
 }
 
 /// Close any loaded session and reset RPC, framebuffer, and audio ring state.
 export fn ra8_wasm_reset() callconv(.c) void {
+    g_last_error = abi.status.ok;
     if (g_runtime) |rt| rt.reset();
 }
 
@@ -60,8 +84,15 @@ export fn ra8_wasm_set_host_time_ns(now_ns: u64) callconv(.c) void {
 
 /// Allocate `size` bytes from WASM linear memory (returns `0` on OOM or size 0).
 export fn ra8_wasm_alloc(size: u32) callconv(.c) usize {
-    if (size == 0) return 0;
-    const slice = wasmAllocator().alloc(u8, size) catch return 0;
+    if (size == 0) {
+        g_last_error = abi.status.err_bad_len;
+        return 0;
+    }
+    const slice = wasmAllocator().alloc(u8, size) catch |err| {
+        g_last_error = statusForError(err);
+        return 0;
+    };
+    g_last_error = abi.status.ok;
     return @intFromPtr(slice.ptr);
 }
 
@@ -135,9 +166,19 @@ export fn ra8_wasm_fb_pixels_len() callconv(.c) u32 {
 }
 
 /// Force a framebuffer composite/capture and return the current `generation`.
+/// On failure, records a negative status in `ra8_wasm_last_error()` and returns
+/// the last committed generation.
 export fn ra8_wasm_fb_refresh() callconv(.c) u32 {
     const rt = ensureRuntime() orelse return 0;
-    if (rt.harness) |*h| return rt.media.refreshFramebuffer(h) catch rt.media.fb_header.generation;
+    if (rt.harness) |*h| {
+        const gen = rt.media.refreshFramebuffer(h) catch |err| {
+            g_last_error = statusForError(err);
+            return rt.media.fb_header.generation;
+        };
+        g_last_error = abi.status.ok;
+        return gen;
+    }
+    g_last_error = abi.status.ok;
     return rt.media.fb_header.generation;
 }
 
@@ -202,4 +243,26 @@ test "exported C-ABI lifecycle, RPC handshake, and header pointers work end-to-e
     const frame = try proto.rpc.frame.split(res_ptr[0..@intCast(written)], proto.max_body);
     try std.testing.expectEqual(proto.rpc.Kind.hello, frame.kind);
     try std.testing.expectEqual(abi.status.err_no_session, ra8_wasm_tick(100));
+    try std.testing.expectEqual(abi.status.ok, ra8_wasm_last_error());
+}
+
+test "WASM runtime init failure records last-error status instead of silent zero" {
+    if (g_runtime) |rt| {
+        rt.deinit();
+        g_runtime = null;
+    }
+    defer {
+        if (g_runtime) |rt| {
+            rt.deinit();
+            g_runtime = null;
+        }
+        g_last_error = abi.status.ok;
+    }
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    try std.testing.expect(ensureRuntimeWith(failing.allocator()) == null);
+    try std.testing.expectEqual(abi.status.err_no_space, ra8_wasm_last_error());
+    ra8_wasm_reset();
+    try std.testing.expectEqual(abi.status.ok, ra8_wasm_last_error());
+    try std.testing.expectEqual(@as(usize, 0), ra8_wasm_alloc(0));
+    try std.testing.expectEqual(abi.status.err_bad_len, ra8_wasm_last_error());
 }

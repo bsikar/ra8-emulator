@@ -60,10 +60,16 @@ pub const Live = struct {
         const out = &stderr.interface;
         const event = self.link.poll(device, script) catch |err| {
             self.stopped = true;
-            out.print("usbip: the bridge stopped ({s})\n", .{@errorName(err)}) catch {};
+            out.print("usbip: the bridge stopped ({s})\n", .{@errorName(err)}) catch |write_err| {
+                std.log.err("usbip: bridge stopped ({s}; write failed: {s})", .{
+                    @errorName(err), @errorName(write_err),
+                });
+            };
             return;
         };
-        report(out, event, &self.link) catch {};
+        report(out, event, &self.link) catch |err| {
+            std.log.warn("usbip: report failed: {s}", .{@errorName(err)});
+        };
     }
 };
 

@@ -71,85 +71,119 @@ const Command = struct {
 };
 
 /// The flags come in any order; words name the operation and its target.
-pub fn parse(argv: []const []const u8) !Command {
-    if (argv.len < 3) return error.Usage;
-    var root: []const u8 = "";
-    var kept = false;
-    var confirm = false;
-    var gap: ?u64 = null;
-    var elf: ?[]const u8 = null;
-    var json = false;
-    var words_buf: [8][]const u8 = undefined;
-    var words_len: usize = 0;
-    var i: usize = 2;
-    while (i < argv.len) : (i += 1) {
-        const arg = argv[i];
-        if (std.mem.eql(u8, arg, "--root")) {
-            i += 1;
-            if (i >= argv.len or root.len != 0) return error.Usage;
-            root = argv[i];
-        } else if (std.mem.eql(u8, arg, "--kept")) {
-            try once(&kept);
-        } else if (std.mem.eql(u8, arg, "--gap")) {
-            i += 1;
-            if (i >= argv.len or gap != null) return error.Usage;
-            gap = std.fmt.parseInt(u64, argv[i], 10) catch return error.Usage;
-            if (gap.? == 0) return error.Usage;
-        } else if (std.mem.eql(u8, arg, "--elf")) {
-            if (i + 1 >= argv.len or elf != null) return error.Usage;
-            i += 1;
-            elf = argv[i];
-        } else if (std.mem.eql(u8, arg, "--json")) {
-            try once(&json);
-        } else if (std.mem.eql(u8, arg, "--confirm")) {
-            try once(&confirm);
-        } else {
-            if (words_len >= words_buf.len) return error.Usage;
-            words_buf[words_len] = arg;
-            words_len += 1;
-        }
-    }
-    if (root.len == 0 or words_len == 0) return error.Usage;
-    const words = words_buf[0..words_len];
-    const op = std.meta.stringToEnum(Op, words[0]) orelse return error.Usage;
-    if ((elf != null or json) and op != .@"replay-elf") return error.Usage;
-    var command = Command{ .op = op, .root = root, .kept = kept };
+const ParsedArgs = struct {
+    root: []const u8 = "",
+    kept: bool = false,
+    confirm: bool = false,
+    gap: ?u64 = null,
+    elf: ?[]const u8 = null,
+    json: bool = false,
+    words_buf: [8][]const u8 = undefined,
+    words_len: usize = 0,
+};
 
+fn nextFlagArg(argv: []const []const u8, i: *usize, already_set: bool) ![]const u8 {
+    i.* += 1;
+    if (i.* >= argv.len or already_set) return error.Usage;
+    return argv[i.*];
+}
+
+fn parseFlagToken(p: *ParsedArgs, argv: []const []const u8, i: *usize) !bool {
+    const arg = argv[i.*];
+    if (std.mem.eql(u8, arg, "--root")) {
+        p.root = try nextFlagArg(argv, i, p.root.len != 0);
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "--gap")) {
+        const raw = try nextFlagArg(argv, i, p.gap != null);
+        const val = std.fmt.parseInt(u64, raw, 10) catch return error.Usage;
+        if (val == 0) return error.Usage;
+        p.gap = val;
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "--elf")) {
+        p.elf = try nextFlagArg(argv, i, p.elf != null);
+        return true;
+    }
+    return parseBoolFlag(p, arg);
+}
+
+fn parseBoolFlag(p: *ParsedArgs, arg: []const u8) !bool {
+    if (std.mem.eql(u8, arg, "--kept")) {
+        try once(&p.kept);
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "--json")) {
+        try once(&p.json);
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "--confirm")) {
+        try once(&p.confirm);
+        return true;
+    }
+    return false;
+}
+
+fn finishCommand(op: Op, p: *const ParsedArgs, words: []const []const u8) !Command {
+    var command = Command{ .op = op, .root = p.root, .kept = p.kept };
     switch (op) {
-        .ls, .prune => {
-            if (kept or confirm or words.len > 1) return error.Usage;
-        },
+        .ls, .prune => if (p.kept or p.confirm or words.len > 1) return error.Usage,
         .du => {
-            if (kept or confirm or words.len > 2) return error.Usage;
+            if (p.kept or p.confirm or words.len > 2) return error.Usage;
             if (words.len == 2) command.entry = words[1];
         },
         .rm => {
-            if (confirm or words.len != 2) return error.Usage;
+            if (p.confirm or words.len != 2) return error.Usage;
             command.entry = words[1];
         },
         .thin => {
-            if (kept or confirm or words.len != 2) return error.Usage;
+            if (p.kept or p.confirm or words.len != 2) return error.Usage;
             command.entry = words[1];
-            command.gap = gap orelse command.gap;
+            command.gap = p.gap orelse command.gap;
         },
-        .reroot => {
-            if (kept or gap != null or words.len != 3) return error.Usage;
-            command.entry = words[1];
-            command.checkpoint = std.fmt.parseInt(u32, words[2], 10) catch return error.Usage;
-            command.confirm = confirm;
-        },
-        .@"replay-elf" => {
-            if (kept or confirm or gap != null or words.len != 2) return error.Usage;
-            command.entry = words[1];
-            command.elf = elf orelse return error.Usage;
-            command.json = json;
-        },
-        .branch => {
-            if (kept or gap != null or words.len < 2) return error.Usage;
-            command.branch_sub = try branchSub(words, confirm);
-        },
+        else => try finishExtendedOp(&command, op, p, words),
     }
     return command;
+}
+
+fn finishExtendedOp(command: *Command, op: Op, p: *const ParsedArgs, words: []const []const u8) !void {
+    if (p.kept or p.gap != null) return error.Usage;
+    switch (op) {
+        .reroot => {
+            if (words.len != 3) return error.Usage;
+            command.entry = words[1];
+            command.checkpoint = std.fmt.parseInt(u32, words[2], 10) catch return error.Usage;
+            command.confirm = p.confirm;
+        },
+        .@"replay-elf" => {
+            if (p.confirm or words.len != 2) return error.Usage;
+            command.entry = words[1];
+            command.elf = p.elf orelse return error.Usage;
+            command.json = p.json;
+        },
+        .branch => {
+            if (words.len < 2) return error.Usage;
+            command.branch_sub = try branchSub(words, p.confirm);
+        },
+        else => unreachable,
+    }
+}
+
+pub fn parse(argv: []const []const u8) !Command {
+    if (argv.len < 3) return error.Usage;
+    var parsed: ParsedArgs = .{};
+    var i: usize = 2;
+    while (i < argv.len) : (i += 1) {
+        if (try parseFlagToken(&parsed, argv, &i)) continue;
+        if (parsed.words_len >= parsed.words_buf.len) return error.Usage;
+        parsed.words_buf[parsed.words_len] = argv[i];
+        parsed.words_len += 1;
+    }
+    if (parsed.root.len == 0 or parsed.words_len == 0) return error.Usage;
+    const words = parsed.words_buf[0..parsed.words_len];
+    const op = std.meta.stringToEnum(Op, words[0]) orelse return error.Usage;
+    if ((parsed.elf != null or parsed.json) and op != .@"replay-elf") return error.Usage;
+    return finishCommand(op, &parsed, words);
 }
 
 /// A flag that may be given once.
@@ -197,7 +231,9 @@ fn absolutePath(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![]c
 
 pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !u8 {
     const command = parse(argv) catch {
-        std.Io.File.stderr().writeStreamingAll(io, usage) catch {};
+        std.Io.File.stderr().writeStreamingAll(io, usage) catch |err| {
+            std.log.err("history: failed to write usage: {s}", .{@errorName(err)});
+        };
         return 2;
     };
     var base = try openRoot(allocator, io, command.root);

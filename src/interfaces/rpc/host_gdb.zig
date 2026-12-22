@@ -69,7 +69,9 @@ pub const Session = struct {
             stream.close(self.io);
             return;
         };
-        live.setRunBudget(live.currentCore(), rsp.poll.chunk) catch {};
+        live.setRunBudget(live.currentCore(), rsp.poll.chunk) catch |err| {
+            std.log.warn("host_gdb: setRunBudget failed: {s}", .{@errorName(err)});
+        };
         self.client = .{
             .stream = stream,
             .wire = undefined,
@@ -83,6 +85,19 @@ pub const Session = struct {
         if (self.wall_clock == null) self.wall_clock = session_api2.run.pacer.HostClock.init(self.io);
         c.target = .{ .session = live, .poll = c.socket.poll(), .pump = true, .wall = self.wall_clock.?.wall() };
         c.stub = .{ .zig = &c.target };
+    }
+
+    fn handleWireEvent(self: *Session, c: *Client, event: rsp.packet.Event) bool {
+        return switch (event) {
+            .ack, .interrupt => true,
+            .resend => blk: {
+                if (c.last.len == 0) break :blk true;
+                const again = rsp.packet.frame(&c.framed, c.last) catch break :blk false;
+                break :blk self.send(c, again);
+            },
+            .corrupt, .overflow => self.send(c, &[_]u8{rsp.packet.resend}),
+            .packet => |request| self.answer(c, request),
+        };
     }
 
     /// Read what the client has sent and answer each complete packet.
@@ -101,15 +116,7 @@ pub const Session = struct {
                 return;
             }
             const event = c.wire.push(byte[0]) orelse continue;
-            switch (event) {
-                .ack, .interrupt => {},
-                .resend => if (c.last.len > 0) {
-                    const again = rsp.packet.frame(&c.framed, c.last) catch return;
-                    if (!self.send(c, again)) return;
-                },
-                .corrupt, .overflow => if (!self.send(c, &[_]u8{rsp.packet.resend})) return,
-                .packet => |request| if (!self.answer(c, request)) return,
-            }
+            if (!self.handleWireEvent(c, event)) return;
         }
     }
 

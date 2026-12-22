@@ -77,6 +77,8 @@ pub const Replayer = struct {
 
     fn pump(self: *Replayer, device: *usbfs.Device) void {
         var muted: std.Io.Writer.Discarding = .init(&.{});
-        _ = self.urbs.pump(device, &muted.writer) catch {};
+        _ = self.urbs.pump(device, &muted.writer) catch |err| {
+            std.log.warn("usbip replay: pump failed: {s}", .{@errorName(err)});
+        };
     }
 };

@@ -25,7 +25,6 @@ pub const flag_truncated: u8 = 1 << 2;
 
 pub const cp_flag_cached: u8 = 1 << 0;
 pub const cp_flag_prefetched: u8 = 1 << 1;
-pub const cp_flag_has_picture: u8 = 1 << 2;
 
 pub const window_bound_start: u8 = 1 << 0;
 pub const window_bound_end: u8 = 1 << 1;

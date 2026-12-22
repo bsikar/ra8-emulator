@@ -28,6 +28,52 @@ pub const limits = struct {
 /// How the connection ended.
 pub const End = enum { detached, killed, closed };
 
+fn handlePacket(
+    dispatch: rsp_dispatch.Dispatch,
+    request: []const u8,
+    payload: []u8,
+    framed: []u8,
+    last: *[]const u8,
+    writer: *std.Io.Writer,
+) !?End {
+    try writer.writeByte(packet.ack);
+    try writer.flush();
+    if (std.mem.eql(u8, request, "k")) return .killed;
+    const detach = request.len > 0 and request[0] == 'D';
+    const reply = if (detach) "OK" else try dispatch.answer(request, payload);
+    if (dispatch.zig) |live| {
+        if (console.resumes(request)) {
+            const port = try live.session.itmPort(live.session.currentCore());
+            try console.send(writer, port, framed);
+        }
+    }
+    last.* = try packet.frame(framed, reply);
+    try writer.writeAll(last.*);
+    return if (detach) .detached else null;
+}
+
+fn handleEvent(
+    dispatch: rsp_dispatch.Dispatch,
+    event: packet.Event,
+    payload: []u8,
+    framed: []u8,
+    last: *[]const u8,
+    writer: *std.Io.Writer,
+) !?End {
+    return switch (event) {
+        .ack, .interrupt => null,
+        .resend => {
+            try writer.writeAll(last.*);
+            return null;
+        },
+        .corrupt, .overflow => {
+            try writer.writeByte(packet.resend);
+            return null;
+        },
+        .packet => |request| handlePacket(dispatch, request, payload, framed, last, writer),
+    };
+}
+
 /// Serve one connection until it ends.
 pub fn serve(dispatch: rsp_dispatch.Dispatch, reader: *std.Io.Reader, writer: *std.Io.Writer) !End {
     var incoming: [rsp_dispatch.packet_size]u8 = undefined;
@@ -35,7 +81,9 @@ pub fn serve(dispatch: rsp_dispatch.Dispatch, reader: *std.Io.Reader, writer: *s
     var payload: [rsp_dispatch.packet_size]u8 = undefined;
     var framed: [limits.framed]u8 = undefined;
     var last: []const u8 = &.{};
-    defer writer.flush() catch {};
+    defer writer.flush() catch |err| {
+        std.log.warn("gdb rsp: final flush failed: {s}", .{@errorName(err)});
+    };
     while (true) {
         try writer.flush();
         const got = reader.peekGreedy(1) catch |err| switch (err) {
@@ -45,27 +93,7 @@ pub fn serve(dispatch: rsp_dispatch.Dispatch, reader: *std.Io.Reader, writer: *s
         reader.toss(got.len);
         for (got) |byte| {
             const event = wire.push(byte) orelse continue;
-            switch (event) {
-                .ack, .interrupt => {},
-                .resend => try writer.writeAll(last),
-                .corrupt, .overflow => try writer.writeByte(packet.resend),
-                .packet => |request| {
-                    try writer.writeByte(packet.ack);
-                    try writer.flush();
-                    if (std.mem.eql(u8, request, "k")) return .killed;
-                    const detach = request.len > 0 and request[0] == 'D';
-                    const reply = if (detach) "OK" else try dispatch.answer(request, &payload);
-                    if (dispatch.zig) |live| {
-                        if (console.resumes(request)) {
-                            const port = try live.session.itmPort(live.session.currentCore());
-                            try console.send(writer, port, &framed);
-                        }
-                    }
-                    last = try packet.frame(&framed, reply);
-                    try writer.writeAll(last);
-                    if (detach) return .detached;
-                },
-            }
+            if (try handleEvent(dispatch, event, &payload, &framed, &last, writer)) |end| return end;
         }
     }
 }

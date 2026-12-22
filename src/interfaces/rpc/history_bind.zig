@@ -93,7 +93,7 @@ pub const Bind = struct {
             bind.session.dir.close(io);
             bind.session.lock.close(io);
         } else {
-            _ = bind.session.close(null, .move) catch {};
+            _ = bind.session.close(null, .move) catch |err| std.log.warn("history: close: {s}", .{@errorName(err)});
         };
         try initialize(bind, allocator, io, opts);
         return bind;
@@ -414,23 +414,27 @@ fn replacedTemp(mode: @FieldType(NativeProbe, "mode")) !void {
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
     const bind = try bind_mod.Bind.open(gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch |err| @panic(@errorName(err));
-    var dir = try history.paths.area(&bind.session, .objects);
-    defer dir.close(std.testing.io);
+    errdefer closeBindOnErr(bind);
     {
-        var probe: NativeProbe = .{ .session = &bind.session, .mode = mode };
-        bind.session.move_probe = probe.hook();
-        defer bind.session.move_probe = null;
-        try std.testing.expectError(
-            error.IdentityConflict,
-            bind.objects.put(bind.objects.context, .data, "target", "complete bytes"),
-        );
-        try std.testing.expectError(error.FileNotFound, dir.statFile(std.testing.io, "target", .{}));
-        const bytes = try object_read.read(history.storage.Store.from(&bind.session), gpa, probe.from[0..probe.len]);
-        defer gpa.free(bytes);
-        try std.testing.expectEqualStrings("foreign bytes", bytes);
-        try std.testing.expect(bind.pending.names.contains("target"));
+        var dir = try history.paths.area(&bind.session, .objects);
+        defer dir.close(std.testing.io);
+        {
+            var probe: NativeProbe = .{ .session = &bind.session, .mode = mode };
+            bind.session.move_probe = probe.hook();
+            defer bind.session.move_probe = null;
+            try std.testing.expectError(
+                error.IdentityConflict,
+                bind.objects.put(bind.objects.context, .data, "target", "complete bytes"),
+            );
+            try std.testing.expectError(error.FileNotFound, dir.statFile(std.testing.io, "target", .{}));
+            const store = history.storage.Store.from(&bind.session);
+            const bytes = try object_read.read(store, gpa, probe.from[0..probe.len]);
+            defer gpa.free(bytes);
+            try std.testing.expectEqualStrings("foreign bytes", bytes);
+            try std.testing.expect(bind.pending.names.contains("target"));
+        }
     }
+    _ = try bind.close();
 }
 
 test "published object failure leaves complete readable bytes and retry preserves first file" {
@@ -440,23 +444,26 @@ test "published object failure leaves complete readable bytes and retry preserve
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
     const bind = try bind_mod.Bind.open(gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
-    var probe: NativeProbe = .{ .session = &bind.session, .mode = .published };
-    bind.session.move_probe = probe.hook();
-    try std.testing.expectError(
-        error.InjectedPublished,
-        bind.objects.put(bind.objects.context, .data, "target", "complete bytes"),
-    );
-    bind.session.move_probe = null;
-    const store = history.storage.Store.from(&bind.session);
-    const bytes = try object_read.read(store, gpa, "target");
-    defer gpa.free(bytes);
-    try std.testing.expectEqualStrings("complete bytes", bytes);
-    var dir = try history.paths.area(&bind.session, .objects);
-    defer dir.close(std.testing.io);
-    const before = try dir.statFile(std.testing.io, "target", .{});
-    try bind.objects.put(bind.objects.context, .data, "target", "complete bytes");
-    try std.testing.expectEqual(before.inode, (try dir.statFile(std.testing.io, "target", .{})).inode);
+    errdefer closeBindOnErr(bind);
+    {
+        var probe: NativeProbe = .{ .session = &bind.session, .mode = .published };
+        bind.session.move_probe = probe.hook();
+        try std.testing.expectError(
+            error.InjectedPublished,
+            bind.objects.put(bind.objects.context, .data, "target", "complete bytes"),
+        );
+        bind.session.move_probe = null;
+        const store = history.storage.Store.from(&bind.session);
+        const bytes = try object_read.read(store, gpa, "target");
+        defer gpa.free(bytes);
+        try std.testing.expectEqualStrings("complete bytes", bytes);
+        var dir = try history.paths.area(&bind.session, .objects);
+        defer dir.close(std.testing.io);
+        const before = try dir.statFile(std.testing.io, "target", .{});
+        try bind.objects.put(bind.objects.context, .data, "target", "complete bytes");
+        try std.testing.expectEqual(before.inode, (try dir.statFile(std.testing.io, "target", .{})).inode);
+    }
+    _ = try bind.close();
 }
 
 test "Linux persistent rename intent and both linked fallback error prefixes survive retry" {
@@ -467,41 +474,51 @@ test "Linux persistent rename intent and both linked fallback error prefixes sur
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
     const bind = try bind_mod.Bind.open(gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
-    const modes = [_]@FieldType(NativeProbe, "mode"){ .intent, .fallback_link, .fallback_unlink };
-    const faults = [_]anyerror{ error.InjectedIntent, error.InjectedLinked, error.InjectedUnlinked };
-    for (modes, faults, 0..) |mode, fault, index| {
-        var probe: NativeProbe = .{ .session = &bind.session, .mode = mode };
-        bind.session.move_probe = probe.hook();
-        try std.testing.expectError(fault, bind.objects.put(bind.objects.context, .data, "target", "complete bytes"));
-        bind.session.move_probe = null;
-        const disk = bind.disk.?;
-        try disk.relief.?(disk.context);
-        var pending = (try history.rename.pending(std.testing.io, bind.session.dir)) orelse
-            return error.LostRenameIntent;
-        defer pending.deinit();
-        var dir = try history.paths.area(&bind.session, .objects);
-        defer dir.close(std.testing.io);
-        if (index < 2) {
-            const from = try object_read.read(history.storage.Store.from(&bind.session), gpa, probe.from[0..probe.len]);
-            defer gpa.free(from);
-            try std.testing.expectEqualStrings("complete bytes", from);
-        }
-        try bind.objects.put(bind.objects.context, .data, "target", "complete bytes");
-        try std.testing.expect((try history.rename.pending(std.testing.io, bind.session.dir)) == null);
-        if (index != 0) {
+    errdefer closeBindOnErr(bind);
+    {
+        const modes = [_]@FieldType(NativeProbe, "mode"){ .intent, .fallback_link, .fallback_unlink };
+        const faults = [_]anyerror{ error.InjectedIntent, error.InjectedLinked, error.InjectedUnlinked };
+        for (modes, faults, 0..) |mode, fault, index| {
+            var probe: NativeProbe = .{ .session = &bind.session, .mode = mode };
+            bind.session.move_probe = probe.hook();
+            try std.testing.expectError(
+                fault,
+                bind.objects.put(bind.objects.context, .data, "target", "complete bytes"),
+            );
+            bind.session.move_probe = null;
+            const disk = bind.disk.?;
+            try disk.relief.?(disk.context);
+            var pending = (try history.rename.pending(std.testing.io, bind.session.dir)) orelse
+                return error.LostRenameIntent;
+            defer pending.deinit();
+            var dir = try history.paths.area(&bind.session, .objects);
+            defer dir.close(std.testing.io);
+            if (index < 2) {
+                const obj_store = history.storage.Store.from(&bind.session);
+                const from = try object_read.read(obj_store, gpa, probe.from[0..probe.len]);
+                defer gpa.free(from);
+                try std.testing.expectEqualStrings("complete bytes", from);
+            }
+            try bind.objects.put(bind.objects.context, .data, "target", "complete bytes");
+            try std.testing.expect((try history.rename.pending(std.testing.io, bind.session.dir)) == null);
+            if (index != 0) {
+                try std.testing.expectError(
+                    error.FileNotFound,
+                    dir.statFile(std.testing.io, probe.from[0..probe.len], .{}),
+                );
+            }
+            try disk.relief.?(disk.context);
             try std.testing.expectError(
                 error.FileNotFound,
                 dir.statFile(std.testing.io, probe.from[0..probe.len], .{}),
             );
+            const bytes = try object_read.read(history.storage.Store.from(&bind.session), gpa, "target");
+            defer gpa.free(bytes);
+            try std.testing.expectEqualStrings("complete bytes", bytes);
+            try dir.deleteFile(std.testing.io, "target");
         }
-        try disk.relief.?(disk.context);
-        try std.testing.expectError(error.FileNotFound, dir.statFile(std.testing.io, probe.from[0..probe.len], .{}));
-        const bytes = try object_read.read(history.storage.Store.from(&bind.session), gpa, "target");
-        defer gpa.free(bytes);
-        try std.testing.expectEqualStrings("complete bytes", bytes);
-        try dir.deleteFile(std.testing.io, "target");
     }
+    _ = try bind.close();
 }
 
 test "Linux live relief protects exact recovery inputs across abandonment then reclaims settled garbage" {
@@ -525,21 +542,24 @@ test "existing partial canonical object refuses reuse and preserves original byt
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
     const bind = try bind_mod.Bind.open(gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
-    const store = history.storage.Store.from(&bind.session);
-    const file = try store.vtable.open(store.context, .objects, "partial", .create);
-    defer file.vtable.close(file.context);
-    try file.vtable.write(file.context, 0, "pa");
-    try file.vtable.sync(file.context);
-    try std.testing.expectError(
-        error.ObjectConflict,
-        bind.objects.put(bind.objects.context, .data, "partial", "partial object complete bytes"),
-    );
-    try std.testing.expectEqual(@as(u64, 2), try file.vtable.length(file.context));
-    var kept: [2]u8 = undefined;
-    try std.testing.expectEqual(@as(usize, 2), try file.vtable.read(file.context, 0, &kept));
-    try std.testing.expectEqualStrings("pa", &kept);
-    try std.testing.expect(bind.pending.names.contains("partial"));
+    errdefer closeBindOnErr(bind);
+    {
+        const store = history.storage.Store.from(&bind.session);
+        const file = try store.vtable.open(store.context, .objects, "partial", .create);
+        defer file.vtable.close(file.context);
+        try file.vtable.write(file.context, 0, "pa");
+        try file.vtable.sync(file.context);
+        try std.testing.expectError(
+            error.ObjectConflict,
+            bind.objects.put(bind.objects.context, .data, "partial", "partial object complete bytes"),
+        );
+        try std.testing.expectEqual(@as(u64, 2), try file.vtable.length(file.context));
+        var kept: [2]u8 = undefined;
+        try std.testing.expectEqual(@as(usize, 2), try file.vtable.read(file.context, 0, &kept));
+        try std.testing.expectEqualStrings("pa", &kept);
+        try std.testing.expect(bind.pending.names.contains("partial"));
+    }
+    _ = try bind.close();
 }
 
 test "red control: new loose object put writes and syncs a temporary file before atomic rename" {
@@ -549,86 +569,89 @@ test "red control: new loose object put writes and syncs a temporary file before
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
     const bind = try bind_mod.Bind.open(gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
-    var dir = try history.paths.area(&bind.session, .objects);
-    defer dir.close(std.testing.io);
-    const Probe = struct {
-        saw_temp_before_final: bool = false,
-        expect_final_absent: bool = true,
-        abort_once: bool = false,
-        replace_temp: bool = false,
-        replaced_name: [64]u8 = undefined,
-        replaced_len: usize = 0,
-        fn reach(
-            ctx: *anyopaque,
-            phase: history.move.probe.Phase,
-            source: std.Io.Dir,
-            from: []const u8,
-            _: std.Io.Dir,
-            to: []const u8,
-        ) anyerror!void {
-            if (phase != .native_before) return;
-            const self: *@This() = @ptrCast(@alignCast(ctx));
-            if (std.mem.eql(u8, from, to)) return error.DirectCanonicalWrite;
-            const stat = try source.statFile(std.testing.io, from, .{ .follow_symlinks = false });
-            try std.testing.expectEqual(@as(u64, "complete object payload".len), stat.size);
-            if (self.expect_final_absent) {
-                try std.testing.expectError(
-                    error.FileNotFound,
-                    source.statFile(std.testing.io, to, .{ .follow_symlinks = false }),
-                );
+    errdefer closeBindOnErr(bind);
+    {
+        var dir = try history.paths.area(&bind.session, .objects);
+        defer dir.close(std.testing.io);
+        const Probe = struct {
+            saw_temp_before_final: bool = false,
+            expect_final_absent: bool = true,
+            abort_once: bool = false,
+            replace_temp: bool = false,
+            replaced_name: [64]u8 = undefined,
+            replaced_len: usize = 0,
+            fn reach(
+                ctx: *anyopaque,
+                phase: history.move.probe.Phase,
+                source: std.Io.Dir,
+                from: []const u8,
+                _: std.Io.Dir,
+                to: []const u8,
+            ) anyerror!void {
+                if (phase != .native_before) return;
+                const self: *@This() = @ptrCast(@alignCast(ctx));
+                if (std.mem.eql(u8, from, to)) return error.DirectCanonicalWrite;
+                const stat = try source.statFile(std.testing.io, from, .{ .follow_symlinks = false });
+                try std.testing.expectEqual(@as(u64, "complete object payload".len), stat.size);
+                if (self.expect_final_absent) {
+                    try std.testing.expectError(
+                        error.FileNotFound,
+                        source.statFile(std.testing.io, to, .{ .follow_symlinks = false }),
+                    );
+                }
+                self.saw_temp_before_final = true;
+                if (self.replace_temp) {
+                    @memcpy(self.replaced_name[0..from.len], from);
+                    self.replaced_len = from.len;
+                    try source.writeFile(std.testing.io, .{ .sub_path = "impostor-seed", .data = "impostor" });
+                    try source.deleteFile(std.testing.io, from);
+                    try history.move.preserve(std.testing.io, source, "impostor-seed", source, from);
+                    return error.InjectedBeforeRename;
+                }
+                if (self.abort_once) {
+                    self.abort_once = false;
+                    return error.InjectedBeforeRename;
+                }
             }
-            self.saw_temp_before_final = true;
-            if (self.replace_temp) {
-                @memcpy(self.replaced_name[0..from.len], from);
-                self.replaced_len = from.len;
-                try source.writeFile(std.testing.io, .{ .sub_path = "impostor-seed", .data = "impostor" });
-                try source.deleteFile(std.testing.io, from);
-                try history.move.preserve(std.testing.io, source, "impostor-seed", source, from);
-                return error.InjectedBeforeRename;
-            }
-            if (self.abort_once) {
-                self.abort_once = false;
-                return error.InjectedBeforeRename;
-            }
-        }
-    };
-    var probe: Probe = .{ .abort_once = true };
-    bind.session.move_probe = .{ .context = &probe, .reached = Probe.reach };
-    defer bind.session.move_probe = null;
-    try std.testing.expectError(
-        error.InjectedBeforeRename,
-        bind.objects.put(bind.objects.context, .data, "atomic-target", "complete object payload"),
-    );
-    try std.testing.expect(probe.saw_temp_before_final);
-    try std.testing.expect(bind.pending.names.contains("atomic-target"));
-    try std.testing.expectError(
-        error.FileNotFound,
-        dir.statFile(std.testing.io, "atomic-target", .{ .follow_symlinks = false }),
-    );
-
-    try bind.objects.put(bind.objects.context, .data, "atomic-target", "complete object payload");
-    const store = history.storage.Store.from(&bind.session);
-    const immediate = try object_read.read(store, gpa, "atomic-target");
-    defer gpa.free(immediate);
-    try std.testing.expectEqualStrings("complete object payload", immediate);
-
-    if (builtin.os.tag == .linux) {
-        probe.expect_final_absent = false;
-        const winner = try history.move.file.state(dir, "atomic-target");
-        try bind.objects.put(bind.objects.context, .data, "atomic-target", "complete object payload");
-        try std.testing.expect(winner.same(try history.move.file.state(dir, "atomic-target")));
-
-        probe.expect_final_absent = true;
-        probe.replace_temp = true;
+        };
+        var probe: Probe = .{ .abort_once = true };
+        bind.session.move_probe = .{ .context = &probe, .reached = Probe.reach };
+        defer bind.session.move_probe = null;
         try std.testing.expectError(
-            error.IdentityConflict,
-            bind.objects.put(bind.objects.context, .data, "replaced-temp-target", "complete object payload"),
+            error.InjectedBeforeRename,
+            bind.objects.put(bind.objects.context, .data, "atomic-target", "complete object payload"),
         );
-        const imp = try object_read.read(store, gpa, probe.replaced_name[0..probe.replaced_len]);
-        defer gpa.free(imp);
-        try std.testing.expectEqualStrings("impostor", imp);
+        try std.testing.expect(probe.saw_temp_before_final);
+        try std.testing.expect(bind.pending.names.contains("atomic-target"));
+        try std.testing.expectError(
+            error.FileNotFound,
+            dir.statFile(std.testing.io, "atomic-target", .{ .follow_symlinks = false }),
+        );
+
+        try bind.objects.put(bind.objects.context, .data, "atomic-target", "complete object payload");
+        const store = history.storage.Store.from(&bind.session);
+        const immediate = try object_read.read(store, gpa, "atomic-target");
+        defer gpa.free(immediate);
+        try std.testing.expectEqualStrings("complete object payload", immediate);
+
+        if (builtin.os.tag == .linux) {
+            probe.expect_final_absent = false;
+            const winner = try history.move.file.state(dir, "atomic-target");
+            try bind.objects.put(bind.objects.context, .data, "atomic-target", "complete object payload");
+            try std.testing.expect(winner.same(try history.move.file.state(dir, "atomic-target")));
+
+            probe.expect_final_absent = true;
+            probe.replace_temp = true;
+            try std.testing.expectError(
+                error.IdentityConflict,
+                bind.objects.put(bind.objects.context, .data, "replaced-temp-target", "complete object payload"),
+            );
+            const imp = try object_read.read(store, gpa, probe.replaced_name[0..probe.replaced_len]);
+            defer gpa.free(imp);
+            try std.testing.expectEqualStrings("impostor", imp);
+        }
     }
+    _ = try bind.close();
 }
 
 test "an explicit cap sizes the bind's budget and scales its pieces" {
@@ -640,12 +663,13 @@ test "an explicit cap sizes the bind's budget and scales its pieces" {
     const cap = history.budget.bytes.floor;
     const plain = try bind_mod.Bind.open(gpa, std.testing.io, root, .{});
     const plain_floor = plain.disk.?.floor;
-    _ = plain.close() catch unreachable;
+    _ = try plain.close();
     const bind = try bind_mod.Bind.open(gpa, std.testing.io, root, .{ .cap = cap });
-    defer _ = bind.close() catch unreachable;
+    errdefer closeBindOnErr(bind);
     try std.testing.expectEqual(cap, bind.disk.?.cap);
     try std.testing.expectEqual(cap * 60 / 100, bind.checkpoint_cap);
     try std.testing.expectEqual(plain_floor, bind.disk.?.floor);
+    _ = try bind.close();
 }
 
 test "a cap below the minimum share refuses the open" {
@@ -700,35 +724,37 @@ test "switchSegment creates events-<branch>-<seg> preserving parent segment byte
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
     const bind = try bind_mod.Bind.open(gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
+    errdefer closeBindOnErr(bind);
+    {
+        const parent_bytes = "parent-future-preserved";
+        try bind.storage.append(bind.storage.context, parent_bytes);
+        try bind.storage.flush(bind.storage.context);
+        try std.testing.expectEqual(@as(u64, parent_bytes.len), try bind.logLength());
 
-    const parent_bytes = "parent-future-preserved";
-    try bind.storage.append(bind.storage.context, parent_bytes);
-    try bind.storage.flush(bind.storage.context);
-    try std.testing.expectEqual(@as(u64, parent_bytes.len), try bind.logLength());
+        const sw = bind.storage.switchSegment orelse return error.NoSwitchSegment;
+        try std.testing.expectEqual(@as(u64, 0), try sw(bind.storage.context, 1, 0));
 
-    const sw = bind.storage.switchSegment orelse return error.NoSwitchSegment;
-    try std.testing.expectEqual(@as(u64, 0), try sw(bind.storage.context, 1, 0));
+        const child_bytes = "child-branch-1-content";
+        try bind.storage.append(bind.storage.context, child_bytes);
+        try bind.storage.flush(bind.storage.context);
+        try std.testing.expectEqual(@as(u64, child_bytes.len), try bind.logLength());
 
-    const child_bytes = "child-branch-1-content";
-    try bind.storage.append(bind.storage.context, child_bytes);
-    try bind.storage.flush(bind.storage.context);
-    try std.testing.expectEqual(@as(u64, child_bytes.len), try bind.logLength());
+        const store = history.storage.Store.from(&bind.session);
+        const parent_file = try store.vtable.open(store.context, .log, "events-0", .read);
+        defer parent_file.vtable.close(parent_file.context);
+        var read_parent: [64]u8 = undefined;
+        const parent_len = try parent_file.vtable.read(parent_file.context, 0, &read_parent);
+        try std.testing.expectEqual(parent_bytes.len, parent_len);
+        try std.testing.expectEqualStrings(parent_bytes, read_parent[0..parent_len]);
 
-    const store = history.storage.Store.from(&bind.session);
-    const parent_file = try store.vtable.open(store.context, .log, "events-0", .read);
-    defer parent_file.vtable.close(parent_file.context);
-    var read_parent: [64]u8 = undefined;
-    const parent_len = try parent_file.vtable.read(parent_file.context, 0, &read_parent);
-    try std.testing.expectEqual(parent_bytes.len, parent_len);
-    try std.testing.expectEqualStrings(parent_bytes, read_parent[0..parent_len]);
-
-    const child_file = try store.vtable.open(store.context, .log, "events-1-0", .read);
-    defer child_file.vtable.close(child_file.context);
-    var read_child: [64]u8 = undefined;
-    const child_len = try child_file.vtable.read(child_file.context, 0, &read_child);
-    try std.testing.expectEqual(child_bytes.len, child_len);
-    try std.testing.expectEqualStrings(child_bytes, read_child[0..child_len]);
+        const child_file = try store.vtable.open(store.context, .log, "events-1-0", .read);
+        defer child_file.vtable.close(child_file.context);
+        var read_child: [64]u8 = undefined;
+        const child_len = try child_file.vtable.read(child_file.context, 0, &read_child);
+        try std.testing.expectEqual(child_bytes.len, child_len);
+        try std.testing.expectEqualStrings(child_bytes, read_child[0..child_len]);
+    }
+    _ = try bind.close();
 }
 
 const Pictures = struct {
@@ -757,31 +783,33 @@ test "relief through the bind's referrer drops orphans and keeps checkpoint pict
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
     const bind = try bind_mod.Bind.open(gpa, std.testing.io, root, .{});
-    defer _ = bind.close() catch unreachable;
+    errdefer closeBindOnErr(bind);
+    {
+        var rec = try ra8_session.history_recorder.Recorder.init(gpa, bind.storage, .{});
+        defer rec.deinit();
+        rec.observe(0);
+        rec.objects = bind.objects;
+        var saved: ra8_chip.core.scheduler.State = .{ .at = .{ .r = 2 } };
+        var context: u8 = 0;
+        var cp: ra8_session.history_checkpoint.Checkpoint = .{
+            .context = &context,
+            .saveFn = Pictures.save,
+            .recorder = &rec,
+            .saved = &saved,
+            .every = 1,
+            .picture = .{ .context = &context, .lastScanFn = Pictures.scan },
+        };
+        try cp.fire(2);
+        try bind.objects.put(bind.objects.context, .data, "ffffffffffffffffffffffffffffffff", "stray");
 
-    var rec = try ra8_session.history_recorder.Recorder.init(gpa, bind.storage, .{});
-    defer rec.deinit();
-    rec.observe(0);
-    rec.objects = bind.objects;
-    var saved: ra8_chip.core.scheduler.State = .{ .at = .{ .r = 2 } };
-    var context: u8 = 0;
-    var cp: ra8_session.history_checkpoint.Checkpoint = .{
-        .context = &context,
-        .saveFn = Pictures.save,
-        .recorder = &rec,
-        .saved = &saved,
-        .every = 1,
-        .picture = .{ .context = &context, .lastScanFn = Pictures.scan },
-    };
-    try cp.fire(2);
-    try bind.objects.put(bind.objects.context, .data, "ffffffffffffffffffffffffffffffff", "stray");
-
-    try std.testing.expect(bind_mod.prune_referrer.pictures != null);
-    const store = history.storage.Store.from(&bind.session);
-    const report = try history.prune.relief(store, gpa, bind_mod.prune_referrer);
-    try std.testing.expectEqual(@as(usize, 1), report.orphans);
-    try std.testing.expectEqual(@as(usize, 1), report.pictures_kept);
-    try std.testing.expect(report.intact());
+        try std.testing.expect(bind_mod.prune_referrer.pictures != null);
+        const store = history.storage.Store.from(&bind.session);
+        const report = try history.prune.relief(store, gpa, bind_mod.prune_referrer);
+        try std.testing.expectEqual(@as(usize, 1), report.orphans);
+        try std.testing.expectEqual(@as(usize, 1), report.pictures_kept);
+        try std.testing.expect(report.intact());
+    }
+    _ = try bind.close();
 }
 
 const builtin = @import("builtin");
@@ -791,3 +819,9 @@ const object_relief = @import("test_object_relief.zig");
 const ra8_chip = @import("ra8_chip");
 
 const bind_mod = @This();
+
+fn closeBindOnErr(bind: *Bind) void {
+    _ = bind.close() catch |err| {
+        std.log.err("history_bind: test bind.close cleanup failed: {s}", .{@errorName(err)});
+    };
+}

@@ -126,10 +126,9 @@ pub fn resolveSide(
     {
         return .{ .checkpoint = pickCheckpoint(line, text, cursor) orelse return null };
     }
-    if (std.fmt.parseInt(usize, text, 10)) |idx| return if (idx < line.len)
-        .{ .checkpoint = line[idx] }
-    else
-        null else |_| {}
+    if (std.fmt.parseInt(usize, text, 10) catch null) |idx| {
+        return if (idx < line.len) .{ .checkpoint = line[idx] } else null;
+    }
 
     const planned = planSide(gpa, all_facts, text, cursor) orelse return null;
     for (line) |c| if (c.position.branch == planned.target.branch and
