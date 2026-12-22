@@ -160,26 +160,30 @@ pub fn checkpointAtOrBefore(
 }
 
 pub fn restoreOrigin(self: *Transport, back: *const Back) void {
-    restoreOriginPair(self, back.origin, back.origin_checkpoint);
+    restoreOriginPair(self, back.origin, back.origin_checkpoint) catch |err| {
+        std.log.warn("transport: restore origin failed: {s}", .{@errorName(err)});
+    };
 }
 
-pub fn restoreOriginPair(self: *Transport, origin: seek_engine.Base, fallback_cp: ?seek_engine.Base) void {
+pub fn restoreOriginPair(self: *Transport, origin: seek_engine.Base, fallback_cp: ?seek_engine.Base) !void {
     switch (origin) {
         .current => {},
-        .checkpoint => self.restoreBase(origin) catch {},
+        .checkpoint => try self.restoreBase(origin),
         .window => |win| {
-            if (self.session.window) |w| {
-                if (w.ready() and w.covers(win.position)) {
-                    if (walkWindowTo(self.session, w, win.position)) |_| {
-                        return;
-                    } else |err| {
-                        std.log.debug("walkWindowTo failed, falling back: {s}", .{@errorName(err)});
-                    }
-                }
-            }
-            if (fallback_cp) |cp| self.restoreBase(cp) catch {};
+            if (tryRestoreWindow(self.session, win.position)) return;
+            if (fallback_cp) |cp| try self.restoreBase(cp);
         },
     }
+}
+
+fn tryRestoreWindow(session: *api.Session, target: seek_engine.Position) bool {
+    const w = session.window orelse return false;
+    if (!w.ready() or !w.covers(target)) return false;
+    walkWindowTo(session, w, target) catch |err| {
+        std.log.debug("walkWindowTo failed, falling back: {s}", .{@errorName(err)});
+        return false;
+    };
+    return true;
 }
 
 fn walkWindowTo(session: *api.Session, w: *window_engine.ReverseWindow, target: seek_engine.Position) !void {
@@ -341,4 +345,18 @@ pub fn corePhase(core: api.Core) position_mod.Phase {
         .cpu0 => .cpu0,
         .cpu1 => .cpu1,
     };
+}
+
+test "restoreOriginPair propagates restoreBase errors for checkpoint and window fallback" {
+    var session: api.Session = .{ .live = undefined };
+    var transport: Transport = .{ .session = &session };
+    const cp: seek_engine.Base = .{
+        .checkpoint = .{ .id = 1, .object = @splat(0), .position = .{} },
+    };
+    const win: seek_engine.Base = .{ .window = .{ .position = .{}, .dir = .undo } };
+
+    try restoreOriginPair(&transport, .current, null);
+    try std.testing.expectError(Error.NotReady, restoreOriginPair(&transport, cp, null));
+    try std.testing.expectError(Error.NotReady, restoreOriginPair(&transport, win, cp));
+    try restoreOriginPair(&transport, win, null);
 }
