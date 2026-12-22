@@ -8,13 +8,13 @@ const std = @import("std");
 
 const oracle = @import("oracle.zig");
 
-pub const RecordOutcome = enum {
+const RecordOutcome = enum {
     new_crash,
     shorter_repro,
     duplicate,
 };
 
-pub const CrashRecord = struct {
+const CrashRecord = struct {
     signature: u64,
     kind: oracle.CrashKind,
     pc: u32,

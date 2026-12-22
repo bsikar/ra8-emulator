@@ -95,9 +95,9 @@ pub const off = struct {
 
 pub const field = struct {
     pub const capture_enable: u32 = 1 << 0;
-    pub const capture_kill: u32 = 1 << 16;
+    const capture_kill: u32 = 1 << 16;
     /// CETCR.CPE: one-frame capture end.
-    pub const frame_end: u32 = 1 << 0;
+    const frame_end: u32 = 1 << 0;
     /// CMCYR.HCYL[13:0] and VCYL[13:0].
     pub const cycle: u32 = 0x3FFF;
     /// CAPWR.HWDTH[12:0], and the CDWDR stride beside it.
@@ -144,7 +144,7 @@ pub const Geometry = struct {
 /// What a capture actually put in the destination buffer before it ended.
 /// `lines` counts only lines painted whole; `bytes` counts every byte that
 /// landed, including the part of a line the memory refused halfway.
-pub const Landed = struct {
+const Landed = struct {
     lines: u32 = 0,
     bytes: u32 = 0,
 };

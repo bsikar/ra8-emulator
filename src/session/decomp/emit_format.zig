@@ -83,7 +83,7 @@ fn appendTrimmedOp(raw: []const u8, out: *ParsedDisasm) void {
 }
 
 /// Resolve an exact symbol, global/static local, or named chip register for `val`.
-pub fn resolveAddressName(names: Names, val: u32) ?[]const u8 {
+fn resolveAddressName(names: Names, val: u32) ?[]const u8 {
     if (names.label(val)) |label| return label;
     if (val < 0x100) return null;
     if (names.image) |img| {

@@ -76,30 +76,30 @@ pub const off = struct {
 const xcr0 = struct {
     pub const tcss: u32 = 0x0000_0003;
     /// BFE, bit 8: break-field output enable.
-    pub const bfe: u32 = 0x0000_0100;
+    const bfe: u32 = 0x0000_0100;
 };
 
 /// XCR1 (HUM Ch 38.2.15 p 2223).
 const xcr1 = struct {
     /// TCST, bit 0: start break-field output. Self-clearing.
-    pub const tcst: u32 = 0x0000_0001;
-    pub const sdst: u32 = 0x0000_0010;
-    pub const bmen: u32 = 0x0000_0020;
+    const tcst: u32 = 0x0000_0001;
+    const sdst: u32 = 0x0000_0010;
+    const bmen: u32 = 0x0000_0020;
 };
 
 /// XCR2 (HUM Ch 38.2.16 p 2224). BFLW is the break-field length; the
 /// dominant time is (BFLW + 1) timer periods, 0xFFFF is prohibited.
 const xcr2 = struct {
-    pub const bflw_shift: u5 = 16;
-    pub const bflw_mask: u32 = 0xFFFF;
-    pub const bflw_max: u32 = 0xFFFE;
+    const bflw_shift: u5 = 16;
+    const bflw_mask: u32 = 0xFFFF;
+    const bflw_max: u32 = 0xFFFE;
 };
 
 /// XSR0 (HUM Ch 38.2.22 p 2235). Only BFOF is raised here; the rest are the
 /// responder's, and nothing drives a break into this block.
 const xsr0 = struct {
     /// BFOF, bit 8: break-field output completed.
-    pub const bfof: u32 = 0x0000_0100;
+    const bfof: u32 = 0x0000_0100;
     /// The W1C latches, bits 8..15, which XFCLR clears.
     pub const latches: u32 = 0x0000_FF00;
 };
@@ -124,7 +124,7 @@ pub fn stored(value: u32) u32 {
 
 /// The break-field length XCR2.BFLW asks for, in timer periods: the field
 /// plus one, as the HUM states it.
-pub fn breakLength(shadow: u32) u32 {
+fn breakLength(shadow: u32) u32 {
     return ((shadow >> xcr2.bflw_shift) & xcr2.bflw_mask) + 1;
 }
 

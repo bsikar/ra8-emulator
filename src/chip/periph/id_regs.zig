@@ -3,24 +3,24 @@
 const std = @import("std");
 
 pub const addr = struct {
-    pub const revidr: u32 = 0xE000_ECFC;
+    const revidr: u32 = 0xE000_ECFC;
     pub const id_pfr0: u32 = 0xE000_ED40;
     pub const id_pfr1: u32 = 0xE000_ED44;
-    pub const id_dfr0: u32 = 0xE000_ED48;
-    pub const id_afr0: u32 = 0xE000_ED4C;
-    pub const id_mmfr0: u32 = 0xE000_ED50;
-    pub const id_mmfr1: u32 = 0xE000_ED54;
-    pub const id_mmfr2: u32 = 0xE000_ED58;
-    pub const id_mmfr3: u32 = 0xE000_ED5C;
-    pub const id_isar0: u32 = 0xE000_ED60;
-    pub const id_isar1: u32 = 0xE000_ED64;
-    pub const id_isar2: u32 = 0xE000_ED68;
-    pub const id_isar3: u32 = 0xE000_ED6C;
-    pub const id_isar4: u32 = 0xE000_ED70;
+    const id_dfr0: u32 = 0xE000_ED48;
+    const id_afr0: u32 = 0xE000_ED4C;
+    const id_mmfr0: u32 = 0xE000_ED50;
+    const id_mmfr1: u32 = 0xE000_ED54;
+    const id_mmfr2: u32 = 0xE000_ED58;
+    const id_mmfr3: u32 = 0xE000_ED5C;
+    const id_isar0: u32 = 0xE000_ED60;
+    const id_isar1: u32 = 0xE000_ED64;
+    const id_isar2: u32 = 0xE000_ED68;
+    const id_isar3: u32 = 0xE000_ED6C;
+    const id_isar4: u32 = 0xE000_ED70;
     pub const id_isar5: u32 = 0xE000_ED74;
     pub const mvfr0: u32 = 0xE000_EF40;
     pub const mvfr1: u32 = 0xE000_EF44;
-    pub const mvfr2: u32 = 0xE000_EF48;
+    const mvfr2: u32 = 0xE000_EF48;
 };
 
 pub const FpuKind = enum(u2) {

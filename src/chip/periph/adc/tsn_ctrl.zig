@@ -20,8 +20,8 @@ pub const off = struct {
 
 /// TSCR bit masks (HUM Ch 55.2.1 p 3498).
 pub const field = struct {
-    pub const tsoe: u8 = 1 << 4;
-    pub const tsen: u8 = 1 << 7;
+    const tsoe: u8 = 1 << 4;
+    const tsen: u8 = 1 << 7;
     pub const all: u8 = tsen | tsoe;
 };
 

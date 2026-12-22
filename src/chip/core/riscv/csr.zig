@@ -5,7 +5,7 @@ const std = @import("std");
 /// Standard Machine-mode CSR addresses (RISC-V Privileged Spec).
 pub const addr = struct {
     pub const mstatus: u12 = 0x300;
-    pub const misa: u12 = 0x301;
+    const misa: u12 = 0x301;
     pub const mie: u12 = 0x304;
     pub const mtvec: u12 = 0x305;
     pub const mscratch: u12 = 0x340;
@@ -15,18 +15,18 @@ pub const addr = struct {
     pub const mip: u12 = 0x344;
     pub const mcycle: u12 = 0xB00;
     pub const minstret: u12 = 0xB02;
-    pub const mcycleh: u12 = 0xB80;
-    pub const minstreth: u12 = 0xB82;
-    pub const mvendorid: u12 = 0xF11;
-    pub const marchid: u12 = 0xF12;
-    pub const mimpid: u12 = 0xF13;
-    pub const mhartid: u12 = 0xF14;
+    const mcycleh: u12 = 0xB80;
+    const minstreth: u12 = 0xB82;
+    const mvendorid: u12 = 0xF11;
+    const marchid: u12 = 0xF12;
+    const mimpid: u12 = 0xF13;
+    const mhartid: u12 = 0xF14;
 };
 
 /// MSTATUS bit masks.
 pub const mstatus_bits = struct {
     pub const mie: u32 = 1 << 3;
-    pub const mpie: u32 = 1 << 7;
+    const mpie: u32 = 1 << 7;
     pub const mpp_shift: u5 = 11;
     pub const mpp_mask: u32 = 0b11 << 11;
     pub const mpp_machine: u32 = 0b11 << 11;
@@ -37,12 +37,12 @@ pub const irq_bits = struct {
     pub const msip: u32 = 1 << 3;
     pub const mtip: u32 = 1 << 7;
     pub const meip: u32 = 1 << 11;
-    pub const valid_mask: u32 = msip | mtip | meip;
+    const valid_mask: u32 = msip | mtip | meip;
 };
 
 /// Exception and interrupt `mcause` codes.
 pub const cause = struct {
-    pub const interrupt_bit: u32 = 0x8000_0000;
+    const interrupt_bit: u32 = 0x8000_0000;
     pub const insn_misaligned: u32 = 0;
     pub const insn_access_fault: u32 = 1;
     pub const illegal_insn: u32 = 2;
@@ -52,15 +52,15 @@ pub const cause = struct {
     pub const store_misaligned: u32 = 6;
     pub const store_access_fault: u32 = 7;
     pub const ecall_m: u32 = 11;
-    pub const irq_software: u32 = interrupt_bit | 3;
-    pub const irq_timer: u32 = interrupt_bit | 7;
-    pub const irq_external: u32 = interrupt_bit | 11;
+    const irq_software: u32 = interrupt_bit | 3;
+    const irq_timer: u32 = interrupt_bit | 7;
+    const irq_external: u32 = interrupt_bit | 11;
 };
 
 /// MISA value advertising XLEN=32 (MXL=1) + I (bit 8) + M (bit 12) + C (bit 2).
-pub const misa_rv32imc: u32 = (1 << 30) | (1 << 12) | (1 << 8) | (1 << 2);
+const misa_rv32imc: u32 = (1 << 30) | (1 << 12) | (1 << 8) | (1 << 2);
 
-pub const CsrError = error{
+const CsrError = error{
     IllegalCsr,
     ReadOnly,
 };

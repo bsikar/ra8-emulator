@@ -21,12 +21,12 @@ pub const control = struct {
 /// GCD is the clear handshake; STRDS says storing is off.
 pub const status = struct {
     pub const not_empty: u32 = 0x0000_0001;
-    pub const threshold_met: u32 = 0x0000_0002;
+    const threshold_met: u32 = 0x0000_0002;
     pub const overflow: u32 = 0x0000_0010;
     pub const count: u32 = 0x0000_FF00;
-    pub const count_shift: u5 = 8;
+    const count_shift: u5 = 8;
     pub const cleared: u32 = 0x0001_0000;
-    pub const store_disabled: u32 = 0x0002_0000;
+    const store_disabled: u32 = 0x0002_0000;
 };
 
 /// GSIU: the three things the firmware can drive at the FIFO.
@@ -42,11 +42,11 @@ pub const update = struct {
 /// GSHT: the header word a queued packet is read out as.
 pub const header = struct {
     pub const payload: u32 = 0x0000_FFFF;
-    pub const payload_shift: u5 = 0;
-    pub const data_type: u32 = 0x003F_0000;
-    pub const data_type_shift: u5 = 16;
+    const payload_shift: u5 = 0;
+    const data_type: u32 = 0x003F_0000;
+    const data_type_shift: u5 = 16;
     pub const channel: u32 = 0x0F00_0000;
-    pub const channel_shift: u5 = 24;
+    const channel_shift: u5 = 24;
 };
 
 /// FIFO depth, MCG.GSNM on this part.

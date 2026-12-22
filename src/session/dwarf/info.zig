@@ -104,21 +104,28 @@ fn scan(cursor: *Cursor, abbrev: []const u8, address: u32, best: *?Function) Err
     while (!cursor.done()) {
         const code = try cursor.uleb();
         if (code == 0) continue;
-        var spec = try find(abbrev, code);
-        var found = Found{};
-        while (true) {
-            const name = try spec.cursor.uleb();
-            const kind = try spec.cursor.uleb();
-            if (name == 0 and kind == 0) break;
-            const implicit: i64 = if (kind == form.implicit_const) try spec.cursor.sleb() else 0;
-            const value = try read(cursor, kind, implicit);
-            if (spec.tag == tag_subprogram) found.take(name, value);
-        }
+        const found = try readEntry(cursor, try find(abbrev, code));
         const function = found.function() orelse continue;
         if (address < function.low or address >= function.high) continue;
-        if (best.*) |held| if (function.high - function.low >= held.high - held.low) continue;
+        if (best.*) |held| {
+            if (function.high - function.low >= held.high - held.low) continue;
+        }
         best.* = function;
     }
+}
+
+fn readEntry(cursor: *Cursor, spec_in: anytype) Error!Found {
+    var spec = spec_in;
+    var found = Found{};
+    while (true) {
+        const name = try spec.cursor.uleb();
+        const kind = try spec.cursor.uleb();
+        if (name == 0 and kind == 0) break;
+        const implicit: i64 = if (kind == form.implicit_const) try spec.cursor.sleb() else 0;
+        const value = try read(cursor, kind, implicit);
+        if (spec.tag == tag_subprogram) found.take(name, value);
+    }
+    return found;
 }
 
 pub const Spec = struct { tag: u64, cursor: Cursor };

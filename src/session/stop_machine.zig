@@ -36,7 +36,7 @@ pub const ReplaySource = stop_types.ReplaySource;
 const Target = stop_types.Target;
 pub const Monitor = stop_types.Monitor;
 pub const Arrival = stop_types.Arrival;
-pub const hit_capacity = stop_types.hit_capacity;
+const hit_capacity = stop_types.hit_capacity;
 const dwt_capacity = stop_types.dwt_capacity;
 
 pub const Machine = struct {
@@ -171,18 +171,7 @@ pub const Machine = struct {
             if (self.unitEvent(.{ .unit_watch = index })) |stop| return stop;
         }
         if (self.halt_pending) return self.halt(.halt_requested);
-        if (self.breaks.hit(event.pc)) |id| {
-            self.record(.{ .breakpoint = id });
-            return self.halt(.{ .breakpoint = id });
-        }
-        if (self.fpb.matches(event.pc)) |index| {
-            self.record(.{ .unit_break = index });
-            if (self.unitEvent(.{ .unit_break = index })) |stop| return stop;
-        }
-        if (self.dwt.matchesPc(event.pc)) |index| {
-            self.record(.{ .unit_watch = index });
-            if (self.unitEvent(.{ .unit_watch = index })) |stop| return stop;
-        }
+        if (self.checkPcBreakpoints(event.pc)) |stop| return stop;
         const step_done = switch (self.mode) {
             .step => true,
             .step_over, .step_out => self.reached(event),
@@ -197,6 +186,22 @@ pub const Machine = struct {
         const delivered = self.unit_taken;
         self.hits_len = @min(self.hits_len -| delivered, mark -| delivered);
         self.hits_overflow = overflow;
+        return null;
+    }
+
+    fn checkPcBreakpoints(self: *Machine, pc: u32) ?Stop {
+        if (self.breaks.hit(pc)) |id| {
+            self.record(.{ .breakpoint = id });
+            return self.halt(.{ .breakpoint = id });
+        }
+        if (self.fpb.matches(pc)) |index| {
+            self.record(.{ .unit_break = index });
+            if (self.unitEvent(.{ .unit_break = index })) |stop| return stop;
+        }
+        if (self.dwt.matchesPc(pc)) |index| {
+            self.record(.{ .unit_watch = index });
+            if (self.unitEvent(.{ .unit_watch = index })) |stop| return stop;
+        }
         return null;
     }
 

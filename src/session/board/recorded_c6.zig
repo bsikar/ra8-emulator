@@ -33,7 +33,7 @@ pub const Error = error{
     QueueFull,
 };
 
-pub const RecordedC6 = struct {
+const RecordedC6 = struct {
     gpa: std.mem.Allocator,
     session: *api.Session,
     /// The first error a landing hit; the application reads it.

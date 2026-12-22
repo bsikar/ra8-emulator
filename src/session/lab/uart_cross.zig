@@ -15,7 +15,7 @@ pub const ByteCallback = struct {
     onByteFn: *const fn (*anyopaque, Side, u64, u8) anyerror!void,
 };
 
-pub const LogicTap = struct {
+const LogicTap = struct {
     recorder: *logic.LogicRecorder,
     allocator: std.mem.Allocator,
     a_tx_ch: u16,
@@ -46,12 +46,12 @@ pub const UartCrossover = struct {
         self.queue.deinit(allocator);
     }
 
-    pub fn bitPeriodNs(self: *const UartCrossover) u64 {
+    fn bitPeriodNs(self: *const UartCrossover) u64 {
         return @max(std.time.ns_per_s / @as(u64, self.baud_rate), 1);
     }
 
     /// 10 bit periods per 8N1 character (1 start + 8 data + 1 stop).
-    pub fn byteDurationNs(self: *const UartCrossover) u64 {
+    fn byteDurationNs(self: *const UartCrossover) u64 {
         return self.bitPeriodNs() * 10;
     }
 

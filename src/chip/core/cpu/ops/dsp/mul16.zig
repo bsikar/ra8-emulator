@@ -19,12 +19,12 @@ const chip_root = @import("../../../../root.zig");
 pub const encodings = struct {
     /// hw1 with Rn ([3:0]) masked out.
     pub const mask: u16 = 0xFFF0;
-    pub const smla_xy: u16 = 0xFB10;
-    pub const smlaw_y: u16 = 0xFB30;
-    pub const xy_zero: u16 = 0x00C0;
-    pub const w_zero: u16 = 0x00E0;
-    pub const n_bit: u16 = 0x0020;
-    pub const m_bit: u16 = 0x0010;
+    const smla_xy: u16 = 0xFB10;
+    const smlaw_y: u16 = 0xFB30;
+    const xy_zero: u16 = 0x00C0;
+    const w_zero: u16 = 0x00E0;
+    const n_bit: u16 = 0x0020;
+    const m_bit: u16 = 0x0010;
     pub const no_ra: u4 = 15;
 };
 

@@ -45,13 +45,13 @@ pub const Cause = enum(u3) {
     }
 
     /// Whether this cause reports the address it went for in SFAR.
-    pub fn hasAddress(self: Cause) bool {
+    fn hasAddress(self: Cause) bool {
         return self == .auviol or self == .lsperr;
     }
 };
 
 /// SFSR.SFARVALID: SFAR holds the address of the latest violation.
-pub const sfarvalid: u32 = 1 << 6;
+const sfarvalid: u32 = 1 << 6;
 
 /// Every SFSR bit that is defined. Each is write-one-to-clear, through
 /// src/chip/periph/fault/clear.zig.

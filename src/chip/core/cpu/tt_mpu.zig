@@ -26,7 +26,7 @@ const chip_root = @import("../../root.zig");
 const fixture = @import("exception/test_ram.zig");
 
 const f = tt.field;
-pub const mregion_mask: u32 = 0xFF;
+const mregion_mask: u32 = 0xFF;
 const mrvalid: u32 = 1 << 16;
 const default_map: u32 = f.r | f.rw;
 /// Every bit this half owns, cleared from the security half before merging.

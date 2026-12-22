@@ -20,7 +20,7 @@ const timebase = @import("../time/timebase.zig");
 const chip_root = @import("../../root.zig");
 
 /// The PCLKB rate the per-boundary step stands for.
-pub const pclkb_hz: u64 = @as(u64, agt.step_per_tick) * timebase.default_hz / cadence.instructions;
+const pclkb_hz: u64 = @as(u64, agt.step_per_tick) * timebase.default_hz / cadence.instructions;
 
 /// The virtual ns channel `index` next underflows at, from `now_ns`. A
 /// stopped channel and a cascaded one (it counts AGT0, not a clock) have
@@ -36,7 +36,7 @@ fn queueId(index: usize) u16 {
     return queue_id_base + @as(u16, @intCast(index));
 }
 
-pub const queue_id_base: u16 = 0x0A00;
+const queue_id_base: u16 = 0x0A00;
 
 /// Put each running channel's next underflow on `queue`, dropping whatever
 /// it had there first. Called at every boundary, so an underflow that just

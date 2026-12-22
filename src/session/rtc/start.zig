@@ -15,8 +15,8 @@ pub const Error = error{ BadDateTime, OutOfRange };
 pub const Calendar = clock.Calendar;
 
 /// The years the RTC's two BCD year digits can hold.
-pub const first_year: u16 = 2000;
-pub const last_year: u16 = 2099;
+const first_year: u16 = 2000;
+const last_year: u16 = 2099;
 
 /// What `--rtc-start` asked for. `now` stays unread until the board is
 /// fitted, so parsing the command line never touches the host clock.
@@ -55,7 +55,7 @@ fn calendar(text: []const u8) Error!clock.Calendar {
 }
 
 /// The calendar the host's clock reads `seconds` after the Unix epoch, UTC.
-pub fn fromEpoch(seconds: u64) Error!clock.Calendar {
+fn fromEpoch(seconds: u64) Error!clock.Calendar {
     const epoch = std.time.epoch;
     const at = epoch.EpochSeconds{ .secs = seconds };
     const year_day = at.getEpochDay().calculateYearDay();

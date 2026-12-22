@@ -11,7 +11,7 @@ const chip = @import("../../../root.zig");
 const registry = chip.periph.registry;
 
 pub const win_base: u32 = 0x4008_4000;
-pub const win_size: u32 = 0x20;
+const win_size: u32 = 0x20;
 
 pub const ofs = struct {
     pub const a: u32 = 0x000;
@@ -26,8 +26,8 @@ pub const bit = struct {
     pub const spi1: u32 = 1 << 18;
     pub const spi0: u32 = 1 << 19;
     pub const sci9: u32 = 1 << 22;
-    pub const sci0: u32 = 1 << 31;
-    pub const agt1: u32 = 1 << 2;
+    const sci0: u32 = 1 << 31;
+    const agt1: u32 = 1 << 2;
     pub const agt0: u32 = 1 << 3;
 };
 
@@ -64,23 +64,23 @@ pub const Mstp = struct {
         };
     }
 
-    pub fn sciActive(self: *const Mstp, channel: u1) bool {
+    fn sciActive(self: *const Mstp, channel: u1) bool {
         const mask = if (channel == 0) bit.sci0 else bit.sci9;
         return (self.b & mask) == 0;
     }
 
-    pub fn agtActive(self: *const Mstp, channel: u1) bool {
+    fn agtActive(self: *const Mstp, channel: u1) bool {
         const mask = if (channel == 0) bit.agt0 else bit.agt1;
         return (self.d & mask) == 0;
     }
 
-    pub fn gptActive(self: *const Mstp, channel: u3) bool {
+    fn gptActive(self: *const Mstp, channel: u3) bool {
         if (channel > 5) return false;
         const shift: u5 = @intCast(31 - @as(u5, channel));
         return (self.e & (@as(u32, 1) << shift)) == 0;
     }
 
-    pub fn isStoppedAddress(self: *const Mstp, address: u32) bool {
+    fn isStoppedAddress(self: *const Mstp, address: u32) bool {
         if (address >= 0x4011_8000 and address < 0x4011_8100) return !self.sciActive(0);
         if (address >= 0x4011_8900 and address < 0x4011_8A00) return !self.sciActive(1);
         if (address >= 0x400E_8000 and address < 0x400E_8100) return !self.agtActive(0);

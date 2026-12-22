@@ -58,55 +58,86 @@ pub const Cut = struct {
     /// they stand. Only word stores count.
     pub fn see(self: *Cut, memory: bus.Bus, address: u32, bytes: []const u8) bus.Error!void {
         if (bytes.len != 4) return;
-        if (self.instruction) |slot| {
-            if (self.seen_slot == null or self.seen_slot.? != slot.*) {
-                self.seen = .{ null, null };
-                self.seen_slot = slot.*;
-            }
-        }
-        const ns_normal = if (self.requester) |state|
-            self.clocks[1] != null and
-                state.current == .non_secure and
-                (address == memmap.syst.csr or
-                    address == memmap.syst.rvr or
-                    address == memmap.syst.cvr)
-        else
-            false;
+        self.resetSlotIfChanged();
+        const ns_normal = self.isNsNormal(address);
         const landed = if (ns_normal) address + 0x2_0000 else address;
+        const word = std.mem.readInt(u32, bytes[0..4], .little);
         for (self.clocks, 0..) |slot, index| {
             const clock = slot orelse continue;
-            const offset = offsetOf(clock.words, landed) orelse continue;
-            const word = std.mem.readInt(u32, bytes[0..4], .little);
-            const csr = try memory.readWord(if (ns_normal) memmap.syst.csr else clock.words.csr);
-            const rvr = try memory.readWord(if (ns_normal) memmap.syst.rvr else clock.words.rvr);
-            if (self.seen[index] == null) self.seen[index] = .{
-                .reload = if (csr & clocks.csr_enable != 0) rvr & clocks.counter_mask else 0,
-                .control = @intCast(csr & (clocks.csr_enable | clocks.csr_tickint)),
-                .current = (try memory.readWord(if (ns_normal)
-                    memmap.syst.cvr
-                else
-                    clock.words.cvr)) & clocks.counter_mask,
-            };
-            const prior = &self.seen[index].?;
-            const bank: Pending.Bank = if (index == 0) .secure else .non_secure;
-            if (offset == memmap.syst.cvr) {
-                prior.current_written = true;
-                if (self.pending) |*pending| if (pending.bank == bank) {
-                    pending.old_current = prior.current;
-                    pending.current_written = true;
-                };
-                continue;
+            try self.seeClock(memory, index, clock, landed, ns_normal, word);
+        }
+    }
+
+    fn resetSlotIfChanged(self: *Cut) void {
+        const slot = self.instruction orelse return;
+        if (self.seen_slot == null or self.seen_slot.? != slot.*) {
+            self.seen = .{ null, null };
+            self.seen_slot = slot.*;
+        }
+    }
+
+    fn isNsNormal(self: *const Cut, address: u32) bool {
+        const state = self.requester orelse return false;
+        if (self.clocks[1] == null or state.current != .non_secure) return false;
+        return address == memmap.syst.csr or address == memmap.syst.rvr or address == memmap.syst.cvr;
+    }
+
+    fn seeClock(
+        self: *Cut,
+        memory: bus.Bus,
+        index: usize,
+        clock: anytype,
+        landed: u32,
+        ns_normal: bool,
+        word: u32,
+    ) bus.Error!void {
+        const offset = offsetOf(clock.words, landed) orelse return;
+        const csr = try memory.readWord(if (ns_normal) memmap.syst.csr else clock.words.csr);
+        const rvr = try memory.readWord(if (ns_normal) memmap.syst.rvr else clock.words.rvr);
+        try self.capturePrior(memory, index, clock.words.cvr, ns_normal, csr, rvr);
+        const prior = &self.seen[index].?;
+        const bank: Pending.Bank = if (index == 0) .secure else .non_secure;
+        if (offset == memmap.syst.cvr) {
+            self.noteCvrWrite(prior, bank);
+            return;
+        }
+        if (systick_arm.observe(offset, word, csr, rvr) == .none) return;
+        clock.armed();
+        self.fired = true;
+        self.pending = .{
+            .bank = bank,
+            .old_reload = prior.reload,
+            .old_control = prior.control,
+            .old_current = if (prior.current_written) prior.current else 0,
+            .current_written = prior.current_written,
+        };
+    }
+
+    fn capturePrior(
+        self: *Cut,
+        memory: bus.Bus,
+        index: usize,
+        cvr_addr: u32,
+        ns_normal: bool,
+        csr: u32,
+        rvr: u32,
+    ) bus.Error!void {
+        if (self.seen[index] != null) return;
+        const cvr = try memory.readWord(if (ns_normal) memmap.syst.cvr else cvr_addr);
+        self.seen[index] = .{
+            .reload = if (csr & clocks.csr_enable != 0) rvr & clocks.counter_mask else 0,
+            .control = @intCast(csr & (clocks.csr_enable | clocks.csr_tickint)),
+            .current = cvr & clocks.counter_mask,
+        };
+    }
+
+    fn noteCvrWrite(self: *Cut, prior: anytype, bank: Pending.Bank) void {
+        prior.current_written = true;
+        if (self.pending) |*pending| {
+            if (pending.bank == bank) {
+                pending.old_current = prior.current;
+                pending.current_written = true;
             }
-            if (systick_arm.observe(offset, word, csr, rvr) == .none) continue;
-            clock.armed();
-            self.fired = true;
-            self.pending = .{
-                .bank = bank,
-                .old_reload = prior.reload,
-                .old_control = prior.control,
-                .old_current = if (prior.current_written) prior.current else 0,
-                .current_written = prior.current_written,
-            };
         }
     }
 

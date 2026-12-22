@@ -109,12 +109,12 @@ pub const control = struct {
 };
 
 /// R64CNT counts 0..63.
-pub const r64_mask: u8 = 0x3F;
+const r64_mask: u8 = 0x3F;
 
 /// The RTC's two ELC events (RA8D2 ELC signal table; FSP bsp_elc.h).
 pub const event = struct {
     pub const alarm: u16 = 0x0BB;
-    pub const periodic: u16 = 0x0BC;
+    const periodic: u16 = 0x0BC;
 };
 
 /// Modelled seconds per chunk boundary. dev uses eight boundaries to the
@@ -123,7 +123,7 @@ pub const event = struct {
 /// the boundary about four times and a clock geared like dev's would never
 /// reach its first second. One second per boundary is what makes a
 /// multi-second alarm reachable inside the instruction budget.
-pub const seconds_per_tick: u8 = 1;
+const seconds_per_tick: u8 = 1;
 
 /// Both events can come due in the same boundary.
 pub const Due = bounded.Bounded(u16, 2);
@@ -340,7 +340,7 @@ pub const Rtc = struct {
 
     /// Every armed field has to agree, and at least one has to be armed:
     /// an alarm nobody armed is not a match against a zeroed register file.
-    pub fn alarmMatches(self: *const Rtc) bool {
+    fn alarmMatches(self: *const Rtc) bool {
         if (!self.armed()) return false;
         return clock.alarm.agrees(self.reg[off.secar], self.now.second) and
             clock.alarm.agrees(self.reg[off.minar], self.now.minute) and

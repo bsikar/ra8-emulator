@@ -73,7 +73,7 @@ pub fn cellOf(local: u32) u32 {
 
 /// Does this model interpret the register at this offset, as opposed to
 /// only shadowing it?
-pub fn interpreted(local: u32) bool {
+fn interpreted(local: u32) bool {
     if (compare.which(local) != null or buf.which(local) != null) return true;
     for (cells) |cell| {
         if (local >= cell and local < cell + 4) return true;

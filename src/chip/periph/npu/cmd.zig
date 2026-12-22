@@ -117,7 +117,7 @@ fn opcode(word: u32) ?Op {
 /// read the output arena back through the emulator, so this checkword is what
 /// the end-of-run report shows for "the job really did move these bytes".
 pub const Check = struct {
-    pub const offset_basis: u32 = 0x811C_9DC5;
+    const offset_basis: u32 = 0x811C_9DC5;
     pub const prime: u32 = 0x0100_0193;
 
     value: u32 = offset_basis,

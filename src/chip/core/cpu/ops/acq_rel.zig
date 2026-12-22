@@ -25,7 +25,7 @@ pub const encodings = struct {
     pub const store: u16 = 0xE8C0;
     /// hw2 with Rt and sz ([5:4]) masked out: 1111 10 sz 1111.
     pub const hw2_mask: u16 = 0x0FCF;
-    pub const hw2_match: u16 = 0x0F8F;
+    const hw2_match: u16 = 0x0F8F;
 };
 
 pub const group: op.Group = .{ .name = "acq_rel", .decode = decode };

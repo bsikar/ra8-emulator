@@ -51,7 +51,7 @@ pub const Verdict = struct {
 };
 
 /// Whether a peripheral is still unclocked, asked of whoever holds the gate.
-pub const StillStopped = *const fn (context: *const anyopaque, address: u32) bool;
+const StillStopped = *const fn (context: *const anyopaque, address: u32) bool;
 
 pub const Log = struct {
     entries: [capacity]Entry = @splat(.{ .name = "", .address = 0 }),

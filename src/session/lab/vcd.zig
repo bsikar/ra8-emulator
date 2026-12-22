@@ -13,7 +13,7 @@ pub const Options = struct {
 };
 
 /// Format a VCD printable identifier code (`!`..`~`, base-94) for `index`.
-pub fn formatId(index: usize, buf: *[4]u8) []const u8 {
+fn formatId(index: usize, buf: *[4]u8) []const u8 {
     var n = index;
     var tmp: [4]u8 = undefined;
     var len: usize = 0;

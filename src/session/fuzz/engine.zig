@@ -25,7 +25,7 @@ pub const Config = types.Config;
 pub const CrashArtifact = types.CrashArtifact;
 pub const Progress = types.Progress;
 pub const Callbacks = types.Callbacks;
-pub const ExecResult = types.ExecResult;
+const ExecResult = types.ExecResult;
 pub const RunSummary = types.RunSummary;
 
 const StepOutcome = struct { steps: u64, stop: ?cpu_mod.Stop, reached_stop: bool };

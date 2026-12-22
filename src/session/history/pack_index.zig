@@ -10,11 +10,11 @@ const test_object_id = @import("object_id.zig");
 const Crc32c = std.hash.crc.@"CRC-32/ISCSI";
 
 pub const magic: [8]u8 = "RA8PIDX1".*;
-pub const trailer_magic: [4]u8 = "EDPX".*;
+const trailer_magic: [4]u8 = "EDPX".*;
 pub const version: u32 = 1;
 pub const header_len: usize = 32;
 pub const entry_len: usize = 40;
-pub const trailer_len: usize = 8;
+const trailer_len: usize = 8;
 
 pub const Error = error{
     BadMagic,

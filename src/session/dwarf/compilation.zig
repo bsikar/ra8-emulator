@@ -51,26 +51,30 @@ fn readRoot(cursor: *Cursor, abbrev: []const u8, sections: Sections) reading.Err
         if (name == 0 and form == 0) break;
         const implicit: i64 = if (form == 0x21) try spec.cursor.sleb() else 0;
         const value = try readValue(cursor, form, implicit, sections);
-        const bit: u8 = switch (name) {
-            0x10 => 1,
-            0x1b => 2,
-            0x72 => 4,
-            else => 0,
-        };
-        if (seen & bit != 0) return error.Unsupported;
-        seen |= bit;
-        switch (name) {
-            0x10 => if (value == .number) {
-                root.statement_list = value.number;
-            },
-            0x1b => root.directory = value,
-            0x72 => if (value == .number) {
-                root.string_base = value.number;
-            },
-            else => {},
-        }
+        try applyRootAttr(&root, &seen, name, value);
     }
     return root;
+}
+
+fn applyRootAttr(root: *Root, seen: *u8, name: u64, value: anytype) reading.Error!void {
+    const bit: u8 = switch (name) {
+        0x10 => 1,
+        0x1b => 2,
+        0x72 => 4,
+        else => return,
+    };
+    if (seen.* & bit != 0) return error.Unsupported;
+    seen.* |= bit;
+    switch (name) {
+        0x10 => if (value == .number) {
+            root.statement_list = value.number;
+        },
+        0x1b => root.directory = value,
+        0x72 => if (value == .number) {
+            root.string_base = value.number;
+        },
+        else => {},
+    }
 }
 
 fn rootDirectory(root: Root, sections: Sections) reading.Error![]const u8 {

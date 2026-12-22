@@ -8,7 +8,7 @@ const idau = @import("../../periph/idau.zig");
 const memmap = @import("../memmap.zig");
 const registry = @import("../../periph/registry.zig");
 
-pub const Perms = memmap.Region.Perms;
+const Perms = memmap.Region.Perms;
 
 pub const Role = enum {
     other,
@@ -58,13 +58,13 @@ pub const Alias = struct {
     }
 };
 
-pub const ResolvedMmio = registry.ResolvedMmio;
+const ResolvedMmio = registry.ResolvedMmio;
 pub const MmioWindow = registry.MmioWindow;
 pub const UnknownMmio = registry.UnknownPolicy;
 pub const PeripheralSet = enum { none, ra8_dual, ra8e1, ra4t1, hx6538 };
 
 /// Pluggable vendor IDAU attribution callback.
-pub const IdauCallback = idau.Callback;
+const IdauCallback = idau.Callback;
 
 /// Maximum canonical regions and aliases one `Store` allocates.
 pub const max_regions: usize = 16;
@@ -128,7 +128,7 @@ pub const MemoryMap = struct {
         return false;
     }
 
-    pub fn touchesMmio(self: *const MemoryMap, address: u32, len: usize) bool {
+    fn touchesMmio(self: *const MemoryMap, address: u32, len: usize) bool {
         for (self.mmio) |window| {
             if (window.touches(address, len)) return true;
         }
@@ -186,7 +186,7 @@ pub const MemoryMap = struct {
     }
 };
 
-pub const ra8_regions = [_]Region{
+const ra8_regions = [_]Region{
     .{
         .name = "MRAM",
         .base = memmap.mram_base,
@@ -224,7 +224,7 @@ pub const ra8_regions = [_]Region{
     },
 };
 
-pub const ra8_aliases = [_]Alias{
+const ra8_aliases = [_]Alias{
     .{
         .name = "NS MRAM",
         .view = memmap.ns_mram_base,
@@ -252,7 +252,7 @@ pub const ra8_aliases = [_]Alias{
     },
 };
 
-pub const ra8_mmio = [_]MmioWindow{
+const ra8_mmio = [_]MmioWindow{
     .{ .base = registry.base, .size = registry.size, .ns_alias = registry.ns_base },
 };
 

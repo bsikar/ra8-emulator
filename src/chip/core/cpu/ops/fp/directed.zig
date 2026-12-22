@@ -56,15 +56,15 @@ fn roundingOf(rm: u2) Rounding {
     };
 }
 
-pub fn dReg(instr: Instr, double: bool) u5 {
+fn dReg(instr: Instr, double: bool) u5 {
     return fp_regs.index(@intCast(instr.hw2 >> 12), @intCast(instr.hw1 >> 6 & 1), double);
 }
 
-pub fn nReg(instr: Instr, double: bool) u5 {
+fn nReg(instr: Instr, double: bool) u5 {
     return fp_regs.index(@intCast(instr.hw1 & 0xF), @intCast(instr.hw2 >> 7 & 1), double);
 }
 
-pub fn mReg(instr: Instr, double: bool) u5 {
+fn mReg(instr: Instr, double: bool) u5 {
     return fp_regs.index(@intCast(instr.hw2 & 0xF), @intCast(instr.hw2 >> 5 & 1), double);
 }
 

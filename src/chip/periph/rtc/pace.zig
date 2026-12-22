@@ -13,7 +13,7 @@ const chip_root = @import("../../root.zig");
 pub const ns_per_second: u64 = 1_000_000_000;
 
 /// R64CNT's rate: the 64 Hz sub-second count.
-pub const r64_hz: u64 = 64;
+const r64_hz: u64 = 64;
 
 pub const Mode = enum { boundary, virtual };
 

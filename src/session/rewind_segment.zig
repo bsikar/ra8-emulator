@@ -33,20 +33,35 @@ pub fn decode(engine: *smooth.SmoothRewindEngine, end_ns: u64) !usize {
     while (line.inPast(session)) {
         const ended = try session.run(core, .cont);
         const now = try session.now();
-        while (next_bucket < decoder.buckets.items.len and
-            decoder.buckets.items[next_bucket].end_ns <= now) : (next_bucket += 1)
-        {
-            if (try scanInto(engine, scan, next_bucket)) filled += 1;
-        }
-        if (next_plan < plan.len and plan[next_plan] <= now) {
-            try layTemp(engine, now);
-            while (next_plan < plan.len and plan[next_plan] <= now) {
-                next_plan += 1;
-            }
-        }
+        filled += try drainBuckets(engine, scan, decoder, now, &next_bucket);
+        try advanceTempPlan(engine, plan, now, &next_plan);
         if (now >= end_ns or ended != .count) break;
     }
     return filled;
+}
+
+fn drainBuckets(
+    engine: *smooth.SmoothRewindEngine,
+    scan: anytype,
+    decoder: anytype,
+    now: u64,
+    next_bucket: *usize,
+) !usize {
+    var filled: usize = 0;
+    while (next_bucket.* < decoder.buckets.items.len and
+        decoder.buckets.items[next_bucket.*].end_ns <= now) : (next_bucket.* += 1)
+    {
+        if (try scanInto(engine, scan, next_bucket.*)) filled += 1;
+    }
+    return filled;
+}
+
+fn advanceTempPlan(engine: *smooth.SmoothRewindEngine, plan: []const u64, now: u64, next_plan: *usize) !void {
+    if (next_plan.* >= plan.len or plan[next_plan.*] > now) return;
+    try layTemp(engine, now);
+    while (next_plan.* < plan.len and plan[next_plan.*] <= now) {
+        next_plan.* += 1;
+    }
 }
 
 /// Restores the nearest hot checkpoint at or before the target when one is

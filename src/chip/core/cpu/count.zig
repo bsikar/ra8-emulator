@@ -15,20 +15,10 @@ pub fn run(cpu: *cpu_mod.Cpu, count: u64, target: ?u64) cpu_mod.Stop {
     var left = count;
     cpu.trip.parked = false;
     while (left > 0) {
-        const lent = cpu.trip.lend(cpu);
-        const taken = exception.dispatch.poll(cpu) catch return .{ .bus_fault = cpu.regs.pc };
-        cpu.trip.reclaim(cpu, lent, taken);
-        if (taken) cpu.waiting = null;
-        if (cpu.waiting) |why| {
-            const up = exception.sleep.wakes(cpu, why) catch return .{ .bus_fault = cpu.regs.pc };
-            if (!up) return .count;
-            cpu.waiting = null;
-        }
+        if (pollAndWake(cpu)) |stopped| return stopped;
         // Poll entries and wake consumption belong to the gap, never a slot.
-        if (target) |at| if (cpu.slots >= at) return .count;
-        if (cpu.fetch_guard) |guard| if (guard.holds(cpu.regs.pc)) return .count;
-        const budget = if (target) |at| @min(left, at - cpu.slots) else left;
-        const skipped = if (cpu.fetch_guard == null) park.trips(cpu, budget) else 0;
+        if (reachedGapStop(cpu, target)) return .count;
+        const skipped = tryParkSkip(cpu, left, target);
         if (skipped != 0) {
             cpu.retired += skipped;
             cpu.slots += skipped;
@@ -37,10 +27,47 @@ pub fn run(cpu: *cpu_mod.Cpu, count: u64, target: ?u64) cpu_mod.Stop {
         }
         if (cpu.step()) |stopped| return stopped;
         left -= 1;
-        if (cpu.until) |wait| if (wait.met()) return .count;
-        if (cpu.cut) |edge| if (edge.fired) return .count;
+        if (postStepStop(cpu)) return .count;
     }
     return .count;
+}
+
+fn pollAndWake(cpu: *cpu_mod.Cpu) ?cpu_mod.Stop {
+    const lent = cpu.trip.lend(cpu);
+    const taken = exception.dispatch.poll(cpu) catch return .{ .bus_fault = cpu.regs.pc };
+    cpu.trip.reclaim(cpu, lent, taken);
+    if (taken) cpu.waiting = null;
+    const why = cpu.waiting orelse return null;
+    const up = exception.sleep.wakes(cpu, why) catch return .{ .bus_fault = cpu.regs.pc };
+    if (!up) return .count;
+    cpu.waiting = null;
+    return null;
+}
+
+fn reachedGapStop(cpu: *cpu_mod.Cpu, target: ?u64) bool {
+    if (target) |at| {
+        if (cpu.slots >= at) return true;
+    }
+    if (cpu.fetch_guard) |guard| {
+        if (guard.holds(cpu.regs.pc)) return true;
+    }
+    return false;
+}
+
+fn tryParkSkip(cpu: *cpu_mod.Cpu, left: u64, target: ?u64) u64 {
+    if (cpu.fetch_guard != null) return 0;
+    const budget = if (target) |at| @min(left, at - cpu.slots) else left;
+    return park.trips(cpu, budget);
+}
+
+fn postStepStop(cpu: *cpu_mod.Cpu) bool {
+    if (cpu.until) |wait| {
+        if (wait.met()) return true;
+    }
+    if (cpu.cut) |edge| {
+        if (edge.fired) return true;
+    }
+    return false;
 }
 
 const Fake = Fake_mod.Fake;

@@ -26,16 +26,16 @@ const test_fake_source = @import("../exception/test_fake_source.zig");
 const test_ram = @import("../exception/test_ram.zig");
 
 pub const encodings = struct {
-    pub const nop_t1: u16 = 0xBF00;
-    pub const nop_t2_hw1: u16 = 0xF3AF;
-    pub const nop_t2_hw2: u16 = 0x8000;
+    const nop_t1: u16 = 0xBF00;
+    const nop_t2_hw1: u16 = 0xF3AF;
+    const nop_t2_hw2: u16 = 0x8000;
     /// hint number 0 NOP, 1 YIELD, 2 WFE, 3 WFI, 4 SEV
     pub const wfe: u16 = 2;
     pub const wfi: u16 = 3;
     pub const sev: u16 = 4;
     /// Wide PACBTI, BTI, PAC and AUT: decoded by the PACBTI group, not here.
     /// The narrow encodings of those numbers are plain reserved hints.
-    pub const pacbti_hints = [_]u16{ 0x0D, 0x0F, 0x1D, 0x2D };
+    const pacbti_hints = [_]u16{ 0x0D, 0x0F, 0x1D, 0x2D };
 };
 
 pub const group: op.Group = .{ .name = "hint", .decode = decode };

@@ -66,7 +66,7 @@ fn decode(instr: Instr) ?op.Exec {
     return exec;
 }
 
-pub const Saturated = struct { value: u32, clamped: bool };
+const Saturated = struct { value: u32, clamped: bool };
 
 /// Clamps `operand` to the range `f` names.
 pub fn saturate(f: Fields, operand: i32) Saturated {

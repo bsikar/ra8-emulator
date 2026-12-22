@@ -29,10 +29,10 @@ pub const encodings = struct {
     pub const hw1_mask: u16 = 0xFFF3;
     /// VCVT: hw2 with Qd, op (8:7) and Qm masked out.
     pub const plain_hw2: u16 = 0x0640;
-    pub const plain_mask: u16 = 0x1E71;
+    const plain_mask: u16 = 0x1E71;
     /// VCVTA/N/P/M: hw2 with Qd, rm (9:8), U (7) and Qm masked out.
-    pub const rmode_hw2: u16 = 0x0040;
-    pub const rmode_mask: u16 = 0x1C71;
+    const rmode_hw2: u16 = 0x0040;
+    const rmode_mask: u16 = 0x1C71;
 };
 
 /// The fields one encoding names. `rounding` is null for an int-to-float

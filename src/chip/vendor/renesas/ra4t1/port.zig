@@ -14,9 +14,9 @@ const sysc = @import("sysc.zig");
 const registry = chip.periph.registry;
 
 const port_base: u32 = 0x4008_0000;
-pub const port_size: u32 = 0x120;
+const port_size: u32 = 0x120;
 const pfs_base: u32 = 0x4008_0800;
-pub const pfs_size: u32 = 0x540;
+const pfs_size: u32 = 0x540;
 
 pub const slot_count: usize = 7; // PORT0..PORT5 and PORT8
 
@@ -27,14 +27,14 @@ const reg_ofs = struct {
     pub const pcntr4: u32 = 0x0C;
     pub const pwpr: u32 = 0x4008_0D03 - pfs_base;
     pub const pwprs: u32 = 0x4008_0D05 - pfs_base;
-    pub const pmsar: u32 = 0x4008_0D10 - pfs_base;
+    const pmsar: u32 = 0x4008_0D10 - pfs_base;
 };
 
-pub const pfs_mask = struct {
+const pfs_mask = struct {
     pub const podr: u32 = 1 << 0;
     pub const pidr: u32 = 1 << 1;
     pub const pdr: u32 = 1 << 2;
-    pub const pcr: u32 = 1 << 4;
+    const pcr: u32 = 1 << 4;
     pub const writemask: u32 = 0x1F01_CF55;
 };
 
@@ -125,7 +125,7 @@ pub const Port = struct {
         self.writePort(address, width, value);
     }
 
-    pub fn readPort(self: *const Port, address: u32, width: u3) u32 {
+    fn readPort(self: *const Port, address: u32, width: u3) u32 {
         if (address < port_base or address - port_base >= port_size) return 0;
         const off = address - port_base;
         const port_num: u8 = @intCast(off / 0x20);
@@ -141,7 +141,7 @@ pub const Port = struct {
         return maskWidth(word >> shift, width);
     }
 
-    pub fn writePort(self: *Port, address: u32, width: u3, value: u32) void {
+    fn writePort(self: *Port, address: u32, width: u3, value: u32) void {
         if (address < port_base or address - port_base >= port_size) return;
         const off = address - port_base;
         const port_num: u8 = @intCast(off / 0x20);
@@ -199,7 +199,7 @@ pub const Port = struct {
         self.writePfs(address, width, value);
     }
 
-    pub fn readPfs(self: *const Port, address: u32, width: u3) u32 {
+    fn readPfs(self: *const Port, address: u32, width: u3) u32 {
         if (address < pfs_base or address - pfs_base >= pfs_size) return 0;
         const off = address - pfs_base;
         if (off < 0x500) return self.readPinPfs(off, width);
@@ -225,7 +225,7 @@ pub const Port = struct {
         return maskWidth(val >> shift, width);
     }
 
-    pub fn writePfs(self: *Port, address: u32, width: u3, value: u32) void {
+    fn writePfs(self: *Port, address: u32, width: u3, value: u32) void {
         if (address < pfs_base or address - pfs_base >= pfs_size) return;
         const off = address - pfs_base;
         if (off < 0x500) {

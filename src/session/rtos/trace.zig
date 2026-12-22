@@ -109,7 +109,7 @@ pub const Trace = struct {
     }
 
     /// The events kept for one core, written into the caller's buffer.
-    pub fn onCore(self: *const Trace, core: u1, into: []Event) []const Event {
+    fn onCore(self: *const Trace, core: u1, into: []Event) []const Event {
         var count: usize = 0;
         for (self.list()) |one| {
             if (one.core != core) continue;

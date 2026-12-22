@@ -26,7 +26,7 @@ const agt_registers = registersOf(agt);
 const iwdt_registers = registersOf(iwdt);
 
 /// Each paired block, under the name its model's block() reports.
-pub const layouts = [_]Layout{
+const layouts = [_]Layout{
     .{ .block = "RTC", .registers = &rtc_registers },
     .{ .block = "AGT", .registers = &agt_registers },
     .{ .block = "IWDT", .registers = &iwdt_registers },
@@ -110,7 +110,7 @@ pub fn list(bus: *const periph.Bus, core: usize, block: []const u8, json: bool, 
 }
 
 /// `[{"name":"RTC","base":N,"size":N},...]`.
-pub fn blocksJson(bus: *const periph.Bus, out: []u8) error{NoSpaceLeft}![]const u8 {
+fn blocksJson(bus: *const periph.Bus, out: []u8) error{NoSpaceLeft}![]const u8 {
     var writer: std.Io.Writer = .fixed(out);
     writer.writeByte('[') catch return error.NoSpaceLeft;
     for (blocks(bus), 0..) |block, index| {
@@ -125,7 +125,7 @@ pub fn blocksJson(bus: *const periph.Bus, out: []u8) error{NoSpaceLeft}![]const 
 }
 
 /// `{"block":"RTC","registers":[{"name":..,"offset":N,"width":N|null},...]}`.
-pub fn registersJson(name: []const u8, out: []u8) error{ NoSpaceLeft, UnknownBlock }![]const u8 {
+fn registersJson(name: []const u8, out: []u8) error{ NoSpaceLeft, UnknownBlock }![]const u8 {
     const found = registers(name) orelse return error.UnknownBlock;
     var writer: std.Io.Writer = .fixed(out);
     writeRegistersJson(&writer, name, found) catch return error.NoSpaceLeft;

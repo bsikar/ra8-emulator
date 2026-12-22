@@ -17,18 +17,18 @@ const registry = @import("../../../periph/registry.zig");
 pub const base: u32 = 0x5400_A000;
 pub const size: u32 = 0x1000;
 pub const irq_line: u16 = 7;
-pub const share_count: usize = 24;
-pub const mutex_count: usize = 24;
+const share_count: usize = 24;
+const mutex_count: usize = 24;
 
 pub const regs = struct {
-    pub const cm55m_status: u32 = 0x000;
-    pub const cm55m_trig: u32 = 0x004;
-    pub const cm55m_clr: u32 = 0x008;
-    pub const cm55s_status: u32 = 0x010;
-    pub const cm55s_trig: u32 = 0x014;
-    pub const cm55s_clr: u32 = 0x018;
-    pub const share_base: u32 = 0x100;
-    pub const mutex_base: u32 = 0x200;
+    const cm55m_status: u32 = 0x000;
+    const cm55m_trig: u32 = 0x004;
+    const cm55m_clr: u32 = 0x008;
+    const cm55s_status: u32 = 0x010;
+    const cm55s_trig: u32 = 0x014;
+    const cm55s_clr: u32 = 0x018;
+    const share_base: u32 = 0x100;
+    const mutex_base: u32 = 0x200;
 };
 
 pub const Mailbox = struct {

@@ -44,19 +44,19 @@ const off_spsrc: u32 = 0x68;
 /// The fields dev's own masks name.
 pub const field = struct {
     /// SPCR.SPE, the function enable that starts the channel.
-    pub const spe: u32 = 0x0000_0001;
+    const spe: u32 = 0x0000_0001;
     /// SPCR2.SPLP, the inverting internal tie (rx = ~tx).
-    pub const splp: u32 = 0x0001_0000;
+    const splp: u32 = 0x0001_0000;
     /// SPCR2.SPLP2, the non-inverting internal tie (rx = tx).
-    pub const splp2: u32 = 0x0002_0000;
+    const splp2: u32 = 0x0002_0000;
     /// SPSR.SPDRF, receive data ready.
-    pub const spdrf: u32 = 0x0080_0000;
+    const spdrf: u32 = 0x0080_0000;
     /// SPSR.SPTEF, transmit buffer empty.
-    pub const sptef: u32 = 0x2000_0000;
+    const sptef: u32 = 0x2000_0000;
     /// SPSR.CENDF, communication end.
-    pub const cendf: u32 = 0x4000_0000;
+    const cendf: u32 = 0x4000_0000;
     /// SPSR.SPRF, receive buffer full.
-    pub const sprf: u32 = 0x8000_0000;
+    const sprf: u32 = 0x8000_0000;
 };
 
 /// Something on the other end of the line: one frame out, one frame back.
@@ -115,7 +115,7 @@ pub const Channel = struct {
         return self.spcr & field.spe != 0;
     }
 
-    pub fn inverting(self: *const Channel) bool {
+    fn inverting(self: *const Channel) bool {
         return self.spcr2 & field.splp != 0;
     }
 

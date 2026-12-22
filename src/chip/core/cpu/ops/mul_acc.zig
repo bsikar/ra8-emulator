@@ -16,11 +16,11 @@ const chip_root = @import("../../../root.zig");
 pub const encodings = struct {
     /// hw1 with Rn ([3:0]) masked out.
     pub const mask: u16 = 0xFFF0;
-    pub const mla_mls: u16 = 0xFB00;
+    const mla_mls: u16 = 0xFB00;
     /// hw2[7:4] picks MLA (0000) or MLS (0001).
     pub const hw2_op2: u16 = 0x00F0;
-    pub const op2_mla: u16 = 0x0000;
-    pub const op2_mls: u16 = 0x0010;
+    const op2_mla: u16 = 0x0000;
+    const op2_mls: u16 = 0x0010;
 };
 
 pub const group: op.Group = .{ .name = "mul_acc", .decode = decode };

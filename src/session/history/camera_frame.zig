@@ -25,7 +25,7 @@ pub const Error = error{ Truncated, BadValue, BadCrc };
 pub const Format = enum(u8) { yuv422 = 0, rgb565 = 1, _ };
 
 pub const Flags = struct {
-    pub const deflated: u8 = 1;
+    const deflated: u8 = 1;
     pub const known: u8 = deflated;
 };
 
@@ -37,7 +37,7 @@ pub const Meta = struct {
 };
 
 /// Frames at or under this size are stored as they are.
-pub const compress_over: usize = 1024;
+const compress_over: usize = 1024;
 
 const fixed_len: usize = 4 + 4 + 1 + 1 + 4 + 4;
 const crc_len: usize = 4;

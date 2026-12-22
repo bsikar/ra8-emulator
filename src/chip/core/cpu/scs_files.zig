@@ -114,7 +114,7 @@ pub const Scs = struct {
 /// File a word store into the SAU window and, when it moved RNR, put the
 /// selected region's pair back in RAM so the next RBAR/RLAR read gives the
 /// region RNR names rather than the last one programmed.
-pub fn bankPartition(memory: bus.Bus, unit: *sau.Sau, address: u32, bytes: []const u8) bus.Error!void {
+fn bankPartition(memory: bus.Bus, unit: *sau.Sau, address: u32, bytes: []const u8) bus.Error!void {
     if (bytes.len != 4 or address < memmap.sau.ctrl or address > memmap.sau.rlar) return;
     const word = std.mem.readInt(u32, bytes[0..4], .little);
     if (unit.observe(address, word) == .none) return;
@@ -127,7 +127,7 @@ pub fn bankPartition(memory: bus.Bus, unit: *sau.Sau, address: u32, bytes: []con
 /// four pairs RNR now selects back in RAM. A CTRL store is taken into the
 /// table by `observe`.
 /// `shift` is where the bank's copy sits above the normal window.
-pub fn bankRegion(memory: bus.Bus, unit: *mpu.Mpu, address: u32, bytes: []const u8, shift: u32) bus.Error!void {
+fn bankRegion(memory: bus.Bus, unit: *mpu.Mpu, address: u32, bytes: []const u8, shift: u32) bus.Error!void {
     if (bytes.len != 4 or address < memmap.mpu.type_ or address > memmap.mpu.mair1) return;
     const word = std.mem.readInt(u32, bytes[0..4], .little);
     if (unit.observe(address, word) != .rebank) return;
@@ -146,7 +146,7 @@ pub fn bankRegion(memory: bus.Bus, unit: *mpu.Mpu, address: u32, bytes: []const 
 
 /// File a word store to FPCCR, FPCAR or FPDSCR in the FP state and put the
 /// masked value back in RAM, so a plain RAM read agrees with the model.
-pub fn fileFp(memory: bus.Bus, state: *fp_state.State, address: u32, bytes: []const u8) bus.Error!void {
+fn fileFp(memory: bus.Bus, state: *fp_state.State, address: u32, bytes: []const u8) bus.Error!void {
     if (bytes.len != fp_scb.width) return;
     if (!fp_scb.write(state, address, std.mem.readInt(u32, bytes[0..4], .little))) return;
     try putWord(memory, address, fp_scb.read(state, address).?);
@@ -159,7 +159,7 @@ pub fn fileItm(memory: bus.Bus, port: *itm_port.Itm, address: u32, bytes: []cons
     return fileItmWatched(memory, port, null, address, bytes);
 }
 
-pub fn fileItmWatched(
+fn fileItmWatched(
     memory: bus.Bus,
     port: *itm_port.Itm,
     until: ?*Until,

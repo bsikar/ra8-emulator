@@ -63,7 +63,7 @@ pub const vbtber = struct {
 /// VBTBPCR2 fields (HUM Ch 12.2.12 p 508).
 const vbtbpcr2 = struct {
     /// VDETE at bit 4: VCC drop-detection enable.
-    pub const vdete: u8 = 0x10;
+    const vdete: u8 = 0x10;
     /// VDETLVL[2:0].
     pub const level: u8 = 0x07;
 };
@@ -71,11 +71,11 @@ const vbtbpcr2 = struct {
 /// VBTBPSR fields (HUM Ch 12.2.13 p 509).
 const vbtbpsr = struct {
     /// VBPORF at bit 0: the VBATT power-on-reset flag, write 0 to clear.
-    pub const vbporf: u8 = 0x01;
+    const vbporf: u8 = 0x01;
     /// VBPORM at bit 4: VBATT_R level monitor, read-only.
     pub const vbporm: u8 = 0x10;
     /// SWM at bit 5: battery switch monitor, read-only.
-    pub const swm: u8 = 0x20;
+    const swm: u8 = 0x20;
 };
 
 /// VBTADSR fields (HUM Ch 12.2.14 p 509).
@@ -102,7 +102,7 @@ pub const Slot = enum(u8) {
     adcr3,
 };
 
-pub const slot_count: usize = 11;
+const slot_count: usize = 11;
 
 /// How one register answers a store: the bits it keeps, the bits a zero
 /// clears, and what it holds out of reset.

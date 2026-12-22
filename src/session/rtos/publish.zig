@@ -106,7 +106,7 @@ pub fn eventOf(one: rtos_trace.Event) stream_mod.Event {
 }
 
 /// One trace event as a stream event at `virtual_ns`.
-pub fn eventAt(one: rtos_trace.Event, virtual_ns: u64) stream_mod.Event {
+fn eventAt(one: rtos_trace.Event, virtual_ns: u64) stream_mod.Event {
     return .{
         .core = if (one.core == 0) .cpu0 else .cpu1,
         .virtual_ns = virtual_ns,

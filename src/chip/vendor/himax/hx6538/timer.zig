@@ -11,7 +11,7 @@ const lanes = @import("../../../periph/lanes.zig");
 const registry = @import("../../../periph/registry.zig");
 
 pub const channel_count: usize = 9;
-pub const window_size: u32 = 0x1000;
+const window_size: u32 = 0x1000;
 
 pub const bases = [channel_count]u32{
     0x5500_A000,
@@ -29,15 +29,15 @@ pub const irqs = [channel_count]u16{ 34, 35, 36, 37, 38, 39, 47, 48, 49 };
 
 pub const ctrl_bits = struct {
     pub const enable: u32 = 1 << 0;
-    pub const irq_enable: u32 = 1 << 3;
-    pub const write_mask: u32 = 0x0F;
+    const irq_enable: u32 = 1 << 3;
+    const write_mask: u32 = 0x0F;
 };
 
 pub const regs = struct {
     pub const ctrl: u32 = 0x00;
     pub const value: u32 = 0x04;
     pub const reload: u32 = 0x08;
-    pub const int_status: u32 = 0x0C;
+    const int_status: u32 = 0x0C;
 };
 
 pub const Channel = struct {
@@ -80,7 +80,7 @@ pub const Channel = struct {
         }
     }
 
-    pub fn tickCycles(self: *Channel, cycles_in: u64) bool {
+    fn tickCycles(self: *Channel, cycles_in: u64) bool {
         if (self.ctrl & ctrl_bits.enable == 0 or cycles_in == 0) return false;
         if (self.value == 0 and self.reload == 0) return false;
         var cycles = cycles_in;

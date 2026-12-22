@@ -17,9 +17,9 @@ pub const group: op.Group = .{ .name = "mve_vpst", .decode = decode, .oracle = f
 
 pub const encodings = struct {
     /// hw1 with M (bit 6) masked out.
-    pub const vpst_hw1: u16 = 0xFE31;
+    const vpst_hw1: u16 = 0xFE31;
     /// hw2 with mask[2:0] (bits 15:13) masked out.
-    pub const vpst_hw2: u16 = 0x0F4D;
+    const vpst_hw2: u16 = 0x0F4D;
 };
 
 /// The 4-bit block mask, M:hw2[15:13].

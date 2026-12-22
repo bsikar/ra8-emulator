@@ -21,7 +21,7 @@ const Allocator = std.mem.Allocator;
 
 /// Two changed bytes this close are folded into one run: the run header
 /// would cost more than the bytes between them.
-pub const merge_gap: usize = 8;
+const merge_gap: usize = 8;
 
 /// One changed run of the image.
 pub const Run = struct { offset: u32, len: u32 };
@@ -131,7 +131,7 @@ fn coreSection(kind: file.Kind) bool {
 
 /// Whether any run lies outside a core section of `image`. Bytes outside
 /// every section (the header) count as the board's.
-pub fn touchesBoard(image: []const u8, runs: []const Run) !bool {
+fn touchesBoard(image: []const u8, runs: []const Run) !bool {
     if (runs.len == 0) return false;
     var reader = try file.Reader.open(image);
     var spans: [64]struct { lo: usize, hi: usize } = undefined;

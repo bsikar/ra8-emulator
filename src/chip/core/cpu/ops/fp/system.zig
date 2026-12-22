@@ -57,6 +57,10 @@ fn decode(instr: Instr) ?op.Exec {
     const double = !half and instr.hw2 >> 8 & 1 == 1;
     if (!fp_regs.exists(dReg(instr, double), double)) return null;
     if (!zero and !fp_regs.exists(mReg(instr, double), double)) return null;
+    return selectCompare(half, double, zero);
+}
+
+fn selectCompare(half: bool, double: bool, zero: bool) op.Exec {
     if (half) return if (zero) compareFor(fpu.format.half, true) else compareFor(fpu.format.half, false);
     if (double) return if (zero) compareFor(fpu.format.double, true) else compareFor(fpu.format.double, false);
     return if (zero) compareFor(fpu.format.single, true) else compareFor(fpu.format.single, false);
@@ -64,28 +68,29 @@ fn decode(instr: Instr) ?op.Exec {
 
 fn decodeTransfer(instr: Instr) ?op.Exec {
     const rt = instr.hw2 >> 12;
+    if (instr.hw1 == encodings.vmrs) return if (rt == 13) null else &vmrs;
+    if (instr.hw1 == encodings.vmsr) return if (rt == 13 or rt == 15) null else &vmsr;
+    if (rt >= 13) return null;
     return switch (instr.hw1) {
-        encodings.vmrs => if (rt == 13) null else &vmrs,
-        encodings.vmsr => if (rt == 13 or rt == 15) null else &vmsr,
-        encodings.vmrs_vpr => if (rt >= 13) null else &vmrsVpr,
-        encodings.vmsr_vpr => if (rt >= 13) null else &vmsrVpr,
-        encodings.vmrs_p0 => if (rt >= 13) null else &vmrsP0,
-        encodings.vmsr_p0 => if (rt >= 13) null else &vmsrP0,
-        encodings.vmrs_nzcvqc => if (rt >= 13) null else &vmrsNzcvqc,
-        encodings.vmsr_nzcvqc => if (rt >= 13) null else &vmsrNzcvqc,
-        encodings.vmrs_fpcxt_ns => if (rt >= 13) null else &vmrsFpcxtNs,
-        encodings.vmsr_fpcxt_ns => if (rt >= 13) null else &vmsrFpcxtNs,
-        encodings.vmrs_fpcxt_s => if (rt >= 13) null else &vmrsFpcxtS,
-        encodings.vmsr_fpcxt_s => if (rt >= 13) null else &vmsrFpcxtS,
+        encodings.vmrs_vpr => &vmrsVpr,
+        encodings.vmsr_vpr => &vmsrVpr,
+        encodings.vmrs_p0 => &vmrsP0,
+        encodings.vmsr_p0 => &vmsrP0,
+        encodings.vmrs_nzcvqc => &vmrsNzcvqc,
+        encodings.vmsr_nzcvqc => &vmsrNzcvqc,
+        encodings.vmrs_fpcxt_ns => &vmrsFpcxtNs,
+        encodings.vmsr_fpcxt_ns => &vmsrFpcxtNs,
+        encodings.vmrs_fpcxt_s => &vmrsFpcxtS,
+        encodings.vmsr_fpcxt_s => &vmsrFpcxtS,
         else => null,
     };
 }
 
-pub fn dReg(instr: Instr, double: bool) u5 {
+fn dReg(instr: Instr, double: bool) u5 {
     return fp_regs.index(@intCast(instr.hw2 >> 12), @intCast(instr.hw1 >> 6 & 1), double);
 }
 
-pub fn mReg(instr: Instr, double: bool) u5 {
+fn mReg(instr: Instr, double: bool) u5 {
     return fp_regs.index(@intCast(instr.hw2 & 0xF), @intCast(instr.hw2 >> 5 & 1), double);
 }
 

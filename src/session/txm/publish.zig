@@ -26,10 +26,10 @@ const txm_debug = @import("debug.zig");
 const zig_boundary = @import("../zig/boundary.zig");
 
 /// Modules a Watcher follows; a longer list is cut short.
-pub const most = 16;
+const most = 16;
 
 /// The instances on the list as last read.
-pub const Known = struct {
+const Known = struct {
     count: usize = 0,
     instances: [most]u32 = undefined,
 

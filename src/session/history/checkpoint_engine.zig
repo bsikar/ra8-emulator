@@ -29,11 +29,11 @@ const SpaceAccessor = inc_restore.SpaceAccessor;
 
 const zero_page_bytes: [page_size]u8 = @splat(0);
 
-pub const SpaceSpan = capture_types.SpaceSpan;
-pub const BlobSpan = capture_types.BlobSpan;
+const SpaceSpan = capture_types.SpaceSpan;
+const BlobSpan = capture_types.BlobSpan;
 pub const ObjectSink = capture_types.ObjectSink;
-pub const CaptureStats = capture_types.CaptureStats;
-pub const CaptureResult = capture_types.CaptureResult;
+const CaptureStats = capture_types.CaptureStats;
+const CaptureResult = capture_types.CaptureResult;
 
 const DirtyCoord = struct {
     space: manifest_mod.SpaceId,
@@ -80,7 +80,7 @@ pub const CheckpointEngine = struct {
         return held;
     }
 
-    pub fn registerManifest(self: *CheckpointEngine, manifest: *const manifest_mod.Manifest) !void {
+    fn registerManifest(self: *CheckpointEngine, manifest: *const manifest_mod.Manifest) !void {
         var last_page: ?ObjectId = null;
         for (manifest.pages) |page| {
             if (last_page) |prev| if (prev.eql(page.object)) continue;
@@ -122,33 +122,52 @@ pub const CheckpointEngine = struct {
         sink: ?ObjectSink,
         stats: *CaptureStats,
     ) !ObjectId {
-        const is_dirty = if (prev_manifest != null) dirty.isDirty(span.space, @intCast(p_idx)) else true;
-        if (!is_dirty and prev_manifest != null) {
-            if (prev_cursor.* < prev_pages.len) {
-                const cur = prev_pages[prev_cursor.*];
-                if (cur.space == span.space and cur.page_index == @as(u32, @intCast(p_idx))) {
-                    prev_cursor.* += 1;
-                    stats.pages_reused += 1;
-                    return cur.object;
-                }
-            }
-            if (findPage(prev_pages, span.space, @intCast(p_idx))) |obj| {
-                stats.pages_reused += 1;
-                return obj;
-            }
+        if (prev_manifest != null and !dirty.isDirty(span.space, @intCast(p_idx))) {
+            if (reuseCleanPage(prev_pages, prev_cursor, span.space, @intCast(p_idx), stats)) |obj| return obj;
         }
         if (prev_manifest != null) {
             try dirty_clears.append(self.allocator, .{ .space = span.space, .page_index = @intCast(p_idx) });
         }
+        return self.hashAndStorePage(span, p_idx, zero_id, sink, stats);
+    }
+
+    fn reuseCleanPage(
+        prev_pages: []const manifest_mod.PageRef,
+        prev_cursor: *usize,
+        space: manifest_mod.SpaceId,
+        page_index: u32,
+        stats: *CaptureStats,
+    ) ?ObjectId {
+        if (prev_cursor.* < prev_pages.len) {
+            const cur = prev_pages[prev_cursor.*];
+            if (cur.space == space and cur.page_index == page_index) {
+                prev_cursor.* += 1;
+                stats.pages_reused += 1;
+                return cur.object;
+            }
+        }
+        if (findPage(prev_pages, space, page_index)) |obj| {
+            stats.pages_reused += 1;
+            return obj;
+        }
+        return null;
+    }
+
+    fn hashAndStorePage(
+        self: *CheckpointEngine,
+        span: SpaceSpan,
+        p_idx: usize,
+        zero_id: ?ObjectId,
+        sink: ?ObjectSink,
+        stats: *CaptureStats,
+    ) !ObjectId {
         const start = p_idx * page_size;
         const end = @min(span.bytes.len, start + page_size);
-        if (zero_id != null and end - start == page_size) if (span.sdram_resident) |res| {
-            if (p_idx < res.capacity() and !res.isSet(p_idx)) {
-                try self.storeObject(zero_id.?, &zero_page_bytes, sink, stats);
-                stats.pages_hashed += 1;
-                return zero_id.?;
-            }
-        };
+        if (isNonResidentSdramPage(span, p_idx, end - start, zero_id)) {
+            try self.storeObject(zero_id.?, &zero_page_bytes, sink, stats);
+            stats.pages_hashed += 1;
+            return zero_id.?;
+        }
         const page_data = span.bytes[start..end];
         const id = if (zero_id != null and page_data.len == page_size and inc_restore.isZeroPage(page_data))
             zero_id.?
@@ -157,6 +176,12 @@ pub const CheckpointEngine = struct {
         try self.storeObject(id, page_data, sink, stats);
         stats.pages_hashed += 1;
         return id;
+    }
+
+    fn isNonResidentSdramPage(span: SpaceSpan, p_idx: usize, len: usize, zero_id: ?ObjectId) bool {
+        if (zero_id == null or len != page_size) return false;
+        const res = span.sdram_resident orelse return false;
+        return p_idx < res.capacity() and !res.isSet(p_idx);
     }
 
     fn collectPages(
@@ -186,48 +211,88 @@ pub const CheckpointEngine = struct {
         var prev_cursor: usize = 0;
         var out_idx: usize = 0;
         for (spaces) |span| {
-            const count = (span.bytes.len + page_size - 1) / page_size;
-            const s_idx = SpaceMap.indexOf(span.space);
-            var p_idx: usize = 0;
-            while (p_idx < count) {
-                if (prev_manifest != null and (p_idx & 63) == 0 and p_idx + 64 <= count and s_idx != null) {
-                    const w_idx = p_idx >> 6;
-                    const mask = if (w_idx < dirty.masks[s_idx.?].len) dirty.masks[s_idx.?][w_idx] else 0;
-                    if (mask == 0 and prev_cursor + 64 <= prev_pages.len and
-                        prev_pages[prev_cursor].space == span.space and
-                        prev_pages[prev_cursor].page_index == @as(u32, @intCast(p_idx)) and
-                        prev_pages[prev_cursor + 63].space == span.space and
-                        prev_pages[prev_cursor + 63].page_index == @as(u32, @intCast(p_idx + 63)))
-                    {
-                        @memcpy(page_refs[out_idx..][0..64], prev_pages[prev_cursor..][0..64]);
-                        prev_cursor += 64;
-                        out_idx += 64;
-                        stats.pages_reused += 64;
-                        p_idx += 64;
-                        continue;
-                    }
-                }
-                const obj_id = try self.resolvePage(
-                    dirty,
-                    dirty_clears,
-                    prev_manifest,
-                    prev_pages,
-                    &prev_cursor,
-                    span,
-                    p_idx,
-                    zero_id,
-                    sink,
-                    stats,
-                );
-                page_refs[out_idx] = .{ .space = span.space, .page_index = @intCast(p_idx), .object = obj_id };
-                out_idx += 1;
-                p_idx += 1;
-            }
+            try self.collectSpanPages(
+                dirty,
+                dirty_clears,
+                prev_manifest,
+                prev_pages,
+                &prev_cursor,
+                span,
+                zero_id,
+                sink,
+                stats,
+                page_refs,
+                &out_idx,
+            );
         }
         if (!ordered and !std.sort.isSorted(manifest_mod.PageRef, page_refs, {}, pageLessThan)) {
             std.mem.sort(manifest_mod.PageRef, page_refs, {}, pageLessThan);
         }
         return page_refs;
+    }
+
+    fn collectSpanPages(
+        self: *CheckpointEngine,
+        dirty: *const DirtyPages,
+        dirty_clears: *std.ArrayList(DirtyCoord),
+        prev_manifest: ?*const manifest_mod.Manifest,
+        prev_pages: []const manifest_mod.PageRef,
+        prev_cursor: *usize,
+        span: SpaceSpan,
+        zero_id: ?ObjectId,
+        sink: ?ObjectSink,
+        stats: *CaptureStats,
+        page_refs: []manifest_mod.PageRef,
+        out_idx: *usize,
+    ) !void {
+        const count = (span.bytes.len + page_size - 1) / page_size;
+        const s_idx = SpaceMap.indexOf(span.space);
+        var p_idx: usize = 0;
+        while (p_idx < count) {
+            if (canReuseCleanWord64(dirty, prev_manifest, prev_pages, prev_cursor.*, span.space, s_idx, p_idx, count)) {
+                @memcpy(page_refs[out_idx.*..][0..64], prev_pages[prev_cursor.*..][0..64]);
+                prev_cursor.* += 64;
+                out_idx.* += 64;
+                stats.pages_reused += 64;
+                p_idx += 64;
+                continue;
+            }
+            const obj_id = try self.resolvePage(
+                dirty,
+                dirty_clears,
+                prev_manifest,
+                prev_pages,
+                prev_cursor,
+                span,
+                p_idx,
+                zero_id,
+                sink,
+                stats,
+            );
+            page_refs[out_idx.*] = .{ .space = span.space, .page_index = @intCast(p_idx), .object = obj_id };
+            out_idx.* += 1;
+            p_idx += 1;
+        }
+    }
+
+    fn canReuseCleanWord64(
+        dirty: *const DirtyPages,
+        prev_manifest: ?*const manifest_mod.Manifest,
+        prev_pages: []const manifest_mod.PageRef,
+        prev_cursor: usize,
+        space: manifest_mod.SpaceId,
+        s_idx: ?usize,
+        p_idx: usize,
+        count: usize,
+    ) bool {
+        if (prev_manifest == null or (p_idx & 63) != 0 or p_idx + 64 > count or s_idx == null) return false;
+        const w_idx = p_idx >> 6;
+        const mask = if (w_idx < dirty.masks[s_idx.?].len) dirty.masks[s_idx.?][w_idx] else 0;
+        if (mask != 0 or prev_cursor + 64 > prev_pages.len) return false;
+        return prev_pages[prev_cursor].space == space and
+            prev_pages[prev_cursor].page_index == @as(u32, @intCast(p_idx)) and
+            prev_pages[prev_cursor + 63].space == space and
+            prev_pages[prev_cursor + 63].page_index == @as(u32, @intCast(p_idx + 63));
     }
 
     fn collectBlobs(
@@ -374,7 +439,7 @@ pub const CheckpointEngine = struct {
     }
 };
 
-pub const findPage = manifest_lookup.findPage;
+const findPage = manifest_lookup.findPage;
 
 fn pageLessThan(_: void, a: manifest_mod.PageRef, b: manifest_mod.PageRef) bool {
     const sa = @backingInt(a.space);

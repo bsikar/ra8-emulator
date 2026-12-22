@@ -64,7 +64,7 @@ fn writeQWords(cpu: *Cpu, q: u3, vec: @Vector(4, u32)) void {
 }
 
 /// Vectorized 4x32-bit `VADD.I32 Qd, Qn, Qm`.
-pub fn execVaddI32(cpu: *Cpu, instr: Instr) bool {
+fn execVaddI32(cpu: *Cpu, instr: Instr) bool {
     const r = mve_int.regs(instr);
     const a = readQWords(cpu, r[1]);
     const b = readQWords(cpu, r[2]);
@@ -73,7 +73,7 @@ pub fn execVaddI32(cpu: *Cpu, instr: Instr) bool {
 }
 
 /// Vectorized SIMD dot-product kernel for `VMLADAV{A}{X}` and `VMLSDAV{A}{X}`.
-pub fn execVmladav(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
+fn execVmladav(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
     const f = mve_reduce.fieldsOf(instr) orelse return false;
     if (f.kind != .mladav) return false;
     const va: [4]u32 = readQWords(cpu, f.qn);
@@ -84,7 +84,7 @@ pub fn execVmladav(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
     return true;
 }
 
-pub fn mladavSimd(
+fn mladavSimd(
     va: [4]u32,
     vb: [4]u32,
     size: Size,
@@ -159,7 +159,7 @@ fn mladavWords(va: [4]u32, vb: [4]u32, unsigned: bool, exchange: bool, subtract:
 }
 
 /// Vectorized saturating/rounding register shift kernel (`VQRSHL`/`VQSHL`/`VRSHL`/`VSHL`).
-pub fn execVqrshl(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
+fn execVqrshl(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
     const is_scalar = mve_shift.isScalar(instr);
     const size_bits = if (is_scalar) (instr.hw1 >> 2) & 3 else (instr.hw1 >> 4) & 3;
     const size: Size = switch (size_bits) {
@@ -199,7 +199,7 @@ pub fn execVqrshl(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
 }
 
 /// Gather-pack kernel for `VLDRB`/`VLDRH`/`VLDRW [Rn, Qm{, uxtw #n}]`.
-pub fn execGatherPack(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
+fn execGatherPack(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
     const f = mve_gather.formOf(instr) orelse return false;
     if (f.store) return false;
     const rn: u4 = @intCast(instr.hw1 & 0xF);
@@ -246,7 +246,7 @@ fn readLane(cpu: *Cpu, addr: u32, size: Size) ?u32 {
 }
 
 /// Slow-path contiguous `VLDRW.32` / `VSTRW.32` through `cpu.bus`.
-pub fn execContig(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr, is_store: bool) bool {
+fn execContig(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr, is_store: bool) bool {
     const rn: u4 = @intCast(instr.hw1 & 0xF);
     const f = mve_vldr.form(instr, ctx.regs[rn]) orelse return false;
     const p = mve.contiguous.plan(f);

@@ -38,7 +38,7 @@ pub const FileCoverage = struct {
     }
 };
 
-pub const Totals = struct {
+const Totals = struct {
     files: u32 = 0,
     functions_found: u32 = 0,
     functions_hit: u32 = 0,
@@ -97,7 +97,7 @@ pub fn build(
     return buildWithResolver(allocator, .{ .context = &dummy, .resolveFn = resolveNone }, snap, mcdc_summary);
 }
 
-pub fn buildWithResolver(
+fn buildWithResolver(
     allocator: std.mem.Allocator,
     resolver: Resolver,
     snap: cpu_coverage.recorder.Snapshot,

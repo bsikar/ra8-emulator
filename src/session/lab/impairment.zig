@@ -5,7 +5,7 @@
 //! exact bit offset) with reproducible seeded PRNG delivery scheduling.
 const std = @import("std");
 
-pub const max_payload_bytes: usize = 2048;
+const max_payload_bytes: usize = 2048;
 
 pub const Profile = struct {
     base_latency_ns: u64 = 0,
@@ -45,7 +45,7 @@ pub const QueuedPacket = struct {
     }
 };
 
-pub const SubmitOutcome = enum { queued, dropped };
+const SubmitOutcome = enum { queued, dropped };
 
 pub const Queue = struct {
     profile: Profile = .{},

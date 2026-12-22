@@ -13,8 +13,8 @@ const sau_attr = @import("../../../periph/sau/attribution.zig");
 const chip_root = @import("../../../root.zig");
 
 pub const alias_bit: u32 = 1 << 28;
-pub const ext_base: u32 = 0x6000_0000;
-pub const exempt_base: u32 = 0xE000_0000;
+const ext_base: u32 = 0x6000_0000;
+const exempt_base: u32 = 0xE000_0000;
 
 pub fn answer(address: u32) sau_attr.Idau {
     if (address >= exempt_base) return .{ .state = .non_secure, .exempt = true, .region = 7 };

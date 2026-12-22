@@ -39,26 +39,26 @@ pub const off = struct {
 /// Field positions the driver writes through.
 pub const field = struct {
     /// VLATCH.VEN: commit the shadows.
-    pub const ven: u32 = 0x1;
+    const ven: u32 = 0x1;
     /// OUT_SET.FORMAT [13:12].
     pub const format_shift: u5 = 12;
     pub const format_mask: u32 = 0x3;
     /// PDTHA.SEL [9:8] and PDTHA.FORM [17:16].
-    pub const dither_shift: u5 = 8;
+    const dither_shift: u5 = 8;
     pub const dither_mask: u32 = 0x3;
     pub const dither_format_shift: u5 = 16;
     /// PDTHA pattern cells PA/PB/PC/PD, two bits each from bit 0.
-    pub const pattern_mask: u32 = 0x3;
-    pub const pattern_step: u5 = 2;
+    const pattern_mask: u32 = 0x3;
+    const pattern_step: u5 = 2;
     /// GAMSW.GAMON.
-    pub const gamon: u32 = 0x1;
+    const gamon: u32 = 0x1;
     /// One channel's brightness offset or contrast gain.
-    pub const channel_mask: u32 = 0x3FF;
+    const channel_mask: u32 = 0x3FF;
     pub const green_shift: u5 = 16;
-    pub const blue_shift: u5 = 8;
+    const blue_shift: u5 = 8;
     /// The driver's identity settings: mid-scale offset, unity gain.
-    pub const bright_mid: u32 = 512;
-    pub const contrast_unity: u32 = 128;
+    const bright_mid: u32 = 512;
+    const contrast_unity: u32 = 128;
 };
 
 /// OUT_SET.FORMAT: how wide the panel bus is.
@@ -78,7 +78,7 @@ pub const Format = enum(u2) {
     }
 
     /// Whether any bit is dropped on the way out.
-    pub fn narrows(self: Format) bool {
+    fn narrows(self: Format) bool {
         for (self.depth()) |bits| {
             if (bits < 8) return true;
         }
@@ -95,7 +95,7 @@ const Dither = enum(u2) {
 };
 
 /// The four shadowed registers, as the stage reads them.
-pub const Shadow = struct {
+const Shadow = struct {
     set: u32 = 0,
     bright1: u32 = field.bright_mid,
     bright2: u32 = field.bright_mid << field.green_shift | field.bright_mid,
@@ -118,7 +118,7 @@ pub const Shadow = struct {
     }
 
     /// BRIGHT offsets, red green blue, signed around mid-scale.
-    pub fn brightness(self: Shadow) [3]i32 {
+    fn brightness(self: Shadow) [3]i32 {
         const mid: i32 = @intCast(field.bright_mid);
         return .{
             @as(i32, @intCast(self.bright2 & field.channel_mask)) - mid,
@@ -128,7 +128,7 @@ pub const Shadow = struct {
     }
 
     /// CONTRAST gains, red green blue, in 1/128 units.
-    pub fn contrasts(self: Shadow) [3]u32 {
+    fn contrasts(self: Shadow) [3]u32 {
         return .{
             self.contrast & 0xFF,
             self.contrast >> field.green_shift & 0xFF,

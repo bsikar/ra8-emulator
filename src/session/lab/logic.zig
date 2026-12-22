@@ -5,10 +5,10 @@
 //! export, and the `lab_logic_snapshot` (`0x01AD`) RPC handler.
 const std = @import("std");
 
-pub const max_channels: usize = 64;
+const max_channels: usize = 64;
 pub const schema_version: u32 = 1;
 
-pub const BusKind = enum(u8) {
+const BusKind = enum(u8) {
     gpio = 0,
     spi = 1,
     i2c = 2,
@@ -43,13 +43,13 @@ pub const Channel = struct {
     }
 };
 
-pub const Transition = struct {
+const Transition = struct {
     timestamp_ns: u64,
     channel_id: u16,
     value: u32,
 };
 
-pub const SnapshotStats = struct {
+const SnapshotStats = struct {
     total_events: u64,
     returned_events: u32,
     truncated: bool,
@@ -167,7 +167,7 @@ pub const LogicRecorder = struct {
     }
 
     /// Record an 8-bit SPI Mode-0 transfer on `(sck, sdo, sdi, cs)` channels.
-    pub fn recordSpiByte(
+    fn recordSpiByte(
         self: *LogicRecorder,
         allocator: std.mem.Allocator,
         start_ns: u64,
@@ -191,7 +191,7 @@ pub const LogicRecorder = struct {
     }
 
     /// Record one I2C byte + ACK bit on `(scl, sda)`.
-    pub fn recordI2cByte(
+    fn recordI2cByte(
         self: *LogicRecorder,
         allocator: std.mem.Allocator,
         start_ns: u64,
@@ -213,7 +213,7 @@ pub const LogicRecorder = struct {
     }
 
     /// Record a GLCDC sync pulse (VSYNC, HSYNC, DE).
-    pub fn recordGlcdcSync(
+    fn recordGlcdcSync(
         self: *LogicRecorder,
         allocator: std.mem.Allocator,
         timestamp_ns: u64,

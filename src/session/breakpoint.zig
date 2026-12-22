@@ -43,10 +43,10 @@ pub const limits = struct {
     /// was meant, so it is cleared on both sides of the comparison.
     pub const thumb_bit: u32 = 1;
     /// Which arrival a break with no count given stops on.
-    pub const first_arrival: u32 = 1;
+    const first_arrival: u32 = 1;
     /// What a run with no break asks to run until: an address no image
     /// reaches, so the emulator stops on the instruction count alone.
-    pub const unreachable_address: u64 = 0xFFFF_FFFF;
+    const unreachable_address: u64 = 0xFFFF_FFFF;
 };
 
 pub const Break = struct {

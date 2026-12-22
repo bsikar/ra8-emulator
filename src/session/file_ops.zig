@@ -5,7 +5,7 @@ const std = @import("std");
 
 pub const WriteStreamFn = *const fn (context: *anyopaque, writer: *std.Io.Writer) anyerror!void;
 
-pub const ReadFn = *const fn (
+const ReadFn = *const fn (
     context: ?*anyopaque,
     io: std.Io,
     path: []const u8,
@@ -13,7 +13,7 @@ pub const ReadFn = *const fn (
     max_bytes: usize,
 ) anyerror![]u8;
 
-pub const WriteFn = *const fn (
+const WriteFn = *const fn (
     context: ?*anyopaque,
     io: std.Io,
     path: []const u8,
@@ -21,7 +21,7 @@ pub const WriteFn = *const fn (
     write_stream: WriteStreamFn,
 ) anyerror!void;
 
-pub const SaveStateFn = *const fn (
+const SaveStateFn = *const fn (
     context: ?*anyopaque,
     io: std.Io,
     dir: ?[]const u8,
@@ -30,7 +30,7 @@ pub const SaveStateFn = *const fn (
     write_stream: WriteStreamFn,
 ) anyerror!void;
 
-pub const RestoreStateFn = *const fn (
+const RestoreStateFn = *const fn (
     context: ?*anyopaque,
     io: std.Io,
     allocator: std.mem.Allocator,

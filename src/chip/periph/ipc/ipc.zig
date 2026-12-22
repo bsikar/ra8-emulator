@@ -33,7 +33,7 @@ pub const ch0_offset: u32 = 0xC0;
 pub const ch_stride: u32 = 0x20;
 pub const ch_count: usize = 4;
 /// Channels below this are IPC0 (CPU1 -> CPU0); the rest are IPC1.
-pub const unit_split: usize = 2;
+const unit_split: usize = 2;
 /// Four stages, the depth the hardware manual fixes.
 pub const fifo_depth: usize = 4;
 
@@ -48,23 +48,23 @@ pub const field = struct {
     /// STA and CLR: the eight maskable IRQ lines.
     pub const irq: u32 = 0x0000_00FF;
     /// STA.RDY, the receive FIFO holding something.
-    pub const rdy: u32 = 0x0001_0000;
+    const rdy: u32 = 0x0001_0000;
     /// STA.FULL, all four stages taken.
     pub const full: u32 = 0x0002_0000;
     /// STA.RERR, a read that found the FIFO empty.
-    pub const rerr: u32 = 0x0100_0000;
+    const rerr: u32 = 0x0100_0000;
     /// STA.FERR, a write that found the FIFO full.
-    pub const ferr: u32 = 0x0200_0000;
+    const ferr: u32 = 0x0200_0000;
     /// CLR.RST, empty the FIFO.
     pub const rst: u32 = 0x0001_0000;
     /// CLR.RCLR and CLR.FCLR, drop the sticky error latches.
-    pub const rclr: u32 = 0x0100_0000;
-    pub const fclr: u32 = 0x0200_0000;
+    const rclr: u32 = 0x0100_0000;
+    const fclr: u32 = 0x0200_0000;
 };
 
 /// The receive events the two units raise on their own side.
 pub const event = struct {
-    pub const ipc0_irq: u16 = 0x05B;
+    const ipc0_irq: u16 = 0x05B;
     pub const ipc1_irq: u16 = 0x05C;
 };
 

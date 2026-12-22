@@ -91,16 +91,20 @@ fn candidateSectors(a: nor_snap.Staged, b: ?nor_snap.Staged, mask: memory.Mask, 
     if (mask.a) |img| collectImageSectors(img, a.capacity, &list, buf);
     if (mask.b) |img| collectImageSectors(img, a.capacity, &list, buf);
     if (list.items.len == buf.len and (mask.a != null or mask.b != null)) return null;
-    std.mem.sort(u32, list.items, {}, std.sort.asc(u32));
+    return dedupValidSectors(list.items, a.capacity / sector_len);
+}
+
+fn dedupValidSectors(items: []u32, limit: u32) []const u32 {
+    std.mem.sort(u32, items, {}, std.sort.asc(u32));
     var out: usize = 0;
-    for (list.items) |sec| {
-        if (sec >= a.capacity / sector_len) continue;
-        if (out == 0 or list.items[out - 1] != sec) {
-            list.items[out] = sec;
+    for (items) |sec| {
+        if (sec >= limit) continue;
+        if (out == 0 or items[out - 1] != sec) {
+            items[out] = sec;
             out += 1;
         }
     }
-    return list.items[0..out];
+    return items[0..out];
 }
 
 fn hashSector(hasher: *std.crypto.hash.Blake3, parsed: Parsed, mask: memory.Mask, sec: u32) void {

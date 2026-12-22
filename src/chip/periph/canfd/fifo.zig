@@ -35,7 +35,7 @@ pub const ptr = struct {
     /// PTR is the second word of a frame window.
     pub const word: usize = 1;
     pub const dlc_shift: u5 = 28;
-    pub const dlc_mask: u32 = 0xF;
+    const dlc_mask: u32 = 0xF;
 };
 
 /// One frame, held as the words the window reads back so nothing is lost
@@ -47,7 +47,7 @@ pub const Frame = struct {
         return self.words[0] & id_mask.extended;
     }
 
-    pub fn dlc(self: *const Frame) u32 {
+    fn dlc(self: *const Frame) u32 {
         return (self.words[ptr.word] >> ptr.dlc_shift) & ptr.dlc_mask;
     }
 };

@@ -27,7 +27,7 @@ const store_memory = @import("../test_store_memory.zig");
 
 pub const page: u32 = 0x1000;
 
-pub const Subwindow = struct {
+const Subwindow = struct {
     base: u32,
     size: u32,
 
@@ -54,12 +54,12 @@ pub const subwindows = [_]Subwindow{
 };
 
 /// Full Extra-MRAM option-setting region (HUM Ch 5 Figure 5.2, 128 KiB).
-pub const extra_mram = struct {
+const extra_mram = struct {
     pub const base: u32 = 0x02E0_0000;
     pub const size: u32 = 0x0002_0000;
     pub const end: u32 = base + size;
     pub const ns_base: u32 = base + cells.window.ns_offset;
-    pub const ns_end: u32 = ns_base + size;
+    const ns_end: u32 = ns_base + size;
 };
 
 const max_subwindow_size: usize = 0x100;
@@ -108,7 +108,7 @@ pub fn overlapsExtraMram(base: u32, len: usize) bool {
 
 /// Whether `[address, address + len)` lies wholly inside one HUM Table 59.15
 /// mapped Extra-MRAM sub-window (or the Non-Secure PBPS alias).
-pub fn coversMapped(address: u32, len: usize) bool {
+fn coversMapped(address: u32, len: usize) bool {
     if (len == 0) return false;
     const stop = @as(u64, address) + len;
     if (address >= cells.window.ns_pbps_lo and stop <= @as(u64, cells.window.ns_pbps_last) + 1) {

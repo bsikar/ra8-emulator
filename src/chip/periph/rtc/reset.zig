@@ -47,12 +47,12 @@ const off_rcr2: u32 = 0x24;
 pub const mask = struct {
     pub const start: u8 = 0x01;
     pub const reset: u8 = 0x02;
-    pub const adj30: u8 = 0x04;
-    pub const rtcoe: u8 = 0x08;
-    pub const aadje: u8 = 0x10;
-    pub const aadjp: u8 = 0x20;
-    pub const hr24: u8 = 0x40;
-    pub const cntmd: u8 = 0x80;
+    const adj30: u8 = 0x04;
+    const rtcoe: u8 = 0x08;
+    const aadje: u8 = 0x10;
+    const aadjp: u8 = 0x20;
+    const hr24: u8 = 0x40;
+    const cntmd: u8 = 0x80;
 };
 
 /// What the counters count in. CNTMD picks it, and the driver confirms the

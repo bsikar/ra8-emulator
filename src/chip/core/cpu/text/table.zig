@@ -119,8 +119,8 @@ const Text = @import("text.zig").Text;
 
 const chip_root = @import("../../../root.zig");
 
-pub const Print = *const fn (instr: Instr, out: *Text) void;
-pub const PredicatedPrint = *const fn (instr: Instr, out: *Text, suffix: []const u8) void;
+const Print = *const fn (instr: Instr, out: *Text) void;
+const PredicatedPrint = *const fn (instr: Instr, out: *Text, suffix: []const u8) void;
 
 pub const Entry = struct {
     group: []const u8,

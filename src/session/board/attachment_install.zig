@@ -27,15 +27,7 @@ pub fn commit(
         const old: ?nodes.Node = if (donors[id]) |old_id| previous.nodes[old_id] else null;
         retainWiring(node, old, board);
     }
-    if (board.pins.observer) |observer| {
-        for (previous.nodes[0..previous.count]) |node| {
-            if (node.kind != .part or node.kind.part != .c6 or codec.context(node.device) != observer.context) continue;
-            if (c.esp_hosted.snapshot.observerMatches(
-                codec.cast(c.esp_hosted.C6, observer.context),
-                &board.pins,
-            )) board.pins.observer = null;
-        }
-    }
+    clearReplacedObserver(previous, board);
     if (binding) |held| {
         ownership.destroyStartup(board, held.plugs);
         held.plugs.deinit();
@@ -49,6 +41,18 @@ pub fn commit(
         board.asks.arena = held.arena.allocator();
     } else arena.deinit();
     installTopology(next, top, board);
+}
+
+fn clearReplacedObserver(previous: *graph.Graph, board: *Board) void {
+    const observer = board.pins.observer orelse return;
+    for (previous.nodes[0..previous.count]) |node| {
+        if (node.kind != .part or node.kind.part != .c6) continue;
+        if (codec.context(node.device) != observer.context) continue;
+        if (c.esp_hosted.snapshot.observerMatches(
+            codec.cast(c.esp_hosted.C6, observer.context),
+            &board.pins,
+        )) board.pins.observer = null;
+    }
 }
 
 /// Reserve indexed runtime bindings, then all same-role donors, before any
@@ -156,29 +160,15 @@ fn installOwners(next: *graph.Graph, top: *const Topology, held: Binding) void {
         held.plugs.fitted[held.plugs.fitted_count] = .{ .name = codec.name(fit.tag), .at = fit.at };
         held.plugs.fitted_count += 1;
     }
-    for (top.panels, 0..) |entry, index| {
-        held.plugs.panels[index] = if (entry) |id| codec.cast(
-            c.eink.Panel,
-            codec.context(next.nodes[id].device),
-        ) else null;
-    }
-    for (next.wrapped, 0..) |entry, index| {
-        held.faults.wrapped[index] = if (entry) |id| codec.cast(
-            c.fault.I2c,
-            codec.context(next.nodes[id].device),
-        ) else null;
-    }
-    for (next.spi_held, 0..) |entry, index| {
-        held.faults.spi_parts.held[index] = if (entry) |id| codec.cast(
-            c.fault.lines.Spi,
-            codec.context(next.nodes[id].device),
-        ) else null;
-    }
-    for (next.uart_held, 0..) |entry, index| {
-        held.faults.uart_parts.held[index] = if (entry) |id| codec.cast(
-            c.fault.lines.Uart,
-            codec.context(next.nodes[id].device),
-        ) else null;
+    bindOptionalCast(c.eink.Panel, next, &top.panels, &held.plugs.panels);
+    bindOptionalCast(c.fault.I2c, next, &next.wrapped, &held.faults.wrapped);
+    bindOptionalCast(c.fault.lines.Spi, next, &next.spi_held, &held.faults.spi_parts.held);
+    bindOptionalCast(c.fault.lines.Uart, next, &next.uart_held, &held.faults.uart_parts.held);
+}
+
+fn bindOptionalCast(comptime T: type, next: *graph.Graph, src: anytype, dst: anytype) void {
+    for (src, 0..) |entry, index| {
+        dst[index] = if (entry) |id| codec.cast(T, codec.context(next.nodes[id].device)) else null;
     }
 }
 
@@ -191,27 +181,33 @@ fn instanceOf(node: nodes.Node) c.catalog.Instance {
 }
 
 fn installTopology(next: *graph.Graph, top: *const Topology, board: *Board) void {
+    installBusChannels(next, top, board);
+    installGpioAndAsks(next, top, board);
+    rebindC6Nodes(next, top, board);
+}
+
+fn installBusChannels(next: *graph.Graph, top: *const Topology, board: *Board) void {
     const registries = [_]*@TypeOf(board.wire.controller.devices){
         &board.wire.controller.devices,
         &board.wire.touchline.devices,
     };
-    for (registries, 0..) |registry, line| for (&registry.devices, top.i2c[line]) |*slot, entry| {
-        slot.* = if (entry) |ref| next.nodes[ref.id].device.i2c else null;
-    };
+    for (registries, 0..) |registry, line| {
+        for (&registry.devices, top.i2c[line]) |*slot, entry| {
+            slot.* = if (entry) |ref| next.nodes[ref.id].device.i2c else null;
+        }
+    }
     for (&board.spi.channels, top.spi) |*unit, entry| {
-        unit.device = if (entry) |ref|
-            next.nodes[ref.id].device.spi
-        else
-            null;
+        unit.device = if (entry) |ref| next.nodes[ref.id].device.spi else null;
     }
     for (&board.serial.channels, top.uart) |*unit, entry| {
-        unit.device = if (entry) |ref|
-            next.nodes[ref.id].device.uart
-        else
-            null;
+        unit.device = if (entry) |ref| next.nodes[ref.id].device.uart else null;
     }
+}
+
+fn installGpioAndAsks(next: *graph.Graph, top: *const Topology, board: *Board) void {
     board.pins.wired.count = 0;
-    for (top.gpio) |entry| if (entry) |ref| {
+    for (top.gpio) |entry| {
+        const ref = entry orelse continue;
         const index = board.pins.wired.count;
         board.pins.wired.slots[index] = .{
             .port = ref.at.gpio.port,
@@ -219,7 +215,7 @@ fn installTopology(next: *graph.Graph, top: *const Topology, board: *Board) void
             .device = next.nodes[ref.id].device.gpio,
         };
         board.pins.wired.count += 1;
-    };
+    }
     board.asks.count = top.ask_count;
     for (top.asks[0..top.ask_count], 0..) |ask, index| {
         board.asks.asked[index] = .{
@@ -233,11 +229,16 @@ fn installTopology(next: *graph.Graph, top: *const Topology, board: *Board) void
         c.eink.Panel,
         codec.context(next.nodes[id].device),
     ) else null;
+}
+
+fn rebindC6Nodes(next: *graph.Graph, top: *const Topology, board: *Board) void {
     for (next.nodes[0..next.count], 0..) |node, id| {
-        if (!(node.kind == .part and
-            node.kind.part == .c6 or
-            node.kind == .builtin and
-                node.kind.builtin == .c6)) continue;
+        const is_c6 = switch (node.kind) {
+            .part => |p| p == .c6,
+            .builtin => |b| b == .c6,
+            else => false,
+        };
+        if (!is_c6) continue;
         c.esp_hosted.snapshot.rebindPins(
             codec.cast(c.esp_hosted.C6, codec.context(node.device)),
             &board.pins,

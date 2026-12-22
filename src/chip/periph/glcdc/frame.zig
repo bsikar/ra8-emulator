@@ -41,10 +41,10 @@ pub const max_dimension: u32 = 4096;
 pub const field = struct {
     /// FLMRD.RENB, bit 0: this layer fetches from its framebuffer.
     pub const renb: u32 = 0x1;
-    pub const stride_shift: u5 = 16;
-    pub const stride_mask: u32 = 0xFFFF;
-    pub const lnnum_shift: u5 = 16;
-    pub const lnnum_mask: u32 = 0x7FF;
+    const stride_shift: u5 = 16;
+    const stride_mask: u32 = 0xFFFF;
+    const lnnum_shift: u5 = 16;
+    const lnnum_mask: u32 = 0x7FF;
     pub const format_shift: u5 = 28;
     pub const format_mask: u32 = 0x7;
 };

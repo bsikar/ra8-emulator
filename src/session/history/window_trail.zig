@@ -26,7 +26,7 @@ pub const RegDiff = slot_mod.RegDiff;
 pub const ArchState = slot_mod.ArchState;
 
 pub const ByteSwapRecord = payload_mod.ByteSwapRecord;
-pub const SlotPayload = payload_mod.SlotPayload;
+const SlotPayload = payload_mod.SlotPayload;
 
 pub const WindowTrail = struct {
     allocator: Allocator,
@@ -134,7 +134,7 @@ pub const WindowTrail = struct {
         };
     }
 
-    pub fn endSlot(self: *WindowTrail, post: *const ArchState, kind: SlotKind) !void {
+    fn endSlot(self: *WindowTrail, post: *const ArchState, kind: SlotKind) !void {
         return self.endSlotWithMicro(post, kind, &.{});
     }
 
@@ -255,25 +255,7 @@ pub const WindowTrail = struct {
         const payload = self.slotAt(self.cursor);
 
         if (payload.slot.kind == .complex) {
-            const re_exec = re_exec_fn orelse return error.RequiresReExecution;
-            if (@TypeOf(board) == @TypeOf(null)) return error.RequiresReExecution;
-            const b = if (@typeInfo(@TypeOf(board)) == .optional)
-                (board orelse return error.RequiresReExecution)
-            else
-                board;
-            _ = b;
-            try re_exec();
-            const target = if (peer) |p| (if (payload.slot.core == .cpu0) cpu else p) else cpu;
-            const post_arch = ArchState.capture(target);
-            try digest_mod.verifyRedoDigest(
-                payload.slot.post_digest,
-                &post_arch,
-                payload.micro_bytes,
-                payload.slot.position,
-                payload.slot.core,
-                null,
-            );
-            self.cursor += 1;
+            try self.redoComplexSlot(payload, cpu, peer, board, re_exec_fn);
             return true;
         }
 
@@ -291,6 +273,31 @@ pub const WindowTrail = struct {
         arch.restore(target);
         self.cursor += 1;
         return true;
+    }
+
+    fn redoComplexSlot(
+        self: *WindowTrail,
+        payload: anytype,
+        cpu: *cpu_mod.Cpu,
+        peer: ?*cpu_mod.Cpu,
+        board: anytype,
+        re_exec_fn: ?*const fn () anyerror!void,
+    ) !void {
+        const re_exec = re_exec_fn orelse return error.RequiresReExecution;
+        if (@TypeOf(board) == @TypeOf(null)) return error.RequiresReExecution;
+        if (@typeInfo(@TypeOf(board)) == .optional and board == null) return error.RequiresReExecution;
+        try re_exec();
+        const target = if (peer) |p| (if (payload.slot.core == .cpu0) cpu else p) else cpu;
+        const post_arch = ArchState.capture(target);
+        try digest_mod.verifyRedoDigest(
+            payload.slot.post_digest,
+            &post_arch,
+            payload.micro_bytes,
+            payload.slot.position,
+            payload.slot.core,
+            null,
+        );
+        self.cursor += 1;
     }
 
     pub fn slotAt(self: *WindowTrail, idx: usize) *SlotPayload {
@@ -344,15 +351,20 @@ pub const WindowTrail = struct {
 
     pub fn pureReadFrom(store: *store_mod.Store, address: u32, into: []u8) !void {
         if (into.len == 0) return;
-        if (store.port) |*port| if (port.geometry.locate(address, into.len)) |hit| {
-            switch (hit.kind) {
-                .ospi => if (!port.flash.read(hit.offset, into)) return error.Unmapped,
-                .sdram => @memcpy(into, port.sdram[hit.offset..][0..into.len]),
-            }
-            return;
-        };
+        if (store.port) |*port| {
+            if (try pureReadPort(port, address, into)) return;
+        }
         const loc = store.locate(address, into.len) orelse return error.Unmapped;
         @memcpy(into, loc.bytes);
+    }
+
+    fn pureReadPort(port: anytype, address: u32, into: []u8) !bool {
+        const hit = port.geometry.locate(address, into.len) orelse return false;
+        switch (hit.kind) {
+            .ospi => if (!port.flash.read(hit.offset, into)) return error.Unmapped,
+            .sdram => @memcpy(into, port.sdram[hit.offset..][0..into.len]),
+        }
+        return true;
     }
 
     pub fn truncateFuture(self: *WindowTrail) void {

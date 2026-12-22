@@ -27,7 +27,7 @@ const symbols = @import("symbols.zig");
 /// The section header fields this table reads.
 pub const header = struct {
     /// SHT_NOBITS: the section takes memory but no file bytes.
-    pub const nobits: u32 = 8;
+    const nobits: u32 = 8;
     /// SHF_WRITE.
     pub const write: u32 = 0x1;
     /// SHF_ALLOC: the section occupies target memory.

@@ -23,7 +23,7 @@ pub const Error = error{ NoCheckpoint, ScanFault, Stalled, TooManyArrivals };
 
 /// The most arrivals one scan keeps; a marker on a hot address past this
 /// is refused rather than indexed in part.
-pub const max_arrivals: usize = 1 << 20;
+const max_arrivals: usize = 1 << 20;
 
 /// Replays the recorded history and appends the position of every arrival
 /// at `address`, in order. A cursor that never ran has nothing recorded to
@@ -88,23 +88,29 @@ fn walk(
     while (line.inPast(session)) {
         const before = line.currentPosition(session);
         const ended = try session.run(core, .cont);
-        switch (ended) {
-            .count => {},
-            .core => return Error.ScanFault,
-            .stop => |stop| switch (stop) {
-                .breakpoint => |hit| if (hit == id) {
-                    const order = session.comparePositions(
-                        line.currentPosition(session),
-                        router.recordedEnd(),
-                    ) catch .gt;
-                    if (order != .gt) try note(session, allocator, out);
-                },
-                else => {},
-            },
-        }
+        try handleScanEnded(session, router, id, ended, allocator, out);
         const moved = position_mod.compare(before, line.currentPosition(session)) catch .lt;
         stalled = if (moved == .eq) stalled + 1 else 0;
         if (stalled > 2) return Error.Stalled;
+    }
+}
+
+fn handleScanEnded(
+    session: *api.Session,
+    router: anytype,
+    id: api.BreakId,
+    ended: api.Ended,
+    allocator: std.mem.Allocator,
+    out: *std.ArrayListUnmanaged(Position),
+) !void {
+    switch (ended) {
+        .count => {},
+        .core => return Error.ScanFault,
+        .stop => |stop| {
+            if (stop != .breakpoint or stop.breakpoint != id) return;
+            const order = session.comparePositions(line.currentPosition(session), router.recordedEnd()) catch .gt;
+            if (order != .gt) try note(session, allocator, out);
+        },
     }
 }
 

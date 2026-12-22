@@ -36,7 +36,7 @@ pub const reg = flags.reg;
 
 /// Bytes a device may stage for one read. dev's own bound, and more than any
 /// modelled part has to say.
-pub const stage_bytes: usize = 64;
+const stage_bytes: usize = 64;
 
 pub const I3c = struct {
     shadow: [flags.reg.words]u32 = @splat(0),

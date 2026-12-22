@@ -136,7 +136,7 @@ fn clampToNextItem(self: *Session) void {
     if (self.live.budget > dist) self.live.budget = dist;
 }
 
-pub fn advanceBoard(self: *Session, core: Core, instructions: u64) anyerror!void {
+fn advanceBoard(self: *Session, core: Core, instructions: u64) anyerror!void {
     const board = self.board_ticks[@backingInt(core)] orelse return;
     var left = instructions;
     while (left > 0) {
@@ -146,7 +146,7 @@ pub fn advanceBoard(self: *Session, core: Core, instructions: u64) anyerror!void
     }
 }
 
-pub fn recordStop(self: *Session, h: *api.History, asked: Core, stopped: Core, ended: api.Ended) anyerror!void {
+fn recordStop(self: *Session, h: *api.History, asked: Core, stopped: Core, ended: api.Ended) anyerror!void {
     if (self.replaying) return;
     const stopped_pc: u32 = if (stopped == asked) self.live.core.cpu.regs.pc else self.live.other.?.core.cpu.regs.pc;
     const tag: u16 = if (ended == .core) 1 else 0;

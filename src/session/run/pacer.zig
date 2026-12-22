@@ -19,7 +19,7 @@ const std = @import("std");
 const real_time_milli: u64 = 1000;
 
 /// A lag past this is written off as drift rather than caught up.
-pub const default_slip_ns: u64 = 100 * std.time.ns_per_ms;
+const default_slip_ns: u64 = 100 * std.time.ns_per_ms;
 
 /// A monotonic clock in nanoseconds that can also wait.
 pub const Clock = struct {

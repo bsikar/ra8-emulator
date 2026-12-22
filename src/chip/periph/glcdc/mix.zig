@@ -208,20 +208,33 @@ pub fn compose(source: Source, into: []u32) Result {
                 return .{ .refused = .fault };
             };
         }
-        var column: u32 = 0;
-        while (column < scratch.width) : (column += 1) {
-            var colour = base_colour;
-            for (scratch.planes[0..scratch.count], 0..) |*plane, index| {
-                const fetched_colour = sample(&plane.shape, rects[index], &plane.palette, fetched[index], column);
-                const shown = plane.stage.contributionIn(rects[index], fetched_colour, column, at) orelse continue;
-                colour = blend.over(shown, colour);
-            }
-            if (apply_stage) colour = scratch.stage.apply(colour, column, at);
-            into[@as(usize, at) * scratch.width + column] = colour;
-            fold.pixel(colour);
-        }
+        composeRow(&scratch, &rects, &fetched, apply_stage, base_colour, at, into, &fold);
     }
     return .{ .picture = fold.picture() };
+}
+
+fn composeRow(
+    scratch: *Source,
+    rects: *const [layers]blend.Rect,
+    fetched: *const [layers]?[]const u8,
+    apply_stage: bool,
+    base_colour: u32,
+    at: u32,
+    into: []u32,
+    fold: *scan.Fold,
+) void {
+    var column: u32 = 0;
+    while (column < scratch.width) : (column += 1) {
+        var colour = base_colour;
+        for (scratch.planes[0..scratch.count], 0..) |*plane, index| {
+            const fetched_colour = sample(&plane.shape, rects[index], &plane.palette, fetched[index], column);
+            const shown = plane.stage.contributionIn(rects[index], fetched_colour, column, at) orelse continue;
+            colour = blend.over(shown, colour);
+        }
+        if (apply_stage) colour = scratch.stage.apply(colour, column, at);
+        into[@as(usize, at) * scratch.width + column] = colour;
+        fold.pixel(colour);
+    }
 }
 
 const mix = @This();

@@ -20,14 +20,14 @@ const sysreg = @import("../sysreg.zig");
 const chip_root = @import("../../../root.zig");
 
 pub const encodings = struct {
-    pub const mrs: u16 = 0xF3EF;
+    const mrs: u16 = 0xF3EF;
     /// MSR hw1 with Rn ([3:0]) masked out.
-    pub const msr_mask: u16 = 0xFFF0;
+    const msr_mask: u16 = 0xFFF0;
     pub const msr: u16 = 0xF380;
     /// MRS hw2 = 0b1000 Rd SYSm.
-    pub const mrs_hw2_mask: u16 = 0xF000;
+    const mrs_hw2_mask: u16 = 0xF000;
     /// MSR hw2 = 0b10 0 0 mask 0b00 SYSm.
-    pub const msr_hw2_mask: u16 = 0xF300;
+    const msr_hw2_mask: u16 = 0xF300;
     pub const hw2_space: u16 = 0x8000;
 };
 

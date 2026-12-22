@@ -31,7 +31,7 @@ pub const field = struct {
 pub const count = struct {
     pub const low_mask: u32 = 0x3FF;
     pub const high_shift: u5 = 16;
-    pub const block_mask: u32 = 0xFFFF;
+    const block_mask: u32 = 0xFFFF;
     /// A ten-bit count field of zero means the whole field, not none.
     pub const wrap: u32 = 1024;
 };
@@ -147,16 +147,16 @@ pub fn walk(address: u32, delta: i64) u32 {
 }
 
 /// Bus region classification for deterministic DMA contention and stall accounting.
-pub const BusRegion = enum { tcm, sram, mram, periph, external, other };
+const BusRegion = enum { tcm, sram, mram, periph, external, other };
 
 /// Hardware counters accumulated for one DMA transfer request.
-pub const BusCost = struct {
+const BusCost = struct {
     dma_transfers: u64 = 0,
     dma_stall_cycles: u64 = 0,
     bus_contention_cycles: u64 = 0,
 };
 
-pub fn busRegion(address: u32) BusRegion {
+fn busRegion(address: u32) BusRegion {
     if (address < 0x0200_0000) return .tcm;
     if ((address >= 0x0200_0000 and address < 0x0400_0000) or
         (address >= 0x1200_0000 and address < 0x1400_0000)) return .mram;

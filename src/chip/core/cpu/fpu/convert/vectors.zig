@@ -13,7 +13,7 @@ const chip_root = @import("../../../../root.zig");
 
 const f = case.flag;
 
-pub const Widen = vector.Vector(case.Unary(u32), case.Result(u64));
+const Widen = vector.Vector(case.Unary(u32), case.Result(u64));
 pub const Narrow = vector.Vector(case.Unary(u64), case.Result(u32));
 
 pub const widen = [_]Widen{

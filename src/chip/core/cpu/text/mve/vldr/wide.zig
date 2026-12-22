@@ -25,18 +25,7 @@ pub fn printPredicated(instr: Instr, out: *text.Text, pred: []const u8) void {
     const qd: u3 = @intCast(instr.hw2 >> 13);
     const rn = text.names[instr.hw1 & 7];
     const root = if (load) "vldr" else "vstr";
-    const dtype = if (load) blk: {
-        const sign = if (instr.hw1 >> 12 & 1 == 1) "u" else "s";
-        break :blk if (f.element == .half)
-            (if (sign[0] == 'u')
-                ".u16"
-            else
-                ".s16")
-        else if (sign[0] == 'u')
-            ".u32"
-        else
-            ".s32";
-    } else if (f.element == .half) ".16" else ".32";
+    const dtype = dtypeOf(load, instr.hw1 >> 12 & 1 == 1, f.element == .half);
     const imm: u32 = @as(u32, @intCast(instr.hw2 & 0x7f)) * (@as(u32, 1) << @intCast(@backingInt(f.memory)));
     const add = instr.hw1 >> 7 & 1 == 1;
     const pre = instr.hw1 >> 8 & 1 == 1;
@@ -51,6 +40,12 @@ pub fn printPredicated(instr: Instr, out: *text.Text, pred: []const u8) void {
         out.put(", ", .{});
         putOffset(out, imm, add);
     }
+}
+
+fn dtypeOf(load: bool, unsigned: bool, half: bool) []const u8 {
+    if (!load) return if (half) ".16" else ".32";
+    if (half) return if (unsigned) ".u16" else ".s16";
+    return if (unsigned) ".u32" else ".s32";
 }
 
 fn putOffset(out: *text.Text, magnitude: u32, add: bool) void {

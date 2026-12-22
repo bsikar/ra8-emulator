@@ -182,17 +182,7 @@ pub const BranchGraph = struct {
     /// Maps a position to its owning segment ancestor along the line ending at line_leaf.
     pub fn canonicalize(self: *const BranchGraph, line_leaf: BranchId, p: Position) Error!Position {
         if (!self.nodes.contains(line_leaf)) return Error.NoSuchBranch;
-        if (p.branch != line_leaf and p.branch != root_branch_id) {
-            if (!self.isAncestorOrSelf(p.branch, line_leaf)) return Error.OtherLine;
-        }
-        if (p.branch != line_leaf) {
-            if (self.childLeadingTo(p.branch, line_leaf)) |child_id| {
-                const child_node = self.nodes.get(child_id) orelse return Error.NoSuchBranch;
-                if (scalarOrder(p, child_node.fork_at) != .lt) {
-                    return Error.OtherLine;
-                }
-            }
-        }
+        try self.validateOnLine(line_leaf, p);
         var curr = line_leaf;
         var hops: usize = 0;
         while (curr != root_branch_id) : (hops += 1) {
@@ -216,6 +206,16 @@ pub const BranchGraph = struct {
             .o = p.o,
             .gap = p.gap,
         };
+    }
+
+    fn validateOnLine(self: *const BranchGraph, line_leaf: BranchId, p: Position) Error!void {
+        if (p.branch == line_leaf) return;
+        if (p.branch != root_branch_id and !self.isAncestorOrSelf(p.branch, line_leaf)) {
+            return Error.OtherLine;
+        }
+        const child_id = self.childLeadingTo(p.branch, line_leaf) orelse return;
+        const child_node = self.nodes.get(child_id) orelse return Error.NoSuchBranch;
+        if (scalarOrder(p, child_node.fork_at) != .lt) return Error.OtherLine;
     }
 
     /// Orders two positions along the execution line identified by line_leaf.

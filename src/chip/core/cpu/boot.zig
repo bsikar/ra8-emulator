@@ -324,39 +324,78 @@ fn runOn(
     defer if (watch.core) |slot| {
         slot.* = null;
     };
-    armWatch(&cpu, watch);
     var miss: u32 = 0;
-    if (watch.bus_errors) |tally| cpu.bus.tally = tally;
-    if (watch.bus_errors != null) cpu.bus.miss = &miss;
-    cpu.until = until;
-    cpu.attribution = source;
     var check: mpu_check.Check = undefined;
     var gate: DataGate = undefined;
-    if (source) |from| {
-        gate = .{ .source = from, .current = &cpu.banked.current };
-        cpu.bus.gate = &gate;
-    }
-    if (board) |b| armBoard(&cpu, b, &check, watch.security);
+    attachRunHooks(&cpu, watch, board, source, wrap, &check, &gate, &miss, until);
     defer BoardBus.detachRetired(board);
-    if (wrap) |w| if (w.retiredFn) |lend| lend(w.context, &cpu.retired);
-    if (wrap) |w| if (w.regsFn) |lend| lend(w.context, &cpu.regs);
     cpu.reset(vector_base) catch {
         try out.print("zig core: no vector table at 0x{X:0>8}\n", .{vector_base});
         return 1;
     };
-    var owed: Owed = .{ .hold = if (watch.snapshot) |hook| hook.saveFn != null else false };
-    if (watch.snapshot) |hook| if (hook.loadFn) |load| {
-        owed.in = try load(hook.context, &cpu);
-        BoardBus.syncBoundary(board);
-    };
+    var owed = try loadRunSnapshot(&cpu, watch, board);
     const stopped = try stretches(&cpu, budget, boundary, until, &owed, watch.snapshot);
     try closeSnapshot(&cpu, owed.out, boundary, watch.snapshot);
+    return finishRunReport(out, cpu, stopped, ran, final, until, board);
+}
+
+fn attachRunHooks(
+    cpu: *cpu_mod.Cpu,
+    watch: Watch,
+    board: ?*BoardBus,
+    source: ?Attribution,
+    wrap: ?Wrap,
+    check: *mpu_check.Check,
+    gate: *DataGate,
+    miss: *u32,
+    until: ?*Until,
+) void {
+    armWatch(cpu, watch);
+    if (watch.bus_errors) |tally| {
+        cpu.bus.tally = tally;
+        cpu.bus.miss = miss;
+    }
+    cpu.until = until;
+    cpu.attribution = source;
+    if (source) |from| {
+        gate.* = .{ .source = from, .current = &cpu.banked.current };
+        cpu.bus.gate = gate;
+    }
+    if (board) |b| armBoard(cpu, b, check, watch.security);
+    if (wrap) |w| {
+        if (w.retiredFn) |lend| lend(w.context, &cpu.retired);
+        if (w.regsFn) |lend| lend(w.context, &cpu.regs);
+    }
+}
+
+fn loadRunSnapshot(cpu: *cpu_mod.Cpu, watch: Watch, board: ?*BoardBus) !Owed {
+    var owed: Owed = .{ .hold = if (watch.snapshot) |hook| hook.saveFn != null else false };
+    if (watch.snapshot) |hook| {
+        if (hook.loadFn) |load| {
+            owed.in = try load(hook.context, cpu);
+            BoardBus.syncBoundary(board);
+        }
+    }
+    return owed;
+}
+
+fn finishRunReport(
+    out: anytype,
+    cpu: cpu_mod.Cpu,
+    stopped: cpu_mod.Stop,
+    ran: ?*u64,
+    final: ?*Regs,
+    until: ?*Until,
+    board: ?*BoardBus,
+) !u8 {
     if (ran) |count| count.* = cpu.retired;
     if (final) |into| into.* = cpu.regs;
     const code = try report(out, cpu, stopped);
-    if (until) |wait| if (wait.reached) {
-        try out.print("stopped clean on the console line \"{s}\", pc 0x{X:0>8}\n", .{ wait.needle, cpu.regs.pc });
-    };
+    if (until) |wait| {
+        if (wait.reached) {
+            try out.print("stopped clean on the console line \"{s}\", pc 0x{X:0>8}\n", .{ wait.needle, cpu.regs.pc });
+        }
+    }
     if (board) |b| try fault_status.line(out, b.faults());
     return code;
 }

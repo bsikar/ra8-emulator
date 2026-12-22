@@ -160,12 +160,12 @@ pub const Port = struct {
         self.cbs_regs.enterMode(self.mode.mode);
     }
 
-    pub fn tasRead(self: *Port, address: u32, width: u3) u32 {
+    fn tasRead(self: *Port, address: u32, width: u3) u32 {
         if (!self.powered()) return self.dark();
         return self.tas_ram.read(address, width);
     }
 
-    pub fn tasWrite(self: *Port, address: u32, width: u3, value: u32) void {
+    fn tasWrite(self: *Port, address: u32, width: u3, value: u32) void {
         if (!self.powered()) {
             self.dropped_unpowered +%= 1;
             return;
@@ -177,12 +177,12 @@ pub const Port = struct {
         self.tas_ram.write(address, width, value);
     }
 
-    pub fn cbsRead(self: *Port, address: u32, width: u3) u32 {
+    fn cbsRead(self: *Port, address: u32, width: u3) u32 {
         if (!self.powered()) return self.dark();
         return self.cbs_regs.read(address, width);
     }
 
-    pub fn cbsWrite(self: *Port, address: u32, width: u3, value: u32) void {
+    fn cbsWrite(self: *Port, address: u32, width: u3, value: u32) void {
         if (!self.powered()) {
             self.dropped_unpowered +%= 1;
             return;

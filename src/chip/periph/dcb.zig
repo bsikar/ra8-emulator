@@ -32,8 +32,8 @@ pub const demcr_address: u32 = 0xE000_EDFC;
 
 pub const offsets = struct {
     pub const dhcsr: u32 = 0x0;
-    pub const dcrsr: u32 = 0x4;
-    pub const dcrdr: u32 = 0x8;
+    const dcrsr: u32 = 0x4;
+    const dcrdr: u32 = 0x8;
 };
 
 /// The bytes the block spans from `base`, stopping short of DEMCR.
@@ -69,8 +69,8 @@ pub const demcr_bits = struct {
 };
 
 const dcrsr_bits = struct {
-    pub const regsel: u32 = 0x7F;
-    pub const regwnr: u32 = 1 << 16;
+    const regsel: u32 = 0x7F;
+    const regwnr: u32 = 1 << 16;
 };
 
 /// DebugCanMaskInts (DDI0553B.y E2.1.93) for a DHCSR word: C_MASKINTS

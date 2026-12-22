@@ -36,8 +36,8 @@ const chip_root = @import("../../root.zig");
 
 /// The AGTMR1 fields (ra8_agt_regs.h).
 pub const field = struct {
-    pub const tmod: u8 = 0x07;
-    pub const tck: u8 = 0x70;
+    const tmod: u8 = 0x07;
+    const tck: u8 = 0x70;
 };
 
 /// The cascade pair: AGT1's TCK = 101b counts AGT0's underflows

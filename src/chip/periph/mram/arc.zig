@@ -32,8 +32,8 @@ pub const sel_sec: u8 = 0b001;
 pub const sel_oembl: u8 = 0b010;
 const sel_nsec_base: u8 = 0b100;
 
-pub const NsecMode = enum { disabled, four_64, one_256 };
-pub const IncrementOutcome = enum { incremented, saturated, illegal };
+const NsecMode = enum { disabled, four_64, one_256 };
+const IncrementOutcome = enum { incremented, saturated, illegal };
 
 pub fn modeOf(arccs: u16) NsecMode {
     return switch (arccs & 0x03) {
@@ -43,7 +43,7 @@ pub fn modeOf(arccs: u16) NsecMode {
     };
 }
 
-pub fn isLocked(cntsel: u8, arcls: u16, mode: NsecMode) bool {
+fn isLocked(cntsel: u8, arcls: u16, mode: NsecMode) bool {
     return switch (cntsel) {
         sel_sec => (arcls & 0x0001) == 0,
         sel_oembl => (arcls & 0x0020) == 0,
@@ -82,7 +82,7 @@ pub const Counters = struct {
         return @popCount(self.oembl);
     }
 
-    pub fn nsecCount(self: *const Counters, slot: u2, arccs: u16) u32 {
+    fn nsecCount(self: *const Counters, slot: u2, arccs: u16) u32 {
         return switch (modeOf(arccs)) {
             .disabled => 0,
             .four_64 => @popCount(self.nsec[slot]),

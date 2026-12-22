@@ -16,7 +16,7 @@ pub const Error = error{ BadShape, ShortStream, LongStream };
 
 /// Which way the hardware traverses the kernel, from Vela's
 /// NpuBlockTraversal plus the depthwise case.
-pub const Traversal = enum { depth_first, part_kernel_first, depthwise };
+const Traversal = enum { depth_first, part_kernel_first, depthwise };
 
 /// The weight volume and the block sizes it was encoded for. The defaults
 /// are the Ethos-U55-256's micro-blocks (8 deep) and Vela's 8x8 sub-kernel
@@ -95,22 +95,27 @@ const Walker = struct {
                     @min(ifm_block, l.ifm_depth - ifm_z)
                 else
                     ifm_block;
-                var y: u32 = 0;
-                while (y < l.kernel_height) : (y += l.decomp_h) {
-                    var x: u32 = 0;
-                    while (x < l.kernel_width) : (x += l.decomp_w) {
-                        try self.brick(.{
-                            .ofm_z = ofm_z,
-                            .ofm_depth = @min(l.ofm_block_depth, l.ofm_depth - ofm_z),
-                            .ifm_z = ifm_z,
-                            .ifm_depth = ifm_depth,
-                            .y = y,
-                            .x = x,
-                            .height = @min(l.kernel_height - y, l.decomp_h),
-                            .width = @min(l.kernel_width - x, l.decomp_w),
-                        });
-                    }
-                }
+                try self.walkKernel(ofm_z, ifm_z, ifm_depth);
+            }
+        }
+    }
+
+    fn walkKernel(self: *Walker, ofm_z: u32, ifm_z: u32, ifm_depth: u32) Error!void {
+        const l = self.layout;
+        var y: u32 = 0;
+        while (y < l.kernel_height) : (y += l.decomp_h) {
+            var x: u32 = 0;
+            while (x < l.kernel_width) : (x += l.decomp_w) {
+                try self.brick(.{
+                    .ofm_z = ofm_z,
+                    .ofm_depth = @min(l.ofm_block_depth, l.ofm_depth - ofm_z),
+                    .ifm_z = ifm_z,
+                    .ifm_depth = ifm_depth,
+                    .y = y,
+                    .x = x,
+                    .height = @min(l.kernel_height - y, l.decomp_h),
+                    .width = @min(l.kernel_width - x, l.decomp_w),
+                });
             }
         }
     }
@@ -136,13 +141,18 @@ const Walker = struct {
         while (ifm_outer < outer) : (ifm_outer += l.ifm_ublock_depth) {
             var ofm_ublk: u32 = 0;
             while (ofm_ublk < b.ofm_depth) : (ofm_ublk += l.ofm_ublock_depth) {
-                var element: u32 = 0;
-                while (element < count) : (element += 1) {
-                    var ifm_inner: u32 = 0;
-                    while (ifm_inner < inner) : (ifm_inner += l.ifm_ublock_depth) {
-                        try self.ublock(b, element, b.ofm_z + ofm_ublk, b.ifm_z + ifm_outer + ifm_inner);
-                    }
-                }
+                try self.brickElements(b, count, inner, ofm_ublk, ifm_outer);
+            }
+        }
+    }
+
+    fn brickElements(self: *Walker, b: Brick, count: u32, inner: u32, ofm_ublk: u32, ifm_outer: u32) Error!void {
+        const l = self.layout;
+        var element: u32 = 0;
+        while (element < count) : (element += 1) {
+            var ifm_inner: u32 = 0;
+            while (ifm_inner < inner) : (ifm_inner += l.ifm_ublock_depth) {
+                try self.ublock(b, element, b.ofm_z + ofm_ublk, b.ifm_z + ifm_outer + ifm_inner);
             }
         }
     }

@@ -44,7 +44,7 @@ pub fn kindOf(instr: Instr) ?Kind {
 /// form has no separate source, so its m follows d.
 const Widths = struct { d: bool, m: bool };
 
-pub fn widths(kind: Kind, sz: bool) Widths {
+fn widths(kind: Kind, sz: bool) Widths {
     return switch (kind) {
         .precision => .{ .d = !sz, .m = sz },
         .to_int, .to_half => .{ .d = false, .m = sz },
@@ -64,11 +64,11 @@ fn fixedOf(instr: Instr) ?Fixed {
     return .{ .width = width, .fbits = width - imm5 };
 }
 
-pub fn dReg(instr: Instr, double: bool) u5 {
+fn dReg(instr: Instr, double: bool) u5 {
     return fp_regs.index(@intCast(instr.hw2 >> 12), @intCast(instr.hw1 >> 6 & 1), double);
 }
 
-pub fn mReg(instr: Instr, double: bool) u5 {
+fn mReg(instr: Instr, double: bool) u5 {
     return fp_regs.index(@intCast(instr.hw2 & 0xF), @intCast(instr.hw2 >> 5 & 1), double);
 }
 

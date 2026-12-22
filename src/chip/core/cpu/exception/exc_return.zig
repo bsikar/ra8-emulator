@@ -13,7 +13,7 @@
 const std = @import("std");
 
 /// Bits 31:7, always set in a valid EXC_RETURN.
-pub const res1: u32 = 0xFFFF_FF80;
+const res1: u32 = 0xFFFF_FF80;
 
 pub const bits = struct {
     /// The exception was taken to the Secure state.

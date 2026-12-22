@@ -21,7 +21,7 @@ pub const encodings = struct {
     pub const smlad: u16 = 0xFB20;
     pub const smlsd: u16 = 0xFB40;
     pub const hw2_zero: u16 = 0x00E0;
-    pub const x_bit: u16 = 0x0010;
+    const x_bit: u16 = 0x0010;
     pub const no_ra: u4 = 15;
 };
 

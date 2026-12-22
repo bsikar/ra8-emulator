@@ -70,7 +70,7 @@ pub fn memoryMap(comptime layout: Layout) *const memory.MemoryMap {
     return &MapHolder(layout).map;
 }
 
-pub const M33Config = struct {
+const M33Config = struct {
     name: []const u8 = "cortex-m33",
     label: []const u8 = "Cortex-M33",
     layout: Layout = .{},
@@ -90,7 +90,7 @@ pub const M33Config = struct {
     source: []const u8 = default_source,
 };
 
-pub const M55Config = struct {
+const M55Config = struct {
     name: []const u8 = "cortex-m55",
     label: []const u8 = "Cortex-M55",
     layout: Layout = .{},
@@ -114,7 +114,7 @@ pub const M55Config = struct {
     source: []const u8 = default_source,
 };
 
-pub const M85Config = struct {
+const M85Config = struct {
     name: []const u8 = "cortex-m85",
     label: []const u8 = "Cortex-M85",
     layout: Layout = .{},

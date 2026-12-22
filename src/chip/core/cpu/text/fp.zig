@@ -79,33 +79,9 @@ fn halfValue(bits: u16) f32 {
 }
 pub fn unary(i: Instr, o: *text.Text) void {
     const op: u4 = @truncate(i.hw1);
-    const immediate = i.hw2 & 0x00F0 == 0;
     const d = wide(i);
-    if (immediate) {
-        o.put("vmov{s} ", .{fmtOf(i, d)});
-        freg(o, fpRd(i, d), d);
-        const imm8: u8 = @intCast((i.hw1 & 0xF) << 4 | (i.hw2 & 0xF));
-        const sign: u64 = imm8 >> 7;
-        const b: u64 = imm8 >> 6 & 1;
-        const half = i.hw2 & 0x0F10 == 0x0900;
-        const ebits: u6 = if (d) 11 else if (half) 5 else 8;
-        const fbits: u6 = if (d) 52 else if (half) 10 else 23;
-        const repeated: u64 = if (b == 1) (@as(u64, 1) << (ebits - 3)) - 1 else 0;
-        const exp = (b ^ 1) << (ebits - 1) | repeated << 2 | (imm8 >> 4 & 3);
-        const frac = @as(u64, imm8 & 0xF) << (fbits - 4);
-        if (d) {
-            const bits = sign << 63 | exp << 52 | frac;
-            const value: f64 = @bitCast(bits);
-            if (@trunc(value) == value) o.put(", #{d}.0", .{value}) else o.put(", #{d}", .{value});
-        } else if (half) {
-            const raw: u16 = @intCast(sign << 15 | exp << 10 | frac);
-            const value = halfValue(raw);
-            if (@trunc(value) == value) o.put(", #{d}.0", .{value}) else o.put(", #{d}", .{value});
-        } else {
-            const bits = sign << 31 | exp << 23 | frac;
-            const value: f32 = @bitCast(@as(u32, @truncate(bits)));
-            if (@trunc(value) == value) o.put(", #{d}.0", .{value}) else o.put(", #{d}", .{value});
-        }
+    if (i.hw2 & 0x00F0 == 0) {
+        unaryImmediate(i, o, d);
         return;
     }
     const m: []const u8 = switch (op) {
@@ -117,6 +93,35 @@ pub fn unary(i: Instr, o: *text.Text) void {
     freg(o, fpRd(i, d), d);
     o.put(", ", .{});
     freg(o, fpRm(i, d), d);
+}
+
+fn unaryImmediate(i: Instr, o: *text.Text, d: bool) void {
+    o.put("vmov{s} ", .{fmtOf(i, d)});
+    freg(o, fpRd(i, d), d);
+    const imm8: u8 = @intCast((i.hw1 & 0xF) << 4 | (i.hw2 & 0xF));
+    const sign: u64 = imm8 >> 7;
+    const b: u64 = imm8 >> 6 & 1;
+    const half = i.hw2 & 0x0F10 == 0x0900;
+    const ebits: u6 = if (d) 11 else if (half) 5 else 8;
+    const fbits: u6 = if (d) 52 else if (half) 10 else 23;
+    const repeated: u64 = if (b == 1) (@as(u64, 1) << (ebits - 3)) - 1 else 0;
+    const exp = (b ^ 1) << (ebits - 1) | repeated << 2 | (imm8 >> 4 & 3);
+    const frac = @as(u64, imm8 & 0xF) << (fbits - 4);
+    if (d) {
+        const value: f64 = @bitCast(sign << 63 | exp << 52 | frac);
+        putImmFloat(o, value);
+    } else if (half) {
+        const raw: u16 = @intCast(sign << 15 | exp << 10 | frac);
+        putImmFloat(o, halfValue(raw));
+    } else {
+        const bits = sign << 31 | exp << 23 | frac;
+        const value: f32 = @bitCast(@as(u32, @truncate(bits)));
+        putImmFloat(o, value);
+    }
+}
+
+fn putImmFloat(o: *text.Text, value: anytype) void {
+    if (@trunc(value) == value) o.put(", #{d}.0", .{value}) else o.put(", #{d}", .{value});
 }
 pub fn system(i: Instr, o: *text.Text) void {
     if (i.hw2 & 0x0FFF == 0x0A10) {
@@ -160,50 +165,67 @@ pub fn system(i: Instr, o: *text.Text) void {
 pub fn convert(i: Instr, o: *text.Text) void {
     const k: u4 = @truncate(i.hw1);
     const sz = i.hw2 >> 8 & 1 == 1;
-    const dest = fpRd(i, sz);
-    const src = fpRm(i, sz);
-    if (k == 7) {
-        o.put("vcvt{s}{s} ", .{ fmt(!sz), fmt(sz) });
-        freg(o, fpRd(i, !sz), !sz);
-        o.put(", ", .{});
-        freg(o, fpRm(i, sz), sz);
-    } else if (k == 12 or k == 13) {
-        o.put("{s}.{s}{s} ", .{ if (i.hw2 >> 7 & 1 == 1) "vcvt" else "vcvtr", if (k == 12) "u32" else "s32", fmt(sz) });
-        freg(o, fpRd(i, false), false);
-        o.put(", ", .{});
-        freg(o, src, sz);
-    } else if (k == 8) {
+    switch (k) {
+        7 => convertPrecision(i, o, sz),
+        8, 12, 13 => convertInt(i, o, k, sz),
+        10, 11, 14, 15 => convertFixed(i, o, k, sz),
+        2, 3 => convertHalf(i, o, k, sz),
+        else => {},
+    }
+}
+
+fn convertPrecision(i: Instr, o: *text.Text, sz: bool) void {
+    o.put("vcvt{s}{s} ", .{ fmt(!sz), fmt(sz) });
+    freg(o, fpRd(i, !sz), !sz);
+    o.put(", ", .{});
+    freg(o, fpRm(i, sz), sz);
+}
+
+fn convertInt(i: Instr, o: *text.Text, k: u4, sz: bool) void {
+    if (k == 8) {
         o.put("vcvt{s}.{s} ", .{ fmt(sz), if (i.hw2 >> 7 & 1 == 1) "s32" else "u32" });
-        freg(o, dest, sz);
-        o.put(", ", .{});
-        freg(o, fpRm(i, false), false);
-    } else if (k == 10 or k == 11 or k == 14 or k == 15) {
-        const width: u6 = if (i.hw2 >> 7 & 1 == 1) 32 else 16;
-        const imm5: u6 = @intCast((i.hw2 & 0xF) << 1 | (i.hw2 >> 5 & 1));
-        const fbits = width - imm5;
-        if (k == 14 or k == 15) {
-            o.put("vcvt.{s}{s}{s} ", .{ if (i.hw1 & 1 == 1) "u" else "s", if (width == 16) "16" else "32", fmt(sz) });
-            freg(o, dest, sz);
-            o.put(", ", .{});
-            freg(o, dest, sz);
-        } else {
-            o.put("vcvt{s}.{s}{s} ", .{ fmt(sz), if (i.hw1 & 1 == 1) "u" else "s", if (width == 16) "16" else "32" });
-            freg(o, dest, sz);
-            o.put(", ", .{});
-            freg(o, dest, sz);
-        }
-        o.put(", #{d}", .{fbits});
-    } else if (k == 2) {
-        o.put("{s}{s}.f16 ", .{ if (i.hw2 >> 7 & 1 == 1) "vcvtt" else "vcvtb", fmt(sz) });
         freg(o, fpRd(i, sz), sz);
         o.put(", ", .{});
         freg(o, fpRm(i, false), false);
-    } else if (k == 3) {
-        o.put("{s}.f16.f{d} ", .{ if (i.hw2 >> 7 & 1 == 1) "vcvtt" else "vcvtb", if (sz) @as(u8, 64) else 32 });
-        freg(o, fpRd(i, false), false);
-        o.put(", ", .{});
-        freg(o, fpRm(i, sz), sz);
+        return;
     }
+    o.put("{s}.{s}{s} ", .{ if (i.hw2 >> 7 & 1 == 1) "vcvt" else "vcvtr", if (k == 12) "u32" else "s32", fmt(sz) });
+    freg(o, fpRd(i, false), false);
+    o.put(", ", .{});
+    freg(o, fpRm(i, sz), sz);
+}
+
+fn convertFixed(i: Instr, o: *text.Text, k: u4, sz: bool) void {
+    const dest = fpRd(i, sz);
+    const width: u6 = if (i.hw2 >> 7 & 1 == 1) 32 else 16;
+    const imm5: u6 = @intCast((i.hw2 & 0xF) << 1 | (i.hw2 >> 5 & 1));
+    const fbits = width - imm5;
+    const sign = if (i.hw1 & 1 == 1) "u" else "s";
+    const bits = if (width == 16) "16" else "32";
+    if (k == 14 or k == 15) {
+        o.put("vcvt.{s}{s}{s} ", .{ sign, bits, fmt(sz) });
+    } else {
+        o.put("vcvt{s}.{s}{s} ", .{ fmt(sz), sign, bits });
+    }
+    freg(o, dest, sz);
+    o.put(", ", .{});
+    freg(o, dest, sz);
+    o.put(", #{d}", .{fbits});
+}
+
+fn convertHalf(i: Instr, o: *text.Text, k: u4, sz: bool) void {
+    const op = if (i.hw2 >> 7 & 1 == 1) "vcvtt" else "vcvtb";
+    if (k == 2) {
+        o.put("{s}{s}.f16 ", .{ op, fmt(sz) });
+        freg(o, fpRd(i, sz), sz);
+        o.put(", ", .{});
+        freg(o, fpRm(i, false), false);
+        return;
+    }
+    o.put("{s}.f16.f{d} ", .{ op, if (sz) @as(u8, 64) else 32 });
+    freg(o, fpRd(i, false), false);
+    o.put(", ", .{});
+    freg(o, fpRm(i, sz), sz);
 }
 pub fn directed(i: Instr, o: *text.Text) void {
     const h = i.hw1;
@@ -282,49 +304,74 @@ pub fn mem(i: Instr, o: *text.Text) void {
     const d = !half and i.hw2 >> 8 & 1 == 1;
     const rd = fpRd(i, d);
     if (i.hw2 & 0x0F80 == 0x0F80) {
-        const id: u4 = @intCast((i.hw1 >> 3 & 8) | (i.hw2 >> 12));
-        const names = [_][]const u8{
-            "",
-            "fpscr",
-            "fpscr_nzcvqc",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "vpr",
-            "p0",
-            "fpccr_ns",
-            "fpcxt_s",
-        };
-        o.put("{s} ", .{if (load) "vldr" else "vstr"});
-        o.put("{s}, [{s}", .{ names[id], rn });
+        memSystem(i, o, load, rn);
     } else if (p and !w) {
         o.put("{s}{s} ", .{ if (load) "vldr" else "vstr", if (half) ".16" else fmt(d) });
         freg(o, rd, d);
         o.put(", [{s}", .{rn});
     } else {
-        const push = rn_index == 13 and w and !load and p and !u;
-        const pop = rn_index == 13 and w and load and !p and u;
-        if (push or pop) {
-            o.put("{s} ", .{if (push) "vpush" else "vpop"});
-        } else {
-            const mode = if (!p and u) "ia" else if (!p and !u) "da" else if (p and u) "ib" else "db";
-            o.put("{s}{s} {s}{s}, ", .{ if (load) "vldm" else "vstm", mode, rn, if (w) "!" else "" });
-        }
-        const count: u5 = if (d) @intCast((i.hw2 & 0xFF) / 2) else @intCast(i.hw2 & 0xFF);
-        o.put("{{", .{});
-        freg(o, rd, d);
-        o.put("-", .{});
-        freg(o, rd + count - 1, d);
-        o.put("}}", .{});
+        memMultiple(i, o, rn_index, rn, rd, d, p, u, w, load);
         return;
     }
-    const offset: u32 = @as(u32, i.hw2 & 0xFF) * @as(u32, if (half) 2 else 4);
+    putMemOffset(o, i.hw2 & 0xFF, half, u);
+}
+
+fn memSystem(i: Instr, o: *text.Text, load: bool, rn: []const u8) void {
+    const id: u4 = @intCast((i.hw1 >> 3 & 8) | (i.hw2 >> 12));
+    const names = [_][]const u8{
+        "", "fpscr", "fpscr_nzcvqc", "", "",    "",   "",         "",
+        "", "",      "",             "", "vpr", "p0", "fpccr_ns", "fpcxt_s",
+    };
+    o.put("{s} {s}, [{s}", .{ if (load) "vldr" else "vstr", names[id], rn });
+}
+
+fn memMultiple(
+    i: Instr,
+    o: *text.Text,
+    rn_index: u4,
+    rn: []const u8,
+    rd: u5,
+    d: bool,
+    p: bool,
+    u: bool,
+    w: bool,
+    load: bool,
+) void {
+    putMemMultiplePrefix(o, rn_index, rn, p, u, w, load);
+    const count: u5 = if (d) @intCast((i.hw2 & 0xFF) / 2) else @intCast(i.hw2 & 0xFF);
+    o.put("{{", .{});
+    freg(o, rd, d);
+    o.put("-", .{});
+    freg(o, rd + count - 1, d);
+    o.put("}}", .{});
+}
+
+fn putMemMultiplePrefix(
+    o: *text.Text,
+    rn_index: u4,
+    rn: []const u8,
+    p: bool,
+    u: bool,
+    w: bool,
+    load: bool,
+) void {
+    const push = rn_index == 13 and w and !load and p and !u;
+    const pop = rn_index == 13 and w and load and !p and u;
+    if (push or pop) {
+        o.put("{s} ", .{if (push) "vpush" else "vpop"});
+        return;
+    }
+    const mode = memMultiMode(p, u);
+    o.put("{s}{s} {s}{s}, ", .{ if (load) "vldm" else "vstm", mode, rn, if (w) "!" else "" });
+}
+
+fn memMultiMode(p: bool, u: bool) []const u8 {
+    if (!p) return if (u) "ia" else "da";
+    return if (u) "ib" else "db";
+}
+
+fn putMemOffset(o: *text.Text, imm: u16, half: bool, u: bool) void {
+    const offset: u32 = @as(u32, imm) * @as(u32, if (half) 2 else 4);
     if (offset != 0) {
         o.put(", ", .{});
         if (u) o.imm(offset) else o.signedImm(0 -% offset);

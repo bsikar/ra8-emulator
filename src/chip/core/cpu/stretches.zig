@@ -31,24 +31,39 @@ pub fn stretches(
     while (left > 0) {
         // A loaded run can begin after CPU0 already finished this interval.
         if (saved.cut or saved.at.phase != .cpu0) {
-            if (saved.at.phase == .cpu0) saved.endCpu0(true, false);
-            if (saved.at.phase == .cpu1) saved.endCpu0(false, false);
-            if (try closeBoundary(cpu, edge, saved, snapshot)) return .count;
+            if (try finishLoadedPhase(cpu, edge, saved, snapshot)) return .count;
             continue;
         }
-        if (saved.stretch.full == 0) saved.open(widthOf(cpu, edge), cpu.slots);
-        const progress = advance(cpu, saved, left);
-        left -= progress.elapsed;
-        const stopped = progress.stopped;
-        const cut = progress.cut;
-        if (stopped != .count or (!cut and saved.stretch.carry < saved.stretch.full)) {
-            owed.out = saved.stretch.carry;
-            return stopped;
-        }
-        saved.endCpu0(cut, false);
-        if (try closeBoundary(cpu, edge, saved, snapshot)) return .count;
+        const done = try stepCpu0Interval(cpu, edge, saved, snapshot, &left, owed);
+        if (done) |stopped| return stopped;
     }
     return .count;
+}
+
+fn stepCpu0Interval(
+    cpu: *cpu_mod.Cpu,
+    edge: Boundary,
+    saved: *scheduler.State,
+    snapshot: ?Snapshot,
+    left: *u64,
+    owed: *Owed,
+) !?cpu_mod.Stop {
+    if (saved.stretch.full == 0) saved.open(widthOf(cpu, edge), cpu.slots);
+    const progress = advance(cpu, saved, left.*);
+    left.* -= progress.elapsed;
+    if (progress.stopped != .count or (!progress.cut and saved.stretch.carry < saved.stretch.full)) {
+        owed.out = saved.stretch.carry;
+        return progress.stopped;
+    }
+    saved.endCpu0(progress.cut, false);
+    if (try closeBoundary(cpu, edge, saved, snapshot)) return .count;
+    return null;
+}
+
+fn finishLoadedPhase(cpu: *cpu_mod.Cpu, edge: Boundary, saved: *scheduler.State, snapshot: ?Snapshot) !bool {
+    if (saved.at.phase == .cpu0) saved.endCpu0(true, false);
+    if (saved.at.phase == .cpu1) saved.endCpu0(false, false);
+    return closeBoundary(cpu, edge, saved, snapshot);
 }
 
 /// A `--snapshot-at` write, once its time has come (RA8EMU-769).

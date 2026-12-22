@@ -29,7 +29,7 @@ pub const Wide = struct { sign: u1, mant: u256, exp: i32 };
 
 /// How many bits of a wide sum go on to FPRound; anything below them folds
 /// into a sticky bit. Far more than the 55 rounding ever looks at.
-pub const narrow_bits: u16 = 120;
+const narrow_bits: u16 = 120;
 
 pub fn mulAdd(comptime fmt: Format, addend: fmt.Bits(), op1: fmt.Bits(), op2: fmt.Bits(), fpscr: *Fpscr) fmt.Bits() {
     const a = unpack_mod.unpack(fmt, addend, fpscr);
@@ -42,12 +42,8 @@ pub fn mulAdd(comptime fmt: Format, addend: fmt.Bits(), op1: fmt.Bits(), op2: fm
         return result;
     }
     const sign_p = x.sign ^ y.sign;
-    const inf_p = x.kind == .infinity or y.kind == .infinity;
     const zero_p = x.kind == .zero or y.kind == .zero;
-    if (inf_zero or (a.kind == .infinity and inf_p and a.sign != sign_p)) return invalid(fmt, fpscr);
-    if (a.kind == .infinity) return fmt.infinity(a.sign);
-    if (inf_p) return fmt.infinity(sign_p);
-    if (a.kind == .zero and zero_p and a.sign == sign_p) return fmt.zero(a.sign);
+    if (specialInfZero(fmt, a, x, y, inf_zero, sign_p, zero_p, fpscr)) |result| return result;
     const product: Wide = if (zero_p)
         .{ .sign = sign_p, .mant = 0, .exp = 0 }
     else
@@ -55,6 +51,24 @@ pub fn mulAdd(comptime fmt: Format, addend: fmt.Bits(), op1: fmt.Bits(), op2: fm
     const sum = exactSum(widen(a), product);
     if (sum.mant == 0) return fmt.zero(if (fpscr.rmode == .minus_inf) 1 else 0);
     return round.round(fmt, narrow(sum), fpscr, fpscr.rmode);
+}
+
+fn specialInfZero(
+    comptime fmt: Format,
+    a: anytype,
+    x: anytype,
+    y: anytype,
+    inf_zero: bool,
+    sign_p: u1,
+    zero_p: bool,
+    fpscr: *Fpscr,
+) ?fmt.Bits() {
+    const inf_p = x.kind == .infinity or y.kind == .infinity;
+    if (inf_zero or (a.kind == .infinity and inf_p and a.sign != sign_p)) return invalid(fmt, fpscr);
+    if (a.kind == .infinity) return fmt.infinity(a.sign);
+    if (inf_p) return fmt.infinity(sign_p);
+    if (a.kind == .zero and zero_p and a.sign == sign_p) return fmt.zero(a.sign);
+    return null;
 }
 
 fn invalid(comptime fmt: Format, fpscr: *Fpscr) fmt.Bits() {

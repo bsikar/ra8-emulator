@@ -20,7 +20,7 @@ pub const limits = struct {
     /// The longest source line printed whole; the rest of one is dropped.
     pub const line_bytes: usize = 1024;
     pub const max_path_bytes: usize = 4096;
-    pub const max_source_bytes: usize = 16 * 1024 * 1024;
+    const max_source_bytes: usize = 16 * 1024 * 1024;
 };
 
 /// The line sections of the session's image, empty when there is none.
@@ -145,16 +145,18 @@ pub fn lines(out: anytype, reader: *std.Io.Reader, first: u32, last: u32) !void 
 /// source has ended.
 pub fn takeLine(reader: *std.Io.Reader, held: *std.Io.Writer) !bool {
     _ = reader.streamDelimiterLimit(held, '\n', .limited(held.buffer.len)) catch |err| switch (err) {
-        error.StreamTooLong => {
-            _ = reader.discardDelimiterInclusive('\n') catch |e| switch (e) {
-                error.EndOfStream => return true,
-                else => |other| return other,
-            };
-            return false;
-        },
+        error.StreamTooLong => return discardLineRemainder(reader),
         else => |other| return other,
     };
     _ = reader.takeByte() catch |err| switch (err) {
+        error.EndOfStream => return true,
+        else => |other| return other,
+    };
+    return false;
+}
+
+fn discardLineRemainder(reader: *std.Io.Reader) !bool {
+    _ = reader.discardDelimiterInclusive('\n') catch |e| switch (e) {
         error.EndOfStream => return true,
         else => |other| return other,
     };

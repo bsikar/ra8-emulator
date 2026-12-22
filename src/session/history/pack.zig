@@ -28,7 +28,7 @@ pub const magic: [8]u8 = "RA8PACK1".*;
 pub const version: u32 = 1;
 pub const header_len: usize = 32;
 pub const record_header_len: usize = 28;
-pub const trailer_len: usize = 4;
+const trailer_len: usize = 4;
 pub const record_overhead: usize = record_header_len + trailer_len;
 
 pub const flags = struct {
@@ -50,7 +50,7 @@ pub const Error = error{
     ReadFailed,
 };
 
-pub const DecodedRecord = struct {
+const DecodedRecord = struct {
     object_id: ObjectId,
     flags: u8,
     uncompressed_len: u32,

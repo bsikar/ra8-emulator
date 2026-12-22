@@ -76,7 +76,7 @@ const table = [_]Entry{
 
 /// How the word at `address` (normal window) is banked, or null when it is
 /// not an SCB register this table has read up on.
-pub fn banking(address: u32) ?Banking {
+fn banking(address: u32) ?Banking {
     if (!alias.scb.covers(address)) return null;
     const offset = address - alias.scb.first;
     for (table) |entry| {
@@ -124,12 +124,17 @@ pub fn bankedBits(address: u32, systicks: SysTicks) ?u32 {
     return switch (kind) {
         .banked => 0xFFFF_FFFF,
         .not_banked => 0,
-        .bit_by_bit => for (splits) |split| {
-            if (split.offset == address - alias.scb.first) {
-                break split.banked | if (systicks == .two) split.systick else 0;
-            }
-        } else null,
+        .bit_by_bit => splitBankedBits(address, systicks),
     };
+}
+
+fn splitBankedBits(address: u32, systicks: SysTicks) ?u32 {
+    for (splits) |split| {
+        if (split.offset == address - alias.scb.first) {
+            return split.banked | if (systicks == .two) split.systick else 0;
+        }
+    }
+    return null;
 }
 
 pub const Backing = union(enum) {

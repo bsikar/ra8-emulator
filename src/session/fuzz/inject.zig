@@ -27,25 +27,25 @@ pub const RamTarget = struct {
     len_reg: ?u4 = null,
 };
 
-pub const UartTarget = struct {
+const UartTarget = struct {
     channel: u8 = 8,
 };
 
-pub const UsbTarget = struct {
+const UsbTarget = struct {
     pipe: u4 = 1,
     control_setup: bool = false,
 };
 
-pub const EthTarget = struct {
+const EthTarget = struct {
     pad_min_frame: bool = false,
 };
 
-pub const SdTarget = struct {
+const SdTarget = struct {
     lba: u32 = 0,
     use_sdhi: bool = true,
 };
 
-pub const FlashTarget = struct {
+const FlashTarget = struct {
     offset: u32 = 0,
 };
 

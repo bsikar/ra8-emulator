@@ -16,9 +16,9 @@ const Store = @import("store.zig").Store;
 
 const chip_root = @import("../../../root.zig");
 
-pub const page_shift: u5 = 12;
+const page_shift: u5 = 12;
 pub const page_size: u32 = 1 << page_shift;
-pub const page_mask: u32 = page_size - 1;
+const page_mask: u32 = page_size - 1;
 pub const entries: usize = 64;
 
 const invalid_tag: u32 = 0xFFFF_FFFF;

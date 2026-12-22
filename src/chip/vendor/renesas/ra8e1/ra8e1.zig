@@ -9,12 +9,12 @@ const memory = @import("../../../core/machine/memory.zig");
 const sau_attr = @import("../../../periph/sau/attribution.zig");
 
 pub const name = "ra8e1";
-pub const name_aliases = [_][]const u8{"fpb-ra8e1"};
+const name_aliases = [_][]const u8{"fpb-ra8e1"};
 pub const label = "RA8E1";
 pub const source = "RA8E1 HUM R01UH1129EJ0110 Rev.1.10; FPB-RA8E1 UM R20UT5474EG0100 Rev.1.00";
 
 /// 16-byte ASCII part number stored at Factory Flash `PNR0..3` (`0x0300_80F0`).
-pub const factory_pnr: *const [16]u8 = "R7FA8E1AFDCFB   ";
+const factory_pnr: *const [16]u8 = "R7FA8E1AFDCFB   ";
 
 /// Hardware address map constants (`R01UH1129EJ0110` Fig. 4.1, Table 4.1, Ch. 6, Ch. 49).
 pub const layout = struct {
@@ -22,23 +22,23 @@ pub const layout = struct {
     pub const itcm_size: u32 = 16 * 1024;
     pub const flash_base: u32 = 0x0200_0000;
     pub const flash_size: u32 = 1024 * 1024;
-    pub const factory_base: u32 = 0x0300_80F0;
-    pub const factory_size: u32 = 196;
-    pub const uidr_offset: u32 = 0x0300_8190 - factory_base;
-    pub const mcuver_offset: u32 = 0x0300_81B0 - factory_base;
-    pub const code_opt_base: u32 = 0x0300_A100;
-    pub const code_opt_size: u32 = 512;
+    const factory_base: u32 = 0x0300_80F0;
+    const factory_size: u32 = 196;
+    const uidr_offset: u32 = 0x0300_8190 - factory_base;
+    const mcuver_offset: u32 = 0x0300_81B0 - factory_base;
+    const code_opt_base: u32 = 0x0300_A100;
+    const code_opt_size: u32 = 512;
     pub const dtcm_base: u32 = 0x2000_0000;
     pub const dtcm_size: u32 = 16 * 1024;
     pub const sram_base: u32 = 0x2206_0000;
     pub const sram_size: u32 = 512 * 1024;
-    pub const standby_sram_base: u32 = 0x2600_0000;
-    pub const standby_sram_size: u32 = 1024;
-    pub const data_flash_base: u32 = 0x2700_0000;
+    const standby_sram_base: u32 = 0x2600_0000;
+    const standby_sram_size: u32 = 1024;
+    const data_flash_base: u32 = 0x2700_0000;
     pub const data_flash_size: u32 = 12 * 1024;
-    pub const data_opt_base: u32 = 0x2703_0050;
-    pub const data_opt_size: u32 = 0x2703_0878 - data_opt_base;
-    pub const ns_bit: u32 = memmap.ns_offset;
+    const data_opt_base: u32 = 0x2703_0050;
+    const data_opt_size: u32 = 0x2703_0878 - data_opt_base;
+    const ns_bit: u32 = memmap.ns_offset;
 };
 
 /// Canonical Secure regions (`bit[28] = 0`) and Cortex-M85 PPB.
@@ -181,7 +181,7 @@ pub const aliases = [_]memory.Alias{
 };
 
 /// Peripheral MMIO apertures (`R01UH1129EJ0110` Fig. 4.1). Excludes `0x4012_0000..0x401F_FFFF`.
-pub const mmio_windows = [_]memory.MmioWindow{
+const mmio_windows = [_]memory.MmioWindow{
     .{ .base = 0x4000_0000, .size = 0x0010_0000, .ns_alias = 0x5000_0000 },
     .{ .base = 0x4010_0000, .size = 0x0002_0000, .ns_alias = 0x5010_0000 },
     .{ .base = 0x4020_0000, .size = 0x0030_0000, .ns_alias = 0x5020_0000 },

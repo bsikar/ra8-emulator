@@ -100,15 +100,15 @@ pub const cfsr = struct {
     pub const bfsr: u32 = 0x0000_FF00;
     pub const ufsr: u32 = 0xFFFF_0000;
     /// Every bit a cause names; the rest of the word is reserved.
-    pub const defined: u32 = maskOf(Cause);
+    const defined: u32 = maskOf(Cause);
 };
 
 pub const hfsr = struct {
-    pub const defined: u32 = maskOf(Hard);
+    const defined: u32 = maskOf(Hard);
 };
 
-pub const Causes = Bounded(Cause, @typeInfo(Cause).@"enum".field_names.len);
-pub const HardCauses = Bounded(Hard, @typeInfo(Hard).@"enum".field_names.len);
+const Causes = Bounded(Cause, @typeInfo(Cause).@"enum".field_names.len);
+const HardCauses = Bounded(Hard, @typeInfo(Hard).@"enum".field_names.len);
 
 /// The causes a CFSR word reports, lowest bit first. Reserved bits are
 /// dropped rather than named.

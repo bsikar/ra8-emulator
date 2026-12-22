@@ -133,7 +133,7 @@ pub const Lock = struct {
 };
 
 /// Which protection register this offset is, if it is one.
-pub fn halfOf(offset: u32) ?Half {
+fn halfOf(offset: u32) ?Half {
     return switch (offset) {
         off.prcr_s => .secure,
         off.prcr_ns => .non_secure,
@@ -142,7 +142,7 @@ pub fn halfOf(offset: u32) ?Half {
 }
 
 /// SRAMWTSC, the four SRAMCRn and the four SRAMECCRGNn, and nothing else.
-pub fn guards(offset: u32) bool {
+fn guards(offset: u32) bool {
     if (offset == off.wtsc) return true;
     return inArray(offset, off.cr0) or inArray(offset, off.eccrgn0);
 }

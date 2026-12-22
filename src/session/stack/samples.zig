@@ -13,7 +13,7 @@ pub const limits = struct {
     pub const samples: usize = 2048;
 };
 
-pub const Sample = struct {
+const Sample = struct {
     core: u8,
     /// The RTOS thread running when it was taken; 0 with no RTOS.
     thread: u32,

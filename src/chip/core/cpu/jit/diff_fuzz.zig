@@ -21,7 +21,7 @@ const chip_root = @import("../../../root.zig");
 
 const registry = chip_root.periph.registry;
 
-pub const ParityError = error{
+const ParityError = error{
     StopMismatch,
     RegMismatch,
     XpsrMismatch,
@@ -30,7 +30,7 @@ pub const ParityError = error{
     MemoryMismatch,
 };
 
-pub const DualHarness = struct {
+const DualHarness = struct {
     store_ref: Store,
     store_jit: Store,
     periph_ref: registry.Bus,
@@ -76,7 +76,7 @@ pub const DualHarness = struct {
         self.store_ref.deinit();
     }
 
-    pub fn loadProgram(self: *DualHarness, base: u32, halves: []const u16, enable_fp: bool) !void {
+    fn loadProgram(self: *DualHarness, base: u32, halves: []const u16, enable_fp: bool) !void {
         const sp = memmap.dtcm_base + 0x4000;
         for ([2]Guest{ self.ram_ref, self.ram_jit }) |ram| {
             try ram.program(memmap.mram_base + 0, &std.mem.toBytes(sp));
@@ -99,21 +99,21 @@ pub const DualHarness = struct {
         self.jit.invalidateAll();
     }
 
-    pub fn setRegs(self: *DualHarness, init_regs: [8]u32) void {
+    fn setRegs(self: *DualHarness, init_regs: [8]u32) void {
         for (init_regs, 0..) |v, i| {
             self.cpu_ref.regs.set(@intCast(i), v);
             self.cpu_jit.regs.set(@intCast(i), v);
         }
     }
 
-    pub fn runAndVerify(self: *DualHarness, budget: u64, check_sram_words: usize) !void {
+    fn runAndVerify(self: *DualHarness, budget: u64, check_sram_words: usize) !void {
         const stop_ref = self.cpu_ref.run(budget);
         const stop_jit = self.jit.run(&self.cpu_jit, budget);
         try assertParity(&self.cpu_ref, &self.cpu_jit, stop_ref, stop_jit, check_sram_words);
     }
 };
 
-pub fn assertParity(
+fn assertParity(
     ref: *Cpu,
     got: *Cpu,
     stop_ref: Stop,
@@ -151,7 +151,7 @@ fn assertSramParity(ref: *Cpu, got: *Cpu, check_sram_words: usize) ParityError!v
 }
 
 /// Generate one randomized Thumb-16 ALU/shift/branch/memory program into `out`.
-pub fn genRandomProgram(rng: std.Random, out: []u16) usize {
+fn genRandomProgram(rng: std.Random, out: []u16) usize {
     var n: usize = 0;
     const body_len = @min(out.len - 4, 28);
     while (n < body_len) : (n += 1) {

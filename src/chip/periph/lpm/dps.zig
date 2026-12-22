@@ -25,8 +25,8 @@ const chip_root = @import("../../root.zig");
 pub const base: u32 = 0x4001_EA08;
 pub const stride: u32 = 4;
 const enable_count: usize = 4;
-pub const flag_count: usize = 4;
-pub const edge_count: usize = 3;
+const flag_count: usize = 4;
+const edge_count: usize = 3;
 pub const count: usize = enable_count + flag_count + edge_count;
 pub const span: u32 = stride * count;
 

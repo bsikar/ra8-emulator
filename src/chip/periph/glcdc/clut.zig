@@ -24,7 +24,7 @@ pub const geometry = struct {
     /// the whole addressable palette.
     pub const entries: u32 = 256;
     /// Bytes in one plane: 256 ARGB8888 words.
-    pub const plane_bytes: u32 = entries * 4;
+    const plane_bytes: u32 = entries * 4;
     /// Planes per layer.
     pub const planes: u32 = 2;
     /// Where layer 1's first plane starts. Layer 2's pair follows layer 1's.

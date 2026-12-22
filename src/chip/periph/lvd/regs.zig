@@ -35,7 +35,7 @@ pub const control = struct {
 /// PVDmCR1 (HUM Ch 8.2.6 p 307): the edge selector and the NMI/IRQ choice.
 pub const irq = struct {
     pub const idtsel: u8 = 0x03;
-    pub const irqsel: u8 = 0x04;
+    const irqsel: u8 = 0x04;
     pub const writable: u8 = idtsel | irqsel;
 };
 
@@ -62,7 +62,7 @@ pub const Edge = enum(u2) { rise = 0, fall = 1, both = 2, prohibited = 3 };
 /// Vdet each one selects. Anything outside 0x03..0x0F is reserved.
 pub const level_min: u8 = 0x03;
 pub const level_max: u8 = 0x0F;
-pub const detect_millivolts = [_]u16{
+const detect_millivolts = [_]u16{
     3860, 3140, 3100, 3080, 2850, 2830, 2800, 2620, 2330, 1900, 1860, 1740, 1710,
 };
 
@@ -81,9 +81,9 @@ pub const control_span: u32 = 0x2C;
 pub const filter_base: u32 = 0x4001_EB20;
 pub const filter_span: u32 = 0x18;
 
-pub const cmpcr_offsets = [4]u32{ 0x00, 0x04, 0x0C, 0x10 };
-pub const cr0_offsets = [4]u32{ 0x18, 0x1C, 0x24, 0x28 };
-pub const fcr_offsets = [4]u32{ 0x00, 0x04, 0x0C, 0x10 };
+const cmpcr_offsets = [4]u32{ 0x00, 0x04, 0x0C, 0x10 };
+const cr0_offsets = [4]u32{ 0x18, 0x1C, 0x24, 0x28 };
+const fcr_offsets = [4]u32{ 0x00, 0x04, 0x0C, 0x10 };
 
 pub const Register = enum { cr1, sr, cmpcr, cr0, fcr };
 

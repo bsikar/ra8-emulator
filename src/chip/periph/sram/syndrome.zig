@@ -11,7 +11,7 @@ pub const Entry = struct {
     syndrome: u8 = 0,
 };
 
-pub const CheckResult = enum { clean, corrected, uncorrectable };
+const CheckResult = enum { clean, corrected, uncorrectable };
 
 /// Compute an 8-bit Hamming(72,64) SEC-DED check byte for an 8-byte SRAM line.
 pub fn compute(line: *const [8]u8) u8 {

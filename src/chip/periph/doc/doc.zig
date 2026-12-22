@@ -105,11 +105,11 @@ pub const Doc = struct {
     }
 
     /// DOCR.DOBW picks the arithmetic width: clear is 16-bit, set is 32-bit.
-    pub fn wideOperand(self: *const Doc) bool {
+    fn wideOperand(self: *const Doc) bool {
         return self.docr & dobw_32 != 0;
     }
 
-    pub fn widthMask(self: *const Doc) u32 {
+    fn widthMask(self: *const Doc) u32 {
         return if (self.wideOperand()) 0xFFFF_FFFF else 0x0000_FFFF;
     }
 

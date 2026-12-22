@@ -30,7 +30,7 @@ const Machine = machine_mod.Machine;
 /// costs a save and diff of the machine per slot, so a longer run goes at
 /// full speed and the window is built by replay when a reverse step asks
 /// for it (transport/back_window.zig).
-pub const live_slots_max: u64 = 4096;
+const live_slots_max: u64 = 4096;
 
 pub const Window = struct {
     gpa: std.mem.Allocator,
@@ -176,6 +176,10 @@ pub const Window = struct {
         if ((self.machine.files.pair == null and self.asleep(.cpu0)) or !self.current()) return self.plain(command);
         self.machine.begin(command);
         if (command == .step) return self.goStep(live);
+        return self.goCont(live);
+    }
+
+    fn goCont(self: *Window, live: anytype) anyerror!api.Ended {
         const budget = live.budget;
         defer live.budget = budget;
         var left = budget;

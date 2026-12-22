@@ -21,15 +21,15 @@ pub const group: op.Group = .{ .name = "mve_float_cvt_fixed", .decode = decode, 
 
 pub const encodings = struct {
     /// F32: hw1 with U (12) and imm6<4:0> masked out.
-    pub const word_hw1: u16 = 0xEFA0;
-    pub const word_hw1_mask: u16 = 0xEFE0;
+    const word_hw1: u16 = 0xEFA0;
+    const word_hw1_mask: u16 = 0xEFE0;
     /// F16: hw1 with U (12) and imm6<3:0> masked out.
-    pub const half_hw1: u16 = 0xEFB0;
-    pub const half_hw1_mask: u16 = 0xEFF0;
+    const half_hw1: u16 = 0xEFB0;
+    const half_hw1_mask: u16 = 0xEFF0;
     /// hw2 with Qd, s (9), op (8) and Qm masked out.
     pub const hw2: u16 = 0x0C50;
     pub const hw2_mask: u16 = 0x1CF1;
-    pub const word_bit: u16 = 0x0200;
+    const word_bit: u16 = 0x0200;
 };
 
 /// The fields one encoding names.

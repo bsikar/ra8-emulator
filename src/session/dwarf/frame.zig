@@ -20,15 +20,15 @@ pub const limits = struct {
     /// r0 to r15: the registers a rule can be about.
     pub const registers: usize = 16;
     /// How deep remember_state may nest.
-    pub const remembered: usize = 4;
+    const remembered: usize = 4;
     /// The CIE id in .debug_frame: an entry with it is a CIE, not an FDE.
-    pub const cie_id: u32 = 0xffff_ffff;
+    const cie_id: u32 = 0xffff_ffff;
     /// A length with this value or above escapes to 64-bit DWARF.
-    pub const dwarf64_escape: u32 = 0xffff_fff0;
+    const dwarf64_escape: u32 = 0xffff_fff0;
 };
 
 /// Where one register of the caller is.
-pub const Rule = union(enum) {
+const Rule = union(enum) {
     /// Not saved: the caller's value is the callee's.
     same,
     /// Lost: the compiler kept no copy.
@@ -40,7 +40,7 @@ pub const Rule = union(enum) {
 };
 
 /// CFA = register + offset.
-pub const Cfa = struct {
+const Cfa = struct {
     register: u8 = 13,
     offset: i64 = 0,
 };
@@ -52,7 +52,7 @@ pub const Row = struct {
 };
 
 /// What a CIE says about every FDE that points at it.
-pub const Cie = struct {
+const Cie = struct {
     code_align: u64,
     data_align: i64,
     return_register: u64,

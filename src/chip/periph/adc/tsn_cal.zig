@@ -24,9 +24,9 @@ pub const page: u32 = 0x1000;
 
 /// Where the two words live.
 pub const addr = struct {
-    pub const tscdr: u32 = 0x02C1_EDA0;
-    pub const tscdr2: u32 = 0x02C1_EDA4;
-    pub const page_base: u32 = tscdr & ~(page - 1);
+    const tscdr: u32 = 0x02C1_EDA0;
+    const tscdr2: u32 = 0x02C1_EDA4;
+    const page_base: u32 = tscdr & ~(page - 1);
 };
 
 /// The seeded codes: high reference (125 degC) and low reference (-40 degC).

@@ -68,9 +68,9 @@ pub const field = struct {
     /// CTRL[0] ENABLE, [1] ALLNS: whether memory outside every region is
     /// treated as Non-Secure.
     pub const ctrl_enable: u32 = 1 << 0;
-    pub const ctrl_allns: u32 = 1 << 1;
+    const ctrl_allns: u32 = 1 << 1;
     /// TYPE.SREGION, the implemented region count.
-    pub const sregion: u32 = 0x0000_00FF;
+    const sregion: u32 = 0x0000_00FF;
     /// RLAR[0] ENABLE, [1] NSC: the region is Non-Secure Callable rather
     /// than plain Non-Secure.
     pub const rlar_enable: u32 = 1 << 0;

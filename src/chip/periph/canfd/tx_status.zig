@@ -30,7 +30,7 @@ pub const off_tmsts0: u32 = 0x074;
 
 pub const field = struct {
     /// TMTRF, the two-bit result.
-    pub const tmtrf: u32 = 0x06;
+    const tmtrf: u32 = 0x06;
     /// TMTRF = 10b, transmission complete.
     pub const tmtrf_done: u32 = 0x04;
 };

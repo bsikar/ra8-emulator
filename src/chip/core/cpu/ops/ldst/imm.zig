@@ -15,13 +15,13 @@ const chip_root = @import("../../../../root.zig");
 pub const encodings = struct {
     pub const mask: u16 = 0xF800;
     pub const str_imm5: u16 = 0x6000;
-    pub const ldr_imm5: u16 = 0x6800;
+    const ldr_imm5: u16 = 0x6800;
     pub const strb_imm5: u16 = 0x7000;
-    pub const ldrb_imm5: u16 = 0x7800;
-    pub const strh_imm5: u16 = 0x8000;
-    pub const ldrh_imm5: u16 = 0x8800;
+    const ldrb_imm5: u16 = 0x7800;
+    const strh_imm5: u16 = 0x8000;
+    const ldrh_imm5: u16 = 0x8800;
     pub const str_sp: u16 = 0x9000;
-    pub const ldr_sp: u16 = 0x9800;
+    const ldr_sp: u16 = 0x9800;
 };
 
 pub const group: op.Group = .{ .name = "ldst_imm", .decode = decode };

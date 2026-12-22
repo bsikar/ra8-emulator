@@ -129,6 +129,26 @@ pub const Files = struct {
             parts,
         );
         defer staged.deinit();
+        try validateStagedGrid(grid, bases, count, &staged, units[0..count], second);
+        var attachment_state = if (parts.board) try attachment_snapshot.prepare(
+            self.board,
+            self.attachments,
+            bytes,
+        ) else null;
+        defer if (attachment_state) |*held| held.deinit();
+        staged.commit(stores[0..count], cores[0..count], self.board);
+        if (attachment_state) |*held| held.commit(self.board, self.attachments);
+        self.commitLoadedEdge(bases, grid, second, units[0..count], mark);
+    }
+
+    fn validateStagedGrid(
+        grid: chip.core.scheduler.State,
+        bases: anytype,
+        count: usize,
+        staged: anytype,
+        units: []const Units,
+        second: ?PairState,
+    ) !void {
         if (grid.cut) {
             const selected = if (grid.cut_pending.bank == .secure) bases[0] else bases[1];
             if (selected.rearms == 0) return error.BadValue;
@@ -138,31 +158,36 @@ pub const Files = struct {
                 if (grid.base[index] +| grid.lengths[index] != staged.cores[index].slots) return error.BadValue;
             }
         }
-        for (units[0..count], 0..) |unit, index| {
+        for (units, 0..) |unit, index| {
             if (unit.count.slots > staged.cores[index].slots) return error.BadValue;
         }
-        if (second) |saved| {
-            if (saved.turn.open and grid.at.phase != .cpu1) return error.BadValue;
-            if (saved.turn.open and saved.turn.slots != grid.lengths[1]) return error.BadValue;
-            if (saved.turn.open and
-                (!chip.core.scheduler.validTurnShare(grid.stretch.carry, saved.turn.share) or
-                    saved.last_ran != 0)) return error.BadValue;
-            if (saved.second.state.ran > 0xffffffffffffffff - @as(u64, saved.turn.slots)) return error.BadValue;
-            if (saved.last_ran > std.math.maxInt(u32)) return error.BadValue;
-            // Completed turns charge ran; only the current open turn still has uncharged slots.
-            if (grid.stretch.full != 0 and
-                saved.second.state.ran + saved.turn.slots != staged.cores[1].slots) return error.BadValue;
-            // A closed turn in CPU1's phase is one not opened yet: slots there mean a turn was dropped.
-            if (!saved.turn.open and grid.at.phase == .cpu1 and grid.lengths[1] != 0) return error.BadValue;
-        } else if (grid.at.phase == .cpu1 or grid.lengths[1] != 0) return error.BadValue;
-        var attachment_state = if (parts.board) try attachment_snapshot.prepare(
-            self.board,
-            self.attachments,
-            bytes,
-        ) else null;
-        defer if (attachment_state) |*held| held.deinit();
-        staged.commit(stores[0..count], cores[0..count], self.board);
-        if (attachment_state) |*held| held.commit(self.board, self.attachments);
+        try validateSecondPair(grid, second, staged);
+    }
+
+    fn validateSecondPair(grid: chip.core.scheduler.State, second: ?PairState, staged: anytype) !void {
+        const saved = second orelse {
+            if (grid.at.phase == .cpu1 or grid.lengths[1] != 0) return error.BadValue;
+            return;
+        };
+        if (saved.turn.open) {
+            if (grid.at.phase != .cpu1 or saved.turn.slots != grid.lengths[1]) return error.BadValue;
+            if (!chip.core.scheduler.validTurnShare(grid.stretch.carry, saved.turn.share) or
+                saved.last_ran != 0) return error.BadValue;
+        } else if (grid.at.phase == .cpu1 and grid.lengths[1] != 0) return error.BadValue;
+        if (saved.second.state.ran > 0xffffffffffffffff - @as(u64, saved.turn.slots)) return error.BadValue;
+        if (saved.last_ran > std.math.maxInt(u32)) return error.BadValue;
+        if (grid.stretch.full != 0 and
+            saved.second.state.ran + saved.turn.slots != staged.cores[1].slots) return error.BadValue;
+    }
+
+    fn commitLoadedEdge(
+        self: *Files,
+        bases: anytype,
+        grid: chip.core.scheduler.State,
+        second: ?PairState,
+        units: []const Units,
+        mark: ?u64,
+    ) void {
         self.edge.timebase = bases[0];
         self.edge.ns_timebase = bases[1];
         self.edge.saved = grid;
@@ -172,7 +197,7 @@ pub const Files = struct {
         self.edge.cut.seen = .{ null, null };
         self.edge.cut.seen_slot = null;
         if (second) |saved| saved.commit(self.pair.?);
-        self.commitDebug(units[0..count]);
+        self.commitDebug(units);
         if (self.edge.chunk) |chunk| chunk.mark = mark orelse self.cpu.retired;
     }
 
@@ -198,20 +223,22 @@ pub const Files = struct {
     /// The existing host-file callers use this binding check before opening.
     pub fn single(self: *const Files) Error!void {
         if (self.edge.second != null and self.pair == null) return Error.SecondCoreNotSaved;
-        const binding = self.attachments orelse {
-            if (self.board.asks.needsOwner()) return Error.UnsupportedAttachments;
-            if (self.session) |session| if (session.plugs != null or
-                session.faults != null) return Error.UnsupportedAttachments;
-            return;
-        };
+        const binding = self.attachments orelse return self.checkUnboundAttachments();
         if (binding.plugs.board != self.board or
             binding.faults.board != self.board) return Error.UnsupportedAttachments;
-        if (self.session) |session| {
-            if (session.plugs) |hook| {
-                if (hook.context != @as(*anyopaque, binding.plugs)) return Error.UnsupportedAttachments;
-            }
-            if (session.faults) |faults| if (faults != binding.faults) return Error.UnsupportedAttachments;
+        const session = self.session orelse return;
+        if (session.plugs) |hook| {
+            if (hook.context != @as(*anyopaque, binding.plugs)) return Error.UnsupportedAttachments;
         }
+        if (session.faults) |faults| {
+            if (faults != binding.faults) return Error.UnsupportedAttachments;
+        }
+    }
+
+    fn checkUnboundAttachments(self: *const Files) Error!void {
+        if (self.board.asks.needsOwner()) return Error.UnsupportedAttachments;
+        const session = self.session orelse return;
+        if (session.plugs != null or session.faults != null) return Error.UnsupportedAttachments;
     }
 
     fn storesOf(self: *Files) [2]*Store {
@@ -347,7 +374,7 @@ fn validateUnit(unit: *const Units, expected_dwt: u4) !void {
 
 pub const saveSecond = second_state.saveSecond;
 pub const readSecond = second_state.readSecond;
-pub const PairState = second_state.PairState;
+const PairState = second_state.PairState;
 const normalized = second_state.normalized;
 
 test {

@@ -21,17 +21,17 @@ pub const OverflowState = async_queue.OverflowState;
 pub const DiscardReport = async_queue.DiscardReport;
 pub const Item = async_queue.Item;
 
-pub const C6BytesHook = struct {
+const C6BytesHook = struct {
     context: *anyopaque,
     deliverFn: *const fn (context: *anyopaque, data: []const u8) anyerror!void,
 };
 
-pub const C6AnswerHook = struct {
+const C6AnswerHook = struct {
     context: *anyopaque,
     deliverFn: *const fn (context: *anyopaque, data: []const u8) anyerror!void,
 };
 
-pub const UsbipTrafficHook = struct {
+const UsbipTrafficHook = struct {
     context: *anyopaque,
     deliverFn: *const fn (context: *anyopaque, data: []const u8) anyerror!void,
     /// Stage the disconnected host in the new branch's transaction.
@@ -40,7 +40,7 @@ pub const UsbipTrafficHook = struct {
     forkedFn: ?*const fn (context: *anyopaque) void = null,
 };
 
-pub const CameraFrameHook = struct {
+const CameraFrameHook = struct {
     context: *anyopaque,
     deliverFn: *const fn (context: *anyopaque, data: []const u8) anyerror!void,
 };

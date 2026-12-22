@@ -28,7 +28,7 @@ pub const dfsr: u32 = 0xE000_ED30;
 pub const c_debugen: u32 = 1 << 0;
 const dfsr_bkpt: u32 = 1 << 1;
 pub const mon_en: u32 = 1 << 16;
-pub const debug_monitor: u9 = 12;
+const debug_monitor: u9 = 12;
 pub const hard_fault: u9 = 3;
 
 /// Take the debug event the BKPT at `pc` raises. Returns false when the

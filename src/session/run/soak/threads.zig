@@ -18,7 +18,7 @@ const Watch = @import("watch.zig").Watch;
 
 pub const created_ptr_symbol = "_tx_thread_created_ptr";
 pub const created_count_symbol = "_tx_thread_created_count";
-pub const stack_start_offset: u32 = 12;
+const stack_start_offset: u32 = 12;
 const created_next_offset: u32 = 136;
 /// TX_STACK_FILL without random stack filling.
 pub const fill: u32 = 0xEFEF_EFEF;

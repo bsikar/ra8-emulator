@@ -90,7 +90,7 @@ fn signExtend(value: i64, bits: u7) i64 {
 
 /// `src` shifted left by `shift` as an unsigned value, saturating to
 /// `bits`; a negative `shift` goes right, rounding when `round` is set.
-pub fn unsignedShift(src: u64, shift: i16, round: bool, bits: u7) Result {
+fn unsignedShift(src: u64, shift: i16, round: bool, bits: u7) Result {
     const width: i16 = bits;
     const mask = lowMask(bits);
     if (shift <= -width - @as(i16, @intFromBool(round))) return .{ .value = 0 };
@@ -110,7 +110,7 @@ pub fn unsignedShift(src: u64, shift: i16, round: bool, bits: u7) Result {
 
 /// The signed counterpart of unsignedShift: saturates to the signed range
 /// of `bits` and returns the result sign-extended to 64 bits.
-pub fn signedShift(src: i64, shift: i16, round: bool, bits: u7) Result {
+fn signedShift(src: i64, shift: i16, round: bool, bits: u7) Result {
     const width: i16 = bits;
     if (shift <= -width) return .{ .value = if (round) 0 else @bitCast(src >> 63) };
     if (shift < 0) {

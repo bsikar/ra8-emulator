@@ -78,34 +78,48 @@ pub fn run(
     var left = count;
     while (left > 0) {
         if (saved.cut) {
-            try edge.tick(saved.stretch.carry);
-            saved.next();
-            try edge.checkpoint(saved.at.r);
+            try finishRound(edge, saved);
             continue;
         }
-        if (saved.stretch.full == 0) saved.open(widthOf(edge), core.cpu.slots);
-        const want = @min(left, saved.stretch.left());
-        var slots: u64 = 0;
-        const ended = zig_drive.runCounted(core, machine, want, watch, clock, &slots);
-        const elapsed = if (ended == .count and core.cpu.waiting != null) want else slots;
-        core.cpu.idle_cycles +|= elapsed -| slots;
-        saved.advance(@intCast(elapsed), @intCast(slots));
-        const pending = if (edge.cut) |latch| latch.takePending() else null;
-        const cut = pending != null;
-        saved.cut = cut;
-        saved.cut_pending = pending orelse .{};
-        if (ended != .count) {
-            saved.at.gap = gapOf(ended);
-            return ended;
-        }
-        left -= elapsed;
-        if (cut or saved.stretch.left() == 0) {
-            try edge.tick(saved.stretch.carry);
-            saved.next();
-            try edge.checkpoint(saved.at.r);
-        } else if (elapsed < want) return .count;
+        if (try stepStretch(core, machine, watch, clock, edge, saved, &left)) |ended| return ended;
     }
     return .count;
+}
+
+fn finishRound(edge: Boundary, saved: *scheduler.State) Error!void {
+    try edge.tick(saved.stretch.carry);
+    saved.next();
+    try edge.checkpoint(saved.at.r);
+}
+
+fn stepStretch(
+    core: zig_core.ZigCore,
+    machine: *stop_machine.Machine,
+    watch: ?*watch_bus.WatchBus,
+    clock: ?*zig_cycles.Clock,
+    edge: Boundary,
+    saved: *scheduler.State,
+    left: *u64,
+) Error!?zig_drive.Ended {
+    if (saved.stretch.full == 0) saved.open(widthOf(edge), core.cpu.slots);
+    const want = @min(left.*, saved.stretch.left());
+    var slots: u64 = 0;
+    const ended = zig_drive.runCounted(core, machine, want, watch, clock, &slots);
+    const elapsed = if (ended == .count and core.cpu.waiting != null) want else slots;
+    core.cpu.idle_cycles +|= elapsed -| slots;
+    saved.advance(@intCast(elapsed), @intCast(slots));
+    const pending = if (edge.cut) |latch| latch.takePending() else null;
+    saved.cut = pending != null;
+    saved.cut_pending = pending orelse .{};
+    if (ended != .count) {
+        saved.at.gap = gapOf(ended);
+        return ended;
+    }
+    left.* -= elapsed;
+    if (saved.cut or saved.stretch.left() == 0) {
+        try finishRound(edge, saved);
+    } else if (elapsed < want) return .count;
+    return null;
 }
 
 /// Called only when an interval opens, independent of debugger state.

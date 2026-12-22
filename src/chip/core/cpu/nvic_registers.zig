@@ -87,7 +87,7 @@ pub fn writeFor(memory: bus.Bus, address: u32, secure: bool, irq_lines: u16, byt
 
 /// Write an NVIC command register and record ISPR/ICPR pending cycle timestamps
 /// into `stamps` when provided.
-pub fn writeTracked(
+fn writeTracked(
     memory: bus.Bus,
     address: u32,
     secure: bool,

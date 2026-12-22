@@ -15,11 +15,11 @@ pub const win_span: u32 = 4;
 
 /// The GPT family's first channel, whose module-stop bit is MSTPCRE.MSTPE31,
 /// the bit HUM Ch 22.2.47 names. The register is bank-wide, one instance.
-pub const bank_base: u32 = 0x4032_2000;
+const bank_base: u32 = 0x4032_2000;
 
 pub const bit = struct {
     /// BPEN: PCLKA and GTCLK run synchronously.
-    pub const bpen: u32 = 1 << 0;
+    const bpen: u32 = 1 << 0;
 };
 
 pub const Unit = struct {

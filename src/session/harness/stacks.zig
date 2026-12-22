@@ -14,7 +14,7 @@ const stack_samples = @import("../stack/samples.zig");
 const TimeBase = @import("ra8_chip").periph.timebase.TimeBase;
 
 /// One sample every this many retired instructions, unless set otherwise.
-pub const default_every: u32 = 1000;
+const default_every: u32 = 1000;
 
 /// Large (the store keeps every sample in place): put it on the heap.
 pub const Stacks = struct {

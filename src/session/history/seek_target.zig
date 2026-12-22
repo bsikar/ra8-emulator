@@ -47,7 +47,7 @@ pub const Time = struct {
 
 /// A fraction of the recorded span, in basis points (1% is 100). Absolute
 /// stays within [0, 10000]; relative is signed and unbounded here.
-pub const Percent = struct {
+const Percent = struct {
     relative: bool,
     basis_points: i64,
 };
@@ -61,13 +61,13 @@ pub const Frame = union(enum) {
 };
 
 /// The Nth round boundary. One, not zero, is the first.
-pub const Iteration = struct {
+const Iteration = struct {
     n: u64,
 };
 
 /// A named bookmark. The name borrows the parsed text; the engine copies a
 /// bookmark it keeps.
-pub const Bookmark = struct {
+const Bookmark = struct {
     name: []const u8,
 };
 
@@ -78,7 +78,7 @@ pub const Step = struct {
 };
 
 /// The Nth arrival at an armed marker, counting from one.
-pub const Marker = struct {
+const Marker = struct {
     name: []const u8,
     nth: u64,
 };
@@ -94,7 +94,7 @@ pub const Point = struct {
 /// An exact place on a line. `branch_named` is true when the text named a
 /// branch; a named branch other than the session's current line resolves to
 /// OtherLine until branch support lands.
-pub const PositionTarget = struct {
+const PositionTarget = struct {
     position: Position,
     branch_named: bool,
 };
@@ -275,14 +275,18 @@ fn parseNumber(text: []const u8) Error!Number {
     }
     const dot = std.mem.indexOfScalar(u8, body, '.');
     const int_part = if (dot) |d| body[0..d] else body;
-    if (dot) |d| {
-        num.frac = body[d + 1 ..];
-        if (num.frac.len == 0) return Error.BadValue;
-        for (num.frac) |c| if (!std.ascii.isDigit(c)) return Error.BadValue;
-    }
+    if (dot) |d| num.frac = try parseFraction(body[d + 1 ..]);
     if (int_part.len == 0 and num.frac.len == 0) return Error.BadValue;
     if (int_part.len > 0) num.int = std.fmt.parseInt(u64, int_part, 10) catch return Error.BadValue;
     return num;
+}
+
+fn parseFraction(frac: []const u8) Error![]const u8 {
+    if (frac.len == 0) return Error.BadValue;
+    for (frac) |c| {
+        if (!std.ascii.isDigit(c)) return Error.BadValue;
+    }
+    return frac;
 }
 
 /// The number's exact value in the unit `exp` names, as an i128 wide
@@ -290,20 +294,29 @@ fn parseNumber(text: []const u8) Error!Number {
 /// Fraction digits past the unit's precision must all be zero.
 fn value(num: Number, exp: u6) Error!i128 {
     var total: i128 = @as(i128, @intCast(num.int)) * @as(i128, @intCast(pow10(exp)));
-    if (num.frac.len > 0) {
-        if (exp == 0) {
-            for (num.frac) |c| if (c != '0') return Error.BadValue;
-        } else if (num.frac.len > exp) {
-            for (num.frac[exp..]) |c| if (c != '0') return Error.BadValue;
-            total += @as(i128, @intCast(try unsigned(u64, num.frac[0..exp])));
-        } else {
-            const f: i128 = @intCast(try unsigned(u64, num.frac));
-            const rest: u6 = exp - @as(u6, @intCast(num.frac.len));
-            total += f * @as(i128, @intCast(pow10(rest)));
-        }
-    }
+    if (num.frac.len > 0) total += try fracValue(num.frac, exp);
     if (num.negative) total = -total;
     return total;
+}
+
+fn requireAllZeros(bytes: []const u8) Error!void {
+    for (bytes) |c| {
+        if (c != '0') return Error.BadValue;
+    }
+}
+
+fn fracValue(frac: []const u8, exp: u6) Error!i128 {
+    if (exp == 0) {
+        try requireAllZeros(frac);
+        return 0;
+    }
+    if (frac.len > exp) {
+        try requireAllZeros(frac[exp..]);
+        return @intCast(try unsigned(u64, frac[0..exp]));
+    }
+    const f: i128 = @intCast(try unsigned(u64, frac));
+    const rest: u6 = exp - @as(u6, @intCast(frac.len));
+    return f * @as(i128, @intCast(pow10(rest)));
 }
 
 fn pow10(n: u6) u128 {

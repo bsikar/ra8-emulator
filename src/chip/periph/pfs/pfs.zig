@@ -44,16 +44,16 @@ pub const win_span: u32 = 0x580;
 
 pub const limits = struct {
     pub const port_count: u32 = 15;
-    pub const pin_count: u32 = 16;
-    pub const entry_count: u32 = port_count * pin_count;
+    const pin_count: u32 = 16;
+    const entry_count: u32 = port_count * pin_count;
 };
 
 pub const region = struct {
     /// The PmnPFS array runs from the base to here.
-    pub const pfs_end: u32 = limits.entry_count * 4;
+    const pfs_end: u32 = limits.entry_count * 4;
     /// R_PMISC, offset inside this window.
-    pub const pmisc: u32 = 0x4040_0D00 - win_base;
-    pub const pmisc_words: u32 = 32;
+    const pmisc: u32 = 0x4040_0D00 - win_base;
+    const pmisc_words: u32 = 32;
 };
 
 /// The pin array, the gate, and what the run should say about both.

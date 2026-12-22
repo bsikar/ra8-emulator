@@ -18,29 +18,29 @@ const std = @import("std");
 
 /// Nibble positions in SCKDIVCR (ra8_sckdivcr_shift_t).
 pub const shift = struct {
-    pub const pckd: u5 = 0;
-    pub const pckc: u5 = 4;
-    pub const pckb: u5 = 8;
+    const pckd: u5 = 0;
+    const pckc: u5 = 4;
+    const pckb: u5 = 8;
     pub const pcka: u5 = 12;
-    pub const bck: u5 = 16;
-    pub const pcke: u5 = 20;
-    pub const ick: u5 = 24;
-    pub const fck: u5 = 28;
+    const bck: u5 = 16;
+    const pcke: u5 = 20;
+    const ick: u5 = 24;
+    const fck: u5 = 28;
 };
 
 /// Nibble positions in SCKDIVCR2 (ra8_sckdivcr2_shift_t).
 pub const shift2 = struct {
     pub const cpuclk0: u5 = 0;
     pub const cpuclk1: u5 = 4;
-    pub const npuclk: u5 = 8;
-    pub const mriclk: u5 = 12;
+    const npuclk: u5 = 8;
+    const mriclk: u5 = 12;
 };
 
 /// The highest power-of-two code (div_64).
-pub const code_max: u4 = 6;
+const code_max: u4 = 6;
 
 /// The first of the HUM's divide-by-three codes (8 = /3).
-pub const code_thirds: u4 = 8;
+const code_thirds: u4 = 8;
 
 /// What a divider code divides by, or null when the HUM marks the code
 /// prohibited.

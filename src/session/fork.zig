@@ -179,7 +179,7 @@ fn applyForkAction(self: *Session, branch: u32, action: Action) !void {
 }
 
 /// The single Session-level routing choke point for host interventions.
-pub fn routeIntervention(self: *Session, core: Core, reason: ForkReason, action: Action) anyerror!void {
+fn routeIntervention(self: *Session, core: Core, reason: ForkReason, action: Action) anyerror!void {
     _ = core;
     if (self.replaying) return applyAction(self, action);
     const router = self.fork_router orelse {

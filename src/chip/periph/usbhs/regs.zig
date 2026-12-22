@@ -158,7 +158,7 @@ pub const dfifo = struct {
     /// How many data ports the controller has: D0FIFO and D1FIFO.
     pub const count: u32 = 2;
     pub const mbw_shift: u4 = 10;
-    pub const mbw_mask: u16 = 0x3 << mbw_shift;
+    const mbw_mask: u16 = 0x3 << mbw_shift;
     pub const mbw_8: u16 = 0;
     pub const mbw_16: u16 = 1;
     pub const mbw_32: u16 = 2;

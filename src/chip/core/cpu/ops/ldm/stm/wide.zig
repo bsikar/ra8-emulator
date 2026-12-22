@@ -19,10 +19,10 @@ const chip_root = @import("../../../../../root.zig");
 pub const encodings = struct {
     /// hw1 with W and Rn masked out.
     pub const mask: u16 = 0xFFD0;
-    pub const stm_ia: u16 = 0xE880;
-    pub const ldm_ia: u16 = 0xE890;
-    pub const stm_db: u16 = 0xE900;
-    pub const ldm_db: u16 = 0xE910;
+    const stm_ia: u16 = 0xE880;
+    const ldm_ia: u16 = 0xE890;
+    const stm_db: u16 = 0xE900;
+    const ldm_db: u16 = 0xE910;
     pub const wback: u16 = 1 << 5;
 };
 

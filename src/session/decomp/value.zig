@@ -5,7 +5,7 @@
 const std = @import("std");
 
 /// Origin of a 64-bit value held across two 32-bit registers (`lo_reg`, `hi_reg`).
-pub const PairKind = enum {
+const PairKind = enum {
     ldrd,
     long_mul,
     call_ret64,
@@ -83,7 +83,7 @@ pub const FlagOrigin = struct {
     lhs_val: Value = .unknown,
     rhs_val: Value = .unknown,
 
-    pub fn sameSite(a: FlagOrigin, b: FlagOrigin) bool {
+    fn sameSite(a: FlagOrigin, b: FlagOrigin) bool {
         return a.setter_insn == b.setter_insn and
             a.setter_addr == b.setter_addr and
             a.kind == b.kind and

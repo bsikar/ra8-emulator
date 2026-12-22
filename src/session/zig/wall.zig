@@ -20,22 +20,36 @@ pub fn close(clock: *Clock, instructions: u32) !void {
     } else instructions;
     const fabric = backing.fabricOf(clock.memory.store);
     const cpu0_stall = if (fabric) |unit| unit.takePending(.cpu0) else 0;
-    if (clock.cpu1) |second| if (!clock.saved.cut) {
-        const before = second.core.cpu.slots;
-        if (rate_scaled) {
-            second.roundAt(instructions, clock.boundary_hz.?);
-        } else {
-            second.round(instructions);
-        }
-        clock.saved.lengths[1] += @intCast(second.core.cpu.slots - before);
-    };
+    const cpu1_ran = runSecondCore(clock, instructions, rate_scaled);
     const cpu1_stall = if (fabric) |unit| unit.takePending(.cpu1) else 0;
     const ethos_stall = if (fabric) |unit| unit.takePending(.ethos_u55) else 0;
-    const cpu1_ran = if (clock.cpu1) |second| if (clock.saved.cut) @as(u64, 0) else second.last_ran else 0;
     const duration = @max(@max(cycles +| cpu0_stall, cpu1_ran +| cpu1_stall), ethos_stall);
     if (clock.cpu1) |second| second.advanceTime(duration -| cpu1_ran);
     clock.wall_cycles +|= duration;
     if (fabric) |unit| unit.setWall(clock.wall_cycles);
+    try chargeBoardDuration(clock, duration);
+    if (clock.board.reboot) |pending| if (pending.requested) clock.board.events.clearLatches();
+    clock.accounted += instructions;
+    clock.resume_boundary = false;
+    clock.resume_unscaled = false;
+    if (clock.board.display.output.vsync) |*vsync| try vsync.settle(clock.board.time.base.now());
+    clock.boundary_hz = null;
+}
+
+fn runSecondCore(clock: *Clock, instructions: u32, rate_scaled: bool) u64 {
+    const second = clock.cpu1 orelse return 0;
+    if (clock.saved.cut) return 0;
+    const before = second.core.cpu.slots;
+    if (rate_scaled) {
+        second.roundAt(instructions, clock.boundary_hz.?);
+    } else {
+        second.round(instructions);
+    }
+    clock.saved.lengths[1] += @intCast(second.core.cpu.slots - before);
+    return second.last_ran;
+}
+
+fn chargeBoardDuration(clock: *Clock, duration: u64) !void {
     var left = duration;
     var pending_cut = clock.saved.cut_pending;
     while (left != 0) {
@@ -51,12 +65,6 @@ pub fn close(clock: *Clock, instructions: u32) !void {
         try clock.board.tick(clock.memory, piece);
         left -= piece;
     }
-    if (clock.board.reboot) |pending| if (pending.requested) clock.board.events.clearLatches();
-    clock.accounted += instructions;
-    clock.resume_boundary = false;
-    clock.resume_unscaled = false;
-    if (clock.board.display.output.vsync) |*vsync| try vsync.settle(clock.board.time.base.now());
-    clock.boundary_hz = null;
 }
 
 /// Close what the boot retired past the last boundary, then once more for

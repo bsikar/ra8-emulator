@@ -74,7 +74,7 @@ pub fn store(memory: anytype, at: u32, value: i32, f: addr.Format) Error!void {
     memory.write(at, bytes[0..f.size]) catch return error.Refused;
 }
 
-pub const broadcast_h: u16 = 1 << 0;
+const broadcast_h: u16 = 1 << 0;
 const broadcast_w: u16 = 1 << 1;
 const broadcast_c: u16 = 1 << 2;
 pub const broadcast_reverse: u16 = 1 << 6;

@@ -147,11 +147,11 @@ pub fn collectWithPeripherals(
     return out;
 }
 
-pub fn applyDmac(snap: *Snapshot, unit: *const dmac_mod.Dmac) void {
+fn applyDmac(snap: *Snapshot, unit: *const dmac_mod.Dmac) void {
     snap.dma = unit.metrics();
 }
 
-pub fn applyNpu(snap: *Snapshot, unit: *const npu_mod.Npu) void {
+fn applyNpu(snap: *Snapshot, unit: *const npu_mod.Npu) void {
     snap.npu = unit.metrics();
 }
 

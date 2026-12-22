@@ -9,7 +9,7 @@ const std = @import("std");
 /// LINKSR (+0x010), read-only. The one the command path reads before every
 /// send, so a wrong answer here refuses a perfectly good command.
 pub const link = struct {
-    pub const sq0run: u32 = 1 << 0;
+    const sq0run: u32 = 1 << 0;
     pub const sq1run: u32 = 1 << 4;
     pub const vrun: u32 = 1 << 8;
     pub const hsbusy: u32 = 1 << 12;
@@ -19,12 +19,12 @@ pub const link = struct {
 /// PLSR (+0x320), read-only. Level bits describe where the lanes are now;
 /// the event bits latch until PLSCR clears them.
 pub const phy = struct {
-    pub const cluan: u32 = 1 << 0;
+    const cluan: u32 = 1 << 0;
     pub const clstp: u32 = 1 << 1;
     pub const dl0uan: u32 = 1 << 4;
-    pub const dl1uan: u32 = 1 << 5;
+    const dl1uan: u32 = 1 << 5;
     pub const dl0stp: u32 = 1 << 8;
-    pub const dl1stp: u32 = 1 << 9;
+    const dl1stp: u32 = 1 << 9;
     pub const clulpent: u32 = 1 << 24;
     pub const clulpext: u32 = 1 << 25;
     pub const cllp2hs: u32 = 1 << 26;
@@ -40,9 +40,9 @@ pub const video = struct {
     pub const running: u32 = 1 << 0;
     pub const virdy: u32 = 1 << 4;
     pub const stop: u32 = 1 << 8;
-    pub const timerr: u32 = 1 << 20;
-    pub const vbufudf: u32 = 1 << 22;
-    pub const vbufovf: u32 = 1 << 23;
+    const timerr: u32 = 1 << 20;
+    const vbufudf: u32 = 1 << 22;
+    const vbufovf: u32 = 1 << 23;
     pub const events: u32 = virdy | stop | timerr | vbufudf | vbufovf;
 };
 
@@ -61,13 +61,13 @@ pub const sequence = struct {
 
 /// RSTSR (+0x114), read-only.
 pub const reset_status = struct {
-    pub const rsths: u32 = 1 << 0;
-    pub const rstlp: u32 = 1 << 1;
-    pub const rstapb: u32 = 1 << 2;
-    pub const rstaxi: u32 = 1 << 3;
-    pub const rstv: u32 = 1 << 4;
+    const rsths: u32 = 1 << 0;
+    const rstlp: u32 = 1 << 1;
+    const rstapb: u32 = 1 << 2;
+    const rstaxi: u32 = 1 << 3;
+    const rstv: u32 = 1 << 4;
     pub const dl0stp: u32 = 1 << 8;
-    pub const dl1stp: u32 = 1 << 9;
+    const dl1stp: u32 = 1 << 9;
     pub const all_reset: u32 = rsths | rstlp | rstapb | rstaxi | rstv;
 };
 
@@ -80,7 +80,7 @@ pub const hs_clock = struct {
 /// RSTCR (+0x110).
 pub const reset_control = struct {
     pub const swrst: u32 = 1 << 0;
-    pub const ftxstp: u32 = 1 << 16;
+    const ftxstp: u32 = 1 << 16;
 };
 
 /// VMSET0R (+0x400).

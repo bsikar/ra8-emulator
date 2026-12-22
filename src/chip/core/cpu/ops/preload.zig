@@ -19,9 +19,9 @@ pub const encodings = struct {
     /// hw1 with S ([8]), U ([7]), W ([5]) and Rn masked out: a byte load.
     pub const mask: u16 = 0xFE50;
     pub const match: u16 = 0xF810;
-    pub const pli_bit: u16 = 0x0100;
+    const pli_bit: u16 = 0x0100;
     pub const imm12_bit: u16 = 0x0080;
-    pub const w_bit: u16 = 0x0020;
+    const w_bit: u16 = 0x0020;
     /// hw2[11:8] of the T2 form: P = 1, U = 0, W = 0.
     pub const t2_negative: u16 = 0x0C00;
 };

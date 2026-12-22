@@ -34,9 +34,9 @@ pub const rstsr1 = struct {
 pub const rstsr0 = struct {
     pub const base: u32 = 0x4001_EA40;
     pub const span: u32 = 0xC;
-    pub const off_r0: u32 = 0x00;
-    pub const off_r2: u32 = 0x04;
-    pub const off_r3: u32 = 0x08;
+    const off_r0: u32 = 0x00;
+    const off_r2: u32 = 0x04;
+    const off_r3: u32 = 0x08;
 };
 
 /// The cause bits this model latches. RSTSR0 carries the power-on flag;
@@ -122,7 +122,7 @@ pub const Reset = struct {
 
     /// The reboot happened: PORF drops because this was not a power-on, and
     /// the cause flag stays latched for the firmware coming up.
-    pub fn setCause(self: *Reset, source: Source) void {
+    fn setCause(self: *Reset, source: Source) void {
         self.rstsr0 &= ~cause.porf;
         self.rstsr1 |= switch (source) {
             .watchdog => cause.wdtrf,
@@ -132,7 +132,7 @@ pub const Reset = struct {
     }
 
     /// Hand the pending request to the caller that will perform it, once.
-    pub fn takeRequest(self: *Reset) ?Source {
+    fn takeRequest(self: *Reset) ?Source {
         defer self.pending = null;
         return self.pending;
     }

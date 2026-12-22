@@ -60,7 +60,7 @@ pub const Inputs = struct {
 
 /// The TRM's max-pool padding limits (table 4-124).
 const max_pad_before: u16 = 127;
-pub const max_pad_after: u16 = 128;
+const max_pad_after: u16 = 128;
 
 const dilation_bits: u16 = (1 << 3) | (1 << 4);
 

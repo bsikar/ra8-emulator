@@ -20,7 +20,7 @@ pub const wide = @import("wide.zig");
 pub const encodings = struct {
     /// Bits [15:11] of the first halfword.
     pub const mask: u16 = 0xF800;
-    pub const stm_t1: u16 = 0xC000;
+    const stm_t1: u16 = 0xC000;
     pub const ldm_t1: u16 = 0xC800;
 };
 

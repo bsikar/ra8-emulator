@@ -12,8 +12,8 @@ const logic = @import("logic.zig");
 const uart_cross = @import("uart_cross.zig");
 
 pub const max_nodes: usize = 16;
-pub const max_uart_links: usize = 16;
-pub const default_quantum_ns: u64 = 10_000;
+const max_uart_links: usize = 16;
+const default_quantum_ns: u64 = 10_000;
 
 /// Structural driver interface for one virtual board/node in the cluster.
 pub const NodeDriver = struct {
@@ -24,7 +24,7 @@ pub const NodeDriver = struct {
     flushTxFn: ?*const fn (*anyopaque, u16, u64) anyerror!void = null,
 };
 
-pub const NodeEntry = struct {
+const NodeEntry = struct {
     id: u16,
     name_buf: [32]u8 = @splat(0),
     name_len: u8 = 0,
@@ -37,7 +37,7 @@ pub const NodeEntry = struct {
     }
 };
 
-pub const RunStats = struct {
+const RunStats = struct {
     quanta_executed: u64 = 0,
     final_ns: u64 = 0,
     eth_delivered: u64 = 0,
@@ -82,7 +82,7 @@ pub const Cluster = struct {
     }
 
     /// Execute one synchronized lock-step quantum across all active nodes and fabrics.
-    pub fn stepQuantum(self: *Cluster, allocator: std.mem.Allocator) !void {
+    fn stepQuantum(self: *Cluster, allocator: std.mem.Allocator) !void {
         const next_ns = self.now_ns + self.quantum_ns;
         for (self.nodes[0..self.node_count]) |*node| {
             if (!node.active) continue;

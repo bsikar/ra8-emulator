@@ -86,7 +86,7 @@ pub const rmac = struct {
     pub const pop_shift: u5 = 13;
     pub const pop_mask: u32 = 0x3;
     pub const prd_shift: u5 = 16;
-    pub const prd_mask: u32 = 0xFFFF;
+    const prd_mask: u32 = 0xFFFF;
 };
 
 /// MPSM.POP in a Clause-22 frame. The other two codes belong to Clause-45

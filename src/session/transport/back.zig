@@ -224,24 +224,7 @@ pub fn slice(self: *Transport, job: *Job) !?api.Ended {
         _ = back_window.stepBuild(self, back);
         return null;
     }
-    if (back.base == .window) {
-        const w = self.session.window orelse return Error.NotReady;
-        const canonical = canonical_step;
-        const core: trail.Core = switch (job.core) {
-            .cpu0 => .cpu0,
-            .cpu1 => .cpu1,
-        };
-        _ = canonical.stepBack(w, core) catch |err| {
-            if (err == canonical.Error.OutsideWindow) {
-                return outsideWindowFallback(self, w, back);
-            }
-            return err;
-        };
-        job.left -= 1;
-        if (self.session.grid) |g| back.cursor = g.at;
-        if (job.left == 0) return .{ .stop = .stepped };
-        return null;
-    }
+    if (back.base == .window) return stepWindowBack(self, job, back);
     if (!back.restored) {
         try self.restoreBase(back.base);
         back.restored = true;
@@ -259,6 +242,25 @@ pub fn slice(self: *Transport, job: *Job) !?api.Ended {
     return landPass(self, job, back, grid);
 }
 
+fn stepWindowBack(self: *Transport, job: *Job, back: anytype) !?api.Ended {
+    const w = self.session.window orelse return Error.NotReady;
+    const canonical = canonical_step;
+    const core: trail.Core = switch (job.core) {
+        .cpu0 => .cpu0,
+        .cpu1 => .cpu1,
+    };
+    _ = canonical.stepBack(w, core) catch |err| {
+        if (err == canonical.Error.OutsideWindow) {
+            return outsideWindowFallback(self, w, back);
+        }
+        return err;
+    };
+    job.left -= 1;
+    if (self.session.grid) |g| back.cursor = g.at;
+    if (job.left == 0) return .{ .stop = .stepped };
+    return null;
+}
+
 fn outsideWindowFallback(
     self: *Transport,
     w: *window_engine.ReverseWindow,
@@ -272,19 +274,8 @@ fn outsideWindowFallback(
     }
     const cur_pos = if (self.session.grid) |g| g.at else back.cursor;
     const win_bound = w.hot_at orelse w.start();
-    var earlier_win: ?seek_engine.Base = null;
-    var earlier_cur: ?seek_engine.Base = null;
-    for (facts.checkpoints) |c| {
-        const entry: seek_engine.Base = .{ .checkpoint = .{ .id = c.id, .object = c.object, .position = c.position } };
-        if (win_bound) |bound| {
-            if ((self.session.comparePositions(c.position, bound) catch .gt) == .lt) {
-                if (earlier_win == null or c.position.r > earlier_win.?.checkpoint.position.r) earlier_win = entry;
-            }
-        }
-        if ((self.session.comparePositions(c.position, cur_pos) catch .gt) == .lt) {
-            if (earlier_cur == null or c.position.r > earlier_cur.?.checkpoint.position.r) earlier_cur = entry;
-        }
-    }
+    const earlier_win = if (win_bound) |bound| latestCheckpointBefore(self, facts.checkpoints, bound) else null;
+    const earlier_cur = latestCheckpointBefore(self, facts.checkpoints, cur_pos);
     const chosen = earlier_win orelse earlier_cur orelse return .{ .stop = .history_start };
     back.base = chosen;
     back.cursor = cur_pos;
@@ -294,6 +285,21 @@ fn outsideWindowFallback(
     back.target = null;
     back.seen = null;
     return null;
+}
+
+fn latestCheckpointBefore(
+    self: *Transport,
+    checkpoints: []const seek_engine.Checkpoint,
+    bound: anytype,
+) ?seek_engine.Base {
+    var best: ?seek_engine.Base = null;
+    for (checkpoints) |c| {
+        if ((self.session.comparePositions(c.position, bound) catch .gt) != .lt) continue;
+        if (best == null or c.position.r > best.?.checkpoint.position.r) {
+            best = .{ .checkpoint = .{ .id = c.id, .object = c.object, .position = c.position } };
+        }
+    }
+    return best;
 }
 
 fn discoverPass(self: *Transport, job: *Job, back: *Back, grid: anytype) !?api.Ended {
@@ -340,7 +346,7 @@ fn landPass(self: *Transport, job: *Job, back: *Back, grid: anytype) !?api.Ended
 }
 
 /// The position phase a core retires on.
-pub fn corePhase(core: api.Core) position_mod.Phase {
+fn corePhase(core: api.Core) position_mod.Phase {
     return switch (core) {
         .cpu0 => .cpu0,
         .cpu1 => .cpu1,

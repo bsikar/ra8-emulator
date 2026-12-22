@@ -75,18 +75,8 @@ fn single(instr: Instr, f: *Fields) ?Fields {
     const low = instr.hw1 & 0xF;
     f.qn = @intCast(low >> 1);
     f.kind = .mladav;
-    if (bit(instr.hw2, 8)) {
-        if (low & 1 == 1) {
-            if (low & 2 != 0 or x or sub) return null;
-            f.kind = .addv;
-            f.size = sizeOf(low >> 2) orelse return null;
-            f.unsigned = u;
-            return f.*;
-        }
-        if (sub or (u and x)) return null;
-        f.size = .byte;
-        f.unsigned = u;
-    } else if (sub and u) {
+    if (bit(instr.hw2, 8)) return singleHigh(f, low, u, x, sub);
+    if (sub and u) {
         if (low & 1 == 1) return null;
         f.size = .byte;
     } else {
@@ -94,6 +84,21 @@ fn single(instr: Instr, f: *Fields) ?Fields {
         f.size = if (low & 1 == 1) .word else .half;
         f.unsigned = u;
     }
+    f.dual = .{ .unsigned = f.unsigned, .exchange = x, .subtract = sub };
+    return f.*;
+}
+
+fn singleHigh(f: *Fields, low: u16, u: bool, x: bool, sub: bool) ?Fields {
+    if (low & 1 == 1) {
+        if (low & 2 != 0 or x or sub) return null;
+        f.kind = .addv;
+        f.size = sizeOf(low >> 2) orelse return null;
+        f.unsigned = u;
+        return f.*;
+    }
+    if (sub or (u and x)) return null;
+    f.size = .byte;
+    f.unsigned = u;
     f.dual = .{ .unsigned = f.unsigned, .exchange = x, .subtract = sub };
     return f.*;
 }

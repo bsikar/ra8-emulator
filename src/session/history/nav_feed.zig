@@ -81,7 +81,7 @@ pub const NavFeed = struct {
     }
 
     /// The position `core` stands at right now, after its last retired slot.
-    pub fn hereFor(self: *const NavFeed, core: u1) Position {
+    fn hereFor(self: *const NavFeed, core: u1) Position {
         const slot_counter = if (core == 1) (self.slots1 orelse self.slots) else self.slots;
         const base = self.saved.base[core];
         const offset: u32 = @intCast(@min(slot_counter.* -| base, std.math.maxInt(u32)));
@@ -108,7 +108,7 @@ pub const NavFeed = struct {
     }
 
     /// Checks live CPU0 state for zero-replay semantic auto-tags.
-    pub fn checkSemanticTags(self: *NavFeed, at: Position) void {
+    fn checkSemanticTags(self: *NavFeed, at: Position) void {
         const cpu = self.cpu0 orelse return;
         const pc = cpu.regs.pc & ~@as(u32, 1);
         if (!self.tagged_main) {

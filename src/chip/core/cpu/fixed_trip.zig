@@ -48,10 +48,10 @@ pub const park = @import("park.zig");
 const Regs = @import("regs.zig").Regs;
 const td = @import("trip_decode.zig");
 
-pub const max_trip: u32 = 64;
-pub const backoff: u16 = 256;
+const max_trip: u32 = 64;
+const backoff: u16 = 256;
 /// Repeatable peripheral reads one trip may make.
-pub const max_repeats: usize = 4;
+const max_repeats: usize = 4;
 
 const Repeat = struct { address: u32, len: usize };
 
@@ -126,6 +126,10 @@ pub const Watch = struct {
             self.record(cpu);
             return 0;
         }
+        return self.observeHead(cpu, left);
+    }
+
+    fn observeHead(self: *Watch, cpu: *Cpu, left: u64) u64 {
         const trip: u64 = self.steps;
         if (self.spoiled or trip == 0 or park.calmHead(cpu) == null) return self.missed(cpu);
         if (!self.changed and self.before.same(cpu)) {
@@ -135,8 +139,8 @@ pub const Watch = struct {
             return self.retire(left / trip) * trip;
         }
         if (!self.before.sameButLow(cpu)) return self.missed(cpu);
-        switch (self.rec.atHead(&cpu.regs, self.inner)) {
-            .refuse => return self.missed(cpu),
+        return switch (self.rec.atHead(&cpu.regs, self.inner)) {
+            .refuse => self.missed(cpu),
             .again => {
                 self.next(cpu);
                 return 0;
@@ -149,7 +153,7 @@ pub const Watch = struct {
                 self.parked = false;
                 return self.retire(trips) * trip;
             },
-        }
+        };
     }
 
     /// Counts the trip's repeatable reads once per retired trip.

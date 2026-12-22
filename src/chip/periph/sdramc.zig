@@ -34,7 +34,7 @@ pub const base: u32 = 0x4000_3C00;
 pub const span: u32 = 0x54;
 const sdckocr_address: u32 = 0x4001_E053;
 /// Bit 0 of SDCCR (HUM Ch 15.3.11): SDRAM Operation Enable.
-pub const sdccr_exenb: u32 = 0x01;
+const sdccr_exenb: u32 = 0x01;
 
 pub const off = struct {
     pub const sdccr: u32 = 0x00;

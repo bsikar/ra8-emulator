@@ -19,9 +19,9 @@ pub const Error = minmax.Error;
 const global_scale: u16 = 1 << 8;
 const dilation_bits: u16 = (1 << 3) | (1 << 4);
 
-pub const padded_kernel_max: u32 = 8;
-pub const padded_pad_before_max: u16 = 3;
-pub const padded_pad_after_max: u16 = 4;
+const padded_kernel_max: u32 = 8;
+const padded_pad_before_max: u16 = 3;
+const padded_pad_after_max: u16 = 4;
 
 const Formats = struct {
     ifm: addr.Format,
@@ -101,7 +101,7 @@ fn windowSum(
 }
 
 /// One output element from a window sum.
-pub fn average(sum: i64, scale: u32, shift: u6, rounding: round.Rounding, zero_point: i32, low: i32, high: i32) i32 {
+fn average(sum: i64, scale: u32, shift: u6, rounding: round.Rounding, zero_point: i32, low: i32, high: i32) i32 {
     const scaled = round.apply(sum, scale, shift, rounding) + zero_point;
     return @intCast(std.math.clamp(scaled, low, high));
 }

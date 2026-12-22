@@ -83,7 +83,7 @@ pub const FrameTap = struct {
     keyframe_source: ?KeyframePredicate = null,
     nav: ?*nav_index.NavIndex = null,
 
-    pub const KeyframePredicate = struct {
+    const KeyframePredicate = struct {
         context: *const anyopaque,
         checkFn: *const fn (context: *const anyopaque) bool,
     };
@@ -164,7 +164,7 @@ pub const FrameTap = struct {
         self.branch = branch;
     }
 
-    pub fn forceKeyframe(self: *FrameTap) void {
+    fn forceKeyframe(self: *FrameTap) void {
         self.force_keyframe = true;
     }
 
@@ -189,7 +189,7 @@ pub const FrameTap = struct {
         self.onBoundaryWithPosition(virtual_ns, null);
     }
 
-    pub fn onBoundaryWithPosition(self: *FrameTap, virtual_ns: u64, maybe_pos: ?Position) void {
+    fn onBoundaryWithPosition(self: *FrameTap, virtual_ns: u64, maybe_pos: ?Position) void {
         const glcdc = &self.board.display;
         if (!self.isChanged(glcdc)) return;
 

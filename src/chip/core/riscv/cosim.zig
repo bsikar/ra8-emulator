@@ -12,34 +12,34 @@ const Guest = @import("../cpu/memory/guest/guest.zig").Guest;
 const Tick = @import("../tick.zig").Tick;
 
 /// Exact rational clock relationship between the RA8 host and RV32IMC target.
-pub const ClockRatio = struct {
+const ClockRatio = struct {
     ra8_hz: u64,
     rv32_hz: u64,
 
-    pub const ra8d2_1ghz_c6_160mhz: ClockRatio = .{
+    const ra8d2_1ghz_c6_160mhz: ClockRatio = .{
         .ra8_hz = 1_000_000_000,
         .rv32_hz = 160_000_000,
     };
 
-    pub const ra8d2_480mhz_c6_160mhz: ClockRatio = .{
+    const ra8d2_480mhz_c6_160mhz: ClockRatio = .{
         .ra8_hz = 480_000_000,
         .rv32_hz = 160_000_000,
     };
 
-    pub const equal_1_1: ClockRatio = .{
+    const equal_1_1: ClockRatio = .{
         .ra8_hz = 1,
         .rv32_hz = 1,
     };
 };
 
 /// Optional host-side vtable for standalone dual-ISA round execution.
-pub const HostHook = struct {
+const HostHook = struct {
     context: *anyopaque,
     stepFn: *const fn (ctx: *anyopaque, budget_cycles: u32) anyerror!u32,
     onC6IrqFn: ?*const fn (ctx: *anyopaque) void = null,
 };
 
-pub const RoundReport = struct {
+const RoundReport = struct {
     ra8_cycles: u32,
     rv32_budget: u32,
     rv32_steps: u32,
@@ -48,7 +48,7 @@ pub const RoundReport = struct {
 };
 
 /// Deterministic dual-ISA co-simulation coordinator.
-pub const CoSim = struct {
+const CoSim = struct {
     cpu: *cpu_mod.Cpu,
     c6: *esp32c6.Esp32C6,
     ratio: ClockRatio = ClockRatio.ra8d2_1ghz_c6_160mhz,
@@ -67,7 +67,7 @@ pub const CoSim = struct {
     }
 
     /// Expose this co-simulator as an RA8 `Tick` chunk-boundary hook.
-    pub fn asTick(self: *CoSim) Tick {
+    fn asTick(self: *CoSim) Tick {
         return .{
             .context = self,
             .tickFn = tickAdapter,
@@ -77,7 +77,7 @@ pub const CoSim = struct {
 
     /// Convert `ra8_cycles` into the exact proportional RV32IMC budget and step
     /// the ESP32-C6 core + SYSTIMER deterministically.
-    pub fn advanceFromRa8(self: *CoSim, ra8_cycles: u32) RoundReport {
+    fn advanceFromRa8(self: *CoSim, ra8_cycles: u32) RoundReport {
         self.rounds += 1;
         self.ra8_cycles_total += ra8_cycles;
         const budget = self.computeRv32Budget(ra8_cycles);
@@ -115,7 +115,7 @@ pub const CoSim = struct {
     }
 
     /// Run one synchronized round: step RA8 host hook, then advance RV32IMC.
-    pub fn stepRound(self: *CoSim, host: HostHook, ra8_budget: u32) anyerror!RoundReport {
+    fn stepRound(self: *CoSim, host: HostHook, ra8_budget: u32) anyerror!RoundReport {
         const ra8_actual = try host.stepFn(host.context, ra8_budget);
         const report = self.advanceFromRa8(ra8_actual);
         if (report.host_irq_raised) {

@@ -131,14 +131,14 @@ pub const DirtyPages = struct {
         }
     }
 
-    pub fn markAllDirty(self: *DirtyPages, space: SpaceId) void {
+    fn markAllDirty(self: *DirtyPages, space: SpaceId) void {
         const s_idx = SpaceMap.indexOf(space) orelse return;
         for (self.masks[s_idx]) |*w| {
             w.* = ~@as(u64, 0);
         }
     }
 
-    pub fn markAllSpacesDirty(self: *DirtyPages) void {
+    fn markAllSpacesDirty(self: *DirtyPages) void {
         for (0..space_count) |i| {
             for (self.masks[i]) |*w| {
                 w.* = ~@as(u64, 0);
@@ -160,7 +160,7 @@ pub const DirtyPages = struct {
         self.masks[s_idx][word_idx] &= ~(@as(u64, 1) << @intCast(page_index % 64));
     }
 
-    pub fn testAndClear(self: *DirtyPages, space: SpaceId, page_index: u32) bool {
+    fn testAndClear(self: *DirtyPages, space: SpaceId, page_index: u32) bool {
         const s_idx = SpaceMap.indexOf(space) orelse return false;
         const word_idx = page_index / 64;
         if (word_idx >= self.masks[s_idx].len) return false;
@@ -189,7 +189,7 @@ pub const DirtyPages = struct {
         return .{ .ctx = self, .vtable = &store_vtable };
     }
 
-    pub fn componentObserver(self: *DirtyPages, node: *ComponentNode) observer_mod.Observer {
+    fn componentObserver(self: *DirtyPages, node: *ComponentNode) observer_mod.Observer {
         node.* = .{ .dirty = self, .space = node.space };
         return .{ .ctx = node, .vtable = &ComponentNode.vtable };
     }

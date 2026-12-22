@@ -22,7 +22,7 @@ pub fn mask(vpr: Vpr, it: u8) u16 {
 }
 
 /// VPR and the IT byte once the instruction retires.
-pub const Retired = struct { vpr: Vpr, it: u8 };
+const Retired = struct { vpr: Vpr, it: u8 };
 
 pub fn retire(vpr: Vpr, it: u8) Retired {
     return .{ .vpr = vpt.advanceBeats(vpr, pending(it)), .it = eci.next(it) };

@@ -48,7 +48,7 @@ pub fn target(core: anytype, line: u16) !Target {
 }
 
 /// The state external interrupt `line` targets on a core with `irq_lines` lines.
-pub fn targetWith(core: anytype, line: u16, irq_lines: u16) !Target {
+fn targetWith(core: anytype, line: u16, irq_lines: u16) !Target {
     if (line >= @min(irq_lines, nvic.max_irq_lines)) return Error.NotAnIrq;
     const word = try core.readWord(wordFor(line));
     return if (word & bitFor(line) != 0) .non_secure else .secure;
@@ -60,7 +60,7 @@ pub fn targetOf(core: anytype, number: u16) !Target {
 }
 
 /// The state exception `number` targets on a core with `irq_lines` lines.
-pub fn targetOfWith(core: anytype, number: u16, irq_lines: u16) !Target {
+fn targetOfWith(core: anytype, number: u16, irq_lines: u16) !Target {
     if (number < nvic.first_irq) return Error.NotAnIrq;
     return targetWith(core, number - nvic.first_irq, irq_lines);
 }

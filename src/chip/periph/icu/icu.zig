@@ -28,7 +28,7 @@ pub const nmi = @import("nmi.zig");
 /// R_ICU geometry (ra8_icu_regs.h): the block is at 0x4000_6000 and the
 /// event-link table sits 0x6300 into it.
 pub const icu_base: u32 = 0x4000_6000;
-pub const off_ielsr: u32 = 0x6300;
+const off_ielsr: u32 = 0x6300;
 pub const slots: usize = 96;
 pub const win_base: u32 = icu_base + off_ielsr;
 pub const win_span: u32 = @intCast(slots * 4);
@@ -89,7 +89,7 @@ pub const Icu = struct {
     /// The slot listening for `event`, or null. One slot owns a given event,
     /// so the first match wins, the same rule dev's scan uses. IELS = 0 means
     /// the slot is unlinked, so event zero never matches anything.
-    pub fn slotFor(self: *const Icu, event: u16) ?usize {
+    fn slotFor(self: *const Icu, event: u16) ?usize {
         return slotIn(&self.links, event);
     }
 
@@ -141,7 +141,7 @@ pub const Icu = struct {
 
     /// The same, on the ICU of the core `issuer` names, pending `core`,
     /// which must be that core: ICU1's lines are CPU1's NVIC inputs.
-    pub fn raiseOn(self: *Icu, issuer: periph.Issuer, core: anytype, event: u16) !void {
+    fn raiseOn(self: *Icu, issuer: periph.Issuer, core: anytype, event: u16) !void {
         const table = self.tableFor(issuer);
         const slot = slotIn(table, event) orelse {
             self.unlinked += 1;
@@ -163,7 +163,7 @@ pub const Icu = struct {
     }
 
     /// The same, for the ICU of the core `issuer` names.
-    pub fn rependOn(self: *Icu, issuer: periph.Issuer, core: anytype) !void {
+    fn rependOn(self: *Icu, issuer: periph.Issuer, core: anytype) !void {
         for (self.tableFor(issuer).*, 0..) |link, slot| {
             if (link & field.ir == 0) continue;
             if (try isPending(core, slot)) continue;

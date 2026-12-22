@@ -30,7 +30,7 @@ pub const SlotKind = enum(u8) {
     barrier = 3,
 };
 
-pub const RegTag = register_tag.RegTag;
+const RegTag = register_tag.RegTag;
 pub const reg_tag_count = register_tag.reg_tag_count;
 
 pub const RegDiff = struct {
@@ -80,7 +80,7 @@ pub const ArchState = struct {
         cpu.event = self.event;
     }
 
-    pub fn readField(self: *const ArchState, tag: RegTag, val: *u32, valid: *bool) void {
+    fn readField(self: *const ArchState, tag: RegTag, val: *u32, valid: *bool) void {
         val.* = 0;
         valid.* = true;
         if (fpIndex(tag)) |index| {
@@ -155,7 +155,7 @@ pub const ArchState = struct {
         }
     }
 
-    pub fn writeField(self: *ArchState, tag: RegTag, val: u32, valid: bool) void {
+    fn writeField(self: *ArchState, tag: RegTag, val: u32, valid: bool) void {
         if (fpIndex(tag)) |index| {
             self.fp.bank.s[index] = val;
             return;

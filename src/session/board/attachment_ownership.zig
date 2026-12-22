@@ -11,21 +11,25 @@ const Endpoint = c.endpoint.Endpoint;
 pub fn endpoint(board: *Board, plugs: ?*const Plugs, device: c.catalog.Device, fallback: Endpoint) !Endpoint {
     var current = device;
     for (0..65) |_| {
-        for (board.asks.owned[0..board.asks.owned_count]) |owned| {
-            if (same(owned.instance.device, current)) return owned.at;
-        }
-        if (plugs) |held| {
-            for (held.instances[0..held.instance_count], 0..) |instance, index| {
-                if (same(instance.device, current)) return held.instance_endpoints[index];
-            }
-            for (held.snapshot_owned[0..held.snapshot_owned_count], 0..) |instance, index| {
-                if (same(instance.device, current)) return held.snapshot_endpoints[index];
-            }
-        }
+        if (findOwnedEndpoint(board, plugs, current)) |at| return at;
         const kind = try nodes.classify(board, current, fallback);
         current = nodes.innerOf(.{ .kind = kind, .at = fallback, .device = current }) orelse return fallback;
     }
     return error.UnsupportedAttachment;
+}
+
+fn findOwnedEndpoint(board: *Board, plugs: ?*const Plugs, current: c.catalog.Device) ?Endpoint {
+    for (board.asks.owned[0..board.asks.owned_count]) |owned| {
+        if (same(owned.instance.device, current)) return owned.at;
+    }
+    const held = plugs orelse return null;
+    for (held.instances[0..held.instance_count], 0..) |instance, index| {
+        if (same(instance.device, current)) return held.instance_endpoints[index];
+    }
+    for (held.snapshot_owned[0..held.snapshot_owned_count], 0..) |instance, index| {
+        if (same(instance.device, current)) return held.snapshot_endpoints[index];
+    }
+    return null;
 }
 
 fn same(a: c.catalog.Device, b: c.catalog.Device) bool {

@@ -42,7 +42,7 @@ pub const requests = struct {
     pub const config_descriptor = [8]u8{ 0x80, 0x06, 0x00, 0x02, 0x00, 0x00, 0x09, 0x00 };
     /// GET_DESCRIPTOR(Configuration) for `length` bytes: the whole set once
     /// the first nine have said how long it is.
-    pub fn configDescriptor(length: u16) [8]u8 {
+    fn configDescriptor(length: u16) [8]u8 {
         return .{ 0x80, 0x06, 0x00, 0x02, 0x00, 0x00, @truncate(length), @truncate(length >> 8) };
     }
     pub const set_configuration = [8]u8{ 0x00, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00 };
@@ -51,13 +51,13 @@ pub const requests = struct {
     /// has interface 0, and a device with no alternates may STALL it.
     pub const set_interface = [8]u8{ 0x01, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
     /// SET_FEATURE or CLEAR_FEATURE(ENDPOINT_HALT) on `endpoint`.
-    pub fn endpointHalt(set: bool, endpoint: u8) [8]u8 {
+    fn endpointHalt(set: bool, endpoint: u8) [8]u8 {
         return .{ 0x02, if (set) 0x03 else 0x01, 0x00, 0x00, endpoint, 0x00, 0x00, 0x00 };
     }
     pub const get_status = [8]u8{ 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00 };
     /// GET_DESCRIPTOR(String) `index` in `language`, for up to 255 bytes; the
     /// device ends it early with a short packet. Index 0 is the language list.
-    pub fn stringDescriptor(index: u8, language: u16) [8]u8 {
+    fn stringDescriptor(index: u8, language: u16) [8]u8 {
         return .{ 0x80, 0x06, index, 0x03, @truncate(language), @truncate(language >> 8), 0xFF, 0x00 };
     }
 };
@@ -122,13 +122,20 @@ pub const Host = struct {
             },
             .config_descriptor => self.read(device, requests.config_descriptor, self.config[0..9], .full_config),
             .full_config => self.readAll(device),
-            .set_configuration => if (self.write(device, requests.set_configuration)) |answer| {
-                self.advance(if (answer == .ack) .get_configuration else .failed);
-            },
+            .set_configuration, .set_interface, .set_halt, .clear_halt => self.tickControlWrite(device),
             .get_configuration => self.read(device, requests.get_configuration, &self.config_value, .get_status),
             .get_status => self.read(device, requests.get_status, &self.status, .string_languages),
             .string_languages => self.readLanguages(device),
             .string_product => self.readProduct(device),
+            .configured, .failed => {},
+        }
+    }
+
+    fn tickControlWrite(self: *Host, device: *usbfs.Device) void {
+        switch (self.step) {
+            .set_configuration => if (self.write(device, requests.set_configuration)) |answer| {
+                self.advance(if (answer == .ack) .get_configuration else .failed);
+            },
             .set_interface => if (self.write(device, requests.set_interface)) |answer| {
                 self.interface = answer;
                 self.advance(if (firstEndpoint(self.configuration()) != null) .set_halt else .configured);
@@ -141,7 +148,7 @@ pub const Host = struct {
                 self.halt_clear = answer;
                 self.advance(.configured);
             },
-            .configured, .failed => {},
+            else => unreachable,
         }
     }
 
