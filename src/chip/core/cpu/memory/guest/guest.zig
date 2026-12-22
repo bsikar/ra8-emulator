@@ -113,6 +113,11 @@ test "a store guest maps a window once and reads and writes through it" {
     try guest.map(0x02E0_7000, 0x1000);
     try guest.writeWord(0x02E0_7600, 0xFFFF_FFFF);
     try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), try guest.readWord(0x02E0_7600));
+    // HUM Table 59.15 extra-MRAM holes remain unmapped even inside a mapped page.
+    try std.testing.expectError(Error.Unmapped, guest.readWord(0x02E0_75FC));
+    try std.testing.expectError(Error.Unmapped, guest.readWord(0x02E0_7700));
+    try std.testing.expectError(Error.Unmapped, guest.readWord(0x02E0_7840));
+    try std.testing.expectError(Error.Unmapped, guest.writeWord(0x02E0_7700, 0));
     try std.testing.expectError(error.Mapped, guest.map(0x02E0_7000, 0x1000));
 }
 
