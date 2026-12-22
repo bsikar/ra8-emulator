@@ -5,7 +5,8 @@ const emu_list = @import("../emu_list.zig");
 const run_tool = @import("../run.zig");
 const serial_macos = @import("../serial/macos.zig");
 
-pub const segger_vendor_id: u16 = 4966;
+const segger_vendor_id: u16 = 4966;
+const segger_vendor_line = std.fmt.comptimePrint("\"idVendor\" = {d}", .{segger_vendor_id});
 
 const ioreg_argv = [_][]const u8{
     "/usr/sbin/ioreg", "-r", "-c", "IOUSBHostInterface", "-l", "-w", "0",
@@ -71,7 +72,7 @@ fn matchBlock(block: []const u8, serial: u64) !?[]const u8 {
     var lines = std.mem.splitScalar(u8, block, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, "\r\t |");
-        if (std.mem.eql(u8, line, "\"idVendor\" = 4966")) {
+        if (std.mem.eql(u8, line, segger_vendor_line)) {
             vendor_ok = true;
         } else if (matchesSerialLine(line, serial)) {
             serial_ok = true;

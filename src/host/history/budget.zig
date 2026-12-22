@@ -116,7 +116,6 @@ pub fn diskCapped(volume: u64, live: u64, cap: u64) error{BudgetTooSmall}!Disk {
 }
 
 pub const Relief = enum { orphans, frames, checkpoints, stop };
-pub const relief_order = [_]Relief{ .orphans, .frames, .checkpoints, .stop };
 
 fn percent(value: u64, part: u64) u64 {
     return @intCast(@as(u128, value) * part / 100);

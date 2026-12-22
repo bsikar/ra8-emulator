@@ -45,40 +45,60 @@ pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(C
     if (value.recipes.len == 0 or
         value.recipes.len > 16 or
         value.source_mappings.len > 16) return error.ProjectConfigLimit;
-    for (value.recipes, 0..) |recipe, index| {
+    try validateRecipes(allocator, value.recipes);
+    try validateMappings(value.source_mappings, &buffer);
+    return parsed;
+}
+
+fn validateRecipes(allocator: std.mem.Allocator, recipes: []const Recipe) !void {
+    for (recipes, 0..) |recipe, index| {
         if (recipe.name.len == 0 or recipe.name.len > 64 or recipe.artifact.len == 0) return error.InvalidProjectRecipe;
-        for (value.recipes[0..index]) |prior| if (std.mem.eql(
-            u8,
-            prior.name,
-            recipe.name,
-        )) return error.DuplicateProjectRecipe;
+        if (hasDuplicateRecipe(recipes[0..index], recipe.name)) return error.DuplicateProjectRecipe;
         var arena: std.heap.ArenaAllocator = .init(allocator);
         defer arena.deinit();
         const checked = try build.request.parse(arena.allocator(), recipe.request());
         if (checked.artifact.len == 0) return error.InvalidProjectRecipe;
     }
-    for (value.source_mappings, 0..) |mapping, index| {
-        const host = try paths.normalize(mapping.host, &buffer);
-        if (mapping.client.len == 0 or
-            mapping.client.len > 2048 or
-            std.mem.indexOfScalar(u8, mapping.client, 0) != null) return error.InvalidSourceMapping;
-        if (!std.fs.path.isAbsolutePosix(mapping.client) and
-            !(std.fs.path.isAbsoluteWindows(mapping.client) and
-                std.fs.path.diskDesignatorWindows(mapping.client).len != 0)) return error.InvalidSourceMapping;
-        var client_buffer: [4096]u8 = undefined;
-        const client = try source_map.normalize(mapping.client, &client_buffer);
-        if (std.mem.startsWith(u8, client, "//") and
-            std.fs.path.diskDesignatorWindows(client).len == 0) return error.InvalidSourceMapping;
-        for (value.source_mappings[0..index]) |prior| {
-            var prior_host: [4096]u8 = undefined;
-            var prior_client: [4096]u8 = undefined;
-            const normalized_client = try source_map.normalize(prior.client, &prior_client);
-            if (std.mem.eql(u8, try paths.normalize(prior.host, &prior_host), host) or
-                (client.len == normalized_client.len and
-                    source_map.prefix(client, normalized_client))) return error.DuplicateSourceMapping;
-        }
+}
+
+fn hasDuplicateRecipe(priors: []const Recipe, name: []const u8) bool {
+    for (priors) |prior| {
+        if (std.mem.eql(u8, prior.name, name)) return true;
     }
-    return parsed;
+    return false;
+}
+
+fn validateMappings(mappings: []const Mapping, buffer: *[4096]u8) !void {
+    for (mappings, 0..) |mapping, index| {
+        const host = try paths.normalize(mapping.host, buffer);
+        var client_buffer: [4096]u8 = undefined;
+        const client = try validateClientPath(mapping.client, &client_buffer);
+        try checkDuplicateMapping(mappings[0..index], host, client);
+    }
+}
+
+fn validateClientPath(raw: []const u8, client_buffer: *[4096]u8) ![]const u8 {
+    if (raw.len == 0 or raw.len > 2048 or std.mem.indexOfScalar(u8, raw, 0) != null) {
+        return error.InvalidSourceMapping;
+    }
+    const is_abs_win = std.fs.path.isAbsoluteWindows(raw) and std.fs.path.diskDesignatorWindows(raw).len != 0;
+    if (!std.fs.path.isAbsolutePosix(raw) and !is_abs_win) return error.InvalidSourceMapping;
+    const client = try source_map.normalize(raw, client_buffer);
+    if (std.mem.startsWith(u8, client, "//") and std.fs.path.diskDesignatorWindows(client).len == 0) {
+        return error.InvalidSourceMapping;
+    }
+    return client;
+}
+
+fn checkDuplicateMapping(priors: []const Mapping, host: []const u8, client: []const u8) !void {
+    for (priors) |prior| {
+        var prior_host: [4096]u8 = undefined;
+        var prior_client: [4096]u8 = undefined;
+        const normalized_client = try source_map.normalize(prior.client, &prior_client);
+        const same_host = std.mem.eql(u8, try paths.normalize(prior.host, &prior_host), host);
+        const same_client = client.len == normalized_client.len and source_map.prefix(client, normalized_client);
+        if (same_host or same_client) return error.DuplicateSourceMapping;
+    }
 }
 
 pub fn findRecipe(config: Config, name: []const u8) !Recipe {

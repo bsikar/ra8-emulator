@@ -116,7 +116,9 @@ fn openV4l2(
     }
     errdefer if (node.stream) |*stream| stream.stop();
     const webcam = try source.Webcam.open(allocator, node.capture(), agreed, path);
-    consent.logStart(writer, path) catch {};
+    consent.logStart(writer, path) catch |err| {
+        std.log.warn("camera: failed to log webcam capture start on {s}: {t}", .{ path, err });
+    };
     return webcam;
 }
 
@@ -154,7 +156,7 @@ test "a yes reaches the device, and a node that is not V4L2 is refused" {
 }
 
 test "device names follow the consent gate's rules" {
-    try std.testing.expectEqualStrings("/dev/video0", try self_mod.device(""));
+    try std.testing.expectEqualStrings(consent.default_device, try self_mod.device(""));
     try std.testing.expectEqualStrings("/dev/x", try self_mod.device("/dev/x"));
     try std.testing.expectError(error.BadDevice, self_mod.device("front"));
 }

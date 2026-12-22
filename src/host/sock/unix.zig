@@ -98,7 +98,11 @@ pub const Listener = struct {
         }
         if (self.unlink_on_deinit) {
             self.unlink_on_deinit = false;
-            std.Io.Dir.cwd().deleteFile(io, self.path_buf[0..self.path_len]) catch {};
+            const path = self.path_buf[0..self.path_len];
+            std.Io.Dir.cwd().deleteFile(io, path) catch |err| switch (err) {
+                error.FileNotFound => {},
+                else => std.log.warn("sock: failed to unlink unix socket {s}: {t}", .{ path, err }),
+            };
         }
     }
 };
@@ -161,20 +165,30 @@ pub fn sendAll(io: std.Io, handle: Handle, bytes: []const u8, ms: u32) !void {
     while (at < bytes.len) {
         const remaining = timeout.toDurationFromNow(io).?.raw.toMilliseconds();
         if (remaining <= 0) return error.Timeout;
-        const got = win_sock.sendBytes(handle, bytes[at..]) catch |err| switch (err) {
-            error.WouldBlock => {
-                const wait_ms: i32 = @intCast(@min(remaining, @as(i64, std.math.maxInt(i32))));
-                const revents = win_sock.poll(handle, win32.poll_out, wait_ms) catch return error.BrokenPipe;
-                if ((revents & (win32.poll_hup | win32.poll_err)) != 0 and (revents & win32.poll_out) == 0) {
-                    return error.BrokenPipe;
-                }
-                continue;
-            },
-            error.ConnectionReset, error.BrokenPipe => return error.BrokenPipe,
-            else => return err,
-        };
-        if (got == 0) return error.BrokenPipe;
-        at += got;
+        const got = try sendWinChunk(handle, bytes[at..], remaining);
+        if (got) |n| {
+            if (n == 0) return error.BrokenPipe;
+            at += n;
+        }
+    }
+}
+
+fn sendWinChunk(handle: Handle, chunk: []const u8, remaining: i64) !?usize {
+    return win_sock.sendBytes(handle, chunk) catch |err| switch (err) {
+        error.WouldBlock => {
+            try waitWinWritable(handle, remaining);
+            return null;
+        },
+        error.ConnectionReset, error.BrokenPipe => return error.BrokenPipe,
+        else => return err,
+    };
+}
+
+fn waitWinWritable(handle: Handle, remaining: i64) error{BrokenPipe}!void {
+    const wait_ms: i32 = @intCast(@min(remaining, @as(i64, std.math.maxInt(i32))));
+    const revents = win_sock.poll(handle, win32.poll_out, wait_ms) catch return error.BrokenPipe;
+    if ((revents & (win32.poll_hup | win32.poll_err)) != 0 and (revents & win32.poll_out) == 0) {
+        return error.BrokenPipe;
     }
 }
 

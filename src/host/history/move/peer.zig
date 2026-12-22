@@ -128,20 +128,49 @@ fn prove(allocator: std.mem.Allocator, io: std.Io, pins: Pins, request: wire.Req
 /// a call the kernel can cancel is cancelled. A call the kernel will not
 /// cancel keeps the process, its guards and so its proxy's flocks until it
 /// returns; nothing in user mode ends that sooner.
+const max_sleep_errors: u8 = 16;
+
 fn watch(io: std.Io) void {
     const born = std.Io.Timestamp.now(io, .awake);
-    while (true) : (io.sleep(.fromMilliseconds(tick_ms), .awake) catch {}) {
-        switch (window.state.load(.seq_cst)) {
-            .starting => if (born.untilNow(io, .awake).toMilliseconds() >= ready_ms.load(.seq_cst) and
-                window.unready()) end(exits.unready),
-            .waiting => if (age(io) >= commit_ms and window.expire()) end(exits.expired),
-            .committing => if (age(io) >= @as(u64, commit_ms) + drain_ms and window.abandon()) end(exits.unsettled),
-            .settled => if (age(io) >= @as(u64, commit_ms) + drain_ms) end(exits.drained),
-            .expired, .abandoned => {},
-        }
+    var sleep_errors: u8 = 0;
+    while (true) {
+        watchStep(io, born);
+        io.sleep(.fromMilliseconds(tick_ms), .awake) catch |err| {
+            sleep_errors += 1;
+            if (sleep_errors >= max_sleep_errors) {
+                std.log.warn("history move peer watchdog sleep failed ({t}); exiting", .{err});
+                end(watchFallbackExit());
+            }
+            std.atomic.spinLoopHint();
+            continue;
+        };
+        sleep_errors = 0;
     }
 }
 const tick_ms = 10;
+
+fn watchStep(io: std.Io, born: std.Io.Timestamp) void {
+    switch (window.state.load(.seq_cst)) {
+        .starting => {
+            if (born.untilNow(io, .awake).toMilliseconds() >= ready_ms.load(.seq_cst) and window.unready()) {
+                end(exits.unready);
+            }
+        },
+        .waiting => if (age(io) >= commit_ms and window.expire()) end(exits.expired),
+        .committing => if (age(io) >= @as(u64, commit_ms) + drain_ms and window.abandon()) end(exits.unsettled),
+        .settled => if (age(io) >= @as(u64, commit_ms) + drain_ms) end(exits.drained),
+        .expired, .abandoned => {},
+    }
+}
+
+fn watchFallbackExit() u8 {
+    return switch (window.state.load(.seq_cst)) {
+        .starting => exits.unready,
+        .waiting, .expired => exits.expired,
+        .settled => exits.drained,
+        .committing, .abandoned => exits.unsettled,
+    };
+}
 
 fn age(io: std.Io) i64 {
     return opened.untilNow(io, .awake).toMilliseconds();
@@ -155,7 +184,19 @@ fn end(code: u8) noreturn {
 
 /// The watchdog won this stage and is ending the process.
 fn park(io: std.Io) noreturn {
-    while (true) io.sleep(.fromMilliseconds(tick_ms), .awake) catch {};
+    var sleep_errors: u8 = 0;
+    while (true) {
+        io.sleep(.fromMilliseconds(tick_ms), .awake) catch |err| {
+            sleep_errors += 1;
+            if (sleep_errors >= max_sleep_errors) {
+                std.log.warn("history move peer park sleep failed ({t}); exiting", .{err});
+                end(watchFallbackExit());
+            }
+            std.atomic.spinLoopHint();
+            continue;
+        };
+        sleep_errors = 0;
+    }
 }
 
 /// Both roots, the source entry and the root marker guards, held for the

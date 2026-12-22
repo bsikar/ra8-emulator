@@ -65,7 +65,9 @@ pub const Proxy = struct {
             // is refused.
             if (child.stdin) |pipe| pipe.close(io);
             child.stdin = null;
-            _ = child.wait(io) catch {};
+            if (child.wait(io)) |_| {} else |err| {
+                std.log.warn("history move: failed to reap proxy without pidfd: {t}", .{err});
+            }
             return error.ProcessHandleUnavailable;
         }
         const handle: linux.fd_t = @intCast(opened);
@@ -74,7 +76,9 @@ pub const Proxy = struct {
             // reach a recycled PID; an already-dead child answers ESRCH,
             // which the reap below absorbs.
             _ = linux.pidfd_send_signal(handle, .KILL, null, 0);
-            _ = child.wait(io) catch {};
+            if (child.wait(io)) |_| {} else |err| {
+                std.log.warn("history move: failed to reap proxy during init cleanup: {t}", .{err});
+            }
             _ = linux.close(handle);
         }
         const collector = try Collector.start(io);

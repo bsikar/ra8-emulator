@@ -88,20 +88,29 @@ fn cut(text: []const u8, prefix: []const u8, suffix: []const u8) ?[]const u8 {
 
 pub const Buffer = [limits.entry]u8;
 
+fn formatAffix(buffer: *Buffer, comptime prefix: []const u8, of: []const u8, comptime suffix: []const u8) []const u8 {
+    comptime std.debug.assert(prefix.len + id_len + suffix.len <= limits.entry);
+    std.debug.assert(prefix.len + of.len + suffix.len <= buffer.len);
+    @memcpy(buffer[0..prefix.len], prefix);
+    @memcpy(buffer[prefix.len..][0..of.len], of);
+    @memcpy(buffer[prefix.len + of.len ..][0..suffix.len], suffix);
+    return buffer[0 .. prefix.len + of.len + suffix.len];
+}
+
 pub fn creating(buffer: *Buffer, of: []const u8) []const u8 {
-    return std.fmt.bufPrint(buffer, "{s}" ++ layout.affix.creating, .{of}) catch unreachable;
+    return formatAffix(buffer, "", of, layout.affix.creating);
 }
 
 pub fn trash(buffer: *Buffer, of: []const u8) []const u8 {
-    return std.fmt.bufPrint(buffer, layout.affix.trash ++ "{s}", .{of}) catch unreachable;
+    return formatAffix(buffer, layout.affix.trash, of, "");
 }
 
 pub fn pointer(buffer: *Buffer, of: []const u8) []const u8 {
-    return std.fmt.bufPrint(buffer, "{s}" ++ layout.affix.pointer, .{of}) catch unreachable;
+    return formatAffix(buffer, "", of, layout.affix.pointer);
 }
 
 pub fn lease(buffer: *Buffer, of: []const u8) []const u8 {
-    return std.fmt.bufPrint(buffer, "{s}" ++ layout.affix.lease, .{of}) catch unreachable;
+    return formatAffix(buffer, "", of, layout.affix.lease);
 }
 
 const name = @This();

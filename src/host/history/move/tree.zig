@@ -143,21 +143,8 @@ fn level(
         try removeMarker(io, source, h.layout.files.moving, record.marker);
         return error.PathAlreadyExists;
     }
-    if (made) {
-        try file.syncDir(to_parent);
-    }
-    var target = try to_parent.openDir(io, to, .{ .iterate = true, .follow_symlinks = false });
+    var target = try prepareTarget(allocator, io, from_parent, from, to_parent, to, record, made, probe);
     defer target.close(io);
-    const target_id = try file.here(target);
-    if (!target_id.same(try file.state(to_parent, to))) return error.IdentityConflict;
-    if (made) try hooks.reach(probe, .target_created, from_parent, from, to_parent, to);
-    if (!target_id.same(try file.state(to_parent, to))) return error.IdentityConflict;
-    if (made) {
-        var bound = record;
-        bound.target = target_id;
-        try proof.write(allocator, io, target, proof.origin, bound);
-        try hooks.reach(probe, .target_owned, from_parent, from, to_parent, to);
-    }
     const arrived = try reservation_mod.reservation(allocator, io, target);
     defer arrived.deinit();
     try proof.pair(record, arrived.value, try file.here(target));
@@ -188,6 +175,33 @@ fn level(
     }
 }
 
+fn prepareTarget(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    from_parent: std.Io.Dir,
+    from: []const u8,
+    to_parent: std.Io.Dir,
+    to: []const u8,
+    record: proof.Record,
+    made: bool,
+    probe: ?Probe,
+) !std.Io.Dir {
+    if (made) try file.syncDir(to_parent);
+    var target = try to_parent.openDir(io, to, .{ .iterate = true, .follow_symlinks = false });
+    errdefer target.close(io);
+    const target_id = try file.here(target);
+    if (!target_id.same(try file.state(to_parent, to))) return error.IdentityConflict;
+    if (made) {
+        try hooks.reach(probe, .target_created, from_parent, from, to_parent, to);
+        if (!target_id.same(try file.state(to_parent, to))) return error.IdentityConflict;
+        var bound = record;
+        bound.target = target_id;
+        try proof.write(allocator, io, target, proof.origin, bound);
+        try hooks.reach(probe, .target_owned, from_parent, from, to_parent, to);
+    }
+    return target;
+}
+
 fn anchorFor(
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -213,44 +227,65 @@ fn carry(
     depth: usize,
 ) anyerror!void {
     for (record.entries) |entry| {
-        const current = file.state(source, entry.name) catch |err| switch (err) {
-            error.FileNotFound => null,
-            else => return err,
-        };
+        const current = try optionalEntryState(source, entry.name);
         if (current) |id| {
-            if (!entry.id.same(id)) return error.IdentityConflict;
-            if (id.kind == .file) {
-                try file.settleProbed(source, entry.name, target, entry.name, probe);
-            } else {
-                if (!try moving(io, source, entry.name) and
-                    try endedChild(allocator, io, source, target, entry, record.nonce, depth + 1)) continue;
-                try level(
-                    allocator,
-                    io,
-                    source,
-                    entry.name,
-                    target,
-                    entry.name,
-                    "child",
-                    record.nonce,
-                    probe,
-                    depth + 1,
-                );
-            }
-        } else if (entry.id.kind == .file) {
-            const id = try file.state(target, entry.name);
-            if (!entry.id.same(id) or id.links != 1) return error.IdentityConflict;
+            try carryPresent(allocator, io, source, target, entry, id, record.nonce, probe, depth);
         } else {
-            var child = try target.openDir(io, entry.name, .{ .iterate = true, .follow_symlinks = false });
-            defer child.close(io);
-            const bound = try proof.read(allocator, io, child, proof.origin);
-            defer bound.deinit();
-            if (!bound.value.source.same(entry.id) or
-                !std.mem.eql(u8, &bound.value.nonce, &record.nonce)) return error.IdentityConflict;
-            try complete(allocator, io, child, bound.value, depth + 1);
-            try h.metadata.expect(io, child, proof.ready, "");
+            try carryArrived(allocator, io, target, entry, record.nonce, depth);
         }
     }
+}
+
+fn optionalEntryState(dir: std.Io.Dir, entry_name: []const u8) !?file.State {
+    return file.state(dir, entry_name) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => return err,
+    };
+}
+
+fn carryPresent(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    source: std.Io.Dir,
+    target: std.Io.Dir,
+    entry: proof.Entry,
+    id: file.State,
+    nonce: h.name.Id,
+    probe: ?Probe,
+    depth: usize,
+) anyerror!void {
+    if (!entry.id.same(id)) return error.IdentityConflict;
+    if (id.kind == .file) {
+        try file.settleProbed(source, entry.name, target, entry.name, probe);
+        return;
+    }
+    if (!try moving(io, source, entry.name) and
+        try endedChild(allocator, io, source, target, entry, nonce, depth + 1)) return;
+    try level(allocator, io, source, entry.name, target, entry.name, "child", nonce, probe, depth + 1);
+}
+
+fn carryArrived(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    target: std.Io.Dir,
+    entry: proof.Entry,
+    nonce: h.name.Id,
+    depth: usize,
+) anyerror!void {
+    if (entry.id.kind == .file) {
+        const id = try file.state(target, entry.name);
+        if (!entry.id.same(id) or id.links != 1) return error.IdentityConflict;
+        return;
+    }
+    var child = try target.openDir(io, entry.name, .{ .iterate = true, .follow_symlinks = false });
+    defer child.close(io);
+    const bound = try proof.read(allocator, io, child, proof.origin);
+    defer bound.deinit();
+    if (!bound.value.source.same(entry.id) or !std.mem.eql(u8, &bound.value.nonce, &nonce)) {
+        return error.IdentityConflict;
+    }
+    try complete(allocator, io, child, bound.value, depth + 1);
+    try h.metadata.expect(io, child, proof.ready, "");
 }
 
 fn endedChild(
@@ -340,29 +375,43 @@ fn complete(
     var names = dir.iterate();
     while (try names.next(io)) |entry| {
         if (proof.internal(entry.name)) continue;
-        var known = false;
-        for (record.entries) |item| if (std.mem.eql(u8, item.name, entry.name)) {
-            known = true;
-            break;
-        };
-        if (!known) return error.UnexpectedEntry;
+        if (!hasKnownEntry(record.entries, entry.name)) return error.UnexpectedEntry;
     }
     for (record.entries) |entry| {
-        const id = try file.state(dir, entry.name);
-        if (entry.id.kind == .file) {
-            if (!entry.id.same(id) or id.links != 1) return error.IdentityConflict;
-        } else {
-            var child = try dir.openDir(io, entry.name, .{ .iterate = true, .follow_symlinks = false });
-            defer child.close(io);
-            const parsed = try proof.read(allocator, io, child, proof.origin);
-            defer parsed.deinit();
-            if (!entry.id.same(parsed.value.source) or
-                !std.mem.eql(u8, &record.nonce, &parsed.value.nonce)) return error.IdentityConflict;
-            if (!record.target.?.same(parsed.value.to_parent)) return error.IdentityConflict;
-            try complete(allocator, io, child, parsed.value, depth + 1);
-            try h.metadata.expect(io, child, proof.ready, "");
-        }
+        try verifyCompleteEntry(allocator, io, dir, record, entry, depth);
     }
+}
+
+fn hasKnownEntry(entries: []const proof.Entry, entry_name: []const u8) bool {
+    for (entries) |item| {
+        if (std.mem.eql(u8, item.name, entry_name)) return true;
+    }
+    return false;
+}
+
+fn verifyCompleteEntry(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    dir: std.Io.Dir,
+    record: proof.Record,
+    entry: proof.Entry,
+    depth: usize,
+) anyerror!void {
+    const id = try file.state(dir, entry.name);
+    if (entry.id.kind == .file) {
+        if (!entry.id.same(id) or id.links != 1) return error.IdentityConflict;
+        return;
+    }
+    var child = try dir.openDir(io, entry.name, .{ .iterate = true, .follow_symlinks = false });
+    defer child.close(io);
+    const parsed = try proof.read(allocator, io, child, proof.origin);
+    defer parsed.deinit();
+    if (!entry.id.same(parsed.value.source) or !std.mem.eql(u8, &record.nonce, &parsed.value.nonce)) {
+        return error.IdentityConflict;
+    }
+    if (!record.target.?.same(parsed.value.to_parent)) return error.IdentityConflict;
+    try complete(allocator, io, child, parsed.value, depth + 1);
+    try h.metadata.expect(io, child, proof.ready, "");
 }
 
 fn cleanSource(io: std.Io, dir: std.Io.Dir, record: proof.Record) !void {

@@ -67,23 +67,44 @@ pub fn write(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, leaf: []
 }
 
 fn validate(record: Record) !void {
+    try validateHeader(record);
+    try validateEntries(record.entries);
+    try validateInternal(record.internal);
+}
+
+fn validateHeader(record: Record) !void {
     if (record.version != 1 or !h.name.isId(&record.nonce) or record.host.len == 0) return error.BadReceipt;
     if (record.from_parent.kind != .directory or
         record.to_parent.kind != .directory or
         record.source.kind != .directory) return error.BadReceipt;
     if (record.marker.kind != .file or record.marker.links != 1) return error.BadReceipt;
-    if (record.target) |target| if (target.kind != .directory) return error.BadReceipt;
+    if (record.target) |target| {
+        if (target.kind != .directory) return error.BadReceipt;
+    }
     _ = try h.name.component(record.from);
     _ = try h.name.component(record.to);
     if (!std.fs.path.isAbsolute(record.to_path)) return error.BadReceipt;
     if (record.entries.len > 4096 or record.internal.len > 2 or record.purpose.len > 512) return error.BadReceipt;
-    for (record.entries, 0..) |entry, index| {
+}
+
+fn validateEntries(entries: []const Entry) !void {
+    for (entries, 0..) |entry, index| {
         _ = try h.name.component(entry.name);
         if (internal(entry.name) or entry.id.kind == .other) return error.BadReceipt;
         if (entry.id.kind == .file and entry.id.links != 1) return error.BadReceipt;
-        for (record.entries[0..index]) |prior| if (std.mem.eql(u8, prior.name, entry.name)) return error.BadReceipt;
+        if (hasDuplicateName(entries[0..index], entry.name)) return error.BadReceipt;
     }
-    for (record.internal) |entry| {
+}
+
+fn hasDuplicateName(priors: []const Entry, entry_name: []const u8) bool {
+    for (priors) |prior| {
+        if (std.mem.eql(u8, prior.name, entry_name)) return true;
+    }
+    return false;
+}
+
+fn validateInternal(entries: []const Entry) !void {
+    for (entries) |entry| {
         if (!internal(entry.name) or
             std.mem.eql(u8, entry.name, h.layout.files.moving) or
             entry.id.kind != .file or
@@ -107,21 +128,33 @@ pub fn scope(
 pub fn pair(source: Record, target: Record, actual: file.State) !void {
     const bound = target.target orelse return error.BadReceipt;
     if (!bound.same(actual) or !source.source.same(target.source)) return error.IdentityConflict;
-    if (!std.mem.eql(u8, &source.nonce, &target.nonce) or
-        !std.mem.eql(u8, source.host, target.host)) return error.IdentityConflict;
-    if (!source.from_parent.same(target.from_parent) or
-        !source.to_parent.same(target.to_parent)) return error.IdentityConflict;
-    if (!std.mem.eql(u8, source.from, target.from) or
-        !std.mem.eql(u8, source.to, target.to) or
-        !std.mem.eql(u8, source.purpose, target.purpose)) return error.IdentityConflict;
-    if (!std.mem.eql(u8, source.to_path, target.to_path)) return error.IdentityConflict;
-    if (source.entries.len != target.entries.len) return error.IdentityConflict;
-    for (source.entries, target.entries) |a, b| if (!std.mem.eql(u8, a.name, b.name) or
-        !a.id.same(b.id)) return error.IdentityConflict;
-    if (!std.mem.eql(u8, source.owner_host, target.owner_host) or
-        source.internal.len != target.internal.len) return error.IdentityConflict;
-    for (source.internal, target.internal) |a, b| if (!std.mem.eql(u8, a.name, b.name) or
-        !a.id.same(b.id)) return error.IdentityConflict;
+    if (!pairIdentityMatches(source, target)) return error.IdentityConflict;
+    if (!pairPathsMatch(source, target)) return error.IdentityConflict;
+    if (!entriesMatch(source.entries, target.entries)) return error.IdentityConflict;
+    if (!entriesMatch(source.internal, target.internal)) return error.IdentityConflict;
+}
+
+fn pairIdentityMatches(source: Record, target: Record) bool {
+    return std.mem.eql(u8, &source.nonce, &target.nonce) and
+        std.mem.eql(u8, source.host, target.host) and
+        std.mem.eql(u8, source.owner_host, target.owner_host) and
+        source.from_parent.same(target.from_parent) and
+        source.to_parent.same(target.to_parent);
+}
+
+fn pairPathsMatch(source: Record, target: Record) bool {
+    return std.mem.eql(u8, source.from, target.from) and
+        std.mem.eql(u8, source.to, target.to) and
+        std.mem.eql(u8, source.purpose, target.purpose) and
+        std.mem.eql(u8, source.to_path, target.to_path);
+}
+
+fn entriesMatch(left: []const Entry, right: []const Entry) bool {
+    if (left.len != right.len) return false;
+    for (left, right) |a, b| {
+        if (!std.mem.eql(u8, a.name, b.name) or !a.id.same(b.id)) return false;
+    }
+    return true;
 }
 
 pub fn start(
@@ -214,29 +247,49 @@ pub fn localOwner(
     if (std.mem.eql(u8, local, h.machine.unknown) or
         !std.mem.eql(u8, local, record.host) or
         !std.mem.eql(u8, local, record.owner_host)) return false;
-    var expected: ?file.State = null;
-    for (record.entries) |entry| if (std.mem.eql(u8, entry.name, h.layout.files.owner)) {
-        expected = entry.id;
-    };
-    const id = expected orelse return false;
-    const source_state = file.state(source, h.layout.files.owner) catch |err| switch (err) {
-        error.FileNotFound => null,
-        else => return err,
-    };
+    const id = findOwnerEntry(record.entries) orelse return false;
+    const source_state = try optionalOwnerState(source);
     if (source_state) |state| {
         if (!id.same(state)) return false;
         if (state.links == 1) return ownerAt(io, source, id, 1, local);
         if (state.links != 2) return false;
     }
+    const links: u32 = if (source_state == null) 1 else 2;
+    return verifyTargetOwner(allocator, io, record, target_parent, to, id, links, local);
+}
+
+fn findOwnerEntry(entries: []const Entry) ?file.State {
+    var expected: ?file.State = null;
+    for (entries) |entry| {
+        if (std.mem.eql(u8, entry.name, h.layout.files.owner)) expected = entry.id;
+    }
+    return expected;
+}
+
+fn optionalOwnerState(dir: std.Io.Dir) !?file.State {
+    return file.state(dir, h.layout.files.owner) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => return err,
+    };
+}
+
+fn verifyTargetOwner(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    record: Record,
+    target_parent: std.Io.Dir,
+    to: []const u8,
+    id: file.State,
+    links: u32,
+    local: []const u8,
+) !bool {
     var target = try target_parent.openDir(io, to, .{ .follow_symlinks = false });
     defer target.close(io);
     const arrived = try read(allocator, io, target, origin);
     defer arrived.deinit();
     try pair(record, arrived.value, try file.here(target));
     const target_state = try file.state(target, h.layout.files.owner);
-    if (!id.same(target_state)) return false;
-    const links: u32 = if (source_state == null) 1 else 2;
-    if (target_state.links != links) return false;
+    if (!id.same(target_state) or target_state.links != links) return false;
     return ownerAt(io, target, id, links, local);
 }
 

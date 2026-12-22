@@ -11,19 +11,23 @@ pub fn normalize(path: []const u8, out: []u8) ![]const u8 {
     var used: usize = 0;
     while (parts.next()) |part| {
         if (std.mem.eql(u8, part, ".")) continue;
-        if (std.mem.eql(u8, part, "..")) return error.InvalidPath;
-        // Windows strips these suffixes; refuse aliases on every platform.
-        if (part[part.len - 1] == '.' or part[part.len - 1] == ' ') return error.InvalidPath;
-        const needed = part.len + @intFromBool(used != 0);
-        if (needed > out.len - used) return error.NameTooLong;
-        if (used != 0) {
-            out[used] = '/';
-            used += 1;
-        }
-        @memcpy(out[used..][0..part.len], part);
-        used += part.len;
+        try appendPart(out, &used, part);
     }
     return out[0..used];
+}
+
+fn appendPart(out: []u8, used: *usize, part: []const u8) !void {
+    if (std.mem.eql(u8, part, "..")) return error.InvalidPath;
+    // Windows strips these suffixes; refuse aliases on every platform.
+    if (part[part.len - 1] == '.' or part[part.len - 1] == ' ') return error.InvalidPath;
+    const needed = part.len + @intFromBool(used.* != 0);
+    if (needed > out.len - used.*) return error.NameTooLong;
+    if (used.* != 0) {
+        out[used.*] = '/';
+        used.* += 1;
+    }
+    @memcpy(out[used.*..][0..part.len], part);
+    used.* += part.len;
 }
 
 pub const Parent = struct {

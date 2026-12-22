@@ -30,7 +30,9 @@ pub fn terminate(code: u8) noreturn {
 pub fn noReplaceHonored(io: std.Io, root: std.Io.Dir) bool {
     root.createDirPath(io, "probe/src/a") catch return false;
     root.createDirPath(io, "probe/dst") catch return false;
-    defer root.deleteTree(io, "probe") catch {};
+    defer root.deleteTree(io, "probe") catch |err| {
+        std.log.warn("history move: failed to clean up no-replace probe dir: {t}", .{err});
+    };
     const source = std.os.linux.openat(root.handle, "probe/src", .{ .PATH = true, .DIRECTORY = true }, 0);
     if (std.os.linux.errno(source) != .SUCCESS) return false;
     defer {

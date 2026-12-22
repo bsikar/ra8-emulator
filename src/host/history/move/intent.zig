@@ -73,29 +73,33 @@ pub fn read(
         .{ .allocate = .alloc_always },
     ) catch |err| return if (err == error.OutOfMemory) err else error.BadReceipt;
     errdefer parsed.deinit();
-    if ((parsed.value.version == 1 or
-        parsed.value.version == 2) and
-        !parsed.value.committed and
-        !parsed.value.cancelled)
-    {
-        const tail = text[end..];
-        if (tail.len != 0 and !anchor) return error.BadReceipt;
-        if (std.mem.eql(u8, tail, commit_flag ++ cancel_flag)) {
-            parsed.value.cancelled = true;
-        } else if (std.mem.eql(u8, tail, commit_flag) or (tail.len == 0 and parsed.value.version == 1)) {
-            // Old intents cannot prove that COMMIT never began.
-            parsed.value.committed = true;
-        } else if (tail.len != 0) return error.BadReceipt;
-    } else return error.BadReceipt;
-    const record = parsed.value;
-    if (!h.name.isId(&record.nonce) or
-        !std.fs.path.isAbsolute(record.from_path) or
-        !std.fs.path.isAbsolute(record.to_path)) return error.BadReceipt;
+    try parseTailFlags(&parsed.value, text[end..], anchor);
+    try validateRecord(parsed.value);
+    const expected = if (anchor) parsed.value.anchor else parsed.value.marker;
+    if (!expected.same(try file.opened(held))) return error.IdentityConflict;
+    return parsed;
+}
+
+fn parseTailFlags(record: *Record, tail: []const u8, anchor: bool) !void {
+    if (record.version != 1 and record.version != 2) return error.BadReceipt;
+    if (record.committed or record.cancelled) return error.BadReceipt;
+    if (tail.len != 0 and !anchor) return error.BadReceipt;
+    if (std.mem.eql(u8, tail, commit_flag ++ cancel_flag)) {
+        record.cancelled = true;
+    } else if (std.mem.eql(u8, tail, commit_flag) or (tail.len == 0 and record.version == 1)) {
+        // Old intents cannot prove that COMMIT never began.
+        record.committed = true;
+    } else if (tail.len != 0) {
+        return error.BadReceipt;
+    }
+}
+
+fn validateRecord(record: Record) !void {
+    if (!h.name.isId(&record.nonce)) return error.BadReceipt;
+    if (!std.fs.path.isAbsolute(record.from_path) or !std.fs.path.isAbsolute(record.to_path)) return error.BadReceipt;
     _ = try h.name.component(record.from);
     _ = try h.name.component(record.to);
     try names(record);
-    if (!(if (anchor) record.anchor else record.marker).same(try file.opened(held))) return error.IdentityConflict;
-    return parsed;
 }
 
 /// Both durable names as read through directories the reader already holds.

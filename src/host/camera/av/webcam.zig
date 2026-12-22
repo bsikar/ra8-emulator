@@ -83,11 +83,15 @@ pub fn openWith(
     return openPrepared(allocator, host, n, writer);
 }
 
+fn formatName(name: *[24]u8, n: u32) error{BadDevice}![]const u8 {
+    return std.fmt.bufPrint(name, "webcam {d}", .{n}) catch return error.BadDevice;
+}
+
 /// Validates the device and gets consent before opening host camera libraries.
 pub fn preflight(arg: []const u8, grant: consent.Grant, reader: *std.Io.Reader, writer: *std.Io.Writer) !u32 {
     const n = index(arg) orelse return error.BadDevice;
     var name: [24]u8 = undefined;
-    const named = std.fmt.bufPrint(&name, "webcam {d}", .{n}) catch unreachable;
+    const named = try formatName(&name, n);
     if (consent.decide(grant, named, reader, writer) == .refused) return error.WebcamRefused;
     return n;
 }
@@ -95,7 +99,7 @@ pub fn preflight(arg: []const u8, grant: consent.Grant, reader: *std.Io.Reader, 
 /// Opens a device after `preflight` has validated its index and consent.
 pub fn openPrepared(allocator: std.mem.Allocator, host: Host, n: u32, writer: *std.Io.Writer) !*source.Webcam {
     var name: [24]u8 = undefined;
-    const named = std.fmt.bufPrint(&name, "webcam {d}", .{n}) catch unreachable;
+    const named = try formatName(&name, n);
     try permission.gate(host.permission, writer);
     const cap = try allocator.create(AvCapture);
     cap.* = .{ .allocator = allocator, .box = frame.Mailbox.init(
@@ -118,7 +122,9 @@ pub fn openPrepared(allocator: std.mem.Allocator, host: Host, n: u32, writer: *s
     @memcpy(cap.name[0..named.len], named);
     cap.name_len = named.len;
     webcam.device_path = cap.name[0..cap.name_len];
-    consent.logStart(writer, webcam.device_path) catch {};
+    consent.logStart(writer, webcam.device_path) catch |err| {
+        std.log.warn("camera: failed to log webcam capture start on {s}: {t}", .{ webcam.device_path, err });
+    };
     return webcam;
 }
 

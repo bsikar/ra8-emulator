@@ -67,7 +67,9 @@ pub fn combine(machine: Verdict, user: Verdict) Verdict {
 /// Refuses, with the fix on `writer`, when `verdict` blocks the camera.
 pub fn gate(verdict: Verdict, writer: anytype) Error!void {
     if (verdict != .denied) return;
-    writer.print("{s}\n", .{blocked_message}) catch {};
+    writer.print("{s}\n", .{blocked_message}) catch |err| {
+        std.log.warn("camera: failed to write Windows privacy guidance: {t}", .{err});
+    };
     return error.PrivacyBlocked;
 }
 

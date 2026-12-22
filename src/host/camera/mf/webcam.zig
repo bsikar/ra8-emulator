@@ -57,7 +57,9 @@ pub fn openPrepared(
     const webcam = try source.Webcam.open(allocator, cap.capture(), cap.agreed(), named);
     cap.setName(named);
     webcam.device_path = cap.named();
-    consent.logStart(writer, cap.named()) catch {};
+    consent.logStart(writer, cap.named()) catch |err| {
+        std.log.warn("camera: failed to log webcam capture start on {s}: {t}", .{ cap.named(), err });
+    };
     return webcam;
 }
 

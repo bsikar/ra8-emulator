@@ -109,16 +109,25 @@ pub const Process = struct {
         if (self.lost) return error.ChildOwnershipLost;
         if (on_windows) {
             if (!windows.TerminateJobObject(self.job.?, 1).toBool()) return error.TreeStopFailed;
-        } else std.posix.kill(-self.child.id.?, .KILL) catch |err| switch (err) {
+        } else {
+            try self.killPosixGroup();
+        }
+        self.tree_stopped = true;
+    }
+
+    fn killPosixGroup(self: *Process) !void {
+        std.posix.kill(-self.child.id.?, .KILL) catch |err| switch (err) {
             error.ProcessNotFound => {},
             // Darwin filters zombies from group signalling and reports EPERM
             // for an otherwise empty group. Do not hide a live-member denial.
-            error.PermissionDenied => if (builtin.os.tag != .macos or
-                !try self.exited() or
-                !try darwin.onlyRoot(self.child.id.?)) return err,
+            error.PermissionDenied => if (!try self.isDarwinEmptyGroup()) return err,
             else => return err,
         };
-        self.tree_stopped = true;
+    }
+
+    fn isDarwinEmptyGroup(self: *Process) !bool {
+        if (builtin.os.tag != .macos) return false;
+        return try self.exited() and try darwin.onlyRoot(self.child.id.?);
     }
 
     pub fn finish(self: *Process) !std.process.Child.Term {
@@ -127,25 +136,29 @@ pub const Process = struct {
     }
 
     pub fn close(self: *Process) !void {
-        var failure: ?anyerror = null;
-        if (self.child.id != null) {
-            if (!self.lost) {
-                self.stopTree() catch |err| {
-                    failure = err;
-                };
-                self.child.kill(self.io);
-            } else {
-                if (self.child.stdout) |file| file.close(self.io);
-                if (self.child.stderr) |file| file.close(self.io);
-                self.child.id = null;
-                failure = error.ChildOwnershipLost;
+        const failure = if (self.child.id != null) self.closeChild() else null;
+        if (on_windows) {
+            if (self.job) |job| {
+                std.os.windows.CloseHandle(job);
+                self.job = null;
             }
         }
-        if (on_windows) if (self.job) |job| {
-            std.os.windows.CloseHandle(job);
-            self.job = null;
-        };
         if (failure) |err| return err;
+    }
+
+    fn closeChild(self: *Process) ?anyerror {
+        if (self.lost) {
+            if (self.child.stdout) |file| file.close(self.io);
+            if (self.child.stderr) |file| file.close(self.io);
+            self.child.id = null;
+            return error.ChildOwnershipLost;
+        }
+        var failure: ?anyerror = null;
+        self.stopTree() catch |err| {
+            failure = err;
+        };
+        self.child.kill(self.io);
+        return failure;
     }
 };
 

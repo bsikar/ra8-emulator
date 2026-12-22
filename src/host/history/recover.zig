@@ -76,65 +76,109 @@ pub fn session(base: *const Base, id: []const u8) anyerror!Status {
         try h.move.recovery.root(base, id);
         return .completed;
     }
+    if (try recoverAnchor(base, id)) |kept_path| {
+        defer base.allocator.free(kept_path);
+        releaseSessionLocks(base.io, &gate, &gate_open, held, &held_open);
+        return kept(base, id, kept_path, true);
+    }
+    if (try recoverMovingEntries(base, id, &.{ draft, id }, bin, gate.file, held)) |kept_path| {
+        defer base.allocator.free(kept_path);
+        releaseSessionLocks(base.io, &gate, &gate_open, held, &held_open);
+        return kept(base, id, kept_path, false);
+    }
+    if (try settleExistingDir(base, &.{ id, draft, bin })) |status| return status;
+    held_open = false;
+    try h.lock.retire(base.io, base.dir, id, held);
+    return .completed;
+}
+
+fn releaseSessionLocks(
+    std_io: std.Io,
+    gate: *h.base.Gate,
+    gate_open: *bool,
+    held: std.Io.File,
+    held_open: *bool,
+) void {
+    held.close(std_io);
+    held_open.* = false;
+    gate.release();
+    gate_open.* = false;
+}
+
+fn recoverAnchor(base: *const Base, id: []const u8) !?[]u8 {
     var anchor_buffer: [h.name.limits.component]u8 = undefined;
     const anchor = try proof.anchorName(&anchor_buffer, id);
-    if (present(base, anchor)) {
-        const saved = try proof.read(base.allocator, base.io, base.dir, anchor);
-        defer saved.deinit();
-        try claim(base, id, saved.value);
-        if (!std.mem.eql(u8, saved.value.to_path, base.path)) {
-            const path = try base.allocator.dupe(u8, saved.value.to_path);
-            defer base.allocator.free(path);
-            held.close(base.io);
-            held_open = false;
-            gate.release();
-            gate_open = false;
-            return kept(base, id, path, true);
-        }
-        try h.move.tree.finishRecorded(base.allocator, base.io, base.dir, base.dir, saved.value);
-        try removeAnchor(base, anchor, saved.value);
+    if (!present(base, anchor)) return null;
+    const saved = try proof.read(base.allocator, base.io, base.dir, anchor);
+    defer saved.deinit();
+    try claim(base, id, saved.value);
+    if (!std.mem.eql(u8, saved.value.to_path, base.path)) {
+        return try base.allocator.dupe(u8, saved.value.to_path);
     }
-    for ([_][]const u8{ draft, id }) |entry| {
+    try h.move.tree.finishRecorded(base.allocator, base.io, base.dir, base.dir, saved.value);
+    try removeAnchor(base, anchor, saved.value);
+    return null;
+}
+
+fn recoverMovingEntries(
+    base: *const Base,
+    id: []const u8,
+    entries: []const []const u8,
+    bin: []const u8,
+    gate_file: std.Io.File,
+    held: std.Io.File,
+) !?[]u8 {
+    for (entries) |entry| {
         base.owns(entry) catch continue;
         if (!try h.move.tree.moving(base.io, base.dir, entry)) continue;
-        const parsed = try movingReceipt(base, entry);
-        defer parsed.deinit();
-        try claim(base, id, parsed.value);
-        if (std.mem.startsWith(u8, parsed.value.purpose, h.layout.moves.keep)) {
-            const path = try base.allocator.dupe(u8, parsed.value.to_path);
-            defer base.allocator.free(path);
-            held.close(base.io);
-            held_open = false;
-            gate.release();
-            gate_open = false;
-            return kept(base, id, path, false);
-        }
-        const target = if (std.mem.eql(u8, parsed.value.purpose, h.layout.moves.publish))
-            id
-        else if (std.mem.eql(u8, parsed.value.purpose, h.layout.moves.trash))
-            bin
-        else
-            return error.BadReceipt;
-        if (!try proof.localOwner(base.allocator, base.io, base.dir, entry, base.dir, target)) return error.OtherHost;
-        try h.move.dispatch.directory(
-            .{ .source = base, .target = base, .authorities = &.{ gate.file, held } },
-            entry,
-            target,
-            parsed.value.purpose,
-            null,
-        );
+        if (try recoverMovingOne(base, id, entry, bin, gate_file, held)) |kept_path| return kept_path;
     }
-    for ([_][]const u8{ id, draft, bin }) |entry| if (present(base, entry)) {
+    return null;
+}
+
+fn recoverMovingOne(
+    base: *const Base,
+    id: []const u8,
+    entry: []const u8,
+    bin: []const u8,
+    gate_file: std.Io.File,
+    held: std.Io.File,
+) !?[]u8 {
+    const parsed = try movingReceipt(base, entry);
+    defer parsed.deinit();
+    try claim(base, id, parsed.value);
+    if (std.mem.startsWith(u8, parsed.value.purpose, h.layout.moves.keep)) {
+        return try base.allocator.dupe(u8, parsed.value.to_path);
+    }
+    const target = try localMoveTarget(parsed.value.purpose, id, bin);
+    if (!try proof.localOwner(base.allocator, base.io, base.dir, entry, base.dir, target)) return error.OtherHost;
+    try h.move.dispatch.directory(
+        .{ .source = base, .target = base, .authorities = &.{ gate_file, held } },
+        entry,
+        target,
+        parsed.value.purpose,
+        null,
+    );
+    return null;
+}
+
+fn localMoveTarget(purpose: []const u8, id: []const u8, bin: []const u8) error{BadReceipt}![]const u8 {
+    if (std.mem.eql(u8, purpose, h.layout.moves.publish)) return id;
+    if (std.mem.eql(u8, purpose, h.layout.moves.trash)) return bin;
+    return error.BadReceipt;
+}
+
+fn settleExistingDir(base: *const Base, entries: []const []const u8) !?Status {
+    for (entries) |entry| {
+        if (!present(base, entry)) continue;
         base.owns(entry) catch return .unmarked;
         var dir = try base.dir.openDir(base.io, entry, .{ .iterate = true, .follow_symlinks = false });
         defer dir.close(base.io);
         if (try ownerStatus(base, dir)) |status| return status;
         try h.rename.settle(base.io, dir);
         return .completed;
-    };
-    held_open = false;
-    try h.lock.retire(base.io, base.dir, id, held);
-    return .completed;
+    }
+    return null;
 }
 
 fn claim(base: *const Base, id: []const u8, record: proof.Record) !void {

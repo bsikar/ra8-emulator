@@ -98,17 +98,6 @@ pub fn verify(
     return parsed.token;
 }
 
-pub fn verifyNow(
-    raw: []const u8,
-    key: Key,
-    expected_board_id: []const u8,
-    expected_serial: []const u8,
-    io: std.Io,
-    fence: *target_lease.Fence,
-) Error!Token {
-    return verify(raw, key, expected_board_id, expected_serial, nowUnix(io), fence);
-}
-
 fn checkField(value: []const u8) Error!void {
     if (value.len == 0) return error.MalformedLeaseToken;
     for (value) |byte| {
