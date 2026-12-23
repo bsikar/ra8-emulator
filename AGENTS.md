@@ -77,7 +77,7 @@ There is no `@cImport` in the tree and no SDL or translate-c dependency.
 ## Documentation
 
 The repository keeps only what code, tests, tools, or users read:
-the guides and blueprint SVGs indexed in [README.md](README.md#documentation),
+README.md, this file, tools/README.md, guides and blueprint SVGs under `docs/` (`*.md`, `diagrams/*.svg`),
 fixture provenance READMEs under `tests/fixtures/`, and test goldens
 (`tools/*_expected.md`, `tests/chip/core/cpu/conformance/coverage.md`).
 Design records and hardware reference notes are maintained separately by the maintainer.
