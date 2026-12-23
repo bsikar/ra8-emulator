@@ -1,7 +1,7 @@
 //! Rebind host services and debugger hooks onto each admitted session.
 const api = @import("ra8_session").api;
+const rtos_modules = @import("ra8_session").rtos_modules.debug;
 const setup = @import("ra8_rpc").served_setup;
-const txm = @import("ra8_session").txm.debug;
 const Workbench = @import("workbench.zig").Workbench;
 
 pub const Bindings = struct {
@@ -25,12 +25,12 @@ pub fn debugger(source: *setup.Served) void {
     }
 }
 
-fn arm(context: *anyopaque, core: txm.Core, address: u32) anyerror!u32 {
+fn arm(context: *anyopaque, core: rtos_modules.Core, address: u32) anyerror!u32 {
     const session: *api.Session = @ptrCast(@alignCast(context));
     return session.setBreakpoint(core, .{ .address = address });
 }
 
-fn drop(context: *anyopaque, core: txm.Core, id: u32) anyerror!void {
+fn drop(context: *anyopaque, core: rtos_modules.Core, id: u32) anyerror!void {
     const session: *api.Session = @ptrCast(@alignCast(context));
     return session.clearBreakpoint(core, id);
 }

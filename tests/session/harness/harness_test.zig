@@ -182,7 +182,7 @@ test "public harness cleans up an invalid ELF" {
 }
 
 test "public harness streams ThreadX switches and exceptions in time order" {
-    var opened = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{ .elf_path = "tests/fixtures/threadx/threadx_stkof.elf", .files = host_files });
+    var opened = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{ .elf_path = "tests/fixtures/rtos/threadx_stkof.elf", .files = host_files });
     defer opened.deinit();
     try std.testing.expect(opened.traceRtos());
     const session = opened.session();
@@ -226,7 +226,7 @@ fn isRtos(event: StreamEvent) bool {
 }
 
 test "public harness streams the same RTOS events --trace-rtos records" {
-    var opened = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{ .elf_path = "tests/fixtures/threadx/threadx_stkof.elf", .files = host_files });
+    var opened = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{ .elf_path = "tests/fixtures/rtos/threadx_stkof.elf", .files = host_files });
     defer opened.deinit();
     try std.testing.expect(opened.traceRtos());
     const session = opened.session();
@@ -266,7 +266,7 @@ test "public harness streams the same RTOS events --trace-rtos records" {
 }
 
 fn retiredAfter(stall: bool) !struct { retired: u64, recorded: usize, dropped: u64, total: usize } {
-    var opened = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{ .elf_path = "tests/fixtures/threadx/threadx_stkof.elf", .files = host_files });
+    var opened = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{ .elf_path = "tests/fixtures/rtos/threadx_stkof.elf", .files = host_files });
     defer opened.deinit();
     try std.testing.expect(opened.traceRtos());
     const session = opened.session();
@@ -305,7 +305,7 @@ test "RA8EMU-950: a session core sees CPACR, so fp_basic's first VADD lands" {
 }
 
 test "RA8EMU-1148: a session core runs under the MPU check a plain run arms" {
-    var opened = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{ .elf_path = "tests/fixtures/threadx/threadx_stkof.elf", .files = host_files });
+    var opened = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{ .elf_path = "tests/fixtures/rtos/threadx_stkof.elf", .files = host_files });
     defer opened.deinit();
     const cpu = opened.primaryCpu();
     const check = cpu.mpu orelse return error.NoMpuCheck;

@@ -17,7 +17,7 @@ ra8_emulator ctl sessions --json
 
 # a ready gdb target for a session (matches port or ELF name/suffix)
 ra8_emulator ctl gdb-address
-ra8_emulator ctl gdb-address threadx_blink
+ra8_emulator ctl gdb-address rtos_blink
 ```
 
 With no discoverable daemon running, both commands ask you to start

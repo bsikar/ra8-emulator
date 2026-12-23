@@ -1,4 +1,4 @@
-//! `--app FILE.ra8app` (RA8EMU-1138): ThreadX module apps for the SDHI card.
+//! `--app FILE.fwapp` (RA8EMU-1138): ThreadX module apps for the SDHI card.
 //!
 //! An app reaches the board the way it does on hardware: as a file in the
 //! card's root that ra8-firmware's loader reads, verifies and hands to the
@@ -8,14 +8,14 @@
 //! boot; the signature stays the firmware's check. Root lays the admitted
 //! apps beside the `--sd-dir` folder's own entries for the card builder.
 //!
-//! `--app FILE.ra8app=MODULE.elf` (RA8EMU-1141) also reads the module's ELF,
+//! `--app FILE.fwapp=MODULE.elf` (RA8EMU-1141) also reads the module's ELF,
 //! kept beside the app under the header's display name: the name the loader
 //! hands the Module Manager, so a debugger can pair a loaded instance with
 //! its symbols. The ELF never goes on the card.
 const std = @import("std");
 
+const fwapp = @import("ra8_board").image.fwapp;
 const host_folder = @import("ra8_host").folder;
-const ra8app = @import("ra8_board").image.ra8app;
 
 /// The most `--app` flags one run takes.
 pub const max_apps = 8;
@@ -31,7 +31,7 @@ pub const Staged = struct {
 };
 
 /// The separator between an app and its module ELF in one `--app` value.
-pub const pair_mark = ".ra8app=";
+pub const pair_mark = ".fwapp=";
 
 /// The app path and the module ELF path, when `value` pairs them.
 pub fn split(value: []const u8) struct { app: []const u8, elf: ?[]const u8 } {
@@ -56,7 +56,7 @@ fn loadOne(io: std.Io, allocator: std.mem.Allocator, value: []const u8) !Staged 
     const paths = split(value);
     const bytes = try readFile(io, allocator, paths.app);
     errdefer allocator.free(bytes);
-    const header = ra8app.parse(bytes) catch |err| {
+    const header = fwapp.parse(bytes) catch |err| {
         std.debug.print("--app {s}: refused, {s}\n", .{ paths.app, @errorName(err) });
         return err;
     };
@@ -74,10 +74,10 @@ fn readFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ![]u8 {
 }
 
 /// The name a manager call passes for this app: the file name without
-/// its .ra8app extension (txm_sd_hello_m85's loader names instances this
+/// its .fwapp extension (txm_sd_hello_m85's loader names instances this
 /// way, and the emulator only knows the file name).
 fn stem(name: []const u8) []const u8 {
-    const mark = std.mem.lastIndexOf(u8, name, pair_mark[0..0] ++ ".ra8app") orelse return name;
+    const mark = std.mem.lastIndexOf(u8, name, pair_mark[0..0] ++ ".fwapp") orelse return name;
     return name[0..mark];
 }
 
@@ -93,7 +93,7 @@ pub fn paired(io: std.Io, allocator: std.mem.Allocator, values: []const []const 
         const bytes = try readFile(io, allocator, paths.app);
         out[count] = .{ .name = std.fs.path.basename(paths.app), .bytes = bytes };
         count += 1;
-        _ = try ra8app.parse(bytes);
+        _ = try fwapp.parse(bytes);
         out[count - 1].label = stem(out[count - 1].name);
         out[count - 1].elf = try readFile(io, allocator, module);
     }

@@ -28,19 +28,19 @@ const json_net = @import("net.zig");
 const json_protect = @import("protect.zig");
 const json_riic = @import("riic.zig");
 const json_rsip = @import("rsip.zig");
+pub const json_rtos_modules = @import("rtos_modules.zig");
 const json_serial = @import("serial.zig");
 pub const json_sites = @import("sites.zig");
 const json_storage = @import("storage.zig");
 const json_system = @import("system.zig");
 const json_timers = @import("timers.zig");
 pub const json_timing = @import("timing.zig");
-pub const json_txm = @import("txm.zig");
 const json_usb = @import("usb.zig");
 pub const json_where = @import("where.zig");
 const ra8_board = @import("ra8_board");
+const rtos_modules_report = @import("ra8_session").rtos_modules.report;
 const sync = @import("ra8_chip").periph.ipc.sync;
 const test_board = @import("test_board.zig");
-const txm_report = @import("ra8_session").txm.report;
 
 const schema = "ra8-report/1";
 
@@ -64,7 +64,7 @@ pub const Run = struct {
     /// The `--cpu-load` table per core; null when not asked.
     load: ?*const json_load.Load = null,
     /// The loaded ThreadX modules; no key when none.
-    modules: ?*const txm_report.Listed = null,
+    modules: ?*const rtos_modules_report.Listed = null,
     eink_log: ?*const eink_log.Run = null,
 };
 
@@ -99,7 +99,7 @@ pub fn document(out: anytype, board: *Board, of: Run) !void {
     try json_sites.section(&j, of.sites);
     try json_dumps.section(&j, board, of.dumps);
     try json_load.section(&j, of.load);
-    try json_txm.section(&j, of.modules);
+    try json_rtos_modules.section(&j, of.modules);
     try j.close('}');
     try out.writeByte('\n');
 }
@@ -307,6 +307,6 @@ test {
     _ = json_system;
     _ = json_timers;
     _ = json_timing;
-    _ = json_txm;
+    _ = json_rtos_modules;
     _ = json_where;
 }

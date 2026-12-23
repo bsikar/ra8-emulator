@@ -4,7 +4,7 @@
 //! A module ELF is linked at a fixed base (txm_hello_m33 puts its preamble
 //! and code at 0x30000), but the manager copies the code to wherever it
 //! allocates, and records that address as the instance's code_start
-//! (txm.modules.offset.code_start). Every code address in the ELF is then
+//! (rtos_modules.modules.offset.code_start). Every code address in the ELF is then
 //! off by the same amount: code_start minus the base of the ELF's
 //! executable load segment. A name looked up here comes back where the
 //! guest really runs it, and a guest PC maps back to the ELF's own name.

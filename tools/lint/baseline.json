@@ -72,6 +72,7 @@
     {"count": 1, "fingerprint": "674d616374e042e650443d2c9a60453f0d94dea840275c844cd4b16969e5349d", "path": "src/session/line.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "d5c3259de115512530ada0d1b453d3fd86d19110f79201f50f9baeee9cb47c36", "path": "src/session/mem_dump.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "4666e4c690eee490f5f7c981ce7a93ee3e9d20bd5df1863bd21bb76f70ab6885", "path": "src/session/rtc/rtc.zig", "rule": "no_swallow_error"},
+    {"count": 1, "fingerprint": "b692bc93828829dab2e8b1174b6938dc91b2bd3a0a8c942ee5816d22619e6554", "path": "src/session/rtos_modules/debug.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "c705c15fbcd03353b398293e28709173f1e6e53a68dda98de75d112bb480a31e", "path": "src/session/run/pacer.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "6923af70e442e0020f3657fcdbaab15b554a27bbdc6cf8b7e800abcd921b9bb9", "path": "src/session/smooth_rewind.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "03e8b4e560a20314423b0983fde0ca18cdf64b5c079efb282ccbed8aa5f187f3", "path": "src/session/transport/marker_scan.zig", "rule": "no_swallow_error"},
@@ -79,7 +80,6 @@
     {"count": 1, "fingerprint": "1104d969a7b83567806c812641018359b07823803213f98817304129c8e962fa", "path": "src/session/transport/seek.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "15e3f48afd46811fdc46b5c3d5bdaf6bd4e05364bd8eda44c7431a921108ea28", "path": "src/session/transport/transport.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "fd95db12e00c64a95bfe340ec7ee3b420346e00dde0f16423058f9f494f79145", "path": "src/session/transport/transport.zig", "rule": "no_swallow_error"},
-    {"count": 1, "fingerprint": "b692bc93828829dab2e8b1174b6938dc91b2bd3a0a8c942ee5816d22619e6554", "path": "src/session/txm/debug.zig", "rule": "no_swallow_error"},
     {"count": 1, "fingerprint": "0b7c006c74f2f1348755d74619e390f87be1944a276d589bd32e214e6e857b1f", "path": "src/snapshot/fields.zig", "rule": "complexity"},
     {"count": 1, "fingerprint": "b119e56653af77dc50a4366fa0ab2cebbb8303d29ae7c48b001b530571636f99", "path": "src/snapshot/fields.zig", "rule": "complexity"}
 ]}

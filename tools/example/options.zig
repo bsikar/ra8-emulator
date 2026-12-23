@@ -51,7 +51,7 @@ pub const card_images = [_]CardImage{
 ///: each file sits in the run directory beside the image,
 /// the way `zig build txm-hello-m33` leaves them in zig-out/arm.
 pub const app_files = [_]AppFiles{
-    .{ .image = "txm_sd_hello_m85.elf", .apps = &.{ "txm_hello_m33.ra8app", "txm_fault_m33.ra8app" } },
+    .{ .image = "txm_sd_hello_m85.elf", .apps = &.{ "txm_hello_m33.fwapp", "txm_fault_m33.fwapp" } },
 };
 
 /// Images whose SDHI card is built from a directory next to the image.

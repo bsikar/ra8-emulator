@@ -8,10 +8,10 @@ const handlers = @import("handlers.zig");
 const labels = @import("ra8_session").labels;
 const proto = @import("rpc.zig");
 const rpc = @import("ra8_rpc_wire");
+const rtos_modules_debug = @import("ra8_session").rtos_modules.debug;
 const session_disasm = @import("ra8_session").disasm;
 const session_view = @import("ra8_session").view;
 const symbols = @import("ra8_session").symbols;
-const txm_debug = @import("ra8_session").txm.debug;
 const wire = @import("disasm_wire.zig");
 
 const Outcome = rpc.Outcome(proto.DisasmReply);
@@ -136,7 +136,7 @@ fn decodeOne(
     core_v: ?core_view.View,
     address: u32,
     image: ?symbols.Image,
-    modules: ?*const txm_debug.Table,
+    modules: ?*const rtos_modules_debug.Table,
     text_buf: *[wire.disasm_text_cap]u8,
 ) !wire.DisasmRow {
     const names: labels.View = .{ .map = &session.labels, .core = core };
@@ -169,7 +169,7 @@ fn decodeOne(
     return row;
 }
 
-fn symbolAt(address: u32, image: ?symbols.Image, modules: ?*const txm_debug.Table) []const u8 {
+fn symbolAt(address: u32, image: ?symbols.Image, modules: ?*const rtos_modules_debug.Table) []const u8 {
     if (modules) |table| {
         if (table.inside(address)) |named| {
             if (named.offset == 0) return named.name[0..@min(named.name.len, wire.disasm_sym_cap)];

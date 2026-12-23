@@ -1,7 +1,7 @@
 //! Which paired module ELF each loaded ThreadX module is (RA8EMU-1141, part
 //! of RA8EMU-1084).
 //!
-//! `--app FILE.ra8app=MODULE.elf` pairs an app with its ELF under the app
+//! `--app FILE.fwapp=MODULE.elf` pairs an app with its ELF under the app
 //! header's display name, the name ra8-firmware's loader hands the Module
 //! Manager. When the session sees an instance load (txm_publish), the
 //! instance's name picks the pair and its code_start places the ELF's code

@@ -1,5 +1,5 @@
 //! RA8EMU-243's done condition: a real ThreadX image (RA8FW-503's
-//! threadx_stkof, tests/fixtures/threadx) runs one thread past its stack on
+//! threadx_stkof, tests/fixtures/rtos) runs one thread past its stack on
 //! the Zig core. The port loads PSPLIM per thread, so the overflow raises
 //! UsageFault with UFSR.STKOF, ThreadX's stack-error handler runs, and the
 //! image reports it on the SCI console.
@@ -13,7 +13,7 @@ const zig_run = cli_app.zig.run;
 const cpu_boot = ra8.chip.core.cpu.boot;
 const loader = ra8.chip.core.cpu.memory.load;
 
-const image_bytes = @embedFile("../../fixtures/threadx/threadx_stkof.elf");
+const image_bytes = @embedFile("../../fixtures/rtos/threadx_stkof.elf");
 const budget: u64 = 5_000_000;
 
 test "a ThreadX thread overflowing its stack is caught by the stack limit" {

@@ -1,4 +1,4 @@
-//! ThreadX module reports: which modules are loaded and the text report of them.
+//! RTOS module reports: which modules are loaded and the text report of them.
 pub const debug = @import("debug.zig");
 pub const modules = @import("modules.zig");
 pub const publish = @import("publish.zig");

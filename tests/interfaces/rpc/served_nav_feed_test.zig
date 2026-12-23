@@ -59,7 +59,7 @@ test "a ThreadX run indexes its thread switches and exceptions with positions" {
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
     var served: setup.Served = undefined;
-    try served.open(gpa, std.testing.io, "tests/fixtures/threadx/threadx_stkof.elf", null, .{ .root = root, .checkpoint_every = 16 });
+    try served.open(gpa, std.testing.io, "tests/fixtures/rtos/threadx_stkof.elf", null, .{ .root = root, .checkpoint_every = 16 });
     defer served.deinit();
     const session = served.owner.session();
     _ = try session.run(.cpu0, .run);

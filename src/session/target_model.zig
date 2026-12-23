@@ -82,8 +82,8 @@ test "session seam symbols and re-export match ra8_target_model" {
     try std.testing.expectEqual(tm.device.mem.mram_base, session.boot_slots.layout.mram_base);
     try std.testing.expectEqualStrings(tm.seam_symbols.dfu_trigger, session.boot_slots.layout.trigger_symbol);
     try std.testing.expectEqualStrings(tm.seam_symbols.tx_thread_current_ptr, session.rtos.hook.symbol);
-    try std.testing.expectEqualStrings(tm.seam_symbols.txm_loaded_list_ptr, session.txm.modules.list_symbol);
-    try std.testing.expectEqualStrings(tm.seam_symbols.txm_memory_fault_info, session.txm.publish.fault_symbol);
+    try std.testing.expectEqualStrings(tm.seam_symbols.txm_loaded_list_ptr, session.rtos_modules.modules.list_symbol);
+    try std.testing.expectEqualStrings(tm.seam_symbols.txm_memory_fault_info, session.rtos_modules.publish.fault_symbol);
     try std.testing.expectEqualStrings(tm.seam_symbols.widget_debug_tree, session.widget_tree.symbol);
     try std.testing.expectEqualStrings(tm.seam_symbols.reset_handler, session.target_model.seam_symbols.reset_handler);
 }

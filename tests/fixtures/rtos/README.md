@@ -1,4 +1,4 @@
-# ThreadX fixtures
+# RTOS fixtures
 
 `threadx_stkof.elf` is the ThreadX stack-overflow fixture from ra8-firmware
 (`examples/ek_ra8d2/hil_needs_revalidation/threadx_stkof`), built at

@@ -34,7 +34,7 @@ pub const usage =
     "       --discover publishes per-user RPC/GDB discovery for ctl and IDE clients\n" ++
     "       --profile-folded samples each core's call stacks for `ctl folded`\n" ++
     "       --cpu1 brings CPU1 up from its own image, parked until it is run\n" ++
-    "       --sd-dir DIR and --app FILE.ra8app[=MODULE.elf] (repeatable) fill the " ++
+    "       --sd-dir DIR and --app FILE.fwapp[=MODULE.elf] (repeatable) fill the " ++
     "SDHI card, as for a run\n" ++
     "       --allow-state-files lets snapshot and restore run on a non-loopback " ++
     "listener\n" ++
@@ -598,17 +598,17 @@ test "--sd-dir and repeated --app fill the card the server opens with (RA8EMU-11
         "ra8_emulator",
         "serve",
         "--app",
-        "h.ra8app",
+        "h.fwapp",
         "--sd-dir",
         "card",
         "--app",
-        "f.ra8app",
+        "f.fwapp",
         "--stdio",
         "a.elf",
     }).?;
     try std.testing.expectEqualStrings("card", asked.sdhi.dir.?);
     try std.testing.expectEqual(@as(usize, 2), asked.sdhi.appPaths().len);
-    try std.testing.expectEqualStrings("f.ra8app", asked.sdhi.appPaths()[1]);
+    try std.testing.expectEqualStrings("f.fwapp", asked.sdhi.appPaths()[1]);
     try std.testing.expectEqualStrings("a.elf", asked.elf.?);
 }
 

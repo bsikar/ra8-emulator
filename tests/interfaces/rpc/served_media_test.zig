@@ -63,8 +63,8 @@ fn saved(opened: *setup.Served) ![]u8 {
     return out.toOwnedSlice();
 }
 
-fn app() [ra8.board.image.ra8app.header_len + 24]u8 {
-    const fmt = ra8.board.image.ra8app;
+fn app() [ra8.board.image.fwapp.header_len + 24]u8 {
+    const fmt = ra8.board.image.fwapp;
     var bytes: [fmt.header_len + 24]u8 = @splat(0);
     const words = [_]u32{ fmt.magic, fmt.version, 4, 16, 8, 0x800, 1, fmt.Capability.display };
     for (words, 0..) |word, i| std.mem.writeInt(u32, bytes[i * 4 ..][0..4], word, .little);
@@ -77,7 +77,7 @@ fn app() [ra8.board.image.ra8app.header_len + 24]u8 {
 fn paths(temp: std.testing.TmpDir) !struct { dir: [:0]u8, image: [:0]u8, app: [:0]u8 } {
     try temp.dir.createDir(io, "card", .default_dir);
     try temp.dir.writeFile(io, .{ .sub_path = "card/sentinel.txt", .data = "original directory input bytes" });
-    try temp.dir.writeFile(io, .{ .sub_path = "hello.ra8app", .data = &app() });
+    try temp.dir.writeFile(io, .{ .sub_path = "hello.fwapp", .data = &app() });
     const raw = try gpa.alloc(u8, 512 * 1024);
     defer gpa.free(raw);
     for (raw, 0..) |*byte, i| byte.* = @truncate(i *% 73 +% 11);
@@ -85,7 +85,7 @@ fn paths(temp: std.testing.TmpDir) !struct { dir: [:0]u8, image: [:0]u8, app: [:
     return .{
         .dir = try temp.dir.realPathFileAlloc(io, "card", gpa),
         .image = try temp.dir.realPathFileAlloc(io, "card.img", gpa),
-        .app = try temp.dir.realPathFileAlloc(io, "hello.ra8app", gpa),
+        .app = try temp.dir.realPathFileAlloc(io, "hello.fwapp", gpa),
     };
 }
 
@@ -137,7 +137,7 @@ test "cold reopen and rebuilt replay use frozen directory app and image after so
         defer recorded.close(gpa);
         if (i == 0) try temp.dir.deleteFile(io, "card.img") else {
             try temp.dir.deleteFile(io, "card/sentinel.txt");
-            try temp.dir.deleteFile(io, "hello.ra8app");
+            try temp.dir.deleteFile(io, "hello.fwapp");
         }
         const bytes = try recorded.rootBytes(gpa);
         defer gpa.free(bytes);
@@ -253,5 +253,5 @@ test "host card failure leaves no kept partial session and rooted late staging r
     while (try entries.next()) |entry| try std.testing.expect(entry.kind != .session);
     try opened.open(gpa, io, rig.image, rig.small_profile, .{ .ram_budget = 256 * 1024 * 1024 });
     defer opened.deinit();
-    try std.testing.expectError(error.HistoryAlreadyRooted, opened.stageApps(io, gpa, &.{"absent.ra8app"}));
+    try std.testing.expectError(error.HistoryAlreadyRooted, opened.stageApps(io, gpa, &.{"absent.fwapp"}));
 }

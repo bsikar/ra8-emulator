@@ -1,13 +1,13 @@
-//! Tests for src/session/txm/symbols.zig: a module ELF's code symbols moved
+//! Tests for src/session/rtos_modules/symbols.zig: a module ELF's code symbols moved
 //! to where the manager placed the code, and a guest PC named back. The
 //! ThreadX fixture stands in for a module: its code is linked at
 //! 0x0200_0000, and the tests pretend the manager put it at `placed`.
 const std = @import("std");
 const ra8 = @import("ra8");
 const elf = ra8.board.image.elf;
-const txm_symbols = ra8.session.txm.symbols;
+const txm_symbols = ra8.session.rtos_modules.symbols;
 
-const fixture = "tests/fixtures/threadx/threadx_stkof.elf";
+const fixture = "tests/fixtures/rtos/threadx_stkof.elf";
 const placed: u32 = 0x2200_10a0;
 const linked: u32 = 0x0200_0000;
 /// tx_application_define in the fixture: 0x0200_0200, 0x64 bytes.

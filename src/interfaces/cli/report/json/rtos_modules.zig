@@ -1,6 +1,6 @@
 //! The `modules` array of `--report json` (RA8EMU-1139): the ThreadX
 //! modules the Module Manager had loaded as the run ended, read the way the
-//! text report reads them (src/session/txm/report.zig).
+//! text report reads them (src/session/rtos_modules/report.zig).
 //!
 //! The key is left out when no module is loaded, so a document from a run
 //! without modules is unchanged. Each entry carries its name (null when
@@ -9,12 +9,12 @@ const std = @import("std");
 
 const json_run = @import("run.zig");
 const ra8_board = @import("ra8_board");
+const rtos_modules = @import("ra8_session").rtos_modules.modules;
+const rtos_modules_report = @import("ra8_session").rtos_modules.report;
 const test_board = @import("test_board.zig");
-const txm = @import("ra8_session").txm.modules;
-const txm_report = @import("ra8_session").txm.report;
 
 /// The `modules` array, or nothing when `found` lists none.
-pub fn section(j: anytype, found: ?*const txm_report.Listed) !void {
+pub fn section(j: anytype, found: ?*const rtos_modules_report.Listed) !void {
     const listed = found orelse return;
     if (listed.count == 0) return;
     try j.open("modules", '[');
@@ -24,7 +24,7 @@ pub fn section(j: anytype, found: ?*const txm_report.Listed) !void {
     try j.close(']');
 }
 
-fn one(j: anytype, entry: txm.Module, name: ?[]const u8) !void {
+fn one(j: anytype, entry: rtos_modules.Module, name: ?[]const u8) !void {
     try j.open(null, '{');
     try j.field("name", name);
     try j.field("state", entry.state.text());
@@ -63,21 +63,21 @@ fn put(bytes: *[size]u8, at: u32, value: u32) void {
 fn oneModule() [size]u8 {
     var bytes = @as([size]u8, @splat(0));
     put(&bytes, head_at, first);
-    put(&bytes, first + txm.offset.id, txm.instance_id);
-    put(&bytes, first + txm.offset.name, name_at);
-    put(&bytes, first + txm.offset.state, 2);
-    put(&bytes, first + txm.offset.code_start, 0x6001_0000);
-    put(&bytes, first + txm.offset.code_size, 2048);
-    put(&bytes, first + txm.offset.data_start, 0x2004_0000);
-    put(&bytes, first + txm.offset.data_size, 1024);
-    put(&bytes, first + txm.offset.loaded_next, first);
+    put(&bytes, first + rtos_modules.offset.id, rtos_modules.instance_id);
+    put(&bytes, first + rtos_modules.offset.name, name_at);
+    put(&bytes, first + rtos_modules.offset.state, 2);
+    put(&bytes, first + rtos_modules.offset.code_start, 0x6001_0000);
+    put(&bytes, first + rtos_modules.offset.code_size, 2048);
+    put(&bytes, first + rtos_modules.offset.data_start, 0x2004_0000);
+    put(&bytes, first + rtos_modules.offset.data_size, 1024);
+    put(&bytes, first + rtos_modules.offset.loaded_next, first);
     @memcpy(bytes[name_at - base ..][0..5], "hello");
     return bytes;
 }
 
 fn render(
     board: *ra8_board.board.Board,
-    modules: ?*const txm_report.Listed,
+    modules: ?*const rtos_modules_report.Listed,
     buf: *std.Io.Writer.Allocating,
 ) !std.json.Parsed(
     Value,
@@ -92,7 +92,7 @@ test "no modules leaves the key out" {
     defer fix.close();
     var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer buf.deinit();
-    const empty = txm_report.Listed{};
+    const empty = rtos_modules_report.Listed{};
     const doc = try render(&fix.board, &empty, &buf);
     defer doc.deinit();
     try std.testing.expect(doc.value.object.get("modules") == null);
@@ -103,7 +103,7 @@ test "one loaded module is one entry with its name, state and extents" {
     try fix.open();
     defer fix.close();
     const bytes = oneModule();
-    const listed = txm_report.list(head_at, Window{ .bytes = &bytes });
+    const listed = rtos_modules_report.list(head_at, Window{ .bytes = &bytes });
     var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer buf.deinit();
     const doc = try render(&fix.board, &listed, &buf);

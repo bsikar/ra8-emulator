@@ -311,7 +311,7 @@ pub const Served = struct {
     /// from them, tagged with the ThreadX thread when the image has one.
     /// Name loaded ThreadX modules from their paired ELFs;
     /// `pairs` outlives the server.
-    pub fn pairModules(self: *Served, pairs: []const session.txm.debug.Pair) void {
+    pub fn pairModules(self: *Served, pairs: []const session.rtos_modules.debug.Pair) void {
         self.context.modules = self.owner.pairModules(pairs);
     }
 
@@ -650,15 +650,15 @@ fn checkpointAlias(mid_run: bool) !void {
     try std.testing.expectEqual(@as(usize, 0), decoded.pages.len);
 }
 
-const ra8app = ra8_board.image.ra8app;
+const fwapp = ra8_board.image.fwapp;
 
 const code_len = 16;
 const data_len = 8;
-const image_len = ra8app.header_len + code_len + data_len;
+const image_len = fwapp.header_len + code_len + data_len;
 
 fn sample() [image_len]u8 {
     var bytes = @as([image_len]u8, @splat(0));
-    const words = [_]u32{ ra8app.magic, ra8app.version, 4, code_len, data_len, 0x800, 1, ra8app.Capability.display };
+    const words = [_]u32{ fwapp.magic, fwapp.version, 4, code_len, data_len, 0x800, 1, fwapp.Capability.display };
     for (words, 0..) |value, index| {
         std.mem.writeInt(u32, bytes[index * 4 ..][0..4], value, .little);
     }
@@ -676,7 +676,7 @@ test "a served session stages an admitted app before boot" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const bytes = sample();
-    const path = try staged(tmp, "hello.ra8app", &bytes);
+    const path = try staged(tmp, "hello.fwapp", &bytes);
     defer std.testing.allocator.free(path);
     var srv: served_mod.Served = undefined;
     try srv.open(std.testing.allocator, std.testing.io, test_image, null, null);
@@ -689,7 +689,7 @@ test "a served session refuses a malformed app before boot" {
     defer tmp.cleanup();
     var bytes = sample();
     bytes[0] ^= 0xff;
-    const path = try staged(tmp, "bad.ra8app", &bytes);
+    const path = try staged(tmp, "bad.fwapp", &bytes);
     defer std.testing.allocator.free(path);
     var srv: served_mod.Served = undefined;
     try srv.open(std.testing.allocator, std.testing.io, test_image, null, null);

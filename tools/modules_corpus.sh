@@ -8,8 +8,8 @@
 # txm_*_m85.elf as ra8-firmware's `zig build arm` leaves it in zig-out/arm;
 # the module manager images on CPU1 are pairs and live in
 # dualcore_corpus.sh. txm_sd_hello_m85 takes its ThreadX module apps
-# through --app, so the script stages DIR's txm_hello_m33.ra8app and
-# txm_fault_m33.ra8app beside the images for the example table to stage
+# through --app, so the script stages DIR's txm_hello_m33.fwapp and
+# txm_fault_m33.fwapp beside the images for the example table to stage
 # (RA8EMU-1140).
 #
 #   tools/modules_corpus.sh EMULATOR DIR
@@ -37,7 +37,7 @@ for image in "$dir"/txm_*_m85.elf; do
     [ -e "$image" ] || continue
     cp "$image" "$images/"
 done
-for app in txm_hello_m33.ra8app txm_fault_m33.ra8app; do
+for app in txm_hello_m33.fwapp txm_fault_m33.fwapp; do
     if [ -e "$dir/$app" ]; then
         cp "$dir/$app" "$images/"
     fi

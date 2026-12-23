@@ -1,6 +1,6 @@
-//! The emulator's reader for the `.ra8app` module container (RA8EMU-54).
+//! The emulator's reader for the `.fwapp` module container (RA8EMU-54).
 //!
-//! A ThreadX module reaches the board as a `.ra8app` file: a fixed header
+//! A ThreadX module reaches the board as a `.fwapp` file: a fixed header
 //! (eight little-endian words, a 32-byte app id, a 32-byte display name, a
 //! 64-byte Ed25519 signature) followed by the module's code and data. The
 //! format is ra8-firmware's (libs/ra8_app/inc/ra8_appimg.h, revision 1), and
@@ -13,7 +13,7 @@ const std = @import("std");
 
 const module_place = @import("ra8_chip").core.module_place;
 
-pub const magic: u32 = 0x52413841; // "RA8A"
+pub const magic: u32 = 0x46574150; // "FWAP"
 pub const version: u32 = 1;
 const api_version_current: u32 = 1;
 const segment_max: u32 = 0x0010_0000;
@@ -185,7 +185,7 @@ test "a valid container parses and its fields are read" {
 
 test "wrong magic, revision, capability or text is a validation refusal" {
     var bytes = testSample();
-    testPut(&bytes, 0, 0x41385241);
+    testPut(&bytes, 0, 0x50415746);
     try std.testing.expectError(error.Validation, parse(&bytes));
     bytes = testSample();
     testPut(&bytes, 1, 2);

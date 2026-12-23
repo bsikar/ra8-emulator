@@ -2,9 +2,9 @@
 //! single line for them. Every file under tests/session/ is reached from here,
 //! directly or through a file listed here.
 test {
-    _ = @import("txm/debug_test.zig");
+    _ = @import("rtos_modules/debug_test.zig");
     _ = @import("history/elf_compare_test.zig");
-    _ = @import("txm/symbols_test.zig");
+    _ = @import("rtos_modules/symbols_test.zig");
     _ = @import("disasm_test.zig");
     _ = @import("symbols_test.zig");
     _ = @import("annotate_test.zig");

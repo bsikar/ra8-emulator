@@ -168,7 +168,7 @@ test "file_ops in-memory callbacks round-trip reader, writer, and state store" {
 test "harness.open refuses missing file_ops without elf_bytes and runs in-memory with byte slices" {
     const gpa = std.testing.allocator;
     const io = std.testing.io;
-    const elf_path = "tests/fixtures/threadx/threadx_stkof.elf";
+    const elf_path = "tests/fixtures/rtos/threadx_stkof.elf";
 
     try std.testing.expectError(
         error.NoFileOps,

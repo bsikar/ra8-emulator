@@ -14,9 +14,9 @@ const proto = @import("rpc.zig");
 const ra8_host = @import("ra8_host");
 const ra8_session = @import("ra8_session");
 const rpc = @import("ra8_rpc_wire");
+const rtos_modules_debug = @import("ra8_session").rtos_modules.debug;
 const session_server = @import("server.zig");
 const symbols = @import("ra8_session").symbols;
-const txm_debug = @import("ra8_session").txm.debug;
 const unwind = @import("ra8_session").unwind;
 
 const Image = symbols.Image;
@@ -55,7 +55,12 @@ pub fn walk(view: anytype, image: ?Image, into: *[unwind.limits.frames]unwind.Fr
 
 /// Frame `index` of the walk. A return address is the instruction after
 /// the call, so a caller's frame is named and placed from the byte before.
-fn describe(image: ?Image, modules: ?*const txm_debug.Table, found: unwind.Frame, index: usize) proto.StackFrame {
+fn describe(
+    image: ?Image,
+    modules: ?*const rtos_modules_debug.Table,
+    found: unwind.Frame,
+    index: usize,
+) proto.StackFrame {
     var frame: proto.StackFrame = .{
         .pc = found.pc,
         .interrupted = @intFromBool(index > 0 and

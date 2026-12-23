@@ -21,7 +21,7 @@ const compareWireToWire = rig_mod.compareWireToWire;
 const dual0 = test_paths.threadx_dual;
 const dual1 = test_paths.threadx_dual_cpu1;
 const two_threads = test_paths.two_threads;
-const stkof_elf = "tests/fixtures/threadx/threadx_stkof.elf";
+const stkof_elf = "tests/fixtures/rtos/threadx_stkof.elf";
 const ipc0_elf = "tests/fixtures/trustzone/cpu1_pingpong_ipc.elf";
 const ipc1_elf = "tests/fixtures/trustzone/cpu1_pingpong_ipc_cpu1.elf";
 
