@@ -26,7 +26,7 @@ SPDX-License-Identifier: MIT
 Every accepted socket in `serve --listen` starts in `.detect` mode:
 
 - If incoming bytes begin with `GET `, `ws_transport.Connection` parses an RFC 6455 HTTP WebSocket upgrade (`ws_handshake.zig`), responds with `101 Switching Protocols`, and exchanges binary WebSocket frames (`ws_frame.zig`) with periodic server `Ping` keepalives (15 s interval, 45 s stale-pong threshold for custodian liveness).
-- Otherwise, the connection switches to `.raw` mode and speaks length-framed `ra8_rpc_wire` bytes directly (the same framing used over `--stdio` and `socket_transport.zig`).
+- Otherwise, the connection switches to `.raw` mode and speaks length-framed `ra8_rpc_wire` bytes directly (matching `--stdio` and `socket_transport.zig`).
 
 ### Controller vs. Read-Only Observers (`mux.zig`, `observer_guard.zig`)
 
@@ -46,32 +46,24 @@ Passing `--discover` (with an ELF) publishes per-user RPC and per-session loopba
 | Transports & framing | `ws_transport.zig`, `ws_handshake.zig`, `ws_frame.zig`, `socket_transport.zig`, `stdio_transport.zig`, `child_transport.zig` | Auto-detected raw/WebSocket streams, RFC 6455 handshake/auth, stdio & child-process transports. |
 | Session lifecycle & wiring | `served_setup.zig`, `served_*.zig`, `session_slot.zig`, `frame_pipeline.zig`, `prefetch_*.zig`, `history_*.zig` | Session ownership, async execution worker callbacks, LCD/camera/USB-IP taps, and persistent history binding/restore. |
 | Core session routes (`0x0100..0x013F`, `0x01A0..0x01AE`) | `session/method.zig`, `session/server.zig`, `session/handlers.zig`, `session/observer_guard.zig`, `session/*.zig` | Load/run/pause/step/rcont/seek, registers/memory/breakpoints/watchpoints, DWARF locals/backtrace/source, branches/markers/diffs, coverage, and Virtual Lab logic/audio feeds. |
-| Workbench & builds | `workspace.zig`, `workspace_watch.zig`, `build.zig`, `project.zig` | Rooted file ops & watches (`--workspace`), backend Zig builds (`--build-zig` / `--build-toolchain-cache`), and verified-receipt project builds. |
-| Session artifacts | `artifacts/` (`service.zig`, `handlers.zig`, `capture.zig`, `spool.zig`, `transfer.zig`), `bundle/` | Bounded archive export/import over RPC and WebSocket (`--artifacts-root`). |
+| Workbench & builds | `workspace.zig`, `workspace_watch.zig`, `build.zig`, `project.zig` | Rooted file ops & watches, backend Zig builds, and verified-receipt project builds (see [Capability Gates](#capability-gates)). |
+| Session artifacts | `artifacts/` (`service.zig`, `handlers.zig`, `capture.zig`, `spool.zig`, `transfer.zig`), `bundle/` | Bounded archive export/import over RPC and WebSocket. |
 | Hardware targets & custodian | `targets.zig`, `target_progress.zig`, `custodian.zig` | Operator-configured target inventory (`--targets`), exclusive reservations, verified ELF/receipt flashing, and custodian lease heartbeats (`--custodian-url`). |
-| Opt-in shell | `shell.zig`, `shell_wire.zig` | Interactive host PTY streams (`--allow-shell`). |
+| Opt-in shell | `shell.zig`, `shell_wire.zig` | Interactive host PTY streams. |
 
 ## Security & Non-Loopback Auth Posture
 
-### Loopback-First Default
+Bind loopback (`--listen tcp:127.0.0.1:PORT`, `--listen tcp::PORT`) or a permission-restricted Unix socket (`--listen unix:PATH`) by default. When exposing a WebSocket listener beyond loopback (such as `tcp:0.0.0.0:PORT` or a LAN IP):
 
-Bind loopback (`--listen tcp:127.0.0.1:PORT`, `--listen tcp::PORT`) or a permission-restricted Unix socket (`--listen unix:PATH`) by default. For remote hosts, prefer **SSH port forwarding** or a private mesh/TLS reverse proxy terminating onto a loopback listener.
-
-### `--listen` + `--auth-token` Behavior
-
-When exposing a WebSocket listener (especially on a non-loopback address such as `tcp:0.0.0.0:PORT` or a LAN IP):
-
-1. **Always pass `--auth-token <TOKEN>`** (non-empty, up to 256 bytes).
+1. **Always pass `--auth-token <TOKEN>`** (non-empty, up to 256 bytes):
    - `ws_handshake.verifyBearer` validates the token in constant time (`std.crypto.timing_safe.eql` over a fixed 256-byte buffer) during the WebSocket HTTP upgrade.
-   - Clients supply the token either in the `Authorization: Bearer <TOKEN>` header (preferred; avoids token exposure in URLs/logs) or via the `?token=<TOKEN>` query parameter.
-   - Missing or invalid tokens receive `HTTP/1.1 401 Unauthorized` and the connection is immediately closed.
+   - Clients supply the token in `Authorization: Bearer <TOKEN>` (preferred; avoids URL/log exposure) or `?token=<TOKEN>`; missing/invalid tokens receive `HTTP/1.1 401 Unauthorized` and disconnect immediately.
 2. **Browser `Origin` check**: `ws_handshake.isOriginAllowed` rejects browser upgrades whose `Origin` is not `http(s)://localhost[:port]`, `http(s)://127.0.0.1[:port]`, absent, or `"null"`.
-3. **Critical non-loopback caveat (raw TCP & cleartext)**:
-   - Because `ws_transport.Connection.detectAndReceive` switches any connection not starting with `GET ` into `.raw` binary mode, **`--auth-token` is enforced on WebSocket upgrades only** — raw binary TCP connections do not present an HTTP handshake and bypass bearer verification.
-   - `serve --listen` speaks plaintext TCP/WS (no built-in TLS).
-   - Therefore, **never expose a `--listen tcp:0.0.0.0:...` port directly on an untrusted network**. Pair `--auth-token` with TLS termination + firewall/reverse-proxy filtering (allowing only WebSocket upgrade paths or trusted peers), or bind loopback and tunnel over SSH/WireGuard/Tailscale.
+3. **Raw TCP & cleartext caveat**:
+   - Because `ws_transport.Connection.detectAndReceive` switches any connection not starting with `GET ` into `.raw` binary mode, **`--auth-token` is enforced on WebSocket upgrades only** — raw binary TCP bypasses bearer verification, and `serve --listen` has no built-in TLS.
+   - **Never expose `--listen tcp:0.0.0.0:...` directly on an untrusted network.** Prefer loopback plus SSH/WireGuard/Tailscale tunneling, or pair `--auth-token` with TLS termination and reverse-proxy/firewall filtering.
 
-### Non-Loopback & Opt-In Capability Gates
+### Capability Gates
 
 | Gate Flag | Default Posture | Effect |
 | :--- | :--- | :--- |
@@ -80,4 +72,5 @@ When exposing a WebSocket listener (especially on a non-loopback address such as
 | `--allow-webcam` | **Off** | Required to open a live host webcam capture device. |
 | `--workspace DIR` | **Off** | Enables rooted workspace RPC; descendants never follow symlinks. |
 | `--build-zig ABS` / `--build-toolchain-cache ABS` | **Off** | Requires an explicit absolute compiler path or verified managed toolchain cache; never resolves `zig` from `PATH`. |
-| `probe-agent` (`--secret-file`, `--lease-key-file`) | **Required** for remote probe agents | Mutual `RA8PH2` HMAC-SHA256 handshake + per-frame authenticated `SEQ MAC JSON\n` stream + optional signed custodian lease fencing. |
+| `probe-agent` (`--secret-file`, `--lease-key-file`) | **Required** for remote probe agents | Mutual `RA8PH2` HMAC-SHA256 handshake + per-frame authenticated `SEQ MAC JSON
+` stream + optional signed custodian lease fencing. |

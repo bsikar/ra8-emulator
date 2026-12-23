@@ -48,3 +48,5 @@ arm-none-eabi-strip -g -o cpu1_pingpong_ipc.elf zig-out/arm/cpu1_pingpong_ipc.el
 arm-none-eabi-strip -g -o cpu1_pingpong_ipc_cpu1.elf \
   zig-out/arm/cpu1_pingpong_ipc_cpu1.elf
 ```
+
+See [tz_nsc_cgc_usb/README.md](tz_nsc_cgc_usb/README.md) and [cpu1_pingpong_ipc/README.md](cpu1_pingpong_ipc/README.md) for firmware design details.

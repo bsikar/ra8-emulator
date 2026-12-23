@@ -56,50 +56,36 @@ Cache geometry matches `src/chip/core/part/map.zig` (16 KiB per CPU0 L1 bank) an
 - **Execution latencies**: `MUL` / `MVE` (+1 extra cycle), `FP` / `System` (+2), `Barrier` (+3), `DIV` (+5).
 - **Branch prediction**: 64-entry 2-bit saturating Branch History Table (`BranchPredictor`); mispredicted branches incur a 3-cycle pipeline flush stall.
 
-### 1.4 DWT `CYCCNT` Calibration Harness & Microbenchmark Table (`src/chip/core/timing/calibration.zig`)
+### 1.4 DWT `CYCCNT` Calibration Harness & Microbenchmarks (`src/chip/core/timing/calibration.zig`)
 
-`calibration.runSuite(profile)` executes six deterministic microbenchmarks in both ideal and cycle-accurate modes and formats a Markdown comparison table into a caller buffer (zero host I/O in `src/chip/`; see [HOST_LAYER.md](HOST_LAYER.md)).
+`calibration.runSuite(profile)` executes six deterministic microbenchmarks in ideal and cycle-accurate modes and formats a Markdown comparison table into a caller buffer (zero host I/O in `src/chip/`; see [HOST_LAYER.md](HOST_LAYER.md)):
 
-Measured output from `calibration.runSuite(Profile.ra8d2_1ghz)`:
+| Benchmark | Region | Instrs (Ideal CYCCNT) | `ra8d2_1ghz` CYCCNT (CPI) | `ra8d2_480mhz` CYCCNT (CPI) | Dual-Issue | I$ Hit | D$ Hit |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `itcm_alu_dual_issue` | ITCM | 320 | 198 (0.618) | 198 (0.618) | 40.0% | 0.0% | 0.0% |
+| `dtcm_mac_loop` | ITCM+DTCM | 320 | 454 (1.418) | 454 (1.418) | 0.0% | 0.0% | 0.0% |
+| `sram_stream_cached` | SRAM (L1 ON) | 512 | 522 (1.019) | 522 (1.019) | 25.0% | 99.8% | 87.5% |
+| `sram_stream_uncached` | SRAM (L1 OFF) | 512 | 1286 (2.511) | 1286 (2.511) | 0.0% | 0.0% | 0.0% |
+| `mram_branch_loop` | MRAM (L1 ON) | 256 | 273 (1.066) | 268 (1.046) | 0.0% | 99.6% | 0.0% |
+| `ospi_xip_cold_walk` | OSPI-XIP (Cold) | 128 | 1792 (14.000) | 1088 (8.500) | 50.0% | 50.0% | 0.0% |
 
-| Benchmark | Region | Instrs | Ideal CYCCNT | Accurate CYCCNT | CPI | Dual-Issue | I$ Hit | D$ Hit | EK-RA8D2 Silicon |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| `itcm_alu_dual_issue` | ITCM | 320 | 320 | 198 | 0.618 | 40.0% | 0.0% | 0.0% | PENDING (physical hardware) |
-| `dtcm_mac_loop` | ITCM+DTCM | 320 | 320 | 454 | 1.418 | 0.0% | 0.0% | 0.0% | PENDING (physical hardware) |
-| `sram_stream_cached` | SRAM (L1 ON) | 512 | 512 | 522 | 1.019 | 25.0% | 99.8% | 87.5% | PENDING (physical hardware) |
-| `sram_stream_uncached` | SRAM (L1 OFF) | 512 | 512 | 1286 | 2.511 | 0.0% | 0.0% | 0.0% | PENDING (physical hardware) |
-| `mram_branch_loop` | MRAM (L1 ON) | 256 | 256 | 273 | 1.066 | 0.0% | 99.6% | 0.0% | PENDING (physical hardware) |
-| `ospi_xip_cold_walk` | OSPI-XIP (Cold) | 128 | 128 | 1792 | 14.000 | 50.0% | 50.0% | 0.0% | PENDING (physical hardware) |
+#### Live EK-RA8D2 Silicon Calibration (`wait_state.Profile.ra8d2_1ghz_silicon`)
 
-Measured output from `calibration.runSuite(Profile.ra8d2_480mhz)`:
+Captured on `star` EK-RA8D2 (`001086567198`, `R7KA8D2KF_CPU0`, `cpu_hz=1000000000`, `pclka_hz=125000000`, `CCR=0x70211` [`IC=1, DC=1, BP=1`], `ITCMCR=0`, `DTCMCR=0`, back-to-back DWT read overhead = `4` cycles) via `calibration.runCalibratedSuite()`:
 
-| Benchmark | Region | Instrs | Ideal CYCCNT | Accurate CYCCNT | CPI | Dual-Issue | I$ Hit | D$ Hit | EK-RA8D2 Silicon |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| `itcm_alu_dual_issue` | ITCM | 320 | 320 | 198 | 0.618 | 40.0% | 0.0% | 0.0% | PENDING (physical hardware) |
-| `dtcm_mac_loop` | ITCM+DTCM | 320 | 320 | 454 | 1.418 | 0.0% | 0.0% | 0.0% | PENDING (physical hardware) |
-| `sram_stream_cached` | SRAM (L1 ON) | 512 | 512 | 522 | 1.019 | 25.0% | 99.8% | 87.5% | PENDING (physical hardware) |
-| `sram_stream_uncached` | SRAM (L1 OFF) | 512 | 512 | 1286 | 2.511 | 0.0% | 0.0% | 0.0% | PENDING (physical hardware) |
-| `mram_branch_loop` | MRAM (L1 ON) | 256 | 256 | 268 | 1.046 | 0.0% | 99.6% | 0.0% | PENDING (physical hardware) |
-| `ospi_xip_cold_walk` | OSPI-XIP (Cold) | 128 | 128 | 1088 | 8.500 | 50.0% | 50.0% | 0.0% | PENDING (physical hardware) |
+| Benchmark | Instrs | Model CYCCNT | Live Silicon Net (Raw) | Rel. Error | Notes |
+|---|---:|---:|---:|---:|---|
+| `sram_stream_cached` | 640 | 272 | 265 (269) | 2.6% | Warm L1 dual-issue + branch fold |
+| `sram_stream_uncached` | 640 | 4096 | 4103 (4107) | 0.2% | `CCR.DC=0` uncached AXI round-trips (~15.5× slower) |
+| `mram_branch_loop` | 320 | 195 | 193 (197) | 1.0% | Warm L1 3-dep ALU + folded `subs+bne` |
+| `mram_icache_cold16` | 16 lines | 544 | 540 (544) | 0.7% | 33.8 cyc/line cold 32 B MRAM I$ fill |
+| `sram_dcache_cold16` | 16 lines | 304 | 314 (318) | 3.2% | 19.6 cyc/line cold 32 B SRAM D$ fill |
+| `mram_dcache_cold16` | 16 lines | 368 | 357 (361) | 3.1% | 22.3 cyc/line cold 32 B MRAM D$ fill |
+| `itcm_alu_dual_issue` | — | 198 | PENDING | — | Stock OFS boot reports `ITCMCR=0` |
+| `dtcm_mac_loop` | — | 454 | PENDING | — | Stock OFS boot reports `DTCMCR=0` |
+| `ospi_xip_cold_walk` | — | 1792 | PENDING | — | OSPI XIP uninitialized at reset |
 
-> **Hardware Calibration Status (2026-12-19, `star` EK-RA8D2 `001086567198`):**
-> Live Cortex-M85 `DWT->CYCCNT` reference measurements were captured on physical EK-RA8D2 silicon (`R7KA8D2KF_CPU0`, `cpu_hz=1000000000`, `pclka_hz=125000000`, `CCR=0x70211` [`IC=1, DC=1, BP=1`], `ITCMCR=0`, `DTCMCR=0`, back-to-back DWT read overhead = `4` cycles).
->
-> Calibrated 1 GHz model (`wait_state.Profile.ra8d2_1ghz_silicon` + `calibration.runCalibratedSuite()`):
->
-> | Benchmark | Instrs | Model CYCCNT | Live Silicon Net (Raw) | Rel. Error | Notes |
-> |---|---:|---:|---:|---:|---|
-> | `sram_stream_cached` | 640 | 272 | 265 (269) | 2.6% | Warm L1 dual-issue + branch fold |
-> | `sram_stream_uncached` | 640 | 4096 | 4103 (4107) | 0.2% | `CCR.DC=0` uncached AXI round-trips (~15.5× slower) |
-> | `mram_branch_loop` | 320 | 195 | 193 (197) | 1.0% | Warm L1 3-dep ALU + folded `subs+bne` |
-> | `mram_icache_cold16` | 16 lines | 544 | 540 (544) | 0.7% | 33.8 cyc/line cold 32 B MRAM I$ fill |
-> | `sram_dcache_cold16` | 16 lines | 304 | 314 (318) | 3.2% | 19.6 cyc/line cold 32 B SRAM D$ fill |
-> | `mram_dcache_cold16` | 16 lines | 368 | 357 (361) | 3.1% | 22.3 cyc/line cold 32 B MRAM D$ fill |
-> | `itcm_alu_dual_issue` | — | 198 | PENDING | — | Stock OFS boot reports `ITCMCR=0` |
-> | `dtcm_mac_loop` | — | 454 | PENDING | — | Stock OFS boot reports `DTCMCR=0` |
-> | `ospi_xip_cold_walk` | — | 1792 | PENDING | — | OSPI XIP uninitialized at reset |
->
-> Every live measured EK-RA8D2 benchmark meets the `<= 10%` error target (worst case `3.2%`). Raw UART capture header: `DWT_CAL_BEGIN|cpu_hz=1000000000|pclka_hz=125000000|ccr=459281|itcmcr=0|dtcmcr=0` ... `DWT_CAL_END PASS`.
+Every live measured EK-RA8D2 benchmark meets the `<= 10%` error target (worst case `3.2%`). Raw UART capture header: `DWT_CAL_BEGIN|cpu_hz=1000000000|pclka_hz=125000000|ccr=459281|itcmcr=0|dtcmcr=0` ... `DWT_CAL_END PASS`.
 
 ---
 
@@ -173,14 +159,11 @@ Edge-triggered C6 TX_COMMIT doorbell ──► Host IRQ callback to RA8 controll
 
 ---
 
-## 4. Verification Commands
+## 4. Targeted Unit Tests
 
-Run formatting, repository gates, memory-writer guard, and targeted unit tests for all timing, RV32IMC, co-simulation, and multi-arch GDB modules:
+For repository-wide formatting, gate, lint, and batched test rules, see [AGENTS.md](../AGENTS.md#build-and-test-gate). Targeted unit filters for timing and RISC-V co-simulation:
 
 ```sh
-zig fmt --check src/chip/core.zig src/chip/core/timing src/chip/core/riscv src/interfaces/gdb/rsp
-zig run tools/gate.zig -- src tests tools
-zig run tools/memory_writer_guard.zig -- src
 zig test --dep ra8_snapshot -Mroot=src/chip/root.zig -Mra8_snapshot=src/snapshot/root.zig --test-filter 'timing'
 zig test --dep ra8_snapshot -Mroot=src/chip/root.zig -Mra8_snapshot=src/snapshot/root.zig --test-filter 'riscv'
 ```
