@@ -1,14 +1,14 @@
-//! Tests for src/session/txm/debug.zig: a loaded instance picks its paired
+//! Tests for src/session/rtos_modules/debug.zig: a loaded instance picks its paired
 //! ELF by name and places its code, an unload drops it, and a reused
 //! instance address takes the later load. The ThreadX fixture stands in
 //! for a module ELF linked at 0x0200_0000.
 const std = @import("std");
 const ra8 = @import("ra8");
 const elf = ra8.board.image.elf;
-const debug = ra8.session.txm.debug;
-const txm_symbols = ra8.session.txm.symbols;
+const debug = ra8.session.rtos_modules.debug;
+const txm_symbols = ra8.session.rtos_modules.symbols;
 
-const fixture = "tests/fixtures/threadx/threadx_stkof.elf";
+const fixture = "tests/fixtures/rtos/threadx_stkof.elf";
 const instance: u32 = 0x2200_5080;
 const placed: u32 = 0x2200_10a0;
 const label = "Hello M33";

@@ -2,7 +2,7 @@
 //! (RA8EMU-1139).
 //!
 //! The Module Manager keeps its loaded modules on a list
-//! (src/session/txm/modules.zig). A Watcher reads that list at each chunk
+//! (src/session/rtos_modules/modules.zig). A Watcher reads that list at each chunk
 //! boundary and publishes `module_loaded` for an instance that appeared and
 //! `module_unloaded` for one that left, the instance's address in the
 //! event's address. The wire carries both as session events.

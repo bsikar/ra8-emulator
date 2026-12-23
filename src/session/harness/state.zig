@@ -38,8 +38,8 @@ const std = @import("std");
 const step_hook = @import("../step_hook.zig");
 const stop_machine = @import("../stop_machine.zig");
 const transport_mod = @import("../transport/transport.zig");
-const txm_debug = @import("../txm/debug.zig");
-const txm_publish = @import("../txm/publish.zig");
+const txm_debug = @import("../rtos_modules/debug.zig");
+const txm_publish = @import("../rtos_modules/publish.zig");
 const watch_bus = @import("../watch/bus.zig");
 const window_box = @import("window.zig");
 

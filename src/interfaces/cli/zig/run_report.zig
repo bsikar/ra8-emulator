@@ -18,13 +18,13 @@ const report_profile = @import("../report/profile.zig");
 const report_run = @import("../report/run.zig");
 const report_timing = @import("../report/timing.zig");
 const rtos_hook = @import("ra8_session").rtos.hook;
+const rtos_modules = @import("ra8_session").rtos_modules.modules;
+const rtos_modules_report = @import("ra8_session").rtos_modules.report;
 const run_loop = @import("ra8_session").run.loop;
 const second_core = @import("ra8_chip").core.second.core;
 const std = @import("std");
 const stop_sym = @import("ra8_session").zig.stop;
 const symbols = @import("ra8_session").symbols;
-const txm_modules = @import("ra8_session").txm.modules;
-const txm_report = @import("ra8_session").txm.report;
 const undefined_report = @import("../report/undefined.zig");
 const undefined_sites = @import("ra8_session").zig.undefined_sites;
 const watchpoint = @import("ra8_session").watchpoint;
@@ -51,8 +51,8 @@ pub fn zig(
     const tracer = &loop.tracer;
     var frames = try frames_out.Run.initForCli(std.heap.page_allocator, io, board, options.frames);
     defer frames.deinit(board);
-    const modules = txm_report.list(
-        symbols.addressOf(image, txm_modules.list_symbol),
+    const modules = rtos_modules_report.list(
+        symbols.addressOf(image, rtos_modules.list_symbol),
         rtos_hook.Memory{ .guest = clock.memory },
     );
     if (options.report_json) {
@@ -98,7 +98,7 @@ pub fn zig(
         found,
         rtos_hook.Memory{ .guest = clock.memory },
     );
-    if (!options.report_json) try txm_report.write(out, &modules);
+    if (!options.report_json) try rtos_modules_report.write(out, &modules);
     if (clock.cpu1) |second| try rtos_hook.second.printOn(
         out,
         io,

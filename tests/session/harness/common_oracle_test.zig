@@ -19,7 +19,7 @@ const memmap = ra8.chip.core.memmap;
 
 const ipc_elf = "tests/fixtures/trustzone/cpu1_pingpong_ipc.elf";
 const ipc1_elf = "tests/fixtures/trustzone/cpu1_pingpong_ipc_cpu1.elf";
-const threadx_elf = "tests/fixtures/threadx/threadx_stkof.elf";
+const threadx_elf = "tests/fixtures/rtos/threadx_stkof.elf";
 const dfu_elf = "tests/fixtures/dfu/dfu_bootloader.elf";
 
 fn same(a: oracle.Capture, b: oracle.Capture) !void {

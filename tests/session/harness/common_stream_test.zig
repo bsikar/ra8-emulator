@@ -17,7 +17,7 @@ const sci = ra8.chip.periph.sci;
 
 const ipc_elf = "tests/fixtures/trustzone/cpu1_pingpong_ipc.elf";
 const ipc1_elf = "tests/fixtures/trustzone/cpu1_pingpong_ipc_cpu1.elf";
-const threadx_elf = "tests/fixtures/threadx/threadx_stkof.elf";
+const threadx_elf = "tests/fixtures/rtos/threadx_stkof.elf";
 const dfu_elf = "tests/fixtures/dfu/dfu_bootloader.elf";
 const ui_elf = "tests/fixtures/display/ra8_ui.elf";
 const ui_tap = "tests/fixtures/display/tap.input";

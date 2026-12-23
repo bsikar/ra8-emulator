@@ -14,7 +14,7 @@ pub const Options = struct {
     /// `--sd-dir DIR`: a FAT32 image built from DIR (RA8EMU-563) instead.
     dir: ?[]const u8 = null,
     writable: bool = false,
-    /// `--app FILE.ra8app`, repeatable (RA8EMU-1138): files for the card's root.
+    /// `--app FILE.fwapp`, repeatable (RA8EMU-1138): files for the card's root.
     apps: [card_apps.max_apps][]const u8 = undefined,
     app_count: u8 = 0,
 
@@ -86,7 +86,7 @@ pub fn stage(self: anytype, options: Options) !void {
     const allocator = arena.allocator();
     const staged = try allocator.alloc(card_apps.Staged, card_apps.max_apps);
     const apps = try card_apps.paired(self.io, allocator, options.appPaths(), staged);
-    const pairs = try allocator.create([card_apps.max_apps]session.txm.debug.Pair);
+    const pairs = try allocator.create([card_apps.max_apps]session.rtos_modules.debug.Pair);
     const paired = try card_apps.pairs(apps, pairs);
     release(self);
     self.card_arena = arena;

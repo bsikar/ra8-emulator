@@ -166,7 +166,7 @@ pub const Context = struct {
     profile_toggle: ?ProfileToggle = null,
     clock: ?session_rtc.Clock = null, // rtc counters; null refuses `rtc`
     /// Loaded ThreadX modules' symbols, asked before the image's.
-    modules: ?*session_lib.txm.debug.Table = null,
+    modules: ?*session_lib.rtos_modules.debug.Table = null,
     /// Turns RTOS tracing on when a client first wants the trace topic.
     trace_on: ?TraceOn = null,
     /// Reads a thread's name for the trace topic.

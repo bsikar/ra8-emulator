@@ -32,9 +32,9 @@ const load_input = @import("load_input.zig");
 const rtos_trace = @import("rtos_trace.zig");
 pub const stacks = @import("stacks.zig");
 const symbols = @import("../symbols.zig");
-const txm_debug = @import("../txm/debug.zig");
-const txm_modules = @import("../txm/modules.zig");
-const txm_publish = @import("../txm/publish.zig");
+const txm_debug = @import("../rtos_modules/debug.zig");
+const txm_modules = @import("../rtos_modules/modules.zig");
+const txm_publish = @import("../rtos_modules/publish.zig");
 
 pub const limits = struct {
     pub const max_elf_bytes = 64 * 1024 * 1024;
@@ -141,7 +141,7 @@ pub const Harness = struct {
         return true;
     }
 
-    /// The module ELFs `--app FILE.ra8app=MODULE.elf` paired (RA8EMU-1141),
+    /// The module ELFs `--app FILE.fwapp=MODULE.elf` paired (RA8EMU-1141),
     /// placed as their modules load; `pairs` outlives the harness.
     pub fn pairModules(self: *Harness, pairs: []const txm_debug.Pair) *txm_debug.Table {
         self.state.modules = .{ .pairs = pairs };

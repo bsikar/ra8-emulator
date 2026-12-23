@@ -1,7 +1,7 @@
 //! On-demand RTOS metrics use each core's loaded symbols and stable listeners.
 const std = @import("std");
 const ra8 = @import("ra8");
-const fixture = "tests/fixtures/threadx/threadx_stkof.elf";
+const fixture = "tests/fixtures/rtos/threadx_stkof.elf";
 
 fn threadTicks(snapshot: ra8.session.device_metrics.Snapshot, id: u32) u64 {
     for (snapshot.owners[0..snapshot.owner_count]) |owner| {

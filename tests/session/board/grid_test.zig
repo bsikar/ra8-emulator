@@ -52,7 +52,7 @@ fn accepted(h: *Harness, before: []const u8, kind: anytype, payload: []const u8)
 
 /// A single-core run stopped 37 slots into a 64-slot interval.
 fn openSingle() !Harness {
-    var h = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{ .elf_path = "tests/fixtures/threadx/threadx_stkof.elf", .history_frames = 2, .files = ra8.host.session_files.cwd(ra8.session.file_ops.Ops) });
+    var h = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{ .elf_path = "tests/fixtures/rtos/threadx_stkof.elf", .history_frames = 2, .files = ra8.host.session_files.cwd(ra8.session.file_ops.Ops) });
     errdefer h.deinit();
     h.state.edge.idle_skip = false;
     h.state.edge.timebase.per_chunk = 64;

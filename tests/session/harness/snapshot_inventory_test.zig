@@ -1,7 +1,7 @@
 //! State owner saves bound arena topology and refuses an unbound one before bytes.
 const std = @import("std");
 const ra8 = @import("ra8");
-const image = "tests/fixtures/threadx/threadx_stkof.elf";
+const image = "tests/fixtures/rtos/threadx_stkof.elf";
 const Endpoint = ra8.components.endpoint.Endpoint;
 const gauge_at: Endpoint = .{ .i2c = .{ .line = .riic, .address = 0x36 } };
 const fault_at: Endpoint = .{ .i2c = .{ .line = .riic, .address = 0x43 } };

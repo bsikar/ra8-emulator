@@ -55,10 +55,10 @@ pub const text =
     "                     which writes the card back over IMAGE at the end\n" ++
     "  --sd-dir DIR       back the SDHI card with a FAT32 image built from DIR,\n" ++
     "                     the same bytes every build (dotfiles skipped)\n" ++
-    "  --app FILE.ra8app  put a ThreadX module app in the SDHI card's root\n" ++
+    "  --app FILE.fwapp  put a ThreadX module app in the SDHI card's root\n" ++
     "                     (beside --sd-dir's files) for the firmware's\n" ++
     "                     loader, after checking its header; repeatable\n" ++
-    "                     (FILE.ra8app=MODULE.elf also reads the module's ELF)\n" ++
+    "                     (FILE.fwapp=MODULE.elf also reads the module's ELF)\n" ++
     "  --device NAME      the same thing, spelled the way the firmware's\n" ++
     "                     own emulator-in-the-loop suite spells it\n" ++
     "  --dump-sym NAME    read that global out of RAM after the run and\n" ++

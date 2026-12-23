@@ -1,4 +1,4 @@
-//! `--app FILE.ra8app` (RA8EMU-1138): ThreadX module apps for the SDHI card.
+//! `--app FILE.fwapp` (RA8EMU-1138): ThreadX module apps for the SDHI card.
 //!
 //! An app reaches the board the way it does on hardware: as a file in the
 //! card's root that ra8-firmware's loader reads, verifies and hands to the
@@ -8,7 +8,7 @@
 //! boot; the signature stays the firmware's check. Root lays the admitted
 //! apps beside the `--sd-dir` folder's own entries for the card builder.
 //!
-//! `--app FILE.ra8app=MODULE.elf` (RA8EMU-1141) also reads the module's ELF,
+//! `--app FILE.fwapp=MODULE.elf` (RA8EMU-1141) also reads the module's ELF,
 //! kept beside the app under the header's display name: the name the loader
 //! hands the Module Manager, so a debugger can pair a loaded instance with
 //! its symbols. The ELF never goes on the card.
@@ -16,12 +16,12 @@ const std = @import("std");
 
 const Board = @import("ra8_board").board.Board;
 const elf = @import("ra8_board").image.elf;
+const fwapp = @import("ra8_board").image.fwapp;
 const host_folder = @import("ra8_host").folder;
 const ra8_host = @import("ra8_host");
-const ra8app = @import("ra8_board").image.ra8app;
+const rtos_modules_debug = @import("ra8_session").rtos_modules.debug;
 const sd_image = @import("ra8_components").sd_card.image;
 const sd_mkimage = @import("ra8_components").sd_card.mkimage;
-const txm_debug = @import("ra8_session").txm.debug;
 
 /// The most `--app` flags one run takes.
 pub const max_apps = 8;
@@ -37,7 +37,7 @@ pub const Staged = struct {
 };
 
 /// The separator between an app and its module ELF in one `--app` value.
-pub const pair_mark = ".ra8app=";
+pub const pair_mark = ".fwapp=";
 
 /// The app path and the module ELF path, when `value` pairs them.
 pub fn split(value: []const u8) struct { app: []const u8, elf: ?[]const u8 } {
@@ -62,7 +62,7 @@ fn loadOne(io: std.Io, allocator: std.mem.Allocator, value: []const u8) !Staged 
     const paths = split(value);
     const bytes = try readFile(io, allocator, paths.app);
     errdefer allocator.free(bytes);
-    const header = ra8app.parse(bytes) catch |err| {
+    const header = fwapp.parse(bytes) catch |err| {
         std.debug.print("--app {s}: refused, {s}\n", .{ paths.app, @errorName(err) });
         return err;
     };
@@ -80,10 +80,10 @@ fn readFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ![]u8 {
 }
 
 /// The name a manager call passes for this app: the file name without
-/// its .ra8app extension (txm_sd_hello_m85's loader names instances this
+/// its .fwapp extension (txm_sd_hello_m85's loader names instances this
 /// way, and the emulator only knows the file name).
 fn stem(name: []const u8) []const u8 {
-    const mark = std.mem.lastIndexOf(u8, name, pair_mark[0..0] ++ ".ra8app") orelse return name;
+    const mark = std.mem.lastIndexOf(u8, name, pair_mark[0..0] ++ ".fwapp") orelse return name;
     return name[0..mark];
 }
 
@@ -99,7 +99,7 @@ pub fn paired(io: std.Io, allocator: std.mem.Allocator, values: []const []const 
         const bytes = try readFile(io, allocator, paths.app);
         out[count] = .{ .name = std.fs.path.basename(paths.app), .bytes = bytes };
         count += 1;
-        _ = try ra8app.parse(bytes);
+        _ = try fwapp.parse(bytes);
         out[count - 1].label = stem(out[count - 1].name);
         out[count - 1].elf = try readFile(io, allocator, module);
     }
@@ -138,7 +138,7 @@ pub fn buildCard(board: *Board, allocator: std.mem.Allocator, root: Root, label:
 
 /// The debugger pairs for `apps`' module ELFs (RA8EMU-1141): the app's
 /// instance name and its ELF image.
-pub fn pairs(apps: []const Staged, into: *[max_apps]txm_debug.Pair) ![]const txm_debug.Pair {
+pub fn pairs(apps: []const Staged, into: *[max_apps]rtos_modules_debug.Pair) ![]const rtos_modules_debug.Pair {
     var count: usize = 0;
     for (apps) |app| {
         const module = app.elf orelse continue;
@@ -213,11 +213,11 @@ const card_apps = @This();
 
 const code_len = 16;
 const data_len = 8;
-const image_len = ra8app.header_len + code_len + data_len;
+const image_len = fwapp.header_len + code_len + data_len;
 
 fn sample() [image_len]u8 {
     var bytes = @as([image_len]u8, @splat(0));
-    const words = [_]u32{ ra8app.magic, ra8app.version, 4, code_len, data_len, 0x800, 1, ra8app.Capability.display };
+    const words = [_]u32{ fwapp.magic, fwapp.version, 4, code_len, data_len, 0x800, 1, fwapp.Capability.display };
     for (words, 0..) |value, index| {
         std.mem.writeInt(u32, bytes[index * 4 ..][0..4], value, .little);
     }
@@ -234,14 +234,14 @@ test "an admitted app keeps its file name and bytes" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const bytes = sample();
-    try tmp.dir.writeFile(test_io, .{ .sub_path = "hello.ra8app", .data = &bytes });
-    const path = try pathIn(tmp, "hello.ra8app");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "hello.fwapp", .data = &bytes });
+    const path = try pathIn(tmp, "hello.fwapp");
     defer std.testing.allocator.free(path);
     var out: [card_apps.max_apps]card_apps.Staged = undefined;
     const apps = try card_apps.load(test_io, std.testing.allocator, &.{path}, &out);
     defer card_apps.unload(std.testing.allocator, apps);
     try std.testing.expectEqual(@as(usize, 1), apps.len);
-    try std.testing.expectEqualStrings("hello.ra8app", apps[0].name);
+    try std.testing.expectEqualStrings("hello.fwapp", apps[0].name);
     try std.testing.expectEqualSlices(u8, &bytes, apps[0].bytes);
 }
 
@@ -250,8 +250,8 @@ test "an app the firmware would refuse never reaches the card" {
     defer tmp.cleanup();
     var bytes = sample();
     bytes[0] ^= 0xff;
-    try tmp.dir.writeFile(test_io, .{ .sub_path = "bad.ra8app", .data = &bytes });
-    const path = try pathIn(tmp, "bad.ra8app");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "bad.fwapp", .data = &bytes });
+    const path = try pathIn(tmp, "bad.fwapp");
     defer std.testing.allocator.free(path);
     var out: [card_apps.max_apps]card_apps.Staged = undefined;
     try std.testing.expectError(error.Validation, card_apps.load(test_io, std.testing.allocator, &.{path}, &out));
@@ -261,8 +261,8 @@ test "a short app is refused as the firmware refuses it" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const bytes = sample();
-    try tmp.dir.writeFile(test_io, .{ .sub_path = "short.ra8app", .data = bytes[0 .. image_len - 1] });
-    const path = try pathIn(tmp, "short.ra8app");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "short.fwapp", .data = bytes[0 .. image_len - 1] });
+    const path = try pathIn(tmp, "short.fwapp");
     defer std.testing.allocator.free(path);
     var out: [card_apps.max_apps]card_apps.Staged = undefined;
     try std.testing.expectError(error.ShortImage, card_apps.load(test_io, std.testing.allocator, &.{path}, &out));
@@ -270,13 +270,13 @@ test "a short app is refused as the firmware refuses it" {
 
 test "with no folder the root holds just the apps" {
     const bytes = sample();
-    const root: card_apps.Root = .{ .base = null, .apps = &.{.{ .name = "hello.ra8app", .bytes = &bytes }} };
+    const root: card_apps.Root = .{ .base = null, .apps = &.{.{ .name = "hello.fwapp", .bytes = &bytes }} };
     const entries = try root.list(std.testing.allocator);
     defer card_apps.Root.free(std.testing.allocator, entries);
     try std.testing.expectEqual(@as(usize, 1), entries.len);
-    try std.testing.expectEqualStrings("hello.ra8app", entries[0].name);
-    try std.testing.expectEqual(@as(u64, image_len), try root.size("hello.ra8app"));
-    const read = try root.read(std.testing.allocator, "hello.ra8app");
+    try std.testing.expectEqualStrings("hello.fwapp", entries[0].name);
+    try std.testing.expectEqual(@as(u64, image_len), try root.size("hello.fwapp"));
+    const read = try root.read(std.testing.allocator, "hello.fwapp");
     defer std.testing.allocator.free(read);
     try std.testing.expectEqualSlices(u8, &bytes, read);
     try std.testing.expectError(error.FileNotFound, root.size("other.bin"));
@@ -288,7 +288,7 @@ test "apps join the folder's files and a name clash is refused" {
     try tmp.dir.writeFile(test_io, .{ .sub_path = "notes.txt", .data = "hi" });
     const bytes = sample();
     const folder = ra8_host.folder.Folder.of(test_io, tmp.dir);
-    const root: card_apps.Root = .{ .base = folder, .apps = &.{.{ .name = "hello.ra8app", .bytes = &bytes }} };
+    const root: card_apps.Root = .{ .base = folder, .apps = &.{.{ .name = "hello.fwapp", .bytes = &bytes }} };
     const entries = try root.list(std.testing.allocator);
     defer card_apps.Root.free(std.testing.allocator, entries);
     try std.testing.expectEqual(@as(usize, 2), entries.len);
@@ -299,17 +299,17 @@ test "apps join the folder's files and a name clash is refused" {
 
 test "two apps with one file name are refused" {
     const bytes = sample();
-    const app: card_apps.Staged = .{ .name = "hello.ra8app", .bytes = &bytes };
+    const app: card_apps.Staged = .{ .name = "hello.fwapp", .bytes = &bytes };
     const root: card_apps.Root = .{ .base = null, .apps = &.{ app, app } };
     try std.testing.expectError(error.AppNameTaken, root.list(std.testing.allocator));
 }
 
 test "an --app value splits into the app and its module ELF" {
-    const got_paired = card_apps.split("out/hello.ra8app=out/hello.elf");
-    try std.testing.expectEqualStrings("out/hello.ra8app", got_paired.app);
+    const got_paired = card_apps.split("out/hello.fwapp=out/hello.elf");
+    try std.testing.expectEqualStrings("out/hello.fwapp", got_paired.app);
     try std.testing.expectEqualStrings("out/hello.elf", got_paired.elf.?);
-    const alone = card_apps.split("out/hello.ra8app");
-    try std.testing.expectEqualStrings("out/hello.ra8app", alone.app);
+    const alone = card_apps.split("out/hello.fwapp");
+    try std.testing.expectEqualStrings("out/hello.fwapp", alone.app);
     try std.testing.expectEqual(@as(?[]const u8, null), alone.elf);
 }
 
@@ -317,9 +317,9 @@ test "a paired app keeps its module ELF under the app file's stem" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const bytes = sample();
-    try tmp.dir.writeFile(test_io, .{ .sub_path = "hello.ra8app", .data = &bytes });
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "hello.fwapp", .data = &bytes });
     try tmp.dir.writeFile(test_io, .{ .sub_path = "hello.elf", .data = "module elf" });
-    const app = try pathIn(tmp, "hello.ra8app");
+    const app = try pathIn(tmp, "hello.fwapp");
     defer std.testing.allocator.free(app);
     const value = try std.fmt.allocPrint(
         std.testing.allocator,
@@ -330,7 +330,7 @@ test "a paired app keeps its module ELF under the app file's stem" {
     var out: [card_apps.max_apps]card_apps.Staged = undefined;
     const apps = try card_apps.load(test_io, std.testing.allocator, &.{value}, &out);
     defer card_apps.unload(std.testing.allocator, apps);
-    try std.testing.expectEqualStrings("hello.ra8app", apps[0].name);
+    try std.testing.expectEqualStrings("hello.fwapp", apps[0].name);
     try std.testing.expectEqualStrings("hello", apps[0].label);
     try std.testing.expectEqualStrings("module elf", apps[0].elf.?);
 }
@@ -339,9 +339,9 @@ test "only paired values are read for a debugger" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const bytes = sample();
-    try tmp.dir.writeFile(test_io, .{ .sub_path = "hello.ra8app", .data = &bytes });
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "hello.fwapp", .data = &bytes });
     try tmp.dir.writeFile(test_io, .{ .sub_path = "hello.elf", .data = "module elf" });
-    const app = try pathIn(tmp, "hello.ra8app");
+    const app = try pathIn(tmp, "hello.fwapp");
     defer std.testing.allocator.free(app);
     const value = try std.fmt.allocPrint(
         std.testing.allocator,

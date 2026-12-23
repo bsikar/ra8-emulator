@@ -31,7 +31,7 @@ test "diff between two checkpoints of a served history names their positions, re
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
     var served: ra8.rpc.served_setup.Served = undefined;
-    try served.open(gpa, std.testing.io, "tests/fixtures/threadx/threadx_stkof.elf", null, .{ .root = root, .checkpoint_every = 1 });
+    try served.open(gpa, std.testing.io, "tests/fixtures/rtos/threadx_stkof.elf", null, .{ .root = root, .checkpoint_every = 1 });
     defer served.deinit();
     _ = try served.owner.session().run(.cpu0, .run);
 
@@ -123,7 +123,7 @@ test "diff at arbitrary non-checkpoint positions reports full positions and leav
     const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(root);
     var served: ra8.rpc.served_setup.Served = undefined;
-    try served.open(gpa, std.testing.io, "tests/fixtures/threadx/threadx_stkof.elf", null, .{ .root = root, .checkpoint_every = 8 });
+    try served.open(gpa, std.testing.io, "tests/fixtures/rtos/threadx_stkof.elf", null, .{ .root = root, .checkpoint_every = 8 });
     defer served.deinit();
 
     const session = served.owner.session();

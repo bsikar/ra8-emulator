@@ -1,4 +1,4 @@
-//! Where a parsed `.ra8app` lands in a module region, and the copy that puts
+//! Where a parsed `.fwapp` lands in a module region, and the copy that puts
 //! it there (RA8EMU-54).
 //!
 //! A ThreadX module runs from one Non-Secure region: its code first, then its
@@ -11,7 +11,7 @@
 //! branch or an exception return.
 const std = @import("std");
 
-/// A module as the chip places it. The board's `.ra8app` reader fills it;
+/// A module as the chip places it. The board's `.fwapp` reader fills it;
 /// the chip never parses the app format.
 pub const Module = struct {
     code: []const u8,

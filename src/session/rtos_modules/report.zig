@@ -3,7 +3,7 @@
 //! Printed only when the image names the Module Manager's list head and the
 //! list holds at least one module, so every run without ThreadX modules
 //! reports exactly what it did before. Layout and walk live in
-//! src/session/txm/modules.zig; `--report json` writes the same `Listed`.
+//! src/session/rtos_modules/modules.zig; `--report json` writes the same `Listed`.
 const std = @import("std");
 
 const txm = @import("modules.zig");

@@ -18,7 +18,7 @@ const Cpu1 = ra8.session.cpu1.bringup.Cpu1;
 const Clock = ra8.session.run.loop.Clock;
 const state_fixture = @import("../board/state_fixture.zig");
 
-const stkof = @embedFile("../../fixtures/threadx/threadx_stkof.elf");
+const stkof = @embedFile("../../fixtures/rtos/threadx_stkof.elf");
 const dual0 = @embedFile("../../fixtures/trustzone/cpu1_pingpong_ipc.elf");
 const dual1 = @embedFile("../../fixtures/trustzone/cpu1_pingpong_ipc_cpu1.elf");
 const page: usize = 0x1000;
@@ -142,7 +142,7 @@ test "a split off a chunk boundary ends where the straight run ends too" {
     try std.testing.expectEqualSlices(u8, straight, resumed);
 }
 
-// RA8EMU-699: a real ThreadX image (tests/fixtures/threadx, RA8FW-503's
+// RA8EMU-699: a real ThreadX image (tests/fixtures/rtos, RA8FW-503's
 // threadx_stkof) split part way ends with the same console lines and the
 // same state bytes as the run left alone: mid-run, and during boot before
 // the firmware arms SysTick, where a loaded run hands its carried

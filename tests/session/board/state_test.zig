@@ -232,7 +232,7 @@ fn capture(opened: *ra8.session.harness.Harness) !std.Io.Writer.Allocating {
 test "state strict actual ThreadX and dual IPC continue against an uninterrupted reference" {
     const Case = struct { cpu0: []const u8, cpu1: ?[]const u8 };
     for ([_]Case{
-        .{ .cpu0 = "tests/fixtures/threadx/threadx_stkof.elf", .cpu1 = null },
+        .{ .cpu0 = "tests/fixtures/rtos/threadx_stkof.elf", .cpu1 = null },
         .{ .cpu0 = "tests/fixtures/trustzone/cpu1_pingpong_ipc.elf", .cpu1 = "tests/fixtures/trustzone/cpu1_pingpong_ipc_cpu1.elf" },
     }) |case| {
         var live = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{ .elf_path = case.cpu0, .history_frames = 2, .files = ra8.host.session_files.cwd(ra8.session.file_ops.Ops) });

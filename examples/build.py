@@ -30,10 +30,10 @@ RECIPES = {
                                   script="profile/call_tree_cpu1.ld"),
     "profile/two_threads": dict(kind="guest", source="profile/two_threads.zig",
                                 script="profile/two_threads.ld"),
-    "threadx/threadx_dual": dict(kind="guest", source="threadx/threadx_dual.zig",
+    "rtos/threadx_dual": dict(kind="guest", source="rtos/threadx_dual.zig",
                                 script="profile/two_threads.ld"),
-    "threadx/threadx_dual_cpu1": dict(kind="guest", source="threadx/threadx_dual_cpu1.zig",
-                                     script="threadx/threadx_dual_cpu1.ld"),
+    "rtos/threadx_dual_cpu1": dict(kind="guest", source="rtos/threadx_dual_cpu1.zig",
+                                     script="rtos/threadx_dual_cpu1.ld"),
     **{f"debug/{name}": dict(kind="guest", source=f"debug/{name}.zig", debug=True,
                              script="debug/link_cpu1.ld" if name == "cpu1" else "debug/link.ld",
                              cpu="cortex_m33" if name == "cpu1" else "cortex_m85", optimize="Debug")

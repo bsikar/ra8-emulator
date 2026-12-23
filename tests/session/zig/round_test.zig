@@ -8,7 +8,7 @@ const Clock = ra8.session.run.loop.Clock;
 const scheduler = ra8.chip.core.scheduler;
 const Case = struct { cpu0: []const u8, cpu1: ?[]const u8 = null };
 const cases = [_]Case{
-    .{ .cpu0 = "tests/fixtures/threadx/threadx_stkof.elf" },
+    .{ .cpu0 = "tests/fixtures/rtos/threadx_stkof.elf" },
     .{ .cpu0 = "tests/fixtures/trustzone/cpu1_pingpong_ipc.elf", .cpu1 = "tests/fixtures/trustzone/cpu1_pingpong_ipc_cpu1.elf" },
 };
 
