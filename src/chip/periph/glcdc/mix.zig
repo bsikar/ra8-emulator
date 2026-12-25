@@ -465,3 +465,7 @@ test "a framebuffer running off the end of its RAM window refuses the panel" {
     const out = mixer.run(core, .{ .width = 2, .height = 2, .background = 0 }, &planes);
     try std.testing.expectEqual(test_scan.Refusal.off_ram, out.refused);
 }
+
+test {
+    _ = mix_fast;
+}

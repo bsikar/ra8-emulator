@@ -54,6 +54,7 @@ pub const Tracker = struct {
     /// Record that a compiled block spans `[start, end)` in guest memory.
     /// Returns true when the entire range is covered by `CodeLines`.
     pub fn trackBlock(self: *Tracker, start: u32, end: u32) bool {
+        if (end <= start) return false;
         if (!self.lines.layout.covers(start, end)) return false;
         self.lines.mark(start, end);
         const first_line = self.lines.layout.line(start) orelse return false;
@@ -111,8 +112,8 @@ pub const Tracker = struct {
         self.lines.low = 0;
         self.lines.high = 0;
 
-        const low_page = low / lines_per_page;
-        const high_page = @min(high / lines_per_page, max_pages - 1);
+        const low_page = @min(low / lines_per_page, max_pages - 1);
+        const high_page = @max(low_page, @min(high / lines_per_page, max_pages - 1));
         var count: u32 = 0;
         var p = low_page;
         while (p <= high_page) : (p += 1) {
@@ -144,7 +145,7 @@ pub const Tracker = struct {
     /// Explicitly invalidate one 4 KiB guest page containing `addr`.
     pub fn invalidatePage(self: *Tracker, addr: u32) ?DirtySpan {
         const base = addr & ~(page_size - 1);
-        return self.invalidateRange(base, base + page_size);
+        return self.invalidateRange(base, base +| page_size);
     }
 };
 
@@ -182,3 +183,70 @@ test "explicit page invalidation bumps generation and reports span" {
 }
 
 const test_memmap = chip_root.core.memmap;
+
+test "invalidate clear resets page counts, bumps every page generation, and increments epoch" {
+    var t: Tracker = undefined;
+    t.init();
+    const sram = test_memmap.sram_base + 0x2000;
+    try std.testing.expect(t.trackBlock(sram, sram + 64));
+    try std.testing.expect(t.pageHasCode(sram));
+
+    const gen_before = t.pageGeneration(sram);
+    const epoch_before = t.epoch;
+    t.clear();
+    try std.testing.expect(!t.pageHasCode(sram));
+    try std.testing.expectEqual(gen_before +% 1, t.pageGeneration(sram));
+    try std.testing.expectEqual(epoch_before + 1, t.epoch);
+    try std.testing.expectEqual(@as(u64, 1), t.invalidations);
+}
+
+test "invalidate trackBlock and untrackBlock handle multi-page spans, empty ranges, and saturation" {
+    var t: Tracker = undefined;
+    t.init();
+    const base = test_memmap.sram_base + 0x1000;
+
+    // Empty and inverted ranges are rejected without panicking.
+    try std.testing.expect(!t.trackBlock(base, base));
+    try std.testing.expect(!t.trackBlock(base + 16, base));
+    try std.testing.expect(!t.trackBlock(0, 0));
+
+    // A block crossing a 4 KiB page boundary marks both pages and untracks cleanly.
+    try std.testing.expect(t.trackBlock(base + 0xFF0, base + 0x1020));
+    try std.testing.expect(t.pageHasCode(base));
+    try std.testing.expect(t.pageHasCode(base + 0x1000));
+
+    t.untrackBlock(base + 0xFF0, base + 0x1020);
+    try std.testing.expect(!t.pageHasCode(base));
+    try std.testing.expect(!t.pageHasCode(base + 0x1000));
+
+    // Extra untrack saturates at zero instead of underflowing.
+    t.untrackBlock(base + 0xFF0, base + 0x1020);
+    try std.testing.expect(!t.pageHasCode(base));
+}
+
+test "invalidate invalidatePage handles top-of-4GiB address without overflow panic" {
+    var t: Tracker = undefined;
+    t.init();
+    try std.testing.expect(t.invalidatePage(0xFFFF_F000) == null);
+    try std.testing.expect(t.invalidatePage(0xFFFF_FFFF) == null);
+    try std.testing.expect(t.invalidateRange(0x2000_0000, 0x2000_0000) == null);
+}
+
+test "invalidate invalidateRange merges with pending dirty lines and checks overlapsSpan" {
+    var t: Tracker = undefined;
+    t.init();
+    const p0 = test_memmap.sram_base + 0x1000;
+    const p2 = test_memmap.sram_base + 0x3000;
+
+    try std.testing.expect(t.trackBlock(p0, p0 + 64));
+    try std.testing.expect(t.trackBlock(p2, p2 + 64));
+
+    // Pending dirty mark on p0 merges with explicit invalidateRange on p2.
+    t.lines.stored(p0, 4);
+    const span = t.invalidateRange(p2, p2 + 64) orelse return error.ExpectedSpan;
+    try std.testing.expectEqual(@as(u32, 3), span.pages_invalidated);
+    try std.testing.expect(t.overlapsSpan(p0, p0 + 16, span));
+    try std.testing.expect(t.overlapsSpan(p2, p2 + 16, span));
+    try std.testing.expect(!t.overlapsSpan(p0, p0, span));
+    try std.testing.expect(!t.overlapsSpan(p2 + 0x2000, p2 + 0x2010, span));
+}

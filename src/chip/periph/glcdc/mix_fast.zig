@@ -10,7 +10,22 @@ const clut = @import("clut.zig");
 const pixel = @import("pixel.zig");
 const scan = @import("scan.zig");
 
-const FastFormat = enum { argb8888, rgb888, rgb565 };
+const FastFormat = enum {
+    argb8888,
+    rgb888,
+    rgb565,
+
+    fn bytesPerPixel(self: FastFormat) usize {
+        return switch (self) {
+            .argb8888, .rgb888 => 4,
+            .rgb565 => 2,
+        };
+    }
+};
+
+fn hasBytes(fmt: FastFormat, bytes: []const u8, width: u32) bool {
+    return bytes.len / fmt.bytesPerPixel() >= width;
+}
 
 fn detectFastFormat(shape: *const scan.Shape) ?FastFormat {
     if (shape.indexed) return null;
@@ -50,7 +65,7 @@ fn isOpaqueFullSpan(
     if (stage.display() != .shown) return false;
     if ((stage.ab7 & 1) != 0) return false; // CKON
     if (rect.left != 0 or rect.width < width or shape.width < width) return false;
-    return at >= rect.top and at < rect.top + rect.height;
+    return at >= rect.top and (at - rect.top) < rect.height;
 }
 
 /// Fast path for `Mixer.row` when a single opaque layer covers the entire row
@@ -67,6 +82,7 @@ pub fn tryMixSingleOpaqueRow(
     const bytes = line orelse return false;
     if (!isOpaqueFullSpan(stage, shape, rect, width, at)) return false;
     const fmt = detectFastFormat(shape) orelse return false;
+    if (!hasBytes(fmt, bytes, width)) return false;
     switch (fmt) {
         .argb8888 => mixOpaqueLoop(.argb8888, fold, bytes, width),
         .rgb888 => mixOpaqueLoop(.rgb888, fold, bytes, width),
@@ -95,9 +111,11 @@ pub fn tryComposeSingleOpaqueRow(
     width: u32,
     at: u32,
 ) bool {
+    if (row_out.len < width) return false;
     const bytes = line orelse return false;
     if (!isOpaqueFullSpan(stage, shape, rect, width, at)) return false;
     const fmt = detectFastFormat(shape) orelse return false;
+    if (!hasBytes(fmt, bytes, width)) return false;
     switch (fmt) {
         .argb8888 => composeOpaqueLoop(.argb8888, fold, bytes, row_out, width),
         .rgb888 => composeOpaqueLoop(.rgb888, fold, bytes, row_out, width),
@@ -139,6 +157,7 @@ pub fn tryComposeTwoLayerOverlayRow(
     width: u32,
     at: u32,
 ) bool {
+    if (row_out.len < width) return false;
     const b0 = line0 orelse return false;
     const b1 = line1 orelse return false;
     if (!isOpaqueFullSpan(stage0, shape0, rect0, width, at)) return false;
@@ -146,11 +165,12 @@ pub fn tryComposeTwoLayerOverlayRow(
     if ((stage1.ab7 & 1) != 0) return false; // CKON
     if ((stage1.ab1 & (1 << 12)) != 0) return false; // ARCON
     if (rect1.left != 0 or rect1.width < width or shape1.width < width) return false;
-    if (at < rect1.top or at >= rect1.top + rect1.height) return false;
+    if (at < rect1.top or (at - rect1.top) >= rect1.height) return false;
 
     const fmt0 = detectFastFormat(shape0) orelse return false;
     const fmt1 = detectFastFormat(shape1) orelse return false;
     if (fmt1 != .argb8888) return false;
+    if (!hasBytes(fmt0, b0, width) or !hasBytes(fmt1, b1, width)) return false;
 
     const arcdef: u32 = (stage1.ab7 >> blend.field.arcdef_shift) & 0xFF;
     switch (fmt0) {
@@ -274,4 +294,156 @@ test "mix_fast matches generic decode/blend path across formats and 2-layer over
     try std.testing.expectEqual(s0_s.shown, s0_f.shown);
     try std.testing.expectEqual(s1_s.shown, s1_f.shown);
     try std.testing.expectEqual(s1_s.hidden, s1_f.hidden);
+}
+
+test "mix_fast rejects short row_out, truncated input lines, and overflowing rect top+height" {
+    const w: u32 = 4;
+    const shape32 = testShape(pixel.Format.argb8888, w);
+    var st0: blend.Layer = .{ .ab1 = blend.field.grcdispon | @backingInt(blend.Display.shown), .ab2 = 1, .ab3 = w };
+    var st1: blend.Layer = .{ .ab1 = blend.field.grcdispon | @backingInt(blend.Display.blended), .ab2 = 1, .ab3 = w };
+    var fold: scan.Fold = .{};
+    var row_ok: [4]u32 = @splat(0);
+    var row_short: [3]u32 = @splat(0);
+    const full_bytes: [16]u8 = @splat(0xAA);
+    const short_bytes: [12]u8 = @splat(0xAA);
+    const rect: blend.Rect = .{ .top = 0, .height = 1, .left = 0, .width = w };
+
+    // Short output slice rejected without OOB panic.
+    try std.testing.expect(!tryComposeSingleOpaqueRow(&fold, &st0, &shape32, rect, &full_bytes, &row_short, w, 0));
+    try std.testing.expect(!tryComposeTwoLayerOverlayRow(
+        &fold,
+        &st0,
+        &shape32,
+        rect,
+        &full_bytes,
+        &st1,
+        &shape32,
+        rect,
+        &full_bytes,
+        &row_short,
+        w,
+        0,
+    ));
+
+    // Truncated pixel byte slice rejected without OOB panic.
+    try std.testing.expect(!tryMixSingleOpaqueRow(&fold, &st0, &shape32, rect, &short_bytes, w, 0));
+    try std.testing.expect(!tryComposeSingleOpaqueRow(&fold, &st0, &shape32, rect, &short_bytes, &row_ok, w, 0));
+    try std.testing.expect(!tryComposeTwoLayerOverlayRow(
+        &fold,
+        &st0,
+        &shape32,
+        rect,
+        &full_bytes,
+        &st1,
+        &shape32,
+        rect,
+        &short_bytes,
+        &row_ok,
+        w,
+        0,
+    ));
+
+    // Top + height wrapping u32 must not overflow panic.
+    const top_rect: blend.Rect = .{ .top = 0xFFFF_FFF0, .height = 0x40, .left = 0, .width = w };
+    try std.testing.expect(tryMixSingleOpaqueRow(&fold, &st0, &shape32, top_rect, &full_bytes, w, 0xFFFF_FFF8));
+    try std.testing.expect(!tryMixSingleOpaqueRow(&fold, &st0, &shape32, top_rect, &full_bytes, w, 0xFFFF_FFEF));
+}
+
+test "mix_fast tryMixSingleOpaqueRow handles ARGB8888, RGB888, and RGB565 parity" {
+    const w: u32 = 4;
+    const rect: blend.Rect = .{ .top = 0, .height = 1, .left = 0, .width = w };
+    var raw32: [16]u8 = undefined;
+    for (0..w) |i| {
+        const px: u32 = (@as(u32, @intCast(i * 0x20)) << 24) | (@as(u32, @intCast(i * 0x11)) << 16) | 0x0044_88;
+        std.mem.writeInt(u32, raw32[i * 4 ..][0..4], px, .little);
+    }
+
+    for ([_]pixel.Format{ .argb8888, .rgb888 }) |fmt| {
+        const shape = testShape(fmt, w);
+        var st: blend.Layer = .{ .ab1 = blend.field.grcdispon | @backingInt(blend.Display.shown), .ab2 = 1, .ab3 = w };
+        var fold_fast: scan.Fold = .{};
+        var fold_ref: scan.Fold = .{};
+        try std.testing.expect(tryMixSingleOpaqueRow(&fold_fast, &st, &shape, rect, &raw32, w, 0));
+        try std.testing.expectEqual(w, st.shown);
+        for (0..w) |i| {
+            const word = std.mem.readInt(u32, raw32[i * 4 ..][0..4], .little);
+            const expected = if (fmt == .rgb888) (0xFF00_0000 | (word & 0x00FF_FFFF)) else (0xFF00_0000 | word);
+            fold_ref.pixel(expected);
+        }
+        try std.testing.expectEqual(fold_ref.picture().hash, fold_fast.picture().hash);
+    }
+}
+
+test "mix_fast rejects chroma-keyed, hidden, indexed, offset, and out-of-band layers" {
+    const w: u32 = 4;
+    const rect: blend.Rect = .{ .top = 2, .height = 2, .left = 0, .width = w };
+    const shape32 = testShape(pixel.Format.argb8888, w);
+    var indexed_shape = shape32;
+    indexed_shape.indexed = true;
+    const bytes: [16]u8 = @splat(0x55);
+    var fold: scan.Fold = .{};
+
+    var st_ck: blend.Layer = .{
+        .ab1 = blend.field.grcdispon | @backingInt(blend.Display.shown),
+        .ab7 = 1, // CKON
+    };
+    try std.testing.expect(!tryMixSingleOpaqueRow(&fold, &st_ck, &shape32, rect, &bytes, w, 2));
+
+    var st_hidden: blend.Layer = .{ .ab1 = blend.field.grcdispon | @backingInt(blend.Display.background) };
+    try std.testing.expect(!tryMixSingleOpaqueRow(&fold, &st_hidden, &shape32, rect, &bytes, w, 2));
+
+    var st_ok: blend.Layer = .{ .ab1 = blend.field.grcdispon | @backingInt(blend.Display.shown) };
+    try std.testing.expect(!tryMixSingleOpaqueRow(&fold, &st_ok, &indexed_shape, rect, &bytes, w, 2));
+    try std.testing.expect(!tryMixSingleOpaqueRow(&fold, &st_ok, &shape32, .{ .top = 2, .height = 2, .left = 1, .width = w }, &bytes, w, 2));
+    try std.testing.expect(!tryMixSingleOpaqueRow(&fold, &st_ok, &shape32, rect, &bytes, w, 4));
+    try std.testing.expect(!tryMixSingleOpaqueRow(&fold, &st_ok, &shape32, rect, null, w, 2));
+}
+
+test "mix_fast tryComposeTwoLayerOverlayRow handles arcdef zero-alpha fallback, opaque, and blended pixels" {
+    const w: u32 = 4;
+    const rect: blend.Rect = .{ .top = 0, .height = 1, .left = 0, .width = w };
+    const shape32 = testShape(pixel.Format.argb8888, w);
+    var b0: [16]u8 = undefined;
+    var b1: [16]u8 = undefined;
+    const bg: u32 = 0xFF10_2030;
+    const tops = [_]u32{
+        0x0011_2233, // alpha 0 -> falls back to arcdef = 0x80
+        0xFFAA_BBCC, // opaque -> replaces bg
+        0x8040_80C0, // half alpha -> blends over bg
+        0x0055_6677, // alpha 0 -> falls back to arcdef = 0x80
+    };
+    for (0..w) |i| {
+        std.mem.writeInt(u32, b0[i * 4 ..][0..4], bg, .little);
+        std.mem.writeInt(u32, b1[i * 4 ..][0..4], tops[i], .little);
+    }
+
+    var st0: blend.Layer = .{ .ab1 = blend.field.grcdispon | @backingInt(blend.Display.shown), .ab2 = 1, .ab3 = w };
+    var st1: blend.Layer = .{
+        .ab1 = blend.field.grcdispon | @backingInt(blend.Display.blended),
+        .ab2 = 1,
+        .ab3 = w,
+        .ab7 = @as(u32, 0x80) << blend.field.arcdef_shift,
+    };
+    var row: [4]u32 = @splat(0);
+    var fold: scan.Fold = .{};
+    try std.testing.expect(tryComposeTwoLayerOverlayRow(&fold, &st0, &shape32, rect, &b0, &st1, &shape32, rect, &b1, &row, w, 0));
+    try std.testing.expectEqual(@as(u32, 4), st0.shown);
+    try std.testing.expectEqual(@as(u32, 4), st1.shown);
+    try std.testing.expectEqual(@as(u32, 0), st1.hidden);
+    try std.testing.expectEqual(@as(u32, 0xFFAA_BBCC), row[1]);
+    try std.testing.expectEqual(blend.over(0x8011_2233, bg), row[0]);
+    try std.testing.expectEqual(blend.over(0x8040_80C0, bg), row[2]);
+}
+
+fn testShape(fmt: pixel.Format, w: u32) scan.Shape {
+    return .{
+        .base = 0,
+        .width = w,
+        .height = 1,
+        .stride = w * (fmt.bits() / 8),
+        .bits = fmt.bits(),
+        .decode = fmt.decoder(),
+        .indexed = false,
+        .window_end = 0x1000,
+    };
 }
