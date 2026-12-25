@@ -20,6 +20,7 @@ const listen = @import("listen.zig");
 const Listener = @import("ra8_rpc").host_listener.Listener;
 const loop = @import("loop.zig");
 const machine_mod = @import("ra8_chip").core.machine;
+const mcp_http = @import("mcp_http.zig");
 const proto = @import("ra8_rpc").session.rpc;
 const served = @import("ra8_rpc").session.server;
 const served_camera = @import("ra8_rpc").served_camera;
@@ -199,6 +200,7 @@ pub fn run(
     env: *const std.process.Environ.Map,
     argv: []const []const u8,
 ) !u8 {
+    if (mcp_http.isMcpHttpArgv(argv)) return mcp_http.run(allocator, io, env, argv);
     var resolved_auth: auth_resolve.ResolvedAuth = .{};
     defer resolved_auth.deinit();
     const asked = parseAndResolveAuth(allocator, io, env, argv, &resolved_auth) orelse return 2;
@@ -231,7 +233,7 @@ pub fn run(
     if (!openWorkbench(&workbench, allocator, io, env, asked)) return 1;
     defer workbench.close();
     workbench.bind(&setup.context);
-    defer workbench.unbind(if (service) |owner| &owner.active.?.context else &setup.context);
+    defer workbench.unbind(&activeSetup(service, &setup).context);
     if (!attachRuntime(&setup, asked, bridges.allocator(), io)) return 1;
     setup.context.read_only = asked.read_only;
     const sec = asked.security;
@@ -254,7 +256,7 @@ pub fn run(
         std.debug.print("serve: {s}\n", .{@errorName(err)});
         return 1;
     };
-    const active = if (service) |owner| owner.active.? else &setup;
+    const active = activeSetup(service, &setup);
     active.flushHistory() catch |err| {
         std.debug.print("serve: cannot flush history: {s}\n", .{@errorName(err)});
         return 1;
@@ -262,6 +264,9 @@ pub fn run(
     return 0;
 }
 
+fn activeSetup(svc: ?*artifact_service.Service, fallback: *served_setup.Served) *served_setup.Served {
+    return if (svc) |owner| owner.active.? else fallback;
+}
 fn bindInventory(
     inventory: *targets.Inventory,
     allocator: std.mem.Allocator,

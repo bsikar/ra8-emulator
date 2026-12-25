@@ -24,6 +24,7 @@ pub const BridgeConfig = struct {
     ram_budget: u64 = rpc_link.default_ram_budget,
     read_only: bool = false,
     apply_sandbox: bool = false,
+    initial_caps: ?policy.Cap = null,
     /// Optional external board/custom-part registration hook (e.g. `BoardRegistry`).
     prepare_ctx: ?*anyopaque = null,
     prepare_fn: ?rpc_link.PrepareFn = null,
@@ -69,7 +70,8 @@ pub const Bridge = struct {
         else
             sandbox.SandboxReport{ .os = "disabled" };
 
-        const default_caps = if (config.mode == .loopback) policy.presets.mcp_sandbox else policy.presets.mcp_analyst;
+        const default_caps = config.initial_caps orelse
+            (if (config.mode == .loopback) policy.presets.mcp_sandbox else policy.presets.mcp_analyst);
 
         const st = try gpa.create(state_mod.BridgeState);
         errdefer gpa.destroy(st);
