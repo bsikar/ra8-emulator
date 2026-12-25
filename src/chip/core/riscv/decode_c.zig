@@ -211,3 +211,77 @@ test "RVC rejects illegal and reserved 16-bit encodings" {
     try std.testing.expectEqual(@as(?u32, null), expand(0x8002)); // C.JR rs1=0
     try std.testing.expectEqual(@as(?u32, null), expand(0x0003)); // 32-bit opcode quadrant
 }
+
+test "RVC Q0 expands C.ADDI4SPN, C.LW, C.SW and rejects reserved funct3 encodings" {
+    // C.ADDI4SPN x8, x2, 4: bit6=1 (uimm[2]=1), rd'=0 (x8) -> 0x0040 -> ADDI x8, x2, 4
+    try std.testing.expectEqual(@as(?u32, 0x0041_0413), expand(0x0040));
+    // C.ADDI4SPN x9, x2, 1020 (all nzuimm bits set): 0x1FE4 -> ADDI x9, x2, 1020
+    try std.testing.expectEqual(@as(?u32, 0x3FC1_0493), expand(0x1FE4));
+    // C.LW x9, 4(x8): funct3=010, rs1'=0, rd'=1, bit6=1 -> 0x4044 -> LW x9, 4(x8)
+    try std.testing.expectEqual(@as(?u32, 0x0044_2483), expand(0x4044));
+    // C.SW x9, 64(x8): funct3=110, rs1'=0, rs2'=1, bit5=1 -> 0xC024 -> SW x9, 64(x8)
+    try std.testing.expectEqual(@as(?u32, 0x0494_2023), expand(0xC024));
+
+    // Reserved Q0 funct3 quadrants return null.
+    try std.testing.expectEqual(@as(?u32, null), expand(0x2000));
+    try std.testing.expectEqual(@as(?u32, null), expand(0x6000));
+    try std.testing.expectEqual(@as(?u32, null), expand(0x8000));
+    try std.testing.expectEqual(@as(?u32, null), expand(0xA000));
+    try std.testing.expectEqual(@as(?u32, null), expand(0xE000));
+}
+
+test "RVC Q1 expands C.ADDI, C.JAL, C.ADDI16SP, C.LUI, C.J, C.BEQZ, and C.BNEZ" {
+    // C.ADDI x1, -1: funct3=000, rd=1, imm=-1 (bit12=1, bits6:2=31) -> 0x10FD -> ADDI x1, x1, -1
+    try std.testing.expectEqual(@as(?u32, 0xFFF0_8093), expand(0x10FD));
+    // C.JAL +4: funct3=001, imm[2]=bit4 -> 0x2011 -> JAL x1, +4
+    try std.testing.expectEqual(@as(?u32, 0x0040_00EF), expand(0x2011));
+    // C.J -2: funct3=101, all imm bits set -> 0xBFFD -> JAL x0, -2
+    try std.testing.expectEqual(@as(?u32, 0xFFFF_F06F), expand(0xBFFD));
+    // C.ADDI16SP -16: funct3=011, rd=2, bit12=1, bits6:2=31 -> 0x717D -> ADDI x2, x2, -16
+    try std.testing.expectEqual(@as(?u32, 0xFF01_0113), expand(0x717D));
+    // C.LUI x3, 1: funct3=011, rd=3, imm=1 -> 0x6185 -> LUI x3, 0x1000
+    try std.testing.expectEqual(@as(?u32, 0x0000_11B7), expand(0x6185));
+    // C.BEQZ x8, +8: funct3=110, rs1'=0, imm[3]=bit10 -> 0xC401 -> BEQ x8, x0, +8
+    try std.testing.expectEqual(@as(?u32, 0x0004_0463), expand(0xC401));
+    // C.BNEZ x9, -2: funct3=111, rs1'=1, all imm bits set -> 0xFCFD -> BNE x9, x0, -2
+    try std.testing.expectEqual(@as(?u32, 0xFE04_9FE3), expand(0xFCFD));
+}
+
+test "RVC Q1 ALU expands C.SRLI, C.SRAI, C.ANDI, C.SUB, C.XOR, C.OR, C.AND and rejects reserved bits" {
+    // C.SRLI x8, 3 -> 0x800D -> SRLI x8, x8, 3
+    try std.testing.expectEqual(@as(?u32, 0x0034_5413), expand(0x800D));
+    // C.SRAI x8, 3 -> 0x840D -> SRAI x8, x8, 3
+    try std.testing.expectEqual(@as(?u32, 0x4034_5413), expand(0x840D));
+    // C.ANDI x8, -1 -> 0x987D -> ANDI x8, x8, -1
+    try std.testing.expectEqual(@as(?u32, 0xFFF4_7413), expand(0x987D));
+    // C.SUB/C.XOR/C.OR/C.AND x8, x9
+    try std.testing.expectEqual(@as(?u32, 0x4094_0433), expand(0x8C05));
+    try std.testing.expectEqual(@as(?u32, 0x0094_4433), expand(0x8C25));
+    try std.testing.expectEqual(@as(?u32, 0x0094_6433), expand(0x8C45));
+    try std.testing.expectEqual(@as(?u32, 0x0094_7433), expand(0x8C65));
+
+    // Bit 12 set is reserved for RV32C C.SRLI, C.SRAI, and sub=0b11 ALU ops.
+    try std.testing.expectEqual(@as(?u32, null), expand(0x9005));
+    try std.testing.expectEqual(@as(?u32, null), expand(0x9405));
+    try std.testing.expectEqual(@as(?u32, null), expand(0x9C05));
+}
+
+test "RVC Q2 expands C.SLLI, C.LWSP, C.SWSP, C.MV, C.JALR and rejects reserved encodings" {
+    // C.SLLI x10, 4 -> 0x0512 -> SLLI x10, x10, 4
+    try std.testing.expectEqual(@as(?u32, 0x0045_1513), expand(0x0512));
+    // C.LWSP x10, 8(x2): funct3=010, rd=10, bit5=1 -> 0x4522 -> LW x10, 8(x2)
+    try std.testing.expectEqual(@as(?u32, 0x0081_2503), expand(0x4522));
+    // C.SWSP x10, 12(x2): funct3=110, rs2=10, uimm[3:2]=3 (bits10:9) -> 0xC62A -> SW x10, 12(x2)
+    try std.testing.expectEqual(@as(?u32, 0x00A1_2623), expand(0xC62A));
+    // C.MV x10, x11: funct3=100, bit12=0, rd=10, rs2=11 -> 0x852E -> ADD x10, x0, x11
+    try std.testing.expectEqual(@as(?u32, 0x00B0_0533), expand(0x852E));
+    // C.JALR x1: funct3=100, bit12=1, rd=1, rs2=0 -> 0x9082 -> JALR x1, x1, 0
+    try std.testing.expectEqual(@as(?u32, 0x0000_80E7), expand(0x9082));
+
+    // Reserved Q2 encodings: C.SLLI bit12=1, and funct3 in {001, 011, 101, 111}.
+    try std.testing.expectEqual(@as(?u32, null), expand(0x1512));
+    try std.testing.expectEqual(@as(?u32, null), expand(0x2002));
+    try std.testing.expectEqual(@as(?u32, null), expand(0x6002));
+    try std.testing.expectEqual(@as(?u32, null), expand(0xA002));
+    try std.testing.expectEqual(@as(?u32, null), expand(0xE002));
+}

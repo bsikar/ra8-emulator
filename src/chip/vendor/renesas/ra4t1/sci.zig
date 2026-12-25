@@ -166,27 +166,31 @@ pub const Sci = struct {
     }
 
     fn read0Thunk(ctx: *anyopaque, address: u32, width: u3) u32 {
+        if (address < base0) return 0;
         const self: *const Sci = @ptrCast(@alignCast(ctx));
         return self.read(0, address - base0, width);
     }
 
     fn write0Thunk(ctx: *anyopaque, address: u32, width: u3, value: u32) void {
+        if (address < base0) return;
         const self: *Sci = @ptrCast(@alignCast(ctx));
         self.write(0, address - base0, width, value);
     }
 
     fn read9Thunk(ctx: *anyopaque, address: u32, width: u3) u32 {
+        if (address < base9) return 0;
         const self: *const Sci = @ptrCast(@alignCast(ctx));
         return self.read(1, address - base9, width);
     }
 
     fn write9Thunk(ctx: *anyopaque, address: u32, width: u3, value: u32) void {
+        if (address < base9) return;
         const self: *Sci = @ptrCast(@alignCast(ctx));
         self.write(1, address - base9, width, value);
     }
 
     pub fn read(self: *const Sci, slot: u1, offset: u32, width: u3) u32 {
-        if (offset >= win_size) return 0;
+        if (width == 0 or offset >= win_size) return 0;
         const ch = &self.channels[slot];
         if (width == 2) {
             const lo = self.readByte(ch, offset);
@@ -241,7 +245,7 @@ pub const Sci = struct {
     }
 
     pub fn write(self: *Sci, slot: u1, offset: u32, width: u3, value: u32) void {
-        if (offset >= win_size) return;
+        if (width == 0 or offset >= win_size) return;
         const ch = &self.channels[slot];
         if (width == 2 and offset == ofs.fcr) {
             ch.fcr = @truncate(value);
@@ -282,7 +286,7 @@ pub const Sci = struct {
             ofs.mddr => if ((ch.scr & (scr_bit.te | scr_bit.re)) == 0) {
                 ch.mddr = byte;
             },
-            ofs.fcr => ch.fcr = (ch.fcr & 0xFF00) | byte,
+            ofs.fcr => ch.fcr = ((ch.fcr & 0xFF00) | byte) & ~@as(u16, 0x0004),
             ofs.fcr + 1 => ch.fcr = (ch.fcr & 0x00FF) | (@as(u16, byte) << 8),
             ofs.dccr => ch.dccr = byte,
             ofs.actr => ch.actr = byte,
@@ -372,4 +376,136 @@ test "SCI9 transmits via TDR to sink and receives bytes into RDR with RDRF" {
     try std.testing.expect(unit.pushRx(1, '!'));
     try std.testing.expectEqual(@as(u32, '!'), unit.read(1, sci.ofs.rdr, 1));
     try std.testing.expect((unit.read(1, sci.ofs.ssr, 1) & sci.ssr_bit.rdrf) != 0);
+}
+
+const IrqCapture = struct {
+    events: [16]u16 = @splat(0),
+    len: usize = 0,
+
+    fn raise(ctx: *anyopaque, event_no: u16) void {
+        const self: *IrqCapture = @ptrCast(@alignCast(ctx));
+        if (self.len < self.events.len) {
+            self.events[self.len] = event_no;
+            self.len += 1;
+        }
+    }
+};
+
+test "ra4t1 sci blocks guard underflow addresses, zero-width reads and writes, and multi-byte access" {
+    var unit = sci.Sci.init();
+    const b0 = unit.block0();
+    const b9 = unit.block9();
+    const peek0 = b0.peekFn orelse return error.MissingPeek;
+    const peek9 = b9.peekFn orelse return error.MissingPeek;
+
+    // Addresses below channel base or past window must not underflow or corrupt state.
+    try std.testing.expectEqual(@as(u32, 0), b0.readFn(b0.context, sci.base0 - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0), peek9(b9.context, sci.base9 - 1, 1));
+    b0.writeFn(b0.context, sci.base0 - 4, 4, 0xDEAD_BEEF);
+    b9.writeFn(b9.context, sci.base9 - 4, 4, 0xDEAD_BEEF);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(0, 0x100, 1));
+
+    // Zero-width read/write must return 0 and leave SMR/BRR/SCR/TDR untouched.
+    try std.testing.expectEqual(@as(u32, 0), unit.read(0, sci.ofs.brr, 0));
+    unit.write(0, 0x00, 0, 0x1122_3344);
+    try std.testing.expectEqual(@as(u32, 0x00), unit.read(0, 0x00, 1));
+    try std.testing.expectEqual(@as(u32, 0xFF), unit.read(0, 0x01, 1));
+    try std.testing.expectEqual(@as(u32, 0x00), unit.read(0, sci.ofs.scr, 1));
+    try std.testing.expectEqual(@as(u64, 0), unit.channels[0].tx_count);
+
+    // 32-bit write/read spans SMR..TDR via block0 thunk.
+    b0.writeFn(b0.context, sci.base0, 4, 0x00_00_07_02);
+    try std.testing.expectEqual(@as(u32, 0x02), peek0(b0.context, sci.base0, 1));
+    try std.testing.expectEqual(@as(u32, 0x07), b0.readFn(b0.context, sci.base0 + 1, 1));
+    try std.testing.expectEqual(@as(u32, 0x0702), b0.readFn(b0.context, sci.base0, 2));
+}
+
+test "ra4t1 sci raises TXI, TEI, and RXI events for both SCI0 and SCI9 channels" {
+    var capture: SinkCapture = .{};
+    var irqs: IrqCapture = .{};
+    var unit = sci.Sci.init();
+    unit.tx_sink = .{ .context = &capture, .onByteFn = SinkCapture.onByte };
+    unit.irq_sink = .{ .context = &irqs, .raiseFn = IrqCapture.raise };
+
+    // Enabling TE with TIE on SCI0 raises sci0_txi once; TX with TEIE raises TXI + TEI.
+    unit.write(0, sci.ofs.scr, 1, 0xFC); // TIE|RIE|TE|RE|TEIE
+    try std.testing.expectEqual(@as(usize, 1), irqs.len);
+    try std.testing.expectEqual(@as(u16, 0x181), irqs.events[0]);
+
+    unit.write(0, sci.ofs.tdr, 1, 'A');
+    try std.testing.expectEqual(@as(u4, 0), capture.last_ch);
+    try std.testing.expectEqual(@as(usize, 3), irqs.len);
+    try std.testing.expectEqual(@as(u16, 0x181), irqs.events[1]);
+    try std.testing.expectEqual(@as(u16, 0x182), irqs.events[2]);
+
+    // RX on SCI0 raises sci0_rxi; RX on SCI9 raises sci9_rxi.
+    try std.testing.expect(unit.pushRx(0, 'X'));
+    try std.testing.expectEqual(@as(u16, 0x180), irqs.events[3]);
+
+    unit.write(1, sci.ofs.scr, 1, 0xFC);
+    unit.write(1, 0x0E, 2, 0x0042); // 16-bit TDRHL transmit
+    try std.testing.expect(unit.pushRx(1, 'Y'));
+    try std.testing.expectEqual(@as(u16, 0x1B7), irqs.events[4]);
+    try std.testing.expectEqual(@as(u16, 0x1B7), irqs.events[5]);
+    try std.testing.expectEqual(@as(u16, 0x1B8), irqs.events[6]);
+    try std.testing.expectEqual(@as(u16, 0x1B6), irqs.events[7]);
+    try std.testing.expectEqualStrings("AB", capture.buf[0..capture.len]);
+}
+
+test "ra4t1 sci handles RX disabled rejection, ORER overrun, SSR W0C clear, and FIFO mode SSR" {
+    var unit = sci.Sci.init();
+    // Receiver disabled rejects incoming bytes.
+    try std.testing.expect(!unit.pushRx(0, 0x55));
+    try std.testing.expectEqual(@as(u64, 0), unit.channels[0].rx_count);
+
+    // First byte sets RDRF; second byte before clear sets ORER overrun flag.
+    unit.write(0, sci.ofs.scr, 1, 0x10); // RE only
+    try std.testing.expect(unit.pushRx(0, 0x11));
+    try std.testing.expectEqual(@as(u32, 0xC4), unit.read(0, 0x04, 1));
+    try std.testing.expect(unit.pushRx(0, 0x22));
+    try std.testing.expectEqual(@as(u32, 0xE4), unit.read(0, 0x04, 1));
+    try std.testing.expectEqual(@as(u32, 0x0022), unit.read(0, 0x10, 2)); // RDRHL
+
+    // Writing 0 to RDRF/ORER clears them while keeping TDRE/TEND bits set.
+    unit.write(0, 0x04, 1, 0x00);
+    try std.testing.expectEqual(@as(u32, 0x84), unit.read(0, 0x04, 1));
+
+    // Enabling FIFO via 16-bit or 8-bit FCR self-clears TFRST (bit 2) and exposes FIFO SSR layout.
+    unit.write(0, sci.ofs.fcr, 2, 0xF805);
+    try std.testing.expectEqual(@as(u32, 0xF801), unit.read(0, sci.ofs.fcr, 2));
+    try std.testing.expectEqual(@as(u32, 0x88), unit.read(0, 0x04, 1));
+    unit.write(0, sci.ofs.fcr, 1, 0x05);
+    try std.testing.expectEqual(@as(u32, 0xF801), unit.read(0, sci.ofs.fcr, 2));
+}
+
+test "ra4t1 sci stores SCMR forced bits and secondary configuration registers accurately" {
+    var unit = sci.Sci.init();
+    // SCMR forces reserved bits 0x62 high; TDR with TE=0 stores tdr without transmitting.
+    unit.write(0, 0x06, 1, 0x10);
+    try std.testing.expectEqual(@as(u32, 0x72), unit.read(0, 0x06, 1));
+    unit.write(0, sci.ofs.tdr, 1, 0x7A);
+    try std.testing.expectEqual(@as(u32, 0x7A), unit.read(0, sci.ofs.tdr, 1));
+    try std.testing.expectEqual(@as(u32, 0xFF7A), unit.read(0, 0x0E, 2));
+    try std.testing.expectEqual(@as(u64, 0), unit.channels[0].tx_count);
+
+    // Secondary registers retain writes and unmapped offsets return 0.
+    unit.write(0, 0x07, 1, 0x15);
+    unit.write(0, 0x08, 1, 0x03);
+    unit.write(0, 0x09, 1, 0x04);
+    unit.write(0, 0x0A, 1, 0x05);
+    unit.write(0, 0x0B, 1, 0x06);
+    unit.write(0, 0x0D, 1, 0x07);
+    unit.write(0, 0x1C, 1, 0x08);
+    unit.write(0, 0x1D, 1, 0x09);
+    unit.write(0, 0x20, 1, 0x0A);
+    try std.testing.expectEqual(@as(u32, 0x15), unit.read(0, 0x07, 1));
+    try std.testing.expectEqual(@as(u32, 0x03), unit.read(0, 0x08, 1));
+    try std.testing.expectEqual(@as(u32, 0x04), unit.read(0, 0x09, 1));
+    try std.testing.expectEqual(@as(u32, 0x05), unit.read(0, 0x0A, 1));
+    try std.testing.expectEqual(@as(u32, 0x06), unit.read(0, 0x0B, 1));
+    try std.testing.expectEqual(@as(u32, 0x07), unit.read(0, 0x0D, 1));
+    try std.testing.expectEqual(@as(u32, 0x08), unit.read(0, 0x1C, 1));
+    try std.testing.expectEqual(@as(u32, 0x09), unit.read(0, 0x1D, 1));
+    try std.testing.expectEqual(@as(u32, 0x0A), unit.read(0, 0x20, 1));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(0, 0x50, 4));
 }
