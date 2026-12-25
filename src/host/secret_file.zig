@@ -57,7 +57,19 @@ pub fn readOwnerOnlyBytesInDir(
     const stat = try file.stat(io);
     if (stat.kind != .file) return error.InsecurePermissions;
     try verifyOwnerOnly(file.handle);
-    return dir.readFileAlloc(io, path, allocator, .limited(max_bytes));
+
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var offset: u64 = 0;
+    var chunk: [4096]u8 = undefined;
+    while (true) {
+        const n = try file.readPositional(io, &.{&chunk}, offset);
+        if (n == 0) break;
+        if (out.items.len + n > max_bytes) return error.StreamTooLong;
+        try out.appendSlice(allocator, chunk[0..n]);
+        offset += n;
+    }
+    return out.toOwnedSlice(allocator);
 }
 
 fn verifyOwnerOnly(handle: std.Io.File.Handle) Error!void {
@@ -184,4 +196,29 @@ test "readOwnerOnlyTokenInDir loads 0600 secret and rejects loose permissions or
             readOwnerOnlyTokenInDir(io, tmp.dir, std.testing.allocator, "empty.tok"),
         );
     }
+}
+
+test "readOwnerOnlyBytesInDir reads verified handle, rejects symlinks, and enforces max_bytes" {
+    if (builtin.os.tag == .windows) return;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    {
+        var f = try tmp.dir.createFile(io, "policy.json", .{ .permissions = .fromMode(0o600) });
+        defer f.close(io);
+        try f.writeStreamingAll(io, "{\"tokens\":[]}");
+    }
+    const bytes = try readOwnerOnlyBytesInDir(io, tmp.dir, std.testing.allocator, "policy.json", 64);
+    defer std.testing.allocator.free(bytes);
+    try std.testing.expectEqualStrings("{\"tokens\":[]}", bytes);
+
+    try std.testing.expectError(
+        error.StreamTooLong,
+        readOwnerOnlyBytesInDir(io, tmp.dir, std.testing.allocator, "policy.json", 4),
+    );
+
+    try tmp.dir.symLink(io, "policy.json", "policy.link", .{});
+    const link_res = readOwnerOnlyBytesInDir(io, tmp.dir, std.testing.allocator, "policy.link", 64);
+    try std.testing.expect(std.meta.isError(link_res));
 }

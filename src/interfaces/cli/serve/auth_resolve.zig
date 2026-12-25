@@ -1,16 +1,23 @@
-//! Bearer token resolution for `ra8_emulator serve` (RA8EMU-1503):
-//! prefers `--auth-token-file` (0600 / owner-only DACL), falls back to
-//! `RA8_AUTH_TOKEN`, and warns when secrets are passed via `--auth-token` argv.
+//! Bearer token, static `--auth-policy`, and file-backed `--audit-log` resolution
+//! for `ra8_emulator serve` (RA8EMU-1503, RA8EMU-1504).
 const builtin = @import("builtin");
 const std = @import("std");
 
 const host = @import("ra8_host");
+const rpc = @import("ra8_rpc");
 
 pub const ResolvedAuth = struct {
     token: ?[]const u8 = null,
     owned: ?[]u8 = null,
     allocator: ?std.mem.Allocator = null,
+    policy: ?rpc.auth_policy.PolicyFile = null,
     used_argv_token: bool = false,
+
+    pub fn hasAuth(self: *const ResolvedAuth) bool {
+        if (self.policy != null) return true;
+        if (self.token) |tok| return tok.len > 0;
+        return false;
+    }
 
     pub fn deinit(self: *ResolvedAuth) void {
         if (self.owned) |buf| {
@@ -19,7 +26,15 @@ pub const ResolvedAuth = struct {
         }
         self.owned = null;
         self.token = null;
+        self.policy = null;
     }
+};
+
+pub const ServeAuthInput = struct {
+    argv_token: ?[]const u8 = null,
+    token_file: ?[]const u8 = null,
+    policy_file: ?[]const u8 = null,
+    needs_auth: bool = false,
 };
 
 pub fn resolve(
@@ -42,6 +57,91 @@ pub fn resolve(
     }
     return .{};
 }
+
+/// Resolve bearer token or static `--auth-policy` and enforce non-loopback auth.
+pub fn resolveForServe(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    input: ServeAuthInput,
+) ?ResolvedAuth {
+    var out = resolveAny(allocator, io, env, input) catch |err| {
+        std.debug.print("serve: cannot load auth config: {s}\n", .{@errorName(err)});
+        return null;
+    };
+    if (out.used_argv_token) {
+        std.debug.print("serve: warn: --token leaks in argv; use --auth-token-file or RA8_AUTH_TOKEN\n", .{});
+    }
+    if (input.needs_auth and !out.hasAuth()) {
+        std.debug.print(
+            "serve: non-loopback --listen needs --auth-policy, --auth-token-file, or RA8_AUTH_TOKEN\n",
+            .{},
+        );
+        out.deinit();
+        return null;
+    }
+    return out;
+}
+
+fn resolveAny(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    input: ServeAuthInput,
+) !ResolvedAuth {
+    if (input.policy_file) |path| {
+        if (input.argv_token != null or input.token_file != null) return error.ConflictingAuthOptions;
+        const policy = try rpc.auth_policy.PolicyFile.loadFile(io, allocator, path);
+        if (policy.count == 0) return error.EmptyAuthPolicy;
+        return .{ .policy = policy };
+    }
+    return resolve(allocator, io, env, input.argv_token, input.token_file);
+}
+
+/// File-backed SHA-256 hash-chained JSONL audit log attached to `served.Context`.
+pub const FileAudit = struct {
+    io: std.Io,
+    file: ?std.Io.File = null,
+    log: rpc.audit.Log = .{},
+
+    pub fn open(io: std.Io, path: ?[]const u8, strict: bool) !FileAudit {
+        var self: FileAudit = .{ .io = io, .log = .{ .strict = strict } };
+        if (path) |p| {
+            self.file = try std.Io.Dir.cwd().createFile(io, p, .{ .truncate = false });
+        }
+        return self;
+    }
+
+    pub fn openOrLog(io: std.Io, path: ?[]const u8, strict: bool) ?FileAudit {
+        return open(io, path, strict) catch |err| {
+            std.debug.print("serve: cannot open audit log: {s}\n", .{@errorName(err)});
+            return null;
+        };
+    }
+
+    pub fn attach(self: *FileAudit, ctx: *rpc.session.server.Context) void {
+        if (self.file != null) {
+            self.log.sink = .{ .context = self, .writeFn = writeLine };
+        }
+        if (self.file != null or self.log.strict) {
+            ctx.audit_log = &self.log;
+        }
+    }
+
+    pub fn close(self: *FileAudit) void {
+        if (self.file) |*f| {
+            f.close(self.io);
+            self.file = null;
+        }
+    }
+
+    fn writeLine(ctx: *anyopaque, line: []const u8) anyerror!void {
+        const self: *FileAudit = @ptrCast(@alignCast(ctx));
+        const f = self.file orelse return error.AuditSinkFailed;
+        const stat = try f.stat(self.io);
+        try f.writePositionalAll(self.io, line, stat.size);
+    }
+};
 
 test "auth_resolve resolves RA8_AUTH_TOKEN env var and marks argv token deprecated" {
     var env = std.process.Environ.Map.init(std.testing.allocator);
@@ -92,4 +192,36 @@ test "auth_resolve loads 0600 --auth-token-file and rejects loose file permissio
         error.InsecurePermissions,
         resolve(std.testing.allocator, io, &env, null, bad_path),
     );
+}
+
+test "FileAudit attaches file-backed strict audit log to served.Context and verifies chain" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir_path);
+    const log_path = try std.fs.path.join(std.testing.allocator, &.{ dir_path, "audit.jsonl" });
+    defer std.testing.allocator.free(log_path);
+
+    var fa = try FileAudit.open(io, log_path, true);
+    defer fa.close();
+    var scratch: [32]u8 = undefined;
+    var ctx: rpc.session.server.Context = .{ .scratch = &scratch };
+    fa.attach(&ctx);
+    try std.testing.expect(ctx.audit_log != null);
+    try std.testing.expect(ctx.audit_log.?.strict);
+    try ctx.audit_log.?.record(.{
+        .ts_ns = 42,
+        .principal = "ci",
+        .kind = .ci_runner,
+        .event = .rpc_ok,
+        .method = 0x0106,
+        .outcome = "ok",
+        .args_bytes = "r0=1",
+    });
+    fa.close();
+
+    const disk = try tmp.dir.readFileAlloc(io, "audit.jsonl", std.testing.allocator, .limited(4096));
+    defer std.testing.allocator.free(disk);
+    try std.testing.expectEqual(@as(usize, 1), try rpc.audit.verifyChain(disk));
 }

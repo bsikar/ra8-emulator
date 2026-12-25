@@ -383,10 +383,15 @@ pub const Connection = struct {
 };
 
 fn isPartialHttpPrefix(available: []const u8) bool {
-    const get_prefix = "GET ";
-    const ticket_prefix = "POST /auth/ws-ticket";
-    if (available.len < get_prefix.len and std.mem.startsWith(u8, get_prefix, available)) return true;
-    return available.len < ticket_prefix.len and std.mem.startsWith(u8, ticket_prefix, available);
+    const prefixes = [_][]const u8{
+        "GET ",
+        "GET /.well-known/oauth-protected-resource ",
+        "POST /auth/ws-ticket",
+    };
+    for (prefixes) |prefix| {
+        if (available.len < prefix.len and std.mem.startsWith(u8, prefix, available)) return true;
+    }
+    return false;
 }
 
 test "ws_transport auto-detects raw TCP client and passes greeting with zero loss" {
@@ -775,6 +780,29 @@ test "ws_transport serves RFC 9728 /.well-known/oauth-protected-resource metadat
     peers[0].oauth_issuer = "https://auth.example.com";
     const req = "GET /.well-known/oauth-protected-resource HTTP/1.1\r\nHost: 127.0.0.1:4567\r\n\r\n";
     try sock_ready.sendAll(test_io, peers[1].stream.socket.handle, req, 1000);
+    try std.testing.expect((try sock_ready.wait(test_io, peers[0].stream.socket.handle, 1000)).any());
+    try std.testing.expectError(error.LinkDown, peers[0].pollDetect());
+    try std.testing.expect(peers[0].ticket_issued);
+    var resp_buf: [768]u8 = undefined;
+    const resp = try readHttpReply(&peers[1], &resp_buf);
+    try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 200 OK\r\n"));
+    try std.testing.expect(std.mem.indexOf(u8, resp, "\"ra8:emu.speculative\"") != null);
+}
+
+test "ws_transport handles split-packet GET /.well-known/oauth-protected-resource" {
+    var peers = try testPair();
+    defer for (&peers) |*peer| {
+        peer.close();
+    };
+    peers[0].oauth_resource = "https://mcp.example.com";
+    peers[0].oauth_issuer = "https://auth.example.com";
+    try sock_ready.sendAll(test_io, peers[1].stream.socket.handle, "GET /.well", 1000);
+    try std.testing.expect((try sock_ready.wait(test_io, peers[0].stream.socket.handle, 1000)).any());
+    try std.testing.expectEqual(false, try peers[0].pollDetect());
+    try std.testing.expectEqual(State.detect, peers[0].state);
+
+    const rest = "-known/oauth-protected-resource HTTP/1.1\r\nHost: 127.0.0.1:4567\r\n\r\n";
+    try sock_ready.sendAll(test_io, peers[1].stream.socket.handle, rest, 1000);
     try std.testing.expect((try sock_ready.wait(test_io, peers[0].stream.socket.handle, 1000)).any());
     try std.testing.expectError(error.LinkDown, peers[0].pollDetect());
     try std.testing.expect(peers[0].ticket_issued);

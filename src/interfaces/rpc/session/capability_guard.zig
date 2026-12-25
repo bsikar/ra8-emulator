@@ -190,34 +190,50 @@ fn wrapHandler(comptime method_id: u16, comptime handler: anytype) @TypeOf(handl
                 return .{ .err = @fromBackingInt(deny_code) };
             }
             const out = handler(context, args);
-            afterDispatch(context, method_id, policy, out == .ok);
+            if (!afterDispatch(context, method_id, policy, out == .ok, args)) {
+                return .{ .err = @fromBackingInt(proto.app_codes.err_forbidden) };
+            }
             return out;
         }
     }.call;
 }
 
 fn checkAccess(context: *handlers.Context, comptime id: u16, comptime policy: RoutePolicy, args: anytype) ?u16 {
-    if (context.read_only and !comptime isReadOnlyMethod(id)) {
-        emitAudit(context, id, .rpc_denied, "read_only");
-        return proto.app_codes.err_read_only;
-    }
-    if (!context.principal.effectiveCaps().contains(policy.required)) {
-        emitAudit(context, id, .rpc_denied, "forbidden");
-        return proto.app_codes.err_forbidden;
-    }
-    if (context.expected_epoch) |want| {
-        if (context.session) |sess| {
-            if (sess.state_epoch != want) return proto.app_codes.err_epoch_mismatch;
-        }
-    }
+    if (checkPolicyAndCaps(context, id, policy, args)) |deny_code| return deny_code;
+    if (checkEpochMismatch(context)) return proto.app_codes.err_epoch_mismatch;
     if (!checkQuotas(context, id, args)) {
-        emitAudit(context, id, .quota_exceeded, "quota_exceeded");
+        _ = emitAudit(context, id, .quota_exceeded, "quota_exceeded", args);
         return proto.app_codes.err_quota_exceeded;
     }
-    if (policy.needs_live_lease) {
-        if (!checkLiveLease(context, id)) return proto.app_codes.err_lease_required;
+    if (policy.needs_live_lease and !checkLiveLease(context, id, args)) {
+        return proto.app_codes.err_lease_required;
+    }
+    if (policy.audit_level != .none and isStrictAudit(context)) {
+        if (!emitAudit(context, id, .rpc_ok, "strict_allow", args)) return proto.app_codes.err_forbidden;
     }
     return null;
+}
+
+fn checkPolicyAndCaps(context: *handlers.Context, comptime id: u16, comptime policy: RoutePolicy, args: anytype) ?u16 {
+    if (context.read_only and !comptime isReadOnlyMethod(id)) {
+        _ = emitAudit(context, id, .rpc_denied, "read_only", args);
+        return proto.app_codes.err_read_only;
+    }
+    if (context.principal.on_shadow and !policy.allowed_on_shadow) {
+        _ = emitAudit(context, id, .rpc_denied, "shadow_forbidden", args);
+        return proto.app_codes.err_forbidden;
+    }
+    if (!context.principal.effectiveCaps().contains(policy.required)) {
+        _ = emitAudit(context, id, .rpc_denied, "forbidden", args);
+        return proto.app_codes.err_forbidden;
+    }
+    return null;
+}
+
+fn checkEpochMismatch(context: *const handlers.Context) bool {
+    const want = context.expected_epoch orelse return false;
+    const sess = context.session orelse return false;
+    return sess.state_epoch != want;
 }
 
 fn checkQuotas(context: *handlers.Context, comptime id: u16, args: anytype) bool {
@@ -253,32 +269,45 @@ fn checkReadBoundQuota(context: *handlers.Context, comptime id: u16, args: anyty
     }
     return true;
 }
-fn checkLiveLease(context: *handlers.Context, comptime id: u16) bool {
+fn checkLiveLease(context: *handlers.Context, comptime id: u16, args: anytype) bool {
     const mgr = context.lease_manager orelse return true;
     if (context.principal.bypassesLiveLease()) return true;
     const now: i96 = @intCast(nowNs(context));
     if (context.principal.effectiveCaps().lease_preempt) {
         if (mgr.preemptForHuman(context.principal.id, now)) {
-            emitAudit(context, id, .lease_preempt, "preempted");
+            _ = emitAudit(context, id, .lease_preempt, "preempted", args);
         }
         return true;
     }
     if (mgr.holdsLease(context.principal.id, now)) return true;
-    emitAudit(context, id, .rpc_denied, "lease_required");
+    _ = emitAudit(context, id, .rpc_denied, "lease_required", args);
     return false;
 }
 
-fn afterDispatch(context: *handlers.Context, comptime id: u16, comptime policy: RoutePolicy, ok: bool) void {
+fn afterDispatch(
+    context: *handlers.Context,
+    comptime id: u16,
+    comptime policy: RoutePolicy,
+    ok: bool,
+    args: anytype,
+) bool {
     if (ok and policy.needs_live_lease) {
         if (context.session) |sess| _ = sess.bumpEpoch();
     }
-    if (policy.audit_level != .none) {
-        emitAudit(context, id, if (ok) .rpc_ok else .rpc_denied, if (ok) "ok" else "err");
-    }
+    if (policy.audit_level == .none) return true;
+    if (ok and isStrictAudit(context)) return true;
+    return emitAudit(context, id, if (ok) .rpc_ok else .rpc_denied, if (ok) "ok" else "err", args);
 }
 
-fn emitAudit(context: *handlers.Context, id: u16, event: audit.EventKind, outcome: []const u8) void {
-    const log = context.audit_log orelse return;
+fn isStrictAudit(context: *const handlers.Context) bool {
+    const log = context.audit_log orelse return false;
+    return log.strict;
+}
+
+fn emitAudit(context: *handlers.Context, id: u16, event: audit.EventKind, outcome: []const u8, args: anytype) bool {
+    const log = context.audit_log orelse return true;
+    var args_buf: [128]u8 = undefined;
+    const args_bytes = encodeArgsDigest(args, &args_buf);
     log.record(.{
         .ts_ns = nowNs(context),
         .principal = context.principal.id,
@@ -286,9 +315,43 @@ fn emitAudit(context: *handlers.Context, id: u16, event: audit.EventKind, outcom
         .event = event,
         .method = id,
         .outcome = outcome,
+        .args_bytes = args_bytes,
     }) catch |err| {
+        if (log.strict) return false;
         std.log.warn("audit: record failed for 0x{x:0>4}: {s}", .{ id, @errorName(err) });
     };
+    return true;
+}
+
+fn encodeArgsDigest(args: anytype, out: *[128]u8) []const u8 {
+    var pos: usize = 0;
+    appendArgValue(args, out, &pos);
+    return out[0..pos];
+}
+
+fn appendArgValue(val: anytype, out: []u8, pos: *usize) void {
+    const T = @TypeOf(val);
+    switch (@typeInfo(T)) {
+        .@"struct" => |info| {
+            inline for (info.field_names) |name| {
+                appendArgValue(@field(val, name), out, pos);
+            }
+        },
+        .optional => if (val) |inner| appendArgValue(inner, out, pos) else appendBytes(out, pos, "\x00"),
+        .pointer => |p| if (p.size == .slice and p.child == u8) appendBytes(out, pos, val),
+        .int => appendBytes(out, pos, std.mem.asBytes(&val)),
+        .@"enum" => appendBytes(out, pos, @tagName(val)),
+        .bool => appendBytes(out, pos, if (val) "\x01" else "\x00"),
+        else => appendBytes(out, pos, @typeName(T)),
+    }
+}
+
+fn appendBytes(out: []u8, pos: *usize, bytes: []const u8) void {
+    const avail = out.len - pos.*;
+    const n = @min(avail, bytes.len);
+    if (n == 0) return;
+    @memcpy(out[pos.*..][0..n], bytes[0..n]);
+    pos.* += n;
 }
 
 fn nowNs(context: *const handlers.Context) u64 {
@@ -317,4 +380,83 @@ test "capability_guard denies workspace, artifacts, targets, and shell to MCP pr
     try std.testing.expect(isReadOnlyMethod(0x01ab));
     try std.testing.expect(isReadOnlyMethod(0x01ad));
     try std.testing.expect(!isReadOnlyMethod(0x01ac));
+}
+
+test "capability_guard enforces allowed_on_shadow, strict audit fail-closed, and non-empty args_sha256" {
+    const FailingSink = struct {
+        fn write(_: *anyopaque, _: []const u8) anyerror!void {
+            return error.DiskFull;
+        }
+    };
+    const Spy = struct {
+        var called: bool = false;
+        fn writeReg(_: *handlers.Context, _: proto.WriteRegister) handlers.Ack {
+            called = true;
+            return .{ .ok = .{ .accepted = 1 } };
+        }
+        fn snap(_: *handlers.Context, _: proto.StatePath) handlers.Ack {
+            called = true;
+            return .{ .ok = .{ .accepted = 1 } };
+        }
+    };
+    const wrapped = wrapAll(.{
+        .{ @backingInt(proto.Method.write_register), Spy.writeReg },
+        .{ 0x0118, Spy.snap },
+    });
+
+    var scratch: [64]u8 = undefined;
+    var dummy_byte: u8 = 0;
+    var strict_log: audit.Log = .{
+        .strict = true,
+        .sink = .{ .context = &dummy_byte, .writeFn = FailingSink.write },
+    };
+    var shadow_ctx: handlers.Context = .{
+        .scratch = &scratch,
+        .principal = .{
+            .id = "shadow-1",
+            .kind = .human_workbench,
+            .caps = caps.presets.human_workbench,
+            .on_shadow = true,
+        },
+    };
+    Spy.called = false;
+    const shadow_res = wrapped[1][1](&shadow_ctx, .{ .path = "a.snap" });
+    try std.testing.expectEqual(proto.app_codes.err_forbidden, @backingInt(shadow_res.err));
+    try std.testing.expect(!Spy.called);
+
+    var strict_ctx: handlers.Context = .{
+        .scratch = &scratch,
+        .principal = .{
+            .id = "human-1",
+            .kind = .human_workbench,
+            .caps = caps.presets.human_workbench,
+        },
+        .audit_log = &strict_log,
+    };
+    Spy.called = false;
+    const strict_res = wrapped[0][1](&strict_ctx, .{ .core = .cpu0, .register = .r0, .value = 42 });
+    try std.testing.expectEqual(proto.app_codes.err_forbidden, @backingInt(strict_res.err));
+    try std.testing.expect(!Spy.called);
+
+    var ok_log: audit.Log = .{};
+    var ok_ctx: handlers.Context = .{
+        .scratch = &scratch,
+        .principal = .{
+            .id = "human-1",
+            .kind = .human_workbench,
+            .caps = caps.presets.human_workbench,
+        },
+        .audit_log = &ok_log,
+    };
+    const r1 = wrapped[0][1](&ok_ctx, .{ .core = .cpu0, .register = .r0, .value = 1 });
+    const r2 = wrapped[0][1](&ok_ctx, .{ .core = .cpu0, .register = .r0, .value = 2 });
+    try std.testing.expect(r1 == .ok and r2 == .ok);
+    const empty_sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const line1 = ok_log.ring[0].slice();
+    const line2 = ok_log.ring[1].slice();
+    try std.testing.expect(std.mem.indexOf(u8, line1, empty_sha) == null);
+    const marker = "\"args_sha256\":\"";
+    const p1 = std.mem.indexOf(u8, line1, marker).? + marker.len;
+    const p2 = std.mem.indexOf(u8, line2, marker).? + marker.len;
+    try std.testing.expect(!std.mem.eql(u8, line1[p1..][0..64], line2[p2..][0..64]));
 }
