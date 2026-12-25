@@ -5,6 +5,8 @@
 //! is protocol decisions: sd_card.zig decides what to answer, this holds the
 //! answer and hands it over one byte per exchange, which is the only rate the
 //! wire has.
+const std = @import("std");
+
 const image = @import("image.zig");
 const sd_crc = @import("crc.zig");
 
@@ -47,8 +49,9 @@ pub const Reply = struct {
         return self.pos < self.len;
     }
 
-    /// The next byte of the reply. Only call it with one pending.
+    /// The next byte of the reply, or idle when nothing is pending.
     pub fn next(self: *Reply) u8 {
+        if (!self.pending()) return token.idle;
         const byte = self.buf[self.pos];
         self.pos += 1;
         return byte;
@@ -87,19 +90,56 @@ pub const Reply = struct {
 
     /// R1, the data token, the payload, and the CRC16 behind it.
     pub fn block(self: *Reply, payload: []const u8) void {
+        const take = @min(payload.len, capacity - 4);
+        const slice = payload[0..take];
         self.buf[0] = r1.ready;
         self.buf[1] = token.data;
-        @memcpy(self.buf[2 .. 2 + payload.len], payload);
-        const sum = sd_crc.crc16(payload);
-        self.buf[2 + payload.len] = @intCast(sum >> 8);
-        self.buf[3 + payload.len] = @intCast(sum & 0xFF);
-        self.len = payload.len + 4;
+        @memcpy(self.buf[2 .. 2 + take], slice);
+        const sum = sd_crc.crc16(slice);
+        self.buf[2 + take] = @intCast(sum >> 8);
+        self.buf[3 + take] = @intCast(sum & 0xFF);
+        self.len = take + 4;
         self.pos = 0;
     }
 
     /// Start the drain at the data token instead of R1: a block mid-stream
     /// carries no status byte.
     pub fn skipStatus(self: *Reply) void {
-        self.pos = 1;
+        self.pos = @min(@as(usize, 1), self.len);
     }
 };
+
+test "next returns idle when no reply bytes are pending" {
+    var reply = Reply{};
+    try std.testing.expect(!reply.pending());
+    try std.testing.expectEqual(token.idle, reply.next());
+    reply.one(r1.ready);
+    try std.testing.expectEqual(r1.ready, reply.next());
+    try std.testing.expectEqual(token.idle, reply.next());
+}
+
+test "block stages R1, data token, payload, and CRC16 and clamps oversize inputs" {
+    var reply = Reply{};
+    const oversize = @as([image.geometry.block_bytes + 8]u8, @splat(0xA5));
+    reply.block(&oversize);
+    try std.testing.expectEqual(capacity, reply.len);
+    try std.testing.expectEqual(r1.ready, reply.next());
+    try std.testing.expectEqual(token.data, reply.next());
+    var out: [image.geometry.block_bytes]u8 = undefined;
+    for (&out) |*b| {
+        b.* = reply.next();
+    }
+    const expected_crc = sd_crc.crc16(&out);
+    const got_crc = (@as(u16, reply.next()) << 8) | reply.next();
+    try std.testing.expectEqual(expected_crc, got_crc);
+    try std.testing.expect(!reply.pending());
+}
+
+test "skipStatus stays bounded on empty replies and skips R1 on block replies" {
+    var reply = Reply{};
+    reply.skipStatus();
+    try std.testing.expectEqual(@as(usize, 0), reply.pos);
+    reply.block(&[_]u8{ 0x12, 0x34 });
+    reply.skipStatus();
+    try std.testing.expectEqual(token.data, reply.next());
+}

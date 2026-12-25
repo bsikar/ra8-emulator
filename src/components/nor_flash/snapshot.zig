@@ -81,7 +81,9 @@ pub fn read(cursor: *fields.Cursor) fields.Error!Staged {
 pub fn install(live: *Flash, built: Flash) void {
     if (live.obs) |o| o.barrier(.{ .component = .{ .owner = live, .what = .install } });
     const obs = live.obs;
-    if (built.inverted.len == 0 and live.inverted.len == built.capacity) {
+    const reuse_backing = built.inverted.len == 0 and built.capacity != 0 and
+        live.capacity == built.capacity and live.inverted.len == built.capacity;
+    if (reuse_backing) {
         live.clearDirtySectors();
         if (live.dirty.len != 0) live.allocator.free(live.dirty);
         live.dirty = built.dirty;
@@ -172,4 +174,13 @@ test "a sector past this part does not fit, and one past any part is refused" {
     std.mem.writeInt(u32, bytes[at..][0..4], 0x1_0000, .little);
     cursor = .{ .bytes = bytes };
     try std.testing.expectError(error.BadValue, read(&cursor));
+}
+
+test "install updates capacity even when both live and built have unallocated backing" {
+    var live = flash.Flash.init(std.testing.allocator);
+    defer live.deinit();
+    var empty = flash.Flash.init(std.testing.allocator);
+    empty.capacity = 0;
+    install(&live, empty);
+    try std.testing.expectEqual(@as(u32, 0), live.capacity);
 }

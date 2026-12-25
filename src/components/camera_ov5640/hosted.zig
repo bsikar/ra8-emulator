@@ -73,11 +73,13 @@ pub fn Hosted(comptime Input: type) type {
         fn preview(context: *anyopaque) ?frame_source.Preview {
             const self: *Self = @ptrCast(@alignCast(context));
             const pic = self.input.picture(0);
-            if (pic.width == 0 or pic.height == 0 or pic.pixels.len == 0) return null;
+            const pixels = std.math.mul(usize, pic.width, pic.height) catch return null;
+            const needed = std.math.mul(usize, pixels, 3) catch return null;
+            if (needed == 0 or pic.pixels.len < needed) return null;
             return .{
                 .width = pic.width,
                 .height = pic.height,
-                .pixels = pic.pixels,
+                .pixels = pic.pixels[0..needed],
             };
         }
 
@@ -159,4 +161,26 @@ test "each capture asks for the picture at its time, and closing closes the inpu
     try std.testing.expectEqual(@as(?u64, 1234), fake.asked);
     source.close();
     try std.testing.expect(fake.closed);
+}
+
+test "preview rejects truncated or overflowing RGB888 frames" {
+    const Trunc = struct {
+        width: u32,
+        height: u32,
+        pixels: []const u8,
+        pub fn picture(self: *@This(), _: u64) convert.Frame {
+            return .{ .width = self.width, .height = self.height, .pixels = self.pixels };
+        }
+        pub fn close(_: *@This()) void {}
+    };
+    var format_control: u8 = 0x30;
+    var short_in: Trunc = .{ .width = 4, .height = 4, .pixels = &.{ 1, 2, 3 } };
+    const s1 = try Hosted(Trunc).open(std.testing.allocator, &short_in, &format_control, "t", "t:0");
+    defer s1.close();
+    try std.testing.expect(s1.preview() == null);
+
+    var huge_in: Trunc = .{ .width = std.math.maxInt(u32), .height = std.math.maxInt(u32), .pixels = &.{ 1, 2, 3 } };
+    const s2 = try Hosted(Trunc).open(std.testing.allocator, &huge_in, &format_control, "t", "t:1");
+    defer s2.close();
+    try std.testing.expect(s2.preview() == null);
 }

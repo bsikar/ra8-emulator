@@ -69,11 +69,11 @@ pub const Link = struct {
             };
             self.tx_seq +%= 1;
             frame.setSeq(&self.tx, self.tx_seq);
-            self.boots_sent += 1;
+            self.boots_sent +|= 1;
             return;
         }
         if (self.queue.pop(&self.tx)) {
-            self.replies_sent += 1;
+            self.replies_sent +|= 1;
             return;
         }
         frame.filler(&self.tx);
@@ -95,6 +95,7 @@ pub const Link = struct {
     }
 
     fn pushSerial(self: *Link, out: *[frame.frame_size]u8) void {
+        if (self.queue.len >= self.queue.slots.len) return;
         self.tx_seq +%= 1;
         frame.setSeq(out, self.tx_seq);
         _ = self.queue.push(out);
@@ -225,4 +226,17 @@ test "caps frame over SCI2 brings back Event_ESPInit with a valid checksum" {
     try std.testing.expectEqualSlices(u8, "RPCEvt", reply.payload[3..9]);
     try std.testing.expectEqualSlices(u8, &.{ 0x08, 0x03, 0x10, 0x81, 0x06, 0x8A, 0x30, 0x00 }, reply.payload[12..]);
     try std.testing.expect(!pins.pinLevel(hosted.data_ready_port, hosted.data_ready_pin));
+}
+
+test "pushSerial does not advance tx_seq when the transmit queue is full" {
+    var link: Link = .{};
+    var item: [frame.frame_size]u8 = undefined;
+    try frame.build(&item, .{ .interface = .serial, .if_num = 0 }, "x");
+    var i: usize = 0;
+    while (i < link.queue.slots.len) : (i += 1) {
+        link.pushSerial(&item);
+    }
+    const seq_before = link.tx_seq;
+    link.pushSerial(&item);
+    try std.testing.expectEqual(seq_before, link.tx_seq);
 }

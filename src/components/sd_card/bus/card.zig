@@ -92,8 +92,9 @@ pub const Card = struct {
     /// state it exactly. Zero blocks stay sparse. Refused on a card that
     /// already holds data.
     pub fn loadBytes(self: *Card, bytes: []const u8) LoadError!void {
+        const previous = self.img.capacity_blocks;
         self.img.loadBytes(bytes) catch |err| {
-            if (err == error.OutOfMemory) self.img.capacity_blocks = geometry.capacity_blocks;
+            if (err == error.OutOfMemory) self.img.capacity_blocks = previous;
             return err;
         };
     }
@@ -113,14 +114,14 @@ pub const Card = struct {
     pub fn read(self: *Card, lba: u32, out: *Block) bool {
         @memset(out, 0);
         if (self.img.read(lba, out)) return true;
-        self.past_end += 1;
+        self.past_end +|= 1;
         return false;
     }
 
     /// One block into the card, held from here on.
     pub fn write(self: *Card, lba: u32, data: *const Block) bool {
         if (!self.holds(lba)) {
-            self.past_end += 1;
+            self.past_end +|= 1;
             return false;
         }
         return self.img.write(lba, data);
@@ -153,6 +154,7 @@ pub const Card = struct {
     /// CMD7 with this card's RCA selects it; with any other address it
     /// deselects, which is how a multi-card bus works.
     pub fn select(self: *Card, rca: u16) void {
+        if (self.state != .stby and self.state != .tran) return;
         const mine: u16 = @intCast(response.rca_value >> 16);
         self.state = if (rca == mine) .tran else .stby;
     }
@@ -283,4 +285,27 @@ test "the CSD encodes this card's capacity" {
     try std.testing.expectEqual((c_size >> 16) & 0x3F, words[2]);
     try std.testing.expectEqual((c_size & 0xFFFF) << 16, words[1]);
     try std.testing.expectEqual(@as(u32, 0), words[0]);
+}
+
+test "CMD7 before identification does not jump straight to transfer" {
+    var unit_card = unit();
+    defer unit_card.deinit();
+    unit_card.select(@intCast(response.rca_value >> 16));
+    try std.testing.expectEqual(State.idle, unit_card.state);
+    unit_card.powerUp();
+    unit_card.select(@intCast(response.rca_value >> 16));
+    try std.testing.expectEqual(State.ready, unit_card.state);
+    try std.testing.expect(!unit_card.canTransfer());
+}
+
+test "loadBytes preserves custom capacity on out-of-memory" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    var unit_card = Card.init(failing.allocator());
+    defer unit_card.deinit();
+    unit_card.img.capacity_blocks = 2048;
+    const raw = try std.testing.allocator.alloc(u8, geometry.csize_unit * geometry.block_bytes);
+    defer std.testing.allocator.free(raw);
+    @memset(raw, 0x55);
+    try std.testing.expectError(error.OutOfMemory, unit_card.loadBytes(raw));
+    try std.testing.expectEqual(@as(u32, 2048), unit_card.capacity());
 }

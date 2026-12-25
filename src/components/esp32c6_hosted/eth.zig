@@ -186,13 +186,16 @@ fn transportChecksum(src: [4]u8, dst: [4]u8, protocol: u8, bytes: []const u8) u1
 
 /// Adds `bytes` as big-endian 16-bit words to a one's-complement sum.
 pub fn sum(start: u32, bytes: []const u8) u32 {
-    var acc = start;
+    var acc: u64 = start;
     var i: usize = 0;
     while (i + 1 < bytes.len) : (i += 2) {
         acc += be16(bytes[i..][0..2]);
     }
-    if (bytes.len % 2 == 1) acc += @as(u32, bytes[bytes.len - 1]) << 8;
-    return acc;
+    if (bytes.len % 2 == 1) acc += @as(u64, bytes[bytes.len - 1]) << 8;
+    while (acc >> 32 != 0) {
+        acc = (acc & 0xFFFF) + (acc >> 16);
+    }
+    return @truncate(acc);
 }
 
 /// Folds a one's-complement sum to 16 bits and inverts it.
@@ -308,4 +311,10 @@ test "a zero UDP checksum is accepted" {
     buf[eth_header + ip_header + 6] = 0;
     buf[eth_header + ip_header + 7] = 0;
     try std.testing.expectEqualSlices(u8, "hello", udp(buf[0..len]).?.data);
+}
+
+test "sum handles high starting accumulators without u32 overflow" {
+    const ones = [_]u8{ 0xFF, 0xFF, 0xFF, 0xFF };
+    const folded = fold(sum(std.math.maxInt(u32), &ones));
+    try std.testing.expectEqual(@as(u16, 0), folded);
 }

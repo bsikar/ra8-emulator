@@ -52,6 +52,7 @@ pub const Outcome = union(enum) {
 pub const Write = struct {
     phase: Phase = .idle,
     multi: bool = false,
+    overflowed: bool = false,
     /// The block this payload is for.
     block: u32 = 0,
     /// Payload bytes taken, then CRC bytes taken.
@@ -69,6 +70,7 @@ pub const Write = struct {
     pub fn begin(self: *Write, block: u32, multi: bool) void {
         self.phase = .token;
         self.multi = multi;
+        self.overflowed = false;
         self.block = block;
         self.count = 0;
         self.sent = 0;
@@ -86,7 +88,8 @@ pub const Write = struct {
     /// A card waiting for a token ignores anything that is not one, which is
     /// how the host's idle clocking between command and payload passes.
     fn takeToken(self: *Write, tx: u8) Outcome {
-        if (tx == host_token.data or tx == host_token.multi) {
+        const expected = if (self.multi) host_token.multi else host_token.data;
+        if (!self.overflowed and tx == expected) {
             self.phase = .data;
             self.count = 0;
             return .none;
@@ -94,6 +97,7 @@ pub const Write = struct {
         if (self.multi and tx == host_token.stop) {
             self.phase = .idle;
             self.multi = false;
+            self.overflowed = false;
             return .stopped;
         }
         return .none;
@@ -117,7 +121,11 @@ pub const Write = struct {
         const done = Commit{ .block = self.block, .crc_ok = self.sent == sd_crc.crc16(&self.buf) };
         self.count = 0;
         if (self.multi) {
-            self.block +%= 1;
+            if (std.math.add(u32, self.block, 1)) |next| {
+                self.block = next;
+            } else |_| {
+                self.overflowed = true;
+            }
             self.phase = .token;
         } else {
             self.phase = .idle;
@@ -210,4 +218,30 @@ test "idle clocking between the command and the payload is ignored" {
         try std.testing.expectEqual(Outcome.none, unit.feed(0xFF));
     }
     try std.testing.expectEqual(Phase.token, unit.phase);
+}
+
+test "single-block write ignores multi token and multi-block write ignores single token" {
+    var single = Write{};
+    single.begin(1, false);
+    try std.testing.expectEqual(Outcome.none, single.feed(host_token.multi));
+    try std.testing.expectEqual(Phase.token, single.phase);
+
+    var multi = Write{};
+    multi.begin(1, true);
+    try std.testing.expectEqual(Outcome.none, multi.feed(host_token.data));
+    try std.testing.expectEqual(Phase.token, multi.phase);
+}
+
+test "multi-block write at u32 max never wraps around to block zero" {
+    var unit = Write{};
+    unit.begin(std.math.maxInt(u32), true);
+    _ = unit.feed(host_token.multi);
+    const payload: [block_bytes]u8 = @splat(0x22);
+    const first = sendBlock(&unit, 0x22, sd_crc.crc16(&payload));
+    try std.testing.expectEqual(std.math.maxInt(u32), first.commit.block);
+    try std.testing.expect(unit.overflowed);
+    try std.testing.expectEqual(Outcome.none, unit.feed(host_token.multi));
+    try std.testing.expectEqual(Phase.token, unit.phase);
+    try std.testing.expectEqual(Outcome.stopped, unit.feed(host_token.stop));
+    try std.testing.expect(!unit.active());
 }

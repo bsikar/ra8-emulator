@@ -72,6 +72,7 @@ pub const Imu = struct {
     /// Where the pointer stands, and whether this transfer has named it.
     pointer: u8 = 0,
     pointed: bool = false,
+    rejected: bool = false,
     /// Bursts the controller drained, and config bytes that landed.
     reads: u32 = 0,
     writes: u32 = 0,
@@ -102,9 +103,11 @@ pub const Imu = struct {
     /// The pointer first, then payload. A pointer past the map is refused
     /// outright, so the bytes behind it land nowhere either.
     pub fn write(self: *Imu, byte: u8) void {
+        if (self.rejected) return;
         if (!self.pointed) {
             if (byte >= reg.count) {
-                self.bad_pointer += 1;
+                self.bad_pointer +|= 1;
+                self.rejected = true;
                 return;
             }
             self.pointer = byte;
@@ -115,15 +118,15 @@ pub const Imu = struct {
     }
 
     fn land(self: *Imu, byte: u8) void {
+        if (self.pointer >= reg.count) {
+            self.past_end +|= 1;
+            return;
+        }
         if (owned(self.pointer)) {
-            self.read_only += 1;
+            self.read_only +|= 1;
         } else {
             self.registers[self.pointer] = byte;
-            self.writes += 1;
-        }
-        if (@as(usize, self.pointer) + 1 >= reg.count) {
-            self.past_end += 1;
-            return;
+            self.writes +|= 1;
         }
         self.pointer += 1;
     }
@@ -137,14 +140,14 @@ pub const Imu = struct {
         while (served < into.len) : (served += 1) {
             const at = @as(usize, self.pointer) + served;
             if (at >= reg.count) {
-                self.past_end += 1;
+                self.past_end +|= 1;
                 break;
             }
             into[served] = self.value(@intCast(at));
         }
         if (served == 0) return 0;
         self.pointer = @intCast(@min(@as(usize, self.pointer) + served, reg.count - 1));
-        self.reads += 1;
+        self.reads +|= 1;
         return served;
     }
 
@@ -163,11 +166,11 @@ pub const Imu = struct {
     fn gated(self: *Imu) bool {
         const at = self.pointer;
         if (at >= output.gyro_first and at <= output.gyro_last and !self.gyroRunning()) {
-            self.unstarted += 1;
+            self.unstarted +|= 1;
             return true;
         }
         if (at >= output.accel_first and at <= output.accel_last and !self.accelRunning()) {
-            self.unstarted += 1;
+            self.unstarted +|= 1;
             return true;
         }
         return false;
@@ -176,6 +179,7 @@ pub const Imu = struct {
     /// The transfer ended, so the next one names its own register.
     pub fn stop(self: *Imu) void {
         self.pointed = false;
+        self.rejected = false;
     }
 
     pub fn device(self: *Imu) bus.Device {
@@ -360,4 +364,31 @@ test "the device seam answers at the part's address" {
     try std.testing.expectEqual(identity, buffer[0]);
     device.stop();
     try std.testing.expect(!imu.pointed);
+}
+
+test "in-range payload after bad pointer does not re-arm pointer until stop" {
+    var imu = Imu{};
+    imu.write(0x80);
+    imu.write(reg.ctrl1_xl);
+    imu.write(0x40);
+    try std.testing.expectEqual(@as(u32, 1), imu.bad_pointer);
+    try std.testing.expectEqual(@as(u32, 0), imu.writes);
+    try std.testing.expectEqual(@as(u8, 0), imu.registers[reg.ctrl1_xl]);
+    imu.stop();
+    imu.write(reg.ctrl1_xl);
+    imu.write(0x40);
+    try std.testing.expectEqual(@as(u8, 0x40), imu.registers[reg.ctrl1_xl]);
+}
+
+test "writing the last valid register succeeds cleanly and only an extra byte counts past_end" {
+    var imu = Imu{};
+    imu.write(reg.count - 1);
+    imu.write(0x33);
+    try std.testing.expectEqual(@as(u8, 0x33), imu.registers[reg.count - 1]);
+    try std.testing.expectEqual(@as(u32, 1), imu.writes);
+    try std.testing.expectEqual(@as(u32, 0), imu.past_end);
+    imu.write(0x44);
+    try std.testing.expectEqual(@as(u8, 0x33), imu.registers[reg.count - 1]);
+    try std.testing.expectEqual(@as(u32, 1), imu.writes);
+    try std.testing.expectEqual(@as(u32, 1), imu.past_end);
 }

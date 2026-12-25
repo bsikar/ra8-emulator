@@ -30,6 +30,7 @@ pub const Expander = struct {
     /// Where the pointer stands, and whether this transfer has set it yet.
     pointer: u8 = 0,
     pointed: bool = false,
+    rejected: bool = false,
     /// Register writes the controller landed.
     writes: u32 = 0,
     /// Pointer bytes naming a register the part does not have. dev took the
@@ -44,9 +45,14 @@ pub const Expander = struct {
     }
 
     pub fn write(self: *Expander, byte: u8) void {
+        if (self.rejected) {
+            self.dropped +|= 1;
+            return;
+        }
         if (!self.pointed) {
             if (byte >= file.count) {
-                self.bad_pointer += 1;
+                self.bad_pointer +|= 1;
+                self.rejected = true;
                 return;
             }
             self.pointer = byte;
@@ -55,7 +61,7 @@ pub const Expander = struct {
         }
         self.registers[self.pointer] = byte;
         self.pointer = @intCast((@as(usize, self.pointer) + 1) % file.count);
-        self.writes += 1;
+        self.writes +|= 1;
     }
 
     /// Serve from the pointer on, wrapping inside the file the way the part's
@@ -71,6 +77,7 @@ pub const Expander = struct {
 
     pub fn stop(self: *Expander) void {
         self.pointed = false;
+        self.rejected = false;
     }
 
     pub fn device(self: *Expander) bus.Device {
@@ -173,4 +180,20 @@ test "a stop ends the transfer so the next one names its own register" {
     expander.write(0x99);
     try std.testing.expectEqual(@as(u8, 0x77), expander.registers[0x02]);
     try std.testing.expectEqual(@as(u8, 0x99), expander.registers[0x08]);
+}
+
+test "in-range payload bytes after a refused pointer are dropped until stop" {
+    var expander = Expander{};
+    expander.write(0x25);
+    expander.write(0x03);
+    expander.write(0xAA);
+    try std.testing.expectEqual(@as(u32, 1), expander.bad_pointer);
+    try std.testing.expectEqual(@as(u32, 2), expander.dropped);
+    try std.testing.expectEqual(@as(u32, 0), expander.writes);
+    try std.testing.expectEqual(@as(u8, 0), expander.registers[0x03]);
+    expander.stop();
+    expander.write(0x03);
+    expander.write(0x55);
+    try std.testing.expectEqual(@as(u8, 0x55), expander.registers[0x03]);
+    try std.testing.expectEqual(@as(u32, 1), expander.writes);
 }

@@ -71,6 +71,7 @@ pub const Card = struct {
     reply: sd_reply.Reply = .{},
     /// An open CMD18 stream, and the block it hands over next.
     stream: bool = false,
+    stream_eof: bool = false,
     stream_block: u32 = 0,
     write: sd_write.Write = .{},
     /// The bounds CMD32 and CMD33 latch. Null until one is latched, which is
@@ -166,7 +167,14 @@ pub const Card = struct {
     /// Bring-up and configuration: the commands that say who the card is.
     fn dispatchIdent(self: *Card, cmd: Command, arg: u32, status: u8) bool {
         switch (cmd) {
-            .go_idle => self.reply.one(r1.idle),
+            .go_idle => {
+                self.ready = false;
+                self.stream = false;
+                self.stream_eof = false;
+                self.erase_lo = null;
+                self.erase_hi = null;
+                self.reply.one(r1.idle);
+            },
             // R7: R1 then the voltage range and the 0xAA check pattern back.
             .send_if_cond => self.reply.tail(r1.idle, .{ 0, 0, 1, 0xAA }),
             .app_cmd => {
@@ -210,6 +218,7 @@ pub const Card = struct {
 
     fn beginRead(self: *Card, multi: bool, block: u32) void {
         self.stream = false;
+        self.stream_eof = false;
         if (!self.ready) {
             self.uninit +%= 1;
             self.reply.one(r1.idle);
@@ -224,22 +233,31 @@ pub const Card = struct {
         self.reply.block(&payload);
         self.reads +%= 1;
         self.stream = multi;
-        self.stream_block = block +% 1;
+        if (std.math.add(u32, block, 1)) |next| {
+            self.stream_block = next;
+        } else |_| {
+            self.stream_eof = true;
+        }
     }
 
     /// The next block of an open CMD18 stream. Mid-stream blocks carry no R1:
     /// the card just sends the next data token.
     fn streamNext(self: *Card) u8 {
         var payload: image.Block = undefined;
-        if (!self.img.read(self.stream_block, &payload)) {
+        if (self.stream_eof or !self.img.read(self.stream_block, &payload)) {
             self.past_end +%= 1;
             self.stream = false;
+            self.stream_eof = false;
             self.reply.one(token.read_error);
             return self.reply.next();
         }
         self.reply.block(&payload);
         self.reads +%= 1;
-        self.stream_block +%= 1;
+        if (std.math.add(u32, self.stream_block, 1)) |next| {
+            self.stream_block = next;
+        } else |_| {
+            self.stream_eof = true;
+        }
         // A block mid-stream carries no status byte.
         self.reply.skipStatus();
         return self.reply.next();
@@ -249,11 +267,14 @@ pub const Card = struct {
     /// busy byte, which is how long a card holds the line after a stop.
     fn stopRead(self: *Card, status: u8) void {
         self.stream = false;
+        self.stream_eof = false;
         self.reply.tail(token.idle, .{ status, token.busy, token.idle, token.idle });
         self.reply.len = 4;
     }
 
     fn beginWrite(self: *Card, multi: bool, block: u32, status: u8) void {
+        self.stream = false;
+        self.stream_eof = false;
         if (!self.ready) {
             self.uninit +%= 1;
             self.reply.one(r1.idle);
@@ -294,6 +315,11 @@ pub const Card = struct {
     }
 
     fn eraseRange(self: *Card, status: u8) void {
+        if (!self.ready) {
+            self.uninit +%= 1;
+            self.reply.one(r1.idle);
+            return;
+        }
         const lo = self.erase_lo orelse {
             self.erase_seq +%= 1;
             self.reply.one(r1.parameter);
@@ -618,6 +644,61 @@ test "a byte that is not a command lead leaves the card idle" {
     try std.testing.expectEqual(token.idle, card.exchange(0xFF));
     try std.testing.expect(!card.collecting);
     try std.testing.expectEqual(@as(u32, 0), card.commands);
+}
+
+test "CMD0 returns a ready card to idle and clears open stream and erase bounds" {
+    var card = unit();
+    defer card.deinit();
+    try bringUp(&card);
+    _ = sendCommand(&card, 32, 0);
+    _ = sendCommand(&card, 33, 1);
+    _ = sendCommand(&card, 18, 0);
+    var payload: [block_bytes]u8 = undefined;
+    try takeBlock(&card, &payload);
+    try std.testing.expectEqual(r1.idle, sendCommand(&card, 0, 0));
+    try std.testing.expect(!card.ready);
+    try std.testing.expect(!card.stream);
+    try std.testing.expect(card.erase_lo == null);
+    try std.testing.expect(card.erase_hi == null);
+}
+
+test "CMD38 before bring-up is refused as uninit without erasing" {
+    var card = unit();
+    defer card.deinit();
+    try bringUp(&card);
+    const filled: [block_bytes]u8 = @splat(0xCC);
+    _ = sendCommand(&card, 24, 0);
+    _ = sendBlock(&card, 0xCC, crc.crc16(&filled));
+    drain(&card, 2);
+    _ = sendCommand(&card, 0, 0);
+    _ = sendCommand(&card, 32, 0);
+    _ = sendCommand(&card, 33, 0);
+    try std.testing.expectEqual(r1.idle, sendCommand(&card, 38, 0));
+    try std.testing.expectEqual(@as(u32, 1), card.uninit);
+    try std.testing.expectEqual(@as(usize, 1), card.img.held());
+}
+
+test "CMD24 clears any previously open CMD18 read stream" {
+    var card = unit();
+    defer card.deinit();
+    try bringUp(&card);
+    _ = sendCommand(&card, 18, 0);
+    var payload: [block_bytes]u8 = undefined;
+    try takeBlock(&card, &payload);
+    try std.testing.expect(card.stream);
+    try std.testing.expectEqual(r1.ready, sendCommand(&card, 24, 1));
+    try std.testing.expect(!card.stream);
+}
+
+test "CMD18 stream does not wrap around u32 max back to block zero" {
+    var card = unit();
+    defer card.deinit();
+    try bringUp(&card);
+    card.stream = true;
+    card.stream_eof = true;
+    try std.testing.expectEqual(token.read_error, card.exchange(token.idle));
+    try std.testing.expect(!card.stream);
+    try std.testing.expectEqual(@as(u32, 1), card.past_end);
 }
 
 test {

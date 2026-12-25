@@ -74,8 +74,10 @@ fn locate(target: *const Target, cursor: []const u8) error{Stray}!Span {
     inline for (.{ Where.disk, Where.scratch, Where.inquiry }) |where| {
         const within = base(target, where);
         const lo = @intFromPtr(within.ptr);
-        if (at >= lo and at + cursor.len <= lo + within.len) {
-            return .{ .where = where, .offset = @intCast(at - lo), .len = @intCast(cursor.len) };
+        if (at >= lo and at - lo <= within.len and cursor.len <= within.len - (at - lo)) {
+            const offset = std.math.cast(u32, at - lo) orelse return error.Stray;
+            const len = std.math.cast(u32, cursor.len) orelse return error.Stray;
+            return .{ .where = where, .offset = offset, .len = len };
         }
     }
     return error.Stray;
@@ -162,4 +164,13 @@ test "a cursor the target cannot hold does not fit, and the target is untouched"
     const staged = try read(&cursor, &diskless);
     try std.testing.expect(!staged.fits());
     try std.testing.expectEqualDeep(stick.Target{}, diskless);
+}
+
+test "locate rejects cursor extending past end of buffer without overflow" {
+    var target: stick.Target = .{ .disk = &disk_a };
+    const end_ptr: [*]const u8 = @ptrCast(&disk_a[disk_a.len - 2]);
+    target.data = end_ptr[0..4];
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    try std.testing.expectError(error.Stray, write(&out.writer, &target));
 }

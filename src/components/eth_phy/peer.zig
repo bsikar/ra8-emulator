@@ -42,14 +42,14 @@ pub const Queue = struct {
     pub fn push(self: *Queue, frame: []const u8) bool {
         if (frame.len == 0 or frame.len > desc.limits.frame_max) return false;
         if (self.full()) {
-            self.refused += 1;
+            self.refused +|= 1;
             return false;
         }
         const at = (self.head + self.count) % depth;
         @memcpy(self.frames[at].bytes[0..frame.len], frame);
         self.frames[at].len = @intCast(frame.len);
         self.count += 1;
-        self.taken += 1;
+        self.taken +|= 1;
         return true;
     }
 
@@ -91,7 +91,8 @@ pub const Link = struct {
     }
 
     pub fn quiet(self: *const Link) bool {
-        return self.sent.taken == 0 and self.inbound.taken == 0;
+        return self.sent.taken == 0 and self.inbound.taken == 0 and
+            self.sent.refused == 0 and self.inbound.refused == 0;
     }
 
     /// This link as the DMA's wire. The DMA keeps the pointer, so the link
@@ -212,4 +213,15 @@ test "as the DMA's wire it sends out and hands inbound frames over in order" {
     try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 2, 3 }, wire.peek().?);
     wire.drop();
     try std.testing.expectEqualSlices(u8, &[_]u8{4}, wire.peek().?);
+}
+
+test "queue counters saturate instead of overflowing on long runs" {
+    var queue = Queue{ .taken = std.math.maxInt(u32), .refused = std.math.maxInt(u32) };
+    var n: usize = 0;
+    while (n < depth) : (n += 1) {
+        try std.testing.expect(queue.push(&[_]u8{1}));
+    }
+    try std.testing.expect(!queue.push(&[_]u8{2}));
+    try std.testing.expectEqual(std.math.maxInt(u32), queue.taken);
+    try std.testing.expectEqual(std.math.maxInt(u32), queue.refused);
 }

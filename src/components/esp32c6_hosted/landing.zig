@@ -19,7 +19,7 @@ pub fn enter(landing: ?hold.Landing, held_by: ?hold.Hold, queue: *Queue, site: h
     const l = landing orelse return true;
     var bytes: [frame.max_payload]u8 = undefined;
     while (l.dueFn(l.context, site, &bytes)) |due| {
-        if (!push(queue, bytes[0..due.len])) {
+        if (due.len > bytes.len or !push(queue, bytes[0..due.len])) {
             l.failFn(l.context);
             break;
         }
@@ -125,4 +125,35 @@ test "the frames a call put on the queue are told to the record from the mark" {
     try std.testing.expect(q.push(&item));
     try std.testing.expectEqual(@as(usize, 2), report(record.port(), &q, mark, .poll, .answer));
     try std.testing.expectEqual(@as(u32, 2), record.told);
+}
+
+test "an oversize recorded frame length triggers failFn instead of slicing out of bounds" {
+    const Oversize = struct {
+        failed: bool = false,
+        fn onEnter(_: *anyopaque, _: hold.Site) void {}
+        fn onLanded(_: *anyopaque, _: hold.Site, _: hold.Kind, _: []const u8) void {}
+        fn onDue(_: *anyopaque, _: hold.Site, _: []u8) ?hold.Due {
+            return .{ .kind = .bytes, .len = frame.max_payload + 1 };
+        }
+        fn onFail(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.failed = true;
+        }
+        fn onHeld(_: *anyopaque) bool {
+            return true;
+        }
+    };
+    var ov: Oversize = .{};
+    var q: Queue = .{};
+    const l: hold.Landing = .{
+        .context = &ov,
+        .enterFn = Oversize.onEnter,
+        .landedFn = Oversize.onLanded,
+        .dueFn = Oversize.onDue,
+        .failFn = Oversize.onFail,
+    };
+    const h: hold.Hold = .{ .context = &ov, .heldFn = Oversize.onHeld };
+    try std.testing.expect(enter(l, h, &q, .poll));
+    try std.testing.expect(ov.failed);
+    try std.testing.expect(q.isEmpty());
 }

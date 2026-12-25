@@ -63,7 +63,10 @@ fn echoReply(out: []u8, ethernet: []const u8) ?usize {
     const ihl: usize = @as(usize, ip[0] & 0xF) * 4;
     const total: usize = be16(ip[2..4]);
     if (ihl < eth.ip_header or total < ihl + 8 or total > ip.len) return null;
-    if (ip[ihl] != echo_request) return null;
+    if (be16(ip[6..8]) & 0x3FFF != 0) return null;
+    if (eth.fold(eth.sum(0, ip[0..ihl])) != 0) return null;
+    if (ip[ihl] != echo_request or ip[ihl + 1] != 0) return null;
+    if (eth.fold(eth.sum(0, ip[ihl..total])) != 0) return null;
     const len = eth.eth_header + total;
     if (out.len < len) return null;
     @memcpy(out[0..len], ethernet[0..len]);
@@ -176,4 +179,30 @@ test "a ping to another host gets no answer" {
     echoRequest(&req, .{ 8, 8, 8, 8 });
     var out: [frame.frame_size]u8 = undefined;
     try std.testing.expect(!answerFrame(&out, &req));
+}
+
+test "fragmented or corrupt pings to the gateway are ignored" {
+    var base: [echo_len]u8 = undefined;
+    echoRequest(&base, gateway_ip);
+    var out: [frame.frame_size]u8 = undefined;
+
+    var bad_ip = base;
+    bad_ip[eth.eth_header + 10] ^= 1;
+    try std.testing.expect(!answerFrame(&out, &bad_ip));
+
+    var bad_icmp = base;
+    bad_icmp[echo_len - 1] ^= 1;
+    try std.testing.expect(!answerFrame(&out, &bad_icmp));
+
+    var frag = base;
+    frag[eth.eth_header + 6] = 0x20;
+    std.mem.writeInt(u16, frag[eth.eth_header + 10 ..][0..2], 0, .big);
+    std.mem.writeInt(u16, frag[eth.eth_header + 10 ..][0..2], eth.fold(eth.sum(0, frag[eth.eth_header..][0..eth.ip_header])), .big);
+    try std.testing.expect(!answerFrame(&out, &frag));
+
+    var bad_code = base;
+    bad_code[eth.eth_header + eth.ip_header + 1] = 1;
+    std.mem.writeInt(u16, bad_code[eth.eth_header + eth.ip_header + 2 ..][0..2], 0, .big);
+    std.mem.writeInt(u16, bad_code[eth.eth_header + eth.ip_header + 2 ..][0..2], eth.fold(eth.sum(0, bad_code[eth.eth_header + eth.ip_header ..])), .big);
+    try std.testing.expect(!answerFrame(&out, &bad_code));
 }
