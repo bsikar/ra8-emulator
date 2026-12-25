@@ -43,6 +43,7 @@ pub const board_excluded = .{
     .{ .name = "debug_auth", .reason = "CoreSight CPU_DBG latches excluded from RA8 snapshot sections" },
     .{ .name = "rsip", .reason = "Unmodelled RSIP-E50D telemetry and strict flag excluded from RA8 snapshot sections" },
     .{ .name = "irq_override", .reason = "Optional embedder external interrupt source wiring" },
+    .{ .name = "custom_part", .reason = "Optional embedder CustomPart plugin mount handle" },
 };
 
 comptime {
