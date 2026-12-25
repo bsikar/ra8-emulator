@@ -26,7 +26,7 @@ pub const lines: usize = dtcm_lines + mram_lines + sram_lines;
 pub const max_lines: usize = 65_536;
 const max_ranges: usize = 24;
 
-pub const Range = struct { base: u32, end: u32, first: usize };
+pub const Range = struct { base: u32, end: u64, first: usize };
 
 pub const Layout = struct {
     ranges: [max_ranges]Range = @splat(.{ .base = 0, .end = 0, .first = 0 }),
@@ -42,9 +42,8 @@ pub const Layout = struct {
             if (!entry.track_code or entry.size < line_size) continue;
             const span: usize = entry.size >> line_shift;
             if (out.count >= max_ranges or out.total_lines + span > max_lines) continue;
-            const end_u64 = entry.end();
-            const end_u32: u32 = if (end_u64 > 0xFFFF_FFFF) 0xFFFF_FFFF else @intCast(end_u64);
-            out.ranges[out.count] = .{ .base = entry.base, .end = end_u32, .first = out.total_lines };
+            const end_u64 = @min(entry.end(), @as(u64, 1) << 32);
+            out.ranges[out.count] = .{ .base = entry.base, .end = end_u64, .first = out.total_lines };
             region_first[idx] = out.total_lines;
             out.count += 1;
             out.total_lines += span;
@@ -53,9 +52,8 @@ pub const Layout = struct {
             if (out.count >= max_ranges) break;
             const target_idx = map.indexOf(alias.of) orelse continue;
             const first = region_first[target_idx] orelse continue;
-            const end_u64 = alias.end();
-            const end_u32: u32 = if (end_u64 > 0xFFFF_FFFF) 0xFFFF_FFFF else @intCast(end_u64);
-            out.ranges[out.count] = .{ .base = alias.view, .end = end_u32, .first = first };
+            const end_u64 = @min(alias.end(), @as(u64, 1) << 32);
+            out.ranges[out.count] = .{ .base = alias.view, .end = end_u64, .first = first };
             out.count += 1;
         }
         return out;
@@ -162,8 +160,20 @@ pub const CodeLines = struct {
     /// A store of `len` bytes at `address`: any marked line it touches is
     /// cleared and joins the dirty range.
     pub fn stored(self: *CodeLines, address: u32, len: usize) void {
-        const first = self.layout.line(address) orelse return;
-        const last = self.layout.line(address +% @as(u32, @intCast(len -| 1))) orelse first;
+        if (len == 0) return;
+        const start: u64 = address;
+        const stop: u64 = @min(start +| len, @as(u64, 1) << 32);
+        for (self.layout.ranges[0..self.layout.count]) |range| {
+            if (stop <= range.base or start >= range.end) continue;
+            const lo = @max(start, @as(u64, range.base));
+            const hi = @min(stop, range.end) - 1;
+            const first = range.first + @as(usize, @intCast((lo - range.base) >> line_shift));
+            const last = range.first + @as(usize, @intCast((hi - range.base) >> line_shift));
+            self.clearRange(first, last);
+        }
+    }
+
+    fn clearRange(self: *CodeLines, first: usize, last: usize) void {
         var hit = false;
         var n = first;
         while (n <= last) : (n += 1) {
@@ -258,4 +268,34 @@ test "the Non-secure MRAM alias lands on the same line" {
         code_lines.line(test_memmap.mram_base + 0x400).?,
         code_lines.line(test_memmap.ns_mram_base + 0x400).?,
     );
+}
+
+test "stored ignores zero length, handles partial region overlap and huge len without wrap" {
+    var t = fresh();
+    const sram_start = test_memmap.sram_base;
+    const sram_tail = test_memmap.sram_end - 128;
+    t.mark(sram_start, sram_start + 128);
+    t.mark(sram_tail, test_memmap.sram_end);
+
+    t.stored(sram_start, 0);
+    try std.testing.expect(t.marked(sram_start));
+    try std.testing.expect(!t.dirty);
+
+    // Store starting before SRAM and extending into the first two lines.
+    t.stored(sram_start - 16, 16 + 80);
+    try std.testing.expect(!t.marked(sram_start));
+    try std.testing.expect(!t.marked(sram_start + 64));
+    try std.testing.expect(t.dirty);
+
+    // Store starting inside SRAM tail and running past the region end.
+    t.stored(sram_tail, 256);
+    try std.testing.expect(!t.marked(sram_tail));
+    try std.testing.expect(!t.marked(sram_tail + 64));
+
+    // Huge length near top of address space does not panic or wrap.
+    t.stored(0xFFFF_FFFC, std.math.maxInt(usize));
+}
+
+test {
+    _ = memory_map;
 }

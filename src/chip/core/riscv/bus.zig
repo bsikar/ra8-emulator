@@ -68,7 +68,8 @@ pub const SliceRam = struct {
     }
 
     pub fn loadWords(self: *SliceRam, addr: u32, words: []const u32) BusError!void {
-        const off = try self.offset(addr, words.len * 4);
+        const byte_len = std.math.mul(usize, words.len, 4) catch return error.Unmapped;
+        const off = try self.offset(addr, byte_len);
         for (words, 0..) |word, i| {
             std.mem.writeInt(u32, self.data[off + i * 4 ..][0..4], word, .little);
         }
@@ -76,6 +77,7 @@ pub const SliceRam = struct {
 
     pub fn offset(self: SliceRam, addr: u32, len: usize) BusError!usize {
         if (addr < self.base) return error.Unmapped;
+        if (len > (@as(u64, 1) << 32) - addr) return error.Unmapped;
         const off: usize = @intCast(addr - self.base);
         if (off > self.data.len or len > self.data.len - off) return error.Unmapped;
         return off;
@@ -134,4 +136,11 @@ test "SliceRam enforces alignment, bounds, and little-endian layout" {
     try std.testing.expectError(error.Misaligned, b.read32(0x4080_0002));
     try std.testing.expectError(error.Misaligned, b.write16(0x4080_0001, 0xAA55));
     try std.testing.expectError(error.Unmapped, b.read8(0x4080_0040));
+}
+
+test "SliceRam rejects 4 GiB wraparound at top of address space" {
+    var backing: [32]u8 = @splat(0);
+    var ram: SliceRam = .{ .base = 0xFFFF_FFF0, .data = &backing };
+    try std.testing.expectEqual(@as(usize, 0xC), try ram.offset(0xFFFF_FFFC, 4));
+    try std.testing.expectError(error.Unmapped, ram.offset(0xFFFF_FFFC, 8));
 }

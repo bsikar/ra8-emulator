@@ -4,6 +4,8 @@
 //! across the store, direct fast path, block-cache line tracker, peripheral
 //! bus, and ELF loader so each machine carries only the regions it actually
 //! maps and faults at the first unmapped or disallowed byte.
+const std = @import("std");
+
 const idau = @import("../../periph/idau.zig");
 const memmap = @import("../memmap.zig");
 const registry = @import("../../periph/registry.zig");
@@ -35,7 +37,8 @@ pub const Region = struct {
 
     pub fn covers(self: Region, address: u32, len: usize) bool {
         if (address < self.base) return false;
-        return @as(u64, address) + len <= self.end();
+        const offset = address - self.base;
+        return offset <= self.size and len <= self.size - offset;
     }
 };
 
@@ -54,7 +57,8 @@ pub const Alias = struct {
 
     pub fn covers(self: Alias, address: u32, len: usize) bool {
         if (address < self.view) return false;
-        return @as(u64, address) + len <= self.end();
+        const offset = address - self.view;
+        return offset <= self.size and len <= self.size - offset;
     }
 };
 
@@ -175,6 +179,7 @@ pub const MemoryMap = struct {
     }
 
     pub fn overlapsFixed(self: *const MemoryMap, base: u32, size: u32) bool {
+        if (size == 0) return false;
         const stop = @as(u64, base) + size;
         for (self.regions) |entry| {
             if (base < entry.end() and entry.base < stop) return true;
@@ -267,3 +272,13 @@ pub const ra8: MemoryMap = .{
     .allow_extra_pages = true,
     .enforce_extra_mram_holes = true,
 };
+
+test "MemoryMap covers handles overflowing len and overlapsFixed ignores zero-size spans" {
+    const sram = ra8.regionByRole(.sram).?;
+    try std.testing.expect(sram.covers(sram.base, 4));
+    try std.testing.expect(!sram.covers(sram.base + 4, std.math.maxInt(usize)));
+    const ns_sram = ra8.aliasForTarget(sram.base).?;
+    try std.testing.expect(!ns_sram.covers(ns_sram.view + 4, std.math.maxInt(usize)));
+    try std.testing.expect(!ra8.overlapsFixed(sram.base + 16, 0));
+    try std.testing.expect(ra8.overlapsFixed(sram.base + 16, 4));
+}

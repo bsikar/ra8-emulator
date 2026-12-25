@@ -11,6 +11,7 @@ pub const store = @import("store.zig");
 pub const tlb = @import("tlb.zig");
 
 test {
+    _ = load;
     _ = extra;
     _ = guest;
     _ = initiator;

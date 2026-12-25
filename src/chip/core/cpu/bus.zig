@@ -129,8 +129,9 @@ pub const DirectMemory = struct {
 
     inline fn inSpan(base: u32, size: u32, address: u32, len: usize) ?usize {
         if (address < base) return null;
-        if (@as(u64, address) + len > @as(u64, base) + size) return null;
-        return address - base;
+        const offset = address - base;
+        if (offset > size or len > size - offset) return null;
+        return offset;
     }
 };
 
@@ -358,6 +359,11 @@ test "an access that lands leaves the recorded miss alone" {
     try b.write(0x2000_0000, &.{0x55});
     _ = try b.readWord(0x2000_0000);
     try std.testing.expectEqual(@as(u32, 0xDEAD_BEEF), at);
+}
+
+test "DirectMemory.inSpan rejects overflowing lengths without u64 overflow" {
+    try std.testing.expectEqual(@as(?usize, null), bus.DirectMemory.inSpan(0x2200_0000, 0x1000, 0x2200_0010, std.math.maxInt(usize)));
+    try std.testing.expectEqual(@as(?usize, 0x10), bus.DirectMemory.inSpan(0x2200_0000, 0x1000, 0x2200_0010, 4));
 }
 
 test {

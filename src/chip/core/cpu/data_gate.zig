@@ -34,17 +34,27 @@ pub const Gate = struct {
         return self.outside(address, len);
     }
 
-    /// Both ends of the access are checked: regions are 32-byte granular, so
-    /// an access of up to 64 bytes crosses at most one boundary.
+    /// Regions are 32-byte granular: accesses up to 64 bytes that do not wrap
+    /// past 4 GiB cross at most one boundary; larger accesses step every 32
+    /// bytes so a Secure island in the middle cannot be bypassed.
     fn outside(self: *Gate, address: u32, len: usize) bool {
-        const last = address +% @as(u32, @intCast(len - 1));
-        for ([_]u32{ address, last }) |at| {
-            if (self.source.of(at) != .non_secure) {
-                self.refused = address;
-                return true;
+        const end = std.math.add(u64, address, len) catch return self.refuse(address);
+        if (end > (@as(u64, 1) << 32)) return self.refuse(address);
+        const last: u32 = @intCast(end - 1);
+        if (self.source.of(address) != .non_secure) return self.refuse(address);
+        if (len > 64) {
+            var at: u64 = (@as(u64, address) & ~@as(u64, 31)) + 32;
+            while (at < last) : (at += 32) {
+                if (self.source.of(@intCast(at)) != .non_secure) return self.refuse(address);
             }
         }
+        if (self.source.of(last) != .non_secure) return self.refuse(address);
         return false;
+    }
+
+    fn refuse(self: *Gate, address: u32) bool {
+        self.refused = address;
+        return true;
     }
 };
 
@@ -215,4 +225,17 @@ test "a Non-secure FP op whose pending lazy push reaches Secure memory takes LSP
     try std.testing.expectEqual(secure_word, ram.word(sfar));
     try std.testing.expectEqual(@as(u32, 0), ram.word(secure_word));
     try std.testing.expectEqual(@as(u32, 1), cpu.fp.context.fpccr.lspact);
+}
+
+test "data gate catches a 32-byte Secure island inside a >64-byte access and refuses 4 GiB wrap" {
+    var state: banked.State = .non_secure;
+    var split: Split = .{};
+    var gate: test_Gate = .{ .source = split.source(), .current = &state, .armed = true };
+    const before = secure_word - 32;
+    try std.testing.expect(gate.refuses(before, 96));
+    try std.testing.expectEqual(before, gate.refused);
+    try std.testing.expect(gate.refuses(0xFFFF_FFFC, 8));
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFC), gate.refused);
+    try std.testing.expect(gate.refuses(open_word, std.math.maxInt(usize)));
+    try std.testing.expect(!gate.refuses(open_word, 64));
 }

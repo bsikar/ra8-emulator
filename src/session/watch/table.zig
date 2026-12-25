@@ -84,8 +84,12 @@ pub const Table = struct {
     /// Add a watch and hand back its id.
     pub fn add(self: *Table, watch: Watch) Error!Id {
         if (self.len == limits.capacity) return Error.TableFull;
-        const id = self.next_id;
-        self.next_id += 1;
+        var id = self.next_id;
+        while (id == 0 or self.indexOf(id) != null) {
+            id +%= 1;
+        }
+        self.next_id = id +% 1;
+        if (self.next_id == 0) self.next_id = 1;
         self.slots[self.len] = .{ .id = id, .watch = watch };
         self.len += 1;
         return id;
@@ -130,7 +134,7 @@ pub const Table = struct {
             if (!slot.enabled) continue;
             if (!slot.watch.kind.covers(access)) continue;
             if (!slot.watch.overlaps(address, width)) continue;
-            slot.watch.seen += 1;
+            slot.watch.seen +|= 1;
             if (found < into.len) {
                 into[found] = .{ .id = slot.id, .address = address, .width = width, .access = access };
                 found += 1;
@@ -227,4 +231,15 @@ test "removing a watch keeps the rest and refuses a stale id" {
     try table.remove(first);
     try std.testing.expectEqual(second, table.entries()[0].id);
     try std.testing.expectError(error.NoSuchWatch, table.remove(first));
+}
+
+test "watch table saturates hit count and wraps next_id past maxInt without zero or collision" {
+    var table = watch_table.Table{ .next_id = std.math.maxInt(watch_table.Id) };
+    const first = try table.add(try test_Watch.span(0x2000_0000, 4, .write));
+    const second = try table.add(try test_Watch.span(0x2000_0004, 4, .write));
+    try std.testing.expectEqual(std.math.maxInt(watch_table.Id), first);
+    try std.testing.expectEqual(@as(watch_table.Id, 1), second);
+    table.slots[0].watch.seen = std.math.maxInt(u32);
+    _ = table.hit(0x2000_0000, 4, .write);
+    try std.testing.expectEqual(std.math.maxInt(u32), table.get(first).?.seen);
 }
