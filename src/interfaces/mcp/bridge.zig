@@ -48,21 +48,7 @@ pub const Bridge = struct {
         subs.* = subscriptions.SubscriptionManager.init(gpa, io);
         errdefer subs.deinit();
 
-        const link = switch (config.mode) {
-            .loopback => try rpc_link.RpcLink.openLoopback(gpa, io, .{
-                .ram_budget = config.ram_budget,
-                .prepare_ctx = config.prepare_ctx,
-                .prepare_fn = config.prepare_fn,
-            }, subs),
-            .attach => try rpc_link.RpcLink.openAttach(
-                gpa,
-                io,
-                config.attach_target orelse return error.MissingAttachTarget,
-                config.bearer_token,
-                config.read_only,
-                subs,
-            ),
-        };
+        const link = try openLink(gpa, io, config, subs);
         errdefer link.deinit();
 
         var jail: ?sandbox.ElfJail = null;
@@ -71,8 +57,15 @@ pub const Bridge = struct {
         }
         errdefer if (jail) |*j| j.close();
 
+        var prompt_store = prompts.PromptStore.open(io, config.prompts_dir);
+        errdefer prompt_store.close();
+
         const sb_report = if (config.mode == .loopback and config.apply_sandbox)
-            sandbox.applyOsConfinement(if (jail) |*j| j else null, config.ram_budget)
+            sandbox.applyOsConfinement(
+                if (jail) |*j| j else null,
+                if (prompt_store.dir) |*d| d else null,
+                config.ram_budget,
+            )
         else
             sandbox.SandboxReport{ .os = "disabled" };
 
@@ -87,7 +80,7 @@ pub const Bridge = struct {
             .subs = subs,
             .guard = policy.GuardState.init(default_caps, config.read_only),
             .elf_jail = jail,
-            .prompt_store = .{ .prompts_dir = config.prompts_dir },
+            .prompt_store = prompt_store,
             .sandbox_report = sb_report,
         };
 
@@ -120,6 +113,7 @@ pub const Bridge = struct {
     pub fn deinit(self: *Bridge) void {
         self.server.deinit();
         self.router.deinit();
+        self.state.prompt_store.close();
         if (self.state.elf_jail) |*j| j.close();
         self.gpa.destroy(self.state);
         self.link.deinit();
@@ -154,3 +148,26 @@ pub const Bridge = struct {
         try transport.serve(&self.server);
     }
 };
+
+fn openLink(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    config: BridgeConfig,
+    subs: *subscriptions.SubscriptionManager,
+) !*rpc_link.RpcLink {
+    return switch (config.mode) {
+        .loopback => try rpc_link.RpcLink.openLoopback(gpa, io, .{
+            .ram_budget = config.ram_budget,
+            .prepare_ctx = config.prepare_ctx,
+            .prepare_fn = config.prepare_fn,
+        }, subs),
+        .attach => try rpc_link.RpcLink.openAttach(
+            gpa,
+            io,
+            config.attach_target orelse return error.MissingAttachTarget,
+            config.bearer_token,
+            config.read_only,
+            subs,
+        ),
+    };
+}

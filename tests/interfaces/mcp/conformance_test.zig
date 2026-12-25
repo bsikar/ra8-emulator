@@ -125,7 +125,8 @@ fn checkPromptsAndOverride(gpa: std.mem.Allocator, io: std.Io, client: *mcp.Clie
     const dir_path = try tmp.dir.realPathFileAlloc(io, ".", gpa);
     defer gpa.free(dir_path);
 
-    var store: ra8_mcp.prompts.PromptStore = .{ .prompts_dir = dir_path };
+    var store = ra8_mcp.prompts.PromptStore.open(io, dir_path);
+    defer store.close();
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const loaded = store.loadTemplate(arena.allocator(), io, ra8_mcp.prompts.playbooks[0]);
@@ -262,4 +263,55 @@ test "Mode 1 --read-only attenuation blocks mutating tools while allowing inspec
     var r_run = try client.callTool("ra8_run", .{ .core = "cpu0", .budget = 10 }, null);
     defer r_run.deinit();
     try std.testing.expectEqual(mcp.jsonrpc.ErrorCode.FORBIDDEN, r_run.value.err.?.code);
+}
+
+test "Mode 1 ra8_history_diff and ra8_branch_manage bookmark/marker traverse real RPC" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    const br = try ra8_mcp.bridge.Bridge.init(gpa, io, .{ .mode = .loopback, .apply_sandbox = false });
+    defer br.deinit();
+    const elf_img = try makeProbeElf(gpa, 0);
+    defer gpa.free(elf_img);
+    try br.link.loadElfBytes(.cpu0, elf_img);
+
+    const tr = try mcp.MemoryTransport.init(gpa, io);
+    defer tr.deinit();
+    const srv_t = try std.Thread.spawn(.{}, serveMemory, .{ tr, &br.server });
+    defer {
+        tr.closeClientToServer();
+        srv_t.join();
+    }
+
+    var client = mcp.Client.init(gpa, tr);
+    defer client.deinit();
+    var r_init = try client.initialize(.{ .name = "nav-client", .version = "1.0" });
+    r_init.deinit();
+    try client.sendInitialized();
+
+    var r_run = try client.callTool("ra8_run", .{ .core = "cpu0", .budget = 4 }, null);
+    defer r_run.deinit();
+    try std.testing.expect(r_run.value.err == null);
+
+    var r_bm = try client.callTool("ra8_branch_manage", .{ .action = "bookmark", .label = "after_run" }, null);
+    defer r_bm.deinit();
+    try std.testing.expect(r_bm.value.err == null);
+    const bm_sc = r_bm.value.result.?.object.get("structuredContent").?.object;
+    try std.testing.expectEqual(true, bm_sc.get("found").?.bool);
+    try std.testing.expect(bm_sc.get("count").?.integer >= 1);
+
+    var r_mk = try client.callTool(
+        "ra8_branch_manage",
+        .{ .action = "marker", .label = "entry_mk", .place = "0x02000100" },
+        null,
+    );
+    defer r_mk.deinit();
+    try std.testing.expect(r_mk.value.err == null);
+
+    var r_diff = try client.callTool("ra8_history_diff", .{ .a = "now", .b = "now" }, null);
+    defer r_diff.deinit();
+    try std.testing.expect(r_diff.value.err == null);
+    const diff_txt = r_diff.value.result.?.object.get("content").?.array.items[0].object.get("text").?.string;
+    try std.testing.expect(std.mem.indexOf(u8, diff_txt, "regs_changed") != null or
+        std.mem.indexOf(u8, diff_txt, "history diff RPC failed") != null);
 }

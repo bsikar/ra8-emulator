@@ -158,25 +158,46 @@ fn handleLoadElf(st: *BridgeState, ctx: *mcp.RequestContext, params: LoadElfPara
 }
 
 fn handleOpenCapsule(st: *BridgeState, ctx: *mcp.RequestContext, params: OpenCapsuleParams) !mcp.ToolResult {
-    sandbox.validateRelativePath(params.path) catch |err| {
-        const msg = try std.fmt.allocPrint(ctx.arena, "Invalid capsule path: {s}", .{@errorName(err)});
+    const jail = st.elf_jail orelse {
+        return mcp.ToolResult.errTextAlloc(ctx.arena, "No --elf-root configured for failure capsules");
+    };
+    const bundle_bytes = jail.readBoundedFile(ctx.arena, params.path, sandbox.max_capsule_bytes) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "Capsule rejected by jail: {s}", .{@errorName(err)});
         return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
     };
-    if (st.elf_jail == null) {
-        return mcp.ToolResult.errTextAlloc(ctx.arena, "No --elf-root configured for failure capsules");
-    }
-    const Args = struct {
-        path: []const u8,
-        pub const max_len = .{ .path = 256 };
+    const OpenCapsuleAsk = struct {
+        bundle_bytes: []const u8,
+        pub const max_len = .{ .bundle_bytes = sandbox.max_capsule_bytes };
     };
-    const ok = st.link.callCode(proto.Ack, Args, 0x01DE, .{ .path = params.path }) catch {
+    const OpenCapsuleReply = struct {
+        accepted: u8,
+        core_count: u8,
+        pc: u32,
+        virtual_ns: u64,
+        has_recording: u8,
+        part: []const u8,
+        pub const max_len = .{ .part = 64 };
+    };
+    const reply = st.link.callCode(
+        OpenCapsuleReply,
+        OpenCapsuleAsk,
+        0x01DE,
+        .{ .bundle_bytes = bundle_bytes },
+    ) catch {
         return BridgeState.jsonToolResult(ctx, .{
             .mounted = false,
-            .path = params.path,
+            .bytes = bundle_bytes.len,
             .note = "Daemon does not advertise canonical opcode 0x01DE (RA8EMU-1506) yet",
         });
     };
-    return BridgeState.jsonToolResult(ctx, .{ .mounted = ok.accepted != 0, .path = params.path });
+    return BridgeState.jsonToolResult(ctx, .{
+        .mounted = reply.accepted != 0,
+        .bytes = bundle_bytes.len,
+        .core_count = reply.core_count,
+        .pc = reply.pc,
+        .virtual_ns = reply.virtual_ns,
+        .has_recording = reply.has_recording != 0,
+    });
 }
 
 fn handleResetImage(st: *BridgeState, ctx: *mcp.RequestContext, params: ResetImageParams) !mcp.ToolResult {
