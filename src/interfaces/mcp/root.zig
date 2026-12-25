@@ -1,8 +1,15 @@
 //! `ra8_mcp`: embedded single-binary MCP `2025-06-18` server engine for
-//! `ra8_emulator mcp` (Modes 1 & 2, RFC 0001 Rev 2).
+//! `ra8_emulator mcp` (Modes 1 & 2) and `serve --mcp-http` (Mode 3, RFC 0001 Rev 2).
 pub const bridge = @import("bridge.zig");
 pub const cli = @import("cli.zig");
 pub const completion = @import("completion.zig");
+pub const http_auth = @import("http_auth.zig");
+pub const http_cli = @import("http_cli.zig");
+pub const http_handlers = @import("http_handlers.zig");
+pub const http_jwt = @import("http_jwt.zig");
+pub const http_security = @import("http_security.zig");
+pub const http_server = @import("http_server.zig");
+pub const http_session = @import("http_session.zig");
 pub const policy = @import("policy.zig");
 pub const prompts = @import("prompts.zig");
 pub const resources = @import("resources.zig");
@@ -25,4 +32,10 @@ test {
     _ = completion;
     _ = ws_client;
     _ = cli;
+    _ = http_jwt;
+    _ = http_auth;
+    _ = http_security;
+    _ = http_session;
+    _ = http_server;
+    _ = http_cli;
 }
