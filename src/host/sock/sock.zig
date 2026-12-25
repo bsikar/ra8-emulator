@@ -78,16 +78,18 @@ pub fn connect(fd: Fd, address: Address) Error!Connect {
         .port = std.mem.nativeToBig(u16, address.port),
         .addr = @bitCast(address.bytes),
     };
-    while (true) {
-        const rc = system.connect(fd, @ptrCast(&in), @sizeOf(posix.sockaddr.in));
-        if (posix.errno(rc) == .INTR) continue;
-        _ = check(rc) catch |err| switch (err) {
-            error.WouldBlock => return .pending,
-            else => return err,
-        };
-        break;
-    }
-    return .done;
+    const rc = system.connect(fd, @ptrCast(&in), @sizeOf(posix.sockaddr.in));
+    return connectOutcome(posix.errno(rc));
+}
+
+fn connectOutcome(e: posix.E) Error!Connect {
+    return switch (e) {
+        .SUCCESS, .ISCONN => .done,
+        // POSIX connect(2): EINTR leaves the handshake completing asynchronously,
+        // so poll writable and call finished() rather than retrying connect().
+        .INTR, .INPROGRESS, .ALREADY, .AGAIN => .pending,
+        else => mapErrno(e),
+    };
 }
 
 /// The outcome of a pending connect once the socket polls writable.
@@ -159,7 +161,7 @@ fn check(rc: anytype) Error!usize {
 
 fn mapErrno(e: posix.E) Error {
     return switch (e) {
-        .AGAIN, .INPROGRESS => error.WouldBlock,
+        .AGAIN, .INPROGRESS, .ALREADY => error.WouldBlock,
         .CONNREFUSED => error.ConnectionRefused,
         .CONNRESET => error.ConnectionReset,
         .PIPE => error.BrokenPipe,
@@ -215,6 +217,17 @@ test "a send after the write side is shut is BrokenPipe, and the peer reads the 
     var out: [4]u8 = undefined;
     try std.testing.expectEqual(@as(usize, 0), try host_sock.recv(fds[1], &out, 0));
     try std.testing.expectError(error.Unexpected, host_sock.readyFor(host_sock.invalid, .readable));
+}
+
+test "connectOutcome treats EINTR and EALREADY as pending and EISCONN as done" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    try std.testing.expectEqual(Connect.done, try connectOutcome(.SUCCESS));
+    try std.testing.expectEqual(Connect.done, try connectOutcome(.ISCONN));
+    try std.testing.expectEqual(Connect.pending, try connectOutcome(.INTR));
+    try std.testing.expectEqual(Connect.pending, try connectOutcome(.INPROGRESS));
+    try std.testing.expectEqual(Connect.pending, try connectOutcome(.ALREADY));
+    try std.testing.expectEqual(Connect.pending, try connectOutcome(.AGAIN));
+    try std.testing.expectError(error.ConnectionRefused, connectOutcome(.CONNREFUSED));
 }
 
 test {
