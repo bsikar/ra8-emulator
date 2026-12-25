@@ -29,7 +29,7 @@ pub const Buf = struct {
     }
 
     pub fn emit(self: *Buf, insn: u32) Error!void {
-        if (self.len + 4 > self.data.len) return error.BufferOverflow;
+        if (self.data.len -| self.len < 4) return error.BufferOverflow;
         std.mem.writeInt(u32, self.data[self.len..][0..4], insn, .little);
         self.len += 4;
     }
@@ -126,6 +126,7 @@ pub const Buf = struct {
 
     /// `BFM Wd, Wn, #immr, #imms` (`BFI Wd, Wn, #lsb, #width`).
     pub fn bfi32(self: *Buf, rd: u5, rn: u5, lsb: u5, width: u5) Error!void {
+        if (width == 0) return error.InvalidOffset;
         const immr: u6 = @intCast((32 - @as(u6, lsb)) & 31);
         const imms: u6 = width - 1;
         try self.emit(0x3300_0000 | (@as(u32, immr) << 16) | (@as(u32, imms) << 10) | (@as(u32, rn) << 5) | rd);
@@ -137,20 +138,27 @@ pub const Buf = struct {
         try self.emit(opc | (@as(u32, rn) << 5) | rd);
     }
 
+    fn scaledImm12(sf64: bool, byte_off: u32) Error!u32 {
+        const shift: u5 = if (sf64) 3 else 2;
+        const align_mask = (@as(u32, 1) << shift) - 1;
+        if ((byte_off & align_mask) != 0) return error.InvalidOffset;
+        const imm12: u32 = byte_off >> shift;
+        if (imm12 > 0xFFF) return error.InvalidOffset;
+        return imm12;
+    }
+
     /// `LDR Wt/Xt, [Xn, #uoff]` (unsigned scaled offset: scale 4 for 32-bit, 8 for 64-bit).
     pub fn ldrUoff(self: *Buf, sf64: bool, rt: u5, rn: u5, byte_off: u32) Error!void {
-        const shift: u5 = if (sf64) 3 else 2;
-        const imm12: u32 = byte_off >> shift;
+        const imm12 = try scaledImm12(sf64, byte_off);
         const base: u32 = if (sf64) 0xF940_0000 else 0xB940_0000;
-        try self.emit(base | ((imm12 & 0xFFF) << 10) | (@as(u32, rn) << 5) | rt);
+        try self.emit(base | (imm12 << 10) | (@as(u32, rn) << 5) | rt);
     }
 
     /// `STR Wt/Xt, [Xn, #uoff]` (unsigned scaled offset).
     pub fn strUoff(self: *Buf, sf64: bool, rt: u5, rn: u5, byte_off: u32) Error!void {
-        const shift: u5 = if (sf64) 3 else 2;
-        const imm12: u32 = byte_off >> shift;
+        const imm12 = try scaledImm12(sf64, byte_off);
         const base: u32 = if (sf64) 0xF900_0000 else 0xB900_0000;
-        try self.emit(base | ((imm12 & 0xFFF) << 10) | (@as(u32, rn) << 5) | rt);
+        try self.emit(base | (imm12 << 10) | (@as(u32, rn) << 5) | rt);
     }
 
     /// `LDR Wt/Xt, [Xn, Xm]` (register offset, unscaled).
@@ -170,8 +178,12 @@ pub const Buf = struct {
     }
 
     pub fn bRel(self: *Buf, target_byte: usize) Error!void {
+        if (target_byte > std.math.maxInt(i64) or self.len > std.math.maxInt(i64)) return error.InvalidOffset;
         const delta_bytes: i64 = @as(i64, @intCast(target_byte)) - @as(i64, @intCast(self.len));
-        const imm26: i26 = @intCast(@divExact(delta_bytes, 4));
+        if ((delta_bytes & 3) != 0) return error.InvalidOffset;
+        const words: i64 = @divExact(delta_bytes, 4);
+        if (words < std.math.minInt(i26) or words > std.math.maxInt(i26)) return error.InvalidOffset;
+        const imm26: i26 = @intCast(words);
         try self.emit(0x1400_0000 | @as(u32, @as(u26, @bitCast(imm26))));
     }
 
@@ -196,6 +208,7 @@ pub const Buf = struct {
     }
 
     pub fn patchHere(self: *Buf, p: Patch) void {
+        if (self.data.len -| p.byte_offset < 4) return;
         const delta: i64 = @as(i64, @intCast(self.len)) - @as(i64, @intCast(p.byte_offset));
         const words: i32 = @intCast(@divExact(delta, 4));
         var insn = std.mem.readInt(u32, self.data[p.byte_offset..][0..4], .little);
@@ -253,4 +266,73 @@ test "a64_asm patches conditional and unconditional forward branches accurately"
     try std.testing.expectEqual(@as(u32, 0x5400_0041), std.mem.readInt(u32, raw[0..4], .little));
     // b +2: 0x14000002
     try std.testing.expectEqual(@as(u32, 0x1400_0002), std.mem.readInt(u32, raw[8..12], .little));
+}
+
+test "a64_asm rejects BufferOverflow, zero-width bfi32, unaligned or oversized uoff, and bad bRel" {
+    var tiny: [3]u8 = undefined;
+    var small = Buf.init(&tiny);
+    try std.testing.expectError(error.BufferOverflow, small.ret());
+    try std.testing.expectEqual(@as(usize, 0), small.pos());
+
+    var raw: [32]u8 = undefined;
+    var a = Buf.init(&raw);
+    try std.testing.expectError(error.InvalidOffset, a.bfi32(0, 1, 0, 0));
+    try std.testing.expectError(error.InvalidOffset, a.ldrUoff(false, 0, 1, 2));
+    try std.testing.expectError(error.InvalidOffset, a.ldrUoff(true, 0, 1, 4));
+    try std.testing.expectError(error.InvalidOffset, a.ldrUoff(false, 0, 1, 0x1000 * 4));
+    try std.testing.expectError(error.InvalidOffset, a.strUoff(true, 0, 1, 0x1000 * 8));
+    try std.testing.expectError(error.InvalidOffset, a.bRel(2));
+    try std.testing.expectError(error.InvalidOffset, a.bRel(0x1000_0000));
+    try std.testing.expectEqual(@as(usize, 0), a.bytes().len);
+}
+
+test "a64_asm encodes movImm32, movReg, ALU, shifts, rev32, and loads/stores accurately" {
+    var raw: [72]u8 = undefined;
+    var a = Buf.init(&raw);
+    try a.movImm32(0, 0x0000_1234);
+    try std.testing.expectEqual(@as(usize, 4), a.pos());
+    try a.movImm32(1, 0xABCD_1234);
+    try std.testing.expectEqual(@as(usize, 12), a.pos());
+    try a.movReg(true, 2, 3);
+    try a.addSubImm(true, true, false, 4, 5, 16);
+    try a.adcSbcReg(false, false, true, 6, 7, 8);
+    try a.logicReg(false, 2, false, 9, 10, 11);
+    try a.mul32(0, 1, 2);
+    try a.shiftReg32(1, 3, 4, 5);
+    try a.ubfm32(0, 1, 0, 7);
+    try a.sbfm32(0, 1, 0, 15);
+    try a.bfi32(0, 1, 4, 8);
+    try a.rev32(0, 1, false);
+    try a.rev32(0, 1, true);
+    try a.ldrUoff(false, 0, 19, 16);
+    try a.strUoff(true, 2, 19, 24);
+    try a.ldrReg(true, 3, 4, 5);
+    try std.testing.expectEqual(@as(usize, 68), a.bytes().len);
+}
+
+test "a64_asm encodes cbzForward, backward bRel, br, blr, ldp64, and msrNzcv" {
+    var raw: [32]u8 = undefined;
+    var a = Buf.init(&raw);
+    const loop_head = a.pos();
+    const p = try a.cbzForward(true, true, 0); // cbnz x0, +2 insns
+    try a.msrNzcv(1);
+    a.patchHere(p);
+    try a.bRel(loop_head); // backward -2 insns
+    try a.br(2);
+    try a.blr(3);
+    try a.ldp64(29, 30, 31, 8, true);
+
+    try std.testing.expectEqual(@as(u32, 0xB500_0040), std.mem.readInt(u32, raw[0..4], .little));
+    try std.testing.expectEqual(@as(u32, 0xD51B_4201), std.mem.readInt(u32, raw[4..8], .little));
+    try std.testing.expectEqual(@as(u32, 0x17FF_FFFE), std.mem.readInt(u32, raw[8..12], .little));
+    try std.testing.expectEqual(@as(u32, 0xD61F_0040), std.mem.readInt(u32, raw[12..16], .little));
+    try std.testing.expectEqual(@as(u32, 0xD63F_0060), std.mem.readInt(u32, raw[16..20], .little));
+}
+
+test "a64_asm patchHere ignores out-of-bounds patch offset safely" {
+    var raw: [8]u8 = @splat(0);
+    var a = Buf.init(&raw);
+    try a.ret();
+    a.patchHere(.{ .byte_offset = 6, .is_cond = true });
+    try std.testing.expectEqual(@as(u32, 0xD65F_03C0), std.mem.readInt(u32, raw[0..4], .little));
 }
