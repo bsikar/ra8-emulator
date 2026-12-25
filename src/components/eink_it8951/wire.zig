@@ -158,8 +158,9 @@ pub const Burst = struct {
         return self.pos < self.len;
     }
 
-    /// The next byte of the burst. Only call it with one pending.
+    /// The next byte of the burst, or the idle byte once exhausted.
     pub fn next(self: *Burst) u8 {
+        if (!self.pending() or self.pos >= self.buf.len) return wire.idle_byte;
         const byte = self.buf[self.pos];
         self.pos += 1;
         return byte;
@@ -236,4 +237,14 @@ test "a geometry parses as WxH within the side limit" {
     try std.testing.expectError(error.BadGeometry, Geometry.parse("4097x10"));
     try std.testing.expectError(error.BadGeometry, Geometry.parse("1072"));
     try std.testing.expectError(error.BadGeometry, Geometry.parse("ax5"));
+}
+
+test "Burst.next returns idle byte instead of panicking when exhausted" {
+    var burst = Burst{};
+    try std.testing.expectEqual(wire.idle_byte, burst.next());
+    burst.stage(0x1234);
+    for (0..wire.burst_bytes) |_| {
+        _ = burst.next();
+    }
+    try std.testing.expectEqual(wire.idle_byte, burst.next());
 }

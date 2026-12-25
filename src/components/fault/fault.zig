@@ -83,14 +83,14 @@ pub const I2c = struct {
 
     fn ack(context: *anyopaque) bool {
         const self: *I2c = @ptrCast(@alignCast(context));
-        self.phases += 1;
+        self.phases +%= 1;
         const answers = switch (self.mode) {
             .disconnected => false,
             .nack_every => |every| every == 0 or self.phases % every != 0,
             .slow_ns => self.now() >= self.ready_at,
             else => true,
         } and self.inner.acks();
-        if (!answers) self.refused += 1;
+        if (!answers) self.refused +|= 1;
         return answers;
     }
 
@@ -116,7 +116,7 @@ pub const I2c = struct {
     fn stop(context: *anyopaque) void {
         const self: *I2c = @ptrCast(@alignCast(context));
         if (self.mode == .slow_ns and self.wrote and self.clock != null) {
-            self.ready_at = self.now() + self.mode.slow_ns;
+            self.ready_at = self.now() +| self.mode.slow_ns;
         }
         self.wrote = false;
         self.inner.stop();
@@ -284,4 +284,17 @@ test {
     _ = lines;
     _ = schedule;
     _ = spec;
+}
+
+test "slow_ns saturates ready_at instead of overflowing u64 clock" {
+    var gauge = gauge_mod.Gauge{};
+    var clock = timebase.TimeBase{};
+    clock.advance(10);
+    var wrapper = I2c.timed(gauge.device(), &clock);
+    wrapper.set(.{ .slow_ns = std.math.maxInt(u64) });
+    const dev = wrapper.device();
+    dev.write(gauge_mod.reg.version);
+    dev.stop();
+    try std.testing.expectEqual(std.math.maxInt(u64), wrapper.ready_at);
+    try std.testing.expect(!dev.acks());
 }

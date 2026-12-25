@@ -35,7 +35,8 @@ pub fn build(allocator: std.mem.Allocator, img: *image.Image, folder: anytype, l
         if (mib > format.search.max_mib) return error.NoCardFits;
         const layout = try format.solve(.fat32, mib * format.search.sectors_per_mib);
         const bytes = layout.sectors_per_cluster * fat.sector_bytes;
-        const need = 1 + try clustersIn(allocator, folder, bytes, true);
+        const extra = try clustersIn(allocator, folder, bytes, true);
+        const need = std.math.add(u32, 1, extra) catch return error.NoCardFits;
         if (need <= layout.clusters) break;
     }
     if (!img.resize(mib * format.search.sectors_per_mib)) return error.WriteRefused;
@@ -92,8 +93,10 @@ fn slotsFor(items: []const Item) !usize {
     return count;
 }
 
-fn clustersOf(size: u64, cluster_bytes: u64) u32 {
-    return @intCast((size + cluster_bytes - 1) / cluster_bytes);
+fn clustersOf(size: u64, cluster_bytes: u64) Error!u32 {
+    if (cluster_bytes == 0) return error.NoCardFits;
+    const clusters = (@as(u128, size) + cluster_bytes - 1) / cluster_bytes;
+    return std.math.cast(u32, clusters) orelse error.NoCardFits;
 }
 
 /// Clusters the folder takes at `cluster_bytes`, root's own clusters beyond
@@ -101,15 +104,19 @@ fn clustersOf(size: u64, cluster_bytes: u64) u32 {
 fn clustersIn(allocator: std.mem.Allocator, folder: anytype, cluster_bytes: u64, root: bool) anyerror!u32 {
     const items = try listed(allocator, folder);
     defer freeItems(allocator, items);
-    const own = clustersOf((try slotsFor(items)) * dirent.bytes, cluster_bytes);
-    var total: u32 = if (root) own - 1 else own;
+    const own = try clustersOf((try slotsFor(items)) * dirent.bytes, cluster_bytes);
+    var total: u32 = if (root) own -| 1 else own;
     for (items) |item| {
         if (item.is_dir) {
             var sub = try folder.sub(item.name);
             defer sub.close();
-            total += try clustersIn(allocator, sub, cluster_bytes, false);
+            const sub_clusters = try clustersIn(allocator, sub, cluster_bytes, false);
+            total = std.math.add(u32, total, sub_clusters) catch return error.NoCardFits;
         } else {
-            total += clustersOf(try folder.size(item.name), cluster_bytes);
+            const file_size = try folder.size(item.name);
+            if (file_size > std.math.maxInt(u32)) return error.FileTooLarge;
+            const file_clusters = try clustersOf(file_size, cluster_bytes);
+            total = std.math.add(u32, total, file_clusters) catch return error.NoCardFits;
         }
     }
     return total;
@@ -178,10 +185,11 @@ const Writer = struct {
         const items = try listed(self.allocator, folder);
         defer freeItems(self.allocator, items);
         const slots = try slotsFor(items);
-        const first = self.take(clustersOf(slots * dirent.bytes, self.clusterBytes()));
+        const dir_clusters = try clustersOf(slots * dirent.bytes, self.clusterBytes());
+        const first = self.take(dir_clusters);
         const entries = try self.allocator.alloc(
             dirent.Entry,
-            clustersOf(slots * dirent.bytes, self.clusterBytes()) * self.clusterBytes() / dirent.bytes,
+            @as(usize, dir_clusters) * self.clusterBytes() / dirent.bytes,
         );
         defer self.allocator.free(entries);
         @memset(entries, @as([dirent.bytes]u8, @splat(0)));
@@ -215,10 +223,11 @@ const Writer = struct {
         }
         const data = try folder.read(self.allocator, item.name);
         defer self.allocator.free(data);
-        const first = self.take(clustersOf(data.len, self.clusterBytes()));
+        const len = std.math.cast(u32, data.len) orelse return error.FileTooLarge;
+        const first = self.take(try clustersOf(data.len, self.clusterBytes()));
         try self.writeAt(first, data);
         self.files += 1;
-        return .{ first, @intCast(data.len), dirent.attr.archive };
+        return .{ first, len, dirent.attr.archive };
     }
 
     /// Both FAT copies, then FSInfo (and its backup) with the true free count.
@@ -259,4 +268,35 @@ fn labelName(label: []const u8) [11]u8 {
         out[i] = std.ascii.toUpper(c);
     }
     return out;
+}
+
+test "mkimage rejects >4GiB files with FileTooLarge and guards clustersOf overflow" {
+    try std.testing.expectError(error.NoCardFits, clustersOf(1, 0));
+    try std.testing.expectError(error.NoCardFits, clustersOf(std.math.maxInt(u64), 512));
+
+    const HugeFolder = struct {
+        const Entry = struct { name: []const u8, kind: enum { file, directory, other } };
+        pub fn list(_: @This(), allocator: std.mem.Allocator) ![]Entry {
+            const entries = try allocator.alloc(Entry, 1);
+            entries[0] = .{ .name = "huge.bin", .kind = .file };
+            return entries;
+        }
+        pub fn free(allocator: std.mem.Allocator, entries: []Entry) void {
+            allocator.free(entries);
+        }
+        pub fn sub(self: @This(), _: []const u8) !@This() {
+            return self;
+        }
+        pub fn close(_: @This()) void {}
+        pub fn size(_: @This(), _: []const u8) !u64 {
+            return @as(u64, std.math.maxInt(u32)) + 1;
+        }
+        pub fn read(_: @This(), _: std.mem.Allocator, _: []const u8) ![]u8 {
+            return error.OutOfMemory;
+        }
+    };
+
+    var img = image.Image.init(std.testing.allocator);
+    defer img.deinit();
+    try std.testing.expectError(error.FileTooLarge, build(std.testing.allocator, &img, HugeFolder{}, "HUGE"));
 }

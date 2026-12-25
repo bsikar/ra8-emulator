@@ -83,7 +83,7 @@ pub const Device = struct {
     /// Answer a SETUP. False means the device stalled it, which is what the
     /// host sees as a failed control transfer.
     pub fn handle(self: *Device, packet: setup.Packet) bool {
-        self.setups += 1;
+        self.setups +|= 1;
         return switch (packet.code) {
             setup.request.get_descriptor => self.describe(packet),
             setup.request.set_address => self.takeAddress(packet),
@@ -91,7 +91,7 @@ pub const Device = struct {
             setup.request.get_configuration => self.stage(&[_]u8{self.configuration}, packet.length),
             setup.request.get_status => self.stage(&[_]u8{ 0, 0 }, packet.length),
             else => {
-                self.unsupported += 1;
+                self.unsupported +|= 1;
                 return false;
             },
         };
@@ -102,7 +102,7 @@ pub const Device = struct {
             setup.descriptor.device => self.stage(&descriptors.device, packet.length),
             setup.descriptor.configuration => self.stage(&descriptors.configuration, packet.length),
             else => {
-                self.unsupported += 1;
+                self.unsupported +|= 1;
                 return false;
             },
         };
@@ -112,7 +112,7 @@ pub const Device = struct {
     /// configured.
     fn takeAddress(self: *Device, packet: setup.Packet) bool {
         if (self.state == .configured) {
-            self.out_of_order += 1;
+            self.out_of_order +|= 1;
             return false;
         }
         self.address = packet.requestedAddress();
@@ -125,7 +125,7 @@ pub const Device = struct {
     /// SET_ADDRESS enumerated anyway in the emulator and hung on the bench.
     fn configure(self: *Device, packet: setup.Packet) bool {
         if (self.state == .default) {
-            self.out_of_order += 1;
+            self.out_of_order +|= 1;
             return false;
         }
         self.configuration = @truncate(packet.value);
@@ -157,12 +157,12 @@ pub const Device = struct {
     /// endpoints at all: dev took the bytes whatever state it was in.
     pub fn bulkOut(self: *Device, bytes: []const u8) bool {
         if (self.state != .configured) {
-            self.out_of_order += 1;
+            self.out_of_order +|= 1;
             return false;
         }
         if (self.storage) |function| {
             if (function.command(bytes)) return true;
-            self.out_of_order += 1;
+            self.out_of_order +|= 1;
             return false;
         }
         const len: usize = @min(bytes.len, self.echo.len);
@@ -194,12 +194,15 @@ pub const Device = struct {
 
     /// The next bulk IN packet, from whichever function owns the endpoint.
     pub fn takeIn(self: *Device, into: []u8) u16 {
-        if (self.storage) |function| return @intCast(function.reply(into));
+        if (self.storage) |function| {
+            const capped = into[0..@min(into.len, std.math.maxInt(u16))];
+            return @intCast(function.reply(capped));
+        }
         return self.takeEcho(into);
     }
 
     pub fn refusals(self: *const Device) u32 {
-        return self.unsupported + self.out_of_order;
+        return self.unsupported +| self.out_of_order;
     }
 
     pub fn quiet(self: *const Device) bool {
@@ -373,4 +376,36 @@ test "GET_CONFIGURATION reports what the device took" {
     var into: [4]u8 = undefined;
     try std.testing.expectEqual(@as(u16, 1), part.takeReply(&into));
     try std.testing.expectEqual(@as(u8, 1), into[0]);
+}
+
+test "usb echo takeIn clamps buffers above max u16 and refusals saturates" {
+    const BigFn = struct {
+        fn command(_: *anyopaque, _: []const u8) bool {
+            return true;
+        }
+        fn reply(_: *anyopaque, buf: []u8) usize {
+            @memset(buf, 0xCC);
+            return buf.len;
+        }
+        fn pending(_: *const anyopaque) bool {
+            return true;
+        }
+        fn reset(_: *anyopaque) void {}
+        const vtable: usbhs_function.Function.VTable = .{
+            .resetFn = reset,
+            .commandFn = command,
+            .pendingFn = pending,
+            .replyFn = reply,
+        };
+    };
+    var dummy: u8 = 0;
+    var dev = Device{
+        .storage = .{ .context = &dummy, .vtable = &BigFn.vtable },
+        .unsupported = std.math.maxInt(u32),
+        .out_of_order = 7,
+    };
+    const big = try std.testing.allocator.alloc(u8, 70_000);
+    defer std.testing.allocator.free(big);
+    try std.testing.expectEqual(std.math.maxInt(u16), dev.takeIn(big));
+    try std.testing.expectEqual(std.math.maxInt(u32), dev.refusals());
 }

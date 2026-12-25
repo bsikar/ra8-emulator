@@ -59,7 +59,15 @@ pub fn readSpi(cursor: *fields.Cursor, live: *const SpiCard) fields.Error!Staged
 /// buffers.
 pub fn spiFits(card: *const SpiCard) bool {
     const reply = card.reply;
-    return card.cmd_len <= card.cmd.len and reply.len <= reply.buf.len and reply.pos <= reply.len;
+    if (card.collecting and card.cmd_len >= card.cmd.len) return false;
+    if (card.cmd_len > card.cmd.len or reply.len > reply.buf.len or reply.pos > reply.len) {
+        return false;
+    }
+    return switch (card.write.phase) {
+        .idle, .token => card.write.count == 0,
+        .data => card.write.count < card.write.buf.len,
+        .crc => card.write.count < 2,
+    };
 }
 
 /// The SD-bus card in its pre-RA8EMU-1053 field order (state, capacity,
@@ -182,5 +190,29 @@ test "a command or reply index outside its buffer does not fit" {
     card.cmd_len = 0;
     card.reply.len = 2;
     card.reply.pos = 3;
+    try std.testing.expect(!spiFits(&card));
+}
+
+test "spiFits rejects out-of-range write counts and full collecting command buffers" {
+    var card = SpiCard.init(std.testing.allocator);
+    defer card.deinit();
+    try std.testing.expect(spiFits(&card));
+
+    card.collecting = true;
+    card.cmd_len = card.cmd.len;
+    try std.testing.expect(!spiFits(&card));
+    card.collecting = false;
+    try std.testing.expect(spiFits(&card));
+
+    card.write.phase = .data;
+    card.write.count = card.write.buf.len;
+    try std.testing.expect(!spiFits(&card));
+
+    card.write.phase = .crc;
+    card.write.count = 2;
+    try std.testing.expect(!spiFits(&card));
+
+    card.write.phase = .idle;
+    card.write.count = 1;
     try std.testing.expect(!spiFits(&card));
 }

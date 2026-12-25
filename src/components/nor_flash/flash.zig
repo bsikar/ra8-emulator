@@ -33,7 +33,7 @@ pub const part = struct {
     }
     pub fn crossesPage(address: u32, len: u32) bool {
         if (len == 0) return false;
-        return (address % page_len) + len > page_len;
+        return @as(u64, address % page_len) + len > page_len;
     }
 };
 
@@ -93,14 +93,15 @@ pub const Flash = struct {
     }
 
     pub fn byte(self: *const Flash, address: u32) u8 {
-        if (address >= self.capacity or self.inverted.len == 0) return part.erased;
+        if (address >= self.capacity or address >= self.inverted.len) return part.erased;
         return ~self.inverted[address];
     }
 
     /// JEDEC manufacturer/type plus the byte-capacity exponent for this
     /// profile's power-of-two part.
     pub fn jedecId(self: *const Flash) [3]u8 {
-        return .{ part.jedec[0], part.jedec[1], @intCast(std.math.log2_int(u32, self.capacity)) };
+        const exp: u8 = if (self.capacity == 0) 0 else @intCast(std.math.log2_int(u32, self.capacity));
+        return .{ part.jedec[0], part.jedec[1], exp };
     }
 
     pub fn jedecWord(self: *const Flash) u24 {
@@ -122,6 +123,7 @@ pub const Flash = struct {
     pub fn erase(self: *Flash, address: u32) void {
         if (address >= self.capacity or self.inverted.len == 0) return;
         const first = part.sectorOf(address) * part.sector_len;
+        if (first > self.inverted.len or part.sector_len > self.inverted.len - first) return;
         var before: [part.sector_len]u8 = undefined;
         for (&before, self.inverted[first..][0..part.sector_len]) |*out, held| {
             out.* = ~held;
@@ -203,7 +205,8 @@ pub const Flash = struct {
     }
 
     pub fn readMapped(self: *const Flash, address: u32, into: []u8) bool {
-        if (!self.holds(address, @intCast(into.len))) return false;
+        const len = std.math.cast(u32, into.len) orelse return false;
+        if (!self.holds(address, len)) return false;
         for (into, 0..) |*value, index| {
             value.* = self.byte(address + @as(u32, @intCast(index)));
         }
@@ -211,7 +214,8 @@ pub const Flash = struct {
     }
 
     pub fn writeMapped(self: *Flash, address: u32, bytes: []const u8) !bool {
-        if (!self.holds(address, @intCast(bytes.len))) return false;
+        const len = std.math.cast(u32, bytes.len) orelse return false;
+        if (!self.holds(address, len)) return false;
         try self.ensure();
         for (bytes, 0..) |value, index| {
             try self.program(address + @as(u32, @intCast(index)), value);
@@ -225,6 +229,10 @@ pub const Flash = struct {
     }
 
     pub fn readSector(self: *const Flash, index: u32, out: *[part.sector_len]u8) void {
+        if (index >= self.capacity / part.sector_len) {
+            @memset(out, part.erased);
+            return;
+        }
         const first = index * part.sector_len;
         for (out, 0..) |*value, offset| {
             value.* = self.byte(first + @as(u32, @intCast(offset)));
@@ -527,4 +535,16 @@ test "a raw restore lands past NOR semantics and records nothing" {
 test {
     _ = lines;
     _ = snapshot;
+}
+
+test "zero capacity jedecId, crossesPage overflow, and OOB readSector stay safe" {
+    var flash = Flash.init(std.testing.allocator);
+    defer flash.deinit();
+    try flash.resize(0);
+    try std.testing.expectEqual(@as(u8, 0), flash.jedecId()[2]);
+    try std.testing.expect(part.crossesPage(part.page_len - 1, std.math.maxInt(u32)));
+    var sector: [part.sector_len]u8 = @splat(0x11);
+    flash.readSector(std.math.maxInt(u32), &sector);
+    try std.testing.expect(std.mem.allEqual(u8, &sector, part.erased));
+    flash.erase(0);
 }
