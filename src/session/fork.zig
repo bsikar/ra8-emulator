@@ -69,7 +69,10 @@ pub fn loadReplayInterventions(self: *Session, log_bytes: []const u8) anyerror!v
 /// Stages the intervention record for `action` at `pos`.
 fn recordActionIntervention(self: *Session, pos: Position, action: Action) anyerror!void {
     if (self.replaying) return;
-    if (self.persistent_recorder == null and (self.history == null or self.history.?.recorder == null)) return;
+    if (self.persistent_recorder == null) {
+        const h = self.history orelse return;
+        if (h.recorder == null) return;
+    }
     const router = self.fork_router;
     const allocator = if (router) |r| r.allocator else if (self.persistent_recorder) |rec| rec.gpa else return;
     var encoded = try action_codec.encode(allocator, action);
@@ -96,8 +99,8 @@ const Undo = struct {
 };
 
 fn undoFork(self: *Session, undo: Undo) void {
-    const router = self.fork_router.?;
-    const graph = router.graph.?;
+    const router = self.fork_router orelse return;
+    const graph = router.graph orelse return;
     if (@backingInt(undo.stage) >= @backingInt(Stage.switched)) {
         router.switchActiveLine(undo.old_line);
         line.stampLine(self);
@@ -298,4 +301,28 @@ pub fn load(self: *Session, core: Core, image: []const u8) anyerror!void {
     }
     try routeIntervention(self, core, .load, .{ .load = .{ .core = core, .image = image } });
     self.labels.clearCore(core);
+}
+
+test "forkPending, cancelFork, and confirmFork handle missing history, missing pending, and stale cursor" {
+    var stub_session: Session = .{ .live = undefined };
+    try std.testing.expectEqual(@as(?PendingFork, null), forkPending(&stub_session));
+    cancelFork(&stub_session);
+    try std.testing.expectError(error.NoHistory, confirmFork(&stub_session));
+
+    var graph = try fork_router_mod.BranchGraph.init(std.testing.allocator);
+    defer graph.deinit();
+    var router = ForkRouter.init(std.testing.allocator, &graph);
+    defer router.deinit();
+    stub_session.fork_router = &router;
+    try std.testing.expectError(error.NoPendingFork, confirmFork(&stub_session));
+
+    const pending_pos: Position = .{ .branch = 0, .r = 10, .phase = .cpu0, .o = 2, .gap = .retired };
+    try router.setPending(.writes, pending_pos, .{ .skip_bkpt = .{ .core = .cpu0 } });
+    try std.testing.expect(forkPending(&stub_session) != null);
+    try std.testing.expectError(error.ForkStale, confirmFork(&stub_session));
+    try std.testing.expectEqual(@as(?PendingFork, null), forkPending(&stub_session));
+
+    try router.setPending(.writes, pending_pos, .{ .skip_bkpt = .{ .core = .cpu0 } });
+    cancelFork(&stub_session);
+    try std.testing.expectEqual(@as(?PendingFork, null), forkPending(&stub_session));
 }
