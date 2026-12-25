@@ -217,6 +217,8 @@ pub fn mountCustomPart(self: *Board) !void {
         .spi = &self.spi,
         .sci = &self.serial,
         .pins = &self.pins,
+        .pwm = &self.pwm,
+        .adc = &self.adc,
     };
     try mounted.mount(&host);
 }
@@ -230,6 +232,10 @@ pub fn tickCustomPart(self: *Board, before_ns: u64, instructions: u32) void {
         .delta_ns = now_ns -| before_ns,
         .instructions = instructions,
         .pins = &self.pins,
+        .pwm = &self.pwm,
+        .adc = &self.adc,
+        .sci = &self.serial,
+        .spi = &self.spi,
     };
     mounted.tick(&host);
 }

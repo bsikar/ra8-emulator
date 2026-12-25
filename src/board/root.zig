@@ -15,6 +15,7 @@ pub const camera_install = @import("camera_install.zig");
 pub const core_clock = @import("core_clock.zig");
 pub const cpu0_store = @import("cpu0_store.zig");
 pub const custom_part = @import("custom_part.zig");
+pub const custom_part_hooks = @import("custom_part_hooks.zig");
 pub const display_settled = @import("display_settled.zig");
 pub const event_sink = @import("event_sink.zig");
 pub const external = @import("external/external.zig");
