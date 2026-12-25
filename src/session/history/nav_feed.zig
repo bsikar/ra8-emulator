@@ -102,7 +102,9 @@ pub const NavFeed = struct {
         var stamped = at;
         stamped.branch = line.currentPosition(self.session).branch;
         if (self.first(.{ .kind = .iteration, .at = stamped })) {
-            _ = self.nav.addIterationAt(stamped, self.slots.* -| self.base_slots) catch {};
+            _ = self.nav.addIterationAt(stamped, self.slots.* -| self.base_slots) catch |err| {
+                std.log.warn("nav_feed: addIterationAt failed: {s}", .{@errorName(err)});
+            };
         }
         self.checkSemanticTags(stamped);
     }

@@ -68,12 +68,8 @@ fn scan(
             // A checkpoint body ends with the 128-bit truncated digest;
             // anything shorter cannot name an object.
             if (payload.len < 20) return;
-            var name: Name = undefined;
-            const obj_bytes = payload[payload.len - 16 ..];
-            for (obj_bytes, 0..) |byte, i| {
-                _ = std.fmt.bufPrint(name[i * 2 ..][0..2], "{x:0>2}", .{byte}) catch unreachable;
-            }
-            self.visitor(self.ctx, name);
+            const obj_bytes = payload[payload.len - 16 ..][0..16];
+            self.visitor(self.ctx, std.fmt.bytesToHex(obj_bytes.*, .lower));
             if (!picture and machines) {
                 self.visitor(self.ctx, touched_pages.objectName(obj_bytes[0..16].*));
                 self.visitor(self.ctx, manifest.objectName(obj_bytes[0..16].*));

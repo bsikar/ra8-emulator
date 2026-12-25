@@ -353,7 +353,9 @@ pub const Transport = struct {
     fn settle(self: *Transport, job: *Job, ended: api.Ended) Finished {
         seek_mod.disarm(self);
         const finished: Finished = .{ .ticket = job.ticket, .epoch = job.epoch, .core = job.core, .ended = ended };
-        self.session.setRunBudget(job.core, job.prior_budget) catch {};
+        self.session.setRunBudget(job.core, job.prior_budget) catch |err| {
+            std.log.warn("transport: failed to restore run budget: {s}", .{@errorName(err)});
+        };
         play_mod.clearForwardSpeed(self, job);
         self.job = null;
         self.done = finished;
@@ -368,9 +370,7 @@ pub const Transport = struct {
 /// A checkpoint record's 128-bit digest as its object name: the lowercase
 /// hex the object space files carry (refs.zig's encoding).
 pub fn objectName(digest: [16]u8, name: *[32]u8) void {
-    for (digest, 0..) |byte, i| {
-        _ = std.fmt.bufPrint(name[i * 2 ..][0..2], "{x:0>2}", .{byte}) catch unreachable;
-    }
+    name.* = std.fmt.bytesToHex(digest, .lower);
 }
 
 pub fn reached() ?api.Ended {

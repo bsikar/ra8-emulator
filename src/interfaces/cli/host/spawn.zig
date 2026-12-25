@@ -66,37 +66,7 @@ pub fn ensureCopied(
     bytes: []const u8,
 ) !void {
     if (bytes.len > max_image) return error.ImageTooLarge;
-    const file = try quote(allocator, remote);
-    const probe = try std.fmt.allocPrint(allocator, "test -f {s} && test ! -L {s}", .{ file, file });
-    const held = try std.process.run(allocator, io, .{ .argv = &.{ ssh.program, "-T", ssh.destination, probe } });
-    defer allocator.free(held.stdout);
-    defer allocator.free(held.stderr);
-    switch (held.term) {
-        .exited => |code| switch (code) {
-            0 => {
-                const touch = try cacheCommand(allocator, io, ssh.cache, remote, "hit", bytes.len);
-                const touched = try std.process.run(
-                    allocator,
-                    io,
-                    .{ .argv = &.{ ssh.program, "-T", ssh.destination, touch } },
-                );
-                defer allocator.free(touched.stdout);
-                defer allocator.free(touched.stderr);
-                switch (touched.term) {
-                    .exited => |status| switch (status) {
-                        0 => return,
-                        // Only the locked missing-hit status permits recopy.
-                        3 => {},
-                        else => return error.CopyFailed,
-                    },
-                    else => return error.CopyFailed,
-                }
-            },
-            1 => {},
-            else => return error.HostUnreachable,
-        },
-        else => return error.HostUnreachable,
-    }
+    if (try probeCacheHit(allocator, io, ssh, remote, bytes.len)) return;
     const store = try cacheCommand(allocator, io, ssh.cache, remote, "store", bytes.len);
     var child = try std.process.spawn(io, .{ .argv = &.{ ssh.program, "-T", ssh.destination, store }, .stdin = .pipe });
     errdefer child.kill(io);
@@ -105,6 +75,52 @@ pub fn ensureCopied(
     child.stdin = null;
     if (!exitedClean(try child.wait(io))) return error.CopyFailed;
     try written;
+}
+
+fn probeCacheHit(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    ssh: profiles.Ssh,
+    remote: []const u8,
+    size: usize,
+) !bool {
+    const file = try quote(allocator, remote);
+    const probe = try std.fmt.allocPrint(allocator, "test -f {s} && test ! -L {s}", .{ file, file });
+    const held = try std.process.run(allocator, io, .{ .argv = &.{ ssh.program, "-T", ssh.destination, probe } });
+    defer allocator.free(held.stdout);
+    defer allocator.free(held.stderr);
+    const code = switch (held.term) {
+        .exited => |status| status,
+        else => return error.HostUnreachable,
+    };
+    return switch (code) {
+        0 => confirmCacheHit(allocator, io, ssh, remote, size),
+        1 => false,
+        else => error.HostUnreachable,
+    };
+}
+
+fn confirmCacheHit(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    ssh: profiles.Ssh,
+    remote: []const u8,
+    size: usize,
+) !bool {
+    const touch = try cacheCommand(allocator, io, ssh.cache, remote, "hit", size);
+    const touched = try std.process.run(allocator, io, .{ .argv = &.{ ssh.program, "-T", ssh.destination, touch } });
+    defer allocator.free(touched.stdout);
+    defer allocator.free(touched.stderr);
+    const status = switch (touched.term) {
+        .exited => |code| code,
+        else => return error.CopyFailed,
+    };
+    return switch (status) {
+        0 => true,
+        // Only the locked missing-hit status permits recopy.
+        3 => false,
+        else => error.CopyFailed,
+    };
 }
 
 fn cacheCommand(

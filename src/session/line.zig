@@ -57,7 +57,9 @@ pub fn switchLine(self: *Session, id: BranchId) !void {
     router.switchActiveLine(id);
     stampLine(self);
     replay_feeder.release(self);
-    window_fork.noteBranchSwitch(self, id) catch {};
+    window_fork.noteBranchSwitch(self, id) catch |err| {
+        std.log.warn("line: reverse window rebuild after branch switch failed: {s}", .{@errorName(err)});
+    };
 }
 
 /// Advances the active line's recorded end to `pos` in memory. The end is

@@ -301,9 +301,12 @@ fn landing(self: *Transport, job: *Job, at: seek_engine.Position, target: seek_e
         return if (stepped == .stop and stepped.stop == .stepped) spent else stepped;
     }
     if (target.phase == .cpu1) return run_slice.stepReplaySlot(session);
+    const prior = transport_mod.budgetOf(session, phase_core);
     const budget: u64 = if (target.gap == .polled) dist - 1 else dist;
     try session.setRunBudget(phase_core, budget);
-    defer session.setRunBudget(phase_core, transport_mod.budgetOf(session, phase_core)) catch {};
+    defer session.setRunBudget(phase_core, prior) catch |err| {
+        std.log.warn("seek: failed to restore run budget: {s}", .{@errorName(err)});
+    };
     return session.run(phase_core, .cont);
 }
 

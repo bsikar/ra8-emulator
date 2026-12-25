@@ -105,11 +105,7 @@ pub fn objectName(object: [16]u8) [32]u8 {
     hasher.update(&object);
     var digest: [32]u8 = undefined;
     hasher.final(&digest);
-    var name: [32]u8 = undefined;
-    for (digest[0..16], 0..) |byte, i| {
-        _ = std.fmt.bufPrint(name[i * 2 ..][0..2], "{x:0>2}", .{byte}) catch unreachable;
-    }
-    return name;
+    return std.fmt.bytesToHex(digest[0..16].*, .lower);
 }
 
 fn encodePage(entry: *[21]u8, page: PageRef) void {
@@ -128,9 +124,7 @@ pub fn computeMerkleRoot(
 ) ObjectId {
     var hasher = std.crypto.hash.Blake3.init(.{});
     // 1. Position & metadata
-    var pos_buf: [position_mod.encoded_len]u8 = undefined;
-    var stream: std.Io.Writer = .fixed(&pos_buf);
-    position_mod.encode(&stream, position) catch unreachable;
+    const pos_buf = position_mod.encodeBytes(position);
     hasher.update(&pos_buf);
     var meta: [8]u8 = undefined;
     std.mem.writeInt(u32, meta[0..4], checkpoint_id, .little);

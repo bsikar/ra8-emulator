@@ -105,7 +105,9 @@ pub const SmoothRewindEngine = struct {
         else |_|
             0;
         self.decoder.temp_checkpoints.clear();
-        if (self.picture_sources) |p| p.refreshFn(p.context, &self.picture_index) catch {};
+        if (self.picture_sources) |p| p.refreshFn(p.context, &self.picture_index) catch |err| {
+            std.log.warn("smooth_rewind: picture index refresh failed: {s}", .{@errorName(err)});
+        };
         self.decoder.setCursorNs(cur_ns);
         self.decoder.setSpeed(speed);
         self.status = .playing_backward;

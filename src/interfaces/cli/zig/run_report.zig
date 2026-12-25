@@ -110,7 +110,7 @@ fn writeJsonReport(
     second_tracers: *const rtos_hook.second.Tracers,
     watched: ?watchpoint.Watched,
     eink_recorder: *eink_log.Run,
-    modules: *const rtos_modules_report.List,
+    modules: *const rtos_modules_report.Listed,
 ) !void {
     const clock = &loop.clock;
     const tracer = &loop.tracer;

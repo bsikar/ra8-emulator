@@ -166,10 +166,7 @@ const SinkContext = struct {
         const self: *SinkContext = @ptrCast(@alignCast(context));
         if (self.objects) |objs| {
             if (objs.putPacked) |packed_put| return packed_put(objs.context, id.bytes, bytes);
-            var name: [32]u8 = undefined;
-            for (id.bytes, 0..) |byte, i| {
-                _ = std.fmt.bufPrint(name[i * 2 ..][0..2], "{x:0>2}", .{byte}) catch unreachable;
-            }
+            const name = std.fmt.bytesToHex(id.bytes, .lower);
             try objs.put(objs.context, .data, &name, bytes);
         }
     }
@@ -218,7 +215,9 @@ fn feedBoardConsole(context: *anyopaque, bytes: []const u8) anyerror!void {
 
 fn routeConsoleStdin(context: *anyopaque, bytes: []const u8) void {
     const session: *session_api.Session = @ptrCast(@alignCast(context));
-    session.consoleInput(.cpu0, bytes) catch {};
+    session.consoleInput(.cpu0, bytes) catch |err| {
+        std.log.warn("console: stdin delivery failed: {s}", .{@errorName(err)});
+    };
 }
 
 const session_api = @import("../api.zig");

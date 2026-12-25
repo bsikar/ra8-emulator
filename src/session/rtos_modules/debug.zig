@@ -155,7 +155,9 @@ pub const Table = struct {
         for (self.deferred[0..self.deferred_count]) |*one| {
             const armed = one.armed_id orelse continue;
             if (module.inside(one.armed_address) == null) continue;
-            armer.drop(armer.ctx, one.core, armed) catch {};
+            armer.drop(armer.ctx, one.core, armed) catch |err| {
+                std.log.warn("rtos_modules: failed to drop armed breakpoint {d}: {s}", .{ armed, @errorName(err) });
+            };
             one.armed_id = null;
         }
     }

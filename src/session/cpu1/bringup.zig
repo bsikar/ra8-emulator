@@ -193,7 +193,9 @@ pub const Cpu1 = struct {
     pub fn close(self: *Cpu1, allocator: std.mem.Allocator) void {
         if (self.opened) |h| {
             const st = h.state;
-            if (st.persistent) |held| held.recorder.force() catch {};
+            if (st.persistent) |held| held.recorder.force() catch |err| {
+                std.log.warn("cpu1: checkpoint flush on close failed: {s}", .{@errorName(err)});
+            };
             if (st.window) |held| held.detachSecond();
             st.edge.second = null;
             st.edge.second_memory = null;

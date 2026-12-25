@@ -215,43 +215,48 @@ pub const Dispatch = struct {
     /// `M addr,length:hex` and `X addr,length:bytes`. An `X` of length zero
     /// is gdb probing whether binary writes work, and is answered OK.
     fn store(self: Dispatch, args: []const u8, form: Form, out: []u8) Error![]const u8 {
-        const colon = std.mem.indexOfScalar(u8, args, ':') orelse return copy(out, request_error);
-        const head = args[0..colon];
-        const data = args[colon + 1 ..];
-        const comma = std.mem.indexOfScalar(u8, head, ',') orelse return copy(out, request_error);
-        const address = std.fmt.parseInt(u32, head[0..comma], 16) catch return copy(out, request_error);
-        const length = std.fmt.parseInt(usize, head[comma + 1 ..], 16) catch return copy(out, request_error);
-        const sent = if (form == .hex) data.len / 2 else data.len;
-        if (sent != length or (form == .hex and data.len % 2 != 0)) return copy(out, request_error);
+        const spec = parseStoreSpec(args, form) orelse return copy(out, request_error);
         var chunk: [64]u8 = undefined;
         var done: usize = 0;
-        while (done < length) {
-            const take = @min(chunk.len, length - done);
-            const bytes = switch (form) {
-                .binary => data[done..][0..take],
-                .hex,
-                => std.fmt.hexToBytes(
-                    chunk[0..take],
-                    data[done * 2 ..][0 .. take * 2],
-                ) catch return copy(
-                    out,
-                    request_error,
-                ),
-            };
-            const where = address +% @as(u32, @intCast(done));
-            if (self.session) |s| {
-                s.write(self.core, where, bytes) catch return copy(out, memory_error);
-            } else {
-                self.target().write(where, bytes) catch return copy(out, memory_error);
-            }
+        while (done < spec.length) {
+            const take = @min(chunk.len, spec.length - done);
+            const bytes = decodeChunk(form, spec.data, done, chunk[0..take]) orelse return copy(out, request_error);
+            const where = spec.address +% @as(u32, @intCast(done));
+            self.writeChunk(where, bytes) catch return copy(out, memory_error);
             done += take;
         }
-        if (self.machine) |machine| units.forward(self.target(), machine, address, length);
+        if (self.machine) |machine| units.forward(self.target(), machine, spec.address, spec.length);
         return copy(out, "OK");
+    }
+
+    fn writeChunk(self: Dispatch, where: u32, bytes: []const u8) !void {
+        if (self.session) |s| return s.write(self.core, where, bytes);
+        return self.target().write(where, bytes);
     }
 };
 
 const Form = enum { hex, binary };
+
+const StoreSpec = struct { address: u32, length: usize, data: []const u8 };
+
+fn parseStoreSpec(args: []const u8, form: Form) ?StoreSpec {
+    const colon = std.mem.indexOfScalar(u8, args, ':') orelse return null;
+    const head = args[0..colon];
+    const data = args[colon + 1 ..];
+    const comma = std.mem.indexOfScalar(u8, head, ',') orelse return null;
+    const address = std.fmt.parseInt(u32, head[0..comma], 16) catch return null;
+    const length = std.fmt.parseInt(usize, head[comma + 1 ..], 16) catch return null;
+    const sent = if (form == .hex) data.len / 2 else data.len;
+    if (sent != length or (form == .hex and data.len % 2 != 0)) return null;
+    return .{ .address = address, .length = length, .data = data };
+}
+
+fn decodeChunk(form: Form, data: []const u8, done: usize, chunk: []u8) ?[]const u8 {
+    return switch (form) {
+        .binary => data[done..][0..chunk.len],
+        .hex => std.fmt.hexToBytes(chunk, data[done * 2 ..][0 .. chunk.len * 2]) catch null,
+    };
+}
 
 /// Eight hex digits in target (little-endian) byte order, as `G` and `P`
 /// carry a register.

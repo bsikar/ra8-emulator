@@ -46,6 +46,63 @@ pub fn write(writer: *std.Io.Writer, value: anytype) std.Io.Writer.Error!void {
     }
 }
 
+/// Feeds the exact bytes `write` would emit directly into `hasher`, without I/O errors.
+pub fn hash(hasher: anytype, value: anytype) void {
+    const T = @TypeOf(value);
+    switch (@typeInfo(T)) {
+        .int => {
+            var buf: [@bitSizeOf(Whole(T)) / 8]u8 = undefined;
+            std.mem.writeInt(Whole(T), &buf, value, .little);
+            hasher.update(&buf);
+        },
+        .bool => hasher.update(&.{@intFromBool(value)}),
+        .@"enum" => hash(hasher, @backingInt(value)),
+        .array => |a| hashArray(hasher, a, value),
+        .optional => hashOptional(hasher, value),
+        .@"struct" => |s| hashStruct(hasher, s, value),
+        .@"union" => |u| hashUnion(hasher, T, u, value),
+        .void => {},
+        else => @compileError("a snapshot cannot hold " ++ @typeName(T)),
+    }
+}
+
+fn hashArray(hasher: anytype, comptime a: std.builtin.Type.Array, value: anytype) void {
+    if (a.child == u8) {
+        hasher.update(&value);
+        return;
+    }
+    for (value) |item| {
+        hash(hasher, item);
+    }
+}
+
+fn hashOptional(hasher: anytype, value: anytype) void {
+    if (value) |inner| {
+        hasher.update(&.{1});
+        hash(hasher, inner);
+    } else {
+        hasher.update(&.{0});
+    }
+}
+
+fn hashStruct(hasher: anytype, comptime s: std.builtin.Type.Struct, value: anytype) void {
+    if (s.layout == .@"packed") {
+        hash(hasher, @as(s.backing_integer.?, @bitCast(value)));
+        return;
+    }
+    inline for (s.field_names) |name| {
+        hash(hasher, @field(value, name));
+    }
+}
+
+fn hashUnion(hasher: anytype, comptime T: type, comptime u: std.builtin.Type.Union, value: anytype) void {
+    const Tag = u.tag_type orelse @compileError("a snapshot cannot hold untagged " ++ @typeName(T));
+    hash(hasher, @as(Tag, value));
+    switch (value) {
+        inline else => |payload| hash(hasher, payload),
+    }
+}
+
 /// Where a read has got to in one section's payload.
 pub const Cursor = struct {
     bytes: []const u8,
@@ -306,6 +363,39 @@ test "a tagged union reads back as its tag and active payload" {
         var cursor: Cursor = .{ .bytes = list.written() };
         try std.testing.expectEqual(value, try read(Reason, &cursor));
         try std.testing.expect(cursor.done());
+    }
+}
+
+test "hash matches write byte-for-byte across plain structs and tagged unions" {
+    const sample: Sample = .{
+        .small = 0x1A5,
+        .signed = -2,
+        .on = true,
+        .mode = .done,
+        .flags = .{ .a = 1, .b = 5, .rest = 9 },
+        .list = .{ 1, 0xFFFF_FFFF, 7 },
+        .maybe = 0xDEAD_BEEF,
+        .never = null,
+    };
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try write(&list.writer, sample);
+    var expected: [32]u8 = undefined;
+    std.crypto.hash.Blake3.hash(list.written(), &expected, .{});
+    var hasher = std.crypto.hash.Blake3.init(.{});
+    hash(&hasher, sample);
+    var actual: [32]u8 = undefined;
+    hasher.final(&actual);
+    try std.testing.expectEqualSlices(u8, &expected, &actual);
+
+    for ([_]Reason{ .stopped, .spent, .{ .unsupported = .bad_mode } }) |value| {
+        list.clearRetainingCapacity();
+        try write(&list.writer, value);
+        std.crypto.hash.Blake3.hash(list.written(), &expected, .{});
+        hasher = std.crypto.hash.Blake3.init(.{});
+        hash(&hasher, value);
+        hasher.final(&actual);
+        try std.testing.expectEqualSlices(u8, &expected, &actual);
     }
 }
 

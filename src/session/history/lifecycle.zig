@@ -124,10 +124,7 @@ pub fn switchBranch(session: *Session, transport: ?*Transport, target_id: Branch
         .plan => |plan| plan,
         .pending => return Error.CannotPlan,
     };
-    var obj_buf: [32]u8 = undefined;
-    for (plan.base.checkpoint.object, 0..) |b, i| {
-        _ = std.fmt.bufPrint(obj_buf[i * 2 ..][0..2], "{x:0>2}", .{b}) catch unreachable;
-    }
+    const obj_buf = std.fmt.bytesToHex(plan.base.checkpoint.object, .lower);
     try bridge.restore(bridge.context, &obj_buf);
     try session.switchLine(target_id);
     try persistGraph(session);

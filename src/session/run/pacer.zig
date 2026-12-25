@@ -164,7 +164,9 @@ pub const HostClock = struct {
     /// counts any shortfall as drift, so there is nothing to report.
     fn sleepHost(ctx: *anyopaque, ns: u64) void {
         const self: *HostClock = @ptrCast(@alignCast(ctx));
-        self.io.sleep(.fromNanoseconds(ns), .awake) catch {};
+        self.io.sleep(.fromNanoseconds(ns), .awake) catch |err| switch (err) {
+            error.Canceled => return,
+        };
     }
 };
 
