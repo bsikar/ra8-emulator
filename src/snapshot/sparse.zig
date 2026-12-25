@@ -33,7 +33,7 @@ pub fn List(comptime size: usize) type {
 
         pub fn read(cursor: *fields.Cursor, comptime valid: fn (u32) bool) fields.Error!Self {
             const count = try fields.read(u32, cursor);
-            const len = @as(usize, count) * entry;
+            const len = std.math.mul(usize, @as(usize, count), entry) catch return error.Truncated;
             if (len > cursor.bytes.len - cursor.at) return error.Truncated;
             const list: Self = .{ .bytes = cursor.bytes[cursor.at..][0..len], .count = count };
             cursor.at += len;

@@ -290,6 +290,7 @@ fn decodeWarmSpans(allocator: std.mem.Allocator, bytes: []const u8, at: *usize, 
 }
 
 fn decodeTags(allocator: std.mem.Allocator, bytes: []const u8, at: *usize, count: usize) ![]TagItem {
+    if (count * (2 + history_position.encoded_len) > bytes.len - at.*) return error.Truncated;
     const out = try allocator.alloc(TagItem, count);
     var filled: usize = 0;
     errdefer {
@@ -305,6 +306,7 @@ fn decodeTags(allocator: std.mem.Allocator, bytes: []const u8, at: *usize, count
         const nlen: usize = readByte(bytes, at);
         if (at.* + nlen + history_position.encoded_len > bytes.len) return error.Truncated;
         const name = try allocator.dupe(u8, bytes[at.* .. at.* + nlen]);
+        errdefer allocator.free(name);
         at.* += nlen;
         out[i] = .{
             .kind = @fromBackingInt(@intCast(kind_raw)),
