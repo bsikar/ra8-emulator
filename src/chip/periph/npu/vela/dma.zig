@@ -70,19 +70,38 @@ fn busAddress(regions: *const Regions, region: Region, offset: u64, len: u64) Er
     return externalRange(regions, region.index, offset, len);
 }
 
+const bulk_chunk = 8192;
+
+fn copyChunked(memory: anytype, from: u32, to: u32, start: u64, len: u64) Error!u64 {
+    var buffer: [chunk]u8 = undefined;
+    var done: u64 = start;
+    while (done < len) {
+        const step: usize = @intCast(@min(len - done, chunk));
+        const at: u32 = @intCast(done);
+        memory.read(from + at, buffer[0..step]) catch return error.Refused;
+        memory.write(to + at, buffer[0..step]) catch return error.Refused;
+        done += step;
+    }
+    return done;
+}
+
 /// Copy dma.len bytes from dma.src in `src` to dma.dst in `dst`. Returns
 /// the byte count moved; a refused access stops the copy with
 /// error.Refused, leaving the chunks before it in place.
 pub fn copy(memory: anytype, regions: *const Regions, src: Region, dst: Region, dma: regs.Dma) Error!u64 {
     const from = try busAddress(regions, src, dma.src, dma.len);
     const to = try busAddress(regions, dst, dma.dst, dma.len);
-    var buffer: [chunk]u8 = undefined;
+    const dist: u32 = if (to >= from) to - from else from - to;
+    if ((dist != 0 and dist < bulk_chunk) or dma.len <= chunk) {
+        return copyChunked(memory, from, to, 0, dma.len);
+    }
+    var buffer: [bulk_chunk]u8 = undefined;
     var done: u64 = 0;
     while (done < dma.len) {
-        const step: usize = @intCast(@min(dma.len - done, chunk));
+        const step: usize = @intCast(@min(dma.len - done, bulk_chunk));
         const at: u32 = @intCast(done);
-        memory.read(from + at, buffer[0..step]) catch return error.Refused;
-        memory.write(to + at, buffer[0..step]) catch return error.Refused;
+        memory.read(from + at, buffer[0..step]) catch return copyChunked(memory, from, to, done, dma.len);
+        memory.write(to + at, buffer[0..step]) catch return copyChunked(memory, from, to, done, dma.len);
         done += step;
     }
     return done;
@@ -92,4 +111,48 @@ test "externalRange rejects huge len without u64 overflow" {
     const regions: Regions = .{ 0x2200_0000, 0, 0, 0, 0, 0, 0, 0 };
     try std.testing.expectError(error.AddressTooHigh, externalRange(&regions, 0, 0x100, std.math.maxInt(u64)));
     try std.testing.expectEqual(@as(u32, 0x2200_0100), try externalRange(&regions, 0, 0x100, 16));
+}
+
+test "bulk copy matches 256-byte chunk semantics on large, overlapping, and refused ranges" {
+    const Mem = struct {
+        bytes: [20_480]u8 = @splat(0),
+        limit: usize = 20_480,
+        pub fn read(self: *@This(), address: u32, into: []u8) error{Refused}!void {
+            if (address + into.len > self.limit) return error.Refused;
+            @memcpy(into, self.bytes[address..][0..into.len]);
+        }
+        pub fn write(self: *@This(), address: u32, data: []const u8) error{Refused}!void {
+            if (address + data.len > self.limit) return error.Refused;
+            @memcpy(self.bytes[address..][0..data.len], data);
+        }
+    };
+    const regions: Regions = @splat(0);
+    const r0 = Region.fromParam(0);
+    var mem = Mem{};
+    for (0..10_000) |i| {
+        mem.bytes[i] = @truncate(i *% 29 +% 3);
+    }
+    try std.testing.expectEqual(@as(u64, 10_000), try copy(&mem, &regions, r0, r0, .{ .src = 0, .dst = 10_000, .len = 10_000 }));
+    try std.testing.expectEqualSlices(u8, mem.bytes[0..10_000], mem.bytes[10_000..20_000]);
+
+    // Forward overlap inside bulk_chunk must match chunked semantics byte-for-byte.
+    var ov_a = Mem{};
+    var ov_b = Mem{};
+    for (0..1024) |i| {
+        const v: u8 = @truncate(i *% 17 +% 5);
+        ov_a.bytes[i] = v;
+        ov_b.bytes[i] = v;
+    }
+    _ = try copy(&ov_a, &regions, r0, r0, .{ .src = 0, .dst = 128, .len = 768 });
+    _ = try copyChunked(&ov_b, 0, 128, 0, 768);
+    try std.testing.expectEqualSlices(u8, ov_a.bytes[0..1024], ov_b.bytes[0..1024]);
+
+    // Partial refusal mid-bulk must leave prior 256-byte chunks intact.
+    var ref_mem = Mem{ .limit = 10_000 + 600 };
+    for (0..1024) |i| {
+        ref_mem.bytes[i] = @truncate(i +% 1);
+    }
+    try std.testing.expectError(error.Refused, copy(&ref_mem, &regions, r0, r0, .{ .src = 0, .dst = 10_000, .len = 1024 }));
+    try std.testing.expectEqualSlices(u8, ref_mem.bytes[0..512], ref_mem.bytes[10_000..10_512]);
+    try std.testing.expectEqual(@as(u8, 0), ref_mem.bytes[10_512]);
 }

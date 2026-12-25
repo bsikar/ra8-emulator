@@ -74,9 +74,20 @@ pub const Table = struct {
         const from = try dma.externalRange(regions, src.index, d.src, d.len);
         const lut_off: usize = @intCast(d.dst & (size - 1));
         if (d.len > size or lut_off + d.len > size) return error.InternalNotModelled;
+        const total: usize = @intCast(d.len);
+        if (total > dma.chunk) {
+            memory.read(from, self.bytes[lut_off..][0..total]) catch {
+                return self.copyFromMemoryChunked(memory, from, lut_off, d.len);
+            };
+            return d.len;
+        }
+        return self.copyFromMemoryChunked(memory, from, lut_off, d.len);
+    }
+
+    fn copyFromMemoryChunked(self: *Table, memory: anytype, from: u32, lut_off: usize, len: u64) dma.Error!u64 {
         var done: u64 = 0;
-        while (done < d.len) {
-            const step: usize = @intCast(@min(d.len - done, dma.chunk));
+        while (done < len) {
+            const step: usize = @intCast(@min(len - done, dma.chunk));
             const at: u32 = @intCast(done);
             memory.read(from + at, self.bytes[lut_off + at ..][0..step]) catch return error.Refused;
             done += step;
@@ -333,4 +344,30 @@ test "validBounds rejects inverted int8 and int32-LUT activation ranges" {
         int32_f,
     ));
     try std.testing.expect(test_lut.validBounds(.{ .activation_min = 10, .activation_max = 5 }, int32_f));
+}
+
+test "copyFromMemory bulk fast path falls back to 256-byte chunks on partial refusal" {
+    const PartialMem = struct {
+        bytes: [1024]u8 = @splat(0),
+        limit: usize = 512,
+        pub fn read(self: *@This(), address: u32, into: []u8) error{Refused}!void {
+            if (address + into.len > self.limit) return error.Refused;
+            @memcpy(into, self.bytes[address..][0..into.len]);
+        }
+    };
+    var mem = PartialMem{};
+    for (0..512) |i| {
+        mem.bytes[i] = @truncate(i +% 7);
+    }
+    const regions: vela.dma.Regions = @splat(0);
+    var table = test_lut.Table{};
+    try std.testing.expectError(error.Refused, table.copyFromMemory(
+        &mem,
+        &regions,
+        vela.dma.Region.fromParam(0x0000),
+        vela.dma.Region.fromParam(0x0103),
+        .{ .src = 0, .dst = 0, .len = 1024 },
+    ));
+    try std.testing.expectEqualSlices(u8, mem.bytes[0..512], table.bytes[0..512]);
+    try std.testing.expectEqual(@as(u8, 0), table.bytes[512]);
 }
