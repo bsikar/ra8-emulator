@@ -5,4 +5,5 @@ pub const watch = @import("watch.zig");
 
 test {
     _ = diff;
+    _ = watch;
 }
