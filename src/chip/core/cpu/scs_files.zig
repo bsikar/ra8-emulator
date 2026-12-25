@@ -66,7 +66,7 @@ pub const Scs = struct {
     /// false leaves the read to RAM.
     pub fn load(self: Scs, address: u32, into: []u8) bool {
         if (!self.has_fpu) {
-            if (fp_scb.isFpAddress(address) and into.len == fp_scb.width) {
+            if (into.len != 0 and scs_regs.isFpScbRange(address, into.len)) {
                 @memset(into, 0);
                 return true;
             }
@@ -92,9 +92,10 @@ pub const Scs = struct {
         if (self.cut) |edge| try edge.see(memory, address, effective);
         try memory.write(address, effective);
         if (owed) |unit| {
+            const width = @min(effective.len, 4);
             var padded = @as([4]u8, @splat(0));
-            @memcpy(padded[0..@min(effective.len, 4)], effective[0..@min(effective.len, 4)]);
-            unit.record(address, @intCast(effective.len), std.mem.readInt(u32, &padded, .little), standing);
+            @memcpy(padded[0..width], effective[0..width]);
+            unit.record(address, @intCast(width), std.mem.readInt(u32, &padded, .little), standing);
             unit.apply(memory) catch return bus.Error.Unmapped;
         }
         try self.mirrorModels(memory, address, effective);
@@ -180,3 +181,138 @@ pub fn putWord(memory: bus.Bus, address: u32, value: u32) bus.Error!void {
     std.mem.writeInt(u32, &bytes, value, .little);
     try memory.write(address, &bytes);
 }
+
+test "scs_files attachFp and policy propagate FPU presence and SCS configuration" {
+    var fp: fp_state.State = .{};
+    var scs: Scs = .{ .systicks = 1, .has_security = false, .dwt_numcomp = 4, .fpb_wired = true };
+
+    scs.attachFp(&fp, false);
+    try std.testing.expect(scs.fp == null);
+    try std.testing.expect(!scs.has_fpu);
+    try std.testing.expect(!scs.policy().has_fpu);
+    try std.testing.expectEqual(@as(u2, 1), scs.policy().systicks);
+    try std.testing.expectEqual(@as(?u4, 4), scs.policy().dwt_numcomp);
+    try std.testing.expect(scs.policy().fpb_wired);
+
+    scs.attachFp(&fp, true);
+    try std.testing.expect(scs.fp == &fp);
+    try std.testing.expect(scs.has_fpu);
+    try std.testing.expect(scs.policy().has_fpu);
+}
+
+test "scs_files load returns RAZ across FP SCB range when FPU absent and reads FP state when present" {
+    var scs_no_fp: Scs = .{ .has_fpu = false };
+    var half: [2]u8 = .{ 0xAA, 0xBB };
+    try std.testing.expect(scs_no_fp.load(fp_scb.address.cpacr, &half));
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0 }, &half);
+
+    var word: [4]u8 = @splat(0xFF);
+    try std.testing.expect(scs_no_fp.load(fp_scb.address.fpccr, &word));
+    try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, &word, .little));
+    try std.testing.expect(!scs_no_fp.load(memmap.scb.vtor, &word));
+
+    var fp: fp_state.State = .{ .context = .{ .fpcar = 0x2000_0100 } };
+    const scs_fp: Scs = .{ .fp = &fp, .has_fpu = true };
+    try std.testing.expect(scs_fp.load(fp_scb.address.fpcar, &word));
+    try std.testing.expectEqual(@as(u32, 0x2000_0100), std.mem.readInt(u32, &word, .little));
+    try std.testing.expect(!scs_fp.load(fp_scb.address.fpcar, &half));
+}
+
+test "scs_files store suppresses FP SCB writes when FPU absent and mirrors masked FP state when present" {
+    var store = try TestStore.init(null);
+    defer store.deinit();
+    const guest: TestGuest = .{ .store = &store };
+    const gb = GuestBus.of(&guest, false);
+
+    try guest.writeWord(fp_scb.address.fpcar, 0x1234_5678);
+    const scs_no_fp: Scs = .{ .has_fpu = false };
+    var payload: [4]u8 = undefined;
+    std.mem.writeInt(u32, &payload, 0xDEAD_BEEF, .little);
+    try scs_no_fp.store(gb, fp_scb.address.fpcar, &payload);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), try guest.readWord(fp_scb.address.fpcar));
+
+    var fp: fp_state.State = .{};
+    const scs_fp: Scs = .{ .fp = &fp, .has_fpu = true };
+    std.mem.writeInt(u32, &payload, 0x2000_0107, .little);
+    try scs_fp.store(gb, fp_scb.address.fpcar, &payload);
+    // FPCAR low 3 bits are RES0 and masked back into RAM.
+    const mirrored = try guest.readWord(fp_scb.address.fpcar);
+    try std.testing.expectEqual(fp.context.fpcar, mirrored);
+    try std.testing.expectEqual(@as(u32, 0x2000_0100), mirrored);
+}
+
+test "scs_files store applies W1C CFSR clears and mirrors SAU and MPU RNR rebanking" {
+    var store = try TestStore.init(null);
+    defer store.deinit();
+    const guest: TestGuest = .{ .store = &store };
+    const gb = GuestBus.of(&guest, false);
+
+    var clears = fault_clear.Clears.init();
+    var part_sau = sau.Sau.init();
+    var unit_mpu = mpu.Mpu.init();
+    const scs: Scs = .{ .clears = &clears, .partitions = &part_sau, .regions = &unit_mpu };
+
+    // Seed CFSR with two fault bits, then W1C one of them.
+    try guest.writeWord(memmap.scb.cfsr, 0x0001_0002);
+    var w: [4]u8 = undefined;
+    std.mem.writeInt(u32, &w, 0x0000_0002, .little);
+    try scs.store(gb, memmap.scb.cfsr, &w);
+    try std.testing.expectEqual(@as(u32, 0x0001_0000), try guest.readWord(memmap.scb.cfsr));
+
+    // Program SAU region 0, switch to region 1, then switch back to 0 and check RBAR/RLAR mirror.
+    std.mem.writeInt(u32, &w, 0, .little);
+    try scs.store(gb, memmap.sau.rnr, &w);
+    std.mem.writeInt(u32, &w, 0x2000_0000, .little);
+    try scs.store(gb, memmap.sau.rbar, &w);
+    std.mem.writeInt(u32, &w, 0x2000_FFE1, .little);
+    try scs.store(gb, memmap.sau.rlar, &w);
+    std.mem.writeInt(u32, &w, 1, .little);
+    try scs.store(gb, memmap.sau.rnr, &w);
+    try std.testing.expectEqual(@as(u32, 0), try guest.readWord(memmap.sau.rbar));
+    std.mem.writeInt(u32, &w, 0, .little);
+    try scs.store(gb, memmap.sau.rnr, &w);
+    try std.testing.expectEqual(@as(u32, 0x2000_0000), try guest.readWord(memmap.sau.rbar));
+    try std.testing.expectEqual(@as(u32, 0x2000_FFE1), try guest.readWord(memmap.sau.rlar));
+
+    // Program MPU region 0, switch RNR away and back, verify RBAR mirrored.
+    std.mem.writeInt(u32, &w, 0, .little);
+    try scs.store(gb, memmap.mpu.rnr, &w);
+    std.mem.writeInt(u32, &w, 0x2000_0020, .little);
+    try scs.store(gb, memmap.mpu.rbar, &w);
+    std.mem.writeInt(u32, &w, 4, .little);
+    try scs.store(gb, memmap.mpu.rnr, &w);
+    try std.testing.expectEqual(@as(u32, 0), try guest.readWord(memmap.mpu.rbar));
+    std.mem.writeInt(u32, &w, 0, .little);
+    try scs.store(gb, memmap.mpu.rnr, &w);
+    try std.testing.expectEqual(@as(u32, 0x2000_0020), try guest.readWord(memmap.mpu.rbar));
+}
+
+test "scs_files fileItm captures stimulus text, trips Until matcher, and restores FIFOREADY" {
+    var store = try TestStore.init(null);
+    defer store.deinit();
+    const guest: TestGuest = .{ .store = &store };
+    var gb = GuestBus.of(&guest, false);
+
+    var port: itm_port.Itm = .{};
+    var wait: Until = .{ .needle = "OK" };
+    const scs: Scs = .{ .itm = &port, .itm_until = &wait };
+
+    // Enable ITM TCR and TER port 0 via scs.store.
+    var w: [4]u8 = undefined;
+    std.mem.writeInt(u32, &w, 1, .little);
+    try scs.store(gb, itm_port.base + itm_port.offsets.tcr, &w);
+    try scs.store(gb, itm_port.base + itm_port.offsets.ter, &w);
+
+    for ("OK\n") |ch| {
+        try scs.store(gb, itm_port.base, &.{ch});
+    }
+    try std.testing.expectEqualStrings("OK\n", port.output());
+    try std.testing.expect(wait.seen);
+    try std.testing.expectEqual(@as(u32, 1), try guest.readWord(itm_port.base));
+
+    // Direct fileItm outside ITM span is a no-op.
+    try fileItm(gb.view(), &port, memmap.scb.vtor, &w);
+}
+
+const TestGuest = @import("memory/guest/guest.zig").Guest;
+const TestStore = @import("memory/store.zig").Store;
