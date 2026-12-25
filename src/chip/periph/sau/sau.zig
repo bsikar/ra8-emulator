@@ -117,9 +117,9 @@ pub const Region = struct {
         return self.enabled and at >= self.base and at <= self.limit;
     }
 
-    pub fn bytes(self: Region) u32 {
+    pub fn bytes(self: Region) u64 {
         if (!self.enabled or self.limit < self.base) return 0;
-        return self.limit - self.base + 1;
+        return @as(u64, self.limit - self.base) + 1;
     }
 };
 
@@ -265,7 +265,7 @@ test "a region reads its span out of the RBAR/RLAR pair" {
     try std.testing.expectEqual(@as(u32, 0x020F_FFFF), region.limit);
     try std.testing.expect(region.enabled);
     try std.testing.expect(!region.callable);
-    try std.testing.expectEqual(@as(u32, 0x0008_0000), region.bytes());
+    try std.testing.expectEqual(@as(u64, 0x0008_0000), region.bytes());
 }
 
 test "a limit is inclusive, so the bits the field cannot hold read as ones" {
@@ -277,7 +277,7 @@ test "a region that is not enabled covers nothing" {
     const region = test_sau.Region.fromPair(0x2200_0000, 0x221F_FFE0);
     try std.testing.expect(!region.enabled);
     try std.testing.expect(!region.covers(0x2200_0004));
-    try std.testing.expectEqual(@as(u32, 0), region.bytes());
+    try std.testing.expectEqual(@as(u64, 0), region.bytes());
 }
 
 test "RLAR.NSC marks a region Non-Secure Callable" {
@@ -369,4 +369,9 @@ test "a store anywhere else in the window changes nothing" {
 test {
     _ = attribution;
     _ = idau;
+}
+
+test "a full 4 GiB SAU region computes its byte span without u32 overflow" {
+    const region = test_sau.Region.fromPair(0x0000_0000, 0xFFFF_FFE0 | test_sau.field.rlar_enable);
+    try std.testing.expectEqual(@as(u64, 0x1_0000_0000), region.bytes());
 }

@@ -69,10 +69,12 @@ pub const Unit = struct {
     }
 
     pub fn read(self: *Unit, address: u32, width: u3) u32 {
+        if (address < win_base or address >= win_base + win_span) return 0;
         return lanes.part(self.word(), address - win_base, width);
     }
 
     pub fn write(self: *Unit, address: u32, width: u3, value: u32) void {
+        if (address < win_base or address >= win_base + win_span) return;
         if (!self.protection.unlocked(guard)) {
             self.dropped_locked +%= 1;
             return;
@@ -258,4 +260,14 @@ test "one bus window, four bytes wide" {
     const one = fix.unit.block();
     try std.testing.expectEqual(vscr.win_base, one.base);
     try std.testing.expectEqual(@as(u32, 4), one.size);
+}
+
+test "out-of-window VSCR accesses return zero and leave state quiet" {
+    var fix: Fixture = undefined;
+    fix.init();
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(vscr.win_base - 1, 1));
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(vscr.win_base + vscr.win_span, 1));
+    fix.unit.write(vscr.win_base - 1, 1, vscr.bit.vscm);
+    fix.unit.write(vscr.win_base + vscr.win_span, 1, vscr.bit.vscm);
+    try std.testing.expect(fix.unit.quiet());
 }

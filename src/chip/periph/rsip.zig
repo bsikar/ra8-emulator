@@ -113,6 +113,7 @@ pub const Rsip = struct {
     /// Record a read and return zero (strict mode subsequently faults).
     pub fn read(self: *Rsip, address: u32, width: u3) u32 {
         const resolved = self.classifyAddress(address);
+        if (resolved.offset >= win_span) return 0;
         self.reads += 1;
         if (resolved.nonsecure) self.ns_reads += 1;
         if (self.strict) self.faulted_reads += 1;
@@ -124,6 +125,7 @@ pub const Rsip = struct {
     /// Record a write and discard the value (strict mode subsequently faults).
     pub fn write(self: *Rsip, address: u32, width: u3, value: u32) void {
         const resolved = self.classifyAddress(address);
+        if (resolved.offset >= win_span) return;
         self.writes += 1;
         if (resolved.nonsecure) self.ns_writes += 1;
         if (self.strict) self.faulted_writes += 1;
@@ -303,4 +305,12 @@ test "RSIP tracks up to max_tracked_offsets and counts overflow" {
     try std.testing.expectEqual(@as(u64, 3), unit.overflow_offsets);
     try std.testing.expectEqual(@as(u64, max_tracked_offsets + 3), unit.distinctOffsets());
     try std.testing.expectEqual(@as(u64, max_tracked_offsets + 3), unit.reads);
+}
+
+test "out-of-window RSIP accesses stay quiet and do not trip contractViolation" {
+    var unit = Rsip.init();
+    try std.testing.expectEqual(@as(u32, 0), unit.read(win_base + win_span, 4));
+    unit.write(win_base - 4, 4, 0xDEAD_BEEF);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expect(!unit.contractViolation());
 }

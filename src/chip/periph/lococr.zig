@@ -53,7 +53,8 @@ pub const Unit = struct {
     }
 
     pub fn read(self: *const Unit, at: u32, width: u3) u32 {
-        return lanes.part(self.lococr, at - address, width);
+        if (at != address) return 0;
+        return lanes.part(self.lococr, 0, width);
     }
 
     pub fn write(self: *Unit, at: u32, width: u3, value: u32) void {
@@ -64,7 +65,7 @@ pub const Unit = struct {
             return;
         }
         const was_running = self.running();
-        self.lococr = @truncate(value);
+        self.lococr = @as(u8, @truncate(value)) & lcstp;
         self.stores +%= 1;
         if (was_running and !self.running()) self.stops +%= 1;
         if (!was_running and self.running()) self.starts +%= 1;
@@ -166,4 +167,14 @@ test "the block puts LOCOCR on the bus" {
     try bus.add(fix.unit.block());
     bus.write(0x4001_E400, 1, 1);
     try std.testing.expect(!fix.unit.running());
+}
+
+test "out-of-window reads return zero and reserved LOCOCR bits stay clear" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.unlock();
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(loco.address - 1, 1));
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(loco.address + 4, 1));
+    fix.unit.write(loco.address, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, loco.lcstp), fix.unit.read(loco.address, 1));
 }

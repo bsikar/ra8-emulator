@@ -207,14 +207,18 @@ pub const Shape = struct {
 
     /// Bytes a line of visible pixels occupies, which is not the stride: the
     /// stride may pad, and a sub-byte format packs several pixels per byte.
+    fn lineBytes64(self: Shape) u64 {
+        return (@as(u64, self.width) * self.bits + 7) / 8;
+    }
+
     pub fn lineBytes(self: Shape) u32 {
-        return (self.width * self.bits + 7) / 8;
+        return @intCast(@min(self.lineBytes64(), std.math.maxInt(u32)));
     }
 
     /// Bytes from the base to the end of the last line, or null on overflow.
     pub fn bytes(self: Shape) ?u32 {
         if (self.height == 0 or self.width == 0) return null;
-        const span = @as(u64, self.stride) * (self.height - 1) + self.lineBytes();
+        const span = @as(u64, self.stride) * (self.height - 1) + self.lineBytes64();
         if (span > limits.max_bytes) return null;
         return @intCast(span);
     }
@@ -274,15 +278,17 @@ pub const Fold = struct {
 /// taken from the high end of its byte first, which is the order the fetch
 /// unit scans a line in.
 pub fn fetch(line: []const u8, column: u32, bits: u32) u32 {
+    if (bits == 0 or bits > 32) return 0;
     if (bits == 8) return if (column < line.len) line[column] else 0;
     if (bits >= 8) {
         const stride = bits / 8;
-        const at = column * stride;
+        const at: u64 = @as(u64, column) * stride;
         if (at + stride > line.len) return 0;
+        const start: usize = @intCast(at);
         var value: u32 = 0;
         var byte: u32 = 0;
         while (byte < stride) : (byte += 1) {
-            value |= @as(u32, line[at + byte]) << @intCast(byte * 8);
+            value |= @as(u32, line[start + byte]) << @intCast(byte * 8);
         }
         return value;
     }
@@ -541,4 +547,14 @@ test "pixels accumulate across scans and the last picture is kept" {
     try std.testing.expectEqual(@as(u32, 12), scanner.pixels);
     try std.testing.expectEqual(@as(u32, 8), scanner.last.?.pixels);
     try std.testing.expect(scanner.last_refusal == null);
+}
+
+test "huge shape widths reject as too_big and fetch guards zero, wide, and overflowing inputs" {
+    const palette = test_clut.Palette{};
+    const huge = test_shape(0x1000_0000, 1, 4, .argb8888);
+    try std.testing.expectEqual(@as(?scan.Refusal, .too_big), scan.validate(huge, &palette));
+    const buf = [_]u8{ 0x11, 0x22, 0x33, 0x44 };
+    try std.testing.expectEqual(@as(u32, 0), scan.fetch(&buf, 0, 0));
+    try std.testing.expectEqual(@as(u32, 0), scan.fetch(&buf, 0, 64));
+    try std.testing.expectEqual(@as(u32, 0), scan.fetch(&buf, 0x4000_0000, 32));
 }

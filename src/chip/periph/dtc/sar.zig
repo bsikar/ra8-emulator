@@ -59,16 +59,20 @@ pub const Unit = struct {
     }
 
     pub fn read(self: *const Unit, address: u32, width: u3) u32 {
-        return lanes.part(self.word, (address -% win_base) & 0x3, width);
+        const offset = address -% win_base;
+        if (offset >= win_span) return 0;
+        return lanes.part(self.word, offset & 0x3, width);
     }
 
     pub fn write(self: *Unit, address: u32, width: u3, value: u32) void {
+        const offset = address -% win_base;
+        if (offset >= win_span) return;
         const gate = self.protection orelse return;
         if (!gate.unlocked(prcr.group.sar)) {
             self.locked_writes +%= 1;
             return;
         }
-        const merged = lanes.merge(self.word, (address -% win_base) & 0x3, width, value);
+        const merged = lanes.merge(self.word, offset & 0x3, width, value);
         self.word = merged & field.writable;
         self.writes +%= 1;
     }
@@ -145,4 +149,13 @@ test "with PRC4 shut a store is dropped and counted" {
     try std.testing.expectEqual(test_sar.reset, unit.word);
     try std.testing.expectEqual(@as(u32, 1), unit.locked_writes);
     try std.testing.expect(!unit.quiet());
+}
+
+test "out-of-window DTCSAR accesses return zero and do not alias or count writes" {
+    const open = test_gate(true);
+    var unit = test_sar.Unit.init(&open);
+    unit.write(test_sar.win_base + test_sar.win_span, 4, test_sar.field.writable);
+    unit.write(test_sar.win_base - 4, 4, test_sar.field.writable);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_sar.win_base + test_sar.win_span, 4));
 }

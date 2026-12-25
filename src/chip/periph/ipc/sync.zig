@@ -178,7 +178,7 @@ pub fn decode(offset: u32) ?Target {
     if (offset < nmi.base or offset >= nmi.base + nmi.span) return null;
     const relative = offset - nmi.base;
     const unit = relative / nmi.stride;
-    return switch (relative % nmi.stride) {
+    return switch ((relative % nmi.stride) & ~@as(u32, 3)) {
         nmi.off_sta => .{ .nmi_status = unit },
         nmi.off_set => .{ .nmi_set = unit },
         nmi.off_clr => .{ .nmi_clear = unit },
@@ -521,4 +521,15 @@ test "the IPC block's repeat reaches the semaphore through the peripheral bus" {
     try std.testing.expect(bus.repeat(semAddress(4), 4, 9));
     try std.testing.expectEqual(reads + 9, bus.counters.reads);
     try std.testing.expectEqual(@as(u32, 9), unit.locks.semaphores[4].contentions);
+}
+
+test "sub-word NMI register offsets decode to the NMI register instead of falling through to shadow" {
+    var unit = ipc.Ipc.init();
+    unit.write(nmiAddress(0, sync.nmi.off_sta) + 1, 1, 0xAB);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(nmiAddress(0, sync.nmi.off_sta) + 1, 1));
+    unit.write(nmiAddress(0, sync.nmi.off_set) + 1, 1, 0xCD);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(nmiAddress(0, sync.nmi.off_set) + 1, 1));
+    unit.write(nmiAddress(0, sync.nmi.off_clr) + 1, 1, 0xEF);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(nmiAddress(0, sync.nmi.off_clr) + 1, 1));
+    try std.testing.expect(unit.quiet());
 }
