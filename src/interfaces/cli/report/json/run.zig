@@ -63,7 +63,7 @@ pub const Run = struct {
     dumps: ?*const json_dumps.Dumps = null,
     /// The `--cpu-load` table per core; null when not asked.
     load: ?*const json_load.Load = null,
-    /// The loaded ThreadX modules; no key when none.
+    /// The loaded RTOS modules; no key when none.
     modules: ?*const rtos_modules_report.Listed = null,
     eink_log: ?*const eink_log.Run = null,
 };

@@ -1,7 +1,7 @@
 //! The loaded-modules section of the text report (RA8EMU-1139).
 //!
 //! Printed only when the image names the Module Manager's list head and the
-//! list holds at least one module, so every run without ThreadX modules
+//! list holds at least one module, so every run without RTOS modules
 //! reports exactly what it did before. Layout and walk live in
 //! src/session/rtos_modules/modules.zig; `--report json` writes the same `Listed`.
 const std = @import("std");

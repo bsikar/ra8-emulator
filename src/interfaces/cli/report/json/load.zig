@@ -1,7 +1,7 @@
 //! The `cpu_load` object of `--report json` (RA8EMU-266): the table
 //! `--cpu-load` prints, per core, from the same tracer and the same split
 //! (src/session/rtos/report.zig). Null when `--cpu-load` was not given; a
-//! core with no ThreadX to trace is null inside it.
+//! core with no RTOS (`_tx_*` ABI) to trace is null inside it.
 //!
 //! Each owner carries its kind (`before`, `idle`, `thread`, `exception`),
 //! its id (the thread's control block or the exception number; null for

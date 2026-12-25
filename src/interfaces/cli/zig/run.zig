@@ -1,6 +1,6 @@
 //! A `--cpu zig` run started from main, with the board's time wired in. This
 //! charges SysTick, DWT_CYCCNT and the blocks at every chunk boundary, the
-//! same boundary, so a ThreadX image gets its tick and the peripherals that
+//! same boundary, so an RTOS image gets its tick and the peripherals that
 //! count time (the USB host script among them) move.
 const run_report = @import("run_report.zig");
 const session = @import("ra8_session");

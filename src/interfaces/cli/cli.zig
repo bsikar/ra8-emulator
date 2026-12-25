@@ -145,7 +145,7 @@ pub const Options = struct {
     /// A place whose stores to record, as the command line spelled it.
     /// Null watches nothing and costs the run nothing.
     watch_place: ?[]const u8 = null,
-    /// `--trace-rtos`: record ThreadX thread switches. src/session/rtos.hook.zig.
+    /// `--trace-rtos`: record RTOS (`fw_rtos` / `_tx_*` ABI) thread switches. src/session/rtos/hook.zig.
     trace_rtos: bool = false,
     /// `--trace-rtos-out FILE`: also write the trace there.
     trace_rtos_out: ?[]const u8 = null,

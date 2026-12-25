@@ -6,7 +6,7 @@
 //! thread, else idle. Time before a core's first event goes to `before`,
 //! because nothing yet says what ran.
 //!
-//! One exception to "innermost exception first": ThreadX's Cortex-M
+//! One exception to "innermost exception first": the `_tx_*` Cortex-M
 //! scheduler waits for work inside PendSV_Handler, looping on WFI in
 //! `__tx_ts_wait` in Handler mode after storing 0 to the current-thread
 //! pointer (RA8EMU-303). Charged as PendSV, an idle board reads as 99%

@@ -1,7 +1,7 @@
-//! A ThreadX module's symbols, moved to where the Module Manager loaded it
+//! An RTOS module's symbols, moved to where the Module Manager loaded it
 //! (RA8EMU-1141, part of RA8EMU-1084).
 //!
-//! A module ELF is linked at a fixed base (txm_hello_m33 puts its preamble
+//! A module ELF is linked at a fixed base (for example, preamble
 //! and code at 0x30000), but the manager copies the code to wherever it
 //! allocates, and records that address as the instance's code_start
 //! (rtos_modules.modules.offset.code_start). Every code address in the ELF is then

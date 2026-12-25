@@ -1,15 +1,12 @@
-//! The ThreadX Module Manager's loaded modules, read from target memory
+//! The `fw_rtos` (`_txm_*` ABI) Module Manager's loaded modules, read from target memory
 //! (RA8EMU-1139, under RA8EMU-1084).
 //!
 //! The manager keeps every loaded module on a circular, doubly linked list
 //! headed by `_txm_module_manager_loaded_list_ptr`. Each entry is a
-//! TXM_MODULE_INSTANCE from common_modules/inc/txm_module.h at the ThreadX
-//! revision the firmware pins. Its first fields are plain words, so their
-//! offsets hold on any 32-bit port. The list link sits after the port's MPU
-//! extension, two TX_THREADs and a TX_QUEUE, so its offset is the firmware's
-//! build: the M85 manager (ports_module/cortex_m33/gnu, with RA8FW-484's
-//! txm_module_port.h at 7 MPU entries, 4 shared) and the kernel config in
-//! port/threadx/inc/tx_user.h. Measured there with offsetof: the instance is
+//! `TXM_MODULE_INSTANCE` control block (`_txm_*` ABI). Its first fields are
+//! plain words, so their offsets hold on any 32-bit port. The list link sits
+//! after the port's MPU extension (7 MPU entries, 4 shared per RA8FW-484),
+//! two `TX_THREAD`s, and a `TX_QUEUE`. Measured with offsetof: the instance is
 //! 1180 bytes, TX_THREAD 232, and loaded_next sits at 1172.
 //!
 //! This file only knows the layout. Whatever reads target memory is passed

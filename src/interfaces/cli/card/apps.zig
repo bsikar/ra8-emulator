@@ -1,8 +1,8 @@
-//! `--app FILE.fwapp` (RA8EMU-1138): ThreadX module apps for the SDHI card.
+//! `--app FILE.fwapp` (RA8EMU-1138): `fw_rtos` module apps for the SDHI card.
 //!
 //! An app reaches the board the way it does on hardware: as a file in the
 //! card's root that ra8-firmware's loader reads, verifies and hands to the
-//! Module Manager (txm_sd_hello_m85). The emulator only admits each app's
+//! Module Manager (`mod_sd_hello_m85`). The emulator only admits each app's
 //! header against the firmware's rules before boot, so a malformed app is
 //! refused with the same error the loader would name instead of after a
 //! boot; the signature stays the firmware's check. Root lays the admitted
@@ -74,7 +74,7 @@ fn readFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ![]u8 {
 }
 
 /// The name a manager call passes for this app: the file name without
-/// its .fwapp extension (txm_sd_hello_m85's loader names instances this
+/// its .fwapp extension (`mod_sd_hello_m85`'s loader names instances this
 /// way, and the emulator only knows the file name).
 fn stem(name: []const u8) []const u8 {
     const mark = std.mem.lastIndexOf(u8, name, pair_mark[0..0] ++ ".fwapp") orelse return name;

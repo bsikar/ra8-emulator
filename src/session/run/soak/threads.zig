@@ -1,9 +1,9 @@
-//! ThreadX threads' stack canaries for a soak (RA8EMU-619, slice 2).
+//! RTOS (`fw_rtos` / `_tx_*` ABI) thread stack canaries for a soak (RA8EMU-619, slice 2).
 //!
-//! ThreadX fills each new thread's stack with 0xEFEFEFEF before linking it
+//! The RTOS fills each new thread's stack with 0xEFEFEFEF before linking it
 //! into `_tx_thread_created_ptr`'s circular list, so the lowest stack word
 //! (`tx_thread_stack_start`) still holds the fill until the stack overruns.
-//! Offsets are TX_THREAD's in Eclipse ThreadX 6.4 on the Cortex-M ports:
+//! Offsets match the `TX_THREAD` control-block layout on Cortex-M ports:
 //! `tx_thread_created_next` sits after TX_THREAD_EXTENSION_1 (empty there)
 //! and before EXTENSION_2, so TrustZone and single-zone builds share it.
 //!

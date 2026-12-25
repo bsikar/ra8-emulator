@@ -2,7 +2,7 @@
 //!
 //! The Zig core owns no hooks, so the tracer listens the way watch_bus.zig
 //! does: it sits between the core and its bus, and between the core and its
-//! exception source. A store to ThreadX's current-thread pointer reaches
+//! exception source. A store to the RTOS current-thread pointer reaches
 //! Tracer.onStore; an exception the core takes or returns from is recorded
 //! as it is reported to the source. Everything else passes straight on.
 const std = @import("std");

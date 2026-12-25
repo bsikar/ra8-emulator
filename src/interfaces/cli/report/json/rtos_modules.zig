@@ -1,4 +1,4 @@
-//! The `modules` array of `--report json` (RA8EMU-1139): the ThreadX
+//! The `modules` array of `--report json` (RA8EMU-1139): the `fw_rtos`
 //! modules the Module Manager had loaded as the run ended, read the way the
 //! text report reads them (src/session/rtos_modules/report.zig).
 //!

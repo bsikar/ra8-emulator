@@ -1,4 +1,4 @@
-//! ThreadX module loads and unloads onto the session event stream
+//! RTOS (`fw_rtos` / `_txm_*` ABI) module loads and unloads onto the session event stream
 //! (RA8EMU-1139).
 //!
 //! The Module Manager keeps its loaded modules on a list

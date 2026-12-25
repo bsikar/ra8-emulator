@@ -1,7 +1,7 @@
 //! Where a parsed `.fwapp` lands in a module region, and the copy that puts
 //! it there (RA8EMU-54).
 //!
-//! A ThreadX module runs from one Non-Secure region: its code first, then its
+//! An RTOS module (`fw_rtos` / `_txm_*` ABI) runs from one Non-Secure region: its code first, then its
 //! data, each starting on a 32-byte boundary because that is the Armv8-M MPU
 //! granule a module's region is fenced with. plan() works out the addresses
 //! without touching memory, so a caller can refuse a module that does not fit
