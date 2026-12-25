@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Brighton Sikarskie
+#
+# Dispatches bsikar/ra8-firmware ci.yml (--test-only ReleaseSafe) with a
+# verified Zig 0.17.0 package hash when a PR is labeled `run-firmware-eil`
+# or marked `ready_for_review` (RA8CI-377).
+---
+name: firmware-eil
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [labeled, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  ZIG_VERSION: "0.17.0"
+  ZIG_LINUX_X86_64_SHA256: >-
+    1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
+
+jobs:
+  dispatch-firmware-eil:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (
+        (github.event.action == 'labeled' &&
+          github.event.label.name == 'run-firmware-eil') ||
+        github.event.action == 'ready_for_review'
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Install pinned Zig 0.17.0 toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          tarball="zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          url="https://ziglang.org/download/${ZIG_VERSION}/${tarball}"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "${tmp}"' EXIT
+          curl --proto '=https' --tlsv1.2 -fsSL "${url}" -o "${tmp}/${tarball}"
+          printf '%s  %s\n' "${ZIG_LINUX_X86_64_SHA256}" "${tmp}/${tarball}" \
+            | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/zig"
+          tar -xJf "${tmp}/${tarball}" --strip-components=1 \
+            -C "${RUNNER_TEMP}/zig"
+          echo "${RUNNER_TEMP}/zig" >> "${GITHUB_PATH}"
+      - name: Compute candidate Zig 0.17.0 package hash
+        id: hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="${{ github.event.pull_request.head.sha }}"
+          url="https://github.com/bsikar/ra8-emulator/archive/${sha}.tar.gz"
+          tmp_cache="$(mktemp -d)"
+          trap 'rm -rf -- "${tmp_cache}"' EXIT
+          zig_hash="$(ZIG_GLOBAL_CACHE_DIR="${tmp_cache}" zig fetch "${url}")"
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+          echo "zig_hash=${zig_hash}" >> "${GITHUB_OUTPUT}"
+      - name: Dispatch bsikar/ra8-firmware --test-only (ReleaseSafe)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RA8_CROSS_REPO_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh workflow run -R bsikar/ra8-firmware ci.yml --ref dev \
+            -f "emulator_commit=${{ steps.hash.outputs.sha }}" \
+            -f "emulator_zig_hash=${{ steps.hash.outputs.zig_hash }}" \
+            -f "emu_optimize=ReleaseSafe"
+      - name: Post dispatch confirmation to PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pr_num="${{ github.event.pull_request.number }}"
+          sha="${{ steps.hash.outputs.sha }}"
+          zig_hash="${{ steps.hash.outputs.zig_hash }}"
+          gh pr comment "${pr_num}" --body "$(cat <<EOF
+          ### Cross-Repo Firmware EIL Dispatched (\`ReleaseSafe\`)
+
+          | Field | Value |
+          |---|---|
+          | Emulator SHA | \`${sha}\` |
+          | Verified Zig Hash | \`${zig_hash}\` |
+          | Target Workflow | \`bsikar/ra8-firmware/.github/workflows/ci.yml@dev\` |
+          | Optimize Mode | \`ReleaseSafe\` |
+          EOF
+          )"
