@@ -39,13 +39,17 @@ const ReverseBisectParams = struct {
 };
 
 const DiffParams = struct {
+    a: ?[]const u8 = null,
+    b: ?[]const u8 = null,
     from_ns: u64 = 0,
     to_ns: u64 = 0,
     pub const mcp_meta = .{
-        .description = "Compute structured state diff between two timestamps or checkpoints",
+        .description = "Compute structured state diff between two history checkpoints, bookmarks, or timestamps",
         .fields = .{
-            .from_ns = .{ .description = "Baseline virtual timestamp in ns" },
-            .to_ns = .{ .description = "Target virtual timestamp in ns" },
+            .a = .{ .description = "Baseline checkpoint/bookmark/position spec (default: 'now' or from_ns)" },
+            .b = .{ .description = "Target checkpoint/bookmark/position spec (default: 'now' or to_ns)" },
+            .from_ns = .{ .description = "Baseline virtual timestamp in ns (used when a is omitted)" },
+            .to_ns = .{ .description = "Target virtual timestamp in ns (used when b is omitted)" },
         },
     };
 };
@@ -65,6 +69,7 @@ const BranchParams = struct {
     action: BranchAction = .list,
     branch_id: u32 = 0,
     label: []const u8 = "",
+    place: []const u8 = "",
     timestamp_ns: u64 = 0,
     pub const mcp_meta = .{
         .description = "List, switch, or delete history branches, or set bookmarks/markers",
@@ -72,6 +77,7 @@ const BranchParams = struct {
             .action = .{ .description = "Operation (list, switch_branch, delete, bookmark, marker)" },
             .branch_id = .{ .description = "Target branch ID" },
             .label = .{ .description = "Label text for bookmark/marker" },
+            .place = .{ .description = "Symbol or 0x address for marker_set" },
         },
     };
 };
@@ -147,12 +153,42 @@ fn handleReverseBisect(st: *BridgeState, ctx: *mcp.RequestContext, params: Rever
     }
 }
 
+fn formatDiffSide(buf: []u8, explicit: ?[]const u8, ns: u64) ![]const u8 {
+    if (explicit) |s| {
+        if (s.len > 0) return s;
+    }
+    if (ns == 0) return "now";
+    return std.fmt.bufPrint(buf, "{d}", .{ns});
+}
+
 fn handleDiff(st: *BridgeState, ctx: *mcp.RequestContext, params: DiffParams) !mcp.ToolResult {
-    _ = st;
+    var a_buf: [32]u8 = undefined;
+    var b_buf: [32]u8 = undefined;
+    const side_a = try formatDiffSide(&a_buf, params.a, params.from_ns);
+    const side_b = try formatDiffSide(&b_buf, params.b, params.to_ns);
+
+    const wire = st.link.call(proto.DiffWire, proto.DiffArgs, .diff, .{
+        .a = side_a,
+        .b = side_b,
+    }) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "history diff RPC failed: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
+    };
+
+    var decoded = proto.diff_wire.decode(ctx.arena, wire.bytes) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "history diff decode failed: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
+    };
+    defer decoded.deinit(ctx.arena);
+
     return BridgeState.jsonToolResult(ctx, .{
-        .from_ns = params.from_ns,
-        .to_ns = params.to_ns,
-        .status = "ready",
+        .a = side_a,
+        .b = side_b,
+        .order = @tagName(decoded.order),
+        .frames = decoded.frames,
+        .regs_changed = decoded.regs.len,
+        .pages_changed = decoded.pages.len,
+        .periphs_changed = decoded.periphs.len,
     });
 }
 
@@ -170,42 +206,90 @@ fn handleRegression(st: *BridgeState, ctx: *mcp.RequestContext, params: Regressi
 }
 
 fn handleBranch(st: *BridgeState, ctx: *mcp.RequestContext, params: BranchParams) !mcp.ToolResult {
-    switch (params.action) {
-        .list => {
-            const bl = st.link.call(proto.BranchList, struct {}, .branch_list, .{}) catch {
-                return BridgeState.jsonToolResult(ctx, .{ .count = @as(u32, 0), .branches = &[_]u32{} });
-            };
-            const n = @min(@as(usize, bl.count), proto.branch_wire.count(bl.bytes));
-            const ids = try ctx.arena.alloc(u32, n);
-            for (0..n) |i| {
-                ids[i] = proto.branch_wire.get(bl.bytes, i).id;
-            }
-            return BridgeState.jsonToolResult(ctx, .{ .count = n, .branches = ids });
-        },
-        .switch_branch => {
+    return switch (params.action) {
+        .list => handleBranchList(st, ctx),
+        .switch_branch => blk: {
             const ack = try st.link.call(
                 proto.Ack,
                 proto.BranchSwitch,
                 .branch_switch,
                 .{ .branch = params.branch_id },
             );
-            return BridgeState.jsonToolResult(ctx, .{ .switched = ack.accepted != 0, .branch_id = params.branch_id });
+            break :blk BridgeState.jsonToolResult(ctx, .{
+                .switched = ack.accepted != 0,
+                .branch_id = params.branch_id,
+            });
         },
-        .delete => {
+        .delete => blk: {
             const ack = try st.link.call(
                 proto.Ack,
                 proto.BranchDelete,
                 .branch_delete,
                 .{ .branch = params.branch_id, .confirm = 1 },
             );
-            return BridgeState.jsonToolResult(ctx, .{ .deleted = ack.accepted != 0, .branch_id = params.branch_id });
-        },
-        .bookmark, .marker => {
-            return BridgeState.jsonToolResult(ctx, .{
-                .action = @tagName(params.action),
-                .label = params.label,
-                .timestamp_ns = params.timestamp_ns,
+            break :blk BridgeState.jsonToolResult(ctx, .{
+                .deleted = ack.accepted != 0,
+                .branch_id = params.branch_id,
             });
         },
+        .bookmark => handleBookmarkSet(st, ctx, params),
+        .marker => handleMarkerSet(st, ctx, params),
+    };
+}
+
+fn handleBranchList(st: *BridgeState, ctx: *mcp.RequestContext) !mcp.ToolResult {
+    const bl = st.link.call(proto.BranchList, struct {}, .branch_list, .{}) catch {
+        return BridgeState.jsonToolResult(ctx, .{ .count = @as(u32, 0), .branches = &[_]u32{} });
+    };
+    const n = @min(@as(usize, bl.count), proto.branch_wire.count(bl.bytes));
+    const ids = try ctx.arena.alloc(u32, n);
+    for (0..n) |i| {
+        ids[i] = proto.branch_wire.get(bl.bytes, i).id;
     }
+    return BridgeState.jsonToolResult(ctx, .{ .count = n, .branches = ids });
+}
+
+fn handleBookmarkSet(st: *BridgeState, ctx: *mcp.RequestContext, params: BranchParams) !mcp.ToolResult {
+    if (params.label.len == 0) {
+        return mcp.ToolResult.errTextAlloc(ctx.arena, "bookmark requires a non-empty label");
+    }
+    const res = st.link.call(proto.NavQueryResult, proto.BookmarkSetArgs, .bookmark_set, .{
+        .name = params.label,
+        .has_position = if (params.branch_id != 0 or params.timestamp_ns != 0) 1 else 0,
+        .branch = params.branch_id,
+        .r = params.timestamp_ns,
+    }) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "bookmark_set RPC failed: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
+    };
+    return BridgeState.jsonToolResult(ctx, .{
+        .action = "bookmark",
+        .label = params.label,
+        .found = res.found != 0,
+        .branch = res.branch,
+        .count = res.count,
+        .virtual_ns = res.virtual_ns,
+    });
+}
+
+fn handleMarkerSet(st: *BridgeState, ctx: *mcp.RequestContext, params: BranchParams) !mcp.ToolResult {
+    if (params.label.len == 0) {
+        return mcp.ToolResult.errTextAlloc(ctx.arena, "marker requires a non-empty label");
+    }
+    const place = if (params.place.len > 0) params.place else params.label;
+    const res = st.link.call(proto.NavQueryResult, proto.MarkerSetArgs, .marker_set, .{
+        .name = params.label,
+        .place = place,
+    }) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "marker_set RPC failed: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
+    };
+    return BridgeState.jsonToolResult(ctx, .{
+        .action = "marker",
+        .label = params.label,
+        .place = place,
+        .found = res.found != 0,
+        .count = res.count,
+        .virtual_ns = res.virtual_ns,
+    });
 }

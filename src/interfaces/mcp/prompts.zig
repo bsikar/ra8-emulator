@@ -1,7 +1,5 @@
-//! Hybrid MCP debugging playbook prompts (`@embedFile` defaults + `--prompts-dir`).
-//!
-//! Ships 6 structured playbooks embedded from `docs/mcp_prompts/*.md` while
-//! allowing live zero-recompile overrides via `--prompts-dir <dir>`.
+//! Hybrid MCP prompt registry: `@embedFile` compiled defaults with optional
+//! pre-opened `--prompts-dir <dir>` live override (RFC 0001 Rev 2 §5.4).
 const assets = @import("mcp_prompts_assets");
 const mcp = @import("mcp");
 const std = @import("std");
@@ -16,39 +14,38 @@ pub const Playbook = struct {
     args: []const mcp.protocol.PromptArgument,
 };
 
-const triage_args = [_]mcp.protocol.PromptArgument{
+const hardfault_args = [_]mcp.protocol.PromptArgument{
     .{ .name = "core", .description = "Target core (cpu0 or cpu1)", .required = false },
 };
 const deadlock_args = [_]mcp.protocol.PromptArgument{
-    .{ .name = "window_ms", .description = "Speculative observation window in milliseconds", .required = false },
+    .{ .name = "window_ms", .description = "Trace capture window in ms", .required = false },
 };
 const mpu_args = [_]mcp.protocol.PromptArgument{
     .{ .name = "module_name", .description = "TXM module name", .required = false },
 };
 const bisect_args = [_]mcp.protocol.PromptArgument{
-    .{ .name = "candidate_elf", .description = "Candidate ELF path under --elf-root", .required = true },
+    .{ .name = "good_elf", .description = "Baseline ELF relative path", .required = true },
+    .{ .name = "bad_elf", .description = "Candidate regressing ELF path", .required = true },
 };
 const ui_args = [_]mcp.protocol.PromptArgument{
-    .{ .name = "expected_state", .description = "Expected visual UI state description", .required = true },
-    .{ .name = "inputs", .description = "Optional touch/button input sequence", .required = false },
+    .{ .name = "inputs", .description = "Input script description", .required = false },
 };
 const fault_args = [_]mcp.protocol.PromptArgument{
-    .{ .name = "peripheral", .description = "Peripheral block name (e.g. sci0, i3c0)", .required = true },
-    .{ .name = "fault_mode", .description = "Fault injection mode", .required = true },
+    .{ .name = "fault_spec", .description = "Fault spec (MODEL@ENDPOINT=MODE)", .required = true },
 };
 
 pub const playbooks = [_]Playbook{
     .{
         .name = "triage_hardfault",
         .filename = "triage_hardfault.md",
-        .description = "Pull fault/regs/backtrace/decomp and run reverse_watch_bisect",
+        .description = "Inspect CFSR/HFSR/BFAR/MMFAR, backtrace, and reverse-bisect root fault",
         .embedded = assets.triage_hardfault,
-        .args = &triage_args,
+        .args = &hardfault_args,
     },
     .{
         .name = "debug_dual_core_deadlock",
         .filename = "debug_dual_core_deadlock.md",
-        .description = "Inspect M85+M33 lockstep state and probe perturbation in speculate_probe",
+        .description = "Analyze CPU0/CPU1 IPC mailbox deadlock and timeline summary",
         .embedded = assets.debug_dual_core_deadlock,
         .args = &deadlock_args,
     },
@@ -82,14 +79,35 @@ pub const playbooks = [_]Playbook{
     },
 };
 
+/// Pre-opened prompt directory store safe under Landlock confinement.
 pub const PromptStore = struct {
     prompts_dir: ?[]const u8 = null,
+    dir: ?std.Io.Dir = null,
+    io: ?std.Io = null,
+
+    /// Opens `--prompts-dir` eagerly before OS confinement (`applyOsConfinement`).
+    pub fn open(io: std.Io, prompts_dir: ?[]const u8) PromptStore {
+        const path = prompts_dir orelse return .{};
+        const dir = std.Io.Dir.cwd().openDir(io, path, .{ .follow_symlinks = false }) catch |err| {
+            std.log.warn("mcp: cannot open --prompts-dir '{s}': {s}", .{ path, @errorName(err) });
+            return .{ .prompts_dir = path };
+        };
+        return .{ .prompts_dir = path, .dir = dir, .io = io };
+    }
+
+    pub fn close(self: *PromptStore) void {
+        if (self.dir) |*d| {
+            if (self.io) |io| d.close(io);
+        }
+        self.dir = null;
+    }
 
     pub fn loadTemplate(self: *const PromptStore, arena: std.mem.Allocator, io: std.Io, pb: Playbook) []const u8 {
-        const dir_path = self.prompts_dir orelse return pb.embedded;
-        var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{}) catch return pb.embedded;
-        defer dir.close(io);
-        var file = dir.openFile(io, pb.filename, .{ .mode = .read_only }) catch return pb.embedded;
+        const dir = self.dir orelse return pb.embedded;
+        var file = dir.openFile(io, pb.filename, .{
+            .mode = .read_only,
+            .follow_symlinks = false,
+        }) catch return pb.embedded;
         defer file.close(io);
         const st = file.stat(io) catch return pb.embedded;
         if (st.kind != .file or st.size == 0 or st.size > max_override_bytes) return pb.embedded;
@@ -161,7 +179,7 @@ pub fn registerTypedPrompts(store: *PromptStore, router: *mcp.Router) !void {
     }
 }
 
-test "embedded playbooks render with defaults and support --prompts-dir override" {
+test "embedded playbooks render with defaults and pre-opened --prompts-dir override" {
     const gpa = std.testing.allocator;
     const io = std.testing.io;
     var arena = std.heap.ArenaAllocator.init(gpa);
