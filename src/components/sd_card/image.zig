@@ -87,6 +87,7 @@ pub const Image = struct {
         if (self.held() != 0) return error.CardNotBlank;
         const blocks: u32 = @intCast(bytes.len / block_bytes);
         if (blocks == 0 or blocks % geometry.csize_unit != 0) return error.BadImageSize;
+        const previous_capacity = self.capacity_blocks;
         self.capacity_blocks = blocks;
         // H6: a whole-image load is an install barrier, and the blocks it
         // brings in are the barrier's payload, not a trail of writes.
@@ -100,7 +101,7 @@ pub const Image = struct {
                 @memcpy(&block, source);
                 if (!self.put(index, &block)) {
                     self.release();
-                    self.capacity_blocks = geometry.default_capacity_blocks;
+                    self.capacity_blocks = previous_capacity;
                     return error.OutOfMemory;
                 }
             }
@@ -229,4 +230,57 @@ pub const Image = struct {
 fn allZero(bytes: []const u8) bool {
     for (bytes) |byte| if (byte != 0) return false;
     return true;
+}
+
+test "sd_card image resize, sparse read/write, zero, csize, and range checks" {
+    var img = Image.init(std.testing.allocator);
+    defer img.deinit();
+
+    try std.testing.expect(!img.resize(0));
+    try std.testing.expect(!img.resize(512));
+    try std.testing.expect(img.resize(2 * geometry.csize_unit));
+    try std.testing.expectEqual(@as(u32, 1), img.csize());
+
+    var out: Block = @splat(0xAA);
+    try std.testing.expect(img.read(0, &out));
+    try std.testing.expect(allZero(&out));
+    try std.testing.expect(!img.read(img.capacity_blocks, &out));
+
+    var data: Block = @splat(0x5A);
+    try std.testing.expect(img.write(3, &data));
+    try std.testing.expect(!img.write(img.capacity_blocks, &data));
+    try std.testing.expectEqual(@as(usize, 1), img.held());
+    // Non-blank image refuses resize.
+    try std.testing.expect(!img.resize(4 * geometry.csize_unit));
+
+    try std.testing.expect(img.read(3, &out));
+    try std.testing.expectEqual(@as(u8, 0x5A), out[0]);
+    try std.testing.expectEqual(@as(u32, 1), img.zero(0, 5));
+    try std.testing.expectEqual(@as(usize, 0), img.held());
+}
+
+test "sd_card image loadBytes keeps zero blocks sparse and restores capacity on OOM" {
+    const unit_bytes = geometry.block_bytes * geometry.csize_unit;
+    const raw = try std.testing.allocator.alloc(u8, unit_bytes);
+    defer std.testing.allocator.free(raw);
+    @memset(raw, 0);
+    raw[geometry.block_bytes] = 0x77; // block 1 non-zero
+
+    var img = Image.init(std.testing.allocator);
+    defer img.deinit();
+    try std.testing.expectError(error.BadImageSize, img.loadBytes(&.{}));
+    try std.testing.expectError(error.BadImageSize, img.loadBytes(raw[0..512]));
+    try img.loadBytes(raw);
+    try std.testing.expectEqual(@as(u32, geometry.csize_unit), img.capacity_blocks);
+    try std.testing.expectEqual(@as(usize, 1), img.held());
+    try std.testing.expectError(error.CardNotBlank, img.loadBytes(raw));
+
+    // OOM during loadBytes must restore the caller's custom capacity_blocks.
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    var oom_img = Image.init(failing.allocator());
+    defer oom_img.deinit();
+    try std.testing.expect(oom_img.resize(4 * geometry.csize_unit));
+    try std.testing.expectError(error.OutOfMemory, oom_img.loadBytes(raw));
+    try std.testing.expectEqual(@as(u32, 4 * geometry.csize_unit), oom_img.capacity_blocks);
+    try std.testing.expectEqual(@as(usize, 0), oom_img.held());
 }

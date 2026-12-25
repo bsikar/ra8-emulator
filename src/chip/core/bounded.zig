@@ -74,3 +74,35 @@ pub fn Bounded(comptime T: type, comptime capacity: usize) type {
         }
     };
 }
+
+test "core bounded append, appendSlice, resize, get/set, and Overflow guards" {
+    var list: Bounded(u16, 4) = .{};
+    try std.testing.expectEqual(@as(usize, 0), list.constSlice().len);
+    try list.append(10);
+    list.appendAssumeCapacity(20);
+    try list.appendSlice(&.{ 30, 40 });
+    try std.testing.expectError(error.Overflow, list.append(50));
+    try std.testing.expectError(error.Overflow, list.appendSlice(&.{50}));
+    try std.testing.expectEqualSlices(u16, &.{ 10, 20, 30, 40 }, list.constSlice());
+    try std.testing.expectEqual(@as(u16, 30), list.get(2));
+    list.set(2, 33);
+    try std.testing.expectEqual(@as(u16, 33), list.slice()[2]);
+    try std.testing.expectError(error.Overflow, list.resize(5));
+    try list.resize(2);
+    try std.testing.expectEqualSlices(u16, &.{ 10, 20 }, list.constSlice());
+}
+
+test "core bounded pop, orderedRemove, swapRemove, and value-copy independence" {
+    var list: Bounded(u8, 4) = .{};
+    try std.testing.expectEqual(@as(?u8, null), list.pop());
+    try list.appendSlice(&.{ 1, 2, 3, 4 });
+    var copy = list;
+    try std.testing.expectEqual(@as(u8, 2), list.orderedRemove(1));
+    try std.testing.expectEqualSlices(u8, &.{ 1, 3, 4 }, list.constSlice());
+    try std.testing.expectEqual(@as(u8, 1), list.swapRemove(0));
+    try std.testing.expectEqualSlices(u8, &.{ 4, 3 }, list.constSlice());
+    try std.testing.expectEqual(@as(?u8, 3), list.pop());
+    try std.testing.expectEqual(@as(?u8, 4), list.pop());
+    try std.testing.expectEqual(@as(?u8, null), list.pop());
+    try std.testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4 }, copy.constSlice());
+}

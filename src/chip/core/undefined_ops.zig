@@ -157,3 +157,50 @@ fn sweepSegment(segment: loaded_image.Segment, found: *Found) void {
         at += 4;
     }
 }
+
+test "core undefined_ops isWide and shiftedPc classify 32-bit shifted-PC encodings" {
+    try std.testing.expect(!isWide(0xBF00)); // 16-bit NOP
+    try std.testing.expect(isWide(0xE800));
+    try std.testing.expect(isWide(0xEA40));
+    // ORR.W r0, r0, pc: hw1=0xEA40, hw2=0x000F -> shiftedPc = true
+    try std.testing.expect(shiftedPc(0xEA40, 0x000F));
+    // Rm != 15 -> false
+    try std.testing.expect(!shiftedPc(0xEA40, 0x0001));
+    // Bit 15 of second halfword set -> false
+    try std.testing.expect(!shiftedPc(0xEA40, 0x800F));
+    // Non-matching prefix -> false
+    try std.testing.expect(!shiftedPc(0xF000, 0x000F));
+}
+
+test "core undefined_ops sweep caps kept/listed sites and tracks arrivals and stopOnRun" {
+    // 35 consecutive shifted-PC encodings (4 bytes each) exceed watched (32) and listed (6).
+    var code: [35 * 4]u8 = undefined;
+    for (0..35) |i| {
+        std.mem.writeInt(u16, code[i * 4 ..][0..2], 0xEA40, .little);
+        std.mem.writeInt(u16, code[i * 4 + 2 ..][0..2], 0x000F, .little);
+    }
+    var ro_data = [_]u8{ 0x40, 0xEA, 0x0F, 0x00 };
+    const segs = [_]loaded_image.Segment{
+        .{ .vaddr = 0x2000_0000, .paddr = 0x2000_0000, .bytes = &ro_data, .memsz = ro_data.len, .flags = 4 },
+        .{ .vaddr = 0x0200_0000, .paddr = 0x0200_0000, .bytes = &code, .memsz = code.len, .flags = 5 },
+    };
+    var found = sweep(.{ .segments = &segs, .maps = &.{}, .vector_base = 0x0200_0000 });
+    try std.testing.expectEqual(@as(usize, 35), found.count);
+    try std.testing.expectEqual(limits.watched, found.kept().len);
+    try std.testing.expectEqual(limits.listed, found.listed().len);
+    try std.testing.expectEqual(@as(u32, 0x0200_0000), found.kept()[0].address);
+    try std.testing.expectEqual(@as(u32, 0xEA40_000F), found.kept()[0].encoding);
+    try std.testing.expectEqual(@as(usize, 0), found.sitesRun());
+    try std.testing.expectEqual(@as(u64, 0), found.arrivals());
+    try std.testing.expectEqual(@as(?Site, null), found.stoppedAt());
+
+    found.kept()[1].runs = 3;
+    found.kept()[2].runs = 2;
+    try std.testing.expectEqual(@as(usize, 2), found.sitesRun());
+    try std.testing.expectEqual(@as(u64, 5), found.arrivals());
+    try std.testing.expectEqual(@as(?Site, null), found.stoppedAt());
+
+    found.stopOnRun();
+    const stopped = found.stoppedAt().?;
+    try std.testing.expectEqual(@as(u32, 0x0200_0004), stopped.address);
+}

@@ -69,5 +69,6 @@ pub const Machine = struct {
 test {
     _ = catalog;
     _ = core;
+    _ = generic;
     _ = topology;
 }

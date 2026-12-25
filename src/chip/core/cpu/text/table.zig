@@ -315,6 +315,7 @@ test {
     _ = vldr;
     _ = vlldm_vlstm;
     _ = vmaxv;
+    _ = logic;
     _ = vmla;
     _ = vpred;
     _ = vqdmlah;

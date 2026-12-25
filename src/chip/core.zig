@@ -56,8 +56,10 @@ test {
     _ = session;
     _ = sleep_pace;
     _ = stop;
+    _ = bounded;
     _ = systick_bank;
     _ = timing;
+    _ = undefined_ops;
     _ = tz;
     _ = until;
     _ = windows;

@@ -107,6 +107,7 @@ pub const Input = struct {
     fn feedSwitch(self: *Input, pins: *gpio.Gpio, text: []const u8) bool {
         for (self.switches) |one| {
             if (!std.mem.startsWith(u8, text, one.name)) continue;
+            if (text.len > one.name.len and text[one.name.len] != ' ') continue;
             const verb = std.mem.trim(u8, text[one.name.len..], " ");
             const pressed = std.mem.eql(u8, verb, "down");
             if (!pressed and !std.mem.eql(u8, verb, "up")) {
@@ -128,4 +129,61 @@ pub fn parse(text: []const u8) ?gt911.Contact {
         .x = std.fmt.parseInt(u16, std.mem.trim(u8, text[0..split], " "), 10) catch return null,
         .y = std.fmt.parseInt(u16, std.mem.trim(u8, text[split + 1 ..], " "), 10) catch return null,
     };
+}
+
+test "touch_input parse accepts coordinates and rejects malformed inputs" {
+    const c = parse(" 120 , 340 ").?;
+    try std.testing.expectEqual(@as(u16, 120), c.x);
+    try std.testing.expectEqual(@as(u16, 340), c.y);
+    try std.testing.expectEqual(@as(?gt911.Contact, null), parse("120"));
+    try std.testing.expectEqual(@as(?gt911.Contact, null), parse("-1,10"));
+    try std.testing.expectEqual(@as(?gt911.Contact, null), parse("10,abc"));
+    try std.testing.expectEqual(@as(?gt911.Contact, null), parse("70000,10"));
+}
+
+test "touch_input feedLine handles verbs, switches without prefix collision, and overlong poll lines" {
+    const switches = [_]user_switch.Switch{
+        .{ .name = "sw1", .port = 0, .pin = 8, .irq = 12 },
+        .{ .name = "sw10", .port = 0, .pin = 9, .irq = 13 },
+    };
+    var panel = gt911.Panel{};
+    var pins = gpio.Gpio.init();
+    var input = Input{ .switches = &switches };
+
+    input.feedLine(&panel, &pins, "   ");
+    input.feedLine(&panel, &pins, "up");
+    try std.testing.expectEqual(@as(u32, 0), input.taken + input.refused + input.switched);
+
+    input.feedLine(&panel, &pins, "down 10,20");
+    input.feedLine(&panel, &pins, "move 30,40");
+    try std.testing.expectEqual(@as(u32, 2), input.taken);
+
+    // Prefix collision regression: "sw10 down" must match sw10, not fail on sw1.
+    input.feedLine(&panel, &pins, "sw10 down");
+    try std.testing.expectEqual(@as(u32, 1), input.switched);
+    try std.testing.expectEqual(@as(u32, 0), input.refused);
+
+    // Unknown switch verb counts as refused.
+    input.feedLine(&panel, &pins, "sw1 hold");
+    try std.testing.expectEqual(@as(u32, 1), input.refused);
+
+    // Overlong line (> line_bytes) through poll is dropped and counted once.
+    const Stream = struct {
+        data: []const u8,
+        pos: usize = 0,
+        fn readFn(ctx: usize, out: []u8) ?usize {
+            const self: *@This() = @ptrFromInt(ctx);
+            if (self.pos >= self.data.len) return 0;
+            const n = @min(out.len, self.data.len - self.pos);
+            @memcpy(out[0..n], self.data[self.pos..][0..n]);
+            self.pos += n;
+            return n;
+        }
+    };
+    var stream = Stream{ .data = "012345678901234567890123456789012345\n50,60\n" };
+    input.source = .{ .context = @intFromPtr(&stream), .readFn = Stream.readFn };
+    input.poll(&panel, &pins);
+    try std.testing.expectEqual(@as(u32, 2), input.refused);
+    try std.testing.expectEqual(@as(u32, 3), input.taken);
+    try std.testing.expect(input.source == null);
 }
