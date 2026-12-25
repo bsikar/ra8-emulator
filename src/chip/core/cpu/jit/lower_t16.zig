@@ -273,3 +273,86 @@ test "lower_t16 decodes ALU, branches, push/pop, and bkpt" {
     const svc = lower(0x114, 0xDF01);
     try std.testing.expectEqual(std.meta.Tag(ir.Kind).fallback, std.meta.activeTag(svc.kind));
 }
+
+test "lower_t16 decodes shift-immediate, LSR/ASR #32, mov/cmp/add/sub imm, and literal load" {
+    // LSL #0 lowers to mov_reg with nz flags; LSR/ASR #0 lower to amount 32.
+    const mov0 = lower(0x100, 0x0008); // movs r0, r1
+    try std.testing.expectEqual(ir.FlagMode.nz, mov0.kind.mov_reg.flags);
+    const lsr32 = lower(0x102, 0x0808); // lsrs r0, r1, #32
+    try std.testing.expectEqual(@as(u6, 32), lsr32.kind.shift_imm.amount);
+    const asr32 = lower(0x104, 0x1008); // asrs r0, r1, #32
+    try std.testing.expectEqual(@as(u6, 32), asr32.kind.shift_imm.amount);
+
+    const movi = lower(0x106, 0x227F); // movs r2, #0x7F
+    try std.testing.expectEqual(@as(u32, 0x7F), movi.kind.mov_imm.imm);
+    const cmpi = lower(0x108, 0x2A10); // cmp r2, #0x10
+    try std.testing.expectEqual(@as(u32, 0x10), cmpi.kind.cmp_imm.imm);
+
+    // LDR literal word-aligns (pc + 4) & ~3 before adding imm8 << 2.
+    const lit = lower(0x102, 0x4902); // ldr r1, [pc, #8] -> (0x106 & ~3) + 8 = 0x10C
+    try std.testing.expectEqual(@as(?u32, 0x10C), lit.kind.load_imm.abs_addr);
+}
+
+test "lower_t16 decodes ALU16, high-reg ADD/CMP/MOV with PC, and BX/BLX" {
+    try std.testing.expectEqual(ir.AluOp.and_, lower(0x200, 0x4008).kind.alu_reg.op);
+    try std.testing.expectEqual(ir.AluOp.eor, lower(0x200, 0x4048).kind.alu_reg.op);
+    try std.testing.expectEqual(ir.AluOp.rsb, lower(0x200, 0x4248).kind.alu_imm.op);
+    try std.testing.expectEqual(ir.AluOp.mul, lower(0x200, 0x4348).kind.alu_reg.op);
+    try std.testing.expectEqual(ir.AluOp.mvn, lower(0x200, 0x43C8).kind.alu_reg.op);
+
+    // MOV r1, pc -> mov_imm pc + 4; ADD pc, r1 -> fallback; CMP r1, pc -> fallback.
+    try std.testing.expectEqual(@as(u32, 0x204), lower(0x200, 0x4679).kind.mov_imm.imm);
+    try std.testing.expect(lower(0x200, 0x448F).kind == .fallback);
+    try std.testing.expect(lower(0x200, 0x4579).kind == .fallback);
+
+    // BX lr (0x4770) and BLX r3 (0x4798); BX pc (0x4778) falls back.
+    const bx = lower(0x200, 0x4770);
+    try std.testing.expectEqual(@as(u4, 14), bx.kind.bx.rm);
+    try std.testing.expect(!bx.kind.bx.link);
+    const blx = lower(0x200, 0x4798);
+    try std.testing.expectEqual(@as(u4, 3), blx.kind.bx.rm);
+    try std.testing.expect(blx.kind.bx.link);
+    try std.testing.expect(lower(0x200, 0x4778).kind == .fallback);
+}
+
+test "lower_t16 decodes reg/imm/SP loads and stores plus ADR and ADD SP" {
+    try std.testing.expectEqual(ir.MemWidth.u32, lower(0x300, 0x5048).kind.store_reg.width);
+    try std.testing.expectEqual(ir.MemWidth.s8, lower(0x300, 0x5648).kind.load_reg.width);
+    try std.testing.expectEqual(ir.MemWidth.s16, lower(0x300, 0x5E48).kind.load_reg.width);
+
+    try std.testing.expectEqual(@as(i32, 8), lower(0x300, 0x6088).kind.store_imm.offset);
+    try std.testing.expectEqual(ir.MemWidth.u8, lower(0x300, 0x7848).kind.load_imm.width);
+    try std.testing.expectEqual(@as(i32, 6), lower(0x300, 0x88C8).kind.load_imm.offset);
+
+    const str_sp = lower(0x300, 0x9103); // str r1, [sp, #12]
+    try std.testing.expectEqual(@as(u4, 13), str_sp.kind.store_imm.rn);
+    try std.testing.expectEqual(@as(i32, 12), str_sp.kind.store_imm.offset);
+
+    const adr = lower(0x302, 0xA001); // adr r0, #4 -> (0x306 & ~3) + 4 = 0x308
+    try std.testing.expectEqual(@as(u32, 0x308), adr.kind.mov_imm.imm);
+    const add_sp = lower(0x302, 0xA802); // add r0, sp, #8
+    try std.testing.expectEqual(@as(u32, 8), add_sp.kind.alu_imm.imm);
+}
+
+test "lower_t16 decodes misc16 NOP, SP adjust, CBZ/CBNZ, extend/rev, push/pop, and B" {
+    try std.testing.expect(lower(0x400, 0xBF00).kind == .nop);
+    try std.testing.expectEqual(@as(u32, 16), lower(0x400, 0xB084).kind.alu_imm.imm); // sub sp, #16
+
+    const cbnz = lower(0x400, 0xBB11); // cbnz r1, +68 (i=1, imm5=2 -> 64+4=68 -> 0x448)
+    try std.testing.expect(cbnz.kind.cbz.non_zero);
+    try std.testing.expectEqual(@as(u32, 0x448), cbnz.kind.cbz.target);
+
+    try std.testing.expectEqual(ir.ExtendOp.sxth, lower(0x400, 0xB208).kind.extend.op);
+    try std.testing.expectEqual(ir.ExtendOp.uxtb, lower(0x400, 0xB2C8).kind.extend.op);
+    try std.testing.expectEqual(ir.ExtendOp.rev, lower(0x400, 0xBA08).kind.extend.op);
+    try std.testing.expectEqual(ir.ExtendOp.rev16, lower(0x400, 0xBA48).kind.extend.op);
+
+    // PUSH {r0, lr}, POP {r0, pc}, and empty mask -> fallback.
+    try std.testing.expectEqual(@as(u16, 0x4001), lower(0x400, 0xB501).kind.push.reg_mask);
+    try std.testing.expectEqual(@as(u16, 0x8001), lower(0x400, 0xBD01).kind.pop.reg_mask);
+    try std.testing.expect(lower(0x400, 0xB400).kind == .fallback);
+
+    // Unconditional branch B -4 (0xE7FE -> pc+4-4 = pc) and non-B 0xE800 -> fallback.
+    try std.testing.expectEqual(@as(u32, 0x400), lower(0x400, 0xE7FE).kind.branch.target);
+    try std.testing.expect(lower(0x400, 0xE800).kind == .fallback);
+}

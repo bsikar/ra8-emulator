@@ -75,7 +75,7 @@ pub const Buf = struct {
     }
 
     fn emitU32(self: *Buf, v: u32) Error!void {
-        if (self.len + 4 > self.data.len) return error.BufferOverflow;
+        if (self.data.len -| self.len < 4) return error.BufferOverflow;
         std.mem.writeInt(u32, self.data[self.len..][0..4], v, .little);
         self.len += 4;
     }
@@ -85,7 +85,7 @@ pub const Buf = struct {
     }
 
     pub fn emitU64(self: *Buf, v: u64) Error!void {
-        if (self.len + 8 > self.data.len) return error.BufferOverflow;
+        if (self.data.len -| self.len < 8) return error.BufferOverflow;
         std.mem.writeInt(u64, self.data[self.len..][0..8], v, .little);
         self.len += 8;
     }
@@ -282,12 +282,16 @@ pub const Buf = struct {
     }
 
     pub fn jmpRel32(self: *Buf, target: usize) Error!void {
+        if (self.data.len -| self.len < 5) return error.BufferOverflow;
+        if (target > std.math.maxInt(i64) or self.len + 5 > std.math.maxInt(i64)) return error.BufferOverflow;
+        const rel: i64 = @as(i64, @intCast(target)) - @as(i64, @intCast(self.len + 5));
+        if (rel < std.math.minInt(i32) or rel > std.math.maxInt(i32)) return error.BufferOverflow;
         try self.emit1(0xE9);
-        const rel: i64 = @as(i64, @intCast(target)) - @as(i64, @intCast(self.len + 4));
         try self.emitI32(@intCast(rel));
     }
 
     pub fn jmpForward(self: *Buf) Error!Patch {
+        if (self.data.len -| self.len < 5) return error.BufferOverflow;
         try self.emit1(0xE9);
         const off = self.len;
         try self.emitI32(0);
@@ -295,6 +299,7 @@ pub const Buf = struct {
     }
 
     pub fn jccForward(self: *Buf, cc: Cc) Error!Patch {
+        if (self.data.len -| self.len < 6) return error.BufferOverflow;
         try self.emit1(0x0F);
         try self.emit1(0x80 + @as(u8, @backingInt(cc)));
         const off = self.len;
@@ -303,7 +308,10 @@ pub const Buf = struct {
     }
 
     pub fn patchHere(self: *Buf, p: Patch) void {
+        if (self.data.len -| p.disp_offset < 4) return;
+        if (self.len > std.math.maxInt(i64) or p.disp_offset + 4 > std.math.maxInt(i64)) return;
         const rel: i64 = @as(i64, @intCast(self.len)) - @as(i64, @intCast(p.disp_offset + 4));
+        if (rel < std.math.minInt(i32) or rel > std.math.maxInt(i32)) return;
         std.mem.writeInt(i32, self.data[p.disp_offset..][0..4], @intCast(rel), .little);
     }
 
@@ -326,4 +334,87 @@ test "x86_asm encodes mov imm32 and ret" {
     try a.movRImm32(.rax, 42);
     try a.ret();
     try std.testing.expectEqualSlices(u8, &.{ 0xB8, 42, 0, 0, 0, 0xC3 }, a.bytes());
+}
+
+test "x86_asm emits disp0, disp8, disp32, and SIB forms for rsp, rbp, r12, and r13" {
+    var raw: [64]u8 = undefined;
+    var a = Buf.init(&raw);
+    try a.movRM(true, .rax, .rsp, 0); // REX.W + 8B 04 24
+    try a.movRM(false, .rax, .rbp, 0); // 8B 45 00 (rbp disp0 requires disp8=0)
+    try a.movMR(false, .r12, 16, .r8); // REX.RB + 89 44 24 10
+    try a.movMImm32(.r13, 0x1000, 0x1234_5678); // disp32
+    try a.emitMemSib(0, .rbp, .rcx, 2, 0); // rbp base disp0 forces mod=1 disp8=0
+    try a.emitMemSib(1, .rax, .rdx, 1, 0x200); // disp32 SIB
+
+    try std.testing.expectEqualSlices(u8, &.{ 0x48, 0x8B, 0x04, 0x24 }, raw[0..4]);
+    try std.testing.expectEqualSlices(u8, &.{ 0x8B, 0x45, 0x00 }, raw[4..7]);
+    try std.testing.expectEqualSlices(u8, &.{ 0x45, 0x89, 0x44, 0x24, 0x10 }, raw[7..12]);
+    try std.testing.expect(a.pos() > 20);
+}
+
+test "x86_asm emits ALU, shifts, setCc, cmovCc, bt, imul, not, push/pop, and indirect jmp/call" {
+    var raw: [96]u8 = undefined;
+    var a = Buf.init(&raw);
+    try a.pushReg(.r15);
+    try a.popReg(.rbx);
+    try a.cmc();
+    try a.movRR(true, .r9, .r10);
+    try a.aluRR(false, 0x01, .rax, .rcx);
+    try a.aluRImm32(true, 0, .rsp, 16);
+    try a.aluRImm32(false, 5, .r8, 0x1000);
+    try a.testRR(false, .rax, .rbx);
+    try a.testRImm32(.rcx, 0x80);
+    try a.notR32(.rdx);
+    try a.imulRR32(.rax, .r11);
+    try a.shiftRImm8(false, 4, .rax, 3);
+    try a.shiftRCl(5, .rcx);
+    try a.btRImm8(.rdx, 31);
+    try a.setCc(.e, .rsi); // sil requires REX 0x40
+    try a.cmovCc(.ne, .r8, .r9);
+    try a.cmpRM(.rax, .rbx, 8);
+    try a.jmpReg(.r11);
+    try a.callReg(.rax);
+    try a.emitU64(0x0102_0304_0506_0708);
+    try std.testing.expect(a.bytes().len > 40);
+}
+
+test "x86_asm patches forward jmp/jcc and backward jmpRel32 accurately" {
+    var raw: [32]u8 = undefined;
+    var a = Buf.init(&raw);
+    const head = a.pos();
+    const p_jcc = try a.jccForward(.ne);
+    try a.cmc();
+    a.patchHere(p_jcc);
+    const p_jmp = try a.jmpForward();
+    try a.ret();
+    a.patchHere(p_jmp);
+    try a.jmpRel32(head);
+
+    // jccForward at 0 (6 bytes) jumps over 1-byte cmc -> disp = +1.
+    try std.testing.expectEqual(@as(i32, 1), std.mem.readInt(i32, raw[2..6], .little));
+    // jmpForward at 7 (5 bytes) jumps over 1-byte ret -> disp = +1.
+    try std.testing.expectEqual(@as(i32, 1), std.mem.readInt(i32, raw[8..12], .little));
+    // jmpRel32 at 13 (5 bytes, next=18) jumps back to 0 -> disp = -18.
+    try std.testing.expectEqual(@as(i32, -18), std.mem.readInt(i32, raw[14..18], .little));
+}
+
+test "x86_asm rejects BufferOverflow atomically without dangling bytes and guards OOB patchHere" {
+    var tiny4: [4]u8 = @splat(0);
+    var a = Buf.init(&tiny4);
+    try std.testing.expectError(error.BufferOverflow, a.jmpRel32(0));
+    try std.testing.expectEqual(@as(usize, 0), a.pos());
+    try std.testing.expectError(error.BufferOverflow, a.jmpForward());
+    try std.testing.expectEqual(@as(usize, 0), a.pos());
+
+    var tiny5: [5]u8 = @splat(0);
+    var b = Buf.init(&tiny5);
+    try std.testing.expectError(error.BufferOverflow, b.jccForward(.e));
+    try std.testing.expectEqual(@as(usize, 0), b.pos());
+    try std.testing.expectError(error.BufferOverflow, b.emitU64(0));
+    try std.testing.expectEqual(@as(usize, 0), b.pos());
+
+    // OOB patchHere is ignored safely without panicking.
+    try a.ret();
+    a.patchHere(.{ .disp_offset = 2 });
+    try std.testing.expectEqual(@as(u8, 0xC3), tiny4[0]);
 }

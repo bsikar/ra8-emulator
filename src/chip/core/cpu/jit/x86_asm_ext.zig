@@ -153,3 +153,55 @@ test "x86_asm_ext encodes SSE2 paddd and bswap32" {
     try bswap32(&a, .rax);
     try std.testing.expectEqualSlices(u8, &.{ 0x66, 0x0F, 0xFE, 0xC1, 0x0F, 0xC8 }, a.bytes());
 }
+
+test "x86_asm_ext encodes SIB loads, stores, and cmpRMSib across high registers" {
+    var raw: [96]u8 = undefined;
+    var a = Buf.init(&raw);
+    try movRMSib(&a, true, .r8, .r9, .r10, 3, 0);
+    try movMRSib(&a, false, .rbx, .rcx, 2, 16, .rax);
+    try cmpRMSib(&a, .rdx, .rsi, .rdi, 1, 0);
+    try movzxByteSib(&a, .rax, .rbx, .rcx);
+    try movsxByteSib(&a, .r8, .rbx, .rcx);
+    try movzxWordSib(&a, .rdx, .r9, .rcx);
+    try movsxWordSib(&a, .rsi, .rbx, .r10);
+    try movWordMRSib(&a, .rbx, .rcx, .r11);
+    try std.testing.expect(a.bytes().len > 30);
+}
+
+test "x86_asm_ext forces REX on sil/dil/spl/bpl for byte store and byte extends" {
+    var raw: [32]u8 = undefined;
+    var a = Buf.init(&raw);
+    try movByteMRSib(&a, .rax, .rcx, .rsi); // sil requires REX 0x40
+    try std.testing.expectEqual(@as(u8, 0x40), raw[0]);
+    try std.testing.expectEqual(@as(u8, 0x88), raw[1]);
+
+    const p1 = a.pos();
+    try movzx8To32(&a, .rax, .rdi); // dil requires REX 0x40
+    try std.testing.expectEqualSlices(u8, &.{ 0x40, 0x0F, 0xB6, 0xC7 }, raw[p1 .. p1 + 4]);
+
+    const p2 = a.pos();
+    try movsx8To32(&a, .rcx, .rbp); // bpl requires REX 0x40
+    try std.testing.expectEqualSlices(u8, &.{ 0x40, 0x0F, 0xBE, 0xCD }, raw[p2 .. p2 + 4]);
+}
+
+test "x86_asm_ext encodes 16-bit extends, high-reg bswap32, and SSE2 movdqu load/store" {
+    var raw: [64]u8 = undefined;
+    var a = Buf.init(&raw);
+    try movzx16To32(&a, .rax, .rcx);
+    try movsx16To32(&a, .r8, .r9);
+    try bswap32(&a, .r12);
+    try movdquLoad(&a, 0, .rbx, 0);
+    try movdquStore(&a, .r13, 16, 2);
+    try movdquLoadSib(&a, 1, .rax, .r8);
+    try movdquStoreSib(&a, .r9, .rcx, 3);
+    try std.testing.expect(a.bytes().len > 28);
+}
+
+test "x86_asm_ext propagates BufferOverflow on undersized storage" {
+    var tiny: [2]u8 = undefined;
+    var a = Buf.init(&tiny);
+    try std.testing.expectError(error.BufferOverflow, paddd(&a, 0, 1));
+    var tiny2: [2]u8 = undefined;
+    var b = Buf.init(&tiny2);
+    try std.testing.expectError(error.BufferOverflow, movdquLoad(&b, 0, .rax, 0));
+}
