@@ -1,6 +1,6 @@
 //! Comptime capability policy, `mcp_hard_ceiling`, and air-gap proof for MCP.
 //!
-//! Matches RFC 0001 Rev 2 §6.2 and RA8EMU-1504 `capabilities.zig` bit-for-bit so
+//! Matches RFC 0001 Rev 2 section 6.2 and RA8EMU-1504 `capabilities.zig` bit-for-bit so
 //! `src/interfaces/mcp/` enforces identical capability ceilings locally and when
 //! stacked on `catalog.zig`.
 const mcp = @import("mcp");
@@ -106,7 +106,7 @@ pub const ToolEntry = struct {
     read_only: bool,
 };
 
-/// Normative cap on exposed curated MCP tools (RFC 0001 §5.1).
+/// Normative cap on exposed curated MCP tools (RFC 0001 section 5.1).
 pub const max_mcp_tools: usize = 28;
 
 /// Forbidden host-execution / workbench opcode ranges (physically uncompiled).

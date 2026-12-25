@@ -1,5 +1,5 @@
 //! 64-bit capability bitmask, `mcp_hard_ceiling`, role presets, quotas, and
-//! topic capability policy (RFC 0001 Rev 2 §6.2, RA8EMU-1504).
+//! topic capability policy (RFC 0001 Rev 2 section 6.2, RA8EMU-1504).
 const std = @import("std");
 
 /// Packed 64-bit capability bitmask partitioned into six orthogonal groups.

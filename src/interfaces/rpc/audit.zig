@@ -1,5 +1,5 @@
 //! Per-principal quota enforcement and non-blocking SHA-256 hash-chained JSONL
-//! audit logging (`--audit-log`, `--audit-strict`, RFC 0001 §6.4, RA8EMU-1504).
+//! audit logging (`--audit-log`, `--audit-strict`, RFC 0001 section 6.4, RA8EMU-1504).
 const std = @import("std");
 
 const caps = @import("session/capabilities.zig");

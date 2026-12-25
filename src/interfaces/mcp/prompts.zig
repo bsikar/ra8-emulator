@@ -1,5 +1,5 @@
 //! Hybrid MCP prompt registry: `@embedFile` compiled defaults with optional
-//! pre-opened `--prompts-dir <dir>` live override (RFC 0001 Rev 2 §5.4).
+//! pre-opened `--prompts-dir <dir>` live override (RFC 0001 Rev 2 section 5.4).
 const assets = @import("mcp_prompts_assets");
 const mcp = @import("mcp");
 const std = @import("std");

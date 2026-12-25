@@ -184,7 +184,7 @@ pub const Gpt = struct {
     }
 
     /// RA8E1 implements `GPT32` channels `0..5` and `GPT16` channels `10..13`
-    /// (`R01UH1129EJ0110` §21.1); channels `6..9` do not exist.
+    /// (`R01UH1129EJ0110` section 21.1); channels `6..9` do not exist.
     pub fn blocksRa8e1(self: *Gpt) [2]periph.Block {
         return .{
             .{

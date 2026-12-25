@@ -71,7 +71,7 @@ pub const Pfs = struct {
         return .{};
     }
 
-    /// Non-zero `PmnPFS` reset values on RA8E1 (`R01UH1129EJ0110` §19.2.5 Note 1 p. 509).
+    /// Non-zero `PmnPFS` reset values on RA8E1 (`R01UH1129EJ0110` section 19.2.5 Note 1 p. 509).
     pub fn resetRa8e1(self: *Pfs) void {
         const resets = [_]struct { port: u32, pin: u32, value: u32 }{
             .{ .port = 2, .pin = 1, .value = 0x0000_0010 },

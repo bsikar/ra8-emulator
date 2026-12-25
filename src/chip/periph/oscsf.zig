@@ -80,14 +80,14 @@ pub const Oscillators = struct {
         return self;
     }
 
-    /// RA8E1 reset defaults (R01UH1129EJ0110 §8.2): HOCO stopped with blank
+    /// RA8E1 reset defaults (R01UH1129EJ0110 section 8.2): HOCO stopped with blank
     /// OFS1.HOCOFRQ0 selecting 48 MHz (`HOCOCR2 = 0x07`).
     pub fn resetRa8e1(self: *Oscillators) void {
         self.shadow[regs.hococr] = stop;
         self.shadow[regs.hococr2] = 0x07;
     }
 
-    /// HOCO frequency decoded from `HOCOCR2[2:0]` (`R01UH1129EJ0110` §8.2).
+    /// HOCO frequency decoded from `HOCOCR2[2:0]` (`R01UH1129EJ0110` section 8.2).
     pub fn hocoHz(self: *const Oscillators) ?u64 {
         return switch (self.shadow[regs.hococr2] & 0x07) {
             0 => 16_000_000,

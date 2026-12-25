@@ -1,5 +1,5 @@
 //! RA4T1 Peripheral Security Control Unit (`PSCU = 0x400E_0000`) and
-//! 8-region hardware IDAU attribution (R01UH0999EJ0140 Rev.1.40 §2.4, §40.2–40.4;
+//! 8-region hardware IDAU attribution (R01UH0999EJ0140 Rev.1.40 section 2.4, section 40.2-40.4;
 //! RA8EMU-A-71).
 //!
 //! RA4T1 implements 0 SAU regions, so IDAU boundary registers alone decide the

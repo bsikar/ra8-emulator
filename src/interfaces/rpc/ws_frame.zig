@@ -1,7 +1,7 @@
 //! RFC 6455 WebSocket Framing for RA8EMU-1241.
 const std = @import("std");
 
-/// RFC 6455 frame opcodes (§5.2).
+/// RFC 6455 frame opcodes (section 5.2).
 pub const Opcode = enum(u4) {
     continuation = 0x00,
     text = 0x01,
@@ -16,7 +16,7 @@ pub const Opcode = enum(u4) {
     }
 };
 
-/// Standard WebSocket Close Status Codes (RFC 6455 §7.4.1).
+/// Standard WebSocket Close Status Codes (RFC 6455 section 7.4.1).
 pub const CloseCode = struct {
     pub const normal_closure: u16 = 1000;
 };

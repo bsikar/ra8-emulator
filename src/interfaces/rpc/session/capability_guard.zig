@@ -1,5 +1,5 @@
 //! Comptime-exhaustive 64-bit capability guard replacing the blunt `read_only` switch
-//! (RFC 0001 Rev 2 §6.2, RA8EMU-1504). Every RPC opcode across all 10 route tables must
+//! (RFC 0001 Rev 2 section 6.2, RA8EMU-1504). Every RPC opcode across all 10 route tables must
 //! declare an explicit `RoutePolicy`; any unclassified opcode fails compilation.
 const std = @import("std");
 

@@ -1,6 +1,6 @@
 //! RA4T1 I/O Ports (`PORT0..5, 8 = 0x4008_0000 + 0x20*m`) and Pin Function Select
 //! (`PFS = 0x4008_0800`, `PWPR = 0x4008_0D03`, `PWPRS = 0x4008_0D05`, `PmSAR = 0x4008_0D10`)
-//! (R01UH0999EJ0140 Rev.1.40 Ch. 18, pp. 414–435; R20UT5524EG0100; RA8EMU-A-71).
+//! (R01UH0999EJ0140 Rev.1.40 Ch. 18, pp. 414-435; R20UT5524EG0100; RA8EMU-A-71).
 //!
 //! Reset `PmnPFS` values (`P000..P003 = 0x0000_8000`, `P108 = 0x0001_0410`,
 //! `P201 = 0x0000_0010`, `P300 = 0x0001_0010`) and FPB-RA4T1 board pull-ups

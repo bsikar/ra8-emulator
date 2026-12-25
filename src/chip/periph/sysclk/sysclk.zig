@@ -169,7 +169,7 @@ pub const Tree = struct {
         };
     }
 
-    /// RA8E1 reset clock selection (`R01UH1129EJ0110` §8.2.2): `SCKSCR = 0x01` (MOCO).
+    /// RA8E1 reset clock selection (`R01UH1129EJ0110` section 8.2.2): `SCKSCR = 0x01` (MOCO).
     pub fn resetRa8e1(self: *Tree) void {
         self.cksel = @backingInt(Source.moco);
     }

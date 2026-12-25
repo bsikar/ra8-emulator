@@ -90,7 +90,7 @@ pub fn readTokenFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8)
     return try allocator.dupe(u8, trimmed);
 }
 
-/// Computes RFC 6455 §4.1 `Sec-WebSocket-Accept` from base64 `Sec-WebSocket-Key`.
+/// Computes RFC 6455 section 4.1 `Sec-WebSocket-Accept` from base64 `Sec-WebSocket-Key`.
 pub fn computeWebSocketAccept(key_b64: []const u8, out_buf: *[28]u8) []const u8 {
     var hasher = Sha1.init(.{});
     hasher.update(key_b64);

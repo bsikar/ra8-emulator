@@ -1,5 +1,5 @@
 //! Quota-bounded CoW `ShadowPool` for isolated AI speculative debugging and
-//! multi-fault verification (RFC 0001 Â§6.4, RA8EMU-1505).
+//! multi-fault verification (RFC 0001 section 6.4, RA8EMU-1505).
 //!
 //! Forks pure-in-memory `ra8_session` shadow clones at a live `served_worker`
 //! slice boundary (`< 2 ms` pause), attaches zero host hooks, tracks mutations

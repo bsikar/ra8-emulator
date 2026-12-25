@@ -1,4 +1,4 @@
-//! Stress and isolation tests for quota-bounded `ShadowPool` (RFC 0001 Â§6.4,
+//! Stress and isolation tests for quota-bounded `ShadowPool` (RFC 0001 section 6.4,
 //! RA8EMU-1505): live `served_worker` slice-boundary forking, 64 MiB
 //! `BudgetAllocator` OOM rejection, 2/principal & 4/global slot caps, TTL
 //! reaping, disconnect cleanup, and byte-identical live `state_digest`.

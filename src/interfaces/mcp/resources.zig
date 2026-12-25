@@ -1,4 +1,4 @@
-//! Pull `ra8://` MCP resources and RFC 6570 URI templates (RFC 0001 §5.2).
+//! Pull `ra8://` MCP resources and RFC 6570 URI templates (RFC 0001 section 5.2).
 const mcp = @import("mcp");
 const ra8_rpc = @import("ra8_rpc");
 const state_mod = @import("state.zig");

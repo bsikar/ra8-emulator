@@ -1,4 +1,4 @@
-//! Single comptime RPC route catalog (`catalog.zig`, RFC 0001 Rev 2 §4.1, RA8EMU-1504).
+//! Single comptime RPC route catalog (`catalog.zig`, RFC 0001 Rev 2 section 4.1, RA8EMU-1504).
 //! Derives `server.zig`'s dispatch table and MCP eligibility metadata from one source of
 //! truth while proving at `comptime` that every route is unique, capability-classified,
 //! and that zero `mcp_expose == true` routes escape `mcp_hard_ceiling`.

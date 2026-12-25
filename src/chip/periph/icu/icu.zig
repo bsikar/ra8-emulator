@@ -266,7 +266,7 @@ pub const Icu = struct {
         };
     }
 
-    /// RA8E1 `IRQCR0..IRQCR15` (`+0x00..+0x0F`) and `NMICR` (`+0x10`, `R01UH1129EJ0110` §13.2).
+    /// RA8E1 `IRQCR0..IRQCR15` (`+0x00..+0x0F`) and `NMICR` (`+0x10`, `R01UH1129EJ0110` section 13.2).
     pub fn pinsBlockRa8e1(self: *Icu) periph.Block {
         return .{
             .name = "ICU IRQ pins",

@@ -1,5 +1,5 @@
 //! Classic Renesas RA4T1 `SCI0` (`0x4011_8000`) and `SCI9` (`0x4011_8900`)
-//! serial controllers (R01UH0999EJ0140 Rev.1.40 Ch. 24, pp. 650–785; RA8EMU-A-71).
+//! serial controllers (R01UH0999EJ0140 Rev.1.40 Ch. 24, pp. 650-785; RA8EMU-A-71).
 //!
 //! Models classic 8/16-bit register layout (`SMR`, `BRR`, `SCR`, `TDR`, `SSR`,
 //! `RDR`, `SCMR`, `SEMR`, `SIMR1..3`, `SPMR`, `TDRHL`/`RDRHL`, `MDDR`, `FCR`,

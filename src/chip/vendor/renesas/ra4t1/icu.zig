@@ -1,5 +1,5 @@
 //! RA4T1 Interrupt Controller Unit (`ICU = 0x4000_6000`, `IELSR0..95 = 0x4000_6300 + 4*n`)
-//! (R01UH0999EJ0140 Rev.1.40 Ch. 12, pp. 222–255; RA8EMU-A-71).
+//! (R01UH0999EJ0140 Rev.1.40 Ch. 12, pp. 222-255; RA8EMU-A-71).
 //!
 //! Connects 96 programmable event links (`IELSR0..95`) to NVIC external lines
 //! `0..95` (while `IRQ96`/`IRQ97` are `CTIIRQ[0]`/`[1]`) via the chip's `IrqSource`
@@ -195,7 +195,7 @@ pub const Icu = struct {
     fn writeSideReg(self: *Icu, off: u32, value: u32) void {
         switch (off) {
             ofs.nmicr => self.nmicr = @truncate(value),
-            // HUM §12.2.3 Note 2: NMIER bits are write-once to 1 until reset.
+            // HUM section 12.2.3 Note 2: NMIER bits are write-once to 1 until reset.
             ofs.nmier => self.nmier |= @as(u16, @truncate(value)),
             ofs.nmiclr => self.nmisr &= ~@as(u16, @truncate(value)),
             ofs.wupen0 => self.wupen0 = value,

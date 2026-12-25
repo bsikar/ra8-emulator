@@ -362,7 +362,7 @@ pub const Sci = struct {
         return self.rangeBlock("SCI_B UART", win_base, win_span);
     }
 
-    /// RA8E1 implements `SCI0..4` and `SCI9` (`R01UH1129EJ0110` §30.1); `SCI5..8` do not exist.
+    /// RA8E1 implements `SCI0..4` and `SCI9` (`R01UH1129EJ0110` section 30.1); `SCI5..8` do not exist.
     pub fn blocksRa8e1(self: *Sci) [2]periph.Block {
         return .{
             self.rangeBlock("SCI_B UART 0..4", win_base, 5 * stride),

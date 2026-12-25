@@ -1,5 +1,5 @@
 //! Isolated pure-in-memory speculative shadow clone owned by `ShadowPool`
-//! (RFC 0001 Â§6.4, RA8EMU-1505).
+//! (RFC 0001 section 6.4, RA8EMU-1505).
 const builtin = @import("builtin");
 const std = @import("std");
 

@@ -1,5 +1,5 @@
 //! Thread-safe byte-budgeted allocator wrapper for quota-bounded shadow pools
-//! (RFC 0001 §6.4, RA8EMU-1505).
+//! (RFC 0001 section 6.4, RA8EMU-1505).
 //!
 //! Tracks live allocated bytes plus optional external reservations (e.g. mmap'd
 //! store pages) atomically, returning `null` (`error.OutOfMemory`) strictly when

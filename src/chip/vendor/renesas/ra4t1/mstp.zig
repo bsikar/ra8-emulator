@@ -1,5 +1,5 @@
 //! RA4T1 Module-Stop Control Registers `MSTPCRA`..`MSTPCRE` (`MSTP = 0x4008_4000`)
-//! and bus clock gate (R01UH0999EJ0140 Rev.1.40 Ch. 10, pp. 186–191; RA8EMU-A-71).
+//! and bus clock gate (R01UH0999EJ0140 Rev.1.40 Ch. 10, pp. 186-191; RA8EMU-A-71).
 //!
 //! Reset values leave SRAM0 + DMAC/DTC active in `MSTPCRA = 0xFFBF_FF7E` and
 //! peripheral modules stopped (`0xFFFF_FFFF` in `MSTPCRB..E`). `SCI0`, `SCI9`,

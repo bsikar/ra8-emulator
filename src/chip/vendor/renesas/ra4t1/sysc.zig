@@ -361,7 +361,7 @@ pub const Sysc = struct {
             self.ignored_protected +|= 1;
             return;
         }
-        // HUM §8.2.10: HOCOCR2 must only change while HOCO is stopped.
+        // HUM section 8.2.10: HOCOCR2 must only change while HOCO is stopped.
         if ((self.hococr & 0x01) == 0) return;
         self.hococr2 = byte & 0x03;
     }

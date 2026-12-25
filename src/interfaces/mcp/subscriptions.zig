@@ -1,6 +1,6 @@
 //! Rate-capped, bounded-memory `ra8://` resource subscription manager.
 //!
-//! Enforces RFC 0001 §5.2:
+//! Enforces RFC 0001 section 5.2:
 //! - Hard rate cap `<= 2 Hz` (`>= 500 ms` min interval) for `lcd_dirty` with
 //!   debounced coalescing so display bursts never flood turn-based AI clients.
 //! - Bounded per-subscriber ring buffer (`max_events = 256`, `max_bytes = 512 KiB`)

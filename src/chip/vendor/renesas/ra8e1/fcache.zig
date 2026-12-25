@@ -1,6 +1,6 @@
 //! Flash Cache and wait-cycle control (`FCACHE` at `0x4001_C100`).
 //!
-//! `R01UH1129EJ0110` §49.4.1–49.4.4 (pp. 1828–1830):
+//! `R01UH1129EJ0110` section 49.4.1-49.4.4 (pp. 1828-1830):
 //! - `FCACHEE`  `+0x000` (16b, reset `0x0000`): bit 0 `FCACHEEN`
 //! - `FCACHEIV` `+0x004` (16b, reset `0x0000`): bit 0 `FCACHEIV` (self-clearing invalidate)
 //! - `FLWT`     `+0x01C` ( 8b, reset `0x00`  ): bits `[2:0]` flash wait states

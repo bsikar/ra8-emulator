@@ -11,7 +11,7 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 pub const max_jwks_keys: usize = 8;
 pub const max_rsa_bytes: usize = 512;
 
-/// ASN.1 DER DigestInfo prefix for SHA-256 (RFC 8017 §9.2).
+/// ASN.1 DER DigestInfo prefix for SHA-256 (RFC 8017 section 9.2).
 const sha256_digest_info = [_]u8{
     0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86,
     0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05,
@@ -130,7 +130,7 @@ const JwtPayload = struct {
     scope: []const u8 = "",
 };
 
-/// Verify an Authentik-issued EdDSA or RS256 JWT and map `scope` -> `Cap ∩ mcp_hard_ceiling`.
+/// Verify an Authentik-issued EdDSA or RS256 JWT and map `scope` -> `Cap intersect mcp_hard_ceiling`.
 pub fn verifyJwt(
     allocator: std.mem.Allocator,
     jwt: []const u8,

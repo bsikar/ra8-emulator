@@ -1,4 +1,4 @@
-//! RA4T1 Flash Cache (`FCACHE = 0x4001_C100`, R01UH0999EJ0140 Rev.1.40 §38.4.1–38.4.4).
+//! RA4T1 Flash Cache (`FCACHE = 0x4001_C100`, R01UH0999EJ0140 Rev.1.40 section 38.4.1-38.4.4).
 //!
 //! Provides `FCACHEE` (`+0x000`), `FCACHEIV` (`+0x004`), `FLWT` (`+0x01C` = `0x4001_C11C`),
 //! and `FSAR` (`+0x040`, reset `0xFFFF`, `PRCR.PRC4`-protected).

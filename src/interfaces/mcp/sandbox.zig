@@ -1,5 +1,5 @@
 //! OS-level process confinement & dirfd-jailed `--elf-root` file loader for
-//! MCP Mode 1 Ephemeral Sandbox (RFC 0001 Rev 2 §2.2, §6.2).
+//! MCP Mode 1 Ephemeral Sandbox (RFC 0001 Rev 2 section 2.2, section 6.2).
 const builtin = @import("builtin");
 const std = @import("std");
 

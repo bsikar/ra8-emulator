@@ -357,7 +357,7 @@ pub const Gpio = struct {
     }
 
     /// RA8E1 implements `PORT0..PORT9` (`10` ports at `0x4040_0000..0x4040_013F`,
-    /// `R01UH1129EJ0110` §19.2).
+    /// `R01UH1129EJ0110` section 19.2).
     pub fn blockRa8e1(self: *Gpio) periph.Block {
         return .{
             .name = "GPIO/PORT",
