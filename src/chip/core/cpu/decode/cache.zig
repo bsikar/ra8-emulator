@@ -58,6 +58,29 @@ pub const DecodeCache = struct {
         return hit;
     }
 
+    /// Invalidate cached decodes overlapping `[start, start + len)`, including
+    /// a 32-bit Thumb-2 instruction starting at `start - 2` that straddles `start`.
+    pub fn invalidateRange(self: *DecodeCache, start: u32, len: usize) void {
+        if (len == 0) return;
+        const lo: u64 = @as(u64, start -| 2) & ~@as(u64, 1);
+        const hi: u64 = std.math.add(u64, start, len) catch std.math.maxInt(u64);
+        if (hi -| lo >= slots * 2) {
+            for (&self.table) |*slot| {
+                if (slot.hit != null and slot.address >= lo and slot.address < hi) {
+                    slot.hit = null;
+                }
+            }
+            return;
+        }
+        var addr = lo;
+        while (addr < hi) : (addr += 2) {
+            const slot = &self.table[@as(usize, @intCast((addr >> 1) & (slots - 1)))];
+            if (slot.hit != null and slot.address == @as(u32, @intCast(addr))) {
+                slot.hit = null;
+            }
+        }
+    }
+
     inline fn packHalfwords(instr: Instr) u32 {
         return @as(u32, instr.hw1) | (@as(u32, instr.hw2) << 16);
     }
@@ -122,3 +145,20 @@ const test_Instr = chip_root.core.cpu.instr.Instr;
 const nop: test_Instr = .{ .address = 0x0200_0100, .hw1 = 0xBF00, .size = 2 };
 
 const movs: test_Instr = .{ .address = 0x0200_0100, .hw1 = 0x2001, .size = 2 };
+
+test "invalidateRange clears overlapping slots and straddling 32-bit instructions" {
+    var cache: test_DecodeCache = .{};
+    const straddle: test_Instr = .{ .address = 0x2200_0FFE, .hw1 = 0xF000, .hw2 = 0xF800, .size = 4 };
+    const inside: test_Instr = .{ .address = 0x2200_1004, .hw1 = 0xBF00, .size = 2 };
+    const outside: test_Instr = .{ .address = 0x2200_2000, .hw1 = 0x2001, .size = 2 };
+    _ = cache.find(straddle);
+    _ = cache.find(inside);
+    _ = cache.find(outside);
+    try std.testing.expectEqual(@as(u64, 3), cache.misses);
+    cache.invalidateRange(0x2200_1000, 4096);
+    _ = cache.find(outside);
+    try std.testing.expectEqual(@as(u64, 1), cache.hits);
+    _ = cache.find(straddle);
+    _ = cache.find(inside);
+    try std.testing.expectEqual(@as(u64, 5), cache.misses);
+}

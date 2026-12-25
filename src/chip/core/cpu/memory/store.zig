@@ -271,13 +271,7 @@ pub const Store = struct {
         @memcpy(target.bytes, bytes);
     }
 
-    fn writeExternal(
-        self: *Store,
-        port: *external_port.Port,
-        initiator: Initiator,
-        hit: external_port.Hit,
-        bytes: []const u8,
-    ) AccessError!void {
+    fn writeExternal(self: *Store, port: *external_port.Port, initiator: Initiator, hit: external_port.Hit, bytes: []const u8) AccessError!void {
         switch (hit.kind) {
             .ospi => if (!(try port.flash.write(hit.offset, bytes))) return AccessError.Unmapped,
             .sdram => {
@@ -291,6 +285,13 @@ pub const Store = struct {
     }
 
     pub fn rawWrite(self: *Store, address: u32, bytes: []const u8) AccessError!void {
+        try self.rawWriteInner(address, bytes, true);
+    }
+    /// Restore a CoW golden page without firing observers, ECC hooks, or full-range fanout.
+    pub fn restorePage(self: *Store, address: u32, bytes: []const u8) AccessError!void {
+        try self.rawWriteInner(address, bytes, false);
+    }
+    fn rawWriteInner(self: *Store, address: u32, bytes: []const u8, notify_all: bool) AccessError!void {
         if (bytes.len == 0) return;
         self.tlb_epoch +%= 1;
         self.touchesMut().invalidate();
@@ -306,7 +307,11 @@ pub const Store = struct {
         };
         const target = self.locateMut(address, bytes.len) orelse return AccessError.Unmapped;
         @memcpy(target.bytes, bytes);
-        self.notifyCodeRanges();
+        if (notify_all) {
+            self.notifyCodeRanges();
+        } else {
+            self.fan().notify(address -| 2, bytes.len + @min(@as(usize, 2), address));
+        }
     }
 
     pub fn barrier(self: *Store, event: observer.Barrier) void {
@@ -338,7 +343,11 @@ pub const Store = struct {
         return if (self.lender) |first| first.fanMut() else &self.fanout;
     }
     pub fn trail(self: *const Store) ?*const observer.Observer {
-        return if (self.lender) |first| first.trail() else self.observer;
+        return self.observer orelse if (self.lender) |first| first.trail() else null;
+    }
+    pub fn ownsBase(self: *const Store, base: u32) bool {
+        if (self.canonicalIndex(base)) |idx| return self.owned[idx];
+        return (self.owns_port and base == self.sdramBase()) or self.extra.locate(base, 1) != null;
     }
     pub fn sramEcc(self: *const Store) ?sram_ecc.Hook {
         return if (self.lender) |first| first.sramEcc() else self.sram_ecc;
@@ -361,14 +370,7 @@ pub const Store = struct {
     pub fn sdramBase(self: *const Store) u32 {
         return self.map_desc.sdramBase();
     }
-    inline fn hookBytes(
-        self: *Store,
-        initiator: Initiator,
-        base: u32,
-        offset: usize,
-        pre: []const u8,
-        new: []const u8,
-    ) void {
+    inline fn hookBytes(self: *Store, initiator: Initiator, base: u32, offset: usize, pre: []const u8, new: []const u8) void {
         if (base == self.sdramBase()) self.noteSdramResident(offset, new.len);
         self.touchesMut().note(base, offset, new.len);
         if (self.trail()) |o| {
