@@ -2,8 +2,11 @@
 const std = @import("std");
 
 const api = @import("api.zig");
+const chip = @import("ra8_chip");
+const elf = @import("ra8_board").image.elf;
 const fork = @import("fork.zig");
 const format = @import("history/format.zig");
+const harness = @import("harness/harness.zig");
 const line = @import("line.zig");
 const position_mod = @import("history/position.zig");
 const record = @import("history/record.zig");
@@ -29,7 +32,9 @@ pub const Journal = struct {
     pub fn deinit(self: *Journal) void {
         self.clear();
         self.entries.deinit(self.allocator);
+        self.entries = .empty;
         if (self.clean) |entry| self.allocator.free(entry.bytes);
+        self.clean = null;
     }
 
     pub fn clear(self: *Journal) void {
@@ -81,6 +86,10 @@ pub const Journal = struct {
     }
 
     pub fn committed(self: *Journal, bytes: []u8) void {
+        if (self.entries.capacity == 0) {
+            self.allocator.free(bytes);
+            return;
+        }
         if (self.entries.items.len == capacity) {
             self.allocator.free(self.entries.orderedRemove(0).bytes);
         }
@@ -108,6 +117,7 @@ pub const Journal = struct {
     }
 
     pub fn undo(self: *Journal) !void {
+        if (self.restoring) return error.RestoreActive;
         if (self.unavailable) |err| return err;
         if (self.entries.items.len == 0) return error.NoUndo;
         const entry = self.entries.items[self.entries.items.len - 1];
@@ -117,6 +127,7 @@ pub const Journal = struct {
     }
 
     pub fn reset(self: *Journal) !void {
+        if (self.restoring) return error.RestoreActive;
         if (self.unavailable) |err| return err;
         try self.restore(self.clean orelse return error.NoCleanImage);
         self.clear();
@@ -189,4 +200,119 @@ fn recovered(self: *api.Session) void {
             .payload = .{ .led = .{ .index = @intCast(index), .level = on.* } },
         });
     }
+}
+
+fn minimalElf() [0x2000]u8 {
+    var bytes: [0x2000]u8 align(@alignOf(elf.Header)) = @splat(0);
+    const mram = chip.core.memmap.mram_base;
+    const sram = chip.core.memmap.sram_base;
+    const hdr: *elf.Header = @ptrCast(@alignCast(&bytes));
+    hdr.* = .{
+        .magic = .{ 0x7f, 'E', 'L', 'F' },
+        .class = 1,
+        .data = 1,
+        .version = 1,
+        .osabi = 0,
+        .abiversion = 0,
+        .pad = @splat(0),
+        .e_type = 2,
+        .e_machine = 40,
+        .e_version = 1,
+        .e_entry = mram + 0x41,
+        .e_phoff = @sizeOf(elf.Header),
+        .e_shoff = 0,
+        .e_flags = 0,
+        .e_ehsize = @sizeOf(elf.Header),
+        .e_phentsize = @sizeOf(elf.ProgramHeader),
+        .e_phnum = 1,
+        .e_shentsize = 0,
+        .e_shnum = 0,
+        .e_shstrndx = 0,
+    };
+    const ph: *elf.ProgramHeader = @ptrCast(@alignCast(bytes[@sizeOf(elf.Header)..]));
+    ph.* = .{
+        .p_type = 1,
+        .p_offset = 0x1000,
+        .p_vaddr = mram,
+        .p_paddr = mram,
+        .p_filesz = 0x100,
+        .p_memsz = 0x100,
+        .p_flags = 5,
+        .p_align = 4,
+    };
+    std.mem.writeInt(u32, bytes[0x1000..0x1004], sram + 0x800, .little);
+    std.mem.writeInt(u32, bytes[0x1004..0x1008], mram + 0x41, .little);
+    std.mem.writeInt(u16, bytes[0x1040..0x1042], 0xE7FE, .little);
+    return bytes;
+}
+
+fn openTestHarness() !harness.Harness {
+    const img = minimalElf();
+    return harness.open(std.testing.allocator, std.testing.io, .{ .elf_bytes = &img, .history_frames = 4 });
+}
+
+test "write_undo restores register edits LIFO and resets back to clean image" {
+    var h = try openTestHarness();
+    defer h.deinit();
+    const s = h.session();
+    const base_r0 = try s.register(.cpu0, .r0);
+    loaded(s);
+
+    const p1 = try prepare(s);
+    try s.setRegister(.cpu0, .r0, 0x1111_2222);
+    finish(s, p1, true);
+
+    const p2 = try prepare(s);
+    try s.setRegister(.cpu0, .r0, 0x3333_4444);
+    finish(s, p2, true);
+
+    try undoWrite(s);
+    try std.testing.expectEqual(@as(u32, 0x1111_2222), try s.register(.cpu0, .r0));
+    try resetImage(s);
+    try std.testing.expectEqual(base_r0, try s.register(.cpu0, .r0));
+    try std.testing.expectError(error.NoUndo, undoWrite(s));
+}
+
+test "write_undo bounds ring capacity, frees aborted edits, and guards reentrancy" {
+    var h = try openTestHarness();
+    defer h.deinit();
+    const s = h.session();
+    const edits = &s.history.?.edits;
+
+    var bare = Journal.init(std.testing.allocator, edits.files);
+    try std.testing.expectError(error.NoCleanImage, bare.reset());
+    bare.committed(try std.testing.allocator.dupe(u8, "drop"));
+    bare.deinit();
+    bare.deinit();
+    loaded(s);
+    finish(s, try prepare(s), false);
+    try std.testing.expectEqual(@as(usize, 0), edits.entries.items.len);
+
+    for (0..Journal.capacity + 3) |i| {
+        const snap = try prepare(s);
+        try s.setRegister(.cpu0, .r0, @intCast(i + 1));
+        finish(s, snap, true);
+    }
+    try std.testing.expectEqual(Journal.capacity, edits.entries.items.len);
+
+    edits.restoring = true;
+    try std.testing.expectError(error.RestoreActive, edits.undo());
+    try std.testing.expectError(error.RestoreActive, edits.reset());
+    edits.restoring = false;
+
+    s.replaying = true;
+    try std.testing.expectEqual(@as(?[]u8, null), try prepare(s));
+    try std.testing.expectError(error.ReplayActive, undoWrite(s));
+    s.replaying = false;
+
+    s.advancing = true;
+    try std.testing.expectError(error.Running, resetImage(s));
+    s.advancing = false;
+
+    var dummy: [1]u8 = .{0};
+    try preflightRestore(s, &dummy);
+    edits.unavailable = error.SnapshotTooLarge;
+    try std.testing.expectError(error.SnapshotTooLarge, edits.undo());
+    try std.testing.expectError(error.SnapshotTooLarge, edits.reset());
+    edits.unavailable = null;
 }

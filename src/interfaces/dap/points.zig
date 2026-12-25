@@ -51,6 +51,7 @@ pub const Points = struct {
         sources: ?inspection.Sources,
     ) !void {
         const key = if (instructions) "" else try p.text(p.get(p.get(args, "source"), "path"));
+        if (!instructions and key.len == 0) return error.InvalidArguments;
         const value = p.get(args, "breakpoints");
         const asked = if (value == .null) &.{} else try p.list(value);
         if (asked.len > session.breaks.table.limits.capacity) return error.TooManyBreakpoints;
@@ -182,7 +183,7 @@ pub const Points = struct {
 
     fn instruction(item: p.Value) !u32 {
         const ref = try p.text(p.get(item, "instructionReference"));
-        const base = try std.fmt.parseInt(u32, ref, 0);
+        const base = parseInstructionRef(ref) orelse return error.InvalidArguments;
         const offset = p.get(item, "offset");
         const delta: i64 = if (offset == .null)
             0
@@ -194,3 +195,126 @@ pub const Points = struct {
         return std.math.cast(u32, at) orelse error.InvalidArguments;
     }
 };
+
+fn allDigits(text: []const u8, hex: bool) bool {
+    for (text) |byte| {
+        if (hex) {
+            if (!std.ascii.isHex(byte)) return false;
+        } else {
+            if (!std.ascii.isDigit(byte)) return false;
+        }
+    }
+    return text.len != 0;
+}
+
+fn parseInstructionRef(ref: []const u8) ?u32 {
+    const hex = std.mem.startsWith(u8, ref, "0x") or std.mem.startsWith(u8, ref, "0X");
+    const digits = if (hex) ref[2..] else ref;
+    if (!allDigits(digits, hex)) return null;
+    return std.fmt.parseInt(u32, digits, if (hex) 16 else 10) catch null;
+}
+
+fn testSession(machine: *session.stop_machine.Machine) session.api.Session {
+    return .{ .live = .{ .core = undefined, .machine = machine, .budget = 0 } };
+}
+
+test "dap instruction breakpoints validate hex/decimal refs, offsets, and strict syntax" {
+    var machine: session.stop_machine.Machine = .{};
+    var live = testSession(&machine);
+    var pts: Points = .{};
+    defer pts.deinit(std.testing.allocator, &live);
+
+    const body =
+        \\{"breakpoints":[
+        \\  {"instructionReference":"0x22000000","offset":4},
+        \\  {"instructionReference":"570425356","offset":-4},
+        \\  {"instructionReference":"0x0","offset":-1},
+        \\  {"instructionReference":"+0x22000000"},
+        \\  {"instructionReference":"0x2200_0000"},
+        \\  {"instructionReference":"0b1010"},
+        \\  {"instructionReference":"0x22000010","condition":"r0 == 1"}
+        \\]}
+    ;
+    var parsed = try std.json.parseFromSlice(p.Value, std.testing.allocator, body, .{});
+    defer parsed.deinit();
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+
+    try pts.replace(std.testing.allocator, &live, null, parsed.value, true, &out.writer, true);
+    try std.testing.expectEqual(@as(usize, 2), pts.entries.items.len);
+    try std.testing.expect(pts.isInstruction(.cpu0, pts.entries.items[0].id));
+    try std.testing.expect(machine.breaks.find(0x2200_0004) != null);
+    try std.testing.expect(machine.breaks.find(0x2200_0008) != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "conditional and log breakpoints are unsupported") != null);
+
+    // Replacing with an empty list clears prior instruction breakpoints.
+    var empty = try std.json.parseFromSlice(p.Value, std.testing.allocator, "{\"breakpoints\":[]}", .{});
+    defer empty.deinit();
+    out.clearRetainingCapacity();
+    try pts.replace(std.testing.allocator, &live, null, empty.value, true, &out.writer, true);
+    try std.testing.expectEqual(@as(usize, 0), pts.entries.items.len);
+    try std.testing.expectEqual(@as(usize, 0), machine.breaks.entries().len);
+}
+
+test "dap source breakpoints reject empty path without clobbering instruction points and enforce limits" {
+    var machine: session.stop_machine.Machine = .{};
+    var live = testSession(&machine);
+    var pts: Points = .{};
+    defer pts.deinit(std.testing.allocator, &live);
+
+    var insn = try std.json.parseFromSlice(
+        p.Value,
+        std.testing.allocator,
+        "{\"breakpoints\":[{\"instructionReference\":\"0x22000010\"}]}",
+        .{},
+    );
+    defer insn.deinit();
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try pts.replace(std.testing.allocator, &live, null, insn.value, true, &out.writer, true);
+    try std.testing.expectEqual(@as(usize, 1), pts.entries.items.len);
+
+    // Empty source path must fail rather than colliding with key "" (instruction breakpoints).
+    var empty_src = try std.json.parseFromSlice(
+        p.Value,
+        std.testing.allocator,
+        "{\"source\":{\"path\":\"\"},\"breakpoints\":[]}",
+        .{},
+    );
+    defer empty_src.deinit();
+    try std.testing.expectError(
+        error.InvalidArguments,
+        pts.replace(std.testing.allocator, &live, null, empty_src.value, false, &out.writer, true),
+    );
+    try std.testing.expectEqual(@as(usize, 1), pts.entries.items.len);
+    try std.testing.expect(pts.isInstruction(.cpu0, pts.entries.items[0].id));
+
+    // Line 0 is rejected when lines_start_at_one is true.
+    var zero_line = try std.json.parseFromSlice(
+        p.Value,
+        std.testing.allocator,
+        "{\"source\":{\"path\":\"main.zig\"},\"breakpoints\":[{\"line\":0}]}",
+        .{},
+    );
+    defer zero_line.deinit();
+    try std.testing.expectError(
+        error.InvalidArguments,
+        pts.replace(std.testing.allocator, &live, null, zero_line.value, false, &out.writer, true),
+    );
+
+    // Exceeding breakpoint table capacity returns TooManyBreakpoints.
+    var over: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer over.deinit();
+    try over.writer.writeAll("{\"source\":{\"path\":\"main.zig\"},\"breakpoints\":[");
+    for (0..session.breaks.table.limits.capacity + 1) |i| {
+        if (i > 0) try over.writer.writeByte(',');
+        try over.writer.writeAll("{\"line\":1}");
+    }
+    try over.writer.writeAll("]}");
+    var too_many = try std.json.parseFromSlice(p.Value, std.testing.allocator, over.written(), .{});
+    defer too_many.deinit();
+    try std.testing.expectError(
+        error.TooManyBreakpoints,
+        pts.replace(std.testing.allocator, &live, null, too_many.value, false, &out.writer, true),
+    );
+}
