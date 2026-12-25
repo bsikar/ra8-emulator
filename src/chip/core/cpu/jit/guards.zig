@@ -138,3 +138,74 @@ test "Watchpoints match overlapping read/write ranges accurately" {
     try std.testing.expect(wps.removeAt(0));
     try std.testing.expect(!wps.hasWrite());
 }
+
+test "jit guards Breakpoints enforces capacity limit, swap-removes cleanly, and supports clear and slice" {
+    var bps: Breakpoints = .{};
+    for (0..max_breakpoints) |i| {
+        const pc: u32 = 0x0200_0000 + @as(u32, @intCast(i * 4)) + 1;
+        try std.testing.expect(try bps.add(pc));
+    }
+    try std.testing.expectEqual(@as(usize, max_breakpoints), bps.slice().len);
+    try std.testing.expectError(error.Full, bps.add(0x0200_1000));
+
+    // Removing an existing middle breakpoint preserves all remaining entries; absent returns false.
+    try std.testing.expect(bps.remove(0x0200_0011)); // aligned to 0x0200_0010
+    try std.testing.expect(!bps.contains(0x0200_0011));
+    try std.testing.expect(!bps.remove(0x0200_0010));
+    try std.testing.expectEqual(@as(usize, max_breakpoints - 1), bps.slice().len);
+    try std.testing.expect(bps.contains(0x0200_0000));
+    try std.testing.expect(bps.contains(0x0200_0000 + @as(u32, (max_breakpoints - 1) * 4)));
+
+    bps.clear();
+    try std.testing.expectEqual(@as(usize, 0), bps.slice().len);
+    try std.testing.expect(!bps.contains(0x0200_0000));
+}
+
+test "jit guards Watchpoints enforces capacity, tracks read/write refcounts across removeAt and clear" {
+    var wps: Watchpoints = .{};
+    try wps.add(.{ .addr = 0x2000_0000, .size = 4, .on_read = true, .on_write = false });
+    try wps.add(.{ .addr = 0x2000_0100, .size = 4, .on_read = true, .on_write = true });
+    try std.testing.expect(wps.hasRead());
+    try std.testing.expect(wps.hasWrite());
+    try std.testing.expect(!wps.removeAt(2));
+
+    // Removing the read+write entry leaves read_count == 1 and write_count == 0.
+    try std.testing.expect(wps.removeAt(1));
+    try std.testing.expect(wps.hasRead());
+    try std.testing.expect(!wps.hasWrite());
+    try std.testing.expect(wps.matches(0x2000_0000, 4, false));
+    try std.testing.expect(!wps.matches(0x2000_0000, 4, true));
+
+    // Fill to max_watchpoints and verify error.Full, then clear.
+    while (wps.len < max_watchpoints) {
+        try wps.add(.{ .addr = 0x2000_1000, .size = 4, .on_read = false, .on_write = true });
+    }
+    try std.testing.expectError(error.Full, wps.add(.{ .addr = 0x2000_2000, .size = 4 }));
+    wps.clear();
+    try std.testing.expectEqual(@as(usize, 0), wps.len);
+    try std.testing.expect(!wps.hasRead());
+    try std.testing.expect(!wps.hasWrite());
+}
+
+test "jit guards Watchpoint.matches rejects zero-length ranges and handles high-address 32-bit boundary" {
+    const zero_wp: Watchpoint = .{ .addr = 0x2000_0000, .size = 0, .on_read = true, .on_write = true };
+    try std.testing.expect(!zero_wp.matches(0x2000_0000, 4, true));
+
+    const wp: Watchpoint = .{ .addr = 0xFFFF_FFFC, .size = 4, .on_read = true, .on_write = true };
+    try std.testing.expect(!wp.matches(0xFFFF_FFFC, 0, true));
+    try std.testing.expect(wp.matches(0xFFFF_FFFE, 2, true));
+    try std.testing.expect(wp.matches(0xFFFF_FFF8, 8, false));
+    try std.testing.expect(!wp.matches(0xFFFF_FFF8, 4, true));
+    try std.testing.expect(!wp.matches(0x0000_0000, 4, true));
+}
+
+test "jit guards Watchpoints matches partial leading and trailing overlaps without false positives" {
+    var wps: Watchpoints = .{};
+    try wps.add(.{ .addr = 0x2200_1004, .size = 4, .on_read = true, .on_write = true });
+    // Leading overlap [0x1002, 0x1006) and trailing overlap [0x1006, 0x100A).
+    try std.testing.expect(wps.matches(0x2200_1002, 4, true));
+    try std.testing.expect(wps.matches(0x2200_1006, 4, false));
+    // Adjacent non-overlapping ranges [0x1000, 0x1004) and [0x1008, 0x100C).
+    try std.testing.expect(!wps.matches(0x2200_1000, 4, true));
+    try std.testing.expect(!wps.matches(0x2200_1008, 4, false));
+}
