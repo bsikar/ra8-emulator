@@ -163,29 +163,31 @@ pub const Journal = struct {
         const count = self.saved.count();
         var it = self.saved.iterator();
         while (it.next()) |kv| {
-            const index = kv.key_ptr.*;
-            const entry = kv.value_ptr.*;
-            if (entry.existed) {
-                if (map.get(index)) |existing| {
-                    existing.* = entry.bytes;
-                } else {
-                    const fresh = map.allocator.create(Block) catch |err| {
-                        self.needs_full_restore = true;
-                        return err;
-                    };
-                    fresh.* = entry.bytes;
-                    map.put(index, fresh) catch |err| {
-                        map.allocator.destroy(fresh);
-                        self.needs_full_restore = true;
-                        return err;
-                    };
-                }
-            } else if (map.fetchRemove(index)) |gone| {
-                map.allocator.destroy(gone.value);
-            }
+            try self.restoreOne(map, kv.key_ptr.*, kv.value_ptr.*);
         }
         self.saved.clearRetainingCapacity();
         return count;
+    }
+
+    fn restoreOne(self: *Journal, map: *Map, index: u32, entry: Entry) Error!void {
+        if (!entry.existed) {
+            if (map.fetchRemove(index)) |gone| map.allocator.destroy(gone.value);
+            return;
+        }
+        if (map.get(index)) |existing| {
+            existing.* = entry.bytes;
+            return;
+        }
+        const fresh = map.allocator.create(Block) catch |err| {
+            self.needs_full_restore = true;
+            return err;
+        };
+        fresh.* = entry.bytes;
+        map.put(index, fresh) catch |err| {
+            map.allocator.destroy(fresh);
+            self.needs_full_restore = true;
+            return err;
+        };
     }
 
     /// Acknowledge a full card restore and re-sync captured keys.

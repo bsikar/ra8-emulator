@@ -48,6 +48,8 @@ pub const served_setup = @import("served_setup.zig");
 pub const served_worker = @import("served_worker.zig");
 pub const session = @import("session/session.zig");
 pub const session_slot = @import("session_slot.zig");
+pub const shadow_cow = @import("shadow_cow.zig");
+pub const shadow_pool = @import("shadow_pool.zig");
 pub const shell = @import("shell.zig");
 pub const shell_wire = @import("shell_wire.zig");
 pub const socket_transport = @import("socket_transport.zig");
@@ -81,6 +83,7 @@ test {
     _ = served_setup;
     _ = served_worker;
     _ = session;
+    _ = shadow_pool;
     _ = socket_transport;
     _ = stdio_transport;
     _ = target_progress;

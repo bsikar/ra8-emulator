@@ -102,6 +102,8 @@ pub const State = struct {
     modules: txm_debug.Table,
 
     pub fn armRuntime(self: *State, machine: *const machine_mod.Machine, options: Options) void {
+        self.bus_miss = 0;
+        self.bus_tally = .{};
         if (machine.primary().security and (options.attribution or machine.peripheralsKind() == .hx6538)) {
             self.sau = .{ .unit = &self.board.partitions, .idau = &self.board.idau };
             self.cpu.attribution = self.sau.source();

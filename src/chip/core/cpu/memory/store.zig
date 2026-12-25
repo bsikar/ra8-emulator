@@ -21,7 +21,6 @@ const MapError = extra.Error;
 const Located = struct { base: u32, offset: usize, bytes: []const u8 };
 const LocatedMut = struct { base: u32, offset: usize, bytes: []u8 };
 pub const SdramSet = std.StaticBitSet(128 * 1024 * 1024 / 4096);
-
 pub const Store = struct {
     map_desc: *const memory_map.MemoryMap = &memory_map.ra8,
     touched: touched_api.Tracker = .{},
@@ -38,11 +37,9 @@ pub const Store = struct {
     fanout: code_lines.Fanout = .{},
     lender: ?*Store = null,
     tlb_epoch: u32 = 1,
-
     pub fn init(lender: ?*Store) Error!Store {
         return initFor(lender, if (lender) |first| first.map_desc else &memory_map.ra8);
     }
-
     pub fn initFor(lender: ?*Store, desc: *const memory_map.MemoryMap) Error!Store {
         var self: Store = .{
             .map_desc = desc,
@@ -68,7 +65,6 @@ pub const Store = struct {
         self.syncAliases();
         return self;
     }
-
     pub fn attachExternal(self: *Store, port: external_port.Port) void {
         if (self.sdramIndex()) |idx| {
             if (self.owned[idx]) if (self.pages[idx]) |old| unmapPage(old);
@@ -106,7 +102,6 @@ pub const Store = struct {
         self.lender = null;
         self.tlb_epoch +%= 1;
     }
-
     pub fn wipe(self: *Store) void {
         if (self.owns_port) self.wipeSdram();
         self.touched = .{ .sram_base = self.map_desc.sramBase(), .sdram_base = self.map_desc.sdramBase() };
@@ -117,7 +112,6 @@ pub const Store = struct {
         self.extra.deinit();
         self.notifyCodeRanges();
     }
-
     fn wipeSdram(self: *Store) void {
         const sdram = self.port.?.sdram;
         if (self.sdram_demand_zero and sdram.len <= 128 * 1024 * 1024) {
@@ -129,7 +123,6 @@ pub const Store = struct {
             self.sdram_resident = .empty;
         } else @memset(sdram, 0);
     }
-
     pub fn sdramResident(self: *const Store) *const SdramSet {
         return if (self.lender) |first| first.sdramResident() else &self.sdram_resident;
     }
@@ -154,7 +147,6 @@ pub const Store = struct {
     pub fn span(self: *const Store, address: u32, len: usize) ?[]const u8 {
         return (self.locate(address, len) orelse return null).bytes;
     }
-
     pub fn locate(self: *const Store, address: u32, len: usize) ?Located {
         if (self.map_desc.enforce_extra_mram_holes and option_window.isHoleAccess(address, len)) return null;
         if (self.port) |*port| {
@@ -172,7 +164,6 @@ pub const Store = struct {
         const hit = self.extra.locate(address, len) orelse return null;
         return .{ .base = hit.base, .offset = hit.offset, .bytes = hit.bytes };
     }
-
     fn locateFixedRead(self: *const Store, address: u32, len: usize) ?Located {
         const regions = self.map_desc.regions[0..@min(self.map_desc.regions.len, memory_map.max_regions)];
         for (regions, 0..) |entry, idx| {
@@ -196,11 +187,9 @@ pub const Store = struct {
         }
         return null;
     }
-
     pub fn locateMut(self: *Store, address: u32, len: usize) ?LocatedMut {
         return self.locateWritable(address, len, false);
     }
-
     fn locateWritable(self: *Store, address: u32, len: usize, check_perm: bool) ?LocatedMut {
         if (self.map_desc.enforce_extra_mram_holes and option_window.isHoleAccess(address, len)) return null;
         if (self.port) |*port| {
@@ -218,7 +207,6 @@ pub const Store = struct {
         const hit = self.extra.locateMut(address, len) orelse return null;
         return .{ .base = hit.base, .offset = hit.offset, .bytes = hit.bytes };
     }
-
     fn locateFixedMut(self: *Store, address: u32, len: usize, check_perm: bool) ?LocatedMut {
         const regions = self.map_desc.regions[0..@min(self.map_desc.regions.len, memory_map.max_regions)];
         for (regions, 0..) |entry, idx| {
@@ -241,7 +229,6 @@ pub const Store = struct {
         }
         return null;
     }
-
     pub fn read(self: *Store, initiator: Initiator, address: u32, into: []u8) AccessError!void {
         if (into.len == 0) return;
         if (self.port) |*port| if (port.geometry.locate(address, into.len)) |hit| {
@@ -252,14 +239,12 @@ pub const Store = struct {
         if (sram_ecc.onRead(self, initiator, hit.base, hit.offset, into)) return;
         @memcpy(into, hit.bytes);
     }
-
     pub fn write(self: *Store, initiator: Initiator, address: u32, bytes: []const u8) AccessError!void {
         return self.writeMode(initiator, address, bytes, true);
     }
     pub fn program(self: *Store, initiator: Initiator, address: u32, bytes: []const u8) AccessError!void {
         return self.writeMode(initiator, address, bytes, false);
     }
-
     fn writeMode(self: *Store, init_by: Initiator, address: u32, bytes: []const u8, check_perm: bool) AccessError!void {
         if (bytes.len == 0) return;
         if (self.port) |*port| if (port.geometry.locate(address, bytes.len)) |hit| {
@@ -270,8 +255,13 @@ pub const Store = struct {
         self.hookBytes(init_by, target.base, target.offset, target.bytes, bytes);
         @memcpy(target.bytes, bytes);
     }
-
-    fn writeExternal(self: *Store, port: *external_port.Port, initiator: Initiator, hit: external_port.Hit, bytes: []const u8) AccessError!void {
+    fn writeExternal(
+        self: *Store,
+        port: *external_port.Port,
+        initiator: Initiator,
+        hit: external_port.Hit,
+        bytes: []const u8,
+    ) AccessError!void {
         switch (hit.kind) {
             .ospi => if (!(try port.flash.write(hit.offset, bytes))) return AccessError.Unmapped,
             .sdram => {
@@ -283,7 +273,6 @@ pub const Store = struct {
         }
         port.meter.note(initiator, hit, .write, bytes.len);
     }
-
     pub fn rawWrite(self: *Store, address: u32, bytes: []const u8) AccessError!void {
         try self.rawWriteInner(address, bytes, true);
     }
@@ -313,29 +302,24 @@ pub const Store = struct {
             self.fan().notify(address -| 2, bytes.len + @min(@as(usize, 2), address));
         }
     }
-
     pub fn barrier(self: *Store, event: observer.Barrier) void {
         self.tlb_epoch +%= 1;
         if (event == .snapshot_load) self.touchesMut().invalidate();
         if (self.trail()) |o| o.barrier(event);
     }
-
     pub fn backed(self: *const Store, address: u32, len: usize) bool {
         if (self.port) |*port| if (port.geometry.locate(address, len) != null) return true;
         return self.span(address, len) != null;
     }
-
     pub fn allowsExec(self: *const Store, address: u32, len: usize) bool {
         return self.map_desc.allowsExec(address, len) orelse self.backed(address, len);
     }
-
     pub fn map(self: *Store, base: u32, size: u32) MapError!void {
         if (self.map_desc.overlapsFixed(base, size) or self.span(base, 1) != null) return MapError.Mapped;
         if (self.map_desc.has_external and external_port.supportedOverlap(base, size)) return MapError.Mapped;
         try self.extra.map(base, size);
         self.barrier(.{ .mapped = .{ .base = base, .size = size } });
     }
-
     pub fn fan(self: *const Store) *const code_lines.Fanout {
         return if (self.lender) |first| first.fan() else &self.fanout;
     }
@@ -370,7 +354,14 @@ pub const Store = struct {
     pub fn sdramBase(self: *const Store) u32 {
         return self.map_desc.sdramBase();
     }
-    inline fn hookBytes(self: *Store, initiator: Initiator, base: u32, offset: usize, pre: []const u8, new: []const u8) void {
+    inline fn hookBytes(
+        self: *Store,
+        initiator: Initiator,
+        base: u32,
+        offset: usize,
+        pre: []const u8,
+        new: []const u8,
+    ) void {
         if (base == self.sdramBase()) self.noteSdramResident(offset, new.len);
         self.touchesMut().note(base, offset, new.len);
         if (self.trail()) |o| {
@@ -378,7 +369,6 @@ pub const Store = struct {
         }
     }
 };
-
 fn allocate(size: u32) Error![]u8 {
     if (builtin.os.tag == .freestanding) {
         const bytes = std.heap.page_allocator.alloc(u8, size) catch return Error.OutOfMemory;
@@ -393,12 +383,10 @@ fn unmapPage(bytes: []u8) void {
     if (builtin.os.tag == .freestanding) return std.heap.page_allocator.free(bytes);
     std.heap.PageAllocator.unmap(@alignCast(bytes));
 }
-
 fn sliceOf(comptime T: type, bytes: T, offset: usize, len: usize) ?T {
     if (offset > bytes.len or len > bytes.len - offset) return null;
     return bytes[offset..][0..len];
 }
-
 test "written page accounting includes zero bytes, boundaries and aliases but ignores reads" {
     var store = try Store.init(null);
     defer store.deinit();
