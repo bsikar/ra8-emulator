@@ -91,17 +91,19 @@ pub const Project = struct {
         if (selected.compiler_source == .managed_required) {
             const cache = self.toolchain_cache orelse return error.ManagedCacheRequired;
             try provision.separate(self.base.io, self.base.dir, cache);
-            self.managed = try provision.admit(self.allocator, self.base.io, cache, selected.pinned_baseline);
+            const managed = try provision.admit(self.allocator, self.base.io, cache, selected.pinned_baseline);
+            self.managed = managed;
             self.admitted_fresh = true;
-            return .{ .path = self.managed.?.compiler_path, .version = selected.pinned_baseline.version };
+            return .{ .path = managed.compiler_path, .version = selected.pinned_baseline.version };
         }
         var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = if (std.Io.Dir.cwd().realPathFile(self.base.io, selected.compiler_path, &path_buffer)) |n|
             path_buffer[0..n]
         else |_|
             selected.compiler_path;
-        self.override_path = try self.allocator.dupe(u8, resolved);
-        return .{ .path = self.override_path.?, .version = selected.pinned_baseline.version };
+        const override_path = try self.allocator.dupe(u8, resolved);
+        self.override_path = override_path;
+        return .{ .path = override_path, .version = selected.pinned_baseline.version };
     }
 
     fn releaseCompiler(self: *Project) void {
@@ -115,25 +117,29 @@ pub const Project = struct {
     fn checkManaged(context: *anyopaque) !void {
         const self: *Project = @ptrCast(@alignCast(context));
         if (@atomicRmw(bool, &self.admitted_fresh, .Xchg, false, .acq_rel)) return;
+        const parsed = self.parsed orelse return error.ProjectNotOpen;
+        const managed = self.managed orelse return error.CompilerChanged;
         const result = try provision.resolve(std.heap.page_allocator, self.base.io, .{
             .host = try provision.nativeHost(),
-            .target = self.parsed.?.value.target,
-            .project_zig = self.parsed.?.value.compiler,
+            .target = parsed.value.target,
+            .project_zig = parsed.value.compiler,
             .backend_zig = if (self.backend_compiler.len == 0) null else self.backend_compiler,
             .cache_root = self.toolchain_cache,
             .offline = true,
         });
         defer std.heap.page_allocator.free(result.compiler_path);
-        if (!std.mem.eql(u8, result.compiler_path, self.managed.?.compiler_path) or
-            !std.mem.eql(u8, &result.compiler_sha256, &self.managed.?.compiler_sha256)) return error.CompilerChanged;
+        if (!std.mem.eql(u8, result.compiler_path, managed.compiler_path) or
+            !std.mem.eql(u8, &result.compiler_sha256, &managed.compiler_sha256)) return error.CompilerChanged;
     }
 
     pub fn start(self: *Project, name: []const u8) !u64 {
         const parsed = self.parsed orelse return error.ProjectNotOpen;
+        const workspace = if (self.workspace) |*ws| ws else return error.ProjectNotOpen;
+        const runner = if (self.runner) |*r| r else return error.ProjectNotOpen;
         try self.checkConfig();
         const selected = try config.findRecipe(parsed.value, name);
-        if ((try self.workspace.?.stat("build.zig")).kind != .file) return error.ProjectBuildFileRequired;
-        const id = try self.runner.?.start(selected.request());
+        if ((try workspace.stat("build.zig")).kind != .file) return error.ProjectBuildFileRequired;
+        const id = try runner.start(selected.request());
         self.latest_recipe = selected;
         self.latest_id = id;
         self.bound_source = null;
@@ -149,6 +155,7 @@ pub const Project = struct {
     }
 
     pub fn checkConfig(self: *Project) !void {
+        if (self.parsed == null or self.config_name.len == 0) return error.ProjectNotOpen;
         const bytes = try files.read(self.allocator, self.base.io, self.base.dir, self.config_name, 65_536);
         defer self.allocator.free(bytes);
         if (!std.mem.eql(u8, &files.digest(bytes), &self.config_sha256)) return error.ProjectConfigChanged;
@@ -156,8 +163,11 @@ pub const Project = struct {
 
     pub fn prepare(self: *Project, id: u64) ![]const u8 {
         if (id == 0 or id != self.latest_id) return error.UnknownBuild;
-        const job = try self.runner.?.get(id);
+        const parsed_cfg = self.parsed orelse return error.ProjectNotOpen;
+        const runner = if (self.runner) |*r| r else return error.ProjectNotOpen;
+        const job = try runner.get(id);
         if (!job.done.load(.acquire)) return error.BuildBusy;
+        if (job.result_len > job.result.len) return error.InvalidBuildReceipt;
         var parsed = try receipt.record(self.allocator, job.result[0..job.result_len]);
         defer parsed.deinit();
         const record = parsed.value;
@@ -165,7 +175,7 @@ pub const Project = struct {
         const value: receipt.Receipt = .{
             .config_sha256 = &self.config_sha256,
             .recipe = selected.name,
-            .target = self.parsed.?.value.target,
+            .target = parsed_cfg.value.target,
             .build_id = id,
             .directory = record.directory,
             .artifact = record.artifact,
@@ -185,7 +195,8 @@ pub const Project = struct {
 
     pub fn load(self: *Project, name: []const u8) ![]u8 {
         if (self.parsed == null) return error.ProjectNotOpen;
-        const bytes = try files.read(self.allocator, self.base.io, self.workspace.?.dir, name, 32_768);
+        const workspace = self.workspace orelse return error.ProjectNotOpen;
+        const bytes = try files.read(self.allocator, self.base.io, workspace.dir, name, 32_768);
         defer self.allocator.free(bytes);
         const parsed = try std.json.parseFromSlice(
             receipt.Receipt,
@@ -195,6 +206,8 @@ pub const Project = struct {
         );
         defer parsed.deinit();
         const elf = try self.verify(parsed.value);
+        errdefer self.allocator.free(elf);
+        if (parsed.value.source_sha256.len != 64) return error.InvalidBuildReceipt;
         self.bound_source = parsed.value.source_sha256[0..64].*;
         return elf;
     }
@@ -249,7 +262,8 @@ test "a failed current project build refuses a retained older artifact and never
     defer f.deinit();
     try f.receipt();
     const id = try f.project.start("debug");
-    const job = try f.project.runner.?.get(id);
+    const runner = if (f.project.runner) |*r| r else return error.TestUnexpectedResult;
+    const job = try runner.get(id);
     const deadline = std.Io.Clock.awake.now(std.testing.io).nanoseconds + 5_000_000_000;
     while (!job.done.load(.acquire)) {
         if (std.Io.Clock.awake.now(std.testing.io).nanoseconds >= deadline) return error.BuildDidNotFinish;
@@ -266,5 +280,15 @@ test "project builds require a regular build file at the selected root instead o
     defer f.deinit();
     try f.tmp.dir.deleteFile(std.testing.io, "build.zig");
     try std.testing.expectError(error.ProjectBuildFileRequired, f.project.start("debug"));
-    try std.testing.expect(f.project.runner.?.job == null);
+    const runner = if (f.project.runner) |*r| r else return error.TestUnexpectedResult;
+    try std.testing.expect(runner.job == null);
+}
+
+test "closed project rejects checkConfig and load without touching workspace" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    f.project.close();
+    try std.testing.expectError(error.ProjectNotOpen, f.project.checkConfig());
+    try std.testing.expectError(error.ProjectNotOpen, f.project.load(Fixture.receipt_path));
 }

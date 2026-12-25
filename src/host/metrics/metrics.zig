@@ -93,7 +93,9 @@ pub const Sampler = struct {
     }
 
     pub fn at(self: *const Sampler, index: usize) Sample {
-        return self.history[(self.head + capacity - self.count + index) % capacity];
+        if (self.count == 0) return .{};
+        const start = (self.head + capacity - self.count) % capacity;
+        return self.history[(start + (index % capacity)) % capacity];
     }
 };
 
@@ -102,9 +104,10 @@ const metrics = @This();
 test "process CPU uses elapsed time while resident memory and threads refresh" {
     var sampler: metrics.Sampler = .{};
     sampler.record(.{ .cpu_ns = 1_000_000_000, .rss = 300, .threads = 2 }, 1_000_000_000);
-    try std.testing.expectEqual(@as(f64, 0), sampler.current.?.cpu_percent);
+    const first = sampler.current orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(f64, 0), first.cpu_percent);
     sampler.record(.{ .cpu_ns = 2_000_000_000, .rss = 100, .threads = 3 }, 1_500_000_000);
-    const sample = sampler.current.?;
+    const sample = sampler.current orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(f64, 200), sample.cpu_percent);
     try std.testing.expectEqual(@as(u64, 100), sample.rss);
     try std.testing.expectEqual(@as(u32, 3), sample.threads);
@@ -114,22 +117,26 @@ test "counter reset produces a zero CPU sample" {
     var sampler: metrics.Sampler = .{};
     sampler.record(.{ .cpu_ns = 10_000 }, 100_000);
     sampler.record(.{ .cpu_ns = 0 }, 200_000);
-    try std.testing.expectEqual(@as(f64, 0), sampler.current.?.cpu_percent);
+    const cur = sampler.current orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(f64, 0), cur.cpu_percent);
 }
 
 test "live host sampler supplies memory and threads" {
     var sampler: metrics.Sampler = .{};
     sampler.refresh(1_000_000_000);
-    try std.testing.expect(sampler.current != null);
-    try std.testing.expect(sampler.current.?.rss > 0);
-    try std.testing.expect(sampler.current.?.threads > 0);
+    const cur = sampler.current orelse return error.TestUnexpectedResult;
+    try std.testing.expect(cur.rss > 0);
+    try std.testing.expect(cur.threads > 0);
     sampler.refresh(1_100_000_000);
     try std.testing.expectEqual(@as(u64, 1_000_000_000), sampler.previous_ns);
 }
 
 fn processCpu(usage: std.c.rusage) u64 {
-    return @as(u64, @intCast(usage.utime.sec + usage.stime.sec)) * 1_000_000_000 +
-        @as(u64, @intCast(usage.utime.usec + usage.stime.usec)) * 1000;
+    const u_sec: u64 = @intCast(@max(usage.utime.sec, 0));
+    const s_sec: u64 = @intCast(@max(usage.stime.sec, 0));
+    const u_usec: u64 = @intCast(@max(usage.utime.usec, 0));
+    const s_usec: u64 = @intCast(@max(usage.stime.usec, 0));
+    return (u_sec + s_sec) * 1_000_000_000 + (u_usec + s_usec) * 1000;
 }
 
 test "Darwin process CPU counter agrees with getrusage across real work" {
@@ -151,20 +158,37 @@ test "Darwin process CPU counter agrees with getrusage across real work" {
     }
     sampler.refresh(elapsed);
     try std.testing.expectEqual(@as(c_int, 0), std.c.getrusage(0, &usage));
-    const cpu_ns = processCpu(usage) - before;
-    const reported_ns = sampler.current.?.cpu_percent * @as(f64, @floatFromInt(elapsed)) / 100;
+    const cur = sampler.current orelse return error.TestUnexpectedResult;
+    const cpu_ns = processCpu(usage) -| before;
+    const reported_ns = cur.cpu_percent * @as(f64, @floatFromInt(elapsed)) / 100;
     try std.testing.expectApproxEqAbs(@as(f64, @floatFromInt(cpu_ns)), reported_ns, 20_000_000);
     try std.testing.expect(cpu_ns > 0);
-    try std.testing.expect(sampler.current.?.rss <= @as(u64, @intCast(usage.maxrss)) + 65536);
+    try std.testing.expect(cur.rss <= @as(u64, @intCast(@max(usage.maxrss, 0))) + 65536);
     std.debug.print(
         "native CPU evidence: getrusage={d}ns sampled={d:.0}ns RSS={d} peakRSS={d}\n",
-        .{
-            cpu_ns,
-            reported_ns,
-            sampler.current.?.rss,
-            usage.maxrss,
-        },
+        .{ cpu_ns, reported_ns, cur.rss, usage.maxrss },
     );
+}
+
+test "sampler ring wraparound, peak monotonicity, zero-core guard, and large index stay safe" {
+    var sampler: metrics.Sampler = .{};
+    try std.testing.expectEqual(@as(u64, 0), sampler.at(0).rss);
+    try std.testing.expectEqual(@as(u64, 0), sampler.at(std.math.maxInt(usize)).rss);
+    for (0..metrics.capacity + 10) |i| {
+        const fp: u64 = if (i == 5) 9999 else @intCast(i + 1);
+        sampler.record(.{
+            .cpu_ns = @as(u64, @intCast(i)) * 500_000_000,
+            .cores = 0,
+            .footprint = fp,
+            .rss = @intCast(i + 100),
+        }, @as(u64, @intCast(i + 1)) * 1_000_000_000);
+    }
+    try std.testing.expectEqual(metrics.capacity, sampler.count);
+    try std.testing.expectEqual(@as(u64, 110), sampler.at(0).rss);
+    try std.testing.expectEqual(@as(u64, 100 + metrics.capacity + 9), sampler.at(metrics.capacity - 1).rss);
+    try std.testing.expectEqual(@as(u64, 9999), sampler.at(metrics.capacity - 1).peak_footprint);
+    try std.testing.expect(std.math.isFinite(sampler.at(metrics.capacity - 1).cpu_total_percent));
+    _ = sampler.at(std.math.maxInt(usize));
 }
 
 test {
