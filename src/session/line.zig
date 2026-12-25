@@ -11,6 +11,8 @@ const std = @import("std");
 
 const api = @import("api.zig");
 const branch_mod = @import("history/branch.zig");
+const chip = @import("ra8_chip");
+const fork_router = @import("history/fork_router.zig");
 const history_position = @import("history/position.zig");
 const replay_feeder = @import("history/replay_feeder.zig");
 const stop_machine = @import("stop_machine.zig");
@@ -51,6 +53,9 @@ pub fn stampLine(self: *Session) void {
 /// replay feeder drops the old line's interventions.
 pub fn switchLine(self: *Session, id: BranchId) !void {
     const router = self.fork_router orelse return error.NoHistory;
+    if (router.graph) |graph| {
+        if (!graph.nodes.contains(id)) return error.NoSuchBranch;
+    }
     if (self.persistent_recorder) |rec| {
         if (rec.segment.branch != id) try rec.switchSegment(0, id, 0);
     }
@@ -107,4 +112,66 @@ pub fn inPast(self: *const Session) bool {
     const graph = router.graph orelse return false;
     const ord = graph.compareOnLine(router.active_line, currentPosition(self), router.recordedEnd()) catch return false;
     return ord == .lt;
+}
+
+fn makePos(branch: BranchId, round: u64) Position {
+    return .{ .branch = branch, .r = round, .phase = .cpu0, .o = 0, .gap = .retired };
+}
+
+test "line tracks active branch, canonicalization, inPast, and rejects unknown switchLine" {
+    var graph = try branch_mod.BranchGraph.init(std.testing.allocator);
+    defer graph.deinit();
+    var router = fork_router.ForkRouter.init(std.testing.allocator, &graph);
+    defer router.deinit();
+    var grid: chip.core.scheduler.State = .{ .at = makePos(branch_mod.root_branch_id, 10) };
+    var machine: stop_machine.Machine = .{};
+    var session: Session = .{
+        .live = .{ .core = undefined, .machine = &machine, .budget = 0 },
+        .grid = &grid,
+        .fork_router = &router,
+    };
+
+    notePosition(&session, makePos(branch_mod.root_branch_id, 20));
+    try std.testing.expect(inPast(&session));
+    try std.testing.expect(outputMuted(&session));
+    grid.at = makePos(branch_mod.root_branch_id, 20);
+    try std.testing.expect(!inPast(&session));
+    try std.testing.expect(!outputMuted(&session));
+
+    // Switching to an unknown branch must fail without mutating active_line.
+    try std.testing.expectError(error.NoSuchBranch, switchLine(&session, 999));
+    try std.testing.expectEqual(branch_mod.root_branch_id, router.active_line);
+
+    // Fork at round 10, switch onto the child branch, and verify canonicalization.
+    const child = try graph.addBranch(branch_mod.root_branch_id, makePos(branch_mod.root_branch_id, 10), .writes, 100);
+    try switchLine(&session, child);
+    try std.testing.expectEqual(child, router.active_line);
+    try std.testing.expectEqual(child, grid.at.branch);
+
+    grid.at = makePos(child, 5);
+    try std.testing.expectEqual(branch_mod.root_branch_id, canonicalPosition(&session).branch);
+    try std.testing.expect(inPast(&session));
+
+    notePosition(&session, makePos(child, 30));
+    grid.at = makePos(child, 15);
+    try std.testing.expectEqual(child, canonicalPosition(&session).branch);
+    try std.testing.expect(inPast(&session));
+    try std.testing.expectEqual(std.math.Order.lt, try comparePositions(&session, makePos(child, 5), makePos(child, 15)));
+}
+
+test "line failReplay latches first error and setReplaying mutes output without history" {
+    var machine: stop_machine.Machine = .{};
+    var session: Session = .{ .live = .{ .core = undefined, .machine = &machine, .budget = 0 } };
+    try std.testing.expectError(error.NoHistory, switchLine(&session, 0));
+    try std.testing.expect(!inPast(&session));
+    try std.testing.expect(!outputMuted(&session));
+
+    setReplaying(&session, true);
+    try std.testing.expect(outputMuted(&session));
+    notePosition(&session, makePos(0, 50));
+
+    failReplay(&session, .camera, error.FirstFault);
+    failReplay(&session, .usbip, error.SecondFault);
+    try std.testing.expectEqual(stop_machine.ReplaySource.camera, session.replay_failure.?.source);
+    try std.testing.expectEqual(error.FirstFault, session.replay_failure.?.err);
 }
