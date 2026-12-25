@@ -63,10 +63,16 @@ pub const Pipe = struct {
     /// Read frames from `fd`, which is made non-blocking; closed at the end
     /// only when `owns_fd`.
     pub fn fromFd(allocator: std.mem.Allocator, fd: posix.fd_t, owns_fd: bool, arg: raw.Arg) !*Pipe {
-        const flags = std.c.fcntl(fd, std.c.F.GETFL);
-        if (flags < 0) return error.FcntlFailed;
+        if (fd < 0) return error.FcntlFailed;
+        const flags = while (true) {
+            const got = std.c.fcntl(fd, std.c.F.GETFL);
+            if (got >= 0) break got;
+            if (posix.errno(@as(c_int, -1)) != .INTR) return error.FcntlFailed;
+        };
         const nonblock: c_int = @bitCast(std.c.O{ .NONBLOCK = true });
-        if (std.c.fcntl(fd, std.c.F.SETFL, flags | nonblock) < 0) return error.FcntlFailed;
+        while (std.c.fcntl(fd, std.c.F.SETFL, flags | nonblock) < 0) {
+            if (posix.errno(@as(c_int, -1)) != .INTR) return error.FcntlFailed;
+        }
         return make(allocator, fd, owns_fd, arg);
     }
 
@@ -112,7 +118,7 @@ pub const Pipe = struct {
             std.mem.swap([]u8, &self.pending, &self.latest);
             self.filled = 0;
             self.fresh = true;
-            self.frames += 1;
+            self.frames +|= 1;
             whole += 1;
         }
     }
@@ -150,3 +156,73 @@ pub const Pipe = struct {
         allocator.destroy(self);
     }
 };
+
+fn makeOsPipe() ![2]posix.fd_t {
+    var fds: [2]posix.fd_t = undefined;
+    if (std.c.pipe(&fds) != 0) return error.PipeFailed;
+    return fds;
+}
+
+fn writeAllFd(fd: posix.fd_t, bytes: []const u8) !void {
+    var off: usize = 0;
+    while (off < bytes.len) {
+        const rc = std.c.write(fd, bytes[off..].ptr, bytes.len - off);
+        if (rc <= 0) return error.WriteFailed;
+        off += @intCast(rc);
+    }
+}
+
+test "camera pipe assembles partial frames, converts rgb24, and holds last frame after EOF" {
+    if (is_windows) return error.SkipZigTest;
+    const fds = try makeOsPipe();
+    var writer_open = true;
+    defer if (writer_open) {
+        _ = std.c.close(fds[1]);
+    };
+
+    const arg = try raw.parseArg("pipe-test,2x1,rgb24");
+    const cam = try Pipe.fromFd(std.testing.allocator, fds[0], true, arg);
+    defer cam.close();
+
+    // Before a whole frame arrives, picture stays black and non-blocking.
+    try writeAllFd(fds[1], &.{ 0x11, 0x22, 0x33 });
+    const black = cam.picture(0);
+    try std.testing.expectEqual(@as(u64, 0), cam.frames);
+    try std.testing.expectEqual(@as(u8, 0), black.pixels[0]);
+
+    // Finish the first 2x1 RGB24 frame (6 bytes total).
+    try writeAllFd(fds[1], &.{ 0x44, 0x55, 0x66 });
+    const img = cam.picture(1);
+    try std.testing.expectEqual(@as(u64, 1), cam.frames);
+    try std.testing.expectEqualSlices(u8, &.{ 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 }, img.pixels);
+
+    // Closing the writer after data sets closed=true and preserves the last picture.
+    _ = std.c.close(fds[1]);
+    writer_open = false;
+    const held = cam.picture(2);
+    try std.testing.expect(cam.closed);
+    try std.testing.expectEqualSlices(u8, &.{ 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 }, held.pixels);
+}
+
+test "camera pipe caps per-capture drain burst and rejects invalid fd" {
+    if (is_windows) return error.SkipZigTest;
+    const arg = try raw.parseArg("burst,1x1,rgb24");
+    try std.testing.expectError(error.FcntlFailed, Pipe.fromFd(std.testing.allocator, -1, false, arg));
+
+    const fds = try makeOsPipe();
+    defer _ = std.c.close(fds[1]);
+    const cam = try Pipe.fromFd(std.testing.allocator, fds[0], true, arg);
+    defer cam.close();
+
+    var burst: [(max_frames_per_capture + 5) * 3]u8 = undefined;
+    for (0..max_frames_per_capture + 5) |i| {
+        burst[i * 3] = @intCast(i);
+        burst[i * 3 + 1] = 0x10;
+        burst[i * 3 + 2] = 0x20;
+    }
+    try writeAllFd(fds[1], &burst);
+    cam.drain();
+    try std.testing.expectEqual(@as(u64, max_frames_per_capture), cam.frames);
+    cam.drain();
+    try std.testing.expectEqual(@as(u64, max_frames_per_capture + 5), cam.frames);
+}
