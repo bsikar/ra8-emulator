@@ -61,10 +61,20 @@ fn applyOption(options: *Options, name: []const u8, value: []const u8) !void {
 /// `500ms`, `30s`, or a bare number of seconds.
 pub fn parseDuration(word: []const u8) !i64 {
     const ms = std.mem.endsWith(u8, word, "ms");
-    const digits = if (ms) word[0 .. word.len - 2] else std.mem.trimEnd(u8, word, "s");
-    const value = try std.fmt.parseInt(i64, digits, 10);
-    if (value <= 0 or value > 86_400_000) return error.BadDuration;
-    return if (ms) value else std.math.mul(i64, value, 1000) catch error.BadDuration;
+    const digits = if (ms)
+        word[0 .. word.len - 2]
+    else if (std.mem.endsWith(u8, word, "s"))
+        word[0 .. word.len - 1]
+    else
+        word;
+    if (digits.len == 0) return error.BadDuration;
+    for (digits) |byte| {
+        if (!std.ascii.isDigit(byte)) return error.BadDuration;
+    }
+    const value = std.fmt.parseInt(i64, digits, 10) catch return error.BadDuration;
+    const total_ms = if (ms) value else std.math.mul(i64, value, 1000) catch return error.BadDuration;
+    if (total_ms <= 0 or total_ms > 86_400_000) return error.BadDuration;
+    return total_ms;
 }
 
 /// The tail of the UART output, kept so TEXT split across events still matches.
@@ -89,7 +99,7 @@ const Window = struct {
 /// Run `options` on `client` and return the exit code.
 pub fn watch(client: *Client, w: anytype, json: bool, options: Options) !u8 {
     try subscribeTopics(client, options);
-    const deadline = client.nowMs() + options.timeout_ms;
+    const deadline = client.nowMs() +| options.timeout_ms;
     var window: Window = .{};
     while (client.nowMs() < deadline) {
         _ = try client.call(proto.Ack, proto.Run, .run, .{ .core = .cpu0, .mode = .cont, .budget = chunk });
@@ -118,8 +128,9 @@ const EventAction = union(enum) { next, chunk_done, exit: u8 };
 
 fn pumpChunk(client: *Client, w: anytype, json: bool, options: Options, deadline: i64, window: *Window) !?u8 {
     while (true) {
-        const left = deadline - client.nowMs();
-        const sent = try client.event(@max(left, 1)) orelse return try timedOut(w, json, options);
+        const now = client.nowMs();
+        if (now >= deadline) return try timedOut(w, json, options);
+        const sent = try client.event(deadline - now) orelse return try timedOut(w, json, options);
         switch (try handleEvent(w, json, options, window, sent)) {
             .next => {},
             .chunk_done => return null,
@@ -157,4 +168,81 @@ fn timedOut(w: anytype, json: bool, options: Options) !u8 {
     const until = options.until orelse return 0;
     try out.timeout(w, json, until);
     return 1;
+}
+
+test "ctl events parse handles topics, until, timeout, and rejects bad syntax" {
+    const defaults = try parse(&.{});
+    try std.testing.expect(defaults.uart and !defaults.stop and !defaults.session);
+    try std.testing.expectEqual(@as(i64, 10_000), defaults.timeout_ms);
+
+    const custom = try parse(&.{ "--topic", "stop", "--topic", "session", "--until", "READY", "--timeout", "250ms" });
+    try std.testing.expect(custom.uart and custom.stop and custom.session);
+    try std.testing.expectEqualStrings("READY", custom.until.?);
+    try std.testing.expectEqual(@as(i64, 250), custom.timeout_ms);
+
+    try std.testing.expectError(error.BadArguments, parse(&.{"--topic"}));
+    try std.testing.expectError(error.BadArguments, parse(&.{ "--bogus", "1" }));
+    try std.testing.expectError(error.UnknownTopic, parse(&.{ "--topic", "audio" }));
+    try std.testing.expectError(error.BadUntil, parse(&.{ "--until", "" }));
+    const too_long: [max_until + 1]u8 = @splat('a');
+    try std.testing.expectError(error.BadUntil, parse(&.{ "--until", &too_long }));
+}
+
+test "ctl events parseDuration enforces strict digits, single unit suffix, and 24h cap" {
+    try std.testing.expectEqual(@as(i64, 500), try parseDuration("500ms"));
+    try std.testing.expectEqual(@as(i64, 30_000), try parseDuration("30s"));
+    try std.testing.expectEqual(@as(i64, 30_000), try parseDuration("30"));
+    try std.testing.expectEqual(@as(i64, 86_400_000), try parseDuration("86400s"));
+    for ([_][]const u8{ "", "0", "0ms", "-5s", "+5s", "5_0ms", "5sss", "ms", "s", "86401s", "86400001ms" }) |bad| {
+        try std.testing.expectError(error.BadDuration, parseDuration(bad));
+    }
+}
+
+test "ctl events Window matches across splits and compaction, and handleEvent classifies stops" {
+    var win: Window = .{};
+    const filler: [max_until]u8 = @splat('x');
+    try std.testing.expect(!win.feed("OK!", &filler));
+    try std.testing.expect(!win.feed("OK!", &filler));
+    try std.testing.expect(!win.feed("OK!", "O"));
+    try std.testing.expect(win.feed("OK!", "K!"));
+
+    var out_buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out_buf.deinit();
+    var uart_wire: [64]u8 = undefined;
+    const uart_bytes = try proto.encode(proto.Uart, .{ .core = .cpu0, .channel = 0, .virtual_ns = 0, .bytes = "OK!" }, &uart_wire);
+    var win2: Window = .{};
+    const act = try handleEvent(
+        &out_buf.writer,
+        false,
+        .{ .uart = true, .until = "OK!" },
+        &win2,
+        .{ .topic = @backingInt(proto.Topic.uart), .payload = uart_bytes },
+    );
+    try std.testing.expectEqual(EventAction{ .exit = 0 }, act);
+
+    var stop_wire: [64]u8 = undefined;
+    const cnt_bytes = try proto.encode(proto.Stopped, .{ .core = .cpu0, .reason = .count, .address = 0x100, .detail = 0 }, &stop_wire);
+    try std.testing.expectEqual(
+        EventAction.chunk_done,
+        try handleEvent(
+            &out_buf.writer,
+            false,
+            .{},
+            &win2,
+            .{ .topic = @backingInt(proto.Topic.stop), .payload = cnt_bytes },
+        ),
+    );
+    const brk_bytes = try proto.encode(proto.Stopped, .{ .core = .cpu0, .reason = .breakpoint, .address = 0x100, .detail = 0 }, &stop_wire);
+    try std.testing.expectEqual(
+        EventAction{ .exit = 1 },
+        try handleEvent(
+            &out_buf.writer,
+            false,
+            .{},
+            &win2,
+            .{ .topic = @backingInt(proto.Topic.stop), .payload = brk_bytes },
+        ),
+    );
+    try std.testing.expectEqual(@as(u8, 0), try timedOut(&out_buf.writer, false, .{}));
+    try std.testing.expectEqual(@as(u8, 1), try timedOut(&out_buf.writer, false, .{ .until = "DONE" }));
 }

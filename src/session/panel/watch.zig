@@ -47,6 +47,7 @@ pub const Watch = struct {
     pub fn deinit(self: *Watch) void {
         self.disarm();
         self.drop();
+        self.viewers = 0;
     }
 
     /// Build the tap with the io it rate-caps itself against. Call once,
@@ -59,8 +60,9 @@ pub const Watch = struct {
     /// One viewer more, or one fewer.
     pub fn set(self: *Watch, on: bool) void {
         if (on) {
-            self.viewers += 1;
-            if (self.viewers == 1) self.arm();
+            const was = self.viewers;
+            self.viewers +|= 1;
+            if (was == 0) self.arm();
             return;
         }
         if (self.viewers == 0) return;
@@ -101,7 +103,7 @@ pub const Watch = struct {
                 clock.sink = null;
             };
         }
-        self.board.removeFrameTap(&self.tap);
+        if (self.tapped) self.board.removeFrameTap(&self.tap);
     }
 
     fn drop(self: *Watch) void {
@@ -161,3 +163,65 @@ pub const Watch = struct {
         return dirty;
     }
 };
+
+test "panel watch refcounts viewers, saturates safely, and arms/disarms frame tap" {
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    var watch: Watch = .{ .allocator = std.testing.allocator, .board = &board };
+    defer watch.deinit();
+    watch.useIo(std.testing.io);
+
+    watch.set(false);
+    try std.testing.expectEqual(@as(u32, 0), watch.viewers);
+    try std.testing.expectEqual(@as(?session_display.Frame, null), try watch.picture(std.testing.allocator));
+
+    board.display.output.vsync = null;
+    watch.set(true);
+    try std.testing.expectEqual(@as(u32, 1), watch.viewers);
+    try std.testing.expect(board.frame_tap == &watch.tap);
+    watch.set(true);
+    try std.testing.expectEqual(@as(u32, 2), watch.viewers);
+
+    watch.set(false);
+    try std.testing.expectEqual(@as(u32, 1), watch.viewers);
+    try std.testing.expect(board.frame_tap == &watch.tap);
+    watch.set(false);
+    try std.testing.expectEqual(@as(u32, 0), watch.viewers);
+    try std.testing.expect(board.frame_tap == null);
+
+    // Saturating viewer increment prevents u32 wraparound.
+    watch.viewers = std.math.maxInt(u32);
+    watch.set(true);
+    try std.testing.expectEqual(std.math.maxInt(u32), watch.viewers);
+}
+
+test "panel watch take computes dirty rects, suppresses duplicate frames, and converts picture" {
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    var watch: Watch = .{ .allocator = std.testing.allocator, .board = &board };
+    defer watch.deinit();
+    watch.viewers = 1;
+
+    watch.scratch = try std.testing.allocator.alloc(u32, 4);
+    @memcpy(watch.scratch, &[_]u32{ 0xFF00_0000, 0xFFFF_FFFF, 0xFF80_8080, 0xFF00_0000 });
+    const first = watch.take(2, 2).?;
+    try std.testing.expectEqual(panel_diff.Rect{ .x = 0, .y = 0, .width = 2, .height = 2 }, first);
+
+    watch.scratch = try std.testing.allocator.alloc(u32, 4);
+    @memcpy(watch.scratch, &[_]u32{ 0xFF00_0000, 0xFFFF_FFFF, 0xFF80_8080, 0xFF00_0000 });
+    try std.testing.expect(watch.take(2, 2) == null);
+
+    watch.scratch[3] = 0xFFFF_FFFF;
+    const changed = watch.take(2, 2).?;
+    try std.testing.expectEqual(panel_diff.Rect{ .x = 1, .y = 1, .width = 1, .height = 1 }, changed);
+
+    watch.changed_ns = 999;
+    const frame = (try watch.picture(std.testing.allocator)).?;
+    defer std.testing.allocator.free(frame.pixels);
+    try std.testing.expectEqual(@as(u32, 2), frame.width);
+    try std.testing.expectEqual(@as(u32, 2), frame.height);
+    try std.testing.expectEqual(@as(u64, 999), frame.virtual_ns);
+    try std.testing.expectEqual(@as(u8, 0), frame.pixels[0]);
+    try std.testing.expectEqual(@as(u8, 255), frame.pixels[1]);
+    try std.testing.expectEqual(@as(u8, 255), frame.pixels[3]);
+}
