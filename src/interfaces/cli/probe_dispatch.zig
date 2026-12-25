@@ -59,11 +59,13 @@ fn commitFlash(state: anytype, peer: anytype, req: wire.Request, out: []u8) !wir
 fn listTargets(state: anytype, snaps: *[32]wire.Snapshot) []const wire.Snapshot {
     state.registry.refresh();
     var count: usize = 0;
-    for (state.registry.entries) |slot| if (slot) |entry| {
+    for (state.registry.entries) |slot| {
+        if (count >= snaps.len) break;
+        const entry = slot orelse continue;
         if (!std.mem.eql(u8, entry.target.host_id, state.host_id)) continue;
         snaps[count] = snapshot(entry.target);
         count += 1;
-    };
+    }
     return snaps[0..count];
 }
 
@@ -80,7 +82,7 @@ fn claimTarget(state: anytype, peer: anytype, req: wire.Request) !wire.Reply {
         peer.lease_expires_unix = tok.expires_unix;
         peer.lease_active = true;
     }
-    state.next_token += 1;
+    state.next_token = if (state.next_token == std.math.maxInt(u64)) 1 else state.next_token + 1;
     peer.token = state.next_token;
     return .{ .ok = true, .token = peer.token };
 }

@@ -3,6 +3,7 @@
 //! operator-provisioned 256-bit key and bind the exact `host_id` plus fresh
 //! 32-byte nonces, deriving directional keys and monotonic sequence counters
 //! that authenticate every subsequent frame on the stream.
+const builtin = @import("builtin");
 const std = @import("std");
 
 const pipe = @import("../build/pipe.zig");
@@ -34,10 +35,13 @@ pub const Session = struct {
 };
 
 pub fn readKey(io: std.Io, path: []const u8) !Key {
-    var file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    var file = try std.Io.Dir.cwd().openFile(io, path, .{ .mode = .read_only, .follow_symlinks = false });
     defer file.close(io);
+    if ((try file.stat(io)).kind != .file) return error.InvalidSecret;
     var raw: [160]u8 = undefined;
+    defer std.crypto.secureZero(u8, &raw);
     const count = try file.readPositional(io, &.{&raw}, 0);
+    if (count == raw.len) return error.InvalidSecret;
     const trimmed = std.mem.trim(u8, raw[0..count], " \t\r\n");
     if (trimmed.len != 64) return error.InvalidSecret;
     var key: Key = undefined;
@@ -296,4 +300,28 @@ fn runClient(io: std.Io, port: u16, host_id: []const u8, key: auth.Key) anyerror
     var reader = stream.reader(io, &rx);
     var writer = stream.writer(io, &tx);
     return auth.authenticateClient(io, &reader.interface, &writer.interface, host_id, key);
+}
+
+test "probe_host readKey refuses symlinks and oversized key files" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const secret_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "real.key", .data = secret_hex });
+
+    var oversized: [200]u8 = @splat(' ');
+    @memcpy(oversized[0..64], secret_hex[0..64]);
+    try tmp.dir.writeFile(io, .{ .sub_path = "big.key", .data = &oversized });
+    const big_path = try tmp.dir.realPathFileAlloc(io, "big.key", std.testing.allocator);
+    defer std.testing.allocator.free(big_path);
+    try std.testing.expectError(error.InvalidSecret, auth.readKey(io, big_path));
+
+    if (builtin.os.tag != .windows) {
+        try tmp.dir.symLink(io, "real.key", "link.key", .{});
+        const dir_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
+        defer std.testing.allocator.free(dir_path);
+        const link_path = try std.fs.path.join(std.testing.allocator, &.{ dir_path, "link.key" });
+        defer std.testing.allocator.free(link_path);
+        try std.testing.expect(std.meta.isError(auth.readKey(io, link_path)));
+    }
 }

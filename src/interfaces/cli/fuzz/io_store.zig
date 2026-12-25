@@ -3,11 +3,13 @@
 //! Reads seed corpora and optional dictionary/ELF files, and persists newly
 //! discovered corpus inputs plus deduplicated crash payloads and `.ra8trace`
 //! reproducer artifacts. All host I/O stays confined to `src/interfaces/cli/`.
+const builtin = @import("builtin");
 const std = @import("std");
 
 const fuzz = @import("ra8_session").fuzz;
 
 pub const max_seed_bytes: usize = 64 * 1024;
+pub const max_corpus_files: usize = 4096;
 pub const max_dict_bytes: usize = 1024 * 1024;
 pub const max_elf_bytes: usize = 64 * 1024 * 1024;
 
@@ -43,9 +45,10 @@ pub fn loadCorpusDir(allocator: std.mem.Allocator, io: std.Io, dir_path: []const
 
     var it = dir.iterate();
     while (try it.next(io)) |entry| {
+        if (list.items.items.len >= max_corpus_files) break;
         if (entry.kind != .file) continue;
         if (entry.name.len == 0 or entry.name[0] == '.') continue;
-        const data = dir.readFileAlloc(io, entry.name, allocator, .limited(max_seed_bytes)) catch continue;
+        const data = readRegularFileBounded(allocator, io, dir, entry.name, max_seed_bytes) catch continue;
         if (data.len == 0) {
             allocator.free(data);
             continue;
@@ -93,6 +96,28 @@ pub fn readFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8, limi
     return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(limit));
 }
 
+fn readRegularFileBounded(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    dir: std.Io.Dir,
+    name: []const u8,
+    limit: usize,
+) ![]u8 {
+    var file = try dir.openFile(io, name, .{ .mode = .read_only, .follow_symlinks = false });
+    defer file.close(io);
+    const st = try file.stat(io);
+    if (st.kind != .file or st.size > limit) return error.FileTooBig;
+    const out = try allocator.alloc(u8, @intCast(st.size));
+    errdefer allocator.free(out);
+    var offset: usize = 0;
+    while (offset < out.len) {
+        const n = try file.readPositional(io, &.{out[offset..]}, offset);
+        if (n == 0) return error.UnexpectedEof;
+        offset += n;
+    }
+    return out;
+}
+
 fn writeFileBytes(io: std.Io, dir: std.Io.Dir, name: []const u8, data: []const u8) !void {
     const file = try dir.createFile(io, name, .{ .truncate = true });
     defer file.close(io);
@@ -137,4 +162,26 @@ test "io_store saves and reloads corpus and crash .ra8trace files" {
     var dec = try fuzz.trace.decode(allocator, read_back);
     defer dec.deinit();
     try std.testing.expectEqualStrings("RA8!", dec.repro.input);
+}
+
+test "loadCorpusDir skips symlinks without following them" {
+    if (builtin.os.tag == .windows) return;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "outside.bin", .data = "secret-outside" });
+    try tmp.dir.createDir(io, "corpus", .default_dir);
+    var cdir = try tmp.dir.openDir(io, "corpus", .{});
+    defer cdir.close(io);
+    try cdir.writeFile(io, .{ .sub_path = "good.bin", .data = "ok-seed" });
+    try cdir.symLink(io, "../outside.bin", "evil.bin", .{});
+
+    const corpus_path = try tmp.dir.realPathFileAlloc(io, "corpus", allocator);
+    defer allocator.free(corpus_path);
+    var seeds = try loadCorpusDir(allocator, io, corpus_path);
+    defer seeds.deinit();
+    try std.testing.expectEqual(@as(usize, 1), seeds.items.items.len);
+    try std.testing.expectEqualStrings("ok-seed", seeds.items.items[0]);
 }

@@ -24,8 +24,8 @@ pub fn toRgb(h: header.Header, planes: []const u8, out: []u8) void {
             var u: u8 = 128;
             var v: u8 = 128;
             if (h.chroma != .mono) {
-                const cx = x * chroma.width / h.width;
-                const cy = y * chroma.height / h.height;
+                const cx: u32 = @intCast(@as(u64, x) * chroma.width / h.width);
+                const cy: u32 = @intCast(@as(u64, y) * chroma.height / h.height);
                 const at = @as(usize, cy) * chroma.width + cx;
                 u = planes[luma_bytes + at];
                 v = planes[luma_bytes + chroma_bytes + at];
@@ -81,4 +81,15 @@ test "a mono frame is grey, a 4:4:4 frame has chroma per pixel" {
     yuv.toRgb(full, &[_]u8{ 81, 235, 90, 128, 240, 128 }, &colour);
     try std.testing.expectEqual([3]u8{ 255, 0, 0 }, colour[0..3].*);
     try std.testing.expectEqual([3]u8{ 255, 255, 255 }, colour[3..6].*);
+}
+
+test "y4m toRgb widens chroma index multiplication to avoid u32 overflow on wide lines" {
+    const h: y4m.Header = .{ .width = 70_000, .height = 1, .chroma = .c420 };
+    const planes = try std.testing.allocator.alloc(u8, @intCast(h.frameBytes()));
+    defer std.testing.allocator.free(planes);
+    @memset(planes, 128);
+    const out = try std.testing.allocator.alloc(u8, @as(usize, h.width) * 3);
+    defer std.testing.allocator.free(out);
+    yuv.toRgb(h, planes, out);
+    try std.testing.expectEqual(@as(u8, out[0]), out[(h.width - 1) * 3]);
 }

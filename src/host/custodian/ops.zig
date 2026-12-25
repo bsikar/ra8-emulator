@@ -245,6 +245,9 @@ pub fn submitFree(
     challenge_id: []const u8,
     receipt: []const u8,
 ) !void {
+    if (!protocol.validBoardId(board_id) or !protocol.validBoardId(lease_id)) {
+        return error.CustodianUnavailable;
+    }
     const receipt_b64 = try protocol.encodeBase64Alloc(allocator, receipt);
     defer allocator.free(receipt_b64);
     var path_buf: [320]u8 = undefined;
@@ -329,6 +332,18 @@ fn classifyHeartbeatConflict(allocator: std.mem.Allocator, body: []const u8) Hea
 }
 
 fn boardPath(buf: []u8, board_id: []const u8, suffix: []const u8) ![]const u8 {
+    if (!protocol.validBoardId(board_id)) return error.CustodianUnavailable;
     return std.fmt.bufPrint(buf, "/v1/boards/{s}{s}", .{ board_id, suffix }) catch
         return error.CustodianUnavailable;
+}
+
+test "custodian ops reject dot-segment traversal in board_id and lease_id before HTTP" {
+    var buf: [256]u8 = undefined;
+    try std.testing.expectError(error.CustodianUnavailable, boardPath(&buf, "..", "/take"));
+    try std.testing.expectError(error.CustodianUnavailable, boardPath(&buf, ".", ""));
+    const cfg: config.Config = .{ .url = "http://127.0.0.1:1" };
+    try std.testing.expectError(
+        error.CustodianUnavailable,
+        submitFree(std.testing.allocator, std.testing.io, cfg, "ek-ra8d2", 1, "../admin", 1, "c", "r"),
+    );
 }

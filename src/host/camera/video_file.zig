@@ -54,11 +54,12 @@ pub const Clip = struct {
         var line: [max_line]u8 = undefined;
         const first = try readLine(io, file, 0, &line);
         const header = try y4m.parse(first.text);
-        const offsets = try index(allocator, io, file, header, first.next);
-        errdefer allocator.free(offsets);
         const image = try decoded.Image.alloc(allocator, header.width, header.height);
         errdefer image.deinit(allocator);
-        const planes = try allocator.alloc(u8, @intCast(header.frameBytes()));
+        const frame_bytes = header.checkedFrameBytes() orelse return error.TooLarge;
+        const offsets = try index(allocator, io, file, frame_bytes, first.next);
+        errdefer allocator.free(offsets);
+        const planes = try allocator.alloc(u8, @intCast(frame_bytes));
         errdefer allocator.free(planes);
         const self = try allocator.create(Clip);
         self.* = .{
@@ -115,21 +116,35 @@ fn readLine(io: std.Io, file: std.Io.File, at: u64, buffer: *[max_line]u8) !Line
     return .{ .text = buffer[0..end], .next = at + end + 1 };
 }
 
+/// Maximum frames indexed from a single Y4M file to bound memory usage.
+pub const max_frames: usize = 65_536;
+
 /// The plane offset of every whole frame from `start` to the end of file.
-fn index(allocator: std.mem.Allocator, io: std.Io, file: std.Io.File, header: y4m.Header, start: u64) ![]u64 {
+fn index(allocator: std.mem.Allocator, io: std.Io, file: std.Io.File, bytes: u64, start: u64) ![]u64 {
     const size = try file.length(io);
-    const bytes = header.frameBytes();
     var offsets: std.ArrayList(u64) = .empty;
     errdefer offsets.deinit(allocator);
     var at = start;
     var line: [max_line]u8 = undefined;
     while (at < size) {
+        if (offsets.items.len >= max_frames) return error.TooLarge;
         const next = try readLine(io, file, at, &line);
         if (!std.mem.startsWith(u8, next.text, "FRAME")) return error.BadHeader;
-        if (next.next + bytes > size) break;
+        const end = std.math.add(u64, next.next, bytes) catch break;
+        if (end > size) break;
         try offsets.append(allocator, next.next);
-        at = next.next + bytes;
+        at = end;
     }
     if (offsets.items.len == 0) return error.Truncated;
     return offsets.toOwnedSlice(allocator);
+}
+
+test "video_file rejects oversized Y4M header before indexing frames" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "huge.y4m", .data = "YUV4MPEG2 W4294967295 H2 C420\nFRAME\n" });
+    const path = try tmp.dir.realPathFileAlloc(io, "huge.y4m", std.testing.allocator);
+    defer std.testing.allocator.free(path);
+    try std.testing.expectError(error.TooLarge, Clip.load(std.testing.allocator, io, path));
 }
