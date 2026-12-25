@@ -1,21 +1,26 @@
-//! Extensible custom-part plugin API (`ra8.board.CustomPart`, RA8EMU-1512).
+//! Extensible custom-part plugin API (`ra8.board.CustomPart`, RA8EMU-1512/1517).
 //!
 //! External product repositories define custom PCB wiring and virtual IC models
 //! against this interface without hardcoding board-specific logic inside
 //! `ra8-emulator`. A custom part layers on top of a built-in base MCU (for
-//! example `ra8p1`), mounts I2C/SPI/UART/GPIO/display/audio hooks onto a live
-//! `Board`, ticks at every execution boundary, and emits structured telemetry
-//! and unsafe-state fault reports surfaced in `session_info` and `fault_report`.
+//! example `ra8p1`), mounts I2C/SPI/UART/GPIO/PWM/ADC/display/audio hooks onto
+//! a live `Board`, ticks at every execution boundary, and emits structured
+//! telemetry and unsafe-state fault reports surfaced in `session_info` and
+//! `fault_report`.
 const std = @import("std");
 
 const catalog = @import("ra8_chip").core.machine.catalog;
-const gpio = @import("ra8_chip").periph.gpio;
-const i3c = @import("ra8_chip").periph.i3c;
+pub const hooks = @import("custom_part_hooks.zig");
 const Machine = @import("ra8_chip").core.machine.Machine;
 const memory = @import("external/memory.zig");
-const riic = @import("ra8_chip").periph.riic;
-const sci = @import("ra8_chip").periph.sci;
-const spi = @import("ra8_chip").periph.spi;
+
+pub const HookError = hooks.HookError;
+pub const I2cLine = hooks.I2cLine;
+pub const MountHost = hooks.MountHost;
+pub const PwmSample = hooks.PwmSample;
+pub const SpiCsTracker = hooks.SpiCsTracker;
+pub const TickHost = hooks.TickHost;
+pub const UartLineBridge = hooks.UartLineBridge;
 
 pub const max_telemetry_entries: usize = 64;
 pub const max_fault_entries: usize = 32;
@@ -35,11 +40,6 @@ pub const PanelDims = struct {
     gray_levels: u16 = 0,
     kind: PanelKind = .epd_gray4,
     name: []const u8 = "",
-};
-
-pub const I2cLine = enum {
-    riic,
-    i3c,
 };
 
 pub const TouchAction = enum {
@@ -187,54 +187,6 @@ pub const FaultSink = struct {
         }
         return false;
     }
-};
-
-pub const MountHost = struct {
-    riic: *riic.Riic,
-    i3c: *i3c.I3c,
-    spi: *spi.Spi,
-    sci: *sci.Sci,
-    pins: *gpio.Gpio,
-
-    pub fn attachI2c(self: *MountHost, line: I2cLine, device: riic.bus.Device) riic.bus.Error!void {
-        switch (line) {
-            .riic => try self.riic.attachDevice(device),
-            .i3c => try self.i3c.attachDevice(device),
-        }
-    }
-
-    pub fn attachSpi(self: *MountHost, channel: usize, device: spi.Device) error{InvalidChannel}!void {
-        if (channel >= self.spi.channels.len) return error.InvalidChannel;
-        self.spi.attachDevice(channel, device);
-    }
-
-    pub fn attachUart(self: *MountHost, channel: usize, device: sci.device.Device) error{InvalidChannel}!void {
-        if (channel >= self.sci.channels.len) return error.InvalidChannel;
-        self.sci.attachDevice(channel, device);
-    }
-
-    pub fn observeGpio(
-        self: *MountHost,
-        context: *anyopaque,
-        changedFn: *const fn (*anyopaque, *gpio.Gpio, u8) void,
-    ) void {
-        self.pins.observe(context, changedFn);
-    }
-
-    pub fn setPinInput(self: *MountHost, port: u8, pin: u4, high: bool) void {
-        self.pins.setInput(port, pin, high);
-    }
-
-    pub fn pullUpPin(self: *MountHost, port: u8, pin: u4) void {
-        self.pins.pullUp(port, pin);
-    }
-};
-
-pub const TickHost = struct {
-    now_ns: u64,
-    delta_ns: u64,
-    instructions: u32,
-    pins: *gpio.Gpio,
 };
 
 pub const VTable = struct {
