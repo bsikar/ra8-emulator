@@ -9,6 +9,7 @@
 //! as `ra8_rpc_wire`.
 pub const artifacts = @import("artifacts/root.zig");
 pub const backtrace_wire = @import("backtrace_wire.zig");
+pub const budget_allocator = @import("budget_allocator.zig");
 pub const build = @import("build.zig");
 pub const build_wire = @import("build_wire.zig");
 pub const bundle_import = @import("bundle/import.zig");
@@ -63,6 +64,7 @@ pub const ws_transport = @import("ws_transport.zig");
 
 test {
     _ = backtrace_wire;
+    _ = budget_allocator;
     _ = build;
     _ = card_apps;
     _ = custodian_wire;

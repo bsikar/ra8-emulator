@@ -4,6 +4,7 @@
 //! on-chip blocks with fitted parts. The index file for src/board/snapshot.
 const std = @import("std");
 
+pub const blocks = @import("ra8_snapshot").blocks;
 pub const board = @import("snapshot/board.zig");
 pub const memory = @import("snapshot/memory.zig");
 pub const rswitch = @import("snapshot/rswitch.zig");
