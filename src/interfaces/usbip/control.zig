@@ -55,6 +55,10 @@ fn wanted(transfer: *const urb.Transfer, out_data: []const u8, in_buf: []const u
 
 fn read(transfer: *urb.Transfer, device: *usbfs.Device, in_buf: []u8) void {
     const want = wanted(transfer, &.{}, in_buf);
+    if (transfer.moved >= want) {
+        transfer.stage = .status;
+        return;
+    }
     var chunk: [max_packet]u8 = undefined;
     const len = device.control.hostTake(&chunk) orelse return;
     const n = @min(len, want - transfer.moved);
@@ -70,7 +74,7 @@ fn write(transfer: *urb.Transfer, device: *usbfs.Device, out_data: []const u8) v
         transfer.stage = .status;
         return;
     }
-    const end = @min(want, transfer.moved + max_packet);
+    const end = @min(want, transfer.moved +| max_packet);
     device.control.hostOut(out_data[transfer.moved..end]);
     transfer.moved = end;
 }
@@ -179,4 +183,14 @@ test "SET_ADDRESS is answered without touching the device" {
     var urb_out = makeTransfer(.{ 0x00, 0x05, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00 }, false, 0);
     try std.testing.expectEqual(urb.Reply{ .status = 0, .actual = 0 }, urb_out.advance(&device, &.{}, &.{}).?);
     try std.testing.expectEqual(@as(u32, 0), device.read(at(regs.reg.usbaddr), 2));
+}
+
+test "control read completes status stage without underflow when moved exceeds want" {
+    var device = attached();
+    var urb_in = makeTransfer(get_device, true, 18);
+    urb_in.stage = .data;
+    urb_in.moved = 20;
+    var buf: [18]u8 = undefined;
+    try std.testing.expect(urb_in.advance(&device, &.{}, &buf) == null);
+    try std.testing.expectEqual(Stage.status, urb_in.stage);
 }

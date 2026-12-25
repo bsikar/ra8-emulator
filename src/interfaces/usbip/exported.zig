@@ -69,7 +69,9 @@ pub const Place = struct {
 /// descriptor (the 9-byte header and everything wTotalLength covers).
 pub fn fromDescriptors(place: Place, device: []const u8, config: []const u8) Error!Export {
     if (device.len < device_descriptor_len or device[1] != type_device) return error.BadDescriptor;
-    if (config.len < 9 or config[1] != type_config) return error.BadDescriptor;
+    if (config.len < 9 or config[0] < 9 or config[1] != type_config) return error.BadDescriptor;
+    const total_len: usize = std.mem.readInt(u16, config[2..4], .little);
+    if (total_len < config[0]) return error.BadDescriptor;
     var out = Export{ .device = .{
         .path = place.path,
         .busid = place.busid,
@@ -86,7 +88,7 @@ pub fn fromDescriptors(place: Place, device: []const u8, config: []const u8) Err
         .configurations = device[17],
         .interfaces = config[4],
     } };
-    try collect(&out, config);
+    try collect(&out, config[0..@min(total_len, config.len)]);
     return out;
 }
 
@@ -104,6 +106,7 @@ fn collect(out: *Export, config: []const u8) Error!void {
         }
         at += len;
     }
+    if (at != config.len) return error.BadDescriptor;
 }
 
 /// OP_REP_DEVLIST: the header, the device count, then each device record
@@ -195,6 +198,17 @@ test "a short or mistyped descriptor is refused" {
     var broken = test_config;
     broken[9] = 0;
     try std.testing.expectError(error.BadDescriptor, fromDescriptors(test_place, &test_device, &broken));
+    var bad_total = test_config;
+    std.mem.writeInt(u16, bad_total[2..4], 4, .little);
+    try std.testing.expectError(error.BadDescriptor, fromDescriptors(test_place, &test_device, &bad_total));
+    var bad_hdr = test_config;
+    bad_hdr[0] = 5;
+    try std.testing.expectError(error.BadDescriptor, fromDescriptors(test_place, &test_device, &bad_hdr));
+    var trailing: [test_config.len + 1]u8 = undefined;
+    @memcpy(trailing[0..test_config.len], &test_config);
+    trailing[test_config.len] = 0xAA;
+    std.mem.writeInt(u16, trailing[2..4], trailing.len, .little);
+    try std.testing.expectError(error.BadDescriptor, fromDescriptors(test_place, &test_device, &trailing));
 }
 
 test "the test_device list carries the count, the record and its interfaces" {

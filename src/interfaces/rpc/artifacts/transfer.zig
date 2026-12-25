@@ -69,7 +69,32 @@ pub const Transfer = struct {
         if (self.kind != .upload or id != self.id or self.offset != self.total) return error.TransferState;
         var digest: [32]u8 = undefined;
         self.hash.final(&digest);
-        if (!std.mem.eql(u8, &digest, &self.expected)) return error.BadChecksum;
+        if (!std.crypto.timing_safe.eql([32]u8, digest, self.expected)) return error.BadChecksum;
         return self.file.?;
     }
 };
+
+test "transfer complete verifies SHA-256 in constant time and drops on mismatch" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const payload = "ra8-artifact-payload";
+    var expected: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(payload, &expected, .{});
+
+    const ok_file = try tmp.dir.createFile(std.testing.io, "ok.bin", .{ .read = true, .truncate = true });
+    var ok_transfer: Transfer = .{};
+    defer ok_transfer.drop();
+    try ok_transfer.begin(std.testing.io, ok_file, 1, payload.len, expected, true);
+    try ok_transfer.append(.{ .id = 1, .offset = 0, .bytes = payload });
+    _ = try ok_transfer.complete(1);
+
+    var bad_digest = expected;
+    bad_digest[31] ^= 0x01;
+    const bad_file = try tmp.dir.createFile(std.testing.io, "bad.bin", .{ .read = true, .truncate = true });
+    var bad_transfer: Transfer = .{};
+    defer bad_transfer.drop();
+    try bad_transfer.begin(std.testing.io, bad_file, 2, payload.len, bad_digest, true);
+    try bad_transfer.append(.{ .id = 2, .offset = 0, .bytes = payload });
+    try std.testing.expectError(error.BadChecksum, bad_transfer.complete(2));
+    try std.testing.expect(bad_transfer.file == null);
+}

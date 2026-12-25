@@ -107,6 +107,7 @@ pub const Armed = struct {
             options.video_out,
             options.frames_every,
         ) orelse return null;
+        errdefer armed.deinit();
         if (options.frame_on_settle != null and (options.frames_out != null or options.gif_out != null)) {
             armed.settle_sequence = try Sequence.init(allocator, io, options.frame_on_settle.?, options.frames_every);
         }
@@ -182,8 +183,9 @@ pub const Armed = struct {
         const count = panel.planes.glass.pixels.len;
         if (count == 0) return;
         if (self.eink_pixels == null or self.eink_pixels.?.len != count) {
+            const next = try self.allocator.alloc(u32, count);
             if (self.eink_pixels) |old| self.allocator.free(old);
-            self.eink_pixels = try self.allocator.alloc(u32, count);
+            self.eink_pixels = next;
         }
         for (panel.planes.glass.pixels, self.eink_pixels.?) |gray, *pixel| {
             pixel.* = 0xFF00_0000 | (@as(u32, gray) << 16) | (@as(u32, gray) << 8) | gray;
@@ -290,3 +292,28 @@ pub const Armed = struct {
         self.allocator.destroy(self);
     }
 };
+
+test "armForCli cleans up hooks and memory when settle sequence setup fails" {
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(root);
+    const frames_dir = try std.fs.path.join(std.testing.allocator, &.{ root, "frames" });
+    defer std.testing.allocator.free(frames_dir);
+    const blocker = try std.fs.path.join(std.testing.allocator, &.{ root, "blocker" });
+    defer std.testing.allocator.free(blocker);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = blocker, .data = "x" });
+    const bad_settle = try std.fs.path.join(std.testing.allocator, &.{ blocker, "child" });
+    defer std.testing.allocator.free(bad_settle);
+
+    const options: frame_args.Options = .{
+        .frames_out = frames_dir,
+        .frame_on_settle = bad_settle,
+    };
+    try std.testing.expect(Armed.armForCli(std.testing.allocator, std.testing.io, &board, options) == error.NotDir or
+        Armed.of(&board) == null);
+    try std.testing.expect(Armed.of(&board) == null);
+    try std.testing.expect(board.panel.refresh_hook == null);
+}

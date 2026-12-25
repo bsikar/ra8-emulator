@@ -89,6 +89,7 @@ pub const Reader = struct {
     sum: u8 = 0,
     sent: ?u8 = null,
     spilled: bool = false,
+    malformed: bool = false,
 
     pub fn init(buffer: []u8) Reader {
         return .{ .buffer = buffer };
@@ -98,11 +99,7 @@ pub const Reader = struct {
         switch (self.state) {
             .idle => return self.idle(byte),
             .body => self.body(byte),
-            .escaped => {
-                self.sum +%= byte;
-                self.keep(byte ^ flip);
-                self.state = .body;
-            },
+            .escaped => self.escaped(byte),
             .high => {
                 self.sent = hexValue(byte);
                 self.state = .low;
@@ -117,19 +114,24 @@ pub const Reader = struct {
             ack => return .ack,
             resend => return .resend,
             interrupt => return .interrupt,
-            start => {
-                self.len = 0;
-                self.sum = 0;
-                self.spilled = false;
-                self.state = .body;
-            },
+            start => self.startPacket(),
             else => {},
         }
         return null;
     }
 
+    fn startPacket(self: *Reader) void {
+        self.len = 0;
+        self.sum = 0;
+        self.sent = null;
+        self.spilled = false;
+        self.malformed = false;
+        self.state = .body;
+    }
+
     fn body(self: *Reader, byte: u8) void {
         switch (byte) {
+            start => self.startPacket(),
             end => self.state = .high,
             escape => {
                 self.sum +%= byte;
@@ -138,6 +140,21 @@ pub const Reader = struct {
             else => {
                 self.sum +%= byte;
                 self.keep(byte);
+            },
+        }
+    }
+
+    fn escaped(self: *Reader, byte: u8) void {
+        switch (byte) {
+            start => self.startPacket(),
+            end => {
+                self.malformed = true;
+                self.state = .high;
+            },
+            else => {
+                self.sum +%= byte;
+                self.keep(byte ^ flip);
+                self.state = .body;
             },
         }
     }
@@ -154,6 +171,7 @@ pub const Reader = struct {
     fn finish(self: *Reader, byte: u8) Event {
         self.state = .idle;
         if (self.spilled) return .overflow;
+        if (self.malformed) return .corrupt;
         const high = self.sent orelse return .corrupt;
         const low = hexValue(byte) orelse return .corrupt;
         if ((high << 4) | low != self.sum) return .corrupt;
@@ -259,4 +277,17 @@ test "reader rejects invalid high checksum hex nibble even when sum has 0xf0 hig
     try std.testing.expectEqual(Event.corrupt, readAll(&reader, "$OOR#z0").?);
     const ok = readAll(&reader, "$OOR#f0").?;
     try std.testing.expectEqualStrings("OOR", ok.packet);
+}
+
+test "reader resyncs on unescaped dollar and rejects truncated escape before terminator" {
+    var storage: [16]u8 = undefined;
+    var reader = Reader.init(&storage);
+    const resynced = readAll(&reader, "$ab$OK#9a").?;
+    try std.testing.expectEqualStrings("OK", resynced.packet);
+    const resynced_esc = readAll(&reader, "$a}$OK#9a").?;
+    try std.testing.expectEqualStrings("OK", resynced_esc.packet);
+    // 'a' (0x61) + '}' (0x7d) = 0xde; unescaped '#' after '}' must still be corrupt.
+    try std.testing.expectEqual(Event.corrupt, readAll(&reader, "$a}#de").?);
+    const after = readAll(&reader, "$OK#9a").?;
+    try std.testing.expectEqualStrings("OK", after.packet);
 }

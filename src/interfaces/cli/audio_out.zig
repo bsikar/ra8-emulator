@@ -35,10 +35,19 @@ pub fn parse(options: *Options, argv: []const []const u8, index: *usize) !bool {
     if (std.mem.eql(u8, flag, "--audio-out")) {
         options.path = try world_flags.next(argv, index);
     } else if (std.mem.eql(u8, flag, "--audio-rate")) {
-        options.rate = try std.fmt.parseInt(u32, try world_flags.next(argv, index), 10);
-        if (options.rate == 0) return error.BadAudioRate;
+        options.rate = try parseRate(try world_flags.next(argv, index));
     } else return false;
     return true;
+}
+
+fn parseRate(raw: []const u8) error{BadAudioRate}!u32 {
+    if (raw.len == 0) return error.BadAudioRate;
+    for (raw) |byte| {
+        if (!std.ascii.isDigit(byte)) return error.BadAudioRate;
+    }
+    const rate = std.fmt.parseInt(u32, raw, 10) catch return error.BadAudioRate;
+    if (rate == 0) return error.BadAudioRate;
+    return rate;
 }
 
 /// Why recording stopped before the run did.
@@ -215,6 +224,11 @@ test "the flags take a path and a rate, and refuse a zero rate" {
     try std.testing.expectError(error.BadAudioRate, parse(&options, &argv, &index));
     var other: usize = 0;
     try std.testing.expect(!try parse(&options, &.{"--frame-out"}, &other));
+    for ([_][]const u8{ "+22050", "22_050", "-1", "abc", "999999999999" }) |bad| {
+        var idx: usize = 0;
+        const bad_argv = [_][]const u8{ "--audio-rate", bad };
+        try std.testing.expectError(error.BadAudioRate, parse(&options, &bad_argv, &idx));
+    }
 }
 
 test "containers: 8 and 16 go to 16, 18 to 24 go to 24, 32 stays 32" {
