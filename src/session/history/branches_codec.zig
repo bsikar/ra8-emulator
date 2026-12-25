@@ -117,8 +117,8 @@ pub fn validate(bytes: []const u8) bool {
     const ver = std.mem.readInt(u32, bytes[8..12], .little);
     if (ver != version) return false;
     const count = std.mem.readInt(u32, bytes[12..16], .little);
-    const expected = header_len + count * record_len + trailer_len;
-    if (bytes.len != expected) return false;
+    const rec_bytes = std.math.mul(usize, @as(usize, count), record_len) catch return false;
+    if (bytes.len - header_len - trailer_len != rec_bytes) return false;
     if (!std.mem.eql(u8, bytes[bytes.len - 4 ..], trailer_magic)) return false;
 
     var crc = Crc32c.init();
@@ -188,9 +188,10 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!branch_mod.
     const active_branch = std.mem.readInt(u32, bytes[16..20], .little);
     const next_branch_id = std.mem.readInt(u32, bytes[20..24], .little);
 
-    const expected = header_len + count * record_len + trailer_len;
-    if (bytes.len < expected) return Error.Truncated;
-    if (bytes.len != expected) return Error.BadLength;
+    const rec_bytes = std.math.mul(usize, @as(usize, count), record_len) catch return Error.BadLength;
+    const avail = bytes.len - header_len - trailer_len;
+    if (avail < rec_bytes) return Error.Truncated;
+    if (avail != rec_bytes) return Error.BadLength;
 
     if (!std.mem.eql(u8, bytes[bytes.len - 4 ..], trailer_magic)) return Error.BadMagic;
     var crc = Crc32c.init();

@@ -113,8 +113,8 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Index {
     const pack_id = std.mem.readInt(u32, bytes[12..16], .little);
     const count = std.mem.readInt(u32, bytes[16..20], .little);
 
-    const expected_total = header_len + @as(usize, count) * entry_len + trailer_len;
-    if (bytes.len != expected_total) return Error.TruncatedIndex;
+    const entry_bytes = std.math.mul(usize, @as(usize, count), entry_len) catch return Error.TruncatedIndex;
+    if (bytes.len - header_len - trailer_len != entry_bytes) return Error.TruncatedIndex;
 
     var crc = Crc32c.init();
     crc.update(bytes[0 .. bytes.len - trailer_len]);

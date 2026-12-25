@@ -200,7 +200,7 @@ fn readUnitHeader(bytes: []const u8, offset: usize) !?UnitHeader {
     var cur = Cursor{ .bytes = bytes, .at = offset };
     const raw_len = try cur.int(u32);
     if (raw_len == 0 or raw_len >= 0xffff_fff0) return null;
-    const end = @min(cur.at + raw_len, bytes.len);
+    const end = @min(std.math.add(usize, cur.at, raw_len) catch bytes.len, bytes.len);
     const version = try cur.int(u16);
     if (version >= 5) _ = try cur.byte();
     const addr_size = if (version >= 5) try cur.byte() else 0;
@@ -248,7 +248,10 @@ fn readAttrs(cur: *Cursor, spec: locals.Spec, unit: UnitHeader, sections: locals
 fn applyAttr(rec: *AttrRecord, name: u64, kind: u64, val: anytype, unit: UnitHeader) void {
     switch (name) {
         dwarf.AT.name => rec.name = val.text orelse "",
-        dwarf.AT.type => rec.type_ref = if (val.global) val.number else unit.cu_start + val.number,
+        dwarf.AT.type => rec.type_ref = if (val.global)
+            val.number
+        else
+            std.math.add(u64, unit.cu_start, val.number) catch null,
         dwarf.AT.low_pc => if (val.address) {
             rec.low_pc = val.number;
         },

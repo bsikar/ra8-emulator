@@ -289,6 +289,8 @@ fn decodeRefs(comptime T: type, allocator: std.mem.Allocator, body: []const u8, 
     if (at.* + 4 > body.len) return Error.Truncated;
     const count = std.mem.readInt(u32, body[at.*..][0..4], .little);
     at.* += 4;
+    const need = std.math.mul(usize, @as(usize, count), 21) catch return Error.Truncated;
+    if (need > body.len - at.*) return Error.Truncated;
     const items = try allocator.alloc(T, count);
     errdefer allocator.free(items);
     for (items) |*item| {
