@@ -4,7 +4,6 @@
 const std = @import("std");
 
 const clut = @import("clut.zig");
-const Guest = @import("../../core/cpu/memory/guest/guest.zig").Guest;
 const pixel = @import("pixel.zig");
 const scan = @import("scan.zig");
 
@@ -152,9 +151,51 @@ pub fn foldRow(fold: *scan.Fold, line: []const u8, shape: scan.Shape, palette: *
     return false;
 }
 
+fn scanRowsIndividually(
+    memory: anytype,
+    shape: scan.Shape,
+    palette: *const clut.Palette,
+    state: *scan.Fold,
+    buf: []u8,
+    start_row: u32,
+    count: u32,
+    wanted: u32,
+) ?scan.Refusal {
+    var r: u32 = 0;
+    while (r < count) : (r += 1) {
+        const row = start_row + r;
+        memory.read(shape.base + row * shape.stride, buf[0..wanted]) catch return .fault;
+        state.row(buf[0..wanted], shape, palette);
+    }
+    return null;
+}
+
+fn scanBatchChunk(
+    memory: anytype,
+    shape: scan.Shape,
+    palette: *const clut.Palette,
+    state: *scan.Fold,
+    buf: []u8,
+    start_row: u32,
+    rows_now: u32,
+    wanted: u32,
+) ?scan.Refusal {
+    const span = (rows_now - 1) * shape.stride + wanted;
+    memory.read(shape.base + start_row * shape.stride, buf[0..span]) catch {
+        return scanRowsIndividually(memory, shape, palette, state, buf, start_row, rows_now, wanted);
+    };
+    var r: u32 = 0;
+    while (r < rows_now) : (r += 1) {
+        const start: usize = @intCast(r * shape.stride);
+        state.row(buf[start..][0..wanted], shape, palette);
+    }
+    return null;
+}
+
 /// Batched multi-row guest-memory scan for `Scanner.run`.
-/// Reads up to 16 KiB per `Guest.read` when `stride >= lineBytes()`.
-pub fn scanFrame(memory: Guest, shape: scan.Shape, palette: *const clut.Palette, state: *scan.Fold) ?scan.Refusal {
+/// Reads up to 16 KiB per `memory.read` when `stride >= lineBytes()`, falling
+/// back to exact per-row reads if stride padding crosses an unmapped gap.
+pub fn scanFrame(memory: anytype, shape: scan.Shape, palette: *const clut.Palette, state: *scan.Fold) ?scan.Refusal {
     const wanted = shape.lineBytes();
     if (wanted > scan.limits.chunk) return .too_big;
 
@@ -162,21 +203,15 @@ pub fn scanFrame(memory: Guest, shape: scan.Shape, palette: *const clut.Palette,
     const can_batch = shape.stride >= wanted and shape.stride <= batch_bytes;
     var row: u32 = 0;
     while (row < shape.height) {
-        if (can_batch and shape.height - row > 1) {
+        const remaining = shape.height - row;
+        if (can_batch and remaining > 1) {
             const max_rows: u32 = @intCast(batch_bytes / shape.stride);
-            const rows_now = @min(shape.height - row, max_rows);
-            const span = (rows_now - 1) * shape.stride + wanted;
-            memory.read(shape.base + row * shape.stride, buf[0..span]) catch return .fault;
-            var r: u32 = 0;
-            while (r < rows_now) : (r += 1) {
-                const start: usize = @intCast(r * shape.stride);
-                state.row(buf[start..][0..wanted], shape, palette);
-            }
+            const rows_now = @min(remaining, max_rows);
+            if (scanBatchChunk(memory, shape, palette, state, &buf, row, rows_now, wanted)) |why| return why;
             row += rows_now;
             continue;
         }
-        memory.read(shape.base + row * shape.stride, buf[0..wanted]) catch return .fault;
-        state.row(buf[0..wanted], shape, palette);
+        if (scanRowsIndividually(memory, shape, palette, state, &buf, row, 1, wanted)) |why| return why;
         row += 1;
     }
     return null;
