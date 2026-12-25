@@ -70,3 +70,35 @@ pub fn hasLocals(view: labels.View) bool {
     }
     return false;
 }
+
+test "label_locals keyOf maps storage kinds and rejects out-of-range offsets or read_only" {
+    var map: labels.Map = .{};
+    const v: labels.View = .{ .map = &map, .core = .cpu0 };
+    const k_addr = keyOf(v, .{ .name = "g", .scope = .local, .type_info = .{}, .die_offset = 10, .location = .{ .address = 0x2200_0000 } }).?;
+    try std.testing.expectEqual(labels.Storage.address, k_addr.frame.?.storage);
+    const k_frm = keyOf(v, .{ .name = "f", .scope = .local, .type_info = .{}, .die_offset = 11, .location = .{ .frame = -16 } }).?;
+    try std.testing.expectEqual(labels.Storage.frame_offset, k_frm.frame.?.storage);
+    try std.testing.expectEqual(@as(u32, @bitCast(@as(i32, -16))), k_frm.address);
+    const k_reg = keyOf(v, .{ .name = "r", .scope = .local, .type_info = .{}, .die_offset = 12, .location = .{ .in_register = 4 } }).?;
+    try std.testing.expectEqual(@as(u32, 4), k_reg.address);
+    const k_ro = keyOf(v, .{ .name = "o", .scope = .local, .type_info = .{}, .die_offset = 13, .location = .{ .register_offset = .{ .reg = 7, .offset = 8 } } }).?;
+    try std.testing.expectEqual(@as(u8, 7), k_ro.frame.?.register);
+    try std.testing.expectEqual(@as(?labels.Key, null), keyOf(v, .{ .name = "c", .scope = .local, .type_info = .{}, .die_offset = 14, .location = .{ .read_only = .const_value } }));
+    try std.testing.expectEqual(@as(?labels.Key, null), keyOf(v, .{ .name = "big", .scope = .local, .type_info = .{}, .die_offset = @as(u64, std.math.maxInt(u32)) + 1, .location = .{ .address = 0 } }));
+    try std.testing.expectEqual(@as(?labels.Key, null), keyOf(v, .{ .name = "huge", .scope = .local, .type_info = .{}, .die_offset = 15, .location = .{ .frame = std.math.maxInt(i64) } }));
+}
+
+test "label_locals nameOf, hasLocalName, and hasLocals filter by core" {
+    var map: labels.Map = .{};
+    const v0: labels.View = .{ .map = &map, .core = .cpu0 };
+    const v1: labels.View = .{ .map = &map, .core = .cpu1 };
+    const local: vars.Variable = .{ .name = "x", .scope = .local, .type_info = .{}, .die_offset = 42, .location = .{ .frame = -4 } };
+    try std.testing.expect(!hasLocals(v0));
+    try map.set(keyOf(v0, local).?, "counter", 4);
+    try std.testing.expect(hasLocals(v0));
+    try std.testing.expect(!hasLocals(v1));
+    try std.testing.expect(hasLocalName(v0, "counter"));
+    try std.testing.expect(!hasLocalName(v1, "counter"));
+    try std.testing.expectEqualStrings("counter", nameOf(v0, local).?);
+    try std.testing.expectEqual(@as(?[]const u8, null), nameOf(v1, local));
+}

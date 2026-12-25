@@ -97,7 +97,7 @@ fn compareSegments(report: *Report, original: elf.Image, rebuilt: elf.Image) voi
         }
         const at = std.mem.indexOfDiff(u8, x.bytes, y.bytes) orelse continue;
         report.segments_changed += 1;
-        const address = x.paddr + @as(u32, @intCast(at));
+        const address = x.paddr +% @as(u32, @intCast(at));
         if (report.first_changed_address == null or
             address < report.first_changed_address.?) report.first_changed_address = address;
     }
@@ -141,4 +141,61 @@ fn compareSymbols(allocator: std.mem.Allocator, report: *Report, original: elf.I
             return;
         }
     }
+}
+
+test "elf_compare Report.identical and sameShape detect every layout and symbol delta" {
+    const id_a: [16]u8 = @splat(0x11);
+    const id_b: [16]u8 = @splat(0x22);
+    const base_side: Side = .{ .identity = id_a, .entry = 0x100, .flags = 0, .segments = 1, .symbols = 2 };
+    const same: Report = .{ .original = base_side, .rebuilt = base_side };
+    try std.testing.expect(same.identical());
+    try std.testing.expect(same.sameShape());
+    var diff_bytes = same;
+    diff_bytes.rebuilt.identity = id_b;
+    try std.testing.expect(!diff_bytes.identical());
+    try std.testing.expect(diff_bytes.sameShape());
+    var moved = diff_bytes;
+    moved.segments_moved = 1;
+    try std.testing.expect(!moved.sameShape());
+    var sym_chg = diff_bytes;
+    sym_chg.symbols_resized = 1;
+    try std.testing.expect(!sym_chg.sameShape());
+}
+
+test "elf_compare compare detects byte diffs and wraps high paddr without u32 overflow" {
+    var img_a = buildMinimalElf(0xFFFF_FFFC, &.{ 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 });
+    var img_b = buildMinimalElf(0xFFFF_FFFC, &.{ 0x11, 0x22, 0x33, 0x44, 0x55, 0x99 });
+    const rep_same = try compare(std.testing.allocator, &img_a, &img_a);
+    try std.testing.expect(rep_same.identical());
+    try std.testing.expectEqual(@as(u32, 0), rep_same.segments_changed);
+    const rep_diff = try compare(std.testing.allocator, &img_a, &img_b);
+    try std.testing.expect(!rep_diff.identical());
+    try std.testing.expect(rep_diff.sameShape());
+    try std.testing.expectEqual(@as(u32, 1), rep_diff.segments_changed);
+    try std.testing.expectEqual(@as(?u32, 0x0000_0001), rep_diff.first_changed_address);
+}
+
+fn buildMinimalElf(paddr: u32, payload: []const u8) [52 + 32 + 6]u8 {
+    var buf: [52 + 32 + 6]u8 = @splat(0);
+    @memcpy(buf[0..4], "\x7fELF");
+    buf[4] = 1; // ELFCLASS32
+    buf[5] = 1; // ELFDATA2LSB
+    buf[6] = 1; // EV_CURRENT
+    std.mem.writeInt(u16, buf[16..18], 2, .little); // ET_EXEC
+    std.mem.writeInt(u16, buf[18..20], 40, .little); // EM_ARM
+    std.mem.writeInt(u32, buf[20..24], 1, .little);
+    std.mem.writeInt(u32, buf[24..28], 0x101, .little); // e_entry
+    std.mem.writeInt(u32, buf[28..32], 52, .little); // e_phoff
+    std.mem.writeInt(u16, buf[40..42], 52, .little); // e_ehsize
+    std.mem.writeInt(u16, buf[42..44], 32, .little); // e_phentsize
+    std.mem.writeInt(u16, buf[44..46], 1, .little); // e_phnum
+    std.mem.writeInt(u32, buf[52..56], elf.pt_load, .little);
+    std.mem.writeInt(u32, buf[56..60], 84, .little); // p_offset
+    std.mem.writeInt(u32, buf[60..64], paddr, .little); // p_vaddr
+    std.mem.writeInt(u32, buf[64..68], paddr, .little); // p_paddr
+    std.mem.writeInt(u32, buf[68..72], @intCast(payload.len), .little); // p_filesz
+    std.mem.writeInt(u32, buf[72..76], @intCast(payload.len), .little); // p_memsz
+    std.mem.writeInt(u32, buf[76..80], 5, .little); // PF_R | PF_X
+    @memcpy(buf[84..][0..payload.len], payload);
+    return buf;
 }

@@ -26,3 +26,41 @@ pub fn prime(memory: anytype, port: *const itm.Itm) !void {
     try memory.writeWord(itm.base + itm.offsets.ter, port.ter);
     try memory.writeWord(itm.base + itm.offsets.tcr, port.tcr);
 }
+
+test "itm_console opened and prime configure DEMCR, all stimulus ports, TER, and TCR" {
+    const port = opened();
+    try std.testing.expectEqual(itm.tcr_bits.itmena, port.tcr);
+    try std.testing.expectEqual(@as(u32, 1), port.ter);
+    var mem: MockItmMem = .{ .demcr = 0x0000_0001 };
+    try prime(&mem, &port);
+    try std.testing.expectEqual(@as(u32, 0x0000_0001) | clocks.demcr_trcena, mem.demcr);
+    try std.testing.expectEqual(@as(u32, itm.limits.ports), mem.stim_writes);
+    try std.testing.expectEqual(@as(u32, 1), mem.ter);
+    try std.testing.expectEqual(itm.tcr_bits.itmena, mem.tcr);
+}
+
+const std = @import("std");
+
+const MockItmMem = struct {
+    demcr: u32 = 0,
+    ter: u32 = 0,
+    tcr: u32 = 0,
+    stim_writes: u32 = 0,
+
+    pub fn readWord(self: *const MockItmMem, addr: u32) !u32 {
+        if (addr == memmap.scb.demcr) return self.demcr;
+        return 0;
+    }
+
+    pub fn writeWord(self: *MockItmMem, addr: u32, val: u32) !void {
+        if (addr == memmap.scb.demcr) {
+            self.demcr = val;
+        } else if (addr == itm.base + itm.offsets.ter) {
+            self.ter = val;
+        } else if (addr == itm.base + itm.offsets.tcr) {
+            self.tcr = val;
+        } else if (addr >= itm.base and addr < itm.base + itm.limits.ports * 4 and val == itm.fifo_ready) {
+            self.stim_writes += 1;
+        }
+    }
+};

@@ -117,7 +117,7 @@ pub fn list(out: anytype, sections: dwarf_line.Sections, io: std.Io, reader: fil
     defer std.heap.page_allocator.free(bytes);
     var source_reader: std.Io.Reader = .fixed(bytes);
     const first = if (place.line > limits.before) place.line - limits.before else 1;
-    try lines(out, &source_reader, first, first + limits.before + limits.after);
+    try lines(out, &source_reader, first, first +| limits.before +| limits.after);
 }
 
 fn missing(out: anytype, place: dwarf_line.Place) !void {
@@ -136,7 +136,7 @@ pub fn lines(out: anytype, reader: *std.Io.Reader, first: u32, last: u32) !void 
         const ended = try takeLine(reader, &held);
         if (ended and held.buffered().len == 0) return;
         if (number >= first) try out.print("{d}\t{s}\n", .{ number, held.buffered() });
-        if (ended) return;
+        if (ended or number == last) return;
     }
 }
 
@@ -161,4 +161,52 @@ fn discardLineRemainder(reader: *std.Io.Reader) !bool {
         else => |other| return other,
     };
     return false;
+}
+
+test "source fileLine parses valid spellings and rejects zero, missing, or malformed lines" {
+    const fl = fileLine("src/main.zig:42").?;
+    try std.testing.expectEqualStrings("src/main.zig", fl.file);
+    try std.testing.expectEqual(@as(u32, 42), fl.line);
+    const win = fileLine("dir:sub/a.zig:7").?;
+    try std.testing.expectEqualStrings("dir:sub/a.zig", win.file);
+    try std.testing.expectEqual(@as(u32, 7), win.line);
+    try std.testing.expectEqual(@as(?FileLine, null), fileLine("main.zig"));
+    try std.testing.expectEqual(@as(?FileLine, null), fileLine(":10"));
+    try std.testing.expectEqual(@as(?FileLine, null), fileLine("main.zig:0"));
+    try std.testing.expectEqual(@as(?FileLine, null), fileLine("main.zig:abc"));
+}
+
+test "source lines and takeLine window lines, truncate overlong lines, and avoid maxInt(u32) wrap" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var r: std.Io.Reader = .fixed("one\ntwo\nthree\nfour");
+    try lines(&out.writer, &r, 2, 3);
+    try std.testing.expectEqualStrings("2\ttwo\n3\tthree\n", out.written());
+    out.clearRetainingCapacity();
+    var r_end: std.Io.Reader = .fixed("a\nb");
+    try lines(&out.writer, &r_end, 1, std.math.maxInt(u32));
+    try std.testing.expectEqualStrings("1\ta\n2\tb\n", out.written());
+    var r_long: std.Io.Reader = .fixed("abcdefghij\nnext\n");
+    var small_buf: [4]u8 = undefined;
+    var held: std.Io.Writer = .fixed(&small_buf);
+    try std.testing.expect(!(try takeLine(&r_long, &held)));
+    try std.testing.expectEqualStrings("abcd", held.buffered());
+    var held2: std.Io.Writer = .fixed(&small_buf);
+    try std.testing.expect(!(try takeLine(&r_long, &held2)));
+    try std.testing.expectEqualStrings("next", held2.buffered());
+}
+
+test "source path and settle handle relative/absolute paths and decl_line gating" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try path(&out.writer, .{ .directory = "src", .name = "app.zig" });
+    try std.testing.expectEqualStrings("src/app.zig", out.written());
+    out.clearRetainingCapacity();
+    try path(&out.writer, .{ .directory = "src", .name = "/abs/app.zig" });
+    try std.testing.expectEqualStrings("/abs/app.zig", out.written());
+    const empty_sec: dwarf_line.Sections = .{};
+    const func: dwarf_info.Function = .{ .low = 0x1000, .high = 0x1040, .decl_line = 20 };
+    try std.testing.expectEqual(@as(?u32, 0x1008), settle(empty_sec, 0x1008, func, 10));
+    try std.testing.expectEqual(@as(?u32, null), settle(empty_sec, 0x1000, func, 19));
+    try std.testing.expectEqual(@as(?u32, 0x1000), settle(empty_sec, 0x1000, func, 20));
 }

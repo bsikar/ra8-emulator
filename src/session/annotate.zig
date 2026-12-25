@@ -113,3 +113,39 @@ fn appendAddressName(image: ?elf.Image, into: *text.Text) void {
         if (known.find(value)) |name| into.put(" ; {s}", .{name});
     }
 }
+
+test "annotate mappingSymbol and hexImmediate parse valid tokens and reject malformed ones" {
+    try std.testing.expect(mappingSymbol("$t"));
+    try std.testing.expect(mappingSymbol("$d.0"));
+    try std.testing.expect(mappingSymbol("$a"));
+    try std.testing.expect(!mappingSymbol("$x"));
+    try std.testing.expect(!mappingSymbol("$"));
+    try std.testing.expect(!mappingSymbol("$tool"));
+    try std.testing.expect(!mappingSymbol("main"));
+    try std.testing.expectEqual(@as(?u32, 0x2200_1234), hexImmediate("ldr r0, #0x22001234"));
+    try std.testing.expectEqual(@as(?u32, 0xABCD), hexImmediate("mov #0x10, #0xABCD"));
+    try std.testing.expectEqual(@as(?u32, null), hexImmediate("nop"));
+    try std.testing.expectEqual(@as(?u32, null), hexImmediate("mov r0, #0x"));
+    try std.testing.expectEqual(@as(?u32, null), hexImmediate("mov r0, #0x123456789"));
+}
+
+test "annotate line and atWithLabels resolve known registers and user labels" {
+    const empty_elf = std.mem.zeroes([52]u8);
+    const empty_img: elf.Image = .{ .bytes = &empty_elf };
+    var t1: text.Text = .{};
+    t1.put("nop", .{});
+    line(empty_img, &t1);
+    try std.testing.expectEqualStrings("nop", t1.slice());
+
+    var t2: text.Text = .{};
+    t2.put("ldr r0, #0xE000ED04", .{});
+    line(empty_img, &t2);
+    try std.testing.expect(std.mem.indexOf(u8, t2.slice(), " ; ") != null);
+
+    var map: labels.Map = .{};
+    try map.set(.{ .core = .cpu0, .address = 0x2200_0100 }, "g_tick", 4);
+    var t3: text.Text = .{};
+    t3.put("ldr r1, #0x22000100", .{});
+    atWithLabels(null, 0x0200_0000, &t3, .{ .map = &map, .core = .cpu0 });
+    try std.testing.expectEqualStrings("ldr r1, #0x22000100 ; g_tick", t3.slice());
+}

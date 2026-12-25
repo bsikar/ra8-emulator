@@ -140,3 +140,45 @@ pub fn write(row: Row, writer: *std.Io.Writer) !void {
     }
     try writer.print(": {s}\n", .{row.text.slice()});
 }
+
+test "disasm one decodes 16-bit Thumb and rejects truncated narrow or wide buffers" {
+    const nop_txt = try one(0x0200_0000, &.{ 0x00, 0xBF });
+    try std.testing.expectEqualStrings("nop", nop_txt.slice());
+    try std.testing.expectError(Error.NothingDecoded, one(0x0200_0000, &.{0x00}));
+    try std.testing.expectError(Error.NothingDecoded, one(0x0200_0000, &.{ 0x00, 0xF0 }));
+}
+
+test "disasm capture validates bounds and write formats with or without function" {
+    var mem: DisasmRam = .{};
+    var cpu: DisasmCpu = .{ .bus = mem.asBus() };
+    const v: core_view.View = .{ .zig = .{ .cpu = &cpu } };
+    var too_many: [max_rows + 1]Row = undefined;
+    try std.testing.expectError(error.BadDisassemblyRange, capture(v, null, 0, &too_many));
+    var rows: [2]Row = undefined;
+    try std.testing.expectError(error.BadDisassemblyRange, capture(v, null, 1, &rows));
+    try std.testing.expectError(error.BadDisassemblyRange, capture(v, null, 0xFFFF_FFFE, &rows));
+    const end_addr = try capture(v, null, 0, rows[0..1]);
+    try std.testing.expectEqual(@as(u32, 2), end_addr);
+    try std.testing.expectEqualStrings("<unreadable>", rows[0].text.slice());
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var r: Row = .{ .address = 0x0200_0010, .function = "main", .offset = 4 };
+    r.text.put("nop", .{});
+    try write(r, &out.writer);
+    try std.testing.expectEqualStrings("0x02000010 <main+0x4>: nop\n", out.written());
+}
+
+const DisasmBus = @import("ra8_chip").core.cpu.bus;
+const DisasmCpu = @import("ra8_chip").core.cpu.cpu.Cpu;
+
+const DisasmRam = struct {
+    fn asBus(self: *DisasmRam) DisasmBus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = readFn, .write = writeFn } };
+    }
+    fn readFn(_: *anyopaque, _: u32, _: []u8) DisasmBus.Error!void {
+        return DisasmBus.Error.Unmapped;
+    }
+    fn writeFn(_: *anyopaque, _: u32, _: []const u8) DisasmBus.Error!void {
+        return DisasmBus.Error.Unmapped;
+    }
+};

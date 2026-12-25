@@ -165,3 +165,22 @@ fn nameOf(image: elf.Image, offset: u32) []const u8 {
     const end = std.mem.indexOfScalarPos(u8, strings, offset, 0) orelse return "";
     return strings[offset..end];
 }
+
+test "sections Section.stored and kindOf classify all five ELF section kinds" {
+    const dummy: Section = .{ .name = "", .vma = 0, .lma = 0, .size = 4, .kind = .code };
+    try std.testing.expect(dummy.stored());
+    try std.testing.expect((Section{ .name = "", .vma = 0, .lma = 0, .size = 4, .kind = .read_only }).stored());
+    try std.testing.expect((Section{ .name = "", .vma = 0, .lma = 0, .size = 4, .kind = .initialised }).stored());
+    try std.testing.expect(!(Section{ .name = "", .vma = 0, .lma = 0, .size = 4, .kind = .zero_fill }).stored());
+    try std.testing.expect(!(Section{ .name = "", .vma = 0, .lma = 0, .size = 4, .kind = .no_init }).stored());
+    const nobits_h: symbols.SectionHeader = .{ .sh_name = 0, .sh_type = header.nobits, .sh_flags = header.alloc | header.write, .sh_addr = 0, .sh_offset = 0, .sh_size = 4, .sh_link = 0, .sh_info = 0, .sh_addralign = 4, .sh_entsize = 0 };
+    try std.testing.expectEqual(Kind.no_init, kindOf(&nobits_h, ".noinit"));
+    try std.testing.expectEqual(Kind.no_init, kindOf(&nobits_h, ".noinit.crashlog"));
+    try std.testing.expectEqual(Kind.zero_fill, kindOf(&nobits_h, ".bss"));
+    const exec_h: symbols.SectionHeader = .{ .sh_name = 0, .sh_type = 1, .sh_flags = header.alloc | header.exec, .sh_addr = 0, .sh_offset = 0, .sh_size = 4, .sh_link = 0, .sh_info = 0, .sh_addralign = 4, .sh_entsize = 0 };
+    try std.testing.expectEqual(Kind.code, kindOf(&exec_h, ".text"));
+    const rw_h: symbols.SectionHeader = .{ .sh_name = 0, .sh_type = 1, .sh_flags = header.alloc | header.write, .sh_addr = 0, .sh_offset = 0, .sh_size = 4, .sh_link = 0, .sh_info = 0, .sh_addralign = 4, .sh_entsize = 0 };
+    try std.testing.expectEqual(Kind.initialised, kindOf(&rw_h, ".data"));
+    const ro_h: symbols.SectionHeader = .{ .sh_name = 0, .sh_type = 1, .sh_flags = header.alloc, .sh_addr = 0, .sh_offset = 0, .sh_size = 4, .sh_link = 0, .sh_info = 0, .sh_addralign = 4, .sh_entsize = 0 };
+    try std.testing.expectEqual(Kind.read_only, kindOf(&ro_h, ".rodata"));
+}
