@@ -12,6 +12,7 @@ const std = @import("std");
 const ckcr = @import("ra8_chip").periph.ckcr;
 const ckdiv = @import("ra8_chip").periph.ckdiv;
 const mrms = @import("ra8_chip").periph.mrms;
+const test_board = @import("json/test_board.zig");
 
 const Board = @import("ra8_board").board.Board;
 
@@ -123,7 +124,7 @@ fn memoryRates(board: *Board, out: Writer) !void {
         "MRMS: MRICLK {d} MHz, MRPCLK {d} MHz, prefetch buffer {s}\n",
         .{ unit.code.mhz, unit.extra.mhz, if (unit.prefetching()) "on" else "off" },
     );
-    const refused = unit.code.refused + unit.extra.refused;
+    const refused = @as(u64, unit.code.refused) + unit.extra.refused;
     if (refused != 0) {
         try out.print(
             "MRMS: DROPPED {d} frequency store(s) whose key byte was not 0x{X:0>2} or 0x{X:0>2}\n",
@@ -168,4 +169,98 @@ pub fn section(board: *Board, out: Writer) !void {
             .{ verdict.probed_reads, verdict.probed_writes, verdict.last_probed },
         );
     }
+}
+
+test "clean board reports all touched peripherals were clocked" {
+    var fix: test_board.Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer text.deinit();
+    try section(&fix.board, &text.writer);
+    try std.testing.expectEqualStrings(
+        "module stop: every peripheral the firmware touched was clocked\n",
+        text.written(),
+    );
+}
+
+test "modules report covers clock sections and MRMS refused addition without u32 overflow" {
+    var fix: test_board.Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    const board = &fix.board;
+
+    board.branches.selects[0].requests = 2;
+    board.branches.selects[0].switches = 1;
+    board.branches.dropped_locked = 3;
+
+    board.ratios.dividers[0].writes = 1;
+    board.ratios.dividers[0].ungated = 2;
+    board.ratios.dropped_locked = 4;
+
+    board.oscillators.starts = 1;
+    board.oscillators.stops = 2;
+    board.oscillators.readonly_writes = 3;
+    board.oscillators.dropped_locked = 4;
+
+    board.subclk.stores = 1;
+    board.subclk.starts = 1;
+    board.subclk.sosccr = 0;
+    board.subclk.refused_running = 2;
+    board.subclk.dropped_locked = 3;
+
+    board.memory_rates.code.mhz = 120;
+    board.memory_rates.extra.mhz = 60;
+    board.memory_rates.pfb = 1;
+    board.memory_rates.code.refused = std.math.maxInt(u32);
+    board.memory_rates.extra.refused = 1;
+    board.memory_rates.hot_changes = 2;
+    board.memory_rates.early_enables = 3;
+
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer text.deinit();
+    try section(board, &text.writer);
+    const out = text.written();
+    try std.testing.expect(std.mem.indexOf(u8, out, "2 switch request(s), 1 source change(s)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "clock select: DROPPED 3 store(s) with PRCR.PRC0 locked") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "1 store(s) inside the switch window") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "2 store(s) arrived with the branch running") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "clock divider: DROPPED 4 store(s) with PRCR.PRC0 locked") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "clock sources: 1 start(s), 2 stop(s)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "REFUSED 3 store(s) to OSCSF") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "sub-clock: running, drive") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "REFUSED 2 SOMCR store(s)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "MRMS: MRICLK 120 MHz, MRPCLK 60 MHz, prefetch buffer on") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "MRMS: DROPPED 4294967296 frequency store(s)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "MRMS: 2 frequency store(s) taken with the prefetch buffer still on") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "MRMS: 3 store(s) left the prefetch buffer on below") != null);
+}
+
+test "modules report separates stopped peripherals from probed-then-ungated ones" {
+    var fix: test_board.Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    const board = &fix.board;
+
+    // SCI0 (MSTPB) remains stopped; DOC (MSTPC) is probed then ungated.
+    board.modules.note(0x4035_8000, .read);
+    board.modules.note(0x4035_8000, .write);
+    board.modules.note(0x4031_1000, .read);
+    board.modules.note(0x4031_1000, .write);
+    board.modules.regs[2] = 0;
+
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer text.deinit();
+    try section(board, &text.writer);
+    const out = text.written();
+    try std.testing.expect(std.mem.indexOf(
+        u8,
+        out,
+        "module stop: DROPPED 1 read(s) and 1 write(s) to stopped peripheral(s), last SCI",
+    ) != null);
+    try std.testing.expect(std.mem.indexOf(
+        u8,
+        out,
+        "module stop: 1 read(s) and 1 write(s) were dropped before the firmware ungated the block, last DOC",
+    ) != null);
 }

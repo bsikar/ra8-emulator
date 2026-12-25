@@ -19,6 +19,8 @@ const host_folder = @import("ra8_host").folder;
 
 /// The most `--app` flags one run takes.
 pub const max_apps = 8;
+/// Hard upper bound on a single staged app or module ELF file.
+const max_file_bytes: usize = 64 * 1024 * 1024;
 
 /// An admitted app: the name it takes in the card's root, its bytes, the
 /// name the manager gives the instance (the app file's stem), and the
@@ -46,6 +48,7 @@ pub fn load(io: std.Io, allocator: std.mem.Allocator, paths: []const []const u8,
     var count: usize = 0;
     errdefer unload(allocator, out[0..count]);
     for (paths) |path| {
+        if (count >= out.len) return error.TooManyApps;
         out[count] = try loadOne(io, allocator, path);
         count += 1;
     }
@@ -61,13 +64,16 @@ fn loadOne(io: std.Io, allocator: std.mem.Allocator, value: []const u8) !Staged 
         return err;
     };
     const name = std.fs.path.basename(paths.app);
-    const module = if (paths.elf) |path| try readFile(io, allocator, path) else null;
+    const module = if (paths.elf) |path| blk: {
+        if (path.len == 0) return error.BadAppPair;
+        break :blk try readFile(io, allocator, path);
+    } else null;
     std.debug.print("app: {s} ({s}, \"{s}\") -> card root\n", .{ name, header.id(), header.name() });
     return .{ .name = name, .bytes = bytes, .label = stem(name), .elf = module };
 }
 
 fn readFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ![]u8 {
-    return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(std.math.maxInt(u32))) catch |err| {
+    return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_file_bytes)) catch |err| {
         std.debug.print("--app {s}: {s}\n", .{ path, @errorName(err) });
         return err;
     };
@@ -90,6 +96,8 @@ pub fn paired(io: std.Io, allocator: std.mem.Allocator, values: []const []const 
     for (values) |value| {
         const paths = split(value);
         const module = paths.elf orelse continue;
+        if (module.len == 0) return error.BadAppPair;
+        if (count >= out.len) return error.TooManyApps;
         const bytes = try readFile(io, allocator, paths.app);
         out[count] = .{ .name = std.fs.path.basename(paths.app), .bytes = bytes };
         count += 1;
@@ -169,3 +177,117 @@ pub const Root = struct {
         return null;
     }
 };
+
+const test_code_len = 16;
+const test_data_len = 8;
+const test_image_len = fwapp.header_len + test_code_len + test_data_len;
+
+fn testFwappSample() [test_image_len]u8 {
+    var bytes = @as([test_image_len]u8, @splat(0));
+    const words = [_]u32{
+        fwapp.magic,
+        fwapp.version,
+        0,
+        test_code_len,
+        test_data_len,
+        0x400,
+        1,
+        fwapp.Capability.display,
+    };
+    for (words, 0..) |w, i| {
+        std.mem.writeInt(u32, bytes[i * 4 ..][0..4], w, .little);
+    }
+    @memcpy(bytes[32..40], "demo.app");
+    @memcpy(bytes[64..68], "Demo");
+    return bytes;
+}
+
+test "split and stem separate paired apps from bare paths" {
+    const bare = split("dir/hello.fwapp");
+    try std.testing.expectEqualStrings("dir/hello.fwapp", bare.app);
+    try std.testing.expectEqual(@as(?[]const u8, null), bare.elf);
+
+    const both = split("dir/hello.fwapp=build/hello.elf");
+    try std.testing.expectEqualStrings("dir/hello.fwapp", both.app);
+    try std.testing.expectEqualStrings("build/hello.elf", both.elf.?);
+
+    const trailing = split("hello.fwapp=");
+    try std.testing.expectEqualStrings("hello.fwapp", trailing.app);
+    try std.testing.expectEqualStrings("", trailing.elf.?);
+
+    try std.testing.expectEqualStrings("hello", stem("hello.fwapp"));
+    try std.testing.expectEqualStrings("plain", stem("plain"));
+}
+
+test "load and paired enforce output capacity and reject empty elf paths" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const sample = testFwappSample();
+    try tmp.dir.writeFile(io, .{ .sub_path = "demo.fwapp", .data = &sample });
+    try tmp.dir.writeFile(io, .{ .sub_path = "demo.elf", .data = "ELF!" });
+
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+    defer alloc.free(dir_path);
+    const app_path = try std.fmt.allocPrint(alloc, "{s}/demo.fwapp", .{dir_path});
+    defer alloc.free(app_path);
+    const pair_path = try std.fmt.allocPrint(alloc, "{s}/demo.fwapp={s}/demo.elf", .{ dir_path, dir_path });
+    defer alloc.free(pair_path);
+    const bad_pair = try std.fmt.allocPrint(alloc, "{s}/demo.fwapp=", .{dir_path});
+    defer alloc.free(bad_pair);
+
+    var empty_out: [0]Staged = .{};
+    try std.testing.expectError(error.TooManyApps, load(io, alloc, &.{app_path}, &empty_out));
+    try std.testing.expectError(error.TooManyApps, paired(io, alloc, &.{pair_path}, &empty_out));
+
+    var out: [2]Staged = undefined;
+    try std.testing.expectError(error.BadAppPair, load(io, alloc, &.{bad_pair}, &out));
+    try std.testing.expectError(error.BadAppPair, paired(io, alloc, &.{bad_pair}, &out));
+
+    const loaded = try load(io, alloc, &.{pair_path}, &out);
+    defer unload(alloc, loaded);
+    try std.testing.expectEqual(@as(usize, 1), loaded.len);
+    try std.testing.expectEqualStrings("demo.fwapp", loaded[0].name);
+    try std.testing.expectEqualStrings("demo", loaded[0].label);
+    try std.testing.expectEqualStrings("ELF!", loaded[0].elf.?);
+
+    var paired_out: [2]Staged = undefined;
+    const only_paired = try paired(io, alloc, &.{ app_path, pair_path }, &paired_out);
+    defer unload(alloc, only_paired);
+    try std.testing.expectEqual(@as(usize, 1), only_paired.len);
+    try std.testing.expectEqualStrings("demo", only_paired[0].label);
+    try std.testing.expectEqualStrings("ELF!", only_paired[0].elf.?);
+}
+
+test "Root serves staged apps and rejects duplicate names" {
+    const alloc = std.testing.allocator;
+    const staged = [_]Staged{
+        .{ .name = "alpha.fwapp", .bytes = "abc" },
+        .{ .name = "beta.fwapp", .bytes = "defgh" },
+    };
+    var root: Root = .{ .base = null, .apps = &staged };
+    defer root.close();
+
+    const entries = try root.list(alloc);
+    defer Root.free(alloc, entries);
+    try std.testing.expectEqual(@as(usize, 2), entries.len);
+    try std.testing.expectEqualStrings("alpha.fwapp", entries[0].name);
+    try std.testing.expectEqualStrings("beta.fwapp", entries[1].name);
+
+    try std.testing.expectEqual(@as(u64, 5), try root.size("beta.fwapp"));
+    const data = try root.read(alloc, "alpha.fwapp");
+    defer alloc.free(data);
+    try std.testing.expectEqualStrings("abc", data);
+    try std.testing.expectError(error.FileNotFound, root.size("missing.fwapp"));
+    try std.testing.expectError(error.FileNotFound, root.read(alloc, "missing.fwapp"));
+    try std.testing.expectError(error.FileNotFound, root.sub("subdir"));
+
+    const dup = [_]Staged{
+        .{ .name = "same.fwapp", .bytes = "1" },
+        .{ .name = "same.fwapp", .bytes = "2" },
+    };
+    const dup_root: Root = .{ .base = null, .apps = &dup };
+    try std.testing.expectError(error.AppNameTaken, dup_root.list(alloc));
+}

@@ -6,6 +6,7 @@ pub const report = @import("report.zig");
 pub const symbols = @import("symbols.zig");
 
 test {
+    _ = debug;
     _ = report;
     _ = symbols;
 }

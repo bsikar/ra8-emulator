@@ -687,6 +687,7 @@ test "a timed run gets its window after boot headroom" {
 test {
     _ = args_api;
     _ = audio_out;
+    _ = card;
     _ = machine_args;
     _ = state_args;
 }
