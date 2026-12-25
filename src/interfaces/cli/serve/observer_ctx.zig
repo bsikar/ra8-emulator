@@ -1,6 +1,7 @@
 //! Observer context cloning and live session pointer synchronization (`serve/mux.zig`).
 const std = @import("std");
 
+const caps = @import("ra8_rpc").session.capabilities;
 const served = @import("ra8_rpc").session.server;
 
 pub fn clone(ctrl: *const served.Context) served.Context {
@@ -54,6 +55,17 @@ pub fn sync(obs: *served.Context, ctrl: *const served.Context) void {
         @field(obs, field) = @field(ctrl, field);
     }
     obs.read_only = true;
+}
+
+pub fn applyControllerPrincipal(active: *served.Context, p: ?caps.Principal) void {
+    active.principal = p orelse .{};
+    active.quota_tracker = .{};
+}
+
+pub fn cloneWithPrincipal(ctrl: *const served.Context, p: ?caps.Principal) served.Context {
+    var out = clone(ctrl);
+    if (p) |principal| out.principal = principal;
+    return out;
 }
 
 test "clone isolates per-connection owned buffers and sync tracks session replacement" {

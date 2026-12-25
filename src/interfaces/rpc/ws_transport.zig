@@ -5,6 +5,8 @@ const builtin = @import("builtin");
 const std = @import("std");
 
 const auth_jwks = @import("auth_jwks.zig");
+const auth_policy = @import("auth_policy.zig");
+const caps = @import("session/capabilities.zig");
 const rpc = @import("ra8_rpc_wire");
 const sock_ready = @import("ra8_host").sock.ready;
 const sock_unix = @import("ra8_host").sock.unix;
@@ -27,6 +29,8 @@ pub const Connection = struct {
     frame_mask_offset: usize = 0,
     in_fragmented_binary: bool = false,
     expected_token: ?[]const u8 = null,
+    auth_policy: ?*const auth_policy.PolicyFile = null,
+    authenticated_principal: ?caps.Principal = null,
     policy: ws_handshake.Policy = .{},
     tickets: ?*ws_tickets.Store = null,
     oauth_resource: ?[]const u8 = null,
@@ -102,7 +106,7 @@ pub const Connection = struct {
             .raw => try self.sendAll(bytes, 100),
             .websocket => try self.sendWsBinary(bytes),
             .detect => {
-                if (self.expected_token != null) return error.LinkDown;
+                if (self.authEnabled()) return error.LinkDown;
                 self.state = .raw;
                 try self.sendAll(bytes, 100);
             },
@@ -154,11 +158,11 @@ pub const Connection = struct {
         }
         if (self.rx_len == 0) return false;
         const available = self.rx_buf[self.rx_start .. self.rx_start + self.rx_len];
-        if (isPartialHttpPrefix(available)) return false;
+        if (ws_handshake.isPartialHttpPrefix(available)) return false;
         if (self.wantsOAuthMetadata(available)) return self.finishOAuthMetadata(available);
         if (std.mem.startsWith(u8, available, "GET ")) return self.finishWsUpgrade(available);
         if (self.wantsTicket(available)) return self.finishTicketExchange(available);
-        if (self.expected_token != null) return error.BadMessage;
+        if (self.authEnabled()) return error.BadMessage;
         self.state = .raw;
         self.granted_role = .controller;
         return true;
@@ -173,7 +177,7 @@ pub const Connection = struct {
         return self.oauth_resource != null and self.oauth_issuer != null and ws_handshake.isOAuthMetadata(avail);
     }
     fn wantsTicket(self: *const Connection, avail: []const u8) bool {
-        return self.tickets != null and ws_handshake.isTicketExchange(avail);
+        return self.tickets != null and self.auth_policy == null and ws_handshake.isTicketExchange(avail);
     }
     fn finishOAuthMetadata(self: *Connection, avail: []const u8) rpc.Transport.Error!bool {
         if (ws_handshake.findHeaderEnd(avail) == null) return self.incompleteHttp();
@@ -243,7 +247,16 @@ pub const Connection = struct {
         };
         try self.sendAll(resp, 1000);
     }
+    fn authEnabled(self: *const Connection) bool {
+        return self.expected_token != null or self.auth_policy != null;
+    }
     fn authenticateRequest(self: *Connection, req: ws_handshake.Request, now: i96) ?ws_tickets.PeerRole {
+        if (self.auth_policy) |pf| {
+            const tok = req.bearer_token orelse return null;
+            const principal = pf.authenticate(tok) orelse return null;
+            self.authenticated_principal = principal;
+            return if (principal.kind == .mcp_observer) .observer else .controller;
+        }
         if (self.expected_token == null) return .controller;
         if (req.ws_ticket) |ticket| {
             if (self.tickets) |store| {
@@ -381,18 +394,6 @@ pub const Connection = struct {
         if (self.rx_start > 0 or self.rx_len == 0) self.rx_start = 0;
     }
 };
-
-fn isPartialHttpPrefix(available: []const u8) bool {
-    const prefixes = [_][]const u8{
-        "GET ",
-        "GET /.well-known/oauth-protected-resource ",
-        "POST /auth/ws-ticket",
-    };
-    for (prefixes) |prefix| {
-        if (available.len < prefix.len and std.mem.startsWith(u8, prefix, available)) return true;
-    }
-    return false;
-}
 
 test "ws_transport auto-detects raw TCP client and passes greeting with zero loss" {
     var peers = try testPair();
@@ -810,4 +811,47 @@ test "ws_transport handles split-packet GET /.well-known/oauth-protected-resourc
     const resp = try readHttpReply(&peers[1], &resp_buf);
     try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 200 OK\r\n"));
     try std.testing.expect(std.mem.indexOf(u8, resp, "\"ra8:emu.speculative\"") != null);
+}
+
+test "ws_transport auth_policy rejects missing/bad tokens with 401 and sets authenticated_principal" {
+    const policy_json =
+        "{\"tokens\":[{\"id\":\"a1\"," ++
+        "\"token_sha256\":\"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"," ++
+        "\"principal\":\"ai-analyst\",\"kind\":\"mcp_analyst\"}]}";
+    const pf = try auth_policy.PolicyFile.parseJson(std.testing.allocator, policy_json);
+
+    // Missing Authorization -> 401 fail-closed
+    var p_no = try testPair();
+    defer for (&p_no) |*peer| {
+        peer.close();
+    };
+    p_no[0].auth_policy = &pf;
+    const no_auth =
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1:4567\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Sec-WebSocket-Version: 13\r\n\r\n";
+    try sock_ready.sendAll(test_io, p_no[1].stream.socket.handle, no_auth, 1000);
+    try std.testing.expect((try sock_ready.wait(test_io, p_no[0].stream.socket.handle, 1000)).any());
+    try std.testing.expectError(error.BadMessage, p_no[0].pollDetect());
+    try std.testing.expect(p_no[0].auth_failed);
+    var resp_buf: [512]u8 = undefined;
+    try std.testing.expect(std.mem.startsWith(u8, try readHttpReply(&p_no[1], &resp_buf), "HTTP/1.1 401"));
+
+    // Valid Bearer ("hello" -> sha256 2cf24dba...) -> 101 + authenticated_principal
+    var p_ok = try testPair();
+    defer for (&p_ok) |*peer| {
+        peer.close();
+    };
+    p_ok[0].auth_policy = &pf;
+    const ok_req =
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1:4567\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Sec-WebSocket-Version: 13\r\nAuthorization: Bearer hello\r\n\r\n";
+    try sock_ready.sendAll(test_io, p_ok[1].stream.socket.handle, ok_req, 1000);
+    try std.testing.expect((try sock_ready.wait(test_io, p_ok[0].stream.socket.handle, 1000)).any());
+    try std.testing.expect(try p_ok[0].pollDetect());
+    try std.testing.expect(std.mem.startsWith(u8, try readHttpReply(&p_ok[1], &resp_buf), "HTTP/1.1 101"));
+    const principal = p_ok[0].authenticated_principal.?;
+    try std.testing.expectEqualStrings("ai-analyst", principal.id);
+    try std.testing.expectEqual(caps.PrincipalKind.mcp_analyst, principal.kind);
 }
