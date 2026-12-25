@@ -103,19 +103,21 @@ pub const Itm = struct {
     pub fn flush(self: *Itm, out: anytype, all: bool) !void {
         const text = self.text.constSlice();
         var done: usize = 0;
+        defer {
+            const rest = text.len - done;
+            std.mem.copyForwards(u8, self.text.buffer[0..rest], text[done..]);
+            self.text.len = rest;
+        }
         while (std.mem.indexOfScalarPos(u8, text, done, '\n')) |end| {
             try out.print("itm: {s}\n", .{std.mem.trimEnd(u8, text[done..end], "\r")});
             done = end + 1;
         }
         if ((all or text.len == limits.capacity) and done < text.len) {
-            try out.print("itm: {s}\n", .{text[done..]});
+            try out.print("itm: {s}\n", .{std.mem.trimEnd(u8, text[done..], "\r")});
             done = text.len;
         }
         if (self.dropped != 0) try out.print("itm: ({d} characters dropped)\n", .{self.dropped});
         self.dropped = 0;
-        const rest = text.len - done;
-        std.mem.copyForwards(u8, self.text.buffer[0..rest], text[done..]);
-        self.text.len = rest;
     }
 
     /// Forget the port 0 text, once the debugger has shown it.
@@ -128,14 +130,14 @@ pub const Itm = struct {
         if (self.tcr & tcr_bits.itmena == 0) return;
         if ((self.ter >> @intCast(port)) & 1 == 0) return;
         if (port != 0) {
-            self.other_ports += 1;
+            self.other_ports +|= 1;
             return;
         }
         var bytes: [4]u8 = undefined;
         std.mem.writeInt(u32, &bytes, value, .little);
         for (bytes[0..@min(width, bytes.len)]) |byte| {
             self.text.append(byte) catch {
-                self.dropped += 1;
+                self.dropped +|= 1;
             };
         }
     }
@@ -243,4 +245,19 @@ test "flush says how much was dropped and writes a full line out" {
     );
     try std.testing.expectEqual(@as(usize, 0), unit.output().len);
     try std.testing.expectEqual(@as(usize, 0), unit.dropped);
+}
+
+test "flush trims trailing CR on unfinished line and compacts emitted lines on write error" {
+    var unit = enabled();
+    sent(&unit, "ok\nsecond\r");
+    var tiny: [8]u8 = undefined;
+    var short_stream: std.Io.Writer = .fixed(&tiny);
+    try std.testing.expectError(error.WriteFailed, unit.flush(&short_stream, true));
+    try std.testing.expectEqualStrings("itm: ok\n", short_stream.buffered());
+    // First line was already compacted so retrying flush emits only the second line without CR.
+    var full: [64]u8 = undefined;
+    var stream: std.Io.Writer = .fixed(&full);
+    try unit.flush(&stream, true);
+    try std.testing.expectEqualStrings("itm: second\n", stream.buffered());
+    try std.testing.expectEqualStrings("", unit.output());
 }

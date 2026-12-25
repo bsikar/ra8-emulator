@@ -114,7 +114,10 @@ pub const Dcb = struct {
     /// A firmware store. False when the offset is not one of these.
     pub fn write(self: *Dcb, offset: u32, value: u32) bool {
         switch (offset) {
-            offsets.dhcsr => self.control(value),
+            offsets.dhcsr => {
+                if (self.control(value)) self.changed = true;
+                return true;
+            },
             offsets.dcrsr => self.selector = value & (dcrsr_bits.regsel | dcrsr_bits.regwnr),
             offsets.dcrdr => self.data = value,
             else => return false,
@@ -148,10 +151,11 @@ pub const Dcb = struct {
         return self.halt_asked;
     }
 
-    fn control(self: *Dcb, value: u32) void {
-        if (value >> dhcsr_bits.key_shift != dhcsr_bits.key or !self.debugen) return;
+    fn control(self: *Dcb, value: u32) bool {
+        if (value >> dhcsr_bits.key_shift != dhcsr_bits.key or !self.debugen) return false;
         self.controls = value & dhcsr_bits.kept;
-        if (value & dhcsr_bits.c_halt != 0) self.halt_asked = true;
+        self.halt_asked = (value & dhcsr_bits.c_halt) != 0;
+        return true;
     }
 };
 
@@ -212,4 +216,16 @@ test "C_MASKINTS masks interrupts only with C_DEBUGEN set" {
     try std.testing.expect(dcb.masksInterrupts(test_bits.c_debugen | test_bits.c_maskints | test_bits.s_regrdy));
     try std.testing.expect(!dcb.masksInterrupts(test_bits.c_maskints));
     try std.testing.expect(!dcb.masksInterrupts(test_bits.c_debugen));
+}
+
+test "ignored DHCSR write leaves changed false and keyed clear cancels pending halt" {
+    var unit = dcb.Dcb{};
+    unit.attachDebugger();
+    unit.changed = false;
+    try std.testing.expect(unit.write(dcb.offsets.dhcsr, test_bits.c_halt));
+    try std.testing.expect(!unit.changed);
+    try std.testing.expect(unit.write(dcb.offsets.dhcsr, keyed | test_bits.c_halt | test_bits.c_debugen));
+    try std.testing.expect(unit.changed);
+    try std.testing.expect(unit.write(dcb.offsets.dhcsr, keyed | test_bits.c_debugen));
+    try std.testing.expect(!unit.takeHalt());
 }

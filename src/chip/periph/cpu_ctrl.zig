@@ -94,7 +94,7 @@ pub const CpuCtrl = struct {
 
     /// An image that never reached for the second core has nothing to say.
     pub fn quiet(self: *const CpuCtrl) bool {
-        return self.accepted == 0 and self.refused == 0 and self.initvtor == 0;
+        return self.accepted == 0 and self.refused == 0 and self.initvtor == 0 and self.waitcr == 0;
     }
 
     /// A system reset takes the page back to its reset values, so CPU1 waits
@@ -125,10 +125,10 @@ pub const CpuCtrl = struct {
     /// which is how the driver's bounded poll ends.
     pub fn request(self: *CpuCtrl, value: u32) void {
         if (value & key.mask != key.value) {
-            self.refused +%= 1;
+            self.refused +|= 1;
             return;
         }
-        self.accepted +%= 1;
+        self.accepted +|= 1;
         self.actreq = value & bits.actreq != 0;
         if (self.actreq) self.act = true;
     }
@@ -280,4 +280,16 @@ test "a system reset takes the page back to its reset values" {
     try std.testing.expectEqual(@as(u32, 0), page.initvtor);
     try std.testing.expectEqual(@as(u32, 0), page.status());
     try std.testing.expectEqual(@as(u32, 1), page.accepted);
+}
+
+test "writing WAITCR makes CpuCtrl non-quiet and counters saturate" {
+    var unit = cpu_ctrl.CpuCtrl{};
+    unit.write(at(cpu_ctrl.regs.waitcr), 1, cpu_ctrl.bits.cpuwait);
+    try std.testing.expect(!unit.quiet());
+    unit.accepted = std.math.maxInt(u32);
+    unit.refused = std.math.maxInt(u32);
+    unit.write(at(cpu_ctrl.regs.actcsr), 2, 0x0001);
+    unit.write(at(cpu_ctrl.regs.actcsr), 2, cpu_ctrl.key.value | cpu_ctrl.bits.actreq);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.refused);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.accepted);
 }

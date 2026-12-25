@@ -53,12 +53,14 @@ pub const Up = struct {
 
     /// Bytes the firmware has written and the probe has not taken yet.
     pub fn pending(self: Up) u32 {
+        if (self.size == 0 or self.read >= self.size or self.write >= self.size) return 0;
         if (self.write >= self.read) return self.write - self.read;
         return (self.size - self.read) + self.write;
     }
 
     /// The run of bytes readable without wrapping, given a drain of `want`.
     pub fn firstRun(self: Up, want: u32) u32 {
+        if (self.read >= self.size) return 0;
         const to_end = self.size - self.read;
         return if (to_end < want) to_end else want;
     }
@@ -94,7 +96,7 @@ pub fn check(max_up_count: u32, up: Up) ?Reject {
 
 /// True when the bytes at `at` begin a control block.
 pub fn idAt(bytes: []const u8, at: usize) bool {
-    if (at + id.len > bytes.len) return false;
+    if (at > bytes.len or bytes.len - at < id.len) return false;
     return std.mem.eql(u8, bytes[at..][0..id.len], &id);
 }
 
@@ -192,4 +194,12 @@ test "the id matches only where it is spelled" {
     try std.testing.expect(block.idAt(bytes, 2));
     try std.testing.expect(!block.idAt(bytes, 1));
     try std.testing.expect(!block.idAt(bytes, 13));
+}
+
+test "pending, firstRun, and idAt guard out-of-range offsets without overflow" {
+    try std.testing.expectEqual(@as(u32, 0), test_up(0x2200_0000, 0, 0, 0).pending());
+    try std.testing.expectEqual(@as(u32, 0), test_up(0x2200_0000, 64, 4, 80).pending());
+    try std.testing.expectEqual(@as(u32, 0), test_up(0x2200_0000, 64, 80, 4).pending());
+    try std.testing.expectEqual(@as(u32, 0), test_up(0x2200_0000, 64, 4, 80).firstRun(16));
+    try std.testing.expect(!block.idAt("SEGGER RTT", std.math.maxInt(usize)));
 }
