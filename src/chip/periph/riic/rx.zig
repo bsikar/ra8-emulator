@@ -47,7 +47,7 @@ pub const Rx = struct {
     /// Devices may expose more data than the controller asked to clock; those
     /// bytes are not pending bus traffic once the controller requests STOP.
     pub fn stopAfterNext(self: *Rx) void {
-        self.staged_len = @min(self.staged_len, self.served + 1);
+        self.staged_len = @min(self.staged_len, self.served +| 1);
     }
 
     /// Start a frame empty: nothing staged, nothing served, clock not yet
@@ -86,7 +86,7 @@ pub const Rx = struct {
 
     /// A byte is still waiting to be handed over.
     pub fn holding(self: *const Rx) bool {
-        return self.served < self.staged_len;
+        return self.served < @min(self.staged_len, stage_bytes);
     }
 
     /// The next ICDRR access. `status` is the channel's ICSR2, since RDRF
@@ -99,12 +99,12 @@ pub const Rx = struct {
         }
         if (!self.holding()) {
             // Nothing left on the line. RDRF goes away with the data.
-            self.overread += 1;
+            self.overread +|= 1;
             status.* &= ~flag.icsr2.rdrf;
             return null;
         }
         if (!self.landed()) {
-            self.early += 1;
+            self.early +|= 1;
             return null;
         }
         const byte = self.staged[self.served];
@@ -250,4 +250,23 @@ test "stage clamps length to buffer capacity and saturates due_ns" {
     unit.stage(stage_bytes + 50, std.math.maxInt(u64));
     try std.testing.expectEqual(stage_bytes, unit.staged_len);
     try std.testing.expectEqual(std.math.maxInt(u64), unit.due_ns);
+}
+
+test "stopAfterNext, holding and fault counters saturate and stay in bounds" {
+    const max_u32 = std.math.maxInt(u32);
+    var unit = Rx{
+        .staged_len = stage_bytes + 10,
+        .served = stage_bytes,
+        .primed = true,
+        .overread = max_u32,
+        .early = max_u32,
+    };
+    try std.testing.expect(!unit.holding());
+    var status: u8 = test_flag.icsr2.rdrf;
+    try std.testing.expectEqual(@as(?u8, null), unit.take(&status));
+    try std.testing.expectEqual(max_u32, unit.overread);
+
+    unit.served = std.math.maxInt(usize);
+    unit.stopAfterNext();
+    try std.testing.expectEqual(stage_bytes + 10, unit.staged_len);
 }

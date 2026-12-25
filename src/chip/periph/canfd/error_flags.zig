@@ -78,7 +78,7 @@ pub const Errors = struct {
     /// A zero at a standing flag lowers it; a one leaves it where it was.
     pub fn store(self: *Errors, lane: u32, width: u3, value: u32) void {
         const named = lanes.named(lane, width) & mask.flags;
-        const carried = value & named;
+        const carried = lanes.merge(0, lane, width, value) & named;
         if (carried & ~self.flags != 0) self.invented +%= 1;
         self.flags &= ~(named & ~carried);
     }
@@ -140,4 +140,17 @@ test "acknowledging the way a W1C part wants clears nothing" {
     unit.flags = 0x0008;
     unit.store(0, 4, 0x0008);
     try std.testing.expectEqual(@as(u32, 0x0008), unit.read());
+}
+
+test "a narrow byte store at ERFL+1 shifts into byte 1 before W0C" {
+    var unit = errors.Errors{};
+    unit.flags = 0x7F05;
+    unit.store(1, 1, 0x7F);
+    try std.testing.expectEqual(@as(u32, 0x7F05), unit.read());
+    try std.testing.expectEqual(@as(u32, 0), unit.invented);
+    unit.store(1, 1, 0xFE);
+    try std.testing.expectEqual(@as(u32, 0x7E05), unit.read());
+    unit.store(1, 1, 0x7F);
+    try std.testing.expectEqual(@as(u32, 0x7E05), unit.read());
+    try std.testing.expectEqual(@as(u32, 1), unit.invented);
 }

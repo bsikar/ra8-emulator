@@ -145,13 +145,18 @@ pub const Lin = struct {
         return self.breaks == 0 and self.unenabled == 0 and self.status_stores == 0;
     }
 
-    fn slot(offset: u32) usize {
-        return (offset - off.xcr0) / 4;
+    fn slot(offset: u32) ?usize {
+        return switch (offset) {
+            off.xcr0 => 0,
+            off.xcr1 => 1,
+            off.xcr2 => 2,
+            else => null,
+        };
     }
 
     pub fn read(self: *const Lin, offset: u32) u32 {
+        if (slot(offset)) |index| return self.control[index];
         return switch (offset) {
-            off.xcr0, off.xcr1, off.xcr2 => self.control[slot(offset)],
             off.xsr0 => self.status,
             // XSR1 holds TCNT, the bit-rate measurement capture. Nothing
             // drives a break field into this block, so there is nothing to
@@ -177,7 +182,7 @@ pub const Lin = struct {
             self.status &= ~(carried & xsr0.latches);
             return;
         }
-        const index = slot(offset);
+        const index = slot(offset) orelse return;
         const merged = lanes.merge(self.control[index], lane, width, value);
         self.control[index] = if (offset == off.xcr1) stored(merged) else merged;
         if (offset == off.xcr1 and carried & xcr1.tcst != 0) self.sendBreak();
@@ -187,7 +192,7 @@ pub const Lin = struct {
     /// out, so it is on the wire and done by the time the store returns:
     /// counted, BFOF latched, TCST already spent by the caller.
     fn sendBreak(self: *Lin) void {
-        if (self.control[slot(off.xcr0)] & xcr0.bfe == 0) {
+        if (self.control[0] & xcr0.bfe == 0) {
             self.unenabled +%= 1;
             return;
         }
@@ -198,7 +203,7 @@ pub const Lin = struct {
     /// The break-field length this channel is programmed for, in timer
     /// periods. Reported so a run says what it put on the wire.
     pub fn length(self: *const Lin) u32 {
-        return breakLength(self.control[slot(off.xcr2)]);
+        return breakLength(self.control[2]);
     }
 };
 
@@ -288,4 +293,14 @@ test "a narrow byte write to XFCLR+1 clears BFOF in byte 1" {
     // BFOF is bit 8 (bit 0 of byte 1 at XFCLR + 1).
     unit.write(channel_base + sci_lin.off.xfclr + 1, 1, 0x01);
     try std.testing.expectEqual(@as(u32, 0), unit.read(channel_base + sci_lin.off.xsr0, 4) & sci_lin.xsr0.bfof);
+}
+
+test "out-of-range offsets written directly to Lin are ignored without panicking" {
+    var unit = sci_lin.Lin{};
+    unit.write(0x00, 0, 4, 0xDEAD_BEEF);
+    unit.write(sci_lin.off.xcr2 + 4, 0, 4, 0xCAFE_BABE);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sci_lin.off.xcr0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sci_lin.off.xcr1));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sci_lin.off.xcr2));
 }

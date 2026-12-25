@@ -237,8 +237,9 @@ pub fn isPipeCtr(offset: u32) bool {
 }
 
 /// Which pipe a PIPECTR offset names. PIPECTR[0] is PIPE1, so the index is
-/// one higher than the slot.
+/// one higher than the slot. Returns 0 when `offset` is outside PIPECTR.
 pub fn pipeCtrIndex(offset: u32) u32 {
+    if (!isPipeCtr(offset)) return 0;
     return (offset - reg.pipectr) / window.word + 1;
 }
 
@@ -259,4 +260,12 @@ test "the bits the host driver writes into DCPCTR don't overlap" {
             try std.testing.expectEqual(@as(u16, 0), a & b);
         }
     }
+}
+
+test "pipeCtrIndex returns 0 outside the PIPECTR range and 1..9 inside" {
+    try std.testing.expectEqual(@as(u32, 0), regs.pipeCtrIndex(0));
+    try std.testing.expectEqual(@as(u32, 0), regs.pipeCtrIndex(regs.reg.pipectr - 2));
+    try std.testing.expectEqual(@as(u32, 1), regs.pipeCtrIndex(regs.reg.pipectr));
+    try std.testing.expectEqual(@as(u32, 9), regs.pipeCtrIndex(regs.reg.pipectr + 16));
+    try std.testing.expectEqual(@as(u32, 0), regs.pipeCtrIndex(regs.reg.pipectr + 18));
 }

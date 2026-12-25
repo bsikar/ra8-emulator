@@ -102,7 +102,7 @@ pub const Phy = struct {
     /// only a port that is powered and listening reports one.
     pub fn lineState(self: *Phy) u16 {
         if (!self.sees()) {
-            if (self.attached and self.powered()) self.blind += 1;
+            if (self.attached and self.powered()) self.blind +|= 1;
             return 0;
         }
         if (!self.attached) return 0;
@@ -126,11 +126,11 @@ pub const Phy = struct {
     /// port know its speed. dev never watched the edge at all on this side.
     pub fn setPort(self: *Phy, value: u16) bool {
         if (!self.powered()) {
-            self.off += 1;
+            self.off +|= 1;
             return false;
         }
         if (!self.host()) {
-            self.not_host += 1;
+            self.not_host +|= 1;
             return false;
         }
         const was = self.dvstctr0 & regs.port.usbrst != 0;
@@ -143,14 +143,14 @@ pub const Phy = struct {
     /// A reset settles on a speed only for a device the port could actually
     /// observe through it; chirping is line state like any other.
     fn finishReset(self: *Phy) void {
-        self.resets += 1;
+        self.resets +|= 1;
         self.speed = if (self.attached and self.sees()) .high else .none;
     }
 
     /// A status register a store cannot reach. SYSSTS0 is the line, RHST is
     /// what the reset found; dev let both be written and read back.
     pub fn refuseStatus(self: *Phy) void {
-        self.read_only += 1;
+        self.read_only +|= 1;
     }
 
     pub fn quiet(self: *const Phy) bool {
@@ -158,7 +158,7 @@ pub const Phy = struct {
     }
 
     pub fn refusals(self: *const Phy) u32 {
-        return self.off + self.not_host + self.read_only;
+        return self.off +| self.not_host +| self.read_only;
     }
 };
 
@@ -405,4 +405,20 @@ test "K-state is named with the encoding the manual gives" {
     try std.testing.expectEqual(@as(u16, 0b01), test_regs.port.lnst_j);
     try std.testing.expectEqual(@as(u16, 0b10), test_regs.port.lnst_k);
     try std.testing.expectEqual(@as(u16, 0b11), test_regs.port.lnst_mask);
+}
+
+test "refusal and blind counters saturate without overflowing" {
+    const max_u32 = std.math.maxInt(u32);
+    var phy = usbhs_phy.Phy{
+        .off = max_u32,
+        .not_host = 1,
+        .read_only = max_u32,
+        .blind = max_u32,
+    };
+    _ = phy.setPort(0);
+    phy.refuseStatus();
+    try std.testing.expectEqual(max_u32, phy.off);
+    try std.testing.expectEqual(max_u32, phy.read_only);
+    try std.testing.expectEqual(max_u32, phy.refusals());
+    try std.testing.expect(!phy.quiet());
 }

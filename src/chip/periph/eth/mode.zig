@@ -42,14 +42,14 @@ pub const Machine = struct {
     last_refused: ?Mode = null,
 
     pub fn command(self: *Machine, value: u32) void {
-        self.commands += 1;
+        self.commands +|= 1;
         const wanted: Mode = @fromBackingInt(@intCast(@as(u2, @truncate(value))));
         if (!reachable(self.mode, wanted)) {
-            self.refused += 1;
+            self.refused +|= 1;
             self.last_refused = wanted;
             return;
         }
-        if (wanted != self.mode) self.changes += 1;
+        if (wanted != self.mode) self.changes +|= 1;
         self.mode = wanted;
     }
 
@@ -147,4 +147,20 @@ test "GWCA default open steps from operation back to config, as the bench does" 
     }
     try std.testing.expectEqual(@as(u32, 0), machine.refused);
     try std.testing.expectEqual(eth_mode.Mode.operation, machine.mode);
+}
+
+test "command, change and refusal counters saturate without wrapping to quiet" {
+    const max_u32 = std.math.maxInt(u32);
+    var machine = eth_mode.Machine{
+        .mode = .reset,
+        .commands = max_u32,
+        .changes = max_u32,
+        .refused = max_u32,
+    };
+    machine.command(@backingInt(eth_mode.Mode.operation));
+    machine.command(@backingInt(eth_mode.Mode.disable));
+    try std.testing.expectEqual(max_u32, machine.commands);
+    try std.testing.expectEqual(max_u32, machine.refused);
+    try std.testing.expectEqual(max_u32, machine.changes);
+    try std.testing.expect(!machine.quiet());
 }
