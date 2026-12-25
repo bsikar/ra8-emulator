@@ -26,6 +26,7 @@ pub const commands = @import("commands.zig");
 pub const core_view = @import("core_view.zig");
 pub const cpu1 = @import("cpu1/cpu1.zig");
 pub const custom_part = @import("custom_part.zig");
+pub const custom_part_selftest = @import("custom_part_selftest.zig");
 pub const decomp = @import("decomp/decomp.zig");
 pub const device_metrics = @import("device_metrics.zig");
 pub const disasm = @import("disasm.zig");

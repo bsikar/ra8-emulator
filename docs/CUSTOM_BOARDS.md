@@ -62,3 +62,24 @@ To expose custom boards over MCP (`stdio` or Streamable HTTP `serve --mcp-http`)
 register your `CustomPart` entries in a `ra8.board.BoardRegistry` and pass the
 registry into the canonical `ra8.session.custom_part.RunnerFn` entrypoint
 (`mcp.runWithRegistry` / `serve.serveWithRegistry`).
+## Contract Self-Test Validator
+
+External board repositories can invoke the built-in contract validator inside
+`zig build test`:
+
+```zig
+test "custom board contract" {
+    _ = try ra8.session.custom_part_selftest.validateSessionContract(
+        std.testing.allocator,
+        std.testing.io,
+        &MyBoard.part,
+        null,
+    );
+}
+```
+
+This verifies `BoardRegistry` name/alias/reserved rules, `Mounted.unmount()`
+idempotence, `TelemetrySink`/`FaultSink` overflow clamping, unknown/malformed
+`controlFn` rejection, `history_frames = 240` stepping + rewind/restore
+preserving external I2C/SPI/UART/PWM/ADC slots, valid JSON telemetry/fault
+output, and zero memory leaks.

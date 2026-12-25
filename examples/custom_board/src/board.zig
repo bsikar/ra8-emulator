@@ -227,3 +227,16 @@ test "DemoBoard mounts via BoardRegistry and exercises I2C, SPI, UART, PWM, ADC,
     try std.testing.expect(info.faults.hasCritical());
     try std.testing.expectEqualStrings("BOARD_OVERTEMP", info.faults.items()[0].code);
 }
+
+test "DemoBoard passes CustomPart contract self-test validator (board + history rewind)" {
+    const rep = try ra8.session.custom_part_selftest.validateSessionContract(
+        std.testing.allocator,
+        std.testing.io,
+        &DemoBoard.part,
+        null,
+    );
+    try std.testing.expectEqual(@as(usize, 1), rep.board.i2c_riic_count);
+    try std.testing.expectEqual(@as(usize, 1), rep.board.spi_count);
+    try std.testing.expect(rep.board.uart_count >= 1);
+    try std.testing.expect(rep.history_frames_captured >= 2);
+}
