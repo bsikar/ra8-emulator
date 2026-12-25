@@ -5,6 +5,8 @@
 //! values into their operational mirrors when the port is in CONFIG or
 //! OPERATION mode; writes in DISABLE or RESET mode are ignored. EACGSM resets
 //! to 0xFF (all gates open, HUM Ch 32.3.4.8). Credit evolution is not modeled.
+const std = @import("std");
+
 const eth_mode = @import("mode.zig");
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
@@ -53,6 +55,7 @@ pub const Cbs = struct {
 
     pub fn read(self: *Cbs, address: u32, width: u3) u32 {
         const relative = address -% self.base;
+        if (!inWindow(relative)) return 0;
         const offset = lanes.word(relative);
         const whole = switch (offset) {
             off.admin_enable => self.admin_enabled,
@@ -65,12 +68,13 @@ pub const Cbs = struct {
     }
 
     pub fn write(self: *Cbs, address: u32, width: u3, value: u32) void {
+        const relative = address -% self.base;
+        if (!inWindow(relative)) return;
         if (self.mode != .config and self.mode != .operation) {
-            self.refused_mode +%= 1;
+            self.refused_mode +|= 1;
             return;
         }
-        self.writes +%= 1;
-        const relative = address -% self.base;
+        self.writes +|= 1;
         const offset = lanes.word(relative);
         const asked = lanes.merge(self.word(offset), lanes.lane(relative), width, value);
         switch (offset) {
@@ -134,6 +138,10 @@ pub const Cbs = struct {
     }
 };
 
+fn inWindow(relative: u32) bool {
+    return relative >= off.admin_enable and relative < off.admin_enable + off.span;
+}
+
 fn slot(offset: u32, first: u32) ?usize {
     if (offset < first or offset >= first + off.word_bytes * off.class_count) return null;
     return (offset - first) / off.word_bytes;
@@ -147,4 +155,104 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Cbs = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+test "cbs reset values expose open gates, max upper limits, and quiet state" {
+    var cbs = Cbs.init(0x4047_0000);
+    try std.testing.expect(cbs.quiet());
+    try std.testing.expectEqual(off.gate_state_reset, cbs.read(0x4047_0000 + off.gate_state, 4));
+    try std.testing.expectEqual(@as(u32, 0), cbs.read(0x4047_0000 + off.admin_enable, 4));
+    try std.testing.expectEqual(@as(u32, 0), cbs.read(0x4047_0000 + off.oper_enable, 4));
+    for (0..off.class_count) |i| {
+        const delta: u32 = @intCast(i * off.word_bytes);
+        try std.testing.expectEqual(@as(u32, 0), cbs.read(0x4047_0000 + off.increment + delta, 4));
+        try std.testing.expectEqual(off.upper_limit_mask, cbs.read(0x4047_0000 + off.upper_limit + delta, 4));
+        try std.testing.expectEqual(off.upper_limit_mask, cbs.read(0x4047_0000 + off.oper_upper_limit + delta, 4));
+    }
+}
+
+test "cbs refuses writes in disable and reset modes and saturates counters" {
+    const base: u32 = 0x4047_0000;
+    var cbs = Cbs.init(base);
+    cbs.write(base + off.admin_enable, 4, 0xFF);
+    try std.testing.expectEqual(@as(u32, 1), cbs.refused_mode);
+    try std.testing.expectEqual(@as(u32, 0), cbs.writes);
+    try std.testing.expect(!cbs.quiet());
+    try std.testing.expectEqual(@as(u32, 0), cbs.admin_enabled);
+
+    cbs.refused_mode = std.math.maxInt(u32);
+    cbs.enterMode(.reset);
+    cbs.write(base + off.admin_enable, 4, 0x01);
+    try std.testing.expectEqual(std.math.maxInt(u32), cbs.refused_mode);
+    try std.testing.expect(!cbs.quiet());
+}
+
+test "cbs config_change selectively copies masked admin class fields into operational mirrors" {
+    const base: u32 = 0x4047_0000;
+    var cbs = Cbs.init(base);
+    cbs.enterMode(.config);
+
+    cbs.write(base + off.admin_enable, 4, 0xFFFF_FF05); // classes 0 and 2 masked to 0x05
+    cbs.write(base + off.increment + 0 * 4, 4, 0xFFFF_1234); // masked to 0x000F_1234
+    cbs.write(base + off.upper_limit + 0 * 4, 4, 0xFFFF_5678); // masked to 0x7FFF_5678
+    cbs.write(base + off.increment + 2 * 4, 4, 0x0001_ABCD);
+    cbs.write(base + off.upper_limit + 2 * 4, 4, 0x0000_0200);
+
+    // Before config_change, operational mirrors still hold reset defaults.
+    try std.testing.expectEqual(@as(u32, 0), cbs.read(base + off.oper_enable, 4));
+    try std.testing.expectEqual(@as(u32, 0), cbs.read(base + off.oper_increment, 4));
+
+    // Apply only class 0 -> class 2 stays untouched.
+    cbs.write(base + off.config_change, 4, 0x01);
+    try std.testing.expectEqual(@as(u32, 0), cbs.read(base + off.config_change, 4));
+    try std.testing.expectEqual(@as(u32, 0x01), cbs.read(base + off.oper_enable, 4));
+    try std.testing.expectEqual(@as(u32, 0x000F_1234), cbs.read(base + off.oper_increment, 4));
+    try std.testing.expectEqual(@as(u32, 0x7FFF_5678), cbs.read(base + off.oper_upper_limit, 4));
+    try std.testing.expectEqual(@as(u32, 0), cbs.read(base + off.oper_increment + 2 * 4, 4));
+    try std.testing.expectEqual(off.upper_limit_mask, cbs.read(base + off.oper_upper_limit + 2 * 4, 4));
+
+    // Switch to operation mode and apply class 2.
+    cbs.enterMode(.operation);
+    cbs.write(base + off.config_change, 4, 0x04);
+    try std.testing.expectEqual(@as(u32, 0x05), cbs.read(base + off.oper_enable, 4));
+    try std.testing.expectEqual(@as(u32, 0x0001_ABCD), cbs.read(base + off.oper_increment + 2 * 4, 4));
+    try std.testing.expectEqual(@as(u32, 0x0000_0200), cbs.read(base + off.oper_upper_limit + 2 * 4, 4));
+}
+
+test "cbs narrow byte and halfword lanes and reset clearing operational state" {
+    const base: u32 = 0x4047_0000;
+    var cbs = Cbs.init(base);
+    cbs.enterMode(.config);
+    const inc1 = base + off.increment + 4;
+    cbs.write(inc1, 2, 0x3456);
+    cbs.write(inc1 + 2, 1, 0xAB); // masked to low nibble 0x0B by increment_mask
+    try std.testing.expectEqual(@as(u32, 0x000B_3456), cbs.read(inc1, 4));
+    try std.testing.expectEqual(@as(u32, 0x34), cbs.read(inc1 + 1, 1));
+    try std.testing.expectEqual(@as(u32, 0x000B), cbs.read(inc1 + 2, 2));
+
+    cbs.write(base + off.admin_enable, 1, 0x02);
+    cbs.write(base + off.config_change, 1, 0x02);
+    try std.testing.expectEqual(@as(u32, 0x02), cbs.enabled);
+
+    cbs.enterMode(.reset);
+    try std.testing.expectEqual(@as(u32, 0), cbs.enabled);
+    try std.testing.expectEqual(@as(u32, 0), cbs.increment[1]);
+    try std.testing.expectEqual(off.upper_limit_mask, cbs.upper_limit[1]);
+    try std.testing.expectEqual(@as(u32, 0x02), cbs.admin_enabled);
+}
+
+test "cbs ignores out-of-window addresses without aliasing or disturbing quiet state" {
+    const base: u32 = 0x4047_0000;
+    var cbs = Cbs.init(base);
+    cbs.enterMode(.config);
+    const blk = cbs.block();
+    try std.testing.expectEqual(base + off.admin_enable, blk.base);
+    try std.testing.expectEqual(off.span, blk.size);
+
+    cbs.write(base, 4, 0xFF);
+    cbs.write(base + off.admin_enable - 4, 4, 0xFF);
+    cbs.write(base + off.admin_enable + off.span, 4, 0xFF);
+    try std.testing.expect(cbs.quiet());
+    try std.testing.expectEqual(@as(u32, 0), cbs.read(base, 4));
+    try std.testing.expectEqual(@as(u32, 0), cbs.read(base + off.admin_enable + off.span, 4));
 }

@@ -683,3 +683,7 @@ test "sorted block index and MRU lookup match out-of-order blocks and gaps" {
     try std.testing.expectEqual(test_base + 0x8000, bus.blockFor(test_base + 0x8004).?.base);
     try std.testing.expectEqual(test_base + 0x8000, bus.blockFor(test_base + 0x80FC).?.base);
 }
+
+test {
+    _ = registry_index;
+}

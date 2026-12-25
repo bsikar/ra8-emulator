@@ -837,3 +837,7 @@ test "chunked copy preserves forward-overlap pattern repeat" {
     try core.read(base, &out);
     try std.testing.expectEqualSlices(u8, &[_]u8{ 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA }, &out);
 }
+
+test {
+    _ = dma_copy;
+}
