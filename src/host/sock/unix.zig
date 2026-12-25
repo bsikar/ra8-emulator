@@ -144,8 +144,10 @@ pub fn read(_: std.Io, handle: Handle, into: []u8) error{LinkDown}!usize {
     if (!on_windows) {
         const got = std.c.recv(handle, into.ptr, into.len, @intCast(std.posix.MSG.DONTWAIT));
         if (got < 0) {
-            if (std.posix.errno(got) == .AGAIN) return 0;
-            return error.LinkDown;
+            return switch (std.posix.errno(got)) {
+                .AGAIN, .INTR => 0,
+                else => error.LinkDown,
+            };
         }
         return @intCast(got);
     }
@@ -371,4 +373,12 @@ fn mapWinError(code: c_int) Error {
         10063 => error.NameTooLong,
         else => win_sock.mapCode(code),
     };
+}
+
+test "unix socket resolvePath rejects empty embedded NUL and overlong paths" {
+    var scratch: [std.fs.max_path_bytes]u8 = undefined;
+    try std.testing.expectError(error.AddressUnavailable, resolvePath(std.testing.io, "", &scratch));
+    try std.testing.expectError(error.BadPathName, resolvePath(std.testing.io, "bad\x00sock", &scratch));
+    const overlong: [max_path_len + 16]u8 = @splat('a');
+    try std.testing.expectError(error.NameTooLong, resolvePath(std.testing.io, &overlong, &scratch));
 }

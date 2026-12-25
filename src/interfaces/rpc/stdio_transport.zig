@@ -27,11 +27,22 @@ pub const Stdio = struct {
     fn from(ctx: *anyopaque) *Stdio {
         return @ptrCast(@alignCast(ctx));
     }
+    const max_write_stalls: usize = 64;
+
     fn send(ctx: *anyopaque, bytes: []const u8) rpc.Transport.Error!void {
         const self = from(ctx);
         var at: usize = 0;
+        var stalls: usize = 0;
         while (at < bytes.len) {
-            at += try arm.write(self.output, bytes[at..]);
+            const n = try arm.write(self.output, bytes[at..]);
+            if (n > 0) {
+                at += n;
+                stalls = 0;
+                continue;
+            }
+            stalls += 1;
+            if (stalls >= max_write_stalls) return error.LinkDown;
+            try arm.waitWritable(self.output);
         }
     }
     fn receive(ctx: *anyopaque, into: []u8) rpc.Transport.Error!usize {
@@ -56,11 +67,19 @@ const Posix = struct {
             else => error.LinkDown,
         };
     }
-    /// True when a read will not block: bytes are waiting or the peer hung up.
+    fn waitWritable(fd: Handle) rpc.Transport.Error!void {
+        if (fd < 0) return error.LinkDown;
+        var fds = [_]posix.pollfd{.{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 }};
+        _ = posix.poll(&fds, 5) catch return error.LinkDown;
+        if (fds[0].revents & (posix.POLL.ERR | posix.POLL.HUP | posix.POLL.NVAL) != 0 and
+            fds[0].revents & posix.POLL.OUT == 0) return error.LinkDown;
+    }
+    /// True when a read will not block: bytes are waiting, peer hung up, or descriptor errored.
     fn ready(fd: Handle) rpc.Transport.Error!bool {
+        if (fd < 0) return error.LinkDown;
         var fds = [_]posix.pollfd{.{ .fd = fd, .events = posix.POLL.IN, .revents = 0 }};
         _ = posix.poll(&fds, 0) catch return error.LinkDown;
-        return fds[0].revents & (posix.POLL.IN | posix.POLL.HUP) != 0;
+        return fds[0].revents & (posix.POLL.IN | posix.POLL.HUP | posix.POLL.ERR | posix.POLL.NVAL) != 0;
     }
     fn read(fd: Handle, into: []u8) rpc.Transport.Error!usize {
         const rc = posix.system.read(fd, into.ptr, into.len);
@@ -73,10 +92,13 @@ const Posix = struct {
 };
 
 const Windows = struct {
+    fn waitWritable(_: Handle) rpc.Transport.Error!void {
+        return error.LinkDown;
+    }
     fn write(pipe: Handle, bytes: []const u8) rpc.Transport.Error!usize {
         const len: win32.DWORD = @intCast(@min(bytes.len, std.math.maxInt(win32.DWORD)));
         var written: win32.DWORD = 0;
-        if (!win32.WriteFile(pipe, bytes.ptr, len, &written, null).toBool()) return error.LinkDown;
+        if (!win32.WriteFile(pipe, bytes.ptr, len, &written, null).toBool() or written == 0) return error.LinkDown;
         return written;
     }
     /// A broken pipe reads as ready so the read reports the hang-up.
@@ -104,4 +126,14 @@ test "process stdio on a posix host is stdin and stdout" {
     const io = @This().Stdio.process();
     try std.testing.expectEqual(@as(std.posix.fd_t, 0), io.input);
     try std.testing.expectEqual(@as(std.posix.fd_t, 1), io.output);
+}
+
+test "invalid stdio descriptors surface LinkDown instead of hanging" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var io: @This().Stdio = .{ .input = -1, .output = -1 };
+    const wire = io.transport();
+    try std.testing.expectEqual(@as(usize, 1), wire.poll());
+    var buf: [8]u8 = undefined;
+    try std.testing.expectError(error.LinkDown, wire.vtable.receive(wire.ctx, &buf));
+    try std.testing.expectError(error.LinkDown, wire.vtable.send(wire.ctx, "ping"));
 }

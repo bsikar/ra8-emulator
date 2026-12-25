@@ -129,7 +129,7 @@ pub fn unmask(payload: []u8, mask: [4]u8) void {
 /// Unmasks a WebSocket payload in-place with a stream mask offset.
 fn unmaskOffset(payload: []u8, mask: [4]u8, offset: usize) void {
     for (payload, 0..) |*b, i| {
-        b.* ^= mask[(offset + i) % 4];
+        b.* ^= mask[(offset +% i) & 3];
     }
 }
 
@@ -154,10 +154,9 @@ pub fn encodeServerHeader(out: []u8, opcode: Opcode, payload_len: usize) []const
 
 /// Formats a complete unmasked binary server frame (opcode 0x02) into `out`.
 fn encodeServerBinary(payload: []const u8, out: []u8) Error!usize {
-    if (out.len < 2 + payload.len) return error.BufferTooSmall;
     var hdr_buf: [10]u8 = undefined;
     const hdr = encodeServerHeader(&hdr_buf, .binary, payload.len);
-    if (out.len < hdr.len + payload.len) return error.BufferTooSmall;
+    if (out.len < hdr.len or out.len - hdr.len < payload.len) return error.BufferTooSmall;
     @memcpy(out[0..hdr.len], hdr);
     @memcpy(out[hdr.len..][0..payload.len], payload);
     return hdr.len + payload.len;
@@ -175,8 +174,8 @@ fn encodePong(payload: []const u8, out: []u8) Error!usize {
 
 /// Formats an unmasked Close frame (opcode 0x08) with optional reason into `out`.
 fn encodeClose(code: u16, reason: []const u8, out: []u8) Error!usize {
+    if (reason.len > 123) return error.ControlFrameTooLarge;
     const payload_len = 2 + reason.len;
-    if (payload_len > 125) return error.ControlFrameTooLarge;
     if (out.len < 2 + payload_len) return error.BufferTooSmall;
     out[0] = 0x88;
     out[1] = @as(u8, @intCast(payload_len));
@@ -288,4 +287,12 @@ test "ws_frame error detection for reserved bits, non-minimal encoding, and inva
     try std.testing.expectError(error.UnmaskedClientFrame, ws_frame.parseClientHeader(&unmasked));
     const msb_set = [_]u8{ 0x82, 0xFF, 0x80, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4 };
     try std.testing.expectError(error.PayloadTooLarge, ws_frame.parseHeader(&msb_set));
+
+    var edge = [_]u8{ 'a', 'b' };
+    unmaskOffset(&edge, .{ 1, 2, 3, 4 }, std.math.maxInt(usize));
+    unmaskOffset(&edge, .{ 1, 2, 3, 4 }, std.math.maxInt(usize));
+    try std.testing.expectEqualStrings("ab", &edge);
+    var small_out: [16]u8 = undefined;
+    const long_reason: [124]u8 = @splat('r');
+    try std.testing.expectError(error.ControlFrameTooLarge, encodeClose(CloseCode.normal_closure, &long_reason, &small_out));
 }

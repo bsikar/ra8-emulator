@@ -162,6 +162,12 @@ fn absolute(env: *const Env, key: []const u8, platform: Platform) ?[]const u8 {
 }
 
 fn isAbsolute(path: []const u8, platform: Platform) bool {
+    if (std.mem.indexOfScalar(u8, path, 0) != null) return false;
+    const seps: []const u8 = if (platform == .windows) "\\/" else "/";
+    var parts = std.mem.tokenizeAny(u8, path, seps);
+    while (parts.next()) |part| {
+        if (std.mem.eql(u8, part, "..")) return false;
+    }
     return switch (platform) {
         .windows => std.fs.path.isAbsoluteWindows(path) and std.fs.path.diskDesignatorWindows(path).len != 0,
         .xdg, .macos => std.fs.path.isAbsolutePosix(path),
@@ -216,6 +222,10 @@ test "host lifecycle XDG paths separate cache kept and runtime with safe overrid
     try std.testing.expectEqualStrings("/owned-ws/ra8_workspaces", ws_override);
     try env.put("RA8_WORKSPACES_DIR", "relative");
     try std.testing.expectError(error.RelativePath, dirs.workspaces(std.testing.allocator, &env, .xdg));
+    try env.put("RA8_HISTORY_DIR", "/owned/../escape");
+    try std.testing.expectError(error.RelativePath, dirs.historyCache(std.testing.allocator, &env, .xdg));
+    try env.put("RA8_HISTORY_DIR", "/owned\x00bad");
+    try std.testing.expectError(error.RelativePath, dirs.historyCache(std.testing.allocator, &env, .xdg));
 }
 test "Windows overrides reject drive-relative paths and join a drive root once" {
     var env = std.process.Environ.Map.init(std.testing.allocator);

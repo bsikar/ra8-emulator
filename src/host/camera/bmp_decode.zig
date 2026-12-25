@@ -23,7 +23,16 @@ pub fn claims(bytes: []const u8) bool {
     return bytes.len >= 2 and bytes[0] == 'B' and bytes[1] == 'M';
 }
 
-pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) decoded.DecodeError!Image {
+const Layout = struct {
+    cols: u32,
+    rows: u32,
+    bottom_up: bool,
+    step: usize,
+    stride: usize,
+    offset: usize,
+};
+
+fn parseLayout(bytes: []const u8) decoded.DecodeError!Layout {
     if (!claims(bytes)) return error.BadHeader;
     if (bytes.len < at.header_end) return error.Truncated;
     const bits = std.mem.readInt(u16, bytes[at.bits..][0..2], .little);
@@ -32,21 +41,29 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) decoded.DecodeErr
     const width = std.mem.readInt(i32, bytes[at.width..][0..4], .little);
     const height = std.mem.readInt(i32, bytes[at.height..][0..4], .little);
     if (width <= 0 or height == 0 or height == std.math.minInt(i32)) return error.BadHeader;
+    const cols: u32 = @intCast(width);
     const rows: u32 = @intCast(@abs(height));
-    var image = try Image.alloc(allocator, @intCast(width), rows);
-    errdefer image.deinit(allocator);
+    if (@as(u64, cols) * rows > decoded.max_pixels) return error.TooLarge;
     const step: usize = bits / 8;
-    const stride = (@as(usize, image.width) * step + 3) / 4 * 4;
+    const stride = ((@as(usize, cols) * step + 3) / 4) * 4;
+    const required = std.math.mul(usize, stride, rows) catch return error.Truncated;
     const offset = std.mem.readInt(u32, bytes[at.pixel_offset..][0..4], .little);
-    if (offset > bytes.len or bytes.len - offset < stride * rows) return error.Truncated;
-    const raster = bytes[offset..];
-    for (0..rows) |row| {
+    if (offset > bytes.len or bytes.len - offset < required) return error.Truncated;
+    return .{ .cols = cols, .rows = rows, .bottom_up = height > 0, .step = step, .stride = stride, .offset = offset };
+}
+
+pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) decoded.DecodeError!Image {
+    const layout = try parseLayout(bytes);
+    var image = try Image.alloc(allocator, layout.cols, layout.rows);
+    errdefer image.deinit(allocator);
+    const raster = bytes[layout.offset..];
+    for (0..layout.rows) |row| {
         // Bottom-up files store the last row first.
-        const stored = if (height > 0) rows - 1 - row else row;
-        const line = raster[stored * stride ..][0 .. image.width * step];
+        const stored = if (layout.bottom_up) layout.rows - 1 - row else row;
+        const line = raster[stored * layout.stride ..][0 .. image.width * layout.step];
         for (0..image.width) |column| {
-            const p = line[column * step ..];
-            image.set(row * image.width + column, .{ p[2], p[1], p[0] });
+            const px = line[column * layout.step ..];
+            image.set(row * image.width + column, .{ px[2], px[1], px[0] });
         }
     }
     return image;
@@ -106,4 +123,12 @@ test "compressed, paletted, truncated and malformed files are refused" {
     header(&file, 0, 24, 0);
     try std.testing.expectError(error.BadHeader, bmp.decode(std.testing.allocator, &file));
     try std.testing.expectError(error.BadHeader, bmp.decode(std.testing.allocator, "XX"));
+}
+
+test "truncated large-dimension BMP fails before allocating pixels" {
+    var file: [54]u8 = undefined;
+    header(&file, 4096, 24, 0);
+    std.mem.writeInt(i32, file[18..22], 4096, .little);
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    try std.testing.expectError(error.Truncated, bmp.decode(failing.allocator(), &file));
 }

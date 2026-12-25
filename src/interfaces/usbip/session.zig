@@ -20,6 +20,8 @@ pub const slot_count = 64;
 const buffer_count = 20;
 /// The most data one URB moves here; cdc-acm asks for 1280 at most.
 pub const max_length = 4096;
+/// Hard cap on skipped oversized OUT payloads before dropping the link.
+pub const max_discard_length: u32 = 64 * 1024;
 const emsgsize: i32 = -90;
 
 pub const Error = error{ Busy, Short } || wire.Error;
@@ -135,6 +137,7 @@ pub const Session = struct {
     ) !void {
         const carried = request.outBytes();
         if (request.length > max_length) {
+            if (carried > max_discard_length) return error.TooLong;
             try reader.discardAll(carried);
             return answer(writer, request.seqnum, .{ .status = emsgsize, .actual = 0 }, &.{});
         }
@@ -194,6 +197,8 @@ pub const Session = struct {
                 self.releaseAt(pos);
                 return;
             }
+            const cap = @min(slot.transfer.submit.length, max_length);
+            if (progress.moved > cap) return error.BadValue;
             slot.transfer.moved = progress.moved;
             slot.transfer.stage = std.enums.fromInt(control.Stage, progress.stage) orelse return error.BadValue;
             return;
@@ -517,4 +522,25 @@ test "multi-packet IN transfer keeps submission order after earlier slot reuse" 
     try std.testing.expectEqual(@as(usize, 1), try live.pump(&device, &out.writer));
     try std.testing.expectEqual(@as(u32, 3), word(out.written(), 4));
     try std.testing.expectEqual(@as(usize, 1), live.pending());
+}
+
+test "huge oversized OUT URB is rejected immediately and invalid restoreProgress moved is refused" {
+    const live = try std.testing.allocator.create(Session);
+    defer std.testing.allocator.destroy(live);
+    live.* = .{};
+    const huge = submit(77, false, 2, std.math.maxInt(u32));
+    var stream: std.Io.Reader = .fixed(&huge);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try std.testing.expectError(error.TooLong, live.receive(&stream, &out.writer));
+
+    var valid: [wire.basic_len + 3]u8 = undefined;
+    valid[0..wire.basic_len].* = submit(88, false, 2, 3);
+    @memcpy(valid[wire.basic_len..], "abc");
+    var ok_stream: std.Io.Reader = .fixed(&valid);
+    try std.testing.expect(try live.receive(&ok_stream, &out.writer));
+    try std.testing.expectError(
+        error.BadValue,
+        live.restoreProgress(.{ .seqnum = 88, .moved = 4, .stage = 0, .done = false }),
+    );
 }

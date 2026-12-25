@@ -12,29 +12,56 @@ pub fn claims(bytes: []const u8) bool {
     return bytes.len >= 2 and bytes[0] == 'P' and (bytes[1] == '6' or bytes[1] == '3');
 }
 
-pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) decoded.DecodeError!Image {
+const Header = struct {
+    width: u32,
+    height: u32,
+    maxval: u32,
+    binary: bool,
+    start: usize,
+    raster: usize,
+};
+
+fn parseHeader(bytes: []const u8) decoded.DecodeError!Header {
     if (!claims(bytes)) return error.BadHeader;
     var cursor = Cursor{ .bytes = bytes, .at = 2 };
     const width = try cursor.number();
     const height = try cursor.number();
     const maxval = try cursor.number();
-    if (maxval == 0) return error.BadHeader;
+    if (width == 0 or height == 0 or maxval == 0) return error.BadHeader;
     if (maxval > 255) return error.Unsupported;
-    var image = try Image.alloc(allocator, width, height);
-    errdefer image.deinit(allocator);
-    if (bytes[1] == '6') {
-        // Exactly one whitespace byte separates maxval from the raster.
+    const pixels = @as(u64, width) * height;
+    if (pixels > decoded.max_pixels) return error.TooLarge;
+    const raster: usize = @intCast(pixels * Image.bytes_per_pixel);
+    const binary = bytes[1] == '6';
+    if (binary) {
+        if (cursor.at >= bytes.len) return error.Truncated;
+        if (!std.ascii.isWhitespace(bytes[cursor.at])) return error.BadHeader;
         cursor.at += 1;
-        const raster = @as(usize, width) * height * 3;
-        if (cursor.at > bytes.len or bytes.len - cursor.at < raster) return error.Truncated;
-        const samples = bytes[cursor.at..][0..raster];
-        // The raster is R, G, B per pixel, the image's own byte order.
+    }
+    if (bytes.len - cursor.at < raster) return error.Truncated;
+    return .{
+        .width = width,
+        .height = height,
+        .maxval = maxval,
+        .binary = binary,
+        .start = cursor.at,
+        .raster = raster,
+    };
+}
+
+pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) decoded.DecodeError!Image {
+    const hdr = try parseHeader(bytes);
+    var image = try Image.alloc(allocator, hdr.width, hdr.height);
+    errdefer image.deinit(allocator);
+    if (hdr.binary) {
+        const samples = bytes[hdr.start..][0..hdr.raster];
         for (image.pixels, samples) |*byte, sample| {
-            byte.* = scale(sample, maxval);
+            byte.* = scale(sample, hdr.maxval);
         }
     } else {
+        var cursor = Cursor{ .bytes = bytes, .at = hdr.start };
         for (image.pixels) |*byte| {
-            byte.* = try cursor.sample(maxval);
+            byte.* = try cursor.sample(hdr.maxval);
         }
     }
     return image;
@@ -114,4 +141,8 @@ test "bad, truncated, unsupported and oversized files are refused" {
     try std.testing.expectError(error.BadHeader, ppm.decode(std.testing.allocator, "P6 0 1 255\n"));
     try std.testing.expectError(error.Truncated, ppm.decode(std.testing.allocator, "P3 1 1 255 7 7"));
     try std.testing.expectError(error.TooLarge, ppm.decode(std.testing.allocator, "P6 5000 5000 255\n"));
+    try std.testing.expectError(error.BadHeader, ppm.decode(std.testing.allocator, "P6 1 1 255Xabc"));
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    try std.testing.expectError(error.Truncated, ppm.decode(failing.allocator(), "P6 4096 4096 255\n"));
+    try std.testing.expectError(error.Truncated, ppm.decode(failing.allocator(), "P3 4096 4096 255\n0"));
 }

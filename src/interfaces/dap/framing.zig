@@ -17,6 +17,7 @@ pub const Decoder = struct {
         self.used += 1;
         const header = self.header[0..self.used];
         if (!std.mem.endsWith(u8, header, "\r\n\r\n")) return null;
+        errdefer self.used = 0;
         const size = try parseHeaderLength(header[0 .. header.len - 4]);
         self.used = 0;
         self.length = size;
@@ -36,6 +37,7 @@ pub const Decoder = struct {
         var lines = std.mem.splitSequence(u8, header_block, "\r\n");
         var length: ?usize = null;
         while (lines.next()) |line| {
+            if (std.mem.indexOfAny(u8, line, "\r\n") != null) return error.BadHeader;
             const colon = std.mem.indexOfScalar(u8, line, ':') orelse return error.BadHeader;
             if (!std.ascii.eqlIgnoreCase(line[0..colon], "Content-Length")) continue;
             if (length != null) return error.DuplicateLength;
@@ -81,6 +83,8 @@ test "missing duplicate zero oversized and malformed lengths are rejected" {
         .{ "Content-Length: 0\r\n\r\n", error.BadLength },
         .{ "Content-Length: 65537\r\n\r\n", error.BadLength },
         .{ "Content-Length: -1\r\n\r\n", error.BadLength },
+        .{ "X: 1\nContent-Length: 2\r\n\r\n", error.BadHeader },
+        .{ "Content-Length: 2\r\r\n\r\n", error.BadHeader },
     };
     inline for (cases) |case| {
         var decoder: Decoder = .{};
