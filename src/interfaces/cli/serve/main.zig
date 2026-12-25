@@ -9,6 +9,7 @@ const builtin = @import("builtin");
 const std = @import("std");
 
 const artifact_service = @import("ra8_rpc").artifacts.service;
+const auth_policy = @import("ra8_rpc").auth_policy;
 const auth_resolve = @import("auth_resolve.zig");
 const bindings = @import("bindings.zig");
 const card_setup = @import("../card/setup.zig");
@@ -51,6 +52,7 @@ const Asked = struct {
     allow_legacy_query_token: bool = false,
     auth_token: ?[]const u8 = null,
     auth_token_file: ?[]const u8 = null,
+    auth_policy: ?*const auth_policy.PolicyFile = null,
     security: flag_parser.SecurityOpts = .{},
     allow_hosts_buf: [flag_parser.max_allow_hosts][]const u8 = undefined,
     allow_host_count: usize = 0,
@@ -69,6 +71,9 @@ const Asked = struct {
 
     pub fn allowHosts(self: *const Asked) []const []const u8 {
         return self.allow_hosts_buf[0..self.allow_host_count];
+    }
+    fn usesService(self: Asked) bool {
+        return !self.discover and self.reopen == null;
     }
 };
 
@@ -143,9 +148,7 @@ pub fn parseWithCatalog(argv: []const []const u8, machines: []const *const machi
 }
 
 fn coresAllowed(asked: Asked) bool {
-    if (asked.cpu1 == null) return true;
-    const m = asked.machine orelse return true;
-    return m.hasSecond();
+    return asked.cpu1 == null or (asked.machine orelse return true).hasSecond();
 }
 
 /// Whether the options make sense together.
@@ -185,6 +188,7 @@ fn parseAndResolveAuth(
         .needs_auth = needs_auth,
     }) orelse return null;
     asked.auth_token = auth_out.token;
+    asked.auth_policy = if (auth_out.policy) |*pf| pf else null;
     return asked;
 }
 
@@ -198,7 +202,7 @@ pub fn run(
     var resolved_auth: auth_resolve.ResolvedAuth = .{};
     defer resolved_auth.deinit();
     const asked = parseAndResolveAuth(allocator, io, env, argv, &resolved_auth) orelse return 2;
-    if (usesService(asked)) {
+    if (asked.usesService()) {
         return service_run.run(allocator, io, env, asked, historyOptions(asked), attachRuntime);
     }
     var bridges = std.heap.ArenaAllocator.init(allocator);
@@ -294,10 +298,6 @@ fn openWorkbench(
     return true;
 }
 
-fn usesService(asked: Asked) bool {
-    return !asked.discover and asked.reopen == null;
-}
-
 fn attachRuntime(
     setup: *served_setup.Served,
     asked: Asked,
@@ -356,13 +356,9 @@ fn attachDevices(setup: *served_setup.Served, asked: Asked, allocator: std.mem.A
 }
 
 fn restrictStateFiles(setup: *served_setup.Served, asked: Asked) void {
-    switch (asked.where) {
-        .listen => |spec| if (!listen.allowsState(spec, asked.allow_state_files)) {
-            setup.context.state = null;
-            std.debug.print("serve: snapshot/restore disabled on non-loopback; pass --allow-state-files\n", .{});
-        },
-        .stdio => {},
-    }
+    if (asked.where != .listen or listen.allowsState(asked.where.listen, asked.allow_state_files)) return;
+    setup.context.state = null;
+    std.debug.print("serve: snapshot/restore disabled on non-loopback; pass --allow-state-files\n", .{});
 }
 
 fn historyOptions(asked: Asked) ?served_setup.HistoryOpts {
@@ -385,6 +381,7 @@ fn answer(io: std.Io, asked: Asked, setup: *served_setup.Served, svc: ?*artifact
     const buffers: loop.Buffers = .{ .rx = setup.rx, .tx = setup.tx, .listener = l };
     const opts: listen.ServeOptions = .{
         .auth_token = asked.auth_token,
+        .auth_policy = asked.auth_policy,
         .allow_hosts = asked.allowHosts(),
         .allow_legacy_query_token = asked.allow_legacy_query_token,
         .read_only = asked.read_only,
@@ -763,6 +760,8 @@ test "non-loopback --listen accepts --auth-policy and rejects combining with --t
         &resolved,
     ).?;
     try std.testing.expect(resolved.policy != null);
-    try std.testing.expectEqual(@as(usize, 1), resolved.policy.?.count);
+    try std.testing.expect(asked.auth_policy != null);
+    try std.testing.expectEqual(@as(usize, 1), asked.auth_policy.?.count);
+    try listen.requireAuthOpts(asked.where.listen, .{ .auth_policy = asked.auth_policy });
     try std.testing.expectEqualStrings(policy_path, asked.security.auth_policy.?);
 }

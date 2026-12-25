@@ -3,10 +3,12 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
+const auth_policy_mod = @import("ra8_rpc").auth_policy;
 const auth_rate = @import("auth_rate.zig");
 const Connection = @import("ra8_rpc").ws_transport.Connection;
 const loop = @import("loop.zig");
 const observer_ctx = @import("observer_ctx.zig");
+const proto = @import("ra8_rpc").session.rpc;
 const rpc = @import("ra8_rpc_wire");
 const served = @import("ra8_rpc").session.server;
 const sock_ready = @import("ra8_host").sock.ready;
@@ -28,6 +30,7 @@ const idle_sleep_ms: u32 = 10;
 
 pub const Options = struct {
     auth_token: ?[]const u8 = null,
+    auth_policy: ?*const auth_policy_mod.PolicyFile = null,
     allow_hosts: []const []const u8 = &.{},
     allow_legacy_query_token: bool = false,
     read_only: bool = false,
@@ -78,6 +81,7 @@ const MuxState = struct {
     active: *served.Context,
     buffers: loop.Buffers,
     auth_token: ?[]const u8,
+    auth_policy: ?*const auth_policy_mod.PolicyFile = null,
     policy: ws_handshake.Policy = .{},
     read_only: bool = false,
     handshake_deadline_ns: i96 = default_handshake_deadline_ns,
@@ -86,23 +90,11 @@ const MuxState = struct {
     auth_limiter: auth_rate.Limiter = .{},
     peers: [max_peers]Peer = @splat(.{}),
 
-    fn hasController(self: *const MuxState) bool {
-        return self.controllerIndex() != null;
-    }
-
     fn controllerIndex(self: *const MuxState) ?usize {
         for (self.peers, 0..) |peer, i| {
             if (peer.active and peer.phase == .ready and peer.is_controller) return i;
         }
         return null;
-    }
-
-    fn activeCount(self: *const MuxState) usize {
-        var count: usize = 0;
-        for (self.peers) |peer| {
-            if (peer.active) count += 1;
-        }
-        return count;
     }
 
     fn fanoutTransport(self: *MuxState) rpc.Transport {
@@ -127,6 +119,7 @@ const MuxState = struct {
         const was_ctrl = peer.phase == .ready and peer.is_controller;
         if (was_ctrl) {
             self.active.session_change_pending = false;
+            observer_ctx.applyControllerPrincipal(self.active, null);
             if (self.active.custodian) |bridge| bridge.noteControllerDisconnected();
         }
         if (peer.phase == .ready) peer.host.deinit();
@@ -175,6 +168,7 @@ const MuxState = struct {
             .last_ping_ns = now,
         };
         peer.conn.expected_token = self.auth_token;
+        peer.conn.auth_policy = self.auth_policy;
         peer.conn.policy = self.policy;
         peer.conn.tickets = &self.tickets;
     }
@@ -208,13 +202,14 @@ const MuxState = struct {
 
     fn initControllerPeer(self: *MuxState, peer: *Peer) void {
         peer.is_controller = true;
-        self.active.read_only = false;
+        self.active.read_only = self.read_only;
+        observer_ctx.applyControllerPrincipal(self.active, peer.conn.authenticated_principal);
         peer.host = served.Host.init(self.fanoutTransport(), self.buffers.rx, self.active);
     }
 
     fn initObserverPeer(self: *MuxState, peer: *Peer) void {
         peer.is_controller = false;
-        peer.ctx = observer_ctx.clone(self.active);
+        peer.ctx = observer_ctx.cloneWithPrincipal(self.active, peer.conn.authenticated_principal);
         peer.host = served.Host.init(peer.conn.transport(), &peer.obs_rx, &peer.ctx);
     }
 
@@ -276,7 +271,7 @@ const MuxState = struct {
             self.dropPeer(idx);
             return true;
         }
-        if (can_control and !self.hasController()) {
+        if (can_control and self.controllerIndex() == null) {
             self.initControllerPeer(peer);
         } else {
             self.initObserverPeer(peer);
@@ -376,10 +371,8 @@ pub fn serve(
         .active = active,
         .buffers = buffers,
         .auth_token = opts.auth_token,
-        .policy = .{
-            .allow_hosts = opts.allow_hosts,
-            .allow_legacy_query_token = opts.allow_legacy_query_token,
-        },
+        .auth_policy = opts.auth_policy,
+        .policy = .{ .allow_hosts = opts.allow_hosts, .allow_legacy_query_token = opts.allow_legacy_query_token },
         .read_only = opts.read_only,
         .handshake_deadline_ns = opts.handshake_deadline_ns,
         .is_unix = is_unix,
@@ -433,8 +426,8 @@ test "mux kills first-peer-wins and prevents 16 stalled sockets from blocking hu
         try std.testing.expect((try sock_ready.wait(io, listener.socket.handle, 1000)).any());
         state.attachStreamAt(try listener.accept(io), t0);
     }
-    try std.testing.expect(!state.hasController());
-    try std.testing.expectEqual(@as(usize, observer_slots), state.activeCount());
+    try std.testing.expect(state.controllerIndex() == null);
+    try std.testing.expectEqual(@as(usize, observer_slots), activePeerCount(state));
 
     // 17th connection (human_workbench) lands in reserved human slot and becomes controller!
     var human = try Connection.tcp(io, listener.socket.address);
@@ -448,7 +441,7 @@ test "mux kills first-peer-wins and prevents 16 stalled sockets from blocking hu
         "Authorization: Bearer human-secret\r\n\r\n";
     try sock_ready.sendAll(io, human.stream.socket.handle, upgrade, 1000);
     try std.testing.expect(state.pollAllAt(t0 + std.time.ns_per_s));
-    try std.testing.expect(state.hasController());
+    try std.testing.expect(state.controllerIndex() != null);
 
     var reply: [256]u8 = undefined;
     try std.testing.expect((try sock_ready.wait(io, human.stream.socket.handle, 1000)).any());
@@ -458,8 +451,8 @@ test "mux kills first-peer-wins and prevents 16 stalled sockets from blocking hu
 
     // After 5s handshake deadline, all 16 stalled unauthenticated sockets drop; human stays alive.
     _ = state.pollAllAt(t0 + default_handshake_deadline_ns);
-    try std.testing.expect(state.hasController());
-    try std.testing.expectEqual(@as(usize, 1), state.activeCount());
+    try std.testing.expect(state.controllerIndex() != null);
+    try std.testing.expectEqual(@as(usize, 1), activePeerCount(state));
 }
 
 test "mux enforces per-IP auth failure backoff returning 429 after 10 bad tokens" {
@@ -550,7 +543,7 @@ test "mux demotes ?role=observer to attenuation and blocks observer-ticket escal
     );
     try sock_ready.sendAll(io, obs_client.stream.socket.handle, obs_req, 1000);
     try std.testing.expect(state.pollAllAt(t0));
-    try std.testing.expect(!state.hasController());
+    try std.testing.expect(state.controllerIndex() == null);
 
     // Subsequent controller-credentialed peer claims controller cleanly.
     var ctrl_client = try Connection.tcp(io, listener.socket.address);
@@ -563,5 +556,106 @@ test "mux demotes ?role=observer to attenuation and blocks observer-ticket escal
         "Authorization: Bearer ctrl-tok\r\n\r\n";
     try sock_ready.sendAll(io, ctrl_client.stream.socket.handle, ctrl_req, 1000);
     try std.testing.expect(state.pollAllAt(t0));
-    try std.testing.expect(state.hasController());
+    try std.testing.expect(state.controllerIndex() != null);
+}
+
+fn activePeerCount(state: *const MuxState) usize {
+    var count: usize = 0;
+    for (state.peers) |peer| {
+        if (peer.active) count += 1;
+    }
+    return count;
+}
+
+test "mux with --auth-policy rejects missing/bad tokens with 401 and enforces matched Principal caps E2E" {
+    const io = std.testing.io;
+    const policy_json =
+        "{\"tokens\":[{\"id\":\"a1\"," ++
+        "\"token_sha256\":\"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"," ++
+        "\"principal\":\"analyst-1\",\"kind\":\"mcp_analyst\"}]}";
+    const pf = try auth_policy_mod.PolicyFile.parseJson(std.testing.allocator, policy_json);
+
+    var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+
+    var rx_buf: [4096]u8 = undefined;
+    var tx_buf: [4096]u8 = undefined;
+    var active: served.Context = .{ .scratch = &.{}, .gpa = std.testing.allocator };
+    const state = try std.testing.allocator.create(MuxState);
+    defer {
+        state.closeAll();
+        std.testing.allocator.destroy(state);
+    }
+    state.* = .{
+        .allocator = std.testing.allocator,
+        .io = io,
+        .active = &active,
+        .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
+        .auth_token = null,
+        .auth_policy = &pf,
+        .is_unix = false,
+    };
+
+    // 1. Missing token -> 401 Unauthorized, peer dropped
+    var c_no = try listener.socket.address.connect(io, .{ .mode = .stream });
+    defer c_no.close(io);
+    const no_auth =
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Sec-WebSocket-Version: 13\r\n\r\n";
+    try sock_ready.sendAll(io, c_no.socket.handle, no_auth, 1000);
+    try state.acceptAvailable(.{ .tcp = &listener });
+    _ = state.pollAll();
+    var resp_buf: [512]u8 = undefined;
+    try std.testing.expect((try sock_ready.wait(io, c_no.socket.handle, 1000)).any());
+    var v1 = [_][]u8{&resp_buf};
+    const r1 = try c_no.readWithControl(io, &v1, &.{});
+    try std.testing.expect(std.mem.startsWith(u8, resp_buf[0..r1.data_len], "HTTP/1.1 401"));
+    try std.testing.expectEqual(@as(usize, 0), activePeerCount(state));
+
+    // 2. Wrong token -> 401 Unauthorized, peer dropped
+    var c_bad = try listener.socket.address.connect(io, .{ .mode = .stream });
+    defer c_bad.close(io);
+    const bad_auth =
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Sec-WebSocket-Version: 13\r\nAuthorization: Bearer nope\r\n\r\n";
+    try sock_ready.sendAll(io, c_bad.socket.handle, bad_auth, 1000);
+    try state.acceptAvailable(.{ .tcp = &listener });
+    _ = state.pollAll();
+    try std.testing.expect((try sock_ready.wait(io, c_bad.socket.handle, 1000)).any());
+    var v2 = [_][]u8{&resp_buf};
+    const r2 = try c_bad.readWithControl(io, &v2, &.{});
+    try std.testing.expect(std.mem.startsWith(u8, resp_buf[0..r2.data_len], "HTTP/1.1 401"));
+    try std.testing.expectEqual(@as(usize, 0), activePeerCount(state));
+
+    // 3. Valid policy token ("hello") -> 101 + Context.principal populated & enforced by capability_guard
+    var c_ok = try listener.socket.address.connect(io, .{ .mode = .stream });
+    defer c_ok.close(io);
+    const ok_auth =
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Sec-WebSocket-Version: 13\r\nAuthorization: Bearer hello\r\n\r\n";
+    try sock_ready.sendAll(io, c_ok.socket.handle, ok_auth, 1000);
+    try state.acceptAvailable(.{ .tcp = &listener });
+    _ = state.pollAll();
+    try std.testing.expect((try sock_ready.wait(io, c_ok.socket.handle, 1000)).any());
+    var v3 = [_][]u8{&resp_buf};
+    const r3 = try c_ok.readWithControl(io, &v3, &.{});
+    try std.testing.expect(std.mem.startsWith(u8, resp_buf[0..r3.data_len], "HTTP/1.1 101"));
+    try std.testing.expectEqualStrings("analyst-1", active.principal.id);
+
+    // capability_guard denies write_register & shell.open for mcp_analyst, allows read_register through guard
+    inline for (served.routes) |entry| {
+        if (entry[0] == @backingInt(proto.Method.write_register)) {
+            const out = entry[1](&active, .{ .core = .cpu0, .register = .r0, .value = 1 });
+            try std.testing.expectEqual(proto.app_codes.err_forbidden, @backingInt(out.err));
+        } else if (entry[0] == 0x01b0) {
+            const out = entry[1](&active, .{ .cwd = "", .cols = 80, .rows = 24 });
+            try std.testing.expectEqual(proto.app_codes.err_forbidden, @backingInt(out.err));
+        } else if (entry[0] == @backingInt(proto.Method.read_register)) {
+            const out = entry[1](&active, .{ .core = .cpu0, .register = .r0 });
+            try std.testing.expect(@backingInt(out.err) != proto.app_codes.err_forbidden);
+        }
+    }
 }

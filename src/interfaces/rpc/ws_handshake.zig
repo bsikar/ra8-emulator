@@ -345,6 +345,19 @@ pub fn formatTicketResponse(ticket: []const u8, out: []u8) Error![]const u8 {
     ) catch return error.BufferTooSmall;
 }
 
+/// True while `available` is a strict prefix of a special HTTP route line.
+pub fn isPartialHttpPrefix(available: []const u8) bool {
+    const prefixes = [_][]const u8{
+        "GET ",
+        "GET /.well-known/oauth-protected-resource ",
+        "POST /auth/ws-ticket",
+    };
+    for (prefixes) |prefix| {
+        if (available.len < prefix.len and std.mem.startsWith(u8, prefix, available)) return true;
+    }
+    return false;
+}
+
 const ws_handshake = @This();
 
 test "ws_handshake auto-detection detects HTTP GET vs raw TCP RPC" {

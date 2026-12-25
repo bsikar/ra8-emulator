@@ -6,6 +6,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
+const auth_policy = @import("ra8_rpc").auth_policy;
 const Connection = @import("ra8_rpc").ws_transport.Connection;
 const loop = @import("loop.zig");
 const mux = @import("mux.zig");
@@ -20,6 +21,7 @@ const accept_wait_ms = 20;
 
 pub const ServeOptions = struct {
     auth_token: ?[]const u8 = null,
+    auth_policy: ?*const auth_policy.PolicyFile = null,
     allow_hosts: []const []const u8 = &.{},
     allow_legacy_query_token: bool = false,
     read_only: bool = false,
@@ -83,6 +85,12 @@ pub fn requireAuth(spec: Spec, auth_token: ?[]const u8) error{AuthTokenRequired}
     }
 }
 
+/// Fail closed on non-loopback TCP unless either bearer token or `--auth-policy` is configured.
+pub fn requireAuthOpts(spec: Spec, opts: ServeOptions) error{AuthTokenRequired}!void {
+    if (opts.auth_policy != null) return;
+    return requireAuth(spec, opts.auth_token);
+}
+
 /// Bind `spec` and answer multiplexed clients until a stop signal.
 pub fn serve(
     io: std.Io,
@@ -102,7 +110,7 @@ pub fn serveMultiplexed(
     buffers: loop.Buffers,
     opts: ServeOptions,
 ) !void {
-    try requireAuth(spec, opts.auth_token);
+    try requireAuthOpts(spec, opts);
     var server = try bindServer(io, spec);
     defer server.deinit(io);
     catchStops();
@@ -123,6 +131,7 @@ pub fn serveMultiplexed(
         buffers,
         .{
             .auth_token = opts.auth_token,
+            .auth_policy = opts.auth_policy,
             .allow_hosts = opts.allow_hosts,
             .allow_legacy_query_token = opts.allow_legacy_query_token,
             .read_only = opts.read_only,
@@ -158,7 +167,7 @@ fn serveWith(
     service: ?*Service,
     opts: ServeOptions,
 ) !void {
-    try requireAuth(spec, opts.auth_token);
+    try requireAuthOpts(spec, opts);
     var server = try bindServer(io, spec);
     defer server.deinit(io);
     catchStops();
@@ -237,6 +246,7 @@ fn answerClient(
 ) void {
     var connection = if (spec == .unix) Connection.fromUnix(io, client) else Connection.init(io, client);
     connection.expected_token = opts.auth_token;
+    connection.auth_policy = opts.auth_policy;
     connection.policy = .{
         .allow_hosts = opts.allow_hosts,
         .allow_legacy_query_token = opts.allow_legacy_query_token,
@@ -250,4 +260,11 @@ fn answerClient(
     done catch |err| {
         std.debug.print("serve: client dropped: {s}\n", .{@errorName(err)});
     };
+}
+
+test "requireAuthOpts accepts non-loopback --listen when auth_policy is configured" {
+    const spec = try Spec.parse("tcp:0.0.0.0:7000");
+    try std.testing.expectError(error.AuthTokenRequired, requireAuthOpts(spec, .{}));
+    const pf: auth_policy.PolicyFile = .{ .count = 1 };
+    try requireAuthOpts(spec, .{ .auth_policy = &pf });
 }
