@@ -198,7 +198,7 @@ pub const Pscu = struct {
         if (address < win_base or address - win_base >= win_size) return;
         if (self.protection) |guard| {
             if (!guard.allows(sysc.prc.security)) {
-                self.ignored_protected +%= 1;
+                self.ignored_protected +|= 1;
                 return;
             }
         }
@@ -248,6 +248,7 @@ fn sanitizeWord(aligned: u32, raw: u32) u32 {
 
 fn maskWidth(value: u32, width: u3) u32 {
     return switch (width) {
+        0 => 0,
         1 => value & 0xFF,
         2 => value & 0xFFFF,
         else => value,
@@ -257,6 +258,7 @@ fn maskWidth(value: u32, width: u3) u32 {
 fn mergeSubword(current: u32, byte_off: u32, width: u3, value: u32) u32 {
     const shift: u5 = @intCast(byte_off * 8);
     const width_mask: u32 = switch (width) {
+        0 => return current,
         1 => 0xFF,
         2 => 0xFFFF,
         else => return value,
@@ -325,4 +327,68 @@ test "PSCU splits all 8 IDAU regions when unlocked via PRCR.PRC4" {
     try std.testing.expectEqual(@as(?u8, 0x0F), cb.answer(0x2000_1FFF).region);
     try std.testing.expectEqual(@as(?u8, 0x0E), cb.answer(0x2000_2000).region);
     try std.testing.expectEqual(@as(?u8, 0x0D), cb.answer(0x2000_4000).region);
+}
+
+test "PSCU preserves reserved-1 bits on PSARB..PSARE and MSSAR across subword writes" {
+    var unit = pscu.Pscu.init(null);
+    unit.write(pscu.win_base + pscu.ofs.psarb, 4, 0);
+    try std.testing.expectEqual(~@as(u32, 0x804C_0010), unit.read(pscu.win_base + pscu.ofs.psarb, 4));
+
+    // Narrow byte write to byte 0 sets bit 4 back to 1 while leaving upper bytes intact.
+    unit.write(pscu.win_base + pscu.ofs.psarb, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, 0xFF), unit.read(pscu.win_base + pscu.ofs.psarb, 1));
+    try std.testing.expectEqual(~@as(u32, 0x804C_0000), unit.read(pscu.win_base + pscu.ofs.psarb, 4));
+
+    unit.write(pscu.win_base + pscu.ofs.psarc, 4, 0);
+    unit.write(pscu.win_base + pscu.ofs.psard, 4, 0);
+    unit.write(pscu.win_base + pscu.ofs.psare, 4, 0);
+    unit.write(pscu.win_base + pscu.ofs.mssar, 4, 0);
+    try std.testing.expectEqual(~@as(u32, 0x1810_2003), unit.read(pscu.win_base + pscu.ofs.psarc, 4));
+    try std.testing.expectEqual(~@as(u32, 0x1C51_780C), unit.read(pscu.win_base + pscu.ofs.psard, 4));
+    try std.testing.expectEqual(~@as(u32, 0xFC00_0007), unit.read(pscu.win_base + pscu.ofs.psare, 4));
+    try std.testing.expectEqual(~@as(u32, 0x0000_0003), unit.read(pscu.win_base + pscu.ofs.mssar, 4));
+}
+
+test "PSCU zero-width accesses and out-of-window addresses do not mutate or leak state" {
+    var unit = pscu.Pscu.init(null);
+    unit.write(pscu.win_base + pscu.ofs.cfsamonb, 0, 0);
+    try std.testing.expectEqual(pscu.reset_val.cfsamonb, unit.cfsamonb);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(pscu.win_base + pscu.ofs.cfsamonb, 0));
+
+    // Out-of-window addresses return 0 and do not increment ignored_protected.
+    try std.testing.expectEqual(@as(u32, 0), unit.read(pscu.win_base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(pscu.win_base + pscu.win_size, 4));
+    unit.write(pscu.win_base + pscu.win_size, 4, 0);
+    try std.testing.expectEqual(@as(u32, 0), unit.ignored_protected);
+}
+
+test "PSCU saturates ignored_protected counter and exposes working block thunks" {
+    var guard = test_sysc.Sysc.init();
+    var unit = pscu.Pscu.init(&guard);
+    unit.ignored_protected = std.math.maxInt(u32);
+    const blk = unit.block();
+
+    blk.writeFn(blk.context, pscu.win_base + pscu.ofs.cfsamona, 4, 0);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.ignored_protected);
+    try std.testing.expectEqual(pscu.reset_val.cfsamona, blk.readFn(blk.context, pscu.win_base + pscu.ofs.cfsamona, 4));
+}
+
+test "PSCU IDAU handles all-NS zero boundaries and nsc_end <= sec_end cleanly" {
+    var unit = pscu.Pscu.init(null);
+    // All flash and SRAM set to Non-secure (sec=0, nsc=0).
+    unit.write(pscu.win_base + pscu.ofs.cfsamonb, 4, 0);
+    unit.write(pscu.win_base + pscu.ofs.cfsamona, 4, 0);
+    unit.write(pscu.win_base + pscu.ofs.dfsamon, 4, 0);
+    unit.write(pscu.win_base + pscu.ofs.ssamonb, 4, 0);
+    unit.write(pscu.win_base + pscu.ofs.ssamona, 4, 0);
+
+    try std.testing.expectEqual(chip_root.periph.sau.attribution.State.non_secure, unit.idauAt(0).state);
+    try std.testing.expectEqual(chip_root.periph.sau.attribution.State.non_secure, unit.idauAt(0x0800_0000).state);
+    try std.testing.expectEqual(chip_root.periph.sau.attribution.State.non_secure, unit.idauAt(0x2000_0000).state);
+
+    // When sec_end >= nsc_end, there is no NSC band: addresses go directly from Secure to NS.
+    unit.write(pscu.win_base + pscu.ofs.ssamonb, 4, 16 << 10);
+    unit.write(pscu.win_base + pscu.ofs.ssamona, 4, 1 << 13); // 8 KB < 16 KB
+    try std.testing.expectEqual(chip_root.periph.sau.attribution.State.secure, unit.idauAt(0x2000_3FFF).state);
+    try std.testing.expectEqual(chip_root.periph.sau.attribution.State.non_secure, unit.idauAt(0x2000_4000).state);
 }
