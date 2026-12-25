@@ -18,6 +18,7 @@ pub const pipe_pair = @import("pipe_pair.zig");
 pub const profiles = @import("profiles.zig");
 pub const project = @import("project/root.zig");
 pub const read = @import("read.zig");
+pub const secret_file = @import("secret_file.zig");
 pub const session_files = @import("session_files.zig");
 pub const shell = @import("shell/root.zig");
 pub const sock = @import("sock/sock.zig");
@@ -162,6 +163,7 @@ test {
     _ = profiles;
     _ = project;
     _ = read;
+    _ = secret_file;
     _ = session_files;
     _ = shell;
     _ = sock;

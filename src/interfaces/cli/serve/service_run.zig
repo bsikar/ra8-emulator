@@ -44,8 +44,8 @@ pub fn run(
     defer workbench.close();
     var inventory: targets.Inventory = .{};
     defer inventory.close();
-    const default_machine = if (asked.elf == null) &machine.catalog.ra8d2 else &machine.catalog.ra8p1;
-    const chosen_machine = asked.machine orelse default_machine;
+    const fallback_m = if (asked.elf == null) &machine.catalog.ra8d2 else &machine.catalog.ra8p1;
+    const chosen_machine = asked.machine orelse fallback_m;
     var slot: rpc.session_slot.Slot = undefined;
     try slot.init(allocator, io, .{
         .startup = .{ .machine = chosen_machine, .card = asked.sdhi },
@@ -81,13 +81,24 @@ pub fn run(
     var custodian_bridge = openCustodianBridge(&inventory, asked.targets != null, io, env);
     if (custodian_bridge) |*bridge| slot.context.custodian = bridge;
     if (asked.elf) |path| try loadInitialElf(allocator, io, &slot, path);
-    const buffers: loop.Buffers = .{ .rx = slot.rx, .tx = slot.tx };
-    switch (asked.where) {
-        .stdio => try loop.answerStdio(io, &slot.context, buffers),
-        .listen => |spec| try listen.serveMultiplexed(allocator, io, spec, &slot.context, buffers, asked.auth_token),
-    }
+    slot.context.read_only = asked.read_only;
+    try serveEndpoint(allocator, io, asked, &slot);
     if (slot.active) |source| try source.flushHistory();
     return 0;
+}
+
+fn serveEndpoint(allocator: std.mem.Allocator, io: std.Io, asked: anytype, slot: *rpc.session_slot.Slot) !void {
+    const buffers: loop.Buffers = .{ .rx = slot.rx, .tx = slot.tx };
+    const opts: listen.ServeOptions = .{
+        .auth_token = asked.auth_token,
+        .allow_hosts = asked.allowHosts(),
+        .allow_legacy_query_token = asked.allow_legacy_query_token,
+        .read_only = asked.read_only,
+    };
+    switch (asked.where) {
+        .stdio => try loop.answerStdio(io, &slot.context, buffers),
+        .listen => |spec| try listen.serveMultiplexed(allocator, io, spec, &slot.context, buffers, opts),
+    }
 }
 
 fn allowsState(asked: anytype) bool {
