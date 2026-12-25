@@ -1,5 +1,6 @@
 //! The NPU model's path for a stream that is not the stand-in: read it from
 //! QBASE, hand it to the Vela runner, and latch what happened in STATUS.
+const builtin = @import("builtin");
 const std = @import("std");
 
 const Guest = @import("../../../core/cpu/memory/guest/guest.zig").Guest;
@@ -64,10 +65,23 @@ fn fault(unit: *npu.Npu, bit: u32, counter: *u32) void {
     unit.due_irq = true;
 }
 
-/// Read `into.len * 4` bytes at `base` in chunks, or null if memory refused them.
+const stack_words: usize = 1024;
+const stream_read_chunk: usize = 4096;
+
+/// Read `into.len * 4` bytes at `base` in bulk chunks, or null if memory refused them.
 fn readStream(memory: Guest, base: u32, into: []u32) ?void {
-    var raw: [vela.dma.chunk]u8 = undefined;
     const total_bytes = into.len * 4;
+    if (comptime builtin.cpu.arch.endian() == .little) {
+        const dst_bytes = std.mem.sliceAsBytes(into);
+        var offset: usize = 0;
+        while (offset < total_bytes) {
+            const step = @min(total_bytes - offset, stream_read_chunk);
+            memory.read(base + @as(u32, @intCast(offset)), dst_bytes[offset..][0..step]) catch return null;
+            offset += step;
+        }
+        return;
+    }
+    var raw: [stream_read_chunk]u8 = undefined;
     var offset: usize = 0;
     while (offset < total_bytes) {
         const step = @min(total_bytes - offset, raw.len);
@@ -80,20 +94,9 @@ fn readStream(memory: Guest, base: u32, into: []u32) ?void {
     }
 }
 
-/// Run the stream at QBASE as a Vela program.
-pub fn kick(unit: *npu.Npu, memory: Guest) void {
+fn executeStream(unit: *npu.Npu, memory: Guest, base: u32, words: []u32) void {
     const counters = &unit.vela;
-    const base = reg64(unit, npu.off.qbase);
-    const size = unit.reg[npu.off.qsize / 4];
-    const count = size / 4;
-    const max_end: u64 = @as(u64, std.math.maxInt(u32)) + 1;
-    if (count == 0 or count > max_words or base > std.math.maxInt(u32) or size > max_end - base) {
-        return fault(unit, npu.field.status_parse, &counters.malformed);
-    }
-    const words = std.heap.page_allocator.alloc(u32, count) catch
-        return fault(unit, npu.field.status_parse, &counters.malformed);
-    defer std.heap.page_allocator.free(words);
-    readStream(memory, @intCast(base), words) orelse
+    readStream(memory, base, words) orelse
         return fault(unit, npu.field.status_bus_error, &counters.refused);
     const bases = regions(unit);
     const result = vela.run.run(memory, &bases, words) catch |why| return switch (why) {
@@ -112,6 +115,26 @@ pub fn kick(unit: *npu.Npu, memory: Guest) void {
     unit.npu_active_cycles += result.active_cycles;
     unit.npu_stall_cycles += result.stall_cycles;
     unit.due_irq = true;
+}
+
+/// Run the stream at QBASE as a Vela program.
+pub fn kick(unit: *npu.Npu, memory: Guest) void {
+    const counters = &unit.vela;
+    const base = reg64(unit, npu.off.qbase);
+    const size = unit.reg[npu.off.qsize / 4];
+    const count = size / 4;
+    const max_end: u64 = @as(u64, std.math.maxInt(u32)) + 1;
+    if (count == 0 or count > max_words or base > std.math.maxInt(u32) or size > max_end - base) {
+        return fault(unit, npu.field.status_parse, &counters.malformed);
+    }
+    if (count <= stack_words) {
+        var stack_buf: [stack_words]u32 = undefined;
+        return executeStream(unit, memory, @intCast(base), stack_buf[0..count]);
+    }
+    const words = std.heap.page_allocator.alloc(u32, count) catch
+        return fault(unit, npu.field.status_parse, &counters.malformed);
+    defer std.heap.page_allocator.free(words);
+    executeStream(unit, memory, @intCast(base), words);
 }
 
 test "a Vela DMA program kicked through the registers moves its bytes" {
@@ -254,4 +277,36 @@ test "QBASE near u64 max faults cleanly as malformed instead of overflowing" {
     kick(&unit, core);
     try std.testing.expectEqual(@as(u32, 1), unit.vela.malformed);
     try std.testing.expect(unit.state & chip_root.periph.npu.field.status_parse != 0);
+}
+
+test "a stream larger than stack_words executes via heap fallback identically" {
+    var bench: Bench = undefined;
+    try bench.open();
+    defer bench.close();
+    var big_prog: [1100]u32 = @splat(0x0000_0011);
+    for (dma_program, 0..) |w, i| {
+        big_prog[i] = w;
+    }
+    big_prog[dma_program.len - 1] = 0x0000_0011;
+    big_prog[big_prog.len - 1] = 0x0000_0000;
+    var bytes: [0x40]u8 = undefined;
+    for (&bytes, 0..) |*b, i| {
+        b.* = @truncate(i *% 5 +% 9);
+    }
+    try bench.core.write(region0 + 0x10, &bytes);
+    const big_at: u32 = chip_root.core.memmap.sram_base;
+    for (big_prog, 0..) |word, index| {
+        try bench.core.writeWord(big_at + @as(u32, @intCast(index)) * 4, word);
+    }
+    poke(&bench.unit, test_npu.off.qbase, big_at);
+    poke(&bench.unit, test_npu.off.qsize, @intCast(big_prog.len * 4));
+    poke(&bench.unit, test_npu.off.basep0, region0);
+    poke(&bench.unit, test_npu.off.basep0 + test_npu.geometry.basep_stride, region1);
+    poke(&bench.unit, test_npu.off.command, test_npu.field.cmd_run);
+
+    var landed: [0x40]u8 = undefined;
+    try bench.core.read(region1 + 0x20, &landed);
+    try std.testing.expectEqualSlices(u8, &bytes, &landed);
+    try std.testing.expectEqual(@as(u32, 1), bench.unit.vela.jobs);
+    try std.testing.expectEqual(@as(u64, 0x40), bench.unit.vela.moved);
 }
