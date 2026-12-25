@@ -149,25 +149,27 @@ pub const Unit = struct {
         return null;
     }
 
-    pub fn read(self: *Unit, address: u32, width: u3) u32 {
-        const offset = address -% win_base;
+    pub fn read(self: *const Unit, address: u32, width: u3) u32 {
+        if (width == 0 or address < win_base or address - win_base >= win_span) return 0;
+        const offset = address - win_base;
         const slot = slotOf(offset) orelse return 0;
         return lanes.part(self.words[slot], offset & 0x3, width);
     }
 
     pub fn write(self: *Unit, address: u32, width: u3, value: u32) void {
-        const offset = address -% win_base;
+        if (width == 0 or address < win_base or address - win_base >= win_span) return;
+        const offset = address - win_base;
         const slot = slotOf(offset) orelse {
-            self.reserved_writes +%= 1;
+            self.reserved_writes +|= 1;
             return;
         };
         if (!self.open()) {
-            self.locked_writes +%= 1;
+            self.locked_writes +|= 1;
             return;
         }
         const word = &self.words[slot];
         word.* = lanes.merge(word.*, offset & 0x3, width, value);
-        self.writes +%= 1;
+        self.writes +|= 1;
     }
 
     pub fn block(self: *Unit) periph.Block {
@@ -178,12 +180,13 @@ pub const Unit = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Unit = @ptrCast(@alignCast(context));
+    const self: *const Unit = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -334,4 +337,47 @@ test "the block covers every register and nothing past the last" {
 
 test {
     _ = sram;
+}
+
+test "cpscu guards width zero and out-of-window addresses without flipping quiet" {
+    var lock = test_gate(true);
+    var unit = cpscu.Unit.init(&lock);
+    unit.write(test_at(cpscu.off.bussara), 0, 0xFFFF_FFFF);
+    unit.write(cpscu.win_base - 4, 4, 0xFFFF_FFFF);
+    unit.write(cpscu.win_base + cpscu.win_span, 4, 0xFFFF_FFFF);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.reserved_writes);
+
+    unit.write(test_at(cpscu.off.bussara), 4, 0x1234_5678);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_at(cpscu.off.bussara), 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(cpscu.win_base - 4, 4));
+}
+
+test "cpscu block exposes read, peek, and write thunks" {
+    var lock = test_gate(true);
+    var unit = cpscu.Unit.init(&lock);
+    const blk = unit.block();
+    const peek = blk.peekFn orelse return error.MissingPeek;
+
+    blk.writeFn(blk.context, test_at(cpscu.off.cpusar), 4, 0x0000_0003);
+    try std.testing.expectEqual(@as(u32, 0x0000_0003), peek(blk.context, test_at(cpscu.off.cpusar), 4));
+    try std.testing.expectEqual(@as(u32, 0x0000_0003), blk.readFn(blk.context, test_at(cpscu.off.cpusar), 4));
+}
+
+test "cpscu saturates writes, locked_writes, and reserved_writes near maxInt" {
+    var lock = test_gate(true);
+    var unit = cpscu.Unit.init(&lock);
+    unit.writes = std.math.maxInt(u32);
+    unit.reserved_writes = std.math.maxInt(u32);
+    unit.write(test_at(cpscu.off.bussara), 4, 1);
+    unit.write(test_at(0x08), 4, 1);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.writes);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.reserved_writes);
+
+    var shut = test_gate(false);
+    var locked_unit = cpscu.Unit.init(&shut);
+    locked_unit.locked_writes = std.math.maxInt(u32);
+    locked_unit.write(test_at(cpscu.off.bussara), 4, 1);
+    try std.testing.expectEqual(std.math.maxInt(u32), locked_unit.locked_writes);
+    try std.testing.expect(!locked_unit.quiet());
 }
