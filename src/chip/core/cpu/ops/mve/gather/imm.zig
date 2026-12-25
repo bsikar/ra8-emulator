@@ -75,8 +75,17 @@ fn run(cpu: *Cpu, instr: Instr) op.Error!void {
         }
     }
     if (load) mve_beats.keep(cpu, qd, out);
-    if (instr.hw1 >> 5 & 1 == 1) mve_beats.keep(cpu, qm, moved);
+    if (instr.hw1 >> 5 & 1 == 1) writeBack(cpu, qm, bases, moved, double);
     mve_beats.finish(cpu);
+}
+
+fn writeBack(cpu: *Cpu, qm: u3, bases: u128, moved: u128, double: bool) void {
+    if (!double) return mve_beats.keep(cpu, qm, moved);
+    const p = mve_beats.pending(cpu);
+    var wb_mask: u16 = 0;
+    if (p & 0x00F0 != 0) wb_mask |= 0x000F;
+    if (p & 0xF000 != 0) wb_mask |= 0x0F00;
+    mve.qreg.write(&cpu.fp.bank, qm, mve.predicate.merge(bases, moved, wb_mask));
 }
 
 const test_bus = chip_root.core.cpu.bus;
@@ -223,4 +232,17 @@ test "unclaimed: a load with Qd equal to Qm, Q8+, bit 16 set" {
     try std.testing.expect(vldr.group.decode(wide(0xFDD2, 0x1E02)) == null);
     try std.testing.expect(vldr.group.decode(wide(0xFD92, 0x1E82)) == null);
     try std.testing.expect(vldr.group.decode(wide(0xFD93, 0x1E02)) == null);
+}
+
+test "VLDRD.U64 writeback updates Qm slot 0 when resumed with ECI a0" {
+    var ram: Ram = .{};
+    for (0..ram.bytes.len) |i| {
+        ram.bytes[i] = @intCast(i);
+    }
+    var cpu: test_Cpu = .{ .bus = ram.view() };
+    cpu.regs.xpsr = chip_root.core.cpu.it_state.put(cpu.regs.xpsr, 0x10);
+    test_qreg.write(&cpu.fp.bank, 5, (@as(u128, test_at + 0x18) << 64) | (test_at + 0x08));
+    try step(&cpu, 0xFD3A, 0x9F01); // vldrd.u64 q4, [q5, #-8]!
+    try std.testing.expectEqual(@as(u32, test_at), test_qreg.elem(test_qreg.read(&cpu.fp.bank, 5), .word, 0));
+    try std.testing.expectEqual(@as(u32, test_at + 0x10), test_qreg.elem(test_qreg.read(&cpu.fp.bank, 5), .word, 2));
 }

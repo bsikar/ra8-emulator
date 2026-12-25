@@ -235,8 +235,8 @@ fn advanceRounds(sess: *api.Session, which: api.Core, target: u64) anyerror!api.
 
 fn advanceStepBudget(sess: *const api.Session, remaining_ns: u64) u64 {
     const rate = if (sess.time_base) |tb| tb.hz else 240_000_000;
-    const steps: u64 = @intCast((@as(u128, remaining_ns) * rate) / std.time.ns_per_s);
-    return @min(@max(@as(u64, 1), steps), 2_000_000);
+    const raw: u128 = (@as(u128, remaining_ns) * rate) / std.time.ns_per_s;
+    return @intCast(@min(@max(@as(u128, 1), raw), 2_000_000));
 }
 
 fn restoreBudget(sess: *api.Session, which: api.Core, kept: u64, dropped: *u32) void {
@@ -356,6 +356,7 @@ fn registerOf(reg: proto.Register) ?api.Register {
 }
 
 fn refuse(comptime Reply: type, err: anyerror) rpc.Outcome(Reply) {
+    if (err == error.NoSession) return .{ .err = proto.appCode(proto.app_codes.no_session) };
     if (err == error.CoreNotAttached) return .{ .err = proto.appCode(proto.app_codes.no_core) };
     if (err == error.BadLength or err == error.BadOffset or err == error.BadChecksum or err == error.BadTopic) {
         return .{ .err = .bad_args };

@@ -19,6 +19,7 @@ const regs = @import("../../regs.zig");
 const cpacr = @import("../../fpu/cpacr.zig");
 const Cpu = @import("../../cpu.zig").Cpu;
 const fp_mem = @import("mem.zig");
+const fp_system = @import("system.zig");
 const Instr = @import("../../instr.zig").Instr;
 const lazy = @import("../../fpu/lazy.zig");
 const mpu_check = @import("../../mpu_check.zig");
@@ -53,13 +54,49 @@ pub fn gatedFpMemory(comptime inner: op.Group) op.Group {
         }
 
         fn exec(cpu: *Cpu, instr: Instr) op.Error!void {
-            const inactive = cpu.fp.context.fpccr.aspen == 1 and
-                cpu.regs.control & regs.control_bits.fpca == 0;
-            if (!(fp_mem.isInactiveFpcxtNs(instr) and inactive)) try check(cpu);
+            if (fp_mem.isFpcxt(instr) and cpu.banked.current != .secure) return error.Undefined;
+            if (fp_mem.isInactiveFpcxtNs(instr)) {
+                try checkFpcxtNs(cpu);
+            } else {
+                try check(cpu);
+            }
             return inner.decode(instr).?(cpu, instr);
         }
     };
     return .{ .name = inner.name, .decode = &Wrap.decode, .oracle = inner.oracle };
+}
+
+/// VMRS/VMSR FPCXT_NS avoids ExecuteFPCheck (DDI0553 C2.4.406/407) and only
+/// runs PreserveFPState when active; Non-secure FPCXT faults UNDEFINED first.
+pub fn gatedFpSystem(comptime inner: op.Group) op.Group {
+    const Wrap = struct {
+        fn decode(instr: Instr) ?op.Exec {
+            return if (inner.decode(instr) != null) &exec else null;
+        }
+
+        fn exec(cpu: *Cpu, instr: Instr) op.Error!void {
+            if (fp_system.isFpcxt(instr) and cpu.banked.current != .secure) return error.Undefined;
+            if (fp_system.isFpcxtNs(instr)) {
+                try checkFpcxtNs(cpu);
+            } else {
+                try check(cpu);
+            }
+            return inner.decode(instr).?(cpu, instr);
+        }
+    };
+    return .{ .name = inner.name, .decode = &Wrap.decode, .oracle = inner.oracle };
+}
+
+/// DDI0553 FPCXT_NS gate: never calls ExecuteFPCheck/touch(); when active,
+/// finishes any pending lazy preservation before accessing SFPA/FPSCR.
+fn checkFpcxtNs(cpu: *Cpu) op.Error!void {
+    const inactive = cpu.fp.context.fpccr.aspen == 1 and
+        cpu.regs.control & regs.control_bits.fpca == 0;
+    if (inactive) return;
+    if (lazy.pending(&cpu.fp)) {
+        try preserve(cpu);
+        if (cpu.fp.context.fpccr.s == 1 and cpu.banked.current == .non_secure) hideSecure(cpu);
+    }
 }
 
 /// The checks an FP or MVE instruction makes before it touches FP state.
@@ -96,12 +133,14 @@ fn preserve(cpu: *Cpu) op.Error!void {
     const m = cpu.mpu orelse return push(cpu, null);
     const armed = m.armed;
     const privileged = m.privileged;
+    const override_state = m.override_state;
     defer {
         m.armed = armed;
         m.privileged = privileged;
+        m.override_state = override_state;
     }
     const fpccr = cpu.fp.context.fpccr;
-    m.arm(fpccr.user == 0, fpccr.hfrdy == 0);
+    m.armForState(fpccr.user == 0, fpccr.hfrdy == 0, if (fpccr.s == 1) .secure else .non_secure);
     return push(cpu, m);
 }
 

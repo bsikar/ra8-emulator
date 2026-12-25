@@ -10,20 +10,7 @@ pub fn parse(argv: []const []const u8) !Request {
         !std.mem.eql(u8, argv[1], "ctl") or
         !std.mem.eql(u8, argv[2], "probe")) return error.BadArguments;
     const port = try std.fmt.parseInt(u16, argv[4], 10);
-    const action = if (std.mem.eql(u8, argv[5], "capabilities"))
-        Action.capabilities
-    else if (std.mem.eql(u8, argv[5], "registers"))
-        Action.registers
-    else if (std.mem.eql(u8, argv[5], "read"))
-        Action.read
-    else if (std.mem.eql(u8, argv[5], "halt"))
-        Action.halt
-    else if (std.mem.eql(u8, argv[5], "resume"))
-        Action.cont
-    else if (std.mem.eql(u8, argv[5], "step"))
-        Action.step
-    else
-        return error.UnknownAction;
+    const action = try parseAction(argv[5]);
     var request = Request{ .host = argv[3], .port = port, .action = action };
     if (action == .read) {
         if (argv.len != 8) return error.BadArguments;
@@ -33,6 +20,18 @@ pub fn parse(argv: []const []const u8) !Request {
     } else if (argv.len != 6) return error.BadArguments;
     if (port == 0) return error.BadPort;
     return request;
+}
+
+fn parseAction(word: []const u8) !Action {
+    const WireAction = enum { capabilities, registers, read, halt, @"resume", step };
+    return switch (std.meta.stringToEnum(WireAction, word) orelse return error.UnknownAction) {
+        .capabilities => .capabilities,
+        .registers => .registers,
+        .read => .read,
+        .halt => .halt,
+        .@"resume" => .cont,
+        .step => .step,
+    };
 }
 
 pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !u8 {
@@ -108,10 +107,12 @@ fn executeInner(io: std.Io, request: Request, output: *std.Io.Writer) anyerror!v
             var command: [32]u8 = undefined;
             const text = try std.fmt.bufPrint(&command, "m{X},{X}", .{ request.address, request.length });
             const body = try exchange(reader, writer, text, &response);
-            try output.print(
-                "{{\"address\":{d},\"length\":{d},\"memory_rsp\":\"{s}\"}}\n",
-                .{ request.address, request.length, body },
+            try std.json.Stringify.value(
+                .{ .address = request.address, .length = request.length, .memory_rsp = body },
+                .{},
+                output,
             );
+            try output.writeByte('\n');
         },
         .halt => {
             try writer.writeByte(3);

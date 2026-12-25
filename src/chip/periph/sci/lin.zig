@@ -172,7 +172,7 @@ pub const Lin = struct {
             self.status_stores +%= 1;
             return;
         }
-        const carried = value & lanes.named(lane, width);
+        const carried = lanes.merge(0, lane, width, value);
         if (offset == off.xfclr) {
             self.status &= ~(carried & xsr0.latches);
             return;
@@ -278,4 +278,14 @@ test "a channel that never ran LIN stays quiet" {
     try std.testing.expect(unit.quiet());
     unit.write(channel_base + sci_lin.off.xcr1, 4, sci_lin.xcr1.tcst);
     try std.testing.expect(!unit.quiet());
+}
+
+test "a narrow byte write to XFCLR+1 clears BFOF in byte 1" {
+    var unit = sci.Sci.init();
+    programmed(&unit);
+    unit.write(channel_base + sci_lin.off.xcr1, 4, sci_lin.xcr1.tcst);
+    try std.testing.expect(unit.read(channel_base + sci_lin.off.xsr0, 4) & sci_lin.xsr0.bfof != 0);
+    // BFOF is bit 8 (bit 0 of byte 1 at XFCLR + 1).
+    unit.write(channel_base + sci_lin.off.xfclr + 1, 1, 0x01);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(channel_base + sci_lin.off.xsr0, 4) & sci_lin.xsr0.bfof);
 }

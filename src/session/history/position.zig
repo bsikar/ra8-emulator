@@ -33,13 +33,20 @@ const RoundFacts = struct {
     cut: bool = false,
 };
 
+/// Encodes one position into its fixed 18-byte little-endian wire form.
+pub fn encodeBytes(position: Position) [encoded_len]u8 {
+    var out: [encoded_len]u8 = undefined;
+    std.mem.writeInt(u32, out[0..4], position.branch, .little);
+    std.mem.writeInt(u64, out[4..12], position.r, .little);
+    out[12] = @backingInt(position.phase);
+    std.mem.writeInt(u32, out[13..17], position.o, .little);
+    out[17] = @backingInt(position.gap);
+    return out;
+}
+
 /// Appends one position to `writer`: branch, r, phase, o, gap.
 pub fn encode(writer: anytype, position: Position) !void {
-    try writer.writeInt(u32, position.branch, .little);
-    try writer.writeInt(u64, position.r, .little);
-    try writer.writeByte(@backingInt(position.phase));
-    try writer.writeInt(u32, position.o, .little);
-    try writer.writeByte(@backingInt(position.gap));
+    try writer.writeAll(&encodeBytes(position));
 }
 
 /// Reads one position out of `payload` at `*at`, refusing a phase or gap

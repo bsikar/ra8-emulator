@@ -5,7 +5,7 @@
 //! forms write NZCVQ under mask bit 1 and GE under mask bit 0, unprivileged
 //! code reads zero from and cannot write the stack pointers and masks,
 //! BASEPRI_MAX only raises the mask, FAULTMASK cannot be set at priority -1
-//! or above, Handler mode keeps SPSEL, CONTROL.SFPA is not MSR-writable, the
+//! or above, Handler mode keeps SPSEL, Secure MSR CONTROL writes SFPA, the
 //! limits drop bits 2:0, and Secure code reaches the Non-secure bank through
 //! the _NS aliases. SP or PC as the core register, an unmodelled SYSm, an
 //! MSR mask of 00 or a non-10 mask on a non-xPSR register are unclaimed.
@@ -167,7 +167,7 @@ const writes = [_]V{
         .{ .hw1 = msr_hw1, .hw2 = 0x8814, .ipsr = 11, .rs = 3 },
         .{ .control = 1 },
     ),
-    vec("msr control cannot write SFPA", msr(20, 2, 0x0C), .{ .control = 4 }),
+    vec("msr control writes SFPA in Secure state", msr(20, 2, 0x0C), .{ .control = 0x0C }),
     vec("msr msp_ns from Secure drops bits 1:0", msr(0x88, 2, 0x3000_1003), .{ .ns_msp = 0x3000_1000 }),
     vec(
         "unprivileged msr msp is ignored",

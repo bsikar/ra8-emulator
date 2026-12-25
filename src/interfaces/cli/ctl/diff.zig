@@ -15,32 +15,36 @@ pub fn perform(client: *Client, w: anytype, json: bool, a: []const u8, b: []cons
     var decoded = try diff_wire.decode(gpa, res.bytes);
     defer decoded.deinit(gpa);
 
-    if (json) {
-        try w.print("{{\"diff\":{{\"a\":\"{s}\",\"b\":\"{s}\",\"registers\":[", .{ a, b });
-        for (decoded.regs, 0..) |r, i| {
-            if (i > 0) try w.writeAll(",");
-            try w.print("{{\"core\":{d},\"name\":\"{s}\",\"val_a\":{d},\"val_b\":{d}}}", .{
-                r.core, r.name, r.val_a, r.val_b,
-            });
-        }
-        try w.writeAll("],\"memory_pages\":[");
-        for (decoded.pages, 0..) |p, i| {
-            if (i > 0) try w.writeAll(",");
-            try w.print("{{\"space\":{d},\"page_index\":{d},\"address\":{d}}}", .{
-                p.space, p.page_index, p.address,
-            });
-        }
-        try w.writeAll("],\"peripherals\":[");
-        for (decoded.periphs, 0..) |p, i| {
-            if (i > 0) try w.writeAll(",");
-            try w.print("{{\"unit\":\"{s}\",\"offset\":{d},\"old_val\":{d},\"new_val\":{d},\"changed_bytes\":{d}}}", .{
-                p.unit, p.offset, p.old_val, p.new_val, p.changed_bytes,
-            });
-        }
-        try w.writeAll("]}}\n");
-        return;
-    }
+    if (json) return writeJson(w, a, b, decoded);
+    try writeText(w, a, b, decoded);
+}
 
+fn writeJson(w: anytype, a: []const u8, b: []const u8, decoded: anytype) !void {
+    try w.print("{{\"diff\":{{\"a\":\"{s}\",\"b\":\"{s}\",\"registers\":[", .{ a, b });
+    for (decoded.regs, 0..) |r, i| {
+        if (i > 0) try w.writeAll(",");
+        try w.print("{{\"core\":{d},\"name\":\"{s}\",\"val_a\":{d},\"val_b\":{d}}}", .{
+            r.core, r.name, r.val_a, r.val_b,
+        });
+    }
+    try w.writeAll("],\"memory_pages\":[");
+    for (decoded.pages, 0..) |p, i| {
+        if (i > 0) try w.writeAll(",");
+        try w.print("{{\"space\":{d},\"page_index\":{d},\"address\":{d}}}", .{
+            p.space, p.page_index, p.address,
+        });
+    }
+    try w.writeAll("],\"peripherals\":[");
+    for (decoded.periphs, 0..) |p, i| {
+        if (i > 0) try w.writeAll(",");
+        try w.print("{{\"unit\":\"{s}\",\"offset\":{d},\"old_val\":{d},\"new_val\":{d},\"changed_bytes\":{d}}}", .{
+            p.unit, p.offset, p.old_val, p.new_val, p.changed_bytes,
+        });
+    }
+    try w.writeAll("]}}\n");
+}
+
+fn writeText(w: anytype, a: []const u8, b: []const u8, decoded: anytype) !void {
     try w.print("diff {s} -> {s}:\n", .{ a, b });
     if (decoded.regs.len == 0 and decoded.pages.len == 0 and decoded.periphs.len == 0) {
         try w.writeAll("  no differences\n");

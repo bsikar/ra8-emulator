@@ -34,9 +34,18 @@ pub const Calendar = struct {
 
     /// "yyyy-mm-dd hh:mm:ss", the time bar's readout.
     pub fn format(self: Calendar, into: *[19]u8) []const u8 {
-        return std.fmt.bufPrint(into, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2}", .{
-            self.year, self.month, self.day, self.hour, self.minute, self.second,
-        }) catch unreachable;
+        putDigits(into[0..4], self.year);
+        into[4] = '-';
+        putDigits(into[5..7], self.month);
+        into[7] = '-';
+        putDigits(into[8..10], self.day);
+        into[10] = ' ';
+        putDigits(into[11..13], self.hour);
+        into[13] = ':';
+        putDigits(into[14..16], self.minute);
+        into[16] = ':';
+        putDigits(into[17..19], self.second);
+        return into;
     }
 };
 
@@ -49,6 +58,16 @@ pub const Clock = struct {
         return self.countersFn(self.context);
     }
 };
+
+fn putDigits(out: []u8, value: u16) void {
+    var rem = value;
+    var i: usize = out.len;
+    while (i > 0) {
+        i -= 1;
+        out[i] = '0' + @as(u8, @intCast(rem % 10));
+        rem /= 10;
+    }
+}
 
 /// The binary value of a BCD byte, or null when either digit is over 9.
 fn fromBcd(value: u8) ?u8 {

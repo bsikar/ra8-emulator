@@ -86,7 +86,8 @@ pub fn kick(unit: *npu.Npu, memory: Guest) void {
     const base = reg64(unit, npu.off.qbase);
     const size = unit.reg[npu.off.qsize / 4];
     const count = size / 4;
-    if (count == 0 or count > max_words or base + size > std.math.maxInt(u32)) {
+    const max_end: u64 = @as(u64, std.math.maxInt(u32)) + 1;
+    if (count == 0 or count > max_words or base > std.math.maxInt(u32) or size > max_end - base) {
         return fault(unit, npu.field.status_parse, &counters.malformed);
     }
     const words = std.heap.page_allocator.alloc(u32, count) catch
@@ -241,3 +242,16 @@ const dma_program = [_]u32{
     0x0000_0010, 0x0000_0011,
     0x0000_0000,
 };
+
+test "QBASE near u64 max faults cleanly as malformed instead of overflowing" {
+    const core = try store_memory.open();
+    defer store_memory.close(core);
+    var unit = chip_root.periph.npu.Npu.init();
+    unit.memory = core;
+    unit.write(chip_root.periph.npu.win_base + chip_root.periph.npu.off.qbase, 4, 0xFFFF_FFFC);
+    unit.write(chip_root.periph.npu.win_base + chip_root.periph.npu.off.qbase + 4, 4, 0xFFFF_FFFF);
+    unit.write(chip_root.periph.npu.win_base + chip_root.periph.npu.off.qsize, 4, 16);
+    kick(&unit, core);
+    try std.testing.expectEqual(@as(u32, 1), unit.vela.malformed);
+    try std.testing.expect(unit.state & chip_root.periph.npu.field.status_parse != 0);
+}

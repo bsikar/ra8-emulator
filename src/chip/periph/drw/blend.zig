@@ -181,6 +181,22 @@ pub const Style = struct {
             else => argb,
         };
     }
+
+    /// Expand a packed framebuffer pixel back to ARGB8888 before blending.
+    pub fn unpack(self: Style, raw: u32) u32 {
+        return switch (self.format) {
+            .a8 => (raw & 0xFF) << channel.alpha_shift,
+            .rgb565 => blk: {
+                const r = (raw >> 11) & 0x1F;
+                const g = (raw >> 5) & 0x3F;
+                const b = raw & 0x1F;
+                break :blk 0xFF00_0000 | ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+            },
+            .argb4444 => ((raw >> 12 & 0xF) * 0x11) << 24 | ((raw >> 8 & 0xF) * 0x11) << 16 |
+                ((raw >> 4 & 0xF) * 0x11) << 8 | (raw & 0xF) * 0x11,
+            else => raw,
+        };
+    }
 };
 
 /// One 8-bit channel of an ARGB8888 word.

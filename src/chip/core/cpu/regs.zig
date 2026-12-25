@@ -161,6 +161,13 @@ pub const Regs = struct {
         return if (self.usesPsp()) self.psplim else self.msplim;
     }
 
+    /// True when subtracting `bytes` from the current SP crosses its limit,
+    /// including wraparound past zero when `sp < bytes`.
+    pub fn spUnderflows(self: *const Regs, bytes: u32) bool {
+        const limit = self.spLimit();
+        return limit != 0 and @as(u64, self.sp()) < @as(u64, limit) + bytes;
+    }
+
     /// SP[1:0] read as zero and ignore writes, on both banked pointers.
     pub fn setSp(self: *Regs, value: u32) void {
         const aligned = value & ~@as(u32, 3);

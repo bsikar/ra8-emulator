@@ -90,17 +90,13 @@ fn seed(tracer: *rtos.Tracer, cpu: anytype, memory: ?chip.core.cpu.memory.guest.
     for (cpu.active.stack[0..cpu.active.depth]) |entry| {
         tracer.trace.load.feed(.{ .core = core, .when = cpu.retired, .kind = .enter, .exception = entry.number });
     }
-    if (memory) |guest| {
-        if (guest.readWord(tracer.address)) |thread| {
-            tracer.trace.current[core] = thread;
-            tracer.trace.load.feed(
-                .{
-                    .core = core,
-                    .when = cpu.retired,
-                    .kind = if (thread == 0) .idle else .switch_to,
-                    .thread = thread,
-                },
-            );
-        } else |_| {}
-    }
+    const guest = memory orelse return;
+    const thread = guest.readWord(tracer.address) catch return;
+    tracer.trace.current[core] = thread;
+    tracer.trace.load.feed(.{
+        .core = core,
+        .when = cpu.retired,
+        .kind = if (thread == 0) .idle else .switch_to,
+        .thread = thread,
+    });
 }

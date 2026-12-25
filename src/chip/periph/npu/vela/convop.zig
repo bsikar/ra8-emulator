@@ -76,7 +76,7 @@ fn supported(inputs: Inputs) Error!Config {
     const ofm = addr.ofmFormat(maps.ofm.precision) orelse return error.OperatorNotModelled;
     if (ifm.size != 1 or !ifm.signed) return error.OperatorNotModelled;
     if (!ofm.signed or (ofm.size != 1 and ofm.size != 4)) return error.OperatorNotModelled;
-    if (!lut.supported(q.activation, ofm)) return error.OperatorNotModelled;
+    if (!lut.supported(q.activation, ofm) or !lut.validBounds(q, ofm)) return error.OperatorNotModelled;
     const rounding = round.Rounding.fromBits(addr.rounding(maps.ofm.precision)) orelse
         return error.OperatorNotModelled;
     return .{
@@ -178,7 +178,7 @@ fn loadWeights(
         else
             .depth_first,
     };
-    const ohwi = try gpa.alloc(i16, p.ofm.depth * p.kernel_height * p.kernel_width * ifm_depth);
+    const ohwi = try gpa.alloc(i16, layout.volume());
     errdefer gpa.free(ohwi);
     order.unpack(layout, decoded, ohwi) catch return error.BadWeights;
     return ohwi;

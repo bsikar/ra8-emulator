@@ -42,6 +42,8 @@ pub const Check = struct {
     /// the core is Non-secure, its accesses are judged by this unit instead.
     unit_ns: ?*const mpu.Mpu = null,
     state: ?*const banked.State = null,
+    /// Optional security-state override for lazy FP preservation (FPCCR.S).
+    override_state: ?banked.State = null,
     /// True only while an instruction's own accesses are being made.
     armed: bool = false,
     privileged: bool = true,
@@ -54,6 +56,12 @@ pub const Check = struct {
         self.refused = null;
         const unit = self.active();
         self.armed = unit.on() and (!boosted or unit.ctrl & mpu.field.ctrl_hfnmiena != 0);
+    }
+
+    /// Arm against a specific security state's MPU (used by PreserveFPState).
+    pub fn armForState(self: *Check, privileged: bool, boosted: bool, state: banked.State) void {
+        self.override_state = state;
+        self.arm(privileged, boosted);
     }
 
     pub fn disarm(self: *Check) void {
@@ -83,11 +91,20 @@ pub const Check = struct {
         return self.privileged;
     }
 
-    /// The MPU of the core's current Security state.
+    /// Whether the MPU of the core's active Security state is enabled.
+    pub fn activeOn(self: *const Check) bool {
+        return self.active().on();
+    }
+
+    /// The MPU bank belonging to `state`, falling back to `unit` when single-bank.
+    pub fn unitFor(self: *const Check, state: banked.State) *const mpu.Mpu {
+        return if (state == .non_secure) self.unit_ns orelse self.unit else self.unit;
+    }
+
+    /// The MPU of the core's current Security state (or `override_state`).
     fn active(self: *const Check) *const mpu.Mpu {
-        const ns = self.unit_ns orelse return self.unit;
-        const state = self.state orelse return self.unit;
-        return if (state.* == .non_secure) ns else self.unit;
+        const current = self.override_state orelse if (self.state) |s| s.* else return self.unit;
+        return self.unitFor(current);
     }
 
     /// The refused address, if any, cleared as it is read.

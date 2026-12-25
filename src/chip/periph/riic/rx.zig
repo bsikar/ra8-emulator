@@ -60,11 +60,11 @@ pub const Rx = struct {
 
     /// Take what the device has to say for this frame.
     pub fn stage(self: *Rx, len: usize, stretch_ns: u64) void {
-        self.staged_len = len;
+        self.staged_len = @min(len, stage_bytes);
         self.served = 0;
         self.primed = false;
         self.stretch_ns = stretch_ns;
-        self.due_ns = self.now() + stretch_ns;
+        self.due_ns = self.now() +| stretch_ns;
     }
 
     fn now(self: *const Rx) u64 {
@@ -109,7 +109,7 @@ pub const Rx = struct {
         }
         const byte = self.staged[self.served];
         self.served += 1;
-        self.due_ns = self.now() + self.stretch_ns;
+        self.due_ns = self.now() +| self.stretch_ns;
         if (self.holding()) {
             status.* |= flag.icsr2.rdrf;
         } else {
@@ -241,4 +241,13 @@ test "without a clock a stretch never waits" {
     path.staged[0] = 0x01;
     path.stage(1, 1_000_000);
     try std.testing.expectEqual(test_flag.icsr2.rdrf, path.visible(test_flag.icsr2.rdrf));
+}
+
+test "stage clamps length to buffer capacity and saturates due_ns" {
+    var base: timebase.TimeBase = .{ .hz = 1_000_000_000 };
+    base.advance(10);
+    var unit = Rx{ .clock = &base };
+    unit.stage(stage_bytes + 50, std.math.maxInt(u64));
+    try std.testing.expectEqual(stage_bytes, unit.staged_len);
+    try std.testing.expectEqual(std.math.maxInt(u64), unit.due_ns);
 }

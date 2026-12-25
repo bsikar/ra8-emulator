@@ -217,8 +217,9 @@ pub const Host = struct {
     /// DVSTCTR0. A reset released on the port puts the device back in
     /// Default, the way unplugging and replugging it would.
     fn setPort(self: *Host, value: u16) void {
-        const released = self.phy.setPort(value);
-        if (released) self.xfer.busReset();
+        const before = self.phy.resets;
+        _ = self.phy.setPort(value);
+        if (self.phy.resets != before) self.xfer.busReset();
     }
 
     /// CFIFOCTR: BCLR throws the aimed-at buffer away, BVAL hands a staged
@@ -556,4 +557,21 @@ fn aimAtBulkForTailTest(host: *Host) void {
     host.write(at(regs.reg.pipemaxp), 2, 64);
     host.write(at(regs.reg.pipesel), 2, 0);
     host.write(at(regs.reg.cfifosel), 2, regs.fifo.isel | 1);
+}
+
+test "non-reset DVSTCTR0 writes do not trigger spurious transfer busReset" {
+    var host = broughtUp();
+    host.attachDevice();
+    host.xfer.in_flight = true;
+    host.xfer.brdy = regs.status.dcp;
+    host.write(at(regs.reg.dvstctr0), 2, regs.port.vbusen | regs.port.uact);
+    try std.testing.expect(host.xfer.in_flight);
+    try std.testing.expectEqual(regs.status.dcp, host.xfer.brdy);
+    // Asserting USBRST still waits for release before resetting transfer state.
+    host.write(at(regs.reg.dvstctr0), 2, regs.port.vbusen | regs.port.usbrst);
+    try std.testing.expect(host.xfer.in_flight);
+    // Releasing USBRST triggers the bus reset.
+    host.write(at(regs.reg.dvstctr0), 2, regs.port.vbusen);
+    try std.testing.expect(!host.xfer.in_flight);
+    try std.testing.expectEqual(@as(u16, 0), host.xfer.brdy);
 }

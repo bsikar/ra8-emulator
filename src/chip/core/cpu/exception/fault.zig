@@ -162,17 +162,22 @@ pub fn pendIn(cpu: *Cpu, cause: status.Cause, state: State) bus.Error!void {
     return pend(cpu, cause);
 }
 
+/// SHPR1 masked to the priority bits implemented by `cpu.profile`.
+pub fn shpr1For(cpu: *const Cpu) u32 {
+    const pmask: u32 = cpu.profile.prioMask();
+    const mask: u32 = pmask | (pmask << 8) | (pmask << 16) | (pmask << 24);
+    return (cpu.bus.readWord(memmap.scb.shpr1) catch 0) & mask;
+}
+
 /// Route `cause`, latch its CFSR bit and HFSR.FORCED when it escalates, and
 /// say which exception to enter.
 fn latch(cpu: *Cpu, cause: status.Cause) Error!active.Entry {
     const r = &cpu.regs;
     const level = active.executionPriority(&cpu.active, r.primask, r.basepri, r.faultmask, dispatch.prigroup(cpu.bus));
-    const pmask: u32 = cpu.profile.prioMask();
-    const shpr1_mask: u32 = pmask | (pmask << 8) | (pmask << 16) | (pmask << 24);
     const route = fault_route.route(
         cause.fault(),
         cpu.bus.readWord(memmap.scb.shcsr) catch 0,
-        (cpu.bus.readWord(memmap.scb.shpr1) catch 0) & shpr1_mask,
+        shpr1For(cpu),
         running(level),
     );
     if (route.escalated and (level < 0 or inHardFaultOrNmi(cpu))) return error.Lockup;

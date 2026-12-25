@@ -110,7 +110,7 @@ pub fn parseHeader(bytes: []const u8) Error!?Header {
         .mask = mask_key,
         .mask_key = mask_key,
         .header_len = header_len,
-        .frame_len = header_len + extent.payload_len,
+        .frame_len = std.math.add(usize, header_len, extent.payload_len) catch return error.PayloadTooLarge,
     };
 }
 
@@ -286,4 +286,6 @@ test "ws_frame error detection for reserved bits, non-minimal encoding, and inva
     // Unmasked client frame via parseClientHeader
     const unmasked = [_]u8{ 0x82, 0x05, 'h', 'e', 'l', 'l', 'o' };
     try std.testing.expectError(error.UnmaskedClientFrame, ws_frame.parseClientHeader(&unmasked));
+    const msb_set = [_]u8{ 0x82, 0xFF, 0x80, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4 };
+    try std.testing.expectError(error.PayloadTooLarge, ws_frame.parseHeader(&msb_set));
 }

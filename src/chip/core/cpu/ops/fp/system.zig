@@ -66,11 +66,26 @@ fn selectCompare(half: bool, double: bool, zero: bool) op.Exec {
     return if (zero) compareFor(fpu.format.single, true) else compareFor(fpu.format.single, false);
 }
 
+/// True for VMRS/VMSR FPCXT_NS (skips ExecuteFPCheck when FP context is inactive).
+pub fn isFpcxtNs(instr: Instr) bool {
+    if (instr.size != 4 or instr.hw2 & 0x0FFF != encodings.transfer_hw2) return false;
+    return instr.hw1 == encodings.vmrs_fpcxt_ns or instr.hw1 == encodings.vmsr_fpcxt_ns;
+}
+
+/// True for Secure-only VMRS/VMSR FPCXT_NS or FPCXT_S transfers.
+pub fn isFpcxt(instr: Instr) bool {
+    if (instr.size != 4 or instr.hw2 & 0x0FFF != encodings.transfer_hw2) return false;
+    return switch (instr.hw1) {
+        encodings.vmrs_fpcxt_ns, encodings.vmsr_fpcxt_ns, encodings.vmrs_fpcxt_s, encodings.vmsr_fpcxt_s => true,
+        else => false,
+    };
+}
+
 fn decodeTransfer(instr: Instr) ?op.Exec {
     const rt = instr.hw2 >> 12;
     if (instr.hw1 == encodings.vmrs) return if (rt == 13) null else &vmrs;
     if (instr.hw1 == encodings.vmsr) return if (rt == 13 or rt == 15) null else &vmsr;
-    if (rt >= 13) return null;
+    if (rt == 13 or rt == 15) return null;
     return switch (instr.hw1) {
         encodings.vmrs_vpr => &vmrsVpr,
         encodings.vmsr_vpr => &vmsrVpr,
@@ -451,4 +466,44 @@ test "system register transfers return Undefined when core profile lacks feature
     try std.testing.expectError(error.Undefined, run(&cpu, 0xEEED, 0x0A10));
     cpu.profile = chip_root.core.cpu.decode.profile.Profile.m33;
     try std.testing.expectError(error.Undefined, run(&cpu, 0xEEFE, 0x0A10));
+}
+
+test "VMRS and VMSR accept Rt == LR (r14) for v8.1-M system registers" {
+    var cpu = fresh();
+    cpu.regs.control |= chip_root.core.cpu.regs.control_bits.fpca;
+    cpu.regs.set(14, 0x0012_3456);
+    try run(&cpu, 0xEEEC, 0xEA10); // vmsr vpr, lr
+    try std.testing.expectEqual(@as(u32, 0x0012_3456), @as(u32, @bitCast(cpu.fp.vpr)));
+    cpu.regs.set(14, 0);
+    try run(&cpu, 0xEEFC, 0xEA10); // vmrs lr, vpr
+    try std.testing.expectEqual(@as(u32, 0x0012_3456), cpu.regs.get(14));
+    cpu.regs.set(14, 0xA800_0000);
+    try run(&cpu, 0xEEE2, 0xEA10); // vmsr fpscr_nzcvqc, lr
+    cpu.regs.set(14, 0);
+    try run(&cpu, 0xEEF2, 0xEA10); // vmrs lr, fpscr_nzcvqc
+    try std.testing.expectEqual(@as(u32, 0xA800_0000), cpu.regs.get(14));
+}
+
+test "FPCXT_NS VMRS/VMSR via table preserves inactive and active NS context and faults NS" {
+    var cpu = fresh();
+    cpu.fp.context.fpdscr = 0x03C0_0000;
+    const vmrs_ns = wide(0xEEFE, 0x0A10);
+    const vmsr_ns = wide(0xEEEE, 0x0A10);
+    // Inactive: VMRS returns FPDSCR defaults, VMSR is NOP, FPCA stays 0.
+    try chip_root.core.cpu.decode.decode(vmrs_ns).?.exec(&cpu, vmrs_ns);
+    try std.testing.expectEqual(@as(u32, 0x03C0_0000), cpu.regs.get(0));
+    try std.testing.expectEqual(@as(u32, 0), cpu.regs.control & chip_root.core.cpu.regs.control_bits.fpca);
+    cpu.regs.set(0, 0x8000_0015);
+    try chip_root.core.cpu.decode.decode(vmsr_ns).?.exec(&cpu, vmsr_ns);
+    try std.testing.expectEqual(@as(u32, 0), cpu.regs.control & chip_root.core.cpu.regs.control_bits.fpca);
+    // Active NS (FPCA=1, SFPA=0): VMRS preserves NS FPSCR and SFPA=0 instead of clobbering via touch().
+    cpu.regs.control = chip_root.core.cpu.regs.control_bits.fpca;
+    cpu.fp.fpscr = chip_root.core.cpu.fpu.fpscr.Fpscr.fromBits(0x0000_0015);
+    try chip_root.core.cpu.decode.decode(vmrs_ns).?.exec(&cpu, vmrs_ns);
+    try std.testing.expectEqual(@as(u32, 0x0000_0015), cpu.regs.get(0));
+    try std.testing.expectEqual(@as(u32, 0), cpu.regs.control & chip_root.core.cpu.regs.control_bits.sfpa);
+    // Non-secure: UNDEFINSTR even when CPACR == 0.
+    cpu.banked.current = .non_secure;
+    cpu.fp.cpacr = 0;
+    try std.testing.expectError(error.Undefined, chip_root.core.cpu.decode.decode(vmrs_ns).?.exec(&cpu, vmrs_ns));
 }

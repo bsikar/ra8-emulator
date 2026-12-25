@@ -287,10 +287,7 @@ pub const Recorder = struct {
         }
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-        var name: [32]u8 = undefined;
-        for (digest[0..16], 0..) |byte, i| {
-            _ = std.fmt.bufPrint(name[i * 2 ..][0..2], "{x:0>2}", .{byte}) catch unreachable;
-        }
+        const name = std.fmt.bytesToHex(digest[0..16].*, .lower);
         try objects.put(objects.context, .data, &name, bytes);
         if (touched) |t| {
             var touched_buf: std.Io.Writer.Allocating = try .initCapacity(self.gpa, 256);

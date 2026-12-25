@@ -178,8 +178,12 @@ pub const Machine = struct {
             self.slot_mode = false;
             self.muted = was_muted;
             session.setReplaying(was_replaying);
-            session.setRunBudget(asked, prior) catch {};
-            session.select(selected) catch {};
+            session.setRunBudget(asked, prior) catch |err| {
+                std.log.warn("window_machine: restore run budget failed: {s}", .{@errorName(err)});
+            };
+            session.select(selected) catch |err| {
+                std.log.warn("window_machine: restore selected core failed: {s}", .{@errorName(err)});
+            };
         }
         try session.setRunBudget(asked, 1);
         const ended = try session.run(asked, .cont);

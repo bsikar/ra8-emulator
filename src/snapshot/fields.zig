@@ -46,6 +46,63 @@ pub fn write(writer: *std.Io.Writer, value: anytype) std.Io.Writer.Error!void {
     }
 }
 
+/// Feeds the exact bytes `write` would emit directly into `hasher`, without I/O errors.
+pub fn hash(hasher: anytype, value: anytype) void {
+    const T = @TypeOf(value);
+    switch (@typeInfo(T)) {
+        .int => {
+            var buf: [@bitSizeOf(Whole(T)) / 8]u8 = undefined;
+            std.mem.writeInt(Whole(T), &buf, value, .little);
+            hasher.update(&buf);
+        },
+        .bool => hasher.update(&.{@intFromBool(value)}),
+        .@"enum" => hash(hasher, @backingInt(value)),
+        .array => |a| hashArray(hasher, a, value),
+        .optional => hashOptional(hasher, value),
+        .@"struct" => |s| hashStruct(hasher, s, value),
+        .@"union" => |u| hashUnion(hasher, T, u, value),
+        .void => {},
+        else => @compileError("a snapshot cannot hold " ++ @typeName(T)),
+    }
+}
+
+fn hashArray(hasher: anytype, comptime a: std.builtin.Type.Array, value: anytype) void {
+    if (a.child == u8) {
+        hasher.update(&value);
+        return;
+    }
+    for (value) |item| {
+        hash(hasher, item);
+    }
+}
+
+fn hashOptional(hasher: anytype, value: anytype) void {
+    if (value) |inner| {
+        hasher.update(&.{1});
+        hash(hasher, inner);
+    } else {
+        hasher.update(&.{0});
+    }
+}
+
+fn hashStruct(hasher: anytype, comptime s: std.builtin.Type.Struct, value: anytype) void {
+    if (s.layout == .@"packed") {
+        hash(hasher, @as(s.backing_integer.?, @bitCast(value)));
+        return;
+    }
+    inline for (s.field_names) |name| {
+        hash(hasher, @field(value, name));
+    }
+}
+
+fn hashUnion(hasher: anytype, comptime T: type, comptime u: std.builtin.Type.Union, value: anytype) void {
+    const Tag = u.tag_type orelse @compileError("a snapshot cannot hold untagged " ++ @typeName(T));
+    hash(hasher, @as(Tag, value));
+    switch (value) {
+        inline else => |payload| hash(hasher, payload),
+    }
+}
+
 /// Where a read has got to in one section's payload.
 pub const Cursor = struct {
     bytes: []const u8,
@@ -65,53 +122,68 @@ pub const Cursor = struct {
 /// A value written by `write`; a bool, tag or enum outside its type, or an
 /// integer too wide for its field, is BadValue.
 pub fn read(comptime T: type, cursor: *Cursor) Error!T {
-    switch (@typeInfo(T)) {
-        .int => {
-            const W = Whole(T);
-            const raw = try cursor.take(@bitSizeOf(W) / 8);
-            return std.math.cast(T, std.mem.readInt(W, raw[0 .. @bitSizeOf(W) / 8], .little)) orelse Error.BadValue;
-        },
-        .bool => return switch (try read(u8, cursor)) {
-            0 => false,
-            1 => true,
-            else => Error.BadValue,
-        },
-        .@"enum" => |e| return std.enums.fromInt(T, try read(e.tag_type, cursor)) orelse Error.BadValue,
-        .array => |a| {
-            var out: T = undefined;
-            if (a.child == u8) {
-                @memcpy(&out, try cursor.take(a.len));
-                return out;
-            }
-            for (&out) |*item| {
-                item.* = try read(a.child, cursor);
-            }
-            return out;
-        },
-        .optional => |o| return switch (try read(u8, cursor)) {
+    return switch (@typeInfo(T)) {
+        .int => readInt(T, cursor),
+        .bool => readBool(cursor),
+        .@"enum" => |e| std.enums.fromInt(T, try read(e.tag_type, cursor)) orelse Error.BadValue,
+        .array => readArray(T, cursor),
+        .optional => |o| switch (try read(u8, cursor)) {
             0 => null,
             1 => try read(o.child, cursor),
             else => Error.BadValue,
         },
-        .@"struct" => |s| {
-            if (s.layout == .@"packed") return @bitCast(try read(s.backing_integer.?, cursor));
-            var out: T = undefined;
-            inline for (s.field_names, s.field_types) |name, F| {
-                @field(out, name) = try read(F, cursor);
-            }
-            return out;
-        },
-        .@"union" => |u| {
-            const Tag = u.tag_type orelse @compileError("a snapshot cannot hold untagged " ++ @typeName(T));
-            const tag = try read(Tag, cursor);
-            inline for (u.field_names, u.field_types) |name, F| {
-                if (tag == @field(Tag, name)) return @unionInit(T, name, try read(F, cursor));
-            }
-            unreachable;
-        },
-        .void => return {},
+        .@"struct" => readStruct(T, cursor),
+        .@"union" => readUnion(T, cursor),
+        .void => {},
         else => @compileError("a snapshot cannot hold " ++ @typeName(T)),
+    };
+}
+
+fn readInt(comptime T: type, cursor: *Cursor) Error!T {
+    const W = Whole(T);
+    const raw = try cursor.take(@bitSizeOf(W) / 8);
+    return std.math.cast(T, std.mem.readInt(W, raw[0 .. @bitSizeOf(W) / 8], .little)) orelse Error.BadValue;
+}
+
+fn readBool(cursor: *Cursor) Error!bool {
+    return switch (try read(u8, cursor)) {
+        0 => false,
+        1 => true,
+        else => Error.BadValue,
+    };
+}
+
+fn readArray(comptime T: type, cursor: *Cursor) Error!T {
+    const a = @typeInfo(T).array;
+    var out: T = undefined;
+    if (a.child == u8) {
+        @memcpy(&out, try cursor.take(a.len));
+        return out;
     }
+    for (&out) |*item| {
+        item.* = try read(a.child, cursor);
+    }
+    return out;
+}
+
+fn readStruct(comptime T: type, cursor: *Cursor) Error!T {
+    const s = @typeInfo(T).@"struct";
+    if (s.layout == .@"packed") return @bitCast(try read(s.backing_integer.?, cursor));
+    var out: T = undefined;
+    inline for (s.field_names, s.field_types) |name, F| {
+        @field(out, name) = try read(F, cursor);
+    }
+    return out;
+}
+
+fn readUnion(comptime T: type, cursor: *Cursor) Error!T {
+    const u = @typeInfo(T).@"union";
+    const Tag = u.tag_type orelse @compileError("a snapshot cannot hold untagged " ++ @typeName(T));
+    const tag = try read(Tag, cursor);
+    inline for (u.field_names, u.field_types) |name, F| {
+        if (tag == @field(Tag, name)) return @unionInit(T, name, try read(F, cursor));
+    }
+    unreachable;
 }
 
 /// `value`'s fields in declaration order, leaving out the ones named in
@@ -166,19 +238,27 @@ pub fn skipsResolve(comptime T: type, comptime skip: anytype) bool {
 /// require a real field name and a non-empty written reason.
 pub fn complete(comptime T: type, comptime saved: anytype, comptime omitted: anytype) bool {
     @setEvalBranchQuota(200_000);
-    inline for (saved) |name| if (!@hasField(T, name)) return false;
-    inline for (omitted) |one| if (!@hasField(T, one.name) or one.reason.len == 0) return false;
+    inline for (saved) |name| {
+        if (!@hasField(T, name)) return false;
+    }
+    inline for (omitted) |one| {
+        if (!@hasField(T, one.name) or one.reason.len == 0) return false;
+    }
     inline for (@typeInfo(T).@"struct".field_names) |name| {
-        var count: usize = 0;
-        inline for (saved) |one| if (std.mem.eql(u8, name, one)) {
-            count += 1;
-        };
-        inline for (omitted) |one| if (std.mem.eql(u8, name, one.name)) {
-            count += 1;
-        };
-        if (count != 1) return false;
+        if (countClassified(name, saved, omitted) != 1) return false;
     }
     return true;
+}
+
+fn countClassified(comptime name: []const u8, comptime saved: anytype, comptime omitted: anytype) usize {
+    var count: usize = 0;
+    inline for (saved) |one| {
+        if (std.mem.eql(u8, name, one)) count += 1;
+    }
+    inline for (omitted) |one| {
+        if (std.mem.eql(u8, name, one.name)) count += 1;
+    }
+    return count;
 }
 
 fn pathResolves(comptime T: type, comptime path: []const u8) bool {
@@ -283,6 +363,39 @@ test "a tagged union reads back as its tag and active payload" {
         var cursor: Cursor = .{ .bytes = list.written() };
         try std.testing.expectEqual(value, try read(Reason, &cursor));
         try std.testing.expect(cursor.done());
+    }
+}
+
+test "hash matches write byte-for-byte across plain structs and tagged unions" {
+    const sample: Sample = .{
+        .small = 0x1A5,
+        .signed = -2,
+        .on = true,
+        .mode = .done,
+        .flags = .{ .a = 1, .b = 5, .rest = 9 },
+        .list = .{ 1, 0xFFFF_FFFF, 7 },
+        .maybe = 0xDEAD_BEEF,
+        .never = null,
+    };
+    var list = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer list.deinit();
+    try write(&list.writer, sample);
+    var expected: [32]u8 = undefined;
+    std.crypto.hash.Blake3.hash(list.written(), &expected, .{});
+    var hasher = std.crypto.hash.Blake3.init(.{});
+    hash(&hasher, sample);
+    var actual: [32]u8 = undefined;
+    hasher.final(&actual);
+    try std.testing.expectEqualSlices(u8, &expected, &actual);
+
+    for ([_]Reason{ .stopped, .spent, .{ .unsupported = .bad_mode } }) |value| {
+        list.clearRetainingCapacity();
+        try write(&list.writer, value);
+        std.crypto.hash.Blake3.hash(list.written(), &expected, .{});
+        hasher = std.crypto.hash.Blake3.init(.{});
+        hash(&hasher, value);
+        hasher.final(&actual);
+        try std.testing.expectEqualSlices(u8, &expected, &actual);
     }
 }
 

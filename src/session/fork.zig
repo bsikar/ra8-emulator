@@ -117,7 +117,9 @@ fn undoFork(self: *Session, undo: Undo) void {
     // branches.bin goes back to the graph without the branch. The fork's
     // own error is the one reported; a failed rewrite leaves a node whose
     // segment is empty, which every reader treats as a line with no future.
-    if (@backingInt(undo.stage) >= @backingInt(Stage.persisted)) lifecycle.persistGraph(self) catch {};
+    if (@backingInt(undo.stage) >= @backingInt(Stage.persisted)) lifecycle.persistGraph(self) catch |err| {
+        std.log.warn("fork: persistGraph failed during undo: {s}", .{@errorName(err)});
+    };
 }
 
 /// Executes a branch fork from a past cursor position.

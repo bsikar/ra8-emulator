@@ -183,24 +183,12 @@ fn prepareMode(
     if (stores.len == 0 or stores.len > 2 or cores.len == 0 or cores.len > 2) return Error.BadValue;
     if (parts.memory) try check(bytes, board) else try board_snap.machineOf(board_snap.boardDesc(board), bytes);
     try checkImage(bytes, identity);
-    var memories: [2]?memory.Prepared = @splat(null);
-    errdefer for (&memories) |*held| if (held.*) |*one| one.deinit();
-    if (parts.memory) for (stores, 0..) |store, index| {
-        const section = try file.Reader.find(bytes, if (index == 0)
-            .memory
-        else
-            .second_memory) orelse return Error.Missing;
-        memories[index] = try memory.prepare(store, section.payload);
-    };
+    var memories = try prepareMemories(bytes, stores, parts.memory);
+    errdefer deinitMemories(&memories);
     // The fabric check can refuse, so it runs before the board is staged.
     const fabric = if (parts.memory) null else try memory.prepareFabric(stores[0], bytes);
     var prepared = Prepared(@TypeOf(board.*)){
-        .board = if (!parts.board)
-            null
-        else if (owned)
-            try board_snap.prepareAttached(board, bytes)
-        else
-            try board_snap.prepare(board, bytes),
+        .board = try prepareBoardPart(board, bytes, owned, parts.board),
         .memories = memories,
         .fabric = fabric,
         .count = cores.len,
@@ -210,6 +198,34 @@ fn prepareMode(
         prepared.cores[index] = try cpu.prepare(core, @intCast(index), bytes);
     }
     return prepared;
+}
+
+fn prepareMemories(bytes: []const u8, stores: []const *Store, include: bool) ![2]?memory.Prepared {
+    var memories: [2]?memory.Prepared = @splat(null);
+    errdefer deinitMemories(&memories);
+    if (!include) return memories;
+    for (stores, 0..) |store, index| {
+        const kind: file.Kind = if (index == 0) .memory else .second_memory;
+        const section = try file.Reader.find(bytes, kind) orelse return Error.Missing;
+        memories[index] = try memory.prepare(store, section.payload);
+    }
+    return memories;
+}
+
+fn deinitMemories(memories: *[2]?memory.Prepared) void {
+    for (memories) |*held| {
+        if (held.*) |*one| one.deinit();
+    }
+}
+
+fn prepareBoardPart(
+    board: anytype,
+    bytes: []const u8,
+    owned: bool,
+    include: bool,
+) !?board_snap.Prepared(@TypeOf(board.*)) {
+    if (!include) return null;
+    return if (owned) try board_snap.prepareAttached(board, bytes) else try board_snap.prepare(board, bytes);
 }
 
 pub fn load(bytes: []const u8, store: *Store, cores: []const *Cpu, board: anytype) !void {

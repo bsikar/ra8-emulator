@@ -54,13 +54,11 @@ pub const RedoError = error{
 /// Computes the Blake3-128 post-state digest over core register state plus touched sections.
 pub fn computeDigest(arch: *const ArchState, micro_bytes: []const u8) Digest {
     // Struct padding and inactive optional payloads are not guest state.
-    var buffer: [256]u8 = undefined;
-    var hashing = std.Io.Writer.Hashing(std.crypto.hash.Blake3).init(&buffer);
-    fields.write(&hashing.writer, arch.*) catch unreachable;
-    hashing.writer.writeAll(micro_bytes) catch unreachable;
-    hashing.writer.flush() catch unreachable;
+    var hasher = std.crypto.hash.Blake3.init(.{});
+    fields.hash(&hasher, arch.*);
+    hasher.update(micro_bytes);
     var full: [32]u8 = undefined;
-    hashing.hasher.final(&full);
+    hasher.final(&full);
     return full[0..16].*;
 }
 

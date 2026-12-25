@@ -93,7 +93,7 @@ fn signExtend(value: i64, bits: u7) i64 {
 fn unsignedShift(src: u64, shift: i16, round: bool, bits: u7) Result {
     const width: i16 = bits;
     const mask = lowMask(bits);
-    if (shift <= -width - @as(i16, @intFromBool(round))) return .{ .value = 0 };
+    if (shift <= -64 - @as(i16, @intFromBool(round))) return .{ .value = 0 };
     if (shift < 0) {
         const val = if (round) blk: {
             const s = src >> @as(u6, @intCast(-shift - 1));
@@ -112,7 +112,7 @@ fn unsignedShift(src: u64, shift: i16, round: bool, bits: u7) Result {
 /// of `bits` and returns the result sign-extended to 64 bits.
 fn signedShift(src: i64, shift: i16, round: bool, bits: u7) Result {
     const width: i16 = bits;
-    if (shift <= -width) return .{ .value = if (round) 0 else @bitCast(src >> 63) };
+    if (shift <= -64) return .{ .value = if (round) 0 else @bitCast(src >> 63) };
     if (shift < 0) {
         const val = if (round) blk: {
             const s = src >> @as(u6, @intCast(-shift - 1));
@@ -280,12 +280,17 @@ test "the 48-bit forms saturate at 48 bits and extend into the pair" {
     try expectRun(uqrshll48, 0x1000_0000_0000, 4, 0xFFFF_FFFF_FFFF, true);
     try expectRun(uqrshll48, 1 << 60, 0xFFFF_FFFC, 0xFFFF_FFFF_FFFF, true);
     try expectRun(uqrshll48, 0x8000_0000_0000, 0xD0, 1, false); // -48
-    try expectRun(uqrshll48, all, 0xCF, 0, false); // -49
+    try expectRun(uqrshll48, all, 0xCF, 0x8000, false); // -49 on 64-bit all-ones
+    try expectRun(uqrshll48, min64, 0xC0, 1, false); // -64
+    try expectRun(uqrshll48, all, 0xBF, 0, false); // -65
     try expectRun(sqrshrl48, 0x4000_0000_0000, 0xFF, 0x7FFF_FFFF_FFFF, true);
     try expectRun(sqrshrl48, 0xFFFF_C000_0000_0000, 0xFF, 0xFFFF_8000_0000_0000, false);
     try expectRun(sqrshrl48, 0xFFFF_8000_0000_0000, 0xFF, 0xFFFF_8000_0000_0000, true);
     try expectRun(sqrshrl48, 0xFFFF_FFFF_FFFF_FFE8, 4, all, false);
     try expectRun(sqrshrl48, all, 48, 0, false);
+    try expectRun(sqrshrl48, 0x4000_0000_0000_0000, 48, 0x4000, false);
+    try expectRun(sqrshrl48, 0x4000_0000_0000_0000, 63, 1, false);
+    try expectRun(sqrshrl48, 0x4000_0000_0000_0000, 64, 0, false);
 }
 
 test "the forms this group leaves alone" {

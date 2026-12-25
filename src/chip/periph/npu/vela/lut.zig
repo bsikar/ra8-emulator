@@ -127,6 +127,19 @@ fn dtypeMax(f: addr.Format) i128 {
     };
 }
 
+/// Whether ACTIVATION_MIN <= ACTIVATION_MAX for `ofm_f` and `q.activation`.
+pub fn validBounds(q: quant.State, ofm_f: addr.Format) bool {
+    const spec = parse(q.activation) orelse return false;
+    if (ofm_f.size == 4) {
+        if (spec == .none) return true;
+        return @max(@as(i128, signExtend8(q.activation_min)), -128) <=
+            @min(@as(i128, signExtend8(q.activation_max)), 127);
+    }
+    const low: i128 = @max(@as(i128, signExtendFmt(q.activation_min, ofm_f)), dtypeMin(ofm_f));
+    const high: i128 = @min(@as(i128, signExtendFmt(q.activation_max, ofm_f)), dtypeMax(ofm_f));
+    return low <= high;
+}
+
 /// Apply OFM zero point, activation clamping, and optional SHRAM LUT lookup.
 pub fn finalize(value: i128, ofm_zp: i32, ofm_f: addr.Format, q: quant.State, table: *const Table) i32 {
     const spec = parse(q.activation) orelse unreachable;
@@ -137,18 +150,18 @@ pub fn finalize(value: i128, ofm_zp: i32, ofm_f: addr.Format, q: quant.State, ta
             }
             const shifted = value + ofm_zp;
             const low: i128 = @max(@as(i128, signExtendFmt(q.activation_min, ofm_f)), dtypeMin(ofm_f));
-            const high: i128 = @min(@as(i128, signExtendFmt(q.activation_max, ofm_f)), dtypeMax(ofm_f));
+            const high: i128 = @max(low, @min(@as(i128, signExtendFmt(q.activation_max, ofm_f)), dtypeMax(ofm_f)));
             return @intCast(std.math.clamp(shifted, low, high));
         },
         .lut => |l| {
             const shifted = value + ofm_zp;
             if (ofm_f.size == 4) {
                 const low: i128 = @max(@as(i128, signExtend8(q.activation_min)), -128);
-                const high: i128 = @min(@as(i128, signExtend8(q.activation_max)), 127);
+                const high: i128 = @max(low, @min(@as(i128, signExtend8(q.activation_max)), 127));
                 return table.lookup32(l.slot, @intCast(std.math.clamp(shifted, low, high)));
             }
             const low: i128 = @max(@as(i128, signExtendFmt(q.activation_min, ofm_f)), dtypeMin(ofm_f));
-            const high: i128 = @min(@as(i128, signExtendFmt(q.activation_max, ofm_f)), dtypeMax(ofm_f));
+            const high: i128 = @max(low, @min(@as(i128, signExtendFmt(q.activation_max, ofm_f)), dtypeMax(ofm_f)));
             return table.lookup8(l.slot, @intCast(std.math.clamp(shifted, low, high)), ofm_f.signed);
         },
     }
@@ -309,4 +322,15 @@ test "conv with 2x zeros upsampling models transposed convolution" {
         80,  40,  100, 50,
     };
     try std.testing.expectEqualSlices(i32, &expected, &out);
+}
+
+test "validBounds rejects inverted int8 and int32-LUT activation ranges" {
+    const int8_f = addr.Format{ .signed = true, .size = 1, .layout = .nhwc };
+    const int32_f = addr.Format{ .signed = true, .size = 4, .layout = .nhwc };
+    try std.testing.expect(!test_lut.validBounds(.{ .activation_min = 10, .activation_max = 5 }, int8_f));
+    try std.testing.expect(!test_lut.validBounds(
+        .{ .activation = 0x3010, .activation_min = 10, .activation_max = 5 },
+        int32_f,
+    ));
+    try std.testing.expect(test_lut.validBounds(.{ .activation_min = 10, .activation_max = 5 }, int32_f));
 }

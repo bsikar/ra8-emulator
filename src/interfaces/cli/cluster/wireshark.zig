@@ -77,7 +77,7 @@ pub const Sink = struct {
         switch (self.backend) {
             .none => return,
             .file => |file| {
-                var fw = file.writer(self.io, &self.buf);
+                var fw = file.writerStreaming(self.io, &self.buf);
                 try self.stream.writePacket(&fw.interface, iface_id, timestamp_ns, packet);
                 try fw.interface.flush();
             },
@@ -131,4 +131,38 @@ test "wireshark Sink streams valid PCAP-NG blocks over loopback TCP" {
     try std.testing.expect(total >= 64);
     try std.testing.expectEqual(pcapng.shb_type, std.mem.readInt(u32, recv_buf[0..4], .little));
     try std.testing.expectEqual(pcapng.byte_order_magic, std.mem.readInt(u32, recv_buf[8..12], .little));
+}
+
+test "wireshark Sink appends multiple PCAP-NG packets to a file without overwriting SHB" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(path);
+    const capture = try std.fs.path.join(std.testing.allocator, &.{ path, "multi.pcapng" });
+    defer std.testing.allocator.free(capture);
+
+    var sink = try Sink.open(io, capture);
+    const eth_id = try sink.addInterface(.ethernet, "eth0");
+    try sink.writePacket(eth_id, 1000, &.{ 0xaa, 0xbb, 0xcc, 0xdd });
+    try sink.writePacket(eth_id, 2000, &.{ 0x11, 0x22, 0x33, 0x44 });
+    sink.close();
+
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, capture, std.testing.allocator, .limited(4096));
+    defer std.testing.allocator.free(bytes);
+
+    try std.testing.expect(bytes.len >= 64);
+    try std.testing.expectEqual(pcapng.shb_type, std.mem.readInt(u32, bytes[0..4], .little));
+    try std.testing.expectEqual(pcapng.byte_order_magic, std.mem.readInt(u32, bytes[8..12], .little));
+    var epb_count: usize = 0;
+    var off: usize = 0;
+    while (off + 8 <= bytes.len) {
+        const btype = std.mem.readInt(u32, bytes[off..][0..4], .little);
+        const blen = std.mem.readInt(u32, bytes[off + 4 ..][0..4], .little);
+        try std.testing.expect(blen >= 12 and off + blen <= bytes.len);
+        if (btype == 0x0000_0006) epb_count += 1;
+        off += blen;
+    }
+    try std.testing.expectEqual(@as(usize, 2), epb_count);
 }

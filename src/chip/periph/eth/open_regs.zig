@@ -32,14 +32,16 @@ pub const Bank = struct {
 
     pub fn read(self: *Bank, address: u32, width: u3) u32 {
         const index = find(address) orelse return 0;
-        if (address == 0x403C_E008 or address == 0x403C_E00C) return 0;
+        const aligned = lanes.word(address);
+        if (aligned == 0x403C_E008 or aligned == 0x403C_E00C) return 0;
         return lanes.part(self.values[index], address & 3, width);
     }
 
     pub fn write(self: *Bank, address: u32, width: u3, value: u32) void {
         self.writes +%= 1;
         const index = find(address) orelse return;
-        if (address == 0x403C_E008 or address == 0x403C_E00C) return;
+        const aligned = lanes.word(address);
+        if (aligned == 0x403C_E008 or aligned == 0x403C_E00C) return;
         self.values[index] = lanes.merge(self.values[index], address & 3, width, value);
     }
 
@@ -89,4 +91,11 @@ test "setup words retain writes and reserved GWCA words read zero" {
     try std.testing.expectEqual(@as(u32, 0xA5), bank.read(0x403C_D204, 4));
     try std.testing.expectEqual(@as(u32, 0), bank.read(0x403C_E008, 4));
     try std.testing.expectEqual(@as(usize, 5), bank.blocks().len);
+}
+
+test "narrow accesses to zeroed setup registers stay zero across all byte lanes" {
+    var bank = Bank{};
+    bank.write(0x403C_E009, 1, 0xAB);
+    try std.testing.expectEqual(@as(u32, 0), bank.read(0x403C_E009, 1));
+    try std.testing.expectEqual(@as(u32, 0), bank.read(0x403C_E008, 4));
 }

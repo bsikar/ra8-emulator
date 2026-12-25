@@ -7,6 +7,9 @@ const std = @import("std");
 pub const Rect = @import("../event/stream.zig").Event.Rect;
 
 const colour: u32 = 0x00FF_FFFF;
+const vec_len: usize = 8;
+const Vec = @Vector(vec_len, u32);
+const colour_vec: Vec = @splat(colour);
 
 /// The whole of a `width` by `height` panel.
 pub fn whole(width: u32, height: u32) Rect {
@@ -17,23 +20,34 @@ pub fn whole(width: u32, height: u32) Rect {
 /// `width` pixels wide and of one length, or null when they show the same.
 pub fn box(before: []const u32, after: []const u32, width: u32) ?Rect {
     if (width == 0 or before.len != after.len) return null;
-    const rows = before.len / width;
+    const w: usize = width;
+    const rows = before.len / w;
     var top: usize = 0;
-    while (top < rows and firstDiff(before, after, width, top) == null) {
-        top += 1;
+    var top_first: usize = 0;
+    while (top < rows) : (top += 1) {
+        const from = top * w;
+        if (firstDiffSpan(before[from..][0..w], after[from..][0..w], 0, w)) |col| {
+            top_first = col;
+            break;
+        }
     }
     if (top == rows) return null;
     var bottom = rows - 1;
-    while (firstDiff(before, after, width, bottom) == null) {
-        bottom -= 1;
+    var bot_first = top_first;
+    while (bottom > top) : (bottom -= 1) {
+        const from = bottom * w;
+        if (firstDiffSpan(before[from..][0..w], after[from..][0..w], 0, w)) |col| {
+            bot_first = col;
+            break;
+        }
     }
-    var left: usize = width;
-    var right: usize = 0;
-    for (top..bottom + 1) |row| {
-        const first = firstDiff(before, after, width, row) orelse continue;
-        left = @min(left, first);
-        right = @max(right, lastDiff(before, after, width, row));
+    var left = @min(top_first, bot_first);
+    var right = lastDiffSpan(before[top * w ..][0..w], after[top * w ..][0..w], top_first, w).?;
+    if (bottom > top) {
+        const bot_last = lastDiffSpan(before[bottom * w ..][0..w], after[bottom * w ..][0..w], bot_first, w).?;
+        right = @max(right, bot_last);
     }
+    widenMiddle(before, after, w, top + 1, bottom, &left, &right);
     return .{
         .x = narrow(left),
         .y = narrow(top),
@@ -42,27 +56,73 @@ pub fn box(before: []const u32, after: []const u32, width: u32) ?Rect {
     };
 }
 
-fn differs(a: u32, b: u32) bool {
+fn widenMiddle(
+    before: []const u32,
+    after: []const u32,
+    w: usize,
+    start_row: usize,
+    end_row: usize,
+    left: *usize,
+    right: *usize,
+) void {
+    var row = start_row;
+    while (row < end_row) : (row += 1) {
+        if (left.* == 0 and right.* + 1 == w) return;
+        const a_row = before[row * w ..][0..w];
+        const b_row = after[row * w ..][0..w];
+        if (left.* > 0) {
+            if (firstDiffSpan(a_row, b_row, 0, left.*)) |col| left.* = col;
+        }
+        if (right.* + 1 < w) {
+            if (lastDiffSpan(a_row, b_row, right.* + 1, w)) |col| right.* = col;
+        }
+    }
+}
+
+inline fn differs(a: u32, b: u32) bool {
     return (a ^ b) & colour != 0;
 }
 
-/// The first column of `row` that differs, or null when the row is the same.
-fn firstDiff(before: []const u32, after: []const u32, width: u32, row: usize) ?usize {
-    const from = row * width;
-    for (before[from..][0..width], after[from..][0..width], 0..) |a, b, column| {
-        if (differs(a, b)) return column;
+fn firstDiffSpan(before: []const u32, after: []const u32, start: usize, end: usize) ?usize {
+    var col = start;
+    while (col + vec_len <= end) : (col += vec_len) {
+        const va: Vec = before[col..][0..vec_len].*;
+        const vb: Vec = after[col..][0..vec_len].*;
+        if (@reduce(.Or, (va ^ vb) & colour_vec) != 0) {
+            return firstDiffScalar(before, after, col, col + vec_len);
+        }
+    }
+    return firstDiffScalar(before, after, col, end);
+}
+
+fn firstDiffScalar(before: []const u32, after: []const u32, start: usize, end: usize) ?usize {
+    var col = start;
+    while (col < end) : (col += 1) {
+        if (differs(before[col], after[col])) return col;
     }
     return null;
 }
 
-/// The last column of `row` that differs; the row is known to differ.
-fn lastDiff(before: []const u32, after: []const u32, width: u32, row: usize) usize {
-    const from = row * width;
-    var column: usize = width - 1;
-    while (!differs(before[from + column], after[from + column])) {
-        column -= 1;
+fn lastDiffSpan(before: []const u32, after: []const u32, start: usize, end: usize) ?usize {
+    var col = end;
+    while (col >= start + vec_len) {
+        col -= vec_len;
+        const va: Vec = before[col..][0..vec_len].*;
+        const vb: Vec = after[col..][0..vec_len].*;
+        if (@reduce(.Or, (va ^ vb) & colour_vec) != 0) {
+            return lastDiffScalar(before, after, col, col + vec_len);
+        }
     }
-    return column;
+    return lastDiffScalar(before, after, start, col);
+}
+
+fn lastDiffScalar(before: []const u32, after: []const u32, start: usize, end: usize) ?usize {
+    var col = end;
+    while (col > start) {
+        col -= 1;
+        if (differs(before[col], after[col])) return col;
+    }
+    return null;
 }
 
 fn narrow(value: usize) u16 {
@@ -121,4 +181,38 @@ test "pictures of different lengths, or no width, have no box to compare" {
 test "the whole panel is clamped to what a rectangle can say" {
     try std.testing.expectEqual(test_Rect{ .x = 0, .y = 0, .width = 1024, .height = 600 }, panel_diff.whole(1024, 600));
     try std.testing.expectEqual(@as(u16, 65535), panel_diff.whole(70_000, 1).width);
+}
+
+test "SIMD diff handles unaligned widths, single-row changes, and middle-row widening" {
+    const w: u32 = 25;
+    const h: u32 = 5;
+    var before: [w * h]u32 = @splat(0xFF10_2030);
+    var after = before;
+
+    // Single-row diff across vector boundary (col 7 and col 24).
+    after[2 * w + 7] = 0xFF10_2031;
+    after[2 * w + 24] = 0xFF10_2032;
+    try std.testing.expectEqual(
+        @as(?test_Rect, .{ .x = 7, .y = 2, .width = 18, .height = 1 }),
+        panel_diff.box(&before, &after, w),
+    );
+
+    // Top/bottom have narrow interior diffs; middle rows widen both left and right.
+    after = before;
+    after[0 * w + 12] = 0xFFAA_0000;
+    after[4 * w + 14] = 0xFFBB_0000;
+    after[1 * w + 1] = 0xFFCC_0000;
+    after[3 * w + 23] = 0xFFDD_0000;
+    try std.testing.expectEqual(
+        @as(?test_Rect, .{ .x = 1, .y = 0, .width = 23, .height = 5 }),
+        panel_diff.box(&before, &after, w),
+    );
+
+    // Middle row hits both edges (0 and w-1) triggering early full-width exit.
+    after[2 * w + 0] = 0xFFEE_0000;
+    after[2 * w + 24] = 0xFFFF_0000;
+    try std.testing.expectEqual(
+        @as(?test_Rect, .{ .x = 0, .y = 0, .width = 25, .height = 5 }),
+        panel_diff.box(&before, &after, w),
+    );
 }

@@ -137,11 +137,7 @@ pub const Entry = struct {
 
     /// The object's file name: lowercase hex of the 128-bit identity.
     pub fn name(self: Entry) refs.Name {
-        var out: refs.Name = undefined;
-        for (self.object, 0..) |byte, i| {
-            _ = std.fmt.bufPrint(out[i * 2 ..][0..2], "{x:0>2}", .{byte}) catch unreachable;
-        }
-        return out;
+        return std.fmt.bytesToHex(self.object, .lower);
     }
 };
 

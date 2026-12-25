@@ -125,11 +125,7 @@ pub fn objectName(object: [16]u8) [32]u8 {
     hasher.update(&object);
     var digest: [32]u8 = undefined;
     hasher.final(&digest);
-    var name: [32]u8 = undefined;
-    for (digest[0..16], 0..) |byte, i| {
-        _ = std.fmt.bufPrint(name[i * 2 ..][0..2], "{x:0>2}", .{byte}) catch unreachable;
-    }
-    return name;
+    return std.fmt.bytesToHex(digest[0..16].*, .lower);
 }
 
 const test_self = @This();

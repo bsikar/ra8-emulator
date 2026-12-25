@@ -55,10 +55,44 @@ pub const Points = struct {
         const asked = if (value == .null) &.{} else try p.list(value);
         if (asked.len > session.breaks.table.limits.capacity) return error.TooManyBreakpoints;
         var path_buffer: [4096]u8 = undefined;
-        const host_key = if (!instructions and
-            asked.len != 0 and
-            sources != null) try sources.?.pathFn(sources.?.context, key, false, &path_buffer) else key;
-        if (!instructions and asked.len != 0) if (sources) |access| try access.check();
+        const host_key = try resolveHostKey(key, instructions, asked.len != 0, sources, &path_buffer);
+        try validateAsked(asked, instructions, lines_start_at_one);
+        const core = live.currentCore();
+        try self.clearMatching(allocator, live, core, key);
+        try out.writeAll("{\"breakpoints\":[");
+        for (asked, 0..) |item, index| {
+            if (index > 0) try out.writeByte(',');
+            try self.installItem(
+                allocator,
+                live,
+                image,
+                core,
+                key,
+                host_key,
+                item,
+                instructions,
+                lines_start_at_one,
+                out,
+            );
+        }
+        try out.writeAll("]}");
+    }
+
+    fn resolveHostKey(
+        key: []const u8,
+        instructions: bool,
+        has_items: bool,
+        sources: ?inspection.Sources,
+        path_buffer: *[4096]u8,
+    ) ![]const u8 {
+        if (instructions or !has_items) return key;
+        const access = sources orelse return key;
+        const mapped = try access.pathFn(access.context, key, false, path_buffer);
+        try access.check();
+        return mapped;
+    }
+
+    fn validateAsked(asked: []const p.Value, instructions: bool, lines_start_at_one: bool) !void {
         for (asked) |item| {
             if (item != .object) return error.InvalidArguments;
             if (!instructions) {
@@ -66,7 +100,15 @@ pub const Points = struct {
                 if (lines_start_at_one and line == 0) return error.InvalidArguments;
             }
         }
-        const core = live.currentCore();
+    }
+
+    fn clearMatching(
+        self: *Points,
+        allocator: std.mem.Allocator,
+        live: *session.api.Session,
+        core: session.api.Core,
+        key: []const u8,
+    ) !void {
         var at: usize = 0;
         while (at < self.entries.items.len) {
             const entry = self.entries.items[at];
@@ -78,24 +120,37 @@ pub const Points = struct {
             allocator.free(entry.source);
             _ = self.entries.orderedRemove(at);
         }
-        try out.writeAll("{\"breakpoints\":[");
-        for (asked, 0..) |item, index| {
-            if (index > 0) try out.writeByte(',');
-            if (p.get(item, "condition") != .null or
-                p.get(item, "hitCondition") != .null or
-                p.get(item, "logMessage") != .null)
-            {
-                try p.quote(out, .{ .verified = false, .message = "conditional and log breakpoints are unsupported" });
-                continue;
-            }
-            const line = if (instructions) 0 else try p.number(p.get(item, "line"));
-            const address = if (instructions) instruction(item) catch null else session.source.breakAt(
-                image,
-                .{ .file = host_key, .line = line +| @intFromBool(!lines_start_at_one) },
-            );
-            try self.install(allocator, live, core, key, address, line, out);
+    }
+
+    fn installItem(
+        self: *Points,
+        allocator: std.mem.Allocator,
+        live: *session.api.Session,
+        image: ?session.symbols.Image,
+        core: session.api.Core,
+        key: []const u8,
+        host_key: []const u8,
+        item: p.Value,
+        instructions: bool,
+        lines_start_at_one: bool,
+        out: *std.Io.Writer,
+    ) !void {
+        if (hasUnsupportedCondition(item)) {
+            try p.quote(out, .{ .verified = false, .message = "conditional and log breakpoints are unsupported" });
+            return;
         }
-        try out.writeAll("]}");
+        const line = if (instructions) 0 else try p.number(p.get(item, "line"));
+        const address = if (instructions) instruction(item) catch null else session.source.breakAt(
+            image,
+            .{ .file = host_key, .line = line +| @intFromBool(!lines_start_at_one) },
+        );
+        try self.install(allocator, live, core, key, address, line, out);
+    }
+
+    fn hasUnsupportedCondition(item: p.Value) bool {
+        return p.get(item, "condition") != .null or
+            p.get(item, "hitCondition") != .null or
+            p.get(item, "logMessage") != .null;
     }
 
     fn install(

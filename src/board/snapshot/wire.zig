@@ -58,6 +58,9 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
 }
 
 fn fits(wire: anytype) bool {
+    for (wire.controller.channels) |channel| {
+        if (channel.rx.staged_len > channel.rx.staged.len or channel.rx.served > channel.rx.staged_len) return false;
+    }
     const line = wire.touchline;
     const panel = wire.panel;
     return wire.expander.pointer < wire.expander.registers.len and
@@ -152,4 +155,21 @@ test "full expander pointer outside register file preserves target wire and devi
     try std.testing.expectEqual(@as(u8, 0), target.wire.expander.pointer);
     try std.testing.expectEqual(@as(u32, 2), target.wire.expander.writes);
     try std.testing.expect(target.wire.controller.devices.devices[0].?.context == context);
+}
+
+test "wire snapshot load refuses out-of-range RIIC channel rx staged_len or served" {
+    var src = testBusy();
+    src.wire.controller.channels[0].rx.staged_len = src.wire.controller.channels[0].rx.staged.len + 1;
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    try testSaved(&src, &out);
+
+    var dst: TestStand = .{};
+    try std.testing.expectError(Error.BadValue, load(&dst, out.written()));
+
+    src.wire.controller.channels[0].rx.staged_len = 2;
+    src.wire.controller.channels[0].rx.served = 3;
+    out.clearRetainingCapacity();
+    try testSaved(&src, &out);
+    try std.testing.expectError(Error.BadValue, load(&dst, out.written()));
 }

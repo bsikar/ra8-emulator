@@ -206,8 +206,10 @@ pub const FrameCache = struct {
 
     /// Moves a segment's payloads to a new cold file.
     fn spill(self: *FrameCache, seg: *Segment) !void {
-        var name_buf: [16]u8 = undefined;
-        const name = std.fmt.bufPrint(&name_buf, "seg-{x:0>8}", .{seg.id}) catch unreachable;
+        var id_be: [4]u8 = undefined;
+        std.mem.writeInt(u32, &id_be, seg.id, .big);
+        const name_buf = "seg-".* ++ std.fmt.bytesToHex(id_be, .lower);
+        const name: []const u8 = &name_buf;
         const backing = self.backing.?;
         const file = try backing.createFn(backing.context, name);
         errdefer file.vtable.close(file.context);

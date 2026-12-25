@@ -152,10 +152,12 @@ pub const Tas = struct {
     }
 
     fn word(self: *const Tas, offset: u32) u32 {
+        if (offset < reg.start or offset >= reg.end) return 0;
         return self.words[(offset - reg.start) / 4];
     }
 
     fn setWord(self: *Tas, offset: u32, value: u32) void {
+        if (offset < reg.start or offset >= reg.end) return;
         self.words[(offset - reg.start) / 4] = value;
     }
 

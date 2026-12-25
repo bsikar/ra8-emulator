@@ -13,8 +13,8 @@
 //! (Armv8-M ARM DDI0553, TT_RESP). NSR and NSRW are R and RW for an address
 //! attributed Non-secure, so `merge` recomputes them from this half.
 //!
-//! The A bit asks for the Non-secure MPU. The model keeps one MPU bank per
-//! core, so TTA and TTAT read that bank.
+//! The A bit asks for the Non-secure MPU (falling back to the single bank when
+//! no separate Non-secure MPU is attached).
 const std = @import("std");
 
 const background = @import("../../periph/mpu/background.zig");
@@ -254,4 +254,31 @@ test "merge keeps the security half and recomputes NSR and NSRW" {
         tt_mpu.merge(security, test_mrvalid | test_field.r),
     );
     try std.testing.expectEqual(test_field.s, tt_mpu.merge(test_field.s | both, 0));
+}
+
+test "TTA and TTAT in Non-secure state raise Undefined" {
+    var rig: Rig = undefined;
+    try rig.init(test_on);
+    rig.cpu.banked.switchTo(&rig.cpu.regs, .non_secure);
+    try std.testing.expectError(error.Undefined, rig.run(form(true, false), open_at));
+    try std.testing.expectError(error.Undefined, rig.run(form(true, true), open_at));
+}
+
+test "dual-bank MPU routes TT vs TTA and checks CONTROL_NS.nPRIV for TTA" {
+    var rig: Rig = undefined;
+    try rig.init(test_on);
+    var unit_ns = test_mpu.Mpu{ .ctrl = test_on };
+    unit_ns.table[3] = test_region(0x3210_0800, 0); // privileged-only region 3 in MPU_NS
+    rig.check.unit_ns = &unit_ns;
+    rig.check.state = &rig.cpu.banked.current;
+    // Secure TT sees MPU_S region 2; Secure TTA sees MPU_NS region 3.
+    try std.testing.expectEqual(ns_secure_half | test_mrvalid | 2 | both, try rig.run(form(false, false), privileged_at));
+    try std.testing.expectEqual(ns_secure_half | test_mrvalid | 3 | both, try rig.run(form(true, false), privileged_at));
+    // TTA honors CONTROL_NS.nPRIV: unprivileged NS cannot read privileged-only MPU_NS region 3.
+    rig.cpu.banked.other.control = chip_root.core.cpu.regs.control_bits.npriv;
+    try std.testing.expectEqual(test_field.srvalid | test_mrvalid | 3, try rig.run(form(true, false), privileged_at));
+    // Non-secure TT reads MPU_NS region 3.
+    rig.cpu.banked.other.control = 0;
+    rig.cpu.banked.switchTo(&rig.cpu.regs, .non_secure);
+    try std.testing.expectEqual(test_mrvalid | 3 | both, try rig.run(form(false, false), privileged_at));
 }

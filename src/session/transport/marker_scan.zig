@@ -47,12 +47,16 @@ pub fn scan(
     const prior = transport_mod.budgetOf(session, core);
     self.cancel();
     self.epoch += 1;
-    defer session.setRunBudget(core, prior) catch {};
+    defer session.setRunBudget(core, prior) catch |err| {
+        std.log.warn("marker_scan: failed to restore run budget: {s}", .{@errorName(err)});
+    };
     try self.restoreBase(base);
     session.setReplaying(true);
     defer session.setReplaying(false);
     const id = try session.setBreakpoint(core, .{ .address = address });
-    defer session.clearBreakpoint(core, id) catch {};
+    defer session.clearBreakpoint(core, id) catch |err| {
+        std.log.warn("marker_scan: failed to clear temporary breakpoint {d}: {s}", .{ id, @errorName(err) });
+    };
     try walk(session, core, address, id, allocator, out);
 }
 

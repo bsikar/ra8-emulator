@@ -97,22 +97,28 @@ pub const Media = struct {
     }
 
     fn ensureBuffers(self: *Media, width: u32, height: u32, count: usize) !void {
+        _ = height;
+        _ = std.math.mul(u32, width, 4) catch return error.BadFrameShape;
         const rgba_len = std.math.mul(usize, count, 4) catch return error.BadFrameShape;
-        if (self.fb_pixels.len != rgba_len) {
-            const next = try self.allocator.alloc(u8, rgba_len);
+        const next_fb: ?[]u8 = if (self.fb_pixels.len != rgba_len)
+            try self.allocator.alloc(u8, rgba_len)
+        else
+            null;
+        errdefer if (next_fb) |buf| self.allocator.free(buf);
+        const next_argb: ?[]u32 = if (self.argb_scratch.len != count)
+            try self.allocator.alloc(u32, count)
+        else
+            null;
+        if (next_fb) |buf| {
+            @memset(buf, 0);
             if (self.fb_pixels.len != 0) self.allocator.free(self.fb_pixels);
-            @memset(next, 0);
-            self.fb_pixels = next;
+            self.fb_pixels = buf;
         }
-        if (self.argb_scratch.len != count) {
-            const next = try self.allocator.alloc(u32, count);
+        if (next_argb) |buf| {
+            @memset(buf, 0);
             if (self.argb_scratch.len != 0) self.allocator.free(self.argb_scratch);
-            @memset(next, 0);
-            self.argb_scratch = next;
+            self.argb_scratch = buf;
         }
-        self.fb_header.width = width;
-        self.fb_header.height = height;
-        self.fb_header.stride_bytes = width * 4;
     }
 
     fn commitFrame(self: *Media, width: u32, height: u32, x: u16, y: u16, w: u16, h: u16) void {
@@ -217,4 +223,13 @@ test "Media attaches SSIE0 listener and streams samples into the PCM ring" {
     var out: [2]i16 = undefined;
     try std.testing.expectEqual(@as(usize, 2), media.audio.readInto(&out));
     try std.testing.expectEqualSlices(i16, &.{ 0x1122, -256 }, &out);
+}
+
+test "ensureBuffers rejects u32 stride overflow and keeps prior state on failure" {
+    var media = Media.init(std.testing.allocator);
+    defer media.deinit();
+    try media.writeGrayscale(2, 2, &.{ 1, 2, 3, 4 }, 0, 0, 2, 2);
+    try std.testing.expectEqual(@as(u32, 2), media.fb_header.width);
+    try std.testing.expectError(error.BadFrameShape, media.ensureBuffers(0x4000_0001, 1, 1));
+    try std.testing.expectEqual(@as(u32, 2), media.fb_header.width);
 }

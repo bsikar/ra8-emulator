@@ -97,9 +97,9 @@ pub fn tick(
     before_ns: u64,
 ) !void {
     const elapsed_ns = time_base.now() - before_ns;
-    const scaled = elapsed_ns * timer_hz + self.timer_rem;
-    self.timer_rem = scaled % timebase.ns_per_s;
-    self.periph.timers.tick(scaled / timebase.ns_per_s);
+    const scaled: u128 = @as(u128, elapsed_ns) * timer_hz + self.timer_rem;
+    self.timer_rem = @intCast(scaled % timebase.ns_per_s);
+    self.periph.timers.tick(@intCast(scaled / timebase.ns_per_s));
     console_input.pollPush(&self.periph.uarts.channels[0]);
     try syncLine(&self.direct_irqs[0], core0, irq0_lines, hx_periph.irqs.mailbox, self.periph.mailbox.pendingM());
     if (core1) |second| {
@@ -357,4 +357,20 @@ test "HX6538 snapshots tag [0xFF, hx6538] and refuse WrongPart across ra8d2 and 
         try std.testing.expectError(error.WrongPart, board_snap.load(board, d2_bytes.written()));
         try std.testing.expectEqual(@as(u8, 0x33), board.c6.reply[0]);
     }
+}
+
+test "HX6538 tick handles large virtual elapsed_ns without u64 overflow" {
+    var store = try Store.initFor(null, catalog.hx6538.memory);
+    defer store.deinit();
+    var line: sci_line.Line = .{};
+    var state: State = .{};
+    state.seed(&line);
+    state.periph.timers.channels[0].reload = 1000;
+    state.periph.timers.channels[0].value = 1000;
+    state.periph.timers.channels[0].ctrl = hx_periph.timer.ctrl_bits.enable;
+    var npu = npu_mod.Npu.initAt(hx_periph.ethos_u55_base, npu_mod.config_u55_64);
+    var tb: timebase.TimeBase = .{ .hz = 1_000_000 }; // 1 MHz so 1e9 cycles = 1000s > u64/24MHz
+    tb.advance(1_000_000_000);
+    var console_in: sci_input.Input = .{};
+    try tick(&state, &npu, &tb, &console_in, .{ .store = &store }, null, hx_periph.irqs.lines, 0, 0);
 }

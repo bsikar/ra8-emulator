@@ -233,33 +233,30 @@ pub const Npu = struct {
     /// result. Every exit that is not a completed job is a fault, and every
     /// fault raises the interrupt.
     fn execute(self: *Npu) void {
-        const memory = self.memory orelse return self.fault(
-            field.status_bus_error,
-            &self.unreachable_memory,
-        );
-        const stream = self.readStream(memory) orelse return self.fault(
-            field.status_bus_error,
-            &self.unreachable_memory,
-        );
-        if (stream[0] & cmd.header.magic_mask != cmd.header.magic) return vela.hook.kick(self, memory);
-        const program = cmd.decode(self.reg[off.qsize / 4], stream) catch |why| {
-            const counter = switch (why) {
-                cmd.Reject.UnknownOpcode => &self.unknown_ops,
-                else => &self.malformed,
-            };
+        const memory = self.memory orelse return self.fault(field.status_bus_error, &self.unreachable_memory);
+        const head = self.readHead(memory) orelse return self.fault(field.status_bus_error, &self.unreachable_memory);
+        if (head & cmd.header.magic_mask != cmd.header.magic) return vela.hook.kick(self, memory);
+        const qsize = self.reg[off.qsize / 4];
+        if (qsize < cmd.header.bytes) return self.fault(field.status_parse, &self.malformed);
+        const stream = self.readStream(memory) orelse
+            return self.fault(field.status_bus_error, &self.unreachable_memory);
+        const program = cmd.decode(qsize, stream) catch |why| {
+            const counter = if (why == cmd.Reject.UnknownOpcode) &self.unknown_ops else &self.malformed;
             return self.fault(field.status_parse, counter);
         };
-        const source = self.regionBase(program.source) orelse return self.fault(
-            field.status_parse,
-            &self.unmapped_region,
-        );
-        const destination = self.regionBase(program.destination) orelse return self.fault(
-            field.status_parse,
-            &self.unmapped_region,
-        );
+        const source = self.regionBase(program.source) orelse
+            return self.fault(field.status_parse, &self.unmapped_region);
+        const destination = self.regionBase(program.destination) orelse
+            return self.fault(field.status_parse, &self.unmapped_region);
         const moved = transfer(memory, program, source, destination);
         if (moved.short) return self.cutShort(moved);
         self.complete(program, moved.check);
+    }
+
+    fn readHead(self: *const Npu, memory: Guest) ?u32 {
+        const base = self.reg64(off.qbase);
+        if (base > std.math.maxInt(u32)) return null;
+        return memory.readWord(@intCast(base)) catch null;
     }
 
     /// The five header words at QBASE, or null if guest memory refused one.
@@ -850,3 +847,20 @@ const Bench = struct {
         poke(&self.unit, npu.off.command, npu.field.cmd_run);
     }
 };
+
+test "a short 4-byte Vela STOP at the very end of the arena runs without bus fault" {
+    var bench: Bench = undefined;
+    try bench.open();
+    defer bench.close();
+
+    const end_word = arena_base + arena_size - 4;
+    try bench.core.writeWord(end_word, 0xFFFF_0000); // NPU_OP_STOP
+    poke(&bench.unit, npu.off.qbase, end_word);
+    poke(&bench.unit, npu.off.qbase + npu.geometry.hi_offset, 0);
+    poke(&bench.unit, npu.off.qsize, 4);
+    bench.kick();
+
+    try std.testing.expectEqual(@as(u32, 1), bench.unit.vela.jobs);
+    try std.testing.expectEqual(@as(u32, 0), bench.unit.unreachable_memory);
+    try std.testing.expect(test_peek(&bench.unit, npu.off.status) & npu.field.status_cmd_end != 0);
+}

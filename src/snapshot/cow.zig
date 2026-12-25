@@ -69,6 +69,9 @@ pub const CowSnapshot = struct {
     non_mem_blob: []u8 = &.{},
     needs_full_restore: bool = false,
     restoring: bool = false,
+    has_last_dirty: bool = false,
+    last_dirty_base: u32 = 0,
+    last_dirty_page: u32 = 0,
     stats_data: Stats = .{},
 
     pub fn init(allocator: std.mem.Allocator) CowSnapshot {
@@ -104,6 +107,7 @@ pub const CowSnapshot = struct {
         self.golden_pages.clearRetainingCapacity();
         self.dirty_indices.clearRetainingCapacity();
         self.needs_full_restore = false;
+        self.has_last_dirty = false;
         self.stats_data.cached_pages = 0;
         self.stats_data.dirty_pages = 0;
     }
@@ -130,6 +134,7 @@ pub const CowSnapshot = struct {
         }
         var page: u32 = @intCast(first_page_u64);
         const last: u32 = @intCast(last_page_u64);
+        if (page == last and self.isLastDirty(base, page)) return;
         while (true) {
             try self.markPageDirty(base, page, reader);
             if (page == last) break;
@@ -138,6 +143,16 @@ pub const CowSnapshot = struct {
     }
 
     /// Save the golden pre-image of a single page on first touch and mark dirty.
+    inline fn isLastDirty(self: *const CowSnapshot, base: u32, page_index: u32) bool {
+        return self.has_last_dirty and self.last_dirty_base == base and self.last_dirty_page == page_index;
+    }
+
+    inline fn rememberDirty(self: *CowSnapshot, base: u32, page_index: u32) void {
+        self.has_last_dirty = true;
+        self.last_dirty_base = base;
+        self.last_dirty_page = page_index;
+    }
+
     pub fn markPageDirty(
         self: *CowSnapshot,
         base: u32,
@@ -145,6 +160,7 @@ pub const CowSnapshot = struct {
         reader: PageReader,
     ) error{OutOfMemory}!void {
         if (self.restoring or self.needs_full_restore) return;
+        if (self.isLastDirty(base, page_index)) return;
         const key: PageKey = .{ .base = base, .page_index = page_index };
         if (self.golden_pages.get(key)) |idx| {
             if (!self.pool.items[idx].dirty) {
@@ -152,6 +168,7 @@ pub const CowSnapshot = struct {
                 self.pool.items[idx].dirty = true;
                 self.stats_data.dirty_pages = self.dirty_indices.items.len;
             }
+            self.rememberDirty(base, page_index);
             return;
         }
 
@@ -174,6 +191,7 @@ pub const CowSnapshot = struct {
             .bytes = page_buf,
         });
         self.dirty_indices.appendAssumeCapacity(idx);
+        self.rememberDirty(base, page_index);
         self.stats_data.cached_pages = self.pool.items.len;
         self.stats_data.dirty_pages = self.dirty_indices.items.len;
     }
@@ -192,6 +210,7 @@ pub const CowSnapshot = struct {
         }
         self.dirty_indices.clearRetainingCapacity();
         self.needs_full_restore = false;
+        self.has_last_dirty = false;
         self.stats_data.dirty_pages = 0;
         self.stats_data.full_fallbacks += 1;
         self.stats_data.restores += 1;
@@ -201,6 +220,7 @@ pub const CowSnapshot = struct {
     /// Returns the number of 4 KiB pages restored.
     pub fn restoreDirty(self: *CowSnapshot, writer: PageWriter) anyerror!usize {
         if (self.needs_full_restore) return Error.NeedsFullRestore;
+        self.has_last_dirty = false;
         self.restoring = true;
         defer self.restoring = false;
 
@@ -357,4 +377,38 @@ test "CowSnapshot restoreDirty marks needs_full_restore when writer fails" {
     const err = cow.restoreDirty(.{ .context = &ctx, .writeFn = FailWriter.write });
     try std.testing.expectError(error.DiskFull, err);
     try std.testing.expect(cow.needs_full_restore);
+}
+
+test "CowSnapshot MRU dirty cache invalidates on restore, clearCache, and finishFullRestore" {
+    const allocator = std.testing.allocator;
+    var mem: [2 * page_size]u8 = @splat(0x22);
+    var backing = SliceBacking{ .base = 0x2200_0000, .bytes = &mem };
+    var cow = CowSnapshot.init(allocator);
+    defer cow.deinit();
+
+    // Repeated writes on same page hit MRU without duplicating dirty_indices.
+    try backing.writeThrough(&cow, 16, "AAAA");
+    try backing.writeThrough(&cow, 32, "BBBB");
+    try std.testing.expectEqual(@as(usize, 1), cow.dirtyCount());
+
+    // restoreDirty clears MRU so subsequent write to same page re-marks dirty.
+    try std.testing.expectEqual(@as(usize, 1), try cow.restoreDirty(backing.writer()));
+    try backing.writeThrough(&cow, 16, "CCCC");
+    try std.testing.expectEqual(@as(usize, 1), cow.dirtyCount());
+    try std.testing.expectEqual(@as(usize, 1), try cow.restoreDirty(backing.writer()));
+    try std.testing.expectEqual(@as(u8, 0x22), mem[16]);
+
+    // finishFullRestore clears MRU so subsequent write to same page re-marks dirty.
+    try backing.writeThrough(&cow, 16, "DDDD");
+    cow.finishFullRestore();
+    try backing.writeThrough(&cow, 16, "EEEE");
+    try std.testing.expectEqual(@as(usize, 1), cow.dirtyCount());
+
+    // clearCache clears MRU and golden pool so new pre-image is captured.
+    cow.clearCache();
+    @memset(&mem, 0x77);
+    try backing.writeThrough(&cow, 16, "FFFF");
+    try std.testing.expectEqual(@as(usize, 1), cow.dirtyCount());
+    try std.testing.expectEqual(@as(usize, 1), try cow.restoreDirty(backing.writer()));
+    try std.testing.expectEqual(@as(u8, 0x77), mem[16]);
 }

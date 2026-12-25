@@ -28,7 +28,8 @@ pub fn read(cursor: *fields.Cursor, live: *const Sdhi) fields.Error!Sdhi {
 
 /// Whether the transfer's word index lands inside a block.
 pub fn fits(unit: *const Sdhi) bool {
-    return unit.data.word_idx <= xfer.words_per_block;
+    if (unit.data.phase == .none) return unit.data.word_idx <= xfer.words_per_block;
+    return unit.data.word_idx < xfer.words_per_block;
 }
 
 const half = @This();
@@ -78,5 +79,16 @@ test "a word index past a block does not fit" {
     unit.data.word_idx = test_xfer.words_per_block;
     try std.testing.expect(half.fits(&unit));
     unit.data.word_idx = test_xfer.words_per_block + 1;
+    try std.testing.expect(!half.fits(&unit));
+}
+
+test "fits rejects word_idx equal to words_per_block during an active phase" {
+    var unit = test_Sdhi.init();
+    unit.data.phase = .read;
+    unit.data.word_idx = test_xfer.words_per_block - 1;
+    try std.testing.expect(half.fits(&unit));
+    unit.data.word_idx = test_xfer.words_per_block;
+    try std.testing.expect(!half.fits(&unit));
+    unit.data.phase = .write;
     try std.testing.expect(!half.fits(&unit));
 }

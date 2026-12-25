@@ -59,21 +59,23 @@ pub const Reader = struct {
 
     /// The next register write, or why there is not one.
     pub fn next(self: *Reader) union(enum) { entry: Entry, stop: Stop } {
-        if (self.fetched >= encoding.max_words) return .{ .stop = .unmodelled };
-        self.fetched += 1;
-        const tag = self.word() orelse return .{ .stop = .fault };
-        if (tag & encoding.one_index != 0) {
-            const index = tag & encoding.index_mask;
-            if (index == encoding.dliststart_index) return .{ .stop = .ended };
-            const value = self.word() orelse return .{ .stop = .fault };
-            return .{ .entry = .{ .index = index, .value = value } };
+        while (true) {
+            if (self.fetched >= encoding.max_words) return .{ .stop = .unmodelled };
+            self.fetched += 1;
+            const tag = self.word() orelse return .{ .stop = .fault };
+            if (tag & encoding.one_index != 0) {
+                const index = tag & encoding.index_mask;
+                if (index == encoding.dliststart_index) return .{ .stop = .ended };
+                const value = self.word() orelse return .{ .stop = .fault };
+                return .{ .entry = .{ .index = index, .value = value } };
+            }
+            if (tag & encoding.index_mask == encoding.end_of_list) {
+                const argument = tag >> encoding.argument_shift & encoding.index_mask;
+                if (argument == encoding.argument_wait) continue;
+                return .{ .stop = .ended };
+            }
+            return .{ .stop = .unmodelled };
         }
-        if (tag & encoding.index_mask == encoding.end_of_list) {
-            const argument = tag >> encoding.argument_shift & encoding.index_mask;
-            if (argument == encoding.argument_wait) return self.next();
-            return .{ .stop = .ended };
-        }
-        return .{ .stop = .unmodelled };
     }
 
     fn word(self: *Reader) ?u32 {

@@ -46,11 +46,10 @@ pub fn extendLive(w: *ReverseWindow, core: engine.Core) !void {
     };
 }
 
-/// What a slot did to the state beside guest memory: its delta, and the
-/// whole post image when the slot was saved whole (`whole`).
+/// What a slot did to the state beside guest memory: its delta, and whether
+/// `w.scratch_side` holds the whole post image (`whole`).
 const Side = struct {
     delta: delta_mod.Delta,
-    post: std.ArrayList(u8) = .empty,
     whole: bool = true,
 };
 
@@ -75,19 +74,15 @@ fn quiet(
 /// whose sections kept their layout, else from the whole side save.
 fn sideOf(w: *ReverseWindow, is_quiet: bool) !Side {
     if (is_quiet) if (try coreDelta(w)) |delta| return .{ .delta = delta, .whole = false };
-    var post: std.ArrayList(u8) = .empty;
-    errdefer post.deinit(w.allocator);
-    try w.port.sideInto(w.allocator, &post);
-    return .{ .delta = try delta_mod.encode(w.allocator, w.image.items, post.items), .post = post };
+    try w.port.sideInto(w.allocator, &w.scratch_side);
+    return .{ .delta = try delta_mod.encode(w.allocator, w.image.items, w.scratch_side.items), .whole = true };
 }
 
 fn coreDelta(w: *ReverseWindow) !?delta_mod.Delta {
-    var core: std.ArrayList(u8) = .empty;
-    defer core.deinit(w.allocator);
-    try w.port.coreInto(w.allocator, &core);
+    try w.port.coreInto(w.allocator, &w.scratch_side);
     const span = (try delta_mod.coreSpan(w.image.items)) orelse return null;
-    if (span.hi - span.lo != core.items.len) return null;
-    return try delta_mod.encodeRuns(w.allocator, w.image.items[span.lo..span.hi], core.items, span.lo);
+    if (span.hi - span.lo != w.scratch_side.items.len) return null;
+    return try delta_mod.encodeRuns(w.allocator, w.image.items[span.lo..span.hi], w.scratch_side.items, span.lo);
 }
 
 fn recordSlotWith(w: *ReverseWindow, core: engine.Core, live: bool) !void {
@@ -116,11 +111,11 @@ fn recordSlotWith(w: *ReverseWindow, core: engine.Core, live: bool) !void {
 
     const records = w.recording.records[mark..w.recording.record_count];
     var side = try sideOf(w, quiet(w, pre_pos, post_pos, touches, records));
-    defer side.post.deinit(w.allocator);
     errdefer side.delta.deinit(w.allocator);
+    const post_side: []const u8 = if (side.whole) w.scratch_side.items else &.{};
     const kind: engine.Kind = if (side.delta.board or touchesPart(records)) .complex else .ram_cpu;
-    const digest: Digest = if (kind == .complex) try slotDigest(w, side.post.items, records) else @splat(0);
-    var micro = try captureSlotMicro(w, kind, side.post.items, micro_mask);
+    const digest: Digest = if (kind == .complex) try slotDigest(w, post_side, records) else @splat(0);
+    var micro = try captureSlotMicro(w, kind, post_side, micro_mask);
     defer micro.deinit(w.allocator);
     try w.slots.ensureUnusedCapacity(w.allocator, 1);
     const post_arch = slot_mod.ArchState.capture(cpu);
@@ -130,7 +125,7 @@ fn recordSlotWith(w: *ReverseWindow, core: engine.Core, live: bool) !void {
         return resetAfterBarrier(w, &side.delta);
     }
     if (side.whole) {
-        std.mem.swap(std.ArrayList(u8), &w.image, &side.post);
+        std.mem.swap(std.ArrayList(u8), &w.image, &w.scratch_side);
     } else {
         try side.delta.flip(w.allocator, &w.image, true);
     }
@@ -208,11 +203,9 @@ pub fn reexecute(w: *ReverseWindow, slot: *engine.Slot) !void {
     const mark = w.recording.record_count;
     errdefer rollback(w, mark) catch w.drop();
     try w.port.step(slot.core);
-    var post_image: std.ArrayList(u8) = .empty;
-    defer post_image.deinit(w.allocator);
-    try w.port.sideInto(w.allocator, &post_image);
+    try w.port.sideInto(w.allocator, &w.scratch_side);
     const fresh = w.recording.records[mark..w.recording.record_count];
-    const actual = try slotDigest(w, post_image.items, fresh);
+    const actual = try slotDigest(w, w.scratch_side.items, fresh);
     if (!std.mem.eql(u8, &actual, &slot.digest) or !sameShape(payload.byte_records, fresh)) {
         w.refusal = .{
             .position = slot.pre,
@@ -228,7 +221,7 @@ pub fn reexecute(w: *ReverseWindow, slot: *engine.Slot) !void {
     }
     w.recording.record_count = mark;
     w.trail.cursor += 1;
-    std.mem.swap(std.ArrayList(u8), &w.image, &post_image);
+    std.mem.swap(std.ArrayList(u8), &w.image, &w.scratch_side);
 }
 
 /// The post digest of one slot: the side image, then every write's place

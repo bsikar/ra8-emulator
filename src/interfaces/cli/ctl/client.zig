@@ -55,6 +55,7 @@ pub const Client = struct {
                 try self.link.child.spawn(io, argv);
             },
         }
+        errdefer self.close();
         self.client = proto.Client.init(self.transport(), self.rx, proto.capabilities);
         try self.client.greet(self.tx);
         while (true) {

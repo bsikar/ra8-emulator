@@ -23,22 +23,32 @@ pub fn parse(argv: []const []const u8) !Arguments {
     result.len = 2;
     var source: usize = 4;
     while (source < argv.len) {
-        const flag = argv[source];
-        source += 1;
-        if (result.len >= capacity) return error.TooManyArguments;
-        const from = std.mem.eql(u8, flag, "--from");
-        const to = std.mem.eql(u8, flag, "--to");
-        result.values[result.len] = if (from) "--cpu-load-from" else if (to) "--cpu-load-to" else flag;
-        result.len += 1;
-        if (from or to) {
-            if (source >= argv.len) return error.MissingValue;
-            if (result.len >= capacity) return error.TooManyArguments;
-            result.values[result.len] = argv[source];
-            result.len += 1;
-            source += 1;
-        }
+        try appendFlag(&result, argv, &source);
     }
     return result;
+}
+
+fn pushArg(result: *Arguments, value: []const u8) !void {
+    if (result.len >= capacity) return error.TooManyArguments;
+    result.values[result.len] = value;
+    result.len += 1;
+}
+
+fn appendFlag(result: *Arguments, argv: []const []const u8, source: *usize) !void {
+    const flag = argv[source.*];
+    source.* += 1;
+    const mapped = if (std.mem.eql(u8, flag, "--from"))
+        "--cpu-load-from"
+    else if (std.mem.eql(u8, flag, "--to"))
+        "--cpu-load-to"
+    else {
+        try pushArg(result, flag);
+        return;
+    };
+    try pushArg(result, mapped);
+    if (source.* >= argv.len) return error.MissingValue;
+    try pushArg(result, argv[source.*]);
+    source.* += 1;
 }
 
 test "cpu-load options become ordinary run arguments" {

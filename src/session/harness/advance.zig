@@ -1,5 +1,7 @@
 //! The display's advance: run CPU0 until the board's time reaches a deadline.
 
+const std = @import("std");
+
 const Board = @import("ra8_board").board.Board;
 const board_boundary = @import("../board/boundary.zig");
 const session_api = @import("../api.zig");
@@ -14,7 +16,9 @@ pub fn run(
 ) anyerror!void {
     const selected = session.currentCore();
     try session.switchTo(.cpu0);
-    defer session.switchTo(selected) catch {};
+    defer session.switchTo(selected) catch |err| {
+        std.log.warn("advance: failed to restore selected core: {s}", .{@errorName(err)});
+    };
     const deadline = (try session.now()) +| max_ns;
     const budget = session.live.budget;
     defer session.live.budget = budget;

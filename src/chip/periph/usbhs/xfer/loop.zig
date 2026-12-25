@@ -50,7 +50,7 @@ fn fill(staging: *usbhs_fifo.Staging, far: usbhs_far.Far, endpoint: ?u4) bool {
         far.bulkIn(ep, &staging.data)
     else
         far.takeIn(&staging.data);
-    staging.len = len orelse return false;
+    staging.len = @min(len orelse return false, staging.data.len);
     staging.cursor = 0;
     staging.ready = true;
     return true;

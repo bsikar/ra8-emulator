@@ -57,46 +57,59 @@ pub const Inspection = struct {
         try out.writeAll("{\"stackFrames\":[");
         for (@min(start, count)..end) |index| {
             if (index > start) try out.writeByte(',');
-            const frame = walked[index];
-            const pc = if (frame.exact) frame.pc else frame.pc -| 1;
-            var name_buf: [32]u8 = undefined;
-            const fallback = try std.fmt.bufPrint(&name_buf, "0x{X:0>8}", .{frame.pc});
-            const name = if (image) |loaded|
-                if (session.symbols.inside(loaded, pc)) |symbol|
-                    symbol.name
-                else
-                    fallback
-            else
-                fallback;
-            const place = session.dwarf.line.lookup(session.source.of(image), pc) catch null;
-            try out.print("{{\"id\":{d},\"name\":", .{self.frameId(core, index)});
-            try p.quote(out, name);
-            try out.print(
-                ",\"line\":{d},\"column\":{d},\"instructionPointerReference\":\"0x{X:0>8}\"",
-                .{
-                    if (place) |found| found.line -| @intFromBool(!self.lines_start_at_one) else @as(u32, 0),
-                    @intFromBool(self.columns_start_at_one),
-                    frame.pc,
-                },
-            );
-            if (place) |found| {
-                var path: [4096]u8 = undefined;
-                var writer: std.Io.Writer = .fixed(&path);
-                try session.source.qualifiedPath(&writer, found.file);
-                var mapped: [4096]u8 = undefined;
-                const visible = if (target.sources) |sources| try sources.pathFn(
-                    sources.context,
-                    writer.buffered(),
-                    true,
-                    &mapped,
-                ) else writer.buffered();
-                try out.writeAll(",\"source\":");
-                try p.quote(out, .{ .name = std.fs.path.basename(found.file.name), .path = visible });
-            }
-            try out.writeByte('}');
+            try self.writeFrame(target, core, image, index, walked[index], out);
         }
         if (target.sources) |sources| try sources.check();
         try out.print("],\"totalFrames\":{d}}}", .{count});
+    }
+
+    fn writeFrame(
+        self: *Inspection,
+        target: Target,
+        core: session.api.Core,
+        image: ?session.symbols.Image,
+        index: usize,
+        frame: session.unwind.Frame,
+        out: *std.Io.Writer,
+    ) !void {
+        const pc = if (frame.exact) frame.pc else frame.pc -| 1;
+        var name_buf: [32]u8 = undefined;
+        const fallback = try std.fmt.bufPrint(&name_buf, "0x{X:0>8}", .{frame.pc});
+        const name = frameName(image, pc, fallback);
+        const place = session.dwarf.line.lookup(session.source.of(image), pc) catch null;
+        try out.print("{{\"id\":{d},\"name\":", .{self.frameId(core, index)});
+        try p.quote(out, name);
+        try out.print(
+            ",\"line\":{d},\"column\":{d},\"instructionPointerReference\":\"0x{X:0>8}\"",
+            .{
+                if (place) |found| found.line -| @intFromBool(!self.lines_start_at_one) else @as(u32, 0),
+                @intFromBool(self.columns_start_at_one),
+                frame.pc,
+            },
+        );
+        if (place) |found| try writeFrameSource(target.sources, found.file, out);
+        try out.writeByte('}');
+    }
+
+    fn frameName(image: ?session.symbols.Image, pc: u32, fallback: []const u8) []const u8 {
+        const loaded = image orelse return fallback;
+        if (session.symbols.inside(loaded, pc)) |symbol| return symbol.name;
+        return fallback;
+    }
+
+    fn writeFrameSource(sources_opt: ?Sources, file: anytype, out: *std.Io.Writer) !void {
+        var path: [4096]u8 = undefined;
+        var writer: std.Io.Writer = .fixed(&path);
+        try session.source.qualifiedPath(&writer, file);
+        var mapped: [4096]u8 = undefined;
+        const visible = if (sources_opt) |sources| try sources.pathFn(
+            sources.context,
+            writer.buffered(),
+            true,
+            &mapped,
+        ) else writer.buffered();
+        try out.writeAll(",\"source\":");
+        try p.quote(out, .{ .name = std.fs.path.basename(file.name), .path = visible });
     }
 
     pub fn scopes(self: *Inspection, target: Target, args: p.Value, out: *std.Io.Writer) !void {

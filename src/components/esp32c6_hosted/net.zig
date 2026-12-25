@@ -124,42 +124,51 @@ pub const Bridge = struct {
             return;
         }
         if (flow.state != .established) return;
+        self.handleEstablished(queue, index, segment);
+    }
+
+    fn handleEstablished(self: *Bridge, queue: *Queue, index: usize, segment: eth.Tcp) void {
+        const flow = &self.tcp_flows[index];
         if (seqAfter(segment.ack, flow.server_next)) {
             flow.control = .reset;
             self.queueControl(queue, index);
             return;
         }
+        updateGuestAck(flow, segment);
+        if (segment.seq != flow.guest_next or !stageGuestPayload(flow, segment.data)) {
+            flow.control = .ack;
+            self.queueControl(queue, index);
+            return;
+        }
+        const has_fin = segment.flags & eth.TcpFlag.fin != 0;
+        if (has_fin) {
+            flow.guest_next +%= 1;
+            flow.guest_fin = true;
+            flow.shutdown_pending = true;
+        }
+        if (segment.data.len != 0 or has_fin) {
+            flow.control = .ack;
+            self.queueControl(queue, index);
+        }
+        if (flow.control == .none) self.releaseClosed(index);
+    }
+
+    fn updateGuestAck(flow: *TcpFlow, segment: eth.Tcp) void {
         if (!seqAfter(flow.guest_ack, segment.ack) and !seqAfter(segment.ack, flow.server_next)) {
             flow.guest_ack = segment.ack;
             flow.receive_window = segment.window;
         }
         if (flow.host_fin_sent and segment.ack == flow.server_next) flow.host_fin_acked = true;
-        if (segment.seq != flow.guest_next) {
-            flow.control = .ack;
-            self.queueControl(queue, index);
-            return;
-        }
-        if (segment.data.len != 0) {
-            if (flow.pending_len != 0 or segment.data.len > flow.pending.len) {
-                flow.control = .ack;
-                self.queueControl(queue, index);
-                return;
-            }
-            @memcpy(flow.pending[0..segment.data.len], segment.data);
-            flow.pending_len = segment.data.len;
-            flow.pending_at = 0;
-            flow.guest_next +%= @intCast(segment.data.len);
-        }
-        if (segment.flags & eth.TcpFlag.fin != 0) {
-            flow.guest_next +%= 1;
-            flow.guest_fin = true;
-            flow.shutdown_pending = true;
-        }
-        if (segment.data.len != 0 or segment.flags & eth.TcpFlag.fin != 0) {
-            flow.control = .ack;
-            self.queueControl(queue, index);
-        }
-        if (flow.control == .none) self.releaseClosed(index);
+    }
+
+    fn stageGuestPayload(flow: *TcpFlow, data: []const u8) bool {
+        if (data.len == 0) return true;
+        if (flow.pending_len != 0 or data.len > flow.pending.len) return false;
+        @memcpy(flow.pending[0..data.len], data);
+        flow.pending_len = data.len;
+        flow.pending_at = 0;
+        flow.guest_next +%= @intCast(data.len);
+        return true;
     }
 
     fn acceptSyn(self: *Bridge, queue: *Queue, ip: eth.Ipv4, segment: eth.Tcp, key: Key, found: ?usize) void {
@@ -216,63 +225,54 @@ pub const Bridge = struct {
     fn pollTcp(self: *Bridge, queue: *Queue, index: usize) void {
         const flow = &self.tcp_flows[index];
         if (flow.state == .empty) return;
-        if (flow.control != .none) {
-            self.queueControl(queue, index);
+        if (flow.control != .none) return self.queueControl(queue, index);
+        if (flow.state == .connecting) return self.pollTcpConnecting(queue, index);
+        if (flow.pending_at < flow.pending_len) return self.pollTcpSend(index);
+        if (flow.shutdown_pending) return self.pollTcpShutdown(index);
+        if (queue.len >= network_queue_limit or flow.host_fin_sent) return self.releaseClosed(index);
+        self.pollTcpRecv(queue, index);
+    }
+
+    fn pollTcpConnecting(self: *Bridge, queue: *Queue, index: usize) void {
+        const flow = &self.tcp_flows[index];
+        const done = flow.sock.ready() catch return self.hardTcpError(index);
+        if (!done) return;
+        flow.state = .established;
+        flow.control = .syn_ack;
+        self.queueControl(queue, index);
+    }
+
+    fn pollTcpSend(self: *Bridge, index: usize) void {
+        const flow = &self.tcp_flows[index];
+        const sent = flow.sock.send(flow.pending[flow.pending_at..flow.pending_len]) catch |err| {
+            if (err == error.WouldBlock) return;
+            if (err == error.ReplayDiverged) self.tape.miss("guest sent bytes the recording does not have", .{});
+            self.hardTcpError(index);
             return;
+        };
+        flow.pending_at += sent;
+        if (flow.pending_at == flow.pending_len) {
+            flow.pending_len = 0;
+            flow.pending_at = 0;
+            flow.control = .window_update;
         }
-        if (flow.state == .connecting) {
-            const done = flow.sock.ready() catch {
-                self.hardTcpError(index);
-                return;
-            };
-            if (!done) return;
-            flow.state = .established;
-            flow.control = .syn_ack;
-            self.queueControl(queue, index);
-            return;
-        }
-        if (flow.pending_at < flow.pending_len) {
-            const sent = flow.sock.send(flow.pending[flow.pending_at..flow.pending_len]) catch |err| switch (err) {
-                error.WouldBlock => return,
-                else => {
-                    if (err == error.ReplayDiverged) self.tape.miss(
-                        "guest sent bytes the recording does not have",
-                        .{},
-                    );
-                    self.hardTcpError(index);
-                    return;
-                },
-            };
-            flow.pending_at += sent;
-            if (flow.pending_at == flow.pending_len) {
-                flow.pending_len = 0;
-                flow.pending_at = 0;
-                flow.control = .window_update;
-            }
-            return;
-        }
-        if (flow.shutdown_pending) {
-            flow.sock.shutdownSend() catch {
-                self.hardTcpError(index);
-                return;
-            };
-            flow.shutdown_pending = false;
-            return;
-        }
-        if (queue.len >= network_queue_limit or flow.host_fin_sent) {
-            self.releaseClosed(index);
-            return;
-        }
+    }
+
+    fn pollTcpShutdown(self: *Bridge, index: usize) void {
+        const flow = &self.tcp_flows[index];
+        flow.sock.shutdownSend() catch return self.hardTcpError(index);
+        flow.shutdown_pending = false;
+    }
+
+    fn pollTcpRecv(self: *Bridge, queue: *Queue, index: usize) void {
+        const flow = &self.tcp_flows[index];
         const in_flight = flow.server_next -% flow.guest_ack;
         if (in_flight >= flow.receive_window) return;
         const available: usize = @intCast(flow.receive_window - @as(u16, @intCast(in_flight)));
         var payload: [eth.tcp_payload_max]u8 = undefined;
-        const got = flow.sock.recv(payload[0..@min(payload.len, available)], .copied) catch |err| switch (err) {
-            error.WouldBlock => return,
-            else => {
-                self.hardTcpError(index);
-                return;
-            },
+        const got = flow.sock.recv(payload[0..@min(payload.len, available)], .copied) catch |err| {
+            if (err != error.WouldBlock) self.hardTcpError(index);
+            return;
         };
         if (got == 0) {
             flow.control = .fin;

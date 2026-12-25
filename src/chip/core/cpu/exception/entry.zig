@@ -60,7 +60,7 @@ pub fn takeDetailed(cpu: *Cpu, number: Number, return_address: u32) bus.Error!Re
     const size = if (fp) fp_frame.sizeFor(ts) else frame.size;
     const at = frameAddress(r.sp(), size);
     const limit = r.spLimit();
-    const overflow = limit != 0 and at < limit;
+    const overflow = r.spUnderflows(size +% (r.sp() & 4));
     const failed = pushEntryFrame(cpu, number, stacked, at, limit, overflow, from_secure, to_secure, fp, ts);
     if (from_secure and !to_secure and (overflow or failed != null)) scrubSecure(cpu, ts);
     r.lr = exc_return.forEntry(from);

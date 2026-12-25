@@ -82,9 +82,10 @@ pub fn resolve(core: Guest, image: elf.Image, spec: []const u8) !u32 {
 /// Zig core keeps no registers in memory, so without the second place a
 /// probe on a register reads nothing at all (RA8EMU-631).
 pub fn word(core: Guest, registers: ?*Bus, at: u32) ?u32 {
-    if (core.readWord(at)) |value| return value else |_| {}
-    const bus = registers orelse return null;
-    return bus.peek(at, 4);
+    return core.readWord(at) catch {
+        const bus = registers orelse return null;
+        return bus.peek(at, 4);
+    };
 }
 
 const test_self = @This();

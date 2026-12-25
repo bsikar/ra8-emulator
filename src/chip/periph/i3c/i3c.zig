@@ -192,7 +192,7 @@ pub const I3c = struct {
             self.ntst |= flags.ntst.tdbef0;
             return;
         }
-        self.staged_len = device.read(self.staged[0..]);
+        self.staged_len = @min(device.read(self.staged[0..]), self.staged.len);
         self.served = 0;
         self.primed = false;
         if (self.staged_len != 0) self.ntst |= flags.ntst.rdbff0;
@@ -206,7 +206,7 @@ pub const I3c = struct {
         }
         if (!self.addressed) return self.addressPhase(byte);
         if (!self.acked) return;
-        if (self.devices.answering(self.target_7b)) |device| device.write(byte);
+        if (self.devices.find(self.target_7b)) |device| device.write(byte);
         self.sent += 1;
         self.ntst |= flags.ntst.tdbef0;
     }
@@ -366,4 +366,45 @@ test "a start on a held line opens nothing and is counted" {
     try std.testing.expect(unit.readOffset(flags.reg.cndctl) & flags.cndctl.stcnd != 0);
     try std.testing.expectEqual(@as(u32, 1), unit.held_starts);
     try std.testing.expect(!unit.quiet());
+}
+
+test "writeData calls acks only during address phase, not per data byte, and clamps oversized read" {
+    const CounterDev = struct {
+        ack_calls: u32 = 0,
+        writes: u32 = 0,
+        fn acks(ctx: *anyopaque) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.ack_calls += 1;
+            return true;
+        }
+        fn write(ctx: *anyopaque, _: u8) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.writes += 1;
+        }
+        fn read(_: *anyopaque, out: []u8) usize {
+            return out.len + 17;
+        }
+        fn stop(_: *anyopaque) void {}
+    };
+    var dev = CounterDev{};
+    var unit = I3c{};
+    try unit.attachDevice(.{
+        .address = 0x5D,
+        .context = &dev,
+        .writeFn = CounterDev.write,
+        .readFn = CounterDev.read,
+        .stopFn = CounterDev.stop,
+        .ackFn = CounterDev.acks,
+    });
+    unit.write(win_base + reg.cndctl, 4, flags.cndctl.stcnd);
+    unit.write(win_base + reg.ntdtbp0, 4, 0x5D << 1);
+    unit.write(win_base + reg.ntdtbp0, 4, 0x11);
+    unit.write(win_base + reg.ntdtbp0, 4, 0x22);
+    try std.testing.expectEqual(@as(u32, 1), dev.ack_calls);
+    try std.testing.expectEqual(@as(u32, 2), dev.writes);
+
+    unit.write(win_base + reg.cndctl, 4, flags.cndctl.spcnd);
+    unit.write(win_base + reg.cndctl, 4, flags.cndctl.stcnd);
+    unit.write(win_base + reg.ntdtbp0, 4, (0x5D << 1) | 1);
+    try std.testing.expectEqual(unit.staged.len, unit.staged_len);
 }

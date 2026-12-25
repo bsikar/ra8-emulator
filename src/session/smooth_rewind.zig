@@ -105,7 +105,9 @@ pub const SmoothRewindEngine = struct {
         else |_|
             0;
         self.decoder.temp_checkpoints.clear();
-        if (self.picture_sources) |p| p.refreshFn(p.context, &self.picture_index) catch {};
+        if (self.picture_sources) |p| p.refreshFn(p.context, &self.picture_index) catch |err| {
+            std.log.warn("smooth_rewind: picture index refresh failed: {s}", .{@errorName(err)});
+        };
         self.decoder.setCursorNs(cur_ns);
         self.decoder.setSpeed(speed);
         self.status = .playing_backward;
@@ -185,8 +187,10 @@ pub const SmoothRewindEngine = struct {
                 found = try self.decoder.lookupFrame(cursor);
             }
         }
-        const age: i64 = if (found) |f| @intCast(cursor -| f.virtual_ns) else @intCast(window);
-        _ = self.decoder.updateHysteresis(age - @as(i64, @intCast(window)));
+        const max_i64: u64 = std.math.maxInt(i64);
+        const win_i64: i64 = @intCast(@min(window, max_i64));
+        const age: i64 = if (found) |f| @intCast(@min(cursor -| f.virtual_ns, max_i64)) else win_i64;
+        _ = self.decoder.updateHysteresis(age -| win_i64);
         return found;
     }
 

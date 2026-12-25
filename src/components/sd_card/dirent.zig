@@ -63,7 +63,7 @@ pub fn shortName(name: []const u8, index: u32) [11]u8 {
         return out;
     }
     var tail_buf: [8]u8 = undefined;
-    const tail = std.fmt.bufPrint(&tail_buf, "~{d}", .{index}) catch unreachable;
+    const tail = formatTail(&tail_buf, index);
     var n = copyLegal(out[0 .. 8 - tail.len], name[0..split]);
     if (n == 0) {
         out[0] = '_';
@@ -147,6 +147,24 @@ fn copyLegal(out: []u8, source: []const u8) usize {
 fn legal(c: u8) bool {
     if (std.ascii.isUpper(c) or std.ascii.isDigit(c)) return true;
     return std.mem.indexOfScalar(u8, "!#$%&'()-@^_`{}~", c) != null;
+}
+
+fn formatTail(buf: *[8]u8, index: u32) []const u8 {
+    std.debug.assert(index <= max_tail);
+    var digits: [7]u8 = undefined;
+    var len: usize = 0;
+    var value = @min(index, max_tail);
+    while (true) {
+        digits[len] = '0' + @as(u8, @intCast(value % 10));
+        len += 1;
+        value /= 10;
+        if (value == 0) break;
+    }
+    buf[0] = '~';
+    for (0..len) |i| {
+        buf[1 + i] = digits[len - 1 - i];
+    }
+    return buf[0 .. 1 + len];
 }
 
 fn put16(e: *Entry, offset: usize, value: u16) void {

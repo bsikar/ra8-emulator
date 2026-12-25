@@ -47,7 +47,7 @@ pub fn raise(cpu: *Cpu, kind: fault_route.Fault, cause: status.Cause, pc: u32) E
         else => fpccr.hfrdy,
     } == 1;
     if (!ready and fpccr.hfrdy == 0) return error.Lockup;
-    const shpr1 = cpu.bus.readWord(memmap.scb.shpr1) catch 0;
+    const shpr1 = fault.shpr1For(cpu);
     const route: fault_route.Taken = if (ready)
         .{ .number = fault_route.exception(kind), .priority = fault_route.priority(kind, shpr1), .escalated = false }
     else

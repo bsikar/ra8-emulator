@@ -16,26 +16,27 @@ pub const BranchCommand = union(enum) {
 
 pub fn parseBranch(args: []const []const u8) !BranchCommand {
     if (args.len == 0) return error.BadArguments;
-    if (std.mem.eql(u8, args[0], "ls")) {
-        if (args.len != 1) return error.BadArguments;
-        return .branch_ls;
-    }
-    if (std.mem.eql(u8, args[0], "switch")) {
-        if (args.len != 2) return error.BadArguments;
-        const id = try std.fmt.parseInt(u32, args[1], 0);
-        return .{ .branch_switch = id };
-    }
-    if (std.mem.eql(u8, args[0], "rm")) {
-        if (args.len < 2 or args.len > 3) return error.BadArguments;
-        const id = try std.fmt.parseInt(u32, args[1], 0);
-        var confirm = false;
-        if (args.len == 3) {
-            if (!std.mem.eql(u8, args[2], "--confirm")) return error.BadArguments;
-            confirm = true;
-        }
-        return .{ .branch_rm = .{ .id = id, .confirm = confirm } };
-    }
-    return error.UnknownCommand;
+    const sub = std.meta.stringToEnum(enum { ls, @"switch", rm }, args[0]) orelse return error.UnknownCommand;
+    return switch (sub) {
+        .ls => if (args.len == 1) .branch_ls else error.BadArguments,
+        .@"switch" => parseSwitch(args[1..]),
+        .rm => parseRemove(args[1..]),
+    };
+}
+
+fn parseSwitch(args: []const []const u8) !BranchCommand {
+    if (args.len != 1) return error.BadArguments;
+    return .{ .branch_switch = try std.fmt.parseInt(u32, args[0], 0) };
+}
+
+fn parseRemove(args: []const []const u8) !BranchCommand {
+    if (args.len == 0 or args.len > 2) return error.BadArguments;
+    const id = try std.fmt.parseInt(u32, args[0], 0);
+    const confirm = if (args.len == 2) blk: {
+        if (!std.mem.eql(u8, args[1], "--confirm")) return error.BadArguments;
+        break :blk true;
+    } else false;
+    return .{ .branch_rm = .{ .id = id, .confirm = confirm } };
 }
 
 pub fn parseFork(args: []const []const u8) !BranchCommand {
@@ -76,33 +77,37 @@ fn reasonName(reason: u8) []const u8 {
 fn listBranches(client: *Client, w: anytype, json: bool) !void {
     const list = try client.call(proto.BranchList, proto.CoreOnly, .branch_list, .{ .core = .cpu0 });
     const n = proto.branch_wire.count(list.bytes);
-    if (json) {
-        try w.writeAll("{\"branches\":[");
-        for (0..n) |idx| {
-            const it = proto.branch_wire.get(list.bytes, idx);
-            if (idx > 0) try w.writeAll(",");
-            try w.print(
-                "{{\"id\":{d},\"parent\":{d},\"fork_r\":{d},\"recorded_end_r\":{d},\"child_count" ++
-                    "\":{d},\"reason\":\"{s}\",\"live\":{s},\"kept\":{s},\"pinned\":{s}}}",
-                .{
-                    it.id,
-                    it.parent,
-                    it.fork_r,
-                    it.recorded_end_r,
-                    it.child_count,
-                    reasonName(it.reason),
-                    if (it.flags & 1 != 0) "true" else "false",
-                    if (it.flags & 2 != 0) "true" else "false",
-                    if (it.flags & 4 != 0) "true" else "false",
-                },
-            );
-        }
-        try w.writeAll("]}\n");
-        return;
-    }
+    if (json) return writeBranchesJson(w, list.bytes, n);
+    try writeBranchesText(w, list.bytes, n);
+}
 
+fn writeBranchesJson(w: anytype, bytes: []const u8, n: usize) !void {
+    try w.writeAll("{\"branches\":[");
     for (0..n) |idx| {
-        const it = proto.branch_wire.get(list.bytes, idx);
+        const it = proto.branch_wire.get(bytes, idx);
+        if (idx > 0) try w.writeAll(",");
+        try w.print(
+            "{{\"id\":{d},\"parent\":{d},\"fork_r\":{d},\"recorded_end_r\":{d},\"child_count" ++
+                "\":{d},\"reason\":\"{s}\",\"live\":{s},\"kept\":{s},\"pinned\":{s}}}",
+            .{
+                it.id,
+                it.parent,
+                it.fork_r,
+                it.recorded_end_r,
+                it.child_count,
+                reasonName(it.reason),
+                boolText(it.flags & 1 != 0),
+                boolText(it.flags & 2 != 0),
+                boolText(it.flags & 4 != 0),
+            },
+        );
+    }
+    try w.writeAll("]}\n");
+}
+
+fn writeBranchesText(w: anytype, bytes: []const u8, n: usize) !void {
+    for (0..n) |idx| {
+        const it = proto.branch_wire.get(bytes, idx);
         try w.print("branch {d}: parent {d}, fork {d}, end {d}, children {d} ({s})", .{
             it.id,
             it.parent,
@@ -116,6 +121,10 @@ fn listBranches(client: *Client, w: anytype, json: bool) !void {
         if (it.flags & 4 != 0) try w.writeAll(", pinned");
         try w.writeAll("\n");
     }
+}
+
+fn boolText(flag: bool) []const u8 {
+    return if (flag) "true" else "false";
 }
 
 fn switchBranch(client: *Client, w: anytype, json: bool, id: u32) !void {

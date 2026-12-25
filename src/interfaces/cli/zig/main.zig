@@ -56,23 +56,10 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, image: elf.Image, options: 
     var timed = zig_run.stop_sym.deadline(options.ms);
     var swept = zig_run.undefined_sites.resolve(image, options.stop_on_undefined);
     var schedule: fault_file.Run = undefined;
-    const fault_reader = if (options.state.files) |ops| ops.reader else session_files.reader(file_ops.Reader);
-    if (options.faults) |path| schedule.open(&board, io, fault_reader, path) catch return 2;
+    openSchedule(&board, io, options, &schedule) catch return 2;
     defer if (options.faults != null) schedule.deinit();
-    if (options.count_pc_len != 0) for (options.count_pc[0..options.count_pc_len]) |at| {
-        parts.hits.want(
-            at & ~@as(u32, 1),
-        );
-    };
-    const ends: zig_run.Ends = .{
-        .stop = if (stop) |*watch| watch else null,
-        .point = if (point) |*one| one else null,
-        .hits = if (options.count_pc_len != 0) &parts.hits else null,
-        .timed = if (timed) |*due| due else null,
-        .undefined_sites = if (swept) |*found| found else null,
-        .schedule = if (options.faults != null) &schedule.applier else null,
-        .policy = &asked,
-    };
+    registerPcHits(&parts, options);
+    const ends = makeEnds(options, &stop, &point, &parts, &timed, &swept, &schedule, &asked);
     return fit_verdict(
         &board,
         try zig_run.run(
@@ -89,6 +76,39 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, image: elf.Image, options: 
             ends,
         ),
     );
+}
+
+fn openSchedule(board: *Board, io: std.Io, options: cli.Options, schedule: *fault_file.Run) !void {
+    const path = options.faults orelse return;
+    const fault_reader = if (options.state.files) |ops| ops.reader else session_files.reader(file_ops.Reader);
+    try schedule.open(board, io, fault_reader, path);
+}
+
+fn registerPcHits(parts: *Parts, options: cli.Options) void {
+    for (options.count_pc[0..options.count_pc_len]) |at| {
+        parts.hits.want(at & ~@as(u32, 1));
+    }
+}
+
+fn makeEnds(
+    options: cli.Options,
+    stop: anytype,
+    point: anytype,
+    parts: *Parts,
+    timed: anytype,
+    swept: anytype,
+    schedule: *fault_file.Run,
+    asked: anytype,
+) zig_run.Ends {
+    return .{
+        .stop = if (stop.*) |*watch| watch else null,
+        .point = if (point.*) |*one| one else null,
+        .hits = if (options.count_pc_len != 0) &parts.hits else null,
+        .timed = if (timed.*) |*due| due else null,
+        .undefined_sites = if (swept.*) |*found| found else null,
+        .schedule = if (options.faults != null) &schedule.applier else null,
+        .policy = asked,
+    };
 }
 
 /// CPU0's store, the console tap, the profile table and option memory: what

@@ -38,7 +38,7 @@ fn supported(inputs: Inputs) Error!Config {
     const ifm2 = signed8or32(addr.ifmFormat(maps.ifm2.precision)) orelse return error.OperatorNotModelled;
     const ofm = signed8or32(addr.ofmFormat(maps.ofm.precision)) orelse return error.OperatorNotModelled;
     if (ifm.size != ifm2.size) return error.OperatorNotModelled;
-    if (!lut.supported(q.activation, ofm)) return error.OperatorNotModelled;
+    if (!lut.supported(q.activation, ofm) or !lut.validBounds(q, ofm)) return error.OperatorNotModelled;
     const rounding = round.Rounding.fromBits(addr.rounding(maps.ofm.precision)) orelse
         return error.OperatorNotModelled;
     return .{ .ifm = ifm, .ifm2 = ifm2, .ofm = ofm, .rounding = rounding };

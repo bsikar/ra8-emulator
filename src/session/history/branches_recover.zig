@@ -38,7 +38,10 @@ pub fn recover(
                 .graph = graph,
                 .action = .use_temp,
             };
-        } else |_| {}
+        } else |err| {
+            if (err == error.OutOfMemory) return err;
+            std.log.warn("branches_recover: ignoring invalid temp graph: {s}", .{@errorName(err)});
+        }
     }
 
     // 2. Temp was absent or invalid. Adopt current file if it decodes cleanly.
@@ -48,7 +51,10 @@ pub fn recover(
                 .graph = graph,
                 .action = .use_current,
             };
-        } else |_| {}
+        } else |err| {
+            if (err == error.OutOfMemory) return err;
+            std.log.warn("branches_recover: ignoring invalid current graph: {s}", .{@errorName(err)});
+        }
     }
 
     // 3. Neither decodes. Fall back to event log reconstruction if frames are provided.

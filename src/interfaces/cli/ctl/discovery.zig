@@ -39,8 +39,10 @@ pub fn read(allocator: std.mem.Allocator, io: std.Io, env: *const std.process.En
         error.FileNotFound => return null,
         else => return err,
     };
+    errdefer allocator.free(text);
     var rpc: ?[]const u8 = null;
-    var sessions: []Session = &.{};
+    var sessions: std.ArrayList(Session) = .empty;
+    errdefer sessions.deinit(allocator);
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line| {
         const rest = std.mem.trim(u8, line, " \r");
@@ -48,27 +50,26 @@ pub fn read(allocator: std.mem.Allocator, io: std.Io, env: *const std.process.En
             rpc = std.mem.trim(u8, rest["rpc ".len..], " ");
             continue;
         }
-        if (std.mem.startsWith(u8, rest, "session ")) sessions = try parseSession(allocator, rest, sessions);
+        if (std.mem.startsWith(u8, rest, "session ")) {
+            try sessions.append(allocator, try parseSession(rest));
+        }
     }
     // announce writes the rpc line first, so a file without one is not
     // an app's file.
     if (rpc == null) {
-        if (sessions.len > 0) allocator.free(sessions);
+        sessions.deinit(allocator);
         allocator.free(text);
         return null;
     }
-    return .{ .rpc = rpc.?, .sessions = sessions };
+    return .{ .rpc = rpc.?, .sessions = try sessions.toOwnedSlice(allocator) };
 }
 
 /// One `session PORT ELF` line; the ELF may contain spaces.
-fn parseSession(allocator: std.mem.Allocator, line: []const u8, sessions: []Session) ![]Session {
+fn parseSession(line: []const u8) !Session {
     const rest = std.mem.trim(u8, line["session ".len..], " ");
     const space = std.mem.indexOfScalar(u8, rest, ' ') orelse return error.BadDiscovery;
     const port = try std.fmt.parseInt(u16, rest[0..space], 10);
-    var grown = try allocator.alloc(Session, sessions.len + 1);
-    @memcpy(grown[0..sessions.len], sessions);
-    grown[sessions.len] = .{ .port = port, .elf = std.mem.trim(u8, rest[space + 1 ..], " ") };
-    return grown;
+    return .{ .port = port, .elf = std.mem.trim(u8, rest[space + 1 ..], " ") };
 }
 
 /// `ctl sessions` and `ctl gdb-address [SESSION] [--json]`. Both exit 1
@@ -111,7 +112,7 @@ fn list(io: std.Io, json: bool, snapshot: Snapshot) !u8 {
     var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
     const w = &stdout.interface;
     if (json) {
-        try w.print("{{\"rpc\":\"{s}\",\"sessions\":[", .{snapshot.rpc});
+        try w.print("{{\"rpc\":{f},\"sessions\":[", .{std.json.fmt(snapshot.rpc, .{})});
         for (snapshot.sessions, 0..) |session, at| {
             if (at > 0) try w.writeAll(",");
             try w.print("{{\"gdb\":\"127.0.0.1:{d}\",\"elf\":{f}}}", .{ session.port, std.json.fmt(session.elf, .{}) });
@@ -148,4 +149,23 @@ fn say(io: std.Io, json: bool, text: []const u8) !void {
         try w.print("{{\"error\":{f}}}\n", .{std.json.fmt(text, .{})});
     } else try w.print("{s}\n", .{text});
     try w.flush();
+}
+
+test "discovery read frees allocations on malformed session lines" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, ".config/ra8_emulator");
+    try tmp.dir.writeFile(io, .{
+        .sub_path = ".config/ra8_emulator/discovery",
+        .data = "rpc unix:/tmp/a.sock\nsession 3333 /a.elf\nsession badline\n",
+    });
+    const home = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(home);
+
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    try env.put("HOME", home);
+
+    try std.testing.expectError(error.BadDiscovery, read(std.testing.allocator, io, &env));
 }

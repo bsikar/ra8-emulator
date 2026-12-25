@@ -121,6 +121,7 @@ pub const Connection = struct {
                 }
             },
             .detect => {
+                if (self.expected_token != null) return error.LinkDown;
                 self.state = .raw;
                 try self.sendAll(bytes, 100);
             },
@@ -192,8 +193,7 @@ pub const Connection = struct {
         self.rx_start += end_idx;
         self.rx_len -= end_idx;
         self.state = .websocket;
-
-        return self.receiveWebsocket(into);
+        return 0;
     }
 
     fn performHandshake(self: *Connection, http_data: []const u8) rpc.Transport.Error!void {
@@ -233,21 +233,35 @@ pub const Connection = struct {
         while (true) {
             if (self.frame_remaining > 0) return self.deliverPayload(into);
             const hdr = (try self.nextWsHeader()) orelse return 0;
+            if (!hdr.masked) return error.BadMessage;
             switch (hdr.opcode) {
-                .binary, .continuation => {
-                    const want_frag = hdr.opcode == .continuation;
-                    if (self.in_fragmented_binary != want_frag or !hdr.masked) return error.BadMessage;
-                    self.in_fragmented_binary = !hdr.fin;
-                    return self.startDataFrame(hdr, into);
-                },
-                .ping => if (!(try self.handleWsPing(hdr))) return 0,
-                .pong => {
-                    if (!self.consumeControlFrame(hdr)) return 0;
-                    self.last_pong_ns = std.Io.Clock.awake.now(self.io).nanoseconds;
-                },
-                .close => return self.handleWsClose(),
+                .binary, .continuation => return self.receiveDataFrame(hdr, into),
+                .ping, .pong, .close => if (!(try self.handleWsControl(hdr))) return 0,
                 else => return error.BadMessage,
             }
+        }
+    }
+
+    fn receiveDataFrame(self: *Connection, hdr: ws_frame.Header, into: []u8) rpc.Transport.Error!usize {
+        const want_frag = hdr.opcode == .continuation;
+        if (self.in_fragmented_binary != want_frag) return error.BadMessage;
+        self.in_fragmented_binary = !hdr.fin;
+        return self.startDataFrame(hdr, into);
+    }
+
+    fn handleWsControl(self: *Connection, hdr: ws_frame.Header) rpc.Transport.Error!bool {
+        switch (hdr.opcode) {
+            .ping => return self.handleWsPing(hdr),
+            .pong => {
+                if (!self.consumeControlFrame(hdr)) return false;
+                self.last_pong_ns = std.Io.Clock.awake.now(self.io).nanoseconds;
+                return true;
+            },
+            .close => {
+                _ = try self.handleWsClose();
+                return false;
+            },
+            else => return error.BadMessage,
         }
     }
 
@@ -636,4 +650,48 @@ test "ws_transport reassembles fragmented binary + continuation frames and rejec
     try sock_ready.sendAll(test_io, peers[1].stream.socket.handle, &frame2, 1000);
     try std.testing.expect((try sock_ready.wait(test_io, peers[0].stream.socket.handle, 1000)).any());
     try std.testing.expectError(error.BadMessage, server_t.vtable.receive(server_t.ctx, &out));
+}
+
+test "ws_transport yields after HTTP upgrade so pipelined observer role is visible before first frame" {
+    var peers = try testPair();
+    defer for (&peers) |*peer| {
+        peer.close();
+    };
+    const server_t = peers[0].transport();
+    const mask = [4]u8{ 0x11, 0x22, 0x33, 0x44 };
+    var payload = [_]u8{ 'h', 'i' };
+    ws_frame.unmask(&payload, mask);
+    var combined: [512]u8 = undefined;
+    const req =
+        "GET /rpc?role=observer HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    @memcpy(combined[0..req.len], req);
+    combined[req.len] = 0x82;
+    combined[req.len + 1] = 0x80 | 2;
+    @memcpy(combined[req.len + 2 .. req.len + 6], &mask);
+    @memcpy(combined[req.len + 6 .. req.len + 8], &payload);
+    try sock_ready.sendAll(test_io, peers[1].stream.socket.handle, combined[0 .. req.len + 8], 1000);
+    try std.testing.expect((try sock_ready.wait(test_io, peers[0].stream.socket.handle, 1000)).any());
+    var rx: [32]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), try server_t.vtable.receive(server_t.ctx, &rx));
+    try std.testing.expect(peers[0].wants_observer);
+    try std.testing.expect(server_t.vtable.poll(server_t.ctx) > 0);
+    const n = try server_t.vtable.receive(server_t.ctx, &rx);
+    try std.testing.expectEqualStrings("hi", rx[0..n]);
+}
+
+test "ws_transport rejects unmasked client control frames and pre-auth raw send" {
+    var peers = try testPair();
+    defer for (&peers) |*peer| {
+        peer.close();
+    };
+    peers[0].expected_token = "tok";
+    const server_t = peers[0].transport();
+    try std.testing.expectError(error.LinkDown, server_t.vtable.send(server_t.ctx, "raw"));
+    peers[0].state = .websocket;
+    const unmasked_ping = [_]u8{ 0x89, 0x02, 'h', 'i' };
+    try sock_ready.sendAll(test_io, peers[1].stream.socket.handle, &unmasked_ping, 1000);
+    try std.testing.expect((try sock_ready.wait(test_io, peers[0].stream.socket.handle, 1000)).any());
+    var rx: [16]u8 = undefined;
+    try std.testing.expectError(error.BadMessage, server_t.vtable.receive(server_t.ctx, &rx));
 }

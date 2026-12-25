@@ -62,34 +62,53 @@ pub const Request = command_types.Request;
 
 /// Parse `argv`; `--json`, `--hosts` and `--image` may sit anywhere after
 /// the connect spec or host name.
+const ParsedFlags = struct {
+    json: bool = false,
+    hosts: ?[]const u8 = null,
+    image: ?[]const u8 = null,
+};
+
 pub fn parse(allocator: std.mem.Allocator, argv: []const []const u8) !Request {
     if (argv.len < 5 or !std.mem.eql(u8, argv[1], "ctl")) return error.BadArguments;
     const by_host = std.mem.eql(u8, argv[2], "--host");
     if (!by_host and !std.mem.eql(u8, argv[2], "--connect")) return error.BadArguments;
     var words: std.ArrayList([]const u8) = .empty;
     defer words.deinit(allocator);
-    var json = false;
-    var hosts: ?[]const u8 = null;
-    var image: ?[]const u8 = null;
-    var index: usize = 4;
-    while (index < argv.len) : (index += 1) {
-        const word = argv[index];
-        if (std.mem.eql(u8, word, "--json")) {
-            json = true;
-        } else if (std.mem.eql(u8, word, "--hosts") or std.mem.eql(u8, word, "--image")) {
-            index += 1;
-            if (index == argv.len) return error.BadArguments;
-            if (word[2] == 'h') hosts = argv[index] else image = argv[index];
-        } else try words.append(allocator, word);
-    }
+    const flags = try collectFlags(allocator, argv[4..], &words);
     if (words.items.len == 0) return error.BadArguments;
     const command = try command_parse.command(allocator, words.items[0], words.items[1..]);
     if (!by_host) {
-        if (hosts != null or image != null) return error.BadArguments;
-        return .{ .where = .{ .connect = try Spec.parse(argv[3]) }, .json = json, .command = command };
+        if (flags.hosts != null or flags.image != null) return error.BadArguments;
+        return .{ .where = .{ .connect = try Spec.parse(argv[3]) }, .json = flags.json, .command = command };
     }
-    const host: Host = .{ .name = argv[3], .hosts = hosts, .image = image orelse return error.MissingImage };
-    return .{ .where = .{ .host = host }, .json = json, .command = command };
+    const host: Host = .{
+        .name = argv[3],
+        .hosts = flags.hosts,
+        .image = flags.image orelse return error.MissingImage,
+    };
+    return .{ .where = .{ .host = host }, .json = flags.json, .command = command };
+}
+
+fn collectFlags(
+    allocator: std.mem.Allocator,
+    tail: []const []const u8,
+    words: *std.ArrayList([]const u8),
+) !ParsedFlags {
+    var flags: ParsedFlags = .{};
+    var index: usize = 0;
+    while (index < tail.len) : (index += 1) {
+        const word = tail[index];
+        if (std.mem.eql(u8, word, "--json")) {
+            flags.json = true;
+        } else if (std.mem.eql(u8, word, "--hosts") or std.mem.eql(u8, word, "--image")) {
+            index += 1;
+            if (index == tail.len) return error.BadArguments;
+            if (word[2] == 'h') flags.hosts = tail[index] else flags.image = tail[index];
+        } else {
+            try words.append(allocator, word);
+        }
+    }
+    return flags;
 }
 
 /// The link `where` names: a socket, or a `serve --stdio` started for it.
@@ -136,7 +155,7 @@ fn breakNamed(client: *Client, w: *std.Io.Writer, json: bool, name: []const u8) 
     );
     if (reply.deferred == 0) return out.point(w, json, "breakpoint", reply.id, reply.address, null);
     if (json) {
-        try w.print("{{\"breakpoint\":{d},\"pending\":\"{s}\"}}\n", .{ reply.id, name });
+        try w.print("{{\"breakpoint\":{d},\"pending\":{f}}}\n", .{ reply.id, std.json.fmt(name, .{}) });
     } else {
         try w.print("breakpoint {d} pending ({s})\n", .{ reply.id, name });
     }

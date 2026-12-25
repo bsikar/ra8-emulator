@@ -3,9 +3,8 @@
 //! RAM/CPU slots undo and redo by swapping; board slots restore pre-state and
 //! re-execute, refusing a divergent post digest with the slot's position.
 //!
-//! A hot checkpoint at or before the window start permits rebuilding after eviction.
-//! Switching lines or forking drops the window. window_rebuild builds it;
-//! window_record records each slot. Byte accounting includes headers and payloads.
+//! A hot checkpoint permits rebuilding after eviction; switching lines or forking drops it.
+//! window_rebuild builds it; window_record records each slot; byte budgets count payloads.
 const std = @import("std");
 
 const delta_mod = @import("window_delta.zig");
@@ -31,8 +30,7 @@ pub const Error = error{ NoWindow, OtherLine, Rebuilding, TrailDisarmed, NoProgr
 pub const Kind = enum(u8) {
     /// Guest memory, the core and the clocks only: raw swaps.
     ram_cpu,
-    /// The slot touched the board or a part: section restore on undo,
-    /// re-execution checked against the post digest on redo.
+    /// Board/part slot: section restore on undo, digest-checked re-execution on redo.
     complex,
 };
 
@@ -77,8 +75,9 @@ pub const ReverseWindow = struct {
     /// The oldest live slot's index in `slots`.
     head: usize = 0,
     slot_bytes: usize = 0,
-    /// The side image of the state at the cursor.
+    /// The side image of the state at the cursor, and its reusable scratch buffer.
     image: std.ArrayList(u8) = .empty,
+    scratch_side: std.ArrayList(u8) = .empty,
     /// The hot checkpoint: the whole save stream at or before the start.
     hot: []u8 = &.{},
     hot_at: ?Position = null,
@@ -108,6 +107,7 @@ pub const ReverseWindow = struct {
         self.trail.deinit();
         self.slots.deinit(self.allocator);
         self.image.deinit(self.allocator);
+        self.scratch_side.deinit(self.allocator);
         self.* = undefined;
     }
 
@@ -119,6 +119,7 @@ pub const ReverseWindow = struct {
         self.slots.clearRetainingCapacity();
         self.head = 0;
         self.image.clearRetainingCapacity();
+        self.scratch_side.clearRetainingCapacity();
         self.allocator.free(self.hot);
         self.hot = &.{};
         self.hot_at = null;

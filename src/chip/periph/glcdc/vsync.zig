@@ -54,7 +54,7 @@ pub const Vsync = struct {
     /// True once at least one period ended at or before `now_ns`; the next
     /// boundary moves past `now_ns`.
     pub fn due(self: *Vsync, now_ns: u64) bool {
-        if (now_ns < self.next_ns) return false;
+        if (self.period_ns == 0 or now_ns < self.next_ns) return false;
         const ended = (now_ns - self.next_ns) / self.period_ns + 1;
         self.next_ns += ended * self.period_ns;
         self.boundaries += ended;
@@ -185,4 +185,9 @@ test "settle without a poll does nothing" {
     var boundary = vsync.Vsync{ .sink = .{ .context = &seen, .frame = Settles.frame } };
     try boundary.settle(5);
     try std.testing.expectEqual(@as(u32, 0), seen.polls);
+}
+
+test "due returns false instead of dividing by zero when period_ns is zero" {
+    var clock = Vsync{ .period_ns = 0, .next_ns = 0 };
+    try std.testing.expect(!clock.due(1000));
 }

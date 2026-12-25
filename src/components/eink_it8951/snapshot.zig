@@ -82,18 +82,24 @@ fn fits(panel: anytype, image: Raw, glass: Raw) bool {
     if (panel.register_count > panel.registers.len or
         panel.burst.len > panel.burst.buf.len or
         panel.burst.pos > panel.burst.len) return false;
-    // During a partial new header, load_left still belongs to the old header.
-    if (panel.command == .load_area and panel.data_index >= wire.arg.load_first_pixel) {
-        if (panel.load_left > @as(u32, panel.load_width) * panel.load_height) return false;
-        if (panel.load_left != 0 and panel.load_width == 0) return false;
-        if (panel.loaded_pixels > @as(u32, panel.load_width) * panel.load_height) return false;
-    }
-    if (panel.pixels_per_word != 2 and
-        panel.pixels_per_word != 4 and
-        panel.pixels_per_word != 5 and
-        panel.pixels_per_word != 8) return false;
+    if (!loadAreaFits(panel) or !validPixelsPerWord(panel.pixels_per_word)) return false;
     if ((image.pixels.len == 0) != (glass.pixels.len == 0)) return false;
     return planeFits(shape, image) and planeFits(shape, glass);
+}
+
+fn loadAreaFits(panel: anytype) bool {
+    // During a partial new header, load_left still belongs to the old header.
+    if (panel.command != .load_area or panel.data_index < wire.arg.load_first_pixel) return true;
+    const area = @as(u32, panel.load_width) * panel.load_height;
+    if (panel.load_left > area or panel.loaded_pixels > area) return false;
+    return panel.load_left == 0 or panel.load_width != 0;
+}
+
+fn validPixelsPerWord(ppw: u16) bool {
+    return switch (ppw) {
+        2, 4, 5, 8 => true,
+        else => false,
+    };
 }
 
 fn planeFits(shape: anytype, plane: Raw) bool {

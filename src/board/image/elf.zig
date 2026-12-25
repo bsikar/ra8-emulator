@@ -58,7 +58,7 @@ pub const ProgramHeader = extern struct {
 /// A load segment, in the chip's own shape (RA8EMU-1039).
 pub const Segment = loaded_image.Segment;
 
-/// An immutable view of a firmware image, the Zig shape of emu_elf_source_t.
+/// An immutable view of a firmware ELF32 image.
 pub const Image = struct {
     bytes: []const u8,
 

@@ -56,35 +56,23 @@ pub fn zig(
         rtos_hook.Memory{ .guest = clock.memory },
     );
     if (options.report_json) {
-        var load = loadOf(clock.memory, if (tracer.*) |*found| found else null, clock.cpu1, second_tracers);
-        load.has_second = board.desc().hasSecond();
-        var sites: ?json_run.json_sites.Sites = null;
-        if (ends.hits != null) sites = .{ .image = image, .hits = ends.hits };
-        try json_run.document(
+        try writeJsonReport(
             out,
+            io,
             board,
-            .{
-                .engine = "zig",
-                .sites = if (sites) |*found| found else null,
-                .elapsed = ran.*,
-                .elapsed_cycles = clock.wall_cycles,
-                .external = clock.memory,
-                .bus_errors = clock.bus_tally,
-                .where = .{ .image = image, .profile = profile_table },
-                .dumps = &.{
-                    .registers = .{ .zig = final },
-                    .memory = clock.memory,
-                    .image = image,
-                    .options = &options,
-                    .io = io,
-                    .watched = watched,
-                },
-                .load = if (options.cpu_load) &load else null,
-                .modules = &modules,
-                .eink_log = if (options.frames.eink_log != null) eink_recorder else null,
-            },
+            loop,
+            image,
+            options,
+            profile_table,
+            ends,
+            second_tracers,
+            watched,
+            eink_recorder,
+            &modules,
         );
-    } else try report_run.zigCore(out, board, clock.policy, clock.timebase.*, ran.*, clock.bus_tally);
+    } else {
+        try report_run.zigCore(out, board, clock.policy, clock.timebase.*, ran.*, clock.bus_tally);
+    }
     if (profile_table) |table| try profileOut(out, io, image, table.*, options);
     if (!options.report_json) if (ends.hits) |hits| try report_timing.pcHits(out, image, hits.*);
     try report_run.cpu1(out, if (clock.cpu1) |second| &second.second else null);
@@ -108,6 +96,52 @@ pub fn zig(
         second.guest(),
     );
     try finishFrames(out, io, board, options, &frames, audio);
+}
+
+fn writeJsonReport(
+    out: *std.Io.Writer,
+    io: std.Io,
+    board: *Board,
+    loop: *run_loop.Loop,
+    image: elf.Image,
+    options: cli.Options,
+    profile_table: ?*profile.Table,
+    ends: run_loop.Ends,
+    second_tracers: *const rtos_hook.second.Tracers,
+    watched: ?watchpoint.Watched,
+    eink_recorder: *eink_log.Run,
+    modules: *const rtos_modules_report.Listed,
+) !void {
+    const clock = &loop.clock;
+    const tracer = &loop.tracer;
+    var load = loadOf(clock.memory, if (tracer.*) |*found| found else null, clock.cpu1, second_tracers);
+    load.has_second = board.desc().hasSecond();
+    var sites: ?json_run.json_sites.Sites = null;
+    if (ends.hits != null) sites = .{ .image = image, .hits = ends.hits };
+    try json_run.document(
+        out,
+        board,
+        .{
+            .engine = "zig",
+            .sites = if (sites) |*found| found else null,
+            .elapsed = loop.ran,
+            .elapsed_cycles = clock.wall_cycles,
+            .external = clock.memory,
+            .bus_errors = clock.bus_tally,
+            .where = .{ .image = image, .profile = profile_table },
+            .dumps = &.{
+                .registers = .{ .zig = &loop.final },
+                .memory = clock.memory,
+                .image = image,
+                .options = &options,
+                .io = io,
+                .watched = watched,
+            },
+            .load = if (options.cpu_load) &load else null,
+            .modules = modules,
+            .eink_log = if (options.frames.eink_log != null) eink_recorder else null,
+        },
+    );
 }
 
 /// The `--profile` table after the report: its lines in a text run, and

@@ -54,7 +54,7 @@ Each suite below uses an independent Python stdlib wire client to test public CL
 ## Corpus Goldens & Reference Oracles
 
 - `dualcore_corpus.sh` + `dualcore_expected.md` — Dual-core CPU0/CPU1 firmware corpus comparison.
-- `modules_corpus.sh` + `modules_expected.md` — ThreadX Modules (`txm_*_m85.elf`) corpus comparison.
+- `modules_corpus.sh` + `modules_expected.md` — RTOS modules (`txm_*_m85.elf`) corpus comparison.
 - `fault_corpus.sh` + `fault_expected.md` — I2C `--fault` error-path corpus comparison.
 - `plug_corpus.sh` + `plug_expected.md` + `plug/` — `--faults FILE` hot-unplug/replug schedule comparison.
 - `npu_tflm/` (`oracle.sh`, `oracle.py`, `models/*.tflite`) — Cross-checks Ethos-U55 Vela replay tests in `tests/chip/periph/npu/` against host TensorFlow Lite Micro reference kernels.

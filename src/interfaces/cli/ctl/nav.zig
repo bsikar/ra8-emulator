@@ -10,26 +10,33 @@ pub const PlayCmd = struct {
 };
 
 pub fn parsePlay(args: []const []const u8) !PlayCmd {
-    var dir: proto.Direction = .fwd;
-    var speed: ?f64 = null;
+    var cmd: PlayCmd = .{};
     for (args) |arg| {
-        if (std.mem.startsWith(u8, arg, "--dir=")) {
-            const val = arg[6..];
-            if (std.mem.eql(u8, val, "back") or std.mem.eql(u8, val, "backward")) {
-                dir = .back;
-            } else if (std.mem.eql(u8, val, "fwd") or std.mem.eql(u8, val, "forward")) {
-                dir = .fwd;
-            } else return error.BadArguments;
-        } else if (std.mem.startsWith(u8, arg, "--speed=")) {
-            const val = arg[8..];
-            speed = std.fmt.parseFloat(f64, val) catch return error.BadArguments;
-        } else if (std.mem.eql(u8, arg, "back") or std.mem.eql(u8, arg, "backward")) {
-            dir = .back;
-        } else if (std.fmt.parseFloat(f64, arg)) |s| {
-            speed = s;
-        } else |_| return error.BadArguments;
+        try applyPlayArg(&cmd, arg);
     }
-    return .{ .dir = dir, .speed = speed };
+    return cmd;
+}
+
+fn applyPlayArg(cmd: *PlayCmd, arg: []const u8) !void {
+    if (std.mem.startsWith(u8, arg, "--dir=")) {
+        cmd.dir = try parseDirection(arg[6..]);
+        return;
+    }
+    if (std.mem.startsWith(u8, arg, "--speed=")) {
+        cmd.speed = std.fmt.parseFloat(f64, arg[8..]) catch return error.BadArguments;
+        return;
+    }
+    if (std.mem.eql(u8, arg, "back") or std.mem.eql(u8, arg, "backward")) {
+        cmd.dir = .back;
+        return;
+    }
+    cmd.speed = std.fmt.parseFloat(f64, arg) catch return error.BadArguments;
+}
+
+fn parseDirection(val: []const u8) !proto.Direction {
+    if (std.mem.eql(u8, val, "back") or std.mem.eql(u8, val, "backward")) return .back;
+    if (std.mem.eql(u8, val, "fwd") or std.mem.eql(u8, val, "forward")) return .fwd;
+    return error.BadArguments;
 }
 
 pub fn parseSeek(allocator: std.mem.Allocator, args: []const []const u8) ![]const u8 {

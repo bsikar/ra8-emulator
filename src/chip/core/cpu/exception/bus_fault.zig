@@ -56,7 +56,7 @@ fn raise(cpu: *Cpu, pc: u32, bits: u32, bfar: ?u32) Error!bool {
     const route = fault_route.route(
         .bus_fault,
         cpu.bus.readWord(memmap.scb.shcsr) catch 0,
-        cpu.bus.readWord(memmap.scb.shpr1) catch 0,
+        fault.shpr1For(cpu),
         fault.running(level),
     );
     if (route.escalated and (level < 0 or fault.inHardFaultOrNmi(cpu))) return error.Lockup;
@@ -289,4 +289,16 @@ test "a refused BFAR write propagates Unmapped instead of swallowing it" {
     var cpu = try bootWith(&ram, Profile.m85, ldr_r1_r0, null);
     cpu.bus = deny.view();
     try std.testing.expectError(error.Unmapped, data(&cpu, fixture.code, 0x1000_0000));
+}
+
+test "SHPR1 unimplemented priority bits are masked to cpu.profile.prioMask()" {
+    var ram: fixture.Ram = .{};
+    ram.putWord(test_memmap.scb.shcsr, busfaultena);
+    // Raw SHPR1 BusFault priority = 0x1F must mask to 0x10 under prioMask (0xF0).
+    ram.putWord(test_memmap.scb.shpr1, 0x0000_1F00);
+    var miss: u32 = 0;
+    var cpu = try bootWith(&ram, Profile.m85, str_r1_r0, &miss);
+    try std.testing.expectEqual(@as(?test_Stop, null), cpu.step());
+    try std.testing.expectEqual(bus_handler, cpu.regs.pc);
+    try std.testing.expectEqual(@as(u8, 0x10), cpu.active.running().?.priority);
 }

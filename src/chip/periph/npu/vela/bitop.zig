@@ -41,7 +41,8 @@ fn supported(mode: u16, inputs: Inputs) Error!Config {
     else
         (addr.ifmFormat(maps.ifm2.precision) orelse return error.OperatorNotModelled);
     if (mode != mode_clz and (!ifm2.signed or ifm2.size != 4)) return error.OperatorNotModelled;
-    if (!lut.supported(inputs.quant.activation, ofm)) return error.OperatorNotModelled;
+    if (!lut.supported(inputs.quant.activation, ofm) or
+        !lut.validBounds(inputs.quant, ofm)) return error.OperatorNotModelled;
     const rounding = round.Rounding.fromBits(addr.rounding(maps.ofm.precision)) orelse
         return error.OperatorNotModelled;
     return .{ .ifm = ifm, .ifm2 = ifm2, .ofm = ofm, .rounding = rounding };

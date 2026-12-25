@@ -273,55 +273,55 @@ fn receiveFifo(index: usize, unit: anytype, out: Writer) !void {
 /// One block per CAN controller that saw traffic.
 fn can(board: *Board, out: Writer) !void {
     for (&board.can.units, 0..) |*unit, index| {
-        if (unit.quiet()) continue;
-        try out.print(
-            "CANFD{d}: {d} frame(s) transmitted, {d} received, {d} waiting in the FIFO\n",
-            .{ index, unit.sent, unit.received, unit.queue.len() },
-        );
-        if (unit.refused != 0) {
-            try out.print(
-                "CANFD{d}: REFUSED {d} transmit(s) out of operation mode, the channel was never started\n",
-                .{ index, unit.refused },
-            );
-        }
-        if (unit.filtered != 0) {
-            try out.print(
-                "CANFD{d}: {d} frame(s) dropped by the acceptance filter\n",
-                .{ index, unit.filtered },
-            );
-        }
-        try receiveFifo(index, unit, out);
-        if (unit.tx.stalled != 0) {
-            try out.print(
-                "CANFD{d}: DROPPED {d} transmit request(s), CFDTMSTS.TMTRF was never cleared\n",
-                .{ index, unit.tx.stalled },
-            );
-        }
-        if (!unit.dozing.quiet()) {
-            try out.print(
-                "CANFD{d}: IGNORED {d} mode write(s), the sleep request was still standing\n",
-                .{ index, unit.dozing.ignored() },
-            );
-        }
-        if (unit.faked != 0) {
-            try out.print(
-                "CANFD{d}: REFUSED {d} store(s) into a status register the controller owns\n",
-                .{ index, unit.faked },
-            );
-        }
-        if (unit.faults.invented != 0) {
-            try out.print(
-                "CANFD{d}: REFUSED {d} store(s) to CFDCnERFL that would have raised an error " ++
-                    "flag the controller never saw\n",
-                .{ index, unit.faults.invented },
-            );
-        }
-        if (unit.faults.flags != 0) {
-            try out.print("CANFD{d}: error flags standing: 0x{x:0>4}\n", .{ index, unit.faults.flags });
-        }
+        if (!unit.quiet()) try canUnit(index, unit, out);
     }
     if (board.can.wakes != 0) {
         try out.print("CANFD0: {d} receive event(s) raised\n", .{board.can.wakes});
+    }
+}
+
+fn canUnit(index: usize, unit: anytype, out: Writer) !void {
+    try out.print(
+        "CANFD{d}: {d} frame(s) transmitted, {d} received, {d} waiting in the FIFO\n",
+        .{ index, unit.sent, unit.received, unit.queue.len() },
+    );
+    if (unit.refused != 0) {
+        try out.print(
+            "CANFD{d}: REFUSED {d} transmit(s) out of operation mode, the channel was never started\n",
+            .{ index, unit.refused },
+        );
+    }
+    if (unit.filtered != 0) {
+        try out.print("CANFD{d}: {d} frame(s) dropped by the acceptance filter\n", .{ index, unit.filtered });
+    }
+    try receiveFifo(index, unit, out);
+    if (unit.tx.stalled != 0) {
+        try out.print(
+            "CANFD{d}: DROPPED {d} transmit request(s), CFDTMSTS.TMTRF was never cleared\n",
+            .{ index, unit.tx.stalled },
+        );
+    }
+    if (!unit.dozing.quiet()) {
+        try out.print(
+            "CANFD{d}: IGNORED {d} mode write(s), the sleep request was still standing\n",
+            .{ index, unit.dozing.ignored() },
+        );
+    }
+    if (unit.faked != 0) {
+        try out.print(
+            "CANFD{d}: REFUSED {d} store(s) into a status register the controller owns\n",
+            .{ index, unit.faked },
+        );
+    }
+    if (unit.faults.invented != 0) {
+        try out.print(
+            "CANFD{d}: REFUSED {d} store(s) to CFDCnERFL that would have raised an error " ++
+                "flag the controller never saw\n",
+            .{ index, unit.faults.invented },
+        );
+    }
+    if (unit.faults.flags != 0) {
+        try out.print("CANFD{d}: error flags standing: 0x{x:0>4}\n", .{ index, unit.faults.flags });
     }
 }
 

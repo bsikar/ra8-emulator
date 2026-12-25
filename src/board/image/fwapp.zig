@@ -1,6 +1,6 @@
 //! The emulator's reader for the `.fwapp` module container (RA8EMU-54).
 //!
-//! A ThreadX module reaches the board as a `.fwapp` file: a fixed header
+//! A dynamically loadable application module reaches the board as a `.fwapp` file: a fixed header
 //! (eight little-endian words, a 32-byte app id, a 32-byte display name, a
 //! 64-byte Ed25519 signature) followed by the module's code and data. The
 //! format is ra8-firmware's (libs/ra8_app/inc/ra8_appimg.h, revision 1), and

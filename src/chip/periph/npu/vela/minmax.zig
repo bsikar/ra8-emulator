@@ -42,7 +42,8 @@ fn formats(inputs: Inputs) Error!Formats {
 fn supported(inputs: Inputs) Error!Formats {
     const maps = inputs.maps;
     const fmts = try formats(inputs);
-    if (!lut.supported(inputs.quant.activation, fmts.ofm)) return error.OperatorNotModelled;
+    if (!lut.supported(inputs.quant.activation, fmts.ofm) or
+        !lut.validBounds(inputs.quant, fmts.ofm)) return error.OperatorNotModelled;
     if (maps.ifm.zero_point != maps.ofm.zero_point or maps.ifm2.zero_point != maps.ofm.zero_point) {
         return error.OperatorNotModelled;
     }
@@ -57,7 +58,8 @@ pub fn signExtend(raw: u16, f: addr.Format) i32 {
 pub fn location(regions: *const dma.Regions, region: u16, offset: u64, size: u32) Error!u32 {
     if (region >= regions.len) return error.RegionOutOfRange;
     const at = regions[region] +% offset;
-    if (at < offset or at + size > @as(u64, std.math.maxInt(u32)) + 1) return error.AddressTooHigh;
+    const max_end: u64 = @as(u64, std.math.maxInt(u32)) + 1;
+    if (at < offset or at > std.math.maxInt(u32) or size > max_end - at) return error.AddressTooHigh;
     return @intCast(at);
 }
 
@@ -322,4 +324,15 @@ test "broadcasting C alone keeps IFM2's x and repeats its channel 0" {
     for (0..8) |i| {
         try std.testing.expectEqual(@max(test_a[i], test_b[(i / 4) * 4]), @as(i8, @bitCast(memory.bytes[0x200 + i])));
     }
+}
+
+test "location rejects u64-max region base without overflow and run rejects inverted activation bounds" {
+    const high_regions = vela.dma.Regions{ std.math.maxInt(u64) - 1, 0, 0, 0, 0, 0, 0, 0 };
+    try std.testing.expectError(error.AddressTooHigh, minmax.location(&high_regions, 0, 0, 4));
+    var mem = Memory{};
+    var bad = test_inputs();
+    bad.quant.activation_min = 20;
+    bad.quant.activation_max = 10;
+    const zero_regions = vela.dma.Regions{ 0, 0, 0, 0, 0, 0, 0, 0 };
+    try std.testing.expectError(error.OperatorNotModelled, minmax.run(&mem, &zero_regions, minmax.mode_max, bad));
 }

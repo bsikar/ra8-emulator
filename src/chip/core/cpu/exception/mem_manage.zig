@@ -41,7 +41,7 @@ fn take(cpu: *Cpu, pc: u32, cause: u32, mmfar: ?u32) Error!void {
     const route = fault_route.route(
         .mem_manage,
         cpu.bus.readWord(memmap.scb.shcsr) catch 0,
-        cpu.bus.readWord(memmap.scb.shpr1) catch 0,
+        fault.shpr1For(cpu),
         fault.running(level),
     );
     if (route.escalated and (level < 0 or fault.inHardFaultOrNmi(cpu))) return error.Lockup;
@@ -490,4 +490,63 @@ test "a refused MMFAR write propagates Unmapped instead of swallowing it" {
     var cpu = try fixture.boot(&ram);
     cpu.bus = deny.view();
     try std.testing.expectError(error.Unmapped, data(&cpu, fixture.code, 0x2000_0100));
+}
+
+test "MPU_NS enforces data and fetch checks even when MPU_S is disabled" {
+    var rig: Rig = undefined;
+    rig.init(0, true);
+    var unit_ns = unitOf(on);
+    var cpu = try rig.boot(Profile.m85, str_r1_r0, window, false);
+    cpu.banked.switchTo(&cpu.regs, .non_secure);
+    cpu.regs.msp = fixture.msp_top;
+    rig.check.unit_ns = &unit_ns;
+    rig.check.state = &cpu.banked.current;
+    rig.ram.putWord(window, before);
+    try std.testing.expectEqual(@as(?Stop, null), cpu.step());
+    try std.testing.expectEqual(test_daccviol | test_mmarvalid, rig.ram.word(test_memmap.scb.cfsr));
+    try std.testing.expectEqual(before, rig.ram.word(window));
+}
+
+test "32-bit instruction straddling executable to XN boundary takes IACCVIOL" {
+    var rig: Rig = undefined;
+    rig.init(on, true);
+    const xn_start: u32 = fixture.code + 0x20;
+    rig.unit.table[0] = mpu.Region.fromPair(
+        fixture.code | mpu.field.rbar_ap_unprivileged,
+        ((xn_start - 1) & mpu.field.address) | mpu.field.rlar_enable,
+    );
+    rig.unit.table[1] = mpu.Region.fromPair(
+        xn_start | mpu.field.rbar_xn | mpu.field.rbar_ap_unprivileged,
+        ((xn_start + 0x3F) & mpu.field.address) | mpu.field.rlar_enable,
+    );
+    mapExceptionStack(&rig.unit);
+    rig.ram.putHalf(xn_start - 2, 0xF3AF);
+    rig.ram.putHalf(xn_start, 0x8000);
+    var cpu = try rig.boot(Profile.m85, str_r1_r0, window, false);
+    cpu.regs.pc = xn_start - 2;
+    try std.testing.expectEqual(@as(?Stop, null), cpu.step());
+    try std.testing.expectEqual(mem_handler, cpu.regs.pc);
+    try std.testing.expectEqual(@as(u32, 1 << 0), rig.ram.word(test_memmap.scb.cfsr));
+}
+
+test "PreserveFPState checks MPU_S when FPCCR.S is set even from Non-secure code" {
+    var rig: Rig = undefined;
+    rig.init(on, true);
+    var unit_ns = unitOf(on);
+    unit_ns.table[2] = mpu.Region.fromPair(
+        no_access | mpu.field.rbar_ap_ro,
+        ((no_access + 0x3F) & mpu.field.address) | mpu.field.rlar_enable,
+    );
+    var cpu = try bootWith(&rig.ram, &rig.guarded, Profile.m85, 0xEE30, no_access);
+    rig.ram.putHalf(fixture.code + 2, 0x0A81);
+    cpu.banked.switchTo(&cpu.regs, .non_secure);
+    rig.check.unit_ns = &unit_ns;
+    rig.check.state = &cpu.banked.current;
+    cpu.fp.context.writeFpcar(no_access);
+    cpu.fp.context.fpccr.lspact = 1;
+    cpu.fp.context.fpccr.s = 1;
+    cpu.fp.context.fpccr.user = 0;
+    try std.testing.expectEqual(@as(?Stop, null), cpu.step());
+    try std.testing.expectEqual(fixture.code + 4, cpu.regs.pc);
+    try std.testing.expectEqual(@as(u1, 0), cpu.fp.context.fpccr.lspact);
 }

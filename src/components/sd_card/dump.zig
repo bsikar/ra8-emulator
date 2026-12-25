@@ -38,21 +38,25 @@ pub fn blank(bytes: []const u8) bool {
 /// the bytes it has and pads the hex column so the text column still lines up.
 pub fn row(buf: *Buffer, offset: usize, bytes: []const u8) []const u8 {
     var out: std.Io.Writer = .fixed(buf);
-    out.print("  {X:0>4}  ", .{offset}) catch return buf[0..0];
+    writeRow(&out, offset, bytes) catch return buf[0..0];
+    return out.buffered();
+}
+
+fn writeRow(out: *std.Io.Writer, offset: usize, bytes: []const u8) std.Io.Writer.Error!void {
+    try out.print("  {X:0>4}  ", .{offset});
     for (0..row_bytes) |index| {
         if (index < bytes.len) {
-            out.print("{X:0>2} ", .{bytes[index]}) catch return buf[0..0];
+            try out.print("{X:0>2} ", .{bytes[index]});
         } else {
-            out.writeAll("   ") catch return buf[0..0];
+            try out.writeAll("   ");
         }
     }
-    out.writeAll(" |") catch return buf[0..0];
+    try out.writeAll(" |");
     for (bytes) |byte| {
         const shown: u8 = if (std.ascii.isPrint(byte)) byte else '.';
-        out.writeByte(shown) catch return buf[0..0];
+        try out.writeByte(shown);
     }
-    out.writeByte('|') catch return buf[0..0];
-    return out.buffered();
+    try out.writeByte('|');
 }
 
 test "a row carries its offset, the bytes as hex, and the bytes as text" {

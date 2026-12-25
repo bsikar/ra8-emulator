@@ -63,25 +63,29 @@ fn isHttpUpgrade(bytes: []const u8) bool {
 }
 
 /// Checks if an Origin header is permitted.
-/// Accepts null/empty (non-browser clients), localhost, and 127.0.0.1 on any port.
+/// Missing Origin (non-browser) is allowed; `Origin: null` (sandboxed iframe) is rejected.
 fn isOriginAllowed(origin: ?[]const u8) bool {
     const org = origin orelse return true;
-    if (org.len == 0 or std.mem.eql(u8, org, "null")) return true;
-
+    if (org.len == 0 or std.mem.eql(u8, org, "null")) return false;
     const allowed_prefixes = [_][]const u8{
-        "http://localhost",
-        "https://localhost",
-        "http://127.0.0.1",
-        "https://127.0.0.1",
+        "http://localhost", "https://localhost",
+        "http://127.0.0.1", "https://127.0.0.1",
+        "http://[::1]",     "https://[::1]",
     };
     for (allowed_prefixes) |prefix| {
         if (std.mem.startsWith(u8, org, prefix)) {
-            if (org.len == prefix.len) return true;
-            const next_byte = org[prefix.len];
-            if (next_byte == ':' or next_byte == '/') return true;
+            return isValidOriginSuffix(org[prefix.len..]);
         }
     }
     return false;
+}
+
+fn isValidOriginSuffix(suffix: []const u8) bool {
+    if (suffix.len == 0) return true;
+    if (suffix[0] != ':') return false;
+    const port_str = suffix[1..];
+    if (port_str.len == 0 or port_str.len > 5) return false;
+    return (std.fmt.parseInt(u16, port_str, 10) catch return false) > 0;
 }
 
 /// Checks if a comma/space-separated header value contains `token` (case-insensitive).
@@ -297,6 +301,12 @@ test "ws_handshake validates permitted and rejected origins" {
     try std.testing.expect(isOriginAllowed("https://localhost:8443"));
     try std.testing.expect(!isOriginAllowed("http://evil.com"));
     try std.testing.expect(!isOriginAllowed("http://localhost.evil.com"));
+    try std.testing.expect(isOriginAllowed("http://[::1]:4200"));
+    try std.testing.expect(!isOriginAllowed("null"));
+    try std.testing.expect(!isOriginAllowed(""));
+    try std.testing.expect(!isOriginAllowed("http://localhost:80@evil.com"));
+    try std.testing.expect(!isOriginAllowed("http://localhost/path"));
+    try std.testing.expect(!isOriginAllowed("http://localhost:0"));
     try std.testing.expect(!isOriginAllowed("https://evil.org:4200"));
 }
 

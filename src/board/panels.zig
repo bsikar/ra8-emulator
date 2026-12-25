@@ -41,6 +41,8 @@ pub fn byName(stem: []const u8) ?Panel {
 
 /// Read a panel file. Every key is required and unknown or duplicate keys
 /// fail closed, matching the board profile's own rules.
+const Field = enum(usize) { name, type, format, width, height, ppi };
+
 pub fn parse(text: []const u8) Error!Panel {
     var panel: Panel = .{
         .name = undefined,
@@ -56,41 +58,32 @@ pub fn parse(text: []const u8) Error!Panel {
     while (lines.next()) |raw| {
         const line = commentOff(raw);
         if (line.len == 0) continue;
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse return Error.BadPanel;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
-        if (key.len == 0 or value.len == 0) return Error.BadPanel;
-        const slot: usize = if (std.mem.eql(u8, key, "name"))
-            0
-        else if (std.mem.eql(u8, key, "type"))
-            1
-        else if (std.mem.eql(u8, key, "format"))
-            2
-        else if (std.mem.eql(u8, key, "width"))
-            3
-        else if (std.mem.eql(u8, key, "height"))
-            4
-        else if (std.mem.eql(u8, key, "ppi"))
-            5
-        else
-            return Error.BadPanel;
-        if (seen[slot]) return Error.BadPanel;
-        seen[slot] = true;
-        switch (slot) {
-            0 => name = try quoted(value),
-            1 => panel.kind = std.meta.stringToEnum(Kind, try quotedOrBare(value)) orelse return Error.BadPanel,
-            2 => panel.format = std.meta.stringToEnum(Format, try quotedOrBare(value)) orelse return Error.BadPanel,
-            3 => panel.width = try number(u16, value),
-            4 => panel.height = try number(u16, value),
-            5 => panel.ppi = try number(u16, value),
-            else => unreachable,
-        }
+        try parseLine(&panel, &name, &seen, line);
     }
     panel.name = name orelse return Error.BadPanel;
     for (seen) |ok| {
         if (!ok) return Error.BadPanel;
     }
     return panel;
+}
+
+fn parseLine(panel: *Panel, name: *?[]const u8, seen: *[6]bool, line: []const u8) Error!void {
+    const eq = std.mem.indexOfScalar(u8, line, '=') orelse return Error.BadPanel;
+    const key = std.mem.trim(u8, line[0..eq], " \t");
+    const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+    if (key.len == 0 or value.len == 0) return Error.BadPanel;
+    const field = std.meta.stringToEnum(Field, key) orelse return Error.BadPanel;
+    const slot = @backingInt(field);
+    if (seen[slot]) return Error.BadPanel;
+    seen[slot] = true;
+    switch (field) {
+        .name => name.* = try quoted(value),
+        .type => panel.kind = std.meta.stringToEnum(Kind, try quotedOrBare(value)) orelse return Error.BadPanel,
+        .format => panel.format = std.meta.stringToEnum(Format, try quotedOrBare(value)) orelse return Error.BadPanel,
+        .width => panel.width = try number(u16, value),
+        .height => panel.height = try number(u16, value),
+        .ppi => panel.ppi = try number(u16, value),
+    }
 }
 
 fn quotedOrBare(value: []const u8) Error![]const u8 {
