@@ -72,6 +72,7 @@ pub fn libraries(
     const rpc = library(b, target, optimize, "ra8_rpc", "src/interfaces/rpc/root.zig", &.{
         .{ .name = "ra8_snapshot", .module = snapshot },
         .{ .name = "ra8_session", .module = session },
+        .{ .name = "ra8_render", .module = render },
         .{ .name = "ra8_components", .module = components },
         .{ .name = "ra8_host", .module = host },
         .{ .name = "ra8_board", .module = board },
