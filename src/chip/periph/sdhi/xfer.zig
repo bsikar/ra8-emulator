@@ -62,17 +62,27 @@ pub const Transfer = struct {
         return self.word_idx == words_per_block;
     }
 
-    /// A block finished. A multi-block transfer moves to the next address
-    /// and says so; the last one ends the phase.
-    pub fn advance(self: *Transfer) bool {
+    pub const Step = enum { next, done, wrapped };
+
+    /// A block finished. Moves to the next LBA without wrapping past u32 max.
+    pub fn step(self: *Transfer) Step {
         if (self.blocks_left > 0) self.blocks_left -= 1;
         self.word_idx = 0;
         if (self.blocks_left > 0) {
-            self.lba +%= 1;
-            return true;
+            self.lba = std.math.add(u32, self.lba, 1) catch {
+                self.stop();
+                return .wrapped;
+            };
+            return .next;
         }
         self.phase = .none;
-        return false;
+        return .done;
+    }
+
+    /// A block finished. A multi-block transfer moves to the next address
+    /// and says so; the last one (or LBA wraparound) ends the phase.
+    pub fn advance(self: *Transfer) bool {
+        return self.step() == .next;
     }
 };
 
@@ -149,4 +159,13 @@ test "stop drops whatever was in flight" {
     try std.testing.expectEqual(xfer.Phase.none, data.phase);
     try std.testing.expectEqual(@as(u32, 0), data.blocks_left);
     try std.testing.expectEqual(@as(u32, 0), data.word_idx);
+}
+
+test "multi-block step refuses to wrap LBA past u32 max onto sector zero" {
+    var data = xfer.Transfer{};
+    data.arm(.write, std.math.maxInt(u32), 2);
+    try std.testing.expectEqual(xfer.Transfer.Step.wrapped, data.step());
+    try std.testing.expectEqual(xfer.Phase.none, data.phase);
+    try std.testing.expectEqual(@as(u32, 0), data.blocks_left);
+    try std.testing.expectEqual(std.math.maxInt(u32), data.lba);
 }

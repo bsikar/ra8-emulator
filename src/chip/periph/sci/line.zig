@@ -60,14 +60,14 @@ pub const Line = struct {
             @memcpy(self.last[0..self.pending_len], self.pending[0..self.pending_len]);
             self.last_len = self.pending_len;
             self.pending_len = 0;
-            self.lines += 1;
+            self.lines +|= 1;
             if (self.mute) |mute| if (mute.mutedFn(mute.context)) return;
             if (self.sink) |sink| sink.writeFn(sink.context, self.slice()) catch {
                 self.sink_failed = true;
             };
             return;
         }
-        if (byte == '\r' or self.pending_len == limits.line) return;
+        if (byte == '\r' or self.pending_len >= limits.line) return;
         self.pending[self.pending_len] = byte;
         self.pending_len += 1;
     }
@@ -136,4 +136,12 @@ test "a carriage return never reaches the line" {
         line.feed(byte);
     }
     try std.testing.expectEqualStrings("ab", line.slice());
+}
+
+test "line counter saturates at u32 max" {
+    var line = text.Line{ .lines = std.math.maxInt(u32) };
+    line.feed('x');
+    line.feed('\n');
+    try std.testing.expectEqual(std.math.maxInt(u32), line.lines);
+    try std.testing.expectEqualStrings("x", line.slice());
 }

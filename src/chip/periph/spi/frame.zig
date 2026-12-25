@@ -159,6 +159,7 @@ pub fn of(spcmd: u32) Frame {
 /// Turn a frame end for end, so the bit that was shifted out first arrives
 /// where a MSB-first receiver expects it.
 pub fn reverse(word: u32, bits: u6) u32 {
+    if (bits == 0 or bits > 32) return 0;
     var out: u32 = 0;
     var taken: u6 = 0;
     while (taken < bits) : (taken += 1) {
@@ -292,4 +293,9 @@ test "an unprogrammed SPCMD0 is carried by any width at the bottom lane" {
     const reset = frame.of(0);
     try std.testing.expect(reset.carriedBy(0, 1));
     try std.testing.expect(reset.carriedBy(0, 4));
+}
+
+test "reverse returns zero on out-of-range widths instead of panicking" {
+    try std.testing.expectEqual(@as(u32, 0), frame.reverse(0xDEAD_BEEF, 0));
+    try std.testing.expectEqual(@as(u32, 0), frame.reverse(0xDEAD_BEEF, 33));
 }
