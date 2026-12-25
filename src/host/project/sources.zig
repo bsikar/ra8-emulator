@@ -27,7 +27,8 @@ pub fn location(project: *Project, name: []const u8, to_client: bool, into: []u8
     const host_path = if (to_client) normalized else mapped;
     if (!map.prefix(host_path, root)) return error.SourceUnavailable;
     const relative = std.mem.trimStart(u8, host_path[root.len..], "/");
-    const stat = project.workspace.?.stat(relative) catch |err| return if (err == error.FileNotFound)
+    const workspace = if (project.workspace) |*ws| ws else return error.SourceUnavailable;
+    const stat = workspace.stat(relative) catch |err| return if (err == error.FileNotFound)
         error.SourceMissing
     else
         error.SourceUnavailable;
@@ -42,12 +43,14 @@ pub fn check(project: *Project) !void {
     const expected = project.bound_source orelse return error.SourceUnavailable;
     try project.checkConfig();
     var cancel: std.atomic.Value(bool) = .init(false);
-    const current = try source.revision(project.workspace.?.dir, project.budget(&cancel));
+    const workspace = project.workspace orelse return error.SourceUnavailable;
+    const current = try source.revision(workspace.dir, project.budget(&cancel));
     if (!std.mem.eql(u8, &expected, &current)) return error.SourceChanged;
 }
 
 fn rewrite(project: *Project, root: []const u8, name: []const u8, to_client: bool, into: []u8) ![]const u8 {
-    const mappings = project.parsed.?.value.source_mappings;
+    const parsed = project.parsed orelse return error.SourceUnavailable;
+    const mappings = parsed.value.source_mappings;
     if (mappings.len == 0) {
         if (!map.prefix(name, root)) return error.SourceUnavailable;
         if (name.len > into.len) return error.NoSpaceLeft;
@@ -96,4 +99,29 @@ test "project sources map in both directions and distinguish missing from change
     try std.testing.expectError(error.SourceChanged, f.project.sourcePath("C:/client/project/main.zig", false, &out));
     try f.tmp.dir.deleteFile(std.testing.io, "main.zig");
     try std.testing.expectError(error.SourceMissing, f.project.sourcePath("C:/client/project/main.zig", false, &out));
+}
+
+test "project sources reject closed project without panicking and enforce output buffer size" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try f.receipt();
+    const elf = try f.project.load(Fixture.receipt_path);
+    std.testing.allocator.free(elf);
+
+    // Output buffer smaller than mapped path returns error.NoSpaceLeft.
+    var tiny: [4]u8 = undefined;
+    try std.testing.expectError(error.NoSpaceLeft, location(&f.project, "C:/client/project/main.zig", false, &tiny));
+
+    // Closed project with bound_source set fails closed with error.SourceUnavailable (no .? panic).
+    var closed: Project = .{
+        .allocator = std.testing.allocator,
+        .base = f.project.base,
+        .backend_compiler = "zig",
+        .bound_source = @splat('a'),
+    };
+    var out: [256]u8 = undefined;
+    try std.testing.expectError(error.SourceUnavailable, location(&closed, "C:/client/project/main.zig", false, &out));
+    try std.testing.expectError(error.SourceUnavailable, translate(&closed, "C:/client/project/main.zig", false, &out));
+    try std.testing.expectError(error.ProjectNotOpen, check(&closed));
 }
