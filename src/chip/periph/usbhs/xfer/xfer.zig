@@ -367,3 +367,7 @@ test "INTSTS0 read retries NAKed bulk-OUT pipe and raises BEMP" {
     peer.accept = true;
     try std.testing.expect(xfer.interruptStatus(&pipes) & regs.int0.bemp != 0);
 }
+
+test {
+    _ = loop;
+}

@@ -83,3 +83,42 @@ pub fn boundary(schedule: ?*Applier, inner: boot.Boundary) !boot.Boundary {
     try applier.start();
     return applier.boundary();
 }
+
+fn dummyWidth(_: *anyopaque) u32 {
+    return 100;
+}
+
+fn dummyClose(_: *anyopaque, _: u32) anyerror!void {}
+
+test "fault_file boundary passes inner through when schedule is null" {
+    var ctx: u8 = 0;
+    const inner: boot.Boundary = .{ .context = &ctx, .widthFn = dummyWidth, .closeFn = dummyClose };
+    const out = try boundary(null, inner);
+    try std.testing.expectEqual(inner.context, out.context);
+    try std.testing.expectEqual(inner.widthFn, out.widthFn);
+}
+
+test "fault_file openText enforces max_bytes, rejects bad syntax, and wraps boundary on valid plan" {
+    const board = try std.testing.allocator.create(Board);
+    defer std.testing.allocator.destroy(board);
+    board.* = Board.init(std.testing.allocator);
+    defer board.deinit();
+
+    var run: Run = undefined;
+    // Oversized text fails before parsing.
+    const huge = try std.testing.allocator.alloc(u8, max_bytes + 1);
+    defer std.testing.allocator.free(huge);
+    @memset(huge, ' ');
+    try std.testing.expectError(error.StreamTooLong, run.openText(board, "huge.faults", huge));
+
+    // Malformed schedule fails cleanly and tears down its arena.
+    try std.testing.expect(std.meta.isError(run.openText(board, "bad.faults", "not_a_timestamp invalid_action\n")));
+
+    // Valid empty/comment schedule opens and wraps the inner boundary.
+    try run.openText(board, "empty.faults", "# comment only\n\n");
+    defer run.deinit();
+    var ctx: u8 = 0;
+    const inner: boot.Boundary = .{ .context = &ctx, .widthFn = dummyWidth, .closeFn = dummyClose };
+    const wrapped = try boundary(&run.applier, inner);
+    try std.testing.expect(wrapped.context != inner.context);
+}

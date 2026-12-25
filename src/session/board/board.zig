@@ -1,5 +1,6 @@
 //! board: the files of src/session/board/.
 
+pub const attachment_graph = @import("attachment_graph.zig");
 pub const boundary = @import("boundary.zig");
 pub const camera = @import("camera.zig");
 pub const core_stream = @import("core_stream.zig");
@@ -17,6 +18,7 @@ pub const speed = @import("speed.zig");
 pub const state = @import("state.zig");
 
 test {
+    _ = attachment_graph;
     _ = boundary;
     _ = camera;
     _ = events;

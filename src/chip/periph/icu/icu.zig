@@ -764,3 +764,7 @@ test "multi-byte read of IRQCR window returns all addressed pin bytes" {
     try std.testing.expectEqual(@as(u32, 0x03_02_01_00), blk.readFn(blk.context, icu_base, 4));
     try std.testing.expectEqual(@as(u32, 0x02_01), blk.readFn(blk.context, icu_base + 1, 2));
 }
+
+test {
+    _ = pin_irq;
+}

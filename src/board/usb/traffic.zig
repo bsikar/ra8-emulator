@@ -92,3 +92,25 @@ pub const Port = struct {
     /// Forget what was read but never delivered, and hang up.
     dropFn: *const fn (*anyopaque) void,
 };
+
+test "usb traffic Progress encode and decode round-trip little-endian fields" {
+    var buf: [Progress.len]u8 = undefined;
+    const orig: Progress = .{ .seqnum = 0x1234_5678, .moved = 0x9ABC_DEF0, .stage = 3, .done = true };
+    orig.encode(&buf);
+    try std.testing.expectEqualSlices(u8, &.{ 0x78, 0x56, 0x34, 0x12, 0xF0, 0xDE, 0xBC, 0x9A, 3, 1 }, &buf);
+    const decoded = try Progress.decode(&buf);
+    try std.testing.expectEqual(orig, decoded);
+
+    const pending: Progress = .{ .seqnum = 1, .moved = 0, .stage = 0, .done = false };
+    pending.encode(&buf);
+    try std.testing.expectEqual(pending, try Progress.decode(&buf));
+}
+
+test "usb traffic Progress decode rejects wrong length and non-boolean done byte" {
+    var buf = std.mem.zeroes([Progress.len]u8);
+    try std.testing.expectError(error.BadValue, Progress.decode(buf[0 .. Progress.len - 1]));
+    const too_long = std.mem.zeroes([Progress.len + 1]u8);
+    try std.testing.expectError(error.BadValue, Progress.decode(&too_long));
+    buf[9] = 2;
+    try std.testing.expectError(error.BadValue, Progress.decode(&buf));
+}

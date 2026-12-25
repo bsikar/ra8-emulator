@@ -16,6 +16,7 @@
 //! (the board code picks falling edge), so this stays the simple reading.
 const irqcr = @import("irqcr.zig");
 const pfs = @import("../pfs/pfs.zig");
+const std = @import("std");
 
 /// PmnPFS.ISEL: the pin is an IRQ input.
 pub const isel: u32 = pfs.capabilities.field.isel;
@@ -89,4 +90,75 @@ pub fn fires(pins: *const pfs.Pfs, modes: *const irqcr.Irqcr, edge: Edge) bool {
 /// The ICU event the edge's channel raises.
 pub fn eventOf(edge: Edge) u16 {
     return irqcr.eventFor(edge.channel);
+}
+
+test "pin_irq Queue stores up to capacity, counts drops, and empties on take" {
+    var q = Queue{};
+    try std.testing.expectEqual(@as(usize, 0), q.take().len);
+    for (0..capacity) |i| {
+        q.push(.{ .channel = @intCast(i), .port = 1, .pin = @intCast(i), .falling = (i & 1) == 0 });
+    }
+    try std.testing.expectEqual(@as(u32, 0), q.dropped);
+    q.push(.{ .channel = 9, .port = 2, .pin = 0, .falling = true });
+    q.push(.{ .channel = 10, .port = 2, .pin = 1, .falling = false });
+    try std.testing.expectEqual(@as(u32, 2), q.dropped);
+
+    const taken = q.take();
+    try std.testing.expectEqual(capacity, taken.len);
+    try std.testing.expectEqual(@as(u8, 0), taken[0].channel);
+    try std.testing.expectEqual(@as(u8, capacity - 1), taken[capacity - 1].channel);
+    try std.testing.expectEqual(@as(usize, 0), q.len);
+    try std.testing.expectEqual(@as(usize, 0), q.take().len);
+}
+
+test "pin_irq senses, fires, and eventOf enforce IRQMD, ISEL, ASEL, and pad channel" {
+    try std.testing.expect(senses(sense.falling, true));
+    try std.testing.expect(!senses(sense.falling, false));
+    try std.testing.expect(!senses(sense.rising, true));
+    try std.testing.expect(senses(sense.rising, false));
+    try std.testing.expect(senses(sense.both, true));
+    try std.testing.expect(senses(sense.both, false));
+    try std.testing.expect(senses(sense.low, true));
+    try std.testing.expect(!senses(sense.low, false));
+
+    var found_port: u8 = 0;
+    var found_pin: u4 = 0;
+    var found_ch: u8 = 0;
+    var found = false;
+    outer: for (0..pfs.limits.port_count) |port| {
+        for (0..16) |pin| {
+            const pad = pfs.capabilities.get(@intCast(port), @intCast(pin));
+            if (pad.irq) |ch| {
+                if (pad.analog and ch < irqcr.channels) {
+                    found_port = @intCast(port);
+                    found_pin = @intCast(pin);
+                    found_ch = ch;
+                    found = true;
+                    break :outer;
+                }
+            }
+        }
+    }
+    try std.testing.expect(found);
+
+    var pins = pfs.Pfs.init();
+    var modes: irqcr.Irqcr = .{};
+    modes.pins[found_ch] = sense.falling;
+    const edge: Edge = .{ .channel = found_ch, .port = found_port, .pin = found_pin, .falling = true };
+
+    // ISEL disabled -> does not fire.
+    try std.testing.expect(!fires(&pins, &modes, edge));
+    // Enable ISEL -> fires on falling, not on rising.
+    const idx = pfs.Pfs.indexOf(found_port, found_pin);
+    pins.entries[idx] = isel;
+    try std.testing.expect(fires(&pins, &modes, edge));
+    try std.testing.expect(!fires(&pins, &modes, .{ .channel = found_ch, .port = found_port, .pin = found_pin, .falling = false }));
+    // Analog mode (ASEL) disables digital IRQ input.
+    pins.entries[idx] = isel | pfs.capabilities.field.asel;
+    try std.testing.expect(!fires(&pins, &modes, edge));
+    // Wrong channel or out-of-range channel -> does not fire.
+    pins.entries[idx] = isel;
+    try std.testing.expect(!fires(&pins, &modes, .{ .channel = found_ch ^ 1, .port = found_port, .pin = found_pin, .falling = true }));
+    try std.testing.expect(!fires(&pins, &modes, .{ .channel = irqcr.channels, .port = found_port, .pin = found_pin, .falling = true }));
+    try std.testing.expectEqual(irqcr.eventFor(found_ch), eventOf(edge));
 }
