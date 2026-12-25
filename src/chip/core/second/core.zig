@@ -8,6 +8,8 @@
 //! Not copyable once opened (`open` initializes in place because watch/SAU/MPU
 //! hooks take self addresses). Scheduling is round-robin per chunk boundary.
 
+const std = @import("std");
+
 const cadence = @import("../cadence.zig");
 const fault = @import("../fault.zig");
 const fault_clear = @import("../../periph/fault/clear.zig");
@@ -21,6 +23,7 @@ const second_wait = @import("wait.zig");
 
 const Guest = @import("../cpu/memory/guest/guest.zig").Guest;
 const guest_load = @import("../cpu/memory/load.zig");
+const Store = @import("../cpu/memory/store.zig").Store;
 
 /// CPU1's turn length against CPU0's round, from the CPU clock dividers.
 pub const rate = @import("../rate.zig");
@@ -43,8 +46,8 @@ pub const Seeded = struct { written: u32, vector_base: u32 };
 /// CPU1's image and VTOR, written into `memory` whichever backend holds it
 /// (RA8EMU-571). The engine's own hooks for the image are the caller's.
 pub fn seedImage(memory: Guest, image: loaded_image.Image) !Seeded {
-    const written = try guest_load.image(memory, image);
     const vector_base = image.vector_base orelse return error.NoVectorTable;
+    const written = try guest_load.image(memory, image);
     try primeVectorTable(memory, vector_base);
     return .{ .written = written, .vector_base = vector_base };
 }
@@ -96,3 +99,20 @@ pub const zig = @import("zig/zig.zig");
 /// CPU1's half of a --cpu zig run (RA8EMU-234).
 /// Parking in WFE, re-exported for the same reason.
 pub const parking = second_wait;
+
+test "second core seedImage rejects missing vector_base and primes VTOR for valid image" {
+    var store = try Store.init(null);
+    defer store.deinit();
+    const guest: Guest = .{ .store = &store };
+    const empty_img: loaded_image.Image = .{ .segments = &.{}, .maps = &.{}, .vector_base = null };
+    try std.testing.expectError(error.NoVectorTable, seedImage(guest, empty_img));
+    const code = [_]u8{ 0x00, 0x08, 0x00, 0x22, 0x09, 0x00, 0x00, 0x02 };
+    const segs = [_]loaded_image.Segment{.{ .vaddr = memmap.mram_base, .paddr = memmap.mram_base, .flags = loaded_image.pf_x, .bytes = &code, .memsz = code.len }};
+    const img: loaded_image.Image = .{ .segments = &segs, .maps = &.{}, .vector_base = memmap.mram_base };
+    const seeded = try seedImage(guest, img);
+    try std.testing.expectEqual(@as(u32, code.len), seeded.written);
+    try std.testing.expectEqual(memmap.mram_base, seeded.vector_base);
+    try std.testing.expectEqual(memmap.mram_base, try guest.readWord(memmap.scb.vtor));
+    var sec: Second = .{};
+    sec.takeResetRequest(guest);
+}

@@ -7,7 +7,9 @@ pub const wiring = @import("wiring.zig");
 pub const zig = @import("zig/zig.zig");
 
 test {
+    _ = core;
     _ = state_mod;
+    _ = wiring;
     _ = zig.run;
     _ = module_place;
 }

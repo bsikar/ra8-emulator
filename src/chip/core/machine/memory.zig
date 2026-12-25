@@ -182,10 +182,10 @@ pub const MemoryMap = struct {
         if (size == 0) return false;
         const stop = @as(u64, base) + size;
         for (self.regions) |entry| {
-            if (base < entry.end() and entry.base < stop) return true;
+            if (entry.size != 0 and base < entry.end() and entry.base < stop) return true;
         }
         for (self.aliases) |alias| {
-            if (base < alias.end() and alias.view < stop) return true;
+            if (alias.size != 0 and base < alias.end() and alias.view < stop) return true;
         }
         return false;
     }
@@ -274,11 +274,40 @@ pub const ra8: MemoryMap = .{
 };
 
 test "MemoryMap covers handles overflowing len and overlapsFixed ignores zero-size spans" {
-    const sram = ra8.regionByRole(.sram).?;
+    const sram = ra8.regionByRole(.sram) orelse return error.MissingRegion;
     try std.testing.expect(sram.covers(sram.base, 4));
     try std.testing.expect(!sram.covers(sram.base + 4, std.math.maxInt(usize)));
-    const ns_sram = ra8.aliasForTarget(sram.base).?;
+    const ns_sram = ra8.aliasForTarget(sram.base) orelse return error.MissingAlias;
     try std.testing.expect(!ns_sram.covers(ns_sram.view + 4, std.math.maxInt(usize)));
     try std.testing.expect(!ra8.overlapsFixed(sram.base + 16, 0));
     try std.testing.expect(ra8.overlapsFixed(sram.base + 16, 4));
+
+    const empty_reg = [_]Region{.{ .name = "empty", .base = 0x2000_0000, .size = 0 }};
+    const empty_alias = [_]Alias{.{ .name = "empty_a", .view = 0x3000_0000, .of = 0x2000_0000, .size = 0 }};
+    const tiny_map: MemoryMap = .{ .regions = &empty_reg, .aliases = &empty_alias };
+    try std.testing.expect(!tiny_map.overlapsFixed(0x1FFF_F000, 0x2000));
+    try std.testing.expect(!tiny_map.overlapsFixed(0x2FFF_F000, 0x2000));
+}
+
+test "MemoryMap validStack, allowsExec, lookup helpers, and resolvedPeripherals" {
+    const sram = ra8.regionByRole(.sram) orelse return error.MissingRegion;
+    const ns_sram = ra8.aliasForTarget(sram.base) orelse return error.MissingAlias;
+    try std.testing.expectEqual(PeripheralSet.ra8_dual, ra8.resolvedPeripherals());
+    try std.testing.expect(ra8.indexOf(sram.base) != null);
+    try std.testing.expectEqual(@as(?usize, null), ra8.indexOf(0xDEAD_0000));
+    try std.testing.expect(ra8.aliasIndexOf(ns_sram.view) != null);
+    try std.testing.expectEqual(@as(?u32, sram.base), ra8.targetOf(ns_sram.view));
+    try std.testing.expectEqual(@as(?u32, null), ra8.targetOf(0xDEAD_0000));
+    try std.testing.expect(!ra8.validStack(sram.base));
+    try std.testing.expect(!ra8.validStack(sram.base + 4));
+    try std.testing.expect(ra8.validStack(sram.base + 8));
+    try std.testing.expect(ra8.validStack(sram.base + sram.size));
+    try std.testing.expect(ra8.validStack(ns_sram.view + 16));
+    try std.testing.expect(!ra8.validStack(memmap.ppb_base + 16));
+    try std.testing.expectEqual(@as(?bool, false), ra8.allowsExec(registry.base, 4));
+    try std.testing.expectEqual(@as(?bool, false), ra8.allowsExec(memmap.ppb_base, 4));
+    try std.testing.expectEqual(@as(?bool, true), ra8.allowsExec(sram.base, 4));
+    try std.testing.expectEqual(@as(?bool, null), ra8.allowsExec(0xF000_0000, 4));
+    try std.testing.expect(ra8.inMmio(registry.base, 4));
+    try std.testing.expect(ra8.resolveMmio(registry.ns_base) != null);
 }

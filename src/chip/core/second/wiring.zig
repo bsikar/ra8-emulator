@@ -3,6 +3,8 @@
 //! the bus CPU1's stores reach, the divider that sizes its turns, the
 //! reboot latch and the CPU1 control page that release it, the slot the
 //! board routes CPU1's events through, and two hooks back into the board.
+const std = @import("std");
+
 const CoreWindows = @import("../windows.zig").CoreWindows;
 const cpu_ctrl = @import("../../periph/cpu_ctrl.zig");
 const Guest = @import("../cpu/memory/guest/guest.zig").Guest;
@@ -74,3 +76,55 @@ pub const Wiring = struct {
         return self.release.initvtor;
     }
 };
+
+test "Wiring dispatches cpu_ctrl fallback, custom Release override, prime, and reset hooks" {
+    const Hooks = struct {
+        primed: bool = false,
+        resets: u32 = 0,
+        running: bool = true,
+        vtor: u32 = 0x2204_0000,
+        fn onPrime(ctx: *anyopaque, _: Guest, _: CoreWindows) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.primed = true;
+        }
+        fn onReset(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.resets += 1;
+        }
+        fn isRunning(ctx: *const anyopaque) bool {
+            const self: *const @This() = @ptrCast(@alignCast(ctx));
+            return self.running;
+        }
+        fn getVtor(ctx: *const anyopaque) u32 {
+            const self: *const @This() = @ptrCast(@alignCast(ctx));
+            return self.vtor;
+        }
+    };
+    var hooks: Hooks = .{};
+    var bus = registry.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    const div: u16 = 0;
+    const rb: ?*reboot.Reboot = null;
+    var ctrl: cpu_ctrl.CpuCtrl = .{};
+    var slot: ?Guest = null;
+    var w: Wiring = .{
+        .bus = &bus,
+        .dividers = &div,
+        .reboot = &rb,
+        .release = &ctrl,
+        .cpu1 = &slot,
+        .context = &hooks,
+        .primeFn = Hooks.onPrime,
+        .resetFn = Hooks.onReset,
+    };
+    try std.testing.expectEqual(ctrl.running(), w.releaseRunning());
+    try std.testing.expectEqual(ctrl.initvtor, w.releaseInitVtor());
+    w.custom_release = .{ .context = &hooks, .runningFn = Hooks.isRunning, .initvtorFn = Hooks.getVtor };
+    try std.testing.expect(w.releaseRunning());
+    try std.testing.expectEqual(@as(u32, 0x2204_0000), w.releaseInitVtor());
+    const dummy_windows: CoreWindows = undefined;
+    try w.prime(.{ .store = undefined }, dummy_windows);
+    w.requestReset();
+    try std.testing.expect(hooks.primed);
+    try std.testing.expectEqual(@as(u32, 1), hooks.resets);
+}
