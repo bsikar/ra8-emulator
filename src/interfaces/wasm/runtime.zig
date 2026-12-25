@@ -149,20 +149,25 @@ pub const Runtime = struct {
     }
 
     pub fn configure(self: *Runtime, machine_name: []const u8, profile_text: []const u8) !void {
-        if (machine_name.len != 0) {
-            self.machine = resolveMachine(machine_name) orelse return error.UnknownMachine;
-        }
+        const next_machine = if (machine_name.len != 0)
+            resolveMachine(machine_name) orelse return error.UnknownMachine
+        else
+            self.machine;
+        const next_profile: ?[]u8 = if (profile_text.len != 0)
+            try self.allocator.dupe(u8, profile_text)
+        else
+            null;
+        self.machine = next_machine;
         if (self.board_profile) |old| self.allocator.free(old);
-        self.board_profile = if (profile_text.len != 0) try self.allocator.dupe(u8, profile_text) else null;
+        self.board_profile = next_profile;
     }
 
     pub fn loadElf(self: *Runtime, core: proto.Core, bytes: []const u8) !void {
         if (bytes.len == 0 or bytes.len > max_elf_bytes) return error.BadImage;
-        if (self.harness) |*h| {
-            if (core == .cpu1) {
-                try h.session().load(.cpu1, bytes);
-                return;
-            }
+        if (core == .cpu1) {
+            const h = &(self.harness orelse return error.NoSession);
+            try h.session().load(.cpu1, bytes);
+            return;
         }
         const saved_topics = self.feeds.topics;
         const elf_dup = try self.allocator.dupe(u8, bytes);
@@ -303,4 +308,19 @@ test "Runtime performs Hello handshake and session_status over binary RPC" {
     const status = try rpc.codec.decode(proto.Status, resp.result.ok);
     try std.testing.expectEqual(@as(u8, 0), status.loaded);
     try std.testing.expect(status.machine.len > 0);
+}
+
+test "configure preserves existing board_profile on OOM and loadElf(.cpu1) requires session" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    const rt = try Runtime.init(failing.allocator());
+    defer rt.deinit();
+
+    try rt.configure("", "profile-a");
+    try std.testing.expectEqualStrings("profile-a", rt.board_profile.?);
+
+    failing.fail_index = failing.alloc_index;
+    try std.testing.expectError(error.OutOfMemory, rt.configure("", "profile-b"));
+    try std.testing.expectEqualStrings("profile-a", rt.board_profile.?);
+
+    try std.testing.expectError(error.NoSession, rt.loadElf(.cpu1, &.{ 0x7f, 'E', 'L', 'F' }));
 }

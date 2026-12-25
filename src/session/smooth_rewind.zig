@@ -185,8 +185,10 @@ pub const SmoothRewindEngine = struct {
                 found = try self.decoder.lookupFrame(cursor);
             }
         }
-        const age: i64 = if (found) |f| @intCast(cursor -| f.virtual_ns) else @intCast(window);
-        _ = self.decoder.updateHysteresis(age - @as(i64, @intCast(window)));
+        const max_i64: u64 = std.math.maxInt(i64);
+        const win_i64: i64 = @intCast(@min(window, max_i64));
+        const age: i64 = if (found) |f| @intCast(@min(cursor -| f.virtual_ns, max_i64)) else win_i64;
+        _ = self.decoder.updateHysteresis(age -| win_i64);
         return found;
     }
 

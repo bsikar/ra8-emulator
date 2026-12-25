@@ -127,20 +127,23 @@ pub const Session = struct {
             return false;
         }
         if (request.len > 0 and request[0] == 'D') {
-            _ = self.send(c, "$OK#8e");
+            _ = self.send(c, "$OK#9a");
             self.drop();
             return false;
         }
         if (std.mem.startsWith(u8, request, "qRcmd")) return monitor(self, c, request);
-        const reply = c.stub.answer(request, &c.payload) catch return false;
-        // A pumped resume that has not stopped yet sends nothing: gdb waits
-        // for the stop reply, and the pump delivers it when the run ends.
+        const reply = c.stub.answer(request, &c.payload) catch {
+            self.drop();
+            return false;
+        };
         if (reply.len == 0 and resumes(request)) return true;
         if (resumes(request)) {
-            // A resume that stopped inside this packet already printed.
             if (!self.consoleOut(c)) return false;
         }
-        const framed = rsp.packet.frame(&c.framed, reply) catch return false;
+        const framed = rsp.packet.frame(&c.framed, reply) catch {
+            self.drop();
+            return false;
+        };
         if (!self.send(c, framed)) return false;
         c.last = reply;
         return true;
@@ -150,14 +153,17 @@ pub const Session = struct {
     fn tick(self: *Session, c: *Client) void {
         if (!c.target.pending) return;
         const reply = rsp.dispatch.zig_run.pumpTick(&c.target, &c.payload) catch {
-            _ = self.send(c, "$E00#a9");
+            _ = self.send(c, "$E00#a5");
             return;
         };
         if (reply.len == 0) return;
         if (!self.consoleOut(c)) return;
-        const framed = rsp.packet.frame(&c.framed, reply) catch return;
+        const framed = rsp.packet.frame(&c.framed, reply) catch {
+            self.drop();
+            return;
+        };
         if (!self.send(c, framed)) return;
-        c.last = framed;
+        c.last = reply;
     }
 
     /// Send the ITM port 0 text the run just produced as `O` packets
@@ -237,7 +243,10 @@ fn reboot(self: *Session, live: *session_api.Session) !void {
 
 /// Frame and send one reply; false when the connection has ended.
 fn sendReply(self: *Session, c: *Session.Client, body: []const u8) bool {
-    const framed = rsp.packet.frame(&c.framed, body) catch return false;
+    const framed = rsp.packet.frame(&c.framed, body) catch {
+        self.drop();
+        return false;
+    };
     if (!self.send(c, framed)) return false;
     c.last = body;
     return true;

@@ -155,7 +155,7 @@ fn breakNamed(client: *Client, w: *std.Io.Writer, json: bool, name: []const u8) 
     );
     if (reply.deferred == 0) return out.point(w, json, "breakpoint", reply.id, reply.address, null);
     if (json) {
-        try w.print("{{\"breakpoint\":{d},\"pending\":\"{s}\"}}\n", .{ reply.id, name });
+        try w.print("{{\"breakpoint\":{d},\"pending\":{f}}}\n", .{ reply.id, std.json.fmt(name, .{}) });
     } else {
         try w.print("breakpoint {d} pending ({s})\n", .{ reply.id, name });
     }

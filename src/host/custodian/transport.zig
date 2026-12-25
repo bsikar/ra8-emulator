@@ -63,7 +63,7 @@ fn sendHttpWithTimeout(
     };
     var results: [2]Outcome = undefined;
     var select = std.Io.Select(Outcome).init(io, &results);
-    defer select.cancelDiscard();
+    defer drainCanceledHttpSelect(allocator, &select);
     select.concurrent(.done, sendHttp, .{ allocator, io, cfg, method, path, body_json }) catch {
         return error.CustodianUnavailable;
     };
@@ -76,6 +76,17 @@ fn sendHttpWithTimeout(
         .done => |res| res catch return error.CustodianUnavailable,
         .timeout => error.CustodianUnavailable,
     };
+}
+
+fn drainCanceledHttpSelect(allocator: std.mem.Allocator, select: anytype) void {
+    while (select.cancel()) |rem| {
+        if (rem != .done) continue;
+        var resp = rem.done catch |err| {
+            std.log.debug("custodian: canceled request ended with {s}", .{@errorName(err)});
+            continue;
+        };
+        resp.deinit(allocator);
+    }
 }
 
 fn sendHttp(

@@ -169,7 +169,7 @@ pub const Dispatch = struct {
         const comma = std.mem.indexOfScalar(u8, args, ',') orelse return copy(out, request_error);
         const address = std.fmt.parseInt(u32, args[0..comma], 16) catch return copy(out, request_error);
         const length = std.fmt.parseInt(usize, args[comma + 1 ..], 16) catch return copy(out, request_error);
-        if (length * 2 > out.len) return error.NoSpace;
+        if (length > out.len / 2) return error.NoSpace;
         var at: usize = 0;
         var chunk: [64]u8 = undefined;
         var done: usize = 0;
@@ -426,4 +426,13 @@ test "Z goes to the stop machine when one is attached" {
     const stub = Dispatch{ .view = rig.view(), .machine = &machine };
     try std.testing.expectEqualStrings("OK", try stub.answer("Z0,22000008,2", &out));
     try std.testing.expect(machine.breaks.find(0x2200_0008) != null);
+}
+
+test "dispatch rejects overflowing memory read length without panicking" {
+    var rig: test_ram.Rig = .{};
+    try open(&rig);
+    const stub = Dispatch{ .view = rig.view() };
+    var out: [64]u8 = undefined;
+    const huge = if (@sizeOf(usize) == 8) "m22000000,8000000000000000" else "m22000000,80000000";
+    try std.testing.expectError(error.NoSpace, stub.answer(huge, &out));
 }

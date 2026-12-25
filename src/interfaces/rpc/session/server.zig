@@ -227,22 +227,21 @@ pub const Host = struct {
     }
 };
 
-/// Send everything the connection owes between frames: the UART bytes, the
-/// LCD dirty rectangles, the session events, the RTOS events, and one
-/// bounded pump of the transport plane's active job. `Host.poll` and the
-/// native local GUI link (slice 15) both use this order.
+/// Send everything the connection owes between frames (`Host.poll` and GUI).
 fn pumpFeeds(context: *Context, server: anytype, tx: []u8) !void {
-    try build.pump(context, server, tx);
-    try targets.pump(context, server, tx);
-    try workspace_watch.pump(context, server, tx);
-    try shell.pump(context, server, tx);
-    try custodian.pump(context, server, tx);
+    if (!context.read_only) {
+        try build.pump(context, server, tx);
+        try targets.pump(context, server, tx);
+        try workspace_watch.pump(context, server, tx);
+        try shell.pump(context, server, tx);
+        try custodian.pump(context, server, tx);
+    }
     if (context.session == null) return;
     try uart_feed.pump(context, server, tx);
     try lcd_feed.pump(context, server, tx);
     try event_feed.pump(context, server, tx);
     try trace_feed.pump(context, server, tx);
-    try pumpTransport(context, server, tx);
+    if (!context.read_only) try pumpTransport(context, server, tx);
     try rewind_feed.pump(context, server, tx);
 }
 

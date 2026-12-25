@@ -87,7 +87,7 @@ pub const Reader = struct {
     len: usize = 0,
     state: State = .idle,
     sum: u8 = 0,
-    sent: u8 = 0,
+    sent: ?u8 = null,
     spilled: bool = false,
 
     pub fn init(buffer: []u8) Reader {
@@ -104,7 +104,7 @@ pub const Reader = struct {
                 self.state = .body;
             },
             .high => {
-                self.sent = (hexValue(byte) orelse 0xff) << 4;
+                self.sent = hexValue(byte);
                 self.state = .low;
             },
             .low => return self.finish(byte),
@@ -154,8 +154,9 @@ pub const Reader = struct {
     fn finish(self: *Reader, byte: u8) Event {
         self.state = .idle;
         if (self.spilled) return .overflow;
+        const high = self.sent orelse return .corrupt;
         const low = hexValue(byte) orelse return .corrupt;
-        if (self.sent | low != self.sum) return .corrupt;
+        if ((high << 4) | low != self.sum) return .corrupt;
         return .{ .packet = self.buffer[0..self.len] };
     }
 };
@@ -249,4 +250,13 @@ test "a packet longer than the buffer is an overflow, and the next one reads" {
     var out: [32]u8 = undefined;
     try std.testing.expectEqual(Event.overflow, readAll(&reader, try frame(&out, "m22000000,40")).?);
     try std.testing.expectEqualStrings("g", readAll(&reader, "$g#67").?.packet);
+}
+
+test "reader rejects invalid high checksum hex nibble even when sum has 0xf0 high nibble" {
+    var storage: [16]u8 = undefined;
+    var reader = Reader.init(&storage);
+    // 'O' (0x4f) + 'O' (0x4f) + 'R' (0x52) = 0xf0.
+    try std.testing.expectEqual(Event.corrupt, readAll(&reader, "$OOR#z0").?);
+    const ok = readAll(&reader, "$OOR#f0").?;
+    try std.testing.expectEqualStrings("OOR", ok.packet);
 }

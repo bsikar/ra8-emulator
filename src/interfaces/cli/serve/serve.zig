@@ -8,6 +8,7 @@ pub const jlink = @import("jlink.zig");
 pub const listen = @import("listen.zig");
 pub const loop = @import("loop.zig");
 pub const main = @import("main.zig");
+pub const mux = @import("mux.zig");
 pub const workbench = @import("workbench.zig");
 
 test {
@@ -16,5 +17,6 @@ test {
     _ = jlink;
     _ = loop;
     _ = main;
+    _ = mux;
     _ = workbench;
 }

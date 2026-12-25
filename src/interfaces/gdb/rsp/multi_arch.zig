@@ -245,7 +245,7 @@ pub const MultiArch = struct {
         const comma = std.mem.indexOfScalar(u8, arg, ',') orelse return copy(out, request_error);
         const addr = std.fmt.parseInt(u32, arg[0..comma], 16) catch return copy(out, request_error);
         const len = std.fmt.parseInt(usize, arg[comma + 1 ..], 16) catch return copy(out, request_error);
-        if (len * 2 > out.len) return error.NoSpace;
+        if (len > out.len / 2) return error.NoSpace;
         const digits = "0123456789abcdef";
         for (0..len) |i| {
             const byte = mem.read8(addr +% @as(u32, @intCast(i))) catch return copy(out, memory_error);
@@ -335,7 +335,7 @@ fn writeMemBinary(mem: riscv.bus.Bus, spec: MemWriteSpec) []const u8 {
 }
 
 fn writeMemHex(mem: riscv.bus.Bus, spec: MemWriteSpec) []const u8 {
-    if (spec.data.len != spec.len * 2) return request_error;
+    if (spec.data.len % 2 != 0 or spec.data.len / 2 != spec.len) return request_error;
     for (0..spec.len) |i| {
         const byte = std.fmt.parseInt(u8, spec.data[i * 2 ..][0..2], 16) catch return request_error;
         mem.write8(spec.addr +% @as(u32, @intCast(i)), byte) catch return memory_error;
@@ -482,4 +482,21 @@ test "MultiArch supports 3-core m1,2,3, qThreadExtraInfo, vCont:3, P/G, and X wr
     // Binary X memory write to RV32 RAM.
     try std.testing.expectEqualStrings("OK", try stub.answer("X40800050,2:\xab\xcd", &out));
     try std.testing.expectEqualStrings("abcd", try stub.answer("m40800050,2", &out));
+}
+
+test "multi_arch rejects overflowing RV32 memory read and write lengths" {
+    var arm_rig: test_ram.Rig = .{};
+    arm_rig.wire();
+    var rv_buf: [64]u8 = @splat(0);
+    var rv_ram: riscv.bus.SliceRam = .{ .base = 0x4080_0000, .data = &rv_buf };
+    var rv_cpu: riscv.cpu.Cpu = .{};
+    rv_cpu.reset(0x4080_0000);
+    var ma: MultiArch = .{ .rv32_cpu = &rv_cpu, .rv32_bus = rv_ram.bus() };
+    const stub = rsp_dispatch.Dispatch{ .view = arm_rig.view(), .multi_arch = &ma };
+    var out: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("OK", try stub.answer("Hg3", &out));
+    const huge_read = if (@sizeOf(usize) == 8) "m40800000,8000000000000000" else "m40800000,80000000";
+    try std.testing.expectError(error.NoSpace, stub.answer(huge_read, &out));
+    const huge_write = if (@sizeOf(usize) == 8) "M40800000,8000000000000000:" else "M40800000,80000000:";
+    try std.testing.expectEqualStrings("E00", try stub.answer(huge_write, &out));
 }

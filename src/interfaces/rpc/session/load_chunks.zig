@@ -19,15 +19,21 @@ pub const max_image: u64 = 64 * 1024 * 1024;
 /// Assembles a chunked load between load_begin and load_end (RA8EMU-1174).
 pub const Assembler = struct {
     gpa: std.mem.Allocator = undefined,
+    core: proto.Core = .cpu0,
     buffer: []u8 = &.{},
     got: usize = 0,
     checksum: u32 = 0,
 
     /// Starts a fresh assembly, dropping any in-flight one.
     pub fn begin(self: *Assembler, gpa: std.mem.Allocator, total_len: u64, checksum: u32) !void {
+        return self.beginFor(gpa, .cpu0, total_len, checksum);
+    }
+
+    pub fn beginFor(self: *Assembler, gpa: std.mem.Allocator, core: proto.Core, total_len: u64, checksum: u32) !void {
         self.drop();
         if (total_len == 0 or total_len > max_image) return error.BadArgs;
         self.gpa = gpa;
+        self.core = core;
         self.buffer = try gpa.alloc(u8, @intCast(total_len));
         self.got = 0;
         self.checksum = checksum;
@@ -69,7 +75,7 @@ pub fn loadBegin(context: *Context, args: proto.LoadBegin) Ack {
         return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.no_core)) };
     }
     const gpa = context.gpa orelse return .{ .err = .bad_args };
-    context.chunks.begin(gpa, args.total_len, args.checksum) catch return .{ .err = .bad_args };
+    context.chunks.beginFor(gpa, args.core, args.total_len, args.checksum) catch return .{ .err = .bad_args };
     return .{ .ok = .{ .accepted = 1 } };
 }
 
@@ -79,6 +85,7 @@ pub fn loadChunk(context: *Context, args: proto.LoadChunk) Ack {
     {
         return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.no_core)) };
     }
+    if (context.chunks.buffer.len != 0 and context.chunks.core != args.core) return .{ .err = .bad_args };
     context.chunks.chunk(args.offset, args.bytes) catch return .{ .err = .bad_args };
     return .{ .ok = .{ .accepted = 1 } };
 }
@@ -92,7 +99,11 @@ pub fn loadEnd(context: *Context, args: proto.CoreOnly) Ack {
     {
         return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.no_core)) };
     }
-    const image = context.chunks.end() catch return .{ .err = .bad_args };
+    if (context.chunks.buffer.len != 0 and context.chunks.core != args.core) return .{ .err = .bad_args };
+    const image = context.chunks.end() catch |err| {
+        if (err == error.BadChecksum) context.chunks.drop();
+        return .{ .err = .bad_args };
+    };
     defer if (context.gpa) |gpa| gpa.free(image);
     return handlers.load(context, .{ .core = args.core, .image = image });
 }

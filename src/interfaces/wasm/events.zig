@@ -111,8 +111,8 @@ pub const Feeds = struct {
 
     pub fn subscribe(self: *Feeds, maybe_session: ?*api.Session, args: proto.Subscription) !void {
         const bit = topicBit(args.topic) orelse return error.BadTopic;
-        self.topics[@backingInt(args.core)] |= bit;
         if (maybe_session) |session| try self.bindTopic(session, args.topic);
+        self.topics[@backingInt(args.core)] |= bit;
     }
 
     pub fn unsubscribe(self: *Feeds, maybe_session: ?*api.Session, args: proto.Subscription) !void {
@@ -260,7 +260,7 @@ pub const Feeds = struct {
         for (pending.saw, 0..) |due, idx| {
             if (!due) continue;
             const core: proto.Core = @fromBackingInt(@as(u8, @intCast(idx)));
-            emitDirtyStrips(writer, core, w16, h16, pending.ns[idx], frame.pixels, scratch);
+            emitDirtyStrips(writer, core, w16, h16, pending.ns[idx], frame.pixels, scratch, &self.dropped_events);
         }
     }
 
@@ -309,6 +309,7 @@ fn emitDirtyStrips(
     ns: u64,
     pixels: []const u8,
     scratch: []u8,
+    dropped: *u32,
 ) void {
     if (width == 0 or height == 0) return;
     const w_usize: usize = width;
@@ -328,7 +329,10 @@ fn emitDirtyStrips(
             .virtual_ns = ns,
             .pixels = pixels[start..end],
         };
-        writer.emitEvent(proto.DirtyRect, .lcd_dirty, rect, scratch) catch return;
+        writer.emitEvent(proto.DirtyRect, .lcd_dirty, rect, scratch) catch {
+            dropped.* +%= 1;
+            return;
+        };
         y += rows;
     }
 }
