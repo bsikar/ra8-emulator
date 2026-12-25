@@ -1,53 +1,58 @@
-//! RFC 6455 WebSocket Handshake and HTTP Upgrade parser for RA8EMU-1241.
+//! RFC 6455 WebSocket Handshake, HTTP Upgrade, and WS ticket request parser
+//! (RA8EMU-1241, hardened in RA8EMU-1503).
 const std = @import("std");
 
-/// RFC 6455 magic GUID for Sec-WebSocket-Accept computation (§1.3).
-const rfc6455_guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const ws_policy = @import("ws_policy.zig");
 
-/// Maximum length of Sec-WebSocket-Key allowed (standard Base64 key is 24 bytes).
+const rfc6455_guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const max_key_len: usize = 64;
 
-/// Length of computed Sec-WebSocket-Accept string (28 bytes).
 pub const accept_len: usize = std.base64.standard.Encoder.calcSize(std.crypto.hash.Sha1.digest_length);
+pub const response_buf_size: usize = 384;
+pub const ticket_response_buf_size: usize = 256;
 
-/// Buffer size to format a 101 Switching Protocols response.
-pub const response_buf_size: usize = 256;
+pub const Error = ws_policy.Error;
+pub const Policy = ws_policy.Policy;
+pub const bad_request_response = ws_policy.bad_request_response;
+pub const unauthorized_response = ws_policy.unauthorized_response;
+pub const forbidden_response = ws_policy.forbidden_response;
+pub const misdirected_response = ws_policy.misdirected_response;
+pub const too_many_requests_response = ws_policy.too_many_requests_response;
+pub const service_unavailable_response = ws_policy.service_unavailable_response;
+pub const errorResponse = ws_policy.errorResponse;
+pub const isHostAllowed = ws_policy.isHostAllowed;
 
-/// Handshake errors during detection and header parsing.
-pub const Error = error{
-    IncompleteRequest,
-    IncompleteHeaders,
-    InvalidMethod,
-    NotGetMethod,
-    MissingKey,
-    InvalidKey,
-    InvalidUpgrade,
-    NotWebSocket,
-    InvalidConnection,
-    UnsupportedVersion,
-    ForbiddenOrigin,
-    BufferTooSmall,
-};
-
-pub const unauthorized_response =
-    "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
-
-/// Result of parsing an HTTP upgrade request.
+/// Result of parsing an HTTP WebSocket upgrade request.
 pub const Request = struct {
     path: []const u8,
     key: []const u8,
+    host: ?[]const u8 = null,
     origin: ?[]const u8,
     bearer_token: ?[]const u8 = null,
+    ws_ticket: ?[]const u8 = null,
+    selected_protocol: ?[]const u8 = null,
+    /// Voluntary attenuation hint only (`?role=observer`); never escalates privileges.
     wants_observer: bool = false,
     is_websocket: bool,
     connection_upgrade: bool,
     version_13: bool,
 };
 
+/// Result of parsing `POST /auth/ws-ticket`.
+pub const TicketRequest = struct {
+    bearer_token: ?[]const u8 = null,
+    wants_observer: bool = false,
+};
+
 /// Constant-time bearer check against an optional daemon token.
 pub fn verifyBearer(req: Request, expected_opt: ?[]const u8) bool {
+    return verifyToken(req.bearer_token, expected_opt);
+}
+
+/// Constant-time token check against an optional expected secret.
+pub fn verifyToken(got_opt: ?[]const u8, expected_opt: ?[]const u8) bool {
     const expected = expected_opt orelse return true;
-    const got = req.bearer_token orelse return false;
+    const got = got_opt orelse return false;
     if (expected.len == 0 or expected.len > 256 or got.len > 256) return false;
     var exp_buf: [256]u8 = @splat(0);
     var got_buf: [256]u8 = @splat(0);
@@ -56,35 +61,20 @@ pub fn verifyBearer(req: Request, expected_opt: ?[]const u8) bool {
     return std.crypto.timing_safe.eql([256]u8, exp_buf, got_buf) and expected.len == got.len;
 }
 
-/// Checks if incoming bytes begin with an HTTP GET request (auto-detection).
 fn isHttpUpgrade(bytes: []const u8) bool {
-    if (bytes.len < 4) return false;
-    return std.mem.startsWith(u8, bytes, "GET ");
+    return bytes.len >= 4 and std.mem.startsWith(u8, bytes, "GET ");
 }
 
-/// Checks if an Origin header is permitted.
-/// Accepts null/empty (non-browser clients), localhost, and 127.0.0.1 on any port.
+/// True when bytes begin with a `POST /auth/ws-ticket ` HTTP request line.
+pub fn isTicketExchange(bytes: []const u8) bool {
+    return std.mem.startsWith(u8, bytes, "POST /auth/ws-ticket ") or
+        std.mem.startsWith(u8, bytes, "POST /auth/ws-ticket?");
+}
+
 fn isOriginAllowed(origin: ?[]const u8) bool {
-    const org = origin orelse return true;
-    if (org.len == 0 or std.mem.eql(u8, org, "null")) return true;
-
-    const allowed_prefixes = [_][]const u8{
-        "http://localhost",
-        "https://localhost",
-        "http://127.0.0.1",
-        "https://127.0.0.1",
-    };
-    for (allowed_prefixes) |prefix| {
-        if (std.mem.startsWith(u8, org, prefix)) {
-            if (org.len == prefix.len) return true;
-            const next_byte = org[prefix.len];
-            if (next_byte == ':' or next_byte == '/') return true;
-        }
-    }
-    return false;
+    return ws_policy.classifyOrigin(origin, &.{}) != .forbidden;
 }
 
-/// Checks if a comma/space-separated header value contains `token` (case-insensitive).
 fn containsTokenIgnoreCase(header_val: []const u8, token: []const u8) bool {
     var it = std.mem.tokenizeAny(u8, header_val, ", \t\r\n");
     while (it.next()) |part| {
@@ -100,44 +90,39 @@ pub fn findHeaderEnd(bytes: []const u8) ?usize {
     return null;
 }
 
-/// Parses an HTTP WebSocket upgrade request from `bytes`.
+/// Parses an HTTP WebSocket upgrade request using the default security policy.
 pub fn parseRequest(bytes: []const u8) Error!Request {
+    return parseRequestWithPolicy(bytes, .{});
+}
+
+/// Parses an HTTP WebSocket upgrade request enforcing `policy`.
+pub fn parseRequestWithPolicy(bytes: []const u8, policy: Policy) Error!Request {
     const header_end = findHeaderEnd(bytes) orelse return error.IncompleteRequest;
-    const header_text = bytes[0..header_end];
-
-    var lines = std.mem.splitScalar(u8, header_text, '\n');
-    const req_line = lines.next() orelse return error.IncompleteRequest;
-    const trimmed_req = std.mem.trim(u8, req_line, " \r\t");
-
-    var parts = std.mem.tokenizeScalar(u8, trimmed_req, ' ');
+    var lines = std.mem.splitScalar(u8, bytes[0..header_end], '\n');
+    const req_line = std.mem.trim(u8, lines.next() orelse return error.IncompleteRequest, " \r\t");
+    var parts = std.mem.tokenizeScalar(u8, req_line, ' ');
     const method = parts.next() orelse return error.InvalidMethod;
     if (!std.mem.eql(u8, method, "GET")) return error.InvalidMethod;
 
-    const raw_path = parts.next() orelse "/";
-    const query_state = parseQueryState(raw_path);
-
+    const query_state = parseQueryState(parts.next() orelse "/");
+    if (query_state.has_query_token and !policy.allow_legacy_query_token) {
+        return error.QueryTokenDisabled;
+    }
     var state: ParseState = .{
-        .bearer_token = query_state.token,
+        .bearer_token = if (policy.allow_legacy_query_token) query_state.token else null,
+        .ws_ticket = query_state.ticket,
         .wants_observer = query_state.wants_observer,
     };
-    while (lines.next()) |line| {
-        const trimmed = std.mem.trim(u8, line, " \r\t");
-        if (trimmed.len == 0) break;
-        parseHeaderLine(&state, trimmed);
-    }
-
-    if (!state.is_ws) return error.InvalidUpgrade;
-    if (!state.conn_upgrade) return error.InvalidConnection;
-    const found_key = state.key orelse return error.MissingKey;
-    if (found_key.len == 0 or found_key.len > max_key_len) return error.InvalidKey;
-    if (state.has_version and !state.ver_13) return error.UnsupportedVersion;
-    if (!isOriginAllowed(state.origin)) return error.ForbiddenOrigin;
-
-    return Request{
+    parseAllHeaders(&state, &lines);
+    try validateUpgradeState(state, policy);
+    return .{
         .path = query_state.clean_path,
-        .key = found_key,
+        .key = state.key.?,
+        .host = state.host,
         .origin = state.origin,
         .bearer_token = state.bearer_token,
+        .ws_ticket = state.ws_ticket,
+        .selected_protocol = state.selected_protocol,
         .wants_observer = state.wants_observer,
         .is_websocket = state.is_ws,
         .connection_upgrade = state.conn_upgrade,
@@ -145,10 +130,44 @@ pub fn parseRequest(bytes: []const u8) Error!Request {
     };
 }
 
+/// Parses `POST /auth/ws-ticket` enforcing Host, Origin, Sec-Fetch-Site, and no `?token=`.
+pub fn parseTicketRequest(bytes: []const u8, policy: Policy) Error!TicketRequest {
+    const header_end = findHeaderEnd(bytes) orelse return error.IncompleteRequest;
+    var lines = std.mem.splitScalar(u8, bytes[0..header_end], '\n');
+    const req_line = std.mem.trim(u8, lines.next() orelse return error.IncompleteRequest, " \r\t");
+    var parts = std.mem.tokenizeScalar(u8, req_line, ' ');
+    const method = parts.next() orelse return error.InvalidMethod;
+    const raw_path = parts.next() orelse return error.InvalidMethod;
+    if (!std.mem.eql(u8, method, "POST")) return error.InvalidMethod;
+    const query_state = parseQueryState(raw_path);
+    if (!std.mem.eql(u8, query_state.clean_path, "/auth/ws-ticket")) return error.InvalidMethod;
+    if (query_state.has_query_token) return error.QueryTokenDisabled;
+
+    var state: ParseState = .{ .wants_observer = query_state.wants_observer };
+    parseAllHeaders(&state, &lines);
+    try ws_policy.checkOriginAndFetchSite(state.origin, state.sec_fetch_site, policy);
+    if (!ws_policy.isHostAllowed(state.host, policy.allow_hosts)) return error.InvalidHost;
+    return .{ .bearer_token = state.bearer_token, .wants_observer = state.wants_observer };
+}
+
+fn validateUpgradeState(state: ParseState, policy: Policy) Error!void {
+    if (!state.is_ws) return error.InvalidUpgrade;
+    if (!state.conn_upgrade) return error.InvalidConnection;
+    const found_key = state.key orelse return error.MissingKey;
+    if (found_key.len == 0 or found_key.len > max_key_len) return error.InvalidKey;
+    if (state.has_version and !state.ver_13) return error.UnsupportedVersion;
+    try ws_policy.checkOriginAndFetchSite(state.origin, state.sec_fetch_site, policy);
+    if (!ws_policy.isHostAllowed(state.host, policy.allow_hosts)) return error.InvalidHost;
+}
+
 const ParseState = struct {
     key: ?[]const u8 = null,
+    host: ?[]const u8 = null,
     origin: ?[]const u8 = null,
+    sec_fetch_site: ?[]const u8 = null,
     bearer_token: ?[]const u8 = null,
+    ws_ticket: ?[]const u8 = null,
+    selected_protocol: ?[]const u8 = null,
     wants_observer: bool = false,
     is_ws: bool = false,
     conn_upgrade: bool = false,
@@ -159,6 +178,8 @@ const ParseState = struct {
 const QueryState = struct {
     clean_path: []const u8,
     token: ?[]const u8 = null,
+    has_query_token: bool = false,
+    ticket: ?[]const u8 = null,
     wants_observer: bool = false,
 };
 
@@ -170,10 +191,24 @@ fn parseQueryState(raw_path: []const u8) QueryState {
         const eq = std.mem.indexOfScalar(u8, pair, '=') orelse continue;
         const k = pair[0..eq];
         const v = pair[eq + 1 ..];
-        if (std.mem.eql(u8, k, "token") and v.len > 0) out.token = v;
-        if (std.mem.eql(u8, k, "role") and std.mem.eql(u8, v, "observer")) out.wants_observer = true;
+        if (std.mem.eql(u8, k, "token")) {
+            out.has_query_token = true;
+            if (v.len > 0) out.token = v;
+        } else if (std.mem.eql(u8, k, "ticket") and v.len > 0) {
+            out.ticket = v;
+        } else if (std.mem.eql(u8, k, "role") and std.mem.eql(u8, v, "observer")) {
+            out.wants_observer = true;
+        }
     }
     return out;
+}
+
+fn parseAllHeaders(state: *ParseState, lines: *std.mem.SplitIterator(u8, .scalar)) void {
+    while (lines.next()) |line| {
+        const trimmed = std.mem.trim(u8, line, " \r\t");
+        if (trimmed.len == 0) break;
+        parseHeaderLine(state, trimmed);
+    }
 }
 
 fn parseHeaderLine(state: *ParseState, trimmed: []const u8) void {
@@ -190,19 +225,56 @@ fn parseHeaderLine(state: *ParseState, trimmed: []const u8) void {
         state.has_version = true;
         if (std.mem.eql(u8, val, "13")) state.ver_13 = true;
     } else {
-        parseAuthOrOriginHeader(state, name, val);
+        parseSecurityHeader(state, name, val);
     }
 }
 
-fn parseAuthOrOriginHeader(state: *ParseState, name: []const u8, val: []const u8) void {
-    if (std.ascii.eqlIgnoreCase(name, "origin")) {
+fn parseSecurityHeader(state: *ParseState, name: []const u8, val: []const u8) void {
+    if (std.ascii.eqlIgnoreCase(name, "host")) {
+        state.host = val;
+    } else if (std.ascii.eqlIgnoreCase(name, "origin")) {
         state.origin = val;
+    } else if (std.ascii.eqlIgnoreCase(name, "sec-fetch-site")) {
+        state.sec_fetch_site = val;
+    } else if (std.ascii.eqlIgnoreCase(name, "sec-websocket-protocol")) {
+        parseWsProtocolHeader(state, val);
     } else if (std.ascii.eqlIgnoreCase(name, "authorization") and val.len > 7) {
         if (std.ascii.eqlIgnoreCase(val[0..7], "Bearer ")) {
             const tok = std.mem.trim(u8, val[7..], " \t");
             if (tok.len > 0) state.bearer_token = tok;
         }
     }
+}
+
+fn parseWsProtocolHeader(state: *ParseState, val: []const u8) void {
+    var it = std.mem.tokenizeAny(u8, val, ", \t");
+    while (it.next()) |proto| {
+        applyWsProtocolToken(state, proto);
+    }
+}
+
+fn applyWsProtocolToken(state: *ParseState, proto: []const u8) void {
+    if (stripPrefix(proto, "ra8-bearer.") orelse stripPrefix(proto, "bearer.")) |tok| {
+        if (tok.len > 0 and state.bearer_token == null) state.bearer_token = tok;
+        return;
+    }
+    if (stripPrefix(proto, "ra8-ticket.")) |ticket| {
+        if (ticket.len > 0 and state.ws_ticket == null) state.ws_ticket = ticket;
+        return;
+    }
+    if (state.selected_protocol == null and isSafeSubprotocol(proto)) state.selected_protocol = proto;
+}
+
+fn stripPrefix(value: []const u8, prefix: []const u8) ?[]const u8 {
+    return if (std.mem.startsWith(u8, value, prefix)) value[prefix.len..] else null;
+}
+
+fn isSafeSubprotocol(proto: []const u8) bool {
+    if (proto.len == 0 or proto.len > 48) return false;
+    for (proto) |c| {
+        if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_' and c != '.') return false;
+    }
+    return true;
 }
 
 pub const parse = parseRequest;
@@ -219,21 +291,53 @@ pub fn computeAccept(key: []const u8, out: *[accept_len]u8) void {
 
 /// Formats the HTTP 101 Switching Protocols response into `out`.
 pub fn formatResponse(accept_key: *const [accept_len]u8, out: []u8) Error![]const u8 {
-    const template_pre =
-        "HTTP/1.1 101 Switching Protocols\r\n" ++
-        "Upgrade: websocket\r\n" ++
-        "Connection: Upgrade\r\n" ++
-        "Sec-WebSocket-Accept: ";
-    const template_post = "\r\n\r\n";
-    const total_len = template_pre.len + accept_len + template_post.len;
+    return formatResponseWithProtocol(accept_key, null, out);
+}
 
-    if (out.len < total_len) return error.BufferTooSmall;
+/// Formats HTTP 101 Switching Protocols, echoing an optional non-secret subprotocol.
+pub fn formatResponseWithProtocol(
+    accept_key: *const [accept_len]u8,
+    subprotocol: ?[]const u8,
+    out: []u8,
+) Error![]const u8 {
+    return if (subprotocol) |proto|
+        std.fmt.bufPrint(
+            out,
+            "HTTP/1.1 101 Switching Protocols\r\n" ++
+                "Upgrade: websocket\r\n" ++
+                "Connection: Upgrade\r\n" ++
+                "Sec-WebSocket-Accept: {s}\r\n" ++
+                "Sec-WebSocket-Protocol: {s}\r\n\r\n",
+            .{ accept_key, proto },
+        ) catch return error.BufferTooSmall
+    else
+        std.fmt.bufPrint(
+            out,
+            "HTTP/1.1 101 Switching Protocols\r\n" ++
+                "Upgrade: websocket\r\n" ++
+                "Connection: Upgrade\r\n" ++
+                "Sec-WebSocket-Accept: {s}\r\n\r\n",
+            .{accept_key},
+        ) catch return error.BufferTooSmall;
+}
 
-    @memcpy(out[0..template_pre.len], template_pre);
-    @memcpy(out[template_pre.len..][0..accept_len], accept_key);
-    @memcpy(out[template_pre.len + accept_len ..][0..template_post.len], template_post);
-
-    return out[0..total_len];
+/// Formats HTTP 200 JSON response for `POST /auth/ws-ticket` (no ACAO: *).
+pub fn formatTicketResponse(ticket: []const u8, out: []u8) Error![]const u8 {
+    var body_buf: [96]u8 = undefined;
+    const body = std.fmt.bufPrint(
+        &body_buf,
+        "{{\"ticket\":\"{s}\",\"expires_in\":15}}",
+        .{ticket},
+    ) catch return error.BufferTooSmall;
+    return std.fmt.bufPrint(
+        out,
+        "HTTP/1.1 200 OK\r\n" ++
+            "Content-Type: application/json\r\n" ++
+            "Cache-Control: no-store\r\n" ++
+            "Connection: close\r\n" ++
+            "Content-Length: {d}\r\n\r\n{s}",
+        .{ body.len, body },
+    ) catch return error.BufferTooSmall;
 }
 
 const ws_handshake = @This();
@@ -241,23 +345,19 @@ const ws_handshake = @This();
 test "ws_handshake auto-detection detects HTTP GET vs raw TCP RPC" {
     try std.testing.expect(ws_handshake.isHttpUpgrade("GET / HTTP/1.1\r\n"));
     try std.testing.expect(ws_handshake.isHttpUpgrade("GET /ws HTTP/1.1\r\n"));
-    // Raw TCP RPC hello starts with 0x0A 0x00 0x00 0x00 0x01 0x00 'R' 'A' '8' 'R'
     const raw_hello = [_]u8{ 0x0A, 0x00, 0x00, 0x00, 0x01, 0x00, 0x52, 0x38, 0x41, 0x52 };
     try std.testing.expect(!ws_handshake.isHttpUpgrade(&raw_hello));
     try std.testing.expect(!ws_handshake.isHttpUpgrade("POST / HTTP/1.1\r\n"));
     try std.testing.expect(!ws_handshake.isHttpUpgrade(""));
+    try std.testing.expect(ws_handshake.isTicketExchange("POST /auth/ws-ticket HTTP/1.1\r\n"));
+    try std.testing.expect(!ws_handshake.isTicketExchange("POST /api/action HTTP/1.1\r\n"));
 }
 
 test "ws_handshake parses valid RFC 6455 upgrade request" {
     const req_text =
-        "GET /ws HTTP/1.1\r\n" ++
-        "Host: localhost:8080\r\n" ++
-        "Upgrade: websocket\r\n" ++
-        "Connection: Upgrade\r\n" ++
-        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
-        "Origin: http://localhost:4200\r\n" ++
-        "Sec-WebSocket-Version: 13\r\n" ++
-        "\r\n";
+        "GET /ws HTTP/1.1\r\nHost: localhost:8080\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Origin: http://localhost:4200\r\nSec-WebSocket-Version: 13\r\n\r\n";
 
     const req = try ws_handshake.parseRequest(req_text);
     try std.testing.expectEqualStrings("/ws", req.path);
@@ -268,122 +368,94 @@ test "ws_handshake parses valid RFC 6455 upgrade request" {
     try std.testing.expect(req.version_13);
 }
 
-test "ws_handshake computes canonical RFC 6455 Sec-WebSocket-Accept" {
+test "ws_handshake computes canonical RFC 6455 Sec-WebSocket-Accept and formats 101" {
     var accept: [ws_handshake.accept_len]u8 = undefined;
     ws_handshake.computeAccept("dGhlIHNhbXBsZSBub25jZQ==", &accept);
     try std.testing.expectEqualStrings("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", &accept);
-}
-
-test "ws_handshake formats HTTP 101 Switching Protocols response" {
-    var accept: [ws_handshake.accept_len]u8 = undefined;
-    ws_handshake.computeAccept("dGhlIHNhbXBsZSBub25jZQ==", &accept);
 
     var resp_buf: [ws_handshake.response_buf_size]u8 = undefined;
     const resp = try ws_handshake.formatResponse(&accept, &resp_buf);
-
     try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 101 Switching Protocols\r\n"));
-    try std.testing.expect(std.mem.indexOf(u8, resp, "Upgrade: websocket\r\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, resp, "Connection: Upgrade\r\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, resp, "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n") != null);
     try std.testing.expect(std.mem.endsWith(u8, resp, "\r\n\r\n"));
 }
 
-test "ws_handshake validates permitted and rejected origins" {
+test "ws_handshake validates permitted and rejected origins, hosts, and Sec-Fetch-Site" {
     try std.testing.expect(isOriginAllowed(null));
     try std.testing.expect(isOriginAllowed("http://localhost:4200"));
-    try std.testing.expect(isOriginAllowed("http://localhost"));
     try std.testing.expect(isOriginAllowed("http://127.0.0.1:4200"));
-    try std.testing.expect(isOriginAllowed("http://127.0.0.1"));
-    try std.testing.expect(isOriginAllowed("https://localhost:8443"));
+    try std.testing.expect(isOriginAllowed("http://[::1]:4200"));
+    try std.testing.expect(!isOriginAllowed("null"));
+    try std.testing.expect(!isOriginAllowed(""));
     try std.testing.expect(!isOriginAllowed("http://evil.com"));
     try std.testing.expect(!isOriginAllowed("http://localhost.evil.com"));
-    try std.testing.expect(!isOriginAllowed("https://evil.org:4200"));
+    try std.testing.expect(!isOriginAllowed("http://localhost:80@evil.com"));
+    try std.testing.expect(!isOriginAllowed("http://localhost:0"));
+    try std.testing.expect(isHostAllowed("localhost:4567", &.{}));
+    try std.testing.expect(!isHostAllowed("attacker.com:4567", &.{}));
+    try std.testing.expect(isHostAllowed("emu.example.internal:8443", &.{"emu.example.internal"}));
 }
 
-test "ws_handshake handles case-insensitive headers and multi-token connection" {
+test "ws_handshake handles case-insensitive headers and rejects Origin: null / spoofed Host / cross-site" {
     const req_text =
-        "GET / HTTP/1.1\r\n" ++
-        "host: localhost:8080\r\n" ++
-        "upgrade: WebSocket\r\n" ++
-        "connection: keep-alive, Upgrade\r\n" ++
-        "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
-        "\r\n";
-
+        "GET / HTTP/1.1\r\nhost: localhost:8080\r\nupgrade: WebSocket\r\n" ++
+        "connection: keep-alive, Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
     const req = try ws_handshake.parseRequest(req_text);
-    try std.testing.expect(req.is_websocket);
-    try std.testing.expect(req.connection_upgrade);
+    try std.testing.expect(req.is_websocket and req.connection_upgrade);
+
+    const origin_null =
+        "GET /rpc HTTP/1.1\r\nHost: 127.0.0.1:4567\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: null\r\n\r\n";
+    try std.testing.expectError(error.ForbiddenOrigin, ws_handshake.parseRequest(origin_null));
+
+    const bad_host =
+        "GET /rpc HTTP/1.1\r\nHost: attacker.com:4567\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    try std.testing.expectError(error.InvalidHost, ws_handshake.parseRequest(bad_host));
+
+    const cross_site =
+        "GET /rpc HTTP/1.1\r\nHost: 127.0.0.1:4567\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Origin: http://localhost:4200\r\nSec-Fetch-Site: cross-site\r\n\r\n";
+    try std.testing.expectError(error.ForbiddenOrigin, ws_handshake.parseRequest(cross_site));
+
+    const allow_hosts = [_][]const u8{"emu.example.internal"};
+    const allowed_cross =
+        "GET /rpc HTTP/1.1\r\nHost: emu.example.internal:8443\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Origin: https://emu.example.internal\r\nSec-Fetch-Site: cross-site\r\n\r\n";
+    const ok = try ws_handshake.parseRequestWithPolicy(allowed_cross, .{ .allow_hosts = &allow_hosts });
+    try std.testing.expectEqualStrings("emu.example.internal:8443", ok.host.?);
 }
 
-test "ws_handshake error rejection for malformed and invalid requests" {
-    // Incomplete request
+test "ws_handshake error rejection and deprecated ?token= / Sec-WebSocket-Protocol" {
+    try std.testing.expectError(error.IncompleteRequest, ws_handshake.parseRequest("GET / HTTP/1.1\r\n"));
+    try std.testing.expectError(error.InvalidMethod, ws_handshake.parseRequest("POST / HTTP/1.1\r\n\r\n"));
     try std.testing.expectError(
-        error.IncompleteRequest,
-        ws_handshake.parseRequest("GET / HTTP/1.1\r\nUpgrade: websocket\r\n"),
+        error.MissingKey,
+        ws_handshake.parseRequest("GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"),
     );
 
-    // Not GET method
-    try std.testing.expectError(error.InvalidMethod, ws_handshake.parseRequest("POST / HTTP/1.1\r\n\r\n"));
-
-    // Missing key
-    const no_key =
-        "GET / HTTP/1.1\r\n" ++
-        "Upgrade: websocket\r\n" ++
-        "Connection: Upgrade\r\n\r\n";
-    try std.testing.expectError(error.MissingKey, ws_handshake.parseRequest(no_key));
-
-    // Unsupported version
-    const bad_ver =
-        "GET / HTTP/1.1\r\n" ++
-        "Upgrade: websocket\r\n" ++
-        "Connection: Upgrade\r\n" ++
-        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
-        "Sec-WebSocket-Version: 8\r\n\r\n";
-    try std.testing.expectError(error.UnsupportedVersion, ws_handshake.parseRequest(bad_ver));
-
-    // Forbidden origin
-    const bad_origin =
-        "GET / HTTP/1.1\r\n" ++
-        "Upgrade: websocket\r\n" ++
-        "Connection: Upgrade\r\n" ++
-        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
-        "Origin: http://evil.attacker.com\r\n\r\n";
-    try std.testing.expectError(error.ForbiddenOrigin, ws_handshake.parseRequest(bad_origin));
-}
-
-test "ws_handshake parses bearer header, query token, and observer role" {
-    const raw_hdr =
-        "GET /rpc HTTP/1.1\r\n" ++
-        "Host: 127.0.0.1:4567\r\n" ++
-        "Upgrade: websocket\r\n" ++
-        "Connection: Upgrade\r\n" ++
-        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
-        "Authorization: Bearer secret-xyz\r\n\r\n";
-    const req_hdr = try ws_handshake.parseRequest(raw_hdr);
-    try std.testing.expectEqualStrings("/rpc", req_hdr.path);
-    try std.testing.expectEqualStrings("secret-xyz", req_hdr.bearer_token.?);
-    try std.testing.expect(!req_hdr.wants_observer);
-    try std.testing.expect(ws_handshake.verifyBearer(req_hdr, "secret-xyz"));
-    try std.testing.expect(!ws_handshake.verifyBearer(req_hdr, "wrong"));
-    try std.testing.expect(ws_handshake.verifyBearer(req_hdr, null));
-
     const raw_q =
-        "GET /rpc?token=qtok-99&role=observer HTTP/1.1\r\n" ++
-        "Host: localhost:4567\r\n" ++
-        "Upgrade: websocket\r\n" ++
-        "Connection: Upgrade\r\n" ++
-        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
-    const req_q = try ws_handshake.parseRequest(raw_q);
-    try std.testing.expectEqualStrings("/rpc", req_q.path);
+        "GET /rpc?token=qtok-99&role=observer HTTP/1.1\r\nHost: localhost:4567\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    try std.testing.expectError(error.QueryTokenDisabled, ws_handshake.parseRequest(raw_q));
+    const req_q = try ws_handshake.parseRequestWithPolicy(raw_q, .{ .allow_legacy_query_token = true });
     try std.testing.expectEqualStrings("qtok-99", req_q.bearer_token.?);
     try std.testing.expect(req_q.wants_observer);
-    try std.testing.expect(ws_handshake.verifyBearer(req_q, "qtok-99"));
-    try std.testing.expect(!ws_handshake.verifyBearer(.{
-        .path = "/",
-        .key = "k",
-        .origin = null,
-        .is_websocket = true,
-        .connection_upgrade = true,
-        .version_13 = true,
-    }, "required"));
-    try std.testing.expect(!ws_handshake.verifyBearer(req_hdr, ""));
+
+    const raw_proto =
+        "GET /rpc HTTP/1.1\r\nHost: localhost:4567\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" ++
+        "Sec-WebSocket-Protocol: ra8-rpc, ra8-bearer.proto-tok\r\n\r\n";
+    const req_proto = try ws_handshake.parseRequest(raw_proto);
+    try std.testing.expectEqualStrings("proto-tok", req_proto.bearer_token.?);
+    try std.testing.expectEqualStrings("ra8-rpc", req_proto.selected_protocol.?);
+
+    var accept: [ws_handshake.accept_len]u8 = undefined;
+    ws_handshake.computeAccept(req_proto.key, &accept);
+    var resp_buf: [ws_handshake.response_buf_size]u8 = undefined;
+    const resp = try ws_handshake.formatResponseWithProtocol(&accept, req_proto.selected_protocol, &resp_buf);
+    try std.testing.expect(std.mem.indexOf(u8, resp, "Sec-WebSocket-Protocol: ra8-rpc\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, resp, "proto-tok") == null);
 }

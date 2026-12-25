@@ -1,23 +1,29 @@
-//! `serve --listen unix:PATH|tcp:[HOST]:PORT` (RA8EMU-736): bind, then
-//! serve one client at a time until SIGINT, SIGTERM, SIGHUP or SIGQUIT (a
-//! closed terminal or a supervisor stop ends it like the others). An empty host or
-//! `localhost` binds 127.0.0.1; any other host must be an IP literal. The
-//! bound address goes to stderr, and a Unix socket path is removed on exit.
-
+//! `serve --listen unix:PATH|tcp:[HOST]:PORT` (RA8EMU-736, hardened in RA8EMU-1503):
+//! bind, then serve multiplexed or managed clients until SIGINT, SIGTERM, SIGHUP,
+//! or SIGQUIT. An empty host or `localhost` binds 127.0.0.1; any other host must be
+//! an IP literal. The bound address goes to stderr, and a Unix socket path is removed
+//! on exit.
 const builtin = @import("builtin");
-const served = @import("ra8_rpc").session.server;
-const Service = @import("ra8_rpc").artifacts.service.Service;
-const sock_ready = @import("ra8_host").sock.ready;
-const sock_unix = @import("ra8_host").sock.unix;
 const std = @import("std");
-const win32 = @import("ra8_host").win32;
 
 const Connection = @import("ra8_rpc").ws_transport.Connection;
 const loop = @import("loop.zig");
 const mux = @import("mux.zig");
+const served = @import("ra8_rpc").session.server;
+const Service = @import("ra8_rpc").artifacts.service.Service;
+const sock_ready = @import("ra8_host").sock.ready;
+const sock_unix = @import("ra8_host").sock.unix;
+const win32 = @import("ra8_host").win32;
 
 /// How long the accept loop waits for a client before checking for a stop.
 const accept_wait_ms = 20;
+
+pub const ServeOptions = struct {
+    auth_token: ?[]const u8 = null,
+    allow_hosts: []const []const u8 = &.{},
+    allow_legacy_query_token: bool = false,
+    read_only: bool = false,
+};
 
 pub const Spec = union(enum) {
     unix: []const u8,
@@ -83,9 +89,9 @@ pub fn serve(
     spec: Spec,
     context: *served.Context,
     buffers: loop.Buffers,
-    auth_token: ?[]const u8,
+    opts: ServeOptions,
 ) !void {
-    return serveMultiplexed(std.heap.page_allocator, io, spec, context, buffers, auth_token);
+    return serveMultiplexed(std.heap.page_allocator, io, spec, context, buffers, opts);
 }
 
 pub fn serveMultiplexed(
@@ -94,9 +100,9 @@ pub fn serveMultiplexed(
     spec: Spec,
     context: *served.Context,
     buffers: loop.Buffers,
-    auth_token: ?[]const u8,
+    opts: ServeOptions,
 ) !void {
-    try requireAuth(spec, auth_token);
+    try requireAuth(spec, opts.auth_token);
     var server = try bindServer(io, spec);
     defer server.deinit(io);
     catchStops();
@@ -115,13 +121,18 @@ pub fn serveMultiplexed(
         spec == .unix,
         context,
         buffers,
-        .{ .auth_token = auth_token },
+        .{
+            .auth_token = opts.auth_token,
+            .allow_hosts = opts.allow_hosts,
+            .allow_legacy_query_token = opts.allow_legacy_query_token,
+            .read_only = opts.read_only,
+        },
         commitRecorder,
     );
 }
 
-pub fn serveManaged(io: std.Io, spec: Spec, service: *Service, auth_token: ?[]const u8) !void {
-    return serveWith(io, spec, null, .{ .rx = &.{}, .tx = &.{} }, service, auth_token);
+pub fn serveManaged(io: std.Io, spec: Spec, service: *Service, opts: ServeOptions) !void {
+    return serveWith(io, spec, null, .{ .rx = &.{}, .tx = &.{} }, service, opts);
 }
 
 fn bindServer(io: std.Io, spec: Spec) !Server {
@@ -145,9 +156,9 @@ fn serveWith(
     context: ?*served.Context,
     buffers: loop.Buffers,
     service: ?*Service,
-    auth_token: ?[]const u8,
+    opts: ServeOptions,
 ) !void {
-    try requireAuth(spec, auth_token);
+    try requireAuth(spec, opts.auth_token);
     var server = try bindServer(io, spec);
     defer server.deinit(io);
     catchStops();
@@ -164,7 +175,7 @@ fn serveWith(
             error.WouldBlock => continue,
             else => return err,
         };
-        answerClient(io, spec, client, active, buffers, service, auth_token);
+        answerClient(io, spec, client, active, buffers, service, opts);
     }
 }
 
@@ -222,10 +233,14 @@ fn answerClient(
     active: *served.Context,
     buffers: loop.Buffers,
     service: ?*Service,
-    auth_token: ?[]const u8,
+    opts: ServeOptions,
 ) void {
     var connection = if (spec == .unix) Connection.fromUnix(io, client) else Connection.init(io, client);
-    connection.expected_token = auth_token;
+    connection.expected_token = opts.auth_token;
+    connection.policy = .{
+        .allow_hosts = opts.allow_hosts,
+        .allow_legacy_query_token = opts.allow_legacy_query_token,
+    };
     defer connection.close();
     const link: loop.Link = if (spec == .unix and builtin.os.tag == .windows) .unix_socket else .socket;
     const done = if (service) |owner|

@@ -59,6 +59,8 @@ pub const workspace_watch = @import("workspace_watch.zig");
 pub const workspace_wire = @import("workspace_wire.zig");
 pub const ws_frame = @import("ws_frame.zig");
 pub const ws_handshake = @import("ws_handshake.zig");
+pub const ws_policy = @import("ws_policy.zig");
+pub const ws_tickets = @import("ws_tickets.zig");
 pub const ws_transport = @import("ws_transport.zig");
 
 test {
@@ -89,5 +91,7 @@ test {
     _ = workspace_wire;
     _ = ws_frame;
     _ = ws_handshake;
+    _ = ws_policy;
+    _ = ws_tickets;
     _ = ws_transport;
 }

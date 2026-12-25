@@ -1,9 +1,9 @@
-//! The chunked load protocol (RA8EMU-1174): an image larger than one
-//! payload streams in ordered, checksummed chunks and commits through the
-//! same session load call a single Load takes, so the loaded semantics
-//! (the loaded event, paused at reset) do not change. Images within one
-//! payload keep the single Load wire format.
-
+//! The chunked load protocol (RA8EMU-1174, hardened in RA8EMU-1503): an image
+//! larger than one payload streams in ordered, checksummed chunks and commits
+//! through the same session load call a single Load takes. Buffers grow lazily
+//! in 256 KiB increments instead of pre-allocating upfront, cap at 16 MiB by
+//! default (configurable up to 64 MiB), allow 1 in-flight upload per peer, and
+//! expire after 30s of inactivity.
 const std = @import("std");
 
 const handlers = @import("handlers.zig");
@@ -12,55 +12,148 @@ const proto = @import("rpc.zig");
 const Ack = handlers.Ack;
 const Context = handlers.Context;
 
-/// The largest image one chunked load carries. The board's own plug cap,
-/// for the same reason.
-pub const max_image: u64 = 64 * 1024 * 1024;
+/// Default maximum image size for one chunked load (16 MiB; configurable up to 64 MiB).
+pub const default_max_image: u64 = 16 * 1024 * 1024;
+/// Hard ceiling for configurable image size (64 MiB).
+pub const hard_max_image: u64 = 64 * 1024 * 1024;
+/// Default cap exported for callers and tests.
+pub const max_image: u64 = default_max_image;
+/// Lazy backing buffer allocation granularity (256 KiB).
+pub const growth_step: usize = 256 * 1024;
+/// Upload inactivity timeout before dropping an abandoned transfer (30s).
+pub const inactivity_timeout_ns: u64 = 30 * std.time.ns_per_s;
 
-/// Assembles a chunked load between load_begin and load_end (RA8EMU-1174).
+/// Assembles a chunked load between load_begin and load_end (RA8EMU-1174, RA8EMU-1503).
 pub const Assembler = struct {
     gpa: std.mem.Allocator = undefined,
+    core: proto.Core = .cpu0,
     buffer: []u8 = &.{},
+    total_len: usize = 0,
     got: usize = 0,
     checksum: u32 = 0,
+    max_bytes: u64 = default_max_image,
+    last_activity_ns: u64 = 0,
+    has_clock: bool = false,
 
-    /// Starts a fresh assembly, dropping any in-flight one.
-    pub fn begin(self: *Assembler, gpa: std.mem.Allocator, total_len: u64, checksum: u32) !void {
-        self.drop();
-        if (total_len == 0 or total_len > max_image) return error.BadArgs;
-        self.gpa = gpa;
-        self.buffer = try gpa.alloc(u8, @intCast(total_len));
-        self.got = 0;
-        self.checksum = checksum;
+    /// Configure the per-assembler maximum image cap (1..=64 MiB).
+    pub fn setMaxBytes(self: *Assembler, limit: u64) !void {
+        if (limit == 0 or limit > hard_max_image) return error.BadArgs;
+        self.max_bytes = limit;
     }
 
-    /// Copies the next chunk. Chunks arrive in order, with no gaps.
+    pub fn isActive(self: *const Assembler) bool {
+        return self.total_len != 0;
+    }
+
+    /// Drop an in-flight upload if inactive for at least `inactivity_timeout_ns`.
+    pub fn expireIfIdle(self: *Assembler, now_ns: u64) bool {
+        if (!self.isActive() or !self.has_clock) return false;
+        if (now_ns < self.last_activity_ns) return false;
+        if (now_ns - self.last_activity_ns < inactivity_timeout_ns) return false;
+        self.drop();
+        return true;
+    }
+
+    /// Starts a fresh assembly for cpu0; allocates 0 bytes until chunks arrive.
+    pub fn begin(self: *Assembler, gpa: std.mem.Allocator, total_len: u64, checksum: u32) !void {
+        return self.beginForAt(gpa, .cpu0, total_len, checksum, null);
+    }
+
+    pub fn beginFor(self: *Assembler, gpa: std.mem.Allocator, core: proto.Core, total_len: u64, checksum: u32) !void {
+        return self.beginForAt(gpa, core, total_len, checksum, null);
+    }
+
+    pub fn beginForAt(
+        self: *Assembler,
+        gpa: std.mem.Allocator,
+        core: proto.Core,
+        total_len: u64,
+        checksum: u32,
+        now_ns: ?u64,
+    ) !void {
+        if (now_ns) |now| _ = self.expireIfIdle(now);
+        if (self.isActive()) return error.UploadInFlight;
+        const limit = @min(self.max_bytes, hard_max_image);
+        if (total_len == 0 or total_len > limit) return error.BadArgs;
+        self.gpa = gpa;
+        self.core = core;
+        self.buffer = &.{};
+        self.total_len = @intCast(total_len);
+        self.got = 0;
+        self.checksum = checksum;
+        self.has_clock = now_ns != null;
+        self.last_activity_ns = now_ns orelse 0;
+    }
+
+    /// Copies the next chunk. Chunks arrive in order, growing lazily in 256 KiB steps.
     pub fn chunk(self: *Assembler, offset: u64, bytes: []const u8) !void {
-        if (self.buffer.len == 0 or offset != self.got or bytes.len == 0) return error.BadArgs;
-        if (bytes.len > self.buffer.len - self.got) return error.BadArgs;
+        return self.chunkAt(offset, bytes, null);
+    }
+
+    pub fn chunkAt(self: *Assembler, offset: u64, bytes: []const u8, now_ns: ?u64) !void {
+        if (now_ns) |now| if (self.expireIfIdle(now)) return error.UploadTimeout;
+        if (!self.isActive() or offset != self.got or bytes.len == 0) return error.BadArgs;
+        if (bytes.len > self.total_len - self.got) return error.BadArgs;
+        const needed = self.got + bytes.len;
+        try self.ensureCapacity(needed);
         @memcpy(self.buffer[self.got..][0..bytes.len], bytes);
-        self.got += bytes.len;
+        self.got = needed;
+        if (now_ns) |now| {
+            self.has_clock = true;
+            self.last_activity_ns = now;
+        }
+    }
+
+    fn ensureCapacity(self: *Assembler, needed: usize) !void {
+        if (needed <= self.buffer.len) return;
+        const aligned = std.mem.alignForward(usize, needed, growth_step);
+        const next_cap = @min(self.total_len, aligned);
+        self.buffer = if (self.buffer.len == 0)
+            try self.gpa.alloc(u8, next_cap)
+        else
+            try self.gpa.realloc(self.buffer, next_cap);
     }
 
     /// Verifies and hands the assembled image over. The caller frees it
     /// with the allocator the server was opened with.
     pub fn end(self: *Assembler) ![]u8 {
-        if (self.buffer.len == 0 or self.got != self.buffer.len) return error.BadArgs;
-        if (std.hash.Crc32.hash(self.buffer) != self.checksum) return error.BadChecksum;
+        return self.endAt(null);
+    }
+
+    pub fn endAt(self: *Assembler, now_ns: ?u64) ![]u8 {
+        if (now_ns) |now| if (self.expireIfIdle(now)) return error.UploadTimeout;
+        if (!self.isActive() or self.got != self.total_len or self.buffer.len != self.total_len) {
+            return error.BadArgs;
+        }
+        if (std.hash.Crc32.hash(self.buffer) != self.checksum) {
+            self.drop();
+            return error.BadChecksum;
+        }
         const image = self.buffer;
-        self.buffer = &.{};
-        self.got = 0;
-        self.checksum = 0;
+        self.resetState();
         return image;
     }
 
     /// Frees any in-flight assembly; safe when nothing is in flight.
     pub fn drop(self: *Assembler) void {
         if (self.buffer.len != 0) self.gpa.free(self.buffer);
+        self.resetState();
+    }
+
+    fn resetState(self: *Assembler) void {
         self.buffer = &.{};
+        self.total_len = 0;
         self.got = 0;
         self.checksum = 0;
+        self.last_activity_ns = 0;
+        self.has_clock = false;
     }
 };
+
+fn nowOf(context: *const Context) ?u64 {
+    const clk = context.host_clock orelse return null;
+    return clk.nowFn(clk.context);
+}
 
 pub fn loadBegin(context: *Context, args: proto.LoadBegin) Ack {
     if ((context.session == null and args.core != .cpu0) or
@@ -69,7 +162,9 @@ pub fn loadBegin(context: *Context, args: proto.LoadBegin) Ack {
         return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.no_core)) };
     }
     const gpa = context.gpa orelse return .{ .err = .bad_args };
-    context.chunks.begin(gpa, args.total_len, args.checksum) catch return .{ .err = .bad_args };
+    context.chunks.beginForAt(gpa, args.core, args.total_len, args.checksum, nowOf(context)) catch {
+        return .{ .err = .bad_args };
+    };
     return .{ .ok = .{ .accepted = 1 } };
 }
 
@@ -79,7 +174,8 @@ pub fn loadChunk(context: *Context, args: proto.LoadChunk) Ack {
     {
         return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.no_core)) };
     }
-    context.chunks.chunk(args.offset, args.bytes) catch return .{ .err = .bad_args };
+    if (context.chunks.isActive() and context.chunks.core != args.core) return .{ .err = .bad_args };
+    context.chunks.chunkAt(args.offset, args.bytes, nowOf(context)) catch return .{ .err = .bad_args };
     return .{ .ok = .{ .accepted = 1 } };
 }
 
@@ -92,7 +188,8 @@ pub fn loadEnd(context: *Context, args: proto.CoreOnly) Ack {
     {
         return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.no_core)) };
     }
-    const image = context.chunks.end() catch return .{ .err = .bad_args };
+    if (context.chunks.isActive() and context.chunks.core != args.core) return .{ .err = .bad_args };
+    const image = context.chunks.endAt(nowOf(context)) catch return .{ .err = .bad_args };
     defer if (context.gpa) |gpa| gpa.free(image);
     return handlers.load(context, .{ .core = args.core, .image = image });
 }
@@ -148,7 +245,6 @@ fn loadImageSend(link: anytype, core: proto.Core, image: []const u8) !u32 {
 
 const chunk_load = @This();
 
-/// Records the calls loadImageCall makes, whatever their argument shape.
 const CallMock = struct {
     seen: [64]proto.Method = undefined,
     n: usize = 0,
@@ -176,7 +272,6 @@ const CallMock = struct {
     }
 };
 
-/// Records the sends loadImageSend makes, matching the gui link's shape.
 const SendMock = struct {
     seen: [64]proto.Method = undefined,
     n: usize = 0,
@@ -283,7 +378,7 @@ test "the assembler refuses a wrong checksum, out-of-order or short stream" {
     try asm2.begin(std.testing.allocator, bytes.len, std.hash.Crc32.hash(bytes) ^ 1);
     try asm2.chunk(0, bytes);
     try std.testing.expectError(error.BadChecksum, asm2.end());
-    asm2.drop();
+    try std.testing.expect(!asm2.isActive());
 
     try asm2.begin(std.testing.allocator, bytes.len, std.hash.Crc32.hash(bytes));
     try std.testing.expectError(error.BadArgs, asm2.chunk(4, bytes[0..]));
@@ -292,4 +387,44 @@ test "the assembler refuses a wrong checksum, out-of-order or short stream" {
 
     try std.testing.expectError(error.BadArgs, asm2.begin(std.testing.allocator, 0, 0));
     try std.testing.expectError(error.BadArgs, asm2.begin(std.testing.allocator, chunk_load.max_image + 1, 0));
+}
+
+test "load_begin allocates zero bytes lazily, grows in 256 KiB steps, caps at 16 MiB default, and enforces 1-in-flight + 30s timeout" {
+    var asm2 = chunk_load.Assembler{};
+    defer asm2.drop();
+
+    try std.testing.expectError(error.BadArgs, asm2.begin(std.testing.allocator, hard_max_image, 0));
+    try asm2.setMaxBytes(hard_max_image);
+    try std.testing.expectError(error.BadArgs, asm2.setMaxBytes(hard_max_image + 1));
+
+    try asm2.beginForAt(std.testing.failing_allocator, .cpu0, hard_max_image, 0, 1_000);
+    try std.testing.expectEqual(@as(usize, 0), asm2.buffer.len);
+    try std.testing.expectError(
+        error.UploadInFlight,
+        asm2.beginForAt(std.testing.allocator, .cpu0, 16, 0, 2_000),
+    );
+    try std.testing.expectError(
+        error.UploadTimeout,
+        asm2.chunkAt(0, "a", 1_000 + inactivity_timeout_ns),
+    );
+    try std.testing.expect(!asm2.isActive());
+
+    const total = growth_step + 100;
+    const payload = try std.testing.allocator.alloc(u8, total);
+    defer std.testing.allocator.free(payload);
+    for (payload, 0..) |*b, i| {
+        b.* = @intCast(i % 251);
+    }
+
+    try asm2.beginForAt(std.testing.allocator, .cpu0, total, std.hash.Crc32.hash(payload), 10_000);
+    try std.testing.expectEqual(@as(usize, 0), asm2.buffer.len);
+    try asm2.chunkAt(0, payload[0..1000], 11_000);
+    try std.testing.expectEqual(growth_step, asm2.buffer.len);
+    try asm2.chunkAt(1000, payload[1000..growth_step], 12_000);
+    try std.testing.expectEqual(growth_step, asm2.buffer.len);
+    try asm2.chunkAt(growth_step, payload[growth_step..], 13_000);
+    try std.testing.expectEqual(total, asm2.buffer.len);
+    const assembled = try asm2.endAt(14_000);
+    defer std.testing.allocator.free(assembled);
+    try std.testing.expectEqualSlices(u8, payload, assembled);
 }

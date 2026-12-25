@@ -11,6 +11,18 @@ const serve_main = @import("main.zig");
 const source_spec = @import("ra8_host").camera.source_spec;
 
 pub const Where = union(enum) { stdio, listen: listen.Spec };
+pub const max_allow_hosts: usize = 8;
+
+pub const usage =
+    "usage: ra8_emulator serve [--discover] [--profile-folded] [--read-only] [--cpu1 CPU1.elf] --stdio " ++
+    "[firmware.elf]\n" ++
+    "       ra8_emulator serve [--discover] [--profile-folded] [--read-only] [--cpu1 CPU1.elf] " ++
+    "[--allow-state-files] [--auth-token-file FILE] [--allow-host FQDN] " ++
+    "--listen unix:PATH|tcp:[HOST]:PORT [firmware.elf]\n" ++
+    "       --read-only initializes the session in read-only observer posture (stdio and listen)\n" ++
+    "       --auth-token-file FILE reads an owner-only (0600) bearer token; RA8_AUTH_TOKEN env is also supported\n" ++
+    "       --allow-host FQDN permits proxied HTTP Host/Origin values (repeatable); " ++
+    "--allow-legacy-query-token re-enables deprecated ?token= WS auth\n";
 
 pub const ParsedFlags = struct {
     where: ?Where = null,
@@ -25,7 +37,12 @@ pub const ParsedFlags = struct {
     folded: bool = false,
     allow_state: bool = false,
     allow_shell: bool = false,
+    read_only: bool = false,
+    allow_legacy_query_token: bool = false,
     auth_token: ?[]const u8 = null,
+    auth_token_file: ?[]const u8 = null,
+    allow_hosts: [max_allow_hosts][]const u8 = undefined,
+    allow_host_count: usize = 0,
     cpu1: ?[]const u8 = null,
     machine: ?*const machine_mod.Machine = null,
     /// The machines `--part` and `--device` may name.
@@ -49,8 +66,9 @@ const FlagStep = enum { taken, stop, bad };
 
 pub fn parseFlag(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
     inline for (.{
-        parseTransport, parseTargets,     parseCustodian, parseBuildCache, parseAccess,
-        parseInputs,    parseCardHistory, parseCapture,   parseHistory,    parseCameraBudget,
+        parseTransport,    parseTargets, parseCustodian,   parseBuildCache, parseAccess,
+        parseAuthFlags,    parseInputs,  parseCardHistory, parseCapture,    parseHistory,
+        parseCameraBudget,
     }) |parseOne| {
         const step = parseOne(flags, argv, at);
         if (step != .stop) return step;
@@ -85,13 +103,17 @@ fn parseAccess(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagSt
         flags.allow_state = true;
     } else if (std.mem.eql(u8, argv[idx], "--allow-shell") and !flags.allow_shell) {
         flags.allow_shell = true;
+    } else if (std.mem.eql(u8, argv[idx], "--read-only") and !flags.read_only) {
+        flags.read_only = true;
+    } else if (std.mem.eql(u8, argv[idx], "--allow-legacy-query-token") and !flags.allow_legacy_query_token) {
+        flags.allow_legacy_query_token = true;
     } else {
-        return parseAccessValues(flags, argv, at);
+        return .stop;
     }
     return .taken;
 }
 
-fn parseAccessValues(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
+fn parseAuthFlags(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
     const idx = at.*;
     const valued = idx + 1 < argv.len;
     const is_token = std.mem.eql(u8, argv[idx], "--auth-token") or std.mem.eql(u8, argv[idx], "--token");
@@ -99,12 +121,34 @@ fn parseAccessValues(flags: *ParsedFlags, argv: []const []const u8, at: *usize) 
         at.* += 1;
         if (argv[at.*].len == 0) return .bad;
         flags.auth_token = argv[at.*];
-    } else if (std.mem.eql(u8, argv[idx], "--artifacts-root") and flags.artifacts_root == null and valued) {
+        return .taken;
+    }
+    if (std.mem.eql(u8, argv[idx], "--auth-token-file") and flags.auth_token_file == null and valued) {
+        at.* += 1;
+        if (argv[at.*].len == 0) return .bad;
+        flags.auth_token_file = argv[at.*];
+        return .taken;
+    }
+    return parseHostOrArtifacts(flags, argv, at);
+}
+
+fn parseHostOrArtifacts(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
+    const idx = at.*;
+    const valued = idx + 1 < argv.len;
+    if (std.mem.eql(u8, argv[idx], "--allow-host") and valued) {
+        at.* += 1;
+        if (argv[at.*].len == 0 or flags.allow_host_count >= max_allow_hosts) return .bad;
+        flags.allow_hosts[flags.allow_host_count] = argv[at.*];
+        flags.allow_host_count += 1;
+        return .taken;
+    }
+    if (std.mem.eql(u8, argv[idx], "--artifacts-root") and flags.artifacts_root == null and valued) {
         at.* += 1;
         if (argv[at.*].len == 0) return .bad;
         flags.artifacts_root = argv[at.*];
-    } else return .stop;
-    return .taken;
+        return .taken;
+    }
+    return .stop;
 }
 
 fn parseInputs(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
@@ -254,4 +298,29 @@ test "managed cache preserves artifact serving and refuses duplicate options" {
     };
     try std.testing.expect(serve_main.parse(duplicate) == null);
     try std.testing.expect(serve_main.parse(&.{ "emu", "serve", "--build-toolchain-cache" }) == null);
+}
+
+test "security flags parse --read-only, --auth-token-file, --allow-host, and --allow-legacy-query-token" {
+    const ro = serve_main.parse(&.{ "emu", "serve", "--stdio", "--read-only", "fw.elf" }).?;
+    try std.testing.expect(ro.read_only);
+    try std.testing.expect(serve_main.parse(&.{ "emu", "serve", "--stdio", "--read-only", "--read-only" }) == null);
+
+    const proxied = serve_main.parse(&.{
+        "emu",                        "serve",
+        "--listen",                   "tcp:127.0.0.1:4567",
+        "--auth-token-file",          "/etc/ra8.tok",
+        "--allow-host",               "emu.example.internal",
+        "--allow-host",               "lab.example.internal",
+        "--allow-legacy-query-token",
+    }).?;
+    try std.testing.expectEqualStrings("/etc/ra8.tok", proxied.auth_token_file.?);
+    try std.testing.expect(proxied.allow_legacy_query_token);
+    try std.testing.expectEqual(@as(usize, 2), proxied.allowHosts().len);
+    try std.testing.expectEqualStrings("emu.example.internal", proxied.allowHosts()[0]);
+    try std.testing.expectEqualStrings("lab.example.internal", proxied.allowHosts()[1]);
+
+    // Mutually exclusive token sources are rejected.
+    try std.testing.expect(serve_main.parse(&.{
+        "emu", "serve", "--listen", "tcp:127.0.0.1:4567", "--token", "a", "--auth-token-file", "b",
+    }) == null);
 }

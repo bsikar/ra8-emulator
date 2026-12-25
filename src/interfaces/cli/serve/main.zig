@@ -1,23 +1,26 @@
-//! `ra8_emulator serve` (RA8EMU-737, RA8EMU-736): a headless session server.
+//! `ra8_emulator serve` (RA8EMU-737, RA8EMU-736, hardened in RA8EMU-1503):
+//! a headless session server.
 //!
 //! It opens the ELF through served_setup and answers session RPC
-//! frames on stdin/stdout (--stdio) or on one socket client at a time
+//! frames on stdin/stdout (--stdio) or on multiplexed socket clients
 //! (--listen). Frames are the only thing written to stdout; complaints go
 //! to stderr.
 const builtin = @import("builtin");
 const std = @import("std");
 
 const artifact_service = @import("ra8_rpc").artifacts.service;
+const auth_resolve = @import("auth_resolve.zig");
 const bindings = @import("bindings.zig");
 const card_setup = @import("../card/setup.zig");
 const custodian_flags = @import("../custodian_flags.zig");
 const discovery = @import("discovery.zig");
-const elf = @import("ra8_board").image.elf;
 const flag_parser = @import("flags.zig");
 const listen = @import("listen.zig");
 const Listener = @import("ra8_rpc").host_listener.Listener;
 const loop = @import("loop.zig");
 const machine_mod = @import("ra8_chip").core.machine;
+const proto = @import("ra8_rpc").session.rpc;
+const served = @import("ra8_rpc").session.server;
 const served_camera = @import("ra8_rpc").served_camera;
 const served_setup = @import("ra8_rpc").served_setup;
 const service_run = @import("service_run.zig");
@@ -26,39 +29,7 @@ const targets = @import("targets.zig");
 const usbip_run = @import("ra8_usbip").exported.run;
 const Workbench = @import("workbench.zig").Workbench;
 
-pub const usage =
-    "usage: ra8_emulator serve [--discover] [--profile-folded] [--cpu1 CPU1.elf] --stdio " ++
-    "[firmware.elf]\n" ++
-    "       ra8_emulator serve [--discover] [--profile-folded] [--cpu1 CPU1.elf] " ++
-    "[--allow-state-files] --listen unix:PATH|tcp:[HOST]:PORT [firmware.elf]\n" ++
-    "       --discover publishes per-user RPC/GDB discovery for ctl and IDE clients\n" ++
-    "       --profile-folded samples each core's call stacks for `ctl folded`\n" ++
-    "       --cpu1 brings CPU1 up from its own image, parked until it is run\n" ++
-    "       --sd-dir DIR and --app FILE.fwapp[=MODULE.elf] (repeatable) fill the " ++
-    "SDHI card, as for a run\n" ++
-    "       --allow-state-files lets snapshot and restore run on a non-loopback " ++
-    "listener\n" ++
-    "       --targets FILE enables operator-owned target bindings (incompatible with artifact replacement)\n" ++
-    "       --custodian-url URL configures the bench custodian for managed targets\n" ++
-    "       --artifacts-root DIR enables bounded bundle export/import over RPC and WebSocket\n" ++
-    "       --workspace DIR enables rooted workbench file operations for connected " ++
-    "clients\n" ++
-    "       --build-zig ABSOLUTE_PATH enables backend Zig builds in that workspace " ++
-    "(trusted projects only)\n" ++
-    "       --build-toolchain-cache ABS uses a verified managed compiler, without downloading\n" ++
-    "       --history DIR puts the session's persistent history in DIR; --history " ++
-    "off keeps it RAM only\n" ++
-    "       --kept preserves the session on disk after exit (with --history DIR)\n" ++
-    "       --checkpoint-every N writes a closed-round checkpoint every N rounds " ++
-    "(default 64)\n" ++
-    "       --history-budget BYTES caps the served session's history share (with " ++
-    "--history DIR; minimum 128 MiB)\n" ++
-    "       --frame-hz N caps the frame tap at N captures per host second (0 " ++
-    "captures every change; default 60)\n" ++
-    "       --ram-budget BYTES caps the RAM-only history's share (with --history " ++
-    "off; minimum 128 MiB)\n" ++
-    "       --camera-source KIND[:ARG] and --allow-webcam select camera; " ++
-    "--token/--auth-token TOKEN sets bearer auth (required on non-loopback --listen)\n";
+pub const usage = flag_parser.usage;
 
 const Where = flag_parser.Where;
 const Asked = struct {
@@ -76,7 +47,12 @@ const Asked = struct {
     sdhi: card_setup.Sdhi = .{},
     allow_state_files: bool = false,
     allow_shell: bool = false,
+    read_only: bool = false,
+    allow_legacy_query_token: bool = false,
     auth_token: ?[]const u8 = null,
+    auth_token_file: ?[]const u8 = null,
+    allow_hosts_buf: [flag_parser.max_allow_hosts][]const u8 = undefined,
+    allow_host_count: usize = 0,
     history: ?[]const u8 = null,
     history_off: bool = false,
     checkpoint_every: u32 = 64,
@@ -89,6 +65,10 @@ const Asked = struct {
     camera: ?source_spec.Spec = null,
     allow_webcam: bool = false,
     workspace: ?[]const u8 = null,
+
+    pub fn allowHosts(self: *const Asked) []const []const u8 {
+        return self.allow_hosts_buf[0..self.allow_host_count];
+    }
 };
 
 /// Samples taken one every this many instructions under --profile-folded.
@@ -130,7 +110,12 @@ pub fn parseWithCatalog(argv: []const []const u8, machines: []const *const machi
         .artifacts_root = flags.artifacts_root,
         .allow_state_files = flags.allow_state,
         .allow_shell = flags.allow_shell,
+        .read_only = flags.read_only,
+        .allow_legacy_query_token = flags.allow_legacy_query_token,
         .auth_token = flags.auth_token,
+        .auth_token_file = flags.auth_token_file,
+        .allow_hosts_buf = flags.allow_hosts,
+        .allow_host_count = flags.allow_host_count,
         .history = flags.history_root,
         .history_off = flags.history_off,
         .history_budget = flags.history_budget,
@@ -161,8 +146,9 @@ fn coresAllowed(asked: Asked) bool {
     return m.hasSecond();
 }
 
-/// Whether the history options make sense together.
+/// Whether the options make sense together.
 fn consistent(asked: Asked) bool {
+    if (asked.auth_token != null and asked.auth_token_file != null) return false;
     if (!asked.custodian.consistent()) return false;
     if (asked.history_budget != null and asked.history == null) return false;
     if (asked.kept and asked.history == null) return false;
@@ -170,19 +156,33 @@ fn consistent(asked: Asked) bool {
     return asked.ram_budget == null or asked.history_off;
 }
 
-/// Each paired app's display name and module ELF, as the session places them.
 /// Verify bearer auth is configured whenever `--listen` binds non-loopback (RA8EMU-1496).
 pub fn requireAuthToken(where: Where, auth_token: ?[]const u8) error{AuthTokenRequired}!void {
     if (where == .listen) try listen.requireAuth(where.listen, auth_token);
 }
 
-fn parseAndCheckAuth(argv: []const []const u8) ?Asked {
-    const asked = parse(argv) orelse {
+fn parseAndResolveAuth(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    argv: []const []const u8,
+    auth_out: *auth_resolve.ResolvedAuth,
+) ?Asked {
+    var asked = parse(argv) orelse {
         std.debug.print("{s}", .{usage});
         return null;
     };
+    auth_out.* = auth_resolve.resolve(allocator, io, env, asked.auth_token, asked.auth_token_file) catch |err| {
+        std.debug.print("serve: cannot load bearer token: {s}\n", .{@errorName(err)});
+        return null;
+    };
+    if (auth_out.used_argv_token) {
+        std.debug.print("serve: warn: --token leaks in argv; use --auth-token-file or RA8_AUTH_TOKEN\n", .{});
+    }
+    asked.auth_token = auth_out.token;
     requireAuthToken(asked.where, asked.auth_token) catch {
-        std.debug.print("serve: non-loopback --listen requires bearer authentication; pass --token TOKEN\n", .{});
+        std.debug.print("serve: non-loopback --listen needs --auth-token-file or RA8_AUTH_TOKEN\n", .{});
+        auth_out.deinit();
         return null;
     };
     return asked;
@@ -195,21 +195,21 @@ pub fn run(
     env: *const std.process.Environ.Map,
     argv: []const []const u8,
 ) !u8 {
-    const asked = parseAndCheckAuth(argv) orelse return 2;
+    var resolved_auth: auth_resolve.ResolvedAuth = .{};
+    defer resolved_auth.deinit();
+    const asked = parseAndResolveAuth(allocator, io, env, argv, &resolved_auth) orelse return 2;
     if (usesService(asked)) {
         return service_run.run(allocator, io, env, asked, historyOptions(asked), attachRuntime);
     }
-    // Declared before the session so the bridge outlives the session's release of it.
     var bridges = std.heap.ArenaAllocator.init(allocator);
     defer bridges.deinit();
     var setup: served_setup.Served = undefined;
-    const history_opts = historyOptions(asked);
     setup.openInputs(
         allocator,
         io,
         asked.elf.?,
         null,
-        history_opts,
+        historyOptions(asked),
         if (asked.cpu1) |path| .{ .path = path } else null,
         .{ .card = asked.sdhi, .machine = asked.machine },
     ) catch |err| {
@@ -229,6 +229,7 @@ pub fn run(
     workbench.bind(&setup.context);
     defer workbench.unbind(if (service) |owner| &owner.active.?.context else &setup.context);
     if (!attachRuntime(&setup, asked, bridges.allocator(), io)) return 1;
+    setup.context.read_only = asked.read_only;
     var imported: bindings.Bindings = .{
         .workbench = &workbench,
         .folded = asked.folded,
@@ -351,17 +352,10 @@ fn attachDevices(setup: *served_setup.Served, asked: Asked, allocator: std.mem.A
 }
 
 fn restrictStateFiles(setup: *served_setup.Served, asked: Asked) void {
-    // Snapshot and restore stay off a non-loopback TCP listener unless the
-    // operator asked for them there (RA8EMU-1175): a network peer could
-    // otherwise overwrite or read files as the serving user.
     switch (asked.where) {
         .listen => |spec| if (!listen.allowsState(spec, asked.allow_state_files)) {
             setup.context.state = null;
-            std.debug.print(
-                "serve: snapshot and restore are off on a non-loopback listener; pass " ++
-                    "--allow-state-files to keep them\n",
-                .{},
-            );
+            std.debug.print("serve: snapshot/restore disabled on non-loopback; pass --allow-state-files\n", .{});
         },
         .stdio => {},
     }
@@ -385,12 +379,18 @@ fn historyOptions(asked: Asked) ?served_setup.HistoryOpts {
 
 fn answer(io: std.Io, asked: Asked, setup: *served_setup.Served, svc: ?*artifact_service.Service, l: ?*Listener) !void {
     const buffers: loop.Buffers = .{ .rx = setup.rx, .tx = setup.tx, .listener = l };
+    const opts: listen.ServeOptions = .{
+        .auth_token = asked.auth_token,
+        .allow_hosts = asked.allowHosts(),
+        .allow_legacy_query_token = asked.allow_legacy_query_token,
+        .read_only = asked.read_only,
+    };
     return if (svc) |owner| switch (asked.where) {
         .stdio => loop.answerStdioManaged(io, owner),
-        .listen => |spec| listen.serveManaged(io, spec, owner, asked.auth_token),
+        .listen => |spec| listen.serveManaged(io, spec, owner, opts),
     } else switch (asked.where) {
         .stdio => loop.answerStdio(io, &setup.context, buffers),
-        .listen => |spec| listen.serve(io, spec, &setup.context, buffers, asked.auth_token),
+        .listen => |spec| listen.serve(io, spec, &setup.context, buffers, opts),
     };
 }
 
@@ -400,27 +400,13 @@ test "backend builds require an explicit absolute compiler and compose without i
     try std.testing.expectEqualStrings(compiler, without_ws.build_zig.?);
     try std.testing.expectEqual(@as(?[]const u8, null), without_ws.workspace);
     try std.testing.expect(parse(&.{
-        "ra8",
-        "serve",
-        "--workspace",
-        ".",
-        "--build-zig",
-        "zig",
-        "--stdio",
-        "fw.elf",
+        "ra8", "serve", "--workspace", ".", "--build-zig", "zig", "--stdio", "fw.elf",
     }) == null);
     const enabled = parse(&.{ "ra8", "serve", "--build-zig", compiler, "--workspace", ".", "--stdio", "fw.elf" }).?;
     try std.testing.expectEqualStrings(compiler, enabled.build_zig.?);
     if (builtin.os.tag == .windows) {
         try std.testing.expect(parse(&.{
-            "ra8",
-            "serve",
-            "--workspace",
-            ".",
-            "--build-zig",
-            "\\tools\\zig.exe",
-            "--stdio",
-            "fw.elf",
+            "ra8", "serve", "--workspace", ".", "--build-zig", "\\tools\\zig.exe", "--stdio", "fw.elf",
         }) == null);
     }
 }
@@ -433,14 +419,7 @@ test "serve workspace access requires one explicit nonempty root" {
     try std.testing.expectEqualStrings("firmware.elf", enabled.elf.?);
     try std.testing.expect(parse(&.{ "ra8", "serve", "--workspace", "", "--stdio", "fw.elf" }) == null);
     try std.testing.expect(parse(&.{
-        "ra8",
-        "serve",
-        "--workspace",
-        "one",
-        "--workspace",
-        "two",
-        "--stdio",
-        "fw.elf",
+        "ra8", "serve", "--workspace", "one", "--workspace", "two", "--stdio", "fw.elf",
     }) == null);
     try std.testing.expect(parse(&.{ "ra8", "serve", "--workspace" }) == null);
 }
@@ -535,7 +514,6 @@ test "serve accepts --workspace and --listen and other options in any order" {
     try std.testing.expectEqualStrings("/tmp/ws", stdio_first.workspace.?);
     try std.testing.expectEqualStrings("fw.elf", stdio_first.elf.?);
     try std.testing.expect(stdio_first.where == .stdio);
-
     try std.testing.expect(parse(&.{ "ra8", "serve", "--stdio", "--listen", "tcp:127.0.0.1:4567" }) == null);
     try std.testing.expect(parse(&.{
         "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--listen", "unix:/tmp/s",
@@ -571,22 +549,10 @@ test "--cpu1 works with --listen too" {
 
 test "a repeated option, a --cpu1 with no image or stray words are refused" {
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--cpu1",
-        "b.elf",
-        "--cpu1",
-        "c.elf",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--cpu1", "b.elf", "--cpu1", "c.elf", "--stdio", "a.elf",
     }) == null);
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--profile-folded",
-        "--profile-folded",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--profile-folded", "--profile-folded", "--stdio", "a.elf",
     }) == null);
     try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--cpu1" }) == null);
     try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--stdio", "a.elf", "extra" }) == null);
@@ -595,16 +561,7 @@ test "a repeated option, a --cpu1 with no image or stray words are refused" {
 
 test "--sd-dir and repeated --app fill the card the server opens with (RA8EMU-1139)" {
     const asked = parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--app",
-        "h.fwapp",
-        "--sd-dir",
-        "card",
-        "--app",
-        "f.fwapp",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--app", "h.fwapp", "--sd-dir", "card", "--app", "f.fwapp", "--stdio", "a.elf",
     }).?;
     try std.testing.expectEqualStrings("card", asked.sdhi.dir.?);
     try std.testing.expectEqual(@as(usize, 2), asked.sdhi.appPaths().len);
@@ -614,47 +571,23 @@ test "--sd-dir and repeated --app fill the card the server opens with (RA8EMU-11
 
 test "--sd-dir is taken at most once" {
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--sd-dir",
-        "a",
-        "--sd-dir",
-        "b",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--sd-dir", "a", "--sd-dir", "b", "--stdio", "a.elf",
     }) == null);
 }
 
 test "--allow-state-files parses once (RA8EMU-1175)" {
     const asked = parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--allow-state-files",
-        "--listen",
-        "tcp:0.0.0.0:7000",
-        "a.elf",
+        "ra8_emulator", "serve", "--allow-state-files", "--listen", "tcp:0.0.0.0:7000", "a.elf",
     }).?;
     try std.testing.expect(asked.allow_state_files);
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--allow-state-files",
-        "--allow-state-files",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--allow-state-files", "--allow-state-files", "--stdio", "a.elf",
     }) == null);
 }
 
 test "--history-budget caps the served history's share next to --history (RA8EMU-1196)" {
     const asked = parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--history",
-        "h",
-        "--history-budget",
-        "268435456",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--history", "h", "--history-budget", "268435456", "--stdio", "a.elf",
     }).?;
     try std.testing.expectEqual(@as(?u64, 268435456), asked.history_budget);
     try std.testing.expectEqualStrings("h", asked.history.?);
@@ -663,49 +596,19 @@ test "--history-budget caps the served history's share next to --history (RA8EMU
 test "--history-budget without --history, twice, or non-numeric is refused" {
     try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--history-budget", "100", "--stdio", "a.elf" }) == null);
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--history",
-        "h",
-        "--history-budget",
-        "1",
-        "--history-budget",
-        "2",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--history", "h", "--history-budget", "1", "--history-budget", "2", "--stdio", "a.elf",
     }) == null);
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--history",
-        "h",
-        "--history-budget",
-        "abc",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--history", "h", "--history-budget", "abc", "--stdio", "a.elf",
     }) == null);
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--history",
-        "off",
-        "--history-budget",
-        "100",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--history", "off", "--history-budget", "100", "--stdio", "a.elf",
     }) == null);
 }
 
 test "--ram-budget caps the RAM-only history next to --history off (RA8EMU-1196)" {
     const asked = parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--history",
-        "off",
-        "--ram-budget",
-        "268435456",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--history", "off", "--ram-budget", "268435456", "--stdio", "a.elf",
     }).?;
     try std.testing.expectEqual(@as(?u64, 268435456), asked.ram_budget);
     try std.testing.expect(asked.history_off);
@@ -715,59 +618,22 @@ test "--ram-budget caps the RAM-only history next to --history off (RA8EMU-1196)
 test "--ram-budget without --history off, twice, or non-numeric is refused" {
     try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--ram-budget", "100", "--stdio", "a.elf" }) == null);
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--history",
-        "h",
-        "--ram-budget",
-        "100",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--history", "h", "--ram-budget", "100", "--stdio", "a.elf",
     }) == null);
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--history",
-        "off",
-        "--ram-budget",
-        "1",
-        "--ram-budget",
-        "2",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--history", "off", "--ram-budget", "1", "--ram-budget", "2", "--stdio", "a.elf",
     }) == null);
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--history",
-        "off",
-        "--ram-budget",
-        "abc",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--history", "off", "--ram-budget", "abc", "--stdio", "a.elf",
     }) == null);
 }
 
 test "a second --history after off is refused (RA8EMU-1196)" {
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--history",
-        "off",
-        "--history",
-        "h",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--history", "off", "--history", "h", "--stdio", "a.elf",
     }) == null);
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--history",
-        "h",
-        "--history",
-        "off",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--history", "h", "--history", "off", "--stdio", "a.elf",
     }) == null);
 }
 
@@ -779,7 +645,7 @@ test "isLoopback separates loopback from the world (RA8EMU-1175)" {
     try std.testing.expect(!listen.isLoopback(try std.Io.net.IpAddress.parse("192.168.1.4", 0)));
 }
 
-test "non-loopback --listen fails closed without --token or --auth-token (RA8EMU-1496)" {
+test "non-loopback --listen fails closed without auth and accepts RA8_AUTH_TOKEN (RA8EMU-1496, RA8EMU-1503)" {
     const no_tok = parse(&.{ "ra8", "serve", "--listen", "tcp:0.0.0.0:7000" }).?;
     try std.testing.expectError(error.AuthTokenRequired, requireAuthToken(no_tok.where, no_tok.auth_token));
     try std.testing.expectError(error.AuthTokenRequired, requireAuthToken(no_tok.where, ""));
@@ -806,6 +672,38 @@ test "non-loopback --listen fails closed without --token or --auth-token (RA8EMU
         &.{ "ra8", "serve", "--listen", "tcp:0.0.0.0:7000" },
     );
     try std.testing.expectEqual(@as(u8, 2), rc);
+
+    try env.put("RA8_AUTH_TOKEN", "env-tok-ok");
+    var auth: auth_resolve.ResolvedAuth = .{};
+    defer auth.deinit();
+    const resolved = parseAndResolveAuth(
+        std.testing.allocator,
+        std.testing.io,
+        &env,
+        &.{ "ra8", "serve", "--listen", "tcp:0.0.0.0:7000" },
+        &auth,
+    ).?;
+    try std.testing.expectEqualStrings("env-tok-ok", resolved.auth_token.?);
+}
+
+test "serve --stdio --read-only initializes read-only context and rejects mutating RPCs with err_read_only" {
+    const asked = parse(&.{ "ra8", "serve", "--stdio", "--read-only" }).?;
+    try std.testing.expect(asked.read_only);
+
+    var scratch: [64]u8 = undefined;
+    var ctx: served.Context = .{ .scratch = &scratch, .read_only = asked.read_only };
+    inline for (served.routes) |entry| {
+        if (entry[0] == @backingInt(proto.Method.write_register)) {
+            const out = entry[1](&ctx, .{ .core = .cpu0, .register = .r0, .value = 1 });
+            try std.testing.expectEqual(proto.app_codes.err_read_only, @backingInt(out.err));
+        } else if (entry[0] == @backingInt(proto.Method.write_memory)) {
+            const out = entry[1](&ctx, .{ .core = .cpu0, .address = 0x2200_0000, .bytes = "x" });
+            try std.testing.expectEqual(proto.app_codes.err_read_only, @backingInt(out.err));
+        } else if (entry[0] == @backingInt(proto.Method.run)) {
+            const out = entry[1](&ctx, .{ .core = .cpu0, .mode = .run, .budget = 10 });
+            try std.testing.expectEqual(proto.app_codes.err_read_only, @backingInt(out.err));
+        }
+    }
 }
 
 test "--reopen names a kept session in the --history root and nothing else" {
@@ -814,15 +712,7 @@ test "--reopen names a kept session in the --history root and nothing else" {
     try std.testing.expectEqualStrings(id, asked.reopen.?);
     try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--reopen", id, "--stdio", "a.elf" }) == null);
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--history",
-        "h",
-        "--kept",
-        "--reopen",
-        id,
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--history", "h", "--kept", "--reopen", id, "--stdio", "a.elf",
     }) == null);
 }
 
@@ -831,14 +721,7 @@ test "--usbip takes a port, once" {
     try std.testing.expectEqual(@as(?u16, 3240), asked.usbip);
     try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--stdio", "a.elf" }).?.usbip == null);
     try std.testing.expect(parse(&.{
-        "ra8_emulator",
-        "serve",
-        "--usbip",
-        "1",
-        "--usbip",
-        "2",
-        "--stdio",
-        "a.elf",
+        "ra8_emulator", "serve", "--usbip", "1", "--usbip", "2", "--stdio", "a.elf",
     }) == null);
     try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--usbip", "x", "--stdio", "a.elf" }) == null);
 }
