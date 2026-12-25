@@ -226,11 +226,7 @@ pub fn open(allocator: std.mem.Allocator, io: std.Io, options: Options) !Harness
     state.image = try elf.Image.init(state.bytes);
     state.board = Board.init(allocator);
     errdefer state.board.deinit();
-    const chosen = options.resolvedMachine();
-    state.board.machine = chosen;
-    state.board.part = chosen.part;
-    state.profile = try profile.resolveDefault(options.board_profile, chosen.memory.attach_ra8_blocks);
-    state.board.external_memory = state.profile.memory;
+    const chosen = try options.configureBoard(allocator, &state.board, &state.profile);
     if (chosen.memory.has_external) try state.board.nor.resize(state.profile.memory.ospi.size);
     state.board.clock.pace.mode = .virtual;
     state.board.panel_vsync = options.panel_vsync;

@@ -27,6 +27,7 @@ const ckcr = @import("ra8_chip").periph.ckcr;
 const ckdiv = @import("ra8_chip").periph.ckdiv;
 const cpscu = @import("ra8_chip").periph.cpscu;
 const crc = @import("ra8_chip").periph.crc;
+const custom_part = @import("custom_part.zig");
 const dac = @import("ra8_chip").periph.dac;
 const dmac = @import("ra8_chip").periph.dmac;
 const doc = @import("ra8_chip").periph.doc;
@@ -201,8 +202,41 @@ pub fn seed(self: *Board, memory: Guest) void {
     if (self.desc().memory.resolvedPeripherals() == .hx6538) self.time.base.setRate(self.desc().cpu0_hz);
 }
 
+/// Attaches an external `CustomPart` specification before `attachBlocks`.
+pub fn setCustomPart(self: *Board, allocator: std.mem.Allocator, spec: *const custom_part.CustomPart) void {
+    if (self.custom_part) |*existing| existing.unmount();
+    self.custom_part = custom_part.Mounted.init(allocator, spec);
+}
+
+/// Mounts the configured custom part onto the board's live I2C/SPI/UART/GPIO hosts.
+pub fn mountCustomPart(self: *Board) !void {
+    const mounted = if (self.custom_part) |*cp| cp else return;
+    var host: custom_part.MountHost = .{
+        .riic = &self.wire.controller,
+        .i3c = &self.wire.touchline,
+        .spi = &self.spi,
+        .sci = &self.serial,
+        .pins = &self.pins,
+    };
+    try mounted.mount(&host);
+}
+
+/// Steps the mounted custom part at the execution boundary before pin-edge IRQ dispatch.
+pub fn tickCustomPart(self: *Board, before_ns: u64, instructions: u32) void {
+    const mounted = if (self.custom_part) |*cp| cp else return;
+    const now_ns = self.time.base.now();
+    var host: custom_part.TickHost = .{
+        .now_ns = now_ns,
+        .delta_ns = now_ns -| before_ns,
+        .instructions = instructions,
+        .pins = &self.pins,
+    };
+    mounted.tick(&host);
+}
+
 /// Releases heap-backed component state owned by `self`.
 pub fn destroy(self: *Board) void {
+    if (self.custom_part) |*cp| cp.unmount();
     self.capture.source.close();
     self.c6.deinit();
     self.sd.deinit();

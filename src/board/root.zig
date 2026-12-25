@@ -14,6 +14,7 @@ pub const boundary = @import("boundary.zig");
 pub const camera_install = @import("camera_install.zig");
 pub const core_clock = @import("core_clock.zig");
 pub const cpu0_store = @import("cpu0_store.zig");
+pub const custom_part = @import("custom_part.zig");
 pub const display_settled = @import("display_settled.zig");
 pub const event_sink = @import("event_sink.zig");
 pub const external = @import("external/external.zig");
@@ -26,6 +27,7 @@ pub const panels = @import("panels.zig");
 pub const plug = @import("plug.zig");
 pub const profile = @import("profile.zig");
 pub const quiet_due = @import("quiet_due.zig");
+pub const registry = @import("registry.zig");
 pub const run_hook = @import("run_hook.zig");
 pub const sizing = @import("sizing.zig");
 pub const snapshot = @import("snapshot.zig");
@@ -33,6 +35,9 @@ pub const switches = @import("switches.zig");
 pub const usb = @import("usb/usb.zig");
 pub const vendor = @import("vendor.zig");
 pub const wiring = @import("wiring.zig");
+
+pub const BoardRegistry = registry.BoardRegistry;
+pub const CustomPart = custom_part.CustomPart;
 
 test {
     std.testing.refAllDecls(@This());

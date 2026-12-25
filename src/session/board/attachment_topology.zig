@@ -6,6 +6,7 @@ const c = @import("ra8_components");
 const fields = @import("ra8_board").snapshot.run.fields;
 const graph = @import("attachment_graph.zig");
 const nodes = @import("attachment_nodes.zig");
+const riic_bus = @import("ra8_chip").periph.riic.bus;
 
 const codec = c.catalog_snapshot;
 const Plugs = @import("plug.zig").Plugs;
@@ -21,7 +22,7 @@ pub const Ask = struct {
 };
 const Fitted = struct { tag: codec.Tag, at: Endpoint };
 pub const Topology = struct {
-    i2c: [2][4]?Ref = @splat(@splat(null)),
+    i2c: [2][riic_bus.max_devices]?Ref = @splat(@splat(null)),
     spi: [2]?Ref = @splat(null),
     uart: [10]?Ref = @splat(null),
     gpio: [4]?Ref = @splat(null),

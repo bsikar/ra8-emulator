@@ -25,6 +25,7 @@ pub const call_decode = @import("call_decode.zig");
 pub const commands = @import("commands.zig");
 pub const core_view = @import("core_view.zig");
 pub const cpu1 = @import("cpu1/cpu1.zig");
+pub const custom_part = @import("custom_part.zig");
 pub const decomp = @import("decomp/decomp.zig");
 pub const device_metrics = @import("device_metrics.zig");
 pub const disasm = @import("disasm.zig");
@@ -169,6 +170,9 @@ pub const watchpoint = @import("watchpoint.zig");
 pub const widget_tree = @import("widget_tree.zig");
 pub const write_undo = @import("write_undo.zig");
 pub const zig = @import("zig/zig.zig");
+
+pub const openWithCustomPart = custom_part.openWithCustomPart;
+pub const openWithRegistry = custom_part.openWithRegistry;
 
 test {
     std.testing.refAllDecls(@This());

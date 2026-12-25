@@ -28,6 +28,7 @@ const cpscu = @import("ra8_chip").periph.cpscu;
 const cpu_ctrl = @import("ra8_chip").periph.cpu_ctrl;
 const cpu_dbg = @import("ra8_chip").periph.cpu_dbg;
 const crc = @import("ra8_chip").periph.crc;
+const custom_part_mod = @import("custom_part.zig");
 const dac = @import("ra8_chip").periph.dac;
 const dma_bank = @import("ra8_chip").periph.dma_bank;
 const dmac = @import("ra8_chip").periph.dmac;
@@ -368,11 +369,10 @@ pub const Board = struct {
     machine: ?*const machine_mod.Machine = null,
     irq_override: [2]?irq_source.IrqSource = .{ null, null },
     hx: board_hx6538.State = .{},
-
+    custom_part: ?custom_part_mod.Mounted = null,
     pub fn desc(self: *const Board) *const machine_mod.Machine {
         return self.machine orelse machine_mod.catalog.ofPart(self.part);
     }
-
     pub fn addFrameTap(self: *Board, tap: *frame_tap.Tap) void {
         _ = self.frame_taps.add(tap);
         self.frame_tap = self.frame_taps.first();
@@ -382,10 +382,9 @@ pub const Board = struct {
         self.frame_taps.remove(tap);
         self.frame_tap = self.frame_taps.first();
     }
-
-    /// A fresh board; initialization and teardown live in construct.zig.
     pub const init = construct.build;
     pub const deinit = construct.destroy;
+    pub const setCustomPart = construct.setCustomPart;
     pub const tick = boundary.tick;
     pub const tickFrom = boundary.tickFrom;
     pub const raise = boundary.raise;

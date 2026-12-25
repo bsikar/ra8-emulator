@@ -88,7 +88,7 @@ fn armPanelClock(self: *Board) void {
 }
 
 fn attachWire(self: *Board) !void {
-    try self.wire.attach(&self.bus);
+    if (self.custom_part != null) try self.wire.attachControllersOnly(&self.bus) else try self.wire.attach(&self.bus);
     self.wire.clock(&self.time.base);
     try plug.all(self);
 }
@@ -108,6 +108,7 @@ pub fn attachBlocks(self: *Board, memory: Guest) !void {
         .ra4t1 => try fpb_ra4t1.attachBlocks(self, memory),
         .hx6538 => try board_hx6538.attachBlocks(&self.hx, &self.npu, memory, &self.bus),
     }
+    try construct.mountCustomPart(self);
 }
 
 /// Peripherals shared between dual-core RA8D2/RA8P1 and single-core RA8E1.

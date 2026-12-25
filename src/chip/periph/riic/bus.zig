@@ -83,9 +83,8 @@ pub const Device = struct {
     }
 };
 
-/// A board's worth of devices. Four is what dev carried and what the EK-RA8D2
-/// actually populates; a fifth is a board change, not a runtime condition.
-pub const max_devices: usize = 4;
+/// A board's worth of I2C targets across built-in and custom-part boards.
+pub const max_devices: usize = 16;
 
 pub const Error = error{
     BusFull,

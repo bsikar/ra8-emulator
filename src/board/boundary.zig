@@ -14,6 +14,7 @@ const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
 const agt_sched = @import("ra8_chip").periph.agt.sched;
 const Board = @import("board.zig").Board;
 const board_hx6538 = @import("vendor/himax/grove_vision_ai_v2.zig");
+const construct = @import("construct.zig");
 const event_sink = @import("event_sink.zig");
 const fpb_ra4t1 = @import("vendor/renesas/fpb_ra4t1.zig");
 const gpt_sched = @import("ra8_chip").periph.gpt.sched;
@@ -81,6 +82,7 @@ pub fn tickFrom(self: *Board, core: Guest, instructions: u32, issuer: chip.perip
     }
     self.console_input.poll(&self.serial);
     if (mode == .ra8_dual) pollDualInputs(self);
+    construct.tickCustomPart(self, before_ns, instructions);
     try raisePinEdges(self, core);
     try drainEvents(self, core, mode);
     try irqSource(self, .cpu0).repend(&core, self.desc().primary().scs.irq_lines);

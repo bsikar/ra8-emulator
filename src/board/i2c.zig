@@ -61,6 +61,13 @@ pub const Wire = struct {
         try window.add(self.block());
     }
 
+    /// Attach both RIIC and I3C controllers without EK-RA8D2-soldered I2C
+    /// components so a custom-part plugin owns every address on both lines.
+    pub fn attachControllersOnly(self: *Wire, window: *periph.Bus) !void {
+        try window.add(self.block());
+        try window.add(self.touchBlock());
+    }
+
     /// Point every RIIC channel's receive path at the board's virtual time,
     /// so a part that stretches the clock lands its bytes on it.
     pub fn clock(self: *Wire, base: *const timebase.TimeBase) void {
