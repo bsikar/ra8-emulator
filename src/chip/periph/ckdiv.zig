@@ -79,7 +79,7 @@ const Divider = struct {
 
     pub fn store(self: *Divider, written: u8) void {
         self.code = written & field.ckdiv;
-        self.writes +%= 1;
+        self.writes +|= 1;
     }
 };
 
@@ -113,21 +113,21 @@ pub const Ckdiv = struct {
         return self.branches.selects[which].ready();
     }
 
-    pub fn read(self: *Ckdiv, address: u32, width: u3) u32 {
-        _ = width;
+    pub fn read(self: *const Ckdiv, address: u32, width: u3) u32 {
+        if (width == 0) return 0;
         const index = indexOf(address) orelse return 0;
         return self.dividers[index].value();
     }
 
     pub fn write(self: *Ckdiv, address: u32, width: u3, value: u32) void {
-        _ = width;
+        if (width == 0) return;
         const index = indexOf(address) orelse return;
         if (!self.protection.unlocked(guard)) {
-            self.dropped_locked +%= 1;
+            self.dropped_locked +|= 1;
             return;
         }
         if (!self.gated(index)) {
-            self.dividers[index].ungated +%= 1;
+            self.dividers[index].ungated +|= 1;
             return;
         }
         self.dividers[index].store(@truncate(value));
@@ -142,12 +142,13 @@ pub const Ckdiv = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Ckdiv = @ptrCast(@alignCast(context));
+    const self: *const Ckdiv = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -305,4 +306,60 @@ test "the windows cover every divider and nothing else" {
         }
         try std.testing.expect(covered);
     }
+}
+
+test "ckdiv guards width zero for locked, ungated, and gated writes without flipping quiet" {
+    var locked_guard = test_prcr.Prcr.init();
+    var locked_branches = test_ckcr.Ckcr.init(&locked_guard);
+    var locked = test_ckdiv.Ckdiv.init(&locked_guard, &locked_branches);
+    locked.write(at("SCICKDIVCR"), 0, 3);
+    try std.testing.expect(locked.quiet());
+
+    var open_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&open_guard);
+    var unit = test_ckdiv.Ckdiv.init(&open_guard, &branches);
+    unit.write(at("SCICKDIVCR"), 0, 3);
+    try std.testing.expect(unit.quiet());
+
+    openWindow(&branches, "SCICKDIVCR");
+    unit.write(at("SCICKDIVCR"), 0, 3);
+    try std.testing.expect(unit.quiet());
+    unit.write(at("SCICKDIVCR"), 1, 3);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at("SCICKDIVCR"), 0));
+}
+
+test "ckdiv blocks expose peekFn across adjacent windows" {
+    var open_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&open_guard);
+    var unit = test_ckdiv.Ckdiv.init(&open_guard, &branches);
+    const blk = unit.block(1);
+    const peek = blk.peekFn orelse return error.MissingPeek;
+
+    openWindow(&branches, "OCTACKDIVCR");
+    blk.writeFn(blk.context, at("OCTACKDIVCR"), 1, 0xF7);
+    try std.testing.expectEqual(@as(u32, 0x07), peek(blk.context, at("OCTACKDIVCR"), 1));
+    try std.testing.expectEqual(@as(u32, 0), peek(blk.context, 0x4001_E000, 1));
+}
+
+test "ckdiv saturates writes, ungated, and dropped_locked counters near maxInt" {
+    var open_guard = test_unlocked();
+    var branches = test_ckcr.Ckcr.init(&open_guard);
+    var unit = test_ckdiv.Ckdiv.init(&open_guard, &branches);
+    const idx = slotOf("SCICKDIVCR");
+    unit.dividers[idx].ungated = std.math.maxInt(u32);
+    unit.write(at("SCICKDIVCR"), 1, 2);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.dividers[idx].ungated);
+
+    openWindow(&branches, "SCICKDIVCR");
+    unit.dividers[idx].writes = std.math.maxInt(u32);
+    unit.write(at("SCICKDIVCR"), 1, 5);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.dividers[idx].writes);
+
+    var locked_guard = test_prcr.Prcr.init();
+    var locked_branches = test_ckcr.Ckcr.init(&locked_guard);
+    var locked = test_ckdiv.Ckdiv.init(&locked_guard, &locked_branches);
+    locked.dropped_locked = std.math.maxInt(u32);
+    locked.write(at("SCICKDIVCR"), 1, 5);
+    try std.testing.expectEqual(std.math.maxInt(u32), locked.dropped_locked);
+    try std.testing.expect(!locked.quiet());
 }

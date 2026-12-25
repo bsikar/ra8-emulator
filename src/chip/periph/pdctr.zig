@@ -96,9 +96,8 @@ pub const Pdctr = struct {
         return self.held & field.pdpgsf == 0;
     }
 
-    pub fn read(self: *Pdctr, address: u32, width: u3) u32 {
-        _ = address;
-        _ = width;
+    pub fn read(self: *const Pdctr, address: u32, width: u3) u32 {
+        if (width == 0 or address != self.which.base()) return 0;
         return self.held;
     }
 
@@ -108,19 +107,18 @@ pub const Pdctr = struct {
     /// driver polling "PDCSF == 0" makes progress, and one polling "domain
     /// still gated" gets a real answer.
     pub fn write(self: *Pdctr, address: u32, width: u3, value: u32) void {
-        _ = address;
-        _ = width;
+        if (width == 0 or address != self.which.base()) return;
         if (!self.protection.unlocked(guard)) {
-            self.dropped_locked +%= 1;
+            self.dropped_locked +|= 1;
             return;
         }
         const wants_off = @as(u8, @truncate(value)) & field.pdde != 0;
         if (wants_off) {
-            if (self.powered()) self.power_offs +%= 1;
+            if (self.powered()) self.power_offs +|= 1;
             self.held = field.pdde | field.pdpgsf;
             return;
         }
-        if (!self.powered()) self.power_ons +%= 1;
+        if (!self.powered()) self.power_ons +|= 1;
         self.held = 0;
     }
 
@@ -132,6 +130,7 @@ pub const Pdctr = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
@@ -151,7 +150,7 @@ pub const Domains = struct {
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Pdctr = @ptrCast(@alignCast(context));
+    const self: *const Pdctr = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -305,4 +304,48 @@ test "relocking PRC1 after powering on does not gate the domain again" {
     unit.write(reg, 1, pdctr.field.pdde);
     try std.testing.expect(unit.powered());
     try std.testing.expectEqual(@as(u32, 1), unit.dropped_locked);
+}
+
+test "pdctr guards width zero and mismatched addresses without powering domain or flipping quiet" {
+    const t_guard = unlockedGuard();
+    var unit = pdctr.Pdctr.init(&t_guard, .graphics);
+    unit.write(reg, 0, 0);
+    unit.write(reg + 1, 1, 0);
+    unit.write(pdctr.Domain.eswm.base(), 1, 0);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expect(!unit.powered());
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg, 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg + 1, 1));
+}
+
+test "pdctr block exposes peekFn and Domains initializes graphics and eswm independently" {
+    const t_guard = unlockedGuard();
+    var domains = pdctr.Domains.init(&t_guard);
+    const blk = domains.eswm.block();
+    const peek = blk.peekFn orelse return error.MissingPeek;
+
+    try std.testing.expectEqual(@as(u32, 0x81), peek(blk.context, pdctr.Domain.eswm.base(), 1));
+    blk.writeFn(blk.context, pdctr.Domain.eswm.base(), 1, 0);
+    try std.testing.expectEqual(@as(u32, 0), peek(blk.context, pdctr.Domain.eswm.base(), 1));
+    try std.testing.expect(domains.eswm.powered());
+    try std.testing.expect(!domains.graphics.powered());
+    try std.testing.expectEqualStrings("PDCTRESWM", pdctr.Domain.eswm.register());
+}
+
+test "pdctr saturates power_ons, power_offs, and dropped_locked counters near maxInt" {
+    const open_guard = unlockedGuard();
+    var unit = pdctr.Pdctr.init(&open_guard, .graphics);
+    unit.power_ons = std.math.maxInt(u32);
+    unit.power_offs = std.math.maxInt(u32);
+    unit.write(reg, 1, 0);
+    unit.write(reg, 1, pdctr.field.pdde);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.power_ons);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.power_offs);
+
+    const locked_guard = test_prcr.Prcr.init();
+    var locked = pdctr.Pdctr.init(&locked_guard, .graphics);
+    locked.dropped_locked = std.math.maxInt(u32);
+    locked.write(reg, 1, 0);
+    try std.testing.expectEqual(std.math.maxInt(u32), locked.dropped_locked);
+    try std.testing.expect(!locked.quiet());
 }

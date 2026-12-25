@@ -78,6 +78,7 @@ pub const Address = struct {
     }
 
     pub fn read(self: *const Address, offset: u32, width: u3) u32 {
+        if (width == 0) return 0;
         const whole: u32 = switch (lanes.word(offset)) {
             off.mrmac0 => self.mrmac0,
             off.mrmac1 => self.mrmac1,
@@ -90,17 +91,18 @@ pub const Address = struct {
     /// address in halfwords still gets there; what decides the store is the
     /// port's mode, not its width.
     pub fn write(self: *Address, mode: eth_mode.Mode, offset: u32, width: u3, value: u32) void {
+        if (width == 0) return;
         const held = switch (lanes.word(offset)) {
             off.mrmac0 => &self.mrmac0,
             off.mrmac1 => &self.mrmac1,
             else => return,
         };
         if (!takes(mode)) {
-            self.ignored +%= 1;
+            self.ignored +|= 1;
             return;
         }
         held.* = lanes.merge(held.*, lanes.lane(offset), width, value);
-        self.stores +%= 1;
+        self.stores +|= 1;
     }
 
     /// The six octets in wire order, MAU's high byte first (ra8_rmac.c:594).
@@ -196,4 +198,41 @@ test "a narrow read is cut to the lanes it names" {
 test "a port that never touched the pair stays out of the report" {
     const mac = eth_mac.Address{};
     try std.testing.expect(mac.quiet());
+}
+
+test "eth mac guards width zero in both config and non-config modes without flipping quiet" {
+    var mac: eth_mac.Address = .{};
+    mac.write(.config, eth_mac.off.mrmac0, 0, 0xFFFF_FFFF);
+    mac.write(.operation, eth_mac.off.mrmac1, 0, 0xFFFF_FFFF);
+    try std.testing.expect(mac.quiet());
+    try std.testing.expect(!mac.programmed());
+
+    mac.write(.config, eth_mac.off.mrmac0, 4, mrmac0Of(example));
+    try std.testing.expectEqual(@as(u32, 0), mac.read(eth_mac.off.mrmac0, 0));
+    mac.write(.config, eth_mac.off.mrmac0, 0, 0);
+    try std.testing.expectEqual(mrmac0Of(example), mac.read(eth_mac.off.mrmac0, 4));
+}
+
+test "eth mac ignores unmapped offsets and preserves other lanes on narrow reads and writes" {
+    var mac: eth_mac.Address = .{};
+    mac.write(.config, 0x0000, 4, 0xDEAD_BEEF);
+    try std.testing.expect(mac.quiet());
+    try std.testing.expectEqual(@as(u32, 0), mac.read(0x0000, 4));
+
+    mac.write(.config, eth_mac.off.mrmac1, 2, 0x4455);
+    mac.write(.config, eth_mac.off.mrmac1 + 2, 2, 0x2233);
+    try std.testing.expectEqual(@as(u32, 0x2233_4455), mac.read(eth_mac.off.mrmac1, 4));
+    try std.testing.expectEqual(@as(u32, 0x33), mac.read(eth_mac.off.mrmac1 + 2, 1));
+}
+
+test "eth mac saturates stores and ignored counters near maxInt keeping quiet false" {
+    var mac: eth_mac.Address = .{
+        .stores = std.math.maxInt(u32),
+        .ignored = std.math.maxInt(u32),
+    };
+    mac.write(.config, eth_mac.off.mrmac0, 4, 0x0211);
+    mac.write(.operation, eth_mac.off.mrmac0, 4, 0x0000);
+    try std.testing.expectEqual(std.math.maxInt(u32), mac.stores);
+    try std.testing.expectEqual(std.math.maxInt(u32), mac.ignored);
+    try std.testing.expect(!mac.quiet());
 }

@@ -132,9 +132,9 @@ pub const Mask = struct {
         return self.m0 & bit != 0;
     }
 
-    pub fn read(self: *Mask, address: u32, width: u3) u32 {
-        _ = width;
-        return switch (address -% win_base) {
+    pub fn read(self: *const Mask, address: u32, width: u3) u32 {
+        if (width == 0 or address < win_base or address - win_base >= win_span) return 0;
+        return switch (address - win_base) {
             off.msk0 => self.m0,
             off.msk1 => self.m1,
             off.msk2 => self.m2,
@@ -145,15 +145,15 @@ pub const Mask = struct {
     }
 
     pub fn write(self: *Mask, address: u32, width: u3, value: u32) void {
-        _ = width;
+        if (width == 0 or address < win_base or address - win_base >= win_span) return;
         // PRC5 shut means the store is discarded with no fault and no status
         // bit. Counting it is the only way the run can say so.
         if (!self.protection.unlocked(guard)) {
-            self.dropped_locked +%= 1;
+            self.dropped_locked +|= 1;
             return;
         }
         const byte: u8 = @truncate(value);
-        switch (address -% win_base) {
+        switch (address - win_base) {
             off.msk0 => self.m0 = self.frozen(byte),
             off.msk1 => self.m1 = byte,
             off.msk2 => self.m2 = byte,
@@ -179,11 +179,11 @@ pub const Mask = struct {
     fn frozen(self: *Mask, byte: u8) u8 {
         var out = byte;
         if (self.heartbeat_armed.* and (byte & msk0.iwdt) != (self.m0 & msk0.iwdt)) {
-            self.ignored_iwdt +%= 1;
+            self.ignored_iwdt +|= 1;
             out = (out & ~msk0.iwdt) | (self.m0 & msk0.iwdt);
         }
         if (self.watchdog_armed.* and (byte & msk0.wdt0) != (self.m0 & msk0.wdt0)) {
-            self.ignored_wdt0 +%= 1;
+            self.ignored_wdt0 +|= 1;
             out = (out & ~msk0.wdt0) | (self.m0 & msk0.wdt0);
         }
         return out;
@@ -197,12 +197,13 @@ pub const Mask = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Mask = @ptrCast(@alignCast(context));
+    const self: *const Mask = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -383,4 +384,59 @@ test "TEMPRCR and TEMPRLR enforce PRC5 and lock gating" {
     try std.testing.expectEqual(@as(u32, syrstmsk.temprlr.lock), f.mask.read(a_lr, 1));
     f.mask.write(a_cr, 1, 0);
     try std.testing.expectEqual(@as(u32, syrstmsk.temprcr.tsnkeep), f.mask.read(a_cr, 1));
+}
+
+test "syrstmsk guards width zero and out-of-window addresses without flipping quiet" {
+    var f: Fixture = undefined;
+    fixture(&f);
+    f.mask.write(a0, 0, syrstmsk.msk0.bus);
+    f.mask.write(syrstmsk.win_base - 4, 1, syrstmsk.msk0.bus);
+    f.mask.write(syrstmsk.win_base + syrstmsk.win_span, 1, syrstmsk.msk0.bus);
+    try std.testing.expect(f.mask.quiet());
+    try std.testing.expectEqual(@as(u32, 0), f.mask.dropped_locked);
+
+    f.unlock();
+    f.mask.write(a0, 0, syrstmsk.msk0.bus);
+    try std.testing.expect(f.mask.quiet());
+    f.mask.write(a0, 1, syrstmsk.msk0.bus);
+    try std.testing.expectEqual(@as(u32, 0), f.mask.read(a0, 0));
+    try std.testing.expectEqual(@as(u32, 0), f.mask.read(syrstmsk.win_base - 4, 1));
+}
+
+test "syrstmsk block exposes peekFn and enforces TEMPRLR two-write limit" {
+    var f: Fixture = undefined;
+    fixture(&f);
+    f.unlock();
+    const blk = f.mask.block();
+    const peek = blk.peekFn orelse return error.MissingPeek;
+    const ctrl_addr = syrstmsk.win_base + syrstmsk.off.temprcr;
+    const lock_addr = syrstmsk.win_base + syrstmsk.off.temprlr;
+
+    // Locked at reset: TEMPRCR write ignored; unlock (write 1), configure, relock (write 2), then frozen.
+    blk.writeFn(blk.context, ctrl_addr, 1, syrstmsk.temprcr.all);
+    try std.testing.expectEqual(@as(u32, 0), peek(blk.context, ctrl_addr, 1));
+    blk.writeFn(blk.context, lock_addr, 1, 0);
+    blk.writeFn(blk.context, ctrl_addr, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, syrstmsk.temprcr.all), peek(blk.context, ctrl_addr, 1));
+    blk.writeFn(blk.context, lock_addr, 1, syrstmsk.temprlr.lock);
+    blk.writeFn(blk.context, lock_addr, 1, 0); // 3rd write ignored
+    try std.testing.expectEqual(@as(u32, syrstmsk.temprlr.lock), peek(blk.context, lock_addr, 1));
+}
+
+test "syrstmsk saturates dropped_locked, ignored_iwdt, and ignored_wdt0 near maxInt" {
+    var f: Fixture = undefined;
+    fixture(&f);
+    f.mask.dropped_locked = std.math.maxInt(u32);
+    f.mask.write(a0, 1, syrstmsk.msk0.bus);
+    try std.testing.expectEqual(std.math.maxInt(u32), f.mask.dropped_locked);
+
+    f.unlock();
+    f.iwdt = true;
+    f.wdt = true;
+    f.mask.ignored_iwdt = std.math.maxInt(u32);
+    f.mask.ignored_wdt0 = std.math.maxInt(u32);
+    f.mask.write(a0, 1, syrstmsk.msk0.iwdt | syrstmsk.msk0.wdt0);
+    try std.testing.expectEqual(std.math.maxInt(u32), f.mask.ignored_iwdt);
+    try std.testing.expectEqual(std.math.maxInt(u32), f.mask.ignored_wdt0);
+    try std.testing.expect(!f.mask.quiet());
 }
