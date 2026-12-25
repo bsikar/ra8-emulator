@@ -40,7 +40,7 @@ pub const Set = struct {
     /// that page before anything can be written there.
     pub fn add(self: *Set, address: u32, span: u64) Error!void {
         var low: u64 = address & ~@as(u32, page_bytes - 1);
-        var high: u64 = roundUp(@as(u64, address) + @max(span, 1));
+        var high: u64 = roundUp(@as(u64, address) +| @max(span, 1));
         var kept: usize = 0;
         for (self.ranges[0..self.count]) |range| {
             if (range.end < low or @as(u64, range.base) > high) {
@@ -89,7 +89,9 @@ fn loadSpan(segment: elf.Segment) u64 {
 }
 
 fn roundUp(address: u64) u64 {
-    return (address + page_bytes - 1) & ~@as(u64, page_bytes - 1);
+    const mask = ~@as(u64, page_bytes - 1);
+    if (address >= mask) return mask;
+    return (address + page_bytes - 1) & mask;
 }
 
 fn lowerBase(_: void, left: Range, right: Range) bool {

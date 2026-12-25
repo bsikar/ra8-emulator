@@ -57,10 +57,18 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
         copies[i] = target(board, part).*;
         try fields.readOver(&cursor, &copies[i], part.skip);
     }
-    if (!cursor.done()) return Error.BadValue;
+    if (!cursor.done() or !fits(copies)) return Error.BadValue;
     inline for (parts, 0..) |part, i| {
         target(board, part).* = copies[i];
     }
+}
+
+fn fits(copies: anytype) bool {
+    if (copies[3].len > copies[3].line.len) return false;
+    for (copies[1].channels) |channel| {
+        if (channel.rd >= channel.word.len or channel.count > channel.word.len) return false;
+    }
+    return true;
 }
 
 fn Target(comptime Board: type, comptime part: Part) type {

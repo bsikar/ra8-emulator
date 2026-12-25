@@ -56,7 +56,8 @@ pub fn decode(body: []const u8) Error!Event {
     if (body.len < fixed_len + crc_len) return Error.Truncated;
     const head_len = std.mem.readInt(u16, body[2..4], .little);
     const data_len = std.mem.readInt(u32, body[4..8], .little);
-    if (body.len != fixed_len + @as(usize, head_len) + data_len + crc_len) return Error.Truncated;
+    const payload_len = body.len - fixed_len - crc_len;
+    if (payload_len < head_len or payload_len - head_len != data_len) return Error.Truncated;
     const covered = body[0 .. body.len - crc_len];
     if (Crc32c.hash(covered) != std.mem.readInt(u32, body[body.len - crc_len ..][0..4], .little)) return Error.BadCrc;
     if (body[0] < @backingInt(traffic.Kind.import) or

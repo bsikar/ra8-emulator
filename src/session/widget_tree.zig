@@ -76,7 +76,10 @@ pub fn read(view: core_view.View, address: u32, allocator: std.mem.Allocator) an
     const widgets = try allocator.alloc(Widget, count);
     errdefer allocator.free(widgets);
     for (widgets, 0..) |*widget, index| {
-        const record_address = address + records_offset + @as(u32, @intCast(index * record_bytes));
+        const offset = std.math.add(u32, records_offset, @intCast(index * record_bytes)) catch {
+            return error.InvalidWidgetTree;
+        };
+        const record_address = std.math.add(u32, address, offset) catch return error.InvalidWidgetTree;
         var bytes: [record_bytes]u8 = undefined;
         try view.read(record_address, &bytes);
         @memcpy(&widget.name, bytes[0..name_bytes]);

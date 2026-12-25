@@ -75,16 +75,17 @@ fn buildLogicSamples(
 ) ![]u8 {
     const ns_per_sample: u64 = @max(std.time.ns_per_s / opts.sample_rate_hz, 1);
     const needed_samples: usize = @intCast(@min(
-        (rec.last_ts_ns / ns_per_sample) + 1,
+        (rec.last_ts_ns / ns_per_sample) +| 1,
         @as(u64, opts.max_samples),
     ));
     const total_samples: usize = @max(needed_samples, 1);
-    const out = try allocator.alloc(u8, total_samples * unit_size);
+    const total_bytes = std.math.mul(usize, total_samples, unit_size) catch return error.OutOfMemory;
+    const out = try allocator.alloc(u8, total_bytes);
     errdefer allocator.free(out);
 
     var state_mask: u64 = 0;
     for (rec.channelSlice(), 0..) |*ch, idx| {
-        if ((ch.initial_value & 1) != 0) {
+        if (idx < 64 and (ch.initial_value & 1) != 0) {
             state_mask |= (@as(u64, 1) << @intCast(idx));
         }
     }
@@ -92,20 +93,31 @@ fn buildLogicSamples(
     var ev_idx: usize = 0;
     var sample_idx: usize = 0;
     while (sample_idx < total_samples) : (sample_idx += 1) {
-        const sample_ts = @as(u64, sample_idx) * ns_per_sample;
+        const sample_ts = @as(u64, sample_idx) *| ns_per_sample;
         while (ev_idx < rec.transitions.items.len and rec.transitions.items[ev_idx].timestamp_ns <= sample_ts) {
             const ev = rec.transitions.items[ev_idx];
-            const bit: u64 = @as(u64, 1) << @intCast(ev.channel_id);
-            if ((ev.value & 1) != 0) {
-                state_mask |= bit;
-            } else {
-                state_mask &= ~bit;
-            }
+            applyTransition(&state_mask, ev.channel_id, ev.value);
             ev_idx += 1;
         }
         packUnit(out[sample_idx * unit_size ..][0..unit_size], state_mask);
     }
     return out;
+}
+
+fn applyTransition(state_mask: *u64, channel_id: u16, value: u32) void {
+    if (channel_id >= 64) return;
+    const bit: u64 = @as(u64, 1) << @intCast(channel_id);
+    if ((value & 1) != 0) {
+        state_mask.* |= bit;
+    } else {
+        state_mask.* &= ~bit;
+    }
+}
+
+fn addU32(base: u32, header: usize, extra: usize) error{ArchiveTooLarge}!u32 {
+    const span = std.math.add(usize, header, extra) catch return error.ArchiveTooLarge;
+    const delta = std.math.cast(u32, span) orelse return error.ArchiveTooLarge;
+    return std.math.add(u32, base, delta) catch return error.ArchiveTooLarge;
 }
 
 fn packUnit(dst: []u8, mask: u64) void {
@@ -125,14 +137,15 @@ fn writeZipArchive(out: *std.Io.Writer, entries: []ZipEntry) !void {
         try writeLocalFileHeader(out, entry);
         try out.writeAll(entry.name);
         try out.writeAll(entry.data);
-        offset += @intCast(30 + entry.name.len + entry.data.len);
+        const local_head = std.math.add(usize, 30, entry.name.len) catch return error.ArchiveTooLarge;
+        offset = try addU32(offset, local_head, entry.data.len);
     }
     const cd_offset = offset;
     var cd_size: u32 = 0;
     for (entries) |*entry| {
         try writeCentralEntry(out, entry);
         try out.writeAll(entry.name);
-        cd_size += @intCast(46 + entry.name.len);
+        cd_size = try addU32(cd_size, 46, entry.name.len);
     }
     try writeEndOfCentral(out, @intCast(entries.len), cd_size, cd_offset);
 }

@@ -144,6 +144,10 @@ fn fileV5(tables: []const u8, index: u64, strings: Strings) Error!File {
 }
 
 fn skipEntries(cursor: *Cursor, formats: Formats, count: u64, strings: Strings) Error!void {
+    if (formats.count == 0) {
+        if (count > 0) return Error.Unsupported;
+        return;
+    }
     var index: u64 = 0;
     while (index < count) : (index += 1) {
         _ = try formats.entry(cursor, strings);
