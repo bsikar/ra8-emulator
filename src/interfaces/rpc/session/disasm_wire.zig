@@ -56,7 +56,7 @@ pub fn put(out: []u8, at: *usize, row: DisasmRow) Error!void {
     const slen = @min(row.symbol.len, disasm_sym_cap);
     const plen = @min(row.pseudo.len, disasm_pseudo_cap);
     const needed = 4 + 1 + 1 + 4 + 1 + tlen + 1 + slen + 1 + plen;
-    if (at.* + needed > out.len) return Error.Oversize;
+    if (at.* > out.len or needed > out.len - at.*) return Error.Oversize;
     std.mem.writeInt(u32, out[at.*..][0..4], row.address, .little);
     out[at.* + 4] = row.size;
     out[at.* + 5] = row.decoded;
@@ -170,4 +170,13 @@ test "DisasmRow packing and Reader round-trip" {
 test "Disasmwire rejects truncated buffers" {
     var reader: disasm_wire.Reader = .{ .rest = &.{ 1, 2, 3 } };
     try std.testing.expectError(error.Truncated, reader.next());
+}
+
+test "put rejects overflowing cursor without integer wraparound" {
+    var out: [64]u8 = undefined;
+    var at: usize = std.math.maxInt(usize) - 2;
+    try std.testing.expectError(
+        Error.Oversize,
+        put(&out, &at, .{ .address = 0x1000, .size = 2, .decoded = 1 }),
+    );
 }

@@ -9,6 +9,9 @@ const host_folder = @import("ra8_host").folder;
 
 const default_label = "RA8";
 
+/// Hard ceiling for `--sd-image` imports to prevent unbounded OOM reads.
+pub const max_sd_image_bytes: usize = 256 * 1024 * 1024;
+
 pub const Options = struct {
     image: ?[]const u8 = null,
     /// `--sd-dir DIR`: a FAT32 image built from DIR (RA8EMU-563) instead.
@@ -40,7 +43,12 @@ pub fn prepare(board: *Board, io: std.Io, sdhi: Options) !void {
         return fromDir(board, io, sdhi);
     }
     const path = sdhi.image orelse return;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, std.heap.page_allocator, .unlimited) catch |err| {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(
+        io,
+        path,
+        std.heap.page_allocator,
+        .limited(max_sd_image_bytes),
+    ) catch |err| {
         std.debug.print("cannot read SD image {s}: {s}\n", .{ path, @errorName(err) });
         return err;
     };

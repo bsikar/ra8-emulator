@@ -15,7 +15,8 @@ const session_server = @import("server.zig");
 const Outcome = rpc.Outcome(proto.FoldedText);
 
 pub fn folded(context: *handlers.Context, args: proto.FoldedAsk) Outcome {
-    if (!context.session.?.hasCore(handlers.core(args.core))) return refuse(handlers.app_codes.no_core);
+    const sess = context.session orelse return refuse(proto.app_codes.no_session);
+    if (!sess.hasCore(handlers.core(args.core))) return refuse(handlers.app_codes.no_core);
     const folding = context.folding orelse return refuse(handlers.app_codes.refused);
     if (args.to_ns <= args.from_ns) return refuse(handlers.app_codes.refused);
     const room = @min(context.scratch.len, proto.FoldedText.max_len.text);
@@ -155,4 +156,11 @@ test "set_profile_folded toggles stack sampling at runtime" {
     try std.testing.expect(opened.stacks == null);
     try std.testing.expect(opened.context.folding == null);
     try std.testing.expectError(error.Refused, ask(&opened.context, .{ .core = .cpu0 }));
+}
+
+test "folded returns no_session instead of panicking when session is null" {
+    var scratch: [64]u8 = undefined;
+    var ctx: handlers.Context = .{ .session = null, .scratch = &scratch };
+    const outcome = folded(&ctx, .{ .core = .cpu0 });
+    try std.testing.expectEqual(proto.app_codes.no_session, @backingInt(outcome.err));
 }

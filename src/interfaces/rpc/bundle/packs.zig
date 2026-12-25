@@ -44,17 +44,21 @@ const Check = struct {
         var accounted: u64 = session.history_pack.header_len;
         for (index.entries) |entry| {
             try self.record(bytes, entry);
-            accounted += session.history_pack.record_overhead + @as(u64, entry.compressed_len);
+            const rec_len = std.math.add(u64, session.history_pack.record_overhead, entry.compressed_len) catch
+                return error.CorruptPack;
+            accounted = std.math.add(u64, accounted, rec_len) catch return error.CorruptPack;
         }
         if (accounted != bytes.len) return error.CorruptPack;
     }
 
     fn record(self: *Check, bytes: []const u8, entry: session.history_pack_index.Entry) !void {
         const start = entry.pack_offset;
-        const length = session.history_pack.record_overhead + @as(u64, entry.compressed_len);
+        const length = std.math.add(u64, session.history_pack.record_overhead, entry.compressed_len) catch
+            return error.CorruptIndex;
         if (start < session.history_pack.header_len or start > bytes.len) return error.CorruptIndex;
         if (length > bytes.len - start) return error.TruncatedPack;
         const raw = bytes[@intCast(start)..][0..@intCast(length)];
+        if (raw.len < 20) return error.CorruptPack;
         const expanded = std.mem.readInt(u32, raw[16..20], .little);
         if (expanded > validation.max_file or expanded > self.remaining) return error.TooLarge;
         self.remaining -= expanded;
@@ -72,10 +76,18 @@ fn packId(name: []const u8, suffix: []const u8) !u32 {
     if (!std.mem.endsWith(u8, name, suffix)) return error.BadPackName;
     const end = name.len - suffix.len;
     if (end <= 5) return error.BadPackName;
+    for (name[5..end]) |ch| if (!std.ascii.isDigit(ch)) return error.BadPackName;
     const id = std.fmt.parseInt(u32, name[5..end], 10) catch return error.BadPackName;
     if (id == std.math.maxInt(u32)) return error.TooManyPacks;
     var buffer: [32]u8 = undefined;
     const expected = try std.fmt.bufPrint(&buffer, "pack-{d:0>6}{s}", .{ id, suffix });
     if (!std.mem.eql(u8, name, expected)) return error.BadPackName;
     return id;
+}
+
+test "packId rejects signed or underscored digits and accepts canonical pack names" {
+    try std.testing.expectEqual(@as(u32, 7), try packId("pack-000007.pack", ".pack"));
+    try std.testing.expectError(error.BadPackName, packId("pack-+00007.pack", ".pack"));
+    try std.testing.expectError(error.BadPackName, packId("pack-00_007.pack", ".pack"));
+    try std.testing.expectError(error.BadPackName, packId("pack-7.pack", ".pack"));
 }
