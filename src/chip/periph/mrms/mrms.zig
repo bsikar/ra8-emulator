@@ -106,7 +106,7 @@ pub const Mrms = struct {
     /// the old wait states, which is not a register state to model, so the
     /// run counts the store rather than turning it away.
     fn latch(self: *Mrms, which: *Latch, value: u32) void {
-        if (self.prefetching()) self.hot_changes +%= 1;
+        if (value & key.mask == which.wants and self.prefetching()) self.hot_changes +%= 1;
         which.store(value);
     }
 
@@ -311,6 +311,16 @@ test "either count alone is enough to be worth reporting" {
     m.write(mrms.win_base + mrms.regs.mrcpfb, 4, 0);
     try std.testing.expectEqual(@as(u32, 1), m.early_enables);
     try std.testing.expect(!m.quiet());
+}
+
+test "a wrong-key frequency store while prefetching is refused without counting a hot change" {
+    var m = unit();
+    m.write(mrms.win_base + mrms.regs.mrcfreq, 4, mrms.key.mrcfreq | 250);
+    m.write(mrms.win_base + mrms.regs.mrcpfb, 4, mrms.prefetch_on);
+    m.write(mrms.win_base + mrms.regs.mrcfreq, 4, 125);
+    try std.testing.expectEqual(@as(u32, 1), m.code.refused);
+    try std.testing.expectEqual(@as(u32, 250), m.code.mhz);
+    try std.testing.expectEqual(@as(u32, 0), m.hot_changes);
 }
 
 test {

@@ -113,7 +113,7 @@ pub const CsrFile = struct {
             addr.mepc => self.mepc = value & ~@as(u32, 1), // IALIGN=16 for RV32C
             addr.mcause => self.mcause = value,
             addr.mtval => self.mtval = value,
-            addr.mip => self.mip = value & irq_bits.msip, // MSIP software writable; MTIP/MEIP external
+            addr.mip => self.mip = (self.mip & ~irq_bits.msip) | (value & irq_bits.msip),
             addr.mcycle => self.mcycle = (self.mcycle & 0xFFFF_FFFF_0000_0000) | value,
             addr.mcycleh => self.mcycle = (self.mcycle & 0x0000_0000_FFFF_FFFF) | (@as(u64, value) << 32),
             addr.minstret => self.minstret = (self.minstret & 0xFFFF_FFFF_0000_0000) | value,
@@ -153,7 +153,7 @@ pub const CsrFile = struct {
         const is_irq = (trap_cause & cause.interrupt_bit) != 0;
         if (vectored and is_irq) {
             const code = trap_cause & 0x7FFF_FFFF;
-            return base +% (code * 4);
+            return base +% (code *% 4);
         }
         return base;
     }
@@ -192,4 +192,20 @@ test "enterTrap and mret preserve MIE/MPIE and compute vectored IRQ address" {
     const ret_pc = csrs.mret();
     try std.testing.expectEqual(@as(u32, 0x4080_0042), ret_pc);
     try std.testing.expect((csrs.mstatus & mstatus_bits.mie) != 0);
+}
+
+test "writing mip preserves externally driven MTIP and MEIP bits" {
+    var csrs: CsrFile = .{};
+    csrs.mip = irq_bits.mtip | irq_bits.meip;
+    try csrs.write(addr.mip, irq_bits.msip);
+    try std.testing.expectEqual(irq_bits.msip | irq_bits.mtip | irq_bits.meip, csrs.mip);
+    try csrs.write(addr.mip, 0);
+    try std.testing.expectEqual(irq_bits.mtip | irq_bits.meip, csrs.mip);
+}
+
+test "enterTrap vectored IRQ wraps high cause codes without overflow" {
+    var csrs: CsrFile = .{};
+    try csrs.write(addr.mtvec, 0x4080_0101);
+    const handler = csrs.enterTrap(0x4080_0000, 0xC000_0001, 0);
+    try std.testing.expectEqual(@as(u32, 0x4080_0104), handler);
 }

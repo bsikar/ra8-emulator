@@ -57,14 +57,8 @@ const systimer_reg = struct {
     const int_clr: u32 = 0x14;
 };
 
-const TransportMode = enum(u1) {
-    spi_target = 0,
-    sdio_target = 1,
-};
-
-const TransportError = error{
-    QueueFull,
-};
+const TransportMode = enum(u1) { spi_target = 0, sdio_target = 1 };
+const TransportError = error{QueueFull};
 
 const fifo_capacity: usize = 512;
 const uart_capacity: usize = 256;
@@ -143,19 +137,22 @@ pub const Esp32C6 = struct {
         };
     }
 
-    /// Host (RA8 host) sends a frame to ESP32-C6 over SPI target.
-    pub fn hostSendSpiFrame(self: *Esp32C6, frame: []const u8) TransportError!void {
-        self.mode = .spi_target;
-        if (frame.len > fifo_capacity - self.rx_fifo.count) return error.QueueFull;
-        for (frame) |b| {
+    fn enqueueRx(self: *Esp32C6, data: []const u8) TransportError!void {
+        if (data.len > fifo_capacity - self.rx_fifo.count) return error.QueueFull;
+        for (data) |b| {
             _ = self.rx_fifo.push(b);
         }
         self.frames_rx += 1;
-        if (frame.len > 0) self.rx_irq_pending = true;
+        if (data.len > 0) self.rx_irq_pending = true;
     }
 
-    /// Host (RA8 host) performs a full-duplex SPI transaction: queues `tx`
-    /// into C6 RX and copies any committed C6 TX frame into `rx`.
+    /// Host (RA8 host) sends a frame to ESP32-C6 over SPI target.
+    pub fn hostSendSpiFrame(self: *Esp32C6, frame: []const u8) TransportError!void {
+        self.mode = .spi_target;
+        return self.enqueueRx(frame);
+    }
+
+    /// Host (RA8 host) performs a full-duplex SPI transaction.
     pub fn hostSpiTransfer(self: *Esp32C6, tx: []const u8, rx: []u8) TransportError!usize {
         if (tx.len > 0) try self.hostSendSpiFrame(tx);
         return self.hostReadFrame(rx);
@@ -165,12 +162,7 @@ pub const Esp32C6 = struct {
     fn hostSdioCmd53Write(self: *Esp32C6, func: u3, reg_addr: u17, data: []const u8) TransportError!void {
         self.mode = .sdio_target;
         self.sdio_meta = (@as(u32, func) << 24) | @as(u32, reg_addr);
-        if (data.len > fifo_capacity - self.rx_fifo.count) return error.QueueFull;
-        for (data) |b| {
-            _ = self.rx_fifo.push(b);
-        }
-        self.frames_rx += 1;
-        if (data.len > 0) self.rx_irq_pending = true;
+        return self.enqueueRx(data);
     }
 
     /// Host (RA8 host) reads a committed C6 TX frame over SDIO CMD53.
@@ -182,10 +174,16 @@ pub const Esp32C6 = struct {
 
     /// Drain committed C6->host frame into `out`, returning bytes copied.
     pub fn hostReadFrame(self: *Esp32C6, out: []u8) usize {
+        if (out.len == 0 or self.tx_committed_len == 0) return 0;
         const n = @min(out.len, self.tx_committed_len);
-        if (n > 0) @memcpy(out[0..n], self.tx_committed[0..n]);
-        self.tx_committed_len = 0;
-        self.host_irq_pending = false;
+        @memcpy(out[0..n], self.tx_committed[0..n]);
+        const rem = self.tx_committed_len - n;
+        if (rem > 0) {
+            std.mem.copyForwards(u8, self.tx_committed[0..rem], self.tx_committed[n..self.tx_committed_len]);
+        } else {
+            self.host_irq_pending = false;
+        }
+        self.tx_committed_len = rem;
         return n;
     }
 
@@ -211,7 +209,8 @@ pub const Esp32C6 = struct {
         const ext_irq = self.rx_irq_pending and self.rx_irq_ena and (self.intc_enable & 0b01) != 0;
         if (timer_irq) cpu.csrs.mip |= csr.irq_bits.mtip else cpu.csrs.mip &= ~csr.irq_bits.mtip;
         if (ext_irq) cpu.csrs.mip |= csr.irq_bits.meip else cpu.csrs.mip &= ~csr.irq_bits.meip;
-        if (self.intc_sw_pending) cpu.csrs.mip |= csr.irq_bits.msip;
+        const sw_irq = self.intc_sw_pending and (self.intc_enable & 0b100) != 0;
+        if (sw_irq) cpu.csrs.mip |= csr.irq_bits.msip else cpu.csrs.mip &= ~csr.irq_bits.msip;
     }
 
     fn readMmio32(self: *Esp32C6, addr: u32) bus.BusError!u32 {
@@ -349,20 +348,21 @@ pub const Esp32C6 = struct {
     }
 
     fn isSram(self: Esp32C6, addr: u32) bool {
-        return addr >= self.sram.base and addr < self.sram.base + @as(u32, @intCast(self.sram.data.len));
+        const end: u64 = @as(u64, self.sram.base) + self.sram.data.len;
+        return addr >= self.sram.base and @as(u64, addr) < end;
     }
 
     fn read8(ctx: *anyopaque, addr: u32) bus.BusError!u8 {
         const self: *Esp32C6 = @ptrCast(@alignCast(ctx));
         if (self.isSram(addr)) return self.sram.bus().read8(addr);
-        return @truncate(try self.readMmio32(addr & ~@as(u32, 3)));
+        return @truncate((try self.readMmio32(addr & ~@as(u32, 3))) >> @as(u5, @intCast((addr & 3) * 8)));
     }
 
     fn read16(ctx: *anyopaque, addr: u32) bus.BusError!u16 {
         const self: *Esp32C6 = @ptrCast(@alignCast(ctx));
         if (self.isSram(addr)) return self.sram.bus().read16(addr);
         if ((addr & 1) != 0) return error.Misaligned;
-        return @truncate(try self.readMmio32(addr & ~@as(u32, 3)));
+        return @truncate((try self.readMmio32(addr & ~@as(u32, 3))) >> @as(u5, @intCast((addr & 3) * 8)));
     }
 
     fn read32(ctx: *anyopaque, addr: u32) bus.BusError!u32 {
@@ -446,4 +446,41 @@ test "ESP32-C6 SDIO CMD53 metadata and SYSTIMER alarm drive MTIP" {
     try std.testing.expectEqual(@as(u32, 0), cpu.csrs.mip & csr.irq_bits.mtip);
     c6.tick(1, &cpu);
     try std.testing.expect((cpu.csrs.mip & csr.irq_bits.mtip) != 0);
+}
+
+test "ESP32-C6 preserves partial TX reads, clears SW IRQ, extracts MMIO lanes, and handles top-of-4GiB SRAM" {
+    var sram: [16]u8 = @splat(0);
+    var c6 = Esp32C6.init(&sram);
+    c6.sram.base = 0xFFFF_FFF0;
+    try std.testing.expect(c6.isSram(0xFFFF_FFFF));
+    try std.testing.expect(!c6.isSram(0x0000_0000));
+
+    var cpu: cpu_mod.Cpu = .{};
+    const b = c6.busView();
+    // Software IRQ asserts when enabled and clears when deasserted or masked.
+    try b.write32(map.intc_base + 0x08, 1);
+    c6.tick(1, &cpu);
+    try std.testing.expect((cpu.csrs.mip & csr.irq_bits.msip) != 0);
+    try b.write32(map.intc_base + 0x08, 0);
+    c6.tick(1, &cpu);
+    try std.testing.expectEqual(@as(u32, 0), cpu.csrs.mip & csr.irq_bits.msip);
+
+    // Narrow MMIO read8/read16 extracts upper byte/halfword lanes of sdio_meta.
+    try c6.hostSdioCmd53Write(3, 0x1234, "AB");
+    try std.testing.expectEqual(@as(u8, 0x03), try b.read8(map.transport_base + transport_reg.sdio_meta + 3));
+    try std.testing.expectEqual(@as(u16, 0x0300), try b.read16(map.transport_base + transport_reg.sdio_meta + 2));
+
+    // Empty read buffer preserves committed frame; chunked reads drain without dropping tail.
+    try b.write32(map.transport_base + transport_reg.tx_data, 'X');
+    try b.write32(map.transport_base + transport_reg.tx_data, 'Y');
+    try b.write32(map.transport_base + transport_reg.tx_commit, 1);
+    try std.testing.expectEqual(@as(usize, 0), c6.hostReadFrame(&.{}));
+    try std.testing.expect(c6.hostIrqAsserted());
+    var one: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 1), c6.hostReadFrame(&one));
+    try std.testing.expectEqual(@as(u8, 'X'), one[0]);
+    try std.testing.expect(c6.hostIrqAsserted());
+    try std.testing.expectEqual(@as(usize, 1), c6.hostReadFrame(&one));
+    try std.testing.expectEqual(@as(u8, 'Y'), one[0]);
+    try std.testing.expect(!c6.hostIrqAsserted());
 }

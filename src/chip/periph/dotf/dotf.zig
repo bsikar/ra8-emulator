@@ -90,7 +90,7 @@ pub const Channel = struct {
         return self.self_tests == 0 and self.staged == 0 and self.staged_dark == 0 and
             self.empty_reads == 0 and self.enables == 0 and self.reg00 == 0 and
             self.convareast == 0 and self.convaread == 0 and
-            self.reversed_areas == 0 and self.live_area_writes == 0;
+            self.out_of_window == 0 and self.reversed_areas == 0 and self.live_area_writes == 0;
     }
 
     pub fn enabled(self: *const Channel) bool {
@@ -587,6 +587,16 @@ test "each half of a halfword-programmed live area store is counted" {
     unit.write(at(0, dotf.off.convaread), 2, 0x2000);
     unit.write(at(0, dotf.off.convaread) + 2, 2, 0x9000);
     try std.testing.expectEqual(@as(u32, 2), unit.channels[0].live_area_writes);
+}
+
+test "clearing an out-of-window region back to zero still breaks quiet" {
+    var unit = dotf.Dotf.init();
+    unit.write(at(0, dotf.off.convareast), 4, 0x7000_0000);
+    unit.write(at(0, dotf.off.convaread), 4, 0x7000_1000);
+    unit.write(at(0, dotf.off.convareast), 4, 0);
+    unit.write(at(0, dotf.off.convaread), 4, 0);
+    try std.testing.expectEqual(@as(u32, 1), unit.channels[0].out_of_window);
+    try std.testing.expect(!unit.channels[0].quiet());
 }
 
 test {
