@@ -182,6 +182,44 @@ pub const Style = struct {
         };
     }
 
+    /// Pre-evaluated blend numerators for a fixed source alpha.
+    pub const Factors = struct {
+        src: u32,
+        dst: u32,
+        alpha_src: u32,
+        alpha_dst: u32,
+    };
+
+    /// Evaluate all four blend numerators once for a constant source alpha.
+    pub fn factors(self: Style, src_a: u32) Factors {
+        return .{
+            .src = self.src.numerator(src_a),
+            .dst = self.dst.numerator(src_a),
+            .alpha_src = self.alpha_src.numerator(src_a),
+            .alpha_dst = self.alpha_dst.numerator(src_a),
+        };
+    }
+
+    /// True when neither RGB nor alpha depends on the destination pixel.
+    pub fn ignoresDestination(self: Style, src_a: u32) bool {
+        if (self.dst.numerator(src_a) != 0) return false;
+        if (self.blend_alpha) return self.alpha_dst.numerator(src_a) == 0;
+        return self.write_alpha != .framebuffer;
+    }
+
+    /// True when destination is ignored for every possible source alpha.
+    pub fn isConstantReplace(self: Style) bool {
+        if (self.dst.is_alpha or !self.dst.invert) return false;
+        if (self.blend_alpha) return !self.alpha_dst.is_alpha and self.alpha_dst.invert;
+        return self.write_alpha != .framebuffer;
+    }
+
+    /// True when an RGB565 destination receives source RGB unmodified (fs=1, fd=0).
+    pub fn isDirectRgb565Replace(self: Style) bool {
+        return self.format == .rgb565 and !self.src.is_alpha and !self.src.invert and
+            !self.dst.is_alpha and self.dst.invert;
+    }
+
     /// Expand a packed framebuffer pixel back to ARGB8888 before blending.
     pub fn unpack(self: Style, raw: u32) u32 {
         return switch (self.format) {

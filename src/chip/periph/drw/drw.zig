@@ -1,24 +1,13 @@
 //! DRW: the D/AVE 2D drawing engine, and the pixels it actually stores.
 //!
-//! The RA8D2 2D rasterizer sits at 0x4044_4000 (HUM Ch 62, ra8_drw_regs.h),
-//! inside the switchable graphics power domain, so it asks pdctr.zig before
-//! it answers anything. It is the second consumer of that seam after GLCDC,
-//! and the block the C tree's issue #247 was actually about: the engine had
-//! never rasterized on the bench because nothing ever cleared PDCTRGD.PDDE,
-//! and the emulator modelled no power domain at all, so the app passed.
-//! Ported from board_periph_drw.c on dev; the blend arithmetic lives next
-//! door in blend.zig.
+//! RA8D2 D/AVE 2D rasterizer at 0x4044_4000 (HUM Ch 62, ra8_drw_regs.h),
+//! gated by the graphics power domain (pdctr.zig; issue #247). Blend math
+//! lives in blend.zig and bulk row-chunk fast paths live in render_fast.zig.
 //!
-//! The geometry rule is the whole block in one sentence (HUM Ch 62.6.2
-//! p 3716): the engine scans the bounding box SIZE gives it, anchored at the
-//! pixel ORIGIN points at, stepping PITCH pixels per row, and WRITING ORIGIN
-//! IS THE TRIGGER. So an axis-aligned rectangle needs no spatial limiter,
-//! and a driver that programs SIZE last has drawn nothing.
-//!
-//! Every DRW register except STATUS, HWREVISION and the performance counters
-//! is write-only on silicon (HUM Ch 62.2, R/W column "W"), so the shadow below
-//! is not a convenience, it is the only copy of what was programmed, and the
-//! only thing a narrow store can merge its untouched lanes into.
+//! Geometry (HUM Ch 62.6.2 p 3716): scans SIZE anchored at ORIGIN stepping
+//! PITCH pixels/row; writing ORIGIN triggers rasterization. All registers
+//! except STATUS, HWREVISION and perf counters are write-only, so the shadow
+//! holds the programmed state for narrow-store lane merging.
 const std = @import("std");
 
 const chip_root = @import("../../root.zig");
@@ -34,6 +23,7 @@ pub const limit = @import("limit.zig");
 const pdctr = @import("../pdctr.zig");
 const periph = @import("../registry.zig");
 pub const regs = @import("regs.zig");
+pub const render_fast = @import("render_fast.zig");
 pub const snapshot = @import("snapshot.zig");
 pub const tex = @import("tex.zig");
 pub const texel = @import("texel.zig");
@@ -266,6 +256,11 @@ pub const Drw = struct {
         const memory = self.memory.?;
         const shaped = limit.Set.active(self.control);
         var drawn: u64 = 0;
+        const fast_ok = !shaped and !self.pixel_cache.enabled and !self.pixel_cache.dirty();
+        if (fast_ok and render_fast.render(self, memory, shape.width, shape.height, painting, bytes, &drawn)) {
+            self.finishRender(shape.width, shape.height, false, drawn);
+            return;
+        }
         var row: u32 = 0;
         while (row < shape.height) : (row += 1) {
             const line = @as(u64, self.origin) + @as(u64, row) * self.pitch * bytes;
@@ -281,14 +276,18 @@ pub const Drw = struct {
                     continue;
                 }
                 const source = self.sourceColour(memory, painting, column, row) orelse continue;
-                self.paint(memory, @intCast(at), painting, bytes, source);
+                self.paintPixel(memory, @intCast(at), painting, bytes, source);
                 drawn += 1;
             }
         }
+        self.finishRender(shape.width, shape.height, shaped, drawn);
+    }
+
+    fn finishRender(self: *Drw, width: u32, height: u32, shaped: bool, drawn: u64) void {
         self.renders +%= 1;
         if (shaped) self.limited +%= 1;
-        self.last_width = shape.width;
-        self.last_height = shape.height;
+        self.last_width = width;
+        self.last_height = height;
         self.pixels +%= drawn;
     }
 
@@ -308,7 +307,7 @@ pub const Drw = struct {
         return self.texture.sample(memory, self.control2, column, row);
     }
 
-    fn paint(self: *Drw, memory: Guest, at: u32, painting: blend.Style, bytes: u32, source: u32) void {
+    pub fn paintPixel(self: *Drw, memory: Guest, at: u32, painting: blend.Style, bytes: u32, source: u32) void {
         const under = self.destination(memory, at, bytes) orelse return;
         const stored = painting.pack(painting.shade(source, self.color2, painting.unpack(under)));
         if (self.pixel_cache.store(self.memory, at, bytes, stored)) return;
@@ -755,6 +754,7 @@ test {
     _ = clut;
     _ = limit;
     _ = regs;
+    _ = render_fast;
     _ = snapshot;
     _ = tex;
     _ = texel;

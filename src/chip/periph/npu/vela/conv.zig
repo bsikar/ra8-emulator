@@ -7,6 +7,7 @@ const std = @import("std");
 
 const addr = @import("addr.zig");
 const bias = @import("bias.zig");
+const conv_simd = @import("conv_simd.zig");
 const lut = @import("lut.zig");
 const quant = @import("quant.zig");
 const round = @import("round.zig");
@@ -49,22 +50,23 @@ pub const Params = struct {
     upscale: Upscale = .none,
 };
 
+fn validateCommon(p: Params, ifm_len: usize, ofm_len: usize, ohwi_len: usize) Error!usize {
+    const taps = @as(usize, p.kernel_height) * p.kernel_width * (if (p.depthwise) 1 else p.ifm.depth);
+    if (ifm_len != p.ifm.len() or ofm_len != p.ofm.len() or ohwi_len != taps * p.ofm.depth) return error.BadShape;
+    if (p.stride_x == 0 or p.stride_y == 0) return error.BadShape;
+    if (p.depthwise and p.ifm.depth != p.ofm.depth) return error.BadShape;
+    return taps;
+}
+
 /// Run an int8->int8 convolution with no LUT activation.
 pub fn run(p: Params, ifm: []const i8, ohwi: []const i16, records: []const u8, ofm: []i8) Error!void {
-    const taps = @as(usize, p.kernel_height) * p.kernel_width * (if (p.depthwise) 1 else p.ifm.depth);
-    if (ifm.len != p.ifm.len() or ofm.len != p.ofm.len() or ohwi.len != taps * p.ofm.depth) return error.BadShape;
-    if (p.stride_x == 0 or p.stride_y == 0 or p.activation_min > p.activation_max) return error.BadShape;
-    if (p.depthwise and p.ifm.depth != p.ofm.depth) return error.BadShape;
-    for (0..p.ofm.depth) |o| {
-        const record = bias.at(records, o) orelse return error.MissingRecord;
-        const weights = ohwi[o * taps ..][0..taps];
-        for (0..p.ofm.height) |y| for (0..p.ofm.width) |x| {
-            const acc = accumulate(p, ifm, weights, @intCast(y), @intCast(x), o) + record.bias;
-            const scaled = round.apply(acc, record.scale, record.shift, p.rounding) + p.ofm_zero_point;
-            const clamped = std.math.clamp(scaled, p.activation_min, p.activation_max);
-            ofm[(y * p.ofm.width + x) * p.ofm.depth + o] = @intCast(std.math.clamp(clamped, -128, 127));
-        };
+    const taps = try validateCommon(p, ifm.len, ofm.len, ohwi.len);
+    if (p.activation_min > p.activation_max) return error.BadShape;
+    if (p.depthwise) {
+        try conv_simd.runDepthwise(p, ifm, ohwi, records, taps, null, ofm, &.{});
+        return;
     }
+    try runStandard(p, ifm, ohwi, records, taps, null, ofm, &.{});
 }
 
 /// Run a convolution writing finalized i32 values (i8 or i32 OFM) with LUT support.
@@ -78,60 +80,188 @@ pub fn runWithLut(
     table: *const lut.Table,
     ofm: []i32,
 ) Error!void {
-    const taps = @as(usize, p.kernel_height) * p.kernel_width * (if (p.depthwise) 1 else p.ifm.depth);
-    if (ifm.len != p.ifm.len() or ofm.len != p.ofm.len() or ohwi.len != taps * p.ofm.depth) return error.BadShape;
-    if (p.stride_x == 0 or p.stride_y == 0) return error.BadShape;
+    const taps = try validateCommon(p, ifm.len, ofm.len, ohwi.len);
     if (ofm_f.size == 1 and p.activation_min > p.activation_max) return error.BadShape;
-    if (p.depthwise and p.ifm.depth != p.ofm.depth) return error.BadShape;
-    for (0..p.ofm.depth) |o| {
-        const record = bias.at(records, o) orelse return error.MissingRecord;
-        const weights = ohwi[o * taps ..][0..taps];
-        for (0..p.ofm.height) |y| for (0..p.ofm.width) |x| {
-            const acc = accumulate(p, ifm, weights, @intCast(y), @intCast(x), o) + record.bias;
-            const scaled = round.apply(acc, record.scale, record.shift, p.rounding);
-            ofm[(y * p.ofm.width + x) * p.ofm.depth + o] =
-                lut.finalize(scaled, p.ofm_zero_point, ofm_f, q, table);
-        };
-    }
-}
-
-fn mapCoord(v: i64, upscale: Upscale, limit: u32) ?usize {
-    if (v < 0) return null;
-    const mapped: i64 = switch (upscale) {
-        .none => v,
-        .nearest => v >> 1,
-        .zeros => if ((v & 1) != 0) return null else v >> 1,
-    };
-    if (mapped >= limit) return null;
-    return @intCast(mapped);
-}
-
-fn tapSum(p: Params, ifm: []const i8, weights: []const i16, pixel: usize, k: usize, o: usize) i64 {
-    const zp = p.ifm_zero_point;
+    const ctx = conv_simd.LutCtx{ .ofm_f = ofm_f, .q = q, .table = table };
     if (p.depthwise) {
-        return (@as(i64, ifm[pixel + o]) - zp) * weights[k];
+        try conv_simd.runDepthwise(p, ifm, ohwi, records, taps, ctx, &.{}, ofm);
+        return;
     }
-    const ifm_d = p.ifm.depth;
-    const w_row = weights[k * ifm_d ..][0..ifm_d];
-    const i_row = ifm[pixel..][0..ifm_d];
-    var sum: i64 = 0;
-    for (0..ifm_d) |c| {
-        sum += (@as(i64, i_row[c]) - zp) * w_row[c];
-    }
-    return sum;
+    try runStandard(p, ifm, ohwi, records, taps, ctx, &.{}, ofm);
 }
 
-/// Sum one output pixel's taps for OFM channel `o`'s weights.
-fn accumulate(p: Params, ifm: []const i8, weights: []const i16, y: u32, x: u32, o: usize) i64 {
-    var acc: i64 = 0;
+fn runStandard(
+    p: Params,
+    ifm: []const i8,
+    ohwi: []const i16,
+    records: []const u8,
+    taps: usize,
+    lut_ctx: ?conv_simd.LutCtx,
+    ofm_i8: []i8,
+    ofm_i32: []i32,
+) Error!void {
+    var o: usize = 0;
+    while (o + 4 <= p.ofm.depth) : (o += 4) {
+        const recs = [4]bias.Record{
+            bias.at(records, o) orelse return error.MissingRecord,
+            bias.at(records, o + 1) orelse return error.MissingRecord,
+            bias.at(records, o + 2) orelse return error.MissingRecord,
+            bias.at(records, o + 3) orelse return error.MissingRecord,
+        };
+        const ws = [4][]const i16{
+            ohwi[o * taps ..][0..taps],
+            ohwi[(o + 1) * taps ..][0..taps],
+            ohwi[(o + 2) * taps ..][0..taps],
+            ohwi[(o + 3) * taps ..][0..taps],
+        };
+        runStandardTile4(p, ifm, ws, recs, o, lut_ctx, ofm_i8, ofm_i32);
+    }
+    while (o < p.ofm.depth) : (o += 1) {
+        const rec = bias.at(records, o) orelse return error.MissingRecord;
+        const weights = ohwi[o * taps ..][0..taps];
+        const zp_total = @as(i64, p.ifm_zero_point) * conv_simd.sumWeights(weights);
+        for (0..p.ofm.height) |y| {
+            for (0..p.ofm.width) |x| {
+                const acc = accumulate1(p, ifm, weights, zp_total, @intCast(y), @intCast(x));
+                const out_idx = (y * p.ofm.width + x) * p.ofm.depth + o;
+                conv_simd.storeOut(p, rec, acc, out_idx, lut_ctx, ofm_i8, ofm_i32);
+            }
+        }
+    }
+}
+
+fn runStandardTile4(
+    p: Params,
+    ifm: []const i8,
+    ws: [4][]const i16,
+    recs: [4]bias.Record,
+    o: usize,
+    lut_ctx: ?conv_simd.LutCtx,
+    ofm_i8: []i8,
+    ofm_i32: []i32,
+) void {
+    const zp: i64 = p.ifm_zero_point;
+    const zp_totals = [4]i64{
+        zp * conv_simd.sumWeights(ws[0]),
+        zp * conv_simd.sumWeights(ws[1]),
+        zp * conv_simd.sumWeights(ws[2]),
+        zp * conv_simd.sumWeights(ws[3]),
+    };
+    const pointwise = p.kernel_height == 1 and p.kernel_width == 1 and p.upscale == .none;
+    for (0..p.ofm.height) |y| {
+        const row_base = y * p.ofm.width;
+        for (0..p.ofm.width) |x| {
+            const accs = if (pointwise)
+                accumulatePointwise4(p, ifm, ws, zp_totals, @intCast(y), @intCast(x))
+            else
+                accumulate4(p, ifm, ws, zp_totals, @intCast(y), @intCast(x));
+            const out_base = (row_base + x) * p.ofm.depth + o;
+            inline for (0..4) |lane| {
+                conv_simd.storeOut(p, recs[lane], accs[lane], out_base + lane, lut_ctx, ofm_i8, ofm_i32);
+            }
+        }
+    }
+}
+
+fn accumulatePointwise4(p: Params, ifm: []const i8, ws: [4][]const i16, zp_totals: [4]i64, y: u32, x: u32) [4]i64 {
+    const iy = @as(i64, y) * p.stride_y - p.pad_top;
+    const ix = @as(i64, x) * p.stride_x - p.pad_left;
+    if (iy < 0 or ix < 0 or iy >= p.ifm.height or ix >= p.ifm.width) return .{ 0, 0, 0, 0 };
+    const pixel = (@as(usize, @intCast(iy)) * p.ifm.width + @as(usize, @intCast(ix))) * p.ifm.depth;
+    var d = conv_simd.rawDot4(ifm[pixel..][0..p.ifm.depth], ws[0], ws[1], ws[2], ws[3]);
+    inline for (0..4) |lane| {
+        d[lane] -= zp_totals[lane];
+    }
+    return d;
+}
+
+fn accumulate4(p: Params, ifm: []const i8, ws: [4][]const i16, zp_totals: [4]i64, y: u32, x: u32) [4]i64 {
     const base_y = @as(i64, y) * p.stride_y - p.pad_top;
     const base_x = @as(i64, x) * p.stride_x - p.pad_left;
+    const interior = p.upscale == .none and
+        base_y >= 0 and base_y + p.kernel_height <= p.ifm.height and
+        base_x >= 0 and base_x + p.kernel_width <= p.ifm.width;
+    if (interior) {
+        return accum4Interior(p, ifm, ws, zp_totals, @intCast(base_y), @intCast(base_x));
+    }
+    var acc = [4]i64{ 0, 0, 0, 0 };
+    const ifm_d = p.ifm.depth;
+    const zp: i64 = p.ifm_zero_point;
     for (0..p.kernel_height) |ky| {
-        const iy = mapCoord(base_y + @as(i64, @intCast(ky)), p.upscale, p.ifm.height) orelse continue;
+        const iy = conv_simd.mapCoord(base_y + @as(i64, @intCast(ky)), p.upscale, p.ifm.height) orelse continue;
         for (0..p.kernel_width) |kx| {
-            const ix = mapCoord(base_x + @as(i64, @intCast(kx)), p.upscale, p.ifm.width) orelse continue;
-            const pixel = (iy * p.ifm.width + ix) * p.ifm.depth;
-            acc += tapSum(p, ifm, weights, pixel, ky * p.kernel_width + kx, o);
+            const ix = conv_simd.mapCoord(base_x + @as(i64, @intCast(kx)), p.upscale, p.ifm.width) orelse continue;
+            const pixel = (iy * p.ifm.width + ix) * ifm_d;
+            const k_off = (ky * p.kernel_width + kx) * ifm_d;
+            const d = conv_simd.rawDot4(
+                ifm[pixel..][0..ifm_d],
+                ws[0][k_off..][0..ifm_d],
+                ws[1][k_off..][0..ifm_d],
+                ws[2][k_off..][0..ifm_d],
+                ws[3][k_off..][0..ifm_d],
+            );
+            inline for (0..4) |lane| {
+                acc[lane] += d[lane] - zp * conv_simd.sumWeights(ws[lane][k_off..][0..ifm_d]);
+            }
+        }
+    }
+    return acc;
+}
+
+fn accum4Interior(p: Params, ifm: []const i8, ws: [4][]const i16, zp_totals: [4]i64, iy0: usize, ix0: usize) [4]i64 {
+    var acc = [4]i64{ -zp_totals[0], -zp_totals[1], -zp_totals[2], -zp_totals[3] };
+    const ifm_d = p.ifm.depth;
+    for (0..p.kernel_height) |ky| {
+        const row_pix = (iy0 + ky) * p.ifm.width + ix0;
+        for (0..p.kernel_width) |kx| {
+            const pixel = (row_pix + kx) * ifm_d;
+            const k_off = (ky * p.kernel_width + kx) * ifm_d;
+            const d = conv_simd.rawDot4(
+                ifm[pixel..][0..ifm_d],
+                ws[0][k_off..][0..ifm_d],
+                ws[1][k_off..][0..ifm_d],
+                ws[2][k_off..][0..ifm_d],
+                ws[3][k_off..][0..ifm_d],
+            );
+            inline for (0..4) |lane| {
+                acc[lane] += d[lane];
+            }
+        }
+    }
+    return acc;
+}
+
+fn accumulate1(p: Params, ifm: []const i8, weights: []const i16, zp_total: i64, y: u32, x: u32) i64 {
+    const base_y = @as(i64, y) * p.stride_y - p.pad_top;
+    const base_x = @as(i64, x) * p.stride_x - p.pad_left;
+    const ifm_d = p.ifm.depth;
+    const interior = p.upscale == .none and
+        base_y >= 0 and base_y + p.kernel_height <= p.ifm.height and
+        base_x >= 0 and base_x + p.kernel_width <= p.ifm.width;
+    if (interior) {
+        var acc: i64 = -zp_total;
+        const iy0: usize = @intCast(base_y);
+        const ix0: usize = @intCast(base_x);
+        for (0..p.kernel_height) |ky| {
+            const row_pix = (iy0 + ky) * p.ifm.width + ix0;
+            for (0..p.kernel_width) |kx| {
+                const pixel = (row_pix + kx) * ifm_d;
+                const k_off = (ky * p.kernel_width + kx) * ifm_d;
+                acc += conv_simd.rawDot1(ifm[pixel..][0..ifm_d], weights[k_off..][0..ifm_d]);
+            }
+        }
+        return acc;
+    }
+    var acc: i64 = 0;
+    const zp: i64 = p.ifm_zero_point;
+    for (0..p.kernel_height) |ky| {
+        const iy = conv_simd.mapCoord(base_y + @as(i64, @intCast(ky)), p.upscale, p.ifm.height) orelse continue;
+        for (0..p.kernel_width) |kx| {
+            const ix = conv_simd.mapCoord(base_x + @as(i64, @intCast(kx)), p.upscale, p.ifm.width) orelse continue;
+            const pixel = (iy * p.ifm.width + ix) * ifm_d;
+            const k_off = (ky * p.kernel_width + kx) * ifm_d;
+            const w_row = weights[k_off..][0..ifm_d];
+            acc += conv_simd.rawDot1(ifm[pixel..][0..ifm_d], w_row) - zp * conv_simd.sumWeights(w_row);
         }
     }
     return acc;
@@ -289,4 +419,117 @@ test "a depthwise conv needs as many OFM channels as IFM channels" {
     };
     var ofm: [1]i8 = undefined;
     try std.testing.expectError(error.BadShape, conv.run(p, &.{ 1, 2 }, &.{1}, &record, &ofm));
+}
+
+test "SIMD tiled conv2d and depthwise match scalar reference with extreme i16 weights and non-multiple depths" {
+    const gpa = std.testing.allocator;
+    // Standard 3x3 padded conv with ifm_d=37 (16+16+5 tail) and ofm_d=19 (4*4+3 tail)
+    {
+        const p = conv.Params{
+            .ifm = .{ .height = 5, .width = 5, .depth = 37 },
+            .ofm = .{ .height = 5, .width = 5, .depth = 19 },
+            .kernel_height = 3,
+            .kernel_width = 3,
+            .pad_top = 1,
+            .pad_left = 1,
+            .ifm_zero_point = -117,
+            .ofm_zero_point = 19,
+        };
+        const ifm = try gpa.alloc(i8, p.ifm.len());
+        defer gpa.free(ifm);
+        for (ifm, 0..) |*v, i| {
+            v.* = @bitCast(@as(u8, @truncate(i *% 67 +% 3)));
+        }
+        const taps: usize = 9 * p.ifm.depth;
+        const ohwi = try gpa.alloc(i16, @as(usize, p.ofm.depth) * taps);
+        defer gpa.free(ohwi);
+        for (ohwi, 0..) |*v, i| {
+            v.* = if (i % 7 == 0) 32767 else if (i % 11 == 0) -32768 else @as(i16, @intCast(@as(i32, @intCast(i % 511)) - 255));
+        }
+        var recs: [19 * 10]u8 = undefined;
+        for (0..19) |o| {
+            @memcpy(recs[o * 10 ..][0..10], &unitRecord());
+        }
+        const got = try gpa.alloc(i8, p.ofm.len());
+        defer gpa.free(got);
+        try conv.run(p, ifm, ohwi, &recs, got);
+
+        for (0..p.ofm.depth) |o| {
+            const rec = bias.at(&recs, o).?;
+            for (0..p.ofm.height) |y| {
+                for (0..p.ofm.width) |x| {
+                    var ref: i64 = rec.bias;
+                    for (0..3) |ky| {
+                        const iy = @as(i64, @intCast(y)) - 1 + @as(i64, @intCast(ky));
+                        if (iy < 0 or iy >= p.ifm.height) continue;
+                        for (0..3) |kx| {
+                            const ix = @as(i64, @intCast(x)) - 1 + @as(i64, @intCast(kx));
+                            if (ix < 0 or ix >= p.ifm.width) continue;
+                            const pix = (@as(usize, @intCast(iy)) * p.ifm.width + @as(usize, @intCast(ix))) * p.ifm.depth;
+                            const k_off = (ky * 3 + kx) * p.ifm.depth;
+                            for (0..p.ifm.depth) |c| {
+                                ref += (@as(i64, ifm[pix + c]) - p.ifm_zero_point) * ohwi[o * taps + k_off + c];
+                            }
+                        }
+                    }
+                    const sc = round.apply(ref, rec.scale, rec.shift, p.rounding) + p.ofm_zero_point;
+                    const expected: i8 = @intCast(std.math.clamp(sc, -128, 127));
+                    try std.testing.expectEqual(expected, got[(y * p.ofm.width + x) * p.ofm.depth + o]);
+                }
+            }
+        }
+    }
+    // Depthwise 3x3 padded conv with depth=35 (16+16+3 tail)
+    {
+        const p = conv.Params{
+            .ifm = .{ .height = 5, .width = 5, .depth = 35 },
+            .ofm = .{ .height = 5, .width = 5, .depth = 35 },
+            .kernel_height = 3,
+            .kernel_width = 3,
+            .pad_top = 1,
+            .pad_left = 1,
+            .ifm_zero_point = -95,
+            .ofm_zero_point = 11,
+            .depthwise = true,
+        };
+        const ifm = try gpa.alloc(i8, p.ifm.len());
+        defer gpa.free(ifm);
+        for (ifm, 0..) |*v, i| {
+            v.* = @bitCast(@as(u8, @truncate(i *% 53 +% 9)));
+        }
+        const ohwi = try gpa.alloc(i16, @as(usize, p.ofm.depth) * 9);
+        defer gpa.free(ohwi);
+        for (ohwi, 0..) |*v, i| {
+            v.* = if (i % 5 == 0) 32767 else if (i % 9 == 0) -32768 else @as(i16, @intCast(@as(i32, @intCast(i % 257)) - 128));
+        }
+        var recs: [35 * 10]u8 = undefined;
+        for (0..35) |o| {
+            @memcpy(recs[o * 10 ..][0..10], &unitRecord());
+        }
+        const got = try gpa.alloc(i8, p.ofm.len());
+        defer gpa.free(got);
+        try conv.run(p, ifm, ohwi, &recs, got);
+
+        for (0..p.ofm.depth) |o| {
+            const rec = bias.at(&recs, o).?;
+            for (0..p.ofm.height) |y| {
+                for (0..p.ofm.width) |x| {
+                    var ref: i64 = rec.bias;
+                    for (0..3) |ky| {
+                        const iy = @as(i64, @intCast(y)) - 1 + @as(i64, @intCast(ky));
+                        if (iy < 0 or iy >= p.ifm.height) continue;
+                        for (0..3) |kx| {
+                            const ix = @as(i64, @intCast(x)) - 1 + @as(i64, @intCast(kx));
+                            if (ix < 0 or ix >= p.ifm.width) continue;
+                            const pix = (@as(usize, @intCast(iy)) * p.ifm.width + @as(usize, @intCast(ix))) * p.ifm.depth;
+                            ref += (@as(i64, ifm[pix + o]) - p.ifm_zero_point) * ohwi[o * 9 + ky * 3 + kx];
+                        }
+                    }
+                    const sc = round.apply(ref, rec.scale, rec.shift, p.rounding) + p.ofm_zero_point;
+                    const expected: i8 = @intCast(std.math.clamp(sc, -128, 127));
+                    try std.testing.expectEqual(expected, got[(y * p.ofm.width + x) * p.ofm.depth + o]);
+                }
+            }
+        }
+    }
 }
