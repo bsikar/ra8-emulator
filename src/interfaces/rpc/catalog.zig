@@ -70,7 +70,7 @@ pub fn isMcpExposed(comptime id: u16) bool {
 /// Derive a full comptime `RouteSpec` catalog from raw `{ id, handler }` route tables,
 /// asserting opcode uniqueness, exhaustive `policyFor`, and `mcp_hard_ceiling` compliance.
 pub fn buildCatalog(comptime raw_routes: anytype) CatalogTuple(@TypeOf(raw_routes), raw_routes) {
-    @setEvalBranchQuota(80_000);
+    @setEvalBranchQuota(200_000);
     comptime assertUniqueIds(raw_routes);
     var out: CatalogTuple(@TypeOf(raw_routes), raw_routes) = undefined;
     inline for (raw_routes, 0..) |entry, i| {
@@ -85,12 +85,12 @@ pub fn buildCatalog(comptime raw_routes: anytype) CatalogTuple(@TypeOf(raw_route
 
 /// Derive the wrapped `{ id, handler }` dispatch table consumed by `rpc.Server`.
 pub fn dispatchTable(comptime specs: anytype) DispatchTuple(@TypeOf(specs), specs) {
-    @setEvalBranchQuota(80_000);
+    @setEvalBranchQuota(200_000);
     return guard.wrapAll(rawPairs(specs));
 }
 
 fn rawPairs(comptime specs: anytype) RawPairsTuple(@TypeOf(specs), specs) {
-    @setEvalBranchQuota(40_000);
+    @setEvalBranchQuota(160_000);
     var out: RawPairsTuple(@TypeOf(specs), specs) = undefined;
     inline for (specs, 0..) |spec, i| {
         out[i] = .{ spec.id, spec.handler };
@@ -99,7 +99,7 @@ fn rawPairs(comptime specs: anytype) RawPairsTuple(@TypeOf(specs), specs) {
 }
 
 fn RawPairsTuple(comptime T: type, comptime specs: T) type {
-    @setEvalBranchQuota(40_000);
+    @setEvalBranchQuota(160_000);
     var fields: [specs.len]type = undefined;
     for (specs, 0..) |spec, i| {
         fields[i] = @TypeOf(.{ spec.id, spec.handler });
@@ -108,13 +108,13 @@ fn RawPairsTuple(comptime T: type, comptime specs: T) type {
 }
 
 fn DispatchTuple(comptime T: type, comptime specs: T) type {
-    @setEvalBranchQuota(80_000);
+    @setEvalBranchQuota(200_000);
     const raw = rawPairs(specs);
     return @TypeOf(guard.wrapAll(raw));
 }
 
 fn CatalogTuple(comptime T: type, comptime raw_routes: T) type {
-    @setEvalBranchQuota(40_000);
+    @setEvalBranchQuota(160_000);
     var fields: [raw_routes.len]type = undefined;
     for (raw_routes, 0..) |entry, i| {
         fields[i] = RouteSpec(@TypeOf(entry[1]));
@@ -123,7 +123,7 @@ fn CatalogTuple(comptime T: type, comptime raw_routes: T) type {
 }
 
 fn assertUniqueIds(comptime raw_routes: anytype) void {
-    @setEvalBranchQuota(80_000);
+    @setEvalBranchQuota(200_000);
     var ids: [raw_routes.len]u16 = undefined;
     for (raw_routes, 0..) |entry, i| {
         ids[i] = entry[0];

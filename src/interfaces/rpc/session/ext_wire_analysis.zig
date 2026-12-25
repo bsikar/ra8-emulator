@@ -1,5 +1,5 @@
 //! Wire codecs, `mcp_meta` descriptors, and packed intervention encoders for
-//! canonical RPC superpower routes `0x01D9..0x01DF` (RFC 0001 Â§4.2, RA8EMU-1506).
+//! canonical RPC superpower routes `0x01D9..0x01DF` (RFC 0001 section 4.2, RA8EMU-1506).
 const std = @import("std");
 
 const proto = @import("rpc.zig");
@@ -185,12 +185,17 @@ pub const SpeculateProbeReply = struct {
     virtual_ns_delta: u64,
     cfsr: u32,
     hfsr: u32,
-    parent_digest: [16]u8,
-    shadow_digest: [16]u8,
+    parent_digest: []const u8,
+    shadow_digest: []const u8,
     state_changed: u8,
     uart_delta: []const u8,
     display_png: []const u8,
-    pub const max_len = .{ .uart_delta = 16_384, .display_png = 262_144 };
+    pub const max_len = .{
+        .parent_digest = 16,
+        .shadow_digest = 16,
+        .uart_delta = 16_384,
+        .display_png = 262_144,
+    };
 };
 
 // 0x01DB: reverse_watch_bisect

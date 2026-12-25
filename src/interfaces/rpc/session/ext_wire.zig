@@ -1,5 +1,5 @@
 //! Wire codecs, `mcp_meta` descriptors, and typed view unpackers for canonical
-//! RPC superpower routes `0x01D0..0x01D8` (RFC 0001 Â§4.2, RA8EMU-1506).
+//! RPC superpower routes `0x01D0..0x01D8` (RFC 0001 section 4.2, RA8EMU-1506).
 const std = @import("std");
 
 const proto = @import("rpc.zig");
@@ -21,7 +21,7 @@ pub const RegistersBatchAsk = struct {
 pub const RegistersBatchReply = struct {
     core: proto.Core,
     state_epoch: u64,
-    r: [13]u32,
+    r_bytes: []const u8,
     sp: u32,
     lr: u32,
     pc: u32,
@@ -38,7 +38,7 @@ pub const RegistersBatchReply = struct {
     vpr: u32,
     has_fpu: u8,
     has_mve: u8,
-    s: [32]u32,
+    s_bytes: []const u8,
     cfsr: u32,
     hfsr: u32,
     dfsr: u32,
@@ -50,6 +50,17 @@ pub const RegistersBatchReply = struct {
     control_ns: u32,
     msp_ns: u32,
     psp_ns: u32,
+    pub const max_len = .{ .r_bytes = 52, .s_bytes = 128 };
+
+    pub fn gpr(self: RegistersBatchReply, idx: usize) u32 {
+        if (idx >= 13 or (idx + 1) * 4 > self.r_bytes.len) return 0;
+        return std.mem.readInt(u32, self.r_bytes[idx * 4 ..][0..4], .little);
+    }
+
+    pub fn fpuReg(self: RegistersBatchReply, idx: usize) u32 {
+        if (idx >= 32 or (idx + 1) * 4 > self.s_bytes.len) return 0;
+        return std.mem.readInt(u32, self.s_bytes[idx * 4 ..][0..4], .little);
+    }
 };
 
 // 0x01D1: list_points
@@ -236,9 +247,14 @@ pub const FaultReportReply = struct {
     bus_raised: u32,
     bus_escalated: u32,
     stacked_valid: u8,
-    stacked: [8]u32,
+    stacked_bytes: []const u8,
     summary: []const u8,
-    pub const max_len = .{ .summary = 4096 };
+    pub const max_len = .{ .stacked_bytes = 32, .summary = 4096 };
+
+    pub fn stackedWord(self: FaultReportReply, idx: usize) u32 {
+        if (idx >= 8 or (idx + 1) * 4 > self.stacked_bytes.len) return 0;
+        return std.mem.readInt(u32, self.stacked_bytes[idx * 4 ..][0..4], .little);
+    }
 };
 
 // 0x01D6: symbols_query

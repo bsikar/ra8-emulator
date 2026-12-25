@@ -39,6 +39,12 @@ fn emuReadOrControlPolicy(comptime id: u16) ?RoutePolicy {
         0x01a0,
         0x01a1,
         0x01a3,
+        0x01d0,
+        0x01d1,
+        0x01d6,
+        0x01d7,
+        0x01d8,
+        0x01dc,
         => .{ .required = .{ .emu_read_core = true }, .allowed_on_shadow = true, .audit_level = .none },
         0x0122,
         0x012e,
@@ -49,8 +55,14 @@ fn emuReadOrControlPolicy(comptime id: u16) ?RoutePolicy {
         0x013c,
         0x01a9,
         0x01ab,
+        0x01d3,
+        0x01d4,
+        0x01d5,
+        0x01d9,
+        0x01db,
+        0x01dd,
         => .{ .required = .{ .emu_read_analysis = true }, .allowed_on_shadow = true, .audit_level = .none },
-        0x01ad, 0x01ae => .{
+        0x01ad, 0x01ae, 0x01d2 => .{
             .required = .{ .emu_read_media = true },
             .allowed_on_shadow = true,
             .audit_level = .none,
@@ -65,6 +77,7 @@ fn emuReadOrControlPolicy(comptime id: u16) ?RoutePolicy {
             .needs_live_lease = true,
             .allowed_on_shadow = true,
         },
+        0x01da, 0x01df => .{ .required = .{ .emu_speculative_fork = true }, .allowed_on_shadow = true, .audit_level = .none },
         0x012c, 0x012d, 0x0131, 0x0132, 0x0133, 0x0134, 0x013a, 0x01a2, 0x01a8 => .{
             .required = .{ .emu_time_travel = true },
             .needs_live_lease = true,
@@ -88,7 +101,7 @@ fn emuMutateOrHostPolicy(comptime id: u16) ?RoutePolicy {
             .allowed_on_shadow = true,
             .audit_level = .full,
         },
-        0x0100, 0x0124, 0x0125, 0x0126, 0x013f, 0x01a4, 0x01a5 => .{
+        0x0100, 0x0124, 0x0125, 0x0126, 0x013f, 0x01a4, 0x01a5, 0x01de => .{
             .required = .{ .emu_lifecycle = true },
             .needs_live_lease = true,
             .audit_level = .full,
@@ -162,6 +175,19 @@ pub fn isReadOnlyMethod(id: u16) bool {
         0x01ab,
         0x01ad,
         0x01ae,
+        0x01d0,
+        0x01d1,
+        0x01d2,
+        0x01d3,
+        0x01d4,
+        0x01d5,
+        0x01d6,
+        0x01d7,
+        0x01d8,
+        0x01d9,
+        0x01db,
+        0x01dc,
+        0x01dd,
         => true,
         else => false,
     };
@@ -170,7 +196,7 @@ pub fn isReadOnlyMethod(id: u16) bool {
 /// Wrap every `{ method_id, handler }` pair in `raw_routes` with exhaustive capability,
 /// epoch, quota, Human-Always-Wins lease, and hash-chained audit enforcement.
 pub fn wrapAll(comptime raw_routes: anytype) WrappedTuple(@TypeOf(raw_routes), raw_routes) {
-    @setEvalBranchQuota(40_000);
+    @setEvalBranchQuota(160_000);
     var out: WrappedTuple(@TypeOf(raw_routes), raw_routes) = undefined;
     inline for (raw_routes, 0..) |entry, i| {
         const id: u16 = entry[0];
@@ -360,7 +386,7 @@ fn nowNs(context: *const handlers.Context) u64 {
 }
 
 fn WrappedTuple(comptime T: type, comptime raw_routes: T) type {
-    @setEvalBranchQuota(40_000);
+    @setEvalBranchQuota(160_000);
     var fields: [raw_routes.len]type = undefined;
     for (raw_routes, 0..) |entry, i| {
         const id: u16 = entry[0];
