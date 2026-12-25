@@ -27,7 +27,7 @@ pub fn seedVtor(memory: bus.Bus, init_vtor: u32) bus.Error!void {
         error.Unmapped => return,
         else => return err,
     };
-    try memory.writeWord(memmap.scb.vtor, init_vtor);
+    try memory.registers().writeWord(memmap.scb.vtor, init_vtor);
 }
 
 fn bank(memory: bus.Bus, offset: u32, irq_lines: u16, reset_vtor: u32) bus.Error!void {
@@ -142,3 +142,65 @@ test "SCS reset bypasses firmware NVIC commands on a board bus" {
         }
     }
 }
+
+test "reset_scs clearFor seeds Secure VTOR, zeroes NS VTOR, and clears SysTick and SHPR" {
+    var ram = fixture.Ram{};
+    ram.putWord(test_memmap.scb.vtor, 0xDEAD_BEEF);
+    ram.putWord(test_memmap.scb.vtor + 0x20000, 0xCAFE_BABE);
+    ram.putWord(test_memmap.scb.shpr1, 0x1122_3344);
+    ram.putWord(test_memmap.scb.shpr2, 0x5566_7788);
+    ram.putWord(test_memmap.scb.shpr3, 0x99AA_BBCC);
+    ram.putWord(test_memmap.syst.csr, 7);
+    ram.putWord(test_memmap.syst.rvr, 1000);
+    ram.putWord(test_memmap.syst.cvr, 500);
+
+    try reset.clearFor(ram.view(), 32, 0x1000_0000);
+    try std.testing.expectEqual(@as(u32, 0x1000_0000), ram.word(test_memmap.scb.vtor));
+    try std.testing.expectEqual(@as(u32, 0), ram.word(test_memmap.scb.vtor + 0x20000));
+    try std.testing.expectEqual(@as(u32, 0), ram.word(test_memmap.scb.shpr1));
+    try std.testing.expectEqual(@as(u32, 0), ram.word(test_memmap.scb.shpr2));
+    try std.testing.expectEqual(@as(u32, 0), ram.word(test_memmap.scb.shpr3));
+    try std.testing.expectEqual(@as(u32, 0), ram.word(test_memmap.syst.csr));
+    try std.testing.expectEqual(@as(u32, 0), ram.word(test_memmap.syst.rvr));
+    try std.testing.expectEqual(@as(u32, 0), ram.word(test_memmap.syst.cvr));
+}
+
+test "reset_scs clearFor handles zero irq_lines and caps oversized irq_lines safely" {
+    var ram = fixture.Ram{};
+    ram.putWord(test_memmap.scb.icsr, 0xFFFF_FFFF);
+    try reset.clearFor(ram.view(), 0, 0x0800_0000);
+    try std.testing.expectEqual(@as(u32, 0), ram.word(test_memmap.scb.icsr));
+    try std.testing.expectEqual(@as(u32, 0x0800_0000), ram.word(test_memmap.scb.vtor));
+
+    ram.putWord(test_memmap.nvic.ipr + 119 * 4, 0xAAAA_AAAA);
+    try reset.clearFor(ram.view(), 1000, null);
+    try std.testing.expectEqual(@as(u32, 0), ram.word(test_memmap.nvic.ipr + 119 * 4));
+    try std.testing.expectEqual(@as(u32, 0), ram.word(test_memmap.scb.vtor));
+}
+
+test "reset_scs clear and seedVtor silently skip unmapped SCS bus" {
+    var empty: UnmappedBus = .{};
+    try reset.clear(empty.view());
+    try reset.clearFor(empty.view(), 96, 0x1000_0000);
+    try reset.seedVtor(empty.view(), 0x1000_0000);
+}
+
+test "reset_scs seedVtor writes VTOR on mapped SCS through registers view" {
+    var ram = fixture.Ram{};
+    try reset.seedVtor(ram.view(), 0x3401_0000);
+    try std.testing.expectEqual(@as(u32, 0x3401_0000), ram.word(test_memmap.scb.vtor));
+}
+
+const UnmappedBus = struct {
+    fn view(self: *UnmappedBus) bus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+    }
+
+    fn read(_: *anyopaque, _: u32, _: []u8) bus.Error!void {
+        return bus.Error.Unmapped;
+    }
+
+    fn write(_: *anyopaque, _: u32, _: []const u8) bus.Error!void {
+        return bus.Error.Unmapped;
+    }
+};
