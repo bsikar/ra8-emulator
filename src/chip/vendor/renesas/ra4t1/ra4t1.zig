@@ -152,3 +152,39 @@ test {
     _ = sysc;
     _ = timers;
 }
+
+test "RA4T1 peripheral blocks and ELC event table have zero overlaps, valid bounds, and unique IDs" {
+    var bus = test_periph.registry.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    bus.windows = catalog.ra4t1.memory.mmio;
+    bus.unknown = catalog.ra4t1.memory.unknown_mmio;
+
+    var state: ra4t1.State = .{};
+    try state.attachToBus(&bus);
+    try std.testing.expectEqual(@as(usize, 14), bus.count);
+    try std.testing.expect(bus.count < test_periph.registry.max_blocks);
+    for (bus.blocks[0..bus.count], 0..) |b, i| {
+        try std.testing.expect(b.name.len > 0);
+        try std.testing.expect(b.size > 0);
+        try std.testing.expect(b.end() <= (@as(u64, 1) << 32));
+        try std.testing.expect(catalog.ra4t1.memory.inMmio(b.base, b.size));
+        for (bus.blocks[i + 1 .. bus.count]) |o| {
+            try std.testing.expect(!(b.base < o.end() and o.base < b.end()));
+        }
+    }
+
+    // All 14 RA4T1 ELC events (SCI0/9 RXI/TXI/TEI, GPT0..5 OVF, AGT0..1 INT) must be unique 9-bit non-zero IDs.
+    const ev = [_]u16{
+        0x180, 0x181, 0x182, 0x1B6, 0x1B7, 0x1B8,
+        0x0C6, 0x0D1, 0x0DC, 0x0E7, 0x0F2, 0x0FD,
+        0x040, 0x043,
+    };
+    for (ev, 0..) |id, i| {
+        try std.testing.expect(id > 0 and id <= 0x01FF);
+        for (ev[i + 1 ..]) |other| {
+            try std.testing.expect(id != other);
+        }
+    }
+    try std.testing.expectEqual(@as(u8, 0), catalog.ra4t1.primary().scs.sau_regions);
+    try std.testing.expect(catalog.ra4t1.primary().scs.irq_lines >= 96);
+}

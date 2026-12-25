@@ -145,13 +145,13 @@ pub fn one(board: *Board, device: catalog.Device, at: endpoint.Endpoint) !void {
     switch (device) {
         .i2c => try board.wire.plug(device, at),
         .spi => |part| {
-            if (at != .spi) return catalog.Error.WrongEndpoint;
+            if (at != .spi or at.spi.channel >= board.spi.channels.len) return catalog.Error.WrongEndpoint;
             const unit = &board.spi.channels[at.spi.channel];
             if (unit.device != null) return Error.ChannelTaken;
             board.spi.attachDevice(at.spi.channel, part);
         },
         .uart => |part| {
-            if (at != .uart) return catalog.Error.WrongEndpoint;
+            if (at != .uart or at.uart.channel >= board.serial.channels.len) return catalog.Error.WrongEndpoint;
             const unit = &board.serial.channels[at.uart.channel];
             if (unit.device != null) return Error.ChannelTaken;
             part.connect(&board.pins);
@@ -298,4 +298,14 @@ test "a fault on an empty endpoint has nothing fitted to wrap" {
     var wanted = ask.target;
     wanted.fault = ask.mode;
     try std.testing.expectError(Error.NothingFitted, fitted(&board, arena.allocator(), wanted));
+}
+
+test "plug.one refuses out-of-range UART channel instead of panicking" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    const made, _ = try testMake(arena.allocator(), "modem@uart:sci4");
+    const bad_at: endpoint.Endpoint = .{ .uart = .{ .channel = 10 } };
+    try std.testing.expectError(catalog.Error.WrongEndpoint, one(&board, made.device, bad_at));
 }

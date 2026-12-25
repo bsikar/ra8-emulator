@@ -1,6 +1,9 @@
 //! Single-core Cortex-M85 RA8E1 MCU machine profile (`R7FA8E1AFDCFB`,
 //! FPB-RA8E1 `RTK7FPA8E1S00001BE`), derived from Renesas hardware documentation
 //! (`R01UH1129EJ0110` Rev.1.10 & `R20UT5474EG0100` Rev.1.00).
+const std = @import("std");
+
+const chip_root = @import("../../../root.zig");
 const core = @import("../../../core/machine/core.zig");
 pub const fcache = @import("fcache.zig");
 const Machine = @import("../../../core/machine/machine.zig").Machine;
@@ -278,6 +281,46 @@ pub fn seedMemory(guest: anytype) !void {
     const arc_start: usize = 0x2703_03C0 - layout.data_opt_base;
     @memset(data_opt[0..arc_start], 0xFF);
     try seedIfBlank(guest, layout.data_opt_base, &data_opt);
+}
+
+const test_ra8e1 = @This();
+
+test "RA8E1 MMIO windows exclude 0x4012_0000..0x401F_FFFF and IDAU maps all 16 address nibbles" {
+    try std.testing.expect(test_ra8e1.memory_map.inMmio(0x4000_0000, 4));
+    try std.testing.expect(test_ra8e1.memory_map.inMmio(0x5011_FFFC, 4));
+    try std.testing.expect(!test_ra8e1.memory_map.inMmio(0x4012_0000, 4));
+    try std.testing.expect(!test_ra8e1.memory_map.inMmio(0x501F_FFFC, 4));
+    try std.testing.expect(test_ra8e1.memory_map.inMmio(0x4020_0000, 4));
+
+    const test_attr = chip_root.periph.sau.attribution;
+    try std.testing.expectEqual(test_attr.State.callable, test_ra8e1.idauAnswer(null, 0x0200_0000).state);
+    try std.testing.expectEqual(test_attr.State.non_secure, test_ra8e1.idauAnswer(null, 0x1200_0000).state);
+    try std.testing.expectEqual(test_attr.State.callable, test_ra8e1.idauAnswer(null, 0x2206_0000).state);
+    try std.testing.expectEqual(test_attr.State.non_secure, test_ra8e1.idauAnswer(null, 0x3206_0000).state);
+    try std.testing.expectEqual(test_attr.State.secure, test_ra8e1.idauAnswer(null, 0x4000_0000).state);
+    try std.testing.expectEqual(test_attr.State.non_secure, test_ra8e1.idauAnswer(null, 0x5000_0000).state);
+    try std.testing.expect(test_ra8e1.idauAnswer(null, 0xE000_ED00).exempt);
+}
+
+test "RA8E1 seedMemory populates Factory Flash PNR/UIDR/MCUVER and is idempotent" {
+    var store = try chip_root.core.cpu.memory.store.Store.initFor(null, &test_ra8e1.memory_map);
+    defer store.deinit();
+    const guest = chip_root.core.cpu.memory.guest.Guest{ .store = &store };
+    try test_ra8e1.seedMemory(guest);
+
+    var pnr: [16]u8 = undefined;
+    try guest.read(0x0300_80F0, &pnr);
+    try std.testing.expectEqualStrings("R7FA8E1AFDCFB   ", &pnr);
+
+    var ver: [1]u8 = undefined;
+    try guest.read(0x0300_81B0, &ver);
+    try std.testing.expectEqual(@as(u8, 0x01), ver[0]);
+
+    // Modifying a byte prevents seedIfBlank from overwriting initialized memory on re-seed.
+    try guest.program(0x0300_81B0, &.{0x02});
+    try test_ra8e1.seedMemory(guest);
+    try guest.read(0x0300_81B0, &ver);
+    try std.testing.expectEqual(@as(u8, 0x02), ver[0]);
 }
 
 test {

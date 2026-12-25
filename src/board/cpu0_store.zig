@@ -23,6 +23,7 @@ pub const Cpu0 = struct {
     /// Put CPU0 on a store of its own: the board's blocks, its windows, then
     /// the image. Returns the bytes the image wrote, for the opening line.
     pub fn attachStore(self: *Cpu0, board: *Board, image: elf.Image) !u32 {
+        errdefer self.close();
         const mem_desc = board.desc().memory;
         self.store = try Store.initFor(null, mem_desc);
         if (mem_desc.has_external) {
@@ -124,4 +125,16 @@ test "a single-core zig run loads CPU0 into its own store" {
     // left for an image page outside memmap.
     _ = try memory.readWord(0x02E1_79F0);
     try memory.map(0x02C9_F000, 0x1000);
+}
+
+test "attachStore rolls back store allocation cleanly when external config is invalid" {
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    board.external_memory.window_cycles = 0;
+    var file = testImage();
+    var cpu0: Cpu0 = .{};
+    defer cpu0.close();
+    try std.testing.expectError(error.BadWindow, cpu0.attachStore(&board, try elf.Image.init(&file)));
+    try std.testing.expect(cpu0.store == null);
+    try std.testing.expect(cpu0.external == null);
 }
