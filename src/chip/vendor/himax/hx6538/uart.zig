@@ -149,7 +149,7 @@ pub const Uart = struct {
             return;
         }
         const ch: u8 = @truncate(value);
-        self.tx_count += 1;
+        self.tx_count +|= 1;
         self.tx_irq_latched = true;
         if (self.mcr & bits.mcr_loop != 0) {
             self.pushRx(ch);
@@ -219,19 +219,22 @@ fn indexFor(address: u32) ?usize {
     return null;
 }
 
-fn readThunk(context: *anyopaque, address: u32, _: u3) u32 {
+fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
+    if (width == 0) return 0;
     const ch: *Uart = @ptrCast(@alignCast(context));
     const idx = indexFor(address) orelse return 0;
     return ch.read(address - bases[idx]);
 }
 
-fn peekThunk(context: *anyopaque, address: u32, _: u3) u32 {
+fn peekThunk(context: *anyopaque, address: u32, width: u3) u32 {
+    if (width == 0) return 0;
     const ch: *const Uart = @ptrCast(@alignCast(context));
     const idx = indexFor(address) orelse return 0;
     return ch.peek(address - bases[idx]);
 }
 
-fn writeThunk(context: *anyopaque, address: u32, _: u3, value: u32) void {
+fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
+    if (width == 0) return;
     const ch: *Uart = @ptrCast(@alignCast(context));
     const idx = indexFor(address) orelse return;
     ch.write(address - bases[idx], value);
@@ -279,4 +282,132 @@ test "SRR RFR resets RX FIFO independently without resetting UART control regist
     ch.write(0x88, 0x02); // SRR.RFR only
     try std.testing.expectEqual(@as(usize, 0), ch.rx_len);
     try std.testing.expectEqual(@as(u32, 0x03), ch.lcr);
+}
+
+test "hx6538 uart block maps all three bases, guards width zero, and keeps peek non-destructive" {
+    var bank: uart.Bank = .{};
+    for (uart.bases, 0..) |base, idx| {
+        const blk = bank.channels[idx].block(idx);
+        try std.testing.expectEqual(base, blk.base);
+        blk.writeFn(blk.context, base + uart.regs.scr, 4, 0x50 + @as(u32, @intCast(idx)));
+        try std.testing.expectEqual(@as(u32, 0x50 + @as(u32, @intCast(idx))), blk.readFn(blk.context, base + uart.regs.scr, 4));
+    }
+
+    const ch = &bank.channels[0];
+    const blk = ch.block(0);
+    const base = uart.bases[0];
+    const peek = blk.peekFn orelse return error.MissingPeekFn;
+    ch.pushRx('Z');
+
+    // Width-0 read/peek/write must not pop RX FIFO or increment tx_count.
+    try std.testing.expectEqual(@as(u32, 0), blk.readFn(blk.context, base, 0));
+    try std.testing.expectEqual(@as(u32, 0), peek(blk.context, base, 0));
+    blk.writeFn(blk.context, base, 0, 'X');
+    try std.testing.expectEqual(@as(usize, 1), ch.rx_len);
+    try std.testing.expectEqual(@as(u64, 0), ch.tx_count);
+
+    // Peek does not pop RX; read pops RX; out-of-window address is ignored.
+    try std.testing.expectEqual(@as(u32, 'Z'), peek(blk.context, base, 4));
+    try std.testing.expectEqual(@as(usize, 1), ch.rx_len);
+    try std.testing.expectEqual(@as(u32, 'Z'), blk.readFn(blk.context, base, 4));
+    try std.testing.expectEqual(@as(usize, 0), ch.rx_len);
+    try std.testing.expectEqual(@as(u32, 0), blk.readFn(blk.context, 0x1000_0000, 4));
+    blk.writeFn(blk.context, 0x1000_0000, 4, 'Q');
+    try std.testing.expectEqual(@as(u64, 0), ch.tx_count);
+}
+
+test "hx6538 uart pushRx wraps ring buffer, drops at capacity, and FCR manages FIFO and resets" {
+    var ch: uart.Uart = .{};
+    // Advance head partway to exercise ring wraparound.
+    for (0..20) |i| {
+        ch.pushRx(@intCast(i));
+    }
+    for (0..20) |i| {
+        try std.testing.expectEqual(@as(u32, @intCast(i)), ch.read(0x00));
+    }
+    try std.testing.expectEqual(@as(u32, 0), ch.read(0x00));
+
+    // Fill all 64 slots + attempt overflow push (must be dropped).
+    for (0..64) |i| {
+        ch.pushRx(@intCast(100 + i));
+    }
+    ch.pushRx(0xEE);
+    try std.testing.expectEqual(@as(usize, 64), ch.rx_len);
+    try std.testing.expect((ch.peek(uart.regs.lsr) & uart.bits.lsr_dr) != 0);
+    try std.testing.expect((ch.peek(0x7C) & 0x08) != 0);
+    try std.testing.expectEqual(@as(u32, 100), ch.read(0x00));
+
+    // FCR FIFO enable sets IIR[7:6] = 0xC0; FCR bit 1 clears RX FIFO; bit 2 re-arms TX IRQ if ETBEI set.
+    ch.write(0x04, 0x02); // IER.ETBEI
+    _ = ch.read(0x08); // clear tx_irq_latched
+    try std.testing.expect(!ch.irqAsserted());
+    ch.write(0x08, 0x07); // FIFO enable + RX reset + TX reset
+    try std.testing.expectEqual(@as(usize, 0), ch.rx_len);
+    try std.testing.expectEqual(@as(u32, 0xC2), ch.peek(0x08));
+    try std.testing.expect(ch.irqAsserted());
+}
+
+test "hx6538 uart IER ETBEI and IIR enforce RX-over-TX priority and clear latched TX IRQ on read only" {
+    var ch: uart.Uart = .{};
+    // Idle IIR = 0x01; enabling ETBEI latches TX IRQ (0x02).
+    try std.testing.expectEqual(@as(u32, 0x01), ch.peek(0x08));
+    ch.write(0x04, 0x03); // ERBFI | ETBEI
+    try std.testing.expect(ch.irqAsserted());
+    try std.testing.expectEqual(@as(u32, 0x02), ch.peek(0x08));
+
+    // With RX data present, RX (0x04) takes priority over TX (0x02) and reading IIR does not clear TX latch.
+    ch.pushRx('R');
+    try std.testing.expectEqual(@as(u32, 0x04), ch.read(0x08));
+    try std.testing.expect(ch.tx_irq_latched);
+    try std.testing.expectEqual(@as(u32, 'R'), ch.read(0x00));
+
+    // Peek preserves TX latch; reading IIR clears it.
+    try std.testing.expectEqual(@as(u32, 0x02), ch.peek(0x08));
+    try std.testing.expect(ch.tx_irq_latched);
+    try std.testing.expectEqual(@as(u32, 0x02), ch.read(0x08));
+    try std.testing.expect(!ch.tx_irq_latched);
+    try std.testing.expectEqual(@as(u32, 0x01), ch.read(0x08));
+
+    // Disabling ETBEI clears TX latch even after a transmit.
+    ch.write(0x00, 'T');
+    try std.testing.expect(ch.tx_irq_latched);
+    ch.write(0x04, 0x00);
+    try std.testing.expect(!ch.tx_irq_latched);
+}
+
+test "hx6538 uart SRR resets preserve console and tx_count, exposes DLAB/DLF/SCR/MSR/UCV, and saturates tx_count" {
+    var line: test_sci_line.Line = .{};
+    var ch: uart.Uart = .{ .console = &line };
+
+    // DLAB exposes DLL/DLH; DLF/SCR/MSR/UCV and unmapped offsets work as specified.
+    ch.write(0x0C, 0x83);
+    ch.write(0x00, 0x12);
+    ch.write(0x04, 0x34);
+    try std.testing.expectEqual(@as(u32, 0x12), ch.peek(0x00));
+    try std.testing.expectEqual(@as(u32, 0x34), ch.read(0x04));
+    ch.write(0x0C, 0x03);
+    ch.write(0xC0, 0x09);
+    ch.write(uart.regs.scr, 0x15A);
+    try std.testing.expectEqual(@as(u32, 0x09), ch.read(0xC0));
+    try std.testing.expectEqual(@as(u32, 0x5A), ch.read(uart.regs.scr));
+    try std.testing.expectEqual(@as(u32, 0xB0), ch.read(uart.regs.msr));
+    try std.testing.expectEqual(@as(u32, 0x3430_332A), ch.read(0xFC));
+    try std.testing.expectEqual(@as(u32, 0), ch.read(0x40));
+
+    // SRR.XFR re-arms TX latch when ETBEI is set.
+    ch.write(0x04, 0x02);
+    _ = ch.read(0x08);
+    ch.write(0x88, 0x04);
+    try std.testing.expect(ch.tx_irq_latched);
+
+    // tx_count saturates at maxInt(u64) and survives SRR.UR reset alongside console pointer.
+    ch.tx_count = std.math.maxInt(u64);
+    ch.write(0x00, 'A');
+    try std.testing.expectEqual(std.math.maxInt(u64), ch.tx_count);
+    ch.write(0x88, 0x01); // SRR.UR full reset
+    try std.testing.expectEqual(std.math.maxInt(u64), ch.tx_count);
+    try std.testing.expect(ch.console == &line);
+    try std.testing.expectEqual(@as(u32, 0), ch.lcr);
+    try std.testing.expectEqual(@as(u32, 0), ch.ier);
+    try std.testing.expectEqual(@as(u32, 0), ch.scr);
 }

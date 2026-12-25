@@ -84,3 +84,134 @@ test "saturation picks the nearest end of each range" {
     try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), to_int.saturate(0, true));
     try std.testing.expectEqual(@as(u32, 0), to_int.saturate(1, true));
 }
+
+test "to_int handles NaN, infinities, signed zeros, and FZ/FZ16 denormal flushing" {
+    // qNaN and sNaN -> 0 + IOC.
+    var f: Fpscr = .{};
+    try std.testing.expectEqual(@as(u32, 0), to_int.toFixed(format.single, 0x7FC0_0000, 0, false, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.ioc);
+    try std.testing.expectEqual(@as(u1, 0), f.ixc);
+
+    f = .{};
+    try std.testing.expectEqual(@as(u32, 0), to_int.toFixed(format.single, 0x7F80_0001, 0, true, .zero, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.ioc);
+
+    // +Inf and -Inf saturate with IOC.
+    f = .{};
+    try std.testing.expectEqual(@as(u32, 0x7FFF_FFFF), to_int.toFixed(format.single, format.single.infinity(0), 0, false, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.ioc);
+
+    f = .{};
+    try std.testing.expectEqual(@as(u32, 0x8000_0000), to_int.toFixed(format.single, format.single.infinity(1), 0, false, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.ioc);
+
+    f = .{};
+    try std.testing.expectEqual(@as(u32, 0), to_int.toFixed(format.single, format.single.infinity(1), 0, true, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.ioc);
+
+    // +0 and -0 return 0 with no flags.
+    f = .{};
+    try std.testing.expectEqual(@as(u32, 0), to_int.toFixed(format.single, format.single.zero(0), 0, false, .nearest, &f));
+    try std.testing.expectEqual(@as(u32, 0), to_int.toFixed(format.single, format.single.zero(1), 0, true, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 0), f.ioc);
+    try std.testing.expectEqual(@as(u1, 0), f.ixc);
+
+    // FZ flushes single denormal to 0 with IDC and without IXC.
+    f = .{ .fz = 1 };
+    try std.testing.expectEqual(@as(u32, 0), to_int.toFixed(format.single, 0x0000_0001, 0, false, .plus_inf, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.idc);
+    try std.testing.expectEqual(@as(u1, 0), f.ixc);
+}
+
+test "to_int toFixed and toFixedBy apply all five rounding modes and set IXC only when rounded" {
+    const pos_2_5: u32 = @bitCast(@as(f32, 2.5));
+    const neg_2_5: u32 = @bitCast(@as(f32, -2.5));
+    const exact_42: u32 = @bitCast(@as(f32, 42.0));
+
+    // Exact conversion leaves IXC clear.
+    var f: Fpscr = .{};
+    try std.testing.expectEqual(@as(u32, 42), to_int.toFixed(format.single, exact_42, 0, false, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 0), f.ixc);
+
+    // 2.5: nearest(RN)=2, ties_away(RNA)=3, plus_inf=3, minus_inf=2, zero=2; all raise IXC.
+    f = .{};
+    try std.testing.expectEqual(@as(u32, 2), to_int.toFixed(format.single, pos_2_5, 0, false, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.ixc);
+
+    f = .{};
+    try std.testing.expectEqual(@as(u32, 3), to_int.toFixedBy(format.single, pos_2_5, 0, false, .ties_away, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.ixc);
+
+    f = .{};
+    try std.testing.expectEqual(@as(u32, 3), to_int.toFixed(format.single, pos_2_5, 0, false, .plus_inf, &f));
+    try std.testing.expectEqual(@as(u32, 2), to_int.toFixed(format.single, pos_2_5, 0, false, .minus_inf, &f));
+    try std.testing.expectEqual(@as(u32, 2), to_int.toFixed(format.single, pos_2_5, 0, false, .zero, &f));
+
+    // -2.5: nearest=-2, ties_away=-3, plus_inf=-2, minus_inf=-3, zero=-2.
+    f = .{};
+    try std.testing.expectEqual(@as(u32, @bitCast(@as(i32, -2))), to_int.toFixed(format.single, neg_2_5, 0, false, .nearest, &f));
+    try std.testing.expectEqual(@as(u32, @bitCast(@as(i32, -3))), to_int.toFixedBy(format.single, neg_2_5, 0, false, .ties_away, &f));
+    try std.testing.expectEqual(@as(u32, @bitCast(@as(i32, -2))), to_int.toFixed(format.single, neg_2_5, 0, false, .plus_inf, &f));
+    try std.testing.expectEqual(@as(u32, @bitCast(@as(i32, -3))), to_int.toFixed(format.single, neg_2_5, 0, false, .minus_inf, &f));
+    try std.testing.expectEqual(@as(u32, @bitCast(@as(i32, -2))), to_int.toFixed(format.single, neg_2_5, 0, false, .zero, &f));
+}
+
+test "to_int saturates signed and unsigned overflows with IOC and distinguishes negative zero-rounded from overflow" {
+    // -0.5 toward zero to unsigned rounds to 0 (in range -> IXC, no IOC).
+    var f: Fpscr = .{};
+    const neg_half: u32 = @bitCast(@as(f32, -0.5));
+    try std.testing.expectEqual(@as(u32, 0), to_int.toFixed(format.single, neg_half, 0, true, .zero, &f));
+    try std.testing.expectEqual(@as(u1, 0), f.ioc);
+    try std.testing.expectEqual(@as(u1, 1), f.ixc);
+
+    // -0.6 nearest to unsigned rounds to -1 (out of range -> IOC, no IXC).
+    f = .{};
+    const neg_06: u32 = @bitCast(@as(f32, -0.6));
+    try std.testing.expectEqual(@as(u32, 0), to_int.toFixed(format.single, neg_06, 0, true, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.ioc);
+    try std.testing.expectEqual(@as(u1, 0), f.ixc);
+
+    // Signed boundary: -2^31 is exact; +2^31 overflows to 0x7FFF_FFFF with IOC.
+    f = .{};
+    const neg_2p31: u32 = @bitCast(@as(f32, -2147483648.0));
+    try std.testing.expectEqual(@as(u32, 0x8000_0000), to_int.toFixed(format.single, neg_2p31, 0, false, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 0), f.ioc);
+
+    f = .{};
+    const pos_2p31: u32 = @bitCast(@as(f32, 2147483648.0));
+    try std.testing.expectEqual(@as(u32, 0x7FFF_FFFF), to_int.toFixed(format.single, pos_2p31, 0, false, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.ioc);
+
+    // Huge exponent (len + shift > 64) triggers fast-path saturation with IOC.
+    f = .{};
+    const huge: u64 = @bitCast(@as(f64, 1.0e30));
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), to_int.toFixed(format.double, huge, 0, true, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.ioc);
+    try std.testing.expectEqual(@as(u1, 0), f.ixc);
+}
+
+test "to_int scales fixed-point fbits across half, single, and double precision formats" {
+    // Half precision 1.5 (0x3E00) with fbits=4 -> 24 exact.
+    var f: Fpscr = .{};
+    try std.testing.expectEqual(@as(u32, 24), to_int.toFixed(format.half, 0x3E00, 4, true, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 0), f.ixc);
+    try std.testing.expectEqual(@as(u1, 0), f.ioc);
+
+    // Single precision -0.25 with fbits=8 -> -64 exact.
+    f = .{};
+    const neg_quarter: u32 = @bitCast(@as(f32, -0.25));
+    try std.testing.expectEqual(@as(u32, @bitCast(@as(i32, -64))), to_int.toFixed(format.single, neg_quarter, 8, false, .zero, &f));
+    try std.testing.expectEqual(@as(u1, 0), f.ixc);
+
+    // Double precision 4294967295.0 (max u32) exact unsigned; 4294967296.0 saturates.
+    f = .{};
+    const max_u32_d: u64 = @bitCast(@as(f64, 4294967295.0));
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), to_int.toFixed(format.double, max_u32_d, 0, true, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 0), f.ioc);
+    try std.testing.expectEqual(@as(u1, 0), f.ixc);
+
+    f = .{};
+    const over_u32_d: u64 = @bitCast(@as(f64, 4294967296.0));
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), to_int.toFixed(format.double, over_u32_d, 0, true, .nearest, &f));
+    try std.testing.expectEqual(@as(u1, 1), f.ioc);
+}
