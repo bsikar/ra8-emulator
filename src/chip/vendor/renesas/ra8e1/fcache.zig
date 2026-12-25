@@ -52,8 +52,8 @@ pub const Fcache = struct {
     }
 
     pub fn read(self: *const Fcache, address: u32, width: u3) u32 {
-        const base = address -% win_base;
-        if (base >= win_span) return 0;
+        if (width == 0 or address < win_base or address - win_base >= win_span) return 0;
+        const base = address - win_base;
         var answer: u32 = 0;
         var lane: u32 = 0;
         while (lane < bytelanes.span(width)) : (lane += 1) {
@@ -63,11 +63,11 @@ pub const Fcache = struct {
     }
 
     pub fn write(self: *Fcache, address: u32, width: u3, value: u32) void {
-        const base = address -% win_base;
-        if (base >= win_span) return;
+        if (width == 0 or address < win_base or address - win_base >= win_span) return;
+        const base = address - win_base;
         const end = base + bytelanes.span(width);
         if (base < off.fsar + 2 and end > off.fsar and !self.sarUnlocked()) {
-            self.dropped_locked +%= 1;
+            self.dropped_locked +|= 1;
             return;
         }
         var wrote = false;
@@ -75,7 +75,7 @@ pub const Fcache = struct {
         while (lane < bytelanes.span(width)) : (lane += 1) {
             if (self.writeByte(base + lane, bytelanes.byteAt(value, lane))) wrote = true;
         }
-        if (wrote) self.stores +%= 1;
+        if (wrote) self.stores +|= 1;
     }
 
     pub fn block(self: *Fcache) periph.Block {
@@ -86,6 +86,7 @@ pub const Fcache = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 
@@ -108,7 +109,7 @@ pub const Fcache = struct {
         switch (offset) {
             off.fcachee => self.fcachee = byte & @as(u8, @truncate(mask.fcachee)),
             off.fcacheiv => if (byte & @as(u8, @truncate(mask.fcacheiv)) != 0) {
-                self.invalidations +%= 1;
+                self.invalidations +|= 1;
             },
             off.flwt => self.flwt = byte & mask.flwt,
             off.fsar => self.fsar = (self.fsar & 0xFF00) | (byte & 0x03),
@@ -120,7 +121,7 @@ pub const Fcache = struct {
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Fcache = @ptrCast(@alignCast(context));
+    const self: *const Fcache = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -190,4 +191,52 @@ test "overlapping wide write into FSAR cannot bypass PRCR.PRC4 lock and below-ba
     try std.testing.expectEqual(@as(u32, 1), unit.dropped_locked);
     try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base - 1, 4));
     unit.write(fcache.win_base - 1, 4, 0xFFFF_FFFF);
+}
+
+test "ra8e1 fcache guards width zero without corrupting registers, invalidating, or flipping quiet" {
+    const guard = test_prcr.Prcr.init();
+    var unit = fcache.Fcache.init(&guard);
+    try std.testing.expect(unit.quiet());
+
+    unit.write(fcache.win_base + fcache.off.fcachee, 0, 0xFFFF_FFFF);
+    unit.write(fcache.win_base + fcache.off.fcacheiv, 0, 0xFFFF_FFFF);
+    unit.write(fcache.win_base + fcache.off.flwt, 0, 0xFFFF_FFFF);
+    unit.write(fcache.win_base + fcache.off.fsar, 0, 0xFFFF_FFFF);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u16, 0), unit.fcachee);
+    try std.testing.expectEqual(@as(u8, 0), unit.flwt);
+    try std.testing.expectEqual(@as(u32, 0), unit.dropped_locked);
+
+    unit.write(fcache.win_base + fcache.off.flwt, 1, 0x05);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base + fcache.off.flwt, 0));
+}
+
+test "ra8e1 fcache block exposes peekFn and saturates stores, invalidations, and dropped_locked" {
+    const guard = test_prcr.Prcr.init();
+    var unit = fcache.Fcache.init(&guard);
+    const blk = unit.block();
+    const peek = blk.peekFn orelse return error.MissingPeek;
+
+    unit.stores = std.math.maxInt(u32);
+    unit.invalidations = std.math.maxInt(u32);
+    unit.dropped_locked = std.math.maxInt(u32);
+
+    blk.writeFn(blk.context, fcache.win_base + fcache.off.fcacheiv, 2, 1);
+    blk.writeFn(blk.context, fcache.win_base + fcache.off.fsar, 2, 0x0703);
+    blk.writeFn(blk.context, fcache.win_base + fcache.off.flwt, 1, 0x03);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.stores);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.invalidations);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.dropped_locked);
+    try std.testing.expectEqual(@as(u32, 0x03), peek(blk.context, fcache.win_base + fcache.off.flwt, 1));
+    try std.testing.expect(!unit.quiet());
+}
+
+test "ra8e1 fcache supports byte-wise FSAR high/low access and ignores unmapped offsets" {
+    var unit = fcache.Fcache.init(null);
+    unit.write(fcache.win_base + fcache.off.fsar, 1, 0xFF);
+    unit.write(fcache.win_base + fcache.off.fsar + 1, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, fcache.mask.fsar), unit.read(fcache.win_base + fcache.off.fsar, 2));
+    try std.testing.expectEqual(@as(u32, 0x07), unit.read(fcache.win_base + fcache.off.fsar + 1, 1));
+    unit.write(fcache.win_base + 0x10, 4, 0xDEAD_BEEF);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base + 0x10, 4));
 }

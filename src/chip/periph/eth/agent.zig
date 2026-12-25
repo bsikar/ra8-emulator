@@ -56,21 +56,23 @@ pub const Agent = struct {
         return self.writes == 0;
     }
 
-    pub fn read(self: *Agent, address: u32, width: u3) u32 {
-        const offset = address -% self.base;
+    pub fn read(self: *const Agent, address: u32, width: u3) u32 {
+        if (width == 0 or address < self.base) return 0;
+        const offset = address - self.base;
         const lane = offset & 0x3;
-        if (self.depthSlot(offset)) |slot| return lanes.part(slot.*, lane, width);
+        if (depthIndex(offset)) |idx| return lanes.part(self.depth[idx], lane, width);
         const at = errorSlot(offset) orelse return 0;
         if (at.kind != off.enable) return 0;
         return lanes.part(self.enabled[at.group], lane, width);
     }
 
     pub fn write(self: *Agent, address: u32, width: u3, value: u32) void {
-        const offset = address -% self.base;
+        if (width == 0 or address < self.base) return;
+        const offset = address - self.base;
         const lane = offset & 0x3;
-        if (self.depthSlot(offset)) |slot| {
-            slot.* = lanes.merge(slot.*, lane, width, value);
-            self.writes +%= 1;
+        if (depthIndex(offset)) |idx| {
+            self.depth[idx] = lanes.merge(self.depth[idx], lane, width, value);
+            self.writes +|= 1;
             return;
         }
         const at = errorSlot(offset) orelse return;
@@ -81,12 +83,12 @@ pub const Agent = struct {
             off.disable => mask.* &= ~bits,
             else => {},
         }
-        self.writes +%= 1;
+        self.writes +|= 1;
     }
 
-    fn depthSlot(self: *Agent, offset: u32) ?*u32 {
+    fn depthIndex(offset: u32) ?usize {
         if (offset < off.eatdqdc0 or offset >= off.eatdqdc0 + off.queue_span) return null;
-        return &self.depth[(offset - off.eatdqdc0) / 4];
+        return (offset - off.eatdqdc0) / 4;
     }
 
     /// The queue depth window and the error-interrupt window.
@@ -105,6 +107,7 @@ pub const Agent = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
@@ -121,7 +124,7 @@ fn errorSlot(offset: u32) ?Slot {
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Agent = @ptrCast(@alignCast(context));
+    const self: *const Agent = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -193,4 +196,43 @@ test "both windows sit on the bus at the port's base" {
     bus.write(reg(agent.off.eaeis0 + agent.off.enable), 4, 0x9);
     try std.testing.expectEqual(@as(u32, 0x55), unit.depth[1]);
     try std.testing.expectEqual(@as(u32, 0x9), unit.enabled[0]);
+}
+
+test "eth agent guards width zero and below-base addresses without mutating state or quiet" {
+    var unit = agent.Agent.init(test_base);
+    unit.write(reg(agent.off.eatdqdc0), 0, 0xFFFF_FFFF);
+    unit.write(reg(agent.off.eaeis0 + agent.off.enable), 0, 0xFFFF_FFFF);
+    unit.write(test_base - 4, 4, 0xFFFF_FFFF);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_base - 4, 4));
+
+    unit.write(reg(agent.off.eatdqdc0), 4, 0x1234_5678);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg(agent.off.eatdqdc0), 0));
+    unit.write(reg(agent.off.eatdqdc0), 0, 0);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), unit.read(reg(agent.off.eatdqdc0), 4));
+}
+
+test "eth agent supports narrow lane access and exposes peekFn on both windows" {
+    var unit = agent.Agent.init(test_base);
+    const blks = unit.blocks();
+    const peek0 = blks[0].peekFn orelse return error.MissingPeek;
+    const peek1 = blks[1].peekFn orelse return error.MissingPeek;
+
+    blks[0].writeFn(blks[0].context, reg(agent.off.eatdqdc0), 4, 0x1122_3344);
+    blks[0].writeFn(blks[0].context, reg(agent.off.eatdqdc0 + 1), 1, 0xAA);
+    try std.testing.expectEqual(@as(u32, 0x1122_AA44), peek0(blks[0].context, reg(agent.off.eatdqdc0), 4));
+
+    blks[1].writeFn(blks[1].context, reg(agent.off.eaeis0 + agent.off.enable + 1), 1, 0x0F);
+    try std.testing.expectEqual(@as(u32, 0x0000_0F00), peek1(blks[1].context, reg(agent.off.eaeis0 + agent.off.enable), 4));
+    blks[1].writeFn(blks[1].context, reg(agent.off.eaeis0 + agent.off.disable + 1), 1, 0x05);
+    try std.testing.expectEqual(@as(u32, 0x0000_0A00), unit.read(reg(agent.off.eaeis0 + agent.off.enable), 4));
+}
+
+test "eth agent saturates writes counter near maxInt across both depth and error paths" {
+    var unit = agent.Agent.init(test_base);
+    unit.writes = std.math.maxInt(u32);
+    unit.write(reg(agent.off.eatdqdc0), 4, 1);
+    unit.write(reg(agent.off.eaeis0 + agent.off.enable), 4, 1);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.writes);
+    try std.testing.expect(!unit.quiet());
 }

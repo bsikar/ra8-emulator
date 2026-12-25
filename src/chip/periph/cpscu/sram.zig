@@ -61,15 +61,27 @@ pub const Unit = struct {
         return null;
     }
 
-    pub fn read(self: *Unit, address: u32, width: u3) u32 {
-        const found = self.slot(address) orelse return 0;
-        return lanes.part(found.word.*, address & 0x3, width);
+    fn readWord(self: *const Unit, address: u32) ?u32 {
+        const aligned = address & ~@as(u32, 0x3);
+        if (aligned == sar_address) return self.sar;
+        if (aligned == esar_address) return self.esar;
+        if (aligned >= sabar_base and aligned < sabar_base + 4 * bank_count) {
+            return self.sabar[(aligned - sabar_base) / 4];
+        }
+        return null;
+    }
+
+    pub fn read(self: *const Unit, address: u32, width: u3) u32 {
+        if (width == 0) return 0;
+        const word = self.readWord(address) orelse return 0;
+        return lanes.part(word, address & 0x3, width);
     }
 
     pub fn write(self: *Unit, address: u32, width: u3, value: u32) void {
+        if (width == 0) return;
         const found = self.slot(address) orelse return;
         found.word.* = lanes.merge(found.word.*, address & 0x3, width, value) & found.mask;
-        self.writes +%= 1;
+        self.writes +|= 1;
     }
 
     /// SRAMSAR, SRAMSABAR0..3 and SRAMESAR, one block each window.
@@ -89,12 +101,13 @@ pub const Unit = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Unit = @ptrCast(@alignCast(context));
+    const self: *const Unit = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -157,4 +170,39 @@ test "the three windows sit at their CPSCU offsets" {
     for (blocks) |block| {
         try std.testing.expect(block.size >= 4);
     }
+}
+
+test "cpscu sram guards width zero without corrupting attribution words or flipping quiet" {
+    var unit: sram.Unit = .{};
+    unit.write(sram.sar_address, 0, 0xFFFF_FFFF);
+    unit.write(sram.sabar_base, 0, 0xFFFF_FFFF);
+    unit.write(sram.esar_address, 0, 0xFFFF_FFFF);
+    try std.testing.expect(unit.quiet());
+
+    unit.write(sram.sar_address, 4, 0x10F);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sram.sar_address, 0));
+    unit.write(sram.sar_address, 0, 0);
+    try std.testing.expectEqual(@as(u32, 0x10F), unit.read(sram.sar_address, 4));
+}
+
+test "cpscu sram blocks expose read, peek, and write thunks and ignore unmapped addresses" {
+    var unit: sram.Unit = .{};
+    const blks = unit.blocks();
+    const peek0 = blks[0].peekFn orelse return error.MissingPeek;
+    const peek2 = blks[2].peekFn orelse return error.MissingPeek;
+
+    blks[0].writeFn(blks[0].context, sram.sar_address, 4, 0x105);
+    blks[2].writeFn(blks[2].context, sram.esar_address, 4, 1);
+    try std.testing.expectEqual(@as(u32, 0x105), peek0(blks[0].context, sram.sar_address, 4));
+    try std.testing.expectEqual(@as(u32, 1), peek2(blks[2].context, sram.esar_address, 4));
+    try std.testing.expectEqual(@as(u32, 0), blks[1].readFn(blks[1].context, sram.sabar_base + 0x20, 4));
+    blks[1].writeFn(blks[1].context, sram.sabar_base + 0x20, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 2), unit.writes);
+}
+
+test "cpscu sram saturates writes counter near maxInt keeping quiet false" {
+    var unit: sram.Unit = .{ .writes = std.math.maxInt(u32) };
+    unit.write(sram.esar_address, 4, 1);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.writes);
+    try std.testing.expect(!unit.quiet());
 }
