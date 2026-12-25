@@ -36,10 +36,13 @@ const Bench = struct {
 
     fn create(allocator: std.mem.Allocator, cap_bytes: usize) !*Bench {
         const self = try allocator.create(Bench);
+        errdefer allocator.destroy(self);
         self.allocator = allocator;
         self.mock_clock = .{ .now = 0 };
         self.store = try store_board.Store.init(null);
+        errdefer self.store.deinit();
         self.board = Board.init(allocator);
+        errdefer self.board.deinit();
         try store_board.attach(&self.board, .{ .store = &self.store });
 
         const board = &self.board;

@@ -116,7 +116,9 @@ const Providers = struct {
             .left_alloc = .init(std.testing.allocator, .{}),
             .right_alloc = .init(std.testing.allocator, .{}),
         };
+        errdefer self.rig.destroy();
         self.source = try fixture.startup(self.rig);
+        errdefer self.source.deinit();
         try fixture.pixels(self.source, self.left_alloc.allocator());
         self.left.bind(self.source);
         self.builtin.bind(&self.rig.board.panel);

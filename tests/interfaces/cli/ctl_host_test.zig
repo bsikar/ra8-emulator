@@ -230,6 +230,10 @@ fn staleParts(io: std.Io, cache: std.Io.Dir) !void {
 fn prune(gpa: std.mem.Allocator, io: std.Io, cache: std.Io.Dir, current: []const u8, limit: usize) !void {
     const Entry = struct { name: []const u8, modified: i96 };
     var entries: std.ArrayList(Entry) = .empty;
+    defer {
+        for (entries.items) |entry| gpa.free(entry.name);
+        entries.deinit(gpa);
+    }
     var it = cache.iterate();
     while (try it.next(io)) |entry| {
         if (entry.kind != .file or !managedImage(entry.name)) continue;
@@ -240,7 +244,9 @@ fn prune(gpa: std.mem.Allocator, io: std.Io, cache: std.Io.Dir, current: []const
             continue;
         }
         if (std.mem.eql(u8, entry.name, current)) continue;
-        try entries.append(gpa, .{ .name = try gpa.dupe(u8, entry.name), .modified = stat.mtime.toNanoseconds() });
+        const duped = try gpa.dupe(u8, entry.name);
+        errdefer gpa.free(duped);
+        try entries.append(gpa, .{ .name = duped, .modified = stat.mtime.toNanoseconds() });
     }
     const Order = struct {
         fn before(_: void, a: Entry, b: Entry) bool {
@@ -256,11 +262,16 @@ fn prune(gpa: std.mem.Allocator, io: std.Io, cache: std.Io.Dir, current: []const
 /// including adjacent quoted/unquoted pieces and an escaped quote.
 fn remoteWords(gpa: std.mem.Allocator, line: []const u8) ![]const []const u8 {
     var words: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (words.items) |item| gpa.free(item);
+        words.deinit(gpa);
+    }
     var at: usize = 0;
     while (at < line.len) {
         while (at < line.len and line[at] == ' ') : (at += 1) {}
         if (at == line.len) break;
         var word: std.ArrayList(u8) = .empty;
+        errdefer word.deinit(gpa);
         var quoted = false;
         while (at < line.len and (quoted or line[at] != ' ')) : (at += 1) {
             if (line[at] == '\'') {
@@ -272,7 +283,9 @@ fn remoteWords(gpa: std.mem.Allocator, line: []const u8) ![]const []const u8 {
             } else try word.append(gpa, line[at]);
         }
         if (quoted) return error.BadCommand;
-        try words.append(gpa, try word.toOwnedSlice(gpa));
+        const owned = try word.toOwnedSlice(gpa);
+        errdefer gpa.free(owned);
+        try words.append(gpa, owned);
     }
     return words.toOwnedSlice(gpa);
 }
@@ -300,4 +313,13 @@ fn pauseProbe(io: std.Io, root: []const u8) !void {
         try std.Io.sleep(io, .fromMilliseconds(10), .awake);
     }
     return error.ProbeResumeTimeout;
+}
+
+test "remoteWords does not leak on malformed input or OOM" {
+    try std.testing.expectError(error.BadCommand, remoteWords(std.testing.allocator, "echo 'unterminated"));
+    try std.testing.expectError(error.BadCommand, remoteWords(std.testing.allocator, "echo trailing\\"));
+    for (0..4) |fail_idx| {
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_idx });
+        try std.testing.expectError(error.OutOfMemory, remoteWords(failing.allocator(), "alpha 'beta gamma'"));
+    }
 }

@@ -160,9 +160,12 @@ const MockStateHarness = struct {
 
     fn init(allocator: std.mem.Allocator) !*MockStateHarness {
         const h = try allocator.create(MockStateHarness);
+        errdefer allocator.destroy(h);
         h.gpa = allocator;
         h.graph = try BranchGraph.init(allocator);
+        errdefer h.graph.deinit();
         h.router = ForkRouter.init(allocator, &h.graph);
+        errdefer h.router.deinit();
         h.grid_state = .{
             .at = .{ .branch = 0, .r = 0, .phase = .cpu0, .o = 0, .gap = .retired },
             .stretch = .{ .full = 64, .carry = 0, .dirty = false },
@@ -171,6 +174,7 @@ const MockStateHarness = struct {
             .cut_pending = .{},
         };
         h.sink = MemSink.init(allocator);
+        errdefer h.sink.deinit(allocator);
         h.recorder = try recorder_mod.Recorder.init(allocator, h.sink.storage(), .{});
         h.memory_map = @splat(0);
         h.last_tap = null;

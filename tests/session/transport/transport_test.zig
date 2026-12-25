@@ -244,9 +244,13 @@ test "backward play runs bounded slices through transport pump" {
 
     var fake = FakeWall{};
     var t = transport.Transport{ .session = session };
-    _ = try t.command(.{ .play = .{ .dir = .back } });
+    const ticket = try t.command(.{ .play = .{ .dir = .back } });
+    try std.testing.expectEqual(@as(transport.Ticket, 1), ticket);
+    try std.testing.expectEqual(@as(transport.State, .{ .playing = .{ .dir = .back, .speed = null } }), t.report().state.?);
 
     for (0..20) |_| {
         _ = try t.pump(fake.wall(), fake.now_ns + 16_666_666);
     }
+    try std.testing.expectEqual(ra8.session.smooth_rewind.State.playing_backward, engine.status);
+    try std.testing.expect(engine.decoder.cursor_ns < 1_000_000_000);
 }

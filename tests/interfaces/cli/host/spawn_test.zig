@@ -206,7 +206,7 @@ const Copy = struct {
     failure: ?anyerror = null,
 
     fn run(self: *Copy) void {
-        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
         const gpa = arena.allocator();
         const remote = spawn.cachePath(gpa, self.ssh.cache, self.bytes) catch |err| {
@@ -252,9 +252,11 @@ test "remote cache rejects oversized inputs and removes oversized managed entrie
     defer rig.deinit();
     var buffer: [68]u8 = undefined;
     const oversized = try imageName(&buffer, 1001);
-    const file = try rig.cache.createFile(io, oversized, .{});
-    try file.setLength(io, spawn.CacheLimits.image_bytes + 1);
-    file.close(io);
+    {
+        const file = try rig.cache.createFile(io, oversized, .{});
+        defer file.close(io);
+        try file.setLength(io, spawn.CacheLimits.image_bytes + 1);
+    }
     try rig.cache.writeFile(io, .{ .sub_path = "notes.elf", .data = "foreign" });
     _ = try rig.copy("within bound");
     try std.testing.expectError(error.FileNotFound, rig.cache.access(io, oversized, .{}));

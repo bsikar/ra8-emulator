@@ -47,9 +47,11 @@ test "readCandidates returns both files when temp exists" {
     try branches_file.writeAtomic(io, tmp.dir, "current-data");
 
     // Manually create a temp file simulating an unrenamed write
-    const temp_file = try tmp.dir.createFile(io, branches_file.temp_name, .{});
-    try temp_file.writeStreamingAll(io, "temp-data");
-    temp_file.close(io);
+    {
+        const temp_file = try tmp.dir.createFile(io, branches_file.temp_name, .{});
+        defer temp_file.close(io);
+        try temp_file.writeStreamingAll(io, "temp-data");
+    }
 
     var candidates = try branches_file.readCandidates(io, tmp.dir, gpa);
     defer candidates.deinit(gpa);
@@ -69,9 +71,11 @@ test "settle renames temp over current file" {
 
     try branches_file.writeAtomic(io, tmp.dir, "old-data");
 
-    const temp_file = try tmp.dir.createFile(io, branches_file.temp_name, .{});
-    try temp_file.writeStreamingAll(io, "new-data");
-    temp_file.close(io);
+    {
+        const temp_file = try tmp.dir.createFile(io, branches_file.temp_name, .{});
+        defer temp_file.close(io);
+        try temp_file.writeStreamingAll(io, "new-data");
+    }
 
     try branches_file.settle(io, tmp.dir);
 
@@ -89,9 +93,11 @@ test "cleanupTemp removes leftover temp file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const temp_file = try tmp.dir.createFile(io, branches_file.temp_name, .{});
-    try temp_file.writeStreamingAll(io, "broken-temp");
-    temp_file.close(io);
+    {
+        const temp_file = try tmp.dir.createFile(io, branches_file.temp_name, .{});
+        defer temp_file.close(io);
+        try temp_file.writeStreamingAll(io, "broken-temp");
+    }
 
     branches_file.cleanupTemp(io, tmp.dir);
 
@@ -122,9 +128,11 @@ test "end-to-end host storage and session recovery integration" {
     const bytes2 = try codec.encodeAlloc(&graph2, gpa);
     defer gpa.free(bytes2);
 
-    const temp_file = try tmp.dir.createFile(io, branches_file.temp_name, .{});
-    try temp_file.writeStreamingAll(io, bytes2);
-    temp_file.close(io);
+    {
+        const temp_file = try tmp.dir.createFile(io, branches_file.temp_name, .{});
+        defer temp_file.close(io);
+        try temp_file.writeStreamingAll(io, bytes2);
+    }
 
     // 3. Host reads candidates, session chooses temp, host settles
     var candidates = try branches_file.readCandidates(io, tmp.dir, gpa);

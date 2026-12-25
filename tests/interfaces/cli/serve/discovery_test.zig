@@ -23,7 +23,8 @@ fn started(child: *std.process.Child, line: []u8) ![]const u8 {
         var slices = [_][]u8{&byte};
         if (try child.stderr.?.readStreaming(io, &slices) == 0) return error.ServerExited;
         if (byte[0] == '\n') {
-            if (std.mem.startsWith(u8, line[0..at], "serve: listening on ")) return line["serve: listening on ".len..at];
+            const trimmed = std.mem.trimEnd(u8, line[0..at], "\r");
+            if (std.mem.startsWith(u8, trimmed, "serve: listening on ")) return trimmed["serve: listening on ".len..];
             at = 0;
         } else {
             if (at == line.len) return error.LineTooLong;
