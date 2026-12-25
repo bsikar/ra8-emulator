@@ -73,24 +73,28 @@ pub const Sdramc = struct {
         return .{ .context = self, .enabled = gateThunk };
     }
 
-    pub fn read(self: *Sdramc, address: u32, width: u3) u32 {
+    pub fn read(self: *const Sdramc, address: u32, width: u3) u32 {
+        if (width == 0) return 0;
         if (address == sdckocr_address) return self.sdckocr;
-        const offset = address -% base;
-        if (offset >= span or offset & ~@as(u32, 0x3) == off.sdsr) return 0;
+        if (address < base or address - base >= span) return 0;
+        const offset = address - base;
+        if (offset & ~@as(u32, 0x3) == off.sdsr) return 0;
         return lanes.part(self.words[offset / 4], offset & 0x3, width);
     }
 
     pub fn write(self: *Sdramc, address: u32, width: u3, value: u32) void {
+        if (width == 0) return;
         if (address == sdckocr_address) {
             self.sdckocr = @truncate(value);
-            self.writes +%= 1;
+            self.writes +|= 1;
             return;
         }
-        const offset = address -% base;
-        if (offset >= span or offset & ~@as(u32, 0x3) == off.sdsr) return;
+        if (address < base or address - base >= span) return;
+        const offset = address - base;
+        if (offset & ~@as(u32, 0x3) == off.sdsr) return;
         const word = &self.words[offset / 4];
         word.* = lanes.merge(word.*, offset & 0x3, width, value);
-        self.writes +%= 1;
+        self.writes +|= 1;
     }
 
     /// The controller window and the SDCKOCR byte.
@@ -107,6 +111,7 @@ pub const Sdramc = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
@@ -117,7 +122,7 @@ fn gateThunk(context: *const anyopaque) bool {
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Sdramc = @ptrCast(@alignCast(context));
+    const self: *const Sdramc = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -217,4 +222,46 @@ test "SDCCR.EXENB controls enabled and the external SDRAM gate" {
 
 test {
     _ = external_port;
+}
+
+test "sdramc guards width zero and out-of-window addresses without opening gate or flipping quiet" {
+    var unit: sdram.Sdramc = .{};
+    unit.write(reg(sdram.off.sdccr), 0, 0x01);
+    unit.write(sdram.sdckocr_address, 0, 0x01);
+    unit.write(sdram.base - 4, 4, 0xFFFF_FFFF);
+    unit.write(sdram.base + sdram.span, 4, 0xFFFF_FFFF);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expect(!unit.enabled());
+    try std.testing.expectEqual(@as(u8, 0), unit.sdckocr);
+
+    unit.write(reg(sdram.off.sdccr), 1, 0x11);
+    unit.write(sdram.sdckocr_address, 1, 0x01);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg(sdram.off.sdccr), 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sdram.sdckocr_address, 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sdram.base - 4, 4));
+}
+
+test "sdramc bus peek inspects both windows and narrow SDSR writes remain read-only" {
+    var bus = chip_root.periph.registry.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var unit: sdram.Sdramc = .{};
+    try unit.attach(&bus);
+
+    bus.write(reg(sdram.off.sdtr), 4, 0x0102_0304);
+    bus.write(sdram.sdckocr_address, 1, 0x01);
+    try std.testing.expectEqual(@as(u32, 0x0102_0304), bus.peek(reg(sdram.off.sdtr), 4));
+    try std.testing.expectEqual(@as(u32, 0x01), bus.peek(sdram.sdckocr_address, 1));
+
+    const before_writes = unit.writes;
+    unit.write(reg(sdram.off.sdsr + 1), 1, 0xFF);
+    try std.testing.expectEqual(before_writes, unit.writes);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg(sdram.off.sdsr + 1), 1));
+}
+
+test "sdramc saturates writes counter near maxInt across SDCKOCR and controller windows" {
+    var unit: sdram.Sdramc = .{ .writes = std.math.maxInt(u32) };
+    unit.write(sdram.sdckocr_address, 1, 0x01);
+    unit.write(reg(sdram.off.sdccr), 1, 0x01);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.writes);
+    try std.testing.expect(!unit.quiet());
 }

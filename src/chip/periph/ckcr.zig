@@ -94,8 +94,8 @@ pub const Select = struct {
     /// SREQ together in one store and then drop SREQ in the next.
     pub fn store(self: *Select, written: u8) void {
         const wants = written & field.sreq != 0;
-        if (wants and !self.requested) self.requests +%= 1;
-        if (!wants and self.requested) self.switches +%= 1;
+        if (wants and !self.requested) self.requests +|= 1;
+        if (!wants and self.requested) self.switches +|= 1;
         self.sel = written & field.sel;
         self.requested = wants;
     }
@@ -132,17 +132,17 @@ pub const Ckcr = struct {
         return self.selects[index].switches;
     }
 
-    pub fn read(self: *Ckcr, address: u32, width: u3) u32 {
-        _ = width;
+    pub fn read(self: *const Ckcr, address: u32, width: u3) u32 {
+        if (width == 0) return 0;
         const index = indexOf(address) orelse return 0;
         return self.selects[index].value();
     }
 
     pub fn write(self: *Ckcr, address: u32, width: u3, value: u32) void {
-        _ = width;
+        if (width == 0) return;
         const index = indexOf(address) orelse return;
         if (!self.protection.unlocked(guard)) {
-            self.dropped_locked +%= 1;
+            self.dropped_locked +|= 1;
             return;
         }
         self.selects[index].store(@truncate(value));
@@ -157,12 +157,13 @@ pub const Ckcr = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Ckcr = @ptrCast(@alignCast(context));
+    const self: *const Ckcr = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -296,4 +297,54 @@ test "a run that switched nothing stays out of the report" {
     try std.testing.expect(unit.quiet());
     unit.write(at("SCICKCR"), 1, ckcr.field.sreq);
     try std.testing.expect(!unit.quiet());
+}
+
+test "ckcr guards width zero for both locked and unlocked stores without flipping quiet" {
+    var locked_guard = test_prcr.Prcr.init();
+    var locked = ckcr.Ckcr.init(&locked_guard);
+    locked.write(at("USBCKCR"), 0, 3 | ckcr.field.sreq);
+    try std.testing.expect(locked.quiet());
+    try std.testing.expectEqual(@as(u32, 0), locked.dropped_locked);
+
+    var open_guard = test_unlocked();
+    var unit = ckcr.Ckcr.init(&open_guard);
+    unit.write(at("USBCKCR"), 0, 5 | ckcr.field.sreq);
+    try std.testing.expect(unit.quiet());
+    unit.write(at("USBCKCR"), 1, 5 | ckcr.field.sreq);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at("USBCKCR"), 0));
+}
+
+test "ckcr blocks expose peekFn and completed tracks handshakes per select" {
+    var open_guard = test_unlocked();
+    var unit = ckcr.Ckcr.init(&open_guard);
+    const blk = unit.block(1);
+    const peek = blk.peekFn orelse return error.MissingPeek;
+    const addr = at("OCTACKCR");
+
+    blk.writeFn(blk.context, addr, 1, 4 | ckcr.field.sreq);
+    try std.testing.expectEqual(@as(u32, 4 | ckcr.field.sreq | ckcr.field.srdy), peek(blk.context, addr, 1));
+    try std.testing.expectEqual(@as(u32, 0), unit.completed(addr));
+    blk.writeFn(blk.context, addr, 1, 4);
+    try std.testing.expectEqual(@as(u32, 1), unit.completed(addr));
+    try std.testing.expectEqual(@as(u32, 0), unit.completed(0x4001_E000));
+}
+
+test "ckcr saturates requests, switches, and dropped_locked counters near maxInt" {
+    var open_guard = test_unlocked();
+    var unit = ckcr.Ckcr.init(&open_guard);
+    const slot = slotOf("SCICKCR");
+    unit.selects[slot].requests = std.math.maxInt(u32);
+    unit.selects[slot].switches = std.math.maxInt(u32);
+    unit.write(at("SCICKCR"), 1, 2 | ckcr.field.sreq);
+    unit.write(at("SCICKCR"), 1, 2);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.selects[slot].requests);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.selects[slot].switches);
+    try std.testing.expect(!unit.quiet());
+
+    var locked_guard = test_prcr.Prcr.init();
+    var locked = ckcr.Ckcr.init(&locked_guard);
+    locked.dropped_locked = std.math.maxInt(u32);
+    locked.write(at("SCICKCR"), 1, 2);
+    try std.testing.expectEqual(std.math.maxInt(u32), locked.dropped_locked);
+    try std.testing.expect(!locked.quiet());
 }
