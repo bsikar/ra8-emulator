@@ -20,7 +20,7 @@ pub const Peer = struct {
         const tagged = self.tag.* orelse return;
         const word: u64 = tagged & ~@as(u32, 3);
         const start: u64 = address;
-        if (start < word + 4 and start + len > word) self.tag.* = null;
+        if (len > 0 and start < word + 4 and start +| len > word) self.tag.* = null;
     }
 };
 
@@ -150,4 +150,10 @@ test "a spinlock taken by one core makes the other core's strex fail" {
     try exec(&cpu0, 0xE840, 0x3200);
     try std.testing.expectEqual(@as(u32, 1), cpu0.regs.low[2]);
     try std.testing.expectEqual(@as(u32, 2), ram.word(lock));
+}
+
+test "exclusive peer handles zero-length and maxInt(usize) stores without u64 overflow" {
+    try std.testing.expectEqual(@as(?u32, 0x2200_0004), storedOver(0x2200_0004, 0x2200_0004, 0));
+    try std.testing.expectEqual(@as(?u32, null), storedOver(0xFFFF_FFFC, 0xFFFF_FFFC, std.math.maxInt(usize)));
+    try std.testing.expectEqual(@as(?u32, 0x2200_0000), storedOver(0x2200_0000, 0x2200_0004, std.math.maxInt(usize)));
 }

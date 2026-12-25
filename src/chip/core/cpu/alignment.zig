@@ -21,6 +21,7 @@ const unalign_trp: u32 = 1 << 3;
 /// A MemA access of `size` bytes (1, 2, 4 or 8; 8 checks word alignment, as
 /// LDRD/STRD do) at `address`.
 pub fn memA(address: u32, size: u32) Error!void {
+    if (size < 2) return;
     const need: u32 = if (size >= 4) 4 else size;
     if (address & (need - 1) != 0) return error.Unaligned;
 }
@@ -124,4 +125,13 @@ test "aligned vldr and vldr.16 still go through" {
     cpu.regs.low[0] = fixture.base + 0x206;
     try exec(&cpu, 0xED90, 0x0900, 4); // vldr.16 s0, [r0]
     try std.testing.expectEqual(@as(u32, 0x3F80), cpu.fp.bank.readS(0));
+}
+
+test "alignment memA handles size 0 and 1 without underflow and checks 2/4/8 boundaries" {
+    try alignment.memA(0x2000_0001, 0);
+    try alignment.memA(0x2000_0001, 1);
+    try alignment.memA(0x2000_0002, 2);
+    try std.testing.expectError(error.Unaligned, alignment.memA(0x2000_0001, 2));
+    try alignment.memA(0x2000_0004, 8);
+    try std.testing.expectError(error.Unaligned, alignment.memA(0x2000_0002, 4));
 }
