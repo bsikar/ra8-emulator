@@ -47,6 +47,7 @@ pub const Sequence = struct {
         var directory = std.Io.Dir.cwd();
         var owns_directory = false;
         var index: ?std.Io.File = null;
+        errdefer if (index) |file| file.close(io);
         errdefer if (owns_directory) directory.close(io);
         if (frames_path) |path| {
             try std.Io.Dir.cwd().createDirPath(io, path);
@@ -169,3 +170,16 @@ pub const Sequence = struct {
         try out.flush();
     }
 };
+
+test "initAll closes frames.txt when video writer initialization fails" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(root_path);
+    const out_dir = try std.fs.path.join(std.testing.allocator, &.{ root_path, "frames" });
+    defer std.testing.allocator.free(out_dir);
+    try std.testing.expectError(
+        error.BadVideoExtension,
+        Sequence.initAll(std.testing.allocator, std.testing.io, out_dir, null, "bad.avi", 1),
+    );
+}

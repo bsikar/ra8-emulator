@@ -70,7 +70,6 @@ pub const Adapter = struct {
                 "entry",
             ) else try self.start(self.target.?.session.currentCore(), .cont);
         }
-        if (equal(command, "pause")) try self.stopped(out, self.target.?.session.currentCore(), "pause");
         if (self.stopped_after) |stop| {
             self.stopped_after = null;
             try self.stopped(out, stop.core, stop.reason);
@@ -89,6 +88,7 @@ pub const Adapter = struct {
             const core = try inspection.Inspection.thread(target, args);
             _ = try target.session.interrupt(core);
             self.pending = null;
+            self.stopped_after = .{ .core = core, .reason = "pause" };
             return;
         }
         if (self.pending != null) return error.notStopped;
@@ -237,12 +237,17 @@ pub const Adapter = struct {
         defer live.setRunBudget(job.core, prior) catch |err| {
             std.log.warn("dap: restore run budget failed: {s}", .{@errorName(err)});
         };
+        errdefer self.pending = null;
         try live.setRunBudget(job.core, 20_000);
         const ended = if (job.first) |cmd| try live.run(job.core, cmd) else try live.continueRun(job.core);
         self.pending.?.first = null;
         if (ended == .count or (ended == .core and ended.core == .count)) return;
         self.pending = null;
-        const core: session.api.Core = @fromBackingInt(@intCast(live.live.ended_index));
+        const core: session.api.Core = switch (live.live.ended_index) {
+            0 => .cpu0,
+            1 => .cpu1,
+            else => job.core,
+        };
         const reason: []const u8 = switch (ended) {
             .stop => |stop| switch (stop) {
                 .stepped => "step",

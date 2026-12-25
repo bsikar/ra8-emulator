@@ -214,7 +214,8 @@ fn named(out: anytype, allocator: std.mem.Allocator, core: u8, folded_rows: []co
     var list: std.ArrayList(Row) = .empty;
     defer list.deinit(allocator);
     var lines = std.mem.splitScalar(u8, folded_rows, '\n');
-    while (lines.next()) |line| {
+    while (lines.next()) |raw_line| {
+        const line = std.mem.trimEnd(u8, raw_line, "\r");
         const gap = std.mem.lastIndexOfScalar(u8, line, ' ') orelse continue;
         try list.append(
             allocator,
@@ -296,4 +297,11 @@ fn sampleCounters() profile.HardwareCounters {
         .psp_lowest = 0x2200_2E00,
         .psp_max_used_bytes = 512,
     };
+}
+
+test "named merges CRLF folded stack rows without failing parseInt" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try named(&out.writer, std.testing.allocator, 0, "main;foo 3\r\nmain;foo 2\r\n");
+    try std.testing.expectEqualStrings("cpu0;main;foo 5\n", out.written());
 }
