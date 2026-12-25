@@ -12,6 +12,8 @@ pub const vendor = @import("vendor.zig");
 test {
     _ = core;
     _ = periph;
+    _ = periph.drw.dlist;
+    _ = periph.eth.cbs;
     _ = snapshot;
     _ = vendor;
 }
