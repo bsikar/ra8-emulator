@@ -31,6 +31,7 @@ const chip_root = @import("../../root.zig");
 /// DTCSAR, the two controllers' security attribution word in CPSCU.
 pub const attribution = @import("sar.zig");
 const bytelanes = @import("../bytelanes.zig");
+const dma_copy = @import("../dma_copy.zig");
 const icu = @import("../icu/icu.zig");
 const periph = @import("../registry.zig");
 pub const regs = @import("regs.zig");
@@ -221,18 +222,22 @@ pub const Dtc = struct {
     fn copy(self: *Dtc, core: anytype, info: xfer.Info) Moved {
         const unit = info.unit();
         const units = info.burst();
-        const source_step = info.step(info.source);
-        const dest_step = info.step(info.destination);
         var source = info.sar;
         var dest = info.dar;
-        var cell: [4]u8 = undefined;
         var done: u32 = 0;
-        while (done < units) : (done += 1) {
-            const slice = cell[0..unit];
-            core.read(source, slice) catch break;
-            core.write(dest, slice) catch break;
-            source = xfer.walk(source, source_step);
-            dest = xfer.walk(dest, dest_step);
+        if (info.source == .increment and info.destination == .increment and units > 1) {
+            done = dma_copy.copyIncrementing(core, &source, &dest, unit, units);
+        } else {
+            const source_step = info.step(info.source);
+            const dest_step = info.step(info.destination);
+            var cell: [4]u8 = undefined;
+            while (done < units) : (done += 1) {
+                const slice = cell[0..unit];
+                core.read(source, slice) catch break;
+                core.write(dest, slice) catch break;
+                source = xfer.walk(source, source_step);
+                dest = xfer.walk(dest, dest_step);
+            }
         }
         self.units += done;
         self.bytes += done * unit;
@@ -791,4 +796,20 @@ fn scene(memory: Memory, links: *test_icu.Icu, mr: u32, crb: u16, cra: u16) dtc.
     unit.write(dtc.win_base + dtc.off.dtcvbr, 4, test_vector_base);
     unit.write(dtc.win_base + dtc.off.dtcst, 1, dtc.field.start);
     return unit;
+}
+
+test "chunked block copy preserves forward-overlap unit-by-unit semantics" {
+    var cells = Cells{};
+    const memory = Memory{ .cells = &cells };
+    var links = test_icu.Icu.init();
+    var unit = scene(memory, &links, mode(0x88, 0x08), 1, 0x0606);
+    memory.poke(source_at, 0x5A);
+    try memory.writeWord(ti_at + xfer.off.dar, source_at + 1);
+    const moved = unit.activate(memory, &links, test_event).?;
+    try std.testing.expectEqual(@as(u32, 6), moved.bytes);
+    try std.testing.expectEqualSlices(
+        u8,
+        &[_]u8{ 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A },
+        cells.bytes[source_at - cells.base ..][0..7],
+    );
 }
