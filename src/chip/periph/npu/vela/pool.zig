@@ -9,6 +9,7 @@ const lut = @import("lut.zig");
 const minmax = @import("minmax.zig");
 const quant = @import("quant.zig");
 const regs = @import("regs.zig");
+const span = @import("span.zig");
 
 const chip_root = @import("../../../root.zig");
 
@@ -144,20 +145,137 @@ pub fn runWithLut(
     if (mode != mode_max) return error.OperatorNotModelled;
     const fmts = try supported(inputs);
     const maps = inputs.maps;
-    const q = inputs.quant;
     const shape = maps.ofmShape();
+    const extent = ifmExtent(inputs);
     var written: u64 = 0;
-    for (0..shape.height) |y| for (0..shape.width) |x| for (0..shape.depth) |c| {
-        const yy: u32 = @intCast(y);
-        const xx: u32 = @intCast(x);
-        const cc: u32 = @intCast(c);
-        const top = try window(memory, regions, inputs, fmts.ifm, yy, xx, cc);
-        const out = lut.finalize(top, 0, fmts.ofm, q, table);
-        const o_at = addr.address(inputs.bases.ofm, maps.ofm, q.ofm_stride, fmts.ofm, yy, xx, cc);
-        try minmax.store(memory, try minmax.location(regions, maps.ofm.region, o_at, fmts.ofm.size), out, fmts.ofm);
-        written += 1;
-    };
+    for (0..shape.height) |y| {
+        for (0..shape.width) |x| {
+            const yy: u32 = @intCast(y);
+            const xx: u32 = @intCast(x);
+            written += try runPixel(memory, regions, inputs, fmts, extent, table, yy, xx, shape.depth);
+        }
+    }
     return written;
+}
+
+fn runPixel(
+    memory: anytype,
+    regions: *const dma.Regions,
+    inputs: Inputs,
+    fmts: Formats,
+    extent: Step,
+    table: *const lut.Table,
+    y: u32,
+    x: u32,
+    depth: u32,
+) Error!u64 {
+    var c: u32 = 0;
+    while (c < depth) {
+        const n = span.poolChunkLen(c, depth, fmts.ifm, fmts.ofm);
+        if (n > 1 and tryMaxChunk(memory, regions, inputs, fmts, extent, table, y, x, c, n)) {
+            c += n;
+            continue;
+        }
+        for (0..n) |i| {
+            try stepElement(memory, regions, inputs, fmts, table, y, x, c + @as(u32, @intCast(i)));
+        }
+        c += n;
+    }
+    return depth;
+}
+
+fn stepElement(
+    memory: anytype,
+    regions: *const dma.Regions,
+    inputs: Inputs,
+    fmts: Formats,
+    table: *const lut.Table,
+    y: u32,
+    x: u32,
+    c: u32,
+) Error!void {
+    const top = try window(memory, regions, inputs, fmts.ifm, y, x, c);
+    const out = lut.finalize(top, 0, fmts.ofm, inputs.quant, table);
+    const o_off = addr.address(inputs.bases.ofm, inputs.maps.ofm, inputs.quant.ofm_stride, fmts.ofm, y, x, c);
+    const o_at = try minmax.location(regions, inputs.maps.ofm.region, o_off, fmts.ofm.size);
+    try minmax.store(memory, o_at, out, fmts.ofm);
+}
+
+fn tryMaxChunk(
+    memory: anytype,
+    regions: *const dma.Regions,
+    inputs: Inputs,
+    fmts: Formats,
+    extent: Step,
+    table: *const lut.Table,
+    y: u32,
+    x: u32,
+    c: u32,
+    n: u32,
+) bool {
+    const maps = inputs.maps;
+    const q = inputs.quant;
+    const o_bytes = n * fmts.ofm.size;
+    const o_off = addr.address(inputs.bases.ofm, maps.ofm, q.ofm_stride, fmts.ofm, y, x, c);
+    const o_at = minmax.location(regions, maps.ofm.region, o_off, o_bytes) catch return false;
+    var best: [span.tile_elems]i32 = undefined;
+    if (!accumMaxWindow(memory, regions, inputs, fmts.ifm, extent, y, x, c, n, o_at, o_bytes, &best)) {
+        return false;
+    }
+    var out_buf: [span.max_bytes]u8 = undefined;
+    for (0..n) |i| {
+        span.packElement(&out_buf, i, fmts.ofm, lut.finalize(best[i], 0, fmts.ofm, q, table));
+    }
+    return span.tryWriteChunk(memory, o_at, out_buf[0..o_bytes]);
+}
+
+fn accumMaxWindow(
+    memory: anytype,
+    regions: *const dma.Regions,
+    inputs: Inputs,
+    f: addr.Format,
+    extent: Step,
+    y: u32,
+    x: u32,
+    c: u32,
+    n: u32,
+    o_at: u32,
+    o_bytes: u32,
+    best: *[span.tile_elems]i32,
+) bool {
+    const k = inputs.kernel;
+    const s = step(k.stride);
+    const pad = inputs.maps.ifm_pad;
+    var in_buf: [span.max_bytes]u8 = undefined;
+    var has_any = false;
+    for (0..@as(u32, k.height_m1) + 1) |ky| {
+        const iy = @as(i64, y * s.y) + @as(i64, @intCast(ky)) - pad.top;
+        if (iy < 0 or iy >= extent.y) continue;
+        for (0..@as(u32, k.width_m1) + 1) |kx| {
+            const ix = @as(i64, x * s.x) + @as(i64, @intCast(kx)) - pad.left;
+            if (ix < 0 or ix >= extent.x) continue;
+            const uy: u32 = @intCast(iy);
+            const ux: u32 = @intCast(ix);
+            if (!span.tryReadPoolTap(memory, regions, inputs, f, uy, ux, c, n, o_at, o_bytes, &in_buf)) {
+                return false;
+            }
+            mergeMax(best, &in_buf, n, f, !has_any);
+            has_any = true;
+        }
+    }
+    return has_any;
+}
+
+fn mergeMax(best: *[span.tile_elems]i32, in_buf: *const [span.max_bytes]u8, n: u32, f: addr.Format, first: bool) void {
+    if (first) {
+        for (0..n) |i| {
+            best[i] = span.unpackElement(in_buf, i, f);
+        }
+        return;
+    }
+    for (0..n) |i| {
+        best[i] = @max(best[i], span.unpackElement(in_buf, i, f));
+    }
 }
 
 const vela = chip_root.periph.npu.vela;

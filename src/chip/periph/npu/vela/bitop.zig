@@ -7,6 +7,7 @@ const dma = @import("dma.zig");
 const lut = @import("lut.zig");
 const minmax = @import("minmax.zig");
 const round = @import("round.zig");
+const span = @import("span.zig");
 
 const chip_root = @import("../../../root.zig");
 
@@ -102,13 +103,101 @@ pub fn run(memory: anytype, regions: *const dma.Regions, mode: u16, inputs: Inpu
         minmax.signExtend(maps.ofm.zero_point, cfg.ofm);
     const shape = maps.ofmShape();
     var written: u64 = 0;
-    for (0..shape.height) |y| for (0..shape.width) |x| {
-        for (0..shape.depth) |c| {
-            try evalOne(memory, regions, mode, inputs, cfg, ofm_zp, table, @intCast(y), @intCast(x), @intCast(c));
-            written += 1;
+    for (0..shape.height) |y| {
+        for (0..shape.width) |x| {
+            const yy: u32 = @intCast(y);
+            const xx: u32 = @intCast(x);
+            written += try runPixel(memory, regions, mode, inputs, cfg, ofm_zp, table, yy, xx, shape.depth);
         }
-    };
+    }
     return written;
+}
+
+fn runPixel(
+    memory: anytype,
+    regions: *const dma.Regions,
+    mode: u16,
+    inputs: Inputs,
+    cfg: Config,
+    ofm_zp: i32,
+    table: *const lut.Table,
+    y: u32,
+    x: u32,
+    depth: u32,
+) Error!u64 {
+    var chunk: span.BinaryChunk = undefined;
+    var out_buf: [span.max_bytes]u8 = undefined;
+    const flags = if (mode == mode_clz) @as(u16, 1 << 7) else inputs.maps.ifm2_broadcast;
+    var c: u32 = 0;
+    while (c < depth) {
+        const n = span.binaryChunkLen(c, depth, cfg.ifm, cfg.ifm2, cfg.ofm, flags);
+        const ok = n > 1 and loadBitopChunk(memory, regions, mode, inputs, cfg, y, x, c, n, &chunk);
+        if (ok) {
+            const rev = inputs.maps.ifm2_broadcast & reverse_operands != 0;
+            shadeBitopChunk(mode, rev, cfg, inputs.quant, ofm_zp, table, &chunk, &out_buf);
+            if (span.tryWriteChunk(memory, chunk.o_at, out_buf[0 .. n * cfg.ofm.size])) {
+                c += n;
+                continue;
+            }
+        }
+        for (0..n) |i| {
+            try evalOne(memory, regions, mode, inputs, cfg, ofm_zp, table, y, x, c + @as(u32, @intCast(i)));
+        }
+        c += n;
+    }
+    return depth;
+}
+
+fn loadBitopChunk(
+    memory: anytype,
+    regions: *const dma.Regions,
+    mode: u16,
+    inputs: Inputs,
+    cfg: Config,
+    y: u32,
+    x: u32,
+    c: u32,
+    n: u32,
+    chunk: *span.BinaryChunk,
+) bool {
+    if (mode != mode_clz) {
+        return span.loadBinaryChunk(memory, regions, inputs, cfg.ifm, cfg.ifm2, cfg.ofm, y, x, c, n, chunk);
+    }
+    const maps = inputs.maps;
+    const q = inputs.quant;
+    const o_off = addr.address(inputs.bases.ofm, maps.ofm, q.ofm_stride, cfg.ofm, y, x, c);
+    const o_at = minmax.location(regions, maps.ofm.region, o_off, n * cfg.ofm.size) catch return false;
+    const a_off = addr.address(inputs.bases.ifm, maps.ifm, q.ifm_stride, cfg.ifm, y, x, c);
+    const a_at = minmax.location(regions, maps.ifm.region, a_off, n * cfg.ifm.size) catch return false;
+    if (!span.elementwiseAliasSafe(o_at, cfg.ofm.size, a_at, cfg.ifm.size, n)) return false;
+    memory.read(a_at, chunk.a_buf[0 .. n * cfg.ifm.size]) catch return false;
+    chunk.count = n;
+    chunk.o_at = o_at;
+    return true;
+}
+
+fn shadeBitopChunk(
+    mode: u16,
+    reversed: bool,
+    cfg: Config,
+    q: anytype,
+    ofm_zp: i32,
+    table: *const lut.Table,
+    chunk: *const span.BinaryChunk,
+    out_buf: *[span.max_bytes]u8,
+) void {
+    for (0..chunk.count) |i| {
+        const a = chunk.getA(i, cfg.ifm);
+        const raw: i128 = if (mode == mode_clz)
+            @intCast(@clz(@as(u32, @bitCast(a))))
+        else blk: {
+            const b = chunk.getB(i, cfg.ifm2);
+            const left = if (reversed) b else a;
+            const right = if (reversed) a else b;
+            break :blk if (mode == mode_shr) round.shiftRight(left, right, cfg.rounding) else shiftLeft(left, right);
+        };
+        span.packElement(out_buf, i, cfg.ofm, lut.finalize(raw, ofm_zp, cfg.ofm, q, table));
+    }
 }
 
 const vela = chip_root.periph.npu.vela;
