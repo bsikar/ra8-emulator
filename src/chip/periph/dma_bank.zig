@@ -45,10 +45,12 @@ pub const Bank = struct {
 
     pub fn read(self: *Bank, address: u32, width: u3) u32 {
         const offset = address -% win_base;
+        if (offset >= win_span) return 0;
         if (offset == off.dmast) return self.dmast;
         self.unmodelled +%= 1;
+        const span: usize = @min(@as(usize, width), 4);
         var value: u32 = 0;
-        for (0..@as(usize, width)) |i| {
+        for (0..span) |i| {
             const at = offset + i;
             if (at < win_span) value |= @as(u32, self.shadow[at]) << @intCast(8 * i);
         }
@@ -57,12 +59,14 @@ pub const Bank = struct {
 
     pub fn write(self: *Bank, address: u32, width: u3, value: u32) void {
         const offset = address -% win_base;
+        if (offset >= win_span) return;
         if (offset == off.dmast) {
-            self.dmast = @truncate(value);
+            self.dmast = @as(u8, @truncate(value)) & field.dmst;
             return;
         }
         self.unmodelled +%= 1;
-        for (0..@as(usize, width)) |i| {
+        const span: usize = @min(@as(usize, width), 4);
+        for (0..span) |i| {
             const at = offset + i;
             if (at < win_span) self.shadow[at] = @truncate(value >> @intCast(8 * i));
         }
@@ -120,4 +124,15 @@ test "an access past the end of the bank reads zero and writes nothing" {
     var bank = dma_bank.Bank.init();
     bank.write(dma_bank.win_base + dma_bank.win_span, 4, 0x55);
     try std.testing.expectEqual(@as(u32, 0), bank.read(dma_bank.win_base + dma_bank.win_span, 4));
+}
+
+test "out-of-window accesses stay quiet, oversized widths clamp, and DMAST masks reserved bits" {
+    var bank = dma_bank.Bank.init();
+    bank.write(dma_bank.win_base - 1, 4, 0xFF);
+    try std.testing.expectEqual(@as(u32, 0), bank.read(dma_bank.win_base - 1, 4));
+    try std.testing.expect(bank.quiet());
+    bank.write(dma_bank.win_base + 0x40, 7, 0x1234_5678);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), bank.read(dma_bank.win_base + 0x40, 7));
+    bank.write(dma_bank.win_base, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, dma_bank.field.dmst), bank.read(dma_bank.win_base, 1));
 }

@@ -62,19 +62,22 @@ pub const TimeBase = struct {
         const target = at_ns - self.base_ns;
         const whole = target / ns_per_s;
         const rest = target % ns_per_s;
-        const needed = whole * self.hz + divCeil(rest * self.hz, ns_per_s);
-        return needed - self.cycles;
+        const needed = @as(u128, whole) * self.hz + divCeil(@as(u128, rest) * self.hz, ns_per_s);
+        if (needed <= self.cycles) return 0;
+        return @intCast(@min(needed - self.cycles, std.math.maxInt(u64)));
     }
 };
 
 /// cycles * 1e9 / hz, rounded down, without overflowing on a long run.
 pub fn toNs(cycles: u64, hz: u64) u64 {
+    if (hz == 0) return 0;
     const whole = cycles / hz;
     const rest = cycles % hz;
-    return whole * ns_per_s + rest * ns_per_s / hz;
+    const frac: u64 = @intCast(@as(u128, rest) * ns_per_s / hz);
+    return whole *| ns_per_s +| frac;
 }
 
-fn divCeil(a: u64, b: u64) u64 {
+fn divCeil(a: u128, b: u128) u128 {
     return (a + b - 1) / b;
 }
 
@@ -135,4 +138,12 @@ test "the board's clock starts at zero with nothing scheduled" {
     const clock = chip_root.periph.clocks.Time{};
     try std.testing.expectEqual(@as(u64, 0), clock.base.now());
     try std.testing.expect(clock.queue.next() == null);
+}
+
+test "toNs and cyclesUntil handle zero and very high frequencies without overflow" {
+    try std.testing.expectEqual(@as(u64, 0), time.toNs(12345, 0));
+    const high_hz: u64 = 20_000_000_000;
+    try std.testing.expectEqual(@as(u64, 999_999_999), time.toNs(high_hz - 1, high_hz));
+    var tb = test_TimeBase{ .hz = high_hz };
+    try std.testing.expectEqual(@as(u64, 19_999_999_980), tb.cyclesUntil(999_999_999));
 }

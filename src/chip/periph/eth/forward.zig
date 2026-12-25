@@ -86,12 +86,13 @@ pub const Forward = struct {
 
     pub fn write(self: *Forward, address: u32, width: u3, value: u32) void {
         const offset = address -% base;
-        self.writes +%= 1;
         if (offset & ~@as(u32, 0x3) == off.iclr) {
+            self.writes +%= 1;
             self.sts &= ~lanes.merge(0, offset & 0x3, width, value);
             return;
         }
         const found = self.slot(offset) orelse return;
+        self.writes +%= 1;
         found.* = lanes.merge(found.*, offset & 0x3, width, value);
     }
 
@@ -192,4 +193,11 @@ test "the blocks put every slot on the bus" {
     bus.write(test_port(2, 4), 4, 0x1F);
     try std.testing.expectEqual(@as(u32, 0x1), unit.ctrl);
     try std.testing.expectEqual(@as(u32, 0x1F), unit.ports[2][1]);
+}
+
+test "writes to unmapped MFWD offsets leave the unit quiet" {
+    var unit = forward.Forward{};
+    unit.write(reg(0x0040), 4, 0x1234_5678);
+    unit.write(forward.base - 4, 4, 0x1234_5678);
+    try std.testing.expect(unit.quiet());
 }

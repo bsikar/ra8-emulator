@@ -126,26 +126,29 @@ pub const Oscillators = struct {
 
     pub fn read(self: *Oscillators, address: u32, width: u3) u32 {
         const offset = address -% win_base;
+        if (offset >= win_span) return 0;
+        const span: u32 = @min(@as(u32, width), 4);
         var out: u32 = 0;
         var lane: u32 = 0;
-        while (lane < width) : (lane += 1) {
+        while (lane < span and offset + lane < win_span) : (lane += 1) {
             out |= @as(u32, self.byteAt(offset + lane)) << @intCast(lane * 8);
         }
         return out;
     }
 
     pub fn write(self: *Oscillators, address: u32, width: u3, value: u32) void {
+        const offset = address -% win_base;
+        if (offset >= win_span) return;
         // PRC0 shut means the hardware discards the store without a fault and
         // without a status bit. Counting it is the only way the run can say so.
         if (!self.protection.unlocked(guard)) {
             self.dropped_locked +%= 1;
             return;
         }
-        const offset = address -% win_base;
+        const span: u32 = @min(@as(u32, width), 4);
         var lane: u32 = 0;
-        while (lane < width) : (lane += 1) {
+        while (lane < span and offset + lane < win_span) : (lane += 1) {
             const at = offset + lane;
-            if (at >= win_span) continue;
             const byte: u8 = @truncate(value >> @intCast(lane * 8));
             // OSCSF is read-only: hardware owns every bit of it.
             if (at == regs.oscsf) {
@@ -364,4 +367,16 @@ test "RA8E1 reset stops HOCO at 48 MHz via HOCOCR2 and derives HOCO rate" {
     try std.testing.expectEqual(@as(?u64, 48_000_000), osc.hocoHz());
     osc.write(test_base + test_oscsf.regs.hococr, 1, 0x00);
     try std.testing.expect(osc.running(test_oscsf.flag.hocosf));
+}
+
+test "out-of-window and oversized-width OSCSF accesses do not panic or count locked drops" {
+    const locked = test_prcr.Prcr.init();
+    var osc = test_oscsf.Oscillators.init(&locked);
+    try std.testing.expectEqual(@as(u32, 0), osc.read(test_base - 1, 4));
+    osc.write(test_base - 1, 4, 0);
+    try std.testing.expect(osc.quiet());
+    const open = test_unlocked();
+    var osc_open = test_oscsf.Oscillators.init(&open);
+    osc_open.write(test_base + test_oscsf.regs.mosccr, 7, 0);
+    try std.testing.expectEqual(@as(u32, 0), osc_open.read(test_base + test_oscsf.regs.mosccr, 7) & 0xFF);
 }

@@ -60,7 +60,8 @@ pub const Format = enum(u3) {
 
     /// How many pixels a line of `stride` bytes carries.
     pub fn pixelsIn(self: Format, stride: u32) u32 {
-        return stride * 8 / self.bits();
+        const count = @as(u64, stride) * 8 / self.bits();
+        return @intCast(@min(count, std.math.maxInt(u32)));
     }
 
     /// The decoder for this packing.
@@ -226,4 +227,9 @@ test "every format hands back a decoder that agrees with itself" {
         @as(u32, 0xFF00_0000),
         test_Format.rgb565.decoder()(0, &palette),
     );
+}
+
+test "pixelsIn handles large strides without u32 multiplication overflow" {
+    try std.testing.expectEqual(@as(u32, 0x1000_0000), test_Format.argb8888.pixelsIn(0x4000_0000));
+    try std.testing.expectEqual(std.math.maxInt(u32), test_Format.clut1.pixelsIn(0x4000_0000));
 }

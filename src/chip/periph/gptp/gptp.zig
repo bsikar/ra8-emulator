@@ -143,9 +143,10 @@ pub const Gptp = struct {
         if (offset >= win_span) return 0;
         const base = offset & ~@as(u32, 3);
         if (self.computed(base, offset)) |value| return narrow(value, width);
+        const span: u32 = @min(@as(u32, width), 4);
         var value: u32 = 0;
         var index: u32 = 0;
-        while (index < width and offset + index < win_span) : (index += 1) {
+        while (index < span and offset + index < win_span) : (index += 1) {
             const shift: u5 = @intCast(index * 8);
             value |= @as(u32, self.reg[offset + index]) << shift;
         }
@@ -155,9 +156,10 @@ pub const Gptp = struct {
     pub fn write(self: *Gptp, address: u32, width: u3, value: u32) void {
         const offset = address -% win_base;
         if (offset >= win_span) return;
+        const span: u32 = @min(@as(u32, width), 4);
         var staged: ?usize = null;
         var index: u32 = 0;
-        while (index < width and offset + index < win_span) : (index += 1) {
+        while (index < span and offset + index < win_span) : (index += 1) {
             const shift: u5 = @intCast(index * 8);
             const byte: u8 = @truncate(value >> shift);
             if (self.store(offset + index, byte)) |unit| staged = unit;
@@ -591,4 +593,11 @@ test "the tail above the unit blocks is shadow, not a third unit" {
 
 test {
     _ = timer;
+}
+
+test "oversized access widths clamp to four bytes without shift panic" {
+    var block = gptp.Gptp.init();
+    const addr = unitReg(0, gptp.unit_off.ptptivc);
+    block.write(addr, 7, 0xCAFE_BABE);
+    try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), block.read(addr, 7));
 }

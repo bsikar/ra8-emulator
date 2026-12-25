@@ -75,6 +75,7 @@ pub const Prcr = struct {
 
     pub fn read(self: *Prcr, address: u32, width: u3) u32 {
         const offset = address -% win_base;
+        if (offset >= win_span) return 0;
         // PRKEY is write-only, so only the group byte answers.
         const word: u16 = self.groups;
         if (width >= 2 and offset == 0) return word;
@@ -83,7 +84,9 @@ pub const Prcr = struct {
     }
 
     pub fn write(self: *Prcr, address: u32, width: u3, value: u32) void {
-        self.writeMask(address -% win_base, width, value, group.all);
+        const offset = address -% win_base;
+        if (offset >= win_span) return;
+        self.writeMask(offset, width, value, group.all);
     }
 
     fn writeMask(self: *Prcr, offset: u32, width: u3, value: u32, writable_mask: u16) void {
@@ -131,8 +134,9 @@ pub const Prcr = struct {
 
 fn readNsThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *Prcr = @ptrCast(@alignCast(context));
-    const word: u16 = self.groups & (group.all & ~group.rst);
     const offset = address -% ns_win_base;
+    if (offset >= win_span) return 0;
+    const word: u16 = self.groups & (group.all & ~group.rst);
     if (width >= 2 and offset == 0) return word;
     const shift: u4 = @intCast((offset & 1) * 8);
     return (@as(u32, word) >> shift) & 0xFF;
@@ -140,7 +144,9 @@ fn readNsThunk(context: *anyopaque, address: u32, width: u3) u32 {
 
 fn writeNsThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Prcr = @ptrCast(@alignCast(context));
-    self.writeMask(address -% ns_win_base, width, value, group.all & ~group.rst);
+    const offset = address -% ns_win_base;
+    if (offset >= win_span) return;
+    self.writeMask(offset, width, value, group.all & ~group.rst);
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
@@ -259,4 +265,12 @@ test "PRCR_NS preserves Secure PRC5 and blocks Non-secure writes to PRC5" {
     try std.testing.expectEqual(@as(?u32, prcr.group.lpm), bus.tryRead(prcr.ns_win_base, 2));
     try std.testing.expectEqual(@as(?u32, prcr.group.rst | prcr.group.lpm), bus.tryRead(prcr.win_base, 2));
     try std.testing.expect(unit.unlocked(prcr.group.rst | prcr.group.lpm));
+}
+
+test "out-of-window PRCR accesses return zero and do not alias or count bad keys" {
+    var unit = prcr.Prcr.init();
+    unit.write(prcr.win_base + prcr.win_span, 2, prcr.unlockWord(prcr.group.cgc));
+    unit.write(prcr.win_base - 2, 2, 0x1234);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.read(prcr.win_base + prcr.win_span, 2));
 }

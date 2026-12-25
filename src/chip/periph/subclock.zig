@@ -89,11 +89,13 @@ pub const Unit = struct {
     }
 
     pub fn read(self: *const Unit, address: u32, width: u3) u32 {
+        if (address < win_base or address >= win_base + win_span) return 0;
         const word: u32 = (@as(u32, self.somcr) << 8) | self.sosccr;
         return lanes.part(word, address - win_base, width);
     }
 
     pub fn write(self: *Unit, address: u32, width: u3, value: u32) void {
+        if (address < win_base or address >= win_base + win_span) return;
         if (!self.protection.unlocked(guard)) {
             self.dropped_locked +%= 1;
             return;
@@ -121,12 +123,12 @@ pub const Unit = struct {
             self.refused_running +%= 1;
             return false;
         }
-        self.somcr = value;
+        self.somcr = value & field.sodrv;
         return true;
     }
 
     fn storeControl(self: *Unit, value: u8, was_running: bool) void {
-        self.sosccr = value;
+        self.sosccr = value & field.sostp;
         if (!was_running and self.running()) self.starts +%= 1;
     }
 
@@ -343,4 +345,22 @@ test "a refused drive store still breaks quiet" {
 
 test {
     _ = loco;
+}
+
+test "out-of-window accesses are ignored and reserved SOSCCR/SOMCR bits stay clear" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.unit.write(subclock.win_base - 1, 1, 0x03);
+    fix.unit.write(subclock.win_base + subclock.win_span, 1, 0x03);
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(subclock.win_base - 1, 1));
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(subclock.win_base + subclock.win_span, 1));
+    try std.testing.expect(fix.unit.quiet());
+    fix.unlock();
+    fix.unit.write(subclock.win_base + subclock.win_span, 1, 0x03);
+    try std.testing.expectEqual(subclock.Drive.standard, fix.unit.drive());
+    try std.testing.expect(fix.unit.quiet());
+    fix.storeMode(0xFF);
+    fix.storeControl(0xFF);
+    try std.testing.expectEqual(@as(u32, subclock.field.sodrv), fix.unit.read(subclock.win_base + 1, 1));
+    try std.testing.expectEqual(@as(u32, subclock.field.sostp), fix.unit.read(subclock.win_base, 1));
 }
