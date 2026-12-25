@@ -29,7 +29,10 @@ pub const Format = struct {
 
     pub fn valid(self: Format) bool {
         const width = self.bits == 16 or self.bits == 24 or self.bits == 32;
-        return width and self.rate != 0 and self.channels != 0;
+        if (!width or self.rate == 0 or self.channels == 0) return false;
+        const align_bytes = std.math.mul(u16, self.bytesPerSample(), self.channels) catch return false;
+        _ = std.math.mul(u32, self.rate, align_bytes) catch return false;
+        return true;
     }
 
     pub fn bytesPerSample(self: Format) u16 {
@@ -77,7 +80,7 @@ pub const Recorder = struct {
     /// The sample index `elapsed_ns` names, counting every channel.
     fn slot(self: *const Recorder, elapsed_ns: u64) u64 {
         const per_s = @as(u128, self.format.rate) * self.format.channels;
-        return @intCast(@as(u128, elapsed_ns) * per_s / ns_per_s);
+        return @intCast(@min(@as(u128, elapsed_ns) * per_s / ns_per_s, std.math.maxInt(u64)));
     }
 
     /// Bytes of sample data the WAV will carry, whole frames only.
@@ -232,4 +235,16 @@ test "a burst early for its slots goes where the stream is, with no silence" {
     }
     try std.testing.expectEqual(@as(usize, 4), r.samples.items.len);
     try std.testing.expectEqual(@as(u64, 0), r.silent);
+}
+
+test "formats whose block align or byte rate overflow WAV header fields are refused" {
+    const overflow = [_]Format{
+        .{ .rate = 48000, .bits = 32, .channels = 20000 },
+        .{ .rate = 0x4000_0000, .bits = 32, .channels = 2 },
+    };
+    for (overflow) |format| {
+        try std.testing.expectError(error.BadFormat, Recorder.init(format));
+    }
+    const r = try Recorder.init(.{ .rate = 0x3FFF_FFFF, .bits = 16, .channels = 2 });
+    try std.testing.expectEqual(std.math.maxInt(u64), r.slot(std.math.maxInt(u64)));
 }

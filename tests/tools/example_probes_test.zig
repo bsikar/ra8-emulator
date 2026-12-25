@@ -225,3 +225,13 @@ test "lcd_color_cycle passes once its backdrop register reads blue" {
     try std.testing.expectEqual(probes.Judgement.pass, probes.judge(probe, blue));
     try std.testing.expectEqual(probes.Judgement.fail, probes.judge(probe, red));
 }
+
+test "dumped parses dump-sym and dump-mem lines with Windows CRLF endings" {
+    const sym_crlf = "  dump-sym      : g_counter @0x22000000 = 42\r\n";
+    try std.testing.expectEqual(@as(?u32, 42), probes.dumped(sym_crlf, "g_counter"));
+
+    const mem_crlf =
+        "  dump-mem      : 0x40343014 @0x40343014\r\n" ++
+        "                  +0x0000 0x000000FF\r\n";
+    try std.testing.expectEqual(@as(?u32, 0x000000FF), probes.dumped(mem_crlf, "0x40343014"));
+}

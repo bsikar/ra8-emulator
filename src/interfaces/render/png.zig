@@ -40,8 +40,9 @@ fn header(width: u32, height: u32) [13]u8 {
 /// Encode `rgba` (row-major, width*height*4 bytes, no padding) as a PNG.
 pub fn encode(allocator: std.mem.Allocator, writer: anytype, width: u32, height: u32, rgba: []const u8) !void {
     if (width == 0 or height == 0) return Error.EmptyImage;
-    const row = @as(usize, width) * bytes_per_pixel;
-    if (rgba.len != row * height) return Error.BadShape;
+    const row = std.math.mul(usize, width, bytes_per_pixel) catch return Error.BadShape;
+    const expected = std.math.mul(usize, row, height) catch return Error.BadShape;
+    if (rgba.len != expected) return Error.BadShape;
     var idat: std.Io.Writer.Allocating = try .initCapacity(allocator, 64);
     defer idat.deinit();
     const window = try allocator.alloc(u8, std.compress.flate.max_window_len);
@@ -61,7 +62,8 @@ pub fn encode(allocator: std.mem.Allocator, writer: anytype, width: u32, height:
 /// Unpack ARGB8888 words, the GLCDC's composited format, into RGBA bytes.
 /// `out` must hold four bytes per pixel.
 pub fn fromArgb(pixels: []const u32, out: []u8) Error!void {
-    if (out.len != pixels.len * bytes_per_pixel) return Error.BadShape;
+    const expected = std.math.mul(usize, pixels.len, bytes_per_pixel) catch return Error.BadShape;
+    if (out.len != expected) return Error.BadShape;
     for (pixels, 0..) |argb, index| {
         const at = out[index * bytes_per_pixel ..][0..bytes_per_pixel];
         at[0] = @truncate(argb >> 16);
@@ -138,4 +140,12 @@ test "ARGB8888 words unpack to R, G, B, A bytes" {
     try std.testing.expectEqualSlices(u8, &[_]u8{ 0xFF, 0x40, 0x20, 0x80, 0, 0, 0xFF, 0 }, &out);
     var short: [4]u8 = undefined;
     try std.testing.expectError(Error.BadShape, fromArgb(&pixels, &short));
+}
+
+test "overflowing dimensions are refused with BadShape before writing" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    const max_u32 = std.math.maxInt(u32);
+    try std.testing.expectError(Error.BadShape, encode(std.testing.allocator, &out.writer, max_u32, max_u32, &.{}));
+    try std.testing.expectEqual(@as(usize, 0), out.written().len);
 }

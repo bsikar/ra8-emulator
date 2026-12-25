@@ -48,7 +48,7 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
         }
         if (code == 257) return out.toOwnedSlice(allocator);
         if (prev) |p| {
-            if (code > next) return error.BadCode;
+            if (code > next or code >= 4096) return error.BadCode;
             const first = if (code < next) table[code].first else table[p].first;
             if (next < 4096) {
                 table[next] = .{ .prefix = p, .suffix = first, .first = table[p].first, .len = table[p].len + 1 };
@@ -60,4 +60,27 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
         prev = code;
     }
     return error.NoEnd;
+}
+
+test "lzw_decode rejects truncated streams without an end code" {
+    try std.testing.expectError(error.NoEnd, decode(std.testing.allocator, &.{}));
+    // Clear code (256) in 9-bit LSB-first packing with no end code following.
+    try std.testing.expectError(error.NoEnd, decode(std.testing.allocator, &.{ 0x00, 0x01 }));
+}
+
+test "lzw_decode rejects invalid initial codes and out-of-range dictionary indices" {
+    // First non-clear code is 258 (>= 256) -> BadCode.
+    const bad_first = [_]u8{ 0x00, 0x05, 0x02 };
+    try std.testing.expectError(error.BadCode, decode(std.testing.allocator, &bad_first));
+
+    // Clear (256), literal 0x41 (65), then code 260 (> next=258) -> BadCode.
+    // Bits (9 each): 0x100, 0x041, 0x104
+    const bits: u32 = 0x100 | (@as(u32, 0x041) << 9) | (@as(u32, 0x104) << 18);
+    const bad_next = [_]u8{
+        @truncate(bits),
+        @truncate(bits >> 8),
+        @truncate(bits >> 16),
+        @truncate(bits >> 24),
+    };
+    try std.testing.expectError(error.BadCode, decode(std.testing.allocator, &bad_next));
 }

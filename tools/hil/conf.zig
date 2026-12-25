@@ -46,15 +46,15 @@ pub const Conf = struct {
     /// mode that names neither.
     pub fn floorMs(conf: Conf) ?u32 {
         const seconds = conf.windowS() orelse return null;
-        return @min(seconds * 1000, max_floor_ms);
+        return @min(seconds *| 1000, max_floor_ms);
     }
 
     fn windowS(conf: Conf) ?u32 {
         const boot = conf.probe_boot_s orelse 0;
-        if (conf.probe_seconds) |window| return window + boot;
+        if (conf.probe_seconds) |window| return window +| boot;
         if (conf.timeout_s) |timeout| return timeout;
         const mode = conf.mode orelse return null;
-        if (std.mem.eql(u8, mode, "jlink_memprobe")) return bench_probe_s + boot;
+        if (std.mem.eql(u8, mode, "jlink_memprobe")) return bench_probe_s +| boot;
         if (std.mem.eql(u8, mode, "uart_scrape")) return bench_scrape_s;
         return null;
     }
@@ -151,7 +151,8 @@ pub const console_prefix = "console> ";
 pub fn judge(conf: Conf, report: []const u8) ?Judgement {
     var passed = false;
     var lines = std.mem.splitScalar(u8, report, '\n');
-    while (lines.next()) |line| {
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r");
         if (!std.mem.startsWith(u8, line, console_prefix)) continue;
         const text = line[console_prefix.len..];
         if (conf.refused(text)) return .fail;

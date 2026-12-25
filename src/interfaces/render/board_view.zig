@@ -50,6 +50,7 @@ fn argbOf(rgb565: u16) u32 {
 pub fn compose(canvas: []u32, panel: []const u32, width: u32, height: u32, leds: []const Led) void {
     const view = size(width, height);
     std.debug.assert(canvas.len == @as(usize, view.width) * view.height);
+    std.debug.assert(panel.len == @as(usize, width) * height);
     @memset(canvas, pcb);
     fill(canvas, view.width, margin - 1, margin - 1, width + 2, height + 2, bezel);
     for (0..height) |row| {
@@ -59,9 +60,9 @@ pub fn compose(canvas: []u32, panel: []const u32, width: u32, height: u32, leds:
     }
     const top = height + 2 * margin + (strip - led_side) / 2 - margin / 2;
     for (leds, 0..) |led, i| {
-        const left = margin + @as(u32, @intCast(i)) * (led_side + led_gap);
+        const left = @as(u64, margin) + @as(u64, i) * (led_side + led_gap);
         if (left + led_side > view.width) break;
-        fill(canvas, view.width, left, top, led_side, led_side, if (led.on) argbOf(led.rgb565) else dark);
+        fill(canvas, view.width, @intCast(left), top, led_side, led_side, if (led.on) argbOf(led.rgb565) else dark);
     }
 }
 
