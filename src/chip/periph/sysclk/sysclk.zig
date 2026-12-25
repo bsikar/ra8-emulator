@@ -509,4 +509,5 @@ test "RA8E1 tree resets to MOCO and prices HOCO at configured 48 MHz" {
 
 test {
     _ = div;
+    _ = rate;
 }

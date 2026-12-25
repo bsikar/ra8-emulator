@@ -562,5 +562,6 @@ test "PLL2 alone breaks quiet, and says nothing about PLL1" {
 }
 
 test {
+    _ = config;
     _ = div;
 }

@@ -249,3 +249,7 @@ test "DLMMON resets to OEM state at +0x38 and ignores software stores" {
     const rma_unit = test_samon.Unit{ .dlm = 0x8 };
     try std.testing.expectEqual(@as(u32, 0x8), rma_unit.read(test_samon.dlm_address, 4));
 }
+
+test {
+    _ = test_samon;
+}

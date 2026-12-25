@@ -50,7 +50,8 @@ pub const Cursor = struct {
         while (true) : (shift += 7) {
             if (shift >= 70) return Error.Unsupported;
             const next = try self.byte();
-            if (shift < 64) result |= @as(u64, next & 0x7f) << @intCast(shift);
+            if (shift == 63 and (next & 0xfe) != 0) return Error.Unsupported;
+            result |= @as(u64, next & 0x7f) << @intCast(shift);
             if (next & 0x80 == 0) return result;
         }
     }
@@ -62,7 +63,10 @@ pub const Cursor = struct {
         while (next & 0x80 != 0) : (shift += 7) {
             if (shift >= 70) return Error.Unsupported;
             next = try self.byte();
-            if (shift < 64) result |= @as(u64, next & 0x7f) << @intCast(shift);
+            if (shift == 63) {
+                if (next != 0x00 and next != 0x7f) return Error.Unsupported;
+            }
+            result |= @as(u64, next & 0x7f) << @intCast(shift);
         }
         if (shift < 64 and next & 0x40 != 0) result |= ~@as(u64, 0) << @intCast(shift);
         return @bitCast(result);
@@ -82,4 +86,59 @@ pub fn stringAt(section: []const u8, offset: u64) Error![]const u8 {
     if (start >= section.len) return Error.Truncated;
     var cursor = Cursor{ .bytes = section, .at = start };
     return cursor.string();
+}
+
+test "cursor byte, int, take, skip, and done track bounds" {
+    const data = [_]u8{ 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc };
+    var c = Cursor{ .bytes = &data };
+    try std.testing.expect(!c.done());
+    try std.testing.expectEqual(@as(u8, 0x12), try c.byte());
+    try std.testing.expectEqual(@as(u16, 0x5634), try c.int(u16));
+    try c.skip(1);
+    try std.testing.expectEqualSlices(u8, &.{ 0x9a, 0xbc }, try c.take(2));
+    try std.testing.expect(c.done());
+    try std.testing.expectError(Error.Truncated, c.byte());
+    try std.testing.expectError(Error.Truncated, c.take(1));
+    try std.testing.expectError(Error.Truncated, c.skip(std.math.maxInt(u64)));
+}
+
+test "cursor uleb decodes boundaries and rejects truncated or >64-bit encodings" {
+    var c0 = Cursor{ .bytes = &.{0x00} };
+    try std.testing.expectEqual(@as(u64, 0), try c0.uleb());
+    var c1 = Cursor{ .bytes = &.{ 0x80, 0x01 } };
+    try std.testing.expectEqual(@as(u64, 128), try c1.uleb());
+    var cmax = Cursor{ .bytes = &.{ 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01 } };
+    try std.testing.expectEqual(std.math.maxInt(u64), try cmax.uleb());
+    var ctrunc = Cursor{ .bytes = &.{ 0x80, 0x80 } };
+    try std.testing.expectError(Error.Truncated, ctrunc.uleb());
+    var cwide = Cursor{ .bytes = &.{ 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02 } };
+    try std.testing.expectError(Error.Unsupported, cwide.uleb());
+    var c11 = Cursor{ .bytes = &.{ 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01 } };
+    try std.testing.expectError(Error.Unsupported, c11.uleb());
+}
+
+test "cursor sleb decodes signed boundaries and rejects >64-bit overflow" {
+    var cneg = Cursor{ .bytes = &.{0x7f} };
+    try std.testing.expectEqual(@as(i64, -1), try cneg.sleb());
+    var cneg2 = Cursor{ .bytes = &.{ 0x9b, 0xf1, 0x59 } };
+    try std.testing.expectEqual(@as(i64, -624485), try cneg2.sleb());
+    var cmax = Cursor{ .bytes = &.{ 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00 } };
+    try std.testing.expectEqual(std.math.maxInt(i64), try cmax.sleb());
+    var cmin = Cursor{ .bytes = &.{ 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f } };
+    try std.testing.expectEqual(std.math.minInt(i64), try cmin.sleb());
+    var cpos_ov = Cursor{ .bytes = &.{ 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01 } };
+    try std.testing.expectError(Error.Unsupported, cpos_ov.sleb());
+    var cneg_ov = Cursor{ .bytes = &.{ 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7e } };
+    try std.testing.expectError(Error.Unsupported, cneg_ov.sleb());
+    var ctrunc = Cursor{ .bytes = &.{0x80} };
+    try std.testing.expectError(Error.Truncated, ctrunc.sleb());
+}
+
+test "cursor string and stringAt handle empty, terminated, missing NUL, and OOB" {
+    const sec = "foo\x00\x00bar";
+    try std.testing.expectEqualStrings("foo", try stringAt(sec, 0));
+    try std.testing.expectEqualStrings("", try stringAt(sec, 4));
+    try std.testing.expectError(Error.Truncated, stringAt(sec, 5));
+    try std.testing.expectError(Error.Truncated, stringAt(sec, sec.len));
+    try std.testing.expectError(Error.Truncated, stringAt(sec, std.math.maxInt(u64)));
 }

@@ -79,3 +79,45 @@ pub const Config = struct {
         self.stores +%= 1;
     }
 };
+
+test "pll config reset state is quiet, unconfigured, and returns null output ratios" {
+    const cfg: Config = .{};
+    try std.testing.expect(cfg.quiet());
+    try std.testing.expect(!cfg.configured());
+    try std.testing.expectEqual(div.Source.main, cfg.source());
+    try std.testing.expectEqual(@as(?u8, 1), cfg.inputRatio());
+    try std.testing.expectEqual([3]?u8{ null, null, null }, cfg.outputRatios());
+}
+
+test "pll config storeCcr merges lanes and tracks undefined input divider" {
+    var cfg: Config = .{};
+    cfg.storeCcr(0, 4, 0x0000_FA02);
+    try std.testing.expect(!cfg.quiet());
+    try std.testing.expect(cfg.configured());
+    try std.testing.expectEqual(@as(u32, 1), cfg.stores);
+    try std.testing.expectEqual(@as(?u8, 3), cfg.inputRatio());
+    cfg.storeCcr(0, 1, 0x13);
+    try std.testing.expectEqual(div.Source.hoco, cfg.source());
+    try std.testing.expectEqual(@as(?u8, null), cfg.inputRatio());
+    try std.testing.expectEqual(@as(u32, 2), cfg.stores);
+}
+
+test "pll config storeCcr2 rejects prohibited divider atomically and counts barriers" {
+    var cfg: Config = .{};
+    cfg.storeCcr2(0, 2, 0x0451);
+    try std.testing.expectEqual(@as(u16, 0x0451), cfg.ccr2);
+    try std.testing.expectEqual([3]?u8{ 2, 6, 5 }, cfg.outputRatios());
+    cfg.storeCcr2(0, 2, 0x0450);
+    try std.testing.expectEqual(@as(u16, 0x0451), cfg.ccr2);
+    try std.testing.expectEqual(@as(u32, 1), cfg.prohibited_divider);
+    cfg.storeCcr2(1, 1, 0x00);
+    try std.testing.expectEqual(@as(u16, 0x0451), cfg.ccr2);
+    try std.testing.expectEqual(@as(u32, 2), cfg.prohibited_divider);
+    var idle_cfg: Config = .{};
+    idle_cfg.refuseRunning();
+    try std.testing.expect(!idle_cfg.quiet());
+    try std.testing.expect(!idle_cfg.configured());
+    try std.testing.expectEqual(@as(u32, 1), idle_cfg.dropped_running);
+}
+
+const std = @import("std");

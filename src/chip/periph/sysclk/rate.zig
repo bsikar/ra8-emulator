@@ -75,3 +75,37 @@ fn pllPFor(config: pll_config.Config, selected_hoco_hz: u64) ?u64 {
 pub fn pllP(config: pll_config.Config) ?u64 {
     return pllPFor(config, hoco_hz);
 }
+
+test "sysclk rate derives direct oscillator sources and nulls unmodelled ones" {
+    const base = Inputs{ .source = .moco, .divcr2 = 0, .pll1 = .{}, .pll2 = .{} };
+    try std.testing.expectEqual(@as(?u64, 8_000_000), sourceHz(base));
+    var hoco_in = base;
+    hoco_in.source = .hoco;
+    try std.testing.expectEqual(@as(?u64, 20_000_000), sourceHz(hoco_in));
+    hoco_in.hoco_hz = 48_000_000;
+    try std.testing.expectEqual(@as(?u64, 48_000_000), sourceHz(hoco_in));
+    var main_in = base;
+    main_in.source = .main;
+    try std.testing.expectEqual(@as(?u64, 24_000_000), sourceHz(main_in));
+    for ([_]sysclk.Source{ .loco, .subck, .reserved }) |src| {
+        var unk = base;
+        unk.source = src;
+        try std.testing.expectEqual(@as(?u64, null), sourceHz(unk));
+    }
+}
+
+test "sysclk rate computes EK-RA8D2 1 GHz PLL1 and rejects invalid configs or dividers" {
+    const qs: PllConfig = .{ .ccr = 0x0000_FA02, .ccr2 = 0x0451 };
+    try std.testing.expectEqual(@as(?u64, 1_000_000_000), pllP(qs));
+    const inputs = Inputs{ .source = .pll1, .divcr2 = 0x0010, .pll1 = qs, .pll2 = .{} };
+    try std.testing.expectEqual(@as(?u64, 1_000_000_000), coreHz(inputs, .cpu0));
+    try std.testing.expectEqual(@as(?u64, 500_000_000), coreHz(inputs, .cpu1));
+    const bad_div = Inputs{ .source = .pll1, .divcr2 = 0x0070, .pll1 = qs, .pll2 = .{} };
+    try std.testing.expectEqual(@as(?u64, null), coreHz(bad_div, .cpu1));
+    const bad_in: PllConfig = .{ .ccr = 0x0000_FA03, .ccr2 = 0x0451 };
+    try std.testing.expectEqual(@as(?u64, null), pllP(bad_in));
+    const zero_mul: PllConfig = .{ .ccr = 0x0000_0000, .ccr2 = 0x0451 };
+    try std.testing.expectEqual(@as(?u64, null), pllP(zero_mul));
+}
+
+const std = @import("std");

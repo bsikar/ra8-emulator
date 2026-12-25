@@ -10,6 +10,7 @@ pub const var_loc = @import("var_loc.zig");
 pub const vars = @import("vars.zig");
 
 test {
+    _ = cursor;
     _ = frame;
     _ = info;
     _ = line;

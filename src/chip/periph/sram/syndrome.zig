@@ -110,3 +110,57 @@ pub const Table = struct {
         }
     }
 };
+
+test "sram syndrome compute separates every single-bit data flip with odd parity" {
+    const zero: [8]u8 = @splat(0);
+    const base_syn = compute(&zero);
+    try std.testing.expectEqual(@as(u8, 0), base_syn);
+    for (0..64) |bit| {
+        var flipped = zero;
+        flipped[bit / 8] ^= @as(u8, 1) << @intCast(bit % 8);
+        const syn = compute(&flipped);
+        try std.testing.expect(syn != base_syn);
+        try std.testing.expectEqual(@as(u8, 1), (syn >> 7) ^ (@as(u8, @popCount(syn & 0x7F)) & 1));
+    }
+}
+
+test "sram syndrome table tracks set, overwrite, clear, check, and capacity eviction" {
+    var tab: Table = .{};
+    const line: [8]u8 = .{ 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 };
+    const good = compute(&line);
+    try std.testing.expectEqual(CheckResult.clean, tab.check(0x100, &line));
+    tab.set(0x100, good ^ 0x01);
+    try std.testing.expectEqual(@as(u8, 1), tab.count);
+    try std.testing.expectEqual(CheckResult.corrected, tab.check(0x100, &line));
+    tab.set(0x100, good ^ 0x03);
+    try std.testing.expectEqual(@as(u8, 1), tab.count);
+    try std.testing.expectEqual(CheckResult.uncorrectable, tab.check(0x100, &line));
+    tab.clear(0x999);
+    try std.testing.expectEqual(@as(u8, 1), tab.count);
+    tab.clear(0x100);
+    try std.testing.expectEqual(@as(u8, 0), tab.count);
+    for (0..capacity + 1) |i| {
+        tab.set(@intCast(i * 8), @truncate(i + 1));
+    }
+    try std.testing.expectEqual(@as(u8, capacity), tab.count);
+    try std.testing.expectEqual(@as(?u8, null), tab.find(0));
+    try std.testing.expectEqual(@as(?u8, capacity + 1), tab.find(capacity * 8));
+}
+
+test "sram syndrome readBypass and writeBypass honor byte lanes and STRD beat" {
+    var tab: Table = .{};
+    const line: [8]u8 = .{ 1, 2, 3, 4, 5, 6, 7, 8 };
+    const good = compute(&line);
+    var buf: [4]u8 = undefined;
+    tab.readBypass(0x40, &line, 0, &buf);
+    try std.testing.expectEqualSlices(u8, &.{ good, 0, 0, 0 }, &buf);
+    tab.readBypass(0x40, &line, 4, &buf);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, &buf);
+    tab.writeBypass(0x40, &line, 1, &.{good ^ 0x04});
+    tab.writeBypass(0x40, &line, 0, &.{});
+    try std.testing.expectEqual(@as(u8, 0), tab.count);
+    tab.writeBypass(0x40, &line, 4, &.{ good ^ 0x04, 0, 0, 0 });
+    try std.testing.expectEqual(@as(?u8, good ^ 0x04), tab.find(0x40));
+    tab.writeBypass(0x40, &line, 0, &.{ good, 0, 0, 0 });
+    try std.testing.expectEqual(@as(u8, 0), tab.count);
+}

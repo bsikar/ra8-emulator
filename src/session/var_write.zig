@@ -336,3 +336,7 @@ fn addSigned(base: u32, delta: i64) u32 {
     const wrapped: i64 = @as(i64, base) + delta;
     return @truncate(@as(u64, @bitCast(wrapped)));
 }
+
+test {
+    _ = var_value;
+}

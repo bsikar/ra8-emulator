@@ -78,3 +78,29 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Unit = @ptrCast(@alignCast(context));
     self.write(address, width, value);
 }
+
+test "samon word encodes null as blank 0x1FF and preserves u9 bounds" {
+    try std.testing.expectEqual(@as(u32, 0x1FF) << area_shift, word(null));
+    try std.testing.expectEqual(@as(u32, 0), word(0));
+    try std.testing.expectEqual(@as(u32, 0x12A) << area_shift, word(0x12A));
+    try std.testing.expectEqual(@as(u32, 0x1FF) << area_shift, word(0x1FF));
+}
+
+test "samon blocks and dlmBlock route reads and ignore wrapping stores" {
+    var unit = Unit{ .cms = 0x20, .sfs = 0x07, .dlm = 0x4, .ignored_stores = std.math.maxInt(u32) };
+    const wins = unit.blocks();
+    const dlm_win = unit.dlmBlock();
+    try std.testing.expectEqual(cms_address, wins[0].base);
+    try std.testing.expectEqual(sfs_address, wins[1].base);
+    try std.testing.expectEqual(dlm_address, dlm_win.base);
+    try std.testing.expectEqual(word(0x20), wins[0].readFn(wins[0].context, cms_address, 4));
+    try std.testing.expectEqual(word(0x07), wins[1].readFn(wins[1].context, sfs_address, 4));
+    try std.testing.expectEqual(@as(u32, 0x4), dlm_win.readFn(dlm_win.context, dlm_address, 4));
+    wins[0].writeFn(wins[0].context, cms_address, 4, 0xDEAD_BEEF);
+    wins[1].writeFn(wins[1].context, sfs_address, 4, 0x1234_5678);
+    try std.testing.expectEqual(@as(u32, 1), unit.ignored_stores);
+    try std.testing.expectEqual(word(0x20), unit.read(cms_address, 4));
+    try std.testing.expectEqual(word(0x07), unit.read(sfs_address, 4));
+}
+
+const std = @import("std");
