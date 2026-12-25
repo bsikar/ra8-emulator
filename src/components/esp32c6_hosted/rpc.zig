@@ -20,9 +20,10 @@ pub const Id = struct {
     const req_base: u32 = 256;
     const resp_base: u32 = 512;
 
-    /// The response id answering request `id`.
-    fn responseTo(id: u32) u32 {
-        return id - req_base + resp_base;
+    /// The response id answering request `id`, or null when outside the request range.
+    fn responseTo(id: u32) ?u32 {
+        if (id < req_base) return null;
+        return std.math.add(u32, id - req_base, resp_base) catch null;
     }
 };
 
@@ -65,6 +66,7 @@ pub const Reader = struct {
             if (self.pos >= self.buf.len) return Error.Truncated;
             const b = self.buf[self.pos];
             self.pos += 1;
+            if (shift == 63 and b > 1) return Error.Truncated;
             value |= @as(u64, b & 0x7F) << @as(u6, @intCast(shift));
             if (b < 0x80) return value;
         }
@@ -160,7 +162,8 @@ pub fn answerFrame(out: *[frame.frame_size]u8, req: Request) Error!bool {
     } else if (!isBare(req.id) and !try station.body(&body, req.id)) return false;
     var proto_buf: [320]u8 = undefined;
     var proto: event.Writer = .{ .buf = &proto_buf };
-    try response(&proto, Id.responseTo(req.id), req.uid, body.written());
+    const resp_id = Id.responseTo(req.id) orelse return false;
+    try response(&proto, resp_id, req.uid, body.written());
     var payload_buf: [384]u8 = undefined;
     var payload: event.Writer = .{ .buf = &payload_buf };
     try event.envelope(&payload, event.endpoint_response, proto.written());

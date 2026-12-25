@@ -45,6 +45,7 @@ pub fn answer(out: []u8, request: []const u8, resolver: Resolver) ?usize {
         if (count > max_answers) count = max_answers;
     }
 
+    if (12 + question.len > out.len) return null;
     const answer_bytes = @as(usize, count) * 16;
     const needed = 12 + question.len + answer_bytes;
     if (needed > out.len) {

@@ -10,4 +10,5 @@ test {
     _ = @import("esp32c6_hosted/replay_test.zig");
     _ = @import("esp32c6_hosted/scan_test.zig");
     _ = @import("esp32c6_hosted/tape/tape_test.zig");
+    _ = @import("../extra_fuzz_test.zig");
 }

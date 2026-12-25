@@ -52,8 +52,10 @@ pub fn writePayload(writer: *std.Io.Writer, part: anytype) !void {
 }
 
 pub fn readPayload(part: anytype, cursor: *fields.Cursor) fields.Error!void {
-    try fields.readOver(cursor, part, wiring);
-    if (!cursor.done() or !fits(part.wire) or part.wire.offset >= part.wire.rx.len) return error.BadValue;
+    var copy = part.*;
+    try fields.readOver(cursor, &copy, wiring);
+    if (!cursor.done() or !fits(copy.wire) or copy.wire.offset >= copy.wire.rx.len) return error.BadValue;
+    part.* = copy;
 }
 
 /// Rebuild the private sideband callback without changing saved pin levels.
