@@ -81,3 +81,7 @@ defer frame.deinit(allocator);
 | [`bsikar/ra8-emulator`](https://github.com/bsikar/ra8-emulator) | Cortex-M85/M55/M33 emulator & time-travel debugger in Zig (Ethos-U55 NPU, GDB/DAP, WebSocket RPC) |
 | [`bsikar/ra8-ci`](https://github.com/bsikar/ra8-ci) | Self-hosted multi-tier GitHub Actions scale-set plane (Azure, GCP Spot, Proxmox, Hyper-V), shared Zig cache, telemetry dashboard & leased HIL bench |
 | [`bsikar/ra8-hardware`](https://github.com/bsikar/ra8-hardware) | Rev 1 RA8P1 e-reader & portable/desktop audiophile DAP hardware design (KiCad schematics, PCB, math checks & `ngspice` sims) |
+| [`bsikar/ra8-ereader`](https://github.com/bsikar/ra8-ereader) | Custom RA8P1 e-reader board firmware, `CustomPart` emulator board plugin, and E2E UI verification |
+| [`bsikar/fw-rpc`](https://github.com/bsikar/fw-rpc) | Zero-dependency binary RPC framing, typed wire codecs, and loopback transport in Zig |
+| [`bsikar/ra8-target-model`](https://github.com/bsikar/ra8-target-model) | Shared zero-dependency RA8/RA4T1 memory map, bus layout, and silicon identity model in Zig |
+| [`bsikar/zig-mcp`](https://github.com/bsikar/zig-mcp) | Zero-dependency Model Context Protocol (MCP) server SDK in Zig (stdio & Streamable HTTP) |
