@@ -163,10 +163,10 @@ test "the group has a lockstep oracle" {
     try std.testing.expect(long_shift.group.oracle);
 }
 
-// Ported from tests/chip/core/long_shift_test.zig (the old seam), run
+// Ported from tests/chip/core/long_shift.zig (the old seam), run
 // against the core's groups (RA8EMU-252). The register, single-register
-// saturating and pair saturating cases sit in long_shift_reg_test.zig,
-// long_shift_sat_test.zig and long_shift_sat64_test.zig.
+// saturating and pair saturating cases sit in long_shift_reg.zig,
+// long_shift_sat.zig and long_shift_sat64.zig.
 
 test "seam port: lsll r2, r3, #2 shifts the pair" {
     try std.testing.expectEqual(@as(u64, 0x0000_0007_0000_0004), try run(0xEA52, 0x038F, 0xC000_0001, 1));

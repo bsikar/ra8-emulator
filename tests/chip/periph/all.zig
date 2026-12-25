@@ -2,31 +2,31 @@
 //! single line for them (RA8EMU-63). Every file under tests/chip/periph/ is reached
 //! from here, directly or through a file listed here.
 test {
-    _ = @import("bytelanes_test.zig");
-    _ = @import("dtc/arm_disarm_test.zig");
-    _ = @import("dtc/core_test.zig");
+    _ = @import("bytelanes.zig");
+    _ = @import("dtc/arm_disarm.zig");
+    _ = @import("dtc/core.zig");
     _ = @import("eth/all.zig");
-    _ = @import("glcdc/event_test.zig");
-    _ = @import("gpio/pins_test.zig");
+    _ = @import("glcdc/event.zig");
+    _ = @import("gpio/pins.zig");
     _ = @import("time/all.zig");
-    _ = @import("i3c/i3c_test.zig");
-    _ = @import("npu/all_test.zig");
-    _ = @import("rsip_test.zig");
-    _ = @import("riic/ack_test.zig");
-    _ = @import("riic/restart_test.zig");
-    _ = @import("riic/stop_test.zig");
-    _ = @import("riic/riic_test.zig");
-    _ = @import("riic/held_test.zig");
-    _ = @import("sdhi/fifo_test.zig");
-    _ = @import("sdhi/sdhi_test.zig");
-    _ = @import("usbhs/dfifo_test.zig");
-    _ = @import("usbhs/hold_test.zig");
-    _ = @import("usbhs/storage_test.zig");
-    _ = @import("usbhs/xfer/xfer_test.zig");
-    _ = @import("usbhs/xfer_summary_test.zig");
-    _ = @import("xspi/xspi_test.zig");
-    _ = @import("xspi/reset_test.zig");
-    _ = @import("icu/pin_irq_test.zig");
-    _ = @import("sci/input_test.zig");
-    _ = @import("usbhs/xfer/loop_test.zig");
+    _ = @import("i3c/i3c.zig");
+    _ = @import("npu/all.zig");
+    _ = @import("rsip.zig");
+    _ = @import("riic/ack.zig");
+    _ = @import("riic/restart.zig");
+    _ = @import("riic/stop.zig");
+    _ = @import("riic/riic.zig");
+    _ = @import("riic/held.zig");
+    _ = @import("sdhi/fifo.zig");
+    _ = @import("sdhi/sdhi.zig");
+    _ = @import("usbhs/dfifo.zig");
+    _ = @import("usbhs/hold.zig");
+    _ = @import("usbhs/storage.zig");
+    _ = @import("usbhs/xfer/xfer.zig");
+    _ = @import("usbhs/xfer_summary.zig");
+    _ = @import("xspi/xspi.zig");
+    _ = @import("xspi/reset.zig");
+    _ = @import("icu/pin_irq.zig");
+    _ = @import("sci/input.zig");
+    _ = @import("usbhs/xfer/loop.zig");
 }

@@ -4,7 +4,7 @@
 units), and `cpu1_narrow` (one unit) runs beside it. `work.zig` holds the
 unit of spin both use.
 
-The test step builds both images from this source (tests/fixtures/guests.zig) and tests/interfaces/cli/folded_guest_test.zig runs them on both
+The test step builds both images from this source (tests/fixtures/guests.zig) and tests/interfaces/cli/folded_guest.zig runs them on both
 cores with `--profile-folded`.
 
 `call_tree.elf` is the committed CPU0 image that the folded-profile tests embed. The functions are exported so it keeps sized symbols under their

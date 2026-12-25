@@ -172,7 +172,7 @@ test "BLXNS has no lockstep oracle" {
     try std.testing.expect(!blxns.group.oracle);
 }
 
-// Ported from tests/chip/core/tz_test.zig (the old seam's decode), run
+// Ported from tests/chip/core/tz.zig (the old seam's decode), run
 // against the core's group (RA8EMU-252). The seam decodes SP and PC too;
 // the core leaves those UNPREDICTABLE forms unclaimed.
 

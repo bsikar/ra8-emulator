@@ -2,6 +2,6 @@
 //! cross-module determinism and ShadowPool integration/stress suites live here
 //! (RA8EMU-1505).
 test {
-    _ = @import("guest_snapshot_determinism_test.zig");
-    _ = @import("shadow_pool_stress_test.zig");
+    _ = @import("guest_snapshot_determinism.zig");
+    _ = @import("shadow_pool_stress.zig");
 }

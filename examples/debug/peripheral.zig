@@ -1,5 +1,5 @@
 //! Nonempty SCI1 receive FIFO for real-GDB debugger-read stability checks.
-//! Model contract: sci/spi.zig and tests/chip/periph/sci/spi_test.zig.
+//! Model contract: sci/spi.zig and tests/chip/periph/sci/spi.zig.
 //! CCR3.MOD=011 clocks one idle 0xff into RX per TDR store on this unattached line.
 //! RDR reads pop once; debugger peeks must leave all three bytes for the guest.
 pub const panic = @import("std").debug.no_panic;

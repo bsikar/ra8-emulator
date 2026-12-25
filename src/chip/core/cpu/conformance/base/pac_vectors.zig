@@ -10,7 +10,7 @@
 //! against Rn and Rm, then branches to Rn with interworking. A failed check
 //! is an INVSTATE UsageFault with nothing changed. The PAC words below
 //! come from src/chip/core/cpu/qarma.zig, which matches the published QARMA5
-//! 64-bit known-answer vector (tests/chip/core/cpu/qarma_test.zig). SP or PC
+//! 64-bit known-answer vector (tests/chip/core/cpu/qarma.zig). SP or PC
 //! where the Arm ARM refuses them, other hint numbers and the 16-bit
 //! space are left unclaimed.
 const std = @import("std");

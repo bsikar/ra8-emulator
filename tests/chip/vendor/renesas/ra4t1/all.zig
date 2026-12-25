@@ -1,5 +1,5 @@
 //! Tests for RA4T1 silicon machine and peripheral blocks (`src/chip/vendor/renesas/ra4t1/`).
 test {
-    _ = @import("machine_test.zig");
-    _ = @import("snapshot_test.zig");
+    _ = @import("machine.zig");
+    _ = @import("snapshot.zig");
 }

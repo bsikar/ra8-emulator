@@ -145,7 +145,7 @@ fn listen(io: std.Io, live: *session_api.Session, plane: *transport_mod.Transpor
 const elf = ra8_board.image.elf;
 const memmap = ra8_chip.core.memmap;
 
-/// The program tests/session/zig/script_test.zig uses: a vector table at
+/// The program tests/session/zig/script.zig uses: a vector table at
 /// sram_base, reset at +0x18, a loop calling a helper at +0x8.
 const program = struct {
     const base: u32 = memmap.sram_base;

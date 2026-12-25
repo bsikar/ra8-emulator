@@ -11,7 +11,7 @@ const watch_bus = @import("../watch/bus.zig");
 const zig_core = @import("core.zig");
 const zig_cycles = @import("cycles.zig");
 
-/// Re-exported for tests/session/zig/monitor_test.zig.
+/// Re-exported for tests/session/zig/monitor.zig.
 pub const zig_monitor = @import("monitor.zig");
 
 /// How a driven run ended.

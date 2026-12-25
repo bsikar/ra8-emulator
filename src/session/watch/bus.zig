@@ -12,7 +12,7 @@ const std = @import("std");
 const bus = @import("ra8_chip").core.cpu.bus;
 const step_hook = @import("../step_hook.zig");
 
-/// Re-exported for tests/session/unit_view_test.zig.
+/// Re-exported for tests/session/unit_view.zig.
 pub const unit_view = @import("../unit_view.zig");
 const until = @import("ra8_chip").core.until;
 

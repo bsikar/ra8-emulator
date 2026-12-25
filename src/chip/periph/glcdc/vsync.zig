@@ -125,7 +125,7 @@ const Seen = struct {
 
 /// The boundary's sequencing: an edge advances the clock, then the sink
 /// hears of it. The frame event itself is the block's, tested in
-/// event_test.zig.
+/// event.zig.
 fn advance(boundary: *vsync.Vsync, now_ns: u64) void {
     if (boundary.tick(now_ns)) boundary.notify(now_ns);
 }

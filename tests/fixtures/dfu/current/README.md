@@ -90,7 +90,7 @@ the distinct payload marker or the firmware's
 payload marker, a verifier refusal, and the firmware's deterministic DFU path.
 An explicit DFU trigger requires that the verifier is never entered.
 
-Required matrix (`tests/session/boot_auth_test.zig`):
+Required matrix (`tests/session/boot_auth.zig`):
 
 | Input | Firmware result / terminal observation |
 | --- | --- |
@@ -126,7 +126,7 @@ CMake, Ninja, OpenSSL and the pinned Arm GNU 13.3 toolchain installed:
 git clone --no-checkout git@github.com:bsikar/ra8-firmware.git /tmp/firmware-test
 git -C /tmp/firmware-test checkout --detach 506703b68104c4fa630a08ba3c12b457e0da8ef1
 python3 tests/fixtures/dfu/current/rebuild.py /tmp/firmware-test /tmp/firmware-test-build
-zig build ra8_tests-exe -j1 -Doptimize=ReleaseFast -Dtest-filter=session.boot_auth_test --prefix /tmp/signed-boot-tests
+zig build ra8_tests-exe -j1 -Doptimize=ReleaseFast -Dtest-filter=session.boot_auth --prefix /tmp/signed-boot-tests
 bash tools/test_batch.sh /tmp/signed-boot-tests/bin/ra8_tests /tmp/signed-boot-tests.log
 ```
 

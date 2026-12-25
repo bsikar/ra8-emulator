@@ -19,7 +19,7 @@ zig build-obj -target thumb-freestanding-eabihf -mcpu=$M -O ReleaseSmall -fno-st
 zig cc -target thumb-freestanding-eabihf -mcpu=$M -nostdlib -Wl,--build-id=none -Wl,--gc-sections -Wl,-s -Wl,-e,Reset_Handler -Wl,-z,max-page-size=4 -Wl,-T,fpu.ld startup.o fp_basic.o -o fp_basic.elf
 ```
 
-`tests/chip/core/cpu/fp_corpus_test.zig` embeds this exact ELF and boots it
+`tests/chip/core/cpu/fp_corpus.zig` embeds this exact ELF and boots it
 through the Zig core. Its expected words come from the Arm ARM (DDI0553)
 FPAdd, FPSub, FPMul, FPDiv, FPSqrt and FPMulAdd pseudocode, rounding to
 nearest even. FPSCR is compared on its cumulative flag bits.
@@ -30,7 +30,7 @@ S32/U32, VCVTB between F16 and F32, and VRINTA/N/P/M/Z/X/R. Inputs include
 ties, negatives, values out of integer range, NaNs (quiet and signalling),
 half-precision overflow and subnormals. It stores each result with
 `FPSCR & 0x9F`. Build it with the same three commands, swapping `fp_basic`
-for `fp_cvt`. `tests/chip/core/cpu/fp_cvt_corpus_test.zig` boots it; the expected
+for `fp_cvt`. `tests/chip/core/cpu/fp_cvt_corpus.zig` boots it; the expected
 words in `fp_cvt_vectors.zig` come from the DDI0553 FPToFixed, FixedToFP,
 FPRoundInt and FPConvert pseudocode.
 
@@ -39,7 +39,7 @@ and double precision over ordered pairs, equal values, signed zeros,
 infinities, subnormals and quiet and signalling NaNs in both operand
 positions. Compares store `FPSCR & 0xF000009F` (NZCV and flags); min and max
 store the result too. Build it the same way, swapping in `fp_cmp`.
-`tests/chip/core/cpu/fp_cmp_corpus_test.zig` boots it; `fp_cmp_vectors.zig` holds
+`tests/chip/core/cpu/fp_cmp_corpus.zig` boots it; `fp_cmp_vectors.zig` holds
 the DDI0553 FPCompare, FPMaxNum and FPMinNum words.
 
 `fp_modes.zig` checks the remaining architectural modes. It runs RNE, RP,
@@ -47,7 +47,7 @@ RM and RZ over half-ULP addition, division and VCVTR; fixed-point VCVT;
 FZ on an F32 subnormal; DN on quiet and signalling NaNs; and F16 VADD,
 VMUL, VDIV, VSQRT and VFMA plus FZ16. Each operation stores its result and
 `FPSCR & 0x03C0009F`, including the control mode. Build it the same way,
-swapping in `fp_modes`. `fp_modes_corpus_test.zig` boots it and compares
+swapping in `fp_modes`. `fp_modes_corpus.zig` boots it and compares
 against the DDI0553 words in `fp_modes_vectors.zig`.
 
 `lob.zig` is the low-overhead-loop corpus. For trip counts 0,
@@ -56,7 +56,7 @@ word and byte sums, a word add, a halfword scale, a halfword dot product and
 a word hash. LLVM only turns these into DLSTP.8/.16/.32 with LETP, plain LE
 loops and Helium bodies at `-O ReleaseFast` with MVE on, so build it with
 `M=cortex_m85+mve_fp+fp_armv8d16+fullfp16` and `-O ReleaseFast` in the
-second command, swapping in `lob`. `lob_corpus_test.zig` boots it on the
+second command, swapping in `lob`. `lob_corpus.zig` boots it on the
 Zig core and compares against the host-worked words in `lob_vectors.zig`.
 
 `dsp.zig` is the Helium DSP corpus. For trip counts 0, 1, 7,
@@ -64,7 +64,7 @@ Zig core and compares against the host-worked words in `lob_vectors.zig`.
 and q31 dot products, q15 and q7 saturating adds, a q31 scale, a q15 max,
 an 8-tap q15 FIR and a fused f32 dot product, storing eight words per count.
 Build it like `lob` (`M=cortex_m85+mve_fp+fp_armv8d16+fullfp16`,
-`-O ReleaseFast`), swapping in `dsp`. `dsp_corpus_test.zig` boots it on the
+`-O ReleaseFast`), swapping in `dsp`. `dsp_corpus.zig` boots it on the
 Zig core and compares against the host-worked words in `dsp_vectors.zig`.
 
 `nnf.zig` is the TFLM / CMSIS-NN float corpus. For trip counts
@@ -72,7 +72,7 @@ Zig core and compares against the host-worked words in `dsp_vectors.zig`.
 fused fully-connected layer, element-wise add and mul with ReLU, a max, int8
 dequantize, round-to-nearest requantize, F16 fused dot products (one after
 narrowing F32 into an operand) and an abs-and-scale pass, storing eight words
-per count. Build it like `lob`, swapping in `nnf`. `nnf_corpus_test.zig`
+per count. Build it like `lob`, swapping in `nnf`. `nnf_corpus.zig`
 boots it on the Zig core and compares against the host-worked words in
 `nnf_vectors.zig`. The dequantize scale is 9/128 on purpose: with a power of
 two, LLVM folds the multiply into a fixed-point VCVT whose

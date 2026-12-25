@@ -71,7 +71,7 @@ test "an unaligned MemA access that locks up stops on it with the PC left there"
     ram.putWord(fixture.code, 0x0000_C806); // ldm r0!, {r1, r2}; movs r0, r0
     var cpu = try fixture.boot(&ram);
     cpu.regs.low[0] = fixture.base + 0x201;
-    // FAULTMASK leaves the UsageFault nowhere to go (fault_test.zig covers taking it).
+    // FAULTMASK leaves the UsageFault nowhere to go (fault.zig covers taking it).
     cpu.regs.faultmask = 1;
     try std.testing.expectEqual(fixture.code, cpu.step().?.unaligned);
     try std.testing.expectEqual(fixture.code, cpu.regs.pc);

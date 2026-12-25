@@ -23,12 +23,12 @@ NPU_TESTS = ROOT / "tests" / "chip" / "periph" / "npu"
 
 # name, model, test file, IFM constants (input order), OFM constant
 CASES = [
-    ("CONV 1x1", "conv1x1.tflite", "npu_vela_run_test.zig", ["conv_ifm"], "conv_ofm"),
-    ("CONV 3x3 s2 SAME", "conv3x3.tflite", "npu_vela_convop_test.zig", ["ifm"], "ofm"),
-    ("DEPTHWISE 3x3 s2 SAME", "dw3x3.tflite", "npu_vela_convop_test.zig", ["dw_ifm"], "dw_ofm"),
-    ("DEPTHWISE multiplier 8", "dwm.tflite", "npu_vela_convop_test.zig", ["ifm_x8"], "ofm_x8"),
-    ("DEPTHWISE multiplier 2", "dwm2.tflite", "npu_vela_convop_test.zig", ["ifm_x2"], "ofm_x2"),
-    ("MUL", "mul.tflite", "npu_vela_mul_test.zig", ["ifm", "ifm2"], "ofm"),
+    ("CONV 1x1", "conv1x1.tflite", "npu_vela_run.zig", ["conv_ifm"], "conv_ofm"),
+    ("CONV 3x3 s2 SAME", "conv3x3.tflite", "npu_vela_convop.zig", ["ifm"], "ofm"),
+    ("DEPTHWISE 3x3 s2 SAME", "dw3x3.tflite", "npu_vela_convop.zig", ["dw_ifm"], "dw_ofm"),
+    ("DEPTHWISE multiplier 8", "dwm.tflite", "npu_vela_convop.zig", ["ifm_x8"], "ofm_x8"),
+    ("DEPTHWISE multiplier 2", "dwm2.tflite", "npu_vela_convop.zig", ["ifm_x2"], "ofm_x2"),
+    ("MUL", "mul.tflite", "npu_vela_mul.zig", ["ifm", "ifm2"], "ofm"),
 ]
 
 CONST = re.compile(r'^const (\w+) = hexBytes\(((?:\s*"[0-9a-f]*"\s*(?:\+\+)?)+)\);', re.M)

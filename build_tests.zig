@@ -36,7 +36,7 @@ fn testPaths(b: *std.Build, tests: *std.Build.Step.Compile, exe: *std.Build.Step
     paths.addOptionPath("host_lifecycle_peer", lifecycle_peer.getEmittedBin());
     if (exe.root_module.resolved_target.?.result.os.tag == .windows) {
         const fixture = b.addExecutable(.{ .name = "ssh_fixture", .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/interfaces/cli/ctl_host_test.zig"),
+            .root_source_file = b.path("tests/interfaces/cli/ctl_host.zig"),
             .target = exe.root_module.resolved_target.?,
             .optimize = exe.root_module.optimize.?,
         }) });
@@ -91,7 +91,7 @@ fn harnessChecks(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     test_step.dependOn(&consumer.step);
     test_step.dependOn(exe_step);
     const harness_tests = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("tests/session/harness/harness_test.zig"),
+        .root_source_file = b.path("tests/session/harness/harness.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,

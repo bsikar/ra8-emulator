@@ -30,7 +30,7 @@ pub const zig_watch = @import("ra8_session").zig.watch;
 /// The `--stop-sym` counter a Zig run watches: src/session/zig.stop.zig.
 pub const stop_sym = @import("ra8_session").zig.stop;
 
-/// Re-exported for tests/session/itm_console_test.zig: cli.zig is full.
+/// Re-exported for tests/session/itm_console.zig: cli.zig is full.
 pub const itm_console = @import("ra8_session").itm_console;
 
 /// The `--break-sym` arrival a Zig run counts: src/session/zig.break_sym.zig.

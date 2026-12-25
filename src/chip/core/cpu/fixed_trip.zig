@@ -642,7 +642,7 @@ const Stop = chip_root.core.cpu.cpu.Stop;
 const fixed_trip = @This();
 
 /// A core on the fixture RAM polling through a settled quiet source, with
-/// formed blocks, as park_test.zig builds it.
+/// formed blocks, as park.zig builds it.
 const Rig = struct {
     ram: fixture.Ram = .{},
     fake: Fake = .{},

@@ -1,4 +1,4 @@
-//! Shared wire rig and 1-by-1 sequence oracle for `timeline_trace_test.zig`.
+//! Shared wire rig and 1-by-1 sequence oracle for `timeline_trace.zig`.
 const std = @import("std");
 const ra8 = @import("ra8");
 

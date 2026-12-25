@@ -7,7 +7,7 @@ to TDR. It records the number of consumed bytes at SRAM `0x22000100`.
 There is no interrupt setup or external firmware dependency.
 
 This isolates actual host stdin delivery from NVIC interrupt routing.
-`tests/interfaces/cli/zig/main_test.zig` spawns the real CLI with a pipe,
+`tests/interfaces/cli/zig/main.zig` spawns the real CLI with a pipe,
 checks the echoed marker and consumed-byte count, checks the negative
 control without `--console`, and leaves an idle pipe open to check that
 virtual execution finishes without waiting for EOF. The touch-file case

@@ -9,7 +9,7 @@ ten periods of a square wave with the same level on both channels: 24 frames
 at +0x4000, then 24 at -0x4000. At a 48 kHz `--audio-rate` that is 1 kHz for
 10 ms. It ends by writing `0x70E0C0DE` at SRAM `0x22000100`.
 
-`tests/interfaces/cli/audio_tone_test.zig` embeds this exact ELF, runs it on
+`tests/interfaces/cli/audio_tone.zig` embeds this exact ELF, runs it on
 the Zig core with the `--audio-out` recorder armed, and checks the WAV:
 480 frames, 24-frame half periods (1000 Hz at 48000), and no silence.
 

@@ -66,7 +66,7 @@ test "host lifecycle non-overwriting move validates names and preserves a collis
     try std.testing.expectEqualStrings("preserved", try f.tmp.dir.readFile(fixture.io, "target", &buffer));
     try std.testing.expectError(error.BadName, portable(fixture.io, f.tmp.dir, "../source", f.tmp.dir, "other"));
     // A mount with no native move that refuses to replace has nothing more
-    // to show here; move/tree_test.zig covers what is used there instead.
+    // to show here; move/tree.zig covers what is used there instead.
     try portable(fixture.io, f.tmp.dir, "source", f.tmp.dir, "other");
     try std.testing.expectEqualStrings("original", try f.tmp.dir.readFile(fixture.io, "other", &buffer));
 }

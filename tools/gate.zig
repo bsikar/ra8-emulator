@@ -88,6 +88,15 @@ fn classifyTopLevelTest(line: []const u8) TestLine {
     return if (scan.depth == 0) .single else .open;
 }
 
+/// True when `path` uses a Go-style `*_test.zig` filename outside the single
+/// allowlisted functional conformance engine (`src/chip/core/riscv/arch_test.zig`).
+pub fn hasForbiddenTestSuffix(path: []const u8) bool {
+    if (!std.mem.endsWith(u8, path, "_test.zig")) return false;
+    if (std.mem.endsWith(u8, path, "src/chip/core/riscv/arch_test.zig")) return false;
+    if (std.mem.endsWith(u8, path, "src\\chip\\core\\riscv\\arch_test.zig")) return false;
+    return true;
+}
+
 /// Returns the 1-based line number of the first top-level `pub ` declaration
 /// placed below the first column-0 `test` block, or null when everything below
 /// is private.
@@ -282,6 +291,14 @@ const Run = struct {
     fn check(self: *Run, path: []const u8) !void {
         const text = try std.Io.Dir.cwd().readFileAlloc(self.io, path, self.alloc, .limited(4 << 20));
         self.scanned += 1;
+
+        if (hasForbiddenTestSuffix(path)) {
+            self.findings += 1;
+            try self.out.print(
+                "{s}: Go-style *_test.zig filename is not allowed (inline unit tests or drop _test suffix)\n",
+                .{path},
+            );
+        }
 
         if (pubAfterFirstTest(text)) |pub_line| {
             self.findings += 1;

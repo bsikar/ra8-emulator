@@ -1,6 +1,6 @@
 //! A one-segment ELF image for the undefined-instruction tests: the sweep's
-//! own (tests/chip/core/undefined_ops_test.zig) and the report's
-//! (tests/interfaces/cli/report/undefined_test.zig).
+//! own (tests/chip/core/undefined_ops.zig) and the report's
+//! (tests/interfaces/cli/report/undefined.zig).
 const std = @import("std");
 const ra8 = @import("ra8");
 const elf = ra8.board.image.elf;

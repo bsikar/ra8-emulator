@@ -12,7 +12,7 @@ counts what came back in four SRAM words at `0x22000100`:
 | 0x8    | nacks   | probes nothing acknowledged                      |
 | 0xC    | changes | times the answer flipped between ack and nack    |
 
-`tests/board/gauge_replug_test.zig` boots it on the Zig core, unplugs the
+`tests/board/gauge_replug.zig` boots it on the Zig core, unplugs the
 gauge through the session partway through the run and plugs it back later,
 then checks these counts against the session's event stream.
 
