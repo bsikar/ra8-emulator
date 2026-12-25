@@ -101,9 +101,10 @@ pub const BoardBus = struct {
 
     /// Whether the whole access sits in either peripheral window.
     pub fn inWindow(address: u32, len: usize) bool {
-        const end = @as(u64, address) + len;
         for ([_]u32{ registry.base, registry.ns_base }) |window| {
-            if (address >= window and end <= @as(u64, window) + registry.size) return true;
+            if (address < window) continue;
+            const offset = address - window;
+            if (offset <= registry.size and len <= registry.size - offset) return true;
         }
         return false;
     }
@@ -273,7 +274,7 @@ pub const BoardBus = struct {
     fn readSplit(self: *BoardBus, halves: scs_route.Split, given: u32, into: []u8) bus.Error!void {
         if (self.touched) |t| t.touch(given, false);
         const within = given & 3;
-        if (within + into.len > 4) return bus.Error.Unmapped;
+        if (into.len > 4 - within) return bus.Error.Unmapped;
         const memory = self.memory.view();
         const merged = halves.read(try memory.readWord(halves.shared), try memory.readWord(halves.non_secure));
         var word: [4]u8 = undefined;
@@ -286,7 +287,7 @@ pub const BoardBus = struct {
     fn writeSplit(self: *BoardBus, halves: scs_route.Split, given: u32, bytes: []const u8) bus.Error!void {
         if (self.touched) |t| t.touch(given, true);
         const within = given & 3;
-        if (within + bytes.len > 4) return bus.Error.Unmapped;
+        if (bytes.len > 4 - within) return bus.Error.Unmapped;
         const memory = self.memory.view();
         const shared = try memory.readWord(halves.shared);
         const copy = try memory.readWord(halves.non_secure);
@@ -706,4 +707,10 @@ fn attach(periph: *test_registry.Bus, probe: *Probe) !void {
         .readFn = Probe.read,
         .writeFn = Probe.write,
     });
+}
+
+test "BoardBus.inWindow rejects overflowing lengths without panic" {
+    try std.testing.expect(BoardBus.inWindow(test_registry.base, 4));
+    try std.testing.expect(!BoardBus.inWindow(test_registry.base + 4, std.math.maxInt(usize)));
+    try std.testing.expect(!BoardBus.inWindow(test_registry.ns_base + test_registry.size - 2, 4));
 }

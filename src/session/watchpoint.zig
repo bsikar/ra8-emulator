@@ -133,7 +133,7 @@ pub const Watched = struct {
 
     /// The last address of the watched window.
     pub fn end(self: Watched) u32 {
-        return self.address + limits.window - 1;
+        return self.address +| (limits.window - 1);
     }
 };
 
@@ -509,4 +509,11 @@ test "the stamp rides the ring, so the closing stores carry their own" {
     const closing = watched.closing(&room);
     try std.testing.expectEqual(@as(u64, 800), closing[0].when);
     try std.testing.expectEqual(@as(u64, 1100), closing[closing.len - 1].when);
+}
+
+test "Watched.end saturates at the top of the 32-bit address space" {
+    const top: watchpoint.Watched = .{ .address = 0xFFFF_FFFE };
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), top.end());
+    const exact: watchpoint.Watched = .{ .address = 0xFFFF_FFFC };
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), exact.end());
 }

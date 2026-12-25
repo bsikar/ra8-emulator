@@ -39,6 +39,7 @@ pub const Range = struct {
     size: u32,
 
     pub fn overlaps(self: Range, address: u32, len: u32) bool {
+        if (self.size == 0 or len == 0) return false;
         const from: u64 = self.address;
         const to = from + self.size;
         const start: u64 = address;
@@ -601,4 +602,10 @@ test "cancel between intervals stops the search" {
         rw.search(std.testing.allocator, m.port(), .{ .range = test_watched, .from = .{ .r = 25 } }, &list),
     );
     try std.testing.expectEqual(@as(u32, 1), m.replays);
+}
+
+test "Range.overlaps rejects zero-length writes and empty ranges" {
+    try std.testing.expect(!test_watched.overlaps(test_watched.address + 2, 0));
+    const empty: rw.Range = .{ .address = test_watched.address + 2, .size = 0 };
+    try std.testing.expect(!empty.overlaps(test_watched.address, 4));
 }

@@ -25,10 +25,21 @@ pub const Tracker = struct {
         if (base == self.sdram_base) mark(&self.sdram, offset, len);
     }
     fn mark(bits: anytype, offset: usize, len: usize) void {
-        const end = @min((offset + len - 1) / 4096 + 1, bits.capacity());
-        var page = offset / 4096;
+        const first = offset / 4096;
+        if (first >= bits.capacity()) return;
+        const last_byte = offset +| (len - 1);
+        const end = @min(last_byte / 4096 +| 1, bits.capacity());
+        var page = first;
         while (page < end) : (page += 1) {
             bits.set(page);
         }
     }
 };
+
+test "Tracker.note clamps overflowing offset and len without panic" {
+    var tracker: Tracker = .{};
+    tracker.note(tracker.sram_base, std.math.maxInt(usize) - 4, 16);
+    try std.testing.expectEqual(@as(usize, 0), tracker.sram.count());
+    tracker.note(tracker.sram_base, 0, std.math.maxInt(usize));
+    try std.testing.expectEqual(tracker.sram.capacity(), tracker.sram.count());
+}

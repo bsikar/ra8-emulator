@@ -123,6 +123,7 @@ pub const Port = struct {
                     @memset(into, 0);
                     return true;
                 }
+                if (hit.offset > self.sdram.len or into.len > self.sdram.len - hit.offset) return false;
                 @memcpy(into, self.sdram[hit.offset..][0..into.len]);
             },
         }
@@ -133,13 +134,14 @@ pub const Port = struct {
 
 fn holds(base: u32, size: u32, address: u32, len: usize) bool {
     if (address < base) return false;
-    const offset = @as(u64, address) - base;
-    return offset + len <= size;
+    const offset = address - base;
+    return offset <= size and len <= size - offset;
 }
 
 fn overlap(base: u32, size: u32, address: u32, len: usize) bool {
+    if (len == 0 or size == 0) return false;
     const first = @as(u64, address);
-    const last = first + len;
+    const last = first +| len;
     const region_first = @as(u64, base);
     const region_last = region_first + size;
     return first < region_last and last > region_first;
@@ -164,4 +166,12 @@ test "the controller's whole aperture counts as external past the capacity" {
     try std.testing.expect(port.supportedOverlap(0x8FFF_FFFF, 1));
     try std.testing.expect(port.supportedOverlap(0x6FFF_FFFF, 1));
     try std.testing.expect(!port.supportedOverlap(0x7000_0000, 4));
+}
+
+test "supportedOverlap ignores zero-length spans and holds rejects overflowing lengths" {
+    try std.testing.expect(!port.supportedOverlap(0x6800_0010, 0));
+    try std.testing.expect(!port.supportedOverlap(0x8000_0010, 0));
+    const geometry: port.Geometry = .{ .ospi = 0x1000, .sdram = 0x1000 };
+    try std.testing.expect(geometry.locate(0x6800_0010, std.math.maxInt(usize)) == null);
+    try std.testing.expect(geometry.overlaps(0x6800_0010, std.math.maxInt(usize)));
 }

@@ -67,8 +67,8 @@ pub const WatchBus = struct {
     fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
         const self: *WatchBus = @ptrCast(@alignCast(ctx));
         try self.inner.read(address, into);
-        if (!self.armed or self.fetching(address)) return;
-        if (self.quiet and address < ppb_base) return;
+        if (!self.armed or into.len == 0 or self.fetching(address)) return;
+        if (self.quiet and !touchesPpb(address, into.len)) return;
         unit_view.overlay(self.driver.machine, address, into);
         self.driver.loaded(address);
         _ = self.driver.machine.onAccess(address, width(into.len), .read, value(into));
@@ -100,8 +100,8 @@ pub const WatchBus = struct {
     fn write(ctx: *anyopaque, address: u32, bytes: []const u8) bus.Error!void {
         const self: *WatchBus = @ptrCast(@alignCast(ctx));
         try self.inner.write(address, bytes);
-        if (!self.armed) return;
-        if (address >= ppb_base) self.ppb.seen = true else if (self.quiet) return;
+        if (!self.armed or bytes.len == 0) return;
+        if (touchesPpb(address, bytes.len)) self.ppb.seen = true else if (self.quiet) return;
         const moved = value(bytes);
         self.driver.stored(address, moved, width(bytes.len));
         _ = self.driver.machine.onAccess(address, width(bytes.len), .write, moved);
@@ -110,6 +110,11 @@ pub const WatchBus = struct {
 
 /// Where the Private Peripheral Bus starts.
 const ppb_base: u32 = 0xE000_0000;
+
+fn touchesPpb(address: u32, len: usize) bool {
+    if (len == 0) return false;
+    return @as(u64, address) +| len > ppb_base;
+}
 
 fn width(len: usize) u8 {
     return @intCast(@min(len, std.math.maxInt(u8)));
@@ -121,6 +126,14 @@ fn value(bytes: []const u8) u32 {
     const len = @min(bytes.len, word.len);
     @memcpy(word[0..len], bytes[0..len]);
     return std.mem.readInt(u32, &word, .little);
+}
+
+test "touchesPpb catches unaligned accesses straddling 0xE000_0000 and ignores empty spans" {
+    try std.testing.expect(!touchesPpb(ppb_base, 0));
+    try std.testing.expect(!touchesPpb(ppb_base - 4, 4));
+    try std.testing.expect(touchesPpb(ppb_base - 2, 4));
+    try std.testing.expect(touchesPpb(ppb_base, 1));
+    try std.testing.expect(touchesPpb(0xFFFF_FFFE, std.math.maxInt(usize)));
 }
 
 test {
