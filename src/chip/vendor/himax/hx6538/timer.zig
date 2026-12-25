@@ -140,6 +140,7 @@ fn indexFor(address: u32) ?usize {
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
+    if (width == 0) return 0;
     const ch: *const Channel = @ptrCast(@alignCast(context));
     const idx = indexFor(address) orelse return 0;
     const off = address - bases[idx];
@@ -151,6 +152,7 @@ fn peekThunk(context: *anyopaque, address: u32, width: u3) u32 {
 }
 
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
+    if (width == 0) return;
     const ch: *Channel = @ptrCast(@alignCast(context));
     const idx = indexFor(address) orelse return;
     const off = address - bases[idx];
@@ -194,4 +196,122 @@ test "CMSDK timer counts down, fires IRQ at zero, reloads RELOAD, and clears on 
     try std.testing.expect(ch.tickCycles(11));
     try std.testing.expectEqual(@as(u32, 9), ch.read(timer.regs.value));
     try std.testing.expect(ch.irqAsserted());
+}
+
+test "hx6538 timer block enforces lane widths, zero-width guard, W1C byte lane, and out-of-window bounds" {
+    var ch: timer.Channel = .{};
+    const blk = ch.block(2);
+    const base = timer.bases[2];
+    try std.testing.expectEqual(base, blk.base);
+
+    const peek = blk.peekFn orelse return error.MissingPeekFn;
+
+    // Full word write + byte/halfword lane reads and writes via block thunks.
+    blk.writeFn(blk.context, base + timer.regs.reload, 4, 0x1234_5678);
+    try std.testing.expectEqual(@as(u32, 0x78), blk.readFn(blk.context, base + timer.regs.reload, 1));
+    try std.testing.expectEqual(@as(u32, 0x34), peek(blk.context, base + timer.regs.reload + 2, 1));
+    try std.testing.expectEqual(@as(u32, 0x1234), blk.readFn(blk.context, base + timer.regs.reload + 2, 2));
+
+    // Zero-width read/write must be ignored without corrupting the register.
+    try std.testing.expectEqual(@as(u32, 0), blk.readFn(blk.context, base + timer.regs.reload, 0));
+    try std.testing.expectEqual(@as(u32, 0), peek(blk.context, base + timer.regs.reload, 0));
+    blk.writeFn(blk.context, base + timer.regs.reload, 0, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), ch.read(timer.regs.reload));
+
+    // Narrow byte merge updates only the addressed lane.
+    blk.writeFn(blk.context, base + timer.regs.reload + 1, 1, 0xAB);
+    try std.testing.expectEqual(@as(u32, 0x1234_AB78), ch.read(timer.regs.reload));
+
+    // W1C INTSTATUS byte write to upper lane (+0x0D) does not clear bit 0; +0x0C does.
+    ch.int_pending = 1;
+    blk.writeFn(blk.context, base + 0x0D, 1, 0x01);
+    try std.testing.expectEqual(@as(u32, 1), ch.read(0x0C));
+    blk.writeFn(blk.context, base + 0x0C, 1, 0x01);
+    try std.testing.expectEqual(@as(u32, 0), ch.read(0x0C));
+
+    // Out-of-window address returns 0 and ignores writes.
+    try std.testing.expectEqual(@as(u32, 0), blk.readFn(blk.context, 0x2000_0000, 4));
+    blk.writeFn(blk.context, 0x2000_0000, 4, 0xDEAD_BEEF);
+    try std.testing.expectEqual(@as(u32, 0x1234_AB78), ch.read(timer.regs.reload));
+}
+
+test "hx6538 timer tickCycles handles disabled, zero-cycle, one-shot, unmasked, and reload-on-zero edge cases" {
+    var ch: timer.Channel = .{};
+    ch.write(timer.regs.value, 5);
+    ch.write(timer.regs.reload, 5);
+
+    // Disabled channel does not decrement.
+    try std.testing.expect(!ch.tickCycles(10));
+    try std.testing.expectEqual(@as(u32, 5), ch.read(timer.regs.value));
+
+    // Enabled with 0 cycles is a no-op.
+    ch.write(timer.regs.ctrl, timer.ctrl_bits.enable);
+    try std.testing.expect(!ch.tickCycles(0));
+    try std.testing.expectEqual(@as(u32, 5), ch.read(timer.regs.value));
+
+    // Counting to zero with IRQ disabled wraps without latching int_pending.
+    try std.testing.expect(!ch.tickCycles(5));
+    try std.testing.expectEqual(@as(u32, 0), ch.read(timer.regs.value));
+    try std.testing.expectEqual(@as(u32, 0), ch.read(0x0C));
+    try std.testing.expect(!ch.tickCycles(2));
+    try std.testing.expectEqual(@as(u32, 4), ch.read(timer.regs.value));
+
+    // One-shot mode (reload == 0): overflows to 0, fires IRQ once, then stops when value == 0.
+    ch.write(timer.regs.reload, 0);
+    ch.write(timer.regs.value, 3);
+    ch.write(timer.regs.ctrl, timer.ctrl_bits.enable | timer.ctrl_bits.irq_enable);
+    try std.testing.expect(ch.tickCycles(10));
+    try std.testing.expectEqual(@as(u32, 0), ch.read(timer.regs.value));
+    try std.testing.expect(ch.irqAsserted());
+    ch.write(0x0C, 1);
+    try std.testing.expect(!ch.tickCycles(10));
+    try std.testing.expect(!ch.irqAsserted());
+}
+
+test "hx6538 timer overflowTick handles maxInt reload across large cycle skips and Bank.tick advances all channels" {
+    var bank: timer.Bank = .{};
+    const ch = &bank.channels[8];
+    const max_u32 = std.math.maxInt(u32);
+    ch.write(timer.regs.reload, max_u32);
+    ch.write(timer.regs.value, 10);
+    ch.write(timer.regs.ctrl, timer.ctrl_bits.enable | timer.ctrl_bits.irq_enable);
+
+    // 10 cycles hit zero; remaining (1 << 32) + 5 wraps 1 full period + 5 cycles from reload.
+    const skip: u64 = 10 + (@as(u64, 1) << 32) + 5;
+    try std.testing.expect(ch.tickCycles(skip));
+    try std.testing.expectEqual(@as(u32, max_u32 - 4), ch.read(timer.regs.value));
+    try std.testing.expect(ch.irqAsserted());
+
+    // Bank.tick advances every enabled channel independently.
+    bank.channels[0].write(timer.regs.value, 7);
+    bank.channels[0].write(timer.regs.ctrl, timer.ctrl_bits.enable);
+    bank.channels[4].write(timer.regs.value, 12);
+    bank.channels[4].write(timer.regs.ctrl, timer.ctrl_bits.enable);
+    bank.tick(5);
+    try std.testing.expectEqual(@as(u32, 2), bank.channels[0].read(timer.regs.value));
+    try std.testing.expectEqual(@as(u32, 7), bank.channels[4].read(timer.regs.value));
+    try std.testing.expectEqual(@as(usize, 9), timer.bases.len);
+    try std.testing.expectEqual(@as(usize, 9), timer.irqs.len);
+}
+
+test "hx6538 timer masks CTRL writes, ignores unmapped offsets, preserves W1C on zero write, and gates irqAsserted" {
+    var ch: timer.Channel = .{};
+    ch.write(timer.regs.ctrl, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0x0F), ch.read(timer.regs.ctrl));
+
+    // Unmapped register offsets read 0 and ignore writes.
+    ch.write(0x10, 0xCAFE_BABE);
+    try std.testing.expectEqual(@as(u32, 0), ch.read(0x10));
+
+    // Writing 0 to INTSTATUS does not clear pending; disabling IRQ_EN masks irqAsserted.
+    ch.write(timer.regs.value, 1);
+    try std.testing.expect(ch.tickCycles(1));
+    try std.testing.expect(ch.irqAsserted());
+    ch.write(0x0C, 0);
+    try std.testing.expectEqual(@as(u32, 1), ch.read(0x0C));
+    try std.testing.expect(ch.irqAsserted());
+
+    ch.write(timer.regs.ctrl, timer.ctrl_bits.enable);
+    try std.testing.expectEqual(@as(u32, 1), ch.read(0x0C));
+    try std.testing.expect(!ch.irqAsserted());
 }

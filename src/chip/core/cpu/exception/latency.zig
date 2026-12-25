@@ -119,8 +119,8 @@ pub const Tracker = struct {
     }
 
     fn recordLatency(self: *Tracker, latency: u64) void {
-        self.buckets[bucketIndex(latency)] += 1;
-        self.irq_count += 1;
+        self.buckets[bucketIndex(latency)] +|= 1;
+        self.irq_count +|= 1;
         if (latency > self.irq_max_latency_cycles) {
             self.irq_max_latency_cycles = latency;
         }
@@ -197,4 +197,72 @@ test "Tracker records pending timestamp, computes latency on entry, and tracks m
     try std.testing.expectEqual(@as(u64, 1), snap.buckets[0]);
     try std.testing.expectEqual(@as(u64, 1), snap.buckets[3]);
     try std.testing.expectEqual(@as(u64, 1), snap.buckets[7]);
+}
+
+test "latency PendingStamps updates to earlier timestamp, peeks without removing, and handles absent numbers" {
+    var stamps: PendingStamps = .{};
+    try std.testing.expectEqual(@as(?u64, null), stamps.peek(42));
+    try std.testing.expectEqual(@as(?u64, null), stamps.take(42));
+    stamps.clear(42);
+
+    stamps.note(42, 500);
+    stamps.note(42, 650);
+    try std.testing.expectEqual(@as(?u64, 500), stamps.peek(42));
+
+    // An earlier cycle replaces the tracked timestamp.
+    stamps.note(42, 320);
+    try std.testing.expectEqual(@as(?u64, 320), stamps.peek(42));
+    try std.testing.expectEqual(@as(?u64, 320), stamps.take(42));
+    try std.testing.expectEqual(@as(?u64, null), stamps.peek(42));
+}
+
+test "latency PendingStamps evicts oldest active slot when table is at full capacity" {
+    var stamps: PendingStamps = .{};
+    for (0..PendingStamps.capacity) |i| {
+        const num: u9 = @intCast(i + 16);
+        // Slot index 7 gets the oldest cycle (10); all others get 1000 + i.
+        const cycle: u64 = if (i == 7) 10 else 1000 + i;
+        stamps.note(num, cycle);
+    }
+    try std.testing.expectEqual(@as(?u64, 10), stamps.peek(23));
+
+    // Inserting a 65th distinct exception evicts exception 23 (oldest cycle 10).
+    stamps.note(200, 5000);
+    try std.testing.expectEqual(@as(?u64, null), stamps.peek(23));
+    try std.testing.expectEqual(@as(?u64, 5000), stamps.peek(200));
+    try std.testing.expectEqual(@as(?u64, 1000), stamps.peek(16));
+}
+
+test "latency Tracker recordEntry handles missing stamps, clock rewind saturation, internal precedence, and labels" {
+    var tracker: Tracker = .{};
+    // Neither internal nor external stamp -> 0 latency.
+    try std.testing.expectEqual(@as(u64, 0), tracker.recordEntry(16, 1000, null));
+
+    // Internal stamp earlier than external stamp wins.
+    tracker.notePending(17, 200);
+    try std.testing.expectEqual(@as(u64, 50), tracker.recordEntry(17, 250, 230));
+
+    // Clock rewind / future stamp saturates latency to 0 instead of underflowing.
+    tracker.notePending(18, 900);
+    try std.testing.expectEqual(@as(u64, 0), tracker.recordEntry(18, 800, 850));
+
+    const snap = tracker.snapshot();
+    try std.testing.expectEqual(@as(u64, 3), snap.irq_count);
+    try std.testing.expectEqual(@as(u64, 50), snap.irq_max_latency_cycles);
+    try std.testing.expectEqual(@as(u64, 2), snap.buckets[0]);
+    try std.testing.expectEqual(@as(u64, 1), snap.buckets[3]);
+    try std.testing.expectEqual(@as(usize, 8), bucket_labels.len);
+    try std.testing.expectEqualStrings("<8", bucket_labels[0]);
+    try std.testing.expectEqualStrings(">=512", bucket_labels[7]);
+}
+
+test "latency Tracker saturates bucket and irq_count counters near maxInt without overflow" {
+    var tracker: Tracker = .{};
+    tracker.buckets[0] = std.math.maxInt(u64);
+    tracker.irq_count = std.math.maxInt(u64);
+
+    try std.testing.expectEqual(@as(u64, 0), tracker.recordEntry(30, 100, 100));
+    const snap = tracker.snapshot();
+    try std.testing.expectEqual(std.math.maxInt(u64), snap.buckets[0]);
+    try std.testing.expectEqual(std.math.maxInt(u64), snap.irq_count);
 }
