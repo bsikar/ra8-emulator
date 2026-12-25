@@ -114,19 +114,25 @@ pub fn writeAtomic(session: *const Session, leaf: []const u8, bytes: []const u8)
         .truncate = true,
         .resolve_beneath = true,
     });
+    var tmp_open = true;
+    var tmp_exists = true;
     errdefer {
-        tmp_file.close(io);
-        dir.deleteFile(io, tmp_name) catch |err| switch (err) {
-            error.FileNotFound => {},
-            else => std.log.warn("history: failed to remove temp {s}: {t}", .{ tmp_name, err }),
-        };
+        if (tmp_open) tmp_file.close(io);
+        if (tmp_exists) {
+            dir.deleteFile(io, tmp_name) catch |err| switch (err) {
+                error.FileNotFound => {},
+                else => std.log.warn("history: failed to remove temp {s}: {t}", .{ tmp_name, err }),
+            };
+        }
     }
 
     try tmp_file.writeStreamingAll(io, bytes);
     try tmp_file.sync(io);
+    tmp_open = false;
     tmp_file.close(io);
 
     try dir.rename(tmp_name, dir, leaf, io);
+    tmp_exists = false;
     if (builtin.os.tag == .linux) try file_api.syncDir(dir);
 }
 

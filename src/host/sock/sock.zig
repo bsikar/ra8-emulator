@@ -78,10 +78,15 @@ pub fn connect(fd: Fd, address: Address) Error!Connect {
         .port = std.mem.nativeToBig(u16, address.port),
         .addr = @bitCast(address.bytes),
     };
-    _ = check(system.connect(fd, @ptrCast(&in), @sizeOf(posix.sockaddr.in))) catch |err| switch (err) {
-        error.WouldBlock => return .pending,
-        else => return err,
-    };
+    while (true) {
+        const rc = system.connect(fd, @ptrCast(&in), @sizeOf(posix.sockaddr.in));
+        if (posix.errno(rc) == .INTR) continue;
+        _ = check(rc) catch |err| switch (err) {
+            error.WouldBlock => return .pending,
+            else => return err,
+        };
+        break;
+    }
     return .done;
 }
 
@@ -98,13 +103,21 @@ pub fn finished(fd: Fd) Error!void {
 /// the hosts with no per-socket opt-out; `open` sets that where there is one.
 pub fn send(fd: Fd, bytes: []const u8) Error!usize {
     if (on_windows) return windows.sendBytes(fd, bytes);
-    return check(system.sendto(fd, @ptrCast(bytes.ptr), bytes.len, socket_flags.nosignal, null, 0));
+    while (true) {
+        const rc = system.sendto(fd, @ptrCast(bytes.ptr), bytes.len, socket_flags.nosignal, null, 0);
+        if (posix.errno(rc) == .INTR) continue;
+        return check(rc);
+    }
 }
 
 /// Bytes received; with `whole_datagram` on a datagram it is the full size.
 pub fn recv(fd: Fd, out: []u8, flags: u32) Error!usize {
     if (on_windows) return windows.recvBytes(fd, out);
-    return check(system.recvfrom(fd, @ptrCast(out.ptr), out.len, flags, null, null));
+    while (true) {
+        const rc = system.recvfrom(fd, @ptrCast(out.ptr), out.len, flags, null, null);
+        if (posix.errno(rc) == .INTR) continue;
+        return check(rc);
+    }
 }
 
 pub fn shutdownSend(fd: Fd) Error!void {
@@ -120,9 +133,13 @@ pub fn close(fd: Fd) void {
 /// True when `fd` is ready now for what `want` names.
 pub fn readyFor(fd: Fd, want: Want) Error!bool {
     if (on_windows) return windows.readyFor(fd, want == .writable);
+    if (fd < 0) return error.Unexpected;
     const events: i16 = if (want == .writable) posix.POLL.OUT else posix.POLL.IN;
     var descriptors = [_]posix.pollfd{.{ .fd = fd, .events = events, .revents = 0 }};
-    return (posix.poll(&descriptors, 0) catch return error.SystemResources) != 0;
+    const count = posix.poll(&descriptors, 0) catch return error.SystemResources;
+    if (count == 0) return false;
+    if (descriptors[0].revents & posix.POLL.NVAL != 0) return error.Unexpected;
+    return true;
 }
 
 fn darwinFlags(fd: Fd) Error!void {
@@ -197,6 +214,7 @@ test "a send after the write side is shut is BrokenPipe, and the peer reads the 
     try std.testing.expectError(error.BrokenPipe, host_sock.send(fds[0], "x"));
     var out: [4]u8 = undefined;
     try std.testing.expectEqual(@as(usize, 0), try host_sock.recv(fds[1], &out, 0));
+    try std.testing.expectError(error.Unexpected, host_sock.readyFor(host_sock.invalid, .readable));
 }
 
 test {

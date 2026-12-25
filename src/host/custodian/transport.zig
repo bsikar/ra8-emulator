@@ -185,7 +185,7 @@ fn readBoundedHttpBody(allocator: std.mem.Allocator, response: *std.http.Client.
     while (true) {
         const count = reader.readSliceShort(&chunk) catch return error.CustodianUnavailable;
         if (count == 0) break;
-        if (out.items.len + count > max_response_bytes) return error.CustodianUnavailable;
+        if (count > max_response_bytes - out.items.len) return error.CustodianUnavailable;
         try out.appendSlice(allocator, chunk[0..count]);
     }
     return out.toOwnedSlice(allocator);
@@ -201,7 +201,7 @@ fn sendMtlsCurl(
 ) !Response {
     const full_url = try std.fmt.allocPrint(allocator, "{s}{s}", .{ cfg.baseUrl(), path });
     defer allocator.free(full_url);
-    const max_secs: u32 = @max(1, (cfg.timeout_ms + 999) / 1000);
+    const max_secs: u32 = @max(1, (cfg.timeout_ms +| 999) / 1000);
     var timeout_buf: [16]u8 = undefined;
     const timeout_str = std.fmt.bufPrint(&timeout_buf, "{d}", .{max_secs}) catch
         return error.CustodianUnavailable;
@@ -231,7 +231,7 @@ fn sendMtlsCurl(
             "--data-binary", "@-",
         });
     }
-    try argv.append(allocator, full_url);
+    try argv.appendSlice(allocator, &.{ "--", full_url });
 
     const raw = try runSubprocessBounded(
         allocator,
@@ -327,7 +327,7 @@ fn readPipeBounded(
     while (true) {
         const count = reader.interface.readSliceShort(&chunk) catch return error.CustodianUnavailable;
         if (count == 0) break;
-        if (out.items.len + count > max_bytes) return error.CustodianUnavailable;
+        if (count > max_bytes - out.items.len) return error.CustodianUnavailable;
         try out.appendSlice(allocator, chunk[0..count]);
     }
     return out.toOwnedSlice(allocator);

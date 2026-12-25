@@ -61,8 +61,9 @@ pub fn parse(raw: []const u8) Error!Verified {
     if (parts.next() != null) return error.MalformedLeaseToken;
     try checkField(board_id);
     try checkField(serial);
-    const generation = std.fmt.parseInt(u64, gen_str, 10) catch return error.MalformedLeaseToken;
-    const expires_unix = std.fmt.parseInt(u64, exp_str, 10) catch return error.MalformedLeaseToken;
+    const generation = parseDecimal(gen_str) catch return error.MalformedLeaseToken;
+    const expires_unix = parseDecimal(exp_str) catch return error.MalformedLeaseToken;
+    if (generation == 0) return error.MalformedLeaseToken;
     if (mac_hex.len != 64) return error.MalformedLeaseToken;
     var mac: [32]u8 = undefined;
     _ = std.fmt.hexToBytes(&mac, mac_hex) catch return error.MalformedLeaseToken;
@@ -96,6 +97,14 @@ pub fn verify(
         !std.mem.eql(u8, parsed.token.serial, expected_serial)) return error.LeaseTargetMismatch;
     fence.admit(parsed.token.generation) catch return error.StaleLeaseGeneration;
     return parsed.token;
+}
+
+fn parseDecimal(text: []const u8) !u64 {
+    if (text.len == 0) return error.MalformedLeaseToken;
+    for (text) |byte| {
+        if (!std.ascii.isDigit(byte)) return error.MalformedLeaseToken;
+    }
+    return std.fmt.parseInt(u64, text, 10);
 }
 
 fn checkField(value: []const u8) Error!void {
@@ -201,5 +210,9 @@ test "lease_token rejects tampered signature and malformed tokens" {
         error.MalformedLeaseToken,
         lease_token.verify("ek-ra8d2:123:1:5000:abcd", test_key, "ek-ra8d2", "123", 1000, &fence),
     );
+    const z64 = "0000000000000000000000000000000000000000000000000000000000000000";
+    try std.testing.expectError(error.MalformedLeaseToken, lease_token.parse("ek-ra8d2:123:0:5000:" ++ z64));
+    try std.testing.expectError(error.MalformedLeaseToken, lease_token.parse("ek-ra8d2:123:+1:5000:" ++ z64));
+    try std.testing.expectError(error.MalformedLeaseToken, lease_token.parse("ek-ra8d2:123:1_0:5000:" ++ z64));
     try std.testing.expectEqual(@as(u64, 0), fence.newest);
 }

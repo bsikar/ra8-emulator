@@ -110,7 +110,12 @@ fn verifyAndParse(
     line: []const u8,
 ) !std.json.Parsed(T) {
     const sp1 = std.mem.indexOfScalar(u8, line, ' ') orelse return error.AuthenticationFailed;
-    const seq = std.fmt.parseInt(u64, line[0..sp1], 10) catch return error.AuthenticationFailed;
+    const seq_str = line[0..sp1];
+    if (seq_str.len == 0) return error.AuthenticationFailed;
+    for (seq_str) |b| {
+        if (!std.ascii.isDigit(b)) return error.AuthenticationFailed;
+    }
+    const seq = std.fmt.parseInt(u64, seq_str, 10) catch return error.AuthenticationFailed;
     const rest = line[sp1 + 1 ..];
     const sp2 = std.mem.indexOfScalar(u8, rest, ' ') orelse return error.AuthenticationFailed;
     const tag = try auth.hex32(rest[0..sp2]);
@@ -190,6 +195,11 @@ test "signed probe-host frames authenticate sequence and payload and reject tamp
     try std.testing.expectError(
         error.AuthenticationFailed,
         wire.receive(wire.Request, std.testing.allocator, &bad_reader, &receiver, &scratch),
+    );
+    var sign_reader: std.Io.Reader = .fixed("+2 " ++ zero_mac ++ " {\"op\":\"list\"}\n");
+    try std.testing.expectError(
+        error.AuthenticationFailed,
+        wire.receive(wire.Request, std.testing.allocator, &sign_reader, &receiver, &scratch),
     );
     try std.testing.expectEqual(error.Canceled, wire.mapError("Canceled"));
     try std.testing.expectEqual(error.Timeout, wire.mapError("ProbeTimeout"));
