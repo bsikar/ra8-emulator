@@ -54,7 +54,23 @@ ra8_emulator dap 4711 [app.elf]  # DAP attach (with ELF) or launch (client suppl
 
 ## Zig library
 
-Add `ra8_emulator` in `build.zig.zon` and import the `ra8` module in `build.zig` with `.link_libc = true` (see [tests/consumer/build.zig](tests/consumer/build.zig)):
+Fetch and pin `v0.1.0` in `build.zig.zon`:
+
+```sh
+zig fetch --save https://github.com/bsikar/ra8-emulator/archive/refs/tags/v0.1.0.tar.gz
+```
+
+Wire the `ra8` module in `build.zig` with `.link_libc = true` on `exe.root_module` (see [tests/consumer/build.zig](tests/consumer/build.zig)):
+
+```zig
+const ra8_dep = b.dependency("ra8_emulator", .{
+    .target = target,
+    .optimize = optimize,
+});
+exe.root_module.addImport("ra8", ra8_dep.module("ra8"));
+```
+
+Then import and drive the emulator harness from Zig:
 
 ```zig
 const ra8 = @import("ra8");

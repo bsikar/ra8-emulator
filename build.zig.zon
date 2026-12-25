@@ -1,6 +1,6 @@
 .{
     .name = .ra8_emulator,
-    .version = "0.0.0",
+    .version = "0.1.0",
     .fingerprint = 0xd7a6ec1532845ea,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
