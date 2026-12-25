@@ -347,7 +347,7 @@ pub const MipiDsi = struct {
         const mask: u32 = switch (width) {
             1 => @as(u32, 0xFF) << shift,
             2 => @as(u32, 0xFFFF) << shift,
-            else => 0xFFFF_FFFF,
+            else => @as(u32, 0xFFFF_FFFF) << shift,
         };
         const merged = (self.readWordQuiet(word) & ~mask) | ((value << shift) & mask);
         self.writeWord(word, merged);
@@ -599,6 +599,13 @@ test "the block advertises the window the bus needs" {
     try std.testing.expectEqual(test_base, b.base);
     try std.testing.expectEqual(dsi.win_span, b.size);
     try std.testing.expectEqualStrings("MIPI-DSI", b.name);
+}
+
+test "unaligned 32-bit store preserves untouched low register bytes" {
+    var block = dsi.MipiDsi.init();
+    put(&block, dsi.off.hsclksetr, 0x1122_3344);
+    block.write(test_base + dsi.off.hsclksetr + 1, 4, 0x00AA_BBCC);
+    try std.testing.expectEqual(@as(u32, 0xAABB_CC44), at(&block, dsi.off.hsclksetr));
 }
 
 test {

@@ -281,8 +281,8 @@ fn firstEndpoint(set: []const u8) ?u8 {
     var at: usize = 0;
     while (at + 2 < set.len) {
         const length = set[at];
-        if (length < 2) return null;
-        if (set[at + 1] == 5 and at + 2 < set.len) return set[at + 2];
+        if (length < 2 or length > set.len - at) return null;
+        if (set[at + 1] == 5 and length >= 3) return set[at + 2];
         at += length;
     }
     return null;
@@ -638,4 +638,11 @@ test "a STALL on a descriptor read ends the script in failed" {
     host.tick(&device);
     try std.testing.expectEqual(test_usbfs.host.Step.failed, host.step);
     try std.testing.expectEqual(test_usbfs.host.Step.device_descriptor, host.failed_on);
+}
+
+test "firstEndpoint rejects a 2-byte endpoint descriptor and truncated trailing descriptors" {
+    const short_ep = [_]u8{ 2, 5, 0x81, 0x02 };
+    try std.testing.expectEqual(@as(?u8, null), test_usbfs.host.firstEndpoint(&short_ep));
+    const truncated_ep = [_]u8{ 7, 5, 0x81, 0x02 };
+    try std.testing.expectEqual(@as(?u8, null), test_usbfs.host.firstEndpoint(&truncated_ep));
 }

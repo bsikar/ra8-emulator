@@ -26,7 +26,7 @@ pub const Staging = struct {
     }
 
     pub fn remaining(self: *const Staging) u16 {
-        return self.len - self.cursor;
+        return self.len -| self.cursor;
     }
 
     /// The bytes sitting in the buffer, without taking them. A caller that
@@ -72,7 +72,7 @@ pub const Port = struct {
     pub fn select(self: *Port, value: u16) void {
         const aimed_at = value & regs.fifo.curpipe_mask;
         if (aimed_at >= regs.pipe.count) {
-            self.bad_pipe += 1;
+            self.bad_pipe +|= 1;
             self.aimed = false;
             self.sel = value & ~regs.fifo.curpipe_mask;
             return;
@@ -105,7 +105,7 @@ pub const Port = struct {
     /// register is wired.
     pub fn writeData(self: *Port, value: u32, width: u3, maxp: u16) void {
         const index = self.pipe() orelse {
-            self.bad_pipe += 1;
+            self.bad_pipe +|= 1;
             return;
         };
         fillWord(&self.out[index], value, width, maxp, &self.oversize);
@@ -116,12 +116,12 @@ pub const Port = struct {
     /// handed a packet's worth of nothing and counted it.
     pub fn readData(self: *Port, width: u3) u32 {
         const index = self.pipe() orelse {
-            self.bad_pipe += 1;
+            self.bad_pipe +|= 1;
             return 0;
         };
         const staging = &self.in[index];
         if (!staging.ready) {
-            self.not_ready += 1;
+            self.not_ready +|= 1;
             return 0;
         }
         return drainWord(staging, width, &self.overdrain);
@@ -130,14 +130,14 @@ pub const Port = struct {
     /// CFIFOCTR.BCLR: throw away whichever side the port is aimed at.
     pub fn clear(self: *Port) void {
         const index = self.pipe() orelse {
-            self.bad_pipe += 1;
+            self.bad_pipe +|= 1;
             return;
         };
         if (self.writing()) self.out[index].clear() else self.in[index].clear();
     }
 
     pub fn refusals(self: *const Port) u32 {
-        return self.bad_pipe + self.not_ready + self.overdrain + self.oversize;
+        return self.bad_pipe +| self.not_ready +| self.overdrain +| self.oversize;
     }
 
     pub fn quiet(self: *const Port) bool {
@@ -150,13 +150,14 @@ pub const Port = struct {
 /// so a byte crosses the same code whichever port it went through.
 pub fn drainWord(staging: *Staging, width: u3, overdrain: *u32) u32 {
     if (staging.cursor >= staging.len) {
-        overdrain.* += 1;
+        overdrain.* +|= 1;
         staging.ready = false;
         return 0;
     }
+    const bytes: u3 = @min(width, 4);
     var value: u32 = 0;
     var i: u3 = 0;
-    while (i < width) : (i += 1) {
+    while (i < bytes) : (i += 1) {
         if (staging.cursor >= staging.len) break;
         value |= @as(u32, staging.data[staging.cursor]) << (@as(u5, i) * 8);
         staging.cursor += 1;
@@ -168,10 +169,11 @@ pub fn drainWord(staging: *Staging, width: u3, overdrain: *u32) u32 {
 /// Put one access-width word into a staging buffer, stopping at the packet
 /// size the pipe was given rather than cutting the transfer silently.
 pub fn fillWord(staging: *Staging, value: u32, width: u3, maxp: u16, oversize: *u32) void {
+    const bytes: u3 = @min(width, 4);
     var i: u3 = 0;
-    while (i < width) : (i += 1) {
+    while (i < bytes) : (i += 1) {
         if (staging.len >= maxp or staging.len >= staging.data.len) {
-            oversize.* += 1;
+            oversize.* +|= 1;
             return;
         }
         staging.data[staging.len] = @truncate(value >> (@as(u5, i) * 8));
@@ -323,4 +325,17 @@ test "peeking at a staging leaves it exactly as it was" {
     // not emptied the buffer by asking what is in it.
     try std.testing.expectEqual(@as(u16, 3), staging.len);
     try std.testing.expect(staging.ready);
+}
+
+test "fillWord and drainWord clamp widths above 4 bytes without u5 shift overflow" {
+    var staging = test_fifo.Staging{};
+    var oversize: u32 = 0;
+    var overdrain: u32 = 0;
+    test_fifo.fillWord(&staging, 0x1122_3344, 7, 64, &oversize);
+    try std.testing.expectEqual(@as(u16, 4), staging.len);
+    try std.testing.expectEqual(@as(u32, 0), oversize);
+    try std.testing.expectEqual(@as(u32, 0x1122_3344), test_fifo.drainWord(&staging, 7, &overdrain));
+    try std.testing.expectEqual(@as(u32, 0), overdrain);
+    staging.cursor = 10;
+    try std.testing.expectEqual(@as(u16, 0), staging.remaining());
 }

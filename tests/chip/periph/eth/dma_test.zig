@@ -301,3 +301,22 @@ test "an engine that moved nothing is quiet" {
     fix.rings.kick(1, 0, false);
     try std.testing.expect(!fix.rings.quiet());
 }
+
+test "a LINKFIX table offset wrapping past 32 bits is refused as off_ram" {
+    var fix = try Fixture.open();
+    defer fix.close();
+    fix.rings.linkfix = 0xFFFF_FFF8;
+    fix.rings.kick(1 << 1, 0, true);
+    try std.testing.expectEqual(@as(u32, 1), fix.rings.refused.off_ram);
+    try std.testing.expectEqual(@as(u32, 0), fix.rings.tx_frames);
+}
+
+test "Refusals.any does not overflow when counters saturate" {
+    var fix = try Fixture.open();
+    defer fix.close();
+    fix.rings.refused.stopped = std.math.maxInt(u32);
+    fix.rings.refused.off_ram = std.math.maxInt(u32);
+    try std.testing.expect(fix.rings.refused.any());
+    fix.rings.kick(1, 0, false);
+    try std.testing.expectEqual(std.math.maxInt(u32), fix.rings.refused.stopped);
+}

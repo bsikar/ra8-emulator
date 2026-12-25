@@ -250,7 +250,7 @@ pub const MipiPhy = struct {
         const mask: u32 = switch (width) {
             1 => @as(u32, 0xFF) << shift,
             2 => @as(u32, 0xFFFF) << shift,
-            else => 0xFFFF_FFFF,
+            else => @as(u32, 0xFFFF_FFFF) << shift,
         };
         const merged = (self.readWordQuiet(word) & ~mask) | ((value << shift) & mask);
         self.writeWord(word, merged);
@@ -504,6 +504,13 @@ test "a refused coefficient store makes the run loud" {
     phy.write(at(mipi_phy.off.esccr), 4, 0x0000_0010);
     try std.testing.expect(!phy.quiet());
     try std.testing.expectEqual(@as(u32, 1), phy.pll.ignored);
+}
+
+test "unaligned 32-bit store preserves untouched low register bytes" {
+    var phy = mipi_phy.MipiPhy.init();
+    phy.write(at(mipi_phy.off.refcr), 4, 0x1122_3344);
+    phy.write(at(mipi_phy.off.refcr) + 1, 4, 0x00AA_BBCC);
+    try std.testing.expectEqual(@as(u32, 0xAABB_CC44), phy.read(at(mipi_phy.off.refcr), 4));
 }
 
 test {

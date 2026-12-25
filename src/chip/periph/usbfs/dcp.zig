@@ -123,7 +123,7 @@ pub const Dcp = struct {
     }
 
     pub fn refusals(self: *const Dcp) u32 {
-        return self.bad_pipe + self.not_ready + self.overdrain + self.oversize;
+        return self.bad_pipe +| self.not_ready +| self.overdrain +| self.oversize;
     }
 };
 
