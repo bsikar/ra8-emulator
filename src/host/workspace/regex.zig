@@ -117,7 +117,9 @@ pub const Program = struct {
     }
 
     pub fn findFrom(self: *const Program, input: []const u8, from: usize) ?Match {
-        if (from > input.len or self.inst_len == 0) return null;
+        if (from > input.len or self.inst_len == 0 or self.inst_len > max_insts or self.class_len > max_classes) {
+            return null;
+        }
         var vm: Vm = .{ .prog = self, .input = input };
         return vm.run(from);
     }
@@ -172,9 +174,15 @@ const Vm = struct {
 
     fn matchesConsuming(self: *const Vm, inst: Inst, ch: u8) bool {
         return switch (inst.op) {
-            .lit => matchLit(@intCast(inst.a), ch, self.prog.case_insensitive),
+            .lit => if (inst.a > std.math.maxInt(u8))
+                false
+            else
+                matchLit(@intCast(inst.a), ch, self.prog.case_insensitive),
             .any => ch != '\n',
-            .class => self.prog.classes[inst.a].contains(ch),
+            .class => if (inst.a >= self.prog.class_len or inst.a >= max_classes)
+                false
+            else
+                self.prog.classes[inst.a].contains(ch),
             else => false,
         };
     }
@@ -206,6 +214,7 @@ const Vm = struct {
         set.gen[pc] = self.step_gen;
         set.start[pc] = start_pos;
         if (!isEpsilon(self.prog.insts[pc].op)) {
+            if (set.len >= max_insts) return false;
             set.list[set.len] = pc;
             set.len += 1;
         }
@@ -289,7 +298,7 @@ test "regex matches literals, wildcards, escapes, and anchors" {
     try std.testing.expect(!p2.isMatch("a\nc"));
 
     const p3 = try regex.Program.compile("^foo.*bar$", false);
-    const m3 = p3.find("foo 123 bar").?;
+    const m3 = p3.find("foo 123 bar") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(usize, 0), m3.start);
     try std.testing.expectEqual(@as(usize, 11), m3.end);
     try std.testing.expect(p3.find("x foo bar") == null);
@@ -299,15 +308,15 @@ test "regex matches literals, wildcards, escapes, and anchors" {
 
 test "regex supports character classes, shorthands, negation, and case folding" {
     const p1 = try regex.Program.compile("[a-z]+_[0-9]+", false);
-    const m1 = p1.find("ID=gpio_42;").?;
+    const m1 = p1.find("ID=gpio_42;") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("gpio_42", "ID=gpio_42;"[m1.start..m1.end]);
 
     const p2 = try regex.Program.compile("[^0-9]+", false);
-    const m2 = p2.find("123abc456").?;
+    const m2 = p2.find("123abc456") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("abc", "123abc456"[m2.start..m2.end]);
 
     const p3 = try regex.Program.compile("\\w+\\s+\\d+", false);
-    const m3 = p3.find("const val = reg_0\t 99;").?;
+    const m3 = p3.find("const val = reg_0\t 99;") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("reg_0\t 99", "const val = reg_0\t 99;"[m3.start..m3.end]);
 
     const p4 = try regex.Program.compile("\\D+\\S+", false);
@@ -315,25 +324,25 @@ test "regex supports character classes, shorthands, negation, and case folding" 
     try std.testing.expect(!p4.isMatch("123"));
 
     const p5 = try regex.Program.compile("[a-f]+", true);
-    const m5 = p5.find("0xDeAdBeEf").?;
+    const m5 = p5.find("0xDeAdBeEf") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("DeAdBeEf", "0xDeAdBeEf"[m5.start..m5.end]);
 
     const p6 = try regex.Program.compile("[^a]+", true);
-    const m6 = p6.find("AaBbc").?;
+    const m6 = p6.find("AaBbc") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("Bbc", "AaBbc"[m6.start..m6.end]);
 }
 
 test "regex supports alternation, grouping, and quantifiers" {
     const p1 = try regex.Program.compile("cat|dog|bird", false);
-    const m1 = p1.find("a dog ran").?;
+    const m1 = p1.find("a dog ran") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("dog", "a dog ran"[m1.start..m1.end]);
 
     const p2 = try regex.Program.compile("(?:ra|ek)8(d2|m1)?", true);
-    const m2 = p2.find("board EK8D2 ready").?;
+    const m2 = p2.find("board EK8D2 ready") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("EK8D2", "board EK8D2 ready"[m2.start..m2.end]);
 
     const p3 = try regex.Program.compile("0x[0-9a-fA-F]{4,8}", false);
-    const m3 = p3.find("addr=0x20001000").?;
+    const m3 = p3.find("addr=0x20001000") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("0x20001000", "addr=0x20001000"[m3.start..m3.end]);
     try std.testing.expect(p3.find("addr=0x12") == null);
 
@@ -350,12 +359,12 @@ test "regex avoids catastrophic backtracking and infinite epsilon loops" {
     try std.testing.expect(!evil2.isMatch("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
 
     const eps = try regex.Program.compile("(a*)*", false);
-    const m = eps.find("aaa").?;
+    const m = eps.find("aaa") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(usize, 0), m.start);
     try std.testing.expectEqual(@as(usize, 3), m.end);
 
     const empty_alt = try regex.Program.compile("(|a)*", false);
-    const m2 = empty_alt.find("aa").?;
+    const m2 = empty_alt.find("aa") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(usize, 0), m2.start);
     try std.testing.expectEqual(@as(usize, 2), m2.end);
 }
@@ -376,4 +385,23 @@ test "regex rejects malformed patterns cleanly" {
     for (invalid) |pat| {
         try std.testing.expectError(error.InvalidPattern, regex.Program.compile(pat, false));
     }
+}
+
+test "regex VM fails closed on malformed Program bounds and out-of-range opcodes" {
+    var bad_inst_len: regex.Program = .{ .inst_len = regex.max_insts + 1 };
+    try std.testing.expectEqual(@as(?regex.Match, null), bad_inst_len.find("abc"));
+
+    var bad_class_len: regex.Program = .{ .inst_len = 1, .class_len = regex.max_classes + 1 };
+    bad_class_len.insts[0] = .{ .op = .match };
+    try std.testing.expectEqual(@as(?regex.Match, null), bad_class_len.find("abc"));
+
+    var bad_lit: regex.Program = .{ .inst_len = 2 };
+    bad_lit.insts[0] = .{ .op = .lit, .a = 300 };
+    bad_lit.insts[1] = .{ .op = .match };
+    try std.testing.expectEqual(@as(?regex.Match, null), bad_lit.find("abc"));
+
+    var bad_class_idx: regex.Program = .{ .inst_len = 2, .class_len = 0 };
+    bad_class_idx.insts[0] = .{ .op = .class, .a = 7 };
+    bad_class_idx.insts[1] = .{ .op = .match };
+    try std.testing.expectEqual(@as(?regex.Match, null), bad_class_idx.find("abc"));
 }

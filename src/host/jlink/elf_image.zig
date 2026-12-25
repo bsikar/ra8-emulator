@@ -70,7 +70,8 @@ fn parseProgramHeader(elf: []const u8, base: usize) !?Segment {
     const seg_end = std.math.add(usize, offset, filesz) catch return error.InvalidElf;
     if (seg_end > elf.len) return error.InvalidElf;
     const paddr = readU32(elf, base + 12);
-    _ = std.math.add(u32, paddr, @intCast(filesz)) catch return error.AddressOutOfRange;
+    const memsz_u32 = std.math.cast(u32, memsz) orelse return error.AddressOutOfRange;
+    _ = std.math.add(u32, paddr, memsz_u32) catch return error.AddressOutOfRange;
     return .{ .paddr = paddr, .bytes = elf[offset..seg_end] };
 }
 
@@ -78,7 +79,12 @@ pub fn checkWindow(segments: []const Segment, flash_base: u32, flash_size: u32) 
     if (flash_size == 0) return error.InvalidFlashWindow;
     const window_end = std.math.add(u32, flash_base, flash_size) catch return error.InvalidFlashWindow;
     for (segments) |seg| {
-        const seg_end = std.math.add(u32, seg.paddr, @intCast(seg.bytes.len)) catch return error.AddressOutOfRange;
+        const seg_len = std.math.cast(u32, seg.bytes.len) orelse return error.AddressOutOfRange;
+        if (seg_len == 0) {
+            if (seg.paddr < flash_base or seg.paddr >= window_end) return error.AddressOutOfRange;
+            continue;
+        }
+        const seg_end = std.math.add(u32, seg.paddr, seg_len) catch return error.AddressOutOfRange;
         if (seg.paddr < flash_base or seg_end > window_end) return error.AddressOutOfRange;
     }
 }
@@ -168,4 +174,22 @@ test "elf_image admits ARM32 flash images and rejects wrong-part or option-byte 
     );
     raw_ra8[18] = 62; // EM_X86_64
     try std.testing.expectError(error.UnsupportedElfTarget, elf_image.parse(ra8_elf, &segs));
+}
+
+test "elf_image guards paddr+memsz overflow and checkWindow zero-len/overflow boundaries" {
+    var raw: [256]u8 = undefined;
+    const elf = makeSyntheticArmElf(0xFFFF_FFF0, "abcd", &raw);
+    // Patch p_memsz to 0x20 so paddr + memsz wraps u32 even though paddr + filesz fits.
+    std.mem.writeInt(u32, raw[72..76], 0x20, .little);
+    var segs: [elf_image.max_segments]elf_image.Segment = undefined;
+    try std.testing.expectError(error.AddressOutOfRange, elf_image.parse(elf, &segs));
+
+    const empty_at_end = [_]elf_image.Segment{.{ .paddr = 0x0210_0000, .bytes = "" }};
+    try std.testing.expectError(error.AddressOutOfRange, elf_image.checkWindow(&empty_at_end, 0x0200_0000, 0x0010_0000));
+    const empty_inside = [_]elf_image.Segment{.{ .paddr = 0x0200_0000, .bytes = "" }};
+    try elf_image.checkWindow(&empty_inside, 0x0200_0000, 0x0010_0000);
+    const wrap_seg = [_]elf_image.Segment{.{ .paddr = 0xFFFF_FFFE, .bytes = "abcd" }};
+    try std.testing.expectError(error.AddressOutOfRange, elf_image.checkWindow(&wrap_seg, 0xFFFF_FF00, 0xFF));
+    try std.testing.expectError(error.InvalidFlashWindow, elf_image.checkWindow(&empty_inside, 0x0200_0000, 0));
+    try std.testing.expectError(error.InvalidFlashWindow, elf_image.checkWindow(&empty_inside, 0xFFFF_FFF0, 0x20));
 }

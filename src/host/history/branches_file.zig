@@ -29,6 +29,7 @@ pub const Candidates = struct {
 /// Atomically writes bytes to branches.bin by writing to a temporary file,
 /// syncing it to disk, and performing an atomic rename.
 pub fn writeAtomic(io: std.Io, dir: std.Io.Dir, bytes: []const u8) !void {
+    if (bytes.len > max_file_size) return error.FileTooBig;
     _ = try name.component(temp_name);
     _ = try name.component(file_name);
 
@@ -37,8 +38,9 @@ pub fn writeAtomic(io: std.Io, dir: std.Io.Dir, bytes: []const u8) !void {
         .truncate = true,
         .resolve_beneath = true,
     });
+    var temp_closed = false;
     errdefer {
-        temp_file.close(io);
+        if (!temp_closed) temp_file.close(io);
         dir.deleteFile(io, temp_name) catch |err| switch (err) {
             error.FileNotFound => {},
             else => std.log.warn("history: failed to remove temp {s}: {t}", .{ temp_name, err }),
@@ -48,6 +50,7 @@ pub fn writeAtomic(io: std.Io, dir: std.Io.Dir, bytes: []const u8) !void {
     try temp_file.writeStreamingAll(io, bytes);
     try temp_file.sync(io);
     temp_file.close(io);
+    temp_closed = true;
 
     try dir.rename(temp_name, dir, file_name, io);
     // Note: std.Io does not expose a directory sync method on std.Io.Dir
@@ -74,6 +77,7 @@ pub fn readAlloc(
     defer file.close(io);
 
     const stat = try file.stat(io);
+    if (stat.kind != .file) return error.NotFile;
     if (stat.size > max_file_size) return error.FileTooBig;
     const buf = try allocator.alloc(u8, @intCast(stat.size));
     errdefer allocator.free(buf);
@@ -114,4 +118,32 @@ pub fn cleanupTemp(io: std.Io, dir: std.Io.Dir) void {
         error.FileNotFound => {},
         else => std.log.warn("history: failed to remove temp {s}: {t}", .{ temp_name, err }),
     };
+}
+
+test "branches_file enforces max_file_size on write and cleans temp on rename failure" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const gpa = std.testing.allocator;
+
+    const oversized = try gpa.alloc(u8, max_file_size + 1);
+    defer gpa.free(oversized);
+    try std.testing.expectError(error.FileTooBig, writeAtomic(io, tmp.dir, oversized));
+    try std.testing.expectEqual(@as(?[]u8, null), try readAlloc(io, tmp.dir, temp_name, gpa));
+
+    // Create a non-empty directory at branches.bin so rename fails without double-closing temp_file.
+    try tmp.dir.createDir(io, file_name, .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = file_name ++ "/keep", .data = "x" });
+    try std.testing.expect(std.meta.isError(writeAtomic(io, tmp.dir, "payload")));
+    try std.testing.expectEqual(@as(?[]u8, null), try readAlloc(io, tmp.dir, temp_name, gpa));
+}
+
+test "branches_file rejects non-regular directory on readAlloc" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const gpa = std.testing.allocator;
+
+    try tmp.dir.createDir(io, file_name, .default_dir);
+    try std.testing.expect(std.meta.isError(readAlloc(io, tmp.dir, file_name, gpa)));
 }
