@@ -112,3 +112,58 @@ test "vendor ra8p1 limits match ra8_target_model device capacities and board map
     try std.testing.expectEqual(b.ns_sram.size, lim.ns_sram_bytes);
     try std.testing.expectEqual(b.sdram.size, lim.sdram_bytes);
 }
+
+fn findRegion(regions: []const test_ra8_chip.core.machine.memory.Region, name: []const u8) !test_ra8_chip.core.machine.memory.Region {
+    for (regions) |reg| {
+        if (std.mem.eql(u8, reg.name, name)) return reg;
+    }
+    return error.RegionNotFound;
+}
+
+test "vendor ra8e1 layout matches ra8_target_model fpb_ra8e1" {
+    const e1 = test_ra8_chip.vendor.renesas.ra8e1;
+    const b = tm.board.SingleCoreBoardMemmap.fromDeviceId(.ra8e1) orelse return error.MissingBoardMap;
+    try std.testing.expectEqual(tm.board.fpb_ra8e1, b);
+    try std.testing.expectEqual(@as(u8, 1), tm.device.DeviceId.ra8e1.coreCount());
+    try std.testing.expect(tm.device.DeviceId.ra8e1.hasM85());
+    try std.testing.expect(!tm.device.DeviceId.ra8e1.hasM33());
+    try std.testing.expect(!tm.device.DeviceId.ra8e1.hasNpu());
+
+    try std.testing.expectEqual(e1.layout.flash_base, b.code_flash.base);
+    try std.testing.expectEqual(e1.layout.flash_size, b.code_flash.size);
+    try std.testing.expectEqual(e1.layout.sram_base, b.sram.base);
+    try std.testing.expectEqual(e1.layout.sram_size, b.sram.size);
+    try std.testing.expectEqual(e1.layout.itcm_base, b.itcm.?.base);
+    try std.testing.expectEqual(e1.layout.itcm_size, b.itcm.?.size);
+    try std.testing.expectEqual(e1.layout.dtcm_base, b.dtcm.?.base);
+    try std.testing.expectEqual(e1.layout.dtcm_size, b.dtcm.?.size);
+
+    const standby = try findRegion(&e1.regions, "STANDBY_SRAM");
+    try std.testing.expectEqual(standby.base, b.standby_sram.?.base);
+    try std.testing.expectEqual(standby.size, b.standby_sram.?.size);
+    const data_flash = try findRegion(&e1.regions, "DATA_FLASH");
+    try std.testing.expectEqual(data_flash.base, b.data_flash.base);
+    try std.testing.expectEqual(data_flash.size, b.data_flash.size);
+    try std.testing.expectEqual(e1.layout.data_flash_size, b.data_flash.size);
+}
+
+test "vendor ra4t1 layout matches ra8_target_model fpb_ra4t1" {
+    const t1 = test_ra8_chip.vendor.renesas.ra4t1;
+    const b = tm.board.SingleCoreBoardMemmap.fromDeviceId(.ra4t1) orelse return error.MissingBoardMap;
+    try std.testing.expectEqual(tm.board.fpb_ra4t1, b);
+    try std.testing.expectEqual(@as(u8, 1), tm.device.DeviceId.ra4t1.coreCount());
+    try std.testing.expect(!tm.device.DeviceId.ra4t1.hasM85());
+    try std.testing.expect(tm.device.DeviceId.ra4t1.hasM33());
+    try std.testing.expect(!tm.device.DeviceId.ra4t1.hasNpu());
+
+    try std.testing.expectEqual(t1.rom_addr.code_flash, b.code_flash.base);
+    try std.testing.expectEqual(t1.rom_addr.code_flash_size, b.code_flash.size);
+    try std.testing.expectEqual(t1.rom_addr.data_flash, b.data_flash.base);
+    try std.testing.expectEqual(t1.rom_addr.data_flash_size, b.data_flash.size);
+    const sram0 = try findRegion(t1.machine.memory.regions, "SRAM0");
+    try std.testing.expectEqual(sram0.base, b.sram.base);
+    try std.testing.expectEqual(sram0.size, b.sram.size);
+    try std.testing.expect(b.itcm == null);
+    try std.testing.expect(b.dtcm == null);
+    try std.testing.expect(b.standby_sram == null);
+}
