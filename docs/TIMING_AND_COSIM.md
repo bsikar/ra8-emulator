@@ -71,7 +71,7 @@ Cache geometry matches `src/chip/core/part/map.zig` (16 KiB per CPU0 L1 bank) an
 
 #### Live EK-RA8D2 Silicon Calibration (`wait_state.Profile.ra8d2_1ghz_silicon`)
 
-Captured on `star` EK-RA8D2 (`001086567198`, `R7KA8D2KF_CPU0`, `cpu_hz=1000000000`, `pclka_hz=125000000`, `CCR=0x70211` [`IC=1, DC=1, BP=1`], `ITCMCR=0`, `DTCMCR=0`, back-to-back DWT read overhead = `4` cycles) via `calibration.runCalibratedSuite()`:
+Captured on physical EK-RA8D2 (`R7KA8D2KF_CPU0`, `cpu_hz=1000000000`, `pclka_hz=125000000`, `CCR=0x70211` [`IC=1, DC=1, BP=1`], `ITCMCR=0`, `DTCMCR=0`, back-to-back DWT read overhead = `4` cycles) via `calibration.runCalibratedSuite()`:
 
 | Benchmark | Instrs | Model CYCCNT | Live Silicon Net (Raw) | Rel. Error | Notes |
 |---|---:|---:|---:|---:|---|
