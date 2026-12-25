@@ -99,22 +99,32 @@ pub const Calendar = struct {
 
     /// Move the clock on by one second, carrying through every field.
     pub fn advance(self: *Calendar) void {
-        self.second += 1;
-        if (self.second < limit.seconds_per_minute) return;
+        if (self.second +| 1 < limit.seconds_per_minute) {
+            self.second += 1;
+            return;
+        }
         self.second = 0;
-        self.minute += 1;
-        if (self.minute < limit.minutes_per_hour) return;
+        if (self.minute +| 1 < limit.minutes_per_hour) {
+            self.minute += 1;
+            return;
+        }
         self.minute = 0;
-        self.hour += 1;
-        if (self.hour < limit.hours_per_day) return;
+        if (self.hour +| 1 < limit.hours_per_day) {
+            self.hour += 1;
+            return;
+        }
         self.hour = 0;
-        self.day += 1;
-        if (self.day <= daysIn(self.month, self.year)) return;
+        if (self.day < daysIn(self.month, self.year)) {
+            self.day += 1;
+            return;
+        }
         self.day = 1;
-        self.month += 1;
-        if (self.month <= limit.months_per_year) return;
+        if (self.month < limit.months_per_year) {
+            self.month += 1;
+            return;
+        }
         self.month = 1;
-        self.year = (self.year + 1) % limit.years_per_century;
+        self.year = @intCast((@as(u16, self.year) + 1) % limit.years_per_century);
     }
 };
 
@@ -220,4 +230,22 @@ test "an unarmed alarm field agrees with anything, an armed one only with its va
     try std.testing.expect(!clock.alarm.agrees(0x80 | 0x17, 18));
     try std.testing.expect(clock.alarm.armed(0x80));
     try std.testing.expect(!clock.alarm.armed(0x7F));
+}
+
+test "advance carries maxed u8 calendar fields without overflowing" {
+    var maxed = clock.Calendar{
+        .second = 255,
+        .minute = 255,
+        .hour = 255,
+        .day = 255,
+        .month = 255,
+        .year = 255,
+    };
+    maxed.advance();
+    try std.testing.expectEqual(@as(u8, 0), maxed.second);
+    try std.testing.expectEqual(@as(u8, 0), maxed.minute);
+    try std.testing.expectEqual(@as(u8, 0), maxed.hour);
+    try std.testing.expectEqual(@as(u8, 1), maxed.day);
+    try std.testing.expectEqual(@as(u8, 1), maxed.month);
+    try std.testing.expectEqual(@as(u8, 56), maxed.year);
 }

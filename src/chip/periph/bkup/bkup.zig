@@ -94,6 +94,7 @@ pub const Bkup = struct {
 
     pub fn read(self: *Bkup, address: u32, width: u3) u32 {
         const offset = address -% win_base;
+        if (offset >= win_span) return 0;
         var value: u32 = 0;
         var i: u32 = 0;
         if (offset < off_vbtbkr0) {
@@ -112,8 +113,13 @@ pub const Bkup = struct {
 
     pub fn write(self: *Bkup, address: u32, width: u3, value: u32) void {
         const offset = address -% win_base;
+        if (offset >= win_span) return;
         if (!self.protection.unlocked(prcr.group.lpm)) {
-            if (offset >= off_vbtbkr0) self.dropped_locked +%= 1 else self.control_locked +%= 1;
+            if (offset >= off_vbtbkr0) {
+                if (offset - off_vbtbkr0 < reg_count) self.dropped_locked +%= 1;
+            } else {
+                self.control_locked +%= 1;
+            }
             return;
         }
         if (offset < off_vbtbkr0) {
@@ -124,11 +130,12 @@ pub const Bkup = struct {
             }
             return;
         }
+        const index = offset - off_vbtbkr0;
+        if (index >= reg_count) return;
         if (!self.control.vbaeSet()) {
             self.dropped_disabled +%= 1;
             return;
         }
-        const index = offset - off_vbtbkr0;
         var i: u32 = 0;
         while (i < width and index + i < reg_count) : (i += 1) {
             self.data[index + i] = @truncate(value >> @intCast(i * 8));
@@ -273,6 +280,18 @@ test "the #131 sequence end to end through the bus" {
     try std.testing.expectEqual(@as(u32, 0x5AA5_1234), bus.read(bkup.slotAddress(0), 4));
     try std.testing.expectEqual(@as(u32, 1), unit.dropped_locked);
     try std.testing.expectEqual(@as(u32, 1), unit.writes);
+}
+
+test "writes outside the backup register array or window do not inflate counters" {
+    var protection = test_unlocked();
+    var unit = bkup.Bkup.init(&protection);
+    unit.write(bkup.slotAddress(bkup.reg_count), 1, 0xAB);
+    unit.write(bkup.win_base + bkup.win_span, 4, 0xDEAD_BEEF);
+    unit.write(bkup.win_base - 1, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, 0), unit.writes);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.read(bkup.win_base + bkup.win_span, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(bkup.win_base - 1, 1));
 }
 
 test {
