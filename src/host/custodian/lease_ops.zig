@@ -54,7 +54,9 @@ pub fn extendLease(
     board_id: []const u8,
     duration_seconds: i64,
 ) ![]u8 {
+    if (!protocol.validBoardId(board_id)) return error.CustodianUnavailable;
     const view = client.activeLease(board_id) orelse return error.StaleLease;
+    if (!protocol.validBoardId(view.lease_id)) return error.CustodianUnavailable;
     var path_buf: [320]u8 = undefined;
     const path = std.fmt.bufPrint(&path_buf, "/v1/boards/{s}/leases/{s}/extend", .{
         board_id,
@@ -89,7 +91,7 @@ pub fn cancelWaiter(
     waiter_id: []const u8,
     expected_version: u64,
 ) !void {
-    if (!protocol.validBoardId(board_id) or waiter_id.len == 0) return error.CustodianUnavailable;
+    if (!protocol.validBoardId(board_id) or !protocol.validBoardId(waiter_id)) return error.CustodianUnavailable;
     var path_buf: [320]u8 = undefined;
     const path = std.fmt.bufPrint(&path_buf, "/v1/boards/{s}/waiters/{s}/cancel", .{
         board_id,
@@ -102,4 +104,16 @@ pub fn cancelWaiter(
     var resp = try transport.send(allocator, io, cfg, .post, path, body);
     defer resp.deinit(allocator);
     if (resp.status != 200) return error.CustodianUnavailable;
+}
+
+test "cancelWaiter rejects traversal waiter_id and board_id before issuing HTTP request" {
+    const cfg: config.Config = .{ .url = "http://127.0.0.1:1" };
+    try std.testing.expectError(
+        error.CustodianUnavailable,
+        cancelWaiter(std.testing.allocator, std.testing.io, cfg, "ek-ra8d2", "../../admin", 1),
+    );
+    try std.testing.expectError(
+        error.CustodianUnavailable,
+        cancelWaiter(std.testing.allocator, std.testing.io, cfg, "..", "waiter-1", 1),
+    );
 }

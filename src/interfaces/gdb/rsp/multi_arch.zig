@@ -350,9 +350,9 @@ fn readXmlSlice(xml: []const u8, args: []const u8, out: []u8) Error![]const u8 {
     const comma = std.mem.indexOfScalar(u8, range, ',') orelse return copy(out, request_error);
     const off = std.fmt.parseInt(usize, range[0..comma], 16) catch return copy(out, request_error);
     const len = std.fmt.parseInt(usize, range[comma + 1 ..], 16) catch return copy(out, request_error);
+    if (out.len == 0) return error.NoSpace;
     if (off >= xml.len) return copy(out, "l");
-    const take = @min(xml.len - off, len);
-    if (take + 1 > out.len) return error.NoSpace;
+    const take = @min(xml.len - off, @min(len, out.len - 1));
     out[0] = if (off + take < xml.len) 'm' else 'l';
     @memcpy(out[1 .. 1 + take], xml[off .. off + take]);
     return out[0 .. 1 + take];
@@ -499,4 +499,12 @@ test "multi_arch rejects overflowing RV32 memory read and write lengths" {
     try std.testing.expectError(error.NoSpace, stub.answer(huge_read, &out));
     const huge_write = if (@sizeOf(usize) == 8) "M40800000,8000000000000000:" else "M40800000,80000000:";
     try std.testing.expectEqualStrings("E00", try stub.answer(huge_write, &out));
+}
+
+test "multi_arch readXmlSlice clamps huge qXfer window without returning NoSpace" {
+    var small: [17]u8 = undefined;
+    const chunk = try readXmlSlice(rv32_target_xml, "target.xml:8,ffffffffffffffff", &small);
+    try std.testing.expectEqual(@as(u8, 'm'), chunk[0]);
+    try std.testing.expectEqual(@as(usize, 17), chunk.len);
+    try std.testing.expectEqualStrings(rv32_target_xml[8..24], chunk[1..]);
 }

@@ -105,6 +105,7 @@ pub const Problem = struct {
 
 pub fn validBoardId(id: []const u8) bool {
     if (id.len == 0 or id.len > max_board_id_len) return false;
+    if (std.mem.eql(u8, id, ".") or std.mem.indexOf(u8, id, "..") != null) return false;
     for (id) |c| {
         const ok = std.ascii.isAlphanumeric(c) or c == '-' or c == '_' or c == '.';
         if (!ok) return false;
@@ -215,4 +216,8 @@ test "custodian UUIDv7 generator matches durable server identifier validation" {
     try std.testing.expect(!validUuidV7("0193a8b2-0000-4000-8000-000000000001"));
     try std.testing.expect(validBoardId("ek-ra8d2"));
     try std.testing.expect(!validBoardId("../ek-ra8d2"));
+    try std.testing.expect(!validBoardId("."));
+    try std.testing.expect(!validBoardId(".."));
+    try std.testing.expect(!validBoardId("a..b"));
+    try std.testing.expect(validBoardId("ek-ra8d2.1"));
 }

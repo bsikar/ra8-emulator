@@ -92,18 +92,18 @@ fn readHeader(bytes: []const u8, at: *usize) Error!Header {
     if (data[12] == 1) return error.Interlaced;
     if (data[12] != 0) return error.BadHeader;
     if (depth != 8) return error.Unsupported;
-    return .{
-        .width = std.mem.readInt(u32, data[0..4], .big),
-        .height = std.mem.readInt(u32, data[4..8], .big),
-        .colour = colour,
-    };
+    const width = std.mem.readInt(u32, data[0..4], .big);
+    const height = std.mem.readInt(u32, data[4..8], .big);
+    if (width == 0 or height == 0) return error.BadHeader;
+    if (@as(u64, width) * height > decoded.max_pixels) return error.TooLarge;
+    return .{ .width = width, .height = height, .colour = colour };
 }
 
 const Chunk = struct { kind: []const u8, data: []const u8 };
 
 fn nextChunk(bytes: []const u8, at: *usize) Error!Chunk {
     if (bytes.len - at.* < 12) return error.Truncated;
-    const len = std.mem.readInt(u32, bytes[at.*..][0..4], .big);
+    const len: usize = std.mem.readInt(u32, bytes[at.*..][0..4], .big);
     if (bytes.len - at.* - 12 < len) return error.Truncated;
     const body = bytes[at.* + 4 ..][0 .. 4 + len];
     const crc = std.mem.readInt(u32, bytes[at.* + 8 + len ..][0..4], .big);
@@ -549,4 +549,29 @@ test "paeth picks the nearest of left, up and up-left" {
     try std.testing.expectEqual(@as(u8, 10), paeth(10, 20, 20));
     try std.testing.expectEqual(@as(u8, 20), paeth(10, 20, 10));
     try std.testing.expectEqual(@as(u8, 150), paeth(200, 100, 150));
+}
+
+test "png_decode rejects oversized or zero-dimension IHDR before reading IDAT chunks" {
+    var huge = try fixture.build(std.testing.allocator, .{
+        .width = 5000,
+        .height = 5000,
+        .colour = 2,
+        .pixels = &.{},
+        .filters = &.{},
+        .no_data = true,
+    });
+    defer std.testing.allocator.free(huge);
+    // Truncate right after IHDR to prove TooLarge fires before walking IDAT/IEND.
+    try std.testing.expectError(error.TooLarge, decode(std.testing.allocator, huge[0 .. 8 + 12 + 13]));
+
+    var zero = try fixture.build(std.testing.allocator, .{
+        .width = 0,
+        .height = 10,
+        .colour = 2,
+        .pixels = &.{},
+        .filters = &.{},
+        .no_data = true,
+    });
+    defer std.testing.allocator.free(zero);
+    try std.testing.expectError(error.BadHeader, decode(std.testing.allocator, zero[0 .. 8 + 12 + 13]));
 }

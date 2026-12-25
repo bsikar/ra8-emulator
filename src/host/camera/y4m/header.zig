@@ -7,9 +7,11 @@
 //! taken as 25:1 and with no C tag the chroma as 4:2:0, the Y4M defaults.
 const std = @import("std");
 
+const decoded = @import("../decoded_image.zig");
+
 pub const magic = "YUV4MPEG2";
 
-pub const Error = error{ BadHeader, Unsupported };
+pub const Error = error{ BadHeader, Unsupported, TooLarge };
 
 pub const Chroma = enum { c420, c422, c444, mono };
 
@@ -22,18 +24,28 @@ pub const Header = struct {
 
     /// Width and height of each chroma plane; zero for a mono stream.
     pub fn chromaSize(self: Header) struct { width: u32, height: u32 } {
+        const half_w: u32 = @intCast((@as(u64, self.width) + 1) / 2);
+        const half_h: u32 = @intCast((@as(u64, self.height) + 1) / 2);
         return switch (self.chroma) {
-            .c420 => .{ .width = (self.width + 1) / 2, .height = (self.height + 1) / 2 },
-            .c422 => .{ .width = (self.width + 1) / 2, .height = self.height },
+            .c420 => .{ .width = half_w, .height = half_h },
+            .c422 => .{ .width = half_w, .height = self.height },
             .c444 => .{ .width = self.width, .height = self.height },
             .mono => .{ .width = 0, .height = 0 },
         };
     }
 
+    /// Bytes of plane data after each FRAME line, or null on u64 overflow.
+    pub fn checkedFrameBytes(self: Header) ?u64 {
+        const plane = self.chromaSize();
+        const luma = @as(u64, self.width) * @as(u64, self.height);
+        const chroma_one = @as(u64, plane.width) * @as(u64, plane.height);
+        const chroma_both = std.math.mul(u64, 2, chroma_one) catch return null;
+        return std.math.add(u64, luma, chroma_both) catch null;
+    }
+
     /// Bytes of plane data after each FRAME line.
     pub fn frameBytes(self: Header) u64 {
-        const plane = self.chromaSize();
-        return @as(u64, self.width) * self.height + 2 * @as(u64, plane.width) * plane.height;
+        return self.checkedFrameBytes() orelse std.math.maxInt(u64);
     }
 };
 
@@ -48,6 +60,7 @@ pub fn parse(line: []const u8) Error!Header {
     }
     if (header.width == 0 or header.height == 0) return error.BadHeader;
     if (header.fps_num == 0 or header.fps_den == 0) return error.BadHeader;
+    if (@as(u64, header.width) * header.height > decoded.max_pixels) return error.TooLarge;
     return header;
 }
 
@@ -116,4 +129,15 @@ test "one frame's bytes follow the chroma layout, odd sizes rounded up" {
     try std.testing.expectEqual(@as(u64, 15 + 2 * 9), (try y4m.parse("YUV4MPEG2 W5 H3 C422")).frameBytes());
     try std.testing.expectEqual(@as(u64, 15 * 3), (try y4m.parse("YUV4MPEG2 W5 H3 C444")).frameBytes());
     try std.testing.expectEqual(@as(u64, 15), (try y4m.parse("YUV4MPEG2 W5 H3 Cmono")).frameBytes());
+}
+
+test "y4m header rejects oversized dimensions and avoids u32/u64 overflow in chromaSize/frameBytes" {
+    try std.testing.expectError(error.TooLarge, y4m.parse("YUV4MPEG2 W4294967295 H2 C420"));
+    try std.testing.expectError(error.TooLarge, y4m.parse("YUV4MPEG2 W5000 H5000 C444"));
+    const huge: Header = .{ .width = std.math.maxInt(u32), .height = std.math.maxInt(u32), .chroma = .c420 };
+    const cs = huge.chromaSize();
+    try std.testing.expectEqual(@as(u32, 0x8000_0000), cs.width);
+    try std.testing.expectEqual(@as(u32, 0x8000_0000), cs.height);
+    const huge_444: Header = .{ .width = std.math.maxInt(u32), .height = std.math.maxInt(u32), .chroma = .c444 };
+    try std.testing.expectEqual(@as(?u64, null), huge_444.checkedFrameBytes());
 }

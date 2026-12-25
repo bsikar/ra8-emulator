@@ -7,9 +7,14 @@ const spool = @import("ra8_rpc").artifacts.spool;
 const wire = @import("ra8_rpc").artifacts.wire;
 
 pub fn send(client: *Client, path: []const u8) !void {
-    const file = try std.Io.Dir.cwd().openFile(client.io, path, .{});
+    const file = try std.Io.Dir.cwd().openFile(client.io, path, .{
+        .mode = .read_only,
+        .follow_symlinks = false,
+    });
     defer file.close(client.io);
-    const size = (try file.stat(client.io)).size;
+    const st = try file.stat(client.io);
+    if (st.kind != .file) return error.NotFile;
+    const size = st.size;
     if (size == 0 or size > wire.max_bundle) return error.TooLarge;
     const digest = try spool.checksum(file, client.io);
     const id = try client.callCode(wire.Id, wire.Begin, @backingInt(wire.Method.import_begin), .{

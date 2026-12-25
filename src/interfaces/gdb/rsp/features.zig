@@ -65,12 +65,13 @@ pub fn read(args: []const u8, out: []u8) Error![]const u8 {
 /// the annex is not ours or the numbers do not parse.
 pub fn readFor(core: ?Core, args: []const u8, out: []u8) Error![]const u8 {
     const window = parse(args) orelse return copy(out, "E00");
+    if (out.len == 0) return error.NoSpace;
     const doc = xmlFor(core);
     const from = @min(window.offset, doc.len);
-    const to = @min(doc.len, from + window.length);
+    const max_chunk = @min(window.length, out.len - 1);
+    const to = @min(doc.len, from +| max_chunk);
     const marker: u8 = if (to < doc.len) 'm' else 'l';
     const chunk = doc[from..to];
-    if (out.len < chunk.len + 1) return error.NoSpace;
     out[0] = marker;
     @memcpy(out[1 .. chunk.len + 1], chunk);
     return out[0 .. chunk.len + 1];
@@ -92,4 +93,18 @@ fn copy(out: []u8, text: []const u8) Error![]const u8 {
     if (out.len < text.len) return error.NoSpace;
     @memcpy(out[0..text.len], text);
     return out[0..text.len];
+}
+
+test "qXfer readFor resists usize length overflow and clamps replies to output buffer" {
+    var small: [17]u8 = undefined;
+    const first = try readFor(null, "target.xml:10,ffffffffffffffff", &small);
+    try std.testing.expectEqual(@as(u8, 'm'), first[0]);
+    try std.testing.expectEqual(@as(usize, 17), first.len);
+    try std.testing.expectEqualStrings(target_xml[16..32], first[1..]);
+
+    const past_eof = try readFor(null, "target.xml:ffffffff,ffffffffffffffff", &small);
+    try std.testing.expectEqualStrings("l", past_eof);
+
+    var empty: [0]u8 = undefined;
+    try std.testing.expectError(error.NoSpace, readFor(null, "target.xml:0,10", &empty));
 }

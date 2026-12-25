@@ -40,7 +40,9 @@ fn handlePacket(
     try writer.flush();
     if (std.mem.eql(u8, request, "k")) return .killed;
     const detach = request.len > 0 and request[0] == 'D';
-    const reply = if (detach) "OK" else try dispatch.answer(request, payload);
+    const reply = if (detach) "OK" else dispatch.answer(request, payload) catch |err| switch (err) {
+        error.NoSpace => "E00",
+    };
     if (dispatch.zig) |live| {
         if (console.resumes(request)) {
             const port = try live.session.itmPort(live.session.currentCore());
@@ -202,4 +204,15 @@ test "a resume ACK reaches the client before execution asks for an interrupt" {
     var reader: std.Io.Reader = .fixed(try testWire(&input, &.{ "c", "D" }, ""));
     try std.testing.expectEqual(End.detached, try serve(.{ .zig = &target }, &reader, &probe.writer));
     try std.testing.expect(probe.observed_during_run);
+}
+
+test "oversized memory read returns E00 without dropping the GDB connection" {
+    var rig: test_ram.Rig = .{};
+    try open(&rig);
+    var buffer: [128]u8 = undefined;
+    const input = try testWire(&buffer, &.{ "m22000000,ffff", "qAttached", "D" }, "");
+    var sent: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer sent.deinit();
+    try std.testing.expectEqual(End.detached, try play(&rig, input, &sent));
+    try std.testing.expectEqualStrings("+$E00#a5+$1#31+$OK#9a", sent.written());
 }
