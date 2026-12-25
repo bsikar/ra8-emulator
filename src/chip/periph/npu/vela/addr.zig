@@ -81,8 +81,8 @@ pub fn address(tiles: [4]u64, map: fm.Map, stride: quant.Stride, format: Format,
     }
     const stride_c: u64 = if (format.layout == .nhwc) brick * format.size else stride.c;
     const stride_x: u64 = if (format.layout == .nhcwb16) brick * format.size else stride.x;
-    return tiles[tile] + @as(u64, row) * stride.y + @as(u64, col) * stride_x +
-        @as(u64, c / brick) * stride_c + @as(u64, c % brick) * format.size;
+    return tiles[tile] +| (@as(u64, row) *| stride.y) +| (@as(u64, col) *| stride_x) +|
+        (@as(u64, c / brick) *| stride_c) +| (@as(u64, c % brick) *| format.size);
 }
 
 const vela = chip_root.periph.npu.vela;

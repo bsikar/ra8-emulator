@@ -154,8 +154,8 @@ pub const FrameRecord = struct {
 
     pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !FrameRecord {
         const header = try FrameHeader.decode(bytes);
-        const total = header_len + header.compressed_len;
-        if (bytes.len < total) return Error.Truncated;
+        if (bytes.len - header_len < header.compressed_len) return Error.Truncated;
+        const total = header_len + @as(usize, header.compressed_len);
         const payload_slice = bytes[header_len..total];
         if (!header.verifyCrc(payload_slice)) return Error.BadCrc;
         const owned_payload = if (header.compressed_len > 0)

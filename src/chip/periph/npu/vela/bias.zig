@@ -35,8 +35,8 @@ pub fn decode(bytes: *const [record_size]u8) ?Record {
 /// Channel `channel`'s record in a run of records, or null past the end or
 /// when that record is malformed.
 pub fn at(records: []const u8, channel: usize) ?Record {
-    const start = channel * record_size;
-    if (start + record_size > records.len) return null;
+    const start = std.math.mul(usize, channel, record_size) catch return null;
+    if (records.len < record_size or start > records.len - record_size) return null;
     return decode(records[start..][0..record_size]);
 }
 

@@ -33,12 +33,12 @@ pub const Counters = struct {
 
     /// Every kick this path took, whether it ran to STOP or faulted.
     pub fn kicks(self: Counters) u32 {
-        return self.jobs + self.faults();
+        return self.jobs +% self.faults();
     }
 
     /// The kicks that ended in a fault rather than a STOP.
     pub fn faults(self: Counters) u32 {
-        return self.unmodelled + self.malformed + self.refused;
+        return self.unmodelled +% self.malformed +% self.refused;
     }
 };
 

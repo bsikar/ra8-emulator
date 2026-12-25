@@ -216,8 +216,8 @@ pub fn section(image: elf.Image, wanted: []const u8) []const u8 {
 
 fn bounded(image: elf.Image, head: *align(1) const symbols.SectionHeader) ?[]const u8 {
     const from = @as(usize, head.sh_offset);
-    const to = from + @as(usize, head.sh_size);
-    if (to > image.bytes.len or from > to) return null;
+    const to = std.math.add(usize, from, @as(usize, head.sh_size)) catch return null;
+    if (to > image.bytes.len) return null;
     return image.bytes[from..to];
 }
 
