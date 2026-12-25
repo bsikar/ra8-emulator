@@ -123,31 +123,37 @@ pub fn readPayload(tag: Tag, state: *anyopaque, pins: *chip.periph.gpio.Gpio, cu
     switch (tag) {
         .imu => {
             const value = try fields.read(Imu, cursor);
-            if (value.pointer >= value.registers.len) return error.BadValue;
+            if (!cursor.done() or value.pointer >= value.registers.len) return error.BadValue;
             cast(Imu, state).* = value;
         },
         .gauge => {
             const value = try fields.read(Gauge, cursor);
-            if ((value.pointer > value.registers.len - 2 and
-                value.pointer != 0xfe) or
-                value.battery.soc_pct > 100) return error.BadValue;
+            const bad_ptr = value.pointer > value.registers.len - 2 and value.pointer != 0xfe;
+            if (!cursor.done() or bad_ptr or value.battery.soc_pct > 100) return error.BadValue;
             cast(Gauge, state).* = value;
         },
         .panel => try panel_snapshot.readPayload(cast(Panel, state), cursor),
         .modem => try modem_snapshot.readPayload(cast(Modem, state), cursor),
         .c6 => try c6_snapshot.readPayload(cast(C6, state), cursor),
-        .button => {
-            const button = cast(Button, state);
-            button.pressed = try fields.read(bool, cursor);
-            const link = try fields.read(?ButtonLink, cursor);
-            if (link) |held| {
-                if (held.port >= chip.periph.gpio.port_count) return error.BadValue;
-                button.link = .{ .pins = pins, .port = held.port, .pin = held.pin };
-            } else button.link = null;
+        .button => try readButton(cast(Button, state), pins, cursor),
+        .led => {
+            const value = try fields.read(Led, cursor);
+            if (!cursor.done()) return error.BadValue;
+            cast(Led, state).* = value;
         },
-        .led => cast(Led, state).* = try fields.read(Led, cursor),
     }
+}
+
+fn readButton(button: *Button, pins: *chip.periph.gpio.Gpio, cursor: *fields.Cursor) !void {
+    const pressed = try fields.read(bool, cursor);
+    const link = try fields.read(?ButtonLink, cursor);
     if (!cursor.done()) return error.BadValue;
+    const resolved: ?@TypeOf(button.link.?) = if (link) |held| blk: {
+        if (held.port >= chip.periph.gpio.port_count) return error.BadValue;
+        break :blk .{ .pins = pins, .port = held.port, .pin = held.pin };
+    } else null;
+    button.pressed = pressed;
+    button.link = resolved;
 }
 
 fn roundtrip(tag: Tag, source: *anyopaque, target: *anyopaque, pins: *chip.periph.gpio.Gpio) !void {
