@@ -12,7 +12,7 @@ pub const Stretch = struct {
     }
 
     pub fn left(self: Stretch) u32 {
-        return self.full - self.carry;
+        return self.full -| self.carry;
     }
 
     pub fn nowAfter(self: Stretch, closed: u64) u64 {
@@ -43,4 +43,9 @@ test "grid strict Stretch stays frozen and time projection includes uncharged sl
     try std.testing.expectEqual(@as(u64, 1017), saved.nowAfter(1000));
     try std.testing.expectEqual(@as(u32, 300), stretch.width(100, &.{ 0, 300, 900 }, true));
     try std.testing.expectEqual(@as(u32, 100), stretch.width(100, &.{ 300, 900 }, false));
+}
+
+test "Stretch.left saturates to zero when carry exceeds full" {
+    const s: stretch.Stretch = .{ .full = 10, .carry = 25 };
+    try std.testing.expectEqual(@as(u32, 0), s.left());
 }

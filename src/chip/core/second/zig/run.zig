@@ -71,14 +71,15 @@ pub const Driver = struct {
         self.store = try Store.init(lender);
         errdefer self.dropStore();
         const units = &self.second;
-        const seeded = try second_zig.bringUp(&self.core, .{ .store = &self.store.?, .initiator = .cpu1 }, wiring, .{
+        const desc = wiring.core orelse return error.MissingCore;
+        const owned_store = if (self.store) |*owned| owned else return error.NotOpen;
+        const seeded = try second_zig.bringUp(&self.core, .{ .store = owned_store, .initiator = .cpu1 }, wiring, .{
             .partitions = &units.partitions,
             .regions = &units.regions,
             .guard = &units.guard,
             .control = &units.control,
             .clears = &units.clears,
         }, image);
-        const desc = wiring.core.?;
         self.ns_timebase.words.present = desc.systicks >= 2;
         units.state = .{
             .written = seeded.written,
@@ -104,7 +105,11 @@ pub const Driver = struct {
     /// the same store, so the handle stays good until `close`.
     pub fn handTo(self: *Driver, wiring: Wiring) void {
         self.wiring = wiring;
-        wiring.cpu1.* = .{ .store = &self.store.? };
+        if (self.store) |*owned| {
+            wiring.cpu1.* = .{ .store = owned };
+        } else {
+            wiring.cpu1.* = null;
+        }
     }
 
     fn dropStore(self: *Driver) void {
@@ -165,11 +170,11 @@ pub const Driver = struct {
 
     fn continueTurn(self: *Driver, count: u64, target: ?u64) cpu_mod.Stop {
         if (!self.turn_state.open) return .count;
-        const want = @min(count, self.turn_state.share - self.turn_state.elapsed);
+        const want = @min(count, self.turn_state.share -| self.turn_state.elapsed);
         const cpu = &self.core.cpu;
         const before = cpu.slots;
-        const stopped = cpu.runToCount(want, target orelse cpu.slots + want);
-        const ran: u32 = @intCast(cpu.slots - before);
+        const stopped = cpu.runToCount(want, target orelse cpu.slots +| want);
+        const ran: u32 = @intCast(@min(cpu.slots -| before, std.math.maxInt(u32)));
         const elapsed: u32 = if (stopped == .count and cpu.waiting != null) @intCast(want) else ran;
         self.noteTurn(elapsed, ran);
         if (stopped != .count) self.second.state.fault = .{ .pc = cpu.regs.pc, .detail = @tagName(stopped) };
@@ -177,18 +182,18 @@ pub const Driver = struct {
     }
 
     pub fn noteTurn(self: *Driver, elapsed: u32, slots: u32) void {
-        self.turn_state.elapsed += elapsed;
-        self.turn_state.slots += slots;
+        self.turn_state.elapsed +|= elapsed;
+        self.turn_state.slots +|= slots;
     }
 
     pub fn closeTurn(self: *Driver) void {
         if (!self.turn_state.open) return;
         const second = &self.second;
         const turn = self.turn_state;
-        second.state.ran += turn.slots;
+        second.state.ran +|= turn.slots;
         const value = @as(u128, turn.elapsed) * @as(u128, turn.hz) + self.cycle_remainder;
         self.cycle_remainder = @intCast(value % clocks.timebase.default_hz);
-        const cycles: u64 = @intCast(value / clocks.timebase.default_hz);
+        const cycles: u64 = @intCast(@min(value / clocks.timebase.default_hz, std.math.maxInt(u64)));
         self.last_ran = cycles;
         self.advanceTime(cycles);
         second.state.pc = self.core.cpu.regs.pc;
@@ -209,3 +214,16 @@ pub const Driver = struct {
         }
     }
 };
+
+test "Driver.noteTurn saturates counters and Range.size clamps extremes" {
+    var driver: Driver = undefined;
+    driver.turn_state = .{ .open = true, .share = 10, .elapsed = std.math.maxInt(u32) - 2, .slots = std.math.maxInt(u32) - 1 };
+    driver.noteTurn(10, 10);
+    try std.testing.expectEqual(std.math.maxInt(u32), driver.turn_state.elapsed);
+    try std.testing.expectEqual(std.math.maxInt(u32), driver.turn_state.slots);
+
+    const inverted: loaded_image.Range = .{ .base = 0x2000, .end = 0x1000 };
+    try std.testing.expectEqual(@as(u32, 0), inverted.size());
+    const full4g: loaded_image.Range = .{ .base = 0, .end = 0x1_0000_0000 };
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), full4g.size());
+}

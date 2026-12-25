@@ -43,14 +43,14 @@ const CacheStats = struct {
     maintenance_ops: u64 = 0,
 
     fn totalLookups(self: CacheStats) u64 {
-        return self.hits + self.misses;
+        return self.hits +| self.misses;
     }
 
     /// Hit rate in basis points (0..10_000, i.e. 9950 = 99.50%).
     pub fn hitRateBps(self: CacheStats) u32 {
-        const total = self.totalLookups();
-        if (total == 0) return 0;
-        return @intCast((self.hits * 10_000) / total);
+        if (self.totalLookups() == 0) return 0;
+        const total: u128 = @as(u128, self.hits) + @as(u128, self.misses);
+        return @intCast((@as(u128, self.hits) * 10_000) / total);
     }
 };
 
@@ -201,7 +201,10 @@ pub const L1CacheModel = struct {
                 self.i_stats.misses += 1;
                 return .{ .outcome = .miss, .stall_cycles = ws.lineFillCycles(addr, line_bytes) };
             },
-            .bypass => unreachable,
+            .bypass => {
+                self.i_stats.bypasses += 1;
+                return .{ .outcome = .bypass, .stall_cycles = ws.accessStall(addr, .fetch, 4) };
+            },
         }
     }
 
@@ -235,9 +238,13 @@ pub const L1CacheModel = struct {
                 self.d_stats.writebacks += 1;
                 const fill = ws.lineFillCycles(addr, line_bytes);
                 const wb = ws.lineFillCycles(res.evicted_addr, line_bytes);
-                return .{ .outcome = .miss_writeback, .stall_cycles = fill + wb };
+                return .{ .outcome = .miss_writeback, .stall_cycles = fill +| wb };
             },
-            .bypass => unreachable,
+            .bypass => {
+                self.d_stats.bypasses += 1;
+                const kind: wait_state.AccessKind = if (is_write) .store else .load;
+                return .{ .outcome = .bypass, .stall_cycles = ws.accessStall(addr, kind, bytes) };
+            },
         }
     }
 
@@ -341,4 +348,9 @@ test "cache maintenance cleans dirty lines and invalidation forces re-miss" {
     cache.syncCcr(0);
     try std.testing.expect(!cache.icache_enabled);
     try std.testing.expect(!cache.dcache_enabled);
+}
+
+test "CacheStats.hitRateBps avoids u64 overflow on large hit counts" {
+    const big: CacheStats = .{ .hits = std.math.maxInt(u64) / 2, .misses = std.math.maxInt(u64) / 2 };
+    try std.testing.expectEqual(@as(u32, 5_000), big.hitRateBps());
 }

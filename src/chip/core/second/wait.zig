@@ -68,7 +68,7 @@ pub const Wait = struct {
             self.events.post(cpu1);
             return;
         }
-        self.idle_turns += 1;
+        self.idle_turns +|= 1;
         if (self.idle_turns < limits.spurious_after) return;
         self.wakes.spurious += 1;
         self.events.post(cpu1);
@@ -129,4 +129,10 @@ test "a SEV from the other core wakes a parked core and is counted" {
     wait.sev();
     try std.testing.expectEqual(@as(usize, 1), wait.wakes.event);
     try std.testing.expect(!wait.arrive());
+}
+
+test "Wait.idled saturates idle_turns without overflowing u32" {
+    var wait: parking.Wait = .{ .idle_turns = std.math.maxInt(u32) };
+    wait.idled(false);
+    try std.testing.expectEqual(std.math.maxInt(u32), wait.idle_turns);
 }

@@ -252,7 +252,7 @@ pub const WaitStateModel = struct {
     fn totalStallCycles(self: WaitStateModel) u64 {
         var total: u64 = 0;
         for (self.stats) |s| {
-            total += s.stall_cycles;
+            total +|= s.stall_cycles;
         }
         return total;
     }
@@ -265,13 +265,13 @@ pub const WaitStateModel = struct {
     fn singleBeatStall(self: WaitStateModel, region: RegionKind, bytes: u16) u32 {
         const first: u32 = self.profile.waitStates(region);
         const beats: u32 = @max(@as(u32, 1), (@as(u32, bytes) + 7) / 8);
-        return first + (beats - 1) * @as(u32, self.profile.burstBeat(region));
+        return first +| (beats - 1) *| @as(u32, self.profile.burstBeat(region));
     }
 
     fn lineFillStallFor(self: WaitStateModel, region: RegionKind, line_bytes: u16) u32 {
         const first: u32 = self.profile.waitStates(region);
         const beats: u32 = @max(@as(u32, 1), (@as(u32, line_bytes) + 7) / 8);
-        return first + (beats - 1) * @as(u32, self.profile.burstBeat(region));
+        return first +| (beats - 1) *| @as(u32, self.profile.burstBeat(region));
     }
 };
 
@@ -326,4 +326,11 @@ test "32-byte cache line fill adds burst beats on top of first-beat wait states"
     const mram_fill = model.lineFillCycles(0x0200_0040, 32);
     // 5 + 3 * 2 = 11 cycles.
     try std.testing.expectEqual(@as(u32, 11), mram_fill);
+}
+
+test "totalStallCycles saturates across regions without overflowing u64" {
+    var model: WaitStateModel = .{ .enabled = true };
+    model.stats[0].stall_cycles = std.math.maxInt(u64) - 5;
+    model.stats[1].stall_cycles = 100;
+    try std.testing.expectEqual(std.math.maxInt(u64), model.totalStallCycles());
 }
