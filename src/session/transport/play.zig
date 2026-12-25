@@ -8,6 +8,7 @@ const debug_session = @import("../session.zig");
 const line = @import("../line.zig");
 const replay_feeder = @import("../history/replay_feeder.zig");
 const session_speed = @import("../speed.zig");
+const stop_machine = @import("../stop_machine.zig");
 const transport_mod = @import("transport.zig");
 const watch_table = @import("../watch/table.zig");
 const window_trail = @import("../history/window_trail.zig");
@@ -29,6 +30,9 @@ pub fn queue(self: *Transport, speed: ?f64, kind: Job.Kind, dir: command_mod.Dir
     self.epoch += 1;
     const slice_budget = @min(change.budget, max_slice_budget);
     try self.session.setRunBudget(core, slice_budget);
+    errdefer self.session.setRunBudget(core, prior) catch |err| {
+        std.log.warn("transport: restore run budget failed: {s}", .{@errorName(err)});
+    };
     if (dir == .back) {
         try self.session.smooth_rewind.?.start(speed orelse 1.0);
     } else if (self.session.speed) |hook| {
@@ -53,11 +57,16 @@ pub fn queue(self: *Transport, speed: ?f64, kind: Job.Kind, dir: command_mod.Dir
 /// before calculating guest addresses, and arithmetic is overflow-safe.
 pub fn checkWatchHit(watches: *watch_table.Table, records: []const window_trail.ByteSwapRecord) ?watch_table.Hit {
     for (records) |rec| {
-        if (rec.part != null) continue;
+        if (rec.part != null or rec.data.len == 0) continue;
         const full_addr = std.math.add(u64, rec.base, rec.offset) catch continue;
-        const addr = std.math.cast(u32, full_addr) orelse continue;
-        const w_len: u8 = @intCast(@min(rec.data.len, 255));
-        if (watches.hit(addr, w_len, .write)) |hit| return hit;
+        var off: usize = 0;
+        while (off < rec.data.len) {
+            const chunk_addr = std.math.add(u64, full_addr, off) catch break;
+            const addr = std.math.cast(u32, chunk_addr) orelse break;
+            const w_len: u8 = @intCast(@min(rec.data.len - off, 255));
+            if (watches.hit(addr, w_len, .write)) |hit| return hit;
+            off += w_len;
+        }
     }
     return null;
 }
@@ -136,4 +145,68 @@ pub fn clearForwardSpeed(self: *Transport, job: *const Job) void {
     hook.setFn(hook.context, null) catch |err| {
         std.log.debug("transport: clear forward speed failed: {s}", .{@errorName(err)});
     };
+}
+
+const SpeedProbe = struct {
+    calls: usize = 0,
+    last: ?u64 = null,
+    fail: bool = false,
+
+    fn set(ctx: *anyopaque, milli: ?u64) anyerror!void {
+        const self: *SpeedProbe = @ptrCast(@alignCast(ctx));
+        self.calls += 1;
+        if (self.fail) return error.SpeedHookFailed;
+        self.last = milli;
+    }
+};
+
+test "play checkWatchHit skips parts/overflows and detects writes beyond 255 bytes" {
+    var watches: watch_table.Table = .{};
+    const wid = try watches.add(try watch_table.Watch.span(0x2200_0118, 4, .write));
+    var big: [300]u8 = @splat(0xAA);
+    const records = [_]window_trail.ByteSwapRecord{
+        .{ .base = 0x2200_0118, .offset = 0, .data = big[0..4], .part = 1 },
+        .{ .base = std.math.maxInt(u32) - 4, .offset = 8, .data = big[0..4], .part = null },
+        .{ .base = 0x2200_0118, .offset = 0, .data = &.{}, .part = null },
+        .{ .base = 0x2200_0000, .offset = 0, .data = &big, .part = null },
+    };
+    const hit = checkWatchHit(&watches, &records).?;
+    try std.testing.expectEqual(wid, hit.id);
+    try std.testing.expectEqual(@as(u32, 0x2200_00FF), hit.address);
+
+    // Read-only watch must not fire on write swap records.
+    try watches.remove(wid);
+    _ = try watches.add(try watch_table.Watch.span(0x2200_0118, 4, .read));
+    try std.testing.expect(checkWatchHit(&watches, &records) == null);
+}
+
+test "play queue validates speed/direction, rolls back budget on error, and clears speed" {
+    var machine: stop_machine.Machine = .{};
+    var probe: SpeedProbe = .{};
+    var session: api.Session = .{
+        .live = .{ .core = undefined, .machine = &machine, .budget = 1234 },
+        .speed = .{ .context = @ptrCast(&probe), .setFn = SpeedProbe.set },
+    };
+    var transport: Transport = .{ .session = &session };
+
+    try std.testing.expectError(Error.NotReady, queue(&transport, 1.0, .play, .back));
+    try std.testing.expectError(Error.InvalidSpeed, queue(&transport, 0.0, .play, .fwd));
+    try std.testing.expectEqual(@as(u64, 1234), session.live.budget);
+
+    // Failing speed hook must roll back the session's prior run budget.
+    probe.fail = true;
+    try std.testing.expectError(error.SpeedHookFailed, queue(&transport, 1.0, .play, .fwd));
+    try std.testing.expectEqual(@as(u64, 1234), session.live.budget);
+    try std.testing.expect(transport.job == null);
+
+    // Valid forward play caps slice_budget and clearForwardSpeed resets the hook.
+    probe.fail = false;
+    const ticket = try queue(&transport, 2.0, .play, .fwd);
+    try std.testing.expectEqual(@as(Ticket, 1), ticket);
+    try std.testing.expect(session.live.budget <= max_slice_budget);
+    try std.testing.expectEqual(@as(?u64, 2000), probe.last);
+
+    const job = transport.job.?;
+    clearForwardSpeed(&transport, &job);
+    try std.testing.expectEqual(@as(?u64, null), probe.last);
 }

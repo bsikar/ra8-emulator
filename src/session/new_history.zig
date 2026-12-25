@@ -12,9 +12,12 @@ const api = @import("api.zig");
 const apply = @import("apply.zig");
 const async_traffic = @import("history/async_traffic.zig");
 const branch_mod = @import("history/branch.zig");
+const chip = @import("ra8_chip");
+const fork_router = @import("history/fork_router.zig");
 const history_root = @import("history/root.zig");
 const line = @import("line.zig");
 const replay_feeder = @import("history/replay_feeder.zig");
+const stop_machine = @import("stop_machine.zig");
 const write_undo = @import("write_undo.zig");
 
 const Session = api.Session;
@@ -77,6 +80,8 @@ fn stopRecording(self: *Session) void {
 fn resetLines(self: *Session, fresh: *?branch_mod.BranchGraph) void {
     _ = async_traffic.clearOnFork(self);
     replay_feeder.release(self);
+    line.setReplaying(self, false);
+    self.replay_failure = null;
     const router = self.fork_router orelse return;
     router.cancel();
     router.first_fork_confirmed = false;
@@ -88,4 +93,93 @@ fn resetLines(self: *Session, fresh: *?branch_mod.BranchGraph) void {
     }
     router.switchActiveLine(branch_mod.root_branch_id);
     line.stampLine(self);
+}
+
+const LoaderStub = struct {
+    fail: bool = false,
+    loads: usize = 0,
+
+    fn load(ctx: *anyopaque, _: Core, _: []const u8) anyerror!void {
+        const self: *LoaderStub = @ptrCast(@alignCast(ctx));
+        self.loads += 1;
+        if (self.fail) return error.LoadFailed;
+    }
+};
+
+const HookStub = struct {
+    fail: bool = false,
+    calls: usize = 0,
+
+    fn onNew(ctx: *anyopaque, _: Core, _: []const u8) anyerror!void {
+        const self: *HookStub = @ptrCast(@alignCast(ctx));
+        self.calls += 1;
+        if (self.fail) return error.HookFailed;
+    }
+};
+
+test "new_history differs checks root elf identities and router image_identity" {
+    var machine: stop_machine.Machine = .{};
+    var session: Session = .{ .live = .{ .core = undefined, .machine = &machine, .budget = 0 } };
+    try std.testing.expect(!differs(&session, .cpu0, "prog-a"));
+
+    var root: history_root.Root = undefined;
+    root.elf0.identity = history_root.identity("prog-a");
+    root.elf1 = null;
+    session.root = &root;
+    try std.testing.expect(!differs(&session, .cpu0, "prog-a"));
+    try std.testing.expect(differs(&session, .cpu0, "prog-b"));
+    try std.testing.expect(differs(&session, .cpu1, "prog-a"));
+
+    session.root = null;
+    var router = fork_router.ForkRouter.init(std.testing.allocator, null);
+    defer router.deinit();
+    session.fork_router = &router;
+    session.image_identity[0] = history_root.identity("prog-a");
+    try std.testing.expect(!differs(&session, .cpu0, "prog-a"));
+    try std.testing.expect(differs(&session, .cpu0, "prog-b"));
+    try std.testing.expect(!differs(&session, .cpu1, "prog-b"));
+}
+
+test "new_history start rolls back on load failure and resets lines and replay state on success" {
+    var graph = try branch_mod.BranchGraph.init(std.testing.allocator);
+    defer graph.deinit();
+    const child = try graph.addBranch(
+        branch_mod.root_branch_id,
+        .{ .branch = branch_mod.root_branch_id, .r = 5, .phase = .cpu0, .o = 0, .gap = .retired },
+        .writes,
+        10,
+    );
+    var router = fork_router.ForkRouter.init(std.testing.allocator, &graph);
+    defer router.deinit();
+    router.switchActiveLine(child);
+    var grid: chip.core.scheduler.State = .{ .at = .{ .branch = child, .r = 5, .phase = .cpu0, .o = 0, .gap = .retired } };
+    var machine: stop_machine.Machine = .{};
+    var loader: LoaderStub = .{ .fail = true };
+    var hook: HookStub = .{ .fail = true };
+    var session: Session = .{
+        .live = .{ .core = undefined, .machine = &machine, .budget = 0 },
+        .grid = &grid,
+        .fork_router = &router,
+        .loader = .{ .context = @ptrCast(&loader), .loadFn = LoaderStub.load },
+        .new_history = .{ .context = @ptrCast(&hook), .startFn = HookStub.onNew },
+        .replaying = true,
+        .replay_failure = .{ .source = .camera, .err = error.OldFault },
+    };
+    session.image_identity[0] = history_root.identity("old-prog");
+
+    // Failed load must preserve branch graph, active line, and identity with 0 leaks.
+    try std.testing.expectError(error.LoadFailed, start(&session, .cpu0, "new-prog"));
+    try std.testing.expectEqual(child, router.active_line);
+    try std.testing.expectEqual(@as(usize, 2), graph.nodes.count());
+    try std.testing.expect(session.replaying);
+
+    // Succeeding load resets graph to root, clears replay state, and propagates hook failure.
+    loader.fail = false;
+    try std.testing.expectError(error.HookFailed, start(&session, .cpu0, "new-prog"));
+    try std.testing.expectEqual(branch_mod.root_branch_id, router.active_line);
+    try std.testing.expectEqual(branch_mod.root_branch_id, grid.at.branch);
+    try std.testing.expectEqual(@as(usize, 1), graph.nodes.count());
+    try std.testing.expect(!session.replaying);
+    try std.testing.expect(session.replay_failure == null);
+    try std.testing.expect(!differs(&session, .cpu0, "new-prog"));
 }
