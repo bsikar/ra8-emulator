@@ -67,9 +67,10 @@ pub const Config = struct {
     /// `in_reset` is the global machine's state, which is what decides
     /// whether an RFE this store asks for takes.
     pub fn store(self: *Config, wanted: u32, in_reset: bool) void {
-        const asking = wanted & field.rfe != 0 and !self.enabled();
-        const may = !in_reset and wanted & field.rfdc != 0;
-        if (asking and !may) {
+        const wants_rfe = wanted & field.rfe != 0;
+        const asking = wants_rfe and !self.enabled();
+        const zero_depth = wants_rfe and (wanted & field.rfdc == 0);
+        if (zero_depth or (asking and in_reset)) {
             self.word = wanted & ~field.rfe;
             self.refused +%= 1;
             return;
@@ -159,4 +160,14 @@ test "the fields sit where ra8_canfd_regs.h puts them" {
     try std.testing.expectEqual(@as(u32, 1), rx_config.field.rfe);
     try std.testing.expectEqual(@as(u32, 2), rx_config.field.rfie);
     try std.testing.expectEqual(@as(u32, 0x0000_0700), rx_config.field.rfdc);
+}
+
+test "clearing RFDC to zero while keeping RFE set drops RFE and counts refusal" {
+    var cfg = rx_config.Config{};
+    cfg.store(depth_4, false);
+    cfg.store(depth_4 | rx_config.field.rfe, false);
+    try std.testing.expect(cfg.enabled());
+    cfg.store(rx_config.field.rfe, false);
+    try std.testing.expect(!cfg.enabled());
+    try std.testing.expectEqual(@as(u32, 1), cfg.refused);
 }

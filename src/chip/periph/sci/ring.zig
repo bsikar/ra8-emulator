@@ -38,7 +38,7 @@ pub const Ring = struct {
         for (data, 0..) |byte, i| {
             const next = (self.tail + 1) % limits.rx_queue;
             if (next == self.head) {
-                self.dropped += @intCast(data.len - i);
+                self.dropped +|= @intCast(@min(data.len - i, std.math.maxInt(u32)));
                 return true;
             }
             self.bytes[self.tail] = byte;
@@ -117,4 +117,12 @@ test "a full ring drops the rest instead of wrapping over unread bytes" {
     try std.testing.expect(ring.push(&payload));
     try std.testing.expectEqual(@as(u32, 1), ring.dropped);
     try std.testing.expectEqual(@as(u8, 'x'), ring.pop().?);
+}
+
+test "overrun counter saturates instead of panicking at u32 max" {
+    var ring = sci_ring.Ring{ .dropped = std.math.maxInt(u32) - 1 };
+    var block: [sci_ring.limits.rx_queue + 4]u8 = undefined;
+    @memset(&block, 'z');
+    try std.testing.expect(ring.push(&block));
+    try std.testing.expectEqual(std.math.maxInt(u32), ring.dropped);
 }

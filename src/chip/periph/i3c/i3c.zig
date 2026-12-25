@@ -131,6 +131,11 @@ pub const I3c = struct {
         }
         self.busy = false;
         self.addressed = false;
+        self.acked = false;
+        self.reading = false;
+        self.staged_len = 0;
+        self.served = 0;
+        self.primed = false;
         self.ntst = flags.ntst.tdbef0;
         self.bst |= flags.bst.spcnddf;
     }
@@ -213,6 +218,11 @@ pub const I3c = struct {
 
     fn readData(self: *I3c) u32 {
         if (self.responder.armed) return self.responder.receive();
+        if (!self.busy or !self.reading or !self.acked) {
+            self.overdrain += 1;
+            self.ntst &= ~flags.ntst.rdbff0;
+            return 0;
+        }
         if (!self.primed) {
             self.primed = true;
             return 0;
@@ -251,6 +261,10 @@ pub const I3c = struct {
             }
             if (self.busy) self.st_busy += 1 else self.openTransfer();
         } else if (value & flags.cndctl.srcnd != 0) {
+            if (self.devices.held_low) {
+                self.held_starts += 1;
+                return;
+            }
             if (self.busy) self.openTransfer() else self.rs_idle += 1;
         } else if (value & flags.cndctl.spcnd != 0) {
             if (self.busy) self.closeTransfer();
@@ -407,4 +421,41 @@ test "writeData calls acks only during address phase, not per data byte, and cla
     unit.write(win_base + reg.cndctl, 4, flags.cndctl.stcnd);
     unit.write(win_base + reg.ntdtbp0, 4, (0x5D << 1) | 1);
     try std.testing.expectEqual(unit.staged.len, unit.staged_len);
+}
+
+test "repeated START on held-low line is blocked and STOP clears stale RX buffer" {
+    const ReplyDev = struct {
+        fn write(_: *anyopaque, _: u8) void {}
+        fn read(_: *anyopaque, out: []u8) usize {
+            out[0] = 0xAA;
+            out[1] = 0xBB;
+            return 2;
+        }
+        fn stop(_: *anyopaque) void {}
+    };
+    var dev = ReplyDev{};
+    var unit = I3c{};
+    try unit.attachDevice(.{
+        .address = 0x44,
+        .context = &dev,
+        .writeFn = ReplyDev.write,
+        .readFn = ReplyDev.read,
+        .stopFn = ReplyDev.stop,
+    });
+    unit.writeOffset(reg.cndctl, flags.cndctl.stcnd);
+    unit.writeOffset(reg.ntdtbp0, (0x44 << 1) | 1);
+    _ = unit.readOffset(reg.ntdtbp0); // dummy prime
+    try std.testing.expectEqual(@as(u32, 0xAA), unit.readOffset(reg.ntdtbp0));
+
+    // Hold bus low mid-transfer: repeated START must be blocked.
+    unit.devices.hold(true);
+    unit.writeOffset(reg.cndctl, flags.cndctl.srcnd);
+    try std.testing.expectEqual(@as(u32, 1), unit.held_starts);
+    unit.devices.hold(false);
+
+    // STOP with unread staged byte (0xBB): idle read must NOT leak 0xBB or raise RDBFF0.
+    unit.writeOffset(reg.cndctl, flags.cndctl.spcnd);
+    try std.testing.expectEqual(@as(u32, 0), unit.readOffset(reg.ntdtbp0));
+    try std.testing.expectEqual(@as(u32, 1), unit.overdrain);
+    try std.testing.expectEqual(@as(u32, 0), unit.readOffset(reg.ntst) & flags.ntst.rdbff0);
 }
