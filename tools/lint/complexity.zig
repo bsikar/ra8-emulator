@@ -35,7 +35,8 @@ fn run(
     var problems: std.ArrayList(zlinter.results.LintProblem) = .empty;
     for (stats, 0..) |value, index| {
         if (value.score <= config.max_score and value.depth <= config.max_depth) continue;
-        const node: Ast.Node.Index = @fromBackingInt(@intCast(index));
+        const idx_u32 = std.math.cast(u32, index) orelse continue;
+        const node: Ast.Node.Index = @fromBackingInt(idx_u32);
         var buffer: [1]Ast.Node.Index = undefined;
         const proto = tree.fullFnProto(&buffer, node) orelse continue;
         const token = proto.name_token orelse proto.ast.fn_token;
@@ -68,12 +69,14 @@ fn measure(
         if (!branch(tag) and tag != .bool_and and tag != .bool_or) continue;
         const owner = functionOf(tree, doc, node) orelse continue;
         const measured = depthOf(tree, doc, node);
-        const value = &stats[@backingInt(owner)];
+        const owner_idx: usize = @backingInt(owner);
+        if (owner_idx >= stats.len) continue;
+        const value = &stats[owner_idx];
         if (branch(tag)) {
-            value.score += 1 + measured;
+            value.score +|= 1 + measured;
             value.depth = @max(value.depth, measured + 1);
         } else if (tuple[1].parent) |parent| {
-            if (tree.nodeTag(parent) != tag) value.score += 1;
+            if (tree.nodeTag(parent) != tag) value.score +|= 1;
         }
     }
 }
@@ -119,4 +122,15 @@ fn depthOf(tree: Ast, doc: *const zlinter.session.LintDocument, node: Ast.Node.I
         child = parent;
     }
     return depth;
+}
+
+test "branch classifies control-flow tags and excludes non-branch tags" {
+    try std.testing.expect(branch(.if_simple));
+    try std.testing.expect(branch(.@"switch"));
+    try std.testing.expect(branch(.@"catch"));
+    try std.testing.expect(!branch(.bool_and));
+    try std.testing.expect(!branch(.fn_decl));
+    const cfg: Config = .{};
+    try std.testing.expectEqual(@as(usize, 15), cfg.max_score);
+    try std.testing.expectEqual(@as(usize, 3), cfg.max_depth);
 }

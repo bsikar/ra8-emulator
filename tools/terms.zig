@@ -31,6 +31,7 @@ pub fn firstBanned(line: []const u8) ?[]const u8 {
 }
 
 fn hasWord(line: []const u8, word: []const u8) bool {
+    if (word.len == 0 or word.len > line.len) return false;
     var from: usize = 0;
     while (std.mem.indexOfPos(u8, line, from, word)) |at| : (from = at + 1) {
         const end = at + word.len;
@@ -108,16 +109,52 @@ const Run = struct {
     fn check(self: *Run, path: []const u8) !void {
         const text = try std.Io.Dir.cwd().readFileAlloc(self.io, path, self.alloc, .limited(16 << 20));
         self.scanned += 1;
-        var lines = std.mem.splitScalar(u8, text, '\n');
-        var number: usize = 0;
-        while (lines.next()) |line| {
-            number += 1;
-            const word = firstBanned(line) orelse continue;
-            self.findings += 1;
-            try self.out.print(
-                "{s}:{d}: says \"{s}\"; see tools/terms.zig for the word to use\n",
-                .{ path, number, word },
-            );
-        }
+        self.findings += try checkText(path, text, self.out);
     }
 };
+
+fn checkText(path: []const u8, text: []const u8, out: *std.Io.Writer) !usize {
+    var findings: usize = 0;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var number: usize = 0;
+    while (lines.next()) |line| {
+        number += 1;
+        const word = firstBanned(line) orelse continue;
+        findings += 1;
+        try out.print(
+            "{s}:{d}: says \"{s}\"; see tools/terms.zig for the word to use\n",
+            .{ path, number, word },
+        );
+    }
+    return findings;
+}
+
+test "firstBanned matches case-insensitive anywhere and exact-case whole words" {
+    try std.testing.expect(firstBanned("controller and peripheral over COPI/CIPO") == null);
+    try std.testing.expectEqualStrings("mas" ++ "ter", firstBanned("busMas" ++ "terMode") orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("sla" ++ "ve", firstBanned("SLA" ++ "VE_ADDR") orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("MO" ++ "SI", firstBanned("SPI_" ++ "MO" ++ "SI_PIN") orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("MI" ++ "SO", firstBanned("pin " ++ "MI" ++ "SO") orelse return error.TestUnexpectedResult);
+    try std.testing.expect(firstBanned("mo" ++ "si_pin") == null);
+    try std.testing.expect(firstBanned("X" ++ "MO" ++ "SI1") == null);
+    try std.testing.expect(!hasWord("abc", ""));
+}
+
+test "isScanned and isOutput classify extensions and build directories" {
+    try std.testing.expect(isScanned("main.zig"));
+    try std.testing.expect(isScanned("README.md"));
+    try std.testing.expect(!isScanned("image.png"));
+    try std.testing.expect(isOutput(".git/config"));
+    try std.testing.expect(isOutput("a/zig-out/bin"));
+    try std.testing.expect(isOutput("tests\\consumer\\zig-pkg\\foo.zig"));
+    try std.testing.expect(!isOutput("src/chip/root.zig"));
+}
+
+test "checkText reports line numbers and counts findings" {
+    var out_buf: [512]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&out_buf);
+    const sample = "clean line\nold " ++ "MO" ++ "SI pin\nsecond clean\n";
+    const count = try checkText("src/spi.zig", sample, &writer);
+    try std.testing.expectEqual(@as(usize, 1), count);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "src/spi.zig:2:") != null);
+}

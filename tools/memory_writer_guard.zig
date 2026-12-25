@@ -77,24 +77,39 @@ pub fn isReadonlyBackingAllowed(rel_path: []const u8) bool {
     return false;
 }
 
-/// Strip comments and string literal payloads from one source line.
+fn isLineTailCommentOrRawStr(line: []const u8, i: usize) bool {
+    if (i + 1 >= line.len) return false;
+    const a = line[i];
+    const b = line[i + 1];
+    return (a == '/' and b == '/') or (a == '\\' and b == '\\');
+}
+
+fn skipQuoted(line: []const u8, start: usize, quote: u8) usize {
+    var i = start + 1;
+    while (i < line.len) : (i += 1) {
+        if (line[i] == '\\' and i + 1 < line.len) {
+            i += 1;
+            continue;
+        }
+        if (line[i] == quote) return i;
+    }
+    return line.len - 1;
+}
+
+/// Strip comments, character literals, and string literal payloads from one source line.
 fn stripCode(line: []const u8, out: *[2048]u8) []const u8 {
     var n: usize = 0;
     var i: usize = 0;
-    var in_str = false;
     while (i < line.len and n < out.len) : (i += 1) {
-        if (!in_str and i + 1 < line.len and line[i] == '/' and line[i + 1] == '/') break;
-        if (line[i] == '"') {
-            in_str = !in_str;
-            out[n] = '"';
+        if (isLineTailCommentOrRawStr(line, i)) break;
+        const ch = line[i];
+        if (ch == '"' or ch == '\'') {
+            i = skipQuoted(line, i, ch);
+            out[n] = ch;
             n += 1;
             continue;
         }
-        if (in_str) {
-            if (line[i] == '\\' and i + 1 < line.len) i += 1;
-            continue;
-        }
-        out[n] = line[i];
+        out[n] = ch;
         n += 1;
     }
     return out[0..n];
@@ -104,6 +119,11 @@ fn isIdentChar(ch: u8) bool {
     return std.ascii.isAlphanumeric(ch) or ch == '_';
 }
 
+fn isLenAccess(rest: []const u8) bool {
+    if (!std.mem.startsWith(u8, rest, ".len")) return false;
+    return rest.len == 4 or !isIdentChar(rest[4]);
+}
+
 fn hasRawPortSdram(code: []const u8) bool {
     const needle = "port.sdram";
     var from: usize = 0;
@@ -111,7 +131,7 @@ fn hasRawPortSdram(code: []const u8) bool {
         if (at > 0 and isIdentChar(code[at - 1])) continue;
         const rest = code[at + needle.len ..];
         if (rest.len > 0 and isIdentChar(rest[0])) continue;
-        if (!std.mem.startsWith(u8, rest, ".len")) return true;
+        if (!isLenAccess(rest)) return true;
     }
     return false;
 }
@@ -217,4 +237,55 @@ pub fn main(init: std.process.Init) !void {
     }
     try out.print("memory_writer_guard: {d} files clean\n", .{total.scanned});
     try out.flush();
+}
+
+test "canonicalSrcPath normalizes relative, nested, and Windows paths" {
+    var buf: [512]u8 = undefined;
+    try std.testing.expectEqualStrings("src/foo/bar.zig", canonicalSrcPath("src/foo/bar.zig", &buf) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("src/foo/bar.zig", canonicalSrcPath("src\\foo\\bar.zig", &buf) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("src/a.zig", canonicalSrcPath("/tmp/work/src/a.zig", &buf) orelse return error.TestUnexpectedResult);
+    try std.testing.expect(canonicalSrcPath("tools/gate.zig", &buf) == null);
+
+    var oversized: [513]u8 = undefined;
+    @memset(&oversized, 'a');
+    try std.testing.expect(canonicalSrcPath(&oversized, &buf) == null);
+}
+
+test "firstViolation catches quote char-literal bypass and raw sdram field prefixes" {
+    const rel = "src/chip/periph/demo.zig";
+    // Char literal containing '"' must not toggle string mode and hide trailing backing access.
+    const hit = firstViolation(rel, "if (ch == '\"') { _ = store.pages[0]; }") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("store.pages", hit);
+
+    // Raw multiline string literal is ignored, while real code is caught.
+    try std.testing.expect(firstViolation(rel, "    \\\\store.pages[0]") == null);
+    try std.testing.expect(firstViolation(rel, "const n = port.sdram.len;") == null);
+    try std.testing.expectEqualStrings("port.sdram", firstViolation(rel, "const n = port.sdram.len_bytes;") orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("port.sdram", firstViolation(rel, "const x = port.sdram[0];") orelse return error.TestUnexpectedResult);
+    try std.testing.expect(firstViolation(rel, "const x = my_port.sdram[0];") == null);
+}
+
+test "firstViolation enforces memory constCast and allowlists" {
+    const mem_path = "src/chip/core/cpu/memory/store.zig";
+    try std.testing.expectEqualStrings("@constCast(", firstViolation(mem_path, "const p = @constCast(q);") orelse return error.TestUnexpectedResult);
+    try std.testing.expect(firstViolation(mem_path, "const p = bus.locateMut(0);") == null);
+
+    const ro_path = "src/session/history/shadow_oracle.zig";
+    try std.testing.expect(firstViolation(ro_path, "const p = store.pages;") == null);
+    try std.testing.expectEqualStrings(".rawWrite(", firstViolation(ro_path, "x.rawWrite(0);") orelse return error.TestUnexpectedResult);
+}
+
+test "checkText counts and formats violations" {
+    var out_buf: [512]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&out_buf);
+    const sample =
+        \\const ok = "store.pages";
+        \\const bad = store.pages[0];
+        \\// .locateMut(0)
+        \\const bad2 = x.locateMut(0);
+    ;
+    const count = try checkText("src/demo.zig", sample, &writer);
+    try std.testing.expectEqual(@as(usize, 2), count);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "src/demo.zig:2:") != null);
+    try std.testing.expect(std.mem.indexOf(u8, writer.buffered(), "src/demo.zig:4:") != null);
 }
