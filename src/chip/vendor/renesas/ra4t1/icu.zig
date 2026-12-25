@@ -89,13 +89,14 @@ pub const Icu = struct {
         event_no: u16,
     ) irq_source.SinkError!void {
         const self: *Icu = @ptrCast(@alignCast(ctx));
-        self.raised +%= 1;
+        self.raised +|= 1;
         if (event_no == 0 or event_no > ielsr_field.iels_mask) return;
         const cap = @min(irq_lines, @as(u16, ielsr_count));
         for (self.ielsr[0..cap], 0..) |*slot, line| {
             if ((slot.* & ielsr_field.iels_mask) != event_no) continue;
+            const pended = try sink.pend(@intCast(line), irq_lines);
             slot.* |= ielsr_field.ir;
-            if (try sink.pend(@intCast(line), irq_lines)) self.pends +%= 1;
+            if (pended) self.pends +|= 1;
         }
     }
 
@@ -106,7 +107,7 @@ pub const Icu = struct {
             if ((slot & ielsr_field.ir) == 0) continue;
             const irq: u16 = @intCast(line);
             if (!(try sink.isPending(irq, irq_lines))) {
-                if (try sink.pend(irq, irq_lines)) self.repends +%= 1;
+                if (try sink.pend(irq, irq_lines)) self.repends +|= 1;
             }
         }
     }
@@ -207,6 +208,7 @@ pub const Icu = struct {
 
 fn maskWidth(value: u32, width: u3) u32 {
     return switch (width) {
+        0 => 0,
         1 => value & 0xFF,
         2 => value & 0xFFFF,
         else => value,
@@ -216,6 +218,7 @@ fn maskWidth(value: u32, width: u3) u32 {
 fn widenWrite(current: u32, byte_off: u32, width: u3, value: u32) u32 {
     const shift: u5 = @intCast(byte_off * 8);
     const width_mask: u32 = switch (width) {
+        0 => return current,
         1 => 0xFF,
         2 => 0xFFFF,
         else => return value,
@@ -264,3 +267,104 @@ test "ICU NMIER bits are write-once until clearLatches" {
     unit.write(icu.win_base + icu.ofs.nmier, 2, 0x0000);
     try std.testing.expectEqual(@as(u32, 0x0080), unit.read(icu.win_base + icu.ofs.nmier, 2));
 }
+
+test "ICU subword IELSR writes preserve IR and DTCE, and DELSR, IRQCR, and side registers round-trip" {
+    var unit = icu.Icu.init();
+    const blk = unit.block();
+    const ielsr2 = icu.win_base + icu.ofs.ielsr + 2 * 4;
+    blk.writeFn(blk.context, ielsr2, 4, icu.ielsr_field.dtce | 0x055);
+    unit.ielsr[2] |= icu.ielsr_field.ir;
+
+    // Low-byte write updates IELS low bits while preserving IR and DTCE.
+    blk.writeFn(blk.context, ielsr2, 1, 0x0AA);
+    try std.testing.expectEqual(icu.ielsr_field.dtce | icu.ielsr_field.ir | 0x0AA, blk.readFn(blk.context, ielsr2, 4));
+    try std.testing.expectEqual(@as(u32, 0x01), blk.readFn(blk.context, ielsr2 + 2, 1));
+
+    // DELSR masks to 9-bit IELS field; IRQCR, WUPEN0/1, SELSR0, NMICR, NMICLR work cleanly.
+    const delsr3 = icu.win_base + icu.ofs.delsr + 3 * 4;
+    unit.write(delsr3, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0x01FF), unit.read(delsr3, 4));
+
+    unit.write(icu.win_base + 4, 1, 0x5A);
+    try std.testing.expectEqual(@as(u32, 0x5A), unit.read(icu.win_base + 4, 1));
+    unit.write(icu.win_base + icu.ofs.wupen0, 4, 0x1234_5678);
+    unit.write(icu.win_base + icu.ofs.wupen1, 4, 0x9ABC_DEF0);
+    unit.write(icu.win_base + icu.ofs.selsr0, 2, 0xFFFF);
+    unit.write(icu.win_base + icu.ofs.nmicr, 1, 0x09);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), unit.read(icu.win_base + icu.ofs.wupen0, 4));
+    try std.testing.expectEqual(@as(u32, 0x9ABC_DEF0), unit.read(icu.win_base + icu.ofs.wupen1, 4));
+    try std.testing.expectEqual(@as(u32, 0x01FF), unit.read(icu.win_base + icu.ofs.selsr0, 2));
+    try std.testing.expectEqual(@as(u32, 0x09), unit.read(icu.win_base + icu.ofs.nmicr, 1));
+
+    unit.nmisr = 0x000F;
+    unit.write(icu.win_base + icu.ofs.nmiclr, 2, 0x0005);
+    try std.testing.expectEqual(@as(u32, 0x000A), unit.read(icu.win_base + icu.ofs.nmisr, 2));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(icu.win_base + icu.ofs.nmiclr, 2));
+}
+
+test "ICU raise does not latch IR when sink pend fails and ignores event 0 or out-of-range events" {
+    var unit = icu.Icu.init();
+    const ielsr1 = icu.win_base + icu.ofs.ielsr + 1 * 4;
+    unit.write(ielsr1, 4, 0x042);
+
+    var flaky: FlakyNvic = .{ .fail = true };
+    const src = unit.irqSource();
+    try std.testing.expectError(irq_source.SinkError.Unmapped, src.raise(&flaky, 96, 0x042));
+    try std.testing.expect(!src.asserted(1));
+    try std.testing.expectEqual(@as(u64, 0), unit.pends);
+
+    // Event 0 and events above 9-bit IELS mask are ignored without touching sink.
+    try src.raise(&flaky, 96, 0);
+    try src.raise(&flaky, 96, 0x200);
+    try std.testing.expect(!src.asserted(1));
+
+    flaky.fail = false;
+    try src.raise(&flaky, 96, 0x042);
+    try std.testing.expect(src.asserted(1));
+    try std.testing.expectEqual(@as(u64, 1), unit.pends);
+}
+
+test "ICU zero-width and out-of-window accesses do not corrupt registers" {
+    var unit = icu.Icu.init();
+    const ielsr0 = icu.win_base + icu.ofs.ielsr;
+    unit.write(ielsr0, 4, 0x123);
+    unit.write(ielsr0, 0, 0x000);
+    try std.testing.expectEqual(@as(u32, 0x123), unit.read(ielsr0, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(ielsr0, 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(icu.win_base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(icu.win_base + icu.win_size, 4));
+    unit.write(icu.win_base + icu.win_size, 4, 0xFFFF);
+}
+
+test "ICU clearLatches clears all IELSR.IR and NMISR bits and asserted guards out-of-range lines" {
+    var unit = icu.Icu.init();
+    unit.ielsr[0] = icu.ielsr_field.ir | 0x011;
+    unit.ielsr[95] = icu.ielsr_field.ir | 0x022;
+    unit.nmisr = 0x00FF;
+    const src = unit.irqSource();
+
+    try std.testing.expect(src.asserted(0));
+    try std.testing.expect(src.asserted(95));
+    try std.testing.expect(!src.asserted(96));
+
+    src.clearLatches();
+    try std.testing.expect(!src.asserted(0));
+    try std.testing.expect(!src.asserted(95));
+    try std.testing.expectEqual(@as(u16, 0), unit.nmisr);
+    try std.testing.expectEqual(@as(u32, 0x011), unit.ielsr[0]);
+}
+
+const FlakyNvic = struct {
+    ispr: [16]u32 = @splat(0),
+    fail: bool = false,
+
+    pub fn readWord(self: *const FlakyNvic, address: u32) !u32 {
+        if (self.fail) return error.Unmapped;
+        return self.ispr[(address - chip_root.core.memmap.nvic.ispr) / 4];
+    }
+
+    pub fn writeWord(self: *FlakyNvic, address: u32, value: u32) !void {
+        if (self.fail) return error.Unmapped;
+        self.ispr[(address - chip_root.core.memmap.nvic.ispr) / 4] = value;
+    }
+};

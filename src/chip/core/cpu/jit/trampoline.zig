@@ -105,9 +105,9 @@ pub const RuntimeContext = extern struct {
         cpu.regs.lr = self.regs[14];
         cpu.regs.pc = self.regs[15];
         cpu.regs.xpsr = self.xpsr;
-        const retired = initial_budget - self.budget_left;
-        cpu.retired += retired;
-        cpu.slots += retired;
+        const retired = initial_budget -| self.budget_left;
+        cpu.retired +|= retired;
+        cpu.slots +|= retired;
         return retired;
     }
 
@@ -191,3 +191,122 @@ test "RuntimeContext ABI layout and dispatch hash avoid 2048-byte stride collisi
     const c = dispatchIndex(0x0200_1100);
     try std.testing.expect(a != b and b != c and a != c);
 }
+
+test "trampoline syncFromCpu and syncToCpu round-trip MSP and PSP, alignment, and low-water" {
+    var ram: test_ram.Ram = .{};
+    var cpu = try test_ram.boot(&ram);
+    cpu.regs.set(0, 0xAAAA_1111);
+    cpu.regs.set(12, 0xBBBB_2222);
+    cpu.regs.lr = 0x2000_0105;
+    cpu.regs.msplim = 0x2000_0100;
+    cpu.regs.control |= regs_mod.control_bits.fpca;
+
+    var ctx: RuntimeContext = .{};
+    ctx.syncFromCpu(&cpu, 100);
+    try std.testing.expectEqual(@as(u32, 0xAAAA_1111), ctx.regs[0]);
+    try std.testing.expectEqual(@as(u32, 0xBBBB_2222), ctx.regs[12]);
+    try std.testing.expectEqual(@as(u32, 1), ctx.sp_check_enabled);
+    try std.testing.expectEqual(@as(u32, 1), ctx.mve_fast_ok);
+    try std.testing.expectEqual(@as(u64, 100), ctx.budget_left);
+
+    // Mutate registers, unaligned SP, low-water, and budget; verify syncToCpu aligns SP and tracks retired.
+    ctx.regs[0] = 0xCAFE_BABE;
+    ctx.regs[13] = test_ram.msp_top - 13; // unaligned -> aligned down to -16
+    ctx.sp_low_water = test_ram.msp_top - 32;
+    ctx.budget_left = 75;
+    const retired = ctx.syncToCpu(&cpu, 100);
+    try std.testing.expectEqual(@as(u64, 25), retired);
+    try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), cpu.regs.low[0]);
+    try std.testing.expectEqual((test_ram.msp_top - 13) & ~@as(u32, 3), cpu.regs.msp);
+    try std.testing.expectEqual(test_ram.msp_top - 32, cpu.regs.low_msp);
+    try std.testing.expectEqual(@as(u64, 25), cpu.retired);
+
+    // Switch to Thread mode with PSP active.
+    cpu.regs.control |= regs_mod.control_bits.spsel;
+    cpu.regs.psp = test_ram.psp_top;
+    cpu.regs.psplim = 0;
+    ctx.syncFromCpu(&cpu, 10);
+    try std.testing.expectEqual(@as(u32, 0), ctx.sp_check_enabled);
+    ctx.regs[13] = test_ram.psp_top - 7;
+    ctx.sp_low_water = test_ram.psp_top - 16;
+    ctx.budget_left = 6;
+    _ = ctx.syncToCpu(&cpu, 10);
+    try std.testing.expectEqual((test_ram.psp_top - 7) & ~@as(u32, 3), cpu.regs.psp);
+    try std.testing.expectEqual(test_ram.psp_top - 16, cpu.regs.low_psp);
+}
+
+test "trampoline syncToCpu saturates on budget_left > initial_budget and reason maps unknown to fault" {
+    var ram: test_ram.Ram = .{};
+    var cpu = try test_ram.boot(&ram);
+    var ctx: RuntimeContext = .{};
+    ctx.syncFromCpu(&cpu, 10);
+    ctx.budget_left = 50; // greater than initial_budget=10
+    try std.testing.expectEqual(@as(u64, 0), ctx.syncToCpu(&cpu, 10));
+    try std.testing.expectEqual(@as(u64, 0), cpu.retired);
+
+    ctx.exit_reason = @backingInt(ExitReason.checkpoint);
+    try std.testing.expectEqual(ExitReason.checkpoint, ctx.reason());
+    ctx.exit_reason = 999;
+    try std.testing.expectEqual(ExitReason.fault, ctx.reason());
+}
+
+test "trampoline mveFastEligible checks CPACR, VPR masks, LSPACT, ASPEN/FPCA, and xPSR IT/ECI" {
+    var ram: test_ram.Ram = .{};
+    var cpu = try test_ram.boot(&ram);
+    // Reset default ASPEN=1 with FPCA=0 is ineligible until FPCA is set.
+    try std.testing.expect(!mveFastEligible(&cpu));
+    cpu.regs.control |= regs_mod.control_bits.fpca;
+    try std.testing.expect(mveFastEligible(&cpu));
+
+    cpu.fp.cpacr = 0x0050_0000;
+    try std.testing.expect(!mveFastEligible(&cpu));
+    cpu.fp.cpacr = 0x00F0_0000;
+
+    cpu.fp.vpr.mask01 = 1;
+    try std.testing.expect(!mveFastEligible(&cpu));
+    cpu.fp.vpr.mask01 = 0;
+
+    cpu.fp.context.fpccr.lspact = 1;
+    try std.testing.expect(!mveFastEligible(&cpu));
+    cpu.fp.context.fpccr.lspact = 0;
+
+    cpu.fp.context.fpccr.aspen = 1;
+    cpu.regs.control &= ~regs_mod.control_bits.fpca;
+    try std.testing.expect(!mveFastEligible(&cpu));
+    cpu.regs.control |= regs_mod.control_bits.fpca;
+    try std.testing.expect(mveFastEligible(&cpu));
+
+    cpu.regs.xpsr |= (1 << 10);
+    try std.testing.expect(!mveFastEligible(&cpu));
+}
+
+test "trampoline clearFastPages, invalidateFastPage, and clearDispatch manage tags cleanly" {
+    var pages: FastPageTable = undefined;
+    clearFastPages(&pages);
+    for (pages) |slot| {
+        try std.testing.expectEqual(invalid_tag, slot.tag);
+        try std.testing.expectEqual(@as(usize, 0), slot.host);
+    }
+
+    const addr: u32 = 0x2000_3456;
+    const page = addr & ~fast_page_mask;
+    const idx: usize = (page >> fast_page_shift) & (fast_page_count - 1);
+    pages[idx] = .{ .tag = page, .host = 0x1234 };
+
+    // Invalidating an unrelated page at the same slot index preserves the existing entry.
+    invalidateFastPage(&pages, addr + @as(u32, fast_page_count) * fast_page_size);
+    try std.testing.expectEqual(page, pages[idx].tag);
+
+    // Invalidating the matching page clears both tag and host pointer.
+    invalidateFastPage(&pages, addr);
+    try std.testing.expectEqual(invalid_tag, pages[idx].tag);
+    try std.testing.expectEqual(@as(usize, 0), pages[idx].host);
+
+    var disp: DispatchTable = undefined;
+    disp[7] = .{ .guest_pc = 0x0200_0010, .code_ptr = 0x5678 };
+    clearDispatch(&disp);
+    try std.testing.expectEqual(invalid_tag, disp[7].guest_pc);
+    try std.testing.expectEqual(@as(usize, 0), disp[7].code_ptr);
+}
+
+const test_ram = @import("../exception/test_ram.zig");

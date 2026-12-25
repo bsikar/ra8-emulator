@@ -74,7 +74,7 @@ pub const Arena = struct {
     }
 
     pub fn remaining(self: *const Arena) usize {
-        return self.mem.len - self.cursor;
+        return self.mem.len -| self.cursor;
     }
 
     pub fn isExecutable(self: *const Arena) bool {
@@ -83,6 +83,7 @@ pub const Arena = struct {
 
     /// Transition pages from RX to RW before emitting machine code (W^X).
     pub fn unsealWrite(self: *Arena) Error!void {
+        if (self.mem.len == 0) return error.InvalidCapacity;
         if (self.prot == .writable) return;
         if (!is_posix_jit) return error.UnsupportedPlatform;
         if (!protectPages(self.mem.ptr, self.mem.len, .{ .READ = true, .WRITE = true })) return error.ProtectFailed;
@@ -91,6 +92,7 @@ pub const Arena = struct {
 
     /// Transition pages from RW to RX before executing machine code (W^X).
     pub fn sealExec(self: *Arena) Error!void {
+        if (self.mem.len == 0) return error.InvalidCapacity;
         if (self.prot == .executable) return;
         if (!is_posix_jit) return error.UnsupportedPlatform;
         syncIcache(self.mem.ptr, self.cursor);
@@ -102,6 +104,9 @@ pub const Arena = struct {
     /// Copy `code` into the writable arena at a 16-byte aligned address.
     pub fn emit(self: *Arena, code: []const u8) Error![]const u8 {
         if (self.prot != .writable) return error.NotWritable;
+        if (self.cursor > self.mem.len or self.cursor > std.math.maxInt(usize) - (code_align - 1)) {
+            return error.ArenaFull;
+        }
         const start = std.mem.alignForward(usize, self.cursor, code_align);
         if (start > self.mem.len or code.len > self.mem.len - start) return error.ArenaFull;
         const dst = self.mem[start..][0..code.len];
@@ -194,4 +199,69 @@ test "arena executes a trivial native return stub on x86_64" {
     const Fn = *const fn () callconv(.c) u32;
     const f: Fn = @ptrCast(slot.ptr);
     try std.testing.expectEqual(@as(u32, 42), f());
+}
+
+test "arena rejects zero or overflow capacity and refuses seal or unseal on unmapped arena" {
+    if (!is_posix_jit) return;
+    try std.testing.expectError(error.InvalidCapacity, Arena.init(0));
+    try std.testing.expectError(error.InvalidCapacity, Arena.init(std.math.maxInt(usize)));
+
+    var unmapped: Arena = .{};
+    try std.testing.expectError(error.InvalidCapacity, unmapped.sealExec());
+    try std.testing.expectError(error.InvalidCapacity, unmapped.unsealWrite());
+    try std.testing.expect(!unmapped.isExecutable());
+    try std.testing.expectEqual(@as(u64, 0), unmapped.seal_count);
+}
+
+test "arena emit rejects ArenaFull without mutating cursor and handles zero-length emit" {
+    if (!is_posix_jit) return;
+    var arena = try Arena.init(4096);
+    defer arena.deinit();
+
+    const empty = try arena.emit(&.{});
+    try std.testing.expectEqual(@as(usize, 0), empty.len);
+    try std.testing.expectEqual(@as(usize, 0), arena.used());
+
+    const cap = arena.capacity();
+    _ = try arena.emit(&.{ 0x90, 0xC3 });
+    const used_before = arena.used();
+    var big: [4096]u8 = @splat(0x90);
+    try std.testing.expectError(error.ArenaFull, arena.emit(&big));
+    try std.testing.expectEqual(used_before, arena.used());
+    try std.testing.expectEqual(cap - used_before, arena.remaining());
+
+    // Corrupted cursor near maxInt(usize) returns ArenaFull without alignForward overflow panic.
+    arena.cursor = std.math.maxInt(usize);
+    try std.testing.expectError(error.ArenaFull, arena.emit(&.{0xC3}));
+    try std.testing.expectEqual(@as(usize, 0), arena.remaining());
+}
+
+test "arena sealExec and unsealWrite are idempotent and track seal_count and resets" {
+    if (!is_posix_jit) return;
+    var arena = try Arena.init(4096);
+    defer arena.deinit();
+
+    try arena.sealExec();
+    try arena.sealExec();
+    try std.testing.expectEqual(@as(u64, 1), arena.seal_count);
+
+    try arena.reset();
+    try std.testing.expect(!arena.isExecutable());
+    try std.testing.expectEqual(@as(u64, 2), arena.generation);
+    try std.testing.expectEqual(@as(u64, 1), arena.resets);
+
+    try arena.sealExec();
+    try std.testing.expectEqual(@as(u64, 2), arena.seal_count);
+}
+
+test "arena deinit clears mapping state cleanly and is idempotent" {
+    if (!is_posix_jit) return;
+    var arena = try Arena.init(4096);
+    _ = try arena.emit(&.{0xC3});
+    arena.deinit();
+    try std.testing.expectEqual(@as(usize, 0), arena.capacity());
+    try std.testing.expectEqual(@as(usize, 0), arena.used());
+    try std.testing.expectEqual(@as(usize, 0), arena.remaining());
+    try std.testing.expect(!arena.isExecutable());
+    arena.deinit();
 }
