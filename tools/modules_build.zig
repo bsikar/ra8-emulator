@@ -134,12 +134,43 @@ fn library(
 
 /// The CLI application's own files, exposed as a module so the executable
 /// and its tests import the same code (ADR 0004 section 1, RA8EMU-1031).
+pub fn mcpModule(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    libs: Libraries,
+    firmware: *std.Build.Dependency,
+    zig_mcp_sdk: *std.Build.Module,
+) *std.Build.Module {
+    const prompts_assets = b.createModule(.{
+        .root_source_file = b.path("docs/mcp_prompts/embed.zig"),
+    });
+    return b.createModule(.{
+        .root_source_file = b.path("src/interfaces/mcp/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "mcp", .module = zig_mcp_sdk },
+            .{ .name = "mcp_prompts_assets", .module = prompts_assets },
+            .{ .name = "ra8_rpc", .module = libs.rpc },
+            .{ .name = "ra8_rpc_wire", .module = firmware.module("fw_rpc") },
+            .{ .name = "ra8_render", .module = libs.render },
+            .{ .name = "ra8_host", .module = libs.host },
+            .{ .name = "ra8_session", .module = libs.session },
+            .{ .name = "ra8_board", .module = libs.board },
+            .{ .name = "ra8_chip", .module = libs.chip },
+        },
+    });
+}
+
 pub fn application(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     libs: Libraries,
     firmware: *std.Build.Dependency,
+    mcp_mod: ?*std.Build.Module,
 ) *std.Build.Module {
     const cli = b.createModule(
         .{
@@ -152,5 +183,49 @@ pub fn application(
     libs.importInto(cli);
     cli.addImport("ra8_rpc_wire", firmware.module("fw_rpc"));
     cli.addImport("ra8_target_model", firmware.module("ra8_target_model"));
+    const effective_mcp = mcp_mod orelse b.createModule(.{
+        .root_source_file = b.path("src/interfaces/cli/mcp_disabled.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    cli.addImport("ra8_mcp", effective_mcp);
     return cli;
+}
+
+pub fn addMcpTests(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    libs: Libraries,
+    mcp_mod: *std.Build.Module,
+    zig_mcp_sdk: *std.Build.Module,
+    exe: *std.Build.Step.Compile,
+) void {
+    const unit = b.addTest(.{
+        .name = "ra8_mcp_unit_tests",
+        .root_module = mcp_mod,
+    });
+    b.step("ra8_mcp_unit_tests", "Run ra8_mcp inline unit tests").dependOn(&b.addRunArtifact(unit).step);
+
+    const integ_mod = b.createModule(.{
+        .root_source_file = b.path("tests/interfaces/mcp/all.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "mcp", .module = zig_mcp_sdk },
+            .{ .name = "ra8_mcp", .module = mcp_mod },
+            .{ .name = "ra8_board", .module = libs.board },
+            .{ .name = "ra8_chip", .module = libs.chip },
+        },
+    });
+    const paths = b.addOptions();
+    paths.addOptionPath("emulator", exe.getEmittedBin());
+    integ_mod.addOptions("test_paths", paths);
+
+    const integ = b.addTest(.{
+        .name = "ra8_mcp_tests",
+        .root_module = integ_mod,
+    });
+    b.step("ra8_mcp_tests", "Run MCP conformance and stdio E2E tests").dependOn(&b.addRunArtifact(integ).step);
 }

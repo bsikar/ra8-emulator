@@ -8,6 +8,11 @@
             .url = "https://github.com/bsikar/ra8-firmware/archive/1cf093f6a0b3d988d331a354831ef971fabe9175.tar.gz",
             .hash = "ra8_firmware-0.1.0-HagwjRpgfAn5eLf4EcdJc59nvEvqg7eKRE4Y2Ka7MkKq",
         },
+        .zig_mcp = .{
+            .url = "https://github.com/bsikar/zig-mcp/archive/refs/tags/v0.1.0.tar.gz",
+            .hash = "zig_mcp-0.1.0-2onSfN3DAgA9e-H06Md-22rS3puAWQjGs6F6qqOoUV_s",
+            .lazy = true,
+        },
         .zlinter = .{
             .url = "https://github.com/KurtWagner/zlinter/archive/625c00333d1c28fb102bd7f83e38bc40ba0be137.tar.gz",
             .hash = "zlinter-0.0.1-OjQ08ftpFgDQ3g8eA9mvbFIp_JMCkR91eyYGKXEGCiJc",
