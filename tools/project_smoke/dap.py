@@ -1,6 +1,6 @@
 """Actual project DAP process and independent client-only source requests."""
 import importlib.util
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import queue
 import re
 import socket

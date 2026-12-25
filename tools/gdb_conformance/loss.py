@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-import subprocess
 import time
 
 from mi import Client

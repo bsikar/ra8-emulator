@@ -33,7 +33,7 @@ def line_units(elf):
             name = cursor.string()
             if not name:
                 break
-            index, modified, size = cursor.leb(), cursor.leb(), cursor.leb()
+            index, _modified, _size = cursor.leb(), cursor.leb(), cursor.leb()
             files.append(dict(name=name, directory_index=index,
                               directory=directories[index-1] if index else ""))
         assert cursor.at == program, "independent line prologue extent"
@@ -51,7 +51,7 @@ def compilation(elf):
     while True:
         number = cursor.leb()
         assert number, "root abbreviation exists"
-        tag, children = cursor.leb(), cursor.byte()
+        tag, _children = cursor.leb(), cursor.byte()
         fields = []
         while True:
             attribute, form = cursor.leb(), cursor.leb()

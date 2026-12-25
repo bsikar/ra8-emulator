@@ -1,6 +1,5 @@
 """Physical J-Link bench HIL scenarios (local Windows bench and remote Linux backend)."""
 import io
-import json
 from pathlib import Path
 import secrets
 import shutil

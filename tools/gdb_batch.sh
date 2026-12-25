@@ -163,6 +163,7 @@ expect() {
 serve one -- 'break target' continue continue stepi 'info registers pc' \
     "x/1xw &'fw.counter'" "set var 'fw.counter' = 100" "p 'fw.counter'" 'bt 2' delete \
     "watch 'fw.counter'" continue detach
+# shellcheck disable=SC2016
 expect one '<fw.counter>:' 'Breakpoint 1, ' 'fw.target (x=0) at fw.zig:' '<fw.target+' \
     '$1 = 100' 'fw.target (x=1) at fw.zig:3' \
     'in fw.reset () at fw.zig:8' 'Hardware watchpoint 2' \
@@ -183,6 +184,7 @@ expect two '[Switching to thread 2 (Thread 2)]' '<fw.reset>' \
 serve cycle -- 'set *(unsigned*)0xE000EDFC = 0x01000000' 'set *(unsigned*)0xE0001000 = 1' \
     'set *(unsigned*)0xE0001020 = 400' 'set *(unsigned*)0xE0001028 = 0x11' continue \
     'p/x *(unsigned*)0xE000ED30' 'p *(unsigned*)0xE0001004 - 400 <= 1' detach
+# shellcheck disable=SC2016
 expect cycle 'Program received signal SIGTRAP' '$1 = 0x4' '$2 = 1' \
     '[Inferior 1 (Remote target) detached]'
 

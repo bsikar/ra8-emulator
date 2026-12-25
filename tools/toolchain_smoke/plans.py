@@ -1,6 +1,5 @@
 """Independent assertions for the public read-only toolchain planning contract."""
 import json
-from pathlib import Path
 
 from archive import PINS
 

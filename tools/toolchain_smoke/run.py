@@ -44,7 +44,7 @@ class Harness:
             text = str(value)
             for root, label in ((self.output, "<EVIDENCE>"), (build_debug.REPO, "<REPO>"), (Path.home(), "<HOME>")):
                 pattern = r"(?:\\+|/+)".join(re.escape(part) for part in re.split(r"[\\/]+", str(root)))
-                text = re.sub(pattern, lambda _: label, text, flags=re.I if os.name == "nt" else 0)
+                text = re.sub(pattern, lambda _, lbl=label: lbl, text, flags=re.I if os.name == "nt" else 0)
             return text
         return value
 

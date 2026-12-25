@@ -1,6 +1,6 @@
 """Pinned upstream compiler bytes and bounded extraction; never a PATH fallback."""
 import hashlib
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 import shutil
 import stat
 import tarfile

@@ -15,11 +15,7 @@ import traceback
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-import gdb_debug  # noqa: E402
 import processes  # noqa: E402
-import rpc_client  # noqa: E402
-
-sys.path.insert(0, str(HERE))
 import hil  # noqa: E402
 import scenarios  # noqa: E402
 import server_hil  # noqa: E402
@@ -53,7 +49,7 @@ class Harness:
             text = str(value)
             for root, label in ((self.output, "<EVIDENCE>"), (ROOT, "<REPO>"), (Path.home(), "<HOME>")):
                 pattern = r"(?:\\+|/+)".join(re.escape(part) for part in re.split(r"[\\/]+", str(root)))
-                text = re.sub(pattern, lambda _: label, text, flags=re.I if os.name == "nt" else 0)
+                text = re.sub(pattern, lambda _, lbl=label: lbl, text, flags=re.I if os.name == "nt" else 0)
             return text
         return value
 

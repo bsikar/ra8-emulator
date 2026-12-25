@@ -1,6 +1,5 @@
 """Public project lifecycle, immutable handoff and explicit failure scenarios."""
 import json
-from pathlib import Path
 import time
 
 import dap
@@ -129,7 +128,7 @@ def tampered_handoffs(h):
 
 def active_sources(h):
     for name, expected in (("edit", "SourceChanged"), ("missing", "SourceMissing"), ("config", "ProjectConfigChanged")):
-        def mutate(h, peer, client_path):
+        def mutate(h, peer, client_path, name=name, expected=expected):
             if name == "edit":
                 h.machine.write_bytes(h.machine_bytes + b"\n// changed while debugging\n")
             elif name == "missing":

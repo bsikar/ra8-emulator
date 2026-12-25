@@ -12,7 +12,6 @@ import sys
 import threading
 import time
 import traceback
-from types import SimpleNamespace
 
 import rpc
 import layout
@@ -61,7 +60,6 @@ class Controller:
     def start_dap(self):
         if self.dap is not None:
             raise RuntimeError("previous owned DAP process must be collected first")
-        index = len(self.cleanup) + 1
         args = [str(self.emulator), "project", "dap", "0", str(self.base), "project.json", "--zig", str(self.zig)]
         self.dap = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace")

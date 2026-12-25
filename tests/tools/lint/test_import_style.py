@@ -7,11 +7,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/lint"))
-from run import report
-from test_baseline import BaselineTests, ReportRetryTests
-from test_lazy_import import LazyImportTests
-from test_complexity import ComplexityTests
-from test_line_width import LineWidthTests
+from run import report  # noqa: E402
+from test_baseline import BaselineTests, ReportRetryTests  # noqa: E402
+from test_lazy_import import LazyImportTests  # noqa: E402
+from test_complexity import ComplexityTests  # noqa: E402
+from test_line_width import LineWidthTests  # noqa: E402
+
+__all__ = [
+    "BaselineTests",
+    "ComplexityTests",
+    "ImportStyleTests",
+    "LazyImportTests",
+    "LineWidthTests",
+    "ReportRetryTests",
+]
 
 
 class ImportStyleTests(unittest.TestCase):
@@ -63,7 +72,7 @@ class ImportStyleTests(unittest.TestCase):
                 with self.subTest(name=name):
                     messages = [m["message"] for m in actual.get(name, []) if m["ruleId"] == "import_style"]
                     self.assertEqual(len(expected), len(messages), messages)
-                    for fragment, message in zip(expected, messages):
+                    for fragment, message in zip(expected, messages, strict=True):
                         self.assertIn(fragment, message)
 
 
