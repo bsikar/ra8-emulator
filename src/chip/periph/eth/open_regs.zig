@@ -30,7 +30,8 @@ pub const Bank = struct {
     values: [addresses.len]u32 = @splat(0),
     writes: u32 = 0,
 
-    pub fn read(self: *Bank, address: u32, width: u3) u32 {
+    pub fn read(self: *const Bank, address: u32, width: u3) u32 {
+        if (width == 0) return 0;
         const index = find(address) orelse return 0;
         const aligned = lanes.word(address);
         if (aligned == 0x403C_E008 or aligned == 0x403C_E00C) return 0;
@@ -38,7 +39,8 @@ pub const Bank = struct {
     }
 
     pub fn write(self: *Bank, address: u32, width: u3, value: u32) void {
-        self.writes +%= 1;
+        if (width == 0) return;
+        self.writes +|= 1;
         const index = find(address) orelse return;
         const aligned = lanes.word(address);
         if (aligned == 0x403C_E008 or aligned == 0x403C_E00C) return;
@@ -55,6 +57,7 @@ pub const Bank = struct {
                 .context = self,
                 .readFn = readThunk,
                 .writeFn = writeThunk,
+                .peekFn = readThunk,
             };
         }
         return result;
@@ -73,7 +76,7 @@ fn find(address: u32) ?usize {
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Bank = @ptrCast(@alignCast(context));
+    const self: *const Bank = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -98,4 +101,59 @@ test "narrow accesses to zeroed setup registers stay zero across all byte lanes"
     bank.write(0x403C_E009, 1, 0xAB);
     try std.testing.expectEqual(@as(u32, 0), bank.read(0x403C_E009, 1));
     try std.testing.expectEqual(@as(u32, 0), bank.read(0x403C_E008, 4));
+}
+
+test "open_regs guards width zero without corrupting words or flipping quiet" {
+    var bank: open_regs.Bank = .{};
+    try std.testing.expect(bank.quiet());
+
+    bank.write(0x403C_D004, 0, 0xDEAD_BEEF);
+    try std.testing.expect(bank.quiet());
+    try std.testing.expectEqual(@as(u32, 0), bank.read(0x403C_D004, 4));
+
+    bank.write(0x403C_D004, 4, 0x1122_3344);
+    try std.testing.expect(!bank.quiet());
+    try std.testing.expectEqual(@as(u32, 0), bank.read(0x403C_D004, 0));
+    bank.write(0x403C_D004, 0, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0x1122_3344), bank.read(0x403C_D004, 4));
+}
+
+test "open_regs merges narrow byte and halfword writes across retained registers" {
+    var bank: open_regs.Bank = .{};
+    bank.write(0x403E_1400, 4, 0xAABB_CCDD);
+    bank.write(0x403E_1401, 1, 0x55);
+    bank.write(0x403E_1402, 2, 0x1234);
+    try std.testing.expectEqual(@as(u32, 0x1234_55DD), bank.read(0x403E_1400, 4));
+    try std.testing.expectEqual(@as(u32, 0x55), bank.read(0x403E_1401, 1));
+    try std.testing.expectEqual(@as(u32, 0x1234), bank.read(0x403E_1402, 2));
+}
+
+test "open_regs blocks expose read, peek, and write thunks across all five windows" {
+    var bank: open_regs.Bank = .{};
+    const blks = bank.blocks();
+    const peek = blks[0].peekFn orelse return error.MissingPeek;
+
+    blks[0].writeFn(blks[0].context, 0x403C_D010, 4, 0xCAFE_0001);
+    try std.testing.expectEqual(@as(u32, 0xCAFE_0001), blks[0].readFn(blks[0].context, 0x403C_D010, 4));
+    try std.testing.expectEqual(@as(u32, 0xCAFE_0001), peek(blks[0].context, 0x403C_D010, 4));
+
+    // Unmapped gap addresses read 0 and ignore writes safely.
+    try std.testing.expectEqual(@as(u32, 0), blks[0].readFn(blks[0].context, 0x403C_D008, 4));
+    blks[0].writeFn(blks[0].context, 0x403C_D008, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0), blks[0].readFn(blks[0].context, 0x403C_D008, 4));
+}
+
+test "open_regs retains all 17 non-zeroed addresses and saturates write counter" {
+    var bank: open_regs.Bank = .{};
+    for (open_regs.addresses, 0..) |addr, idx| {
+        const pattern: u32 = 0x1000_0000 | @as(u32, @intCast(idx + 1));
+        bank.write(addr, 4, pattern);
+        const want: u32 = if (addr == 0x403C_E008 or addr == 0x403C_E00C) 0 else pattern;
+        try std.testing.expectEqual(want, bank.read(addr, 4));
+    }
+
+    bank.writes = std.math.maxInt(u32);
+    bank.write(0x403C_D004, 4, 1);
+    try std.testing.expectEqual(std.math.maxInt(u32), bank.writes);
+    try std.testing.expect(!bank.quiet());
 }

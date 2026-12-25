@@ -122,3 +122,62 @@ test "FP_CTRL encodes configurable NUM_CODE across low and high fields" {
     _ = absent.write(fpb.offsets.ctrl, fpb.ctrl_bits.key | fpb.ctrl_bits.enable);
     try std.testing.expect(!absent.enabled);
 }
+
+test "fpb ctrlReset and ctrlValue encode v2 revision, split NUM_CODE, and enable bit" {
+    try std.testing.expectEqual(@as(u32, 0x1000_1000), fpb.ctrlReset(8));
+    try std.testing.expectEqual(@as(u32, 0x1000_1001), fpb.ctrlValue(true, 8));
+    try std.testing.expectEqual(@as(u32, 0x1000_3071), fpb.ctrlValue(true, 31));
+    try std.testing.expectEqual(@as(u32, 0x1000_0000), fpb.ctrlReset(0));
+}
+
+test "fpb requires KEY bit on FP_CTRL writes and ignores FP_REMAP stores" {
+    var unit: fpb.Fpb = .{};
+    // Write without KEY must not enable the unit.
+    try std.testing.expect(unit.write(fpb.offsets.ctrl, fpb.ctrl_bits.enable));
+    try std.testing.expect(!unit.enabled);
+
+    // Write with KEY enables, and KEY reads back as zero.
+    try std.testing.expect(unit.write(fpb.offsets.ctrl, fpb.ctrl_bits.key | fpb.ctrl_bits.enable));
+    try std.testing.expect(unit.enabled);
+    try std.testing.expectEqual(@as(?u32, fpb.ctrlValue(true, fpb.limits.comparators)), unit.read(fpb.offsets.ctrl));
+
+    // Write with KEY and enable=0 disables.
+    try std.testing.expect(unit.write(fpb.offsets.ctrl, fpb.ctrl_bits.key));
+    try std.testing.expect(!unit.enabled);
+
+    // FP_REMAP accepts writes and always reads 0.
+    try std.testing.expect(unit.write(fpb.offsets.remap, 0x2000_0100));
+    try std.testing.expectEqual(@as(?u32, 0), unit.read(fpb.offsets.remap));
+}
+
+test "fpb rejects unaligned and out-of-range offsets while supporting max 31 comparators" {
+    var unit: fpb.Fpb = .{ .num_code = 31 };
+    // Unaligned offsets and offsets below comp0 are unclaimed.
+    try std.testing.expectEqual(@as(?u32, null), unit.read(0x001));
+    try std.testing.expectEqual(@as(?u32, null), unit.read(0x006));
+    try std.testing.expectEqual(@as(?u32, null), unit.read(fpb.offsets.comp0 + 2));
+    try std.testing.expect(!unit.write(fpb.offsets.comp0 + 1, 0x1234));
+
+    // Comparator 30 (last valid) works; comparator 31 is unclaimed.
+    const last_off = fpb.offsets.comp0 + 30 * 4;
+    try std.testing.expect(unit.write(last_off, 0x0200_8000 | fpb.comp_enable));
+    try std.testing.expectEqual(@as(?u32, 0x0200_8000 | fpb.comp_enable), unit.read(last_off));
+    try std.testing.expect(!unit.write(fpb.limits.max_span, 0x1));
+    try std.testing.expectEqual(@as(?u32, null), unit.read(fpb.limits.max_span));
+}
+
+test "fpb matches respects unit enable, comparator BE bit, lowest index priority, and Thumb bit 0" {
+    var unit: fpb.Fpb = .{};
+    try std.testing.expect(unit.write(fpb.offsets.comp0, 0x0800_0200)); // BE=0 disabled
+    try std.testing.expect(unit.write(fpb.offsets.comp0 + 4, 0x0800_0200 | fpb.comp_enable));
+    try std.testing.expect(unit.write(fpb.offsets.comp0 + 8, 0x0800_0200 | fpb.comp_enable));
+
+    // Unit disabled -> no match.
+    try std.testing.expectEqual(@as(?usize, null), unit.matches(0x0800_0200));
+
+    // Unit enabled -> skips disabled comp0, returns lowest enabled matching index (1).
+    try std.testing.expect(unit.write(fpb.offsets.ctrl, fpb.ctrl_bits.key | fpb.ctrl_bits.enable));
+    try std.testing.expectEqual(@as(?usize, 1), unit.matches(0x0800_0200));
+    try std.testing.expectEqual(@as(?usize, 1), unit.matches(0x0800_0201));
+    try std.testing.expectEqual(@as(?usize, null), unit.matches(0x0800_0202));
+}
