@@ -95,9 +95,10 @@ pub const FlashCtrl = struct {
         return 0;
     }
 
-    fn writeCmdThunk(ctx: *anyopaque, _: u32, _: u3, _: u32) void {
+    fn writeCmdThunk(ctx: *anyopaque, _: u32, width: u3, _: u32) void {
+        if (width == 0) return;
         const self: *FlashCtrl = @ptrCast(@alignCast(ctx));
-        self.commands +%= 1;
+        self.commands +|= 1;
         self.fastat |= 0x40; // CMDLK on unmodeled program/erase attempt outside ROM
         self.fstatr |= 0x0000_8000;
     }
@@ -119,7 +120,8 @@ pub const FlashCtrl = struct {
         return maskWidth(val, width);
     }
 
-    fn writeRegThunk(ctx: *anyopaque, address: u32, _: u3, value: u32) void {
+    fn writeRegThunk(ctx: *anyopaque, address: u32, width: u3, value: u32) void {
+        if (width == 0) return;
         const self: *FlashCtrl = @ptrCast(@alignCast(ctx));
         if (address < faci_reg_base or address - faci_reg_base >= faci_reg_size) return;
         switch (address - faci_reg_base) {
@@ -135,10 +137,10 @@ pub const FlashCtrl = struct {
         }
     }
 
-    fn readSramThunk(ctx: *anyopaque, address: u32, _: u3) u32 {
+    fn readSramThunk(ctx: *anyopaque, address: u32, width: u3) u32 {
         const self: *const FlashCtrl = @ptrCast(@alignCast(ctx));
         if (address < sram_base or address - sram_base >= sram_size) return 0;
-        return switch (address - sram_base) {
+        const val: u32 = switch (address - sram_base) {
             sram_ofs.parioad => self.parioad,
             sram_ofs.sramprcr => self.sramprcr,
             sram_ofs.sramwtsc => self.sramwtsc,
@@ -146,9 +148,11 @@ pub const FlashCtrl = struct {
             sram_ofs.eccmode => self.eccmode,
             else => 0,
         };
+        return maskWidth(val, width);
     }
 
-    fn writeSramThunk(ctx: *anyopaque, address: u32, _: u3, value: u32) void {
+    fn writeSramThunk(ctx: *anyopaque, address: u32, width: u3, value: u32) void {
+        if (width == 0) return;
         const self: *FlashCtrl = @ptrCast(@alignCast(ctx));
         if (address < sram_base or address - sram_base >= sram_size) return;
         const b: u8 = @truncate(value);
@@ -173,6 +177,7 @@ pub const FlashCtrl = struct {
 
 fn maskWidth(value: u32, width: u3) u32 {
     return switch (width) {
+        0 => 0,
         1 => value & 0xFF,
         2 => value & 0xFFFF,
         else => value,
@@ -199,4 +204,77 @@ test "FACI reports ready and SRAMWTSC requires SRAMPRCR2 key 0x78" {
     sram.writeFn(sram.context, fc.sram_base + fc.sram_ofs.sramprcr2, 1, (0x78 << 1) | 1);
     sram.writeFn(sram.context, fc.sram_base + fc.sram_ofs.sramwtsc, 1, 0);
     try std.testing.expectEqual(@as(u32, 0), sram.readFn(sram.context, fc.sram_base + fc.sram_ofs.sramwtsc, 1));
+}
+
+test "FACI registers round-trip FAEINT, FRDYIE, FSADDR, FEADDR, FCKMHZ and width masks" {
+    var unit = fc.FlashCtrl.init();
+    const regs = unit.regBlock();
+
+    regs.writeFn(regs.context, fc.faci_reg_base + fc.faci_ofs.faeint, 1, 0xA5);
+    regs.writeFn(regs.context, fc.faci_reg_base + fc.faci_ofs.frdyie, 1, 0x01);
+    regs.writeFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fsaddr, 4, 0x0001_2340);
+    regs.writeFn(regs.context, fc.faci_reg_base + fc.faci_ofs.feaddr, 4, 0x0001_27FF);
+    regs.writeFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fckmhz, 1, 50);
+
+    try std.testing.expectEqual(@as(u32, 0xA5), regs.readFn(regs.context, fc.faci_reg_base + fc.faci_ofs.faeint, 1));
+    try std.testing.expectEqual(@as(u32, 0x01), regs.readFn(regs.context, fc.faci_reg_base + fc.faci_ofs.frdyie, 1));
+    try std.testing.expectEqual(@as(u32, 0x0001_2340), regs.readFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fsaddr, 4));
+    try std.testing.expectEqual(@as(u32, 0x2340), regs.readFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fsaddr, 2));
+    try std.testing.expectEqual(@as(u32, 0x0001_27FF), regs.readFn(regs.context, fc.faci_reg_base + fc.faci_ofs.feaddr, 4));
+    try std.testing.expectEqual(@as(u32, 50), regs.readFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fckmhz, 1));
+}
+
+test "FACI FENTRYR enforces key 0xAA and masks to 0x0081" {
+    var unit = fc.FlashCtrl.init();
+    const regs = unit.regBlock();
+
+    // Wrong key is ignored.
+    regs.writeFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fentryr, 2, 0x5581);
+    try std.testing.expectEqual(@as(u32, 0), regs.readFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fentryr, 2));
+
+    // Correct key 0xAA updates bits 7 and 0 only.
+    regs.writeFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fentryr, 2, 0xAAFF);
+    try std.testing.expectEqual(@as(u32, 0x0081), regs.readFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fentryr, 2));
+}
+
+test "FACI SRAMPRCR gates PARIOAD with key 0x78 and ECCMODE masks to 2 bits" {
+    var unit = fc.FlashCtrl.init();
+    const sram = unit.sramBlock();
+
+    // Locked PARIOAD ignores writes until SRAMPRCR unlocked with key 0x78.
+    sram.writeFn(sram.context, fc.sram_base + fc.sram_ofs.parioad, 1, 1);
+    try std.testing.expectEqual(@as(u32, 0), sram.readFn(sram.context, fc.sram_base + fc.sram_ofs.parioad, 1));
+
+    sram.writeFn(sram.context, fc.sram_base + fc.sram_ofs.sramprcr, 1, (0x78 << 1) | 1);
+    sram.writeFn(sram.context, fc.sram_base + fc.sram_ofs.parioad, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, 1), sram.readFn(sram.context, fc.sram_base + fc.sram_ofs.parioad, 1));
+
+    sram.writeFn(sram.context, fc.sram_base + fc.sram_ofs.eccmode, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, 3), sram.readFn(sram.context, fc.sram_base + fc.sram_ofs.eccmode, 1));
+}
+
+test "FACI zero-width and out-of-window accesses are no-ops and commands saturate with CMDLK" {
+    var unit = fc.FlashCtrl.init();
+    const cmd = unit.cmdBlock();
+    const regs = unit.regBlock();
+    const sram = unit.sramBlock();
+
+    regs.writeFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fsaddr, 0, 0xDEAD_BEEF);
+    sram.writeFn(sram.context, fc.sram_base + fc.sram_ofs.eccmode, 0, 3);
+    cmd.writeFn(cmd.context, fc.faci_cmd_base, 0, 0xE8);
+    try std.testing.expectEqual(@as(u32, 0), unit.fsaddr);
+    try std.testing.expectEqual(@as(u8, 0), unit.eccmode);
+    try std.testing.expectEqual(@as(u32, 0), unit.commands);
+    try std.testing.expectEqual(@as(u32, 0), regs.readFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fstatr, 0));
+    try std.testing.expectEqual(@as(u32, 0), sram.readFn(sram.context, fc.sram_base + fc.sram_ofs.sramwtsc, 0));
+
+    // Out-of-window accesses return 0 and do not mutate state.
+    try std.testing.expectEqual(@as(u32, 0), regs.readFn(regs.context, fc.faci_reg_base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0), sram.readFn(sram.context, fc.sram_base + fc.sram_size, 1));
+    try std.testing.expectEqual(@as(u32, 0), cmd.readFn(cmd.context, fc.faci_cmd_base, 1));
+
+    unit.commands = std.math.maxInt(u32);
+    cmd.writeFn(cmd.context, fc.faci_cmd_base, 1, 0xE8);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.commands);
+    try std.testing.expectEqual(@as(u32, 0x40), regs.readFn(regs.context, fc.faci_reg_base + fc.faci_ofs.fastat, 1));
 }

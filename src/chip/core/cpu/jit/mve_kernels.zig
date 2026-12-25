@@ -294,6 +294,9 @@ fn execFpPure(cpu: *Cpu, instr: Instr) bool {
 /// Core/memory scalar FP op (VLDR/VSTR/VPUSH/VPOP/VLDM/VSTM/VMOV core<->fp).
 fn execFpCore(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
     const fn_exec = decodeFpCore(instr) orelse return false;
+    const prev_low = cpu.regs.low;
+    const prev_lr = cpu.regs.lr;
+    const prev_pc = cpu.regs.pc;
     @memcpy(&cpu.regs.low, ctx.regs[0..13]);
     const use_psp = cpu.regs.usesPsp();
     const prev_sp = if (use_psp) cpu.regs.psp else cpu.regs.msp;
@@ -305,6 +308,9 @@ fn execFpCore(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
     cpu.regs.lr = ctx.regs[14];
     cpu.regs.pc = instr.address;
     fn_exec(cpu, instr) catch {
+        cpu.regs.low = prev_low;
+        cpu.regs.lr = prev_lr;
+        cpu.regs.pc = prev_pc;
         if (use_psp) cpu.regs.psp = prev_sp else cpu.regs.msp = prev_sp;
         return false;
     };
@@ -340,3 +346,90 @@ test "mladavWords handles unsigned and extreme 32-bit lanes without overflow" {
     const min_s = [4]u32{ 0x8000_0000, 0x8000_0000, 0x8000_0000, 0x8000_0000 };
     try std.testing.expectEqual(@as(u32, 0), mladavWords(min_s, min_s, false, false, false));
 }
+
+test "mve_kernels exec rejects MVE-ineligible CPU with fallback exit reason" {
+    var ram: test_ram.Ram = .{};
+    var cpu = try test_ram.boot(&ram);
+    // Reset default ASPEN=1 with FPCA=0 makes mveFastEligible return false.
+    var ctx: RuntimeContext = .{};
+    ctx.syncFromCpu(&cpu, 10);
+    try std.testing.expectEqual(@as(u32, 0), exec(&ctx, &cpu, 0xEF20, 0x4842, .vadd_i32));
+    try std.testing.expectEqual(@backingInt(trampoline.ExitReason.fallback), ctx.exit_reason);
+}
+
+test "mve_kernels exec runs VADD.I32 cleanly on eligible CPU" {
+    var ram: test_ram.Ram = .{};
+    var cpu = try test_ram.boot(&ram);
+    cpu.regs.control |= test_regs.control_bits.fpca;
+    writeQWords(&cpu, 0, .{ 1, 2, 0xFFFF_FFFF, 100 });
+    writeQWords(&cpu, 1, .{ 10, 20, 2, 200 });
+
+    var ctx: RuntimeContext = .{};
+    ctx.syncFromCpu(&cpu, 10);
+    // VADD.I32 Q2, Q0, Q1: hw1=0xEF20, hw2=0x4842
+    try std.testing.expectEqual(@as(u32, 1), exec(&ctx, &cpu, 0xEF20, 0x4842, .vadd_i32));
+    const out: [4]u32 = readQWords(&cpu, 2);
+    try std.testing.expectEqual([4]u32{ 11, 22, 1, 300 }, out);
+}
+
+test "mve_kernels exec runs contiguous VSTRW and VLDRW with writeback, alignment, and fault guards" {
+    var ram: test_ram.Ram = .{};
+    var cpu = try test_ram.boot(&ram);
+    cpu.regs.control |= test_regs.control_bits.fpca;
+    writeQWords(&cpu, 0, .{ 0x1111_2222, 0x3333_4444, 0x5555_6666, 0x7777_8888 });
+
+    var ctx: RuntimeContext = .{};
+    ctx.syncFromCpu(&cpu, 10);
+    ctx.regs[0] = test_ram.base + 0x40;
+
+    // VSTRW.32 Q0, [r0] (P=1 A=1 W=0 L=0 Rn=0, Qd=0 size=2 imm7=0)
+    try std.testing.expectEqual(@as(u32, 1), exec(&ctx, &cpu, 0xED80, 0x1F00, .vstrw_contig));
+    try std.testing.expectEqual(@as(u32, 0x1111_2222), ram.word(test_ram.base + 0x40));
+    try std.testing.expectEqual(@as(u32, 0x7777_8888), ram.word(test_ram.base + 0x4C));
+
+    // VLDRW.32 Q1, [r0, #0]! (P=1 A=1 W=1 L=1 Rn=0, Qd=1 size=2 imm7=4 -> +16 writeback)
+    ctx.regs[0] = test_ram.base + 0x30;
+    try std.testing.expectEqual(@as(u32, 1), exec(&ctx, &cpu, 0xEDB0, 0x3F04, .vldrw_contig));
+    try std.testing.expectEqual([4]u32{ 0x1111_2222, 0x3333_4444, 0x5555_6666, 0x7777_8888 }, @as([4]u32, readQWords(&cpu, 1)));
+    try std.testing.expectEqual(test_ram.base + 0x40, ctx.regs[0]);
+
+    // Unaligned address falls back cleanly without mutating Q2.
+    ctx.regs[0] = test_ram.base + 0x41;
+    try std.testing.expectEqual(@as(u32, 0), exec(&ctx, &cpu, 0xED90, 0x5F00, .vldrw_contig));
+    try std.testing.expectEqual(@backingInt(trampoline.ExitReason.fallback), ctx.exit_reason);
+
+    // Unmapped bus fault falls back cleanly without mutating Q2.
+    ctx.regs[0] = 0x5000_0000;
+    try std.testing.expectEqual(@as(u32, 0), exec(&ctx, &cpu, 0xED90, 0x5F00, .vldrw_contig));
+    try std.testing.expectEqual(@backingInt(trampoline.ExitReason.fallback), ctx.exit_reason);
+}
+
+test "mve_kernels execFpCore transfers VMOV and restores cpu.regs cleanly on faulting VLDR" {
+    var ram: test_ram.Ram = .{};
+    var cpu = try test_ram.boot(&ram);
+    cpu.regs.control |= test_regs.control_bits.fpca;
+    cpu.regs.low[1] = 0xDEAD_BEEF;
+
+    var ctx: RuntimeContext = .{};
+    ctx.syncFromCpu(&cpu, 10);
+    ctx.regs[1] = 0x3F80_0000;
+
+    // VMOV s0, r1 (0xEE00 0x1A10)
+    try std.testing.expectEqual(@as(u32, 1), exec(&ctx, &cpu, 0xEE00, 0x1A10, .fp_core));
+    try std.testing.expectEqual(@as(u32, 0x3F80_0000), cpu.fp.bank.s[0]);
+
+    // Faulting VLDR s0, [r0] (0xED90 0x0A00) with unmapped r0 must roll back cpu.regs.low/lr/pc/sp.
+    cpu.regs.low[0] = 0x1111_1111;
+    cpu.regs.lr = 0x2222_2222;
+    cpu.regs.pc = 0x3333_3333;
+    ctx.regs[0] = 0x5000_0000;
+    ctx.regs[14] = 0x4444_4444;
+    ctx.exit_pc = 0x5555_5555;
+    try std.testing.expectEqual(@as(u32, 0), exec(&ctx, &cpu, 0xED90, 0x0A00, .fp_core));
+    try std.testing.expectEqual(@as(u32, 0x1111_1111), cpu.regs.low[0]);
+    try std.testing.expectEqual(@as(u32, 0x2222_2222), cpu.regs.lr);
+    try std.testing.expectEqual(@as(u32, 0x3333_3333), cpu.regs.pc);
+}
+
+const test_ram = @import("../exception/test_ram.zig");
+const test_regs = @import("../regs.zig");

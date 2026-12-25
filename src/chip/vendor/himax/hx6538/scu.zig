@@ -73,6 +73,7 @@ pub const Scu = struct {
             .context = self,
             .readFn = aonReadThunk,
             .writeFn = aonWriteThunk,
+            .peekFn = aonReadThunk,
         };
     }
 
@@ -84,6 +85,7 @@ pub const Scu = struct {
             .context = self,
             .readFn = sbReadThunk,
             .writeFn = sbWriteThunk,
+            .peekFn = sbReadThunk,
         };
     }
 
@@ -95,6 +97,7 @@ pub const Scu = struct {
             .context = self,
             .readFn = lscReadThunk,
             .writeFn = lscWriteThunk,
+            .peekFn = lscReadThunk,
         };
     }
 
@@ -164,41 +167,46 @@ pub const Scu = struct {
     }
 };
 
+fn offsetIn(address: u32, base: u32) ?u32 {
+    if (address < base or address - base >= size) return null;
+    return address - base;
+}
+
 fn aonReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *const Scu = @ptrCast(@alignCast(context));
-    const off = address - aon_base;
+    const off = offsetIn(address, aon_base) orelse return 0;
     return lanes.part(self.readAon(lanes.word(off)), lanes.lane(off), width);
 }
 
 fn aonWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Scu = @ptrCast(@alignCast(context));
-    const off = address - aon_base;
+    const off = offsetIn(address, aon_base) orelse return;
     const woff = lanes.word(off);
     self.writeAon(woff, lanes.merge(self.readAon(woff), lanes.lane(off), width, value));
 }
 
 fn sbReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *const Scu = @ptrCast(@alignCast(context));
-    const off = address - sb_base;
+    const off = offsetIn(address, sb_base) orelse return 0;
     return lanes.part(self.readSb(lanes.word(off)), lanes.lane(off), width);
 }
 
 fn sbWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Scu = @ptrCast(@alignCast(context));
-    const off = address - sb_base;
+    const off = offsetIn(address, sb_base) orelse return;
     const woff = lanes.word(off);
     self.writeSb(woff, lanes.merge(self.readSb(woff), lanes.lane(off), width, value));
 }
 
 fn lscReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *const Scu = @ptrCast(@alignCast(context));
-    const off = address - lsc_base;
+    const off = offsetIn(address, lsc_base) orelse return 0;
     return lanes.part(self.readLsc(lanes.word(off)), lanes.lane(off), width);
 }
 
 fn lscWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Scu = @ptrCast(@alignCast(context));
-    const off = address - lsc_base;
+    const off = offsetIn(address, lsc_base) orelse return;
     const woff = lanes.word(off);
     self.writeLsc(woff, lanes.merge(self.readLsc(woff), lanes.lane(off), width, value));
 }
@@ -227,4 +235,81 @@ test "SCU_SB timer clock control and SCU_LSC CM55S reset mask retain written fie
     try std.testing.expectEqual(@as(u32, 0x0000_01FF), unit.readSb(scu.sb_regs.timer_clk_en_ctrl));
     unit.writeLsc(scu.lsc_regs.cm55s_reset_mask, 1);
     try std.testing.expectEqual(@as(u32, 1), unit.readLsc(scu.lsc_regs.cm55s_reset_mask));
+}
+
+test "SCU block thunks support subword RMW and ignore out-of-window addresses without underflow" {
+    var unit: scu.Scu = .{};
+    const aon = unit.aonBlock();
+    const sb = unit.sbBlock();
+    const lsc = unit.lscBlock();
+
+    // Narrow halfword/byte writes merge into VTOR and SB/LSC registers.
+    aon.writeFn(aon.context, scu.aon_base + scu.aon_regs.cm55s_initsvtor, 2, 0x3456);
+    aon.writeFn(aon.context, scu.aon_base + scu.aon_regs.cm55s_initsvtor + 2, 2, 0x1200);
+    try std.testing.expectEqual(@as(u32, 0x1200_3456), aon.peekFn.?(aon.context, scu.aon_base + scu.aon_regs.cm55s_initsvtor, 4));
+
+    sb.writeFn(sb.context, scu.sb_base + scu.sb_regs.timer_clk_en_ctrl, 1, 0xAB);
+    try std.testing.expectEqual(@as(u32, 0xAB), sb.peekFn.?(sb.context, scu.sb_base + scu.sb_regs.timer_clk_en_ctrl, 4));
+    lsc.writeFn(lsc.context, scu.lsc_base + scu.lsc_regs.cm55s_reset_mask, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, 1), lsc.peekFn.?(lsc.context, scu.lsc_base + scu.lsc_regs.cm55s_reset_mask, 4));
+
+    // Addresses below base or past base+size return 0 and never underflow panic.
+    try std.testing.expectEqual(@as(u32, 0), aon.readFn(aon.context, 0, 4));
+    try std.testing.expectEqual(@as(u32, 0), aon.readFn(aon.context, scu.aon_base + scu.size, 4));
+    aon.writeFn(aon.context, scu.aon_base - 4, 4, 0xDEAD_BEEF);
+    try std.testing.expectEqual(@as(u32, 0), sb.readFn(sb.context, scu.sb_base - 4, 4));
+    sb.writeFn(sb.context, scu.sb_base + scu.size, 4, 0xFF);
+    try std.testing.expectEqual(@as(u32, 0), lsc.readFn(lsc.context, scu.lsc_base - 4, 4));
+    lsc.writeFn(lsc.context, scu.lsc_base + scu.size, 4, 0xFF);
+}
+
+test "SCU AON enforces 1-bit masks on state/por/cpuwait and retains full 32-bit VTOR/IDAU/CLKEN" {
+    var unit: scu.Scu = .{};
+    unit.writeAon(scu.aon_regs.cm55s_state, 0xFFFF_FFFE);
+    try std.testing.expectEqual(@as(u32, 0), unit.readAon(scu.aon_regs.cm55s_state));
+    unit.writeAon(scu.aon_regs.cm55m_por_state, 0xFFFF_FFFD);
+    try std.testing.expectEqual(@as(u32, 1), unit.readAon(scu.aon_regs.cm55m_por_state));
+    unit.writeAon(scu.aon_regs.cm55m_cpuwait, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 1), unit.readAon(scu.aon_regs.cm55m_cpuwait));
+
+    unit.writeAon(scu.aon_regs.pdsb_clk, 0x1122_3344);
+    unit.writeAon(scu.aon_regs.pdlsc_clken0, 0x5566_7788);
+    unit.writeAon(scu.aon_regs.pdlsc_clken1, 0x99AA_BBCC);
+    unit.writeAon(scu.aon_regs.u55_state, 0x0000_0003);
+    unit.writeAon(scu.aon_regs.cm55m_idau, 0);
+    unit.writeAon(scu.aon_regs.cm55s_idau, 0);
+    unit.writeAon(scu.aon_regs.cm55m_initnsvtor, 0x2000_0000);
+    unit.writeAon(scu.aon_regs.cm55s_initnsvtor, 0x2400_0000);
+
+    try std.testing.expectEqual(@as(u32, 0x1122_3344), unit.readAon(scu.aon_regs.pdsb_clk));
+    try std.testing.expectEqual(@as(u32, 0x5566_7788), unit.readAon(scu.aon_regs.pdlsc_clken0));
+    try std.testing.expectEqual(@as(u32, 0x99AA_BBCC), unit.readAon(scu.aon_regs.pdlsc_clken1));
+    try std.testing.expectEqual(@as(u32, 0x0000_0003), unit.readAon(scu.aon_regs.u55_state));
+    try std.testing.expectEqual(@as(u32, 0), unit.readAon(scu.aon_regs.cm55m_idau));
+    try std.testing.expectEqual(@as(u32, 0x2000_0000), unit.readAon(scu.aon_regs.cm55m_initnsvtor));
+    try std.testing.expectEqual(@as(u32, 0x2400_0000), unit.readAon(scu.aon_regs.cm55s_initnsvtor));
+}
+
+test "SCU cm55sRunning tracks release and re-gating transitions" {
+    var unit: scu.Scu = .{};
+    try std.testing.expect(!unit.cm55sRunning());
+    unit.writeAon(scu.aon_regs.cm55s_cpuwait, 0);
+    try std.testing.expect(!unit.cm55sRunning());
+    unit.writeAon(scu.aon_regs.cm55s_state, 1);
+    try std.testing.expect(unit.cm55sRunning());
+    unit.writeAon(scu.aon_regs.cm55s_cpuwait, 1);
+    try std.testing.expect(!unit.cm55sRunning());
+    unit.writeAon(scu.aon_regs.cm55s_cpuwait, 0);
+    unit.writeAon(scu.aon_regs.cm55s_state, 0);
+    try std.testing.expect(!unit.cm55sRunning());
+}
+
+test "SCU unmapped offsets read zero across AON, SB, and LSC" {
+    var unit: scu.Scu = .{};
+    unit.writeAon(0xFFC, 0xDEAD_BEEF);
+    unit.writeSb(0xFFC, 0xDEAD_BEEF);
+    unit.writeLsc(0xFFC, 0xDEAD_BEEF);
+    try std.testing.expectEqual(@as(u32, 0), unit.readAon(0xFFC));
+    try std.testing.expectEqual(@as(u32, 0), unit.readSb(0xFFC));
+    try std.testing.expectEqual(@as(u32, 0), unit.readLsc(0xFFC));
 }
