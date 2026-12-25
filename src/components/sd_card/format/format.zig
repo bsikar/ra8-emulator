@@ -177,9 +177,10 @@ fn solveFat16(total_sectors: u32) Error!fat.Layout {
         if (total_sectors <= overhead + rule.fats) return error.CardTooSmall;
         const usable = total_sectors - overhead;
         // 256 entries of two bytes fit a sector, one per cluster.
-        const per_sector = 256 * spc + rule.fats;
-        const fat_sectors = (usable + per_sector - 1) / per_sector;
-        if (usable <= rule.fats * fat_sectors) return error.CardTooSmall;
+        const per_sector: u64 = 256 * @as(u64, spc) + rule.fats;
+        const fat_sectors_u64 = (@as(u64, usable) + per_sector - 1) / per_sector;
+        if (usable <= @as(u64, rule.fats) * fat_sectors_u64) return error.CardTooSmall;
+        const fat_sectors: u32 = @intCast(fat_sectors_u64);
         const clusters = (usable - rule.fats * fat_sectors) / spc;
         if (clusters <= rule.fat16_max_clusters) {
             if (clusters < rule.fat16_min_clusters) return error.TooFewClusters;
@@ -205,9 +206,10 @@ fn solveFat32(total_sectors: u32) Error!fat.Layout {
         if (total_sectors <= rule.reserved_fat32 + rule.fats) return error.CardTooSmall;
         const usable = total_sectors - rule.reserved_fat32;
         // 128 entries of four bytes fit a sector; the divisor is Microsoft's.
-        const per_sector = 128 * spc + 1;
-        const fat_sectors = (usable + per_sector - 1) / per_sector;
-        if (usable <= rule.fats * fat_sectors) return error.CardTooSmall;
+        const per_sector: u64 = 128 * @as(u64, spc) + 1;
+        const fat_sectors_u64 = (@as(u64, usable) + per_sector - 1) / per_sector;
+        if (usable <= @as(u64, rule.fats) * fat_sectors_u64) return error.CardTooSmall;
+        const fat_sectors: u32 = @intCast(fat_sectors_u64);
         const clusters = (usable - rule.fats * fat_sectors) / spc;
         const bounded = clusters <= rule.fat32_preferred_clusters;
         if (bounded or spc >= rule.max_sectors_per_cluster) {
@@ -467,4 +469,10 @@ test "the default card formats as FAT16 and FAT32" {
     const blocks = image.geometry.default_capacity_blocks;
     _ = try solve(.fat32, blocks);
     _ = try solve(.fat16, blocks);
+}
+
+test "max u32 sector count solves FAT32 and rejects FAT16 without overflow" {
+    const layout = try solve(.fat32, std.math.maxInt(u32));
+    try std.testing.expect(layout.clusters >= rule.fat32_min_clusters);
+    try std.testing.expectError(error.TooManyClusters, solve(.fat16, std.math.maxInt(u32)));
 }

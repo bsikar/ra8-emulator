@@ -104,6 +104,11 @@ pub const Panel = struct {
         if (self.queued_pos == self.queued_len) {
             self.queued_pos = 0;
             self.queued_len = 0;
+        } else if (self.queued_len >= queue_depth and self.queued_pos > 0) {
+            const left = self.queued_len - self.queued_pos;
+            std.mem.copyForwards(Contact, self.queued[0..left], self.queued[self.queued_pos..self.queued_len]);
+            self.queued_pos = 0;
+            self.queued_len = left;
         }
         if (self.queued_len >= queue_depth) return Error.QueueFull;
         self.queued[self.queued_len] = contact;
@@ -469,4 +474,23 @@ test "a stream with no switches from the board refuses switch lines" {
 
 test {
     _ = host;
+}
+
+test "queue compacts drained slots before reporting QueueFull" {
+    var panel = Panel{};
+    for (0..queue_depth) |i| {
+        try panel.queue(.{ .x = @intCast(i), .y = 10 });
+    }
+    try std.testing.expectError(Error.QueueFull, panel.queue(.{ .x = 99, .y = 10 }));
+
+    var status_buf: [1]u8 = undefined;
+    panel.write(reg.status >> 8);
+    panel.write(reg.status & 0xFF);
+    _ = panel.read(&status_buf);
+    panel.write(0);
+    panel.stop();
+
+    try panel.queue(.{ .x = 77, .y = 20 });
+    try std.testing.expectEqual(@as(usize, queue_depth), panel.queued_len);
+    try std.testing.expectEqual(@as(usize, 0), panel.queued_pos);
 }

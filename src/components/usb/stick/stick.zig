@@ -78,7 +78,7 @@ pub const Target = struct {
     writes: u32 = 0,
 
     pub fn blocks(self: *const Target) u32 {
-        return @intCast(self.disk.len / block_len);
+        return @intCast(@min(self.disk.len / block_len, std.math.maxInt(u32)));
     }
 
     /// A packet from the host on bulk OUT: the next piece of a WRITE(10)'s
@@ -90,13 +90,13 @@ pub const Target = struct {
         if (self.phase != .command or packet.len != cbw_len or
             le32(packet[0..4]) != cbw_signature)
         {
-            self.invalid += 1;
+            self.invalid +|= 1;
             return false;
         }
         self.tag = le32(packet[4..8]);
         self.expected = le32(packet[8..12]);
         self.sent = 0;
-        self.commands += 1;
+        self.commands +|= 1;
         self.execute(packet[15..31]);
         if (self.data.len > self.expected) self.data = self.data[0..self.expected];
         if (self.sink.len > self.expected) self.sink = self.sink[0..self.expected];
@@ -109,7 +109,7 @@ pub const Target = struct {
     fn take(self: *Target, packet: []const u8) bool {
         const n = @min(packet.len, self.sink.len);
         self.land(packet[0..n]);
-        self.sent += @intCast(n);
+        self.sent +|= @intCast(@min(n, std.math.maxInt(u32)));
         if (self.sink.len == 0) self.phase = .status;
         return true;
     }
@@ -147,7 +147,7 @@ pub const Target = struct {
                 const n = @min(buf.len, self.data.len);
                 @memcpy(buf[0..n], self.data[0..n]);
                 self.data = self.data[n..];
-                self.sent += @intCast(n);
+                self.sent +|= @intCast(@min(n, std.math.maxInt(u32)));
                 if (self.data.len == 0) self.phase = .status;
                 return n;
             },
@@ -239,7 +239,7 @@ pub const Target = struct {
         self.status = .failed;
         self.sense = sense;
         self.data = &.{};
-        self.failed += 1;
+        self.failed +|= 1;
     }
 
     /// Fixed-format sense data, then the condition is reported and cleared.
@@ -263,13 +263,13 @@ pub const Target = struct {
 
     fn read(self: *Target, cdb: []const u8) void {
         const span = self.blocksOf(cdb) orelse return;
-        self.reads += 1;
+        self.reads +|= 1;
         self.data = span;
     }
 
     fn write(self: *Target, cdb: []const u8) void {
         const span = self.blocksOf(cdb) orelse return;
-        self.writes += 1;
+        self.writes +|= 1;
         self.sink = span;
     }
 
@@ -529,4 +529,29 @@ test "a short payload records only the bytes that landed" {
 test {
     _ = disk;
     _ = snapshot;
+}
+
+test "usb stick counters and sent total saturate without overflow" {
+    var media: [block_len]u8 = @splat(0x5A);
+    var stick = Target{
+        .disk = &media,
+        .commands = std.math.maxInt(u32),
+        .invalid = std.math.maxInt(u32),
+        .failed = std.math.maxInt(u32),
+        .reads = std.math.maxInt(u32),
+        .writes = std.math.maxInt(u32),
+    };
+    try std.testing.expect(!stick.command("bad"));
+    try std.testing.expectEqual(std.math.maxInt(u32), stick.invalid);
+
+    var cdb: [10]u8 = @splat(0);
+    cdb[0] = op.read10;
+    cdb[8] = 1;
+    try std.testing.expect(stick.command(&cbw(1, block_len, &cdb)));
+    stick.sent = std.math.maxInt(u32) - 4;
+    var out: [block_len]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, block_len), stick.reply(&out));
+    try std.testing.expectEqual(std.math.maxInt(u32), stick.sent);
+    try std.testing.expectEqual(std.math.maxInt(u32), stick.commands);
+    try std.testing.expectEqual(std.math.maxInt(u32), stick.reads);
 }

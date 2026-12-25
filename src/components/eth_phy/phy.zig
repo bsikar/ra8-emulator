@@ -95,7 +95,7 @@ pub const Phy = struct {
     pub fn store(self: *Phy, index: u32, data: u16) void {
         if (index >= reg.count) return;
         if (readOnly(index)) {
-            self.read_only += 1;
+            self.read_only +|= 1;
             return;
         }
         if (index != reg.bmcr) {
@@ -103,7 +103,7 @@ pub const Phy = struct {
             return;
         }
         if (data & bmcr.reset != 0) {
-            self.resets += 1;
+            self.resets +|= 1;
             self.seedFile();
             return;
         }
@@ -116,28 +116,28 @@ pub const Phy = struct {
     pub fn transact(self: *Phy, mpsm: u32) u32 {
         const done = mpsm & ~regs.rmac.psme;
         if (mpsm & regs.rmac.mff != 0) {
-            self.unsupported += 1;
+            self.unsupported +|= 1;
             return regs.withData(done, 0);
         }
         const target = (mpsm >> regs.rmac.pda_shift) & regs.rmac.pda_mask;
         if (target != address) {
-            self.no_phy += 1;
+            self.no_phy +|= 1;
             return regs.withData(done, idle_data);
         }
         const index = (mpsm >> regs.rmac.pra_shift) & regs.rmac.pra_mask;
         const op: regs.Op = @fromBackingInt(@intCast(@as(u2, @truncate((mpsm >> regs.rmac.pop_shift)))));
         switch (op) {
             .read => {
-                self.reads += 1;
+                self.reads +|= 1;
                 return regs.withData(done, self.value(index));
             },
             .write => {
-                self.writes += 1;
+                self.writes +|= 1;
                 self.store(index, regs.dataOf(mpsm));
                 return done;
             },
             else => {
-                self.bad_op += 1;
+                self.bad_op +|= 1;
                 return regs.withData(done, 0);
             },
         }
@@ -155,7 +155,7 @@ pub const Phy = struct {
     }
 
     pub fn refused(self: *const Phy) u32 {
-        return self.read_only + self.no_phy + self.unsupported + self.bad_op;
+        return self.read_only +| self.no_phy +| self.unsupported +| self.bad_op;
     }
 
     pub fn quiet(self: *const Phy) bool {
@@ -272,4 +272,16 @@ test "as a port's MDIO bus it carries the frame to its own file" {
     const out = bus.transact(frame(address, reg.bmsr, .read, 0));
     try std.testing.expectEqual(seed.bmsr, regs.dataOf(out));
     try std.testing.expectEqual(@as(u32, 1), phy.reads);
+}
+
+test "phy refused and transaction counters saturate without overflow" {
+    var phy = Phy.init();
+    phy.reads = std.math.maxInt(u32);
+    phy.read_only = std.math.maxInt(u32);
+    phy.no_phy = 5;
+    _ = phy.transact(frame(address, reg.bmsr, .read, 0));
+    _ = phy.transact(frame(address, reg.bmsr, .write, 0));
+    try std.testing.expectEqual(std.math.maxInt(u32), phy.reads);
+    try std.testing.expectEqual(std.math.maxInt(u32), phy.read_only);
+    try std.testing.expectEqual(std.math.maxInt(u32), phy.refused());
 }
