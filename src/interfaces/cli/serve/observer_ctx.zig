@@ -13,6 +13,7 @@ pub fn clone(ctrl: *const served.Context) served.Context {
     out.chunks = .{};
     out.target_flash = .{};
     out.metrics_state = .{};
+    out.quota_tracker = .{};
     out.topics = .{ 0, 0 };
     out.uart_feed = null;
     out.lcd_feed = null;

@@ -149,11 +149,16 @@ pub const Session = struct {
     /// The first replay determinism error, until a run slice reports it.
     replay_failure: ?stop_machine.ReplayFailure = null,
     prefetch_pool: ?*prefetch_api.Prefetch = null,
+    state_epoch: u64 = 0,
     pub const deviceMetrics = @import("device_metrics.zig").read;
 
     pub const attachLoader = session_attachments.attachLoader;
     pub const attachTimeBase = session_attachments.attachTimeBase;
     pub const attachEventClock = session_attachments.attachEventClock;
+    pub fn bumpEpoch(self: *Session) u64 {
+        self.state_epoch += 1;
+        return self.state_epoch;
+    }
     pub fn now(self: *const Session) Error!u64 {
         const time = self.time_base orelse return Error.NoTime;
         return time.nowAfter(if (self.grid) |grid| grid.stretch.carry else 0);

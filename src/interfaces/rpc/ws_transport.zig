@@ -4,6 +4,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
+const auth_jwks = @import("auth_jwks.zig");
 const rpc = @import("ra8_rpc_wire");
 const sock_ready = @import("ra8_host").sock.ready;
 const sock_unix = @import("ra8_host").sock.unix;
@@ -18,11 +19,9 @@ pub const Connection = struct {
     io: std.Io,
     unix_socket: bool = false,
     state: State = .detect,
-
     rx_buf: [4096]u8 = undefined,
     rx_start: usize = 0,
     rx_len: usize = 0,
-
     frame_remaining: usize = 0,
     frame_mask: [4]u8 = .{ 0, 0, 0, 0 },
     frame_mask_offset: usize = 0,
@@ -30,6 +29,8 @@ pub const Connection = struct {
     expected_token: ?[]const u8 = null,
     policy: ws_handshake.Policy = .{},
     tickets: ?*ws_tickets.Store = null,
+    oauth_resource: ?[]const u8 = null,
+    oauth_issuer: ?[]const u8 = null,
     wants_observer: bool = false,
     authenticated: bool = false,
     auth_failed: bool = false,
@@ -154,10 +155,9 @@ pub const Connection = struct {
         if (self.rx_len == 0) return false;
         const available = self.rx_buf[self.rx_start .. self.rx_start + self.rx_len];
         if (isPartialHttpPrefix(available)) return false;
+        if (self.wantsOAuthMetadata(available)) return self.finishOAuthMetadata(available);
         if (std.mem.startsWith(u8, available, "GET ")) return self.finishWsUpgrade(available);
-        if (self.tickets != null and ws_handshake.isTicketExchange(available)) {
-            return self.finishTicketExchange(available);
-        }
+        if (self.wantsTicket(available)) return self.finishTicketExchange(available);
         if (self.expected_token != null) return error.BadMessage;
         self.state = .raw;
         self.granted_role = .controller;
@@ -166,27 +166,42 @@ pub const Connection = struct {
 
     fn detectAndReceive(self: *Connection, into: []u8) rpc.Transport.Error!usize {
         if (!(try self.pollDetect())) return 0;
-        if (self.state == .raw) return self.drainRaw(into);
-        return 0;
+        return if (self.state == .raw) self.drainRaw(into) else 0;
     }
 
-    fn finishWsUpgrade(self: *Connection, available: []const u8) rpc.Transport.Error!bool {
-        const end_idx = ws_handshake.findHeaderEnd(available) orelse {
-            if (self.rx_len == self.rx_buf.len) return error.BadMessage;
-            return false;
+    fn wantsOAuthMetadata(self: *const Connection, avail: []const u8) bool {
+        return self.oauth_resource != null and self.oauth_issuer != null and ws_handshake.isOAuthMetadata(avail);
+    }
+    fn wantsTicket(self: *const Connection, avail: []const u8) bool {
+        return self.tickets != null and ws_handshake.isTicketExchange(avail);
+    }
+    fn finishOAuthMetadata(self: *Connection, avail: []const u8) rpc.Transport.Error!bool {
+        if (ws_handshake.findHeaderEnd(avail) == null) return self.incompleteHttp();
+        var buf: [768]u8 = undefined;
+        const r = auth_jwks.formatProtectedResourceHttp(self.oauth_resource.?, self.oauth_issuer.?, &buf) catch {
+            return error.BadMessage;
         };
+        return self.finishOneShotHttp(r);
+    }
+    fn incompleteHttp(self: *const Connection) rpc.Transport.Error!bool {
+        return if (self.rx_len == self.rx_buf.len) error.BadMessage else false;
+    }
+    fn finishOneShotHttp(self: *Connection, resp: []const u8) rpc.Transport.Error!bool {
+        self.sendAll(resp, 1000) catch |err| std.log.debug("ws: http reply failed: {s}", .{@errorName(err)});
+        self.ticket_issued = true;
+        self.state = .closed;
+        return error.LinkDown;
+    }
+    fn finishWsUpgrade(self: *Connection, available: []const u8) rpc.Transport.Error!bool {
+        const end_idx = ws_handshake.findHeaderEnd(available) orelse return self.incompleteHttp();
         try self.performHandshake(available[0..end_idx]);
         self.rx_start += end_idx;
         self.rx_len -= end_idx;
         self.state = .websocket;
         return true;
     }
-
     fn finishTicketExchange(self: *Connection, available: []const u8) rpc.Transport.Error!bool {
-        const end_idx = ws_handshake.findHeaderEnd(available) orelse {
-            if (self.rx_len == self.rx_buf.len) return error.BadMessage;
-            return false;
-        };
+        const end_idx = ws_handshake.findHeaderEnd(available) orelse return self.incompleteHttp();
         const req = ws_handshake.parseTicketRequest(available[0..end_idx], self.policy) catch |err| {
             self.sendRawHttp(ws_handshake.errorResponse(err));
             return error.BadMessage;
@@ -201,12 +216,8 @@ pub const Connection = struct {
         const ticket = self.tickets.?.issue(self.io, role, now);
         var resp_buf: [ws_handshake.ticket_response_buf_size]u8 = undefined;
         const resp = ws_handshake.formatTicketResponse(&ticket, &resp_buf) catch return error.BadMessage;
-        self.sendAll(resp, 1000) catch |err| std.log.debug("ws: ticket reply failed: {s}", .{@errorName(err)});
-        self.ticket_issued = true;
-        self.state = .closed;
-        return error.LinkDown;
+        return self.finishOneShotHttp(resp);
     }
-
     fn performHandshake(self: *Connection, http_data: []const u8) rpc.Transport.Error!void {
         const req = ws_handshake.parseRequestWithPolicy(http_data, self.policy) catch |err| {
             self.sendRawHttp(ws_handshake.errorResponse(err));
@@ -232,7 +243,6 @@ pub const Connection = struct {
         };
         try self.sendAll(resp, 1000);
     }
-
     fn authenticateRequest(self: *Connection, req: ws_handshake.Request, now: i96) ?ws_tickets.PeerRole {
         if (self.expected_token == null) return .controller;
         if (req.ws_ticket) |ticket| {
@@ -242,7 +252,6 @@ pub const Connection = struct {
         }
         return if (ws_handshake.verifyBearer(req, self.expected_token)) .controller else null;
     }
-
     fn drainRaw(self: *Connection, into: []u8) rpc.Transport.Error!usize {
         if (self.rx_len > 0) {
             const to_copy = @min(self.rx_len, into.len);
@@ -254,7 +263,6 @@ pub const Connection = struct {
         }
         return self.readSocket(into);
     }
-
     fn receiveWebsocket(self: *Connection, into: []u8) rpc.Transport.Error!usize {
         while (true) {
             if (self.frame_remaining > 0) return self.deliverPayload(into);
@@ -267,14 +275,12 @@ pub const Connection = struct {
             }
         }
     }
-
     fn receiveDataFrame(self: *Connection, hdr: ws_frame.Header, into: []u8) rpc.Transport.Error!usize {
         const want_frag = hdr.opcode == .continuation;
         if (self.in_fragmented_binary != want_frag) return error.BadMessage;
         self.in_fragmented_binary = !hdr.fin;
         return self.startDataFrame(hdr, into);
     }
-
     fn handleWsControl(self: *Connection, hdr: ws_frame.Header) rpc.Transport.Error!bool {
         return switch (hdr.opcode) {
             .ping => self.handleWsPing(hdr),
@@ -290,7 +296,6 @@ pub const Connection = struct {
             else => error.BadMessage,
         };
     }
-
     fn nextWsHeader(self: *Connection) rpc.Transport.Error!?ws_frame.Header {
         self.compactRx();
         if (self.rx_buf.len > self.rx_len) {
@@ -299,7 +304,6 @@ pub const Connection = struct {
         if (self.rx_len == 0) return null;
         return ws_frame.parseHeader(self.rx_buf[0..self.rx_len]) catch return error.BadMessage;
     }
-
     fn consumeControlFrame(self: *Connection, hdr: ws_frame.Header) bool {
         const total_len = hdr.header_len + hdr.payload_len;
         if (self.rx_len < total_len) return false;
@@ -307,7 +311,6 @@ pub const Connection = struct {
         self.rx_len -= total_len;
         return true;
     }
-
     fn handleWsPing(self: *Connection, hdr: ws_frame.Header) rpc.Transport.Error!bool {
         const total_len = hdr.header_len + hdr.payload_len;
         if (self.rx_len < total_len) return false;
@@ -319,17 +322,11 @@ pub const Connection = struct {
         self.rx_len -= total_len;
         return true;
     }
-
     fn handleWsClose(self: *Connection) rpc.Transport.Error!usize {
-        var close_hdr: [10]u8 = undefined;
-        const close_bytes = ws_frame.encodeServerHeader(&close_hdr, .close, 0);
-        self.sendAll(close_bytes, 100) catch |err| {
-            std.log.debug("ws_transport: close frame send failed: {s}", .{@errorName(err)});
-        };
+        self.sendControlFrame(.close, &.{}) catch |err| std.log.debug("ws: close failed: {s}", .{@errorName(err)});
         self.state = .closed;
         return error.LinkDown;
     }
-
     fn startDataFrame(self: *Connection, hdr: ws_frame.Header, into: []u8) rpc.Transport.Error!usize {
         self.frame_remaining = hdr.payload_len;
         self.frame_mask = hdr.mask;
@@ -338,7 +335,6 @@ pub const Connection = struct {
         self.rx_len -= hdr.header_len;
         return self.deliverPayload(into);
     }
-
     fn deliverPayload(self: *Connection, into: []u8) rpc.Transport.Error!usize {
         if (into.len == 0 or self.frame_remaining == 0) return 0;
         if (self.rx_len > 0) {
@@ -768,4 +764,22 @@ fn readHttpReply(conn: *Connection, buf: []u8) ![]const u8 {
     var vec = [_][]u8{buf};
     const got = try conn.stream.readWithControl(test_io, &vec, &.{});
     return buf[0..got.data_len];
+}
+
+test "ws_transport serves RFC 9728 /.well-known/oauth-protected-resource metadata" {
+    var peers = try testPair();
+    defer for (&peers) |*peer| {
+        peer.close();
+    };
+    peers[0].oauth_resource = "https://mcp.example.com";
+    peers[0].oauth_issuer = "https://auth.example.com";
+    const req = "GET /.well-known/oauth-protected-resource HTTP/1.1\r\nHost: 127.0.0.1:4567\r\n\r\n";
+    try sock_ready.sendAll(test_io, peers[1].stream.socket.handle, req, 1000);
+    try std.testing.expect((try sock_ready.wait(test_io, peers[0].stream.socket.handle, 1000)).any());
+    try std.testing.expectError(error.LinkDown, peers[0].pollDetect());
+    try std.testing.expect(peers[0].ticket_issued);
+    var resp_buf: [768]u8 = undefined;
+    const resp = try readHttpReply(&peers[1], &resp_buf);
+    try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 200 OK\r\n"));
+    try std.testing.expect(std.mem.indexOf(u8, resp, "\"ra8:emu.speculative\"") != null);
 }

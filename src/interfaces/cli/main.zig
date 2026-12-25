@@ -38,6 +38,7 @@ fn dispatch(init: std.process.Init, argv: []const []const u8) !?u8 {
     }
     if (std.mem.eql(u8, verb, "project")) return try app.project.run(allocator, io, argv);
     if (std.mem.eql(u8, verb, "cluster")) return try app.cluster.run(allocator, io, argv);
+    if (std.mem.eql(u8, verb, "token")) return try app.token_cli.run(allocator, io, argv);
     if (std.mem.eql(u8, verb, "toolchain")) return try app.toolchain.run(allocator, io, argv);
     if (argv.len == 2 and std.mem.eql(u8, argv[1], "--internal-host-move")) return try app.host.relocation.peer(init);
     if (try control(init, argv)) |code| return code;

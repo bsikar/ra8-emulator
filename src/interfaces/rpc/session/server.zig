@@ -13,6 +13,7 @@ const artifact_handlers = @import("../artifacts/handlers.zig");
 const artifact_wire = @import("../artifacts/wire.zig");
 const build = @import("../build.zig");
 const build_wire = @import("../build_wire.zig");
+const catalog = @import("../catalog.zig");
 const custodian = @import("../custodian.zig");
 const custodian_wire = @import("../custodian_wire.zig");
 const event_feed = @import("event_feed.zig");
@@ -20,7 +21,6 @@ const handlers = @import("handlers.zig");
 const label = @import("label.zig");
 const lcd_feed = @import("lcd_feed.zig");
 const lifecycle = @import("lifecycle.zig");
-const observer_guard = @import("observer_guard.zig");
 const parts = @import("parts.zig");
 const project = @import("../project.zig");
 const project_wire = @import("../project_wire.zig");
@@ -152,7 +152,8 @@ const session_routes = .{
 const all_routes = session_routes ++ lifecycle.routes ++ workspace.routes ++ build.routes ++ project.routes ++
     artifact_handlers.routes ++ targets.routes ++ shell.routes ++ custodian.routes ++ handlers.extension_routes;
 
-pub const routes = observer_guard.wrapAll(all_routes);
+pub const catalog_specs = catalog.buildCatalog(all_routes);
+pub const routes = catalog.dispatchTable(catalog_specs);
 
 pub const Server = rpc.Server(Context, proto.max_payload, routes);
 
@@ -608,12 +609,18 @@ test "observer route wrapper permits read-only calls and blocks mutating ops wit
         }
     }
 
+    // Host-workbench routes like custodian.overview are denied to read-only observers (RA8EMU-1504),
+    // while pure emulator read-only routes (read_register) pass through to session dispatch.
     const overview_id: u16 = @backingInt(custodian_wire.Method.overview);
     inline for (routes) |entry| {
         if (entry[0] == overview_id) {
             const out = entry[1](&ctx, .{ .board_id = "" });
             try std.testing.expect(out == .err);
-            try std.testing.expectEqual(custodian_wire.codes.unavailable, @backingInt(out.err));
+            try std.testing.expectEqual(proto.app_codes.err_read_only, @backingInt(out.err));
+        } else if (entry[0] == @backingInt(proto.Method.read_register)) {
+            const out = entry[1](&ctx, .{ .core = .cpu0, .register = .r0 });
+            try std.testing.expect(out == .err);
+            try std.testing.expectEqual(proto.app_codes.no_session, @backingInt(out.err));
         }
     }
 }

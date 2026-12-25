@@ -66,6 +66,11 @@ fn isHttpUpgrade(bytes: []const u8) bool {
 }
 
 /// True when bytes begin with a `POST /auth/ws-ticket ` HTTP request line.
+/// True when bytes request RFC 9728 `GET /.well-known/oauth-protected-resource`.
+pub fn isOAuthMetadata(bytes: []const u8) bool {
+    return std.mem.startsWith(u8, bytes, "GET /.well-known/oauth-protected-resource ");
+}
+
 pub fn isTicketExchange(bytes: []const u8) bool {
     return std.mem.startsWith(u8, bytes, "POST /auth/ws-ticket ") or
         std.mem.startsWith(u8, bytes, "POST /auth/ws-ticket?");

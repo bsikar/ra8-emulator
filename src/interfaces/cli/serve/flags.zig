@@ -13,6 +13,12 @@ const source_spec = @import("ra8_host").camera.source_spec;
 pub const Where = union(enum) { stdio, listen: listen.Spec };
 pub const max_allow_hosts: usize = 8;
 
+pub const SecurityOpts = struct {
+    auth_policy: ?[]const u8 = null,
+    audit_log: ?[]const u8 = null,
+    audit_strict: bool = false,
+};
+
 pub const usage =
     "usage: ra8_emulator serve [--discover] [--profile-folded] [--read-only] [--cpu1 CPU1.elf] --stdio " ++
     "[firmware.elf]\n" ++
@@ -41,6 +47,7 @@ pub const ParsedFlags = struct {
     allow_legacy_query_token: bool = false,
     auth_token: ?[]const u8 = null,
     auth_token_file: ?[]const u8 = null,
+    security: SecurityOpts = .{},
     allow_hosts: [max_allow_hosts][]const u8 = undefined,
     allow_host_count: usize = 0,
     cpu1: ?[]const u8 = null,
@@ -66,9 +73,9 @@ const FlagStep = enum { taken, stop, bad };
 
 pub fn parseFlag(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
     inline for (.{
-        parseTransport,    parseTargets, parseCustodian,   parseBuildCache, parseAccess,
-        parseAuthFlags,    parseInputs,  parseCardHistory, parseCapture,    parseHistory,
-        parseCameraBudget,
+        parseTransport, parseTargets,      parseCustodian, parseBuildCache,  parseAccess,
+        parseAuthFlags, parseSecurityOpts, parseInputs,    parseCardHistory, parseCapture,
+        parseHistory,   parseCameraBudget,
     }) |parseOne| {
         const step = parseOne(flags, argv, at);
         if (step != .stop) return step;
@@ -146,6 +153,28 @@ fn parseHostOrArtifacts(flags: *ParsedFlags, argv: []const []const u8, at: *usiz
         at.* += 1;
         if (argv[at.*].len == 0) return .bad;
         flags.artifacts_root = argv[at.*];
+        return .taken;
+    }
+    return .stop;
+}
+
+fn parseSecurityOpts(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
+    const idx = at.*;
+    const valued = idx + 1 < argv.len;
+    if (std.mem.eql(u8, argv[idx], "--audit-strict") and !flags.security.audit_strict) {
+        flags.security.audit_strict = true;
+        return .taken;
+    }
+    if (std.mem.eql(u8, argv[idx], "--auth-policy") and flags.security.auth_policy == null and valued) {
+        at.* += 1;
+        if (argv[at.*].len == 0) return .bad;
+        flags.security.auth_policy = argv[at.*];
+        return .taken;
+    }
+    if (std.mem.eql(u8, argv[idx], "--audit-log") and flags.security.audit_log == null and valued) {
+        at.* += 1;
+        if (argv[at.*].len == 0) return .bad;
+        flags.security.audit_log = argv[at.*];
         return .taken;
     }
     return .stop;

@@ -1,4 +1,7 @@
 //! Topic requests are retained while idle and rebound to the next session.
+const std = @import("std");
+
+const capabilities = @import("capabilities.zig");
 const connection = @import("connection.zig");
 const cores = @import("cores.zig");
 const handlers = @import("handlers.zig");
@@ -11,7 +14,15 @@ fn bit(topic: proto.Topic) u8 {
     return @as(u8, 1) << @intCast(@backingInt(topic) - @backingInt(proto.Topic.stop));
 }
 
+/// Check whether `context.principal` is permitted to subscribe to `topic_id`.
+pub fn checkTopicAllowed(context: *const Context, topic_id: u16) bool {
+    return context.principal.effectiveCaps().contains(capabilities.topicRequiredCap(topic_id));
+}
+
 pub fn subscribe(context: *Context, args: proto.Subscription) handlers.Ack {
+    if (!checkTopicAllowed(context, @backingInt(args.topic))) {
+        return .{ .err = @fromBackingInt(proto.app_codes.err_forbidden) };
+    }
     if (context.session) |session| {
         if (!session.hasCore(handlers.core(args.core))) {
             return .{ .err = @fromBackingInt(proto.app_codes.no_core) };
@@ -68,4 +79,24 @@ pub fn unsubscribe(context: *Context, args: proto.Subscription) handlers.Ack {
         connection.release(context, &context.trace_feed);
     }
     return ack;
+}
+
+test "subscribe enforces topic-level capability checks across core, media, shell, and workspace topics" {
+    var ctx: Context = .{
+        .scratch = &.{},
+        .principal = .{
+            .id = "read-core-only",
+            .kind = .mcp_observer,
+            .caps = .{ .emu_read_core = true },
+            .is_mcp = true,
+        },
+    };
+    try std.testing.expect(checkTopicAllowed(&ctx, @backingInt(proto.Topic.stop)));
+    try std.testing.expect(!checkTopicAllowed(&ctx, @backingInt(proto.Topic.uart)));
+    try std.testing.expect(!checkTopicAllowed(&ctx, 0x0184)); // shell.data_topic
+    try std.testing.expect(!checkTopicAllowed(&ctx, 0x0180)); // workspace.changed_topic
+    const denied = subscribe(&ctx, .{ .core = .cpu0, .topic = .uart, .rate = 0 });
+    try std.testing.expectEqual(proto.app_codes.err_forbidden, @backingInt(denied.err));
+    const allowed = subscribe(&ctx, .{ .core = .cpu0, .topic = .stop, .rate = 0 });
+    try std.testing.expectEqual(@as(u8, 1), allowed.ok.accepted);
 }
