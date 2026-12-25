@@ -5,7 +5,7 @@
 //! in-process; this is for a session in another process or on another host.
 //!
 //! It imports the session, the components (whose endpoint, request and
-//! fault types the wire carries), the host, and the firmware's wire library
+//! fault types the wire carries), the host, and the `fw_rpc` wire library
 //! as `ra8_rpc_wire`.
 pub const artifacts = @import("artifacts/root.zig");
 pub const backtrace_wire = @import("backtrace_wire.zig");
@@ -54,6 +54,8 @@ pub const stdio_transport = @import("stdio_transport.zig");
 pub const target_progress = @import("target_progress.zig");
 pub const targets = @import("targets.zig");
 pub const targets_wire = @import("targets_wire.zig");
+/// Underlying `fw_rpc` leaf module for downstream comptime diamond guards.
+pub const wire = @import("ra8_rpc_wire");
 pub const workspace = @import("workspace.zig");
 pub const workspace_watch = @import("workspace_watch.zig");
 pub const workspace_wire = @import("workspace_wire.zig");

@@ -1,9 +1,12 @@
-//! Pure-Zig target model re-exported from ra8-firmware (RA8EMU-1372).
+//! Pure-Zig target model re-exported from ra8_target_model (RA8EMU-1372, RA8FW-1934).
 const std = @import("std");
 
 const session_root = @import("root.zig");
 const target_model = @import("ra8_target_model");
 const test_ra8_chip = @import("ra8_chip");
+
+/// Underlying leaf package module for downstream comptime diamond guards.
+pub const raw = target_model;
 
 pub const board = target_model.board;
 pub const bus = target_model.bus;

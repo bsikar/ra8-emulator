@@ -45,14 +45,17 @@ const lint_build = @import("tools/lint/build.zig");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const peer_only = b.option(
+    const build_cli = b.option(
         bool,
-        "host-move-peer-only",
-        "Build the internal native directory move peer",
+        "build-cli",
+        "Build the ra8_emulator CLI executable when consumed as a dependency",
     ) orelse false;
 
-    const firmware = b.dependency("ra8_firmware", .{});
-    const libs = modules_build.libraries(b, target, optimize, firmware);
+    const leaves: modules_build.LeafModules = .{
+        .fw_rpc = b.dependency("fw_rpc", .{}).module("fw_rpc"),
+        .target_model = b.dependency("ra8_target_model", .{}).module("ra8_target_model"),
+    };
+    const libs = modules_build.libraries(b, target, optimize, leaves);
     // Tests and embedders reach the libraries through the "ra8" umbrella.
     const emu = b.addModule("ra8", .{
         .root_source_file = b.path("src/root.zig"),
@@ -61,7 +64,20 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     libs.importInto(emu);
-    const cli = modules_build.application(b, target, optimize, libs, firmware);
+    if (b.dep_prefix.len != 0) {
+        if (build_cli) {
+            const cli = modules_build.application(b, target, optimize, libs, leaves);
+            _ = executable(b, target, optimize, cli, libs, false);
+        }
+        return;
+    }
+
+    const peer_only = b.option(
+        bool,
+        "host-move-peer-only",
+        "Build the internal native directory move peer",
+    ) orelse false;
+    const cli = modules_build.application(b, target, optimize, libs, leaves);
 
     const exe = executable(b, target, optimize, cli, libs, peer_only);
     const peers = testPeers(b, target, optimize, cli);
@@ -76,7 +92,7 @@ pub fn build(b: *std.Build) void {
     debug_build.add(b);
     usbipAttach(b, target, optimize);
     benchStep(b, target, optimize, libs);
-    wasmStep(b, optimize, firmware);
+    wasmStep(b, optimize, leaves);
     lint_build.add(b, @This());
 
     configureTests(
@@ -86,7 +102,7 @@ pub fn build(b: *std.Build) void {
         libs,
         emu,
         cli,
-        firmware,
+        leaves,
         exe,
         move_peer,
         lifecycle_peer,
@@ -183,12 +199,12 @@ fn configureTests(
     libs: modules_build.Libraries,
     emu: *std.Build.Module,
     cli: *std.Build.Module,
-    firmware: *std.Build.Dependency,
+    leaves: modules_build.LeafModules,
     exe: *std.Build.Step.Compile,
     move_peer: *std.Build.Step.Compile,
     lifecycle_peer: *std.Build.Step.Compile,
 ) void {
-    const target_model = firmware.module("ra8_target_model");
+    const target_model = leaves.target_model;
     // The gate executable and its tests share the scanner modules.
     const gate_mod = toolModule(b, target, optimize, "tools/gate.zig");
     // tools/terms.zig is the terminology half, tested the same way.
@@ -243,7 +259,7 @@ fn configureTests(
         .{ .name = "ra8_dap_unit_tests", .mod = libs.dap },
         .{ .name = "ra8_usbip_unit_tests", .mod = libs.usbip },
         .{ .name = "ra8_cli_unit_tests", .mod = cli },
-        .{ .name = "ra8_wasm_unit_tests", .mod = wasmHostModule(b, target, optimize, libs, firmware) },
+        .{ .name = "ra8_wasm_unit_tests", .mod = wasmHostModule(b, target, optimize, libs, leaves) },
     };
     var unit_suites: [unit_specs.len]*std.Build.Step.Compile = undefined;
     for (unit_specs, &unit_suites) |spec, *suite| {
@@ -302,7 +318,7 @@ fn wasmHostModule(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     libs: modules_build.Libraries,
-    firmware: *std.Build.Dependency,
+    leaves: modules_build.LeafModules,
 ) *std.Build.Module {
     return wasmModule(b, target, optimize, "src/interfaces/wasm/entry.zig", &.{
         .{ .name = "ra8_snapshot", .module = libs.snapshot },
@@ -310,15 +326,15 @@ fn wasmHostModule(
         .{ .name = "ra8_components", .module = libs.components },
         .{ .name = "ra8_board", .module = libs.board },
         .{ .name = "ra8_session", .module = libs.session },
-        .{ .name = "ra8_rpc_wire", .module = firmware.module("fw_rpc") },
-        .{ .name = "ra8_target_model", .module = firmware.module("ra8_target_model") },
+        .{ .name = "ra8_rpc_wire", .module = leaves.fw_rpc },
+        .{ .name = "ra8_target_model", .module = leaves.target_model },
     });
 }
 
 fn wasmStep(
     b: *std.Build,
     optimize: std.builtin.OptimizeMode,
-    firmware: *std.Build.Dependency,
+    leaves: modules_build.LeafModules,
 ) void {
     const t = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
     const snapshot = wasmModule(b, t, optimize, "src/snapshot/root.zig", &.{});
@@ -336,7 +352,7 @@ fn wasmStep(
         .{ .name = "ra8_board", .module = board },
         .{ .name = "ra8_chip", .module = chip },
         .{ .name = "ra8_components", .module = components },
-        .{ .name = "ra8_target_model", .module = firmware.module("ra8_target_model") },
+        .{ .name = "ra8_target_model", .module = leaves.target_model },
     });
     const root = wasmModule(b, t, optimize, "src/interfaces/wasm/entry.zig", &.{
         .{ .name = "ra8_snapshot", .module = snapshot },
@@ -344,8 +360,8 @@ fn wasmStep(
         .{ .name = "ra8_components", .module = components },
         .{ .name = "ra8_board", .module = board },
         .{ .name = "ra8_session", .module = session },
-        .{ .name = "ra8_rpc_wire", .module = firmware.module("fw_rpc") },
-        .{ .name = "ra8_target_model", .module = firmware.module("ra8_target_model") },
+        .{ .name = "ra8_rpc_wire", .module = leaves.fw_rpc },
+        .{ .name = "ra8_target_model", .module = leaves.target_model },
     });
     const wasm_exe = b.addExecutable(.{ .name = "ra8_emulator", .root_module = root });
     wasm_exe.entry = .disabled;
