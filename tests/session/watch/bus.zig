@@ -227,10 +227,10 @@ const Board = struct {
         self.store.deinit();
     }
 
-    fn put(self: *Board, address: u32, value: u32) void {
+    fn put(self: *Board, address: u32, value: u32) !void {
         var bytes: [4]u8 = undefined;
         std.mem.writeInt(u32, &bytes, value, .little);
-        self.store.write(.none, address, &bytes) catch unreachable;
+        try self.store.write(.none, address, &bytes);
     }
 };
 
@@ -244,15 +244,15 @@ test "a trapped divide by zero reads DIVBYZERO back at CFSR through the watched 
     const base = memmap.sram_base;
     const code = base + 0x100;
     const usage = base + 0x1C0;
-    rig.put(base, base + 0x1F00);
-    rig.put(base + 4, code | 1);
-    rig.put(base + 6 * 4, usage | 1);
-    rig.put(code, 0xF2F1_FB90); // sdiv r2, r0, r1
-    rig.put(usage, 0xBF00_6823); // ldr r3, [r4]; nop
+    try rig.put(base, base + 0x1F00);
+    try rig.put(base + 4, code | 1);
+    try rig.put(base + 6 * 4, usage | 1);
+    try rig.put(code, 0xF2F1_FB90); // sdiv r2, r0, r1
+    try rig.put(usage, 0xBF00_6823); // ldr r3, [r4]; nop
     var cpu: Cpu = .{ .bus = watching.view() };
     try cpu.reset(base);
-    rig.put(memmap.scb.ccr, 1 << 4); // DIV_0_TRP
-    rig.put(memmap.scb.shcsr, 1 << 18); // USGFAULTENA
+    try rig.put(memmap.scb.ccr, 1 << 4); // DIV_0_TRP
+    try rig.put(memmap.scb.shcsr, 1 << 18); // USGFAULTENA
     cpu.regs.low[0] = 100;
     cpu.regs.low[1] = 0;
     cpu.regs.low[4] = memmap.scb.cfsr;
@@ -305,7 +305,7 @@ test "NVIC acknowledgment crosses quiet, cut and watch adapters without a guest 
     try through.writeWord(memmap.nvic.ispr, 3);
     machine.begin();
     watching.arm(0x22000000, 2);
-    const first = (try quiet.source().winner(through)).?;
+    const first = (try quiet.source().winner(through)) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u9, 16), first.number);
     try quiet.source().taken(through, first.number);
     try std.testing.expectEqual(@as(u32, 2), try through.readWord(memmap.nvic.ispr));

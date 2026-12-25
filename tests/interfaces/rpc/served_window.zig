@@ -71,7 +71,7 @@ test "a served session sizes its window from the budget table and steps back and
 
     try rig.runCount(&served.owner, slots);
     try expectAt(&served, digests, slots);
-    const status = session.windowStatus().?;
+    const status = session.windowStatus() orelse return error.TestUnexpectedResult;
     const share = (try budget.partition(ram_budget)).window;
     try std.testing.expectEqual(share, status.budget_bytes);
     try std.testing.expectEqual(engine.State.ready, status.state);
@@ -84,14 +84,14 @@ test "a served session sizes its window from the budget table and steps back and
     for (1..26) |back| {
         try step(t, true, &wall);
         try expectAt(&served, digests, slots - back);
-        try std.testing.expectEqual(slots + 1 - back, session.window.?.cursor());
+        try std.testing.expectEqual(slots + 1 - back, (session.window orelse return error.TestUnexpectedResult).cursor());
     }
     for (1..26) |forward| {
         try step(t, false, &wall);
         try expectAt(&served, digests, slots - 25 + forward);
     }
-    try std.testing.expectEqual(slots + 1, session.window.?.cursor());
-    const after = session.windowStatus().?;
+    try std.testing.expectEqual(slots + 1, (session.window orelse return error.TestUnexpectedResult).cursor());
+    const after = session.windowStatus() orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(engine.State.ready, after.state);
     try std.testing.expect(after.used_bytes <= after.budget_bytes);
 }
@@ -117,14 +117,14 @@ test "a run too long to record leaves no window and the first reverse step build
     const session = served.owner.session();
     try rig.runCount(&served.owner, long);
     try expectTail(&served, &digests, tail);
-    try std.testing.expectEqual(engine.State.empty, session.windowStatus().?.state);
+    try std.testing.expectEqual(engine.State.empty, (session.windowStatus() orelse return error.TestUnexpectedResult).state);
 
     const t = served.owner.transport();
     var wall: FakeWall = .{};
     for (1..tail + 1) |back| {
         try step(t, true, &wall);
         try expectTail(&served, &digests, tail - back);
-        const status = session.windowStatus().?;
+        const status = session.windowStatus() orelse return error.TestUnexpectedResult;
         try std.testing.expectEqual(engine.State.ready, status.state);
         try std.testing.expect(status.slots > 0 and status.used_bytes <= status.budget_bytes);
     }
@@ -147,11 +147,11 @@ fn openDualServed(served: *setup.Served, ram_budget: u64) !void {
     }, .{ .bytes = dual_second });
     errdefer served.deinit();
     try rig.runCount(&served.owner, 100_000);
-    try std.testing.expect(served.second.?.cpu().retired > 50);
+    try std.testing.expect((served.second orelse return error.TestUnexpectedResult).cpu().retired > 50);
     served.owner.state.edge.idle_skip = false;
     served.owner.state.edge.timebase.per_chunk = 64;
     const session = served.owner.session();
-    session.live.boundary.?.chunk = 64;
+    (session.live.boundary orelse return error.TestUnexpectedResult).chunk = 64;
     try rig.runCount(&served.owner, 512);
     session.replantWindow();
 }
@@ -255,15 +255,15 @@ test "live dual-core window records both cores and steps back, forward and seeks
     var ref = try DualRef.recordFrom(snap.written(), 0, 520, false);
     defer ref.deinit();
 
-    const cpu1_before = served.second.?.cpu().retired;
+    const cpu1_before = (served.second orelse return error.TestUnexpectedResult).cpu().retired;
     try rig.runCount(&served.owner, 256);
-    try std.testing.expect(served.second.?.cpu().retired > cpu1_before);
-    try std.testing.expectEqual(engine.State.ready, session.windowStatus().?.state);
+    try std.testing.expect((served.second orelse return error.TestUnexpectedResult).cpu().retired > cpu1_before);
+    try std.testing.expectEqual(engine.State.ready, (session.windowStatus() orelse return error.TestUnexpectedResult).state);
     _ = try ref.expectMatch(&served);
 
     var has_cpu0 = false;
     var has_cpu1 = false;
-    const w = session.window.?;
+    const w = session.window orelse return error.TestUnexpectedResult;
     for (0..w.count()) |i| {
         const slot = w.slotAt(i);
         if (slot.core == .cpu0 and slot.retired) has_cpu0 = true;
@@ -298,14 +298,14 @@ test "live dual-core window records both cores and steps back, forward and seeks
     const text = try std.fmt.bufPrint(&seek_buf, "{d}:{d}:{s}:{d}:{s}", .{ target.branch, target.r, @tagName(target.phase), target.o, @tagName(target.gap) });
     const seek_ticket = try t.command(.{ .seek = .{ .target = text } });
     _ = try t.finish(seek_ticket, wall.wall(), null);
-    try std.testing.expectEqual(target, session.grid.?.at);
+    try std.testing.expectEqual(target, (session.grid orelse return error.TestUnexpectedResult).at);
     _ = try ref.expectMatch(&served);
 }
 
 fn checkpointBytes(served: *setup.Served, object: [16]u8) ![]const u8 {
-    var hex: [32]u8 = undefined;
-    for (object, 0..) |b, idx| _ = std.fmt.bufPrint(hex[idx * 2 ..][0..2], "{x:0>2}", .{b}) catch unreachable;
-    return served.ram_history.?.get(&hex).?;
+    const hex = std.fmt.bytesToHex(object, .lower);
+    const ram = served.ram_history orelse return error.TestUnexpectedResult;
+    return ram.get(&hex) orelse return error.TestUnexpectedResult;
 }
 
 test "dual-core continue past 4096 slots rebuilds multi-round window within byte-evicted budget" {
@@ -313,13 +313,13 @@ test "dual-core continue past 4096 slots rebuilds multi-round window within byte
     try openDualServed(&served, 128 * budget.bytes.mib);
     defer served.deinit();
     const session = served.owner.session();
-    session.window.?.budget = 96 * 1024;
+    (session.window orelse return error.TestUnexpectedResult).budget = 96 * 1024;
 
     try rig.runCount(&served.owner, 5312);
-    try std.testing.expectEqual(engine.State.empty, session.windowStatus().?.state);
+    try std.testing.expectEqual(engine.State.empty, (session.windowStatus() orelse return error.TestUnexpectedResult).state);
 
-    const cursor = session.grid.?.at;
-    const facts = try ra8.rpc.history_bridge.Bridge.facts(&served.bridge.?);
+    const cursor = (session.grid orelse return error.TestUnexpectedResult).at;
+    const facts = try ra8.rpc.history_bridge.Bridge.facts(&(served.bridge orelse return error.TestUnexpectedResult));
     const base = ra8.session.history_seek_engine.backBase(cursor, facts).plan.base.checkpoint;
     // Two references: a replay from the checkpoint the first rebuild starts
     // at, and one from the checkpoint before it, where a reverse step falls
@@ -342,13 +342,13 @@ test "dual-core continue past 4096 slots rebuilds multi-round window within byte
     for (0..2) |_| {
         try stepCore(t, .cpu1, true, &wall);
         try expectEither(&near, &far, &served);
-        const status = session.windowStatus().?;
+        const status = session.windowStatus() orelse return error.TestUnexpectedResult;
         try std.testing.expectEqual(engine.State.ready, status.state);
-        try std.testing.expect(session.window.?.usedBytes() <= status.budget_bytes);
+        try std.testing.expect((session.window orelse return error.TestUnexpectedResult).usedBytes() <= status.budget_bytes);
         try stepCore(t, .cpu0, true, &wall);
         try expectEither(&near, &far, &served);
     }
-    try std.testing.expect(!std.meta.eql(session.window.?.start().?, session.window.?.hot_at.?));
+    try std.testing.expect(!std.meta.eql(((session.window orelse return error.TestUnexpectedResult).start() orelse return error.TestUnexpectedResult), ((session.window orelse return error.TestUnexpectedResult).hot_at orelse return error.TestUnexpectedResult)));
     try stepCore(t, .cpu0, false, &wall);
     try expectEither(&near, &far, &served);
 }
@@ -362,16 +362,16 @@ test "cancelling a dual-core window rebuild or post-window fallback restores the
     var wall: FakeWall = .{};
 
     try rig.runCount(&served.owner, 5120);
-    try std.testing.expectEqual(engine.State.empty, session.windowStatus().?.state);
-    const cursor = session.grid.?.at;
-    const facts = try ra8.rpc.history_bridge.Bridge.facts(&served.bridge.?);
+    try std.testing.expectEqual(engine.State.empty, (session.windowStatus() orelse return error.TestUnexpectedResult).state);
+    const cursor = (session.grid orelse return error.TestUnexpectedResult).at;
+    const facts = try ra8.rpc.history_bridge.Bridge.facts(&(served.bridge orelse return error.TestUnexpectedResult));
     const origin_cp = ra8.session.history_seek_engine.backBase(cursor, facts).plan.base.checkpoint.position;
 
     const ticket = try t.command(.{ .step = .{ .core = .cpu1, .count = 1, .dir = .back } });
     var saw_rebuilding = false;
     for (0..8) |_| {
         _ = try t.pump(wall.wall(), wall.now_ns + 1_500_000);
-        if (session.windowStatus().?.state == .rebuilding) {
+        if ((session.windowStatus() orelse return error.TestUnexpectedResult).state == .rebuilding) {
             saw_rebuilding = true;
             break;
         }
@@ -379,20 +379,20 @@ test "cancelling a dual-core window rebuild or post-window fallback restores the
     try std.testing.expect(saw_rebuilding);
     _ = try t.command(.pause);
     try std.testing.expectError(error.Cancelled, t.finish(ticket, wall.wall(), null));
-    try std.testing.expectEqual(engine.State.ready, session.windowStatus().?.state);
-    try std.testing.expectEqual(@as(usize, 0), session.windowStatus().?.slots);
-    try std.testing.expectEqual(origin_cp, session.grid.?.at);
+    try std.testing.expectEqual(engine.State.ready, (session.windowStatus() orelse return error.TestUnexpectedResult).state);
+    try std.testing.expectEqual(@as(usize, 0), (session.windowStatus() orelse return error.TestUnexpectedResult).slots);
+    try std.testing.expectEqual(origin_cp, (session.grid orelse return error.TestUnexpectedResult).at);
 
     // Part B: queued inside .window at cursor 0, falls back to earlier checkpoint, then cancelled.
     try rig.runCount(&served.owner, 320);
-    const fb_cursor = session.grid.?.at;
-    var fb_facts = try ra8.rpc.history_bridge.Bridge.facts(&served.bridge.?);
+    const fb_cursor = (session.grid orelse return error.TestUnexpectedResult).at;
+    var fb_facts = try ra8.rpc.history_bridge.Bridge.facts(&(served.bridge orelse return error.TestUnexpectedResult));
     fb_facts.window = null;
     const fb_origin = ra8.session.history_seek_engine.backBase(fb_cursor, fb_facts).plan.base.checkpoint.position;
-    try session.window.?.walkTo(0);
+    try (session.window orelse return error.TestUnexpectedResult).walkTo(0);
     const fb_ticket = try t.command(.{ .step = .{ .core = .cpu0, .count = 1, .dir = .back } });
     for (0..3) |_| _ = try t.pump(wall.wall(), wall.now_ns + 1_500_000);
     _ = try t.command(.pause);
     try std.testing.expectError(error.Cancelled, t.finish(fb_ticket, wall.wall(), null));
-    try std.testing.expectEqual(fb_origin, session.grid.?.at);
+    try std.testing.expectEqual(fb_origin, (session.grid orelse return error.TestUnexpectedResult).at);
 }

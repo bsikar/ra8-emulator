@@ -120,26 +120,26 @@ test "attachment strict I2C noise phase slow and cleared wrapper keep next reads
     var actual: [2]u8 = undefined;
     _ = target.gauge().read(&actual);
     try std.testing.expectEqualSlices(u8, &expected, &actual);
-    try std.testing.expectEqual(@as(u32, 1), target.faults.wrapped[0].?.phases);
+    try std.testing.expectEqual(@as(u32, 1), (target.faults.wrapped[0] orelse return error.TestUnexpectedResult).phases);
     try target.faults.set(gauge_at, null);
     try target.faults.set(gauge_at, .{ .slow_ns = 100 });
     target.gauge().write(8);
     var slow = try target.save();
     defer slow.deinit();
-    const wrote = target.faults.wrapped[0].?.wrote;
+    const wrote = (target.faults.wrapped[0] orelse return error.TestUnexpectedResult).wrote;
     target.gauge().stop();
     try std.testing.expect(!target.gauge().acks());
     try target.restore(slow.written());
-    try std.testing.expectEqual(wrote, target.faults.wrapped[0].?.wrote);
+    try std.testing.expectEqual(wrote, (target.faults.wrapped[0] orelse return error.TestUnexpectedResult).wrote);
     target.gauge().stop();
-    try std.testing.expectEqual(@as(u64, 100), target.faults.wrapped[0].?.ready_at);
+    try std.testing.expectEqual(@as(u64, 100), (target.faults.wrapped[0] orelse return error.TestUnexpectedResult).ready_at);
     try std.testing.expect(!target.gauge().acks());
     try target.faults.set(gauge_at, null);
     var clear = try target.save();
     defer clear.deinit();
     try target.faults.set(gauge_at, .{ .stuck = 0xa5 });
     try target.restore(clear.written());
-    try std.testing.expect(target.faults.wrapped[0].?.mode == .none);
+    try std.testing.expect((target.faults.wrapped[0] orelse return error.TestUnexpectedResult).mode == .none);
 }
 
 test "attachment strict SPI and UART garbage and stuck match original bytes" {
@@ -149,20 +149,20 @@ test "attachment strict SPI and UART garbage and stuck match original bytes" {
     try source.plugs.set(modem_at, "modem");
     try source.faults.set(panel_at, .{ .garbage = 713 });
     try source.faults.set(modem_at, .{ .garbage = 914 });
-    _ = source.board.spi.channels[1].device.?.exchange(0);
-    _ = source.board.serial.channels[3].device.?.feed('A');
-    _ = source.board.serial.channels[3].device.?.feed('T');
+    _ = (source.board.spi.channels[1].device orelse return error.TestUnexpectedResult).exchange(0);
+    _ = (source.board.serial.channels[3].device orelse return error.TestUnexpectedResult).feed('A');
+    _ = (source.board.serial.channels[3].device orelse return error.TestUnexpectedResult).feed('T');
     var saved = try source.save();
     defer saved.deinit();
-    const expected_spi = source.board.spi.channels[1].device.?.exchange(0);
-    const response = source.board.serial.channels[3].device.?.feed(13);
+    const expected_spi = (source.board.spi.channels[1].device orelse return error.TestUnexpectedResult).exchange(0);
+    const response = (source.board.serial.channels[3].device orelse return error.TestUnexpectedResult).feed(13);
     var expected_uart: [256]u8 = undefined;
     @memcpy(expected_uart[0..response.len], response);
     const target = try Rig.create();
     defer target.destroy();
     try target.restore(saved.written());
-    try std.testing.expectEqual(expected_spi, target.board.spi.channels[1].device.?.exchange(0));
-    try std.testing.expectEqualSlices(u8, expected_uart[0..response.len], target.board.serial.channels[3].device.?.feed(13));
+    try std.testing.expectEqual(expected_spi, (target.board.spi.channels[1].device orelse return error.TestUnexpectedResult).exchange(0));
+    try std.testing.expectEqualSlices(u8, expected_uart[0..response.len], (target.board.serial.channels[3].device orelse return error.TestUnexpectedResult).feed(13));
     try target.faults.set(panel_at, .{ .stuck = 0xa5 });
     try target.faults.set(modem_at, .{ .stuck = 0x5a });
     var stuck = try target.save();
@@ -170,8 +170,8 @@ test "attachment strict SPI and UART garbage and stuck match original bytes" {
     try target.faults.set(panel_at, null);
     try target.faults.set(modem_at, null);
     try target.restore(stuck.written());
-    try std.testing.expectEqual(@as(u8, 0xa5), target.board.spi.channels[1].device.?.exchange(0));
-    const said = target.board.serial.channels[3].device.?.feed(13);
+    try std.testing.expectEqual(@as(u8, 0xa5), (target.board.spi.channels[1].device orelse return error.TestUnexpectedResult).exchange(0));
+    const said = (target.board.serial.channels[3].device orelse return error.TestUnexpectedResult).feed(13);
     try std.testing.expect(said.len > 0);
     for (said) |byte| try std.testing.expectEqual(@as(u8, 0x5a), byte);
 }
@@ -182,13 +182,13 @@ test "attachment strict cleared displaced wrappers and unplugged topology are re
     try rig.plugs.set(gauge_at, "max17048");
     try rig.faults.set(gauge_at, .{ .stuck = 0xa5 });
     try rig.faults.set(gauge_at, null);
-    const old = rig.faults.wrapped[0].?;
+    const old = rig.faults.wrapped[0] orelse return error.TestUnexpectedResult;
     old.phases = 77;
     try rig.plugs.set(gauge_at, null);
     try rig.plugs.set(panel_at, "eink");
     try rig.faults.set(panel_at, .{ .garbage = 987 });
-    _ = rig.board.spi.channels[1].device.?.exchange(0);
-    const noise = rig.faults.spi_parts.held[1].?.noise;
+    _ = (rig.board.spi.channels[1].device orelse return error.TestUnexpectedResult).exchange(0);
+    const noise = (rig.faults.spi_parts.held[1] orelse return error.TestUnexpectedResult).noise;
     try rig.plugs.set(panel_at, null);
     var saved = try rig.save();
     defer saved.deinit();
@@ -196,12 +196,12 @@ test "attachment strict cleared displaced wrappers and unplugged topology are re
     try rig.plugs.set(panel_at, "eink");
     try rig.restore(saved.written());
     try std.testing.expect(rig.board.wire.controller.devices.find(0x36) == null);
-    try std.testing.expect(ra8.session.board.plug.floating.holds(rig.board.spi.channels[1].device.?));
-    try std.testing.expectEqual(@as(u32, 77), rig.faults.wrapped[0].?.phases);
-    try std.testing.expect(rig.faults.wrapped[0].?.mode == .none);
-    try std.testing.expectEqual(noise, rig.faults.spi_parts.held[1].?.noise);
+    try std.testing.expect(ra8.session.board.plug.floating.holds((rig.board.spi.channels[1].device orelse return error.TestUnexpectedResult)));
+    try std.testing.expectEqual(@as(u32, 77), (rig.faults.wrapped[0] orelse return error.TestUnexpectedResult).phases);
+    try std.testing.expect((rig.faults.wrapped[0] orelse return error.TestUnexpectedResult).mode == .none);
+    try std.testing.expectEqual(noise, (rig.faults.spi_parts.held[1] orelse return error.TestUnexpectedResult).noise);
     try rig.plugs.set(panel_at, "eink");
-    try std.testing.expect(!ra8.session.board.plug.floating.holds(rig.board.spi.channels[1].device.?));
+    try std.testing.expect(!ra8.session.board.plug.floating.holds((rig.board.spi.channels[1].device orelse return error.TestUnexpectedResult)));
 }
 
 test "attachment strict startup named and fault only asks have typed graph state" {
@@ -225,7 +225,7 @@ test "attachment strict startup named and fault only asks have typed graph state
     var actual: [2]u8 = undefined;
     _ = target.gauge().read(&actual);
     try std.testing.expectEqualSlices(u8, &expected, &actual);
-    const expander = target.board.wire.controller.devices.find(0x43).?.*;
+    const expander = (target.board.wire.controller.devices.find(0x43) orelse return error.TestUnexpectedResult).*;
     expander.write(1);
     try std.testing.expectEqual(@as(usize, 1), expander.read(actual[0..1]));
     try std.testing.expectEqual(@as(u8, 0x66), actual[0]);
@@ -242,20 +242,20 @@ test "attachment strict late corruption and failed allocation leave guest and ho
     var saved = try rig.save();
     defer saved.deinit();
     const pointer = rig.gauge().context;
-    const noise = rig.faults.wrapped[0].?.noise;
+    const noise = (rig.faults.wrapped[0] orelse return error.TestUnexpectedResult).noise;
     const corrupt = try std.testing.allocator.dupe(u8, saved.written());
     defer std.testing.allocator.free(corrupt);
     corrupt[corrupt.len - 1] = 0xff;
     try std.testing.expectError(error.BadValue, rig.restore(corrupt));
     try std.testing.expect(pointer == rig.gauge().context);
-    try std.testing.expectEqual(noise, rig.faults.wrapped[0].?.noise);
+    try std.testing.expectEqual(noise, (rig.faults.wrapped[0] orelse return error.TestUnexpectedResult).noise);
     const allocator = rig.board.bus.cells.allocator;
     defer rig.board.bus.cells.allocator = allocator;
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 3 });
     rig.board.bus.cells.allocator = failing.allocator();
     try std.testing.expectError(error.OutOfMemory, rig.restore(saved.written()));
     try std.testing.expect(pointer == rig.gauge().context);
-    try std.testing.expectEqual(noise, rig.faults.wrapped[0].?.noise);
+    try std.testing.expectEqual(noise, (rig.faults.wrapped[0] orelse return error.TestUnexpectedResult).noise);
 }
 
 fn repaint(_: *anyopaque) void {}
@@ -281,10 +281,10 @@ test "attachment strict outer Files late section leaves memory core debug and ho
     corrupt[corrupt.len - 1] = 0xff;
     try std.testing.expectError(error.BadValue, rig.files.readFrom(corrupt));
     try std.testing.expectEqual(@as(u32, 88), rig.cpu.regs.low[0]);
-    try std.testing.expectEqual(@as(u8, 99), rig.store.span(address, 1).?[0]);
+    try std.testing.expectEqual(@as(u8, 99), (rig.store.span(address, 1) orelse return error.TestUnexpectedResult)[0]);
     try std.testing.expectEqual(@as(u32, 0xabc), rig.machine.dwt.comps[0]);
     try std.testing.expect(pointer == rig.gauge().context);
-    try std.testing.expect(rig.board.panel.refresh_hook.?.context == @as(*anyopaque, rig));
+    try std.testing.expect((rig.board.panel.refresh_hook orelse return error.TestUnexpectedResult).context == @as(*anyopaque, rig));
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 3 });
     const allocator = rig.board.bus.cells.allocator;
     rig.board.bus.cells.allocator = failing.allocator();
@@ -292,17 +292,17 @@ test "attachment strict outer Files late section leaves memory core debug and ho
     rig.board.bus.cells.allocator = allocator;
     try std.testing.expectError(error.OutOfMemory, failed);
     try std.testing.expectEqual(@as(u32, 88), rig.cpu.regs.low[0]);
-    try std.testing.expectEqual(@as(u8, 99), rig.store.span(address, 1).?[0]);
+    try std.testing.expectEqual(@as(u8, 99), (rig.store.span(address, 1) orelse return error.TestUnexpectedResult)[0]);
     try std.testing.expectEqual(@as(u32, 0xabc), rig.machine.dwt.comps[0]);
     try std.testing.expect(pointer == rig.gauge().context);
-    try std.testing.expect(rig.board.panel.refresh_hook.?.context == @as(*anyopaque, rig));
+    try std.testing.expect((rig.board.panel.refresh_hook orelse return error.TestUnexpectedResult).context == @as(*anyopaque, rig));
     try rig.files.readFrom(saved.written());
     try std.testing.expectEqual(@as(u32, 7), rig.cpu.regs.low[0]);
-    try std.testing.expectEqual(@as(u8, 12), rig.store.span(address, 1).?[0]);
+    try std.testing.expectEqual(@as(u8, 12), (rig.store.span(address, 1) orelse return error.TestUnexpectedResult)[0]);
     var actual: [2]u8 = undefined;
     _ = rig.gauge().read(&actual);
     try std.testing.expectEqualSlices(u8, &.{ 72, 0 }, &actual);
-    try std.testing.expect(rig.board.panel.refresh_hook.?.context == @as(*anyopaque, rig));
+    try std.testing.expect((rig.board.panel.refresh_hook orelse return error.TestUnexpectedResult).context == @as(*anyopaque, rig));
 }
 
 test "attachment strict I2C stuck and all cleared lines serve independent device bytes" {
@@ -328,15 +328,15 @@ test "attachment strict I2C stuck and all cleared lines serve independent device
     try source.faults.set(modem_at, null);
     const panel = codec.cast(ra8.components.eink.Panel, source.plugs.instances[1].state);
     panel.burst.stage(0x1234);
-    _ = source.board.serial.channels[3].device.?.feed('A');
-    _ = source.board.serial.channels[3].device.?.feed('T');
+    _ = (source.board.serial.channels[3].device orelse return error.TestUnexpectedResult).feed('A');
+    _ = (source.board.serial.channels[3].device orelse return error.TestUnexpectedResult).feed('T');
     var clear = try source.save();
     defer clear.deinit();
     var expected_i2c: [2]u8 = undefined;
     _ = source.gauge().read(&expected_i2c);
     var expected_spi: [4]u8 = undefined;
-    for (&expected_spi) |*byte| byte.* = source.board.spi.channels[1].device.?.exchange(0);
-    const response = source.board.serial.channels[3].device.?.feed(13);
+    for (&expected_spi) |*byte| byte.* = (source.board.spi.channels[1].device orelse return error.TestUnexpectedResult).exchange(0);
+    const response = (source.board.serial.channels[3].device orelse return error.TestUnexpectedResult).feed(13);
     var expected_uart: [256]u8 = undefined;
     @memcpy(expected_uart[0..response.len], response);
     try target.restore(clear.written());
@@ -344,7 +344,7 @@ test "attachment strict I2C stuck and all cleared lines serve independent device
     try std.testing.expectEqualSlices(u8, &.{ 72, 0 }, &actual);
     try std.testing.expectEqualSlices(u8, &expected_i2c, &actual);
     var spi: [4]u8 = undefined;
-    for (&spi) |*byte| byte.* = target.board.spi.channels[1].device.?.exchange(0);
+    for (&spi) |*byte| byte.* = (target.board.spi.channels[1].device orelse return error.TestUnexpectedResult).exchange(0);
     try std.testing.expectEqualSlices(u8, &expected_spi, &spi);
-    try std.testing.expectEqualSlices(u8, expected_uart[0..response.len], target.board.serial.channels[3].device.?.feed(13));
+    try std.testing.expectEqualSlices(u8, expected_uart[0..response.len], (target.board.serial.channels[3].device orelse return error.TestUnexpectedResult).feed(13));
 }

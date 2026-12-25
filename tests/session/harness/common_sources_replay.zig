@@ -143,11 +143,7 @@ const FirstCheckpoint = struct {
 };
 
 fn hexObjectName(digest: [16]u8) [32]u8 {
-    var out: [32]u8 = undefined;
-    for (digest, 0..) |b, i| {
-        _ = std.fmt.bufPrint(out[i * 2 ..][0..2], "{x:0>2}", .{b}) catch unreachable;
-    }
-    return out;
+    return std.fmt.bytesToHex(digest, .lower);
 }
 
 fn runExactInstructions(h: *ra8.session.harness.Harness, count: u64) !void {

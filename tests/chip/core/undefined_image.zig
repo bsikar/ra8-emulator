@@ -6,7 +6,7 @@ const ra8 = @import("ra8");
 const elf = ra8.board.image.elf;
 
 /// An ELF32 ARM image carrying one executable segment of the given bytes.
-pub fn imageWith(buffer: []u8, code: []const u8, vaddr: u32) elf.Image {
+pub fn imageWith(buffer: []u8, code: []const u8, vaddr: u32) !elf.Image {
     @memset(buffer, 0);
     const head = std.mem.bytesAsValue(elf.Header, buffer[0..@sizeOf(elf.Header)]);
     @memcpy(&head.magic, "\x7fELF");
@@ -26,5 +26,5 @@ pub fn imageWith(buffer: []u8, code: []const u8, vaddr: u32) elf.Image {
     ph.p_filesz = @intCast(code.len);
     ph.p_memsz = @intCast(code.len);
     @memcpy(buffer[ph.p_offset..][0..code.len], code);
-    return elf.Image.init(buffer) catch unreachable;
+    return elf.Image.init(buffer);
 }

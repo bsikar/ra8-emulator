@@ -78,7 +78,8 @@ pub const FakeSink = struct {
     last_bytes: std.ArrayList(u8),
 
     pub fn init(allocator: std.mem.Allocator) FakeSink {
-        return .{ .last_bytes = std.ArrayList(u8).initCapacity(allocator, 1024) catch unreachable };
+        _ = allocator;
+        return .{ .last_bytes = .empty };
     }
     pub fn deinit(self: *FakeSink) void {
         self.last_bytes.deinit(std.testing.allocator);

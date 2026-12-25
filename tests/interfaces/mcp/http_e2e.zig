@@ -264,7 +264,7 @@ test "Mode 3 Streamable HTTP E2E: JWKS auth, RFC 9728, tools, SSE keepalive/repl
     const gpa = std.testing.allocator;
     const io = std.testing.io;
 
-    const kp = Ed25519.KeyPair.generateDeterministic(@splat(0x5A)) catch unreachable;
+    const kp = try Ed25519.KeyPair.generateDeterministic(@splat(0x5A));
     const jwks_path = try writeTempJwks(gpa, io, kp);
     defer {
         std.Io.Dir.cwd().deleteFile(io, jwks_path) catch |err| {

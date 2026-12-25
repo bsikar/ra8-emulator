@@ -76,7 +76,7 @@ pub const Host = struct {
     pub fn take(self: *Host, bytes: []const u8) void {
         var reader: std.Io.Reader = .fixed(bytes);
         var muted: std.Io.Writer.Discarding = .init(&.{});
-        _ = self.urbs.receive(&reader, &muted.writer) catch unreachable;
+        _ = self.urbs.receive(&reader, &muted.writer) catch |err| std.debug.panic("usbip rig receive failed: {s}", .{@errorName(err)});
     }
 
     pub fn poll(context: *anyopaque, device: *usbfs.Device, _: *const usbfs.host.Host) void {

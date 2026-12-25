@@ -48,8 +48,11 @@ fn packU32(vals: [4]u32) u128 {
 }
 
 fn hexQ(comptime hex: []const u8) u128 {
-    var bytes: [16]u8 = undefined;
-    _ = std.fmt.hexToBytes(&bytes, hex) catch unreachable;
+    const bytes = comptime blk: {
+        var out: [16]u8 = undefined;
+        _ = std.fmt.hexToBytes(&out, hex) catch @compileError("invalid hex literal");
+        break :blk out;
+    };
     return packBytes(bytes);
 }
 

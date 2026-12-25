@@ -25,16 +25,18 @@ pub const Builder = struct {
     pub fn buildSized(buffer: []u8, names: []const []const u8, values: []const u32, sizes: ?[]const u32) []u8 {
         @memset(buffer, 0);
         // The string table: a leading null, then each name terminated.
-        var strings: std.ArrayListUnmanaged(u8) = .empty;
         var offsets: [8]u32 = undefined;
         var backing: [512]u8 = undefined;
-        var fba = std.heap.FixedBufferAllocator.init(&backing);
-        strings.append(fba.allocator(), 0) catch unreachable;
+        var str_len: usize = 1;
+        backing[0] = 0;
         for (names, 0..) |name, index| {
-            offsets[index] = @intCast(strings.items.len);
-            strings.appendSlice(fba.allocator(), name) catch unreachable;
-            strings.append(fba.allocator(), 0) catch unreachable;
+            offsets[index] = @intCast(str_len);
+            @memcpy(backing[str_len..][0..name.len], name);
+            str_len += name.len;
+            backing[str_len] = 0;
+            str_len += 1;
         }
+        const strings = struct { items: []const u8 }{ .items = backing[0..str_len] };
         const sym_len = @sizeOf(symbols.Symbol) * names.len;
         const str_off = sym_off + sym_len;
 
@@ -84,16 +86,18 @@ pub const Builder = struct {
     /// readers can find them by name.
     pub fn buildDebug(buffer: []u8, names: []const []const u8, values: []const u32, info: []const u8, abbrev: []const u8, str: []const u8) []u8 {
         @memset(buffer, 0);
-        var strings: std.ArrayListUnmanaged(u8) = .empty;
         var offsets: [8]u32 = undefined;
         var backing: [512]u8 = undefined;
-        var fba = std.heap.FixedBufferAllocator.init(&backing);
-        strings.append(fba.allocator(), 0) catch unreachable;
+        var str_len: usize = 1;
+        backing[0] = 0;
         for (names, 0..) |name, index| {
-            offsets[index] = @intCast(strings.items.len);
-            strings.appendSlice(fba.allocator(), name) catch unreachable;
-            strings.append(fba.allocator(), 0) catch unreachable;
+            offsets[index] = @intCast(str_len);
+            @memcpy(backing[str_len..][0..name.len], name);
+            str_len += name.len;
+            backing[str_len] = 0;
+            str_len += 1;
         }
+        const strings = struct { items: []const u8 }{ .items = backing[0..str_len] };
         // Seven headers (NULL, symtab, strtab, three debug, shstrtab) come
         // before the symbol data, so the layout starts after all of them.
         const table_off: u32 = sh_off + shent * 7;
