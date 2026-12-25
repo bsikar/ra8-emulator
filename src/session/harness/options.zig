@@ -1,10 +1,15 @@
 //! The harness's open options: what an image runs with. Split out of
 //! the harness file so the file stays small; harness.zig re-exports it.
+const std = @import("std");
+
+const Board = @import("ra8_board").board.Board;
+const custom_part_mod = @import("ra8_board").custom_part;
 const file_ops = @import("../file_ops.zig");
 const glcdc_vsync = @import("ra8_chip").periph.glcdc.vsync;
 const history_recorder = @import("../history/recorder.zig");
 const machine_mod = @import("ra8_chip").core.machine;
 const part = @import("ra8_chip").core.part;
+const profile = @import("ra8_board").profile;
 
 pub const Options = struct {
     elf_path: []const u8 = "",
@@ -59,8 +64,35 @@ pub const Options = struct {
     /// Host-backed file and state callbacks (ADR 0004 D20). Null keeps the
     /// harness purely in-memory (`elf_bytes` required, state files unavailable).
     files: ?file_ops.Ops = null,
+    /// Optional external custom-part plugin layered on top of the base MCU.
+    custom_part: ?*const custom_part_mod.CustomPart = null,
 
     pub fn resolvedMachine(self: Options) *const machine_mod.Machine {
-        return self.machine orelse machine_mod.catalog.ofPart(self.device);
+        if (self.machine) |m| return m;
+        if (self.custom_part) |cp| if (cp.resolveBaseMachine()) |m| return m;
+        return machine_mod.catalog.ofPart(self.device);
+    }
+
+    pub fn configureBoard(
+        self: Options,
+        allocator: std.mem.Allocator,
+        board: *Board,
+        prof: *profile.Profile,
+    ) !*const machine_mod.Machine {
+        const chosen = if (self.machine) |m|
+            m
+        else if (self.custom_part) |cp|
+            cp.resolveBaseMachine() orelse return error.UnknownBaseMcu
+        else
+            machine_mod.catalog.ofPart(self.device);
+        board.machine = chosen;
+        board.part = chosen.part;
+        prof.* = try profile.resolveDefault(self.board_profile, chosen.memory.attach_ra8_blocks);
+        board.external_memory = if (self.board_profile == null)
+            (if (self.custom_part) |cp| cp.external_memory orelse prof.memory else prof.memory)
+        else
+            prof.memory;
+        if (self.custom_part) |cp| board.setCustomPart(allocator, cp);
+        return chosen;
     }
 };
