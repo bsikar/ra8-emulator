@@ -19,6 +19,7 @@ const std = @import("std");
 
 const clut = @import("clut.zig");
 const Guest = @import("../../core/cpu/memory/guest/guest.zig").Guest;
+const scan_fast = @import("scan_fast.zig");
 
 const chip_root = @import("../../root.zig");
 const store_memory = @import("../test_store_memory.zig");
@@ -153,15 +154,8 @@ pub const Scanner = struct {
         if (validate(shape, palette)) |why| return self.refuse(why);
 
         var state = Fold{};
-        var line: [limits.chunk]u8 = undefined;
-        var row: u32 = 0;
-        while (row < shape.height) : (row += 1) {
-            const wanted = shape.lineBytes();
-            if (wanted > line.len) return self.refuse(.too_big);
-            memory.read(shape.base + row * shape.stride, line[0..wanted]) catch {
-                return self.refuse(.fault);
-            };
-            state.row(line[0..wanted], shape, palette);
+        if (scan_fast.scanFrame(memory, shape, palette, &state)) |why| {
+            return self.refuse(why);
         }
         self.scans += 1;
         self.pixels += state.pixels;
@@ -228,8 +222,11 @@ pub const Fold = struct {
     blank: u32 = 0,
     seen: [colour_sample]u32 = @splat(0),
     colours: u32 = 0,
+    last_colour: u32 = 0,
+    has_last: bool = false,
 
     pub fn row(self: *Fold, line: []const u8, shape: Shape, palette: *const clut.Palette) void {
+        if (scan_fast.foldRow(self, line, shape, palette)) return;
         var column: u32 = 0;
         while (column < shape.width) : (column += 1) {
             const raw = fetch(line, column, shape.bits);
@@ -250,8 +247,14 @@ pub const Fold = struct {
     }
 
     fn note(self: *Fold, colour: u32) void {
-        if (self.colours > 0 and self.seen[self.colours - 1] == colour) return;
         if (self.colours >= colour_sample) return;
+        if (self.has_last and self.last_colour == colour) return;
+        self.has_last = true;
+        self.last_colour = colour;
+        self.noteSlow(colour);
+    }
+
+    pub fn noteSlow(self: *Fold, colour: u32) void {
         for (self.seen[0..self.colours]) |already| {
             if (already == colour) return;
         }
@@ -274,24 +277,38 @@ pub const Fold = struct {
 /// taken from the high end of its byte first, which is the order the fetch
 /// unit scans a line in.
 pub fn fetch(line: []const u8, column: u32, bits: u32) u32 {
-    if (bits == 8) return if (column < line.len) line[column] else 0;
-    if (bits >= 8) {
-        const stride = bits / 8;
-        const at = column * stride;
-        if (at + stride > line.len) return 0;
-        var value: u32 = 0;
-        var byte: u32 = 0;
-        while (byte < stride) : (byte += 1) {
-            value |= @as(u32, line[at + byte]) << @intCast(byte * 8);
-        }
-        return value;
-    }
-    const per_byte = 8 / bits;
-    const at = column / per_byte;
-    if (at >= line.len) return 0;
-    const slot = per_byte - 1 - column % per_byte;
-    const mask = (@as(u32, 1) << @intCast(bits)) - 1;
-    return line[at] >> @intCast(slot * bits) & mask;
+    return switch (bits) {
+        32 => blk: {
+            const at = column * 4;
+            if (at + 4 > line.len) break :blk 0;
+            break :blk std.mem.readInt(u32, line[at..][0..4], .little);
+        },
+        16 => blk: {
+            const at = column * 2;
+            if (at + 2 > line.len) break :blk 0;
+            break :blk std.mem.readInt(u16, line[at..][0..2], .little);
+        },
+        8 => if (column < line.len) line[column] else 0,
+        4 => blk: {
+            const at = column >> 1;
+            if (at >= line.len) break :blk 0;
+            const shift: u3 = if (column & 1 == 0) 4 else 0;
+            break :blk (line[at] >> shift) & 0x0F;
+        },
+        2 => blk: {
+            const at = column >> 2;
+            if (at >= line.len) break :blk 0;
+            const shift: u3 = @intCast((3 - (column & 3)) * 2);
+            break :blk (line[at] >> shift) & 0x03;
+        },
+        1 => blk: {
+            const at = column >> 3;
+            if (at >= line.len) break :blk 0;
+            const shift: u3 = @intCast(7 - (column & 7));
+            break :blk (line[at] >> shift) & 0x01;
+        },
+        else => 0,
+    };
 }
 
 const scan = @This();

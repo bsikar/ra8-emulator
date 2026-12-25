@@ -117,7 +117,7 @@ pub fn argb4444(raw: u32, palette: *const clut.Palette) u32 {
 /// CLUT8 / CLUT4 / CLUT1: the fetch is an index, the colour is the
 /// palette's. The three differ only in how many bits the fetch took, which
 /// the line reader has already dealt with by the time the index arrives.
-fn indexedColour(raw: u32, palette: *const clut.Palette) u32 {
+pub fn indexedColour(raw: u32, palette: *const clut.Palette) u32 {
     return palette.colour(raw);
 }
 

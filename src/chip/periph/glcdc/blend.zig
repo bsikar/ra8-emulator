@@ -297,14 +297,12 @@ pub fn over(top: u32, bottom: u32) u32 {
     const alpha = top >> 24;
     if (alpha == 0) return bottom;
     if (alpha == 0xFF) return opaqueColour(top);
-    var out: u32 = 0xFF00_0000;
-    for ([_]u5{ 0, 8, 16 }) |shift| {
-        const a = top >> shift & 0xFF;
-        const b = bottom >> shift & 0xFF;
-        const mixed = (a * alpha + b * (255 - alpha) + 127) / 255;
-        out |= @as(u32, @min(mixed, 0xFF)) << shift;
-    }
-    return out;
+    const inv = 255 - alpha;
+    const rb = (top & 0x00FF_00FF) * alpha + (bottom & 0x00FF_00FF) * inv + 0x007F_007F;
+    const rb_out = ((rb + 0x0001_0001 + ((rb >> 8) & 0x00FF_00FF)) >> 8) & 0x00FF_00FF;
+    const g = ((top >> 8) & 0xFF) * alpha + ((bottom >> 8) & 0xFF) * inv + 127;
+    const g_out = (g + 1 + (g >> 8)) >> 8;
+    return 0xFF00_0000 | rb_out | (g_out << 8);
 }
 
 const blend = @This();
@@ -511,4 +509,35 @@ test "placeAll gives every layer the same origin" {
     blend.placeAll(&layers, .{ .left = 160, .top = 23 });
     try std.testing.expectEqual(@as(u32, 160), layers[1].origin.left);
     try std.testing.expectEqual(@as(u32, 23), layers[0].origin.top);
+}
+
+test "SWAR over matches exact reference division across alpha and channel combinations" {
+    const samples = [_]u32{ 0, 1, 2, 17, 63, 127, 128, 191, 253, 254, 255 };
+    var alpha: u32 = 0;
+    while (alpha <= 255) : (alpha += 1) {
+        for (samples) |r_top| {
+            for (samples) |r_bot| {
+                const g_top = 255 - r_top;
+                const g_bot = r_bot ^ 0x55;
+                const b_top = r_bot;
+                const b_bot = 255 - r_top;
+                const top = (alpha << 24) | (r_top << 16) | (g_top << 8) | b_top;
+                const bot = 0xFF00_0000 | (r_bot << 16) | (g_bot << 8) | b_bot;
+                var want: u32 = 0xFF00_0000;
+                if (alpha == 0) {
+                    want = bot;
+                } else if (alpha == 255) {
+                    want = blend.opaqueColour(top);
+                } else {
+                    for ([_]u5{ 0, 8, 16 }) |shift| {
+                        const a = (top >> shift) & 0xFF;
+                        const b = (bot >> shift) & 0xFF;
+                        const mixed = (a * alpha + b * (255 - alpha) + 127) / 255;
+                        want |= @as(u32, @min(mixed, 0xFF)) << shift;
+                    }
+                }
+                try std.testing.expectEqual(want, blend.over(top, bot));
+            }
+        }
+    }
 }
