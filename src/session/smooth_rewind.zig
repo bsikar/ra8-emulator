@@ -110,12 +110,12 @@ pub const SmoothRewindEngine = struct {
         };
         self.decoder.setCursorNs(cur_ns);
         self.decoder.setSpeed(speed);
-        self.status = .playing_backward;
-        // Prime the current frame at the start cursor.
+        // Prime the current frame at the start cursor before transitioning to playing.
         if (try self.decoder.lookupFrame(cur_ns)) |frame| {
             if (self.current_frame) |*f| f.deinit(self.allocator);
             self.current_frame = frame;
         }
+        self.status = .playing_backward;
     }
 
     pub fn setSpeed(self: *SmoothRewindEngine, speed: f64) void {
@@ -182,7 +182,7 @@ pub const SmoothRewindEngine = struct {
         if (self.decoder.mode == .smooth and self.stale(found, cursor, window)) {
             const filled = rewind_segment.decode(self, cursor) catch 0;
             if (filled > 0) {
-                self.decoded_segments += 1;
+                self.decoded_segments +|= 1;
                 if (found) |*old| old.deinit(self.allocator);
                 found = try self.decoder.lookupFrame(cursor);
             }
@@ -260,8 +260,9 @@ pub const SmoothRewindEngine = struct {
     }
 
     fn replayForwardTo(self: *SmoothRewindEngine, target_pos: Position) !void {
+        const was_replaying = self.session.replaying;
         self.session.setReplaying(true);
-        defer self.session.setReplaying(false);
+        defer self.session.setReplaying(was_replaying);
 
         const core = self.session.currentCore();
         while (true) {
@@ -301,4 +302,115 @@ pub fn currentRewindFrame(session: *const api.Session) ?DecodedFrame {
 pub fn setRewindSpeed(session: *api.Session, speed: f64) anyerror!void {
     const engine = session.smooth_rewind orelse return error.NoRewindEngine;
     engine.setSpeed(speed);
+}
+
+const TestRestoreHook = struct {
+    calls: u32 = 0,
+    last_pos: Position = .{ .branch = 0, .r = 0, .phase = .cpu0, .o = 0, .gap = .retired },
+
+    fn asHook(self: *TestRestoreHook) CheckpointRestoreHook {
+        return .{ .context = self, .restoreFn = restoreFn };
+    }
+
+    fn restoreFn(ctx: *anyopaque, target: Position) anyerror!void {
+        const self: *TestRestoreHook = @ptrCast(@alignCast(ctx));
+        self.calls += 1;
+        self.last_pos = target;
+    }
+};
+
+test "session wrapper helpers reject detached sessions and delegate once attached" {
+    const alloc = std.testing.allocator;
+    var sess: api.Session = .{ .live = undefined };
+
+    try std.testing.expectError(error.NoRewindEngine, startSmoothRewind(&sess, 1.0));
+    try std.testing.expectError(error.NoRewindEngine, tickSmoothRewind(&sess, 100));
+    try std.testing.expectError(error.NoRewindEngine, pauseSmoothRewind(&sess));
+    try std.testing.expectError(error.NoRewindEngine, setRewindSpeed(&sess, 2.0));
+    try std.testing.expectEqual(@as(?DecodedFrame, null), currentRewindFrame(&sess));
+
+    var engine = SmoothRewindEngine.init(alloc, &sess);
+    defer engine.deinit();
+    attachSmoothRewind(&sess, &engine);
+
+    try setRewindSpeed(&sess, 4.0);
+    try std.testing.expectEqual(@as(f64, 4.0), engine.decoder.speed);
+    const stopped_tick = try tickSmoothRewind(&sess, 100);
+    try std.testing.expectEqual(Status.ok, stopped_tick.status);
+    try pauseSmoothRewind(&sess);
+    try std.testing.expectEqual(State.paused, engine.status);
+}
+
+test "SmoothRewindEngine start, tick to history_start, stale predicate, and pause without frame" {
+    const alloc = std.testing.allocator;
+    var sess: api.Session = .{ .live = undefined };
+    var engine = SmoothRewindEngine.init(alloc, &sess);
+    defer engine.deinit();
+
+    try std.testing.expect(!engine.isBusy());
+    engine.decoder.setCursorNs(5_000);
+    try engine.start(1.0);
+    try std.testing.expect(engine.isBusy());
+    try std.testing.expectEqual(@as(u64, 5_000), engine.decoder.cursor_ns);
+
+    // Advancing past cursor 0 hits history_start and pauses automatically.
+    const res = try engine.tick(10_000);
+    try std.testing.expectEqual(Status.history_start, res.status);
+    try std.testing.expectEqual(State.paused, engine.status);
+    try std.testing.expect(!engine.isBusy());
+
+    // stale() returns true for null and stale checkpoint pictures, false for fresh frames.
+    try std.testing.expect(engine.stale(null, 1000, 100));
+    const fresh_frame: DecodedFrame = .{
+        .position = .{ .branch = 0, .r = 1, .phase = .cpu0, .o = 0, .gap = .retired },
+        .virtual_ns = 950,
+        .width = 0,
+        .height = 0,
+        .pixels = &.{},
+        .source = .checkpoint_picture,
+    };
+    try std.testing.expect(!engine.stale(fresh_frame, 1000, 100));
+    const old_frame: DecodedFrame = .{
+        .position = fresh_frame.position,
+        .virtual_ns = 500,
+        .width = 0,
+        .height = 0,
+        .pixels = &.{},
+        .source = .checkpoint_picture,
+    };
+    try std.testing.expect(engine.stale(old_frame, 1000, 100));
+
+    engine.setMaxSpeed();
+    try std.testing.expect(engine.decoder.is_max);
+    try std.testing.expect(engine.decoder.mode == .keyframes_only);
+}
+
+test "SmoothRewindEngine pause invokes restore hook and preserves prior session.replaying flag" {
+    const alloc = std.testing.allocator;
+    var sess: api.Session = .{ .live = undefined };
+    sess.live.index = 0;
+    sess.setReplaying(true);
+
+    var engine = SmoothRewindEngine.init(alloc, &sess);
+    defer engine.deinit();
+    var hook: TestRestoreHook = .{};
+    engine.attachRestoreHook(hook.asHook());
+
+    const target: Position = .{ .branch = 1, .r = 7, .phase = .cpu0, .o = 0, .gap = .retired };
+    engine.status = .playing_backward;
+    engine.current_frame = .{
+        .position = target,
+        .virtual_ns = 500,
+        .width = 0,
+        .height = 0,
+        .pixels = &.{},
+        .source = .checkpoint_picture,
+    };
+
+    try engine.pause();
+    try std.testing.expectEqual(State.paused, engine.status);
+    try std.testing.expectEqual(@as(u32, 1), hook.calls);
+    try std.testing.expectEqual(target, hook.last_pos);
+    // Prior session.replaying state must be preserved rather than cleared.
+    try std.testing.expect(sess.replaying);
 }
