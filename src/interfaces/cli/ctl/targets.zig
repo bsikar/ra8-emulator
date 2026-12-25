@@ -96,6 +96,9 @@ pub fn run(client: *Client, output: *std.Io.Writer, command: Command) !void {
         },
         .use => |use| {
             _ = try client.callCode(proto.Ack, wire.Selection, @backingInt(wire.Method.reserve), use.selection);
+            errdefer _ = client.callCode(proto.Ack, struct {}, @backingInt(wire.Method.release), .{}) catch |err| {
+                std.log.warn("ctl targets: release failed: {s}", .{@errorName(err)});
+            };
             for (use.actions[0..use.count]) |action| {
                 const operation = wire.operation(use.selection, action);
                 const reply = try client.callCode(wire.Text, wire.Perform, @backingInt(wire.Method.perform), operation);

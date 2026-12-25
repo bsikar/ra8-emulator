@@ -71,6 +71,7 @@ pub fn handles(request: []const u8) bool {
 
 /// The reply to a run-control or thread request (`handles` says which).
 pub fn answer(target: *Target, request: []const u8, out: []u8) Error![]const u8 {
+    if (request.len == 0) return out[0..0];
     if (std.mem.eql(u8, request, "vCont?")) return copy(out, vcont_actions);
     if (std.mem.startsWith(u8, request, "vCont;")) return vcont(target, request["vCont;".len..], out);
     if (std.mem.eql(u8, request, "qfThreadInfo")) return copy(out, if (!secondAttached(target))
@@ -117,7 +118,7 @@ fn vcont(target: *Target, actions: []const u8, out: []u8) Error![]const u8 {
 fn findReverseTarget(target: *Target, history: anytype, step: bool) ?u32 {
     const total = history.len();
     if (total == 0) return null;
-    var at = target.back + 1;
+    var at = std.math.add(u32, target.back, 1) catch return null;
     if (step) return if (at < total) at else null;
     while (at < total) : (at += 1) {
         const frame = history.frame(at) catch break;
@@ -262,19 +263,29 @@ fn anyThread(text: []const u8) bool {
     return std.mem.eql(u8, text, "0") or std.mem.eql(u8, text, "-1");
 }
 
+fn parseHexThreadId(text: []const u8) ?u32 {
+    if (text.len == 0) return null;
+    for (text) |ch| if (!std.ascii.isHex(ch)) return null;
+    return std.fmt.parseInt(u32, text, 16) catch null;
+}
+
 /// Thread 1 is always there; thread 2 only when the machine has a second core attached.
 fn alive(target: *const Target, text: []const u8) bool {
     if (anyThread(text)) return true;
-    const id = std.fmt.parseInt(u32, text, 16) catch return false;
+    const id = parseHexThreadId(text) orelse return false;
     return id == 1 or (id == 2 and secondAttached(target));
 }
 
 /// Give the session to the core behind thread `text`; false when there is none.
 fn select(target: *Target, text: []const u8) bool {
-    if (!alive(target, text)) return false;
     if (anyThread(text)) return true;
-    const id = std.fmt.parseInt(u8, text, 16) catch return false;
-    target.session.switchTo(@fromBackingInt(@intCast(id - 1))) catch return false;
+    const id = parseHexThreadId(text) orelse return false;
+    const core: session_api.Core = switch (id) {
+        1 => .cpu0,
+        2 => if (secondAttached(target)) .cpu1 else return false,
+        else => return false,
+    };
+    target.session.switchTo(core) catch return false;
     return true;
 }
 
@@ -741,4 +752,22 @@ fn ram() Ram {
 fn expectReply(target: *Target, request: []const u8, want: []const u8) !void {
     var out: [64]u8 = undefined;
     try std.testing.expectEqualStrings(want, try answer(target, request, &out));
+}
+
+test "RSP thread parsing rejects non-hex signs/underscores, empty requests, and reverse overflow" {
+    var memory = ram();
+    var cpu: CpuType = .{ .bus = memory.view() };
+    try cpu.reset(0);
+    var machine = ra8_session.stop_machine.Machine{};
+    const session: ZigSession = .{ .core = .{ .cpu = &cpu }, .machine = &machine, .budget = 100 };
+    var api_session: session_api.Session = .{ .live = session };
+    var target: Target = .{ .session = &api_session, .wall = legacyWall(), .back = std.math.maxInt(u32) };
+    var out: [64]u8 = undefined;
+
+    try std.testing.expectEqualStrings("", try answer(&target, "", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&target, "Hg+1", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&target, "Hg0_1", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&target, "T+1", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&target, "vCont;c:+1", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&target, "bs", &out));
 }

@@ -10,6 +10,9 @@ const sd_image = @import("ra8_components").sd_card.image;
 /// The label a `--sd-new` format gives the card when the spec names none.
 pub const default_label = "RA8";
 
+/// Hard ceiling for `--sd` raw image imports to prevent unbounded OOM reads.
+pub const max_sd_image_bytes: usize = 256 * 1024 * 1024;
+
 /// The format and label a `--sd-new FS[:LABEL]` spec asks for.
 pub fn newSpec(spec: []const u8) !struct { sd_format.Kind, []const u8 } {
     const split = std.mem.indexOfScalar(u8, spec, ':') orelse spec.len;
@@ -55,7 +58,12 @@ pub fn prepare(
     board.sd.trace = trace_sd;
     if (sd_path) |path| {
         if (sd_new != null or sd_size_mb != null) return error.ConflictingCardOptions;
-        const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, std.heap.page_allocator, .unlimited) catch |err| {
+        const bytes = std.Io.Dir.cwd().readFileAlloc(
+            io,
+            path,
+            std.heap.page_allocator,
+            .limited(max_sd_image_bytes),
+        ) catch |err| {
             std.debug.print("cannot read SD image {s}: {s}\n", .{ path, @errorName(err) });
             return err;
         };
@@ -67,7 +75,10 @@ pub fn prepare(
         return;
     }
     if (sd_size_mb) |megabytes| {
-        const blocks = megabytes *| (1024 * 1024 / sd_image.geometry.block_bytes);
+        const blocks = std.math.mul(u32, megabytes, 1024 * 1024 / sd_image.geometry.block_bytes) catch {
+            std.debug.print("--sd-size {d}: not a card size this model can state exactly\n", .{megabytes});
+            return error.BadCardSize;
+        };
         if (!board.sd.img.resize(blocks)) {
             std.debug.print("--sd-size {d}: not a card size this model can state exactly\n", .{megabytes});
             return error.BadCardSize;
@@ -79,4 +90,13 @@ pub fn prepare(
         sd_advice.printRemedy(kind, err);
         return err;
     };
+}
+
+test "prepare rejects overflowing --sd-size instead of silently saturating" {
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+    try std.testing.expectError(
+        error.BadCardSize,
+        prepare(&board, std.testing.io, false, null, std.math.maxInt(u32), null, default_label),
+    );
 }

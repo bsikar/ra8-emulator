@@ -111,11 +111,10 @@ pub fn parseMem(allocator: std.mem.Allocator, args: []const []const u8) !WriteCo
         args[1];
     if (hex.len == 0 or hex.len % 2 != 0) return error.BadHexLength;
     const byte_count = hex.len / 2;
+    if (byte_count > proto.WriteMemory.max_len.bytes) return error.BadHexLength;
     const bytes = try allocator.alloc(u8, byte_count);
     errdefer allocator.free(bytes);
-    for (bytes, 0..) |*b, i| {
-        b.* = std.fmt.parseInt(u8, hex[i * 2 ..][0..2], 16) catch return error.BadHexByte;
-    }
+    _ = std.fmt.hexToBytes(bytes, hex) catch return error.BadHexByte;
     return .{ .write_mem = .{ .addr = addr, .bytes = bytes } };
 }
 
@@ -253,4 +252,18 @@ fn writeJsonString(w: anytype, text: []const u8) !void {
         }
     }
     try w.writeByte('"');
+}
+
+test "parseMem rejects non-hex signs/underscores, odd lengths, and oversized writes without leaks" {
+    const gpa = std.testing.allocator;
+    try std.testing.expectError(error.BadHexByte, parseMem(gpa, &.{ "0x20000000", "+a" }));
+    try std.testing.expectError(error.BadHexByte, parseMem(gpa, &.{ "0x20000000", "a_" }));
+    try std.testing.expectError(error.BadHexLength, parseMem(gpa, &.{ "0x20000000", "abc" }));
+    const too_long = try gpa.alloc(u8, (proto.WriteMemory.max_len.bytes + 1) * 2);
+    defer gpa.free(too_long);
+    @memset(too_long, 'a');
+    try std.testing.expectError(error.BadHexLength, parseMem(gpa, &.{ "0x20000000", too_long }));
+    const ok = try parseMem(gpa, &.{ "0x20000000", "0xdeadBEEF" });
+    defer gpa.free(ok.write_mem.bytes);
+    try std.testing.expectEqualSlices(u8, &.{ 0xde, 0xad, 0xbe, 0xef }, ok.write_mem.bytes);
 }

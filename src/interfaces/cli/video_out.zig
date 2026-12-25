@@ -104,7 +104,8 @@ pub const Writer = struct {
     }
 
     pub fn record(self: *Writer, width: u32, height: u32, pixels: []const u32, when: u64) !void {
-        if (width == 0 or height == 0 or pixels.len != @as(usize, width) * height) return error.BadShape;
+        const expected = std.math.mul(usize, width, height) catch return error.BadShape;
+        if (width == 0 or height == 0 or pixels.len != expected) return error.BadShape;
         if (self.width == 0) {
             try self.start(width, height);
             self.origin = when;
@@ -124,7 +125,10 @@ pub const Writer = struct {
                 self.written += 1;
             }
             if (same(pending, pixels)) return;
+            const next = try self.allocator.dupe(u32, pixels);
             self.allocator.free(pending);
+            self.pending = next;
+            return;
         }
         self.pending = try self.allocator.dupe(u32, pixels);
     }
@@ -173,6 +177,7 @@ pub const Writer = struct {
                 child.stdin.?.close(self.io);
                 child.stdin = null;
                 const term = try child.wait(self.io);
+                self.finished = true;
                 if (term != .exited or term.exited != 0) return error.FfmpegFailed;
             },
         }
@@ -267,4 +272,24 @@ test "MP4 decodes virtual-time frames with the expected duration and quality" {
         total_error += 255 - pixel;
     }
     try std.testing.expect(total_error < 10 * frame_bytes * 3);
+}
+
+test "record avoids double-free on OOM when replacing pending frame and checks pixel multiplication" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try outputPath(&tmp, std.testing.allocator, "oom.y4m");
+    defer std.testing.allocator.free(path);
+
+    var fail = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var writer = try Writer.init(fail.allocator(), std.testing.io, path);
+    defer writer.deinit();
+
+    const frame_a = [_]u32{ 0xFF00_0000, 0xFFFF_FFFF };
+    const frame_b = [_]u32{ 0xFFFF_FFFF, 0xFF00_0000 };
+    try std.testing.expectError(error.BadShape, writer.record(0x1_0000, 0x1_0000, &frame_a, 0));
+    try writer.record(2, 1, &frame_a, 0);
+
+    // Force the next allocation (dupe of frame_b) to fail; deinit must not double-free frame_a.
+    fail.fail_index = fail.alloc_index;
+    try std.testing.expectError(error.OutOfMemory, writer.record(2, 1, &frame_b, 200_000_000));
 }

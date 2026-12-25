@@ -172,8 +172,10 @@ fn parseFolded(args: []const []const u8) !Folded {
 
 /// A duration in events timeout syntax, converted to virtual nanoseconds.
 fn parseAdvance(word: []const u8) !u64 {
-    const ms: u64 = @intCast(try events.parseDuration(word));
-    return ms * std.time.ns_per_ms;
+    const raw = try events.parseDuration(word);
+    if (raw <= 0) return error.BadDuration;
+    const ms: u64 = @intCast(raw);
+    return std.math.mul(u64, ms, std.time.ns_per_ms) catch return error.BadDuration;
 }
 
 fn parseBudget(args: []const []const u8) !u64 {
@@ -223,6 +225,7 @@ fn parseRegs(allocator: std.mem.Allocator, names: []const []const u8) ![]const p
     if (names.len == 0) return &default_regs;
     if (names.len > max_regs) return error.TooManyRegisters;
     const regs = try allocator.alloc(proto.Register, names.len);
+    errdefer allocator.free(regs);
     for (names, regs) |name, *reg| {
         reg.* = std.meta.stringToEnum(
             proto.Register,
@@ -235,4 +238,13 @@ fn parseRegs(allocator: std.mem.Allocator, names: []const []const u8) ![]const p
 fn seek(allocator: std.mem.Allocator, prefix: []const u8, args: []const []const u8) !Command {
     if (args.len != 1) return error.BadArguments;
     return .{ .seek = try std.fmt.allocPrint(allocator, "{s} {s}", .{ prefix, args[0] }) };
+}
+
+test "parseRegs frees allocated slice on unknown register and parseAdvance validates bounds" {
+    try std.testing.expectError(
+        error.UnknownRegister,
+        command(std.testing.allocator, "regs", &.{ "r0", "not_a_reg" }),
+    );
+    const adv = try command(std.testing.allocator, "advance", &.{"25ms"});
+    try std.testing.expectEqual(@as(u64, 25 * std.time.ns_per_ms), adv.advance);
 }

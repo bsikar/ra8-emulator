@@ -26,6 +26,7 @@ const cli = @import("cli.zig");
 const cpu_choice = @import("ra8_chip").core.cpu.choice;
 const machine_mod = @import("ra8_chip").core.machine;
 const script = @import("ra8_session").script;
+const session_mod = @import("ra8_session").session;
 const zig_debug_front = @import("zig/debug_front.zig");
 
 pub const usage =
@@ -199,19 +200,38 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8, r
 pub fn converse(io: std.Io, target: anytype, out: anytype) !void {
     var buffer: [limits.max_line]u8 = undefined;
     var stdin = std.Io.File.stdin().readerStreaming(io, &buffer);
-    const input = &stdin.interface;
+    return converseFrom(&stdin.interface, target, out);
+}
+
+/// Reader-injected interactive loop supporting Windows CRLF and overlong-line EOF.
+pub fn converseFrom(input: *std.Io.Reader, target: anytype, out: anytype) !void {
     while (true) {
         try out.print("{s}", .{script.prompt});
-        const line = input.takeDelimiter('\n') catch |err| switch (err) {
-            error.StreamTooLong => {
-                _ = try input.discardDelimiterInclusive('\n');
-                try out.print("error: LineTooLong\n", .{});
-                continue;
-            },
+        const raw = readNextLine(input, out) catch |err| switch (err) {
+            error.LineTooLongContinue => continue,
+            error.LineTooLongEof => return,
             else => return err,
         } orelse return out.print("\n", .{});
+        const line = std.mem.trimEnd(u8, raw, "\r");
         if (try script.one(target, line, out, false) == .quit) return;
     }
+}
+
+fn readNextLine(input: *std.Io.Reader, out: anytype) !?[]u8 {
+    return input.takeDelimiter('\n') catch |err| {
+        if (err != error.StreamTooLong) return err;
+        const eof = try discardToNewline(input);
+        try out.print("error: LineTooLong\n", .{});
+        return if (eof) error.LineTooLongEof else error.LineTooLongContinue;
+    };
+}
+
+fn discardToNewline(input: *std.Io.Reader) !bool {
+    _ = input.discardDelimiterInclusive('\n') catch |err| {
+        if (err == error.EndOfStream) return true;
+        return err;
+    };
+    return false;
 }
 
 test "an ordinary run is left to the ordinary parser" {
@@ -289,4 +309,52 @@ test "the debugger picks a machine from the catalog it is handed" {
 test "a program named like a flag is not taken as one" {
     const request = try wanted(&.{ "--part", "fw.elf", "--debug" }).?;
     try std.testing.expectEqualStrings("fw.elf", request.image);
+}
+
+test "converseFrom handles Windows CRLF lines and overlong lines terminated at EOF" {
+    const Dummy = struct {
+        pub fn apply(_: *@This(), command: anytype, _: anytype) !session_mod.Outcome {
+            return if (command == .quit) .quit else .more;
+        }
+    };
+    const ChunkReader = struct {
+        data: []const u8,
+        pos: usize = 0,
+        reader: std.Io.Reader,
+
+        fn init(data: []const u8, buf: []u8) @This() {
+            return .{
+                .data = data,
+                .reader = .{
+                    .vtable = &.{ .stream = stream },
+                    .buffer = buf,
+                    .seek = 0,
+                    .end = 0,
+                },
+            };
+        }
+
+        fn stream(r: *std.Io.Reader, w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+            const self: *@This() = @fieldParentPtr("reader", r);
+            if (self.pos >= self.data.len) return error.EndOfStream;
+            const take = limit.minInt(self.data.len - self.pos);
+            const n = try w.write(self.data[self.pos..][0..take]);
+            self.pos += n;
+            return n;
+        }
+    };
+
+    var dummy: Dummy = .{};
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+
+    var crlf_reader = std.Io.Reader.fixed("quit\r\n");
+    try converseFrom(&crlf_reader, &dummy, &out.writer);
+    try std.testing.expectEqualStrings(script.prompt, out.written());
+
+    out.clearRetainingCapacity();
+    var scratch: [16]u8 = undefined;
+    var chunk = ChunkReader.init("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", &scratch);
+    try converseFrom(&chunk.reader, &dummy, &out.writer);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "error: LineTooLong\n") != null);
 }

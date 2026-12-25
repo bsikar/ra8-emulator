@@ -26,6 +26,7 @@ const Request = struct {
 /// The reply to a `Z` or `z` request. A type this stub does not know gets
 /// the empty reply so gdb falls back.
 pub fn answer(machine: *stop_machine.Machine, request: []const u8, out: []u8) Error![]const u8 {
+    if (request.len < 2 or (request[0] != 'Z' and request[0] != 'z')) return copy(out, request_error);
     const parsed = parse(request) orelse return copy(out, request_error);
     const set = request[0] == 'Z';
     return switch (parsed.kind) {
@@ -43,11 +44,18 @@ fn parse(request: []const u8) ?Request {
     const length = fields.next() orelse return null;
     if (kind.len != 1) return null;
     const end = std.mem.indexOfScalar(u8, length, ';') orelse length.len;
+    if (end == length.len and fields.next() != null) return null;
     return .{
         .kind = kind[0],
-        .address = std.fmt.parseInt(u32, address, 16) catch return null,
-        .length = std.fmt.parseInt(u32, length[0..end], 16) catch return null,
+        .address = parseStrictHex(address) orelse return null,
+        .length = parseStrictHex(length[0..end]) orelse return null,
     };
+}
+
+fn parseStrictHex(text: []const u8) ?u32 {
+    if (text.len == 0) return null;
+    for (text) |ch| if (!std.ascii.isHex(ch)) return null;
+    return std.fmt.parseInt(u32, text, 16) catch null;
 }
 
 /// gdb re-inserts its breaks on every resume, so a second set on the same
@@ -166,4 +174,16 @@ test "unknown types, bad requests and empty watches" {
     try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,22000000", &out));
     try std.testing.expectEqualStrings("E00", try answer(&machine, "Z2,22000000,0", &out));
     try std.testing.expectEqualStrings("OK", try answer(&machine, "Z0,22000000,2;X1,0", &out));
+}
+
+test "Z/z rejects non-Z prefix, non-hex signs/underscores, and trailing comma garbage" {
+    var machine = ra8_session.stop_machine.Machine{};
+    var out: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "X0,1000,2", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,+1000,2", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,1_000,2", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,1000,+2", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,1000,2,extra", &out));
+    try std.testing.expectEqualStrings("OK", try answer(&machine, "Z0,1000,2;X4,deadbeef", &out));
+    try std.testing.expect(machine.breaks.find(0x1000) != null);
 }
