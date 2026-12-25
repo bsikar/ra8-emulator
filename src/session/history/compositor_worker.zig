@@ -6,6 +6,8 @@
 const std = @import("std");
 
 const glcdc_mod = @import("ra8_chip").periph.glcdc;
+const pdctr = @import("ra8_chip").periph.pdctr;
+const prcr = @import("ra8_chip").periph.prcr;
 
 const frame_crop = @import("frame_crop.zig");
 const frame_queue = @import("frame_queue.zig");
@@ -171,16 +173,17 @@ pub const CompositorWorker = struct {
         var reader = PlaneReader{};
         if (task.layer_bytes) |bytes| {
             var offset: usize = 0;
-            for (source.planes[0..source.count]) |plane| {
-                const len = @as(usize, plane.shape.height) * plane.shape.stride;
-                if (offset + len <= bytes.len) {
-                    reader.planes[reader.count] = .{
-                        .base = plane.shape.base,
-                        .len = len,
-                        .data = bytes[offset .. offset + len],
-                    };
-                    reader.count += 1;
-                }
+            const plane_count = @min(source.count, @min(source.planes.len, reader.planes.len));
+            source.count = plane_count;
+            for (source.planes[0..plane_count]) |plane| {
+                const len = std.math.mul(usize, @as(usize, plane.shape.height), plane.shape.stride) catch break;
+                if (len > bytes.len - offset) break;
+                reader.planes[reader.count] = .{
+                    .base = plane.shape.base,
+                    .len = len,
+                    .data = bytes[offset .. offset + len],
+                };
+                reader.count += 1;
                 offset += len;
             }
             source.memory = Guest{
@@ -219,6 +222,14 @@ pub const CompositorWorker = struct {
         self.keyframe_height = task.height;
 
         const compressed = try frame_crop.compress(self.allocator, self.scratch_gray.items);
+        const uncompressed_u32 = std.math.cast(u32, pixel_count) orelse {
+            self.allocator.free(compressed);
+            return error.FrameTooLarge;
+        };
+        const compressed_u32 = std.math.cast(u32, compressed.len) orelse {
+            self.allocator.free(compressed);
+            return error.FrameTooLarge;
+        };
         var record = FrameRecord{
             .header = .{
                 .magic = frame_types.magic,
@@ -226,11 +237,11 @@ pub const CompositorWorker = struct {
                 .kind = .keyframe,
                 .position = task.position,
                 .virtual_ns = task.virtual_ns,
-                .width = @intCast(task.width),
-                .height = @intCast(task.height),
-                .rect = .{ .x = 0, .y = 0, .width = @intCast(task.width), .height = @intCast(task.height) },
-                .uncompressed_len = @intCast(pixel_count),
-                .compressed_len = @intCast(compressed.len),
+                .width = task.width,
+                .height = task.height,
+                .rect = .{ .x = 0, .y = 0, .width = task.width, .height = task.height },
+                .uncompressed_len = uncompressed_u32,
+                .compressed_len = compressed_u32,
                 .crc32c = frame_types.FrameHeader.computeCrc(compressed),
             },
             .payload = compressed,
@@ -253,6 +264,10 @@ pub const CompositorWorker = struct {
             compressed = try frame_crop.compress(self.allocator, crop_buf);
         }
 
+        const compressed_u32 = std.math.cast(u32, compressed.len) orelse {
+            if (compressed.len > 0) self.allocator.free(compressed);
+            return error.FrameTooLarge;
+        };
         var record = FrameRecord{
             .header = .{
                 .magic = frame_types.magic,
@@ -260,11 +275,11 @@ pub const CompositorWorker = struct {
                 .kind = .delta,
                 .position = task.position,
                 .virtual_ns = task.virtual_ns,
-                .width = @intCast(task.width),
-                .height = @intCast(task.height),
+                .width = task.width,
+                .height = task.height,
                 .rect = rect,
                 .uncompressed_len = @as(u32, rect.width) * rect.height,
-                .compressed_len = @intCast(compressed.len),
+                .compressed_len = compressed_u32,
                 .crc32c = if (compressed.len > 0) frame_types.FrameHeader.computeCrc(compressed) else 0,
             },
             .payload = compressed,
@@ -274,3 +289,168 @@ pub const CompositorWorker = struct {
         if (self.sink) |s| try s.writeFrame(&record);
     }
 };
+
+const TestSink = struct {
+    kinds: [8]frame_types.FrameKind = undefined,
+    rects: [8]Rect = undefined,
+    payload_lens: [8]usize = undefined,
+    crcs: [8]u32 = undefined,
+    count: usize = 0,
+
+    fn asSink(self: *TestSink) FrameSink {
+        return .{ .ctx = self, .writeFrameFn = writeFn };
+    }
+
+    fn writeFn(ctx: *anyopaque, record: *const FrameRecord) anyerror!void {
+        const self: *TestSink = @ptrCast(@alignCast(ctx));
+        if (self.count < self.kinds.len) {
+            self.kinds[self.count] = record.header.kind;
+            self.rects[self.count] = record.header.rect;
+            self.payload_lens[self.count] = record.payload.len;
+            self.crcs[self.count] = record.header.crc32c;
+            self.count += 1;
+        }
+    }
+};
+
+fn testBackdropGlcdc(domain: *const pdctr.Pdctr) glcdc_mod.Glcdc {
+    var g = glcdc_mod.Glcdc.init(domain);
+    g.registers[glcdc_mod.off.bg_en / 4] = glcdc_mod.field.bg_en;
+    g.system.panel_clk = glcdc_mod.sys.clock.enable;
+    return g;
+}
+
+test "PlaneReader serves in-bounds plane slices and rejects cross-boundary or unmapped reads" {
+    const p0 = [_]u8{ 0x10, 0x20, 0x30, 0x40 };
+    const p1 = [_]u8{ 0xAA, 0xBB };
+    var reader: PlaneReader = .{
+        .planes = .{
+            .{ .base = 0x2000_0000, .len = p0.len, .data = &p0 },
+            .{ .base = 0x2000_1000, .len = p1.len, .data = &p1 },
+        },
+        .count = 2,
+    };
+    var out: [2]u8 = undefined;
+    try PlaneReader.read(&reader, 0x2000_0001, &out);
+    try std.testing.expectEqualSlices(u8, &.{ 0x20, 0x30 }, &out);
+    try PlaneReader.read(&reader, 0x2000_1000, &out);
+    try std.testing.expectEqualSlices(u8, &.{ 0xAA, 0xBB }, &out);
+    try std.testing.expectError(error.Unmapped, PlaneReader.read(&reader, 0x2000_0003, &out));
+    try std.testing.expectError(error.Unmapped, PlaneReader.read(&reader, 0x3000_0000, &out));
+}
+
+test "CompositorWorker skips stale epochs, handles zero dims, and emits regenerate markers" {
+    const alloc = std.testing.allocator;
+    var queue = Queue.init(std.testing.io, alloc, 128 * 1024);
+    defer queue.deinit();
+    var sink: TestSink = .{};
+    var worker = CompositorWorker.init(alloc, &queue, sink.asSink());
+    defer worker.deinit();
+    worker.current_epoch = 5;
+
+    try std.testing.expect(!(try worker.step()));
+    try std.testing.expectEqual(@as(usize, 0), try worker.drain());
+
+    const pos: frame_types.Position = .{ .branch = 1, .r = 1, .phase = .cpu0, .o = 0, .gap = .retired };
+    // Stale epoch is ignored.
+    try queue.push(.{
+        .kind = .regenerate_by_replay,
+        .position = pos,
+        .virtual_ns = 10,
+        .width = 4,
+        .height = 4,
+        .epoch = 4,
+    });
+    // Zero-dimension render task is a no-op.
+    try queue.push(.{
+        .kind = .keyframe,
+        .position = pos,
+        .virtual_ns = 20,
+        .width = 0,
+        .height = 4,
+        .epoch = 5,
+    });
+    // Current-epoch regenerate emits an empty-payload marker.
+    try queue.push(.{
+        .kind = .regenerate_by_replay,
+        .position = pos,
+        .virtual_ns = 30,
+        .width = 8,
+        .height = 6,
+        .epoch = 5,
+    });
+
+    try std.testing.expectEqual(@as(usize, 3), try worker.drain());
+    try std.testing.expectEqual(@as(usize, 1), sink.count);
+    try std.testing.expectEqual(frame_types.FrameKind.regenerate_by_replay, sink.kinds[0]);
+    try std.testing.expectEqual(@as(usize, 0), sink.payload_lens[0]);
+    try std.testing.expectEqual(@as(u32, 0), sink.crcs[0]);
+    try std.testing.expectEqual(@as(u16, 8), sink.rects[0].width);
+    try std.testing.expectEqual(@as(u16, 6), sink.rects[0].height);
+}
+
+test "CompositorWorker emits keyframe, empty delta, dirty delta, and clamps malformed plane counts" {
+    const alloc = std.testing.allocator;
+    var queue = Queue.init(std.testing.io, alloc, 256 * 1024);
+    defer queue.deinit();
+    var sink: TestSink = .{};
+    var worker = CompositorWorker.init(alloc, &queue, sink.asSink());
+    defer worker.deinit();
+
+    var guard: prcr.Prcr = .{};
+    var domain = pdctr.Pdctr.init(&guard, .graphics);
+    domain.held = 0;
+
+    const pos: frame_types.Position = .{ .branch = 1, .r = 2, .phase = .cpu0, .o = 0, .gap = .retired };
+    const glcdc = testBackdropGlcdc(&domain);
+    const src_a: glcdc_mod.mix.Source = .{
+        .memory = .{ .store = &worker.dummy_store },
+        .width = 4,
+        .height = 4,
+        .background = 0x0010_2030,
+        .count = 0,
+    };
+    const src_b: glcdc_mod.mix.Source = .{
+        .memory = .{ .store = &worker.dummy_store },
+        .width = 4,
+        .height = 4,
+        .background = 0x00F0_F0F0,
+        .count = 0,
+    };
+
+    try queue.push(.{ .kind = .keyframe, .position = pos, .virtual_ns = 1, .width = 4, .height = 4, .glcdc = glcdc, .source = src_a, .powered = true });
+    try queue.push(.{ .kind = .delta, .position = pos, .virtual_ns = 2, .width = 4, .height = 4, .glcdc = glcdc, .source = src_a, .powered = true });
+    try queue.push(.{ .kind = .delta, .position = pos, .virtual_ns = 3, .width = 4, .height = 4, .glcdc = glcdc, .source = src_b, .powered = true });
+
+    // Oversized source.count with truncated layer_bytes must not panic OOB.
+    var bad_src = src_a;
+    bad_src.count = 99;
+    bad_src.planes[0].shape.base = 0x2000_0000;
+    bad_src.planes[0].shape.height = 4;
+    bad_src.planes[0].shape.stride = 16;
+    bad_src.planes[1] = bad_src.planes[0];
+    const tiny_buf = try alloc.alloc(u8, 4);
+    try queue.push(.{
+        .kind = .delta,
+        .position = pos,
+        .virtual_ns = 4,
+        .width = 4,
+        .height = 4,
+        .glcdc = glcdc,
+        .source = bad_src,
+        .powered = false,
+        .layer_bytes = tiny_buf,
+    });
+
+    try std.testing.expectEqual(@as(usize, 4), try worker.drain());
+    try std.testing.expectEqual(@as(usize, 3), sink.count);
+    try std.testing.expectEqual(frame_types.FrameKind.keyframe, sink.kinds[0]);
+    try std.testing.expect(sink.payload_lens[0] > 0);
+    try std.testing.expectEqual(frame_types.FrameKind.delta, sink.kinds[1]);
+    try std.testing.expectEqual(@as(u16, 0), sink.rects[1].width);
+    try std.testing.expectEqual(@as(usize, 0), sink.payload_lens[1]);
+    try std.testing.expectEqual(frame_types.FrameKind.delta, sink.kinds[2]);
+    try std.testing.expectEqual(@as(u16, 4), sink.rects[2].width);
+    try std.testing.expect(sink.payload_lens[2] > 0);
+    try std.testing.expect(sink.crcs[2] != 0);
+}
