@@ -279,14 +279,16 @@ pub const Fold = struct {
 pub fn fetch(line: []const u8, column: u32, bits: u32) u32 {
     return switch (bits) {
         32 => blk: {
-            const at = column * 4;
+            const at: u64 = @as(u64, column) * 4;
             if (at + 4 > line.len) break :blk 0;
-            break :blk std.mem.readInt(u32, line[at..][0..4], .little);
+            const start: usize = @intCast(at);
+            break :blk std.mem.readInt(u32, line[start..][0..4], .little);
         },
         16 => blk: {
-            const at = column * 2;
+            const at: u64 = @as(u64, column) * 2;
             if (at + 2 > line.len) break :blk 0;
-            break :blk std.mem.readInt(u16, line[at..][0..2], .little);
+            const start: usize = @intCast(at);
+            break :blk std.mem.readInt(u16, line[start..][0..2], .little);
         },
         8 => if (column < line.len) line[column] else 0,
         4 => blk: {
@@ -558,4 +560,52 @@ test "pixels accumulate across scans and the last picture is kept" {
     try std.testing.expectEqual(@as(u32, 12), scanner.pixels);
     try std.testing.expectEqual(@as(u32, 8), scanner.last.?.pixels);
     try std.testing.expect(scanner.last_refusal == null);
+}
+
+test "fetch handles huge column indices without u32 multiply overflow" {
+    const line = [_]u8{ 0x11, 0x22, 0x33, 0x44 };
+    try std.testing.expectEqual(@as(u32, 0), scan.fetch(&line, 0x4000_0000, 32));
+    try std.testing.expectEqual(@as(u32, 0), scan.fetch(&line, 0x8000_0000, 16));
+    try std.testing.expectEqual(@as(u32, 0), scan.fetch(&line, 0xFFFF_FFFF, 32));
+}
+
+test "scanFrame falls back to per-row reads when stride padding crosses an unmapped gap" {
+    const GapMem = struct {
+        row0: [8]u8 = .{ 0x11, 0x22, 0x33, 0xFF, 0x44, 0x55, 0x66, 0xFF },
+        row1: [8]u8 = .{ 0x77, 0x88, 0x99, 0xFF, 0xAA, 0xBB, 0xCC, 0xFF },
+        batch_refusals: u32 = 0,
+
+        pub fn read(self: *@This(), address: u32, into: []u8) error{Refused}!void {
+            if (address == 0 and into.len == 8) {
+                @memcpy(into, &self.row0);
+                return;
+            }
+            if (address == 16 and into.len == 8) {
+                @memcpy(into, &self.row1);
+                return;
+            }
+            self.batch_refusals += 1;
+            return error.Refused;
+        }
+    };
+    var mem = GapMem{};
+    const pal = test_clut.Palette{};
+    const shape = scan.Shape{
+        .base = 0,
+        .width = 2,
+        .height = 2,
+        .stride = 16,
+        .bits = 32,
+        .decode = test_pixel.Format.argb8888.decoder(),
+        .indexed = false,
+        .window_end = 64,
+    };
+    var fast_fold = scan.Fold{};
+    try std.testing.expectEqual(@as(?scan.Refusal, null), scan_fast.scanFrame(&mem, shape, &pal, &fast_fold));
+    try std.testing.expect(mem.batch_refusals > 0);
+
+    var ref_fold = scan.Fold{};
+    ref_fold.row(&mem.row0, shape, &pal);
+    ref_fold.row(&mem.row1, shape, &pal);
+    try std.testing.expectEqual(ref_fold.picture(), fast_fold.picture());
 }
