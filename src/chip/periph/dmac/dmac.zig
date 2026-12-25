@@ -26,6 +26,7 @@ const std = @import("std");
 const Bounded = @import("../../core/bounded.zig").Bounded;
 
 const dma_bank = @import("../dma_bank.zig");
+const dma_copy = @import("../dma_copy.zig");
 const Guest = @import("../../core/cpu/memory/guest/guest.zig").Guest;
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
@@ -283,6 +284,9 @@ pub const Dmac = struct {
     fn copy(self: *Dmac, channel: *Channel, shape: xfer.Plan, units: u32) u32 {
         const memory = self.memory.?;
         const width = shape.unit();
+        if (shape.source == .increment and shape.destination == .increment and units > 1) {
+            return dma_copy.copyIncrementing(memory, &channel.dmsar, &channel.dmdar, width, units);
+        }
         const source_step = shape.step(shape.source);
         const dest_step = shape.step(shape.destination);
         var cell: [4]u8 = undefined;
@@ -809,4 +813,27 @@ fn byteAt(core: store_memory.Guest, address: u32) !u8 {
     var cell: [1]u8 = undefined;
     try core.read(address, &cell);
     return cell[0];
+}
+
+test "chunked copy preserves forward-overlap pattern repeat" {
+    const core = try store_memory.open();
+    defer store_memory.close(core);
+    var bank = dma_bank.Bank.init();
+    bank.dmast = 1;
+    var unit = Dmac.init(&bank);
+    unit.memory = core;
+    const base = memmap.sram_base + 0x2000;
+    try core.write(base, &[_]u8{ 0xAA, 0xBB, 0xCC, 0xDD });
+    const ch = channelAddress(0);
+    unit.write(ch + off.dmsar, 4, base);
+    unit.write(ch + off.dmdar, 4, base + 1);
+    unit.write(ch + off.dmcra, 4, (8 << 16) | 8);
+    unit.write(ch + off.dmcrb, 2, 1);
+    unit.write(ch + off.dmtmd, 2, 2 << 14);
+    unit.write(ch + off.dmamd, 2, (2 << 14) | (2 << 6));
+    unit.write(ch + off.dmcnt, 1, 1);
+    unit.write(ch + off.dmreq, 1, 1);
+    var out: [9]u8 = undefined;
+    try core.read(base, &out);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA }, &out);
 }

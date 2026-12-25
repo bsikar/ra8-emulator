@@ -73,31 +73,65 @@ const poly_32c_refl: u32 = 0x82F6_3B78;
 const poly_8_fwd: u32 = 0x0000_0007;
 const poly_ccitt_fwd: u32 = 0x0000_1021;
 
-/// Fold one byte into a reflected CRC of any width.
-fn stepReflected(crc: u32, byte: u8, poly: u32) u32 {
-    var value = crc ^ byte;
-    var i: u32 = 0;
-    while (i < 8) : (i += 1) {
-        value = if (value & 1 != 0) (value >> 1) ^ poly else value >> 1;
+fn buildReflectedTable(comptime poly: u32) [256]u32 {
+    @setEvalBranchQuota(8192);
+    var table: [256]u32 = undefined;
+    for (&table, 0..) |*slot, idx| {
+        var value: u32 = @intCast(idx);
+        for (0..8) |_| {
+            value = if (value & 1 != 0) (value >> 1) ^ poly else value >> 1;
+        }
+        slot.* = value;
     }
-    return value;
+    return table;
 }
 
-/// Fold one byte into an MSB-first CRC of `width` bits.
-fn stepForward(crc: u32, byte: u8, poly: u32, width: u5) u32 {
+fn buildForwardTable(comptime poly: u32, comptime width: u5) [256]u32 {
+    @setEvalBranchQuota(8192);
     const top: u32 = @as(u32, 1) << (width - 1);
-    const keep: u32 = if (width >= 32) 0xFFFF_FFFF else (@as(u32, 1) << width) - 1;
-    var value = crc ^ (@as(u32, byte) << (width - 8));
-    var i: u32 = 0;
-    while (i < 8) : (i += 1) {
-        const carry = value & top != 0;
-        value = (value << 1) & keep;
-        if (carry) value ^= poly;
+    const keep: u32 = (@as(u32, 1) << width) - 1;
+    var table: [256]u32 = undefined;
+    for (&table, 0..) |*slot, idx| {
+        var value: u32 = @as(u32, @intCast(idx)) << (width - 8);
+        for (0..8) |_| {
+            const carry = value & top != 0;
+            value = (value << 1) & keep;
+            if (carry) value ^= poly;
+        }
+        slot.* = value & keep;
     }
-    return value & keep;
+    return table;
+}
+
+const table_crc8 = buildForwardTable(poly_8_fwd, 8);
+const table_crc16 = buildReflectedTable(poly_16_refl);
+const table_ccitt = buildForwardTable(poly_ccitt_fwd, 16);
+const table_crc32 = buildReflectedTable(poly_32_refl);
+const table_crc32c = buildReflectedTable(poly_32c_refl);
+
+inline fn foldByte(mode: Gps, dor: u32, byte: u8) u32 {
+    return switch (mode) {
+        .crc8 => table_crc8[(dor ^ byte) & 0xFF],
+        .crc16 => table_crc16[(dor ^ byte) & 0xFF] ^ (dor >> 8),
+        .ccitt => (table_ccitt[((dor >> 8) ^ byte) & 0xFF] ^ (dor << 8)) & 0xFFFF,
+        .crc32 => table_crc32[(dor ^ byte) & 0xFF] ^ (dor >> 8),
+        .crc32c => table_crc32c[(dor ^ byte) & 0xFF] ^ (dor >> 8),
+        else => dor,
+    };
 }
 
 /// The CRC unit: three registers and a byte counter, which is all of it.
+fn foldWordReflected(table: *const [256]u32, init_dor: u32, width: u3, value: u32) u32 {
+    var dor = init_dor;
+    var v = value;
+    var i: u3 = 0;
+    while (i < width) : (i += 1) {
+        dor = table[(dor ^ (v & 0xFF)) & 0xFF] ^ (dor >> 8);
+        v >>= 8;
+    }
+    return dor;
+}
+
 pub const Crc = struct {
     cr0: u8 = 0,
     cr1: u8 = 0,
@@ -124,14 +158,7 @@ pub const Crc = struct {
     /// GPS=0 selects nothing, and the hardware calculates nothing; the byte is
     /// still counted, because the firmware still fed it.
     pub fn feed(self: *Crc, byte: u8) void {
-        self.dor = switch (self.gps()) {
-            .crc8 => stepForward(self.dor, byte, poly_8_fwd, 8),
-            .crc16 => stepReflected(self.dor, byte, poly_16_refl),
-            .ccitt => stepForward(self.dor, byte, poly_ccitt_fwd, 16),
-            .crc32 => stepReflected(self.dor, byte, poly_32_refl),
-            .crc32c => stepReflected(self.dor, byte, poly_32c_refl),
-            else => self.dor,
-        };
+        self.dor = foldByte(self.gps(), self.dor, byte);
         self.bytes +%= 1;
     }
 
@@ -141,6 +168,24 @@ pub const Crc = struct {
     /// nobody asked for again. The settings bits land whether or not the
     /// clear came with them, which is what makes `GPS | DORCLR` in one store
     /// select a polynomial and zero the remainder together.
+    fn feedWord(self: *Crc, width: u3, value: u32) void {
+        const mode = self.gps();
+        var dor = self.dor;
+        switch (mode) {
+            .crc32 => dor = foldWordReflected(&table_crc32, dor, width, value),
+            .crc32c => dor = foldWordReflected(&table_crc32c, dor, width, value),
+            .crc16 => dor = foldWordReflected(&table_crc16, dor, width, value),
+            else => {
+                var i: u3 = 0;
+                while (i < width) : (i += 1) {
+                    dor = foldByte(mode, dor, @truncate(value >> (@as(u5, i) * 8)));
+                }
+            },
+        }
+        self.dor = dor;
+        self.bytes +%= width;
+    }
+
     pub fn control(self: *Crc, value: u8) void {
         self.cr0 = value & ~dorclr;
         if (value & dorclr == 0) return;
@@ -176,11 +221,7 @@ pub const Crc = struct {
             return;
         }
         if (offset == off_dir) {
-            var i: u3 = 0;
-            while (i < width) : (i += 1) {
-                const shift: u5 = @as(u5, i) * 8;
-                self.feed(@truncate(value >> shift));
-            }
+            self.feedWord(width, value);
             return;
         }
         if (offset >= off_dor and offset < off_dor + 4) {
