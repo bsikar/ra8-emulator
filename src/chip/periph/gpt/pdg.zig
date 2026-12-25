@@ -82,6 +82,7 @@ pub const Pdg = struct {
 
     /// Whether channel `n` has its delay applied rather than bypassed.
     pub fn applied(self: *const Pdg, n: usize) bool {
+        if (n >= channels) return false;
         return self.gtdlycr2 & (@as(u16, 1) << @intCast(n)) != 0;
     }
 
@@ -90,6 +91,7 @@ pub const Pdg = struct {
     }
 
     pub fn read(self: *const Pdg, address: u32, width: u3) u32 {
+        if (address < base or address - base >= span) return 0;
         const at = address - base;
         const word = at & ~@as(u32, 3);
         const value = (@as(u32, self.half(word + 2)) << 16) | self.half(word);
@@ -97,8 +99,19 @@ pub const Pdg = struct {
     }
 
     pub fn write(self: *Pdg, address: u32, width: u3, value: u32) void {
+        if (address < base or address - base >= span or width == 0) return;
         const at = address - base;
         self.writes +%= 1;
+        if (width == 1) {
+            const aligned = at & ~@as(u32, 1);
+            const cur = self.half(aligned);
+            const merged: u16 = if (at & 1 == 0)
+                (cur & 0xFF00) | @as(u16, @truncate(value & 0xFF))
+            else
+                (cur & 0x00FF) | (@as(u16, @truncate(value & 0xFF)) << 8);
+            self.store(aligned, merged);
+            return;
+        }
         var lane: u32 = 0;
         while (lane < width) : (lane += 2) {
             const shift: u5 = @intCast(lane * 8);
@@ -232,4 +245,21 @@ test "the block puts the PDG on the bus" {
     try bus.add(unit.block());
     bus.write(0x4032_4018, 2, 0x40);
     try std.testing.expectEqual(@as(u16, 0x40), unit.code(.rise, 0, .a));
+}
+
+test "PDG handles out-of-range addresses, high channel indices, and 8-bit narrow writes" {
+    var unit = pdg.Pdg.init();
+    try std.testing.expectEqual(@as(u32, 0), unit.read(pdg.base - 4, 4));
+    unit.write(pdg.base - 4, 4, 0xFFFF_FFFF);
+    try std.testing.expect(unit.quiet());
+
+    unit.write(pdg.base, 2, 0x0303);
+    unit.write(pdg.base, 1, 0x01);
+    try std.testing.expectEqual(@as(u32, 0x0301), unit.read(pdg.base, 2));
+    unit.write(pdg.base + 1, 1, 0x02);
+    try std.testing.expectEqual(@as(u32, 0x0201), unit.read(pdg.base, 2));
+
+    unit.write(pdg.base + 2, 2, 0x0F0F);
+    try std.testing.expect(!unit.applied(4));
+    try std.testing.expect(!unit.applied(99));
 }

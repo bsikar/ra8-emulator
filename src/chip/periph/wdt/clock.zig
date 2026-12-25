@@ -41,9 +41,9 @@ pub const queue_id = struct {
 /// so a run of short (narrowed) boundaries adds up to the ticks one long
 /// boundary would have counted.
 pub fn ticksIn(carry: *u64, elapsed_ns: u64) u64 {
-    const total = carry.* + elapsed_ns;
-    carry.* = total % ns_per_tick;
-    return total / ns_per_tick;
+    const total: u128 = @as(u128, carry.*) + elapsed_ns;
+    carry.* = @intCast(total % ns_per_tick);
+    return @intCast(@min(total / ns_per_tick, std.math.maxInt(u64)));
 }
 
 /// The bench reading, and the divider it was taken at.
@@ -219,4 +219,11 @@ test "the WDT queues its next window edge beside its underflow" {
     try unit.arm(&queue, 0);
     try std.testing.expectEqual(@as(usize, 2), queue.count);
     try std.testing.expectEqual(unit.windowEdgesAt(0).closes_at, queue.next());
+}
+
+test "ticksIn widens carry addition to u128 without overflow at maxInt(u64)" {
+    var carry: u64 = clock.ns_per_tick - 1;
+    const ticks = clock.ticksIn(&carry, std.math.maxInt(u64));
+    try std.testing.expect(ticks > 0);
+    try std.testing.expect(carry < clock.ns_per_tick);
 }

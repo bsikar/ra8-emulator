@@ -112,7 +112,7 @@ pub const Elc = struct {
     }
 
     pub fn refused(self: *const Elc) u32 {
-        return self.inhibited + self.unarmed + self.disabled;
+        return self.inhibited +| self.unarmed +| self.disabled;
     }
 
     /// Whether ELCR.ELCON is set. Nothing conducts while it is not.
@@ -592,4 +592,13 @@ test "a reserved word in the window answers zero and keeps nothing" {
 test {
     _ = regs;
     _ = route;
+}
+
+test "refused saturates when individual refusal counters sum past maxInt(u32)" {
+    var unit = elc.Elc.init();
+    unit.inhibited = std.math.maxInt(u32);
+    unit.unarmed = 5;
+    unit.disabled = 3;
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.refused());
+    try std.testing.expect(!unit.quiet());
 }

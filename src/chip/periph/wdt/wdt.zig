@@ -166,8 +166,9 @@ pub const Wdt = struct {
 
     fn reachesAt(self: *const Wdt, value: u32, now_ns: u64) u64 {
         const per = clock.ticksPerCount(@truncate((self.wdtcr & control.cks) >> control.cks_shift));
-        const ticks = @as(u64, self.counter - value) * per - self.pace;
-        return now_ns + ticks * clock.ns_per_tick - self.carry_ns;
+        const ticks = (@as(u128, self.counter -| value) * per) -| self.pace;
+        const at = (@as(u128, now_ns) + ticks * clock.ns_per_tick) -| self.carry_ns;
+        return @intCast(@min(at, std.math.maxInt(u64)));
     }
 
     /// The ticks `elapsed_ns` of virtual time stands for, so the counter
@@ -196,8 +197,9 @@ pub const Wdt = struct {
     pub fn underflowDueAt(self: *const Wdt, now_ns: u64) ?u64 {
         if (!self.armed) return null;
         const per = clock.ticksPerCount(@truncate((self.wdtcr & control.cks) >> control.cks_shift));
-        const ticks = (@as(u64, self.counter) + 1) * per - self.pace;
-        return now_ns + ticks * clock.ns_per_tick - self.carry_ns;
+        const ticks = ((@as(u128, self.counter) + 1) * per) -| self.pace;
+        const at = (@as(u128, now_ns) + ticks * clock.ns_per_tick) -| self.carry_ns;
+        return @intCast(@min(at, std.math.maxInt(u64)));
     }
 
     /// Put the next underflow on `queue` under `clock.queue_id.wdt`, and the
@@ -765,4 +767,13 @@ test "a demo that refreshes at 768 of a 75%/25% window is accepted, not refused"
 
 test {
     _ = write_once;
+}
+
+test "WDT underflowDueAt and windowEdgesAt saturate near maxInt(u64) without overflow" {
+    var unit = openWindow();
+    test_refresh(&unit);
+    try std.testing.expectEqual(@as(?u64, std.math.maxInt(u64)), unit.underflowDueAt(std.math.maxInt(u64)));
+    unit.carry_ns = test_wdt.clock.ns_per_tick * 1000;
+    unit.pace = std.math.maxInt(u32);
+    try std.testing.expectEqual(@as(?u64, 0), unit.underflowDueAt(0));
 }

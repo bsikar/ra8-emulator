@@ -179,6 +179,7 @@ pub const Channel = struct {
     }
 
     pub fn readByte(self: *const Channel, local: u32) u8 {
+        if (local >= stride) return 0;
         if (local < lk.off.gtwp + 4) return win.lane(self.guard.value(), local - lk.off.gtwp);
         if (compare.which(local)) |side| {
             const base = if (side == .a) compare.off.gtccra else compare.off.gtccrb;
@@ -202,6 +203,7 @@ pub const Channel = struct {
     }
 
     pub fn writeByte(self: *Channel, local: u32, byte: u8) void {
+        if (local >= stride) return;
         if (compare.which(local)) |side| {
             const base = if (side == .a) compare.off.gtccra else compare.off.gtccrb;
             self.compares.set(side, win.merge(self.compares.value(side), local - base, byte));
@@ -333,4 +335,10 @@ test "counter reads respect the selected prescaler" {
     try std.testing.expectEqual(@as(u32, 0), unit.read(ch0 + gpt.off.gtcnt, 4));
     try std.testing.expectEqual(@as(u32, 0), unit.read(ch0 + gpt.off.gtcnt, 4));
     try std.testing.expectEqual(@as(u32, 1), unit.read(ch0 + gpt.off.gtcnt, 4));
+}
+
+test "Channel readByte and writeByte ignore out-of-stride local offsets" {
+    var ch: Channel = .{};
+    ch.writeByte(stride, 0xAB);
+    try std.testing.expectEqual(@as(u8, 0), ch.readByte(stride));
 }
