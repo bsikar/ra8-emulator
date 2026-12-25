@@ -14,9 +14,20 @@ pub const Sweep = struct {
     count: u32 = 0,
 
     pub fn add(self: *Sweep, instr: Instr) void {
-        var head: [16]u8 = undefined;
-        const line = std.fmt.bufPrint(&head, "{x:0>4} {x:0>4} ", .{ instr.hw1, instr.hw2 }) catch unreachable;
-        self.hash.update(line);
+        const hex = "0123456789abcdef";
+        const head = [10]u8{
+            hex[(instr.hw1 >> 12) & 0xf],
+            hex[(instr.hw1 >> 8) & 0xf],
+            hex[(instr.hw1 >> 4) & 0xf],
+            hex[instr.hw1 & 0xf],
+            ' ',
+            hex[(instr.hw2 >> 12) & 0xf],
+            hex[(instr.hw2 >> 8) & 0xf],
+            hex[(instr.hw2 >> 4) & 0xf],
+            hex[instr.hw2 & 0xf],
+            ' ',
+        };
+        self.hash.update(&head);
         if (disasm.one(instr)) |text| self.hash.update(text.slice()) else self.hash.update("?");
         self.hash.update("\n");
         self.count += 1;

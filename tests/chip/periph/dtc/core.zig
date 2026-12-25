@@ -66,18 +66,18 @@ fn controller(table: ra8.chip.periph.registry.Issuer) dtc.Dtc {
     return unit;
 }
 
-fn describe(memory: Memory, count: u16) void {
-    memory.writeWord(dtc.entryAddress(vector_base, slot), ti_at) catch unreachable;
-    memory.writeWord(ti_at + xfer.off.mr, byte_copy) catch unreachable;
-    memory.writeWord(ti_at + xfer.off.sar, source_at) catch unreachable;
-    memory.writeWord(ti_at + xfer.off.dar, dest_at) catch unreachable;
-    memory.writeWord(ti_at + xfer.off.counts, @as(u32, count) << 16) catch unreachable;
+fn describe(memory: Memory, count: u16) !void {
+    try memory.writeWord(dtc.entryAddress(vector_base, slot), ti_at);
+    try memory.writeWord(ti_at + xfer.off.mr, byte_copy);
+    try memory.writeWord(ti_at + xfer.off.sar, source_at);
+    try memory.writeWord(ti_at + xfer.off.dar, dest_at);
+    try memory.writeWord(ti_at + xfer.off.counts, @as(u32, count) << 16);
 }
 
 test "a CPU1-routed event runs DTC1 and leaves DTC0 untouched" {
     var cells = Cells{};
     const memory = Memory{ .cells = &cells };
-    describe(memory, 4);
+    try describe(memory, 4);
     cells.bytes[source_at - cells.base] = 0x5A;
     var links = icu.Icu.init();
     links.cpu1[slot] = event | icu.field.dtce;
@@ -85,7 +85,7 @@ test "a CPU1-routed event runs DTC1 and leaves DTC0 untouched" {
     var dtc1 = controller(.cpu1);
 
     try std.testing.expectEqual(@as(?dtc.Outcome, null), dtc0.activate(memory, &links, event));
-    const moved = dtc1.activate(memory, &links, event).?;
+    const moved = dtc1.activate(memory, &links, event) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u32, 1), moved.units);
     try std.testing.expectEqual(@as(u8, 0x5A), cells.bytes[dest_at - cells.base]);
     try std.testing.expectEqual(@as(u32, 1), dtc1.activations);
@@ -98,12 +98,29 @@ test "a CPU1-routed event runs DTC1 and leaves DTC0 untouched" {
 test "the last transfer takes DTCE down in CPU1's table, not CPU0's" {
     var cells = Cells{};
     const memory = Memory{ .cells = &cells };
-    describe(memory, 1);
+    try describe(memory, 1);
     var links = icu.Icu.init();
     links.cpu1[slot] = event | icu.field.dtce;
     links.links[slot] = event | icu.field.dtce;
     var dtc1 = controller(.cpu1);
-    _ = dtc1.activate(memory, &links, event).?;
+    _ = dtc1.activate(memory, &links, event) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u32, event), links.cpu1[slot] & ~icu.field.ir);
     try std.testing.expectEqual(@as(u32, event | icu.field.dtce), links.links[slot]);
+}
+
+test "stopped DTC ignores routed activation and preserves destination memory" {
+    var cells = Cells{};
+    const memory = Memory{ .cells = &cells };
+    try describe(memory, 2);
+    cells.bytes[source_at - cells.base] = 0xAA;
+    cells.bytes[dest_at - cells.base] = 0x55;
+    var links = icu.Icu.init();
+    links.cpu1[slot] = event | icu.field.dtce;
+    var unit = dtc.Dtc.init();
+    unit.table = .cpu1;
+    unit.write(dtc.win_base + dtc.off.dtcvbr, 4, vector_base);
+    // Leave DTCST disabled (0).
+    try std.testing.expectEqual(@as(?dtc.Outcome, null), unit.activate(memory, &links, event));
+    try std.testing.expectEqual(@as(u8, 0x55), cells.bytes[dest_at - cells.base]);
+    try std.testing.expectEqual(@as(u32, 0), unit.activations);
 }

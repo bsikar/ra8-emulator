@@ -31,9 +31,8 @@ const MockStorage = struct {
     active_branch: u32 = 0,
 
     fn init(allocator: std.mem.Allocator) MockStorage {
-        return .{
-            .bytes = std.ArrayList(u8).initCapacity(allocator, 1024) catch unreachable,
-        };
+        _ = allocator;
+        return .{ .bytes = .empty };
     }
     fn deinit(self: *MockStorage, allocator: std.mem.Allocator) void {
         self.bytes.deinit(allocator);
@@ -139,14 +138,14 @@ test "intervention inside window creates fork and cuts window future" {
     try std.testing.expectEqual(@as(usize, 20), w.cursor());
     try std.testing.expectEqual(@as(usize, 20), w.count());
     try std.testing.expectEqual(@as(?u32, 1), w.line);
-    try std.testing.expectEqual(straight.positions[fork_slot], w.end().?);
+    try std.testing.expectEqual(straight.positions[fork_slot], (w.end() orelse return error.TestUnexpectedResult));
 
     // Verify parent branch 0 future is preserved in graph
-    const parent_node = graph.get(0).?;
+    const parent_node = graph.get(0) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(root_end.r, parent_node.recorded_end.r);
 
     // Verify child branch 1 in graph
-    const child_node = graph.get(1).?;
+    const child_node = graph.get(1) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u32, 0), child_node.parent);
     try std.testing.expectEqual(straight.positions[fork_slot].r, child_node.fork_at.r);
 }

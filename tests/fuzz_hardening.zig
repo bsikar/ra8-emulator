@@ -31,7 +31,7 @@ const NullMem = struct {
     }
 };
 
-fn buildValidElfWithSymtab(buf: []u8, st_value: u32, st_size: u32, sh_entsize: u32) elf.Image {
+fn buildValidElfWithSymtab(buf: []u8, st_value: u32, st_size: u32, sh_entsize: u32) !elf.Image {
     @memset(buf, 0);
     const hdr: *align(1) elf.Header = std.mem.bytesAsValue(elf.Header, buf[0..@sizeOf(elf.Header)]);
     hdr.* = .{
@@ -94,19 +94,19 @@ fn buildValidElfWithSymtab(buf: []u8, st_value: u32, st_size: u32, sh_entsize: u
         .st_shndx = 1,
     };
     @memcpy(buf[320..328], "\x00top_fn\x00");
-    return elf.Image.init(buf) catch unreachable;
+    return elf.Image.init(buf);
 }
 
 test "fuzz_hardening ELF loader and symbol table edge cases and PRNG fuzz" {
     var buf: [512]u8 = undefined;
     // Regression: st_value + st_size crossing 0xFFFF_FFFF must not wrap inside()
-    const top_img = buildValidElfWithSymtab(&buf, 0xFFFF_FFF1, 0x20, @sizeOf(symbols.Symbol));
-    const hit = symbols.inside(top_img, 0xFFFF_FFF4).?;
+    const top_img = try buildValidElfWithSymtab(&buf, 0xFFFF_FFF1, 0x20, @sizeOf(symbols.Symbol));
+    const hit = symbols.inside(top_img, 0xFFFF_FFF4) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("top_fn", hit.name);
     try std.testing.expectEqual(@as(u32, 4), hit.offset);
 
     // Regression: huge sh_entsize must not overflow offset stepping
-    const huge_ent = buildValidElfWithSymtab(&buf, 0x0200_0101, 0x10, 0xFFFF_FFF0);
+    const huge_ent = try buildValidElfWithSymtab(&buf, 0x0200_0101, 0x10, 0xFFFF_FFF0);
     try std.testing.expectEqual(@as(?u32, 0x0200_0101), symbols.addressOf(huge_ent, "top_fn"));
     var w = symbols.Walk.init(huge_ent);
     try std.testing.expect(w.next() != null);
@@ -159,7 +159,7 @@ test "fuzz_hardening DWARF CFI overflow, DW_FORM_indirect cycle, and unwind PRNG
     try cfi.writer.writeInt(u32, 0x1000, .little);
     try cfi.writer.writeInt(u32, 0x20, .little);
     try cfi.writer.writeAll(&bad_prog);
-    const fde = (try dwarf.frame.find(cfi.written(), 0x1004)).?;
+    const fde = (try dwarf.frame.find(cfi.written(), 0x1004)) orelse return error.TestUnexpectedResult;
     try std.testing.expectError(error.Unsupported, dwarf.frame.rowAt(fde, 0x1004));
 
     // Regression #2: DW_FORM_indirect self-cycle must return Unsupported, never stack-overflow

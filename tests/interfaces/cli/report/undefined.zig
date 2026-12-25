@@ -9,7 +9,7 @@ const imageWith = @import("../../../chip/core/undefined_image.zig").imageWith;
 
 test "nothing found prints nothing" {
     var buffer: [256]u8 = undefined;
-    const image = imageWith(&buffer, &[_]u8{ 0x10, 0x46 }, 0x02007000);
+    const image = try imageWith(&buffer, &[_]u8{ 0x10, 0x46 }, 0x02007000);
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     try report.print(&out.writer, image, .{});
@@ -21,7 +21,7 @@ test "a site prints its address and its encoding" {
     found.sites[0] = .{ .address = 0x02007498, .encoding = 0xEA02038F };
     found.count = 1;
     var buffer: [256]u8 = undefined;
-    const image = imageWith(&buffer, &[_]u8{ 0x10, 0x46 }, 0x02007000);
+    const image = try imageWith(&buffer, &[_]u8{ 0x10, 0x46 }, 0x02007000);
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     try report.print(&out.writer, image, found);
@@ -34,7 +34,7 @@ test "an image with no symbol table prints the address alone" {
     found.sites[0] = .{ .address = 0x02007002, .encoding = 0xEA02038F };
     found.count = 1;
     var buffer: [256]u8 = undefined;
-    const image = imageWith(&buffer, &[_]u8{ 0x10, 0x46 }, 0x02007000);
+    const image = try imageWith(&buffer, &[_]u8{ 0x10, 0x46 }, 0x02007000);
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     try report.print(&out.writer, image, found);
@@ -46,7 +46,7 @@ test "an executed site is marked and counted in the summary" {
     found.sites[0] = .{ .address = 0x02007498, .encoding = 0xEA02038F, .runs = 2 };
     found.count = 1;
     var buffer: [256]u8 = undefined;
-    const image = imageWith(&buffer, &[_]u8{ 0x10, 0x46 }, 0x02007000);
+    const image = try imageWith(&buffer, &[_]u8{ 0x10, 0x46 }, 0x02007000);
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     try report.print(&out.writer, image, found);
@@ -59,7 +59,7 @@ test "a swept but unexecuted site reports none executed" {
     found.sites[0] = .{ .address = 0x02007498, .encoding = 0xEA02038F };
     found.count = 1;
     var buffer: [256]u8 = undefined;
-    const image = imageWith(&buffer, &[_]u8{ 0x10, 0x46 }, 0x02007000);
+    const image = try imageWith(&buffer, &[_]u8{ 0x10, 0x46 }, 0x02007000);
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     try report.print(&out.writer, image, found);
@@ -70,7 +70,7 @@ test "a swept but unexecuted site reports none executed" {
 test "the report names the site the run stopped on" {
     var buffer: [4096]u8 = undefined;
     var image_bytes: [512]u8 = undefined;
-    const image = imageWith(&image_bytes, &[_]u8{ 0x02, 0xEA, 0x8F, 0x03 }, 0x0200_0000);
+    const image = try imageWith(&image_bytes, &[_]u8{ 0x02, 0xEA, 0x8F, 0x03 }, 0x0200_0000);
 
     var found = undefined_ops.Found{};
     found.sites[0] = .{ .address = 0x0200_0000, .encoding = 0xEA02_038F };
@@ -88,7 +88,7 @@ test "the report names the site the run stopped on" {
 test "a run that was not stopped says nothing about stopping" {
     var buffer: [4096]u8 = undefined;
     var image_bytes: [512]u8 = undefined;
-    const image = imageWith(&image_bytes, &[_]u8{ 0x02, 0xEA, 0x8F, 0x03 }, 0x0200_0000);
+    const image = try imageWith(&image_bytes, &[_]u8{ 0x02, 0xEA, 0x8F, 0x03 }, 0x0200_0000);
 
     var found = undefined_ops.Found{};
     found.sites[0] = .{ .address = 0x0200_0000, .encoding = 0xEA02_038F };

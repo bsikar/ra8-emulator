@@ -8,7 +8,7 @@ test "every region is backed, and comes up zeroed" {
     var store = try Store.init(null);
     defer store.deinit();
     for (memmap.ram) |region| {
-        const bytes = store.region(region.base).?;
+        const bytes = store.region(region.base) orelse return error.TestUnexpectedResult;
         try std.testing.expectEqual(@as(usize, region.size), bytes.len);
         try std.testing.expectEqual(@as(u8, 0), bytes[0]);
         try std.testing.expectEqual(@as(u8, 0), bytes[bytes.len - 1]);
@@ -19,11 +19,11 @@ test "a Non-secure view is the same bytes as its Secure region" {
     var store = try Store.init(null);
     defer store.deinit();
     try store.write(.none, memmap.sram_base + 0x200, &.{0x5A});
-    try std.testing.expectEqual(@as(u8, 0x5A), store.span(memmap.ns_sram_base + 0x200, 1).?[0]);
+    try std.testing.expectEqual(@as(u8, 0x5A), (store.span(memmap.ns_sram_base + 0x200, 1) orelse return error.TestUnexpectedResult)[0]);
     try store.write(.none, memmap.ns_sdram_base + 4, &.{0xA5});
-    try std.testing.expectEqual(@as(u8, 0xA5), store.span(memmap.sdram_base + 4, 1).?[0]);
+    try std.testing.expectEqual(@as(u8, 0xA5), (store.span(memmap.sdram_base + 4, 1) orelse return error.TestUnexpectedResult)[0]);
     try store.write(.none, memmap.mram_base + 8, &.{0x3C});
-    try std.testing.expectEqual(@as(u8, 0x3C), store.span(memmap.ns_mram_base + 8, 1).?[0]);
+    try std.testing.expectEqual(@as(u8, 0x3C), (store.span(memmap.ns_mram_base + 8, 1) orelse return error.TestUnexpectedResult)[0]);
 }
 
 test "a second core borrows the shared SRAM and keeps its own MRAM, TCMs and PPB" {
@@ -32,10 +32,10 @@ test "a second core borrows the shared SRAM and keeps its own MRAM, TCMs and PPB
     var second = try Store.init(&first);
     defer second.deinit();
     try first.write(.none, memmap.sram_base, &.{0x11});
-    try std.testing.expectEqual(@as(u8, 0x11), second.span(memmap.ns_sram_base, 1).?[0]);
-    try std.testing.expectEqual(first.region(memmap.sdram_base).?.ptr, second.region(memmap.sdram_base).?.ptr);
+    try std.testing.expectEqual(@as(u8, 0x11), (second.span(memmap.ns_sram_base, 1) orelse return error.TestUnexpectedResult)[0]);
+    try std.testing.expectEqual((first.region(memmap.sdram_base) orelse return error.TestUnexpectedResult).ptr, (second.region(memmap.sdram_base) orelse return error.TestUnexpectedResult).ptr);
     for ([_]u32{ memmap.mram_base, memmap.dtcm_base, memmap.ppb_base }) |base| {
-        try std.testing.expect(first.region(base).?.ptr != second.region(base).?.ptr);
+        try std.testing.expect((first.region(base) orelse return error.TestUnexpectedResult).ptr != (second.region(base) orelse return error.TestUnexpectedResult).ptr);
     }
 }
 
@@ -45,7 +45,7 @@ test "a borrower's deinit leaves the lender's pages alone" {
     var second = try Store.init(&first);
     second.deinit();
     try first.write(.none, memmap.sram_base, &.{0x22});
-    try std.testing.expectEqual(@as(u8, 0x22), first.span(memmap.ns_sram_base, 1).?[0]);
+    try std.testing.expectEqual(@as(u8, 0x22), (first.span(memmap.ns_sram_base, 1) orelse return error.TestUnexpectedResult)[0]);
 }
 
 test "a span outside every region, or across a region's end, is refused" {
@@ -66,10 +66,10 @@ test "a store maps a window outside memmap and refuses one inside a region" {
     try std.testing.expectError(error.Mapped, store.map(memmap.sram_base, 0x1000));
 }
 
-fn put(store: *Store, address: u32, value: u32) void {
+fn put(store: *Store, address: u32, value: u32) !void {
     var bytes: [4]u8 = undefined;
     std.mem.writeInt(u32, &bytes, value, .little);
-    store.write(.none, address, &bytes) catch unreachable;
+    try store.write(.none, address, &bytes);
 }
 
 fn get(store: *const Store, address: u32) u32 {
@@ -79,7 +79,7 @@ fn get(store: *const Store, address: u32) u32 {
 test "the SRAM pair and the SDRAM pair are separate memories" {
     var store = try Store.init(null);
     defer store.deinit();
-    put(&store, memmap.sram_base + 0x80, 0xAAAA_AAAA);
+    try put(&store, memmap.sram_base + 0x80, 0xAAAA_AAAA);
     try std.testing.expectEqual(@as(u32, 0), get(&store, memmap.sdram_base + 0x80));
 }
 
@@ -87,8 +87,8 @@ test "a store comes up zeroed even where the last one wrote" {
     {
         var first = try Store.init(null);
         defer first.deinit();
-        put(&first, memmap.sram_base + 0x80, 0xAAAA_AAAA);
-        put(&first, memmap.sdram_base + 0x2000, 0xAAAA_AAAA);
+        try put(&first, memmap.sram_base + 0x80, 0xAAAA_AAAA);
+        try put(&first, memmap.sdram_base + 0x2000, 0xAAAA_AAAA);
     }
     var store = try Store.init(null);
     defer store.deinit();
@@ -103,11 +103,11 @@ test "the cpu1 marker handshake crosses both the alias and the core" {
     defer cpu0.deinit();
     var cpu1 = try Store.init(&cpu0);
     defer cpu1.deinit();
-    put(&cpu1, memmap.ns_sram_base + 0x0010_0200, 0xB055_A55A);
+    try put(&cpu1, memmap.ns_sram_base + 0x0010_0200, 0xB055_A55A);
     try std.testing.expectEqual(@as(u32, 0xB055_A55A), get(&cpu0, memmap.sram_base + 0x0010_0200));
-    put(&cpu0, memmap.sdram_base + 0x40, 0x1111_1111);
+    try put(&cpu0, memmap.sdram_base + 0x40, 0x1111_1111);
     try std.testing.expectEqual(@as(u32, 0x1111_1111), get(&cpu1, memmap.ns_sdram_base + 0x40));
-    put(&cpu1, memmap.ns_sdram_base + 0x44, 0x3333_3333);
+    try put(&cpu1, memmap.ns_sdram_base + 0x44, 0x3333_3333);
     try std.testing.expectEqual(@as(u32, 0x3333_3333), get(&cpu0, memmap.sdram_base + 0x44));
 }
 
@@ -116,7 +116,7 @@ test "a borrower keeps its own code MRAM" {
     defer cpu0.deinit();
     var cpu1 = try Store.init(&cpu0);
     defer cpu1.deinit();
-    put(&cpu0, memmap.mram_base + 0x100, 0xC0DE_DEAD);
+    try put(&cpu0, memmap.mram_base + 0x100, 0xC0DE_DEAD);
     try std.testing.expectEqual(@as(u32, 0), get(&cpu1, memmap.mram_base + 0x100));
 }
 
@@ -124,19 +124,19 @@ test "the Non-secure MRAM view is the store's own code MRAM (RA8EMU-412)" {
     var store = try Store.init(null);
     defer store.deinit();
     // Where a relinked Non-secure image's vector table sits (RA8FW-510).
-    put(&store, memmap.mram_base + 0x8_0000, 0x1208_00F1);
+    try put(&store, memmap.mram_base + 0x8_0000, 0x1208_00F1);
     try std.testing.expectEqual(@as(u32, 0x1208_00F1), get(&store, memmap.ns_mram_base + 0x8_0000));
-    put(&store, memmap.ns_mram_base + 0x8_0004, 0xC0DE_0001);
+    try put(&store, memmap.ns_mram_base + 0x8_0004, 0xC0DE_0001);
     try std.testing.expectEqual(@as(u32, 0xC0DE_0001), get(&store, memmap.mram_base + 0x8_0004));
 }
 
 test "the PPB is backed per store and starts zeroed (RA8EMU-416)" {
     var store = try Store.init(null);
     defer store.deinit();
-    const ppb = store.region(memmap.ppb_base).?;
+    const ppb = store.region(memmap.ppb_base) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(usize, memmap.ppb_size), ppb.len);
     try std.testing.expectEqual(@as(u32, 0), get(&store, memmap.scb.ccr));
-    put(&store, memmap.scb.ccr, 0x0007_0200);
+    try put(&store, memmap.scb.ccr, 0x0007_0200);
     try std.testing.expectEqual(@as(u32, 0x0007_0200), std.mem.readInt(u32, ppb[0xED14..][0..4], .little));
     var other = try Store.init(null);
     defer other.deinit();

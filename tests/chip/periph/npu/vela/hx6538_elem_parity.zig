@@ -27,10 +27,12 @@ const Arena = struct {
 const regions: vela.dma.Regions = .{ 0x1000, 0x2000, 0, 0, 0, 0, 0, 0 };
 
 fn hexBytes(comptime hex: []const u8) [hex.len / 2]u8 {
-    @setEvalBranchQuota(200_000);
-    var out_buf: [hex.len / 2]u8 = undefined;
-    _ = std.fmt.hexToBytes(&out_buf, hex) catch unreachable;
-    return out_buf;
+    return comptime blk: {
+        @setEvalBranchQuota(200_000);
+        var out_buf: [hex.len / 2]u8 = undefined;
+        _ = std.fmt.hexToBytes(&out_buf, hex) catch @compileError("invalid hex literal");
+        break :blk out_buf;
+    };
 }
 
 const Case = struct {

@@ -72,9 +72,9 @@ const denied =
 ;
 
 test "secure boot passes on the Non-Secure heartbeat and fails on a denied handover" {
-    const boot = probes.find("secure_boot_ns_hil.elf").?;
+    const boot = probes.find("secure_boot_ns_hil.elf") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("g_sbns_ns_alive", boot.symbol);
-    try std.testing.expectEqualStrings("g_sbns_denied", boot.failure.?);
+    try std.testing.expectEqualStrings("g_sbns_denied", (boot.failure orelse return error.TestUnexpectedResult));
     try std.testing.expectEqual(probes.Judgement.pass, probes.judge(boot, booted));
     try std.testing.expectEqual(probes.Judgement.fail, probes.judge(boot, denied));
     try std.testing.expectEqual(@as(?probes.Probe, null), probes.find("secure_boot_ns_hil_ns.elf"));
@@ -93,7 +93,7 @@ const fell_back =
 ;
 
 test "tz_threadx_demo passes on the Non-Secure tick and fails on the secure fallback" {
-    const demo = probes.find("tz_threadx_demo.elf").?;
+    const demo = probes.find("tz_threadx_demo.elf") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("_tx_timer_system_clock", demo.symbol);
     try std.testing.expectEqual(probes.Judgement.pass, probes.judge(demo, ticking));
     try std.testing.expectEqual(probes.Judgement.fail, probes.judge(demo, fell_back));
@@ -119,7 +119,7 @@ const veneer_error =
 ;
 
 test "tz_nsc_cgc_usb passes on USB loop rounds and fails on a veneer error" {
-    const pair = probes.find("tz_nsc_cgc_usb.elf").?;
+    const pair = probes.find("tz_nsc_cgc_usb.elf") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u32, 50), pair.min);
     try std.testing.expectEqual(probes.Judgement.pass, probes.judge(pair, looping));
     try std.testing.expectEqual(probes.Judgement.fail, probes.judge(pair, not_enumerated));
@@ -128,7 +128,7 @@ test "tz_nsc_cgc_usb passes on USB loop rounds and fails on a veneer error" {
 }
 
 test "a hil.conf probe with no failure word judges on the match counter alone" {
-    const probe = probes.fromConf("threadx_blink.elf", "g_threadx_blink_tick", 3, null, null).?;
+    const probe = probes.fromConf("threadx_blink.elf", "g_threadx_blink_tick", 3, null, null) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(?[]const u8, null), probe.failure);
     const report = "  dump-sym      : g_threadx_blink_tick @0x22000000 = 7 (0x00000007)\n";
     try std.testing.expectEqual(probes.Judgement.pass, probes.judge(probe, report));
@@ -141,20 +141,20 @@ test "a short count still fails a hand-written probe, and a conf probe fails on 
     const listed: probes.Probe = .{ .image = "x.elf", .symbol = "g_ok", .min = 5, .failure = "g_bad" };
     try std.testing.expectEqual(probes.Judgement.fail, probes.judge(listed, short));
     const bad = "  dump-sym      : g_ok @0x22000000 = 9 (0x00000009)\n  dump-sym      : g_bad @0x22000004 = 1 (0x00000001)\n";
-    const conf = probes.fromConf("x.elf", "g_ok", 5, "g_bad", 0).?;
+    const conf = probes.fromConf("x.elf", "g_ok", 5, "g_bad", 0) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(probes.Judgement.fail, probes.judge(conf, bad));
 }
 
 test "a hil.conf probe keeps its failure word and ceiling, and needs a symbol" {
-    const probe = probes.fromConf("x.elf", "g_ok", null, "g_bad", 2).?;
+    const probe = probes.fromConf("x.elf", "g_ok", null, "g_bad", 2) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u32, 1), probe.min);
-    try std.testing.expectEqualStrings("g_bad", probe.failure.?);
+    try std.testing.expectEqualStrings("g_bad", (probe.failure orelse return error.TestUnexpectedResult));
     try std.testing.expectEqual(@as(u32, 2), probe.max_failure);
     try std.testing.expectEqual(@as(?probes.Probe, null), probes.fromConf("x.elf", null, 3, "g_bad", null));
 }
 
 test "gpt_edge_capture_count is judged on its GPT free-run tick" {
-    const probe = probes.find("gpt_edge_capture_count.elf").?;
+    const probe = probes.find("gpt_edge_capture_count.elf") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("g_gpt_ecc_tick", probe.symbol);
     try std.testing.expectEqual(@as(u32, 5), probe.min);
     try std.testing.expect(probe.failure == null);
@@ -178,7 +178,7 @@ test "a probe named by address reads the first word under its dump-mem line" {
 }
 
 test "ereader_m33 passes on three turns and fails short of them" {
-    const probe = probes.find("ereader_m33.elf").?;
+    const probe = probes.find("ereader_m33.elf") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(probes.Judgement.pass, probes.judge(probe, mailbox));
     const short =
         \\  dump-mem      : 0x22100034 @0x22100034
@@ -189,7 +189,7 @@ test "ereader_m33 passes on three turns and fails short of them" {
 }
 
 test "lcd_draw_x passes on a yellow centre word and fails on any other colour" {
-    const probe = probes.find("lcd_draw_x.elf").?;
+    const probe = probes.find("lcd_draw_x.elf") orelse return error.TestUnexpectedResult;
     const yellow =
         \\  dump-mem      : 0x22041740 @0x22041740
         \\                  +0x0000 0xFFE0FFE0 0xFFE0FFE0 0x001FFFE0 0x001F001F
@@ -205,13 +205,13 @@ test "lcd_draw_x passes on a yellow centre word and fails on any other colour" {
 }
 
 test "display_pal_animation is judged on its scroll offset" {
-    const probe = probes.find("display_pal_animation.elf").?;
+    const probe = probes.find("display_pal_animation.elf") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("s_scroll_offset", probe.symbol);
     try std.testing.expectEqual(@as(u32, 2), probe.min);
 }
 
 test "lcd_color_cycle passes once its backdrop register reads blue" {
-    const probe = probes.find("lcd_color_cycle.elf").?;
+    const probe = probes.find("lcd_color_cycle.elf") orelse return error.TestUnexpectedResult;
     const blue =
         \\  dump-mem      : 0x40343014 @0x40343014
         \\                  +0x0000 0x000000FF 0x00000000

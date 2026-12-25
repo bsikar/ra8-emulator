@@ -33,18 +33,18 @@ test "const Store and const Extra expose only read-only slices and const Tracker
     const cstore: *const Store = &store;
     const cextra: *const extra.Extra = &store.extra;
     comptime {
-        std.debug.assert(@TypeOf(cstore.locate(0, 4).?.bytes) == []const u8);
-        std.debug.assert(@TypeOf(cstore.span(0, 4).?) == []const u8);
-        std.debug.assert(@TypeOf(cstore.region(0).?) == []const u8);
+        std.debug.assert(@TypeOf((cstore.locate(0, 4) orelse return error.TestUnexpectedResult).bytes) == []const u8);
+        std.debug.assert(@TypeOf((cstore.span(0, 4) orelse return error.TestUnexpectedResult)) == []const u8);
+        std.debug.assert(@TypeOf((cstore.region(0) orelse return error.TestUnexpectedResult)) == []const u8);
         std.debug.assert(@TypeOf(cstore.touches()) == *const Tracker);
-        std.debug.assert(@TypeOf(cextra.locate(0, 4).?.bytes) == []const u8);
-        std.debug.assert(@TypeOf(store.locateMut(0, 4).?.bytes) == []u8);
+        std.debug.assert(@TypeOf((cextra.locate(0, 4) orelse return error.TestUnexpectedResult).bytes) == []const u8);
+        std.debug.assert(@TypeOf((store.locateMut(0, 4) orelse return error.TestUnexpectedResult).bytes) == []u8);
         std.debug.assert(@TypeOf(store.touchesMut()) == *Tracker);
-        std.debug.assert(@TypeOf(store.extra.locateMut(0, 4).?.bytes) == []u8);
+        std.debug.assert(@TypeOf((store.extra.locateMut(0, 4) orelse return error.TestUnexpectedResult).bytes) == []u8);
     }
 
-    try std.testing.expectEqual(memmap.sram_base, cstore.locate(memmap.ns_sram_base + 8, 4).?.base);
-    try std.testing.expectEqual(@as(u32, 0x02C1_E000), cextra.locate(0x02C1_E010, 4).?.base);
+    try std.testing.expectEqual(memmap.sram_base, (cstore.locate(memmap.ns_sram_base + 8, 4) orelse return error.TestUnexpectedResult).base);
+    try std.testing.expectEqual(@as(u32, 0x02C1_E000), (cextra.locate(0x02C1_E010, 4) orelse return error.TestUnexpectedResult).base);
     try std.testing.expect(cstore.touches().valid);
 }
 
@@ -78,7 +78,7 @@ test "six independent dual-core machines record, invalidate and undo without cro
         try std.testing.expectEqual(expected_records, recs[i].record_count);
         try std.testing.expectEqual(i != 2 and i != 4, caches[i].marked(memmap.sram_base + 0x80));
         const expected_byte: u8 = if (i == 2) 0xA2 else if (i == 4) 0xB4 else 0;
-        try std.testing.expectEqual(expected_byte, cpu0[i].span(memmap.sram_base + 0x84, 1).?[0]);
+        try std.testing.expectEqual(expected_byte, (cpu0[i].span(memmap.sram_base + 0x84, 1) orelse return error.TestUnexpectedResult)[0]);
     }
 }
 
@@ -102,9 +102,9 @@ test "CPU1 private MRAM/TCM/PPB vs shared SRAM/SDRAM hooks once on joined trail"
     try second.write(.cpu1, memmap.dtcm_base + 0x20, &.{0x22});
     try second.write(.cpu1, memmap.ppb_base + 0x10, &.{0x33});
     try std.testing.expectEqual(@as(usize, 3), rec.record_count);
-    try std.testing.expectEqual(@as(u8, 0), first.span(memmap.mram_base + 0x40, 1).?[0]);
-    try std.testing.expectEqual(@as(u8, 0), first.span(memmap.dtcm_base + 0x20, 1).?[0]);
-    try std.testing.expectEqual(@as(u8, 0), first.span(memmap.ppb_base + 0x10, 1).?[0]);
+    try std.testing.expectEqual(@as(u8, 0), (first.span(memmap.mram_base + 0x40, 1) orelse return error.TestUnexpectedResult)[0]);
+    try std.testing.expectEqual(@as(u8, 0), (first.span(memmap.dtcm_base + 0x20, 1) orelse return error.TestUnexpectedResult)[0]);
+    try std.testing.expectEqual(@as(u8, 0), (first.span(memmap.ppb_base + 0x10, 1) orelse return error.TestUnexpectedResult)[0]);
 
     // Shared SRAM and SDRAM writes via NS aliases fold to canonical bases and hook exactly once.
     try second.write(.cpu1, memmap.ns_sram_base + 0x100, &.{ 0xDE, 0xAD });
@@ -114,8 +114,8 @@ test "CPU1 private MRAM/TCM/PPB vs shared SRAM/SDRAM hooks once on joined trail"
     try std.testing.expectEqual(Initiator.cpu1, rec.slice()[3].bytes.initiator);
     try std.testing.expectEqual(@as(u64, 20), rec.slice()[3].bytes.source.core.slots);
     try std.testing.expectEqual(memmap.sdram_base, rec.slice()[4].bytes.base);
-    try std.testing.expectEqualSlices(u8, &.{ 0xDE, 0xAD }, first.span(memmap.sram_base + 0x100, 2).?);
-    try std.testing.expectEqualSlices(u8, &.{ 0xBE, 0xEF }, first.span(memmap.sdram_base + 0x200, 2).?);
+    try std.testing.expectEqualSlices(u8, &.{ 0xDE, 0xAD }, (first.span(memmap.sram_base + 0x100, 2) orelse return error.TestUnexpectedResult));
+    try std.testing.expectEqualSlices(u8, &.{ 0xBE, 0xEF }, (first.span(memmap.sdram_base + 0x200, 2) orelse return error.TestUnexpectedResult));
     try oracle0.verifyRecording(rec.slice()[3..5]);
 }
 
@@ -241,4 +241,24 @@ test "per-slot CPU writes, board (r,board,1) + R-gap DMA watches and MMIO touche
     try std.testing.expectEqual(@as(usize, 1), cap.writes);
     try std.testing.expectEqual(@as(usize, 1), cap.reads);
     try std.testing.expectEqual(registry.base + 0x100, cap.addr);
+}
+
+test "store rejects writes to unmapped regions without firing write observer" {
+    const observer = ra8.chip.core.cpu.memory.observer;
+    var store = try Store.init(null);
+    defer store.deinit();
+    try store.map(0x6000_0000, 0x1000);
+    var hits: usize = 0;
+    const Hook = struct {
+        fn onWrite(ctx: *anyopaque, _: observer.Write) void {
+            const count: *usize = @ptrCast(@alignCast(ctx));
+            count.* += 1;
+        }
+        fn onBarrier(_: *anyopaque, _: observer.Barrier) void {}
+    };
+    const vtable: observer.Observer.VTable = .{ .bytes = Hook.onWrite, .barrier = Hook.onBarrier };
+    const obs: observer.Observer = .{ .ctx = &hits, .vtable = &vtable };
+    store.observer = &obs;
+    try std.testing.expectError(error.Unmapped, store.write(.cpu0, 0x6000_2000, &.{ 1, 2, 3, 4 }));
+    try std.testing.expectEqual(@as(usize, 0), hits);
 }

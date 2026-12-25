@@ -27,11 +27,11 @@ test "deliberate bypasses in unapproved src modules are caught" {
     );
     try std.testing.expectEqualStrings(
         ".touchesMut(",
-        guard.firstViolation("src/interfaces/rpc/rogue.zig", "    store.touchesMut().invalidate();").?,
+        (guard.firstViolation("src/interfaces/rpc/rogue.zig", "    store.touchesMut().invalidate();") orelse return error.TestUnexpectedResult),
     );
     try std.testing.expectEqualStrings(
         ".rawWrite(",
-        guard.firstViolation("src/board/rogue.zig", "    try store.rawWrite(0x2200_0000, &.{0xAA});").?,
+        (guard.firstViolation("src/board/rogue.zig", "    try store.rawWrite(0x2200_0000, &.{0xAA});") orelse return error.TestUnexpectedResult),
     );
     try std.testing.expectEqualStrings(
         "store.pages",
@@ -39,11 +39,11 @@ test "deliberate bypasses in unapproved src modules are caught" {
     );
     try std.testing.expectEqualStrings(
         "extra.windows",
-        guard.firstViolation("src/session/rogue.zig", "    const w = store.extra.windows[0];").?,
+        (guard.firstViolation("src/session/rogue.zig", "    const w = store.extra.windows[0];") orelse return error.TestUnexpectedResult),
     );
     try std.testing.expectEqualStrings(
         "port.sdram",
-        guard.firstViolation("src/session/rogue.zig", "    port.sdram[0] = 0x99;").?,
+        (guard.firstViolation("src/session/rogue.zig", "    port.sdram[0] = 0x99;") orelse return error.TestUnexpectedResult),
     );
     try std.testing.expectEqualStrings(
         "?.sdram",
@@ -54,11 +54,11 @@ test "deliberate bypasses in unapproved src modules are caught" {
 test "constCast inside cpu memory module is always rejected" {
     try std.testing.expectEqualStrings(
         "@constCast(",
-        guard.firstViolation("src/chip/core/cpu/memory/store.zig", "    return @constCast(&self.touched);").?,
+        (guard.firstViolation("src/chip/core/cpu/memory/store.zig", "    return @constCast(&self.touched);") orelse return error.TestUnexpectedResult),
     );
     try std.testing.expectEqualStrings(
         "@constCast(",
-        guard.firstViolation("src/chip/core/cpu/memory/extra.zig", "    return @constCast(window.bytes);").?,
+        (guard.firstViolation("src/chip/core/cpu/memory/extra.zig", "    return @constCast(window.bytes);") orelse return error.TestUnexpectedResult),
     );
 }
 
@@ -67,11 +67,11 @@ test "shadow oracle may inspect store.pages read-only but never call mutable hoo
     try std.testing.expect(guard.firstViolation(oracle, "    if (store.pages[index]) |slice| {}") == null);
     try std.testing.expectEqualStrings(
         ".locateMut(",
-        guard.firstViolation(oracle, "    _ = store.locateMut(0x2200_0000, 4);").?,
+        (guard.firstViolation(oracle, "    _ = store.locateMut(0x2200_0000, 4);") orelse return error.TestUnexpectedResult),
     );
     try std.testing.expectEqualStrings(
         ".rawWrite(",
-        guard.firstViolation(oracle, "    try store.rawWrite(0x2200_0000, &.{1});").?,
+        (guard.firstViolation(oracle, "    try store.rawWrite(0x2200_0000, &.{1});") orelse return error.TestUnexpectedResult),
     );
 }
 
@@ -114,7 +114,7 @@ test "canonicalSrcPath normalizes Windows backslash paths and rejects oversized 
     const win_path = "C:\\work\\ra8-emulator\\src\\chip\\core\\cpu\\memory\\store.zig";
     try std.testing.expectEqualStrings(
         "src/chip/core/cpu/memory/store.zig",
-        guard.canonicalSrcPath(win_path, &buf).?,
+        (guard.canonicalSrcPath(win_path, &buf) orelse return error.TestUnexpectedResult),
     );
     const too_long: [513]u8 = @splat('a');
     try std.testing.expect(guard.canonicalSrcPath(&too_long, &buf) == null);

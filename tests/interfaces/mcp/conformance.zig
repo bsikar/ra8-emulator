@@ -71,10 +71,10 @@ fn checkToolsSurface(client: *mcp.Client) !void {
     var r = try client.listTools(null);
     defer r.deinit();
     try std.testing.expect(r.value.err == null);
-    const tools = r.value.result.?.object.get("tools").?.array.items;
+    const tools = ((r.value.result orelse return error.TestUnexpectedResult).object.get("tools") orelse return error.TestUnexpectedResult).array.items;
     try std.testing.expectEqual(@as(usize, 28), tools.len);
     for (tools) |item| {
-        const name = item.object.get("name").?.string;
+        const name = (item.object.get("name") orelse return error.TestUnexpectedResult).string;
         try std.testing.expect(!ra8_mcp.policy.hasForbiddenName(name));
     }
 }
@@ -91,7 +91,7 @@ fn checkResourcesAndCompletions(client: *mcp.Client, br: *ra8_mcp.bridge.Bridge,
     var r_png = try client.readResource("ra8://display/frame.png");
     defer r_png.deinit();
     try std.testing.expect(r_png.value.err == null);
-    const blob = r_png.value.result.?.object.get("contents").?.array.items[0].object.get("blob").?.string;
+    const blob = (((r_png.value.result orelse return error.TestUnexpectedResult).object.get("contents") orelse return error.TestUnexpectedResult).array.items[0].object.get("blob") orelse return error.TestUnexpectedResult).string;
     try std.testing.expect(blob.len > 16);
 
     var r_sub = try client.subscribeResource("ra8://session/status");
@@ -103,18 +103,18 @@ fn checkResourcesAndCompletions(client: *mcp.Client, br: *ra8_mcp.bridge.Bridge,
 
     var r_comp = try client.complete(.{ .resource = "ra8://core/{core}/registers" }, .{ .name = "core", .value = "cp" });
     defer r_comp.deinit();
-    const vals = r_comp.value.result.?.object.get("completion").?.object.get("values").?.array.items;
+    const vals = (((r_comp.value.result orelse return error.TestUnexpectedResult).object.get("completion") orelse return error.TestUnexpectedResult).object.get("values") orelse return error.TestUnexpectedResult).array.items;
     try std.testing.expectEqual(@as(usize, 2), vals.len);
 }
 
 fn checkPromptsAndOverride(gpa: std.mem.Allocator, io: std.Io, client: *mcp.Client) !void {
     var r_list = try client.listPrompts(null);
     defer r_list.deinit();
-    try std.testing.expectEqual(@as(usize, 6), r_list.value.result.?.object.get("prompts").?.array.items.len);
+    try std.testing.expectEqual(@as(usize, 6), ((r_list.value.result orelse return error.TestUnexpectedResult).object.get("prompts") orelse return error.TestUnexpectedResult).array.items.len);
 
     var r_get = try client.getPrompt("triage_hardfault", .{ .core = "cpu1" });
     defer r_get.deinit();
-    const txt = r_get.value.result.?.object.get("messages").?.array.items[0].object.get("content").?.object.get("text").?.string;
+    const txt = ((((r_get.value.result orelse return error.TestUnexpectedResult).object.get("messages") orelse return error.TestUnexpectedResult).array.items[0].object.get("content") orelse return error.TestUnexpectedResult).object.get("text") orelse return error.TestUnexpectedResult).string;
     try std.testing.expect(std.mem.indexOf(u8, txt, "cpu1") != null);
 
     // Verify --prompts-dir live override without recompiling.
@@ -189,12 +189,12 @@ test "Mode 1 loopback MCP conformance: >1MiB chunked ELF, run+progress, inspect,
     var r_load = try client.callTool("ra8_load_elf", .{ .core = "cpu0", .elf_base64 = b64 }, null);
     defer r_load.deinit();
     try std.testing.expect(r_load.value.err == null);
-    try std.testing.expectEqual(true, r_load.value.result.?.object.get("structuredContent").?.object.get("chunked").?.bool);
+    try std.testing.expectEqual(true, (((r_load.value.result orelse return error.TestUnexpectedResult).object.get("structuredContent") orelse return error.TestUnexpectedResult).object.get("chunked") orelse return error.TestUnexpectedResult).bool);
 
     // Unbounded budget=0 MUST be rejected.
     var r_zero = try client.callTool("ra8_run", .{ .core = "cpu0", .mode = "run", .budget = 0 }, null);
     defer r_zero.deinit();
-    try std.testing.expectEqual(true, r_zero.value.result.?.object.get("isError").?.bool);
+    try std.testing.expectEqual(true, ((r_zero.value.result orelse return error.TestUnexpectedResult).object.get("isError") orelse return error.TestUnexpectedResult).bool);
 
     // Finite run executes ARM instructions (r0 = 1 + 2 + 3 = 6) and emits progress.
     var r_run = try client.callTool("ra8_run", .{ .core = "cpu0", .mode = "run", .budget = 10 }, .{ .str = "p1" });
@@ -204,26 +204,26 @@ test "Mode 1 loopback MCP conformance: >1MiB chunked ELF, run+progress, inspect,
     var prog_notif = try client.nextNotification();
     defer prog_notif.deinit();
     try std.testing.expectEqualStrings("notifications/progress", prog_notif.value.method);
-    try std.testing.expectEqualStrings("p1", prog_notif.value.params.?.object.get("progressToken").?.string);
+    try std.testing.expectEqualStrings("p1", ((prog_notif.value.params orelse return error.TestUnexpectedResult).object.get("progressToken") orelse return error.TestUnexpectedResult).string);
 
     var r_core = try client.callTool("ra8_inspect_core", .{ .core = "cpu0" }, null);
     defer r_core.deinit();
-    const regs = r_core.value.result.?.object.get("structuredContent").?.object.get("registers").?.object;
-    try std.testing.expectEqual(@as(i64, 6), regs.get("r0").?.integer);
+    const regs = (((r_core.value.result orelse return error.TestUnexpectedResult).object.get("structuredContent") orelse return error.TestUnexpectedResult).object.get("registers") orelse return error.TestUnexpectedResult).object;
+    try std.testing.expectEqual(@as(i64, 6), (regs.get("r0") orelse return error.TestUnexpectedResult).integer);
 
     // Verify SRAM write result (out_word == 6) via ra8_read_memory.
     var r_mem = try client.callTool("ra8_read_memory", .{ .core = "cpu0", .address = out_word, .length = 4 }, null);
     defer r_mem.deinit();
-    try std.testing.expectEqualStrings("06000000", r_mem.value.result.?.object.get("structuredContent").?.object.get("hex").?.string);
+    try std.testing.expectEqualStrings("06000000", (((r_mem.value.result orelse return error.TestUnexpectedResult).object.get("structuredContent") orelse return error.TestUnexpectedResult).object.get("hex") orelse return error.TestUnexpectedResult).string);
 
     // Capture display returns native MCP image/png block with PNG signature.
     var r_disp = try client.callTool("ra8_capture_display", mcp.protocol.EmptyObject{}, null);
     defer r_disp.deinit();
-    const block = r_disp.value.result.?.object.get("content").?.array.items[0].object;
-    try std.testing.expectEqualStrings("image", block.get("type").?.string);
-    try std.testing.expectEqualStrings("image/png", block.get("mimeType").?.string);
+    const block = ((r_disp.value.result orelse return error.TestUnexpectedResult).object.get("content") orelse return error.TestUnexpectedResult).array.items[0].object;
+    try std.testing.expectEqualStrings("image", (block.get("type") orelse return error.TestUnexpectedResult).string);
+    try std.testing.expectEqualStrings("image/png", (block.get("mimeType") orelse return error.TestUnexpectedResult).string);
     var sig: [16]u8 = undefined;
-    const png_b64 = block.get("data").?.string;
+    const png_b64 = (block.get("data") orelse return error.TestUnexpectedResult).string;
     const dec_n = try std.base64.standard.Decoder.calcSizeForSlice(png_b64);
     const png_raw = try gpa.alloc(u8, dec_n);
     defer gpa.free(png_raw);
@@ -262,7 +262,7 @@ test "Mode 1 --read-only attenuation blocks mutating tools while allowing inspec
 
     var r_run = try client.callTool("ra8_run", .{ .core = "cpu0", .budget = 10 }, null);
     defer r_run.deinit();
-    try std.testing.expectEqual(mcp.jsonrpc.ErrorCode.FORBIDDEN, r_run.value.err.?.code);
+    try std.testing.expectEqual(mcp.jsonrpc.ErrorCode.FORBIDDEN, (r_run.value.err orelse return error.TestUnexpectedResult).code);
 }
 
 test "Mode 1 ra8_history_diff and ra8_branch_manage bookmark/marker traverse real RPC" {
@@ -296,9 +296,9 @@ test "Mode 1 ra8_history_diff and ra8_branch_manage bookmark/marker traverse rea
     var r_bm = try client.callTool("ra8_branch_manage", .{ .action = "bookmark", .label = "after_run" }, null);
     defer r_bm.deinit();
     try std.testing.expect(r_bm.value.err == null);
-    const bm_sc = r_bm.value.result.?.object.get("structuredContent").?.object;
-    try std.testing.expectEqual(true, bm_sc.get("found").?.bool);
-    try std.testing.expect(bm_sc.get("count").?.integer >= 1);
+    const bm_sc = ((r_bm.value.result orelse return error.TestUnexpectedResult).object.get("structuredContent") orelse return error.TestUnexpectedResult).object;
+    try std.testing.expectEqual(true, (bm_sc.get("found") orelse return error.TestUnexpectedResult).bool);
+    try std.testing.expect((bm_sc.get("count") orelse return error.TestUnexpectedResult).integer >= 1);
 
     var r_mk = try client.callTool(
         "ra8_branch_manage",
@@ -311,7 +311,7 @@ test "Mode 1 ra8_history_diff and ra8_branch_manage bookmark/marker traverse rea
     var r_diff = try client.callTool("ra8_history_diff", .{ .a = "now", .b = "now" }, null);
     defer r_diff.deinit();
     try std.testing.expect(r_diff.value.err == null);
-    const diff_txt = r_diff.value.result.?.object.get("content").?.array.items[0].object.get("text").?.string;
+    const diff_txt = (((r_diff.value.result orelse return error.TestUnexpectedResult).object.get("content") orelse return error.TestUnexpectedResult).array.items[0].object.get("text") orelse return error.TestUnexpectedResult).string;
     try std.testing.expect(std.mem.indexOf(u8, diff_txt, "regs_changed") != null or
         std.mem.indexOf(u8, diff_txt, "history diff RPC failed") != null);
 }

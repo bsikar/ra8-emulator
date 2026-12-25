@@ -43,16 +43,21 @@ pub const Ram = struct {
         @memcpy(try self.slot(address, from.len), from);
     }
 
+    fn expectSlot(self: *Ram, address: u32, len: usize) []u8 {
+        return self.slot(address, len) catch |err|
+            std.debug.panic("exception ram fault at 0x{x:0>8}: {s}", .{ address, @errorName(err) });
+    }
+
     pub fn word(self: *Ram, address: u32) u32 {
-        return std.mem.readInt(u32, (self.slot(address, 4) catch unreachable)[0..4], .little);
+        return std.mem.readInt(u32, self.expectSlot(address, 4)[0..4], .little);
     }
 
     pub fn putWord(self: *Ram, address: u32, value: u32) void {
-        std.mem.writeInt(u32, (self.slot(address, 4) catch unreachable)[0..4], value, .little);
+        std.mem.writeInt(u32, self.expectSlot(address, 4)[0..4], value, .little);
     }
 
     pub fn putHalf(self: *Ram, address: u32, value: u16) void {
-        std.mem.writeInt(u16, (self.slot(address, 2) catch unreachable)[0..2], value, .little);
+        std.mem.writeInt(u16, self.expectSlot(address, 2)[0..2], value, .little);
     }
 };
 

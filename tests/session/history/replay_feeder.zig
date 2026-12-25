@@ -66,7 +66,8 @@ test "action encoding and decoding round-trip preserves all fields including mem
 const MemSink = struct {
     bytes: std.ArrayList(u8),
     fn init(allocator: std.mem.Allocator) MemSink {
-        return .{ .bytes = std.ArrayList(u8).initCapacity(allocator, 1024) catch unreachable };
+        _ = allocator;
+        return .{ .bytes = .empty };
     }
     fn deinit(self: *MemSink, allocator: std.mem.Allocator) void {
         self.bytes.deinit(allocator);
@@ -135,12 +136,12 @@ test "ReplayFeeder filters by active line and canonicalizes ancestor interventio
     try std.testing.expectEqual(@as(usize, 2), feeder.count());
 
     // First item is pos(0, 40)
-    const it1 = feeder.peekDue(pos(0, 40, 0)).?;
+    const it1 = feeder.peekDue(pos(0, 40, 0)) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u32, 0x1000), it1.action.memory.address);
     feeder.advance();
 
     // Second item is pos(1, 110)
-    const it2 = feeder.peekDue(pos(1, 110, 0)).?;
+    const it2 = feeder.peekDue(pos(1, 110, 0)) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u16, 10), it2.action.input.event.tap.x);
     feeder.advance();
 
@@ -240,7 +241,7 @@ test "rewind then play follows recorded line: re-applies memory write and tap wi
     const recorded_log_len = h.sink.bytes.items.len;
     try std.testing.expect(recorded_log_len > 0);
 
-    var end = h.graph.get(0).?.recorded_end;
+    var end = (h.graph.get(0) orelse return error.TestUnexpectedResult).recorded_end;
     end.r = 20;
     try h.graph.insertNode(.{
         .id = 0,
@@ -261,7 +262,7 @@ test "rewind then play follows recorded line: re-applies memory write and tap wi
 
     // Load replay interventions from the committed log
     try h.session.loadReplayInterventions(h.sink.bytes.items);
-    try std.testing.expectEqual(@as(usize, 2), h.session.replay_feeder.?.count());
+    try std.testing.expectEqual(@as(usize, 2), (h.session.replay_feeder orelse return error.TestUnexpectedResult).count());
 
     // 3. Play forward: simulate step progression through r=5 and r=10 to r=20
     playForwardSteps(h, 20);
@@ -270,8 +271,8 @@ test "rewind then play follows recorded line: re-applies memory write and tap wi
     var replayed_digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(&h.memory_map, &replayed_digest, .{});
     try std.testing.expectEqual(original_digest, replayed_digest);
-    try std.testing.expectEqual(@as(u16, 42), h.last_tap.?.tap.x);
-    try std.testing.expectEqual(@as(u16, 84), h.last_tap.?.tap.y);
+    try std.testing.expectEqual(@as(u16, 42), (h.last_tap orelse return error.TestUnexpectedResult).tap.x);
+    try std.testing.expectEqual(@as(u16, 84), (h.last_tap orelse return error.TestUnexpectedResult).tap.y);
 
     // No branch was created
     try std.testing.expectEqual(@as(usize, 1), h.graph.nodes.count());
@@ -293,11 +294,11 @@ test "an item whose exact position is never sampled is delivered at the first ch
 
     // Round 5 is run past without a stop at offset 3.
     try std.testing.expect(feeder.peekDue(pos(0, 4, 0)) == null);
-    try std.testing.expectEqualStrings("first", feeder.peekDue(pos(0, 7, 0)).?.action.console.bytes);
+    try std.testing.expectEqualStrings("first", (feeder.peekDue(pos(0, 7, 0)) orelse return error.TestUnexpectedResult).action.console.bytes);
     feeder.advance();
     // The queue moved on: the later item is not blocked behind the missed one.
     try std.testing.expect(feeder.peekDue(pos(0, 8, 0)) == null);
-    try std.testing.expectEqualStrings("second", feeder.peekDue(pos(0, 9, 0)).?.action.console.bytes);
+    try std.testing.expectEqualStrings("second", (feeder.peekDue(pos(0, 9, 0)) orelse return error.TestUnexpectedResult).action.console.bytes);
 }
 
 test "a load from a position delivers the items there only when the machine was restored to it" {
@@ -309,9 +310,9 @@ test "a load from a position delivers the items there only when the machine was 
     try consoleItem(&feeder, pos(0, 8, 0), 3, "c");
 
     feeder.seekTo(pos(0, 5, 0), .at);
-    try std.testing.expectEqualStrings("a", feeder.peekDue(pos(0, 5, 0)).?.action.console.bytes);
+    try std.testing.expectEqualStrings("a", (feeder.peekDue(pos(0, 5, 0)) orelse return error.TestUnexpectedResult).action.console.bytes);
     feeder.seekTo(pos(0, 5, 0), .after);
-    try std.testing.expectEqual(@as(u64, 8), feeder.nextPosition().?.r);
+    try std.testing.expectEqual(@as(u64, 8), (feeder.nextPosition() orelse return error.TestUnexpectedResult).r);
 }
 
 test "checkAndApply re-applies due items in recorded order and records nothing" {
@@ -330,9 +331,9 @@ test "checkAndApply re-applies due items in recorded order and records nothing" 
     defer h.session.releaseReplay();
 
     h.grid_state.at = pos(0, 6, 0);
-    try h.session.replay_feeder.?.checkAndApply(&h.session);
-    try std.testing.expectEqualStrings("second", h.console_fed.?);
-    try std.testing.expect(h.session.replay_feeder.?.nextPosition() == null);
+    try (h.session.replay_feeder orelse return error.TestUnexpectedResult).checkAndApply(&h.session);
+    try std.testing.expectEqualStrings("second", (h.console_fed orelse return error.TestUnexpectedResult));
+    try std.testing.expect((h.session.replay_feeder orelse return error.TestUnexpectedResult).nextPosition() == null);
     try std.testing.expect(!h.session.replaying);
     try h.recorder.commit(1);
     try std.testing.expectEqual(@as(usize, 0), h.mock_storage.bytes.items.len);
