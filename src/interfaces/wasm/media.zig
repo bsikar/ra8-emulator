@@ -7,6 +7,8 @@ const Board = @import("ra8_board").board.Board;
 const Harness = @import("ra8_session").harness.Harness;
 const ssie = @import("ra8_chip").periph.ssie;
 
+pub const max_fb_pixels: usize = 4096 * 4096;
+
 pub const Media = struct {
     allocator: std.mem.Allocator,
     fb_header: abi.FbHeader = .{},
@@ -89,6 +91,7 @@ pub const Media = struct {
         w: u16,
         h: u16,
     ) !void {
+        if (width == 0 or height == 0) return error.BadFrameShape;
         const count = std.math.mul(usize, width, height) catch return error.BadFrameShape;
         if (pixels.len != count) return error.BadFrameShape;
         try self.ensureBuffers(width, height, count);
@@ -97,7 +100,9 @@ pub const Media = struct {
     }
 
     fn ensureBuffers(self: *Media, width: u32, height: u32, count: usize) !void {
-        _ = height;
+        if (width == 0 or height == 0 or count == 0 or count > max_fb_pixels) return error.BadFrameShape;
+        const expected = std.math.mul(usize, width, height) catch return error.BadFrameShape;
+        if (expected != count) return error.BadFrameShape;
         _ = std.math.mul(u32, width, 4) catch return error.BadFrameShape;
         const rgba_len = std.math.mul(usize, count, 4) catch return error.BadFrameShape;
         const next_fb: ?[]u8 = if (self.fb_pixels.len != rgba_len)
@@ -231,5 +236,7 @@ test "ensureBuffers rejects u32 stride overflow and keeps prior state on failure
     try media.writeGrayscale(2, 2, &.{ 1, 2, 3, 4 }, 0, 0, 2, 2);
     try std.testing.expectEqual(@as(u32, 2), media.fb_header.width);
     try std.testing.expectError(error.BadFrameShape, media.ensureBuffers(0x4000_0001, 1, 1));
+    try std.testing.expectError(error.BadFrameShape, media.ensureBuffers(8192, 8192, 8192 * 8192));
+    try std.testing.expectError(error.BadFrameShape, media.writeGrayscale(0, 4, &.{}, 0, 0, 0, 0));
     try std.testing.expectEqual(@as(u32, 2), media.fb_header.width);
 }

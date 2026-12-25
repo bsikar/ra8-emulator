@@ -39,11 +39,16 @@ pub const Manifest = struct {
     labels: ?[]const u8 = null,
 };
 
+pub const max_labels_bytes: usize = 4096;
+
 pub fn encode(buffer: []u8, metadata: Metadata, recording: bool) ![]const u8 {
     try text(metadata.board);
     try text(metadata.elf0.name);
     if (metadata.elf1) |image| {
         try text(image.name);
+    }
+    if (metadata.labels) |labels| {
+        try labelsCheck(labels);
     }
 
     var out = std.Io.Writer.fixed(buffer);
@@ -66,6 +71,12 @@ fn text(value: []const u8) !void {
     if (std.mem.findScalar(u8, value, 0) != null) return error.InvalidMetadata;
 }
 
+fn labelsCheck(value: []const u8) !void {
+    if (value.len > max_labels_bytes) return error.InvalidMetadata;
+    if (!std.unicode.utf8ValidateSlice(value)) return error.InvalidMetadata;
+    if (std.mem.findScalar(u8, value, 0) != null) return error.InvalidMetadata;
+}
+
 /// Required fields have no parse defaults: a truncated manifest cannot masquerade as version 1.
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Manifest) {
     if (bytes.len > 8192) return error.TooLarge;
@@ -79,6 +90,9 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(
     try imageCheck(value.elf0);
     if (value.elf1) |image| {
         try imageCheck(image);
+    }
+    if (value.labels) |labels| {
+        try labelsCheck(labels);
     }
     return parsed;
 }
@@ -155,4 +169,28 @@ test "manifest admission rejects missing fields unknown versions and malformed i
     defer std.testing.allocator.free(bad_identity);
     try std.testing.expectError(error.BadIdentity, decode(std.testing.allocator, bad_identity));
     try std.testing.expectError(error.MissingField, decode(std.testing.allocator, "{}"));
+}
+
+test "manifest rejects NUL invalid UTF-8 and oversized labels on encode and decode" {
+    var buffer: [8192]u8 = undefined;
+    var value = test_metadata;
+    const too_long: [max_labels_bytes + 1]u8 = @splat('a');
+    for ([_][]const u8{ "bad\x00label", "\xff\xfe", &too_long }) |bad| {
+        value.labels = bad;
+        try std.testing.expectError(error.InvalidMetadata, encode(&buffer, value, false));
+    }
+
+    const base_bytes = try encode(&buffer, test_metadata, false);
+    var parsed = try decode(std.testing.allocator, base_bytes);
+    defer parsed.deinit();
+
+    parsed.value.labels = "has\x00nul";
+    const nul_json = try std.json.Stringify.valueAlloc(std.testing.allocator, parsed.value, .{});
+    defer std.testing.allocator.free(nul_json);
+    try std.testing.expectError(error.InvalidMetadata, decode(std.testing.allocator, nul_json));
+
+    parsed.value.labels = &too_long;
+    const huge_json = try std.json.Stringify.valueAlloc(std.testing.allocator, parsed.value, .{});
+    defer std.testing.allocator.free(huge_json);
+    try std.testing.expectError(error.InvalidMetadata, decode(std.testing.allocator, huge_json));
 }

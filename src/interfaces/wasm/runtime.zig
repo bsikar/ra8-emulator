@@ -18,6 +18,7 @@ const rpc_handlers = @import("rpc_handlers.zig");
 const rpc = proto.rpc;
 
 pub const max_elf_bytes: usize = harness_mod.limits.max_elf_bytes;
+pub const max_profile_bytes: usize = 64 * 1024;
 pub const default_tick_budget: u32 = 50_000;
 
 pub const ChunkUpload = struct {
@@ -149,6 +150,7 @@ pub const Runtime = struct {
     }
 
     pub fn configure(self: *Runtime, machine_name: []const u8, profile_text: []const u8) !void {
+        if (profile_text.len > max_profile_bytes) return error.ProfileTooLarge;
         const next_machine = if (machine_name.len != 0)
             resolveMachine(machine_name) orelse return error.UnknownMachine
         else
@@ -320,6 +322,12 @@ test "configure preserves existing board_profile on OOM and loadElf(.cpu1) requi
 
     failing.fail_index = failing.alloc_index;
     try std.testing.expectError(error.OutOfMemory, rt.configure("", "profile-b"));
+    try std.testing.expectEqualStrings("profile-a", rt.board_profile.?);
+
+    const huge_profile = try std.testing.allocator.alloc(u8, max_profile_bytes + 1);
+    defer std.testing.allocator.free(huge_profile);
+    @memset(huge_profile, 'p');
+    try std.testing.expectError(error.ProfileTooLarge, rt.configure("", huge_profile));
     try std.testing.expectEqualStrings("profile-a", rt.board_profile.?);
 
     try std.testing.expectError(error.NoSession, rt.loadElf(.cpu1, &.{ 0x7f, 'E', 'L', 'F' }));

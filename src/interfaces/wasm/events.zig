@@ -256,6 +256,7 @@ pub const Feeds = struct {
         const h16: u16 = @intCast(@min(frame.height, std.math.maxInt(u16)));
         media.writeGrayscale(frame.width, frame.height, frame.pixels, 0, 0, w16, h16) catch {
             self.dropped_events +%= 1;
+            return;
         };
         for (pending.saw, 0..) |due, idx| {
             if (!due) continue;
@@ -317,8 +318,9 @@ fn emitDirtyStrips(
     var y: usize = 0;
     while (y < height) {
         const rows = @min(rows_per_chunk, @as(usize, height) - y);
-        const start = y * w_usize;
-        const end = start + rows * w_usize;
+        const start = std.math.mul(usize, y, w_usize) catch break;
+        const span = std.math.mul(usize, rows, w_usize) catch break;
+        const end = std.math.add(usize, start, span) catch break;
         if (end > pixels.len) break;
         const rect: proto.DirtyRect = .{
             .core = core,
@@ -384,4 +386,15 @@ test "FrameWriter encodes contiguous ra8_rpc event frames" {
     try std.testing.expectEqual(@backingInt(proto.Topic.stop), ev.topic);
     const decoded = try rpc.codec.decode(proto.Stopped, ev.payload);
     try std.testing.expectEqual(stop, decoded);
+}
+
+test "emitDirtyStrips handles short pixel buffers without out-of-bounds slicing" {
+    var out_buf: [256]u8 = undefined;
+    var scratch: [256]u8 = undefined;
+    var writer: FrameWriter = .{ .buf = &out_buf };
+    var dropped: u32 = 0;
+    const short_pixels = [_]u8{ 1, 2, 3 };
+    emitDirtyStrips(&writer, .cpu0, 65535, 65535, 0, &short_pixels, &scratch, &dropped);
+    try std.testing.expectEqual(@as(usize, 0), writer.written().len);
+    try std.testing.expectEqual(@as(u32, 0), dropped);
 }
