@@ -4,8 +4,8 @@
 //! Non-secure alias `0x1000_0000` above it; a machine description may instead
 //! install its own `MmioWindow` list and `UnknownPolicy` on `Bus` so unmapped
 //! gaps and unmodelled registers fault as the target specifies (RA8EMU-1343).
+const registry_index = @import("registry_index.zig");
 const snapshot = @import("ra8_snapshot");
-
 const std = @import("std");
 
 /// The default RA8 Secure peripheral window and Non-secure alias.
@@ -148,6 +148,7 @@ pub const max_blocks = 192;
 pub const Bus = struct {
     blocks: [max_blocks]Block = undefined,
     count: usize = 0,
+    index: registry_index.Index(Block, max_blocks) = .{},
     cells: std.AutoHashMap(u32, Cell),
     counters: Counters = .{},
     windows: []const MmioWindow = &default_windows,
@@ -273,15 +274,14 @@ pub const Bus = struct {
         for (self.blocks[0..self.count]) |existing| {
             if (block.base < existing.end() and existing.base < block.end()) return Error.OverlappingBlock;
         }
+        const idx: u8 = @intCast(self.count);
         self.blocks[self.count] = block;
         self.count += 1;
+        if (block.size > 0) self.index.insert(block.base, idx);
     }
 
     pub fn blockFor(self: *Bus, address: u32) ?*Block {
-        for (self.blocks[0..self.count]) |*block| {
-            if (block.covers(address)) return block;
-        }
-        return null;
+        return self.index.lookup(&self.blocks, address);
     }
 
     pub fn tryRead(self: *Bus, address: u32, width: u3) ?u32 {
@@ -651,3 +651,35 @@ const TestBlock = struct {
         };
     }
 };
+
+test "sorted block index and MRU lookup match out-of-order blocks and gaps" {
+    var bus = test_Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var b_high = TestBlock{};
+    var b_low = TestBlock{};
+    var b_mid = TestBlock{};
+    var b_empty = TestBlock{};
+
+    try bus.add(b_high.descriptor(test_base + 0x8000, 0x100));
+    try bus.add(b_low.descriptor(test_base + 0x1000, 0x200));
+    try bus.add(b_mid.descriptor(test_base + 0x4000, 0x100));
+    try bus.add(b_empty.descriptor(test_base + 0x6000, 0));
+
+    // Insertion order in `blocks` stays intact for listing/metrics callers.
+    try std.testing.expectEqual(test_base + 0x8000, bus.blocks[0].base);
+    try std.testing.expectEqual(test_base + 0x1000, bus.blocks[1].base);
+    try std.testing.expectEqual(test_base + 0x4000, bus.blocks[2].base);
+
+    // Gap misses: below lowest, between blocks, on zero-size block, above highest.
+    try std.testing.expect(bus.blockFor(test_base + 0x0FFC) == null);
+    try std.testing.expect(bus.blockFor(test_base + 0x1200) == null);
+    try std.testing.expect(bus.blockFor(test_base + 0x6000) == null);
+    try std.testing.expect(bus.blockFor(test_base + 0x8100) == null);
+
+    // Hits populate and switch MRU across start/end edges.
+    try std.testing.expectEqual(test_base + 0x4000, bus.blockFor(test_base + 0x4000).?.base);
+    try std.testing.expectEqual(test_base + 0x4000, bus.blockFor(test_base + 0x40FF).?.base);
+    try std.testing.expectEqual(test_base + 0x1000, bus.blockFor(test_base + 0x11FF).?.base);
+    try std.testing.expectEqual(test_base + 0x8000, bus.blockFor(test_base + 0x8004).?.base);
+    try std.testing.expectEqual(test_base + 0x8000, bus.blockFor(test_base + 0x80FC).?.base);
+}

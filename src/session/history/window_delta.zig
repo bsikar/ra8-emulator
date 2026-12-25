@@ -61,10 +61,7 @@ pub const Delta = struct {
         }
         var at: usize = 0;
         for (self.runs) |run| {
-            const span = image.items[run.offset..][0..run.len];
-            for (span, self.xor[at..][0..run.len]) |*byte, x| {
-                byte.* ^= x;
-            }
+            xorInPlace(image.items[run.offset..][0..run.len], self.xor[at..][0..run.len]);
             at += run.len;
         }
     }
@@ -86,37 +83,115 @@ pub fn encode(allocator: Allocator, pre: []const u8, post: []const u8) !Delta {
 /// The XOR delta between two equal-length spans that start `base` bytes
 /// into the image they belong to, its runs placed in that image. It does
 /// not classify the runs: the caller knows what the span holds.
-pub fn encodeRuns(allocator: Allocator, pre: []const u8, post: []const u8, base: usize) !Delta {
-    var runs: std.ArrayList(Run) = .empty;
-    errdefer runs.deinit(allocator);
-    var total: usize = 0;
-    var i: usize = 0;
-    while (i < pre.len) : (i += 1) {
-        if (pre[i] == post[i]) continue;
-        if (runs.items.len > 0) {
-            const last = &runs.items[runs.items.len - 1];
+const scan_vec_len: usize = 32;
+const ScanVec = @Vector(scan_vec_len, u8);
+
+const RunCollector = struct {
+    stack: [32]Run = undefined,
+    stack_len: usize = 0,
+    heap: std.ArrayList(Run) = .empty,
+    total: usize = 0,
+
+    fn deinit(self: *RunCollector, allocator: Allocator) void {
+        self.heap.deinit(allocator);
+    }
+
+    fn slice(self: *const RunCollector) []const Run {
+        return if (self.heap.items.len > 0) self.heap.items else self.stack[0..self.stack_len];
+    }
+
+    fn recordByte(self: *RunCollector, allocator: Allocator, pos: usize) !void {
+        const items = if (self.heap.items.len > 0) self.heap.items else self.stack[0..self.stack_len];
+        if (items.len > 0) {
+            const last = &items[items.len - 1];
             const last_end = @as(usize, last.offset) + last.len;
-            if (base + i - last_end <= merge_gap) {
-                total += base + i + 1 - last_end;
-                last.len = @intCast(base + i + 1 - last.offset);
-                continue;
+            if (pos - last_end <= merge_gap) {
+                self.total += pos + 1 - last_end;
+                last.len = @intCast(pos + 1 - last.offset);
+                return;
             }
         }
-        try runs.append(allocator, .{ .offset = @intCast(base + i), .len = 1 });
-        total += 1;
+        const entry: Run = .{ .offset = @intCast(pos), .len = 1 };
+        if (self.heap.items.len == 0 and self.stack_len < self.stack.len) {
+            self.stack[self.stack_len] = entry;
+            self.stack_len += 1;
+        } else {
+            if (self.heap.items.len == 0) {
+                try self.heap.ensureTotalCapacity(allocator, self.stack.len * 2);
+                self.heap.appendSliceAssumeCapacity(self.stack[0..self.stack_len]);
+            }
+            try self.heap.append(allocator, entry);
+        }
+        self.total += 1;
     }
-    const xor = try allocator.alloc(u8, total);
+
+    fn toOwned(self: *RunCollector, allocator: Allocator) ![]Run {
+        if (self.heap.items.len > 0) return self.heap.toOwnedSlice(allocator);
+        if (self.stack_len == 0) return &.{};
+        return allocator.dupe(Run, self.stack[0..self.stack_len]);
+    }
+};
+
+fn collectScalar(
+    collector: *RunCollector,
+    allocator: Allocator,
+    pre: []const u8,
+    post: []const u8,
+    base: usize,
+    start: usize,
+    end: usize,
+) !void {
+    var i = start;
+    while (i < end) : (i += 1) {
+        if (pre[i] != post[i]) try collector.recordByte(allocator, base + i);
+    }
+}
+
+fn xorFill(dst: []u8, a: []const u8, b: []const u8) void {
+    var i: usize = 0;
+    while (i + scan_vec_len <= dst.len) : (i += scan_vec_len) {
+        const va: ScanVec = a[i..][0..scan_vec_len].*;
+        const vb: ScanVec = b[i..][0..scan_vec_len].*;
+        dst[i..][0..scan_vec_len].* = va ^ vb;
+    }
+    while (i < dst.len) : (i += 1) {
+        dst[i] = a[i] ^ b[i];
+    }
+}
+
+fn xorInPlace(dst: []u8, src: []const u8) void {
+    var i: usize = 0;
+    while (i + scan_vec_len <= dst.len) : (i += scan_vec_len) {
+        const va: ScanVec = dst[i..][0..scan_vec_len].*;
+        const vb: ScanVec = src[i..][0..scan_vec_len].*;
+        dst[i..][0..scan_vec_len].* = va ^ vb;
+    }
+    while (i < dst.len) : (i += 1) {
+        dst[i] ^= src[i];
+    }
+}
+
+pub fn encodeRuns(allocator: Allocator, pre: []const u8, post: []const u8, base: usize) !Delta {
+    var collector: RunCollector = .{};
+    errdefer collector.deinit(allocator);
+    var i: usize = 0;
+    while (i + scan_vec_len <= pre.len) : (i += scan_vec_len) {
+        const va: ScanVec = pre[i..][0..scan_vec_len].*;
+        const vb: ScanVec = post[i..][0..scan_vec_len].*;
+        if (@reduce(.And, va == vb)) continue;
+        try collectScalar(&collector, allocator, pre, post, base, i, i + scan_vec_len);
+    }
+    if (i < pre.len) try collectScalar(&collector, allocator, pre, post, base, i, pre.len);
+    if (collector.total == 0) return .{};
+    const xor = try allocator.alloc(u8, collector.total);
     errdefer allocator.free(xor);
     var at: usize = 0;
-    for (runs.items) |run| {
+    for (collector.slice()) |run| {
         const from = run.offset - base;
-        for (xor[at..][0..run.len], pre[from..][0..run.len], post[from..][0..run.len]) |*x, a, b| {
-            x.* = a ^ b;
-        }
+        xorFill(xor[at..][0..run.len], pre[from..][0..run.len], post[from..][0..run.len]);
         at += run.len;
     }
-    const owned = try runs.toOwnedSlice(allocator);
-    errdefer allocator.free(owned);
+    const owned = try collector.toOwned(allocator);
     return .{ .runs = owned, .xor = xor };
 }
 
@@ -277,4 +352,40 @@ test "the delta's byte count is its heap and nothing for the struct" {
     var d = try delta_mod.encode(gpa, pre, post);
     defer d.deinit(gpa);
     try std.testing.expectEqual(d.runs.len * @sizeOf(delta_mod.Run) + d.xor.len, d.bytes());
+}
+
+test "SIMD encodeRuns handles 32-byte boundaries, identical spans, and >32-run heap spill" {
+    var pre: [1024]u8 = undefined;
+    for (&pre, 0..) |*b, idx| {
+        b.* = @truncate(idx *% 37 +% 5);
+    }
+    var post = pre;
+
+    // Identical span produces empty delta with zero allocations.
+    var empty = try delta_mod.encodeRuns(gpa, &pre, &post, 12);
+    defer empty.deinit(gpa);
+    try std.testing.expectEqual(@as(usize, 0), empty.runs.len);
+    try std.testing.expectEqual(@as(usize, 0), empty.xor.len);
+
+    // >32 separate runs spaced > merge_gap apart force stack->heap collector spill
+    // and exercise vector-boundary offsets (0, 31, 32, 33, ..., 999).
+    var run_count: usize = 0;
+    var off: usize = 0;
+    while (off < pre.len) : (off += 20) {
+        post[off] ^= 0x5A;
+        run_count += 1;
+    }
+    try std.testing.expect(run_count > 32);
+
+    var delta = try delta_mod.encodeRuns(gpa, &pre, &post, 0);
+    defer delta.deinit(gpa);
+    try std.testing.expectEqual(run_count, delta.runs.len);
+
+    var image: std.ArrayList(u8) = .empty;
+    defer image.deinit(gpa);
+    try image.appendSlice(gpa, &pre);
+    try delta.flip(gpa, &image, true);
+    try std.testing.expectEqualSlices(u8, &post, image.items);
+    try delta.flip(gpa, &image, false);
+    try std.testing.expectEqualSlices(u8, &pre, image.items);
 }
