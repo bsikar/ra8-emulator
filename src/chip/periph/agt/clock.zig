@@ -107,8 +107,9 @@ pub fn step(per_boundary: u16, source: Source) u16 {
 /// PCLKB never counts: both answer null.
 pub fn underflowInNs(count: u16, source: Source, pclkb_hz: u64) ?u64 {
     if (source.cascaded() or pclkb_hz == 0) return null;
-    const edges: u64 = (@as(u64, count) + 1) * source.divider();
-    return (edges * ns_per_s + pclkb_hz - 1) / pclkb_hz;
+    const edges: u128 = (@as(u128, count) + 1) * source.divider();
+    const ns = (edges * ns_per_s + pclkb_hz - 1) / pclkb_hz;
+    return @intCast(@min(ns, std.math.maxInt(u64)));
 }
 
 const ns_per_s: u64 = 1_000_000_000;
@@ -270,4 +271,8 @@ test "an underflow time rounds up, and a channel with no clock has none" {
     try std.testing.expectEqual(@as(?u64, null), clk.underflowInNs(5, .pclkb, 0));
     // The full 16-bit span at PCLKB/8 does not overflow the arithmetic.
     try std.testing.expectEqual(@as(?u64, 65536 * 8 * 10), clk.underflowInNs(0xFFFF, .pclkb_div8, 100_000_000));
+}
+
+test "underflowInNs handles maxInt(u64) pclkb_hz without u64 overflow" {
+    try std.testing.expectEqual(@as(?u64, 1), clk.underflowInNs(0xFFFF, .pclkb_div8, std.math.maxInt(u64)));
 }

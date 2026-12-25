@@ -142,7 +142,7 @@ pub fn withCount(dmcra: u32, remaining: u32) u32 {
 
 /// Walk an address by a signed step, wrapping the way a 32-bit register does.
 pub fn walk(address: u32, delta: i64) u32 {
-    const signed: i64 = @as(i64, address) + delta;
+    const signed: i64 = @as(i64, address) +% delta;
     return @truncate(@as(u64, @bitCast(signed)));
 }
 
@@ -187,13 +187,13 @@ pub fn transferCost(src: u32, dst: u32, moved: u32, other_armed: u32, short: boo
     const src_reg = busRegion(src);
     const dst_reg = busRegion(dst);
     const same_port = src_reg == dst_reg;
-    const contention = units * @as(u64, if (same_port) 2 else 1);
-    const wait_per_unit = regionWait(src_reg) + regionWait(dst_reg) +
-        @as(u64, if (same_port) 1 else 0) + @as(u64, other_armed);
+    const contention = units *| @as(u64, if (same_port) 2 else 1);
+    const wait_per_unit = regionWait(src_reg) +| regionWait(dst_reg) +|
+        @as(u64, if (same_port) 1 else 0) +| @as(u64, other_armed);
     const fault_stall: u64 = if (short) 2 else 0;
     return .{
         .dma_transfers = 1,
-        .dma_stall_cycles = units * wait_per_unit + fault_stall,
+        .dma_stall_cycles = (units *| wait_per_unit) +| fault_stall,
         .bus_contention_cycles = contention,
     };
 }
@@ -344,3 +344,10 @@ const memcopy = xfer.Plan{
     .source = .increment,
     .destination = .increment,
 };
+
+test "walk wraps extreme i64 delta and transferCost saturates u64 stalls" {
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), walk(0, std.math.maxInt(i64)));
+    const cost = transferCost(0x6000_0000, 0x6000_1000, std.math.maxInt(u32), std.math.maxInt(u32), true);
+    try std.testing.expectEqual(@as(u64, 1), cost.dma_transfers);
+    try std.testing.expectEqual(std.math.maxInt(u64), cost.dma_stall_cycles);
+}

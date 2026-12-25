@@ -26,13 +26,13 @@ fn makeVTable(comptime issuer: periph.Issuer) irq_source.IrqSource.VTable {
             const self: *icu.Icu = @ptrCast(@alignCast(ctx));
             const table = self.tableFor(issuer);
             const slot = icu.slotIn(table, event) orelse {
-                self.unlinked += 1;
+                self.unlinked +%= 1;
                 return;
             };
-            self.raised += 1;
+            self.raised +%= 1;
             if (slot >= irq_lines or table[slot] & icu.field.ir != 0) return;
             table[slot] |= icu.field.ir;
-            if (try sink.pend(@intCast(slot), irq_lines)) self.pends += 1;
+            if (try sink.pend(@intCast(slot), irq_lines)) self.pends +%= 1;
         }
 
         fn repend(ctx: *anyopaque, sink: irq_source.Sink, irq_lines: u16) irq_source.SinkError!void {
@@ -42,7 +42,7 @@ fn makeVTable(comptime issuer: periph.Issuer) irq_source.IrqSource.VTable {
                 if (link & icu.field.ir == 0) continue;
                 const line: u16 = @intCast(slot);
                 if (try sink.isPending(line, irq_lines)) continue;
-                if (try sink.pend(line, irq_lines)) self.repends += 1;
+                if (try sink.pend(line, irq_lines)) self.repends +%= 1;
             }
         }
 
@@ -108,4 +108,13 @@ test "ICU IrqSource routes linked events, clamps to irq_lines, and re-pends latc
 
     src.acknowledge(5);
     try std.testing.expect(!src.asserted(5));
+}
+
+test "icu source counters wrap instead of panicking at maxInt(u64)" {
+    var unit = test_icu.Icu.init();
+    unit.unlinked = std.math.maxInt(u64);
+    var nvic: FakeNvic = .{};
+    const src = forIssuer(&unit, .cpu0);
+    try src.raise(&nvic, 64, 0x055);
+    try std.testing.expectEqual(@as(u64, 0), unit.unlinked);
 }

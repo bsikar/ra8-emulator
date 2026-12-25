@@ -133,7 +133,7 @@ pub const Channel = struct {
             // Reaching exactly zero is not the underflow: the borrow happens
             // on the next decrement past it.
             self.counter = before - step;
-            self.match(before, false);
+            self.match(before, false, false);
             return false;
         }
         const span = @as(u32, self.reload) + 1;
@@ -141,20 +141,20 @@ pub const Channel = struct {
         self.counter = self.reload - @as(u16, @intCast((deficit - 1) % span));
         self.cr |= control.tundf;
         self.underflows +%= 1;
-        self.match(before, true);
+        self.match(before, true, deficit > span);
         return true;
     }
 
     /// Flag the compare values this chunk counted past, on the sides
     /// AGTCMSR armed. A side the driver never enabled counts the crossing
     /// and raises nothing.
-    fn match(self: *Channel, before: u16, wrapped: bool) void {
-        if (crossed(before, self.counter, wrapped, self.reload, self.cmpa)) {
-            self.side(.a, control.tcmaf, &self.matches_a);
-        }
-        if (crossed(before, self.counter, wrapped, self.reload, self.cmpb)) {
-            self.side(.b, control.tcmbf, &self.matches_b);
-        }
+    fn match(self: *Channel, before: u16, wrapped: bool, multi_wrap: bool) void {
+        const hit_a = (multi_wrap and self.cmpa <= self.reload) or
+            crossed(before, self.counter, wrapped, self.reload, self.cmpa);
+        if (hit_a) self.side(.a, control.tcmaf, &self.matches_a);
+        const hit_b = (multi_wrap and self.cmpb <= self.reload) or
+            crossed(before, self.counter, wrapped, self.reload, self.cmpb);
+        if (hit_b) self.side(.b, control.tcmbf, &self.matches_b);
     }
 
     /// One crossing, on one side: the flag when the function is enabled,
@@ -188,6 +188,7 @@ pub const Channel = struct {
     }
 
     fn readByte(self: *const Channel, local: u32) u8 {
+        if (local >= stride) return 0;
         return switch (local) {
             off.cnt, off.cnt + 1 => lane(self.counter, local - off.cnt),
             off.cma, off.cma + 1 => lane(self.cmpa, local - off.cma),
@@ -200,6 +201,7 @@ pub const Channel = struct {
     }
 
     fn writeByte(self: *Channel, local: u32, byte: u8) void {
+        if (local >= stride) return;
         switch (local) {
             off.cnt, off.cnt + 1 => self.seed(local - off.cnt, byte),
             off.cma, off.cma + 1 => self.compare(&self.cmpa, local - off.cma, byte),
@@ -586,4 +588,18 @@ test {
     _ = clk;
     _ = cmp;
     _ = sched;
+}
+
+test "multi-wrap advance flags enabled compare values in [before, after]" {
+    var ch: agt.Channel = .{
+        .counter = 5,
+        .reload = 10,
+        .cmpa = 6,
+        .cr = agt.control.tstart,
+        .cmsr = agt.compare.mask.tcmea,
+    };
+    try std.testing.expect(ch.advance(97));
+    try std.testing.expectEqual(@as(u16, 7), ch.counter);
+    try std.testing.expect(ch.cr & agt.control.tcmaf != 0);
+    try std.testing.expectEqual(@as(u32, 1), ch.matches_a);
 }

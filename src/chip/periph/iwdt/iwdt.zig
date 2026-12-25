@@ -197,8 +197,9 @@ pub const Iwdt = struct {
     /// while the counter is not running.
     pub fn underflowDueAt(self: *const Iwdt, now_ns: u64) ?u64 {
         if (!self.armed) return null;
-        const ticks = @max(1, (@as(u64, self.counter) + counts_per_tick - 1) / counts_per_tick);
-        return now_ns + ticks * wdt_clock.ns_per_tick - self.carry_ns;
+        const ticks = @max(@as(u128, 1), (@as(u128, self.counter) + counts_per_tick - 1) / counts_per_tick);
+        const at = (@as(u128, now_ns) + ticks * wdt_clock.ns_per_tick) -| self.carry_ns;
+        return @intCast(@min(at, std.math.maxInt(u64)));
     }
 
     /// Put the next underflow on `queue` under `wdt_clock.queue_id.iwdt`,
@@ -521,4 +522,12 @@ test {
     _ = iwdt_status;
     _ = option_memory;
     _ = wdt_clock;
+}
+
+test "IWDT underflowDueAt saturates at maxInt(u64) and zero without overflow or underflow" {
+    var unit = test_iwdt.Iwdt.init();
+    refreshed(&unit);
+    try std.testing.expectEqual(@as(?u64, std.math.maxInt(u64)), unit.underflowDueAt(std.math.maxInt(u64)));
+    unit.carry_ns = wdt_clock.ns_per_tick * 100;
+    try std.testing.expectEqual(@as(?u64, 0), unit.underflowDueAt(0));
 }

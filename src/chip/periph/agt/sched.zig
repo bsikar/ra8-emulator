@@ -28,7 +28,7 @@ const pclkb_hz: u64 = @as(u64, agt.step_per_tick) * timebase.default_hz / cadenc
 pub fn dueAt(channel: agt.Channel, index: usize, now_ns: u64) ?u64 {
     if (!channel.running()) return null;
     const in_ns = clk.underflowInNs(channel.counter, channel.source(index), pclkb_hz) orelse return null;
-    return now_ns + in_ns;
+    return now_ns +| in_ns;
 }
 
 /// The queue id channel `index` schedules its underflow under.
@@ -73,6 +73,7 @@ pub fn tickFor(timer: *agt.Agt, from_ns: u64, to_ns: u64) void {
 /// Counts of a PCLKB / `divider` clock between two virtual times. Clamped
 /// to the counter's width; a boundary that long wraps the count anyway.
 pub fn countsBetween(from_ns: u64, to_ns: u64, divider: u16) u16 {
+    if (to_ns <= from_ns or divider == 0) return 0;
     const counts = countsAt(to_ns, divider) - countsAt(from_ns, divider);
     return @intCast(@min(counts, std.math.maxInt(u16)));
 }
@@ -194,4 +195,11 @@ test "arm puts each running channel's underflow on the queue under its own id" {
     timer.channels[3].cr = 0;
     try sched.arm(&timer, &queue, 7_000);
     try std.testing.expectEqual(@as(?u64, null), queue.next());
+}
+
+test "countsBetween guards reversed intervals and zero divider, and dueAt saturates" {
+    try std.testing.expectEqual(@as(u16, 0), sched.countsBetween(2000, 1000, 1));
+    try std.testing.expectEqual(@as(u16, 0), sched.countsBetween(1000, 2000, 0));
+    const timer = started(100, 0);
+    try std.testing.expectEqual(@as(?u64, std.math.maxInt(u64)), sched.dueAt(timer.channels[0], 0, std.math.maxInt(u64)));
 }

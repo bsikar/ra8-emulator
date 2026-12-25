@@ -116,7 +116,7 @@ pub const Log = struct {
         const now = modeOf(after);
         if (now == modeOf(before)) return after;
         if (self.first == null) self.first = now;
-        self.changes += 1;
+        self.changes +%= 1;
         return after;
     }
 
@@ -149,37 +149,41 @@ pub const Step = struct {
 /// channel's GTPR with its zero already resolved, so it is never zero.
 pub fn advance(mode: Mode, cnt: u32, rising: bool, period: u32, delta: u64) Step {
     if (mode.symmetric()) return fold(cnt, rising, period, delta);
-    const next = @as(u64, cnt) + delta;
+    const next = @as(u128, cnt) + delta;
     if (mode.once()) {
         if (next <= period) return .{ .cnt = @intCast(next) };
         return .{ .cnt = period, .peaks = 1, .halted = true };
     }
-    const span = @as(u64, period) + 1;
+    const span = @as(u128, period) + 1;
     if (next <= period) return .{ .cnt = @intCast(next) };
-    return .{ .cnt = @intCast(next % span), .peaks = @intCast(next / span) };
+    return .{
+        .cnt = @intCast(next % span),
+        .peaks = @intCast(@min(next / span, std.math.maxInt(u32))),
+    };
 }
 
 /// The triangle. A position on the rising half is the count itself; one on
 /// the falling half is the cycle less the count, so the whole ramp is a
 /// single phase that advances and folds back.
 fn fold(cnt: u32, rising: bool, period: u32, delta: u64) Step {
-    const cycle = 2 * @as(u64, period);
+    const cycle = 2 * @as(u128, period);
     if (cycle == 0) return .{ .cnt = 0 };
-    const phase = if (rising) @as(u64, cnt) else cycle - @min(@as(u64, cnt), cycle);
+    const phase = if (rising) @as(u128, cnt) else cycle - @min(@as(u128, cnt), cycle);
     const total = phase + delta;
     const landed = total % cycle;
+    const peak_diff = reached(total, period, cycle) - reached(phase, period, cycle);
     return .{
         .cnt = if (landed <= period) @intCast(landed) else @intCast(cycle - landed),
         .rising = landed < period,
-        .peaks = @intCast(reached(total, period, cycle) - reached(phase, period, cycle)),
-        .troughs = @intCast(total / cycle),
+        .peaks = @intCast(@min(peak_diff, std.math.maxInt(u32))),
+        .troughs = @intCast(@min(total / cycle, std.math.maxInt(u32))),
     };
 }
 
 /// How many peaks a phase of 0 up to `at` has passed. A peak sits at
 /// `period` and every cycle after it, so the count of them in a chunk is the
 /// difference between the two ends.
-fn reached(at: u64, period: u32, cycle: u64) u64 {
+fn reached(at: u128, period: u32, cycle: u128) u128 {
     if (at < period) return 0;
     return (at - period) / cycle + 1;
 }
@@ -441,4 +445,12 @@ test "a channel left in the shape it first asked for is not overwritten" {
     _ = log.note(control(6), control(6) & ~gpt.control.cst);
     try testing.expectEqual(@as(u32, 1), log.changes);
     try testing.expect(!log.overwritten(.triangle_pwm3));
+}
+
+test "advance saturates peak and trough counts on huge deltas without overflow" {
+    const saw = test_md.advance(.saw_pwm, 1, true, 1, std.math.maxInt(u64));
+    try std.testing.expectEqual(std.math.maxInt(u32), saw.peaks);
+    const tri = test_md.advance(.triangle_pwm, 0, true, 1, std.math.maxInt(u64));
+    try std.testing.expectEqual(std.math.maxInt(u32), tri.peaks);
+    try std.testing.expectEqual(std.math.maxInt(u32), tri.troughs);
 }

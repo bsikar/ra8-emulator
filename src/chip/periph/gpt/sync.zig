@@ -40,6 +40,7 @@ pub fn base(action: Action) u32 {
 /// The channel bits an access carries, sitting where they belong in the
 /// register: a byte store one in from the base names channels 8..15.
 pub fn carried(lane: u32, width: u3, value: u32) u32 {
+    if (lane >= 4 or width == 0) return 0;
     const kept: u32 = if (width >= 4)
         ~@as(u32, 0)
     else
@@ -79,6 +80,7 @@ pub fn dispatch(
 ) void {
     var named: u32 = 0;
     for (channels, 0..) |*channel, index| {
+        if (index >= 32) break;
         if (bits & (@as(u32, 1) << @intCast(index)) == 0) continue;
         named += 1;
         switch (action) {
@@ -89,9 +91,9 @@ pub fn dispatch(
     }
     state.acted +%= named;
     if (named > 1) state.together +%= 1;
-    const present: u32 = (@as(u32, 1) << @intCast(channels.len)) - 1;
+    const present: u32 = if (channels.len >= 32) ~@as(u32, 0) else (@as(u32, 1) << @intCast(channels.len)) - 1;
     state.absent +%= @popCount(bits & ~present);
-    const own: u32 = @as(u32, 1) << @intCast(window);
+    const own: u32 = if (window < 32) @as(u32, 1) << @intCast(window) else 0;
     if (bits != 0 and bits & own == 0) state.stray +%= 1;
 }
 
@@ -214,4 +216,16 @@ test "a store naming nobody at all is not stray" {
 test "a bank that saw nothing is quiet" {
     const state = sync.Sync{};
     try testing.expect(state.quiet());
+}
+
+test "sync handles full 32-channel banks, out-of-range lanes, and high window index" {
+    try std.testing.expectEqual(@as(u32, 0), sync.carried(4, 1, 0xFF));
+    try std.testing.expectEqual(@as(u32, 0), sync.carried(0, 0, 0xFF));
+    var wide = @as([32]Stub, @splat(.{}));
+    var state: sync.Sync = .{};
+    sync.dispatch(&state, .start, 0x8000_0001, 32, &wide);
+    try testing.expect(running(wide[0]));
+    try testing.expect(running(wide[31]));
+    try testing.expectEqual(@as(u32, 0), state.absent);
+    try testing.expectEqual(@as(u32, 1), state.stray);
 }
