@@ -22,6 +22,8 @@ const index_limit = 512;
 pub fn decode(gpa: std.mem.Allocator, stream: []const u8) Error![]i16 {
     var d = Decoder{ .gpa = gpa, .bits = .{ .buf = stream }, .out = .empty };
     errdefer d.out.deinit(gpa);
+    defer d.w_scratch.deinit(gpa);
+    defer d.z_scratch.deinit(gpa);
     while (try d.nextSlice()) {}
     return d.out.toOwnedSlice(gpa);
 }
@@ -32,16 +34,22 @@ const Bits = struct {
     pos: usize = 0,
 
     fn get(self: *Bits, len: u5) Error!u32 {
-        var data: u32 = 0;
-        var i: u5 = 0;
-        while (i < len) : (i += 1) {
-            const byte = self.pos >> 3;
-            if (byte >= self.buf.len) return error.Underrun;
-            const bit = (self.buf[byte] >> @intCast(self.pos & 7)) & 1;
-            data |= @as(u32, bit) << i;
-            self.pos += 1;
+        if (len == 0) return 0;
+        const end = self.pos + len;
+        if (end > self.buf.len * 8) return error.Underrun;
+        const byte = self.pos >> 3;
+        const shift: u6 = @intCast(self.pos & 7);
+        const mask: u64 = (@as(u64, 1) << len) - 1;
+        self.pos = end;
+        if (byte + 8 <= self.buf.len) {
+            const word = std.mem.readInt(u64, self.buf[byte..][0..8], .little);
+            return @intCast((word >> shift) & mask);
         }
-        return data;
+        var word: u64 = 0;
+        for (self.buf[byte..], 0..) |b, idx| {
+            word |= @as(u64, b) << @intCast(idx * 8);
+        }
+        return @intCast((word >> shift) & mask);
     }
 
     fn alignByte(self: *Bits) void {
@@ -174,6 +182,8 @@ const Decoder = struct {
     gpa: std.mem.Allocator,
     bits: Bits,
     out: std.ArrayList(i16),
+    w_scratch: std.ArrayList(u32) = .empty,
+    z_scratch: std.ArrayList(u32) = .empty,
     palette: Palette = .{},
     first: bool = true,
     prev_zdiv: u32 = 0,
@@ -229,10 +239,11 @@ const Decoder = struct {
 
     fn decodeSlice(self: *Decoder, h: Header) Error!void {
         const gpa = self.gpa;
-        const w_values = try gpa.alloc(u32, h.nvalues);
-        defer gpa.free(w_values);
-        const z_values = try gpa.alloc(u32, h.nvalues + @intFromBool(h.new_palette));
-        defer gpa.free(z_values);
+        const z_len = h.nvalues + @intFromBool(h.new_palette);
+        try self.w_scratch.resize(gpa, h.nvalues);
+        try self.z_scratch.resize(gpa, z_len);
+        const w_values = self.w_scratch.items;
+        const z_values = self.z_scratch.items;
         @memset(w_values, 0);
         @memset(z_values, 0);
         try self.runChunks(h, w_values, z_values);
@@ -277,10 +288,17 @@ const Decoder = struct {
     fn interleave(self: *Decoder, h: Header, w_values: []const u32, z_values: []const u32) Error!void {
         const zero_run = h.zeroRun();
         const lead = @intFromBool(h.new_palette);
-        if (h.new_palette and zero_run) try self.out.appendNTimes(self.gpa, 0, z_values[0]);
+        var needed: usize = w_values.len;
+        if (zero_run) {
+            for (z_values) |z| {
+                needed = std.math.add(usize, needed, z) catch return error.OutOfMemory;
+            }
+        }
+        try self.out.ensureUnusedCapacity(self.gpa, needed);
+        if (h.new_palette and zero_run) self.out.appendNTimesAssumeCapacity(0, z_values[0]);
         for (w_values, 0..) |index, i| {
-            try self.out.append(self.gpa, try self.palette.weight(index));
-            if (zero_run) try self.out.appendNTimes(self.gpa, 0, z_values[i + lead]);
+            self.out.appendAssumeCapacity(try self.palette.weight(index));
+            if (zero_run) self.out.appendNTimesAssumeCapacity(0, z_values[i + lead]);
         }
     }
 };
@@ -350,4 +368,41 @@ test "a reserved zero divisor is refused" {
 test "the first slice must set up a palette" {
     // ZDIV 6, SLICELEN 0, WDIV 7, WTRUNC 0, NEWPAL 0.
     try std.testing.expectError(error.BadHeader, weights.decode(std.testing.allocator, &.{ 0x06, 0x00, 0x1c, 0x00 }));
+}
+
+test "64-bit word bit-reader handles multi-slice reuse and sub-8-byte tail reads identically" {
+    const gpa = std.testing.allocator;
+    const hex = "ee00dc35bca0944c5ba35c4085e60e40ffffffffffffffffffffffffffffffff";
+    var one: [hex.len / 2]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&one, hex);
+    var quad: [one.len * 4]u8 = undefined;
+    for (0..4) |i| {
+        @memcpy(quad[i * one.len ..][0..one.len], &one);
+    }
+    const single = try weights.decode(gpa, &one);
+    defer gpa.free(single);
+    const multi = try weights.decode(gpa, &quad);
+    defer gpa.free(multi);
+    try std.testing.expectEqual(single.len * 4, multi.len);
+    for (0..4) |i| {
+        try std.testing.expectEqualSlices(i16, single, multi[i * single.len ..][0..single.len]);
+    }
+    // Exercise Bits.get across every bit offset 0..7 and width 0..31 near buffer tail
+    var buf: [11]u8 = .{ 0xA5, 0x5A, 0xF0, 0x0F, 0x3C, 0xC3, 0x99, 0x66, 0x12, 0x34, 0x78 };
+    for (0..40) |start_bit| {
+        for (0..32) |len_usize| {
+            const len: u5 = @intCast(len_usize);
+            if (start_bit + len > buf.len * 8) continue;
+            var bits = Bits{ .buf = &buf, .pos = start_bit };
+            const got = try bits.get(len);
+            var expected: u32 = 0;
+            for (0..len) |bit_i| {
+                const pos = start_bit + bit_i;
+                const bit = (buf[pos >> 3] >> @intCast(pos & 7)) & 1;
+                expected |= @as(u32, bit) << @intCast(bit_i);
+            }
+            try std.testing.expectEqual(expected, got);
+            try std.testing.expectEqual(start_bit + len, bits.pos);
+        }
+    }
 }

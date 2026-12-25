@@ -25,7 +25,7 @@ pub fn applySigned(a: i64, b: i64, shift: u6, mode: Rounding) i128 {
     return switch (mode) {
         .double => double(a, b, shift),
         .natural => natural(a, b, shift),
-        .truncate => @divTrunc(@as(i128, a) * b, @as(i128, 1) << shift),
+        .truncate => truncShift(@as(i128, a) * b, shift),
     };
 }
 
@@ -41,29 +41,35 @@ pub fn shiftRight(a: i32, shift: i32, mode: Rounding) i64 {
     };
 }
 
-fn natural(acc: i64, scale: i64, shift: u6) i128 {
+inline fn natural(acc: i64, scale: i64, shift: u6) i128 {
     const product = @as(i128, acc) * scale;
     if (shift == 0) return product;
     return (product + (@as(i128, 1) << (shift - 1))) >> shift;
 }
 
-fn double(acc: i64, scale: i64, shift: u6) i128 {
+inline fn double(acc: i64, scale: i64, shift: u6) i128 {
     const exponent = 31 - @as(i8, shift);
     const left: u7 = @intCast(@max(exponent, 0));
     const right: u7 = @intCast(@max(-exponent, 0));
     return divideByPot(doublingHighMul(@as(i128, acc) << left, scale), right);
 }
 
+/// Truncating division by 2^shift without 128-bit software division (__divti3).
+inline fn truncShift(x: i128, shift: u6) i128 {
+    if (shift == 0) return x;
+    const adj: i128 = if (x < 0) (@as(i128, 1) << shift) - 1 else 0;
+    return (x + adj) >> shift;
+}
+
 /// gemmlowp SaturatingRoundingDoublingHighMul: (a * b * 2) / 2^32 with a
-/// nudge, truncated towards zero.
-fn doublingHighMul(a: i128, b: i64) i128 {
-    const product = a * b;
-    const nudge: i128 = if (product >= 0) 1 << 30 else 1 - (1 << 30);
-    return @divTrunc(product + nudge, @as(i128, 1) << 31);
+/// nudge, truncated towards zero. For both signs, trunc((p + nudge) / 2^31)
+/// equals arithmetic right shift (p + 2^30) >> 31, avoiding __divti3.
+inline fn doublingHighMul(a: i128, b: i64) i128 {
+    return (a * b + (@as(i128, 1) << 30)) >> 31;
 }
 
 /// gemmlowp RoundingDivideByPOT: divide by 2^exponent, a tie away from zero.
-fn divideByPot(x: i128, exponent: u7) i128 {
+inline fn divideByPot(x: i128, exponent: u7) i128 {
     const mask = (@as(i128, 1) << exponent) - 1;
     const remainder = x & mask;
     const threshold = (mask >> 1) + @intFromBool(x < 0);
@@ -128,4 +134,31 @@ test "the precision field decodes three modes and refuses the fourth" {
     try std.testing.expectEqual(round.Rounding.truncate, round.Rounding.fromBits(1).?);
     try std.testing.expectEqual(round.Rounding.natural, round.Rounding.fromBits(2).?);
     try std.testing.expect(round.Rounding.fromBits(3) == null);
+}
+
+test "shift-based doublingHighMul and truncShift match exact @divTrunc across signs and boundaries" {
+    const accs = [_]i64{
+        0,             1,       -1,            2,              -2,         3,              -3,                   127,                  -128,              1024,               -1024,
+        (1 << 30) - 1, 1 << 30, (1 << 30) + 1, -(1 << 30) - 1, -(1 << 30), -(1 << 30) + 1, std.math.maxInt(i32), std.math.minInt(i32), 1_000_000_000_000, -1_000_000_000_000,
+    };
+    const scales = [_]u32{ 0, 1, 2, 1 << 30, 1321694465, 2147483647, 0xFFFF_FFFF };
+    const shifts = [_]u6{ 0, 1, 15, 31, 32, 38, 45, 63 };
+    for (accs) |acc| {
+        for (scales) |sc| {
+            for (shifts) |sh| {
+                // Exact reference for truncate
+                const ref_trunc = @divTrunc(@as(i128, acc) * sc, @as(i128, 1) << sh);
+                try std.testing.expectEqual(ref_trunc, round.apply(acc, sc, sh, .truncate));
+                // Exact reference for double (using @divTrunc in doublingHighMul)
+                const exponent = 31 - @as(i8, sh);
+                const left: u7 = @intCast(@max(exponent, 0));
+                const right: u7 = @intCast(@max(-exponent, 0));
+                const prod = (@as(i128, acc) << left) * sc;
+                const nudge: i128 = if (prod >= 0) 1 << 30 else 1 - (1 << 30);
+                const dhm_ref = @divTrunc(prod + nudge, @as(i128, 1) << 31);
+                const ref_double = divideByPot(dhm_ref, right);
+                try std.testing.expectEqual(ref_double, round.apply(acc, sc, sh, .double));
+            }
+        }
+    }
 }

@@ -221,6 +221,46 @@ pub const Source = struct {
         };
     }
 
+    /// Descriptor for an unrotated 1:1 byte-aligned texture blit whose
+    /// horizontal coordinates stay inside TEXUMASK without wrapping.
+    pub const LinearRow = struct {
+        format: texel.Format,
+        bpp: u32,
+        u_start: u32,
+        v_mask: u32,
+        v_start: i64,
+        v_step: i64,
+        colkey_enabled: bool,
+    };
+
+    /// Return a LinearRow descriptor when every row is a contiguous 1:1 texel
+    /// span with no horizontal wrapping, or null to use per-pixel sampling.
+    pub fn linearRow(self: *const Source, control2_word: u32, width: u32) ?LinearRow {
+        const format = texel.Format.decode(control2_word);
+        const bpp_bits = format.bits() orelse return null;
+        if (bpp_bits != 8 and bpp_bits != 16 and bpp_bits != 32) return null;
+        const unit_u: i32 = @as(i32, 1) << limits.subpixel_shift;
+        if (self.luxadd != unit_u or self.luyadd != 0) return null;
+        if (self.lvxaddi != 0 or (self.lvyxaddf & limits.fraction_field) != 0) return null;
+        const bound = self.masks();
+        const u_start = @as(i64, self.lustart) >> limits.subpixel_shift;
+        if (u_start < 0 or u_start + @as(i64, width) - 1 > bound.u) return null;
+        return .{
+            .format = format,
+            .bpp = bpp_bits / 8,
+            .u_start = @intCast(u_start),
+            .v_mask = bound.v,
+            .v_start = @as(i64, self.lvstarti) + @as(i64, self.lvstartf & limits.fraction_field),
+            .v_step = @as(i64, self.lvyaddi) + @as(i64, self.lvyxaddf >> limits.fraction_half_shift),
+            .colkey_enabled = control2_word & control2.colkey_enable != 0,
+        };
+    }
+
+    /// Expand a raw texel value to ARGB8888 using the programmed format/CLUT.
+    pub fn expandTexel(self: *const Source, format: texel.Format, control2_word: u32, raw: u32) u32 {
+        return self.colour(format, control2_word, raw);
+    }
+
     /// TEXMASK's two fields, decoded where the HUM puts them (Ch 62.2.16
     /// p 3700): TEXUMASK[10:0] on the U side, TEXVMASK[31:11] on the V
     /// side, the V one carrying TEXPITCH * (height - 1) rather than a row
