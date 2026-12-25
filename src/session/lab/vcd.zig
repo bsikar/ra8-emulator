@@ -17,7 +17,7 @@ fn formatId(index: usize, buf: *[4]u8) []const u8 {
     var n = index;
     var tmp: [4]u8 = undefined;
     var len: usize = 0;
-    while (true) {
+    while (len < tmp.len) {
         tmp[len] = @as(u8, '!') + @as(u8, @intCast(n % 94));
         len += 1;
         if (n < 94) break;
@@ -53,6 +53,7 @@ pub fn write(out: *std.Io.Writer, rec: *const logic.LogicRecorder, opts: Options
             try out.print("#{d}\n", .{ev.timestamp_ns});
             last_ts = ev.timestamp_ns;
         }
+        if (ev.channel_id >= rec.channel_count) continue;
         const ch = &rec.channels[ev.channel_id];
         try writeChange(out, ev.channel_id, ch.width, ev.value);
     }
@@ -67,7 +68,7 @@ fn writeChange(out: *std.Io.Writer, channel_id: u16, width: u8, value: u32) !voi
         return;
     }
     try out.writeByte('b');
-    var bit_pos: u8 = width;
+    var bit_pos: u8 = std.math.clamp(width, 1, 32);
     while (bit_pos > 0) {
         bit_pos -= 1;
         const shift: u5 = @intCast(bit_pos);
@@ -105,4 +106,17 @@ test "vcd formatId rolls over cleanly past 94 channels" {
     try std.testing.expectEqualStrings("!", formatId(0, &buf));
     try std.testing.expectEqualStrings("~", formatId(93, &buf));
     try std.testing.expectEqualStrings("!!", formatId(94, &buf));
+}
+
+test "vcd clamps out-of-range bit widths and skips invalid channel ids" {
+    var rec: logic.LogicRecorder = .{};
+    defer rec.deinit(std.testing.allocator);
+    _ = try rec.addChannel("BUS", .spi, 8, 0xA5);
+    try rec.transitions.append(std.testing.allocator, .{ .timestamp_ns = 5, .channel_id = 99, .value = 1 });
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try write(&out.writer, &rec, .{});
+    try writeChange(&out.writer, 0, 0, 1);
+    try writeChange(&out.writer, 0, 64, 0x55);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "b1 !\n") != null);
 }

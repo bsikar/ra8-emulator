@@ -161,9 +161,9 @@ pub const LogicRecorder = struct {
         var bit_idx: u4 = 0;
         while (bit_idx < 8) : (bit_idx += 1) {
             const level = ((byte >> @intCast(bit_idx)) & 1) != 0;
-            try self.recordPin(allocator, start_ns + step * (@as(u64, bit_idx) + 1), channel_id, level);
+            try self.recordPin(allocator, start_ns +| (step *| (@as(u64, bit_idx) + 1)), channel_id, level);
         }
-        try self.recordPin(allocator, start_ns + step * 9, channel_id, true);
+        try self.recordPin(allocator, start_ns +| (step *| 9), channel_id, true);
     }
 
     /// Record an 8-bit SPI Mode-0 transfer on `(sck, sdo, sdi, cs)` channels.
@@ -182,11 +182,11 @@ pub const LogicRecorder = struct {
         var bit_idx: u4 = 0;
         while (bit_idx < 8) : (bit_idx += 1) {
             const shift: u3 = @intCast(7 - bit_idx);
-            const t_rise = start_ns + @as(u64, bit_idx) * 2 * half;
+            const t_rise = start_ns +| (@as(u64, bit_idx) * 2 *| half);
             try self.recordPin(allocator, t_rise, sdo, ((tx_byte >> shift) & 1) != 0);
             try self.recordPin(allocator, t_rise, sdi, ((rx_byte >> shift) & 1) != 0);
             try self.recordPin(allocator, t_rise, sck, true);
-            try self.recordPin(allocator, t_rise + half, sck, false);
+            try self.recordPin(allocator, t_rise +| half, sck, false);
         }
     }
 
@@ -204,11 +204,11 @@ pub const LogicRecorder = struct {
         const half = @max(half_period_ns, 1);
         var idx: u4 = 0;
         while (idx < 9) : (idx += 1) {
-            const t = start_ns + @as(u64, idx) * 2 * half;
+            const t = start_ns +| (@as(u64, idx) * 2 *| half);
             const sda_val = if (idx < 8) ((byte >> @intCast(7 - idx)) & 1) != 0 else !ack;
             try self.recordPin(allocator, t, sda, sda_val);
-            try self.recordPin(allocator, t + half / 2, scl, true);
-            try self.recordPin(allocator, t + half, scl, false);
+            try self.recordPin(allocator, t +| (half / 2), scl, true);
+            try self.recordPin(allocator, t +| half, scl, false);
         }
     }
 
@@ -353,4 +353,12 @@ test "logic recorder records SPI, I2C, and GLCDC bus helpers deterministically" 
 
     try std.testing.expectEqual(@as(u64, 3000), rec.last_ts_ns);
     try std.testing.expect(rec.total_recorded > 20);
+}
+
+test "recordUartByte saturates timestamps near maxInt(u64) without overflow" {
+    var rec: LogicRecorder = .{};
+    defer rec.deinit(std.testing.allocator);
+    const ch = try rec.addChannel("TX", .uart, 1, 1);
+    try rec.recordUartByte(std.testing.allocator, std.math.maxInt(u64) - 2, 100, ch, 0x55);
+    try std.testing.expectEqual(std.math.maxInt(u64), rec.last_ts_ns);
 }

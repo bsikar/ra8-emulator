@@ -83,7 +83,7 @@ pub const Cluster = struct {
 
     /// Execute one synchronized lock-step quantum across all active nodes and fabrics.
     fn stepQuantum(self: *Cluster, allocator: std.mem.Allocator) !void {
-        const next_ns = self.now_ns + self.quantum_ns;
+        const next_ns = self.now_ns +| self.quantum_ns;
         for (self.nodes[0..self.node_count]) |*node| {
             if (!node.active) continue;
             try node.driver.stepFn(node.driver.context, node.id, self.now_ns, self.quantum_ns);
@@ -104,7 +104,9 @@ pub const Cluster = struct {
     /// Advance the synchronized cluster until `now_ns >= target_ns`.
     pub fn runUntil(self: *Cluster, allocator: std.mem.Allocator, target_ns: u64) !RunStats {
         while (self.now_ns < target_ns) {
+            const before = self.now_ns;
             try self.stepQuantum(allocator);
+            if (self.now_ns == before) break;
         }
         return self.stats;
     }
@@ -160,3 +162,11 @@ const DummyBoard = struct {
         self.last_end_ns = now_ns + quantum_ns;
     }
 };
+
+test "cluster runUntil saturates cleanly near maxInt(u64)" {
+    var c = Cluster.init(1_000);
+    c.now_ns = std.math.maxInt(u64) - 500;
+    const stats = try c.runUntil(std.testing.allocator, std.math.maxInt(u64));
+    try std.testing.expectEqual(std.math.maxInt(u64), stats.final_ns);
+    try std.testing.expectEqual(@as(u64, 1), stats.quanta_executed);
+}

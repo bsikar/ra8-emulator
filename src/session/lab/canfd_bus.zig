@@ -151,7 +151,7 @@ pub const CanFdBus = struct {
         const data_bits: u64 = @as(u64, frame.len) * 8 + 21;
         const nom_rate = @max(@as(u64, self.nominal_bitrate), 1);
         const data_rate = if (frame.fdf and frame.brs) @max(@as(u64, self.data_bitrate), 1) else nom_rate;
-        return (nom_bits * std.time.ns_per_s) / nom_rate + (data_bits * std.time.ns_per_s) / data_rate;
+        return ((nom_bits * std.time.ns_per_s) / nom_rate) +| ((data_bits * std.time.ns_per_s) / data_rate);
     }
 
     /// Run arbitration slots and deliver frames up to `now_ns`.
@@ -168,7 +168,7 @@ pub const CanFdBus = struct {
             win_frame.timestamp_ns = slot_ns;
             self.nodes[winner.node_id].tx_count += 1;
             self.total_frames += 1;
-            self.bus_free_ns = slot_ns + self.frameDurationNs(win_frame);
+            self.bus_free_ns = slot_ns +| self.frameDurationNs(win_frame);
 
             var wire_buf: [72]u8 = undefined;
             const wire_len = pcapng.encodeCanFdSocketCan(.{
@@ -308,3 +308,12 @@ const CanCollector = struct {
         }
     }
 };
+
+test "canfd pump saturates bus_free_ns near maxInt(u64)" {
+    var bus = CanFdBus.init(.{});
+    defer bus.deinit(std.testing.allocator);
+    const n0 = try bus.addNode(null, .{});
+    try bus.submitTx(std.testing.allocator, n0, Frame.make(0x100, false, true, "hi"));
+    _ = try bus.pump(std.testing.allocator, std.math.maxInt(u64) - 10);
+    try std.testing.expectEqual(std.math.maxInt(u64), bus.bus_free_ns);
+}

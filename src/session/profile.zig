@@ -87,7 +87,7 @@ pub const Table = struct {
         while (index > 0) {
             index -= 1;
             const extent = self.extents[index];
-            if (pc < extent.address +% extent.size) return extent.address;
+            if (pc - extent.address < extent.size) return extent.address;
         }
         return null;
     }
@@ -178,3 +178,11 @@ test "profile Table attaches hardware counters from a device_metrics Snapshot" {
 const test_self = @This();
 
 const test_profile = test_self;
+
+test "functionAt handles extents that touch 0xFFFF_FFFF without wraparound" {
+    var table: Table = .{ .image = .{ .bytes = &.{} } };
+    table.extents[0] = .{ .address = 0xFFFF_FFF0, .size = 0x20 };
+    table.extent_count = 1;
+    try std.testing.expectEqual(@as(?u32, 0xFFFF_FFF0), table.functionAt(0xFFFF_FFF8));
+    try std.testing.expectEqual(@as(?u32, null), table.functionAt(0x0000_0004));
+}

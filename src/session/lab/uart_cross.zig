@@ -47,7 +47,7 @@ pub const UartCrossover = struct {
     }
 
     fn bitPeriodNs(self: *const UartCrossover) u64 {
-        return @max(std.time.ns_per_s / @as(u64, self.baud_rate), 1);
+        return @max(std.time.ns_per_s / @max(@as(u64, self.baud_rate), 1), 1);
     }
 
     /// 10 bit periods per 8N1 character (1 start + 8 data + 1 stop).
@@ -62,7 +62,7 @@ pub const UartCrossover = struct {
 
         const busy = if (from == .a) &self.tx_busy_until_a else &self.tx_busy_until_b;
         const start_ns = @max(now_ns, busy.*);
-        const end_ns = start_ns + self.byteDurationNs();
+        const end_ns = start_ns +| self.byteDurationNs();
         busy.* = end_ns;
 
         if (self.logic_tap) |tap| {
@@ -150,3 +150,10 @@ const ByteSink = struct {
         }
     }
 };
+
+test "uart crossover guards zero baud and saturates near maxInt(u64)" {
+    var link: UartCrossover = .{ .baud_rate = 0, .queue = impairment.Queue.init(.{}) };
+    defer link.deinit(std.testing.allocator);
+    try std.testing.expect(try link.sendByte(std.testing.allocator, .a, std.math.maxInt(u64) - 5, 'X'));
+    try std.testing.expectEqual(std.math.maxInt(u64), link.tx_busy_until_a);
+}
