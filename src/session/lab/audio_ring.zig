@@ -144,8 +144,9 @@ fn ssieWordToI16(data_bits: u6, right_justified: bool, word: u32) i16 {
 fn writeWavHeader(out: *std.Io.Writer, sample_rate: u32, channels: u16, data_bytes: u32) !void {
     const block_align = std.math.mul(u16, channels, 2) catch return error.InvalidWavFormat;
     const byte_rate = std.math.mul(u32, sample_rate, block_align) catch return error.InvalidWavFormat;
+    const riff_size = std.math.add(u32, wav_header_len - 8, data_bytes) catch return error.InvalidWavFormat;
     try out.writeAll("RIFF");
-    try out.writeInt(u32, wav_header_len - 8 + data_bytes, .little);
+    try out.writeInt(u32, riff_size, .little);
     try out.writeAll("WAVEfmt ");
     try out.writeInt(u32, 16, .little);
     try out.writeInt(u16, 1, .little);
@@ -209,4 +210,10 @@ test "SSIE widths outside 1..32 bits convert to silence and an overflowing WAV h
     var w: std.Io.Writer = .fixed(&buf);
     try std.testing.expectError(error.InvalidWavFormat, writeWavHeader(&w, 48_000, 0x8000, 0));
     try std.testing.expectError(error.InvalidWavFormat, writeWavHeader(&w, std.math.maxInt(u32), 2, 0));
+}
+
+test "writeWavHeader rejects RIFF size u32 overflow" {
+    var buf: [64]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    try std.testing.expectError(error.InvalidWavFormat, writeWavHeader(&w, 48_000, 2, std.math.maxInt(u32)));
 }

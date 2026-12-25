@@ -87,7 +87,7 @@ pub const Queue = struct {
             return .dropped;
         }
         var pkt: QueuedPacket = .{
-            .deliver_at_ns = now_ns + self.sampleDelayNs(),
+            .deliver_at_ns = now_ns +| self.sampleDelayNs(),
             .seq = self.next_seq,
             .src_id = src_id,
             .dst_id = dst_id,
@@ -130,11 +130,11 @@ pub const Queue = struct {
 
     fn sampleDelayNs(self: *Queue) u64 {
         const base = self.profile.base_latency_ns;
-        const jit = self.profile.jitter_ns;
+        const jit: u64 = @min(self.profile.jitter_ns, (std.math.maxInt(u64) - 1) / 2);
         if (jit == 0) return base;
         const span = jit * 2 + 1;
         const delta = self.prng.random().uintLessThan(u64, span);
-        if (delta >= jit) return base + (delta - jit);
+        if (delta >= jit) return base +| (delta - jit);
         return base -| (jit - delta);
     }
 
@@ -219,12 +219,17 @@ fn parseSpecU32(val: []const u8) error{InvalidImpairmentSpec}!u32 {
     return std.fmt.parseInt(u32, val, 10) catch return error.InvalidImpairmentSpec;
 }
 
+fn parseSpecUsToNs(val: []const u8) error{InvalidImpairmentSpec}!u64 {
+    const us = try parseSpecU64(val);
+    return std.math.mul(u64, us, std.time.ns_per_us) catch return error.InvalidImpairmentSpec;
+}
+
 fn applyKeyValue(profile: *Profile, key: []const u8, val: []const u8) error{InvalidImpairmentSpec}!void {
     const tag = spec_keys.get(key) orelse return error.InvalidImpairmentSpec;
     switch (tag) {
         .latency_ns => profile.base_latency_ns = try parseSpecU64(val),
-        .latency_us => profile.base_latency_ns = (try parseSpecU64(val)) * std.time.ns_per_us,
-        .jitter_us => profile.jitter_ns = (try parseSpecU64(val)) * std.time.ns_per_us,
+        .latency_us => profile.base_latency_ns = try parseSpecUsToNs(val),
+        .jitter_us => profile.jitter_ns = try parseSpecUsToNs(val),
         .drop_ppm => profile.drop_ppm = try parseSpecU32(val),
         .drop_every => profile.drop_every_n = try parseSpecU32(val),
         .flip_ppm => profile.bit_flip_ppm = try parseSpecU32(val),
@@ -277,3 +282,12 @@ const Collector = struct {
         self.last_first_byte = if (pkt.len > 0) pkt.data[0] else 0;
     }
 };
+
+test "parseSpec rejects u64 overflow and submit saturates extreme latency/jitter" {
+    try std.testing.expectError(error.InvalidImpairmentSpec, parseSpec("latency_us=18446744073709551615"));
+    try std.testing.expectError(error.InvalidImpairmentSpec, parseSpec("jitter_us=18446744073709551615"));
+    var q = Queue.init(.{ .base_latency_ns = std.math.maxInt(u64) - 10, .jitter_ns = std.math.maxInt(u64) });
+    defer q.deinit(std.testing.allocator);
+    const out = try q.submit(std.testing.allocator, std.math.maxInt(u64) - 5, 0, 1, 0, "ok");
+    try std.testing.expectEqual(SubmitOutcome.queued, out);
+}

@@ -111,6 +111,7 @@ fn writeEnhancedPacket(
     packet: []const u8,
     orig_len: u32,
 ) !void {
+    if (packet.len > std.math.maxInt(u32) - 36) return error.PacketTooLarge;
     const cap_len: u32 = @intCast(packet.len);
     const padded = pad32(packet.len);
     const total_len: u32 = @intCast(32 + padded);
@@ -154,8 +155,8 @@ fn encodeBleHciH4(
     payload: []const u8,
     out_buf: []u8,
 ) error{BufferTooSmall}![]const u8 {
+    if (out_buf.len < 5 or out_buf.len - 5 < payload.len) return error.BufferTooSmall;
     const need = 5 + payload.len;
-    if (out_buf.len < need) return error.BufferTooSmall;
     std.mem.writeInt(u32, out_buf[0..4], @backingInt(direction), .big);
     out_buf[4] = h4_type;
     @memcpy(out_buf[5..need], payload);
@@ -170,8 +171,8 @@ pub fn encodeBleLeLl(
     pdu: []const u8,
     out_buf: []u8,
 ) error{BufferTooSmall}![]const u8 {
+    if (out_buf.len < 14 or out_buf.len - 14 < pdu.len) return error.BufferTooSmall;
     const need = 14 + pdu.len;
-    if (out_buf.len < need) return error.BufferTooSmall;
     out_buf[0] = channel;
     out_buf[1] = @bitCast(rssi_dbm);
     out_buf[2] = @bitCast(@as(i8, -95));
@@ -226,7 +227,8 @@ pub const Stream = struct {
         }
         const snap = self.interfaces[interface_id].snap_len;
         const cap = @min(packet.len, @as(usize, snap));
-        try writeEnhancedPacket(out, interface_id, timestamp_ns, packet[0..cap], @intCast(packet.len));
+        const orig_len: u32 = @intCast(@min(packet.len, std.math.maxInt(u32)));
+        try writeEnhancedPacket(out, interface_id, timestamp_ns, packet[0..cap], orig_len);
         self.packets_written += 1;
     }
 };
@@ -316,4 +318,10 @@ fn verifyBlockFraming(bytes: []const u8) !usize {
         blocks += 1;
     }
     return blocks;
+}
+
+test "pcapng BLE encoders reject tiny output buffers cleanly" {
+    var tiny: [4]u8 = undefined;
+    try std.testing.expectError(error.BufferTooSmall, encodeBleHciH4(.host_to_controller, 1, "abc", &tiny));
+    try std.testing.expectError(error.BufferTooSmall, encodeBleLeLl(37, -60, 0x8E89BED6, "abc", &tiny));
 }
