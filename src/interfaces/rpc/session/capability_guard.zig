@@ -77,7 +77,11 @@ fn emuReadOrControlPolicy(comptime id: u16) ?RoutePolicy {
             .needs_live_lease = true,
             .allowed_on_shadow = true,
         },
-        0x01da, 0x01df => .{ .required = .{ .emu_speculative_fork = true }, .allowed_on_shadow = true, .audit_level = .none },
+        0x01da, 0x01df => .{
+            .required = .{ .emu_speculative_fork = true },
+            .allowed_on_shadow = true,
+            .audit_level = .none,
+        },
         0x012c, 0x012d, 0x0131, 0x0132, 0x0133, 0x0134, 0x013a, 0x01a2, 0x01a8 => .{
             .required = .{ .emu_time_travel = true },
             .needs_live_lease = true,

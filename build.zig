@@ -77,20 +77,8 @@ pub fn build(b: *std.Build) void {
         "host-move-peer-only",
         "Build the internal native directory move peer",
     ) orelse false;
-    const enable_mcp = b.option(
-        bool,
-        "mcp",
-        "Enable embedded MCP server subcommand",
-    ) orelse true;
-    const zig_mcp_sdk: ?*std.Build.Module = if (enable_mcp)
-        if (b.lazyDependency("zig_mcp", .{})) |dep| dep.module("mcp") else null
-    else
-        null;
-    const mcp_mod: ?*std.Build.Module = if (zig_mcp_sdk) |sdk|
-        modules_build.mcpModule(b, target, optimize, libs, leaves, sdk)
-    else
-        null;
-    const cli = modules_build.application(b, target, optimize, libs, leaves, mcp_mod);
+    const mcp = setupMcp(b, target, optimize, libs, leaves);
+    const cli = modules_build.application(b, target, optimize, libs, leaves, mcp.mod);
 
     const exe = executable(b, target, optimize, cli, libs, peer_only);
     const peers = testPeers(b, target, optimize, cli);
@@ -120,14 +108,33 @@ pub fn build(b: *std.Build) void {
         move_peer,
         lifecycle_peer,
     );
-    if (mcp_mod) |m| {
-        modules_build.addMcpTests(b, target, optimize, libs, m, zig_mcp_sdk.?, exe);
-    }
+    if (mcp.mod) |m| modules_build.addMcpTests(b, target, optimize, libs, m, mcp.sdk.?, exe);
 
     b.step(
         "gate",
         "Check formatting, file and function length, and terminology",
     ).dependOn(gate_build.add(b, target));
+}
+
+const McpSetup = struct { sdk: ?*std.Build.Module, mod: ?*std.Build.Module };
+
+fn setupMcp(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    libs: modules_build.Libraries,
+    leaves: modules_build.LeafModules,
+) McpSetup {
+    const enable = b.option(bool, "mcp", "Enable embedded MCP server subcommand") orelse true;
+    const sdk: ?*std.Build.Module = if (enable)
+        if (b.lazyDependency("zig_mcp", .{})) |dep| dep.module("mcp") else null
+    else
+        null;
+    const mod: ?*std.Build.Module = if (sdk) |m|
+        modules_build.mcpModule(b, target, optimize, libs, leaves, m)
+    else
+        null;
+    return .{ .sdk = sdk, .mod = mod };
 }
 
 /// The two internal peers the tests spawn as real second processes.

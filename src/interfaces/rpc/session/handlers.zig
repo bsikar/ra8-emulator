@@ -384,20 +384,17 @@ pub fn removePoint(context: *Context, args: proto.PointId) rpc.Outcome(proto.U32
 
 pub const subscribe = subscriptions.subscribe;
 pub const unsubscribe = subscriptions.unsubscribe;
-
 pub const forget = @import("connection.zig").forget;
 
+pub const stopped = stopped_wire.stopped;
+pub const reported = stopped_wire.reported;
 pub fn now(context: *Context, args: proto.Now) rpc.Outcome(proto.U64) {
     _ = args;
     const ns = context.session.?.now() catch |err| return refuse(proto.U64, err);
     return .{ .ok = .{ .value = ns } };
 }
-
 pub fn interrupt(context: *Context, args: proto.CoreOnly) rpc.Outcome(proto.Stopped) {
     if (context.transport) |plane| plane.cancel();
     const stop = context.session.?.interrupt(core(args.core)) catch |err| return refuse(proto.Stopped, err);
     return .{ .ok = reported(context.session.?, args.core, .{ .stop = stop }) };
 }
-
-pub const stopped = stopped_wire.stopped;
-pub const reported = stopped_wire.reported;

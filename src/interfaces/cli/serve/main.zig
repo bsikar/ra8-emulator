@@ -1,6 +1,4 @@
-//! `ra8_emulator serve` (RA8EMU-737, RA8EMU-736, hardened in RA8EMU-1503):
-//! a headless session server.
-//!
+//! `ra8_emulator serve` (RA8EMU-737, RA8EMU-736, RA8EMU-1503): headless session server.
 //! It opens the ELF through served_setup and answers session RPC
 //! frames on stdin/stdout (--stdio) or on multiplexed socket clients
 //! (--listen). Frames are the only thing written to stdout; complaints go

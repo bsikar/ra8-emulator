@@ -63,8 +63,6 @@ pub const stdio_transport = @import("stdio_transport.zig");
 pub const target_progress = @import("target_progress.zig");
 pub const targets = @import("targets.zig");
 pub const targets_wire = @import("targets_wire.zig");
-/// Underlying `fw_rpc` leaf module for downstream comptime diamond guards.
-pub const wire = @import("ra8_rpc_wire");
 pub const workspace = @import("workspace.zig");
 pub const workspace_watch = @import("workspace_watch.zig");
 pub const workspace_wire = @import("workspace_wire.zig");
@@ -73,6 +71,9 @@ pub const ws_handshake = @import("ws_handshake.zig");
 pub const ws_policy = @import("ws_policy.zig");
 pub const ws_tickets = @import("ws_tickets.zig");
 pub const ws_transport = @import("ws_transport.zig");
+
+/// Underlying `fw_rpc` leaf module for downstream comptime diamond guards.
+pub const wire = @import("ra8_rpc_wire");
 
 test {
     _ = audit;
