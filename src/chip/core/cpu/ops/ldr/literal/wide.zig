@@ -70,7 +70,9 @@ fn load(cpu: *Cpu, instr: Instr) op.Error!void {
     };
     if (f.rt == 15) {
         cpu.regs.bxWritePc(value);
-        if (cpu.regs.exc_return == null) bti.setForAddress(&cpu.regs, cpu.profile.pacbti);
+        if (cpu.regs.exc_return == null and cpu.regs.fnc_return == null) {
+            bti.setForAddress(&cpu.regs, cpu.profile.pacbti);
+        }
     } else cpu.regs.set(f.rt, value);
 }
 

@@ -136,3 +136,13 @@ test "unclaimed: size 3, Rm SP or PC, the VMULH tail" {
     try std.testing.expect(test_vmla.group.decode(wide(0xEE03, 0x0E4F)) == null);
     try std.testing.expect(test_vmla.group.decode(wide(0xEE03, 0x0E05)) == null);
 }
+
+test "VMLA is marked beat_wise and resumes from ECI a0 without INVSTATE" {
+    const hit = test_decode.decode(wide(0xEE23, 0x0E42)) orelse return error.NotClaimed;
+    try std.testing.expectEqual(hit.eci, .beat_wise);
+    var cpu = loaded(0x0000_0001_0000_0001_0000_0001_0000_0001, 0x0000_0002_0000_0002_0000_0002_0000_0002, 3);
+    cpu.fp.cpacr = chip_root.core.cpu.fpu.cpacr.full_access;
+    cpu.regs.xpsr = chip_root.core.cpu.it_state.put(cpu.regs.xpsr, 0x10);
+    try hit.exec(&cpu, wide(0xEE23, 0x0E42));
+    try std.testing.expectEqual(@as(u128, 0x0000_0007_0000_0007_0000_0007_0000_0001), q0(&cpu));
+}

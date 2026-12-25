@@ -88,6 +88,9 @@ fn stm(cpu: *Cpu, instr: Instr) op.Error!void {
     const form = Form.of(instr).?;
     const at = span(cpu, form);
     try alignment.memA(at.start, 4);
+    if (form.wback and form.before and form.rn == 13 and cpu.regs.spUnderflows(form.bytes())) {
+        return error.StackOverflow;
+    }
     var address = at.start;
     for (0..16) |i| {
         if (form.list & (@as(u16, 1) << @intCast(i)) == 0) continue;
@@ -116,7 +119,9 @@ fn ldm(cpu: *Cpu, instr: Instr) op.Error!void {
     }
     if (form.list & (1 << 15) != 0) {
         cpu.regs.bxWritePc(values[15]);
-        if (form.rn != 13 and cpu.regs.exc_return == null) bti.setForAddress(&cpu.regs, cpu.profile.pacbti);
+        if (form.rn != 13 and cpu.regs.exc_return == null and cpu.regs.fnc_return == null) {
+            bti.setForAddress(&cpu.regs, cpu.profile.pacbti);
+        }
     }
 }
 
@@ -221,4 +226,17 @@ test "unpredictable lists stay unclaimed" {
     try std.testing.expect(!claimed(0xE8BD, 0xC010)); // P and M both set
     try std.testing.expect(!claimed(0xE8B1, 0x0006)); // writeback with Rn listed
     try std.testing.expect(!claimed(0xE89F, 0x0006)); // Rn = PC
+}
+
+test "push.w crossing MSPLIM raises StackOverflow before writing memory" {
+    var ram: Ram = .{};
+    var cpu: test_Cpu = .{ .bus = ram.view() };
+    cpu.regs.msp = Ram.base + 12;
+    cpu.regs.msplim = Ram.base + 8;
+    cpu.regs.set(4, 0x1111_1111);
+    cpu.regs.set(5, 0x2222_2222);
+    std.mem.writeInt(u32, ram.bytes[4..8], 0xDEAD_BEEF, .little);
+    try std.testing.expectError(error.StackOverflow, run(&cpu, 0xE92D, 0x0030));
+    try std.testing.expectEqual(@as(u32, 0xDEAD_BEEF), word(&ram, 4));
+    try std.testing.expectEqual(Ram.base + 12, cpu.regs.msp);
 }

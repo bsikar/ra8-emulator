@@ -80,30 +80,38 @@ fn mrs(cpu: *Cpu, instr: Instr) op.Error!void {
     const n = sysmOf(instr);
     if (!cpu.profile.pacbti and sysreg.isPacKey(n)) return error.Undefined;
     if (!nsAlias(n)) {
-        const value = sysreg.read(&cpu.regs, n);
-        return cpu.regs.set(
-            rd,
-            if (n == sysreg.sysm.control and
-                !cpu.profile.pacbti) value & ~pacbti_control else value,
-        );
+        var value = sysreg.read(&cpu.regs, n);
+        if (n == sysreg.sysm.control) {
+            if (!cpu.profile.pacbti) value &= ~pacbti_control;
+            if (cpu.banked.current != .secure) value &= ~regs.control_bits.sfpa;
+        }
+        return cpu.regs.set(rd, value);
     }
     const value = if (sysreg.privileged(&cpu.regs)) cpu.banked.readNs(&cpu.regs, n) else null;
     const visible = value orelse 0;
     cpu.regs.set(rd, if (n == banked.sysm.control_ns and !cpu.profile.pacbti) visible & ~pacbti_control else visible);
 }
 
+fn writeCurrent(cpu: *Cpu, n: u8, mask: u2, value: u32) void {
+    const masked = switch (n) {
+        sysreg.sysm.control => if (!cpu.profile.pacbti) value & ~pacbti_control else value,
+        sysreg.sysm.basepri, sysreg.sysm.basepri_max => value & cpu.profile.prioMask(),
+        else => value,
+    };
+    sysreg.write(&cpu.regs, n, mask, masked);
+    if (n == sysreg.sysm.control and cpu.banked.current == .secure and
+        (cpu.profile.fpu != .none or cpu.profile.mve))
+    {
+        const sfpa = regs.control_bits.sfpa;
+        cpu.regs.control = (cpu.regs.control & ~sfpa) | (value & sfpa);
+    }
+}
+
 fn msr(cpu: *Cpu, instr: Instr) op.Error!void {
     const value = cpu.regs.get(@intCast(instr.hw1 & 0xF));
     const n = sysmOf(instr);
     if (!cpu.profile.pacbti and sysreg.isPacKey(n)) return error.Undefined;
-    if (!nsAlias(n)) {
-        const masked = switch (n) {
-            sysreg.sysm.control => if (!cpu.profile.pacbti) value & ~pacbti_control else value,
-            sysreg.sysm.basepri, sysreg.sysm.basepri_max => value & cpu.profile.prioMask(),
-            else => value,
-        };
-        return sysreg.write(&cpu.regs, n, maskOf(instr), masked);
-    }
+    if (!nsAlias(n)) return writeCurrent(cpu, n, maskOf(instr), value);
     if (sysreg.privileged(&cpu.regs)) {
         const masked = switch (n) {
             banked.sysm.control_ns => if (!cpu.profile.pacbti) value & ~pacbti_control else value,
@@ -250,4 +258,18 @@ test "M55 treats CONTROL PACBTI enables as RAZ/WI and refuses PAC_KEY moves" {
 
     try std.testing.expectError(error.Undefined, run(&cpu, 0xF3EF, 0x8020)); // MRS R0, PAC_KEY_P_0
     try std.testing.expectError(error.Undefined, run(&cpu, 0xF382, 0x8824)); // MSR PAC_KEY_U_0, R2
+}
+
+test "CONTROL.SFPA is RAZ/WI in Non-secure state and writable in Secure state" {
+    var cpu = fresh();
+    cpu.regs.control = test_regs.control_bits.npriv | test_regs.control_bits.fpca;
+    cpu.regs.low[1] = test_regs.control_bits.sfpa;
+    try run(&cpu, 0xF381, 0x8814); // Secure unprivileged MSR CONTROL, r1 sets SFPA
+    try std.testing.expectEqual(test_regs.control_bits.sfpa, cpu.regs.control & test_regs.control_bits.sfpa);
+    cpu.banked.current = .non_secure;
+    try run(&cpu, 0xF3EF, 0x8014); // Non-secure MRS r0, CONTROL reads SFPA as 0
+    try std.testing.expectEqual(@as(u32, 0), cpu.regs.low[0] & test_regs.control_bits.sfpa);
+    cpu.regs.control = 0;
+    try run(&cpu, 0xF381, 0x8814); // Non-secure MSR CONTROL, r1 ignores SFPA
+    try std.testing.expectEqual(@as(u32, 0), cpu.regs.control & test_regs.control_bits.sfpa);
 }

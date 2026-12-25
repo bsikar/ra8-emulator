@@ -91,14 +91,16 @@ fn bx(cpu: *Cpu, instr: Instr) op.Error!void {
     const rm = second(instr.hw1);
     const target = read(cpu, instr, rm);
     exchange(cpu, target);
-    if (cpu.regs.exc_return == null) bti.setForBranch(&cpu.regs, rm, cpu.profile.pacbti);
+    if (cpu.regs.exc_return == null and cpu.regs.fnc_return == null) {
+        bti.setForBranch(&cpu.regs, rm, cpu.profile.pacbti);
+    }
 }
 
 fn blx(cpu: *Cpu, instr: Instr) op.Error!void {
     const target = cpu.regs.get(second(instr.hw1));
     cpu.regs.set(14, (instr.address +% 2) | 1);
     exchange(cpu, target);
-    if (cpu.regs.exc_return == null) bti.setForCall(&cpu.regs, cpu.profile.pacbti);
+    if (cpu.regs.exc_return == null and cpu.regs.fnc_return == null) bti.setForCall(&cpu.regs, cpu.profile.pacbti);
 }
 
 const test_Cpu = chip_root.core.cpu.cpu.Cpu;
@@ -205,4 +207,13 @@ test "UNPREDICTABLE, BXNS/BLXNS and neighbours are not claimed" {
     for ([_]u16{ 0x44FF, 0x4511, 0x45F8, 0x478F, 0x47FF, 0x4774, 0x4784, 0x43FF, 0x4800 }) |hw1| {
         try std.testing.expect(special_data.group.decode(.{ .address = 0, .hw1 = hw1, .size = 2 }) == null);
     }
+}
+
+test "BX with FNC_RETURN does not arm EPSR.B under BTI" {
+    var cpu = fresh();
+    cpu.regs.control = test_regs.control_bits.bti_en;
+    cpu.regs.low[0] = 0xFEFF_FFFF;
+    try run(&cpu, 0x1000, 0x4700); // bx r0
+    try std.testing.expectEqual(@as(?u32, 0xFEFF_FFFF), cpu.regs.fnc_return);
+    try std.testing.expectEqual(@as(u32, 0), cpu.regs.xpsr & test_regs.xpsr_bits.bti);
 }

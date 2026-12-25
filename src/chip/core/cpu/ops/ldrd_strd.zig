@@ -97,6 +97,9 @@ fn strd(cpu: *Cpu, instr: Instr) op.Error!void {
     const form = Form.of(instr).?;
     const at = addresses(cpu, form);
     try alignment.memA(at.access, 4);
+    if (form.wback and form.rn == 13 and !form.add and cpu.regs.spUnderflows(form.offset)) {
+        return error.StackOverflow;
+    }
     var bytes: [8]u8 = undefined;
     std.mem.writeInt(u32, bytes[0..4], cpu.regs.get(form.rt), .little);
     std.mem.writeInt(u32, bytes[4..8], cpu.regs.get(form.rt2), .little);

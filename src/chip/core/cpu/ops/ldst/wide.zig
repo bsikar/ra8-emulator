@@ -123,21 +123,25 @@ fn run(cpu: *Cpu, instr: Instr) op.Error!void {
         cpu.mpu.?.privileged = was;
     };
     try alignment.memU(cpu.bus, address, f.size);
-    if (!f.load) {
-        var bytes: [4]u8 = undefined;
-        std.mem.writeInt(u32, &bytes, cpu.regs.get(f.rt), .little);
-        try cpu.bus.write(address, bytes[0..f.size]);
-        if (f.writeback) cpu.regs.set(f.rn, offset_address);
-        return;
-    }
+    if (!f.load) return storeValue(cpu, address, offset_address, f);
     const value = try loadValue(cpu, address, f);
     if (f.writeback) cpu.regs.set(f.rn, offset_address);
     if (f.rt == 15) {
         cpu.regs.bxWritePc(value);
-        if ((f.rn != 13 or
-            !f.writeback) and
-            cpu.regs.exc_return == null) bti.setForAddress(&cpu.regs, cpu.profile.pacbti);
+        if ((f.rn != 13 or !f.writeback) and cpu.regs.exc_return == null and cpu.regs.fnc_return == null) {
+            bti.setForAddress(&cpu.regs, cpu.profile.pacbti);
+        }
     } else cpu.regs.set(f.rt, value);
+}
+
+fn storeValue(cpu: *Cpu, address: u32, offset_address: u32, f: Form) op.Error!void {
+    if (f.writeback and f.rn == 13 and !f.add and cpu.regs.spUnderflows(f.offset)) {
+        return error.StackOverflow;
+    }
+    var bytes: [4]u8 = undefined;
+    std.mem.writeInt(u32, &bytes, cpu.regs.get(f.rt), .little);
+    try cpu.bus.write(address, bytes[0..f.size]);
+    if (f.writeback) cpu.regs.set(f.rn, offset_address);
 }
 
 fn loadValue(cpu: *Cpu, address: u32, f: Form) op.Error!u32 {

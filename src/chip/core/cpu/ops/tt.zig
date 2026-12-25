@@ -17,6 +17,7 @@ const attribution = @import("../attribution.zig");
 const Cpu = @import("../cpu.zig").Cpu;
 const Instr = @import("../instr.zig").Instr;
 const op = @import("../op.zig");
+const regs = @import("../regs.zig");
 const sysreg = @import("../sysreg.zig");
 const tt = @import("../../tt.zig");
 const tt_mpu = @import("../tt_mpu.zig");
@@ -35,11 +36,19 @@ fn decode(instr: Instr) ?op.Exec {
 fn testTarget(cpu: *Cpu, instr: Instr) op.Error!void {
     const form = tt.decode(instr.hw1, instr.hw2).?;
     const secure = cpu.banked.current == .secure;
+    if (!secure and form.alternate) return error.Undefined;
     const target = cpu.regs.get(form.rn);
     const security = attribution.respond(cpu.attribution, target, secure);
     const privileged = sysreg.privileged(&cpu.regs);
-    const view: tt_mpu.View = .{ .privileged = privileged and !form.unprivileged, .reports_region = privileged };
-    const unit = if (cpu.mpu) |check| check.unit else null;
+    const check_priv = if (secure and form.alternate)
+        !form.unprivileged and (cpu.banked.other.control & regs.control_bits.npriv == 0)
+    else
+        privileged and !form.unprivileged;
+    const view: tt_mpu.View = .{ .privileged = check_priv, .reports_region = privileged };
+    const unit = if (cpu.mpu) |check|
+        check.unitFor(if (secure and !form.alternate) .secure else .non_secure)
+    else
+        null;
     cpu.regs.set(form.rd, tt_mpu.merge(security, tt_mpu.half(unit, target, view)));
 }
 

@@ -52,6 +52,7 @@ pub const fnc_return: u32 = 0xFEFF_FFFF;
 pub const retpsr_sfpa = @import("../exception/fnc_return.zig").retpsr_sfpa;
 
 fn call(cpu: *Cpu, instr: Instr) op.Error!void {
+    if (cpu.banked.current != .secure) return error.Undefined;
     const rm = tz.decode(instr.hw1).?;
     const target = cpu.regs.get(rm);
     const entry = tz.enter(target, nonSecureStack(cpu), instr.address +% tz.encoding.width);
@@ -70,8 +71,8 @@ fn call(cpu: *Cpu, instr: Instr) op.Error!void {
 fn pushReturn(cpu: *Cpu, after: u32) op.Error!void {
     const ipsr = cpu.regs.xpsr & xpsr_bits.ipsr;
     const sfpa: u32 = if (cpu.regs.control & control_bits.sfpa != 0) retpsr_sfpa else 0;
+    if (cpu.regs.spUnderflows(8)) return error.StackOverflow;
     const frame = cpu.regs.sp() -% 8;
-    if (frame < cpu.regs.spLimit()) return error.StackOverflow;
     try putWord(cpu, frame, after);
     try putWord(cpu, frame +% 4, ipsr | sfpa);
     cpu.regs.setSp(frame);
@@ -190,4 +191,25 @@ test "seam port: a plain BLX and unrelated halfwords are not BLXNS" {
     for ([_]u16{ 0x4790, 0xB580, 0x0000, 0xE002 }) |hw1| {
         try std.testing.expect(!claims(hw1));
     }
+}
+
+test "BLXNS in Non-secure state returns Undefined regardless of target bit 0" {
+    var ram: fixture.Ram = .{};
+    var cpu = try fixture.boot(&ram);
+    cpu.banked.switchTo(&cpu.regs, .non_secure);
+    const instr: chip_root.core.cpu.instr.Instr = .{ .address = fixture.code, .hw1 = 0x4784, .size = 2 };
+    cpu.regs.low[0] = fixture.handler;
+    try std.testing.expectError(error.Undefined, blxns.group.decode(instr).?(&cpu, instr));
+    cpu.regs.low[0] = fixture.handler | 1;
+    try std.testing.expectError(error.Undefined, blxns.group.decode(instr).?(&cpu, instr));
+}
+
+test "BLXNS detects stack wraparound below MSPLIM" {
+    var ram: fixture.Ram = .{};
+    var cpu = try fixture.boot(&ram);
+    cpu.regs.msp = 4;
+    cpu.regs.msplim = 0x10;
+    cpu.regs.low[0] = fixture.handler;
+    const instr: chip_root.core.cpu.instr.Instr = .{ .address = fixture.code, .hw1 = 0x4784, .size = 2 };
+    try std.testing.expectError(error.StackOverflow, blxns.group.decode(instr).?(&cpu, instr));
 }

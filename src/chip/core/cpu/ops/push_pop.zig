@@ -47,7 +47,7 @@ fn push(cpu: *Cpu, instr: Instr) op.Error!void {
     const start = cpu.regs.sp() -% 4 * @as(u32, @popCount(registers));
     var address = start;
     try alignment.memA(start, 4);
-    if (start < cpu.regs.spLimit()) return error.StackOverflow;
+    if (cpu.regs.spUnderflows(4 * @as(u32, @popCount(registers)))) return error.StackOverflow;
     for (0..16) |i| {
         if (registers & (@as(u16, 1) << @intCast(i)) == 0) continue;
         var bytes: [4]u8 = undefined;
@@ -189,4 +189,13 @@ test "the process stack is used in Thread mode with SPSEL set" {
     try std.testing.expectEqual(Ram.base + 28, cpu.regs.psp);
     try std.testing.expectEqual(Ram.base + 64, cpu.regs.msp);
     try std.testing.expectEqual(@as(u32, 0xAB), ram.word(Ram.base + 28));
+}
+
+test "push wrapping SP past zero still raises StackOverflow when MSPLIM is set" {
+    var ram: Ram = .{};
+    var cpu: test_Cpu = .{ .bus = ram.view() };
+    cpu.regs.msp = 8;
+    cpu.regs.msplim = 4;
+    try std.testing.expectError(error.StackOverflow, run(&cpu, 0xB407)); // push {r0, r1, r2}
+    try std.testing.expectEqual(@as(u32, 8), cpu.regs.msp);
 }

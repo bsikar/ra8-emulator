@@ -172,9 +172,11 @@ pub const Cpu = struct {
         if (self.fetchBlocked(address)) return self.fetchRefused(address);
         const fetched = self.fetchDecoded(address) catch return self.fetchBusFault(address);
         const instr = fetched.instr;
+        if (instr.size == 4 and self.fetchBlocked(address +% 2)) return self.fetchRefused(address);
         if (self.checkAttribution(address, instr)) |stopped| return stopped;
         const it = it_state.get(self.regs.xpsr);
-        const runs = it == 0 or !it_state.active(it) or cond.passed(it_state.condition(it), self.regs.xpsr);
+        const runs = isBkpt(instr) or it == 0 or !it_state.active(it) or
+            cond.passed(it_state.condition(it), self.regs.xpsr);
         if (self.preExecFault(address, instr, it, runs, fetched)) |stopped| return stopped;
         self.regs.pc = address +% instr.size;
         if (self.runIfActive(runs, address, instr, fetched.found)) |stopped| return stopped;
@@ -185,9 +187,12 @@ pub const Cpu = struct {
         return null;
     }
 
+    inline fn isBkpt(instr: Instr) bool {
+        return instr.size == 2 and instr.hw1 & 0xFF00 == 0xBE00;
+    }
     inline fn fetchBlocked(self: *const Cpu, address: u32) bool {
         const m = self.mpu orelse return false;
-        return m.unit.on() and m.refusesFetch(address, sysreg.privileged(&self.regs), self.boosted());
+        return m.activeOn() and m.refusesFetch(address, sysreg.privileged(&self.regs), self.boosted());
     }
 
     inline fn checkAttribution(self: *Cpu, address: u32, instr: Instr) ??Stop {
@@ -259,7 +264,7 @@ pub const Cpu = struct {
 
     inline fn armMpu(self: *Cpu) bool {
         const m = self.mpu orelse return false;
-        if (!m.unit.on()) return false;
+        if (!m.activeOn()) return false;
         m.arm(sysreg.privileged(&self.regs), self.boosted());
         return true;
     }
@@ -281,18 +286,12 @@ pub const Cpu = struct {
             error.NoCoprocessor => self.usageFault(.nocp, address, .{ .unknown = instr }),
             error.LazyStateError => self.secureFault(.lserr, address, 0, .{ .invalid_state = address }),
             error.LazyMemManage, error.LazyBusFault => |e| exception.lazy_fault.orStop(self, e, address),
-            error.LazyPreserveError => self.secureFault(
-                .lsperr,
-                address,
-                self.fp.context.fpcar,
-                .{ .invalid_state = address },
-            ),
-            error.SecurityViolation => self.secureFault(
-                .auviol,
-                address,
-                self.bus.gate.?.refused,
-                .{ .bus_fault = address },
-            ),
+            error.LazyPreserveError => self.secureFault(.lsperr, address, self.fp.context.fpcar, .{
+                .invalid_state = address,
+            }),
+            error.SecurityViolation => self.secureFault(.auviol, address, self.bus.gate.?.refused, .{
+                .bus_fault = address,
+            }),
             else => self.refusedOr(address),
         };
     }
@@ -675,3 +674,17 @@ const boots_to_udf = [_]u8{
     0x00, 0x10, 0x00, 0x20, 0x09, 0x00, 0x00, 0x00,
     0x00, 0xBF, 0xAF, 0xF3, 0x00, 0x80, 0x80, 0xBA,
 };
+
+test "BKPT executes unconditionally even inside a false IT block" {
+    // sp 0x20001000, reset 0x09 ; bf18 (IT NE) ; be00 (BKPT #0) ; bf00 (NOP)
+    const bytes = [_]u8{
+        0x00, 0x10, 0x00, 0x20, 0x09, 0x00, 0x00, 0x00,
+        0x18, 0xBF, 0x00, 0xBE, 0x00, 0xBF,
+    };
+    var image: Image = .{ .bytes = &bytes };
+    var cpu: Cpu = .{ .bus = image.view() };
+    try cpu.reset(0);
+    cpu.regs.xpsr |= 1 << 30; // Z = 1, so NE is false
+    try std.testing.expectEqual(@as(?Stop, null), cpu.step()); // IT NE
+    try std.testing.expectEqual(@as(?Stop, .{ .breakpoint = 0x0A }), cpu.step()); // BKPT #0
+}

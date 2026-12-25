@@ -64,11 +64,18 @@ pub fn systemBits(instr: Instr) SystemBits {
     };
 }
 
-/// FPCXT_NS VLDR avoids ExecuteFPCheck when the FP context is inactive.
+/// FPCXT_NS VLDR/VSTR avoids ExecuteFPCheck when the FP context is inactive.
 pub fn isInactiveFpcxtNs(instr: Instr) bool {
     if (!isSystemRegister(instr)) return false;
     const b = systemBits(instr);
     return systemRegister(b) == 14;
+}
+
+/// True for Secure-only FPCXT_NS or FPCXT_S memory system-register transfers.
+pub fn isFpcxt(instr: Instr) bool {
+    if (!isSystemRegister(instr)) return false;
+    const reg = systemRegister(systemBits(instr));
+    return reg == 14 or reg == 15;
 }
 
 fn systemRegister(b: SystemBits) u4 {
@@ -147,9 +154,9 @@ fn runSystem(cpu: *Cpu, instr: Instr) op.Error!void {
     const delta: u32 = @as(u32, b.imm) << 2;
     const offset_addr = if (b.add == 1) base +% delta else base -% delta;
     const address = if (b.p == 1) offset_addr else base;
-    if (b.w == 1 and b.rn == 13 and offset_addr < cpu.regs.spLimit()) return error.StackOverflow;
+    if (b.w == 1 and b.rn == 13 and b.add == 0 and cpu.regs.spUnderflows(delta)) return error.StackOverflow;
     const inactive = cpu.fp.context.fpccr.aspen == 1 and cpu.regs.control & regs.control_bits.fpca == 0;
-    if (reg == 14 and inactive) {
+    if (b.load and reg == 14 and inactive) {
         // DDI0553's FPCXT_NS load case does not read memory for an inactive context.
         updateBase(cpu, b);
         return;
@@ -226,6 +233,9 @@ fn run(cpu: *Cpu, instr: Instr) op.Error!void {
     const p = plan(b, base);
     // Every word is MemA (RA8EMU-85); the transfer is contiguous from start.
     try alignment.memA(p.start, 4);
+    if (!b.load and p.wback != null and b.rn == 13 and b.u == 0 and cpu.regs.spUnderflows(@as(u32, p.words) * 4)) {
+        return error.StackOverflow;
+    }
     var words: [32]u32 = undefined;
     if (b.load) {
         for (words[0..p.words], 0..) |*word, k| {
@@ -560,4 +570,54 @@ test "VLDR VPR runs unprivileged and keeps the reserved bits zero" {
     ram.put(base + 8, 0xFF12_3456);
     try test_run(&cpu, systemInstr(system_registers[2], address_forms[0], true));
     try std.testing.expectEqual(@as(u32, 0x0012_3456), @as(u32, @bitCast(cpu.fp.vpr)));
+}
+
+test "inactive VSTR FPCXT_NS stores FPDSCR without activating FPCA" {
+    var ram: Ram = .{};
+    var cpu: test_Cpu = .{ .bus = ram.view() };
+    const base = Ram.base + 16;
+    cpu.regs.set(0, base);
+    cpu.fp.context.fpdscr = 0x03C0_0000;
+    const instr = systemInstr(system_registers[4], address_forms[0], false);
+    try chip_root.core.cpu.decode.decode(instr).?.exec(&cpu, instr);
+    try std.testing.expectEqual(@as(u32, 0x03C0_0000), ram.word(base + 8));
+    try std.testing.expectEqual(@as(u32, 0), cpu.regs.control & chip_root.core.cpu.regs.control_bits.fpca);
+}
+
+test "active Non-secure VSTR FPCXT_NS via table preserves NS FPSCR and SFPA=0" {
+    var ram: Ram = .{};
+    var cpu: test_Cpu = .{ .bus = ram.view() };
+    const base = Ram.base + 16;
+    cpu.regs.set(0, base);
+    cpu.regs.control = chip_root.core.cpu.regs.control_bits.fpca;
+    cpu.fp.fpscr = test_Fpscr.fromBits(0x0000_0015);
+    const instr = systemInstr(system_registers[4], address_forms[0], false);
+    try chip_root.core.cpu.decode.decode(instr).?.exec(&cpu, instr);
+    try std.testing.expectEqual(@as(u32, 0x0000_0015), ram.word(base + 8));
+    try std.testing.expectEqual(@as(u32, 0), cpu.regs.control & chip_root.core.cpu.regs.control_bits.sfpa);
+}
+
+test "Non-secure VLDR/VSTR FPCXT_NS returns Undefined before NOCP" {
+    var ram: Ram = .{};
+    var cpu: test_Cpu = .{ .bus = ram.view() };
+    cpu.banked.current = .non_secure;
+    cpu.fp.cpacr = 0;
+    cpu.regs.set(0, Ram.base + 16);
+    const load_ns = systemInstr(system_registers[4], address_forms[0], true);
+    const store_ns = systemInstr(system_registers[4], address_forms[0], false);
+    try std.testing.expectError(error.Undefined, chip_root.core.cpu.decode.decode(load_ns).?.exec(&cpu, load_ns));
+    try std.testing.expectError(error.Undefined, chip_root.core.cpu.decode.decode(store_ns).?.exec(&cpu, store_ns));
+}
+
+test "VPUSH crossing MSPLIM fails with StackOverflow before writing memory" {
+    var ram: Ram = .{};
+    var cpu: test_Cpu = .{ .bus = ram.view() };
+    cpu.regs.msp = Ram.base + 12;
+    cpu.regs.msplim = Ram.base + 8;
+    cpu.fp.bank.writeS(0, 0x1111_1111);
+    cpu.fp.bank.writeS(1, 0x2222_2222);
+    ram.put(Ram.base + 4, 0xDEAD_BEEF);
+    try std.testing.expectError(error.StackOverflow, test_run(&cpu, at(0, 0xED2D, 0x0A02)));
+    try std.testing.expectEqual(@as(u32, 0xDEAD_BEEF), ram.word(Ram.base + 4));
+    try std.testing.expectEqual(Ram.base + 12, cpu.regs.msp);
 }
