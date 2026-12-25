@@ -6,11 +6,14 @@
 //! operational in the emulator and hangs against the real state machine. A
 //! frame aimed at a PHY the board does not have, and a write to a register
 //! the PHY measures itself, are the other two.
+const std = @import("std");
+
 const Board = @import("ra8_board").board.Board;
 const eth = @import("ra8_chip").periph.eth;
 const eth_mac = @import("ra8_chip").periph.eth.mac;
 const eth_phy = @import("ra8_components").eth_phy;
 const net = @import("ra8_board").net;
+const test_board = @import("json/test_board.zig");
 const Writer = @import("../report.zig").Writer;
 
 pub fn sections(board: *Board, out: Writer) !void {
@@ -77,10 +80,14 @@ fn refusedFrames(refused: anytype, out: Writer) !void {
 
 fn refusedSteps(machine: anytype, out: Writer) !void {
     if (machine.refused == 0) return;
-    try out.print(
-        ", {d} MODE STEP(S) REFUSED (last asked for {s})",
-        .{ machine.refused, @tagName(machine.last_refused.?) },
-    );
+    if (machine.last_refused) |last| {
+        try out.print(
+            ", {d} MODE STEP(S) REFUSED (last asked for {s})",
+            .{ machine.refused, @tagName(last) },
+        );
+        return;
+    }
+    try out.print(", {d} MODE STEP(S) REFUSED", .{machine.refused});
 }
 
 /// The perfect-match address the port ended up carrying. A store made while
@@ -163,4 +170,114 @@ fn unpowered(index: usize, port: *const eth.Port, out: Writer) !void {
             "gated off (clear PDCTRESWM.PDDE first)\n",
         .{ index, port.dropped_unpowered, port.dark_reads },
     );
+}
+
+test "a quiet board emits no ethernet report lines" {
+    var fix: test_board.Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer text.deinit();
+    try sections(&fix.board, &text.writer);
+    try std.testing.expectEqual(@as(usize, 0), text.written().len);
+}
+
+test "ether report covers ESWM domain, ETHA refused steps with or without last_refused, MAC, and MDIO" {
+    var fix: test_board.Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    const board = &fix.board;
+    board.domains.eswm.power_ons = 1;
+    board.domains.eswm.dropped_locked = 2;
+
+    const port0 = &board.rswitch.ports[0];
+    port0.mode.commands = 3;
+    port0.mode.changes = 1;
+    port0.mode.refused = 2;
+    port0.mode.last_refused = null;
+    port0.dropped_unpowered = 4;
+    port0.dark_reads = 5;
+    port0.mac.mrmac0 = 0x0000_0211;
+    port0.mac.mrmac1 = 0x2233_4455;
+    port0.mac.stores = 1;
+    port0.mac.ignored = 3;
+
+    const phy0 = &board.rswitch.phys[0];
+    phy0.reads = 2;
+    phy0.writes = 1;
+    phy0.resets = 1;
+    phy0.no_phy = 1;
+    phy0.read_only = 2;
+    phy0.unsupported = 3;
+    phy0.bad_op = 4;
+
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer text.deinit();
+    try sections(board, &text.writer);
+    const out = text.written();
+    try std.testing.expect(std.mem.indexOf(u8, out, "PWR-ESWM: domain GATED, 1 power-on(s), 0 power-off(s)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "PWR-ESWM: DROPPED 2 write(s) with PRCR.PRC1 locked") != null);
+    try std.testing.expect(std.mem.indexOf(
+        u8,
+        out,
+        "ETHA0: mode disable, 3 command(s), 1 change(s), 2 MODE STEP(S) REFUSED\n",
+    ) != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "ETHA0: DROPPED 4 write(s) and read 5 window(s) back as zero") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "RMAC0 address: 02:11:22:33:44:55, 1 store(s), 3 ADDRESS STORE(S)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "RMAC0 MDIO: 2 read(s), 1 write(s), 1 PHY reset(s)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "1 FRAME(S) ADDRESSED TO A PHY") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "2 WRITE(S) TO A REGISTER THE PHY MEASURES REFUSED") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "3 CLAUSE-45 FRAME(S) REFUSED") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "4 FRAME(S) WITH NO CLAUSE-22 OPERATION REFUSED") != null);
+}
+
+test "ether report covers GWCA gateway, pool, and all ring refusal counters" {
+    var fix: test_board.Fixture = undefined;
+    try fix.open();
+    defer fix.close();
+    const board = &fix.board;
+    board.rswitch.gateway.mode.commands = 2;
+    board.rswitch.gateway.mode.refused = 1;
+    board.rswitch.gateway.mode.last_refused = .operation;
+    board.rswitch.gateway.inits = 1;
+    board.rswitch.pool.inits = 2;
+
+    const q = &board.rswitch.queues;
+    q.base_late = 1;
+    q.rings.kicks = 4;
+    q.rings.tx_frames = 2;
+    q.rings.rx_frames = 3;
+    q.rings.refused = .{
+        .stopped = 1,
+        .off_ram = 2,
+        .too_big = 3,
+        .blocked = 4,
+        .looped = 5,
+        .runt = 6,
+        .oversize = 7,
+        .fragment = 8,
+        .ring_full = 9,
+    };
+
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer text.deinit();
+    try sections(board, &text.writer);
+    const out = text.written();
+    try std.testing.expect(std.mem.indexOf(
+        u8,
+        out,
+        "GWCA: mode disable, 2 command(s), 1 AXI init(s), 2 buffer-pool init(s), " ++
+            "1 MODE STEP(S) REFUSED (last asked for operation)",
+    ) != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "GWCA rings: 4 TX kick(s), 2 frame(s) out, 3 frame(s) in") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "1 KICK(S) ON A GATEWAY NOT IN OPERATION REFUSED") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "2 DESCRIPTOR(S) POINTING SOMEWHERE") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "3 FRAME(S) TOO BIG") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "4 FRAME(S) THE FAR END HAD NO ROOM FOR") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "5 RING(S) THAT LINK BACK ON THEMSELVES") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "6 DESCRIPTOR(S) TOO SHORT TO BE A FRAME") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "7 DESCRIPTOR(S) OVER THE FRAME LIMIT") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "8 MULTI-FRAGMENT HEAD(S) LEFT ALONE") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "9 FULL RING(S)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "1 RING BASE WRITE(S) OFF A GATEWAY IN CONFIG REFUSED") != null);
 }

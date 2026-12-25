@@ -402,6 +402,8 @@ test {
     _ = dtc1;
     _ = frame_out;
     _ = json;
+    _ = modules;
+    _ = network;
     _ = part;
     _ = pinfunc;
     _ = rsip;

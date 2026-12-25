@@ -391,3 +391,7 @@ fn modem(board: *Board, out: Writer) !void {
         );
     }
 }
+
+test {
+    _ = ether;
+}
