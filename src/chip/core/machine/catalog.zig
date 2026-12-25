@@ -156,3 +156,141 @@ test "findIn matches machine aliases without loosening case or unknown lookup" {
     try std.testing.expectEqual(@as(?*const t_Machine, null), catalog.findIn(&entries, "Sample-Kit-V1"));
     try std.testing.expectEqual(@as(?*const t_Machine, null), catalog.findIn(&entries, "other"));
 }
+
+const test_memmap = chip_root.core.memmap;
+const test_scs = chip_root.core.machine.core.scs;
+
+fn testIntervalsOverlap(a_start: u64, a_end: u64, b_start: u64, b_end: u64) bool {
+    return a_start < b_end and b_start < a_end;
+}
+
+fn testAssertNoOverlap(a_start: u64, a_end: u64, b_start: u64, b_end: u64) !void {
+    try std.testing.expect(!testIntervalsOverlap(a_start, a_end, b_start, b_end));
+}
+
+fn testAssertCoreInvariants(c: chip_root.core.machine.Core, mem: *const chip_root.core.machine.MemoryMap) !void {
+    try std.testing.expect(c.name.len > 0);
+    try std.testing.expect(c.scs.irq_lines <= test_scs.max_irq_lines);
+    try std.testing.expect(c.scs.prio_bits >= 1 and c.scs.prio_bits <= 8);
+    try std.testing.expect(c.scs.sau_regions <= 8);
+    try std.testing.expect(c.scs.mpu_regions_s <= 16);
+    try std.testing.expect(c.scs.mpu_regions_ns <= 16);
+    try std.testing.expect(c.scs.fpb_code <= 16);
+    try std.testing.expect(c.dwtComparators() <= 15);
+    if (c.security) {
+        try std.testing.expect(c.systicks <= 2);
+    } else {
+        try std.testing.expect(c.systicks <= 1);
+        try std.testing.expectEqual(@as(u8, 0), c.scs.effectiveSau(c.security));
+    }
+    if (c.scs.init_vtor) |vtor| {
+        try std.testing.expectEqual(@as(u32, 0), vtor & 0x7F);
+        try std.testing.expectEqual(@as(?bool, true), mem.allowsExec(vtor, 8));
+    }
+}
+
+fn testAssertRegions(mem: *const chip_root.core.machine.MemoryMap) !void {
+    const space_end: u64 = @as(u64, 1) << 32;
+    var has_ppb = false;
+    var has_writable = false;
+    for (mem.regions, 0..) |r, i| {
+        try std.testing.expect(r.name.len > 0 and r.size > 0);
+        try std.testing.expectEqual(@as(u32, 0), (r.base | r.size) % 4);
+        try std.testing.expect(r.end() <= space_end);
+        if (r.role == .ppb) {
+            has_ppb = true;
+            try std.testing.expect(!r.perms.exec and r.base == test_memmap.ppb_base);
+        }
+        if (r.role != .other) {
+            try std.testing.expectEqual(@as(u32, 0), (r.base | r.size) % test_memmap.page);
+        }
+        if (r.role != .ppb and r.perms.write) has_writable = true;
+        for (mem.regions[i + 1 ..]) |o| {
+            try testAssertNoOverlap(r.base, r.end(), o.base, o.end());
+        }
+    }
+    try std.testing.expect(has_ppb and has_writable);
+}
+
+fn testAssertAliases(mem: *const chip_root.core.machine.MemoryMap) !void {
+    const space_end: u64 = @as(u64, 1) << 32;
+    for (mem.aliases, 0..) |a, i| {
+        try std.testing.expect(a.name.len > 0 and a.size > 0 and a.view != a.of);
+        try std.testing.expectEqual(@as(u32, 0), (a.view | a.of | a.size) % 4);
+        try std.testing.expect(a.end() <= space_end and @as(u64, a.of) + a.size <= space_end);
+        for (mem.aliases[i + 1 ..]) |o| {
+            try testAssertNoOverlap(a.view, a.end(), o.view, o.end());
+        }
+        var target_covered = false;
+        for (mem.regions) |r| {
+            try testAssertNoOverlap(a.view, a.end(), r.base, r.end());
+            if (a.of >= r.base and @as(u64, a.of) + a.size <= r.end()) target_covered = true;
+        }
+        if (!mem.allow_extra_pages) try std.testing.expect(target_covered);
+    }
+}
+
+fn testAssertMmioSpan(mem: *const chip_root.core.machine.MemoryMap, base: u32, size: u32, start_idx: usize) !void {
+    const space_end: u64 = @as(u64, 1) << 32;
+    const stop = @as(u64, base) + size;
+    try std.testing.expect(size > 0 and stop <= space_end);
+    try std.testing.expectEqual(@as(u32, 0), (base | size) % test_memmap.page);
+    for (mem.regions) |r| {
+        try testAssertNoOverlap(base, stop, r.base, r.end());
+    }
+    for (mem.aliases) |a| {
+        try testAssertNoOverlap(base, stop, a.view, a.end());
+    }
+    for (mem.mmio[start_idx..]) |o| {
+        try testAssertNoOverlap(base, stop, o.base, o.end());
+        if (o.ns_alias) |oa| try testAssertNoOverlap(base, stop, oa, @as(u64, oa) + o.size);
+    }
+}
+
+fn testAssertMmioInvariants(mem: *const chip_root.core.machine.MemoryMap) !void {
+    for (mem.mmio, 0..) |w, i| {
+        try testAssertMmioSpan(mem, w.base, w.size, i + 1);
+        if (w.ns_alias) |ns| {
+            try std.testing.expect(ns != w.base);
+            try testAssertNoOverlap(w.base, w.end(), ns, @as(u64, ns) + w.size);
+            try testAssertMmioSpan(mem, ns, w.size, i + 1);
+        }
+    }
+}
+
+fn testAssertNamesDisjoint(left: *const chip_root.core.machine.Machine, right: *const chip_root.core.machine.Machine) !void {
+    try std.testing.expect(!std.mem.eql(u8, left.name, right.name));
+    for (left.aliases) |alias| {
+        try std.testing.expect(!std.mem.eql(u8, alias, right.name));
+        for (right.aliases) |oa| {
+            try std.testing.expect(!std.mem.eql(u8, alias, oa));
+        }
+    }
+    for (right.aliases) |oa| {
+        try std.testing.expect(!std.mem.eql(u8, left.name, oa));
+    }
+}
+
+test "catalog machine names, aliases, clocks, memory maps, and SCS configs satisfy all invariants" {
+    try std.testing.expect(catalog.all.len >= 8);
+    for (catalog.all, 0..) |m, i| {
+        try std.testing.expect(m.name.len > 0 and m.label.len > 0 and m.cpu0_hz > 0);
+        if (m.hasSecond()) try std.testing.expect(m.cpu1_hz > 0);
+        try std.testing.expectEqual(m, catalog.find(m.name).?);
+        for (m.aliases, 0..) |alias, ai| {
+            try std.testing.expect(alias.len > 0 and !std.mem.eql(u8, alias, m.name));
+            try std.testing.expectEqual(m, catalog.find(alias).?);
+            for (m.aliases[ai + 1 ..]) |other_alias| {
+                try std.testing.expect(!std.mem.eql(u8, alias, other_alias));
+            }
+        }
+        for (catalog.all[i + 1 ..]) |other| {
+            try testAssertNamesDisjoint(m, other);
+        }
+        try testAssertRegions(m.memory);
+        try testAssertAliases(m.memory);
+        try testAssertMmioInvariants(m.memory);
+        try testAssertCoreInvariants(m.primary(), m.memory);
+        if (m.core(.cpu1)) |c1| try testAssertCoreInvariants(c1, m.memory);
+    }
+}

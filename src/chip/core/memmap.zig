@@ -522,3 +522,41 @@ test "coversRam answers for the part's RAM regions and nothing else" {
     // A span running off the end of a region is not covered by it.
     try std.testing.expect(!mod.coversRam(mod.sram_end - 2, 4));
 }
+
+test "memmap regions, aliases, initiator windows, and debug windows are page-aligned and disjoint" {
+    const space_end: u64 = @as(u64, 1) << 32;
+    for (mod.ram, 0..) |r, i| {
+        try std.testing.expect(r.name.len > 0);
+        try std.testing.expect(r.size > 0);
+        try std.testing.expectEqual(@as(u32, 0), r.base % mod.page);
+        try std.testing.expectEqual(@as(u32, 0), r.size % mod.page);
+        try std.testing.expect(r.end() <= space_end);
+        for (mod.ram[i + 1 ..]) |o| {
+            try std.testing.expect(!(r.base < o.end() and o.base < r.end()));
+        }
+    }
+    for (mod.alias_of) |pair| {
+        try std.testing.expectEqual(pair.of + mod.ns_offset, pair.view);
+        var view_size: ?u32 = null;
+        var of_size: ?u32 = null;
+        for (mod.ram) |r| {
+            if (r.base == pair.view) view_size = r.size;
+            if (r.base == pair.of) of_size = r.size;
+        }
+        try std.testing.expect(view_size != null and of_size != null);
+        try std.testing.expectEqual(of_size.?, view_size.?);
+    }
+    for (mod.initiator_ram, 0..) |w, i| {
+        try std.testing.expect(w.end > w.base);
+        try std.testing.expectEqual(@as(u32, 0), w.base % mod.page);
+        try std.testing.expectEqual(@as(u32, 0), w.end % mod.page);
+        try std.testing.expect(mod.coversRam(w.base, w.end - w.base));
+        try std.testing.expect(mod.debugHolds(w.base, w.end - w.base));
+        for (mod.initiator_ram[i + 1 ..]) |o| {
+            try std.testing.expect(!(w.base < o.end and o.base < w.end));
+        }
+    }
+    try std.testing.expect(!mod.initiatorHolds(mod.dtcm_base, 4));
+    try std.testing.expect(mod.debugHolds(mod.dtcm_base, 4));
+    try std.testing.expect(!mod.debugHolds(mod.ppb_base, 4));
+}

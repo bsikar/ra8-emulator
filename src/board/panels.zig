@@ -80,9 +80,9 @@ fn parseLine(panel: *Panel, name: *?[]const u8, seen: *[6]bool, line: []const u8
         .name => name.* = try quoted(value),
         .type => panel.kind = std.meta.stringToEnum(Kind, try quotedOrBare(value)) orelse return Error.BadPanel,
         .format => panel.format = std.meta.stringToEnum(Format, try quotedOrBare(value)) orelse return Error.BadPanel,
-        .width => panel.width = try number(u16, value),
-        .height => panel.height = try number(u16, value),
-        .ppi => panel.ppi = try number(u16, value),
+        .width => panel.width = try positive(u16, value),
+        .height => panel.height = try positive(u16, value),
+        .ppi => panel.ppi = try positive(u16, value),
     }
 }
 
@@ -93,16 +93,29 @@ fn quotedOrBare(value: []const u8) Error![]const u8 {
 
 fn quoted(value: []const u8) Error![]const u8 {
     if (value.len < 2 or value[0] != '"' or value[value.len - 1] != '"') return Error.BadPanel;
-    return value[1 .. value.len - 1];
+    const inner = value[1 .. value.len - 1];
+    if (std.mem.trim(u8, inner, " \t").len == 0) return Error.BadPanel;
+    return inner;
 }
 
-fn number(comptime T: type, value: []const u8) Error!T {
-    return std.fmt.parseInt(T, value, 10) catch return Error.BadPanel;
+fn positive(comptime T: type, value: []const u8) Error!T {
+    const parsed = std.fmt.parseInt(T, value, 10) catch return Error.BadPanel;
+    if (parsed == 0) return Error.BadPanel;
+    return parsed;
 }
 
 fn commentOff(raw: []const u8) []const u8 {
     const line = std.mem.trim(u8, raw, " \t\r");
-    return std.mem.trim(u8, line[0 .. std.mem.indexOfScalar(u8, line, '#') orelse line.len], " \t");
+    var in_quotes = false;
+    var stop = line.len;
+    for (line, 0..) |ch, idx| {
+        if (ch == '"') in_quotes = !in_quotes;
+        if (ch == '#' and !in_quotes) {
+            stop = idx;
+            break;
+        }
+    }
+    return std.mem.trim(u8, line[0..stop], " \t");
 }
 
 test "the shipped panel files parse their shape" {
@@ -180,4 +193,74 @@ test "panel files tolerate comments and blank lines" {
     );
     try std.testing.expectEqualStrings("X", panel.name);
     try std.testing.expectEqual(Kind.eink, panel.kind);
+}
+
+test "panel parser rejects zero dimensions, zero ppi, and empty names while keeping # inside quotes" {
+    try std.testing.expectError(error.BadPanel, parse(
+        \\name = ""
+        \\type = "tft"
+        \\width = 320
+        \\height = 240
+        \\format = "rgb565"
+        \\ppi = 100
+    ));
+    try std.testing.expectError(error.BadPanel, parse(
+        \\name = "   "
+        \\type = "tft"
+        \\width = 320
+        \\height = 240
+        \\format = "rgb565"
+        \\ppi = 100
+    ));
+    try std.testing.expectError(error.BadPanel, parse(
+        \\name = "ZeroW"
+        \\type = "tft"
+        \\width = 0
+        \\height = 240
+        \\format = "rgb565"
+        \\ppi = 100
+    ));
+    try std.testing.expectError(error.BadPanel, parse(
+        \\name = "ZeroH"
+        \\type = "tft"
+        \\width = 320
+        \\height = 0
+        \\format = "rgb565"
+        \\ppi = 100
+    ));
+    try std.testing.expectError(error.BadPanel, parse(
+        \\name = "ZeroPpi"
+        \\type = "tft"
+        \\width = 320
+        \\height = 240
+        \\format = "rgb565"
+        \\ppi = 0
+    ));
+    const hashed = try parse(
+        \\name = "Panel #1" # trailing comment
+        \\type = "tft"
+        \\width = 320
+        \\height = 240
+        \\format = "rgb565"
+        \\ppi = 150
+    );
+    try std.testing.expectEqualStrings("Panel #1", hashed.name);
+}
+
+test "all shipped panel profiles have unique stems and valid non-zero geometry" {
+    try std.testing.expect(files.len > 0);
+    for (files, 0..) |entry, i| {
+        try std.testing.expect(entry.stem.len > 0);
+        for (files[i + 1 ..]) |other| {
+            try std.testing.expect(!std.mem.eql(u8, entry.stem, other.stem));
+        }
+        const parsed = try parse(entry.text);
+        const looked = byName(entry.stem) orelse return error.BadPanel;
+        try std.testing.expectEqualStrings(parsed.name, looked.name);
+        try std.testing.expect(parsed.name.len > 0);
+        try std.testing.expect(parsed.width > 0);
+        try std.testing.expect(parsed.height > 0);
+        try std.testing.expect(parsed.ppi > 0);
+        _ = try std.math.mul(u32, parsed.width, parsed.height);
+    }
 }

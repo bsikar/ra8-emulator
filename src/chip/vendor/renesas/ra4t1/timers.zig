@@ -130,17 +130,17 @@ const AgtChannel = struct {
         if (!self.running()) return false;
         const src_hz = self.sourceHz(pclkb_hz);
         const scaled: u128 = @as(u128, self.rem_ns) + @as(u128, elapsed_ns) * @as(u128, src_hz);
-        const ticks: u64 = @intCast(scaled / 1_000_000_000);
+        const ticks: u128 = scaled / 1_000_000_000;
         self.rem_ns = @intCast(scaled % 1_000_000_000);
         if (ticks == 0) return false;
-        const period: u64 = @as(u64, self.reload) + 1;
+        const period: u128 = @as(u128, self.reload) + 1;
         if (ticks <= self.agt) {
             self.agt -= @intCast(ticks);
             return false;
         }
-        const past = ticks - @as(u64, self.agt) - 1;
-        self.underflows +%= 1 + (past / period);
-        self.agt = @intCast(self.reload - (past % period));
+        const past: u128 = ticks - @as(u128, self.agt) - 1;
+        self.underflows +%= @truncate(1 + (past / period));
+        self.agt = @intCast(self.reload - @as(u16, @intCast(past % period)));
         self.agtcr |= 1 << 5; // TUNDF
         return true;
     }
@@ -395,4 +395,11 @@ test "AGT tick handles large elapsed_ns at 50 MHz without u64 multiplication ove
     // 1000 seconds at 50 MHz exceeds u64 when multiplied before division.
     t.tick(1_000_000_000_000, 100_000_000, 50_000_000);
     try std.testing.expect(t.agt[0].underflows > 0);
+}
+
+test "AgtChannel.tick handles maxInt(u64) elapsed_ns at maxInt(u32) Hz without u64 cast overflow" {
+    var ch: timers.AgtChannel = .{ .agt = 99, .reload = 99, .agtcr = 0x03 };
+    try std.testing.expect(ch.tick(std.math.maxInt(u64), std.math.maxInt(u32)));
+    try std.testing.expect(ch.agt <= ch.reload);
+    try std.testing.expect((ch.agtcr & (1 << 5)) != 0);
 }

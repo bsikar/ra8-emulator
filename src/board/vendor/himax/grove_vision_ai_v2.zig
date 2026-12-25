@@ -96,7 +96,7 @@ pub fn tick(
     irq1_lines: u16,
     before_ns: u64,
 ) !void {
-    const elapsed_ns = time_base.now() - before_ns;
+    const elapsed_ns = time_base.now() -| before_ns;
     const scaled: u128 = @as(u128, elapsed_ns) * timer_hz + self.timer_rem;
     self.timer_rem = @intCast(scaled % timebase.ns_per_s);
     self.periph.timers.tick(@intCast(scaled / timebase.ns_per_s));
@@ -373,4 +373,20 @@ test "HX6538 tick handles large virtual elapsed_ns without u64 overflow" {
     tb.advance(1_000_000_000);
     var console_in: sci_input.Input = .{};
     try tick(&state, &npu, &tb, &console_in, .{ .store = &store }, null, hx_periph.irqs.lines, 0, 0);
+}
+
+test "HX6538 tick saturates elapsed_ns when before_ns exceeds current timebase" {
+    var store = try Store.initFor(null, catalog.hx6538.memory);
+    defer store.deinit();
+    var line: sci_line.Line = .{};
+    var state: State = .{};
+    state.seed(&line);
+    state.periph.timers.channels[0].reload = 100;
+    state.periph.timers.channels[0].value = 100;
+    state.periph.timers.channels[0].ctrl = hx_periph.timer.ctrl_bits.enable;
+    var npu = npu_mod.Npu.initAt(hx_periph.ethos_u55_base, npu_mod.config_u55_64);
+    var tb: timebase.TimeBase = .{ .hz = 400_000_000 };
+    var console_in: sci_input.Input = .{};
+    try tick(&state, &npu, &tb, &console_in, .{ .store = &store }, null, hx_periph.irqs.lines, 0, 5000);
+    try std.testing.expectEqual(@as(u32, 100), state.periph.timers.channels[0].value);
 }

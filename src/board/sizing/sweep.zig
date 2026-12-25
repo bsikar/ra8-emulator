@@ -91,12 +91,14 @@ pub fn summarize(rows: []const Row) Summary {
 /// The smallest power-of-two MiB a controller takes that holds `high`
 /// bytes with the headroom, or null when even its ceiling does not.
 pub fn fitSize(high: u64, max: u64) ?u64 {
-    const want = high + (high * headroom_percent + 99) / 100;
-    var size: u64 = workload.mib;
-    while (size < want and size <= max) {
+    const h: u128 = high;
+    const want: u128 = h + (h * headroom_percent + 99) / 100;
+    const ceiling: u128 = max;
+    var size: u128 = workload.mib;
+    while (size < want and size <= ceiling) {
         size *= 2;
     }
-    return if (size <= max) size else null;
+    return if (size <= ceiling) @intCast(size) else null;
 }
 
 fn pass(job: workload.Synthetic, fabric: *external.Fabric, start: u64, result: *Result) u64 {
@@ -201,4 +203,10 @@ test "a workload bigger than the controllers is refused" {
     var job = testSmall();
     job.weights_bytes = 512 * workload.mib;
     try std.testing.expectError(error.BadWeights, runOne(job, external.Config{}));
+}
+
+test "fitSize handles extreme high-water marks and ceilings without u64 overflow" {
+    try std.testing.expectEqual(@as(?u64, null), fitSize(std.math.maxInt(u64), std.math.maxInt(u64)));
+    try std.testing.expectEqual(@as(?u64, null), fitSize(@as(u64, 1) << 63, (@as(u64, 1) << 63) + 1));
+    try std.testing.expectEqual(@as(?u64, null), fitSize(0, workload.mib - 1));
 }

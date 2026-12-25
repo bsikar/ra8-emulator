@@ -150,7 +150,10 @@ pub const Mstp = struct {
         const mask_w: u32 = switch (width) {
             1 => 0xFF,
             2 => 0xFFFF,
-            else => 0xFFFF_FFFF,
+            else => {
+                target.* = value;
+                return;
+            },
         };
         const shifted = mask_w << shift;
         target.* = (target.* & ~shifted) | ((value & mask_w) << shift);
@@ -172,4 +175,13 @@ test "MSTP reset values and peripheral gating match RA4T1 HUM Ch 10" {
     try std.testing.expect(unit.sciActive(1));
     try std.testing.expect(!unit.isStoppedAddress(0x4011_8900));
     try std.testing.expect(unit.isStoppedAddress(0x4011_8000));
+}
+
+test "MSTP sub-word and word writes preserve unaddressed bytes symmetrically with reads" {
+    var unit = mstp.Mstp.init();
+    unit.write(mstp.win_base + mstp.ofs.b + 2, 1, 0xBF);
+    try std.testing.expectEqual(@as(u32, 0xFFBF_FFFF), unit.read(mstp.win_base + mstp.ofs.b, 4));
+    try std.testing.expectEqual(@as(u32, 0xBF), unit.read(mstp.win_base + mstp.ofs.b + 2, 1));
+    unit.write(mstp.win_base + mstp.ofs.b + 1, 4, 0x1234_5678);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), unit.read(mstp.win_base + mstp.ofs.b, 4));
 }

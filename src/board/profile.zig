@@ -226,7 +226,8 @@ fn parsePin(text: []const u8) error{BadPin}!Where {
         'A'...'F' => text[1] - 'A' + 10,
         else => return error.BadPin,
     };
-    const pin = std.fmt.parseInt(u4, text[2..4], 16) catch return error.BadPin;
+    if (text[2] < '0' or text[2] > '9' or text[3] < '0' or text[3] > '9') return error.BadPin;
+    const pin = std.fmt.parseInt(u4, text[2..4], 10) catch return error.BadPin;
     return .{ .port = port, .pin = pin };
 }
 
@@ -368,4 +369,40 @@ test "front-panel entries reject bad and untracked pads" {
     try std.testing.expectError(error.UntrackedSwitch, parse("version=1\nswitch=P101,X\n"));
     try std.testing.expectError(error.BadPanel, parse("version=1\npanel=missing\n"));
     try std.testing.expectError(error.BadPanel, parse("version=1\npanel=none\npanel=ek_ra8d2\n"));
+}
+
+test "parsePin parses decimal pins 00..15 and refuses hex letters, signs, and out-of-range pins" {
+    try std.testing.expectEqual(Where{ .port = 0, .pin = 0 }, try parsePin("P000"));
+    try std.testing.expectEqual(Where{ .port = 6, .pin = 10 }, try parsePin("P610"));
+    try std.testing.expectEqual(Where{ .port = 10, .pin = 15 }, try parsePin("PA15"));
+    try std.testing.expectEqual(Where{ .port = 15, .pin = 12 }, try parsePin("PF12"));
+    try std.testing.expectError(error.BadPin, parsePin("P60A"));
+    try std.testing.expectError(error.BadPin, parsePin("P60F"));
+    try std.testing.expectError(error.BadPin, parsePin("P616"));
+    try std.testing.expectError(error.BadPin, parsePin("P699"));
+    try std.testing.expectError(error.BadPin, parsePin("P6+1"));
+    try std.testing.expectError(error.BadPin, parsePin("P6-1"));
+    try std.testing.expectError(error.BadPin, parsePin("PG00"));
+}
+
+test "shipped EK-RA8D2 board profile satisfies memory, pad, and panel invariants" {
+    const parsed = try parse(ek_ra8d2);
+    try parsed.memory.validate();
+    for (parsed.leds[0..parsed.led_count], 0..) |led, i| {
+        try std.testing.expect(isTrackedLed(.{ .port = led.port, .pin = led.pin }));
+        try std.testing.expect(led.label.len > 0);
+        for (parsed.leds[i + 1 .. parsed.led_count]) |other| {
+            try std.testing.expect(!(led.port == other.port and led.pin == other.pin));
+        }
+        try std.testing.expect(parsed.switchAt(led.port, led.pin) == null);
+    }
+    for (parsed.switches[0..parsed.switch_count], 0..) |sw, i| {
+        try std.testing.expect(isTrackedSwitch(.{ .port = sw.port, .pin = sw.pin }));
+        try std.testing.expect(sw.label.len > 0);
+        for (parsed.switches[i + 1 .. parsed.switch_count]) |other| {
+            try std.testing.expect(!(sw.port == other.port and sw.pin == other.pin));
+        }
+    }
+    const panel = parsed.panel orelse return error.BadPanel;
+    try std.testing.expect(panel.width > 0 and panel.height > 0 and panel.ppi > 0);
 }

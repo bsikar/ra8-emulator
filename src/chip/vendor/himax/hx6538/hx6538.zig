@@ -52,3 +52,71 @@ test {
     _ = timer;
     _ = uart;
 }
+
+test "HX6538 IRQ map has zero duplicates and every line fits inside NVIC irqs.lines" {
+    var all_irqs: [1 + timer.channel_count + uart.channel_count + 1]u16 = undefined;
+    var n: usize = 0;
+    all_irqs[n] = hx6538.irqs.mailbox;
+    n += 1;
+    for (timer.irqs) |line| {
+        all_irqs[n] = line;
+        n += 1;
+    }
+    for (uart.irqs) |line| {
+        all_irqs[n] = line;
+        n += 1;
+    }
+    all_irqs[n] = hx6538.irqs.ethos_u55;
+    n += 1;
+
+    try std.testing.expectEqual(hx6538.irqs.mailbox, mailbox.irq_line);
+    try std.testing.expectEqual(hx6538.irqs.timer_base_0, timer.irqs[0]);
+    try std.testing.expectEqual(hx6538.irqs.timer_base_6, timer.irqs[6]);
+    try std.testing.expectEqual(hx6538.irqs.uart0, uart.irqs[0]);
+    try std.testing.expectEqual(hx6538.irqs.uart1, uart.irqs[1]);
+    try std.testing.expectEqual(hx6538.irqs.uart2, uart.irqs[2]);
+    for (all_irqs[0..n], 0..) |line, i| {
+        try std.testing.expect(line < hx6538.irqs.lines);
+        for (all_irqs[i + 1 .. n]) |other| {
+            try std.testing.expect(line != other);
+        }
+    }
+}
+
+test "HX6538 peripheral MMIO blocks are page-aligned, non-overlapping, and inside machine MMIO" {
+    var periph: hx6538.Periph = .{};
+    const Span = struct { base: u32, size: u32 };
+    var spans: [3 + 1 + uart.channel_count + timer.channel_count + 1]Span = undefined;
+    var n: usize = 0;
+    for ([_]@TypeOf(periph.scu.aonBlock()){ periph.scu.aonBlock(), periph.scu.sbBlock(), periph.scu.lscBlock() }) |b| {
+        spans[n] = .{ .base = b.base, .size = b.size };
+        n += 1;
+    }
+    const mb = periph.mailbox.block();
+    spans[n] = .{ .base = mb.base, .size = mb.size };
+    n += 1;
+    for (&periph.uarts.channels, 0..) |*ch, idx| {
+        const b = ch.block(idx);
+        spans[n] = .{ .base = b.base, .size = b.size };
+        n += 1;
+    }
+    for (&periph.timers.channels, 0..) |*ch, idx| {
+        const b = ch.block(idx);
+        spans[n] = .{ .base = b.base, .size = b.size };
+        n += 1;
+    }
+    spans[n] = .{ .base = hx6538.ethos_u55_base, .size = 0x1000 };
+    n += 1;
+
+    for (spans[0..n], 0..) |s, i| {
+        try std.testing.expect(s.size > 0);
+        try std.testing.expectEqual(@as(u32, 0), s.base % 0x1000);
+        try std.testing.expectEqual(@as(u32, 0), s.size % 0x1000);
+        try std.testing.expect(hx6538.machine.memory_map.inMmio(s.base, s.size));
+        const end_a = @as(u64, s.base) + s.size;
+        for (spans[i + 1 .. n]) |o| {
+            const end_b = @as(u64, o.base) + o.size;
+            try std.testing.expect(!(s.base < end_b and o.base < end_a));
+        }
+    }
+}
