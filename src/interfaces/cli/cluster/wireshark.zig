@@ -18,16 +18,34 @@ pub const Target = union(enum) {
     },
 };
 
+fn hasControlByte(text: []const u8) bool {
+    for (text) |byte| {
+        if (byte < 0x20 or byte == 0x7f) return true;
+    }
+    return false;
+}
+
+fn isDecimalDigits(text: []const u8) bool {
+    if (text.len == 0) return false;
+    for (text) |byte| {
+        if (!std.ascii.isDigit(byte)) return false;
+    }
+    return true;
+}
+
 /// Parse a CLI `--pcap` target string into a file/pipe path or `tcp://HOST:PORT`.
 pub fn parseTarget(spec: []const u8) error{InvalidPcapTarget}!Target {
-    if (spec.len == 0) return error.InvalidPcapTarget;
+    if (spec.len == 0 or hasControlByte(spec)) return error.InvalidPcapTarget;
     if (!std.mem.startsWith(u8, spec, "tcp://")) {
         return .{ .file = spec };
     }
     const rest = spec[6..];
     const colon = std.mem.lastIndexOfScalar(u8, rest, ':') orelse return error.InvalidPcapTarget;
     if (colon == 0 or colon + 1 >= rest.len) return error.InvalidPcapTarget;
-    const port = std.fmt.parseInt(u16, rest[colon + 1 ..], 10) catch return error.InvalidPcapTarget;
+    const port_text = rest[colon + 1 ..];
+    if (!isDecimalDigits(port_text)) return error.InvalidPcapTarget;
+    const port = std.fmt.parseInt(u16, port_text, 10) catch return error.InvalidPcapTarget;
+    if (port == 0) return error.InvalidPcapTarget;
     return .{ .tcp = .{ .host = rest[0..colon], .port = port } };
 }
 
@@ -99,6 +117,11 @@ test "wireshark parseTarget distinguishes file/pipe paths from tcp:// endpoints"
     try std.testing.expectEqual(@as(u16, 19000), t.tcp.port);
 
     try std.testing.expectError(error.InvalidPcapTarget, parseTarget("tcp://127.0.0.1"));
+    try std.testing.expectError(error.InvalidPcapTarget, parseTarget("tcp://127.0.0.1:0"));
+    try std.testing.expectError(error.InvalidPcapTarget, parseTarget("tcp://127.0.0.1:+19000"));
+    try std.testing.expectError(error.InvalidPcapTarget, parseTarget("tcp://127.0.0.1:19_000"));
+    try std.testing.expectError(error.InvalidPcapTarget, parseTarget("capture\x00.pcapng"));
+    try std.testing.expectError(error.InvalidPcapTarget, parseTarget("tcp://127.0.0.1:19000\n"));
     try std.testing.expectError(error.InvalidPcapTarget, parseTarget(""));
 }
 

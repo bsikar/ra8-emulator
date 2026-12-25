@@ -19,6 +19,14 @@ const ra8_components = @import("ra8_components");
 /// the GLCDC gave a frame (when it did not, the panel is drawn dark).
 pub const Saved = struct { width: u32, height: u32, view: board_view.Size, frame: bool, eink: bool = false };
 
+fn checkedPixels(width: u32, height: u32) png.Error!usize {
+    return std.math.mul(usize, width, height) catch png.Error.BadShape;
+}
+
+fn checkedRgbaBytes(count: usize) png.Error!usize {
+    return std.math.mul(usize, count, png.bytes_per_pixel) catch png.Error.BadShape;
+}
+
 /// A panel has no transparency: what reaches the glass is the colour, so
 /// every pixel goes out opaque. `rgba` holds four bytes per pixel.
 fn opaqueRgba(pixels: []const u32, rgba: []u8) png.Error!void {
@@ -38,7 +46,7 @@ pub fn save(allocator: std.mem.Allocator, io: std.Io, board: *Board, path: []con
     const scanned = unit.panelWidth() != 0 and unit.panelHeight() != 0;
     const width = if (scanned) unit.panelWidth() else board_view.panel_width;
     const height = if (scanned) unit.panelHeight() else board_view.panel_height;
-    const pixels = try allocator.alloc(u32, @as(usize, width) * height);
+    const pixels = try allocator.alloc(u32, try checkedPixels(width, height));
     defer allocator.free(pixels);
     @memset(pixels, 0);
     const frame = scanned and scan(board, pixels, width, height);
@@ -52,7 +60,7 @@ pub fn save(allocator: std.mem.Allocator, io: std.Io, board: *Board, path: []con
     if (panel_only) {
         try write(allocator, io, pixels, view, path);
     } else {
-        const canvas = try allocator.alloc(u32, @as(usize, view.width) * view.height);
+        const canvas = try allocator.alloc(u32, try checkedPixels(view.width, view.height));
         defer allocator.free(canvas);
         board_view.compose(canvas, pixels, width, height, &board_leds.of(board));
         try write(allocator, io, canvas, view, path);
@@ -72,11 +80,12 @@ fn saveEink(allocator: std.mem.Allocator, io: std.Io, panel: *const eink.Panel, 
     const width: u32 = panel.planes.geometry.width;
     const height: u32 = panel.planes.geometry.height;
     const view = board_view.Size{ .width = width, .height = height };
-    const rgba = try allocator.alloc(u8, @as(usize, width) * height * png.bytes_per_pixel);
+    const pixel_count = try checkedPixels(width, height);
+    const rgba = try allocator.alloc(u8, try checkedRgbaBytes(pixel_count));
     defer allocator.free(rgba);
     if (panel.planes.glass.pixels.len == 0) {
         const black = [_]u8{ 0, 0, 0, 0xFF };
-        for (0..@as(usize, width) * height) |at| {
+        for (0..pixel_count) |at| {
             const start = at * png.bytes_per_pixel;
             @memcpy(rgba[start..][0..png.bytes_per_pixel], &black);
         }
@@ -92,7 +101,8 @@ fn saveEink(allocator: std.mem.Allocator, io: std.Io, panel: *const eink.Panel, 
 
 /// Expand 8-bit glass samples into opaque, equal-channel RGB pixels.
 pub fn grayRgba(pixels: []const u8, rgba: []u8) png.Error!void {
-    if (rgba.len != pixels.len * png.bytes_per_pixel) return png.Error.BadShape;
+    const needed = try checkedRgbaBytes(pixels.len);
+    if (rgba.len != needed) return png.Error.BadShape;
     for (pixels, 0..) |gray, index| {
         const at = index * png.bytes_per_pixel;
         rgba[at] = gray;
@@ -103,7 +113,7 @@ pub fn grayRgba(pixels: []const u8, rgba: []u8) png.Error!void {
 }
 
 fn write(allocator: std.mem.Allocator, io: std.Io, canvas: []const u32, view: board_view.Size, path: []const u8) !void {
-    const rgba = try allocator.alloc(u8, canvas.len * png.bytes_per_pixel);
+    const rgba = try allocator.alloc(u8, try checkedRgbaBytes(canvas.len));
     defer allocator.free(rgba);
     try opaqueRgba(canvas, rgba);
     const file = try std.Io.Dir.cwd().createFile(io, path, .{});
@@ -340,4 +350,10 @@ test "an unrefreshed board panel leaves frame-out on the board view" {
     const saved = try save(std.testing.allocator, std.testing.io, &board, path, false);
     try std.testing.expect(!saved.eink);
     try std.testing.expect(!saved.frame);
+}
+
+test "frame-out checked size helpers reject byte count overflow and shape mismatch" {
+    try std.testing.expectError(png.Error.BadShape, checkedRgbaBytes(std.math.maxInt(usize)));
+    var small: [3]u8 = undefined;
+    try std.testing.expectError(png.Error.BadShape, grayRgba(&.{0xAA}, &small));
 }
