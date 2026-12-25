@@ -1,6 +1,6 @@
 //! `--trace-rtos` (RA8EMU-221): the tracer and its report.
 //!
-//! src/session/rtos/trace.zig turns stores to ThreadX's current-thread
+//! src/session/rtos/trace.zig turns stores to the RTOS (`_tx_*` ABI) current-thread
 //! pointer into switch events. This file finds `_tx_thread_current_ptr` in
 //! the image, holds the Tracer that stamps each store with the run's own
 //! clock, and prints the trace once the run is over.
@@ -32,7 +32,7 @@ pub const report = @import("report.zig");
 pub const second = @import("second.zig");
 pub const zig = @import("zig.zig");
 
-/// The word ThreadX keeps the running thread's control block in.
+/// The word the RTOS (`_tx_*` ABI) keeps the running thread's control block in.
 pub const symbol = target_model.seam_symbols.tx_thread_current_ptr;
 
 /// The pointer's address, the trace it feeds, and the clock it stamps from.
@@ -103,13 +103,13 @@ pub const Tracer = struct {
     }
 };
 
-/// Builds an exception-only tracer decoupled from ThreadX symbol presence.
+/// Builds an exception-only tracer decoupled from RTOS symbol presence.
 pub fn exceptionsOnly(core: u1) Tracer {
     return .{ .address = 0, .track_threads = false, .core = core };
 }
 
 /// Where the pointer is, when the flag asked for a trace. An image without
-/// ThreadX is reported and traced as nothing.
+/// RTOS symbols is reported and traced as nothing.
 pub fn resolve(image: elf.Image, wanted: ?load.Window) ?Tracer {
     return resolveOn(image, wanted, 0);
 }
@@ -141,7 +141,7 @@ pub const Memory = struct {
 
 /// The switches the run made, oldest first, each thread named through
 /// `memory` where its control block says. Nothing when no trace was asked
-/// for; a header with a count of zero when ThreadX never switched, because
+/// for; a header with a count of zero when the RTOS never switched, because
 /// that is an answer too.
 pub fn print(out: anytype, tracer: ?*const Tracer, memory: anytype) !void {
     const one = tracer orelse return;

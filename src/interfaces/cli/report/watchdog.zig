@@ -49,9 +49,9 @@ pub fn section(board: *Board, out: Writer, timebase: clocks.Clocks) !void {
 /// here turns the comparison into reading one line.
 ///
 /// Measured on `wdt_supervisor_demo`, which is why this exists:
-/// `examples/ek_ra8d2/hw_validated/hil/wdt_supervisor_demo/src/main.c` sets
+/// `examples/ek_ra8d2/hw_validated/hil/wdt_supervisor_demo/src/main.zig` sets
 /// `k_wdt_sup_demo_sup_period_ms = 50` and passes it as the supervisor's
-/// `refresh_period_ms`, and its ThreadX tick is 1 kHz, so one refresh every
+/// `refresh_period_ms`, and its RTOS tick is 1 kHz, so one refresh every
 /// 50 SysTick periods is what the firmware asks for. The run reports 296
 /// refreshes over 200 periods, which is one every 0.7, about seventy times
 /// too often. That is a real defect and it was sitting in plain sight

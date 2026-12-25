@@ -1,6 +1,6 @@
-//! The ThreadX symbols a `--run-for` soak finds threads through
+//! The RTOS (`_tx_*` ABI) symbols a `--run-for` soak finds threads through
 //! (RA8EMU-619): src/session/run/soak/threads.zig walks them. An image
-//! without ThreadX names neither, and its soak watches no canaries.
+//! without RTOS symbols names neither, and its soak watches no canaries.
 const elf = @import("ra8_board").image.elf;
 const soak = @import("run/run.zig").soak;
 const symbols = @import("symbols.zig");

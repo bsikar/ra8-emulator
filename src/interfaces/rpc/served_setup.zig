@@ -308,8 +308,8 @@ pub const Served = struct {
     }
 
     /// Sample CPU0's call stacks every `every` instructions and answer `folded`
-    /// from them, tagged with the ThreadX thread when the image has one.
-    /// Name loaded ThreadX modules from their paired ELFs;
+    /// from them, tagged with the RTOS thread when the image has one.
+    /// Name loaded RTOS modules from their paired ELFs;
     /// `pairs` outlives the server.
     pub fn pairModules(self: *Served, pairs: []const session.rtos_modules.debug.Pair) void {
         self.context.modules = self.owner.pairModules(pairs);
@@ -335,7 +335,7 @@ pub const Served = struct {
         const stacks = try self.gpa.create(harness.stacks.Stacks);
         stacks.* = .{ .every = @max(every, 1) };
         self.stacks = stacks;
-        // A ThreadX image tags each sample with its thread.
+        // An RTOS image tags each sample with its thread.
         if (symbols.addressOf(self.owner.image(), target_model.seam_symbols.tx_thread_current_ptr) != null) {
             _ = self.owner.traceRtos();
         }

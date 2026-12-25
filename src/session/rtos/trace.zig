@@ -1,7 +1,7 @@
-//! Thread switches as a trace, from stores to ThreadX's current-thread
+//! Thread switches as a trace, from stores to the RTOS (`_tx_*` ABI) current-thread
 //! pointer (RA8EMU-222).
 //!
-//! ThreadX names the running thread in `_tx_thread_current_ptr`: the
+//! The `_tx_*` ABI names the running thread in `_tx_thread_current_ptr`: the
 //! scheduler writes the next thread's control block there as it switches,
 //! and zero while no thread runs. A store of a new value is a switch, a
 //! store of zero is idle, and a store of the value already there is no

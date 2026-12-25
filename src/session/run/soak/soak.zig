@@ -62,7 +62,7 @@ pub const Soak = struct {
     event: ?Event = null,
     /// Canary and guard words read at each boundary while armed.
     watch: watch.Watch = .{},
-    /// ThreadX's created-thread list, whose stack canaries join `watch`.
+    /// The RTOS created-thread list, whose stack canaries join `watch`.
     threads: threads.Threads = .{},
 
     /// Keep the first event of an armed run; anything else is ignored.
@@ -72,7 +72,7 @@ pub const Soak = struct {
     }
 
     /// Note the first watched word found changed as the event, naming it;
-    /// with none changed, pick up threads ThreadX created since the last look.
+    /// with none changed, pick up threads the RTOS created since the last look.
     pub fn check(self: *Soak, memory: anytype, at_ns: u64) void {
         if (!self.armed or self.event != null) return;
         if (self.watch.changed(memory)) |found| {

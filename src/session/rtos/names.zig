@@ -1,12 +1,11 @@
 //! Thread names for `--trace-rtos` (RA8EMU-223).
 //!
-//! ThreadX keeps `CHAR *tx_thread_name` at byte 40 of a TX_THREAD on the
+//! The `_tx_*` ABI keeps `CHAR *tx_thread_name` at byte 40 of a TX_THREAD on the
 //! Cortex-M85 and Cortex-M33 GNU ports. Ten words come first (id, run
 //! count, stack pointer, stack start, stack end, stack size, time slice,
 //! new time slice, ready next, ready previous), and TX_THREAD_EXTENSION_0,
 //! which sits between them and the name, is empty on both ports. Taken from
-//! common/inc/tx_api.h and ports/cortex_m{85,33}/gnu/inc/tx_port.h at the
-//! ThreadX revision the firmware pins.
+//! Matches the `fw_rtos` (`TX_THREAD`) control-block layout on Cortex-M.
 //!
 //! This file only knows the layout. Whatever reads target memory is passed
 //! in, so the lookup needs nothing from the core.
