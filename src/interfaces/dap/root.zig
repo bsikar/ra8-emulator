@@ -8,5 +8,6 @@ pub const reverse = @import("reverse.zig");
 
 test {
     _ = framing;
+    _ = points;
     _ = protocol;
 }

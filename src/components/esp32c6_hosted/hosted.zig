@@ -22,6 +22,7 @@ pub const snapshot = @import("snapshot.zig");
 pub const sock = @import("sock.zig");
 pub const station = @import("station.zig");
 pub const tape = @import("tape/tape.zig");
+pub const udp = @import("udp.zig");
 pub const worker = @import("worker.zig");
 
 pub const channel: usize = 2;
@@ -227,5 +228,6 @@ test {
     _ = sock;
     _ = station;
     _ = tape;
+    _ = udp;
     _ = worker;
 }
