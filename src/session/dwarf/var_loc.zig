@@ -168,7 +168,7 @@ fn skipOperands(cur: *Cursor, op: u8, addr_size: u8) !void {
 }
 
 fn addSigned(base: u32, delta: i64) u32 {
-    const wrapped: i64 = @as(i64, base) + delta;
+    const wrapped: i64 = @as(i64, base) +% delta;
     return @truncate(@as(u64, @bitCast(wrapped)));
 }
 

@@ -165,8 +165,8 @@ pub fn decodeRecordFromSlice(
     const compression_mode = bytes[24];
     const rec_flags = bytes[25];
 
+    if (bytes.len - record_overhead < compressed_len) return Error.TruncatedPack;
     const total_len = record_overhead + @as(usize, compressed_len);
-    if (bytes.len < total_len) return Error.TruncatedPack;
 
     const payload = bytes[record_header_len .. record_header_len + compressed_len];
     const stored_crc = std.mem.readInt(u32, bytes[record_header_len + compressed_len ..][0..4], .little);

@@ -84,7 +84,8 @@ pub const Touched = struct {
             if (at + 4 > bytes.len) return error.Truncated;
             const count = std.mem.readInt(u32, bytes[at..][0..4], .little);
             at += 4;
-            if (at + count * 8 > bytes.len) return error.Truncated;
+            const need = std.math.mul(usize, @as(usize, count), 8) catch return error.Truncated;
+            if (need > bytes.len - at) return error.Truncated;
             const words = try allocator.alloc(u64, count);
             errdefer allocator.free(words);
             for (0..count) |j| {

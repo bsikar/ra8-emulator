@@ -81,7 +81,7 @@ pub fn encode(allocator: std.mem.Allocator, writer: *std.Io.Writer, meta: Meta, 
 pub fn decode(allocator: std.mem.Allocator, body: []const u8, out: *std.ArrayList(u8)) !Meta {
     if (body.len < fixed_len + crc_len) return Error.Truncated;
     const payload_len = std.mem.readInt(u32, body[14..18], .little);
-    if (body.len != fixed_len + @as(usize, payload_len) + crc_len) return Error.Truncated;
+    if (body.len - fixed_len - crc_len != payload_len) return Error.Truncated;
     const covered = body[0 .. body.len - crc_len];
     if (Crc32c.hash(covered) != std.mem.readInt(u32, body[body.len - crc_len ..][0..4], .little)) return Error.BadCrc;
     const meta: Meta = .{
@@ -94,10 +94,10 @@ pub fn decode(allocator: std.mem.Allocator, body: []const u8, out: *std.ArrayLis
     if (flags & ~Flags.known != 0) return Error.BadValue;
     if (@as(u64, meta.width) * meta.lines != raw_len) return Error.BadValue;
     const payload = body[fixed_len..][0..payload_len];
+    if (flags & Flags.deflated == 0 and payload.len != raw_len) return Error.BadValue;
     out.clearRetainingCapacity();
     try out.resize(allocator, raw_len);
     if (flags & Flags.deflated == 0) {
-        if (payload.len != raw_len) return Error.BadValue;
         @memcpy(out.items, payload);
         return meta;
     }

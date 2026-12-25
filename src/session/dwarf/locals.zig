@@ -112,7 +112,7 @@ pub fn inFunction(sections: Sections, address: u32, into: []Local) Error!usize {
         var cursor = Cursor{ .bytes = sections.info, .at = offset };
         const length = try cursor.int(u32);
         if (length >= 0xFFFF_FFF0) return Error.Unsupported;
-        const end = cursor.at + length;
+        const end = std.math.add(usize, cursor.at, length) catch return Error.Truncated;
         if (end > sections.info.len) return Error.Truncated;
         cursor.bytes = sections.info[0..end];
         if (try dwarf_info.header(&cursor, sections.abbrev)) |table| {
@@ -123,17 +123,14 @@ pub fn inFunction(sections: Sections, address: u32, into: []Local) Error!usize {
     return written;
 }
 
-/// The name of the local that lives at the fixed address `address`, or
-/// null when none does. A DW_OP_addr location is the image's own static
-/// storage, absolute by definition, so the walk reads every unit and
-/// every scope and stops at the first match.
+/// The name of the local at fixed address `address` (DW_OP_addr), or null.
 pub fn atAddress(sections: Sections, address: u32) Error!?[]const u8 {
     var offset: usize = 0;
     while (offset < sections.info.len) {
         var cursor = Cursor{ .bytes = sections.info, .at = offset };
         const length = try cursor.int(u32);
         if (length >= 0xFFFF_FFF0) return Error.Unsupported;
-        const end = cursor.at + length;
+        const end = std.math.add(usize, cursor.at, length) catch return Error.Truncated;
         if (end > sections.info.len) return Error.Truncated;
         cursor.bytes = sections.info[0..end];
         if (try dwarf_info.header(&cursor, sections.abbrev)) |table| {
@@ -306,9 +303,13 @@ const Attr = struct {
 };
 pub const readAttr = read;
 
-/// An attribute's value when its form carries one this reader needs,
-/// else an empty one once the cursor is past it.
-fn read(cursor: *Cursor, kind: u64, implicit: i64, str: []const u8) Error!Attr {
+fn read(cursor: *Cursor, initial: u64, implicit: i64, str: []const u8) Error!Attr {
+    var kind = initial;
+    for (0..16) |_| {
+        if (kind != form.indirect) break;
+        kind = try cursor.uleb();
+    }
+    if (kind == form.indirect) return Error.Unsupported;
     return switch (kind) {
         form.addr => .{ .number = try cursor.int(u32), .address = true },
         form.ref_addr => .{ .number = try cursor.int(u32), .global = true },
@@ -335,7 +336,6 @@ fn read(cursor: *Cursor, kind: u64, implicit: i64, str: []const u8) Error!Attr {
         form.block1 => .{ .block = try cursor.take(try cursor.byte()) },
         form.block2 => .{ .block = try cursor.take(try cursor.int(u16)) },
         form.block4 => .{ .block = try cursor.take(try cursor.int(u32)) },
-        form.indirect => read(cursor, try cursor.uleb(), implicit, str),
         else => {
             try dwarf_info.skip(cursor, kind);
             return .{};

@@ -77,4 +77,5 @@ test {
     _ = @import("source_test.zig");
     _ = @import("dwarf/line/find_test.zig");
     _ = @import("dwarf/vars_test.zig");
+    _ = @import("wire_session_fuzz_test.zig");
 }
