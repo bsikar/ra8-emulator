@@ -54,6 +54,7 @@ fn dispatchTool(init: std.process.Init, argv: []const []const u8, verb: []const 
     }
     if (std.mem.eql(u8, verb, "serve")) return try app.serve.main.run(allocator, io, init.environ_map, argv);
     if (std.mem.eql(u8, verb, "dap")) return try app.dap.run(allocator, io, argv);
+    if (std.mem.eql(u8, verb, "mcp")) return try app.mcp_entry.run(allocator, io, init.environ_map, argv);
     if (std.mem.eql(u8, verb, "fuzz")) return try app.fuzz.run(allocator, io, argv);
     if (std.mem.eql(u8, verb, "sweep")) return try app.sweep.cli.run(io, init.environ_map, argv);
     if (std.mem.eql(u8, verb, "history")) return try app.history_cli.run(allocator, io, argv);

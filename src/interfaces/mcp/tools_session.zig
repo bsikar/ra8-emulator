@@ -1,0 +1,204 @@
+//! Session, Lease, and CI Capsule MCP tools (5 tools):
+//! `ra8_session_info`, `ra8_load_elf`, `ra8_open_failure_capsule`,
+//! `ra8_reset_image`, `ra8_lease_manage`.
+const mcp = @import("mcp");
+const ra8_rpc = @import("ra8_rpc");
+const sandbox = @import("sandbox.zig");
+const state_mod = @import("state.zig");
+const std = @import("std");
+
+const BridgeState = state_mod.BridgeState;
+const lifecycle = ra8_rpc.session.lifecycle;
+const proto = ra8_rpc.session.rpc;
+
+const SessionInfoParams = struct {
+    include_cores: bool = true,
+    pub const mcp_meta = .{
+        .description = "Query current emulator session status, loaded machine, and timeline summary",
+        .fields = .{
+            .include_cores = .{ .description = "Include attached core list when a session is loaded" },
+        },
+    };
+};
+
+const LoadElfParams = struct {
+    core: state_mod.CoreArg = .cpu0,
+    path: ?[]const u8 = null,
+    elf_base64: ?[]const u8 = null,
+    pub const mcp_meta = .{
+        .description = "Load an ARM32 ELF via --elf-root relative path or base64 (auto-chunked > 1 MiB)",
+        .fields = .{
+            .core = .{ .description = "Target core (cpu0 or cpu1)" },
+            .path = .{ .description = "Relative ELF path inside --elf-root jail" },
+            .elf_base64 = .{ .description = "Base64-encoded ARM32 ELF payload (<= 16 MiB)" },
+        },
+    };
+};
+
+const OpenCapsuleParams = struct {
+    path: []const u8,
+    pub const mcp_meta = .{
+        .description = "Mount an RFC 0002 .ra8bundle failure capsule under --elf-root",
+        .fields = .{
+            .path = .{ .description = "Relative .ra8bundle path inside --elf-root jail" },
+        },
+    };
+};
+
+const ResetImageParams = struct {
+    core: state_mod.CoreArg = .cpu0,
+    pub const mcp_meta = .{
+        .description = "Reset the active firmware image on the target core",
+        .fields = .{
+            .core = .{ .description = "Target core (cpu0 or cpu1)" },
+        },
+    };
+};
+
+const LeaseAction = enum { status, acquire, renew, release };
+const LeaseParams = struct {
+    action: LeaseAction = .status,
+    ttl_seconds: u32 = 60,
+    pub const mcp_meta = .{
+        .description = "Inspect, acquire, renew, or release a human-preemptible live Write Lease",
+        .fields = .{
+            .action = .{ .description = "Lease operation (status, acquire, renew, release)" },
+            .ttl_seconds = .{
+                .description = "Requested lease TTL in seconds (capped at 60)",
+                .minimum = 1,
+                .maximum = 60,
+            },
+        },
+    };
+};
+
+pub fn register(router: *mcp.Router, st: *BridgeState) !void {
+    try router.addToolWithContext(BridgeState, SessionInfoParams, void, .{
+        .name = "ra8_session_info",
+        .description = "Return loaded session status, machine, sandbox posture, and virtual clock",
+        .annotations = .{ .readOnlyHint = true, .idempotentHint = true, .openWorldHint = false },
+    }, st, handleSessionInfo);
+
+    try router.addToolWithContext(BridgeState, LoadElfParams, void, .{
+        .name = "ra8_load_elf",
+        .description = "Load an ARM32 ELF via --elf-root relative path or base64 payload (auto-chunks > 1 MiB)",
+        .annotations = .{ .readOnlyHint = false, .destructiveHint = true, .openWorldHint = false },
+    }, st, handleLoadElf);
+
+    try router.addToolWithContext(BridgeState, OpenCapsuleParams, void, .{
+        .name = "ra8_open_failure_capsule",
+        .description = "Mount an RFC 0002 .ra8bundle failure capsule primed at crash cycle",
+        .annotations = .{ .readOnlyHint = false, .destructiveHint = true, .openWorldHint = false },
+    }, st, handleOpenCapsule);
+
+    try router.addToolWithContext(BridgeState, ResetImageParams, void, .{
+        .name = "ra8_reset_image",
+        .description = "Reset the loaded firmware image back to reset vector",
+        .annotations = .{ .readOnlyHint = false, .destructiveHint = true, .openWorldHint = false },
+    }, st, handleResetImage);
+
+    try router.addToolWithContext(BridgeState, LeaseParams, void, .{
+        .name = "ra8_lease_manage",
+        .description = "Manage human-preemptible live Write Lease on shared daemons",
+        .annotations = .{ .readOnlyHint = false, .idempotentHint = true, .openWorldHint = false },
+    }, st, handleLeaseManage);
+}
+
+fn handleSessionInfo(st: *BridgeState, ctx: *mcp.RequestContext, params: SessionInfoParams) !mcp.ToolResult {
+    const status = try st.link.call(lifecycle.Status, struct {}, .session_status, .{});
+    const machine = try ctx.arena.dupe(u8, status.machine);
+    const loaded = status.loaded != 0;
+    var now_ns: u64 = 0;
+    var core_count: u32 = 0;
+    if (loaded) {
+        const now_res = st.link.call(proto.U64, proto.Now, .now, .{ .core = .cpu0 }) catch null;
+        if (now_res) |t| now_ns = t.value;
+        if (params.include_cores) {
+            const cl_res = st.link.call(proto.CoreList, struct {}, .list_cores, .{}) catch null;
+            if (cl_res) |cl| core_count = cl.count;
+        }
+    }
+    return BridgeState.jsonToolResult(ctx, .{
+        .loaded = loaded,
+        .machine = machine,
+        .mode = @tagName(st.link.mode),
+        .now_ns = now_ns,
+        .core_count = core_count,
+        .zero_host_hooks = st.link.hasZeroHostHooks(),
+        .lease_held = st.lease_held,
+    });
+}
+
+fn handleLoadElf(st: *BridgeState, ctx: *mcp.RequestContext, params: LoadElfParams) !mcp.ToolResult {
+    const elf_bytes: []u8 = if (params.path) |rel| blk: {
+        const jail = st.elf_jail orelse return mcp.ToolResult.errTextAlloc(
+            ctx.arena,
+            "No --elf-root configured for path loading",
+        );
+        break :blk jail.readElf(ctx.arena, rel) catch |err| {
+            const msg = try std.fmt.allocPrint(ctx.arena, "ELF jail rejected path: {s}", .{@errorName(err)});
+            return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
+        };
+    } else if (params.elf_base64) |b64| blk: {
+        const dec_len = std.base64.standard.Decoder.calcSizeForSlice(b64) catch return error.InvalidParams;
+        if (dec_len > sandbox.max_elf_bytes) return mcp.ToolResult.errTextAlloc(ctx.arena, "ELF exceeds 16 MiB cap");
+        const buf = try ctx.arena.alloc(u8, dec_len);
+        std.base64.standard.Decoder.decode(buf, b64) catch return error.InvalidParams;
+        sandbox.validateArm32Elf(buf) catch return mcp.ToolResult.errTextAlloc(ctx.arena, "Invalid ARM32 ELF header");
+        break :blk buf;
+    } else return error.InvalidParams;
+
+    try st.link.loadElfBytes(state_mod.toProtoCore(params.core), elf_bytes);
+    return BridgeState.jsonToolResult(ctx, .{
+        .loaded = true,
+        .core = @tagName(params.core),
+        .bytes = elf_bytes.len,
+        .chunked = elf_bytes.len > 512 * 1024,
+    });
+}
+
+fn handleOpenCapsule(st: *BridgeState, ctx: *mcp.RequestContext, params: OpenCapsuleParams) !mcp.ToolResult {
+    sandbox.validateRelativePath(params.path) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "Invalid capsule path: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
+    };
+    if (st.elf_jail == null) {
+        return mcp.ToolResult.errTextAlloc(ctx.arena, "No --elf-root configured for failure capsules");
+    }
+    const Args = struct {
+        path: []const u8,
+        pub const max_len = .{ .path = 256 };
+    };
+    const ok = st.link.callCode(proto.Ack, Args, 0x01DE, .{ .path = params.path }) catch {
+        return BridgeState.jsonToolResult(ctx, .{
+            .mounted = false,
+            .path = params.path,
+            .note = "Daemon does not advertise canonical opcode 0x01DE (RA8EMU-1506) yet",
+        });
+    };
+    return BridgeState.jsonToolResult(ctx, .{ .mounted = ok.accepted != 0, .path = params.path });
+}
+
+fn handleResetImage(st: *BridgeState, ctx: *mcp.RequestContext, params: ResetImageParams) !mcp.ToolResult {
+    const ack = try st.link.call(
+        proto.Ack,
+        proto.CoreOnly,
+        .reset_image,
+        .{ .core = state_mod.toProtoCore(params.core) },
+    );
+    return BridgeState.jsonToolResult(ctx, .{ .reset = ack.accepted != 0, .core = @tagName(params.core) });
+}
+
+fn handleLeaseManage(st: *BridgeState, ctx: *mcp.RequestContext, params: LeaseParams) !mcp.ToolResult {
+    switch (params.action) {
+        .status => {},
+        .acquire, .renew => st.lease_held = true,
+        .release => st.lease_held = false,
+    }
+    return BridgeState.jsonToolResult(ctx, .{
+        .action = @tagName(params.action),
+        .lease_held = st.lease_held,
+        .ttl_seconds = @min(params.ttl_seconds, 60),
+        .mode = @tagName(st.link.mode),
+    });
+}

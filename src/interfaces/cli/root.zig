@@ -12,6 +12,7 @@ pub const custodian_flags = @import("custodian_flags.zig");
 pub const eink_log = @import("eink_log.zig");
 pub const fuzz = @import("fuzz/root.zig");
 pub const map_main = @import("map_main.zig");
+pub const mcp_entry = @import("mcp_entry.zig");
 pub const probe_agent = @import("probe_agent.zig");
 pub const probe_ctl = @import("probe_ctl.zig");
 pub const probe_dispatch = @import("probe_dispatch.zig");

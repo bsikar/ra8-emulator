@@ -66,7 +66,7 @@ pub fn build(b: *std.Build) void {
     libs.importInto(emu);
     if (b.dep_prefix.len != 0) {
         if (build_cli) {
-            const cli = modules_build.application(b, target, optimize, libs, leaves);
+            const cli = modules_build.application(b, target, optimize, libs, leaves, null);
             _ = executable(b, target, optimize, cli, libs, false);
         }
         return;
@@ -77,7 +77,20 @@ pub fn build(b: *std.Build) void {
         "host-move-peer-only",
         "Build the internal native directory move peer",
     ) orelse false;
-    const cli = modules_build.application(b, target, optimize, libs, leaves);
+    const enable_mcp = b.option(
+        bool,
+        "mcp",
+        "Enable embedded MCP server subcommand",
+    ) orelse true;
+    const zig_mcp_sdk: ?*std.Build.Module = if (enable_mcp)
+        if (b.lazyDependency("zig_mcp", .{})) |dep| dep.module("mcp") else null
+    else
+        null;
+    const mcp_mod: ?*std.Build.Module = if (zig_mcp_sdk) |sdk|
+        modules_build.mcpModule(b, target, optimize, libs, leaves, sdk)
+    else
+        null;
+    const cli = modules_build.application(b, target, optimize, libs, leaves, mcp_mod);
 
     const exe = executable(b, target, optimize, cli, libs, peer_only);
     const peers = testPeers(b, target, optimize, cli);
@@ -107,6 +120,9 @@ pub fn build(b: *std.Build) void {
         move_peer,
         lifecycle_peer,
     );
+    if (mcp_mod) |m| {
+        modules_build.addMcpTests(b, target, optimize, libs, m, zig_mcp_sdk.?, exe);
+    }
 
     b.step(
         "gate",
