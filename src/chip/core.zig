@@ -50,6 +50,7 @@ test {
     _ = mpu_guard;
     _ = part;
     _ = pend_clear;
+    _ = reboot;
     _ = riscv;
     _ = scheduler;
     _ = second;
@@ -58,6 +59,7 @@ test {
     _ = stop;
     _ = bounded;
     _ = systick_bank;
+    _ = tick;
     _ = timing;
     _ = undefined_ops;
     _ = tz;

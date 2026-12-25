@@ -14,7 +14,7 @@ pub fn Bounded(comptime T: type, comptime capacity: usize) type {
         pub fn slice(self: anytype) switch (@TypeOf(&self.buffer)) {
             *[capacity]T => []T,
             *const [capacity]T => []const T,
-            else => unreachable,
+            else => @compileError("Bounded.slice expects *Self or *const Self"),
         } {
             return self.buffer[0..self.len];
         }
@@ -60,6 +60,7 @@ pub fn Bounded(comptime T: type, comptime capacity: usize) type {
         }
 
         pub fn orderedRemove(self: *Self, index: usize) T {
+            std.debug.assert(index < self.len);
             const item = self.buffer[index];
             std.mem.copyForwards(T, self.buffer[index .. self.len - 1], self.buffer[index + 1 .. self.len]);
             self.len -= 1;
@@ -67,6 +68,7 @@ pub fn Bounded(comptime T: type, comptime capacity: usize) type {
         }
 
         pub fn swapRemove(self: *Self, index: usize) T {
+            std.debug.assert(index < self.len);
             const item = self.buffer[index];
             self.buffer[index] = self.buffer[self.len - 1];
             self.len -= 1;

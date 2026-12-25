@@ -18,6 +18,8 @@
 //! because a line still pending would be entered before the firmware has put
 //! its vector table back, and the rest is named in the end-of-run report.
 
+const std = @import("std");
+
 /// A pending reset: the board sets `requested`, the run loop performs it.
 pub const Reboot = struct {
     /// Where the vector table is, so the part can come up out of it.
@@ -30,10 +32,52 @@ pub const Reboot = struct {
     /// the controller to abandon frames on, when the run has one.
     pub fn perform(self: *Reboot, core: anytype, interrupts: anytype) !u32 {
         self.requested = false;
-        self.performed +%= 1;
         try core.resetFromVectorTable(self.vector_base);
         try core.setRegister(.primask, 0);
         if (interrupts) |controller| controller.depth = 0;
+        self.performed +%= 1;
         return core.register(.pc);
     }
 };
+
+test "Reboot.perform resets core, unmasks primask, clears interrupt depth, and wraps counter" {
+    const FakeCore = struct {
+        vtor: u32 = 0,
+        primask: u32 = 1,
+        pc: u32 = 0x0200_0100,
+        fail_reset: bool = false,
+        fn resetFromVectorTable(self: *@This(), base: u32) !void {
+            if (self.fail_reset) return error.ResetFailed;
+            self.vtor = base;
+            self.pc = base + 0x40;
+        }
+        fn setRegister(self: *@This(), which: enum { primask }, val: u32) !void {
+            _ = which;
+            self.primask = val;
+        }
+        fn register(self: *@This(), which: enum { pc }) !u32 {
+            _ = which;
+            return self.pc;
+        }
+    };
+    const FakeIrq = struct { depth: u32 = 3 };
+    var core: FakeCore = .{};
+    var irq: FakeIrq = .{};
+    const some_irq: ?*FakeIrq = &irq;
+    var rb: Reboot = .{ .vector_base = 0x0200_0000, .requested = true, .performed = std.math.maxInt(u32) };
+    try std.testing.expectEqual(@as(u32, 0x0200_0040), try rb.perform(&core, some_irq));
+    try std.testing.expectEqual(@as(u32, 0x0200_0000), core.vtor);
+    try std.testing.expectEqual(@as(u32, 0), core.primask);
+    try std.testing.expectEqual(@as(u32, 0), irq.depth);
+    try std.testing.expect(!rb.requested);
+    try std.testing.expectEqual(@as(u32, 0), rb.performed);
+    const no_irq: ?*FakeIrq = null;
+    rb.requested = true;
+    _ = try rb.perform(&core, no_irq);
+    try std.testing.expectEqual(@as(u32, 1), rb.performed);
+    core.fail_reset = true;
+    rb.requested = true;
+    try std.testing.expectError(error.ResetFailed, rb.perform(&core, some_irq));
+    try std.testing.expect(!rb.requested);
+    try std.testing.expectEqual(@as(u32, 1), rb.performed);
+}

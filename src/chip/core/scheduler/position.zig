@@ -29,7 +29,7 @@ pub const Position = struct {
 
     pub fn slots(self: Position, core: u1, base: [2]u64, lengths: [2]u32) u64 {
         const phase = @backingInt(self.phase);
-        return base[core] + if (phase < core) @as(u64, 0) else if (phase == core) self.o else lengths[core];
+        return base[core] +| if (phase < core) @as(u64, 0) else if (phase == core) self.o else lengths[core];
     }
 };
 
@@ -46,7 +46,11 @@ test "grid strict Position mapping distinguishes both core phases and atomic boa
     try std.testing.expectEqual(@as(u64, 316), cpu1.slots(0, base, lengths));
     try std.testing.expectEqual(@as(u64, 173), cpu1.slots(1, base, lengths));
     try std.testing.expectEqual(@as(u64, 178), board.slots(1, base, lengths));
-    try std.testing.expectEqual(std.math.Order.lt, test_Position.order(cpu0, cpu1).?);
-    try std.testing.expectEqual(std.math.Order.lt, test_Position.order(cpu1, board).?);
+    try std.testing.expectEqual(@as(?std.math.Order, .lt), test_Position.order(cpu0, cpu1));
+    try std.testing.expectEqual(@as(?std.math.Order, .gt), test_Position.order(cpu1, cpu0));
+    try std.testing.expectEqual(@as(?std.math.Order, .eq), test_Position.order(cpu0, cpu0));
+    try std.testing.expectEqual(@as(?std.math.Order, .lt), test_Position.order(cpu1, board));
+    try std.testing.expectEqual(@as(?std.math.Order, .lt), test_Position.order(.{ .r = 7, .o = 15, .gap = .retired }, cpu0));
     try std.testing.expectEqual(@as(?std.math.Order, null), test_Position.order(cpu0, .{ .branch = 1 }));
+    try std.testing.expectEqual(std.math.maxInt(u64), cpu0.slots(0, .{ std.math.maxInt(u64) - 2, 0 }, lengths));
 }
