@@ -54,7 +54,7 @@ pub fn boardParts(rt: *Runtime) rpc.Outcome(proto.BoardParts) {
     var names: usize = 0;
     for (chip.periph.gpio.leds) |led| {
         const entry = profile.ledAt(led.port, led.pin) orelse continue;
-        if (colors + 2 > led_colors.len or !appendLine(led_names, &names, entry.label)) {
+        if (led_colors.len - colors < 2 or !appendLine(led_names, &names, entry.label)) {
             return .{ .err = proto.appCode(proto.app_codes.too_long) };
         }
         led_colors[colors] = @truncate(entry.rgb565);
@@ -92,10 +92,10 @@ pub fn metrics(rt: *Runtime) rpc.Outcome(proto.MetricsReport) {
     var irq: device_metrics.IrqLatency = .{};
     for ([_]*const device_metrics.Snapshot{ &snap0, &snap1 }) |snap| {
         if (!snap.attached) continue;
-        irq.irq_count += snap.irq_latency.irq_count;
+        irq.irq_count +|= snap.irq_latency.irq_count;
         irq.irq_max_latency_cycles = @max(irq.irq_max_latency_cycles, snap.irq_latency.irq_max_latency_cycles);
         for (&irq.buckets, snap.irq_latency.buckets) |*dst, src| {
-            dst.* += src;
+            dst.* +|= src;
         }
     }
     return .{ .ok = .{
@@ -185,9 +185,9 @@ fn takeSlice(rest: *[]u8, room: usize) []u8 {
 }
 
 fn appendLine(lines: []u8, at: *usize, text: []const u8) bool {
-    const room: usize = if (at.* > 0) text.len + 1 else text.len;
-    if (at.* + room > lines.len) return false;
-    if (at.* > 0) {
+    const sep: usize = if (at.* > 0) 1 else 0;
+    if (at.* > lines.len or text.len > lines.len - at.* or sep > lines.len - at.* - text.len) return false;
+    if (sep != 0) {
         lines[at.*] = '\n';
         at.* += 1;
     }
@@ -204,4 +204,15 @@ test "putCoreItem packs 26-byte CoreItem wire layout cleanly" {
     try std.testing.expectEqual(@as(u8, 1), buf[1]);
     try std.testing.expectEqual(info.cpuid, std.mem.readInt(u32, buf[2..6], .little));
     try std.testing.expect(buf[9] > 0);
+}
+
+test "appendLine rejects full buffers and cursor past capacity without overflow" {
+    var buf: [5]u8 = @splat(0);
+    var at: usize = 0;
+    try std.testing.expect(appendLine(&buf, &at, "abc"));
+    try std.testing.expect(!appendLine(&buf, &at, "de"));
+    try std.testing.expect(appendLine(&buf, &at, "d"));
+    try std.testing.expectEqualStrings("abc\nd", buf[0..at]);
+    var huge_at: usize = std.math.maxInt(usize);
+    try std.testing.expect(!appendLine(&buf, &huge_at, "x"));
 }

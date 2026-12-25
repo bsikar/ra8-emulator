@@ -46,9 +46,20 @@ fn field(bytes: []const u8) ![]const u8 {
 }
 
 fn octal(bytes: []const u8) !u64 {
-    const value = std.mem.trim(u8, bytes, " \x00");
-    if (value.len == 0) return 0;
-    return std.fmt.parseInt(u64, value, 8) catch error.BadTarNumber;
+    var start: usize = 0;
+    while (start < bytes.len and bytes[start] == ' ') : (start += 1) {}
+    var end = start;
+    while (end < bytes.len and bytes[end] >= '0' and bytes[end] <= '7') : (end += 1) {}
+    for (bytes[end..]) |b| {
+        if (b != 0 and b != ' ') return error.BadTarNumber;
+    }
+    if (start == end) return error.BadTarNumber;
+    var acc: u64 = 0;
+    for (bytes[start..end]) |digit| {
+        acc = std.math.mul(u64, acc, 8) catch return error.BadTarNumber;
+        acc = std.math.add(u64, acc, digit - '0') catch return error.BadTarNumber;
+    }
+    return acc;
 }
 
 test "links directories and GNU extension headers are rejected before payload interpretation" {
@@ -80,4 +91,23 @@ test "bad checksums and incompatible USTAR magic are rejected" {
     try header.write(&out.writer);
     input = std.Io.Reader.fixed(out.written());
     try std.testing.expectError(error.BadTarFormat, reader.Reader.init(std.testing.allocator, &input, .{}));
+}
+
+test "octal rejects signs separators empty fields and trailing garbage" {
+    try std.testing.expectEqual(@as(u64, 0), try octal("00000000000\x00"));
+    try std.testing.expectEqual(@as(u64, 0o12345), try octal(" 012345\x00 "));
+    const bad = [_][]const u8{
+        "",
+        "   \x00\x00",
+        "+00010\x00",
+        "-00010\x00",
+        "00_10\x00",
+        "00800\x00",
+        "0010\x009",
+        "0010 2\x00",
+        "77777777777777777777777",
+    };
+    for (bad) |raw| {
+        try std.testing.expectError(error.BadTarNumber, octal(raw));
+    }
 }

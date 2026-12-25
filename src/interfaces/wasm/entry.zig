@@ -26,6 +26,8 @@ pub const std_options_debug_io: std.Io = if (builtin.os.tag == .freestanding)
 else
     std.Io.Threaded.global_single_threaded.io();
 
+pub const max_alloc_bytes: u32 = @intCast(@min(runtime.max_elf_bytes, std.math.maxInt(u32)));
+
 var g_runtime: ?*runtime.Runtime = null;
 var g_last_error: i32 = abi.status.ok;
 
@@ -82,9 +84,9 @@ export fn ra8_wasm_set_host_time_ns(now_ns: u64) callconv(.c) void {
     if (ensureRuntime()) |rt| rt.clock.setHostTimeNs(now_ns);
 }
 
-/// Allocate `size` bytes from WASM linear memory (returns `0` on OOM or size 0).
+/// Allocate `size` bytes from WASM linear memory (returns `0` on OOM, 0, or > `max_alloc_bytes`).
 export fn ra8_wasm_alloc(size: u32) callconv(.c) usize {
-    if (size == 0) {
+    if (size == 0 or size > max_alloc_bytes) {
         g_last_error = abi.status.err_bad_len;
         return 0;
     }
@@ -98,7 +100,7 @@ export fn ra8_wasm_alloc(size: u32) callconv(.c) usize {
 
 /// Free `size` bytes previously returned by `ra8_wasm_alloc`.
 export fn ra8_wasm_free(ptr: usize, size: u32) callconv(.c) void {
-    if (ptr == 0 or size == 0) return;
+    if (ptr == 0 or size == 0 or size > max_alloc_bytes) return;
     const raw: [*]u8 = @ptrFromInt(ptr);
     wasmAllocator().free(raw[0..size]);
 }
@@ -264,5 +266,9 @@ test "WASM runtime init failure records last-error status instead of silent zero
     ra8_wasm_reset();
     try std.testing.expectEqual(abi.status.ok, ra8_wasm_last_error());
     try std.testing.expectEqual(@as(usize, 0), ra8_wasm_alloc(0));
+    try std.testing.expectEqual(abi.status.err_bad_len, ra8_wasm_last_error());
+    try std.testing.expectEqual(@as(usize, 0), ra8_wasm_alloc(max_alloc_bytes + 1));
+    try std.testing.expectEqual(abi.status.err_bad_len, ra8_wasm_last_error());
+    try std.testing.expectEqual(@as(usize, 0), ra8_wasm_alloc(std.math.maxInt(u32)));
     try std.testing.expectEqual(abi.status.err_bad_len, ra8_wasm_last_error());
 }

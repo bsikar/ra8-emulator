@@ -172,6 +172,7 @@ fn zeroTail(input: *std.Io.Reader, budget: u64) !void {
 
 test {
     _ = header;
+    _ = names;
 }
 
 const metadata: manifest.Metadata = .{

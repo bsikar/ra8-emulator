@@ -137,7 +137,7 @@ pub const CowSnapshot = struct {
         if (page == last and self.isLastDirty(base, page)) return;
         while (true) {
             try self.markPageDirty(base, page, reader);
-            if (page == last) break;
+            if (page == last or self.needs_full_restore) break;
             page += 1;
         }
     }
@@ -237,8 +237,8 @@ pub const CowSnapshot = struct {
         self.dirty_indices.clearRetainingCapacity();
         self.stats_data.dirty_pages = 0;
         self.stats_data.restores += 1;
-        self.stats_data.pages_restored += count;
-        self.stats_data.bytes_restored += @as(u64, count) * page_size;
+        self.stats_data.pages_restored +|= count;
+        self.stats_data.bytes_restored +|= @as(u64, count) *| page_size;
         return count;
     }
 
@@ -411,4 +411,21 @@ test "CowSnapshot MRU dirty cache invalidates on restore, clearCache, and finish
     try std.testing.expectEqual(@as(usize, 1), cow.dirtyCount());
     try std.testing.expectEqual(@as(usize, 1), try cow.restoreDirty(backing.writer()));
     try std.testing.expectEqual(@as(u8, 0x77), mem[16]);
+}
+
+test "CowSnapshot onWrite short-circuits immediately when page read triggers full restore" {
+    const CounterReader = struct {
+        calls: usize = 0,
+        fn read(context: *anyopaque, _: u32, _: u64, _: []u8) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            return false;
+        }
+    };
+    var cow = CowSnapshot.init(std.testing.allocator);
+    defer cow.deinit();
+    var counter: CounterReader = .{};
+    try cow.onWrite(0x2200_0000, 0, 1024 * 1024 * 1024, .{ .context = &counter, .readFn = CounterReader.read });
+    try std.testing.expect(cow.needs_full_restore);
+    try std.testing.expectEqual(@as(usize, 1), counter.calls);
 }
