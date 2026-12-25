@@ -18,6 +18,7 @@
 //! not carry, so the only sign of a lost block is the flag that never comes
 //! up and the report line at the end of the run.
 const sd_line = @import("line.zig");
+const std = @import("std");
 const xfer = @import("xfer.zig");
 
 /// What an access did, in the window's terms.
@@ -70,4 +71,123 @@ pub fn write(transfer: *xfer.Transfer, disk: sd_line.Line, width: u3, value: u32
     }
     if (transfer.advance()) return .block;
     return .ended;
+}
+
+const FakeCard = struct {
+    max_read_lba: u32 = 1,
+    max_write_lba: u32 = 1,
+    writes: u32 = 0,
+    last_written_lba: u32 = 0,
+    last_first_word: u32 = 0,
+
+    fn line(self: *FakeCard) sd_line.Line {
+        return .{ .context = self, .vtable = &vtable };
+    }
+
+    const vtable: sd_line.Line.VTable = .{
+        .heldFn = heldFn,
+        .canTransferFn = canTransferFn,
+        .readFn = readFn,
+        .writeFn = writeFn,
+        .goIdleFn = noopFn,
+        .powerUpFn = noopFn,
+        .publishCidFn = trueFn,
+        .takeAddressFn = trueFn,
+        .selectFn = selectFn,
+        .csdFn = csdFn,
+    };
+
+    fn heldFn(_: *const anyopaque) u32 {
+        return 2;
+    }
+    fn canTransferFn(_: *const anyopaque) bool {
+        return true;
+    }
+    fn readFn(ctx: *anyopaque, lba: u32, out: *sd_line.Block) bool {
+        const self: *FakeCard = @ptrCast(@alignCast(ctx));
+        if (lba > self.max_read_lba) return false;
+        @memset(out, 0);
+        std.mem.writeInt(u32, out[0..4], 0xA000_0000 | lba, .little);
+        return true;
+    }
+    fn writeFn(ctx: *anyopaque, lba: u32, data: *const sd_line.Block) bool {
+        const self: *FakeCard = @ptrCast(@alignCast(ctx));
+        if (lba > self.max_write_lba) return false;
+        self.writes += 1;
+        self.last_written_lba = lba;
+        self.last_first_word = std.mem.readInt(u32, data[0..4], .little);
+        return true;
+    }
+    fn noopFn(_: *anyopaque) void {}
+    fn trueFn(_: *anyopaque) bool {
+        return true;
+    }
+    fn selectFn(_: *anyopaque, _: u16) void {}
+    fn csdFn(_: *const anyopaque) [4]u32 {
+        return .{ 0, 0, 0, 0 };
+    }
+};
+
+test "sdhi fifo read handles narrow, starved, word, block, ended, and card-refused lost" {
+    var card = FakeCard{ .max_read_lba = 1 };
+    var t = xfer.Transfer{};
+    try std.testing.expectEqual(Outcome.narrow, read(&t, card.line(), 2).outcome);
+    try std.testing.expectEqual(Outcome.starved, read(&t, card.line(), 4).outcome);
+
+    // 2-block read at LBA 0 -> block 0 succeeds, block 1 loads and finishes.
+    t.arm(.read, 0, 2);
+    try std.testing.expect(load(&t, card.line()));
+    const first = read(&t, card.line(), 4);
+    try std.testing.expectEqual(Outcome.word, first.outcome);
+    try std.testing.expectEqual(@as(u32, 0xA000_0000), first.value);
+    for (1..xfer.words_per_block - 1) |_| {
+        try std.testing.expectEqual(Outcome.word, read(&t, card.line(), 4).outcome);
+    }
+    try std.testing.expectEqual(Outcome.block, read(&t, card.line(), 4).outcome);
+    const second_first = read(&t, card.line(), 4);
+    try std.testing.expectEqual(@as(u32, 0xA000_0001), second_first.value);
+    for (1..xfer.words_per_block - 1) |_| {
+        try std.testing.expectEqual(Outcome.word, read(&t, card.line(), 4).outcome);
+    }
+    try std.testing.expectEqual(Outcome.ended, read(&t, card.line(), 4).outcome);
+
+    // 2-block read starting at LBA 1 -> LBA 2 is refused by card -> .lost stops phase.
+    t.arm(.read, 1, 2);
+    try std.testing.expect(load(&t, card.line()));
+    for (0..xfer.words_per_block - 1) |_| {
+        try std.testing.expectEqual(Outcome.word, read(&t, card.line(), 4).outcome);
+    }
+    try std.testing.expectEqual(Outcome.lost, read(&t, card.line(), 4).outcome);
+    try std.testing.expectEqual(xfer.Phase.none, t.phase);
+}
+
+test "sdhi fifo write handles narrow, starved, word, block, ended, and card-refused lost" {
+    var card = FakeCard{ .max_write_lba = 0 };
+    var t = xfer.Transfer{};
+    try std.testing.expectEqual(Outcome.narrow, write(&t, card.line(), 1, 0));
+    try std.testing.expectEqual(Outcome.starved, write(&t, card.line(), 4, 0));
+
+    // 2-block write at LBA 0: LBA 0 commits (.block), LBA 1 is refused (.lost).
+    t.arm(.write, 0, 2);
+    try std.testing.expectEqual(Outcome.word, write(&t, card.line(), 4, 0xDEAD_BEEF));
+    for (1..xfer.words_per_block - 1) |_| {
+        try std.testing.expectEqual(Outcome.word, write(&t, card.line(), 4, 0));
+    }
+    try std.testing.expectEqual(Outcome.block, write(&t, card.line(), 4, 0));
+    try std.testing.expectEqual(@as(u32, 1), card.writes);
+    try std.testing.expectEqual(@as(u32, 0xDEAD_BEEF), card.last_first_word);
+
+    for (0..xfer.words_per_block - 1) |_| {
+        try std.testing.expectEqual(Outcome.word, write(&t, card.line(), 4, 0x1122_3344));
+    }
+    try std.testing.expectEqual(Outcome.lost, write(&t, card.line(), 4, 0));
+    try std.testing.expectEqual(xfer.Phase.none, t.phase);
+
+    // Single-block write at LBA 0 ends cleanly.
+    t.arm(.write, 0, 1);
+    for (0..xfer.words_per_block - 1) |_| {
+        try std.testing.expectEqual(Outcome.word, write(&t, card.line(), 4, 0xCAFE_BABE));
+    }
+    try std.testing.expectEqual(Outcome.ended, write(&t, card.line(), 4, 0));
+    try std.testing.expectEqual(@as(u32, 2), card.writes);
 }

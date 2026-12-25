@@ -371,6 +371,7 @@ pub fn address1(offset: u32) u32 {
 }
 
 test {
+    _ = fifo;
     _ = snapshot;
     _ = xfer;
 }

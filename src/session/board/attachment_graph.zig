@@ -1,6 +1,7 @@
 //! Walk the reachable graph, including retained displaced and cleared parts.
 const chip = @import("ra8_chip");
 const faults_api = @import("faults/faults.zig");
+const std = @import("std");
 
 const components = @import("ra8_components");
 
@@ -49,6 +50,7 @@ pub const Graph = struct {
 
     fn retainPlugs(self: *Graph, board: *Board, held: *const plug.Plugs) !void {
         if (held.instance_count > self.runtime.len) return error.BadValue;
+        if (held.snapshot_owned_count > held.snapshot_owned.len) return error.BadValue;
         self.runtime_count = held.instance_count;
         for (held.instances[0..held.instance_count], 0..) |instance, index| {
             _ = try codec.ofModel(instance.model);
@@ -119,4 +121,60 @@ fn endpointOf(device: catalog.Device) Endpoint {
         .uart => .{ .uart = .{ .channel = 0 } },
         .gpio => .{ .gpio = .{ .port = 0, .pin = 0 } },
     };
+}
+
+test "attachment_graph add rejects depth over 64 and invalid endpoints" {
+    const board = try std.testing.allocator.create(Board);
+    defer std.testing.allocator.destroy(board);
+    board.* = Board.init(std.testing.allocator);
+    defer board.deinit();
+
+    const graph = try std.testing.allocator.create(Graph);
+    defer std.testing.allocator.destroy(graph);
+    graph.* = .{};
+
+    const dev: catalog.Device = .{ .i2c = board.wire.expander.device() };
+    const valid_at: Endpoint = .{ .i2c = .{ .line = .riic, .address = 0x20 } };
+    const bad_at: Endpoint = .{ .i2c = .{ .line = .riic, .address = 0x00 } };
+
+    try std.testing.expectError(error.UnsupportedAttachment, graph.add(board, dev, valid_at, 65));
+    try std.testing.expectError(error.UnsupportedAttachment, graph.add(board, dev, bad_at, 0));
+
+    // Adding the same builtin device twice deduplicates to the same node ID.
+    const id1 = try graph.add(board, dev, valid_at, 0);
+    const id2 = try graph.add(board, dev, valid_at, 0);
+    try std.testing.expectEqual(id1, id2);
+    try std.testing.expectEqual(@as(usize, 1), graph.count);
+}
+
+test "attachment_graph retain enforces owned, instance, and snapshot_owned count bounds" {
+    const board = try std.testing.allocator.create(Board);
+    defer std.testing.allocator.destroy(board);
+    board.* = Board.init(std.testing.allocator);
+    defer board.deinit();
+
+    const graph = try std.testing.allocator.create(Graph);
+    defer std.testing.allocator.destroy(graph);
+    graph.* = .{};
+
+    // Empty board & empty plugs/faults retain cleanly with 0 nodes.
+    try graph.retain(board, null, null);
+    try std.testing.expectEqual(@as(usize, 0), graph.count);
+
+    // board.asks.owned_count > owned.len -> error.BadValue.
+    board.asks.owned_count = board.asks.owned.len + 1;
+    try std.testing.expectError(error.BadValue, graph.retain(board, null, null));
+    board.asks.owned_count = 0;
+
+    // held.instance_count > runtime.len -> error.BadValue.
+    const plugs = try std.testing.allocator.create(plug.Plugs);
+    defer std.testing.allocator.destroy(plugs);
+    plugs.* = plug.Plugs.init(board, std.testing.allocator);
+    plugs.instance_count = graph.runtime.len + 1;
+    try std.testing.expectError(error.BadValue, graph.retain(board, plugs, null));
+    plugs.instance_count = 0;
+
+    // held.snapshot_owned_count > snapshot_owned.len -> error.BadValue (regression guard).
+    plugs.snapshot_owned_count = plugs.snapshot_owned.len + 1;
+    try std.testing.expectError(error.BadValue, graph.retain(board, plugs, null));
 }

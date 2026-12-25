@@ -516,12 +516,14 @@ test "the PLL locks for a driver that never writes SCKE, as the HS driver does" 
 }
 
 test {
+    _ = dfifo;
     _ = fifo;
     _ = int;
     _ = pipe;
     _ = setup;
     _ = usbhs_phy;
     _ = usbhs_pll;
+    _ = usbhs_xfer;
 }
 
 test "a seven-byte packet lands whole through CFIFO, CFIFOH and CFIFOHH" {

@@ -11,6 +11,7 @@
 //! direction is the one PIPECFG gave the pipe. MBW says how wide an access the
 //! port answers, and the DCP is not reachable from one at all.
 const regs = @import("regs.zig");
+const std = @import("std");
 
 /// One data port's aim.
 const DataPort = struct {
@@ -169,4 +170,75 @@ pub fn isData(offset: u32) bool {
 
 pub fn isControl(offset: u32) bool {
     return offset == regs.reg.d0fifoctr or offset == regs.reg.d1fifoctr;
+}
+
+test "usbhs dfifo select enforces pipe bounds, parking, contention, release, and quiet" {
+    var ports = Ports{};
+    try std.testing.expect(ports.quiet());
+    try std.testing.expectEqual(@as(?u32, null), ports.ports[0].pipe());
+
+    // Valid aim on D0FIFO to pipe 2.
+    ports.select(0, (regs.dfifo.mbw_16 << regs.dfifo.mbw_shift) | 2, null);
+    try std.testing.expectEqual(@as(?u32, 2), ports.ports[0].pipe());
+    try std.testing.expect(!ports.quiet());
+
+    // Contention from D1FIFO aiming at pipe 2 -> refused.
+    ports.select(1, 2, null);
+    try std.testing.expectEqual(@as(?u32, null), ports.ports[1].pipe());
+    try std.testing.expectEqual(@as(u32, 1), ports.ports[1].contended);
+
+    // Contention from CFIFO holding pipe 3 -> refused.
+    ports.select(1, 3, 3);
+    try std.testing.expectEqual(@as(?u32, null), ports.ports[1].pipe());
+    try std.testing.expectEqual(@as(u32, 2), ports.ports[1].contended);
+
+    // Out-of-range pipe (>= pipe.count) -> bad_pipe.
+    ports.select(1, @intCast(regs.pipe.count), null);
+    try std.testing.expectEqual(@as(u32, 1), ports.ports[1].bad_pipe);
+
+    // Parking pipe 0 clears aim without incrementing refusals.
+    const before_refusals = ports.refusals();
+    ports.select(0, 0, null);
+    try std.testing.expectEqual(@as(?u32, null), ports.ports[0].pipe());
+    try std.testing.expectEqual(before_refusals, ports.refusals());
+
+    // Release clears aims while preserving refusal accounting.
+    ports.select(0, 4, null);
+    ports.release();
+    try std.testing.expectEqual(@as(?u32, null), ports.ports[0].pipe());
+    try std.testing.expectEqual(before_refusals, ports.refusals());
+    try std.testing.expect(!ports.quiet());
+}
+
+test "usbhs dfifo accepts, runs, autoClears, and offset classifiers match register map" {
+    var ports = Ports{};
+    ports.select(0, regs.dfifo.dclrm | (regs.dfifo.mbw_32 << regs.dfifo.mbw_shift) | 1, null);
+    try std.testing.expect(ports.ports[0].autoClears());
+    try std.testing.expectEqual(@as(?u3, 4), ports.ports[0].width());
+    try std.testing.expect(ports.accepts(0, 4));
+    try std.testing.expect(!ports.accepts(0, 2));
+    try std.testing.expectEqual(@as(u32, 1), ports.ports[0].bad_width);
+
+    // Invalid MBW=3 returns null width and counts bad_width.
+    ports.select(1, (3 << regs.dfifo.mbw_shift) | 2, null);
+    try std.testing.expectEqual(@as(?u3, null), ports.ports[1].width());
+    try std.testing.expect(!ports.accepts(1, 1));
+    try std.testing.expectEqual(@as(u32, 1), ports.ports[1].bad_width);
+
+    // Direction check: IN pipe allows read, refuses write; OUT allows write, refuses read.
+    try std.testing.expect(ports.runs(0, true, true));
+    try std.testing.expect(!ports.runs(0, true, false));
+    try std.testing.expect(ports.runs(0, false, false));
+    try std.testing.expect(!ports.runs(0, false, true));
+    try std.testing.expectEqual(@as(u32, 2), ports.ports[0].wrong_way);
+
+    try std.testing.expectEqual(@as(?u32, 0), portOf(regs.reg.d0fifo));
+    try std.testing.expectEqual(@as(?u32, 0), portOf(regs.reg.d0fifoctr));
+    try std.testing.expectEqual(@as(?u32, 1), portOf(regs.reg.d1fifo + regs.window.word));
+    try std.testing.expectEqual(@as(?u32, 1), portOf(regs.reg.d1fifosel));
+    try std.testing.expectEqual(@as(?u32, null), portOf(regs.reg.pipesel));
+    try std.testing.expect(isData(regs.reg.d0fifo) and isData(regs.reg.d1fifo + regs.window.word));
+    try std.testing.expect(!isData(regs.reg.d0fifoctr));
+    try std.testing.expect(isControl(regs.reg.d0fifoctr) and isControl(regs.reg.d1fifoctr));
+    try std.testing.expect(!isControl(regs.reg.d0fifosel));
 }

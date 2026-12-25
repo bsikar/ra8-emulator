@@ -2,6 +2,8 @@
 //! (RA8EMU-645). A model's weights stream out of OSPI flash once per
 //! inference while its activations go in and out of SDRAM. It stands in for
 //! the translation images until they exist to be run instead.
+const std = @import("std");
+
 pub const kib: u64 = 1024;
 pub const mib: u64 = 1024 * kib;
 
@@ -34,8 +36,30 @@ pub const Synthetic = struct {
 
     /// How many weight chunks one pass streams.
     pub fn chunks(self: Synthetic) u64 {
-        return (self.weights_bytes + self.chunk_bytes - 1) / self.chunk_bytes;
+        if (self.weights_bytes == 0) return 0;
+        return 1 + (self.weights_bytes - 1) / self.chunk_bytes;
     }
 };
 
 pub const Error = error{ BadWeights, BadActivations, BadPasses, BadRate };
+
+test "sizing workload validate accepts defaults and rejects out-of-range parameters" {
+    const base: Synthetic = .{};
+    try base.validate();
+    try std.testing.expectError(Error.BadWeights, (Synthetic{ .weights_bytes = 0 }).validate());
+    try std.testing.expectError(Error.BadWeights, (Synthetic{ .weights_bytes = 256 * mib + 1 }).validate());
+    try std.testing.expectError(Error.BadActivations, (Synthetic{ .activations_bytes = 128 * mib + 1 }).validate());
+    try std.testing.expectError(Error.BadPasses, (Synthetic{ .passes = 0 }).validate());
+    try std.testing.expectError(Error.BadRate, (Synthetic{ .chunk_bytes = 0 }).validate());
+    try std.testing.expectError(Error.BadRate, (Synthetic{ .npu_hz = 0 }).validate());
+    try std.testing.expectError(Error.BadRate, (Synthetic{ .npu_macs_per_cycle = 0 }).validate());
+    try std.testing.expectError(Error.BadRate, (Synthetic{ .cpu_hz = 0 }).validate());
+}
+
+test "sizing workload chunks rounds up without overflowing near maxInt(u64)" {
+    try std.testing.expectEqual(@as(u64, 0), (Synthetic{ .weights_bytes = 0, .chunk_bytes = 64 }).chunks());
+    try std.testing.expectEqual(@as(u64, 256), (Synthetic{ .weights_bytes = 16 * mib, .chunk_bytes = 64 * kib }).chunks());
+    try std.testing.expectEqual(@as(u64, 2), (Synthetic{ .weights_bytes = 65, .chunk_bytes = 64 }).chunks());
+    try std.testing.expectEqual(@as(u64, 1), (Synthetic{ .weights_bytes = 1, .chunk_bytes = std.math.maxInt(u64) }).chunks());
+    try std.testing.expectEqual(@as(u64, 1), (Synthetic{ .weights_bytes = std.math.maxInt(u64), .chunk_bytes = std.math.maxInt(u64) }).chunks());
+}

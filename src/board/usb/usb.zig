@@ -244,3 +244,7 @@ test "the device jack under the loop cable holds no width" {
     cabled.device.setup(usbfs.host.requests.set_address);
     try std.testing.expect(cabled.quiet());
 }
+
+test {
+    _ = traffic;
+}
