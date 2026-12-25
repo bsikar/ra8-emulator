@@ -4,6 +4,8 @@ const std = @import("std");
 const chip_root = @import("../../root.zig");
 
 pub const ra4t1 = @import("ra4t1/ra4t1.zig");
+const ra4t1_machine = @import("ra4t1/machine.zig");
+const ra4t1_snapshot = @import("ra4t1/snapshot.zig");
 pub const ra8d2 = @import("ra8d2.zig");
 pub const ra8e1 = @import("ra8e1/ra8e1.zig");
 pub const ra8p1 = @import("ra8p1.zig");
@@ -39,6 +41,8 @@ test "vendor.renesas machines match catalog re-exports" {
 
 test {
     _ = ra4t1;
+    _ = ra4t1_machine;
+    _ = ra4t1_snapshot;
     _ = ra8d2;
     _ = ra8e1;
     _ = ra8p1;

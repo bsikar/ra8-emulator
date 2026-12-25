@@ -186,7 +186,7 @@ pub const Sysc = struct {
     }
 
     pub fn read(self: *const Sysc, address: u32, width: u3) u32 {
-        if (address < win_base or address - win_base >= win_size) return 0;
+        if (width == 0 or address < win_base or address - win_base >= win_size) return 0;
         const offset = address - win_base;
         var out: u32 = 0;
         const count: usize = switch (width) {
@@ -195,7 +195,9 @@ pub const Sysc = struct {
             else => 4,
         };
         for (0..count) |i| {
-            const b = self.readByte(offset + @as(u32, @intCast(i)));
+            const byte_off = offset + @as(u32, @intCast(i));
+            if (byte_off >= win_size) break;
+            const b = self.readByte(byte_off);
             out |= @as(u32, b) << @intCast(i * 8);
         }
         return out;
@@ -233,13 +235,15 @@ pub const Sysc = struct {
     }
 
     pub fn write(self: *Sysc, address: u32, width: u3, value: u32) void {
-        if (address < win_base or address - win_base >= win_size) return;
+        if (width == 0 or address < win_base or address - win_base >= win_size) return;
         const offset = address - win_base;
         if (self.writeSpecial(offset, width, value)) return;
         const count: usize = if (width == 1) 1 else if (width == 2) 2 else 4;
         for (0..count) |i| {
+            const byte_off = offset + @as(u32, @intCast(i));
+            if (byte_off >= win_size) break;
             const b: u8 = @truncate(value >> @intCast(i * 8));
-            self.writeByte(offset + @as(u32, @intCast(i)), b);
+            self.writeByte(byte_off, b);
         }
     }
 
@@ -265,7 +269,7 @@ pub const Sysc = struct {
 
     fn writeProtected16(self: *Sysc, target: *u16, gate: u16, value: u16) void {
         if (!self.allows(gate)) {
-            self.ignored_protected +%= 1;
+            self.ignored_protected +|= 1;
             return;
         }
         target.* = value;
@@ -273,7 +277,7 @@ pub const Sysc = struct {
 
     fn writePrcr(self: *Sysc, non_secure_view: bool, value: u16) void {
         if ((value & 0xFF00) != prcr_key) {
-            self.bad_keys +%= 1;
+            self.bad_keys +|= 1;
             return;
         }
         if (non_secure_view) {
@@ -286,7 +290,7 @@ pub const Sysc = struct {
 
     fn writeCgcWord(self: *Sysc, target: *u32, value: u32) void {
         if (!self.allows(prc.clock)) {
-            self.ignored_protected +%= 1;
+            self.ignored_protected +|= 1;
             return;
         }
         target.* = value;
@@ -295,7 +299,7 @@ pub const Sysc = struct {
     fn writeByte(self: *Sysc, offset: u32, byte: u8) void {
         if (offset >= ofs.sckdivcr and offset < ofs.sckdivcr + 4) {
             if (!self.allows(prc.clock)) {
-                self.ignored_protected +%= 1;
+                self.ignored_protected +|= 1;
                 return;
             }
             const byte_index = offset - ofs.sckdivcr;
@@ -325,7 +329,7 @@ pub const Sysc = struct {
 
     fn writeSckscr(self: *Sysc, byte: u8) void {
         if (!self.allows(prc.clock)) {
-            self.ignored_protected +%= 1;
+            self.ignored_protected +|= 1;
             return;
         }
         const next = byte & 0x07;
@@ -346,7 +350,7 @@ pub const Sysc = struct {
 
     fn writeCgcByte(self: *Sysc, target: *u8, byte: u8) void {
         if (!self.allows(prc.clock)) {
-            self.ignored_protected +%= 1;
+            self.ignored_protected +|= 1;
             return;
         }
         target.* = byte;
@@ -354,7 +358,7 @@ pub const Sysc = struct {
 
     fn writeHococr2(self: *Sysc, byte: u8) void {
         if (!self.allows(prc.clock)) {
-            self.ignored_protected +%= 1;
+            self.ignored_protected +|= 1;
             return;
         }
         // HUM §8.2.10: HOCOCR2 must only change while HOCO is stopped.
@@ -364,7 +368,7 @@ pub const Sysc = struct {
 
     fn writeLpmByte(self: *Sysc, target: *u16, byte: u8, shift: u4) void {
         if (!self.allows(prc.low_power)) {
-            self.ignored_protected +%= 1;
+            self.ignored_protected +|= 1;
             return;
         }
         const mask_16: u16 = @as(u16, 0xFF) << shift;
@@ -448,4 +452,97 @@ test "SCKDIVCR byte 2 stays reserved zero on narrow write" {
     unit.write(sysc.win_base + sysc.ofs.prcr, 2, 0xA501);
     unit.write(sysc.win_base + sysc.ofs.sckdivcr + 2, 1, 0x77);
     try std.testing.expectEqual(@as(u32, 0x2200_2222), unit.read(sysc.win_base + sysc.ofs.sckdivcr, 4));
+}
+
+test "SYSC zero-width, out-of-window, and edge accesses are safe no-ops" {
+    var unit = sysc.Sysc.init();
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sysc.win_base + sysc.ofs.sckdivcr, 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sysc.win_base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sysc.win_base + win_size, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sysc.win_base + win_size - 1, 4));
+
+    unit.write(sysc.win_base + sysc.ofs.sckdivcr, 0, 0x0000_0000);
+    unit.write(sysc.win_base + sysc.ofs.prcr, 0, 0x5A01);
+    unit.write(sysc.win_base - 4, 4, 0xFFFF_FFFF);
+    unit.write(sysc.win_base + win_size, 4, 0xFFFF_FFFF);
+    unit.write(sysc.win_base + win_size - 1, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0x2200_2222), unit.sckdivcr);
+    try std.testing.expectEqual(@as(u32, 0), unit.ignored_protected);
+    try std.testing.expectEqual(@as(u32, 0), unit.bad_keys);
+}
+
+test "SYSC ignored_protected and bad_keys counters saturate at maxInt(u32)" {
+    var unit = sysc.Sysc.init();
+    unit.ignored_protected = std.math.maxInt(u32);
+    unit.bad_keys = std.math.maxInt(u32);
+
+    unit.write(sysc.win_base + sysc.ofs.sckdivcr, 4, 0);
+    unit.write(sysc.win_base + sysc.ofs.sbycr, 2, 0x8000);
+    unit.write(sysc.win_base + sysc.ofs.prcr, 2, 0x5A01);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.ignored_protected);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.bad_keys);
+}
+
+test "SYSC PRCRN preserves PRC4 while updating non-secure bits" {
+    var unit = sysc.Sysc.init();
+    unit.write(sysc.win_base + sysc.ofs.prcr, 2, 0xA519);
+    try std.testing.expectEqual(@as(u32, 0x0019), unit.read(sysc.win_base + sysc.ofs.prcr, 2));
+    try std.testing.expectEqual(@as(u32, 0x0009), unit.read(sysc.win_base + sysc.ofs.prcrn, 2));
+
+    unit.write(sysc.win_base + sysc.ofs.prcrn, 2, 0xA502);
+    try std.testing.expect(unit.allows(sysc.prc.security));
+    try std.testing.expect(unit.allows(sysc.prc.low_power));
+    try std.testing.expect(!unit.allows(sysc.prc.clock));
+    try std.testing.expectEqual(@as(u32, 0x0012), unit.read(sysc.win_base + sysc.ofs.prcr, 2));
+}
+
+test "SYSC sourceReady gates SCKSCR switches and computes pclkb/pclkd dividers" {
+    var unit = sysc.Sysc.init();
+    unit.write(sysc.win_base + sysc.ofs.prcr, 2, 0xA501);
+
+    // Stopped MOSC and invalid source code 7 are refused.
+    unit.write(sysc.win_base + sysc.ofs.sckscr, 1, cksel.mosc);
+    try std.testing.expectEqual(cksel.moco, unit.sckscr);
+    unit.write(sysc.win_base + sysc.ofs.sckscr, 1, 7);
+    try std.testing.expectEqual(cksel.moco, unit.sckscr);
+
+    // Enable MOSC (24 MHz), switch SCKSCR to MOSC, set ICK=/1, PCKB=/8, PCKD=/64.
+    unit.write(sysc.win_base + sysc.ofs.mosccr, 1, 0x00);
+    try std.testing.expectEqual(@as(u32, oscsf_bit.mosc), unit.read(sysc.win_base + sysc.ofs.oscsf, 1));
+    unit.write(sysc.win_base + sysc.ofs.sckscr, 1, cksel.mosc);
+    unit.write(sysc.win_base + sysc.ofs.sckdivcr, 4, 0x0000_0306);
+    try std.testing.expectEqual(@as(u32, 24_000_000), unit.iclkHz());
+    try std.testing.expectEqual(@as(u32, 3_000_000), unit.pclkbHz());
+    try std.testing.expectEqual(@as(u32, 375_000), unit.pclkdHz());
+
+    // Reserved divider code 7 falls back to /1; LOCO/SOSC report 32768 Hz.
+    unit.write(sysc.win_base + sysc.ofs.sckdivcr, 4, 0x0700_0000);
+    try std.testing.expectEqual(@as(u32, 24_000_000), unit.iclkHz());
+    unit.write(sysc.win_base + sysc.ofs.sckscr, 1, cksel.loco);
+    try std.testing.expectEqual(@as(u32, 32_768), unit.sourceHz());
+}
+
+test "SYSC SBYCR requires PRC1, CKOCR masks to 0x8F, and block vtable matches direct access" {
+    var unit = sysc.Sysc.init();
+    const blk = unit.block();
+    try std.testing.expectEqual(sysc.win_base, blk.base);
+    try std.testing.expectEqual(win_size, blk.size);
+    try std.testing.expect(blk.peekFn != null);
+
+    // PRC0 alone permits CKOCR but rejects SBYCR (16-bit and byte-wise).
+    blk.writeFn(blk.context, sysc.win_base + sysc.ofs.prcr, 2, 0xA501);
+    blk.writeFn(blk.context, sysc.win_base + sysc.ofs.ckocr, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, 0x8F), blk.readFn(blk.context, sysc.win_base + sysc.ofs.ckocr, 1));
+    blk.writeFn(blk.context, sysc.win_base + sysc.ofs.sbycr, 2, 0x8001);
+    blk.writeFn(blk.context, sysc.win_base + sysc.ofs.sbycr, 1, 0x55);
+    try std.testing.expectEqual(@as(u16, 0x0000), unit.sbycr);
+    try std.testing.expectEqual(@as(u32, 2), unit.ignored_protected);
+
+    // Unlock PRC1 and verify both byte-wise and 16-bit SBYCR writes plus peekFn parity.
+    blk.writeFn(blk.context, sysc.win_base + sysc.ofs.prcr, 2, 0xA502);
+    blk.writeFn(blk.context, sysc.win_base + sysc.ofs.sbycr, 1, 0x34);
+    blk.writeFn(blk.context, sysc.win_base + sysc.ofs.sbycr + 1, 1, 0x12);
+    const peek_fn = blk.peekFn orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 0x1234), peek_fn(blk.context, sysc.win_base + sysc.ofs.sbycr, 2));
+    try std.testing.expectEqual(@as(u32, 0x01), blk.readFn(blk.context, sysc.win_base + sysc.ofs.rstsr0, 1));
 }

@@ -31,5 +31,9 @@ test "vendor.renesas.ra8d2 defines dual-core RA8D2 without NPU" {
     try std.testing.expect(m.hasSecond());
     try std.testing.expect(!m.hasNpu());
     try std.testing.expectEqual(cpuid.cpu0, m.primary().cpuid);
-    try std.testing.expectEqual(cpuid.cpu1, m.core(.cpu1).?.cpuid);
+    const cpu0 = m.core(.cpu0) orelse return error.TestUnexpectedResult;
+    const cpu1 = m.core(.cpu1) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(cpuid.cpu0, cpu0.cpuid);
+    try std.testing.expectEqual(cpuid.cpu1, cpu1.cpuid);
+    try std.testing.expectEqual(machine_mem.PeripheralSet.ra8_dual, m.memory.resolvedPeripherals());
 }
