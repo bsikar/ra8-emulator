@@ -40,6 +40,7 @@ fn withoutRunBookkeeping(payload: []const u8, out: []u8) Error![]const u8 {
         units.count = .{};
         try fields.write(&writer, units);
     }
+    if (!cursor.done()) return Error.BadValue;
     return writer.buffered();
 }
 
@@ -146,8 +147,10 @@ pub fn first(expected: []const u8, actual: []const u8, mask: memory.Mask) Error!
     while (true) {
         const x = try nextSection(&a);
         const y = try nextSection(&b);
-        if (x == null and y == null) return null;
-        const one = x orelse return try finish(expected, actual, core, .{ .section = y.?.kind });
+        const one = x orelse {
+            const two = y orelse return null;
+            return try finish(expected, actual, core, .{ .section = two.kind });
+        };
         const two = y orelse return try finish(expected, actual, core, .{ .section = one.kind });
         if (one.kind != two.kind) return try finish(expected, actual, core, .{ .section = one.kind });
         if (try compareSectionPair(expected, actual, one, two, mask, &core)) |diff| return diff;
@@ -266,4 +269,142 @@ fn finish(expected: []const u8, actual: []const u8, core: u8, place: Place) Erro
         .pc_actual = try pcOf(actual, core),
         .place = place,
     };
+}
+
+fn testAppendSection(out: *std.Io.Writer.Allocating, kind: file.Kind, payload: []const u8) !void {
+    try file.writeSectionHeader(&out.writer, kind, payload.len);
+    try out.writer.writeAll(payload);
+}
+
+fn testCpuPayload(alloc: std.mem.Allocator, core: u8, r3: u32, pc: u32) ![]u8 {
+    var regs: regs_mod.Regs = .{};
+    regs.low[3] = r3;
+    regs.pc = pc;
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try fields.write(&out.writer, core);
+    try fields.write(&out.writer, regs);
+    return alloc.dupe(u8, out.written());
+}
+
+fn testDebugPayload(alloc: std.mem.Allocator, units: []const Units, trailing: []const u8) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try fields.write(&out.writer, @as(u8, @intCast(units.len)));
+    for (units) |u| {
+        try fields.write(&out.writer, u);
+    }
+    try out.writer.writeAll(trailing);
+    return alloc.dupe(u8, out.written());
+}
+
+test "digest skips image sections, zeroes debug run bookkeeping, and rejects trailing debug bytes" {
+    const alloc = std.testing.allocator;
+    const mask: memory.Mask = .{ .a = null, .b = null };
+
+    var u_a: Units = .{};
+    u_a.count.slots = 10;
+    var u_b: Units = .{};
+    u_b.count.slots = 999;
+    const dbg_a = try testDebugPayload(alloc, &.{u_a}, &.{});
+    defer alloc.free(dbg_a);
+    const dbg_b = try testDebugPayload(alloc, &.{u_b}, &.{});
+    defer alloc.free(dbg_b);
+    const dbg_bad = try testDebugPayload(alloc, &.{u_a}, &.{0xFF});
+    defer alloc.free(dbg_bad);
+
+    var s_a: std.Io.Writer.Allocating = .init(alloc);
+    defer s_a.deinit();
+    try file.writeHeader(&s_a.writer);
+    try testAppendSection(&s_a, .image, "build-one.elf");
+    try testAppendSection(&s_a, .debug_units, dbg_a);
+
+    var s_b: std.Io.Writer.Allocating = .init(alloc);
+    defer s_b.deinit();
+    try file.writeHeader(&s_b.writer);
+    try testAppendSection(&s_b, .image, "build-two-different-len.elf");
+    try testAppendSection(&s_b, .debug_units, dbg_b);
+
+    try std.testing.expect(try equal(s_a.written(), s_b.written(), mask));
+    try std.testing.expectEqual(@as(?Difference, null), try first(s_a.written(), s_b.written(), mask));
+
+    var s_bad: std.Io.Writer.Allocating = .init(alloc);
+    defer s_bad.deinit();
+    try file.writeHeader(&s_bad.writer);
+    try testAppendSection(&s_bad, .debug_units, dbg_bad);
+    try std.testing.expectError(Error.BadValue, digest(s_bad.written(), mask));
+}
+
+test "pcOf extracts core PCs and first reports exact register, section, and extra-section diffs" {
+    const alloc = std.testing.allocator;
+    const mask: memory.Mask = .{ .a = null, .b = null };
+
+    const cpu0_a = try testCpuPayload(alloc, 0, 0x1111, 0x0200_1000);
+    defer alloc.free(cpu0_a);
+    const cpu0_b = try testCpuPayload(alloc, 0, 0x2222, 0x0200_2000);
+    defer alloc.free(cpu0_b);
+    const cpu1 = try testCpuPayload(alloc, 1, 0x3333, 0x0200_3000);
+    defer alloc.free(cpu1);
+
+    var s_a: std.Io.Writer.Allocating = .init(alloc);
+    defer s_a.deinit();
+    try file.writeHeader(&s_a.writer);
+    try testAppendSection(&s_a, .cpu, cpu0_a);
+    try testAppendSection(&s_a, .cpu, cpu1);
+
+    var s_b: std.Io.Writer.Allocating = .init(alloc);
+    defer s_b.deinit();
+    try file.writeHeader(&s_b.writer);
+    try testAppendSection(&s_b, .cpu, cpu0_b);
+    try testAppendSection(&s_b, .cpu, cpu1);
+
+    try std.testing.expectEqual(@as(u32, 0x0200_1000), try pcOf(s_a.written(), 0));
+    try std.testing.expectEqual(@as(u32, 0x0200_3000), try pcOf(s_a.written(), 1));
+    try std.testing.expectEqual(@as(u32, 0), try pcOf(s_a.written(), 2));
+
+    const diff = (try first(s_a.written(), s_b.written(), mask)).?;
+    try std.testing.expectEqual(@as(u8, 0), diff.core);
+    try std.testing.expectEqual(@as(u32, 0x0200_1000), diff.pc_expected);
+    try std.testing.expectEqual(@as(u32, 0x0200_2000), diff.pc_actual);
+    try std.testing.expectEqualStrings("r3", diff.place.register.name);
+    try std.testing.expectEqual(@as(u32, 0x1111), diff.place.register.expected);
+    try std.testing.expectEqual(@as(u32, 0x2222), diff.place.register.actual);
+
+    // Extra trailing section in actual is reported cleanly without unwrap traps.
+    var s_extra: std.Io.Writer.Allocating = .init(alloc);
+    defer s_extra.deinit();
+    try s_extra.writer.writeAll(s_a.written());
+    try testAppendSection(&s_extra, .timers, "t1");
+    const extra_diff = (try first(s_a.written(), s_extra.written(), mask)).?;
+    try std.testing.expectEqual(Place{ .section = .timers }, extra_diff.place);
+}
+
+test "first attributes debug_units differences to the differing core" {
+    const alloc = std.testing.allocator;
+    const mask: memory.Mask = .{ .a = null, .b = null };
+
+    const core0: Units = .{};
+    var u1_a: Units = .{};
+    var u1_b: Units = .{};
+    u1_a.started = false;
+    u1_b.started = true;
+
+    const dbg_a = try testDebugPayload(alloc, &.{ core0, u1_a }, &.{});
+    defer alloc.free(dbg_a);
+    const dbg_b = try testDebugPayload(alloc, &.{ core0, u1_b }, &.{});
+    defer alloc.free(dbg_b);
+
+    var s_a: std.Io.Writer.Allocating = .init(alloc);
+    defer s_a.deinit();
+    try file.writeHeader(&s_a.writer);
+    try testAppendSection(&s_a, .debug_units, dbg_a);
+
+    var s_b: std.Io.Writer.Allocating = .init(alloc);
+    defer s_b.deinit();
+    try file.writeHeader(&s_b.writer);
+    try testAppendSection(&s_b, .debug_units, dbg_b);
+
+    const diff = (try first(s_a.written(), s_b.written(), mask)).?;
+    try std.testing.expectEqual(@as(u8, 1), diff.core);
+    try std.testing.expectEqual(Place{ .section = .debug_units }, diff.place);
 }

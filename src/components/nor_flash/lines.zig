@@ -1,6 +1,8 @@
 //! The NOR part's two faces toward the chip: the command engine's contract
 //! (periph/xspi/nor.zig) and the store's mapped window
 //! (core/cpu/memory/mapped.zig).
+const std = @import("std");
+
 const Flash = @import("flash.zig").Flash;
 const mapped = @import("ra8_chip").core.cpu.mapped;
 const part = @import("flash.zig").part;
@@ -72,4 +74,42 @@ fn read(context: *const anyopaque, address: u32, into: []u8) bool {
 
 fn write(context: *anyopaque, address: u32, bytes: []const u8) mapped.Error!bool {
     return of(context).writeMapped(address, bytes) catch error.OutOfMemory;
+}
+
+test "nor vtable exposes capacity, JEDEC id, byte program, and sector erase" {
+    var flash = Flash.init(std.testing.allocator);
+    defer flash.deinit();
+
+    const iface = nor(&flash);
+    try std.testing.expectEqual(flash.capacity, iface.capacity());
+    try std.testing.expectEqual(flash.jedecWord(), iface.jedecWord());
+    try std.testing.expectEqual(@as(u8, 0xFF), iface.byte(0x100));
+
+    try std.testing.expect(iface.program(0x100, 0x5A));
+    try std.testing.expectEqual(@as(u8, 0x5A), iface.byte(0x100));
+
+    iface.erase(0x100);
+    try std.testing.expectEqual(@as(u8, 0xFF), iface.byte(0x100));
+}
+
+test "window vtable supports resize, rawWrite, mapped write/read, and out-of-range refusal" {
+    var flash = Flash.init(std.testing.allocator);
+    defer flash.deinit();
+
+    const win = window(&flash);
+    try win.resize(64 * 1024);
+    try std.testing.expectEqual(@as(u32, 64 * 1024), flash.capacity);
+
+    win.rawWrite(0x20, &.{ 0xDE, 0xAD, 0xBE, 0xEF });
+    var buf: [4]u8 = undefined;
+    try std.testing.expect(win.read(0x20, &buf));
+    try std.testing.expectEqualSlices(u8, &.{ 0xDE, 0xAD, 0xBE, 0xEF }, &buf);
+
+    try std.testing.expect(try win.write(0x40, &.{ 0x11, 0x22 }));
+    var two: [2]u8 = undefined;
+    try std.testing.expect(win.read(0x40, &two));
+    try std.testing.expectEqualSlices(u8, &.{ 0x11, 0x22 }, &two);
+
+    // Out-of-range read returns false cleanly.
+    try std.testing.expect(!win.read(64 * 1024, &two));
 }

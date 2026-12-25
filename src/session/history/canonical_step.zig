@@ -13,7 +13,12 @@
 //! `OutsideWindow`: the caller rebuilds the window, or past the end runs
 //! live. Nothing moves in that case.
 
+const std = @import("std");
+
+const cpu_mod = @import("ra8_chip").core.cpu.cpu;
 const engine = @import("window_engine.zig");
+const store_mod = @import("ra8_chip").core.cpu.memory.store;
+const trail_mod = @import("trail.zig");
 
 const ReverseWindow = engine.ReverseWindow;
 const Core = engine.Core;
@@ -64,6 +69,7 @@ pub fn stepForward(w: *ReverseWindow, core: Core) !Landed {
 /// Reverse-stepi(S): lands at the previous canonical stop of `core`.
 pub fn stepBack(w: *ReverseWindow, core: Core) !Landed {
     var landed: Landed = .{};
+    if (w.cursor() > w.count()) return Error.OutsideWindow;
     var last = w.cursor();
     while (last > 0 and !retiresOn(w.slotAt(last - 1), core)) {
         last -= 1;
@@ -77,4 +83,129 @@ pub fn stepBack(w: *ReverseWindow, core: Core) !Landed {
     }
     try w.walkTo(target);
     return landed;
+}
+
+const TestPort = struct {
+    side: [4]u8 = .{ 0, 0, 0, 0 },
+    pos: engine.Position = .{ .branch = 0, .r = 0, .phase = .cpu0, .o = 0, .gap = .retired },
+    cpu0: cpu_mod.Cpu = .{ .bus = undefined },
+    cpu1: cpu_mod.Cpu = .{ .bus = undefined },
+
+    const vt: engine.Port.VTable = .{
+        .position = position,
+        .line = lineFn,
+        .cpu = cpuFn,
+        .step = stepSlot,
+        .saveFull = saveWhole,
+        .restoreFull = loadWhole,
+        .saveSide = saveSide,
+        .loadSide = loadSide,
+    };
+
+    fn asPort(self: *TestPort) engine.Port {
+        return .{ .context = self, .vtable = &vt };
+    }
+
+    fn position(ctx: *anyopaque) engine.Position {
+        const self: *TestPort = @ptrCast(@alignCast(ctx));
+        return self.pos;
+    }
+
+    fn lineFn(_: *anyopaque) u32 {
+        return 0;
+    }
+
+    fn cpuFn(ctx: *anyopaque, core: Core) ?*cpu_mod.Cpu {
+        const self: *TestPort = @ptrCast(@alignCast(ctx));
+        return switch (core) {
+            .cpu0 => &self.cpu0,
+            .cpu1 => &self.cpu1,
+        };
+    }
+
+    fn stepSlot(ctx: *anyopaque, core: Core) anyerror!void {
+        const self: *TestPort = @ptrCast(@alignCast(ctx));
+        self.pos.r += 1;
+        switch (core) {
+            .cpu0 => self.cpu0.slots += 1,
+            .cpu1 => self.cpu1.slots += 1,
+        }
+    }
+
+    fn saveWhole(_: *anyopaque, writer: *std.Io.Writer) anyerror!void {
+        try writer.writeAll("WHOLE");
+    }
+
+    fn loadWhole(_: *anyopaque, _: []const u8) anyerror!void {}
+
+    fn saveSide(ctx: *anyopaque, writer: *std.Io.Writer) anyerror!void {
+        const self: *TestPort = @ptrCast(@alignCast(ctx));
+        try writer.writeAll(&self.side);
+    }
+
+    fn loadSide(ctx: *anyopaque, bytes: []const u8, _: bool) anyerror!void {
+        const self: *TestPort = @ptrCast(@alignCast(ctx));
+        if (bytes.len >= 4) @memcpy(&self.side, bytes[0..4]);
+    }
+};
+
+test "retiresOn checks both core identity and retired flag" {
+    const slot: engine.Slot = .{
+        .pre = .{ .branch = 0, .r = 0, .phase = .cpu0, .o = 0, .gap = .retired },
+        .post = .{ .branch = 0, .r = 1, .phase = .cpu0, .o = 0, .gap = .retired },
+        .core = .cpu0,
+        .kind = .ram_cpu,
+        .retired = true,
+        .delta = .{},
+    };
+    try std.testing.expect(retiresOn(&slot, .cpu0));
+    try std.testing.expect(!retiresOn(&slot, .cpu1));
+
+    var unretired = slot;
+    unretired.retired = false;
+    try std.testing.expect(!retiresOn(&unretired, .cpu0));
+}
+
+test "stepForward and stepBack reject empty windows and act as exact inverses across cores" {
+    const alloc = std.testing.allocator;
+    var port_state: TestPort = .{};
+    var store: store_mod.Store = .{};
+    var slot_clocks: [2]u64 = .{ 0, 0 };
+    var rec = trail_mod.Recording.init(alloc, .{ &slot_clocks[0], &slot_clocks[1] }, &store);
+    defer rec.deinit();
+    var win = ReverseWindow.init(alloc, port_state.asPort(), &rec, &store, 64 * 1024);
+    defer win.deinit();
+
+    try std.testing.expectError(Error.OutsideWindow, stepForward(&win, .cpu0));
+    try std.testing.expectError(Error.OutsideWindow, stepBack(&win, .cpu0));
+
+    rec.arm();
+    try win.plant();
+    // Layout: [0: cpu0 retired, 1: cpu1 retired, 2: cpu0 unretired, 3: cpu0 retired]
+    try win.extend(.cpu0);
+    try win.extend(.cpu1);
+    try win.extend(.cpu0);
+    try win.extend(.cpu0);
+    win.slotAt(2).retired = false;
+
+    // Walk back to start, then stepForward(.cpu0) twice and verify counts + exact inverse stepBack.
+    try win.walkTo(0);
+    const fwd1 = try stepForward(&win, .cpu0);
+    try std.testing.expectEqual(@as(usize, 3), win.cursor());
+    try std.testing.expectEqual(@as(usize, 1), fwd1.other_core_slots);
+    try std.testing.expect(!fwd1.at_window_end);
+
+    const fwd2 = try stepForward(&win, .cpu0);
+    try std.testing.expectEqual(@as(usize, 4), win.cursor());
+    try std.testing.expect(fwd2.at_window_end);
+    try std.testing.expectError(Error.OutsideWindow, stepForward(&win, .cpu0));
+
+    const back1 = try stepBack(&win, .cpu0);
+    try std.testing.expectEqual(@as(usize, 3), win.cursor());
+    try std.testing.expectEqual(@as(usize, 0), back1.other_core_slots);
+
+    const back2 = try stepBack(&win, .cpu0);
+    try std.testing.expectEqual(@as(usize, 0), win.cursor());
+    try std.testing.expectEqual(@as(usize, 1), back2.other_core_slots);
+    try std.testing.expectError(Error.OutsideWindow, stepBack(&win, .cpu0));
 }
