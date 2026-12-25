@@ -20,37 +20,21 @@ const chunk_bytes: usize = 512;
 
 /// Attempt a bulk row-chunk render for an unshaped, uncached bounding box.
 /// Returns true when the entire render was handled (updating `drawn`).
-pub fn render(
-    unit: *Drw,
-    memory: Guest,
-    width: u32,
-    height: u32,
-    painting: blend.Style,
-    bytes: u32,
-    drawn: *u64,
-) bool {
+pub fn render(unit: *Drw, memory: Guest, w: u32, h: u32, painting: blend.Style, bytes: u32, drawn: *u64) bool {
     if (!painting.textured) {
-        renderSolid(unit, memory, width, height, painting, bytes, drawn);
+        renderSolid(unit, memory, w, h, painting, bytes, drawn);
         return true;
     }
-    return renderTextured(unit, memory, width, height, painting, bytes, drawn);
+    return renderTextured(unit, memory, w, h, painting, bytes, drawn);
 }
 
-fn renderSolid(
-    unit: *Drw,
-    memory: Guest,
-    width: u32,
-    height: u32,
-    painting: blend.Style,
-    bytes: u32,
-    drawn: *u64,
-) void {
+fn renderSolid(unit: *Drw, memory: Guest, w: u32, h: u32, painting: blend.Style, bytes: u32, drawn: *u64) void {
     const src_a = blend.part(unit.color1, 24);
     if (painting.ignoresDestination(src_a)) {
-        renderSolidOpaque(unit, memory, width, height, painting, bytes, drawn);
+        renderSolidOpaque(unit, memory, w, h, painting, bytes, drawn);
         return;
     }
-    renderSolidBlended(unit, memory, width, height, painting, bytes, drawn);
+    renderSolidBlended(unit, memory, w, h, painting, bytes, drawn);
 }
 
 fn fillPattern(buf: *[chunk_bytes]u8, stored: u32, bytes: u32) void {
@@ -301,11 +285,13 @@ fn tryTexturedChunk(st: *TexState, dst_at: u64, tex_at: u64, count: u32, drawn: 
     const dst_span = @as(usize, count) * st.bytes;
     const tex_span = @as(usize, count) * st.cfg.bpp;
     const last_tex = tex_at + @as(u64, count - 1) * st.cfg.bpp;
+    const tex_guard = (count - 1) * st.cfg.bpp + 4;
+    if (dst_at < tex_at + tex_guard and tex_at < dst_at + dst_span) return false;
     if (dst_at + dst_span - 1 > std.math.maxInt(u32)) return false;
     if (last_tex > std.math.maxInt(u32) - 4) return false;
     const tex_addr: u32 = @intCast(tex_at);
     const dst_addr: u32 = @intCast(dst_at);
-    if (!memmap.initiatorHolds(tex_addr, (count - 1) * st.cfg.bpp + 4)) return false;
+    if (!memmap.initiatorHolds(tex_addr, tex_guard)) return false;
     st.memory.read(tex_addr, st.tex_buf[0..tex_span]) catch return false;
 
     if (st.direct_565) {
@@ -503,4 +489,51 @@ test "fast solid opaque, solid blended, and 1:1 textured blit match cached slow 
         try std.testing.expectEqual(slow_unit.texture.texels, fast_unit.texture.texels);
         try std.testing.expectEqual(slow_unit.texture.keyed, fast_unit.texture.keyed);
     }
+}
+
+test "overlapping horizontal self-blit falls back to exact per-pixel order" {
+    const memory = try store_memory.open();
+    defer store_memory.close(memory);
+    var guard: test_prcr.Prcr = undefined;
+    var domain: test_pdctr.Pdctr = undefined;
+
+    const base_fast: u32 = 0x2204_0000;
+    const base_slow: u32 = 0x2205_0000;
+    const w: u32 = 32;
+    const h: u32 = 4;
+    var seed: [(32 + 1) * 4 * 2]u8 = undefined;
+    for (0..seed.len) |i| {
+        seed[i] = @truncate(i *% 43 +% 7);
+    }
+    try memory.write(base_fast, &seed);
+    try memory.write(base_slow, &seed);
+
+    var fast_unit = testPoweredDrw(&guard, &domain, memory);
+    var slow_unit = testPoweredDrw(&guard, &domain, memory);
+    // Enable an always-admitting limiter on slow_unit to force the exact uncached per-pixel path.
+    slow_unit.write(test_drw.win_base + test_drw.limit.off.start, 4, 0x1000);
+    slow_unit.write(test_drw.win_base + test_drw.off.control, 4, 1);
+
+    const ctrl2: u32 = (1 << 20) | (1 << 18) | blend.control2.dst_invert | blend.control2.texture_enable;
+    for ([_]*test_drw.Drw{ &fast_unit, &slow_unit }, [_]u32{ base_fast, base_slow }) |u, base| {
+        u.write(test_drw.win_base + test_drw.off.control2, 4, ctrl2);
+        u.write(test_drw.win_base + test_drw.off.color2, 4, 0xFF00_0000);
+        u.write(test_drw.win_base + test_drw.off.pitch, 4, w + 1);
+        u.write(test_drw.win_base + test_drw.off.size, 4, (h << 16) | w);
+        u.write(test_drw.win_base + tex.off.texorigin, 4, base);
+        u.write(test_drw.win_base + tex.off.texpitch, 4, w + 1);
+        u.write(test_drw.win_base + tex.off.texmask, 4, (((w + 1) * h - 1) << 11) | (w - 1));
+        u.write(test_drw.win_base + tex.off.luxadd, 4, 1 << 4);
+        u.write(test_drw.win_base + tex.off.lvyaddi, 4, w + 1);
+        // Overlapping right shift by 1 pixel (+2 bytes) on each row
+        u.write(test_drw.win_base + test_drw.off.origin, 4, base + 2);
+    }
+
+    var out_fast: [(32 + 1) * 4 * 2]u8 = undefined;
+    var out_slow: [(32 + 1) * 4 * 2]u8 = undefined;
+    try memory.read(base_fast, &out_fast);
+    try memory.read(base_slow, &out_slow);
+    try std.testing.expectEqualSlices(u8, &out_slow, &out_fast);
+    try std.testing.expectEqual(slow_unit.pixels, fast_unit.pixels);
+    try std.testing.expectEqual(slow_unit.texture.texels, fast_unit.texture.texels);
 }
