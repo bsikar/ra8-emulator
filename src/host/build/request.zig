@@ -38,17 +38,27 @@ pub fn parse(allocator: std.mem.Allocator, request: Request) !Recipe {
     defer parsed.deinit();
     if (parsed.value.len > 16) return error.InvalidRecipe;
     const options = try allocator.alloc([]const u8, parsed.value.len);
+    var filled: usize = 0;
+    errdefer {
+        for (options[0..filled]) |item| {
+            allocator.free(item);
+        }
+        allocator.free(options);
+    }
     for (parsed.value, options) |value, *out| {
         if (value.len < 3 or
             value.len > 256 or
             !std.mem.startsWith(u8, value, "-D") or
             std.mem.indexOfScalar(u8, value, 0) != null) return error.InvalidRecipe;
         out.* = try allocator.dupe(u8, value);
+        filled += 1;
     }
     var buffer: [512]u8 = undefined;
     const artifact = try path.normalize(request.artifact, &buffer);
+    const step = try allocator.dupe(u8, request.step);
+    errdefer allocator.free(step);
     return .{
-        .step = try allocator.dupe(u8, request.step),
+        .step = step,
         .options = options,
         .artifact = try allocator.dupe(u8, artifact),
         .timeout_ms = request.timeout_ms,
@@ -122,4 +132,20 @@ test "build recipes cannot override backend paths or inject shell commands" {
             },
         ),
     );
+}
+
+test "build recipe parse does not leak options on late validation failure" {
+    const gpa = std.testing.allocator;
+    try std.testing.expectError(error.InvalidRecipe, self_mod.parse(gpa, .{
+        .step = "install",
+        .options = "[\"-Dgood=1\",\"--prefix=/bad\"]",
+        .artifact = "bin/fw.elf",
+        .timeout_ms = 1000,
+    }));
+    try std.testing.expectError(error.InvalidPath, self_mod.parse(gpa, .{
+        .step = "install",
+        .options = "[\"-Dgood=1\"]",
+        .artifact = "../escape.elf",
+        .timeout_ms = 1000,
+    }));
 }

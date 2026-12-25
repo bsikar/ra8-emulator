@@ -95,12 +95,15 @@ fn validateWhy(why: []const u8) !void {
     if (why.len == 0 or why.len > max_why_bytes) return error.InvalidCustodianConfig;
     const trimmed = std.mem.trim(u8, why, " \t\r\n");
     if (trimmed.len != why.len) return error.InvalidCustodianConfig;
+    for (why) |byte| {
+        if (byte < 0x20 or byte == 0x7f) return error.InvalidCustodianConfig;
+    }
 }
 
 fn validatePath(path: []const u8) !void {
     if (path.len == 0 or path.len > 4096) return error.InvalidCustodianConfig;
     for (path) |byte| {
-        if (byte == 0 or byte == '\r' or byte == '\n') return error.InvalidCustodianConfig;
+        if (byte < 0x20 or byte == 0x7f) return error.InvalidCustodianConfig;
     }
 }
 
@@ -158,6 +161,14 @@ test "custodian config validates origins TLS pairs class ceilings and token file
     try std.testing.expectError(error.InvalidCustodianConfig, validate(.{
         .url = "http://127.0.0.1:8080",
         .token = "bad\ntoken",
+    }));
+    try std.testing.expectError(error.InvalidCustodianConfig, validate(.{
+        .url = "http://127.0.0.1:8080",
+        .why = "line1\nline2",
+    }));
+    try std.testing.expectError(error.InvalidCustodianConfig, validate(.{
+        .url = "http://127.0.0.1:8080",
+        .ca_file = "/etc/ra8/ca\x07.pem",
     }));
 }
 

@@ -29,7 +29,12 @@ pub const Folder = struct {
     /// with `free`.
     pub fn list(self: Folder, allocator: std.mem.Allocator) ![]Entry {
         var entries: std.ArrayList(Entry) = .empty;
-        errdefer free(allocator, entries.items);
+        errdefer {
+            for (entries.items) |entry| {
+                allocator.free(entry.name);
+            }
+            entries.deinit(allocator);
+        }
         var it = self.dir.iterate();
         while (try it.next(self.io)) |entry| {
             const kind: Kind = switch (entry.kind) {
@@ -37,7 +42,9 @@ pub const Folder = struct {
                 .file => .file,
                 else => .other,
             };
-            try entries.append(allocator, .{ .name = try allocator.dupe(u8, entry.name), .kind = kind });
+            const name = try allocator.dupe(u8, entry.name);
+            errdefer allocator.free(name);
+            try entries.append(allocator, .{ .name = name, .kind = kind });
         }
         return entries.toOwnedSlice(allocator);
     }
@@ -91,4 +98,21 @@ test "a folder lists files and subfolders, sizes and reads them" {
     const bytes = try sub.read(std.testing.allocator, "b.txt");
     defer std.testing.allocator.free(bytes);
     try std.testing.expectEqualStrings("xy", bytes);
+}
+
+test "folder list cleans up without leaks or size mismatch on OOM at any step" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "one.txt", .data = "1" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "two.txt", .data = "2" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "three.txt", .data = "3" });
+    const folder = Folder.of(std.testing.io, tmp.dir);
+    for (0..6) |fail_at| {
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_at });
+        if (folder.list(failing.allocator())) |items| {
+            Folder.free(failing.allocator(), items);
+        } else |err| {
+            try std.testing.expectEqual(error.OutOfMemory, err);
+        }
+    }
 }

@@ -32,7 +32,7 @@ fn parseLine(line: []const u8) !Probe {
     const at = std.mem.indexOf(u8, line, marker) orelse return error.BadListing;
     const digits = line[at + marker.len ..];
     const end = std.mem.indexOfScalar(u8, digits, ',') orelse digits.len;
-    const serial = std.fmt.parseInt(u64, digits[0..end], 10) catch return error.BadListing;
+    const serial = parseStrictDecimal(digits[0..end]) catch return error.BadListing;
     if (serial == 0) return error.BadListing;
     const name_at = std.mem.indexOf(u8, line, product_marker) orelse return .{ .serial = serial, .product = "" };
     const rest = line[name_at + product_marker.len ..];
@@ -52,10 +52,18 @@ pub fn format(serial: u64, out: *[20]u8) []const u8 {
     return out[at..];
 }
 
+fn parseStrictDecimal(text: []const u8) !u64 {
+    if (text.len == 0) return error.BadSerial;
+    for (text) |byte| {
+        if (!std.ascii.isDigit(byte)) return error.BadSerial;
+    }
+    return std.fmt.parseInt(u64, text, 10);
+}
+
 /// Parses an operator-written serial, with or without the zero padding.
 pub fn serialOf(text: []const u8) !u64 {
     if (text.len == 0 or text.len > 20) return error.BadSerial;
-    const serial = std.fmt.parseInt(u64, text, 10) catch return error.BadSerial;
+    const serial = parseStrictDecimal(text) catch return error.BadSerial;
     if (serial == 0) return error.BadSerial;
     return serial;
 }
@@ -80,6 +88,8 @@ test "ShowEmuList parser extracts USB probe serials regardless of driver order" 
     try std.testing.expectEqual(@as(u64, 1083322193), try emu_list.serialOf("001083322193"));
     try std.testing.expectEqual(@as(u64, 1083322193), try emu_list.serialOf("1083322193"));
     try std.testing.expectError(error.BadSerial, emu_list.serialOf("0"));
+    try std.testing.expectError(error.BadSerial, emu_list.serialOf("+1083322193"));
+    try std.testing.expectError(error.BadSerial, emu_list.serialOf("108_3322193"));
 }
 
 test "duplicate or malformed USB probe serials are rejected" {

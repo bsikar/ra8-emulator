@@ -25,10 +25,12 @@ pub fn wait(io: std.Io, handle: Handle, ms: i32) error{SystemResources}!Ready {
         return .{ .readable = got.readable, .hung_up = got.hung_up };
     }
     const posix = std.posix;
+    if (handle < 0) return .{ .readable = false, .hung_up = true };
     var fds = [_]posix.pollfd{.{ .fd = handle, .events = posix.POLL.IN, .revents = 0 }};
     _ = posix.poll(&fds, ms) catch return error.SystemResources;
     const got = fds[0].revents;
-    return .{ .readable = got & posix.POLL.IN != 0, .hung_up = got & posix.POLL.HUP != 0 };
+    const closed = posix.POLL.HUP | posix.POLL.ERR | posix.POLL.NVAL;
+    return .{ .readable = got & posix.POLL.IN != 0, .hung_up = got & closed != 0 };
 }
 
 /// Reads (or with `peek`, looks at) one byte without consuming more; null
@@ -43,14 +45,14 @@ pub fn takeByte(io: std.Io, handle: Handle, byte: *[1]u8, peek: bool) ?usize {
             .{ .duration = .{ .raw = .fromMilliseconds(20), .clock = .awake } },
         ) catch null;
     }
-    const got = std.c.recv(
-        handle,
-        byte,
-        byte.len,
-        @as(c_int, if (peek) @intCast(std.posix.MSG.PEEK) else 0) | @as(c_int, @intCast(std.posix.MSG.DONTWAIT)),
-    );
-    if (got < 0) return null;
-    return @intCast(got);
+    const flags = @as(c_int, if (peek) @intCast(std.posix.MSG.PEEK) else 0) |
+        @as(c_int, @intCast(std.posix.MSG.DONTWAIT));
+    while (true) {
+        const got = std.c.recv(handle, byte, byte.len, flags);
+        if (got >= 0) return @intCast(got);
+        if (std.c.errno(got) == .INTR) continue;
+        return null;
+    }
 }
 
 /// Sends a whole reply within one deadline, including all partial writes.
@@ -86,7 +88,8 @@ fn sendPosix(io: std.Io, handle: Handle, bytes: []const u8, timeout: std.Io.Time
         if (try std.posix.poll(&fds, @intCast(@min(remaining, std.math.maxInt(i32)))) == 0) return error.Timeout;
         const got = std.c.send(handle, bytes.ptr, bytes.len, @intCast(socket_flags.nosignal | std.posix.MSG.DONTWAIT));
         if (got >= 0) return @intCast(got);
-        if (std.c.errno(got) != .AGAIN) return error.BrokenPipe;
+        const err = std.c.errno(got);
+        if (err != .AGAIN and err != .INTR) return error.BrokenPipe;
     }
 }
 
@@ -246,4 +249,6 @@ test "pipeDrained is true for an empty pipe and false once bytes are waiting" {
     try std.testing.expect(pipeDrained(fds[0]));
     _ = std.c.write(fds[1], "x", 1);
     try std.testing.expect(!pipeDrained(fds[0]));
+    const invalid = try sock_ready.wait(std.testing.io, -1, 0);
+    try std.testing.expect(invalid.hung_up);
 }

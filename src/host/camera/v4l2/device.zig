@@ -62,6 +62,7 @@ pub const Fd = struct {
 
     fn map(ctx: *anyopaque, offset: u32, length: u32) ?[]u8 {
         if (comptime !supported) return null;
+        if (length == 0) return null;
         const self: *Fd = @ptrCast(@alignCast(ctx));
         const prot: std.posix.PROT = .{ .READ = true, .WRITE = true };
         return std.posix.mmap(null, length, prot, .{ .TYPE = .SHARED }, self.fd, offset) catch null;
@@ -75,6 +76,7 @@ pub const Fd = struct {
 
     /// Releases the device.
     pub fn close(self: *Fd) void {
+        if (self.fd < 0) return;
         _ = std.posix.system.close(self.fd);
         self.fd = -1;
     }
@@ -124,4 +126,7 @@ test "the mapper maps a page of a real file and unmaps it" {
     defer empty.close();
     const refused = empty.mapper();
     try std.testing.expect(refused.mapFn(refused.ctx, 0, 4096) == null);
+    try std.testing.expect(refused.mapFn(refused.ctx, 0, 0) == null);
+    empty.close();
+    empty.close();
 }
