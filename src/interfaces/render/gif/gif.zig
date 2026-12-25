@@ -58,7 +58,7 @@ pub const Encoder = struct {
     }
 
     fn delayFor(delta_ns: u64) u16 {
-        const centiseconds = (delta_ns + 5_000_000) / 10_000_000;
+        const centiseconds = (delta_ns +| 5_000_000) / 10_000_000;
         return @intCast(@min(@max(centiseconds, 1), std.math.maxInt(u16)));
     }
 
@@ -205,6 +205,15 @@ test "a frame of another size, or a size the format cannot hold, is refused" {
     try std.testing.expectError(error.BadShape, encoder.record(2, 2, &.{ 0, 0, 0, 0 }, 0));
 }
 
+test "delayFor clamps zero and maxInt(u64) deltas without overflow" {
+    try std.testing.expectEqual(@as(u16, 1), Encoder.delayFor(0));
+    try std.testing.expectEqual(@as(u16, 1), Encoder.delayFor(4_999_999));
+    try std.testing.expectEqual(@as(u16, 1), Encoder.delayFor(5_000_000));
+    try std.testing.expectEqual(@as(u16, 2), Encoder.delayFor(15_000_000));
+    try std.testing.expectEqual(std.math.maxInt(u16), Encoder.delayFor(std.math.maxInt(u64)));
+}
+
 test {
     _ = lzw;
+    _ = lzw_decode;
 }

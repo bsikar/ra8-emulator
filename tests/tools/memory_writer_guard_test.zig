@@ -108,3 +108,14 @@ test "directory walker flags deliberate unhooked writer file in scratch src tree
     try std.testing.expectEqual(@as(usize, 1), summary.findings);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "src/session/bypass.zig:2: unapproved backing access \".locateMut(\"") != null);
 }
+
+test "canonicalSrcPath normalizes Windows backslash paths and rejects oversized paths" {
+    var buf: [512]u8 = undefined;
+    const win_path = "C:\\work\\ra8-emulator\\src\\chip\\core\\cpu\\memory\\store.zig";
+    try std.testing.expectEqualStrings(
+        "src/chip/core/cpu/memory/store.zig",
+        guard.canonicalSrcPath(win_path, &buf).?,
+    );
+    const too_long: [513]u8 = @splat('a');
+    try std.testing.expect(guard.canonicalSrcPath(&too_long, &buf) == null);
+}

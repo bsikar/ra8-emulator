@@ -44,6 +44,7 @@ pub fn main(init: std.process.Init) !void {
         listed.product != want.product) return fail("not {x:0>4}:{x:0>4}", .{ want.vendor, want.product });
 
     var busid: [32]u8 = undefined;
+    if (listed.busid.len > busid.len) return fail("busid too long ({d} bytes)", .{listed.busid.len});
     const name = busid[0..listed.busid.len];
     @memcpy(name, listed.busid);
     const stream = try address.connect(io, .{ .mode = .stream });

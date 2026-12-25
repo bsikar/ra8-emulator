@@ -131,3 +131,17 @@ test "HIL_PROVISION_WIFI=1 asks for the bench's Wi-Fi reply" {
     try std.testing.expect(hil_conf.parse(uart).consoleReply() == null);
     try std.testing.expect(hil_conf.parse("HIL_PROVISION_WIFI=0\n").consoleReply() == null);
 }
+
+test "floorMs saturates large u32 timeouts and boot dwells without overflow" {
+    const huge_timeout = hil_conf.parse("HIL_MODE=uart_scrape\nHIL_TIMEOUT_S=5000000\n");
+    try std.testing.expectEqual(@as(?u32, hil_conf.Conf.max_floor_ms), huge_timeout.floorMs());
+    const huge_probe = hil_conf.parse("HIL_PROBE_SECONDS=4294967295\nHIL_PROBE_BOOT_S=1\n");
+    try std.testing.expectEqual(@as(?u32, hil_conf.Conf.max_floor_ms), huge_probe.floorMs());
+    const huge_boot = hil_conf.parse("HIL_MODE=jlink_memprobe\nHIL_PROBE_BOOT_S=4294967295\n");
+    try std.testing.expectEqual(@as(?u32, hil_conf.Conf.max_floor_ms), huge_boot.floorMs());
+}
+
+test "judge strips Windows CRLF endings on console lines" {
+    const conf = hil_conf.parse("HIL_MODE=uart_scrape\r\nHIL_EXPECT=\"done\"\r\n");
+    try std.testing.expectEqual(hil_conf.Judgement.pass, hil_conf.judge(conf, "console> done\r\n").?);
+}
