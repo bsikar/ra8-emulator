@@ -1,11 +1,8 @@
 """Exercise public production setup, offline builds and integrity refusal on clean hosts."""
 import argparse
-import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
-import signal
 import queue
 import threading
 import shutil
@@ -221,9 +218,10 @@ def rpc_build(h, cache, compiler):
         process.terminate()
         try:
             process.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            process.kill(); process.wait(timeout=10)
-            raise AssertionError("managed RPC backend required forced cleanup")
+        except subprocess.TimeoutExpired as exc:
+            process.kill()
+            process.wait(timeout=10)
+            raise AssertionError("managed RPC backend required forced cleanup") from exc
         reader.join(timeout=5)
         log.close()
     h.require("RPC backend reaped", process.poll() is not None)

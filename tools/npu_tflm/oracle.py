@@ -51,7 +51,7 @@ def run_case(model, test_file, inputs, output):
     interp.invoke()
     got = interp.get_output(0).astype(np.int8).tobytes()
     want = consts[output]
-    diff = sum(a != b for a, b in zip(got, want)) + abs(len(got) - len(want))
+    diff = sum(a != b for a, b in zip(got, want, strict=False)) + abs(len(got) - len(want))
     return len(want), diff
 
 

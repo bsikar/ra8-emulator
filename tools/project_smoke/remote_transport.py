@@ -1,6 +1,5 @@
 """Bounded owned SSH controller and loopback forwards, with no remote wire client."""
 import json
-from pathlib import Path
 import queue
 import shlex
 import socket
@@ -35,8 +34,8 @@ class Controller:
             raise TimeoutError("SSH controller overall deadline")
         try:
             line = self.lines.get(timeout=left)
-        except queue.Empty:
-            raise TimeoutError("SSH controller response deadline")
+        except queue.Empty as exc:
+            raise TimeoutError("SSH controller response deadline") from exc
         if line is None:
             raise EOFError("SSH controller closed; see owned stderr log")
         if len(line) > 1_000_000:

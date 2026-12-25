@@ -62,7 +62,7 @@ class Harness:
         for root, label in roots:
             components = re.split(r"[\\/]+", str(root))
             pattern = r"(?:\\+|/+)".join(re.escape(item) for item in components)
-            text = re.sub(pattern, lambda _: label, text, flags=re.IGNORECASE if os.name == "nt" else 0)
+            text = re.sub(pattern, lambda _, lbl=label: lbl, text, flags=re.IGNORECASE if os.name == "nt" else 0)
         return text
 
     def close_backend(self, name, backend):

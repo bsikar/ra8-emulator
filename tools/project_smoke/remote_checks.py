@@ -1,7 +1,6 @@
 """Assertions made on Windows from actual RPC bytes and forwarded DAP traffic."""
 import hashlib
 import json
-from pathlib import Path
 
 import dap
 from remote_transport import Tunnel

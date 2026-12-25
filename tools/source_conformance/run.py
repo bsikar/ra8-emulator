@@ -1,6 +1,5 @@
 """Bounded public DAP regression for a fresh DWARF compilation directory."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -26,7 +25,7 @@ class SanitizedEvidence(Evidence):
             text = str(value)
             for original, replacement in self.replacements:
                 pattern = r"(?:\\+|/+)".join(re.escape(part) for part in re.split(r"[\\/]+", original))
-                text = re.sub(pattern, lambda _: replacement, text, flags=re.I if os.name == "nt" else 0)
+                text = re.sub(pattern, lambda _, repl=replacement: repl, text, flags=re.I if os.name == "nt" else 0)
             return text
         return value
 

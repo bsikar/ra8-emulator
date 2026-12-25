@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import struct
 import sys
-import time
 import zlib
 
 ROOT = Path(__file__).resolve().parents[2]

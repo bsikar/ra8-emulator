@@ -1,7 +1,7 @@
 """Public execution scenarios assert independent fixture locations and values."""
 import time
 
-from checks import body, breakpoints, disconnect, pc, registers, run_to, stack, start, step
+from checks import body, breakpoints, disconnect, pc, registers, run_to, start, step
 from process import Session
 
 

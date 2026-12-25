@@ -18,7 +18,8 @@ RDRF = 0x80000000
 def commands(fixture):
     found = symbols(fixture)
     ready, drained = found["fifo_ready"], found["fifo_drained"]
-    at = lambda name: f"*(unsigned int*)0x{found[name]:x}"
+    def at(name):
+        return f"*(unsigned int*)0x{found[name]:x}"
     script = ["set debug remote on", f"break *0x{ready:x}", "continue"]
     script += check(f"$pc == 0x{ready:x}", "fifo_ready_pc")
     script += check(f"({at('pending_status_before')} & {RDRF}) != 0", "guest_seeded_nonempty_fifo")

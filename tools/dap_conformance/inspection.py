@@ -1,7 +1,7 @@
 """Source, stack and value assertions use the independently generated fixture oracle."""
 from pathlib import Path
 
-from checks import body, breakpoints, disconnect, pc, registers, stack, start
+from checks import body, breakpoints, disconnect, pc, stack, start
 
 
 def source_points(settings, client):

@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build_smoke"))
 from protocol import Client as BuildClient, blob, take_blob, workspace_client
-from backend import Backend
+from backend import Backend as Backend
 
 workspace_client.METHODS.update(project_open=0x170, project_close=0x171,
                                  project_build=0x172, project_prepare=0x173)

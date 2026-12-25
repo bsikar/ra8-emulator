@@ -1,10 +1,9 @@
 """Workspace assertions against independently owned host bytes and metadata."""
 import os
-from pathlib import Path
 import struct
 import subprocess
 
-from client import CAPABILITY, CODES, MISSING, Client, blob, version
+from client import CAPABILITY, MISSING, Client, version
 
 
 def listing_and_read(h):

@@ -59,10 +59,10 @@ class Emulator:
     def finish(self):
         try:
             code = self.process.wait(timeout=max(0.001, min(5, self.deadline - time.monotonic())))
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
             self.process.kill()
             self.process.wait(timeout=5)
-            raise AssertionError("emulator did not exit within five seconds after client detach")
+            raise AssertionError("emulator did not exit within five seconds after client detach") from exc
         self.reader.join(timeout=1)
         if code != 0:
             raise AssertionError("emulator exit code " + str(code))

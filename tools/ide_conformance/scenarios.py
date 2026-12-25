@@ -1,11 +1,22 @@
 """Portable CI scenarios for headless IDE project, debug, and 3-topology simulated targets."""
 from contextlib import contextmanager
-import hashlib, importlib.util, json, os, platform, secrets, sys, time
+import hashlib
+import importlib.util
+import json
+import os
+import platform
+import secrets
+import sys
+import time
 from pathlib import Path
 
-import fake_jlink, gdb_debug, parity, sim_agent, workspace_setup
+import fake_jlink
+import gdb_debug
+import parity
+import sim_agent
+import workspace_setup
 from rpc_client import IdeClient
-from target_specs import BOARDS, SIM_BOARDS, select_target as _sel, write_targets as _write_targets
+from target_specs import SIM_BOARDS, select_target as _sel, write_targets as _write_targets
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -93,7 +104,8 @@ def _run_dap_e2e(h, ws: Path, receipt_rel: str, rec: dict):
     proc, peer = _dap_session(h, ws)
     try:
         peer.request("launch", {"program": receipt_rel, "stopOnEntry": True}); peer.event("initialized"); peer.request("configurationDone"); peer.event("stopped")
-        frame = lambda: peer.request("stackTrace", {"threadId": 1})["body"]["stackFrames"][0]
+        def frame():
+            return peer.request("stackTrace", {"threadId": 1})["body"]["stackFrames"][0]
         h.check("DAP entry PC", int(frame()["instructionPointerReference"], 0), oracle["entry"])
         peer.request("setInstructionBreakpoints", {"breakpoints": [{"instructionReference": hex(oracle["ready"])}]})
         peer.request("continue", {"threadId": 1}); peer.event("stopped")

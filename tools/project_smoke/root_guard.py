@@ -1,7 +1,6 @@
 """Owned valid ancestor recipe used to detect forbidden build-root discovery."""
 import hashlib
 import json
-from pathlib import Path
 import sys
 
 
