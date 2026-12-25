@@ -50,8 +50,9 @@ pub fn lowerBlock(mem: bus.Bus, start_pc: u32, opts: Options) ir.BlockIr {
 }
 
 fn hasBreakpoint(breakpoints: []const u32, pc: u32) bool {
+    const aligned_pc = pc & ~@as(u32, 1);
     for (breakpoints) |bp| {
-        if (bp == pc) return true;
+        if ((bp & ~@as(u32, 1)) == aligned_pc) return true;
     }
     return false;
 }
@@ -95,3 +96,73 @@ const SliceRom = struct {
         return error.Unmapped;
     }
 };
+
+test "lowerBlock matches breakpoints with Thumb bit set and stops at breakpoint on first op" {
+    var raw: [8]u8 = undefined;
+    const code = [_]u16{ 0x3001, 0x3002 }; // adds r0, #1; adds r0, #2
+    for (code, 0..) |hw, i| {
+        std.mem.writeInt(u16, raw[i * 2 ..][0..2], hw, .little);
+    }
+    var rom: SliceRom = .{ .base = 0x2000, .bytes = raw[0..4] };
+
+    // Breakpoint carrying Thumb bit 0 (0x2003) still matches pc 0x2002.
+    const blk = lowerBlock(rom.view(), 0x2000, .{ .breakpoints = &.{0x2003} });
+    try std.testing.expectEqual(@as(usize, 2), blk.len);
+    try std.testing.expect(blk.ops[1].kind == .breakpoint);
+    try std.testing.expectEqual(@as(u32, 0x2002), blk.ops[1].pc);
+
+    // Breakpoint at start_pc yields a single breakpoint op without fetching.
+    const at_start = lowerBlock(rom.view(), 0x2000, .{ .breakpoints = &.{0x2001} });
+    try std.testing.expectEqual(@as(usize, 1), at_start.len);
+    try std.testing.expect(at_start.ops[0].kind == .breakpoint);
+}
+
+test "lowerBlock handles fetch fault at start vs mid-block cleanly" {
+    var raw: [4]u8 = undefined;
+    std.mem.writeInt(u16, raw[0..2], 0x3001, .little); // adds r0, #1
+    var rom: SliceRom = .{ .base = 0x3000, .bytes = raw[0..2] };
+
+    // Unmapped start_pc produces a single fallback op so the interpreter raises BusFault.
+    const fault_start = lowerBlock(rom.view(), 0x5000, .{});
+    try std.testing.expectEqual(@as(usize, 1), fault_start.len);
+    try std.testing.expect(fault_start.ops[0].kind == .fallback);
+
+    // Mid-block fetch fault stops after the lowered prefix without appending a fallback.
+    const fault_mid = lowerBlock(rom.view(), 0x3000, .{});
+    try std.testing.expectEqual(@as(usize, 1), fault_mid.len);
+    try std.testing.expectEqual(@as(u32, 0x3002), fault_mid.end_pc);
+    try std.testing.expect(fault_mid.ops[0].kind != .fallback);
+}
+
+test "lowerBlock honors max_ops limit including zero" {
+    var raw: [8]u8 = undefined;
+    const code = [_]u16{ 0x3001, 0x3002, 0x3003, 0x3004 };
+    for (code, 0..) |hw, i| {
+        std.mem.writeInt(u16, raw[i * 2 ..][0..2], hw, .little);
+    }
+    var rom: SliceRom = .{ .base = 0x4000, .bytes = &raw };
+
+    const zero_blk = lowerBlock(rom.view(), 0x4000, .{ .max_ops = 0 });
+    try std.testing.expectEqual(@as(usize, 0), zero_blk.len);
+    try std.testing.expectEqual(@as(u32, 0x4000), zero_blk.end_pc);
+
+    const capped = lowerBlock(rom.view(), 0x4000, .{ .max_ops = 2 });
+    try std.testing.expectEqual(@as(usize, 2), capped.len);
+    try std.testing.expectEqual(@as(u32, 0x4004), capped.end_pc);
+}
+
+test "lowerBlock respects allow_mve flag on 32-bit MVE instructions" {
+    var raw: [4]u8 = undefined;
+    // VADD.I32 Q2, Q0, Q1: hw1=0xEF20, hw2=0x4842
+    std.mem.writeInt(u16, raw[0..2], 0xEF20, .little);
+    std.mem.writeInt(u16, raw[2..4], 0x4842, .little);
+    var rom: SliceRom = .{ .base = 0x6000, .bytes = &raw };
+
+    const with_mve = lowerBlock(rom.view(), 0x6000, .{ .allow_mve = true, .max_ops = 1 });
+    try std.testing.expectEqual(@as(usize, 1), with_mve.len);
+    try std.testing.expect(with_mve.ops[0].kind == .mve_op);
+
+    const no_mve = lowerBlock(rom.view(), 0x6000, .{ .allow_mve = false, .max_ops = 1 });
+    try std.testing.expectEqual(@as(usize, 1), no_mve.len);
+    try std.testing.expect(no_mve.ops[0].kind == .fallback);
+}
