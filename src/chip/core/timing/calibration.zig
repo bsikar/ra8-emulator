@@ -110,7 +110,7 @@ fn errorBps(row: Row) ?u32 {
                 row.accurate_cyccnt - sil
             else
                 sil - row.accurate_cyccnt;
-            break :blk @intCast((diff * 10_000) / sil);
+            break :blk @intCast(@min((@as(u128, diff) * 10_000) / sil, std.math.maxInt(u32)));
         },
     };
 }
@@ -183,9 +183,12 @@ fn runCalibratedOne(id: BenchmarkId) Row {
     return .{
         .id = id,
         .instructions = instrs,
-        .ideal_cyccnt = @intCast(instrs),
+        .ideal_cyccnt = @intCast(@min(instrs, std.math.maxInt(u32))),
         .accurate_cyccnt = calibrated_cyc,
-        .accurate_cpi_milli = @intCast((@as(u64, calibrated_cyc) * 1000) / instrs),
+        .accurate_cpi_milli = if (instrs == 0)
+            0
+        else
+            @intCast(@min((@as(u128, calibrated_cyc) * 1000) / instrs, std.math.maxInt(u32))),
         .dual_issue_bps = base.dual_issue_bps,
         .icache_hit_bps = base.icache_hit_bps,
         .dcache_hit_bps = base.dcache_hit_bps,

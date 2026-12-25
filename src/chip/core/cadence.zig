@@ -56,7 +56,10 @@ fn configuredFrom(asked: ?u32, clock: ?u32) Cadence {
     if (asked) |width| {
         if (width > 0) return .{ .per_boundary = width };
     }
-    return .{ .per_boundary = clock orelse instructions };
+    if (clock) |width| {
+        if (width > 0) return .{ .per_boundary = width };
+    }
+    return .{ .per_boundary = instructions };
 }
 
 /// The boundary policy of one run. A field rather than a bare constant so a
@@ -231,4 +234,9 @@ test "a boundary of zero is refused, not honoured" {
     const pace = cadence.configuredFrom(0, 9_000);
     try std.testing.expectEqual(@as(u32, 9_000), pace.per_boundary);
     try std.testing.expectEqual(cadence.instructions, cadence.configuredFrom(0, null).per_boundary);
+}
+
+test "configuredFrom refuses zero clock width and falls back to default cadence" {
+    try std.testing.expectEqual(cadence.instructions, cadence.configuredFrom(null, 0).per_boundary);
+    try std.testing.expectEqual(cadence.instructions, cadence.configuredFrom(0, 0).per_boundary);
 }

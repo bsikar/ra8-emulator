@@ -27,7 +27,9 @@ pub const Range = struct {
     end: u64,
 
     pub fn size(self: Range) u32 {
-        return @intCast(self.end - self.base);
+        if (self.end <= self.base) return 0;
+        const span = self.end - self.base;
+        return @intCast(@min(span, @as(u64, 0xFFFF_FFFF)));
     }
 };
 

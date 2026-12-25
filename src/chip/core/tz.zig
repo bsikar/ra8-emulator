@@ -48,7 +48,7 @@ pub fn decode(halfword: u16) ?u4 {
 /// Halfword scan bounded to one symbol-sized function; returns the first 0x47xx BLXNS match.
 fn findBlxns(code: []const u8) ?u32 {
     var offset: usize = 0;
-    while (offset + encoding.width <= code.len) : (offset += encoding.width) {
+    while (code.len - offset >= encoding.width) : (offset += encoding.width) {
         const halfword = std.mem.readInt(u16, code[offset..][0..2], .little);
         if (decode(halfword) != null) return @intCast(offset);
     }

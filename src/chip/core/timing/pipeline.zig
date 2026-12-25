@@ -80,13 +80,15 @@ const PipelineStats = struct {
     /// Cycles per instruction scaled by 1000 (e.g. 850 = 0.850 CPI).
     pub fn cpiMilli(self: PipelineStats) u32 {
         if (self.instructions == 0) return 0;
-        return @intCast((self.cycles * 1000) / self.instructions);
+        const scaled = (@as(u128, self.cycles) * 1000) / self.instructions;
+        return @intCast(@min(scaled, std.math.maxInt(u32)));
     }
 
     /// Percentage of retired instructions that dual-issued, in basis points.
     pub fn dualIssueBps(self: PipelineStats) u32 {
         if (self.instructions == 0) return 0;
-        return @intCast((self.dual_issued * 10_000) / self.instructions);
+        const scaled = (@as(u128, self.dual_issued) * 10_000) / self.instructions;
+        return @intCast(@min(scaled, std.math.maxInt(u32)));
     }
 };
 
@@ -120,10 +122,10 @@ const PipelineModel = struct {
         self.stats.branch_stalls += br_stall;
         self.stats.structural_stalls += struct_stall;
 
-        const total_stalls = fetch_stall + data_stall + lu_stall + br_stall + struct_stall;
+        const total_stalls = fetch_stall +| data_stall +| lu_stall +| br_stall +| struct_stall;
         const can_pair = total_stalls == 0 and self.canDualIssue(instr);
 
-        const cycles: u32 = if (can_pair) 0 else 1 + total_stalls;
+        const cycles: u32 = if (can_pair) 0 else 1 +| total_stalls;
         if (can_pair) self.stats.dual_issued += 1;
         self.stats.cycles += cycles;
 
@@ -295,4 +297,13 @@ test "ideal mode charges 1 cycle per instruction regardless of OSPI XIP address"
     }
     try std.testing.expectEqual(@as(u32, 10), eng.dwt_cyccnt);
     try std.testing.expectEqual(@as(u64, 10), eng.pipeline.stats.cycles);
+}
+
+test "PipelineStats and retire saturate without overflowing on extreme counts" {
+    const stats: PipelineStats = .{ .instructions = 1, .cycles = std.math.maxInt(u64), .dual_issued = std.math.maxInt(u64) };
+    try std.testing.expectEqual(std.math.maxInt(u32), stats.cpiMilli());
+    try std.testing.expectEqual(std.math.maxInt(u32), stats.dualIssueBps());
+    var model: PipelineModel = .{};
+    const elapsed = model.retire(.{ .pc = 0x0200_0000, .class = .alu }, std.math.maxInt(u32), 16);
+    try std.testing.expectEqual(std.math.maxInt(u32), elapsed);
 }
