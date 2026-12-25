@@ -43,7 +43,7 @@ fn run(
         starts[tree.firstToken(node)] = true;
 
         var end = tree.lastToken(node);
-        if (tree.tokenTag(end + 1) == .semicolon) end += 1;
+        if (end + 1 < tree.tokens.len and tree.tokenTag(end + 1) == .semicolon) end += 1;
         try endings.append(allocator, end);
     }
 
@@ -69,7 +69,7 @@ fn importToken(tree: Ast, initial: Ast.Node.Index) ?Ast.TokenIndex {
 fn registration(tree: Ast, token: Ast.TokenIndex, path: []const u8) bool {
     // Test roots deliberately force discovery with comptime discard imports.
     if (std.mem.indexOf(u8, path, "/tests/") == null and std.mem.indexOf(u8, path, "\\tests\\") == null) return false;
-    if (token < 2 or token + 4 >= tree.tokens.len) return false;
+    if (token < 2 or tree.tokens.len <= 4 or token >= tree.tokens.len - 4) return false;
     if (!std.mem.eql(u8, tree.tokenSlice(token - 2), "_") or tree.tokenTag(token - 1) != .equal) return false;
     if (tree.tokenTag(token + 1) != .l_paren or tree.tokenTag(token + 2) != .string_literal) return false;
     if (tree.tokenTag(token + 3) != .r_paren or tree.tokenTag(token + 4) != .semicolon) return false;
@@ -144,9 +144,12 @@ fn findMissingGap(
 ) !void {
     for (endings) |end| {
         const next = end + 1;
+        if (next >= tree.tokens.len) continue;
         if (starts[next] or tree.tokenTag(next) == .eof or tree.tokenTag(next) == .r_brace) continue;
         const begin = tree.tokenStart(end) + tree.tokenSlice(end).len;
-        const gap = tree.source[begin..tree.tokenStart(next)];
+        const next_start = tree.tokenStart(next);
+        if (begin > next_start or next_start > tree.source.len) continue;
+        const gap = tree.source[begin..next_start];
         if (!hasBlankLine(gap)) {
             try problems.append(
                 allocator,
@@ -154,4 +157,27 @@ fn findMissingGap(
             );
         }
     }
+}
+
+test "hasBlankLine detects blank lines across LF and CRLF" {
+    try std.testing.expect(hasBlankLine("\n\n"));
+    try std.testing.expect(hasBlankLine("\r\n   \t\r\n"));
+    try std.testing.expect(!hasBlankLine("\n"));
+    try std.testing.expect(!hasBlankLine("\n// comment\n"));
+}
+
+test "findMissingGap skips EOF-adjacent endings safely" {
+    const src = "const std = @import(\"std\");";
+    var tree = try Ast.parse(std.testing.allocator, src, .{});
+    defer tree.deinit(std.testing.allocator);
+
+    const starts = try std.testing.allocator.alloc(bool, tree.tokens.len);
+    defer std.testing.allocator.free(starts);
+    @memset(starts, false);
+
+    var problems: std.ArrayList(Problem) = .empty;
+    defer problems.deinit(std.testing.allocator);
+    const endings = [_]Ast.TokenIndex{@intCast(tree.tokens.len - 1)};
+    try findMissingGap("import_style", .warning, std.testing.allocator, tree, starts, &endings, &problems);
+    try std.testing.expectEqual(@as(usize, 0), problems.items.len);
 }
