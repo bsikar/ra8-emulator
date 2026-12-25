@@ -187,21 +187,26 @@ fn installTopology(next: *graph.Graph, top: *const Topology, board: *Board) void
 }
 
 fn installBusChannels(next: *graph.Graph, top: *const Topology, board: *Board) void {
+    const preserve = board.custom_part != null;
     const registries = [_]*@TypeOf(board.wire.controller.devices){
         &board.wire.controller.devices,
         &board.wire.touchline.devices,
     };
     for (registries, 0..) |registry, line| {
         for (&registry.devices, top.i2c[line]) |*slot, entry| {
-            slot.* = if (entry) |ref| next.nodes[ref.id].device.i2c else null;
+            assignBusSlot(slot, if (entry) |ref| next.nodes[ref.id].device.i2c else null, preserve);
         }
     }
     for (&board.spi.channels, top.spi) |*unit, entry| {
-        unit.device = if (entry) |ref| next.nodes[ref.id].device.spi else null;
+        assignBusSlot(&unit.device, if (entry) |ref| next.nodes[ref.id].device.spi else null, preserve);
     }
     for (&board.serial.channels, top.uart) |*unit, entry| {
-        unit.device = if (entry) |ref| next.nodes[ref.id].device.uart else null;
+        assignBusSlot(&unit.device, if (entry) |ref| next.nodes[ref.id].device.uart else null, preserve);
     }
+}
+
+fn assignBusSlot(slot: anytype, restored: @TypeOf(slot.*), preserve_when_absent: bool) void {
+    if (restored != null or !preserve_when_absent) slot.* = restored;
 }
 
 fn installGpioAndAsks(next: *graph.Graph, top: *const Topology, board: *Board) void {

@@ -60,12 +60,16 @@ pub const Topology = struct {
         for (board.spi.channels, 0..) |unit, index| {
             const part = unit.device orelse continue;
             const at = spiFittedEndpoint(plugs, index);
-            out.spi[index] = .{ .id = try g.add(board, .{ .spi = part }, at, 0), .at = at };
+            if (try addOrSkipCustom(board, g, .{ .spi = part }, at)) |id| {
+                out.spi[index] = .{ .id = id, .at = at };
+            }
         }
         for (board.serial.channels, 0..) |unit, index| {
             const part = unit.device orelse continue;
             const at: Endpoint = .{ .uart = .{ .channel = @intCast(index) } };
-            out.uart[index] = .{ .id = try g.add(board, .{ .uart = part }, at, 0), .at = at };
+            if (try addOrSkipCustom(board, g, .{ .uart = part }, at)) |id| {
+                out.uart[index] = .{ .id = id, .at = at };
+            }
         }
         for (board.pins.wired.slots[0..board.pins.wired.count], 0..) |slot, index| {
             if (slot.port >= c.endpoint.limits.ports) return error.UnsupportedAttachment;
@@ -78,8 +82,17 @@ pub const Topology = struct {
         for (registry.devices, 0..) |entry, index| {
             const part = entry orelse continue;
             const at: Endpoint = .{ .i2c = .{ .line = @fromBackingInt(@intCast(line)), .address = part.address } };
-            out.i2c[line][index] = .{ .id = try g.add(board, .{ .i2c = part }, at, 0), .at = at };
+            if (try addOrSkipCustom(board, g, .{ .i2c = part }, at)) |id| {
+                out.i2c[line][index] = .{ .id = id, .at = at };
+            }
         }
+    }
+
+    fn addOrSkipCustom(board: *Board, g: *graph.Graph, device: c.catalog.Device, at: Endpoint) !?u16 {
+        return g.add(board, device, at, 0) catch |err| {
+            if (err == error.UnsupportedAttachment and board.custom_part != null) return null;
+            return err;
+        };
     }
 
     fn spiFittedEndpoint(plugs: ?*const Plugs, index: usize) Endpoint {

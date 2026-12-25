@@ -326,6 +326,24 @@ test "openWithRegistry falls back to built-in MCU and refuses unknown names" {
     try std.testing.expect(!faultReport(opened.board()).hasAny());
 }
 
+test "openWithRegistry supports default history_frames > 0 stepping without UnsupportedAttachment" {
+    var reg = try BoardRegistry.fromSlice(&.{&SampleBoard.part_spec});
+    const elf_bytes = buildMinimalArmElf();
+    var opened = try openWithRegistry(
+        std.testing.allocator,
+        std.testing.io,
+        .{ .elf_bytes = &elf_bytes, .history_frames = 8 },
+        &reg,
+        "sample-ext",
+    );
+    defer opened.deinit();
+
+    _ = try opened.session().step(.cpu0);
+    _ = try opened.session().step(.cpu0);
+    try std.testing.expect(opened.board().wire.controller.devices.find(0x68) != null);
+    try std.testing.expect(opened.board().serial.channels[5].device != null);
+}
+
 const SampleBoard = struct {
     ticks: u32 = 0,
     i2c_writes: u32 = 0,
