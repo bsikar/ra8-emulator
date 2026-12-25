@@ -96,6 +96,8 @@ pub const MveKind = enum(u3) {
     vmladav,
     vqrshl,
     vldr_gather,
+    fp_pure,
+    fp_core,
 };
 
 pub const MovImm = struct {

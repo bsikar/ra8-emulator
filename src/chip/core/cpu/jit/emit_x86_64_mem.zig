@@ -278,7 +278,7 @@ pub fn emitMveOp(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32) x86.Error!void
         .vadd_i32 => try emitMveVaddI32(a, m, op_idx, op_pc),
         .vldrw_contig => try emitMveContig(a, m, false, op_idx, op_pc),
         .vstrw_contig => try emitMveContig(a, m, true, op_idx, op_pc),
-        .vmladav, .vqrshl, .vldr_gather => try emitMveCall(a, m, op_idx, op_pc),
+        .vmladav, .vqrshl, .vldr_gather, .fp_pure, .fp_core => try emitMveCall(a, m, op_idx, op_pc),
     }
 }
 
@@ -350,6 +350,7 @@ fn emitMveContig(a: *Buf, m: ir.MveOp, is_store: bool, op_idx: usize, op_pc: u32
 }
 
 fn emitMveCall(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32) x86.Error!void {
+    try a.movMImm32(.rbx, @intCast(off.exit_pc), op_pc);
     try a.movRR(true, .rdi, .rbx);
     try a.movRImm32(.rsi, m.raw_hw1);
     try a.movRImm32(.rdx, m.raw_hw2);

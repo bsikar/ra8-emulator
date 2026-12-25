@@ -64,6 +64,15 @@ pub fn emitAluImm(a: *Buf, m: ir.AluImm, op_idx: usize, op_pc: u32) x86.Error!vo
 pub fn emitAluReg(a: *Buf, m: ir.AluReg, op_idx: usize, op_pc: u32) x86.Error!void {
     try a.movRM(false, .rax, .rbx, @as(i32, m.rn) * 4);
     try a.movRM(false, .rcx, .rbx, @as(i32, m.rm) * 4);
+    if (m.shift_imm != 0) {
+        const ext: u3 = switch (m.shift_op) {
+            .lsl => 4,
+            .lsr => 5,
+            .asr => 7,
+            .ror => 1,
+        };
+        try a.shiftRImm8(false, ext, .rcx, m.shift_imm);
+    }
     var invert_carry = false;
     switch (m.op) {
         .add => try a.aluRR(false, 0x01, .rax, .rcx),
