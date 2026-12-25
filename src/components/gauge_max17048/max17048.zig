@@ -94,7 +94,10 @@ pub const Gauge = struct {
     /// The part as it comes up when plugged in: a default battery behind a
     /// seeded register file, not the zeroed file `.{}` leaves.
     pub fn powerOn() Gauge {
-        return init(.{}) catch unreachable;
+        comptime std.debug.assert((Battery{}).soc_pct <= cell.full);
+        var gauge = Gauge{};
+        gauge.seed();
+        return gauge;
     }
 
     pub fn quiet(self: *const Gauge) bool {

@@ -23,17 +23,22 @@ pub fn parse(argv: []const []const u8) !plan.Request {
             continue;
         }
         if (at + 1 >= argv.len) return error.BadArguments;
-        const value = argv[at + 1];
-        if (std.mem.eql(u8, flag, "--project-zig") and request.project_zig == null) {
-            request.project_zig = value;
-        } else if (std.mem.eql(u8, flag, "--backend-zig") and request.backend_zig == null) {
-            request.backend_zig = value;
-        } else if (std.mem.eql(u8, flag, "--cache-root") and request.cache_root == null) {
-            request.cache_root = value;
-        } else return error.BadArguments;
+        try applyPlanOption(&request, flag, argv[at + 1]);
         at += 1;
     }
     return request;
+}
+
+fn applyPlanOption(request: *plan.Request, flag: []const u8, value: []const u8) !void {
+    if (std.mem.eql(u8, flag, "--project-zig") and request.project_zig == null) {
+        request.project_zig = value;
+    } else if (std.mem.eql(u8, flag, "--backend-zig") and request.backend_zig == null) {
+        request.backend_zig = value;
+    } else if (std.mem.eql(u8, flag, "--cache-root") and request.cache_root == null) {
+        request.cache_root = value;
+    } else {
+        return error.BadArguments;
+    }
 }
 
 fn parseProfiles(argv: []const []const u8) !?[]const u8 {

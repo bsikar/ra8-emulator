@@ -90,31 +90,28 @@ pub const Bridge = struct {
     fn pollOne(self: *Bridge, run: *tape.Tape, queue: *Queue, index: usize) void {
         const flow = &self.flows[index];
         if (!flow.used) return;
-        if (flow.pending_len != 0) {
-            const sent = flow.sock.send(flow.pending[0..flow.pending_len]) catch |err| switch (err) {
-                error.WouldBlock => return,
-                else => {
-                    if (err == error.ReplayDiverged) run.miss("guest sent a datagram the recording does not have", .{});
-                    flow.close();
-                    return;
-                },
-            };
-            if (sent != flow.pending_len) {
-                flow.close();
-                return;
-            }
-            flow.pending_len = 0;
-            self.touch(flow);
-            return;
-        }
+        if (flow.pending_len != 0) return self.flushPending(run, flow);
         if (queue.len >= 2) return;
+        self.pollRecv(queue, flow);
+    }
+
+    fn flushPending(self: *Bridge, run: *tape.Tape, flow: *Flow) void {
+        const sent = flow.sock.send(flow.pending[0..flow.pending_len]) catch |err| {
+            if (err == error.WouldBlock) return;
+            if (err == error.ReplayDiverged) run.miss("guest sent a datagram the recording does not have", .{});
+            flow.close();
+            return;
+        };
+        if (sent != flow.pending_len) return flow.close();
+        flow.pending_len = 0;
+        self.touch(flow);
+    }
+
+    fn pollRecv(self: *Bridge, queue: *Queue, flow: *Flow) void {
         var payload: [eth.udp_payload_max + 1]u8 = undefined;
-        const got = flow.sock.recv(&payload, .whole_datagram) catch |err| switch (err) {
-            error.WouldBlock => return,
-            else => {
-                flow.close();
-                return;
-            },
+        const got = flow.sock.recv(&payload, .whole_datagram) catch |err| {
+            if (err != error.WouldBlock) flow.close();
+            return;
         };
         if (got > eth.udp_payload_max) return;
         var ethernet: [frame.max_payload]u8 = undefined;

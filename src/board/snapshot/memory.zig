@@ -34,7 +34,7 @@ pub fn save(store: *const Store, writer: anytype) !void {
 
 pub fn saveAs(store: *const Store, kind: file.Kind, writer: anytype) !void {
     var live: LiveCounts = @splat(0);
-    try file.writeSectionHeader(writer, kind, payloadLen(store, &live));
+    try file.writeSectionHeader(writer, kind, try payloadLen(store, &live));
     try writer.writeInt(u32, regionCount(store), .little);
     const fixed_count = @min(store.map_desc.regions.len, machine_memory.max_regions);
     for (store.map_desc.regions[0..fixed_count], 0..) |entry, index| {
@@ -87,6 +87,7 @@ pub fn load(store: *Store, payload: []const u8) Error!void {
 pub const Prepared = struct {
     payload: []const u8,
     extra: @TypeOf(@as(Store, .{}).extra) = .{},
+    fabric_state: ?external.State = null,
 
     pub fn deinit(self: *Prepared) void {
         self.extra.deinit();
@@ -95,30 +96,32 @@ pub const Prepared = struct {
     /// All parsing and window allocation completed before this point.
     pub fn commit(self: *Prepared, store: *Store) void {
         store.barrier(.snapshot_load);
-        for (store.pages, store.owned) |held, mine| if (mine) {
-            if (held) |bytes| @memset(bytes, 0);
-        };
-        if (store.owns_port) {
-            const sdram = store.port.?.sdram;
-            if (store.sdram_demand_zero and sdram.len <= 128 * 1024 * 1024) {
-                var it = store.sdram_resident.iterator(.{});
-                while (it.next()) |p| {
-                    const offset = p * page;
-                    if (offset >= sdram.len) break;
-                    @memset(sdram[offset..@min(offset + page, sdram.len)], 0);
-                }
-                store.sdram_resident = .empty;
-            } else {
-                @memset(sdram, 0);
-            }
+        for (store.pages, store.owned) |held, mine| {
+            if (mine) if (held) |bytes| @memset(bytes, 0);
         }
+        if (store.owns_port) clearSdram(store);
         store.extra.deinit();
         store.extra = self.extra;
         self.extra = .{};
-        apply(store, self.payload);
+        apply(store, self.payload, self.fabric_state);
         store.notifyCodeRanges();
     }
 };
+
+fn clearSdram(store: *Store) void {
+    const sdram = store.port.?.sdram;
+    if (!store.sdram_demand_zero or sdram.len > 128 * 1024 * 1024) {
+        @memset(sdram, 0);
+        return;
+    }
+    var it = store.sdram_resident.iterator(.{});
+    while (it.next()) |p| {
+        const offset = p * page;
+        if (offset >= sdram.len) break;
+        @memset(sdram[offset..@min(offset + page, sdram.len)], 0);
+    }
+    store.sdram_resident = .empty;
+}
 
 /// Keep page bytes borrowed from the file; only new window allocations are
 /// owned by the preparation. Fixed backing is never changed during parsing.
@@ -141,28 +144,44 @@ pub fn prepare(store: *const Store, payload: []const u8) Error!Prepared {
             at += @min(page, len - offset);
         }
     }
+    var cursor: fields.Cursor = .{ .bytes = payload, .at = at };
+    staged.fabric_state = try fields.read(?external.State, &cursor);
     return staged;
 }
 
-fn apply(store: *Store, payload: []const u8) void {
+fn apply(store: *Store, payload: []const u8, fabric_state: ?external.State) void {
     var at: usize = 0;
-    const count = int(payload, &at) catch unreachable;
+    const count = readValidatedInt(payload, &at);
     for (0..count) |_| {
-        const base = int(payload, &at) catch unreachable;
-        const len = int(payload, &at) catch unreachable;
-        const bytes = backing(store, base, len) catch unreachable;
-        const pages = int(payload, &at) catch unreachable;
-        for (0..pages) |_| {
-            const offset = int(payload, &at) catch unreachable;
-            const size = @min(page, len - offset);
-            @memcpy(bytes[offset..][0..size], payload[at..][0..size]);
-            if (base == store.sdramBase()) store.noteSdramResident(offset, size);
-            at += size;
-        }
+        applyRegion(store, payload, &at);
     }
-    var cursor: fields.Cursor = .{ .bytes = payload, .at = at };
-    const state = fields.read(?external.State, &cursor) catch unreachable;
-    if (state) |saved| external_backing.fabricOf(store).?.restore(saved);
+    if (fabric_state) |saved| external_backing.fabricOf(store).?.restore(saved);
+}
+
+fn applyRegion(store: *Store, payload: []const u8, at: *usize) void {
+    const base = readValidatedInt(payload, at);
+    const len = readValidatedInt(payload, at);
+    const bytes = existingBacking(store, base, len);
+    const pages = readValidatedInt(payload, at);
+    const is_sdram = base == store.sdramBase();
+    for (0..pages) |_| {
+        const offset = readValidatedInt(payload, at);
+        const size = @min(page, len - offset);
+        @memcpy(bytes[offset..][0..size], payload[at.*..][0..size]);
+        if (is_sdram) store.noteSdramResident(offset, size);
+        at.* += size;
+    }
+}
+
+fn readValidatedInt(payload: []const u8, at: *usize) u32 {
+    std.debug.assert(payload.len - at.* >= 4);
+    defer at.* += 4;
+    return std.mem.readInt(u32, payload[at.*..][0..4], .little);
+}
+
+fn existingBacking(store: *Store, base: u32, len: u32) []u8 {
+    if (fixedBacking(store, base)) |bytes| return bytes;
+    return store.extra.locateMut(base, len).?.bytes;
 }
 
 pub fn validate(store: *const Store, payload: []const u8) Error!void {
@@ -170,48 +189,37 @@ pub fn validate(store: *const Store, payload: []const u8) Error!void {
     const count = try int(payload, &at);
     if (count > store.pages.len + store.extra.windows.len + 1) return Error.BadValue;
     var bases: [machine_memory.max_regions + 33]u32 = undefined;
-    var fixed_seen: [machine_memory.max_regions]bool = @splat(false);
-    var sdram_seen = false;
+    var seen: SeenRegions = .{};
     for (0..count) |index| {
-        try validateOne(store, payload, &at, bases[0..index], &bases[index], &fixed_seen, &sdram_seen);
+        try validateOne(store, payload, &at, bases[0 .. index + 1], &seen);
     }
-    for (store.owned, fixed_seen) |mine, seen| if (mine and !seen) return Error.Unbacked;
-    if (store.owns_port and !sdram_seen) return Error.Unbacked;
+    for (store.owned, seen.fixed) |mine, ok| if (mine and !ok) return Error.Unbacked;
+    if (store.owns_port and !seen.sdram) return Error.Unbacked;
     try validateTail(store, payload, at);
 }
 
-fn validateOne(
-    store: *const Store,
-    payload: []const u8,
-    at: *usize,
-    seen_bases: []const u32,
-    out_base: *u32,
-    fixed_seen: *[machine_memory.max_regions]bool,
-    sdram_seen: *bool,
-) Error!void {
+const SeenRegions = struct { fixed: [machine_memory.max_regions]bool = @splat(false), sdram: bool = false };
+
+fn validateOne(store: *const Store, payload: []const u8, at: *usize, bases: []u32, seen: *SeenRegions) Error!void {
     const base = try int(payload, at);
     const len = try int(payload, at);
     if (len == 0 or @as(u64, base) + len > 0x1_0000_0000) return Error.BadValue;
-    for (seen_bases) |previous| if (previous == base) return Error.BadValue;
-    out_base.* = base;
-    try checkRegionSlot(store, base, len, fixed_seen, sdram_seen);
+    for (bases[0 .. bases.len - 1]) |previous| {
+        if (previous == base) return Error.BadValue;
+    }
+    bases[bases.len - 1] = base;
+    try checkRegionSlot(store, base, len, seen);
     try validatePages(payload, at, len);
 }
 
-fn checkRegionSlot(
-    store: *const Store,
-    base: u32,
-    len: u32,
-    fixed_seen: *[machine_memory.max_regions]bool,
-    sdram_seen: *bool,
-) Error!void {
+fn checkRegionSlot(store: *const Store, base: u32, len: u32, seen: *SeenRegions) Error!void {
     if (fixedBacking(store, base)) |bytes| {
         if (bytes.len != len) return Error.SizeMismatch;
         const slot = store.map_desc.indexOf(base).?;
         const port_sdram = base == store.sdramBase() and store.owns_port;
         if (!store.owned[slot] and !port_sdram) return Error.Unbacked;
-        fixed_seen[slot] = true;
-        if (base == store.sdramBase()) sdram_seen.* = true;
+        seen.fixed[slot] = true;
+        if (base == store.sdramBase()) seen.sdram = true;
         return;
     }
     if (store.map_desc.overlapsFixed(base, len)) return Error.Unbacked;
@@ -246,10 +254,14 @@ fn fixedBacking(store: *const Store, base: u32) ?[]u8 {
     return store.pages[index];
 }
 
-fn saveRegion(base: u32, bytes: []const u8, live: u32, writer: anytype) !void {
+fn writeRegionHeader(writer: anytype, base: u32, len: usize, live: u32) !void {
     try writer.writeInt(u32, base, .little);
-    try writer.writeInt(u32, @intCast(bytes.len), .little);
+    try writer.writeInt(u32, @intCast(len), .little);
     try writer.writeInt(u32, live, .little);
+}
+
+fn saveRegion(base: u32, bytes: []const u8, live: u32, writer: anytype) !void {
+    try writeRegionHeader(writer, base, bytes.len, live);
     var left: u32 = live;
     var offset: usize = 0;
     while (left > 0 and offset < bytes.len) : (offset += page) {
@@ -280,7 +292,7 @@ fn backing(store: *Store, base: u32, len: u32) Error![]u8 {
 
 const LiveCounts = [machine_memory.max_regions + 1 + @as(Store, .{}).extra.windows.len]u32;
 
-fn payloadLen(store: *const Store, live: *LiveCounts) u64 {
+fn payloadLen(store: *const Store, live: *LiveCounts) std.Io.Writer.Error!u64 {
     var len: u64 = 4;
     const fixed_count = @min(store.map_desc.regions.len, machine_memory.max_regions);
     for (0..fixed_count) |index| {
@@ -290,19 +302,19 @@ fn payloadLen(store: *const Store, live: *LiveCounts) u64 {
     for (store.extra.windows, 0..) |held, index| {
         if (held) |window| len += regionLen(window.bytes, &live[machine_memory.max_regions + 1 + index]);
     }
-    len += stateLen(store);
+    len += try stateLen(store);
     return len;
+}
+
+fn sdramTrackedSet(store: *const Store, bytes_len: usize) ?*const @TypeOf(store.sdram_resident) {
+    if (store.sdram_demand_zero and bytes_len <= 128 * 1024 * 1024) return store.sdramResident();
+    const tracker = store.touches();
+    return if (tracker.valid) &tracker.sdram else null;
 }
 
 fn sdramRegionLen(store: *const Store, live: *u32) u64 {
     const bytes = store.region(store.sdramBase()).?;
-    const tracker = store.touches();
-    const set = if (store.sdram_demand_zero and bytes.len <= 128 * 1024 * 1024)
-        store.sdramResident()
-    else if (tracker.valid)
-        &tracker.sdram
-    else
-        return regionLen(bytes, live);
+    const set = sdramTrackedSet(store, bytes.len) orelse return regionLen(bytes, live);
     var len: u64 = 12;
     live.* = 0;
     var it = set.iterator(.{});
@@ -321,16 +333,8 @@ fn sdramRegionLen(store: *const Store, live: *u32) u64 {
 fn saveSdramRegion(store: *const Store, live: u32, writer: anytype) !void {
     const sdram_base = store.sdramBase();
     const bytes = store.region(sdram_base).?;
-    const tracker = store.touches();
-    const set = if (store.sdram_demand_zero and bytes.len <= 128 * 1024 * 1024)
-        store.sdramResident()
-    else if (tracker.valid)
-        &tracker.sdram
-    else
-        return saveRegion(sdram_base, bytes, live, writer);
-    try writer.writeInt(u32, sdram_base, .little);
-    try writer.writeInt(u32, @intCast(bytes.len), .little);
-    try writer.writeInt(u32, live, .little);
+    const set = sdramTrackedSet(store, bytes.len) orelse return saveRegion(sdram_base, bytes, live, writer);
+    try writeRegionHeader(writer, sdram_base, bytes.len, live);
     if (live == 0) return;
     var left: u32 = live;
     var it = set.iterator(.{});
@@ -346,10 +350,10 @@ fn saveSdramRegion(store: *const Store, live: u32, writer: anytype) !void {
     }
 }
 
-fn stateLen(store: *const Store) u64 {
+fn stateLen(store: *const Store) std.Io.Writer.Error!u64 {
     var counter: std.Io.Writer.Discarding = .init(&.{});
     const state: ?external.State = if (external_backing.fabricOf(store)) |fabric| fabric.state() else null;
-    fields.write(&counter.writer, state) catch unreachable;
+    try fields.write(&counter.writer, state);
     return counter.fullCount();
 }
 
@@ -391,9 +395,7 @@ fn zero(bytes: []const u8) bool {
 
 fn int(payload: []const u8, at: *usize) Error!u32 {
     if (payload.len - at.* < 4) return Error.Truncated;
-    const value = std.mem.readInt(u32, payload[at.*..][0..4], .little);
-    at.* += 4;
-    return value;
+    return readValidatedInt(payload, at);
 }
 
 test "zero page detection covers unaligned input, tails and every nonzero position" {

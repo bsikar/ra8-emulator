@@ -270,42 +270,42 @@ pub fn sections(board: *Board, out: Writer) !void {
 /// and on a two-core part the other side is still spinning for it.
 fn locks(unit: *const sync.Sync, out: Writer) !void {
     for (&unit.semaphores, 0..) |*one, index| {
-        if (one.quiet()) continue;
-        try out.print(
-            "IPCSEM{d}: {d} taken, {d} contended, {d} released, {s}\n",
-            .{
-                index,
-                one.takes,
-                one.contentions,
-                one.releases,
-                if (one.locked) "STILL HELD" else "free",
-            },
-        );
-        if (one.stray_releases != 0) {
-            try out.print(
-                "IPCSEM{d}: {d} release(s) of a lock nobody held\n",
-                .{ index, one.stray_releases },
-            );
-        }
-        if (one.unnamed_reads != 0) {
-            try out.print(
-                "IPCSEM{d}: {d} read(s) too narrow to carry LOCK, so they took nothing\n",
-                .{ index, one.unnamed_reads },
-            );
-        }
+        if (!one.quiet()) try printSemaphore(one, index, out);
     }
     for (&unit.doorbells, 0..) |*one, index| {
-        if (one.quiet()) continue;
+        if (!one.quiet()) try printDoorbell(one, index, out);
+    }
+}
+
+fn printSemaphore(one: anytype, index: usize, out: Writer) !void {
+    try out.print(
+        "IPCSEM{d}: {d} taken, {d} contended, {d} released, {s}\n",
+        .{
+            index,
+            one.takes,
+            one.contentions,
+            one.releases,
+            if (one.locked) "STILL HELD" else "free",
+        },
+    );
+    if (one.stray_releases != 0) {
+        try out.print("IPCSEM{d}: {d} release(s) of a lock nobody held\n", .{ index, one.stray_releases });
+    }
+    if (one.unnamed_reads != 0) {
         try out.print(
-            "IPC{d} NMI: {d} sent, {d} acknowledged, {s}\n",
-            .{ index, one.sends, one.acks, if (one.pending) "PENDING" else "idle" },
+            "IPCSEM{d}: {d} read(s) too narrow to carry LOCK, so they took nothing\n",
+            .{ index, one.unnamed_reads },
         );
-        if (one.coalesced != 0) {
-            try out.print(
-                "IPC{d} NMI: {d} send(s) onto a request already standing\n",
-                .{ index, one.coalesced },
-            );
-        }
+    }
+}
+
+fn printDoorbell(one: anytype, index: usize, out: Writer) !void {
+    try out.print(
+        "IPC{d} NMI: {d} sent, {d} acknowledged, {s}\n",
+        .{ index, one.sends, one.acks, if (one.pending) "PENDING" else "idle" },
+    );
+    if (one.coalesced != 0) {
+        try out.print("IPC{d} NMI: {d} send(s) onto a request already standing\n", .{ index, one.coalesced });
     }
 }
 

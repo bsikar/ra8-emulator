@@ -99,13 +99,7 @@ fn serve(allocator: std.mem.Allocator, io: std.Io, stream: std.Io.net.Stream, ad
     while (!adapter.closed) {
         const available = try ready.wait(io, stream.socket.handle, if (adapter.pending != null) 0 else 20);
         if (available.any()) {
-            var buffers = [_][]u8{&bytes};
-            const got = try stream.readWithControl(io, &buffers, &.{});
-            if (got.data_len == 0) return;
-            for (bytes[0..got.data_len]) |byte| {
-                if (try decoder.push(byte)) |message| try adapter.request(message, &reply.writer);
-                if (adapter.closed) break;
-            }
+            if (!try readIntoAdapter(io, stream, &bytes, &decoder, adapter, &reply.writer)) return;
         }
         if (!adapter.closed) try adapter.pump(&reply.writer);
         if (reply.written().len != 0) {
@@ -113,4 +107,22 @@ fn serve(allocator: std.mem.Allocator, io: std.Io, stream: std.Io.net.Stream, ad
             reply.clearRetainingCapacity();
         }
     }
+}
+
+fn readIntoAdapter(
+    io: std.Io,
+    stream: std.Io.net.Stream,
+    bytes: []u8,
+    decoder: *dap.framing.Decoder,
+    adapter: *dap.adapter.Adapter,
+    out: *std.Io.Writer,
+) !bool {
+    var buffers = [_][]u8{bytes};
+    const got = try stream.readWithControl(io, &buffers, &.{});
+    if (got.data_len == 0) return false;
+    for (bytes[0..got.data_len]) |byte| {
+        if (try decoder.push(byte)) |message| try adapter.request(message, out);
+        if (adapter.closed) break;
+    }
+    return true;
 }

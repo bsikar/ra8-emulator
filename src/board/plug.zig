@@ -63,39 +63,50 @@ pub const Asks = struct {
 pub fn all(board: *Board) !void {
     const arena = board.asks.arena orelse return;
     for (board.asks.asked[0..board.asks.count]) |wanted| {
-        if (wanted.name.len == 0) {
-            fitted(board, arena, wanted) catch |err| {
-                std.debug.print("--fault on a fitted part: not applied ({s})\n", .{@errorName(err)});
-                return err;
-            };
-            continue;
-        }
-        if (board.asks.owned_count == board.asks.owned.len) return Error.TooManyOwnedParts;
-        const made = if (std.mem.eql(u8, wanted.name, parts.c6_name)) blk: {
-            if (wanted.at != .uart or wanted.at.uart.channel != 2) return catalog.Error.WrongEndpoint;
-            break :blk catalog.Instance{
-                .model = parts.all.find(parts.c6_name).?,
-                .device = try parts.all.bind(parts.c6_name, &board.c6, wanted.at),
-                .state = &board.c6,
-            };
-        } else try parts.all.make(arena, wanted.name, wanted.at);
-        const device = faulted(board, arena, made.device, wanted) catch |err| {
-            std.debug.print("--fault {s}: not applied ({s})\n", .{ wanted.name, @errorName(err) });
+        try applyAsk(board, arena, wanted);
+    }
+}
+
+fn applyAsk(board: *Board, arena: std.mem.Allocator, wanted: request.Request) !void {
+    if (wanted.name.len == 0) {
+        fitted(board, arena, wanted) catch |err| {
+            std.debug.print("--fault on a fitted part: not applied ({s})\n", .{@errorName(err)});
             return err;
         };
-        one(board, device, wanted.at) catch |err| {
-            std.debug.print("--attach {s}: nothing put on the line ({s})\n", .{ wanted.name, @errorName(err) });
-            return err;
-        };
-        if (made.state != @as(*anyopaque, &board.c6)) {
-            board.asks.owned[board.asks.owned_count] = .{ .instance = made, .at = wanted.at };
-            board.asks.owned_count += 1;
-        }
-        if (std.mem.eql(u8, wanted.name, parts.panel_name)) {
-            const panel: *eink.Panel = @ptrCast(@alignCast(made.state));
-            if (wanted.geometry) |geometry| panel.planes.resize(geometry);
-            board.asks.attached_eink = panel;
-        }
+        return;
+    }
+    if (board.asks.owned_count == board.asks.owned.len) return Error.TooManyOwnedParts;
+    const made = try makeInstance(board, arena, wanted);
+    const device = faulted(board, arena, made.device, wanted) catch |err| {
+        std.debug.print("--fault {s}: not applied ({s})\n", .{ wanted.name, @errorName(err) });
+        return err;
+    };
+    one(board, device, wanted.at) catch |err| {
+        std.debug.print("--attach {s}: nothing put on the line ({s})\n", .{ wanted.name, @errorName(err) });
+        return err;
+    };
+    recordAttached(board, made, wanted);
+}
+
+fn makeInstance(board: *Board, arena: std.mem.Allocator, wanted: request.Request) !catalog.Instance {
+    if (!std.mem.eql(u8, wanted.name, parts.c6_name)) return parts.all.make(arena, wanted.name, wanted.at);
+    if (wanted.at != .uart or wanted.at.uart.channel != 2) return catalog.Error.WrongEndpoint;
+    return .{
+        .model = parts.all.find(parts.c6_name).?,
+        .device = try parts.all.bind(parts.c6_name, &board.c6, wanted.at),
+        .state = &board.c6,
+    };
+}
+
+fn recordAttached(board: *Board, made: catalog.Instance, wanted: request.Request) void {
+    if (made.state != @as(*anyopaque, &board.c6)) {
+        board.asks.owned[board.asks.owned_count] = .{ .instance = made, .at = wanted.at };
+        board.asks.owned_count += 1;
+    }
+    if (std.mem.eql(u8, wanted.name, parts.panel_name)) {
+        const panel: *eink.Panel = @ptrCast(@alignCast(made.state));
+        if (wanted.geometry) |geometry| panel.planes.resize(geometry);
+        board.asks.attached_eink = panel;
     }
 }
 

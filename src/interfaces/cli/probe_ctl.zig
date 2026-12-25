@@ -10,20 +10,7 @@ pub fn parse(argv: []const []const u8) !Request {
         !std.mem.eql(u8, argv[1], "ctl") or
         !std.mem.eql(u8, argv[2], "probe")) return error.BadArguments;
     const port = try std.fmt.parseInt(u16, argv[4], 10);
-    const action = if (std.mem.eql(u8, argv[5], "capabilities"))
-        Action.capabilities
-    else if (std.mem.eql(u8, argv[5], "registers"))
-        Action.registers
-    else if (std.mem.eql(u8, argv[5], "read"))
-        Action.read
-    else if (std.mem.eql(u8, argv[5], "halt"))
-        Action.halt
-    else if (std.mem.eql(u8, argv[5], "resume"))
-        Action.cont
-    else if (std.mem.eql(u8, argv[5], "step"))
-        Action.step
-    else
-        return error.UnknownAction;
+    const action = try parseAction(argv[5]);
     var request = Request{ .host = argv[3], .port = port, .action = action };
     if (action == .read) {
         if (argv.len != 8) return error.BadArguments;
@@ -33,6 +20,18 @@ pub fn parse(argv: []const []const u8) !Request {
     } else if (argv.len != 6) return error.BadArguments;
     if (port == 0) return error.BadPort;
     return request;
+}
+
+fn parseAction(word: []const u8) !Action {
+    const WireAction = enum { capabilities, registers, read, halt, @"resume", step };
+    return switch (std.meta.stringToEnum(WireAction, word) orelse return error.UnknownAction) {
+        .capabilities => .capabilities,
+        .registers => .registers,
+        .read => .read,
+        .halt => .halt,
+        .@"resume" => .cont,
+        .step => .step,
+    };
 }
 
 pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !u8 {

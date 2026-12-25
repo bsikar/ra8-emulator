@@ -15,67 +15,7 @@ const Writer = @import("../report.zig").Writer;
 pub fn sections(board: *Board, out: Writer) !void {
     if (board.serial.quiet()) return;
     for (&board.serial.channels, 0..) |*channel, index| {
-        if (channel.quiet()) continue;
-        try out.print(
-            "SCI{d}: TX {d} bytes, RX {d} bytes, {d} dropped on a full queue",
-            .{ index, channel.transmitted, channel.received, channel.rx.dropped },
-        );
-        if (channel.unsent != 0) {
-            try out.print(", {d} WRITE(S) WITH TE CLEAR NEVER SENT", .{channel.unsent});
-        }
-        try out.print("\n", .{});
-        if (channel.status_stores != 0) {
-            try out.print(
-                "SCI{d}: REFUSED {d} store(s) to CSR/FRSR/FTSR, the controller owns those words\n",
-                .{ index, channel.status_stores },
-            );
-        }
-        if (channel.errors.overruns != 0) {
-            try out.print(
-                "SCI{d}: {d} OVERRUN(S), CSR.ORER {s}\n",
-                .{
-                    index,
-                    channel.errors.overruns,
-                    if (channel.errors.overrun) "still standing" else "cleared by the driver",
-                },
-            );
-        }
-        if (channel.unnamed_reads != 0) {
-            try out.print(
-                "SCI{d}: REFUSED {d} load(s) of RDR above RDAT, the byte stayed queued\n",
-                .{ index, channel.unnamed_reads },
-            );
-        }
-        if (channel.lin.breaks != 0) {
-            try out.print(
-                "SCI{d} LIN: {d} break field(s) put on the wire, {d} timer period(s) long\n",
-                .{ index, channel.lin.breaks, channel.lin.length() },
-            );
-        }
-        if (channel.lin.unenabled != 0) {
-            try out.print(
-                "SCI{d} LIN: REFUSED {d} TCST pulse(s) with XCR0.BFE clear, no break was generated\n",
-                .{ index, channel.lin.unenabled },
-            );
-        }
-        if (channel.lin.status_stores != 0) {
-            try out.print(
-                "SCI{d} LIN: REFUSED {d} store(s) to XSR0/XSR1, the block owns those words\n",
-                .{ index, channel.lin.status_stores },
-            );
-        }
-        if (channel.unnamed_stores != 0) {
-            try out.print(
-                "SCI{d}: REFUSED {d} store(s) to TDR above TDAT, no character was sent\n",
-                .{ index, channel.unnamed_stores },
-            );
-        }
-        if (channel.idle_frames != 0) {
-            try out.print(
-                "SCI{d}: {d} Simple-SPI frame(s) clocked in off an idle line, 0xFF each\n",
-                .{ index, channel.idle_frames },
-            );
-        }
+        if (!channel.quiet()) try sciChannel(channel, index, out);
     }
     if (board.serial.line.lines != 0) {
         try out.print(
@@ -85,64 +25,138 @@ pub fn sections(board: *Board, out: Writer) !void {
     }
 }
 
+fn sciChannel(channel: anytype, index: usize, out: Writer) !void {
+    try out.print(
+        "SCI{d}: TX {d} bytes, RX {d} bytes, {d} dropped on a full queue",
+        .{ index, channel.transmitted, channel.received, channel.rx.dropped },
+    );
+    if (channel.unsent != 0) {
+        try out.print(", {d} WRITE(S) WITH TE CLEAR NEVER SENT", .{channel.unsent});
+    }
+    try out.print("\n", .{});
+    if (channel.status_stores != 0) {
+        try out.print(
+            "SCI{d}: REFUSED {d} store(s) to CSR/FRSR/FTSR, the controller owns those words\n",
+            .{ index, channel.status_stores },
+        );
+    }
+    if (channel.errors.overruns != 0) {
+        try out.print(
+            "SCI{d}: {d} OVERRUN(S), CSR.ORER {s}\n",
+            .{
+                index,
+                channel.errors.overruns,
+                if (channel.errors.overrun) "still standing" else "cleared by the driver",
+            },
+        );
+    }
+    if (channel.unnamed_reads != 0) {
+        try out.print(
+            "SCI{d}: REFUSED {d} load(s) of RDR above RDAT, the byte stayed queued\n",
+            .{ index, channel.unnamed_reads },
+        );
+    }
+    try sciLinAndTail(channel, index, out);
+}
+
+fn sciLinAndTail(channel: anytype, index: usize, out: Writer) !void {
+    if (channel.lin.breaks != 0) {
+        try out.print(
+            "SCI{d} LIN: {d} break field(s) put on the wire, {d} timer period(s) long\n",
+            .{ index, channel.lin.breaks, channel.lin.length() },
+        );
+    }
+    if (channel.lin.unenabled != 0) {
+        try out.print(
+            "SCI{d} LIN: REFUSED {d} TCST pulse(s) with XCR0.BFE clear, no break was generated\n",
+            .{ index, channel.lin.unenabled },
+        );
+    }
+    if (channel.lin.status_stores != 0) {
+        try out.print(
+            "SCI{d} LIN: REFUSED {d} store(s) to XSR0/XSR1, the block owns those words\n",
+            .{ index, channel.lin.status_stores },
+        );
+    }
+    if (channel.unnamed_stores != 0) {
+        try out.print(
+            "SCI{d}: REFUSED {d} store(s) to TDR above TDAT, no character was sent\n",
+            .{ index, channel.unnamed_stores },
+        );
+    }
+    if (channel.idle_frames != 0) {
+        try out.print(
+            "SCI{d}: {d} Simple-SPI frame(s) clocked in off an idle line, 0xFF each\n",
+            .{ index, channel.idle_frames },
+        );
+    }
+}
+
 /// One line per SPI channel the firmware touched. A store made with SPE
 /// clear never reaches a wire on silicon, and a read of an empty receive
 /// holding register is a frame dev would have served twice.
 pub fn spi(board: *Board, out: Writer) !void {
     for (&board.spi.channels, 0..) |*unit, index| {
-        if (unit.quiet()) continue;
+        if (!unit.quiet()) try spiChannel(unit, index, out);
+    }
+}
+
+fn spiChannel(unit: anytype, index: usize, out: Writer) !void {
+    try out.print(
+        "SPI{d}: SPE={d}, {d} frame(s) clocked, last 0x{X:0>2}, loopback={s}\n",
+        .{
+            index,
+            @intFromBool(unit.enabled()),
+            unit.frames,
+            unit.last,
+            if (unit.loopback()) "on" else "off",
+        },
+    );
+    if (unit.width != 0 and unit.width != 8) {
         try out.print(
-            "SPI{d}: SPE={d}, {d} frame(s) clocked, last 0x{X:0>2}, loopback={s}\n",
-            .{
-                index,
-                @intFromBool(unit.enabled()),
-                unit.frames,
-                unit.last,
-                if (unit.loopback()) "on" else "off",
-            },
+            "SPI{d}: frame {d} bit(s), {s}-first\n",
+            .{ index, unit.width, if (unit.frameOf().lsb_first) "LSB" else "MSB" },
         );
-        if (unit.width != 0 and unit.width != 8) {
-            try out.print(
-                "SPI{d}: frame {d} bit(s), {s}-first\n",
-                .{ index, unit.width, if (unit.frameOf().lsb_first) "LSB" else "MSB" },
-            );
-        }
-        if (unit.unnamed != 0) {
-            try out.print(
-                "SPI{d}: {d} frame(s) with an SPCMD0.SPB encoding no header names, clocked at the 8-bit default\n",
-                .{ index, unit.unnamed },
-            );
-        }
-        if (unit.refused != 0) {
-            try out.print(
-                "SPI{d}: REFUSED {d} SPDR store(s) with SPE clear, the channel was never started\n",
-                .{ index, unit.refused },
-            );
-        }
-        if (unit.starved != 0) {
-            try out.print(
-                "SPI{d}: {d} SPDR read(s) with the receive register empty, no frame had arrived\n",
-                .{ index, unit.starved },
-            );
-        }
-        if (unit.narrow_writes != 0) {
-            try out.print(
-                "SPI{d}: REFUSED {d} SPDR store(s) too narrow for the frame, no part frame was clocked\n",
-                .{ index, unit.narrow_writes },
-            );
-        }
-        if (unit.locked.ignored != 0) {
-            try out.print(
-                "SPI{d}: IGNORED {d} SPCR2 store(s) made with SPE set, the channel was already running\n",
-                .{ index, unit.locked.ignored },
-            );
-        }
-        if (unit.narrow_reads != 0) {
-            try out.print(
-                "SPI{d}: REFUSED {d} SPDR read(s) too narrow for the frame, the receive register kept it\n",
-                .{ index, unit.narrow_reads },
-            );
-        }
+    }
+    try spiFaults(unit, index, out);
+}
+
+fn spiFaults(unit: anytype, index: usize, out: Writer) !void {
+    if (unit.unnamed != 0) {
+        try out.print(
+            "SPI{d}: {d} frame(s) with an SPCMD0.SPB encoding no header names, clocked at the 8-bit default\n",
+            .{ index, unit.unnamed },
+        );
+    }
+    if (unit.refused != 0) {
+        try out.print(
+            "SPI{d}: REFUSED {d} SPDR store(s) with SPE clear, the channel was never started\n",
+            .{ index, unit.refused },
+        );
+    }
+    if (unit.starved != 0) {
+        try out.print(
+            "SPI{d}: {d} SPDR read(s) with the receive register empty, no frame had arrived\n",
+            .{ index, unit.starved },
+        );
+    }
+    if (unit.narrow_writes != 0) {
+        try out.print(
+            "SPI{d}: REFUSED {d} SPDR store(s) too narrow for the frame, no part frame was clocked\n",
+            .{ index, unit.narrow_writes },
+        );
+    }
+    if (unit.locked.ignored != 0) {
+        try out.print(
+            "SPI{d}: IGNORED {d} SPCR2 store(s) made with SPE set, the channel was already running\n",
+            .{ index, unit.locked.ignored },
+        );
+    }
+    if (unit.narrow_reads != 0) {
+        try out.print(
+            "SPI{d}: REFUSED {d} SPDR read(s) too narrow for the frame, the receive register kept it\n",
+            .{ index, unit.narrow_reads },
+        );
     }
 }
 

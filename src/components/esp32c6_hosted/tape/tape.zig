@@ -125,8 +125,15 @@ pub const Tape = struct {
 };
 
 fn dnsName(buf: *[64]u8, request: []const u8) []const u8 {
+    const hex = "0123456789abcdef";
     const hash = std.hash.Wyhash.hash(0, request[2..]);
-    return std.fmt.bufPrint(buf, "dns-{x:0>16}.tape", .{hash}) catch unreachable;
+    @memcpy(buf[0..4], "dns-");
+    for (0..16) |index| {
+        const shift: u6 = @intCast((15 - index) * 4);
+        buf[4 + index] = hex[@as(usize, @intCast((hash >> shift) & 0xF))];
+    }
+    @memcpy(buf[20..25], ".tape");
+    return buf[0..25];
 }
 
 fn warnWrite(err: anyerror) void {

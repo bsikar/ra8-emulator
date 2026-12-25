@@ -164,75 +164,85 @@ pub const Script = struct {
         // "at 2s" is 2 s after reset, wherever the first boundary lands.
         const elapsed = now_ns;
         self.now_ns = @max(self.now_ns, elapsed);
-        if (self.button_release) |release| if (elapsed >= release.at_ns) {
-            input.feedLine(panel, pins, switchLine(release.button_id, false));
-            self.button_release = null;
-        };
+        self.releaseDueButton(elapsed, panel, pins, input);
         while (self.cursor < self.len and self.events[self.cursor].at_ns <= elapsed) : (self.cursor += 1) {
             const timed = self.events[self.cursor];
             if (observer) |observed| observed.notify(observed.context, timed.event, timed.at_ns);
-            switch (timed.event) {
-                .tap => |point| panel.queue(point) catch {
-                    input.refused += 1;
-                },
-                .longpress => |press| {
-                    self.active = .{
-                        .longpress = .{
-                            .point = press.point,
-                            .start = timed.at_ns,
-                            .duration = press.duration_ns,
-                            .next = timed.at_ns + frame_ns,
-                        },
-                    };
-                    panel.queue(press.point) catch {
-                        input.refused += 1;
-                    };
-                },
-                .swipe => |swipe| {
-                    self.active = .{
-                        .swipe = .{
-                            .from = swipe.from,
-                            .to = swipe.to,
-                            .start = timed.at_ns,
-                            .duration = swipe.duration_ns,
-                            .next = timed.at_ns + frame_ns,
-                        },
-                    };
-                    panel.queue(swipe.from) catch {
-                        input.refused += 1;
-                    };
-                },
-                .button => |button| {
-                    input.feedLine(panel, pins, switchLine(button.button_id, button.down));
-                    if (button.down) self.button_release = .{
-                        .at_ns = timed.at_ns + button_press_ns,
-                        .button_id = button.button_id,
-                    };
-                },
-            }
+            self.applyEvent(timed, panel, pins, input);
         }
-        if (self.active) |*active| switch (active.*) {
-            .swipe => |*swipe| if (elapsed >= swipe.next) {
-                const passed = @min(elapsed - swipe.start, swipe.duration);
-                const point = interpolate(swipe.from, swipe.to, passed, swipe.duration);
-                panel.queue(point) catch {
-                    input.refused += 1;
+        self.stepActive(elapsed, panel, input);
+    }
+
+    fn releaseDueButton(self: *Script, elapsed: u64, panel: *gt911.Panel, pins: *gpio.Gpio, input: *host.Input) void {
+        const release = self.button_release orelse return;
+        if (elapsed < release.at_ns) return;
+        input.feedLine(panel, pins, switchLine(release.button_id, false));
+        self.button_release = null;
+    }
+
+    fn applyEvent(self: *Script, timed: Timed, panel: *gt911.Panel, pins: *gpio.Gpio, input: *host.Input) void {
+        switch (timed.event) {
+            .tap => |point| queuePoint(panel, input, point),
+            .longpress => |press| {
+                self.active = .{ .longpress = .{
+                    .point = press.point,
+                    .start = timed.at_ns,
+                    .duration = press.duration_ns,
+                    .next = timed.at_ns + frame_ns,
+                } };
+                queuePoint(panel, input, press.point);
+            },
+            .swipe => |swipe| {
+                self.active = .{ .swipe = .{
+                    .from = swipe.from,
+                    .to = swipe.to,
+                    .start = timed.at_ns,
+                    .duration = swipe.duration_ns,
+                    .next = timed.at_ns + frame_ns,
+                } };
+                queuePoint(panel, input, swipe.from);
+            },
+            .button => |button| {
+                input.feedLine(panel, pins, switchLine(button.button_id, button.down));
+                if (button.down) self.button_release = .{
+                    .at_ns = timed.at_ns + button_press_ns,
+                    .button_id = button.button_id,
                 };
-                if (passed == swipe.duration) self.active = null else swipe.next += frame_ns;
             },
-            .longpress => |*press| if (elapsed >= press.next) {
-                if (elapsed - press.start >= press.duration) {
-                    self.active = null;
-                } else {
-                    panel.queue(press.point) catch {
-                        input.refused += 1;
-                    };
-                    press.next += frame_ns;
-                }
-            },
-        };
+        }
+    }
+
+    fn stepActive(self: *Script, elapsed: u64, panel: *gt911.Panel, input: *host.Input) void {
+        const active = &(self.active orelse return);
+        switch (active.*) {
+            .swipe => |*swipe| self.stepSwipe(elapsed, swipe, panel, input),
+            .longpress => |*press| self.stepLongpress(elapsed, press, panel, input),
+        }
+    }
+
+    fn stepSwipe(self: *Script, elapsed: u64, swipe: anytype, panel: *gt911.Panel, input: *host.Input) void {
+        if (elapsed < swipe.next) return;
+        const passed = @min(elapsed - swipe.start, swipe.duration);
+        queuePoint(panel, input, interpolate(swipe.from, swipe.to, passed, swipe.duration));
+        if (passed == swipe.duration) self.active = null else swipe.next += frame_ns;
+    }
+
+    fn stepLongpress(self: *Script, elapsed: u64, press: anytype, panel: *gt911.Panel, input: *host.Input) void {
+        if (elapsed < press.next) return;
+        if (elapsed - press.start >= press.duration) {
+            self.active = null;
+            return;
+        }
+        queuePoint(panel, input, press.point);
+        press.next += frame_ns;
     }
 };
+fn queuePoint(panel: *gt911.Panel, input: *host.Input, point: gt911.Contact) void {
+    panel.queue(point) catch {
+        input.refused += 1;
+    };
+}
+
 const frame_ns: u64 = 50_000_000;
 fn earlier(due: ?u64, at: u64) u64 {
     return if (due) |known| @min(known, at) else at;

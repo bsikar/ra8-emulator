@@ -78,54 +78,77 @@ pub fn resolveDefault(text: ?[]const u8, attach_ra8: bool) Error!Profile {
 /// optional so existing profiles retain the generous defaults; unknown and
 /// duplicate keys fail closed rather than silently selecting a different
 /// board.
+const EntryKey = enum {
+    version,
+    ospi,
+    sdram,
+    memory_window_cycles,
+    led,
+    @"switch",
+    panel,
+    sensor,
+    companion,
+};
+
+const SeenFlags = struct {
+    version: bool = false,
+    ospi: bool = false,
+    sdram: bool = false,
+    window: bool = false,
+    panel: bool = false,
+};
+
 pub fn parse(text: []const u8) Error!Profile {
     var result: Profile = .{};
-    var has_version = false;
-    var has_ospi = false;
-    var has_sdram = false;
-    var has_window = false;
-    var has_panel = false;
+    var seen: SeenFlags = .{};
     var lines = std.mem.tokenizeScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");
         if (line.len == 0 or line[0] == '#') continue;
-        if (std.mem.startsWith(u8, line, "version=")) {
-            if (has_version or !std.mem.eql(u8, line["version=".len..], "1")) return Error.BadVersion;
-            has_version = true;
-        } else if (std.mem.startsWith(u8, line, "ospi=")) {
-            if (has_ospi) return Error.DuplicateMemory;
-            result.memory.ospi = try parseRegion(line["ospi=".len..]);
-            has_ospi = true;
-        } else if (std.mem.startsWith(u8, line, "sdram=")) {
-            if (has_sdram) return Error.DuplicateMemory;
-            result.memory.sdram = try parseRegion(line["sdram=".len..]);
-            has_sdram = true;
-        } else if (std.mem.startsWith(u8, line, "memory_window_cycles=")) {
-            if (has_window) return Error.DuplicateMemory;
-            result.memory.window_cycles = std.fmt.parseInt(
-                u32,
-                line["memory_window_cycles=".len..],
-                10,
-            ) catch return Error.BadMemory;
-            has_window = true;
-        } else if (std.mem.startsWith(u8, line, "led=")) {
-            try addLed(&result, line["led=".len..]);
-        } else if (std.mem.startsWith(u8, line, "switch=")) {
-            try addSwitch(&result, line["switch=".len..]);
-        } else if (std.mem.startsWith(u8, line, "panel=")) {
-            if (has_panel) return Error.BadPanel;
-            has_panel = true;
-            const stem = line["panel=".len..];
-            if (!std.mem.eql(u8, stem, "none")) result.panel = panels.byName(stem) orelse return Error.BadPanel;
-        } else if (std.mem.startsWith(u8, line, "sensor=")) {
-            try addFit(&result, line["sensor=".len..]);
-        } else if (std.mem.startsWith(u8, line, "companion=")) {
-            try addFit(&result, line["companion=".len..]);
-        } else return Error.BadEntry;
+        try parseEntry(&result, &seen, line);
     }
-    if (!has_version) return Error.BadVersion;
+    if (!seen.version) return Error.BadVersion;
     try result.memory.validate();
     return result;
+}
+
+fn parseEntry(result: *Profile, seen: *SeenFlags, line: []const u8) Error!void {
+    const eq = std.mem.indexOfScalar(u8, line, '=') orelse return Error.BadEntry;
+    const key = std.meta.stringToEnum(EntryKey, line[0..eq]) orelse return Error.BadEntry;
+    const value = line[eq + 1 ..];
+    switch (key) {
+        .version => try setVersion(&seen.version, value),
+        .ospi => try setRegion(&result.memory.ospi, &seen.ospi, value),
+        .sdram => try setRegion(&result.memory.sdram, &seen.sdram, value),
+        .memory_window_cycles => try setWindowCycles(&result.memory.window_cycles, &seen.window, value),
+        .led => try addLed(result, value),
+        .@"switch" => try addSwitch(result, value),
+        .panel => try setPanel(&result.panel, &seen.panel, value),
+        .sensor, .companion => try addFit(result, value),
+    }
+}
+
+fn setVersion(seen: *bool, value: []const u8) Error!void {
+    if (seen.* or !std.mem.eql(u8, value, "1")) return Error.BadVersion;
+    seen.* = true;
+}
+
+fn setRegion(target: anytype, seen: *bool, value: []const u8) Error!void {
+    if (seen.*) return Error.DuplicateMemory;
+    target.* = try parseRegion(value);
+    seen.* = true;
+}
+
+fn setWindowCycles(target: *u32, seen: *bool, value: []const u8) Error!void {
+    if (seen.*) return Error.DuplicateMemory;
+    target.* = std.fmt.parseInt(u32, value, 10) catch return Error.BadMemory;
+    seen.* = true;
+}
+
+fn setPanel(target: *?panels.Panel, seen: *bool, stem: []const u8) Error!void {
+    if (seen.*) return Error.BadPanel;
+    seen.* = true;
+    if (!std.mem.eql(u8, stem, "none")) target.* = panels.byName(stem) orelse return Error.BadPanel;
 }
 
 fn addFit(profile: *Profile, entry: []const u8) Error!void {

@@ -65,53 +65,68 @@ pub const Cursor = struct {
 /// A value written by `write`; a bool, tag or enum outside its type, or an
 /// integer too wide for its field, is BadValue.
 pub fn read(comptime T: type, cursor: *Cursor) Error!T {
-    switch (@typeInfo(T)) {
-        .int => {
-            const W = Whole(T);
-            const raw = try cursor.take(@bitSizeOf(W) / 8);
-            return std.math.cast(T, std.mem.readInt(W, raw[0 .. @bitSizeOf(W) / 8], .little)) orelse Error.BadValue;
-        },
-        .bool => return switch (try read(u8, cursor)) {
-            0 => false,
-            1 => true,
-            else => Error.BadValue,
-        },
-        .@"enum" => |e| return std.enums.fromInt(T, try read(e.tag_type, cursor)) orelse Error.BadValue,
-        .array => |a| {
-            var out: T = undefined;
-            if (a.child == u8) {
-                @memcpy(&out, try cursor.take(a.len));
-                return out;
-            }
-            for (&out) |*item| {
-                item.* = try read(a.child, cursor);
-            }
-            return out;
-        },
-        .optional => |o| return switch (try read(u8, cursor)) {
+    return switch (@typeInfo(T)) {
+        .int => readInt(T, cursor),
+        .bool => readBool(cursor),
+        .@"enum" => |e| std.enums.fromInt(T, try read(e.tag_type, cursor)) orelse Error.BadValue,
+        .array => readArray(T, cursor),
+        .optional => |o| switch (try read(u8, cursor)) {
             0 => null,
             1 => try read(o.child, cursor),
             else => Error.BadValue,
         },
-        .@"struct" => |s| {
-            if (s.layout == .@"packed") return @bitCast(try read(s.backing_integer.?, cursor));
-            var out: T = undefined;
-            inline for (s.field_names, s.field_types) |name, F| {
-                @field(out, name) = try read(F, cursor);
-            }
-            return out;
-        },
-        .@"union" => |u| {
-            const Tag = u.tag_type orelse @compileError("a snapshot cannot hold untagged " ++ @typeName(T));
-            const tag = try read(Tag, cursor);
-            inline for (u.field_names, u.field_types) |name, F| {
-                if (tag == @field(Tag, name)) return @unionInit(T, name, try read(F, cursor));
-            }
-            unreachable;
-        },
-        .void => return {},
+        .@"struct" => readStruct(T, cursor),
+        .@"union" => readUnion(T, cursor),
+        .void => {},
         else => @compileError("a snapshot cannot hold " ++ @typeName(T)),
+    };
+}
+
+fn readInt(comptime T: type, cursor: *Cursor) Error!T {
+    const W = Whole(T);
+    const raw = try cursor.take(@bitSizeOf(W) / 8);
+    return std.math.cast(T, std.mem.readInt(W, raw[0 .. @bitSizeOf(W) / 8], .little)) orelse Error.BadValue;
+}
+
+fn readBool(cursor: *Cursor) Error!bool {
+    return switch (try read(u8, cursor)) {
+        0 => false,
+        1 => true,
+        else => Error.BadValue,
+    };
+}
+
+fn readArray(comptime T: type, cursor: *Cursor) Error!T {
+    const a = @typeInfo(T).array;
+    var out: T = undefined;
+    if (a.child == u8) {
+        @memcpy(&out, try cursor.take(a.len));
+        return out;
     }
+    for (&out) |*item| {
+        item.* = try read(a.child, cursor);
+    }
+    return out;
+}
+
+fn readStruct(comptime T: type, cursor: *Cursor) Error!T {
+    const s = @typeInfo(T).@"struct";
+    if (s.layout == .@"packed") return @bitCast(try read(s.backing_integer.?, cursor));
+    var out: T = undefined;
+    inline for (s.field_names, s.field_types) |name, F| {
+        @field(out, name) = try read(F, cursor);
+    }
+    return out;
+}
+
+fn readUnion(comptime T: type, cursor: *Cursor) Error!T {
+    const u = @typeInfo(T).@"union";
+    const Tag = u.tag_type orelse @compileError("a snapshot cannot hold untagged " ++ @typeName(T));
+    const tag = try read(Tag, cursor);
+    inline for (u.field_names, u.field_types) |name, F| {
+        if (tag == @field(Tag, name)) return @unionInit(T, name, try read(F, cursor));
+    }
+    unreachable;
 }
 
 /// `value`'s fields in declaration order, leaving out the ones named in
@@ -166,19 +181,27 @@ pub fn skipsResolve(comptime T: type, comptime skip: anytype) bool {
 /// require a real field name and a non-empty written reason.
 pub fn complete(comptime T: type, comptime saved: anytype, comptime omitted: anytype) bool {
     @setEvalBranchQuota(200_000);
-    inline for (saved) |name| if (!@hasField(T, name)) return false;
-    inline for (omitted) |one| if (!@hasField(T, one.name) or one.reason.len == 0) return false;
+    inline for (saved) |name| {
+        if (!@hasField(T, name)) return false;
+    }
+    inline for (omitted) |one| {
+        if (!@hasField(T, one.name) or one.reason.len == 0) return false;
+    }
     inline for (@typeInfo(T).@"struct".field_names) |name| {
-        var count: usize = 0;
-        inline for (saved) |one| if (std.mem.eql(u8, name, one)) {
-            count += 1;
-        };
-        inline for (omitted) |one| if (std.mem.eql(u8, name, one.name)) {
-            count += 1;
-        };
-        if (count != 1) return false;
+        if (countClassified(name, saved, omitted) != 1) return false;
     }
     return true;
+}
+
+fn countClassified(comptime name: []const u8, comptime saved: anytype, comptime omitted: anytype) usize {
+    var count: usize = 0;
+    inline for (saved) |one| {
+        if (std.mem.eql(u8, name, one)) count += 1;
+    }
+    inline for (omitted) |one| {
+        if (std.mem.eql(u8, name, one.name)) count += 1;
+    }
+    return count;
 }
 
 fn pathResolves(comptime T: type, comptime path: []const u8) bool {
