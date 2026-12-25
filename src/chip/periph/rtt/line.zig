@@ -42,12 +42,12 @@ pub const Line = struct {
         if (byte == '\r') return;
         if (byte == '\n') {
             self.latch();
-            self.lines += 1;
+            self.lines +|= 1;
             return;
         }
         if (self.held_len == limits.line) {
             self.latch();
-            self.wrapped += 1;
+            self.wrapped +|= 1;
         }
         self.held[self.held_len] = byte;
         self.held_len += 1;
@@ -131,4 +131,14 @@ test "a fresh assembler is quiet" {
     try std.testing.expect(line.quiet());
     line.feed('a');
     try std.testing.expect(!line.quiet());
+}
+
+test "line and wrap counters saturate at max u32 without overflow" {
+    var line = text.Line{ .lines = std.math.maxInt(u32), .wrapped = std.math.maxInt(u32) };
+    line.feed('\n');
+    try std.testing.expectEqual(std.math.maxInt(u32), line.lines);
+    for (0..text.limits.line + 1) |_| {
+        line.feed('x');
+    }
+    try std.testing.expectEqual(std.math.maxInt(u32), line.wrapped);
 }

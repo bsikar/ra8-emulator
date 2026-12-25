@@ -72,6 +72,7 @@ pub const Clears = struct {
     /// Latch one store of `size` bytes at `address`, with `standing` the
     /// whole word as it reads before the store lands.
     pub fn record(self: *Clears, address: u32, size: u32, value: u32, standing: u32) void {
+        if (size == 0) return;
         const pending = self.slot(address) orelse return;
         const shift: u5 = @intCast((address & 3) * 8);
         const lanes = laneMask(size) << shift;
@@ -104,6 +105,7 @@ fn settle(pending: *Pending, core: anytype, address: u32) !void {
 
 fn laneMask(size: u32) u32 {
     return switch (size) {
+        0 => 0,
         1 => 0x0000_00FF,
         2 => 0x0000_FFFF,
         else => 0xFFFF_FFFF,
@@ -240,4 +242,13 @@ test "writing AFSR back to itself clears the bits it read" {
     words.store(&clears, test_memmap.scb.afsr, 4, words.afsr);
     try clears.apply(&words);
     try std.testing.expectEqual(@as(u32, 0), words.afsr);
+}
+
+test "zero-width store is ignored instead of clearing the whole status word" {
+    var words = Words{ .cfsr = 0x0000_0082 };
+    var clears = fault_clear.Clears.init();
+    clears.record(test_memmap.scb.cfsr, 0, 0xFFFF_FFFF, words.cfsr);
+    try std.testing.expectEqual(@as(u32, 0), clears.stores);
+    try clears.apply(&words);
+    try std.testing.expectEqual(@as(u32, 0x0000_0082), words.cfsr);
 }

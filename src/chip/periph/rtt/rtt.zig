@@ -114,7 +114,7 @@ pub const Rtt = struct {
     /// One chunk boundary: scan until a block turns up, then keep it drained.
     pub fn tick(self: *Rtt) void {
         const memory = self.memory orelse return;
-        self.ticks += 1;
+        self.ticks +|= 1;
         if (self.found == null) {
             if (self.ticks < self.next_scan) return;
             self.scan(memory);
@@ -132,7 +132,7 @@ pub const Rtt = struct {
     /// begins inside this step, and the next step owns anything beginning in
     /// it, so no candidate is examined twice.
     fn scan(self: *Rtt, memory: Guest) void {
-        self.scans += 1;
+        self.scans +|= 1;
         const size = searchSize();
         var offset: u32 = 0;
         while (offset < size) : (offset += cadence.step) {
@@ -159,7 +159,7 @@ pub const Rtt = struct {
             const up = self.readUp(memory, candidate) orelse continue;
             const count = readWord(memory, candidate + block.layout.max_up) orelse continue;
             if (block.check(count, up)) |why| {
-                if (why == .ring_off_ram) self.off_ram += 1;
+                if (why == .ring_off_ram) self.off_ram +|= 1;
                 continue;
             }
             self.found = candidate;
@@ -180,10 +180,10 @@ pub const Rtt = struct {
                 // The firmware published a block and has taken it away again.
                 .no_up_buffer, .too_many_up_buffers, .empty_ring => self.forget(),
                 .ring_off_ram => {
-                    self.off_ram += 1;
+                    self.off_ram +|= 1;
                     self.forget();
                 },
-                else => self.skipped += 1,
+                else => self.skipped +|= 1,
             }
             return;
         }
@@ -197,7 +197,7 @@ pub const Rtt = struct {
         for (self.segment[0..got]) |byte| {
             self.line.feed(byte);
         }
-        self.drained += got;
+        self.drained +|= got;
     }
 
     /// The ring, in at most two runs around the wrap.
@@ -236,19 +236,20 @@ pub const Rtt = struct {
 
     fn forget(self: *Rtt) void {
         self.found = null;
-        self.forgotten += 1;
+        self.forgotten +|= 1;
         self.scan_gap = cadence.first_scan;
-        self.next_scan = self.ticks + self.scan_gap;
+        self.next_scan = self.ticks +| self.scan_gap;
     }
 
     fn backOff(self: *Rtt) void {
         if (self.scan_gap < cadence.max_gap) self.scan_gap *= 2;
-        self.next_scan = self.ticks + self.scan_gap;
+        self.next_scan = self.ticks +| self.scan_gap;
     }
 
     /// Nothing to say: no block was ever found and no text came out.
     pub fn quiet(self: *const Rtt) bool {
-        return self.found == null and self.line.quiet() and self.drained == 0 and self.off_ram == 0;
+        return self.found == null and self.line.quiet() and self.drained == 0 and
+            self.off_ram == 0 and self.forgotten == 0;
     }
 };
 
@@ -505,4 +506,22 @@ test "a scan over RAM with only stray first ID bytes finds nothing" {
 test {
     _ = block;
     _ = text;
+}
+
+test "forgotten block is not quiet and saturating tick avoids u32 overflow" {
+    var fixture = try Fixture.open();
+    defer fixture.close();
+    try fixture.plant(cb_at, ring_at, ring_size, 1);
+    fixture.settle();
+    try std.testing.expectEqual(@as(?u32, cb_at), fixture.model.found);
+    // Clobber the ID before any text is drained: forgotten > 0 must mark model non-quiet.
+    try fixture.core.write(cb_at, "XXXX");
+    fixture.model.ticks = std.math.maxInt(u32) - 1;
+    fixture.model.tick();
+    try std.testing.expectEqual(@as(?u32, null), fixture.model.found);
+    try std.testing.expectEqual(@as(u32, 1), fixture.model.forgotten);
+    try std.testing.expectEqual(std.math.maxInt(u32), fixture.model.next_scan);
+    try std.testing.expect(!fixture.model.quiet());
+    fixture.model.tick();
+    try std.testing.expectEqual(std.math.maxInt(u32), fixture.model.ticks);
 }

@@ -187,11 +187,11 @@ pub const Dwt = struct {
         return (value & ~ctrl_bits.numcomp_mask) | @as(u32, self.numcomp) << ctrl_bits.numcomp_shift;
     }
 
-    /// The firmware read the register at `offset`: a FUNCTION read clears
-    /// MATCHED once the read has seen it.
+    /// Clear MATCHED after firmware reads an active comparator FUNCTION register.
     pub fn loaded(self: *Dwt, offset: u32) void {
         const slot = Slot.of(offset) orelse return;
-        if (slot.register != .function or self.functions[slot.index] & function_bits.matched == 0) return;
+        if (slot.index >= self.numcomp or slot.register != .function) return;
+        if (self.functions[slot.index] & function_bits.matched == 0) return;
         self.functions[slot.index] &= ~function_bits.matched;
         self.changed = true;
     }
@@ -271,7 +271,7 @@ pub const Dwt = struct {
         }
         const limit = if (kind == null) match.instruction_limit else match.data_limit;
         if (self.code(index) == limit) return self.rangeLower(index, address, width, kind);
-        if (index + 1 < self.numcomp and self.code(index + 1) == limit) return null;
+        if (index + 1 < @min(self.numcomp, limits.comparators) and self.code(index + 1) == limit) return null;
         if (!covers(self.functions[index], kind)) return null;
         if (!overlaps(self.comps[index], self.functions[index], address, width)) return null;
         return index;
@@ -280,7 +280,7 @@ pub const Dwt = struct {
     /// Comparator `index - 1` when the access falls in the inclusive range
     /// from its address up to comparator `index`'s, which is a limit.
     fn rangeLower(self: *const Dwt, index: usize, address: u32, width: u32, kind: ?Access) ?usize {
-        if (index == 0) return null;
+        if (index == 0 or width == 0) return null;
         const lower = index - 1;
         const code_lower = self.code(lower);
         const paired = if (kind == null) code_lower == match.instruction else isDataAddress(code_lower);
@@ -391,9 +391,10 @@ fn covers(function: u32, kind: ?Access) bool {
 /// Whether `width` bytes at `address` touch the bytes the comparator
 /// covers: DATAVSIZE gives the size, and the address is aligned to it.
 fn overlaps(comp: u32, function: u32, address: u32, width: u32) bool {
+    if (width == 0) return false;
     const size = @as(u32, 1) << @intCast((function >> function_bits.size_shift) & function_bits.size_mask);
-    const start = comp & ~(size - 1);
-    return address < start +% size and start < address +% width;
+    const start: u64 = comp & ~(size - 1);
+    return @as(u64, address) < start + size and start < @as(u64, address) + width;
 }
 
 test "only the comparator registers are claimed, not CTRL or CYCCNT" {
@@ -702,4 +703,39 @@ const halts: u32 = dwt.function_bits.action_debug << dwt.function_bits.action_sh
 
 fn test_function(n: u32) u32 {
     return dwt.offsets.function0 + n * dwt.offsets.stride;
+}
+
+test "overlaps matches at 0xFFFF_FFFC without wraparound and rejects zero width" {
+    var unit = dwt.Dwt{ .trcena = true };
+    _ = unit.write(dwt.offsets.comp0, 0xFFFF_FFFC);
+    _ = unit.write(test_function(0), dwt.match.data | halts | word_size);
+    var found: [2]usize = undefined;
+    try std.testing.expectEqual(@as(usize, 0), unit.accessAll(0xFFFF_FFFC, 0, .read, null, &found));
+    try std.testing.expectEqual(@as(usize, 1), unit.accessAll(0xFFFF_FFFC, 4, .read, null, &found));
+    try std.testing.expectEqual(@as(usize, 0), found[0]);
+}
+
+test "rangeLower ignores zero-width access and reporter clamps numcomp past comparators" {
+    var unit = dwt.Dwt{ .trcena = true, .numcomp = 15 };
+    _ = unit.write(dwt.offsets.comp0, 0x2000_0000);
+    _ = unit.write(test_function(0), dwt.match.data | halts);
+    _ = unit.write(dwt.offsets.comp0 + dwt.offsets.stride, 0x2000_0010);
+    _ = unit.write(test_function(1), dwt.match.data_limit | halts);
+    var found: [2]usize = undefined;
+    try std.testing.expectEqual(@as(usize, 0), unit.accessAll(0x2000_0004, 0, .read, null, &found));
+    // Comparator 7 must not probe functions[8] when numcomp exceeds limits.comparators.
+    const slot7 = dwt.offsets.comp0 + 7 * dwt.offsets.stride;
+    _ = unit.write(slot7, 0x2000_0100);
+    _ = unit.write(test_function(7), dwt.match.data | halts | word_size);
+    try std.testing.expectEqual(@as(usize, 1), unit.accessAll(0x2000_0100, 4, .write, null, &found));
+    try std.testing.expectEqual(@as(usize, 7), found[0]);
+}
+
+test "loaded ignores comparator indices past numcomp" {
+    var unit = dwt.Dwt{ .numcomp = 4 };
+    unit.functions[5] = dwt.function_bits.matched;
+    unit.changed = false;
+    unit.loaded(test_function(5));
+    try std.testing.expect(!unit.changed);
+    try std.testing.expect(unit.functions[5] & dwt.function_bits.matched != 0);
 }
