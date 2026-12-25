@@ -7,6 +7,7 @@
 //! ("ra8-c6-bench", 20:6e:f1:11:4b:4d, channel 6, -25 dBm, open).
 //! Field numbers follow esp-hosted-mcu v2.12.12 esp_hosted_rpc.proto.
 const event = @import("event.zig");
+const std = @import("std");
 
 pub const Error = event.Error;
 
@@ -110,4 +111,44 @@ pub fn eventBodyFor(w: *event.Writer, count: u32, id: u32) Error!void {
     if (count != 0) try unsigned(&done, 2, count);
     if (id != 0) try unsigned(&done, 3, id);
     try w.field(2, done.written());
+}
+
+test "esp32c6 scan apRecord encodes NUL-terminated SSID and rejects SSID over 32 bytes" {
+    var buf: [128]u8 = undefined;
+    var w: event.Writer = .{ .buf = &buf };
+    try apRecord(&w, .{});
+    const out = w.written();
+    try std.testing.expect(out.len > 20);
+    try std.testing.expect(std.mem.indexOf(u8, out, "ra8-c6-bench\x00") != null);
+
+    var w2: event.Writer = .{ .buf = &buf };
+    const long_ssid = "012345678901234567890123456789012"; // 33 bytes
+    try std.testing.expectError(Error.NoRoom, apRecord(&w2, .{ .ssid = long_ssid }));
+}
+
+test "esp32c6 scan body, bodyFor, and eventBodyFor dispatch request ids" {
+    var buf: [256]u8 = undefined;
+
+    var w_start: event.Writer = .{ .buf = &buf };
+    try std.testing.expect(try body(&w_start, Id.req_start));
+    try std.testing.expectEqual(@as(usize, 0), w_start.written().len);
+
+    var w_num: event.Writer = .{ .buf = &buf };
+    try std.testing.expect(try body(&w_num, Id.req_ap_num));
+    try std.testing.expect(w_num.written().len >= 2);
+
+    var w_rec: event.Writer = .{ .buf = &buf };
+    try std.testing.expect(try body(&w_rec, Id.req_ap_records));
+    try std.testing.expect(std.mem.indexOf(u8, w_rec.written(), "ra8-c6-bench\x00") != null);
+
+    var w_empty: event.Writer = .{ .buf = &buf };
+    try std.testing.expect(try bodyFor(&w_empty, Id.req_ap_num, &.{}));
+    try std.testing.expectEqual(@as(usize, 0), w_empty.written().len);
+
+    var w_unknown: event.Writer = .{ .buf = &buf };
+    try std.testing.expect(!try body(&w_unknown, 9999));
+
+    var w_evt: event.Writer = .{ .buf = &buf };
+    try eventBody(&w_evt);
+    try std.testing.expect(w_evt.written().len >= 4);
 }

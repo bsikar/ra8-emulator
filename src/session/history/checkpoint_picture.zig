@@ -85,7 +85,8 @@ pub fn encode(allocator: std.mem.Allocator, gray: Gray) ![]u8 {
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Decoded {
     const header = try frame_types.FrameHeader.decode(bytes);
     if (header.kind != .keyframe) return Error.NotAKeyframe;
-    const total = frame_types.header_len + @as(usize, header.compressed_len);
+    const total = std.math.add(usize, frame_types.header_len, @as(usize, header.compressed_len)) catch
+        return frame_types.Error.Truncated;
     if (bytes.len < total) return frame_types.Error.Truncated;
     const payload = bytes[frame_types.header_len..total];
     if (!header.verifyCrc(payload)) return frame_types.Error.BadCrc;
@@ -225,3 +226,89 @@ pub const Index = struct {
         return decode(self.allocator, bytes);
     }
 };
+
+test "checkpoint_picture encode/decode round-trip and reject bad kind, CRC, count, and overflow len" {
+    const pixels = [_]u8{ 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 };
+    const pos: Position = .{ .branch = 0, .r = 7, .phase = .board, .o = 0, .gap = .retired };
+    try std.testing.expectError(Error.BadPixelCount, encode(std.testing.allocator, .{
+        .position = pos,
+        .virtual_ns = 123,
+        .width = 2,
+        .height = 2,
+        .pixels = &pixels,
+    }));
+
+    const blob = try encode(std.testing.allocator, .{
+        .position = pos,
+        .virtual_ns = 999,
+        .width = 3,
+        .height = 2,
+        .pixels = &pixels,
+    });
+    defer std.testing.allocator.free(blob);
+
+    var dec = try decode(std.testing.allocator, blob);
+    defer dec.deinit(std.testing.allocator);
+    try std.testing.expectEqual(pos, dec.position);
+    try std.testing.expectEqual(@as(u64, 999), dec.virtual_ns);
+    try std.testing.expectEqualSlices(u8, &pixels, dec.pixels);
+
+    // Corrupt CRC -> BadCrc.
+    var bad_crc = try std.testing.allocator.dupe(u8, blob);
+    defer std.testing.allocator.free(bad_crc);
+    bad_crc[bad_crc.len - 1] ^= 0xFF;
+    try std.testing.expectError(frame_types.Error.BadCrc, decode(std.testing.allocator, bad_crc));
+
+    // Non-keyframe -> NotAKeyframe.
+    var delta_hdr: [frame_types.header_len]u8 = undefined;
+    (frame_types.FrameHeader{
+        .kind = .delta,
+        .position = pos,
+        .virtual_ns = 0,
+        .width = 1,
+        .height = 1,
+        .rect = .{ .width = 1, .height = 1 },
+        .uncompressed_len = 1,
+        .compressed_len = 0,
+        .crc32c = 0,
+    }).encode(&delta_hdr);
+    try std.testing.expectError(Error.NotAKeyframe, decode(std.testing.allocator, &delta_hdr));
+
+    // Overflowing compressed_len (maxInt(u32)) -> Truncated without integer overflow panic.
+    var huge_hdr: [frame_types.header_len]u8 = undefined;
+    (frame_types.FrameHeader{
+        .kind = .keyframe,
+        .position = pos,
+        .virtual_ns = 0,
+        .width = 1,
+        .height = 1,
+        .rect = .{ .width = 1, .height = 1 },
+        .uncompressed_len = 1,
+        .compressed_len = std.math.maxInt(u32),
+        .crc32c = 0,
+    }).encode(&huge_hdr);
+    try std.testing.expectError(frame_types.Error.Truncated, decode(std.testing.allocator, &huge_hdr));
+}
+
+test "checkpoint_picture Index orders per branch, replaces duplicate ids, and finds newestAtOrBefore" {
+    var index = Index.init(std.testing.allocator);
+    defer index.deinit();
+
+    const p1: Position = .{ .branch = 0, .r = 5 };
+    const p2: Position = .{ .branch = 0, .r = 10 };
+    const p3: Position = .{ .branch = 1, .r = 2 };
+    const obj1: [16]u8 = @splat(0xAB);
+    const obj2: [16]u8 = @splat(0xCD);
+
+    try index.add(.{ .id = 2, .at = p2, .object = obj2 });
+    try index.add(.{ .id = 1, .at = p1, .object = obj1 });
+    try index.add(.{ .id = 1, .at = p3, .object = obj1 });
+    // Replace id=2 on branch 0 at an earlier round.
+    try index.add(.{ .id = 2, .at = .{ .branch = 0, .r = 3 }, .object = obj2 });
+
+    const hit = index.newestAtOrBefore(.{ .branch = 0, .r = 4 }).?;
+    try std.testing.expectEqual(@as(u32, 2), hit.id);
+    try std.testing.expectEqualStrings("cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", &hit.name());
+    try std.testing.expectEqual(@as(?Entry, null), index.newestAtOrBefore(.{ .branch = 0, .r = 1 }));
+    try std.testing.expectEqual(@as(u32, 1), index.newestAtOrBefore(.{ .branch = 1, .r = 9 }).?.id);
+}

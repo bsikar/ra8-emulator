@@ -12,6 +12,7 @@ const cpuid = @import("../../periph/cpuid.zig");
 const Machine = @import("machine.zig").Machine;
 const memmap = @import("../memmap.zig");
 const memory = @import("memory.zig");
+const std = @import("std");
 
 const default_source = "Armv8-M Architecture Reference Manual";
 
@@ -206,3 +207,44 @@ pub fn cortexM85Machine(comptime cfg: M85Config) Machine {
 pub const cortex_m33: Machine = cortexM33Machine(.{});
 pub const cortex_m55: Machine = cortexM55Machine(.{});
 pub const cortex_m85: Machine = cortexM85Machine(.{});
+
+test "machine generic regionsFor and memoryMap apply custom layout and roles" {
+    const custom: Layout = .{
+        .flash_base = 0x0800_0000,
+        .flash_size = 512 * 1024,
+        .sram_base = 0x2400_0000,
+        .sram_size = 128 * 1024,
+    };
+    const regs = regionsFor(custom);
+    try std.testing.expectEqualStrings("FLASH", regs[0].name);
+    try std.testing.expectEqual(@as(u32, 0x0800_0000), regs[0].base);
+    try std.testing.expect(!regs[0].perms.write and regs[0].perms.exec);
+    try std.testing.expectEqualStrings("SRAM", regs[1].name);
+    try std.testing.expectEqual(@as(u32, 0x2400_0000), regs[1].base);
+    try std.testing.expect(regs[1].perms.write and regs[1].perms.exec);
+    try std.testing.expectEqualStrings("PPB", regs[2].name);
+    try std.testing.expect(!regs[2].perms.exec);
+
+    const map = memoryMap(custom);
+    try std.testing.expectEqual(@as(usize, 3), map.regions.len);
+    try std.testing.expect(!map.attach_ra8_blocks);
+    try std.testing.expectEqual(memory.UnknownMmio.fault, map.unknown_mmio);
+}
+
+test "machine generic constructors resolve init_vtor and build M33/M55/M85 profiles" {
+    try std.testing.expectEqualStrings("cortex-m33", cortex_m33.name);
+    try std.testing.expectEqualStrings("cortex-m55", cortex_m55.name);
+    try std.testing.expectEqualStrings("cortex-m85", cortex_m85.name);
+    try std.testing.expectEqual(@as(?u32, 0x0000_0000), cortex_m33.cores.primary.scs.init_vtor);
+
+    const shifted = cortexM85Machine(.{
+        .layout = .{ .flash_base = 0x0200_0000 },
+    });
+    try std.testing.expectEqual(@as(?u32, 0x0200_0000), shifted.cores.primary.scs.init_vtor);
+
+    const explicit = cortexM55Machine(.{
+        .layout = .{ .flash_base = 0x0200_0000 },
+        .scs = .{ .init_vtor = 0x0201_0000 },
+    });
+    try std.testing.expectEqual(@as(?u32, 0x0201_0000), explicit.cores.primary.scs.init_vtor);
+}
