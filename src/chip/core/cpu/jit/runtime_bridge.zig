@@ -115,6 +115,13 @@ pub fn mveExecCb(ctx: *RuntimeContext, hw1: u32, hw2: u32, kind_raw: u32) callco
     const cpu: *Cpu = @ptrFromInt(ctx.cpu_ptr);
     const eng: *Engine = @ptrFromInt(ctx.engine_ptr);
     const kind: ir.MveKind = @fromBackingInt(@intCast(@as(u3, @truncate(kind_raw))));
+    if (kind == .fp_pure) {
+        return mve_kernels.exec(ctx, cpu, @truncate(hw1), @truncate(hw2), kind);
+    }
+    if (kind == .fp_core and eng.recording and (hw1 & 0x0010) == 0 and (hw1 & 0xFE00) == 0xEC00) {
+        ctx.exit_reason = @backingInt(trampoline.ExitReason.fallback);
+        return 0;
+    }
     if (eng.watchpoints.hasRead() or eng.watchpoints.hasWrite()) {
         ctx.exit_reason = @backingInt(trampoline.ExitReason.fallback);
         return 0;

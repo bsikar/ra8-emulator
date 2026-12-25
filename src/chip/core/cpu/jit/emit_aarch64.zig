@@ -177,6 +177,7 @@ fn emitAluImm(a: *Buf, m: ir.AluImm, op_idx: usize, op_pc: u32) a64.Error!void {
 fn emitAluReg(a: *Buf, m: ir.AluReg, op_idx: usize, op_pc: u32) a64.Error!void {
     try a.ldrUoff(false, 0, r_ctx, @as(u32, m.rn) * 4);
     try a.ldrUoff(false, 1, r_ctx, @as(u32, m.rm) * 4);
+    try emitShiftReg(a, 1, 2, m.shift_op, m.shift_imm);
     const set_f = m.flags != .none;
     switch (m.op) {
         .add => try a.addSubReg(false, false, set_f, 0, 0, 1),
@@ -217,6 +218,19 @@ fn emitAluReg(a: *Buf, m: ir.AluReg, op_idx: usize, op_pc: u32) a64.Error!void {
     try emitStoreGuestReg(a, m.rd, 0, op_idx, op_pc);
 }
 
+fn emitShiftReg(a: *Buf, reg: u5, tmp: u5, op: ir.ShiftOp, amt: u5) a64.Error!void {
+    if (amt == 0) return;
+    switch (op) {
+        .lsl => try a.ubfm32(reg, reg, @intCast((32 - @as(u6, amt)) & 31), @intCast(31 - amt)),
+        .lsr => try a.ubfm32(reg, reg, amt, 31),
+        .asr => try a.sbfm32(reg, reg, amt, 31),
+        .ror => {
+            try a.movImm32(tmp, amt);
+            try a.shiftReg32(3, reg, reg, tmp);
+        },
+    }
+}
+
 fn emitShiftImm(a: *Buf, m: ir.ShiftImm, op_idx: usize, op_pc: u32) a64.Error!void {
     try a.ldrUoff(false, 0, r_ctx, @as(u32, m.rm) * 4);
     if (m.amount == 0 or m.amount == 32) return emitExit(a, op_idx, .fallback, op_pc);
@@ -225,15 +239,7 @@ fn emitShiftImm(a: *Buf, m: ir.ShiftImm, op_idx: usize, op_pc: u32) a64.Error!vo
         const bit_idx: u6 = if (m.op == .lsl) 32 - @as(u6, amt) else @as(u6, amt) - 1;
         try a.ubfm32(2, 0, bit_idx, bit_idx); // w2 = carry bit
     }
-    switch (m.op) {
-        .lsl => try a.ubfm32(0, 0, @intCast((32 - @as(u6, amt)) & 31), @intCast(31 - amt)),
-        .lsr => try a.ubfm32(0, 0, amt, 31),
-        .asr => try a.sbfm32(0, 0, amt, 31),
-        .ror => {
-            try a.movImm32(1, amt);
-            try a.shiftReg32(3, 0, 0, 1);
-        },
-    }
+    try emitShiftReg(a, 0, 1, m.op, amt);
     if (m.flags != .none) {
         try a.logicReg(false, 3, false, r_zr, 0, 0);
         try emitCaptureNz(a);

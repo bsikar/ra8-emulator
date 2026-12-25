@@ -14,6 +14,7 @@ const std = @import("std");
 const blend = @import("blend.zig");
 const clut = @import("clut.zig");
 const Guest = @import("../../core/cpu/memory/guest/guest.zig").Guest;
+const mix_fast = @import("mix_fast.zig");
 const output = @import("out.zig");
 const scan = @import("scan.zig");
 
@@ -97,6 +98,17 @@ pub const Mixer = struct {
         var rects: [layers]blend.Rect = undefined;
         for (planes, 0..) |plane, index| {
             rects[index] = plane.stage.rect();
+        }
+        if (panel.stage == null and planes.len == 1) {
+            if (mix_fast.tryMixSingleOpaqueRow(
+                fold,
+                planes[0].stage,
+                &planes[0].shape,
+                rects[0],
+                fetched[0],
+                panel.width,
+                at,
+            )) return;
         }
         var column: u32 = 0;
         while (column < panel.width) : (column += 1) {
@@ -223,6 +235,35 @@ fn composeRow(
     into: []u32,
     fold: *scan.Fold,
 ) void {
+    const row_out = into[@as(usize, at) * scratch.width ..][0..scratch.width];
+    if (!apply_stage and scratch.count == 1) {
+        if (mix_fast.tryComposeSingleOpaqueRow(
+            fold,
+            &scratch.planes[0].stage,
+            &scratch.planes[0].shape,
+            rects[0],
+            fetched[0],
+            row_out,
+            scratch.width,
+            at,
+        )) return;
+    }
+    if (!apply_stage and scratch.count == 2) {
+        if (mix_fast.tryComposeTwoLayerOverlayRow(
+            fold,
+            &scratch.planes[0].stage,
+            &scratch.planes[0].shape,
+            rects[0],
+            fetched[0],
+            &scratch.planes[1].stage,
+            &scratch.planes[1].shape,
+            rects[1],
+            fetched[1],
+            row_out,
+            scratch.width,
+            at,
+        )) return;
+    }
     var column: u32 = 0;
     while (column < scratch.width) : (column += 1) {
         var colour = base_colour;

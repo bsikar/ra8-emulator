@@ -8,6 +8,7 @@
 const std = @import("std");
 
 const Cpu = @import("../cpu.zig").Cpu;
+const fp_ops = @import("../ops/fp/fp.zig");
 const Instr = @import("../instr.zig").Instr;
 const ir = @import("ir.zig");
 const mve = @import("../mve/all.zig");
@@ -16,6 +17,7 @@ const mve_int = @import("../ops/mve/int/int.zig");
 const mve_reduce = @import("../ops/mve/reduce.zig");
 const mve_shift = @import("../ops/mve/int/shift.zig");
 const mve_vldr = @import("../ops/mve/vldr/vldr.zig");
+const op_mod = @import("../op.zig");
 const trampoline = @import("trampoline.zig");
 
 const Size = mve.qreg.Size;
@@ -36,6 +38,8 @@ pub fn exec(ctx: *RuntimeContext, cpu: *Cpu, hw1: u16, hw2: u16, kind: ir.MveKin
         .vldr_gather => execGatherPack(ctx, cpu, instr),
         .vldrw_contig => execContig(ctx, cpu, instr, false),
         .vstrw_contig => execContig(ctx, cpu, instr, true),
+        .fp_pure => execFpPure(cpu, instr),
+        .fp_core => execFpCore(ctx, cpu, instr),
     };
     if (!ok) {
         ctx.exit_reason = @backingInt(trampoline.ExitReason.fallback);
@@ -266,6 +270,49 @@ fn execContig(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr, is_store: bool) boo
         writeQWords(cpu, qd, words);
     }
     if (p.wback) |wb| ctx.regs[rn] = wb;
+    return true;
+}
+
+fn decodeFpPure(instr: Instr) ?op_mod.Exec {
+    if (fp_ops.arith.group.decode(instr)) |ex| return ex;
+    if (fp_ops.convert.group.decode(instr)) |ex| return ex;
+    return fp_ops.unary.group.decode(instr);
+}
+
+fn decodeFpCore(instr: Instr) ?op_mod.Exec {
+    if (fp_ops.mem.group.decode(instr)) |ex| return ex;
+    return fp_ops.move.group.decode(instr);
+}
+
+/// Pure register-to-register scalar FP op (zero integer register or memory sync).
+fn execFpPure(cpu: *Cpu, instr: Instr) bool {
+    const fn_exec = decodeFpPure(instr) orelse return false;
+    fn_exec(cpu, instr) catch return false;
+    return true;
+}
+
+/// Core/memory scalar FP op (VLDR/VSTR/VPUSH/VPOP/VLDM/VSTM/VMOV core<->fp).
+fn execFpCore(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
+    const fn_exec = decodeFpCore(instr) orelse return false;
+    @memcpy(&cpu.regs.low, ctx.regs[0..13]);
+    const use_psp = cpu.regs.usesPsp();
+    const prev_sp = if (use_psp) cpu.regs.psp else cpu.regs.msp;
+    if (use_psp) {
+        cpu.regs.psp = ctx.regs[13];
+    } else {
+        cpu.regs.msp = ctx.regs[13];
+    }
+    cpu.regs.lr = ctx.regs[14];
+    cpu.regs.pc = instr.address;
+    fn_exec(cpu, instr) catch {
+        if (use_psp) cpu.regs.psp = prev_sp else cpu.regs.msp = prev_sp;
+        return false;
+    };
+    @memcpy(ctx.regs[0..13], &cpu.regs.low);
+    const new_sp = if (use_psp) cpu.regs.psp else cpu.regs.msp;
+    ctx.regs[13] = new_sp;
+    ctx.sp_low_water = @min(ctx.sp_low_water, new_sp);
+    ctx.regs[14] = cpu.regs.lr;
     return true;
 }
 

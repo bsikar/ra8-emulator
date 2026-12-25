@@ -6,6 +6,7 @@
 //! (`VLDRW`/`VSTRW`, `VADD.I32`, `VMLADAV`, `VQRSHL`, gather loads).
 const std = @import("std");
 
+const fp_ops = @import("../ops/fp/fp.zig");
 const Instr = @import("../instr.zig").Instr;
 const ir = @import("ir.zig");
 const mve_gather = @import("../ops/mve/gather/gather.zig");
@@ -21,27 +22,28 @@ pub fn lower(pc: u32, hw1: u16, hw2: u16, allow_mve: bool) ir.Op {
 }
 
 fn decodeKind(pc: u32, hw1: u16, hw2: u16, allow_mve: bool) ir.Kind {
-    // Branch & misc control: 1111 0xxx xxxx xxxx / 1xxx xxxx xxxx xxxx
-    if ((hw1 & 0xF800) == 0xF000 and (hw2 & 0x8000) != 0) {
-        return lowerBranch32(pc, hw1, hw2);
-    }
-    // MOVW / MOVT: 1111 0i10 0100/1100 imm4 / 0 imm3 rd imm8
-    if ((hw1 & 0xFB70) == 0xF240 and (hw2 & 0x8000) == 0) {
-        return lowerMovwMovt(hw1, hw2);
-    }
-    // Data processing (modified immediate): 1111 0i0x xxxS Rn / 0 imm3 Rd imm8
-    if ((hw1 & 0xFA00) == 0xF000 and (hw2 & 0x8000) == 0) {
-        return lowerModImm(pc, hw1, hw2);
-    }
-    // Single data item imm12 (U=1): 1111 100S 1xxL Rn / Rt imm12
-    if ((hw1 & 0xFE80) == 0xF880) {
-        return lowerLdStImm12(hw1, hw2);
-    }
-    // Helium MVE encodings (0xEC00..0xEFFF / 0xFE00..0xFFFF).
+    if (lowerCoreInt32(pc, hw1, hw2)) |k| return k;
+    if (lowerMemOrMul32(hw1, hw2)) |k| return k;
     if (allow_mve) {
         if (lowerMve(pc, hw1, hw2)) |mve_kind| return mve_kind;
     }
+    if (lowerScalarFp(pc, hw1, hw2)) |fp_kind| return fp_kind;
     return .{ .fallback = {} };
+}
+
+fn lowerCoreInt32(pc: u32, hw1: u16, hw2: u16) ?ir.Kind {
+    if ((hw1 & 0xF800) == 0xF000 and (hw2 & 0x8000) != 0) return lowerBranch32(pc, hw1, hw2);
+    if ((hw1 & 0xFB70) == 0xF240 and (hw2 & 0x8000) == 0) return lowerMovwMovt(hw1, hw2);
+    if ((hw1 & 0xFA00) == 0xF000 and (hw2 & 0x8000) == 0) return lowerModImm(pc, hw1, hw2);
+    if ((hw1 & 0xFE00) == 0xEA00 and (hw2 & 0x8000) == 0) return lowerShiftedReg(hw1, hw2);
+    return null;
+}
+
+fn lowerMemOrMul32(hw1: u16, hw2: u16) ?ir.Kind {
+    if ((hw1 & 0xFE80) == 0xF880) return lowerLdStImm12(hw1, hw2);
+    if ((hw1 & 0xFE80) == 0xF800 and (hw2 & 0x0F00) == 0x0C00) return lowerLdStNegImm8(hw1, hw2);
+    if ((hw1 & 0xFFF0) == 0xFB00 and (hw2 & 0xF0F0) == 0xF000) return lowerMul32(hw1, hw2);
+    return null;
 }
 
 fn lowerBranch32(pc: u32, hw1: u16, hw2: u16) ir.Kind {
@@ -275,6 +277,97 @@ fn isMveShift(instr: Instr) bool {
     return (tail & mask) == mve_shift.encodings.vshl;
 }
 
+fn lowerScalarFp(pc: u32, hw1: u16, hw2: u16) ?ir.Kind {
+    // Scalar VFP/FP16 instructions live in coproc 10/11 (hw1 in 0xEC00..0xEFFF).
+    if ((hw1 & 0xFC00) != 0xEC00) return null;
+    if ((hw2 & 0x0E00) != 0x0A00 and (hw2 & 0x0E00) != 0x0800) return null;
+    const instr: Instr = .{ .address = pc, .hw1 = hw1, .hw2 = hw2, .size = 4 };
+    if (fp_ops.arith.group.decode(instr) != null or
+        fp_ops.convert.group.decode(instr) != null or
+        fp_ops.unary.group.decode(instr) != null)
+    {
+        return .{ .mve_op = .{ .kind = .fp_pure, .raw_hw1 = hw1, .raw_hw2 = hw2 } };
+    }
+    if (fp_ops.move.group.decode(instr) != null or
+        fp_ops.mem.group.decode(instr) != null)
+    {
+        return .{ .mve_op = .{ .kind = .fp_core, .raw_hw1 = hw1, .raw_hw2 = hw2 } };
+    }
+    return null;
+}
+
+fn isGeneralReg(r: u4) bool {
+    return r != 13 and r != 15;
+}
+
+fn shiftedOpOf(op_bits: u4) ?struct { op: ir.AluOp, arith: bool } {
+    return switch (op_bits) {
+        0x0 => .{ .op = .and_, .arith = false },
+        0x1 => .{ .op = .bic, .arith = false },
+        0x2 => .{ .op = .orr, .arith = false },
+        0x3 => .{ .op = .orn, .arith = false },
+        0x4 => .{ .op = .eor, .arith = false },
+        0x8 => .{ .op = .add, .arith = true },
+        0xD => .{ .op = .sub, .arith = true },
+        0xE => .{ .op = .rsb, .arith = true },
+        else => null,
+    };
+}
+
+fn lowerShiftedReg(hw1: u16, hw2: u16) ir.Kind {
+    const info = shiftedOpOf(@intCast((hw1 >> 5) & 0xF)) orelse return .{ .fallback = {} };
+    const set_flags = ((hw1 >> 4) & 1) == 1;
+    const rn: u4 = @intCast(hw1 & 0xF);
+    const rd: u4 = @intCast((hw2 >> 8) & 0xF);
+    const rm: u4 = @intCast(hw2 & 0xF);
+    const shift_imm: u5 = @intCast(((hw2 >> 10) & 0x1C) | ((hw2 >> 6) & 0x3));
+    const shift_type: u2 = @intCast((hw2 >> 4) & 0x3);
+    if (shift_imm == 0 and shift_type != 0) return .{ .fallback = {} };
+    if (!isGeneralReg(rd) or !isGeneralReg(rn) or !isGeneralReg(rm)) return .{ .fallback = {} };
+    if (!info.arith and set_flags and shift_imm != 0) return .{ .fallback = {} };
+    const flags: ir.FlagMode = if (!set_flags) .none else if (info.arith) .nzcv else .nz;
+    return .{ .alu_reg = .{
+        .op = info.op,
+        .rd = rd,
+        .rn = rn,
+        .rm = rm,
+        .shift_op = @fromBackingInt(@intCast(shift_type)),
+        .shift_imm = shift_imm,
+        .flags = flags,
+    } };
+}
+
+fn lowerLdStNegImm8(hw1: u16, hw2: u16) ir.Kind {
+    const rn: u4 = @intCast(hw1 & 0xF);
+    const rt: u4 = @intCast((hw2 >> 12) & 0xF);
+    if (rn == 15 or rt == 15 or rt == 13) return .{ .fallback = {} };
+    const signed = ((hw1 >> 8) & 1) == 1;
+    const size = (hw1 >> 5) & 3;
+    const is_load = ((hw1 >> 4) & 1) == 1;
+    if (size > 2) return .{ .fallback = {} };
+    if (signed and (!is_load or size == 2)) return .{ .fallback = {} };
+    const width: ir.MemWidth = switch (size) {
+        0 => if (signed) .s8 else .u8,
+        1 => if (signed) .s16 else .u16,
+        else => .u32,
+    };
+    const off: i32 = -@as(i32, hw2 & 0xFF);
+    return if (is_load)
+        .{ .load_imm = .{ .rt = rt, .rn = rn, .offset = off, .width = width } }
+    else
+        .{ .store_imm = .{ .rt = rt, .rn = rn, .offset = off, .width = width } };
+}
+
+fn lowerMul32(hw1: u16, hw2: u16) ir.Kind {
+    const rn: u4 = @intCast(hw1 & 0xF);
+    const rd: u4 = @intCast((hw2 >> 8) & 0xF);
+    const rm: u4 = @intCast(hw2 & 0xF);
+    if (rd == 13 or rd == 15 or rn == 13 or rn == 15 or rm == 13 or rm == 15) {
+        return .{ .fallback = {} };
+    }
+    return .{ .alu_reg = .{ .op = .mul, .rd = rd, .rn = rn, .rm = rm, .flags = .none } };
+}
+
 test "lower_t32 decodes BL, MOVW, VLDRW, VADD.I32" {
     // BL +0x100 from 0x1000 -> target 0x1104
     const bl = lower(0x1000, 0xF000, 0xF880, true);
@@ -295,4 +388,35 @@ test "lower_t32 decodes BL, MOVW, VLDRW, VADD.I32" {
     try std.testing.expectEqual(@as(u3, 2), vadd.kind.mve_op.qd);
     try std.testing.expectEqual(@as(u3, 0), vadd.kind.mve_op.qn);
     try std.testing.expectEqual(@as(u3, 1), vadd.kind.mve_op.qm);
+}
+
+test "lower_t32 lowers shifted-reg ALU, neg-imm8 load/store, MUL.W, and scalar FP" {
+    // ADD.W r4, r5, r6, LSL #2 (0xeb05 0x0486)
+    const add_sh = lower(0x1000, 0xEB05, 0x0486, true);
+    try std.testing.expectEqual(ir.AluOp.add, add_sh.kind.alu_reg.op);
+    try std.testing.expectEqual(@as(u4, 4), add_sh.kind.alu_reg.rd);
+    try std.testing.expectEqual(@as(u4, 5), add_sh.kind.alu_reg.rn);
+    try std.testing.expectEqual(@as(u4, 6), add_sh.kind.alu_reg.rm);
+    try std.testing.expectEqual(ir.ShiftOp.lsl, add_sh.kind.alu_reg.shift_op);
+    try std.testing.expectEqual(@as(u5, 2), add_sh.kind.alu_reg.shift_imm);
+
+    // Reject RRX (shift_type=3, shift_imm=0)
+    const rrx = lower(0x1004, 0xEB05, 0x0436, true);
+    try std.testing.expect(rrx.kind == .fallback);
+
+    // STRB r10, [r1, #-1] (0xf801 0xac01)
+    const neg_st = lower(0x1008, 0xF801, 0xAC01, true);
+    try std.testing.expectEqual(@as(i32, -1), neg_st.kind.store_imm.offset);
+    try std.testing.expectEqual(ir.MemWidth.u8, neg_st.kind.store_imm.width);
+
+    // MUL r9, r0, r10 (0xfb00 0xf90a)
+    const mul = lower(0x100C, 0xFB00, 0xF90A, true);
+    try std.testing.expectEqual(ir.AluOp.mul, mul.kind.alu_reg.op);
+    try std.testing.expectEqual(@as(u4, 9), mul.kind.alu_reg.rd);
+
+    // VMUL.F32 s2, s2, s0 (0xee21 0x1a00) -> fp_pure; VSTR s12, [r12, #8] (0xed8c 0x6a02) -> fp_core
+    const vmul = lower(0x1010, 0xEE21, 0x1A00, true);
+    try std.testing.expectEqual(ir.MveKind.fp_pure, vmul.kind.mve_op.kind);
+    const vstr = lower(0x1014, 0xED8C, 0x6A02, true);
+    try std.testing.expectEqual(ir.MveKind.fp_core, vstr.kind.mve_op.kind);
 }
