@@ -116,6 +116,19 @@ pub const HighWater = struct {
     }
 };
 
+/// CCR.STKOFHFNMIGN (bit 10): ignore stack-limit faults at negative
+/// execution priority (HardFault, NMI, or FAULTMASK set), DDI0553 B3.21.
+pub const ccr_stkofhfnmign: u32 = 1 << 10;
+
+/// Whether stack-limit checking is suppressed by CCR.STKOFHFNMIGN because
+/// execution priority is negative or entry targets HardFault (3) / NMI (2).
+pub fn limitIgnored(cpu: anytype, target_exception: ?u9) bool {
+    const neg = cpu.boosted() or target_exception == 2 or target_exception == 3;
+    if (!neg) return false;
+    const ccr = cpu.bus.readWord(memmap.scb.ccr) catch return false;
+    return ccr & ccr_stkofhfnmign != 0;
+}
+
 /// The four stack pointers an instruction may move, taken before it runs so
 /// a write that crosses MSPLIM or PSPLIM can be undone. SG and BXNS swap the
 /// banks without moving a pointer, so each is compared in its own bank.
@@ -145,10 +158,11 @@ pub const StackPointers = struct {
         const r = &cpu.regs;
         const o = &cpu.banked.other;
         const was = self.inBanks(cpu);
-        const hit = (r.msp != was.msp and r.msp < r.msplim) or
+        const crossed = (r.msp != was.msp and r.msp < r.msplim) or
             (r.psp != was.psp and r.psp < r.psplim) or
             (o.msp != was.other_msp and o.msp < o.msplim) or
             (o.psp != was.other_psp and o.psp < o.psplim);
+        const hit = crossed and !limitIgnored(cpu, null);
         if (!hit and comptime !@typeInfo(@TypeOf(cpu)).pointer.attrs.@"const") {
             cpu.active.stack_hwm.observe(r.msp, r.psp);
         }

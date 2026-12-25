@@ -6,6 +6,7 @@ const std = @import("std");
 const Cpu = @import("../cpu.zig").Cpu;
 const Instr = @import("../instr.zig").Instr;
 const op = @import("../op.zig");
+const stack_pointers = @import("../stack_pointers.zig");
 
 const chip_root = @import("../../../root.zig");
 
@@ -51,7 +52,9 @@ fn addSp(cpu: *Cpu, instr: Instr) op.Error!void {
 }
 
 fn subSp(cpu: *Cpu, instr: Instr) op.Error!void {
-    cpu.regs.setSp(cpu.regs.sp() -% imm7(instr.hw1));
+    const amount = imm7(instr.hw1);
+    if (cpu.regs.spUnderflows(amount) and !stack_pointers.limitIgnored(cpu, null)) return error.StackOverflow;
+    cpu.regs.setSp(cpu.regs.sp() -% amount);
 }
 
 fn addRdSp(cpu: *Cpu, instr: Instr) op.Error!void {
@@ -141,4 +144,38 @@ test "neighbouring encodings are not claimed" {
     for ([_]u16{ 0xB580, 0xB240, 0xB100, 0x9800, 0x4A13, 0xB680 }) |hw1| {
         try std.testing.expect(sp_arith.group.decode(.{ .address = 0, .hw1 = hw1, .size = 2 }) == null);
     }
+}
+
+test "sub sp wrapping past zero raises StackOverflow when MSPLIM is set" {
+    var cpu: test_Cpu = .{ .bus = noBus() };
+    cpu.regs.msp = 4;
+    cpu.regs.msplim = 0x10;
+    try std.testing.expectError(error.StackOverflow, run(&cpu, 0, 0xB082)); // sub sp, #8
+    try std.testing.expectEqual(@as(u32, 4), cpu.regs.msp);
+}
+
+test "CCR.STKOFHFNMIGN allows sub sp across MSPLIM under FAULTMASK" {
+    const CcrBus = struct {
+        ccr: u32 = stack_pointers.ccr_stkofhfnmign,
+
+        fn view(self: *@This()) bus.Bus {
+            return .{ .ctx = self, .vtable = &.{ .read = read, .write = refuseWrite } };
+        }
+
+        fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (address == chip_root.core.memmap.scb.ccr and into.len == 4) {
+                std.mem.writeInt(u32, into[0..4], self.ccr, .little);
+                return;
+            }
+            return bus.Error.Unmapped;
+        }
+    };
+    var ccr_bus: CcrBus = .{};
+    var cpu: test_Cpu = .{ .bus = ccr_bus.view() };
+    cpu.regs.msp = 0x2000_0100;
+    cpu.regs.msplim = 0x2000_0100;
+    cpu.regs.faultmask = 1;
+    try run(&cpu, 0, 0xB082); // sub sp, #8
+    try std.testing.expectEqual(@as(u32, 0x2000_00F8), cpu.regs.msp);
 }

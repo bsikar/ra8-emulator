@@ -10,6 +10,7 @@ const exc_return = @import("exc_return.zig");
 const fp_frame = @import("fp/frame.zig");
 const Fpscr = @import("../fpu/fpscr.zig").Fpscr;
 const frame = @import("frame.zig");
+const memmap = @import("../../memmap.zig");
 const regs_mod = @import("../regs.zig");
 const stack_fault = @import("stack_fault.zig");
 const Vpr = @import("../mve/predicate.zig").Vpr;
@@ -25,12 +26,22 @@ pub const Error = bus.Error || stack_fault.UnstackError || error{ InvalidReturn,
 /// Bit 9 is the frame's realignment marker, not state.
 pub const restored: u32 = 0xFF0F_FDFF;
 
+/// CCR.NONBASETHRDENA (bit 0): allow returning to Thread mode while outer
+/// exceptions remain active (DDI0553 B3.19 ExceptionReturn).
+const ccr_nonbasethrdena: u32 = 1 << 0;
+
+const HiddenPop = struct {
+    sp: u32,
+    saved: ?callee.Callee = null,
+};
+
 pub fn from(cpu: *Cpu, value: u32) Error!void {
     const target = exc_return.decode(value) orelse return error.InvalidReturn;
     if (target.secure and cpu.banked.current == .non_secure) return error.SecureReturn;
     // The return is made in the state the exception was taken to, then
     // switches to the state whose stack holds the frame (S).
     if (target.secure != (cpu.banked.current == .secure)) return error.InvalidReturn;
+    if (!activeDepthAllows(cpu, target.thread)) return error.InvalidReturn;
     clearFaultmask(cpu);
     cpu.banked.switchTo(&cpu.regs, if (target.secure_stack) .secure else .non_secure);
     const r = &cpu.regs;
@@ -38,16 +49,29 @@ pub fn from(cpu: *Cpu, value: u32) Error!void {
     stack_fault.beginReturn(cpu, target.thread);
     defer stack_fault.end(cpu);
     const use_psp = frameUsesPsp(r, target);
-    const at = try popHidden(cpu, target, if (use_psp) r.psp else r.msp);
-    const popped = try popFrame(cpu, target, at);
+    const hidden = try popHidden(cpu, target, if (use_psp) r.psp else r.msp);
+    const popped = try popFrame(cpu, target, hidden.sp);
     const f = popped.frame;
-    // Returning to Thread mode with an exception number stacked, or to
-    // Handler mode with none, is an INVPC UsageFault.
-    if (target.thread != (f[frame.slot.xpsr] & regs_mod.xpsr_bits.ipsr == 0)) return error.InvalidReturn;
+    if (hidden.saved) |saved| {
+        for (saved, 4..) |word, i| {
+            r.low[i] = word;
+        }
+    }
     if (use_psp) r.setPsp(popped.sp) else r.setMsp(popped.sp);
     restoreSpsel(cpu, target);
     restoreRegs(r, f, target.fp);
     cpu.event = true;
+}
+
+/// DDI0553 B3.19 ExceptionReturn active-count check: returning to Handler mode
+/// requires an outer active exception, and returning to Thread mode while outer
+/// exceptions remain active requires CCR.NONBASETHRDENA.
+fn activeDepthAllows(cpu: *const Cpu, to_thread: bool) bool {
+    if (cpu.active.depth == 0) return true;
+    if (!to_thread) return cpu.active.depth > 1;
+    if (cpu.active.depth == 1) return true;
+    const ccr = cpu.bus.readWord(memmap.scb.ccr) catch 0;
+    return ccr & ccr_nonbasethrdena != 0;
 }
 
 /// Exception return clears FAULTMASK in the returning exception's bank,
@@ -58,32 +82,42 @@ fn clearFaultmask(cpu: *Cpu) void {
     }
 }
 
-fn popHidden(cpu: *Cpu, target: exc_return.Target, sp: u32) Error!u32 {
-    if (!target.secure_stack or target.secure) return sp;
+fn popHidden(cpu: *Cpu, target: exc_return.Target, sp: u32) Error!HiddenPop {
+    if (!target.secure_stack or target.secure) return .{ .sp = sp };
     const hidden = callee.pop(cpu.bus, sp, target.fp) catch |err| switch (err) {
         error.Integrity => return error.Integrity,
         else => return stack_fault.unstackError(cpu),
     };
-    for (hidden.callee, 4..) |word, i| {
-        cpu.regs.low[i] = word;
-    }
-    return hidden.sp;
+    return .{ .sp = hidden.sp, .saved = hidden.callee };
+}
+
+fn frameModeMatches(f: frame.Frame, to_thread: bool) bool {
+    return to_thread == (f[frame.slot.xpsr] & regs_mod.xpsr_bits.ipsr == 0);
 }
 
 fn popFrame(cpu: *Cpu, target: exc_return.Target, at: u32) Error!frame.Popped {
     if (!target.fp) {
+        const popped = frame.pop(cpu.bus, at) catch return stack_fault.unstackError(cpu);
+        if (!frameModeMatches(popped.frame, target.thread)) return error.InvalidReturn;
         if (cpu.fp.context.fpccr.clronret == 1) clearCallerSaved(cpu);
-        return frame.pop(cpu.bus, at) catch return stack_fault.unstackError(cpu);
+        return popped;
     }
     const ts = target.secure_stack and cpu.fp.context.fpccr.ts == 1;
+    if (cpu.fp.context.fpccr.lspact == 1) return popLazyFpFrame(cpu, target, at, ts);
     const ext = fp_frame.pop(cpu.bus, at, ts) catch return stack_fault.unstackError(cpu);
-    if (target.thread != (ext.frame[frame.slot.xpsr] & regs_mod.xpsr_bits.ipsr == 0)) return error.InvalidReturn;
-    if (cpu.fp.context.fpccr.lspact == 1) {
-        // Lazy stacking never triggered: the handler ran no FP instruction,
-        // so the registers still hold this context (RA8EMU-163).
-        cpu.fp.context.fpccr.lspact = 0;
-    } else restoreFp(cpu, ext.fp);
+    if (!frameModeMatches(ext.frame, target.thread)) return error.InvalidReturn;
+    restoreFp(cpu, ext.fp);
     return .{ .frame = ext.frame, .sp = ext.sp };
+}
+
+fn popLazyFpFrame(cpu: *Cpu, target: exc_return.Target, at: u32, ts: bool) Error!frame.Popped {
+    // Lazy stacking never triggered: do not read the unallocated FP words
+    // from the stack, only unstack the basic 8-word frame and release space.
+    const basic = frame.pop(cpu.bus, at) catch return stack_fault.unstackError(cpu);
+    if (!frameModeMatches(basic.frame, target.thread)) return error.InvalidReturn;
+    cpu.fp.context.fpccr.lspact = 0;
+    const pad: u32 = if (basic.frame[frame.slot.xpsr] & frame.realigned != 0) 4 else 0;
+    return .{ .frame = basic.frame, .sp = (at +% fp_frame.sizeFor(ts)) | pad };
 }
 
 fn restoreRegs(r: *regs_mod.Regs, f: frame.Frame, fp: bool) void {
@@ -351,4 +385,82 @@ test "a Non-secure handler returning to a Secure exception tail-chains SecureFau
     try std.testing.expectEqual(@as(u32, 1), cpu.secure_faults);
     // No new frame: the refused one stays on the Non-secure stack.
     try std.testing.expectEqual(frame_at, cpu.banked.other.msp);
+}
+
+test "lazy FP return with LSPACT set skips reading FP stack slots and restores SP" {
+    const NoFpReads = struct {
+        ram: *fixture.Ram,
+        fp_start: u32,
+
+        fn view(self: *@This()) bus.Bus {
+            return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+        }
+
+        fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (address >= self.fp_start and address < self.fp_start + 0x48) return error.Unmapped;
+            return self.ram.view().read(address, into);
+        }
+
+        fn write(ctx: *anyopaque, address: u32, bytes: []const u8) bus.Error!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return self.ram.view().write(address, bytes);
+        }
+    };
+    var ram: fixture.Ram = .{};
+    program(&ram, bx_lr);
+    var cpu = try fixture.boot(&ram);
+    cpu.regs.control |= test_regs.control_bits.fpca;
+    cpu.fp.bank.writeS(0, 0x3F80_0000);
+    try std.testing.expectEqual(@as(?chip_root.core.cpu.cpu.Stop, null), cpu.step());
+    try std.testing.expectEqual(@as(u1, 1), cpu.fp.context.fpccr.lspact);
+
+    var guarded: NoFpReads = .{ .ram = &ram, .fp_start = cpu.regs.msp + 0x20 };
+    cpu.bus = guarded.view();
+    try std.testing.expectEqual(@as(?chip_root.core.cpu.cpu.Stop, null), cpu.step());
+    try std.testing.expectEqual(fixture.code + 2, cpu.regs.pc);
+    try std.testing.expectEqual(fixture.msp_top, cpu.regs.msp);
+    try std.testing.expectEqual(@as(u1, 0), cpu.fp.context.fpccr.lspact);
+    try std.testing.expectEqual(@as(u32, 0x3F80_0000), cpu.fp.bank.readS(0));
+}
+
+test "nested exception returning to Thread mode faults INVPC unless CCR.NONBASETHRDENA is set" {
+    var ram: fixture.Ram = .{};
+    program(&ram, bx_lr);
+    ram.putWord(fixture.base + 6 * 4, usage_handler | 1);
+    ram.putWord(chip_root.core.memmap.scb.shcsr, 1 << 18);
+    var cpu = try fixture.boot(&ram);
+    try std.testing.expect(cpu.active.push(.{ .number = 14, .priority = 0x80 }));
+    _ = cpu.step(); // SVC enters as nested exception (active.depth == 2)
+    try std.testing.expectEqual(@as(usize, 2), cpu.active.depth);
+    cpu.regs.lr = 0xFFFF_FFF9; // Thread mode return with CCR.NONBASETHRDENA == 0
+    try std.testing.expectEqual(@as(?chip_root.core.cpu.cpu.Stop, null), cpu.step());
+    try std.testing.expectEqual(usage_handler, cpu.regs.pc);
+    try std.testing.expectEqual(@as(u32, 1 << 18), ram.word(chip_root.core.memmap.scb.cfsr));
+
+    // With CCR.NONBASETHRDENA set, returning to Thread mode while outer exception is active succeeds.
+    var ram2: fixture.Ram = .{};
+    program(&ram2, bx_lr);
+    ram2.putWord(chip_root.core.memmap.scb.ccr, 1 << 0);
+    var cpu2 = try fixture.boot(&ram2);
+    try std.testing.expect(cpu2.active.push(.{ .number = 14, .priority = 0x80 }));
+    _ = cpu2.step();
+    cpu2.regs.lr = 0xFFFF_FFF9;
+    try std.testing.expectEqual(@as(?chip_root.core.cpu.cpu.Stop, null), cpu2.step());
+    try std.testing.expectEqual(fixture.code + 2, cpu2.regs.pc);
+    try std.testing.expect(!cpu2.regs.handlerMode());
+}
+
+test "returning to Handler mode with no outer active exception faults INVPC even with forged IPSR" {
+    var ram: fixture.Ram = .{};
+    program(&ram, bx_lr);
+    ram.putWord(fixture.base + 6 * 4, usage_handler | 1);
+    ram.putWord(chip_root.core.memmap.scb.shcsr, 1 << 18);
+    var cpu = try fixture.boot(&ram);
+    _ = cpu.step(); // active.depth == 1
+    ram.putWord(cpu.regs.msp + 28, test_regs.xpsr_bits.thumb | 14); // forge nonzero IPSR on stack
+    cpu.regs.lr = 0xFFFF_FFF1;
+    try std.testing.expectEqual(@as(?chip_root.core.cpu.cpu.Stop, null), cpu.step());
+    try std.testing.expectEqual(usage_handler, cpu.regs.pc);
+    try std.testing.expectEqual(@as(u32, 1 << 18), ram.word(chip_root.core.memmap.scb.cfsr));
 }

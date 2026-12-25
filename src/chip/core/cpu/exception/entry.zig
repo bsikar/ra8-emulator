@@ -17,6 +17,7 @@ const frame = @import("frame.zig");
 const memmap = @import("../../memmap.zig");
 const regs_mod = @import("../regs.zig");
 const stack_fault = @import("stack_fault.zig");
+const stack_pointers = @import("../stack_pointers.zig");
 const State = @import("../../banked.zig").State;
 const sysreg = @import("../sysreg.zig");
 const target = @import("target.zig");
@@ -60,7 +61,9 @@ pub fn takeDetailed(cpu: *Cpu, number: Number, return_address: u32) bus.Error!Re
     const size = if (fp) fp_frame.sizeFor(ts) else frame.size;
     const at = frameAddress(r.sp(), size);
     const limit = r.spLimit();
-    const overflow = r.spUnderflows(size +% (r.sp() & 4));
+    const extra = if (from_secure and !to_secure) callee.size else 0;
+    const overflow = !stack_pointers.limitIgnored(cpu, number) and
+        r.spUnderflows(size +% (r.sp() & 4) +% extra);
     const failed = pushEntryFrame(cpu, number, stacked, at, limit, overflow, from_secure, to_secure, fp, ts);
     if (from_secure and !to_secure and (overflow or failed != null)) scrubSecure(cpu, ts);
     r.lr = exc_return.forEntry(from);
@@ -577,6 +580,38 @@ test "a lazy FP entry inside the limit leaves SPLIMVIOL clear" {
     cpu.fp.context.fpccr.splimviol = 1;
     try std.testing.expect(!try entry.take(&cpu, 11, 0x2000_0102));
     try std.testing.expectEqual(@as(u1, 0), cpu.fp.context.fpccr.splimviol);
+}
+
+test "Non-secure exception over Secure code counts callee frame toward MSPLIM" {
+    var ram: fixture.Ram = .{};
+    ram.putWord(test_memmap.scb.shcsr, usage_fault_enable);
+    ram.putWord(test_memmap.scb.shpr1, 0);
+    ram.putWord(fixture.base + 16 * 4, fixture.handler | 1);
+    ram.putWord(fixture.base + 6 * 4, fixture.handler | 1);
+    ram.putWord(target.itns, 1); // IRQ 0 (exception 16) targets Non-secure
+    var cpu = try fixture.boot(&ram);
+    // 0x30 bytes fit the 0x20 caller frame alone, but not the 0x28 callee context.
+    const limit = fixture.msp_top - 0x30;
+    cpu.regs.msplim = limit;
+    ram.putWord(limit - 4, 0xCAFE_BABE);
+
+    try dispatch.enter(&cpu, .{ .number = 16, .priority = 0xFF }, fixture.code);
+    try std.testing.expectEqual(@as(u32, 6), cpu.regs.xpsr & test_regs.xpsr_bits.ipsr);
+    try std.testing.expectEqual(stkof, ram.word(test_memmap.scb.cfsr));
+    try std.testing.expectEqual(limit, cpu.regs.msp);
+    try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), ram.word(limit - 4));
+}
+
+test "CCR.STKOFHFNMIGN suppresses MSPLIM overflow on HardFault entry" {
+    var ram: fixture.Ram = .{};
+    ram.putWord(test_memmap.scb.ccr, stack_pointers.ccr_stkofhfnmign);
+    ram.putWord(fixture.base + 3 * 4, fixture.handler | 1);
+    var cpu = try fixture.boot(&ram);
+    cpu.regs.msplim = fixture.msp_top - 16;
+
+    try std.testing.expect(!try entry.take(&cpu, 3, fixture.code));
+    try std.testing.expectEqual(@as(u32, 3), cpu.regs.xpsr & test_regs.xpsr_bits.ipsr);
+    try std.testing.expectEqual(fixture.msp_top - 0x20, cpu.regs.msp);
 }
 
 test {

@@ -19,7 +19,7 @@
 //! never checked by the MPU, and while the core runs at a negative priority
 //! (HardFault, NMI, or FAULTMASK set) the MPU is off unless CTRL.HFNMIENA.
 //!
-//! A multi-byte access is checked at its first byte.
+//! A multi-byte access is checked across every 32-byte granule it spans.
 
 const std = @import("std");
 
@@ -73,6 +73,24 @@ pub const Check = struct {
         if (!self.armed or !refuses(self.active(), address, kind, self.privileged)) return true;
         if (self.refused == null) self.refused = address;
         return false;
+    }
+
+    /// Whether a multi-byte access `[address, address + len)` may go ahead,
+    /// checking every 32-byte granule boundary spanned plus the final byte.
+    pub fn allowsSpan(self: *Check, address: u32, len: usize, kind: mpu_fault.Kind) bool {
+        if (!self.armed or len == 0) return true;
+        const unit = self.active();
+        var offset: u32 = 0;
+        const last_off: u32 = @intCast(len - 1);
+        while (true) {
+            const at = address +% offset;
+            if (refuses(unit, at, kind, self.privileged)) {
+                if (self.refused == null) self.refused = at;
+                return false;
+            }
+            if (offset == last_off) return true;
+            offset = if (last_off - offset > 32) offset + 32 else last_off;
+        }
     }
 
     /// Whether the MPU refuses fetching the instruction at `address`
@@ -294,4 +312,29 @@ test "a disabled Non-secure MPU leaves Non-secure accesses unchecked" {
     check.arm(false, false);
     try std.testing.expect(!check.armed);
     try std.testing.expect(check.allows(ram_ro[0], .store));
+}
+
+test "allowsSpan refuses multi-byte accesses crossing into a read-only or background region" {
+    const unit = unitOf(test_on);
+    var check: mpu_check.Check = .{ .unit = &unit };
+    check.arm(true, false);
+    // 4-byte store starting 2 bytes before ram_ro crosses into the read-only window.
+    try std.testing.expect(!check.allowsSpan(ram_ro[0] - 2, 4, .store));
+    try std.testing.expectEqual(@as(?u32, ram_ro[0] + 1), check.take());
+    // 4-byte load straddling past the end of ram_rw hits the background region.
+    try std.testing.expect(!check.allowsSpan(ram_rw[1] - 1, 4, .load));
+    try std.testing.expectEqual(@as(?u32, ram_rw[1] + 2), check.take());
+    // Contained 4-byte store inside ram_rw stays allowed.
+    try std.testing.expect(check.allowsSpan(ram_ro[0] - 4, 4, .store));
+}
+
+test "refusesFetch honors Armv8.1-M RLAR.PXN for privileged code only" {
+    var unit = unitOf(test_on);
+    unit.table[1] = test_mpu.Region.fromPair(
+        ram_ro[0] | test_mpu.field.rbar_ap_unprivileged,
+        (ram_ro[1] & test_mpu.field.address) | test_mpu.field.rlar_pxn | test_mpu.field.rlar_enable,
+    );
+    const check: mpu_check.Check = .{ .unit = &unit };
+    try std.testing.expect(check.refusesFetch(ram_ro[0], true, false));
+    try std.testing.expect(!check.refusesFetch(ram_ro[0], false, false));
 }

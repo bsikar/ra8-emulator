@@ -12,6 +12,7 @@ const alignment = @import("../alignment.zig");
 const Cpu = @import("../cpu.zig").Cpu;
 const Instr = @import("../instr.zig").Instr;
 const op = @import("../op.zig");
+const stack_pointers = @import("../stack_pointers.zig");
 
 const chip_root = @import("../../../root.zig");
 
@@ -47,7 +48,8 @@ fn push(cpu: *Cpu, instr: Instr) op.Error!void {
     const start = cpu.regs.sp() -% 4 * @as(u32, @popCount(registers));
     var address = start;
     try alignment.memA(start, 4);
-    if (cpu.regs.spUnderflows(4 * @as(u32, @popCount(registers)))) return error.StackOverflow;
+    const push_bytes = 4 * @as(u32, @popCount(registers));
+    if (cpu.regs.spUnderflows(push_bytes) and !stack_pointers.limitIgnored(cpu, null)) return error.StackOverflow;
     for (0..16) |i| {
         if (registers & (@as(u16, 1) << @intCast(i)) == 0) continue;
         var bytes: [4]u8 = undefined;
@@ -198,4 +200,38 @@ test "push wrapping SP past zero still raises StackOverflow when MSPLIM is set" 
     cpu.regs.msplim = 4;
     try std.testing.expectError(error.StackOverflow, run(&cpu, 0xB407)); // push {r0, r1, r2}
     try std.testing.expectEqual(@as(u32, 8), cpu.regs.msp);
+}
+
+test "CCR.STKOFHFNMIGN allows push across MSPLIM under FAULTMASK" {
+    const CcrRam = struct {
+        ram: Ram = .{},
+        ccr: u32 = stack_pointers.ccr_stkofhfnmign,
+
+        fn view(self: *@This()) test_bus.Bus {
+            return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+        }
+
+        fn read(ctx: *anyopaque, address: u32, into: []u8) test_bus.Error!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (address == chip_root.core.memmap.scb.ccr and into.len == 4) {
+                std.mem.writeInt(u32, into[0..4], self.ccr, .little);
+                return;
+            }
+            return self.ram.view().read(address, into);
+        }
+
+        fn write(ctx: *anyopaque, address: u32, from: []const u8) test_bus.Error!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return self.ram.view().write(address, from);
+        }
+    };
+    var ccr_ram: CcrRam = .{};
+    var cpu: test_Cpu = .{ .bus = ccr_ram.view() };
+    cpu.regs.msp = Ram.base + 64;
+    cpu.regs.msplim = Ram.base + 64;
+    cpu.regs.faultmask = 1;
+    cpu.regs.low[0] = 0x1234_5678;
+    try run(&cpu, 0xB401); // push {r0}
+    try std.testing.expectEqual(Ram.base + 60, cpu.regs.msp);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), ccr_ram.ram.word(Ram.base + 60));
 }

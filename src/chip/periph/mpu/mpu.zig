@@ -101,6 +101,8 @@ pub const field = struct {
     pub const rbar_ap_ro: u32 = 1 << 2;
     /// RLAR[0] EN, the region-enable bit.
     pub const rlar_enable: u32 = 1 << 0;
+    /// RLAR[4] PXN, Armv8.1-M Privileged Execute-Never (DDI0553B.y D1.2.156).
+    pub const rlar_pxn: u32 = 1 << 4;
     /// BASE and LIMIT hold [31:5]: regions are aligned and sized in 32 bytes.
     pub const address: u32 = 0xFFFF_FFE0;
     /// A LIMIT is inclusive, so the low five bits the field cannot hold read
@@ -121,6 +123,8 @@ pub const Region = struct {
     limit: u32 = 0,
     read_only: bool = false,
     executable: bool = true,
+    /// RLAR.PXN (bit 4): privileged instruction fetches are refused.
+    priv_exec_never: bool = false,
     /// RBAR.AP[1]: whether unprivileged code may touch the region at all. A
     /// region without it is privileged-only, and an unprivileged access to it
     /// is refused whichever direction it goes.
@@ -140,6 +144,7 @@ pub const Region = struct {
             .limit = (rlar & field.address) | field.limit_low,
             .read_only = rbar & field.rbar_ap_ro != 0,
             .executable = rbar & field.rbar_xn == 0,
+            .priv_exec_never = rlar & field.rlar_pxn != 0,
             .unprivileged = rbar & field.rbar_ap_unprivileged != 0,
             .enabled = rlar & field.rlar_enable != 0,
             .rbar = rbar,
@@ -172,14 +177,14 @@ pub const Region = struct {
             // by every region this model knows how to program.
             .load => .allowed,
             .store => if (self.read_only) .permission else .allowed,
-            .fetch => if (self.executable) .allowed else .permission,
+            .fetch => if (self.executable and !(privileged and self.priv_exec_never)) .allowed else .permission,
         };
     }
 
     /// Whether any access into this region could be refused, which is what
     /// decides if enforcement needs a trap over its span at all.
     pub fn guarded(self: Region) bool {
-        return self.read_only or !self.executable or !self.unprivileged;
+        return self.read_only or !self.executable or self.priv_exec_never or !self.unprivileged;
     }
 };
 
@@ -658,6 +663,19 @@ test "a privileged-only region refuses a load as well" {
     const region = test_mpu.Region.fromPair(0x2200_0000, 0x2200_0FE0 | test_mpu.field.rlar_enable);
     try std.testing.expectEqual(test_mpu.Region.Refusal.privilege, region.refuses(.load, false));
     try std.testing.expectEqual(test_mpu.Region.Refusal.allowed, region.refuses(.load, true));
+}
+
+test "Armv8.1-M RLAR.PXN refuses privileged fetches while allowing unprivileged fetches" {
+    const region = test_mpu.Region.fromPair(
+        0x2200_0000 | test_mpu.field.rbar_ap_unprivileged,
+        0x2200_0FE0 | test_mpu.field.rlar_pxn | test_mpu.field.rlar_enable,
+    );
+    try std.testing.expect(region.priv_exec_never);
+    try std.testing.expect(region.guarded());
+    try std.testing.expectEqual(test_mpu.Region.Refusal.permission, region.refuses(.fetch, true));
+    try std.testing.expectEqual(test_mpu.Region.Refusal.allowed, region.refuses(.fetch, false));
+    try std.testing.expectEqual(test_mpu.Region.Refusal.allowed, region.refuses(.load, true));
+    try std.testing.expectEqual(test_mpu.Region.Refusal.allowed, region.refuses(.store, true));
 }
 
 test {

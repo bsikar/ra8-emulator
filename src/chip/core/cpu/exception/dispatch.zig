@@ -62,8 +62,8 @@ pub fn poll(cpu: *Cpu) Error!bool {
     const selected_fault = fault_first;
     const r = &cpu.regs;
     const candidate = winner orelse return false;
-    if (active.group(
-        candidate.priority,
+    if (active.effectivePriority(
+        candidate,
         split,
     ) >= active.executionPriority(
         &cpu.active,
@@ -405,6 +405,23 @@ test "dispatch records real IRQ entry latency histogram when masked IRQ becomes 
     try std.testing.expectEqual(@as(u64, 45), snap.irq_max_latency_cycles);
     // 45 cycles falls in bucket 3 (32..63).
     try std.testing.expectEqual(@as(u64, 1), snap.buckets[3]);
+}
+
+test "NMI preempts PRIMASK, FAULTMASK, and active HardFault but never re-enters itself" {
+    var ram: fixture.Ram = .{};
+    var fake: Fake = .{};
+    var cpu = try setup(&ram, &fake);
+    ram.putWord(fixture.base + 2 * 4, fixture.handler | 1);
+    fake.pending = .{ .number = 2, .priority = 0 };
+    cpu.regs.primask = 1;
+    cpu.regs.faultmask = 1;
+    try std.testing.expect(cpu.active.push(.{ .number = 3, .priority = 0 }));
+    try std.testing.expect(try poll(&cpu));
+    try std.testing.expectEqual(@as(u9, 2), cpu.active.running().?.number);
+    try std.testing.expectEqual(@as(u32, 1), fake.taken);
+    // While NMI is already active, another pending NMI cannot re-enter.
+    fake.pending = .{ .number = 2, .priority = 0 };
+    try std.testing.expect(!try poll(&cpu));
 }
 
 const Fake = Fake_mod.Fake;

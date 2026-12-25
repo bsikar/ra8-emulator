@@ -203,7 +203,7 @@ pub const Cpu = struct {
         if (self.banked.current == .non_secure and attribution.refusesEntry(self.attribution, instr)) {
             return self.secureFault(.invep, address, 0, .{ .invalid_state = address });
         }
-        if (self.banked.current == .secure and attribution.refusesTransition(self.attribution, address)) {
+        if (self.banked.current == .secure and attribution.refusesTransitionInstr(self.attribution, instr)) {
             return self.secureFault(.invtran, address, 0, .{ .invalid_state = address });
         }
         return null;

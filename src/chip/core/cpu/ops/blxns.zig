@@ -21,6 +21,7 @@ const Instr = @import("../instr.zig").Instr;
 const memmap = @import("../../memmap.zig");
 const op = @import("../op.zig");
 const regs = @import("../regs.zig");
+const stack_pointers = @import("../stack_pointers.zig");
 const tz = @import("../../tz.zig");
 
 const chip_root = @import("../../../root.zig");
@@ -71,7 +72,7 @@ fn call(cpu: *Cpu, instr: Instr) op.Error!void {
 fn pushReturn(cpu: *Cpu, after: u32) op.Error!void {
     const ipsr = cpu.regs.xpsr & xpsr_bits.ipsr;
     const sfpa: u32 = if (cpu.regs.control & control_bits.sfpa != 0) retpsr_sfpa else 0;
-    if (cpu.regs.spUnderflows(8)) return error.StackOverflow;
+    if (cpu.regs.spUnderflows(8) and !stack_pointers.limitIgnored(cpu, null)) return error.StackOverflow;
     const frame = cpu.regs.sp() -% 8;
     try putWord(cpu, frame, after);
     try putWord(cpu, frame +% 4, ipsr | sfpa);
