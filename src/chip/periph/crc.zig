@@ -159,7 +159,7 @@ pub const Crc = struct {
     /// still counted, because the firmware still fed it.
     pub fn feed(self: *Crc, byte: u8) void {
         self.dor = foldByte(self.gps(), self.dor, byte);
-        self.bytes +%= 1;
+        self.bytes +|= 1;
     }
 
     /// A store to CRCCR0. DORCLR is spent here rather than kept: it clears
@@ -169,32 +169,36 @@ pub const Crc = struct {
     /// clear came with them, which is what makes `GPS | DORCLR` in one store
     /// select a polynomial and zero the remainder together.
     fn feedWord(self: *Crc, width: u3, value: u32) void {
+        const count: u3 = @min(width, 4);
+        if (count == 0) return;
         const mode = self.gps();
         var dor = self.dor;
         switch (mode) {
-            .crc32 => dor = foldWordReflected(&table_crc32, dor, width, value),
-            .crc32c => dor = foldWordReflected(&table_crc32c, dor, width, value),
-            .crc16 => dor = foldWordReflected(&table_crc16, dor, width, value),
+            .crc32 => dor = foldWordReflected(&table_crc32, dor, count, value),
+            .crc32c => dor = foldWordReflected(&table_crc32c, dor, count, value),
+            .crc16 => dor = foldWordReflected(&table_crc16, dor, count, value),
             else => {
                 var i: u3 = 0;
-                while (i < width) : (i += 1) {
+                while (i < count) : (i += 1) {
                     dor = foldByte(mode, dor, @truncate(value >> (@as(u5, i) * 8)));
                 }
             },
         }
         self.dor = dor;
-        self.bytes +%= width;
+        self.bytes +|= count;
     }
 
     pub fn control(self: *Crc, value: u8) void {
         self.cr0 = value & ~dorclr;
         if (value & dorclr == 0) return;
         self.dor = 0;
-        self.cleared +%= 1;
+        self.cleared +|= 1;
     }
 
-    pub fn read(self: *Crc, address: u32, width: u3) u32 {
-        const offset = address -% win_base;
+    pub fn read(self: *const Crc, address: u32, width: u3) u32 {
+        if (width == 0) return 0;
+        if (address < win_base or address - win_base >= win_span) return 0;
+        const offset = address - win_base;
         if (offset == off_cr0) return self.cr0;
         if (offset == off_cr1) return self.cr1;
         if (offset >= off_dor and offset < off_dor + 4) {
@@ -211,7 +215,9 @@ pub const Crc = struct {
     }
 
     pub fn write(self: *Crc, address: u32, width: u3, value: u32) void {
-        const offset = address -% win_base;
+        if (width == 0) return;
+        if (address < win_base or address - win_base >= win_span) return;
+        const offset = address - win_base;
         if (offset == off_cr0) {
             self.control(@truncate(value));
             return;
@@ -226,7 +232,7 @@ pub const Crc = struct {
         }
         if (offset >= off_dor and offset < off_dor + 4) {
             const shift: u5 = @intCast((offset - off_dor) * 8);
-            if (width >= 4) {
+            if (width >= 4 and offset == off_dor) {
                 self.dor = value;
                 return;
             }
@@ -243,6 +249,7 @@ pub const Crc = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
@@ -256,7 +263,7 @@ fn trim(value: u32, width: u3) u32 {
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Crc = @ptrCast(@alignCast(context));
+    const self: *const Crc = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -480,4 +487,48 @@ test "a unit that only ever had its remainder cleared still reports" {
     unit.write(test_regAddress(test_off_cr0), 1, @backingInt(test_Gps.crc32) | test_dorclr);
     try std.testing.expect(!unit.quiet());
     try std.testing.expectEqual(@as(u32, 0), unit.bytes);
+}
+
+test "crc ignores zero-width and out-of-window accesses and clamps wide CRCDIR writes" {
+    var unit = test_Crc.init();
+    unit.write(test_regAddress(test_off_cr0), 1, @backingInt(test_Gps.crc8));
+    unit.write(test_regAddress(test_off_dor), 4, 0x1122_3344);
+    unit.write(test_regAddress(test_off_dor), 0, 0xDEAD_BEEF);
+    unit.write(test_regAddress(test_off_cr0), 0, test_dorclr);
+    unit.write(mod.win_base - 4, 4, 0xFFFF_FFFF);
+    unit.write(mod.win_base + mod.win_span, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0x1122_3344), unit.dor);
+    try std.testing.expectEqual(@as(u32, 0), unit.cleared);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_regAddress(test_off_dor), 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(mod.win_base - 1, 1));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(mod.win_base + mod.win_span, 4));
+
+    // Unaligned word write to CRCDOR+2 preserves low halfword.
+    unit.write(test_regAddress(test_off_dor) + 2, 4, 0x0000_CAFE);
+    try std.testing.expectEqual(@as(u32, 0xCAFE_3344), unit.dor);
+
+    // Width > 4 on CRCDIR clamps cleanly to 4 bytes without u5 shift overflow.
+    var ref = test_Crc.init();
+    ref.write(test_regAddress(test_off_cr0), 1, @backingInt(test_Gps.crc8));
+    ref.write(test_regAddress(mod.off_dir), 4, 0x0102_0304);
+    var wide = test_Crc.init();
+    wide.write(test_regAddress(test_off_cr0), 1, @backingInt(test_Gps.crc8));
+    wide.write(test_regAddress(mod.off_dir), 7, 0x0102_0304);
+    try std.testing.expectEqual(ref.dor, wide.dor);
+    try std.testing.expectEqual(@as(u32, 4), wide.bytes);
+}
+
+test "crc saturates counters and wires pure peekFn" {
+    var unit = test_Crc.init();
+    unit.bytes = std.math.maxInt(u32) - 1;
+    unit.cleared = std.math.maxInt(u32);
+    unit.write(test_regAddress(test_off_cr0), 1, @backingInt(test_Gps.crc32) | test_dorclr);
+    unit.write(test_regAddress(mod.off_dir), 4, 0xAABB_CCDD);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.bytes);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.cleared);
+    try std.testing.expect(!unit.quiet());
+
+    const blk = unit.block();
+    const peek = blk.peekFn orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(unit.dor, peek(blk.context, test_regAddress(test_off_dor), 4));
 }

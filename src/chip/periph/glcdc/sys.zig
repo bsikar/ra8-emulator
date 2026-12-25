@@ -54,9 +54,13 @@ pub const state = struct {
     /// Every state this block models.
     pub const all: u32 = vpos | gr1_underflow | gr2_underflow;
 
-    /// The underflow bit belonging to graphics layer 1 or 2.
+    /// The underflow bit belonging to graphics layer 1 or 2, or 0 for unknown layers.
     fn underflowOf(layer: u8) u32 {
-        return if (layer == 1) gr1_underflow else gr2_underflow;
+        return switch (layer) {
+            1 => gr1_underflow,
+            2 => gr2_underflow,
+            else => 0,
+        };
     }
 };
 
@@ -132,7 +136,6 @@ pub const Syscnt = struct {
     /// DTCTEN or PANEL_CLK is answered from on silicon.
     pub fn latch(self: *Syscnt, offset: u32, value: u32) bool {
         if (!owns(offset)) return false;
-        self.writes +%= 1;
         switch (offset) {
             off.dtcten => self.detect = value & state.all,
             off.inten => self.interrupts = value & state.all,
@@ -140,10 +143,11 @@ pub const Syscnt = struct {
             // STMON is read-only. dev lets the write land and then reads it
             // back as status, so a driver that writes there is told its own
             // word.
-            off.stmon => self.status_writes +%= 1,
+            off.stmon => self.status_writes +|= 1,
             off.panel_clk => self.panel_clk = value,
             else => return false,
         }
+        self.writes +|= 1;
         return true;
     }
 
@@ -166,7 +170,7 @@ pub const Syscnt = struct {
     fn clear(self: *Syscnt, value: u32) void {
         const wanted = value & state.all;
         const stale = wanted & ~self.status;
-        if (stale != 0) self.stale_clears +%= @popCount(stale);
+        if (stale != 0) self.stale_clears +|= @popCount(stale);
         self.status &= ~wanted;
     }
 
@@ -191,30 +195,31 @@ pub const Syscnt = struct {
     /// started, in which case the panel stays dark and the refusal is kept.
     pub fn startFrame(self: *Syscnt) bool {
         if (self.clocked()) return true;
-        self.unclocked +%= 1;
+        self.unclocked +|= 1;
         return false;
     }
 
     /// A frame reached the panel: raise VPOS if it is armed, and count the
     /// frame either way.
     pub fn completeFrame(self: *Syscnt) void {
-        self.frames +%= 1;
-        if (!self.raise(state.vpos)) self.undetected +%= 1;
+        self.frames +|= 1;
+        if (!self.raise(state.vpos)) self.undetected +|= 1;
     }
 
     /// A graphics layer could not deliver its pixels in time.
     pub fn underflow(self: *Syscnt, layer: u8) void {
-        self.underflows +%= 1;
-        _ = self.raise(state.underflowOf(layer));
+        self.underflows +|= 1;
+        const bit = state.underflowOf(layer);
+        if (bit != 0) _ = self.raise(bit);
     }
 
     /// Put a state into the status word if it is armed. False when the
     /// detection is disarmed, in which case silicon reports nothing at all.
     fn raise(self: *Syscnt, bit: u32) bool {
         if (self.detect & bit == 0) return false;
-        if (self.status & bit == 0) self.detections +%= 1;
+        if (self.status & bit == 0) self.detections +|= 1;
         self.status |= bit;
-        if (self.interrupts & bit != 0) self.interrupts_due +%= 1;
+        if (self.interrupts & bit != 0) self.interrupts_due +|= 1;
         return true;
     }
 
@@ -274,7 +279,7 @@ test "a frame with VPOS armed shows up in STMON" {
     var unit = armed();
     try std.testing.expect(unit.startFrame());
     unit.completeFrame();
-    try std.testing.expectEqual(sys.state.vpos, unit.read(sys.off.stmon).?);
+    try std.testing.expectEqual(@as(?u32, sys.state.vpos), unit.read(sys.off.stmon));
     try std.testing.expectEqual(@as(u32, 1), unit.frames);
     try std.testing.expectEqual(@as(u32, 1), unit.detections);
     try std.testing.expectEqual(@as(u32, 0), unit.undetected);
@@ -285,7 +290,7 @@ test "a frame with the detection disarmed reports nothing at all" {
     _ = unit.latch(sys.off.panel_clk, running_clock);
     try std.testing.expect(unit.startFrame());
     unit.completeFrame();
-    try std.testing.expectEqual(@as(u32, 0), unit.read(sys.off.stmon).?);
+    try std.testing.expectEqual(@as(?u32, 0), unit.read(sys.off.stmon));
     try std.testing.expectEqual(@as(u32, 1), unit.undetected);
 }
 
@@ -319,13 +324,13 @@ test "STCLR holds nothing, so it reads back zero" {
     var unit = armed();
     unit.completeFrame();
     _ = unit.latch(sys.off.stclr, sys.state.vpos);
-    try std.testing.expectEqual(@as(u32, 0), unit.read(sys.off.stclr).?);
+    try std.testing.expectEqual(@as(?u32, 0), unit.read(sys.off.stclr));
 }
 
 test "STMON is read-only: a write to it is counted, not believed" {
     var unit = armed();
     _ = unit.latch(sys.off.stmon, sys.state.all);
-    try std.testing.expectEqual(@as(u32, 0), unit.read(sys.off.stmon).?);
+    try std.testing.expectEqual(@as(?u32, 0), unit.read(sys.off.stmon));
     try std.testing.expectEqual(@as(u32, 1), unit.status_writes);
 }
 
@@ -333,14 +338,14 @@ test "DTCTEN and INTEN read back what was armed" {
     var unit = sys.Syscnt{};
     _ = unit.latch(sys.off.dtcten, sys.state.all);
     _ = unit.latch(sys.off.inten, sys.state.vpos);
-    try std.testing.expectEqual(sys.state.all, unit.read(sys.off.dtcten).?);
-    try std.testing.expectEqual(sys.state.vpos, unit.read(sys.off.inten).?);
+    try std.testing.expectEqual(@as(?u32, sys.state.all), unit.read(sys.off.dtcten));
+    try std.testing.expectEqual(@as(?u32, sys.state.vpos), unit.read(sys.off.inten));
 }
 
 test "reserved bits outside the three states are not armed" {
     var unit = sys.Syscnt{};
     _ = unit.latch(sys.off.dtcten, 0xFFFF_FFFF);
-    try std.testing.expectEqual(sys.state.all, unit.read(sys.off.dtcten).?);
+    try std.testing.expectEqual(@as(?u32, sys.state.all), unit.read(sys.off.dtcten));
 }
 
 test "an armed state with INTEN set is what would pend the line" {
@@ -378,4 +383,29 @@ test "an offset outside the block is nobody's write and nobody's read" {
     try std.testing.expect(!unit.latch(0x1400, 1));
     try std.testing.expect(unit.read(0x1400) == null);
     try std.testing.expectEqual(@as(u32, 0), unit.writes);
+}
+
+test "unaligned offset inside SYSCNT span returns false without counting a write" {
+    var unit = sys.Syscnt{};
+    try std.testing.expect(!unit.latch(sys.off.dtcten + 1, sys.state.all));
+    try std.testing.expectEqual(@as(u32, 0), unit.writes);
+    try std.testing.expect(unit.quiet());
+}
+
+test "unknown layer underflow does not falsely raise GR2 underflow and counters saturate" {
+    var unit = sys.Syscnt{};
+    _ = unit.latch(sys.off.dtcten, sys.state.all);
+    unit.underflow(0);
+    unit.underflow(3);
+    try std.testing.expectEqual(@as(u32, 0), unit.status);
+    try std.testing.expectEqual(@as(u32, 2), unit.underflows);
+
+    unit.writes = std.math.maxInt(u32);
+    unit.frames = std.math.maxInt(u32);
+    unit.stale_clears = std.math.maxInt(u32) - 1;
+    _ = unit.latch(sys.off.stclr, sys.state.all);
+    unit.completeFrame();
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.writes);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.frames);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.stale_clears);
 }

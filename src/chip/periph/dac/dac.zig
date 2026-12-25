@@ -146,13 +146,13 @@ pub const Channel = struct {
     fn latch(self: *Channel, value: u32) void {
         self.dadr = @as(u16, @truncate(value)) & self.placement().held();
         if (self.driving()) {
-            self.outputs +%= 1;
+            self.outputs +|= 1;
             const now = self.code();
             if (now > self.peak) self.peak = now;
         } else if (self.enabled()) {
-            self.blocked +%= 1;
+            self.blocked +|= 1;
         } else {
-            self.dark +%= 1;
+            self.dark +|= 1;
         }
     }
 };
@@ -171,8 +171,10 @@ pub const Dac = struct {
         return true;
     }
 
-    pub fn read(self: *Dac, address: u32, width: u3) u32 {
-        const offset = address -% win_base;
+    pub fn read(self: *const Dac, address: u32, width: u3) u32 {
+        if (width == 0) return 0;
+        if (address < win_base or address - win_base >= win_span) return 0;
+        const offset = address - win_base;
         const index = offset / channel_stride;
         if (index >= channel_count) return 0;
         const unit = &self.channels[index];
@@ -186,7 +188,9 @@ pub const Dac = struct {
     }
 
     pub fn write(self: *Dac, address: u32, width: u3, value: u32) void {
-        const offset = address -% win_base;
+        if (width == 0) return;
+        if (address < win_base or address - win_base >= win_span) return;
+        const offset = address - win_base;
         const index = offset / channel_stride;
         if (index >= channel_count) return;
         const unit = &self.channels[index];
@@ -196,7 +200,7 @@ pub const Dac = struct {
             off_dadr => if (Channel.namesData(byte)) {
                 unit.latch(merge(unit.dadr, byte, width, value));
             } else {
-                unit.above_data +%= 1;
+                unit.above_data +|= 1;
             },
             off_dacr0 => unit.dacr0 = merge(unit.dacr0, byte, width, value),
             off_dacr1 => unit.dacr1 = merge(unit.dacr1, byte, width, value),
@@ -215,6 +219,7 @@ pub const Dac = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
@@ -238,7 +243,7 @@ fn merge(current: u32, byte_offset: u32, width: u3, value: u32) u32 {
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Dac = @ptrCast(@alignCast(context));
+    const self: *const Dac = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -419,6 +424,40 @@ test "the reserved halfword is per channel" {
     try std.testing.expectEqual(@as(u32, 0), block.channels[0].above_data);
     try std.testing.expectEqual(@as(u32, 1), block.channels[1].above_data);
     try std.testing.expect(block.channels[0].quiet());
+}
+
+test "dac ignores zero-width and out-of-window accesses" {
+    var block = test_unit();
+    enable(&block, ch0);
+    block.write(ch0 + dac.off_dadr, 2, 0x0555);
+    block.write(ch0 + dac.off_dadr, 0, 0x0FFF);
+    block.write(ch0 + dac.off_dacr0, 0, 0);
+    block.write(dac.win_base - 4, 4, 0xFFFF_FFFF);
+    block.write(dac.win_base + dac.win_span, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0x0555), block.read(ch0 + dac.off_dadr, 2));
+    try std.testing.expectEqual(@as(u32, 1), block.channels[0].outputs);
+    try std.testing.expectEqual(@as(u32, 0), block.read(ch0 + dac.off_dadr, 0));
+    try std.testing.expectEqual(@as(u32, 0), block.read(dac.win_base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0), block.read(dac.win_base + dac.win_span, 4));
+}
+
+test "dac saturates telemetry counters and wires pure peekFn" {
+    var block = test_unit();
+    enable(&block, ch0);
+    block.channels[0].outputs = std.math.maxInt(u32);
+    block.channels[0].above_data = std.math.maxInt(u32);
+    block.channels[1].dark = std.math.maxInt(u32);
+    block.write(ch0 + dac.off_dadr, 2, 0x0222);
+    block.write(ch0 + dac.off_dadr + 2, 2, 0x1111);
+    block.write(ch1 + dac.off_dadr, 2, 0x0111);
+    try std.testing.expectEqual(std.math.maxInt(u32), block.channels[0].outputs);
+    try std.testing.expectEqual(std.math.maxInt(u32), block.channels[0].above_data);
+    try std.testing.expectEqual(std.math.maxInt(u32), block.channels[1].dark);
+    try std.testing.expect(!block.quiet());
+
+    const blk = block.block();
+    const peek = blk.peekFn orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 0x0222), peek(blk.context, ch0 + dac.off_dadr, 2));
 }
 
 test {

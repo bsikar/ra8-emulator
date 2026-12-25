@@ -134,7 +134,7 @@ pub const Doc = struct {
     /// operand could wait in.
     fn store(self: *Doc, lane: u32, width: u3, value: u32) void {
         if (!dodir.carriedBy(lane, width, self.wideOperand())) {
-            self.narrow_writes +%= 1;
+            self.narrow_writes +|= 1;
             return;
         }
         self.apply(value);
@@ -166,15 +166,17 @@ pub const Doc = struct {
                 // the two window relations weigh the value against DODSR1 as
                 // well as DODSR0.
                 const condition = compare.Relation.of(self.docr);
-                if (condition.windowed()) self.windows +%= 1;
+                if (condition.windowed()) self.windows +|= 1;
                 if (compare.hit(condition, in, current, self.dodsr1 & mask)) self.flag = true;
             },
         }
-        self.ops +%= 1;
+        self.ops +|= 1;
     }
 
-    pub fn read(self: *Doc, address: u32, width: u3) u32 {
-        const offset = address -% win_base;
+    pub fn read(self: *const Doc, address: u32, width: u3) u32 {
+        if (width == 0) return 0;
+        if (address < win_base or address - win_base >= win_span) return 0;
+        const offset = address - win_base;
         if (offset == off_docr) return self.docr;
         if (offset == off_dosr) return if (self.flag) dopcf else 0;
         if (offset >= off_dodsr0 and offset < off_dodsr0 + 4) {
@@ -192,7 +194,9 @@ pub const Doc = struct {
     }
 
     pub fn write(self: *Doc, address: u32, width: u3, value: u32) void {
-        const offset = address -% win_base;
+        if (width == 0) return;
+        if (address < win_base or address - win_base >= win_span) return;
+        const offset = address - win_base;
         if (offset == off_docr) {
             self.docr = @truncate(value);
             return;
@@ -225,6 +229,7 @@ pub const Doc = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
@@ -247,7 +252,7 @@ fn merge(current: u32, byte_offset: u32, width: u3, value: u32) u32 {
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Doc = @ptrCast(@alignCast(context));
+    const self: *const Doc = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -490,6 +495,39 @@ test "a word store carries either width, which is the deinit zeroing" {
     try std.testing.expectEqual(@as(u32, 7), unit.read(test_regAddress(test_off_dodsr0), 4));
     try std.testing.expectEqual(@as(u32, 1), unit.ops);
     try std.testing.expectEqual(@as(u32, 0), unit.refused());
+}
+
+test "doc ignores zero-width and out-of-window accesses" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    unit.write(test_regAddress(test_off_dodsr0), 4, 0x1234_5678);
+    unit.write(test_regAddress(test_off_dodsr0), 0, 0xDEAD_BEEF);
+    unit.write(test_regAddress(test_off_dodir), 0, 99);
+    unit.write(mod.win_base - 4, 4, 0xFFFF_FFFF);
+    unit.write(mod.win_base + mod.win_span, 4, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), unit.dodsr0);
+    try std.testing.expectEqual(@as(u32, 0), unit.ops);
+    try std.testing.expectEqual(@as(u32, 0), unit.refused());
+    try std.testing.expectEqual(@as(u32, 0), unit.read(test_regAddress(test_off_dodsr0), 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(mod.win_base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(mod.win_base + mod.win_span, 4));
+}
+
+test "doc saturates counters and wires pure peekFn" {
+    var unit = test_Doc.init();
+    unit.write(test_regAddress(test_off_docr), 1, docr_add_32);
+    unit.write(test_regAddress(test_off_dodsr0), 4, 10);
+    unit.ops = std.math.maxInt(u32);
+    unit.narrow_writes = std.math.maxInt(u32);
+    unit.write(test_regAddress(test_off_dodir), 4, 5);
+    unit.write(test_regAddress(test_off_dodir), 1, 1);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.ops);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.narrow_writes);
+    try std.testing.expect(!unit.quiet());
+
+    const blk = unit.block();
+    const peek = blk.peekFn orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 15), peek(blk.context, test_regAddress(test_off_dodsr0), 4));
 }
 
 test {

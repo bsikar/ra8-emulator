@@ -122,7 +122,7 @@ pub const Cac = struct {
     /// upper one cannot contain any count, so that measurement ends in FERRF
     /// with the count clamped to the limit the firmware asked for.
     pub fn measure(self: *Cac) void {
-        self.measurements +%= 1;
+        self.measurements +|= 1;
         if (self.callvr > self.caulvr) {
             self.cacntbr = self.caulvr;
             self.castr |= status.ferrf | status.mendf;
@@ -133,8 +133,10 @@ pub const Cac = struct {
         self.castr |= status.mendf;
     }
 
-    pub fn read(self: *Cac, address: u32, width: u3) u32 {
-        const offset = address -% win_base;
+    pub fn read(self: *const Cac, address: u32, width: u3) u32 {
+        if (width == 0) return 0;
+        if (address < win_base or address - win_base >= win_span) return 0;
+        const offset = address - win_base;
         return switch (offset) {
             off_cacr0 => self.cacr0,
             off_cacr1 => self.cacr1,
@@ -149,7 +151,7 @@ pub const Cac = struct {
 
     /// CAULVR, CALLVR and CACNTBR, each a 16-bit register a driver may reach a
     /// byte at a time.
-    fn readWindow(self: *Cac, offset: u32, width: u3) u32 {
+    fn readWindow(self: *const Cac, offset: u32, width: u3) u32 {
         if (offset >= off_caulvr and offset < off_caulvr + 2) {
             return part(self.caulvr, offset - off_caulvr, width);
         }
@@ -166,9 +168,11 @@ pub const Cac = struct {
     }
 
     pub fn write(self: *Cac, address: u32, width: u3, value: u32) void {
-        const offset = address -% win_base;
+        if (width == 0) return;
+        if (address < win_base or address - win_base >= win_span) return;
+        const offset = address - win_base;
         const byte: u8 = @truncate(value);
-        if (configures(offset) and self.measuring()) self.hot_config +%= 1;
+        if (configures(offset) and self.measuring()) self.hot_config +|= 1;
         switch (offset) {
             off_cacr0 => self.writeCacr0(byte),
             off_cacr1 => self.cacr1 = byte,
@@ -217,6 +221,7 @@ pub const Cac = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
@@ -247,7 +252,7 @@ fn merge(current: u16, byte_offset: u32, width: u3, value: u32) u16 {
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Cac = @ptrCast(@alignCast(context));
+    const self: *const Cac = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -441,4 +446,35 @@ test "a hot store alone is enough to earn a report line" {
     u.write(cac.regAddress(cac.off_cacr0), 1, cac.cfme);
     u.write(cac.regAddress(cac.off_cacr1), 1, 0x01);
     try std.testing.expect(!u.quiet());
+}
+
+test "cac ignores zero-width and out-of-window accesses" {
+    var u = unit();
+    u.write(cac.regAddress(cac.off_callvr), 2, 100);
+    u.write(cac.regAddress(cac.off_caulvr), 2, 200);
+    u.write(cac.regAddress(cac.off_cacr0), 0, cac.cfme);
+    u.write(cac.regAddress(cac.off_caulvr), 0, 0x9999);
+    u.write(cac.win_base - 1, 1, cac.cfme);
+    u.write(cac.win_base + cac.win_span, 1, cac.cfme);
+    try std.testing.expect(!u.measuring());
+    try std.testing.expectEqual(@as(u32, 0), u.measurements);
+    try std.testing.expectEqual(@as(u16, 200), u.caulvr);
+    try std.testing.expectEqual(@as(u32, 0), u.read(cac.regAddress(cac.off_caulvr), 0));
+    try std.testing.expectEqual(@as(u32, 0), u.read(cac.win_base - 1, 1));
+    try std.testing.expectEqual(@as(u32, 0), u.read(cac.win_base + cac.win_span, 2));
+}
+
+test "cac saturates counters and wires pure peekFn" {
+    var u = unit();
+    u.measurements = std.math.maxInt(u32);
+    u.hot_config = std.math.maxInt(u32);
+    runOnce(&u, 100, 300);
+    u.write(cac.regAddress(cac.off_cacr1), 1, 0x11);
+    try std.testing.expectEqual(std.math.maxInt(u32), u.measurements);
+    try std.testing.expectEqual(std.math.maxInt(u32), u.hot_config);
+    try std.testing.expect(!u.quiet());
+
+    const blk = u.block();
+    const peek = blk.peekFn orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 200), peek(blk.context, cac.regAddress(cac.off_cacntbr), 2));
 }
