@@ -27,7 +27,7 @@ pub fn dueAt(unit: *const rtc.Rtc, now_ns: u64) ?u64 {
     if (unit.pace.mode != .virtual or !unit.running()) return null;
     if (!unit.armed() and unit.reg[rtc.off.rcr1] & rtc.control.pie == 0) return null;
     const into = unit.pace.run_ns % rtc_pace.ns_per_second;
-    return now_ns + (rtc_pace.ns_per_second - into);
+    return std.math.add(u64, now_ns, rtc_pace.ns_per_second - into) catch null;
 }
 
 /// Replace whatever second edge the clock had queued. Called at every
@@ -110,4 +110,9 @@ test "a second-edge boundary raises the alarm at the virtual second it matched" 
     try std.testing.expectEqual(@as(u32, 0), unit.alarms);
     unit.tickFor(1);
     try std.testing.expectEqual(@as(u32, 1), unit.alarms);
+}
+
+test "dueAt returns null instead of overflowing near max u64 nanoseconds" {
+    const unit = started(.virtual, test_rtc.control.pie);
+    try std.testing.expectEqual(@as(?u64, null), sched.dueAt(&unit, std.math.maxInt(u64) - 10));
 }

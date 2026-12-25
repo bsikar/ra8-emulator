@@ -55,6 +55,12 @@ pub const window = struct {
         return isTarget(target & ~(program_bytes - 1));
     }
 
+    /// Whether `address` is already a canonical Secure byte address inside a
+    /// Table 59.15 OTP unit (rejects uncanonicalized Non-Secure PBPS aliases).
+    pub fn holdsCanonicalByte(address: u32) bool {
+        return canonical(address) == address and holdsByte(address);
+    }
+
     /// HUM Ch 59.7.1 Table 59.10 pp 3584-3585: OTP areas with ECC
     /// (FSBLCTRL0..2, SAMR/SACC, GPOTP) accept only one 16-byte program of
     /// distinct data because reprogramming different bytes requires ECC
@@ -102,13 +108,13 @@ pub const Cells = struct {
     }
 
     pub fn byte(self: *const Cells, address: u32) u8 {
-        return self.written.get(address) orelse window.erased;
+        return self.written.get(window.canonical(address)) orelse window.erased;
     }
 
     /// Read a little-endian 16-bit option word directly from OTP cells.
     pub fn readHalfword(self: *const Cells, address: u32) u16 {
         const lo: u16 = self.byte(address);
-        const hi: u16 = self.byte(address + 1);
+        const hi: u16 = self.byte(address +% 1);
         return lo | (hi << 8);
     }
 
@@ -124,7 +130,7 @@ pub const Cells = struct {
 
     fn differs(self: *const Cells, address: u32, payload: []const u8) bool {
         for (payload, 0..) |value, index| {
-            const at = address + @as(u32, @intCast(index));
+            const at = address +% @as(u32, @intCast(index));
             if (value != self.byte(at)) return true;
         }
         return false;
@@ -137,7 +143,7 @@ pub const Cells = struct {
     pub fn rewrites(self: *const Cells, address: u32, payload: []const u8) bool {
         const target = window.canonical(address);
         for (payload, 0..) |value, index| {
-            const at = target + @as(u32, @intCast(index));
+            const at = target +% @as(u32, @intCast(index));
             const current = self.byte(at);
             if (value & current != value) return true;
         }
@@ -152,7 +158,7 @@ pub const Cells = struct {
     pub fn program(self: *Cells, address: u32, payload: []const u8) !void {
         const target = window.canonical(address);
         for (payload, 0..) |value, index| {
-            const at = target + @as(u32, @intCast(index));
+            const at = target +% @as(u32, @intCast(index));
             const next = self.byte(at) & value;
             if (next == window.erased) continue;
             try self.written.put(at, next);
@@ -304,4 +310,17 @@ test "reset gives back a blank option memory" {
     cells.reset();
     try std.testing.expectEqual(otp.window.erased, cells.byte(otp.window.lo));
     try std.testing.expectEqual(@as(u32, 0), cells.live());
+}
+
+test "byte and readHalfword resolve the Non-Secure PBPS alias and avoid u32 wrap panics" {
+    var cells = otp.Cells.init(std.testing.allocator);
+    defer cells.deinit();
+
+    try cells.program(0x12E1_7780, &.{ 0x34, 0x12 });
+    try std.testing.expectEqual(@as(u8, 0x34), cells.byte(0x02E1_7780));
+    try std.testing.expectEqual(@as(u8, 0x34), cells.byte(0x12E1_7780));
+    try std.testing.expectEqual(@as(u16, 0x1234), cells.readHalfword(0x12E1_7780));
+    try std.testing.expectEqual(@as(u16, 0xFFFF), cells.readHalfword(0xFFFF_FFFF));
+    try std.testing.expect(otp.window.holdsCanonicalByte(0x02E1_7780));
+    try std.testing.expect(!otp.window.holdsCanonicalByte(0x12E1_7780));
 }

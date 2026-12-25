@@ -204,10 +204,10 @@ pub const Rtc = struct {
         while (elapsed < owed.seconds) : (elapsed += 1) {
             self.now.advance();
             self.seconds +%= 1;
+            self.checkAlarm();
         }
         if (owed.seconds == 0 and owed.r64 == 0) return;
         self.publish();
-        self.checkAlarm();
         if (owed.seconds != 0 and self.reg[off.rcr1] & control.pie != 0) {
             self.periodics +%= 1;
             self.due_periodic = true;
@@ -612,6 +612,21 @@ test "the block answers for its own window" {
     try std.testing.expect(!block.covers(rtc.win_base + rtc.win_span));
     block.writeFn(block.context, rtc.win_base + rtc.off.rcr2, 1, rtc.control.start);
     try std.testing.expect(unit.running());
+}
+
+test "a multi-second virtual tick does not skip an intermediate armed alarm" {
+    var unit = rtc.Rtc.init();
+    unit.pace.mode = .virtual;
+    setTime(&unit, 0x00, 0x00, 0x00);
+    write8(&unit, rtc.off.secar, 0x80 | 0x02);
+    write8(&unit, rtc.off.rcr1, rtc.control.aie);
+    write8(&unit, rtc.off.rcr2, rtc.control.start);
+    unit.tickFor(5_000_000_000);
+    try std.testing.expectEqual(@as(u32, 1), unit.matches);
+    try std.testing.expectEqual(@as(u32, 1), unit.alarms);
+    const due = unit.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(rtc.event.alarm, due.constSlice()[0]);
 }
 
 test {

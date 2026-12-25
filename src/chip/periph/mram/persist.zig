@@ -127,7 +127,7 @@ fn decodeEntries(cells: *otp.Cells, bytes: []const u8, pos: *usize, count: u32) 
 }
 
 fn inOtpWindow(address: u32) bool {
-    return otp.window.holdsByte(address);
+    return otp.window.holdsCanonicalByte(address);
 }
 
 fn writeU32(buf: []u8, pos: *usize, value: u32) void {
@@ -345,4 +345,22 @@ test "debugger snapshot restore stays distinct from nonvolatile backing persiste
     defer reopened.deinit();
     try reopened.loadPersisted(store.bytes.?);
     try std.testing.expectEqual(@as(u32, 2), reopened.counters.secCount());
+}
+
+test "persistence rejects uncanonicalized Non-Secure PBPS alias addresses" {
+    var cells = test_otp.Cells.init(std.testing.allocator);
+    defer cells.deinit();
+    try cells.program(0x02E1_7780, &.{0x5A});
+
+    const raw = try persist.encode(std.testing.allocator, &cells, .{});
+    defer std.testing.allocator.free(raw);
+
+    // Rewrite the canonical PBPS entry address to its Non-Secure alias and recompute CRC.
+    const entry_off = persist.header_bytes;
+    std.mem.writeInt(u32, raw[entry_off..][0..4], 0x12E1_7780, .little);
+    const body_len = raw.len - persist.trailer_bytes;
+    const crc = std.hash.Crc32.hash(raw[0..body_len]);
+    std.mem.writeInt(u32, raw[body_len..][0..4], crc, .little);
+
+    try std.testing.expectError(persist.Error.BadAddress, persist.decode(std.testing.allocator, raw));
 }

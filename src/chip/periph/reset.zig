@@ -138,9 +138,14 @@ pub const Reset = struct {
     }
 
     pub fn read(self: *Reset, address: u32, width: u3) u32 {
-        _ = width;
         if (address >= rstsr1.base and address < rstsr1.base + rstsr1.span) {
-            return self.rstsr1 >> @as(u5, @intCast((address - rstsr1.base) * 8));
+            const lane_bits: u32 = switch (width) {
+                1 => 0xFF,
+                2 => 0xFFFF,
+                else => 0xFFFF_FFFF,
+            };
+            const shift: u5 = if (width >= 4) 0 else @intCast((address - rstsr1.base) * 8);
+            return (self.rstsr1 >> shift) & lane_bits;
         }
         return switch (address -% rstsr0.base) {
             rstsr0.off_r0 => self.rstsr0,
@@ -373,4 +378,14 @@ test "narrow W0C write to RSTSR1 clears only the addressed byte lane" {
     unit.write(r1 + 2, 2, 0x0000);
     try std.testing.expectEqual(@as(u32, 0x0000_0004), unit.read(r1, 4));
     try std.testing.expectEqual(@as(u32, 0), unit.bad_acks);
+}
+
+test "narrow read of RSTSR1 masks to the requested access width" {
+    var unit = reset.Reset.init();
+    unit.rstsr1 = 0x1122_3344;
+    try std.testing.expectEqual(@as(u32, 0x44), unit.read(r1, 1));
+    try std.testing.expectEqual(@as(u32, 0x33), unit.read(r1 + 1, 1));
+    try std.testing.expectEqual(@as(u32, 0x3344), unit.read(r1, 2));
+    try std.testing.expectEqual(@as(u32, 0x1122), unit.read(r1 + 2, 2));
+    try std.testing.expectEqual(@as(u32, 0x1122_3344), unit.read(r1, 4));
 }

@@ -34,11 +34,12 @@ pub const Pace = struct {
     /// clock ignores the time and owes `boundary_seconds`.
     pub fn step(self: *Pace, elapsed_ns: u64, boundary_seconds: u8) Owed {
         if (self.mode == .boundary) return .{ .seconds = boundary_seconds, .r64 = 1 };
-        const before = self.run_ns;
-        self.run_ns +%= elapsed_ns;
+        const before: u128 = self.run_ns;
+        const after: u128 = before + elapsed_ns;
+        self.run_ns = @truncate(after);
         return .{
-            .seconds = self.run_ns / ns_per_second -% before / ns_per_second,
-            .r64 = r64Count(self.run_ns) -% r64Count(before),
+            .seconds = @intCast(after / ns_per_second - before / ns_per_second),
+            .r64 = @intCast((after * r64_hz) / ns_per_second - (before * r64_hz) / ns_per_second),
         };
     }
 };
@@ -108,4 +109,14 @@ test "a stopped virtual RTC banks no time" {
     unit.tickFor(5_000_000_000);
     try std.testing.expectEqual(@as(u64, 0), unit.pace.run_ns);
     try std.testing.expectEqual(@as(u32, 0), unit.seconds);
+}
+
+test "virtual pace computes exact deltas across u64 nanosecond wraparound" {
+    var gear = pace.Pace{
+        .mode = .virtual,
+        .run_ns = std.math.maxInt(u64) - 250_000_000,
+    };
+    const owed = gear.step(1_000_000_000, 1);
+    try std.testing.expectEqual(@as(u64, 1), owed.seconds);
+    try std.testing.expectEqual(@as(u64, 64), owed.r64);
 }

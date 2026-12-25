@@ -76,7 +76,7 @@ pub fn read(cursor: *fields.Cursor, live: *const Mram) fields.Error!Staged {
 }
 
 fn inWindow(address: u32) bool {
-    return otp.window.holdsByte(address);
+    return otp.window.holdsCanonicalByte(address);
 }
 
 const half = @This();
@@ -151,6 +151,12 @@ test "a cell outside the OTP window is refused" {
     std.mem.writeInt(u32, bytes[first..][0..4], 0x02E0_7840, .little);
     var gap_cursor: test_fields.Cursor = .{ .bytes = bytes };
     try std.testing.expectError(error.BadValue, half.read(&gap_cursor, &fresh));
+    try std.testing.expectEqual(@as(u32, 0), fresh.otp.live());
+
+    // An uncanonicalized Non-Secure PBPS alias address is also refused.
+    std.mem.writeInt(u32, bytes[first..][0..4], 0x12E1_7780, .little);
+    var alias_cursor: test_fields.Cursor = .{ .bytes = bytes };
+    try std.testing.expectError(error.BadValue, half.read(&alias_cursor, &fresh));
     try std.testing.expectEqual(@as(u32, 0), fresh.otp.live());
 }
 
