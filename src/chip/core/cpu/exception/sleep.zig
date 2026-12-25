@@ -35,7 +35,7 @@ pub fn wakes(cpu: *Cpu, why: Wait) bus.Error!bool {
         const r = &cpu.regs;
         const split = dispatch.prigroup(cpu.bus);
         const bar = active.executionPriority(&cpu.active, 0, r.basepri, r.faultmask, split);
-        if (active.group(winner.priority, split) < bar) return true;
+        if (active.effectivePriority(winner, split) < bar) return true;
         const control = cpu.bus.readWord(scr) catch 0;
         if (why == .event and control & sevonpend != 0) cpu.event = true;
     }
@@ -158,4 +158,16 @@ test "with no exception source wfi completes at once" {
     cpu.source = null;
     _ = cpu.run(3);
     try std.testing.expectEqual(@as(u64, 3), cpu.retired);
+}
+
+test "NMI wakes WFI even while FAULTMASK is set" {
+    var ram: fixture.Ram = .{};
+    var fake: Fake = .{};
+    var cpu = try setup(&ram, &fake, wfi);
+    ram.putWord(fixture.base + 2 * 4, fixture.handler | 1);
+    cpu.regs.faultmask = 1;
+    _ = cpu.run(4);
+    try std.testing.expectEqual(@as(?sleep.Wait, .interrupt), cpu.waiting);
+    fake.pending = .{ .number = 2, .priority = 0 };
+    try std.testing.expect(try sleep.wakes(&cpu, .interrupt));
 }

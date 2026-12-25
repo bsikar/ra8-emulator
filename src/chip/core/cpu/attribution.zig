@@ -50,10 +50,12 @@ pub fn respond(source: ?Attribution, target: u32, secure: bool) u32 {
 /// but SG. The core takes SecureFault INVEP instead of running it.
 pub fn refusesEntry(source: ?Attribution, instr: Instr) bool {
     const s = source orelse return false;
-    return switch (s.of(instr.address)) {
-        .non_secure => false,
+    const first = s.of(instr.address);
+    const second = if (instr.size == 4) s.of(instr.address +% 2) else first;
+    return switch (first) {
+        .non_secure => second != .non_secure,
         .secure => true,
-        .callable => !isSg(instr),
+        .callable => !isSg(instr) or second != .callable,
     };
 }
 
@@ -66,6 +68,12 @@ pub fn refusesTransition(source: ?Attribution, address: u32) bool {
     const s = source orelse return false;
     if (sau_attr.isExempt(address)) return false;
     return s.of(address) == .non_secure;
+}
+
+/// Same as `refusesTransition`, checking both halfwords of a 32-bit fetch.
+pub fn refusesTransitionInstr(source: ?Attribution, instr: Instr) bool {
+    if (refusesTransition(source, instr.address)) return true;
+    return instr.size == 4 and refusesTransition(source, instr.address +% 2);
 }
 
 fn isSg(instr: Instr) bool {
@@ -210,4 +218,33 @@ test "INVTRAN never fires without a source, on exempt ranges, or from NSC" {
     try std.testing.expect(attribution.refusesTransition(fixed.source(), fixture.code));
     fixed.state = .callable;
     try std.testing.expect(!attribution.refusesTransition(fixed.source(), fixture.code));
+}
+
+test "32-bit fetch straddling a security boundary faults INVEP and INVTRAN" {
+    const Split = struct {
+        low: test_State,
+        high: test_State,
+        split: u32,
+
+        fn of(context: *anyopaque, address: u32) test_State {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return if (address < self.split) self.low else self.high;
+        }
+
+        fn source(self: *@This()) attribution.Attribution {
+            return .{ .context = self, .stateFn = of };
+        }
+    };
+    const wide_nop: test_Instr = .{ .address = 0x1000_00FE, .hw1 = 0xF3AF, .hw2 = 0x8000, .size = 4 };
+    var ns_to_s: Split = .{ .low = .non_secure, .high = .secure, .split = 0x1000_0100 };
+    try std.testing.expect(attribution.refusesEntry(ns_to_s.source(), wide_nop));
+
+    const straddling_sg: test_Instr = .{ .address = 0x1000_00FE, .hw1 = test_sg, .hw2 = test_sg, .size = 4 };
+    var nsc_to_s: Split = .{ .low = .callable, .high = .secure, .split = 0x1000_0100 };
+    try std.testing.expect(attribution.refusesEntry(nsc_to_s.source(), straddling_sg));
+
+    var s_to_ns: Split = .{ .low = .secure, .high = .non_secure, .split = 0x1000_0100 };
+    try std.testing.expect(attribution.refusesTransitionInstr(s_to_ns.source(), wide_nop));
+    const narrow_ok: test_Instr = .{ .address = 0x1000_00FE, .hw1 = nop, .size = 2 };
+    try std.testing.expect(!attribution.refusesTransitionInstr(s_to_ns.source(), narrow_ok));
 }

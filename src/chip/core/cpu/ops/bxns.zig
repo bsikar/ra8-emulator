@@ -15,6 +15,7 @@ const std = @import("std");
 const Cpu = @import("../cpu.zig").Cpu;
 const Instr = @import("../instr.zig").Instr;
 const op = @import("../op.zig");
+const regs = @import("../regs.zig");
 
 const chip_root = @import("../../../root.zig");
 const fixture = @import("../exception/test_ram.zig");
@@ -42,6 +43,15 @@ fn branch(cpu: *Cpu, instr: Instr) op.Error!void {
     const target = cpu.regs.get(register(instr.hw1));
     if (target & 1 != 0) return cpu.regs.bxWritePc(target);
     cpu.banked.switchTo(&cpu.regs, .non_secure);
+    if (cpu.regs.handlerMode() and target >> 24 == 0xFF) {
+        cpu.regs.exc_return = target;
+        return;
+    }
+    if (target >> 24 == 0xFE) {
+        cpu.regs.fnc_return = target;
+        return;
+    }
+    cpu.regs.xpsr |= regs.xpsr_bits.thumb;
     cpu.regs.pc = target;
 }
 
@@ -116,4 +126,20 @@ test "BXNS in Non-secure state is UNDEFINED" {
     var cpu = try fixture.boot(&ram);
     cpu.banked.switchTo(&cpu.regs, .non_secure);
     try std.testing.expectError(error.Undefined, test_bxns.group.decode(at(0x4704)).?(&cpu, at(0x4704)));
+}
+
+test "BXNS to FNC_RETURN or Handler EXC_RETURN with bit 0 clear arms the return" {
+    var ram: fixture.Ram = .{};
+    var cpu = try fixture.boot(&ram);
+    cpu.regs.lr = 0xFEFF_FFFE; // FNC_RETURN after SG cleared bit 0
+    try test_bxns.group.decode(at(0x4774)).?(&cpu, at(0x4774));
+    try std.testing.expectEqual(State.non_secure, cpu.banked.current);
+    try std.testing.expectEqual(@as(?u32, 0xFEFF_FFFE), cpu.regs.fnc_return);
+
+    var cpu2 = try fixture.boot(&ram);
+    cpu2.regs.xpsr |= 16; // Handler mode
+    cpu2.regs.lr = 0xFFFF_FFB8; // Non-secure EXC_RETURN (ES=0)
+    try test_bxns.group.decode(at(0x4774)).?(&cpu2, at(0x4774));
+    try std.testing.expectEqual(State.non_secure, cpu2.banked.current);
+    try std.testing.expectEqual(@as(?u32, 0xFFFF_FFB8), cpu2.regs.exc_return);
 }

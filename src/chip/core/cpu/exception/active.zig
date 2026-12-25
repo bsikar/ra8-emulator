@@ -68,16 +68,26 @@ pub fn group(priority: u8, prigroup: u3) u8 {
     return priority & ~@as(u8, @truncate(sub));
 }
 
+/// Effective preemption priority of `entry` under `prigroup`: NMI (-2) and
+/// HardFault (-1) carry fixed negative priorities below all configurable ones.
+pub fn effectivePriority(entry: Entry, prigroup: u3) i16 {
+    return switch (entry.number) {
+        2 => -2,
+        3 => -1,
+        else => @as(i16, group(entry.priority, prigroup)),
+    };
+}
+
 /// The priority a pending exception's group priority must beat (be strictly
 /// lower than) to preempt: the innermost active handler, boosted by BASEPRI
 /// when it is non-zero, to 0 by PRIMASK, and to -1 by FAULTMASK. The handler
 /// and BASEPRI count by group priority only.
 pub fn executionPriority(active: *const Active, primask: u32, basepri: u32, faultmask: u32, prigroup: u3) i16 {
     var priority = lowest;
-    if (active.running()) |inner| priority = @min(priority, @as(i16, group(inner.priority, prigroup)));
+    if (active.running()) |inner| priority = @min(priority, effectivePriority(inner, prigroup));
     if (basepri & 0xFF != 0) priority = @min(priority, @as(i16, group(@truncate(basepri), prigroup)));
     if (primask & 1 != 0) priority = @min(priority, 0);
-    if (faultmask & 1 != 0) priority = -1;
+    if (faultmask & 1 != 0) priority = @min(priority, -1);
     return priority;
 }
 
@@ -124,6 +134,17 @@ test "group keeps only the bits above PRIGROUP" {
     try std.testing.expectEqual(@as(u8, 0xA4), test_active.group(0xA5, 0));
     try std.testing.expectEqual(@as(u8, 0x80), test_active.group(0xA5, 5));
     try std.testing.expectEqual(@as(u8, 0x00), test_active.group(0xFF, 7));
+}
+
+test "NMI and HardFault carry fixed negative priorities and FAULTMASK does not weaken NMI" {
+    var stack: test_active.Active = .{};
+    try std.testing.expectEqual(@as(i16, -2), test_active.effectivePriority(.{ .number = 2, .priority = 0 }, 7));
+    try std.testing.expectEqual(@as(i16, -1), test_active.effectivePriority(.{ .number = 3, .priority = 0 }, 7));
+    try std.testing.expect(stack.push(.{ .number = 3, .priority = 0 }));
+    try std.testing.expectEqual(@as(i16, -1), test_active.executionPriority(&stack, 0, 0, 0, 0));
+    try std.testing.expect(stack.push(.{ .number = 2, .priority = 0 }));
+    try std.testing.expectEqual(@as(i16, -2), test_active.executionPriority(&stack, 0, 0, 0, 0));
+    try std.testing.expectEqual(@as(i16, -2), test_active.executionPriority(&stack, 1, 0x40, 1, 0));
 }
 
 const test_active = @This();

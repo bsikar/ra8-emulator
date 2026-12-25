@@ -13,6 +13,7 @@ const bti = @import("../../../bti.zig");
 const Cpu = @import("../../../cpu.zig").Cpu;
 const Instr = @import("../../../instr.zig").Instr;
 const op = @import("../../../op.zig");
+const stack_pointers = @import("../../../stack_pointers.zig");
 
 const chip_root = @import("../../../../../root.zig");
 
@@ -88,7 +89,9 @@ fn stm(cpu: *Cpu, instr: Instr) op.Error!void {
     const form = Form.of(instr).?;
     const at = span(cpu, form);
     try alignment.memA(at.start, 4);
-    if (form.wback and form.before and form.rn == 13 and cpu.regs.spUnderflows(form.bytes())) {
+    if (form.wback and form.before and form.rn == 13 and cpu.regs.spUnderflows(form.bytes()) and
+        !stack_pointers.limitIgnored(cpu, null))
+    {
         return error.StackOverflow;
     }
     var address = at.start;

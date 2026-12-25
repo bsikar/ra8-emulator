@@ -116,7 +116,6 @@ inline fn limitsActive(cpu: *const Cpu) bool {
 }
 
 fn execBlock(cpu: *Cpu, cache: *block_cache.BlockCache, cur: *const block.Block) BlockOutcome {
-    const check_limits = limitsActive(cpu);
     const items = cur.entries[0..cur.len];
     var retired: u64 = 0;
     for (items, 0..) |*entry, i| {
@@ -125,7 +124,7 @@ fn execBlock(cpu: *Cpu, cache: *block_cache.BlockCache, cur: *const block.Block)
         if (entry.is_divide and divide.traps(cpu, instr)) {
             return finishFault(cpu, retired, cpu.takeDivideFault(address, instr));
         }
-        if (runEntry(cpu, entry, check_limits)) |fault_stop| return finishFault(cpu, retired, fault_stop);
+        if (runEntry(cpu, entry)) |fault_stop| return finishFault(cpu, retired, fault_stop);
         retired += 1;
         if (cpu.finishIfPending(address)) |stopped| return finishStop(cpu, retired, stopped);
         if (shouldExitBlock(cpu, cache, items, i)) return finishCont(cpu, retired, false);
@@ -133,9 +132,10 @@ fn execBlock(cpu: *Cpu, cache: *block_cache.BlockCache, cur: *const block.Block)
     return finishCont(cpu, retired, true);
 }
 
-inline fn runEntry(cpu: *Cpu, entry: *const block.Entry, check_limits: bool) ??Stop {
+inline fn runEntry(cpu: *Cpu, entry: *const block.Entry) ??Stop {
     const instr = entry.instr;
     const address = instr.address;
+    const check_limits = limitsActive(cpu);
     const before = if (check_limits) StackPointers.read(cpu) else undefined;
     cpu.regs.pc = address +% instr.size;
     entry.hit.exec(cpu, instr) catch |err| {
@@ -244,6 +244,44 @@ test "chained block run matches single-step execution across self-modifying stor
     try std.testing.expectEqual(cpu_slow.retired, cpu_fast.retired);
     try std.testing.expectEqual(cpu_slow.slots, cpu_fast.slots);
     try std.testing.expect(cache.dropped >= 1);
+}
+
+test "chained block enforces MSPLIM enabled mid-block without stale limit cache" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var periph = test_registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+    const ram: test_Guest = .{ .store = &store };
+    const code_base = test_memmap.sram_base + 0x200;
+    const usage_handler = test_memmap.sram_base + 0x300;
+    const msp_init = test_memmap.dtcm_base + 0x1000;
+    try putWord(ram, test_memmap.mram_base + 0x00, msp_init);
+    try putWord(ram, test_memmap.mram_base + 0x04, code_base | 1);
+    try putWord(ram, test_memmap.mram_base + 6 * 4, usage_handler | 1);
+    // msr msplim, r0 (0xF380 0x880A); sub sp, #8 (0xB082); bkpt #0 (0xBE00)
+    const program = [_]u16{ 0xF380, 0x880A, 0xB082, 0xBE00 };
+    for (program, 0..) |hw, i| {
+        try putHalf(ram, code_base + @as(u32, @intCast(i * 2)), hw);
+    }
+    try putHalf(ram, usage_handler, 0xBE00);
+
+    var board: test_BoardBus = .{ .memory = test_GuestBus.of(&ram, true), .periph = &periph };
+    try board.view().writeWord(0xE000_EDF0, 1); // DHCSR.C_DEBUGEN
+    try board.view().writeWord(test_memmap.scb.shcsr, 1 << 18); // USGFAULTENA
+
+    const cache = try std.testing.allocator.create(test_BlockCache);
+    defer std.testing.allocator.destroy(cache);
+    cache.init();
+    try store.fanMut().attach(&cache.lines);
+    defer store.fanMut().detach(&cache.lines);
+
+    var cpu: Cpu = .{ .bus = board.view(), .blocks = cache };
+    try cpu.reset(test_memmap.mram_base);
+    cpu.regs.set(0, msp_init); // MSPLIM == MSP so `sub sp, #8` immediately overflows
+    try std.testing.expectEqual(.breakpoint, std.meta.activeTag(cpu.run(8)));
+    try std.testing.expectEqual(usage_handler, cpu.regs.pc);
+    try std.testing.expectEqual(@as(u32, 6), cpu.regs.xpsr & 0x1FF);
+    try std.testing.expectEqual(@as(u32, 1 << 20), try board.view().readWord(test_memmap.scb.cfsr));
 }
 
 const test_BlockCache = chip_root.core.cpu.block_cache.BlockCache;
