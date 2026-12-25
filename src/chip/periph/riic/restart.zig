@@ -52,3 +52,31 @@ pub const Restart = struct {
         return self.dropped == 0;
     }
 };
+
+test "riic restart request, observe, blocks, and without manage RS window" {
+    var r: Restart = .{};
+    try std.testing.expect(!r.blocks());
+    try std.testing.expect(!r.observe());
+    try std.testing.expect(r.quiet());
+    r.request();
+    try std.testing.expect(r.blocks());
+    try std.testing.expect(r.observe());
+    try std.testing.expect(!r.blocks());
+    try std.testing.expect(!r.observe());
+    try std.testing.expectEqual(@as(u8, 0xFF & ~flag.iccr2.rs), Restart.without(0xFF));
+    try std.testing.expectEqual(@as(u8, 0x00), Restart.without(flag.iccr2.rs));
+}
+
+test "riic restart note wraps dropped counter and clear preserves history" {
+    var r: Restart = .{ .dropped = std.math.maxInt(u32) };
+    r.request();
+    r.note();
+    try std.testing.expectEqual(@as(u32, 0), r.dropped);
+    r.note();
+    try std.testing.expect(!r.quiet());
+    r.clear();
+    try std.testing.expect(!r.blocks());
+    try std.testing.expectEqual(@as(u32, 1), r.dropped);
+}
+
+const std = @import("std");

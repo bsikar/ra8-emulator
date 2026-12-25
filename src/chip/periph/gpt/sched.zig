@@ -41,7 +41,7 @@ pub fn dueAt(channel: ch.Channel, now_ns: u64) ?u64 {
     if (channel.shape().symmetric()) return turnDueAt(channel, .peak, now_ns);
     const period = channel.periodOrDefault();
     const in_ns = clk.overflowInNs(channel.cnt, period, channel.source(), pclkd_hz) orelse return null;
-    return now_ns + in_ns;
+    return std.math.add(u64, now_ns, in_ns) catch null;
 }
 
 /// One boundary of counting by virtual time rather than by a fixed step:
@@ -60,6 +60,7 @@ pub fn tickFor(timer: *gpt.Gpt, from_ns: u64, to_ns: u64) void {
 /// Counts of a PCLKD / `divider` clock between two virtual times, clamped
 /// to the counter's width.
 pub fn countsBetween(from_ns: u64, to_ns: u64, divider: u32) u32 {
+    if (to_ns <= from_ns) return 0;
     const counts = countsAt(to_ns, divider) - countsAt(from_ns, divider);
     return @intCast(@min(counts, std.math.maxInt(u32)));
 }
@@ -124,4 +125,47 @@ pub fn turnDueAt(channel: ch.Channel, turn: Turn, now_ns: u64) ?u64 {
     };
     const divider = channel.source().divider();
     return nsAtCount(countsAt(now_ns, divider) + counts, divider);
+}
+
+test "gpt sched countsBetween matches boundary steps, guards non-monotonic, and clamps" {
+    const boundary_ns: u64 = 50_000;
+    try std.testing.expectEqual(ch.step_per_tick, countsBetween(0, boundary_ns, 1));
+    try std.testing.expectEqual(@as(u32, 0), countsBetween(100, 100, 1));
+    try std.testing.expectEqual(@as(u32, 0), countsBetween(500, 100, 1));
+    var sum_div4: u32 = 0;
+    for (0..4) |i| {
+        sum_div4 += countsBetween(i * boundary_ns, (i + 1) * boundary_ns, 4);
+    }
+    try std.testing.expectEqual(ch.step_per_tick, sum_div4);
+    try std.testing.expectEqual(std.math.maxInt(u32), countsBetween(0, std.math.maxInt(u64), 1));
+}
+
+test "gpt sched dueAt, compareDueAt, and turnDueAt cover stopped, wrap, and overflow" {
+    var channel: ch.Channel = .{};
+    try std.testing.expectEqual(@as(?u64, null), dueAt(channel, 0));
+    try std.testing.expectEqual(@as(?u64, null), compareDueAt(channel, .a, 0));
+    try std.testing.expectEqual(@as(?u64, null), turnDueAt(channel, .peak, 0));
+    channel.cr = ch.control.cst;
+    channel.period.live = 1000;
+    const d0 = dueAt(channel, 10_000) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(d0 > 10_000);
+    try std.testing.expectEqual(@as(?u64, null), dueAt(channel, std.math.maxInt(u64) - 1));
+    channel.compares.a = 200;
+    const ca = compareDueAt(channel, .a, 10_000) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(ca > 10_000 and ca < d0);
+    channel.compares.a = 0;
+    try std.testing.expectEqual(@as(?u64, null), compareDueAt(channel, .a, 10_000));
+    channel.cr = ch.control.cst | (4 << 16);
+    const peak = turnDueAt(channel, .peak, 0) orelse return error.TestUnexpectedResult;
+    const trough = turnDueAt(channel, .trough, 0) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(trough > peak);
+}
+
+test "gpt sched tickFor advances running channel 0 and latches pending on wrap" {
+    var timer = gpt.Gpt.init();
+    timer.channels[0].cr = ch.control.cst;
+    timer.channels[0].period.live = 100;
+    tickFor(&timer, 0, 50_000);
+    try std.testing.expect(timer.pending);
+    try std.testing.expect(timer.channels[0].overflows > 0);
 }

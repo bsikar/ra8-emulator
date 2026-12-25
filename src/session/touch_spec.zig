@@ -49,3 +49,36 @@ fn parseWith(spec: []const u8, separator: u8) !gt911.Contact {
         .y = try std.fmt.parseInt(u16, spec[split + 1 ..], 10),
     };
 }
+
+test "touch_spec claims and parse validate coordinates and reject malformed input" {
+    try std.testing.expect(claims("--touch"));
+    try std.testing.expect(claims("--touch-seq"));
+    try std.testing.expect(!claims("--touch-out"));
+    const c = try parse("1072,1448");
+    try std.testing.expectEqual(@as(u16, 1072), c.x);
+    try std.testing.expectEqual(@as(u16, 1448), c.y);
+    const max_c = try parse("65535,0");
+    try std.testing.expectEqual(@as(u16, 65535), max_c.x);
+    try std.testing.expectError(error.BadTouch, parse("100"));
+    try std.testing.expectError(error.Overflow, parse("65536,0"));
+    try std.testing.expectError(error.Overflow, parse("-1,0"));
+    try std.testing.expectError(error.InvalidCharacter, parse("abc,0"));
+}
+
+test "touch_spec take handles single contact, @file source, sequences, and capacity" {
+    var opts: struct {
+        touches: [3]gt911.Contact = undefined,
+        touch_count: usize = 0,
+        touch_in: ?[]const u8 = null,
+    } = .{};
+    try take(&opts, "--touch", "@events.txt");
+    try std.testing.expectEqualStrings("events.txt", opts.touch_in.?);
+    try std.testing.expectEqual(@as(usize, 0), opts.touch_count);
+    try std.testing.expectError(error.BadTouch, take(&opts, "--touch", "@"));
+    try take(&opts, "--touch-seq", "10:20,30:40");
+    try take(&opts, "--touch", "50,60");
+    try std.testing.expectEqual(@as(usize, 3), opts.touch_count);
+    try std.testing.expectEqual(@as(u16, 30), opts.touches[1].x);
+    try std.testing.expectEqual(@as(u16, 60), opts.touches[2].y);
+    try std.testing.expectError(error.TooManyTouches, take(&opts, "--touch", "70,80"));
+}

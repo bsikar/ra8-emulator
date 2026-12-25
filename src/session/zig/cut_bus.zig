@@ -61,3 +61,76 @@ pub const CutBus = struct {
         return self.inner.touchesPeriph(address, len);
     }
 };
+
+test "cut_bus view forwards all bus operations and preserves metadata" {
+    var fake: FakeInnerBus = .{};
+    var cut: Cut = .{};
+    var cb: CutBus = .{ .inner = fake.asBus(), .cut = &cut };
+    const v = cb.view();
+    try v.write(0x2200_0000, &.{ 0xAB, 0xCD });
+    var out: [2]u8 = .{ 0, 0 };
+    try v.read(0x2200_0000, &out);
+    try std.testing.expectEqualSlices(u8, &.{ 0xAB, 0xCD }, &out);
+    try v.latch(0xE000_E100, 0x55);
+    try std.testing.expectEqual(@as(u32, 0x55), fake.last_latch);
+    try std.testing.expect(v.repeat(0x2200_0000, 4, 2));
+    var peeked: [2]u8 = .{ 0, 0 };
+    try std.testing.expect(v.peek(0x2200_0000, &peeked));
+    try std.testing.expectEqualSlices(u8, &.{ 0xAB, 0xCD }, &peeked);
+    try std.testing.expect(v.allowsExec(0x0200_0000, 4));
+    try std.testing.expectEqual(@as(?bool, false), v.touchesPeriph(0x2200_0000, 4));
+}
+
+const std = @import("std");
+
+const FakeInnerBus = struct {
+    buf: [8]u8 = @splat(0),
+    last_latch: u32 = 0,
+
+    fn asBus(self: *FakeInnerBus) bus.Bus {
+        return .{ .ctx = self, .vtable = &vtable };
+    }
+
+    const vtable: bus.Bus.VTable = .{
+        .read = readFn,
+        .write = writeFn,
+        .latch = latchFn,
+        .repeat = repeatFn,
+        .peek = peekFn,
+        .allowsExec = allowsExecFn,
+        .touchesPeriph = touchesPeriphFn,
+    };
+
+    fn readFn(ctx: *anyopaque, _: u32, into: []u8) bus.Error!void {
+        const self: *FakeInnerBus = @ptrCast(@alignCast(ctx));
+        @memcpy(into, self.buf[0..into.len]);
+    }
+
+    fn writeFn(ctx: *anyopaque, _: u32, bytes: []const u8) bus.Error!void {
+        const self: *FakeInnerBus = @ptrCast(@alignCast(ctx));
+        @memcpy(self.buf[0..bytes.len], bytes);
+    }
+
+    fn latchFn(ctx: *anyopaque, _: u32, bits: u32) bus.Error!void {
+        const self: *FakeInnerBus = @ptrCast(@alignCast(ctx));
+        self.last_latch = bits;
+    }
+
+    fn repeatFn(_: *anyopaque, _: u32, _: usize, _: u64) bool {
+        return true;
+    }
+
+    fn peekFn(ctx: *anyopaque, _: u32, into: []u8) bool {
+        const self: *FakeInnerBus = @ptrCast(@alignCast(ctx));
+        @memcpy(into, self.buf[0..into.len]);
+        return true;
+    }
+
+    fn allowsExecFn(_: *anyopaque, _: u32, _: usize) bool {
+        return true;
+    }
+
+    fn touchesPeriphFn(_: *anyopaque, _: u32, _: usize) ?bool {
+        return false;
+    }
+};

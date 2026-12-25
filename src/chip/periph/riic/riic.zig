@@ -398,7 +398,9 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 }
 
 test {
+    _ = restart;
     _ = riic_reset;
     _ = rx;
+    _ = stop;
     _ = target;
 }

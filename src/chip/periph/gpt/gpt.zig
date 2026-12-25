@@ -332,6 +332,7 @@ test {
     _ = md;
     _ = pdg;
     _ = prd;
+    _ = sched;
     _ = sync;
     _ = win;
 }

@@ -35,3 +35,32 @@ pub const Stop = struct {
         return self.deferred == 0;
     }
 };
+
+test "riic stop request immediate vs deferred and single-shot release" {
+    var s: Stop = .{};
+    try std.testing.expect(s.quiet());
+    try std.testing.expect(!s.request(false));
+    try std.testing.expect(!s.pending);
+    try std.testing.expect(s.quiet());
+    try std.testing.expect(s.request(true));
+    try std.testing.expect(s.pending);
+    try std.testing.expect(!s.quiet());
+    try std.testing.expect(!s.release(true));
+    try std.testing.expect(s.pending);
+    try std.testing.expect(s.release(false));
+    try std.testing.expect(!s.pending);
+    try std.testing.expect(!s.release(false));
+}
+
+test "riic stop wraps deferred counter and clear resets pending only" {
+    var s: Stop = .{ .deferred = std.math.maxInt(u32) };
+    try std.testing.expect(s.request(true));
+    try std.testing.expectEqual(@as(u32, 0), s.deferred);
+    try std.testing.expect(s.request(true));
+    try std.testing.expectEqual(@as(u32, 1), s.deferred);
+    s.clear();
+    try std.testing.expect(!s.pending);
+    try std.testing.expectEqual(@as(u32, 1), s.deferred);
+}
+
+const std = @import("std");

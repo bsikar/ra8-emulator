@@ -17,5 +17,7 @@ pub const watch = @import("watch.zig");
 test {
     _ = boundary;
     _ = clock_rate;
+    _ = cut_bus;
     _ = drive;
+    _ = undefined_sites;
 }

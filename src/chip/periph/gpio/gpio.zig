@@ -630,6 +630,7 @@ test "GPIO masks only unsupported directions and counts one refusal per store" {
 
 test {
     _ = capabilities;
+    _ = pins;
     _ = regs;
 }
 

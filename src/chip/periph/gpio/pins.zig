@@ -84,3 +84,67 @@ pub const Pins = struct {
         }
     }
 };
+
+test "gpio pins attach enforces uniqueness and capacity, and detach swap-removes" {
+    var block = gpio.Gpio.init();
+    var pins: Pins = .{};
+    var log: PinLog = .{};
+    const dev = log.device();
+    try pins.attach(&block, 1, 0, dev);
+    try std.testing.expectEqual(@as(u32, 1), log.connects);
+    try std.testing.expectError(Error.PinTaken, pins.attach(&block, 1, 0, dev));
+    try pins.attach(&block, 1, 1, dev);
+    try pins.attach(&block, 2, 0, dev);
+    try pins.attach(&block, 3, 4, dev);
+    try std.testing.expectError(Error.PinsFull, pins.attach(&block, 4, 0, dev));
+    try std.testing.expect(!pins.detach(9, 9));
+    try std.testing.expect(pins.detach(1, 0));
+    try std.testing.expectEqual(@as(usize, 3), pins.count);
+    try pins.attach(&block, 4, 0, dev);
+    try std.testing.expectEqual(@as(usize, 4), pins.count);
+}
+
+test "gpio pins Link.drive, reconnect, and portChanged filter by port" {
+    var block = gpio.Gpio.init();
+    var pins: Pins = .{};
+    var p1: PinLog = .{ .drive_on_connect = true };
+    var p2: PinLog = .{};
+    try pins.attach(&block, 1, 2, p1.device());
+    try pins.attach(&block, 2, 3, p2.device());
+    try std.testing.expect(block.pinLevel(1, 2));
+    pins.reconnect(&block);
+    try std.testing.expectEqual(@as(u32, 2), p1.connects);
+    try std.testing.expectEqual(@as(u32, 2), p2.connects);
+    pins.portChanged(&block, 1);
+    try std.testing.expectEqual(@as(u32, 1), p1.heards);
+    try std.testing.expect(p1.last_level);
+    try std.testing.expectEqual(@as(u32, 0), p2.heards);
+}
+
+const std = @import("std");
+
+const PinLog = struct {
+    connects: u32 = 0,
+    heards: u32 = 0,
+    last_level: bool = false,
+    drive_on_connect: bool = false,
+
+    fn device(self: *PinLog) Device {
+        return .{ .context = self, .connectFn = onConnect, .heardFn = onHeard };
+    }
+
+    fn onConnect(ctx: *anyopaque, link: Link) void {
+        const self: *PinLog = @ptrCast(@alignCast(ctx));
+        self.connects += 1;
+        if (self.drive_on_connect) {
+            link.drive(true);
+            self.last_level = link.level();
+        }
+    }
+
+    fn onHeard(ctx: *anyopaque, high: bool) void {
+        const self: *PinLog = @ptrCast(@alignCast(ctx));
+        self.heards += 1;
+        self.last_level = high;
+    }
+};
