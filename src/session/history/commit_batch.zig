@@ -40,6 +40,9 @@ const TestSink = struct {
     fail_flush: bool = false,
     fail_truncate: bool = false,
     appends: usize = 0,
+    flushes: usize = 0,
+    truncates: usize = 0,
+    last_truncated_to: u64 = 0,
 
     fn append(ctx: *anyopaque, _: []const u8) anyerror!void {
         const self: *TestSink = @ptrCast(@alignCast(ctx));
@@ -49,11 +52,14 @@ const TestSink = struct {
 
     fn flush(ctx: *anyopaque) anyerror!void {
         const self: *TestSink = @ptrCast(@alignCast(ctx));
+        self.flushes += 1;
         if (self.fail_flush) return error.FlushFailed;
     }
 
-    fn truncate(ctx: *anyopaque, _: u64) anyerror!void {
+    fn truncate(ctx: *anyopaque, to: u64) anyerror!void {
         const self: *TestSink = @ptrCast(@alignCast(ctx));
+        self.truncates += 1;
+        self.last_truncated_to = to;
         if (self.fail_truncate) return error.TruncateFailed;
     }
 
@@ -86,6 +92,23 @@ test "rollback failure after append or flush is recorded and cleared on retry" {
     sink.fail_flush = false;
     sink.fail_truncate = false;
     try batch.write(sink.storage(), 0, "abc");
+    try std.testing.expect(!batch.rollback_needed);
+    try std.testing.expectEqual(@as(?anyerror, null), batch.last_rollback_error);
+}
+
+test "clean write skips truncate and failed append rolls back to exact committed offset" {
+    var sink: TestSink = .{};
+    var batch: Batch = .{};
+    try batch.write(sink.storage(), 128, "payload");
+    try std.testing.expectEqual(@as(usize, 1), sink.appends);
+    try std.testing.expectEqual(@as(usize, 1), sink.flushes);
+    try std.testing.expectEqual(@as(usize, 0), sink.truncates);
+    try std.testing.expect(!batch.rollback_needed);
+
+    sink.fail_append = true;
+    try std.testing.expectError(error.AppendFailed, batch.write(sink.storage(), 256, "bad"));
+    try std.testing.expectEqual(@as(usize, 1), sink.truncates);
+    try std.testing.expectEqual(@as(u64, 256), sink.last_truncated_to);
     try std.testing.expect(!batch.rollback_needed);
     try std.testing.expectEqual(@as(?anyerror, null), batch.last_rollback_error);
 }
