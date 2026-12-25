@@ -109,7 +109,7 @@ pub const History = struct {
     pub fn capture(self: *History, pc: u32, tag: u16, at_ns: u64) anyerror!void {
         // A second core's state is not in the file yet (RA8EMU-768): a
         // dual-core run records no frames, and its rewinds say so.
-        if (self.files.edge.second != null) return;
+        if (self.capacity == 0 or self.files.edge.second != null) return;
         var allocating: std.Io.Writer.Allocating = try .initCapacity(self.gpa, self.growth);
         defer allocating.deinit();
         try self.files.writeTo(&allocating.writer);

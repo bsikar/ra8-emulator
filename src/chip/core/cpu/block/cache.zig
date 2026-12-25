@@ -296,6 +296,37 @@ pub const BlockCache = struct {
         return kept;
     }
 
+    /// Invalidate formed blocks and cached decodes overlapping `[start, start + len)`,
+    /// including untracked regions and any 32-bit instruction straddling `start`.
+    pub fn invalidateRange(self: *BlockCache, start: u32, len: usize) void {
+        if (len == 0) return;
+        const lo: u32 = start -| 2;
+        const span: usize = len + @as(usize, start - lo);
+        const hi: u64 = std.math.add(u64, lo, span) catch std.math.maxInt(u64);
+        self.decoded.invalidateRange(start, len);
+        self.lines.stored(lo, span);
+        var dropped_any = false;
+        for (&self.sets, 0..) |*meta, set_idx| {
+            var mask = meta.occupied;
+            while (mask != 0) {
+                const way: u8 = @intCast(@ctz(mask));
+                mask &= mask - 1;
+                const one = self.blockPtr(@intCast(set_idx), way);
+                if (one.len == 0 or one.end_addr <= lo or one.start >= hi) continue;
+                one.len = 0;
+                meta.evict(way);
+                self.dropped += 1;
+                dropped_any = true;
+            }
+        }
+        if (dropped_any) {
+            self.bumpEpoch();
+            if (self.current) |walking| {
+                if (walking.len == 0) self.current = null;
+            }
+        }
+    }
+
     /// Drop every block on a line a store has written since the last drop and
     /// bump the epoch so no chain hint survives past code modification.
     fn drop(self: *BlockCache) void {
@@ -634,4 +665,18 @@ fn straightRun(ram: *Ram) void {
     ram.put(0, 0x2001); // movs r0,#1
     ram.put(2, 0x2102); // movs r1,#2
     ram.put(4, 0xE7FA); // b 0
+}
+
+test "invalidateRange drops overlapping blocks and bumps epoch" {
+    var ram: Ram = .{};
+    straightRun(&ram);
+    const cache = try freshCache();
+    defer std.testing.allocator.destroy(cache);
+    _ = cache.next(ram.view(), .m85, 0).?;
+    const before_epoch = cache.epoch;
+    try std.testing.expect(cache.find(0) != null);
+    cache.invalidateRange(0, 4096);
+    try std.testing.expect(cache.epoch != before_epoch);
+    try std.testing.expect(cache.find(0) == null);
+    try std.testing.expect(cache.current == null);
 }

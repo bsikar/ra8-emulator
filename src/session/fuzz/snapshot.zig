@@ -1,39 +1,34 @@
-//! Dirty-page copy-on-write guest snapshot manager for fuzzing resets
-//! (RA8EMU-1436).
+//! Dirty-page copy-on-write guest snapshot manager for deterministic fuzzing
+//! resets and speculative shadow execution (RA8EMU-1436, RA8EMU-1505).
 //!
-//! Subscribes to `Store.observer` so the first write to any 4 KiB page saves
-//! its golden pre-image, then restores only the pages dirtied during each
-//! iteration. Supports plugging an external CoW backend (such as
-//! `ra8_snapshot.cow.CowSnapshot` from CLI/host) or using the built-in local
-//! page pool, plus fast CPU/SCB restore or full non-memory peripheral restore.
+//! Hardens five determinism invariants across CoW snapshot/restore:
+//! 1. Full non-memory state round-trip (peripherals, timers, scheduler, NVIC,
+//!    MPU, SAU, bus fault scratch/tally) via `session_state.Files`.
+//! 2. Dual-core (`cpu1`) register, SCB, guard, and private/shared store CoW.
+//! 3. Block-device (SD/SDHI/NOR/MRAM) written-block CoW journal rollback.
+//! 4. `Faults` and `Plugs` attachment teardown back to checkpoint topology.
+//! 5. Decode and formed-block cache invalidation for every dirtied exec page.
 const std = @import("std");
 
-const Board = @import("ra8_board").board.Board;
+const bus_fault = @import("ra8_chip").periph.bus_fault;
 const cpu_mod = @import("ra8_chip").core.cpu.cpu;
 const Harness = @import("../harness/harness.zig").Harness;
 const memmap = @import("ra8_chip").core.memmap;
 const mpu_fault = @import("ra8_chip").periph.mpu.fault;
 const observer_mod = @import("ra8_chip").core.cpu.memory.observer;
+const Pair = @import("ra8_chip").core.second.core.zig.run.Driver;
+const State = @import("../harness/state.zig").State;
 const Store = @import("ra8_chip").core.cpu.memory.store.Store;
+const undo = @import("snapshot_undo.zig");
 
-pub const page_size: usize = 4096;
-const page_shift: u6 = 12;
-pub const Page = [page_size]u8;
-
-/// Callback used on first touch of a page to fetch its pre-write golden image.
-pub const PageReader = struct {
-    context: *anyopaque,
-    readFn: *const fn (context: *anyopaque, base: u32, offset: u64, into: []u8) bool,
-};
-
-/// Callback used during restore to write a saved 4 KiB golden page back.
-pub const PageWriter = struct {
-    context: *anyopaque,
-    writeFn: *const fn (context: *anyopaque, base: u32, offset: u64, bytes: []const u8) anyerror!void,
-};
+pub const page_size = undo.page_size;
+pub const Page = undo.Page;
+pub const PageReader = undo.PageReader;
+pub const PageWriter = undo.PageWriter;
+pub const Stats = undo.Stats;
 
 /// Optional external CoW page backend (wired to `ra8_snapshot.cow.CowSnapshot`
-/// by host/CLI callers that import both `ra8_snapshot` and `ra8_session`).
+/// by host/CLI/RPC callers that import both `ra8_snapshot` and `ra8_session`).
 pub const CowBackend = struct {
     context: *anyopaque,
     onWriteFn: *const fn (ctx: *anyopaque, base: u32, offset: u64, len: usize, reader: PageReader) anyerror!void,
@@ -44,119 +39,6 @@ pub const CowBackend = struct {
     statsFn: *const fn (ctx: *anyopaque) Stats,
 };
 
-pub const Stats = struct {
-    cached_pages: usize = 0,
-    dirty_pages: usize = 0,
-    restores: u64 = 0,
-    pages_restored: u64 = 0,
-    full_fallbacks: u64 = 0,
-};
-
-const PageKey = struct { base: u32, page_index: u32 };
-const PoolEntry = struct { key: PageKey, dirty: bool = false, bytes: *Page };
-
-/// Built-in dirty-page pool used when no external `CowBackend` is supplied.
-const LocalPool = struct {
-    allocator: std.mem.Allocator,
-    map: std.AutoHashMapUnmanaged(PageKey, usize) = .empty,
-    pool: std.ArrayListUnmanaged(PoolEntry) = .empty,
-    dirty: std.ArrayListUnmanaged(usize) = .empty,
-    needs_full: bool = false,
-    restoring: bool = false,
-    stats_data: Stats = .{},
-
-    fn deinit(self: *LocalPool) void {
-        self.clear();
-        self.map.deinit(self.allocator);
-        self.pool.deinit(self.allocator);
-        self.dirty.deinit(self.allocator);
-    }
-
-    fn clear(self: *LocalPool) void {
-        for (self.pool.items) |entry| {
-            self.allocator.destroy(entry.bytes);
-        }
-        self.pool.clearRetainingCapacity();
-        self.map.clearRetainingCapacity();
-        self.dirty.clearRetainingCapacity();
-        self.needs_full = false;
-        self.stats_data.cached_pages = 0;
-        self.stats_data.dirty_pages = 0;
-    }
-
-    fn onWrite(self: *LocalPool, base: u32, offset: u64, len: usize, reader: PageReader) !void {
-        if (self.restoring or self.needs_full or len == 0) return;
-        const end = std.math.add(u64, offset, @as(u64, len) - 1) catch {
-            self.needs_full = true;
-            return;
-        };
-        const first: u32 = @intCast(offset >> page_shift);
-        const last: u32 = @intCast(end >> page_shift);
-        var p = first;
-        while (true) {
-            try self.markPage(base, p, reader);
-            if (p == last) break;
-            p += 1;
-        }
-    }
-
-    fn markPage(self: *LocalPool, base: u32, page_index: u32, reader: PageReader) !void {
-        const key: PageKey = .{ .base = base, .page_index = page_index };
-        if (self.map.get(key)) |idx| {
-            if (!self.pool.items[idx].dirty) {
-                self.pool.items[idx].dirty = true;
-                try self.dirty.append(self.allocator, idx);
-                self.stats_data.dirty_pages = self.dirty.items.len;
-            }
-            return;
-        }
-        const buf = try self.allocator.create(Page);
-        errdefer self.allocator.destroy(buf);
-        if (!reader.readFn(reader.context, base, @as(u64, page_index) << page_shift, buf)) {
-            self.allocator.destroy(buf);
-            self.needs_full = true;
-            return;
-        }
-        const idx = self.pool.items.len;
-        try self.pool.ensureUnusedCapacity(self.allocator, 1);
-        try self.dirty.ensureUnusedCapacity(self.allocator, 1);
-        try self.map.put(self.allocator, key, idx);
-        self.pool.appendAssumeCapacity(.{ .key = key, .dirty = true, .bytes = buf });
-        self.dirty.appendAssumeCapacity(idx);
-        self.stats_data.cached_pages = self.pool.items.len;
-        self.stats_data.dirty_pages = self.dirty.items.len;
-    }
-
-    fn restoreDirty(self: *LocalPool, writer: PageWriter) !usize {
-        if (self.needs_full) return error.NeedsFullRestore;
-        self.restoring = true;
-        defer self.restoring = false;
-        const count = self.dirty.items.len;
-        for (self.dirty.items) |idx| {
-            const entry = &self.pool.items[idx];
-            const off = @as(u64, entry.key.page_index) << page_shift;
-            try writer.writeFn(writer.context, entry.key.base, off, entry.bytes);
-            entry.dirty = false;
-        }
-        self.dirty.clearRetainingCapacity();
-        self.stats_data.dirty_pages = 0;
-        self.stats_data.restores += 1;
-        self.stats_data.pages_restored += count;
-        return count;
-    }
-
-    fn finishFull(self: *LocalPool) void {
-        for (self.dirty.items) |idx| {
-            self.pool.items[idx].dirty = false;
-        }
-        self.dirty.clearRetainingCapacity();
-        self.needs_full = false;
-        self.stats_data.dirty_pages = 0;
-        self.stats_data.full_fallbacks += 1;
-        self.stats_data.restores += 1;
-    }
-};
-
 const CpuFastState = struct {
     regs: @FieldType(cpu_mod.Cpu, "regs"),
     fp: @FieldType(cpu_mod.Cpu, "fp"),
@@ -165,36 +47,62 @@ const CpuFastState = struct {
     vtor: u32,
     retired: u64,
     slots: u64,
+    sync_entries: u64,
+    booted: bool,
     idle_cycles: u64,
     raised: @FieldType(cpu_mod.Cpu, "raised"),
     exclusive: ?u32,
     entering_non_secure: bool,
     secure_faults: u32,
+    event: bool,
+    waiting: @FieldType(cpu_mod.Cpu, "waiting"),
     mpu_latch: mpu_fault.Latch,
     scb_cfsr: u32,
     scb_hfsr: u32,
     scb_mmfar: u32,
     scb_bfar: u32,
+    scb_sfsr: u32,
+    scb_sfar: u32,
 };
 
-/// Live guest snapshot wired to a Harness for sub-ms CoW resets.
-/// Heap-stable once `attach` is called (observer stores pointer to `self`).
+const scb_sfsr: u32 = 0xE000_EDE4;
+const scb_sfar: u32 = 0xE000_EDE8;
+
+const RestoreCtx = struct {
+    state: *State,
+    store: *Store,
+};
+
+/// Live guest snapshot wired to a Harness for deterministic sub-ms CoW resets.
+/// Heap-stable once `capture` is called (observers store pointers to `self`).
 pub const GuestSnapshot = struct {
     allocator: std.mem.Allocator,
     harness: *Harness,
     backend: ?CowBackend = null,
-    local: LocalPool,
+    local: undo.LocalPool,
+    local_cpu1: undo.LocalPool,
+    block_undo: undo.BlockUndo,
+    attachment_guard: undo.AttachmentGuard = .{},
     full_periph_restore: bool = false,
     non_mem_blob: []u8 = &.{},
     full_blob: []u8 = &.{},
     fast_cpu: CpuFastState = undefined,
+    fast_cpu1: ?CpuFastState = null,
+    saved_bus_miss: u32 = 0,
+    saved_bus_tally: bus_fault.Tally = .{},
     restoring: bool = false,
     observer: observer_mod.Observer = undefined,
+    cpu1_observer: observer_mod.Observer = undefined,
     captured: bool = false,
 
     const observer_vtable: observer_mod.Observer.VTable = .{
         .bytes = onStoreBytes,
         .barrier = onStoreBarrier,
+    };
+
+    const cpu1_observer_vtable: observer_mod.Observer.VTable = .{
+        .bytes = onCpu1StoreBytes,
+        .barrier = onCpu1StoreBarrier,
     };
 
     pub fn init(
@@ -208,15 +116,17 @@ pub const GuestSnapshot = struct {
             .harness = harness,
             .backend = backend,
             .local = .{ .allocator = allocator },
+            .local_cpu1 = .{ .allocator = allocator },
+            .block_undo = undo.BlockUndo.init(allocator),
             .full_periph_restore = full_periph_restore,
         };
     }
 
     pub fn deinit(self: *GuestSnapshot) void {
-        if (self.harness.session().store()) |store| {
-            if (store.observer == &self.observer) store.observer = null;
-        }
+        self.detachObservers();
+        self.block_undo.deinit(self.harness.board());
         self.local.deinit();
+        self.local_cpu1.deinit();
         if (self.non_mem_blob.len > 0) self.allocator.free(self.non_mem_blob);
         if (self.full_blob.len > 0) self.allocator.free(self.full_blob);
         self.* = undefined;
@@ -224,23 +134,31 @@ pub const GuestSnapshot = struct {
 
     /// Capture the golden snapshot at the current execution point and arm CoW tracking.
     pub fn capture(self: *GuestSnapshot) !void {
+        const state = self.harness.state;
         const store = self.harness.session().store() orelse return error.NoStore;
-        const cpu = self.harness.primaryCpu();
         const board = self.harness.board();
 
         if (self.backend) |b| b.clearCacheFn(b.context) else self.local.clear();
+        self.local_cpu1.clear();
 
-        self.fast_cpu = captureFastCpu(cpu, store, board);
+        self.fast_cpu = captureFastCpu(self.harness.primaryCpu(), store, board.guard.latch);
+        self.fast_cpu1 = if (self.secondPair()) |pair|
+            captureFastCpu(&pair.core.cpu, &pair.store.?, pair.second.guard.latch)
+        else
+            null;
+        self.saved_bus_miss = state.bus_miss;
+        self.saved_bus_tally = state.bus_tally;
+        self.attachment_guard.capture(board, &state.plugs, &state.faults);
 
         var non_mem = std.Io.Writer.Allocating.init(self.allocator);
         defer non_mem.deinit();
-        try self.harness.state.files.writeParts(&non_mem.writer, .{ .memory = false });
+        try state.files.writeParts(&non_mem.writer, .{ .memory = false });
         const non_mem_copy = try self.allocator.dupe(u8, non_mem.written());
         errdefer self.allocator.free(non_mem_copy);
 
         var full = std.Io.Writer.Allocating.init(self.allocator);
         defer full.deinit();
-        try self.harness.state.files.writeTo(&full.writer);
+        try state.files.writeTo(&full.writer);
         const full_copy = try self.allocator.dupe(u8, full.written());
 
         if (self.non_mem_blob.len > 0) self.allocator.free(self.non_mem_blob);
@@ -248,48 +166,106 @@ pub const GuestSnapshot = struct {
         self.non_mem_blob = non_mem_copy;
         self.full_blob = full_copy;
 
-        self.observer = .{ .ctx = self, .vtable = &observer_vtable };
-        store.observer = &self.observer;
+        try self.block_undo.capture(board);
+        self.attachObservers(store);
         self.captured = true;
     }
 
     /// Restore the guest to the captured golden snapshot via CoW dirty pages.
     pub fn restore(self: *GuestSnapshot) !usize {
         if (!self.captured) return error.NotCaptured;
+        const state = self.harness.state;
         const store = self.harness.session().store() orelse return error.NoStore;
         self.restoring = true;
         defer {
             self.restoring = false;
-            store.observer = &self.observer;
+            self.attachObservers(store);
         }
 
-        const writer: PageWriter = .{ .context = store, .writeFn = writeStorePage };
-        const restored_pages = blk: {
-            const res = if (self.backend) |b|
-                b.restoreDirtyFn(b.context, writer)
-            else
-                self.local.restoreDirty(writer);
-            break :blk res catch |err| switch (err) {
-                error.NeedsFullRestore => {
-                    try self.harness.state.files.readFrom(self.full_blob);
-                    if (self.backend) |b| b.finishFullRestoreFn(b.context) else self.local.finishFull();
-                    return 0;
-                },
-                else => return err,
-            };
+        const restored_cpu0 = self.restoreCpu0Pages(state, store) catch |err| switch (err) {
+            error.NeedsFullRestore => return self.performFullRestore(state),
+            else => return err,
+        };
+        const restored_cpu1 = self.restoreCpu1Pages(state) catch |err| switch (err) {
+            error.NeedsFullRestore => return self.performFullRestore(state),
+            else => return err,
         };
 
+        state.bus_miss = self.saved_bus_miss;
+        state.bus_tally = self.saved_bus_tally;
+
         if (self.full_periph_restore) {
-            try self.harness.state.files.readParts(self.non_mem_blob, .{ .memory = false });
+            try state.files.readParts(self.non_mem_blob, .{ .memory = false });
+            try self.block_undo.finishFullRestore(&state.board);
         } else {
-            try restoreFastCpu(self.harness.primaryCpu(), store, self.harness.board(), self.fast_cpu);
+            try restoreFastCpu(self.harness.primaryCpu(), store, &state.board.guard.latch, self.fast_cpu);
+            if (self.secondPair()) |pair| if (self.fast_cpu1) |saved1| {
+                try restoreFastCpu(&pair.core.cpu, &pair.store.?, &pair.second.guard.latch, saved1);
+            };
+            try self.block_undo.rollbackFast(&state.board, self.non_mem_blob);
+            try self.attachment_guard.restoreIfChanged(state, self.non_mem_blob);
+            undo.resetCoreAccelerators(state);
         }
-        return restored_pages;
+        return restored_cpu0 + restored_cpu1;
     }
 
     pub fn stats(self: *const GuestSnapshot) Stats {
-        if (self.backend) |b| return b.statsFn(b.context);
-        return self.local.stats_data;
+        var s = if (self.backend) |b| b.statsFn(b.context) else self.local.stats_data;
+        s.cached_pages += self.local_cpu1.stats_data.cached_pages;
+        s.dirty_pages += self.local_cpu1.stats_data.dirty_pages;
+        s.pages_restored += self.local_cpu1.stats_data.pages_restored;
+        return s;
+    }
+
+    fn secondPair(self: *const GuestSnapshot) ?*Pair {
+        const pair = self.harness.state.files.pair orelse return null;
+        if (pair.store == null) return null;
+        return pair;
+    }
+
+    fn attachObservers(self: *GuestSnapshot, store: *Store) void {
+        self.observer = .{ .ctx = self, .vtable = &observer_vtable };
+        store.observer = &self.observer;
+        if (self.secondPair()) |pair| {
+            self.cpu1_observer = .{ .ctx = self, .vtable = &cpu1_observer_vtable };
+            pair.store.?.observer = &self.cpu1_observer;
+        }
+        self.block_undo.attach(self.harness.board());
+    }
+
+    fn detachObservers(self: *GuestSnapshot) void {
+        if (self.harness.session().store()) |store| {
+            if (store.observer == &self.observer) store.observer = null;
+        }
+        if (self.secondPair()) |pair| {
+            if (pair.store.?.observer == &self.cpu1_observer) pair.store.?.observer = null;
+        }
+    }
+
+    fn restoreCpu0Pages(self: *GuestSnapshot, state: *State, store: *Store) !usize {
+        var ctx: RestoreCtx = .{ .state = state, .store = store };
+        const writer: PageWriter = .{ .context = &ctx, .writeFn = writeStorePage };
+        return if (self.backend) |b|
+            b.restoreDirtyFn(b.context, writer)
+        else
+            self.local.restoreDirty(writer);
+    }
+
+    fn restoreCpu1Pages(self: *GuestSnapshot, state: *State) !usize {
+        const pair = self.secondPair() orelse return 0;
+        var ctx: RestoreCtx = .{ .state = state, .store = &pair.store.? };
+        const writer: PageWriter = .{ .context = &ctx, .writeFn = writeStorePage };
+        return self.local_cpu1.restoreDirty(writer);
+    }
+
+    fn performFullRestore(self: *GuestSnapshot, state: *State) !usize {
+        try state.files.readFrom(self.full_blob);
+        state.bus_miss = self.saved_bus_miss;
+        state.bus_tally = self.saved_bus_tally;
+        if (self.backend) |b| b.finishFullRestoreFn(b.context) else self.local.finishFull();
+        self.local_cpu1.finishFull();
+        try self.block_undo.finishFullRestore(&state.board);
+        return 0;
     }
 
     fn onStoreBytes(ctx: *anyopaque, write: observer_mod.Write) void {
@@ -311,6 +287,27 @@ pub const GuestSnapshot = struct {
         if (self.restoring) return;
         if (self.backend) |b| b.markBarrierFn(b.context) else self.local.needs_full = true;
     }
+
+    fn onCpu1StoreBytes(ctx: *anyopaque, write: observer_mod.Write) void {
+        const self: *GuestSnapshot = @ptrCast(@alignCast(ctx));
+        if (self.restoring or write.pre.len == 0) return;
+        const pair = self.secondPair() orelse return;
+        const cpu1_store = &pair.store.?;
+        if (!cpu1_store.ownsBase(write.base)) {
+            onStoreBytes(ctx, write);
+            return;
+        }
+        const reader: PageReader = .{ .context = cpu1_store, .readFn = readStorePage };
+        self.local_cpu1.onWrite(write.base, write.offset, write.pre.len, reader) catch {
+            self.local_cpu1.needs_full = true;
+        };
+    }
+
+    fn onCpu1StoreBarrier(ctx: *anyopaque, _: observer_mod.Barrier) void {
+        const self: *GuestSnapshot = @ptrCast(@alignCast(ctx));
+        if (self.restoring) return;
+        self.local_cpu1.needs_full = true;
+    }
 };
 
 fn readStorePage(ctx: *anyopaque, base: u32, offset: u64, into: []u8) bool {
@@ -323,13 +320,15 @@ fn readStorePage(ctx: *anyopaque, base: u32, offset: u64, into: []u8) bool {
 }
 
 fn writeStorePage(ctx: *anyopaque, base: u32, offset: u64, bytes: []const u8) anyerror!void {
-    const store: *Store = @ptrCast(@alignCast(ctx));
+    const restore_ctx: *RestoreCtx = @ptrCast(@alignCast(ctx));
     const addr = std.math.add(u64, base, offset) catch return error.OutOfBounds;
     if (addr > std.math.maxInt(u32)) return error.OutOfBounds;
-    try store.write(.none, @intCast(addr), bytes);
+    const addr32: u32 = @intCast(addr);
+    try restore_ctx.store.restorePage(addr32, bytes);
+    undo.invalidateExecRange(restore_ctx.state, addr32, bytes.len);
 }
 
-fn captureFastCpu(cpu: *const cpu_mod.Cpu, store: *const Store, board: *const Board) CpuFastState {
+fn captureFastCpu(cpu: *const cpu_mod.Cpu, store: *const Store, latch: mpu_fault.Latch) CpuFastState {
     return .{
         .regs = cpu.regs,
         .fp = cpu.fp,
@@ -338,20 +337,26 @@ fn captureFastCpu(cpu: *const cpu_mod.Cpu, store: *const Store, board: *const Bo
         .vtor = cpu.vtor,
         .retired = cpu.retired,
         .slots = cpu.slots,
+        .sync_entries = cpu.sync_entries,
+        .booted = cpu.booted,
         .idle_cycles = cpu.idle_cycles,
         .raised = cpu.raised,
         .exclusive = cpu.exclusive,
         .entering_non_secure = cpu.entering_non_secure,
         .secure_faults = cpu.secure_faults,
-        .mpu_latch = board.guard.latch,
+        .event = cpu.event,
+        .waiting = cpu.waiting,
+        .mpu_latch = latch,
         .scb_cfsr = readWord(store, memmap.scb.cfsr),
         .scb_hfsr = readWord(store, memmap.scb.hfsr),
         .scb_mmfar = readWord(store, memmap.scb.mmfar),
         .scb_bfar = readWord(store, memmap.scb.bfar),
+        .scb_sfsr = readWord(store, scb_sfsr),
+        .scb_sfar = readWord(store, scb_sfar),
     };
 }
 
-fn restoreFastCpu(cpu: *cpu_mod.Cpu, store: *Store, board: *Board, saved: CpuFastState) !void {
+fn restoreFastCpu(cpu: *cpu_mod.Cpu, store: *Store, latch: *mpu_fault.Latch, saved: CpuFastState) !void {
     cpu.regs = saved.regs;
     cpu.fp = saved.fp;
     cpu.active = saved.active;
@@ -359,16 +364,22 @@ fn restoreFastCpu(cpu: *cpu_mod.Cpu, store: *Store, board: *Board, saved: CpuFas
     cpu.vtor = saved.vtor;
     cpu.retired = saved.retired;
     cpu.slots = saved.slots;
+    cpu.sync_entries = saved.sync_entries;
+    cpu.booted = saved.booted;
     cpu.idle_cycles = saved.idle_cycles;
     cpu.raised = saved.raised;
     cpu.exclusive = saved.exclusive;
     cpu.entering_non_secure = saved.entering_non_secure;
     cpu.secure_faults = saved.secure_faults;
-    board.guard.latch = saved.mpu_latch;
+    cpu.event = saved.event;
+    cpu.waiting = saved.waiting;
+    latch.* = saved.mpu_latch;
     try writeWord(store, memmap.scb.cfsr, saved.scb_cfsr);
     try writeWord(store, memmap.scb.hfsr, saved.scb_hfsr);
     try writeWord(store, memmap.scb.mmfar, saved.scb_mmfar);
     try writeWord(store, memmap.scb.bfar, saved.scb_bfar);
+    try writeWord(store, scb_sfsr, saved.scb_sfsr);
+    try writeWord(store, scb_sfar, saved.scb_sfar);
 }
 
 fn readWord(store: *const Store, addr: u32) u32 {
@@ -382,5 +393,9 @@ fn writeWord(store: *Store, addr: u32, val: u32) !void {
     if (!store.backed(addr, 4)) return;
     var buf: [4]u8 = undefined;
     std.mem.writeInt(u32, &buf, val, .little);
-    try store.write(.none, addr, &buf);
+    try store.restorePage(addr, &buf);
+}
+
+test {
+    _ = undo;
 }

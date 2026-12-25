@@ -186,9 +186,9 @@ test "BudgetAllocator tracks resize, realloc, and explicit reserve/release" {
     try list.appendNTimes(alloc, 0xAB, 200);
     try std.testing.expect(budget.used() >= 200);
 
-    try budget.reserve(budget.remaining());
+    const extra = budget.remaining();
+    try budget.reserve(extra);
     try std.testing.expectError(error.OutOfMemory, budget.reserve(1));
-    budget.release(128);
-    try std.testing.expectEqual(@as(usize, 128), budget.remaining());
-    budget.release(budget.used() - list.capacity);
+    budget.release(extra);
+    try std.testing.expectEqual(extra, budget.remaining());
 }
