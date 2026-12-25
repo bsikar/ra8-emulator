@@ -140,9 +140,10 @@ pub const Acmphs = struct {
         if (offset >= win_span) return 0;
         const unit = &self.channels[offset / stride];
         const local = offset % stride;
+        const count: u32 = @min(@as(u32, width), 4);
         var value: u32 = 0;
         var index: u32 = 0;
-        while (index < width and local + index < stride) : (index += 1) {
+        while (index < count and local + index < stride) : (index += 1) {
             const shift: u5 = @intCast(index * 8);
             value |= @as(u32, unit.readByte(local + index)) << shift;
         }
@@ -154,8 +155,9 @@ pub const Acmphs = struct {
         if (offset >= win_span) return;
         const unit = &self.channels[offset / stride];
         const local = offset % stride;
+        const count: u32 = @min(@as(u32, width), 4);
         var index: u32 = 0;
-        while (index < width and local + index < stride) : (index += 1) {
+        while (index < count and local + index < stride) : (index += 1) {
             const shift: u5 = @intCast(index * 8);
             unit.writeByte(local + index, @truncate(value >> shift));
         }
@@ -279,6 +281,12 @@ test "channels do not share state" {
     block.write(ctl(0), 1, output.mask.hcmpon);
     try std.testing.expect(block.channels[0].operating());
     try std.testing.expect(!block.channels[1].operating());
+}
+
+test "oversized access widths clamp to four bytes without shift overflow" {
+    var block = acmphs.Acmphs.init();
+    block.write(ctl(0), 7, output.mask.hcmpon);
+    try std.testing.expectEqual(@as(u32, output.mask.hcmpon), block.read(ctl(0), 7));
 }
 
 test {

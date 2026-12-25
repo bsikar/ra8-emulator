@@ -54,7 +54,8 @@ pub const Pcr1 = struct {
     }
 
     pub fn read(self: *const Pcr1, at: u32, width: u3) u32 {
-        return lanes.part(self.value, at - address, width);
+        if (at != address) return 0;
+        return lanes.part(self.value, 0, width);
     }
 
     pub fn write(self: *Pcr1, at: u32, width: u3, value: u32) void {
@@ -65,7 +66,7 @@ pub const Pcr1 = struct {
             return;
         }
         const was_enabled = self.switchEnabled();
-        self.value = @truncate(value);
+        self.value = @as(u8, @truncate(value)) & bpwswstp;
         self.stores +%= 1;
         if (was_enabled and !self.switchEnabled()) self.stops +%= 1;
         if (!was_enabled and self.switchEnabled()) self.enables +%= 1;
@@ -157,4 +158,14 @@ test "the block puts VBTBPCR1 on the bus" {
     try bus.add(fix.unit.block());
     bus.write(0x4001_EA88, 1, 1);
     try std.testing.expect(!fix.unit.switchEnabled());
+}
+
+test "out-of-range reads return zero and reserved bits above BPWSWSTP are masked" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.unlock();
+    fix.unit.write(pcr1.address, 1, 0xFF);
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.read(pcr1.address, 1));
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(pcr1.address - 4, 1));
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(pcr1.address + 4, 1));
 }

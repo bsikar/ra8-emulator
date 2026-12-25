@@ -123,11 +123,11 @@ fn setWayStores(value: u32) u64 {
 /// arithmetic arrives at.
 fn rangeStores(value: u32, at: u32, size: u32) u32 {
     if (size == 0) return 0;
-    const line = lineBytes(value);
-    const mask = line - 1;
-    const start = at & ~mask;
-    const last = (at +% size - 1) & ~mask;
-    return ((last - start) / line) + 1;
+    const line: u64 = lineBytes(value);
+    const mask: u64 = line - 1;
+    const start: u64 = @as(u64, at) & ~mask;
+    const last: u64 = (@as(u64, at) + @as(u64, size) - 1) & ~mask;
+    return @intCast(((last - start) / line) + 1);
 }
 
 const geometry = @This();
@@ -204,4 +204,10 @@ test "the two CCR enables are distinct bits" {
     try std.testing.expectEqual(@as(u32, 1 << 16), geometry.ccr.dcache);
     try std.testing.expectEqual(@as(u32, 1 << 17), geometry.ccr.icache);
     try std.testing.expectEqual(geometry.ccr.dcache | geometry.ccr.icache, geometry.ccr.both);
+}
+
+test "rangeStores handles top-of-4GiB boundary and wraparound without underflow" {
+    const t_ctr = geometry.reportedCtr();
+    try std.testing.expectEqual(@as(u32, 1), geometry.rangeStores(t_ctr, 0xFFFF_FFE0, 32));
+    try std.testing.expectEqual(@as(u32, 2), geometry.rangeStores(t_ctr, 0xFFFF_FFF0, 48));
 }

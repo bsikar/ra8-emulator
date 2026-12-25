@@ -110,12 +110,12 @@ pub const Device = struct {
         self.shadow[regs.reg.usbindx / window.word] = field(u16, packet[4..6], .little);
         const length = field(u16, packet[6..8], .little);
         self.shadow[regs.reg.usbleng / window.word] = length;
-        const stage = if (packet[0] & 0x80 != 0)
+        const stage = if (length == 0)
+            intsts0.ctsq_no_data_status
+        else if (packet[0] & 0x80 != 0)
             intsts0.ctsq_read_data
-        else if (length != 0)
-            intsts0.ctsq_write_data
         else
-            intsts0.ctsq_no_data_status;
+            intsts0.ctsq_write_data;
         self.status = (self.status & ~intsts0.ctsq_mask) | stage | intsts0.valid | intsts0.ctrt;
     }
 
@@ -593,6 +593,15 @@ test "a SETUP sets the DCP PID back to NAK, clearing a STALL" {
     device.write(at(test_regs.reg.dcpctr), 2, test_regs.dcpctr.pid_stall);
     device.setup(.{ 0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00 });
     try std.testing.expectEqual(@as(u32, 0), device.read(at(test_regs.reg.dcpctr), 2) & test_regs.dcpctr.pid_mask);
+}
+
+test "a zero-length IN SETUP enters no-data status stage directly" {
+    var device = usbfs.Device{};
+    device.setup(.{ 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 });
+    try std.testing.expectEqual(
+        usbfs.intsts0.ctsq_no_data_status,
+        device.interruptStatus() & usbfs.intsts0.ctsq_mask,
+    );
 }
 
 test {
