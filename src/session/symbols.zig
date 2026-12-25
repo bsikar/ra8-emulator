@@ -134,6 +134,14 @@ fn tables(image: elf.Image) ?Tables {
 /// The name at an offset into the string table, up to its terminator. The
 /// table is C strings on the wire, so this is the one place a null-terminated
 /// string is read, and it comes straight back out as a slice.
+fn hasSymbol(offset: usize, len: usize) bool {
+    return offset <= len and len - offset >= @sizeOf(Symbol);
+}
+
+fn stepOffset(offset: usize, step: usize, len: usize) usize {
+    return std.math.add(usize, offset, step) catch len;
+}
+
 fn nameAt(strings: []const u8, offset: u32) ?[]const u8 {
     if (offset >= strings.len) return null;
     const rest = strings[offset..];
@@ -148,7 +156,7 @@ fn nameAt(strings: []const u8, offset: u32) ?[]const u8 {
 pub fn addressOf(image: elf.Image, wanted: []const u8) ?u32 {
     const found = tables(image) orelse return null;
     var offset: usize = 0;
-    while (offset + @sizeOf(Symbol) <= found.symbols.len) : (offset += found.entry_size) {
+    while (hasSymbol(offset, found.symbols.len)) : (offset = stepOffset(offset, found.entry_size, found.symbols.len)) {
         const entry: *align(1) const Symbol =
             std.mem.bytesAsValue(Symbol, found.symbols[offset..][0..@sizeOf(Symbol)]);
         const name = nameAt(found.strings, entry.st_name) orelse continue;
@@ -187,7 +195,7 @@ pub const Extent = struct {
 pub fn extentOf(image: elf.Image, wanted: []const u8) ?Extent {
     const found = tables(image) orelse return null;
     var offset: usize = 0;
-    while (offset + @sizeOf(Symbol) <= found.symbols.len) : (offset += found.entry_size) {
+    while (hasSymbol(offset, found.symbols.len)) : (offset = stepOffset(offset, found.entry_size, found.symbols.len)) {
         const entry: *align(1) const Symbol =
             std.mem.bytesAsValue(Symbol, found.symbols[offset..][0..@sizeOf(Symbol)]);
         if (entry.st_info & 0xF != symbol_type.func) continue;
@@ -205,7 +213,9 @@ pub fn functionExtents(image: elf.Image, into: []Extent) usize {
     const found = tables(image) orelse return 0;
     var written: usize = 0;
     var offset: usize = 0;
-    while (offset + @sizeOf(Symbol) <= found.symbols.len and written < into.len) : (offset += found.entry_size) {
+    const syms = found.symbols;
+    while (hasSymbol(offset, syms.len) and written < into.len) {
+        defer offset = stepOffset(offset, found.entry_size, syms.len);
         const entry: *align(1) const Symbol = std.mem.bytesAsValue(Symbol, found.symbols[offset..][0..@sizeOf(Symbol)]);
         if (entry.st_info & 0xF != symbol_type.func or entry.st_size == 0) continue;
         into[written] = .{ .address = entry.st_value & ~@as(u32, 1), .size = entry.st_size };
@@ -244,13 +254,13 @@ pub fn inside(image: elf.Image, address: u32) ?Inside {
     var best: ?Inside = null;
     var best_base: u32 = 0;
     var offset: usize = 0;
-    while (offset + @sizeOf(Symbol) <= found.symbols.len) : (offset += found.entry_size) {
+    while (hasSymbol(offset, found.symbols.len)) : (offset = stepOffset(offset, found.entry_size, found.symbols.len)) {
         const entry: *align(1) const Symbol =
             std.mem.bytesAsValue(Symbol, found.symbols[offset..][0..@sizeOf(Symbol)]);
         if (entry.st_info & 0xF != symbol_type.func) continue;
         if (entry.st_size == 0) continue;
         const base = entry.st_value & ~@as(u32, 1);
-        if (address < base or address >= base +% entry.st_size) continue;
+        if (address < base or address - base >= entry.st_size) continue;
         if (best != null and base <= best_base) continue;
         const name = nameAt(found.strings, entry.st_name) orelse continue;
         best = .{ .name = name, .offset = address - base };
@@ -279,12 +289,12 @@ pub const Walk = struct {
 
     pub fn next(self: *Walk) ?Named {
         const tab = self.found orelse return null;
-        while (self.offset + @sizeOf(Symbol) <= tab.symbols.len) {
+        while (hasSymbol(self.offset, tab.symbols.len)) {
             const entry: *align(1) const Symbol = std.mem.bytesAsValue(
                 Symbol,
                 tab.symbols[self.offset..][0..@sizeOf(Symbol)],
             );
-            self.offset += tab.entry_size;
+            self.offset = stepOffset(self.offset, tab.entry_size, tab.symbols.len);
             const name = nameAt(tab.strings, entry.st_name) orelse continue;
             return .{ .name = name, .value = entry.st_value, .size = entry.st_size, .kind = entry.st_info & 0xF };
         }

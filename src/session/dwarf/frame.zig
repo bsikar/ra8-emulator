@@ -149,7 +149,7 @@ const Machine = struct {
             const moved = switch (opcode >> 6) {
                 1 => self.advance(low),
                 2 => blk: {
-                    try self.save(low, @as(i64, @intCast(try cursor.uleb())) * self.cie.data_align);
+                    try self.save(low, try factored(&cursor, self.cie.data_align));
                     break :blk true;
                 },
                 3 => blk: {

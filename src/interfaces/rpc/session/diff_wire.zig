@@ -207,31 +207,47 @@ fn encodeBody(writer: anytype, regs: []const RegItem, pages: []const PageItem, p
     }
 }
 
+fn freeRegs(allocator: std.mem.Allocator, regs: []RegItem, filled: usize) void {
+    for (regs[0..filled]) |r| {
+        allocator.free(r.name);
+    }
+    allocator.free(regs);
+}
+
+fn freePeriphs(allocator: std.mem.Allocator, periphs: []PeriphItem, filled: usize) void {
+    for (periphs[0..filled]) |p| {
+        allocator.free(p.unit);
+    }
+    allocator.free(periphs);
+}
+
 fn decodeRegs(allocator: std.mem.Allocator, bytes: []const u8, at: *usize, count: usize) ![]RegItem {
+    if (count * 10 > bytes.len - at.*) return error.Truncated;
     const regs = try allocator.alloc(RegItem, count);
-    errdefer allocator.free(regs);
+    var filled: usize = 0;
+    errdefer freeRegs(allocator, regs, filled);
     for (0..count) |i| {
-        if (at.* + 2 > bytes.len) return error.Truncated;
+        if (bytes.len - at.* < 2) return error.Truncated;
         const core = bytes[at.*];
         const nlen: usize = bytes[at.* + 1];
         at.* += 2;
-        if (at.* + nlen + 8 > bytes.len) return error.Truncated;
+        if (bytes.len - at.* < nlen + 8) return error.Truncated;
         const name = try allocator.dupe(u8, bytes[at.* .. at.* + nlen]);
         at.* += nlen;
         const val_a = std.mem.readInt(u32, bytes[at.*..][0..4], .little);
-        at.* += 4;
-        const val_b = std.mem.readInt(u32, bytes[at.*..][0..4], .little);
-        at.* += 4;
+        const val_b = std.mem.readInt(u32, bytes[at.* + 4 ..][0..4], .little);
+        at.* += 8;
         regs[i] = .{ .core = core, .name = name, .val_a = val_a, .val_b = val_b };
+        filled += 1;
     }
     return regs;
 }
 
 fn decodePages(allocator: std.mem.Allocator, bytes: []const u8, at: *usize, count: usize) ![]PageItem {
+    if (count * 43 > bytes.len - at.*) return error.Truncated;
     const pages = try allocator.alloc(PageItem, count);
     errdefer allocator.free(pages);
     for (0..count) |i| {
-        if (at.* + 1 + 4 + 4 + 1 + 16 + 1 + 16 > bytes.len) return error.Truncated;
         const space = bytes[at.*];
         const p_idx = std.mem.readInt(u32, bytes[at.* + 1 ..][0..4], .little);
         const addr = std.mem.readInt(u32, bytes[at.* + 5 ..][0..4], .little);
@@ -256,23 +272,22 @@ fn decodePages(allocator: std.mem.Allocator, bytes: []const u8, at: *usize, coun
 }
 
 fn decodePeriphs(allocator: std.mem.Allocator, bytes: []const u8, at: *usize, count: usize) ![]PeriphItem {
+    if (count * 17 > bytes.len - at.*) return error.Truncated;
     const periphs = try allocator.alloc(PeriphItem, count);
-    errdefer allocator.free(periphs);
+    var filled: usize = 0;
+    errdefer freePeriphs(allocator, periphs, filled);
     for (0..count) |i| {
-        if (at.* + 1 > bytes.len) return error.Truncated;
+        if (bytes.len - at.* < 1) return error.Truncated;
         const ulen: usize = bytes[at.*];
         at.* += 1;
-        if (at.* + ulen + 16 > bytes.len) return error.Truncated;
+        if (bytes.len - at.* < ulen + 16) return error.Truncated;
         const unit = try allocator.dupe(u8, bytes[at.* .. at.* + ulen]);
         at.* += ulen;
         const offset = std.mem.readInt(u32, bytes[at.*..][0..4], .little);
-        at.* += 4;
-        const old_val = std.mem.readInt(u32, bytes[at.*..][0..4], .little);
-        at.* += 4;
-        const new_val = std.mem.readInt(u32, bytes[at.*..][0..4], .little);
-        at.* += 4;
-        const changed = std.mem.readInt(u32, bytes[at.*..][0..4], .little);
-        at.* += 4;
+        const old_val = std.mem.readInt(u32, bytes[at.* + 4 ..][0..4], .little);
+        const new_val = std.mem.readInt(u32, bytes[at.* + 8 ..][0..4], .little);
+        const changed = std.mem.readInt(u32, bytes[at.* + 12 ..][0..4], .little);
+        at.* += 16;
         periphs[i] = .{
             .unit = unit,
             .offset = offset,
@@ -280,6 +295,7 @@ fn decodePeriphs(allocator: std.mem.Allocator, bytes: []const u8, at: *usize, co
             .new_val = new_val,
             .changed_bytes = changed,
         };
+        filled += 1;
     }
     return periphs;
 }
@@ -310,11 +326,11 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !DecodedDiff {
     const order: LineOrder = @fromBackingInt(@intCast(order_byte));
 
     const regs = try decodeRegs(allocator, bytes, &at, reg_count);
-    errdefer allocator.free(regs);
+    errdefer freeRegs(allocator, regs, regs.len);
     const pages = try decodePages(allocator, bytes, &at, page_count);
     errdefer allocator.free(pages);
     const periphs = try decodePeriphs(allocator, bytes, &at, periph_count);
-    errdefer allocator.free(periphs);
+    errdefer freePeriphs(allocator, periphs, periphs.len);
 
     return .{
         .frames = frames,

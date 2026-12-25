@@ -65,7 +65,7 @@ pub fn containing(sections: Sections, address: u32) Error!?Function {
         var cursor = Cursor{ .bytes = sections.info, .at = offset };
         const length = try cursor.int(u32);
         if (length >= 0xFFFF_FFF0) return Error.Unsupported;
-        const end = cursor.at + length;
+        const end = std.math.add(usize, cursor.at, length) catch return Error.Truncated;
         if (end > sections.info.len) return Error.Truncated;
         cursor.bytes = sections.info[0..end];
         if (try header(&cursor, sections.abbrev)) |abbrev| try scan(&cursor, abbrev, address, &best);
@@ -152,7 +152,14 @@ const Value = struct { number: u64, address: bool = false };
 
 /// An attribute's value when its form is an address or a constant, else
 /// null once the cursor is past it.
-fn read(cursor: *Cursor, kind: u64, implicit: i64) Error!?Value {
+fn read(cursor: *Cursor, initial_kind: u64, implicit: i64) Error!?Value {
+    var kind = initial_kind;
+    var depth: u8 = 0;
+    while (kind == form.indirect) {
+        if (depth >= 16) return Error.Unsupported;
+        depth += 1;
+        kind = try cursor.uleb();
+    }
     return switch (kind) {
         form.addr => .{ .number = try cursor.int(u32), .address = true },
         form.data1 => .{ .number = try cursor.byte() },
@@ -162,7 +169,6 @@ fn read(cursor: *Cursor, kind: u64, implicit: i64) Error!?Value {
         form.udata => .{ .number = try cursor.uleb() },
         form.sdata => .{ .number = @bitCast(try cursor.sleb()) },
         form.implicit_const => .{ .number = @bitCast(implicit) },
-        form.indirect => read(cursor, try cursor.uleb(), implicit),
         else => {
             try skip(cursor, kind);
             return null;
