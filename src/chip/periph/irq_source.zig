@@ -121,7 +121,12 @@ pub const DirectLines = struct {
         if (line >= scs_mod.max_irq_lines) return;
         const word = line / 32;
         const bit = pendingBit(line);
-        if (level) self.level_mask[word] |= bit else self.level_mask[word] &= ~bit;
+        if (level) {
+            self.level_mask[word] |= bit;
+        } else {
+            self.level_mask[word] &= ~bit;
+            self.latched[word] &= ~bit;
+        }
     }
 
     pub fn irqSource(self: *DirectLines) IrqSource {
@@ -147,11 +152,11 @@ pub const DirectLines = struct {
         self.raised += 1;
         const word = line / 32;
         const bit = pendingBit(line);
-        if (self.level_mask[word] & bit != 0) {
-            if (self.latched[word] & bit != 0) return;
-            self.latched[word] |= bit;
-        }
-        if (try sink.pend(line, limit)) self.pends += 1;
+        const is_level = self.level_mask[word] & bit != 0;
+        if (is_level and self.latched[word] & bit != 0) return;
+        const pended = try sink.pend(line, limit);
+        if (is_level) self.latched[word] |= bit;
+        if (pended) self.pends += 1;
     }
 
     fn rependThunk(ctx: *anyopaque, sink: Sink, irq_lines: u16) SinkError!void {
@@ -246,3 +251,96 @@ test "DirectLines pends valid lines, drops out-of-range lines, and re-pends leve
     src.clearLatches();
     try std.testing.expect(!src.asserted(36));
 }
+
+test "irq_source DirectLines edge-triggered lines do not latch and allow repeated raises" {
+    var fake: FakeNvic = .{};
+    var lines: irq_source.DirectLines = .{};
+    const src = lines.irqSource();
+
+    try src.raise(&fake, 64, 5);
+    try std.testing.expect(!src.asserted(5));
+    try std.testing.expectEqual(@as(u32, 1 << 5), fake.ispr[0]);
+    try std.testing.expectEqual(@as(u64, 1), lines.pends);
+
+    fake.ispr[0] = 0;
+    try src.repend(&fake, 64);
+    try std.testing.expectEqual(@as(u32, 0), fake.ispr[0]);
+
+    try src.raise(&fake, 64, 5);
+    try std.testing.expectEqual(@as(u32, 1 << 5), fake.ispr[0]);
+    try std.testing.expectEqual(@as(u64, 2), lines.pends);
+}
+
+test "irq_source DirectLines setLevelTriggered false clears stale latch and stops repend" {
+    var fake: FakeNvic = .{};
+    var lines: irq_source.DirectLines = .{};
+    lines.setLevelTriggered(12, true);
+    const src = lines.irqSource();
+
+    try src.raise(&fake, 64, 12);
+    try std.testing.expect(src.asserted(12));
+
+    // Reconfiguring to edge-triggered clears the stale latch so repend does not keep firing.
+    lines.setLevelTriggered(12, false);
+    try std.testing.expect(!src.asserted(12));
+    fake.ispr[0] = 0;
+    try src.repend(&fake, 64);
+    try std.testing.expectEqual(@as(u32, 0), fake.ispr[0]);
+
+    // Out-of-range lines are ignored safely by setLevelTriggered, asserted, and acknowledge.
+    lines.setLevelTriggered(scs_mod.max_irq_lines, true);
+    try std.testing.expect(!src.asserted(scs_mod.max_irq_lines));
+    src.acknowledge(scs_mod.max_irq_lines);
+}
+
+test "irq_source DirectLines raise does not latch level line when sink pend fails" {
+    var flaky: FaultingNvic = .{ .fail_write = true };
+    var lines: irq_source.DirectLines = .{};
+    lines.setLevelTriggered(9, true);
+    const src = lines.irqSource();
+
+    try std.testing.expectError(SinkError.Unmapped, src.raise(&flaky, 32, 9));
+    try std.testing.expect(!src.asserted(9));
+    try std.testing.expectEqual(@as(u64, 0), lines.pends);
+
+    // Once the bus recovers, a retry pends and latches cleanly.
+    flaky.fail_write = false;
+    try src.raise(&flaky, 32, 9);
+    try std.testing.expect(src.asserted(9));
+    try std.testing.expectEqual(@as(u32, 1 << 9), flaky.ispr[0]);
+    try std.testing.expectEqual(@as(u64, 1), lines.pends);
+}
+
+test "irq_source Sink isPending, pend, and clearPending guard out-of-range lines and propagate faults" {
+    var flaky: FaultingNvic = .{};
+    const sink = Sink.of(&flaky);
+
+    try std.testing.expect(!(try sink.pend(32, 32)));
+    try std.testing.expect(!(try sink.isPending(32, 32)));
+    try sink.clearPending(32, 32);
+
+    try std.testing.expect(try sink.pend(3, 32));
+    try std.testing.expect(try sink.isPending(3, 32));
+    try sink.clearPending(3, 32);
+    try std.testing.expect(!(try sink.isPending(3, 32)));
+
+    flaky.fail_read = true;
+    try std.testing.expectError(SinkError.Unmapped, sink.isPending(3, 32));
+    try std.testing.expectError(SinkError.Unmapped, sink.pend(3, 32));
+}
+
+const FaultingNvic = struct {
+    ispr: [16]u32 = @splat(0),
+    fail_read: bool = false,
+    fail_write: bool = false,
+
+    pub fn readWord(self: *const FaultingNvic, address: u32) !u32 {
+        if (self.fail_read) return error.Unmapped;
+        return self.ispr[(address - test_memmap.nvic.ispr) / 4];
+    }
+
+    pub fn writeWord(self: *FaultingNvic, address: u32, value: u32) !void {
+        if (self.fail_write) return error.Unmapped;
+        self.ispr[(address - test_memmap.nvic.ispr) / 4] = value;
+    }
+};

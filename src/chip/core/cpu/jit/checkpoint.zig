@@ -90,19 +90,23 @@ pub const Bridge = struct {
                     self.engine.invalidatePage(addr);
                 }
             },
-            .range => |r| {
-                if (self.engine.invalidation.invalidateRange(r.start, r.end)) |span| {
-                    var page = r.start & ~@as(u32, 0xFFF);
-                    while (page < r.end) : (page +%= 4096) {
-                        self.engine.invalidatePage(page);
-                    }
-                    _ = span;
-                } else {
-                    self.engine.clearFastTlbs();
-                }
-            },
+            .range => |r| self.invalidateRangePages(r.start, r.end),
         }
         if (self.record_active) self.engine.setRecording(true);
+    }
+
+    fn invalidateRangePages(self: *Bridge, start: u32, end: u32) void {
+        if (end <= start or self.engine.invalidation.invalidateRange(start, end) == null) {
+            self.engine.clearFastTlbs();
+            return;
+        }
+        const last_page = (end - 1) & ~@as(u32, 0xFFF);
+        var page = start & ~@as(u32, 0xFFF);
+        while (true) {
+            self.engine.invalidatePage(page);
+            if (page == last_page) break;
+            page +%= 4096;
+        }
     }
 
     /// Execute up to `total_steps`, yielding at exact `interval`-step boundaries
@@ -266,5 +270,123 @@ const SnapCapture = struct {
             self.digest_at_1 = b.digest;
         }
         return true;
+    }
+};
+
+test "checkpoint beginRecord and endRecord toggle recording and onRewind preserves record_active" {
+    var eng: engine_mod.Engine = .{};
+    eng.invalidation.init();
+    var bridge = Bridge.init(&eng);
+
+    try std.testing.expect(!bridge.record_active);
+    try std.testing.expect(!eng.recording);
+
+    bridge.beginRecord();
+    try std.testing.expect(bridge.record_active);
+    try std.testing.expect(eng.recording);
+
+    // Even if engine.recording was cleared externally, onRewind restores it while record_active is true.
+    eng.recording = false;
+    bridge.onRewind(.full);
+    try std.testing.expect(eng.recording);
+    try std.testing.expectEqual(@as(u64, 1), bridge.rewinds_handled);
+
+    bridge.endRecord();
+    try std.testing.expect(!bridge.record_active);
+    try std.testing.expect(!eng.recording);
+}
+
+test "checkpoint onRewind handles full, multi-page, empty, and untracked ranges cleanly" {
+    var eng: engine_mod.Engine = .{};
+    eng.invalidation.init();
+    var bridge = Bridge.init(&eng);
+
+    const sram = test_memmap.sram_base + 0x1000;
+    try std.testing.expect(eng.invalidation.trackBlock(sram, sram + 0x2000));
+
+    bridge.onRewind(.{ .range = .{ .start = sram, .end = sram + 0x2000 } });
+    try std.testing.expectEqual(@as(u64, 1), bridge.rewinds_handled);
+
+    // Empty and inverted ranges clear fast TLBs without looping or panicking.
+    bridge.onRewind(.{ .range = .{ .start = sram, .end = sram } });
+    bridge.onRewind(.{ .range = .{ .start = 0xFFFF_F000, .end = 0xFFFF_FFFF } });
+    bridge.onRewind(.{ .pages = &.{ sram, sram + 0x1000 } });
+    try std.testing.expectEqual(@as(u64, 4), bridge.rewinds_handled);
+}
+
+test "checkpoint runCheckpointed clamps zero interval and stops early when callback returns false" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    const ram: test_Guest = .{ .store = &store };
+    var periph = test_registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+    var board: test_BoardBus = .{ .memory = test_GuestBus.of(&ram, false), .periph = &periph };
+
+    const code_base = test_memmap.mram_base + 0x100;
+    try ram.program(test_memmap.mram_base + 0, &std.mem.toBytes(test_memmap.dtcm_base + 0x4000));
+    try ram.program(test_memmap.mram_base + 4, &std.mem.toBytes(code_base | 1));
+    // NOP (0xBF00); B -4 (0xE7FD)
+    try ram.program(code_base + 0, &std.mem.toBytes(@as(u16, 0xBF00)));
+    try ram.program(code_base + 2, &std.mem.toBytes(@as(u16, 0xE7FD)));
+
+    var cpu: Cpu = .{ .bus = board.view() };
+    try cpu.reset(test_memmap.mram_base);
+
+    var eng: engine_mod.Engine = .{};
+    eng.invalidation.init();
+    var bridge = Bridge.init(&eng);
+
+    var stopper: EarlyStopper = .{ .stop_on_hit = 3 };
+    const stopped = bridge.runCheckpointed(&cpu, 20, 0, stopper.hook());
+    try std.testing.expectEqual(Stop.count, stopped);
+    try std.testing.expectEqual(@as(u32, 3), stopper.hits);
+    try std.testing.expectEqual(@as(u64, 3), bridge.checkpoints_taken);
+    try std.testing.expectEqual(@as(u64, 3), cpu.retired);
+}
+
+test "checkpoint architecturalDigest detects GPR, FP, VPR, retired, and slot mutations" {
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    const ram: test_Guest = .{ .store = &store };
+    var periph = test_registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+    var board: test_BoardBus = .{ .memory = test_GuestBus.of(&ram, false), .periph = &periph };
+
+    var cpu: Cpu = .{ .bus = board.view() };
+    const d0 = architecturalDigest(&cpu);
+    try std.testing.expectEqual(d0, architecturalDigest(&cpu));
+
+    cpu.regs.set(3, 0x1234_5678);
+    const d1 = architecturalDigest(&cpu);
+    try std.testing.expect(d1 != d0);
+
+    cpu.fp.bank.s[5] = 0x3F80_0000;
+    const d2 = architecturalDigest(&cpu);
+    try std.testing.expect(d2 != d1);
+
+    cpu.fp.vpr.p0 = 0x5A5A;
+    const d3 = architecturalDigest(&cpu);
+    try std.testing.expect(d3 != d2);
+
+    cpu.retired += 1;
+    const d4 = architecturalDigest(&cpu);
+    try std.testing.expect(d4 != d3);
+
+    cpu.slots += 7;
+    try std.testing.expect(architecturalDigest(&cpu) != d4);
+}
+
+const EarlyStopper = struct {
+    stop_on_hit: u32,
+    hits: u32 = 0,
+
+    fn hook(self: *EarlyStopper) Callback {
+        return .{ .ctx = self, .onBoundaryFn = onBoundary };
+    }
+
+    fn onBoundary(ctx: *anyopaque, _: *Cpu, _: Boundary) bool {
+        const self: *EarlyStopper = @ptrCast(@alignCast(ctx));
+        self.hits += 1;
+        return self.hits < self.stop_on_hit;
     }
 };
