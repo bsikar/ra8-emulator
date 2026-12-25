@@ -299,7 +299,7 @@ pub const Ceu = struct {
             const slice = scratch[0..span];
             self.source.fill(row, column, slice);
             const at = line + column;
-            if (at > std.math.maxInt(u32)) {
+            if (at + span > @as(u64, std.math.maxInt(u32)) + 1) {
                 self.faults +%= 1;
                 return column;
             }
@@ -743,3 +743,14 @@ const Bench = struct {
         return cell[0];
     }
 };
+
+test "a capture whose chunk crosses past the 32-bit address ceiling faults cleanly" {
+    var bench = Bench{};
+    try bench.open();
+    defer bench.close();
+    bench.program(32, 1, 32, 0xFFFF_FFF0);
+    bench.arm();
+    try std.testing.expectEqual(@as(u32, 0), bench.unit.frames);
+    try std.testing.expectEqual(@as(u32, 1), bench.unit.faults);
+    try std.testing.expectEqual(ceu.Decline.faulted, bench.unit.last_decline);
+}

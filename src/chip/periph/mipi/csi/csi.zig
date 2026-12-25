@@ -262,7 +262,7 @@ pub const MipiCsi = struct {
         const mask: u32 = switch (width) {
             1 => @as(u32, 0xFF) << shift,
             2 => @as(u32, 0xFFFF) << shift,
-            else => 0xFFFF_FFFF,
+            else => @as(u32, 0xFFFF_FFFF) << shift,
         };
         const merged = (self.readWordQuiet(word) & ~mask) | ((value << shift) & mask);
         self.writeWord(word, merged);
@@ -454,6 +454,13 @@ test "the block advertises the whole documented window" {
     const desc = block.block();
     try std.testing.expectEqual(csi.win_base, desc.base);
     try std.testing.expectEqual(@as(u32, 0x298), desc.size);
+}
+
+test "unaligned 32-bit store preserves untouched low register bytes" {
+    var block = csi.MipiCsi.init();
+    block.write(at(csi.off.gsct), 4, 0x1122_3344);
+    block.write(at(csi.off.gsct) + 1, 4, 0x00AA_BBCC);
+    try std.testing.expectEqual(@as(u32, 0xAABB_CC44), block.read(at(csi.off.gsct), 4));
 }
 
 test {

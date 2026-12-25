@@ -38,6 +38,8 @@
 //! far end with no room leaves the descriptor owned by the gateway, and the
 //! driver's own retry sees it.
 
+const std = @import("std");
+
 const desc = @import("desc.zig");
 const eth_line = @import("line.zig");
 const Guest = @import("../../core/cpu/memory/guest/guest.zig").Guest;
@@ -57,8 +59,8 @@ const Refusals = struct {
     too_big: u32 = 0,
 
     pub fn any(self: Refusals) bool {
-        return self.stopped + self.fragment + self.runt + self.oversize + self.off_ram +
-            self.blocked + self.looped + self.ring_full + self.too_big != 0;
+        return (self.stopped | self.fragment | self.runt | self.oversize | self.off_ram |
+            self.blocked | self.looped | self.ring_full | self.too_big) != 0;
     }
 };
 
@@ -111,9 +113,9 @@ pub const Dma = struct {
     }
 
     fn kickQueue(self: *Dma, queue: u32, operational: bool) void {
-        self.kicks += 1;
+        self.kicks +|= 1;
         if (!operational) {
-            self.refused.stopped += 1;
+            self.refused.stopped +|= 1;
             return;
         }
         const chain = self.chainOf(queue) orelse return;
@@ -122,35 +124,35 @@ pub const Dma = struct {
             // A multi-fragment chain is not modelled. Leaving the descriptor
             // alone is what lets the driver's own timeout fire, rather than
             // a completion it never earned.
-            self.refused.fragment += 1;
+            self.refused.fragment +|= 1;
             return;
         }
         const frame = self.frameOf(head) orelse return;
         const wire = self.link orelse {
-            self.refused.blocked += 1;
+            self.refused.blocked +|= 1;
             return;
         };
         if (!wire.send(frame)) {
-            self.refused.blocked += 1;
+            self.refused.blocked +|= 1;
             return;
         }
         self.setDt(chain, .fempty);
-        self.tx_frames += 1;
+        self.tx_frames +|= 1;
     }
 
     /// The bytes a TX descriptor points at, or nothing when it does not
     /// describe a frame this model will move.
     fn frameOf(self: *Dma, head: desc.Desc) ?[]const u8 {
         if (head.ds < desc.limits.frame_min) {
-            self.refused.runt += 1;
+            self.refused.runt +|= 1;
             return null;
         }
         if (head.ds > desc.limits.frame_max) {
-            self.refused.oversize += 1;
+            self.refused.oversize +|= 1;
             return null;
         }
         if (!memmap.initiatorHolds(head.ptr, head.ds)) {
-            self.refused.off_ram += 1;
+            self.refused.off_ram +|= 1;
             return null;
         }
         const memory = self.memory orelse return null;
@@ -170,7 +172,7 @@ pub const Dma = struct {
             wire.drop();
             self.setDs(slot, len);
             self.setDt(slot, .fsingle);
-            self.rx_frames += 1;
+            self.rx_frames +|= 1;
         }
     }
 
@@ -180,15 +182,19 @@ pub const Dma = struct {
         const at = self.read(slot) orelse return false;
         if (at.ds == 0) return false;
         if (!memmap.initiatorHolds(at.ptr, at.ds)) {
-            self.refused.off_ram += 1;
+            self.refused.off_ram +|= 1;
             return false;
         }
         if (len > at.ds) {
-            self.refused.too_big += 1;
+            self.refused.too_big +|= 1;
             return false;
         }
         const wire = self.link orelse return false;
         const frame = wire.peek() orelse return false;
+        if (frame.len > at.ds) {
+            self.refused.too_big +|= 1;
+            return false;
+        }
         const memory = self.memory orelse return false;
         memory.write(at.ptr, frame) catch return false;
         return true;
@@ -202,30 +208,41 @@ pub const Dma = struct {
         while (count < desc.limits.walk) : (count += 1) {
             for (seen[0..count]) |was| {
                 if (was != at) continue;
-                self.refused.looped += 1;
+                self.refused.looped +|= 1;
                 return null;
             }
             seen[count] = at;
             const entry = self.read(at) orelse return null;
             if (desc.free(entry.dt)) return at;
-            at = if (desc.chains(entry.dt)) entry.ptr else at +% desc.size;
+            at = if (desc.chains(entry.dt))
+                entry.ptr
+            else
+                std.math.add(u32, at, desc.size) catch {
+                    self.refused.off_ram +|= 1;
+                    return null;
+                };
             if (at == 0) return null;
         }
-        self.refused.ring_full += 1;
+        self.refused.ring_full +|= 1;
         return null;
     }
 
     /// The head of queue `queue`'s chain, out of the LINKFIX table.
     fn chainOf(self: *Dma, queue: u32) ?u32 {
         if (self.linkfix == 0) return null;
-        const entry = self.read(self.linkfix +% (queue *% desc.size)) orelse return null;
+        const offset = @as(u64, self.linkfix) + @as(u64, queue) * desc.size;
+        if (offset > std.math.maxInt(u32)) {
+            self.refused.off_ram +|= 1;
+            return null;
+        }
+        const entry = self.read(@intCast(offset)) orelse return null;
         if (entry.ptr == 0) return null;
         return entry.ptr;
     }
 
     fn read(self: *Dma, at: u32) ?desc.Desc {
         if (!memmap.initiatorHolds(at, desc.size)) {
-            self.refused.off_ram += 1;
+            self.refused.off_ram +|= 1;
             return null;
         }
         const memory = self.memory orelse return null;

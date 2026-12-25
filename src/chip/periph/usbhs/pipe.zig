@@ -48,7 +48,7 @@ pub const Table = struct {
     /// than wrapping onto the control pipe.
     pub fn select(self: *Table, value: u16) void {
         if (value >= regs.pipe.count) {
-            self.bad_pipe += 1;
+            self.bad_pipe +|= 1;
             self.selected = 0;
             return;
         }
@@ -61,7 +61,7 @@ pub const Table = struct {
     /// so a bulk IN answer was never offered on the pipe the host armed.
     pub fn configure(self: *Table, value: u16) bool {
         const pipe = self.current() orelse {
-            if (self.selected == 0) self.dcp_config += 1;
+            if (self.selected == 0) self.dcp_config +|= 1;
             return false;
         };
         pipe.endpoint = @intCast(value & regs.pipe.epnum_mask);
@@ -76,11 +76,11 @@ pub const Table = struct {
     pub fn setMaxPacket(self: *Table, value: u16) bool {
         const size = value & regs.pipe.maxp_mask;
         const pipe = self.current() orelse {
-            if (self.selected == 0) self.dcp_config += 1;
+            if (self.selected == 0) self.dcp_config +|= 1;
             return false;
         };
         if (size == 0 or size > regs.pipe.maxp_limit) {
-            self.too_big += 1;
+            self.too_big +|= 1;
             return false;
         }
         pipe.maxp = size;
@@ -100,7 +100,7 @@ pub const Table = struct {
     /// PIPECTR[n], addressed by its own offset rather than through PIPESEL.
     pub fn setControl(self: *Table, index: u32, value: u16) bool {
         if (index == 0 or index >= regs.pipe.count) {
-            self.bad_pipe += 1;
+            self.bad_pipe +|= 1;
             return false;
         }
         self.pipes[index].pid = value;
@@ -109,14 +109,14 @@ pub const Table = struct {
 
     pub fn control(self: *Table, index: u32) u16 {
         if (index == 0 or index >= regs.pipe.count) {
-            self.bad_pipe += 1;
+            self.bad_pipe +|= 1;
             return 0;
         }
         return self.pipes[index].pid;
     }
 
     pub fn refusals(self: *const Table) u32 {
-        return self.bad_pipe + self.too_big + self.dcp_config;
+        return self.bad_pipe +| self.too_big +| self.dcp_config;
     }
 
     pub fn quiet(self: *const Table) bool {
@@ -242,4 +242,9 @@ test "an untouched table is quiet" {
     table.select(1);
     _ = table.setMaxPacket(64);
     try std.testing.expect(!table.quiet());
+}
+
+test "pipe table refusals saturate without overflowing" {
+    const table = usbhs_pipe.Table{ .bad_pipe = std.math.maxInt(u32), .too_big = 1 };
+    try std.testing.expectEqual(std.math.maxInt(u32), table.refusals());
 }

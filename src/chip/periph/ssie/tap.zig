@@ -41,7 +41,8 @@ pub const Shape = struct {
 
     /// The significant bits of one SSIFTDR word, moved down to bit 0.
     pub fn value(self: Shape, word: u32) u32 {
-        if (self.data_bits == 32) return word;
+        if (self.data_bits == 0) return 0;
+        if (self.data_bits >= 32) return word;
         const bits: u5 = @intCast(self.data_bits);
         if (self.right_justified) return word & ((@as(u32, 1) << bits) - 1);
         return word >> @intCast(32 - @as(u6, bits));
@@ -149,4 +150,11 @@ test "a store too narrow to carry a sample is never heard" {
     block.write(ch0 + ssie.off_ssiftdr, 2, 0x7777);
     try std.testing.expectEqual(@as(usize, 0), heard.count);
     try std.testing.expectEqual(@as(u32, 1), block.channels[0].narrow_writes);
+}
+
+test "Shape.value handles zero and over-32 data_bits without shift panic" {
+    const zero = tap.Shape{ .data_bits = 0, .channels = 2, .right_justified = false };
+    try std.testing.expectEqual(@as(u32, 0), zero.value(0xDEAD_BEEF));
+    const wide = tap.Shape{ .data_bits = 40, .channels = 2, .right_justified = true };
+    try std.testing.expectEqual(@as(u32, 0xDEAD_BEEF), wide.value(0xDEAD_BEEF));
 }
