@@ -61,6 +61,10 @@ pub const Bulk = struct {
             if (p.in()) self.in[i].clear() else self.out[i].clear();
         }
         if (value & regs.fifo.bval != 0 and p.in()) {
+            if (self.sent[i].ready) {
+                self.overrun += 1;
+                return;
+            }
             self.sent[i].fill(self.in[i].staged());
             self.in[i].clear();
             self.packets_sent += 1;
@@ -103,6 +107,10 @@ pub const Bulk = struct {
         if (p.in()) return false;
         if (self.out[n - 1].ready) {
             self.overrun += 1;
+            return false;
+        }
+        if (bytes.len > self.out[n - 1].data.len or (p.max_packet > 0 and bytes.len > p.max_packet)) {
+            self.oversize += 1;
             return false;
         }
         self.out[n - 1].fill(bytes);
@@ -231,4 +239,26 @@ test "BCLR throws away a staged IN packet" {
     device.write(at(test_regs.reg.cfifo), 2, 0xAAAA);
     device.write(at(test_regs.reg.cfifoctr), 2, test_regs.fifo.bclr);
     try std.testing.expectEqual(@as(u32, test_regs.fifo.frdy), device.read(at(test_regs.reg.cfifoctr), 2));
+}
+
+test "BVAL while prior IN packet is still pending counts overrun without overwriting" {
+    var device = usbfs.Device{};
+    open(&device, 2, 1, true);
+    device.write(at(test_regs.reg.cfifosel), 2, 2);
+    device.write(at(test_regs.reg.cfifo), 2, 0x3130);
+    device.write(at(test_regs.reg.cfifoctr), 2, test_regs.fifo.bval);
+    device.write(at(test_regs.reg.cfifo), 2, 0x3332);
+    device.write(at(test_regs.reg.cfifoctr), 2, test_regs.fifo.bval);
+    try std.testing.expectEqual(@as(u32, 1), device.endpoints.overrun);
+    var into: [64]u8 = undefined;
+    const len = device.endpoints.hostTake(2, &into).?;
+    try std.testing.expectEqualSlices(u8, "01", into[0..len]);
+}
+
+test "hostOut rejects packets larger than PIPEMAXP" {
+    var device = usbfs.Device{};
+    open(&device, 1, 2, false);
+    const too_big: [65]u8 = @splat(0xAB);
+    try std.testing.expect(!device.endpoints.hostOut(&device.pipes, 1, &too_big));
+    try std.testing.expectEqual(@as(u32, 1), device.endpoints.oversize);
 }

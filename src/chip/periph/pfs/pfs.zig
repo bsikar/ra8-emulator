@@ -103,6 +103,7 @@ pub const Pfs = struct {
     }
 
     pub fn pin(self: *const Pfs, port: u32, at: u32) u32 {
+        if (port >= limits.port_count or at >= limits.pin_count) return 0;
         return self.entries[indexOf(port, at)];
     }
 
@@ -371,6 +372,12 @@ test "PFS direction refusals count written bits separately from protection" {
     unit.write(pfs.Pfs.pinAddress(2, 1), 1, 0);
     try std.testing.expectEqual(@as(u32, 0), unit.pin(2, 1));
     try std.testing.expectEqual(@as(u32, 2), unit.direction_refused);
+}
+
+test "pin lookup returns zero for out-of-range port or pin coordinates" {
+    const unit = pfs.Pfs.init();
+    try std.testing.expectEqual(@as(u32, 0), unit.pin(pfs.limits.port_count, 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.pin(0, 16));
 }
 
 test {

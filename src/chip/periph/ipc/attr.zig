@@ -114,16 +114,18 @@ pub const Attribution = struct {
 
     pub fn read(self: *Attribution, address: u32, width: u3) u32 {
         const offset = address -% win_base;
+        if (offset >= win_span) return 0;
         const word = if (offset < off.par) self.sar else self.par;
         return lanes.part(word, offset & 0x3, width);
     }
 
     pub fn write(self: *Attribution, address: u32, width: u3, value: u32) void {
+        const offset = address -% win_base;
+        if (offset >= win_span) return;
         if (!self.open()) {
             self.locked_writes +%= 1;
             return;
         }
-        const offset = address -% win_base;
         const slot = if (offset < off.par) &self.sar else &self.par;
         slot.* = lanes.merge(slot.*, offset & 0x3, width, value);
         self.writes +%= 1;
@@ -284,4 +286,16 @@ test "the block answers for the window it claims" {
     try std.testing.expect(!block.covers(attr.win_base + attr.win_span));
     block.writeFn(block.context, sar_addr, 4, 0x0000_0002);
     try std.testing.expectEqual(@as(u32, 0x0000_0002), block.readFn(block.context, sar_addr, 4));
+}
+
+test "out-of-window addresses do not alias IPCPAR or count locked writes" {
+    var gate = opened();
+    var unit = attr.Attribution.init(&gate);
+    unit.write(par_addr, 4, 0x0000_000A);
+    unit.write(attr.win_base + attr.win_span, 4, 0x0000_0005);
+    unit.write(attr.win_base - 4, 4, 0x0000_0005);
+    try std.testing.expectEqual(@as(u32, 0x0000_000A), unit.read(par_addr, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(attr.win_base + attr.win_span, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(attr.win_base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 1), unit.writes);
 }
