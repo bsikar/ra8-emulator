@@ -201,14 +201,18 @@ pub const Shape = struct {
 
     /// Bytes a line of visible pixels occupies, which is not the stride: the
     /// stride may pad, and a sub-byte format packs several pixels per byte.
+    fn lineBytes64(self: Shape) u64 {
+        return (@as(u64, self.width) * self.bits + 7) / 8;
+    }
+
     pub fn lineBytes(self: Shape) u32 {
-        return (self.width * self.bits + 7) / 8;
+        return @intCast(@min(self.lineBytes64(), std.math.maxInt(u32)));
     }
 
     /// Bytes from the base to the end of the last line, or null on overflow.
     pub fn bytes(self: Shape) ?u32 {
         if (self.height == 0 or self.width == 0) return null;
-        const span = @as(u64, self.stride) * (self.height - 1) + self.lineBytes();
+        const span = @as(u64, self.stride) * (self.height - 1) + self.lineBytes64();
         if (span > limits.max_bytes) return null;
         return @intCast(span);
     }
@@ -608,4 +612,14 @@ test "scanFrame falls back to per-row reads when stride padding crosses an unmap
     ref_fold.row(&mem.row0, shape, &pal);
     ref_fold.row(&mem.row1, shape, &pal);
     try std.testing.expectEqual(ref_fold.picture(), fast_fold.picture());
+}
+
+test "huge shape widths reject as too_big and fetch guards zero, wide, and overflowing inputs" {
+    const palette = test_clut.Palette{};
+    const huge = test_shape(0x1000_0000, 1, 4, .argb8888);
+    try std.testing.expectEqual(@as(?scan.Refusal, .too_big), scan.validate(huge, &palette));
+    const buf = [_]u8{ 0x11, 0x22, 0x33, 0x44 };
+    try std.testing.expectEqual(@as(u32, 0), scan.fetch(&buf, 0, 0));
+    try std.testing.expectEqual(@as(u32, 0), scan.fetch(&buf, 0, 64));
+    try std.testing.expectEqual(@as(u32, 0), scan.fetch(&buf, 0x4000_0000, 32));
 }
