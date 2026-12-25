@@ -1,6 +1,11 @@
 const std = @import("std");
 const ra8 = @import("ra8");
 
+comptime {
+    _ = ra8.session.target_model.raw.board;
+    _ = ra8.rpc.wire.Kind;
+}
+
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
     const io = init.io;

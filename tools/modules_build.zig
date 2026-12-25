@@ -6,6 +6,11 @@ const std = @import("std");
 /// RA8EMU-1031). Each is rooted in its own directory, so Zig refuses an
 /// import that leaves it, and is given exactly the modules it may import:
 /// only ones below it, and the host only where the ADR allows it.
+pub const LeafModules = struct {
+    fw_rpc: *std.Build.Module,
+    target_model: *std.Build.Module,
+};
+
 pub const Libraries = struct {
     host: *std.Build.Module,
     snapshot: *std.Build.Module,
@@ -34,7 +39,7 @@ pub fn libraries(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
-    firmware: *std.Build.Dependency,
+    leaves: LeafModules,
 ) Libraries {
     const host = library(b, target, optimize, "ra8_host", "src/host/root.zig", &.{});
     const snapshot = library(b, target, optimize, "ra8_snapshot", "src/snapshot/root.zig", &.{});
@@ -59,7 +64,7 @@ pub fn libraries(
         .{ .name = "ra8_board", .module = board },
         .{ .name = "ra8_chip", .module = chip },
         .{ .name = "ra8_components", .module = components },
-        .{ .name = "ra8_target_model", .module = firmware.module("ra8_target_model") },
+        .{ .name = "ra8_target_model", .module = leaves.target_model },
     });
     const render = library(b, target, optimize, "ra8_render", "src/interfaces/render/root.zig", &.{
         .{ .name = "ra8_session", .module = session },
@@ -71,8 +76,8 @@ pub fn libraries(
         .{ .name = "ra8_host", .module = host },
         .{ .name = "ra8_board", .module = board },
         .{ .name = "ra8_chip", .module = chip },
-        .{ .name = "ra8_rpc_wire", .module = firmware.module("fw_rpc") },
-        .{ .name = "ra8_target_model", .module = firmware.module("ra8_target_model") },
+        .{ .name = "ra8_rpc_wire", .module = leaves.fw_rpc },
+        .{ .name = "ra8_target_model", .module = leaves.target_model },
     });
     const gdb = library(b, target, optimize, "ra8_gdb", "src/interfaces/gdb/root.zig", &.{
         .{ .name = "ra8_session", .module = session },
@@ -139,7 +144,7 @@ pub fn application(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     libs: Libraries,
-    firmware: *std.Build.Dependency,
+    leaves: LeafModules,
 ) *std.Build.Module {
     const cli = b.createModule(
         .{
@@ -150,7 +155,7 @@ pub fn application(
         },
     );
     libs.importInto(cli);
-    cli.addImport("ra8_rpc_wire", firmware.module("fw_rpc"));
-    cli.addImport("ra8_target_model", firmware.module("ra8_target_model"));
+    cli.addImport("ra8_rpc_wire", leaves.fw_rpc);
+    cli.addImport("ra8_target_model", leaves.target_model);
     return cli;
 }
