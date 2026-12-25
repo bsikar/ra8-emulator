@@ -86,3 +86,25 @@ pub const Mode = enum {
         };
     }
 };
+
+test "canfd regs Mode.fromBits decodes all two-bit values and masks upper bits" {
+    try std.testing.expectEqual(Mode.operation, Mode.fromBits(0));
+    try std.testing.expectEqual(Mode.reset, Mode.fromBits(1));
+    try std.testing.expectEqual(Mode.halt, Mode.fromBits(2));
+    try std.testing.expectEqual(Mode.operation, Mode.fromBits(3));
+    try std.testing.expectEqual(Mode.reset, Mode.fromBits(0xFFFF_FFFD));
+    try std.testing.expectEqual(Mode.halt, Mode.fromBits(0xDEAD_BEE2));
+}
+
+test "canfd regs unit windows stay disjoint and Due bounds to one event" {
+    try std.testing.expect(unit0_base + win_span <= unit1_base);
+    try std.testing.expect(off_tm0 < win_span);
+    try std.testing.expectEqual(@as(u32, 0), field.grststs & field.ghltsts & field.graminit);
+    try std.testing.expectEqual(@as(u32, 0), field.rfemp & field.rfif);
+    var due: Due = .{};
+    try due.append(event.can0_rxf);
+    try std.testing.expectError(error.Overflow, due.append(event.can0_rxf));
+    try std.testing.expectEqualSlices(u16, &.{event.can0_rxf}, due.slice());
+}
+
+const std = @import("std");

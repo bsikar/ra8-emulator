@@ -683,6 +683,7 @@ test {
     _ = arc;
     _ = code;
     _ = entry;
+    _ = exec;
     _ = init;
     _ = option_window;
     _ = otp;

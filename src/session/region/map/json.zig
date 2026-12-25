@@ -80,3 +80,46 @@ fn stack(ws: anytype, map: region_map.Map) !void {
     if (found.region) |index| try ws.write(map.regions[index].name) else try ws.write(null);
     try ws.endObject();
 }
+
+test "region map json entry emits valid JSON with all section fields" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var ws: std.json.Stringify = .{ .writer = &out.writer };
+    try entry(&ws, .{
+        .name = ".text",
+        .vma = 0x0200_0000,
+        .lma = 0x0200_0000,
+        .size = 512,
+        .kind = .code,
+    }, "run");
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, out.written(), .{});
+    defer parsed.deinit();
+    const obj = parsed.value.object;
+    try std.testing.expectEqualStrings(".text", obj.get("name").?.string);
+    try std.testing.expectEqual(@as(i64, 512), obj.get("size").?.integer);
+    try std.testing.expectEqualStrings("code", obj.get("kind").?.string);
+    try std.testing.expectEqualStrings("run", obj.get("copy").?.string);
+}
+
+test "region map json stack serializes null, named region, and unmapped region" {
+    const regs = [_]region_map.Region{.{ .name = "SRAM", .base = 0x2200_0000, .size = 0x10000 }};
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var ws: std.json.Stringify = .{ .writer = &out.writer };
+    try ws.beginObject();
+    try stack(&ws, .{ .regions = &regs, .stack = null });
+    try ws.endObject();
+    const p1 = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, out.written(), .{});
+    defer p1.deinit();
+    try std.testing.expect(p1.value.object.get("stack").? == .null);
+    out.clearRetainingCapacity();
+    var ws2: std.json.Stringify = .{ .writer = &out.writer };
+    try ws2.beginObject();
+    try stack(&ws2, .{ .regions = &regs, .stack = .{ .base = 0x2200_1000, .size = 2048, .region = 0 } });
+    try ws2.endObject();
+    const p2 = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, out.written(), .{});
+    defer p2.deinit();
+    const sobj = p2.value.object.get("stack").?.object;
+    try std.testing.expectEqualStrings("SRAM", sobj.get("region").?.string);
+    try std.testing.expectEqual(@as(i64, 2048), sobj.get("size").?.integer);
+}

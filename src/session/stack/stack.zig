@@ -8,6 +8,7 @@ pub const walk = @import("walk.zig");
 
 test {
     _ = low;
+    _ = profile;
     _ = sampler;
     _ = walk;
 }

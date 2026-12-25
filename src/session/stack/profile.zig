@@ -143,3 +143,31 @@ fn nameOf(context: *const anyopaque, address: u32) ?[]const u8 {
     const found = symbols.inside(image.*, address) orelse return null;
     return found.name;
 }
+
+test "stack profile period floors at 1, divides evenly, and clamps at maxInt(u32)" {
+    try std.testing.expectEqual(@as(u32, 1), period(0));
+    try std.testing.expectEqual(@as(u32, 1), period(stack_samples.limits.samples - 1));
+    try std.testing.expectEqual(@as(u32, 1), period(stack_samples.limits.samples));
+    try std.testing.expectEqual(@as(u32, 5), period(5 * stack_samples.limits.samples));
+    try std.testing.expectEqual(std.math.maxInt(u32), period(std.math.maxInt(u64)));
+}
+
+test "stack profile Run with null store passes through listener and lends nothing" {
+    var clock: u64 = 0;
+    const dummy_img: elf.Image = .{ .bytes = &.{} };
+    var run = Run.of(null, dummy_img, 1000, &clock, null);
+    try std.testing.expectEqual(@as(?*?*cpu_mod.Cpu, null), run.lend(null));
+    var hits: u32 = 0;
+    const next: cpu_mod.RetireListener = .{
+        .context = &hits,
+        .instructionFn = struct {
+            fn f(ctx: *anyopaque, _: u32) void {
+                const h: *u32 = @ptrCast(@alignCast(ctx));
+                h.* += 1;
+            }
+        }.f,
+    };
+    const passed = run.listener(next) orelse return error.TestUnexpectedResult;
+    passed.instruction(0x100);
+    try std.testing.expectEqual(@as(u32, 1), hits);
+}

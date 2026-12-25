@@ -641,6 +641,7 @@ test "CFDRFCC reads back what the firmware left in it" {
 test {
     _ = errors;
     _ = fifo;
+    _ = regs;
     _ = rx;
     _ = sleep;
     _ = tx_status;

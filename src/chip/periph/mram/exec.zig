@@ -178,3 +178,83 @@ fn faultProgram(unit: anytype) void {
     unit.locked = true;
     unit.faulted +%= 1;
 }
+
+test "mram exec run gates PE mode, forced_stop, status_clear, and clearLock" {
+    var u: FakeExecUnit = .{ .locked = true, .errors = field.ilglerr, .access = 0xAA, .cnt_data = .{ 1, 2 }, .last_cmd_read_oembl = true };
+    run(&u);
+    try std.testing.expectEqual(@as(u32, 1), u.outside_mode);
+    try std.testing.expect(u.locked);
+    u.entry.in_pe_mode = true;
+    u.entry.paused = true;
+    u.stream.kind = .status_clear;
+    run(&u);
+    try std.testing.expectEqual(@as(u32, 1), u.paused_kicks);
+    try std.testing.expect(u.locked);
+    u.stream.kind = .forced_stop;
+    run(&u);
+    try std.testing.expect(!u.locked);
+    try std.testing.expectEqual(@as(u32, 0), u.errors);
+    try std.testing.expectEqual(@as(u32, 0), u.access);
+    try std.testing.expectEqual([2]u32{ 0, 0 }, u.cnt_data);
+    try std.testing.expect(!u.last_cmd_read_oembl);
+}
+
+test "mram exec runGuarded counts locked, paused, and malformed commands" {
+    var u: FakeExecUnit = .{ .entry = .{ .in_pe_mode = true }, .locked = true };
+    u.stream.kind = .program;
+    run(&u);
+    try std.testing.expectEqual(@as(u32, 1), u.locked_out);
+    try std.testing.expectEqual(field.ilglerr, u.errors);
+    clearLock(&u);
+    u.entry.paused = true;
+    run(&u);
+    try std.testing.expectEqual(@as(u32, 1), u.paused_kicks);
+    u.entry.paused = false;
+    u.stream.is_complete = false;
+    run(&u);
+    try std.testing.expectEqual(@as(u32, 1), u.malformed);
+    u.locked = true;
+    u.stream.kind = .status_clear;
+    run(&u);
+    try std.testing.expect(!u.locked);
+}
+
+const std = @import("std");
+
+const FakeExecUnit = struct {
+    entry: struct { in_pe_mode: bool = false, paused: bool = false } = .{},
+    stream: struct {
+        kind: enum { forced_stop, status_clear, increment_counter, read_counter, program, config_set } = .program,
+        is_complete: bool = true,
+        pub fn complete(self: @This()) bool {
+            return self.is_complete;
+        }
+        pub fn bytes(_: @This()) []const u8 {
+            return &.{};
+        }
+    } = .{},
+    locked: bool = false,
+    errors: u32 = 0,
+    access: u32 = 0,
+    cnt_data: [2]u32 = .{ 0, 0 },
+    last_cmd_read_oembl: bool = false,
+    outside_mode: u32 = 0,
+    paused_kicks: u32 = 0,
+    locked_out: u32 = 0,
+    malformed: u32 = 0,
+    msaddr: u32 = 0,
+    cntsel: u8 = 0,
+    otp: otp.Cells = undefined,
+    counters: arc.Counters = .{},
+    memory: ?TestGuest = null,
+    backing: ?persist.Backing = null,
+    programs: u32 = 0,
+    config_sets: u32 = 0,
+    arc_increments: u32 = 0,
+    arc_reads: u32 = 0,
+    illegal: u32 = 0,
+    rewrites: u32 = 0,
+    faulted: u32 = 0,
+};
+
+const TestGuest = @import("../../core/cpu/memory/guest/guest.zig").Guest;
