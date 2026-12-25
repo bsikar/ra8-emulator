@@ -184,7 +184,14 @@ pub const Mstp = struct {
     ra8e1: bool = false,
 
     pub fn reset(self: *Mstp) void {
-        self.* = .{};
+        const attribution = self.attribution;
+        const bus = self.bus;
+        const octa = self.octa;
+        self.* = .{
+            .attribution = attribution,
+            .bus = bus,
+            .octa = octa,
+        };
     }
 
     /// RA8E1 reset defaults (`R01UH1129EJ0110` §10.2.1): `MSTPCRA = 0xFFB7_7FFC`.
@@ -243,6 +250,7 @@ pub const Mstp = struct {
     /// changing a bit (HUM Ch 11.2.6 Note 2 p 443) sees what it just wrote.
     pub fn readReg(self: *const Mstp, address: u32, width: u3) u32 {
         const offset = address -% win_base;
+        if (offset >= win_span) return 0;
         var value: u32 = 0;
         var i: u32 = 0;
         while (i < width) : (i += 1) {
@@ -259,6 +267,7 @@ pub const Mstp = struct {
     /// peripheral, setting it gates the peripheral again.
     pub fn applyWrite(self: *Mstp, address: u32, width: u3, value: u32) void {
         const offset = address -% win_base;
+        if (offset >= win_span) return;
         var i: u32 = 0;
         while (i < width) : (i += 1) {
             const byte = offset + i;
@@ -578,4 +587,19 @@ test "SDHI0 and SDHI1 gate independently on MSTPC12 and MSTPC11" {
 
 test {
     _ = drops;
+}
+
+test "resetRa8e1 preserves attribution, bus, and octa wiring and out-of-range accesses do not overflow" {
+    var attr = pscu.Unit{};
+    var bus = periph.Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    var unit = Mstp{};
+    unit.attribution = &attr;
+    unit.bus = &bus;
+
+    unit.resetRa8e1();
+    try std.testing.expectEqual(&attr, unit.attribution.?);
+    try std.testing.expectEqual(&bus, unit.bus.?);
+    try std.testing.expectEqual(@as(u32, 0), unit.readReg(win_base - 1, 4));
+    unit.applyWrite(win_base - 1, 4, 0xFFFF_FFFF);
 }

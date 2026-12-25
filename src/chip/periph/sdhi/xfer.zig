@@ -46,6 +46,7 @@ pub const Transfer = struct {
 
     /// One word out of the staged block.
     pub fn pop(self: *Transfer) Word {
+        if (self.word_idx >= words_per_block) return .{ .value = 0, .done = true };
         const base = self.word_idx * 4;
         const value = std.mem.readInt(u32, self.stage[base..][0..4], .little);
         self.word_idx += 1;
@@ -54,6 +55,7 @@ pub const Transfer = struct {
 
     /// One word into the staged block. True when that word filled it.
     pub fn push(self: *Transfer, value: u32) bool {
+        if (self.word_idx >= words_per_block) return true;
         const base = self.word_idx * 4;
         std.mem.writeInt(u32, self.stage[base..][0..4], value, .little);
         self.word_idx += 1;

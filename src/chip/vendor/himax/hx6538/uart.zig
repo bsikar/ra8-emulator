@@ -118,7 +118,7 @@ pub const Uart = struct {
             regs.lcr => self.lcr = value & 0xFF,
             regs.mcr => self.mcr = value & 0xFF,
             regs.scr => self.scr = value & 0xFF,
-            regs.srr => if (value & 1 != 0) self.softReset(value),
+            regs.srr => self.writeSrr(value),
             regs.dlf => self.dlf = @truncate(value),
             else => {},
         }
@@ -178,13 +178,19 @@ pub const Uart = struct {
         if (value & 0x04 != 0) self.tx_irq_latched = (self.ier & bits.ier_etbei) != 0;
     }
 
-    fn softReset(self: *Uart, value: u32) void {
-        const line = self.console;
-        const count = self.tx_count;
-        self.* = .{ .console = line, .tx_count = count };
+    fn writeSrr(self: *Uart, value: u32) void {
+        if (value & 0x01 != 0) {
+            const line = self.console;
+            const count = self.tx_count;
+            self.* = .{ .console = line, .tx_count = count };
+            return;
+        }
         if (value & 0x02 != 0) {
             self.rx_head = 0;
             self.rx_len = 0;
+        }
+        if (value & 0x04 != 0) {
+            self.tx_irq_latched = (self.ier & bits.ier_etbei) != 0;
         }
     }
 
@@ -262,4 +268,15 @@ test "DW APB UART exposes CPR/LSR/DLAB, emits TX lines to console, and supports 
     try std.testing.expectEqual(@as(u32, 0x04), ch.read(uart.regs.iir_fcr) & 0x0F);
     try std.testing.expectEqual(@as(u32, 'A'), ch.read(uart.regs.rbr_thr_dll));
     try std.testing.expect(!ch.irqAsserted());
+}
+
+test "SRR RFR resets RX FIFO independently without resetting UART control registers" {
+    var ch = uart.Uart{};
+    ch.write(uart.regs.lcr, 0x03);
+    ch.pushRx('A');
+    ch.pushRx('B');
+    try std.testing.expectEqual(@as(usize, 2), ch.rx_len);
+    ch.write(0x88, 0x02); // SRR.RFR only
+    try std.testing.expectEqual(@as(usize, 0), ch.rx_len);
+    try std.testing.expectEqual(@as(u32, 0x03), ch.lcr);
 }

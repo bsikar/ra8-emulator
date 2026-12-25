@@ -147,7 +147,9 @@ pub const Capture = struct {
     /// Keep one pixel; anything outside the buffer is dropped.
     pub fn put(self: Capture, column: u32, row: u32, colour: u32) void {
         if (column >= self.width or row >= self.height) return;
-        self.pixels[@as(usize, row) * self.width + column] = colour;
+        const idx = @as(usize, row) * self.width + column;
+        if (idx >= self.pixels.len) return;
+        self.pixels[idx] = colour;
     }
 };
 
@@ -532,4 +534,12 @@ test "an armed capture keeps exactly what leaves the stage and drops what falls 
 
 test {
     _ = vsync;
+}
+
+test "Capture.put drops pixels beyond backing slice length without panicking" {
+    var buf: [2]u32 = .{ 0, 0 };
+    const cap = Capture{ .pixels = &buf, .width = 4, .height = 4 };
+    cap.put(1, 0, 0x1122_3344);
+    cap.put(3, 3, 0xDEAD_BEEF);
+    try std.testing.expectEqual(@as(u32, 0x1122_3344), buf[1]);
 }

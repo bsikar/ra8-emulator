@@ -129,9 +129,9 @@ const AgtChannel = struct {
     pub fn tick(self: *AgtChannel, elapsed_ns: u64, pclkb_hz: u32) bool {
         if (!self.running()) return false;
         const src_hz = self.sourceHz(pclkb_hz);
-        const scaled = self.rem_ns + elapsed_ns * src_hz;
-        const ticks = scaled / 1_000_000_000;
-        self.rem_ns = scaled % 1_000_000_000;
+        const scaled: u128 = @as(u128, self.rem_ns) + @as(u128, elapsed_ns) * @as(u128, src_hz);
+        const ticks: u64 = @intCast(scaled / 1_000_000_000);
+        self.rem_ns = @intCast(scaled % 1_000_000_000);
         if (ticks == 0) return false;
         const period: u64 = @as(u64, self.reload) + 1;
         if (ticks <= self.agt) {
@@ -385,4 +385,14 @@ test "GptChannel.tick handles >184s at 100 MHz without u64 overflow" {
     var ch: timers.GptChannel = .{ .gtcr = 1, .gtpr = 999 };
     try std.testing.expect(ch.tick(200_000_000_000, 100_000_000));
     try std.testing.expectEqual(@as(u64, 20_000_000), ch.wraps);
+}
+
+test "AGT tick handles large elapsed_ns at 50 MHz without u64 multiplication overflow" {
+    var t = timers.Timers.init();
+    t.agt[0].reload = 999;
+    t.agt[0].agt = 999;
+    t.agt[0].agtcr = 0x03;
+    // 1000 seconds at 50 MHz exceeds u64 when multiplied before division.
+    t.tick(1_000_000_000_000, 100_000_000, 50_000_000);
+    try std.testing.expect(t.agt[0].underflows > 0);
 }

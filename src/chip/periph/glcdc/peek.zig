@@ -16,7 +16,8 @@ const chip_root = @import("../../root.zig");
 pub fn thunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *glcdc.Glcdc = @ptrCast(@alignCast(context));
     if (!self.domain.powered()) return 0;
-    const offset = address - glcdc.win_base;
+    const offset = address -% glcdc.win_base;
+    if (offset >= glcdc.win_span) return 0;
     return lanes.part(self.readWord(lanes.word(offset)), lanes.lane(offset), width);
 }
 

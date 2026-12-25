@@ -331,7 +331,7 @@ const soft_rst_word = off.soft_rst / 4;
 /// The window an address fell in: SDHI0 or SDHI1. The bus only routes
 /// addresses inside a registered block, so the wider base decides.
 fn windowOffset(at: u32) u32 {
-    return at - if (at >= sdhi1_base) sdhi1_base else win_base;
+    return at -% if (at >= sdhi1_base) sdhi1_base else win_base;
 }
 
 fn word(offset: u32) u32 {

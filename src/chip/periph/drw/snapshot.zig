@@ -33,6 +33,10 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
     try fields.readOver(&cursor, &copy, wiring);
     const cache = copy.pixel_cache;
     if (!cursor.done() or cache.used > cache.cells.len) return Error.BadValue;
+    if (copy.texture.palette.cursor >= copy.texture.palette.entries.len) return Error.BadValue;
+    for (cache.cells[0..cache.used]) |cell| {
+        if (cell.bytes == 0 or cell.bytes > 4) return Error.BadValue;
+    }
     board.raster = copy;
 }
 
@@ -119,4 +123,26 @@ test "a missing section or a cut payload leaves the engine untouched" {
     try saved(&board, &list);
     try std.testing.expect(std.meta.isError(test_raster.load(&fresh, list.written()[0 .. list.written().len - 1])));
     try std.testing.expectEqual(@as(u32, 9), fresh.raster.faults);
+}
+
+test "snapshot load refuses invalid pixel cache cell width or CLUT cursor" {
+    const g = guard();
+    const domain = pdctr.Pdctr.init(&g, .graphics);
+    var src = busy(&domain);
+    src.raster.pixel_cache.used = 1;
+    src.raster.pixel_cache.cells[0] = .{ .at = 0x2200_0000, .bytes = 5, .value = 0 };
+    var out = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out.deinit();
+    try test_file.writeHeader(&out.writer);
+    try test_raster.save(&src, &out.writer);
+
+    var dst: Stand = .{ .raster = drw.Drw.init(&domain) };
+    try std.testing.expectError(test_raster.Error.BadValue, test_raster.load(&dst, out.written()));
+
+    src.raster.pixel_cache.cells[0].bytes = 4;
+    src.raster.texture.palette.cursor = 256;
+    out.clearRetainingCapacity();
+    try test_file.writeHeader(&out.writer);
+    try test_raster.save(&src, &out.writer);
+    try std.testing.expectError(test_raster.Error.BadValue, test_raster.load(&dst, out.written()));
 }

@@ -140,7 +140,8 @@ pub const Glcdc = struct {
             self.dark_reads +%= 1;
             return 0;
         }
-        const offset = address - win_base;
+        const offset = address -% win_base;
+        if (offset >= win_span) return 0;
         const held = self.readWord(lanes.word(offset));
         return lanes.part(held, lanes.lane(offset), width);
     }
@@ -167,7 +168,8 @@ pub const Glcdc = struct {
             self.dropped_unpowered +%= 1;
             return;
         }
-        const offset = address - win_base;
+        const offset = address -% win_base;
+        if (offset >= win_span) return;
         const at = lanes.word(offset);
         const held = self.readWord(at);
         self.writeWord(at, lanes.merge(held, lanes.lane(offset), width, value));

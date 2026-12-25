@@ -121,7 +121,9 @@ pub fn apply(channel: anytype, base: u32, merged: u32, named: u32) ?Request {
         off.dmsar => channel.dmsar = merged,
         off.dmdar => channel.dmdar = merged,
         off.dmcra => channel.dmcra = merged,
-        off.dmcrb => channel.dmcrb = merged,
+        off.dmcrb => if (named & lane.half != 0) {
+            channel.dmcrb = merged & lane.half;
+        },
         off.dmofr => channel.dmofr = merged,
         off.dmtmd => {
             if (named & lane.half != 0) channel.dmtmd = @truncate(merged);
@@ -272,4 +274,12 @@ test "a narrow store into an address register keeps the bytes it does not name" 
     var channel = programmed();
     _ = writeAt(&channel, regs.off.dmsar + 2, 2, 0x2209);
     try std.testing.expectEqual(@as(u32, 0x2209_0400), channel.dmsar);
+}
+
+test "DMCRB masks upper 16 reserved bits on write" {
+    var channel = dmac.Channel{};
+    _ = writeAt(&channel, regs.off.dmcrb, 4, 0xABCD_1234);
+    try std.testing.expectEqual(@as(u32, 0x0000_1234), channel.dmcrb);
+    _ = writeAt(&channel, regs.off.dmcrb + 2, 2, 0xFFFF);
+    try std.testing.expectEqual(@as(u32, 0x0000_1234), channel.dmcrb);
 }

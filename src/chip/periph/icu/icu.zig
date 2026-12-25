@@ -369,9 +369,15 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 }
 
 fn pinsReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    _ = width;
     const self: *Icu = @ptrCast(@alignCast(context));
-    return self.pins.read(address -% icu_base);
+    const first = address -% icu_base;
+    const span: u32 = @min(width, 4);
+    var out: u32 = 0;
+    var step: u32 = 0;
+    while (step < span) : (step += 1) {
+        out |= @as(u32, self.pins.read(first +% step)) << @intCast(step * 8);
+    }
+    return out;
 }
 
 /// A wide store at the top of the window reaches several pins, and each of
@@ -749,4 +755,12 @@ const FakeCore = struct {
 
 fn pendingBits(core: *FakeCore, word: u32) !u32 {
     return core.readWord(test_memmap.nvic.ispr + 4 * word);
+}
+
+test "multi-byte read of IRQCR window returns all addressed pin bytes" {
+    var unit = Icu.init();
+    const blk = unit.pinsBlock();
+    blk.writeFn(blk.context, icu_base, 4, 0x03_02_01_00);
+    try std.testing.expectEqual(@as(u32, 0x03_02_01_00), blk.readFn(blk.context, icu_base, 4));
+    try std.testing.expectEqual(@as(u32, 0x02_01), blk.readFn(blk.context, icu_base + 1, 2));
 }

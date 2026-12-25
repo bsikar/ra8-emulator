@@ -82,7 +82,8 @@ fn supported(inputs: Inputs) Error!Formats {
     const ifm = addr.ifmFormat(maps.ifm.precision) orelse return error.OperatorNotModelled;
     const ofm = addr.ofmFormat(maps.ofm.precision) orelse return error.OperatorNotModelled;
     if (ifm.size > 2 or ifm.size != ofm.size or ifm.signed != ofm.signed) return error.OperatorNotModelled;
-    if (!lut.supported(inputs.quant.activation, ofm)) return error.OperatorNotModelled;
+    if (!lut.supported(inputs.quant.activation, ofm) or
+        !lut.validBounds(inputs.quant, ofm)) return error.OperatorNotModelled;
     return .{ .ifm = ifm, .ofm = ofm };
 }
 

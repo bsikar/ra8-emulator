@@ -53,6 +53,7 @@ pub const Fcache = struct {
 
     pub fn read(self: *const Fcache, address: u32, width: u3) u32 {
         const base = address -% win_base;
+        if (base >= win_span) return 0;
         var answer: u32 = 0;
         var lane: u32 = 0;
         while (lane < bytelanes.span(width)) : (lane += 1) {
@@ -63,7 +64,9 @@ pub const Fcache = struct {
 
     pub fn write(self: *Fcache, address: u32, width: u3, value: u32) void {
         const base = address -% win_base;
-        if (base >= off.fsar and base < off.fsar + 2 and !self.sarUnlocked()) {
+        if (base >= win_span) return;
+        const end = base + bytelanes.span(width);
+        if (base < off.fsar + 2 and end > off.fsar and !self.sarUnlocked()) {
             self.dropped_locked +%= 1;
             return;
         }
@@ -177,4 +180,14 @@ test "FCACHE answers via peripheral bus for secure and NS addresses" {
     bus.write(0x5001_C11C, 1, 0x03);
     try std.testing.expectEqual(@as(u32, 0x03), bus.read(0x4001_C11C, 1));
     try std.testing.expectEqual(@as(u32, 0x03), bus.read(0x5001_C11C, 1));
+}
+
+test "overlapping wide write into FSAR cannot bypass PRCR.PRC4 lock and below-base access is safe" {
+    const guard = test_prcr.Prcr.init();
+    var unit = fcache.Fcache.init(&guard);
+    unit.write(fcache.win_base + fcache.off.fsar - 2, 4, 0x0703_0000);
+    try std.testing.expectEqual(@as(u16, 0), unit.fsar);
+    try std.testing.expectEqual(@as(u32, 1), unit.dropped_locked);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(fcache.win_base - 1, 4));
+    unit.write(fcache.win_base - 1, 4, 0xFFFF_FFFF);
 }

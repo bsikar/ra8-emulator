@@ -153,7 +153,8 @@ pub const Drw = struct {
             self.dark_reads +%= 1;
             return 0;
         }
-        const offset = address - win_base;
+        const offset = address -% win_base;
+        if (offset >= win_span) return 0;
         return lanes.part(self.readWord(lanes.word(offset)), lanes.lane(offset), width);
     }
 
@@ -176,8 +177,9 @@ pub const Drw = struct {
             self.dropped_unpowered +%= 1;
             return;
         }
+        const offset = address -% win_base;
+        if (offset >= win_span) return;
         self.writes +%= 1;
-        const offset = address - win_base;
         const word = lanes.word(offset);
         self.writeWord(word, lanes.merge(self.held(word), lanes.lane(offset), width, value));
     }
@@ -308,7 +310,7 @@ pub const Drw = struct {
 
     fn paint(self: *Drw, memory: Guest, at: u32, painting: blend.Style, bytes: u32, source: u32) void {
         const under = self.destination(memory, at, bytes) orelse return;
-        const stored = painting.pack(painting.shade(source, self.color2, under));
+        const stored = painting.pack(painting.shade(source, self.color2, painting.unpack(under)));
         if (self.pixel_cache.store(self.memory, at, bytes, stored)) return;
         var cell = @as([4]u8, @splat(0));
         const slot = cell[0..bytes];
@@ -344,10 +346,7 @@ pub const Drw = struct {
     /// Run a display list: dlist.zig reads it, this executes what it
     /// hands back, exactly as a CPU write to the same register would.
     fn runList(self: *Drw, at: u32) void {
-        const memory = self.memory orelse {
-            self.decline(.unbacked);
-            return;
-        };
+        const memory = self.memory orelse return self.decline(.unbacked);
         self.dlists +%= 1;
         var reader = dlist.Reader.init(memory, at);
         while (true) {
@@ -803,4 +802,28 @@ fn programFill(unit: *drw.Drw, width: u32, height: u32, pitch: u32, color: u32) 
     unit.write(test_at(drw.off.color1), 4, color);
     unit.write(test_at(drw.off.size), 4, width | height << 16);
     unit.write(test_at(drw.off.pitch), 4, pitch);
+}
+
+test "alpha blending over an RGB565 red destination preserves red instead of corrupting to green" {
+    var bench: Bench = undefined;
+    try bench.open();
+    defer bench.close();
+
+    // Seed destination pixel 0 with RGB565 pure red (0xF800).
+    try bench.core.write(fb_base, &.{ 0x00, 0xF8 });
+    // Source is transparent blue (alpha = 0), SrcFactor = alpha, DstFactor = 1 - alpha -> result must remain red!
+    const rgb565 = @as(u32, 1) << blend.control2.format_low_shift;
+    const ctrl2 = rgb565 | (1 << 9) | (1 << 10) | blend.control2.dst_invert;
+    bench.unit.write(test_at(drw.off.control2), 4, ctrl2);
+    bench.unit.write(test_at(drw.off.color1), 4, 0x0000_00FF);
+    bench.unit.write(test_at(drw.off.size), 4, 1 | 1 << 16);
+    bench.unit.write(test_at(drw.off.pitch), 4, 1);
+    bench.unit.write(test_at(drw.off.origin), 4, fb_base);
+
+    var out: [2]u8 = undefined;
+    try bench.core.read(fb_base, &out);
+    try std.testing.expectEqual(@as(u16, 0xF800), std.mem.readInt(u16, &out, .little));
+    // Out-of-range read/write below win_base must not underflow.
+    try std.testing.expectEqual(@as(u32, 0), bench.unit.read(drw.win_base - 4, 4));
+    bench.unit.write(drw.win_base - 4, 4, 1);
 }

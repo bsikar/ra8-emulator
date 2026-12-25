@@ -5,6 +5,8 @@
 //! DCP at PID=STALL (0x0002) until firmware writes a new PID into DCPCTR.
 //! INTSTS0.BRDY/BEMP mirror per-pipe flags (`int.zig`). Bulk-pipe STALL is not
 //! modelled.
+const std = @import("std");
+
 pub const loop = @import("loop.zig");
 const regs = @import("../regs.zig");
 const usbhs_dfifo = @import("../dfifo.zig");
@@ -113,6 +115,7 @@ pub const Transfer = struct {
     /// still sees the packet arrive.
     pub fn interruptStatus(self: *Transfer, pipes: *usbhs_pipe.Table) u16 {
         _ = self.readyStatus(pipes);
+        _ = self.emptyStatus(pipes);
         return self.intsts0.value();
     }
 
@@ -318,3 +321,49 @@ pub const Transfer = struct {
             self.data.quiet();
     }
 };
+
+test "INTSTS0 read retries NAKed bulk-OUT pipe and raises BEMP" {
+    const NakOnce = struct {
+        accept: bool = false,
+        fn setup(_: *anyopaque, _: [8]u8) void {}
+        fn statusStage(_: *anyopaque) void {}
+        fn answer(_: *anyopaque) usbhs_far.Answer {
+            return .ack;
+        }
+        fn takeIn(_: *anyopaque, _: []u8) ?u16 {
+            return null;
+        }
+        fn bulkIn(_: *anyopaque, _: u4, _: []u8) ?u16 {
+            return null;
+        }
+        fn bulkOut(ctx: *anyopaque, _: u4, _: []const u8) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return self.accept;
+        }
+        fn busReset(_: *anyopaque) void {}
+        const vtable: usbhs_far.Far.VTable = .{
+            .setupFn = setup,
+            .statusStageFn = statusStage,
+            .answerFn = answer,
+            .takeInFn = takeIn,
+            .bulkInFn = bulkIn,
+            .bulkOutFn = bulkOut,
+            .busResetFn = busReset,
+        };
+    };
+    var peer = NakOnce{};
+    var pipes = usbhs_pipe.Table{};
+    pipes.select(1);
+    try std.testing.expect(pipes.configure(regs.pipe.dir_transmit | 1));
+    try std.testing.expect(pipes.setMaxPacket(64));
+    try std.testing.expect(pipes.setControl(1, regs.pipe.pid_buf));
+
+    var xfer = Transfer{ .far = .{ .context = &peer, .vtable = &NakOnce.vtable } };
+    xfer.selectData(0, (regs.dfifo.mbw_8 << regs.dfifo.mbw_shift) | 1);
+    xfer.writeData(0, 1, 0xAA, &pipes);
+    xfer.dataControl(0, regs.fifo.bval, &pipes);
+    try std.testing.expectEqual(@as(u16, 0), xfer.interruptStatus(&pipes) & regs.int0.bemp);
+
+    peer.accept = true;
+    try std.testing.expect(xfer.interruptStatus(&pipes) & regs.int0.bemp != 0);
+}
