@@ -49,14 +49,65 @@ pub const Buffer = struct {
     /// Apply the selected waveform to a rectangle copied from the image plane.
     pub fn refreshFrom(self: *Buffer, source: *const Buffer, x: u16, y: u16, width: u16, height: u16, mode: u16) void {
         if (x >= self.width or y >= self.height) return;
-        const copy_width = @min(width, self.width - x);
-        const copy_height = @min(height, self.height - y);
-        var row: u32 = 0;
-        while (row < copy_height) : (row += 1) {
-            var column: u32 = 0;
-            while (column < copy_width) : (column += 1) {
-                const target_x = @as(u32, x) + column;
-                const target_y = @as(u32, y) + row;
+        const copy_width: usize = @min(width, self.width - x);
+        const copy_height: usize = @min(height, self.height - y);
+        const in_bounds = @as(usize, x) + copy_width <= source.width and
+            @as(usize, y) + copy_height <= source.height;
+        if (self.obs == null and in_bounds and self.pixels.ptr != source.pixels.ptr) {
+            self.refreshFast(source, x, y, copy_width, copy_height, mode);
+            return;
+        }
+        self.refreshSlow(source, x, y, copy_width, copy_height, mode);
+    }
+
+    fn refreshFast(self: *Buffer, source: *const Buffer, x: u16, y: u16, w: usize, h: usize, mode: u16) void {
+        if (mode == proto.waveform.init) {
+            self.refreshFastInit(x, y, w, h);
+            return;
+        }
+        const dst_stride: usize = self.width;
+        const src_stride: usize = source.width;
+        const is_ghost = mode == proto.waveform.du or
+            mode == proto.waveform.a2_m641 or mode == proto.waveform.a2_generic;
+        for (0..h) |row| {
+            const dst_row = self.pixels[(@as(usize, y) + row) * dst_stride + x ..][0..w];
+            const src_row = source.pixels[(@as(usize, y) + row) * src_stride + x ..][0..w];
+            refreshFastRow(src_row, dst_row, mode, is_ghost);
+        }
+    }
+
+    fn refreshFastInit(self: *Buffer, x: u16, y: u16, w: usize, h: usize) void {
+        const dst_stride: usize = self.width;
+        if (x == 0 and w == dst_stride) {
+            @memset(self.pixels[@as(usize, y) * dst_stride ..][0 .. h * dst_stride], 0xFF);
+            return;
+        }
+        for (0..h) |row| {
+            @memset(self.pixels[(@as(usize, y) + row) * dst_stride + x ..][0..w], 0xFF);
+        }
+    }
+
+    fn refreshFastRow(src_row: []const u8, dst_row: []u8, mode: u16, is_ghost: bool) void {
+        if (mode == proto.waveform.gc16) {
+            for (src_row, dst_row) |sv, *dv| {
+                dv.* = gc16_table[sv];
+            }
+            return;
+        }
+        if (is_ghost) {
+            for (src_row, dst_row) |sv, *dv| {
+                dv.* = if (sv >= 128) ghost_white_table[dv.*] else ghost_black_table[dv.*];
+            }
+            return;
+        }
+        @memcpy(dst_row, src_row);
+    }
+
+    fn refreshSlow(self: *Buffer, source: *const Buffer, x: u16, y: u16, w: usize, h: usize, mode: u16) void {
+        for (0..h) |row| {
+            const target_y: u32 = @intCast(@as(usize, y) + row);
+            for (0..w) |column| {
+                const target_x: u32 = @intCast(@as(usize, x) + column);
                 const value = source.pixel(@intCast(target_x), @intCast(target_y));
                 const previous = self.pixel(@intCast(target_x), @intCast(target_y));
                 self.set(target_x, target_y, waveformPixel(value, previous, mode));
@@ -136,15 +187,37 @@ pub const RefreshHook = struct {
 /// only drive pixels whose state changes: one already within `ghost_reach`
 /// of its target is left alone, and one that flips keeps 1/8 of its old
 /// distance as residue. GC16 and INIT drive every pixel and leave none.
+const gc16_table: [256]u8 = blk: {
+    var table: [256]u8 = undefined;
+    for (0..256) |i| {
+        const level: u16 = (@as(u16, @intCast(i)) * 15 + 127) / 255;
+        table[i] = @intCast(level * 17);
+    }
+    break :blk table;
+};
+
+const ghost_black_table: [256]u8 = blk: {
+    var table: [256]u8 = undefined;
+    for (0..256) |i| {
+        table[i] = ghost(0, @intCast(i));
+    }
+    break :blk table;
+};
+
+const ghost_white_table: [256]u8 = blk: {
+    var table: [256]u8 = undefined;
+    for (0..256) |i| {
+        table[i] = ghost(0xFF, @intCast(i));
+    }
+    break :blk table;
+};
+
 fn waveformPixel(value: u8, previous: u8, mode: u16) u8 {
     if (mode == proto.waveform.init) return 0xFF;
     if (mode == proto.waveform.du or mode == proto.waveform.a2_m641 or mode == proto.waveform.a2_generic) {
-        return ghost(if (value >= 128) 0xFF else 0, previous);
+        return if (value >= 128) ghost_white_table[previous] else ghost_black_table[previous];
     }
-    if (mode == proto.waveform.gc16) {
-        const level: u16 = (@as(u16, value) * 15 + 127) / 255;
-        return @intCast(level * 17);
-    }
+    if (mode == proto.waveform.gc16) return gc16_table[value];
     return value;
 }
 
@@ -388,4 +461,34 @@ test "residue survives repeated DU refreshes until a GC16 clears it" {
     try std.testing.expectEqualSlices(u8, &.{ 0xE0, 0xE0 }, glass.pixels);
     glass.refreshFrom(&white_plane, 0, 0, 2, 1, proto.waveform.init);
     try std.testing.expectEqualSlices(u8, &.{ 0xFF, 0xFF }, glass.pixels);
+}
+
+test "fast row-slice refresh matches per-pixel slow path across all waveforms" {
+    const gpa = std.testing.allocator;
+    const geom = proto.Geometry{ .width = 32, .height = 16 };
+    var src = try Buffer.alloc(gpa, geom);
+    defer src.free(gpa);
+    var fast_dst = try Buffer.alloc(gpa, geom);
+    defer fast_dst.free(gpa);
+    var slow_dst = try Buffer.alloc(gpa, geom);
+    defer slow_dst.free(gpa);
+    for (0..src.pixels.len) |i| {
+        src.pixels[i] = @truncate(i *% 47 +% 13);
+        const seed: u8 = @truncate(i *% 29 +% 7);
+        fast_dst.pixels[i] = seed;
+        slow_dst.pixels[i] = seed;
+    }
+    const modes = [_]u16{
+        proto.waveform.init,
+        proto.waveform.gc16,
+        proto.waveform.du,
+        proto.waveform.a2_m641,
+        proto.waveform.a2_generic,
+        0x00FF,
+    };
+    for (modes) |mode| {
+        fast_dst.refreshFrom(&src, 3, 2, 25, 11, mode);
+        slow_dst.refreshSlow(&src, 3, 2, 25, 11, mode);
+        try std.testing.expectEqualSlices(u8, slow_dst.pixels, fast_dst.pixels);
+    }
 }

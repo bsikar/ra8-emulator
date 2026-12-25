@@ -159,16 +159,54 @@ const Walker = struct {
 
     fn ublock(self: *Walker, b: Brick, element: u32, ofm_base: u32, ifm_base: u32) Error!void {
         const l = self.layout;
+        const ifm_count: u32 = if (l.traversal == .depthwise) 1 else l.ifm_ublock_depth;
+        const ublock_len = @as(usize, l.ofm_ublock_depth) * ifm_count;
+        const stream = self.stream orelse {
+            self.cursor += ublock_len;
+            return;
+        };
+        if (self.cursor + ublock_len > stream.len) return error.ShortStream;
         const kx = element % b.width;
         const ky = element / b.width;
-        const ifm_count: u32 = if (l.traversal == .depthwise) 1 else l.ifm_ublock_depth;
+        if (ky >= b.height) {
+            self.cursor += ublock_len;
+            return;
+        }
+        const ofm_full = ofm_base + l.ofm_ublock_depth <= l.ofm_depth;
+        const ifm_full = ifm_base + ifm_count <= l.ifm_depth;
+        if (ofm_full and ifm_full) {
+            const tap_stride = @as(usize, l.kernel_height) * l.kernel_width * l.ifm_depth;
+            const tap_off = (@as(usize, b.y + ky) * l.kernel_width + (b.x + kx)) * l.ifm_depth + ifm_base;
+            var cur = self.cursor;
+            var dst = @as(usize, ofm_base) * tap_stride + tap_off;
+            for (0..l.ofm_ublock_depth) |_| {
+                @memcpy(self.ohwi[dst..][0..ifm_count], stream[cur..][0..ifm_count]);
+                cur += ifm_count;
+                dst += tap_stride;
+            }
+            self.cursor = cur;
+            return;
+        }
+        try self.ublockEdge(b, ky, kx, ofm_base, ifm_base, ifm_count);
+    }
+
+    fn ublockEdge(
+        self: *Walker,
+        b: Brick,
+        ky: u32,
+        kx: u32,
+        ofm_base: u32,
+        ifm_base: u32,
+        ifm_count: u32,
+    ) Error!void {
+        const l = self.layout;
         var o: u32 = 0;
         while (o < l.ofm_ublock_depth) : (o += 1) {
             var i: u32 = 0;
             while (i < ifm_count) : (i += 1) {
                 const ofm_z = ofm_base + o;
                 const ifm_z = ifm_base + i;
-                const inside = ifm_z < l.ifm_depth and ofm_z < l.ofm_depth and ky < b.height;
+                const inside = ifm_z < l.ifm_depth and ofm_z < l.ofm_depth;
                 try self.visit(inside, ofm_z, b.y + ky, b.x + kx, ifm_z);
             }
         }

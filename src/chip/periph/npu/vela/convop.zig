@@ -205,6 +205,24 @@ fn gatherPixel(
     }
 }
 
+const bulk_chunk: usize = 4096;
+
+fn isSingleTileNhwc(map: fm.Map, stride: quant.Stride, shape: conv.Shape, f: addr.Format) bool {
+    if (f.layout != .nhwc or shape.width == 0 or shape.height == 0) return false;
+    if (shape.width - 1 > map.width0_m1 or shape.height - 1 > map.height0_m1) return false;
+    if (@as(u64, shape.len()) * f.size > std.math.maxInt(u32)) return false;
+    return stride.x == @as(u64, shape.depth) * f.size;
+}
+
+fn readChunked(memory: anytype, at: u32, out: []u8) Error!void {
+    var done: usize = 0;
+    while (done < out.len) {
+        const step = @min(out.len - done, bulk_chunk);
+        memory.read(at + @as(u32, @intCast(done)), out[done..][0..step]) catch return error.Refused;
+        done += step;
+    }
+}
+
 fn gatherIfm(
     memory: anytype,
     regions: *const dma.Regions,
@@ -216,22 +234,29 @@ fn gatherIfm(
     buffer: []i8,
 ) Error!void {
     const raw = std.mem.sliceAsBytes(buffer);
+    if (isSingleTileNhwc(map, stride, shape, f)) {
+        const row_bytes = @as(usize, shape.width) * shape.depth;
+        if (stride.y == row_bytes) {
+            const at = try minmax.location(regions, map.region, tiles[0], @intCast(raw.len));
+            try readChunked(memory, at, raw);
+            return;
+        }
+        for (0..shape.height) |y| {
+            const off = tiles[0] + @as(u64, y) * stride.y;
+            const at = try minmax.location(regions, map.region, off, @intCast(row_bytes));
+            try readChunked(memory, at, raw[y * row_bytes ..][0..row_bytes]);
+        }
+        return;
+    }
     var index: usize = 0;
-    for (0..shape.height) |y| for (0..shape.width) |x| {
-        try gatherPixel(
-            memory,
-            regions,
-            tiles,
-            map,
-            stride,
-            shape.depth,
-            f,
-            @intCast(y),
-            @intCast(x),
-            raw[index..][0..shape.depth],
-        );
-        index += shape.depth;
-    };
+    for (0..shape.height) |y| {
+        for (0..shape.width) |x| {
+            const yy: u32 = @intCast(y);
+            const xx: u32 = @intCast(x);
+            try gatherPixel(memory, regions, tiles, map, stride, shape.depth, f, yy, xx, raw[index..][0..shape.depth]);
+            index += shape.depth;
+        }
+    }
 }
 
 fn packSpan(src: []const i32, size: u32, dst: []u8) void {
@@ -241,6 +266,19 @@ fn packSpan(src: []const i32, size: u32, dst: []u8) void {
         } else {
             std.mem.writeInt(i32, dst[k * 4 ..][0..4], v, .little);
         }
+    }
+}
+
+fn writePackedChunked(memory: anytype, at: u32, src: []const i32, size: u32) Error!void {
+    var scratch: [bulk_chunk]u8 = undefined;
+    const max_el: usize = bulk_chunk / size;
+    var done: usize = 0;
+    while (done < src.len) {
+        const n = @min(src.len - done, max_el);
+        const bytes = n * size;
+        packSpan(src[done..][0..n], size, scratch[0..bytes]);
+        memory.write(at + @as(u32, @intCast(done * size)), scratch[0..bytes]) catch return error.Refused;
+        done += n;
     }
 }
 
@@ -280,22 +318,31 @@ fn scatterOfm(
     f: addr.Format,
     buffer: []const i32,
 ) Error!void {
+    if (isSingleTileNhwc(map, stride, shape, f)) {
+        const row_elems = @as(usize, shape.width) * shape.depth;
+        const row_bytes = row_elems * f.size;
+        if (stride.y == row_bytes) {
+            const at = try minmax.location(regions, map.region, tiles[0], @intCast(buffer.len * f.size));
+            try writePackedChunked(memory, at, buffer, f.size);
+            return;
+        }
+        for (0..shape.height) |y| {
+            const off = tiles[0] + @as(u64, y) * stride.y;
+            const at = try minmax.location(regions, map.region, off, @intCast(row_bytes));
+            try writePackedChunked(memory, at, buffer[y * row_elems ..][0..row_elems], f.size);
+        }
+        return;
+    }
     var index: usize = 0;
-    for (0..shape.height) |y| for (0..shape.width) |x| {
-        try scatterPixel(
-            memory,
-            regions,
-            tiles,
-            map,
-            stride,
-            shape.depth,
-            f,
-            @intCast(y),
-            @intCast(x),
-            buffer[index..][0..shape.depth],
-        );
-        index += shape.depth;
-    };
+    for (0..shape.height) |y| {
+        for (0..shape.width) |x| {
+            const yy: u32 = @intCast(y);
+            const xx: u32 = @intCast(x);
+            const px = buffer[index..][0..shape.depth];
+            try scatterPixel(memory, regions, tiles, map, stride, shape.depth, f, yy, xx, px);
+            index += shape.depth;
+        }
+    }
 }
 
 /// Run one NPU_OP_CONV (or NPU_OP_DEPTHWISE) with no LUT table.
