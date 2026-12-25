@@ -130,7 +130,7 @@ fn load(cpu: *Cpu, at: u32) op.Error!void {
             fp.bank.writeS(@intCast(i), try get(cpu, at +% slot(i)));
         }
         fp.fpscr = Fpscr.fromBits(try get(cpu, at +% offset.fpscr));
-        if (cpu.profile.mve) fp.vpr = @bitCast(try get(cpu, at +% offset.vpr));
+        if (cpu.profile.mve) fp.vpr = @bitCast((try get(cpu, at +% offset.vpr)) & 0x00FF_FFFF);
     }
     cpu.regs.control |= control_bits.fpca;
 }
@@ -337,4 +337,13 @@ test "LSERR is checked before alignment; VLLDM with LSPACT skips alignment" {
     try run(&cpu, vlldm);
     try std.testing.expectEqual(@as(u1, 0), cpu.fp.context.fpccr.lspact);
     try std.testing.expectError(error.Unaligned, run(&cpu, vlldm));
+}
+
+test "vlldm clears reserved VPR[31:24] bits loaded from memory" {
+    var ram: fixture.Ram = .{};
+    var cpu = try ready(&ram);
+    try run(&cpu, vlstm);
+    ram.putWord(frame + vl.offset.vpr, 0xFF84_1234);
+    try run(&cpu, vlldm);
+    try std.testing.expectEqual(@as(u32, 0x0084_1234), @as(u32, @bitCast(cpu.fp.vpr)));
 }

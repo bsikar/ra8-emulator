@@ -233,7 +233,7 @@ fn run(cpu: *Cpu, instr: Instr) op.Error!void {
     const p = plan(b, base);
     // Every word is MemA (RA8EMU-85); the transfer is contiguous from start.
     try alignment.memA(p.start, 4);
-    if (!b.load and p.wback != null and b.rn == 13 and b.u == 0 and cpu.regs.spUnderflows(@as(u32, p.words) * 4)) {
+    if (p.wback != null and b.rn == 13 and b.u == 0 and cpu.regs.spUnderflows(@as(u32, b.imm8) << 2)) {
         return error.StackOverflow;
     }
     var words: [32]u32 = undefined;
@@ -619,5 +619,17 @@ test "VPUSH crossing MSPLIM fails with StackOverflow before writing memory" {
     ram.put(Ram.base + 4, 0xDEAD_BEEF);
     try std.testing.expectError(error.StackOverflow, test_run(&cpu, at(0, 0xED2D, 0x0A02)));
     try std.testing.expectEqual(@as(u32, 0xDEAD_BEEF), ram.word(Ram.base + 4));
+    try std.testing.expectEqual(Ram.base + 12, cpu.regs.msp);
+}
+
+test "VLDMDB SP! crossing MSPLIM fails with StackOverflow before loading" {
+    var ram: Ram = .{};
+    var cpu: test_Cpu = .{ .bus = ram.view() };
+    cpu.regs.msp = Ram.base + 12;
+    cpu.regs.msplim = Ram.base + 8;
+    ram.put(Ram.base + 4, 0x3F80_0000);
+    // vldmdb sp!, {s0, s1} -> hw1 0xED3D, hw2 0x0A02
+    try std.testing.expectError(error.StackOverflow, test_run(&cpu, at(0, 0xED3D, 0x0A02)));
+    try std.testing.expectEqual(@as(u32, 0), cpu.fp.bank.readS(0));
     try std.testing.expectEqual(Ram.base + 12, cpu.regs.msp);
 }

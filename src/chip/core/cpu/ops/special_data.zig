@@ -74,7 +74,12 @@ fn exchange(cpu: *Cpu, value: u32) void {
 
 fn add(cpu: *Cpu, instr: Instr) op.Error!void {
     const d = first(instr.hw1);
-    write(cpu, d, read(cpu, instr, d) +% read(cpu, instr, second(instr.hw1)));
+    const result = read(cpu, instr, d) +% read(cpu, instr, second(instr.hw1));
+    if (d == 13) {
+        const limit = cpu.regs.spLimit();
+        if (limit != 0 and result < limit) return error.StackOverflow;
+    }
+    write(cpu, d, result);
 }
 
 fn cmp(cpu: *Cpu, instr: Instr) op.Error!void {
@@ -216,4 +221,14 @@ test "BX with FNC_RETURN does not arm EPSR.B under BTI" {
     try run(&cpu, 0x1000, 0x4700); // bx r0
     try std.testing.expectEqual(@as(?u32, 0xFEFF_FFFF), cpu.regs.fnc_return);
     try std.testing.expectEqual(@as(u32, 0), cpu.regs.xpsr & test_regs.xpsr_bits.bti);
+}
+
+test "add sp, rm with a negative offset faults StackOverflow across MSPLIM" {
+    var cpu = fresh();
+    cpu.regs.msp = 0x2000_0200;
+    cpu.regs.msplim = 0x2000_0100;
+    cpu.regs.set(2, 0xFFFF_FE80); // -0x180
+    // add sp, r2 -> 0x4495 (DN=1, Rm=2, Rdn=5 -> d=13)
+    try std.testing.expectError(error.StackOverflow, run(&cpu, 0, 0x4495));
+    try std.testing.expectEqual(@as(u32, 0x2000_0200), cpu.regs.msp);
 }

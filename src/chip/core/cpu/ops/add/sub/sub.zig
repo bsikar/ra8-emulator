@@ -143,7 +143,7 @@ test "cmp r2, #7 sets flags and leaves r2" {
 
 test "cmp sets flags even inside an IT block, adds does not" {
     var cpu = fresh();
-    const it: u32 = 1 << 12;
+    const it: u32 = 1 << 11;
     cpu.regs.xpsr |= it;
     cpu.regs.low[2] = 3;
     try run(&cpu, 0x2A07); // cmp r2, #7

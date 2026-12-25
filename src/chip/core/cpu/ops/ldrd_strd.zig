@@ -86,6 +86,9 @@ fn ldrd(cpu: *Cpu, instr: Instr) op.Error!void {
     const form = Form.of(instr).?;
     const at = addresses(cpu, form);
     try alignment.memA(at.access, 4);
+    if (form.wback and form.rn == 13 and !form.add and cpu.regs.spUnderflows(form.offset)) {
+        return error.StackOverflow;
+    }
     const low = try cpu.bus.readWord(at.access);
     const high = try cpu.bus.readWord(at.access +% 4);
     cpu.regs.set(form.rt, low);
@@ -235,4 +238,14 @@ test "ldrd and strd raise Unaligned on non-word addresses regardless of CCR.UNAL
             try std.testing.expectError(error.Unaligned, run(&cpu, 0xE9C4, 0x0100));
         }
     }
+}
+
+test "ldrd with SP decrement writeback faults StackOverflow across MSPLIM" {
+    var ram: Ram = .{};
+    var cpu: test_Cpu = .{ .bus = ram.view() };
+    cpu.regs.msp = Ram.base + 16;
+    cpu.regs.msplim = Ram.base + 12;
+    // ldrd r0, r1, [sp, #-8]! -> hw1 0xE97D, hw2 0x0102
+    try std.testing.expectError(error.StackOverflow, run(&cpu, 0xE97D, 0x0102));
+    try std.testing.expectEqual(Ram.base + 16, cpu.regs.msp);
 }

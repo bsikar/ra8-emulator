@@ -86,11 +86,11 @@ test "lsrs and asrs #0 shift by 32" {
 
 test "inside an IT block the flags stay put" {
     var cpu = fresh();
-    cpu.regs.xpsr |= 1 << 12;
+    cpu.regs.xpsr |= 1 << 11;
     cpu.regs.low[1] = 0xC000_0000;
     try run(&cpu, 0x0048);
     try std.testing.expectEqual(@as(u32, 0x8000_0000), cpu.regs.low[0]);
-    try std.testing.expectEqual(test_regs.xpsr_bits.thumb | (1 << 12), cpu.regs.xpsr);
+    try std.testing.expectEqual(test_regs.xpsr_bits.thumb | (1 << 11), cpu.regs.xpsr);
 }
 
 test "add/sub and other encodings are not claimed" {

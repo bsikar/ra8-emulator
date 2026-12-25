@@ -14,6 +14,8 @@ pub const bits = struct {
     pub const v: u32 = 1 << 28;
     /// EPSR.IT[1:0] at [26:25] and IT[7:2] at [15:10].
     pub const it: u32 = (0x3 << 25) | (0x3F << 10);
+    /// EPSR.IT[3:0] (the IT block mask): IT[1:0] at [26:25] and IT[3:2] at [11:10].
+    pub const it_mask: u32 = (0x3 << 25) | (0x3 << 10);
 };
 
 pub const Sum = struct {
@@ -41,7 +43,7 @@ pub fn carry(file: *const regs.Regs) bool {
 }
 
 pub fn inItBlock(file: *const regs.Regs) bool {
-    return file.xpsr & bits.it != 0;
+    return file.xpsr & bits.it_mask != 0;
 }
 
 fn put(file: *regs.Regs, bit: u32, on: bool) void {
@@ -103,10 +105,16 @@ test "setting flags touches only NZCV" {
     );
 }
 
-test "an IT block is any non-zero IT field" {
+test "an IT block is active only when IT[3:0] is non-zero, not on EPSR.ECI" {
     var file: test_regs.Regs = .{ .xpsr = test_regs.xpsr_bits.thumb };
     try std.testing.expect(!flags.inItBlock(&file));
-    file.xpsr |= 1 << 12;
+    // Non-zero IT[7:4] with zero IT[3:0] is EPSR.ECI, not an IT block (DDI0553 InITBlock).
+    file.xpsr = test_regs.xpsr_bits.thumb | (1 << 12);
+    try std.testing.expect(!flags.inItBlock(&file));
+    file.xpsr = test_regs.xpsr_bits.thumb | (0x5 << 12);
+    try std.testing.expect(!flags.inItBlock(&file));
+    // IT[3:2] at bit 10..11 and IT[1:0] at bit 25..26 indicate an active IT block.
+    file.xpsr = test_regs.xpsr_bits.thumb | (1 << 10);
     try std.testing.expect(flags.inItBlock(&file));
     file.xpsr = test_regs.xpsr_bits.thumb | (1 << 25);
     try std.testing.expect(flags.inItBlock(&file));

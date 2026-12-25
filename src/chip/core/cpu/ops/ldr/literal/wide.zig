@@ -7,6 +7,7 @@
 //! ops/preload.zig claims; one with Rt = SP is UNPREDICTABLE and unclaimed.
 const std = @import("std");
 
+const alignment = @import("../../../alignment.zig");
 const bti = @import("../../../bti.zig");
 const Cpu = @import("../../../cpu.zig").Cpu;
 const Instr = @import("../../../instr.zig").Instr;
@@ -56,6 +57,7 @@ fn decode(instr: Instr) ?op.Exec {
 
 fn load(cpu: *Cpu, instr: Instr) op.Error!void {
     const f = form(instr).?;
+    try alignment.memU(cpu.bus, f.address, f.size);
     const value: u32 = switch (f.size) {
         1 => blk: {
             var b: [1]u8 = undefined;
@@ -141,4 +143,16 @@ test "PLD/PLI literal, other bases and stores stay unclaimed" {
     try std.testing.expect(lit.form(wide(0, 0xF8CF, 0x1010)) == null); // str, L clear
     try std.testing.expect(lit.form(wide(0, 0xF95F, 0x1010)) == null); // S with word size
     try std.testing.expect(lit.form(.{ .address = 0, .hw1 = 0xF8DF, .size = 2 }) == null);
+}
+
+test "unaligned wide literal loads fault when CCR.UNALIGN_TRP is set" {
+    var ram: fixture.Ram = .{};
+    ram.putWord(chip_root.core.memmap.scb.ccr, 1 << 3);
+    var cpu = try fixture.boot(&ram);
+    // ldr.w r0, [pc, #2] at 4-byte aligned fixture.code -> unaligned address.
+    const word_unaligned = wide(fixture.code, 0xF8DF, 0x0002);
+    try std.testing.expectError(error.Unaligned, lit.group.decode(word_unaligned).?(&cpu, word_unaligned));
+    // ldrh.w r0, [pc, #1] -> unaligned halfword address.
+    const half_unaligned = wide(fixture.code, 0xF8BF, 0x0001);
+    try std.testing.expectError(error.Unaligned, lit.group.decode(half_unaligned).?(&cpu, half_unaligned));
 }

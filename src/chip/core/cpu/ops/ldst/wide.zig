@@ -123,6 +123,9 @@ fn run(cpu: *Cpu, instr: Instr) op.Error!void {
         cpu.mpu.?.privileged = was;
     };
     try alignment.memU(cpu.bus, address, f.size);
+    if (f.writeback and f.rn == 13 and !f.add and cpu.regs.spUnderflows(f.offset)) {
+        return error.StackOverflow;
+    }
     if (!f.load) return storeValue(cpu, address, offset_address, f);
     const value = try loadValue(cpu, address, f);
     if (f.writeback) cpu.regs.set(f.rn, offset_address);
@@ -135,9 +138,6 @@ fn run(cpu: *Cpu, instr: Instr) op.Error!void {
 }
 
 fn storeValue(cpu: *Cpu, address: u32, offset_address: u32, f: Form) op.Error!void {
-    if (f.writeback and f.rn == 13 and !f.add and cpu.regs.spUnderflows(f.offset)) {
-        return error.StackOverflow;
-    }
     var bytes: [4]u8 = undefined;
     std.mem.writeInt(u32, &bytes, cpu.regs.get(f.rt), .little);
     try cpu.bus.write(address, bytes[0..f.size]);
@@ -329,4 +329,14 @@ test "leaves literal, register and UNPREDICTABLE forms alone" {
     }
     const narrow: test_Instr = .{ .address = 0, .hw1 = 0x6808, .size = 2 };
     try std.testing.expect(ldst_wide.group.decode(narrow) == null);
+}
+
+test "ldr with SP decrement writeback faults StackOverflow across MSPLIM" {
+    var ram: Ram = .{};
+    var cpu: test_Cpu = .{ .bus = ram.view() };
+    cpu.regs.msp = Ram.base + 16;
+    cpu.regs.msplim = Ram.base + 12;
+    // ldr r0, [sp, #-8]! -> hw1 0xF85D, hw2 0x0D08
+    try std.testing.expectError(error.StackOverflow, test_run(&cpu, 0xF85D, 0x0D08));
+    try std.testing.expectEqual(Ram.base + 16, cpu.regs.msp);
 }
