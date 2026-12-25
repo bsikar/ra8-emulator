@@ -143,3 +143,49 @@ fn isMappingSymbol(name: []const u8) bool {
     if (name.len < 2 or name[0] != '$') return false;
     return name[1] == 't' or name[1] == 'd' or name[1] == 'a';
 }
+
+test "decomp extents findByEntry normalizes Thumb bit and searches boundaries" {
+    const list = [_]FunctionExtent{
+        .{ .entry = 0x1000, .size = 0x40, .name = "alpha" },
+        .{ .entry = 0x2000, .size = 0x80, .name = "beta" },
+        .{ .entry = 0x3000, .size = 0x20, .name = "gamma" },
+    };
+    try std.testing.expectEqual(@as(?*const FunctionExtent, null), findByEntry(&.{}, 0x1000));
+    try std.testing.expectEqualStrings("alpha", findByEntry(&list, 0x1001).?.name.?);
+    try std.testing.expectEqualStrings("gamma", findByEntry(&list, 0x3000).?.name.?);
+    try std.testing.expectEqual(@as(?*const FunctionExtent, null), findByEntry(&list, 0x1002));
+    try std.testing.expectEqual(@as(?*const FunctionExtent, null), findByEntry(&list, 0x4000));
+}
+
+test "decomp extents findContaining resolves innermost extent and upper u32 bounds" {
+    const list = [_]FunctionExtent{
+        .{ .entry = 0x1000, .size = 0x100, .name = "outer" },
+        .{ .entry = 0x1040, .size = 0x20, .name = "inner" },
+        .{ .entry = 0xFFFF_FFF0, .size = 0x10, .name = "top" },
+    };
+    try std.testing.expectEqual(@as(?*const FunctionExtent, null), findContaining(&list, 0x0FFE));
+    try std.testing.expectEqualStrings("outer", findContaining(&list, 0x1001).?.name.?);
+    try std.testing.expectEqualStrings("inner", findContaining(&list, 0x1040).?.name.?);
+    try std.testing.expectEqualStrings("inner", findContaining(&list, 0x105F).?.name.?);
+    try std.testing.expectEqualStrings("outer", findContaining(&list, 0x1060).?.name.?);
+    try std.testing.expectEqual(@as(?*const FunctionExtent, null), findContaining(&list, 0x1100));
+    try std.testing.expectEqualStrings("top", findContaining(&list, 0xFFFF_FFFF).?.name.?);
+}
+
+test "decomp extents resolveTarget without image and isMappingSymbol classification" {
+    const list = [_]FunctionExtent{
+        .{ .entry = 0x2000, .size = 0x10, .name = "handler" },
+    };
+    const hit = resolveTarget(null, &list, 0x2001);
+    try std.testing.expectEqual(@as(u32, 0x2000), hit.entry);
+    try std.testing.expectEqualStrings("handler", hit.name.?);
+    const miss = resolveTarget(null, &list, 0x2041);
+    try std.testing.expectEqual(@as(u32, 0x2040), miss.address);
+    try std.testing.expectEqual(@as(?[]const u8, null), miss.name);
+    try std.testing.expect(isMappingSymbol("$t"));
+    try std.testing.expect(isMappingSymbol("$d.0"));
+    try std.testing.expect(isMappingSymbol("$a"));
+    try std.testing.expect(!isMappingSymbol("$x"));
+    try std.testing.expect(!isMappingSymbol("$"));
+    try std.testing.expect(!isMappingSymbol("main"));
+}

@@ -361,4 +361,5 @@ test {
     _ = gateway;
     _ = open_regs;
     _ = queue;
+    _ = regs;
 }

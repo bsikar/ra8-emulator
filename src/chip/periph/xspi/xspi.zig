@@ -340,3 +340,7 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 pub fn bufferAddress(index: u32) u32 {
     return win_base + off_cdbuf + index * 4;
 }
+
+test {
+    _ = nor;
+}

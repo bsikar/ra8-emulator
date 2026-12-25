@@ -50,6 +50,75 @@ pub const Nor = struct {
 
     pub fn crossesPage(self: Nor, address: u32, len: u32) bool {
         if (len == 0) return false;
-        return (address % self.page_len) + len > self.page_len;
+        return @as(u64, address % self.page_len) + len > self.page_len;
+    }
+};
+
+test "xspi nor forwards vtable calls and enforces capacity bounds without u32 overflow" {
+    var fake: FakeNor = .{};
+    const dev = fake.nor();
+    try std.testing.expectEqual(@as(u32, 4096), dev.capacity());
+    try std.testing.expectEqual(@as(u24, 0xEF4018), dev.jedecWord());
+    try std.testing.expect(dev.program(16, 0x5A));
+    try std.testing.expectEqual(@as(u8, 0x5A), dev.byte(16));
+    dev.erase(16);
+    try std.testing.expectEqual(@as(u8, 0xFF), dev.byte(16));
+    try std.testing.expect(dev.holds(4092, 4));
+    try std.testing.expect(!dev.holds(4093, 4));
+    try std.testing.expect(!dev.holds(std.math.maxInt(u32), 1));
+}
+
+test "xspi nor programStep wraps within page and crossesPage handles boundaries safely" {
+    var fake: FakeNor = .{};
+    const dev = fake.nor();
+    try std.testing.expectEqual(@as(u32, 0x1FE), dev.programStep(0x1FE, 0));
+    try std.testing.expectEqual(@as(u32, 0x1FF), dev.programStep(0x1FE, 1));
+    try std.testing.expectEqual(@as(u32, 0x100), dev.programStep(0x1FE, 2));
+    try std.testing.expectEqual(@as(u32, 0x101), dev.programStep(0x1FE, 3));
+    try std.testing.expect(!dev.crossesPage(0x1FF, 0));
+    try std.testing.expect(!dev.crossesPage(0x100, 256));
+    try std.testing.expect(dev.crossesPage(0x101, 256));
+    try std.testing.expect(dev.crossesPage(1, std.math.maxInt(u32)));
+}
+
+const std = @import("std");
+
+const FakeNor = struct {
+    mem: [4096]u8 = @splat(0xFF),
+
+    fn nor(self: *FakeNor) Nor {
+        return .{ .context = self, .vtable = &vtable, .page_len = 256 };
+    }
+
+    const vtable: Nor.VTable = .{
+        .capacityFn = capFn,
+        .jedecWordFn = jedecFn,
+        .byteFn = byteFn,
+        .programFn = progFn,
+        .eraseFn = eraseFn,
+    };
+
+    fn capFn(_: *const anyopaque) u32 {
+        return 4096;
+    }
+
+    fn jedecFn(_: *const anyopaque) u24 {
+        return 0xEF4018;
+    }
+
+    fn byteFn(ctx: *const anyopaque, addr: u32) u8 {
+        const self: *const FakeNor = @ptrCast(@alignCast(ctx));
+        return self.mem[addr];
+    }
+
+    fn progFn(ctx: *anyopaque, addr: u32, val: u8) bool {
+        const self: *FakeNor = @ptrCast(@alignCast(ctx));
+        self.mem[addr] &= val;
+        return true;
+    }
+
+    fn eraseFn(ctx: *anyopaque, _: u32) void {
+        const self: *FakeNor = @ptrCast(@alignCast(ctx));
+        @memset(&self.mem, 0xFF);
     }
 };

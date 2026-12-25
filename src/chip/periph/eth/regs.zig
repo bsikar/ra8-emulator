@@ -108,3 +108,30 @@ pub fn withData(mpsm: u32, value: u16) u32 {
     const kept = mpsm & ~(rmac.prd_mask << rmac.prd_shift);
     return kept | (@as(u32, value) << rmac.prd_shift);
 }
+
+test "eth regs dataOf and withData preserve low control bits across u16 values" {
+    const base_frame: u32 = rmac.psme | rmac.mff | (0x15 << rmac.pda_shift) |
+        (0x0A << rmac.pra_shift) | (@as(u32, @backingInt(Op.read)) << rmac.pop_shift);
+    try std.testing.expectEqual(@as(u16, 0), dataOf(base_frame));
+    const f1 = withData(base_frame, 0xA55A);
+    try std.testing.expectEqual(@as(u16, 0xA55A), dataOf(f1));
+    try std.testing.expectEqual(base_frame, f1 & 0x0000_FFFF);
+    const f2 = withData(f1, 0xFFFF);
+    try std.testing.expectEqual(@as(u16, 0xFFFF), dataOf(f2));
+    try std.testing.expectEqual(base_frame, withData(f2, 0));
+}
+
+test "eth regs cluster bases and spans stay strictly ordered and non-overlapping" {
+    const bases = [_]u32{
+        cluster.mfwd,  cluster.eswm,  cluster.coma,  cluster.etha0,
+        cluster.rmac0, cluster.etha1, cluster.rmac1, cluster.gwca0,
+    };
+    for (1..bases.len) |i| {
+        try std.testing.expect(bases[i] > bases[i - 1]);
+    }
+    try std.testing.expectEqual(gwca.queue_count * 4, gwca.config_span);
+    try std.testing.expectEqual(@as(u32, 0), gwca.ariog & gwca.arr);
+    try std.testing.expectEqual(@as(u32, 0), coma.bpiog & coma.bpr);
+}
+
+const std = @import("std");

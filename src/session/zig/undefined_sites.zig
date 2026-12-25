@@ -43,3 +43,26 @@ fn holdsThunk(context: *anyopaque, address: u32) bool {
     const found: *Found = @ptrCast(@alignCast(context));
     return arrive(found, address);
 }
+
+test "undefined_sites guard returns null when empty and non-null when populated" {
+    var empty: Found = .{};
+    try std.testing.expectEqual(@as(?cpu.FetchGuard, null), guard(&empty));
+    var populated: Found = .{ .count = 1 };
+    populated.sites[0] = .{ .address = 0x0200_0100, .encoding = 0xDE00, .stop = true };
+    const fg = guard(&populated) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(fg.holdsFn(fg.context, 0x0200_0101));
+    try std.testing.expectEqual(@as(u32, 1), populated.sites[0].runs);
+}
+
+test "undefined_sites arrive normalizes Thumb bit, counts runs, and obeys stop flag" {
+    var found: Found = .{ .count = 2 };
+    found.sites[0] = .{ .address = 0x0200_0020, .encoding = 0xDE00, .stop = false };
+    found.sites[1] = .{ .address = 0x0200_0040, .encoding = 0xDE01, .stop = true };
+    try std.testing.expect(!arrive(&found, 0x0200_0000));
+    try std.testing.expect(!arrive(&found, 0x0200_0021));
+    try std.testing.expectEqual(@as(u32, 1), found.sites[0].runs);
+    try std.testing.expect(arrive(&found, 0x0200_0040));
+    try std.testing.expectEqual(@as(u32, 1), found.sites[1].runs);
+}
+
+const std = @import("std");

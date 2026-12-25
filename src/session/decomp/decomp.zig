@@ -25,5 +25,6 @@ test {
     _ = effects_mem;
     _ = effects_wide;
     _ = emit_expr;
+    _ = extents;
     _ = value;
 }
