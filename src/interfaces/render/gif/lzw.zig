@@ -11,25 +11,90 @@ const first_free: u16 = 258;
 const max_codes: u16 = 4096;
 const max_width: u4 = 12;
 
-/// Packs codes least significant bit first, as GIF requires.
-const BitSink = struct {
-    gpa: std.mem.Allocator,
-    out: *std.ArrayList(u8),
-    bits: u32 = 0,
-    count: u5 = 0,
+const table_bits: u5 = 13;
+const hash_shift: u5 = 19;
+const table_size: usize = 1 << table_bits;
+const table_mask: usize = table_size - 1;
 
-    fn put(self: *BitSink, code: u16, width: u4) !void {
-        self.bits |= @as(u32, code) << self.count;
-        self.count += width;
-        while (self.count >= 8) {
-            try self.out.append(self.gpa, @truncate(self.bits));
-            self.bits >>= 8;
-            self.count -= 8;
+/// L1-resident 8192-slot open-addressed dictionary (32 KiB, load <= 0.47).
+/// Each u32 packs `(key:20 << 12) | code:12`; since all inserted codes are
+/// >= `first_free` (258), `0` serves as the empty sentinel with zero extra storage.
+const Dict = struct {
+    slots: [table_size]u32 = @splat(0),
+
+    inline fn hash(key: u32) usize {
+        return @intCast(((key *% 0x9E37_79B1) >> hash_shift) & table_mask);
+    }
+
+    inline fn clearTable(self: *Dict) void {
+        @memset(&self.slots, 0);
+    }
+
+    /// Look up `key`; returns its code if present, or null and the empty slot index.
+    inline fn find(self: *const Dict, key: u32) struct { code: ?u16, slot: usize } {
+        const key_shifted = key << 12;
+        var idx = hash(key);
+        while (true) {
+            const entry = self.slots[idx];
+            if (entry == 0) return .{ .code = null, .slot = idx };
+            if ((entry & 0xFFFF_F000) == key_shifted) return .{ .code = @intCast(entry & 0xFFF), .slot = idx };
+            idx = (idx + 1) & table_mask;
         }
     }
 
+    inline fn insertAt(self: *Dict, slot: usize, key: u32, code: u16) void {
+        self.slots[slot] = (key << 12) | code;
+    }
+};
+
+/// Packs codes least significant bit first into a local stack buffer,
+/// flushing in chunks to avoid per-byte ArrayList growth checks.
+const BitSink = struct {
+    gpa: std.mem.Allocator,
+    out: *std.ArrayList(u8),
+    bits: u64 = 0,
+    count: u6 = 0,
+    buf: [256]u8 = undefined,
+    len: usize = 0,
+
+    inline fn put(self: *BitSink, code: u16, width: u4) !void {
+        self.bits |= @as(u64, code) << self.count;
+        self.count += width;
+        if (self.count >= 32) {
+            try self.drain4();
+        }
+    }
+
+    fn drain4(self: *BitSink) !void {
+        if (self.len + 4 > self.buf.len) {
+            try self.out.appendSlice(self.gpa, self.buf[0..self.len]);
+            self.len = 0;
+        }
+        std.mem.writeInt(u32, self.buf[self.len..][0..4], @truncate(self.bits), .little);
+        self.len += 4;
+        self.bits >>= 32;
+        self.count -= 32;
+    }
+
     fn flush(self: *BitSink) !void {
-        if (self.count != 0) try self.out.append(self.gpa, @truncate(self.bits));
+        if (self.len + 8 > self.buf.len) {
+            try self.out.appendSlice(self.gpa, self.buf[0..self.len]);
+            self.len = 0;
+        }
+        while (self.count >= 8) {
+            self.buf[self.len] = @truncate(self.bits);
+            self.len += 1;
+            self.bits >>= 8;
+            self.count -= 8;
+        }
+        if (self.count != 0) {
+            self.buf[self.len] = @truncate(self.bits);
+            self.len += 1;
+        }
+        if (self.len != 0) {
+            try self.out.appendSlice(self.gpa, self.buf[0..self.len]);
+            self.len = 0;
+        }
         self.bits = 0;
         self.count = 0;
     }
@@ -43,9 +108,7 @@ fn widen(width: u4, next: u16) u4 {
 
 /// Appends the LZW code stream for `indices` (clear first, end last) to `out`.
 pub fn encode(allocator: std.mem.Allocator, indices: []const u8, out: *std.ArrayList(u8)) !void {
-    var table = std.AutoHashMap(u32, u16).init(allocator);
-    defer table.deinit();
-    try table.ensureTotalCapacity(max_codes);
+    var dict = Dict{};
     var sink: BitSink = .{ .gpa = allocator, .out = out };
     var width: u4 = 9;
     var next: u16 = first_free;
@@ -57,19 +120,20 @@ pub fn encode(allocator: std.mem.Allocator, indices: []const u8, out: *std.Array
     var prefix: u16 = indices[0];
     for (indices[1..]) |byte| {
         const key = (@as(u32, prefix) << 8) | byte;
-        if (table.get(key)) |code| {
+        const hit = dict.find(key);
+        if (hit.code) |code| {
             prefix = code;
             continue;
         }
         try sink.put(prefix, width);
         if (next == max_codes) {
             try sink.put(clear, width);
-            table.clearRetainingCapacity();
+            dict.clearTable();
             next = first_free;
             width = 9;
         } else {
             width = widen(width, next);
-            table.putAssumeCapacityNoClobber(key, next);
+            dict.insertAt(hit.slot, key, next);
             next += 1;
         }
         prefix = byte;

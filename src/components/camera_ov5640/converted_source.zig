@@ -26,10 +26,7 @@ pub const Converted = struct {
     fn fill(context: *anyopaque, row: u32, column: u32, out: []u8) void {
         const self: *Converted = @ptrCast(@alignCast(context));
         const shape = self.shape;
-        for (out, 0..) |*byte, index| {
-            const at = column + @as(u32, @intCast(index));
-            byte.* = convert.byteAt(self.input, self.format, row, at, shape.width, shape.lines);
-        }
+        convert.fillRow(self.input, self.format, row, column, shape.width, shape.lines, out);
     }
 
     fn close(_: *anyopaque) void {}

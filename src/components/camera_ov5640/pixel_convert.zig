@@ -93,6 +93,161 @@ pub fn byteAt(frame: Frame, format: Format, row: u32, index: u32, width: u32, li
     }
 }
 
+/// Fill `out` with destination bytes starting at `(row, column)` for a line
+/// `width` bytes wide and `lines` tall. Produces bit-exact output to calling
+/// `byteAt` for each offset, avoiding per-byte 64-bit divisions and duplicate
+/// pixel/pair color conversions.
+pub fn fillRow(frame: Frame, format: Format, row: u32, column: u32, width: u32, lines: u32, out: []u8) void {
+    if (out.len == 0) return;
+    const pixels = width / Format.bytes_per_pixel;
+    if (pixels == 0 or frame.width == 0 or frame.height == 0 or lines == 0) {
+        @memset(out, 0);
+        return;
+    }
+    const sy: usize = @intCast(@as(u64, row) * frame.height / lines);
+    const src_row = frame.pixels[sy * frame.width * 3 ..][0 .. @as(usize, frame.width) * 3];
+    switch (format) {
+        .rgb565 => fillRgb565(frame, src_row, row, column, width, lines, pixels, out),
+        .yuv422 => fillYuv422(frame, src_row, row, column, width, lines, pixels, out),
+    }
+}
+
+inline fn rgbAt(src_row: []const u8, sx: usize) Rgb {
+    const off = sx * 3;
+    return .{ .r = src_row[off], .g = src_row[off + 1], .b = src_row[off + 2] };
+}
+
+fn fillRgb565(
+    frame: Frame,
+    src_row: []const u8,
+    row: u32,
+    column: u32,
+    width: u32,
+    lines: u32,
+    pixels: u32,
+    out: []u8,
+) void {
+    var i: usize = 0;
+    if ((column & 1) != 0) {
+        out[0] = byteAt(frame, .rgb565, row, column, width, lines);
+        i = 1;
+    }
+    const x: u32 = (column + @as(u32, @intCast(i))) / 2;
+    if (x < pixels) {
+        const n_px = @min((out.len - i) / 2, @as(usize, pixels - x));
+        const dst_slice = out[i..][0 .. n_px * 2];
+        if (frame.width == pixels) {
+            fillRgb565Direct(src_row[@as(usize, x) * 3 ..][0 .. n_px * 3], dst_slice, n_px);
+        } else {
+            fillRgb565Scaled(src_row, frame.width, pixels, x, dst_slice, n_px);
+        }
+        i += n_px * 2;
+    }
+    while (i < out.len) : (i += 1) {
+        out[i] = byteAt(frame, .rgb565, row, column + @as(u32, @intCast(i)), width, lines);
+    }
+}
+
+fn fillRgb565Direct(src_slice: []const u8, dst_slice: []u8, n_px: usize) void {
+    var s: usize = 0;
+    var d: usize = 0;
+    for (0..n_px) |_| {
+        const val: u16 = (@as(u16, src_slice[s] >> 3) << 11) |
+            (@as(u16, src_slice[s + 1] >> 2) << 5) |
+            (src_slice[s + 2] >> 3);
+        dst_slice[d] = @truncate(val);
+        dst_slice[d + 1] = @truncate(val >> 8);
+        s += 3;
+        d += 2;
+    }
+}
+
+fn fillRgb565Scaled(src_row: []const u8, frame_width: u32, pixels: u32, x0: u32, dst_slice: []u8, n_px: usize) void {
+    const fw: u64 = frame_width;
+    const pw: u64 = pixels;
+    const num0 = @as(u64, x0) * fw;
+    var sx: usize = @intCast(num0 / pw);
+    var rem: u64 = num0 % pw;
+    const q_step: usize = @intCast(fw / pw);
+    const r_step: u64 = fw % pw;
+    for (0..n_px) |k| {
+        const p = rgb565(rgbAt(src_row, sx));
+        dst_slice[k * 2] = p[0];
+        dst_slice[k * 2 + 1] = p[1];
+        sx += q_step;
+        rem += r_step;
+        if (rem >= pw) {
+            sx += 1;
+            rem -= pw;
+        }
+    }
+}
+
+fn fillYuv422(
+    frame: Frame,
+    src_row: []const u8,
+    row: u32,
+    column: u32,
+    width: u32,
+    lines: u32,
+    pixels: u32,
+    out: []u8,
+) void {
+    var i: usize = 0;
+    while (i < out.len and ((column + @as(u32, @intCast(i))) & 3) != 0) : (i += 1) {
+        out[i] = byteAt(frame, .yuv422, row, column + @as(u32, @intCast(i)), width, lines);
+    }
+    var x: u32 = (column + @as(u32, @intCast(i))) / 2;
+    if (frame.width == pixels) {
+        while (i + 4 <= out.len and x + 1 < pixels) : ({
+            i += 4;
+            x += 2;
+        }) {
+            const pair = yuyv(rgbAt(src_row, x), rgbAt(src_row, x + 1));
+            out[i..][0..4].* = pair;
+        }
+    } else if (x + 1 < pixels) {
+        fillYuv422Scaled(src_row, frame.width, pixels, &i, &x, out);
+    }
+    while (i < out.len) : (i += 1) {
+        out[i] = byteAt(frame, .yuv422, row, column + @as(u32, @intCast(i)), width, lines);
+    }
+}
+
+fn fillYuv422Scaled(src_row: []const u8, frame_width: u32, pixels: u32, i_ptr: *usize, x_ptr: *u32, out: []u8) void {
+    const fw: u64 = frame_width;
+    const pw: u64 = pixels;
+    var i = i_ptr.*;
+    var x = x_ptr.*;
+    const num0 = @as(u64, x) * fw;
+    var sx: usize = @intCast(num0 / pw);
+    var rem: u64 = num0 % pw;
+    const q_step: usize = @intCast(fw / pw);
+    const r_step: u64 = fw % pw;
+    while (i + 4 <= out.len and x + 1 < pixels) : ({
+        i += 4;
+        x += 2;
+    }) {
+        const left = rgbAt(src_row, sx);
+        sx += q_step;
+        rem += r_step;
+        if (rem >= pw) {
+            sx += 1;
+            rem -= pw;
+        }
+        const right = rgbAt(src_row, sx);
+        sx += q_step;
+        rem += r_step;
+        if (rem >= pw) {
+            sx += 1;
+            rem -= pw;
+        }
+        out[i..][0..4].* = yuyv(left, right);
+    }
+    i_ptr.* = i;
+    x_ptr.* = x;
+}
+
 const red = Rgb{ .r = 255, .g = 0, .b = 0 };
 const white = Rgb{ .r = 255, .g = 255, .b = 255 };
 const black = Rgb{ .r = 0, .g = 0, .b = 0 };
@@ -149,4 +304,27 @@ test "byteAt walks a line in the programmed format" {
     try std.testing.expectEqual(@as(u8, 0x1F), byteAt(two_by_two, .rgb565, 1, 2, 4, 2));
     try std.testing.expectEqual(@as(u8, 16), byteAt(two_by_two, .yuv422, 1, 0, 4, 2));
     try std.testing.expectEqual(@as(u8, 0), byteAt(two_by_two, .rgb565, 0, 4, 5, 2));
+}
+
+test "fillRow matches byteAt across 1:1, upscaled, downscaled, unaligned and odd-width spans" {
+    var pixels: [13 * 7 * 3]u8 = undefined;
+    for (&pixels, 0..) |*b, idx| {
+        b.* = @truncate(idx *% 41 +% 17);
+    }
+    const frame = Frame{ .width = 13, .height = 7, .pixels = &pixels };
+    const widths = [_]u32{ 26, 17, 42, 7 };
+    const formats = [_]Format{ .rgb565, .yuv422 };
+    for (formats) |fmt| {
+        for (widths) |w| {
+            for ([_]u32{ 0, 1, 2, 3, 5 }) |col| {
+                var got: [29]u8 = undefined;
+                var ref: [29]u8 = undefined;
+                fillRow(frame, fmt, 3, col, w, 9, &got);
+                for (0..ref.len) |idx| {
+                    ref[idx] = byteAt(frame, fmt, 3, col + @as(u32, @intCast(idx)), w, 9);
+                }
+                try std.testing.expectEqualSlices(u8, &ref, &got);
+            }
+        }
+    }
 }

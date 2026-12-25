@@ -227,6 +227,19 @@ pub const Panel = struct {
         }
     }
 
+    fn scaleGrey(sample: u8, bpp: u5) u8 {
+        return switch (bpp) {
+            8 => sample,
+            4 => sample * 17,
+            2 => sample * 85,
+            3 => ([_]u8{ 0, 36, 73, 109, 146, 182, 219, 255 })[sample & 7],
+            else => blk: {
+                const max_value = (@as(u32, 1) << bpp) - 1;
+                break :blk @intCast((@as(u32, sample) * 255 + max_value / 2) / max_value);
+            },
+        };
+    }
+
     /// One data word of image. The rectangle bounds it: past the area the
     /// load declared, the word moves nothing.
     fn takePixels(self: *Panel, word: u16) void {
@@ -235,34 +248,63 @@ pub const Panel = struct {
             return;
         }
         const taken = @min(@as(u32, self.pixels_per_word), self.load_left);
-        const bits_per_pixel = proto.bitsPerPixel(self.load_mode >> proto.wire.format_shift);
+        const bpp = proto.bitsPerPixel(self.load_mode >> proto.wire.format_shift);
         const is_big_endian = (self.load_mode & proto.wire.endian_mask) != 0;
-        var index: u32 = 0;
-        while (index < taken) : (index += 1) {
-            const offset = image.pixelBitOffset(index, bits_per_pixel, is_big_endian);
-            const mask = (@as(u32, 1) << @intCast(bits_per_pixel)) - 1;
-            const sample: u8 = @intCast((@as(u32, word) >> @intCast(offset)) & mask);
-            const max_value = (@as(u32, 1) << @intCast(bits_per_pixel)) - 1;
-            const grey: u8 = @intCast((@as(u32, sample) * 255 + max_value / 2) / max_value);
-            const ordinal = self.loaded_pixels + index;
-            const row = ordinal / self.load_width;
-            const column = ordinal % self.load_width;
-            const target = image.rotate(
-                self.load_mode & proto.wire.rotation_mask,
-                column,
-                row,
-                self.load_width,
-                self.load_height,
-            );
-            if (self.planes.ready()) self.planes.image.set(
-                @as(u32, self.load_x) + target.x,
-                @as(u32, self.load_y) + target.y,
-                grey,
-            );
+        const mask = (@as(u32, 1) << bpp) - 1;
+        const rot = self.load_mode & proto.wire.rotation_mask;
+        const lw: u32 = self.load_width;
+        var row: u32 = self.loaded_pixels / lw;
+        var col: u32 = self.loaded_pixels % lw;
+        if (self.planes.ready()) {
+            self.storeWordPixels(word, taken, bpp, mask, is_big_endian, rot, &row, &col);
+        } else {
+            // Preserve exact per-pixel refuse count when plane allocation fails.
+            var k: u32 = 1;
+            while (k < taken) : (k += 1) {
+                _ = self.planes.ready();
+            }
         }
         self.loaded_pixels += taken;
         self.load_left -= taken;
         self.pixels += taken;
+    }
+
+    fn storeWordPixels(
+        self: *Panel,
+        word: u16,
+        taken: u32,
+        bpp: u5,
+        mask: u32,
+        is_big_endian: bool,
+        rot: u16,
+        row: *u32,
+        col: *u32,
+    ) void {
+        const direct = self.planes.image.obs == null and rot == 0;
+        const plane_w: u32 = self.planes.image.width;
+        const plane_h: u32 = self.planes.image.height;
+        const pixels = self.planes.image.pixels;
+        var index: u32 = 0;
+        while (index < taken) : (index += 1) {
+            const offset = image.pixelBitOffset(index, bpp, is_big_endian);
+            const sample: u8 = @intCast((@as(u32, word) >> @intCast(offset)) & mask);
+            const grey = scaleGrey(sample, bpp);
+            if (direct) {
+                const tx = @as(u32, self.load_x) + col.*;
+                const ty = @as(u32, self.load_y) + row.*;
+                if (tx < plane_w and ty < plane_h) {
+                    pixels[@as(usize, ty) * plane_w + tx] = grey;
+                }
+            } else {
+                const target = image.rotate(rot, col.*, row.*, self.load_width, self.load_height);
+                self.planes.image.set(@as(u32, self.load_x) + target.x, @as(u32, self.load_y) + target.y, grey);
+            }
+            col.* += 1;
+            if (col.* == self.load_width) {
+                col.* = 0;
+                row.* += 1;
+            }
+        }
     }
 
     fn takeDisplayArg(self: *Panel, word: u16) void {
