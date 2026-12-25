@@ -17,6 +17,7 @@ const darwin = struct {
     const nowait = 0x20;
 
     fn onlyRoot(group: std.posix.pid_t) !bool {
+        if (group <= 0) return error.ProcessGroupInspectionFailed;
         var ids: [1024]std.posix.pid_t = undefined;
         // PROC_PGRP_ONLY returns bytes; a full buffer cannot establish completeness.
         const size = proc_listpids(2, @intCast(group), &ids, @sizeOf(@TypeOf(ids)));
@@ -55,7 +56,9 @@ pub const Process = struct {
         );
         errdefer child.kill(io);
         if (on_windows) {
-            if (!windows.AssignProcessToJobObject(job.?, child.id.?).toBool()) return error.JobAssignmentFailed;
+            const job_handle = job orelse return error.JobAssignmentFailed;
+            const child_id = child.id orelse return error.JobAssignmentFailed;
+            if (!windows.AssignProcessToJobObject(job_handle, child_id).toBool()) return error.JobAssignmentFailed;
             if (std.os.windows.ntdll.NtResumeThread(child.thread_handle, null) != .SUCCESS) return error.ResumeFailed;
         }
         return .{ .child = child, .io = io, .job = job };
@@ -90,6 +93,7 @@ pub const Process = struct {
                 else => error.ProcessWaitFailed,
             };
         } else if (builtin.os.tag == .macos) {
+            if (id <= 0) return error.ChildOwnershipLost;
             var info = std.mem.zeroes(std.c.siginfo_t);
             const rc = darwin.waitid(darwin.pid, @intCast(id), &info, darwin.exited | std.c.W.NOHANG | darwin.nowait);
             return switch (std.c.errno(rc)) {
@@ -108,7 +112,8 @@ pub const Process = struct {
         if (self.tree_stopped or self.child.id == null) return;
         if (self.lost) return error.ChildOwnershipLost;
         if (on_windows) {
-            if (!windows.TerminateJobObject(self.job.?, 1).toBool()) return error.TreeStopFailed;
+            const job_handle = self.job orelse return error.TreeStopFailed;
+            if (!windows.TerminateJobObject(job_handle, 1).toBool()) return error.TreeStopFailed;
         } else {
             try self.killPosixGroup();
         }
@@ -116,7 +121,9 @@ pub const Process = struct {
     }
 
     fn killPosixGroup(self: *Process) !void {
-        std.posix.kill(-self.child.id.?, .KILL) catch |err| switch (err) {
+        const id = self.child.id orelse return;
+        if (id <= 0) return error.ChildOwnershipLost;
+        std.posix.kill(-id, .KILL) catch |err| switch (err) {
             error.ProcessNotFound => {},
             // Darwin filters zombies from group signalling and reports EPERM
             // for an otherwise empty group. Do not hide a live-member denial.
@@ -127,7 +134,9 @@ pub const Process = struct {
 
     fn isDarwinEmptyGroup(self: *Process) !bool {
         if (builtin.os.tag != .macos) return false;
-        return try self.exited() and try darwin.onlyRoot(self.child.id.?);
+        const id = self.child.id orelse return false;
+        if (id <= 0) return false;
+        return try self.exited() and try darwin.onlyRoot(id);
     }
 
     pub fn finish(self: *Process) !std.process.Child.Term {
@@ -197,13 +206,14 @@ test "build self_mod exit is observed without consuming output or losing ownersh
     const deadline = std.Io.Clock.awake.now(std.testing.io).nanoseconds + 5_000_000_000;
     var bytes: [128]u8 = undefined;
     var count: usize = 0;
+    const stdout = proc.child.stdout orelse return error.TestUnexpectedResult;
     while (std.Io.Clock.awake.now(std.testing.io).nanoseconds < deadline) {
-        if (try pipe.read(std.testing.io, proc.child.stdout.?, bytes[count..])) |n| count += n;
+        if (try pipe.read(std.testing.io, stdout, bytes[count..])) |n| count += n;
         if (try proc.exited()) break;
         try std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake);
     }
     try std.testing.expect(try proc.exited());
-    if (try pipe.read(std.testing.io, proc.child.stdout.?, bytes[count..])) |n| count += n;
+    if (try pipe.read(std.testing.io, stdout, bytes[count..])) |n| count += n;
     try std.testing.expect(std.mem.indexOf(u8, bytes[0..count], "build-output") != null);
     try std.testing.expect(proc.child.id != null);
     try std.testing.expect((try proc.finish()).success());
@@ -231,11 +241,14 @@ test "build self_mod refuses ownership loss before signalling a potentially reus
     if (builtin.os.tag != .macos and builtin.os.tag != .linux) return error.SkipZigTest;
     var proc = try Process.spawn(std.testing.io, &.{ "/bin/sh", "-c", "exit 0" }, .cwd());
     defer proc.close() catch @panic("lost build cleanup failed");
-    const id = proc.child.id.?;
+    const id = proc.child.id orelse return error.TestUnexpectedResult;
     var status: c_int = 0;
     try std.testing.expectEqual(id, std.c.waitpid(id, &status, 0));
     try std.testing.expectError(error.ChildOwnershipLost, proc.exited());
     try std.testing.expectError(error.ChildOwnershipLost, proc.stopTree());
     try std.testing.expectError(error.ChildOwnershipLost, proc.close());
     try std.testing.expect(proc.child.id == null);
+    try std.testing.expect(try proc.exited());
+    try proc.stopTree();
+    try proc.close();
 }

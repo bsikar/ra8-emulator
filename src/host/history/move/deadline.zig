@@ -12,14 +12,17 @@ pub const Deadline = struct {
     end: std.Io.Timestamp,
 
     pub fn after(io: std.Io, ms: u64) Deadline {
-        return .{ .end = std.Io.Timestamp.now(io, .awake).addDuration(.fromMilliseconds(@intCast(ms))) };
+        const max_ms: u64 = @intCast(@divTrunc(std.math.maxInt(i64), std.time.ns_per_ms));
+        const clamped: i64 = @intCast(@min(ms, max_ms));
+        return .{ .end = std.Io.Timestamp.now(io, .awake).addDuration(.fromMilliseconds(clamped)) };
     }
 
     /// Milliseconds left, rounded up; null once the bound has passed.
     pub fn left(self: Deadline, io: std.Io) ?i32 {
         const ns = std.Io.Timestamp.now(io, .awake).durationTo(self.end).nanoseconds;
         if (ns <= 0) return null;
-        return @intCast(@min(@divTrunc(ns + std.time.ns_per_ms - 1, std.time.ns_per_ms), std.math.maxInt(i32)));
+        const ceiled = std.math.add(i96, ns, std.time.ns_per_ms - 1) catch return std.math.maxInt(i32);
+        return @intCast(@min(@divTrunc(ceiled, std.time.ns_per_ms), std.math.maxInt(i32)));
     }
 
     /// Fail once the bound has passed: a publication step may begin only
@@ -113,7 +116,7 @@ test "a passed bound has no time left and a fresh one rounds up" {
         @as(?i32, null),
         (Deadline{ .end = std.Io.Timestamp.now(std.testing.io, .awake) }).left(std.testing.io),
     );
-    const left = Deadline.after(std.testing.io, 1000).left(std.testing.io).?;
+    const left = Deadline.after(std.testing.io, 1000).left(std.testing.io) orelse return error.TestUnexpectedResult;
     try std.testing.expect(left > 0 and left <= 1000);
 }
 
@@ -173,9 +176,11 @@ test "a bounded read still reports a closed writer and a whole frame at once" {
 test "a phase never ends after its admission and a later phase does not reset it" {
     const admission: Admission = .begin(std.testing.io, 200);
     const long = admission.phase(std.testing.io, 60_000);
-    try std.testing.expect(long.left(std.testing.io).? <= 200);
+    const long_left = long.left(std.testing.io) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(long_left <= 200);
     const short = admission.phase(std.testing.io, 50);
-    try std.testing.expect(short.left(std.testing.io).? <= 50);
+    const short_left = short.left(std.testing.io) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(short_left <= 50);
     try std.testing.expect(admission.open(std.testing.io));
     std.Io.sleep(std.testing.io, .fromMilliseconds(250), .awake) catch |err| {
         std.log.debug("deadline test sleep: {s}", .{@errorName(err)});
@@ -210,8 +215,10 @@ test "an exhausted admission bounds a read that its own phase would still allow"
 test "the earlier of two bounds wins either way round" {
     const near = Deadline.after(std.testing.io, 100);
     const far = Deadline.after(std.testing.io, 10_000);
-    try std.testing.expect(near.min(far).left(std.testing.io).? <= 100);
-    try std.testing.expect(far.min(near).left(std.testing.io).? <= 100);
+    const nf = near.min(far).left(std.testing.io) orelse return error.TestUnexpectedResult;
+    const fn_left = far.min(near).left(std.testing.io) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(nf <= 100);
+    try std.testing.expect(fn_left <= 100);
 }
 
 test "a retained handle reports its own child's exit and times out while it runs" {
@@ -225,7 +232,8 @@ test "a retained handle reports its own child's exit and times out while it runs
             .stderr = .ignore,
         },
     );
-    const opened = test_linux.pidfd_open(child.id.?, 0);
+    const child_id = child.id orelse return error.TestUnexpectedResult;
+    const opened = test_linux.pidfd_open(child_id, 0);
     try std.testing.expectEqual(test_linux.E.SUCCESS, test_linux.errno(opened));
     const handle: test_linux.fd_t = @intCast(opened);
     defer _ = test_linux.close(handle);
@@ -233,8 +241,21 @@ test "a retained handle reports its own child's exit and times out while it runs
         error.DeadlineExceeded,
         Deadline.after(std.testing.io, 100).ended(std.testing.io, handle),
     );
-    child.stdin.?.close(std.testing.io);
+    const stdin = child.stdin orelse return error.TestUnexpectedResult;
+    stdin.close(std.testing.io);
     child.stdin = null;
     try Deadline.after(std.testing.io, 5000).ended(std.testing.io, handle);
     try std.testing.expect((try child.wait(std.testing.io)).success());
+}
+
+test "huge deadline duration saturates cleanly without integer overflow" {
+    const huge = Deadline.after(std.testing.io, std.math.maxInt(u64));
+    const remaining = huge.left(std.testing.io) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(std.math.maxInt(i32), remaining);
+    try huge.live(std.testing.io);
+    const expired: Deadline = .{ .end = std.Io.Timestamp.now(std.testing.io, .awake) };
+    try std.testing.expectError(error.DeadlineExceeded, expired.live(std.testing.io));
+    const max_end: Deadline = .{ .end = .{ .nanoseconds = std.math.maxInt(i96) } };
+    const max_left = max_end.left(std.testing.io) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(std.math.maxInt(i32), max_left);
 }
