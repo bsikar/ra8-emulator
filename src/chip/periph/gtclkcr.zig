@@ -51,21 +51,19 @@ pub const Unit = struct {
         return self.modules.stopped(bank_base);
     }
 
-    pub fn read(self: *Unit, address: u32, width: u3) u32 {
-        _ = address;
-        _ = width;
+    pub fn read(self: *const Unit, address: u32, width: u3) u32 {
+        if (width == 0 or address < win_base or address - win_base >= win_span) return 0;
         return self.value;
     }
 
     pub fn write(self: *Unit, address: u32, width: u3, value: u32) void {
-        _ = address;
-        _ = width;
+        if (width == 0 or address < win_base or address - win_base >= win_span) return;
         if (!self.stopped()) {
-            self.prohibited_running +%= 1;
+            self.prohibited_running +|= 1;
             return;
         }
         self.value = value;
-        self.stores +%= 1;
+        self.stores +|= 1;
     }
 
     pub fn block(self: *Unit) periph.Block {
@@ -76,12 +74,13 @@ pub const Unit = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Unit = @ptrCast(@alignCast(context));
+    const self: *const Unit = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -180,4 +179,46 @@ test "the register reads back what landed" {
     fix.init();
     fix.store(gtclkcr.bit.bpen);
     try std.testing.expectEqual(@as(u32, 1), fix.unit.read(gtclkcr.win_base, 4));
+}
+
+test "gtclkcr guards width zero and out-of-window addresses without mutating state or quiet" {
+    var fix: Fixture = undefined;
+    fix.init();
+
+    fix.unit.write(gtclkcr.win_base, 0, gtclkcr.bit.bpen);
+    fix.unit.write(gtclkcr.win_base - 4, 4, gtclkcr.bit.bpen);
+    fix.unit.write(gtclkcr.win_base + gtclkcr.win_span, 4, gtclkcr.bit.bpen);
+    try std.testing.expect(fix.unit.quiet());
+    try std.testing.expect(!fix.unit.programmed());
+
+    fix.store(gtclkcr.bit.bpen);
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(gtclkcr.win_base, 0));
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(gtclkcr.win_base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0), fix.unit.read(gtclkcr.win_base + gtclkcr.win_span, 4));
+}
+
+test "gtclkcr block exposes read, peek, and write thunks" {
+    var fix: Fixture = undefined;
+    fix.init();
+    const blk = fix.unit.block();
+    const peek = blk.peekFn orelse return error.MissingPeek;
+
+    blk.writeFn(blk.context, gtclkcr.win_base, 4, gtclkcr.bit.bpen);
+    try std.testing.expectEqual(@as(u32, gtclkcr.bit.bpen), peek(blk.context, gtclkcr.win_base, 4));
+    try std.testing.expectEqual(@as(u32, gtclkcr.bit.bpen), blk.readFn(blk.context, gtclkcr.win_base, 4));
+}
+
+test "gtclkcr saturates stores and prohibited_running counters near maxInt" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.unit.stores = std.math.maxInt(u32);
+    fix.store(gtclkcr.bit.bpen);
+    try std.testing.expectEqual(std.math.maxInt(u32), fix.unit.stores);
+    try std.testing.expect(!fix.unit.quiet());
+
+    fix.release();
+    fix.unit.prohibited_running = std.math.maxInt(u32);
+    fix.store(0);
+    try std.testing.expectEqual(std.math.maxInt(u32), fix.unit.prohibited_running);
+    try std.testing.expect(!fix.unit.quiet());
 }

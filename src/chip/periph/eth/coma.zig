@@ -52,18 +52,18 @@ pub const Coma = struct {
         return self.clockEnabled() and (self.words[2] & (@as(u32, 1) << agent) != 0);
     }
 
-    pub fn read(self: *Coma, address: u32, width: u3) u32 {
-        const offset = address -% self.base;
-        if (offset >= off.span) return 0;
+    pub fn read(self: *const Coma, address: u32, width: u3) u32 {
+        if (width == 0 or address < self.base or address - self.base >= off.span) return 0;
+        const offset = address - self.base;
         const word_off = lanes.word(offset);
         const whole: u32 = if (word_off == off.rcdc) 0 else self.words[word_off / 4];
         return lanes.part(whole, offset & 0x3, width);
     }
 
     pub fn write(self: *Coma, address: u32, width: u3, value: u32) void {
-        const offset = address -% self.base;
-        if (offset >= off.span) return;
-        self.writes +%= 1;
+        if (width == 0 or address < self.base or address - self.base >= off.span) return;
+        const offset = address - self.base;
+        self.writes +|= 1;
         const word_off = lanes.word(offset);
         const lane = offset & 0x3;
         if (word_off == off.rcdc) {
@@ -76,7 +76,7 @@ pub const Coma = struct {
         }
         const slot = &self.words[word_off / 4];
         const next = lanes.merge(slot.*, lane, width, value);
-        if (word_off == off.rrc and slot.* & bit.rr == 0 and next & bit.rr != 0) self.resets += 1;
+        if (word_off == off.rrc and slot.* & bit.rr == 0 and next & bit.rr != 0) self.resets +|= 1;
         slot.* = next;
     }
 
@@ -88,12 +88,13 @@ pub const Coma = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Coma = @ptrCast(@alignCast(context));
+    const self: *const Coma = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -185,4 +186,45 @@ test "RCEC sets bits monotonically and RCDC clears them" {
     unit.write(rcdc_addr, 4, test_coma.bit.rce);
     try std.testing.expect(!unit.clockEnabled());
     try std.testing.expect(!unit.agentClockEnabled(0));
+}
+
+test "eth coma guards width zero and out-of-window addresses without resets, clock edits, or quiet flip" {
+    var unit: test_coma.Coma = .{};
+    unit.write(reg(&unit, test_coma.off.rrc), 0, test_coma.bit.rr);
+    unit.write(reg(&unit, test_coma.off.rcec), 0, test_coma.bit.rce | 0x07);
+    unit.write(unit.base - 4, 4, 0xFFFF_FFFF);
+    unit.write(unit.base + test_coma.off.span, 4, 0xFFFF_FFFF);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.resets);
+    try std.testing.expect(!unit.clockEnabled());
+
+    unit.write(reg(&unit, test_coma.off.ric), 4, 0x1234_5678);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg(&unit, test_coma.off.ric), 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(unit.base - 4, 4));
+}
+
+test "eth coma block exposes peekFn and handles narrow byte writes on RCEC and RCDC" {
+    var unit: test_coma.Coma = .{};
+    const blk = unit.block();
+    const peek = blk.peekFn orelse return error.MissingPeek;
+
+    blk.writeFn(blk.context, reg(&unit, test_coma.off.rcec) + 2, 1, 0x01); // RCE (bit 16)
+    blk.writeFn(blk.context, reg(&unit, test_coma.off.rcec), 1, 0x05); // ACE0 | ACE2
+    try std.testing.expectEqual(@as(u32, 0x0001_0005), peek(blk.context, reg(&unit, test_coma.off.rcec), 4));
+    try std.testing.expect(unit.agentClockEnabled(0));
+    try std.testing.expect(unit.agentClockEnabled(2));
+
+    blk.writeFn(blk.context, reg(&unit, test_coma.off.rcdc), 1, 0x01);
+    try std.testing.expectEqual(@as(u32, 0x0001_0004), peek(blk.context, reg(&unit, test_coma.off.rcec), 4));
+}
+
+test "eth coma saturates resets and writes counters near maxInt without overflow panic" {
+    var unit: test_coma.Coma = .{
+        .resets = std.math.maxInt(u32),
+        .writes = std.math.maxInt(u32),
+    };
+    unit.write(reg(&unit, test_coma.off.rrc), 4, test_coma.bit.rr);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.resets);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.writes);
+    try std.testing.expect(!unit.quiet());
 }

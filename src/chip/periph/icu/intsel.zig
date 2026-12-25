@@ -61,6 +61,7 @@ pub const Intsel = struct {
     }
 
     pub fn read(self: *const Intsel, address: u32, width: u3) u32 {
+        if (width == 0) return 0;
         const index = wordAt(address) orelse return 0;
         return lanes.part(self.bank[index], lanes.lane(address - base), width);
     }
@@ -68,6 +69,7 @@ pub const Intsel = struct {
     /// A narrow store is merged into its word first, then the fixed bits
     /// are taken back down.
     pub fn write(self: *Intsel, address: u32, width: u3, value: u32) void {
+        if (width == 0) return;
         const index = wordAt(address) orelse return;
         const merged = lanes.merge(self.bank[index], lanes.lane(address - base), width, value);
         self.bank[index] = merged & writable(index);
@@ -81,6 +83,7 @@ pub const Intsel = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
@@ -102,7 +105,7 @@ fn wordAt(address: u32) ?usize {
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Intsel = @ptrCast(@alignCast(context));
+    const self: *const Intsel = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -183,4 +186,41 @@ test "the block names the bank's window" {
     const window = bank.block();
     try std.testing.expectEqual(intsel.base, window.base);
     try std.testing.expectEqual(intsel.win_span, window.size);
+}
+
+test "icu intsel guards width zero and out-of-window addresses without rerouting events" {
+    var unit: Intsel = .{};
+    unit.write(wordAddress(0), 0, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0), unit.bank[0]);
+    try std.testing.expectEqual(Core.cpu0, unit.coreFor(1));
+
+    unit.write(wordAddress(0), 4, 0x0000_0006);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(wordAddress(0), 0));
+    unit.write(wordAddress(0), 0, 0);
+    try std.testing.expectEqual(@as(u32, 0x0000_0006), unit.read(wordAddress(0), 4));
+
+    try std.testing.expectEqual(@as(u32, 0), unit.read(base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(base + win_span, 4));
+    unit.write(base - 4, 4, 0xFFFF_FFFF);
+    unit.write(base + win_span, 4, 0xFFFF_FFFF);
+}
+
+test "icu intsel block exposes peekFn and preserves fixed zero bits on narrow byte stores" {
+    var unit: Intsel = .{};
+    const blk = unit.block();
+    const peek = blk.peekFn orelse return error.MissingPeek;
+
+    blk.writeFn(blk.context, wordAddress(0), 1, 0xFF);
+    // Bit 0 (event 0) is fixed at 0 -> 0xFE.
+    try std.testing.expectEqual(@as(u32, 0xFE), peek(blk.context, wordAddress(0), 4));
+    try std.testing.expectEqual(Core.cpu0, unit.coreFor(0));
+    try std.testing.expectEqual(Core.cpu1, unit.coreFor(1));
+}
+
+test "icu intsel handles out-of-range event and word index queries safely" {
+    const unit: Intsel = .{};
+    try std.testing.expectEqual(Core.cpu0, unit.coreFor(events));
+    try std.testing.expectEqual(Core.cpu0, unit.coreFor(std.math.maxInt(u16)));
+    try std.testing.expectEqual(@as(u32, 0), writable(words));
+    try std.testing.expectEqual(@as(u32, 0), writable(words + 10));
 }
