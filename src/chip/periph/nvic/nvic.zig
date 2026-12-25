@@ -660,6 +660,7 @@ test "an unprivileged thread on the Process stack has its frame left in PSP" {
 
 test {
     _ = banked;
+    _ = clear;
     _ = debug_monitor;
     _ = itns;
 }

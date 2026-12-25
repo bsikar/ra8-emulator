@@ -673,4 +673,5 @@ test "an n-series channel is gated the same way once PVDLR is released" {
 test {
     _ = field_lock;
     _ = interlock;
+    _ = regs;
 }

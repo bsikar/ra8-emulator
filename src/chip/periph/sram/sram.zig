@@ -629,4 +629,5 @@ test "the error side of the block answers with the controller locked" {
 
 test {
     _ = prot;
+    _ = syndrome;
 }

@@ -138,3 +138,33 @@ pub fn decode(address: u32) ?Slot {
     }
     return null;
 }
+
+test "lvd regs detectVoltage decodes table boundaries and masks enable bit" {
+    try std.testing.expectEqual(@as(?u16, null), detectVoltage(0x00));
+    try std.testing.expectEqual(@as(?u16, null), detectVoltage(0x02));
+    try std.testing.expectEqual(@as(?u16, 3860), detectVoltage(0x03));
+    try std.testing.expectEqual(@as(?u16, 2330), detectVoltage(compare.reset));
+    try std.testing.expectEqual(@as(?u16, 2330), detectVoltage(compare.reset | compare.enable));
+    try std.testing.expectEqual(@as(?u16, 1710), detectVoltage(0x0F));
+    try std.testing.expectEqual(@as(?u16, null), detectVoltage(0x10));
+    try std.testing.expectEqual(@as(?u16, null), detectVoltage(0xFF));
+}
+
+test "lvd regs at and decode round-trip all mapped channels and reject gaps" {
+    for ([_]u2{ 0, 1 }) |idx| {
+        try std.testing.expectEqual(@as(?Slot, .{ .index = idx, .kind = .cr1 }), decode(at(idx, .cr1)));
+        try std.testing.expectEqual(@as(?Slot, .{ .index = idx, .kind = .sr }), decode(at(idx, .sr)));
+    }
+    for ([_]u2{ 0, 1, 2, 3 }) |idx| {
+        try std.testing.expectEqual(@as(?Slot, .{ .index = idx, .kind = .cmpcr }), decode(at(idx, .cmpcr)));
+        try std.testing.expectEqual(@as(?Slot, .{ .index = idx, .kind = .cr0 }), decode(at(idx, .cr0)));
+        try std.testing.expectEqual(@as(?Slot, .{ .index = idx, .kind = .fcr }), decode(at(idx, .fcr)));
+    }
+    try std.testing.expectEqual(@as(?Slot, .{ .index = 0, .kind = .pvdlr }), decode(pvdlr_at));
+    try std.testing.expectEqual(@as(?Slot, null), decode(status_base + status_span));
+    try std.testing.expectEqual(@as(?Slot, null), decode(control_base + 0x08));
+    try std.testing.expectEqual(@as(?Slot, null), decode(filter_base + 0x08));
+    try std.testing.expectEqual(@as(?Slot, null), decode(0x4000_0000));
+}
+
+const std = @import("std");
