@@ -151,6 +151,9 @@ fn coresAllowed(asked: Asked) bool {
 /// Whether the options make sense together.
 fn consistent(asked: Asked) bool {
     if (asked.auth_token != null and asked.auth_token_file != null) return false;
+    if (asked.security.auth_policy != null and (asked.auth_token != null or asked.auth_token_file != null)) {
+        return false;
+    }
     if (!asked.custodian.consistent()) return false;
     if (asked.history_budget != null and asked.history == null) return false;
     if (asked.kept and asked.history == null) return false;
@@ -174,19 +177,14 @@ fn parseAndResolveAuth(
         std.debug.print("{s}", .{usage});
         return null;
     };
-    auth_out.* = auth_resolve.resolve(allocator, io, env, asked.auth_token, asked.auth_token_file) catch |err| {
-        std.debug.print("serve: cannot load bearer token: {s}\n", .{@errorName(err)});
-        return null;
-    };
-    if (auth_out.used_argv_token) {
-        std.debug.print("serve: warn: --token leaks in argv; use --auth-token-file or RA8_AUTH_TOKEN\n", .{});
-    }
+    const needs_auth = if (requireAuthToken(asked.where, null)) |_| false else |_| true;
+    auth_out.* = auth_resolve.resolveForServe(allocator, io, env, .{
+        .argv_token = asked.auth_token,
+        .token_file = asked.auth_token_file,
+        .policy_file = asked.security.auth_policy,
+        .needs_auth = needs_auth,
+    }) orelse return null;
     asked.auth_token = auth_out.token;
-    requireAuthToken(asked.where, asked.auth_token) catch {
-        std.debug.print("serve: non-loopback --listen needs --auth-token-file or RA8_AUTH_TOKEN\n", .{});
-        auth_out.deinit();
-        return null;
-    };
     return asked;
 }
 
@@ -232,6 +230,10 @@ pub fn run(
     defer workbench.unbind(if (service) |owner| &owner.active.?.context else &setup.context);
     if (!attachRuntime(&setup, asked, bridges.allocator(), io)) return 1;
     setup.context.read_only = asked.read_only;
+    const sec = asked.security;
+    var file_audit = auth_resolve.FileAudit.openOrLog(io, sec.audit_log, sec.audit_strict) orelse return 1;
+    defer file_audit.close();
+    file_audit.attach(&setup.context);
     var imported: bindings.Bindings = .{
         .workbench = &workbench,
         .folded = asked.folded,
@@ -726,4 +728,41 @@ test "--usbip takes a port, once" {
         "ra8_emulator", "serve", "--usbip", "1", "--usbip", "2", "--stdio", "a.elf",
     }) == null);
     try std.testing.expect(parse(&.{ "ra8_emulator", "serve", "--usbip", "x", "--stdio", "a.elf" }) == null);
+}
+
+test "non-loopback --listen accepts --auth-policy and rejects combining with --token" {
+    if (builtin.os.tag == .windows) return;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const policy_json =
+        "{\"tokens\":[{\"id\":\"t1\"," ++
+        "\"token_sha256\":\"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"," ++
+        "\"principal\":\"ai\",\"kind\":\"mcp_analyst\"}]}";
+    {
+        var f = try tmp.dir.createFile(io, "policy.json", .{ .permissions = .fromMode(0o600) });
+        defer f.close(io);
+        try f.writeStreamingAll(io, policy_json);
+    }
+    const policy_path = try tmp.dir.realPathFileAlloc(io, "policy.json", std.testing.allocator);
+    defer std.testing.allocator.free(policy_path);
+
+    try std.testing.expect(parse(&.{
+        "ra8", "serve", "--listen", "tcp:0.0.0.0:7000", "--auth-policy", policy_path, "--token", "dup",
+    }) == null);
+
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    var resolved: auth_resolve.ResolvedAuth = .{};
+    defer resolved.deinit();
+    const asked = parseAndResolveAuth(
+        std.testing.allocator,
+        io,
+        &env,
+        &.{ "ra8", "serve", "--listen", "tcp:0.0.0.0:7000", "--auth-policy", policy_path },
+        &resolved,
+    ).?;
+    try std.testing.expect(resolved.policy != null);
+    try std.testing.expectEqual(@as(usize, 1), resolved.policy.?.count);
+    try std.testing.expectEqualStrings(policy_path, asked.security.auth_policy.?);
 }

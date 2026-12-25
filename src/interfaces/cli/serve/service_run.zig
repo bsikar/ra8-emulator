@@ -2,6 +2,7 @@
 const std = @import("std");
 
 const artifact_service = @import("ra8_rpc").artifacts.service;
+const auth_resolve = @import("auth_resolve.zig");
 const host = @import("ra8_host");
 const listen = @import("listen.zig");
 const loop = @import("loop.zig");
@@ -82,6 +83,9 @@ pub fn run(
     if (custodian_bridge) |*bridge| slot.context.custodian = bridge;
     if (asked.elf) |path| try loadInitialElf(allocator, io, &slot, path);
     slot.context.read_only = asked.read_only;
+    var file_audit = try auth_resolve.FileAudit.open(io, asked.security.audit_log, asked.security.audit_strict);
+    defer file_audit.close();
+    file_audit.attach(&slot.context);
     try serveEndpoint(allocator, io, asked, &slot);
     if (slot.active) |source| try source.flushHistory();
     return 0;
