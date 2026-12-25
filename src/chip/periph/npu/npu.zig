@@ -864,3 +864,7 @@ test "a short 4-byte Vela STOP at the very end of the arena runs without bus fau
     try std.testing.expectEqual(@as(u32, 0), bench.unit.unreachable_memory);
     try std.testing.expect(test_peek(&bench.unit, npu.off.status) & npu.field.status_cmd_end != 0);
 }
+
+test {
+    _ = peek;
+}

@@ -75,3 +75,32 @@ fn frameBase(image: elf.Image, pc: u32, expr: []const u8) ?operands.Memory {
     }
     return null;
 }
+
+test "annotation_locals frameBase decodes reg and breg expressions and rejects trailing bytes" {
+    const empty_img: elf.Image = .{ .bytes = &.{} };
+    const r7 = frameBase(empty_img, 0, &.{std.dwarf.OP.reg0 + 7}).?;
+    try std.testing.expectEqual(@as(u8, 7), r7.reg);
+    try std.testing.expectEqual(@as(i64, 0), r7.offset);
+    const breg = frameBase(empty_img, 0, &.{ std.dwarf.OP.breg0 + 13, 0x78 }).?;
+    try std.testing.expectEqual(@as(u8, 13), breg.reg);
+    try std.testing.expectEqual(@as(i64, -8), breg.offset);
+    try std.testing.expectEqual(@as(?operands.Memory, null), frameBase(empty_img, 0, &.{}));
+    try std.testing.expectEqual(@as(?operands.Memory, null), frameBase(empty_img, 0, &.{ std.dwarf.OP.reg0, 0x00 }));
+    try std.testing.expectEqual(@as(?operands.Memory, null), frameBase(empty_img, 0, &.{std.dwarf.OP.nop}));
+}
+
+test "annotation_locals matchesLocal checks register and register_offset operands" {
+    const empty_img: elf.Image = .{ .bytes = &.{} };
+    const reg_var: dwarf.vars.Variable = .{ .name = "idx", .scope = .local, .type_info = .{}, .die_offset = 1, .location = .{ .in_register = 3 } };
+    try std.testing.expect(touches(empty_img, 0, reg_var, "add r3, #1"));
+    try std.testing.expect(!touches(empty_img, 0, reg_var, "add r2, #1"));
+    const off_var: dwarf.vars.Variable = .{
+        .name = "slot",
+        .scope = .local,
+        .type_info = .{},
+        .die_offset = 2,
+        .location = .{ .register_offset = .{ .reg = 13, .offset = 8 } },
+    };
+    try std.testing.expect(touches(empty_img, 0, off_var, "ldr r0, [sp, #8]"));
+    try std.testing.expect(!touches(empty_img, 0, off_var, "ldr r0, [sp, #12]"));
+}

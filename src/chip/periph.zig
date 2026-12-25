@@ -106,6 +106,7 @@ pub const wdt = @import("periph/wdt/wdt.zig");
 pub const xspi = @import("periph/xspi/xspi.zig");
 
 test {
+    _ = bytelanes;
     _ = acmphs;
     _ = adc;
     _ = afsr;
