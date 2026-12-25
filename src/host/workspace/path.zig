@@ -16,10 +16,23 @@ pub fn normalize(path: []const u8, out: []u8) ![]const u8 {
     return out[0..used];
 }
 
+fn isReservedDevice(part: []const u8) bool {
+    const stem = part[0 .. std.mem.indexOfScalar(u8, part, '.') orelse part.len];
+    for ([_][]const u8{ "con", "prn", "aux", "nul" }) |word| {
+        if (std.ascii.eqlIgnoreCase(stem, word)) return true;
+    }
+    if (stem.len != 4 or stem[3] < '1' or stem[3] > '9') return false;
+    return std.ascii.eqlIgnoreCase(stem[0..3], "com") or std.ascii.eqlIgnoreCase(stem[0..3], "lpt");
+}
+
 fn appendPart(out: []u8, used: *usize, part: []const u8) !void {
     if (std.mem.eql(u8, part, "..")) return error.InvalidPath;
     // Windows strips these suffixes; refuse aliases on every platform.
     if (part[part.len - 1] == '.' or part[part.len - 1] == ' ') return error.InvalidPath;
+    for (part) |byte| {
+        if (byte < 0x20 or std.mem.indexOfScalar(u8, "<>\"|?*", byte) != null) return error.InvalidPath;
+    }
+    if (isReservedDevice(part)) return error.InvalidPath;
     const needed = part.len + @intFromBool(used.* != 0);
     if (needed > out.len - used.*) return error.NameTooLong;
     if (used.* != 0) {
@@ -79,6 +92,8 @@ pub fn isSameOrAncestor(ancestor: []const u8, candidate: []const u8) bool {
 }
 
 fn openChildDir(dir: std.Io.Dir, io: std.Io, name: []const u8) !std.Io.Dir {
+    if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return error.InvalidPath;
+    if (std.mem.indexOfAny(u8, name, "/\\:\x00") != null) return error.InvalidPath;
     const child = try dir.openDir(io, name, .{ .iterate = true, .follow_symlinks = false });
     const info = child.stat(io) catch |err| {
         child.close(io);
@@ -123,9 +138,18 @@ test "workspace paths normalize native separators and refuse escapes and aliases
         "a\x00b",
         "name.",
         "name ",
+        "CON",
+        "src/nul.zig",
+        "COM1",
+        "lpt9.txt",
+        "bad\nname",
+        "bad|name",
     }) |name| {
         try std.testing.expectError(error.InvalidPath, self_mod.normalize(name, &buffer));
     }
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.testing.expectError(error.InvalidPath, self_mod.parent(tmp.dir, std.testing.io, "../escape"));
     var small: [2]u8 = undefined;
     try std.testing.expectError(error.NameTooLong, self_mod.normalize("src", &small));
 }

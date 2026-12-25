@@ -40,7 +40,8 @@ pub const Transfer = struct {
 
     fn give(self: *Transfer, device: *usbfs.Device, n: u4, size: u32, data: []const u8) ?Reply {
         if (device.endpoints.out[n - 1].ready) return null;
-        const end = @min(data.len, self.moved + size);
+        if (self.moved >= data.len) return .{ .status = 0, .actual = self.moved };
+        const end = @min(data.len, self.moved +| size);
         if (!device.endpoints.hostOut(&device.pipes, n, data[self.moved..end])) return null;
         self.moved = @intCast(end);
         return if (self.moved == data.len) .{ .status = 0, .actual = self.moved } else null;
@@ -48,10 +49,10 @@ pub const Transfer = struct {
 
     fn take(self: *Transfer, device: *usbfs.Device, n: u4, size: u32, buf: []u8) ?Reply {
         const want: u32 = @intCast(@min(buf.len, self.submit.length));
-        if (want == 0) return .{ .status = 0, .actual = 0 };
-        const end = @min(want, self.moved + size);
+        if (want == 0 or self.moved >= want) return .{ .status = 0, .actual = self.moved };
+        const end = @min(want, self.moved +| size);
         const got = device.endpoints.hostTake(n, buf[self.moved..end]) orelse return null;
-        self.moved += got;
+        self.moved +|= got;
         if (got < size or self.moved >= want) return .{ .status = 0, .actual = self.moved };
         return null;
     }

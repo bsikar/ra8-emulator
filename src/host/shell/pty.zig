@@ -143,8 +143,11 @@ pub const Pty = struct {
     /// a shell that ignores SIGTERM.
     pub fn close(self: *Pty) void {
         if (!supported) return;
-        _ = std.c.close(self.host_fd);
-        if (self.exited) return;
+        if (self.host_fd >= 0) {
+            _ = std.c.close(self.host_fd);
+            self.host_fd = -1;
+        }
+        if (self.exited or self.child_pid <= 0) return;
         _ = c_sys.kill(-self.child_pid, sighup);
         _ = c_sys.kill(-self.child_pid, sigterm);
         var waited_ms: u32 = 0;
@@ -173,15 +176,18 @@ pub const Pty = struct {
 
 fn openPtmx() !std.posix.fd_t {
     const z = try std.posix.toPosixPath("/dev/ptmx");
-    const rc = std.posix.system.open(
-        &z,
-        .{ .ACCMODE = .RDWR, .NOCTTY = true, .NONBLOCK = true, .CLOEXEC = true },
-        @as(c_uint, 0),
-    );
-    return switch (std.posix.errno(rc)) {
-        .SUCCESS => @intCast(rc),
-        else => error.PtmxOpenFailed,
-    };
+    while (true) {
+        const rc = std.posix.system.open(
+            &z,
+            .{ .ACCMODE = .RDWR, .NOCTTY = true, .NONBLOCK = true, .CLOEXEC = true },
+            @as(c_uint, 0),
+        );
+        switch (std.posix.errno(rc)) {
+            .SUCCESS => return @intCast(rc),
+            .INTR => continue,
+            else => return error.PtmxOpenFailed,
+        }
+    }
 }
 
 fn runChild(host_fd: std.posix.fd_t, peer_z: [*:0]const u8, winsz: Winsize, opts: SpawnOpts) noreturn {
@@ -196,11 +202,20 @@ fn runChild(host_fd: std.posix.fd_t, peer_z: [*:0]const u8, winsz: Winsize, opts
     _ = c_sys.dup2(peer_fd, 2);
     if (peer_fd > 2) _ = std.c.close(peer_fd);
     _ = std.c.close(host_fd);
-    if (opts.cwd_z) |dir_z| _ = c_sys.chdir(dir_z);
+    if (opts.cwd_z) |dir_z| {
+        if (c_sys.chdir(dir_z) != 0) c_sys._exit(126);
+    }
     _ = c_sys.setenv("TERM", "xterm-256color", 1);
     const args = [_:null]?[*:0]const u8{ opts.shell_z, "-i", null };
     _ = c_sys.execv(opts.shell_z, &args);
     const fallback = [_:null]?[*:0]const u8{ "/bin/sh", "-i", null };
     _ = c_sys.execv("/bin/sh", &fallback);
     c_sys._exit(127);
+}
+
+test "Pty.close is idempotent and guards non-positive child pids" {
+    var pty: Pty = .{ .host_fd = -1, .child_pid = 0, .exited = false };
+    pty.close();
+    pty.close();
+    try std.testing.expectEqual(@as(std.posix.fd_t, -1), pty.host_fd);
 }
