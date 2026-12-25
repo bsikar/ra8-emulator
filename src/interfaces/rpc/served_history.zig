@@ -43,6 +43,8 @@ pub fn flush(self: *served_setup.Served) !void {
 /// Binds the recording session's lines: router, graph sink, image root,
 /// identities, new-history hook, bounded async queue, C6 hold, and console stdin.
 pub fn attach(self: *served_setup.Served, allocator: std.mem.Allocator, board_profile: ?[]const u8) !void {
+    self.context.ext.attach(allocator, self.io, &self.owner);
+    errdefer self.context.ext.detach(allocator);
     if (self.history == null and self.ram_history == null) return;
     if (self.history) |b| if (b.reopened and b.root == null) return error.NoRoot;
     const session = self.owner.session();
@@ -238,6 +240,7 @@ fn attachMarkers(
 }
 
 pub fn deinitNav(self: *served_setup.Served) void {
+    self.context.ext.detach(self.gpa);
     if (self.owner.session().fork_router) |router| router.switch_observer = null;
     if (self.feed) |feed| {
         if (self.owner.session().live.checkpoints) |cp| cp.rounds = null;

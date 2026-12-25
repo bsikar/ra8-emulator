@@ -175,7 +175,7 @@ fn attachRuntime(context: *handlers.Context, source: ?*handlers.Context) void {
         "session",         "pending",      "state",      "listing",        "board_profile", "camera",
         "mapping",         "peripherals",  "folding",    "profile_toggle", "clock",         "modules",
         "trace_on",        "thread_names", "host_clock", "transport",      "wall",          "worker",
-        "transport_async", "nav",
+        "transport_async", "nav",          "ext",
     }) |field| {
         @field(context, field) = @field(runtime, field);
     }

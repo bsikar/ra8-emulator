@@ -49,6 +49,19 @@ pub fn isReadOnlyMethod(id: u16) bool {
         0x01ad, // lab_logic_snapshot
         0x01ae, // lab_audio_poll
         0x01c0, // custodian.overview
+        0x01d0, // read_registers_batch
+        0x01d1, // list_points
+        0x01d2, // display_snapshot
+        0x01d3, // decomp_function
+        0x01d4, // rtos_snapshot
+        0x01d5, // fault_report
+        0x01d6, // symbols_query
+        0x01d7, // memory_search
+        0x01d8, // uart_tail
+        0x01d9, // regression_compare
+        0x01db, // reverse_watch_bisect
+        0x01dc, // dual_core_sync_status
+        0x01dd, // session_timeline_summary
         => true,
         else => false,
     };
@@ -56,7 +69,7 @@ pub fn isReadOnlyMethod(id: u16) bool {
 
 /// Wraps every `{ method_id, handler }` pair in `raw_routes` with Observer enforcement.
 pub fn wrapAll(comptime raw_routes: anytype) WrappedTuple(@TypeOf(raw_routes), raw_routes) {
-    @setEvalBranchQuota(20_000);
+    @setEvalBranchQuota(60_000);
     var out: WrappedTuple(@TypeOf(raw_routes), raw_routes) = undefined;
     inline for (raw_routes, 0..) |entry, i| {
         const id: u16 = entry[0];
@@ -79,7 +92,7 @@ fn wrapHandler(comptime method_id: u16, comptime handler: anytype) @TypeOf(handl
 }
 
 fn WrappedTuple(comptime T: type, comptime raw_routes: T) type {
-    @setEvalBranchQuota(20_000);
+    @setEvalBranchQuota(60_000);
     var fields: [raw_routes.len]type = undefined;
     for (raw_routes, 0..) |entry, i| {
         const id: u16 = entry[0];

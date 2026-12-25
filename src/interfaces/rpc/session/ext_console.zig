@@ -1,8 +1,10 @@
 //! Bounded monotonic-sequence console ring buffer backing `uart_tail` (`0x01D8`)
-//! for late-attaching MCP/CLI/PWA clients (RFC 0001 Â§4.2, RA8EMU-1506).
+//! and compact `Ext` context attachment for superpower RPC handlers (RFC 0001 section 4.2, RA8EMU-1506).
 const std = @import("std");
 
 const ext_wire = @import("ext_wire.zig");
+const session_lib = @import("ra8_session");
+const shadow_pool = @import("../shadow_pool.zig");
 
 pub const capacity: usize = 65_536;
 
@@ -28,7 +30,9 @@ pub const ConsoleRing = struct {
     }
 
     pub fn pushSlice(self: *ConsoleRing, channel: u8, bytes: []const u8) void {
-        for (bytes) |b| self.push(channel, b);
+        for (bytes) |b| {
+            self.push(channel, b);
+        }
     }
 
     /// Read bytes matching `channel` (`channel_all` for any) with `seq >= since_seq`.
@@ -52,6 +56,76 @@ pub const ConsoleRing = struct {
     }
 };
 
+/// Compact extension attachment carried on `handlers.Context`.
+pub const Ext = struct {
+    owner_harness: ?*session_lib.harness.Harness = null,
+    io: ?std.Io = null,
+    shadow_pool: ?*shadow_pool.ShadowPool = null,
+    console_ring: ?*ConsoleRing = null,
+    console_feed: ?usize = null,
+    state_epoch: u64 = 0,
+    display_frame_seq: u64 = 0,
+
+    pub fn attach(self: *Ext, gpa: std.mem.Allocator, io: std.Io, owner: *session_lib.harness.Harness) void {
+        self.owner_harness = owner;
+        self.io = io;
+        if (self.console_ring == null) {
+            if (gpa.create(ConsoleRing)) |ring| {
+                ring.* = .{};
+                self.console_ring = ring;
+            } else |err| {
+                std.log.warn("ext_console: ring alloc failed: {s}", .{@errorName(err)});
+            }
+        }
+        if (self.console_feed == null) {
+            if (owner.session().subscribe()) |id| {
+                self.console_feed = id;
+            } else |err| {
+                std.log.warn("ext_console: event subscribe failed: {s}", .{@errorName(err)});
+            }
+        }
+    }
+
+    pub fn detach(self: *Ext, gpa: std.mem.Allocator) void {
+        if (self.console_feed) |id| {
+            if (self.owner_harness) |owner| owner.session().unsubscribe(id);
+            self.console_feed = null;
+        }
+        if (self.console_ring) |ring| {
+            gpa.destroy(ring);
+            self.console_ring = null;
+        }
+    }
+
+    /// Drain queued `.uart_byte` session events and pending ITM bytes into `console_ring`.
+    pub fn drain(self: *Ext, sess: *session_lib.api.Session) void {
+        const ring = self.console_ring orelse return;
+        if (self.console_feed) |id| drainUartFeed(sess, id, ring);
+        drainItm(sess, ring);
+    }
+};
+
+fn drainUartFeed(sess: *session_lib.api.Session, id: usize, ring: *ConsoleRing) void {
+    var events: [64]session_lib.api.Event = undefined;
+    while (true) {
+        const read = sess.pollEvents(id, &events) orelse break;
+        for (events[0..read.count]) |ev| {
+            if (ev.kind == .uart_byte) ring.push(ev.payload.uart.channel, ev.payload.uart.byte);
+        }
+        if (read.count < events.len) break;
+    }
+}
+
+fn drainItm(sess: *session_lib.api.Session, ring: *ConsoleRing) void {
+    var itm_buf: [1024]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&itm_buf);
+    sess.flushItm(.cpu0, &w, false) catch |err| {
+        std.log.warn("uart_tail flushItm failed: {s}", .{@errorName(err)});
+    };
+    const flushed = w.buffered();
+    if (flushed.len > 0) ring.pushSlice(ext_wire.channel_itm, flushed);
+}
+
 test "ConsoleRing tracks cursor, channel filter, and wraparound drop counts" {
     var ring: ConsoleRing = .{};
     ring.pushSlice(0, "hello");
@@ -67,7 +141,6 @@ test "ConsoleRing tracks cursor, channel filter, and wraparound drop counts" {
     const ritm = ring.read(ext_wire.channel_itm, 0, &out);
     try std.testing.expectEqualStrings("ITM", out[0..ritm.len]);
 
-    // Cursor at end yields 0 bytes.
     const r_empty = ring.read(ext_wire.channel_all, r0.next_seq, &out);
     try std.testing.expectEqual(@as(usize, 0), r_empty.len);
 }
