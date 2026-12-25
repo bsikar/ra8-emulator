@@ -42,7 +42,7 @@ pub const BlockSectionTable = struct {
 
     pub fn register(self: *BlockSectionTable, base: u32, size: u32, section: file.Kind) !void {
         if (self.count >= max_entries) return error.TableFull;
-        self.entries[self.count] = .{ .base = base, .size = size, .section = section };
+        self.entries[self.count] = .{ .base = registry.canonicalize(base), .size = size, .section = section };
         self.count += 1;
     }
 
@@ -219,7 +219,7 @@ pub const MicroCheckpoint = struct {
         var bit: u7 = 1;
         while (bit < 64) : (bit += 1) {
             if ((tracker.touched_mask & (@as(u64, 1) << @intCast(bit))) != 0) {
-                const kind: file.Kind = @fromBackingInt(@intCast(bit));
+                const kind = knownKind(bit) orelse continue;
                 try saveBoardSection(board, kind, &stream.writer);
             }
         }
@@ -233,6 +233,13 @@ pub const MicroCheckpoint = struct {
         return restoreBytes(self.bytes, board);
     }
 };
+
+fn knownKind(bit: u32) ?file.Kind {
+    inline for (std.enums.values(file.Kind)) |kind| {
+        if (@backingInt(kind) == bit) return kind;
+    }
+    return null;
+}
 
 pub fn restoreBytes(bytes: []const u8, board: anytype) !void {
     if (bytes.len == 0) return;
@@ -301,4 +308,112 @@ fn loadBoardSection(board: anytype, kind: file.Kind, bytes: []const u8) !void {
             return;
         }
     }
+}
+
+const MockBoard = struct {
+    saved: [8]file.Kind = undefined,
+    saved_count: usize = 0,
+    loaded: [8]file.Kind = undefined,
+    loaded_count: usize = 0,
+
+    pub fn saveSection(self: *MockBoard, kind: file.Kind, writer: anytype) !void {
+        if (self.saved_count < self.saved.len) {
+            self.saved[self.saved_count] = kind;
+            self.saved_count += 1;
+        }
+        try file.writeSectionHeader(writer, kind, 2);
+        try writer.writeAll(&.{ 0xAA, 0x55 });
+    }
+
+    pub fn loadSection(self: *MockBoard, kind: file.Kind, _: []const u8) !void {
+        if (self.loaded_count < self.loaded.len) {
+            self.loaded[self.loaded_count] = kind;
+            self.loaded_count += 1;
+        }
+    }
+};
+
+test "BlockSectionTable canonicalizes NS bases, classifies PPB/bus/RAM, and enforces capacity" {
+    var table: BlockSectionTable = .{};
+    // Register with Non-Secure alias (0x5035_8000); lookup with Secure alias must match.
+    try table.register(0x5035_8000, 0x100, .serial);
+    try std.testing.expectEqual(file.Kind.serial, table.lookup(0x4035_8010));
+    try std.testing.expectEqual(file.Kind.serial, table.lookup(0x5035_8010));
+
+    // PPB sub-regions and RAM fallback.
+    try std.testing.expectEqual(file.Kind.systick, table.lookup(0xE000_E010));
+    try std.testing.expectEqual(file.Kind.security, table.lookup(0xE000_ED94));
+    try std.testing.expectEqual(file.Kind.cpu, table.lookup(0xE000_ED88));
+    try std.testing.expectEqual(file.Kind.debug_units, table.lookup(0xE000_EDF0));
+    try std.testing.expectEqual(file.Kind.memory, table.lookup(0x2200_0000));
+
+    // Block name mapping across families and unknown fallback.
+    try std.testing.expectEqual(file.Kind.timers, sectionForBlockName("GPT0"));
+    try std.testing.expectEqual(file.Kind.serial, sectionForBlockName("SCI9"));
+    try std.testing.expectEqual(file.Kind.rswitch, sectionForBlockName("ETHA0"));
+    try std.testing.expectEqual(file.Kind.registry, sectionForBlockName("UNCLASSIFIED_BLOCK"));
+
+    // Capacity limit enforcement.
+    var full: BlockSectionTable = .{};
+    for (0..max_entries) |i| {
+        try full.register(0x4000_0000 + @as(u32, @intCast(i)) * 0x10, 0x10, .timers);
+    }
+    try std.testing.expectError(error.TableFull, full.register(0x4010_0000, 0x10, .timers));
+}
+
+test "TouchedTracker and TouchedHook record touches only while armed" {
+    var table: BlockSectionTable = .{};
+    try table.register(0x4035_8000, 0x100, .serial);
+    var tracker = TouchedTracker.init(&table);
+    const h = tracker.hook();
+
+    // Disarmed touches are ignored.
+    h.touchFn(h.context, 0x4035_8004, true);
+    try std.testing.expect(!tracker.hasTouched());
+    try std.testing.expectEqual(@as(usize, 0), tracker.touchedCount());
+
+    tracker.arm();
+    h.touchFn(h.context, 0x4035_8004, true);
+    h.touchFn(h.context, 0xE000_E010, false);
+    try std.testing.expect(tracker.hasTouched());
+    try std.testing.expect(tracker.isTouched(.serial));
+    try std.testing.expect(tracker.isTouched(.systick));
+    try std.testing.expect(!tracker.isTouched(.usb));
+    try std.testing.expectEqual(@as(usize, 2), tracker.touchedCount());
+
+    tracker.disarm();
+    tracker.touch(.usb);
+    try std.testing.expect(!tracker.isTouched(.usb));
+    tracker.clear();
+    try std.testing.expect(!tracker.hasTouched());
+}
+
+test "MicroCheckpoint capture skips unassigned mask bits and round-trips valid sections" {
+    const alloc = std.testing.allocator;
+    var table: BlockSectionTable = .{};
+    var tracker = TouchedTracker.init(&table);
+    var mock: MockBoard = .{};
+
+    // Untouched capture returns empty bytes without error.
+    var empty_cp = try MicroCheckpoint.capture(alloc, &mock, &tracker);
+    defer empty_cp.deinit(alloc);
+    try std.testing.expectEqual(@as(usize, 0), empty_cp.bytes.len);
+    try empty_cp.restore(&mock);
+
+    tracker.arm();
+    tracker.touch(.serial);
+    tracker.touch(.timers);
+    // Inject an unassigned high bit (> max Kind tag) to verify safe skipping.
+    tracker.touched_mask |= (@as(u64, 1) << 60);
+
+    var cp = try MicroCheckpoint.capture(alloc, &mock, &tracker);
+    defer cp.deinit(alloc);
+    try std.testing.expectEqual(@as(usize, 2), mock.saved_count);
+    try std.testing.expectEqual(file.Kind.timers, mock.saved[0]);
+    try std.testing.expectEqual(file.Kind.serial, mock.saved[1]);
+
+    try cp.restore(&mock);
+    try std.testing.expectEqual(@as(usize, 2), mock.loaded_count);
+    try std.testing.expectEqual(file.Kind.timers, mock.loaded[0]);
+    try std.testing.expectEqual(file.Kind.serial, mock.loaded[1]);
 }
