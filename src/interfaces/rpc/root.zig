@@ -8,11 +8,16 @@
 //! fault types the wire carries), the host, and the firmware's wire library
 //! as `ra8_rpc_wire`.
 pub const artifacts = @import("artifacts/root.zig");
+pub const audit = @import("audit.zig");
+pub const auth = @import("auth.zig");
+pub const auth_jwks = @import("auth_jwks.zig");
+pub const auth_policy = @import("auth_policy.zig");
 pub const backtrace_wire = @import("backtrace_wire.zig");
 pub const build = @import("build.zig");
 pub const build_wire = @import("build_wire.zig");
 pub const bundle_import = @import("bundle/import.zig");
 pub const card_apps = @import("card_apps.zig");
+pub const catalog = @import("catalog.zig");
 pub const child_transport = @import("child_transport.zig");
 pub const custodian = @import("custodian.zig");
 pub const custodian_wire = @import("custodian_wire.zig");
@@ -27,6 +32,7 @@ pub const history_restore = @import("history_restore.zig");
 pub const history_segments = @import("history_segments.zig");
 pub const history_validity = @import("history_validity.zig");
 pub const host_listener = @import("host_listener.zig");
+pub const lease = @import("lease.zig");
 pub const locals_wire = @import("locals_wire.zig");
 pub const object_read = @import("object_read.zig");
 pub const object_reuse = @import("object_reuse.zig");
@@ -64,13 +70,19 @@ pub const ws_tickets = @import("ws_tickets.zig");
 pub const ws_transport = @import("ws_transport.zig");
 
 test {
+    _ = audit;
+    _ = auth;
+    _ = auth_jwks;
+    _ = auth_policy;
     _ = backtrace_wire;
     _ = build;
     _ = card_apps;
+    _ = catalog;
     _ = custodian_wire;
     _ = history_bind;
     _ = history_pending;
     _ = history_ram;
+    _ = lease;
     _ = locals_wire;
     _ = object_reuse;
     _ = pack_store;

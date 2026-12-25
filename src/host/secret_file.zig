@@ -44,6 +44,22 @@ pub fn readOwnerOnlyTokenInDir(
     return allocator.dupe(u8, trimmed);
 }
 
+/// Read up to `max_bytes` from `path` relative to `dir` after verifying owner-only permissions.
+pub fn readOwnerOnlyBytesInDir(
+    io: std.Io,
+    dir: std.Io.Dir,
+    allocator: std.mem.Allocator,
+    path: []const u8,
+    max_bytes: usize,
+) ![]u8 {
+    var file = try dir.openFile(io, path, .{ .mode = .read_only, .follow_symlinks = false });
+    defer file.close(io);
+    const stat = try file.stat(io);
+    if (stat.kind != .file) return error.InsecurePermissions;
+    try verifyOwnerOnly(file.handle);
+    return dir.readFileAlloc(io, path, allocator, .limited(max_bytes));
+}
+
 fn verifyOwnerOnly(handle: std.Io.File.Handle) Error!void {
     switch (builtin.os.tag) {
         .windows => try Windows.verifyOwnerOnly(handle),

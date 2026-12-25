@@ -5,6 +5,8 @@ pub const backtrace = @import("backtrace.zig");
 pub const branch = @import("branch.zig");
 const branch_wire = @import("branch_wire.zig");
 pub const camera = @import("camera.zig");
+pub const capabilities = @import("capabilities.zig");
+pub const capability_guard = @import("capability_guard.zig");
 pub const cores = @import("cores.zig");
 pub const cores_wire = @import("cores_wire.zig");
 pub const coverage_handlers = @import("coverage_handlers.zig");
@@ -44,11 +46,15 @@ pub const set_var = @import("set_var.zig");
 pub const set_var_wire = @import("set_var_wire.zig");
 pub const source_line = @import("source_line.zig");
 pub const stack = @import("stack.zig");
+pub const subscriptions = @import("subscriptions.zig");
 
 test {
     _ = backtrace;
     _ = branch_wire;
     _ = camera;
+    _ = capabilities;
+    _ = capability_guard;
+    _ = subscriptions;
     _ = cores_wire;
     _ = coverage_handlers;
     _ = diff_wire;

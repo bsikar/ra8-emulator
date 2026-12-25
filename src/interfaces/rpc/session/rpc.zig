@@ -28,6 +28,10 @@ pub const app_codes = struct {
     pub const history: u16 = 0x0103;
     pub const no_session: u16 = 0x0104;
     pub const err_read_only: u16 = 0x0105;
+    pub const err_forbidden: u16 = 0x0106;
+    pub const err_lease_required: u16 = 0x0107;
+    pub const err_quota_exceeded: u16 = 0x0108;
+    pub const err_epoch_mismatch: u16 = 0x0109;
 };
 
 pub const Method = @import("method.zig").Method;
