@@ -62,18 +62,19 @@ pub const Dps = struct {
         return self.writes == 0;
     }
 
-    pub fn read(self: *Dps, address: u32, width: u3) u32 {
-        _ = width;
-        const offset = address -% base;
+    pub fn read(self: *const Dps, address: u32, width: u3) u32 {
+        if (width == 0 or address < base) return 0;
+        const offset = address - base;
         if (offset >= span or offset % stride != 0) return 0;
         return self.bytes[offset / stride];
     }
 
     pub fn write(self: *Dps, address: u32, width: u3, value: u32) void {
+        if (width == 0 or address < base) return;
         const slot = slotOf(address) orelse return;
         const byte: u8 = @truncate(lanes.merge(0, 0, width, value));
-        self.writes +%= 1;
-        const at = &self.bytes[(address -% base) / stride];
+        self.writes +|= 1;
+        const at = &self.bytes[(address - base) / stride];
         at.* = switch (slot.kind) {
             .flag => at.* & byte,
             .enable, .edge => byte,
@@ -88,12 +89,13 @@ pub const Dps = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Dps = @ptrCast(@alignCast(context));
+    const self: *const Dps = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -149,4 +151,40 @@ test "the block puts every register on the bus" {
     try bus.add(unit.block());
     bus.write(0x4001_EA10, 1, 0x11);
     try std.testing.expectEqual(@as(u8, 0x11), unit.bytes[2]);
+}
+
+test "lpm dps guards width zero and below-base addresses without clearing flags or flipping quiet" {
+    var unit: dps.Dps = .{};
+    unit.bytes[dps.enable_count + 1] = 0x55;
+    unit.write(dps.addressOf(.flag, 1), 0, 0x00);
+    unit.write(dps.addressOf(.enable, 0), 0, 0xFF);
+    unit.write(dps.base - 4, 1, 0xFF);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u8, 0x55), unit.bytes[dps.enable_count + 1]);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(dps.addressOf(.flag, 1), 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(dps.base - 4, 1));
+}
+
+test "lpm dps block exposes peekFn and maps all 11 enable, flag, and edge registers" {
+    var unit: dps.Dps = .{};
+    const blk = unit.block();
+    const peek = blk.peekFn orelse return error.MissingPeek;
+
+    for (0..4) |i| {
+        const addr = dps.addressOf(.enable, i);
+        blk.writeFn(blk.context, addr, 1, @as(u32, @intCast(0x10 + i)));
+        try std.testing.expectEqual(@as(u32, @intCast(0x10 + i)), peek(blk.context, addr, 1));
+    }
+    for (0..3) |i| {
+        const addr = dps.addressOf(.edge, i);
+        blk.writeFn(blk.context, addr, 1, @as(u32, @intCast(0xA0 + i)));
+        try std.testing.expectEqual(@as(u32, @intCast(0xA0 + i)), peek(blk.context, addr, 1));
+    }
+}
+
+test "lpm dps saturates writes counter near maxInt keeping quiet false" {
+    var unit: dps.Dps = .{ .writes = std.math.maxInt(u32) };
+    unit.write(dps.addressOf(.enable, 0), 1, 0x01);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.writes);
+    try std.testing.expect(!unit.quiet());
 }

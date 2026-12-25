@@ -43,8 +43,9 @@ pub const Nmi = struct {
         return self.writes == 0;
     }
 
-    pub fn read(self: *Nmi, address: u32, width: u3) u32 {
-        const offset = address -% base;
+    pub fn read(self: *const Nmi, address: u32, width: u3) u32 {
+        if (width == 0 or address < base or address - base >= off.span) return 0;
+        const offset = address - base;
         const word: u32 = switch (offset & ~@as(u32, 0x3)) {
             off.nmier => self.enabled,
             off.nmisr => self.status,
@@ -56,9 +57,9 @@ pub const Nmi = struct {
     }
 
     pub fn write(self: *Nmi, address: u32, width: u3, value: u32) void {
-        const offset = address -% base;
-        if (offset >= off.span) return;
-        self.writes +%= 1;
+        if (width == 0 or address < base or address - base >= off.span) return;
+        const offset = address - base;
+        self.writes +|= 1;
         const bits = lanes.merge(0, offset & 0x3, width, value);
         switch (offset & ~@as(u32, 0x3)) {
             off.nmier => self.enabled |= bits,
@@ -77,12 +78,13 @@ pub const Nmi = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Nmi = @ptrCast(@alignCast(context));
+    const self: *const Nmi = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -140,4 +142,38 @@ test "the board ICU puts the block on the bus" {
     try bus.add(unit.block());
     bus.write(0x4000_C1A4, 4, 0x5);
     try std.testing.expectEqual(@as(u32, 0x5), unit.wake[1]);
+}
+
+test "icu nmi guards width zero and out-of-window addresses without latching NMIER or clearing NMISR" {
+    var unit: nmi.Nmi = .{ .status = 0x0F };
+    unit.write(reg(nmi.off.nmier), 0, 0xFFFF_FFFF);
+    unit.write(reg(nmi.off.nmiclr), 0, 0xFFFF_FFFF);
+    unit.write(reg(nmi.off.wupen0), 0, 0xFFFF_FFFF);
+    unit.write(nmi.base - 4, 4, 0xFFFF_FFFF);
+    unit.write(nmi.base + nmi.off.span, 4, 0xFFFF_FFFF);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.enabled);
+    try std.testing.expectEqual(@as(u32, 0x0F), unit.status);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(reg(nmi.off.nmisr), 0));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(nmi.base - 4, 4));
+}
+
+test "icu nmi supports narrow byte lanes on NMIER, NMICLR, and WUPEN and exposes peekFn" {
+    var unit: nmi.Nmi = .{ .status = 0x00FF_00FF };
+    const blk = unit.block();
+    const peek = blk.peekFn orelse return error.MissingPeek;
+
+    blk.writeFn(blk.context, reg(nmi.off.nmier) + 1, 1, 0x05);
+    blk.writeFn(blk.context, reg(nmi.off.nmiclr) + 2, 1, 0x0F);
+    blk.writeFn(blk.context, reg(nmi.off.wupen0) + 1, 1, 0xAB);
+    try std.testing.expectEqual(@as(u32, 0x0000_0500), peek(blk.context, reg(nmi.off.nmier), 4));
+    try std.testing.expectEqual(@as(u32, 0x00F0_00FF), peek(blk.context, reg(nmi.off.nmisr), 4));
+    try std.testing.expectEqual(@as(u32, 0x0000_AB00), peek(blk.context, reg(nmi.off.wupen0), 4));
+}
+
+test "icu nmi saturates writes counter near maxInt keeping quiet false" {
+    var unit: nmi.Nmi = .{ .writes = std.math.maxInt(u32) };
+    unit.write(reg(nmi.off.wupen1), 4, 1);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.writes);
+    try std.testing.expect(!unit.quiet());
 }
