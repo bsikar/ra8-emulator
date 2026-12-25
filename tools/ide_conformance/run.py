@@ -17,6 +17,9 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import processes  # noqa: E402
 import hil  # noqa: E402
+# Keep HERE ahead of any transitive sys.path additions before importing local scenarios.
+if sys.path[0] != str(HERE):
+    sys.path.insert(0, str(HERE))
 import scenarios  # noqa: E402
 import server_hil  # noqa: E402
 

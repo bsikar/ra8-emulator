@@ -6,7 +6,8 @@ import sys
 import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools/project_smoke"))
+if str(ROOT / "tools/project_smoke") not in sys.path:
+    sys.path.append(str(ROOT / "tools/project_smoke"))
 from rpc import Client as ProjectClient, blob, take_blob, workspace_client
 
 ACTION_CODES = {

@@ -137,43 +137,52 @@ test "ext_stress 16x concurrent and nested ShadowPool CoW forks keep byte-identi
 
     const live_before = try liveDigest(&opened);
     var pool = shadow_pool.ShadowPool.init(gpa, io, .{
-        .max_shadows_per_principal = 16,
-        .max_shadows_global = 16,
+        .max_shadows_per_principal = 4,
+        .max_shadows_global = 4,
         .max_shadow_ram = 256 * 1024 * 1024,
     });
     defer pool.deinit();
 
-    var ids: [16]u64 = @splat(0);
-    var created: usize = 0;
-    defer for (ids[0..created]) |id| {
-        _ = pool.destroy(id);
-    };
+    // 4 rounds x (2 direct concurrent CoW forks + 2 nested forks) = 16 forks total,
+    // staying within test_batch.sh's 3 GB virtual address cap while exercising quota refusal.
+    var round: usize = 0;
+    while (round < 4) : (round += 1) {
+        var ids: [4]u64 = @splat(0);
+        var created: usize = 0;
+        defer for (ids[0..created]) |id| {
+            _ = pool.destroy(id);
+        };
 
-    // 8 direct concurrent CoW forks + 8 nested forks from those shadows = 16 simultaneous forks.
-    var i: usize = 0;
-    while (i < 8) : (i += 1) {
-        const sid = try pool.forkFromHarness("stress", &opened.owner, null, null, @as(u64, i) * 1000);
-        ids[created] = sid;
-        created += 1;
-        const sh = pool.get(sid, @as(u64, i) * 1000).?;
-        try sh.sessionApi().setRegister(.cpu0, .r0, @as(u32, 0xA000_0000) + @as(u32, @intCast(i)));
-        try sh.sessionApi().write(.cpu0, 0x2200_0E00 + @as(u32, @intCast(i * 4)), &.{ @intCast(i + 1), 0x55, 0xAA, 0 });
-        _ = try sh.runCooperative(.cpu0, .cont, 100, null);
+        var slot: usize = 0;
+        while (slot < 2) : (slot += 1) {
+            const idx = round * 2 + slot;
+            const now: u64 = @as(u64, idx) * 1000;
+            const sid = try pool.forkFromHarness("stress", &opened.owner, null, null, now);
+            ids[created] = sid;
+            created += 1;
+            const sh = pool.get(sid, now).?;
+            try sh.sessionApi().setRegister(.cpu0, .r0, @as(u32, 0xA000_0000) + @as(u32, @intCast(idx)));
+            try sh.sessionApi().write(.cpu0, 0x2200_0E00 + @as(u32, @intCast(idx * 4)), &.{ @intCast(idx + 1), 0x55, 0xAA, 0 });
+            _ = try sh.runCooperative(.cpu0, .cont, 100, null);
 
-        const nid = try pool.forkFromHarness("stress", &sh.harness, null, null, @as(u64, i) * 1000 + 500);
-        ids[created] = nid;
-        created += 1;
-        const nsh = pool.get(nid, @as(u64, i) * 1000 + 500).?;
-        try nsh.sessionApi().setRegister(.cpu0, .r1, @as(u32, 0xB000_0000) + @as(u32, @intCast(i)));
-        _ = try nsh.runCooperative(.cpu0, .cont, 100, null);
+            const nid = try pool.forkFromHarness("stress", &sh.harness, null, null, now + 500);
+            ids[created] = nid;
+            created += 1;
+            const nsh = pool.get(nid, now + 500).?;
+            try nsh.sessionApi().setRegister(.cpu0, .r1, @as(u32, 0xB000_0000) + @as(u32, @intCast(idx)));
+            _ = try nsh.runCooperative(.cpu0, .cont, 100, null);
+        }
+
+        try std.testing.expectEqual(@as(usize, 4), pool.stats().active_shadows);
+        try std.testing.expectError(
+            shadow_pool.Error.GlobalShadowQuotaExceeded,
+            pool.forkFromHarness("stress", &opened.owner, null, null, 99_000 + @as(u64, round)),
+        );
     }
 
-    // 17th concurrent fork must be refused by global quota without leaking.
-    try std.testing.expectError(
-        shadow_pool.Error.GlobalShadowQuotaExceeded,
-        pool.forkFromHarness("stress", &opened.owner, null, null, 99_000),
-    );
-    try std.testing.expectEqual(@as(usize, 16), pool.stats().active_shadows);
+    try std.testing.expectEqual(@as(usize, 0), pool.stats().active_shadows);
+    try std.testing.expectEqual(@as(u64, 16), pool.stats().total_created);
+    try std.testing.expectEqual(@as(u64, 16), pool.stats().total_destroyed);
     try std.testing.expectEqualSlices(u8, &live_before, &(try liveDigest(&opened)));
 }
 

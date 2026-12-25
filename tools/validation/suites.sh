@@ -28,6 +28,7 @@ run_batch() {
     rm -f "$log"
     RA8_TEST_TIMEOUT_SECONDS="$timeout_seconds" bash tools/test_batch.sh "$binary" "$log" || status=$?
     if [ "$status" -ne 0 ]; then
+        grep -n -C 3 "FAIL" "$log" | tail -n 60 >&2 || true
         tail -n 40 "$log" >&2 || true
         return "$status"
     fi
