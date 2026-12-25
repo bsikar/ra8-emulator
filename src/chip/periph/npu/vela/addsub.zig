@@ -7,6 +7,7 @@ const dma = @import("dma.zig");
 const lut = @import("lut.zig");
 const minmax = @import("minmax.zig");
 const round = @import("round.zig");
+const span = @import("span.zig");
 
 const chip_root = @import("../../../root.zig");
 
@@ -155,25 +156,65 @@ pub fn runWithLut(
     }
     const shape = maps.ofmShape();
     var written: u64 = 0;
-    for (0..shape.height) |y| for (0..shape.width) |x| {
-        for (0..shape.depth) |c| {
-            try stepElement(
-                memory,
-                regions,
-                mode,
-                inputs,
-                cfg,
-                operands,
-                zp,
-                table,
-                @intCast(y),
-                @intCast(x),
-                @intCast(c),
-            );
-            written += 1;
-        }
+    const ctx = RunCtx{
+        .mode = mode,
+        .inputs = inputs,
+        .cfg = cfg,
+        .operands = operands,
+        .zp = zp,
+        .table = table,
     };
+    for (0..shape.height) |y| {
+        for (0..shape.width) |x| {
+            written += try runPixel(memory, regions, ctx, @intCast(y), @intCast(x), shape.depth);
+        }
+    }
     return written;
+}
+
+const RunCtx = struct {
+    mode: u16,
+    inputs: Inputs,
+    cfg: Config,
+    operands: Operands,
+    zp: ZeroPoints,
+    table: *const lut.Table,
+};
+
+fn runPixel(memory: anytype, regions: *const dma.Regions, ctx: RunCtx, y: u32, x: u32, depth: u32) Error!u64 {
+    var chunk: span.BinaryChunk = undefined;
+    var out_buf: [span.max_bytes]u8 = undefined;
+    const flags = ctx.inputs.maps.ifm2_broadcast;
+    var c: u32 = 0;
+    while (c < depth) {
+        const n = span.binaryChunkLen(c, depth, ctx.cfg.ifm, ctx.cfg.ifm2, ctx.cfg.ofm, flags);
+        const ok = n > 1 and span.loadBinaryChunkCfg(memory, regions, ctx.inputs, ctx.cfg, y, x, c, n, &chunk);
+        if (ok) {
+            shadeChunk(ctx, flags & minmax.broadcast_reverse != 0, &chunk, &out_buf);
+            if (span.tryWriteChunk(memory, chunk.o_at, out_buf[0 .. n * ctx.cfg.ofm.size])) {
+                c += n;
+                continue;
+            }
+        }
+        for (0..n) |i| {
+            const cc = c + @as(u32, @intCast(i));
+            try stepElement(memory, regions, ctx.mode, ctx.inputs, ctx.cfg, ctx.operands, ctx.zp, ctx.table, y, x, cc);
+        }
+        c += n;
+    }
+    return depth;
+}
+
+fn shadeChunk(ctx: RunCtx, reversed: bool, chunk: *const span.BinaryChunk, out_buf: *[span.max_bytes]u8) void {
+    const q = ctx.inputs.quant;
+    const shift: u6 = @intCast(q.ofm_scale.shift);
+    for (0..chunk.count) |i| {
+        const left = ctx.operands.scaled(chunk.getA(i, ctx.cfg.ifm) - ctx.zp.a, true);
+        const right = ctx.operands.scaled(chunk.getB(i, ctx.cfg.ifm2) - ctx.zp.b, false);
+        const raw = if (ctx.mode == mode_sub) (if (reversed) right - left else left - right) else left + right;
+        const scaled = round.apply(raw, q.ofm_scale.scale, shift, ctx.cfg.rounding);
+        span.packElement(out_buf, i, ctx.cfg.ofm, lut.finalize(scaled, ctx.zp.o, ctx.cfg.ofm, q, ctx.table));
+    }
 }
 
 const vela = chip_root.periph.npu.vela;

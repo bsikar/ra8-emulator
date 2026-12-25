@@ -9,6 +9,7 @@ const fm = @import("fm.zig");
 const lut = @import("lut.zig");
 const quant = @import("quant.zig");
 const regs = @import("regs.zig");
+const span = @import("span.zig");
 
 const chip_root = @import("../../../root.zig");
 
@@ -159,13 +160,62 @@ pub fn runWithLut(
     const fmts = try supported(inputs);
     const shape = inputs.maps.ofmShape();
     var written: u64 = 0;
-    for (0..shape.height) |y| for (0..shape.width) |x| {
-        for (0..shape.depth) |c| {
-            try stepElement(memory, regions, mode, inputs, fmts, table, @intCast(y), @intCast(x), @intCast(c));
-            written += 1;
+    for (0..shape.height) |y| {
+        for (0..shape.width) |x| {
+            written += try runPixel(memory, regions, mode, inputs, fmts, table, @intCast(y), @intCast(x), shape.depth);
         }
-    };
+    }
     return written;
+}
+
+fn runPixel(
+    memory: anytype,
+    regions: *const dma.Regions,
+    mode: u16,
+    inputs: Inputs,
+    fmts: Formats,
+    table: *const lut.Table,
+    y: u32,
+    x: u32,
+    depth: u32,
+) Error!u64 {
+    var chunk: span.BinaryChunk = undefined;
+    var out_buf: [span.max_bytes]u8 = undefined;
+    const flags = inputs.maps.ifm2_broadcast;
+    var c: u32 = 0;
+    while (c < depth) {
+        const n = span.binaryChunkLen(c, depth, fmts.ifm, fmts.ifm2, fmts.ofm, flags);
+        const loaded = n > 1 and
+            span.loadBinaryChunk(memory, regions, inputs, fmts.ifm, fmts.ifm2, fmts.ofm, y, x, c, n, &chunk);
+        if (loaded) {
+            shadeChunk(mode, fmts, inputs.quant, table, &chunk, &out_buf);
+            if (span.tryWriteChunk(memory, chunk.o_at, out_buf[0 .. n * fmts.ofm.size])) {
+                c += n;
+                continue;
+            }
+        }
+        for (0..n) |i| {
+            try stepElement(memory, regions, mode, inputs, fmts, table, y, x, c + @as(u32, @intCast(i)));
+        }
+        c += n;
+    }
+    return depth;
+}
+
+fn shadeChunk(
+    mode: u16,
+    fmts: Formats,
+    q: quant.State,
+    table: *const lut.Table,
+    chunk: *const span.BinaryChunk,
+    out_buf: *[span.max_bytes]u8,
+) void {
+    for (0..chunk.count) |i| {
+        const a = chunk.getA(i, fmts.ifm);
+        const b = chunk.getB(i, fmts.ifm2);
+        const picked = if (mode == mode_min) @min(a, b) else @max(a, b);
+        span.packElement(out_buf, i, fmts.ofm, lut.finalize(picked, 0, fmts.ofm, q, table));
+    }
 }
 
 const vela = chip_root.periph.npu.vela;
@@ -335,4 +385,30 @@ test "location rejects u64-max region base without overflow and run rejects inve
     bad.quant.activation_max = 10;
     const zero_regions = vela.dma.Regions{ 0, 0, 0, 0, 0, 0, 0, 0 };
     try std.testing.expectError(error.OperatorNotModelled, minmax.run(&mem, &zero_regions, minmax.mode_max, bad));
+}
+
+test "shifted-overlap elementwise MAX falls back cleanly to exact per-element order" {
+    var mem = Memory{};
+    for (0..64) |i| {
+        mem.bytes[i] = @truncate(i *% 31 +% 5);
+    }
+    var ref_mem = mem;
+    const regions = dma.Regions{ 0, 0, 0, 0, 0, 0, 0, 0 };
+    var inputs = Inputs{ .bases = .{}, .maps = .{}, .quant = .{} };
+    inputs.bases.ifm[0] = 0;
+    inputs.bases.ifm2[0] = 32;
+    inputs.bases.ofm[0] = 1; // shifted +1 byte overlap with IFM!
+    inputs.maps.ifm = .{ .width0_m1 = 0, .height0_m1 = 0, .height1_m1 = 0, .depth_m1 = 23, .precision = 1 };
+    inputs.maps.ifm2 = .{ .width0_m1 = 0, .height0_m1 = 0, .height1_m1 = 0, .depth_m1 = 23, .precision = 1 };
+    inputs.maps.ofm = .{ .width0_m1 = 0, .height0_m1 = 0, .height1_m1 = 0, .depth_m1 = 23, .precision = 1 };
+    inputs.quant.activation_min = @bitCast(@as(i16, -128));
+    inputs.quant.activation_max = 127;
+
+    _ = try minmax.run(&mem, &regions, minmax.mode_max, inputs);
+    const fmts = try supported(inputs);
+    const empty = lut.Table{};
+    for (0..24) |c| {
+        try stepElement(&ref_mem, &regions, minmax.mode_max, inputs, fmts, &empty, 0, 0, @intCast(c));
+    }
+    try std.testing.expectEqualSlices(u8, ref_mem.bytes[0..64], mem.bytes[0..64]);
 }

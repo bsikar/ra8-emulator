@@ -10,6 +10,7 @@ const lut = @import("lut.zig");
 const minmax = @import("minmax.zig");
 const pool = @import("pool.zig");
 const round = @import("round.zig");
+const span = @import("span.zig");
 
 const chip_root = @import("../../../root.zig");
 
@@ -50,6 +51,35 @@ fn supported(inputs: pool.Inputs) Error!Config {
     return .{ .ifm = ifm, .ofm = ofm, .rounding = rounding, .scaled = scaled };
 }
 
+fn sumChannels(
+    memory: anytype,
+    regions: *const dma.Regions,
+    inputs: pool.Inputs,
+    f: addr.Format,
+    ifm_zp: i32,
+    y: u32,
+    x: u32,
+    depth: u32,
+) Error!i64 {
+    const maps = inputs.maps;
+    const q = inputs.quant;
+    var buf: [span.max_bytes]u8 = undefined;
+    var sum: i64 = -@as(i64, ifm_zp) * @as(i64, depth);
+    var c: u32 = 0;
+    while (c < depth) {
+        const n = @min(span.contiguous(c, depth, f.layout), span.tile_elems);
+        const bytes = n * f.size;
+        const off = addr.address(inputs.bases.ifm, maps.ifm, q.ifm_stride, f, y, x, c);
+        const at = try minmax.location(regions, maps.ifm.region, off, bytes);
+        memory.read(at, buf[0..bytes]) catch return error.Refused;
+        for (0..n) |i| {
+            sum += span.unpackElement(&buf, i, f);
+        }
+        c += n;
+    }
+    return sum;
+}
+
 fn reducePixel(
     memory: anytype,
     regions: *const dma.Regions,
@@ -64,12 +94,7 @@ fn reducePixel(
     const maps = inputs.maps;
     const q = inputs.quant;
     const ifm_depth: u32 = @as(u32, maps.ifm.depth_m1) + 1;
-    var sum: i64 = 0;
-    for (0..ifm_depth) |c| {
-        const at = addr.address(inputs.bases.ifm, maps.ifm, q.ifm_stride, cfg.ifm, y, x, @intCast(c));
-        const v = try minmax.load(memory, try minmax.location(regions, maps.ifm.region, at, cfg.ifm.size), cfg.ifm);
-        sum += @as(i64, v) - ifm_zp;
-    }
+    const sum = try sumChannels(memory, regions, inputs, cfg.ifm, ifm_zp, y, x, ifm_depth);
     const scaled: i128 = if (cfg.scaled)
         round.apply(sum, q.ofm_scale.scale, @intCast(q.ofm_scale.shift), cfg.rounding)
     else

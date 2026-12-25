@@ -7,6 +7,7 @@ const dma = @import("dma.zig");
 const lut = @import("lut.zig");
 const minmax = @import("minmax.zig");
 const round = @import("round.zig");
+const span = @import("span.zig");
 
 const chip_root = @import("../../../root.zig");
 
@@ -115,13 +116,66 @@ pub fn runWithLut(
     }
     const shape = maps.ofmShape();
     var written: u64 = 0;
-    for (0..shape.height) |y| for (0..shape.width) |x| {
-        for (0..shape.depth) |c| {
-            try stepElement(memory, regions, inputs, cfg, zp, table, @intCast(y), @intCast(x), @intCast(c));
-            written += 1;
+    for (0..shape.height) |y| {
+        for (0..shape.width) |x| {
+            written += try runPixel(memory, regions, inputs, cfg, zp, table, @intCast(y), @intCast(x), shape.depth);
         }
-    };
+    }
     return written;
+}
+
+fn runPixel(
+    memory: anytype,
+    regions: *const dma.Regions,
+    inputs: Inputs,
+    cfg: Config,
+    zp: ZeroPoints,
+    table: *const lut.Table,
+    y: u32,
+    x: u32,
+    depth: u32,
+) Error!u64 {
+    var chunk: span.BinaryChunk = undefined;
+    var out_buf: [span.max_bytes]u8 = undefined;
+    const flags = inputs.maps.ifm2_broadcast;
+    var c: u32 = 0;
+    while (c < depth) {
+        const n = span.binaryChunkLen(c, depth, cfg.ifm, cfg.ifm2, cfg.ofm, flags);
+        const loaded = n > 1 and
+            span.loadBinaryChunk(memory, regions, inputs, cfg.ifm, cfg.ifm2, cfg.ofm, y, x, c, n, &chunk);
+        if (loaded) {
+            shadeChunk(cfg, zp, inputs.quant, table, &chunk, &out_buf);
+            if (span.tryWriteChunk(memory, chunk.o_at, out_buf[0 .. n * cfg.ofm.size])) {
+                c += n;
+                continue;
+            }
+        }
+        for (0..n) |i| {
+            try stepElement(memory, regions, inputs, cfg, zp, table, y, x, c + @as(u32, @intCast(i)));
+        }
+        c += n;
+    }
+    return depth;
+}
+
+fn shadeChunk(
+    cfg: Config,
+    zp: ZeroPoints,
+    q: anytype,
+    table: *const lut.Table,
+    chunk: *const span.BinaryChunk,
+    out_buf: *[span.max_bytes]u8,
+) void {
+    const shift: u6 = @intCast(q.ofm_scale.shift);
+    for (0..chunk.count) |i| {
+        const a = chunk.getA(i, cfg.ifm);
+        const b = chunk.getB(i, cfg.ifm2);
+        const scaled: i128 = if (cfg.ifm.size == 4)
+            (if (shift == 0) @as(i128, a) * b else round.applySigned(a, b, shift, cfg.rounding))
+        else
+            round.apply(@as(i64, a - zp.a) * (b - zp.b), q.ofm_scale.scale, shift, cfg.rounding);
+        span.packElement(out_buf, i, cfg.ofm, lut.finalize(scaled, zp.o, cfg.ofm, q, table));
+    }
 }
 
 const vela = chip_root.periph.npu.vela;

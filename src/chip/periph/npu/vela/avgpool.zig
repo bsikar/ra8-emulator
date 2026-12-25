@@ -9,6 +9,7 @@ const lut = @import("lut.zig");
 const minmax = @import("minmax.zig");
 const pool = @import("pool.zig");
 const round = @import("round.zig");
+const span = @import("span.zig");
 
 const chip_root = @import("../../../root.zig");
 
@@ -168,13 +169,15 @@ fn runPadded(memory: anytype, regions: *const dma.Regions, inputs: pool.Inputs, 
     const high = @min(minmax.signExtend(q.activation_max, fmts.ofm), 127);
     if (low > high) return error.OperatorNotModelled;
     const shape = inputs.maps.ofmShape();
+    const extent = pool.ifmExtent(inputs);
     var written: u64 = 0;
-    for (0..shape.height) |y| for (0..shape.width) |x| {
-        for (0..shape.depth) |c| {
-            try stepPadded(memory, regions, inputs, fmts, low, high, table, @intCast(y), @intCast(x), @intCast(c));
-            written += 1;
+    for (0..shape.height) |y| {
+        for (0..shape.width) |x| {
+            const yy: u32 = @intCast(y);
+            const xx: u32 = @intCast(x);
+            written += try runPaddedPixel(memory, regions, inputs, fmts, extent, low, high, table, yy, xx, shape.depth);
         }
-    };
+    }
     return written;
 }
 
@@ -202,18 +205,152 @@ pub fn runWithLut(
     if (low > high) return error.OperatorNotModelled;
     const shape = maps.ofmShape();
     var written: u64 = 0;
-    for (0..shape.height) |y| for (0..shape.width) |x| for (0..shape.depth) |c| {
-        const yy: u32 = @intCast(y);
-        const xx: u32 = @intCast(x);
-        const cc: u32 = @intCast(c);
-        const sum = try windowSum(memory, regions, inputs, fmts.ifm, zp_in, yy, xx, cc);
-        const scaled = round.apply(sum, q.ofm_scale.scale, @intCast(q.ofm_scale.shift), fmts.rounding);
-        const out = lut.finalize(scaled, zp_out, fmts.ofm, q, table);
-        const o_at = addr.address(inputs.bases.ofm, maps.ofm, q.ofm_stride, fmts.ofm, yy, xx, cc);
-        try minmax.store(memory, try minmax.location(regions, maps.ofm.region, o_at, 1), out, fmts.ofm);
-        written += 1;
-    };
+    for (0..shape.height) |y| {
+        for (0..shape.width) |x| {
+            const yy: u32 = @intCast(y);
+            const xx: u32 = @intCast(x);
+            written += try runUnpaddedPixel(memory, regions, inputs, fmts, zp_in, zp_out, table, yy, xx, shape.depth);
+        }
+    }
     return written;
+}
+
+fn runPaddedPixel(
+    memory: anytype,
+    regions: *const dma.Regions,
+    inputs: pool.Inputs,
+    fmts: Formats,
+    extent: pool.Step,
+    low: i32,
+    high: i32,
+    table: *const lut.Table,
+    y: u32,
+    x: u32,
+    depth: u32,
+) Error!u64 {
+    var c: u32 = 0;
+    while (c < depth) {
+        const n = span.poolChunkLen(c, depth, fmts.ifm, fmts.ofm);
+        if (n > 1 and tryPaddedChunk(memory, regions, inputs, fmts, extent, low, high, table, y, x, c, n)) {
+            c += n;
+            continue;
+        }
+        for (0..n) |i| {
+            try stepPadded(memory, regions, inputs, fmts, low, high, table, y, x, c + @as(u32, @intCast(i)));
+        }
+        c += n;
+    }
+    return depth;
+}
+
+fn tryPaddedChunk(
+    memory: anytype,
+    regions: *const dma.Regions,
+    inputs: pool.Inputs,
+    fmts: Formats,
+    extent: pool.Step,
+    low: i32,
+    high: i32,
+    table: *const lut.Table,
+    y: u32,
+    x: u32,
+    c: u32,
+    n: u32,
+) bool {
+    const o_off = addr.address(inputs.bases.ofm, inputs.maps.ofm, inputs.quant.ofm_stride, fmts.ofm, y, x, c);
+    const o_at = minmax.location(regions, inputs.maps.ofm.region, o_off, n) catch return false;
+    const st = pool.step(inputs.kernel.stride);
+    var sums: [span.tile_elems]i64 = @splat(0);
+    const count = span.sumPaddedI8Window(
+        memory,
+        regions,
+        inputs,
+        fmts.ifm,
+        extent.y,
+        extent.x,
+        st.y,
+        st.x,
+        y,
+        x,
+        c,
+        n,
+        o_at,
+        &sums,
+    ) orelse return false;
+    if (count == 0) return false;
+    var out_buf: [span.tile_elems]u8 = undefined;
+    for (0..n) |i| {
+        const out = lut.finalize(divide(sums[i], count, low, high), 0, fmts.ofm, inputs.quant, table);
+        out_buf[i] = @truncate(@as(u32, @bitCast(out)));
+    }
+    return span.tryWriteChunk(memory, o_at, out_buf[0..n]);
+}
+
+fn runUnpaddedPixel(
+    memory: anytype,
+    regions: *const dma.Regions,
+    inputs: pool.Inputs,
+    fmts: Formats,
+    zp_in: i32,
+    zp_out: i32,
+    table: *const lut.Table,
+    y: u32,
+    x: u32,
+    depth: u32,
+) Error!u64 {
+    const q = inputs.quant;
+    const maps = inputs.maps;
+    var c: u32 = 0;
+    while (c < depth) {
+        const n = span.poolChunkLen(c, depth, fmts.ifm, fmts.ofm);
+        if (n > 1 and tryUnpaddedChunk(memory, regions, inputs, fmts, zp_in, zp_out, table, y, x, c, n)) {
+            c += n;
+            continue;
+        }
+        for (0..n) |i| {
+            const cc = c + @as(u32, @intCast(i));
+            const sum = try windowSum(memory, regions, inputs, fmts.ifm, zp_in, y, x, cc);
+            const scaled = round.apply(sum, q.ofm_scale.scale, @intCast(q.ofm_scale.shift), fmts.rounding);
+            const out = lut.finalize(scaled, zp_out, fmts.ofm, q, table);
+            const o_off = addr.address(inputs.bases.ofm, maps.ofm, q.ofm_stride, fmts.ofm, y, x, cc);
+            try minmax.store(memory, try minmax.location(regions, maps.ofm.region, o_off, 1), out, fmts.ofm);
+        }
+        c += n;
+    }
+    return depth;
+}
+
+fn tryUnpaddedChunk(
+    memory: anytype,
+    regions: *const dma.Regions,
+    inputs: pool.Inputs,
+    fmts: Formats,
+    zp_in: i32,
+    zp_out: i32,
+    table: *const lut.Table,
+    y: u32,
+    x: u32,
+    c: u32,
+    n: u32,
+) bool {
+    const q = inputs.quant;
+    const o_off = addr.address(inputs.bases.ofm, inputs.maps.ofm, q.ofm_stride, fmts.ofm, y, x, c);
+    const o_at = minmax.location(regions, inputs.maps.ofm.region, o_off, n) catch return false;
+    const kh = @as(u32, inputs.kernel.height_m1) + 1;
+    const kw = @as(u32, inputs.kernel.width_m1) + 1;
+    const st = pool.step(inputs.kernel.stride);
+    var sums: [span.tile_elems]i64 = @splat(-@as(i64, zp_in) * @as(i64, kh * kw));
+    if (!span.sumUnpaddedI8Window(memory, regions, inputs, fmts.ifm, kh, kw, st.y, st.x, y, x, c, n, o_at, &sums)) {
+        return false;
+    }
+    var out_buf: [span.tile_elems]u8 = undefined;
+    const shift: u6 = @intCast(q.ofm_scale.shift);
+    for (0..n) |i| {
+        const scaled = round.apply(sums[i], q.ofm_scale.scale, shift, fmts.rounding);
+        const out = lut.finalize(scaled, zp_out, fmts.ofm, q, table);
+        out_buf[i] = @truncate(@as(u32, @bitCast(out)));
+    }
+    return span.tryWriteChunk(memory, o_at, out_buf[0..n]);
 }
 
 const vela = chip_root.periph.npu.vela;
