@@ -161,3 +161,8 @@ pub fn regionsFor(mem: *const machine_memory.MemoryMap, buf: *[max_regions]Regio
     }
     return buf[0..n];
 }
+
+test {
+    _ = json;
+    _ = text;
+}

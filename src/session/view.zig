@@ -60,3 +60,62 @@ pub fn instruction(out: anytype, core: core_view.View, image: ?elf.Image, addres
     try out.print("{s}", .{row.text.slice()});
     return row.size;
 }
+
+test "view words formats zero, multi-line rows, unreadable cells, and u32 wrap" {
+    var mem: ViewRam = .{};
+    mem.put(0x0000_0000, 0x1122_3344);
+    mem.put(0x0000_0004, 0x5566_7788);
+    var cpu: ViewCpu = .{ .bus = mem.asBus() };
+    const v: core_view.View = .{ .zig = .{ .cpu = &cpu } };
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try words(&out.writer, v, 0, 0);
+    try std.testing.expectEqualStrings("", out.written());
+    try words(&out.writer, v, 0, 5);
+    try std.testing.expectEqualStrings(
+        "0x00000000: 0x11223344 0x55667788 <unreadable> <unreadable>\n" ++
+            "0x00000010: <unreadable>\n",
+        out.written(),
+    );
+    out.clearRetainingCapacity();
+    try words(&out.writer, v, 0xFFFF_FFFC, 2);
+    try std.testing.expectEqualStrings("0xFFFFFFFC: <unreadable> 0x11223344\n", out.written());
+}
+
+test "view word formats hex and decimal and propagates unreadable errors" {
+    var mem: ViewRam = .{};
+    mem.put(0x0000_0000, 42);
+    var cpu: ViewCpu = .{ .bus = mem.asBus() };
+    const v: core_view.View = .{ .zig = .{ .cpu = &cpu } };
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try word(&out.writer, v, "val", 0);
+    try std.testing.expectEqualStrings("val = 0x0000002A (42)\n", out.written());
+    try std.testing.expectError(ViewBus.Error.Unmapped, word(&out.writer, v, "bad", 0x100));
+}
+
+const std = @import("std");
+const ViewBus = @import("ra8_chip").core.cpu.bus;
+const ViewCpu = @import("ra8_chip").core.cpu.cpu.Cpu;
+
+const ViewRam = struct {
+    data: [8]u8 = @splat(0),
+
+    fn put(self: *ViewRam, at: u32, val: u32) void {
+        std.mem.writeInt(u32, self.data[at..][0..4], val, .little);
+    }
+
+    fn asBus(self: *ViewRam) ViewBus.Bus {
+        return .{ .ctx = self, .vtable = &.{ .read = readFn, .write = writeFn } };
+    }
+
+    fn readFn(ctx: *anyopaque, addr: u32, into: []u8) ViewBus.Error!void {
+        const self: *ViewRam = @ptrCast(@alignCast(ctx));
+        if (@as(u64, addr) + into.len > self.data.len) return ViewBus.Error.Unmapped;
+        @memcpy(into, self.data[addr..][0..into.len]);
+    }
+
+    fn writeFn(_: *anyopaque, _: u32, _: []const u8) ViewBus.Error!void {
+        return ViewBus.Error.Unmapped;
+    }
+};

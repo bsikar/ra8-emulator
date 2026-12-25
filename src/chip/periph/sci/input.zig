@@ -79,3 +79,90 @@ pub const Input = struct {
         }
     }
 };
+
+test "sci input pollPush emits due reply with newline and clears source on EOF" {
+    var src: TestSource = .{ .chunks = &.{ "hi", "" } };
+    var rx: TestRx = .{};
+    var inp: Input = .{
+        .source = src.source(),
+        .reply = .{ .prompt = ">", .text = "ok", .due = true },
+    };
+    inp.pollPush(&rx);
+    try std.testing.expect(inp.reply.sent);
+    try std.testing.expect(!inp.reply.due);
+    try std.testing.expectEqualStrings("ok\nhi", rx.slice());
+    inp.pollPush(&rx);
+    try std.testing.expectEqual(@as(?ByteSource, null), inp.source);
+}
+
+test "sci input hook routes bytes and heldFn suppresses replay input while marking reply sent" {
+    var unit = sci.Sci.init();
+    var hlog: TestHook = .{ .held = true };
+    var inp: Input = .{
+        .reply = .{ .prompt = ">", .text = "skip", .due = true },
+        .hook = hlog.hook(),
+    };
+    inp.poll(&unit);
+    try std.testing.expect(inp.reply.sent);
+    try std.testing.expect(!inp.reply.due);
+    try std.testing.expectEqual(@as(usize, 0), hlog.len);
+    hlog.held = false;
+    inp.reply = .{ .prompt = ">", .text = "go", .due = true };
+    inp.poll(&unit);
+    try std.testing.expectEqualStrings("go\n", hlog.buf[0..hlog.len]);
+}
+
+const std = @import("std");
+
+const TestRx = struct {
+    buf: [32]u8 = undefined,
+    len: usize = 0,
+
+    pub fn pushRx(self: *TestRx, ch: u8) void {
+        self.buf[self.len] = ch;
+        self.len += 1;
+    }
+
+    fn slice(self: *const TestRx) []const u8 {
+        return self.buf[0..self.len];
+    }
+};
+
+const TestSource = struct {
+    chunks: []const []const u8,
+    idx: usize = 0,
+
+    fn source(self: *TestSource) ByteSource {
+        return .{ .context = @intFromPtr(self), .readFn = readFn };
+    }
+
+    fn readFn(ctx: usize, into: []u8) ?usize {
+        const self: *TestSource = @ptrFromInt(ctx);
+        if (self.idx >= self.chunks.len) return null;
+        const c = self.chunks[self.idx];
+        self.idx += 1;
+        @memcpy(into[0..c.len], c);
+        return c.len;
+    }
+};
+
+const TestHook = struct {
+    held: bool = false,
+    buf: [32]u8 = undefined,
+    len: usize = 0,
+
+    fn hook(self: *TestHook) Hook {
+        return .{ .context = self, .feedFn = feedFn, .heldFn = heldFn };
+    }
+
+    fn feedFn(ctx: *anyopaque, bytes: []const u8) void {
+        const self: *TestHook = @ptrCast(@alignCast(ctx));
+        @memcpy(self.buf[self.len..][0..bytes.len], bytes);
+        self.len += bytes.len;
+    }
+
+    fn heldFn(ctx: *anyopaque) bool {
+        const self: *TestHook = @ptrCast(@alignCast(ctx));
+        return self.held;
+    }
+};

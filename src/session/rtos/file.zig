@@ -124,3 +124,42 @@ fn coreOf(word: []const u8) Error!u1 {
 fn number(comptime T: type, word: ?[]const u8, base: u8) !T {
     return std.fmt.parseInt(T, word orelse return error.BadLine, base);
 }
+
+test "rtos file nameFor keeps CPU0 path, appends .cpu1 for CPU1, and checks buffer size" {
+    var buf: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("trace.log", try nameFor("trace.log", 0, &buf));
+    try std.testing.expectEqualStrings("trace.log.cpu1", try nameFor("trace.log", 1, &buf));
+    var tiny: [4]u8 = undefined;
+    try std.testing.expectError(error.NoSpaceLeft, nameFor("trace.log", 1, &tiny));
+}
+
+test "rtos file write and read round-trip all four event kinds and dropped count" {
+    var trace: rtos_trace.Trace = .{ .dropped = 7 };
+    trace.events[0] = .{ .when = 10, .core = 0, .kind = .switch_to, .thread = 0x2200_1000 };
+    trace.events[1] = .{ .when = 20, .core = 1, .kind = .idle };
+    trace.events[2] = .{ .when = 30, .core = 0, .kind = .enter, .exception = 15 };
+    trace.events[3] = .{ .when = 40, .core = 0, .kind = .leave, .exception = 15 };
+    trace.len = 4;
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try write(&out.writer, &trace);
+    var parsed_buf: [8]Event = undefined;
+    const loaded = try read(out.written(), &parsed_buf);
+    try std.testing.expectEqual(@as(usize, 4), loaded.events.len);
+    try std.testing.expectEqual(@as(usize, 7), loaded.dropped);
+    try std.testing.expectEqual(@as(u32, 0x2200_1000), loaded.events[0].thread);
+    try std.testing.expectEqual(rtos_trace.Kind.idle, loaded.events[1].kind);
+    try std.testing.expectEqual(@as(u16, 15), loaded.events[2].exception);
+    try std.testing.expectEqual(rtos_trace.Kind.leave, loaded.events[3].kind);
+}
+
+test "rtos file read rejects bad headers, missing trailers, malformed lines, and overflow" {
+    var buf: [1]Event = undefined;
+    try std.testing.expectError(Error.BadHeader, read("wrong\n# dropped 0\n", &buf));
+    try std.testing.expectError(Error.Truncated, read(header ++ "\n1 cpu0 idle\n", &buf));
+    try std.testing.expectError(Error.BadLine, read(header ++ "\n1 cpu2 idle\n# dropped 0\n", &buf));
+    try std.testing.expectError(Error.BadLine, read(header ++ "\n1 cpu0 switch 1234\n# dropped 0\n", &buf));
+    try std.testing.expectError(Error.BadLine, read(header ++ "\n1 cpu0 idle extra\n# dropped 0\n", &buf));
+    try std.testing.expectError(Error.BadLine, read(header ++ "\n# dropped 0\n1 cpu0 idle\n", &buf));
+    try std.testing.expectError(Error.TooMany, read(header ++ "\n1 cpu0 idle\n2 cpu0 idle\n# dropped 0\n", &buf));
+}

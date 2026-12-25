@@ -794,6 +794,7 @@ test {
     _ = sci_lin;
     _ = sci_status;
     _ = snapshot;
+    _ = input;
     _ = spi;
     _ = tap;
 }
