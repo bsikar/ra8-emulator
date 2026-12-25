@@ -124,8 +124,15 @@ fn exec(cpu: *Cpu, instr: Instr) op.Error!void {
         opcodes.sub => flags.addWithCarry(n, ~m.result, true),
         else => flags.addWithCarry(~n, m.result, true),
     };
+    if (f.rd == 13 and spExceedsLimit(cpu, f.opcode, m.result, sum.result)) return error.StackOverflow;
     if (f.rd != 15) cpu.regs.set(f.rd, sum.result);
     if (f.s) flags.setNZCV(&cpu.regs, sum);
+}
+
+fn spExceedsLimit(cpu: *const Cpu, opcode: u4, rhs: u32, result: u32) bool {
+    if (opcode == opcodes.sub) return cpu.regs.spUnderflows(rhs);
+    const limit = cpu.regs.spLimit();
+    return limit != 0 and result < limit;
 }
 
 const test_Cpu = chip_root.core.cpu.cpu.Cpu;
@@ -214,4 +221,18 @@ test "add.w with Rn of SP is claimed, SP or PC elsewhere is not" {
     try std.testing.expect(dp_shifted.group.decode(wide(0xEA01, 0x000F)) == null);
     try std.testing.expect(dp_shifted.group.decode(wide(0xEAC1, 0x0002)) == null); // PKH
     try std.testing.expect(dp_shifted.group.decode(wide(0xEB01, 0x8002)) == null);
+}
+
+test "sub.w and negative add.w writing SP fault StackOverflow across MSPLIM" {
+    var cpu = fresh();
+    cpu.regs.msp = 0x2000_0200;
+    cpu.regs.msplim = 0x2000_0100;
+    cpu.regs.set(2, 0x180);
+    // sub.w sp, sp, r2 -> hw1 0xEBAD, hw2 0x0D02
+    try std.testing.expectError(error.StackOverflow, run(&cpu, 0xEBAD, 0x0D02));
+    try std.testing.expectEqual(@as(u32, 0x2000_0200), cpu.regs.msp);
+    // add.w sp, sp, r2 with negative r2 = -0x180 -> hw1 0xEB0D, hw2 0x0D02
+    cpu.regs.set(2, 0xFFFF_FE80);
+    try std.testing.expectError(error.StackOverflow, run(&cpu, 0xEB0D, 0x0D02));
+    try std.testing.expectEqual(@as(u32, 0x2000_0200), cpu.regs.msp);
 }

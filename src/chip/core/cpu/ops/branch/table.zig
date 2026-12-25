@@ -5,6 +5,7 @@
 //! left unclaimed.
 const std = @import("std");
 
+const alignment = @import("../../alignment.zig");
 const Cpu = @import("../../cpu.zig").Cpu;
 const Instr = @import("../../instr.zig").Instr;
 const op = @import("../../op.zig");
@@ -53,6 +54,7 @@ fn run(cpu: *Cpu, instr: Instr) op.Error!void {
     const at = entry(cpu, instr);
     var halfwords: u32 = undefined;
     if (isHalf(instr)) {
+        try alignment.memU(cpu.bus, at, 2);
         halfwords = try cpu.bus.readHalf(at);
     } else {
         var byte: [1]u8 = undefined;
@@ -119,4 +121,13 @@ test "unclaimed: Rn = SP, Rm = SP or PC, other hw2 bits, 16-bit" {
     try std.testing.expect(table_branch.group.decode(wide(0xE8D1, 0x0F01)) == null);
     const narrow: test_Instr = .{ .address = here, .hw1 = 0xE8DF, .size = 2 };
     try std.testing.expect(table_branch.group.decode(narrow) == null);
+}
+
+test "tbh at an odd address faults when CCR.UNALIGN_TRP is set" {
+    var ram: ram_mod.Ram = .{};
+    ram.putWord(chip_root.core.memmap.scb.ccr, 1 << 3);
+    var cpu = try ram_mod.boot(&ram);
+    cpu.regs.set(0, ram_mod.base + 0x101);
+    cpu.regs.set(1, 0);
+    try std.testing.expectError(error.Unaligned, test_run(&cpu, 0xE8D0, 0xF011));
 }

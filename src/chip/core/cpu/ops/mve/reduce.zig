@@ -156,11 +156,13 @@ fn decode(instr: Instr) ?op.Exec {
 fn exec(cpu: *Cpu, instr: Instr) op.Error!void {
     const f = fieldsOf(instr).?;
     const bank = &cpu.fp.bank;
-    const qm = activeOnly(mve.qreg.read(bank, f.qm), f.size, mve_beats.mask(cpu));
+    const mask = mve_beats.mask(cpu);
+    const qm = activeOnly(mve.qreg.read(bank, f.qm), f.size, mask);
     const qn = mve.qreg.read(bank, f.qn);
+    const keep_acc = f.accumulate or (mve_beats.pending(cpu) & 0x000F == 0);
     switch (f.kind) {
         .addv, .mladav => {
-            const acc: u32 = if (f.accumulate) cpu.regs.get(f.rda) else 0;
+            const acc: u32 = if (keep_acc) cpu.regs.get(f.rda) else 0;
             const r = if (f.kind == .addv)
                 reduce.addv(acc, qm, f.size, f.unsigned)
             else
@@ -169,7 +171,7 @@ fn exec(cpu: *Cpu, instr: Instr) op.Error!void {
         },
         .addlv, .mlaldav => {
             const old = @as(u64, cpu.regs.get(f.rda_hi)) << 32 | cpu.regs.get(f.rda);
-            const acc: u64 = if (f.accumulate) old else 0;
+            const acc: u64 = if (keep_acc) old else 0;
             const r = if (f.kind == .addlv)
                 reduce.addlv(acc, qm, f.unsigned)
             else
@@ -261,4 +263,15 @@ test "unclaimed: u with x, vaddv size 11, rdahi of sp" {
     try std.testing.expect(test_reduce.group.decode(wide(0xFEF4, 0x1E02)) == null);
     try std.testing.expect(test_reduce.group.decode(wide(0xEEFD, 0x0F02)) == null);
     try std.testing.expect(test_reduce.group.decode(wide(0xEEE4, 0x0E02)) == null);
+}
+
+test "non-accumulating vaddv preserves partial Rda sum when resumed mid-beats via ECI" {
+    const it_state = chip_root.core.cpu.it_state;
+    var cpu: test_Cpu = .{ .bus = undefined };
+    // High 8 bytes are 0x01 each (sum = 8), low 8 bytes already summed as 100 in beat 0-1.
+    test_qreg.write(&cpu.fp.bank, 0, test_bytes);
+    cpu.regs.set(0, 100);
+    cpu.regs.xpsr = it_state.put(cpu.regs.xpsr, 0x20); // ECI = a0a1
+    try run(&cpu, 0xFEF1, 0x0F00); // vaddv.u8 r0, q0 (non-accumulating)
+    try std.testing.expectEqual(@as(u32, 108), cpu.regs.get(0));
 }

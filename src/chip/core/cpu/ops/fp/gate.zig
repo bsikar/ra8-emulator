@@ -124,6 +124,7 @@ fn hideSecure(cpu: *Cpu) void {
         cpu.fp.bank.writeS(@intCast(i), 0);
     }
     cpu.fp.fpscr = @TypeOf(cpu.fp.fpscr).fromBits(0);
+    cpu.fp.vpr = .{};
 }
 
 /// PreserveFPState under the MPU as the lazy entry saw it: privileged as
@@ -375,4 +376,19 @@ test "NOCP with USGFAULTENA clear escalates to HardFault with HFSR.FORCED" {
     try std.testing.expectEqual(hard_handler, cpu.regs.pc);
     try std.testing.expectEqual(nocp_bit, ram.word(memmap.scb.cfsr));
     try std.testing.expectEqual(forced, ram.word(memmap.scb.hfsr));
+}
+
+test "hideSecure clears Secure VPR after lazy preservation even when FPCA is already set" {
+    var ram: fixture.Ram = .{};
+    var cpu = try fixture.boot(&ram);
+    const at = fixture.msp_top - 0x88;
+    cpu.fp.context.writeFpcar(at);
+    cpu.fp.context.fpccr.lspact = 1;
+    cpu.fp.context.fpccr.s = 1;
+    cpu.fp.vpr = @bitCast(@as(u32, 0x0084_A55A));
+    cpu.regs.control |= test_fpca;
+    cpu.banked.current = .non_secure;
+    try test_run(&cpu, 0xEE30, 0x0A81); // vadd.f32 s0, s1, s2
+    try std.testing.expectEqual(@as(u32, 0x0084_A55A), ram.word(at + 0x44));
+    try std.testing.expectEqual(@as(u32, 0), @as(u32, @bitCast(cpu.fp.vpr)));
 }

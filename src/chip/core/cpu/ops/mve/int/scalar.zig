@@ -105,7 +105,7 @@ fn execFor(comptime kind: Kind, comptime size: Size, comptime unsigned: bool) op
                 .vhsub => mve.int.pairwise(a, b, size, unsigned, .hsub),
                 .vqadd, .vqsub => blk: {
                     const sub = kind == .vqsub;
-                    if (mve.int.saturating(a & live, b, size, unsigned, sub).saturated) cpu.fp.fpscr.qc = 1;
+                    if (mve.int.saturating(a & live, b & live, size, unsigned, sub).saturated) cpu.fp.fpscr.qc = 1;
                     break :blk mve.int.saturating(a, b, size, unsigned, sub).value;
                 },
                 .vqdmulh, .vqrdmulh => blk: {
@@ -224,4 +224,19 @@ test "vbrsr writes only the lanes VPR leaves live" {
     test_qreg.write(&cpu.fp.bank, 0, 0xAAAA_0000);
     cpu.fp.vpr = chip_root.core.cpu.mve.vpt.open(.{ .p0 = 0x0003 }, 0b1000);
     try std.testing.expectEqual(@as(u128, 0xAAAA_8000), try run(&cpu, 0xFE13, 0x1E62, 0x0001_0001, 16) & 0xFFFF_FFFF);
+}
+
+test "predicated vqsub.u32 and vqsub.s8 by scalar do not set QC from inactive lanes" {
+    const vpt = chip_root.core.cpu.mve.vpt;
+    // vqsub.u32 q0, q1, r2: U=1, size=2, Qn=1, B=0 -> 0xFE22; Qd=0, T=1, 0x1F60 | r2 -> 0x1F62.
+    var u_cpu = fresh();
+    u_cpu.fp.vpr = vpt.open(.{ .p0 = 0x000F }, 0b1000); // only lane 0 active
+    _ = try run(&u_cpu, 0xFE22, 0x1F62, 0x0000_0000_0000_0000_0000_0000_0000_0010, 5);
+    try std.testing.expectEqual(@as(u1, 0), u_cpu.fp.fpscr.qc);
+
+    // vqsub.s8 q0, q1, r2 with Rm = -128 (0x80): 0 - (-128) would saturate inactive lanes if b is unmasked.
+    var s_cpu = fresh();
+    s_cpu.fp.vpr = vpt.open(.{ .p0 = 0x0001 }, 0b1000); // only byte 0 active
+    _ = try run(&s_cpu, 0xEE02, 0x1F62, 0x0000_0000_0000_0000_0000_0000_0000_0080, 0x80);
+    try std.testing.expectEqual(@as(u1, 0), s_cpu.fp.fpscr.qc);
 }

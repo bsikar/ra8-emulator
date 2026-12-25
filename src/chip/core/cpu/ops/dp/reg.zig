@@ -183,7 +183,7 @@ test "cmp r3, r1 (0x428b) compares the right registers" {
 }
 
 test "inside an IT block only TST, CMP and CMN set flags" {
-    const it: u32 = 1 << 12;
+    const it: u32 = 1 << 11;
     for (cases) |case| {
         var cpu: test_Cpu = .{ .bus = undefined, .regs = .{ .xpsr = thumb | it } };
         cpu.regs.low[0] = case.x;

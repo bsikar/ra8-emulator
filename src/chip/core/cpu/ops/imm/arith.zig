@@ -54,6 +54,7 @@ fn exec(cpu: *Cpu, instr: Instr) op.Error!void {
         opcodes.sub => flags.addWithCarry(n, ~imm, true),
         else => flags.addWithCarry(~n, imm, true),
     };
+    if (f.rd == 13 and f.opcode == opcodes.sub and cpu.regs.spUnderflows(imm)) return error.StackOverflow;
     if (f.rd != 15) cpu.regs.set(f.rd, sum.result);
     if (f.s) flags.setNZCV(&cpu.regs, sum);
 }
@@ -136,4 +137,13 @@ test "unpredictable forms and other opcodes are left unclaimed" {
     try std.testing.expect(imm_arith.group.decode(wide(0xF141, 0x0D01)) == null);
     try std.testing.expect(imm_arith.group.decode(wide(0xF1AD, 0x0F08)) == null);
     try std.testing.expect(imm_arith.group.decode(wide(0xF04F, 0x0001)) == null);
+}
+
+test "sub.w sp, sp, #const faults StackOverflow when crossing MSPLIM" {
+    var cpu = fresh(0);
+    cpu.regs.msp = 0x2000_1000;
+    cpu.regs.msplim = 0x2000_0800;
+    // sub.w sp, sp, #0x1000 -> imm12 = 0xA00 (rot=20, 0x80>>20 = 0x1000): hw1 0xF5AD, hw2 0x5D80
+    try std.testing.expectError(error.StackOverflow, run(&cpu, 0xF5AD, 0x5D80));
+    try std.testing.expectEqual(@as(u32, 0x2000_1000), cpu.regs.msp);
 }

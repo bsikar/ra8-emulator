@@ -62,6 +62,7 @@ fn base(cpu: *Cpu, instr: Instr, rn: u4) u32 {
 
 fn exec(cpu: *Cpu, instr: Instr) op.Error!void {
     const f = Fields.of(instr).?;
+    if (f.rd == 13 and f.sub and cpu.regs.spUnderflows(f.imm12)) return error.StackOverflow;
     const b = base(cpu, instr, f.rn);
     cpu.regs.set(f.rd, if (f.sub) b -% f.imm12 else b +% f.imm12);
 }
@@ -123,4 +124,13 @@ test "movw, movt and hw2 bit 15 stay out" {
     try std.testing.expect(add_sub_wide.group.decode(wide(0, 0xF240, 0x0000)) == null);
     try std.testing.expect(add_sub_wide.group.decode(wide(0, 0xF2C0, 0x0000)) == null);
     try std.testing.expect(add_sub_wide.group.decode(wide(0, 0xF203, 0x833F)) == null);
+}
+
+test "subw sp, sp, #imm12 faults StackOverflow when crossing MSPLIM" {
+    var cpu = fresh();
+    cpu.regs.msp = 0x2000_0200;
+    cpu.regs.msplim = 0x2000_0100;
+    // subw sp, sp, #0x200 -> hw1 0xF2AD (i=0, rn=13), hw2 0x2D00 (imm3=2, rd=13, imm8=0)
+    try std.testing.expectError(error.StackOverflow, run(&cpu, wide(0, 0xF2AD, 0x2D00)));
+    try std.testing.expectEqual(@as(u32, 0x2000_0200), cpu.regs.msp);
 }
