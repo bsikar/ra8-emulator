@@ -22,26 +22,28 @@ const BranchGraph = branch_mod.BranchGraph;
 const ForkRouter = fork_router_mod.ForkRouter;
 
 pub const MockStorage = struct {
+    gpa: std.mem.Allocator,
     bytes: std.ArrayList(u8),
     seg_bytes: std.ArrayList(u8),
     active_branch: u32 = 0,
 
     pub fn init(allocator: std.mem.Allocator) MockStorage {
         return .{
-            .bytes = std.ArrayList(u8).initCapacity(allocator, 1024) catch unreachable,
-            .seg_bytes = std.ArrayList(u8).initCapacity(allocator, 1024) catch unreachable,
+            .gpa = allocator,
+            .bytes = .empty,
+            .seg_bytes = .empty,
         };
     }
 
     pub fn deinit(self: *MockStorage) void {
-        self.bytes.deinit(std.testing.allocator);
-        self.seg_bytes.deinit(std.testing.allocator);
+        self.bytes.deinit(self.gpa);
+        self.seg_bytes.deinit(self.gpa);
     }
 
     pub fn append(context: *anyopaque, b: []const u8) anyerror!void {
         const self: *MockStorage = @ptrCast(@alignCast(context));
-        try self.bytes.appendSlice(std.testing.allocator, b);
-        try self.seg_bytes.appendSlice(std.testing.allocator, b);
+        try self.bytes.appendSlice(self.gpa, b);
+        try self.seg_bytes.appendSlice(self.gpa, b);
     }
 
     pub fn flush(_: *anyopaque) anyerror!void {}
@@ -111,10 +113,14 @@ pub const MockHarness = struct {
 
     pub fn init(allocator: std.mem.Allocator) !*MockHarness {
         const h = try allocator.create(MockHarness);
+        errdefer allocator.destroy(h);
         h.gpa = allocator;
         h.graph = try BranchGraph.init(allocator);
+        errdefer h.graph.deinit();
         h.router = ForkRouter.init(allocator, &h.graph);
+        errdefer h.router.deinit();
         h.mock_storage = MockStorage.init(allocator);
+        errdefer h.mock_storage.deinit();
         h.recorder = try recorder_mod.Recorder.init(allocator, h.mock_storage.storage(), .{});
         h.net_closed = false;
         h.console_fed = null;
@@ -171,3 +177,16 @@ pub const MockHarness = struct {
         self.loaded_image = img;
     }
 };
+
+test "MockHarness.init cleans up partial state on OOM" {
+    for (0..4) |fail_idx| {
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_idx });
+        const result = MockHarness.init(failing.allocator());
+        if (result) |h| {
+            h.deinit();
+            break;
+        } else |err| {
+            try std.testing.expectEqual(error.OutOfMemory, err);
+        }
+    }
+}

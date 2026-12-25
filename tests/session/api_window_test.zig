@@ -95,7 +95,9 @@ test "rewind outside window falls back to history stop-ring or reports error" {
     const session = rig.opened.session();
     session.attachWindow(&win);
 
-    // Asking for more stops than the window contains falls back to stop ring
-    // Since stop ring has no recorded frames for these past positions, it handles gracefully
-    _ = session.rewind(.cpu0, 20) catch {};
+    // Asking for more stops than the window contains falls back to the stop
+    // ring, which has no recorded history and must refuse without moving cursor.
+    const before_cursor = win.cursor();
+    try std.testing.expectError(error.NotRecorded, session.rewind(.cpu0, 20));
+    try std.testing.expectEqual(before_cursor, win.cursor());
 }

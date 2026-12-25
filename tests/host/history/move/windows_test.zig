@@ -294,9 +294,11 @@ test "Windows native move peer proves intent, guards root marker, and commits re
     try std.testing.expectEqual(win32.GetProcessId(peer.child.id.?), bound.value.pid);
     try std.testing.expect(bound.value.birth != 0);
 
-    const marker = try f.cache.dir.openFile(io, history.layout.root.marker, .{ .mode = .read_write });
-    try std.testing.expect(!try marker.tryLock(io, .exclusive));
-    marker.close(io);
+    {
+        const marker = try f.cache.dir.openFile(io, history.layout.root.marker, .{ .mode = .read_write });
+        defer marker.close(io);
+        try std.testing.expect(!try marker.tryLock(io, .exclusive));
+    }
 
     const commit_msg: history.move.wire.Commit = .{
         .version = history.move.wire.version,

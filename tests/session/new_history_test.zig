@@ -28,6 +28,7 @@ const Rig = struct {
 
     fn create(gpa: std.mem.Allocator) !*Rig {
         const rig = try gpa.create(Rig);
+        errdefer gpa.destroy(rig);
         rig.* = .{
             .gpa = gpa,
             .session = undefined,

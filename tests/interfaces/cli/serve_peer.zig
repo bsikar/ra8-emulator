@@ -19,7 +19,11 @@ pub const Peer = struct {
 
     pub fn init(gpa: std.mem.Allocator, wire: rpc.Transport) !*Peer {
         const self = try gpa.create(Peer);
-        self.* = .{ .gpa = gpa, .rx = try gpa.alloc(u8, 2 * Env.max_frame), .tx = try gpa.alloc(u8, Env.max_frame) };
+        errdefer gpa.destroy(self);
+        const rx = try gpa.alloc(u8, 2 * Env.max_frame);
+        errdefer gpa.free(rx);
+        const tx = try gpa.alloc(u8, Env.max_frame);
+        self.* = .{ .gpa = gpa, .rx = rx, .tx = tx };
         self.client = proto.Client.init(wire, self.rx, proto.capabilities);
         return self;
     }
@@ -100,8 +104,9 @@ pub fn listenArgs(argv: []const []const u8, line: []u8) !Listening {
         const got = try child.stderr.?.readStreaming(io, &slices);
         if (got == 0) return error.EndOfStream;
         if (one[0] == '\n') {
-            if (std.mem.startsWith(u8, line[0..at], prefix)) {
-                bound = line[0..at];
+            const trimmed = std.mem.trimEnd(u8, line[0..at], "\r");
+            if (std.mem.startsWith(u8, trimmed, prefix)) {
+                bound = trimmed;
                 break;
             }
             at = 0;
@@ -121,4 +126,13 @@ pub fn socketPath(gpa: std.mem.Allocator, sub: []const u8, name: []const u8) ![]
     const temp = try env.getAlloc(gpa, "TEMP");
     defer gpa.free(temp);
     return std.fmt.allocPrint(gpa, "{s}\\ra8_{s}_{s}", .{ temp, sub, name });
+}
+
+test "Peer.init releases partial allocations on OOM" {
+    var pipes: [2][64]u8 = undefined;
+    var loop = rpc.Loopback.init(&pipes[0], &pipes[1]);
+    for (0..3) |fail_idx| {
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_idx });
+        try std.testing.expectError(error.OutOfMemory, Peer.init(failing.allocator(), loop.a()));
+    }
 }

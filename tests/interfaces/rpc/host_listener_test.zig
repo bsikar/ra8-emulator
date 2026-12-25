@@ -26,6 +26,8 @@ test "the discovery file lists the rpc address and the sessions" {
     var env = try envWithHome(gpa, home);
     defer env.deinit();
     var bound = try listener_mod.Listener.bind(gpa, std.testing.io, &env);
+    var bound_open = true;
+    defer if (bound_open) bound.deinit();
 
     const port = try bound.addGdb("/some/image.elf", null);
     try bound.announce();
@@ -34,8 +36,8 @@ test "the discovery file lists the rpc address and the sessions" {
     const text = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, gpa, .limited(4096));
     defer gpa.free(text);
 
-    var lines = std.mem.splitScalar(u8, std.mem.trim(u8, text, "\n"), '\n');
-    const rpc_line = lines.next().?;
+    var lines = std.mem.splitScalar(u8, std.mem.trim(u8, text, "\r\n"), '\n');
+    const rpc_line = std.mem.trimEnd(u8, lines.next().?, "\r");
     const spec = try cli_app.serve.listen.Spec.parse(rpc_line["rpc ".len..]);
     switch (bound.address) {
         .unix => |path_name| try std.testing.expectEqualStrings(path_name, spec.unix),
@@ -46,10 +48,11 @@ test "the discovery file lists the rpc address and the sessions" {
     }
     var port_buf: [32]u8 = undefined;
     const port_line = try std.fmt.bufPrint(&port_buf, "session {d} /some/image.elf", .{port});
-    try std.testing.expectEqualStrings(port_line, lines.next().?);
+    try std.testing.expectEqualStrings(port_line, std.mem.trimEnd(u8, lines.next().?, "\r"));
     try std.testing.expectEqual(@as(?[]const u8, null), lines.next());
 
     bound.deinit();
+    bound_open = false;
     try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, gpa, .limited(16)));
 }
 

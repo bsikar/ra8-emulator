@@ -118,8 +118,10 @@ test "presentation buckets retain the last frame of each bucket window" {
     try std.testing.expectEqual(@as(usize, 3), dec.buckets.items.len);
 
     const px1 = try gpa.alloc(u8, 4);
+    defer gpa.free(px1);
     @memset(px1, 10);
     const px2 = try gpa.alloc(u8, 4);
+    defer gpa.free(px2);
     @memset(px2, 20);
 
     // Store frame at 5 ms into bucket 0
@@ -131,7 +133,6 @@ test "presentation buckets retain the last frame of each bucket window" {
         .pixels = px1,
         .source = .decoded_segment,
     });
-    gpa.free(px1);
 
     // Store later frame at 12 ms into bucket 0: replaces the earlier frame
     try dec.storeBucketFrame(.{
@@ -142,7 +143,6 @@ test "presentation buckets retain the last frame of each bucket window" {
         .pixels = px2,
         .source = .decoded_segment,
     });
-    gpa.free(px2);
 
     // Bucket 0 should now hold the frame at 12 ms
     const b0 = dec.buckets.items[0];

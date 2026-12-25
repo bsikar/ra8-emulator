@@ -201,8 +201,8 @@ test "a missed hook is caught" {
     defer store.deinit();
     reset();
     listen(&store);
-    const shadow = try std.heap.page_allocator.alloc(u8, 64);
-    defer std.heap.page_allocator.free(shadow);
+    const shadow = try std.testing.allocator.alloc(u8, 64);
+    defer std.testing.allocator.free(shadow);
     @memcpy(shadow, store.span(memmap.sram_base, 64).?);
     try store.write(.none, memmap.sram_base + 4, &.{ 1, 2 });
     @memcpy(shadow[4..6], store.span(memmap.sram_base + 4, 2).?);

@@ -139,7 +139,9 @@ const Setup = struct {
 
     fn open() !*Setup {
         const self = try gpa.create(Setup);
+        errdefer gpa.destroy(self);
         self.h = try fixture.MockHarness.init(gpa);
+        errdefer self.h.deinit();
         self.history = try ra8.session.history.History.init(gpa, undefined, 4);
         self.history.attachRecorder(&self.h.recorder);
         self.h.session.history = &self.history;

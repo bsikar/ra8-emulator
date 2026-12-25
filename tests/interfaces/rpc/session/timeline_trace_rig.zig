@@ -51,9 +51,22 @@ pub const Wire = struct {
 
     pub fn init(gpa: std.mem.Allocator) !*Wire {
         const self = try gpa.create(Wire);
-        self.* = .{ .gpa = gpa, .pipes = undefined, .rx = undefined, .tx = try gpa.alloc(u8, Env.max_frame) };
-        for (&self.pipes) |*pipe| pipe.* = try gpa.alloc(u8, 2 * Env.max_frame);
-        for (&self.rx) |*rx| rx.* = try gpa.alloc(u8, 2 * Env.max_frame);
+        errdefer gpa.destroy(self);
+        const tx = try gpa.alloc(u8, Env.max_frame);
+        errdefer gpa.free(tx);
+        self.* = .{ .gpa = gpa, .pipes = undefined, .rx = undefined, .tx = tx };
+        var pipes_init: usize = 0;
+        errdefer for (self.pipes[0..pipes_init]) |buf| gpa.free(buf);
+        for (&self.pipes) |*pipe| {
+            pipe.* = try gpa.alloc(u8, 2 * Env.max_frame);
+            pipes_init += 1;
+        }
+        var rx_init: usize = 0;
+        errdefer for (self.rx[0..rx_init]) |buf| gpa.free(buf);
+        for (&self.rx) |*rx| {
+            rx.* = try gpa.alloc(u8, 2 * Env.max_frame);
+            rx_init += 1;
+        }
         self.loop = rpc.Loopback.init(self.pipes[0], self.pipes[1]);
         return self;
     }

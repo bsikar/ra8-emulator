@@ -26,11 +26,16 @@ pub const Rig = struct {
 
     pub fn create() !*Rig {
         const self = try std.testing.allocator.create(Rig);
+        errdefer std.testing.allocator.destroy(self);
         self.board = Board.init(std.testing.allocator);
+        errdefer self.board.deinit();
         self.arena = .init(std.testing.allocator);
+        errdefer self.arena.deinit();
         self.plugs = Plugs.init(&self.board, self.arena.allocator());
+        errdefer self.plugs.deinit();
         self.faults = Faults.init(&self.board, self.arena.allocator());
         self.store = try ra8.chip.core.cpu.memory.store.Store.init(null);
+        errdefer self.store.deinit();
         try ra8.board.wiring.attachBlocks(&self.board, .{ .store = &self.store });
         self.bus = ra8.chip.core.cpu.memory.guest.bus.GuestBus.of(&.{ .store = &self.store }, false);
         self.cpu = .{ .bus = self.bus.view() };
