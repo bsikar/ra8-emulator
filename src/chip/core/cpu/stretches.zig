@@ -1,4 +1,6 @@
 //! Scheduler boundaries, snapshot edges, and warm reboot during a core run.
+const std = @import("std");
+
 const boot = @import("boot.zig");
 const cpu_mod = @import("cpu.zig");
 
@@ -48,9 +50,9 @@ fn stepCpu0Interval(
     left: *u64,
     owed: *Owed,
 ) !?cpu_mod.Stop {
-    if (saved.stretch.full == 0) saved.open(widthOf(cpu, edge), cpu.slots);
+    if (saved.stretch.full == 0) saved.open(@max(widthOf(cpu, edge), saved.stretch.carry), cpu.slots);
     const progress = advance(cpu, saved, left.*);
-    left.* -= progress.elapsed;
+    left.* -|= progress.elapsed;
     if (progress.stopped != .count or (!progress.cut and saved.stretch.carry < saved.stretch.full)) {
         owed.out = saved.stretch.carry;
         return progress.stopped;
@@ -107,8 +109,8 @@ const Progress = struct { elapsed: u64, stopped: cpu_mod.Stop, cut: bool };
 fn advance(cpu: *cpu_mod.Cpu, saved: *scheduler.State, left: u64) Progress {
     const width: u32 = @intCast(@min(left, saved.stretch.left()));
     const before = cpu.slots;
-    const stopped = cpu.runToCount(width, cpu.slots + width);
-    const ran: u32 = @intCast(cpu.slots - before);
+    const stopped = cpu.runToCount(width, cpu.slots +| width);
+    const ran: u32 = @intCast(@min(cpu.slots -| before, std.math.maxInt(u32)));
     // A sleeping core can consume the interval without executing every slot.
     const elapsed = if (stopped == .count and cpu.waiting != null) width else ran;
     saved.advance(elapsed, ran);
@@ -118,3 +120,157 @@ fn advance(cpu: *cpu_mod.Cpu, saved: *scheduler.State, left: u64) Progress {
     saved.cut_pending = cut_pending orelse .{};
     return .{ .elapsed = elapsed, .stopped = stopped, .cut = cut };
 }
+
+test "stretches without boundary delegates directly to cpu.run" {
+    var ram = nopLoopRam();
+    var cpu = try test_ram.boot(&ram);
+    var owed: Owed = .{};
+    const stopped = try stretches(&cpu, 5, null, null, &owed, null);
+    try std.testing.expectEqual(cpu_mod.Stop.count, stopped);
+    try std.testing.expectEqual(@as(u64, 5), cpu.retired);
+}
+
+test "stretches closes boundary edges, advances scheduler rounds, and applies sleepFn reach" {
+    var ram = nopLoopRam();
+    var cpu = try test_ram.boot(&ram);
+    var probe: BoundaryProbe = .{ .width = 3, .sleep_reach = 5 };
+    var saved: scheduler.State = .{};
+    var owed: Owed = .{};
+
+    const stopped = try stretches(&cpu, 10, probe.boundary(&saved), null, &owed, null);
+    try std.testing.expectEqual(cpu_mod.Stop.count, stopped);
+    try std.testing.expectEqual(@as(u32, 2), probe.closes);
+    try std.testing.expectEqual(@as(u64, 10), probe.total_charged);
+    try std.testing.expectEqual(@as(u64, 2), saved.at.r);
+    try std.testing.expectEqual(@as(u32, 0), owed.out);
+}
+
+test "stretches preserves owed carry on partial stop and handles owed exceeding width without underflow" {
+    var ram = nopLoopRam();
+    var cpu = try test_ram.boot(&ram);
+    var probe: BoundaryProbe = .{ .width = 8 };
+    var saved: scheduler.State = .{};
+    var owed: Owed = .{ .in = 2 };
+
+    // Budget 3 runs 3 instructions -> carry 5 < full 8, boundary stays open with owed.out = 5.
+    const s1 = try stretches(&cpu, 3, probe.boundary(&saved), null, &owed, null);
+    try std.testing.expectEqual(cpu_mod.Stop.count, s1);
+    try std.testing.expectEqual(@as(u32, 0), probe.closes);
+    try std.testing.expectEqual(@as(u32, 5), owed.out);
+
+    // Carried owed.in (12) > width (4) must clamp full >= carry instead of underflowing stretch.left().
+    var fresh: scheduler.State = .{};
+    var big_owed: Owed = .{ .in = 12 };
+    var probe2: BoundaryProbe = .{ .width = 4 };
+    const s2 = try stretches(&cpu, 1, probe2.boundary(&fresh), null, &big_owed, null);
+    try std.testing.expectEqual(cpu_mod.Stop.count, s2);
+    try std.testing.expectEqual(@as(u32, 1), probe2.closes);
+    try std.testing.expectEqual(@as(u64, 12), probe2.total_charged);
+}
+
+test "stretches finishes loaded cut and cpu1 phases before starting next cpu0 stretch" {
+    var ram = nopLoopRam();
+    var cpu = try test_ram.boot(&ram);
+    var probe: BoundaryProbe = .{ .width = 2 };
+    var saved: scheduler.State = .{};
+    saved.open(4, 0);
+    saved.advance(4, 4);
+    saved.endCpu0(false, true);
+    try std.testing.expectEqual(scheduler.position.Phase.cpu1, saved.at.phase);
+
+    var owed: Owed = .{};
+    const stopped = try stretches(&cpu, 2, probe.boundary(&saved), null, &owed, null);
+    try std.testing.expectEqual(cpu_mod.Stop.count, stopped);
+    // First close completes the loaded cpu1 phase (4), second close completes the new cpu0 stretch (2).
+    try std.testing.expectEqual(@as(u32, 2), probe.closes);
+    try std.testing.expectEqual(@as(u64, 6), probe.total_charged);
+    try std.testing.expectEqual(@as(u64, 2), saved.at.r);
+}
+
+test "stretches handles doneFn stop, warm reboot preserving retired count, and midway snapshot hook" {
+    var ram = nopLoopRam();
+    var cpu = try test_ram.boot(&ram);
+    var reboot: Reboot = .{ .vector_base = test_ram.base, .requested = true };
+    var probe: BoundaryProbe = .{ .width = 2, .stop_after = 2, .reboot = &reboot };
+    var snap: SnapshotProbe = .{};
+    var saved: scheduler.State = .{};
+    var owed: Owed = .{};
+
+    const stopped = try stretches(&cpu, 20, probe.boundary(&saved), null, &owed, snap.snapshot());
+    try std.testing.expectEqual(cpu_mod.Stop.count, stopped);
+    try std.testing.expectEqual(@as(u32, 2), probe.closes);
+    try std.testing.expectEqual(@as(u32, 1), reboot.performed);
+    try std.testing.expect(!reboot.requested);
+    try std.testing.expectEqual(@as(u64, 4), cpu.retired);
+    try std.testing.expectEqual(@as(u32, 1), snap.writes);
+}
+
+const test_ram = @import("exception/test_ram.zig");
+
+fn nopLoopRam() test_ram.Ram {
+    var ram: test_ram.Ram = .{};
+    // Thumb NOP (0xBF00) followed by B -4 (0xE7FD) looping back to code.
+    ram.putHalf(test_ram.code, 0xBF00);
+    ram.putHalf(test_ram.code + 2, 0xE7FD);
+    return ram;
+}
+
+const BoundaryProbe = struct {
+    width: u32 = 4,
+    sleep_reach: ?u32 = null,
+    stop_after: ?u32 = null,
+    reboot: ?*Reboot = null,
+    closes: u32 = 0,
+    total_charged: u64 = 0,
+
+    fn boundary(self: *BoundaryProbe, saved: *scheduler.State) Boundary {
+        return .{
+            .context = self,
+            .widthFn = widthFn,
+            .closeFn = closeFn,
+            .doneFn = if (self.stop_after != null) doneFn else null,
+            .sleepFn = if (self.sleep_reach != null) sleepFn else null,
+            .reboot = self.reboot,
+            .saved = saved,
+        };
+    }
+
+    fn widthFn(ctx: *anyopaque) u32 {
+        const self: *BoundaryProbe = @ptrCast(@alignCast(ctx));
+        return self.width;
+    }
+
+    fn closeFn(ctx: *anyopaque, instructions: u32) anyerror!void {
+        const self: *BoundaryProbe = @ptrCast(@alignCast(ctx));
+        self.closes += 1;
+        self.total_charged += instructions;
+    }
+
+    fn doneFn(ctx: *anyopaque) bool {
+        const self: *BoundaryProbe = @ptrCast(@alignCast(ctx));
+        return self.closes >= (self.stop_after orelse return false);
+    }
+
+    fn sleepFn(ctx: *anyopaque, _: u32) u32 {
+        const self: *BoundaryProbe = @ptrCast(@alignCast(ctx));
+        return self.sleep_reach orelse 0;
+    }
+};
+
+const SnapshotProbe = struct {
+    writes: u32 = 0,
+
+    fn snapshot(self: *SnapshotProbe) Snapshot {
+        return .{ .context = self, .dueFn = dueFn, .atFn = atFn };
+    }
+
+    fn dueFn(ctx: *anyopaque) bool {
+        const self: *SnapshotProbe = @ptrCast(@alignCast(ctx));
+        return self.writes == 0;
+    }
+
+    fn atFn(ctx: *anyopaque, _: *const cpu_mod.Cpu) anyerror!void {
+        const self: *SnapshotProbe = @ptrCast(@alignCast(ctx));
+        self.writes += 1;
+    }
+};

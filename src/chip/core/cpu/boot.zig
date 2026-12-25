@@ -386,5 +386,7 @@ fn armWatch(cpu: *cpu_mod.Cpu, watch: Watch) void {
 }
 
 test {
+    _ = boot_hooks;
     _ = profile;
+    _ = stretch_run;
 }
