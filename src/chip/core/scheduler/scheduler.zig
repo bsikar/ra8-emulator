@@ -45,8 +45,8 @@ pub const State = struct {
     }
 
     pub fn advance(self: *State, elapsed: u32, slots: u32) void {
-        self.stretch.carry += elapsed;
-        self.lengths[0] += slots;
+        self.stretch.carry +|= elapsed;
+        self.lengths[0] +|= slots;
         self.at.o = self.lengths[0];
         self.at.gap = .retired;
     }
@@ -59,12 +59,12 @@ pub const State = struct {
     }
 
     pub fn next(self: *State) void {
-        self.at.r += 1;
+        self.at.r +|= 1;
         self.at.phase = .cpu0;
         self.at.o = 0;
         self.at.gap = .retired;
         for (&self.base, self.lengths) |*base, length| {
-            base.* += length;
+            base.* +|= length;
         }
         self.lengths = .{ 0, 0 };
         self.stretch = .{};
@@ -137,4 +137,69 @@ test {
     _ = position;
     _ = rate;
     _ = stretch;
+}
+
+test "scheduler validTurnShare accepts divider-produced shares and rejects impossible values" {
+    const share = rate.turn(100, 0);
+    try std.testing.expect(scheduler.validTurnShare(100, share));
+    try std.testing.expect(!scheduler.validTurnShare(100, 100_000));
+}
+
+test "scheduler State.valid covers cpu0, cpu1, board, and cut phases accurately" {
+    var s: scheduler.State = .{};
+    try std.testing.expect(s.valid());
+
+    // Open stretch and advance partially inside cpu0.
+    s.open(10, 50);
+    s.advance(4, 4);
+    try std.testing.expect(s.valid());
+    s.lengths[1] = 1; // cpu1 length non-zero during cpu0 phase is invalid
+    try std.testing.expect(!s.valid());
+    s.lengths[1] = 0;
+
+    // Spend full stretch and transition to dual-core cpu1 phase.
+    s.advance(6, 6);
+    s.endCpu0(false, true);
+    try std.testing.expectEqual(scheduler.position.Phase.cpu1, s.at.phase);
+    try std.testing.expect(s.valid());
+
+    // A cut stretch skips cpu1 and transitions straight to board phase.
+    var cut_s: scheduler.State = .{};
+    cut_s.open(10, 0);
+    cut_s.advance(3, 3);
+    cut_s.endCpu0(true, true);
+    try std.testing.expectEqual(scheduler.position.Phase.board, cut_s.at.phase);
+    try std.testing.expect(cut_s.valid());
+}
+
+test "scheduler State.valid rejects max round, dirty cut_pending without cut, and length > carry" {
+    var s: scheduler.State = .{};
+    s.at.r = std.math.maxInt(u64);
+    try std.testing.expect(!s.valid());
+
+    s = .{};
+    s.cut_pending.old_reload = 100; // non-zero cut_pending when cut=false is invalid
+    try std.testing.expect(!s.valid());
+
+    s = .{};
+    s.open(10, 0);
+    s.advance(3, 5); // lengths[0] (5) > carry (3) is invalid
+    try std.testing.expect(!s.valid());
+}
+
+test "scheduler advance and next saturate near integer limits instead of panicking" {
+    var s: scheduler.State = .{};
+    s.at.r = std.math.maxInt(u64);
+    s.base[0] = std.math.maxInt(u64) - 2;
+    s.stretch.carry = std.math.maxInt(u32) - 1;
+    s.lengths[0] = std.math.maxInt(u32) - 1;
+
+    s.advance(10, 10);
+    try std.testing.expectEqual(std.math.maxInt(u32), s.stretch.carry);
+    try std.testing.expectEqual(std.math.maxInt(u32), s.lengths[0]);
+
+    s.next();
+    try std.testing.expectEqual(std.math.maxInt(u64), s.at.r);
+    try std.testing.expectEqual(std.math.maxInt(u64), s.base[0]);
+    try std.testing.expectEqual(@as(u32, 0), s.lengths[0]);
 }
