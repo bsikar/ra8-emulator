@@ -155,7 +155,7 @@ pub const Recorder = struct {
         while (probes < block_capacity) : (probes += 1) {
             const slot = &self.blocks[idx];
             if (!slot.occupied) {
-                if (self.blocks_used >= self.block_limit) {
+                if (self.blocks_used >= @min(self.block_limit, block_capacity)) {
                     self.block_overflows +|= 1;
                     return;
                 }
@@ -185,7 +185,7 @@ pub const Recorder = struct {
         while (probes < branch_capacity) : (probes += 1) {
             const slot = &self.branches[idx];
             if (!slot.occupied) {
-                if (self.branches_used >= self.branch_limit) {
+                if (self.branches_used >= @min(self.branch_limit, branch_capacity)) {
                     self.branch_overflows +|= 1;
                     return;
                 }
@@ -370,5 +370,25 @@ test "bounded recorder tracks overflows cleanly when limit reached" {
     try std.testing.expectEqual(@as(usize, 4), rec.blocks_used);
     try std.testing.expectEqual(@as(usize, 4), rec.branches_used);
     try std.testing.expectEqual(@as(u64, 2), rec.block_overflows);
+    try std.testing.expectEqual(@as(u64, 2), rec.branch_overflows);
+}
+
+test "coverage recorder clamps oversized block_limit and branch_limit to table capacity" {
+    const rec = try std.testing.allocator.create(Recorder);
+    defer std.testing.allocator.destroy(rec);
+    rec.* = .{
+        .enabled = true,
+        .block_limit = Recorder.block_cap + 8,
+        .branch_limit = Recorder.branch_cap + 8,
+    };
+    for (0..Recorder.block_cap + 3) |i| {
+        rec.recordBlock(@intCast(i * 2));
+    }
+    for (0..Recorder.branch_cap + 2) |i| {
+        rec.recordBranch(@intCast(i * 2), (i & 1) == 0);
+    }
+    try std.testing.expectEqual(Recorder.block_cap, rec.blocks_used);
+    try std.testing.expectEqual(@as(u64, 3), rec.block_overflows);
+    try std.testing.expectEqual(Recorder.branch_cap, rec.branches_used);
     try std.testing.expectEqual(@as(u64, 2), rec.branch_overflows);
 }

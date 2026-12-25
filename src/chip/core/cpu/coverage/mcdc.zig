@@ -262,7 +262,8 @@ pub const McdcTracker = struct {
                 return;
             }
         }
-        if (self.decisions_used >= self.decision_limit) {
+        const limit = @min(self.decision_limit, decision_capacity);
+        if (self.decisions_used >= limit) {
             self.overflow_decisions +|= 1;
             return;
         }
@@ -356,4 +357,13 @@ test "snapshot sorts decisions and reset clears tracked state" {
     tracker.reset();
     try std.testing.expect(tracker.enabled);
     try std.testing.expectEqual(@as(usize, 0), tracker.decisions_used);
+}
+
+test "mcdc clamps oversized decision_limit to capacity without OOB panic" {
+    var tracker: McdcTracker = .{ .enabled = true, .decision_limit = McdcTracker.capacity + 16 };
+    for (0..McdcTracker.capacity + 4) |i| {
+        tracker.recordConditionOutcome(@intCast(i), 1, 1, true);
+    }
+    try std.testing.expectEqual(McdcTracker.capacity, tracker.decisions_used);
+    try std.testing.expectEqual(@as(u64, 4), tracker.overflow_decisions);
 }

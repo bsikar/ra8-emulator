@@ -64,8 +64,12 @@ const State = struct {
     }
 
     fn find(self: *const State, address: u32, size: u3) ?usize {
+        if (size == 0) return null;
+        const lo: u64 = address;
+        const hi: u64 = lo + size;
         for (self.slots[0..self.used], 0..) |slot, k| {
-            if (address < slot.address +% 4 and slot.address < address +% size) return k;
+            const slo: u64 = slot.address;
+            if (lo < slo + 4 and slo < hi) return k;
         }
         return null;
     }
@@ -143,14 +147,14 @@ fn arithmetic(self: *State, i: usize, s: td.Step, now: [16]u32) bool {
     const other: u32 = if (s.rm) |rm| now[rm] else s.imm;
     const result: i64 = switch (s.form) {
         .move => b,
-        .add => a + b,
-        .sub, .compare => a - b,
-        else => unreachable,
+        .add => std.math.add(i64, a, b) catch return false,
+        .sub, .compare => std.math.sub(i64, a, b) catch return false,
+        else => return false,
     };
     if (s.sets_flags and (a != 0 or b != 0) and !dead(self.trace.steps, i)) {
         if (!boundFlagged(self, s, now, a, b, other)) return false;
     }
-    if (s.form != .compare) self.taint[s.rd.?] = result;
+    if (s.form != .compare) self.taint[s.rd orelse return false] = result;
     return true;
 }
 
@@ -158,12 +162,11 @@ fn boundFlagged(self: *State, s: td.Step, now: [16]u32, a: i64, b: i64, other: u
     if (a != 0 and b != 0) return false;
     const moving = if (a != 0) a else b;
     if (moving > max_delta or moving < -max_delta) return false;
-    const x = if (a != 0) now[s.rn.?] else other;
-    const peer = if (a != 0) other else now[s.rn.?];
+    const x = if (a != 0) now[s.rn orelse return false] else other;
     const still: u32 = switch (s.form) {
         .move => 0,
-        .add => 0 -% peer,
-        else => peer,
+        .add => 0 -% (if (a != 0) other else now[s.rn orelse return false]),
+        else => if (a != 0) other else now[s.rn orelse return false],
     };
     self.bound = @min(self.bound, limit(x, moving, still));
     return true;
@@ -174,7 +177,8 @@ fn zeroTest(self: *State, s: td.Step, now: [16]u32) bool {
     const moving = self.of(s.rn);
     if (moving == 0) return true;
     if (moving > max_delta or moving < -max_delta) return false;
-    self.bound = @min(self.bound, limit(now[s.rn.?], moving, 0));
+    const rn = s.rn orelse return false;
+    self.bound = @min(self.bound, limit(now[rn], moving, 0));
     return true;
 }
 
@@ -214,27 +218,32 @@ pub fn limit(x: u32, delta: i64, still: u32) u64 {
     return best;
 }
 
-fn addressOf(s: td.Step, now: [16]u32) u32 {
-    const base = now[s.rn.?];
+fn addressOf(s: td.Step, now: [16]u32) ?u32 {
+    const rn = s.rn orelse return null;
+    const base = now[rn];
     return if (s.post_index) base else base +% s.imm;
 }
 
 fn load(self: *State, s: td.Step, now: [16]u32) bool {
-    const rd = s.rd.?;
-    if (s.rn.? == 15) {
+    const rd = s.rd orelse return false;
+    const rn = s.rn orelse return false;
+    if (rn == 15) {
         self.taint[rd] = 0;
         return true;
     }
     if (self.of(s.rn) != 0) return false;
-    const t = self.wordTaint(addressOf(s, now), s.size) orelse return false;
+    const addr = addressOf(s, now) orelse return false;
+    const t = self.wordTaint(addr, s.size) orelse return false;
     if (rd == 15 and t != 0) return false;
     self.taint[rd] = t;
     return true;
 }
 
 fn store(self: *State, s: td.Step, now: [16]u32) bool {
-    if (s.rn.? == 15 or self.of(s.rn) != 0) return false;
-    return self.setWord(addressOf(s, now), s.size, self.of(s.rd));
+    const rn = s.rn orelse return false;
+    if (rn == 15 or self.of(s.rn) != 0) return false;
+    const addr = addressOf(s, now) orelse return false;
+    return self.setWord(addr, s.size, self.of(s.rd));
 }
 
 fn push(self: *State, s: td.Step, now: [16]u32) bool {
@@ -526,4 +535,39 @@ test "a CBZ on a value faster than the followed pace is refused" {
     trip.add(0xB108, test_regs(&.{.{ 0, 5 }}));
     trip.add(0xE7FD, test_regs(&.{.{ 0, 5 }}));
     try std.testing.expectEqual(@as(?u64, null), trip.trips(&.{}));
+}
+
+test "counted bound handles live MOVS of moving register without null-rn panic" {
+    // ADDS r0, #1 (0x3001); MOVS r1, r0 (0x0001: form=.move, sets_flags=true, rn=null); B back (0xE7FC)
+    var t: Trip = .{};
+    t.head[0] = 1;
+    t.head[1] = 1;
+    t.add(0x3001, test_regs(&.{.{ 0, 10 }}));
+    t.add(0x0001, test_regs(&.{.{ 0, 11 }}));
+    t.add(0xE7FC, test_regs(&.{ .{ 0, 11 }, .{ 1, 11 } }));
+    const bound = t.trips(&.{}) orelse return error.ExpectedBound;
+    try std.testing.expect(bound > 0);
+}
+
+test "counted bound State.find detects top-of-memory 0xFFFF_FFFC slot without u32 wraparound" {
+    var st = State{
+        .trace = .{ .steps = &.{}, .regs = &.{}, .head = @splat(0), .words = &.{} },
+        .taint = @splat(0),
+    };
+    st.slots[0] = .{ .address = 0xFFFF_FFFC, .now = 1, .head = 1 };
+    st.used = 1;
+    try std.testing.expectEqual(@as(?usize, 0), st.find(0xFFFF_FFFC, 4));
+    try std.testing.expectEqual(@as(?usize, 0), st.find(0xFFFF_FFFD, 1));
+    try std.testing.expectEqual(@as(?usize, null), st.find(0xFFFF_FFFC, 0));
+    try std.testing.expectEqual(@as(?i64, 1), st.wordTaint(0xFFFF_FFFC, 4));
+    try std.testing.expectEqual(@as(?i64, null), st.wordTaint(0xFFFF_FFFD, 1));
+}
+
+test "counted bound refuses overflowing i64 deltas cleanly instead of panicking" {
+    var t: Trip = .{};
+    t.head[0] = std.math.maxInt(i64);
+    t.head[1] = 1;
+    // ADD r0, r0, r1 (0x4408) -> a + b overflows i64 -> must return null.
+    t.add(0x4408, test_regs(&.{ .{ 0, 1 }, .{ 1, 1 } }));
+    try std.testing.expectEqual(@as(?u64, null), t.trips(&.{}));
 }
