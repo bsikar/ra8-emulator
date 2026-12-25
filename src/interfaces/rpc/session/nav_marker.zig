@@ -47,13 +47,14 @@ pub fn markerSet(context: *handlers.Context, args: proto.MarkerSetArgs) Outcome 
     const plane = context.transport orelse return refuse();
     const wall = context.wall orelse return refuse();
     const gpa = context.gpa orelse return refuse();
-    const nav = context.session.?.nav_index orelse return refuse();
+    const sess = context.session orelse return refuse();
+    const nav = sess.nav_index orelse return refuse();
     const named = resolve(context, args.place) orelse return .{ .err = .bad_args };
     const address = named & ~@as(u32, 1); // the Thumb bit names the mode, not the place
     const end = historyEnd(plane);
     nav.dropStaleMarkers(end);
     if (nav.markerArrivalCount(args.name) == 0) {
-        const origin = context.session.?.currentPosition();
+        const origin = sess.currentPosition();
         var scan: Scan = .{ .plane = plane };
         const armed = late_marker.armLate(gpa, context.nav.markers, cache_file, args.name, address, end, .{
             .context = &scan,
@@ -83,6 +84,7 @@ fn reply(nav: *const late_marker.NavIndex, name: []const u8) Outcome {
 /// A `0x` address as written, or a symbol of the loaded image.
 fn resolve(context: *handlers.Context, place: []const u8) ?u32 {
     if (place.len > 2 and place[0] == '0' and (place[1] == 'x' or place[1] == 'X')) {
+        for (place[2..]) |ch| if (!std.ascii.isHex(ch)) return null;
         return std.fmt.parseInt(u32, place[2..], 16) catch null;
     }
     const mapping = context.mapping orelse return null;
@@ -93,4 +95,14 @@ fn resolve(context: *handlers.Context, place: []const u8) ?u32 {
 
 fn refuse() Outcome {
     return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.refused)) };
+}
+
+test "resolve rejects signed or underscored hex places and markerSet refuses null session" {
+    var scratch: [64]u8 = undefined;
+    var ctx: handlers.Context = .{ .session = null, .scratch = &scratch };
+    try std.testing.expectEqual(@as(?u32, 0x2000_0100), resolve(&ctx, "0x20000100"));
+    try std.testing.expectEqual(@as(?u32, null), resolve(&ctx, "0x+1000"));
+    try std.testing.expectEqual(@as(?u32, null), resolve(&ctx, "0x1_000"));
+    const outcome = markerSet(&ctx, .{ .name = "m", .place = "0x1000" });
+    try std.testing.expect(outcome == .err);
 }

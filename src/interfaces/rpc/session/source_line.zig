@@ -23,12 +23,14 @@ const Outcome = rpc.Outcome(proto.SourceLine);
 const none: proto.SourceLine = .{ .found = 0, .pc = 0, .line = 0, .path = "" };
 
 pub fn sourceLine(context: *handlers.Context, args: proto.CoreOnly) Outcome {
+    const sess = context.session orelse return refuse(error.NoSession);
     const which: api.Core = @fromBackingInt(@intCast(@backingInt(args.core)));
-    const view = context.session.?.view(which) catch |err| return refuse(err);
+    const view = sess.view(which) catch |err| return refuse(err);
     const pc = view.register(.pc) catch |err| return refuse(err);
     const loaded = imageOf(context, which) orelse return .{ .ok = none };
     const place = (dwarf_line.lookup(dwarf_line.ofImage(loaded), pc) catch null) orelse return .{ .ok = none };
-    var writer: std.Io.Writer = .fixed(context.scratch);
+    const room = @min(context.scratch.len, proto.SourceLine.max_len.path);
+    var writer: std.Io.Writer = .fixed(context.scratch[0..room]);
     session_source.path(&writer, place.file) catch return refuse(error.NoRoom);
     return .{ .ok = .{ .found = 1, .pc = pc, .line = place.line, .path = writer.buffered() } };
 }
@@ -41,6 +43,7 @@ fn imageOf(context: *handlers.Context, core: api.Core) ?Image {
 }
 
 fn refuse(err: anyerror) Outcome {
+    if (err == error.NoSession) return .{ .err = @fromBackingInt(proto.app_codes.no_session) };
     if (err == error.CoreNotAttached) return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.no_core)) };
     return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.refused)) };
 }
@@ -122,4 +125,11 @@ test "the report round-trips through the wire" {
     const encoded = try proto.encode(proto.SourceLine, value, &bytes);
     const decoded = try proto.decode(proto.SourceLine, encoded);
     try std.testing.expectEqualDeep(value, decoded);
+}
+
+test "sourceLine returns no_session instead of panicking when session is null" {
+    var scratch: [64]u8 = undefined;
+    var ctx: handlers.Context = .{ .session = null, .scratch = &scratch };
+    const outcome = sourceLine(&ctx, .{ .core = .cpu0 });
+    try std.testing.expectEqual(proto.app_codes.no_session, @backingInt(outcome.err));
 }

@@ -1,15 +1,19 @@
 //! Answers `Method.list_cores` (RA8EMU-1342) from the session's machine
 //! description. A single-core machine lists only slot 0; CPU1 never appears.
+const std = @import("std");
+
 const api = @import("ra8_session").api;
 const chip = @import("ra8_chip");
 const handlers = @import("handlers.zig");
+const proto = @import("rpc.zig");
 const rpc = @import("ra8_rpc_wire");
 const wire = @import("cores_wire.zig");
 
 pub const Outcome = rpc.Outcome(wire.CoreList);
 
 pub fn listCores(context: *handlers.Context, _: struct {}) Outcome {
-    const desc = context.session.?.machine_desc;
+    const sess = context.session orelse return .{ .err = @fromBackingInt(proto.app_codes.no_session) };
+    const desc = sess.machine_desc;
     const need = wire.max_items * wire.item_bytes;
     if (context.scratch.len < need) {
         return .{ .err = @fromBackingInt(@intCast(handlers.app_codes.too_long)) };
@@ -21,7 +25,7 @@ pub fn listCores(context: *handlers.Context, _: struct {}) Outcome {
         .{ @as(u8, 1), chip.core.machine.Slot.cpu1, api.Core.cpu1 },
     }) |entry| {
         if (desc.core(entry[1])) |info| {
-            wire.put(buf, written, itemOf(entry[0], context.session.?.hasCore(entry[2]), info));
+            wire.put(buf, written, itemOf(entry[0], sess.hasCore(entry[2]), info));
             written += 1;
         }
     }
@@ -58,4 +62,11 @@ fn itemOf(slot: u8, attached: bool, info: chip.core.machine.Core) wire.CoreItem 
     };
     @memcpy(item.name[0..item.name_len], info.name[0..item.name_len]);
     return item;
+}
+
+test "listCores returns no_session instead of panicking when session is null" {
+    var scratch: [64]u8 = undefined;
+    var ctx: handlers.Context = .{ .session = null, .scratch = &scratch };
+    const outcome = listCores(&ctx, .{});
+    try std.testing.expectEqual(proto.app_codes.no_session, @backingInt(outcome.err));
 }

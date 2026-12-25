@@ -101,12 +101,18 @@ pub const Logs = struct {
 
 const Segment = struct { branch: u32, index: u32 };
 
+fn parseStrictU32(text: []const u8) !u32 {
+    if (text.len == 0) return error.BadLogName;
+    for (text) |ch| if (!std.ascii.isDigit(ch)) return error.BadLogName;
+    return std.fmt.parseInt(u32, text, 10) catch return error.BadLogName;
+}
+
 fn segmentOf(leaf: []const u8) !Segment {
     if (std.mem.eql(u8, leaf, "events-0")) return .{ .branch = 0, .index = 0 };
     if (!std.mem.startsWith(u8, leaf, "events-")) return error.BadLogName;
     var parts = std.mem.splitScalar(u8, leaf[7..], '-');
-    const branch = std.fmt.parseInt(u32, parts.next() orelse return error.BadLogName, 10) catch return error.BadLogName;
-    const index = std.fmt.parseInt(u32, parts.next() orelse return error.BadLogName, 10) catch return error.BadLogName;
+    const branch = try parseStrictU32(parts.next() orelse return error.BadLogName);
+    const index = try parseStrictU32(parts.next() orelse return error.BadLogName);
     if (parts.next() != null) return error.BadLogName;
     return .{ .branch = branch, .index = index };
 }
@@ -190,4 +196,13 @@ fn recordedContent(gpa: std.mem.Allocator, candidate: *setup.Served, identity: [
     std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
     if (!std.mem.eql(u8, &identity, digest[0..16])) return error.ObjectIdentityMismatch;
     return bytes;
+}
+
+test "segmentOf rejects signed or underscored log names and accepts canonical segments" {
+    const seg = try segmentOf("events-2-15");
+    try std.testing.expectEqual(@as(u32, 2), seg.branch);
+    try std.testing.expectEqual(@as(u32, 15), seg.index);
+    try std.testing.expectError(error.BadLogName, segmentOf("events-+2-15"));
+    try std.testing.expectError(error.BadLogName, segmentOf("events-2-+15"));
+    try std.testing.expectError(error.BadLogName, segmentOf("events-0_2-15"));
 }

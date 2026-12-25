@@ -11,6 +11,7 @@ pub const Error = error{ Oversize, Truncated };
 pub fn put(out: []u8, at: *usize, frame: proto.StackFrame) !void {
     if (at.* >= out.len) return error.Oversize;
     const body = try proto.encode(proto.StackFrame, frame, out[at.* + 1 ..]);
+    if (body.len > std.math.maxInt(u8)) return error.Oversize;
     out[at.*] = @intCast(body.len);
     at.* += 1 + body.len;
 }
