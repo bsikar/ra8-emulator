@@ -56,7 +56,8 @@ pub const Unit = struct {
     }
 
     pub fn read(self: *const Unit, address: u32, width: u3) u32 {
-        const offset = address -% win_base;
+        if (width == 0 or address < win_base or address - win_base >= win_span) return 0;
+        const offset = address - win_base;
         const aligned = offset & ~@as(u32, 3);
         const word: u32 = switch (aligned) {
             regs.dbgstr => self.dbgstr,
@@ -69,7 +70,8 @@ pub const Unit = struct {
     }
 
     pub fn write(self: *Unit, address: u32, width: u3, value: u32) void {
-        const offset = address -% win_base;
+        if (width == 0 or address < win_base or address - win_base >= win_span) return;
+        const offset = address - win_base;
         const aligned = offset & ~@as(u32, 3);
         const lane: u2 = @intCast(offset & 3);
         switch (aligned) {
@@ -77,7 +79,7 @@ pub const Unit = struct {
             regs.dbgauth0 => {
                 const merged = lanes.merge(self.dbgauth0, lane, width, value);
                 self.dbgauth0 = (merged & dbgauth0_bits.all_enables) | dbgauth0_bits.swdbg;
-                self.lockdown_writes +%= 1;
+                self.lockdown_writes +|= 1;
             },
             regs.alctrl => {
                 const merged = lanes.merge(self.alctrl, lane, width, value);
@@ -95,12 +97,13 @@ pub const Unit = struct {
             .context = self,
             .readFn = readThunk,
             .writeFn = writeThunk,
+            .peekFn = readThunk,
         };
     }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Unit = @ptrCast(@alignCast(context));
+    const self: *const Unit = @ptrCast(@alignCast(context));
     return self.read(address, width);
 }
 
@@ -144,4 +147,67 @@ test "ALCTRL accepts authentication level and fail count bits while DBGSTR stays
     try std.testing.expectEqual(cpu_dbg.alctrl_bits.al0 | (2 << 30), unit.read(at(cpu_dbg.regs.alctrl), 4));
     unit.write(at(cpu_dbg.regs.dbgstopcr), 4, 0x0000_0003);
     try std.testing.expectEqual(@as(u32, 0x0000_0003), unit.read(at(cpu_dbg.regs.dbgstopcr), 4));
+}
+
+test "cpu_dbg guards zero-width and out-of-window accesses without altering state or quiet" {
+    var unit: cpu_dbg.Unit = .{};
+    try std.testing.expect(unit.quiet());
+
+    // Zero-width read returns 0; zero-width write to DBGAUTH0 must not set SWDBG or flip quiet.
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at(cpu_dbg.regs.dbgauth0), 0));
+    unit.write(at(cpu_dbg.regs.dbgauth0), 0, 0);
+    unit.write(at(cpu_dbg.regs.alctrl), 0, 0);
+    try std.testing.expect(unit.quiet());
+    try std.testing.expectEqual(@as(u32, 0), unit.lockdown_writes);
+    try std.testing.expectEqual(cpu_dbg.dbgauth0_bits.all_enables, unit.dbgauth0);
+
+    // Out-of-window and unmapped internal offsets return 0 and ignore writes.
+    try std.testing.expectEqual(@as(u32, 0), unit.read(cpu_dbg.win_base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(cpu_dbg.win_base + cpu_dbg.win_span, 4));
+    try std.testing.expectEqual(@as(u32, 0), unit.read(at(0x040), 4));
+    unit.write(cpu_dbg.win_base - 4, 4, 0xFFFF_FFFF);
+    unit.write(at(0x040), 4, 0xFFFF_FFFF);
+    try std.testing.expect(unit.quiet());
+}
+
+test "cpu_dbg block exposes read, peek, and write thunks with narrow lane merging" {
+    var unit: cpu_dbg.Unit = .{};
+    const blk = unit.block();
+    const peek = blk.peekFn orelse return error.MissingPeek;
+
+    // Narrow byte write to DBGSTOPCR lane 1 and halfword write to ALCTRL.
+    blk.writeFn(blk.context, at(cpu_dbg.regs.dbgstopcr) + 1, 1, 0x3C);
+    try std.testing.expectEqual(@as(u32, 0x0000_3C00), peek(blk.context, at(cpu_dbg.regs.dbgstopcr), 4));
+    try std.testing.expectEqual(@as(u32, 0x3C), blk.readFn(blk.context, at(cpu_dbg.regs.dbgstopcr) + 1, 1));
+
+    // Narrow byte write to DBGAUTH0 lane 0 clears low enables while preserving DEVICEEN (bit 16) + setting SWDBG.
+    blk.writeFn(blk.context, at(cpu_dbg.regs.dbgauth0), 1, 0x01);
+    const auth = blk.readFn(blk.context, at(cpu_dbg.regs.dbgauth0), 4);
+    try std.testing.expectEqual((@as(u32, 1 << 0) | (@as(u32, 1) << 16) | cpu_dbg.dbgauth0_bits.swdbg), auth);
+}
+
+test "cpu_dbg saturates lockdown_writes near maxInt and tracks quiet across DBGSTOPCR and ALCTRL" {
+    var unit: cpu_dbg.Unit = .{};
+    unit.write(at(cpu_dbg.regs.dbgstopcr), 4, 1);
+    try std.testing.expect(!unit.quiet());
+    unit.write(at(cpu_dbg.regs.dbgstopcr), 4, 0);
+    try std.testing.expect(unit.quiet());
+
+    unit.write(at(cpu_dbg.regs.alctrl), 4, cpu_dbg.alctrl_bits.al1);
+    try std.testing.expect(!unit.quiet());
+    unit.write(at(cpu_dbg.regs.alctrl), 4, 0xA5);
+    try std.testing.expect(unit.quiet());
+
+    unit.lockdown_writes = std.math.maxInt(u32);
+    unit.write(at(cpu_dbg.regs.dbgauth0), 4, cpu_dbg.dbgauth0_bits.all_enables);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.lockdown_writes);
+    try std.testing.expect(!unit.quiet());
+}
+
+test "cpu_dbg preserves RO DBGSTR across narrow and full-width writes" {
+    var unit: cpu_dbg.Unit = .{ .dbgstr = 0x3000_0000 };
+    unit.write(at(cpu_dbg.regs.dbgstr), 4, 0xFFFF_FFFF);
+    unit.write(at(cpu_dbg.regs.dbgstr) + 3, 1, 0x00);
+    try std.testing.expectEqual(@as(u32, 0x3000_0000), unit.read(at(cpu_dbg.regs.dbgstr), 4));
+    try std.testing.expectEqual(@as(u32, 0x30), unit.read(at(cpu_dbg.regs.dbgstr) + 3, 1));
 }

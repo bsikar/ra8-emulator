@@ -126,7 +126,7 @@ pub const Port = struct {
     }
 
     fn readPort(self: *const Port, address: u32, width: u3) u32 {
-        if (address < port_base or address - port_base >= port_size) return 0;
+        if (width == 0 or address < port_base or address - port_base >= port_size) return 0;
         const off = address - port_base;
         const port_num: u8 = @intCast(off / 0x20);
         const idx = slotOf(port_num) orelse return 0;
@@ -142,7 +142,7 @@ pub const Port = struct {
     }
 
     fn writePort(self: *Port, address: u32, width: u3, value: u32) void {
-        if (address < port_base or address - port_base >= port_size) return;
+        if (width == 0 or address < port_base or address - port_base >= port_size) return;
         const off = address - port_base;
         const port_num: u8 = @intCast(off / 0x20);
         const idx = slotOf(port_num) orelse return;
@@ -200,7 +200,7 @@ pub const Port = struct {
     }
 
     fn readPfs(self: *const Port, address: u32, width: u3) u32 {
-        if (address < pfs_base or address - pfs_base >= pfs_size) return 0;
+        if (width == 0 or address < pfs_base or address - pfs_base >= pfs_size) return 0;
         const off = address - pfs_base;
         if (off < 0x500) return self.readPinPfs(off, width);
         if (off == reg_ofs.pwpr) return self.pwpr;
@@ -226,7 +226,7 @@ pub const Port = struct {
     }
 
     fn writePfs(self: *Port, address: u32, width: u3, value: u32) void {
-        if (address < pfs_base or address - pfs_base >= pfs_size) return;
+        if (width == 0 or address < pfs_base or address - pfs_base >= pfs_size) return;
         const off = address - pfs_base;
         if (off < 0x500) {
             self.writePinPfs(off, width, value);
@@ -255,10 +255,10 @@ pub const Port = struct {
         const is_nonsecure = (self.pmsar[idx] & (@as(u16, 1) << pin)) != 0;
         const unlocked = if (is_nonsecure) (self.pwpr & 0x40) != 0 else (self.pwprs & 0x40) != 0;
         if (!unlocked) {
-            self.pfs_blocked +%= 1;
+            self.pfs_blocked +|= 1;
             return;
         }
-        self.pfs_writes +%= 1;
+        self.pfs_writes +|= 1;
         const current = self.pfs[idx][pin];
         const next = widenWrite(current, off & 3, width, value) & pfs_mask.writemask;
         self.pfs[idx][pin] = next & ~pfs_mask.pidr;
@@ -364,4 +364,96 @@ test "PORT8 byte write does not overflow or corrupt PORT0" {
     unit.writePort(port8 + port.reg_ofs.pcntr1, 1, 0x01);
     try std.testing.expectEqual(@as(u32, 0x0003_0003), unit.readPort(port0 + port.reg_ofs.pcntr1, 4));
     try std.testing.expectEqual(@as(u32, 0x01), unit.readPort(port8 + port.reg_ofs.pcntr1, 1));
+}
+
+test "ra4t1 port guards zero-width accesses and out-of-window addresses via port and PFS blocks" {
+    var unit = port.Port.init(null);
+    const pb = unit.portBlock();
+    const fb = unit.pfsBlock();
+    const peek_p = pb.peekFn orelse return error.MissingPeek;
+    const peek_f = fb.peekFn orelse return error.MissingPeek;
+
+    // Zero-width reads return 0 and zero-width writes do not overwrite registers.
+    pb.writeFn(pb.context, port.port_base, 4, 0x0005_0005);
+    try std.testing.expectEqual(@as(u32, 0), pb.readFn(pb.context, port.port_base, 0));
+    try std.testing.expectEqual(@as(u32, 0), peek_p(pb.context, port.port_base, 0));
+    pb.writeFn(pb.context, port.port_base, 0, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0x0005_0005), peek_p(pb.context, port.port_base, 4));
+
+    try std.testing.expectEqual(@as(u32, 0), fb.readFn(fb.context, port.pfs_base, 0));
+    try std.testing.expectEqual(@as(u32, 0), peek_f(fb.context, port.pfs_base, 0));
+    fb.writeFn(fb.context, port.pfs_base + port.reg_ofs.pwpr, 0, 0x00);
+    try std.testing.expectEqual(@as(u32, 0x80), fb.readFn(fb.context, port.pfs_base + port.reg_ofs.pwpr, 1));
+
+    // Out-of-window and unimplemented port slot (PORT6) accesses return 0 / no-op.
+    try std.testing.expectEqual(@as(u32, 0), pb.readFn(pb.context, port.port_base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0), pb.readFn(pb.context, port.port_base + 6 * 0x20, 4));
+    try std.testing.expectEqual(@as(u32, 0), fb.readFn(fb.context, port.pfs_base - 4, 4));
+    try std.testing.expectEqual(@as(u32, 0xFFFF), fb.readFn(fb.context, port.pfs_base + port.reg_ofs.pmsar + 6 * 2, 2));
+}
+
+test "ra4t1 port enforces PRCR security gating on PWPRS and PmSAR for secure pins" {
+    var guard = sysc.Sysc.init();
+    var unit = port.Port.init(&guard);
+    const pmsar1 = port.pfs_base + port.reg_ofs.pmsar + 2; // PORT1
+    const p109 = port.pfs_base + 0x40 + 9 * 4;
+
+    // With PRCR.PRC4 locked, PWPRS and PmSAR writes are ignored.
+    unit.writePfs(pmsar1, 2, 0x0000);
+    unit.writePfs(port.pfs_base + port.reg_ofs.pwprs, 1, 0x00);
+    try std.testing.expectEqual(@as(u32, 0xFFFF), unit.readPfs(pmsar1, 2));
+    try std.testing.expectEqual(@as(u32, 0x80), unit.readPfs(port.pfs_base + port.reg_ofs.pwprs, 1));
+
+    // Unlock PRCR.PRC4: mark PORT1 pin 9 secure (bit 9 = 0), so PWPR cannot unlock it, PWPRS can.
+    guard.write(sysc.win_base + sysc.ofs.prcr, 2, 0xA500 | sysc.prc.security);
+    unit.writePfs(pmsar1, 2, 0xFDFF);
+    try std.testing.expectEqual(@as(u32, 0xFDFF), unit.readPfs(pmsar1, 2));
+
+    unit.writePfs(port.pfs_base + port.reg_ofs.pwpr, 1, 0x00);
+    unit.writePfs(port.pfs_base + port.reg_ofs.pwpr, 1, 0x40);
+    unit.writePfs(p109, 4, 0x0000_0005);
+    try std.testing.expectEqual(@as(u32, 1), unit.pfs_blocked);
+
+    unit.writePfs(port.pfs_base + port.reg_ofs.pwprs, 1, 0x00);
+    unit.writePfs(port.pfs_base + port.reg_ofs.pwprs, 1, 0x40);
+    unit.writePfs(p109, 4, 0x0000_0005);
+    try std.testing.expectEqual(@as(u32, 1), unit.pfs_writes);
+    try std.testing.expectEqual(@as(u32, 0x0000_0007), unit.readPfs(p109, 4));
+}
+
+test "ra4t1 port handles PCNTR4 EOSR/EORR on PORT1..4 only and setInput overrides external inputs" {
+    var unit = port.Port.init(null);
+    const port1 = port.port_base + 0x20;
+    const port0 = port.port_base;
+
+    // PORT1 supports PCNTR4 (EOSR sets EIDR, EORR clears EIDR); PORT0 ignores PCNTR4.
+    unit.writePort(port1 + port.reg_ofs.pcntr4, 4, 0x0000_000A);
+    try std.testing.expectEqual(@as(u32, 0x000A), unit.readPort(port1 + port.reg_ofs.pcntr2, 4) >> 16);
+    unit.writePort(port1 + port.reg_ofs.pcntr4, 4, 0x0002_0000);
+    try std.testing.expectEqual(@as(u32, 0x0008), unit.readPort(port1 + port.reg_ofs.pcntr2, 4) >> 16);
+
+    unit.writePort(port0 + port.reg_ofs.pcntr4, 4, 0x0000_000F);
+    try std.testing.expectEqual(@as(u32, 0), unit.readPort(port0 + port.reg_ofs.pcntr2, 4) >> 16);
+
+    // setInput toggles external input bit on valid port and ignores invalid port number.
+    unit.setInput(0, 5, true);
+    try std.testing.expectEqual(@as(u16, 1 << 5), unit.pidrOf(0));
+    unit.setInput(0, 5, false);
+    try std.testing.expectEqual(@as(u16, 0), unit.pidrOf(0));
+    unit.setInput(6, 0, true);
+    try std.testing.expectEqual(@as(u16, 0), unit.pidrOf(6));
+}
+
+test "ra4t1 port saturates pfs_blocked and pfs_writes counters near maxInt" {
+    var unit = port.Port.init(null);
+    const p000 = port.pfs_base;
+    unit.pfs_blocked = std.math.maxInt(u32);
+    unit.writePfs(p000, 4, 0x0000_0005);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.pfs_blocked);
+
+    unit.writePfs(port.pfs_base + port.reg_ofs.pwpr, 1, 0x00);
+    unit.writePfs(port.pfs_base + port.reg_ofs.pwpr, 1, 0x40);
+    unit.pfs_writes = std.math.maxInt(u32);
+    unit.writePfs(p000, 4, 0x0000_0005);
+    try std.testing.expectEqual(std.math.maxInt(u32), unit.pfs_writes);
 }
