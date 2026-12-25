@@ -88,7 +88,7 @@ pub const Cpu = struct {
         }
         const outcome = self.exec32(insn, self.pc +% len, mem);
         self.x[0] = 0;
-        self.csrs.mcycle +%= 1;
+        if (outcome != .trap) self.csrs.mcycle +%= 1;
         if (outcome == .ok or outcome == .wfi) self.csrs.minstret +%= 1;
         return outcome;
     }
@@ -414,4 +414,17 @@ test "RV32I SYSTEM funct3=0b100 traps illegal_insn" {
         try std.testing.expectEqual(insn, cpu.csrs.mtval);
         try std.testing.expectEqual(@as(u32, 0), cpu.readReg(5));
     }
+}
+
+test "synchronous execute-time trap increments mcycle once and leaves minstret unchanged" {
+    var mem: [16]u8 = @splat(0);
+    var ram: bus.SliceRam = .{ .base = 0, .data = &mem };
+    // ECALL triggers a synchronous trap inside exec32.
+    try ram.loadWords(0, &.{0x0000_0073});
+    var cpu: Cpu = .{};
+    cpu.reset(0);
+    cpu.csrs.mtvec = 0x100;
+    try std.testing.expectEqual(StepOutcome.trap, cpu.step(ram.bus()));
+    try std.testing.expectEqual(@as(u64, 1), cpu.csrs.mcycle);
+    try std.testing.expectEqual(@as(u64, 0), cpu.csrs.minstret);
 }

@@ -97,7 +97,8 @@ pub const Ecc = struct {
     /// An image that never touched the MRAM controls.
     pub fn quiet(self: *const Ecc) bool {
         return self.decoder.latched == 0 and self.decoder.refused == 0 and
-            self.encoder.latched == 0 and self.encoder.refused == 0 and self.speed == 0;
+            self.encoder.latched == 0 and self.encoder.refused == 0 and
+            self.speed == 0 and self.code_irq == 0 and self.extra_irq == 0;
     }
 
     pub fn read(self: *Ecc, address: u32, width: u3) u32 {
@@ -217,4 +218,13 @@ test "attach claims the three windows the driver writes" {
     var unit: ecc.Ecc = .{};
     try unit.attach(&bus);
     try std.testing.expectEqual(@as(usize, 3), bus.count);
+}
+
+test "enabling MRAM ECC read-error interrupts breaks quiet" {
+    var unit: ecc.Ecc = .{};
+    unit.write(test_at.reg(ecc.off.mrcraeint), 1, 1);
+    try std.testing.expect(!unit.quiet());
+    var other: ecc.Ecc = .{};
+    other.write(test_at.reg(ecc.off.mreraint), 1, 2);
+    try std.testing.expect(!other.quiet());
 }

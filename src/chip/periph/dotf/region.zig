@@ -70,7 +70,7 @@ pub fn window(channel: usize) Window {
     return switch (channel) {
         0 => .{ .lo = 0x8000_0000, .hi = 0x9FFF_FFFF },
         1 => .{ .lo = 0x7000_0000, .hi = 0x7FFF_FFFF },
-        else => .{ .lo = 0, .hi = 0 },
+        else => .{ .lo = 1, .hi = 0 },
     };
 }
 
@@ -165,6 +165,7 @@ test "each channel is bound to its own XSPI window" {
 
 test "a channel this part does not have covers nothing" {
     try std.testing.expect(!region.window(2).holds(0x8000_0000));
+    try std.testing.expect(!region.window(2).holds(0));
 }
 
 test "an unprogrammed pair names no region" {

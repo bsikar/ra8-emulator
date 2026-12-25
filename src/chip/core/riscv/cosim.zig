@@ -126,9 +126,10 @@ const CoSim = struct {
 
     fn computeRv32Budget(self: *CoSim, ra8_cycles: u32) u32 {
         if (self.ratio.ra8_hz == 0 or self.ratio.rv32_hz == 0) return 0;
+        const denom: u128 = self.ratio.ra8_hz;
         self.accum += @as(u128, ra8_cycles) * @as(u128, self.ratio.rv32_hz);
-        const steps = self.accum / @as(u128, self.ratio.ra8_hz);
-        self.accum %= @as(u128, self.ratio.ra8_hz);
+        const steps = @min(self.accum / denom, @as(u128, std.math.maxInt(u32)));
+        self.accum -= steps * denom;
         return @intCast(steps);
     }
 
@@ -144,7 +145,8 @@ const CoSim = struct {
         const rv_rem = self.c6.sys_cmp - self.c6.sys_count;
         if (self.ratio.rv32_hz == 0) return 0;
         const ra8_rem = (@as(u128, rv_rem) * @as(u128, self.ratio.ra8_hz)) / @as(u128, self.ratio.rv32_hz);
-        return @intCast(@max(@as(u128, 1), ra8_rem));
+        const clamped = @min(@as(u128, std.math.maxInt(u64)), @max(@as(u128, 1), ra8_rem));
+        return @intCast(clamped);
     }
 };
 
@@ -245,3 +247,23 @@ const DummyHost = struct {
         self.reply_len = self.c6.hostReadFrame(&self.reply);
     }
 };
+
+test "CoSim budget and dueAdapter saturate without overflow under extreme ratios" {
+    var sram: [64]u8 = @splat(0);
+    var c6 = esp32c6.Esp32C6.init(&sram);
+    var cpu: cpu_mod.Cpu = .{};
+    cpu.reset(esp32c6.map.sram_base);
+
+    // Extreme upscaling ratio: steps exceed maxInt(u32) -> clamped without panic.
+    var fast = CoSim.init(&cpu, &c6, .{ .ra8_hz = 1, .rv32_hz = 10 });
+    const budget = fast.computeRv32Budget(1_000_000_000);
+    try std.testing.expectEqual(std.math.maxInt(u32), budget);
+    try std.testing.expect(fast.accum > 0);
+
+    // Extreme compare horizon: ra8_rem exceeds maxInt(u64) -> clamped without panic.
+    var slow = CoSim.init(&cpu, &c6, .{ .ra8_hz = 10, .rv32_hz = 1 });
+    c6.sys_enabled = true;
+    c6.sys_irq_ena = true;
+    c6.sys_cmp = std.math.maxInt(u64);
+    try std.testing.expectEqual(std.math.maxInt(u64), slow.asTick().cyclesToDue());
+}

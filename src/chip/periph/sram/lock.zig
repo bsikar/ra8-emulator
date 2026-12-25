@@ -143,7 +143,7 @@ fn halfOf(offset: u32) ?Half {
 
 /// SRAMWTSC, the four SRAMCRn and the four SRAMECCRGNn, and nothing else.
 fn guards(offset: u32) bool {
-    if (offset == off.wtsc) return true;
+    if (offset >= off.wtsc and offset < off.wtsc + guarded.stride) return true;
     return inArray(offset, off.cr0) or inArray(offset, off.eccrgn0);
 }
 
@@ -278,4 +278,14 @@ test "halfOf names the two protection registers and nothing else" {
     try testing.expectEqual(test_lock.Half.secure, test_lock.halfOf(test_lock.off.prcr_s).?);
     try testing.expectEqual(test_lock.Half.non_secure, test_lock.halfOf(test_lock.off.prcr_ns).?);
     try testing.expect(test_lock.halfOf(test_lock.off.wtsc) == null);
+}
+
+test "sub-word byte offsets inside SRAMWTSC stay guarded while locked" {
+    var guard = test_lock.Lock{};
+    for (1..test_lock.guarded.stride) |lane| {
+        const at = test_lock.off.wtsc + @as(u32, @intCast(lane));
+        try testing.expect(test_lock.guards(at));
+        try testing.expectEqual(test_lock.Verdict.blocked, guard.admit(at));
+    }
+    try testing.expect(!test_lock.guards(test_lock.off.wtsc + test_lock.guarded.stride));
 }
