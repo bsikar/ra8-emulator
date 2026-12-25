@@ -63,7 +63,7 @@ pub const Fifo = struct {
     }
 
     pub fn full(self: *const Fifo) bool {
-        return self.count == depth;
+        return self.count >= depth;
     }
 
     pub fn len(self: *const Fifo) usize {
@@ -75,21 +75,21 @@ pub const Fifo = struct {
     /// newest is what goes, and the caller counts it.
     pub fn push(self: *Fifo, frame: Frame) bool {
         if (self.full()) return false;
-        self.stages[(self.head + self.count) % depth] = frame;
+        self.stages[(self.head +% self.count) % depth] = frame;
         self.count += 1;
         return true;
     }
 
     pub fn peek(self: *const Fifo) ?*const Frame {
         if (self.empty()) return null;
-        return &self.stages[self.head];
+        return &self.stages[self.head % depth];
     }
 
     /// Advance past the oldest frame. False when there was nothing to
     /// advance past, which is a pop the firmware had no business making.
     pub fn pop(self: *Fifo) bool {
         if (self.empty()) return false;
-        self.head = (self.head + 1) % depth;
+        self.head = (self.head +% 1) % depth;
         self.count -= 1;
         return true;
     }
@@ -194,4 +194,13 @@ test "a word past the frame reads zero" {
     var queue = fifo.Fifo{};
     _ = queue.push(framed(0x1, 0, 0));
     try std.testing.expectEqual(@as(u32, 0), queue.word(fifo.frame_words));
+}
+
+test "out-of-range head or count stays bounded without panicking" {
+    var queue = fifo.Fifo{ .head = fifo.depth + 1, .count = fifo.depth + 2 };
+    try std.testing.expect(queue.full());
+    try std.testing.expect(!queue.push(framed(0x77, 0, 0)));
+    try std.testing.expect(queue.peek() != null);
+    try std.testing.expect(queue.pop());
+    try std.testing.expect(queue.head < fifo.depth);
 }

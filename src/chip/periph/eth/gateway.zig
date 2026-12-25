@@ -54,19 +54,23 @@ pub const Gateway = struct {
     /// ARR follows ARIOG: the init the firmware asked for has finished by the
     /// time it reads back.
     fn arirmRead(self: *Gateway, address: u32, width: u3) u32 {
+        const offset = address -% self.arirmBase();
+        if (offset >= regs.gwca.arirm_span) return 0;
         const whole = if (self.arirm & regs.gwca.ariog == 0)
             self.arirm
         else if (self.extendedDescriptors())
             self.arirm | regs.gwca.arr
         else
             self.arirm;
-        return lanes.part(whole, lanes.lane(address -% self.arirmBase()), width);
+        return lanes.part(whole, lanes.lane(offset), width);
     }
 
     fn arirmWrite(self: *Gateway, address: u32, width: u3, value: u32) void {
-        const at = lanes.lane(address -% self.arirmBase());
+        const offset = address -% self.arirmBase();
+        if (offset >= regs.gwca.arirm_span) return;
+        const at = lanes.lane(offset);
         const asked = lanes.merge(self.arirm, at, width, value);
-        if (asked & regs.gwca.ariog != 0 and self.arirm & regs.gwca.ariog == 0) self.inits += 1;
+        if (asked & regs.gwca.ariog != 0 and self.arirm & regs.gwca.ariog == 0) self.inits +|= 1;
         self.arirm = asked;
     }
 
@@ -115,17 +119,21 @@ pub const Pool = struct {
     cabpirm: u32 = 0,
 
     pub fn read(self: *Pool, address: u32, width: u3) u32 {
+        const offset = address -% self.registerBase();
+        if (offset >= regs.coma.cabpirm_span) return 0;
         const whole = if (self.cabpirm & regs.coma.bpiog == 0)
             self.cabpirm
         else
             self.cabpirm | regs.coma.bpr;
-        return lanes.part(whole, lanes.lane(address -% self.registerBase()), width);
+        return lanes.part(whole, lanes.lane(offset), width);
     }
 
     pub fn write(self: *Pool, address: u32, width: u3, value: u32) void {
-        const at = lanes.lane(address -% self.registerBase());
+        const offset = address -% self.registerBase();
+        if (offset >= regs.coma.cabpirm_span) return;
+        const at = lanes.lane(offset);
         const asked = lanes.merge(self.cabpirm, at, width, value);
-        if (asked & regs.coma.bpiog != 0 and self.cabpirm & regs.coma.bpiog == 0) self.inits += 1;
+        if (asked & regs.coma.bpiog != 0 and self.cabpirm & regs.coma.bpiog == 0) self.inits +|= 1;
         self.cabpirm = asked;
     }
 
@@ -297,4 +305,18 @@ test "a byte store at CABPIRM still asks for the pool init" {
     pool.write(at, 1, test_regs.coma.bpiog);
     try std.testing.expectEqual(@as(u32, 1), pool.inits);
     try std.testing.expect(pool.read(at, 1) & test_regs.coma.bpr != 0);
+}
+
+test "out-of-window accesses on Pool and Gateway ARIRM do not alias the handshake" {
+    var pool = gateway.Pool{};
+    pool.write(test_regs.cluster.coma, 4, test_regs.coma.bpiog);
+    pool.write(test_regs.cluster.coma + test_regs.coma.cabpirm + 4, 4, test_regs.coma.bpiog);
+    try std.testing.expect(pool.quiet());
+    try std.testing.expectEqual(@as(u32, 0), pool.read(test_regs.cluster.coma, 4));
+
+    var agent = gateway.Gateway{};
+    agent.arirmWrite(test_regs.cluster.gwca0, 4, test_regs.gwca.ariog);
+    agent.arirmWrite(test_regs.cluster.gwca0 + test_regs.gwca.gwarirm + 4, 4, test_regs.gwca.ariog);
+    try std.testing.expect(agent.quiet());
+    try std.testing.expectEqual(@as(u32, 0), agent.arirmRead(test_regs.cluster.gwca0, 4));
 }

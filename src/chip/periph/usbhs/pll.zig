@@ -62,7 +62,7 @@ pub const Pll = struct {
     /// Re-judge the lock after something that could have changed it.
     fn settle(self: *Pll, clocked: bool) void {
         const now = self.ready(clocked);
-        if (now and !self.locked) self.locks += 1;
+        if (now and !self.locked) self.locks +|= 1;
         self.locked = now;
     }
 
@@ -86,7 +86,7 @@ pub const Pll = struct {
     pub fn status(self: *Pll, clocked: bool) u16 {
         self.settle(clocked);
         if (!self.locked) {
-            self.stalled += 1;
+            self.stalled +|= 1;
             return 0;
         }
         return regs.pllsta.plllock;
@@ -163,5 +163,16 @@ test "an untouched PHY is quiet and a polled one is not" {
     var pll = usbhs_pll.Pll{};
     try std.testing.expect(pll.quiet());
     _ = pll.status(test_clocked);
+    try std.testing.expect(!pll.quiet());
+}
+
+test "stalled and lock counters saturate at u32 max" {
+    const max_u32 = std.math.maxInt(u32);
+    var pll = usbhs_pll.Pll{ .stalled = max_u32, .locks = max_u32 };
+    try std.testing.expectEqual(@as(u16, 0), pll.status(test_clocked));
+    try std.testing.expectEqual(max_u32, pll.stalled);
+    pll.setPhyset(test_regs.physet.clksel_24, test_clocked);
+    pll.setLpsts(test_regs.lpsts.suspendm, test_clocked);
+    try std.testing.expectEqual(max_u32, pll.locks);
     try std.testing.expect(!pll.quiet());
 }

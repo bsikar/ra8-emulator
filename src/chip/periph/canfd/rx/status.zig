@@ -98,7 +98,7 @@ pub const Status = struct {
     /// changes nothing.
     pub fn store(self: *Status, lane: u32, width: u3, value: u32) void {
         const named = lanes.named(lane, width);
-        const carried = value & named;
+        const carried = lanes.merge(0, lane, width, value);
         // A one at any flag is a store trying to raise what only the
         // controller raises, RFMLT included.
         if (carried & (field.rfemp | field.rffll | field.rfmlt | field.rfif) != 0) {
@@ -200,4 +200,13 @@ test "clearing a latch that was never set counts no acknowledgement" {
 test "a status nothing touched is quiet" {
     const status = rx_status.Status{};
     try std.testing.expect(status.quiet());
+}
+
+test "a non-zero byte store above lane 0 neither clears RFMLT nor invents flags" {
+    var status = rx_status.Status{};
+    status.lose();
+    status.store(1, 1, 0xFF);
+    try std.testing.expect(status.lost_latched);
+    try std.testing.expectEqual(@as(u32, 0), status.acknowledged);
+    try std.testing.expectEqual(@as(u32, 0), status.invented);
 }

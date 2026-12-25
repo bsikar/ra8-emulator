@@ -15,6 +15,8 @@
 //! monitor stays 0 and EATASC.TASCI reads 1 while TASE is set. Clearing TASE
 //! stops the schedule; entering RESET clears control and monitor registers
 //! while holding gate-list RAM contents.
+const std = @import("std");
+
 const eth_mode = @import("mode.zig");
 const lanes = @import("../lanes.zig");
 
@@ -107,6 +109,7 @@ pub const Tas = struct {
         }
         const relative = address -% self.base;
         const offset = lanes.word(relative);
+        if (offset < reg.start or offset >= reg.end) return;
         if (isReadOnly(offset)) return;
         self.writes +%= 1;
         const asked = lanes.merge(self.word(offset), lanes.lane(relative), width, value);
@@ -263,4 +266,13 @@ fn isReadOnly(offset: u32) bool {
         => true,
         else => false,
     };
+}
+
+test "out-of-window writes in CONFIG mode are ignored and leave Tas quiet" {
+    var tas = Tas.init(0x403C_A000);
+    tas.enterMode(.config);
+    tas.write(0x403C_A000, 4, 0x1234_5678);
+    tas.write(0x403C_A000 + reg.end, 4, 0x1234_5678);
+    try std.testing.expect(tas.quiet());
+    try std.testing.expectEqual(@as(u32, 0), tas.writes);
 }
