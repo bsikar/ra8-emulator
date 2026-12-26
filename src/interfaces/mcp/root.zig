@@ -23,6 +23,8 @@ pub const tools_inspect = @import("tools_inspect.zig");
 pub const tools_lab = @import("tools_lab.zig");
 pub const tools_session = @import("tools_session.zig");
 pub const ws_client = @import("ws_client.zig");
+pub const runWithRegistry = cli.runWithRegistry;
+pub const serveWithRegistry = http_cli.serveWithRegistry;
 
 test {
     _ = policy;

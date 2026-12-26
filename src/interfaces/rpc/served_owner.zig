@@ -26,6 +26,7 @@ pub fn open(
         .elf_path = elf_path,
         .elf_bytes = initial.firstBytes(),
         .machine = startup.machine,
+        .custom_part = startup.custom_part,
         .board_profile = profile,
         .history_storage = if (bind) |b| b.storage else if (ram) |r| r.storage else null,
         .history_objects = if (bind) |b| b.objects else if (ram) |r| r.object_space else null,

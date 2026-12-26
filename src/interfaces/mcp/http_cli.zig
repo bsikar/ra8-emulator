@@ -3,6 +3,7 @@
 //! Exports `run`, `serveWithHooks`, and `serveWithRegistry` so external repos
 //! (e.g. `bsikar/ra8-dap-ereader`) can host custom boards/virtual ICs over `--mcp-http`.
 const http_server = @import("http_server.zig");
+const ra8_board = @import("ra8_board");
 const http_session = @import("http_session.zig");
 const rpc_link = @import("rpc_link.zig");
 const sandbox = @import("sandbox.zig");
@@ -219,6 +220,9 @@ pub fn serveWithRegistry(
     registry: anytype,
 ) !u8 {
     const RegPtr = @TypeOf(registry);
+    if (@typeInfo(RegPtr) == .pointer and @typeInfo(RegPtr).pointer.child == ra8_board.registry.BoardRegistry) {
+        return try serveWithOptions(gpa, io, env, argv, null, null, registry);
+    }
     const Adapter = struct {
         fn prepare(ctx: ?*anyopaque, served: anytype) anyerror!void {
             const reg: RegPtr = @ptrCast(@alignCast(ctx.?));
@@ -238,6 +242,7 @@ fn buildServerConfig(
     elf_bytes: ?[]const u8,
     prepare_ctx: ?*anyopaque,
     prepare_fn: ?rpc_link.PrepareFn,
+    board_registry: ?*const ra8_board.registry.BoardRegistry,
 ) http_server.ServerConfig {
     return .{
         .listen_address = listen_addr,
@@ -265,6 +270,7 @@ fn buildServerConfig(
             .initial_elf_bytes = elf_bytes,
             .prepare_ctx = prepare_ctx,
             .prepare_fn = prepare_fn,
+            .board_registry = board_registry,
         },
     };
 }
@@ -276,6 +282,18 @@ pub fn serveWithHooks(
     argv: []const []const u8,
     prepare_ctx: ?*anyopaque,
     prepare_fn: ?rpc_link.PrepareFn,
+) !u8 {
+    return try serveWithOptions(gpa, io, env, argv, prepare_ctx, prepare_fn, null);
+}
+
+fn serveWithOptions(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    argv: []const []const u8,
+    prepare_ctx: ?*anyopaque,
+    prepare_fn: ?rpc_link.PrepareFn,
+    board_registry: ?*const ra8_board.registry.BoardRegistry,
 ) !u8 {
     _ = env;
     var parsed = parse(gpa, argv) catch {
@@ -301,7 +319,7 @@ pub fn serveWithHooks(
         null;
     defer if (elf_bytes) |b| gpa.free(b);
 
-    const cfg = buildServerConfig(&parsed, listen_addr, elf_bytes, prepare_ctx, prepare_fn);
+    const cfg = buildServerConfig(&parsed, listen_addr, elf_bytes, prepare_ctx, prepare_fn, board_registry);
     const server = http_server.HttpServer.init(gpa, io, cfg) catch |err| {
         if (err == error.AuthRequiredForNonLoopback) {
             std.debug.print(

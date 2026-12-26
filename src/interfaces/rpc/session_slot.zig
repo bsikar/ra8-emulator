@@ -1,6 +1,7 @@
 //! A stable service context owns zero or one heap-stable emulator session.
 const std = @import("std");
 
+const board_registry = @import("ra8_board").registry;
 const chip = @import("ra8_chip");
 const connection = @import("session/connection.zig");
 const handlers = @import("session/handlers.zig");
@@ -16,6 +17,7 @@ pub const Options = struct {
     second: ?setup.SecondImage = null,
     context: ?*anyopaque = null,
     prepareFn: ?*const fn (?*anyopaque, *setup.Served) anyerror!void = null,
+    board_registry: ?*const board_registry.BoardRegistry = null,
 };
 
 pub const Slot = struct {
@@ -112,16 +114,29 @@ pub const Slot = struct {
     fn configure(ctx: *anyopaque, args: lifecycle.Configure) !void {
         const self: *Slot = @ptrCast(@alignCast(ctx));
         if (self.pending != null or self.context.chunks.buffer.len != 0) return error.SessionBusy;
-        const chosen = chip.core.machine.catalog.find(args.machine) orelse return error.UnknownMachine;
+        var chosen: ?*const chip.core.machine.Machine = null;
+        var part: ?*const @import("ra8_board").custom_part.CustomPart = null;
+        if (self.options.board_registry) |reg| {
+            if (reg.resolve(args.machine)) |resolved| switch (resolved) {
+                .builtin => |m| chosen = m,
+                .custom => |entry| {
+                    chosen = entry.base_machine;
+                    part = entry.part;
+                },
+            };
+        }
+        const final_machine = chosen orelse chip.core.machine.catalog.find(args.machine) orelse return error.UnknownMachine;
         const profile = if (args.profile.len > 0) try self.gpa.dupe(u8, args.profile) else null;
         if (self.profile) |old| self.gpa.free(old);
         self.profile = profile;
-        self.options.startup.machine = chosen;
-        if (self.context.artifacts) |svc| svc.options.machine = chosen;
+        self.options.startup.machine = final_machine;
+        self.options.startup.custom_part = part;
+        if (self.context.artifacts) |svc| svc.options.machine = final_machine;
     }
 
     fn machine(ctx: *anyopaque) []const u8 {
         const self: *Slot = @ptrCast(@alignCast(ctx));
+        if (self.options.startup.custom_part) |cp| return cp.name;
         return (self.options.startup.machine orelse &chip.core.machine.catalog.ra8d2).name;
     }
 

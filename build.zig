@@ -64,9 +64,11 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     libs.importInto(emu);
+    const mcp = setupMcp(b, target, optimize, libs, leaves);
+    emu.addImport("ra8_mcp", mcp.effective);
     if (b.dep_prefix.len != 0) {
         if (build_cli) {
-            const cli = modules_build.application(b, target, optimize, libs, leaves, null);
+            const cli = modules_build.application(b, target, optimize, libs, leaves, mcp.mod);
             _ = executable(b, target, optimize, cli, libs, false);
         }
         return;
@@ -77,7 +79,6 @@ pub fn build(b: *std.Build) void {
         "host-move-peer-only",
         "Build the internal native directory move peer",
     ) orelse false;
-    const mcp = setupMcp(b, target, optimize, libs, leaves);
     const cli = modules_build.application(b, target, optimize, libs, leaves, mcp.mod);
 
     const exe = executable(b, target, optimize, cli, libs, peer_only);
@@ -116,7 +117,7 @@ pub fn build(b: *std.Build) void {
     ).dependOn(gate_build.add(b, target));
 }
 
-const McpSetup = struct { sdk: ?*std.Build.Module, mod: ?*std.Build.Module };
+const McpSetup = struct { sdk: ?*std.Build.Module, mod: ?*std.Build.Module, effective: *std.Build.Module };
 
 fn setupMcp(
     b: *std.Build,
@@ -134,7 +135,7 @@ fn setupMcp(
         modules_build.mcpModule(b, target, optimize, libs, leaves, m)
     else
         null;
-    return .{ .sdk = sdk, .mod = mod };
+    return .{ .sdk = sdk, .mod = mod, .effective = mod orelse modules_build.disabledMcpModule(b, target, optimize) };
 }
 
 /// The two internal peers the tests spawn as real second processes.

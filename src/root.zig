@@ -8,6 +8,7 @@ pub const components = @import("ra8_components");
 pub const dap = @import("ra8_dap");
 pub const gdb = @import("ra8_gdb");
 pub const host = @import("ra8_host");
+pub const mcp = @import("ra8_mcp");
 pub const render = @import("ra8_render");
 pub const rpc = @import("ra8_rpc");
 pub const session = @import("ra8_session");

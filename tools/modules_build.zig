@@ -151,7 +151,7 @@ pub fn mcpModule(
     const prompts_assets = b.createModule(.{
         .root_source_file = b.path("docs/mcp_prompts/embed.zig"),
     });
-    return b.createModule(.{
+    return b.addModule("ra8_mcp", .{
         .root_source_file = b.path("src/interfaces/mcp/root.zig"),
         .target = target,
         .optimize = optimize,
@@ -167,6 +167,18 @@ pub fn mcpModule(
             .{ .name = "ra8_board", .module = libs.board },
             .{ .name = "ra8_chip", .module = libs.chip },
         },
+    });
+}
+
+pub fn disabledMcpModule(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+) *std.Build.Module {
+    return b.addModule("ra8_mcp", .{
+        .root_source_file = b.path("src/interfaces/cli/mcp_disabled.zig"),
+        .target = target,
+        .optimize = optimize,
     });
 }
 

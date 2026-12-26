@@ -3,6 +3,7 @@
 const bridge_mod = @import("bridge.zig");
 const http_jwt = @import("http_jwt.zig");
 const mcp = @import("mcp");
+const ra8_board = @import("ra8_board");
 const policy = @import("policy.zig");
 const rpc_link = @import("rpc_link.zig");
 const std = @import("std");
@@ -24,6 +25,7 @@ pub const PoolConfig = struct {
     /// Optional external board/custom-part registration hook (`serveWithRegistry`).
     prepare_ctx: ?*anyopaque = null,
     prepare_fn: ?rpc_link.PrepareFn = null,
+    board_registry: ?*const ra8_board.registry.BoardRegistry = null,
 };
 
 pub const SseEvent = struct {
@@ -172,6 +174,7 @@ pub const SessionPool = struct {
             .initial_caps = caps,
             .prepare_ctx = self.config.prepare_ctx,
             .prepare_fn = self.config.prepare_fn,
+            .board_registry = self.config.board_registry,
         });
         errdefer br.deinit();
 

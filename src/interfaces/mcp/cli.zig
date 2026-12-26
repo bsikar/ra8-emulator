@@ -1,5 +1,6 @@
 //! CLI entrypoint for `ra8_emulator mcp` (Modes 1 & 2).
 const bridge_mod = @import("bridge.zig");
+const ra8_board = @import("ra8_board");
 const rpc_link = @import("rpc_link.zig");
 const sandbox = @import("sandbox.zig");
 const std = @import("std");
@@ -19,6 +20,7 @@ pub const ParsedArgs = struct {
     ram_budget: u64 = rpc_link.default_ram_budget,
     read_only: bool = false,
     no_sandbox: bool = false,
+    part: ?[]const u8 = null,
     initial_elf: ?[]const u8 = null,
     help: bool = false,
 };
@@ -62,6 +64,10 @@ fn parsePathFlag(arg: []const u8, argv: []const []const u8, i: *usize, out: *Par
         out.prompts_dir = try nextVal(argv, i);
         return false;
     }
+    if (std.mem.eql(u8, arg, "--part") or std.mem.eql(u8, arg, "--board")) {
+        out.part = try nextVal(argv, i);
+        return false;
+    }
     if (std.mem.eql(u8, arg, "--ram-budget")) {
         out.ram_budget = try parseByteSize(try nextVal(argv, i));
         return false;
@@ -75,7 +81,7 @@ fn parsePathFlag(arg: []const u8, argv: []const []const u8, i: *usize, out: *Par
 
 pub fn parse(argv: []const []const u8) !ParsedArgs {
     var out: ParsedArgs = .{};
-    var i: usize = 2;
+    var i: usize = if (argv.len > 1 and std.mem.eql(u8, argv[1], "mcp")) 2 else 1;
     while (i < argv.len) : (i += 1) {
         if (try parseOneFlag(argv[i], argv, &i, &out)) return out;
     }
@@ -117,7 +123,30 @@ fn writeUsage(io: std.Io) !void {
 pub const RunHooks = struct {
     prepare_ctx: ?*anyopaque = null,
     prepare_fn: ?rpc_link.PrepareFn = null,
+    board_registry: ?*const ra8_board.registry.BoardRegistry = null,
 };
+
+/// Convert a `*const BoardRegistry` (or custom prepare-adapter pointer) into `RunHooks`.
+pub fn registryHooks(registry: anytype) RunHooks {
+    const RegPtr = @TypeOf(registry);
+    if (@typeInfo(RegPtr) == .pointer and @typeInfo(RegPtr).pointer.child == ra8_board.registry.BoardRegistry) {
+        return .{ .board_registry = registry };
+    }
+    const Adapter = struct {
+        fn prepare(ctx: ?*anyopaque, served: anytype) anyerror!void {
+            const reg: RegPtr = @ptrCast(@alignCast(ctx.?));
+            if (@hasDecl(@typeInfo(RegPtr).pointer.child, "attachToServed")) {
+                try reg.attachToServed(served);
+            } else if (@hasDecl(@typeInfo(RegPtr).pointer.child, "apply")) {
+                try reg.apply(served);
+            }
+        }
+    };
+    return .{
+        .prepare_ctx = @ptrCast(@constCast(registry)),
+        .prepare_fn = Adapter.prepare,
+    };
+}
 
 pub fn run(
     gpa: std.mem.Allocator,
@@ -137,8 +166,7 @@ pub fn runWithRegistry(
     registry: anytype,
 ) !void {
     const empty_env: std.process.Environ.Map = .init(gpa);
-    _ = registry;
-    const code = try runWithHooks(gpa, io, &empty_env, argv, .{});
+    const code = try runWithHooks(gpa, io, &empty_env, argv, registryHooks(registry));
     if (code != 0) return error.McpExitedNonZero;
 }
 
@@ -186,6 +214,8 @@ fn runParsed(gpa: std.mem.Allocator, io: std.Io, parsed: ParsedArgs, hooks: RunH
         .apply_sandbox = !parsed.no_sandbox,
         .prepare_ctx = hooks.prepare_ctx,
         .prepare_fn = hooks.prepare_fn,
+        .board_registry = hooks.board_registry,
+        .initial_part = parsed.part,
     });
     defer br.deinit();
 
@@ -209,4 +239,56 @@ test "parse handles Mode 1 sandbox flags and Mode 2 attach flags" {
     });
     try std.testing.expectEqualStrings("unix:/tmp/ra8.sock", m2.attach.?);
     try std.testing.expectEqualStrings("/tmp/tok", m2.token_file.?);
+}
+
+test "registryHooks wires custom BoardRegistry into MCP Bridge and resolves custom parts" {
+    const CustomPart = ra8_board.custom_part.CustomPart;
+    const MountHooks = struct {
+        var mounted_count: u32 = 0;
+        fn mount(_: ?*anyopaque, _: std.mem.Allocator, _: *ra8_board.custom_part.MountHost) anyerror!*anyopaque {
+            mounted_count += 1;
+            return @ptrFromInt(0x1000);
+        }
+    };
+    const vtable: ra8_board.custom_part.VTable = .{ .mountFn = MountHooks.mount };
+    const part: CustomPart = .{
+        .name = "custom_mcp_board",
+        .label = "Custom MCP Test Board",
+        .base_mcu = "ra8p1",
+        .vtable = &vtable,
+    };
+    var reg = ra8_board.registry.BoardRegistry.init();
+    try reg.register(&part);
+
+    const hooks = registryHooks(&reg);
+    try std.testing.expectEqual(@as(?*const ra8_board.registry.BoardRegistry, &reg), hooks.board_registry);
+
+    const parsed = try parse(&.{ "custom-mcp", "--part", "custom_mcp_board", "--no-sandbox" });
+    try std.testing.expectEqualStrings("custom_mcp_board", parsed.part.?);
+
+    const br = try bridge_mod.Bridge.init(std.testing.allocator, std.testing.io, .{
+        .mode = .loopback,
+        .apply_sandbox = false,
+        .board_registry = hooks.board_registry,
+        .initial_part = parsed.part,
+    });
+    defer br.deinit();
+
+    const lifecycle = @import("ra8_rpc").session.lifecycle;
+    const st = try br.link.call(lifecycle.Status, struct {}, .session_status, .{});
+    try std.testing.expectEqualStrings("custom_mcp_board", st.machine);
+
+    _ = try br.link.call(@import("ra8_rpc").session.rpc.Ack, lifecycle.Configure, .session_configure, .{
+        .machine = "ra8d2",
+        .profile = "",
+    });
+    const st_builtin = try br.link.call(lifecycle.Status, struct {}, .session_status, .{});
+    try std.testing.expectEqualStrings("ra8d2", st_builtin.machine);
+
+    _ = try br.link.call(@import("ra8_rpc").session.rpc.Ack, lifecycle.Configure, .session_configure, .{
+        .machine = "custom_mcp_board",
+        .profile = "",
+    });
+    const st_custom = try br.link.call(lifecycle.Status, struct {}, .session_status, .{});
+    try std.testing.expectEqualStrings("custom_mcp_board", st_custom.machine);
 }

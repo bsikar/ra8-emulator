@@ -1,6 +1,7 @@
 //! Comptime-driven RPC-to-MCP engine wiring `zig-mcp` onto `RpcLink`.
 const completion = @import("completion.zig");
 const mcp = @import("mcp");
+const ra8_board = @import("ra8_board");
 const policy = @import("policy.zig");
 const prompts = @import("prompts.zig");
 const resources = @import("resources.zig");
@@ -28,6 +29,8 @@ pub const BridgeConfig = struct {
     /// Optional external board/custom-part registration hook (e.g. `BoardRegistry`).
     prepare_ctx: ?*anyopaque = null,
     prepare_fn: ?rpc_link.PrepareFn = null,
+    board_registry: ?*const ra8_board.registry.BoardRegistry = null,
+    initial_part: ?[]const u8 = null,
 };
 
 pub const Bridge = struct {
@@ -162,6 +165,8 @@ fn openLink(
             .ram_budget = config.ram_budget,
             .prepare_ctx = config.prepare_ctx,
             .prepare_fn = config.prepare_fn,
+            .board_registry = config.board_registry,
+            .initial_part = config.initial_part,
         }, subs),
         .attach => try rpc_link.RpcLink.openAttach(
             gpa,

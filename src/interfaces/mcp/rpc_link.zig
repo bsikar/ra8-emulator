@@ -3,6 +3,7 @@
 //!
 //! All MCP tools and resources traverse `ra8_rpc_wire` and `served.Host` via
 //! `RpcLink`, preserving single-implementation wire parity with zero shadow state.
+const ra8_board = @import("ra8_board");
 const ra8_render = @import("ra8_render");
 const ra8_rpc = @import("ra8_rpc");
 const rpc = @import("ra8_rpc_wire");
@@ -27,7 +28,28 @@ pub const LoopbackOpts = struct {
     ram_budget: u64 = default_ram_budget,
     prepare_ctx: ?*anyopaque = null,
     prepare_fn: ?PrepareFn = null,
+    board_registry: ?*const ra8_board.registry.BoardRegistry = null,
+    initial_part: ?[]const u8 = null,
 };
+
+fn resolveInitialStartup(
+    registry: ?*const ra8_board.registry.BoardRegistry,
+    part_name: ?[]const u8,
+) !ra8_rpc.served_setup.Startup {
+    const reg = registry orelse return .{};
+    if (part_name) |name| {
+        const resolved = reg.resolve(name) orelse return error.UnknownPart;
+        return switch (resolved) {
+            .builtin => |m| .{ .machine = m },
+            .custom => |entry| .{ .machine = entry.base_machine, .custom_part = entry.part },
+        };
+    }
+    const entries = reg.items();
+    if (entries.len == 1) {
+        return .{ .machine = entries[0].base_machine, .custom_part = entries[0].part };
+    }
+    return .{};
+}
 
 const LoopbackBackend = struct {
     slot: *session_slot.Slot,
@@ -71,10 +93,13 @@ pub const RpcLink = struct {
 
         const slot = try gpa.create(session_slot.Slot);
         errdefer gpa.destroy(slot);
+        const startup = try resolveInitialStartup(opts.board_registry, opts.initial_part);
         try slot.init(gpa, io, .{
+            .startup = startup,
             .history = .{ .ram_budget = @max(opts.ram_budget, 128 * 1024 * 1024) },
             .context = opts.prepare_ctx,
             .prepareFn = opts.prepare_fn,
+            .board_registry = opts.board_registry,
         });
         errdefer slot.deinit();
 
