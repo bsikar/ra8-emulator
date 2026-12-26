@@ -236,11 +236,11 @@ test "http_security rejects query token, Origin null, and non-loopback Host" {
     try std.testing.expect(!hasQueryTokenParam("/mcp?foo=bar"));
     try std.testing.expect(!validateOrigin("null", &.{}, null));
     try std.testing.expect(validateOrigin("http://127.0.0.1:8765", &.{}, null));
-    try std.testing.expect(validateOrigin("https://mcp.locked.cv", &.{}, "https://mcp.locked.cv/mcp"));
+    try std.testing.expect(validateOrigin("https://mcp.example.com", &.{}, "https://mcp.example.com/mcp"));
     try std.testing.expectEqual(HostCheck.ok, validateHost("127.0.0.1:8765", .@"HTTP/1.1", &.{}, null));
     try std.testing.expectEqual(HostCheck.forbidden, validateHost("evil.example", .@"HTTP/1.1", &.{}, null));
     try std.testing.expectEqual(
         HostCheck.ok,
-        validateHost("mcp.locked.cv", .@"HTTP/1.1", &.{}, "https://mcp.locked.cv/mcp"),
+        validateHost("mcp.example.com", .@"HTTP/1.1", &.{}, "https://mcp.example.com/mcp"),
     );
 }

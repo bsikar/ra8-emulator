@@ -331,9 +331,9 @@ test "http_cli parses Mode 3 Streamable HTTP flags and enforces non-loopback aut
     var parsed = try parse(gpa, &.{
         "ra8_emulator",              "serve",                          "--mcp-http",
         "--bind",                    "127.0.0.1",                      "--port",
-        "8765",                      "--public-url",                   "https://mcp.locked.cv/mcp",
+        "8765",                      "--public-url",                   "https://mcp.example.com/mcp",
         "--jwks-url",                "https://auth.example.com/jwks/", "--issuer",
-        "https://auth.example.com/", "--audience",                     "https://mcp.locked.cv/mcp",
+        "https://auth.example.com/", "--audience",                     "https://mcp.example.com/mcp",
         "--sse-keepalive-ms",        "20000",                          "--max-sessions",
         "16",                        "--read-only",
     });

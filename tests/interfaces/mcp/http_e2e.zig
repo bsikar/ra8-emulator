@@ -129,7 +129,7 @@ fn expectSecurityRejects(gpa: std.mem.Allocator, io: std.Io, port: u16, expired_
     var wk = try rawRequest(gpa, io, port, wk_req);
     defer wk.deinit(gpa);
     try std.testing.expectEqual(@as(u16, 200), wk.status);
-    try std.testing.expect(std.mem.indexOf(u8, wk.body, "\"resource\":\"https://mcp.locked.cv/mcp\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, wk.body, "\"resource\":\"https://mcp.example.com/mcp\"") != null);
 
     // 2. Missing Bearer -> 401 + WWW-Authenticate resource_metadata.
     const noauth_req = try std.fmt.allocPrint(
@@ -142,7 +142,7 @@ fn expectSecurityRejects(gpa: std.mem.Allocator, io: std.Io, port: u16, expired_
     defer noauth.deinit(gpa);
     try std.testing.expectEqual(@as(u16, 401), noauth.status);
     const www = noauth.headerValue("www-authenticate") orelse return error.MissingWwwAuthenticate;
-    try std.testing.expect(std.mem.indexOf(u8, www, "resource_metadata=\"https://mcp.locked.cv/.well-known/oauth-protected-resource\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, www, "resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource\"") != null);
 
     // 3. Expired JWT -> 401.
     const exp_req = try std.fmt.allocPrint(
@@ -276,7 +276,7 @@ test "Mode 3 Streamable HTTP E2E: JWKS auth, RFC 9728, tools, SSE keepalive/repl
     const now = ra8_mcp.http_auth.currentEpochSec(io);
     const valid_pay = try std.fmt.allocPrint(
         gpa,
-        "{{\"iss\":\"https://auth.example.com/\",\"aud\":\"https://mcp.locked.cv/mcp\",\"sub\":\"analyst-1\",\"scope\":\"ra8:mcp:analyst\",\"exp\":{d}}}",
+        "{{\"iss\":\"https://auth.example.com/\",\"aud\":\"https://mcp.example.com/mcp\",\"sub\":\"analyst-1\",\"scope\":\"ra8:mcp:analyst\",\"exp\":{d}}}",
         .{now + 3600},
     );
     defer gpa.free(valid_pay);
@@ -285,7 +285,7 @@ test "Mode 3 Streamable HTTP E2E: JWKS auth, RFC 9728, tools, SSE keepalive/repl
 
     const expired_pay = try std.fmt.allocPrint(
         gpa,
-        "{{\"iss\":\"https://auth.example.com/\",\"aud\":\"https://mcp.locked.cv/mcp\",\"sub\":\"analyst-1\",\"scope\":\"ra8:mcp:analyst\",\"exp\":{d}}}",
+        "{{\"iss\":\"https://auth.example.com/\",\"aud\":\"https://mcp.example.com/mcp\",\"sub\":\"analyst-1\",\"scope\":\"ra8:mcp:analyst\",\"exp\":{d}}}",
         .{now - 3600},
     );
     defer gpa.free(expired_pay);
@@ -294,13 +294,13 @@ test "Mode 3 Streamable HTTP E2E: JWKS auth, RFC 9728, tools, SSE keepalive/repl
 
     const srv = try ra8_mcp.http_server.HttpServer.init(gpa, io, .{
         .listen_address = .{ .ip4 = .loopback(0) },
-        .public_url = "https://mcp.locked.cv/mcp",
+        .public_url = "https://mcp.example.com/mcp",
         .sse_keepalive_ms = 50,
         .auth = .{
             .jwks_file = jwks_path,
             .issuer = "https://auth.example.com/",
-            .audience = "https://mcp.locked.cv/mcp",
-            .public_url = "https://mcp.locked.cv/mcp",
+            .audience = "https://mcp.example.com/mcp",
+            .public_url = "https://mcp.example.com/mcp",
         },
         .pool = .{ .max_sessions = 4, .session_ttl_ms = 60_000, .rate_limit_per_min = 120 },
     });

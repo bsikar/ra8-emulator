@@ -34,7 +34,7 @@ ra8_emulator serve --mcp-http \
 tailscale serve --bg --https=443 http://127.0.0.1:8765
 ```
 
-## Reference 2: Caddy + Cloudflare Proxy (`mcp.locked.cv`) + Authentik OAuth 2.1 JWKS
+## Reference 2: Caddy + Cloudflare Proxy (`mcp.example.com`) + Authentik OAuth 2.1 JWKS
 
 Cloudflare's orange-cloud proxy enforces a `100s` idle read timeout on proxied responses.
 `ra8_emulator serve --mcp-http` emits `Cache-Control: no-cache`, `X-Accel-Buffering: no`,
@@ -46,12 +46,12 @@ and `: keepalive\n\n` SSE comments every `20s` (`--sse-keepalive-ms 20000`) to k
 ```bash
 ra8_emulator serve --mcp-http \
   --bind 127.0.0.1 --port 8765 \
-  --public-url https://mcp.locked.cv/mcp \
-  --allow-host mcp.locked.cv \
-  --allow-origin https://mcp.locked.cv \
+  --public-url https://mcp.example.com/mcp \
+  --allow-host mcp.example.com \
+  --allow-origin https://mcp.example.com \
   --jwks-url https://auth.example.com/application/o/ra8-mcp/jwks/ \
   --issuer https://auth.example.com/application/o/ra8-mcp/ \
-  --audience https://mcp.locked.cv/mcp \
+  --audience https://mcp.example.com/mcp \
   --sse-keepalive-ms 20000 \
   --max-sessions 32 \
   --session-ttl-ms 900000 \
@@ -61,7 +61,7 @@ ra8_emulator serve --mcp-http \
 ### 2. Caddyfile (zero-buffering SSE reverse proxy)
 
 ```caddyfile
-mcp.locked.cv {
+mcp.example.com {
     reverse_proxy 127.0.0.1:8765 {
         flush_interval -1
         header_up Host {http.request.host}

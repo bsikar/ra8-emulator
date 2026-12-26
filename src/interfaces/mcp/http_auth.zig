@@ -384,10 +384,10 @@ test "writeProtectedResourceJson formats RFC 9728 metadata" {
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
     try writeProtectedResourceJson(.{
-        .resource = "https://mcp.locked.cv/mcp",
+        .resource = "https://mcp.example.com/mcp",
         .authorization_servers = &.{"https://auth.example.com/application/o/ra8-mcp/"},
         .jwks_uri = "https://auth.example.com/application/o/ra8-mcp/jwks/",
     }, &out.writer);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"resource\":\"https://mcp.locked.cv/mcp\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"resource\":\"https://mcp.example.com/mcp\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"bearer_methods_supported\":[\"header\"]") != null);
 }
