@@ -1,0 +1,15 @@
+# Minimal declarative parts manifest for `--parts-dir examples/custom_board`
+[board]
+name = "demo-sensor-board"
+base_mcu = "ra8p1"
+sd_writable = false
+
+[[part]]
+model = "max17048"
+endpoint = "i2c:riic@0x36"
+
+[[part]]
+name = "demo-sensor"
+kind = "custom"
+source = "src/board.zig"
+bus = "i2c:riic@0x49"

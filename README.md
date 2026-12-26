@@ -39,7 +39,7 @@ ra8_emulator app.elf --cpu1 cpu1.elf  # dual-core (CPU0 + CPU1)
 ra8_emulator app.elf --ms 2000 --frame-out panel.png
 ```
 
-Pass `--part NAME` (or `--device NAME`) to select a silicon target, board alias, or generic core (`cortex-m85`/`m55`/`m33`), and `--board-profile PATH` for a custom version-1 `.board` profile. Runnable examples live in [examples/](examples/) (`make -C examples`).
+Pass `--part NAME` (or `--device NAME`) to select a silicon target, board alias, or generic core (`cortex-m85`/`m55`/`m33`), `--board-profile PATH` for a custom version-1 `.board` profile, and `--parts-dir DIR` (plus optional `--sd-image PATH [--sd-writable]`) to load a declarative `parts.toml` / `manifest.toml` across CLI and MCP (`mcp`, `serve --mcp-http`). External PCB and virtual IC plugins use the [`CustomPart` & `BoardRegistry` SDK](docs/CUSTOM_BOARDS.md) (see [examples/custom_board/](examples/custom_board/)). Runnable examples live in [examples/](examples/) (`make -C examples`).
 
 ## Debugger & Time Travel
 

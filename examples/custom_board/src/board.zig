@@ -240,3 +240,13 @@ test "DemoBoard passes CustomPart contract self-test validator (board + history 
     try std.testing.expect(rep.board.uart_count >= 1);
     try std.testing.expect(rep.history_frames_captured >= 2);
 }
+
+test "parts.toml manifest parses cleanly against ra8.board.parts_manifest" {
+    const manifest = try ra8.board.parts_manifest.parse(@embedFile("parts_toml"));
+    try std.testing.expectEqualStrings(DemoBoard.part.name, manifest.board_name);
+    try std.testing.expectEqualStrings(DemoBoard.part.base_mcu, manifest.base_mcu);
+    try std.testing.expect(!manifest.sd_writable);
+    try std.testing.expectEqual(@as(usize, 2), manifest.partItems().len);
+    try std.testing.expectEqual(@as(usize, 1), manifest.attachItems().len);
+    try std.testing.expectEqualStrings("max17048", manifest.attachItems()[0].name);
+}

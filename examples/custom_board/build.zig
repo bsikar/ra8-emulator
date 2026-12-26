@@ -12,6 +12,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "ra8", .module = ra8.module("ra8") }},
     });
+    board_mod.addAnonymousImport("parts_toml", .{ .root_source_file = b.path("parts.toml") });
 
     const exe = b.addExecutable(.{
         .name = "custom_board_demo",
