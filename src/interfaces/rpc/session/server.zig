@@ -146,7 +146,11 @@ const all_routes = session_routes ++ lifecycle.routes ++
 pub const catalog_specs = catalog.buildCatalog(all_routes);
 pub const routes = catalog.dispatchTable(catalog_specs);
 
-pub const Server = rpc.Server(Context, proto.max_payload, routes);
+pub const Server = blk: {
+    // fw_rpc.Server checks all route pairs for duplicate method ids at comptime.
+    @setEvalBranchQuota(routes.len * routes.len * 4 + 1000);
+    break :blk rpc.Server(Context, proto.max_payload, routes);
+};
 
 /// One Host.poll drives an active transport job at most this much host
 /// time, so a frame that answers a long advance stays a frame

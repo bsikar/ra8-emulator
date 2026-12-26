@@ -191,10 +191,10 @@ test "Mode 1 loopback MCP conformance: >1MiB chunked ELF, run+progress, inspect,
     try std.testing.expect(r_load.value.err == null);
     try std.testing.expectEqual(true, (((r_load.value.result orelse return error.TestUnexpectedResult).object.get("structuredContent") orelse return error.TestUnexpectedResult).object.get("chunked") orelse return error.TestUnexpectedResult).bool);
 
-    // Unbounded budget=0 MUST be rejected.
+    // Unbounded budget=0 MUST be rejected (enforced at schema decode by zig_mcp v0.2.0).
     var r_zero = try client.callTool("ra8_run", .{ .core = "cpu0", .mode = "run", .budget = 0 }, null);
     defer r_zero.deinit();
-    try std.testing.expectEqual(true, ((r_zero.value.result orelse return error.TestUnexpectedResult).object.get("isError") orelse return error.TestUnexpectedResult).bool);
+    try std.testing.expectEqual(mcp.jsonrpc.ErrorCode.INVALID_PARAMS, (r_zero.value.err orelse return error.TestUnexpectedResult).code);
 
     // Finite run executes ARM instructions (r0 = 1 + 2 + 3 = 6) and emits progress.
     var r_run = try client.callTool("ra8_run", .{ .core = "cpu0", .mode = "run", .budget = 10 }, .{ .str = "p1" });

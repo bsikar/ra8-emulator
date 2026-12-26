@@ -36,14 +36,8 @@ pub const BridgeState = struct {
 
     pub fn jsonToolResult(ctx: *mcp.RequestContext, payload: anytype) !mcp.ToolResult {
         const text = try mcp.jsonrpc.stringifyAlloc(ctx.arena, payload);
-        const sc = try mcp.jsonrpc.parseValueBounded(ctx.arena, text, .{
-            .max_depth = 16,
-            .max_keys = 256,
-            .max_array_items = 4096,
-            .max_bytes = 2 * 1024 * 1024,
-        });
         const blocks = try ctx.arena.alloc(mcp.ContentBlock, 1);
         blocks[0] = .{ .text = .{ .text = text } };
-        return .{ .content = blocks, .structuredContent = sc };
+        return .{ .content = blocks, .structuredContent = .{ .bytes = text } };
     }
 };
