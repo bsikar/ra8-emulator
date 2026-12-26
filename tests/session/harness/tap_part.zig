@@ -2,7 +2,7 @@
 //! b4950837dc42f8adb2fc4178d2a6afd8912757ef (firmware submodule
 //! eee6fbcdca11e1b1630c47ba387bc77095a85f30). The fixture was built with
 //! `zig build image` (`-Dwidget-names` enabled) and stripped with
-//! `arm-none-eabi-strip --strip-debug` so `ra8_widget_debug_tree` survives.
+//! `arm-none-eabi-strip --strip-debug` so `fw_widget_debug_tree` survives.
 const std = @import("std");
 const builtin = @import("builtin");
 

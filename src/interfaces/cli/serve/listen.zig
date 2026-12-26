@@ -23,7 +23,6 @@ pub const ServeOptions = struct {
     auth_token: ?[]const u8 = null,
     auth_policy: ?*const auth_policy.PolicyFile = null,
     allow_hosts: []const []const u8 = &.{},
-    allow_legacy_query_token: bool = false,
     read_only: bool = false,
 };
 
@@ -133,7 +132,6 @@ pub fn serveMultiplexed(
             .auth_token = opts.auth_token,
             .auth_policy = opts.auth_policy,
             .allow_hosts = opts.allow_hosts,
-            .allow_legacy_query_token = opts.allow_legacy_query_token,
             .read_only = opts.read_only,
         },
         commitRecorder,
@@ -249,7 +247,6 @@ fn answerClient(
     connection.auth_policy = opts.auth_policy;
     connection.policy = .{
         .allow_hosts = opts.allow_hosts,
-        .allow_legacy_query_token = opts.allow_legacy_query_token,
     };
     defer connection.close();
     const link: loop.Link = if (spec == .unix and builtin.os.tag == .windows) .unix_socket else .socket;

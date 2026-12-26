@@ -97,7 +97,6 @@ fn serveEndpoint(allocator: std.mem.Allocator, io: std.Io, asked: anytype, slot:
         .auth_token = asked.auth_token,
         .auth_policy = asked.auth_policy,
         .allow_hosts = asked.allowHosts(),
-        .allow_legacy_query_token = asked.allow_legacy_query_token,
         .read_only = asked.read_only,
     };
     switch (asked.where) {

@@ -27,8 +27,7 @@ pub const usage =
     "--listen unix:PATH|tcp:[HOST]:PORT [firmware.elf]\n" ++
     "       --read-only initializes the session in read-only observer posture (stdio and listen)\n" ++
     "       --auth-token-file FILE reads an owner-only (0600) bearer token; RA8_AUTH_TOKEN env is also supported\n" ++
-    "       --allow-host FQDN permits proxied HTTP Host/Origin values (repeatable); " ++
-    "--allow-legacy-query-token re-enables deprecated ?token= WS auth\n";
+    "       --allow-host FQDN permits proxied HTTP Host/Origin values (repeatable)\n";
 
 pub const ParsedFlags = struct {
     where: ?Where = null,
@@ -44,7 +43,6 @@ pub const ParsedFlags = struct {
     allow_state: bool = false,
     allow_shell: bool = false,
     read_only: bool = false,
-    allow_legacy_query_token: bool = false,
     auth_token: ?[]const u8 = null,
     auth_token_file: ?[]const u8 = null,
     security: SecurityOpts = .{},
@@ -112,8 +110,6 @@ fn parseAccess(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagSt
         flags.allow_shell = true;
     } else if (std.mem.eql(u8, argv[idx], "--read-only") and !flags.read_only) {
         flags.read_only = true;
-    } else if (std.mem.eql(u8, argv[idx], "--allow-legacy-query-token") and !flags.allow_legacy_query_token) {
-        flags.allow_legacy_query_token = true;
     } else {
         return .stop;
     }
@@ -329,21 +325,22 @@ test "managed cache preserves artifact serving and refuses duplicate options" {
     try std.testing.expect(serve_main.parse(&.{ "emu", "serve", "--build-toolchain-cache" }) == null);
 }
 
-test "security flags parse --read-only, --auth-token-file, --allow-host, and --allow-legacy-query-token" {
+test "security flags parse --read-only, --auth-token-file, --allow-host and reject query-token flag" {
     const ro = serve_main.parse(&.{ "emu", "serve", "--stdio", "--read-only", "fw.elf" }).?;
     try std.testing.expect(ro.read_only);
     try std.testing.expect(serve_main.parse(&.{ "emu", "serve", "--stdio", "--read-only", "--read-only" }) == null);
+    try std.testing.expect(
+        serve_main.parse(&.{ "emu", "serve", "--listen", "tcp:127.0.0.1:4567", "--allow-legacy-query-token" }) == null,
+    );
 
     const proxied = serve_main.parse(&.{
-        "emu",                        "serve",
-        "--listen",                   "tcp:127.0.0.1:4567",
-        "--auth-token-file",          "/etc/ra8.tok",
-        "--allow-host",               "emu.example.internal",
-        "--allow-host",               "lab.example.internal",
-        "--allow-legacy-query-token",
+        "emu",               "serve",
+        "--listen",          "tcp:127.0.0.1:4567",
+        "--auth-token-file", "/etc/ra8.tok",
+        "--allow-host",      "emu.example.internal",
+        "--allow-host",      "lab.example.internal",
     }).?;
     try std.testing.expectEqualStrings("/etc/ra8.tok", proxied.auth_token_file.?);
-    try std.testing.expect(proxied.allow_legacy_query_token);
     try std.testing.expectEqual(@as(usize, 2), proxied.allowHosts().len);
     try std.testing.expectEqualStrings("emu.example.internal", proxied.allowHosts()[0]);
     try std.testing.expectEqualStrings("lab.example.internal", proxied.allowHosts()[1]);

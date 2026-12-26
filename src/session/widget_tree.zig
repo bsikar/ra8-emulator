@@ -5,8 +5,6 @@ const core_view = @import("core_view.zig");
 const target_model = @import("ra8_target_model");
 
 pub const symbol = target_model.seam_symbols.widget_debug_tree;
-/// Pre-rename symbol retained for older firmware ELF fixtures (e.g. ra8_ui_debug.elf).
-pub const legacy_symbol = "ra8_widget_debug_tree";
 pub const magic: u32 = 0x52385754;
 const records_offset: u32 = 16;
 const record_bytes: usize = 88;

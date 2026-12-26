@@ -11,7 +11,7 @@ RECIPES = {
     "gpio/blink": dict(source="gpio/blink.zig", script="gpio/gpio.ld"),
     "gpio/buttons": dict(source="gpio/buttons.zig", script="gpio/gpio.ld"),
     "plug/gauge_poll": dict(source="plug/gauge_poll.zig", script="plug/plug.ld"),
-    "plug/gauge_uart": dict(source="plug/gauge_uart.zig", script="plug/plug.ld", abi="eabi", legacy_link=True),
+    "plug/gauge_uart": dict(source="plug/gauge_uart.zig", script="plug/plug.ld", abi="eabi"),
     "touch/touch": dict(source="touch/touch.zig", script="touch/touch.ld"),
     "profile/call_tree": dict(source="profile/call_tree.zig", script="profile/call_tree.ld", profile=True),
     "sizing/ext_stream": dict(source="sizing/ext_stream.zig", script="fpu/fpu.ld",
@@ -69,9 +69,7 @@ def _recipe_commands(recipe, base, work, destination, zig):
         if recipe.get("profile"):
             compiler += ["-fstrip"]
         else:
-            compiler += ["-fno-stack-check", "-fno-compiler-rt"]
-            if not recipe.get("legacy_link"):
-                compiler += ["-ffunction-sections"]
+            compiler += ["-fno-stack-check", "-fno-compiler-rt", "-ffunction-sections"]
             if not recipe.get("symbols"):
                 compiler += ["-fstrip"]
         commands.append([*compiler, str(source), "-femit-bin=" + str(obj)])
@@ -79,12 +77,10 @@ def _recipe_commands(recipe, base, work, destination, zig):
     link = [zig, "cc", *target, "-nostdlib", "-Wl,-e,Reset_Handler"]
     if recipe.get("profile"):
         link += ["-Wl,-z,max-page-size=16"]
-    elif not recipe.get("legacy_link"):
+    else:
         link += ["-Wl,--build-id=none", "-Wl,-z,max-page-size=4"]
         if recipe.get("kind") != "assembly":
             link += ["-Wl,--gc-sections", "-Wl,--strip-debug" if recipe.get("symbols") else "-Wl,-s"]
-    else:
-        link += ["-Wl,-s"]
     commands.append([*link, "-Wl,-T," + str(script), *objects, "-o", str(destination)])
     return commands
 

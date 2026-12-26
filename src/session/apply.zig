@@ -78,8 +78,7 @@ pub fn applyAction(self: *Session, action: Action) anyerror!void {
             try loader.loadFn(loader.context, ld.core, ld.image);
             self.dirty();
             const tree_address = if (elf.Image.init(ld.image)) |parsed|
-                symbols.addressOf(parsed, widget_tree.symbol) orelse
-                    symbols.addressOf(parsed, widget_tree.legacy_symbol)
+                symbols.addressOf(parsed, widget_tree.symbol)
             else |_|
                 null;
             self.widget_tree_addresses[@backingInt(ld.core)] = tree_address;

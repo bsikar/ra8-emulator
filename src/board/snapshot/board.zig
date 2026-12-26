@@ -204,18 +204,7 @@ pub fn boardDesc(board: anytype) *const Machine {
     return catalog.ofPart(board.part);
 }
 
-fn legacyTag(desc: *const Machine) ?u8 {
-    const shipped = catalog.ofPart(desc.part);
-    if (desc != shipped and !std.meta.eql(desc.*, shipped.*)) return null;
-    return @backingInt(shipped.part);
-}
-
 fn writePart(desc: *const Machine, writer: anytype) !void {
-    if (legacyTag(desc)) |tag| {
-        try file.writeSectionHeader(writer, .part, 1);
-        try writer.writeByte(tag);
-        return;
-    }
     if (desc.name.len == 0) return error.BadValue;
     try file.writeSectionHeader(writer, .part, 1 + desc.name.len);
     try writer.writeByte(named_part_tag);
@@ -226,31 +215,20 @@ fn writePart(desc: *const Machine, writer: anytype) !void {
 pub fn machineNameOf(bytes: []const u8) Error![]const u8 {
     const section = try file.Reader.find(bytes, .part) orelse return Error.Missing;
     if (section.payload.len == 0) return Error.Truncated;
-    const tag = section.payload[0];
-    if (tag == named_part_tag) {
-        const name = section.payload[1..];
-        if (name.len == 0) return Error.BadValue;
-        return name;
-    }
-    if (section.payload.len != 1) return Error.BadValue;
-    const which = std.enums.fromInt(Part, tag) orelse return Error.WrongPart;
-    return catalog.ofPart(which).name;
+    if (section.payload[0] != named_part_tag) return Error.BadValue;
+    const name = section.payload[1..];
+    if (name.len == 0) return Error.BadValue;
+    return name;
 }
 
 /// Refuses a file without a part section or from a different machine.
 pub fn machineOf(expected: *const Machine, bytes: []const u8) Error!void {
     const section = try file.Reader.find(bytes, .part) orelse return Error.Missing;
     if (section.payload.len == 0) return Error.Truncated;
-    const tag = section.payload[0];
-    if (tag == named_part_tag) {
-        const name = section.payload[1..];
-        if (name.len == 0) return Error.BadValue;
-        if (legacyTag(expected) != null or !std.mem.eql(u8, name, expected.name)) return Error.WrongPart;
-        return;
-    }
-    if (section.payload.len != 1) return Error.BadValue;
-    const wanted = legacyTag(expected) orelse return Error.WrongPart;
-    if (tag != wanted) return Error.WrongPart;
+    if (section.payload[0] != named_part_tag) return Error.WrongPart;
+    const name = section.payload[1..];
+    if (name.len == 0) return Error.BadValue;
+    if (!std.mem.eql(u8, name, expected.name)) return Error.WrongPart;
 }
 
 /// Refuses a file without a part section or from a different shipped part.
@@ -372,7 +350,7 @@ const test_sole_m85: Machine = .{
     .part = .ra8d2,
 };
 
-test "shipped D2 and P1 keep 1-byte part tags while non-catalog machines encode machine name" {
+test "shipped and custom machines encode named part tags" {
     var d2: TestRig = undefined;
     try d2.build();
     defer d2.deinit();
@@ -380,14 +358,14 @@ test "shipped D2 and P1 keep 1-byte part tags while non-catalog machines encode 
     defer d2_bytes.deinit();
     try testSaved(&d2.board, &d2_bytes);
     const d2_part = (try file.Reader.find(d2_bytes.written(), .part)).?;
-    try std.testing.expectEqualSlices(u8, &.{0}, d2_part.payload);
+    try std.testing.expectEqualSlices(u8, &([_]u8{named_part_tag} ++ "ra8d2".*), d2_part.payload);
 
     d2.board.part = .ra8p1;
     var p1_bytes = std.Io.Writer.Allocating.init(std.testing.allocator);
     defer p1_bytes.deinit();
     try testSaved(&d2.board, &p1_bytes);
     const p1_part = (try file.Reader.find(p1_bytes.written(), .part)).?;
-    try std.testing.expectEqualSlices(u8, &.{1}, p1_part.payload);
+    try std.testing.expectEqualSlices(u8, &([_]u8{named_part_tag} ++ "ra8p1".*), p1_part.payload);
 
     var m33: TestRig = undefined;
     try m33.build();

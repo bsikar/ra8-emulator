@@ -32,7 +32,6 @@ pub const Options = struct {
     auth_token: ?[]const u8 = null,
     auth_policy: ?*const auth_policy_mod.PolicyFile = null,
     allow_hosts: []const []const u8 = &.{},
-    allow_legacy_query_token: bool = false,
     read_only: bool = false,
     handshake_deadline_ns: i96 = default_handshake_deadline_ns,
 };
@@ -372,7 +371,7 @@ pub fn serve(
         .buffers = buffers,
         .auth_token = opts.auth_token,
         .auth_policy = opts.auth_policy,
-        .policy = .{ .allow_hosts = opts.allow_hosts, .allow_legacy_query_token = opts.allow_legacy_query_token },
+        .policy = .{ .allow_hosts = opts.allow_hosts },
         .read_only = opts.read_only,
         .handshake_deadline_ns = opts.handshake_deadline_ns,
         .is_unix = is_unix,

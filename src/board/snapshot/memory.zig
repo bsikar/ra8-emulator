@@ -445,7 +445,7 @@ fn testRestore(bytes: []const u8) !Store {
 
 // Independent format oracle: builds page records before their region header,
 // rather than sharing the production sizing/counting pass or zero helper.
-fn testLegacyRegion(base: u32, bytes: []const u8, writer: *std.Io.Writer) !void {
+fn testEncodeRegionOracle(base: u32, bytes: []const u8, writer: *std.Io.Writer) !void {
     var pages = std.Io.Writer.Allocating.init(std.testing.allocator);
     defer pages.deinit();
     var count: u32 = 0;
@@ -463,7 +463,7 @@ fn testLegacyRegion(base: u32, bytes: []const u8, writer: *std.Io.Writer) !void 
     try writer.writeAll(pages.written());
 }
 
-fn testExpectLegacyEncoding(store: *const Store, kind: file.Kind) !void {
+fn testExpectWireEncoding(store: *const Store, kind: file.Kind) !void {
     var payload = std.Io.Writer.Allocating.init(std.testing.allocator);
     defer payload.deinit();
     var count: u32 = @intFromBool(store.owns_port);
@@ -475,11 +475,11 @@ fn testExpectLegacyEncoding(store: *const Store, kind: file.Kind) !void {
     }
     try payload.writer.writeInt(u32, count, .little);
     for (store.map_desc.regions, 0..) |entry, index| {
-        if (store.owned[index]) try testLegacyRegion(entry.base, store.pages[index].?, &payload.writer);
+        if (store.owned[index]) try testEncodeRegionOracle(entry.base, store.pages[index].?, &payload.writer);
     }
-    if (store.owns_port) try testLegacyRegion(memmap.sdram_base, store.region(memmap.sdram_base).?, &payload.writer);
+    if (store.owns_port) try testEncodeRegionOracle(memmap.sdram_base, store.region(memmap.sdram_base).?, &payload.writer);
     for (store.extra.windows) |held| {
-        if (held) |window| try testLegacyRegion(window.base, window.bytes, &payload.writer);
+        if (held) |window| try testEncodeRegionOracle(window.base, window.bytes, &payload.writer);
     }
     const state: FabricState = if (external_backing.fabricOf(store)) |fabric| fabric.state() else null;
     try fields.write(&payload.writer, state);
@@ -493,7 +493,7 @@ fn testExpectLegacyEncoding(store: *const Store, kind: file.Kind) !void {
     try std.testing.expectEqualSlices(u8, expected.written(), actual.written());
 }
 
-test "saved memory bytes match the legacy format across sparse owned and borrowed regions" {
+test "saved memory bytes match the wire format across sparse owned and borrowed regions" {
     var first = try Store.init(null);
     defer first.deinit();
     try first.map(test_window_base, page + 17);
@@ -505,19 +505,19 @@ test "saved memory bytes match the legacy format across sparse owned and borrowe
         bytes[bytes.len - 1] = 0xa5;
     }
     testPut(&first, test_window_base + page + 16, "x");
-    try testExpectLegacyEncoding(&first, .memory);
+    try testExpectWireEncoding(&first, .memory);
     // A later save recomputes counts, including a now-zero first page and
     // a newly nonzero, one-byte window; no count survives between calls.
     @memset(first.pages[0].?[0..page], 0);
     testPut(&first, test_window_base + 0x10000, "y");
-    try testExpectLegacyEncoding(&first, .memory);
+    try testExpectWireEncoding(&first, .memory);
     var second = try Store.init(&first);
     defer second.deinit();
     testPut(&second, memmap.mram_base + page, "private");
-    try testExpectLegacyEncoding(&second, .second_memory);
+    try testExpectWireEncoding(&second, .second_memory);
 }
 
-test "saved memory bytes match the legacy format with external SDRAM and fabric state" {
+test "saved memory bytes match the wire format with external SDRAM and fabric state" {
     var config = external.Config{};
     config.ospi.size = 1024 * 1024;
     config.sdram.size = 1024 * 1024;
@@ -530,7 +530,7 @@ test "saved memory bytes match the legacy format with external SDRAM and fabric 
     defer ext.deinit();
     testPut(&store, memmap.sdram_base + config.sdram.size - 1, "x");
     ext.fabric.note(.dmac, layout.locate(memmap.sdram_base + 64, 4).?, .write, 4);
-    try testExpectLegacyEncoding(&store, .memory);
+    try testExpectWireEncoding(&store, .memory);
 }
 
 test "every region and a mapped window come back byte-identical" {

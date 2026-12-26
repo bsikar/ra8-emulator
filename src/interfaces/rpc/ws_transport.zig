@@ -658,7 +658,7 @@ test "ws_transport rejects raw TCP, unmasked control frames, and pre-auth raw se
     try std.testing.expectError(error.BadMessage, peers2[0].transport().receive(&rx));
 }
 
-test "ws_transport sends 403 for Origin: null, 421 for spoofed Host, and 400 for legacy ?token=" {
+test "ws_transport sends 403 for Origin: null, 421 for spoofed Host, and 400 for ?token= / ?access_token=" {
     const cases = [_]struct { req: []const u8, status: []const u8 }{
         .{
             .req = "GET /rpc HTTP/1.1\r\nHost: 127.0.0.1:4567\r\nUpgrade: websocket\r\n" ++
@@ -672,6 +672,11 @@ test "ws_transport sends 403 for Origin: null, 421 for spoofed Host, and 400 for
         },
         .{
             .req = "GET /rpc?token=leak HTTP/1.1\r\nHost: 127.0.0.1:4567\r\nUpgrade: websocket\r\n" ++
+                "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+            .status = "HTTP/1.1 400 Bad Request\r\n",
+        },
+        .{
+            .req = "GET /rpc?access_token=leak HTTP/1.1\r\nHost: 127.0.0.1:4567\r\nUpgrade: websocket\r\n" ++
                 "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
             .status = "HTTP/1.1 400 Bad Request\r\n",
         },

@@ -110,11 +110,10 @@ pub fn parseRequestWithPolicy(bytes: []const u8, policy: Policy) Error!Request {
     if (!std.mem.eql(u8, method, "GET")) return error.InvalidMethod;
 
     const query_state = parseQueryState(parts.next() orelse "/");
-    if (query_state.has_query_token and !policy.allow_legacy_query_token) {
+    if (query_state.has_query_token) {
         return error.QueryTokenDisabled;
     }
     var state: ParseState = .{
-        .bearer_token = if (policy.allow_legacy_query_token) query_state.token else null,
         .ws_ticket = query_state.ticket,
         .wants_observer = query_state.wants_observer,
     };
@@ -182,7 +181,6 @@ const ParseState = struct {
 
 const QueryState = struct {
     clean_path: []const u8,
-    token: ?[]const u8 = null,
     has_query_token: bool = false,
     ticket: ?[]const u8 = null,
     wants_observer: bool = false,
@@ -196,9 +194,8 @@ fn parseQueryState(raw_path: []const u8) QueryState {
         const eq = std.mem.indexOfScalar(u8, pair, '=') orelse continue;
         const k = pair[0..eq];
         const v = pair[eq + 1 ..];
-        if (std.mem.eql(u8, k, "token")) {
+        if (std.mem.eql(u8, k, "token") or std.mem.eql(u8, k, "access_token")) {
             out.has_query_token = true;
-            if (v.len > 0) out.token = v;
         } else if (std.mem.eql(u8, k, "ticket") and v.len > 0) {
             out.ticket = v;
         } else if (std.mem.eql(u8, k, "role") and std.mem.eql(u8, v, "observer")) {
@@ -446,7 +443,7 @@ test "ws_handshake handles case-insensitive headers and rejects Origin: null / s
     try std.testing.expectEqualStrings("emu.example.internal:8443", ok.host.?);
 }
 
-test "ws_handshake error rejection and deprecated ?token= / Sec-WebSocket-Protocol" {
+test "ws_handshake rejects ?token= and ?access_token= and parses Sec-WebSocket-Protocol" {
     try std.testing.expectError(error.IncompleteRequest, ws_handshake.parseRequest("GET / HTTP/1.1\r\n"));
     try std.testing.expectError(error.InvalidMethod, ws_handshake.parseRequest("POST / HTTP/1.1\r\n\r\n"));
     try std.testing.expectError(
@@ -458,9 +455,10 @@ test "ws_handshake error rejection and deprecated ?token= / Sec-WebSocket-Protoc
         "GET /rpc?token=qtok-99&role=observer HTTP/1.1\r\nHost: localhost:4567\r\nUpgrade: websocket\r\n" ++
         "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
     try std.testing.expectError(error.QueryTokenDisabled, ws_handshake.parseRequest(raw_q));
-    const req_q = try ws_handshake.parseRequestWithPolicy(raw_q, .{ .allow_legacy_query_token = true });
-    try std.testing.expectEqualStrings("qtok-99", req_q.bearer_token.?);
-    try std.testing.expect(req_q.wants_observer);
+    const raw_at =
+        "GET /rpc?access_token=qtok-99 HTTP/1.1\r\nHost: localhost:4567\r\nUpgrade: websocket\r\n" ++
+        "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    try std.testing.expectError(error.QueryTokenDisabled, ws_handshake.parseRequest(raw_at));
 
     const raw_proto =
         "GET /rpc HTTP/1.1\r\nHost: localhost:4567\r\nUpgrade: websocket\r\n" ++

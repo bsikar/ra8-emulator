@@ -35,7 +35,6 @@ pub const service_unavailable_response =
 /// Security policy governing HTTP/WS upgrade and ticket exchange validation.
 pub const Policy = struct {
     allow_hosts: []const []const u8 = &.{},
-    allow_legacy_query_token: bool = false,
 };
 
 /// Map a handshake parse error to an explicit HTTP error response (never emits ACAO: *).

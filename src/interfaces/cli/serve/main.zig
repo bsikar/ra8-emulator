@@ -48,7 +48,6 @@ const Asked = struct {
     allow_state_files: bool = false,
     allow_shell: bool = false,
     read_only: bool = false,
-    allow_legacy_query_token: bool = false,
     auth_token: ?[]const u8 = null,
     auth_token_file: ?[]const u8 = null,
     auth_policy: ?*const auth_policy.PolicyFile = null,
@@ -116,7 +115,6 @@ pub fn parseWithCatalog(argv: []const []const u8, machines: []const *const machi
         .allow_state_files = flags.allow_state,
         .allow_shell = flags.allow_shell,
         .read_only = flags.read_only,
-        .allow_legacy_query_token = flags.allow_legacy_query_token,
         .auth_token = flags.auth_token,
         .auth_token_file = flags.auth_token_file,
         .security = flags.security,
@@ -386,7 +384,6 @@ fn answer(io: std.Io, asked: Asked, setup: *served_setup.Served, svc: ?*artifact
         .auth_token = asked.auth_token,
         .auth_policy = asked.auth_policy,
         .allow_hosts = asked.allowHosts(),
-        .allow_legacy_query_token = asked.allow_legacy_query_token,
         .read_only = asked.read_only,
     };
     return if (svc) |owner| switch (asked.where) {
