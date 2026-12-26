@@ -344,6 +344,157 @@ test "openWithRegistry supports default history_frames > 0 stepping without Unsu
     try std.testing.expect(opened.board().serial.channels[5].device != null);
 }
 
+test "CustomPart MountHost and TickHost expose SDHI, CEU, SSIE, per-channel RIIC, and pin-edge IRQs" {
+    const chip = @import("ra8_chip");
+    const FullPart = struct {
+        cam_closed: bool = false,
+        cam_fill_value: u8 = 0x5C,
+        audio_meter: custom_part.AudioTapMeter = .{ .data_bits = 16, .channels = 2, .right_justified = true },
+        rx_seq: u32 = 0x0102_0304,
+        last_sd_cap: u32 = 0,
+        last_ceu_frames: u32 = 0,
+        last_ssie_tx: u32 = 0,
+        pulsed_irq: bool = false,
+
+        fn camFrame(_: *anyopaque, _: u64, _: chip.periph.ceu.camera.frame_source.Shape) void {}
+        fn camFill(ctx: *anyopaque, _: u32, _: u32, out: []u8) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            @memset(out, self.cam_fill_value);
+        }
+        fn camClose(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.cam_closed = true;
+        }
+        const cam_vt: chip.periph.ceu.camera.frame_source.FrameSource.VTable = .{
+            .frame = camFrame,
+            .fill = camFill,
+            .close = camClose,
+        };
+        fn rxNext(ctx: *anyopaque) u32 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            const v = self.rx_seq;
+            self.rx_seq +%= 1;
+            return v;
+        }
+        fn i2cW(_: *anyopaque, _: u8) void {}
+        fn i2cR0(_: *anyopaque, out: []u8) usize {
+            if (out.len == 0) return 0;
+            out[0] = 0x10;
+            return 1;
+        }
+        fn i2cR1(_: *anyopaque, out: []u8) usize {
+            if (out.len == 0) return 0;
+            out[0] = 0x21;
+            return 1;
+        }
+        fn i2cS(_: *anyopaque) void {}
+
+        fn mount(_: ?*anyopaque, alloc: std.mem.Allocator, host: *custom_part.MountHost) anyerror!*anyopaque {
+            const self = try alloc.create(@This());
+            self.* = .{};
+            try host.attachI2cChannel(0, .{
+                .address = 0x48,
+                .context = self,
+                .writeFn = i2cW,
+                .readFn = i2cR0,
+                .stopFn = i2cS,
+            });
+            try host.attachI2cChannel(1, .{
+                .address = 0x48,
+                .context = self,
+                .writeFn = i2cW,
+                .readFn = i2cR1,
+                .stopFn = i2cS,
+            });
+            try host.attachHostSdCard();
+            try host.attachCameraSource(.{ .context = self, .vtable = &cam_vt, .label = "custom-cam" });
+            try host.attachAudioTap(1, self.audio_meter.tap());
+            try host.attachAudioRx(1, .{ .context = self, .nextFn = rxNext });
+            host.pullUpPin(0, 9);
+            return self;
+        }
+        fn unmount(inst: *anyopaque, alloc: std.mem.Allocator) void {
+            const self: *@This() = @ptrCast(@alignCast(inst));
+            // Board.destroy must have already closed capture.source before unmounting!
+            std.debug.assert(self.cam_closed);
+            alloc.destroy(self);
+        }
+        fn tick(inst: *anyopaque, host: *custom_part.TickHost) void {
+            const self: *@This() = @ptrCast(@alignCast(inst));
+            if (host.sdhiStats()) |s| self.last_sd_cap = s.capacity_blocks else |_| {}
+            if (host.ceuStats()) |c| self.last_ceu_frames = c.frames else |_| {}
+            if (host.ssieStats(1)) |a| self.last_ssie_tx = a.transmitted else |_| {}
+            if (!self.pulsed_irq) {
+                self.pulsed_irq = true;
+                host.setPinInputWithIrq(0, 9, false);
+            }
+        }
+        const vt: custom_part.VTable = .{ .mountFn = mount, .unmountFn = unmount, .tickFn = tick };
+        const spec: CustomPart = .{
+            .name = "full-hw-board",
+            .label = "Full HW Board",
+            .base_mcu = "ra8p1",
+            .vtable = &vt,
+        };
+    };
+
+    var reg = try BoardRegistry.fromSlice(&.{&FullPart.spec});
+    const elf_bytes = buildMinimalArmElf();
+    var opened = try openWithRegistry(
+        std.testing.allocator,
+        std.testing.io,
+        .{ .elf_bytes = &elf_bytes, .history_frames = 4 },
+        &reg,
+        "full-hw-board",
+    );
+    defer opened.deinit();
+
+    const board = opened.board();
+    // Clean SCI0/SPI0/SCI7 on custom board (no phantom EK-RA8D2 parts).
+    try std.testing.expect(board.serial.channels[0].device == null);
+    try std.testing.expect(board.spi.channels[0].device == null);
+    try std.testing.expect(board.serial.channels[7].device == null);
+
+    // Per-channel RIIC0/RIIC1 isolation at identical 0x48 address.
+    var b0: [1]u8 = undefined;
+    var b1: [1]u8 = undefined;
+    _ = board.wire.controller.registryFor(0).find(0x48).?.read(&b0);
+    _ = board.wire.controller.registryFor(1).find(0x48).?.read(&b1);
+    try std.testing.expectEqual(@as(u8, 0x10), b0[0]);
+    try std.testing.expectEqual(@as(u8, 0x21), b1[0]);
+
+    // Real CEU capture uses the custom part's FrameSource.
+    const fb: u32 = chip.core.memmap.sram_base + 0x4000;
+    board.capture.write(chip.periph.ceu.win_base + chip.periph.ceu.off.capwr, 4, 4 | (@as(u32, 2) << 16));
+    board.capture.write(chip.periph.ceu.win_base + chip.periph.ceu.off.cdwdr, 4, 4);
+    board.capture.write(chip.periph.ceu.win_base + chip.periph.ceu.off.cdayr, 4, fb);
+    board.capture.write(chip.periph.ceu.win_base + chip.periph.ceu.off.capsr, 4, chip.periph.ceu.field.capture_enable);
+    var px: [4]u8 = undefined;
+    try opened.guest().read(fb, &px);
+    try std.testing.expectEqualSlices(u8, &.{ 0x5C, 0x5C, 0x5C, 0x5C }, &px);
+
+    // Real SSIE1 TX tap + RX source.
+    const ssie1 = chip.periph.ssie.channelAddress(1);
+    board.audio.write(ssie1 + chip.periph.ssie.off_ssicr, 4, chip.periph.ssie.field.ten | 1 | (1 << chip.periph.ssie.tap.dwl_shift) | chip.periph.ssie.tap.pdta);
+    board.audio.write(ssie1 + chip.periph.ssie.off_ssiftdr, 4, 8192);
+    board.audio.write(ssie1 + chip.periph.ssie.off_ssiftdr, 4, @as(u16, @bitCast(@as(i16, -8192))));
+    try std.testing.expectEqual(@as(u32, 0x0102_0304), board.audio.read(ssie1 + 0x1C, 4));
+
+    // Arm P009 (IRQ13) falling-edge IRQ and tick -> verify real ICU event fires!
+    const pfs_idx = chip.periph.pfs.Pfs.indexOf(0, 9);
+    board.pinfunc.entries[pfs_idx] = chip.periph.pfs.capabilities.field.isel;
+    board.events.pins.pins[13] = chip.periph.icu.pin_irq.sense.falling;
+    board.events.links[2] = chip.periph.icu.pin_irq.eventOf(.{ .channel = 13, .port = 0, .pin = 9, .falling = true });
+    try board.tick(opened.guest(), 64);
+
+    const inst: *FullPart = @ptrCast(@alignCast(board.custom_part.?.instance.?));
+    try std.testing.expectEqual(board.host_card.capacity(), inst.last_sd_cap);
+    try std.testing.expectEqual(@as(u32, 1), inst.last_ceu_frames);
+    try std.testing.expectEqual(@as(u32, 2), inst.last_ssie_tx);
+    try std.testing.expectEqual(@as(u64, 1), inst.audio_meter.frames);
+    try std.testing.expect(board.events.latched(2));
+}
+
 const SampleBoard = struct {
     ticks: u32 = 0,
     i2c_writes: u32 = 0,

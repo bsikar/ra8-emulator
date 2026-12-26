@@ -164,13 +164,15 @@ fn attachDualOnlyBlocks(self: *Board, memory: Guest) !void {
     try self.bus.add(self.host.block());
     try self.bus.add(self.serial.block());
     try self.bus.add(self.pwm.block());
-    // The card is on Pmod2, which is SCI0 in Simple-SPI mode, not on a
-    // SPI_B channel (src/components/sd_card/card/line.zig).
-    self.sd_line = sd_card.line.Line.init(&self.sd);
-    self.serial.attachDevice(sd_card.line.line_channel, self.sd_line.device());
-    self.spi.attachDevice(eink.line_channel, self.panel.device());
-    self.pins.setInput(eink.hrdy.port, eink.hrdy.pin, true);
-    self.serial.attachDevice(modem.line_channel, self.modem.device());
+    // EK-RA8D2 default off-chip peripherals (Pmod2 SD on SCI0, IT8951 on SPI0,
+    // AT modem on SCI7). CustomPart boards start clean and own every channel.
+    if (self.custom_part == null) {
+        self.sd_line = sd_card.line.Line.init(&self.sd);
+        self.serial.attachDevice(sd_card.line.line_channel, self.sd_line.device());
+        self.spi.attachDevice(eink.line_channel, self.panel.device());
+        self.pins.setInput(eink.hrdy.port, eink.hrdy.pin, true);
+        self.serial.attachDevice(modem.line_channel, self.modem.device());
+    }
     try attachWire(self);
     try self.rswitch.attach(&self.bus, memory.asInitiator(.eth), &self.domains.eswm);
     try self.usb.attach(&self.bus);

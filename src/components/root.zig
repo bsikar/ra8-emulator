@@ -13,6 +13,13 @@ pub const camera = struct {
     pub const converted = @import("camera_ov5640/converted_source.zig");
     pub const hosted = @import("camera_ov5640/hosted.zig");
 };
+pub const camera_ov5640 = struct {
+    pub const sccb = ov5640;
+    pub const convert = camera.convert;
+    pub const converted = camera.converted;
+    pub const hosted = camera.hosted;
+};
+pub const esp32c6_hosted = esp_hosted;
 pub const button = @import("button/button.zig");
 pub const eink = @import("eink_it8951/panel.zig");
 pub const eth_peer = @import("eth_phy/peer.zig");

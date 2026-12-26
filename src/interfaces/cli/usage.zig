@@ -158,6 +158,9 @@ pub const text =
     "                     and sdram= lines set size,width,clock_hz,\n" ++
     "                     latency_cycles,burst; memory_window_cycles=N\n" ++
     "                     sets the report bandwidth window\n" ++
+    "  --parts-dir DIR    load declarative hardware parts from DIR/parts.toml\n" ++
+    "                     (or manifest.toml): base MCU, profile, SDHI image,\n" ++
+    "                     and catalog part attachments\n" ++
     "  --detach c6        remove the default companion MCU\n" ++
     "  --net-record DIR   save every C6 host exchange under DIR\n" ++
     "  --net-replay DIR   answer the C6 from DIR, never the network; a\n" ++

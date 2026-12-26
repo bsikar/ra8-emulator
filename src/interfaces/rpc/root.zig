@@ -36,6 +36,7 @@ pub const locals_wire = @import("locals_wire.zig");
 pub const object_read = @import("object_read.zig");
 pub const object_reuse = @import("object_reuse.zig");
 pub const pack_store = @import("pack_store.zig");
+pub const parts_dir = @import("parts_dir.zig");
 pub const prefetch_hook = @import("prefetch_hook.zig");
 pub const prefetch_pool = @import("prefetch_pool.zig");
 pub const regression_replay = @import("regression_replay.zig");
@@ -83,6 +84,7 @@ test {
     _ = locals_wire;
     _ = object_reuse;
     _ = pack_store;
+    _ = parts_dir;
     _ = served_camera;
     _ = served_initial;
     _ = served_prefetch;

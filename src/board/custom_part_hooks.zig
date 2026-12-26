@@ -1,14 +1,27 @@
-//! Additive I2C, SPI, UART, GPIO, PWM (GPT), and ADC hosts and helpers for
-//! `CustomPart` plugins (`ra8.board.custom_part.hooks`, RA8EMU-1517).
+//! Additive I2C, SPI, UART, GPIO, PWM (GPT), ADC, SDHI, CEU, and SSIE hosts
+//! and helpers for `CustomPart` plugins (`ra8.board.custom_part.hooks`).
 const std = @import("std");
 
 const adc = @import("ra8_chip").periph.adc;
+const bus_card = @import("ra8_components").sd_card.bus_card;
+const ceu = @import("ra8_chip").periph.ceu;
 const gpio = @import("ra8_chip").periph.gpio;
 const gpt = @import("ra8_chip").periph.gpt;
 const i3c = @import("ra8_chip").periph.i3c;
+pub const media = @import("custom_part_media.zig");
+const pin_irq = @import("ra8_chip").periph.icu.pin_irq;
 const riic = @import("ra8_chip").periph.riic;
 const sci = @import("ra8_chip").periph.sci;
+const sdhi = @import("ra8_chip").periph.sdhi;
 const spi = @import("ra8_chip").periph.spi;
+const ssie = @import("ra8_chip").periph.ssie;
+
+pub const AudioTapMeter = media.AudioTapMeter;
+pub const CeuSample = media.CeuSample;
+pub const SdhiSample = media.SdhiSample;
+pub const SpiCsTracker = media.SpiCsTracker;
+pub const SsieSample = media.SsieSample;
+pub const UartLineBridge = media.UartLineBridge;
 
 pub const I2cLine = enum {
     riic,
@@ -41,12 +54,28 @@ pub const MountHost = struct {
     pins: *gpio.Gpio,
     pwm: ?*gpt.Gpt = null,
     adc: ?*adc.Adc = null,
+    sdhi: ?*sdhi.Sdhi = null,
+    host_card: ?*bus_card.Card = null,
+    ceu: ?*ceu.Ceu = null,
+    ssie: ?*ssie.Ssie = null,
+    pin_edges: ?*pin_irq.Queue = null,
 
     pub fn attachI2c(self: *MountHost, line: I2cLine, device: riic.bus.Device) riic.bus.Error!void {
         switch (line) {
             .riic => try self.riic.attachDevice(device),
             .i3c => try self.i3c.attachDevice(device),
         }
+    }
+
+    pub fn attachI2cChannel(
+        self: *MountHost,
+        channel: usize,
+        device: riic.bus.Device,
+    ) (HookError || riic.bus.Error)!void {
+        self.riic.attachDeviceOn(channel, device) catch |err| return switch (err) {
+            error.InvalidChannel => HookError.InvalidChannel,
+            else => |e| e,
+        };
     }
 
     pub fn attachSpi(self: *MountHost, channel: usize, device: spi.Device) error{InvalidChannel}!void {
@@ -59,6 +88,42 @@ pub const MountHost = struct {
         self.sci.attachDevice(channel, device);
     }
 
+    pub fn attachSdCard(self: *MountHost, line: sdhi.line.Line) HookError!void {
+        return media.attachSdCardOn(self.sdhi, line);
+    }
+
+    pub fn attachHostSdCard(self: *MountHost) HookError!void {
+        return media.attachHostSdCardOn(self.sdhi, self.host_card);
+    }
+
+    pub fn detachSdCard(self: *MountHost) HookError!void {
+        return media.detachSdCardOn(self.sdhi);
+    }
+
+    pub fn attachCameraSource(self: *MountHost, source: ceu.camera.frame_source.FrameSource) HookError!void {
+        return media.attachCameraSourceOn(self.ceu, source);
+    }
+
+    pub fn detachCameraSource(self: *MountHost) HookError!void {
+        return media.detachCameraSourceOn(self.ceu);
+    }
+
+    pub fn attachAudioTap(self: *MountHost, channel: usize, listener: ssie.tap.Tap) HookError!void {
+        return media.attachAudioTapOn(self.ssie, channel, listener);
+    }
+
+    pub fn detachAudioTap(self: *MountHost, channel: usize) HookError!void {
+        return media.detachAudioTapOn(self.ssie, channel);
+    }
+
+    pub fn attachAudioRx(self: *MountHost, channel: usize, source: ssie.tap.RxSource) HookError!void {
+        return media.attachAudioRxOn(self.ssie, channel, source);
+    }
+
+    pub fn detachAudioRx(self: *MountHost, channel: usize) HookError!void {
+        return media.detachAudioRxOn(self.ssie, channel);
+    }
+
     pub fn observeGpio(
         self: *MountHost,
         context: *anyopaque,
@@ -69,6 +134,10 @@ pub const MountHost = struct {
 
     pub fn setPinInput(self: *MountHost, port: u8, pin: u4, high: bool) void {
         self.pins.setInput(port, pin, high);
+    }
+
+    pub fn setPinInputWithIrq(self: *MountHost, port: u8, pin: u4, high: bool) void {
+        media.drivePinWithIrq(self.pins, self.pin_edges, port, pin, high);
     }
 
     pub fn pullUpPin(self: *MountHost, port: u8, pin: u4) void {
@@ -109,6 +178,67 @@ pub const TickHost = struct {
     adc: ?*adc.Adc = null,
     sci: ?*sci.Sci = null,
     spi: ?*spi.Spi = null,
+    sdhi: ?*sdhi.Sdhi = null,
+    host_card: ?*bus_card.Card = null,
+    ceu: ?*ceu.Ceu = null,
+    ssie: ?*ssie.Ssie = null,
+    pin_edges: ?*pin_irq.Queue = null,
+
+    pub fn setPinInput(self: *TickHost, port: u8, pin: u4, high: bool) void {
+        self.pins.setInput(port, pin, high);
+    }
+
+    pub fn setPinInputWithIrq(self: *TickHost, port: u8, pin: u4, high: bool) void {
+        media.drivePinWithIrq(self.pins, self.pin_edges, port, pin, high);
+    }
+
+    pub fn attachSdCard(self: *TickHost, line: sdhi.line.Line) HookError!void {
+        return media.attachSdCardOn(self.sdhi, line);
+    }
+
+    pub fn attachHostSdCard(self: *TickHost) HookError!void {
+        return media.attachHostSdCardOn(self.sdhi, self.host_card);
+    }
+
+    pub fn detachSdCard(self: *TickHost) HookError!void {
+        return media.detachSdCardOn(self.sdhi);
+    }
+
+    pub fn sdhiStats(self: *const TickHost) HookError!SdhiSample {
+        return media.readSdhiStats(self.sdhi, self.host_card);
+    }
+
+    pub fn attachCameraSource(self: *TickHost, source: ceu.camera.frame_source.FrameSource) HookError!void {
+        return media.attachCameraSourceOn(self.ceu, source);
+    }
+
+    pub fn detachCameraSource(self: *TickHost) HookError!void {
+        return media.detachCameraSourceOn(self.ceu);
+    }
+
+    pub fn ceuStats(self: *const TickHost) HookError!CeuSample {
+        return media.readCeuStats(self.ceu);
+    }
+
+    pub fn attachAudioTap(self: *TickHost, channel: usize, listener: ssie.tap.Tap) HookError!void {
+        return media.attachAudioTapOn(self.ssie, channel, listener);
+    }
+
+    pub fn detachAudioTap(self: *TickHost, channel: usize) HookError!void {
+        return media.detachAudioTapOn(self.ssie, channel);
+    }
+
+    pub fn attachAudioRx(self: *TickHost, channel: usize, source: ssie.tap.RxSource) HookError!void {
+        return media.attachAudioRxOn(self.ssie, channel, source);
+    }
+
+    pub fn detachAudioRx(self: *TickHost, channel: usize) HookError!void {
+        return media.detachAudioRxOn(self.ssie, channel);
+    }
+
+    pub fn ssieStats(self: *const TickHost, channel: usize) HookError!SsieSample {
+        return media.readSsieStats(self.ssie, channel);
+    }
 
     pub fn readPwm(self: *const TickHost, channel: usize) HookError!PwmSample {
         return readPwmChannel(self.pwm, channel);
@@ -211,88 +341,6 @@ pub fn spiChannelActiveOn(unit: ?*const spi.Spi, channel: usize) bool {
     if (channel >= bank.channels.len) return false;
     return bank.channels[channel].device != null;
 }
-
-/// Active-low SPI chip-select edge tracker for stateful SPI custom peripherals.
-pub const SpiCsTracker = struct {
-    port: u8,
-    pin: u4,
-    asserted: bool = false,
-    frames: u32 = 0,
-
-    pub const Edge = enum { none, asserted, deasserted };
-
-    pub fn poll(self: *SpiCsTracker, pins: *const gpio.Gpio) Edge {
-        const now_asserted = !pins.pinLevel(self.port, self.pin);
-        if (now_asserted == self.asserted) return .none;
-        self.asserted = now_asserted;
-        if (now_asserted) {
-            self.frames +|= 1;
-            return .asserted;
-        }
-        return .deasserted;
-    }
-};
-
-/// Bounded line-buffered UART adapter for custom AT/ASCII peripherals on SCI0..SCI9.
-pub const UartLineBridge = struct {
-    pub const max_line: usize = 256;
-    pub const max_reply: usize = 256;
-
-    pub const HandlerFn = *const fn (
-        context: *anyopaque,
-        line: []const u8,
-        reply_buf: []u8,
-    ) []const u8;
-
-    context: *anyopaque,
-    onLineFn: HandlerFn,
-    line_buf: [max_line]u8 = undefined,
-    line_len: usize = 0,
-    overrun: bool = false,
-    reply_buf: [max_reply]u8 = undefined,
-    lines_handled: u32 = 0,
-    overlong_lines: u32 = 0,
-
-    pub fn init(context: *anyopaque, onLineFn: HandlerFn) UartLineBridge {
-        return .{ .context = context, .onLineFn = onLineFn };
-    }
-
-    pub fn device(self: *UartLineBridge) sci.device.Device {
-        return .{
-            .context = self,
-            .feedFn = feedThunk,
-            .spi_only = false,
-        };
-    }
-
-    pub fn feed(self: *UartLineBridge, byte: u8) []const u8 {
-        if (byte == '\r' or byte == '\n') {
-            if (self.line_len == 0 and !self.overrun) return &.{};
-            const was_overrun = self.overrun;
-            const len = self.line_len;
-            self.line_len = 0;
-            self.overrun = false;
-            if (was_overrun) {
-                self.overlong_lines +|= 1;
-                return "ERROR\r\n";
-            }
-            self.lines_handled +|= 1;
-            return self.onLineFn(self.context, self.line_buf[0..len], &self.reply_buf);
-        }
-        if (self.line_len >= self.line_buf.len) {
-            self.overrun = true;
-            return &.{};
-        }
-        self.line_buf[self.line_len] = byte;
-        self.line_len += 1;
-        return &.{};
-    }
-
-    fn feedThunk(ctx: *anyopaque, byte: u8) []const u8 {
-        const self: *UartLineBridge = @ptrCast(@alignCast(ctx));
-        return self.feed(byte);
-    }
-};
 
 fn dutyPermille(compare: u32, period: u32) u16 {
     if (period == 0 or compare == 0) return 0;

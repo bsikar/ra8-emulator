@@ -14,11 +14,15 @@ pub const hooks = @import("custom_part_hooks.zig");
 const Machine = @import("ra8_chip").core.machine.Machine;
 const memory = @import("external/memory.zig");
 
+pub const AudioTapMeter = hooks.AudioTapMeter;
+pub const CeuSample = hooks.CeuSample;
 pub const HookError = hooks.HookError;
 pub const I2cLine = hooks.I2cLine;
 pub const MountHost = hooks.MountHost;
 pub const PwmSample = hooks.PwmSample;
+pub const SdhiSample = hooks.SdhiSample;
 pub const SpiCsTracker = hooks.SpiCsTracker;
+pub const SsieSample = hooks.SsieSample;
 pub const TickHost = hooks.TickHost;
 pub const UartLineBridge = hooks.UartLineBridge;
 

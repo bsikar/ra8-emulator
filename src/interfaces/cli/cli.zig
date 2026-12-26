@@ -106,6 +106,8 @@ pub const Options = struct {
     /// Fit the Click module, so the IMU and the fuel gauge answer at all.
     click: bool = false,
     board_profile: ?[]const u8 = null,
+    /// `--parts-dir DIR`: declarative hardware parts manifest (`parts.toml` / `manifest.toml`).
+    parts_dir: ?[]const u8 = null,
     detach_c6: bool = false,
     /// `--net-record DIR` / `--net-replay DIR`: the C6's host traffic.
     net_tape: ?components.esp_tape.Spec = null,
@@ -682,6 +684,14 @@ test "a timed run gets its window after boot headroom" {
     const options = try parse(&[_][]const u8{ "emu", "a.elf", "--ms", "1" });
     try std.testing.expectEqual(budget + instructions_per_ms, options.budgetFor(false));
     try std.testing.expectEqual(std.math.maxInt(usize), ceilingFor(std.math.maxInt(u64)));
+}
+
+test "--parts-dir records a hardware parts directory path" {
+    const plain = try parse(&.{ "emu", "a.elf" });
+    try std.testing.expectEqual(@as(?[]const u8, null), plain.parts_dir);
+    const with_dir = try parse(&.{ "emu", "a.elf", "--parts-dir", "parts" });
+    try std.testing.expectEqualStrings("parts", with_dir.parts_dir.?);
+    try std.testing.expectError(error.MissingValue, parse(&.{ "emu", "a.elf", "--parts-dir" }));
 }
 
 test {

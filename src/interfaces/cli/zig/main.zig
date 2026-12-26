@@ -24,42 +24,45 @@ const zig_run = @import("run.zig");
 
 /// Fitting the board is shared with the other run paths.
 pub const fit = @import("../board_fit.zig").fit;
+const applyPartsDir = @import("../board_fit.zig").applyPartsDir;
 const fit_verdict = @import("../board_fit.zig").tapeVerdict;
 const policyOf = @import("../board_fit.zig").policy;
 
 /// The whole run: fit the board,
 /// load, announce, then run on the Zig core.
 pub fn run(allocator: std.mem.Allocator, io: std.Io, image: elf.Image, options: cli.Options) !u8 {
+    var effective = options;
+    applyPartsDir(allocator, io, &effective) catch return 2;
     var board = Board.init(allocator);
     defer board.deinit();
-    fit(&board, allocator, io, options) catch return 2;
-    var asked = policyOf(&board, io, options);
+    fit(&board, allocator, io, effective) catch return 2;
+    var asked = policyOf(&board, io, effective);
     asked.attach(&board);
-    defer cli.card.setup.saveBack(&board, io, options.sd_path, options.sd_save);
-    defer cli.card.setup.saveSdhi(&board, io, options.sdhi);
+    defer cli.card.setup.saveBack(&board, io, effective.sd_path, effective.sd_save);
+    defer cli.card.setup.saveSdhi(&board, io, effective.sdhi);
     var cpu0: Cpu0 = .{};
     defer cpu0.close();
     var parts = Parts{};
     defer parts.deinit();
-    const written = try prepare(&cpu0, &board, io, image, &parts, options);
-    if (options.ns_path) |path| loadNonSecure(allocator, io, &cpu0, path) catch return 1;
+    const written = try prepare(&cpu0, &board, io, image, &parts, effective);
+    if (effective.ns_path) |path| loadNonSecure(allocator, io, &cpu0, path) catch return 1;
     const vector_base = vectorBaseFor(image, board.desc().memory) catch return 1;
     const memory = cpu0.own();
     var stdout = std.Io.File.stdout().writerStreaming(io, &.{});
     const out = &stdout.interface;
-    try announce(out, memory, written, vector_base, options.ctl_cpu_load);
+    try announce(out, memory, written, vector_base, effective.ctl_cpu_load);
     var reboot = Reboot{ .vector_base = vector_base };
     board.reboot = &reboot;
     const table = if (parts.profile) |*one| one else null;
-    var stop = stopOf(image, io, options);
-    var point = zig_run.break_sym.resolve(image, options.break_place, options.break_arrival);
-    var timed = zig_run.stop_sym.deadline(options.ms);
-    var swept = zig_run.undefined_sites.resolve(image, options.stop_on_undefined);
+    var stop = stopOf(image, io, effective);
+    var point = zig_run.break_sym.resolve(image, effective.break_place, effective.break_arrival);
+    var timed = zig_run.stop_sym.deadline(effective.ms);
+    var swept = zig_run.undefined_sites.resolve(image, effective.stop_on_undefined);
     var schedule: fault_file.Run = undefined;
-    openSchedule(&board, io, options, &schedule) catch return 2;
-    defer if (options.faults != null) schedule.deinit();
-    registerPcHits(&parts, options);
-    const ends = makeEnds(options, &stop, &point, &parts, &timed, &swept, &schedule, &asked);
+    openSchedule(&board, io, effective, &schedule) catch return 2;
+    defer if (effective.faults != null) schedule.deinit();
+    registerPcHits(&parts, effective);
+    const ends = makeEnds(effective, &stop, &point, &parts, &timed, &swept, &schedule, &asked);
     return fit_verdict(
         &board,
         try zig_run.run(
@@ -69,7 +72,7 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, image: elf.Image, options: 
             &board,
             &parts.timebase,
             image,
-            options,
+            effective,
             vector_base,
             table,
             parts.tap.waiting(),

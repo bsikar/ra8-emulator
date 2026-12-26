@@ -2,6 +2,7 @@
 const completion = @import("completion.zig");
 const mcp = @import("mcp");
 const ra8_board = @import("ra8_board");
+const ra8_rpc = @import("ra8_rpc");
 const policy = @import("policy.zig");
 const prompts = @import("prompts.zig");
 const resources = @import("resources.zig");
@@ -31,6 +32,7 @@ pub const BridgeConfig = struct {
     prepare_fn: ?rpc_link.PrepareFn = null,
     board_registry: ?*const ra8_board.registry.BoardRegistry = null,
     initial_part: ?[]const u8 = null,
+    sdhi: ra8_rpc.served_card.Options = .{},
 };
 
 pub const Bridge = struct {
@@ -167,6 +169,7 @@ fn openLink(
             .prepare_fn = config.prepare_fn,
             .board_registry = config.board_registry,
             .initial_part = config.initial_part,
+            .sdhi = config.sdhi,
         }, subs),
         .attach => try rpc_link.RpcLink.openAttach(
             gpa,

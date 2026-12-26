@@ -1,19 +1,9 @@
 //! RIIC: the classic Renesas I2C Bus Interface (HUM Ch 39), the controller a
 //! polling driver clocks through ICCR2 / ICDRT / ICDRR / ICSR2.
 //!
-//! Three channels, one transfer machine each: START, the address byte, the
-//! payload either way, then STOP. What answers on the line comes from the
-//! device registry in bus.zig, so this file is only about transfers.
-//!
-//! The thing dev never checked is the interface itself, so a block nobody
-//! enabled ran a whole transaction here and nothing at all on the bench.
-//! Which accesses ICE and IICRST allow is its own rule in reset.zig.
-//!
-//! The restart window, where an address written too early is dropped, is its
-//! own rule in restart.zig.
-//!
-//! ICMR3's ACKBT write protection, the one bit in the file that needs its
-//! enable in force first, is its own rule in ack.zig.
+//! Three channels, one transfer machine each: START, address, payload, STOP.
+//! What answers comes from `bus.zig` (per-channel when populated, else shared).
+//! Reset/clock rules live in reset.zig, restart in restart.zig, ACKBT in ack.zig.
 
 const access = @import("../bytelanes.zig");
 pub const ack = @import("ack.zig");
@@ -56,32 +46,15 @@ pub const Channel = struct {
 
     /// The responder half, live once ICSER arms an own address.
     target: target.Target = .{},
-
-    /// Transactions that reached STOP with a device ACKing.
     transfers: u32 = 0,
-    /// Payload bytes each way.
     sent: u32 = 0,
     received: u32 = 0,
-    /// Address bytes nothing on the bus answered. A scan is made of these, so
-    /// they are traffic, not a fault.
     nacks: u32 = 0,
-    /// Accesses made with ICE clear, so the register file was not powered.
-    /// dev answered them all.
     uninit: u32 = 0,
-    /// Bus-moving accesses made while IICRST held the machine in reset.
-    /// Configuration stored in that window is not a fault and is not counted.
     held: u32 = 0,
-    /// START requested while a transaction was already open. dev tore the
-    /// open one down and started again, losing a transfer silently.
     st_busy: u32 = 0,
-    /// Repeated START requested on an idle bus. There is no condition to
-    /// repeat; dev treated it as a plain START.
     rs_idle: u32 = 0,
-    /// ICDRT written with no transaction open. dev took the byte as an
-    /// address and began a transfer nobody asked for.
     no_start: u32 = 0,
-    /// ICDRR read past available device data.
-    /// served zeros, so a driver reading too far got data that looked real.
     overread: u32 = 0,
 
     pub fn quiet(self: *const Channel) bool {
@@ -326,6 +299,7 @@ pub const Channel = struct {
 pub const Riic = struct {
     channels: [flags.channel_count]Channel = @splat(Channel{}),
     devices: bus.Registry = .{},
+    channel_devices: [flags.channel_count]bus.Registry = @splat(.{}),
 
     pub fn init() Riic {
         return .{};
@@ -333,6 +307,16 @@ pub const Riic = struct {
 
     pub fn attachDevice(self: *Riic, device: bus.Device) bus.Error!void {
         try self.devices.attach(device);
+    }
+
+    pub fn attachDeviceOn(self: *Riic, channel: usize, device: bus.Device) (bus.Error || error{InvalidChannel})!void {
+        if (channel >= flags.channel_count) return error.InvalidChannel;
+        try self.channel_devices[channel].attach(device);
+    }
+
+    pub fn registryFor(self: *Riic, channel: usize) *bus.Registry {
+        const ch = &self.channel_devices[channel];
+        return if (ch.count() > 0 or ch.held_low) ch else &self.devices;
     }
 
     pub fn quiet(self: *const Riic) bool {
@@ -365,14 +349,14 @@ pub const Riic = struct {
         const offset = address -% flags.win_base;
         const index = offset / flags.channel_stride;
         if (index >= flags.channel_count) return 0;
-        return self.channels[index].read(&self.devices, offset % flags.channel_stride);
+        return self.channels[index].read(self.registryFor(index), offset % flags.channel_stride);
     }
 
     fn writeByte(self: *Riic, address: u32, byte: u8) void {
         const offset = address -% flags.win_base;
         const index = offset / flags.channel_stride;
         if (index >= flags.channel_count) return;
-        self.channels[index].write(&self.devices, offset % flags.channel_stride, byte);
+        self.channels[index].write(self.registryFor(index), offset % flags.channel_stride, byte);
     }
 
     pub fn block(self: *Riic) periph.Block {
@@ -395,6 +379,39 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Riic = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+test "per-channel RIIC registries isolate same-address devices across RIIC0 and RIIC1" {
+    const std = @import("std");
+    const Dev = struct {
+        tag: u8,
+        fn w(_: *anyopaque, _: u8) void {}
+        fn r(ctx: *anyopaque, out: []u8) usize {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (out.len == 0) return 0;
+            out[0] = self.tag;
+            return 1;
+        }
+        fn s(_: *anyopaque) void {}
+    };
+    var d0: Dev = .{ .tag = 0xA0 };
+    var d1: Dev = .{ .tag = 0xB1 };
+    var unit = Riic.init();
+    try unit.attachDeviceOn(0, .{ .address = 0x48, .context = &d0, .writeFn = Dev.w, .readFn = Dev.r, .stopFn = Dev.s });
+    try unit.attachDeviceOn(1, .{ .address = 0x48, .context = &d1, .writeFn = Dev.w, .readFn = Dev.r, .stopFn = Dev.s });
+    try std.testing.expectError(error.InvalidChannel, unit.attachDeviceOn(3, .{
+        .address = 0x48,
+        .context = &d0,
+        .writeFn = Dev.w,
+        .readFn = Dev.r,
+        .stopFn = Dev.s,
+    }));
+    var buf: [1]u8 = undefined;
+    _ = unit.registryFor(0).find(0x48).?.read(&buf);
+    try std.testing.expectEqual(@as(u8, 0xA0), buf[0]);
+    _ = unit.registryFor(1).find(0x48).?.read(&buf);
+    try std.testing.expectEqual(@as(u8, 0xB1), buf[0]);
+    try std.testing.expect(unit.registryFor(2).find(0x48) == null);
 }
 
 test {

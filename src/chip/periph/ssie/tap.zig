@@ -33,6 +33,16 @@ pub const Tap = struct {
     }
 };
 
+/// A supplier for received samples read from SSIFRDR while REN is enabled.
+pub const RxSource = struct {
+    context: *anyopaque,
+    nextFn: *const fn (context: *anyopaque) u32,
+
+    pub fn next(self: RxSource) u32 {
+        return self.nextFn(self.context);
+    }
+};
+
 /// The stream as SSICR describes it.
 pub const Shape = struct {
     data_bits: u6,

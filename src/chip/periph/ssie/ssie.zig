@@ -79,9 +79,21 @@ pub const Channel = struct {
     resets: u32 = 0,
     /// Hears every sample shifted out (`--audio-out`).
     listener: ?audio_tap.Tap = null,
+    /// Optional receive sample supplier read from SSIFRDR while REN is set.
+    rx_source: ?audio_tap.RxSource = null,
 
     pub fn transmitting(self: *const Channel) bool {
         return self.ssicr & field.ten != 0;
+    }
+
+    pub fn receiving(self: *const Channel) bool {
+        return self.ssicr & field.ren != 0;
+    }
+
+    fn receive(self: *Channel) u32 {
+        if (!self.receiving()) return 0;
+        const src = self.rx_source orelse return 0;
+        return src.next();
     }
 
     /// IIRQ asserts while neither direction is enabled. The driver reads it
@@ -214,8 +226,9 @@ pub const Ssie = struct {
             off_ssicr => lanes.part(unit.ssicr, byte, width),
             off_ssisr => lanes.part(unit.status(), byte, width),
             off_ssifsr => lanes.part(unit.fifoStatus(), byte, width),
-            // Write-only port, and no receive source behind the other one.
-            off_ssiftdr, off_ssifrdr => 0,
+            // Write-only transmit port; receive port reads from optional rx_source.
+            off_ssiftdr => 0,
+            off_ssifrdr => lanes.part(unit.receive(), byte, width),
             else => lanes.part(unit.shadow[inner / 4], byte, width),
         };
     }
@@ -587,6 +600,25 @@ test "a halfword store to the top of SSIFCR carries SSIRST" {
     block.write(ch0 + ssie.off_ssifcr + 2, 2, 0x0001);
     try std.testing.expectEqual(@as(u32, 1), block.channels[0].resetCount());
     try std.testing.expect(!block.channels[0].transmitting());
+}
+
+test "an attached rx_source supplies SSIFRDR words only while REN is enabled" {
+    const FakeRx = struct {
+        seq: u32 = 0x1000_0001,
+        fn next(ctx: *anyopaque) u32 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            const out = self.seq;
+            self.seq +%= 1;
+            return out;
+        }
+    };
+    var rx: FakeRx = .{};
+    var block = test_unit();
+    block.channels[0].rx_source = .{ .context = &rx, .nextFn = FakeRx.next };
+    try std.testing.expectEqual(@as(u32, 0), block.read(ch0 + ssie.off_ssifrdr, 4));
+    block.write(ch0 + ssie.off_ssicr, 4, ssie.field.ren);
+    try std.testing.expectEqual(@as(u32, 0x1000_0001), block.read(ch0 + ssie.off_ssifrdr, 4));
+    try std.testing.expectEqual(@as(u32, 0x1000_0002), block.read(ch0 + ssie.off_ssifrdr, 4));
 }
 
 test {

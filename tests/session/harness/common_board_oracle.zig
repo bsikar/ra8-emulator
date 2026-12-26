@@ -146,7 +146,7 @@ fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.trace, .{"memory"});
     h.autoExcept(board.domains.graphics, .{"protection"});
     h.autoExcept(board.domains.eswm, .{"protection"});
-    h.autoExcept(board.audio, .{"channels.listener"});
+    h.autoExcept(board.audio, .{ "channels.listener", "channels.rx_source" });
     h.autoExcept(board.spi, .{"channels.device"});
     h.autoExcept(board.npu, .{"memory"});
     h.autoExcept(board.hx, .{"periph.uarts.channels.console"});

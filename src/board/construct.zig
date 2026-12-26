@@ -208,7 +208,7 @@ pub fn setCustomPart(self: *Board, allocator: std.mem.Allocator, spec: *const cu
     self.custom_part = custom_part.Mounted.init(allocator, spec);
 }
 
-/// Mounts the configured custom part onto the board's live I2C/SPI/UART/GPIO hosts.
+/// Mounts the configured custom part onto the board's live peripheral hosts.
 pub fn mountCustomPart(self: *Board) !void {
     const mounted = if (self.custom_part) |*cp| cp else return;
     var host: custom_part.MountHost = .{
@@ -219,6 +219,11 @@ pub fn mountCustomPart(self: *Board) !void {
         .pins = &self.pins,
         .pwm = &self.pwm,
         .adc = &self.adc,
+        .sdhi = &self.card,
+        .host_card = &self.host_card,
+        .ceu = &self.capture,
+        .ssie = &self.audio,
+        .pin_edges = &self.touch_input.edges,
     };
     try mounted.mount(&host);
 }
@@ -236,14 +241,22 @@ pub fn tickCustomPart(self: *Board, before_ns: u64, instructions: u32) void {
         .adc = &self.adc,
         .sci = &self.serial,
         .spi = &self.spi,
+        .sdhi = &self.card,
+        .host_card = &self.host_card,
+        .ceu = &self.capture,
+        .ssie = &self.audio,
+        .pin_edges = &self.touch_input.edges,
     };
     mounted.tick(&host);
 }
 
 /// Releases heap-backed component state owned by `self`.
 pub fn destroy(self: *Board) void {
-    if (self.custom_part) |*cp| cp.unmount();
+    // Close camera source before unmounting custom_part so a plugin-owned
+    // FrameSource context stays valid during close().
     self.capture.source.close();
+    self.capture.source = ceu.camera.gradient.source();
+    if (self.custom_part) |*cp| cp.unmount();
     self.c6.deinit();
     self.sd.deinit();
     self.host_card.deinit();

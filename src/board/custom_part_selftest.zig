@@ -35,7 +35,7 @@ pub const Error = error{
 } || registry_mod.Error || std.mem.Allocator.Error;
 
 pub const BusInventory = struct {
-    riic_addrs: [16]u7 = @splat(0),
+    riic_addrs: [48]u7 = @splat(0),
     riic_len: usize = 0,
     i3c_addrs: [16]u7 = @splat(0),
     i3c_len: usize = 0,
@@ -49,6 +49,15 @@ pub const BusInventory = struct {
             if (inv.riic_len < inv.riic_addrs.len) {
                 inv.riic_addrs[inv.riic_len] = dev.address;
                 inv.riic_len += 1;
+            }
+        }
+        for (board.wire.controller.channel_devices) |reg| {
+            for (reg.devices) |entry| {
+                const dev = entry orelse continue;
+                if (inv.riic_len < inv.riic_addrs.len) {
+                    inv.riic_addrs[inv.riic_len] = dev.address;
+                    inv.riic_len += 1;
+                }
             }
         }
         for (board.wire.touchline.devices.devices) |entry| {

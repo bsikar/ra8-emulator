@@ -4,6 +4,7 @@
 //! All MCP tools and resources traverse `ra8_rpc_wire` and `served.Host` via
 //! `RpcLink`, preserving single-implementation wire parity with zero shadow state.
 const ra8_board = @import("ra8_board");
+const ra8_host = @import("ra8_host");
 const ra8_render = @import("ra8_render");
 const ra8_rpc = @import("ra8_rpc");
 const rpc = @import("ra8_rpc_wire");
@@ -30,6 +31,7 @@ pub const LoopbackOpts = struct {
     prepare_fn: ?PrepareFn = null,
     board_registry: ?*const ra8_board.registry.BoardRegistry = null,
     initial_part: ?[]const u8 = null,
+    sdhi: ra8_rpc.served_card.Options = .{},
 };
 
 fn resolveInitialStartup(
@@ -55,6 +57,7 @@ const LoopbackBackend = struct {
     slot: *session_slot.Slot,
     pipes: [2][]u8,
     rx_host: []u8,
+    sdhi: ra8_rpc.served_card.Options = .{},
     loop: rpc.Loopback = undefined,
     host: served.Host = undefined,
 };
@@ -93,7 +96,8 @@ pub const RpcLink = struct {
 
         const slot = try gpa.create(session_slot.Slot);
         errdefer gpa.destroy(slot);
-        const startup = try resolveInitialStartup(opts.board_registry, opts.initial_part);
+        var startup = try resolveInitialStartup(opts.board_registry, opts.initial_part);
+        startup.card = opts.sdhi;
         try slot.init(gpa, io, .{
             .startup = startup,
             .history = .{ .ram_budget = @max(opts.ram_budget, 128 * 1024 * 1024) },
@@ -122,6 +126,7 @@ pub const RpcLink = struct {
                 .slot = slot,
                 .pipes = .{ p0, p1 },
                 .rx_host = rx_h,
+                .sdhi = opts.sdhi,
             } },
             .rx_client = rx_c,
             .tx = tx,
@@ -184,6 +189,11 @@ pub const RpcLink = struct {
     pub fn deinit(self: *RpcLink) void {
         switch (self.backend) {
             .loopback => |*lb| {
+                if (lb.sdhi.writable) if (lb.sdhi.image) |path| if (lb.slot.active) |active| {
+                    ra8_host.disk_file.replace(self.io, std.Io.Dir.cwd(), path, &active.owner.board().host_card) catch |err| {
+                        std.log.warn("mcp: failed to flush writable --sd-image {s}: {s}", .{ path, @errorName(err) });
+                    };
+                };
                 lb.slot.deinit();
                 self.gpa.destroy(lb.slot);
                 self.gpa.free(lb.pipes[0]);

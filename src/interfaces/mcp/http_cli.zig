@@ -4,6 +4,7 @@
 //! (e.g. `bsikar/ra8-dap-ereader`) can host custom boards/virtual ICs over `--mcp-http`.
 const http_server = @import("http_server.zig");
 const ra8_board = @import("ra8_board");
+const ra8_rpc = @import("ra8_rpc");
 const http_session = @import("http_session.zig");
 const rpc_link = @import("rpc_link.zig");
 const sandbox = @import("sandbox.zig");
@@ -15,6 +16,7 @@ pub const usage =
     "       [--auth-policy FILE] [--token TOKEN] [--allow-host HOST] [--allow-origin ORIGIN]\n" ++
     "       [--sse-keepalive-ms MS] [--max-sessions N] [--session-ttl-ms MS]\n" ++
     "       [--rate-limit-per-min N] [--prompts-dir DIR] [--ram-budget BYTES]\n" ++
+    "       [--part NAME] [--parts-dir DIR] [--sd-image PATH [--sd-writable]]\n" ++
     "       [--read-only] [firmware.elf]\n";
 
 pub const ParsedArgs = struct {
@@ -34,6 +36,10 @@ pub const ParsedArgs = struct {
     prompts_dir: ?[]const u8 = null,
     ram_budget: u64 = rpc_link.default_ram_budget,
     read_only: bool = false,
+    part: ?[]const u8 = null,
+    parts_dir: ?[]const u8 = null,
+    sd_image: ?[]const u8 = null,
+    sd_writable: bool = false,
     initial_elf: ?[]const u8 = null,
     allowed_hosts: std.ArrayList([]const u8) = .empty,
     allowed_origins: std.ArrayList([]const u8) = .empty,
@@ -82,6 +88,10 @@ fn parseFlag(
     }
     if (std.mem.eql(u8, arg, "--read-only")) {
         out.read_only = true;
+        return false;
+    }
+    if (std.mem.eql(u8, arg, "--sd-writable")) {
+        out.sd_writable = true;
         return false;
     }
     if (try parseNetFlags(gpa, arg, argv, i, out)) return false;
@@ -177,6 +187,18 @@ fn parseLimitFlags(arg: []const u8, argv: []const []const u8, i: *usize, out: *P
         out.ram_budget = try parseByteSize(try nextVal(argv, i));
         return true;
     }
+    if (std.mem.eql(u8, arg, "--part") or std.mem.eql(u8, arg, "--board")) {
+        out.part = try nextVal(argv, i);
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "--parts-dir")) {
+        out.parts_dir = try nextVal(argv, i);
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "--sd-image")) {
+        out.sd_image = try nextVal(argv, i);
+        return true;
+    }
     return false;
 }
 
@@ -243,6 +265,8 @@ fn buildServerConfig(
     prepare_ctx: ?*anyopaque,
     prepare_fn: ?rpc_link.PrepareFn,
     board_registry: ?*const ra8_board.registry.BoardRegistry,
+    initial_part: ?[]const u8,
+    sdhi: ra8_rpc.served_card.Options,
 ) http_server.ServerConfig {
     return .{
         .listen_address = listen_addr,
@@ -271,6 +295,8 @@ fn buildServerConfig(
             .prepare_ctx = prepare_ctx,
             .prepare_fn = prepare_fn,
             .board_registry = board_registry,
+            .initial_part = initial_part,
+            .sdhi = sdhi,
         },
     };
 }
@@ -319,7 +345,32 @@ fn serveWithOptions(
         null;
     defer if (elf_bytes) |b| gpa.free(b);
 
-    const cfg = buildServerConfig(&parsed, listen_addr, elf_bytes, prepare_ctx, prepare_fn, board_registry);
+    var loaded_parts: ?ra8_rpc.parts_dir.Loaded = if (parsed.parts_dir) |dir|
+        ra8_rpc.parts_dir.load(gpa, io, dir) catch |err| {
+            std.debug.print("serve --mcp-http: --parts-dir {s}: {s}\n", .{ dir, @errorName(err) });
+            return 2;
+        }
+    else
+        null;
+    defer if (loaded_parts) |*l| l.deinit(gpa);
+
+    const resolved = ra8_rpc.parts_dir.resolveStartup(
+        parsed.part,
+        parsed.sd_image,
+        parsed.sd_writable,
+        if (loaded_parts) |*l| l else null,
+        board_registry,
+    );
+    const cfg = buildServerConfig(
+        &parsed,
+        listen_addr,
+        elf_bytes,
+        prepare_ctx,
+        prepare_fn,
+        board_registry,
+        resolved.part,
+        resolved.sdhi,
+    );
     const server = http_server.HttpServer.init(gpa, io, cfg) catch |err| {
         if (err == error.AuthRequiredForNonLoopback) {
             std.debug.print(

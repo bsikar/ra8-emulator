@@ -7,10 +7,12 @@ const std = @import("std");
 
 const Board = @import("ra8_board").board.Board;
 const camera_source = @import("camera_source.zig");
+const chip_catalog = @import("ra8_chip").core.machine.catalog;
 const cli = @import("cli.zig");
 const host_sock = @import("ra8_host").sock;
 const host_worker = @import("ra8_host").worker;
 const pacing = @import("ra8_session").run.pacing;
+const parts_dir = @import("ra8_rpc").parts_dir;
 const profile = @import("ra8_board").profile;
 const request = @import("ra8_components").request;
 const rtc_start = @import("ra8_session").rtc.start;
@@ -34,6 +36,37 @@ pub fn policy(board: *const Board, io: std.Io, options: cli.Options) RunPolicy {
     asked.soak.armed = options.run_for;
     if (options.speed) |factor| pacing.attachHost(&asked.pacing, board.time.base.now(), io, factor);
     return asked;
+}
+
+/// Resolve `--parts-dir DIR` into `options` (allocating resolved paths on `allocator`).
+/// Explicit CLI flags (`--part`, `--board-profile`, `--sd-image`) always take precedence.
+pub fn applyPartsDir(allocator: std.mem.Allocator, io: std.Io, options: *cli.Options) !void {
+    const dir = options.parts_dir orelse return;
+    const loaded = parts_dir.load(allocator, io, dir) catch |err| {
+        std.debug.print("--parts-dir {s}: {s}\n", .{ dir, @errorName(err) });
+        return err;
+    };
+    const m = loaded.manifest;
+    if (!options.part_set and options.machine == null and m.base_mcu.len > 0) {
+        const chosen = chip_catalog.find(m.base_mcu) orelse {
+            std.debug.print("--parts-dir {s}: unknown base_mcu '{s}'\n", .{ dir, m.base_mcu });
+            return error.UnknownPart;
+        };
+        options.machine = chosen;
+        options.part = chosen.part;
+    }
+    if (options.board_profile == null) options.board_profile = loaded.profile_path;
+    if (options.sdhi.image == null and options.sdhi.dir == null and options.sdhi.app_count == 0) {
+        if (loaded.sd_image_path) |img| {
+            options.sdhi.image = img;
+            options.sdhi.writable = options.sdhi.writable or m.sd_writable;
+        }
+    }
+    for (m.attachItems()) |ask| {
+        if (options.attach_count >= options.attaches.len) return error.TooManyAttaches;
+        options.attaches[options.attach_count] = ask;
+        options.attach_count += 1;
+    }
 }
 
 pub fn fit(board: *Board, allocator: std.mem.Allocator, io: std.Io, options: cli.Options) !void {
