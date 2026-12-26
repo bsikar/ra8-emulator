@@ -1,7 +1,7 @@
 //! CLI entrypoint for `ra8_emulator serve --mcp-http` (Mode 3 Hosted Streamable HTTP).
 //!
 //! Exports `run`, `serveWithHooks`, and `serveWithRegistry` so external repos
-//! (e.g. `bsikar/ra8-ereader`) can host custom boards/virtual ICs over `--mcp-http`.
+//! (e.g. `bsikar/ra8-dap-ereader`) can host custom boards/virtual ICs over `--mcp-http`.
 const http_server = @import("http_server.zig");
 const http_session = @import("http_session.zig");
 const rpc_link = @import("rpc_link.zig");

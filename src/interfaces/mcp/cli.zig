@@ -129,7 +129,7 @@ pub fn run(
 }
 
 /// Canonical `ra8.session.custom_part.RunnerFn`-compatible entrypoint accepting an
-/// external `BoardRegistry` (e.g. from `bsikar/ra8-ereader/emu/mcp_main.zig`).
+/// external `BoardRegistry` (e.g. from `bsikar/ra8-dap-ereader/emu/mcp_main.zig`).
 pub fn runWithRegistry(
     gpa: std.mem.Allocator,
     io: std.Io,
