@@ -17,14 +17,11 @@ pub const probe_agent = @import("probe_agent.zig");
 pub const probe_ctl = @import("probe_ctl.zig");
 pub const probe_dispatch = @import("probe_dispatch.zig");
 pub const probe_stage = @import("probe_stage.zig");
-pub const project = @import("project/main.zig");
 pub const serve = @import("serve/serve.zig");
 pub const session_ctl = @import("session_ctl.zig");
 pub const target_bindings = @import("serve/targets.zig");
 pub const target_ctl = @import("ctl/targets.zig");
 pub const token_cli = @import("token_cli.zig");
-pub const toolchain = @import("toolchain.zig");
-pub const toolchain_setup = @import("toolchain_setup.zig");
 pub const usb_disk_option = @import("usb_disk_option.zig");
 
 pub const ctl_write = ctl.write;
@@ -68,7 +65,6 @@ test {
     _ = session_ctl;
     _ = sweep;
     _ = token_cli;
-    _ = toolchain;
     _ = usb_disk_option;
     _ = video_out;
     _ = zig;

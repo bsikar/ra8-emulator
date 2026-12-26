@@ -1,10 +1,8 @@
 //! Serve option parsing, separated from session ownership and transport setup.
-const builtin = @import("builtin");
 const std = @import("std");
 
 const card_setup = @import("../card/setup.zig");
 const custodian_flags = @import("../custodian_flags.zig");
-const host = @import("ra8_host");
 const listen = @import("listen.zig");
 const machine_mod = @import("ra8_chip").core.machine;
 const serve_main = @import("main.zig");
@@ -35,13 +33,9 @@ pub const ParsedFlags = struct {
     targets: ?[]const u8 = null,
     custodian: custodian_flags.Args = .{},
     artifacts_root: ?[]const u8 = null,
-    build_zig: ?[]const u8 = null,
-    build_toolchain_cache: ?[]const u8 = null,
-    workspace: ?[]const u8 = null,
     discover: bool = false,
     folded: bool = false,
     allow_state: bool = false,
-    allow_shell: bool = false,
     read_only: bool = false,
     auth_token: ?[]const u8 = null,
     auth_token_file: ?[]const u8 = null,
@@ -71,9 +65,9 @@ const FlagStep = enum { taken, stop, bad };
 
 pub fn parseFlag(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
     inline for (.{
-        parseTransport, parseTargets,      parseCustodian, parseBuildCache,  parseAccess,
-        parseAuthFlags, parseSecurityOpts, parseInputs,    parseCardHistory, parseCapture,
-        parseHistory,   parseCameraBudget,
+        parseTransport, parseTargets,      parseCustodian,    parseAccess,
+        parseAuthFlags, parseSecurityOpts, parseInputs,       parseCardHistory,
+        parseCapture,   parseHistory,      parseCameraBudget,
     }) |parseOne| {
         const step = parseOne(flags, argv, at);
         if (step != .stop) return step;
@@ -106,8 +100,6 @@ fn parseAccess(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagSt
         flags.folded = true;
     } else if (std.mem.eql(u8, argv[idx], "--allow-state-files") and !flags.allow_state) {
         flags.allow_state = true;
-    } else if (std.mem.eql(u8, argv[idx], "--allow-shell") and !flags.allow_shell) {
-        flags.allow_shell = true;
     } else if (std.mem.eql(u8, argv[idx], "--read-only") and !flags.read_only) {
         flags.read_only = true;
     } else {
@@ -179,15 +171,7 @@ fn parseSecurityOpts(flags: *ParsedFlags, argv: []const []const u8, at: *usize) 
 fn parseInputs(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
     const idx = at.*;
     const valued = idx + 1 < argv.len;
-    if (std.mem.eql(u8, argv[idx], "--build-zig") and flags.build_zig == null and valued) {
-        at.* += 1;
-        host.build.Runner.validateCompiler(argv[at.*]) catch return .bad;
-        flags.build_zig = argv[at.*];
-    } else if (std.mem.eql(u8, argv[idx], "--workspace") and flags.workspace == null and valued) {
-        at.* += 1;
-        if (argv[at.*].len == 0) return .bad;
-        flags.workspace = argv[at.*];
-    } else if (std.mem.eql(u8, argv[idx], "--cpu1") and flags.cpu1 == null and valued) {
+    if (std.mem.eql(u8, argv[idx], "--cpu1") and flags.cpu1 == null and valued) {
         at.* += 1;
         flags.cpu1 = argv[at.*];
     } else if ((std.mem.eql(u8, argv[idx], "--part") or std.mem.eql(u8, argv[idx], "--device")) and
@@ -281,48 +265,6 @@ fn parseCustodian(flags: *ParsedFlags, argv: []const []const u8, at: *usize) Fla
         .stop => .stop,
         .bad => .bad,
     };
-}
-
-fn parseBuildCache(flags: *ParsedFlags, argv: []const []const u8, at: *usize) FlagStep {
-    if (!std.mem.eql(u8, argv[at.*], "--build-toolchain-cache")) return .stop;
-    if (flags.build_toolchain_cache != null or at.* + 1 >= argv.len) return .bad;
-    at.* += 1;
-    host.build.Runner.validateCompiler(argv[at.*]) catch return .bad;
-    flags.build_toolchain_cache = argv[at.*];
-    return .taken;
-}
-
-const cache = if (builtin.os.tag == .windows) "C:/managed cache" else "/managed cache";
-
-test "managed builds require an absolute cache and compose without initial workspace" {
-    const valid = &.{
-        "emu",       "serve",         "--build-toolchain-cache", cache,    "--workspace", ".",
-        "--targets", "bindings.json", "--stdio",                 "fw.elf",
-    };
-    const parsed = serve_main.parse(valid).?;
-    try std.testing.expectEqualStrings(cache, parsed.build_toolchain_cache.?);
-    try std.testing.expectEqualStrings("bindings.json", parsed.targets.?);
-    try std.testing.expect(parsed.artifacts_root == null);
-    const absent_workspace = &.{ "emu", "serve", "--build-toolchain-cache", cache, "--stdio", "fw.elf" };
-    try std.testing.expectEqualStrings(cache, serve_main.parse(absent_workspace).?.build_toolchain_cache.?);
-    const relative = &.{
-        "emu", "serve", "--workspace", ".", "--build-toolchain-cache", "relative", "--stdio", "fw.elf",
-    };
-    try std.testing.expect(serve_main.parse(relative) == null);
-}
-
-test "managed cache preserves artifact serving and refuses duplicate options" {
-    const valid = &.{
-        "emu",                     "serve", "--artifacts-root", "spool",  "--workspace", ".",
-        "--build-toolchain-cache", cache,   "--stdio",          "fw.elf",
-    };
-    try std.testing.expectEqualStrings("spool", serve_main.parse(valid).?.artifacts_root.?);
-    const duplicate = &.{
-        "emu",                     "serve", "--workspace", ".",      "--build-toolchain-cache", cache,
-        "--build-toolchain-cache", cache,   "--stdio",     "fw.elf",
-    };
-    try std.testing.expect(serve_main.parse(duplicate) == null);
-    try std.testing.expect(serve_main.parse(&.{ "emu", "serve", "--build-toolchain-cache" }) == null);
 }
 
 test "security flags parse --read-only, --auth-token-file, --allow-host and reject query-token flag" {

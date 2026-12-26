@@ -104,15 +104,7 @@ pub const Shadow = struct {
 
 /// Verify that a shadow RPC context has zero host hooks attached.
 pub fn hasZeroHostHooks(ctx: *const handlers.Context) bool {
-    return ctx.workspace == null and
-        ctx.workspace_registry == null and
-        ctx.workspace_sync == null and
-        ctx.build_runner == null and
-        ctx.project == null and
-        ctx.project_base_workspace == null and
-        ctx.project_base_runner == null and
-        ctx.shell_manager == null and
-        ctx.targets == null and
+    return ctx.targets == null and
         ctx.custodian == null and
         ctx.artifacts == null and
         ctx.state == null and

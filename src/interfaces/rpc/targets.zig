@@ -1,4 +1,4 @@
-//! Inventory, reservations, verified ELF/receipt flashing, and streamed
+//! Inventory, reservations, verified ELF flashing, and streamed
 //! progress events sharing one host registry across connections.
 const std = @import("std");
 
@@ -19,7 +19,6 @@ pub const routes = .{
     .{ @backingInt(wire.Method.flash_begin), flashBegin },
     .{ @backingInt(wire.Method.flash_chunk), flashChunk },
     .{ @backingInt(wire.Method.flash_commit), flashCommit },
-    .{ @backingInt(wire.Method.flash_receipt), flashReceipt },
 };
 
 pub fn list(context: *Context, _: struct {}) rpc.Outcome(wire.Text) {
@@ -80,18 +79,6 @@ pub fn flashCommit(context: *Context, args: wire.FlashCommit) rpc.Outcome(wire.T
     const gpa = context.gpa orelse return refuse(wire.Text, error.Unavailable);
     const elf = context.target_flash.chunks.end() catch |err| return refuse(wire.Text, err);
     defer gpa.free(elf);
-    return executeFlash(context, selection(args), elf, args.reset != 0, args.uart != 0);
-}
-
-pub fn flashReceipt(context: *Context, args: wire.FlashReceipt) rpc.Outcome(wire.Text) {
-    if (context.targets == null) return refuse(wire.Text, error.Unavailable);
-    const project = context.project orelse return refuse(wire.Text, error.Unavailable);
-    const parsed = project.parsed orelse return refuse(wire.Text, error.ProjectNotOpen);
-    if (!std.mem.eql(u8, parsed.value.target, args.board_id)) {
-        return refuse(wire.Text, error.TargetProfileMismatch);
-    }
-    const elf = project.load(args.receipt) catch |err| return refuse(wire.Text, err);
-    defer project.allocator.free(elf);
     return executeFlash(context, selection(args), elf, args.reset != 0, args.uart != 0);
 }
 

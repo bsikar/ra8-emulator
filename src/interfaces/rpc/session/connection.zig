@@ -1,27 +1,19 @@
 //! Connection-owned project, build and subscription cleanup.
 const std = @import("std");
 
-const build = @import("../build.zig");
 const Context = @import("handlers.zig").Context;
-const project = @import("../project.zig");
-const shell = @import("../shell.zig");
 const targets = @import("../targets.zig");
 
 /// Drop every subscription, as a new connection starts with none.
 pub fn forget(context: *Context) void {
     if (context.read_only) {
         context.artifact_transfer.drop();
-        context.workspace_watches.clear();
         context.chunks.drop();
         clearSession(context);
         return;
     }
     targets.forget(context);
-    shell.forget(context);
     context.artifact_transfer.drop();
-    project.forget(context);
-    build.forget(context);
-    context.workspace_watches.clear();
     context.chunks.drop();
     clearSession(context);
 }

@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # Session RPC & `serve` Architecture (`src/interfaces/rpc/`)
 
-`ra8_rpc` exposes a running (or idle) emulator session, persistent history, workbench filesystem, backend build runner, project/artifact transfer, PTY shell, and hardware target inventory over the shared binary `ra8_rpc_wire` framing protocol. See [HOST_LAYER.md](HOST_LAYER.md) for the underlying `ra8_host` OS layer, [VIRTUAL_LAB.md](VIRTUAL_LAB.md) for `0x01AD`/`0x01AE` Virtual Lab schemas, and [ide-debugging.md](ide-debugging.md) for GDB/IDE attach workflows.
+`ra8_rpc` exposes a running (or idle) emulator session, persistent history, session artifact transfer, and hardware target inventory over the shared binary `ra8_rpc_wire` framing protocol. See [HOST_LAYER.md](HOST_LAYER.md) for the underlying `ra8_host` OS layer, [VIRTUAL_LAB.md](VIRTUAL_LAB.md) for `0x01AD`/`0x01AE` Virtual Lab schemas, and [ide-debugging.md](ide-debugging.md) for GDB/IDE attach workflows.
 
 <p align="center">
   <img src="diagrams/virtual_lab_rpc.svg" alt="ra8_emulator serve transports, auth boundary, and Virtual Lab / IDE clients" width="1060">
@@ -32,7 +32,7 @@ Every accepted socket in `serve --listen` starts in `.detect` mode:
 
 - Up to **8 concurrent peers** (`mux.max_peers`) may attach to a `--listen` daemon.
 - The first non-observer client becomes the single **Controller** with full read/write access; any additional concurrent peer — or a WebSocket client connecting with `?role=observer` — is assigned `context.read_only = true` (**Observer**).
-- `src/interfaces/rpc/session/observer_guard.zig` wraps every RPC route at comptime (`wrapAll`). Mutating methods invoked by an Observer are rejected server-side with `err_read_only`; read-only inspection routes (registers, memory reads, map/stack/backtrace/locals/disasm, subscriptions, workspace reads/search, target list, coverage/lab snapshots, custodian overview) remain allowed.
+- `src/interfaces/rpc/session/observer_guard.zig` wraps every RPC route at comptime (`wrapAll`). Mutating methods invoked by an Observer are rejected server-side with `err_read_only`; read-only inspection routes (registers, memory reads, map/stack/backtrace/locals/disasm, subscriptions, target list, coverage/lab snapshots, custodian overview) remain allowed.
 - Session events emitted to the Controller are fanned out to subscribed Observers via `fanout_vtable`.
 
 ### Per-User Discovery (`host_listener.zig`, `host_gdb.zig`)
@@ -46,10 +46,8 @@ Passing `--discover` (with an ELF) publishes per-user RPC and per-session loopba
 | Transports & framing | `ws_transport.zig`, `ws_handshake.zig`, `ws_frame.zig`, `socket_transport.zig`, `stdio_transport.zig`, `child_transport.zig` | Auto-detected raw/WebSocket streams, RFC 6455 handshake/auth, stdio & child-process transports. |
 | Session lifecycle & wiring | `served_setup.zig`, `served_*.zig`, `session_slot.zig`, `frame_pipeline.zig`, `prefetch_*.zig`, `history_*.zig` | Session ownership, async execution worker callbacks, LCD/camera/USB-IP taps, and persistent history binding/restore. |
 | Core session routes (`0x0100..0x013F`, `0x01A0..0x01AE`) | `session/method.zig`, `session/server.zig`, `session/handlers.zig`, `session/observer_guard.zig`, `session/*.zig` | Load/run/pause/step/rcont/seek, registers/memory/breakpoints/watchpoints, DWARF locals/backtrace/source, branches/markers/diffs, coverage, and Virtual Lab logic/audio feeds. |
-| Workbench & builds | `workspace.zig`, `workspace_watch.zig`, `build.zig`, `project.zig` | Rooted file ops & watches, backend Zig builds, and verified-receipt project builds (see [Capability Gates](#capability-gates)). |
 | Session artifacts | `artifacts/` (`service.zig`, `handlers.zig`, `capture.zig`, `spool.zig`, `transfer.zig`), `bundle/` | Bounded archive export/import over RPC and WebSocket. |
-| Hardware targets & custodian | `targets.zig`, `target_progress.zig`, `custodian.zig` | Operator-configured target inventory (`--targets`), exclusive reservations, verified ELF/receipt flashing, and custodian lease heartbeats (`--custodian-url`). |
-| Opt-in shell | `shell.zig`, `shell_wire.zig` | Interactive host PTY streams. |
+| Hardware targets & custodian | `targets.zig`, `target_progress.zig`, `custodian.zig` | Operator-configured target inventory (`--targets`), exclusive reservations, verified ELF flashing, and custodian lease heartbeats (`--custodian-url`). |
 
 ## Security & Non-Loopback Auth Posture
 
@@ -68,9 +66,6 @@ Bind loopback (`--listen tcp:127.0.0.1:PORT`, `--listen tcp::PORT`) or a permiss
 | Gate Flag | Default Posture | Effect |
 | :--- | :--- | :--- |
 | `--allow-state-files` | **Off** on non-loopback TCP (`!listen.isLoopback(addr)`); on for loopback/Unix/stdio | Blocks `snapshot`/`restore` state-file I/O and `--artifacts-root` bundle spooling on non-loopback TCP listeners unless explicitly opted in. |
-| `--allow-shell` | **Off** | Required to enable host PTY shell RPC methods (`shell.open/write/resize/close`). |
 | `--allow-webcam` | **Off** | Required to open a live host webcam capture device. |
-| `--workspace DIR` | **Off** | Enables rooted workspace RPC; descendants never follow symlinks. |
-| `--build-zig ABS` / `--build-toolchain-cache ABS` | **Off** | Requires an explicit absolute compiler path or verified managed toolchain cache; never resolves `zig` from `PATH`. |
 | `probe-agent` (`--secret-file`, `--lease-key-file`) | **Required** for remote probe agents | Mutual `RA8PH2` HMAC-SHA256 handshake + per-frame authenticated `SEQ MAC JSON
 ` stream + optional signed custodian lease fencing. |

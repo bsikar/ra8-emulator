@@ -5,7 +5,7 @@
 
 # Show help menu
 default:
-    @echo "ra8-emulator - Host emulator and workbench for Renesas RA8 firmware"
+    @echo "ra8-emulator - Host emulator for Renesas RA8 firmware"
     @echo ""
     @echo "COMMANDS:"
     @echo "  just build                   Build ra8_emulator (ReleaseFast)"

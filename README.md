@@ -50,7 +50,7 @@ ra8_emulator app.elf --gdb 3333  # GDB RSP server (one thread per core)
 ra8_emulator dap 4711 [app.elf]  # DAP attach (with ELF) or launch (client supplies ELF)
 ```
 
-`--cpu1` brings up the second core in terminal and GDB modes (`core 1` selects it); ordinary runs also accept `--break-sym`, `--watch`, `--dump-regs`, and `--dump-mem`. Additional subcommands provide remote/scripted RPC (`serve`, `ctl`), time-travel replay (`history`), multi-board [Virtual Lab](docs/VIRTUAL_LAB.md) (`cluster`), HIL/remote probes (`probe-agent`, `ctl targets`), `project`, and managed `toolchain` workflows.
+`--cpu1` brings up the second core in terminal and GDB modes (`core 1` selects it); ordinary runs also accept `--break-sym`, `--watch`, `--dump-regs`, and `--dump-mem`. Additional subcommands provide remote/scripted RPC (`serve`, `ctl`), time-travel replay (`history`), multi-board [Virtual Lab](docs/VIRTUAL_LAB.md) (`cluster`), and HIL/remote probes (`probe-agent`, `ctl targets`).
 
 ## Zig library
 

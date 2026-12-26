@@ -179,13 +179,9 @@ pub const RpcLink = struct {
         return switch (self.backend) {
             .loopback => |lb| blk: {
                 const c = &lb.slot.context;
-                break :blk c.workspace == null and
-                    c.shell_manager == null and
-                    c.targets == null and
+                break :blk c.targets == null and
                     c.custodian == null and
                     c.artifacts == null and
-                    c.build_runner == null and
-                    c.project == null and
                     c.state == null and
                     c.camera == null;
             },

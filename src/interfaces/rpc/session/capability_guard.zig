@@ -111,17 +111,6 @@ fn emuMutateOrHostPolicy(comptime id: u16) ?RoutePolicy {
             .audit_level = .full,
         },
         0x0118, 0x0119 => .{ .required = .{ .emu_state_files = true }, .needs_live_lease = true, .audit_level = .full },
-        0x0140, 0x0141, 0x0142, 0x0148, 0x0149, 0x014c, 0x0150, 0x0151, 0x0152 => .{
-            .required = .{ .workspace_read = true },
-        },
-        0x0143, 0x0144, 0x0145, 0x0146, 0x0147, 0x014a, 0x014b, 0x014d, 0x014e, 0x014f => .{
-            .required = .{ .workspace_write = true },
-            .audit_level = .full,
-        },
-        0x0160, 0x0161, 0x0162, 0x0170, 0x0171, 0x0172, 0x0173 => .{
-            .required = .{ .host_build = true },
-            .audit_level = .full,
-        },
         0x0180, 0x0181 => .{ .required = .{ .artifacts_export = true } },
         0x0182, 0x0183, 0x0184, 0x0185 => .{
             .required = .{ .artifacts_import = true },
@@ -129,11 +118,10 @@ fn emuMutateOrHostPolicy(comptime id: u16) ?RoutePolicy {
             .audit_level = .full,
         },
         0x0190 => .{ .required = .{ .hw_targets_read = true } },
-        0x0191, 0x0192, 0x0193, 0x0194, 0x0195, 0x0196, 0x0197 => .{
+        0x0191, 0x0192, 0x0193, 0x0194, 0x0195, 0x0196 => .{
             .required = .{ .hw_targets_control = true },
             .audit_level = .full,
         },
-        0x01b0, 0x01b1, 0x01b2, 0x01b3 => .{ .required = .{ .host_shell = true }, .audit_level = .full },
         0x01c0 => .{ .required = .{ .custodian_read = true } },
         0x01c1, 0x01c2, 0x01c3, 0x01c4 => .{ .required = .{ .custodian_admin = true }, .audit_level = .full },
         else => null,
@@ -399,8 +387,8 @@ fn WrappedTuple(comptime T: type, comptime raw_routes: T) type {
     return @Tuple(&fields);
 }
 
-test "capability_guard denies workspace, artifacts, targets, and shell to MCP presets" {
-    const forbidden_for_mcp = [_]u16{ 0x0140, 0x0142, 0x0152, 0x0160, 0x0180, 0x0190, 0x01b0, 0x01c0 };
+test "capability_guard denies artifacts, targets, and custodian to MCP presets" {
+    const forbidden_for_mcp = [_]u16{ 0x0180, 0x0190, 0x01c0 };
     inline for (forbidden_for_mcp) |op| {
         const pol = comptime policyFor(op);
         try std.testing.expect(!caps.mcp_hard_ceiling.contains(pol.required));

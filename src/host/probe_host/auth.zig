@@ -6,7 +6,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
-const pipe = @import("../build/pipe.zig");
+const pipe = @import("../os_pipe.zig");
 const sock_ready = @import("../sock/ready.zig");
 
 const Hmac = std.crypto.auth.hmac.sha2.HmacSha256;

@@ -2,8 +2,8 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
-const pipe_pair = @import("../pipe_pair.zig");
-const windows = @import("../win32.zig");
+const pipe_pair = @import("pipe_pair.zig");
+const windows = @import("win32.zig");
 
 pub fn read(io: std.Io, file: std.Io.File, bytes: []u8) !?usize {
     var count = bytes.len;

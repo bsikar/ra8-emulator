@@ -26,8 +26,7 @@ Build wiring helpers, static gates and linters, benchmarks, CI validation wrappe
 | Path | Entrypoint | Purpose |
 | :--- | :--- | :--- |
 | `validation/suites.sh`, `validation/windows_suites.sh` | `ra8-ci emulator-suites` / `emulator-windows` | Primary Linux and Windows CI suite runners (fmt, gate, memory guard, inline unit suites, chip/host suites, consumer smoke). |
-| `validation/debug_conformance.sh` | `ra8-ci emulator-debug-conformance` | Orchestrates DAP, real GDB, workspace, build, source, toolchain, project, artifact, target, and IDE conformance runs. |
-| `validation/provisioning.sh` | `ra8-ci emulator-provisioning` | Exercises managed Zig toolchain installation, offline replay, and integrity refusal. |
+| `validation/debug_conformance.sh` | `ra8-ci emulator-debug-conformance` | Orchestrates DAP, real GDB, source, artifact, and target conformance runs. |
 | `validation/lib.sh` | sourced by `validation/*.sh` | Shared retry, host-triplet detection, and SHA-256 verified archive download helpers. |
 | `test_batch.sh` | `bash tools/test_batch.sh BINARY LOG` | Runs one compiled test binary with bounded virtual memory and timeout, logging terminal status. |
 | `test_bundle.py` | `python3 tools/test_bundle.py --paths ... --suite ... --output DIR` | Packages a cross-built test binary and its relative runtime fixtures for standalone execution. |
@@ -42,14 +41,8 @@ Each suite below uses an independent Python stdlib wire client to test public CL
 - `dap_conformance/` — Public DAP attach/launch, stepping, breakpoints, source/stack inspection, and error handling (`run.py`).
 - `gdb_conformance/` — Independent ELF/DWARF4 oracle (`oracle.py`, `line_rows.py`) and real `gdb-multiarch` batch/MI conformance (`run.py`, `peripheral.py`, `loss.py`).
 - `source_conformance/` — DWARF4 compilation-directory regression through a fresh Zig build and public DAP (`run.py`).
-- `workspace_smoke/` — Rooted workspace listing, reads, optimistic saves, watches, and symlink-escape refusal (`run.py`, shared `server.py` and `client.py`).
-- `build_smoke/` — Backend Zig builds over binary RPC (`run.py`, `backend.py`, `protocol.py`).
-- `project_smoke/` — Project lifecycle, immutable receipts, build-root guards, DAP handoff, and remote SSH checks (`run.py`, `remote.py`).
-- `toolchain_smoke/` — Read-only toolchain planning and verified archive extraction (`run.py`).
-- `provision_smoke/` — Production toolchain setup, corruption refusal, concurrency, and network-isolated offline replay (`run.py`).
 - `artifact_smoke/` — Session bundle export/import over CLI, raw TCP, and RFC 6455 WebSocket (`run.py`).
 - `target_smoke/` — Configured target inventory, reservations, and loopback probe-agent (`run.py`).
-- `ide_conformance/` — End-to-end headless IDE matrix across local fake J-Link, loopback `probe-agent`, simulated `RA8PH2` agent (`sim_agent.py`), and physical J-Link HIL (`run.py`).
 
 ## Corpus Goldens & Reference Oracles
 

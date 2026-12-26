@@ -11,7 +11,7 @@ import time
 
 from artifact_client import Client, blob
 from refusal import faulty_download
-from server import Server
+from rpc_harness import Server
 
 
 def archive(data, recording):

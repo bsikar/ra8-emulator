@@ -56,8 +56,8 @@ pub fn route(
 }
 
 /// True when `id` is explicitly opted into the MCP control surface.
-/// Host workbench (`workspace.*`, `build.*`, `project.*`, `targets.*`, `shell.*`,
-/// `custodian.*`), state files, and raw artifact streaming remain `false` forever.
+/// Host endpoints (`targets.*`, `custodian.*`), state files, and raw artifact
+/// streaming remain `false` forever.
 pub fn isMcpExposed(comptime id: u16) bool {
     const policy = comptime guard.policyFor(id);
     if (!caps.mcp_hard_ceiling.contains(policy.required)) return false;
@@ -165,8 +165,7 @@ test "catalog comptime invariants reject host opcodes from MCP and derive dispat
         }
     }
     try std.testing.expect(countMcpRoutes(server.catalog_specs) > 0);
-    try std.testing.expect(!isMcpExposed(0x01b0)); // shell.open
-    try std.testing.expect(!isMcpExposed(0x0142)); // workspace.read
+    try std.testing.expect(!isMcpExposed(0x01c0)); // custodian.overview
     try std.testing.expect(!isMcpExposed(0x0180)); // artifacts.export_begin
     try std.testing.expect(!isMcpExposed(0x0190)); // targets.list
     try std.testing.expect(!isMcpExposed(0x0118)); // snapshot
@@ -191,8 +190,8 @@ test "catalog dispatch enforces err_forbidden, err_lease_required, Human-Always-
         .audit_log = &log,
     };
     inline for (server.routes) |entry| {
-        if (entry[0] == 0x01b0) {
-            const out = entry[1](&ai_ctx, .{ .cwd = "", .cols = 80, .rows = 24 });
+        if (entry[0] == 0x0190) {
+            const out = entry[1](&ai_ctx, .{});
             try std.testing.expectEqual(proto.app_codes.err_forbidden, @backingInt(out.err));
         } else if (entry[0] == @backingInt(proto.Method.run)) {
             const unbounded = entry[1](&ai_ctx, .{ .core = .cpu0, .mode = .run, .budget = 0 });

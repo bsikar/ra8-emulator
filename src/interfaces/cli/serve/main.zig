@@ -27,7 +27,6 @@ const service_run = @import("service_run.zig");
 const source_spec = @import("ra8_host").camera.source_spec;
 const targets = @import("targets.zig");
 const usbip_run = @import("ra8_usbip").exported.run;
-const Workbench = @import("workbench.zig").Workbench;
 
 pub const usage = flag_parser.usage;
 
@@ -36,8 +35,6 @@ const Asked = struct {
     targets: ?[]const u8 = null,
     custodian: custodian_flags.Args = .{},
     artifacts_root: ?[]const u8 = null,
-    build_zig: ?[]const u8 = null,
-    build_toolchain_cache: ?[]const u8 = null,
     where: Where,
     elf: ?[]const u8,
     discover: bool = false,
@@ -46,7 +43,6 @@ const Asked = struct {
     machine: ?*const machine_mod.Machine = null,
     sdhi: card_setup.Sdhi = .{},
     allow_state_files: bool = false,
-    allow_shell: bool = false,
     read_only: bool = false,
     auth_token: ?[]const u8 = null,
     auth_token_file: ?[]const u8 = null,
@@ -65,7 +61,6 @@ const Asked = struct {
     usbip: ?u16 = null,
     camera: ?source_spec.Spec = null,
     allow_webcam: bool = false,
-    workspace: ?[]const u8 = null,
 
     pub fn allowHosts(self: *const Asked) []const []const u8 {
         return self.allow_hosts_buf[0..self.allow_host_count];
@@ -108,12 +103,8 @@ pub fn parseWithCatalog(argv: []const []const u8, machines: []const *const machi
         .custodian = flags.custodian,
         .folded = flags.folded,
         .discover = flags.discover,
-        .workspace = flags.workspace,
-        .build_zig = flags.build_zig,
-        .build_toolchain_cache = flags.build_toolchain_cache,
         .artifacts_root = flags.artifacts_root,
         .allow_state_files = flags.allow_state,
-        .allow_shell = flags.allow_shell,
         .read_only = flags.read_only,
         .auth_token = flags.auth_token,
         .auth_token_file = flags.auth_token_file,
@@ -225,11 +216,6 @@ pub fn run(
     var inventory: targets.Inventory = .{};
     defer inventory.close();
     if (!bindInventory(&inventory, allocator, io, env, asked, &setup)) return 1;
-    var workbench: Workbench = .{};
-    if (!openWorkbench(&workbench, allocator, io, env, asked)) return 1;
-    defer workbench.close();
-    workbench.bind(&setup.context);
-    defer workbench.unbind(&activeSetup(service, &setup).context);
     if (!attachRuntime(&setup, asked, bridges.allocator(), io)) return 1;
     setup.context.read_only = asked.read_only;
     const sec = asked.security;
@@ -237,7 +223,6 @@ pub fn run(
     defer file_audit.close();
     file_audit.attach(&setup.context);
     var imported: bindings.Bindings = .{
-        .workbench = &workbench,
         .folded = asked.folded,
         .allow_state = setup.context.state != null,
     };
@@ -279,21 +264,6 @@ fn bindInventory(
     }
     inventory.bind(allocator, io, asked.targets, &setup.context) catch |err| {
         std.debug.print("serve: target bindings: {s}\n", .{@errorName(err)});
-        return false;
-    };
-    return true;
-}
-
-fn openWorkbench(
-    wb: *Workbench,
-    gpa: std.mem.Allocator,
-    io: std.Io,
-    env: *const std.process.Environ.Map,
-    a: Asked,
-) bool {
-    const allow = if (a.where == .listen) listen.allowsState(a.where.listen, a.allow_state_files) else true;
-    wb.openManaged(gpa, io, env, a.workspace, a.build_zig, a.build_toolchain_cache, allow) catch |err| {
-        std.debug.print("serve: cannot open workbench: {s}\n", .{@errorName(err)});
         return false;
     };
     return true;
@@ -395,36 +365,6 @@ fn answer(io: std.Io, asked: Asked, setup: *served_setup.Served, svc: ?*artifact
     };
 }
 
-test "backend builds require an explicit absolute compiler and compose without initial workspace" {
-    const compiler = if (builtin.os.tag == .windows) "C:/tools/zig.exe" else "/tools/zig";
-    const without_ws = parse(&.{ "ra8", "serve", "--build-zig", compiler, "--stdio", "fw.elf" }).?;
-    try std.testing.expectEqualStrings(compiler, without_ws.build_zig.?);
-    try std.testing.expectEqual(@as(?[]const u8, null), without_ws.workspace);
-    try std.testing.expect(parse(&.{
-        "ra8", "serve", "--workspace", ".", "--build-zig", "zig", "--stdio", "fw.elf",
-    }) == null);
-    const enabled = parse(&.{ "ra8", "serve", "--build-zig", compiler, "--workspace", ".", "--stdio", "fw.elf" }).?;
-    try std.testing.expectEqualStrings(compiler, enabled.build_zig.?);
-    if (builtin.os.tag == .windows) {
-        try std.testing.expect(parse(&.{
-            "ra8", "serve", "--workspace", ".", "--build-zig", "\\tools\\zig.exe", "--stdio", "fw.elf",
-        }) == null);
-    }
-}
-
-test "serve workspace access requires one explicit nonempty root" {
-    const plain = parse(&.{ "ra8", "serve", "--stdio", "firmware.elf" }).?;
-    try std.testing.expectEqual(@as(?[]const u8, null), plain.workspace);
-    const enabled = parse(&.{ "ra8", "serve", "--workspace", "project with spaces", "--stdio", "firmware.elf" }).?;
-    try std.testing.expectEqualStrings("project with spaces", enabled.workspace.?);
-    try std.testing.expectEqualStrings("firmware.elf", enabled.elf.?);
-    try std.testing.expect(parse(&.{ "ra8", "serve", "--workspace", "", "--stdio", "fw.elf" }) == null);
-    try std.testing.expect(parse(&.{
-        "ra8", "serve", "--workspace", "one", "--workspace", "two", "--stdio", "fw.elf",
-    }) == null);
-    try std.testing.expect(parse(&.{ "ra8", "serve", "--workspace" }) == null);
-}
-
 test "artifact serving requires one explicit nonempty spool root" {
     const plain = parse(&.{ "ra8", "serve", "--stdio", "fw.elf" }).?;
     try std.testing.expect(plain.artifacts_root == null);
@@ -462,67 +402,6 @@ test "serve accepts an idle listener without startup firmware" {
     try std.testing.expect(parse(&.{ "ra8", "serve", "--stdio" }) != null);
     try std.testing.expect(parse(&.{ "ra8", "serve", "--discover", "--stdio" }) == null);
     try std.testing.expect(parse(&.{ "ra8", "serve", "--artifacts-root", ".", "--stdio" }) != null);
-}
-
-test "serve composes unified IDE daemon flags together and without a startup ELF" {
-    const compiler = if (builtin.os.tag == .windows) "C:/tools/zig.exe" else "/tools/zig";
-    const parsed = parse(&.{
-        "ra8",              "serve",  "--listen",  "tcp:127.0.0.1:4567",
-        "--build-zig",      compiler, "--targets", "bindings.json",
-        "--artifacts-root", "spool",  "--history", "hist",
-        "--profile-folded",
-    }).?;
-    try std.testing.expectEqual(@as(?[]const u8, null), parsed.elf);
-    try std.testing.expectEqualStrings(compiler, parsed.build_zig.?);
-    try std.testing.expectEqualStrings("bindings.json", parsed.targets.?);
-    try std.testing.expectEqualStrings("spool", parsed.artifacts_root.?);
-    try std.testing.expectEqualStrings("hist", parsed.history.?);
-    try std.testing.expect(parsed.folded);
-
-    const with_shell = parse(&.{
-        "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--allow-shell", "--auth-token", "tok123",
-    }).?;
-    try std.testing.expect(with_shell.allow_shell);
-    try std.testing.expectEqualStrings("tok123", with_shell.auth_token.?);
-}
-
-test "serve accepts --workspace and --listen and other options in any order" {
-    const listen_first = parse(&.{
-        "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--workspace", "/tmp/ws",
-    }).?;
-    try std.testing.expectEqualStrings("/tmp/ws", listen_first.workspace.?);
-    try std.testing.expect(listen_first.where == .listen);
-    try std.testing.expect(listen_first.elf == null);
-
-    const workspace_first = parse(&.{
-        "ra8", "serve", "--workspace", "/tmp/ws", "--listen", "tcp:127.0.0.1:4567",
-    }).?;
-    try std.testing.expectEqualStrings("/tmp/ws", workspace_first.workspace.?);
-    try std.testing.expect(workspace_first.where == .listen);
-
-    const interleaved = parse(&.{
-        "ra8",     "serve",     "--listen", "unix:/tmp/sock", "fw.elf", "--workspace",
-        "/tmp/ws", "--history", "off",      "--part",         "ra8d2",
-    }).?;
-    try std.testing.expectEqualStrings("/tmp/ws", interleaved.workspace.?);
-    try std.testing.expectEqualStrings("fw.elf", interleaved.elf.?);
-    try std.testing.expect(interleaved.history_off);
-    try std.testing.expect(interleaved.where == .listen);
-
-    const stdio_first = parse(&.{
-        "ra8", "serve", "--stdio", "--workspace", "/tmp/ws", "fw.elf",
-    }).?;
-    try std.testing.expectEqualStrings("/tmp/ws", stdio_first.workspace.?);
-    try std.testing.expectEqualStrings("fw.elf", stdio_first.elf.?);
-    try std.testing.expect(stdio_first.where == .stdio);
-    try std.testing.expect(parse(&.{ "ra8", "serve", "--stdio", "--listen", "tcp:127.0.0.1:4567" }) == null);
-    try std.testing.expect(parse(&.{
-        "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--listen", "unix:/tmp/s",
-    }) == null);
-    try std.testing.expect(parse(&.{ "ra8", "serve", "--listen" }) == null);
-    try std.testing.expect(parse(&.{
-        "ra8", "serve", "--listen", "tcp:127.0.0.1:4567", "--unknown-flag",
-    }) == null);
 }
 
 test "a bare transport asks for no options" {

@@ -330,7 +330,7 @@ test "ra8t1 HMAC-SHA256 & Ed25519 mint, verify, expiry, revocation, aud, kid rot
     const verified = try verify(gpa, tok, &ring, &rev, "ra8-emu", now);
     try std.testing.expectEqualStrings("antigravity", verified.sub());
     try std.testing.expectEqual(caps.PrincipalKind.mcp_analyst, verified.kind);
-    try std.testing.expect(!verified.caps.host_shell);
+    try std.testing.expect(!verified.caps.hw_targets_control);
     try std.testing.expect(verified.caps.emu_speculative_fork);
 
     try std.testing.expectError(error.TokenExpired, verify(gpa, tok, &ring, &rev, "ra8-emu", now + 3600));

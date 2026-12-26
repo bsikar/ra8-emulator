@@ -2,16 +2,13 @@
 const api = @import("ra8_session").api;
 const rtos_modules = @import("ra8_session").rtos_modules.debug;
 const setup = @import("ra8_rpc").served_setup;
-const Workbench = @import("workbench.zig").Workbench;
 
 pub const Bindings = struct {
-    workbench: *Workbench,
     folded: bool,
     allow_state: bool,
 
     pub fn prepare(context: ?*anyopaque, candidate: *setup.Served) anyerror!void {
         const self: *Bindings = @ptrCast(@alignCast(context orelse return error.NoBindings));
-        self.workbench.bind(&candidate.context);
         debugger(candidate);
         try candidate.startWorker();
         if (self.folded) try candidate.sampleStacks(1000);
