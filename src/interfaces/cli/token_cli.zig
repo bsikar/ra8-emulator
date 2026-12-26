@@ -218,5 +218,5 @@ test "token_cli parses mint flags, durations, and mints verifiable ra8t1 tokens"
     try std.testing.expectEqualStrings("antigravity", verified.sub());
     try std.testing.expectEqual(caps.PrincipalKind.mcp_analyst, verified.kind);
     try std.testing.expect(verified.caps.emu_speculative_fork);
-    try std.testing.expect(!verified.caps.host_shell);
+    try std.testing.expect(!verified.caps.hw_targets_control);
 }

@@ -356,7 +356,7 @@ test "JWKS verifies EdDSA JWT, maps Authentik scopes into mcp_hard_ceiling, and 
     try std.testing.expect(ok.caps.emu_speculative_fork);
     try std.testing.expect(ok.caps.emu_exec_control);
     try std.testing.expect(ok.caps.lease_request);
-    try std.testing.expect(!ok.caps.host_shell);
+    try std.testing.expect(!ok.caps.hw_targets_control);
     try std.testing.expect(!ok.caps.lease_preempt);
 
     try std.testing.expectError(

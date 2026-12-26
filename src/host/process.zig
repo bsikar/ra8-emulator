@@ -2,8 +2,8 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
-const pipe = @import("pipe.zig");
-const windows = @import("../win32.zig");
+const pipe = @import("os_pipe.zig");
+const windows = @import("win32.zig");
 
 pub const supported = builtin.os.tag == .windows or builtin.os.tag == .linux or builtin.os.tag == .macos;
 const on_windows = builtin.os.tag == .windows;

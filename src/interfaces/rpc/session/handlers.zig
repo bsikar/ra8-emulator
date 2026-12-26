@@ -31,7 +31,6 @@ const stopped_wire = @import("stopped.zig");
 const subscriptions = @import("subscriptions.zig");
 const target_progress = @import("../target_progress.zig");
 const transport_mod = @import("ra8_session").transport;
-const workspace_watch = @import("../workspace_watch.zig");
 
 /// The refusal codes live with the wire: both ends agree on them.
 pub const app_codes = proto.app_codes;
@@ -74,12 +73,6 @@ pub const ProfileToggle = struct {
     setFn: *const fn (*anyopaque, bool, u32) anyerror!void,
 };
 
-pub const WorkspaceSync = struct {
-    context: *anyopaque,
-    can_build: bool = false,
-    syncFn: *const fn (*anyopaque, *Context) void,
-};
-
 pub const Listing = struct {
     context: *anyopaque,
     listFn: *const fn (*anyopaque, []u8) anyerror![]const u8,
@@ -120,18 +113,7 @@ pub const Context = struct {
     targets: ?*host.targets.Registry = null,
     artifacts: ?*artifact_service.Service = null,
     artifact_transfer: artifact_transfer.Transfer = .{},
-    project: ?*host.project.Project = null,
-    project_base_workspace: ?*host.workspace.Workspace = null,
-    project_base_runner: ?*host.build.Runner = null,
-    workspace: ?*host.workspace.Workspace = null,
-    workspace_registry: ?*host.workspace.Registry = null,
-    workspace_sync: ?WorkspaceSync = null,
-    workspace_watches: workspace_watch.Table = .{},
-    build_runner: ?*host.build.Runner = null,
     custodian: ?*custodian_rpc.Bridge = null,
-    shell_manager: ?*host.shell.Manager = null,
-    build_id: u64 = 0,
-    build_completion_sent: bool = false,
     /// Holds read_memory replies; its length caps one read.
     scratch: []u8,
     /// The last run's stop, until Host.poll sends it.

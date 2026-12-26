@@ -2,7 +2,6 @@
 const std = @import("std");
 
 const proto = @import("rpc.zig");
-const workspace_wire = @import("../workspace_wire.zig");
 
 pub const capability: u32 = 1 << 22;
 pub const Request = struct { core: proto.Core, address: u32, count: u16 };
@@ -114,7 +113,6 @@ test "disassembly request bytes and method identifier are stable" {
     const encoded = try proto.encode(proto.Disassemble, .{ .core = .cpu0, .address = 0x100, .count = 4 }, &buffer);
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 1, 0, 0, 4, 0 }, encoded);
     try std.testing.expectEqual(@as(u16, 0x01A0), @backingInt(proto.Method.disassemble));
-    try std.testing.expect(@backingInt(proto.Method.disassemble) != @backingInt(workspace_wire.Method.list));
     try std.testing.expectError(error.Truncated, proto.decode(proto.Disassemble, encoded[0..6]));
 }
 

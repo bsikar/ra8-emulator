@@ -5,9 +5,9 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
-const pipe = @import("../build/pipe.zig");
-const Process = @import("../build/process.zig").Process;
-const test_process = @import("../build/process.zig");
+const pipe = @import("../os_pipe.zig");
+const Process = @import("../process.zig").Process;
+const test_process = @import("../process.zig");
 
 pub const Result = struct { code: i32, output: []const u8 };
 

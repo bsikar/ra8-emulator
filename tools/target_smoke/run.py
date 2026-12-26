@@ -9,8 +9,8 @@ import time
 from agent import AgentProcess
 from probe import Probe
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workspace_smoke"))
-from server import Server
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rpc_harness import Server
 
 
 def call(emulator, port, words, trace):

@@ -6,31 +6,28 @@
 //! and the application fills it from here.
 pub const app_dirs = @import("app_dirs.zig");
 pub const board_profile = @import("board_profile.zig");
-pub const build = @import("build/root.zig");
 pub const console = @import("console.zig");
 pub const custodian = @import("custodian/root.zig");
 pub const disk_file = @import("disk_file.zig");
 pub const folder = @import("folder.zig");
 pub const history = @import("history/root.zig");
 pub const metrics = @import("metrics/metrics.zig");
+pub const os_pipe = @import("os_pipe.zig");
 pub const pipe = @import("camera/pipe/pipe.zig");
 pub const pipe_pair = @import("pipe_pair.zig");
+pub const process = @import("process.zig");
 pub const profiles = @import("profiles.zig");
-pub const project = @import("project/root.zig");
 pub const read = @import("read.zig");
 pub const secret_file = @import("secret_file.zig");
 pub const session_files = @import("session_files.zig");
-pub const shell = @import("shell/root.zig");
 pub const sock = @import("sock/sock.zig");
 pub const socket_flags = @import("socket_flags.zig");
 pub const stops = @import("stops.zig");
 pub const tape_dir = @import("tape_dir.zig");
 pub const target_lease = @import("target_lease.zig");
 pub const targets = @import("targets.zig");
-pub const toolchain = @import("toolchain/root.zig");
 pub const win32 = @import("win32.zig");
 pub const worker = @import("worker.zig");
-pub const workspace = @import("workspace/workspace.zig");
 
 /// Host camera capture backends and file formats (RA8EMU-1011).
 pub const camera = struct {
@@ -148,7 +145,6 @@ pub const jlink = struct {
 test {
     _ = app_dirs;
     _ = board_profile;
-    _ = build;
     _ = camera;
     _ = console;
     _ = custodian;
@@ -157,23 +153,21 @@ test {
     _ = history;
     _ = jlink;
     _ = metrics;
+    _ = os_pipe;
     _ = pipe;
     _ = pipe_pair;
     _ = probe_host;
+    _ = process;
     _ = profiles;
-    _ = project;
     _ = read;
     _ = secret_file;
     _ = session_files;
-    _ = shell;
     _ = sock;
     _ = socket_flags;
     _ = stops;
     _ = tape_dir;
     _ = target_lease;
     _ = targets;
-    _ = toolchain;
     _ = win32;
     _ = worker;
-    _ = workspace;
 }

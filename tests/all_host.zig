@@ -8,11 +8,9 @@ test {
     _ = @import("interfaces/cli/serve/targets.zig");
     _ = @import("interfaces/cli/serve/agent_link.zig");
     _ = @import("interfaces/cli/custodian_flags.zig");
-    _ = @import("interfaces/cli/project/flash.zig");
     _ = @import("snapshot/all.zig");
     _ = @import("interfaces/rpc/artifacts/all.zig");
     _ = @import("interfaces/rpc/bundle/all.zig");
-    _ = @import("workbench.zig");
     _ = @import("interfaces/cli/dap.zig");
     _ = @import("session/harness/metrics.zig");
     _ = @import("host/history/root.zig");

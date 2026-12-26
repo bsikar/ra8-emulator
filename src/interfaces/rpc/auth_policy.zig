@@ -161,7 +161,7 @@ test "PolicyFile verifies SHA-256 static tokens, enforces mcp_hard_ceiling, and 
     const principal = pol.authenticate("my-static-ai-secret").?;
     try std.testing.expectEqualStrings("antigravity", principal.id);
     try std.testing.expectEqual(caps.PrincipalKind.mcp_analyst, principal.kind);
-    try std.testing.expect(!principal.effectiveCaps().host_shell);
+    try std.testing.expect(!principal.effectiveCaps().hw_targets_control);
     try std.testing.expect(principal.effectiveCaps().emu_speculative_fork);
 
     if (builtin.os.tag != .windows) {

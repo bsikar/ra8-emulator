@@ -21,7 +21,6 @@ pub const Method = enum(u16) {
     flash_begin = 0x194,
     flash_chunk = 0x195,
     flash_commit = 0x196,
-    flash_receipt = 0x197,
 };
 pub const Selection = struct {
     host_id: []const u8,
@@ -58,23 +57,6 @@ pub const FlashCommit = struct {
     reset: u8 = 0,
     uart: u8 = 0,
     pub const max_len = Selection.max_len;
-};
-pub const FlashReceipt = struct {
-    host_id: []const u8,
-    probe_id: []const u8,
-    board_id: []const u8,
-    generation: u64,
-    disambiguation: []const u8,
-    receipt: []const u8,
-    reset: u8 = 0,
-    uart: u8 = 0,
-    pub const max_len = .{
-        .host_id = 128,
-        .probe_id = 128,
-        .board_id = 128,
-        .disambiguation = 128,
-        .receipt = 512,
-    };
 };
 pub const Progress = struct {
     sequence: u64,

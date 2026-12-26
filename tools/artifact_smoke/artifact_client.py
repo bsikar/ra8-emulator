@@ -5,8 +5,8 @@ import socket
 import struct
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workspace_smoke"))
-import client as protocol
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import rpc_harness as protocol
 from websocket import Socket
 
 protocol.METHODS.update(export_begin=0x180, export_read=0x181, import_begin=0x182,

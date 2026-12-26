@@ -3,14 +3,12 @@ const std = @import("std");
 
 const artifact_service = @import("ra8_rpc").artifacts.service;
 const auth_resolve = @import("auth_resolve.zig");
-const host = @import("ra8_host");
 const listen = @import("listen.zig");
 const loop = @import("loop.zig");
 const machine = @import("ra8_chip").core.machine;
 const resources = @import("session_resources.zig");
 const rpc = @import("ra8_rpc");
 const targets = @import("targets.zig");
-const Workbench = @import("workbench.zig").Workbench;
 
 pub fn run(
     allocator: std.mem.Allocator,
@@ -32,17 +30,6 @@ pub fn run(
     };
     var binding: Binding = .{ .asked = asked, .io = io };
     const allow_state = allowsState(asked);
-    var workbench: Workbench = .{};
-    try workbench.openManaged(
-        allocator,
-        io,
-        env,
-        asked.workspace,
-        asked.build_zig,
-        asked.build_toolchain_cache,
-        allow_state,
-    );
-    defer workbench.close();
     var inventory: targets.Inventory = .{};
     defer inventory.close();
     const fallback_m = if (asked.elf == null) &machine.catalog.ra8d2 else &machine.catalog.ra8p1;
@@ -69,14 +56,6 @@ pub fn run(
         svc.close() catch |err| std.log.err("serve: artifact cleanup failed: {s}", .{@errorName(err)});
     };
     if (artifacts) |svc| slot.context.artifacts = svc;
-    var shell_mgr: ?host.shell.Manager = if (asked.allow_shell)
-        try host.shell.Manager.init(allocator, asked.workspace, env)
-    else
-        null;
-    defer if (shell_mgr) |*mgr| mgr.deinit();
-    if (shell_mgr) |*mgr| slot.context.shell_manager = mgr;
-    workbench.bind(&slot.context);
-    defer workbench.unbind(&slot.context);
     try inventory.attachCustodian(allocator, io, asked.custodian, env);
     try inventory.bind(allocator, io, asked.targets, &slot.context);
     var custodian_bridge = openCustodianBridge(&inventory, asked.targets != null, io, env);

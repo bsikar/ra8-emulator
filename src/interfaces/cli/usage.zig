@@ -14,7 +14,7 @@ pub const text =
     "       ra8_emulator ctl cpu-load <firmware.elf> [--from N --to N]\n" ++
     "       ra8_emulator cluster --node NAME=ELF --node NAME=ELF [--link KIND]... [--pcap TARGET]\n" ++
     "                    [--vcd FILE] [--sr FILE] [--wav FILE] [--duration-ms N] [--quantum-us N]\n" ++
-    "       ra8_emulator project|toolchain|history|sweep|hil|dap|probe-agent ...\n" ++
+    "       ra8_emulator history|sweep|hil|dap|probe-agent ...\n" ++
     "       ra8_emulator export-session|import-session ...\n" ++
     "       ra8_emulator ctl sessions|gdb-address\n" ++
     "       ra8_emulator fuzz <firmware.elf> [--jobs N] [--corpus DIR] [--crashes DIR] [--target SPEC]\n" ++

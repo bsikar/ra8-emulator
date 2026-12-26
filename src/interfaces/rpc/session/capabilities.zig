@@ -22,19 +22,15 @@ pub const Cap = packed struct(u64) {
     artifacts_export: bool = false,
     artifacts_import: bool = false,
     // Host workbench (NEVER granted to MCP)
-    workspace_read: bool = false,
-    workspace_write: bool = false,
-    host_build: bool = false,
     hw_targets_read: bool = false,
     hw_targets_control: bool = false,
     custodian_read: bool = false,
     custodian_admin: bool = false,
-    host_shell: bool = false,
     // Lease & admin
     lease_request: bool = false,
     lease_preempt: bool = false,
     admin_audit: bool = false,
-    _pad: u40 = 0,
+    _pad: u44 = 0,
 
     pub fn toInt(self: Cap) u64 {
         return @bitCast(self);
@@ -99,7 +95,7 @@ pub const Cap = packed struct(u64) {
 };
 
 /// Unconditional capability ceiling for every MCP entrypoint.
-/// Clears host_shell, workspace_*, host_build, hw_targets_*, custodian_*,
+/// Clears hw_targets_*, custodian_*,
 /// emu_state_files, artifacts_*, lease_preempt, and admin_audit forever.
 pub const mcp_hard_ceiling: Cap = .{
     .emu_read_core = true,
@@ -182,14 +178,10 @@ pub const presets = struct {
         .emu_state_files = true,
         .artifacts_export = true,
         .artifacts_import = true,
-        .workspace_read = true,
-        .workspace_write = true,
-        .host_build = true,
         .hw_targets_read = true,
         .hw_targets_control = true,
         .custodian_read = true,
         .custodian_admin = true,
-        .host_shell = true,
         .lease_request = true,
         .lease_preempt = true,
         .admin_audit = true,
@@ -289,10 +281,7 @@ pub fn topicRequiredCap(topic_id: u16) Cap {
         0x0100, 0x0105, 0x0106 => .{ .emu_read_core = true }, // stop, session, transport
         0x0101, 0x0102, 0x0103 => .{ .emu_read_media = true }, // uart, speed, lcd_dirty
         0x0104 => .{ .emu_read_analysis = true }, // trace
-        0x0180 => .{ .workspace_read = true }, // workspace.changed_topic
-        0x0181, 0x0182 => .{ .host_build = true }, // build.{event,completed}_topic
         0x0183 => .{ .hw_targets_read = true }, // targets.progress_topic
-        0x0184, 0x0185 => .{ .host_shell = true }, // shell.{data,exit}_topic
         0x0186 => .{ .custodian_read = true }, // custodian.event_topic
         else => .{ .admin_audit = true }, // fail closed on unknown topics
     };
@@ -300,9 +289,6 @@ pub fn topicRequiredCap(topic_id: u16) Cap {
 
 test "mcp_hard_ceiling unconditionally clears all host, persistence, and preempt bits" {
     comptime {
-        if (mcp_hard_ceiling.host_shell) @compileError("host_shell must never be in mcp_hard_ceiling");
-        if (mcp_hard_ceiling.workspace_read or mcp_hard_ceiling.workspace_write) @compileError("workspace forbidden");
-        if (mcp_hard_ceiling.host_build) @compileError("host_build forbidden");
         if (mcp_hard_ceiling.hw_targets_read or mcp_hard_ceiling.hw_targets_control) @compileError("targets forbidden");
         if (mcp_hard_ceiling.custodian_read or mcp_hard_ceiling.custodian_admin) @compileError("custodian forbidden");
         if (mcp_hard_ceiling.emu_state_files) @compileError("emu_state_files forbidden");
@@ -316,8 +302,6 @@ test "mcp_hard_ceiling unconditionally clears all host, persistence, and preempt
         .is_mcp = true,
     };
     const eff = escalated.effectiveCaps();
-    try std.testing.expect(!eff.host_shell);
-    try std.testing.expect(!eff.workspace_read);
     try std.testing.expect(!eff.artifacts_export);
     try std.testing.expect(!eff.hw_targets_read);
     try std.testing.expect(!eff.lease_preempt);
@@ -329,10 +313,7 @@ test "scope mapping and topicRequiredCap enforce least privilege" {
     const read_only = Cap.fromScopeList("ra8:emu.read ra8:emu.speculative");
     try std.testing.expect(read_only.contains(presets.mcp_analyst));
     try std.testing.expect(!read_only.emu_exec_control);
-    try std.testing.expect(!read_only.host_shell);
 
-    try std.testing.expect(!read_only.contains(topicRequiredCap(0x0184))); // shell.data_topic
-    try std.testing.expect(!read_only.contains(topicRequiredCap(0x0180))); // workspace.changed_topic
     try std.testing.expect(read_only.contains(topicRequiredCap(0x0100))); // stop
     try std.testing.expect(read_only.contains(topicRequiredCap(0x0101))); // uart
 }

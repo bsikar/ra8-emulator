@@ -10,7 +10,6 @@ pub fn clone(ctrl: *const served.Context) served.Context {
     out.pending = null;
     out.session_change_pending = false;
     out.artifact_transfer = .{};
-    out.workspace_watches = .{};
     out.chunks = .{};
     out.target_flash = .{};
     out.metrics_state = .{};
@@ -44,13 +43,11 @@ pub fn sync(obs: *served.Context, ctrl: *const served.Context) void {
         obs.trace_feed = null;
     }
     inline for (.{
-        "session",   "lifecycle",              "targets",             "artifacts",    "project",
-        "workspace", "project_base_workspace", "project_base_runner", "build_runner", "workspace_registry",
-        "custodian", "shell_manager",          "state",               "listing",      "board_profile",
-        "camera",    "mapping",                "peripherals",         "folding",      "profile_toggle",
-        "clock",     "modules",                "trace_on",            "thread_names", "host_clock",
-        "transport", "wall",                   "worker",              "nav",          "coverage",
-        "lab",
+        "session",     "lifecycle",    "targets",        "artifacts", "custodian",
+        "state",       "listing",      "board_profile",  "camera",    "mapping",
+        "peripherals", "folding",      "profile_toggle", "clock",     "modules",
+        "trace_on",    "thread_names", "host_clock",     "transport", "wall",
+        "worker",      "nav",          "coverage",       "lab",
     }) |field| {
         @field(obs, field) = @field(ctrl, field);
     }

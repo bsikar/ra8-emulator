@@ -51,13 +51,12 @@ test "target CLI requires stable identity generation disambiguation and known ac
     const flash_cmd = try targets.parse(&.{
         "flash", "win-bench", "jlink-a", "fpb-ra8e1", "9", "-", "--elf", "fw.elf", "--reset", "--uart",
     });
-    try std.testing.expectEqualStrings("fw.elf", flash_cmd.flash.source.elf);
+    try std.testing.expectEqualStrings("fw.elf", flash_cmd.flash.elf);
     try std.testing.expect(flash_cmd.flash.reset and flash_cmd.flash.uart);
 
-    const rec_cmd = try targets.parse(&.{
+    try std.testing.expectError(error.BadArguments, targets.parse(&.{
         "flash-receipt", "win-bench", "jlink-a", "fpb-ra8e1", "9", "-", "--receipt", ".ra8-builds/a/project.json",
-    });
-    try std.testing.expectEqualStrings(".ra8-builds/a/project.json", rec_cmd.flash.source.receipt);
+    }));
     try std.testing.expectError(error.BadArguments, targets.parse(&.{ "flash", "h", "p", "b", "9", "-" }));
 }
 

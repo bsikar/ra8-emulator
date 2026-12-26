@@ -12,7 +12,6 @@ pub const loop = @import("loop.zig");
 pub const main = @import("main.zig");
 pub const mux = @import("mux.zig");
 pub const observer_ctx = @import("observer_ctx.zig");
-pub const workbench = @import("workbench.zig");
 
 test {
     _ = agent;
@@ -24,5 +23,4 @@ test {
     _ = main;
     _ = mux;
     _ = observer_ctx;
-    _ = workbench;
 }

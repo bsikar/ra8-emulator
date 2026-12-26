@@ -11,8 +11,6 @@ const std = @import("std");
 const api = @import("ra8_session").api;
 const artifact_handlers = @import("../artifacts/handlers.zig");
 const artifact_wire = @import("../artifacts/wire.zig");
-const build = @import("../build.zig");
-const build_wire = @import("../build_wire.zig");
 const catalog = @import("../catalog.zig");
 const custodian = @import("../custodian.zig");
 const custodian_wire = @import("../custodian_wire.zig");
@@ -22,8 +20,6 @@ const label = @import("label.zig");
 const lcd_feed = @import("lcd_feed.zig");
 const lifecycle = @import("lifecycle.zig");
 const parts = @import("parts.zig");
-const project = @import("../project.zig");
-const project_wire = @import("../project_wire.zig");
 const proto = @import("rpc.zig");
 const ra8_chip = @import("ra8_chip");
 const ra8_session = @import("ra8_session");
@@ -54,16 +50,11 @@ const session_seek = @import("seek.zig");
 const session_set_var = @import("set_var.zig");
 const session_source_line = @import("source_line.zig");
 const session_stack = @import("stack.zig");
-const shell = @import("../shell.zig");
-const shell_wire = @import("../shell_wire.zig");
 const targets = @import("../targets.zig");
 const targets_wire = @import("../targets_wire.zig");
 const trace_feed = @import("trace_feed.zig");
 const transport_mod = @import("ra8_session").transport;
 const uart_feed = @import("uart_feed.zig");
-const workspace = @import("../workspace.zig");
-const workspace_watch = @import("../workspace_watch.zig");
-const workspace_wire = @import("../workspace_wire.zig");
 
 /// The framing library, for callers that only import the emulator.
 pub const rpc_lib = rpc;
@@ -149,8 +140,8 @@ const session_routes = .{
     .{ @backingInt(M.step_back), lifecycle.guard(.step_back, session_intervene.stepBack) },
 };
 
-const all_routes = session_routes ++ lifecycle.routes ++ workspace.routes ++ build.routes ++ project.routes ++
-    artifact_handlers.routes ++ targets.routes ++ shell.routes ++ custodian.routes ++ handlers.extension_routes;
+const all_routes = session_routes ++ lifecycle.routes ++
+    artifact_handlers.routes ++ targets.routes ++ custodian.routes ++ handlers.extension_routes;
 
 pub const catalog_specs = catalog.buildCatalog(all_routes);
 pub const routes = catalog.dispatchTable(catalog_specs);
@@ -176,13 +167,8 @@ pub const Host = struct {
         var caps = proto.capabilities;
         if (context.lifecycle != null) caps |= proto.lifecycle_cap;
         if (context.transport_async) caps |= proto.transport_cap;
-        if (context.workspace != null) caps |= workspace_wire.capability;
-        const can_build = if (context.workspace_sync) |sync| sync.can_build else false;
-        if (context.build_runner != null or can_build) caps |= build_wire.capability;
-        if (context.project != null) caps |= project_wire.capability;
         if (context.artifacts != null) caps |= artifact_wire.capability;
         if (context.targets != null) caps |= targets_wire.capability;
-        if (context.shell_manager != null) caps |= shell_wire.capability;
         if (context.custodian != null) caps |= custodian_wire.capability;
         if (context.read_only) caps |= proto.observer_cap;
 
@@ -231,10 +217,7 @@ pub const Host = struct {
 /// Send everything the connection owes between frames (`Host.poll` and GUI).
 fn pumpFeeds(context: *Context, server: anytype, tx: []u8) !void {
     if (!context.read_only) {
-        try build.pump(context, server, tx);
         try targets.pump(context, server, tx);
-        try workspace_watch.pump(context, server, tx);
-        try shell.pump(context, server, tx);
         try custodian.pump(context, server, tx);
     }
     if (context.session == null) return;

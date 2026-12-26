@@ -72,54 +72,12 @@ if [ "$is_windows" -eq 0 ] && [ "$(uname -s)" = "Linux" ]; then
     timeout 240 bash tools/gdb_batch.sh "${gdb_args[@]}"
 fi
 
-phase "workspace filesystem conformance"
-ws_args=(
-    -B tools/workspace_smoke/run.py
-    --emulator "$emulator"
-    --fixture zig-out/bin/debug_conformance.elf
-    --output "$out_dir/workspace"
-    --timeout 120
-)
-if [ "$is_windows" -eq 0 ]; then
-    ws_args+=(--require-native-links)
-fi
-"$python_bin" "${ws_args[@]}"
-
-phase "backend builds via public RPC"
-"$python_bin" -B tools/build_smoke/run.py \
-    --emulator "$emulator" \
-    --fixture zig-out/bin/debug_conformance.elf \
-    --zig "$zig_bin" \
-    --output "$out_dir/builds" \
-    --timeout "${RA8_IDE_TIMEOUT:-600}"
-
 phase "fresh source directory via public DAP"
 "$python_bin" -B tools/source_conformance/run.py \
     --emulator "$emulator" \
     --zig "$zig_bin" \
     --output "$out_dir/source-directory" \
     --timeout 360
-
-phase "toolchain policy and clean build/debug flow"
-archive_path="${RA8_ZIG_ARCHIVE:-$out_dir/zig-${host_name}-0.17.0.${archive_ext}}"
-mirror_url="https://github.com/bsikar/ra8-emulator/releases/download/toolchain-zig-0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
-upstream_url="https://ziglang.org/download/0.17.0/zig-${host_name}-0.17.0.${archive_ext}"
-fetch_verified_archive "$expected_sha" "$archive_path" "$mirror_url" "$upstream_url"
-"$python_bin" -B tools/toolchain_smoke/run.py \
-    --emulator "$emulator" \
-    --output "$out_dir/toolchain" \
-    --timeout 600 \
-    --archive "$archive_path"
-
-phase "project lifecycle unit and RPC/DAP conformance"
-zig_retry build ra8_host_unit_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=project
-zig_retry build ra8_host_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=project
-"$python_bin" -B tools/project_smoke/run.py \
-    --emulator "$emulator" \
-    --zig "$zig_bin" \
-    --fixture zig-out/bin/debug_conformance.elf \
-    --output "$out_dir/projects" \
-    --timeout 600
 
 phase "session artifacts unit and transfer conformance"
 zig_retry build ra8_host_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=interfaces.rpc.artifacts
@@ -138,16 +96,3 @@ zig_retry build ra8_host_tests ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=tar
     --output "$out_dir/targets" \
     --timeout 120
 
-phase "IDE project, debug, and target conformance"
-ide_args=(
-    -B tools/ide_conformance/run.py
-    --emulator "$emulator"
-    --zig "$zig_bin"
-    --fixture zig-out/bin/debug_conformance.elf
-    --output "$out_dir/ide"
-    --timeout 480
-)
-if [ "$(uname -s)" = "Linux" ]; then
-    ide_args+=(--gdb gdb-multiarch)
-fi
-"$python_bin" "${ide_args[@]}"
