@@ -18,35 +18,35 @@ fn store(x: u32) void {
     slot += 1;
 }
 
-noinline fn sumWords(p: [*]const u32, n: u32) u32 {
+noinline fn sumWords(p: []const u32) u32 {
     var s: u32 = 0;
-    for (p[0..n]) |x| s +%= x;
+    for (p) |x| s +%= x;
     return s;
 }
 
-noinline fn sumBytes(p: [*]const u8, n: u32) u32 {
+noinline fn sumBytes(p: []const u8) u32 {
     var s: u32 = 0;
-    for (p[0..n]) |x| s +%= x;
+    for (p) |x| s +%= x;
     return s;
 }
 
-noinline fn addWords(d: [*]u32, a: [*]const u32, b: [*]const u32, n: u32) void {
-    for (d[0..n], a[0..n], b[0..n]) |*o, x, y| o.* = x +% y *% 3;
+noinline fn addWords(d: []u32, a: []const u32, b: []const u32) void {
+    for (d, a, b) |*o, x, y| o.* = x +% y *% 3;
 }
 
-noinline fn scaleHalves(d: [*]u16, n: u32, k: u16) void {
-    for (d[0..n]) |*o| o.* = o.* *% k +% 7;
+noinline fn scaleHalves(d: []u16, k: u16) void {
+    for (d) |*o| o.* = o.* *% k +% 7;
 }
 
-noinline fn dotHalves(a: [*]const u16, b: [*]const u16, n: u32) u32 {
+noinline fn dotHalves(a: []const u16, b: []const u16) u32 {
     var s: u32 = 0;
-    for (a[0..n], b[0..n]) |x, y| s +%= @as(u32, x) * y;
+    for (a, b) |x, y| s +%= @as(u32, x) * y;
     return s;
 }
 
-noinline fn hashWords(p: [*]const u32, n: u32) u32 {
+noinline fn hashWords(p: []const u32) u32 {
     var h: u32 = 0x811C_9DC5;
-    for (p[0..n]) |x| h = (h ^ x) *% 0x0100_0193;
+    for (p) |x| h = (h ^ x) *% 0x0100_0193;
     return h;
 }
 
@@ -63,15 +63,15 @@ noinline fn fill(n: u32) void {
 export fn main() void {
     for (counts) |c| {
         knob.* = c;
-        const n = knob.*;
+        const n: usize = knob.*;
         fill(64);
-        store(sumWords(words, n));
-        store(sumBytes(bytes, n));
-        addWords(other, words, other, n);
-        store(sumWords(other, 64));
-        scaleHalves(halves, n, 0x0105);
-        store(dotHalves(halves, halves, 64));
-        store(hashWords(words, n));
+        store(sumWords(words[0..n]));
+        store(sumBytes(bytes[0..n]));
+        addWords(other[0..n], words[0..n], other[0..n]);
+        store(sumWords(other[0..]));
+        scaleHalves(halves[0..n], 0x0105);
+        store(dotHalves(halves[0..], halves[0..]));
+        store(hashWords(words[0..n]));
     }
     store(0x0F9C_0DE5);
 }

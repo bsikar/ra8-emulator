@@ -23,65 +23,65 @@ fn store(x: u32) void {
     slot += 1;
 }
 
-noinline fn dotQ15(a: [*]const i16, b: [*]const i16, n: u32) u32 {
+noinline fn dotQ15(a: []const i16, b: []const i16) u32 {
     var s: i64 = 0;
-    for (a[0..n], b[0..n]) |x, y| s += @as(i32, x) * y;
+    for (a, b) |x, y| s += @as(i32, x) * y;
     return @truncate(@as(u64, @bitCast(s >> 6)));
 }
 
-noinline fn dotQ31(a: [*]const i32, b: [*]const i32, n: u32) u32 {
+noinline fn dotQ31(a: []const i32, b: []const i32) u32 {
     var s: i64 = 0;
-    for (a[0..n], b[0..n]) |x, y| s +%= (@as(i64, x) * y) >> 14;
+    for (a, b) |x, y| s +%= (@as(i64, x) * y) >> 14;
     return @truncate(@as(u64, @bitCast(s >> 16)));
 }
 
-noinline fn addQ15(d: [*]i16, a: [*]const i16, b: [*]const i16, n: u32) void {
-    for (d[0..n], a[0..n], b[0..n]) |*o, x, y| o.* = x +| y;
+noinline fn addQ15(d: []i16, a: []const i16, b: []const i16) void {
+    for (d, a, b) |*o, x, y| o.* = x +| y;
 }
 
-noinline fn addQ7(d: [*]i8, a: [*]const i8, b: [*]const i8, n: u32) void {
-    for (d[0..n], a[0..n], b[0..n]) |*o, x, y| o.* = x +| y;
+noinline fn addQ7(d: []i8, a: []const i8, b: []const i8) void {
+    for (d, a, b) |*o, x, y| o.* = x +| y;
 }
 
-noinline fn scaleQ31(d: [*]i32, n: u32, k: i32) void {
-    for (d[0..n]) |*o| o.* = @truncate((@as(i64, o.*) * k) >> 31);
+noinline fn scaleQ31(d: []i32, k: i32) void {
+    for (d) |*o| o.* = @truncate((@as(i64, o.*) * k) >> 31);
 }
 
-noinline fn maxQ15(a: [*]const i16, n: u32) u32 {
+noinline fn maxQ15(a: []const i16) u32 {
     var m: i16 = -32768;
-    for (a[0..n]) |x| m = @max(m, x);
+    for (a) |x| m = @max(m, x);
     return @bitCast(@as(i32, m));
 }
 
-noinline fn firQ15(d: [*]i16, x: [*]const i16, h: [*]const i16, n: u32) void {
-    for (0..n) |i| {
+noinline fn firQ15(d: []i16, x: []const i16, h: *const [8]i16) void {
+    for (d, 0..) |*o, i| {
         var s: i32 = 0;
-        for (0..8) |k| s +%= @as(i32, x[i + k]) * h[k];
-        d[i] = @truncate(s >> 15);
+        for (h, 0..) |tap, k| s +%= @as(i32, x[i + k]) * tap;
+        o.* = @truncate(s >> 15);
     }
 }
 
-noinline fn dotF32(a: [*]const f32, b: [*]const f32, n: u32) u32 {
+noinline fn dotF32(a: []const f32, b: []const f32) u32 {
     var s: f32 = 0;
-    for (a[0..n], b[0..n]) |x, y| s = @mulAdd(f32, x, y, s);
+    for (a, b) |x, y| s = @mulAdd(f32, x, y, s);
     return @bitCast(s);
 }
 
-noinline fn sumBytes(p: [*]const i8, n: u32) u32 {
+noinline fn sumBytes(p: []const i8) u32 {
     var s: u32 = 0;
-    for (p[0..n]) |x| s +%= @bitCast(@as(i32, x));
+    for (p) |x| s +%= @bitCast(@as(i32, x));
     return s;
 }
 
-noinline fn sumHalves(p: [*]const i16, n: u32) u32 {
+noinline fn sumHalves(p: []const i16) u32 {
     var s: u32 = 0;
-    for (p[0..n]) |x| s +%= @bitCast(@as(i32, x));
+    for (p) |x| s +%= @bitCast(@as(i32, x));
     return s;
 }
 
-noinline fn sumWords(p: [*]const i32, n: u32) u32 {
+noinline fn sumWords(p: []const i32) u32 {
     var s: u32 = 0;
-    for (p[0..n]) |x| s +%= @bitCast(x);
+    for (p) |x| s +%= @bitCast(x);
     return s;
 }
 
@@ -102,20 +102,21 @@ fn fill() void {
 export fn main() void {
     for (counts) |c| {
         knob.* = c;
-        const n = knob.*;
+        const n: usize = knob.*;
+        const fir_n = @min(n, 56);
         fill();
-        store(dotQ15(qa, qb, n));
-        store(dotQ31(la, lb, n));
-        addQ15(qd, qa, qb, n);
-        store(sumHalves(qd, n));
-        addQ7(ba, ba, bb, n);
-        store(sumBytes(ba, n));
-        scaleQ31(la, n, 0x5A82_7999);
-        store(sumWords(la, n));
-        store(maxQ15(qb, n));
-        firQ15(qd, qa, qb, if (n > 56) 56 else n);
-        store(sumHalves(qd, if (n > 56) 56 else n));
-        store(dotF32(fa, fb, n));
+        store(dotQ15(qa[0..n], qb[0..n]));
+        store(dotQ31(la[0..n], lb[0..n]));
+        addQ15(qd[0..n], qa[0..n], qb[0..n]);
+        store(sumHalves(qd[0..n]));
+        addQ7(ba[0..n], ba[0..n], bb[0..n]);
+        store(sumBytes(ba[0..n]));
+        scaleQ31(la[0..n], 0x5A82_7999);
+        store(sumWords(la[0..n]));
+        store(maxQ15(qb[0..n]));
+        firQ15(qd[0..fir_n], qa[0 .. fir_n + 8], qb[0..8]);
+        store(sumHalves(qd[0..fir_n]));
+        store(dotF32(fa[0..n], fb[0..n]));
     }
     store(0x0F9C_0DE5);
 }
