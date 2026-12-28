@@ -9,13 +9,13 @@
 //! These are LATCHES, not a live OR of the status registers, and that is the
 //! whole point: the dispatcher acks what it read and expects the ack to stick.
 //! A computed bit would re-raise itself the instant the ack landed and the
-//! driver would dispatch the same packet forever. dev keeps the same shape,
-//! event bits in the shadow set explicitly (board_usb_dev.c).
+//! driver would dispatch the same packet forever, so event bits are latched
+//! explicitly in the shadow.
 //!
 //! NOT MODELLED, AND NOT GUESSED: the rest of INTSTS0. NRDY has no source here
 //! because nothing in this model raises NRDYSTS. CTSQ, DVSQ, VBSTS and VALID
-//! are the device role's fields, and dev composes them in a separate USBFS
-//! device model (board_usb_dev.c's priv_usb_intsts0) that has a host on the
+//! are the device role's fields, handled by the USBFS device model that has a
+//! host on the
 //! other side of the bus to drive them. This is the host controller, where a
 //! SETUP is something the firmware sends rather than receives, so VALID in
 //! particular is correctly clear rather than missing.

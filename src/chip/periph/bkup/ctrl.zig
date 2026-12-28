@@ -8,7 +8,7 @@
 //! a driver that programs VBTBPCR2 or VBTICTLR and reads it back to confirm
 //! the write took sees zero, decides the block is dead, and stops. Claiming a
 //! window is a promise to answer all of it, and this file is the rest of that
-//! promise. dev's board_periph_bkup.c has the same hole from the same cause.
+//! promise.
 //!
 //! Offsets are from ra8_bkup_regs.h on ra8-firmware zig/dev, relative to the
 //! VBTBER address (SYSC 0x4001_E000 + 0xC40) that the window starts at:

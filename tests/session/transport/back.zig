@@ -277,16 +277,20 @@ test "a backward step outside window falls back to checkpoint replay and reports
         .delta = .{},
         .digest = @splat(0),
     };
-    var dummy_w: ra8.session.history_window_engine.ReverseWindow = undefined;
-    dummy_w.trail.cursor = 0;
-    dummy_w.slots = .empty;
+    var port_ctx: u8 = 0;
+    const zero_slots: u64 = 0;
+    var dummy_rec = ra8.session.history_trail.Recording.init(gpa, .{ &zero_slots, &zero_slots }, session.store().?);
+    defer dummy_rec.deinit();
+    var dummy_w = ra8.session.history_window_engine.ReverseWindow.init(
+        gpa,
+        .{ .context = &port_ctx, .vtable = &NoopWindowPort.vtable },
+        &dummy_rec,
+        session.store().?,
+        0,
+    );
+    defer dummy_w.deinit();
     try dummy_w.slots.append(gpa, dummy_slot);
-    defer dummy_w.slots.deinit(gpa);
-    dummy_w.head = 0;
-    dummy_w.image = .empty;
-    dummy_w.hot = &.{};
-    dummy_w.hot_at = null;
-    dummy_w.planted_at = null;
+    dummy_w.slot_bytes = dummy_slot.bytes();
     dummy_w.line = session.grid.?.at.branch;
     session.attachWindow(&dummy_w);
 
@@ -306,3 +310,29 @@ test "a backward step outside window falls back to checkpoint replay and reports
     try std.testing.expectEqual(ticket, pumped.finished.?.ticket);
     try std.testing.expectEqualStrings("stepped", @tagName(pumped.finished.?.ended.stop));
 }
+
+const NoopWindowPort = struct {
+    fn position(_: *anyopaque) ra8.session.history_window_port.Position {
+        return .{};
+    }
+    fn line(_: *anyopaque) u32 {
+        return 0;
+    }
+    fn cpu(_: *anyopaque, _: ra8.session.history_window_port.Core) ?*ra8.session.history_window_port.Cpu {
+        return null;
+    }
+    fn step(_: *anyopaque, _: ra8.session.history_window_port.Core) anyerror!void {}
+    fn save(_: *anyopaque, _: *std.Io.Writer) anyerror!void {}
+    fn restore(_: *anyopaque, _: []const u8) anyerror!void {}
+    fn loadSide(_: *anyopaque, _: []const u8, _: bool) anyerror!void {}
+    const vtable: ra8.session.history_window_port.Port.VTable = .{
+        .position = position,
+        .line = line,
+        .cpu = cpu,
+        .step = step,
+        .saveFull = save,
+        .restoreFull = restore,
+        .saveSide = save,
+        .loadSide = loadSide,
+    };
+};

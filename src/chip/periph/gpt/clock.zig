@@ -19,7 +19,7 @@
 //! one to all three motor channels on purpose, so a channel a driver had
 //! deliberately slowed to PCLKD/1024 overflowed exactly as often as an
 //! undivided one and a period chosen against a divider was a thousand times
-//! out. dev's board_periph_timer.c has the same hole.
+//! out.
 //!
 //! There is no absolute time in this model, so a divider cannot be a real
 //! frequency. It is ORDERED instead, the way agt/clock.zig already treats

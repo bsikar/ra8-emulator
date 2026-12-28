@@ -14,14 +14,9 @@
 //!   ELCSARx  (+0x100/4/8, 32b) security attribution, stored, not enforced
 //!   ELCPARx  (+0x110/4/8, 32b) privilege attribution, stored, not enforced
 //!
-//! NOTHING WAS PORTED FROM dev, BECAUSE dev NEVER MODELLED THIS BLOCK. The C
-//! tree carries inc/ra8_elc_regs.h and ten blocks that talk about ELC events
-//! (adc, canfd, dmac, dtc, ipc, npu, rtc, sci, timer, ulpt), and no
-//! board_periph_elc.c. So every ELC register there falls through to the
-//! sparse register file, which remembers what was written: a firmware runs
-//! the three-step ELSEGR0 sequence, reads 0x41 back, and believes it fired a
-//! software event, while no event exists and nothing downstream ever runs.
-//! The register layout here is ra8_elc_regs.h and HUM Ch 19 p 817..836.
+//! Built from ra8_elc_regs.h and HUM Ch 19 p 817..836 so the three-step
+//! ELSEGR0 software-event sequence and peripheral event links actually fire
+//! downstream consumers instead of falling through to a passive register file.
 //!
 //! The map itself, and which lanes of a word each register occupies, is
 //! src/chip/periph/elc/regs.zig; this file is the behaviour behind it.

@@ -7,9 +7,8 @@
 //! single slot is what makes an overrun visible instead of silent, and what
 //! makes a pop of an empty FIFO something the model can refuse.
 //!
-//! Ported out of board_periph_canfd.c on dev, which keeps one slot: a second
-//! delivery overwrites the first, so an image that transmits twice before
-//! reading loses the older frame with nothing said about it.
+//! Keeps a bounded multi-slot queue rather than a single overwriting slot, so
+//! back-to-back deliveries are preserved and overflow is counted explicitly.
 
 const std = @import("std");
 

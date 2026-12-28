@@ -169,36 +169,32 @@ fn watchStop(self: *Transport, hit: reverse_watch.Hit) !api.Ended {
     };
 }
 
-fn checkWatches(session: *api.Session, address: ?u32, len: u32, out_range: ?*reverse_watch.Range) ?watch_table.Slot {
-    if (address) |addr| return session.matchingWatch(addr, len);
-    var min_first: ?u32 = null;
-    var max_last: u32 = 0;
+const Bounds = struct { first: u32, last: u32 };
+
+fn expandWriteWatchBounds(entries: anytype, current: ?Bounds) ?Bounds {
+    var bounds = current;
+    for (entries) |slot| {
+        if (!slot.enabled or !slot.watch.kind.covers(.write)) continue;
+        bounds = if (bounds) |b| .{
+            .first = @min(b.first, slot.watch.first),
+            .last = @max(b.last, slot.watch.last),
+        } else .{ .first = slot.watch.first, .last = slot.watch.last };
+    }
+    return bounds;
+}
+
+pub fn armedWriteRange(session: *api.Session) ?reverse_watch.Range {
+    var bounds: ?Bounds = null;
     const cores = [_]api.Core{ .cpu0, .cpu1 };
     const count: usize = if (session.hasCore(.cpu1)) 2 else 1;
     for (cores[0..count]) |c| {
         const m = session.machine(c) catch continue;
-        expandWriteWatchBounds(m.watches.entries(), &min_first, &max_last);
+        bounds = expandWriteWatchBounds(m.watches.entries(), bounds);
     }
-    if (out_range) |r| {
-        if (min_first) |first| r.* = .{ .address = first, .size = (max_last - first) +| 1 };
-    }
-    return null;
-}
-
-fn expandWriteWatchBounds(entries: anytype, min_first: *?u32, max_last: *u32) void {
-    for (entries) |slot| {
-        if (!slot.enabled or !slot.watch.kind.covers(.write)) continue;
-        if (min_first.* == null or slot.watch.first < min_first.*.?) min_first.* = slot.watch.first;
-        if (slot.watch.last > max_last.*) max_last.* = slot.watch.last;
-    }
-}
-
-pub fn armedWriteRange(session: *api.Session) ?reverse_watch.Range {
-    var r: reverse_watch.Range = .{ .address = 0, .size = 0 };
-    _ = checkWatches(session, null, 0, &r);
-    return if (r.size > 0) r else null;
+    const b = bounds orelse return null;
+    return .{ .address = b.first, .size = (b.last - b.first) +| 1 };
 }
 
 pub fn matchingWatch(session: *api.Session, address: u32, len: u32) ?watch_table.Slot {
-    return checkWatches(session, address, len, null);
+    return session.matchingWatch(address, len);
 }

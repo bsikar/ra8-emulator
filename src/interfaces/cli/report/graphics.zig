@@ -129,12 +129,9 @@ pub fn display(board: *Board, out: Writer) !void {
     );
 }
 
-/// The panel's own timing, which nothing in the C tree reads: dev snoops
-/// eleven GLCDC offsets and none of them are in the TCON block, so the
-/// active area the driver wrote out of the board's panel table, the sync
-/// widths and the pin routing all went into a shadow word. A layer bigger
-/// than the active area is clipped by the glass on silicon, so it is said
-/// here rather than scanned out whole and called the panel.
+/// Report the panel's programmed TCON timing (active area, sync widths, and
+/// pin routing). A layer larger than the active area is clipped by the glass
+/// on silicon, so reporting timing alongside layer geometry flags mismatches.
 fn panelTiming(unit: anytype, out: Writer) !void {
     const found = unit.timing.timing() orelse {
         if (unit.timing.quiet()) return;

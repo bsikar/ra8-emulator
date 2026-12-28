@@ -11,14 +11,28 @@ const elf = ra8.board.image.elf;
 const gpa = std.testing.allocator;
 
 fn xipElf(out: *std.ArrayList(u8), fill: u8) !void {
-    var head = std.mem.zeroes(elf.Header);
-    head.magic = "\x7fELF".*;
-    head.class = 1;
-    head.data = 1;
-    head.e_machine = elf.em_arm;
-    head.e_phoff = @sizeOf(elf.Header);
-    head.e_phentsize = @sizeOf(elf.ProgramHeader);
-    head.e_phnum = 1;
+    const head: elf.Header = .{
+        .magic = "\x7fELF".*,
+        .class = 1,
+        .data = 1,
+        .version = 0,
+        .osabi = 0,
+        .abiversion = 0,
+        .pad = @splat(0),
+        .e_type = 0,
+        .e_machine = elf.em_arm,
+        .e_version = 0,
+        .e_entry = 0,
+        .e_phoff = @sizeOf(elf.Header),
+        .e_shoff = 0,
+        .e_flags = 0,
+        .e_ehsize = 0,
+        .e_phentsize = @sizeOf(elf.ProgramHeader),
+        .e_phnum = 1,
+        .e_shentsize = 0,
+        .e_shnum = 0,
+        .e_shstrndx = 0,
+    };
     const body = @sizeOf(elf.Header) + @sizeOf(elf.ProgramHeader);
     const load = elf.ProgramHeader{
         .p_type = elf.pt_load,

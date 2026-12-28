@@ -3,8 +3,8 @@
 //! Split out of drw.zig because it is a different thing: drw.zig is a
 //! register window and a rasterizer walking a bounding box, this is the
 //! arithmetic that decides the pixel it stores. Every rule here was measured
-//! on an EK-RA8D2 for the C tree's issues #247 and #170 and ported from
-//! board_periph_drw.c on dev; none of it is the datasheet ideal.
+//! directly on an EK-RA8D2 (issues #247 and #170) rather than assuming the
+//! datasheet ideal.
 //!
 //! Two of those measurements are traps a driver falls into silently:
 //!

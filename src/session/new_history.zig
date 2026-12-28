@@ -122,9 +122,10 @@ test "new_history differs checks root elf identities and router image_identity" 
     var session: Session = .{ .live = .{ .core = undefined, .machine = &machine, .budget = 0 } };
     try std.testing.expect(!differs(&session, .cpu0, "prog-a"));
 
-    var root: history_root.Root = undefined;
-    root.elf0.identity = history_root.identity("prog-a");
-    root.elf1 = null;
+    const root: history_root.Root = .{
+        .snapshot_version = 1,
+        .elf0 = .{ .identity = history_root.identity("prog-a"), .bytes = &.{} },
+    };
     session.root = &root;
     try std.testing.expect(!differs(&session, .cpu0, "prog-a"));
     try std.testing.expect(differs(&session, .cpu0, "prog-b"));

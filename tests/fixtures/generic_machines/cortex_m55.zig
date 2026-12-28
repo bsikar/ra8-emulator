@@ -122,7 +122,12 @@ fn probeAbsentPacbti() u32 {
     return count_ptr.*;
 }
 
-fn computeM55Features(fp64_hi_out: *u32) u32 {
+const FeatureResult = struct {
+    lob_mve: u32,
+    fp64_hi: u32,
+};
+
+fn computeM55Features() FeatureResult {
     scb_cpacr.* = scb_cpacr.* | (0xF << 20);
     asm volatile ("dsb\nisb" ::: .{ .memory = true });
 
@@ -152,8 +157,7 @@ fn computeM55Features(fp64_hi_out: *u32) u32 {
     const c_ptr: *volatile f64 = &c;
     const prod: f64 = a_ptr.* * b_ptr.* + c_ptr.*;
     const bits: u64 = @bitCast(prod);
-    fp64_hi_out.* = @truncate(bits >> 32);
-    return acc;
+    return .{ .lob_mve = acc, .fp64_hi = @truncate(bits >> 32) };
 }
 
 fn runSysTick() void {
@@ -229,8 +233,9 @@ export fn Reset_Handler() callconv(.c) noreturn {
     const dwt_mpu = (numcomp << 16) | dregion;
     const isar5 = id_isar5.*;
     const pac_undef = probeAbsentPacbti();
-    var fp64_hi: u32 = 0;
-    const lob_mve = computeM55Features(&fp64_hi);
+    const features = computeM55Features();
+    const lob_mve = features.lob_mve;
+    const fp64_hi = features.fp64_hi;
     runSysTick();
 
     const ticks = @as(*const volatile u32, &tick_count).*;

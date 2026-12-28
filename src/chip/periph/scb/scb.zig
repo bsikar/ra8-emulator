@@ -6,8 +6,8 @@
 //! PPB is plain RAM here, so that store landed in a word nothing read and the
 //! firmware span out the rest of its budget in the wait loop.
 //!
-//! This block is the watcher dev keeps in emu_exc_scs.c, moved to the seam the
-//! rest of this tree uses for the PPB: the clocks and the interrupt controller
+//! This block watches AIRCR at the same PPB seam used by the clocks and
+//! interrupt controller: they
 //! already read and write SCB words at the chunk boundary, so AIRCR is polled
 //! there too rather than hooked per access. The cost is that a write is noticed
 //! at the end of the chunk it happened in, and two writes inside one chunk are

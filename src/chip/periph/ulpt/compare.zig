@@ -4,8 +4,7 @@
 //! Until now ULPTCMA and ULPTCMB were storage. The unit took the write, gave
 //! the value back on a read, counted the access, and the end-of-run report
 //! said so in capitals: a compare was stored and never compared, so no flag
-//! ever rose and an image waiting on one waited out its whole budget. dev's
-//! board_periph_ulpt.c has the same hole from the same direction.
+//! ever rose and an image waiting on one waited out its whole budget.
 //!
 //! ULPTCR shares AGTCR's layout (HUM Ch 25.2.1 p 1190, mirroring Ch 24.2.6
 //! p 1175), which is what the ULPT file header has said since it was ported,
@@ -23,13 +22,12 @@
 //! a match sets its flag and is counted, and the event path still only sees
 //! the underflow.
 //!
-//! A NOTE ON THE UNDERFLOW BIT, because the two trees disagree and this file
-//! does not settle it. ra8-firmware's ra8_ulpt_regs.h numbers ULPTCR as TUNF
-//! bit 4, TEDGA bit 5, TEDGB bit 6. dev's board_periph_ulpt.c, this model and
-//! the ulpt image all use bit 5 for the underflow. The firmware driver never
-//! reads any of the three, so nothing on that side depends on it. TUNDF is
-//! left where the two emulator trees and the image already agree, and the
-//! compare flags sit above it in AGTCR's order rather than moving it on a
+//! A NOTE ON THE UNDERFLOW BIT: ra8-firmware's ra8_ulpt_regs.h numbers
+//! ULPTCR as TUNF bit 4, TEDGA bit 5, TEDGB bit 6, whereas this model and the
+//! ulpt test image use bit 5 for the underflow (matching AGTCR). The firmware
+//! driver never reads any of the three, so TUNDF stays at bit 5 where this
+//! model and the test image agree, and the compare flags sit above it in
+//! AGTCR's order rather than moving it on a
 //! header this tree cannot check against the manual.
 
 const std = @import("std");

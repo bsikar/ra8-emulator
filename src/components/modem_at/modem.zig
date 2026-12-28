@@ -6,8 +6,7 @@
 //! machine on that channel, not a bus block: it hangs off the SCI device seam
 //! the same way the SD card and the e-paper panel hang off the SPI one, so
 //! the firmware's genuine polled `ra8_sci_getc_polling` path drains the reply
-//! out of RDR exactly as it would on the bench. Ported from
-//! board_periph_modem.c on dev, with two things that model does not do.
+//! out of RDR exactly as it would on the bench.
 //!
 //! AN OVER-LONG LINE IS NOT A COMMAND. dev buffers 63 bytes and silently
 //! throws the rest away, then answers whatever prefix it kept as though that
@@ -31,7 +30,7 @@ const sci = @import("ra8_chip").periph.sci;
 pub const script = @import("script.zig");
 pub const snapshot = @import("snapshot.zig");
 
-/// RXD7/TXD7: SCI7 is the MikroBUS UART, dev's k_modem_channel.
+/// RXD7/TXD7: SCI7 is the MikroBUS UART.
 pub const line_channel: usize = 7;
 
 /// Model sizing. The longest scripted command is nine bytes, so the line

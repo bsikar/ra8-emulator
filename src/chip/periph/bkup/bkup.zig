@@ -3,8 +3,7 @@
 //! The RA8D2 keeps 128 battery-backed bytes (VBTBKR0..127) in the R_SYSTEM
 //! block at 0x4001_ED00, reachable through the VBATT window that starts at
 //! VBTBER (0x4001_EC40). On silicon they keep their contents across a reset,
-//! which is the contract a survival demo checks. Ported from
-//! board_periph_bkup.c on dev.
+//! which is the contract a survival demo checks.
 //!
 //!   VBTBER   (+0x000, 8b)  access enable, VBAE at bit 3, reset value 0x08
 //!   VBTBKR0  (+0x0C0, 8b)  first of 128 byte-wide backup slots

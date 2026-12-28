@@ -76,8 +76,8 @@ pub const State = struct {
     /// a cut or a spent interval, CPU1 runs only after an uncut one, and
     /// `next` must still have a round to count to.
     pub fn valid(self: State) bool {
-        if (self.at.r == 0xffffffffffffffff) return false;
-        for (self.base, self.lengths) |base, length| if (base > 0xffffffffffffffff - @as(u64, length)) return false;
+        if (self.at.r == std.math.maxInt(u64)) return false;
+        for (self.base, self.lengths) |base, length| if (base > std.math.maxInt(u64) - @as(u64, length)) return false;
         if (self.stretch.carry > self.stretch.full or self.lengths[0] > self.stretch.carry) return false;
         if (!self.cutValid()) return false;
         const spent = self.stretch.full != 0 and self.stretch.left() == 0;
@@ -113,7 +113,7 @@ test "grid strict scheduler rejects impossible offsets and wraps and closes once
     saved.stretch = .{ .full = 1, .carry = 2 };
     try std.testing.expect(!saved.valid());
     saved.stretch = .{ .full = 2, .carry = 2 };
-    saved.base[0] = 0xffffffffffffffff;
+    saved.base[0] = std.math.maxInt(u64);
     saved.lengths[0] = 1;
     try std.testing.expect(!saved.valid());
 }

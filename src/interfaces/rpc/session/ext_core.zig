@@ -22,7 +22,7 @@ fn appErr(comptime T: type, code_u16: u16) rpc.Outcome(T) {
     return .{ .err = @fromBackingInt(@intCast(code_u16)) };
 }
 
-fn readWordOrZero(sess: *session_lib.api.Session, c: session_lib.api.Core, addr: u32) u32 {
+pub fn readWordOrZero(sess: *session_lib.api.Session, c: session_lib.api.Core, addr: u32) u32 {
     var buf: [4]u8 = undefined;
     sess.read(c, addr, &buf) catch return 0;
     return std.mem.readInt(u32, &buf, .little);

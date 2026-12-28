@@ -7,8 +7,7 @@
 //! decide whether a candidate is a live block or ten bytes that happened to
 //! spell the ID; the scanning and draining live in rtt.zig.
 //!
-//! Ported from board_periph_rtt.c on dev, with one check dev does not make:
-//! the ring has to be in RAM. See `check`.
+//! Enforces that the RTT ring lies strictly in RAM; see `check`.
 const std = @import("std");
 
 const memmap = @import("../../core/memmap.zig");

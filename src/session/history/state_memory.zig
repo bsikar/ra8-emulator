@@ -376,14 +376,7 @@ test "extra unmutated read-only ITCM window in rebuilt ELF hashes and compares c
     defer images.deinit();
     try singleSegImage(&images.original, 0x1000, 0x1000, 8, 8, 5, 0x11);
     // Rebuilt ELF grew into a second dynamic ITCM page at 0x2000.
-    var head = std.mem.zeroes(test_elf.Header);
-    head.magic = "\x7fELF".*;
-    head.class = 1;
-    head.data = 1;
-    head.e_machine = test_elf.em_arm;
-    head.e_phoff = @sizeOf(test_elf.Header);
-    head.e_phentsize = @sizeOf(test_elf.ProgramHeader);
-    head.e_phnum = 2;
+    const head = testElfHeader(2);
     const body = @sizeOf(test_elf.Header) + 2 * @sizeOf(test_elf.ProgramHeader);
     const loads = [_]test_elf.ProgramHeader{
         .{
@@ -530,17 +523,35 @@ fn emptyRegionSection(out: *std.ArrayList(u8), base: u32) !void {
     }
 }
 
+fn testElfHeader(phnum: u16) test_elf.Header {
+    return .{
+        .magic = "\x7fELF".*,
+        .class = 1,
+        .data = 1,
+        .version = 0,
+        .osabi = 0,
+        .abiversion = 0,
+        .pad = @splat(0),
+        .e_type = 0,
+        .e_machine = test_elf.em_arm,
+        .e_version = 0,
+        .e_entry = 0,
+        .e_phoff = @sizeOf(test_elf.Header),
+        .e_shoff = 0,
+        .e_flags = 0,
+        .e_ehsize = 0,
+        .e_phentsize = @sizeOf(test_elf.ProgramHeader),
+        .e_phnum = phnum,
+        .e_shentsize = 0,
+        .e_shnum = 0,
+        .e_shstrndx = 0,
+    };
+}
+
 /// An ELF with a read-only code segment at `rom_base` and an initialised
 /// data segment that runs in RAM and is loaded at `flash_copy`.
 fn test_image(out: *std.ArrayList(u8), code: u8, data: u8) !void {
-    var head = std.mem.zeroes(test_elf.Header);
-    head.magic = "\x7fELF".*;
-    head.class = 1;
-    head.data = 1;
-    head.e_machine = test_elf.em_arm;
-    head.e_phoff = @sizeOf(test_elf.Header);
-    head.e_phentsize = @sizeOf(test_elf.ProgramHeader);
-    head.e_phnum = 2;
+    const head = testElfHeader(2);
     const body = @sizeOf(test_elf.Header) + 2 * @sizeOf(test_elf.ProgramHeader);
     const loads = [_]test_elf.ProgramHeader{
         .{
@@ -580,14 +591,7 @@ fn singleSegImage(
     flags: u32,
     fill: u8,
 ) !void {
-    var head = std.mem.zeroes(test_elf.Header);
-    head.magic = "\x7fELF".*;
-    head.class = 1;
-    head.data = 1;
-    head.e_machine = test_elf.em_arm;
-    head.e_phoff = @sizeOf(test_elf.Header);
-    head.e_phentsize = @sizeOf(test_elf.ProgramHeader);
-    head.e_phnum = 1;
+    const head = testElfHeader(1);
     const body = @sizeOf(test_elf.Header) + @sizeOf(test_elf.ProgramHeader);
     const load = test_elf.ProgramHeader{
         .p_type = test_elf.pt_load,

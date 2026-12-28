@@ -10,8 +10,7 @@
 //! that was actually complete. Deciding what to do with the payload is the
 //! controller's job and lives in mram.zig.
 //!
-//! Ported from board_periph_mram.c on dev, with two things that model does
-//! not do.
+//! Key model invariants enforced here:
 //!
 //! THE COUNT BYTE IS A COUNT. dev compares it against the literal 0x08 and
 //! treats anything else as a stream to abandon, so the count is a magic

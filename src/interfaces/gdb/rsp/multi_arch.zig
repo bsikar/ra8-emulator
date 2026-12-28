@@ -11,11 +11,13 @@
 //! `s`/`c` to either the Arm `Dispatch` or the RV32IMC CPU + Bus.
 const std = @import("std");
 
+const packet = @import("packet.zig");
 const riscv = @import("ra8_chip").core.riscv;
 const rsp_dispatch = @import("dispatch.zig");
 const test_ram = @import("test_ram.zig");
 
-pub const Error = error{NoSpace};
+pub const Error = packet.Error;
+const copy = packet.copy;
 
 pub const Arch = enum { armv8_1m, armv8m, rv32imc };
 
@@ -372,12 +374,6 @@ fn parseLeWordHex(hex: *const [8]u8) ?u32 {
         bytes[i] = std.fmt.parseInt(u8, hex[i * 2 ..][0..2], 16) catch return null;
     }
     return std.mem.readInt(u32, &bytes, .little);
-}
-
-fn copy(out: []u8, text: []const u8) Error![]const u8 {
-    if (text.len > out.len) return error.NoSpace;
-    @memcpy(out[0..text.len], text);
-    return out[0..text.len];
 }
 
 fn printBuf(out: []u8, comptime fmt: []const u8, args: anytype) Error![]const u8 {

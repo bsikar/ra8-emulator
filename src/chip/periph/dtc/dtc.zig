@@ -14,10 +14,9 @@
 //!   DTCST  (+0x0C, 8b)  DTCST b0, the module start bit
 //!   DTCSTS (+0x0E, 16b) ACT b15 and the vector number of the last transfer
 //!
-//! Ported from board_periph_dtc.c on dev, with three of its behaviours
-//! corrected rather than carried over, each named in the decisions below: dev
-//! moves the whole descriptor on one activation, ignores DTCST entirely, and
-//! never writes the descriptor back.
+//! Key model invariants enforced below: each activation transfers one unit
+//! (unless chained), DTCST gates activation, and updated descriptors are
+//! written back to memory.
 //!
 //! ELC software-event triggers (`ELSEGRn`) dispatch immediately on the
 //! triggering store so the DTC sees the live `IELSRn.DTCE` state and completes

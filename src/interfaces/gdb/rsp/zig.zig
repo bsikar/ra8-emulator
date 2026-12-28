@@ -15,6 +15,7 @@ const std = @import("std");
 const cpu_bus = @import("ra8_chip").core.cpu.bus;
 const CpuType = @import("ra8_chip").core.cpu.cpu.Cpu;
 const debug_session = @import("ra8_session").session;
+const packet = @import("packet.zig");
 const ra8_host = @import("ra8_host");
 const ra8_session = @import("ra8_session");
 const rsp_dispatch = @import("dispatch.zig");
@@ -297,11 +298,7 @@ fn print(out: []u8, comptime format: []const u8, args: anytype) Error![]const u8
     return std.fmt.bufPrint(out, format, args) catch Error.NoSpace;
 }
 
-fn copy(out: []u8, text: []const u8) Error![]const u8 {
-    if (text.len > out.len) return Error.NoSpace;
-    @memcpy(out[0..text.len], text);
-    return out[0..text.len];
-}
+const copy = packet.copy;
 /// The transport path: queue the run as a command and block on `finish`,
 /// polling the socket between slices (design section 3's gdb adapter). A
 /// poll hit settles as a halt request, so the reply is the same T02 the

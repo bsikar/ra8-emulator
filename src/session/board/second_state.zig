@@ -100,8 +100,6 @@ pub fn readSecond(pair: *const Pair, bytes: []const u8) !PairState {
 
 pub fn normalized(model: @FieldType(NvicSource, "model")) @FieldType(NvicSource, "model") {
     var out = model;
-    for (out.active[out.depth..]) |*entry| {
-        entry.* = std.mem.zeroes(@TypeOf(entry.*));
-    }
+    @memset(out.active[out.depth..], .{});
     return out;
 }

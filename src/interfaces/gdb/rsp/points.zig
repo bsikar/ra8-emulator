@@ -7,10 +7,12 @@
 //! in the watch table. The requests are `Ztype,address,length`.
 const std = @import("std");
 
+const packet = @import("packet.zig");
 const ra8_session = @import("ra8_session");
-
 const stop_machine = @import("ra8_session").stop_machine;
 const watch_table = @import("ra8_session").watch.table;
+
+const copy = packet.copy;
 
 pub const Error = error{NoSpace};
 
@@ -115,12 +117,6 @@ fn kindOf(kind: u8) watch_table.Kind {
         '3' => .read,
         else => .access,
     };
-}
-
-fn copy(out: []u8, text: []const u8) Error![]const u8 {
-    if (text.len > out.len) return Error.NoSpace;
-    @memcpy(out[0..text.len], text);
-    return out[0..text.len];
 }
 
 // Z0 and Z1 both set a break, a second set is already true, and z0 clears it.

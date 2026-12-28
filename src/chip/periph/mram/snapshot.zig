@@ -75,6 +75,15 @@ pub fn read(cursor: *fields.Cursor, live: *const Mram) fields.Error!Staged {
     return .{ .unit = unit, .cells = try Cells.read(cursor, inWindow) };
 }
 
+/// Validate and advance `cursor` past an MRAM snapshot without a live `Mram`.
+pub fn validate(cursor: *fields.Cursor) fields.Error!void {
+    var no_alloc = std.heap.FixedBufferAllocator.init(&.{});
+    var unit = Mram.init(no_alloc.allocator());
+    try fields.readOver(cursor, &unit, wiring);
+    _ = try Cells.read(cursor, inWindow);
+    if (unit.stream.len > unit.stream.payload.len) return error.BadValue;
+}
+
 fn inWindow(address: u32) bool {
     return otp.window.holdsCanonicalByte(address);
 }

@@ -13,8 +13,7 @@
 //! the MCU behind the line line.zig declares. This file owns the window, the command engine and the
 //! FIFO.
 //!
-//! Ported from board_periph_sdhi.c on dev, with five things that model does
-//! not do.
+//! Key model invariants enforced here:
 //!
 //! A BLOCK COMMAND NEEDS A SELECTED CARD. dev answers R1 "ready" to CMD17
 //! from reset and hands over block data, so an image that skips the

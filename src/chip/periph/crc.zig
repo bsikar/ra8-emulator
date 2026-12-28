@@ -6,7 +6,7 @@
 //! tree printed `hw=00000000 ... match=N`, because a read of CRCDOR returned a
 //! constant instead of the fold of everything written to CRCDIR. A checksum
 //! that disagrees with its own software reference is worse than no checksum, so
-//! this models the unit exactly, ported from board_periph_crc.c on dev.
+//! this models the unit exactly.
 //!
 //!   CRCCR0 (+0x00, 8b)  GPS[2:0] polynomial select, LMS bit order, DORCLR
 //!   CRCCR1 (+0x01, 8b)  snoop control, shadowed only

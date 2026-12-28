@@ -4,10 +4,7 @@
 //! GTCCRA and GTCCRB were storage here. A store landed in the channel's
 //! shadow, a read gave the value back, and nothing ever looked at it, so
 //! GTST.TCFA could not rise and an image waiting on a compare match waited
-//! out its whole budget. dev's board_periph_timer.c has the same hole from a
-//! different direction: it names k_gtst_tcfa in its status enumeration and
-//! then raises only TCFPO, and it answers zero to every offset outside the
-//! seven it interprets, so on that tree GTCCRA does not even read back.
+//! out its whole budget.
 //!
 //! The six compare/capture registers sit at +0x4C through +0x60, one word
 //! each, from ra8-firmware's ra8_gpt_regs.h on zig/dev (`GTCCR[6]`, between

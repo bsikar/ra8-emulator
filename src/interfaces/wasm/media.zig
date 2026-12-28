@@ -141,7 +141,7 @@ pub const Media = struct {
         const board = self.board orelse return;
         const shape = ssie.tap.shape(board.audio.channels[0].ssicr) orelse return;
         self.audio.header.channels = shape.channels;
-        self.audio.push(ssieWordToS16(shape, word));
+        self.audio.push(shape.toI16(word));
     }
 };
 
@@ -167,19 +167,6 @@ pub fn grayToRgba(gray: []const u8, rgba: []u8) void {
     }
 }
 
-/// Normalize one SSIE transmit word (`8..32` significant bits) into signed 16-bit PCM.
-pub fn ssieWordToS16(shape: ssie.tap.Shape, word: u32) i16 {
-    const raw = shape.value(word);
-    const bits: u6 = shape.data_bits;
-    const shifted: u16 = if (bits < 16)
-        @truncate(raw << @intCast(16 - bits))
-    else if (bits > 16)
-        @truncate(raw >> @intCast(bits - 16))
-    else
-        @truncate(raw);
-    return @bitCast(shifted);
-}
-
 fn clampU16(val: u32) u16 {
     return @intCast(@min(val, std.math.maxInt(u16)));
 }
@@ -193,21 +180,6 @@ test "argbToRgba and grayToRgba produce Canvas2D ImageData RGBA8888 byte order" 
     const gray = [_]u8{ 0x40, 0xF0 };
     grayToRgba(&gray, &rgba);
     try std.testing.expectEqualSlices(u8, &.{ 0x40, 0x40, 0x40, 0xFF, 0xF0, 0xF0, 0xF0, 0xFF }, &rgba);
-}
-
-test "ssieWordToS16 normalizes 8, 16, 24, and 32-bit SSIE samples" {
-    const s16_rj: ssie.tap.Shape = .{ .data_bits = 16, .channels = 2, .right_justified = true };
-    try std.testing.expectEqual(@as(i16, 0x1234), ssieWordToS16(s16_rj, 0x0000_1234));
-    try std.testing.expectEqual(@as(i16, -2), ssieWordToS16(s16_rj, 0x0000_FFFE));
-
-    const s8_rj: ssie.tap.Shape = .{ .data_bits = 8, .channels = 2, .right_justified = true };
-    try std.testing.expectEqual(@as(i16, 0x7F00), ssieWordToS16(s8_rj, 0x0000_007F));
-
-    const s24_lj: ssie.tap.Shape = .{ .data_bits = 24, .channels = 2, .right_justified = false };
-    try std.testing.expectEqual(@as(i16, 0x5678), ssieWordToS16(s24_lj, 0x5678_9A00));
-
-    const s32: ssie.tap.Shape = .{ .data_bits = 32, .channels = 2, .right_justified = false };
-    try std.testing.expectEqual(@as(i16, -1), ssieWordToS16(s32, 0xFFFF_0000));
 }
 
 test "Media attaches SSIE0 listener and streams samples into the PCM ring" {

@@ -12,9 +12,7 @@
 //! AGTMR1 was a shadow byte here. Firmware wrote it, read it back, and the
 //! counter stepped at one rate whatever it said, so a channel a driver had
 //! deliberately slowed down underflowed exactly as often as an undivided one
-//! and a cascaded AGT1 counted on its own instead of on AGT0. dev's
-//! board_periph_timer.c has the same hole and answers zero to the offset
-//! besides, so AGTMR1 does not even read back on that tree.
+//! and a cascaded AGT1 counted on its own instead of on AGT0.
 //!
 //! There is no absolute time in this model, so a divider cannot be a real
 //! frequency. It is ORDERED instead, the way ulpt.zig already treats

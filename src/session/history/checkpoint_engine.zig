@@ -200,7 +200,7 @@ pub const CheckpointEngine = struct {
         };
         var out_idx: usize = 0;
         for (spaces) |span| {
-            try self.collectSpanPages(&walk, span, page_refs, &out_idx);
+            out_idx += try self.collectSpanPages(&walk, span, page_refs[out_idx..]);
         }
         if (!ordered and !std.sort.isSorted(manifest_mod.PageRef, page_refs, {}, pageLessThan)) {
             std.mem.sort(manifest_mod.PageRef, page_refs, {}, pageLessThan);
@@ -211,26 +211,27 @@ pub const CheckpointEngine = struct {
         self: *CheckpointEngine,
         walk: *PageWalk,
         span: SpaceSpan,
-        page_refs: []manifest_mod.PageRef,
-        out_idx: *usize,
-    ) !void {
+        out: []manifest_mod.PageRef,
+    ) !usize {
         const count = (span.bytes.len + page_size - 1) / page_size;
         const s_idx = SpaceMap.indexOf(span.space);
+        var written: usize = 0;
         var p_idx: usize = 0;
         while (p_idx < count) {
             if (canReuseCleanWord64(walk, span.space, s_idx, p_idx, count)) {
-                @memcpy(page_refs[out_idx.*..][0..64], walk.prev_pages[walk.prev_cursor..][0..64]);
+                @memcpy(out[written..][0..64], walk.prev_pages[walk.prev_cursor..][0..64]);
                 walk.prev_cursor += 64;
-                out_idx.* += 64;
+                written += 64;
                 walk.stats.pages_reused += 64;
                 p_idx += 64;
                 continue;
             }
             const obj_id = try self.resolvePage(walk, span, p_idx);
-            page_refs[out_idx.*] = .{ .space = span.space, .page_index = @intCast(p_idx), .object = obj_id };
-            out_idx.* += 1;
+            out[written] = .{ .space = span.space, .page_index = @intCast(p_idx), .object = obj_id };
+            written += 1;
             p_idx += 1;
         }
+        return written;
     }
     fn canReuseCleanWord64(w: *const PageWalk, sp: manifest_mod.SpaceId, s_idx: ?usize, p: usize, n: usize) bool {
         if (w.prev_manifest == null or (p & 63) != 0 or p + 64 > n or s_idx == null) return false;

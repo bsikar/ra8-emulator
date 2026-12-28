@@ -155,7 +155,7 @@ fn build(list: *std.Io.Writer) !void {
 }
 
 fn test_stopped(pc: u32) test_unwind.Registers {
-    var registers = std.mem.zeroes(test_unwind.Registers);
+    var registers: test_unwind.Registers = @splat(0);
     registers[4] = 0x99;
     registers[13] = 0x100;
     registers[14] = 0x1021;

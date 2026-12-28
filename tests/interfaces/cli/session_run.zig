@@ -49,15 +49,28 @@ fn writeCameraEchoElf(dir: std.Io.Dir, name: []const u8) ![:0]u8 {
 
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(gpa);
-    var head = std.mem.zeroes(elf.Header);
-    head.magic = "\x7fELF".*;
-    head.class = 1;
-    head.data = 1;
-    head.e_entry = 0x2200_0009;
-    head.e_machine = elf.em_arm;
-    head.e_phoff = @sizeOf(elf.Header);
-    head.e_phentsize = @sizeOf(elf.ProgramHeader);
-    head.e_phnum = 1;
+    const head: elf.Header = .{
+        .magic = "\x7fELF".*,
+        .class = 1,
+        .data = 1,
+        .version = 0,
+        .osabi = 0,
+        .abiversion = 0,
+        .pad = @splat(0),
+        .e_type = 0,
+        .e_machine = elf.em_arm,
+        .e_version = 0,
+        .e_entry = 0x2200_0009,
+        .e_phoff = @sizeOf(elf.Header),
+        .e_shoff = 0,
+        .e_flags = 0,
+        .e_ehsize = 0,
+        .e_phentsize = @sizeOf(elf.ProgramHeader),
+        .e_phnum = 1,
+        .e_shentsize = 0,
+        .e_shnum = 0,
+        .e_shstrndx = 0,
+    };
     const load = elf.ProgramHeader{
         .p_type = elf.pt_load,
         .p_offset = @sizeOf(elf.Header) + @sizeOf(elf.ProgramHeader),

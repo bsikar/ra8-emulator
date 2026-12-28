@@ -50,10 +50,10 @@ pub const PendingStamps = struct {
 
     fn pickSlot(self: *const PendingStamps) usize {
         var oldest_index: usize = 0;
-        var oldest_cycle: u64 = std.math.maxInt(u64);
+        var oldest_cycle: ?u64 = null;
         for (&self.slots, 0..) |*slot, idx| {
             if (!slot.active) return idx;
-            if (slot.cycle < oldest_cycle) {
+            if (oldest_cycle == null or slot.cycle < oldest_cycle.?) {
                 oldest_cycle = slot.cycle;
                 oldest_index = idx;
             }

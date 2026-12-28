@@ -36,8 +36,7 @@ test "the source answers the gray panel at the checkpoint without counting a fra
     defer board.deinit();
     try store_board.attach(&board, .{ .store = &store });
     showPanel(&board, 0xFF11_2233);
-    var files: Files = undefined;
-    files.board = &board;
+    var files: Files = .{ .store = &store, .cpu = undefined, .board = &board, .edge = undefined };
 
     const frames = board.display.system.frames;
     const at: ra8.session.history_checkpoint_picture.Position = .{ .r = 9, .phase = .cpu1, .o = 3, .gap = .polled };
@@ -62,7 +61,6 @@ test "a display that shows nothing has no picture" {
     var board = Board.init(gpa);
     defer board.deinit();
     try store_board.attach(&board, .{ .store = &store });
-    var files: Files = undefined;
-    files.board = &board;
+    var files: Files = .{ .store = &store, .cpu = undefined, .board = &board, .edge = undefined };
     try std.testing.expectEqual(@as(?ra8.session.history_checkpoint_picture.Decoded, null), try picture.source(&files).lastScan(gpa, .{}));
 }

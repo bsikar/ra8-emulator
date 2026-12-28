@@ -81,7 +81,7 @@ fn runOn(first: u16, second: u16, regs: *long_shift.Regs) !bool {
 }
 
 test "lsll by an immediate shifts the pair" {
-    var regs = std.mem.zeroes(long_shift.Regs);
+    var regs: long_shift.Regs = @splat(0);
     regs[2] = 0xC000_0001;
     regs[3] = 0x0000_0001;
     try std.testing.expect(!try runOn(0xEA52, 0x038F, &regs)); // lsll r2, r3, #2
@@ -90,7 +90,7 @@ test "lsll by an immediate shifts the pair" {
 }
 
 test "asrl by a register reads the signed amount and leaves Rm alone" {
-    var regs = std.mem.zeroes(long_shift.Regs);
+    var regs: long_shift.Regs = @splat(0);
     regs[2] = 0;
     regs[3] = 0x8000_0000;
     regs[12] = 4;
@@ -101,14 +101,14 @@ test "asrl by a register reads the signed amount and leaves Rm alone" {
 }
 
 test "a single-register saturating shift reports the clamp" {
-    var regs = std.mem.zeroes(long_shift.Regs);
+    var regs: long_shift.Regs = @splat(0);
     regs[2] = 0x0800_0000;
     try std.testing.expect(try runOn(0xEA52, 0x1F4F, &regs)); // uqshl r2, #5
     try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), regs[2]);
 }
 
 test "a pair saturating shift reports the clamp" {
-    var regs = std.mem.zeroes(long_shift.Regs);
+    var regs: long_shift.Regs = @splat(0);
     regs[3] = 0x0800_0000;
     try std.testing.expect(try runOn(0xEA53, 0x134F, &regs)); // uqshll r2, r3, #5
     try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), regs[2]);

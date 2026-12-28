@@ -19,6 +19,12 @@ const Stub = struct {
     fn free(_: *anyopaque) anyerror!u64 {
         return 1_000;
     }
+    fn obsBytes(_: *anyopaque, _: ra8.chip.core.cpu.memory.observer.Write) void {}
+    fn obsBarrier(_: *anyopaque, _: ra8.chip.core.cpu.memory.observer.Barrier) void {}
+    const obs_vtable: ra8.chip.core.cpu.memory.observer.Observer.VTable = .{
+        .bytes = obsBytes,
+        .barrier = obsBarrier,
+    };
 };
 
 test "arming binds the controller to the session's boundary" {
@@ -26,10 +32,8 @@ test "arming binds the controller to the session's boundary" {
     var context: u8 = 0;
     var session: ra8.session.zig.session.ZigSession = .{ .core = undefined, .machine = undefined, .budget = 1 };
     session.boundary = .{ .context = &context, .tickFn = Stub.tick };
-    var store: ra8.chip.core.cpu.memory.store.Store = undefined;
-    store.observer = null;
-    var files: ra8.session.board.state.Files = undefined;
-    files.store = &store;
+    var store: ra8.chip.core.cpu.memory.store.Store = .{};
+    var files: ra8.session.board.state.Files = .{ .store = &store, .cpu = undefined, .board = undefined, .edge = undefined };
     var saved: scheduler.State = .{};
 
     const armed = try checkpoints_mod.arm(
@@ -64,11 +68,9 @@ test "arming refusal restores previous store observer" {
     session.boundary = .{ .context = &context, .tickFn = Stub.tick };
     session.other = .{ .core = undefined, .machine = undefined };
 
-    var dummy_observer: ra8.chip.core.cpu.memory.observer.Observer = undefined;
-    var store: ra8.chip.core.cpu.memory.store.Store = undefined;
-    store.observer = &dummy_observer;
-    var files: ra8.session.board.state.Files = undefined;
-    files.store = &store;
+    var dummy_observer: ra8.chip.core.cpu.memory.observer.Observer = .{ .ctx = &context, .vtable = &Stub.obs_vtable };
+    var store: ra8.chip.core.cpu.memory.store.Store = .{ .observer = &dummy_observer };
+    var files: ra8.session.board.state.Files = .{ .store = &store, .cpu = undefined, .board = undefined, .edge = undefined };
     var saved: scheduler.State = .{};
 
     const res = checkpoints_mod.arm(
@@ -91,10 +93,8 @@ test "disarm frees pending touched record" {
     var context: u8 = 0;
     var session: ra8.session.zig.session.ZigSession = .{ .core = undefined, .machine = undefined, .budget = 1 };
     session.boundary = .{ .context = &context, .tickFn = Stub.tick };
-    var store: ra8.chip.core.cpu.memory.store.Store = undefined;
-    store.observer = null;
-    var files: ra8.session.board.state.Files = undefined;
-    files.store = &store;
+    var store: ra8.chip.core.cpu.memory.store.Store = .{};
+    var files: ra8.session.board.state.Files = .{ .store = &store, .cpu = undefined, .board = undefined, .edge = undefined };
     var saved: scheduler.State = .{};
 
     const armed = try checkpoints_mod.arm(

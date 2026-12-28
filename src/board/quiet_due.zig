@@ -51,9 +51,14 @@ pub fn vsyncDue(board: *const Board) u64 {
 /// Cycles until the earliest thing any running GPT channel does next: a
 /// saw's wrap, a triangle's peak or trough, or a compare match. Zero when
 /// every channel is stopped.
+fn earlier(a: ?u64, b: ?u64) ?u64 {
+    const vb = b orelse return a;
+    return if (a) |va| @min(va, vb) else vb;
+}
+
 pub fn gptDue(board: *const Board) u64 {
     const now = board.time.base.now();
-    var soonest: u64 = std.math.maxInt(u64);
+    var soonest: ?u64 = null;
     for (board.pwm.channels) |channel| {
         const times = [_]?u64{
             gpt_sched.dueAt(channel, now),
@@ -61,12 +66,12 @@ pub fn gptDue(board: *const Board) u64 {
             gpt_sched.compareDueAt(channel, .a, now),
             gpt_sched.compareDueAt(channel, .b, now),
         };
-        for (times) |at| if (at) |ns| {
-            soonest = @min(soonest, ns);
-        };
+        for (times) |at| {
+            soonest = earlier(soonest, at);
+        }
     }
-    if (soonest == std.math.maxInt(u64)) return 0;
-    return @max(board.time.base.cyclesUntil(soonest), 1);
+    const next = soonest orelse return 0;
+    return @max(board.time.base.cyclesUntil(next), 1);
 }
 
 fn testInitBoard(board: *Board) void {

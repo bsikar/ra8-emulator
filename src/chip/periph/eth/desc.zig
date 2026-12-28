@@ -5,8 +5,6 @@
 //! table the gateway is pointed at is a table of the same eight bytes. That
 //! vocabulary is all this file is; the walking of the chains and the moving
 //! of frames live in dma.zig.
-//!
-//! Ported from the descriptor helpers in board_periph_eth.c on dev.
 const std = @import("std");
 
 /// A basic descriptor and a LINKFIX entry are both eight bytes.

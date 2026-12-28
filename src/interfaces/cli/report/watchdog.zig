@@ -9,8 +9,8 @@ const Board = @import("ra8_board").board.Board;
 const clocks = @import("ra8_chip").periph.clocks;
 const Writer = @import("../report.zig").Writer;
 
-/// The refused refresh is the loud case: on silicon an early reload is a
-/// refresh error that resets the part, and the C tree accepts it silently.
+/// Report watchdog activity, highlighting refused early refreshes that cause
+/// a refresh error and reset on silicon.
 pub fn section(board: *Board, out: Writer, timebase: clocks.Clocks) !void {
     const unit = &board.watchdog;
     if (unit.quiet()) return;

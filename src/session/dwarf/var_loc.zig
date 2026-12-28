@@ -221,7 +221,7 @@ test "var_loc.classify handles single writable ops and rejects complex or read-o
 }
 
 test "var_loc.frameBaseAddress evaluates register and breg bases" {
-    var regs = std.mem.zeroes(unwind.Registers);
+    var regs: unwind.Registers = @splat(0);
     regs[13] = 0x2200_2000;
     try std.testing.expectEqual(
         @as(u32, 0x2200_2000),

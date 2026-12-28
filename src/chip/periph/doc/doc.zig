@@ -2,13 +2,13 @@
 //!
 //! The RA8D2 DOC lives at 0x4031_1000 (HUM Ch 57.2, ra8_doc_regs.h) and is one
 //! accumulator with a comparator bolted to it. Until now it fell through to the
-//! sparse register file, and a sparse cell cannot accumulate: `doc_demo` in the
-//! C tree chains an eight-entry add through the unit and compares the hardware
+//! sparse register file, and a sparse cell cannot accumulate: `doc_demo`
+//! chains an eight-entry add through the unit and compares the hardware
 //! sum against a portable software sum, so DODSR0 reading back a stand-in
 //! latched LED2 every run. The `RA8_OFF_TARGET` shortcut in ra8_doc.c that
 //! computes the result in software is compiled out of the cross-target image
 //! the emulator actually runs, so the genuine "write DODIR, read DODSR0" path
-//! has to work. Ported from board_periph_doc.c on dev.
+//! has to work.
 //!
 //!   DOCR   (+0x00, 8b)  OMS[1:0] mode, DOBW width, DCSEL[2:0] compare relation
 //!   DOSR   (+0x04, 8b)  DOPCF, the latched carry / borrow / comparison flag
@@ -148,10 +148,9 @@ pub const Doc = struct {
         switch (self.mode()) {
             .add => {
                 // Widened on purpose: a 32-bit add that carries out of bit 31
-                // wraps in a u32, and the C tree's `sum & ~mask` test can
-                // therefore never fire in 32-bit mode. Silicon latches DOPCF
-                // whenever the sum leaves the selected width, so the sum is
-                // computed a width up and the carry read off the top.
+                // wraps in a u32, so a 32-bit `sum & ~mask` check cannot fire
+                // in 32-bit mode. Silicon latches DOPCF whenever the sum leaves
+                // the selected width, so compute in u64 and check overflow.
                 const sum = @as(u64, current) + @as(u64, in);
                 if (sum & ~@as(u64, mask) != 0) self.flag = true;
                 self.dodsr0 = @truncate(sum & mask);

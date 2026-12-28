@@ -8,8 +8,7 @@
 //! here is its own control state read back, and what a headless run can
 //! observe is the code stream itself.
 //!
-//! Ported from board_periph_dac.c on dev, with four things that model does
-//! not do.
+//! Key model invariants enforced here:
 //!
 //! A NARROW WRITE ONLY TOUCHES THE BYTES IT NAMES. dev ignores the access
 //! size and drops the whole 32-bit value into the word, so a byte store to

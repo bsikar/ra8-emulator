@@ -1,11 +1,8 @@
 //! Formatting a blank card: solve the volume geometry for the card's own
 //! size, then lay the metadata region out on it.
 //!
-//! dev builds a FAT volume in a fresh sparse host file behind `--sd-new`
-//! (board_periph_sd_format.c). The card in this tree is the RAM-backed image
-//! next door, so the same work lands in blocks instead of a file descriptor,
-//! and the geometry solvers keep dev's shape. Five things that model does not
-//! do:
+//! Formats the RAM-backed SD card image directly into blocks using standard
+//! FAT16/FAT32 geometry solvers. Five strict invariants enforced here:
 //!
 //! THE CLUSTER COUNT DECIDES THE TYPE. dev formats whatever it is asked for.
 //! Its FAT16 solver doubles the cluster size until the count fits, and when

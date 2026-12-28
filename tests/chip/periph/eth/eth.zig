@@ -172,8 +172,7 @@ test "the cluster's config registers still read back off the bus" {
     const guard = unlockedGuard();
     var domain = poweredEswm(&guard);
     try cluster.attach(&bus, .{ .store = &store }, &domain);
-    // An ETHA queue register nothing models: the bus remembers it, which is
-    // all the C tree's flat shadow did for this address.
+    // An unmodelled ETHA queue register falls through to the flat shadow.
     bus.write(regs.cluster.etha0 + 0x0018, 4, 0xABCD);
     try std.testing.expectEqual(@as(u32, 0xABCD), bus.read(regs.cluster.etha0 + 0x0018, 4));
 }

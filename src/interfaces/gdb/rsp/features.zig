@@ -11,8 +11,10 @@
 const std = @import("std");
 
 const Core = @import("ra8_chip").core.machine.Core;
+const packet = @import("packet.zig");
 
-pub const Error = error{NoSpace};
+pub const Error = packet.Error;
+const copy = packet.copy;
 
 const core_feature =
     \\<feature name="org.gnu.gdb.arm.m-profile">
@@ -87,12 +89,6 @@ fn parse(args: []const u8) ?Window {
     const offset = std.fmt.parseInt(usize, numbers[0..comma], 16) catch return null;
     const length = std.fmt.parseInt(usize, numbers[comma + 1 ..], 16) catch return null;
     return .{ .offset = offset, .length = length };
-}
-
-fn copy(out: []u8, text: []const u8) Error![]const u8 {
-    if (out.len < text.len) return error.NoSpace;
-    @memcpy(out[0..text.len], text);
-    return out[0..text.len];
 }
 
 test "qXfer readFor resists usize length overflow and clamps replies to output buffer" {

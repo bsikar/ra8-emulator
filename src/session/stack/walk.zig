@@ -166,7 +166,7 @@ fn table(into: []u8) ![]const u8 {
 }
 
 fn stopped(pc: u32, lr: u32, fp: u32, sp: u32) unwind.Registers {
-    var registers = std.mem.zeroes(unwind.Registers);
+    var registers: unwind.Registers = @splat(0);
     registers[unwind.limits.pc] = pc;
     registers[stack_walk.limits.lr] = lr;
     registers[stack_walk.limits.fp] = fp;

@@ -21,6 +21,10 @@ pub const max_elf_bytes: usize = harness_mod.limits.max_elf_bytes;
 pub const max_profile_bytes: usize = 64 * 1024;
 pub const default_tick_budget: u32 = 50_000;
 
+pub const DispatchError = error{ BadLength, Protocol, NoSpace };
+pub const TickError = error{ NoSession, Runtime };
+pub const TickOutcome = enum { stopped, budget_exhausted };
+
 pub const ChunkUpload = struct {
     active: bool = false,
     core: proto.Core = .cpu0,
@@ -207,47 +211,47 @@ pub const Runtime = struct {
 
     /// Decode one binary `ra8_rpc` frame from `rpc_req[0..req_len]`, write the
     /// reply frame (plus any newly queued event frames) into `rpc_res`, and
-    /// return the total byte length written (or negative `abi.status`).
-    pub fn dispatchFrame(self: *Runtime, req_len: u32) i32 {
-        if (req_len == 0 or req_len > self.rpc_req.len) return abi.status.err_bad_len;
+    /// return the total byte length written.
+    pub fn dispatchFrame(self: *Runtime, req_len: u32) DispatchError!usize {
+        if (req_len == 0 or req_len > self.rpc_req.len) return error.BadLength;
         const frame = rpc.frame.split(self.rpc_req[0..req_len], proto.max_body) catch
-            return abi.status.err_protocol;
+            return error.Protocol;
         var writer: events.FrameWriter = .{ .buf = self.rpc_res };
         switch (frame.kind) {
-            rpc.Kind.hello => self.handleHello(frame.payload, &writer) catch return abi.status.err_no_space,
-            rpc.Kind.request => self.handleRequest(frame.payload, &writer) catch return abi.status.err_no_space,
-            rpc.Kind.fault => return abi.status.err_protocol,
-            else => return abi.status.err_protocol,
+            rpc.Kind.hello => self.handleHello(frame.payload, &writer) catch return error.NoSpace,
+            rpc.Kind.request => self.handleRequest(frame.payload, &writer) catch return error.NoSpace,
+            rpc.Kind.fault => return error.Protocol,
+            else => return error.Protocol,
         }
         if (self.session()) |sess| {
             self.feeds.pump(sess, &self.media, self.allocator, &writer, self.encode_buf);
         }
-        return @intCast(writer.written().len);
+        return writer.written().len;
     }
 
     /// Drain pending session events into `rpc_res` as contiguous `Kind.event` frames.
-    pub fn pollEvents(self: *Runtime) i32 {
+    pub fn pollEvents(self: *Runtime) usize {
         var writer: events.FrameWriter = .{ .buf = self.rpc_res };
         if (self.session()) |sess| {
             self.feeds.pump(sess, &self.media, self.allocator, &writer, self.encode_buf);
         }
-        return @intCast(writer.written().len);
+        return writer.written().len;
     }
 
     /// Advance CPU0 by `budget` instructions (or `default_tick_budget` when 0),
     /// refresh the shared RGBA8888 framebuffer, and queue any stop event.
-    pub fn tick(self: *Runtime, budget: u32) i32 {
-        const h = &(self.harness orelse return abi.status.err_no_session);
+    pub fn tick(self: *Runtime, budget: u32) TickError!TickOutcome {
+        const h = &(self.harness orelse return error.NoSession);
         const sess = h.session();
         const steps: u64 = if (budget == 0) default_tick_budget else budget;
-        sess.setRunBudget(.cpu0, steps) catch return abi.status.err_runtime;
-        const ended = sess.run(.cpu0, .cont) catch return abi.status.err_runtime;
+        sess.setRunBudget(.cpu0, steps) catch return error.Runtime;
+        const ended = sess.run(.cpu0, .cont) catch return error.Runtime;
         _ = self.media.refreshFramebuffer(h) catch 0;
         switch (ended) {
-            .count => return abi.status.tick_budget,
+            .count => return .budget_exhausted,
             else => {
                 self.feeds.pending_stop = events.stoppedOf(sess, .cpu0, ended);
-                return abi.status.ok;
+                return .stopped;
             },
         }
     }
@@ -291,9 +295,9 @@ test "Runtime performs Hello handshake and session_status over binary RPC" {
     defer rt.deinit();
 
     const hello_frame = try rpc.frame.encode(rpc.Hello, rpc.Kind.hello, .{ .caps = proto.capabilities }, rt.rpc_req);
-    const n1 = rt.dispatchFrame(@intCast(hello_frame.len));
+    const n1 = try rt.dispatchFrame(@intCast(hello_frame.len));
     try std.testing.expect(n1 > 0);
-    const f1 = try rpc.frame.split(rt.rpc_res[0..@intCast(n1)], proto.max_body);
+    const f1 = try rpc.frame.split(rt.rpc_res[0..n1], proto.max_body);
     try std.testing.expectEqual(rpc.Kind.hello, f1.kind);
     const server_hello = try rpc.codec.decode(rpc.Hello, f1.payload);
     try server_hello.check();
@@ -301,9 +305,9 @@ test "Runtime performs Hello handshake and session_status over binary RPC" {
 
     const req: proto.Env.Request = .{ .id = 42, .method = @backingInt(proto.Method.session_status), .args = &.{} };
     const req_frame = try rpc.frame.encode(proto.Env.Request, rpc.Kind.request, req, rt.rpc_req);
-    const n2 = rt.dispatchFrame(@intCast(req_frame.len));
+    const n2 = try rt.dispatchFrame(@intCast(req_frame.len));
     try std.testing.expect(n2 > 0);
-    const f2 = try rpc.frame.split(rt.rpc_res[0..@intCast(n2)], proto.max_body);
+    const f2 = try rpc.frame.split(rt.rpc_res[0..n2], proto.max_body);
     try std.testing.expectEqual(rpc.Kind.response, f2.kind);
     const resp = try rpc.codec.decode(proto.Env.Response, f2.payload);
     try std.testing.expectEqual(@as(u32, 42), resp.id);

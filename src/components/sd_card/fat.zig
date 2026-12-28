@@ -7,11 +7,9 @@
 //! geometry a card is given, and which volumes are refused outright, is
 //! sd_format.zig's business.
 //!
-//! Ported from board_periph_sd_format.c on dev, whose field table this keeps.
-//! dev's own literals live in a private header this port does not carry, so
-//! every value here is the one the FAT specification gives, and the two that
-//! are nobody's but this model's (the serial-number seed and the OEM string)
-//! say so where they are declared.
+//! Every value here follows the FAT specification, and the two model-local
+//! defaults (the serial-number seed and the OEM string) are documented where
+//! they are declared.
 const std = @import("std");
 
 const image = @import("image.zig");

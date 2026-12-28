@@ -11,8 +11,7 @@
 //! and mean. It is not a claim the silicon captured anything: the board's
 //! J1/TFT VIO_HD conflict (issue #119) is outside what any model can see.
 //!
-//! Ported from board_periph_ceu.c on dev, with four things that model does
-//! not do.
+//! Key model invariants enforced here:
 //!
 //! CETCR IS WHAT THE ENGINE RAISED, NOT A REGISTER FIRMWARE FILLS IN. dev
 //! drops any store straight into the register, so an image writes CETCR = 1

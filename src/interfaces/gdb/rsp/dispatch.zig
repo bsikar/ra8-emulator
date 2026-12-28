@@ -17,6 +17,7 @@ const Cortex = @import("ra8_chip").core.cpu.cortex.Cortex;
 const features = @import("features.zig");
 const memmap = @import("ra8_chip").core.memmap;
 pub const multi_arch = @import("multi_arch.zig");
+const packet = @import("packet.zig");
 const ra8_session = @import("ra8_session");
 const stop_machine = @import("ra8_session").stop_machine;
 const test_ram = @import("test_ram.zig");
@@ -284,11 +285,7 @@ fn hexByte(out: []u8, at: *usize, byte: u8) Error!void {
     at.* += 2;
 }
 
-fn copy(out: []u8, text: []const u8) Error![]const u8 {
-    if (out.len < text.len) return error.NoSpace;
-    @memcpy(out[0..text.len], text);
-    return out[0..text.len];
-}
+const copy = packet.copy;
 
 const test_base: u32 = memmap.sram_base;
 

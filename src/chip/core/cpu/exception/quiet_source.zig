@@ -62,7 +62,7 @@ pub const Key = struct {
     basepri: u32,
     faultmask: u32,
     depth: usize,
-    running: u16,
+    running: ?u16,
 
     fn same(self: Key, other: Key) bool {
         return self.primask == other.primask and self.basepri == other.basepri and
@@ -83,7 +83,7 @@ pub const QuietSource = struct {
     hushed: bool = false,
     /// The hush found nothing pending at all, so it holds whatever the key.
     clear: bool = false,
-    key: Key = .{ .primask = 0, .basepri = 0, .faultmask = 0, .depth = 0, .running = 0 },
+    key: Key = .{ .primask = 0, .basepri = 0, .faultmask = 0, .depth = 0, .running = null },
     /// ICER or ICPR may hold a write the NVIC source has not folded yet:
     /// set by a store to either, a latch, or `stirAll`, and cleared by the
     /// source once it folds (NvicSource.clear_due).
@@ -364,7 +364,7 @@ test "each run of the core starts by stirring" {
     try std.testing.expect(!quiet.settled);
 }
 
-const unmasked: Key = .{ .primask = 0, .basepri = 0, .faultmask = 0, .depth = 0, .running = 0xFFFF };
+const unmasked: Key = .{ .primask = 0, .basepri = 0, .faultmask = 0, .depth = 0, .running = null };
 
 test "hush only takes once answered, and a stir lifts it (RA8EMU-429)" {
     var ram: fixture.Ram = .{};

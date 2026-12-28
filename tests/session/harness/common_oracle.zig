@@ -153,7 +153,7 @@ pub fn core(cpu: *const Cpu) Digest {
 fn hashNvicModel(h: *Hasher, src: *const NvicSource) void {
     var model = src.model;
     const depth = @min(model.depth, model.active.len);
-    for (model.active[depth..]) |*entry| entry.* = std.mem.zeroes(@TypeOf(entry.*));
+    @memset(model.active[depth..], .{});
     h.auto(model);
     h.auto(src.last_non_secure);
 }
@@ -165,7 +165,7 @@ pub fn secondUnits(pair: *const Pair) Digest {
     h.autoExcept(pair.second, .{ "state", "guard.unit" });
     var state = pair.second.state;
     const depth = @min(state.interrupts.depth, state.interrupts.active.len);
-    for (state.interrupts.active[depth..]) |*entry| entry.* = std.mem.zeroes(@TypeOf(entry.*));
+    @memset(state.interrupts.active[depth..], .{});
     h.autoExcept(state, .{ "wiring", "dividers", "timebase", "fault" });
     h.auto(if (state.dividers) |div| @as(?u16, div.*) else @as(?u16, null));
     h.boolean(state.fault != null);

@@ -2,15 +2,10 @@
 //! to be delivered to it. A board part (RA8EMU-1042): the DMA reaches it
 //! through the wire line in src/chip/periph/eth/line.zig.
 //!
-//! dev's peer is a state machine that answers ARP, pings back, and runs a TCP
-//! echo (board_net.c, 849 lines). None of that is here yet. What the
-//! descriptor engine needs from the far end is somewhere to put a frame and
-//! somewhere to take one from, so that is what this is, and the protocol peer
-//! is the next slice on top of it.
-//!
-//! The one thing this does that dev's sink does not: it is bounded and it
-//! pushes back. dev's TX sink swallows every frame, so a descriptor is
-//! completed whatever happened to it.
+//! Provides the bounded frame queues the descriptor engine needs on the wire
+//! boundary; higher-level protocol peers (ARP/ICMP/TCP) layer on top of it.
+//! Unlike an unbounded sink, this queue is bounded and applies backpressure
+//! when full rather than silently swallowing frames.
 const std = @import("std");
 
 const desc = @import("ra8_chip").periph.eth.desc;

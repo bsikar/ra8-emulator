@@ -11,8 +11,7 @@ const lvd = @import("ra8_chip").periph.lvd;
 const Writer = *std.Io.Writer;
 
 /// One line per voltage monitor the firmware programmed. A monitor whose
-/// threshold sits over the rail is reported as below, which is the reading
-/// the C tree cannot give: there every PVDmSR read says the rail is fine.
+/// threshold sits above the rail is reported as below-threshold.
 pub fn sections(board: *Board, out: Writer) !void {
     if (board.monitors.quiet()) return;
     for (&board.monitors.channels, lvd.names) |*channel, label| {

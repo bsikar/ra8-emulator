@@ -6,11 +6,9 @@
 //! it set the engine walks a second pair of linear forms over the same box,
 //! U and V, and reads a texel out of memory at TEXORIGIN.
 //!
-//! dev models none of it: board_periph_drw.c accepts the texture registers
-//! and discards them (its line 641), then declines every render with a
-//! source enabled, so a textured blit came back to a blank framebuffer and
-//! the app passed. Every UI image, font glyph and icon on this part is a
-//! textured blit, so that was most of the picture.
+//! Every UI image, font glyph, and icon on this part is a textured blit, so
+//! the texture registers and texel sampling path are modelled directly rather
+//! than discarding texture state.
 //!
 //! Two coordinate generators, not one, because the hardware has two:
 //!

@@ -16,9 +16,8 @@
 //! polarity shows a picture on the bench and nothing on the glass, which is
 //! the kind of thing worth having in the report.
 //!
-//! dev's board_periph_glcdc.c snoops eleven offsets and none of them are in
-//! this block, so every one of these writes went into a shadow word nobody
-//! read.
+//! Modelling the TCON block explicitly captures active area, sync widths,
+//! and polarity so layer bounds and timing diagnostics are real.
 
 const std = @import("std");
 

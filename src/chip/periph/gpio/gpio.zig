@@ -17,7 +17,7 @@
 //! latch and a direction mask, which is small enough to model exactly, so this
 //! models it exactly.
 //!
-//! PIDR here is the C tree's rule, ported from board_periph_gpio.c on dev: an
+//! PIDR follows the hardware rule: an
 //! output pin reads back the latch it drives, an input pin reads whatever is
 //! externally driven onto it, and anything else reads zero. The three EK-RA8D2
 //! user LEDs live here too, as observability (level and edge count, reported
@@ -74,9 +74,8 @@ const Port = struct {
     }
 };
 
-/// A board LED: where it sits, and what colour it emits when driven high. The
-/// colours are carried from the C tree so the board view can light them the
-/// same way when the display slice lands.
+/// A board LED: where it sits, and what colour it emits when driven high for
+/// the board view and end-of-run diagnostics.
 const Led = struct {
     port: u8,
     pin: u4,
@@ -153,7 +152,7 @@ pub const Gpio = struct {
     }
 
     /// Drive a pin from outside the firmware: a button press, or a peripheral
-    /// that answers on a GPIO line (the e-paper HRDY in the C tree).
+    /// that answers on a GPIO line (such as e-paper HRDY).
     pub fn observe(self: *Gpio, context: *anyopaque, changedFn: *const fn (*anyopaque, *Gpio, u8) void) void {
         self.observer = .{ .context = context, .changedFn = changedFn };
     }

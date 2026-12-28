@@ -79,6 +79,31 @@ fn putBytes(buf: []u8, offset: u32, ptr: anytype) void {
     @memcpy(buf[offset..][0..bytes.len], bytes);
 }
 
+fn testModuleHeader(ph_off: u32, sh_off: u32, sh_sz: u16) elf.Header {
+    return .{
+        .magic = .{ 0x7f, 'E', 'L', 'F' },
+        .class = 1,
+        .data = 1,
+        .version = 1,
+        .osabi = 0,
+        .abiversion = 0,
+        .pad = @splat(0),
+        .e_type = 2,
+        .e_machine = elf.em_arm,
+        .e_version = 1,
+        .e_entry = 0x30001,
+        .e_phoff = ph_off,
+        .e_shoff = sh_off,
+        .e_flags = 0,
+        .e_ehsize = @sizeOf(elf.Header),
+        .e_phentsize = @sizeOf(elf.ProgramHeader),
+        .e_phnum = 1,
+        .e_shentsize = sh_sz,
+        .e_shnum = 3,
+        .e_shstrndx = 0,
+    };
+}
+
 fn buildTestModuleElf(buf: []u8, code_flags: u32, code_memsz: u32) !elf.Image {
     @memset(buf, 0);
     const strtab = "\x00mod_entry\x00mod_data\x00";
@@ -88,22 +113,7 @@ fn buildTestModuleElf(buf: []u8, code_flags: u32, code_memsz: u32) !elf.Image {
     const str_off: u32 = sym_off + sym_sz * 3;
     const sh_off: u32 = (str_off + @as(u32, strtab.len) + 3) & ~@as(u32, 3);
     const sh_sz: u32 = @sizeOf(symbols.SectionHeader);
-    var hdr = std.mem.zeroes(elf.Header);
-    hdr.magic = .{ 0x7f, 'E', 'L', 'F' };
-    hdr.class = 1;
-    hdr.data = 1;
-    hdr.version = 1;
-    hdr.e_type = 2;
-    hdr.e_machine = elf.em_arm;
-    hdr.e_version = 1;
-    hdr.e_entry = 0x30001;
-    hdr.e_phoff = ph_off;
-    hdr.e_shoff = sh_off;
-    hdr.e_ehsize = @sizeOf(elf.Header);
-    hdr.e_phentsize = @sizeOf(elf.ProgramHeader);
-    hdr.e_phnum = 1;
-    hdr.e_shentsize = sh_sz;
-    hdr.e_shnum = 3;
+    const hdr = testModuleHeader(ph_off, sh_off, sh_sz);
     putBytes(buf, 0, &hdr);
     const ph: elf.ProgramHeader = .{
         .p_type = elf.pt_load,
@@ -135,18 +145,30 @@ fn buildTestModuleElf(buf: []u8, code_flags: u32, code_memsz: u32) !elf.Image {
     putBytes(buf, sym_off + sym_sz, &fn_sym);
     putBytes(buf, sym_off + sym_sz * 2, &data_sym);
     @memcpy(buf[str_off..][0..strtab.len], strtab);
-    var sh_sym = std.mem.zeroes(symbols.SectionHeader);
-    sh_sym.sh_type = symbols.section_type.symtab;
-    sh_sym.sh_offset = sym_off;
-    sh_sym.sh_size = sym_sz * 3;
-    sh_sym.sh_link = 2;
-    sh_sym.sh_addralign = 4;
-    sh_sym.sh_entsize = sym_sz;
-    var sh_str = std.mem.zeroes(symbols.SectionHeader);
-    sh_str.sh_type = 3;
-    sh_str.sh_offset = str_off;
-    sh_str.sh_size = strtab.len;
-    sh_str.sh_addralign = 1;
+    const sh_sym: symbols.SectionHeader = .{
+        .sh_name = 0,
+        .sh_type = symbols.section_type.symtab,
+        .sh_flags = 0,
+        .sh_addr = 0,
+        .sh_offset = sym_off,
+        .sh_size = sym_sz * 3,
+        .sh_link = 2,
+        .sh_info = 0,
+        .sh_addralign = 4,
+        .sh_entsize = sym_sz,
+    };
+    const sh_str: symbols.SectionHeader = .{
+        .sh_name = 0,
+        .sh_type = 3,
+        .sh_flags = 0,
+        .sh_addr = 0,
+        .sh_offset = str_off,
+        .sh_size = strtab.len,
+        .sh_link = 0,
+        .sh_info = 0,
+        .sh_addralign = 1,
+        .sh_entsize = 0,
+    };
     putBytes(buf, sh_off + sh_sz, &sh_sym);
     putBytes(buf, sh_off + sh_sz * 2, &sh_str);
     return elf.Image.init(buf);

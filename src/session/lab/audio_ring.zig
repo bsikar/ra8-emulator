@@ -6,6 +6,8 @@
 //! - Remote RPC live audio streaming via `lab_audio_poll` (`0x01AE`).
 const std = @import("std");
 
+const ssie_tap = @import("ra8_chip").periph.ssie.tap;
+
 const default_sample_rate: u32 = 48_000;
 const default_channels: u8 = 2;
 pub const ring_capacity: usize = 16_384; // power of two; ~170 ms stereo @ 48 kHz
@@ -58,7 +60,8 @@ pub const AudioRing = struct {
 
     /// Convert an SSIE shift word (`data_bits` in 8..32) to signed `i16` and push it.
     fn pushSsieWord(self: *AudioRing, data_bits: u6, right_justified: bool, word: u32) void {
-        self.pushSample(ssieWordToI16(data_bits, right_justified, word));
+        const shape: ssie_tap.Shape = .{ .data_bits = data_bits, .channels = 2, .right_justified = right_justified };
+        self.pushSample(shape.toI16(word));
     }
 
     /// Convert a 12-bit unsigned DAC code (`0..4095`) to centered signed `i16` and push it.
@@ -119,26 +122,6 @@ pub const AudioRing = struct {
         return aligned_samples;
     }
 };
-
-/// Convert an SSIE word of width `data_bits` (8, 16, 18, 20, 22, 24, 32) to signed `i16`.
-/// A width of 0 or over 32 bits is no SSIE frame and converts to silence.
-fn ssieWordToI16(data_bits: u6, right_justified: bool, word: u32) i16 {
-    if (data_bits == 0 or data_bits > 32) return 0;
-    const raw: u32 = if (data_bits >= 32)
-        word
-    else if (right_justified)
-        word & ((@as(u32, 1) << @intCast(data_bits)) - 1)
-    else
-        word >> @intCast(32 - @as(u6, data_bits));
-
-    if (data_bits == 16) return @bitCast(@as(u16, @truncate(raw)));
-    if (data_bits < 16) {
-        const shift: u4 = @intCast(16 - data_bits);
-        return @bitCast(@as(u16, @truncate(raw << shift)));
-    }
-    const down: u5 = @intCast(data_bits - 16);
-    return @bitCast(@as(u16, @truncate(raw >> down)));
-}
 
 /// Write a standard 44-byte RIFF/WAVE header for signed 16-bit little-endian PCM.
 fn writeWavHeader(out: *std.Io.Writer, sample_rate: u32, channels: u16, data_bytes: u32) !void {
@@ -203,9 +186,9 @@ test "audio ring reports dropped_samples when consumer falls behind ring capacit
 }
 
 test "SSIE widths outside 1..32 bits convert to silence and an overflowing WAV header is refused" {
-    try std.testing.expectEqual(@as(i16, 0), ssieWordToI16(0, true, 0xFFFF_FFFF));
-    try std.testing.expectEqual(@as(i16, 0), ssieWordToI16(47, false, 0xFFFF_FFFF));
-    try std.testing.expectEqual(@as(i16, 0), ssieWordToI16(63, true, 0xFFFF_FFFF));
+    try std.testing.expectEqual(@as(i16, 0), (ssie_tap.Shape{ .data_bits = 0, .channels = 2, .right_justified = true }).toI16(0xFFFF_FFFF));
+    try std.testing.expectEqual(@as(i16, 0), (ssie_tap.Shape{ .data_bits = 47, .channels = 2, .right_justified = false }).toI16(0xFFFF_FFFF));
+    try std.testing.expectEqual(@as(i16, 0), (ssie_tap.Shape{ .data_bits = 63, .channels = 2, .right_justified = true }).toI16(0xFFFF_FFFF));
     var buf: [64]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
     try std.testing.expectError(error.InvalidWavFormat, writeWavHeader(&w, 48_000, 0x8000, 0));

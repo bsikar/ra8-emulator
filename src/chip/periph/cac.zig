@@ -5,9 +5,8 @@
 //! landed between two firmware-programmed limits. Until now it fell through to
 //! the sparse register file, and a sparse cell cannot finish a measurement:
 //! CACR0.CFME went in, and the driver then sat on CASTR waiting for MENDF to
-//! appear. `ra8_cac.c` polls that flag with no timeout of its own, so on the
-//! Zig side a clock check was an endless loop rather than a result. Ported from
-//! board_periph_cac.c on dev.
+//! appear. `ra8_cac.c` polls that flag with no timeout of its own, so without
+//! this model a clock check was an endless loop rather than a result.
 //!
 //!   CACR0   (+0x00, 8b)  CFME, the measurement enable
 //!   CACR1   (+0x01, 8b)  measurement-clock select, shadowed

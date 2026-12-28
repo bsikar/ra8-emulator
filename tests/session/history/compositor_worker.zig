@@ -53,14 +53,19 @@ const Bench = struct {
     dev: Glcdc,
     core: store_memory.Guest,
 
-    fn init(width: u32, height: u32, bg_color: u32) !Bench {
-        var self: Bench = undefined;
-        self.core = try store_memory.open();
-        self.guard = prcr.Prcr.init();
+    fn create(allocator: std.mem.Allocator, width: u32, height: u32, bg_color: u32) !*Bench {
+        const self = try allocator.create(Bench);
+        errdefer allocator.destroy(self);
+        const core = try store_memory.open();
+        errdefer store_memory.close(core);
+        self.* = .{
+            .core = core,
+            .guard = prcr.Prcr.init(),
+            .domain = pdctr.Pdctr.init(&self.guard, .graphics),
+            .dev = Glcdc.init(&self.domain),
+        };
         self.guard.write(prcr.win_base, 2, prcr.unlockWord(pdctr.guard));
-        self.domain = pdctr.Pdctr.init(&self.guard, .graphics);
         self.domain.write(pdctr.Domain.graphics.base(), 1, 0);
-        self.dev = Glcdc.init(&self.domain);
         self.dev.memory = self.core;
         self.dev.write(glcdc_mod.win_base + tcon.off.sthb1, 4, width);
         self.dev.write(glcdc_mod.win_base + tcon.off.stvb1, 4, height);
@@ -79,8 +84,9 @@ const Bench = struct {
         self.dev.write(lb + glcdc_mod.off.flmrd, 4, glcdc_mod.field.renb);
     }
 
-    fn deinit(self: *Bench) void {
+    fn destroy(self: *Bench, allocator: std.mem.Allocator) void {
         store_memory.close(self.core);
+        allocator.destroy(self);
     }
 };
 
@@ -99,8 +105,8 @@ test "worker uses only copies and emits valid keyframe" {
     var worker = compositor_worker.CompositorWorker.init(allocator, &queue, collector.sink());
     defer worker.deinit();
 
-    var bench = try Bench.init(10, 8, 0xFF445566);
-    defer bench.deinit();
+    var bench = try Bench.create(allocator, 10, 8, 0xFF445566);
+    defer bench.destroy(allocator);
     const source = bench.dev.compositeInputs().?;
 
     try queue.push(.{
@@ -139,8 +145,8 @@ test "worker composites layer from SRAM with non-null layer_bytes" {
 
     const width: u32 = 8;
     const height: u32 = 8;
-    var bench = try Bench.init(width, height, 0xFF000000);
-    defer bench.deinit();
+    var bench = try Bench.create(allocator, width, height, 0xFF000000);
+    defer bench.destroy(allocator);
     bench.configureLayer(0x2200_0000, width * 4, height, 5); // ARGB8888 in SRAM
     const source = bench.dev.compositeInputs().?;
 
@@ -177,8 +183,8 @@ test "worker composites layer from SDRAM 0x6800_0000 without Unmapped error" {
 
     const width: u32 = 8;
     const height: u32 = 8;
-    var bench = try Bench.init(width, height, 0xFF000000);
-    defer bench.deinit();
+    var bench = try Bench.create(allocator, width, height, 0xFF000000);
+    defer bench.destroy(allocator);
     bench.configureLayer(0x6800_0000, width * 4, height, 5); // ARGB8888 in SDRAM
     const source = bench.dev.compositeInputs().?;
 
@@ -213,8 +219,8 @@ test "queue bound and regenerate marker emission" {
     var worker = compositor_worker.CompositorWorker.init(allocator, &queue, collector.sink());
     defer worker.deinit();
 
-    var bench = try Bench.init(10, 8, 0xFF112233);
-    defer bench.deinit();
+    var bench = try Bench.create(allocator, 10, 8, 0xFF112233);
+    defer bench.destroy(allocator);
     const source = bench.dev.compositeInputs().?;
 
     try queue.push(.{
@@ -247,8 +253,8 @@ test "keyframe and delta crop round trip byte-exact" {
     const width: u32 = 16;
     const height: u32 = 16;
 
-    var bench1 = try Bench.init(width, height, 0xFF000000);
-    defer bench1.deinit();
+    var bench1 = try Bench.create(allocator, width, height, 0xFF000000);
+    defer bench1.destroy(allocator);
     try queue.push(.{
         .kind = .keyframe,
         .position = .{ .branch = 0, .r = 1, .phase = .board, .o = 0, .gap = .retired },
@@ -260,8 +266,8 @@ test "keyframe and delta crop round trip byte-exact" {
         .powered = true,
     });
 
-    var bench2 = try Bench.init(width, height, 0xFFFFFFFF);
-    defer bench2.deinit();
+    var bench2 = try Bench.create(allocator, width, height, 0xFFFFFFFF);
+    defer bench2.destroy(allocator);
     try queue.push(.{
         .kind = .delta,
         .position = .{ .branch = 0, .r = 2, .phase = .board, .o = 0, .gap = .retired },
@@ -295,8 +301,8 @@ test "epoch cancellation drops obsolete tasks" {
     defer worker.deinit();
     worker.current_epoch = 10;
 
-    var bench = try Bench.init(8, 8, 0xFF000000);
-    defer bench.deinit();
+    var bench = try Bench.create(allocator, 8, 8, 0xFF000000);
+    defer bench.destroy(allocator);
     const source = bench.dev.compositeInputs().?;
 
     try queue.push(.{
@@ -338,8 +344,8 @@ test "threaded worker drains tasks asynchronously" {
 
     try worker.start();
 
-    var bench = try Bench.init(10, 10, 0xFF223344);
-    defer bench.deinit();
+    var bench = try Bench.create(allocator, 10, 10, 0xFF223344);
+    defer bench.destroy(allocator);
     const source = bench.dev.compositeInputs().?;
 
     for (0..5) |i| {

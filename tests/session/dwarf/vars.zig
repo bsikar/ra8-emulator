@@ -196,7 +196,7 @@ test "vars.findGlobal and frameBaseAddress evaluate CFA and register bases" {
     try df.writer.writeInt(u32, 0x1000, .little);
     try df.writer.writeInt(u32, 0x40, .little);
 
-    var regs = std.mem.zeroes(unwind.Registers);
+    var regs: unwind.Registers = @splat(0);
     regs[13] = 0x2200_1000;
     regs[15] = 0x1004;
     const cfa_base = try vars.frameBaseAddress(df.written(), &.{0x9c}, regs);

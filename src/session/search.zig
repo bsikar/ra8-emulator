@@ -158,14 +158,33 @@ const MockPort = struct {
     }
 };
 
+const TestDummyBus = struct {
+    var ctx: u8 = 0;
+
+    fn read(_: *anyopaque, _: u32, _: []u8) test_ra8_chip.core.cpu.bus.Error!void {
+        return error.Unmapped;
+    }
+
+    fn write(_: *anyopaque, _: u32, _: []const u8) test_ra8_chip.core.cpu.bus.Error!void {
+        return error.Unmapped;
+    }
+
+    const vtable: test_ra8_chip.core.cpu.bus.Bus.VTable = .{ .read = read, .write = write };
+
+    fn cpu(slots: u64) test_ra8_chip.core.cpu.cpu.Cpu {
+        return .{ .bus = .{ .ctx = &ctx, .vtable = &vtable }, .slots = slots };
+    }
+};
+
 test "session prefetch and prefetchCancel entry points" {
     const allocator = std.testing.allocator;
     const config = prefetch_mod.Config.forBudget(1024 * prefetch_mod.mib, prefetch_mod.default_share);
     var pool = prefetch_mod.Prefetch.init(allocator, config);
     defer pool.deinit();
 
-    var sess: api.Session = undefined;
-    sess.prefetch_pool = null;
+    var cpu = TestDummyBus.cpu(0);
+    var machine: test_stop_machine.Machine = .{};
+    var sess: api.Session = .{ .live = .{ .core = .{ .cpu = &cpu }, .machine = &machine, .budget = 0 } };
 
     // Disabled when no pool attached
     try std.testing.expectError(error.Disabled, sess.prefetch(.{ .id = 1, .object = .{ .bytes = @splat(0x11) } }));
@@ -182,8 +201,9 @@ test "session prefetch and prefetchCancel entry points" {
 
 test "session reverseWatch entry point delegates to engine and propagates cancellation" {
     const allocator = std.testing.allocator;
-    var sess: api.Session = undefined;
-    sess.fork_router = null;
+    var cpu = TestDummyBus.cpu(0);
+    var machine: test_stop_machine.Machine = .{};
+    var sess: api.Session = .{ .live = .{ .core = .{ .cpu = &cpu }, .machine = &machine, .budget = 0 } };
 
     var mock: MockPort = .{};
     const checkpoints = [_]rw.Checkpoint{
@@ -204,8 +224,7 @@ test "session reverseWatch entry point delegates to engine and propagates cancel
 }
 
 test "ReplayObserver computes .changed truthfully based on pre and new bytes" {
-    var cpu: test_ra8_chip.core.cpu.cpu.Cpu = undefined;
-    cpu.slots = 10;
+    var cpu = TestDummyBus.cpu(10);
     var machine: test_stop_machine.Machine = .{};
     var sess: api.Session = .{ .live = .{ .core = .{ .cpu = &cpu }, .machine = &machine, .budget = 100 } };
     var grid_state: test_ra8_chip.core.scheduler.State = .{
@@ -253,8 +272,7 @@ test "ReplayObserver computes .changed truthfully based on pre and new bytes" {
 }
 
 test "ReplayObserver filters writes in gaps between disjoint watchpoints" {
-    var cpu: test_ra8_chip.core.cpu.cpu.Cpu = undefined;
-    cpu.slots = 10;
+    var cpu = TestDummyBus.cpu(10);
     var machine: test_stop_machine.Machine = .{};
     var sess: api.Session = .{ .live = .{ .core = .{ .cpu = &cpu }, .machine = &machine, .budget = 100 } };
     var grid_state: test_ra8_chip.core.scheduler.State = .{
@@ -304,8 +322,9 @@ test "ReplayObserver filters writes in gaps between disjoint watchpoints" {
 
 test "reverseWatch on child branch resolves checkpoint on parent branch" {
     const allocator = std.testing.allocator;
-    var sess: api.Session = undefined;
-    sess.fork_router = null;
+    var cpu = TestDummyBus.cpu(0);
+    var machine: test_stop_machine.Machine = .{};
+    var sess: api.Session = .{ .live = .{ .core = .{ .cpu = &cpu }, .machine = &machine, .budget = 0 } };
 
     var graph = try test_branch.BranchGraph.init(allocator);
     defer graph.deinit();
@@ -343,7 +362,7 @@ test "reverseWatch on child branch resolves checkpoint on parent branch" {
 }
 
 test "overflow-safe range arithmetic handles watchpoints near address space ceiling" {
-    var cpu: test_ra8_chip.core.cpu.cpu.Cpu = undefined;
+    var cpu = TestDummyBus.cpu(0);
     var machine: test_stop_machine.Machine = .{};
     var sess: api.Session = .{ .live = .{ .core = .{ .cpu = &cpu }, .machine = &machine, .budget = 100 } };
     _ = try machine.watches.add(.{ .first = 0xFFFF_FFF0, .last = 0xFFFF_FFFF, .kind = .write });
@@ -371,8 +390,7 @@ const Held = struct {
 };
 
 test "ReplayObserver passes every write on to the observer it stood in front of" {
-    var cpu: test_ra8_chip.core.cpu.cpu.Cpu = undefined;
-    cpu.slots = 10;
+    var cpu = TestDummyBus.cpu(10);
     var machine: test_stop_machine.Machine = .{};
     var sess: api.Session = .{ .live = .{ .core = .{ .cpu = &cpu }, .machine = &machine, .budget = 100 } };
     var grid_state: test_ra8_chip.core.scheduler.State = .{

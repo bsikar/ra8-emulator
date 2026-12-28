@@ -9,8 +9,7 @@
 //! its banner out of the emulator with no UART pin, exactly as it would in
 //! JLinkRTTViewer.
 //!
-//! Ported from board_periph_rtt.c on dev, with four things that model does
-//! not do.
+//! Key model invariants enforced here:
 //!
 //! THE RING HAS TO BE IN RAM, AND RAM IS ALL OF IT. dev checks the
 //! descriptor's sizes and offsets and never checks where the storage pointer

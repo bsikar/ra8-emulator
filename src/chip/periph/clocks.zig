@@ -91,7 +91,7 @@ const alias_offset: u32 = 0x0002_0000;
 /// is a count of what this model did rather than a shadow of a register.
 pub const Clocks = struct {
     /// Instructions in a normal run boundary. A field rather than a constant
-    /// so a test can run a short chunk; the default is the C tree's chunk.
+    /// so a test can run a short chunk; defaults to `chunk_instructions`.
     per_chunk: u32 = chunk_instructions,
     /// Which SysTick timer this base counts down.
     words: Words = .{},

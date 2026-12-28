@@ -9,8 +9,7 @@
 //! register window, the enable bits, and what the run should be told
 //! happened.
 //!
-//! Ported from board_periph_gptp.c on dev, with four things that model does
-//! not do.
+//! Key model invariants enforced here:
 //!
 //! A MONITORING REGISTER ANSWERS AT ANY WIDTH. dev compares the in-block
 //! offset against the exact register offset, so a halfword read of the top

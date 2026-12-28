@@ -6,11 +6,10 @@
 //! while its group bit is 0 is discarded by the hardware with no fault and no
 //! status flag: the register simply keeps its old value. Reads are never gated.
 //!
-//! That silence is the whole reason to model it. The C tree's issue #131 was a
-//! driver writing the entire VBATT backup file with PRCR locked: on silicon
-//! every write vanished and the demo reported rw=BAD, while the emulator, which
-//! modelled no protection at all, reported rw=ok. The emulator passed where the
-//! bench failed. Ported from board_periph_prcr.c on dev.
+//! That silence is the whole reason to model it. Issue #131 caught a driver
+//! writing the entire VBATT backup file with PRCR locked: on silicon every
+//! write vanished and the demo reported rw=BAD, whereas without PRCR modelling
+//! the emulator reported rw=ok and passed where the bench failed.
 //!
 //!   PRCR (+0x00, 16b)  PRKEY[15:8] write key, PRC0/1/3/4/5 group bits
 //!

@@ -9,11 +9,10 @@
 //! Unlike the DTC next door, nothing about the transfer lives in memory: the
 //! registers ARE the descriptor, which is why there is no vector table here.
 //!
-//! Ported from board_periph_dmac.c on dev, with four of its behaviours
-//! corrected rather than carried over, each named in the decisions below: dev
-//! copies the whole count on one request whatever DMREQ.CLRS says, ignores
-//! DMAST entirely, leaves DMCNT.DTE up after the count is spent, and treats
-//! every address mode that is not increment as fixed.
+//! Key model invariants enforced below: DMREQ.CLRS governs single-shot vs
+//! whole-count activation, DMAST gates transfers, DMCNT.DTE clears when the
+//! count is spent, and increment/decrement/fixed address modes are all
+//! distinguished.
 //!
 //! ONE DIVERGENCE OF THIS TREE'S OWN, SAID OUT LOUD: the copy happens inside
 //! the SWREQ store, as it does on dev, but the transfer-end interrupt does

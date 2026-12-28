@@ -19,8 +19,8 @@
 //! ULPTCR shares the AGT's AGTCR layout (HUM Ch 25.2.1 p 1190, mirroring
 //! Ch 24.2.6 p 1175), so a TCSTF poll and a TUNDF poll both read real state.
 //!
-//! Ported from board_periph_ulpt.c on dev, with three departures, all of them
-//! places where firmware that misbehaves on the bench passes there.
+//! Three silicon behaviours enforced here so firmware bugs fail as they do on
+//! the bench:
 //!
 //! One: dev drops TSTOP on the floor. Its ULPTCR write keeps the TSTART bit
 //! and nothing else, so the forced stop the driver issues as TSTART|TSTOP

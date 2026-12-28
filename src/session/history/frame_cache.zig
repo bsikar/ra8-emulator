@@ -29,7 +29,6 @@ pub const WarmSpan = types.WarmSpan;
 pub const hotBytesFor = types.hotBytesFor;
 pub const Error = frame_rebuild.Error;
 
-const no_segment = types.no_segment;
 const Entry = types.Entry;
 const Segment = types.Segment;
 const Snapshot = types.Snapshot;
@@ -86,7 +85,7 @@ pub const FrameCache = struct {
         defer self.mutex.unlock(self.io);
         try self.entries.ensureUnusedCapacity(self.allocator, 1);
         const seg = try self.segmentFor(header);
-        var entry: Entry = .{ .header = header, .segment = if (seg) |s| s.id else no_segment };
+        var entry: Entry = .{ .header = header, .segment = if (seg) |s| s.id else null };
         if (seg) |s| {
             self.keepPayload(s, &entry, record.payload) catch |err| {
                 // A keyframe's segment has no entry yet: leave none behind.
@@ -166,7 +165,7 @@ pub const FrameCache = struct {
     fn boundMarkers(self: *FrameCache) void {
         while (self.markers > self.limits.max_markers) {
             for (self.entries.items, 0..) |entry, i| {
-                if (entry.segment != no_segment) continue;
+                if (entry.segment != null) continue;
                 _ = self.entries.orderedRemove(i);
                 self.markers -= 1;
                 break;
@@ -337,7 +336,8 @@ pub const FrameCache = struct {
         errdefer allocator.free(own);
         var key_payload: ?[]u8 = null;
         if (entry.header.kind == .delta) {
-            const key_entry = self.keyframeOf(entry.segment) orelse return Error.NoKeyframe;
+            const seg_id = entry.segment orelse return Error.NoKeyframe;
+            const key_entry = self.keyframeOf(seg_id) orelse return Error.NoKeyframe;
             key_payload = try self.fetch(allocator, key_entry);
         }
         return .{ .header = entry.header, .payload = own, .key_payload = key_payload };
@@ -372,7 +372,8 @@ pub const FrameCache = struct {
     fn fetch(self: *FrameCache, allocator: std.mem.Allocator, entry: Entry) ![]u8 {
         const len = entry.header.compressed_len;
         if (entry.payload.len != 0 or len == 0) return allocator.dupe(u8, entry.payload);
-        const seg = self.segmentById(entry.segment) orelse return Error.NoKeyframe;
+        const seg_id = entry.segment orelse return Error.NoKeyframe;
+        const seg = self.segmentById(seg_id) orelse return Error.NoKeyframe;
         const file = seg.file orelse return Error.Truncated;
         const out = try allocator.alloc(u8, len);
         errdefer allocator.free(out);

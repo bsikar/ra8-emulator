@@ -13,6 +13,13 @@ const std = @import("std");
 
 pub const Error = error{NoSpace};
 
+/// Copy `text` into `out`, returning the written subslice or `error.NoSpace`.
+pub fn copy(out: []u8, text: []const u8) Error![]const u8 {
+    if (text.len > out.len) return error.NoSpace;
+    @memcpy(out[0..text.len], text);
+    return out[0..text.len];
+}
+
 pub const ack: u8 = '+';
 pub const resend: u8 = '-';
 pub const interrupt: u8 = 0x03;

@@ -351,21 +351,22 @@ test "a backward seek with window underrun restores checkpoint base and lands on
     const ref = try directSeek(gpa, text);
     const live_pos = opened.session().grid.?.at;
     const dummy_slot = ra8.session.history_window_engine.Slot{ .pre = live_pos, .post = live_pos, .core = .cpu0, .kind = .ram_cpu, .delta = .{}, .digest = @splat(0) };
-    var dummy_w: ra8.session.history_window_engine.ReverseWindow = undefined;
-    dummy_w.trail.cursor = 0;
-    dummy_w.slots = .empty;
+    var port_ctx: u8 = 0;
+    const zero_slots: u64 = 0;
+    var dummy_rec = ra8.session.history_trail.Recording.init(gpa, .{ &zero_slots, &zero_slots }, opened.session().store().?);
+    defer dummy_rec.deinit();
+    var dummy_w = ra8.session.history_window_engine.ReverseWindow.init(
+        gpa,
+        .{ .context = &port_ctx, .vtable = &NoopWindowPort.vtable },
+        &dummy_rec,
+        opened.session().store().?,
+        0,
+    );
+    defer dummy_w.deinit();
     try dummy_w.slots.append(gpa, dummy_slot);
-    defer dummy_w.slots.deinit(gpa);
-    dummy_w.head = 0;
-    dummy_w.image = .empty;
-    dummy_w.hot = &.{};
-    dummy_w.hot_at = null;
+    dummy_w.slot_bytes = dummy_slot.bytes();
     dummy_w.planted_at = ckpt0;
     dummy_w.line = live_pos.branch;
-    dummy_w.rebuild = null;
-    dummy_w.refusal = null;
-    dummy_w.refused_slot = null;
-    dummy_w.slot_bytes = 0;
     opened.session().attachWindow(&dummy_w);
 
     var fake = FakeWall{};
@@ -376,3 +377,29 @@ test "a backward seek with window underrun restores checkpoint base and lands on
     try std.testing.expectEqual(ref.pos, opened.session().grid.?.at);
     try std.testing.expectEqual(ref.regs, opened.primaryCpu().regs);
 }
+
+const NoopWindowPort = struct {
+    fn position(_: *anyopaque) ra8.session.history_window_port.Position {
+        return .{};
+    }
+    fn line(_: *anyopaque) u32 {
+        return 0;
+    }
+    fn cpu(_: *anyopaque, _: ra8.session.history_window_port.Core) ?*ra8.session.history_window_port.Cpu {
+        return null;
+    }
+    fn step(_: *anyopaque, _: ra8.session.history_window_port.Core) anyerror!void {}
+    fn save(_: *anyopaque, _: *std.Io.Writer) anyerror!void {}
+    fn restore(_: *anyopaque, _: []const u8) anyerror!void {}
+    fn loadSide(_: *anyopaque, _: []const u8, _: bool) anyerror!void {}
+    const vtable: ra8.session.history_window_port.Port.VTable = .{
+        .position = position,
+        .line = line,
+        .cpu = cpu,
+        .step = step,
+        .saveFull = save,
+        .restoreFull = restore,
+        .saveSide = save,
+        .loadSide = loadSide,
+    };
+};

@@ -7,15 +7,11 @@
 //! arithmetic lives here so the register window next door stays a register
 //! window.
 //!
-//! Split out of the port of board_periph_gptp.c on dev, with the carry done
-//! properly: dev subtracts one second at most from the summed nanoseconds
-//! and then masks the result to the field's thirty bits, so an offset whose
-//! nanoseconds sit between one second and the 2^30 ceiling (a range the
-//! field allows and dev commits unchanged) is reported as a nanoseconds
-//! value at or above one second, which is not a time any clock can show.
-//! Here the offset is normalized when it is committed and the sum is
-//! carried to completion, so a nanoseconds read is always below one second
-//! and the seconds it belonged to are in the seconds field.
+//! Offsets are normalized when committed and nanosecond sums are carried to
+//! completion rather than subtracting at most one second, so a nanoseconds
+//! read is always below one second (even when an offset's nanosecond field
+//! sits between 1e9 and 2^30 - 1) and any carried seconds land in the seconds
+//! field.
 
 const std = @import("std");
 

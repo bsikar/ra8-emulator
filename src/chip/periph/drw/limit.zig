@@ -27,8 +27,8 @@
 //!     curve. It is a different evaluation, not a harder one, and no in-tree
 //!     primitive programs it. drw.zig declines a render that enables one.
 //!   * The anti-aliased edge. With LIMnTHRESHOLD clear the engine spreads
-//!     coverage across the sub-pixel band at the boundary; the bench sweeps
-//!     recorded in board_periph_drw.c on dev saw that coverage arrive as
+//!     coverage across the sub-pixel band at the boundary; EK-RA8D2 bench
+//!     sweeps saw that coverage arrive as
 //!     alpha 0x01-0x02 rather than a clean ramp, which no linear reading of
 //!     HUM Ch 62.6.2.1 predicts. So the test here is the hard one either way,
 //!     and every pixel that lands inside the boundary band is counted, so a

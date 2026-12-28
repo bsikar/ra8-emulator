@@ -56,7 +56,6 @@ const reg_b: u16 = 1;
 const reg_c: u16 = 2;
 const reg_d: u16 = 3;
 const reg_e: u16 = 4;
-const id_none: u16 = 0xFFFF;
 const gpt_base: u32 = 0x4032_2000;
 
 // MSTPCRB, HUM 11.2.7 p 444-445: SCI0..SCI9 are bits 31 down to 22.
@@ -81,9 +80,9 @@ const ids_gpt = [_]u16{
     id(reg_e, 21), id(reg_e, 20), id(reg_e, 19), id(reg_e, 18),
 };
 // RA8E1 MSTPCRE (R01UH1129EJ0110 §10.2.5): GPT0..5 -> b31..b26, GPT6..9 absent.
-const ids_gpt_ra8e1 = [_]u16{
+const ids_gpt_ra8e1 = [_]?u16{
     id(reg_e, 31), id(reg_e, 30), id(reg_e, 29), id(reg_e, 28), id(reg_e, 27),
-    id(reg_e, 26), id_none,       id_none,       id_none,       id_none,
+    id(reg_e, 26), null,          null,          null,          null,
     id(reg_e, 21), id(reg_e, 20), id(reg_e, 19), id(reg_e, 18),
 };
 const ids_ulpt = [_]u16{ id(reg_e, 9), id(reg_e, 8) };
@@ -201,7 +200,7 @@ pub const Mstp = struct {
         self.ra8e1 = true;
     }
 
-    fn packedId(self: *const Mstp, owner: Owner) u16 {
+    fn packedId(self: *const Mstp, owner: Owner) ?u16 {
         if (self.ra8e1 and owner.family.base == gpt_base) return ids_gpt_ra8e1[owner.index];
         return owner.family.ids[owner.index];
     }
@@ -211,7 +210,7 @@ pub const Mstp = struct {
     /// exactly as it did before this slice.
     pub fn stopped(self: *const Mstp, address: u32) bool {
         const owner = ownerOf(address) orelse return false;
-        const packed_id = self.packedId(owner);
+        const packed_id = self.packedId(owner) orelse return false;
         const register = packed_id >> 8;
         const bit: u5 = @intCast(packed_id & 0x1F);
         if (register >= reg_count) return false;

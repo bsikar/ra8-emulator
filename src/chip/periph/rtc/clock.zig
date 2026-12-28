@@ -8,8 +8,7 @@
 //! is how a calendar model grows a bug it cannot see.
 //!
 //! Months have their real lengths and February has 29 days in a leap year
-//! (RA8EMU-182; dev's board_periph_rtc.c made every month 28 days, which
-//! this replaces). The year is the 2000-based low BCD pair the counter
+//! (RA8EMU-182). The year is the 2000-based low BCD pair the counter
 //! carries, so it spans 2000 to 2099, where every fourth year is a leap
 //! year without exception: 2000 is one (divisible by 400) and 2100, the
 //! first century year that is not, is past the counter's reach.

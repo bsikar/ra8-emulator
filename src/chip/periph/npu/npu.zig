@@ -9,8 +9,7 @@
 //! What runs is not Vela. The driver's submit, run, poll, read-output
 //! protocol is real, and the program behind QBASE is the documented stand-in
 //! in cmd.zig, so an image can prove the whole path end to end without
-//! this model pretending to do inference. Ported from board_periph_npu.c on
-//! dev, with five things that model does not do.
+//! this model pretending to do inference.
 //!
 //! Model invariants:
 //! - Unknown opcodes raise a parse fault without moving bytes.

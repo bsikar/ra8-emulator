@@ -3,8 +3,7 @@
 //! The RA8D2 latches the cause of every reset in the RSTSRn registers inside
 //! R_SYSTEM and keeps them across the reset itself: that is the whole point of
 //! them, a firmware asks "why am I running" on the way up and takes a different
-//! path after a watchdog reset than after a power-on. Ported from
-//! board_periph_reset.c on dev.
+//! path after a watchdog reset than after a power-on.
 //!
 //! The registers sit in two separate stretches of SYSC rather than one window,
 //! so this block claims both and leaves the rest of R_SYSTEM to the sparse

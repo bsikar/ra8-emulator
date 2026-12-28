@@ -73,7 +73,7 @@ fn test_frame(xpsr: u32) [8]u32 {
 }
 
 fn test_handler(sp: u32) [16]u32 {
-    var registers = std.mem.zeroes([16]u32);
+    var registers: [16]u32 = @splat(0);
     registers[4] = 0x99;
     registers[13] = sp;
     return registers;

@@ -16,12 +16,9 @@
 //! naming the bit VPOSDTC, the line-detect source a display driver waits a
 //! frame on.
 //!
-//! dev's board_periph_glcdc.c snoops eleven offsets and none of them are in
-//! this block, so on that tree STMON read back whatever word had last been
-//! written to it, which is zero: firmware that waits for a frame to land
-//! waits forever, and firmware that clears a status it never had is told it
-//! worked. The panel clock is not read there either, so a framebuffer was
-//! hashed and reported as a picture with the clock still gated off.
+//! Modelling this block explicitly ensures PANEL_CLK gates scan-out and
+//! STMON/STCLR track real VPOSDTC detections so frame-wait polling behaves
+//! like silicon.
 
 const std = @import("std");
 

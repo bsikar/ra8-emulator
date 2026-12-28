@@ -98,12 +98,10 @@ fn segmentEndR(entries: []const Entry, seg: Segment, branch: u32) u64 {
     return max_r;
 }
 
-/// The segment id every regenerate marker carries: none.
-pub const no_segment: u32 = std.math.maxInt(u32);
-
 pub const Entry = struct {
     header: frame_types.FrameHeader,
-    segment: u32,
+    /// Owning segment id, or null for a regenerate marker.
+    segment: ?u32 = null,
     /// The compressed payload while hot; empty when cold or payload-free.
     payload: []u8 = &.{},
     disk_offset: u64 = 0,

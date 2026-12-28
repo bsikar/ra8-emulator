@@ -17,8 +17,7 @@
 //! `ra8_gpt_three_phase_init` hands the same one to all three motor channels,
 //! so a triangle channel sawed: a driver sampling GTCNT to find which half of
 //! the cycle it was in read a ramp that only ever rose, and a one-shot
-//! channel kept counting forever instead of stopping at the period. dev's
-//! board_periph_timer.c has the same hole.
+//! channel kept counting forever instead of stopping at the period.
 //!
 //! A TRIANGLE COUNTS UP AND BACK DOWN. The cycle is twice the period: the
 //! count rises to GTPR, turns, falls to zero, and turns again. Reaching the

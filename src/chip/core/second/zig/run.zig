@@ -216,8 +216,14 @@ pub const Driver = struct {
 };
 
 test "Driver.noteTurn saturates counters and Range.size clamps extremes" {
-    var driver: Driver = undefined;
-    driver.turn_state = .{ .open = true, .share = 10, .elapsed = std.math.maxInt(u32) - 2, .slots = std.math.maxInt(u32) - 1 };
+    var driver: Driver = .{
+        .second = .{},
+        .core = undefined,
+        .ns_timebase = .{},
+        .store = null,
+        .wiring = null,
+        .turn_state = .{ .open = true, .share = 10, .elapsed = std.math.maxInt(u32) - 2, .slots = std.math.maxInt(u32) - 1 },
+    };
     driver.noteTurn(10, 10);
     try std.testing.expectEqual(std.math.maxInt(u32), driver.turn_state.elapsed);
     try std.testing.expectEqual(std.math.maxInt(u32), driver.turn_state.slots);

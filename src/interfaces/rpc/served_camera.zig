@@ -215,7 +215,7 @@ test "a served history records the gradient and a picture, and replays the captu
     var tripwire: Tripwire = .{};
     port.inner.close();
     port.inner = .{ .context = &tripwire, .vtable = &Tripwire.vtable };
-    const zeros = std.mem.zeroes([width * lines]u8);
+    const zeros: [width * lines]u8 = @splat(0);
     try unit.memory.?.write(frame_base, &zeros);
     session.setReplaying(true);
     defer session.setReplaying(false);

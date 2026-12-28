@@ -96,7 +96,7 @@ pub fn poll(cpu: *Cpu) Error!bool {
 /// The mask registers and active stack a poll's decision rests on.
 fn key(cpu: *const Cpu) quiet_source.Key {
     const r = &cpu.regs;
-    const running: u16 = if (cpu.active.running()) |top| top.number else 0xFFFF;
+    const running: ?u16 = if (cpu.active.running()) |top| top.number else null;
     return .{
         .primask = r.primask,
         .basepri = r.basepri,

@@ -8,8 +8,7 @@
 //! stores, so the only thing this page has to get right is the word the
 //! driver polls.
 //!
-//! MRCPS reads idle-and-ready, carried from board_periph_mram.c on dev
-//! unchanged and for dev's stated reason: the mapped MRAM window already
+//! MRCPS reads idle-and-ready because the mapped MRAM window already
 //! takes the stores the program path makes, so a status word reporting busy
 //! would hold a DFU image at a poll with nothing left to wait for.
 //!

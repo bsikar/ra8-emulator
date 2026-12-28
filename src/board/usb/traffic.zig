@@ -107,9 +107,9 @@ test "usb traffic Progress encode and decode round-trip little-endian fields" {
 }
 
 test "usb traffic Progress decode rejects wrong length and non-boolean done byte" {
-    var buf = std.mem.zeroes([Progress.len]u8);
+    var buf: [Progress.len]u8 = @splat(0);
     try std.testing.expectError(error.BadValue, Progress.decode(buf[0 .. Progress.len - 1]));
-    const too_long = std.mem.zeroes([Progress.len + 1]u8);
+    const too_long: [Progress.len + 1]u8 = @splat(0);
     try std.testing.expectError(error.BadValue, Progress.decode(&too_long));
     buf[9] = 2;
     try std.testing.expectError(error.BadValue, Progress.decode(&buf));

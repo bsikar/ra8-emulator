@@ -6,8 +6,7 @@
 //! that, moves the bytes, and writes the descriptor back so the driver's
 //! completion poll resolves.
 //!
-//! Ported from the TX/RX halves of board_periph_eth.c on dev, with five
-//! things that model does not do.
+//! Key model invariants enforced here:
 //!
 //! A FRAME ONLY MOVES ON A RUNNING GATEWAY. dev checks the mode before its
 //! per-tick RX pump and not before a TX kick, so an image that kicks a queue

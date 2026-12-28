@@ -57,6 +57,20 @@ pub const Shape = struct {
         if (self.right_justified) return word & ((@as(u32, 1) << bits) - 1);
         return word >> @intCast(32 - @as(u6, bits));
     }
+
+    /// Normalize one SSIFTDR word (`1..32` significant bits) into signed 16-bit PCM.
+    /// Out-of-range widths (`0` or `> 32`) return silence (`0`).
+    pub fn toI16(self: Shape, word: u32) i16 {
+        if (self.data_bits == 0 or self.data_bits > 32) return 0;
+        const raw = self.value(word);
+        const shifted: u16 = if (self.data_bits < 16)
+            @truncate(raw << @intCast(16 - self.data_bits))
+        else if (self.data_bits > 16)
+            @truncate(raw >> @intCast(self.data_bits - 16))
+        else
+            @truncate(raw);
+        return @bitCast(shifted);
+    }
 };
 
 pub const dwl_shift: u5 = 19;
@@ -165,6 +179,20 @@ test "a store too narrow to carry a sample is never heard" {
 test "Shape.value handles zero and over-32 data_bits without shift panic" {
     const zero = tap.Shape{ .data_bits = 0, .channels = 2, .right_justified = false };
     try std.testing.expectEqual(@as(u32, 0), zero.value(0xDEAD_BEEF));
+    try std.testing.expectEqual(@as(i16, 0), zero.toI16(0xFFFF_FFFF));
     const wide = tap.Shape{ .data_bits = 40, .channels = 2, .right_justified = true };
     try std.testing.expectEqual(@as(u32, 0xDEAD_BEEF), wide.value(0xDEAD_BEEF));
+    try std.testing.expectEqual(@as(i16, 0), wide.toI16(0xFFFF_FFFF));
+}
+
+test "Shape.toI16 normalizes 8, 16, 24, and 32-bit SSIE words to signed PCM" {
+    const s8_rj: tap.Shape = .{ .data_bits = 8, .channels = 2, .right_justified = true };
+    try std.testing.expectEqual(@as(i16, 0x7F00), s8_rj.toI16(0x0000_007F));
+    const s16_rj: tap.Shape = .{ .data_bits = 16, .channels = 2, .right_justified = true };
+    try std.testing.expectEqual(@as(i16, 0x1234), s16_rj.toI16(0x0000_1234));
+    try std.testing.expectEqual(@as(i16, -2), s16_rj.toI16(0x0000_FFFE));
+    const s24_lj: tap.Shape = .{ .data_bits = 24, .channels = 2, .right_justified = false };
+    try std.testing.expectEqual(@as(i16, 0x5678), s24_lj.toI16(0x5678_9A00));
+    const s32: tap.Shape = .{ .data_bits = 32, .channels = 2, .right_justified = false };
+    try std.testing.expectEqual(@as(i16, -1), s32.toI16(0xFFFF_0000));
 }

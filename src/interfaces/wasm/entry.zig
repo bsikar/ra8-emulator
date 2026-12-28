@@ -28,8 +28,8 @@ else
 
 pub const max_alloc_bytes: u32 = @intCast(@min(runtime.max_elf_bytes, std.math.maxInt(u32)));
 
-var g_runtime: ?*runtime.Runtime = null;
-var g_last_error: i32 = abi.status.ok;
+var active_runtime: ?*runtime.Runtime = null;
+var last_error: i32 = abi.status.ok;
 
 fn wasmAllocator() std.mem.Allocator {
     return if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else std.heap.page_allocator;
@@ -37,19 +37,22 @@ fn wasmAllocator() std.mem.Allocator {
 
 fn statusForError(err: anyerror) i32 {
     return switch (err) {
-        error.OutOfMemory => abi.status.err_no_space,
+        error.OutOfMemory, error.NoSpace => abi.status.err_no_space,
+        error.BadLength => abi.status.err_bad_len,
+        error.Protocol => abi.status.err_protocol,
+        error.NoSession => abi.status.err_no_session,
         else => abi.status.err_runtime,
     };
 }
 
 fn ensureRuntimeWith(allocator: std.mem.Allocator) ?*runtime.Runtime {
-    if (g_runtime) |rt| return rt;
-    g_runtime = runtime.Runtime.init(allocator) catch |err| {
-        g_last_error = statusForError(err);
+    if (active_runtime) |rt| return rt;
+    active_runtime = runtime.Runtime.init(allocator) catch |err| {
+        last_error = statusForError(err);
         return null;
     };
-    g_last_error = abi.status.ok;
-    return g_runtime;
+    last_error = abi.status.ok;
+    return active_runtime;
 }
 
 fn ensureRuntime() ?*runtime.Runtime {
@@ -64,19 +67,19 @@ export fn ra8_wasm_abi_version() callconv(.c) u32 {
 /// Last recorded status code from an entrypoint that cannot return an `i32`
 /// error directly (`ra8_wasm_init`, `ra8_wasm_alloc`, `ra8_wasm_fb_refresh`).
 export fn ra8_wasm_last_error() callconv(.c) i32 {
-    return g_last_error;
+    return last_error;
 }
 
 /// Initialize the singleton WASM runtime (idempotent). Returns `0` on success.
 export fn ra8_wasm_init() callconv(.c) i32 {
     if (ensureRuntime() != null) return abi.status.ok;
-    return if (g_last_error != abi.status.ok) g_last_error else abi.status.err_no_space;
+    return if (last_error != abi.status.ok) last_error else abi.status.err_no_space;
 }
 
 /// Close any loaded session and reset RPC, framebuffer, and audio ring state.
 export fn ra8_wasm_reset() callconv(.c) void {
-    g_last_error = abi.status.ok;
-    if (g_runtime) |rt| rt.reset();
+    last_error = abi.status.ok;
+    if (active_runtime) |rt| rt.reset();
 }
 
 /// Supply host monotonic wall time (nanoseconds) for the freestanding `std.Io` clock.
@@ -87,14 +90,14 @@ export fn ra8_wasm_set_host_time_ns(now_ns: u64) callconv(.c) void {
 /// Allocate `size` bytes from WASM linear memory (returns `0` on OOM, 0, or > `max_alloc_bytes`).
 export fn ra8_wasm_alloc(size: u32) callconv(.c) usize {
     if (size == 0 or size > max_alloc_bytes) {
-        g_last_error = abi.status.err_bad_len;
+        last_error = abi.status.err_bad_len;
         return 0;
     }
     const slice = wasmAllocator().alloc(u8, size) catch |err| {
-        g_last_error = statusForError(err);
+        last_error = statusForError(err);
         return 0;
     };
-    g_last_error = abi.status.ok;
+    last_error = abi.status.ok;
     return @intFromPtr(slice.ptr);
 }
 
@@ -131,21 +134,26 @@ export fn ra8_wasm_rpc_res_cap() callconv(.c) u32 {
 /// Returns byte count written to `rpc_res` (`>= 0`), or negative `abi.status`.
 export fn ra8_wasm_rpc_dispatch(req_len: u32) callconv(.c) i32 {
     const rt = ensureRuntime() orelse return abi.status.err_not_initialized;
-    return rt.dispatchFrame(req_len);
+    const written = rt.dispatchFrame(req_len) catch |err| return statusForError(err);
+    return @intCast(written);
 }
 
 /// Drain pending session events into `rpc_res` as contiguous `Kind.event` frames.
 /// Returns byte count written to `rpc_res` (`>= 0`), or negative `abi.status`.
 export fn ra8_wasm_poll_events() callconv(.c) i32 {
     const rt = ensureRuntime() orelse return abi.status.err_not_initialized;
-    return rt.pollEvents();
+    return @intCast(rt.pollEvents());
 }
 
 /// Advance CPU0 by `budget_instructions` (default 50,000 when 0) and refresh FB.
 /// Returns `1` if budget ran to completion, `0` if stopped (break/halt/fault), `< 0` on error.
 export fn ra8_wasm_tick(budget_instructions: u32) callconv(.c) i32 {
     const rt = ensureRuntime() orelse return abi.status.err_not_initialized;
-    return rt.tick(budget_instructions);
+    const outcome = rt.tick(budget_instructions) catch |err| return statusForError(err);
+    return switch (outcome) {
+        .budget_exhausted => abi.status.tick_budget,
+        .stopped => abi.status.ok,
+    };
 }
 
 /// Linear-memory pointer to the 32-byte `abi.FbHeader`.
@@ -174,13 +182,13 @@ export fn ra8_wasm_fb_refresh() callconv(.c) u32 {
     const rt = ensureRuntime() orelse return 0;
     if (rt.harness) |*h| {
         const gen = rt.media.refreshFramebuffer(h) catch |err| {
-            g_last_error = statusForError(err);
+            last_error = statusForError(err);
             return rt.media.fb_header.generation;
         };
-        g_last_error = abi.status.ok;
+        last_error = abi.status.ok;
         return gen;
     }
-    g_last_error = abi.status.ok;
+    last_error = abi.status.ok;
     return rt.media.fb_header.generation;
 }
 
@@ -216,9 +224,9 @@ test "exported C-ABI lifecycle, RPC handshake, and header pointers work end-to-e
     try std.testing.expectEqual(abi.abi_version, ra8_wasm_abi_version());
     try std.testing.expectEqual(abi.status.ok, ra8_wasm_init());
     defer {
-        if (g_runtime) |rt| {
+        if (active_runtime) |rt| {
             rt.deinit();
-            g_runtime = null;
+            active_runtime = null;
         }
     }
 
@@ -249,16 +257,16 @@ test "exported C-ABI lifecycle, RPC handshake, and header pointers work end-to-e
 }
 
 test "WASM runtime init failure records last-error status instead of silent zero" {
-    if (g_runtime) |rt| {
+    if (active_runtime) |rt| {
         rt.deinit();
-        g_runtime = null;
+        active_runtime = null;
     }
     defer {
-        if (g_runtime) |rt| {
+        if (active_runtime) |rt| {
             rt.deinit();
-            g_runtime = null;
+            active_runtime = null;
         }
-        g_last_error = abi.status.ok;
+        last_error = abi.status.ok;
     }
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
     try std.testing.expect(ensureRuntimeWith(failing.allocator()) == null);

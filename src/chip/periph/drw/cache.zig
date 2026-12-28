@@ -2,12 +2,10 @@
 //! (HUM Ch 62.2.4 p 3694): the framebuffer write-back cache and the texture
 //! cache.
 //!
-//! This is the gap that mattered on dev. The HAL turns the framebuffer cache
-//! ON before every stroked line and every triangle (ra8_drw_draw.c writes
-//! CENABLEFX | CENABLETX | CFLUSHFX just ahead of the CONTROL/ORIGIN pair),
-//! and board_periph_drw.c declines any render with CENABLEFX set, so every
-//! line and every triangle the driver emitted came back to a blank
-//! framebuffer and the app passed.
+//! The HAL turns the framebuffer cache ON before every stroked line and every
+//! triangle (ra8_drw_draw.c writes CENABLEFX | CENABLETX | CFLUSHFX just ahead
+//! of the CONTROL/ORIGIN pair), so renders with CENABLEFX set must be modelled
+//! rather than declined as blank frames.
 //!
 //! WHAT IS MODELLED is where a rendered pixel IS. With the cache on, a
 //! painted pixel is held here and is NOT in memory until a CFLUSHFX writes

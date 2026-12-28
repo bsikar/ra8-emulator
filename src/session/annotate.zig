@@ -130,7 +130,7 @@ test "annotate mappingSymbol and hexImmediate parse valid tokens and reject malf
 }
 
 test "annotate line and atWithLabels resolve known registers and user labels" {
-    const empty_elf = std.mem.zeroes([52]u8);
+    const empty_elf: [52]u8 = @splat(0);
     const empty_img: elf.Image = .{ .bytes = &empty_elf };
     var t1: text.Text = .{};
     t1.put("nop", .{});

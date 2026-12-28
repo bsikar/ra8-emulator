@@ -176,16 +176,28 @@ fn buildDwarfElf(alloc: std.mem.Allocator, info: []const u8, abbrev: []const u8,
     const df_off: u32 = abbr_off + @as(u32, @intCast(abbrev.len));
     const shstr_off: u32 = df_off + @as(u32, @intCast(df.len));
     const sh_off: u32 = shstr_off + @as(u32, @intCast(shstr.len));
-    var hdr = std.mem.zeroes(elf.Header);
-    hdr.magic = .{ 0x7f, 'E', 'L', 'F' };
-    hdr.class = 1;
-    hdr.data = 1;
-    hdr.version = 1;
-    hdr.e_machine = elf.em_arm;
-    hdr.e_shoff = sh_off;
-    hdr.e_shentsize = @sizeOf(symbols.SectionHeader);
-    hdr.e_shnum = 5;
-    hdr.e_shstrndx = 4;
+    const hdr: elf.Header = .{
+        .magic = .{ 0x7f, 'E', 'L', 'F' },
+        .class = 1,
+        .data = 1,
+        .version = 1,
+        .osabi = 0,
+        .abiversion = 0,
+        .pad = @splat(0),
+        .e_type = 0,
+        .e_machine = elf.em_arm,
+        .e_version = 0,
+        .e_entry = 0,
+        .e_phoff = 0,
+        .e_shoff = sh_off,
+        .e_flags = 0,
+        .e_ehsize = 0,
+        .e_phentsize = 0,
+        .e_phnum = 0,
+        .e_shentsize = @sizeOf(symbols.SectionHeader),
+        .e_shnum = 5,
+        .e_shstrndx = 4,
+    };
     try bw.writeAll(std.mem.asBytes(&hdr));
     try bw.writeAll(info);
     try bw.writeAll(abbrev);
@@ -199,11 +211,18 @@ fn buildDwarfElf(alloc: std.mem.Allocator, info: []const u8, abbrev: []const u8,
         .{ .name = 40, .off = shstr_off, .size = shstr.len },
     };
     for (specs, 0..) |s, idx| {
-        var sh = std.mem.zeroes(symbols.SectionHeader);
-        sh.sh_name = s.name;
-        sh.sh_type = if (idx == 4) 3 else if (idx == 0) 0 else 1;
-        sh.sh_offset = s.off;
-        sh.sh_size = s.size;
+        const sh: symbols.SectionHeader = .{
+            .sh_name = s.name,
+            .sh_type = if (idx == 4) 3 else if (idx == 0) 0 else 1,
+            .sh_flags = 0,
+            .sh_addr = 0,
+            .sh_offset = s.off,
+            .sh_size = s.size,
+            .sh_link = 0,
+            .sh_info = 0,
+            .sh_addralign = 0,
+            .sh_entsize = 0,
+        };
         try bw.writeAll(std.mem.asBytes(&sh));
     }
     return w.toOwnedSlice();

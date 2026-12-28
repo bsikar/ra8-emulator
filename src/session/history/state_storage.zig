@@ -30,13 +30,8 @@ const controller_wiring = .{ "part", "octa" };
 
 pub fn parse(payload: []const u8) Error!Parsed {
     var cursor: fields.Cursor = .{ .bytes = payload };
-    var dummy_mram: mram_mod.Mram = undefined;
-    dummy_mram.otp = undefined;
-    dummy_mram.memory = null;
-    dummy_mram.backing = null;
-    const staged_mram = try mram_snap.read(&cursor, &dummy_mram);
-    if (!staged_mram.fits()) return Error.BadValue;
-    var dummy_ctrl: xspi_mod.Xspi = undefined;
+    try mram_snap.validate(&cursor);
+    var dummy_ctrl: xspi_mod.Xspi = .{};
     try fields.readOver(&cursor, &dummy_ctrl, controller_wiring);
     const prefix = payload[0..cursor.at];
     const nor = try nor_snap.read(&cursor);

@@ -5,6 +5,7 @@ const std = @import("std");
 
 const chip = @import("ra8_chip");
 const components = @import("ra8_components");
+const ext_core = @import("ext_core.zig");
 const ext_wire_a = @import("ext_wire_analysis.zig");
 const handlers = @import("handlers.zig");
 const png = @import("ra8_render").png;
@@ -29,11 +30,7 @@ fn digestHarness(gpa: std.mem.Allocator, h: *session_lib.harness.Harness) !state
     return state_digest.digest(out.written(), .{ .a = null, .b = null });
 }
 
-fn readWordOrZero(sess: *session_lib.api.Session, c: session_lib.api.Core, addr: u32) u32 {
-    var buf: [4]u8 = undefined;
-    sess.read(c, addr, &buf) catch return 0;
-    return std.mem.readInt(u32, &buf, .little);
-}
+const readWordOrZero = ext_core.readWordOrZero;
 
 fn applyInterventions(shadow: *shadow_pool.Shadow, bytes: []const u8) !void {
     if (bytes.len == 0) return;
