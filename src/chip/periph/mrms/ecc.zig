@@ -1,7 +1,7 @@
 //! MRMS: the MRAM ECC controls, their error status, and the program-speed
 //! register, the registers on the R_MRMS window that mrms.zig does not claim.
 //!
-//! Offsets are ra8_flash_regs.h's ra8_mram_off_t, from the R_MRMS base
+//! Offsets are ra8_hal/regs/flash.zig's ra8_mram_off_t, from the R_MRMS base
 //! 0x4013_C000 (HUM Ch 59.5, pp 3554..3580):
 //!
 //!   MRCDECC   +0x0010  code ECC decoder control, 16 bits, key 0x8C, DECECEN bit 1
@@ -16,7 +16,7 @@
 //!   MRPSC     +0x2800  program speed control, MHSPEN bit 0
 //!   MRCEECC   +0x3804  code ECC encoder control, 16 bits, key 0xC0, ECCEN bit 0
 //!
-//! ra8_flash.c writes all of these during init: the speed bit, both ECC
+//! ra8_hal/flash.zig writes all of these during init: the speed bit, both ECC
 //! controls with their keys, and a zero to each error status. Before this
 //! file they fell to the sparse register file and every flash-using image
 //! reported five unmodelled registers (ra8_ftl_demo, ota_ab_orchestration).
@@ -27,7 +27,7 @@
 //!
 //! NO MRAM ECC ERROR IS EVER RAISED, because this model has no bit cells to
 //! flip. So the status registers hold zero, a store can only clear bits
-//! (writing 0 is how ra8_flash.c clears them), and the four error-address
+//! (writing 0 is how ra8_hal/flash.zig clears them), and the four error-address
 //! registers read zero. Reset values are not taken from the HUM; every
 //! register here starts at zero.
 const std = @import("std");

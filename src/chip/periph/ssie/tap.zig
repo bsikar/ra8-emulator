@@ -8,7 +8,7 @@
 //! transmitted. The tap carries no time; the listener reads virtual time
 //! from the board when it is called.
 //!
-//! SSICR fields, from ra8_ssie_regs.h and ra8_ssie.h on the firmware tree
+//! SSICR fields, from ra8_hal/regs/ssie.zig and ra8_hal/ssie.zig on the firmware tree
 //! (HUM Ch 46.2.1, p 3056 to 3058):
 //! - DWL[21:19] is the data word: 8, 16, 18, 20, 22, 24 or 32 significant
 //!   bits. 111b is prohibited, so it gives no shape.

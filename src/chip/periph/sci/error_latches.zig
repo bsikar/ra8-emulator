@@ -95,7 +95,7 @@ test "only a store carrying ORERC puts the flag down" {
 test "ra8_sci_clear_errors' whole-mask store clears it" {
     var errors = sci_error.Errors{};
     errors.raiseOverrun();
-    // k_ra8_sci_cfclr_default, the mask internal_clear_csr_flags writes.
+    // ra8_sci_cfclr_default, the mask internal_clear_csr_flags writes.
     errors.clear(0x9D07_0010);
     try std.testing.expectEqual(@as(u32, 0), errors.flags());
 }

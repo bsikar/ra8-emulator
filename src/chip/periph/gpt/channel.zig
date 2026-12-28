@@ -45,7 +45,7 @@ const chip_root = @import("../../root.zig");
 /// the window's; this is the name the code here reaches it by.
 const off = win.off;
 
-/// How far apart two channel windows sit (ra8_gpt_regs.h), which is also the
+/// How far apart two channel windows sit (ra8_hal/regs/gpt.zig), which is also the
 /// size of the shadow a channel keeps for what it does not interpret.
 pub const stride: u32 = 0x100;
 

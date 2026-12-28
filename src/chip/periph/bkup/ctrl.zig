@@ -10,7 +10,7 @@
 //! window is a promise to answer all of it, and this file is the rest of that
 //! promise.
 //!
-//! Offsets are from ra8_bkup_regs.h on ra8-firmware zig/dev, relative to the
+//! Offsets are from ra8_hal/regs/bkup.zig on ra8-firmware zig/dev, relative to the
 //! VBTBER address (SYSC 0x4001_E000 + 0xC40) that the window starts at:
 //!
 //!   VBTBER   +0x000  backup-register access enable, VBAE at bit 3

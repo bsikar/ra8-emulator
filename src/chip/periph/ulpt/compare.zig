@@ -22,7 +22,7 @@
 //! a match sets its flag and is counted, and the event path still only sees
 //! the underflow.
 //!
-//! A NOTE ON THE UNDERFLOW BIT: ra8-firmware's ra8_ulpt_regs.h numbers
+//! A NOTE ON THE UNDERFLOW BIT: ra8-firmware's ra8_hal/regs/ulpt.zig numbers
 //! ULPTCR as TUNF bit 4, TEDGA bit 5, TEDGB bit 6, whereas this model and the
 //! ulpt test image use bit 5 for the underflow (matching AGTCR). The firmware
 //! driver never reads any of the three, so TUNDF stays at bit 5 where this

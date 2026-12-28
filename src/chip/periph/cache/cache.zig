@@ -1,7 +1,7 @@
 //! The SCB cache window: the geometry the firmware reads, and the
 //! maintenance it asks for.
 //!
-//! `ra8_cache.c` drives eleven words in the PPB at 0xE000Exxx. The PPB is
+//! `ra8_hal/cache.zig` drives eleven words in the PPB at 0xE000Exxx. The PPB is
 //! plain RAM in this tree, so every one of them read as zero and a
 //! maintenance store landed in a word nothing looked at. Two consequences,
 //! one of them with teeth:
@@ -10,7 +10,7 @@
 //!   instead of the 32 this core has. Every by-address maintenance call then
 //!   did eight times the work: a clean over a 4 KiB DMA buffer wrote DCCMVAC
 //!   1024 times rather than 128, inside a budget the run has to finish in.
-//!   `ra8_spi_b_dma.c` rounds its staging buffers to the same number, so the
+//!   `ra8_hal/spi_b_dma.zig` rounds its staging buffers to the same number, so the
 //!   wrong line size mis-sized those too.
 //!
 //!   Nothing could see that maintenance happened at all. The registers are

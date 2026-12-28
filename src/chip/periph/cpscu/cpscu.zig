@@ -8,11 +8,11 @@
 //! file is the rest of what the firmware in this tree touches: the three bus
 //! controller words, the two bus-initiator MPU words, and the CPU attribution word.
 //!
-//! WHAT THE FIRMWARE DOES WITH THEM. cpu1_pingpong_ipc's trustzone_init.c
+//! WHAT THE FIRMWARE DOES WITH THEM. cpu1_pingpong_ipc's trustzone_init.zig
 //! writes all six in one protected scope, immediately before it releases the
 //! second core, and says why in its own comment: "With these at cold-reset
 //! defaults the M33's view of NS peripherals is gated by the chip's bus
-//! arbiter; the CPU1 SAU init in cpu1_main.c alone is not sufficient to reach
+//! arbiter; the CPU1 SAU init in cpu1_main.zig alone is not sufficient to reach
 //! IPCSAR-attributed channels."
 //!
 //! WHY THEY ARE MODELLED RATHER THAN LEFT TO THE SPARSE BUS, which is the
@@ -39,7 +39,7 @@
 //!
 //! RESET IS ZERO ON ALL SIX. The active-high convention across this window
 //! is that a set bit is the permissive state, so all-zero is "everything
-//! Secure", which is the cold-reset state ra8_dual_core.h names for the one
+//! Secure", which is the cold-reset state ra8_hal/dual_core.zig names for the one
 //! word it talks about ("CPUSAR.CPUSA1 defaults Secure") and the same reset
 //! pscu.zig records for the peripheral attribution words.
 //!
@@ -63,7 +63,7 @@ pub const sram = @import("sram.zig");
 pub const win_base: u32 = 0x4000_8100;
 pub const win_span: u32 = 0x74;
 
-/// Offsets from win_base (trustzone_init.c, absolute addresses in the
+/// Offsets from win_base (trustzone_init.zig, absolute addresses in the
 /// source: 0x4000_8100, _8104, _8110, _8130, _8134, _8170).
 pub const off = struct {
     pub const bussara: u32 = 0x00;

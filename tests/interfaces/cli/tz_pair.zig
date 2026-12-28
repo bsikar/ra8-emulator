@@ -1,7 +1,7 @@
 //! RA8EMU-293's done condition: a TrustZone Secure image and its Non-secure
 //! image (tests/fixtures/trustzone) run as one on the Zig core. The Secure
 //! boot hands off with BLXNS, and the Non-secure side calls the three NSC CGC
-//! veneers (SG, VSCCLRM/CLRM, FPCXT_NS save, BXNS back) and gets k_ra8_ok
+//! veneers (SG, VSCCLRM/CLRM, FPCXT_NS save, BXNS back) and gets ra8_ok
 //! from each.
 const std = @import("std");
 const ra8 = @import("ra8");

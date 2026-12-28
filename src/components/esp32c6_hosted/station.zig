@@ -2,7 +2,7 @@
 //! station joins, the addresses it reports and the events it raises.
 //!
 //! Values follow ra8-firmware's host-test model
-//! (tests/mocks/inc/ra8_c6_model.h): station MAC 09:08:07:06:05:04, AP
+//! (libs/net/fw_c6link): station MAC 09:08:07:06:05:04, AP
 //! "benc" at 02:03:04:05:06:07 on channel 6 with RSSI -55 dBm, and
 //! WIFI_EVENT_STA_START (2) after the station starts. Field numbers follow
 //! esp-hosted-mcu v2.12.12 common/proto/esp_hosted_rpc.proto.

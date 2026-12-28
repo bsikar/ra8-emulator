@@ -168,8 +168,8 @@ test "the real native peer moves a session end to end" {
     // Shared filesystems refuse RENAME_NOREPLACE with EINVAL; the end-to-end
     // move needs a filesystem that honors the flag (CI's ext4 does).
     if (!history.move.linux.noReplaceHonored(fixture.io, f.cache.dir)) return error.SkipZigTest;
-    var cwd_buffer: [4096]u8 = undefined;
-    const cwd = std.mem.sliceTo(std.c.getcwd(&cwd_buffer, cwd_buffer.len) orelse return error.CannotResolveCwd, 0);
+    const cwd = try std.Io.Dir.cwd().realPathFileAlloc(fixture.io, ".", fixture.allocator);
+    defer fixture.allocator.free(cwd);
     const peer_path = try std.fmt.allocPrint(fixture.allocator, "{s}/{s}", .{ cwd, test_paths.host_move_peer });
     defer fixture.allocator.free(peer_path);
     const sha = try history.move.provider.digest(fixture.io, peer_path);

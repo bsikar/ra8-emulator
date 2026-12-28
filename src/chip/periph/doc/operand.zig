@@ -53,7 +53,7 @@ test "a 32-bit operand needs the whole word" {
     try std.testing.expect(!mod.carriedBy(0, 1, true));
 }
 
-test "the halfword ra8_doc.c writes through a uint16_t pointer carries" {
+test "the halfword ra8_hal/doc.zig writes through a uint16_t pointer carries" {
     // volatile uint16_t* dodir = (volatile uint16_t*)&reg->DODIR, with
     // DOCR.DOBW clear: lane 0, two bytes wide, 16-bit operand.
     try std.testing.expect(mod.carriedBy(0, 2, false));

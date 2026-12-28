@@ -7,7 +7,7 @@
 //! 10-bit output pipeline, each with its own slope. The global switch
 //! GAMSW.GAMON lives in the OUT block, not here.
 //!
-//! The in-tree driver (ra8_glcdc_gamma.c) writes all sixteen gains and all
+//! The in-tree driver (ra8_hal/glcdc_gamma.zig) writes all sixteen gains and all
 //! sixteen thresholds through this packing, then flips GAMON. dev snoops
 //! none of it: a panel corrected for its own transfer curve came out of that
 //! tree with the uncorrected colours in the witness.

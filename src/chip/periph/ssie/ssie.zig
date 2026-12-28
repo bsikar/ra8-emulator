@@ -192,7 +192,7 @@ pub const Channel = struct {
 
     /// SSIRST. The channel comes back idle with nothing staged: the transmit
     /// FIFO is emptied, and REN and TEN go down while the mode bits above
-    /// them ride through, which is what ra8_ssie.h states as the
+    /// them ride through, which is what ra8_hal/ssie.zig states as the
     /// post-condition of the recovery call that does nothing else.
     fn softReset(self: *Channel) void {
         self.resets +%= 1;

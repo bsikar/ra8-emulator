@@ -1,7 +1,7 @@
 //! RCR4.RCKSEL, the RTC count source, and the one ordering rule the driver's
 //! own bring-up depends on.
 //!
-//! RCR4 sits at +0x28 in the RTC window (ra8_rtc_regs.h, which also records
+//! RCR4 sits at +0x28 in the RTC window (ra8_hal/regs/rtc.zig, which also records
 //! that there is no RCR3 on this part and that +0x26 is reserved). Bit 0 is
 //! RCKSEL: 0 selects the 32.768 kHz sub-clock crystal, 1 the internal LOCO
 //! (sub-clock and LOCO sources, which the
@@ -29,7 +29,7 @@
 //! inventing a refusal would put words in its mouth. The byte still lands.
 //!
 //! NOT MODELLED: the six-clock settle delay after switching source.
-//! k_ra8_rtc_clk_six_clocks_ms after the RCKSEL store because HUM Ch 26.3.2
+//! ra8_rtc_clk_six_clocks_ms after the RCKSEL store because HUM Ch 26.3.2
 //! p 1243 asks for at least six clocks of the count source, but this model
 //! counts a second of its own rather than running a 32.768 kHz source, so
 //! it has no clock to count six of. The bits above RCKSEL stay shadow too:

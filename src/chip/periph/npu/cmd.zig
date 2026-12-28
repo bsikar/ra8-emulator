@@ -1,7 +1,7 @@
 //! The command stream the NPU model can read, and nothing about registers.
 //!
 //! ra8_emulator is not a Vela interpreter, so the stream this model executes
-//! is the small documented stand-in from inc/ra8_npu_fake_cmd.h on dev: five
+//! is the small documented stand-in from libs/core/fw_npu on dev: five
 //! words, a marker in the top half of the first one, an opcode in its bottom
 //! half, then a source region, a destination region, a byte count and a
 //! constant. A real Vela program carries none of that, which is exactly how

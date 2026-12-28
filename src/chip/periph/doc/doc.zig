@@ -1,11 +1,11 @@
 //! DOC: the Data Operation Circuit, so a hardware sum equals its own reference.
 //!
-//! The RA8D2 DOC lives at 0x4031_1000 (HUM Ch 57.2, ra8_doc_regs.h) and is one
+//! The RA8D2 DOC lives at 0x4031_1000 (HUM Ch 57.2, ra8_hal/regs/doc.zig) and is one
 //! accumulator with a comparator bolted to it. Until now it fell through to the
 //! sparse register file, and a sparse cell cannot accumulate: `doc_demo`
 //! chains an eight-entry add through the unit and compares the hardware
 //! sum against a portable software sum, so DODSR0 reading back a stand-in
-//! latched LED2 every run. The `RA8_OFF_TARGET` shortcut in ra8_doc.c that
+//! latched LED2 every run. The `RA8_OFF_TARGET` shortcut in ra8_hal/doc.zig that
 //! computes the result in software is compiled out of the cross-target image
 //! the emulator actually runs, so the genuine "write DODIR, read DODSR0" path
 //! has to work.
@@ -467,7 +467,7 @@ test "a 32-bit operand put in as two halfwords runs nothing at all" {
     try std.testing.expectEqual(@as(u32, 2), unit.refused());
 }
 
-test "a halfword store still carries the 16-bit operand ra8_doc.c writes" {
+test "a halfword store still carries the 16-bit operand ra8_hal/doc.zig writes" {
     var unit = test_Doc.init();
     unit.write(test_regAddress(test_off_docr), 1, @backingInt(test_Mode.add)); // DOBW clear
     unit.write(test_regAddress(test_off_dodsr0), 4, 0x0100);

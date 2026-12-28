@@ -7,7 +7,7 @@
 //! out its whole budget.
 //!
 //! The six compare/capture registers sit at +0x4C through +0x60, one word
-//! each, from ra8-firmware's ra8_gpt_regs.h on zig/dev (`GTCCR[6]`, between
+//! each, from ra8-firmware's ra8_hal/regs/gpt.zig on zig/dev (`GTCCR[6]`, between
 //! GTCNT at +0x48 and GTPR at +0x64). That header is what the GPT file's own
 //! note said did not exist; it does, so A and B are compared here. The two
 //! buffer halves, GTCCR[2] and GTCCR[3], now feed A and B at the end of a
@@ -39,7 +39,7 @@ const std = @import("std");
 
 const chip_root = @import("../../root.zig");
 
-/// Where the compare/capture array sits in a channel (ra8_gpt_regs.h).
+/// Where the compare/capture array sits in a channel (ra8_hal/regs/gpt.zig).
 pub const off = struct {
     pub const gtccra: u32 = 0x4C;
     pub const gtccrb: u32 = 0x50;

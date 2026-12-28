@@ -1,8 +1,8 @@
 //! GTCR.MD: the shape a GPT channel counts in.
 //!
-//! GTCR (+0x2C) carries MD at bits 16..19 (ra8_gpt.c `ra8_gpt_gtcr_bits_t`,
-//! `k_ra8_gpt_gtcr_md_shift = 16`, citing HUM Ch 22.2.5 "GTCR : General PWM
-//! Timer Control Register" p 904..906). `ra8_gpt_mode_t` in ra8_gpt.h names
+//! GTCR (+0x2C) carries MD at bits 16..19 (ra8_hal/gpt.zig `ra8_gpt_gtcr_bits_t`,
+//! `ra8_gpt_gtcr_md_shift = 16`, citing HUM Ch 22.2.5 "GTCR : General PWM
+//! Timer Control Register" p 904..906). `ra8_gpt_mode_t` in ra8_hal/gpt.zig names
 //! five encodings and no others:
 //!
 //!   0  saw-wave PWM, up-count
@@ -44,7 +44,7 @@
 //! both the shape a channel asked for and the one it actually counted in.
 //!
 //! NOT MODELLED, AND NOT GUESSED: what separates the three triangle
-//! encodings. ra8_gpt.h names 4, 5 and 6 as "symmetric", "PWM 1" and "PWM 2",
+//! encodings. ra8_hal/gpt.zig names 4, 5 and 6 as "symmetric", "PWM 1" and "PWM 2",
 //! and neither tree says how their duty loading differs; they count the same
 //! triangle here, which is the part of the difference GTCNT can show. The
 //! encodings nobody names (2, 3 and 7..15) count in saw mode rather than
@@ -54,13 +54,13 @@ const std = @import("std");
 
 const chip_root = @import("../../root.zig");
 
-/// Where MD sits in GTCR (ra8_gpt.c, HUM Ch 22.2.5 p 904..906).
+/// Where MD sits in GTCR (ra8_hal/gpt.zig, HUM Ch 22.2.5 p 904..906).
 pub const field = struct {
     pub const md: u32 = 0x000F_0000;
     pub const shift: u5 = 16;
 };
 
-/// The MD encodings ra8_gpt.h names.
+/// The MD encodings ra8_hal/gpt.zig names.
 pub const Mode = enum(u32) {
     saw_pwm = 0,
     saw_one_shot = 1,

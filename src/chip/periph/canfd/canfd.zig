@@ -612,7 +612,7 @@ test "a frame the filter took is dropped when the FIFO was never enabled" {
 
 test "the enable write in GL_RESET is refused and the frame still drops" {
     var model = canfd.Canfd.init();
-    // The order ra8_canfd.c warns against: RFE asked for before the global
+    // The order ra8_hal/canfd.zig warns against: RFE asked for before the global
     // machine leaves reset.
     model.write(unit0 + rx_config.off_rfcc0, 4, depth_4 | rx_config.field.rfe);
     try std.testing.expectEqual(@as(u32, 1), model.units[0].rx.refused);
@@ -653,7 +653,7 @@ const canfd = @This();
 
 const rx_config = chip_self.rx.config;
 
-/// CFDRFCC.RFDC = 001b, the four-message depth ra8_canfd.c programs.
+/// CFDRFCC.RFDC = 001b, the four-message depth ra8_hal/canfd.zig programs.
 const depth_4: u32 = 1 << 8;
 
 const unit0 = canfd.unit0_base;
@@ -663,7 +663,7 @@ const unit1 = canfd.unit1_base;
 /// Bring both mode machines of one unit into operation, the way the driver
 /// does: global first, then the channel.
 fn test_start(model: *canfd.Canfd, base: u32) void {
-    // ra8_canfd.c programs the FIFO depth while the global machine is still
+    // ra8_hal/canfd.zig programs the FIFO depth while the global machine is still
     // in reset, brings both machines up, and only then sets RFE, which does
     // not take in GL_RESET. See src/chip/periph/canfd/rx/config.zig.
     model.write(base + rx_config.off_rfcc0, 4, depth_4);

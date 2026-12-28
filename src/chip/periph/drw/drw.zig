@@ -1,6 +1,6 @@
 //! DRW: the D/AVE 2D drawing engine, and the pixels it actually stores.
 //!
-//! RA8D2 D/AVE 2D rasterizer at 0x4044_4000 (HUM Ch 62, ra8_drw_regs.h),
+//! RA8D2 D/AVE 2D rasterizer at 0x4044_4000 (HUM Ch 62, ra8_hal/regs/drw.zig),
 //! gated by the graphics power domain (pdctr.zig; issue #247). Blend math
 //! lives in blend.zig and bulk row-chunk fast paths live in render_fast.zig.
 //!

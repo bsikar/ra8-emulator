@@ -1,5 +1,5 @@
 //! Ten SCI_B channels at 0x4035_8000, stride 0x100 (HUM Ch29;
-//! ra8_sci_regs.h). The EK-RA8D2 console uses SCI8 on PD02/PD03.
+//! ra8_hal/regs/sci.zig). The EK-RA8D2 console uses SCI8 on PD02/PD03.
 //!
 //! RDR/+0x00 and TDR/+0x04 use byte 0. Accesses missing that lane are
 //! rejected and counted; refused reads do not consume queued input.

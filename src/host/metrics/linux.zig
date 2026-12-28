@@ -19,9 +19,10 @@ pub fn read() !Raw {
     return raw;
 }
 fn readFile(path: [*:0]const u8, into: []u8) ![]const u8 {
-    const fd = std.c.open(path, .{ .CLOEXEC = true }, @as(c_uint, 0));
-    if (fd < 0) return error.Unavailable;
-    defer _ = std.c.close(fd);
+    const rc = std.os.linux.open(path, .{ .CLOEXEC = true }, 0);
+    if (std.os.linux.errno(rc) != .SUCCESS) return error.Unavailable;
+    const fd: std.posix.fd_t = @intCast(rc);
+    defer _ = std.os.linux.close(fd);
     const n = try std.posix.read(fd, into);
     return into[0..n];
 }

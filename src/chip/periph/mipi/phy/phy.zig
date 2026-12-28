@@ -1,12 +1,12 @@
 //! MIPI D-PHY: the physical layer under DSI and CSI, so its init sequence
 //! can end.
 //!
-//! The block is one window at 0x4034_6C00 (ra8_glcdc_regs.h,
-//! k_ra8_mipi_phy_base_addr, between MIPI DSI at 0x4034_6000 and MIPI CSI at
+//! The block is one window at 0x4034_6C00 (ra8_hal/regs/glcdc.zig,
+//! ra8_mipi_phy_base_addr, between MIPI DSI at 0x4034_6000 and MIPI CSI at
 //! 0x4034_7000). Nothing modelled it, so every access fell through to the
 //! sparse register file, and that had teeth: DPHYSFR is read-only status the
 //! firmware never writes, so the sparse file handed back zero forever.
-//! ra8_mipi_phy.c spins on it twice in one init, through
+//! ra8_hal/mipi_phy.zig spins on it twice in one init, through
 //! internal_mipi_phy_wait_set with a 4096-poll budget, once for PWRSF after
 //! it powers the LDO and once for PLLSF after it clears PLLSTP. Both burned
 //! their whole budget and returned a hardware timeout, so ra8_mipi_phy_init
@@ -30,7 +30,7 @@
 //!
 //! THE PLL COMES OUT OF RESET STOPPED, AND ITS COEFFICIENTS ARE LOCKED WHILE
 //! IT RUNS. DPHYPLOCR.PLLSTP reads 1 after reset (HUM Ch 64.2.3 p 3824,
-//! quoted in ra8_mipi_phy_regs.h), and DPHYPLFCR and DPHYESCCR only take a
+//! quoted in ra8_hal/regs/mipi_phy.zig), and DPHYPLFCR and DPHYESCCR only take a
 //! store while it does. Both halves live in src/chip/periph/mipi/phy/pll_lock.zig
 //! with the citations; the consequence here is that the lock flag comes up on
 //! the DPHYPLOCR write that ENDS the host sequence, which is the write the

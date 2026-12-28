@@ -31,7 +31,7 @@ pub const phy = struct {
     pub const clhs2lp: u32 = 1 << 27;
     pub const dlulpent: u32 = 1 << 28;
     pub const dlulpext: u32 = 1 << 29;
-    /// k_ra8_mipi_dsi_plsr_clear_all, the events PLSCR can take down.
+    /// ra8_mipi_dsi_plsr_clear_all, the events PLSCR can take down.
     pub const events: u32 = clulpent | clulpext | cllp2hs | clhs2lp | dlulpent | dlulpext;
 };
 

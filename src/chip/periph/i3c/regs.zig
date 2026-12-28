@@ -4,7 +4,7 @@
 //! Split out of `src/chip/periph/i3c/i3c.zig`, which owns the transfer machine, the
 //! device registry and the counters. This file owns the access rule alone.
 //!
-//! EVERY REGISTER IN THIS WINDOW IS A WORD (HUM Ch 40, ra8_i3c_regs.h): the
+//! EVERY REGISTER IN THIS WINDOW IS A WORD (HUM Ch 40, ra8_hal/regs/i3c.zig): the
 //! condition request at +0x140, the data port at +0x158, the bus status at
 //! +0x1D0, the transfer status at +0x1E0, the bus-condition status at +0x210.
 //! `i3c.zig` switched on the exact byte offset of an access and ignored its

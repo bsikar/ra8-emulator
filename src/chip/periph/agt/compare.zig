@@ -1,6 +1,6 @@
 //! The AGT compare-match function: whether a compare is armed at all.
 //!
-//! AGTCMSR sits at +0x0E in every channel's window (ra8_agt_regs.h,
+//! AGTCMSR sits at +0x0E in every channel's window (ra8_hal/regs/agt.zig,
 //! HUM Ch 24.2.9 p 1172) and carries three bits per side:
 //!
 //!   TCMEA  b0   compare match A enable      TCMEB  b4
@@ -14,10 +14,10 @@
 //! armed compare from a parked one and used a rule of its own instead: a
 //! compare value of zero counts as unarmed. That rule is wrong at both ends.
 //! A driver that parks a side writes 0xFFFF into it, not zero
-//! (`k_ra8_agt_compare_parked_value`, ra8_agt.c line 537), so a parked side
+//! (`ra8_agt_compare_parked_value`, ra8_hal/agt.zig line 537), so a parked side
 //! still matched; and a channel that never enabled the function at all still
 //! raised TCMAF, which is the case every image in this tree was in.
-//! ra8_agt_pulse_init (ra8_agt.c line 615) writes the enable bit and its
+//! ra8_agt_pulse_init (ra8_hal/agt.zig line 615) writes the enable bit and its
 //! output bit together, and both teardown paths write AGTCMSR = 0
 //! (lines 764, and the deinit that follows it), so the bit really is the
 //! driver's own switch.
@@ -31,7 +31,7 @@ const std = @import("std");
 
 const chip_root = @import("../../root.zig");
 
-/// AGTCMSR's offset in a channel's window (ra8_agt_regs.h).
+/// AGTCMSR's offset in a channel's window (ra8_hal/regs/agt.zig).
 pub const off_cmsr: u32 = 0x0E;
 
 /// AGTCMSR bit masks (HUM Ch 24.2.9 p 1172).

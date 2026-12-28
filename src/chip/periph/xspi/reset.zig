@@ -1,5 +1,5 @@
 //! The software reset the IS25LX512M takes: RSTEN (0x66), then RST (0x99),
-//! with nothing in between (datasheet Ch 8.20/8.21). ra8_xspi.c issues the
+//! with nothing in between (datasheet Ch 8.20/8.21). ra8_hal/xspi.zig issues the
 //! pair twice at bring-up, once as 8D opcode-plus-complement and once as a
 //! plain 1S byte, because it cannot know which protocol the part woke in.
 //!

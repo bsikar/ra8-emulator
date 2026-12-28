@@ -2,10 +2,10 @@
 //!
 //! HUM Ch 27.3.2 is called "Controlling Writes to the WDTCR, WDTRCR, and
 //! WDTCSTPR Registers", and what it controls is how many: one apiece, after
-//! which the register is deaf for the rest of the run. ra8_wdt.h states the
+//! which the register is deaf for the rest of the run. ra8_hal/wdt.zig states the
 //! same rule against `ra8_wdt_init` in so many words, "The WDT control
 //! registers can only be written once after reset (HUM Ch 27.3.2 ...), so
-//! subsequent calls have no effect", and ra8_wdt.c repeats it in its own file
+//! subsequent calls have no effect", and ra8_hal/wdt.zig repeats it in its own file
 //! header: the driver "writes WDTCR / WDTRCR / WDTCSTPR exactly once and then
 //! refreshes WDTRR to arm the counter".
 //!

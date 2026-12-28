@@ -3,7 +3,7 @@
 //! cache.
 //!
 //! The HAL turns the framebuffer cache ON before every stroked line and every
-//! triangle (ra8_drw_draw.c writes CENABLEFX | CENABLETX | CFLUSHFX just ahead
+//! triangle (ra8_hal/drw_draw.zig writes CENABLEFX | CENABLETX | CFLUSHFX just ahead
 //! of the CONTROL/ORIGIN pair), so renders with CENABLEFX set must be modelled
 //! rather than declined as blank frames.
 //!

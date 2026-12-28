@@ -10,14 +10,14 @@ const std = @import("std");
 
 const chip_root = @import("../../root.zig");
 
-/// SSIFCR.SSIRST (ra8_ssie_regs.h `k_ra8_ssie_mask_ssirst`).
+/// SSIFCR.SSIRST (ra8_hal/regs/ssie.zig `ra8_ssie_mask_ssirst`).
 pub const mask = struct {
     pub const ssirst: u32 = 0x0001_0000;
 };
 
 /// SSICR bits the reset takes down. The mode bits above these ride through.
 pub const clears = struct {
-    /// SSICR.REN | SSICR.TEN, the pair ra8_ssie.h says the reset touches.
+    /// SSICR.REN | SSICR.TEN, the pair ra8_hal/ssie.zig says the reset touches.
     pub const enables: u32 = 0x0000_0003;
 };
 

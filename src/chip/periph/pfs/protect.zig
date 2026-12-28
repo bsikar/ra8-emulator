@@ -10,7 +10,7 @@
 //!
 //! Skipping the unlock does not fault and does not report: the pin write
 //! silently goes nowhere, and the driver carries on believing the pin is
-//! routed. ra8_pfs_pwpr_unlock() in ra8_pfs_regs.h does exactly those four
+//! routed. ra8_pfs_pwpr_unlock() in ra8_hal/regs/pfs.zig does exactly those four
 //! stores (both the NS and the Secure path), and ra8_pfs_pwpr_lock() writes 0
 //! then 1 << 7 to close it again.
 //!

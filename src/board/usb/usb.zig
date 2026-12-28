@@ -22,7 +22,7 @@ const usbhs = @import("ra8_chip").periph.usbhs;
 pub const Due = Bounded(u16, 1);
 
 pub const event = struct {
-    /// ELC_EVENT_USBFS_INT (ra8_elc_regs.h k_ra8_elc_event_usbfs_int).
+    /// ELC_EVENT_USBFS_INT (ra8_hal/regs/elc.zig ra8_elc_event_usbfs_int).
     pub const usbfs_int: u16 = 0x09A;
 };
 

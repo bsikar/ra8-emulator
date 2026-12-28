@@ -64,7 +64,7 @@ pub const window = win;
 /// One channel, reached as `gpt.Channel` the way it was when it lived here.
 pub const Channel = ch.Channel;
 
-/// GPT geometry (ra8_gpt_regs.h).
+/// GPT geometry (ra8_hal/regs/gpt.zig).
 pub const win_base: u32 = 0x4032_2000;
 pub const stride: u32 = ch.stride;
 pub const channels: usize = 14;

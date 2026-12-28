@@ -1,11 +1,11 @@
 //! GTBER: the compare a channel takes up at the end of a cycle.
 //!
-//! GTBER sits at +0x40 (ra8_gpt_regs.h, `R_GPT0.GTBER`, "Buffer Enable").
+//! GTBER sits at +0x40 (ra8_hal/regs/gpt.zig, `R_GPT0.GTBER`, "Buffer Enable").
 //! Its CCRA field is bits 16..17 and its CCRB field is bits 18..19, and
 //! setting the lower bit of a pair selects single-buffer operation: the value
 //! firmware parked in the buffer register moves into the live compare at the
-//! end of the counting cycle. That is ra8_gpt.c's `ra8_gpt_buffer_bits_t`
-//! (`k_ra8_gpt_gtber_ccra_single` 0x0001_0000, `k_ra8_gpt_gtber_ccrb_single`
+//! end of the counting cycle. That is ra8_hal/gpt.zig's `ra8_gpt_buffer_bits_t`
+//! (`ra8_gpt_gtber_ccra_single` 0x0001_0000, `ra8_gpt_gtber_ccrb_single`
 //! 0x0004_0000), citing HUM Ch 22.2.17 "GTBER" p 932..935. The buffer that
 //! feeds GTCCRA is GTCCR[2] at +0x54 and the one that feeds GTCCRB is
 //! GTCCR[3] at +0x58; the driver names them C and E (`ra8_gpt_ccr_idx_t`,
@@ -15,7 +15,7 @@
 //! compare/capture words compare.zig deliberately left alone, so nothing
 //! carried a parked value across. That is not a small gap: the HAL's only
 //! runtime duty setter never touches the live register at all.
-//! `ra8_gpt_duty_cycle_set` (ra8_gpt.c line 613) writes the new compare into
+//! `ra8_gpt_duty_cycle_set` (ra8_hal/gpt.zig line 613) writes the new compare into
 //! GTCCR[2] or GTCCR[3] and asserts the matching GTBER bit, and
 //! `ra8_gpt_three_phase_set_duty` (line 833) does the same for all three
 //! motor channels. Against the old model every one of those calls returned
@@ -52,7 +52,7 @@ const compare = @import("compare.zig");
 
 const chip_root = @import("../../root.zig");
 
-/// Where the register and its two buffers sit in a channel (ra8_gpt_regs.h).
+/// Where the register and its two buffers sit in a channel (ra8_hal/regs/gpt.zig).
 pub const off = struct {
     pub const gtber: u32 = 0x40;
     /// GTCCR[2], the buffer GTCCRA reloads from.
@@ -61,7 +61,7 @@ pub const off = struct {
     pub const buffer_b: u32 = 0x58;
 };
 
-/// GTBER's buffer-enable fields (ra8_gpt.c, HUM Ch 22.2.17 p 932..935).
+/// GTBER's buffer-enable fields (ra8_hal/gpt.zig, HUM Ch 22.2.17 p 932..935).
 pub const field = struct {
     const ccra: u32 = 0x0003_0000;
     pub const ccrb: u32 = 0x000C_0000;

@@ -2,12 +2,12 @@
 //!
 //! SPDR carries a word; how much of that word leaves the channel is
 //! SPCMD0's business. SPB[20:16] holds N-1 for an N-bit frame
-//! (ra8_spi_regs.h, HUM Ch 43.2.7 p 2893) and the header names exactly
+//! (ra8_hal/regs/spi.zig, HUM Ch 43.2.7 p 2893) and the header names exactly
 //! three encodings the driver programmes: 0x07 for 8 bits, 0x0F for 16 and
 //! 0x1F for 32. LSBF (bit 12) decides which end of the frame goes out
 //! first.
 //!
-//! The driver depends on both. `internal_apply_bit_width` in ra8_spi_b.c
+//! The driver depends on both. `internal_apply_bit_width` in ra8_hal/spi_b.zig
 //! rewrites SPB before a transfer and then pushes whole uint16_t or
 //! uint32_t units into SPDR, and `internal_spcmd` sets LSBF from the
 //! caller's config. A model that clocks eight bits whatever SPB says hands
@@ -42,7 +42,7 @@ const std = @import("std");
 const chip_root = @import("../../root.zig");
 
 /// Where the command registers sit in a channel's window
-/// (ra8_spi_regs.h: SPCMD0 at +0x14, eight slots of four bytes).
+/// (ra8_hal/regs/spi.zig: SPCMD0 at +0x14, eight slots of four bytes).
 pub const off = struct {
     pub const spcmd0: u32 = 0x14;
     pub const registers: usize = 8;
@@ -57,7 +57,7 @@ pub const field = struct {
     const lsbf: u32 = 0x0000_1000;
 };
 
-/// The SPB encodings ra8_spi_regs.h names.
+/// The SPB encodings ra8_hal/regs/spi.zig names.
 pub const spb = struct {
     const eight: u32 = 0x07;
     pub const sixteen: u32 = 0x0F;

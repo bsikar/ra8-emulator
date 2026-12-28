@@ -1,11 +1,11 @@
 //! CAC: the Clock Frequency Accuracy Measurement Circuit, so a clock check ends.
 //!
-//! The RA8D2 CAC lives at 0x4020_2400 (HUM Ch 10.2, ra8_cac_regs.h) and counts
+//! The RA8D2 CAC lives at 0x4020_2400 (HUM Ch 10.2, ra8_hal/regs/cac.zig) and counts
 //! edges of one clock inside a window of another, then says whether the count
 //! landed between two firmware-programmed limits. Until now it fell through to
 //! the sparse register file, and a sparse cell cannot finish a measurement:
 //! CACR0.CFME went in, and the driver then sat on CASTR waiting for MENDF to
-//! appear. `ra8_cac.c` polls that flag with no timeout of its own, so without
+//! appear. `ra8_hal/cac.zig` polls that flag with no timeout of its own, so without
 //! this model a clock check was an endless loop rather than a result.
 //!
 //!   CACR0   (+0x00, 8b)  CFME, the measurement enable
@@ -29,7 +29,7 @@
 //! bit to read back clear, and says why: "HUM Ch 10.2.1 CACR0 p 421 -- CFME
 //! must be cleared before CACR1/CACR2/limits are programmed (FSP r_cac.c
 //! r_cac_hw_configure() does the same, then waits on CACR0 readback)"
-//! (ra8_cac.c lines 106-109). Nothing here checked it: CACR1, CACR2, CAULVR
+//! (ra8_hal/cac.zig lines 106-109). Nothing here checked it: CACR1, CACR2, CAULVR
 //! and CALLVR took a store at any moment, so a run could not tell a correct
 //! bring-up from one that moved the reference clock or the window out from
 //! under a measurement already enabled. A hot store is COUNTED AND STILL

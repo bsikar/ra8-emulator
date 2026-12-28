@@ -7,7 +7,7 @@
 //! TMTRF is 00b, so once a frame has gone and left TMTRF = 10b, every
 //! later TMTR is dropped on the floor until software clears the byte.
 //!
-//! ra8_canfd_frame.c's ra8_canfd_transmit opens with exactly that clear,
+//! ra8_hal/canfd_frame.zig's ra8_canfd_transmit opens with exactly that clear,
 //! and its comment records the symptom of not doing it: "After the first
 //! successful TX the chip leaves TMTRF=10b ("transmission successful")
 //! and silently drops every subsequent TXREQ -- the symptom is the first

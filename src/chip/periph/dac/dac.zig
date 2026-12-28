@@ -1,7 +1,7 @@
 //! DAC_B: the two 12-bit D/A channels, and the enable bit that decides
 //! whether a code written to one of them is an output at all.
 //!
-//! DAC_B0 sits at 0x4023_3000 and DAC_B1 0x100 above it (ra8_dac_b_regs.h,
+//! DAC_B0 sits at 0x4023_3000 and DAC_B1 0x100 above it (ra8_hal/regs/dac_b.zig,
 //! FSP R_DAC_B0_Type). Each channel is a {DADR, DACR0, DACR1, DACR2} set, and
 //! the part has no conversion-result readback: a driver writes a 12-bit code
 //! to DADR and that is the whole output path. So what firmware can observe
@@ -36,7 +36,7 @@
 //!
 //! THE HALFWORD ABOVE DADR IS NOT DADR. The register is sixteen bits wide at
 //! +0x00 and the sixteen bits above it are the reserved gap FSP carries as
-//! `reserved_dadr` and ra8_dac_b_regs.h marks "RESERVED (must read as 0)".
+//! `reserved_dadr` and ra8_hal/regs/dac_b.zig marks "RESERVED (must read as 0)".
 //! Every access landing in that upper half used to run the DADR prong, so a
 //! store there was taken for a code: it walked the enable gate and bumped
 //! `outputs`, `dark` or `blocked` and could move `peak`, reporting a waveform
@@ -46,7 +46,7 @@
 //! header says and a store to it latches nothing, counted in `above_data`.
 //! An access that STARTS in DADR still carries, whatever its width: a word
 //! store at +0x00 is the whole pair and its upper half is dropped, and the
-//! driver's own single 16-bit store to DADR (ra8_dac_b.c:182) is untouched.
+//! driver's own single 16-bit store to DADR (ra8_hal/dac_b.zig:182) is untouched.
 //!
 //! NOT MODELLED, AND NOT GUESSED: DACR0.DAE and DACR2.OFSSEL, for the reasons
 //! that file gives. The rest of the window is shadowed so a read-modify-write

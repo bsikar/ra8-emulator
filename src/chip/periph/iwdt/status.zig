@@ -2,7 +2,7 @@
 //! only a written zero takes off.
 //!
 //! The status register packs three things into sixteen bits (HUM Ch 28.2.2
-//! p 1274, via ra8-firmware `ra8_iwdt_regs.h`): CNTVAL[13:0], the down-counter
+//! p 1274, via ra8-firmware `ra8_hal/regs/iwdt.zig`): CNTVAL[13:0], the down-counter
 //! itself, read-only; UNDFF bit 14, the underflow; and REFEF bit 15, the
 //! refresh error. Both flags are write-ZERO-to-clear, the same opposite
 //! polarity the WDT status register has.

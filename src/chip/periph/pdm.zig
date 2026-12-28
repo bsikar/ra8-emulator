@@ -13,7 +13,7 @@ const std = @import("std");
 
 const periph = @import("registry.zig");
 
-/// PDM-IF geometry (ra8_pdm_regs.h, and dev's own k_pdm_* window).
+/// PDM-IF geometry (ra8_hal/regs/pdm.zig, and dev's own k_pdm_* window).
 pub const win_base: u32 = 0x4025_6000;
 pub const win_span: u32 = 0x400;
 pub const channel_count: usize = 3;

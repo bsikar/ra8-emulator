@@ -245,7 +245,7 @@ test "SET_ADDRESS and SET_CONFIGURATION move the device the host enumerates" {
     try std.testing.expectEqual(.ack, loop.answer());
 }
 
-/// The driver opens a bulk pipe the way ra8_usb_device.c does.
+/// The driver opens a bulk pipe the way ra8_usb_core does.
 fn open(device: *usbfs.Device, n: u16, endpoint: u16, in: bool) void {
     const dir: u16 = if (in) usbfs.pipe.cfg.dir_in else 0;
     device.write(at(regs.reg.pipesel), 2, n);

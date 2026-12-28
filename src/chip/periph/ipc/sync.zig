@@ -55,7 +55,7 @@ const std = @import("std");
 
 const chip_root = @import("../../root.zig");
 
-/// Semaphore geometry (ra8_ipc_regs.h, IPCSEM0 0x000 .. IPCSEM15 0x03C).
+/// Semaphore geometry (ra8_hal/regs/ipc.zig, IPCSEM0 0x000 .. IPCSEM15 0x03C).
 pub const sem = struct {
     pub const base: u32 = 0x000;
     pub const count: usize = 16;

@@ -97,7 +97,7 @@ test "a store comes up zeroed even where the last one wrote" {
 }
 
 test "the cpu1 marker handshake crosses both the alias and the core" {
-    // cpu1_main.c: CPU1 is a permanent-NS controller and writes its boot
+    // cpu1_main.zig: CPU1 is a permanent-NS controller and writes its boot
     // markers through the Non-secure view; CPU0 reads the standard one.
     var cpu0 = try Store.init(null);
     defer cpu0.deinit();

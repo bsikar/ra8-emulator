@@ -9,7 +9,7 @@
 //! EVERY PCNTR WORD IS A PAIR OF 16-BIT REGISTERS, AND FIRMWARE USES BOTH
 //! NAMES. The RA8 header declares the four combined words and, in the same
 //! union, the eight halves they are made of (HUM Ch 20.2 p 730-736,
-//! ra8_port_regs.h):
+//! ra8_hal/regs/port.zig):
 //!
 //!   0x00 PCNTR1 = {PODR[31:16], PDR[15:0]}   0x00 PDR   0x02 PODR
 //!   0x04 PCNTR2 = {EIDR[31:16], PIDR[15:0]}  0x04 PIDR  0x06 EIDR

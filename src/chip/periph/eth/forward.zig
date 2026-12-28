@@ -3,9 +3,9 @@
 //!
 //! Offsets are the firmware's, from the MFWD base 0x403C_0000:
 //!   MFWD_CTRL +0x00, MFWD_STS +0x04, MFWD_IE +0x08, MFWD_ICLR +0x0C
-//!     (r_mfwd_regs_t in ra8_ether_regs.h)
+//!     (r_mfwd_regs_t in ra8_hal/regs/ether.zig)
 //!   FWPBFC0[p] +0x4A00 + 0x10*p, FWPBFCSDC0[p] +0x4A04 + 0x10*p, p = 0..2
-//!     (ra8_eth_mfwd.c, quoting the CMSIS R7KA8D2KF_core0.h layout)
+//!     (ra8_hal/eth_mfwd.zig, quoting the CMSIS R7KA8D2KF_core0.h layout)
 //! eth_l3switch_forward_demo writes all of them; unmodelled, the stores fell
 //! to the sparse bus.
 //!

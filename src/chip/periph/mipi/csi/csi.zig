@@ -1,13 +1,13 @@
 //! MIPI CSI-2 receiver: the camera side of the D-PHY, so its short-packet
 //! clear can finish.
 //!
-//! One window at 0x4034_7000 (ra8_glcdc_regs.h, k_ra8_mipi_csi_base_addr,
+//! One window at 0x4034_7000 (ra8_hal/regs/glcdc.zig, ra8_mipi_csi_base_addr,
 //! above the D-PHY at 0x4034_6C00 this block sits on). Nothing modelled it,
 //! so every access fell through to the sparse register file, and that had
 //! teeth in one place: GSST is read-only status the firmware never writes,
 //! so the sparse file answered zero forever.
 //! ra8_mipi_csi_short_packet_clear_fifo drives GSIU.GFCLR and then spins on
-//! GSST.GCD for k_ra8_mipi_csi_gfclr_spin_max = 1024 polls; against zero it
+//! GSST.GCD for ra8_mipi_csi_gfclr_spin_max = 1024 polls; against zero it
 //! burned the whole budget and returned a hardware timeout on a part that
 //! had cleared the FIFO instantly. Same shape as the D-PHY's PWRSF and
 //! PLLSF last slice: a flag that never rises.
@@ -50,7 +50,7 @@ pub const short = @import("short.zig");
 /// Receiver geometry. The bus folds the Non-secure alias at 0x5034_7000
 /// onto this base.
 pub const win_base: u32 = 0x4034_7000;
-/// k_ra8_mipi_csi_window_size, GSIU inclusive.
+/// ra8_mipi_csi_window_size, GSIU inclusive.
 pub const win_span: u32 = 0x298;
 
 pub const off = struct {
@@ -65,7 +65,7 @@ pub const off = struct {
 };
 
 /// MCG as this part reports itself: core version 1, SDLN 2 data lanes,
-/// GSNM 16 FIFO stages, per ra8_mipi_csi_regs.h.
+/// GSNM 16 FIFO stages, per ra8_hal/regs/mipi_csi.zig.
 pub const capability = struct {
     pub const version: u32 = 1;
     pub const lanes: u32 = 2;

@@ -1,7 +1,7 @@
 //! SDRAMC: the external SDRAM controller on R_BUS (RA8EMU-283), and the
 //! SDCLK output control on R_SYSTEM.
 //!
-//! Offsets are ra8_sdramc_regs.h's ra8_sdramc_off_t from the R_BUS.SDRAM
+//! Offsets are ra8_hal/regs/sdramc.zig's ra8_sdramc_off_t from the R_BUS.SDRAM
 //! base 0x4000_3C00 (HUM Ch 15.3.11..15.3.22): SDCCR +0x00, SDCMOD +0x01,
 //! SDAMOD +0x02, SDSELF +0x10, SDRFCR +0x14, SDRFEN +0x16, SDICR +0x20,
 //! SDIR +0x24, SDADR +0x40, SDTR +0x44, SDMOD +0x48 and SDSR +0x50. SDCKOCR

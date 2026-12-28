@@ -7,7 +7,7 @@
 //! it back, and checks the firmware echoed what it was sent.
 //!
 //! A CONTROLLER ENDS A READ BY NOT ACKNOWLEDGING THE LAST BYTE IT WANTED.
-//! ra8_i2c_peripheral.c's own state diagram says so in the TX_ACTIVE box
+//! ra8_hal/i2c_peripheral.zig's own state diagram says so in the TX_ACTIVE box
 //! ("push ICDRT while TDRE set and no NACK, until len") and its exit arrow
 //! ("NACK (controller end) or sent == len"), and the two predicates behind
 //! that box test the bit directly:

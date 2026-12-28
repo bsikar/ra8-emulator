@@ -14,7 +14,7 @@
 //!   ELCSARx  (+0x100/4/8, 32b) security attribution, stored, not enforced
 //!   ELCPARx  (+0x110/4/8, 32b) privilege attribution, stored, not enforced
 //!
-//! Built from ra8_elc_regs.h and HUM Ch 19 p 817..836 so the three-step
+//! Built from ra8_hal/regs/elc.zig and HUM Ch 19 p 817..836 so the three-step
 //! ELSEGR0 software-event sequence and peripheral event links actually fire
 //! downstream consumers instead of falling through to a passive register file.
 //!

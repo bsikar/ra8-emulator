@@ -1,7 +1,7 @@
 //! MIPI DSI host: the panel side of the D-PHY, so the link status the
 //! command path reads is the link it actually programmed.
 //!
-//! One window at 0x4034_6000 (ra8_mipi_dsi_regs.h, k_ra8_mipi_dsi_base_addr_s,
+//! One window at 0x4034_6000 (ra8_hal/regs/mipi_dsi.zig, ra8_mipi_dsi_base_addr_s,
 //! below the D-PHY at 0x4034_6C00 this block drives). Nothing modelled it, so
 //! every access fell through to the sparse register file, and that register
 //! file answers an unwritten cell by alternating 0 and all-ones so a ready-bit
@@ -9,7 +9,7 @@
 //! a status word somebody DECODES it is poison.
 //!
 //! THE BUG WITH TEETH. LINKSR at +0x010 is read-only and the firmware never
-//! writes it, so it alternated. internal_check_link_state (ra8_mipi_dsi_cmd.c
+//! writes it, so it alternated. internal_check_link_state (ra8_hal/mipi_dsi_cmd.zig
 //! line 282) reads it once per ra8_mipi_dsi_send_command and rejects the
 //! command outright when SQ0RUN or SQ1RUN is up, or when VRUN is up and the
 //! command is low-power. On the all-ones read every one of those bits is up,
@@ -51,7 +51,7 @@ const periph = @import("../../registry.zig");
 /// Host geometry. The bus folds the Non-secure alias at 0x5034_6000 onto
 /// this base.
 pub const win_base: u32 = 0x4034_6000;
-/// k_ra8_mipi_dsi_window_bytes, SQCH1DSC[7] inclusive.
+/// ra8_mipi_dsi_window_bytes, SQCH1DSC[7] inclusive.
 pub const win_span: u32 = 0x880;
 
 pub const off = struct {

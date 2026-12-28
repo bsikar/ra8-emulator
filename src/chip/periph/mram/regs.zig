@@ -1,7 +1,7 @@
 //! Extra-MRAM controller register offsets and bitfields (relative to the MRMS
 //! program-mode sub-window; e.g. MSADDR is 0x30 here vs 0x2030 from MRAM base).
 
-/// The MRMS program-mode sub-window (ra8_flash_regs.h). Deliberately narrow:
+/// The MRMS program-mode sub-window (ra8_hal/regs/flash.zig). Deliberately narrow:
 /// it covers only the program-mode registers, not the configuration page
 /// below it.
 pub const regs = struct {

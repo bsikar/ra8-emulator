@@ -1,7 +1,7 @@
 //! CFDRFSTS: what the receive FIFO tells the firmware about itself, and the
 //! one bit in it the firmware is allowed to lower.
 //!
-//! The register sits at +0x044 per FIFO (`ra8_canfd_regs.h`, CFDRFSTS[2]) and
+//! The register sits at +0x044 per FIFO (`ra8_hal/regs/canfd.zig`, CFDRFSTS[2]) and
 //! carries four flags:
 //!
 //!     RFEMP  b0  the FIFO holds nothing
@@ -34,7 +34,7 @@
 //! than a page read for RFMLT itself, and that distinction is worth stating.
 //! No header in this tree gives RFMLT's clear protocol. What this tree does
 //! have is the same chapter's rule for the sibling status register, quoted in
-//! `ra8_canfd.c` and modelled in `error_flags.zig`:
+//! `ra8_hal/canfd.zig` and modelled in `error_flags.zig`:
 //!
 //!     /* HUM Ch 41 p 2772 "CFDCnERFL" -- error flags are W0C: writing 0
 //!      * clears, writing 1 leaves untouched. */

@@ -13,7 +13,7 @@
 //! change. So the PSAR value is directly the mask of bits a Secure write
 //! cannot move, which is why mstp.zig consults this block on every store.
 //!
-//! WHY THIS IS NOT COSMETIC. ra8_mstp.c reads all four words at init
+//! WHY THIS IS NOT COSMETIC. ra8_hal/mstp.zig reads all four words at init
 //! (priv_ra8_mstp_ns_mask_internal) and uses them as the DON'T-CARE mask of
 //! its mandated read-back: `care = ~ns_mask`, then the settle poll checks
 //! only the bits it owns. Its own comment says "on a non-TrustZone system the

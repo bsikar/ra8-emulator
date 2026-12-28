@@ -34,7 +34,7 @@ fn commit(device: *usbfs.Device, curpipe: u16, bytes: []const u8) void {
     device.write(at(regs.reg.cfifoctr), 2, regs.fifo.bval);
 }
 
-/// The device driver opens a bulk pipe the way ra8_usb_device.c does.
+/// The device driver opens a bulk pipe the way ra8_usb_core does.
 fn open(device: *usbfs.Device, n: u16, endpoint: u16, in: bool) void {
     const dir: u16 = if (in) usbfs.pipe.cfg.dir_in else 0;
     device.write(at(regs.reg.pipesel), 2, n);

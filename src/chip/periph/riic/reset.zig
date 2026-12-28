@@ -13,7 +13,7 @@
 //! Ch 39.3.2 has the driver hold IICRST, set ICE, program the bit rate and
 //! the function bits, and only then release the reset, because those are the
 //! registers that may not be moved while the machine is running.
-//! ra8_i2c_config.c walks exactly that sequence and says so by page:
+//! ra8_hal/i2c_config.zig walks exactly that sequence and says so by page:
 //!
 //!     reg->ICCR1 = 0;                     // ICE 0, IICRST 0
 //!     reg->ICCR1 = iicrst;                // hold the reset

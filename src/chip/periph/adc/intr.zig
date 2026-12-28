@@ -1,8 +1,8 @@
 //! ADINTCR: the scan-end interrupt enable, which is why a scan that ran can
 //! still owe the core nothing.
 //!
-//! ADINTCR sits at +0x005C in the ADC_B window (ra8_adc_b_regs.h
-//! `k_ra8_adc_b_off_adintcr`, HUM Ch 53.2.2.6 "Scan End Interrupt Enable
+//! ADINTCR sits at +0x005C in the ADC_B window (ra8_hal/regs/adc_b.zig
+//! `ra8_adc_b_off_adintcr`, HUM Ch 53.2.2.6 "Scan End Interrupt Enable
 //! Register" p 3327). A scan-end event only reaches the ICU when this
 //! register says the interrupt is enabled; with it clear the conversion
 //! still happens, the results still land, and nothing is raised.

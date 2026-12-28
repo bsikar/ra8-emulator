@@ -36,7 +36,7 @@ const store_memory = @import("../test_store_memory.zig");
 pub const regs = @import("regs.zig");
 pub const xfer = @import("xfer.zig");
 
-/// DMAC0 channel geometry (ra8_dmac_regs.h).
+/// DMAC0 channel geometry (ra8_hal/regs/dmac.zig).
 pub const win_base: u32 = 0x4000_A000;
 pub const channel_stride: u32 = 0x40;
 pub const channel_count: usize = 8;

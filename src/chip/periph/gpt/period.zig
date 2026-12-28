@@ -1,7 +1,7 @@
 //! GTPR and GTPBR: the period a channel wraps at, and the one waiting to
 //! become it.
 //!
-//! GTPR sits at +0x64 and GTPBR, its buffer, at +0x68 (ra8_gpt_regs.h lines
+//! GTPR sits at +0x64 and GTPBR, its buffer, at +0x68 (ra8_hal/regs/gpt.zig lines
 //! 79..80, `R_GPT0.GTPR` "Period" and `R_GPT0.GTPBR` "Period buffer"). The
 //! live register was a plain `u32` on the channel and GTPBR was not
 //! interpreted at all, so a store to it fell through to the window shadow:
@@ -10,17 +10,17 @@
 //! THAT IS THE ONLY WAY THE HAL CHANGES A RUNNING CHANNEL'S PERIOD. Both
 //! period setters write the buffer unconditionally and touch the live
 //! register only when the counter is stopped. `ra8_gpt_period_set`
-//! (ra8_gpt.c line 600) is the shape of it:
+//! (ra8_hal/gpt.zig line 600) is the shape of it:
 //!
 //!     reg->GTPBR = period_counts;
-//!     if ((reg->GTCR & k_ra8_gpt_gtcr_cst_mask) == 0U) {
+//!     if ((reg->GTCR & ra8_gpt_gtcr_cst_mask) == 0U) {
 //!       reg->GTPR  = period_counts;
 //!       reg->GTCNT = 0U;
 //!     }
 //!
 //! and `ra8_gpt_set_period` (line 388) does the same. The driver's own
 //! contract says what the part then does with the buffer, twice, in
-//! ra8_gpt.h line 347: "Writes ``period_counts`` to GTPBR; on the next
+//! ra8_hal/gpt.zig line 347: "Writes ``period_counts`` to GTPBR; on the next
 //! overflow the timer loads GTPBR into GTPR", and again at line 364 as a
 //! postcondition, "On the next overflow GTPR is reloaded from GTPBR". It
 //! cites HUM Ch 22.2.21 "GTPR" p 938 and Ch 22.2.17 "GTBER" p 932..935.
@@ -35,7 +35,7 @@
 //!
 //! THE TRANSFER IS UNCONDITIONAL HERE, AND THAT IS A DELIBERATE CHOICE
 //! rather than an invented enable. GTBER's compare halves are modelled from
-//! bit positions ra8_gpt.c names (`k_ra8_gpt_gtber_ccra_single`
+//! bit positions ra8_hal/gpt.zig names (`ra8_gpt_gtber_ccra_single`
 //! 0x0001_0000, `ccrb_single` 0x0004_0000), so buffer.zig can ask
 //! whether firmware enabled a duty transfer. Neither this tree nor
 //! ra8-firmware carries a position for GTBER's PERIOD buffer field, and the
@@ -60,7 +60,7 @@ const std = @import("std");
 const chip_root = @import("../../root.zig");
 
 /// Where the live register and its buffer sit in a channel
-/// (ra8_gpt_regs.h lines 79..80).
+/// (ra8_hal/regs/gpt.zig lines 79..80).
 pub const off = struct {
     pub const gtpr: u32 = 0x64;
     pub const gtpbr: u32 = 0x68;

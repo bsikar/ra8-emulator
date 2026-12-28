@@ -3,7 +3,7 @@
 //! The mixer composites onto a panel, and until now this model had to guess
 //! how big that panel was: it took the furthest a programmed layer reached.
 //! The panel is not the layer. TCON is where the driver writes the timing it
-//! read out of the board's panel table (ra8_glcdc.c internal_program_tcon),
+//! read out of the board's panel table (ra8_hal/glcdc.zig internal_program_tcon),
 //! so the active area, the sync widths and the back porches are all here in
 //! registers, and a layer smaller than the panel leaves background around it
 //! rather than shrinking the glass.
@@ -21,7 +21,7 @@
 
 const std = @import("std");
 
-/// Register byte offsets inside the GLCDC window (ra8_glcdc_regs.h).
+/// Register byte offsets inside the GLCDC window (ra8_hal/regs/glcdc.zig).
 pub const off = struct {
     pub const base: u32 = 0x1400;
     pub const span: u32 = 0x2C;

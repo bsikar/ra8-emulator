@@ -55,7 +55,7 @@ const sources = [_]Source{
 };
 
 /// The PRCR group that has to be open for a store to land: PRC0, the clock
-/// generation circuit (k_ra8_prcr_grp0_cgc).
+/// generation circuit (ra8_prcr_grp0_cgc).
 pub const guard: u16 = prcr.group.cgc;
 
 /// The stop bits and the counters behind the end-of-run line.
@@ -240,7 +240,7 @@ test "stopping PLL1 drops PLL1SF, which is what the driver waits on" {
 test "PLL2SF reads clear until PLL2 is actually started" {
     var t_guard = test_unlocked();
     var osc = test_oscsf.Oscillators.init(&t_guard);
-    // ra8_cgc_usb.c line 271 tests this once to decide whether to start PLL2.
+    // ra8_hal/cgc_usb.zig line 271 tests this once to decide whether to start PLL2.
     try std.testing.expect(!osc.running(test_oscsf.flag.pll2sf));
     osc.write(test_base + test_oscsf.regs.pll2cr, 1, 0x00);
     try std.testing.expect(osc.running(test_oscsf.flag.pll2sf));

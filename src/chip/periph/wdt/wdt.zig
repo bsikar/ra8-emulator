@@ -18,7 +18,7 @@ const event_queue = @import("../time/event_queue.zig");
 const periph = @import("../registry.zig");
 pub const write_once = @import("write_once.zig");
 
-/// WDT0 geometry (ra8_wdt_regs.h, r_wdt_regs_t; HUM Ch 27.2 p 1070).
+/// WDT0 geometry (ra8_hal/regs/wdt.zig, r_wdt_regs_t; HUM Ch 27.2 p 1070).
 pub const win_base: u32 = 0x4020_2600;
 pub const win_span: u32 = 0x10;
 
@@ -133,7 +133,7 @@ pub const Wdt = struct {
 
     /// True while the counter sits inside the refresh window RPSS/RPES marks
     /// out. Both edges are percentages of the FULL timeout, the TOPS cycle
-    /// count, not of the reload one below it: ra8_wdt.h says so for both
+    /// count, not of the reload one below it: ra8_hal/wdt.zig says so for both
     /// fields, and wdt_window_demo bounds its own refreshes at 25% and 75%
     /// of 1024, 256 and 768. Taken against the 1023 reload, 75% came out at
     /// 767 and the demo's refresh at 768 was refused. Both edges inclusive.

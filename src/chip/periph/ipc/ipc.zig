@@ -22,7 +22,7 @@ const prcr = @import("../prcr.zig");
 const repeating = @import("repeat.zig");
 pub const sync = @import("sync.zig");
 
-/// IPC geometry (ra8_ipc_regs.h). The bus folds the Non-secure alias onto
+/// IPC geometry (ra8_hal/regs/ipc.zig). The bus folds the Non-secure alias onto
 /// this base before it arrives.
 pub const win_base: u32 = 0x4002_0000;
 pub const win_span: u32 = 0x140;

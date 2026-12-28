@@ -1,7 +1,7 @@
 //! ACMPHS: the high-speed analog comparators, so a comparator poll ends.
 //!
-//! Six channels live at 0x4023_6000 with a 0x100 stride (ra8_acmphs_regs.h,
-//! k_ra8_acmphs0_base_addr / k_ra8_acmphs_channel_count / _stride, cited
+//! Six channels live at 0x4023_6000 with a 0x100 stride (ra8_hal/regs/acmphs.zig,
+//! ra8_acmphs0_base_addr / ra8_acmphs_channel_count / _stride, cited
 //! there against FSP R_ACMPHS0_BASE and HUM Ch 56). The block had no model
 //! here at all: every access fell through to the sparse register file, which
 //! stores whatever it is given and hands it back, so CMPMON was a byte

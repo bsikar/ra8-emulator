@@ -13,12 +13,12 @@
 //! mode field in the store is simply dropped.
 //!
 //! THE GATE IS ON THE VALUE THE STORE CARRIES, not on the state standing
-//! before it, and that distinction is the whole of the rule. ra8_canfd.c's
+//! before it, and that distinction is the whole of the rule. ra8_hal/canfd.zig's
 //! priv_ra8_canfd_internal_set_channel_mode clears CSLPR and stamps CHMDC in
 //! ONE store:
 //!
-//!     ctr &= ~(k_ra8_cnctr_mask_chmdc | k_ra8_cnctr_mask_cslpr);
-//!     ctr |= ((uint32_t)mode & k_ra8_cnctr_mask_chmdc);
+//!     ctr &= ~(ra8_cnctr_mask_chmdc | ra8_cnctr_mask_cslpr);
+//!     ctr |= ((uint32_t)mode & ra8_cnctr_mask_chmdc);
 //!     reg->CFDC[0].CTR = ctr;
 //!
 //! That single store is the fix for the bug the same comment records, so a

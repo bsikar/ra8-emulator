@@ -13,13 +13,13 @@
 //! in-tree driver is built around it: `ra8_dtc_reconfigure` stops the block,
 //! rewrites DTCVBR, cleans the CPU's cache lines out to memory, and then
 //! writes DTCCR twice, 0x08 then 0x18, purely so "the read-skip cache picks
-//! up the fresh entries" (ra8_dtc.c). A model that stores RRS and reads from
+//! up the fresh entries" (ra8_hal/dtc.zig). A model that stores RRS and reads from
 //! RAM every time makes that toggle decoration: firmware that edits a
 //! descriptor in place and forgets the toggle works here and moves stale
 //! bytes on a bench.
 //!
 //! The two DTCCR values are 0x08 and 0x18 rather than 0x00 and 0x10 because
-//! bit 3 is reserved write-as-1 (ra8_dtc_regs.h, HUM Ch 18.2.1 p 786), so the
+//! bit 3 is reserved write-as-1 (ra8_hal/regs/dtc.zig, HUM Ch 18.2.1 p 786), so the
 //! enable test below masks RRS out of the byte instead of comparing it whole.
 //!
 //! NOT MODELLED, AND NOT GUESSED: the write-back. This block skips the READ,
@@ -35,7 +35,7 @@ const xfer = @import("xfer.zig");
 
 const chip_root = @import("../../root.zig");
 
-/// DTCCR fields (ra8_dtc_regs.h).
+/// DTCCR fields (ra8_hal/regs/dtc.zig).
 pub const field = struct {
     /// RRS b4: skip the transfer-information read on a repeated vector.
     const rrs: u8 = 0x10;

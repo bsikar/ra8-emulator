@@ -6,15 +6,15 @@
 //! on. The thirty-two bytes come in two runs, IRQCRa for channels 0..15 at
 //! the top of R_ICU and IRQCRb for channels 16..31 four bytes past the end
 //! of the first run, the gap and the offsets taken from
-//! ra8_icu_regs.h's offset enum (k_ra8_icu_off_irqcra0 = 0x0000,
-//! k_ra8_icu_off_irqcrb0 = 0x0014, k_ra8_icu_irqcrb_offset = 4).
+//! ra8_hal/regs/icu.zig's offset enum (ra8_icu_off_irqcra0 = 0x0000,
+//! ra8_icu_off_irqcrb0 = 0x0014, ra8_icu_irqcrb_offset = 4).
 //!
 //! src/chip/periph/icu/icu.zig claimed only IELSR and said so in its own header: the
 //! rest of the ICU was "nobody's yet". So these thirty-two bytes fell through
 //! to the sparse register file, which takes any store and gives it back, and
 //! the one ordering rule the part puts on them went unwatched.
 //!
-//! THE RULE: ra8_icu.h says over ra8_icu_configure_irq_pin that per HUM
+//! THE RULE: ra8_hal/icu.zig says over ra8_icu_configure_irq_pin that per HUM
 //! 14.2.12 IRQCRi may only be rewritten while the matching IELSRn register
 //! is 0, meaning while no event is routed, and that the caller must order
 //! its init sequence accordingly. A firmware that changes a pin's sense or
@@ -37,7 +37,7 @@ const std = @import("std");
 const chip_root = @import("../../root.zig");
 
 /// Channel counts and where the two runs sit inside R_ICU
-/// (ra8_icu_regs.h, verified there against FSP R_ICU_Type).
+/// (ra8_hal/regs/icu.zig, verified there against FSP R_ICU_Type).
 pub const channels: usize = 32;
 const first_run: usize = 16;
 const off_a: u32 = 0x0000;
@@ -47,7 +47,7 @@ const off_b: u32 = 0x0014;
 /// The window covers both runs and the four reserved bytes between them.
 pub const win_span: u32 = off_b + first_run;
 
-/// IRQCRi and NMICR fields (R01UH1129EJ0110 §13.2). Bits 2, 3 and 6 are reserved.
+/// IRQCRi and NMICR fields (R01UH1129EJ0110 s13.2). Bits 2, 3 and 6 are reserved.
 pub const field = struct {
     pub const irqmd: u8 = 0x03;
     const fclksel: u8 = 0x30;
@@ -57,7 +57,7 @@ pub const field = struct {
     const nmicr_occupied: u8 = nmimd | fclksel | flten;
 };
 
-/// The ELC event number an IRQ channel raises. ra8_elc_regs.h gives IRQ0 as
+/// The ELC event number an IRQ channel raises. ra8_hal/regs/elc.zig gives IRQ0 as
 /// event 0x001, IRQ1 as 0x002, IRQ12 as 0x00D, IRQ13 as 0x00E and IRQ15 as
 /// 0x010, so the event is the channel plus one.
 pub fn eventFor(channel: usize) u16 {

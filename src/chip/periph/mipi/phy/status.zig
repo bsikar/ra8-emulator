@@ -6,7 +6,7 @@
 //! rather than in the block, the same split the AGT compare rule and the
 //! ACMPHS monitor rule use.
 //!
-//! Two flags, from ra8_mipi_phy_regs.h citing HUM Ch 64.2.6 p 3826:
+//! Two flags, from ra8_hal/regs/mipi_phy.zig citing HUM Ch 64.2.6 p 3826:
 //!
 //!   PWRSF  (bit 0)  the D-PHY LDO has powered up and is stable
 //!   PLLSF  (bit 8)  the PHY PLL has locked and its clock is stable
@@ -17,7 +17,7 @@
 //! stuck part, not a slow one.
 //!
 //! PLLSF takes three things, all of them from the driver's own init order in
-//! ra8_mipi_phy.c: the LDO has to be up (steps 1-5 run before 6-9), the PLL
+//! ra8_hal/mipi_phy.zig: the LDO has to be up (steps 1-5 run before 6-9), the PLL
 //! has to be configured (step 6 writes DPHYPLFCR, and CSI device mode
 //! deliberately leaves it zero because that PLL is not used), and the PLL has
 //! to not be stopped (step 8 clears DPHYPLOCR.PLLSTP). An unconfigured PLL

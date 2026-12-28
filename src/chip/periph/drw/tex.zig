@@ -13,7 +13,7 @@
 //! Two coordinate generators, not one, because the hardware has two:
 //!
 //!   * U is plain sub-pixel, LUSTART + x*LUXADD + y*LUYADD in sixteenths
-//!     (ra8_drw_regs.h `k_ra8_drw_subpixel_unit`), the same fixed point the
+//!     (ra8_hal/regs/drw.zig `ra8_drw_subpixel_unit`), the same fixed point the
 //!     six edge limiters use.
 //!   * V arrives already scaled by TEXPITCH: the engine programs
 //!     LVSTARTI = floor(Vs) * TEXPITCH, LVSTARTF = (Vs - floor(Vs)) *
@@ -36,7 +36,7 @@ const texel = @import("texel.zig");
 const chip_root = @import("../../root.zig");
 const store_memory = @import("../test_store_memory.zig");
 
-/// Register byte offsets (ra8_drw_regs.h, HUM Ch 62.2.13-62.2.32).
+/// Register byte offsets (ra8_hal/regs/drw.zig, HUM Ch 62.2.13-62.2.32).
 pub const off = struct {
     pub const lustart: u32 = 0x090;
     pub const luxadd: u32 = 0x094;
@@ -68,7 +68,7 @@ pub const control2 = struct {
 };
 
 /// The fixed point the coordinates arrive in, and the clamps the HUM puts
-/// on the texture geometry registers (ra8_drw_regs.h pp 642-644, 690-691).
+/// on the texture geometry registers (ra8_hal/regs/drw.zig pp 642-644, 690-691).
 pub const limits = struct {
     const subpixel_shift: u5 = 4;
     const texpitch_max: u32 = 2048;

@@ -25,7 +25,7 @@ pub const intsel = @import("intsel.zig");
 /// NMIER, NMICLR, NMISR and WUPEN0/1 (src/chip/periph/icu/nmi.zig).
 pub const nmi = @import("nmi.zig");
 
-/// R_ICU geometry (ra8_icu_regs.h): the block is at 0x4000_6000 and the
+/// R_ICU geometry (ra8_hal/regs/icu.zig): the block is at 0x4000_6000 and the
 /// event-link table sits 0x6300 into it.
 pub const icu_base: u32 = 0x4000_6000;
 const off_ielsr: u32 = 0x6300;

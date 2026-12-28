@@ -48,7 +48,7 @@ pub const slot = struct {
     pub const data_bytes: u32 = 8;
 };
 
-/// CDT field positions and widths (ra8_ospi_regs.h).
+/// CDT field positions and widths (ra8_hal/regs/ospi.zig).
 pub const descriptor = struct {
     const pos_cmdsize: u5 = 0;
     const mask_cmdsize: u32 = 0x3;
@@ -173,7 +173,7 @@ pub const Xspi = struct {
     /// engine cannot retire CDCTL0.TRREQ after the first CDT write, so the
     /// kick lands, TRREQ stays up, CMDCMP never comes, and the driver's
     /// bounded poll gives up with a hardware timeout. That is the bench
-    /// symptom ra8_xspi.c records, and it is what this returns true for.
+    /// symptom ra8_hal/xspi.zig records, and it is what this returns true for.
     fn stalledByClock(self: *Xspi) bool {
         const unit = self.octa orelse return false;
         if (!unit.wedged) return false;

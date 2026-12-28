@@ -14,7 +14,7 @@
 //!
 //! Both drivers here already do exactly that, and say why in the same words:
 //! ra8_pfs_route_peripheral in gpio.c and ra8_mpc_route_peripheral in
-//! ra8_mpc.c, the latter noting that a single combined write "is what FSP
+//! ra8_hal/pfs.zig, the latter noting that a single combined write "is what FSP
 //! r_ioport_pfs_write avoids".
 //!
 //! THIS IS NOT A REFUSAL, AND THAT IS THE DECISION IN THIS FILE. The part
@@ -38,7 +38,7 @@
 
 const std = @import("std");
 
-/// The two PmnPFS fields this rule is about (ra8_pfs_regs.h: PMR at bit 16,
+/// The two PmnPFS fields this rule is about (ra8_hal/regs/pfs.zig: PMR at bit 16,
 /// PSEL at bits 28:24).
 pub const field = struct {
     const pmr: u32 = 1 << 16;
@@ -118,7 +118,7 @@ test "changing anything but the function on a routed pin is untouched" {
     try std.testing.expect(order.quiet());
 }
 
-test "the fields are read where ra8_pfs_regs.h puts them" {
+test "the fields are read where ra8_hal/regs/pfs.zig puts them" {
     try std.testing.expect(route.routed(test_entry(0, true)));
     try std.testing.expect(!route.routed(test_entry(31, false)));
     try std.testing.expectEqual(@as(u32, 31), route.functionOf(test_entry(31, true)));

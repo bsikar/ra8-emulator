@@ -1,7 +1,7 @@
 //! GPTP: the Ethernet PTP timer, two units that count and one window that
 //! answers for them.
 //!
-//! The block sits at 0x403E_0000 in a 0x1000 aperture (ra8_ether_regs.h).
+//! The block sits at 0x403E_0000 in a 0x1000 aperture (ra8_hal/regs/ether.zig).
 //! It carries no traffic: two free-running counters advance at the rate
 //! PTPTIVCt programs, an additive 78-bit offset puts them on network time,
 //! and the driver reads the pair back through a latched three-register
@@ -50,7 +50,7 @@ const std = @import("std");
 const periph = @import("../registry.zig");
 pub const timer = @import("timer.zig");
 
-/// GPTP geometry (ra8_ether_regs.h): the whole aperture of HUM Table 35.3.
+/// GPTP geometry (ra8_hal/regs/ether.zig): the whole aperture of HUM Table 35.3.
 /// The ESWM media mux above it stays in the sparse fallback.
 pub const win_base: u32 = 0x403E_0000;
 pub const win_span: u32 = 0x1000;

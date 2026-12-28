@@ -39,7 +39,7 @@ pub const vela = @import("vela/vela.zig");
 
 pub const Metrics = metrics_mod.Metrics;
 
-/// The window, from ra8_npu_regs.h on dev.
+/// The window, from ra8_hal/regs/npu.zig on dev.
 pub const win_base: u32 = 0x4014_0000;
 pub const win_span: u32 = 0x1000;
 

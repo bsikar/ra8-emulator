@@ -4,13 +4,13 @@
 //! The perfect-match address is two words of the RMAC window: MRMAC0 (+0x84)
 //! carries the top two octets in its MAU field and MRMAC1 (+0x88) the bottom
 //! four, which is the layout `ra8_rmac_set_mac_address` builds
-//! (ra8_rmac.c:582, citing HUM Ch 33.4 "MRMAC0/MRMAC1 : MAC Reception MAC
+//! (ra8_hal/rmac.zig:582, citing HUM Ch 33.4 "MRMAC0/MRMAC1 : MAC Reception MAC
 //! Address Configuration Registers" p 1707, with the per-register pages at
 //! p 1716 and p 1717).
 //!
 //! THE PAIR IS NOT PLAIN STORAGE. It sits behind the same gate as MPIC: a
 //! store only sticks while the ETHA port paired with this RMAC is in CONFIG,
-//! and a store made while the port is running is swallowed. `ra8_eth.c:441`
+//! and a store made while the port is running is swallowed. `ra8_hal/eth.zig:441`
 //! says so from the bench rather than from the manual: "without the DISABLE
 //! -> CONFIG -> {MAC write} -> DISABLE -> OPERATION bracket, MRMAC0 / MRMAC1
 //! read back as 0 after ra8_eth_open completes, and every wire-side ARP
@@ -26,7 +26,7 @@
 //! NOT MODELLED, AND NOT GUESSED: the comparator itself. Nothing in this tree
 //! receives a frame addressed to the port, so the address is carried and
 //! reported, never matched against anything. The bits above MAU are left as
-//! written rather than read back as zero: ra8_rmac_regs.h names the field's
+//! written rather than read back as zero: ra8_hal/regs/rmac.zig names the field's
 //! extent, not what silicon does with the rest of the word.
 const std = @import("std");
 
@@ -35,7 +35,7 @@ const lanes = @import("../lanes.zig");
 
 const chip_root = @import("../../root.zig");
 
-/// Where the pair sits inside the RMAC window (ra8_rmac_regs.h:175).
+/// Where the pair sits inside the RMAC window (ra8_hal/regs/rmac.zig:175).
 pub const off = struct {
     pub const mrmac0: u32 = 0x0084;
     pub const mrmac1: u32 = 0x0088;
@@ -44,7 +44,7 @@ pub const off = struct {
 };
 
 pub const field = struct {
-    /// MRMAC0.MAU, the top two octets (k_ra8_rmac_mask_mrmac0_mau).
+    /// MRMAC0.MAU, the top two octets (ra8_rmac_mask_mrmac0_mau).
     const mau: u32 = 0x0000_FFFF;
 };
 
@@ -105,7 +105,7 @@ pub const Address = struct {
         self.stores +|= 1;
     }
 
-    /// The six octets in wire order, MAU's high byte first (ra8_rmac.c:594).
+    /// The six octets in wire order, MAU's high byte first (ra8_hal/rmac.zig:594).
     pub fn octets(self: *const Address) [octet_count]u8 {
         return .{
             @truncate(self.mrmac0 >> 8),

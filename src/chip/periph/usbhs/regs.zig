@@ -59,7 +59,7 @@ pub const reg = struct {
     pub const pipectr_count: u32 = 9;
     /// PLLSTA sits in a reserved gap of the shared device-mode struct, at
     /// 0x006, and PHYSET in another at 0x03E. Both are named there in
-    /// ra8_usb_regs.h (HUM Ch 37), and both are where the firmware's own
+    /// ra8_hal/regs/usb.zig (HUM Ch 37), and both are where the firmware's own
     /// bring-up reads and writes them.
     pub const pllsta: u32 = 0x006;
     pub const physet: u32 = 0x03E;
@@ -85,7 +85,7 @@ pub const syscfg = struct {
 pub const port = struct {
     /// SYSSTS0.LNST, the two bits that say what is on the wires. The
     /// encoding is HUM Ch 37.2.3 p 2063 and Table 37.4 p 2064, written out
-    /// in ra8_usb_device.c's own g_syssts0_after_attach comment: 00b is
+    /// in ra8_usb_core's own g_syssts0_after_attach comment: 00b is
     /// SE0 (no pull-up visible), 01b is J-state, 10b is K-state (an HS
     /// chirp, or FS K). 11b is not a line state at all.
     pub const lnst_j: u16 = 0x0001;
@@ -182,7 +182,7 @@ pub const dfifo = struct {
 pub const dcpctr = struct {
     pub const pid_mask: u16 = 0x0003;
     /// PID[1] is set for either STALL response, which is the bit the host's
-    /// data-stage wait reads back (ra8_usb_internal.h k_ra8_usb_pid_stall_bit).
+    /// data-stage wait reads back (ra8_usb_core ra8_usb_pid_stall_bit).
     pub const pid_stall: u16 = 0x0002;
     /// PID=BUF, the armed state the host re-arms the pipe with.
     pub const pid_buf: u16 = 0x0001;
@@ -202,8 +202,8 @@ pub const int1 = struct {
 };
 
 /// INTSTS0's summary bits, the mask ra8_usb_dispatch reads before it looks at
-/// any per-pipe status register (ra8_usb_regs.h: k_ra8_int0_bit_brdy = 8,
-/// k_ra8_int0_bit_nrdy = 9, k_ra8_int0_bit_bemp = 10).
+/// any per-pipe status register (ra8_hal/regs/usb.zig: ra8_int0_bit_brdy = 8,
+/// ra8_int0_bit_nrdy = 9, ra8_int0_bit_bemp = 10).
 pub const int0 = struct {
     pub const brdy: u16 = 1 << 8;
     pub const nrdy: u16 = 1 << 9;

@@ -1,7 +1,7 @@
 //! CEU: the parallel-camera capture engine, and the frame it actually wrote.
 //!
 //! The RA8D2 Capture Engine Unit sits at 0x4034_8000 (HUM Ch 60, the parallel
-//! camera path ra8_ceu.c drives). The firmware's `camera_capture` example
+//! camera path ra8_hal/ceu.zig drives). The firmware's `camera_capture` example
 //! programs the geometry, points CDAYR at a frame buffer, arms a single shot
 //! by setting CAPSR.CE, then polls CETCR.CPE for one-frame-end. On silicon
 //! that end comes from the sensor's VD edge; there is no sensor here, so the
@@ -72,7 +72,7 @@ pub const camera = struct {
 pub const win_base: u32 = 0x4034_8000;
 pub const win_span: u32 = 0x100;
 
-/// The Plane-A registers this model interprets (ra8_ceu_regs.h).
+/// The Plane-A registers this model interprets (ra8_hal/regs/ceu.zig).
 pub const off = struct {
     /// CAPSR: CE arms one capture, CPKIL is the software reset.
     pub const capsr: u32 = 0x00;

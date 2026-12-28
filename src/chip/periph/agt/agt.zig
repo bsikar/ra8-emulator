@@ -1,4 +1,4 @@
-//! Ten 16-bit reloading AGT down-counters at 0x4022_1000 (ra8_agt_regs.h).
+//! Ten 16-bit reloading AGT down-counters at 0x4022_1000 (ra8_hal/regs/agt.zig).
 //!
 //! AGT/+0x00 seeds the count and reload; AGTCMA/+0x02 and AGTCMB/+0x04
 //! select compare values. AGTCR/+0x08 controls TSTART, TCSTF, TSTOP and
@@ -10,7 +10,7 @@
 //! compare.zig gates compare flags with AGTCMSR.TCMEA/TCMEB, including a
 //! valid zero compare. clock.zig selects AGTMR1.TCK and divided/cascade clocks.
 //! AGT1 cascade must start before AGT0; missed underflows are counted
-//! (ra8_agt.h; HUM 24.2.4 p1167).
+//! (ra8_hal/agt.zig; HUM 24.2.4 p1167).
 //!
 //! AGTMR2.CKS, output-enable/polarity pins and separate compare interrupts
 //! are not modelled. Only AGT0's combined underflow event is raised.
@@ -26,7 +26,7 @@ const cmp = @import("compare.zig");
 
 pub const compare = cmp;
 
-/// AGT geometry (ra8_agt_regs.h).
+/// AGT geometry (ra8_hal/regs/agt.zig).
 pub const win_base: u32 = 0x4022_1000;
 pub const stride: u32 = 0x100;
 pub const channels: usize = 10;
@@ -532,7 +532,7 @@ test "the cascade pair started in the documented order loses nothing" {
 test "an underflow handed to a stopped high half is lost and counted" {
     var unit = agt.Agt.init();
     cascadeHigh(&unit);
-    // AGT0 only: the backwards start order ra8_agt.h warns about.
+    // AGT0 only: the backwards start order ra8_hal/agt.zig warns about.
     armed(&unit, ch0, 0x0010);
     var i: usize = 0;
     while (i < 8) : (i += 1) {

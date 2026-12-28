@@ -1,24 +1,24 @@
 //! MSUINITR: the kick that makes the extra-MRAM sequencer re-fetch the
 //! option-function select words.
 //!
-//! ra8_flash_regs.h puts it at k_ra8_mram_off_msuinitr = 0x2086 + 6, which
+//! ra8_hal/regs/flash.zig puts it at ra8_mram_off_msuinitr = 0x2086 + 6, which
 //! is 0x8C inside the MRMS program-mode sub-window this block already
 //! answers for, and gives it two fields: KEY = 0xAA in the high half and
-//! SUINIT in bit 0 (k_ra8_msuinitr_full_init = 0xAA01,
-//! k_ra8_msuinitr_mask_suinit = 0x0001).
+//! SUINIT in bit 0 (ra8_msuinitr_full_init = 0xAA01,
+//! ra8_msuinitr_mask_suinit = 0x0001).
 //!
 //! SUINIT IS A COMMAND, NOT A SETTING, and it is the sequencer that takes
 //! it back down. ra8_flash_msuinitr_kick writes 0xAA01 and then loops up to
-//! k_ra8_flash_pe_spin_limit times reading the register back, returning
-//! k_ra8_ok the moment SUINIT reads clear and a timeout otherwise. Its own
+//! ra8_flash_pe_spin_limit times reading the register back, returning
+//! ra8_ok the moment SUINIT reads clear and a timeout otherwise. Its own
 //! off-target seam says why in so many words: "on real HW the sequencer
 //! auto-clears SUINIT once the init completes; host RAM cannot"
-//! (ra8_flash_config.c:527).
+//! (ra8_hal/flash_config.zig:527).
 //!
 //! Until now this register fell into mram.zig's generic shadow: a store
 //! landed the whole 0xAA01 in a word and a read handed it straight back,
 //! so SUINIT was still standing on every poll and the kick ALWAYS ran out
-//! its spin limit and returned k_ra8_err_hw_timeout. Firmware that treats
+//! its spin limit and returned ra8_err_hw_timeout. Firmware that treats
 //! the kick as fatal never gets its OFS re-fetch, and firmware that logs
 //! and carries on reports a hardware timeout that no silicon would give.
 //! Host RAM could not clear it, which is the exact seam the driver

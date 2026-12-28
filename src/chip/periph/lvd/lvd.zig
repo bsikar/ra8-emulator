@@ -6,7 +6,7 @@
 //! are the "n" series, reset-only, with no status register at all. The
 //! registers are scattered across three stretches of SYSC rather than sitting
 //! in one window, so this block claims three ranges and answers for all of
-//! them (ra8_lvd_regs.h, offsets verified there against FSP R_SYSTEM_Type).
+//! them (ra8_hal/regs/lvd.zig, offsets verified there against FSP R_SYSTEM_Type).
 //!
 //!   0x4001_E0E0 +4    PVD1CR1, PVD1SR, PVD2CR1, PVD2SR
 //!   0x4001_EA58 +0x2C PVDmCMPCR and PVDmCR0 for all four channels

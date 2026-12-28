@@ -1,7 +1,7 @@
 //! The deep-standby cancel registers (RA8EMU-308): which sources may end
 //! deep software standby, on which edge, and which one did.
 //!
-//! Offsets are ra8_lpm_regs.h's, on the SYSC page 0x4001_E000. Each is an
+//! Offsets are ra8_hal/regs/lpm.zig's, on the SYSC page 0x4001_E000. Each is an
 //! 8-bit register on a 4-byte stride:
 //!   DPSIER0..3  +0xA08/0C/10/14  cancel-source enables, held as written
 //!   DPSIFR0..3  +0xA18/1C/20/24  cancel-source flags
@@ -106,7 +106,7 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 
 const dps = @This();
 
-test "the registers sit where ra8_lpm_regs.h puts them" {
+test "the registers sit where ra8_hal/regs/lpm.zig puts them" {
     try std.testing.expectEqual(@as(u32, 0x4001_EA08), dps.addressOf(.enable, 0));
     try std.testing.expectEqual(@as(u32, 0x4001_EA10), dps.addressOf(.enable, 2));
     try std.testing.expectEqual(@as(u32, 0x4001_EA20), dps.addressOf(.flag, 2));

@@ -10,7 +10,7 @@
 //! 6.2.6 p 263 says IWDTMASK cannot be rewritten while the independent
 //! watchdog is running, and WDT0MASK cannot be rewritten while the CPU0
 //! watchdog is running; the hardware SILENTLY IGNORES such a write.
-//! ra8_reset.h carries the same warning over ra8_reset_set_source_mask and
+//! ra8_hal/reset.zig carries the same warning over ra8_reset_set_source_mask and
 //! tells the caller to mask those sources before starting their watchdogs.
 //!
 //! A model that takes those writes anyway is wrong in the direction that

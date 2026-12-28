@@ -23,7 +23,9 @@ ra8_emulator tz_nsc_cgc_usb.elf --ns tz_nsc_cgc_usb_ns.elf --cpu zig \
   --instructions 3000000 --dump-sym g_tz_nsc_cgc_usb_init_step
 ```
 
-Rebuild from ra8-firmware with Arm GNU 13.3.rel1 on `PATH`:
+Canonical pure-Zig firmware sources live in `bsikar/ra8-firmware` at
+`examples/ek_ra8d2/tz_nsc_cgc_usb/` and `examples/ek_ra8d2/cpu1_pingpong_ipc/`.
+Rebuild from `bsikar/ra8-firmware` with Zig 0.17.0:
 
 ```sh
 zig build arm

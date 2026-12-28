@@ -1,7 +1,7 @@
 //! The RTC software reset: RCR2.RESET, a command bit rather than a setting.
 //!
 //! RCR2 sits at +0x24 in the RTC window and carries eight bits
-//! (ra8_rtc_regs.h `ra8_rcr2_bit_t`, HUM Ch 26.2.4 p 1230):
+//! (ra8_hal/regs/rtc.zig `ra8_rcr2_bit_t`, HUM Ch 26.2.4 p 1230):
 //!
 //!   START 0   RESET 1   ADJ30 2   RTCOE 3
 //!   AADJE 4   AADJP 5   HR24  6   CNTMD 7
@@ -12,9 +12,9 @@
 //! the bit on its own, waits the settle the part asks for, and then POLLS
 //! THE BIT UNTIL IT FALLS:
 //!
-//!     rtc->RCR2 = (uint8_t)(1U << k_ra8_rcr2_bit_reset);
-//!     ra8_delay_ms((uint32_t)k_ra8_rtc_clk_reset_ms);
-//!     internal_wait_bit(&rtc->RCR2, (uint8_t)(1U << k_ra8_rcr2_bit_reset), 0U);
+//!     rtc->RCR2 = (uint8_t)(1U << ra8_rcr2_bit_reset);
+//!     ra8_delay_ms((uint32_t)ra8_rtc_clk_reset_ms);
+//!     internal_wait_bit(&rtc->RCR2, (uint8_t)(1U << ra8_rcr2_bit_reset), 0U);
 //!
 //! The whole RTC window was a faithful shadow, so that store landed in the
 //! shadow and read back as 1 for the rest of the run: firmware taking the
@@ -40,7 +40,7 @@ const std = @import("std");
 
 const chip_root = @import("../../root.zig");
 
-/// RCR2's offset in the RTC window (ra8_rtc_regs.h).
+/// RCR2's offset in the RTC window (ra8_hal/regs/rtc.zig).
 const off_rcr2: u32 = 0x24;
 
 /// RCR2 bit masks (HUM Ch 26.2.4 p 1230).

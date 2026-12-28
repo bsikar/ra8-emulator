@@ -13,7 +13,7 @@
 //! or 5, DODSR0 = lower, DODSR1 = upper, and window_compare then writes DODIR
 //! and reads DOPCF back out of DOSR.
 //!
-//! Encodings, from ra8_docr_dcsel_t in ra8_doc_regs.h (HUM Ch 57.2.1 p 3519):
+//! Encodings, from ra8_docr_dcsel_t in ra8_hal/regs/doc.zig (HUM Ch 57.2.1 p 3519):
 //!
 //!   0 mismatch  DODSR0 != DODIR
 //!   1 match     DODSR0 == DODIR

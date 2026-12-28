@@ -1,6 +1,6 @@
 //! Where a GPT channel's registers sit, and how a narrow store finds one.
 //!
-//! A channel window is 0x100 wide (ra8_gpt_regs.h `r_gpt_channel_regs_t`,
+//! A channel window is 0x100 wide (ra8_hal/regs/gpt.zig `r_gpt_channel_regs_t`,
 //! HUM Ch 22 register map p 879) and this model interprets eight of its
 //! words; the rest it shadows. Two questions come up on every access and
 //! neither belongs to the counting: which word a byte offset lands in, so a
@@ -15,9 +15,9 @@
 //!
 //! GTST IS NOT PROTECTED. Neither tree carries HUM's table of protected
 //! registers, so the HAL's own bracketing is the evidence available, and it
-//! is unambiguous. Across ra8_gpt.c's twenty-two bracketed windows, fifteen
-//! registers are only ever written between `k_ra8_gtwp_key_unlock` and
-//! `k_ra8_gtwp_key_lock`: GTCCR, GTCNT, GTCR, GTDNSR, GTDTCR, GTDVD, GTDVU,
+//! is unambiguous. Across ra8_hal/gpt.zig's twenty-two bracketed windows, fifteen
+//! registers are only ever written between `ra8_gtwp_key_unlock` and
+//! `ra8_gtwp_key_lock`: GTCCR, GTCNT, GTCR, GTDNSR, GTDTCR, GTDVD, GTDVU,
 //! GTICASR, GTICBSR, GTIOR, GTPBR, GTPR, GTSTP, GTSTR and GTUPSR. Exactly
 //! one register is written with no bracket anywhere in the file, at both of
 //! its two sites: GTST, in `ra8_gpt_clear_status` (line 425) and in
@@ -42,7 +42,7 @@ const compare = @import("compare.zig");
 const chip_root = @import("../../root.zig");
 
 /// Channel-local offsets of the registers this model interprets
-/// (ra8_gpt_regs.h lines 55..80).
+/// (ra8_hal/regs/gpt.zig lines 55..80).
 pub const off = struct {
     pub const gtstr: u32 = 0x04;
     pub const gtstp: u32 = 0x08;

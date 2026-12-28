@@ -33,7 +33,7 @@ pub const pcr1 = @import("pcr1.zig");
 const periph = @import("../registry.zig");
 const prcr = @import("../prcr.zig");
 
-/// VBATT window geometry (ra8_bkup_regs.h).
+/// VBATT window geometry (ra8_hal/regs/bkup.zig).
 pub const win_base: u32 = 0x4001_EC40;
 pub const win_span: u32 = 0x180;
 

@@ -4,7 +4,7 @@
 //! slot boots (or that the board stays in USB-DFU) without running it.
 //!
 //! The layout and the rules are copied, once, from ra8-firmware
-//! libs/ra8_dfu: inc/ra8_dfu.h (addresses and magics),
+//! libs/security/ra8_dfu (addresses and magics),
 //! src/internal/image.zig (header, length rule, run base),
 //! src/internal/slot.zig (select and decide) and src/internal/crc32.zig
 //! (IEEE CRC32, the same one std.hash.Crc32 computes). Change them there

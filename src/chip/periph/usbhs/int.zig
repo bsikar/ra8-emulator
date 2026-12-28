@@ -1,7 +1,7 @@
 //! INTSTS0's summary bits: the mask a dispatching driver reads before it looks
 //! at any per-pipe status register.
 //!
-//! ra8_usb_irq.c's ra8_usb_dispatch reads INTSTS0 once, W0C-acks only the bits
+//! ra8_usb_core's ra8_usb_dispatch reads INTSTS0 once, W0C-acks only the bits
 //! it saw, and hands that same value to the registered callback, which is what
 //! then goes on to read BRDYSTS or BEMPSTS. So a driver on that path never
 //! reaches a per-pipe register until the summary bit above it is up.

@@ -26,7 +26,7 @@ pub const Place = struct {
     index: u32,
 };
 
-/// Register offsets and widths inside the window, as ra8_dtc_regs.h has them.
+/// Register offsets and widths inside the window, as ra8_hal/regs/dtc.zig has them.
 pub const at = struct {
     pub const dtccr: u32 = 0x00;
     pub const dtcvbr: u32 = 0x04;

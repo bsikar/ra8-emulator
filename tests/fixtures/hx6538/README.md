@@ -1,27 +1,27 @@
 # HX6538 / Grove Vision AI V2 dual-Cortex-M55 fixtures
 
-Source-built deterministic bare-metal ELF pair for the Himax HX6538 (`hx6538` /
-`grove-vision-ai-v2`) machine profile in loader-established TCM/SRAM mode (no
-BootROM emulation).
+Source-built deterministic bare-metal Zig ELF pair for the Himax HX6538
+(`hx6538` / `grove-vision-ai-v2`) machine profile in loader-established
+TCM/SRAM mode (no BootROM emulation).
 
-Addresses, IRQs, and register layouts follow `WE2_device_addr.h`,
-`WE2_ARMCM55.h`, `TrustZone_S_ONLY.ld`, `hx_drv_mb.h`, `hx_drv_uart.h`,
-`hx_drv_timer.h`, and `hx_drv_scu_export.h`.
+Addresses, IRQs, and register layouts follow the Himax HX6538 memory map,
+Cortex-M55 TRM, and TrustZone Secure-only TCM/SRAM layout (`cm55m.ld` /
+`cm55s.ld`).
 
 ## Artifacts and checksums
 
 | Artifact | Core | Link Regions | Size | SHA-256 |
 |---|---|---|---:|---|
-| `cm55m.elf` | `CM55M` (Cortex-M55, `400 MHz`) | `ITCM_S` `0x1000_0000` (256 KiB), stack `DTCM_S` `0x3004_0000` | 9,780 B | `028ff60ce261d729eb4bf4f13a45e07dcc572dcd59c362b1560669906c604723` |
-| `cm55s.elf` | `CM55S` (Cortex-M55, `150 MHz`) | `SRAM0_S` `0x3400_0000` (256 KiB), stack `DTCM_S` `0x3004_0000` | 9,356 B | `c00efa20c7fba6aa536065d496865ed7f331eb2f48ed7e3cdca92f25f6e569a3` |
+| `cm55m.elf` | `CM55M` (Cortex-M55, `400 MHz`) | `ITCM_S` `0x1000_0000` (256 KiB), stack `DTCM_S` `0x3004_0000` | 22,484 B | `a9eac2998aff6ef4771264dd6a4f4ae708c70b5d42fdf43b4901d3f211a49213` |
+| `cm55s.elf` | `CM55S` (Cortex-M55, `150 MHz`) | `SRAM0_S` `0x3400_0000` (256 KiB), stack `DTCM_S` `0x3004_0000` | 16,608 B | `f7c8f294151c4fb7126ed349184d386173dd4aa184c042aa9cd7350936b72df9` |
 
-## Reproducible rebuild (`arm-none-eabi-gcc 13.3.1`)
+## Reproducible rebuild (`zig 0.17.0`)
 
 From `tests/fixtures/hx6538/`:
 
 ```sh
-arm-none-eabi-gcc -mcpu=cortex-m55 -mthumb -mfloat-abi=hard -O2 -ffreestanding -nostdlib -nostartfiles -Wall -Wextra -Werror -Wl,--build-id=none -T cm55m.ld cm55m.c -o cm55m.elf
-arm-none-eabi-gcc -mcpu=cortex-m55 -mthumb -mfloat-abi=hard -O2 -ffreestanding -nostdlib -nostartfiles -Wall -Wextra -Werror -Wl,--build-id=none -T cm55s.ld cm55s.c -o cm55s.elf
+zig build-exe cm55m.zig -target thumb-freestanding-eabihf -mcpu=cortex_m55+fp_armv8d16+mve_fp -OReleaseSmall -fno-strip -fno-stack-check -fno-unwind-tables -fno-compiler-rt -fentry=Reset_Handler -z max-page-size=4 --gc-sections --build-id=none -T cm55m.ld -femit-bin=cm55m.elf
+zig build-exe cm55s.zig -target thumb-freestanding-eabihf -mcpu=cortex_m55+fp_armv8d16+mve_fp -OReleaseSmall -fno-strip -fno-stack-check -fno-unwind-tables -fno-compiler-rt -fentry=Reset_Handler -z max-page-size=4 --gc-sections --build-id=none -T cm55s.ld -femit-bin=cm55s.elf
 ```
 
 ## Exercised behaviors and shared state (`0x3408_0000` / NS `0x2408_0000`)

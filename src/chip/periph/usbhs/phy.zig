@@ -57,7 +57,7 @@ pub const Phy = struct {
     /// Just the module clock. The PHY PLL runs off this alone: the driver
     /// will not set USBE until it has seen the lock, so asking for USBE
     /// here would be asking for something that cannot happen yet. The HS
-    /// instance has no SCKE (HUM Ch 37.2.1 p 2060, quoted in ra8_usb_phy.c):
+    /// instance has no SCKE (HUM Ch 37.2.1 p 2060, quoted in ra8_usb_core):
     /// its clock is MSTPB12 and USB60CLK, which the module-stop and clock
     /// models own. So nothing in SYSCFG gates it, and a driver that never
     /// writes bit 10 still gets a PLL once its PHYSET/LPSTS sequence lands.

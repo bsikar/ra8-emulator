@@ -4,7 +4,7 @@
 //! Split out of tex.zig because it is a different thing: that file
 //! generates coordinates and owns registers, this is the pixel format table
 //! and nothing else. The codes are CONTROL2.READFORMAT, a four-bit field
-//! split across bits 5:4 and 19:18 (ra8_drw_regs.h `ra8_drw_readformat_t`,
+//! split across bits 5:4 and 19:18 (ra8_hal/regs/drw.zig `ra8_drw_readformat_t`,
 //! HUM Ch 62.2.2 p 3692), so a driver writing one register writes both
 //! halves and this reassembles them.
 //!

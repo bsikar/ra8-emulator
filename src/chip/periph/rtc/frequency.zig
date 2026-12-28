@@ -2,7 +2,7 @@
 //! the driver's own clock bring-up depends on.
 //!
 //! RFRH sits at +0x2A and RFRL at +0x2C in the RTC window
-//! (ra8_rtc_regs.h). Together they carry RFC, the count the prescaler
+//! (ra8_hal/regs/rtc.zig). Together they carry RFC, the count the prescaler
 //! divides the count source by: RFRH holds bit 16 and RFRL the low
 //! sixteen, so for a 32.768 kHz LOCO the driver writes RFRH = 0 and
 //! RFRL = 0x00FF, which is (LOCO / 128) - 1.
@@ -38,7 +38,7 @@
 
 const std = @import("std");
 
-/// Where the pair sits in the RTC window (ra8_rtc_regs.h).
+/// Where the pair sits in the RTC window (ra8_hal/regs/rtc.zig).
 pub const off = struct {
     pub const rfrh: u32 = 0x2A;
     pub const rfrl: u32 = 0x2C;

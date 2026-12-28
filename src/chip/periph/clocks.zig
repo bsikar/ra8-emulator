@@ -143,7 +143,7 @@ pub const Clocks = struct {
     /// period it is meant to deliver. A wrap sets COUNTFLAG and pends the
     /// exception, and both are single bits: several wraps inside one stretch
     /// of execution collapse into one. On the part each period raises its
-    /// own, so a firmware counting them (`s_tick_ms` in ra8_time.c, which
+    /// own, so a firmware counting them (`s_tick_ms` in fw_core/time.zig, which
     /// `ra8_delay_ms` then loops on) advances once where the part advances it
     /// many times, and every delay built on it runs long by that ratio.
     ///
@@ -210,7 +210,7 @@ pub const Clocks = struct {
     /// than the period it carries, but it stops following the period at
     /// `cadence.floor`: under that the collapse is deliberate, and every
     /// period past the first is one the firmware is never told about. A
-    /// firmware counting them (`s_tick_ms` in ra8_time.c, which `ra8_delay_ms`
+    /// firmware counting them (`s_tick_ms` in fw_core/time.zig, which `ra8_delay_ms`
     /// then loops on) advances once where the part advances it many times, so
     /// every delay built on it runs long by that ratio. Deliberate is not the
     /// same as harmless, so the ones that go missing are counted.

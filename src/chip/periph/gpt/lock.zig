@@ -1,11 +1,11 @@
 //! GTWP: the key a channel's registers stay shut behind.
 //!
 //! GTWP is the first word of every GPT channel window (+0x00,
-//! `R_GPT0.GTWP` in ra8_gpt_regs.h line 56, "Write-Protection"). Bit 0 is
+//! `R_GPT0.GTWP` in ra8_hal/regs/gpt.zig line 56, "Write-Protection"). Bit 0 is
 //! WP, the protection itself, and the upper byte is a password: a store only
-//! reaches WP when it carries 0xA5 there. That is ra8_gpt.c's `ra8_gtwp_t`
-//! (line 55): `k_ra8_gtwp_key_unlock` 0xA500, "password in upper byte,
-//! WP=0", and `k_ra8_gtwp_key_lock` 0xA501, the same password with WP=1,
+//! reaches WP when it carries 0xA5 there. That is ra8_hal/gpt.zig's `ra8_gtwp_t`
+//! (line 55): `ra8_gtwp_key_unlock` 0xA500, "password in upper byte,
+//! WP=0", and `ra8_gtwp_key_lock` 0xA501, the same password with WP=1,
 //! citing HUM Ch 22.2.1 "GTWP : General PWM Timer Write Protection Register"
 //! p 883..884.
 //!
@@ -29,7 +29,7 @@
 //!
 //! GTST IS NOT IN THAT SET, and used to be. The protected set was taken to
 //! be every register this model interprets, and GTST is the one register
-//! ra8_gpt.c writes with no bracket around it, at both of its sites:
+//! ra8_hal/gpt.zig writes with no bracket around it, at both of its sites:
 //! `ra8_gpt_clear_status` and the ISR path that acknowledges the flag it was
 //! entered for. Because `ra8_gpt_start_free_run` locks the channel on its
 //! way out, every acknowledgement a polling or interrupt-driven driver makes
@@ -38,7 +38,7 @@
 //! just cleared. window.zig's header carries the full evidence.
 //!
 //! NOT MODELLED, AND NOT GUESSED: HUM's own list of protected registers.
-//! Neither tree carries the table (ra8_gpt_regs.h gives GTWP an offset and
+//! Neither tree carries the table (ra8_hal/regs/gpt.zig gives GTWP an offset and
 //! no field map, and the key enum is the whole of it), so the shadowed
 //! registers this model does not interpret keep taking stores while a
 //! channel is locked rather than being swept into a set nobody here has
@@ -49,12 +49,12 @@ const std = @import("std");
 
 const chip_root = @import("../../root.zig");
 
-/// Where the register sits in a channel (ra8_gpt_regs.h line 56).
+/// Where the register sits in a channel (ra8_hal/regs/gpt.zig line 56).
 pub const off = struct {
     pub const gtwp: u32 = 0x00;
 };
 
-/// GTWP's fields and the two keys the HAL writes (ra8_gpt.c line 55,
+/// GTWP's fields and the two keys the HAL writes (ra8_hal/gpt.zig line 55,
 /// HUM Ch 22.2.1 p 883..884).
 pub const field = struct {
     /// WP, bit 0: set means the channel is shut.

@@ -2,7 +2,7 @@
 //!
 //! On the RA8D2 the IWDT has no register-start mode. The option word at
 //! OFS0 decides at reset whether the counter runs, and IWDTSTRT (bit 1) set
-//! is the stopped selection (ra8_iwdt_regs.h, ra8_iwdt_ofs0_layout_t). A
+//! is the stopped selection (ra8_hal/regs/iwdt.zig, ra8_iwdt_ofs0_layout_t). A
 //! blank part reads 0xFFFFFFFF there, so an image that leaves
 //! BSP_CFG_OPTION_SETTING_OFS0 at its in-tree erased default
 //! gets an IWDT that never counts, however
@@ -12,7 +12,7 @@ const std = @import("std");
 
 const chip_root = @import("../../root.zig");
 
-/// Where the word sits in MRAM (ra8_ofs.h, k_ra8_ofs0_addr).
+/// Where the word sits in MRAM (ra8_hal/ofs.zig, ra8_ofs0_addr).
 pub const address: u32 = 0x02C9_F040;
 
 /// What a part that was never programmed reads back.

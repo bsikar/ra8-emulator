@@ -41,7 +41,7 @@ pub const key = struct {
 pub const prefetch_on: u32 = 0x01;
 
 /// The MRICLK floor the prefetch buffer may only be enabled above
-/// (k_ra8_mrcpfb_threshold_mhz, FSP BSP_PRV_MRCPFB_LIMIT).
+/// (ra8_mrcpfb_threshold_mhz, FSP BSP_PRV_MRCPFB_LIMIT).
 pub const threshold_mhz: u32 = 100;
 
 /// One keyed frequency latch: what it holds and what it turned away.

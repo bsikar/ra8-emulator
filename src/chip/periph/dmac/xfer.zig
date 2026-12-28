@@ -12,7 +12,7 @@
 
 const std = @import("std");
 
-/// Register field positions (ra8_dmac_regs.h).
+/// Register field positions (ra8_hal/regs/dmac.zig).
 pub const field = struct {
     /// DMTMD.MD[15:14]: normal, repeat or block.
     pub const md_shift: u5 = 14;

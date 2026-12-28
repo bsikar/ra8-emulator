@@ -1,5 +1,5 @@
 //! RA8D2 graphics LCD controller at 0x4034_2000 (HUM Ch63;
-//! ra8_glcdc_regs.h). Layers select a framebuffer, stride, height and format;
+//! ra8_hal/regs/glcdc.zig). Layers select a framebuffer, stride, height and format;
 //! FLMRD.RENB enables fetch and BG_EN.EN enables output.
 //!
 //! window.zig defines registers and masks. latch.zig handles VEN command

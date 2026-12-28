@@ -4,7 +4,7 @@
 //! `ra8_epaper_display_area` sends DPY_AREA, sends its five argument words,
 //! and then calls `internal_ra8_epaper_wait_lut_idle`, which reads LUTAFSR
 //! (0x1224) in a bounded loop and returns as soon as the value is zero
-//! (ra8_epaper.c on zig/dev, `k_ra8_epaper_lut_poll_max` 200000). That poll
+//! (ra8_hal/epaper.zig on zig/dev, `ra8_epaper_lut_poll_max` 200000). That poll
 //! is the whole handshake between a host and a film that takes hundreds of
 //! milliseconds to settle.
 //!

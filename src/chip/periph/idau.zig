@@ -5,7 +5,7 @@
 //! bit 28 clear code and SRAM are Secure, and the SAU may make them
 //! Non-secure callable but never Non-secure; Secure peripherals (0x4..) stay
 //! Secure. With bit 28 set, or from 0x5000_0000 on, it is Non-secure. That is why the
-//! firmware's trustzone_init.c runs Non-secure code from the bit-28 aliases
+//! firmware's trustzone_init.zig runs Non-secure code from the bit-28 aliases
 //! (0x12.. code, 0x32.. SRAM, 0x5.. peripherals) and marks exactly those
 //! ranges Non-secure in the SAU (HUM p3267).
 //!
@@ -50,7 +50,7 @@ const ra8d2_banks = [cpscu_sram.bank_count]Bank{
 
 /// RA8P1: SRAM0 1024 KiB and SRAM1 640 KiB, 0x2200_0000..
 /// 0x221A_0000, the datasheet's 1664 KB (ra8_board_ra8p1 linker_script.ld
-/// and ra8_board_memmap.h). SRAMSABARn guards SRAMn, as the RA8D2 HUM 58.2.1
+/// and ra8_board_ek_ra8d2). SRAMSABARn guards SRAMn, as the RA8D2 HUM 58.2.1
 /// names each word after its bank; the RA8P1 HUM is not in hand, so that
 /// pairing is carried over. With no SRAM2 or SRAM3, words 2 and 3 guard
 /// nothing (an empty span never matches).

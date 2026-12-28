@@ -298,7 +298,7 @@ fn broughtUp() usbhs.Host {
     return host;
 }
 
-/// The PHY sequence ra8_usb_phy.c walks: release the analog block, release
+/// The PHY sequence ra8_usb_core walks: release the analog block, release
 /// the PLL, then start the PHY clock.
 fn bringUpPhy(host: *usbhs.Host) void {
     host.write(at(regs.reg.physet), 2, regs.physet.clksel_24);

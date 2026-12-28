@@ -1,7 +1,7 @@
 //! The USBFS controller in device role: the window at 0x40250000 and the
 //! registers a device driver reads back during bring-up.
 //!
-//! USBFS shares its register layout with USBHS (ra8_usb_regs.h), so the
+//! USBFS shares its register layout with USBHS (ra8_hal/regs/usb.zig), so the
 //! offsets come from usbhs/regs.zig. What differs is the role: this side is
 //! the device half of the board's USB loop, so what it reports is whether
 //! VBUS is present and what the line looks like once the driver pulls D+ up.

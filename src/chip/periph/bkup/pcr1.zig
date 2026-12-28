@@ -2,13 +2,13 @@
 //!
 //!   VBTBPCR1 (0x4001_EA88, 8b)  BPWSWSTP b0  0 switch enabled, 1 stopped
 //!
-//! The offset and bit are ra8_bkup_regs.h's k_ra8_bkup_off_vbtbpcr1 (0xA88 on
-//! the SYSC page) and k_ra8_bkup_vbtbpcr1_mask_bpwswstp (HUM Ch 12.2.11 p
+//! The offset and bit are ra8_hal/regs/bkup.zig's ra8_bkup_off_vbtbpcr1 (0xA88 on
+//! the SYSC page) and ra8_bkup_vbtbpcr1_mask_bpwswstp (HUM Ch 12.2.11 p
 //! 507). It sits outside the 0x4001_EC40 VBATT window bkup.zig claims, which
 //! is why ctrl.zig leaves it alone and why it gets a block of its own.
 //!
-//! ra8_bkup.c stores 0 to enable the switch and BPWSWSTP to stop it, always
-//! inside RA8_PROTECTED_WRITE(k_ra8_prcr_unlock_lpm): like the rest of the
+//! ra8_hal/bkup.zig stores 0 to enable the switch and BPWSWSTP to stop it, always
+//! inside RA8_PROTECTED_WRITE(ra8_prcr_unlock_lpm): like the rest of the
 //! VBATT file it is a PRC1 register (HUM Ch 13.1 Table 13.1 p 521). A store
 //! with PRC1 locked is dropped and counted; reads are never gated.
 //!

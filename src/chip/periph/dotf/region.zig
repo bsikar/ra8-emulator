@@ -2,7 +2,7 @@
 //!
 //! CONVAREAST and CONVAREAD do not hold a byte address. The bottom twelve
 //! bits are reserved and the hardware scales the stored value by 4 KB, so a
-//! region is 4 KB aligned and 4 KB granular (ra8_dotf_regs.h, HUM Ch 45.3.1
+//! region is 4 KB aligned and 4 KB granular (ra8_hal/regs/dotf.zig, HUM Ch 45.3.1
 //! and 45.3.2 p 3049). The two registers also read back differently: the
 //! start register's reserved field reads as zero, the end register's reads
 //! as one, which the header quotes from the HUM outright ("These bits are
@@ -11,7 +11,7 @@
 //!
 //! Each channel is also bound to one XSPI window and decrypts nothing
 //! outside it: DOTF0 over XSPI0 at 0x8000_0000..0x9FFF_FFFF, DOTF1 over
-//! XSPI1 at 0x7000_0000..0x7FFF_FFFF (ra8_dotf_regs.h
+//! XSPI1 at 0x7000_0000..0x7FFF_FFFF (ra8_hal/regs/dotf.zig
 //! ra8_dotf_xspi_window_t, HUM Ch 45.3 p 3049).
 //!
 //! TWO THINGS THE PAIR CAN BE ASKED FOR THAT SILICON DOES NOT ALLOW, and
@@ -21,7 +21,7 @@
 //! src/chip/periph/pfs/route.zig makes for a prohibited pin handover.
 //!
 //! A REVERSED PAIR. "Setting CONVAREAST[31:12] > CONVAREAED[31:12] is
-//! prohibited" (HUM Ch 45.3.1 p 3049, quoted in ra8_dotf.c
+//! prohibited" (HUM Ch 45.3.1 p 3049, quoted in ra8_hal/dotf.zig
 //! internal_validate_region, which returns invalid-arg for it). It is why
 //! FSP writes the two registers END FIRST: r_ospi_b.c says "Set the end and
 //! start area for DOTF conversion in that order to ensure that end address

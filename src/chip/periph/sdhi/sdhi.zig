@@ -1,8 +1,8 @@
 //! SDHI0: the SD host controller, and the card commands it will actually
 //! pass on.
 //!
-//! The block sits at 0x4025_2000 with a 0x200 window (ra8_sdhi_regs.h,
-//! ra8_sdhi.c). A native-SD image drives it in two halves. First the SD
+//! The block sits at 0x4025_2000 with a 0x200 window (ra8_hal/regs/sdhi.zig,
+//! ra8_hal/sdhi.zig). A native-SD image drives it in two halves. First the SD
 //! Physical Layer identification, CMD0 -> CMD8 -> ACMD41 -> CMD2 -> CMD3 ->
 //! CMD9 -> CMD7, each one a write to SD_CMD with SD_ARG already loaded, each
 //! one polled for SD_INFO1.RSPEND. Then the data phase: CMD17/18 arm a read

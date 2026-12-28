@@ -7,7 +7,7 @@
 //! lanes are reserved.
 //!
 //! THE REGISTERS ARE NOT ALL WORDS, AND THE WINDOW IS MOSTLY RESERVED SPACE
-//! (HUM Ch 19 p 817..836, ra8_elc_regs.h):
+//! (HUM Ch 19 p 817..836, ra8_hal/regs/elc.zig):
 //!
 //!   0x000  ELCR     8b in byte 0        the global enable, ELCON b7
 //!   0x004  ELSEGRn  8b in byte 0        software event generators, stride 4
@@ -40,7 +40,7 @@ const route = @import("route.zig");
 pub const win_base: u32 = 0x4020_1000;
 pub const win_span: u32 = 0x11C;
 
-/// Register byte offsets inside the window (ra8_elc_regs.h).
+/// Register byte offsets inside the window (ra8_hal/regs/elc.zig).
 pub const off = struct {
     pub const elcr: u32 = 0x000;
     pub const elsegr: u32 = 0x004;

@@ -1,7 +1,7 @@
 //! PDG: the PWM output delay generator in front of GPT channels 0..3
 //! (RA8EMU-315).
 //!
-//! Map from ra8_pdg_regs.h (HUM Ch 23.2, p 1154-1158), base 0x4032_4000:
+//! Map from ra8_hal/regs/pdg.zig (HUM Ch 23.2, p 1154-1158), base 0x4032_4000:
 //!
 //!   GTDLYCR   +0x00 (16b)  DLLEN b0, DLYRST b1, FRANGE b9:8
 //!   GTDLYCR2  +0x02 (16b)  DLYBS b3:0 (1 = delay applied), DLYEN b11:8

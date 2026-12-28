@@ -3,7 +3,7 @@
 //! An indexed READFORMAT (CLUT1/2/4/8, ACLUT44) does not carry colour, it
 //! carries an index into this table, so a textured blit through one of them
 //! stores whatever the driver loaded here. The table is 256 entries on the
-//! RA8D2 (ra8_drw_regs.h `k_ra8_drw_hwrev_texclut256`), loaded a word at a
+//! RA8D2 (ra8_hal/regs/drw.zig `ra8_drw_hwrev_texclut256`), loaded a word at a
 //! time: TEXCLADDR sets the cursor, each TEXCLDATA write stores one entry
 //! and steps it on, and TEXCLOFFSET shifts every later lookup.
 //!

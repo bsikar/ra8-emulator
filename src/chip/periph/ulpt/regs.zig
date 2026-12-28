@@ -25,7 +25,7 @@ pub const Place = struct {
     index: u32,
 };
 
-/// Register offsets inside a channel (ra8_ulpt_regs.h; HUM Ch 25.1 p 1187).
+/// Register offsets inside a channel (ra8_hal/regs/ulpt.zig; HUM Ch 25.1 p 1187).
 pub const at = struct {
     pub const cnt: u32 = 0x00;
     pub const cma: u32 = 0x04;

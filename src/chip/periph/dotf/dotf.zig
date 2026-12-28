@@ -1,7 +1,7 @@
 //! DOTF: decryption on the fly, so an encrypted-XSPI bring-up finishes.
 //!
 //! Two channels sit at 0x4026_8800 with a 0x100 stride, one in front of each
-//! xSPI controller (ra8_dotf_regs.h ra8_dotf_addr_t, cited there against FSP
+//! xSPI controller (ra8_hal/regs/dotf.zig ra8_dotf_addr_t, cited there against FSP
 //! R_DOTF_Type and HUM Ch 45 p 3048-3050). The block had no model here at
 //! all: every access fell through to the sparse register file, which stores
 //! whatever it is given and hands it straight back. That gets one thing
@@ -27,7 +27,7 @@
 //!
 //! REG03 IS A STAGING WINDOW, NOT A REGISTER. The driver pushes four words
 //! of IV, or four to eight words of wrapped key, big-endian, one after the
-//! other into the same address (ra8_dotf.c internal_stage_iv and
+//! other into the same address (ra8_hal/dotf.zig internal_stage_iv and
 //! internal_stage_key). Nothing reads it back, and there is no read value in
 //! either tree, so a read answers zero and a write is counted rather than
 //! stored. Every other offset in the window is reserved padding in FSP's own

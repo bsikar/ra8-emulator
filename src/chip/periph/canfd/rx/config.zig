@@ -4,7 +4,7 @@
 //! The FIFO does not power up ready. CFDRFCCa.RFE brings it out of the
 //! disabled state, and until that bit stands a frame the acceptance filter
 //! took has nowhere to go: the controller drops it rather than queueing it.
-//! ra8_canfd.c does this in two deliberate steps and says why in its own
+//! ra8_hal/canfd.zig does this in two deliberate steps and says why in its own
 //! doc comments, citing HUM Ch 41 "CFDRFCCa" pp 2741-2742:
 //!
 //!   internal_configure_rx_fifo0  RFDC and RFPLS, written in GL_RESET
@@ -17,13 +17,13 @@
 //! the configured FIFO depth is greater than 0x000"). Both are refusals of
 //! the SET only: clearing RFE is allowed from anywhere.
 //!
-//!   CFDRFCC[0]  +0x03C   (ra8_canfd_regs.h: offset 0x03C..0x043, two FIFOs)
+//!   CFDRFCC[0]  +0x03C   (ra8_hal/regs/canfd.zig: offset 0x03C..0x043, two FIFOs)
 //!     RFE   [0]    enable the FIFO
 //!     RFIE  [1]    raise the receive interrupt
 //!     RFDC  [10:8] how many frames it holds
 //!
 //! RFDC IS READ ONLY AS ZERO OR NON-ZERO, deliberately. The one encoding
-//! this tree documents is ra8_canfd.c's `k_rfcc_rfdc_4msgs = 1UL << 8U`,
+//! this tree documents is ra8_hal/canfd.zig's `k_rfcc_rfdc_4msgs = 1UL << 8U`,
 //! four entries; nothing here gives the rest of the field, so the depth
 //! stays src/chip/periph/canfd/fifo.zig's stated four rather than a guessed
 //! decode of a field we have one point of.
@@ -103,7 +103,7 @@ test "RFE takes out of reset once a depth is programmed" {
 }
 
 test "RFE does not take in GL_RESET" {
-    // ra8_canfd.c splits its two writes precisely because of this: setting
+    // ra8_hal/canfd.zig splits its two writes precisely because of this: setting
     // RFE in GL_RESET silently no-ops on silicon.
     var cfg = rx_config.Config{};
     cfg.store(depth_4 | rx_config.field.rfe, true);
@@ -155,7 +155,7 @@ test "RFIE is read back and decides nothing here" {
     try std.testing.expect(!cfg.enabled());
 }
 
-test "the fields sit where ra8_canfd_regs.h puts them" {
+test "the fields sit where ra8_hal/regs/canfd.zig puts them" {
     try std.testing.expectEqual(@as(u32, 0x03C), rx_config.off_rfcc0);
     try std.testing.expectEqual(@as(u32, 1), rx_config.field.rfe);
     try std.testing.expectEqual(@as(u32, 2), rx_config.field.rfie);

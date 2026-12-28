@@ -1,7 +1,7 @@
 //! The GLCDC's colour lookup tables: where a CLUT-mode pixel's colour
 //! actually comes from.
 //!
-//! The window opens with four 1 KiB CLUT planes (ra8_glcdc_regs.h, HUM Ch 63
+//! The window opens with four 1 KiB CLUT planes (ra8_hal/regs/glcdc.zig, HUM Ch 63
 //! p 3730), two per graphics layer, 256 ARGB8888 entries each:
 //!
 //!   0x0000  GR1_CLUT0[256]

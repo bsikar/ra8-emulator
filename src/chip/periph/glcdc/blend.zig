@@ -2,7 +2,7 @@
 //! panel, where each one sits on it, and what happens where they overlap.
 //!
 //! Each graphics layer carries nine AB registers and a BASE colour past the
-//! framebuffer descriptor (ra8_glcdc_regs.h, GR1 +0x1120..+0x114C, GR2 one
+//! framebuffer descriptor (ra8_hal/regs/glcdc.zig, GR1 +0x1120..+0x114C, GR2 one
 //! layer stride above). They decide the whole of what a viewer sees:
 //!
 //!   AB1  DISPSEL [1:0]  what this layer contributes: nothing, its own BASE
@@ -17,7 +17,7 @@
 //!   AB5  ARCHS / ARCHW                  alpha rectangle, horizontally
 //!
 //! The edges are counted the way the timing generator counts, from the
-//! sync pulse's end: ra8_glcdc.c writes (h_back << 16) | fb_w into AB3 to
+//! sync pulse's end: ra8_hal/glcdc.zig writes (h_back << 16) | fb_w into AB3 to
 //! put a framebuffer at the panel's first column, so the panel origin is
 //! the back porch TCON was given.
 //!   AB6  ARCRATE [23:16] / ARCCOEF      fade rate and coefficient
@@ -69,8 +69,8 @@ pub const field = struct {
 };
 
 /// AB1.DISPSEL: what this layer puts on the panel. The codes are the ones
-/// ra8_glcdc_layer.c writes by name (k_ra8_glcdc_dispsel_below = 1,
-/// k_ra8_glcdc_dispsel_above = 2, and 3 where it calls FSP's
+/// ra8_hal/glcdc_layer.zig writes by name (ra8_glcdc_dispsel_below = 1,
+/// ra8_glcdc_dispsel_above = 2, and 3 where it calls FSP's
 /// BLEND_ON_LOWER_LAYER).
 pub const Display = enum(u2) {
     /// The background screen colour. The in-tree driver never selects it.
@@ -358,7 +358,7 @@ test "a layer with no frame line still shows: GRCDISPON never gates it" {
     try std.testing.expectEqual(@as(?u32, 0xFF00_FF00), stage.contribution(0xFF00_FF00, 0, 0));
 }
 
-test "ARCDEF sits in AB7 [23:16], where ra8_glcdc_layer.c writes it" {
+test "ARCDEF sits in AB7 [23:16], where ra8_hal/glcdc_layer.zig writes it" {
     var stage = test_layer();
     stage.ab7 = 0x80 << 16;
     try std.testing.expectEqual(@as(u32, 0x80), stage.defaultAlpha());
@@ -468,7 +468,7 @@ test "source-over leaves an opaque top, an empty top, and blends between" {
 }
 
 test "glcdc_render's GR1 writes put a 512x512 layer at the panel origin" {
-    // ra8_glcdc.c: AB3 = (h_back << 16) | fb_w, AB2 = (v_back << 16) | fb_h,
+    // ra8_hal/glcdc.zig: AB3 = (h_back << 16) | fb_w, AB2 = (v_back << 16) | fb_h,
     // with the panel's back porches 160 and 23.
     var stage = test_layer();
     stage.ab3 = (160 << blend.field.start_shift) | 512;

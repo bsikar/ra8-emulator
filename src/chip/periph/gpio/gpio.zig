@@ -2,7 +2,7 @@
 //!
 //! The RA8D2 puts PORT0..PORT14 at 0x4040_0000 on a 0x20 stride, and the FSP
 //! ioport driver reaches them through the combined PCNTR registers rather than
-//! the byte-wide aliases (HUM Ch 20.2 p 730-736, ra8_port_regs.h):
+//! the byte-wide aliases (HUM Ch 20.2 p 730-736, ra8_hal/regs/port.zig):
 //!
 //!   PCNTR1 = {PODR[31:16], PDR[15:0]}  RW  direction and output latch
 //!   PCNTR2 = {EIDR[31:16], PIDR[15:0]}  R  live pin level

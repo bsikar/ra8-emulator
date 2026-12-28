@@ -12,7 +12,7 @@
 //! and 0x510, and cpscu.zig, dtc/sar.zig and ipc/attr.zig already hold the
 //! words between them, so each range is a block of its own on the bus.
 //!
-//! WRITABLE BITS come from the firmware's ra8_sram_regs.h, which quotes the
+//! WRITABLE BITS come from the firmware's ra8_hal/regs/sram.zig, which quotes the
 //! HUM pages: SRAMSAR 0x10F (SA0..SA3 and WTSA), SRAMSABARn 0x001F_E000 (the
 //! 8 KB-granular boundary, b20..b13), SRAMESAR 0x1. Bits outside a mask are
 //! dropped on the way in and read back zero.

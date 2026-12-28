@@ -1,7 +1,7 @@
 //! ETHA agent registers beyond the mode pair (RA8EMU-291): the per-class TX
 //! queue depth words and the three error-interrupt groups.
 //!
-//! Offsets are the firmware's ra8_etha_regs.h ra8_etha_off_t, from each
+//! Offsets are the firmware's ra8_hal/regs/etha.zig ra8_etha_off_t, from each
 //! port's ETHA base (0x403C_A000, 0x403C_C000):
 //!   EATDQDC0..7      +0x060..+0x07C  per-class queue depth configuration
 //!   EAEIS/E/D 0..2   +0x500..+0x528  error IRQ status, enable, disable
@@ -11,7 +11,7 @@
 //! EAEIEn AND EAEIDn ARE A SET/CLEAR PAIR over one enable mask: a 1 written
 //! to EAEIEn turns that error source on, a 1 written to EAEIDn turns it off,
 //! and EAEIEn reads the mask back. EAEIDn reads 0. The driver writes all ones
-//! to EAEIDn and then its own mask to EAEIEn (ra8_etha.c).
+//! to EAEIDn and then its own mask to EAEIEn (ra8_hal/etha.zig).
 //!
 //! NO ERRORS ARE RAISED. EAEISn reads 0 and a store to it changes nothing,
 //! because the model has no queue overflow or frame error to report. The

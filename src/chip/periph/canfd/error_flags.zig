@@ -1,13 +1,13 @@
 //! CFDCnERFL: the channel's error flags, and why a store can only clear one.
 //!
 //! The register sits at +0x00C inside each channel's control block
-//! (ra8_canfd_regs.h, `r_canfd_cfdc_t`). Its low fifteen bits are the error
+//! (ra8_hal/regs/canfd.zig, `r_canfd_cfdc_t`). Its low fifteen bits are the error
 //! flags the controller raises, BEF through ADERR, and bits [30:16] are
 //! CRCREG, the CRC of the last frame, which is read-only.
 //!
 //! THE FLAGS ARE WRITE-ZERO-TO-CLEAR, the same opposite-way-round rule
 //! iwdt/status.zig keeps for IWDTSR and lvd.zig for PVDmSR.DET. The driver
-//! states it and depends on it (`ra8_canfd.c` ra8_canfd_clear_status):
+//! states it and depends on it (`ra8_hal/canfd.zig` ra8_canfd_clear_status):
 //!
 //!     /* HUM Ch 41 p 2772 "CFDCnERFL" -- error flags are W0C: writing 0
 //!      * clears, writing 1 leaves untouched. */
@@ -20,7 +20,7 @@
 //! flat shadow: whatever firmware wrote at it read straight back as standing
 //! error flags. The way in is the acknowledgement convention. Most CAN parts
 //! clear a status flag by writing a one, this header's own constant is
-//! misnamed `k_ra8_cnerfl_mask_all_w1c`, and a driver that acks that way
+//! misnamed `ra8_cnerfl_mask_all_w1c`, and a driver that acks that way
 //! wrote 0x7FFF and SET all fifteen flags here. They then stay: the RA8
 //! driver's own clear is a read-modify-write of the inverse mask
 //! (`ERFL & ~mask`), so clearing BEF writes 0x7FFE back and every other flag

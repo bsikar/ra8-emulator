@@ -1,6 +1,6 @@
 //! CRC: the calculator the firmware's own checksum has to agree with.
 //!
-//! The RA8D2 CRC unit lives at 0x4031_0000 (HUM Ch 48, ra8_crc_regs.h) and is
+//! The RA8D2 CRC unit lives at 0x4031_0000 (HUM Ch 48, ra8_hal/regs/crc.zig) and is
 //! one running remainder fed a byte at a time. Until now it fell through to the
 //! sparse register file, and a sparse cell cannot be a CRC: `crc_demo` in the C
 //! tree printed `hw=00000000 ... match=N`, because a read of CRCDOR returned a
@@ -20,7 +20,7 @@
 //! that is why CRCDOR is writable here.
 //!
 //! DORCLR IS A COMMAND, NOT A SETTING. CRCCR0 bit 7 clears CRCDOR and
-//! auto-clears itself; ra8_crc_regs.h calls it write-only and ra8_crc.c says
+//! auto-clears itself; ra8_hal/regs/crc.zig calls it write-only and ra8_hal/crc.zig says
 //! so twice, once in its own header and once at `ra8_crc_reset`, which does
 //! `CRCCR0 = CRCCR0 | DORCLR` precisely because the read gives the bit back
 //! as zero. dev stores the whole byte, so the first `ra8_crc_init` leaves

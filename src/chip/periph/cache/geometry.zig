@@ -11,7 +11,7 @@
 //!   answers four bytes. Every by-address maintenance call then walks the
 //!   range in four-byte steps: `ra8_cache_dcache_clean_by_addr` over a 4 KiB
 //!   buffer writes DCCMVAC 1024 times instead of 128. The same number is what
-//!   `ra8_spi_b_dma.c` rounds its DMA buffers up to, so a wrong line size
+//!   `ra8_hal/spi_b_dma.zig` rounds its DMA buffers up to, so a wrong line size
 //!   also mis-sizes the cache-aligned staging it computes.
 //!
 //!   CCSIDR is the set/way geometry the whole-cache walk reads. The driver
@@ -19,7 +19,7 @@
 //!   anything when CCSIDR is all-zero or all-ones, calling that geometry
 //!   unavailable.
 //!
-//! The line size is grounded: `ra8_cache.h` says outright that on the RA8D2's
+//! The line size is grounded: `ra8_hal/cache.zig` says outright that on the RA8D2's
 //! Cortex-M85 CTR.DminLine reports 32 bytes. The set/way geometry is NOT: the
 //! number of sets and ways of this part's L1 D-cache is in neither tree, and
 //! inventing one would make the walk write a made-up number of maintenance
@@ -66,7 +66,7 @@ pub const ccr = struct {
     pub const both: u32 = dcache | icache;
 };
 
-/// The RA8D2's Cortex-M85 D-cache line, in bytes. `ra8_cache.h`:
+/// The RA8D2's Cortex-M85 D-cache line, in bytes. `ra8_hal/cache.zig`:
 /// "On the RA8D2's Cortex-M85 this is 32 bytes."
 const dcache_line_bytes: u32 = 32;
 

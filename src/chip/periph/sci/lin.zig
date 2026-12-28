@@ -2,7 +2,7 @@
 //! wire, and the status the responder reads back.
 //!
 //! The Simple LIN extension shares the channel window with the UART
-//! registers (ra8_sci_regs.h, the 32-bit variant):
+//! registers (ra8_hal/regs/sci.zig, the 32-bit variant):
 //!
 //!   XCR0  (+0x34) TCSS[1:0] timer clock, BFE break-field enable
 //!   XCR1  (+0x38) TCST break-field start, SDST start-frame detect, BMEN
@@ -12,16 +12,16 @@
 //!   XFCLR (+0x78) write-1-to-clear over XSR0 bits 8..15, reads back 0
 //!
 //! XCR1.TCST IS A STROBE, NOT A SETTING. ra8_sci_lin_send_break writes
-//! `1 << k_ra8_sci_xcr1_bit_tcst` and then spins on
-//! `ra8_hw_wait_flag_clear32(&reg->XCR1, mask, k_ra8_hw_budget_long)`,
+//! `1 << ra8_sci_xcr1_bit_tcst` and then spins on
+//! `ra8_hw_wait_flag_clear32(&reg->XCR1, mask, ra8_hw_budget_long)`,
 //! because "TCST holds 1 during break output and clears on completion"
-//! (HUM Ch 38.2.15 p 2223, quoted at ra8_sci_lin.c:189).
+//! (HUM Ch 38.2.15 p 2223, quoted at ra8_hal/sci_lin.zig:189).
 //!
 //! Until now the whole LIN window fell through sci.zig's `else => {}` on the
 //! store side and `else => 0` on the read side. Every store was dropped and
 //! every read answered zero, which is the WORST direction for this register:
 //! TCST read back clear on the first poll, so the spin succeeded, and
-//! ra8_sci_lin_send_break returned k_ra8_ok for a break field that was never
+//! ra8_sci_lin_send_break returned ra8_ok for a break field that was never
 //! generated. ra8_sci_lin_send_header builds on that and then clocks SYNC
 //! and the PID out through ra8_sci_putc_polling, so a run reported a whole
 //! LIN header delivered when only its two UART bytes had happened. Nothing
@@ -41,7 +41,7 @@
 //! GATED ON XCR0.BFE, which is the break-field enable, and refused and
 //! counted when it is clear. Same cut as the UART side's CCR0.TE gate: a
 //! frame the block was never enabled to send is not sent.
-//! internal_lin_program_mode sets BFE at init (ra8_sci_lin.c:142) and
+//! internal_lin_program_mode sets BFE at init (ra8_hal/sci_lin.zig:142) and
 //! ra8_sci_lin_send_break never pulses TCST without it, so this catches a
 //! driver that skipped bring-up rather than one doing its job.
 //!
@@ -62,7 +62,7 @@ const lanes = @import("../lanes.zig");
 
 const chip_root = @import("../../root.zig");
 
-/// The LIN registers' offsets inside a channel (ra8_sci_regs.h).
+/// The LIN registers' offsets inside a channel (ra8_hal/regs/sci.zig).
 pub const off = struct {
     pub const xcr0: u32 = 0x34;
     pub const xcr1: u32 = 0x38;

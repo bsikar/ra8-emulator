@@ -17,7 +17,7 @@ const std = @import("std");
 
 const Bounded = @import("../../core/bounded.zig").Bounded;
 
-/// ELSR0..ELSR52 (FSP R_ELC_Type, ra8_elc.h k_ra8_elc_elsr_count).
+/// ELSR0..ELSR52 (FSP R_ELC_Type, ra8_hal/elc.zig ra8_elc_elsr_count).
 pub const slots: usize = 53;
 
 /// ELSR.ELS [9:0]: the source event a slot listens for.

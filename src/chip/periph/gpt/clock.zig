@@ -1,10 +1,10 @@
 //! The GPT count source: how fast a channel counts, out of GTCR.
 //!
-//! GTCR (+0x2C) carries three fields (ra8_gpt.c `ra8_gpt_gtcr_bits_t`, which
+//! GTCR (+0x2C) carries three fields (ra8_hal/gpt.zig `ra8_gpt_gtcr_bits_t`, which
 //! cites HUM Ch 22.2.x "GTCR : General PWM Timer Control Register" p 904..906):
 //! CST at bit 0, MD at bits 16..19, and TPCS at bits 23..26, the prescaler
 //! that picks the clock the counter runs on. `ra8_gpt_prescaler_t` in
-//! ra8_gpt.h names six encodings and no others:
+//! ra8_hal/gpt.zig names six encodings and no others:
 //!
 //!   0  PCLKD / 1       the undivided peripheral clock
 //!   1  PCLKD / 4
@@ -49,14 +49,14 @@ const std = @import("std");
 
 const chip_root = @import("../../root.zig");
 
-/// The GTCR fields (ra8_gpt.c, HUM Ch 22.2.x p 904..906).
+/// The GTCR fields (ra8_hal/gpt.zig, HUM Ch 22.2.x p 904..906).
 pub const field = struct {
     pub const cst: u32 = 0x0000_0001;
     pub const md: u32 = 0x000F_0000;
     pub const tpcs: u32 = 0x0780_0000;
 };
 
-/// The TPCS encodings ra8_gpt.h names, already shifted into place.
+/// The TPCS encodings ra8_hal/gpt.zig names, already shifted into place.
 pub const Source = enum(u32) {
     pclkd = 0x0000_0000,
     pclkd_div4 = 0x0080_0000,

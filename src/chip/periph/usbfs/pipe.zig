@@ -5,7 +5,7 @@
 //! PIPEPERI then read and write that pipe's settings. PIPEnCTR sits outside
 //! the window, one register per pipe. With no pipe selected the window reads
 //! zero and drops writes, which is what the driver relies on when it
-//! deselects after configuring (ra8_usb_device.c).
+//! deselects after configuring (ra8_usb_core).
 //!
 //! find() is the routing side: the board loop asks which pipe carries an
 //! endpoint before it moves a packet.

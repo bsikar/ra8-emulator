@@ -1,6 +1,6 @@
 //! The AGT count source: what the counter counts, and how fast.
 //!
-//! AGTMR1 carries two fields (ra8_agt_regs.h, HUM Ch 24.2.5 p 1168): TMOD in
+//! AGTMR1 carries two fields (ra8_hal/regs/agt.zig, HUM Ch 24.2.5 p 1168): TMOD in
 //! the low three bits, and TCK[2:0] at bit 4 selecting the clock the counter
 //! decrements on. The header names four encodings and no others:
 //!
@@ -32,14 +32,14 @@ const std = @import("std");
 
 const chip_root = @import("../../root.zig");
 
-/// The AGTMR1 fields (ra8_agt_regs.h).
+/// The AGTMR1 fields (ra8_hal/regs/agt.zig).
 pub const field = struct {
     const tmod: u8 = 0x07;
     const tck: u8 = 0x70;
 };
 
 /// The cascade pair: AGT1's TCK = 101b counts AGT0's underflows
-/// (ra8_agt_regs.h `ra8_agt_cascade_channels_t`, HUM Ch 24.2.5 p 1168 note 6).
+/// (ra8_hal/regs/agt.zig `ra8_agt_cascade_channels_t`, HUM Ch 24.2.5 p 1168 note 6).
 pub const cascade = struct {
     pub const low: usize = 0;
     pub const high: usize = 1;

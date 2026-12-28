@@ -13,7 +13,7 @@
 //!
 //! BOTH WINDOWS ARE DARK UNTIL THE ESWM POWER DOMAIN IS ON. The R-Switch sits
 //! in its own switchable domain, gated off at reset behind PDCTRESWM, so this
-//! port asks src/chip/periph/pdctr.zig before it answers anything. ra8_cgc_eswclk.c
+//! port asks src/chip/periph/pdctr.zig before it answers anything. ra8_hal/cgc_eswclk.zig
 //! states the hardware behaviour outright: "every per-port RMAC / ETHA
 //! register read returns 0 and writes are silently dropped until
 //! PDCTRESWM.PDDE = 0", marked as observed on EK-RA8D2 hardware. Without the

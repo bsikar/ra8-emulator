@@ -13,7 +13,7 @@
 //! reset) is cited directly from RA8D2 HUM R01UH1065EJ0130 Sec 2.1.1 pp 111-112
 //! and RA8P1 HUM R01UH1064EJ0130 Sec 2.1.1 pp 111-112, Sec 2.16.1.1 Table 2.34
 //! p 160. Bases are the ones src/chip/core/memmap.zig maps, which the
-//! firmware's ra8_device.h records as byte-identical on both parts.
+//! firmware's ra8_hal/device.zig records as byte-identical on both parts.
 
 const std = @import("std");
 

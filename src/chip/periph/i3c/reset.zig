@@ -7,10 +7,10 @@
 
 const std = @import("std");
 
-/// RSTCTL's offset in the channel window (ra8_i3c_regs.h).
+/// RSTCTL's offset in the channel window (ra8_hal/regs/i3c.zig).
 pub const off: u32 = 0x020;
 
-/// RSTCTL's bits (ra8_i3c_regs.h `ra8_i3c_rstctl_bits_t`).
+/// RSTCTL's bits (ra8_hal/regs/i3c.zig `ra8_i3c_rstctl_bits_t`).
 pub const mask = struct {
     /// RI3CRST: the block's own software reset.
     pub const ri3crst: u32 = 0x0000_0001;

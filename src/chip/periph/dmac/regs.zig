@@ -7,7 +7,7 @@
 //! reserved.
 //!
 //! THE REGISTERS ARE NOT ALL WORDS, AND THREE OF THEM SHARE ONE (HUM Ch 16,
-//! ra8_dmac_regs.h):
+//! ra8_hal/regs/dmac.zig):
 //!
 //!   0x00  DMSAR  32b            source address
 //!   0x04  DMDAR  32b            destination address

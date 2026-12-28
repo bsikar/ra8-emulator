@@ -10,7 +10,7 @@
 //! timeout on a part that is working.
 //!
 //! Bit names are the FSP field names the header kept verbatim
-//! (ra8_dotf_regs.h ra8_dotf_reg00_bit_t / ra8_dotf_reg00_mask_t, cited
+//! (ra8_hal/regs/dotf.zig ra8_dotf_reg00_bit_t / ra8_dotf_reg00_mask_t, cited
 //! there against R_DOTF_REG00_b). HUM Ch 45 documents REG00 only as the AES
 //! control word and gives no symbolic names, so the positions come from the
 //! header and this file says so rather than implying a HUM bit table.

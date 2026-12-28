@@ -6,7 +6,7 @@ const pixel = @import("pixel.zig");
 
 pub const win_base: u32 = 0x4034_2000;
 pub const win_span: u32 = 0x1500;
-/// Register byte offsets inside the window (ra8_glcdc_regs.h).
+/// Register byte offsets inside the window (ra8_hal/regs/glcdc.zig).
 pub const off = struct {
     /// BG_EN: background-plane operation enable, the output stage.
     pub const bg_en: u32 = 0x1000;

@@ -57,7 +57,7 @@ pub const regs = @import("regs.zig");
 /// The compare pair, re-exported so a caller reaches it through the block.
 pub const match = compare;
 
-/// ULPT geometry (ra8_ulpt_regs.h; HUM Ch 25.1 p 1187).
+/// ULPT geometry (ra8_hal/regs/ulpt.zig; HUM Ch 25.1 p 1187).
 pub const win_base: u32 = 0x4022_0000;
 pub const stride: u32 = 0x100;
 pub const channels: usize = 2;

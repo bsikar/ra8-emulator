@@ -1,7 +1,7 @@
 //! The ICU's NMI and wake-up words (RA8EMU-305): NMIER, NMICLR, NMISR and
 //! WUPEN0/WUPEN1.
 //!
-//! Offsets are ra8_icu_regs.h's, from the ICU base 0x4000_6000:
+//! Offsets are ra8_hal/regs/icu.zig's, from the ICU base 0x4000_6000:
 //!   NMIER  +0x6100 (32b)  which NMI sources are enabled
 //!   NMICLR +0x6110 (32b)  write 1 to clear the matching NMISR bit
 //!   NMISR  +0x6120 (32b)  latched NMI status, read only

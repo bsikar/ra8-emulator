@@ -1,6 +1,6 @@
 //! The USBFS CFIFO port aimed at a bulk or interrupt pipe: CFIFOSEL.CURPIPE
 //! 1 through 9, the way the USBX device driver moves endpoint data
-//! (port/usbx ux_dcd_ra8_usb_xfer.c).
+//! (ra8_usb_core/xfer.zig).
 //!
 //! For these pipes ISEL does not pick the side; the pipe's PIPECFG.DIR does.
 //! An IN pipe is the one the driver writes: it stages a packet and commits

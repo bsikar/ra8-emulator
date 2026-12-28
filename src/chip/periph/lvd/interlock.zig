@@ -10,15 +10,15 @@
 //! that would leave a band selected with no coherent reset behind it.
 //!
 //! RHSEL = 1 NEEDS RI ALREADY SET. HUM Ch 8.2.8 "PVDmFCR" p 308 last
-//! bullet, restated at Ch 12.2.8 p 600 and quoted in ra8_lvd_runtime.c at
+//! bullet, restated at Ch 12.2.8 p 600 and quoted in ra8_hal/lvd_runtime.zig at
 //! ra8_lvd_set_hysteresis_mode: "RHSEL must not be set to 1 when
 //! PVDmCR0.RI = 0." The driver checks it and answers
-//! k_ra8_err_invalid_state rather than making the store, so the ordering
+//! ra8_err_invalid_state rather than making the store, so the ordering
 //! that does work is RI first and the band second. That is exactly what
 //! the reset_on_rise response does (m: RI = 1 and RIE = 1, then RHSEL = 1).
 //!
 //! RN = 1 IS PROHIBITED WHILE RHSEL = 1. HUM Ch 8.2.4 "RN bit" p 305,
-//! restated at Ch 12.2.4 p 597 and quoted in ra8_lvd_types.h: with the
+//! restated at Ch 12.2.4 p 597 and quoted in ra8_hal/lvd_types.zig: with the
 //! rise-detect band selected there is no "after VCC clears Vdet" moment
 //! for the negation to hang off, so only RN = 0 is defined.
 //!
@@ -35,7 +35,7 @@
 //!
 //! THE THIRD RULE ON PVDmFCR IS NOT HERE. RHSEL can also only be modified
 //! while every PVDmCMPCR.PVDE and PVDnCMPCR.PVDE bit is 0 (Ch 8.2.8 p 308,
-//! quoted in ra8_lvd_api.h:322). That is the same gate the deferred PVDLVL
+//! quoted in ra8_hal/lvd_api.zig:322). That is the same gate the deferred PVDLVL
 //! rule needs, it carries the same open question, and the driver itself
 //! only clears its OWN channel's PVDE around the write and tells the
 //! caller to serialise the rest. It belongs with that slice, not this one.

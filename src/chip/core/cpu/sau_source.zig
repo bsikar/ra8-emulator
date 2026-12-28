@@ -98,7 +98,7 @@ test "TT on SRAM below a bank's boundary reports Secure" {
 }
 
 /// The four regions the EK-RA8D2 ns_usb_handoff boot programs
-/// (trustzone_init.c tz_partition_apply), plus the RA8 IDAU.
+/// (trustzone_init.zig tz_partition_apply), plus the RA8 IDAU.
 fn handoffSau() test_sau.Sau {
     var unit = test_sau.Sau{ .ctrl = enable };
     unit.table[0] = test_sau.Region.fromPair(0x0200_7E00, 0x0200_7F20 | 2 | 1);

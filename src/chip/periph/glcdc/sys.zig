@@ -5,7 +5,7 @@
 //! decides whether a frame happens at all, and what the driver is told about
 //! it afterwards. SYSCNT.PANEL_CLK gates the pixel clock: the in-tree driver
 //! programs CLKSEL = LCDCLK, CLKEN and a divider in `ra8_glcdc_init` before
-//! it touches a single timing register (ra8_glcdc.c, the PANEL_CLK write),
+//! it touches a single timing register (ra8_hal/glcdc.zig, the PANEL_CLK write),
 //! and a controller whose clock never started scans nothing however well its
 //! layers are programmed.
 //!
@@ -22,7 +22,7 @@
 
 const std = @import("std");
 
-/// Register byte offsets inside the GLCDC window (ra8_glcdc_regs.h, the
+/// Register byte offsets inside the GLCDC window (ra8_hal/regs/glcdc.zig, the
 /// SYSCNT block at 0x1440).
 pub const off = struct {
     pub const base: u32 = 0x1440;
@@ -61,7 +61,7 @@ pub const state = struct {
     }
 };
 
-/// PANEL_CLK fields, as the driver writes them (ra8_glcdc.c: CLKSEL at bit
+/// PANEL_CLK fields, as the driver writes them (ra8_hal/glcdc.zig: CLKSEL at bit
 /// 8, CLKEN at bit 6, the divider in the low bits).
 pub const clock = struct {
     const source_shift: u5 = 8;

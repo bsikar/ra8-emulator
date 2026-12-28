@@ -10,7 +10,7 @@
 //!
 //! WHY THE CARD MOVED OFF SPI_B. Where the card sits was the model's own
 //! rule rather than a register, and sd_card.zig said so. The board says
-//! otherwise: k_ra8_board_pmod2_sci_channel = 0, "Pmod2 (J25) Simple-SPI is
+//! otherwise: ra8_board_pmod2_sci_channel = 0, "Pmod2 (J25) Simple-SPI is
 //! SCI0", and ra8_sdmmc_spi's transport helper takes an SCI channel and
 //! brings it up in Simple-SPI controller mode. Every image in this tree that
 //! reaches a card reaches it that way, so the card is on SCI0 and no longer
@@ -30,7 +30,7 @@ const sci = @import("ra8_chip").periph.sci;
 const sd_card = @import("card.zig");
 
 /// Which SCI channel the card is wired to: Pmod2 (J25), which is SCI0
-/// (k_ra8_board_pmod2_sci_channel in ra8_board_ek_ra8d2_connectors.h).
+/// (ra8_board_pmod2_sci_channel in ra8_board_ek_ra8d2).
 pub const line_channel: usize = 0;
 
 /// The card, as an SCI device.

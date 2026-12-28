@@ -3,9 +3,9 @@
 //! SPCR2 carries the two loopback ties and the COPI idle-value pair, and the
 //! hardware only honors a store to it while SPCR.SPE is clear. Both drivers
 //! in the firmware tree say so in the same words and cite the same page:
-//! `internal_spi_program_regs` in ra8_spi_b.c ("SPCR2 only honors writes
+//! `internal_spi_program_regs` in ra8_hal/spi_b.zig ("SPCR2 only honors writes
 //! while SPE=0", HUM Ch 43.2.4 "SPCR2 : SPI Control Register 2" p 2889) and
-//! `internal_target_program_regs` in ra8_spi_b_target.c ("No loopback in
+//! `internal_target_program_regs` in ra8_hal/spi_b_target.zig ("No loopback in
 //! target mode. SPCR2 must be written while SPE=0", same citation). Both
 //! reach it from a path whose precondition is `reg->SPCR == 0`.
 //!

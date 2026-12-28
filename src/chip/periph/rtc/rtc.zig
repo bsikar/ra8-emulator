@@ -1,6 +1,6 @@
 //! RTC calendar, edge-triggered alarm and periodic-event model.
 //!
-//! The RTC sits at 0x4020_2000 in an 0x80 window (ra8_rtc_regs.h). Firmware
+//! The RTC sits at 0x4020_2000 in an 0x80 window (ra8_hal/regs/rtc.zig). Firmware
 //! brings it up by clearing RCR2 and waiting for the mode bit to read back,
 //! setting HR24 and waiting again, writing the counters, then setting
 //! RCR2.START; from there the counters advance on their own and an armed
@@ -40,7 +40,7 @@
 //!
 //! NOT MODELLED, AND NOT GUESSED: RCR1.PES, so a periodic-enabled clock
 //! offers one periodic event per modelled second whatever interval was
-//! selected (ra8_rtc_regs.h names PES[3:0] at bits 4..7 and gives no
+//! selected (ra8_hal/regs/rtc.zig names PES[3:0] at bits 4..7 and gives no
 //! encoding table, and the driver only ever writes the register as zero);
 //! the day-of-week counter and its alarm, which dev does not maintain
 //! either; RCR2's adjustment and output bits, for the reasons reset.zig
@@ -59,7 +59,7 @@ pub const reset = @import("reset.zig");
 const rtc_pace = @import("pace.zig");
 pub const source = @import("source.zig");
 
-/// RTC geometry (ra8_rtc_regs.h). The bus folds the Non-secure alias onto
+/// RTC geometry (ra8_hal/regs/rtc.zig). The bus folds the Non-secure alias onto
 /// this base before it arrives.
 pub const win_base: u32 = 0x4020_2000;
 pub const win_span: u32 = 0x80;

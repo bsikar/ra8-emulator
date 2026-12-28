@@ -6,7 +6,7 @@
 //! phy.zig. It is the PHY behind it: PHYSET holds the analog
 //! power-down and the PLL reset, LPSTS gates the PHY clock, and PLLSTA
 //! reports whether the UTMI PLL has settled. The order matters, and it is
-//! the driver's, not this model's: ra8_usb_phy.c's internal_usbhs_try_clksel
+//! the driver's, not this model's: ra8_usb_core's internal_usbhs_try_clksel
 //! drops SUSPENDM, asserts DIRPD and PLLRESET together with a CLKSEL
 //! codepoint, releases DIRPD, waits a millisecond, releases PLLRESET, sets
 //! SUSPENDM, and only then polls PLLSTA.
@@ -29,7 +29,7 @@ const chip_root = @import("../../root.zig");
 pub const Pll = struct {
     /// PHYSET. It comes up powered down with the PLL held in reset, so a
     /// run that writes nothing here has no PHY. Only the CLKSEL field's
-    /// reset value is sourced (11b, 24 MHz, named in ra8_usb_regs.h); the
+    /// reset value is sourced (11b, 24 MHz, named in ra8_hal/regs/usb.zig); the
     /// two reset bits coming up asserted is this model's own choice, and
     /// the driver does not lean on it either way because its own sequence
     /// asserts both before releasing them.
@@ -99,7 +99,7 @@ const usbhs_pll = chip_root.periph.usbhs.pll;
 
 const test_clocked = true;
 
-/// The bring-up ra8_usb_phy.c walks, minus the clock, which is SYSCFG's.
+/// The bring-up ra8_usb_core walks, minus the clock, which is SYSCFG's.
 fn brought() usbhs_pll.Pll {
     var pll = usbhs_pll.Pll{};
     pll.setPhyset(test_regs.physet.clksel_24, test_clocked);

@@ -8,7 +8,7 @@
 //! OFS0 option-setting register rather than in these registers: on the RA8D2
 //! there is no register-start mode, and IWDTCR / IWDTRCR / IWDTCSTPR are
 //! write-locked once the boot ROM has armed the timer. The runtime surface
-//! is what `ra8_iwdt.c` uses: refresh, read the counter, read and clear the
+//! is what `ra8_hal/iwdt.zig` uses: refresh, read the counter, read and clear the
 //! status.
 //!
 //! Nothing answered here before this file; the window fell through to the
@@ -48,7 +48,7 @@ pub const ofs0 = iwdt_ofs0;
 pub const refresh = iwdt_refresh;
 pub const status = iwdt_status;
 
-/// IWDT geometry (ra8_iwdt_regs.h, r_iwdt_regs_t; HUM Ch 28.2 p 1273).
+/// IWDT geometry (ra8_hal/regs/iwdt.zig, r_iwdt_regs_t; HUM Ch 28.2 p 1273).
 pub const win_base: u32 = 0x4020_2200;
 pub const win_span: u32 = 0x0C;
 

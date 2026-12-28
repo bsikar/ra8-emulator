@@ -6,7 +6,7 @@
 //! boot gives it away. Two words in the CPSCU window do the giving: IPCSAR
 //! at 0x4000_8610 marks a channel Non-Secure, IPCPAR at 0x4000_8614 marks it
 //! Unprivileged (HUM Ch 3.2.1 "IPCSAR" p 205, Ch 3.2.2 "IPCPAR" p 207). The
-//! bit is active-high for the permissive state, which ra8_ipc_types.h states
+//! bit is active-high for the permissive state, which ra8_hal/ipc_types.zig states
 //! twice in so many words, so a set bit is a channel given away and a clear
 //! one is a channel kept.
 //!
@@ -15,7 +15,7 @@
 //! answering. A store issued with PRC4 shut is discarded by silicon with no
 //! fault and no status bit, exactly like every other protected register, and
 //! the firmware in this tree depends on it: cpu1_pingpong_ipc's
-//! trustzone_init.c carries a paragraph saying that
+//! trustzone_init.zig carries a paragraph saying that
 //! ra8_tz_secure_boot_security_init "opens PRC4 for the IPCSAR write then
 //! relocks the whole PRCR_S, so the writes inside ra8_cpu1_release are
 //! silently dropped without an explicit unlock here", with the bench symptom
@@ -45,7 +45,7 @@ const prcr = @import("../prcr.zig");
 
 const chip_root = @import("../../root.zig");
 
-/// CPSCU geometry (ra8_ipc_regs.h: IPCSAR 0x4000_8610, IPCPAR 0x4000_8614).
+/// CPSCU geometry (ra8_hal/regs/ipc.zig: IPCSAR 0x4000_8610, IPCPAR 0x4000_8614).
 pub const win_base: u32 = 0x4000_8610;
 pub const win_span: u32 = 0x8;
 

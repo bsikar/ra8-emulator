@@ -7,15 +7,15 @@
 //!
 //!     value(x, y) = START + x * XADD + y * YADD
 //!
-//! in the 4-bit sub-pixel fixed point the HAL writes (ra8_drw_regs.h,
-//! `k_ra8_drw_subpixel_unit` = 16). A limiter admits the half-plane where its
+//! in the 4-bit sub-pixel fixed point the HAL writes (ra8_hal/regs/drw.zig,
+//! `ra8_drw_subpixel_unit` = 16). A limiter admits the half-plane where its
 //! value is not negative, and CONTROL's union bits combine the six into one
 //! answer down a fixed tree (HUM Ch 62.2.1 p 3689): L1/L2 -> A, L3/L4 -> B,
 //! L5/L6 -> D, A/B -> C, C/D -> the final coverage. Every pair intersects
 //! unless its UNION bit is set.
 //!
 //! That is the whole of what a line or a triangle is on this engine: four
-//! perpendicular limiters for a stroke (ra8_drw_draw.c
+//! perpendicular limiters for a stroke (ra8_hal/drw_draw.zig
 //! `internal_program_line_limiters`, HUM Ch 62.4.4 p 3725), three edges for a
 //! triangle. dev declined every one of them, so a firmware that drew anything
 //! but an axis-aligned rectangle came back to a blank framebuffer.
@@ -36,7 +36,7 @@
 
 const std = @import("std");
 
-/// Register byte offsets, each the first of a run of six (ra8_drw_regs.h).
+/// Register byte offsets, each the first of a run of six (ra8_hal/regs/drw.zig).
 pub const off = struct {
     pub const start: u32 = 0x010;
     pub const xadd: u32 = 0x028;
@@ -60,7 +60,7 @@ pub const control = struct {
     const union_cd: u32 = 1 << 21;
 };
 
-/// One pixel is sixteen sub-pixels (ra8_drw_regs.h `ra8_drw_subpixel_t`).
+/// One pixel is sixteen sub-pixels (ra8_hal/regs/drw.zig `ra8_drw_subpixel_t`).
 const subpixel = struct {
     pub const shift: u5 = 4;
     pub const unit: i64 = 1 << shift;

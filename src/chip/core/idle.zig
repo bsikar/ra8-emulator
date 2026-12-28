@@ -3,7 +3,7 @@
 //! WHY THIS EXISTS. The suite drives this emulator with windows measured in
 //! seconds, and the model charges one cycle per instruction, so a modelled
 //! second costs as many instructions as the firmware's clock has hertz.
-//! `k_ra8_cpuclk0_hz` is a gigahertz, so a four second probe window on an
+//! `ra8_cpuclk0_hz` is a gigahertz, so a four second probe window on an
 //! image that finishes CGC bring-up is four billion instructions. Measured
 //! on this corpus: `threadx_blink` spends 519 seconds of wall time and does
 //! not reach its window, while `blink`, which never leaves the source it

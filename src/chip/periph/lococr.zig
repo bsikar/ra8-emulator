@@ -2,9 +2,9 @@
 //!
 //!   LOCOCR (0x4001_E400, 8b)  LCSTP b0  0 runs the LOCO, 1 stops it
 //!
-//! The offset is ra8_lpm_regs.h's k_ra8_lpm_lococr_off (0x400 on the SYSC
+//! The offset is ra8_hal/regs/lpm.zig's ra8_lpm_lococr_off (0x400 on the SYSC
 //! page, HUM Ch 9.2.15). ra8_lpm_set_clock_stop read-modify-writes bit 0
-//! inside RA8_PROTECTED_WRITE(k_ra8_prcr_unlock_cgc), and the RTC driver
+//! inside RA8_PROTECTED_WRITE(ra8_prcr_unlock_cgc), and the RTC driver
 //! clears LCSTP the same way before it selects the LOCO, so lpm_periodic_idle
 //! and lpm_ulpt_standby both stored here into nothing.
 //!

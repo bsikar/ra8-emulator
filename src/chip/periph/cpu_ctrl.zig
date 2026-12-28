@@ -1,7 +1,7 @@
 //! CPU_CTRL: the registers CPU0 uses to take the second core out of reset.
 //!
-//! Three registers on the CPU_CTRL page (ra8_dual_core.h,
-//! k_ra8_dual_core_ctrl_base_addr 0x4000_F000 Secure, HUM Ch 2.9.1 p 128-130):
+//! Three registers on the CPU_CTRL page (ra8_hal/dual_core.zig,
+//! ra8_dual_core_ctrl_base_addr 0x4000_F000 Secure, HUM Ch 2.9.1 p 128-130):
 //!
 //!   CPU1INITVTOR (+0x044, 32-bit)  CPU1's initial vector-table base
 //!   CPU1WAITCR   (+0x054,  8-bit)  bit 0 CPUWAIT, stall the core
@@ -9,19 +9,19 @@
 //!                                  bits 15:8 the 0xA5 key
 //!
 //! ACTCSR IS A KEYED COMMAND, NOT A WORD, and that is the whole gap. The key
-//! belongs to the WRITE and not to the register: ra8_dual_core.h says writes
+//! belongs to the WRITE and not to the register: ra8_hal/dual_core.zig says writes
 //! "require KEY=0xA5 in bits 15:8 alongside the ACTREQ bit. Anything else is
 //! silently dropped by the hardware." ACTREQ is a request, and ACT is the
 //! answer the hardware gives back: the driver writes one and polls the other.
-//! internal_wait_act_set in ra8_dual_core.c is the contract in four lines,
-//! reading ACTCSR up to k_ra8_dual_core_release_poll_max (1000000) times and
+//! internal_wait_act_set in ra8_hal/dual_core.zig is the contract in four lines,
+//! reading ACTCSR up to ra8_dual_core_release_poll_max (1000000) times and
 //! returning a hardware timeout if ACT never comes up.
 //!
 //! WHAT THIS CLOSES. Nothing modelled this page, so it fell to the sparse
 //! register file, which answers a written address with the word that was
 //! written. ACTCSR therefore read back 0xA501, whose bit 7 is clear, so ACT
 //! was never seen, the poll spent all one million iterations, and
-//! ra8_cpu1_release returned k_ra8_err_hw_timeout. cache_coherency_hil's main
+//! ra8_cpu1_release returned ra8_err_hw_timeout. cache_coherency_hil's main
 //! calls internal_park_forever() on exactly that failure, so the app parked
 //! in a two-instruction loop at 0x0200026C before it ran a single round and
 //! g_cache_coherency_match stayed at zero for the whole budget. The run

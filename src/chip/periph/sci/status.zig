@@ -123,7 +123,7 @@ test "ORER sits at bit 24, where ra8_sci_get_errors looks for it" {
 
 test "only a store carrying ORERC asks for the latch to come down" {
     try std.testing.expect(status.clearsOverrun(status.cfclr.orerc));
-    // ra8_sci.c's k_ra8_sci_cfclr_default, which clears every W1C bit.
+    // ra8_hal/sci.zig's ra8_sci_cfclr_default, which clears every W1C bit.
     try std.testing.expect(status.clearsOverrun(0x9D07_0010));
     try std.testing.expect(!status.clearsOverrun(0));
     // TDREC and RDRFC alone leave a latched overrun standing.

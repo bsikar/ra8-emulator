@@ -41,7 +41,7 @@ pub const xfer = @import("xfer.zig");
 /// block also has the RRS vocabulary.
 pub const readskip = skip;
 
-/// R_DTC geometry (ra8_dtc_regs.h): DTCCR..DTCSTS sit in the first 0x40.
+/// R_DTC geometry (ra8_hal/regs/dtc.zig): DTCCR..DTCSTS sit in the first 0x40.
 pub const win_base: u32 = 0x4000_AC00;
 pub const win_span: u32 = 0x40;
 

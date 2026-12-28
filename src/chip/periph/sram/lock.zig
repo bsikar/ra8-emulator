@@ -8,12 +8,12 @@
 //! writes and 0xA500 shuts them again, and a store carrying any other key is
 //! not a lock change at all: the register keeps the state it had.
 //!
-//! Grounded on ra8-firmware's ra8_sram_regs.h on zig/dev, which carries the
+//! Grounded on ra8-firmware's ra8_hal/regs/sram.zig on zig/dev, which carries the
 //! window table (PRCR_S 0x00, PRCR_NS 0x04, WTSC 0x08, CRn 0x10..0x1C,
-//! ECCRGNn 0x30..0x3C) and the key enumeration k_ra8_sram_prcr_unlock
-//! 0xA501, k_ra8_sram_prcr_lock 0xA500, k_ra8_sram_prcr_kw 0xA500 and
-//! k_ra8_sram_prcr_pr_msk 0x0001, citing HUM Ch 58.2.4 p 3530. Its driver
-//! ra8_sram.c drives exactly that: internal_write_cr_locked,
+//! ECCRGNn 0x30..0x3C) and the key enumeration ra8_sram_prcr_unlock
+//! 0xA501, ra8_sram_prcr_lock 0xA500, ra8_sram_prcr_kw 0xA500 and
+//! ra8_sram_prcr_pr_msk 0x0001, citing HUM Ch 58.2.4 p 3530. Its driver
+//! ra8_hal/sram.zig drives exactly that: internal_write_cr_locked,
 //! internal_write_eccrgn_locked and internal_write_wtsc_locked each unlock,
 //! write the one register, and re-lock.
 //!
@@ -37,7 +37,7 @@ const std = @import("std");
 const chip_root = @import("../../root.zig");
 
 /// Where the two protection registers and the registers they guard sit
-/// (ra8_sram_regs.h window table).
+/// (ra8_hal/regs/sram.zig window table).
 pub const off = struct {
     pub const prcr_s: u32 = 0x00;
     pub const prcr_ns: u32 = 0x04;
@@ -46,7 +46,7 @@ pub const off = struct {
     pub const eccrgn0: u32 = 0x30;
 };
 
-/// SRAMPRCR's two fields (k_ra8_sram_prcr_*).
+/// SRAMPRCR's two fields (ra8_sram_prcr_*).
 pub const key = struct {
     /// KW[7:0] sits in the top half and has to carry this to be heard.
     pub const word: u16 = 0xA5;

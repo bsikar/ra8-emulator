@@ -7,7 +7,7 @@
 //! when something on the line sends one. In clock-synchronous and Simple-SPI
 //! mode (CCR3.MOD = 011b) the channel drives the clock, so every frame it
 //! transmits shifts one in at the same time, whether or not anything is
-//! listening. ra8_sci_spi.c says so in its own header ("in clock-synchronous
+//! listening. ra8_hal/sci_spi.zig says so in its own header ("in clock-synchronous
 //! / Simple-SPI mode every transmitted frame clocks one in") and its transfer
 //! is exactly that: write TDR, wait for CSR.TDRE, then wait for CSR.RDRF and
 //! read RDR.
@@ -47,12 +47,12 @@ const chip_root = @import("../../root.zig");
 
 /// CCR3 sits at +0x14 in a channel's window, above CCR1 (+0x0C) and CCR2
 /// (+0x10), which is where a reading of the register list alone puts it by
-/// mistake (HUM Ch 38.2.8 p 2203, r_sci_regs_t in ra8_sci_regs.h).
+/// mistake (HUM Ch 38.2.8 p 2203, r_sci_regs_t in ra8_hal/regs/sci.zig).
 pub const off_ccr3: u32 = 0x14;
 
 /// The MOD field: three bits at 16, selecting the channel's mode
-/// (k_ra8_sci_ccr3_shift_mod = 16, k_ra8_sci_ccr3_mask_mod = 0x0007_0000,
-/// k_ra8_sci_ccr3_mod_simple_spi = 0x3).
+/// (ra8_sci_ccr3_shift_mod = 16, ra8_sci_ccr3_mask_mod = 0x0007_0000,
+/// ra8_sci_ccr3_mod_simple_spi = 0x3).
 pub const mod = struct {
     pub const shift: u5 = 16;
     pub const mask: u32 = 0x7;

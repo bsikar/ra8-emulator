@@ -1,10 +1,10 @@
 //! ACMPHS output monitor: what CMPMON answers, and when it answers nothing.
 //!
 //! CMPMON is the only window a headless run has onto a comparator. It is a
-//! read-only register (ra8_acmphs_regs.h, "+0x0C CMPMON 8 Output monitor
+//! read-only register (ra8_hal/regs/acmphs.zig, "+0x0C CMPMON 8 Output monitor
 //! (read-only)"), so firmware cannot store a level and read its own invention
-//! back out of it, and `ra8_acmphs_read_output` in ra8_acmphs.c reads it and
-//! masks it with CMPMON bit 0 to decide `k_ra8_level_high` or `_low`.
+//! back out of it, and `ra8_acmphs_read_output` in ra8_hal/acmphs.zig reads it and
+//! masks it with CMPMON bit 0 to decide `ra8_level_high` or `_low`.
 //!
 //! THE COMPARISON ITSELF IS NOT MODELLED, AND NOT GUESSED. CMPSEL0 and
 //! CMPSEL1 select a plus input and a minus reference by index, not by
@@ -19,8 +19,8 @@
 //!   CINV   (bit 0) set    ->  the output is inverted on the way out, so the
 //!                             low verdict presents as high.
 //!
-//! Both bits are from ra8_acmphs_regs.h's own mask table (k_ra8_acmphs_mask_
-//! hcen 0x80 "HCMPON operation enable", k_ra8_acmphs_mask_cinv 0x01 "Output
+//! Both bits are from ra8_hal/regs/acmphs.zig's own mask table (ra8_acmphs_mask_
+//! hcen 0x80 "HCMPON operation enable", ra8_acmphs_mask_cinv 0x01 "Output
 //! polarity inversion"), which cites FSP R_ACMPHS0_CMPCTL_b.
 //!
 //! NOT MODELLED, AND NOT GUESSED: CEG[1:0] at [4:3], the edge selector, and
@@ -31,7 +31,7 @@
 
 const std = @import("std");
 
-/// CMPCTL field masks (ra8_acmphs_regs.h, ra8_acmphs_mask_t).
+/// CMPCTL field masks (ra8_hal/regs/acmphs.zig, ra8_acmphs_mask_t).
 pub const mask = struct {
     pub const cinv: u8 = 0x01;
     pub const coe: u8 = 0x02;
@@ -41,7 +41,7 @@ pub const mask = struct {
     pub const hcmpon: u8 = 0x80;
 };
 
-/// CMPMON's one meaningful bit (k_ra8_acmphs_mask_hcmon).
+/// CMPMON's one meaningful bit (ra8_acmphs_mask_hcmon).
 pub const cmpmon: u8 = 0x01;
 
 /// CMPCTL.CEG[1:0], the edge a configured channel asks to be told about.

@@ -16,7 +16,7 @@
 //!
 //! PRCR.PRC0 GATES EVERY STORE HERE, the same rule `oscsf.zig` next door
 //! already carries for the stop bits: these are clock-generation registers, and
-//! ra8_lpm.h lines 572-573 record that "a write issued while PRC0 is locked is
+//! ra8_hal/lpm.zig lines 572-573 record that "a write issued while PRC0 is locked is
 //! discarded silently by the hardware" (HUM Ch 13.1 Table 13.1). No fault, no
 //! status bit, the register simply keeps its old value. A store arriving with
 //! PRC0 shut is dropped and counted, because counting it is the only way a run
@@ -24,7 +24,7 @@
 //!
 //! The firmware is careful here and that is exactly why the gate matters.
 //! Clock bring-up runs inside
-//! RA8_PROTECTED_WRITE(k_ra8_prcr_unlock_cgc), and its last two steps are
+//! RA8_PROTECTED_WRITE(ra8_prcr_unlock_cgc), and its last two steps are
 //! internal_program_dividers (both divider words) then SCKSCR = PLL1 at line
 //! 722; ra8_cgc_use_hoco wraps its lone SCKSCR store at line 773; and
 //! switch_pll1_target wraps each of its three at 823, 832 and 846. Every one of
@@ -129,7 +129,7 @@ pub const Source = enum(u3) {
 const cksel_mask: u8 = 0x07;
 
 /// The PRCR group that has to be open for a store to land: PRC0, the clock
-/// generation circuit (k_ra8_prcr_grp0_cgc).
+/// generation circuit (ra8_prcr_grp0_cgc).
 pub const guard: u16 = prcr.group.cgc;
 
 /// The tree, and the counters behind the end-of-run lines.
@@ -319,7 +319,7 @@ const Fixture = struct {
         self.tree = sysclk.Tree.init(&self.protection, &self.oscillators, &self.brownout);
     }
 
-    /// Open PRC0, the way RA8_PROTECTED_WRITE(k_ra8_prcr_unlock_cgc) does.
+    /// Open PRC0, the way RA8_PROTECTED_WRITE(ra8_prcr_unlock_cgc) does.
     fn unlock(self: *Fixture) void {
         self.protection.write(test_prcr.win_base, 2, test_prcr.unlockWord(test_prcr.group.cgc));
     }
