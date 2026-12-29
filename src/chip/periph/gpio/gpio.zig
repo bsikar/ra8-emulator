@@ -65,6 +65,10 @@ const Port = struct {
     in_ovr: u16 = 0,
     /// The level those pins are driven to.
     in_lvl: u16 = 0,
+    /// PCNTR4 event output set/reset masks and EIDR latched level (ELC_PORT1..4).
+    eosr: u16 = 0,
+    eorr: u16 = 0,
+    eidr: u16 = 0,
 
     /// What PIDR reads: driven outputs, plus externally-driven inputs.
     fn level(self: Port) u16 {
@@ -280,7 +284,7 @@ pub const Gpio = struct {
         const port = self.ports[index];
         return switch (word) {
             regs.off.pcntr1 => (@as(u32, port.podr) << half_shift) | @as(u32, port.pdr),
-            regs.off.pcntr2 => @as(u32, port.level()),
+            regs.off.pcntr2 => (@as(u32, port.eidr) << half_shift) | @as(u32, port.level()),
             // PCNTR3 is write-only and PCNTR4's event output is unmodelled;
             // both read zero rather than borrowing the sparse file's toggle.
             else => 0,
@@ -327,11 +331,25 @@ pub const Gpio = struct {
                 self.setLatch(index, latch);
                 self.notify(@intCast(index), before, .firmware);
             },
-            // PCNTR4 is the event output link: writable on silicon, not
-            // modelled here, so the store is taken and forgotten rather than
-            // refused.
+            regs.off.pcntr4 => {
+                const cur = (@as(u32, self.ports[index].eorr) << half_shift) | self.ports[index].eosr;
+                const next = regs.merge(cur, lane, width, value);
+                self.ports[index].eosr = @truncate(next & half_mask);
+                self.ports[index].eorr = @truncate((next >> half_shift) & half_mask);
+            },
             else => {},
         }
+    }
+
+    /// Execute an ELC IOPORT event (`ELC_PORT1..4`): latch EIDR and apply EOSR/EORR.
+    pub fn triggerPortEvent(self: *Gpio, port_index: usize) void {
+        if (port_index >= port_count) return;
+        const before = self.ports[port_index].level();
+        self.ports[port_index].eidr = before;
+        const next = (self.ports[port_index].podr | self.ports[port_index].eosr) &
+            ~self.ports[port_index].eorr;
+        self.setLatch(@intCast(port_index), next);
+        self.notify(@intCast(port_index), before, .firmware);
     }
 
     fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {

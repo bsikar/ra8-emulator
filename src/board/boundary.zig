@@ -15,6 +15,7 @@ const agt_sched = @import("ra8_chip").periph.agt.sched;
 const Board = @import("board.zig").Board;
 const board_hx6538 = @import("vendor/himax/grove_vision_ai_v2.zig");
 const construct = @import("construct.zig");
+const elc_dispatch = @import("elc_dispatch.zig");
 const event_sink = @import("event_sink.zig");
 const fpb_ra4t1 = @import("vendor/renesas/fpb_ra4t1.zig");
 const gpt_sched = @import("ra8_chip").periph.gpt.sched;
@@ -139,6 +140,7 @@ fn drainEvents(self: *Board, core: Guest, mode: chip.core.machine.memory.Periphe
     try drain(self, core, self.interval.dueEvents());
     try drain(self, core, self.pwm.dueEvents());
     try drain(self, core, self.adc.dueEvents());
+    try drain(self, core, self.shutoff.dueEvents());
     try drain(self, core, self.dma.dueEvents());
     try drain(self, core, self.usb.dueEvents());
     try drain(self, core, self.links.takeEvents());
@@ -231,10 +233,16 @@ fn drain(self: *Board, core: Guest, events: anytype) !void {
 /// it. Then the transfer controller, before the core: a DTCE slot belongs to
 /// the DTC until its descriptor runs out.
 pub fn raise(self: *Board, core: Guest, event: u16) !void {
-    if (!self.desc().memory.attach_ra8_blocks or self.irq_override[0] != null) {
+    const mode = self.desc().memory.resolvedPeripherals();
+    if ((mode != .ra8_dual and mode != .ra8e1) or self.irq_override[0] != null) {
         return irqSource(self, .cpu0).raise(&core, self.desc().primary().scs.irq_lines, event);
     }
-    _ = self.links.conduct(event);
+    try elc_dispatch.dispatchAndDrain(self, core, event);
+    try deliverEvent(self, core, event);
+}
+
+/// Deliver an event to ICU/DTC without re-entering ELC link conduction.
+pub fn deliverEvent(self: *Board, core: Guest, event: u16) !void {
     // INTSELR hands the event to CPU1's ICU. With no CPU1 attached it stays
     // CPU0's, which keeps a single-core run what it was.
     if (self.events.select.coreFor(event) == .cpu1) {

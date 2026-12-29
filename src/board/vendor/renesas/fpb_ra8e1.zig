@@ -43,6 +43,7 @@ pub fn attach(self: *Board, memory: Guest) !void {
     for (self.serial.blocksRa8e1()) |block| {
         try self.bus.add(block);
     }
+    self.pwm.attachPoeg(&self.shutoff);
     for (self.pwm.blocksRa8e1()) |block| {
         try self.bus.add(block);
     }

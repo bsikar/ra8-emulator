@@ -10,6 +10,7 @@ const gpt = @import("ra8_chip").periph.gpt;
 const i3c = @import("ra8_chip").periph.i3c;
 pub const media = @import("custom_part_media.zig");
 const pin_irq = @import("ra8_chip").periph.icu.pin_irq;
+const poeg = @import("ra8_chip").periph.poeg;
 const riic = @import("ra8_chip").periph.riic;
 const sci = @import("ra8_chip").periph.sci;
 const sdhi = @import("ra8_chip").periph.sdhi;
@@ -44,6 +45,10 @@ pub const PwmSample = struct {
     duty_a_permille: u16,
     duty_b_permille: u16,
     overflows: u32,
+    output_disabled: bool = false,
+    poeg_group: u2 = 0,
+    disable_mode_a: gpt.poeg_link.DisableMode = .none,
+    disable_mode_b: gpt.poeg_link.DisableMode = .none,
 };
 
 pub const MountHost = struct {
@@ -148,6 +153,14 @@ pub const MountHost = struct {
         return readPwmChannel(self.pwm, channel);
     }
 
+    pub fn attachAdc(self: *MountHost, sampler: adc.Sampler) HookError!void {
+        return attachAdcOn(self.adc, sampler);
+    }
+
+    pub fn detachAdc(self: *MountHost) HookError!void {
+        return detachAdcOn(self.adc);
+    }
+
     pub fn injectAdcCode(self: *MountHost, channel: usize, code: u16) HookError!void {
         return injectAdcCodeOn(self.adc, channel, code);
     }
@@ -244,6 +257,14 @@ pub const TickHost = struct {
         return readPwmChannel(self.pwm, channel);
     }
 
+    pub fn attachAdc(self: *TickHost, sampler: adc.Sampler) HookError!void {
+        return attachAdcOn(self.adc, sampler);
+    }
+
+    pub fn detachAdc(self: *TickHost) HookError!void {
+        return detachAdcOn(self.adc);
+    }
+
     pub fn injectAdcCode(self: *TickHost, channel: usize, code: u16) HookError!void {
         return injectAdcCodeOn(self.adc, channel, code);
     }
@@ -276,25 +297,42 @@ pub fn readPwmChannel(unit: ?*const gpt.Gpt, channel: usize) HookError!PwmSample
     const ch = bank.channels[channel];
     const period = ch.periodOrDefault();
     const running = ch.running();
+    const poeg_state = bank.outputState(channel);
+    const disabled = poeg_state.outputDisabled();
+    const duty_a = channelDuty(running, disabled, poeg_state.disable_mode_a, ch.compares.a, period);
+    const duty_b = channelDuty(running, disabled, poeg_state.disable_mode_b, ch.compares.b, period);
     return .{
         .channel = channel,
         .running = running,
         .period = period,
         .compare_a = ch.compares.a,
         .compare_b = ch.compares.b,
-        .duty_a_permille = if (running) dutyPermille(ch.compares.a, period) else 0,
-        .duty_b_permille = if (running) dutyPermille(ch.compares.b, period) else 0,
+        .duty_a_permille = duty_a,
+        .duty_b_permille = duty_b,
         .overflows = ch.overflows,
+        .output_disabled = disabled,
+        .poeg_group = poeg_state.poeg_group,
+        .disable_mode_a = poeg_state.disable_mode_a,
+        .disable_mode_b = poeg_state.disable_mode_b,
     };
 }
 
-/// Inject a raw conversion code into ADC_B result register `ADDR<channel>`.
+/// Attach a dynamic analog sampler callback onto ADC_B.
+pub fn attachAdcOn(unit: ?*adc.Adc, sampler: adc.Sampler) HookError!void {
+    const conv = unit orelse return HookError.UnavailablePeripheral;
+    conv.attachSampler(sampler);
+}
+
+/// Remove any attached analog sampler callback from ADC_B.
+pub fn detachAdcOn(unit: ?*adc.Adc) HookError!void {
+    const conv = unit orelse return HookError.UnavailablePeripheral;
+    conv.detachSampler();
+}
+
+/// Persist a raw conversion code on ADC_B `channel` so scans return it.
 pub fn injectAdcCodeOn(unit: ?*adc.Adc, channel: usize, code: u16) HookError!void {
     const conv = unit orelse return HookError.UnavailablePeripheral;
-    if (channel >= adc.limits.results) return HookError.InvalidChannel;
-    const word_index = (adc.off.addr0 + @as(u32, @intCast(channel)) * 4) / 4;
-    conv.reg[word_index] = @as(u32, code);
-    conv.last_code = code;
+    if (!conv.injectCode(channel, code)) return HookError.InvalidChannel;
 }
 
 /// Convert a physical millivolt reading into a clamped `bits`-wide ADC code and store it.
@@ -340,6 +378,11 @@ pub fn spiChannelActiveOn(unit: ?*const spi.Spi, channel: usize) bool {
     const bank = unit orelse return false;
     if (channel >= bank.channels.len) return false;
     return bank.channels[channel].device != null;
+}
+
+fn channelDuty(running: bool, disabled: bool, mode: gpt.poeg_link.DisableMode, cmp: u32, period: u32) u16 {
+    if (disabled) return if (mode == .high) 1000 else 0;
+    return if (running) dutyPermille(cmp, period) else 0;
 }
 
 fn dutyPermille(compare: u32, period: u32) u16 {
@@ -419,4 +462,56 @@ test "SpiCsTracker counts active-low chip-select frame edges" {
     try std.testing.expectEqual(@as(u32, 1), tracker.frames);
     pins.setInput(4, 2, true);
     try std.testing.expectEqual(SpiCsTracker.Edge.deasserted, tracker.poll(&pins));
+}
+
+test "readPwmChannel surfaces POEG output-disable state and safe duty levels" {
+    var shutoff = poeg.Poeg.init();
+    var bank = gpt.Gpt.init();
+    bank.attachPoeg(&shutoff);
+    bank.channels[4].period.live = 1000;
+    bank.channels[4].compares.a = 400;
+    bank.channels[4].compares.b = 600;
+    bank.channels[4].cr |= gpt.control.cst;
+    const ch4 = gpt.win_base + 4 * gpt.stride;
+    const gtior: u32 = (@as(u32, 1) << gpt.poeg_link.field.oadf_shift) |
+        (@as(u32, 3) << gpt.poeg_link.field.obdf_shift);
+    bank.write(ch4 + gpt.poeg_link.off.gtior, 4, gtior);
+    bank.write(ch4 + gpt.poeg_link.off.gtintad, 4, @as(u32, 1) << gpt.poeg_link.field.grp_shift);
+
+    const running = try readPwmChannel(&bank, 4);
+    try std.testing.expect(!running.output_disabled);
+    try std.testing.expectEqual(@as(u16, 400), running.duty_a_permille);
+    try std.testing.expectEqual(@as(u16, 600), running.duty_b_permille);
+
+    shutoff.write(poeg.groupAddress(1), 4, poeg.field.pide);
+    shutoff.setPin(1, true);
+    const tripped = try readPwmChannel(&bank, 4);
+    try std.testing.expect(tripped.output_disabled);
+    try std.testing.expectEqual(@as(u2, 1), tripped.poeg_group);
+    try std.testing.expectEqual(gpt.poeg_link.DisableMode.hi_z, tripped.disable_mode_a);
+    try std.testing.expectEqual(gpt.poeg_link.DisableMode.high, tripped.disable_mode_b);
+    try std.testing.expectEqual(@as(u16, 0), tripped.duty_a_permille);
+    try std.testing.expectEqual(@as(u16, 1000), tripped.duty_b_permille);
+}
+
+test "injectAdcMillivoltsOn survives a live ADSTRn scan and attachAdcOn samples dynamically" {
+    var conv = adc.Adc.init();
+    _ = try injectAdcMillivoltsOn(&conv, 3, 2475, 3300, 12);
+    const adchcr = (3 << adc.scan.chcr.cnvcs_shift) | (0 + adc.scan.chcr.sgsel_base);
+    conv.write(adc.slotAddress(3), 4, adchcr);
+    conv.write(adc.win_base + adc.off.addopcrc0 + 3 * adc.limits.slot_stride, 4, 2 << adc.scan.opcrc.adprc_shift);
+    conv.write(adc.win_base + adc.off.adsger, 4, 1 << 0);
+    conv.write(adc.startAddress(0), 4, adc.field.adst);
+    try std.testing.expectEqual(@as(u16, 3071), try readAdcCodeOn(&conv, 3));
+
+    const Dyn = struct {
+        fn sample(_: *anyopaque, ch: u32, _: adc.scan.Format) ?u16 {
+            return if (ch == 3) 0x0555 else null;
+        }
+    };
+    var dummy: u8 = 0;
+    try attachAdcOn(&conv, .{ .context = &dummy, .sampleFn = Dyn.sample });
+    conv.write(adc.startAddress(0), 4, adc.field.adst);
+    try std.testing.expectEqual(@as(u16, 0x0555), try readAdcCodeOn(&conv, 3));
+    try detachAdcOn(&conv);
 }

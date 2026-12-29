@@ -60,6 +60,28 @@ pub const Format = enum(u2) {
             .bits10 => 0x0200,
         };
     }
+
+    pub fn bits(self: Format) u5 {
+        return switch (self) {
+            .bits16 => 16,
+            .bits14 => 14,
+            .bits12 => 12,
+            .bits10 => 10,
+        };
+    }
+
+    pub fn mask(self: Format) u16 {
+        return switch (self) {
+            .bits16 => 0xFFFF,
+            .bits14 => 0x3FFF,
+            .bits12 => 0x0FFF,
+            .bits10 => 0x03FF,
+        };
+    }
+
+    pub fn maskCode(self: Format, code: u16) u16 {
+        return code & self.mask();
+    }
 };
 
 /// The internal sources. A CNVCS at or above `base` samples no pin: it routes

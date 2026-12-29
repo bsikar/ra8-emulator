@@ -39,7 +39,10 @@ pub fn load(bytes: []const u8, kind: file.Kind, units: anytype) Error!void {
 }
 
 fn wiring(comptime T: type) []const []const u8 {
-    return if (@hasField(T, "event_hook")) &.{"event_hook"} else &.{};
+    if (@hasField(T, "event_hook") and @hasField(T, "poeg")) return &.{ "event_hook", "poeg" };
+    if (@hasField(T, "event_hook")) return &.{"event_hook"};
+    if (@hasField(T, "poeg")) return &.{"poeg"};
+    return &.{};
 }
 
 /// A tuple of the pointees of a tuple of pointers.

@@ -31,10 +31,18 @@ const chip_root = @import("../../root.zig");
 /// Where the register lives inside the ADC_B window.
 pub const off_adintcr: u32 = 0x005C;
 
-/// Whether a scan-end event may be raised at all. Zero enables no group, on
-/// any reading of the bit order.
+/// Bit mask covering ADIE0..ADIE8 (HUM Ch 53.2.2.6, bits 8:0).
+pub const group_mask: u32 = 0x0000_01FF;
+
+/// Whether any scan-end interrupt bit in ADINTCR is enabled.
 pub fn enabled(adintcr: u32) bool {
-    return adintcr != 0;
+    return (adintcr & group_mask) != 0;
+}
+
+/// Whether scan group `group` (0..8) has its ADIE bit set in ADINTCR.
+pub fn enabledForGroup(adintcr: u32, group: u32) bool {
+    if (group >= 9) return false;
+    return (adintcr & (@as(u32, 1) << @intCast(group))) != 0;
 }
 
 const adc = chip_root.periph.adc;
@@ -92,7 +100,7 @@ test "the same scan raises once the interrupt is enabled" {
     try std.testing.expectEqual(@as(u32, 0), block.masked);
     const due = block.dueEvents();
     try std.testing.expectEqual(@as(usize, 1), due.len);
-    try std.testing.expectEqual(adc.event.scan_end, due.get(0));
+    try std.testing.expectEqual(adc.event.adi(1), due.get(0));
 }
 
 test "the event is offered once and only once" {
@@ -133,4 +141,24 @@ test "ADINTCR reads back what was written" {
         @as(u32, 0x0000_01FF),
         block.read(adc.win_base + adc.off.adintcr, 4),
     );
+}
+
+test "enabledForGroup gates each scan group independently via ADIE0..ADIE8" {
+    try std.testing.expect(intr.enabledForGroup(1 << 0, 0));
+    try std.testing.expect(!intr.enabledForGroup(1 << 0, 1));
+    try std.testing.expect(intr.enabledForGroup(1 << 8, 8));
+    try std.testing.expect(!intr.enabledForGroup(0xFFFF_FFFF, 9));
+
+    var block = unit();
+    arm(&block, 0, 2);
+    enableInterrupt(&block, 1 << 1);
+    start(&block, 2);
+    try std.testing.expectEqual(@as(u32, 1), block.masked);
+    try std.testing.expectEqual(@as(usize, 0), block.dueEvents().len);
+
+    enableInterrupt(&block, 1 << 2);
+    start(&block, 2);
+    const due = block.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(adc.event.adi(2), due.get(0));
 }

@@ -40,6 +40,8 @@ pub const sync = @import("sync.zig");
 /// The PWM output delay generator: pdg.zig.
 pub const pdg = @import("pdg.zig");
 const periph = @import("../registry.zig");
+pub const poeg_link = @import("poeg_link.zig");
+const poeg_mod = @import("../poeg.zig");
 pub const sched = @import("sched.zig");
 
 /// The compare pair, reached as `gpt.match` the way the other split blocks in
@@ -102,9 +104,33 @@ pub const Gpt = struct {
     pending: bool = false,
     /// What the bank's three action registers did. See sync.zig.
     sync: sync.Sync = .{},
+    /// Attached POEG unit for live output-disable status (skipped by snapshots).
+    poeg: ?*const poeg_mod.Poeg = null,
 
     pub fn init() Gpt {
         return .{};
+    }
+
+    pub fn attachPoeg(self: *Gpt, unit: *const poeg_mod.Poeg) void {
+        self.poeg = unit;
+    }
+
+    pub fn poegDisabledMask(self: *const Gpt) u4 {
+        return if (self.poeg) |unit| unit.disabledMask() else 0;
+    }
+
+    pub fn outputState(self: *const Gpt, index: usize) poeg_link.OutputState {
+        if (index >= channels) return .{};
+        return poeg_link.evaluate(&self.channels[index].shadow, self.poegDisabledMask());
+    }
+
+    /// Dispatch an ELC GPT event (`0..7` = `ELC_GPTA..ELC_GPTH`) to all channels.
+    pub fn triggerElc(self: *Gpt, elc_slot: u3) u32 {
+        var acted: u32 = 0;
+        for (&self.channels) |*chan| {
+            if (poeg_link.applyElc(chan, elc_slot)) acted += 1;
+        }
+        return acted;
     }
 
     pub fn tick(self: *Gpt) void {
@@ -132,14 +158,20 @@ pub const Gpt = struct {
     pub fn read(self: *Gpt, address: u32, width: u3) u32 {
         const offset = address -% win_base;
         if (offset >= win_span) return 0;
-        const chan = &self.channels[offset / stride];
+        const chan_index = offset / stride;
+        const chan = &self.channels[chan_index];
         const local = offset % stride;
         if (local == off.gtcnt) chan.sampleRead();
         var value: u32 = 0;
         var index: u32 = 0;
         while (index < width and local + index < stride) : (index += 1) {
+            const at = local + index;
+            var byte = chan.readByte(at);
+            if (at == off.gtst + 3 and self.outputState(chan_index).group_disabled) {
+                byte |= @truncate(poeg_link.field.gtst_odf >> 24);
+            }
             const shift: u5 = @intCast(index * 8);
-            value |= @as(u32, chan.readByte(local + index)) << shift;
+            value |= @as(u32, byte) << shift;
         }
         return value;
     }
@@ -331,8 +363,29 @@ test {
     _ = lk;
     _ = md;
     _ = pdg;
+    _ = poeg_link;
     _ = prd;
     _ = sched;
     _ = sync;
     _ = win;
+}
+
+test "attached POEG disables matching GPT channels and sets live GTST.ODF" {
+    var shutoff = poeg_mod.Poeg.init();
+    var unit = gpt.Gpt.init();
+    unit.attachPoeg(&shutoff);
+    // Channel 0 -> POEG group 0 (OADF = Hi-Z); channel 1 -> POEG group 2 (OADF = low).
+    unit.write(ch0 + poeg_link.off.gtior, 4, @as(u32, 1) << poeg_link.field.oadf_shift);
+    unit.write(ch1 + poeg_link.off.gtior, 4, @as(u32, 2) << poeg_link.field.oadf_shift);
+    unit.write(ch1 + poeg_link.off.gtintad, 4, @as(u32, 2) << poeg_link.field.grp_shift);
+
+    try std.testing.expect(!unit.outputState(0).outputDisabled());
+    try std.testing.expectEqual(@as(u32, 0), unit.read(ch0 + gpt.off.gtst, 4) & poeg_link.field.gtst_odf);
+
+    shutoff.write(poeg_mod.groupAddress(0), 4, poeg_mod.field.ssf);
+    try std.testing.expect(unit.outputState(0).outputDisabled());
+    try std.testing.expectEqual(poeg_link.DisableMode.hi_z, unit.outputState(0).disable_mode_a);
+    try std.testing.expect(!unit.outputState(1).outputDisabled());
+    try std.testing.expect((unit.read(ch0 + gpt.off.gtst, 4) & poeg_link.field.gtst_odf) != 0);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(ch1 + gpt.off.gtst, 4) & poeg_link.field.gtst_odf);
 }

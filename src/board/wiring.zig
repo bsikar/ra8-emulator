@@ -24,6 +24,7 @@ const Board = @import("board.zig").Board;
 const board_hx6538 = @import("vendor/himax/grove_vision_ai_v2.zig");
 const boundary = @import("boundary.zig");
 const construct = @import("construct.zig");
+const elc_dispatch = @import("elc_dispatch.zig");
 const fpb_ra8e1 = @import("vendor/renesas/fpb_ra8e1.zig");
 const plug = @import("plug.zig");
 const second_wiring = @import("ra8_chip").core.second.wiring;
@@ -63,8 +64,7 @@ pub fn attachGate(self: *Board) !void {
     self.bus.gate = self.modules.gate();
 }
 
-/// The ADC, the TSN control register, and the TSN factory calibration words
-/// its die-temperature line is converted against (adc/tsn_cal.zig).
+/// The ADC, TSN control register, and TSN factory calibration words (adc/tsn_cal.zig).
 fn attachAdc(self: *Board, core: Guest) !void {
     try self.bus.add(self.adc.block());
     try self.bus.add(self.adc.tsnBlock());
@@ -163,7 +163,7 @@ fn attachDualOnlyBlocks(self: *Board, memory: Guest) !void {
     try self.bus.add(self.receiver.block());
     try self.bus.add(self.host.block());
     try self.bus.add(self.serial.block());
-    try self.bus.add(self.pwm.block());
+    try elc_dispatch.attachPwm(self);
     // EK-RA8D2 default off-chip peripherals (Pmod2 SD on SCI0, IT8951 on SPI0,
     // AT modem on SCI7). CustomPart boards start clean and own every channel.
     if (self.custom_part == null) {

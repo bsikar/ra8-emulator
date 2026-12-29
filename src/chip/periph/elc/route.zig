@@ -25,7 +25,13 @@ const els_mask: u16 = 0x03FF;
 
 /// The slots that take one event. Bounded by the table, because nothing stops
 /// a firmware from pointing every slot at the same source.
-const Takers = Bounded(u8, slots);
+pub const Takers = Bounded(u8, slots);
+
+/// Detailed conduction result carrying both arrival status and matched ELSR indices.
+pub const Offer = struct {
+    arrival: Arrival,
+    slots: Takers = .{},
+};
 
 /// What happened to one event offered to the table.
 pub const Arrival = enum {
@@ -92,21 +98,25 @@ pub const Table = struct {
     /// moment the event arrives rather than when the link was programmed,
     /// because that is when silicon looks at it.
     pub fn offer(self: *Table, event: u16, enabled: bool) Arrival {
+        return self.offerDetailed(event, enabled).arrival;
+    }
+
+    pub fn offerDetailed(self: *Table, event: u16, enabled: bool) Offer {
         self.offered +%= 1;
         const found = self.takers(event);
         if (found.len == 0) {
             self.unrouted +%= 1;
-            return .unrouted;
+            return .{ .arrival = .unrouted };
         }
         if (!enabled) {
             self.blocked +%= 1;
-            return .blocked;
+            return .{ .arrival = .blocked };
         }
         for (found.constSlice()) |index| {
             self.arrivals[index] +%= 1;
             self.delivered +%= 1;
         }
-        return .conducted;
+        return .{ .arrival = .conducted, .slots = found };
     }
 
     /// How many events reached one slot.
