@@ -10,10 +10,10 @@ pub const dac12 = @import("dac12.zig");
 pub const etherc = @import("etherc.zig");
 pub const faci = @import("faci.zig");
 pub const fcache = @import("fcache.zig");
-pub const periph = @import("periph.zig");
 const Machine = @import("../../../core/machine/machine.zig").Machine;
 const memmap = @import("../../../core/memmap.zig");
 const memory = @import("../../../core/machine/memory.zig");
+pub const periph = @import("periph.zig");
 const sau_attr = @import("../../../periph/sau/attribution.zig");
 
 pub const name = "ra8e1";

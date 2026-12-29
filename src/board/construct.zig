@@ -211,6 +211,8 @@ pub fn setCustomPart(self: *Board, allocator: std.mem.Allocator, spec: *const cu
 /// Mounts the configured custom part onto the board's live peripheral hosts.
 pub fn mountCustomPart(self: *Board) !void {
     const mounted = if (self.custom_part) |*cp| cp else return;
+    const mode = self.desc().memory.resolvedPeripherals();
+    const dual = mode == .ra8_dual;
     var host: custom_part.MountHost = .{
         .riic = &self.wire.controller,
         .i3c = &self.wire.touchline,
@@ -224,6 +226,14 @@ pub fn mountCustomPart(self: *Board) !void {
         .ceu = &self.capture,
         .ssie = &self.audio,
         .pin_edges = &self.touch_input.edges,
+        .dac = if (dual) &self.analog else null,
+        .acmphs = &self.comparators,
+        .can = &self.can,
+        .pdm = if (dual) &self.microphone else null,
+        .usb = &self.usb,
+        .rswitch = if (dual) &self.rswitch else null,
+        .glcdc = if (dual) &self.display else null,
+        .mcu = mode,
     };
     try mounted.mount(&host);
 }
@@ -231,6 +241,8 @@ pub fn mountCustomPart(self: *Board) !void {
 /// Steps the mounted custom part at the execution boundary before pin-edge IRQ dispatch.
 pub fn tickCustomPart(self: *Board, before_ns: u64, instructions: u32) void {
     const mounted = if (self.custom_part) |*cp| cp else return;
+    const mode = self.desc().memory.resolvedPeripherals();
+    const dual = mode == .ra8_dual;
     const now_ns = self.time.base.now();
     var host: custom_part.TickHost = .{
         .now_ns = now_ns,
@@ -246,6 +258,14 @@ pub fn tickCustomPart(self: *Board, before_ns: u64, instructions: u32) void {
         .ceu = &self.capture,
         .ssie = &self.audio,
         .pin_edges = &self.touch_input.edges,
+        .dac = if (dual) &self.analog else null,
+        .acmphs = &self.comparators,
+        .can = &self.can,
+        .pdm = if (dual) &self.microphone else null,
+        .usb = &self.usb,
+        .rswitch = if (dual) &self.rswitch else null,
+        .glcdc = if (dual) &self.display else null,
+        .mcu = mode,
     };
     mounted.tick(&host);
 }

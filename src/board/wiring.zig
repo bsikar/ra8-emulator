@@ -313,9 +313,7 @@ pub fn attachSharedProtected(self: *Board, dual_only: bool) !void {
         try self.bus.add(self.domains.graphics.block());
         try self.bus.add(self.domains.eswm.block());
     }
-    // SYRSTMSK0/1/2 is PRC5-protected, and its two watchdog mask bits freeze
-    // while their watchdog runs (HUM Ch 6.2.6 p 263), so it reads both
-    // watchdogs' armed flags live rather than a copy.
+    // SYRSTMSK0/1/2 reads both watchdogs' armed flags live (HUM Ch 6.2.6).
     self.causes.watchWatchdogs(
         &self.protection,
         &self.watchdog.armed,

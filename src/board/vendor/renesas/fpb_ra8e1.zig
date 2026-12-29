@@ -27,7 +27,7 @@ pub fn attach(self: *Board, memory: Guest) !void {
     self.modules.resetRa8e1();
 
     self.pins = gpio.Gpio.init();
-    (profile.parse(profile.fpb_ra8e1) catch unreachable).applyFrontPanel(&self.pins, &self.touch_input);
+    (try profile.parse(profile.fpb_ra8e1)).applyFrontPanel(&self.pins, &self.touch_input);
     try self.bus.add(self.pins.blockRa8e1());
     self.pinfunc.resetRa8e1();
     for (self.pinfunc.blocksRa8e1()) |block| {

@@ -8,8 +8,8 @@ const std = @import("std");
 const bus_card = @import("ra8_components").sd_card.bus_card;
 const bus_line = @import("ra8_components").sd_card.bus_line;
 const ceu = @import("ra8_chip").periph.ceu;
+const ext = @import("custom_part_ext.zig");
 const gpio = @import("ra8_chip").periph.gpio;
-const pfs = @import("ra8_chip").periph.pfs;
 const pin_irq = @import("ra8_chip").periph.icu.pin_irq;
 const sci = @import("ra8_chip").periph.sci;
 const sdhi = @import("ra8_chip").periph.sdhi;
@@ -257,6 +257,9 @@ pub fn readSsieStats(unit: ?*const ssie.Ssie, channel: usize) MediaError!SsieSam
 
 /// Drive an external GPIO input and enqueue a matching ICU pin-IRQ edge when
 /// the live level actually changes on an IRQ-capable pad.
+pub const drivePinWithIrqFor = ext.drivePinWithIrqFor;
+pub const pinIrqFor = ext.pinIrqFor;
+
 pub fn drivePinWithIrq(
     pins: *gpio.Gpio,
     edges: ?*pin_irq.Queue,
@@ -264,19 +267,7 @@ pub fn drivePinWithIrq(
     pin: u4,
     high: bool,
 ) void {
-    const before = pins.pinLevel(port, pin);
-    pins.setInput(port, pin, high);
-    const after = pins.pinLevel(port, pin);
-    if (before == after) return;
-    const queue = edges orelse return;
-    const pad = pfs.capabilities.get(port, pin);
-    const channel = pad.irq orelse return;
-    queue.push(.{
-        .channel = channel,
-        .port = port,
-        .pin = pin,
-        .falling = !after,
-    });
+    ext.drivePinWithIrqFor(pins, edges, .ra8_dual, port, pin, high);
 }
 
 /// Active-low SPI chip-select edge tracker for stateful SPI custom peripherals.

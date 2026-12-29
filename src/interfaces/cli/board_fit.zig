@@ -56,22 +56,26 @@ pub fn applyPartsDir(allocator: std.mem.Allocator, io: std.Io, options: *cli.Opt
         options.machine = chosen;
         options.part = chosen.part;
     }
+    applyPartsMedia(options, loaded);
+    for (m.attachItems()) |ask| {
+        if (options.attach_count >= options.attaches.len) return error.TooManyAttaches;
+        options.attaches[options.attach_count] = ask;
+        options.attach_count += 1;
+    }
+}
+
+fn applyPartsMedia(options: *cli.Options, loaded: parts_dir.Loaded) void {
     if (options.board_profile == null) options.board_profile = loaded.profile_path;
     if (options.sdhi.image == null and options.sdhi.dir == null and options.sdhi.app_count == 0) {
         if (loaded.sd_image_path) |img| {
             options.sdhi.image = img;
-            options.sdhi.writable = options.sdhi.writable or m.sd_writable;
+            options.sdhi.writable = options.sdhi.writable or loaded.manifest.sd_writable;
         }
     }
     if (options.camera.kind == .gradient and !options.history.camera_set) {
         if (loaded.camera_image_path) |img| {
             options.camera = .{ .kind = .image, .arg = img };
         }
-    }
-    for (m.attachItems()) |ask| {
-        if (options.attach_count >= options.attaches.len) return error.TooManyAttaches;
-        options.attaches[options.attach_count] = ask;
-        options.attach_count += 1;
     }
 }
 
@@ -172,4 +176,32 @@ fn loadProfile(
     const profile_path = path orelse return profile.resolveForPart(null, which, attach_ra8);
     const contents = try std.Io.Dir.cwd().readFileAlloc(io, profile_path, allocator, .limited(64 * 1024));
     return profile.parse(contents);
+}
+
+test "applyPartsDir wires camera_image and accepts more than 4 catalog attaches" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_abs = try tmp.dir.realPathFileAlloc(std.testing.io, ".", arena.allocator());
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "parts.toml",
+        .data =
+        \\[board]
+        \\base_mcu = "ra8e1"
+        \\camera_image = "frame.ppm"
+        \\attach = "led@gpio:P100"
+        \\attach = "led@gpio:P101"
+        \\attach = "led@gpio:P102"
+        \\attach = "led@gpio:P103"
+        \\attach = "led@gpio:P104"
+        \\attach = "led@gpio:P105"
+        ,
+    });
+    var options: cli.Options = .{ .parts_dir = dir_abs };
+    try applyPartsDir(arena.allocator(), std.testing.io, &options);
+    try std.testing.expectEqual(@as(usize, 6), options.attach_count);
+    try std.testing.expectEqual(@as(usize, 16), request.max);
+    try std.testing.expectEqual(options.camera.kind, .image);
+    try std.testing.expect(std.mem.endsWith(u8, options.camera.arg, "frame.ppm"));
 }

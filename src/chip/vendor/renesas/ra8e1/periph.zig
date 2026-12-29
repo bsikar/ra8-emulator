@@ -34,8 +34,12 @@ pub const State = struct {
 
     pub fn dueEvents(self: *State) Due {
         var due = Due{};
-        for (self.adc0.dueEvents().constSlice()) |ev| due.appendAssumeCapacity(ev);
-        for (self.adc1.dueEvents().constSlice()) |ev| due.appendAssumeCapacity(ev);
+        for (self.adc0.dueEvents().constSlice()) |ev| {
+            due.appendAssumeCapacity(ev);
+        }
+        for (self.adc1.dueEvents().constSlice()) |ev| {
+            due.appendAssumeCapacity(ev);
+        }
         return due;
     }
 };
