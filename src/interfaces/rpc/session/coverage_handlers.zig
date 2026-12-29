@@ -3,7 +3,10 @@
 //! `coverage.snapshot` returns the exact JSON payload produced by
 //! `ra8_session.step_hook.coverage.json_report` inside `SnapshotReply.json`.
 //! `coverage.reset` clears the target core's recorded blocks, branches, and MC/DC state.
+const builtin = @import("builtin");
 const std = @import("std");
+
+const heap = if (builtin.single_threaded) std.heap.page_allocator else std.heap.smp_allocator;
 
 const cpu_coverage = @import("ra8_chip").core.cpu.coverage;
 const handlers = @import("handlers.zig");
@@ -53,7 +56,7 @@ pub fn snapshot(context: *handlers.Context, args: proto.CoreOnly) Outcome {
     else
         null;
 
-    const base_alloc = context.gpa orelse std.heap.page_allocator;
+    const base_alloc = context.gpa orelse heap;
     var arena = std.heap.ArenaAllocator.init(base_alloc);
     defer arena.deinit();
     const alloc = arena.allocator();

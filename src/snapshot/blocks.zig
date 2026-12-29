@@ -38,7 +38,7 @@ pub const List = struct {
 
     pub fn read(cursor: *fields.Cursor, capacity: u32) fields.Error!List {
         const count = try fields.read(u32, cursor);
-        const len = @as(usize, count) * entry_bytes;
+        const len = std.math.mul(usize, @as(usize, count), entry_bytes) catch return error.Truncated;
         if (len > cursor.bytes.len - cursor.at) return error.Truncated;
         const list: List = .{ .bytes = cursor.bytes[cursor.at..][0..len], .count = count };
         cursor.at += len;
@@ -245,4 +245,15 @@ test "Journal reverts overwritten, newly added, and deleted blocks exactly" {
     try journal.finishFullRestore(&map);
     try std.testing.expect(!journal.needsFullRestore());
     try std.testing.expectEqual(@as(usize, 0), try journal.rollback(&map));
+}
+
+test "List.read rejects overflowing or truncated block count" {
+    const counts = [_]u32{ 8_323_624, std.math.maxInt(u32) };
+    for (counts) |count| {
+        var bytes: [4]u8 = undefined;
+        std.mem.writeInt(u32, &bytes, count, .little);
+        var cursor: fields.Cursor = .{ .bytes = &bytes };
+        try std.testing.expectError(error.Truncated, List.read(&cursor, std.math.maxInt(u32)));
+        try std.testing.expectEqual(@as(usize, 4), cursor.at);
+    }
 }

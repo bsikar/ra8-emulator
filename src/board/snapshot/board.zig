@@ -6,6 +6,7 @@
 //! section into detached guest resources while retaining the target's wiring.
 //! Only a successful preparation can commit those resources to the live board.
 const board_root = @import("../root.zig");
+const builtin = @import("builtin");
 const chip = @import("ra8_chip");
 const components = @import("ra8_components");
 const rswitch = @import("rswitch.zig");
@@ -16,6 +17,8 @@ const wire = @import("wire.zig");
 const wired = @import("wired.zig");
 
 const std = @import("std");
+
+const heap = if (builtin.single_threaded) std.heap.page_allocator else std.heap.smp_allocator;
 
 const fields = @import("ra8_snapshot").fields;
 const file = @import("ra8_snapshot").file;
@@ -117,7 +120,7 @@ pub fn Prepared(comptime B: type) type {
 
         pub fn deinit(self: *@This()) void {
             resourcesFree(self.next);
-            std.heap.page_allocator.destroy(self.next);
+            heap.destroy(self.next);
         }
 
         pub fn commit(self: *@This(), live: *B) void {
@@ -155,7 +158,7 @@ fn prepareMode(board: anytype, bytes: []const u8, owned: bool) !Prepared(@TypeOf
     if (!owned and board.asks.needsOwner()) return error.UnsupportedAttachments;
     try machineOf(boardDesc(board), bytes);
     const B = @TypeOf(board.*);
-    const next = try std.heap.page_allocator.create(B);
+    const next = try heap.create(B);
     next.* = board.*;
     resourcesDetach(next);
     var staged: Prepared(B) = .{ .next = next };

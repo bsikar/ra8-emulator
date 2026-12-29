@@ -3,7 +3,10 @@
 //! session, mirrors remote target presence into `Registry`, streams chunked
 //! ELF images and progress/UART frames, and calls `Registry.disconnect(host_id)`
 //! whenever the agent link fails or disconnects.
+const builtin = @import("builtin");
 const std = @import("std");
+
+const heap = if (builtin.single_threaded) heap else std.heap.smp_allocator;
 
 const agent_link = @import("agent_link.zig");
 const host = @import("ra8_host");
@@ -83,7 +86,7 @@ pub const Target = struct {
     fn claim(context: *anyopaque) !void {
         const self: *Target = @ptrCast(@alignCast(context));
         var scratch: [wire.max_line]u8 = undefined;
-        const parsed = try self.peer.request(std.heap.page_allocator, .{
+        const parsed = try self.peer.request(heap, .{
             .op = .claim,
             .probe_id = self.descriptor.probe_id,
             .board_id = self.descriptor.board_id,
@@ -100,7 +103,7 @@ pub const Target = struct {
         self.token = 0;
         if (token == 0 or !self.peer.link.isOpen()) return;
         var scratch: [4096]u8 = undefined;
-        const parsed = self.peer.request(std.heap.page_allocator, .{
+        const parsed = self.peer.request(heap, .{
             .op = .release,
             .probe_id = self.descriptor.probe_id,
             .board_id = self.descriptor.board_id,
@@ -116,7 +119,7 @@ pub const Target = struct {
         const sha = elf_image.sha256Hex(elf);
         try self.stageRemoteElf(elf, &sha);
         var scratch: [wire.max_line]u8 = undefined;
-        const commit = try self.peer.request(std.heap.page_allocator, .{
+        const commit = try self.peer.request(heap, .{
             .op = .flash_commit,
             .probe_id = self.descriptor.probe_id,
             .board_id = self.descriptor.board_id,
@@ -131,7 +134,7 @@ pub const Target = struct {
 
     fn stageRemoteElf(self: *Target, elf: []const u8, sha: *const [64]u8) !void {
         var scratch: [wire.max_line]u8 = undefined;
-        const begin = try self.peer.request(std.heap.page_allocator, .{
+        const begin = try self.peer.request(heap, .{
             .op = .flash_begin,
             .probe_id = self.descriptor.probe_id,
             .board_id = self.descriptor.board_id,
@@ -147,7 +150,7 @@ pub const Target = struct {
         while (offset < elf.len) {
             const take: usize = @min(wire.raw_chunk_bytes, elf.len - offset);
             encodeHex(elf[offset..][0..take], hex_buf[0 .. take * 2]);
-            const ack = try self.peer.request(std.heap.page_allocator, .{
+            const ack = try self.peer.request(heap, .{
                 .op = .flash_chunk,
                 .probe_id = self.descriptor.probe_id,
                 .board_id = self.descriptor.board_id,
@@ -165,7 +168,7 @@ pub const Target = struct {
         const self: *Target = @ptrCast(@alignCast(context));
         if (self.token == 0) return error.NotReserved;
         var scratch: [wire.max_line]u8 = undefined;
-        const parsed = try self.peer.request(std.heap.page_allocator, .{
+        const parsed = try self.peer.request(heap, .{
             .op = .perform,
             .probe_id = self.descriptor.probe_id,
             .board_id = self.descriptor.board_id,
@@ -211,7 +214,7 @@ pub fn scanHosts(hosts: []Host, targets: []Target, registry: *model.Registry) vo
 
 fn syncHost(peer: *Host, targets: []Target, registry: *model.Registry) !void {
     var scratch: [wire.max_line]u8 = undefined;
-    const parsed = try peer.request(std.heap.page_allocator, .{ .op = .list }, &scratch);
+    const parsed = try peer.request(heap, .{ .op = .list }, &scratch);
     defer parsed.deinit();
     if (!parsed.value.ok) return error.ProbeHostFailed;
     for (targets) |*item| {
@@ -300,7 +303,7 @@ fn serveSession(
         var scratch: [wire.max_line]u8 = undefined;
         const parsed = wire.receive(
             wire.Request,
-            std.heap.page_allocator,
+            heap,
             &reader.interface,
             &peer.session,
             &scratch,

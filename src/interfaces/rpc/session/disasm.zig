@@ -1,5 +1,8 @@
 //! Bounded annotated disassembly (`disassemble`) and packed row RPC (`disasm`).
+const builtin = @import("builtin");
 const std = @import("std");
+
+const heap = if (builtin.single_threaded) std.heap.page_allocator else std.heap.smp_allocator;
 
 const api = @import("ra8_session").api;
 const core_view = @import("ra8_session").core_view;
@@ -55,7 +58,7 @@ pub fn disasm(context: *handlers.Context, args: proto.DisasmAsk) Outcome {
     var address: u32 = if (args.use_pc != 0) pc else (args.address & ~@as(u32, 1));
     const image = handlers.imageOf(context, which);
     const core_v: ?core_view.View = context.session.?.view(which) catch null;
-    const alloc = context.gpa orelse std.heap.page_allocator;
+    const alloc = context.gpa orelse heap;
     var decomp_cache: ?decomp.cache.CfgCache = decomp.cache.CfgCache.init(
         alloc,
         image,

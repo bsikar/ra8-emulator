@@ -1,6 +1,9 @@
 //! Request dispatch for `probe-agent` peers: inventory snapshots, claim/release
 //! lease tokens, bounded action execution, and chunked ELF flash commit.
+const builtin = @import("builtin");
 const std = @import("std");
+
+const heap = if (builtin.single_threaded) std.heap.page_allocator else std.heap.smp_allocator;
 
 const host = @import("ra8_host");
 const probe_agent = @import("probe_agent.zig");
@@ -37,7 +40,7 @@ pub fn execute(
 
 fn beginFlash(state: anytype, peer: anytype, req: wire.Request) !wire.Reply {
     try checkActiveLease(state, peer, req);
-    try peer.stage.begin(std.heap.page_allocator, req.total_len, req.sha256);
+    try peer.stage.begin(heap, req.total_len, req.sha256);
     return .{ .ok = true };
 }
 
@@ -50,7 +53,7 @@ fn chunkFlash(state: anytype, peer: anytype, req: wire.Request) !wire.Reply {
 fn commitFlash(state: anytype, peer: anytype, req: wire.Request, out: []u8) !wire.Reply {
     try checkActiveLease(state, peer, req);
     const elf = try peer.stage.finish();
-    defer std.heap.page_allocator.free(elf);
+    defer heap.free(elf);
     const target = try findSlot(state.registry, state.host_id, req.probe_id, req.board_id);
     const json = try state.registry.flash(&peer.owner, target.sel, elf, out);
     return .{ .ok = true, .json = json };

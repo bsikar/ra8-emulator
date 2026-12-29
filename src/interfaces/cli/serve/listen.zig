@@ -6,6 +6,8 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
+const heap = if (builtin.single_threaded) std.heap.page_allocator else std.heap.smp_allocator;
+
 const auth_policy = @import("ra8_rpc").auth_policy;
 const Connection = @import("ra8_rpc").ws_transport.Connection;
 const loop = @import("loop.zig");
@@ -98,7 +100,7 @@ pub fn serve(
     buffers: loop.Buffers,
     opts: ServeOptions,
 ) !void {
-    return serveMultiplexed(std.heap.page_allocator, io, spec, context, buffers, opts);
+    return serveMultiplexed(heap, io, spec, context, buffers, opts);
 }
 
 pub fn serveMultiplexed(
