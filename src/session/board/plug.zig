@@ -111,9 +111,12 @@ pub const Plugs = struct {
         }
         if (at == .spi) {
             const unit = &self.board.spi.channels[at.spi.channel];
-            if (unit.device) |part| if (floating.holds(part)) {
-                unit.device = null;
-            };
+            if (unit.device) |part| {
+                if (floating.holds(part)) unit.device = null;
+            }
+            if (unit.devices[at.spi.select]) |part| {
+                if (floating.holds(part)) unit.devices[at.spi.select] = null;
+            }
         }
         try plug.one(self.board, made.device, at);
         self.note(at, made.model.name);

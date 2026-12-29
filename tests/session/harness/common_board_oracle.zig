@@ -45,6 +45,7 @@ pub const board_excluded = .{
     .{ .name = "rsip", .reason = "Unmodelled RSIP-E50D telemetry and strict flag excluded from RA8 snapshot sections" },
     .{ .name = "irq_override", .reason = "Optional embedder external interrupt source wiring" },
     .{ .name = "custom_part", .reason = "Optional embedder CustomPart plugin mount handle" },
+    .{ .name = "ra8e1", .reason = "RA8E1-only peripheral blocks excluded from RA8 dual-core snapshot sections" },
 };
 
 comptime {
@@ -160,7 +161,7 @@ fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.domains.graphics, .{"protection"});
     h.autoExcept(board.domains.eswm, .{"protection"});
     h.autoExcept(board.audio, .{ "channels.listener", "channels.rx_source" });
-    h.autoExcept(board.spi, .{"channels.device"});
+    h.autoExcept(board.spi, .{ "channels.device", "channels.devices" });
     h.autoExcept(board.npu, .{"memory"});
     h.autoExcept(board.hx, .{"periph.uarts.channels.console"});
     h.autoExcept(board.ext, .{
@@ -263,7 +264,15 @@ fn hashBusRegistryAndInputs(allocator: std.mem.Allocator, h: *Hasher, board: *co
     const ev_len = @min(board.input_script.len, board.input_script.events.len);
     for (board.input_script.events[0..ev_len]) |ev| h.auto(ev);
 
-    h.autoExcept(board.touch_input, .{ "source", "switches", "line" });
+    h.autoExcept(board.touch_input, .{
+        "source",
+        "switches",
+        "owned_switches",
+        "owned_switch_count",
+        "owned_names",
+        "owned_name_lens",
+        "line",
+    });
     const touch_len = @min(board.touch_input.len, board.touch_input.line.len);
     h.bytes(board.touch_input.line[0..touch_len]);
 

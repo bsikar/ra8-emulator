@@ -26,8 +26,8 @@ const test_ra8_components = @import("ra8_components");
 
 pub const Error = error{ WrongEndpoint, NothingFitted, TooManyFaults } || lines.Error;
 
-/// Parts that can carry a session fault at once: every slot on both lines.
-pub const max_wrapped: usize = 2 * riic_bus.max_devices;
+/// Parts that can carry a session fault at once: every slot across all I2C lines.
+pub const max_wrapped: usize = endpoint.line_count * riic_bus.max_devices;
 
 pub const Faults = struct {
     board: *Board,
@@ -44,16 +44,24 @@ pub const Faults = struct {
     pub fn set(self: *Faults, at: endpoint.Endpoint, mode: ?fault_spec.Mode) Error!void {
         switch (at) {
             .i2c => try self.setI2c(at, mode),
-            .spi => |where| {
-                const slot = &self.board.spi.channels[where.channel].device;
-                try self.spi_parts.set(self.arena, where.channel, slot, try lines.lineMode(mode));
-            },
+            .spi => |where| try self.setSpi(where.channel, where.select, mode),
             .uart => |where| {
                 const slot = &self.board.serial.channels[where.channel].device;
                 try self.uart_parts.set(self.arena, where.channel, slot, try lines.lineMode(mode));
             },
             .gpio => return Error.WrongEndpoint,
         }
+    }
+
+    fn setSpi(self: *Faults, channel: usize, select: u2, mode: ?fault_spec.Mode) Error!void {
+        const unit = &self.board.spi.channels[channel];
+        const slot = if (unit.devices[select] != null) &unit.devices[select] else &unit.device;
+        const before = slot.*;
+        try self.spi_parts.set(self.arena, channel, slot, try lines.lineMode(mode));
+        if (unit.device) |dev| {
+            if (before != null and dev.context == before.?.context) unit.device = slot.*;
+        }
+        if (select == 0 and unit.devices[0] == null) unit.devices[0] = unit.device;
     }
 
     fn setI2c(self: *Faults, at: endpoint.Endpoint, mode: ?fault_spec.Mode) Error!void {

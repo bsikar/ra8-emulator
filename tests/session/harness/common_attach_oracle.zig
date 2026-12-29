@@ -179,6 +179,9 @@ pub fn attachmentsDigest(board: *Board, binding: ?Binding) Digest {
     const regs = [_]*@TypeOf(board.wire.controller.devices){
         &board.wire.controller.devices,
         &board.wire.touchline.devices,
+        &board.wire.controller.channel_devices[0],
+        &board.wire.controller.channel_devices[1],
+        &board.wire.controller.channel_devices[2],
     };
     for (regs, 0..) |reg, line| {
         for (reg.devices) |entry| {

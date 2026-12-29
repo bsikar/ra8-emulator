@@ -20,18 +20,21 @@ pub const Ask = struct {
     fault: ?c.fault.spec.Mode,
     geometry: ?c.eink.wire.Geometry,
 };
+const i2c_lines = c.endpoint.line_count;
+const max_asks = @typeInfo(@FieldType(@FieldType(Board, "asks"), "asked")).array.len;
+const max_fitted = @typeInfo(@FieldType(Plugs, "fitted")).array.len;
 const Fitted = struct { tag: codec.Tag, at: Endpoint };
 pub const Topology = struct {
-    i2c: [2][riic_bus.max_devices]?Ref = @splat(@splat(null)),
+    i2c: [i2c_lines][riic_bus.max_devices]?Ref = @splat(@splat(null)),
     spi: [2]?Ref = @splat(null),
     uart: [10]?Ref = @splat(null),
     gpio: [4]?Ref = @splat(null),
     panels: [2]?u16 = @splat(null),
     attached_panel: ?u16 = null,
     observer: ?u16 = null,
-    asks: [8]Ask = undefined,
+    asks: [max_asks]Ask = undefined,
     ask_count: u8 = 0,
-    fitted: [264]Fitted = undefined,
+    fitted: [max_fitted]Fitted = undefined,
     fitted_count: u16 = 0,
 
     pub fn capture(board: *Board, plugs: ?*const Plugs, g: *graph.Graph) !Topology {
@@ -53,6 +56,9 @@ pub const Topology = struct {
         const registries = [_]*@TypeOf(board.wire.controller.devices){
             &board.wire.controller.devices,
             &board.wire.touchline.devices,
+            &board.wire.controller.channel_devices[0],
+            &board.wire.controller.channel_devices[1],
+            &board.wire.controller.channel_devices[2],
         };
         for (registries, 0..) |registry, line| {
             try out.captureI2cLine(board, g, registry, line);

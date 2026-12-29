@@ -20,7 +20,8 @@ const riic_bus = @import("ra8_chip").periph.riic.bus;
 pub const Kind = enum { i2c, spi, uart, gpio };
 
 /// The board's I2C lines: shared `riic`, per-channel `riic0..2`, and `touch` (I3C).
-pub const Line = enum { riic, riic0, riic1, riic2, touch };
+pub const Line = enum { riic, touch, riic0, riic1, riic2 };
+pub const line_count: usize = 5;
 
 /// Channel and pad ceilings: SPI_B 0..1 (SSL0..3), SCI 0..9, and ports P0..PE (15).
 pub const limits = struct {
