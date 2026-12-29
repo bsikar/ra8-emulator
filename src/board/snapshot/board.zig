@@ -59,6 +59,7 @@ const sections = .{
     chip.periph.npu.snapshot,
     components.esp_hosted.snapshot,
     chip.vendor.renesas.ra4t1.snapshot,
+    chip.periph.rsip.snapshot,
     periph_ext,
 };
 

@@ -53,6 +53,7 @@ pub fn attach(self: *Board, memory: Guest) !void {
     self.trace.memory = memory;
 
     try wiring.attachSharedPeripherals(self, memory);
+    try self.rsip.attach(&self.bus);
     self.events.issuer = &self.bus.issuer;
     try self.bus.add(self.events.blockSlots(icu_slots));
     try self.bus.add(self.events.pinsBlockRa8e1());
