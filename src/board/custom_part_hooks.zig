@@ -338,68 +338,14 @@ pub fn readPwmChannel(unit: ?*const gpt.Gpt, channel: usize) HookError!PwmSample
     };
 }
 
-/// Attach a dynamic analog sampler callback onto ADC_B.
-pub fn attachAdcOn(unit: ?*adc.Adc, sampler: adc.Sampler) HookError!void {
-    const conv = unit orelse return HookError.UnavailablePeripheral;
-    conv.attachSampler(sampler);
-}
-
-/// Remove any attached analog sampler callback from ADC_B.
-pub fn detachAdcOn(unit: ?*adc.Adc) HookError!void {
-    const conv = unit orelse return HookError.UnavailablePeripheral;
-    conv.detachSampler();
-}
-
-/// Persist a raw conversion code on ADC_B `channel` so scans return it.
-pub fn injectAdcCodeOn(unit: ?*adc.Adc, channel: usize, code: u16) HookError!void {
-    const conv = unit orelse return HookError.UnavailablePeripheral;
-    if (!conv.injectCode(channel, code)) return HookError.InvalidChannel;
-}
-
-/// Convert a physical millivolt reading into a clamped `bits`-wide ADC code and store it.
-pub fn injectAdcMillivoltsOn(
-    unit: ?*adc.Adc,
-    channel: usize,
-    millivolts: u32,
-    vref_mv: u32,
-    bits: u5,
-) HookError!u16 {
-    if (vref_mv == 0 or bits == 0 or bits > 16) return HookError.InvalidReference;
-    const max_code: u32 = (@as(u32, 1) << bits) - 1;
-    const clamped_mv = @min(millivolts, vref_mv);
-    const scaled: u64 = (@as(u64, clamped_mv) * @as(u64, max_code) + (vref_mv / 2)) / vref_mv;
-    const code: u16 = @intCast(@min(scaled, max_code));
-    try injectAdcCodeOn(unit, channel, code);
-    return code;
-}
-
-/// Read back the current 16-bit result stored in ADC_B `ADDR<channel>`.
-pub fn readAdcCodeOn(unit: ?*const adc.Adc, channel: usize) HookError!u16 {
-    const conv = unit orelse return HookError.UnavailablePeripheral;
-    if (channel >= adc.limits.results) return HookError.InvalidChannel;
-    const word_index = (adc.off.addr0 + @as(u32, @intCast(channel)) * 4) / 4;
-    return @truncate(conv.reg[word_index] & 0xFFFF);
-}
-
-/// Return how many ADC scan sequences firmware has completed so far.
-pub fn adcScanCountOn(unit: ?*const adc.Adc) u32 {
-    const conv = unit orelse return 0;
-    return conv.scans;
-}
-
-/// Push unsolicited asynchronous RX bytes (e.g. Bluetooth URCs) onto an SCI channel.
-pub fn injectUartRxOn(unit: ?*sci.Sci, channel: usize, bytes: []const u8) HookError!void {
-    const bank = unit orelse return HookError.UnavailablePeripheral;
-    if (channel >= bank.channels.len) return HookError.InvalidChannel;
-    bank.feed(channel, bytes);
-}
-
-/// Report whether a SPI_B channel currently has a wired peripheral device attached.
-pub fn spiChannelActiveOn(unit: ?*const spi.Spi, channel: usize) bool {
-    const bank = unit orelse return false;
-    if (channel >= bank.channels.len) return false;
-    return bank.channels[channel].device != null;
-}
+pub const attachAdcOn = vendor.attachAdcOn;
+pub const detachAdcOn = vendor.detachAdcOn;
+pub const injectAdcCodeOn = vendor.injectAdcCodeOn;
+pub const injectAdcMillivoltsOn = vendor.injectAdcMillivoltsOn;
+pub const readAdcCodeOn = vendor.readAdcCodeOn;
+pub const adcScanCountOn = vendor.adcScanCountOn;
+pub const injectUartRxOn = vendor.injectUartRxOn;
+pub const spiChannelActiveOn = vendor.spiChannelActiveOn;
 
 fn channelDuty(running: bool, disabled: bool, mode: gpt.poeg_link.DisableMode, cmp: u32, period: u32) u16 {
     if (disabled) return if (mode == .high) 1000 else 0;

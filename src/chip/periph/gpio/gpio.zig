@@ -97,12 +97,8 @@ pub const leds = [led_count]Led{
 };
 
 pub const Gpio = struct {
-    pub const EventOrigin = enum { firmware, external };
-    /// A listener for a live port level changing.
-    pub const EventTap = struct {
-        context: *anyopaque,
-        changedFn: *const fn (*anyopaque, u8, u16, u16, EventOrigin) void,
-    };
+    pub const EventOrigin = observers_mod.EventOrigin;
+    pub const EventTap = observers_mod.EventTap;
 
     pub const ObserverRegistry = observers_mod.Registry(Gpio);
     pub const Observer = ObserverRegistry.Observer;
@@ -155,28 +151,15 @@ pub const Gpio = struct {
         self.ports[port].in_lvl |= bit;
     }
 
-    /// Register a GPIO port-change observer without clobbering existing ones.
-    pub fn observe(
-        self: *Gpio,
-        context: *anyopaque,
-        changedFn: *const fn (*anyopaque, *Gpio, u8) void,
-    ) ObserverError!void {
+    pub fn observe(self: *Gpio, context: *anyopaque, changedFn: Observer.Fn) ObserverError!void {
         return self.addObserver(context, changedFn);
     }
 
-    pub fn addObserver(
-        self: *Gpio,
-        context: *anyopaque,
-        changedFn: *const fn (*anyopaque, *Gpio, u8) void,
-    ) ObserverError!void {
+    pub fn addObserver(self: *Gpio, context: *anyopaque, changedFn: Observer.Fn) ObserverError!void {
         return self.observers.add(.{ .context = context, .changedFn = changedFn });
     }
 
-    pub fn removeObserver(
-        self: *Gpio,
-        context: *anyopaque,
-        changedFn: *const fn (*anyopaque, *Gpio, u8) void,
-    ) bool {
+    pub fn removeObserver(self: *Gpio, context: *anyopaque, changedFn: Observer.Fn) bool {
         return self.observers.remove(context, changedFn);
     }
 
@@ -395,14 +378,9 @@ pub const Gpio = struct {
     /// RA8E1 implements `PORT0..PORT9` (`10` ports at `0x4040_0000..0x4040_013F`,
     /// `R01UH1129EJ0110` section 19.2).
     pub fn blockRa8e1(self: *Gpio) periph.Block {
-        return .{
-            .name = "GPIO/PORT",
-            .base = win_base,
-            .size = port_stride * 10,
-            .context = self,
-            .readFn = readThunk,
-            .writeFn = writeThunk,
-        };
+        var b = self.block();
+        b.size = port_stride * 10;
+        return b;
     }
 };
 
