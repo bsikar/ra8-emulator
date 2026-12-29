@@ -22,6 +22,7 @@ pub const secret_file = @import("secret_file.zig");
 pub const session_files = @import("session_files.zig");
 pub const sock = @import("sock/sock.zig");
 pub const socket_flags = @import("socket_flags.zig");
+pub const sparse_disk = @import("sparse_disk.zig");
 pub const stops = @import("stops.zig");
 pub const tape_dir = @import("tape_dir.zig");
 pub const target_lease = @import("target_lease.zig");
@@ -164,6 +165,7 @@ test {
     _ = session_files;
     _ = sock;
     _ = socket_flags;
+    _ = sparse_disk;
     _ = stops;
     _ = tape_dir;
     _ = target_lease;

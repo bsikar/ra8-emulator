@@ -50,6 +50,7 @@ fn dispatchTool(init: std.process.Init, argv: []const []const u8, verb: []const 
     if (std.mem.eql(u8, verb, "probe-agent")) {
         return try app.probe_agent.runWithEnv(allocator, io, init.environ_map, argv);
     }
+    if (app.web.hasWebFlag(argv)) return try app.web.run(allocator, io, init.environ_map, argv);
     if (std.mem.eql(u8, verb, "serve")) return try app.serve.main.run(allocator, io, init.environ_map, argv);
     if (std.mem.eql(u8, verb, "dap")) return try app.dap.run(allocator, io, argv);
     if (std.mem.eql(u8, verb, "mcp")) return try app.mcp_entry.run(allocator, io, init.environ_map, argv);

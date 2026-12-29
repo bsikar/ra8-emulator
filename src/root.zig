@@ -14,3 +14,4 @@ pub const rpc = @import("ra8_rpc");
 pub const session = @import("ra8_session");
 pub const snapshot = @import("ra8_snapshot");
 pub const usbip = @import("ra8_usbip");
+pub const web = @import("ra8_web");
