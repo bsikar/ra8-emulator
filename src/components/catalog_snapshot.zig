@@ -123,7 +123,7 @@ pub fn readPayload(tag: Tag, state: *anyopaque, pins: *chip.periph.gpio.Gpio, cu
     switch (tag) {
         .imu => {
             const value = try fields.read(Imu, cursor);
-            if (!cursor.done() or value.pointer >= value.registers.len) return error.BadValue;
+            if (!cursor.done() or value.pointer > value.registers.len) return error.BadValue;
             cast(Imu, state).* = value;
         },
         .gauge => {
@@ -238,4 +238,16 @@ test "attachment strict malformed pointed and panel burst payloads reject safely
     defer target_panel.deinit();
     try std.testing.expectError(error.BadValue, roundtrip(.panel, &panel, &target_panel, &pins));
     try std.testing.expectEqual(@as(usize, 0), target_panel.burst.len);
+}
+
+test "attachment strict IMU pointer at 0x80 after writing last register round-trips cleanly" {
+    var pins: chip.periph.gpio.Gpio = .{};
+    var imu: Imu = .{};
+    imu.write(lsm6dso.reg.count - 1);
+    imu.write(0x55);
+    try std.testing.expectEqual(@as(u8, lsm6dso.reg.count), imu.pointer);
+    var restored: Imu = .{};
+    try roundtrip(.imu, &imu, &restored, &pins);
+    try std.testing.expectEqual(@as(u8, lsm6dso.reg.count), restored.pointer);
+    try std.testing.expectEqual(@as(u8, 0x55), restored.registers[lsm6dso.reg.count - 1]);
 }

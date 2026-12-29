@@ -3,14 +3,9 @@
 //!
 //! The part is addressed with a 16-bit big-endian register pointer written
 //! first, then read from wherever that pointer stands. A driver probes the
-//! product id, then per frame reads the status byte and, when a contact is
-//! there, the eight-byte point record, and writes a zero back to status to
-//! let the part latch the next frame.
-//!
-//! The thing dev never checked is whether there was a contact to report. Its
-//! point read filled the record from whatever coordinates were left over and
-//! counted a touch, so an image that read the record without looking at the
-//! status byte first was handed a tap that never happened.
+//! product id, then per frame reads the status byte (or a 9-byte burst of
+//! status + point0) and writes a zero back to status to let the part latch
+//! the next frame.
 const std = @import("std");
 
 const bus = @import("ra8_chip").periph.riic.bus;
@@ -48,16 +43,14 @@ pub const record = struct {
     pub const y_lsb: usize = 3;
     pub const y_msb: usize = 4;
     pub const size_lsb: usize = 5;
-    /// The size byte a contact reports. This model's own value: the part
-    /// reports the touch area and nothing in this tree varies it.
+    /// The size byte a contact reports.
     pub const pressure: u8 = 0x20;
 };
 
 /// The pointer is written high byte first.
 pub const pointer_bytes: usize = 2;
 
-/// Contacts a run may queue up front. Eight is what dev carried, and more
-/// than any calibration flow in this tree asks for.
+/// Contacts a run may queue up front.
 pub const queue_depth: usize = 8;
 
 pub const Error = error{QueueFull};
@@ -71,7 +64,7 @@ pub const Panel = struct {
     pointer: u16 = 0,
     /// Pointer bytes captured so far in this transfer.
     taken: usize = 0,
-    /// The contact waiting to be read, if there is one.
+    /// The contact waiting to be read/acked, if there is one.
     armed: ?Contact = null,
     queued: [queue_depth]Contact = @splat(Contact{}),
     queued_len: usize = 0,
@@ -80,8 +73,7 @@ pub const Panel = struct {
     reported: u32 = 0,
     /// Frames the firmware acknowledged by writing a zero to status.
     acked: u32 = 0,
-    /// Point reads with no contact armed. dev served the last contact's
-    /// coordinates again and counted a second touch.
+    /// Point reads with no contact armed.
     phantom: u32 = 0,
     /// Reads at a register this model does not carry.
     unknown: u32 = 0,
@@ -98,8 +90,6 @@ pub const Panel = struct {
 
     /// Queue a contact for a later frame. The head is armed on the next
     /// status read, so a multi-tap flow drains one per frame.
-    /// Once every queued contact has been drained the queue starts over, so
-    /// a live source can keep feeding it for the whole run.
     pub fn queue(self: *Panel, contact: Contact) Error!void {
         if (self.queued_pos == self.queued_len) {
             self.queued_pos = 0;
@@ -147,27 +137,33 @@ pub const Panel = struct {
         };
     }
 
+    /// Read status (0x814E), optionally bursting straight into point0 (0x814F..0x8156)
+    /// when the host asks for more than one byte (e.g. a 9-byte burst read).
     fn readStatus(self: *Panel, into: []u8) usize {
         self.armNext();
         if (into.len == 0) return 0;
         into[0] = if (self.armed != null) status.ready | status.one_point else 0;
-        return 1;
+        if (into.len == 1) return 1;
+        const max_burst = 1 + record.bytes;
+        const total = @min(into.len, max_burst);
+        var rec: [record.bytes]u8 = @splat(0);
+        if (self.armed) |contact| {
+            fillPoint(contact, &rec);
+            if (total == max_burst) self.reported += 1;
+        }
+        @memcpy(into[1..total], rec[0 .. total - 1]);
+        return total;
     }
 
+    /// Read the 8-byte point0 record. The contact stays armed until firmware
+    /// writes 0x00 to status (0x814E), matching real GT911 handshake semantics.
     fn readPoint(self: *Panel, into: []u8) usize {
         if (into.len < record.bytes) return 0;
         const contact = self.armed orelse {
             self.phantom += 1;
             return 0;
         };
-        @memset(into[0..record.bytes], 0);
-        into[record.track] = 0;
-        into[record.x_lsb] = @truncate(contact.x);
-        into[record.x_msb] = @truncate(contact.x >> 8);
-        into[record.y_lsb] = @truncate(contact.y);
-        into[record.y_msb] = @truncate(contact.y >> 8);
-        into[record.size_lsb] = record.pressure;
-        self.armed = null;
+        fillPoint(contact, into[0..record.bytes]);
         self.reported += 1;
         return record.bytes;
     }
@@ -187,6 +183,16 @@ pub const Panel = struct {
         };
     }
 };
+
+fn fillPoint(contact: Contact, into: *[record.bytes]u8) void {
+    @memset(into, 0);
+    into[record.track] = 0;
+    into[record.x_lsb] = @truncate(contact.x);
+    into[record.x_msb] = @truncate(contact.x >> 8);
+    into[record.y_lsb] = @truncate(contact.y);
+    into[record.y_msb] = @truncate(contact.y >> 8);
+    into[record.size_lsb] = record.pressure;
+}
 
 fn readId(into: []u8) usize {
     const served = @min(into.len, product_id.len);
@@ -230,6 +236,14 @@ fn point(panel: *Panel) [record.bytes]u8 {
     return buffer;
 }
 
+fn ack(panel: *Panel) void {
+    panel.stop();
+    panel.write(0x81);
+    panel.write(0x4E);
+    panel.write(0x00);
+    panel.stop();
+}
+
 /// Read status then the point record the way a driver frame does, and ack.
 fn frame(panel: *Panel) ?Contact {
     panel.stop();
@@ -242,7 +256,7 @@ fn frame(panel: *Panel) ?Contact {
     panel.write(0x81);
     panel.write(0x4F);
     const rec = point(panel);
-    panel.stop();
+    ack(panel);
     return .{
         .x = @as(u16, rec[record.x_msb]) << 8 | rec[record.x_lsb],
         .y = @as(u16, rec[record.y_msb]) << 8 | rec[record.y_lsb],
@@ -306,18 +320,58 @@ test "the point record carries the coordinate little endian" {
     try std.testing.expectEqual(record.pressure, rec[record.size_lsb]);
 }
 
-test "a drained contact is counted once and not served again" {
+test "armed contact remains latched until status zero ack write" {
     var panel = Panel{};
     panel.press(.{ .x = 7, .y = 9 });
     panel.write(0x81);
     panel.write(0x4F);
     var buffer: [record.bytes]u8 = undefined;
     try std.testing.expectEqual(record.bytes, panel.read(buffer[0..]));
+    try std.testing.expect(panel.armed != null);
     try std.testing.expectEqual(@as(u32, 1), panel.reported);
-    // dev served the same coordinates again and counted a second touch.
+
+    // Reading status before ack still reports ready.
+    panel.stop();
+    panel.write(0x81);
+    panel.write(0x4E);
+    var st: [1]u8 = undefined;
+    _ = panel.read(&st);
+    try std.testing.expectEqual(status.ready | status.one_point, st[0]);
+
+    // Writing 0x00 to status clears armed; subsequent point read is phantom.
+    ack(&panel);
+    try std.testing.expect(panel.armed == null);
+    panel.write(0x81);
+    panel.write(0x4F);
     try std.testing.expectEqual(@as(usize, 0), panel.read(buffer[0..]));
-    try std.testing.expectEqual(@as(u32, 1), panel.reported);
     try std.testing.expectEqual(@as(u32, 1), panel.phantom);
+}
+
+test "9-byte burst read from 0x814E returns status and point0 together" {
+    var panel = Panel{};
+    var burst: [9]u8 = @splat(0xFF);
+    panel.write(0x81);
+    panel.write(0x4E);
+    try std.testing.expectEqual(@as(usize, 9), panel.read(&burst));
+    try std.testing.expectEqual(@as(u8, 0), burst[0]);
+    try std.testing.expectEqual(@as(u32, 0), panel.reported);
+    try std.testing.expectEqual(@as(u32, 0), panel.phantom);
+    panel.stop();
+
+    panel.press(.{ .x = 0x0123, .y = 0x0456 });
+    panel.write(0x81);
+    panel.write(0x4E);
+    try std.testing.expectEqual(@as(usize, 9), panel.read(&burst));
+    try std.testing.expectEqual(status.ready | status.one_point, burst[0]);
+    try std.testing.expectEqual(@as(u8, 0x23), burst[1 + record.x_lsb]);
+    try std.testing.expectEqual(@as(u8, 0x01), burst[1 + record.x_msb]);
+    try std.testing.expectEqual(@as(u8, 0x56), burst[1 + record.y_lsb]);
+    try std.testing.expectEqual(@as(u8, 0x04), burst[1 + record.y_msb]);
+    try std.testing.expectEqual(record.pressure, burst[1 + record.size_lsb]);
+    try std.testing.expectEqual(@as(u32, 1), panel.reported);
+    try std.testing.expect(panel.armed != null);
+    ack(&panel);
+    try std.testing.expect(panel.armed == null);
 }
 
 test "a point read with nothing armed reports no touch at all" {
@@ -379,7 +433,7 @@ test "stop ends the pointer capture so the next transfer names its own" {
     try std.testing.expectEqual(reg.status, panel.pointer);
 }
 
-test "a queued sequence arms one contact per status read" {
+test "a queued sequence arms one contact per status read after ack" {
     var panel = Panel{};
     try panel.queue(.{ .x = 11, .y = 12 });
     try panel.queue(.{ .x = 21, .y = 22 });
@@ -392,7 +446,7 @@ test "a queued sequence arms one contact per status read" {
     panel.write(0x4F);
     const first = point(&panel);
     try std.testing.expectEqual(@as(u8, 11), first[record.x_lsb]);
-    panel.stop();
+    ack(&panel);
     panel.write(0x81);
     panel.write(0x4E);
     _ = panel.read(st[0..]);

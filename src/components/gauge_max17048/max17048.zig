@@ -5,12 +5,6 @@
 //! pointer: a transfer names a register, then a word goes down high byte
 //! first or a word comes back. A battery monitor reads VCELL, SOC and CRATE
 //! and reports a percentage and a direction from them.
-//!
-//! dev carried this as a flat 256-byte file that took a byte anywhere, so a
-//! driver could store its own state-of-charge over the gauge's and read the
-//! number back as a measurement, a read starting on an odd address handed
-//! back half of one register and half of the next, and the power-on-reset
-//! command landed in the file and did nothing at all.
 const std = @import("std");
 
 const bus = @import("ra8_chip").periph.riic.bus;
@@ -35,17 +29,43 @@ pub const reg = struct {
     pub const word_bytes: usize = 2;
 };
 
-/// What the gauge reports about the cell. The voltage, the version and the
-/// charge-rate magnitude are dev's own values carried over; the datasheet
-/// fixes only their units (VCELL 78.125 uV/LSB, SOC's high byte the integer
-/// percent, CRATE signed at 0.208 %/hr).
+/// Power-on reset defaults from MAX17048 datasheet Table 2.
+pub const defaults = struct {
+    pub const hibrt: u16 = 0x8030;
+    pub const config: u16 = 0x971C;
+    pub const valrt: u16 = 0x00FF;
+    pub const vreset: u16 = 0x9600;
+    pub const status: u16 = status_bits.ri;
+};
+
+/// STATUS (0x1A) register bit masks: bits [13:8] are write-0-to-clear (W0C),
+/// bit 14 (EnVR) is read/write.
+pub const status_bits = struct {
+    pub const ri: u16 = 0x0100;
+    pub const vh: u16 = 0x0200;
+    pub const vl: u16 = 0x0400;
+    pub const vr: u16 = 0x0800;
+    pub const hd: u16 = 0x1000;
+    pub const sc: u16 = 0x2000;
+    pub const envr: u16 = 0x4000;
+    pub const w0c_mask: u16 = ri | vh | vl | vr | hd | sc;
+};
+
+/// What the gauge reports about the cell. VCELL uses 78.125 uV/LSB, SOC's high
+/// byte is integer percent, CRATE is signed at 0.208 %/hr.
 pub const cell = struct {
     pub const default_soc: u8 = 72;
     pub const full: u8 = 100;
-    pub const vcell: u16 = 0xBE00;
+    pub const vcell_empty: u16 = 0x9A00;
+    pub const vcell_step: u16 = 0x0080;
+    pub const vcell: u16 = vcell_empty + @as(u16, default_soc) * vcell_step;
     pub const version: u16 = 0x0012;
     pub const crate_magnitude: i16 = 0x0018;
     pub const percent_shift: u4 = 8;
+
+    pub fn vcellForSoc(soc_pct: u8) u16 {
+        return vcell_empty + @as(u16, @min(soc_pct, full)) * vcell_step;
+    }
 };
 
 /// The word a driver puts in CMD to power-on-reset the gauge.
@@ -63,25 +83,25 @@ pub const Battery = struct {
 pub const Gauge = struct {
     registers: [reg.count]u8 = @splat(0),
     battery: Battery = .{},
-    /// Where the pointer stands, whether this transfer named it, and the
-    /// high byte of a word that has not landed yet.
+    /// Where the pointer stands, whether this transfer named it, whether an
+    /// invalid pointer rejected the rest of the transfer, and the high byte of
+    /// a word that has not landed yet.
     pointer: u8 = 0,
     pointed: bool = false,
+    rejected: bool = false,
     high: ?u8 = null,
     /// Words the monitor read, and words that landed in a writable register.
     reads: u32 = 0,
     writes: u32 = 0,
     /// Stores into a register the gauge measures for itself.
     read_only: u32 = 0,
-    /// A pointer landing inside a word rather than on one. dev served from
-    /// any byte, so a read at 0x05 answered with half of SOC.
+    /// A pointer landing inside a word rather than on one.
     misaligned: u32 = 0,
     /// A pointer naming a register this part does not have.
     unmapped: u32 = 0,
-    /// Power-on-reset commands carried out. dev filed the command away.
+    /// Power-on-reset commands carried out.
     resets: u32 = 0,
     /// Transfers that ended holding half a word, which the gauge never saw.
-    /// dev landed the stray byte over half a register.
     torn: u32 = 0,
 
     /// Lay the register file down from the battery state.
@@ -106,8 +126,7 @@ pub const Gauge = struct {
             self.torn == 0;
     }
 
-    /// A state-of-charge over full is refused rather than quietly clamped,
-    /// which is what dev did with it.
+    /// A state-of-charge over full is refused rather than quietly clamped.
     pub fn setBattery(self: *Gauge, battery: Battery) Error!void {
         if (battery.soc_pct > cell.full) return Error.SocOutOfRange;
         self.battery = battery;
@@ -116,11 +135,16 @@ pub const Gauge = struct {
 
     fn seed(self: *Gauge) void {
         self.registers = @splat(0);
-        self.put(reg.vcell, cell.vcell);
+        self.put(reg.vcell, cell.vcellForSoc(self.battery.soc_pct));
         self.put(reg.soc, @as(u16, self.battery.soc_pct) << cell.percent_shift);
         self.put(reg.version, cell.version);
+        self.put(reg.hibrt, defaults.hibrt);
+        self.put(reg.config, defaults.config);
+        self.put(reg.valrt, defaults.valrt);
         const rate = if (self.battery.charging) cell.crate_magnitude else -cell.crate_magnitude;
         self.put(reg.crate, @bitCast(rate));
+        self.put(reg.vreset, defaults.vreset);
+        self.put(reg.status, defaults.status);
     }
 
     fn put(self: *Gauge, at: u8, value: u16) void {
@@ -134,6 +158,7 @@ pub const Gauge = struct {
 
     /// The pointer first, then the word high byte first.
     pub fn write(self: *Gauge, byte: u8) void {
+        if (self.rejected) return;
         if (!self.pointed) {
             self.point(byte);
             return;
@@ -154,10 +179,12 @@ pub const Gauge = struct {
         }
         if (at % reg.word_bytes != 0) {
             self.misaligned += 1;
+            self.rejected = true;
             return;
         }
         if (at >= reg.count) {
             self.unmapped += 1;
+            self.rejected = true;
             return;
         }
         self.pointer = at;
@@ -170,6 +197,14 @@ pub const Gauge = struct {
                 self.seed();
                 self.resets += 1;
             }
+            return;
+        }
+        if (self.pointer == reg.status) {
+            const current = self.word(reg.status);
+            const next = (current & value & status_bits.w0c_mask) | (value & status_bits.envr);
+            self.put(reg.status, next);
+            self.writes += 1;
+            self.advance();
             return;
         }
         if (owned(self.pointer)) {
@@ -216,6 +251,7 @@ pub const Gauge = struct {
             self.high = null;
         }
         self.pointed = false;
+        self.rejected = false;
     }
 
     pub fn device(self: *Gauge) bus.Device {
@@ -231,8 +267,7 @@ pub const Gauge = struct {
 
 /// Registers the gauge measures for itself: the host only reads these.
 fn owned(at: u8) bool {
-    return at == reg.vcell or at == reg.soc or at == reg.version or
-        at == reg.crate or at == reg.status;
+    return at == reg.vcell or at == reg.soc or at == reg.version or at == reg.crate;
 }
 
 fn writeThunk(context: *anyopaque, byte: u8) void {
@@ -317,32 +352,36 @@ test "a store over the state-of-charge is refused" {
 test "a store into config lands" {
     var gauge = try gaugeAt(72, false);
     gauge.write(reg.config);
-    gauge.write(0x97);
-    gauge.write(0x1C);
-    try std.testing.expectEqual(@as(u16, 0x971C), gauge.word(reg.config));
+    gauge.write(0x98);
+    gauge.write(0x1E);
+    try std.testing.expectEqual(@as(u16, 0x981E), gauge.word(reg.config));
     try std.testing.expectEqual(@as(u32, 1), gauge.writes);
 }
 
 test "a half-written word is lost at stop rather than landing" {
     var gauge = try gaugeAt(72, false);
     gauge.write(reg.config);
-    gauge.write(0x97);
+    gauge.write(0x12);
     gauge.stop();
     try std.testing.expectEqual(@as(u32, 1), gauge.torn);
-    try std.testing.expectEqual(@as(u16, 0), gauge.word(reg.config));
+    try std.testing.expectEqual(defaults.config, gauge.word(reg.config));
 }
 
-test "the power-on-reset command lays the file down again" {
+test "the power-on-reset command lays the file down again with POR defaults" {
     var gauge = try gaugeAt(72, false);
     gauge.write(reg.config);
-    gauge.write(0x97);
-    gauge.write(0x1C);
+    gauge.write(0x12);
+    gauge.write(0x34);
     gauge.stop();
     gauge.write(reg.command);
     gauge.write(@truncate(power_on_reset >> 8));
     gauge.write(@truncate(power_on_reset));
     try std.testing.expectEqual(@as(u32, 1), gauge.resets);
-    try std.testing.expectEqual(@as(u16, 0), gauge.word(reg.config));
+    try std.testing.expectEqual(defaults.config, gauge.word(reg.config));
+    try std.testing.expectEqual(defaults.hibrt, gauge.word(reg.hibrt));
+    try std.testing.expectEqual(defaults.valrt, gauge.word(reg.valrt));
+    try std.testing.expectEqual(defaults.vreset, gauge.word(reg.vreset));
+    try std.testing.expectEqual(defaults.status, gauge.word(reg.status));
     try std.testing.expectEqual(@as(u16, 72) << 8, gauge.word(reg.soc));
 }
 
@@ -390,10 +429,48 @@ test "the device seam answers at the part's address" {
     device.stop();
 }
 
-test "a later battery state re-lays the register file" {
+test "a later battery state re-lays the register file and updates VCELL" {
     var gauge = try gaugeAt(72, false);
+    const v72 = gauge.word(reg.vcell);
     try gauge.setBattery(.{ .soc_pct = 9, .charging = true });
     try std.testing.expectEqual(@as(u16, 9) << 8, gauge.word(reg.soc));
+    try std.testing.expect(gauge.word(reg.vcell) < v72);
+    try std.testing.expectEqual(cell.vcellForSoc(9), gauge.word(reg.vcell));
     const rate: i16 = @bitCast(gauge.word(reg.crate));
     try std.testing.expect(rate > 0);
+}
+
+test "STATUS register supports W0C clearing of POR RI and alert flags" {
+    var gauge = try gaugeAt(72, false);
+    try std.testing.expectEqual(status_bits.ri, gauge.word(reg.status));
+    // Writing 1s to W0C bits does not set them and keeps RI intact, while EnVR is R/W.
+    gauge.write(reg.status);
+    gauge.write(0xFF);
+    gauge.write(0xFF);
+    gauge.stop();
+    try std.testing.expectEqual(status_bits.ri | status_bits.envr, gauge.word(reg.status));
+    try std.testing.expectEqual(@as(u32, 0), gauge.read_only);
+    // Writing 0 clears RI and EnVR.
+    gauge.write(reg.status);
+    gauge.write(0x00);
+    gauge.write(0x00);
+    gauge.stop();
+    try std.testing.expectEqual(@as(u16, 0x0000), gauge.word(reg.status));
+}
+
+test "bad pointer rejects remaining bytes in the same transfer until stop" {
+    var gauge = try gaugeAt(72, false);
+    gauge.write(0x40);
+    gauge.write(reg.config);
+    gauge.write(0x11);
+    gauge.write(0x22);
+    try std.testing.expectEqual(@as(u32, 1), gauge.unmapped);
+    try std.testing.expectEqual(@as(u32, 0), gauge.writes);
+    try std.testing.expectEqual(defaults.config, gauge.word(reg.config));
+    gauge.stop();
+    gauge.write(reg.config);
+    gauge.write(0x11);
+    gauge.write(0x22);
+    gauge.stop();
+    try std.testing.expectEqual(@as(u16, 0x1122), gauge.word(reg.config));
 }

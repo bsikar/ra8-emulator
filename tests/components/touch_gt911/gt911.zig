@@ -33,6 +33,10 @@ fn frame(panel: *gt911.Panel) ?gt911.Contact {
     panel.write(0x4F);
     const record = point(panel);
     panel.stop();
+    panel.write(0x81);
+    panel.write(0x4E);
+    panel.write(0x00);
+    panel.stop();
     return .{
         .x = @as(u16, record[gt911.record.x_msb]) << 8 | record[gt911.record.x_lsb],
         .y = @as(u16, record[gt911.record.y_msb]) << 8 | record[gt911.record.y_lsb],

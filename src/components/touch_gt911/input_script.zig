@@ -84,6 +84,8 @@ pub fn decodeBody(body: []const u8) !Event {
 pub const Timed = struct { at_ns: u64, event: Event };
 pub const max_events = 256;
 pub const Button = enum { sw1, sw2 };
+pub const button_count: usize = std.meta.tags(Button).len;
+const ButtonRelease = struct { at_ns: u64, button_id: Button };
 const Active = union(enum) {
     swipe: struct { from: gt911.Contact, to: gt911.Contact, start: u64, duration: u64, next: u64 },
     longpress: struct { point: gt911.Contact, start: u64, duration: u64, next: u64 },
@@ -94,13 +96,15 @@ pub const Script = struct {
     cursor: usize = 0,
     previous_at: u64 = 0,
     active: ?Active = null,
-    button_release: ?struct { at_ns: u64, button_id: Button } = null,
+    button_release: ?ButtonRelease = null,
+    button_releases: [button_count]?u64 = @splat(null),
     now_ns: u64 = 0,
     pub fn parse(self: *Script, text: []const u8) !void {
         var lines = std.mem.tokenizeScalar(u8, text, '\n');
         while (lines.next()) |raw| {
             const line = std.mem.trim(u8, raw, " \t\r");
             if (line.len == 0 or line[0] == '#') continue;
+            if (self.len == max_events) self.compact();
             if (self.len == max_events) return error.TooManyEvents;
             const timed = try parseLine(line);
             if (self.len > 0 and timed.at_ns < self.previous_at) return error.OutOfOrder;
@@ -113,6 +117,7 @@ pub const Script = struct {
     /// Pending events stay ordered; equal-time events retain insertion order.
     pub fn schedule(self: *Script, timed: Timed) !void {
         if (timed.at_ns < self.now_ns) return error.InputInPast;
+        if (self.len == max_events) self.compact();
         if (self.len == max_events) return error.TooManyEvents;
         var position = self.cursor;
         while (position < self.len and self.events[position].at_ns <= timed.at_ns) : (position += 1) {}
@@ -132,7 +137,9 @@ pub const Script = struct {
     pub fn nextDue(self: *const Script) ?u64 {
         var due: ?u64 = null;
         if (self.cursor < self.len) due = self.events[self.cursor].at_ns;
-        if (self.button_release) |release| due = earlier(due, release.at_ns);
+        for (self.button_releases) |maybe_at| {
+            if (maybe_at) |at_ns| due = earlier(due, at_ns);
+        }
         if (self.active) |active| due = earlier(due, switch (active) {
             .swipe => |swipe| swipe.next,
             .longpress => |press| press.next,
@@ -173,11 +180,38 @@ pub const Script = struct {
         self.stepActive(elapsed, panel, input);
     }
 
+    fn compact(self: *Script) void {
+        if (self.cursor == 0) return;
+        const remaining = self.len - self.cursor;
+        if (remaining > 0) {
+            std.mem.copyForwards(Timed, self.events[0..remaining], self.events[self.cursor..self.len]);
+        }
+        self.len = remaining;
+        self.cursor = 0;
+        self.previous_at = if (self.len > 0) self.events[self.len - 1].at_ns else 0;
+    }
+
+    fn syncButtonRelease(self: *Script) void {
+        var earliest: ?ButtonRelease = null;
+        for (self.button_releases, 0..) |maybe_at, idx| {
+            const at_ns = maybe_at orelse continue;
+            if (earliest == null or at_ns < earliest.?.at_ns) {
+                earliest = .{ .at_ns = at_ns, .button_id = @fromBackingInt(@as(u1, @intCast(idx))) };
+            }
+        }
+        self.button_release = earliest;
+    }
+
     fn releaseDueButton(self: *Script, elapsed: u64, panel: *gt911.Panel, pins: *gpio.Gpio, input: *host.Input) void {
-        const release = self.button_release orelse return;
-        if (elapsed < release.at_ns) return;
-        input.feedLine(panel, pins, switchLine(release.button_id, false));
-        self.button_release = null;
+        var changed = false;
+        for (&self.button_releases, 0..) |*slot, idx| {
+            const at_ns = slot.* orelse continue;
+            if (elapsed < at_ns) continue;
+            input.feedLine(panel, pins, switchLine(@fromBackingInt(@as(u1, @intCast(idx))), false));
+            slot.* = null;
+            changed = true;
+        }
+        if (changed) self.syncButtonRelease();
     }
 
     fn applyEvent(self: *Script, timed: Timed, panel: *gt911.Panel, pins: *gpio.Gpio, input: *host.Input) void {
@@ -204,10 +238,9 @@ pub const Script = struct {
             },
             .button => |button| {
                 input.feedLine(panel, pins, switchLine(button.button_id, button.down));
-                if (button.down) self.button_release = .{
-                    .at_ns = timed.at_ns + button_press_ns,
-                    .button_id = button.button_id,
-                };
+                const slot = &self.button_releases[@backingInt(button.button_id)];
+                slot.* = if (button.down) timed.at_ns + button_press_ns else null;
+                self.syncButtonRelease();
             },
         }
     }
@@ -465,4 +498,45 @@ test "dispatch reports each queued event to the landing observer" {
     try std.testing.expectEqual(@as(u8, 1), LandingCapture.seen[0].tag);
     try std.testing.expectEqual(@as(u64, 2_000_000_000), LandingCapture.seen[1].at_ns);
     try std.testing.expectEqual(@as(u8, 4), LandingCapture.seen[1].tag);
+}
+
+test "overlapping sw1 and sw2 presses each release on their own schedule" {
+    var events = Script{};
+    try events.parse("at 0ms button sw1\nat 50ms button sw2\n");
+    var panel = gt911.Panel{};
+    var pins = testPulledSwitches();
+    var input = host.Input{ .switches = &test_switches };
+
+    events.dispatch(0, &panel, &pins, &input);
+    try std.testing.expect(!pins.pinLevel(test_switches[0].port, test_switches[0].pin));
+    try std.testing.expect(pins.pinLevel(test_switches[1].port, test_switches[1].pin));
+
+    events.dispatch(50_000_000, &panel, &pins, &input);
+    try std.testing.expect(!pins.pinLevel(test_switches[0].port, test_switches[0].pin));
+    try std.testing.expect(!pins.pinLevel(test_switches[1].port, test_switches[1].pin));
+
+    // At 100ms, sw1 releases while sw2 stays pressed until 150ms.
+    events.dispatch(100_000_000, &panel, &pins, &input);
+    try std.testing.expect(pins.pinLevel(test_switches[0].port, test_switches[0].pin));
+    try std.testing.expect(!pins.pinLevel(test_switches[1].port, test_switches[1].pin));
+    try std.testing.expectEqual(@as(?u64, 150_000_000), events.nextDue());
+
+    events.dispatch(150_000_000, &panel, &pins, &input);
+    try std.testing.expect(pins.pinLevel(test_switches[0].port, test_switches[0].pin));
+    try std.testing.expect(pins.pinLevel(test_switches[1].port, test_switches[1].pin));
+    try std.testing.expectEqual(@as(?u64, null), events.nextDue());
+}
+
+test "script compacts consumed events so more than max_events can be scheduled over a run" {
+    var events = Script{};
+    var panel = gt911.Panel{};
+    var pins = gpio.Gpio.init();
+    var input = host.Input{};
+    var i: u64 = 0;
+    while (i < max_events + 64) : (i += 1) {
+        try events.schedule(.{ .at_ns = i * 1_000_000, .event = .{ .tap = .{ .x = @intCast(i), .y = 1 } } });
+        events.dispatch(i * 1_000_000, &panel, &pins, &input);
+        _ = firmwareReport(&panel);
+    }
+    try std.testing.expectEqual(@as(u32, max_events + 64), panel.reported);
 }
