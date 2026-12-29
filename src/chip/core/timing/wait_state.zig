@@ -203,8 +203,7 @@ pub fn classify(addr: u32) RegionKind {
         inRange(addr, memmap.ns_mram_base, memmap.ns_mram_end)) return .mram;
     if (inRange(addr, memmap.sram_base, memmap.sram_end) or
         inRange(addr, memmap.ns_sram_base, memmap.ns_sram_end)) return .sram;
-    if (inRange(addr, memmap.sdram_base, memmap.sdram_end) or
-        inRange(addr, memmap.ns_sdram_base, memmap.ns_sdram_end)) return .sdram;
+    if (inRange(addr, memmap.sdram_base, memmap.sdram_end)) return .sdram;
     if (inRange(addr, ospi0_xip_base, ospi0_xip_end) or
         inRange(addr, ospi1_xip_base, ospi1_xip_end)) return .ospi_xip;
     if (inRange(addr, periph_base, periph_end)) return .peripheral;
@@ -283,7 +282,7 @@ test "classify maps Secure and Non-Secure aliases across all RA8D2 regions" {
     try std.testing.expectEqual(RegionKind.sram, classify(0x2200_0000));
     try std.testing.expectEqual(RegionKind.sram, classify(0x3210_0200));
     try std.testing.expectEqual(RegionKind.sdram, classify(0x6800_0000));
-    try std.testing.expectEqual(RegionKind.sdram, classify(0x7800_1000));
+    try std.testing.expectEqual(RegionKind.unknown, classify(0x7800_1000));
     try std.testing.expectEqual(RegionKind.ospi_xip, classify(0x8000_0000));
     try std.testing.expectEqual(RegionKind.ospi_xip, classify(0x9000_1234));
     try std.testing.expectEqual(RegionKind.peripheral, classify(0x4000_0000));

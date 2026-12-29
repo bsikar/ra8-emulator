@@ -35,6 +35,7 @@ test {
     _ = completion;
     _ = ws_client;
     _ = cli;
+    _ = http_handlers;
     _ = http_jwt;
     _ = http_auth;
     _ = http_security;

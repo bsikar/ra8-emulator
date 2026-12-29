@@ -8,7 +8,6 @@ const memmap = @import("../memmap.zig");
 /// so high-water marks compare consistently with ELF stack bounds.
 fn canonicalAddress(address: u32) u32 {
     if (address >= memmap.ns_sram_base and address <= memmap.ns_sram_end) return address - memmap.ns_offset;
-    if (address >= memmap.ns_sdram_base and address <= memmap.ns_sdram_end) return address - memmap.ns_offset;
     return address;
 }
 

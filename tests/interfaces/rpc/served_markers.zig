@@ -191,7 +191,7 @@ test "the DFU marker prefix preserves the default board's execution with smaller
     const memmap = ra8.chip.core.memmap;
     const original = &reference.state.cpu0.store.?;
     for (memmap.ram) |entry| {
-        if (entry.base == memmap.sdram_base or entry.base == memmap.ns_sdram_base) continue;
+        if (entry.base == memmap.sdram_base) continue;
         try std.testing.expectEqualSlices(u8, original.region(entry.base).?, store.region(entry.base).?);
     }
     for (original.extra.windows) |held| if (held) |window| {

@@ -1,4 +1,5 @@
 //! Pure-Zig RFC 7517 JWKS cache and RFC 7519 JWS JWT verification (RS256, ES256, EdDSA).
+const mcp = @import("mcp");
 const std = @import("std");
 
 const EcdsaP256 = std.crypto.sign.ecdsa.EcdsaP256Sha256;
@@ -12,6 +13,18 @@ pub const max_kid_len: usize = 128;
 pub const max_token_bytes: usize = 16 * 1024;
 pub const default_jwks_ttl_sec: i64 = 300;
 const min_rsa_modulus_bytes: usize = 256;
+const jwks_limits: mcp.jsonrpc.ParseLimits = .{
+    .max_depth = 8,
+    .max_keys = 64,
+    .max_array_items = 256,
+    .max_bytes = 256 * 1024,
+};
+const jwt_limits: mcp.jsonrpc.ParseLimits = .{
+    .max_depth = 8,
+    .max_keys = 64,
+    .max_array_items = 128,
+    .max_bytes = max_token_bytes,
+};
 
 const sha256_digest_info = [_]u8{
     0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
@@ -36,10 +49,9 @@ pub const VerifiedClaims = struct {
     exp: i64,
 
     pub fn deinit(self: *VerifiedClaims, gpa: std.mem.Allocator) void {
-        gpa.free(self.sub);
-        gpa.free(self.iss);
-        gpa.free(self.kid);
-        gpa.free(self.scope);
+        for ([_][]u8{ self.sub, self.iss, self.kid, self.scope }) |s| {
+            gpa.free(s);
+        }
     }
 };
 
@@ -77,16 +89,14 @@ pub const JwksCache = struct {
     pub fn isExpired(self: *const JwksCache, now_sec: i64) bool {
         return self.count == 0 or @as(i128, now_sec) >= @as(i128, self.loaded_at_sec) + @as(i128, self.ttl_sec);
     }
-
     pub fn findByKid(self: *const JwksCache, kid: []const u8) ?*const KeyEntry {
         for (self.keys[0..self.count]) |*entry| {
             if (std.mem.eql(u8, entry.kidSlice(), kid)) return entry;
         }
         return null;
     }
-
     pub fn loadJson(self: *JwksCache, gpa: std.mem.Allocator, jwks_json: []const u8, now_sec: i64) !void {
-        const parsed = std.json.parseFromSlice(std.json.Value, gpa, jwks_json, .{}) catch return error.InvalidJwks;
+        var parsed = mcp.jsonrpc.parseValueOwned(gpa, jwks_json, jwks_limits) catch return error.InvalidJwks;
         defer parsed.deinit();
         if (parsed.value != .object) return error.InvalidJwks;
         const keys_val = parsed.value.object.get("keys") orelse return error.InvalidJwks;
@@ -142,7 +152,7 @@ pub fn verifyJwt(
 }
 
 fn parseHeader(gpa: std.mem.Allocator, bytes: []const u8, require_kid: bool) !struct { alg: Alg, kid: []u8 } {
-    const parsed = std.json.parseFromSlice(std.json.Value, gpa, bytes, .{}) catch return error.InvalidJson;
+    var parsed = mcp.jsonrpc.parseValueOwned(gpa, bytes, jwt_limits) catch return error.InvalidJson;
     defer parsed.deinit();
     if (parsed.value != .object) return error.InvalidJson;
     const alg = parseAlg(getStr(parsed.value.object, "alg") orelse return error.UnsupportedAlgorithm) orelse
@@ -161,20 +171,11 @@ fn resolveKey(cache: *const JwksCache, kid: []const u8, alg: Alg) ?*const KeyEnt
     return null;
 }
 
-fn verifySignature(alg: Alg, material: KeyMaterial, signing_input: []const u8, sig_bytes: []const u8) !void {
+fn verifySignature(alg: Alg, m: KeyMaterial, input: []const u8, sig: []const u8) !void {
     return switch (alg) {
-        .rs256 => switch (material) {
-            .rsa => |rsa| verifyRs256(signing_input, sig_bytes, rsa),
-            else => error.KeyAlgorithmMismatch,
-        },
-        .es256 => switch (material) {
-            .ec_p256 => |pk| verifyEs256(signing_input, sig_bytes, pk),
-            else => error.KeyAlgorithmMismatch,
-        },
-        .eddsa => switch (material) {
-            .ed25519 => |pk| verifyEd25519(signing_input, sig_bytes, pk),
-            else => error.KeyAlgorithmMismatch,
-        },
+        .rs256 => if (m == .rsa) verifyRs256(input, sig, m.rsa) else error.KeyAlgorithmMismatch,
+        .es256 => if (m == .ec_p256) verifyEs256(input, sig, m.ec_p256) else error.KeyAlgorithmMismatch,
+        .eddsa => if (m == .ed25519) verifyEd25519(input, sig, m.ed25519) else error.KeyAlgorithmMismatch,
     };
 }
 
@@ -192,6 +193,7 @@ fn verifyEd25519(signing_input: []const u8, sig_bytes: []const u8, pk: Ed25519.P
 
 fn verifyRs256(signing_input: []const u8, sig_bytes: []const u8, rsa: RsaKey) !void {
     if (rsa.n_len < min_rsa_modulus_bytes or sig_bytes.len != rsa.n_len) return error.SignatureInvalid;
+    if (!isValidRsaExponent(rsa.e[0..rsa.e_len])) return error.SignatureInvalid;
     const mod = Mod4096.fromBytes(rsa.n[0..rsa.n_len], .big) catch return error.SignatureInvalid;
     const sig_fe = Mod4096.Fe.fromBytes(mod, sig_bytes, .big) catch return error.SignatureInvalid;
     const em_fe = mod.powWithEncodedPublicExponent(sig_fe, rsa.e[0..rsa.e_len], .big) catch
@@ -230,7 +232,7 @@ fn validateClaims(
     policy: JwtPolicy,
     now_sec: i64,
 ) !VerifiedClaims {
-    const parsed = std.json.parseFromSlice(std.json.Value, gpa, payload_bytes, .{}) catch return error.InvalidJson;
+    var parsed = mcp.jsonrpc.parseValueOwned(gpa, payload_bytes, jwt_limits) catch return error.InvalidJson;
     defer parsed.deinit();
     if (parsed.value != .object) return error.InvalidJson;
     const obj = parsed.value.object;
@@ -312,13 +314,23 @@ fn parseKeyMaterial(obj: std.json.ObjectMap, kty: []const u8) ?KeyMaterial {
     return null;
 }
 
+fn isValidRsaExponent(e_bytes: []const u8) bool {
+    if (e_bytes.len == 0 or e_bytes.len > 8) return false;
+    var val: u64 = 0;
+    for (e_bytes) |b| {
+        val = (val << 8) | b;
+    }
+    return val >= 3 and (val & 1) == 1;
+}
+
 fn parseRsaJwk(obj: std.json.ObjectMap) ?RsaKey {
     const n_b64 = getStr(obj, "n") orelse return null;
     const e_b64 = getStr(obj, "e") orelse return null;
     var key: RsaKey = .{};
     key.n_len = decodeB64UrlBuf(&key.n, n_b64) orelse return null;
     key.e_len = decodeB64UrlBuf(&key.e, e_b64) orelse return null;
-    if (key.n_len < min_rsa_modulus_bytes or key.e_len == 0) return null;
+    if (key.n_len < min_rsa_modulus_bytes or key.n[0] == 0 or (key.n[key.n_len - 1] & 1) == 0) return null;
+    if (!isValidRsaExponent(key.e[0..key.e_len])) return null;
     return key;
 }
 
@@ -477,4 +489,42 @@ test "http_jwt handles maxInt/minInt exp/nbf without overflow and skips non-stri
     const min_tok = try signToken(gpa, kp, min_pay);
     defer gpa.free(min_tok);
     try std.testing.expectError(error.TokenExpired, verifyJwt(gpa, min_tok, &cache, pol, 0));
+}
+
+test "http_jwt rejects deeply nested JSON and invalid RSA exponents (e < 3 or even)" {
+    const gpa = std.testing.allocator;
+    const deep = "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}";
+    var cache: JwksCache = .{};
+    try std.testing.expectError(error.InvalidJwks, cache.loadJson(gpa, deep, 1000));
+
+    var h_buf: [512]u8 = undefined;
+    const deep_tok = try std.fmt.allocPrint(gpa, "{s}.e30.c2ln", .{b64url.Encoder.encode(&h_buf, deep)});
+    defer gpa.free(deep_tok);
+    try std.testing.expectError(error.InvalidJson, verifyJwt(gpa, deep_tok, &cache, .{}, 1000));
+
+    var n_raw: [256]u8 = @splat(0xab);
+    n_raw[0] = 0x81;
+    n_raw[255] = 0x01;
+    var n_b64_buf: [512]u8 = undefined;
+    const n_b64 = b64url.Encoder.encode(&n_b64_buf, &n_raw);
+
+    const bad_exps = [_][]const u8{ "AA", "AQ", "Ag", "BA" }; // e = 0, 1, 2, 4
+    for (bad_exps) |e_b64| {
+        const jwks = try std.fmt.allocPrint(
+            gpa,
+            "{{\"keys\":[{{\"kty\":\"RSA\",\"use\":\"sig\",\"alg\":\"RS256\",\"kid\":\"r1\",\"n\":\"{s}\",\"e\":\"{s}\"}}]}}",
+            .{ n_b64, e_b64 },
+        );
+        defer gpa.free(jwks);
+        try std.testing.expectError(error.NoUsableKeys, cache.loadJson(gpa, jwks, 1000));
+    }
+
+    const good_jwks = try std.fmt.allocPrint(
+        gpa,
+        "{{\"keys\":[{{\"kty\":\"RSA\",\"use\":\"sig\",\"alg\":\"RS256\",\"kid\":\"r1\",\"n\":\"{s}\",\"e\":\"AQAB\"}}]}}",
+        .{n_b64},
+    );
+    defer gpa.free(good_jwks);
+    try cache.loadJson(gpa, good_jwks, 1000);
+    try std.testing.expectEqual(@as(usize, 1), cache.count);
 }

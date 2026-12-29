@@ -243,12 +243,6 @@ const ra8_aliases = [_]Alias{
         .size = memmap.ns_sram_end - memmap.ns_sram_base,
     },
     .{
-        .name = "NS SDRAM",
-        .view = memmap.ns_sdram_base,
-        .of = memmap.sdram_base,
-        .size = memmap.ns_sdram_end - memmap.ns_sdram_base,
-    },
-    .{
         .name = "NS PBPS",
         .view = 0x12E1_7780,
         .of = 0x02E1_7780,

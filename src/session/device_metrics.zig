@@ -43,7 +43,6 @@ pub const Stack = struct {
 fn stackAddress(address: u32) u32 {
     const map = chip.core.memmap;
     if (address >= map.ns_sram_base and address <= map.ns_sram_end) return address - map.ns_offset;
-    if (address >= map.ns_sdram_base and address <= map.ns_sdram_end) return address - map.ns_offset;
     return address;
 }
 

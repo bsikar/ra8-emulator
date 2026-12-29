@@ -77,18 +77,12 @@ const pf_w: u32 = 2;
 pub fn canonical(address: u32) u32 {
     if (address >= memmap.ns_mram_base and address < memmap.ns_mram_end) return address - memmap.ns_offset;
     if (address >= memmap.ns_sram_base and address < memmap.ns_sram_end) return address - memmap.ns_offset;
-    if (address >= external_port.sdram_alias_base and
-        address < external_port.sdram_alias_base + external_port.sdram_max)
-    {
-        return address - memmap.ns_offset;
-    }
     return otp_window.canonical(address);
 }
 
 fn hasNsAlias(canon: u32) bool {
     return (canon >= memmap.mram_base and canon < memmap.mram_end) or
-        (canon >= memmap.sram_base and canon < memmap.sram_end) or
-        (canon >= memmap.sdram_base and canon < memmap.sdram_base + external_port.sdram_max);
+        (canon >= memmap.sram_base and canon < memmap.sram_end);
 }
 
 /// The byte value a backing cell holds before any image segment writes it.

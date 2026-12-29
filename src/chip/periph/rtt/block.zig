@@ -180,8 +180,9 @@ test "a ring in the external SDRAM is taken" {
     try std.testing.expectEqual(@as(?block.Reject, null), block.check(1, test_up(0x6800_0000, 1024, 0, 0)));
 }
 
-test "a ring in the Non-secure SDRAM alias is taken" {
-    try std.testing.expectEqual(@as(?block.Reject, null), block.check(1, test_up(0x7800_0000, 1024, 0, 0)));
+test "a ring at unmapped 0x7800_0000 is refused while NS SRAM is taken" {
+    try std.testing.expectEqual(@as(?block.Reject, null), block.check(1, test_up(0x3200_0000, 1024, 0, 0)));
+    try std.testing.expectEqual(block.Reject.ring_off_ram, block.check(1, test_up(0x7800_0000, 1024, 0, 0)).?);
 }
 
 test "a ring straddling the end of the DTCM is still refused" {

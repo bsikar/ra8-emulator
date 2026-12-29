@@ -139,7 +139,7 @@ test "a framebuffer lives in the RAM a bus initiator can reach" {
     try std.testing.expect(test_frame.addressIsRam(test_memmap.sram_base));
     try std.testing.expect(test_frame.addressIsRam(test_memmap.sram_end - 4));
     try std.testing.expect(test_frame.addressIsRam(test_memmap.sdram_base));
-    try std.testing.expect(test_frame.addressIsRam(test_memmap.ns_sdram_base));
+    try std.testing.expect(test_frame.addressIsRam(test_memmap.ns_sram_base));
 }
 
 test "the controller fetches over the fabric, so the core's TCM is not RAM to it" {
@@ -158,20 +158,20 @@ test "a base past the end of the SRAM is not a framebuffer" {
 test "nothing outside RAM is a framebuffer" {
     try std.testing.expect(!test_frame.addressIsRam(0x1FFF_FFFF));
     try std.testing.expect(!test_frame.addressIsRam(test_memmap.sdram_end));
-    try std.testing.expect(!test_frame.addressIsRam(test_memmap.ns_sdram_end));
+    try std.testing.expect(!test_frame.addressIsRam(0x7800_0000));
     try std.testing.expect(!test_frame.addressIsRam(0x4000_0000));
 }
 
 test "the window end is the end of the window the base sits in" {
     try std.testing.expectEqual(test_memmap.sram_end, test_frame.windowEnd(test_memmap.sram_base).?);
     try std.testing.expectEqual(test_memmap.sdram_end, test_frame.windowEnd(test_memmap.sdram_base + 0x1000).?);
-    try std.testing.expectEqual(test_memmap.ns_sdram_end, test_frame.windowEnd(test_memmap.ns_sdram_base).?);
+    try std.testing.expectEqual(test_memmap.ns_sram_end, test_frame.windowEnd(test_memmap.ns_sram_base).?);
     try std.testing.expect(test_frame.windowEnd(test_memmap.dtcm_base) == null);
 }
 
 test "a shape carries the end of its own window" {
     const shape = test_frame.shapeOf(.{
-        .base = test_memmap.ns_sdram_base,
+        .base = test_memmap.sdram_base,
         .width = 16,
         .height = 8,
         .stride = 64,
@@ -179,6 +179,6 @@ test "a shape carries the end of its own window" {
         .layer = 1,
         .enabled = true,
     });
-    try std.testing.expectEqual(test_memmap.ns_sdram_base, shape.base);
-    try std.testing.expectEqual(test_memmap.ns_sdram_end, shape.window_end.?);
+    try std.testing.expectEqual(test_memmap.sdram_base, shape.base);
+    try std.testing.expectEqual(test_memmap.sdram_end, shape.window_end.?);
 }

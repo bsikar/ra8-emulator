@@ -292,13 +292,13 @@ pub const HttpServer = struct {
         hdrs: http_security.ExtractedHeaders,
         arena: std.mem.Allocator,
     ) !bool {
-        if (!http_security.validateOrigin(hdrs.origin, self.config.allowed_origins, self.config.public_url)) {
+        if (hdrs.duplicate_origin or
+            !http_security.validateOrigin(hdrs.origin, self.config.allowed_origins, self.config.public_url))
+        {
             return try http_security.sendSimple(request, .forbidden, "{\"error\":\"invalid Origin header\"}");
         }
-        if (hdrs.sec_fetch_site) |sfs| {
-            if (std.ascii.eqlIgnoreCase(sfs, "cross-site")) {
-                return try http_security.sendSimple(request, .forbidden, "{\"error\":\"cross-site rejected\"}");
-            }
+        if (!http_security.isSecFetchSiteAllowed(hdrs)) {
+            return try http_security.sendSimple(request, .forbidden, "{\"error\":\"cross-site rejected\"}");
         }
         if (hdrs.protocol_version) |pv| {
             if (!mcp.protocol.isSupportedProtocolVersion(pv)) {

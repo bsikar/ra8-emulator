@@ -10,8 +10,32 @@ import subprocess
 import threading
 import time
 
+KIND_HELLO = 1
+KIND_REQUEST = 2
+KIND_RESPONSE = 3
+KIND_EVENT = 4
+KIND_FAULT = 5
+MAX_FRAME_PAYLOAD = 1_048_586
+
 METHODS = {}
-CODES = {"bad_args": 2}
+CODES = {
+    "unknown_method": 1,
+    "bad_args": 2,
+    "failed": 3,
+    "version_mismatch": 4,
+    "bad_magic": 5,
+    "not_ready": 6,
+    "refused": 0x0100,
+    "no_core": 0x0101,
+    "too_long": 0x0102,
+    "history": 0x0103,
+    "no_session": 0x0104,
+    "err_read_only": 0x0105,
+    "err_forbidden": 0x0106,
+    "err_lease_required": 0x0107,
+    "err_quota_exceeded": 0x0108,
+    "err_epoch_mismatch": 0x0109,
+}
 
 
 def blob(value):
@@ -47,7 +71,7 @@ class Client:
         while True:
             if len(self.buffer) >= 6:
                 length, kind = struct.unpack_from("<IH", self.buffer)
-                assert length <= 1_048_590, "server sent oversized frame"
+                assert length <= MAX_FRAME_PAYLOAD, "server sent oversized frame"
                 if len(self.buffer) >= 6 + length:
                     packet = bytes(self.buffer[:6 + length])
                     del self.buffer[:6 + length]
@@ -72,10 +96,17 @@ class Client:
         self.send(2, struct.pack("<IH", request_id, METHODS[method]) + blob(args), fragmented)
         while True:
             kind, payload = self.frame()
-            if kind == 4:
+            if kind == KIND_EVENT:
                 self.events.append(payload)
                 continue
-            assert kind == 3 and len(payload) >= 5, "expected RPC response"
+            if kind == KIND_FAULT:
+                assert len(payload) == 4, "fault frame shape"
+                code, version = struct.unpack("<HH", payload)
+                self.trace(dict(type="fault", method=method, id=request_id, code=code, version=version))
+                if error is not None and code == CODES.get(error, error):
+                    return None
+                raise RuntimeError(f"RPC fault on {method}: code={code} version={version}")
+            assert kind == KIND_RESPONSE and len(payload) >= 5, "expected RPC response"
             received_id, tag = struct.unpack_from("<IB", payload)
             assert received_id == request_id, "response correlation"
             if tag == 1:
