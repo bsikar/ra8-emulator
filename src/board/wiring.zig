@@ -1,13 +1,7 @@
 //! Wiring: the order the blocks go onto the peripheral bus.
 //!
-//! board.zig owns the blocks themselves, what each one is and how it is
-//! built. This file owns the one thing that is not about any single block:
-//! the sequence they are added in, which is load-bearing. The module-stop
-//! shadow goes on first and then becomes the gate the rest of the bus is
-//! filtered through; PORT follows it because PORT has no module-stop bit on
-//! this part and has to answer regardless of MSTPCRx; and the blocks that
-//! paint into or read out of RAM need guest memory handed to them as they go
-//! on. Keeping it here leaves board.zig as the list of what the board is.
+//! Load-bearing attach sequence for peripheral blocks onto the bus: MSTP gate
+//! first, PORT next (always clocked), then blocks bound to guest memory.
 
 const cpuid = @import("ra8_chip").periph.cpuid;
 const dwt = @import("ra8_chip").periph.dwt;
@@ -379,6 +373,7 @@ fn attachProtectedClocks(self: *Board, dual_only: bool) !void {
         self.modules.octa = &self.octa;
         self.flash.octa = &self.octa;
         self.flash.part = self.nor.nor();
+        self.flash.dotf = &self.cipher;
     }
     // The dividers ask the selects whether the branch is gated, so they go
     // on after the selects they are paired with.

@@ -26,7 +26,7 @@ pub const Parsed = struct {
     nor: nor_snap.Staged,
 };
 
-const controller_wiring = .{ "part", "octa" };
+const controller_wiring = .{ "part", "part_cs1", "octa", "dotf" };
 
 pub fn parse(payload: []const u8) Error!Parsed {
     var cursor: fields.Cursor = .{ .bytes = payload };

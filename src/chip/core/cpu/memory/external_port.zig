@@ -99,6 +99,16 @@ pub const Gate = struct {
     }
 };
 
+/// Optional on-the-fly decryptor (DOTF AES-CTR) applied to OSPI XIP reads.
+pub const XipDecrypt = struct {
+    context: *const anyopaque,
+    decryptFn: *const fn (context: *const anyopaque, address: u32, bytes: []u8) void,
+
+    pub inline fn apply(self: XipDecrypt, address: u32, bytes: []u8) void {
+        self.decryptFn(self.context, address, bytes);
+    }
+};
+
 /// What the board puts behind the SDRAM and OSPI apertures. SDRAM reads and
 /// writes are plain copies into `sdram` once `sdram_gate` (when wired) is open;
 /// OSPI goes through the device so its erased state and program rules hold.
@@ -109,6 +119,7 @@ pub const Port = struct {
     meter: Meter,
     demand_zero: bool = false,
     sdram_gate: ?Gate = null,
+    xip_decrypt: ?XipDecrypt = null,
 
     pub inline fn sdramOpen(self: *const Port, initiator: Initiator) bool {
         if (initiator == .none) return true;
@@ -117,7 +128,12 @@ pub const Port = struct {
 
     pub fn readExternal(self: *const Port, initiator: Initiator, hit: Hit, into: []u8) bool {
         switch (hit.kind) {
-            .ospi => if (!self.flash.read(hit.offset, into)) return false,
+            .ospi => {
+                if (!self.flash.read(hit.offset, into)) return false;
+                if (self.xip_decrypt) |dec| {
+                    if (initiator != .none) dec.apply(Kind.ospi.base() + hit.offset, into);
+                }
+            },
             .sdram => {
                 if (!self.sdramOpen(initiator)) {
                     @memset(into, 0);

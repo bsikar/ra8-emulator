@@ -138,13 +138,15 @@ fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
 
 fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
     inline for (.{
-        "links",       "pinfunc",  "checksum", "dataops",    "accuracy",
+        "links",       "pinfunc",  "checksum", "dataops", "accuracy",
         "comparators", "analog",   "shutoff",  "dma_module", "microphone",
-        "can",         "lowpower", "monitors", "link",       "receiver",
-        "host",
+        "lowpower",    "monitors", "link",
     }) |name| h.auto(@field(board, name));
 
     h.autoExcept(board.adc, .{"sampler"});
+    h.autoExcept(board.can, .{"bus"});
+    h.autoExcept(board.receiver, .{"frame_source"});
+    h.autoExcept(board.host, .{"dcs_hook"});
     h.autoExcept(board.events, .{"issuer"});
     h.autoExcept(board.transfers, .{ "twin", "issuer" });
     h.autoExcept(board.transfers1, .{ "twin", "issuer" });
@@ -236,7 +238,7 @@ fn hashBusesDisplayAndStorage(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.host_card1.img, .{ "allocator", "blocks", "obs" });
 
     h.autoExcept(board.options, .{ "otp", "memory", "backing" });
-    h.autoExcept(board.flash, .{ "part", "octa" });
+    h.autoExcept(board.flash, .{ "part", "part_cs1", "octa", "dotf" });
     h.int(board.nor.capacity);
     h.int(board.nor.live());
 
