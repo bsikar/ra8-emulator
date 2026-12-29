@@ -12,7 +12,7 @@ fn Unit(comptime name: []const u8) type {
     return @FieldType(Board, name);
 }
 
-const Listener = @typeInfo(@FieldType(@typeInfo(@FieldType(Unit("audio"), "channels")).array.child, "listener")).optional.child;
+const Listener = ra8.chip.periph.ssie.tap.Tap;
 const Device = @typeInfo(@FieldType(@typeInfo(@FieldType(Unit("spi"), "channels")).array.child, "device")).optional.child;
 
 var context_a: u8 = 0;
