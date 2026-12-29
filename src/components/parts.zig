@@ -16,6 +16,7 @@ const led = @import("led/led.zig");
 const lsm6dso = @import("imu_lsm6dso/lsm6dso.zig");
 const max17048 = @import("gauge_max17048/max17048.zig");
 const modem = @import("modem_at/modem.zig");
+const ov5640 = @import("camera_ov5640/sccb.zig");
 
 pub const imu_name = "lsm6dso";
 pub const gauge_name = "max17048";
@@ -24,6 +25,7 @@ pub const modem_name = "modem";
 pub const c6_name = "c6";
 pub const button_name = "button";
 pub const led_name = "led";
+pub const camera_name = "ov5640";
 
 /// Every model a run can name.
 pub const all: catalog.Catalog = .{ .models = &models };
@@ -36,6 +38,7 @@ const models = [_]catalog.Model{
     ChannelPart(esp_hosted.C6, .uart).model(c6_name),
     ChannelPart(button.Button, .gpio).model(button_name),
     ChannelPart(led.Led, .gpio).model(led_name),
+    I2cPart(ov5640.Sensor).model(camera_name),
 };
 
 /// A part with a default state and a `device()` on the SPI, SCI or pin seam.
@@ -156,4 +159,18 @@ test "a made gauge comes up at power-on, not zeroed" {
     try std.testing.expectEqual(max17048.cell.vcell, gauge.word(max17048.reg.vcell));
     const rate: u16 = @bitCast(-max17048.cell.crate_magnitude);
     try std.testing.expectEqual(rate, gauge.word(max17048.reg.crate));
+}
+
+test "the catalog knows the OV5640 camera as an I2C model" {
+    const allocator = std.testing.allocator;
+    const made = try all.make(allocator, camera_name, try endpoint.parse("i2c:riic@0x3C"));
+    defer catalog.Catalog.destroy(allocator, made);
+    const device = made.device.i2c;
+    try std.testing.expectEqual(ov5640.address, device.address);
+    device.write(@truncate(ov5640.reg.id_high >> 8));
+    device.write(@truncate(ov5640.reg.id_high));
+    var byte: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 1), device.read(&byte));
+    try std.testing.expectEqual(ov5640.reg.id_high_value, byte[0]);
+    device.stop();
 }

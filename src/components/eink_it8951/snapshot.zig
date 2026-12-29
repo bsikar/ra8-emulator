@@ -15,7 +15,7 @@ const wire = @import("wire.zig");
 
 pub const Error = file.Error || fields.Error || error{ Missing, OutOfMemory };
 
-const wiring = .{ "planes", "refresh_hook", "refresh_log_hook", "event_hook" };
+const wiring = .{ "planes", "refresh_hook", "refresh_log_hook", "event_hook", "hrdy_pins" };
 const buffers = .{ "allocator", "image", "glass", "obs" };
 const max_side: u16 = 4096;
 
@@ -27,6 +27,7 @@ pub fn save(board: anytype, writer: anytype) !void {
 }
 
 pub fn writePayload(writer: anytype, panel: anytype) !void {
+    @setEvalBranchQuota(4000);
     try fields.writeExcept(writer, panel, wiring);
     try fields.writeExcept(writer, panel.planes, buffers);
     inline for (.{ panel.planes.image, panel.planes.glass }) |plane| {
@@ -59,6 +60,7 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
 
 /// Read only into caller-owned detached storage. Hooks remain the target's.
 pub fn readPayload(panel: anytype, cursor: *fields.Cursor) Error!void {
+    @setEvalBranchQuota(4000);
     var copy = panel.*;
     try fields.readOver(cursor, &copy, wiring);
     try fields.readOver(cursor, &copy.planes, buffers);
@@ -89,7 +91,12 @@ fn fits(panel: anytype, image: Raw, glass: Raw) bool {
 
 fn loadAreaFits(panel: anytype) bool {
     // During a partial new header, load_left still belongs to the old header.
-    if (panel.command != .load_area or panel.data_index < wire.arg.load_first_pixel) return true;
+    const first_pixel: u32 = switch (panel.command orelse return true) {
+        .load_area => wire.arg.load_first_pixel,
+        .load_img => wire.arg.load_img_first_pixel,
+        else => return true,
+    };
+    if (panel.data_index < first_pixel) return true;
     const area = @as(u32, panel.load_width) * panel.load_height;
     if (panel.load_left > area or panel.loaded_pixels > area) return false;
     return panel.load_left == 0 or panel.load_width != 0;

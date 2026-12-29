@@ -2,20 +2,15 @@
 //! carries to it. A board part (RA8EMU-1042): the port reaches it through
 //! the MDIO line in src/chip/periph/eth/line.zig.
 //!
-//! The PHY is a part on a two-wire bus like any other: it answers at its own
-//! address and nowhere else, and the registers it measures are its to write.
-//! dev did neither. It never read MPSM.PDA at all, so a read addressed to a
-//! PHY that is not on the board came back with this one's registers; and its
-//! register write took a value anywhere in the file, so a driver could store
-//! into BMSR and read back a link that never negotiated. Both are refused
-//! here and counted.
+//! Answers at its configurable PHY address, protects PHY-owned status/ID
+//! registers, models non-zero OUI/ID registers (2/3), 1000BASE-T registers
+//! (0x09/0x0A/0x0F), and BMCR.PDOWN / BMCR.LOOPBACK semantics.
 const std = @import("std");
 
 const line = @import("ra8_chip").periph.eth.line;
 const regs = @import("ra8_chip").periph.eth.regs;
 
-/// Where the board's PHY answers. One PHY, at the bottom of the address
-/// space, which is what the bring-up code reads.
+/// Default MDIO address for the board's PHY.
 pub const address: u32 = 0;
 
 pub const reg = struct {
@@ -25,54 +20,66 @@ pub const reg = struct {
     pub const id_low: u32 = 3;
     pub const anar: u32 = 4;
     pub const anlpar: u32 = 5;
+    pub const gbcr: u32 = 0x09;
+    pub const gbsr: u32 = 0x0A;
+    pub const ext_status: u32 = 0x0F;
     pub const count: u32 = 32;
 };
 
-/// A PHY that has auto-negotiated 100BASE-TX full duplex, which is what the
-/// peer on the other end of this board's wire is. The identity registers are
-/// left at zero: this tree does not model a particular vendor's part, and a
-/// made-up OUI would read like silicon it is not.
+/// Power-on register values: 100/1000BASE-T negotiated link with a non-zero
+/// Microchip KSZ9131-class OUI/ID so standard r_ether_phy and lwIP probes pass.
 pub const seed = struct {
     pub const bmcr: u16 = 0x3100;
-    pub const bmsr: u16 = 0x782D;
+    pub const bmsr: u16 = 0x792D;
+    pub const id_high: u16 = 0x0022;
+    pub const id_low: u16 = 0x1642;
     pub const anar: u16 = 0x01E1;
     pub const anlpar: u16 = 0x01E1;
+    pub const gbcr: u16 = 0x0300;
+    pub const gbsr: u16 = 0x3C00;
+    pub const ext_status: u16 = 0x3000;
 };
 
-/// BMCR bits that ask for something and clear themselves once it is done.
+/// BMCR control bits.
 pub const bmcr = struct {
     pub const reset: u16 = 0x8000;
+    pub const loopback: u16 = 0x4000;
+    pub const pdown: u16 = 0x0800;
     pub const restart_an: u16 = 0x0200;
+};
+
+/// BMSR status bits cleared while powered down.
+pub const bmsr_bits = struct {
+    pub const link_up: u16 = 0x0004;
+    pub const an_complete: u16 = 0x0020;
 };
 
 /// What an idle MDIO bus reads as: nobody drives it low, so it floats high.
 pub const idle_data = line.idle_data;
 
-/// The registers the PHY measures or identifies itself with. A management
-/// write to one of these moves nothing on real silicon.
+/// The registers the PHY measures or identifies itself with.
 pub fn readOnly(index: u32) bool {
-    return index == reg.bmsr or index == reg.id_high or
-        index == reg.id_low or index == reg.anlpar;
+    return index == reg.bmsr or index == reg.id_high or index == reg.id_low or
+        index == reg.anlpar or index == reg.gbsr or index == reg.ext_status;
 }
 
 pub const Phy = struct {
+    phy_address: u5 = @intCast(address),
     file: [reg.count]u16 = @splat(0),
-    /// Management frames carried out, each way.
     reads: u32 = 0,
     writes: u32 = 0,
-    /// BMCR.RESET commands performed.
     resets: u32 = 0,
-    /// Writes refused because the PHY owns the register.
     read_only: u32 = 0,
-    /// Frames addressed to a PHY this board does not have.
     no_phy: u32 = 0,
-    /// Clause-45 frames, which this PHY does not speak.
     unsupported: u32 = 0,
-    /// Frames whose operation is not a Clause-22 read or write.
     bad_op: u32 = 0,
 
     pub fn init() Phy {
-        var self = Phy{};
+        return initAt(@intCast(address));
+    }
+
+    pub fn initAt(phy_addr: u5) Phy {
+        var self = Phy{ .phy_address = phy_addr };
         self.seedFile();
         return self;
     }
@@ -81,17 +88,32 @@ pub const Phy = struct {
         self.file = @splat(0);
         self.file[reg.bmcr] = seed.bmcr;
         self.file[reg.bmsr] = seed.bmsr;
+        self.file[reg.id_high] = seed.id_high;
+        self.file[reg.id_low] = seed.id_low;
         self.file[reg.anar] = seed.anar;
         self.file[reg.anlpar] = seed.anlpar;
+        self.file[reg.gbcr] = seed.gbcr;
+        self.file[reg.gbsr] = seed.gbsr;
+        self.file[reg.ext_status] = seed.ext_status;
+    }
+
+    pub fn poweredDown(self: *const Phy) bool {
+        return self.file[reg.bmcr] & bmcr.pdown != 0;
+    }
+
+    pub fn loopbackEnabled(self: *const Phy) bool {
+        return self.file[reg.bmcr] & bmcr.loopback != 0;
     }
 
     pub fn value(self: *const Phy, index: u32) u16 {
         if (index >= reg.count) return 0;
+        if (self.poweredDown()) {
+            if (index == reg.bmsr) return self.file[reg.bmsr] & ~(bmsr_bits.link_up | bmsr_bits.an_complete);
+            if (index == reg.gbsr) return 0;
+        }
         return self.file[index];
     }
 
-    /// A management write. The PHY's own registers are refused; BMCR's
-    /// request bits are carried out rather than stored.
     pub fn store(self: *Phy, index: u32, data: u16) void {
         if (index >= reg.count) return;
         if (readOnly(index)) {
@@ -110,9 +132,6 @@ pub const Phy = struct {
         self.file[reg.bmcr] = data & ~bmcr.restart_an;
     }
 
-    /// One MPSM management frame. Returns what MPSM reads back afterwards:
-    /// PSME has cleared, and a read has put the PHY's answer in the data
-    /// field.
     pub fn transact(self: *Phy, mpsm: u32) u32 {
         const done = mpsm & ~regs.rmac.psme;
         if (mpsm & regs.rmac.mff != 0) {
@@ -120,12 +139,12 @@ pub const Phy = struct {
             return regs.withData(done, 0);
         }
         const target = (mpsm >> regs.rmac.pda_shift) & regs.rmac.pda_mask;
-        if (target != address) {
+        if (target != self.phy_address) {
             self.no_phy +|= 1;
             return regs.withData(done, idle_data);
         }
         const index = (mpsm >> regs.rmac.pra_shift) & regs.rmac.pra_mask;
-        const op: regs.Op = @fromBackingInt(@intCast(@as(u2, @truncate((mpsm >> regs.rmac.pop_shift)))));
+        const op: regs.Op = @fromBackingInt(@intCast(@as(u2, @truncate(mpsm >> regs.rmac.pop_shift))));
         switch (op) {
             .read => {
                 self.reads +|= 1;
@@ -143,8 +162,6 @@ pub const Phy = struct {
         }
     }
 
-    /// This PHY as a port's MDIO bus. The port keeps the pointer, so the
-    /// PHY must not move afterwards.
     pub fn mdio(self: *Phy) line.Mdio {
         return .{ .context = self, .transactFn = transactOn };
     }
@@ -172,7 +189,7 @@ fn frame(target: u32, index: u32, op: regs.Op, data: u16) u32 {
 }
 
 fn readBack(phy: *Phy, index: u32) u16 {
-    return regs.dataOf(phy.transact(frame(address, index, .read, 0)));
+    return regs.dataOf(phy.transact(frame(phy.phy_address, index, .read, 0)));
 }
 
 test "the seeded PHY reports a negotiated link" {
@@ -259,11 +276,43 @@ test "a PHY nothing touched is quiet, and a refusal alone is not" {
     try std.testing.expectEqual(@as(u32, 1), phy.refused());
 }
 
-test "the identity registers are read-only and unmodelled, so they read zero" {
+test "the identity registers report non-zero OUI/ID and remain read-only" {
     var phy = Phy.init();
-    _ = phy.transact(frame(address, reg.id_high, .write, 0x0022));
-    try std.testing.expectEqual(@as(u16, 0), readBack(&phy, reg.id_high));
+    try std.testing.expect(readBack(&phy, reg.id_high) != 0);
+    try std.testing.expect(readBack(&phy, reg.id_low) != 0);
+    _ = phy.transact(frame(address, reg.id_high, .write, 0xFFFF));
+    try std.testing.expectEqual(seed.id_high, readBack(&phy, reg.id_high));
+    try std.testing.expectEqual(seed.id_low, readBack(&phy, reg.id_low));
     try std.testing.expectEqual(@as(u32, 1), phy.read_only);
+}
+
+test "configurable PHY address, 1000BASE-T registers, and BMCR.PDOWN/LOOPBACK work" {
+    var phy = Phy.initAt(7);
+    const miss = phy.transact(frame(0, reg.id_high, .read, 0));
+    try std.testing.expectEqual(idle_data, regs.dataOf(miss));
+    try std.testing.expectEqual(seed.id_high, readBack(&phy, reg.id_high));
+    try std.testing.expectEqual(seed.gbcr, readBack(&phy, reg.gbcr));
+    try std.testing.expectEqual(seed.gbsr, readBack(&phy, reg.gbsr));
+    try std.testing.expectEqual(seed.ext_status, readBack(&phy, reg.ext_status));
+
+    // GBSR and EXT_STATUS are read-only, GBCR is writable.
+    _ = phy.transact(frame(7, reg.gbsr, .write, 0));
+    _ = phy.transact(frame(7, reg.ext_status, .write, 0));
+    try std.testing.expectEqual(@as(u32, 2), phy.read_only);
+    _ = phy.transact(frame(7, reg.gbcr, .write, 0x0200));
+    try std.testing.expectEqual(@as(u16, 0x0200), readBack(&phy, reg.gbcr));
+
+    // BMCR.PDOWN drops link status in BMSR and clears GBSR.
+    _ = phy.transact(frame(7, reg.bmcr, .write, seed.bmcr | bmcr.pdown));
+    try std.testing.expect(phy.poweredDown());
+    try std.testing.expectEqual(@as(u16, 0), readBack(&phy, reg.bmsr) & bmsr_bits.link_up);
+    try std.testing.expectEqual(@as(u16, 0), readBack(&phy, reg.gbsr));
+
+    // Clearing PDOWN and setting LOOPBACK restores link and reports loopback.
+    _ = phy.transact(frame(7, reg.bmcr, .write, seed.bmcr | bmcr.loopback));
+    try std.testing.expect(!phy.poweredDown());
+    try std.testing.expect(phy.loopbackEnabled());
+    try std.testing.expect(readBack(&phy, reg.bmsr) & bmsr_bits.link_up != 0);
 }
 
 test "as a port's MDIO bus it carries the frame to its own file" {
