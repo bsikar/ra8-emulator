@@ -48,6 +48,14 @@ const chip_root = @import("../../root.zig");
 /// Where the register sits inside a channel window, and which bits are what.
 pub const off: u32 = 0x00C;
 
+pub const bit = struct {
+    pub const bef: u32 = 1 << 0;
+    pub const ewf: u32 = 1 << 1;
+    pub const epf: u32 = 1 << 2;
+    pub const boef: u32 = 1 << 3;
+    pub const borf: u32 = 1 << 4;
+};
+
 pub const mask = struct {
     /// [14:0]: BEF, EWF, EPF, BOEF, BORF, OVLF, BLF, ALF, SERR, FERR,
     /// AERR, CERR, B1ERR, B0ERR, ADERR.
@@ -69,6 +77,10 @@ pub const Errors = struct {
 
     /// What a read of the register answers. CRCREG reads zero: no CRC is
     /// computed here, and a made-up one would be worse than none.
+    pub fn raise(self: *Errors, bits: u32) void {
+        self.flags |= bits & mask.flags;
+    }
+
     pub fn read(self: *const Errors) u32 {
         return self.flags & mask.flags;
     }
