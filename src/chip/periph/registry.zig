@@ -301,7 +301,7 @@ pub const Bus = struct {
         if (!entry.found_existing) entry.value_ptr.* = .{};
         const cell = entry.value_ptr;
         if (cell.written) return mask(cell.value, width);
-        cell.reads += 1;
+        cell.reads +%= 1;
         return if (cell.reads % 2 == 0) mask(0xFFFF_FFFF, width) else 0;
     }
 
@@ -682,6 +682,18 @@ test "sorted block index and MRU lookup match out-of-order blocks and gaps" {
     try std.testing.expectEqual(test_base + 0x1000, bus.blockFor(test_base + 0x11FF).?.base);
     try std.testing.expectEqual(test_base + 0x8000, bus.blockFor(test_base + 0x8004).?.base);
     try std.testing.expectEqual(test_base + 0x8000, bus.blockFor(test_base + 0x80FC).?.base);
+}
+
+test "unwritten register read counter wraps cleanly on u32 overflow while keeping alternation" {
+    var bus = test_Bus.init(std.testing.allocator);
+    defer bus.deinit();
+    const status = test_base + 0x1238;
+    try bus.cells.put(status, .{ .reads = std.math.maxInt(u32) });
+
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), bus.read(status, 4));
+    try std.testing.expectEqual(@as(u32, 0), bus.cells.get(status).?.reads);
+    try std.testing.expectEqual(@as(u32, 0), bus.read(status, 4));
+    try std.testing.expectEqual(@as(u32, 1), bus.cells.get(status).?.reads);
 }
 
 test {

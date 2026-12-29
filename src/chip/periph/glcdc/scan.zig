@@ -99,7 +99,7 @@ pub const Scanner = struct {
     }
 
     fn refuse(self: *Scanner, why: Refusal) ?Picture {
-        self.refused[@backingInt(why)] += 1;
+        self.refused[@backingInt(why)] +%= 1;
         self.last_refusal = why;
         return null;
     }
@@ -113,8 +113,8 @@ pub const Scanner = struct {
     /// Note a picture the caller folded, so the report finds it where a
     /// single-framebuffer scan would have left it.
     pub fn record(self: *Scanner, picture: Picture) ?Picture {
-        self.scans += 1;
-        self.pixels += picture.pixels;
+        self.scans +%= 1;
+        self.pixels +%= picture.pixels;
         self.last_refusal = null;
         self.last = picture;
         return self.last;
@@ -157,8 +157,8 @@ pub const Scanner = struct {
         if (scan_fast.scanFrame(memory, shape, palette, &state)) |why| {
             return self.refuse(why);
         }
-        self.scans += 1;
-        self.pixels += state.pixels;
+        self.scans +%= 1;
+        self.pixels +%= state.pixels;
         self.last_refusal = null;
         self.last = state.picture();
         return self.last;
@@ -239,8 +239,8 @@ pub const Fold = struct {
     }
 
     pub fn pixel(self: *Fold, colour: u32) void {
-        self.pixels += 1;
-        if (colour >> 24 == 0) self.blank += 1;
+        self.pixels +%= 1;
+        if (colour >> 24 == 0) self.blank +%= 1;
         var h = self.hash;
         h = (h ^ (colour & 0xFF)) *% fnv.prime;
         h = (h ^ (colour >> 8 & 0xFF)) *% fnv.prime;
@@ -622,4 +622,36 @@ test "huge shape widths reject as too_big and fetch guards zero, wide, and overf
     try std.testing.expectEqual(@as(u32, 0), scan.fetch(&buf, 0, 0));
     try std.testing.expectEqual(@as(u32, 0), scan.fetch(&buf, 0, 64));
     try std.testing.expectEqual(@as(u32, 0), scan.fetch(&buf, 0x4000_0000, 32));
+}
+
+test "scanner and fold counters wrap cleanly on u32 overflow" {
+    const core = try store_memory.open();
+    defer store_memory.close(core);
+    var palette = test_clut.Palette{};
+
+    var scanner = scan.Scanner{
+        .scans = std.math.maxInt(u32),
+        .pixels = std.math.maxInt(u32) - 1,
+    };
+    _ = scanner.run(core, test_shape(4, 1, 8, .rgb565), &palette);
+    try std.testing.expectEqual(@as(u32, 0), scanner.scans);
+    try std.testing.expectEqual(@as(u32, 2), scanner.pixels);
+
+    scanner.scans = std.math.maxInt(u32);
+    scanner.pixels = std.math.maxInt(u32) - 2;
+    _ = scanner.record(.{ .hash = 1, .pixels = 4, .blank = 0, .colours = 1 });
+    try std.testing.expectEqual(@as(u32, 0), scanner.scans);
+    try std.testing.expectEqual(@as(u32, 1), scanner.pixels);
+
+    scanner.refused[@backingInt(scan.Refusal.output_off)] = std.math.maxInt(u32);
+    try std.testing.expect(scanner.refuseOutputOff() == null);
+    try std.testing.expectEqual(@as(u32, 0), scanner.count(.output_off));
+
+    var fold = scan.Fold{
+        .pixels = std.math.maxInt(u32),
+        .blank = std.math.maxInt(u32),
+    };
+    fold.pixel(0x0011_2233);
+    try std.testing.expectEqual(@as(u32, 0), fold.pixels);
+    try std.testing.expectEqual(@as(u32, 0), fold.blank);
 }
