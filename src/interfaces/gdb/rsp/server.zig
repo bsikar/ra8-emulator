@@ -16,11 +16,14 @@ const packet = @import("packet.zig");
 const ra8_chip = @import("ra8_chip");
 const ra8_session = @import("ra8_session");
 const rsp_dispatch = @import("dispatch.zig");
+const rsp_poll = @import("poll.zig");
+const sock_ready = @import("ra8_host").sock.ready;
 const test_ram = @import("test_ram.zig");
 
 pub const limits = struct {
-    /// Bytes the connection's reader buffers per read.
-    pub const chunk: usize = 512;
+    /// One byte per read so a queued `0x03` interrupt stays in the socket for
+    /// `rsp_poll.Socket` to detect while a resume runs.
+    pub const chunk: usize = 1;
     /// A framed reply: every payload byte escaped, plus `$`, `#` and the sum.
     pub const framed: usize = rsp_dispatch.packet_size * 2 + 4;
 };
@@ -88,15 +91,12 @@ pub fn serve(dispatch: rsp_dispatch.Dispatch, reader: *std.Io.Reader, writer: *s
     };
     while (true) {
         try writer.flush();
-        const got = reader.peekGreedy(1) catch |err| switch (err) {
+        const byte = reader.takeByte() catch |err| switch (err) {
             error.EndOfStream => return .closed,
             else => |e| return e,
         };
-        reader.toss(got.len);
-        for (got) |byte| {
-            const event = wire.push(byte) orelse continue;
-            if (try handleEvent(dispatch, event, &payload, &framed, &last, writer)) |end| return end;
-        }
+        const event = wire.push(byte) orelse continue;
+        if (try handleEvent(dispatch, event, &payload, &framed, &last, writer)) |end| return end;
     }
 }
 
@@ -215,4 +215,48 @@ test "oversized memory read returns E00 without dropping the GDB connection" {
     defer sent.deinit();
     try std.testing.expectEqual(End.detached, try play(&rig, input, &sent));
     try std.testing.expectEqualStrings("+$E00#a5+$1#31+$OK#9a", sent.written());
+}
+
+test "queued 0x03 behind continue packet interrupts .cont cleanly on a live socket" {
+    const io = std.testing.io;
+    var rig: test_ram.Rig = .{};
+    rig.wire();
+    try rig.view().write(memmap.sram_base, &.{ 0xFE, 0xE7 });
+    try rig.view().setRegister(.pc, memmap.sram_base);
+    try rig.view().setRegister(.xpsr, ra8_chip.core.cpu.regs.xpsr_bits.thumb);
+    var machine: ra8_session.stop_machine.Machine = .{};
+    var live: ra8_session.api.Session = .{
+        .live = .{
+            .core = .{ .cpu = &rig.cpu },
+            .machine = &machine,
+            .budget = 8,
+        },
+    };
+    var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    const client = try listener.socket.address.connect(io, .{ .mode = .stream });
+    defer client.close(io);
+    const peer = try listener.accept(io);
+    defer peer.close(io);
+    var socket = rsp_poll.Socket{ .handle = peer.socket.handle, .io = io };
+    var probe: FlushProbe = .{ .writer = .{ .buffer = &.{}, .vtable = &.{ .drain = FlushProbe.drain } } };
+    var target: rsp_dispatch.zig_run.Target = .{
+        .session = &live,
+        .poll = socket.poll(),
+        .wall = .{ .context = &probe, .nowFn = FlushProbe.now },
+    };
+    // Queue `$c#63`, Ctrl-C (`0x03`), and `$D#44` together in one write before serve starts.
+    try sock_ready.sendAll(io, client.socket.handle, "$c#63\x03$D#44", 1000);
+    var in: [limits.chunk]u8 = undefined;
+    var out: [limits.framed]u8 = undefined;
+    var reader = peer.reader(io, &in);
+    var writer = peer.writer(io, &out);
+    try std.testing.expectEqual(End.detached, try serve(.{ .zig = &target }, &reader.interface, &writer.interface));
+    peer.shutdown(io, .send) catch {};
+    var reply: [64]u8 = undefined;
+    var client_in = client.reader(io, &reply);
+    var got: [64]u8 = undefined;
+    const n = try client_in.interface.readSliceShort(&got);
+    try std.testing.expect(std.mem.indexOf(u8, got[0..n], "+$T02thread:1;#") != null);
+    try std.testing.expect(std.mem.indexOf(u8, got[0..n], "+$OK#9a") != null);
 }

@@ -22,7 +22,7 @@ const buffer_count = 20;
 pub const max_length = 4096;
 /// Hard cap on skipped oversized OUT payloads before dropping the link.
 pub const max_discard_length: u32 = 64 * 1024;
-const emsgsize: i32 = -90;
+pub const emsgsize: i32 = -90;
 
 pub const Error = error{ Busy, Short } || wire.Error;
 
@@ -109,6 +109,9 @@ pub const Session = struct {
     ) !bool {
         const in = slot.transfer.submit.direction == .in;
         const length = @min(slot.transfer.submit.length, max_length);
+        if (in and slot.buf == null and mayNeedInBuffer(slot.transfer, device, length) and !self.hasFreeBuffer()) {
+            return false;
+        }
         var scratch: [max_length]u8 = undefined;
         const out_data: []const u8 = if (in or length == 0) &.{} else self.buffers[slot.buf.?][0..length];
         const in_buf: []u8 = if (!in) &.{} else if (slot.buf) |b| self.buffers[b][0..length] else scratch[0..length];
@@ -123,8 +126,8 @@ pub const Session = struct {
             return false;
         };
         self.journal(slot.transfer, before, true);
+        defer self.releaseAt(pos);
         try answer(writer, slot.transfer.submit.seqnum, reply, if (in) in_buf[0..reply.actual] else &.{});
-        self.releaseAt(pos);
         return true;
     }
 
@@ -217,6 +220,13 @@ pub const Session = struct {
         return null;
     }
 
+    fn hasFreeBuffer(self: *const Session) bool {
+        for (self.used_bufs) |used| {
+            if (!used) return true;
+        }
+        return false;
+    }
+
     fn allocBuffer(self: *Session) ?u8 {
         for (&self.used_bufs, 0..) |*used, idx| {
             if (!used.*) {
@@ -240,6 +250,16 @@ pub const Session = struct {
         self.active = tail;
     }
 };
+
+fn mayNeedInBuffer(transfer: urb.Transfer, device: *usbfs.Device, length: u32) bool {
+    if (transfer.submit.direction != .in or length == 0) return false;
+    if (transfer.submit.ep == 0) return true;
+    if (transfer.submit.ep > 15) return false;
+    const n = device.pipes.find(@intCast(transfer.submit.ep), true) orelse return false;
+    const max_pkt = device.pipes.get(n).?.max_packet;
+    const size: u32 = if (max_pkt == 0) 64 else max_pkt;
+    return length > size;
+}
 
 fn answer(writer: *std.Io.Writer, seqnum: u32, reply: urb.Reply, data: []const u8) !void {
     var out: [wire.basic_len]u8 = undefined;
@@ -543,4 +563,75 @@ test "huge oversized OUT URB is rejected immediately and invalid restoreProgress
         error.BadValue,
         live.restoreProgress(.{ .seqnum = 88, .moved = 4, .stage = 0, .done = false }),
     );
+}
+
+test "multi-packet IN waits instead of dropping FIFO bytes when all buffers are busy" {
+    const live = try std.testing.allocator.create(Session);
+    defer std.testing.allocator.destroy(live);
+    live.* = .{};
+    var device = usbfs.Device{};
+    open(&device, 1, 2, false);
+    open(&device, 2, 1, true);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+
+    // Queue a multi-packet IN URB first, then occupy all 20 session buffers with OUT URBs.
+    const bulk_in = submit(1, true, 1, 128);
+    try feedBytes(live, &bulk_in, &out);
+    for (0..buffer_count) |i| {
+        var req: [wire.basic_len + 1]u8 = undefined;
+        req[0..wire.basic_len].* = submit(@intCast(10 + i), false, 2, 1);
+        req[wire.basic_len] = @intCast(i);
+        try feedBytes(live, &req, &out);
+    }
+    try std.testing.expect(!live.hasFreeBuffer());
+
+    const first_packet = @as([64]u8, @splat(0x5A));
+    commitBytes(&device, 2, &first_packet);
+    // First pump skips the multi-packet IN (preserving the FIFO) and completes one OUT URB.
+    try std.testing.expectEqual(@as(usize, 1), try live.pump(&device, &out.writer));
+    try std.testing.expect(live.hasFreeBuffer());
+    try std.testing.expectEqual(@as(u32, 0), live.slots[0].?.transfer.moved);
+
+    // Next pump now has a free buffer and pulls the preserved first packet from the FIFO.
+    out.clearRetainingCapacity();
+    try std.testing.expectEqual(@as(usize, 0), try live.pump(&device, &out.writer));
+    try std.testing.expectEqual(@as(u32, 64), live.slots[0].?.transfer.moved);
+
+    commitBytes(&device, 2, "OK");
+    try std.testing.expectEqual(@as(usize, 1), try live.pump(&device, &out.writer));
+    try std.testing.expectEqual(@as(u32, 1), word(out.written(), 4));
+    try std.testing.expectEqual(@as(u32, 66), word(out.written(), 24));
+    try std.testing.expectEqualSlices(u8, &first_packet, out.written()[wire.basic_len..][0..64]);
+    try std.testing.expectEqualSlices(u8, "OK", out.written()[wire.basic_len + 64 ..][0..2]);
+}
+
+const FailingWriter = struct {
+    writer: std.Io.Writer = .{ .buffer = &.{}, .vtable = &.{ .drain = drain } },
+
+    fn drain(_: *std.Io.Writer, _: []const []const u8, _: usize) std.Io.Writer.Error!usize {
+        return error.WriteFailed;
+    }
+};
+
+test "answer write error still releases the completed slot and its buffer" {
+    const live = try std.testing.allocator.create(Session);
+    defer std.testing.allocator.destroy(live);
+    live.* = .{};
+    var device = usbfs.Device{};
+    open(&device, 1, 2, false);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+
+    var bulk_out: [wire.basic_len + 3]u8 = undefined;
+    bulk_out[0..wire.basic_len].* = submit(42, false, 2, 3);
+    @memcpy(bulk_out[wire.basic_len..], "xyz");
+    try feedBytes(live, &bulk_out, &out);
+    try std.testing.expectEqual(@as(usize, 1), live.pending());
+    try std.testing.expect(live.used_bufs[0]);
+
+    var failing: FailingWriter = .{};
+    try std.testing.expectError(error.WriteFailed, live.pump(&device, &failing.writer));
+    try std.testing.expectEqual(@as(usize, 0), live.pending());
+    try std.testing.expect(!live.used_bufs[0]);
 }
