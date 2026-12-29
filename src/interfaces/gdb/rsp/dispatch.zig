@@ -84,8 +84,10 @@ pub const Dispatch = struct {
         return live.session.history != null;
     }
 
+    /// Target XML is queried once on attach; keep the wire register layout
+    /// anchored to primary core CPU0 across dual-core thread switches.
     fn coreInfo(self: Dispatch) ?machine_mod.Core {
-        return if (self.session) |s| s.coreInfo(self.core) else null;
+        return if (self.session) |s| s.coreInfo(.cpu0) else null;
     }
 
     fn readMemoryMap(self: Dispatch, args: []const u8, out: []u8) Error![]const u8 {

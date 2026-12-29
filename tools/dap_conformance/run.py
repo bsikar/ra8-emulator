@@ -50,12 +50,12 @@ def matrix():
         {"feature": "dual-core public DAP CLI", "support": "UNSUPPORTED", "case": "request-errors", "evidence": "only CPU0 discovered; CPU1 requests explicitly refused"},
         {"feature": "reverse execution", "support": "UNSUPPORTED", "case": "request-errors", "evidence": "capability absent; stepBack/reverseContinue refused"},
         {"feature": "instruction step, call-aware next and stepOut", "support": "SUPPORTED", "case": "known-state,calls,step-out"},
-        {"feature": "source/statement stepping", "support": "UNSUPPORTED", "case": "request-errors", "evidence": "statement/line/omitted granularity refused"},
+        {"feature": "source/statement stepping", "support": "SUPPORTED", "case": "known-state,calls,step-out", "evidence": "DWARF line-table statement stepping enabled; unknown granularity refused"},
         {"feature": "source/instruction breakpoints and independent groups", "support": "SUPPORTED", "case": "source-frames,point-groups,current-break"},
         {"feature": "register and source inspection", "support": "SUPPORTED", "case": "known-state,source-frames"},
         {"feature": "DWARF locals", "support": "PARTIAL", "case": "source-frames", "evidence": "fixture values must be exact or explicitly unavailable"},
-        {"feature": "caller scopes", "support": "UNSUPPORTED", "case": "source-frames", "evidence": "empty scopes instead of fabricated innermost values"},
-        {"feature": "memory/peripheral inspection", "support": "UNSUPPORTED", "case": "request-errors", "evidence": "readMemory not advertised and explicitly refused"},
+        {"feature": "caller scopes", "support": "SUPPORTED", "case": "source-frames", "evidence": "CFI-reconstructed caller frame scopes with caller PC distinct from inner frame"},
+        {"feature": "memory/peripheral inspection", "support": "SUPPORTED", "case": "launch,attach,request-errors", "evidence": "readMemory/writeMemory advertised; malformed memoryReference refused"},
         {"feature": "another external debugger owner", "support": "UNAVAILABLE AT THIS CLI", "case": "point-groups", "evidence": "public DAP owns one in-process Session; source/instruction group ownership covered; independent owner unit gate remains separate"},
     ]
 

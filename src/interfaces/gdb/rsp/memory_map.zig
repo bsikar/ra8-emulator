@@ -19,7 +19,7 @@ const footer = "</memory-map>\n";
 pub fn read(map: *const MemoryMap, args: []const u8, out: []u8) Error![]const u8 {
     const window = parse(args) orelse return copy(out, "E00");
     if (out.len == 0) return error.NoSpace;
-    var xml_buf: [2048]u8 = undefined;
+    var xml_buf: [4096]u8 = undefined;
     const doc = formatMap(map, &xml_buf) orelse return copy(out, "E00");
     return sliceWindow(doc, window, out);
 }
@@ -30,12 +30,18 @@ fn formatMap(map: *const MemoryMap, buf: []u8) ?[]const u8 {
     for (map.regions) |region| {
         writeRegion(&w, region) catch return null;
     }
+    for (map.aliases) |alias| {
+        writeAlias(&w, alias) catch return null;
+    }
+    for (map.mmio) |mmio| {
+        writeMmio(&w, mmio) catch return null;
+    }
     w.writeAll(footer) catch return null;
     return w.buffered();
 }
 
 fn writeRegion(w: *std.Io.Writer, region: Region) !void {
-    if (region.role == .ppb or region.size == 0) return;
+    if (region.size == 0) return;
     if (region.role == .flash) {
         return w.print(
             "<memory type=\"flash\" start=\"0x{x}\" length=\"0x{x}\">" ++
@@ -47,6 +53,26 @@ fn writeRegion(w: *std.Io.Writer, region: Region) !void {
     return w.print("<memory type=\"{s}\" start=\"0x{x}\" length=\"0x{x}\"/>\n", .{
         kind, region.base, region.size,
     });
+}
+
+fn writeAlias(w: *std.Io.Writer, alias: machine_mod.memory.Alias) !void {
+    if (alias.size == 0) return;
+    const kind = if (alias.perms.write) "ram" else "rom";
+    return w.print("<memory type=\"{s}\" start=\"0x{x}\" length=\"0x{x}\"/>\n", .{
+        kind, alias.view, alias.size,
+    });
+}
+
+fn writeMmio(w: *std.Io.Writer, mmio: machine_mod.memory.MmioWindow) !void {
+    if (mmio.size == 0) return;
+    try w.print("<memory type=\"ram\" start=\"0x{x}\" length=\"0x{x}\"/>\n", .{
+        mmio.base, mmio.size,
+    });
+    if (mmio.ns_alias) |ns| {
+        try w.print("<memory type=\"ram\" start=\"0x{x}\" length=\"0x{x}\"/>\n", .{
+            ns, mmio.size,
+        });
+    }
 }
 
 const Window = struct { offset: usize, length: usize };
@@ -79,6 +105,8 @@ test "memory_map formats flash and ram regions and windows qXfer replies" {
     try std.testing.expect(std.mem.indexOf(u8, full, "<memory-map>") != null);
     try std.testing.expect(std.mem.indexOf(u8, full, "type=\"flash\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, full, "type=\"ram\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, full, "start=\"0x40000000\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, full, "start=\"0xe0000000\"") != null);
 
     var small: [33]u8 = undefined;
     const chunk = try read(map, ":0,20", &small);

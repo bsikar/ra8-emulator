@@ -16,11 +16,9 @@ def requests(settings, case):
             ("stackTrace", {"threadId": -1}),
             ("stackTrace", {"threadId": "1"}),
             ("stepBack", {"threadId": 1, "granularity": "instruction"}),
-            ("reverseContinue", {"threadId": 1}), ("readMemory", {"memoryReference": "0x22000000", "count": 4}),
-            ("stepIn", {"threadId": 1}), ("next", {"threadId": 1}),
-            ("stepOut", {"threadId": 1}),
-            ("stepIn", {"threadId": 1, "granularity": "statement"}),
-            ("next", {"threadId": 1, "granularity": "line"}),
+            ("reverseContinue", {"threadId": 1}),
+            ("readMemory", {"memoryReference": "garbage", "count": 4}),
+            ("stepIn", {"threadId": 1, "granularity": "bogus"}),
         ]
         for command, arguments in invalid:
             response = client.request(command, arguments, success=False)

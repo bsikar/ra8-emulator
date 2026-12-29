@@ -89,7 +89,10 @@ pub fn readOne(core: ?Core, view: core_view.View, args: []const u8, out: []u8) E
     const index = std.fmt.parseInt(usize, args, 16) catch return copy(out, request_error);
     var at: usize = 0;
     if (singleReg(core, index)) |which| {
-        const val = view.register(which) catch return copy(out, request_error);
+        const val = if (index < core_regs.len)
+            view.register(which) catch return copy(out, request_error)
+        else
+            view.register(which) catch 0;
         try word(out, &at, val);
         return out[0..at];
     }
@@ -136,7 +139,9 @@ fn writeMve(
         pos.* += 32;
     }
     const vpr = parseWord(args[pos.*..][0..8]) orelse return false;
-    writeOneReg(session, core_id, view, .vpr, vpr) catch return false;
+    writeOneReg(session, core_id, view, .vpr, vpr) catch |err| {
+        if (err != error.UnsupportedRegister) return false;
+    };
     pos.* += 8;
     return true;
 }

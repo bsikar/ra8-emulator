@@ -23,10 +23,13 @@ def running(client, loop):
     first = len(client.lines)
     client.request("-exec-continue")
     until = min(client.deadline, time.monotonic() + 3)
+    no_ack = "Sending packet: $QStartNoAckMode" in "".join(client.lines)
     while time.monotonic() < until:
         trace = "".join(client.lines[first:])
         sent = trace.find("Sending packet: $vCont;c")
-        if sent >= 0 and "Received Ack" in trace[sent:]:
+        if sent >= 0 and ("Received Ack" in trace[sent:] or (no_ack and "*running" in trace)):
+            if no_ack:
+                time.sleep(0.02)
             return
         time.sleep(0.005)
     raise TimeoutError("actual GDB did not receive the running resume ACK")
