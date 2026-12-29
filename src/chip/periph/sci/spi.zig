@@ -57,6 +57,7 @@ pub const mod = struct {
     pub const shift: u5 = 16;
     pub const mask: u32 = 0x7;
     pub const simple_spi: u32 = 0b011;
+    pub const simple_iic: u32 = 0b100;
 };
 
 /// What an unconnected CIPO reads back: all ones.
