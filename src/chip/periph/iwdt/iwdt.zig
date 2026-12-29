@@ -1,36 +1,10 @@
-//! IWDT: the watchdog OFS0 starts, that software cannot stop, and that only
-//! the two-byte sequence keeps alive.
+//! IWDT: the independent watchdog OFS0 configures and starts, driven by ~15 kHz
+//! IWDTCLK with refresh-window checking, NMI/reset selection, and SLCSTP freeze.
 //!
-//! The Independent Watchdog Timer at 0x4020_2200 (HUM Ch 28, FSP
-//! R_IWDT_BASE) is a 14-bit down-counter on its own ~15 kHz oscillator,
-//! outside the CPU clock tree, so it survives a MOCO or HOCO failure that
-//! stops WDT0. Its period, window and reset-versus-NMI choice live in the
-//! OFS0 option-setting register rather than in these registers: on the RA8D2
-//! there is no register-start mode, and IWDTCR / IWDTRCR / IWDTCSTPR are
-//! write-locked once the boot ROM has armed the timer. The runtime surface
-//! is what `ra8_hal/iwdt.zig` uses: refresh, read the counter, read and clear the
-//! status.
-//!
-//! Nothing answered here before this file; the window fell through to the
-//! sparse register file, which keeps whatever it is handed. That made two
-//! real firmware paths pass in the model and fail on the bench.
-//!
-//! One: a single write to IWDTRR looked like a refresh. It is not one; the
-//! sequence rule lives in refresh.zig.
-//!
-//! Two: IWDTSR.CNTVAL never moved, so `iwdt_demo`, which refreshes only when
-//! the counter has fallen inside its window, waits for a value that a cell
-//! will never produce and burns its whole budget. The counter counts here,
-//! and status.zig keeps it read-only against the driver's own status
-//! clear, which writes the counter bits back.
-//!
-//! What is deliberately NOT modelled. The IWDTCR TOPS and CKS encodings are
-//! not written down in either tree (the header gives their bit positions and
-//! says OFS0 is the effective control surface), so no period table is
-//! invented: the counter runs the full 14-bit range and the fields ride in
-//! the register. `counts_per_tick` below is an emulator-time choice in the
-//! same spirit as wdt.zig's, not a silicon number. IWDTCSTPR.SLCSTP halts
-//! the counter in Sleep, and Sleep is not modelled, so it rides too.
+//! Sits at 0x4020_2200 (HUM Ch 28, FSP R_IWDT_BASE). On the RA8D2/RA8P1/RA8E1
+//! OFS0[14:1] controls auto-start, timeout (TOPS), clock divider (CKS), refresh
+//! window (RPSS/RPES), reset-versus-NMI (RSTIRQS), and low-power count-stop
+//! (STPCTL / IWDTCSTPR.SLCSTP).
 const std = @import("std");
 
 const event_queue = @import("../time/event_queue.zig");
@@ -60,16 +34,18 @@ pub const off = struct {
     pub const cstpr: u32 = 0x08;
 };
 
-/// IWDTCR fields (HUM Ch 28.2.3 p 1276). Held, never acted on: the
-/// encodings behind them are not in this tree and OFS0 owns the period.
+/// IWDTCR fields (HUM Ch 28.2.3 p 1276).
 pub const control = struct {
     pub const tops: u16 = 0x0003;
     pub const cks: u16 = 0x00F0;
+    pub const cks_shift: u4 = 4;
     pub const rpes: u16 = 0x0300;
+    pub const rpes_shift: u4 = 8;
     pub const rpss: u16 = 0x3000;
+    pub const rpss_shift: u4 = 12;
 };
 
-/// IWDTRCR (HUM Ch 28.2.4 p 1277): what an underflow does.
+/// IWDTRCR (HUM Ch 28.2.4 p 1277): what an underflow or refresh error does.
 pub const reset_control = struct {
     /// RSTIRQS, bit 7: 1 = reset the part, 0 = NMI.
     pub const rstirqs: u8 = 0x80;
@@ -77,21 +53,16 @@ pub const reset_control = struct {
 
 /// IWDTCSTPR (HUM Ch 28.2.5 p 1278).
 pub const count_stop = struct {
-    /// SLCSTP, bit 7: halt the counter in Sleep. Sleep is not modelled.
+    /// SLCSTP, bit 7: halt the counter in Sleep / Software Standby.
     pub const slcstp: u8 = 0x80;
 };
 
-/// The counter's full reload: its own width, since no period table exists
-/// here to pick a shorter one.
+/// The 14-bit counter mask, kept exported for report formatting.
 pub const full_scale: u16 = iwdt_status.field.cntval;
 
-/// How far the counter falls at one run-loop boundary. Chosen so the full
-/// range is crossed in sixteen boundaries, well inside a normal run budget:
-/// firmware waits on this counter by polling it, and a rate the run cannot
-/// cross is a wait that never ends, which is the bug this file exists to
-/// stop modelling. An emulator-time number in the same spirit as wdt.zig's,
-/// not a silicon one: the real period comes from OFS0 and IWDTCLK.
-const counts_per_tick: u16 = 1024;
+/// Default IWDTCR matching erased OFS0: TOPS=3 (2048), CKS=0xF (/128),
+/// RPES=3 (0%), RPSS=3 (100%, window always open).
+const default_iwdtcr: u16 = 0x33F3;
 
 pub const Iwdt = struct {
     pub const EventHook = struct {
@@ -99,39 +70,38 @@ pub const Iwdt = struct {
         underflowFn: *const fn (*anyopaque) void,
     };
 
-    iwdtcr: u16 = 0,
+    iwdtcr: u16 = default_iwdtcr,
     iwdtrcr: u8 = 0,
     iwdtcstpr: u8 = 0,
     sequence: iwdt_refresh.Sequence = .{},
-    counter: u16 = full_scale,
-    /// Whether the counter is running. Once the board has read OFS0
-    /// (applyOptionWord), OFS0 alone decides: auto-start arms it at reset,
-    /// and IWDTSTRT set leaves it stopped for good. A unit that was never
-    /// handed an option word, as in a bare test, still starts on its first
-    /// refresh.
+    counter: u16 = 2047,
+    /// Whether the counter is running. Once applyOptionWord has read OFS0,
+    /// OFS0 alone decides; bare tests without an option word arm on first refresh.
     armed: bool = false,
+    /// True while held frozen by SLCSTP in a low-power state.
+    frozen: bool = false,
     /// The option word the board read at OFS0, once it has read one.
     option_word: ?u32 = null,
     /// Refresh sequences that arrived while OFS0 held the counter stopped.
-    /// On silicon they do nothing, so they start nothing here either.
     stopped_refreshes: u32 = 0,
     flags: u16 = 0,
     /// Completed two-byte sequences that reloaded the counter.
     refreshes: u32 = 0,
+    /// Refreshes rejected outside the permitted RPSS/RPES window (REFEF).
+    early: u32 = 0,
     /// Writes to IWDTRR that were not part of a sequence and did nothing.
     dropped: u32 = 0,
     /// Times the counter reached zero.
     underflows: u32 = 0,
-    /// Virtual ns toward the next tick, left over from the last boundary.
+    /// Virtual ns toward the next IWDT count, left over from the last boundary.
     carry_ns: u64 = 0,
-    /// Underflows that asked for an NMI rather than a reset, which this
-    /// model has nowhere to deliver.
+    /// Underflows or refresh errors that asked for an NMI (RSTIRQS = 0).
     nmis: u32 = 0,
-    /// Set when an underflow asked for a reset in RSTIRQS mode. The board
-    /// takes it and hands it to the reset unit.
+    /// Latched NMI request waiting for the board to deliver to ICU.NMISR.
+    nmi_pending: bool = false,
+    /// Set when an underflow or refresh error asked for a reset in RSTIRQS mode.
     reset_requested: bool = false,
-    /// Stores to IWDTSR that wrote a one at a standing flag, clearing
-    /// nothing.
+    /// Stores to IWDTSR that wrote a one at a standing flag, clearing nothing.
     bad_acks: u32 = 0,
     /// Stores to IWDTSR that carried counter bits, which never land.
     frozen_writes: u32 = 0,
@@ -142,17 +112,22 @@ pub const Iwdt = struct {
     }
 
     pub fn quiet(self: *const Iwdt) bool {
-        return !self.armed and self.refreshes == 0 and self.dropped == 0 and
+        return !self.armed and self.refreshes == 0 and self.early == 0 and self.dropped == 0 and
             self.flags == 0 and self.bad_acks == 0 and self.frozen_writes == 0 and
             self.stopped_refreshes == 0;
     }
 
-    /// Take the OFS0 word the image carries, the way the boot ROM does at
-    /// reset: auto-start arms a full counter, and IWDTSTRT set stops it.
+    /// Take the OFS0 word the image carries, the way the boot ROM does at reset:
+    /// decode all OFS0[14:1] fields into IWDTCR, IWDTRCR, IWDTCSTPR, and counter.
     pub fn applyOptionWord(self: *Iwdt, word: u32) void {
+        const cfg = iwdt_ofs0.decode(word);
         self.option_word = word;
-        self.armed = iwdt_ofs0.autoStarts(word);
-        self.counter = full_scale;
+        self.iwdtcr = cfg.iwdtcr();
+        self.iwdtrcr = cfg.iwdtrcr();
+        self.iwdtcstpr = cfg.iwdtcstpr();
+        self.armed = cfg.auto_start;
+        self.counter = cfg.reload();
+        self.carry_ns = 0;
     }
 
     /// OFS0 was read and selected the stopped counter.
@@ -161,49 +136,102 @@ pub const Iwdt = struct {
         return !iwdt_ofs0.autoStarts(word);
     }
 
-    /// The ticks `elapsed_ns` of virtual time stands for, so the counter
-    /// follows the time base rather than the number of boundaries.
-    pub fn tickFor(self: *Iwdt, elapsed_ns: u64) void {
-        var n = wdt_clock.ticksIn(&self.carry_ns, elapsed_ns);
-        while (n > 0) : (n -= 1) {
-            self.tick();
-        }
+    /// Reload count for the active TOPS encoding (`timeoutCycles - 1`).
+    pub fn reload(self: *const Iwdt) u16 {
+        return iwdt_ofs0.timeoutCycles(@truncate(self.iwdtcr & control.tops)) - 1;
     }
 
-    /// One run-loop chunk of counting. The counter cannot be stopped by
-    /// software, so it reloads and keeps going past an underflow. In RSTIRQS
-    /// mode the board then performs the reset this asks for as a warm
-    /// reboot, the same seam a software reset takes.
+    /// Virtual ns per single counter decrement from ~15 kHz IWDTCLK / CKS.
+    pub fn nsPerCount(self: *const Iwdt) u64 {
+        const cks: u4 = @truncate((self.iwdtcr & control.cks) >> control.cks_shift);
+        return iwdt_ofs0.nsPerCount(cks);
+    }
+
+    /// Inclusive counter bounds where a refresh is permitted.
+    pub fn windowBounds(self: *const Iwdt) iwdt_ofs0.WindowBounds {
+        const tops: u2 = @truncate(self.iwdtcr & control.tops);
+        const rpes: u2 = @truncate((self.iwdtcr & control.rpes) >> control.rpes_shift);
+        const rpss: u2 = @truncate((self.iwdtcr & control.rpss) >> control.rpss_shift);
+        return iwdt_ofs0.windowBounds(tops, rpss, rpes);
+    }
+
+    /// True while `counter` sits inside the permitted RPSS/RPES refresh window.
+    pub fn windowOpen(self: *const Iwdt) bool {
+        const bounds = self.windowBounds();
+        return self.counter <= bounds.opens and self.counter >= bounds.closes;
+    }
+
+    /// True when IWDTCSTPR.SLCSTP (or OFS0.IWDTSTPCTL) stops counting in low power.
+    pub fn stopsInLowPower(self: *const Iwdt) bool {
+        return self.iwdtcstpr & count_stop.slcstp != 0;
+    }
+
+    /// Freeze or thaw the counter based on CPU low-power state and SLCSTP.
+    pub fn setLowPower(self: *Iwdt, low_power: bool) void {
+        self.frozen = low_power and self.stopsInLowPower();
+    }
+
+    /// Consume a pending NMI request raised under RSTIRQS = 0.
+    pub fn takeNmi(self: *Iwdt) bool {
+        if (!self.nmi_pending) return false;
+        self.nmi_pending = false;
+        return true;
+    }
+
+    /// Advance the counter by `elapsed_ns` of virtual time at ~15 kHz IWDTCLK / CKS.
+    pub fn tickFor(self: *Iwdt, elapsed_ns: u64) void {
+        if (!self.armed or self.frozen or elapsed_ns == 0) return;
+        const period = self.nsPerCount();
+        const total: u128 = @as(u128, self.carry_ns) + elapsed_ns;
+        self.carry_ns = @intCast(total % period);
+        const counts: u64 = @intCast(@min(total / period, std.math.maxInt(u64)));
+        self.advanceCounts(counts);
+    }
+
+    /// Step the counter by a single IWDT clock count.
     pub fn tick(self: *Iwdt) void {
-        if (!self.armed) return;
-        if (self.counter > counts_per_tick) {
-            self.counter -= counts_per_tick;
+        if (!self.armed or self.frozen) return;
+        self.advanceCounts(1);
+    }
+
+    fn advanceCounts(self: *Iwdt, counts: u64) void {
+        if (counts == 0) return;
+        if (counts <= self.counter) {
+            self.counter -= @intCast(counts);
             return;
         }
-        self.counter = full_scale;
-        self.underflows +%= 1;
+        const top = self.reload();
+        const period: u64 = @as(u64, top) + 1;
+        const past_zero = counts - (@as(u64, self.counter) + 1);
+        const extra = past_zero / period;
+        const rem: u16 = @intCast(past_zero % period);
+        self.counter = top - rem;
+        self.underflows +%= @intCast(@min(1 + extra, std.math.maxInt(u32)));
         if (self.event_hook) |hook| hook.underflowFn(hook.context);
         self.flags |= iwdt_status.field.undff;
+        self.signalExpiry();
+    }
+
+    fn signalExpiry(self: *Iwdt) void {
         if (self.iwdtrcr & reset_control.rstirqs != 0) {
             self.reset_requested = true;
         } else {
             self.nmis +%= 1;
+            self.nmi_pending = true;
         }
     }
 
-    /// The virtual ns the next underflow lands at, from `now_ns`: the tick
-    /// that finds the counter at or under `counts_per_tick`, so
-    /// ceil(counter / counts_per_tick) ticks and never fewer than one. Null
-    /// while the counter is not running.
+    /// Virtual ns the next underflow lands at, from `now_ns`. Null while stopped
+    /// or frozen by SLCSTP.
     pub fn underflowDueAt(self: *const Iwdt, now_ns: u64) ?u64 {
-        if (!self.armed) return null;
-        const ticks = @max(@as(u128, 1), (@as(u128, self.counter) + counts_per_tick - 1) / counts_per_tick);
-        const at = (@as(u128, now_ns) + ticks * wdt_clock.ns_per_tick) -| self.carry_ns;
+        if (!self.armed or self.frozen) return null;
+        const counts: u128 = @as(u128, self.counter) + 1;
+        const period: u128 = self.nsPerCount();
+        const at = (@as(u128, now_ns) + counts * period) -| self.carry_ns;
         return @intCast(@min(at, std.math.maxInt(u64)));
     }
 
-    /// Put the next underflow on `queue` under `wdt_clock.queue_id.iwdt`,
-    /// the same every-boundary re-arm the WDT makes.
+    /// Put the next underflow on `queue` under `wdt_clock.queue_id.iwdt`.
     pub fn arm(self: *const Iwdt, queue: *event_queue.EventQueue, now_ns: u64) event_queue.Error!void {
         _ = queue.cancel(wdt_clock.queue_id.iwdt);
         const at = self.underflowDueAt(now_ns) orelse return;
@@ -217,8 +245,15 @@ pub const Iwdt = struct {
                     self.stopped_refreshes +%= 1;
                     return;
                 }
+                if (self.armed and !self.windowOpen()) {
+                    self.early +%= 1;
+                    self.flags |= iwdt_status.field.refef;
+                    self.signalExpiry();
+                    return;
+                }
                 self.armed = true;
-                self.counter = full_scale;
+                self.counter = self.reload();
+                self.carry_ns = 0;
                 self.refreshes +%= 1;
             },
             .primed => {},
@@ -300,8 +335,9 @@ fn refreshed(unit: *test_iwdt.Iwdt) void {
 test "an untouched block is quiet and its counter is not running" {
     var unit = test_iwdt.Iwdt.init();
     try std.testing.expect(unit.quiet());
+    const start = unit.counter;
     unit.tick();
-    try std.testing.expectEqual(test_iwdt.full_scale, unit.counter);
+    try std.testing.expectEqual(start, unit.counter);
 }
 
 test "the two-byte sequence arms the counter" {
@@ -319,70 +355,69 @@ test "a single write to IWDTRR refreshes nothing" {
     try std.testing.expectEqual(@as(u32, 1), unit.dropped);
 }
 
-test "an armed counter falls at every boundary" {
+test "an armed counter falls one count per tick" {
     var unit = test_iwdt.Iwdt.init();
     refreshed(&unit);
+    const start = unit.reload();
     unit.tick();
-    try std.testing.expectEqual(test_iwdt.full_scale - test_iwdt.counts_per_tick, unit.counter);
+    try std.testing.expectEqual(start - 1, unit.counter);
     try std.testing.expectEqual(
-        @as(u32, test_iwdt.full_scale - test_iwdt.counts_per_tick),
+        @as(u32, start - 1),
         unit.read(test_iwdt.win_base + test_iwdt.off.sr, 2),
     );
 }
 
-test "a refresh puts the counter back to full scale" {
+test "a refresh puts the counter back to reload" {
     var unit = test_iwdt.Iwdt.init();
     refreshed(&unit);
     unit.tick();
     unit.tick();
     refreshed(&unit);
-    try std.testing.expectEqual(test_iwdt.full_scale, unit.counter);
+    try std.testing.expectEqual(unit.reload(), unit.counter);
 }
 
 test "an unfed counter underflows and latches UNDFF" {
     var unit = test_iwdt.Iwdt.init();
+    unit.iwdtcr = 0x3300; // TOPS=0 (128 cycles), CKS=/1, open window.
     refreshed(&unit);
-    for (0..64) |_| {
-        unit.tick();
-    }
-    try std.testing.expect(unit.underflows > 0);
+    unit.tickFor(128 * unit.nsPerCount());
+    try std.testing.expectEqual(@as(u32, 1), unit.underflows);
     try std.testing.expect(unit.read(test_iwdt.win_base + test_iwdt.off.sr, 2) & test_iwdt.status.field.undff != 0);
 }
 
-test "an underflow asks for a reset only when RSTIRQS is set" {
+test "an underflow asks for reset when RSTIRQS is set and NMI when clear" {
     var unit = test_iwdt.Iwdt.init();
+    unit.iwdtcr = 0x3300;
     refreshed(&unit);
-    for (0..64) |_| {
-        unit.tick();
-    }
+    unit.tickFor(128 * unit.nsPerCount());
     try std.testing.expect(!unit.reset_requested);
-    try std.testing.expect(unit.nmis > 0);
+    try std.testing.expectEqual(@as(u32, 1), unit.nmis);
+    try std.testing.expect(unit.takeNmi());
+    try std.testing.expect(!unit.takeNmi());
 
     var armed = test_iwdt.Iwdt.init();
+    armed.iwdtcr = 0x3300;
     armed.write(test_iwdt.win_base + test_iwdt.off.rcr, 1, test_iwdt.reset_control.rstirqs);
     refreshed(&armed);
-    for (0..64) |_| {
-        armed.tick();
-    }
+    armed.tickFor(128 * armed.nsPerCount());
     try std.testing.expect(armed.reset_requested);
+    try std.testing.expect(!armed.takeNmi());
 }
 
 test "the counter keeps running past an underflow, since software cannot stop it" {
     var unit = test_iwdt.Iwdt.init();
+    unit.iwdtcr = 0x3300;
     refreshed(&unit);
-    for (0..64) |_| {
-        unit.tick();
-    }
+    unit.tickFor(129 * unit.nsPerCount());
     try std.testing.expect(unit.armed);
-    try std.testing.expect(unit.counter > 0);
+    try std.testing.expectEqual(@as(u16, 126), unit.counter);
 }
 
 test "the driver's own status clear takes the flag off and never moves the counter" {
     var unit = test_iwdt.Iwdt.init();
+    unit.iwdtcr = 0x3300;
     refreshed(&unit);
-    for (0..64) |_| {
-        unit.tick();
-    }
+    unit.tickFor(128 * unit.nsPerCount());
     const before = unit.counter;
     const read_back = unit.read(test_iwdt.win_base + test_iwdt.off.sr, 2);
     unit.write(test_iwdt.win_base + test_iwdt.off.sr, 2, read_back & ~@as(u32, test_iwdt.status.field.flags));
@@ -393,10 +428,9 @@ test "the driver's own status clear takes the flag off and never moves the count
 
 test "a write-one ack clears nothing and is counted" {
     var unit = test_iwdt.Iwdt.init();
+    unit.iwdtcr = 0x3300;
     refreshed(&unit);
-    for (0..64) |_| {
-        unit.tick();
-    }
+    unit.tickFor(128 * unit.nsPerCount());
     unit.write(test_iwdt.win_base + test_iwdt.off.sr, 2, test_iwdt.status.field.flags);
     try std.testing.expect(unit.flags & test_iwdt.status.field.undff != 0);
     try std.testing.expectEqual(@as(u32, 1), unit.bad_acks);
@@ -437,11 +471,9 @@ test "an erased OFS0 keeps the counter stopped through every refresh" {
     try std.testing.expectEqual(@as(u32, 0), unit.refreshes);
     try std.testing.expectEqual(@as(u32, 2), unit.stopped_refreshes);
     try std.testing.expect(unit.stoppedByOptions());
-    for (0..64) |_| {
-        unit.tick();
-    }
+    unit.tickFor(10_000_000_000);
     try std.testing.expectEqual(@as(u32, 0), unit.underflows);
-    try std.testing.expectEqual(test_iwdt.full_scale, unit.counter);
+    try std.testing.expectEqual(@as(u16, 2047), unit.counter);
 }
 
 test "an erased OFS0 that nothing refreshes stays quiet" {
@@ -450,48 +482,72 @@ test "an erased OFS0 that nothing refreshes stays quiet" {
     try std.testing.expect(unit.quiet());
 }
 
-test "an auto-start OFS0 runs the counter from reset without a refresh" {
+test "an auto-start OFS0 applies TOPS, CKS, window, RSTIRQS, and STPCTL" {
     var unit = test_iwdt.Iwdt.init();
-    unit.applyOptionWord(test_iwdt.ofs0.erased & ~test_iwdt.ofs0.field.strt);
+    // Auto-start, TOPS=1 (512 cycles -> reload 511), CKS=0 (/1), RPSS=2 (75% -> 384),
+    // RPES=2 (25% -> 128), RSTIRQS=0 (NMI), STPCTL=1 (stop in low power).
+    const word: u32 = (1 << test_iwdt.ofs0.field.tops_shift) |
+        (0 << test_iwdt.ofs0.field.cks_shift) |
+        (2 << test_iwdt.ofs0.field.rpes_shift) |
+        (2 << test_iwdt.ofs0.field.rpss_shift) |
+        test_iwdt.ofs0.field.stpctl;
+    unit.applyOptionWord(word);
     try std.testing.expect(unit.armed);
     try std.testing.expect(!unit.stoppedByOptions());
-    unit.tick();
-    try std.testing.expect(unit.counter < test_iwdt.full_scale);
+    try std.testing.expectEqual(@as(u16, 511), unit.counter);
+    try std.testing.expect(unit.stopsInLowPower());
+
+    // Early refresh before window opens (counter=511 > 384) latches REFEF and NMI, no reload.
+    refreshed(&unit);
+    try std.testing.expectEqual(@as(u32, 1), unit.early);
+    try std.testing.expect(unit.flags & test_iwdt.status.field.refef != 0);
+    try std.testing.expect(unit.takeNmi());
+    try std.testing.expectEqual(@as(u16, 511), unit.counter);
+
+    // Count down into the window (511 - 200 = 311, inside [128, 384]) -> refresh reloads!
+    unit.tickFor(200 * unit.nsPerCount());
+    try std.testing.expectEqual(@as(u16, 311), unit.counter);
+    try std.testing.expect(unit.windowOpen());
     refreshed(&unit);
     try std.testing.expectEqual(@as(u32, 1), unit.refreshes);
-    try std.testing.expectEqual(test_iwdt.full_scale, unit.counter);
+    try std.testing.expectEqual(@as(u16, 511), unit.counter);
+
+    // Freezing via SLCSTP stops counting and cancels due time until thawed.
+    unit.setLowPower(true);
+    try std.testing.expectEqual(@as(?u64, null), unit.underflowDueAt(0));
+    unit.tickFor(1000 * unit.nsPerCount());
+    try std.testing.expectEqual(@as(u16, 511), unit.counter);
+    unit.setLowPower(false);
+    unit.tickFor(10 * unit.nsPerCount());
+    try std.testing.expectEqual(@as(u16, 501), unit.counter);
 }
 
-test "an IWDT underflow lands on the tick its due time names" {
+test "an IWDT underflow lands at the exact ~15 kHz virtual ns its due time names" {
     var unit = test_iwdt.Iwdt.init();
+    unit.iwdtcr = 0x3300; // TOPS=0 (128), CKS=/1 (66_666 ns/count).
     try std.testing.expectEqual(@as(?u64, null), unit.underflowDueAt(0));
     refreshed(&unit);
-    // 0x3FFF counts at 1024 a tick: the 16th tick finds it at or under 1024.
     const due = unit.underflowDueAt(0).?;
-    try std.testing.expectEqual(@as(u64, 16 * 50_000), due);
-    var ticks: u64 = 1;
-    while (ticks * 50_000 < due) : (ticks += 1) {
-        unit.tick();
-        try std.testing.expectEqual(@as(u32, 0), unit.underflows);
-    }
-    unit.tick();
+    try std.testing.expectEqual(@as(u64, 128 * 66_666), due);
+    unit.tickFor(due - 1);
+    try std.testing.expectEqual(@as(u32, 0), unit.underflows);
+    unit.tickFor(1);
     try std.testing.expectEqual(@as(u32, 1), unit.underflows);
-    // A counter already at zero underflows on the next tick.
     unit.counter = 0;
-    try std.testing.expectEqual(@as(?u64, 9 + 50_000), unit.underflowDueAt(9));
+    try std.testing.expectEqual(@as(?u64, 9 + 66_666), unit.underflowDueAt(9));
 }
 
-test "the IWDT counts the virtual ns that passed, not the boundaries" {
+test "the IWDT counts the virtual ns that passed across short boundaries" {
     var unit = test_iwdt.Iwdt.init();
+    unit.iwdtcr = 0x3300; // 66_666 ns/count
     unit.armed = true;
-    unit.counter = test_iwdt.counts_per_tick * 2 + 1;
-    for (0..24) |_| {
-        unit.tickFor(2_000);
-    }
-    try std.testing.expectEqual(test_iwdt.counts_per_tick * 2 + 1, unit.counter);
-    unit.tickFor(2_000);
-    try std.testing.expectEqual(test_iwdt.counts_per_tick + 1, unit.counter);
-    unit.tickFor(100_000);
+    unit.counter = 2;
+    unit.tickFor(30_000);
+    unit.tickFor(36_665);
+    try std.testing.expectEqual(@as(u16, 2), unit.counter);
+    unit.tickFor(1);
+    try std.testing.expectEqual(@as(u16, 1), unit.counter);
+    unit.tickFor(2 * 66_666);
     try std.testing.expectEqual(@as(u32, 1), unit.underflows);
 }
 
@@ -508,7 +564,7 @@ test "an armed IWDT puts its underflow on the queue, and only once" {
     try std.testing.expectEqual(chip_root.periph.wdt.clock.queue_id.iwdt, queue.items[0].id);
 }
 
-test "the IWDT's due time takes off the ns already carried toward its next tick" {
+test "the IWDT's due time takes off the ns already carried toward its next count" {
     var unit = test_iwdt.Iwdt.init();
     refreshed(&unit);
     const plain = unit.underflowDueAt(0).?;
@@ -528,6 +584,6 @@ test "IWDT underflowDueAt saturates at maxInt(u64) and zero without overflow or 
     var unit = test_iwdt.Iwdt.init();
     refreshed(&unit);
     try std.testing.expectEqual(@as(?u64, std.math.maxInt(u64)), unit.underflowDueAt(std.math.maxInt(u64)));
-    unit.carry_ns = wdt_clock.ns_per_tick * 100;
+    unit.carry_ns = unit.nsPerCount() * 10_000;
     try std.testing.expectEqual(@as(?u64, 0), unit.underflowDueAt(0));
 }
