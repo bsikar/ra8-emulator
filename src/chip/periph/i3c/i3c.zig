@@ -352,6 +352,7 @@ pub const I3c = struct {
             flags.reg.ntdtbp0 => if (access.carriesData()) self.writeData(regs.Access.dataByte(value)),
             // BST is write-0-to-clear, and only in the lanes this store named.
             flags.reg.bst => self.bst &= access.clearing(value),
+            flags.reg.ntie, flags.reg.bie => self.latchEvents(self.ntst, self.bst),
             else => {},
         }
     }

@@ -569,7 +569,7 @@ test "word units move four bytes at a time" {
     try std.testing.expectEqual(@as(u64, 4), unit.channels[test_channel].bytes);
 }
 
-test "a repeat-mode channel is declined instead of approximated" {
+test "a repeat-mode channel transfers and wraps its repeat area" {
     const core = try store_memory.open();
     defer store_memory.close(core);
     try scene(core);
@@ -577,13 +577,16 @@ test "a repeat-mode channel is declined instead of approximated" {
     var unit = dmac.Dmac.init(&bank);
     unit.memory = core;
     programCopy(&unit, 4);
-    unit.write(test_at(dmac.off.dmtmd), 2, 1 << xfer.field.md_shift);
-    unit.write(test_at(dmac.off.dmreq), 1, dmac.field.swreq);
-    try std.testing.expectEqual(@as(u8, 0), try byteAt(core, dest_at));
-    try std.testing.expectEqual(
-        xfer.Unsupported.repeat_mode,
-        unit.last_refusal.?.unsupported,
-    );
+    unit.write(test_at(dmac.off.dmcnt), 1, 0);
+    unit.write(test_at(dmac.off.dmcra), 4, (2 << 16) | 2);
+    unit.write(test_at(dmac.off.dmcrb), 2, 2);
+    unit.write(test_at(dmac.off.dmtmd), 2, (1 << xfer.field.md_shift) | (1 << xfer.field.dts_shift));
+    unit.write(test_at(dmac.off.dmcnt), 1, dmac.field.dte);
+    unit.write(test_at(dmac.off.dmreq), 1, dmac.field.swreq | dmac.field.clrs);
+    try std.testing.expectEqual(@as(u8, 0xA0), try byteAt(core, dest_at));
+    try std.testing.expectEqual(@as(u8, 0xA1), try byteAt(core, dest_at + 1));
+    try std.testing.expectEqual(@as(u8, 0xA0), try byteAt(core, dest_at + 2));
+    try std.testing.expectEqual(@as(u8, 0xA1), try byteAt(core, dest_at + 3));
 }
 
 test "the transfer-end event is queued only when DMINT.DTIE is set" {

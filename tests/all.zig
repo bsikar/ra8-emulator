@@ -39,6 +39,8 @@ test {
     _ = @import("chip/core/cpu/ops.zig");
     _ = @import("chip/core/cpu/exception/all.zig");
     _ = @import("board/board.zig");
+    _ = @import("board/irq_nmi.zig");
+    _ = @import("board/dmac_delsr.zig");
     _ = @import("session/board/leds.zig");
     _ = @import("board/adc_elc_poeg.zig");
     _ = @import("session/board_boundary_sleep.zig");

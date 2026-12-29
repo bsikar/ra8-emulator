@@ -540,10 +540,12 @@ test "RXI is due only while a byte is actually queued" {
     try std.testing.expectEqual(@as(usize, 0), unit.dueEvents().len);
 }
 
-test "only the console channel raises events" {
+test "non-console channels raise per-channel HUM events" {
     var unit = sci.Sci.init();
     unit.write(sci.regAddress(0, sci.off_ccr0), 4, sci.ccr0.te | sci.ccr0.tie);
-    try std.testing.expectEqual(@as(usize, 0), unit.dueEvents().len);
+    const due = unit.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(sci.event.hum_base + 1, due.constSlice()[0]);
 }
 
 /// A device that answers a fixed burst without the modem's own rules.

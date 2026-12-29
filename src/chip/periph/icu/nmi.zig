@@ -71,7 +71,7 @@ pub const Nmi = struct {
     cpu1_status: u32 = 0,
 
     pub fn quiet(self: *const Nmi) bool {
-        return self.writes == 0 and self.status == 0 and self.cpu1_status == 0;
+        return self.writes == 0;
     }
 
     /// Latch enabled NMI source bits on CPU0; returns true when at least one enabled bit fired.

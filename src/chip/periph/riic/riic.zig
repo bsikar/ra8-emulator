@@ -8,8 +8,8 @@
 const std = @import("std");
 
 const access = @import("../bytelanes.zig");
-const Bounded = @import("../../core/bounded.zig").Bounded;
 pub const ack = @import("ack.zig");
+const Bounded = @import("../../core/bounded.zig").Bounded;
 pub const bus = @import("bus.zig");
 pub const flags = @import("flags.zig");
 const periph = @import("../registry.zig");
