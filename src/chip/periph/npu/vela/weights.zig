@@ -17,10 +17,17 @@ const wdiv_uncompressed = 7;
 const max_symbols = 12;
 /// The widest weight index the hardware takes: 9 bits.
 const index_limit = 512;
+/// Default ceiling on decoded weights (16M i16 = 32 MiB) for untrusted streams.
+pub const default_max_weights: usize = 16 * 1024 * 1024;
 
-/// Decode a whole weight stream. The caller owns the returned slice.
+/// Decode a whole weight stream up to `default_max_weights`. Caller owns the returned slice.
 pub fn decode(gpa: std.mem.Allocator, stream: []const u8) Error![]i16 {
-    var d = Decoder{ .gpa = gpa, .bits = .{ .buf = stream }, .out = .empty };
+    return decodeBounded(gpa, stream, default_max_weights);
+}
+
+/// Decode a whole weight stream, failing with `error.TooLarge` if output exceeds `max_weights`.
+pub fn decodeBounded(gpa: std.mem.Allocator, stream: []const u8, max_weights: usize) Error![]i16 {
+    var d = Decoder{ .gpa = gpa, .bits = .{ .buf = stream }, .out = .empty, .max_weights = max_weights };
     errdefer d.out.deinit(gpa);
     defer d.w_scratch.deinit(gpa);
     defer d.z_scratch.deinit(gpa);
@@ -35,10 +42,12 @@ const Bits = struct {
 
     fn get(self: *Bits, len: u5) Error!u32 {
         if (len == 0) return 0;
-        const end = self.pos + len;
-        if (end > self.buf.len * 8) return error.Underrun;
         const byte = self.pos >> 3;
         const shift: u6 = @intCast(self.pos & 7);
+        if (byte >= self.buf.len) return error.Underrun;
+        const rem_bytes = self.buf.len - byte;
+        if (rem_bytes < 5 and @as(usize, shift) + len > rem_bytes * 8) return error.Underrun;
+        const end = std.math.add(usize, self.pos, len) catch return error.Underrun;
         const mask: u64 = (@as(u64, 1) << len) - 1;
         self.pos = end;
         if (byte + 8 <= self.buf.len) {
@@ -57,7 +66,7 @@ const Bits = struct {
     }
 
     fn atEnd(self: *const Bits) bool {
-        return self.pos / 8 == self.buf.len;
+        return (self.pos >> 3) >= self.buf.len;
     }
 };
 
@@ -123,7 +132,7 @@ const Side = struct {
         var i: u5 = 0;
         while (i < len) : (i += 1) {
             if ((unary >> i) & 1 == 1) {
-                cnt += 1;
+                cnt = std.math.add(u32, cnt, 1) catch return error.TooLarge;
             } else {
                 self.push(cnt);
                 cnt = 0;
@@ -146,7 +155,7 @@ const Side = struct {
                 if (unary1 & 1 == 1) code += 1;
                 unary1 >>= 1;
             }
-            cnt += code;
+            cnt = std.math.add(u32, cnt, code) catch return error.TooLarge;
             if (code < 2 or trunc) {
                 self.push(cnt);
                 cnt = 0;
@@ -182,6 +191,7 @@ const Decoder = struct {
     gpa: std.mem.Allocator,
     bits: Bits,
     out: std.ArrayList(i16),
+    max_weights: usize = default_max_weights,
     w_scratch: std.ArrayList(u32) = .empty,
     z_scratch: std.ArrayList(u32) = .empty,
     palette: Palette = .{},
@@ -238,6 +248,9 @@ const Decoder = struct {
     }
 
     fn decodeSlice(self: *Decoder, h: Header) Error!void {
+        if (h.nvalues > self.max_weights or self.out.items.len > self.max_weights - h.nvalues) {
+            return error.TooLarge;
+        }
         const gpa = self.gpa;
         const z_len = h.nvalues + @intFromBool(h.new_palette);
         try self.w_scratch.resize(gpa, h.nvalues);
@@ -288,10 +301,13 @@ const Decoder = struct {
     fn interleave(self: *Decoder, h: Header, w_values: []const u32, z_values: []const u32) Error!void {
         const zero_run = h.zeroRun();
         const lead = @intFromBool(h.new_palette);
+        const room = self.max_weights - self.out.items.len;
         var needed: usize = w_values.len;
+        if (needed > room) return error.TooLarge;
         if (zero_run) {
             for (z_values) |z| {
-                needed = std.math.add(usize, needed, z) catch return error.OutOfMemory;
+                if (@as(usize, z) > room - needed) return error.TooLarge;
+                needed += z;
             }
         }
         try self.out.ensureUnusedCapacity(self.gpa, needed);
@@ -405,4 +421,79 @@ test "64-bit word bit-reader handles multi-slice reuse and sub-8-byte tail reads
             try std.testing.expectEqual(start_bit + len, bits.pos);
         }
     }
+}
+
+fn writeBits(buf: []u8, pos: *usize, value: u32, len: u5) void {
+    var i: u5 = 0;
+    while (i < len) : (i += 1) {
+        if (((value >> i) & 1) != 0) {
+            buf[pos.* >> 3] |= @as(u8, 1) << @intCast(pos.* & 7);
+        }
+        pos.* += 1;
+    }
+}
+
+fn buildZeroRunStream(buf: []u8, ones_chunks: usize) []const u8 {
+    @memset(buf, 0);
+    var pos: usize = 0;
+    writeBits(buf, &pos, 3, 3); // zdiv = 3 (8-bit unary chunks, 3-bit remainders)
+    writeBits(buf, &pos, 0, 15); // nvalues = 1 (z_len = 2)
+    writeBits(buf, &pos, 7, 3); // wdiv = uncompressed
+    writeBits(buf, &pos, 0, 1); // trunc = 0
+    writeBits(buf, &pos, 1, 1); // new_palette = 1
+    writeBits(buf, &pos, 0, 5); // direct_offset = 0
+    writeBits(buf, &pos, 0, 5); // palette size = 0
+    writeBits(buf, &pos, 0, 3); // palette bits = 2 (h.wdiv = 2)
+    // Chunk 1: z unary = 8 ones, w produces 12 zero quotients (no bits).
+    writeBits(buf, &pos, 0xFF, 8);
+    // Chunk 2: z unary = 8 ones, then 2-bit w remainder for w_values[0].
+    writeBits(buf, &pos, 0xFF, 8);
+    writeBits(buf, &pos, 0, 2);
+    for (0..ones_chunks) |_| {
+        writeBits(buf, &pos, 0xFF, 8);
+    }
+    // Terminate zero-run unary with 8 zeros -> z.q[0] = (2 + ones_chunks) * 8.
+    writeBits(buf, &pos, 0x00, 8);
+    // Two 3-bit remainders for z_values[0..2].
+    writeBits(buf, &pos, 0x7, 3);
+    writeBits(buf, &pos, 0x7, 3);
+    // EOS marker (0b111) and 1-padding to byte boundary.
+    writeBits(buf, &pos, 0x7, 3);
+    const bytes = (pos + 7) >> 3;
+    return buf[0..bytes];
+}
+
+test "crafted huge zero-run weight stream is rejected by decodeBounded with zero leaks" {
+    const gpa = std.testing.allocator;
+    var raw: [16]u8 = undefined;
+    // 2 extra 0xFF chunks => z.carry = 32 => z_values[0] = (32 << 3) + 7 = 263, total = 271 weights in 11 bytes.
+    const stream = buildZeroRunStream(&raw, 2);
+    try std.testing.expect(stream.len <= 11);
+    try std.testing.expectError(error.TooLarge, weights.decodeBounded(gpa, stream, 64));
+    const ok = try weights.decodeBounded(gpa, stream, 271);
+    defer gpa.free(ok);
+    try std.testing.expectEqual(@as(usize, 271), ok.len);
+    try std.testing.expectError(error.TooLarge, weights.decodeBounded(gpa, stream, 270));
+}
+
+test "slice header claiming nvalues above cap is rejected before decoding" {
+    const gpa = std.testing.allocator;
+    var raw: [8]u8 = @splat(0);
+    var pos: usize = 0;
+    writeBits(&raw, &pos, 6, 3); // zdiv_disable
+    writeBits(&raw, &pos, 0x7FFF, 15); // nvalues = 32768
+    writeBits(&raw, &pos, 7, 3); // uncompressed
+    writeBits(&raw, &pos, 0, 1); // trunc
+    writeBits(&raw, &pos, 1, 1); // new_palette
+    writeBits(&raw, &pos, 0, 13); // palette header
+    try std.testing.expectError(error.TooLarge, weights.decodeBounded(gpa, &raw, 1024));
+}
+
+test "default decode wrapper enforces default_max_weights on huge zero-run stream" {
+    const gpa = std.testing.allocator;
+    const chunks = (weights.default_max_weights / 64) + 2;
+    const buf = try gpa.alloc(u8, chunks + 16);
+    defer gpa.free(buf);
+    const stream = buildZeroRunStream(buf, chunks);
+    try std.testing.expectError(error.TooLarge, weights.decode(gpa, stream));
 }
