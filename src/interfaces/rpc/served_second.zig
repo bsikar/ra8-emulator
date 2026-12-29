@@ -1,6 +1,7 @@
 //! CPU1 startup ownership, before the history root is frozen.
 const Cpu1 = @import("ra8_session").cpu1.bringup.Cpu1;
 const file_ops = @import("ra8_session").file_ops;
+const served_lab = @import("served_lab.zig");
 const Served = @import("served_setup.zig").Served;
 const session_files = @import("ra8_host").session_files;
 
@@ -17,9 +18,11 @@ pub fn open(self: *Served, image: Image) !void {
         .bytes => |bytes| try cpu1.openBytes(self.gpa, &self.owner, bytes),
     }
     self.second = cpu1;
+    served_lab.attachSecond(self);
 }
 
 pub fn close(self: *Served) void {
+    served_lab.detachSecond(self);
     if (self.second) |cpu1| {
         cpu1.close(self.gpa);
         self.gpa.destroy(cpu1);

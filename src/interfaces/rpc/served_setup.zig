@@ -33,6 +33,7 @@ const history_root = @import("ra8_session").history_root;
 const ra8_host = @import("ra8_host");
 const served_frames = @import("served_frames.zig");
 const served_history = @import("served_history.zig");
+const served_lab = @import("served_lab.zig");
 const served_prefetch = @import("served_prefetch.zig");
 const served_second = @import("served_second.zig");
 const session_branch = @import("ra8_session").history_branch;
@@ -44,11 +45,9 @@ pub const HistoryOpts = struct {
     imported: ?*history_bind.Bind = null,
     root: ?[]const u8 = null,
     checkpoint_every: u32 = 64,
-    /// An explicit cap on the served session's disk history share, in
-    /// bytes; only with a root.
+    /// Explicit cap on the disk history share in bytes (only with `root`).
     budget: ?u64 = null,
-    /// An explicit cap on the RAM-only history's share, in bytes; only
-    /// without a root. Null sizes the share from the host's RAM.
+    /// Explicit cap on the RAM-only history share in bytes (null sizes from host RAM).
     ram_budget: ?u64 = null,
     kept: bool = false,
     /// The kept session to take over instead of making a new one.
@@ -80,20 +79,16 @@ pub const Served = struct {
     stacks: ?*harness.stacks.Stacks = null,
     /// CPU1, once openSecond brought it up.
     second: ?*cpu1_bringup.Cpu1 = null,
-    /// The persistent history's host side, once history asked for a root
-    ///. The harness's armed checkpoints write through it.
+    /// Persistent disk history binding, once rooted.
     history: ?*history_bind.Bind = null,
-    /// The RAM-only history's host side, once history asked to stay off
-    /// disk. The harness's armed checkpoints write through it.
+    /// RAM-only history binding, once opened off disk.
     ram_history: ?*history_ram.RamHistory = null,
     ram_graph: ?*session_branch.BranchGraph = null,
     ram_router: ?*session_fork.ForkRouter = null,
     root: history_root.Root = undefined,
     media: ?[16]u8 = null,
     card_arena: ?*std.heap.ArenaAllocator = null,
-    /// The transport's history bridge (slice 17), once
-    /// history records: a seek plans from the committed log and restores
-    /// through the checkpoint objects. Points into `self`.
+    /// History bridge (slice 17), pointing into `self`.
     bridge: ?history_bridge.Bridge = null,
     /// Passive frame pipeline (milestone M7): tap, worker and cache.
     frames: ?*frame_pipeline.FramePipeline = null,
@@ -105,6 +100,7 @@ pub const Served = struct {
     prefetch: ?*served_prefetch.Wired = null,
     /// Dedicated single-producer execution worker thread.
     worker: ?*served_worker.Worker = null,
+    lab_state: ?*served_lab.State = null,
 
     /// Open `elf_path` and fill the context. The context points into
     /// `self`, so `self` stays put until `deinit`.
@@ -151,9 +147,7 @@ pub const Served = struct {
             second_image,
         );
         defer initial.deinit();
-        // The history outlives the harness: the armed checkpoints write
-        // through its shapes until the harness's teardown disarms, so on
-        // an error the harness goes first and the history closes second.
+        // History outlives the harness so teardown disarms checkpoints first.
         var bind: ?*history_bind.Bind = if (history_opts) |opts| opts.imported else null;
         errdefer if (bind) |b| if (b.close()) |_| {} else |err| std.log.err("served: close: {s}", .{@errorName(err)});
         var ram: ?*history_ram.RamHistory = null;
@@ -210,6 +204,7 @@ pub const Served = struct {
         // reopened history restores a historical checkpoint in attachContext.
         self.owner.session().history.?.edits.loaded();
         try self.attachContext(allocator, profile);
+        errdefer served_lab.detach(self);
         if (self.history) |b| if (history_opts.?.kept) try b.session.keep();
     }
 
@@ -247,10 +242,7 @@ pub const Served = struct {
     }
 
     fn attachHistory(self: *Served, allocator: std.mem.Allocator, io: std.Io, history_opts: ?HistoryOpts) !void {
-        // The history bridge (slice 17): a session that
-        // records history binds it, so a seek plans from the committed
-        // log and puts the machine back through the checkpoint objects.
-        // The bridge points into `self`, which stays put until deinit.
+        // History bridge (slice 17); points into `self` until deinit.
         if (self.history != null or self.ram_history != null) {
             self.bridge = .{
                 .gpa = allocator,
@@ -299,6 +291,7 @@ pub const Served = struct {
         self.context.thread_names = .{ .context = self, .nameFn = callbacks.threadName };
         self.context.host_clock = .{ .context = self, .nowFn = callbacks.hostClock };
         self.context.profile_toggle = .{ .context = self, .setFn = callbacks.setSampleStacks };
+        try served_lab.attach(self, allocator);
     }
 
     /// Records the USB/IP bridge the application has put on the board's USB
@@ -315,9 +308,7 @@ pub const Served = struct {
         self.context.modules = self.owner.pairModules(pairs);
     }
 
-    /// Fill the board's SDHI card with the apps in `app_paths` and pair each
-    /// app's module ELF with the loaded-module table, the way
-    /// the CLI's serve does for `--app`. Call once, after open.
+    /// Stage `app_paths` onto SDHI and pair module ELFs (call once after open).
     pub fn stageApps(self: *Served, io: std.Io, allocator: std.mem.Allocator, app_paths: []const []const u8) !void {
         _ = io;
         _ = allocator;
@@ -373,6 +364,7 @@ pub const Served = struct {
             if (self.second) |cpu1| stacks.unwatch(1, cpu1.cpu());
             self.gpa.destroy(stacks);
         }
+        served_lab.detach(self);
         served_second.close(self);
         self.context.chunks.drop();
         self.context.artifact_transfer.drop();
