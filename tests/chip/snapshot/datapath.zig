@@ -47,7 +47,7 @@ fn busy() Stand {
     board.transfers1.activations = 3;
     board.dma.channels[1].dmsar = 0x2000_1000;
     board.dma.refused = 1;
-    board.pins.led_edges[1] = 4;
+    board.pins.leds_state.edges[1] = 4;
     board.pins.refused = 2;
     board.pins.direction_refused = 3;
     board.backup.data[3] = 0x5A;
