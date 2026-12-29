@@ -59,6 +59,8 @@ pub const off = struct {
     pub const buffer_a: u32 = 0x54;
     /// GTCCR[3], the buffer GTCCRB reloads from.
     pub const buffer_b: u32 = 0x58;
+    pub const double_a: u32 = 0x5C;
+    pub const double_b: u32 = 0x60;
 };
 
 /// GTBER's buffer-enable fields (ra8_hal/gpt.zig, HUM Ch 22.2.17 p 932..935).
@@ -66,7 +68,9 @@ pub const field = struct {
     const ccra: u32 = 0x0003_0000;
     pub const ccrb: u32 = 0x000C_0000;
     const ccra_single: u32 = 0x0001_0000;
+    pub const ccra_double: u32 = 0x0002_0000;
     const ccrb_single: u32 = 0x0004_0000;
+    pub const ccrb_double: u32 = 0x0008_0000;
 };
 
 /// Which compare a buffer belongs to. The same two sides compare.zig
@@ -78,6 +82,8 @@ pub const Buffers = struct {
     ber: u32 = 0,
     a: u32 = 0,
     b: u32 = 0,
+    da: u32 = 0,
+    db: u32 = 0,
     /// Transfers made, so an image that parks a duty and never completes a
     /// cycle is distinguishable from one that did.
     reloads: u32 = 0,
@@ -98,6 +104,27 @@ pub const Buffers = struct {
         };
     }
 
+    pub fn doubleEnabled(self: *const Buffers, side: Side) bool {
+        return switch (side) {
+            .a => (self.ber & field.ccra) == field.ccra_double or (self.ber & field.ccra) == field.ccra,
+            .b => (self.ber & field.ccrb) == field.ccrb_double or (self.ber & field.ccrb) == field.ccrb,
+        };
+    }
+
+    pub fn doubleValue(self: *const Buffers, side: Side) u32 {
+        return switch (side) {
+            .a => self.da,
+            .b => self.db,
+        };
+    }
+
+    pub fn setDouble(self: *Buffers, side: Side, new_value: u32) void {
+        switch (side) {
+            .a => self.da = new_value,
+            .b => self.db = new_value,
+        }
+    }
+
     pub fn set(self: *Buffers, side: Side, new_value: u32) void {
         switch (side) {
             .a => self.a = new_value,
@@ -105,14 +132,13 @@ pub const Buffers = struct {
         }
     }
 
-    /// The value this side takes up at the end of a cycle, or null when its
-    /// buffer is not enabled. A parked zero is handed over like any other
-    /// value, which disarms the compare, because that is what the register
-    /// says to do.
+    /// Value taken at cycle end; in double-buffer mode shifts double -> single.
     pub fn take(self: *Buffers, side: Side) ?u32 {
-        if (!self.single(side)) return null;
+        if (!self.single(side) and !self.doubleEnabled(side)) return null;
+        const out = self.value(side);
+        if (self.doubleEnabled(side)) self.set(side, self.doubleValue(side));
         self.reloads +%= 1;
-        return self.value(side);
+        return out;
     }
 
     pub fn quiet(self: *const Buffers) bool {
@@ -122,6 +148,12 @@ pub const Buffers = struct {
 
 /// The buffer a channel-local offset belongs to, or null when the offset is
 /// neither of the two.
+pub fn whichDouble(local: u32) ?Side {
+    if (local >= off.double_a and local < off.double_a + 4) return .a;
+    if (local >= off.double_b and local < off.double_b + 4) return .b;
+    return null;
+}
+
 pub fn which(local: u32) ?Side {
     if (local >= off.buffer_a and local < off.buffer_a + 4) return .a;
     if (local >= off.buffer_b and local < off.buffer_b + 4) return .b;
@@ -288,4 +320,14 @@ test "a narrow store lands on GTBER's own lane" {
     unit.write(ch0 + buf.off.gtber + 2, 1, 0x05);
     try testing.expectEqual(@as(u32, 0x0005_0000), unit.read(ch0 + buf.off.gtber, 4));
     try testing.expect(unit.read(ch0 + buf.off.gtber, 4) & buf.field.ccra_single != 0);
+}
+
+test "GPT double-buffering shifts GTCCRD -> GTCCRC -> GTCCRA across cycles" {
+    var bufs: Buffers = .{};
+    bufs.ber = field.ccra_double;
+    bufs.set(.a, 100);
+    bufs.setDouble(.a, 250);
+    try std.testing.expectEqual(@as(?u32, 100), bufs.take(.a));
+    try std.testing.expectEqual(@as(u32, 250), bufs.value(.a));
+    try std.testing.expectEqual(@as(?u32, 250), bufs.take(.a));
 }

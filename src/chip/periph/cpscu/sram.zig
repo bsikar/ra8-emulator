@@ -46,6 +46,12 @@ pub const Unit = struct {
     /// Stores that landed on any of the words.
     writes: u32 = 0,
 
+    pub fn isNonSecureAddress(self: *const Unit, bank: usize, offset_in_bank: u32) bool {
+        if (bank >= bank_count) return false;
+        if (self.sar & (@as(u32, 1) << @intCast(bank)) != 0) return true;
+        return offset_in_bank >= self.sabar[bank];
+    }
+
     pub fn quiet(self: *const Unit) bool {
         return self.writes == 0;
     }
@@ -205,4 +211,14 @@ test "cpscu sram saturates writes counter near maxInt keeping quiet false" {
     unit.write(sram.esar_address, 4, 1);
     try std.testing.expectEqual(std.math.maxInt(u32), unit.writes);
     try std.testing.expect(!unit.quiet());
+}
+
+test "CPSCU SRAM SRAMSABAR and SRAMSAR classify Secure vs Non-Secure offsets" {
+    var unit: Unit = .{};
+    unit.write(cpscu_base + 0x400, 4, 0x0000_4000);
+    try std.testing.expect(!unit.isNonSecureAddress(0, 0x0000));
+    try std.testing.expect(!unit.isNonSecureAddress(0, 0x3FFF));
+    try std.testing.expect(unit.isNonSecureAddress(0, 0x4000));
+    unit.write(cpscu_base + 0x010, 4, 0x0000_0001);
+    try std.testing.expect(unit.isNonSecureAddress(0, 0x0000));
 }

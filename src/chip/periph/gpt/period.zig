@@ -64,6 +64,7 @@ const chip_root = @import("../../root.zig");
 pub const off = struct {
     pub const gtpr: u32 = 0x64;
     pub const gtpbr: u32 = 0x68;
+    pub const gtpdbr: u32 = 0x6C;
 };
 
 /// The period a zero GTPR stands for, carried from dev: a channel started
@@ -71,15 +72,15 @@ pub const off = struct {
 pub const default: u32 = 0xFFFF;
 
 /// Which of the pair an access landed on.
-pub const Which = enum { live, buffer };
+pub const Which = enum { live, buffer, double_buf };
 
 /// One channel's period and the value parked to replace it.
 pub const Period = struct {
     live: u32 = 0,
     buffer: u32 = 0,
-    /// Has firmware put anything in the buffer? An untouched buffer is not
-    /// handed over, because its reset value is not known here.
+    double_buf: u32 = 0,
     parked: bool = false,
+    double_parked: bool = false,
     /// Transfers made at a cycle end.
     loads: u32 = 0,
     /// Transfers that actually moved the period, so an image that parks the
@@ -95,6 +96,7 @@ pub const Period = struct {
         return switch (part) {
             .live => self.live,
             .buffer => self.buffer,
+            .double_buf => self.double_buf,
         };
     }
 
@@ -105,11 +107,14 @@ pub const Period = struct {
                 self.buffer = new_value;
                 self.parked = true;
             },
+            .double_buf => {
+                self.double_buf = new_value;
+                self.double_parked = true;
+            },
         }
     }
 
-    /// Take the buffer up as the live period, the way the end of a counting
-    /// cycle does. Nothing happens until firmware has parked something.
+    /// Take the buffer up as the live period, shifting GTPDBR -> GTPBR when parked.
     pub fn reload(self: *Period) void {
         if (!self.parked) return;
         self.loads +%= 1;
@@ -117,6 +122,7 @@ pub const Period = struct {
             self.changes +%= 1;
             self.live = self.buffer;
         }
+        if (self.double_parked) self.buffer = self.double_buf;
     }
 
     pub fn quiet(self: *const Period) bool {
@@ -129,6 +135,7 @@ pub const Period = struct {
 pub fn which(local: u32) ?Which {
     if (local >= off.gtpr and local < off.gtpr + 4) return .live;
     if (local >= off.gtpbr and local < off.gtpbr + 4) return .buffer;
+    if (local >= off.gtpdbr and local < off.gtpdbr + 4) return .double_buf;
     return null;
 }
 
@@ -235,7 +242,8 @@ test "a zero GTPR still counts to the 16-bit wrap" {
 test "the pair owns its two offsets and nothing else" {
     try testing.expectEqual(period.Which.live, period.which(period.off.gtpr).?);
     try testing.expectEqual(period.Which.buffer, period.which(period.off.gtpbr + 3).?);
-    try testing.expectEqual(@as(?period.Which, null), period.which(period.off.gtpbr + 4));
+    try testing.expectEqual(@as(?period.Which, .double_buf), period.which(period.off.gtpdbr));
+    try testing.expectEqual(@as(?period.Which, null), period.which(period.off.gtpdbr + 4));
 }
 
 test "an untouched pair is quiet" {
@@ -243,4 +251,15 @@ test "an untouched pair is quiet" {
     try testing.expect(pair.quiet());
     pair.set(.buffer, 0x10);
     try testing.expect(!pair.quiet());
+}
+
+test "GTPDBR double-buffers GTPBR -> GTPR on successive cycle ends" {
+    var prd: Period = .{ .live = 100 };
+    prd.set(.buffer, 200);
+    prd.set(.double_buf, 400);
+    prd.reload();
+    try std.testing.expectEqual(@as(u32, 200), prd.live);
+    try std.testing.expectEqual(@as(u32, 400), prd.buffer);
+    prd.reload();
+    try std.testing.expectEqual(@as(u32, 400), prd.live);
 }

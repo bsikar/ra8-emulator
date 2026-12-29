@@ -67,6 +67,9 @@ pub const Frequency = struct {
 
     /// Whether RFRH has been written since the last reset.
     high_written: bool = false,
+    rfrh: u16 = 0,
+    rfrl: u16 = 0,
+    low_written: bool = false,
 
     /// One byte of a store into the pair. The byte still lands in the RTC
     /// shadow; this only judges it.
@@ -81,8 +84,30 @@ pub const Frequency = struct {
 
     /// A software reset puts the pair back to its cold-start footing, so the
     /// order rule applies again to whatever the driver writes next.
+    pub fn setRaw(self: *Frequency, high: u16, low: u16) void {
+        self.rfrh = high & 0x0001;
+        self.rfrl = low;
+        self.high_written = true;
+        self.low_written = true;
+    }
+
+    pub fn rfc(self: *const Frequency) u32 {
+        return (@as(u32, self.rfrh & 1) << 16) | @as(u32, self.rfrl);
+    }
+
+    /// Effective prescaler divisor (RFC + 1), defaulting to 256 (32.768 kHz / 128).
+    pub fn divider(self: *const Frequency) u32 {
+        return if (!self.low_written) 256 else self.rfc() + 1;
+    }
+
+    /// Scale nominal 128 Hz sub-second ticks relative to nominal RFC=255 (div 256).
+    pub fn scaleTicks(self: *const Frequency, nominal: u64) u64 {
+        return (nominal * 256) / self.divider();
+    }
+
     pub fn clear(self: *Frequency) void {
         self.high_written = false;
+        self.low_written = false;
     }
 
     /// Nothing worth a line in the report.
@@ -163,4 +188,13 @@ test "the two rules count independently" {
     unit.note(freq.off.rfrl, true);
     try std.testing.expectEqual(@as(u32, 1), unit.hot_stores);
     try std.testing.expectEqual(@as(u32, 1), unit.out_of_order);
+}
+
+test "RTC.RFC scales tick rate relative to nominal 32.768kHz/128 divisor" {
+    var f: Frequency = .{};
+    try std.testing.expectEqual(@as(u32, 256), f.divider());
+    try std.testing.expectEqual(@as(u64, 128), f.scaleTicks(128));
+    f.setRaw(0, 0x01FF);
+    try std.testing.expectEqual(@as(u32, 512), f.divider());
+    try std.testing.expectEqual(@as(u64, 64), f.scaleTicks(128));
 }

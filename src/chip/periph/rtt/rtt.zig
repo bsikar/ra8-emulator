@@ -245,6 +245,34 @@ pub const Rtt = struct {
         self.next_scan = self.ticks +| self.scan_gap;
     }
 
+    /// Write host bytes into target down-buffer 0 (host -> target RTT input).
+    pub fn writeDown(self: *Rtt, data: []const u8) usize {
+        if (data.len == 0) return 0;
+        const memory = self.memory orelse return 0;
+        const base = self.found orelse return 0;
+        if (!self.stillThere(memory, base)) return 0;
+        const max_up = readWord(memory, base + block.layout.max_up) orelse return 0;
+        const max_down = readWord(memory, base + block.layout.max_down) orelse return 0;
+        if (max_up > block.limits.max_up or max_down == 0 or max_down > block.limits.max_up) return 0;
+        const down_at = base + block.down0Offset(max_up);
+        const down = block.Down{
+            .buf = readWord(memory, down_at + block.layout.desc_buf) orelse return 0,
+            .size = readWord(memory, down_at + block.layout.desc_size) orelse return 0,
+            .write = readWord(memory, down_at + block.layout.desc_write) orelse return 0,
+            .read = readWord(memory, down_at + block.layout.desc_read) orelse return 0,
+        };
+        if (block.check(max_down, down) != null) return 0;
+        const count: usize = @min(data.len, @as(usize, down.freeSpace()));
+        if (count == 0) return 0;
+        var pos = down.write;
+        for (data[0..count]) |b| {
+            memory.write(down.buf + pos, &[_]u8{b}) catch return 0;
+            pos = (pos + 1) % down.size;
+        }
+        memory.writeWord(down_at + block.layout.desc_write, pos) catch return 0;
+        return count;
+    }
+
     /// Nothing to say: no block was ever found and no text came out.
     pub fn quiet(self: *const Rtt) bool {
         return self.found == null and self.line.quiet() and self.drained == 0 and
@@ -523,4 +551,28 @@ test "forgotten block is not quiet and saturating tick avoids u32 overflow" {
     try std.testing.expect(!fixture.model.quiet());
     fixture.model.tick();
     try std.testing.expectEqual(std.math.maxInt(u32), fixture.model.ticks);
+}
+
+test "writeDown delivers host bytes into RTT down-buffer 0 with ring wrap" {
+    var fix = try Fixture.open();
+    defer fix.close();
+    try fix.plant(cb_at, ring_at, ring_size, 1);
+    const down_ring: u32 = ring_at + 0x100;
+    try fix.core.writeWord(cb_at + block.layout.max_down, 1);
+    const down0 = cb_at + block.down0Offset(1);
+    try fix.core.writeWord(down0 + block.layout.desc_name, 0);
+    try fix.core.writeWord(down0 + block.layout.desc_buf, down_ring);
+    try fix.core.writeWord(down0 + block.layout.desc_size, 8);
+    try fix.core.writeWord(down0 + block.layout.desc_write, 6);
+    try fix.core.writeWord(down0 + block.layout.desc_read, 6);
+    try fix.core.writeWord(down0 + block.layout.desc_flags, 0);
+    fix.model.tick();
+    try std.testing.expectEqual(@as(?u32, cb_at), fix.model.found);
+    try std.testing.expectEqual(@as(usize, 5), fix.model.writeDown("hello"));
+    try std.testing.expectEqual(@as(u32, 3), try fix.core.readWord(down0 + block.layout.desc_write));
+    var b: [1]u8 = undefined;
+    try fix.core.read(down_ring + 6, &b);
+    try std.testing.expectEqual(@as(u8, 'h'), b[0]);
+    try fix.core.read(down_ring + 0, &b);
+    try std.testing.expectEqual(@as(u8, 'l'), b[0]);
 }

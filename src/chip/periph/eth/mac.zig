@@ -67,6 +67,16 @@ pub const Address = struct {
     /// Stores swallowed because the port was not in CONFIG.
     ignored: u32 = 0,
 
+    /// True when Ethernet frame destination MAC passes broadcast, multicast,
+    /// unprogrammed (promiscuous), or exact MRMAC0/MRMAC1 unicast filter.
+    pub fn matchesDestination(self: *const Address, frame: []const u8) bool {
+        if (frame.len < 6) return false;
+        if (self.mrmac0 == 0 and self.mrmac1 == 0) return true;
+        if (frame[0] & 0x01 != 0) return true;
+        const own = self.octets();
+        return std.mem.eql(u8, frame[0..6], &own);
+    }
+
     pub fn quiet(self: *const Address) bool {
         return self.stores == 0 and self.ignored == 0;
     }
@@ -235,4 +245,16 @@ test "eth mac saturates stores and ignored counters near maxInt keeping quiet fa
     try std.testing.expectEqual(std.math.maxInt(u32), mac.stores);
     try std.testing.expectEqual(std.math.maxInt(u32), mac.ignored);
     try std.testing.expect(!mac.quiet());
+}
+
+test "MAC filter matches programmed unicast, broadcast, and rejects foreign unicast" {
+    var m: Address = .{};
+    m.write(.config, off.mrmac0, 4, 0x0000_0211);
+    m.write(.config, off.mrmac1, 4, 0x2233_4455);
+    const own = [_]u8{ 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+    const bcast = [_]u8{ 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    const other = [_]u8{ 0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE };
+    try std.testing.expect(m.matchesDestination(&own));
+    try std.testing.expect(m.matchesDestination(&bcast));
+    try std.testing.expect(!m.matchesDestination(&other));
 }

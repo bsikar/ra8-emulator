@@ -44,6 +44,10 @@ pub const Unit = struct {
         return .{ .protection = protection };
     }
 
+    pub fn isNonSecure(self: *const Unit, index: u1) bool {
+        return (self.word & (@as(u32, 1) << index)) != 0;
+    }
+
     pub fn quiet(self: *const Unit) bool {
         return self.writes == 0 and self.locked_writes == 0;
     }
@@ -158,4 +162,15 @@ test "out-of-window DTCSAR accesses return zero and do not alias or count writes
     unit.write(test_sar.win_base - 4, 4, test_sar.field.writable);
     try std.testing.expect(unit.quiet());
     try std.testing.expectEqual(@as(u32, 0), unit.read(test_sar.win_base + test_sar.win_span, 4));
+}
+
+test "DTCSAR reports per-controller Non-Secure attribution" {
+    var prot = chip_root.periph.prcr.Prcr.init();
+    var unit = Unit.init(&prot);
+    try std.testing.expect(!unit.isNonSecure(0));
+    try std.testing.expect(!unit.isNonSecure(1));
+    prot.write(chip_root.periph.prcr.win_base, 2, 0xA510);
+    unit.write(win_base, 4, 0x0000_0001);
+    try std.testing.expect(unit.isNonSecure(0));
+    try std.testing.expect(!unit.isNonSecure(1));
 }
