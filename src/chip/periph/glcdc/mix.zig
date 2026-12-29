@@ -82,7 +82,7 @@ pub const Mixer = struct {
             }
             self.row(&fold, panel, planes, fetched, at);
         }
-        self.mixes += 1;
+        self.mixes +%= 1;
         return .{ .picture = fold.picture() };
     }
 
@@ -99,7 +99,7 @@ pub const Mixer = struct {
         for (planes, 0..) |plane, index| {
             rects[index] = plane.stage.rect();
         }
-        if (panel.stage == null and planes.len == 1) {
+        if (canFastSingleRow(panel, planes.len)) {
             if (mix_fast.tryMixSingleOpaqueRow(
                 fold,
                 planes[0].stage,
@@ -108,7 +108,10 @@ pub const Mixer = struct {
                 fetched[0],
                 panel.width,
                 at,
-            )) return;
+            )) {
+                if (panel.stage) |stage| stage.pixels +%= panel.width;
+                return;
+            }
         }
         var column: u32 = 0;
         while (column < panel.width) : (column += 1) {
@@ -120,8 +123,8 @@ pub const Mixer = struct {
                 colour = blend.over(shown, colour);
                 reached += 1;
             }
-            if (reached == 0) self.bare += 1;
-            if (reached > 1) self.overlapped += 1;
+            if (reached == 0) self.bare +%= 1;
+            if (reached > 1) self.overlapped +%= 1;
             // What the panel receives is what leaves the output stage, not
             // what the mixer put together.
             if (panel.stage) |stage| colour = stage.apply(colour, column, at);
@@ -129,6 +132,13 @@ pub const Mixer = struct {
         }
     }
 };
+
+/// Whether a single-plane row can bypass the per-pixel output stage loop.
+fn canFastSingleRow(panel: Panel, plane_count: usize) bool {
+    if (plane_count != 1) return false;
+    const stage = panel.stage orelse return true;
+    return stage.passthrough() and stage.capture == null;
+}
 
 /// The bytes of the framebuffer line under one panel row, or null when the
 /// layer's rectangle does not reach that row.
@@ -139,7 +149,7 @@ fn readRow(
     at: u32,
     into: []u8,
 ) !?[]const u8 {
-    if (at < rect.top or at >= rect.top + rect.height) return null;
+    if (at < rect.top or at - rect.top >= rect.height) return null;
     const line = at - rect.top;
     if (line >= shape.height) return null;
     const wanted = shape.lineBytes();
@@ -464,6 +474,126 @@ test "a framebuffer running off the end of its RAM window refuses the panel" {
     var mixer = mix.Mixer{};
     const out = mixer.run(core, .{ .width = 2, .height = 2, .background = 0 }, &planes);
     try std.testing.expectEqual(test_scan.Refusal.off_ram, out.refused);
+}
+
+test "mixer and output stage counters wrap cleanly on u32 overflow" {
+    const core = try store_memory.open();
+    defer store_memory.close(core);
+    try fill(core, lower_base, 4, 0xFF11_2233);
+    try fill(core, upper_base, 1, 0xFFAA_BBCC);
+
+    var mixer = mix.Mixer{
+        .mixes = std.math.maxInt(u32),
+        .bare = std.math.maxInt(u32) - 1,
+        .overlapped = std.math.maxInt(u32),
+    };
+    _ = mixer.run(core, .{ .width = 2, .height = 2, .background = 0 }, &.{});
+    try std.testing.expectEqual(@as(u32, 0), mixer.mixes);
+    try std.testing.expectEqual(@as(u32, 2), mixer.bare);
+
+    var lower = test_stage(1, 1, .shown);
+    var upper = test_stage(1, 1, .shown);
+    var palette = test_clut.Palette{};
+    const two_planes = [_]mix.Plane{
+        .{ .shape = test_shape(lower_base, 1, 1), .palette = &palette, .stage = &lower },
+        .{ .shape = test_shape(upper_base, 1, 1), .palette = &palette, .stage = &upper },
+    };
+    _ = mixer.run(core, .{ .width = 1, .height = 1, .background = 0 }, &two_planes);
+    try std.testing.expectEqual(@as(u32, 1), mixer.mixes);
+    try std.testing.expectEqual(@as(u32, 0), mixer.overlapped);
+
+    var out_stage = output.Stage{ .pixels = std.math.maxInt(u32) - 1 };
+    var single = test_stage(2, 2, .shown);
+    const one_plane = [_]mix.Plane{
+        .{ .shape = test_shape(lower_base, 2, 2), .palette = &palette, .stage = &single },
+    };
+    _ = mixer.run(core, .{ .width = 2, .height = 2, .background = 0, .stage = &out_stage }, &one_plane);
+    try std.testing.expectEqual(@as(u32, 2), out_stage.pixels);
+}
+
+test "mix_fast activates for wired passthrough stage and falls back when output stage transforms" {
+    const test_gam = chip_root.periph.glcdc.gamma;
+    const core = try store_memory.open();
+    defer store_memory.close(core);
+    try fill(core, lower_base, 4, 0xFF1E_8040);
+
+    var palette = test_clut.Palette{};
+    var ref_layer = test_stage(2, 2, .shown);
+    var mixer = mix.Mixer{};
+    const ref_panel = mix.Panel{ .width = 2, .height = 2, .background = 0 };
+    try std.testing.expect(canFastSingleRow(ref_panel, 1));
+    const ref = mixer.run(core, ref_panel, &.{
+        .{ .shape = test_shape(lower_base, 2, 2), .palette = &palette, .stage = &ref_layer },
+    }).picture;
+
+    // Wired passthrough stage activates mix_fast and preserves stage.pixels parity.
+    var pass_stage = output.Stage{};
+    var pass_layer = test_stage(2, 2, .shown);
+    const pass_panel = mix.Panel{ .width = 2, .height = 2, .background = 0, .stage = &pass_stage };
+    try std.testing.expect(pass_stage.passthrough());
+    try std.testing.expect(canFastSingleRow(pass_panel, 1));
+    const pass_pic = mixer.run(core, pass_panel, &.{
+        .{ .shape = test_shape(lower_base, 2, 2), .palette = &palette, .stage = &pass_layer },
+    }).picture;
+    try std.testing.expectEqual(ref, pass_pic);
+    try std.testing.expectEqual(@as(u32, 4), pass_stage.pixels);
+    try std.testing.expectEqual(@as(u32, 4), pass_layer.shown);
+
+    // Armed capture keeps passthrough() true but disables fast bypass so capture fills.
+    var captured = [_]u32{ 0, 0, 0, 0 };
+    pass_stage.capture = .{ .pixels = &captured, .width = 2, .height = 2 };
+    try std.testing.expect(!canFastSingleRow(pass_panel, 1));
+    _ = mixer.run(core, pass_panel, &.{
+        .{ .shape = test_shape(lower_base, 2, 2), .palette = &palette, .stage = &pass_layer },
+    });
+    try std.testing.expectEqualSlices(u32, &[_]u32{ 0xFF1E_8040, 0xFF1E_8040, 0xFF1E_8040, 0xFF1E_8040 }, &captured);
+    try std.testing.expectEqual(@as(u32, 8), pass_stage.pixels);
+
+    // Gamma enabled falls back to output stage.
+    var gamma_stage = output.Stage{};
+    for (0..test_gam.geometry.registers) |i| {
+        const half = test_gam.field.unity / 2;
+        _ = gamma_stage.latch(0x1300 + @as(u32, @intCast(i)) * 4, half << test_gam.field.gain_shift | half);
+    }
+    _ = gamma_stage.latch(output.off.gamsw, 1);
+    const gamma_panel = mix.Panel{ .width = 2, .height = 2, .background = 0, .stage = &gamma_stage };
+    try std.testing.expect(!canFastSingleRow(gamma_panel, 1));
+    var gamma_layer = test_stage(2, 2, .shown);
+    const gamma_pic = mixer.run(core, gamma_panel, &.{
+        .{ .shape = test_shape(lower_base, 2, 2), .palette = &palette, .stage = &gamma_layer },
+    }).picture;
+    try std.testing.expect(gamma_pic.hash != ref.hash);
+    try std.testing.expectEqual(@as(u32, 4), gamma_stage.corrected);
+    try std.testing.expectEqual(@as(u32, 4), gamma_stage.pixels);
+
+    // Color adjust (contrast) falls back to output stage.
+    var color_stage = output.Stage{};
+    _ = color_stage.latch(output.off.contrast, (64 << output.field.green_shift) | (64 << 8) | 64);
+    _ = color_stage.latch(output.off.vlatch, 1);
+    const color_panel = mix.Panel{ .width = 2, .height = 2, .background = 0, .stage = &color_stage };
+    try std.testing.expect(!canFastSingleRow(color_panel, 1));
+    var color_layer = test_stage(2, 2, .shown);
+    const color_pic = mixer.run(core, color_panel, &.{
+        .{ .shape = test_shape(lower_base, 2, 2), .palette = &palette, .stage = &color_layer },
+    }).picture;
+    try std.testing.expect(color_pic.hash != ref.hash);
+    try std.testing.expectEqual(@as(u32, 4), color_stage.pixels);
+
+    // RGB565 narrowing with pattern dither falls back to output stage.
+    var dither_stage = output.Stage{};
+    _ = dither_stage.latch(output.off.set, @as(u32, @backingInt(output.Format.rgb565)) << output.field.format_shift);
+    _ = dither_stage.latch(output.off.pdtha, (3 << 8) | (3 << 2) | (3 << 6));
+    _ = dither_stage.latch(output.off.vlatch, 1);
+    const dither_panel = mix.Panel{ .width = 2, .height = 2, .background = 0, .stage = &dither_stage };
+    try std.testing.expect(!canFastSingleRow(dither_panel, 1));
+    var dither_layer = test_stage(2, 2, .shown);
+    const dither_pic = mixer.run(core, dither_panel, &.{
+        .{ .shape = test_shape(lower_base, 2, 2), .palette = &palette, .stage = &dither_layer },
+    }).picture;
+    try std.testing.expect(dither_pic.hash != ref.hash);
+    try std.testing.expect(dither_stage.dithered > 0);
+    try std.testing.expect(dither_stage.narrowed > 0);
+    try std.testing.expectEqual(@as(u32, 4), dither_stage.pixels);
 }
 
 test {
