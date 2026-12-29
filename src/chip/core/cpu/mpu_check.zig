@@ -80,8 +80,14 @@ pub const Check = struct {
     pub fn allowsSpan(self: *Check, address: u32, len: usize, kind: mpu_fault.Kind) bool {
         if (!self.armed or len == 0) return true;
         const unit = self.active();
-        var offset: u32 = 0;
-        const last_off: u32 = @intCast(len - 1);
+        if (refuses(unit, address, kind, self.privileged)) {
+            if (self.refused == null) self.refused = address;
+            return false;
+        }
+        const rem_in_granule: usize = 32 - @as(usize, address & 31);
+        if (len <= rem_in_granule) return true;
+        const last_off: u32 = @intCast(@min(len - 1, std.math.maxInt(u32)));
+        var offset: u32 = if (last_off > 32) 32 else last_off;
         while (true) {
             const at = address +% offset;
             if (refuses(unit, at, kind, self.privileged)) {
@@ -326,6 +332,9 @@ test "allowsSpan refuses multi-byte accesses crossing into a read-only or backgr
     try std.testing.expectEqual(@as(?u32, ram_rw[1] + 2), check.take());
     // Contained 4-byte store inside ram_rw stays allowed.
     try std.testing.expect(check.allowsSpan(ram_ro[0] - 4, 4, .store));
+    // Single-granule refused store records the start address.
+    try std.testing.expect(!check.allowsSpan(ram_ro[0], 4, .store));
+    try std.testing.expectEqual(@as(?u32, ram_ro[0]), check.take());
 }
 
 test "refusesFetch honors Armv8.1-M RLAR.PXN for privileged code only" {

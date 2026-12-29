@@ -386,11 +386,12 @@ pub const Cpu = struct {
         return self.usageFault(.stkof, address, .{ .stack_overflow = address });
     }
     pub fn run(self: *Cpu, count: u64) Stop {
-        if (block_run.canRun(self)) return block_run.run(self, count);
+        if (block_run.canRun(self)) return block_run.run(self, count, null);
         return count_mod.run(self, count, null);
     }
 
     pub fn runToCount(self: *Cpu, count: u64, target: u64) Stop {
+        if (self.slots < target and block_run.canRun(self)) return block_run.run(self, count, target);
         return count_mod.run(self, count, target);
     }
 };
@@ -591,7 +592,7 @@ test "Cpu with attachFastTlb and BlockCache executes DTCM/SRAM workload cleanly"
     const ram: Guest = .{ .store = &store };
     var periph = registry.Bus.init(std.testing.allocator);
     defer periph.deinit();
-    var board: BoardBus = .{ .memory = GuestBus.of(&ram, true), .periph = &periph };
+    var board: BoardBus = .{ .memory = GuestBus.of(&ram, false), .periph = &periph };
 
     const cache = try std.testing.allocator.create(BlockCache);
     defer std.testing.allocator.destroy(cache);

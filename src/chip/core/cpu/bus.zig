@@ -34,6 +34,11 @@ pub const DirectMemory = struct {
     sram_size: u32 = memmap.sram_end - memmap.sram_base,
     ns_sram_base: ?u32 = memmap.ns_sram_base,
     sram_writable: bool = true,
+    dtcm: ?[]u8 = null,
+    dtcm_base: u32 = memmap.dtcm_base,
+    dtcm_size: u32 = memmap.dtcm_end - memmap.dtcm_base,
+    ns_dtcm_base: ?u32 = null,
+    dtcm_writable: bool = true,
     enabled: bool = false,
     /// The MPU check's armed flag. While it is set every access goes through
     /// the vtable, so the board bus can ask the MPU (RA8EMU-710).
@@ -51,6 +56,15 @@ pub const DirectMemory = struct {
 
     inline fn locate(self: *const DirectMemory, address: u32, len: usize) ?Located {
         if (self.checking) |armed| if (armed.*) return null;
+        if (locatePair(
+            self.dtcm,
+            self.dtcm_base,
+            self.dtcm_size,
+            self.ns_dtcm_base,
+            self.dtcm_writable,
+            address,
+            len,
+        )) |hit| return hit;
         if (locatePair(
             self.flash,
             self.flash_base,
@@ -369,4 +383,29 @@ test "DirectMemory.inSpan rejects overflowing lengths without u64 overflow" {
 test {
     _ = observer;
     _ = touched_api;
+}
+
+test "direct memory accelerates DTCM reads and writes and respects MPU armed" {
+    var dtcm = [_]u8{ 0x10, 0x20, 0x30, 0x40 };
+    var slow = [_]u8{ 0xAA, 0xBB, 0xCC, 0xDD };
+    var flat: Flat = .{ .base = test_memmap.dtcm_base, .bytes = &slow };
+    var armed = false;
+    var direct: bus.DirectMemory = .{
+        .dtcm = &dtcm,
+        .dtcm_size = dtcm.len,
+        .enabled = true,
+        .checking = &armed,
+    };
+    var view = flat.view();
+    view.direct = &direct;
+
+    try std.testing.expectEqual(@as(u32, 0x4030_2010), try view.readWord(test_memmap.dtcm_base));
+    try view.writeWord(test_memmap.dtcm_base, 0x1234_5678);
+    try std.testing.expectEqual(@as(usize, 0), flat.reads);
+    try std.testing.expectEqual(@as(usize, 0), flat.writes);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), try view.readWord(test_memmap.dtcm_base));
+
+    armed = true;
+    try std.testing.expectEqual(@as(u32, 0xDDCC_BBAA), try view.readWord(test_memmap.dtcm_base));
+    try std.testing.expectEqual(@as(usize, 1), flat.reads);
 }

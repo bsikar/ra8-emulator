@@ -1,19 +1,20 @@
-//! Chained basic-block execution loop for `Cpu.run` (RA8EMU-1418).
+//! Chained basic-block execution loop for `Cpu.run` / `Cpu.runToCount` (RA8EMU-1418).
 //!
-//! When no asynchronous IRQ source, fetch guard, MPU, TrustZone attribution,
-//! retire listener, or stretch cut is active, `run` executes tracked blocks
-//! straight through `entries[0..len]` and follows epoch-guarded
-//! `next_fallthrough` / `next_branch` chain hints directly between blocks.
-//! Any exception, self-modifying store, sleep, IT/BTI state, or partial tail
-//! falls back cleanly to `Cpu.step` / `count.run` with identical semantics.
+//! Runs tracked blocks straight through `entries[0..len]` and follows
+//! epoch-guarded `next_fallthrough` / `next_branch` chain hints directly
+//! between blocks, including real board/session runs with `QuietSource`,
+//! inactive MPU, `until`, and `systick_cut`. Any stirred IRQ source, active
+//! MPU enable, sleep, park/fixed-trip watch, self-modifying store, exception,
+//! IT/BTI state, or partial tail falls back cleanly with identical semantics.
 const std = @import("std");
 
 const block = @import("block.zig");
 const block_cache = @import("cache.zig");
-const count_mod = @import("../count.zig");
 const Cpu = @import("../cpu.zig").Cpu;
 const divide = @import("../ops/divide.zig");
+const exception = @import("../exception/all.zig");
 const it_state = @import("../it_state.zig");
+const park = @import("../park.zig");
 const regs_mod = @import("../regs.zig");
 const StackPointers = @import("../stack_pointers.zig").StackPointers;
 const Stop = @import("../cpu.zig").Stop;
@@ -26,53 +27,129 @@ const BlockOutcome = union(enum) {
 };
 
 const LoopStep = union(enum) {
-    next: struct { slots: u64, active: ?*block.Block },
+    next: struct { slots: u64, active: ?*block.Block, prev: ?*block.Block = null },
     stop: Stop,
 };
 
 /// Whether `cpu` can run through the direct block-chaining fast loop.
 pub inline fn canRun(cpu: *const Cpu) bool {
+    const source_ok = cpu.source == null or cpu.quiet != null;
+    const mpu_ok = cpu.mpu == null or !cpu.mpu.?.activeOn();
+    const cut_ok = cpu.cut == null or cpu.quiet != null;
     return cpu.blocks != null and
-        cpu.source == null and
-        cpu.quiet == null and
+        source_ok and
+        mpu_ok and
+        cut_ok and
         cpu.waiting == null and
         cpu.fetch_guard == null and
-        cpu.until == null and
-        cpu.cut == null and
         cpu.retire_listener == null and
         cpu.attribution == null and
-        cpu.mpu == null and
         cpu.bus.gate == null;
 }
 
-/// Execute up to `count` architectural slots via chained decoded blocks.
-pub fn run(cpu: *Cpu, count: u64) Stop {
+/// Execute up to `count` architectural slots (bounded by `target` if set)
+/// via chained decoded blocks.
+pub fn run(cpu: *Cpu, count: u64, target: ?u64) Stop {
+    if (cpu.quiet) |q| q.stir();
+    defer cpu.trip.drop(cpu);
     const cache = cpu.blocks.?;
     var left = count;
     var active: ?*block.Block = null;
+    var prev: ?*block.Block = null;
+    cpu.trip.parked = false;
     defer cache.current = null;
     while (left > 0) {
-        if (cpu.waiting != null) return count_mod.run(cpu, left, null);
-        switch (stepOnce(cpu, cache, active, left)) {
+        if (!quietClear(cpu) or cpu.waiting != null) {
+            active = null;
+            prev = null;
+            if (pollAndWake(cpu)) |stopped| return stopped;
+        }
+        if (target) |at| if (cpu.slots >= at) return .count;
+        const budget = if (target) |at| @min(left, at - cpu.slots) else left;
+        if (cpu.quiet != null and needsParkCheck(cache, active, cpu.trip.on)) {
+            const skipped = park.trips(cpu, budget);
+            if (skipped != 0) {
+                cpu.retired += skipped;
+                cpu.slots += skipped;
+                left -= skipped;
+                active = null;
+                prev = null;
+                continue;
+            }
+        }
+        switch (stepOnce(cpu, cache, active, prev, budget)) {
             .stop => |stopped| return stopped,
             .next => |info| {
                 left -= info.slots;
                 active = info.active;
+                prev = info.prev;
+                if (postStepStop(cpu)) return .count;
             },
         }
     }
     return .count;
 }
 
-inline fn stepOnce(cpu: *Cpu, cache: *block_cache.BlockCache, active: ?*block.Block, left: u64) LoopStep {
+fn pollAndWake(cpu: *Cpu) ?Stop {
+    const lent = cpu.trip.lend(cpu);
+    const taken = exception.dispatch.poll(cpu) catch return .{ .bus_fault = cpu.regs.pc };
+    cpu.trip.reclaim(cpu, lent, taken);
+    if (taken) cpu.waiting = null;
+    const why = cpu.waiting orelse return null;
+    const up = exception.sleep.wakes(cpu, why) catch return .{ .bus_fault = cpu.regs.pc };
+    if (!up) return .count;
+    cpu.waiting = null;
+    return null;
+}
+
+inline fn quietClear(cpu: *const Cpu) bool {
+    const q = cpu.quiet orelse return true;
+    return q.hushed and q.clear;
+}
+
+inline fn mpuInactive(cpu: *const Cpu) bool {
+    const m = cpu.mpu orelse return true;
+    return !m.activeOn();
+}
+
+inline fn postStepStop(cpu: *const Cpu) bool {
+    if (cpu.until) |wait| if (wait.met()) return true;
+    if (cpu.cut) |edge| if (edge.fired) return true;
+    return false;
+}
+
+inline fn needsParkCheck(cache: *block_cache.BlockCache, active: ?*block.Block, trip_on: bool) bool {
+    if (trip_on) return true;
+    const blk = active orelse return true;
+    const way0 = &cache.blocks[(blk.start >> 1) & (block_cache.slots - 1)];
+    if (blk != way0) return false;
+    if (blk.miss_wait != 0) {
+        blk.miss_wait -= 1;
+        return false;
+    }
+    return true;
+}
+
+inline fn stepOnce(
+    cpu: *Cpu,
+    cache: *block_cache.BlockCache,
+    active: ?*block.Block,
+    prev: ?*block.Block,
+    left: u64,
+) LoopStep {
     if (!fastStateOk(cpu)) return fallbackStep(cpu);
-    const cur = readyBlock(cpu, cache, active, left) orelse return fallbackStep(cpu);
+    const cur = readyBlock(cpu, cache, active, prev, left) orelse return fallbackStep(cpu);
     return switch (execBlock(cpu, cache, cur)) {
         .stop => |stopped| .{ .stop = stopped },
-        .cont => |info| .{ .next = .{
-            .slots = info.slots,
-            .active = nextChained(cpu, cache, cur, info.completed),
-        } },
+        .cont => |info| blk: {
+            const chain_ok = info.completed and !cache.lines.dirty and fastStateOk(cpu);
+            const next_blk = if (chain_ok) cache.followHint(cur, cpu.regs.pc) else null;
+            break :blk .{ .next = .{
+                .slots = info.slots,
+                .active = next_blk,
+                .prev = if (chain_ok and next_blk == null) cur else null,
+            } };
+        },
     };
 }
 
@@ -81,32 +158,37 @@ inline fn fallbackStep(cpu: *Cpu) LoopStep {
     return .{ .next = .{ .slots = 1, .active = null } };
 }
 
-inline fn readyBlock(cpu: *Cpu, cache: *block_cache.BlockCache, active: ?*block.Block, left: u64) ?*block.Block {
+inline fn readyBlock(
+    cpu: *Cpu,
+    cache: *block_cache.BlockCache,
+    active: ?*block.Block,
+    prev: ?*block.Block,
+    left: u64,
+) ?*block.Block {
     if (active == null) {
         if (cache.current) |walking| {
             if (cache.index < walking.len and walking.entries[cache.index].instr.address == cpu.regs.pc) return null;
         }
     }
-    const blk = active orelse cache.acquireBlock(cpu.bus, cpu.profile, cpu.regs.pc) orelse return null;
+    const blk = active orelse (if (prev) |p|
+        cache.chainBlock(p, cpu.regs.pc, cpu.bus, cpu.profile)
+    else
+        cache.acquireBlock(cpu.bus, cpu.profile, cpu.regs.pc)) orelse return null;
     if (!blk.tracked or left < blk.len) return null;
     return blk;
-}
-
-inline fn nextChained(
-    cpu: *Cpu,
-    cache: *block_cache.BlockCache,
-    cur: *block.Block,
-    completed: bool,
-) ?*block.Block {
-    if (!completed or cache.lines.dirty or !fastStateOk(cpu)) return null;
-    return cache.chainBlock(cur, cpu.regs.pc, cpu.bus, cpu.profile);
 }
 
 inline fn fastStateOk(cpu: *const Cpu) bool {
     const xpsr = cpu.regs.xpsr;
     const thumb_set = (xpsr & regs_mod.xpsr_bits.thumb) != 0;
     const bti_clear = (xpsr & regs_mod.xpsr_bits.bti) == 0;
-    return thumb_set and bti_clear and it_state.get(xpsr) == 0 and cpu.waiting == null;
+    return thumb_set and
+        bti_clear and
+        it_state.get(xpsr) == 0 and
+        cpu.waiting == null and
+        !cpu.trip.on and
+        quietClear(cpu) and
+        mpuInactive(cpu);
 }
 
 inline fn limitsActive(cpu: *const Cpu) bool {
@@ -116,20 +198,24 @@ inline fn limitsActive(cpu: *const Cpu) bool {
 }
 
 fn execBlock(cpu: *Cpu, cache: *block_cache.BlockCache, cur: *const block.Block) BlockOutcome {
+    cache.current = null;
     const items = cur.entries[0..cur.len];
     var retired: u64 = 0;
     for (items, 0..) |*entry, i| {
         const instr = entry.instr;
         const address = instr.address;
+        if (cpu.quiet) |q| q.updateCycle(cpu.slots + cpu.idle_cycles);
         if (entry.is_divide and divide.traps(cpu, instr)) {
             return finishFault(cpu, retired, cpu.takeDivideFault(address, instr));
         }
         if (runEntry(cpu, entry)) |fault_stop| return finishFault(cpu, retired, fault_stop);
+        if (cpu.finishIfPending(address)) |stopped| return .{ .stop = stopped };
+        cpu.retired += 1;
+        cpu.slots += 1;
         retired += 1;
-        if (cpu.finishIfPending(address)) |stopped| return finishStop(cpu, retired, stopped);
-        if (shouldExitBlock(cpu, cache, items, i)) return finishCont(cpu, retired, false);
+        if (shouldExitBlock(cpu, cache, items, i)) return .{ .cont = .{ .slots = retired, .completed = false } };
     }
-    return finishCont(cpu, retired, true);
+    return .{ .cont = .{ .slots = retired, .completed = true } };
 }
 
 inline fn runEntry(cpu: *Cpu, entry: *const block.Entry) ??Stop {
@@ -157,30 +243,16 @@ inline fn shouldExitBlock(
     i: usize,
 ) bool {
     if (cache.lines.dirty or cpu.waiting != null) return true;
+    if (!quietClear(cpu) or !mpuInactive(cpu)) return true;
+    if (postStepStop(cpu)) return true;
     return i + 1 < items.len and cpu.regs.pc != items[i + 1].instr.address;
 }
 
 fn finishFault(cpu: *Cpu, retired: u64, maybe_stop: ?Stop) BlockOutcome {
-    cpu.retired += retired;
-    if (maybe_stop) |stopped| {
-        cpu.slots += retired;
-        return .{ .stop = stopped };
-    }
-    cpu.slots += retired + 1;
+    if (maybe_stop) |stopped| return .{ .stop = stopped };
+    cpu.slots += 1;
     cpu.sync_entries += 1;
     return .{ .cont = .{ .slots = retired + 1, .completed = false } };
-}
-
-fn finishStop(cpu: *Cpu, retired: u64, stopped: Stop) BlockOutcome {
-    cpu.retired += retired;
-    cpu.slots += retired;
-    return .{ .stop = stopped };
-}
-
-fn finishCont(cpu: *Cpu, retired: u64, completed: bool) BlockOutcome {
-    cpu.retired += retired;
-    cpu.slots += retired;
-    return .{ .cont = .{ .slots = retired, .completed = completed } };
 }
 
 test "chained block run matches single-step execution across self-modifying store" {
@@ -302,4 +374,83 @@ fn putHalf(ram: test_Guest, addr: u32, v: u16) !void {
     var buf: [2]u8 = undefined;
     std.mem.writeInt(u16, &buf, v, .little);
     try ram.program(addr, &buf);
+}
+
+test "chained block loop runs with QuietSource and inactive MPU, and exits immediately if MPU enables mid-block" {
+    const test_mpu = chip_root.periph.mpu;
+    const test_check = chip_root.core.cpu.board_bus.mpu_check;
+    const NvicSource = chip_root.core.cpu.exception.nvic_source.NvicSource;
+    const QuietSource = chip_root.core.cpu.exception.quiet_source.QuietSource;
+
+    var store = try test_Store.init(null);
+    defer store.deinit();
+    var periph = test_registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+    const ram: test_Guest = .{ .store = &store };
+
+    const code_base = test_memmap.mram_base + 0x100;
+    const mm_handler = test_memmap.mram_base + 0x200;
+    const ro_addr = test_memmap.dtcm_base + 0x200;
+    try putWord(ram, test_memmap.mram_base + 0x00, test_memmap.dtcm_base + 0x2000);
+    try putWord(ram, test_memmap.mram_base + 0x04, code_base | 1);
+    try putWord(ram, test_memmap.mram_base + 4 * 4, mm_handler | 1);
+    // str r1, [r0, #0] (writes MPU_CTRL = 1); str r2, [r3, #0] (faults into RO region); bkpt #0
+    const program = [_]u16{ 0x6001, 0x601A, 0xBE00 };
+    for (program, 0..) |hw, i| {
+        try putHalf(ram, code_base + @as(u32, @intCast(i * 2)), hw);
+    }
+    try putHalf(ram, mm_handler, 0xBE00);
+
+    var unit = test_mpu.Mpu{};
+    // Region 0: MRAM code executable/readable, Region 1: DTCM RO so store at ro_addr faults once enabled.
+    unit.table[0] = test_mpu.Region.fromPair(
+        test_memmap.mram_base | test_mpu.field.rbar_ap_unprivileged,
+        ((test_memmap.mram_base + 0xFFF) & test_mpu.field.address) | test_mpu.field.rlar_enable,
+    );
+    unit.table[1] = test_mpu.Region.fromPair(
+        test_memmap.dtcm_base | test_mpu.field.rbar_ap_ro,
+        ((test_memmap.dtcm_base + 0x3FFF) & test_mpu.field.address) | test_mpu.field.rlar_enable,
+    );
+
+    var board: test_BoardBus = .{
+        .memory = test_GuestBus.of(&ram, true),
+        .periph = &periph,
+        .scs = .{ .regions = &unit },
+    };
+    try board.view().writeWord(0xE000_EDF0, 1); // DHCSR.C_DEBUGEN
+    try board.view().writeWord(test_memmap.scb.shcsr, 1 << 16); // MEMFAULTENA
+
+    var check: test_check.Check = .{ .unit = &unit };
+    board.armCheck(&check);
+    var pending: NvicSource = .{};
+    var quiet: QuietSource = .{ .inner = pending.source(), .memory = board.view() };
+    pending.clear_due = &quiet.clear_due;
+
+    const cache = try std.testing.allocator.create(test_BlockCache);
+    defer std.testing.allocator.destroy(cache);
+    cache.init();
+    try store.fanMut().attach(&cache.lines);
+    defer store.fanMut().detach(&cache.lines);
+
+    var cpu: Cpu = .{
+        .bus = quiet.bus(),
+        .source = quiet.source(),
+        .quiet = &quiet,
+        .blocks = cache,
+        .mpu = &check,
+    };
+    try cpu.reset(test_memmap.mram_base);
+    // Disabled MPU + QuietSource must qualify for chained block execution.
+    try std.testing.expect(canRun(&cpu));
+    cpu.regs.set(0, test_memmap.mpu.ctrl);
+    cpu.regs.set(1, test_mpu.field.ctrl_enable);
+    cpu.regs.set(2, 0xCAFE_BABE);
+    cpu.regs.set(3, ro_addr);
+
+    try std.testing.expectEqual(.breakpoint, std.meta.activeTag(cpu.runToCount(16, cpu.slots + 16)));
+    // Second instruction must have trapped MemManage (exception 4) instead of writing ro_addr.
+    try std.testing.expectEqual(mm_handler, cpu.regs.pc);
+    try std.testing.expectEqual(@as(u32, 4), cpu.regs.xpsr & 0x1FF);
+    try std.testing.expectEqual(@as(u32, 0), try ram.readWord(ro_addr));
+    try std.testing.expect(!canRun(&cpu));
 }

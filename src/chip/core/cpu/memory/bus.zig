@@ -28,15 +28,18 @@ pub const MemoryBus = struct {
     bound_epoch: u32 = 0,
     flash_bound: Bound = .{},
     sram_bound: Bound = .{},
+    dtcm_bound: Bound = .{},
 
     pub fn view(self: *MemoryBus) bus.Bus {
         if (self.bound_epoch != self.store.tlb_epoch) {
             self.flash_bound = bindRole(self.store, .flash);
             self.sram_bound = bindRole(self.store, .sram);
+            self.dtcm_bound = bindDtcm(self.store);
             self.bound_epoch = self.store.tlb_epoch;
         }
         const flash = self.flash_bound;
         const sram = self.sram_bound;
+        const dtcm = self.dtcm_bound;
         self.direct = .{
             .touched = self.store.touchesMut(),
             .flash = flash.bytes,
@@ -49,6 +52,11 @@ pub const MemoryBus = struct {
             .sram_size = sram.size,
             .ns_sram_base = sram.alias_base,
             .sram_writable = sram.writable,
+            .dtcm = dtcm.bytes,
+            .dtcm_base = dtcm.base,
+            .dtcm_size = dtcm.size,
+            .ns_dtcm_base = dtcm.alias_base,
+            .dtcm_writable = dtcm.writable,
             .enabled = self.fast_enabled,
             .checking = self.direct.checking,
             .sram_ecc_active = if (self.store.sramEcc()) |hook| hook.active else null,
@@ -64,18 +72,26 @@ pub const MemoryBus = struct {
         };
     }
 
-    fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
-        const self: *MemoryBus = @ptrCast(@alignCast(ctx));
+    pub inline fn readDirect(self: *MemoryBus, address: u32, into: []u8) bus.Error!void {
         const ecc = if (self.store.sramEcc()) |hook| hook.active else null;
         if (self.tlb.tryRead(self.store, ecc, address, into)) return;
         self.store.read(self.initiator, address, into) catch return bus.Error.Unmapped;
     }
 
-    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) bus.Error!void {
-        const self: *MemoryBus = @ptrCast(@alignCast(ctx));
+    pub inline fn writeDirect(self: *MemoryBus, address: u32, bytes: []const u8) bus.Error!void {
         const ecc = if (self.store.sramEcc()) |hook| hook.active else null;
         if (self.tlb.tryWrite(self.store, self.initiator, ecc, false, address, bytes)) return;
         self.store.write(self.initiator, address, bytes) catch return bus.Error.Unmapped;
+    }
+
+    fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
+        const self: *MemoryBus = @ptrCast(@alignCast(ctx));
+        return self.readDirect(address, into);
+    }
+
+    fn write(ctx: *anyopaque, address: u32, bytes: []const u8) bus.Error!void {
+        const self: *MemoryBus = @ptrCast(@alignCast(ctx));
+        return self.writeDirect(address, bytes);
     }
 
     fn allowsExec(ctx: *anyopaque, address: u32, len: usize) bool {
@@ -92,6 +108,22 @@ pub fn fastBacking(store: *Store, base: u32) ?[]u8 {
 /// Allowlisted touched-page hook for `tlb.zig` (RA8EMU-1234, RA8EMU-1418).
 pub inline fn noteTouched(store: *Store, base: u32, offset: usize, len: usize) void {
     store.touchesMut().note(base, offset, len);
+}
+
+fn bindDtcm(store: *Store) Bound {
+    const desc = store.map_desc;
+    for (desc.regions) |region| {
+        if (region.role != .other or !region.track_code or !region.perms.read) continue;
+        if (!std.mem.eql(u8, region.name, "DTCM")) continue;
+        return .{
+            .bytes = store.mutRegion(region.base),
+            .base = region.base,
+            .size = region.size,
+            .alias_base = fastAliasBase(desc, region),
+            .writable = region.perms.write,
+        };
+    }
+    return .{};
 }
 
 fn bindRole(store: *Store, role: memory_map.Role) Bound {
@@ -138,6 +170,9 @@ test "the direct path, when on, is the store's own MRAM and SRAM pages" {
     try std.testing.expectEqual(@as(u8, 0x12), store.span(memmap.mram_base + 0x20, 1).?[0]);
     try view.write(memmap.ns_sram_base, &.{0x99});
     try std.testing.expectEqual(@as(u8, 0x99), store.span(memmap.sram_base, 1).?[0]);
+    try std.testing.expect(view.direct.?.dtcm != null);
+    try view.write(memmap.dtcm_base + 0x40, &.{ 0xDE, 0xAD, 0xBE, 0xEF });
+    try std.testing.expectEqual(@as(u8, 0xDE), store.span(memmap.dtcm_base + 0x40, 1).?[0]);
 }
 
 test "an access off the memory map, or across a region's end, is unmapped" {
