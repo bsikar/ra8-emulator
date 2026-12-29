@@ -133,6 +133,7 @@ fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
         "dtc.issuer",
         "dtc.twin",
         "i3c.devices",
+        "canfd.bus",
     });
 }
 
@@ -170,7 +171,9 @@ fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
         "vreg.protection",
         "watchdog1.event_hook",
         "flash1.part",
+        "flash1.part_cs1",
         "flash1.octa",
+        "flash1.dotf",
     });
     h.autoExcept(board.raster, .{ "domain", "memory" });
     h.autoExcept(board.rswitch, .{
