@@ -102,9 +102,8 @@ pub const CheckpointEngine = struct {
     ) !void {
         const gop = try self.seen_objects.getOrPut(id.bytes);
         if (!gop.found_existing) {
-            if (sink) |s| {
-                try s.put(id, bytes);
-            }
+            errdefer _ = self.seen_objects.remove(id.bytes);
+            if (sink) |s| try s.put(id, bytes);
             stats.objects_stored += 1;
         }
     }
@@ -682,3 +681,66 @@ const CountingSink = struct {
         }
     }
 };
+
+test "CheckpointEngine failed sink put does not poison seen_objects on retry" {
+    const allocator = std.testing.allocator;
+    var dirty = try test_DirtyPages.init(allocator);
+    defer dirty.deinit();
+
+    var engine = test_CheckpointEngine.init(allocator);
+    defer engine.deinit();
+
+    var mram_buf: [2 * 4096]u8 = undefined;
+    @memset(mram_buf[0..4096], 0x33);
+    @memset(mram_buf[4096..8192], 0x44);
+
+    const spaces = [_]test_SpaceSpan{
+        .{ .space = .cpu0_mram, .bytes = &mram_buf },
+    };
+    const pos = test_Position{ .r = 10, .phase = .cpu0 };
+
+    const PartialFailSink = struct {
+        fail_on_count: usize,
+        count: usize = 0,
+        stored: std.AutoHashMap([16]u8, usize),
+
+        fn sink(self: *@This()) test_ObjectSink {
+            return .{ .context = self, .putFn = &putImpl };
+        }
+
+        fn putImpl(ctx: *anyopaque, id: test_ObjectId, bytes: []const u8) anyerror!void {
+            _ = bytes;
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.count += 1;
+            if (self.count == self.fail_on_count) return error.DiskFull;
+            const gop = try self.stored.getOrPut(id.bytes);
+            gop.value_ptr.* = if (gop.found_existing) gop.value_ptr.* + 1 else 1;
+        }
+    };
+
+    var failing = PartialFailSink{
+        .fail_on_count = 2,
+        .stored = std.AutoHashMap([16]u8, usize).init(allocator),
+    };
+    defer failing.stored.deinit();
+
+    // First object succeeds; second fails with DiskFull.
+    try std.testing.expectError(
+        error.DiskFull,
+        engine.capture(&dirty, null, pos, 1, null, &spaces, &.{}, failing.sink()),
+    );
+    try std.testing.expectEqual(@as(usize, 1), failing.stored.count());
+
+    const id0 = test_ObjectId.compute(mram_buf[0..4096]);
+    const id1 = test_ObjectId.compute(mram_buf[4096..8192]);
+    try std.testing.expect(failing.stored.contains(id0.bytes));
+    try std.testing.expect(!failing.stored.contains(id1.bytes));
+
+    // Retry must persist the failed second object without losing it.
+    var retry = try engine.capture(&dirty, null, pos, 1, null, &spaces, &.{}, failing.sink());
+    defer retry.manifest.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 1), retry.stats.objects_stored);
+    try std.testing.expectEqual(@as(usize, 2), failing.stored.count());
+    try std.testing.expectEqual(@as(usize, 1), failing.stored.get(id0.bytes).?);
+    try std.testing.expectEqual(@as(usize, 1), failing.stored.get(id1.bytes).?);
+}

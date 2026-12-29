@@ -8,6 +8,7 @@
 //! pack indexed or a pack the next open re-indexes from its bytes. A pack
 //! file is never changed once sealed; compaction writes a new pack of the
 //! live objects and only then removes the packs it replaces.
+const builtin = @import("builtin");
 const std = @import("std");
 
 const history = @import("ra8_host").history;
@@ -41,6 +42,12 @@ pub const PackStore = struct {
     /// The pack being built: header, then one record per pending object.
     building: std.ArrayList(u8) = .empty,
     entries: std.ArrayList(pack_index.Entry) = .empty,
+    /// O(1) index from object id bytes into `entries`, cleared on `seal()`.
+    pending_index: std.AutoHashMapUnmanaged([16]u8, usize) = .empty,
+    /// When true, `put` reads and compares existing bytes on duplicate IDs
+    /// (default in Debug/ReleaseSafe). When false, `put` verifies `id` and
+    /// skips disk decompression on duplicates.
+    verify_duplicates: bool = (builtin.mode == .debug or builtin.mode == .safe),
 
     /// Opens the store over `session`'s object space, loading every sealed
     /// pack's index and rebuilding one that is missing or damaged.
@@ -70,41 +77,52 @@ pub const PackStore = struct {
         self.sealed.deinit(self.gpa);
         self.building.deinit(self.gpa);
         self.entries.deinit(self.gpa);
+        self.pending_index.deinit(self.gpa);
         self.gpa.destroy(self);
     }
 
     /// Whether the object is held, sealed or waiting.
     pub fn has(self: *const PackStore, id: ObjectId) bool {
-        for (self.entries.items) |entry| if (entry.object_id.eql(id)) return true;
+        if (self.pending_index.contains(id.bytes)) return true;
         for (self.sealed.items) |*index| if (index.lookup(id) != null) return true;
         return false;
     }
 
-    /// Queues one object for the next seal; verifies full bytes when already held.
+    /// Queues one object for the next seal; verifies full bytes when already held
+    /// in `verify_duplicates` mode, otherwise skips disk decompression on duplicates.
     pub fn put(self: *PackStore, id: ObjectId, data: []const u8) !void {
-        if (try self.get(self.gpa, id)) |existing| {
-            defer self.gpa.free(existing);
-            if (!std.mem.eql(u8, existing, data)) return error.ObjectConflict;
+        if (self.verify_duplicates) {
+            if (try self.get(self.gpa, id)) |existing| {
+                defer self.gpa.free(existing);
+                if (!std.mem.eql(u8, existing, data)) return error.ObjectConflict;
+                if (!ObjectId.compute(data).eql(id)) return error.ForgedIdentity;
+                return;
+            }
             if (!ObjectId.compute(data).eql(id)) return error.ForgedIdentity;
-            return;
+        } else {
+            if (!ObjectId.compute(data).eql(id)) return error.ForgedIdentity;
+            if (self.has(id)) return;
         }
-        if (!ObjectId.compute(data).eql(id)) return error.ForgedIdentity;
         if (self.building.items.len == 0) {
             var w: std.Io.Writer.Allocating = .fromArrayList(self.gpa, &self.building);
             defer self.building = w.toArrayList();
             try session_pack.writeHeader(&w.writer, self.next_id);
         }
         const offset = self.building.items.len;
+        try self.entries.ensureUnusedCapacity(self.gpa, 1);
+        try self.pending_index.ensureUnusedCapacity(self.gpa, 1);
         var w: std.Io.Writer.Allocating = .fromArrayList(self.gpa, &self.building);
         defer self.building = w.toArrayList();
         const total = try session_pack.encodeRecord(self.gpa, &w.writer, id, session_pack.flags.page, data);
-        try self.entries.append(self.gpa, .{
+        const idx = self.entries.items.len;
+        self.entries.appendAssumeCapacity(.{
             .object_id = id,
             .xxh3_prefilter = id.prefilter(),
             .pack_offset = offset,
             .compressed_len = @intCast(total - session_pack.record_overhead),
             .uncompressed_len = @intCast(data.len),
         });
+        self.pending_index.putAssumeCapacity(id.bytes, idx);
     }
 
     /// Makes the pending objects durable: atomic pack temp+sync+rename first, then its index.
@@ -122,13 +140,14 @@ pub const PackStore = struct {
         self.next_id += 1;
         self.building.clearRetainingCapacity();
         self.entries.clearRetainingCapacity();
+        self.pending_index.clearRetainingCapacity();
     }
 
     /// The bytes of the object, read from its pack or the waiting buffer;
     /// null when the store does not hold it. The caller owns the bytes.
     pub fn get(self: *PackStore, allocator: std.mem.Allocator, id: ObjectId) !?[]u8 {
-        for (self.entries.items) |entry| {
-            if (!entry.object_id.eql(id)) continue;
+        if (self.pending_index.get(id.bytes)) |idx| {
+            const entry = self.entries.items[idx];
             const want: usize = session_pack.record_overhead + entry.compressed_len;
             const start: usize = @intCast(entry.pack_offset);
             if (start > self.building.items.len or want > self.building.items.len - start) return error.TruncatedPack;
@@ -181,28 +200,30 @@ pub const PackStore = struct {
         defer pack.deinit(self.gpa);
         var entries: std.ArrayList(pack_index.Entry) = .empty;
         defer entries.deinit(self.gpa);
-        var w: std.Io.Writer.Allocating = .fromArrayList(self.gpa, &pack);
-        try session_pack.writeHeader(&w.writer, plan.new_pack_id);
-        for (plan.copy_objects) |item| {
-            const data = (try self.get(self.gpa, item.object_id)) orelse return error.ObjectMissing;
-            defer self.gpa.free(data);
-            const offset = w.writer.end;
-            const total = try session_pack.encodeRecord(
-                self.gpa,
-                &w.writer,
-                item.object_id,
-                session_pack.flags.page,
-                data,
-            );
-            try entries.append(self.gpa, .{
-                .object_id = item.object_id,
-                .xxh3_prefilter = item.object_id.prefilter(),
-                .pack_offset = offset,
-                .compressed_len = @intCast(total - session_pack.record_overhead),
-                .uncompressed_len = item.uncompressed_len,
-            });
+        {
+            var w: std.Io.Writer.Allocating = .fromArrayList(self.gpa, &pack);
+            defer pack = w.toArrayList();
+            try session_pack.writeHeader(&w.writer, plan.new_pack_id);
+            for (plan.copy_objects) |item| {
+                const data = (try self.get(self.gpa, item.object_id)) orelse return error.ObjectMissing;
+                defer self.gpa.free(data);
+                const offset = w.writer.end;
+                const total = try session_pack.encodeRecord(
+                    self.gpa,
+                    &w.writer,
+                    item.object_id,
+                    session_pack.flags.page,
+                    data,
+                );
+                try entries.append(self.gpa, .{
+                    .object_id = item.object_id,
+                    .xxh3_prefilter = item.object_id.prefilter(),
+                    .pack_offset = offset,
+                    .compressed_len = @intCast(total - session_pack.record_overhead),
+                    .uncompressed_len = item.uncompressed_len,
+                });
+            }
         }
-        pack = w.toArrayList();
         if (entries.items.len > 0) {
             var leaf: [32]u8 = undefined;
             const pack_leaf = try packName(&leaf, plan.new_pack_id, "pack");
@@ -492,6 +513,7 @@ const PackFault = struct {
     inner: ra8_host.history.pack_file.Storage,
     fail_ext: ?[]const u8 = null,
     err: anyerror = error.NoSpaceLeft,
+    reads: usize = 0,
 
     fn cast(ctx: *anyopaque) *PackFault {
         return @ptrCast(@alignCast(ctx));
@@ -506,6 +528,7 @@ const PackFault = struct {
             }.f,
             .readAt = struct {
                 fn f(c: *anyopaque, l: []const u8, o: u64, d: []u8) anyerror!usize {
+                    cast(c).reads += 1;
                     return cast(c).inner.readAt(cast(c).inner.context, l, o, d);
                 }
             }.f,
@@ -758,4 +781,109 @@ fn closeBindOnErr(bind: *bind_mod.Bind) void {
     _ = bind.close() catch |err| {
         std.log.err("pack_store: test bind.close cleanup failed: {s}", .{@errorName(err)});
     };
+}
+
+test "compact frees pack buffer on error without leaking" {
+    const gpa = std.testing.allocator;
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
+    defer gpa.free(root);
+
+    const bind = try openBind(gpa, root);
+    errdefer closeBindOnErr(bind);
+    {
+        const packs = bind.packs;
+        var ids: [4]ObjectId = undefined;
+        for (&ids, 0..) |*id, i| {
+            const bytes = object(@intCast(i * 17 + 3));
+            id.* = ObjectId.compute(&bytes);
+            try packs.put(id.*, &bytes);
+        }
+        try packs.seal();
+
+        // Corrupt the sealed pack after header so compaction allocates pack buffer
+        // (and writes at least one record/header) before hitting error.CorruptCrc.
+        var leaf_buf: [32]u8 = undefined;
+        const pack_leaf = try packName(&leaf_buf, 1, "pack");
+        const store = ra8_host.history.storage.Store.from(&bind.session);
+        const before = try object_read.read(store, gpa, pack_leaf);
+        defer gpa.free(before);
+        const corrupted = try gpa.dupe(u8, before);
+        defer gpa.free(corrupted);
+        const e_last = packs.sealed.items[0].entries[packs.sealed.items[0].entries.len - 1];
+        const flip_at: usize = @intCast(e_last.pack_offset + ra8_session.history_pack.record_header_len);
+        corrupted[flip_at] ^= 0x01;
+        try overwriteObjectFile(store, pack_leaf, corrupted);
+
+        var live = compaction.LiveSet.init(gpa);
+        defer live.deinit();
+        // Two live objects out of four (50% dead > 30% threshold); one is valid,
+        // the last entry is corrupted so compact errors mid-loop.
+        const first_id = packs.sealed.items[0].entries[0].object_id;
+        const last_id = e_last.object_id;
+        try live.put(first_id.bytes, {});
+        try live.put(last_id.bytes, {});
+        try std.testing.expectError(error.CorruptCrc, packs.compact(&live));
+    }
+    _ = try bind.close();
+}
+
+test "duplicate put skips disk reads when verify_duplicates is off and pending_index tracks entries" {
+    const gpa = std.testing.allocator;
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
+    defer gpa.free(root);
+
+    const bind = try openBind(gpa, root);
+    errdefer closeBindOnErr(bind);
+    {
+        const packs = bind.packs;
+        var fault: PackFault = .{ .inner = packs.bytes };
+        packs.bytes = fault.storage();
+        defer packs.bytes = fault.inner;
+        packs.verify_duplicates = false;
+
+        var ids: [32]ObjectId = undefined;
+        var payloads: [32][64]u8 = undefined;
+        for (&ids, &payloads, 0..) |*id, *buf, i| {
+            buf.* = object(@intCast(i * 5 + 1));
+            id.* = ObjectId.compute(buf);
+            try packs.put(id.*, buf);
+        }
+        try std.testing.expectEqual(@as(usize, 32), packs.pending_index.count());
+        try std.testing.expectEqual(@as(usize, 32), packs.entries.items.len);
+
+        // Pending duplicate put and forged identity check.
+        try packs.put(ids[17], &payloads[17]);
+        try std.testing.expectEqual(@as(usize, 32), packs.entries.items.len);
+        try std.testing.expectError(error.ForgedIdentity, packs.put(ids[17], &payloads[18]));
+        const got_pending = (try packs.get(gpa, ids[17])).?;
+        defer gpa.free(got_pending);
+        try std.testing.expectEqualSlices(u8, &payloads[17], got_pending);
+
+        try packs.seal();
+        try std.testing.expectEqual(@as(usize, 0), packs.pending_index.count());
+        try std.testing.expectEqual(@as(usize, 0), packs.entries.items.len);
+
+        // Sealed duplicate put must perform zero disk reads.
+        fault.reads = 0;
+        try packs.put(ids[0], &payloads[0]);
+        try packs.put(ids[31], &payloads[31]);
+        try std.testing.expectEqual(@as(usize, 0), fault.reads);
+        try std.testing.expectEqual(@as(usize, 0), packs.entries.items.len);
+        try std.testing.expectError(error.ForgedIdentity, packs.put(ids[0], &payloads[1]));
+
+        // Normal compaction after deduplicated puts still succeeds.
+        var live = compaction.LiveSet.init(gpa);
+        defer live.deinit();
+        try live.put(ids[5].bytes, {});
+        const rep = try packs.compact(&live);
+        try std.testing.expectEqual(@as(usize, 1), rep.packs_removed);
+        try std.testing.expectEqual(@as(usize, 1), rep.objects_copied);
+        try std.testing.expect(packs.has(ids[5]));
+        try std.testing.expect(!packs.has(ids[0]));
+    }
+    _ = try bind.close();
 }
