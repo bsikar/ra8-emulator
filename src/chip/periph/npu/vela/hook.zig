@@ -25,6 +25,8 @@ pub const Counters = struct {
     ops: u64 = 0,
     /// MACs executed across completed jobs.
     macs: u64 = 0,
+    /// NPU_OP_IRQ commands executed across completed jobs.
+    irqs: u32 = 0,
     /// Programs stopped at an operator this model does not run yet.
     unmodelled: u32 = 0,
     /// Streams that do not walk to a STOP, or a QSIZE that cannot hold one.
@@ -100,22 +102,24 @@ fn executeStream(unit: *npu.Npu, memory: Guest, base: u32, words: []u32) void {
     readStream(memory, base, words) orelse
         return fault(unit, npu.field.status_bus_error, &counters.refused);
     const bases = regions(unit);
-    const result = vela.run.run(memory, &bases, words) catch |why| return switch (why) {
+    const cfg: vela.run.Config = .{ .macs_per_cycle = npu.macsPerCycle(unit.config) };
+    const result = vela.run.runWithConfig(memory, &bases, words, cfg) catch |why| return switch (why) {
         error.OperatorNotModelled => fault(unit, npu.field.status_parse, &counters.unmodelled),
         error.Refused => fault(unit, npu.field.status_bus_error, &counters.refused),
         else => fault(unit, npu.field.status_parse, &counters.malformed),
     };
     unit.reg[npu.off.qread / 4] = @intCast(result.summary.words * 4);
-    unit.state = npu.field.status_cmd_end | npu.field.status_irq |
-        (@as(u32, result.summary.stop_mask) << 16);
+    const mask = result.summary.stop_mask | result.irq_mask;
+    const final_status = npu.field.status_cmd_end | npu.field.status_irq | (@as(u32, mask) << 16);
     counters.jobs +%= 1;
     counters.moved +%= result.moved;
     counters.cycles +%= result.cycles;
     counters.ops +%= result.ops;
     counters.macs +%= result.macs;
+    counters.irqs +%= result.irq_count;
     unit.npu_active_cycles += result.active_cycles;
     unit.npu_stall_cycles += result.stall_cycles;
-    unit.due_irq = true;
+    unit.publishCompletion(final_status, result.cycles);
 }
 
 /// Run the stream at QBASE as a Vela program.
@@ -310,4 +314,14 @@ test "a stream larger than stack_words executes via heap fallback identically" {
     try std.testing.expectEqualSlices(u8, &bytes, &landed);
     try std.testing.expectEqual(@as(u32, 1), bench.unit.vela.jobs);
     try std.testing.expectEqual(@as(u64, 0x40), bench.unit.vela.moved);
+}
+
+test "Vela NPU_OP_IRQ latches its 16-bit mask into NPU_STATUS and counts irqs" {
+    var bench: Bench = undefined;
+    try bench.open();
+    defer bench.close();
+    try bench.submit(&[_]u32{ (0x005A << 16) | 0x0001, 0x0000_0000 });
+    try std.testing.expectEqual(@as(u32, 1), bench.unit.vela.irqs);
+    const status = peek(&bench.unit, test_npu.off.status);
+    try std.testing.expectEqual(@as(u32, 0x005A_0022), status);
 }

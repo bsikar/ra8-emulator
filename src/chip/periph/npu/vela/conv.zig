@@ -56,7 +56,18 @@ pub const Params = struct {
     activation_max: i32 = 127,
     depthwise: bool = false,
     upscale: Upscale = .none,
+    global_scale: ?bias.Record = null,
+    acc_format: u16 = 0,
 };
+
+/// Resolve one output channel's bias/scale/shift record (global-scale aware).
+pub fn channelRecord(p: Params, records: []const u8, channel: usize) ?bias.Record {
+    if (p.global_scale) |gs| {
+        const b: i40 = if (records.len > 0) (bias.at(records, channel) orelse return null).bias else 0;
+        return .{ .bias = b, .scale = gs.scale, .shift = gs.shift };
+    }
+    return bias.at(records, channel);
+}
 
 fn checkedShapeLen(s: Shape) Error!usize {
     if (s.height > max_elements or s.width > max_elements or s.depth > max_elements) return error.BadShape;
@@ -129,10 +140,10 @@ fn runStandard(
     var o: usize = 0;
     while (p.ofm.depth - o >= 4) : (o += 4) {
         const recs = [4]bias.Record{
-            bias.at(records, o) orelse return error.MissingRecord,
-            bias.at(records, o + 1) orelse return error.MissingRecord,
-            bias.at(records, o + 2) orelse return error.MissingRecord,
-            bias.at(records, o + 3) orelse return error.MissingRecord,
+            channelRecord(p, records, o) orelse return error.MissingRecord,
+            channelRecord(p, records, o + 1) orelse return error.MissingRecord,
+            channelRecord(p, records, o + 2) orelse return error.MissingRecord,
+            channelRecord(p, records, o + 3) orelse return error.MissingRecord,
         };
         const ws = [4][]const i16{
             ohwi[o * taps ..][0..taps],
@@ -143,7 +154,7 @@ fn runStandard(
         runStandardTile4(p, ifm, ws, recs, o, lut_ctx, ofm_i8, ofm_i32);
     }
     while (o < p.ofm.depth) : (o += 1) {
-        const rec = bias.at(records, o) orelse return error.MissingRecord;
+        const rec = channelRecord(p, records, o) orelse return error.MissingRecord;
         const weights = ohwi[o * taps ..][0..taps];
         const zp_total = @as(i64, p.ifm_zero_point) * conv_simd.sumWeights(weights);
         for (0..p.ofm.height) |y| {
