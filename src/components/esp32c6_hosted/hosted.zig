@@ -60,7 +60,9 @@ pub const C6 = struct {
 
     pub fn connect(self: *C6, pins: *gpio.Gpio) void {
         self.pins = pins;
-        pins.observe(self, pinChanged);
+        pins.addObserver(self, pinChanged) catch |err| {
+            std.log.warn("c6 gpio observer full: {s}", .{@errorName(err)});
+        };
         pins.setInput(self.config.handshake_port, self.config.handshake_pin, true);
         pins.setInput(self.config.data_ready_port, self.config.data_ready_pin, false);
         pins.setInput(4, 12, true);

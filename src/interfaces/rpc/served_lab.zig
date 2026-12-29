@@ -130,9 +130,10 @@ pub const State = struct {
             self.ssie_taps[idx] = .{
                 .ring = &self.audio,
                 .ssicr = &ch.ssicr,
-                .next = ch.listener,
             };
-            ch.listener = self.ssie_taps[idx].tap();
+            ch.addListener(self.ssie_taps[idx].tap()) catch |err| {
+                std.log.warn("served_lab ssie{d} listener full: {s}", .{ idx, @errorName(err) });
+            };
         }
         self.ssie_attached = true;
         for (&board.analog.channels, 0..) |*ch, idx| {
@@ -154,7 +155,7 @@ pub const State = struct {
         const board = self.owner.board();
         if (self.ssie_attached) {
             for (&board.audio.channels, 0..) |*ch, idx| {
-                ch.listener = self.ssie_taps[idx].next;
+                _ = ch.removeListener(self.ssie_taps[idx].tap());
             }
             self.ssie_attached = false;
         }
