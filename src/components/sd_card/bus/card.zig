@@ -54,6 +54,12 @@ pub const Card = struct {
     state: State = .idle,
     /// Blocks written that were past the end of the card.
     past_end: u32 = 0,
+    erase_start: ?u32 = null,
+    erase_end: ?u32 = null,
+    erased: u32 = 0,
+    erase_seq: u32 = 0,
+    bus_width_4: bool = false,
+    high_speed: bool = false,
 
     pub fn init(allocator: std.mem.Allocator) Card {
         var img = image.Image.init(allocator);
@@ -71,6 +77,12 @@ pub const Card = struct {
         self.img.release();
         self.state = .idle;
         self.past_end = 0;
+        self.erase_start = null;
+        self.erase_end = null;
+        self.erased = 0;
+        self.erase_seq = 0;
+        self.bus_width_4 = false;
+        self.high_speed = false;
     }
 
     /// Blocks currently holding data. A run that only read the card holds
@@ -130,6 +142,10 @@ pub const Card = struct {
     /// CMD0: back to idle from wherever the card was.
     pub fn goIdle(self: *Card) void {
         self.state = .idle;
+        self.erase_start = null;
+        self.erase_end = null;
+        self.bus_width_4 = false;
+        self.high_speed = false;
     }
 
     /// ACMD41 with the busy bit answered: the card has finished powering up.
@@ -169,6 +185,92 @@ pub const Card = struct {
             (c_size >> 16) & 0x3F,
             response.csd_v2,
         };
+    }
+
+    /// CMD13: 32-bit R1 card status encoding CURRENT_STATE [12:9] and READY_FOR_DATA [8].
+    pub fn status(self: *const Card) u32 {
+        const state_code: u32 = switch (self.state) {
+            .idle => 0,
+            .ready => 1,
+            .ident => 2,
+            .stby => 3,
+            .tran => 4,
+        };
+        return (state_code << 9) | (1 << 8);
+    }
+
+    /// CMD32: latch first LBA of an erase range while in transfer state.
+    pub fn setEraseStart(self: *Card, lba: u32) bool {
+        if (!self.canTransfer() or !self.holds(lba)) return false;
+        self.erase_start = lba;
+        return true;
+    }
+
+    /// CMD33: latch last LBA of an erase range while in transfer state.
+    pub fn setEraseEnd(self: *Card, lba: u32) bool {
+        if (!self.canTransfer() or !self.holds(lba)) return false;
+        self.erase_end = lba;
+        return true;
+    }
+
+    /// CMD38: erase the latched [erase_start..=erase_end] block range.
+    pub fn erase(self: *Card) bool {
+        if (!self.canTransfer()) return false;
+        const lo = self.erase_start orelse {
+            self.erase_seq +|= 1;
+            return false;
+        };
+        const hi = self.erase_end orelse {
+            self.erase_seq +|= 1;
+            return false;
+        };
+        self.erase_start = null;
+        self.erase_end = null;
+        if (hi < lo or !self.holds(lo)) return false;
+        const last = @min(hi, self.capacity() - 1);
+        self.erased +|= self.img.zero(lo, last);
+        return true;
+    }
+
+    /// ACMD6: select 1-bit (arg=0) or 4-bit (arg=2) SD data bus width.
+    pub fn setBusWidth(self: *Card, arg: u32) bool {
+        if (!self.canTransfer()) return false;
+        switch (arg & 0x3) {
+            0 => self.bus_width_4 = false,
+            2 => self.bus_width_4 = true,
+            else => return false,
+        }
+        return true;
+    }
+
+    /// ACMD51: 64-bit SD Configuration Register (SD v3.0x, 1-bit & 4-bit bus).
+    pub fn scr(self: *const Card) [8]u8 {
+        _ = self;
+        return .{ 0x02, 0x35, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    }
+
+    /// CMD6: check (bit 31=0) or switch (bit 31=1) Access Mode Group 1 (Default/High-Speed).
+    pub fn switchFunc(self: *Card, arg: u32, out: *[64]u8) bool {
+        if (!self.canTransfer()) return false;
+        @memset(out, 0);
+        const mode_switch = (arg & 0x8000_0000) != 0;
+        const req_group1: u4 = @truncate(arg & 0x0F);
+        const current: u4 = if (self.high_speed) 1 else 0;
+        const result: u4 = switch (req_group1) {
+            0, 1 => req_group1,
+            0xF => current,
+            else => 0xF,
+        };
+        if (mode_switch and (req_group1 == 0 or req_group1 == 1)) {
+            self.high_speed = req_group1 == 1;
+        }
+        // Max current 100 mA, Group 1 supports functions 0 (Default) and 1 (High-Speed).
+        out[0] = 0x00;
+        out[1] = 0x64;
+        out[12] = 0x00;
+        out[13] = 0x03;
+        out[16] = result;
+        return true;
     }
 };
 
@@ -308,4 +410,49 @@ test "loadBytes preserves custom capacity on out-of-memory" {
     @memset(raw, 0x55);
     try std.testing.expectError(error.OutOfMemory, unit_card.loadBytes(raw));
     try std.testing.expectEqual(@as(u32, 2048), unit_card.capacity());
+}
+
+test "SD-bus erase (CMD32/CMD33/CMD38) clears blocks and rejects missing bounds" {
+    var unit_card = unit();
+    defer unit_card.deinit();
+    identify(&unit_card);
+    const filled: [geometry.block_bytes]u8 = @splat(0xEE);
+    try std.testing.expect(unit_card.write(5, &filled));
+    try std.testing.expect(unit_card.write(6, &filled));
+    try std.testing.expect(!unit_card.erase());
+    try std.testing.expectEqual(@as(u32, 1), unit_card.erase_seq);
+    try std.testing.expect(unit_card.setEraseStart(5));
+    try std.testing.expect(unit_card.setEraseEnd(6));
+    try std.testing.expect(unit_card.erase());
+    try std.testing.expectEqual(@as(u32, 2), unit_card.erased);
+    try std.testing.expectEqual(@as(u32, 0), unit_card.held());
+    try std.testing.expect(!unit_card.erase());
+}
+
+test "SD-bus CMD13, ACMD6, ACMD51, and CMD6 switch function report and update state" {
+    var unit_card = unit();
+    defer unit_card.deinit();
+    try std.testing.expectEqual(@as(u32, 0x0000_0100), unit_card.status());
+    identify(&unit_card);
+    try std.testing.expectEqual(response.r1_ready, unit_card.status());
+
+    try std.testing.expect(!unit_card.setBusWidth(1));
+    try std.testing.expect(unit_card.setBusWidth(2));
+    try std.testing.expect(unit_card.bus_width_4);
+    try std.testing.expect(unit_card.setBusWidth(0));
+    try std.testing.expect(!unit_card.bus_width_4);
+
+    const reg_scr = unit_card.scr();
+    try std.testing.expectEqual(@as(u8, 0x02), reg_scr[0]);
+    try std.testing.expectEqual(@as(u8, 0x35), reg_scr[1]);
+
+    var status_block: [64]u8 = undefined;
+    // Check mode (bit 31 = 0) queries High-Speed without switching.
+    try std.testing.expect(unit_card.switchFunc(0x00FF_FFF1, &status_block));
+    try std.testing.expectEqual(@as(u8, 0x03), status_block[13]);
+    try std.testing.expectEqual(@as(u8, 1), status_block[16] & 0x0F);
+    try std.testing.expect(!unit_card.high_speed);
+    // Switch mode (bit 31 = 1) engages High-Speed.
+    try std.testing.expect(unit_card.switchFunc(0x80FF_FFF1, &status_block));
+    try std.testing.expect(unit_card.high_speed);
 }

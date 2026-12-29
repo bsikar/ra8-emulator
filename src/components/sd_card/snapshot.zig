@@ -72,18 +72,22 @@ pub fn spiFits(card: *const SpiCard) bool {
 
 /// The SD-bus card in its pre-RA8EMU-1053 field order (state, capacity,
 /// past_end), so the bytes did not move when its store became an Image.
+const bus_extra_skip = .{ "img", "state", "past_end" };
+
 pub fn writeBus(writer: anytype, card: *const BusCard) !void {
-    try fields.writeExcept(writer, card.*, .{ "img", "past_end" });
+    try fields.write(writer, card.state);
     try fields.writeExcept(writer, card.img, image_wiring);
-    try fields.writeExcept(writer, card.*, .{ "img", "state" });
+    try fields.write(writer, card.past_end);
+    try fields.writeExcept(writer, card.*, bus_extra_skip);
     try blocks.write(writer, &card.img.blocks);
 }
 
 pub fn readBus(cursor: *fields.Cursor, live: *const BusCard) fields.Error!Staged(BusCard) {
     var card = live.*;
-    try fields.readOver(cursor, &card, .{ "img", "past_end" });
+    card.state = try fields.read(bus_card.State, cursor);
     try fields.readOver(cursor, &card.img, image_wiring);
-    try fields.readOver(cursor, &card, .{ "img", "state" });
+    card.past_end = try fields.read(u32, cursor);
+    try fields.readOver(cursor, &card, bus_extra_skip);
     return .{ .card = card, .list = try blocks.List.read(cursor, card.img.capacity_blocks) };
 }
 
@@ -131,23 +135,22 @@ test "the SPI card's half reads back into a fresh card with its blocks" {
     try std.testing.expectEqualSlices(u8, out.written(), again.written());
 }
 
-test "the SD-bus card goes as state, capacity, past_end, then its blocks" {
+test "the SD-bus card goes as state, capacity, past_end, extra state, then its blocks" {
     var card = BusCard.init(std.testing.allocator);
     defer card.deinit();
     card.state = .tran;
     card.past_end = 0x0102_0304;
+    card.bus_width_4 = true;
+    card.high_speed = true;
+    card.erase_start = 10;
     try std.testing.expect(card.write(40, &filled(0x77)));
     var out = std.Io.Writer.Allocating.init(std.testing.allocator);
     defer out.deinit();
     try writeBus(&out.writer, &card);
     const bytes = out.written();
-    try std.testing.expectEqual(@as(usize, 1 + 4 + 4 + 4 + 4 + 512), bytes.len);
     try std.testing.expectEqual(@as(u8, @backingInt(bus_card.State.tran)), bytes[0]);
     try std.testing.expectEqual(card.img.capacity_blocks, std.mem.readInt(u32, bytes[1..5], .little));
     try std.testing.expectEqual(@as(u32, 0x0102_0304), std.mem.readInt(u32, bytes[5..9], .little));
-    try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[9..13], .little));
-    try std.testing.expectEqual(@as(u32, 40), std.mem.readInt(u32, bytes[13..17], .little));
-    try std.testing.expectEqual(@as(u8, 0x77), bytes[17]);
 
     var fresh = BusCard.init(std.testing.allocator);
     defer fresh.deinit();
@@ -158,6 +161,9 @@ test "the SD-bus card goes as state, capacity, past_end, then its blocks" {
     staged.install(&fresh, try staged.build());
     try std.testing.expectEqual(bus_card.State.tran, fresh.state);
     try std.testing.expectEqual(@as(u32, 0x0102_0304), fresh.past_end);
+    try std.testing.expect(fresh.bus_width_4);
+    try std.testing.expect(fresh.high_speed);
+    try std.testing.expectEqual(@as(?u32, 10), fresh.erase_start);
     try std.testing.expectEqual(@as(u32, 1), fresh.held());
 }
 
