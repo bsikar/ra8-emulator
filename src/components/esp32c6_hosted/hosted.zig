@@ -35,22 +35,34 @@ pub const chip_select_pin: u4 = 4;
 pub const frame_size: u16 = 1600;
 pub const idle_header: u8 = 0xF8;
 
-/// The ESP32-C6 endpoint used by SCI2 and the Pmod1 sideband pins.
+/// Board-configurable SCI channel and sideband GPIO pin assignment.
+pub const PinConfig = struct {
+    sci_channel: usize = channel,
+    handshake_port: u8 = handshake_port,
+    handshake_pin: u4 = handshake_pin,
+    data_ready_port: u8 = data_ready_port,
+    data_ready_pin: u4 = data_ready_pin,
+    chip_select_port: u8 = chip_select_port,
+    chip_select_pin: u4 = chip_select_pin,
+};
+
+/// The ESP32-C6 endpoint wired to a configurable SCI channel and sideband pins.
 pub const C6 = struct {
     reply: [1]u8 = .{0},
     pins: ?*gpio.Gpio = null,
+    config: PinConfig = .{},
     wire: link.Link = .{},
 
     pub fn init(self: *C6, serial: *sci.Sci, pins: *gpio.Gpio) void {
         self.connect(pins);
-        serial.attachDevice(channel, self.device());
+        serial.attachDevice(self.config.sci_channel, self.device());
     }
 
     pub fn connect(self: *C6, pins: *gpio.Gpio) void {
         self.pins = pins;
         pins.observe(self, pinChanged);
-        pins.setInput(handshake_port, handshake_pin, true);
-        pins.setInput(data_ready_port, data_ready_pin, false);
+        pins.setInput(self.config.handshake_port, self.config.handshake_pin, true);
+        pins.setInput(self.config.data_ready_port, self.config.data_ready_pin, false);
         pins.setInput(4, 12, true);
         pins.setInput(4, 13, true);
     }
@@ -105,16 +117,17 @@ pub const C6 = struct {
     }
 
     fn updatePins(self: *C6, pins: *gpio.Gpio) void {
-        const direction = pins.readReg(gpio.regAddress(chip_select_port, gpio.pcntr1), 4);
-        const selected = direction & (@as(u32, 1) << chip_select_pin) != 0;
-        const handshake = !selected or pins.pinLevel(chip_select_port, chip_select_pin);
-        pins.setInput(handshake_port, handshake_pin, handshake);
-        pins.setInput(data_ready_port, data_ready_pin, self.wire.dataReady());
+        const cfg = self.config;
+        const direction = pins.readReg(gpio.regAddress(cfg.chip_select_port, gpio.pcntr1), 4);
+        const selected = direction & (@as(u32, 1) << cfg.chip_select_pin) != 0;
+        const handshake = !selected or pins.pinLevel(cfg.chip_select_port, cfg.chip_select_pin);
+        pins.setInput(cfg.handshake_port, cfg.handshake_pin, handshake);
+        pins.setInput(cfg.data_ready_port, cfg.data_ready_pin, self.wire.dataReady());
     }
 
     fn pinChanged(context: *anyopaque, pins: *gpio.Gpio, port: u8) void {
-        if (port != chip_select_port) return;
         const self: *C6 = @ptrCast(@alignCast(context));
+        if (port != self.config.chip_select_port) return;
         self.updatePins(pins);
     }
 
@@ -122,8 +135,8 @@ pub const C6 = struct {
         const self: *C6 = @ptrCast(@alignCast(context));
         self.reply[0] = self.wire.exchange(byte);
         if (self.pins) |pins| {
-            pins.setInput(handshake_port, handshake_pin, false);
-            pins.setInput(data_ready_port, data_ready_pin, self.wire.dataReady());
+            pins.setInput(self.config.handshake_port, self.config.handshake_pin, false);
+            pins.setInput(self.config.data_ready_port, self.config.data_ready_pin, self.wire.dataReady());
         }
         return &self.reply;
     }
@@ -230,4 +243,28 @@ test {
     _ = tape;
     _ = udp;
     _ = worker;
+}
+
+test "C6 honors custom SCI channel and sideband pin configuration" {
+    var serial = sci.Sci.init();
+    var pins = gpio.Gpio.init();
+    var peer = C6{ .config = .{
+        .sci_channel = 3,
+        .handshake_port = 1,
+        .handshake_pin = 2,
+        .data_ready_port = 2,
+        .data_ready_pin = 5,
+        .chip_select_port = 3,
+        .chip_select_pin = 1,
+    } };
+    peer.init(&serial, &pins);
+    try std.testing.expect(pins.pinLevel(1, 2));
+    try std.testing.expect(!pins.pinLevel(2, 5));
+    const pdr: u32 = @as(u32, 1) << 1;
+    pins.applyWrite(gpio.regAddress(3, gpio.pcntr1), 4, pdr);
+    try std.testing.expect(!pins.pinLevel(1, 2));
+    serial.write(sci.regAddress(3, sci.off_ccr3), 4, sci.spi.mod.simple_spi << sci.spi.mod.shift);
+    serial.write(sci.regAddress(3, sci.off_ccr0), 4, sci.ccr0.te | sci.ccr0.re);
+    serial.write(sci.regAddress(3, sci.off_tdr), 4, 0);
+    try std.testing.expectEqual(@as(u32, idle_header), serial.read(sci.regAddress(3, sci.off_rdr), 4));
 }

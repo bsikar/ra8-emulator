@@ -3,16 +3,9 @@
 //!
 //! The part is a register file behind an eight-bit pointer: a transfer names
 //! its start register in the first write byte, then config bytes land or a
-//! burst read serves from there, the pointer auto-incrementing either way. A
-//! driver probes WHO_AM_I, sets an output data rate, then reads the gyro and
-//! accelerometer blocks.
-//!
-//! What dev never checked is whether the part had been started. Its output
-//! registers were seeded at reset and served from power-down, so an image
-//! that never wrote CTRL1_XL or CTRL2_G read steady motion in the emulator
-//! and nothing at all on the bench. It also carried a flat 256-byte file
-//! that took a write anywhere, so a driver could store over WHO_AM_I and
-//! have the part identify as whatever it had just written.
+//! burst read serves from there, auto-incrementing when CTRL3_C.IF_INC is set.
+//! A driver probes WHO_AM_I, sets an output data rate, then reads the gyro,
+//! accelerometer, and temperature blocks.
 const std = @import("std");
 
 const bus = @import("ra8_chip").periph.riic.bus;
@@ -25,19 +18,31 @@ pub const reg = struct {
     pub const who_am_i: u8 = 0x0F;
     pub const ctrl1_xl: u8 = 0x10;
     pub const ctrl2_g: u8 = 0x11;
+    pub const ctrl3_c: u8 = 0x12;
     pub const status: u8 = 0x1E;
+    pub const out_temp_l: u8 = 0x20;
+    pub const out_temp_h: u8 = 0x21;
     pub const outx_l_g: u8 = 0x22;
+    pub const outx_l_a: u8 = 0x28;
     pub const outz_l_a: u8 = 0x2C;
     pub const count: usize = 0x80;
+};
+
+/// CTRL3_C control bits (DS12140 Section 9.14).
+pub const ctrl3 = struct {
+    pub const sw_reset: u8 = 0x01;
+    pub const if_inc: u8 = 0x04;
 };
 
 /// What a probe reads back to know the part is there.
 pub const identity: u8 = 0x6C;
 
-/// The two output blocks, and which control register starts each. An output
+/// The output blocks, and which control register starts each. An output
 /// data rate of zero is power-down, so the high nibble deciding it is the
 /// whole of "has this been started".
 pub const output = struct {
+    pub const temp_first: u8 = 0x20;
+    pub const temp_last: u8 = 0x21;
     pub const gyro_first: u8 = 0x22;
     pub const gyro_last: u8 = 0x27;
     pub const accel_first: u8 = 0x28;
@@ -45,30 +50,37 @@ pub const output = struct {
     pub const odr_shift: u3 = 4;
 };
 
-/// STATUS_REG's data-ready bits.
+/// STATUS_REG's data-ready bits (XLDA, GDA, TDA).
 pub const ready = struct {
     pub const accel: u8 = 0x01;
     pub const gyro: u8 = 0x02;
+    pub const temp: u8 = 0x04;
 };
 
-/// The synthetic samples the register file comes up holding, dev's own
-/// values: about +1 g on accelerometer Z at +-2 g full scale, and a small
-/// steady rate on gyroscope X.
+/// The synthetic samples the register file comes up holding: about +1 g on
+/// accelerometer Z at +-2 g full scale, a small steady rate on gyroscope X,
+/// and 25 C (0 LSB) on temperature.
 pub const seed = struct {
     pub const accel_z: u16 = 0x4000;
     pub const gyro_x: u16 = 0x0100;
+    pub const temp: u16 = 0x0000;
 };
 
+fn defaultRegisters() [reg.count]u8 {
+    var reset = @as([reg.count]u8, @splat(0));
+    reset[reg.who_am_i] = identity;
+    reset[reg.ctrl3_c] = ctrl3.if_inc;
+    reset[reg.out_temp_l] = @truncate(seed.temp);
+    reset[reg.out_temp_h] = @truncate(seed.temp >> 8);
+    reset[reg.outz_l_a] = @truncate(seed.accel_z);
+    reset[reg.outz_l_a + 1] = @truncate(seed.accel_z >> 8);
+    reset[reg.outx_l_g] = @truncate(seed.gyro_x);
+    reset[reg.outx_l_g + 1] = @truncate(seed.gyro_x >> 8);
+    return reset;
+}
+
 pub const Imu = struct {
-    registers: [reg.count]u8 = blk: {
-        var reset = @as([reg.count]u8, @splat(0));
-        reset[reg.who_am_i] = identity;
-        reset[reg.outz_l_a] = @truncate(seed.accel_z);
-        reset[reg.outz_l_a + 1] = @truncate(seed.accel_z >> 8);
-        reset[reg.outx_l_g] = @truncate(seed.gyro_x);
-        reset[reg.outx_l_g + 1] = @truncate(seed.gyro_x >> 8);
-        break :blk reset;
-    },
+    registers: [reg.count]u8 = defaultRegisters(),
     /// Where the pointer stands, and whether this transfer has named it.
     pointer: u8 = 0,
     pointed: bool = false,
@@ -76,20 +88,22 @@ pub const Imu = struct {
     /// Bursts the controller drained, and config bytes that landed.
     reads: u32 = 0,
     writes: u32 = 0,
+    /// Software resets carried out via CTRL3_C.SW_RESET.
+    resets: u8 = 0,
     /// Stores into a register the part owns: WHO_AM_I, STATUS_REG and the
-    /// output blocks. dev let every one of them land.
+    /// output blocks (temperature, gyro, accel).
     read_only: u32 = 0,
     /// A pointer byte naming a register past the end of the map.
     bad_pointer: u32 = 0,
-    /// Bytes asked for past the end of the map. dev widened the pointer to
-    /// sixteen bits over a 256-byte file and served zeros out there.
+    /// Bytes asked for past the end of the map.
     past_end: u32 = 0,
     /// Output reads taken with that half of the part still in power-down.
     unstarted: u32 = 0,
 
     pub fn quiet(self: *const Imu) bool {
-        return self.reads == 0 and self.writes == 0 and self.read_only == 0 and
-            self.bad_pointer == 0 and self.past_end == 0 and self.unstarted == 0;
+        return self.reads == 0 and self.writes == 0 and self.resets == 0 and
+            self.read_only == 0 and self.bad_pointer == 0 and self.past_end == 0 and
+            self.unstarted == 0;
     }
 
     pub fn accelRunning(self: *const Imu) bool {
@@ -98,6 +112,35 @@ pub const Imu = struct {
 
     pub fn gyroRunning(self: *const Imu) bool {
         return self.registers[reg.ctrl2_g] >> output.odr_shift != 0;
+    }
+
+    pub fn autoIncrement(self: *const Imu) bool {
+        return self.registers[reg.ctrl3_c] & ctrl3.if_inc != 0;
+    }
+
+    /// Inject raw 16-bit little-endian accelerometer samples (X, Y, Z).
+    pub fn setAccel(self: *Imu, x: i16, y: i16, z: i16) void {
+        self.putSample(reg.outx_l_a, x);
+        self.putSample(reg.outx_l_a + 2, y);
+        self.putSample(reg.outx_l_a + 4, z);
+    }
+
+    /// Inject raw 16-bit little-endian gyroscope samples (X, Y, Z).
+    pub fn setGyro(self: *Imu, x: i16, y: i16, z: i16) void {
+        self.putSample(reg.outx_l_g, x);
+        self.putSample(reg.outx_l_g + 2, y);
+        self.putSample(reg.outx_l_g + 4, z);
+    }
+
+    /// Inject a raw 16-bit little-endian temperature sample (256 LSB/C, 0 = 25 C).
+    pub fn setTemp(self: *Imu, raw: i16) void {
+        self.putSample(reg.out_temp_l, raw);
+    }
+
+    fn putSample(self: *Imu, at: u8, sample: i16) void {
+        const bits: u16 = @bitCast(sample);
+        self.registers[at] = @truncate(bits);
+        self.registers[at + 1] = @truncate(bits >> 8);
     }
 
     /// The pointer first, then payload. A pointer past the map is refused
@@ -122,20 +165,35 @@ pub const Imu = struct {
             self.past_end +|= 1;
             return;
         }
-        if (owned(self.pointer)) {
+        if (self.pointer == reg.ctrl3_c and byte & ctrl3.sw_reset != 0) {
+            self.registers = defaultRegisters();
+            self.resets +|= 1;
+            self.writes +|= 1;
+        } else if (owned(self.pointer)) {
             self.read_only +|= 1;
         } else {
             self.registers[self.pointer] = byte;
             self.writes +|= 1;
         }
-        self.pointer += 1;
+        if (self.autoIncrement()) self.pointer += 1;
     }
 
     /// Serve from the pointer on. A block whose half of the part was never
     /// started answers nothing at all, and a burst that reaches the end of
     /// the map stops there rather than running on into zeros.
     pub fn read(self: *Imu, into: []u8) usize {
+        if (self.pointer >= reg.count) {
+            self.past_end +|= 1;
+            return 0;
+        }
         if (self.gated()) return 0;
+        if (!self.autoIncrement()) {
+            if (into.len == 0) return 0;
+            const byte = self.value(self.pointer);
+            @memset(into, byte);
+            self.reads +|= 1;
+            return into.len;
+        }
         var served: usize = 0;
         while (served < into.len) : (served += 1) {
             const at = @as(usize, self.pointer) + served;
@@ -160,11 +218,18 @@ pub const Imu = struct {
         var bits: u8 = 0;
         if (self.accelRunning()) bits |= ready.accel;
         if (self.gyroRunning()) bits |= ready.gyro;
+        if (self.accelRunning() or self.gyroRunning()) bits |= ready.temp;
         return bits;
     }
 
     fn gated(self: *Imu) bool {
         const at = self.pointer;
+        if (at >= output.temp_first and at <= output.temp_last and
+            !self.accelRunning() and !self.gyroRunning())
+        {
+            self.unstarted +|= 1;
+            return true;
+        }
         if (at >= output.gyro_first and at <= output.gyro_last and !self.gyroRunning()) {
             self.unstarted +|= 1;
             return true;
@@ -196,7 +261,7 @@ pub const Imu = struct {
 /// Registers the part writes and the host only reads.
 fn owned(at: u8) bool {
     if (at == reg.who_am_i or at == reg.status) return true;
-    return at >= output.gyro_first and at <= output.accel_last;
+    return at >= output.temp_first and at <= output.accel_last;
 }
 
 fn writeThunk(context: *anyopaque, byte: u8) void {
@@ -290,7 +355,7 @@ test "an accelerometer read is gated on its own control register" {
     try std.testing.expectEqual(@as(u32, 1), imu.unstarted);
 }
 
-test "status reports data ready for whichever half is running" {
+test "status reports data ready for whichever half is running plus TDA" {
     var imu = Imu{};
     var buffer: [1]u8 = undefined;
     imu.write(reg.status);
@@ -300,7 +365,7 @@ test "status reports data ready for whichever half is running" {
     start(&imu);
     imu.write(reg.status);
     _ = imu.read(buffer[0..]);
-    try std.testing.expectEqual(ready.accel | ready.gyro, buffer[0]);
+    try std.testing.expectEqual(ready.accel | ready.gyro | ready.temp, buffer[0]);
 }
 
 test "status is the part's to write" {
@@ -391,4 +456,69 @@ test "writing the last valid register succeeds cleanly and only an extra byte co
     try std.testing.expectEqual(@as(u8, 0x33), imu.registers[reg.count - 1]);
     try std.testing.expectEqual(@as(u32, 1), imu.writes);
     try std.testing.expectEqual(@as(u32, 1), imu.past_end);
+}
+
+test "CTRL3_C SW_RESET self-clears and restores defaults including IF_INC" {
+    var imu = Imu{};
+    try std.testing.expectEqual(ctrl3.if_inc, imu.registers[reg.ctrl3_c]);
+    start(&imu);
+    imu.write(reg.ctrl3_c);
+    imu.write(ctrl3.sw_reset);
+    imu.stop();
+    try std.testing.expectEqual(@as(u8, 1), imu.resets);
+    try std.testing.expectEqual(ctrl3.if_inc, imu.registers[reg.ctrl3_c]);
+    try std.testing.expectEqual(@as(u8, 0), imu.registers[reg.ctrl1_xl]);
+    try std.testing.expectEqual(identity, imu.registers[reg.who_am_i]);
+}
+
+test "clearing CTRL3_C.IF_INC disables pointer auto-increment on writes and reads" {
+    var imu = Imu{};
+    imu.write(reg.ctrl3_c);
+    imu.write(0x00);
+    imu.stop();
+    imu.write(reg.ctrl1_xl);
+    imu.write(0x10);
+    imu.write(0x40);
+    imu.stop();
+    try std.testing.expectEqual(@as(u8, 0x40), imu.registers[reg.ctrl1_xl]);
+    try std.testing.expectEqual(@as(u8, 0x00), imu.registers[reg.ctrl2_g]);
+    imu.write(reg.who_am_i);
+    var buf: [3]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 3), imu.read(&buf));
+    try std.testing.expectEqualSlices(u8, &.{ identity, identity, identity }, &buf);
+}
+
+test "OUT_TEMP registers are read-only and sample injection updates accel, gyro, and temp" {
+    var imu = Imu{};
+    imu.write(reg.out_temp_l);
+    imu.write(0xAA);
+    imu.write(0xBB);
+    imu.stop();
+    try std.testing.expectEqual(@as(u32, 2), imu.read_only);
+    try std.testing.expectEqual(@as(u8, 0), imu.registers[reg.out_temp_l]);
+
+    imu.setTemp(512);
+    imu.setAccel(-100, 200, -300);
+    imu.setGyro(10, -20, 30);
+    start(&imu);
+    var temp_buf: [2]u8 = undefined;
+    imu.write(reg.out_temp_l);
+    try std.testing.expectEqual(@as(usize, 2), imu.read(&temp_buf));
+    try std.testing.expectEqual(@as(i16, 512), std.mem.readInt(i16, &temp_buf, .little));
+    imu.stop();
+
+    var accel_buf: [6]u8 = undefined;
+    imu.write(reg.outx_l_a);
+    try std.testing.expectEqual(@as(usize, 6), imu.read(&accel_buf));
+    try std.testing.expectEqual(@as(i16, -100), std.mem.readInt(i16, accel_buf[0..2], .little));
+    try std.testing.expectEqual(@as(i16, 200), std.mem.readInt(i16, accel_buf[2..4], .little));
+    try std.testing.expectEqual(@as(i16, -300), std.mem.readInt(i16, accel_buf[4..6], .little));
+    imu.stop();
+
+    var gyro_buf: [6]u8 = undefined;
+    imu.write(reg.outx_l_g);
+    try std.testing.expectEqual(@as(usize, 6), imu.read(&gyro_buf));
+    try std.testing.expectEqual(@as(i16, 10), std.mem.readInt(i16, gyro_buf[0..2], .little));
+    try std.testing.expectEqual(@as(i16, -20), std.mem.readInt(i16, gyro_buf[2..4], .little));
+    try std.testing.expectEqual(@as(i16, 30), std.mem.readInt(i16, gyro_buf[4..6], .little));
 }

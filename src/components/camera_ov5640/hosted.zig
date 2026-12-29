@@ -3,90 +3,136 @@
 //! hands over packed R, G, B bytes, three a pixel, and this wraps it as the
 //! FrameSource the CEU reads: converted to the format the firmware last
 //! wrote into the OV5640's FORMAT CONTROL register and scaled to the size it
-//! programmed. The camera never opens a host file or device itself.
+//! programmed, or emitting the OV5640 color-bar test pattern when 0x503D bit 7
+//! is enabled. The camera never opens a host file or device itself.
 const std = @import("std");
 
 const convert = @import("pixel_convert.zig");
 const converted = @import("converted_source.zig");
 const frame_source = @import("ra8_chip").periph.frame_source;
 const gradient = @import("ra8_chip").periph.gradient_source;
+const sccb = @import("sccb.zig");
+
+/// Eight standard OV5640 vertical color bars (white, yellow, cyan, green,
+/// magenta, red, blue, black) as an 8x1 RGB888 strip scaled to any output.
+pub const color_bar_pixels = [_]u8{
+    255, 255, 255,
+    255, 255, 0,
+    0,   255, 255,
+    0,   255, 0,
+    255, 0,   255,
+    255, 0,   0,
+    0,   0,   255,
+    0,   0,   0,
+};
+
+pub fn colorBarFrame() convert.Frame {
+    return .{ .width = 8, .height = 1, .pixels = &color_bar_pixels };
+}
+
+fn colorBarsActive(test_pattern: ?*const u8) bool {
+    const ptr = test_pattern orelse return false;
+    return (ptr.* & sccb.test_mode.enable) != 0;
+}
+
+fn frameOf(pic: anytype) convert.Frame {
+    return .{ .width = pic.width, .height = pic.height, .pixels = pic.pixels };
+}
+
+fn previewFrame(pic: anytype) ?frame_source.Preview {
+    const pixels = std.math.mul(usize, pic.width, pic.height) catch return null;
+    const needed = std.math.mul(usize, pixels, 3) catch return null;
+    if (needed == 0 or pic.pixels.len < needed) return null;
+    return .{ .width = pic.width, .height = pic.height, .pixels = pic.pixels[0..needed] };
+}
 
 /// OV5640 FORMAT CONTROL (0x4300): bits 7:4 pick the output format. 0x6 is
-/// RGB565. 0x3 is YUV422, which the camera example writes (0x30), and the
-/// model reads every other value as YUV422 too, the only other format the
-/// converter produces.
+/// RGB565. 0x3 is YUV422, and every other value converts as YUV422.
 pub fn formatFor(control: u8) convert.Format {
     return if (control >> 4 == 0x6) .rgb565 else .yuv422;
 }
 
-/// The FrameSource for a host input the application opened, or the
-/// gradient when there is none (`input` is null). `input` also has
-/// `label()` and `detail()`, which the report prints. The source owns the
-/// input, and on an error this closes it.
+/// The FrameSource for a host input the application opened, or the gradient
+/// when there is none (`input` is null).
 pub fn wrap(allocator: std.mem.Allocator, input: anytype, format_control: *const u8) !frame_source.FrameSource {
     const opened = input orelse return gradient.source();
     errdefer opened.close();
     return Hosted(@TypeOf(opened.*)).open(allocator, opened, format_control, opened.label(), opened.detail());
 }
 
-/// The FrameSource over `Input`: a host object with `picture(self, when)`,
-/// which returns a value with `width`, `height` and RGB888 `pixels` for a
-/// capture armed at `when` emulated ns, and `close(self)`.
+/// Sensor-aware wrapper that also observes OV5640 0x503D test pattern control.
+pub fn wrapSensor(
+    allocator: std.mem.Allocator,
+    input: anytype,
+    sensor: *const sccb.Sensor,
+) !frame_source.FrameSource {
+    const opened = input orelse return gradient.source();
+    errdefer opened.close();
+    return Hosted(@TypeOf(opened.*)).openWithSensor(allocator, opened, sensor, opened.label(), opened.detail());
+}
+
+const FrameSource = frame_source.FrameSource;
+
+/// The FrameSource over `Input`: a host object with `picture(self, when)` and
+/// `close(self)`.
 pub fn Hosted(comptime Input: type) type {
     return struct {
         const Self = @This();
-
         allocator: std.mem.Allocator,
         input: *Input,
         converted: converted.Converted,
-        /// The sensor's FORMAT CONTROL byte, read again at every capture.
         format_control: *const u8,
+        test_pattern: ?*const u8 = null,
 
-        /// The source owns `input` from here on, and closing it closes the
-        /// input. On an error the caller still owns `input` rationale.
-        pub fn open(
-            allocator: std.mem.Allocator,
-            input: *Input,
-            format_control: *const u8,
-            label: []const u8,
-            detail: []const u8,
-        ) !frame_source.FrameSource {
-            const self = try allocator.create(Self);
-            // frame() reads the sensor register before each capture, on the
-            // engine thread; opening never touches the board (RA8EMU-227).
-            self.* = .{
-                .allocator = allocator,
-                .input = input,
-                .converted = .{ .input = .{ .width = 0, .height = 0, .pixels = &.{} }, .format = .yuv422 },
-                .format_control = format_control,
-            };
-            return .{ .context = self, .vtable = &vtable, .label = label, .detail = detail };
+        pub fn open(a: std.mem.Allocator, i: *Input, fc: *const u8, l: []const u8, d: []const u8) !FrameSource {
+            return openWith(a, i, fc, null, l, d);
         }
 
-        const vtable = frame_source.FrameSource.VTable{
-            .frame = frame,
-            .fill = fill,
-            .close = close,
-            .preview = preview,
-        };
+        pub fn openWithSensor(
+            a: std.mem.Allocator,
+            i: *Input,
+            s: *const sccb.Sensor,
+            l: []const u8,
+            d: []const u8,
+        ) !FrameSource {
+            return openWith(a, i, &s.format, &s.test_pattern, l, d);
+        }
+
+        fn openWith(
+            a: std.mem.Allocator,
+            i: *Input,
+            fc: *const u8,
+            tp: ?*const u8,
+            l: []const u8,
+            d: []const u8,
+        ) !FrameSource {
+            const self = try a.create(Self);
+            self.* = .{
+                .allocator = a,
+                .input = i,
+                .converted = .{ .input = .{ .width = 0, .height = 0, .pixels = &.{} }, .format = .yuv422 },
+                .format_control = fc,
+                .test_pattern = tp,
+            };
+            return .{ .context = self, .vtable = &vtable, .label = l, .detail = d };
+        }
+
+        const vtable = FrameSource.VTable{ .frame = frame, .fill = fill, .close = close, .preview = preview };
 
         fn preview(context: *anyopaque) ?frame_source.Preview {
             const self: *Self = @ptrCast(@alignCast(context));
-            const pic = self.input.picture(0);
-            const pixels = std.math.mul(usize, pic.width, pic.height) catch return null;
-            const needed = std.math.mul(usize, pixels, 3) catch return null;
-            if (needed == 0 or pic.pixels.len < needed) return null;
-            return .{
-                .width = pic.width,
-                .height = pic.height,
-                .pixels = pic.pixels[0..needed],
-            };
+            if (colorBarsActive(self.test_pattern)) {
+                return .{ .width = 8, .height = 1, .pixels = &color_bar_pixels };
+            }
+            return previewFrame(self.input.picture(0));
         }
 
         fn frame(context: *anyopaque, when: u64, shape: frame_source.Shape) void {
             const self: *Self = @ptrCast(@alignCast(context));
-            const picture = self.input.picture(when);
-            self.converted.input = .{ .width = picture.width, .height = picture.height, .pixels = picture.pixels };
+            self.converted.input = if (colorBarsActive(self.test_pattern))
+                colorBarFrame()
+            else
+                frameOf(self.input.picture(when));
             self.converted.format = formatFor(self.format_control.*);
             self.converted.source().frame(when, shape);
         }
@@ -104,8 +150,6 @@ pub fn Hosted(comptime Input: type) type {
         }
     };
 }
-
-/// A host input with one line, red then green, that records what it is asked.
 const Fake = struct {
     pixels: [6]u8 = .{ 255, 0, 0, 0, 255, 0 },
     asked: ?u64 = null,
@@ -161,6 +205,26 @@ test "each capture asks for the picture at its time, and closing closes the inpu
     try std.testing.expectEqual(@as(?u64, 1234), fake.asked);
     source.close();
     try std.testing.expect(fake.closed);
+}
+
+test "0x503D color-bar test pattern overrides host input in Hosted source" {
+    var fake: Fake = .{};
+    var sensor: sccb.Sensor = .{ .format = 0x6F, .test_pattern = sccb.test_mode.enable };
+    const source = try Hosted(Fake).openWithSensor(std.testing.allocator, &fake, &sensor, "fake", "fake:0");
+    defer source.close();
+
+    // 8 pixels RGB565 = 16 bytes; first bar white (0xFFFF), last bar black (0x0000).
+    source.frame(42, .{ .width = 16, .lines = 1 });
+    try std.testing.expectEqual(@as(?u64, null), fake.asked);
+    var line: [16]u8 = undefined;
+    source.fill(0, 0, &line);
+    try std.testing.expectEqualSlices(u8, &.{ 0xFF, 0xFF }, line[0..2]);
+    try std.testing.expectEqualSlices(u8, &.{ 0x00, 0x00 }, line[14..16]);
+
+    // Disabling 0x503D resumes host input.
+    sensor.test_pattern = 0;
+    source.frame(99, .{ .width = 4, .lines = 1 });
+    try std.testing.expectEqual(@as(?u64, 99), fake.asked);
 }
 
 test "preview rejects truncated or overflowing RGB888 frames" {

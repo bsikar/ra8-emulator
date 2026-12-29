@@ -2,6 +2,7 @@
 const std = @import("std");
 
 const Button = @import("button/button.zig").Button;
+const button_mod = @import("button/button.zig");
 const C6 = @import("esp32c6_hosted/hosted.zig").C6;
 const c6_snapshot = @import("esp32c6_hosted/snapshot.zig");
 const catalog = @import("catalog.zig");
@@ -14,11 +15,12 @@ const Led = @import("led/led.zig").Led;
 const lsm6dso = @import("imu_lsm6dso/lsm6dso.zig");
 const Modem = @import("modem_at/modem.zig").Modem;
 const modem_snapshot = @import("modem_at/snapshot.zig");
+const ov5640 = @import("camera_ov5640/sccb.zig");
 const Panel = @import("eink_it8951/panel.zig").Panel;
 const panel_snapshot = @import("eink_it8951/snapshot.zig");
 const parts = @import("parts.zig");
 
-pub const Tag = enum { imu, gauge, panel, modem, c6, button, led };
+pub const Tag = enum { imu, gauge, panel, modem, c6, button, led, camera };
 pub const names = .{
     parts.imu_name,
     parts.gauge_name,
@@ -27,6 +29,7 @@ pub const names = .{
     parts.c6_name,
     parts.button_name,
     parts.led_name,
+    parts.camera_name,
 };
 
 pub fn name(tag: Tag) []const u8 {
@@ -45,7 +48,7 @@ pub fn cast(comptime T: type, state: *anyopaque) *T {
 }
 
 /// Each model's own state type, in `Tag` order.
-const states = .{ Imu, Gauge, Panel, Modem, C6, Button, Led };
+const states = .{ Imu, Gauge, Panel, Modem, C6, Button, Led, ov5640.Sensor };
 
 /// A model binds this to hand back its callbacks. Only its address is taken.
 fn Probe(comptime State: type) type {
@@ -110,10 +113,13 @@ pub fn writePayload(writer: *std.Io.Writer, tag: Tag, state: *anyopaque) !void {
         .button => {
             const button = cast(Button, state);
             try fields.write(writer, button.pressed);
+            try fields.write(writer, button.polarity);
+            try fields.write(writer, button.irq_channel);
             const link: ?ButtonLink = if (button.link) |held| .{ .port = held.port, .pin = held.pin } else null;
             try fields.write(writer, link);
         },
         .led => try fields.write(writer, cast(Led, state).*),
+        .camera => try fields.write(writer, cast(ov5640.Sensor, state).*),
     }
 }
 
@@ -123,7 +129,7 @@ pub fn readPayload(tag: Tag, state: *anyopaque, pins: *chip.periph.gpio.Gpio, cu
     switch (tag) {
         .imu => {
             const value = try fields.read(Imu, cursor);
-            if (!cursor.done() or value.pointer >= value.registers.len) return error.BadValue;
+            if (!cursor.done() or value.pointer > value.registers.len) return error.BadValue;
             cast(Imu, state).* = value;
         },
         .gauge => {
@@ -141,11 +147,18 @@ pub fn readPayload(tag: Tag, state: *anyopaque, pins: *chip.periph.gpio.Gpio, cu
             if (!cursor.done()) return error.BadValue;
             cast(Led, state).* = value;
         },
+        .camera => {
+            const value = try fields.read(ov5640.Sensor, cursor);
+            if (!cursor.done() or value.pointer_bytes > ov5640.reg.pointer_bytes) return error.BadValue;
+            cast(ov5640.Sensor, state).* = value;
+        },
     }
 }
 
 fn readButton(button: *Button, pins: *chip.periph.gpio.Gpio, cursor: *fields.Cursor) !void {
     const pressed = try fields.read(bool, cursor);
+    const polarity = try fields.read(button_mod.Polarity, cursor);
+    const irq_channel = try fields.read(?u8, cursor);
     const link = try fields.read(?ButtonLink, cursor);
     if (!cursor.done()) return error.BadValue;
     const resolved: ?@TypeOf(button.link.?) = if (link) |held| blk: {
@@ -153,6 +166,8 @@ fn readButton(button: *Button, pins: *chip.periph.gpio.Gpio, cursor: *fields.Cur
         break :blk .{ .pins = pins, .port = held.port, .pin = held.pin };
     } else null;
     button.pressed = pressed;
+    button.polarity = polarity;
+    button.irq_channel = irq_channel;
     button.link = resolved;
 }
 
@@ -238,4 +253,16 @@ test "attachment strict malformed pointed and panel burst payloads reject safely
     defer target_panel.deinit();
     try std.testing.expectError(error.BadValue, roundtrip(.panel, &panel, &target_panel, &pins));
     try std.testing.expectEqual(@as(usize, 0), target_panel.burst.len);
+}
+
+test "attachment strict IMU pointer at 0x80 after writing last register round-trips cleanly" {
+    var pins: chip.periph.gpio.Gpio = .{};
+    var imu: Imu = .{};
+    imu.write(lsm6dso.reg.count - 1);
+    imu.write(0x55);
+    try std.testing.expectEqual(@as(u8, lsm6dso.reg.count), imu.pointer);
+    var restored: Imu = .{};
+    try roundtrip(.imu, &imu, &restored, &pins);
+    try std.testing.expectEqual(@as(u8, lsm6dso.reg.count), restored.pointer);
+    try std.testing.expectEqual(@as(u8, 0x55), restored.registers[lsm6dso.reg.count - 1]);
 }

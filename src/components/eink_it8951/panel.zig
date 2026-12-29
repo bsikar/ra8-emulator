@@ -8,24 +8,20 @@
 const std = @import("std");
 
 pub const busy = @import("busy.zig");
+const gpio = @import("ra8_chip").periph.gpio;
+pub const hrdy = @import("hrdy.zig");
 pub const image = @import("image.zig");
+pub const mem_burst = @import("mem_burst.zig");
+const pixel_load = @import("pixel_load.zig");
 const proto = @import("wire.zig");
 pub const refresh = @import("refresh.zig");
 pub const snapshot = @import("snapshot.zig");
 const spi = @import("ra8_chip").periph.spi;
 pub const wire = @import("wire.zig");
 
-/// The LUT busy model, re-exported so a caller reaches it through the
-/// panel rather than by a second import.
 pub const lut = busy;
-/// Which SPI_B channel the panel is wired to. The model's own rule; see the
-/// header.
 pub const line_channel: usize = 0;
-pub const hrdy = @import("hrdy.zig");
-
-/// How many host registers the model keeps. Small on purpose: the driver
-/// touches a handful, and one nothing ever wrote reads zero anyway.
-const register_slots: usize = 8;
+pub const register_slots: usize = 64;
 /// What the next assembled word means.
 const State = enum { preamble, command, data };
 const Register = struct {
@@ -35,18 +31,13 @@ const Register = struct {
 pub const Panel = struct {
     pub const EventHook = struct { context: *anyopaque, refreshFn: *const fn (*anyopaque, *const Panel) void };
     state: State = .preamble,
-    /// A high byte is latched and waiting for the low byte behind it.
     high: ?u8 = null,
     burst: proto.Burst = .{},
-    /// The command in flight, and how many of its data words have arrived.
     command: ?proto.Command = null,
     data_index: u32 = 0,
-    /// The command in flight was refused. Its data words are its own and the
-    /// refusal has already been counted, so they are dropped without being
-    /// counted again as strays.
     refusing: bool = false,
-    /// Awake until the firmware issues SLEEP.
     awake: bool = true,
+    standby: bool = false,
     registers: [register_slots]Register = @splat(Register{}),
     register_count: usize = 0,
     reg_address: u16 = 0,
@@ -54,7 +45,6 @@ pub const Panel = struct {
     vcom_mv: u16 = proto.vcom.power_on_mv,
     info_index: u16 = 0,
 
-    /// The rectangle the load in flight declared, and the pixels left in it.
     load_width: u16 = 0,
     load_height: u16 = 0,
     load_x: u16 = 0,
@@ -68,25 +58,22 @@ pub const Panel = struct {
     event_hook: ?EventHook = null,
     loaded_pixels: u32 = 0,
     display_args: [5]u16 = @splat(0),
-    /// The film: busy while a refresh is still being driven.
+    display_buf_addr: u32 = proto.info.img_buf_addr,
+    mem: mem_burst.MemBurst = .{},
+    hrdy_state: hrdy.State = .{},
+    hrdy_pins: ?*gpio.Gpio = null,
+    hrdy_port: u8 = hrdy.port,
+    hrdy_pin: u4 = hrdy.pin,
     film: busy.Lut = .{},
-    /// Commands the panel took.
     commands: u32 = 0,
-    /// Pixels streamed into a load, and refreshes asked for.
     pixels: u64 = 0,
     refreshes: u32 = 0,
     last_waveform: u16 = 0,
-    /// Commands refused because the panel was asleep.
     asleep: u32 = 0,
-    /// Pixel words past the end of the declared rectangle.
     overrun: u32 = 0,
-    /// Device-info reads past the end of the block.
     overdrain: u32 = 0,
-    /// Data words with no command in flight.
     stray: u32 = 0,
-    /// Writes to a register the controller owns.
     read_only: u32 = 0,
-    /// Register writes dropped because the table is full.
     spilled: u32 = 0,
 
     pub fn init() Panel {
@@ -97,13 +84,31 @@ pub const Panel = struct {
         self.planes.deinit();
     }
 
+    pub fn attachHrdy(self: *Panel, pins: *gpio.Gpio, pin_port: u8, pin_num: u4) void {
+        self.hrdy_pins = pins;
+        self.hrdy_port = pin_port;
+        self.hrdy_pin = pin_num;
+        self.syncHrdy();
+    }
+
+    pub fn hrdyReady(self: *const Panel) bool {
+        return self.hrdy_state.ready();
+    }
+
+    pub fn pollHrdy(self: *Panel) bool {
+        const ready = self.hrdy_state.poll();
+        self.syncHrdy();
+        return ready;
+    }
+
+    fn syncHrdy(self: *const Panel) void {
+        if (self.hrdy_pins) |pins| self.hrdy_state.sync(pins, self.hrdy_port, self.hrdy_pin);
+    }
+
     pub fn quiet(self: *const Panel) bool {
         return self.commands == 0 and self.stray == 0 and self.asleep == 0 and self.film.quiet();
     }
 
-    /// One byte out, one byte back: the whole of the panel's side of the
-    /// wire. The controller drives the line low except while it is serving a
-    /// read burst.
     pub fn exchange(self: *Panel, tx: u8) u8 {
         if (self.burst.pending()) return self.burst.next();
         const high = self.high orelse {
@@ -116,7 +121,6 @@ pub const Panel = struct {
         return proto.wire.idle_byte;
     }
 
-    /// The seam the SPI channel drives the panel through.
     pub fn device(self: *Panel) spi.Device {
         return .{ .context = self, .exchangeFn = exchangeThunk };
     }
@@ -146,22 +150,41 @@ pub const Panel = struct {
         self.refusing = false;
         if (command == .sys_run) {
             self.awake = true;
+            self.standby = false;
+            self.hrdy_state.forced_busy = false;
             self.commands +%= 1;
+            self.syncHrdy();
             return;
         }
         if (!self.awake) {
+            if (self.standby and command == .sleep) {
+                self.standby = false;
+                self.commands +%= 1;
+                return;
+            }
             self.asleep +%= 1;
             self.refusing = true;
             return;
         }
         _ = self.film.arrive();
         self.commands +%= 1;
+        self.hrdy_state.markBusy(1);
         switch (command) {
-            .sleep => self.awake = false,
+            .standby => {
+                self.awake = false;
+                self.standby = true;
+            },
+            .sleep => {
+                self.awake = false;
+                self.standby = false;
+            },
             .device_info => self.info_index = 0,
             .load_end => self.load_left = 0,
+            .mem_bst_rd_s => self.mem.startRead(),
+            .mem_bst_end => self.mem.end(),
             else => {},
         }
+        self.syncHrdy();
     }
 
     fn takeData(self: *Panel, word: u16) void {
@@ -173,9 +196,13 @@ pub const Panel = struct {
         if (self.refusing) return;
         switch (command) {
             .reg_read, .reg_write => self.takeRegisterArg(command, word),
+            .mem_bst_rd_t => self.mem.takeArg(self.data_index, word, false),
+            .mem_bst_wr => self.mem.takeArg(self.data_index, word, true),
             .vcom => self.takeVcomArg(word),
+            .load_img => self.takeFullLoadArg(word),
             .load_area => self.takeLoadArg(word),
-            .display_area => self.takeDisplayArg(word),
+            .display_area => self.takeDisplayArg(word, false),
+            .display_buf_area => self.takeDisplayArg(word, true),
             else => {},
         }
     }
@@ -203,6 +230,21 @@ pub const Panel = struct {
         }
     }
 
+    fn takeFullLoadArg(self: *Panel, word: u16) void {
+        if (self.data_index == proto.arg.load_mode) {
+            self.load_mode = word;
+            self.pixels_per_word = proto.pixelsPerWord(word >> proto.wire.format_shift);
+            self.load_x = 0;
+            self.load_y = 0;
+            self.load_width = self.planes.geometry.width;
+            self.load_height = self.planes.geometry.height;
+            self.loaded_pixels = 0;
+            self.load_left = @as(u32, self.load_width) * @as(u32, self.load_height);
+            return;
+        }
+        pixel_load.takePixels(self, word);
+    }
+
     fn takeLoadArg(self: *Panel, word: u16) void {
         switch (self.data_index) {
             proto.arg.load_mode => {
@@ -222,108 +264,38 @@ pub const Panel = struct {
                 self.load_left = @as(u32, self.load_width) * @as(u32, word);
             },
             else => {
-                if (self.data_index >= proto.arg.load_first_pixel) self.takePixels(word);
+                if (self.data_index >= proto.arg.load_first_pixel) pixel_load.takePixels(self, word);
             },
         }
     }
 
-    fn scaleGrey(sample: u8, bpp: u5) u8 {
-        return switch (bpp) {
-            8 => sample,
-            4 => sample * 17,
-            2 => sample * 85,
-            3 => ([_]u8{ 0, 36, 73, 109, 146, 182, 219, 255 })[sample & 7],
-            else => blk: {
-                const max_value = (@as(u32, 1) << bpp) - 1;
-                break :blk @intCast((@as(u32, sample) * 255 + max_value / 2) / max_value);
-            },
-        };
-    }
-
-    /// One data word of image. The rectangle bounds it: past the area the
-    /// load declared, the word moves nothing.
-    fn takePixels(self: *Panel, word: u16) void {
-        if (self.load_left == 0 or self.load_width == 0) {
-            self.overrun +%= 1;
-            return;
-        }
-        const taken = @min(@as(u32, self.pixels_per_word), self.load_left);
-        const bpp = proto.bitsPerPixel(self.load_mode >> proto.wire.format_shift);
-        const is_big_endian = (self.load_mode & proto.wire.endian_mask) != 0;
-        const mask = (@as(u32, 1) << bpp) - 1;
-        const rot = self.load_mode & proto.wire.rotation_mask;
-        const lw: u32 = self.load_width;
-        var row: u32 = self.loaded_pixels / lw;
-        var col: u32 = self.loaded_pixels % lw;
-        if (self.planes.ready()) {
-            self.storeWordPixels(word, taken, bpp, mask, is_big_endian, rot, &row, &col);
-        } else {
-            // Preserve exact per-pixel refuse count when plane allocation fails.
-            var k: u32 = 1;
-            while (k < taken) : (k += 1) {
-                _ = self.planes.ready();
-            }
-        }
-        self.loaded_pixels += taken;
-        self.load_left -= taken;
-        self.pixels += taken;
-    }
-
-    fn storeWordPixels(
-        self: *Panel,
-        word: u16,
-        taken: u32,
-        bpp: u5,
-        mask: u32,
-        is_big_endian: bool,
-        rot: u16,
-        row: *u32,
-        col: *u32,
-    ) void {
-        const direct = self.planes.image.obs == null and rot == 0;
-        const plane_w: u32 = self.planes.image.width;
-        const plane_h: u32 = self.planes.image.height;
-        const pixels = self.planes.image.pixels;
-        var index: u32 = 0;
-        while (index < taken) : (index += 1) {
-            const offset = image.pixelBitOffset(index, bpp, is_big_endian);
-            const sample: u8 = @intCast((@as(u32, word) >> @intCast(offset)) & mask);
-            const grey = scaleGrey(sample, bpp);
-            if (direct) {
-                const tx = @as(u32, self.load_x) + col.*;
-                const ty = @as(u32, self.load_y) + row.*;
-                if (tx < plane_w and ty < plane_h) {
-                    pixels[@as(usize, ty) * plane_w + tx] = grey;
-                }
-            } else {
-                const target = image.rotate(rot, col.*, row.*, self.load_width, self.load_height);
-                self.planes.image.set(@as(u32, self.load_x) + target.x, @as(u32, self.load_y) + target.y, grey);
-            }
-            col.* += 1;
-            if (col.* == self.load_width) {
-                col.* = 0;
-                row.* += 1;
-            }
-        }
-    }
-
-    fn takeDisplayArg(self: *Panel, word: u16) void {
+    fn takeDisplayArg(self: *Panel, word: u16, with_buf_addr: bool) void {
         if (self.data_index < self.display_args.len) self.display_args[self.data_index] = word;
-        if (self.data_index != proto.arg.display_waveform) return;
-        self.last_waveform = word;
+        if (with_buf_addr) {
+            if (self.data_index == proto.arg.display_buf_addr_l) {
+                self.display_buf_addr = (self.display_buf_addr & 0xFFFF_0000) | word;
+                return;
+            }
+            if (self.data_index != proto.arg.display_buf_addr_h) return;
+            self.display_buf_addr = (@as(u32, word) << 16) | (self.display_buf_addr & 0xFFFF);
+        } else if (self.data_index != proto.arg.display_waveform) return;
+        const mode = self.display_args[proto.arg.display_waveform];
+        self.last_waveform = mode;
         if (self.planes.ready()) self.planes.glass.refreshFrom(
             &self.planes.image,
             self.display_args[proto.arg.display_x],
             self.display_args[proto.arg.display_y],
             self.display_args[proto.arg.display_width],
             self.display_args[proto.arg.display_height],
-            word,
+            mode,
         );
         self.refreshes +%= 1;
         self.film.start();
+        self.hrdy_state.markBusy(2);
+        self.syncHrdy();
         if (self.refresh_hook) |hook| hook.refreshFn(hook.context);
         if (self.event_hook) |hook| hook.refreshFn(hook.context, self);
-        refresh.notify(self.refresh_log_hook, self.display_args, word);
+        refresh.notify(self.refresh_log_hook, self.display_args, mode);
     }
     pub fn latestRefresh(self: *const Panel) refresh.Event {
         return .{
@@ -334,13 +306,12 @@ pub const Panel = struct {
             .waveform = self.last_waveform,
         };
     }
-    /// What the next read burst carries. A refused command answers zero: the
-    /// panel is asleep and is not driving the line at all.
     fn readValue(self: *Panel) u16 {
         const command = self.command orelse return 0;
         if (self.refusing) return 0;
         return switch (command) {
             .reg_read => self.readRegister(self.reg_address),
+            .mem_bst_rd_s => self.mem.nextWord(),
             .vcom => self.vcom_mv,
             .device_info => self.nextInfoWord(),
             else => 0,
@@ -357,15 +328,11 @@ pub const Panel = struct {
         return value;
     }
 
-    /// A register read on the wire. LUTAFSR is the controller's own and the
-    /// read of it is what advances the film, so this one is not const.
     pub fn readRegister(self: *Panel, address: u16) u16 {
         if (address == proto.reg.lutafsr) return self.film.poll();
         return self.registerValue(address);
     }
 
-    /// A register's value without touching the controller: what the report
-    /// and a test ask.
     pub fn registerValue(self: *const Panel, address: u16) u16 {
         if (address == proto.reg.lutafsr) {
             return if (self.film.busy()) busy.status.busy else busy.status.idle;
@@ -663,14 +630,17 @@ test "a table with no room left drops the write and says so" {
 
 // THE DEVICE-INFO BLOCK ENDS.
 
-test "the device-info block hands over geometry and then runs out" {
+test "the device-info block hands over geometry, img_buf_addr, versions, and then runs out" {
     var panel = Panel.init();
     sendCommand(&panel, .device_info);
     try std.testing.expectEqual(proto.panel.width, read(&panel));
     try std.testing.expectEqual(proto.panel.height, read(&panel));
-    var index: u16 = 2;
+    const addr_l = read(&panel);
+    const addr_h = read(&panel);
+    try std.testing.expectEqual(proto.info.img_buf_addr, @as(u32, addr_l) | (@as(u32, addr_h) << 16));
+    var index: u16 = 4;
     while (index < proto.info.words) : (index += 1) {
-        try std.testing.expectEqual(@as(u16, 0), read(&panel));
+        try std.testing.expectEqual(proto.info.word(proto.panel, index), read(&panel));
     }
     try std.testing.expectEqual(@as(u32, 0), panel.overdrain);
     try std.testing.expectEqual(@as(u16, 0), read(&panel));
@@ -774,6 +744,7 @@ test {
     _ = busy;
     _ = hrdy;
     _ = image;
+    _ = mem_burst;
     _ = refresh;
     _ = snapshot;
     _ = wire;
@@ -837,4 +808,66 @@ test "setting load_width to zero resets load_left and avoids divide by zero" {
     data(&p, 0); // load_width = 0
     data(&p, 0x1234); // load_height omitted -> must not divide by zero
     try std.testing.expectEqual(@as(u32, 0), p.load_left);
+}
+
+test "STANDBY, LD_IMG, DPY_BUF_AREA, memory burst commands, and dynamic HRDY work end to end" {
+    var panel = Panel.init();
+    defer panel.deinit();
+    panel.planes.allocator = std.testing.allocator;
+    panel.planes.resize(.{ .width = 4, .height = 2 });
+    var pins = gpio.Gpio.init();
+    panel.attachHrdy(&pins, hrdy.port, hrdy.pin);
+    try std.testing.expect(pins.pinLevel(hrdy.port, hrdy.pin));
+
+    sendCommand(&panel, .standby);
+    try std.testing.expect(!panel.awake);
+    try std.testing.expect(panel.standby);
+    sendCommand(&panel, .sys_run);
+    try std.testing.expect(panel.awake);
+    try std.testing.expect(!panel.standby);
+
+    sendCommand(&panel, .load_img);
+    data(&panel, 0x0030);
+    data(&panel, 0x2211);
+    data(&panel, 0x4433);
+    data(&panel, 0x6655);
+    data(&panel, 0x8877);
+    sendCommand(&panel, .load_end);
+    try std.testing.expectEqual(@as(u8, 0x11), panel.planes.image.pixel(0, 0));
+    try std.testing.expectEqual(@as(u8, 0x88), panel.planes.image.pixel(3, 1));
+
+    sendCommand(&panel, .display_buf_area);
+    data(&panel, 0);
+    data(&panel, 0);
+    data(&panel, 4);
+    data(&panel, 2);
+    data(&panel, proto.waveform.gc16);
+    data(&panel, 0x4000);
+    data(&panel, 0x0020);
+    try std.testing.expectEqual(@as(u32, 0x0020_4000), panel.display_buf_addr);
+    try std.testing.expectEqual(@as(u32, 1), panel.refreshes);
+    try std.testing.expectEqual(@as(u8, 0x88), panel.planes.glass.pixel(3, 1));
+    try std.testing.expect(!panel.hrdyReady());
+    try std.testing.expect(!pins.pinLevel(hrdy.port, hrdy.pin));
+    while (!panel.pollHrdy()) {}
+    try std.testing.expect(pins.pinLevel(hrdy.port, hrdy.pin));
+
+    sendCommand(&panel, .mem_bst_wr);
+    data(&panel, 0x0100);
+    data(&panel, 0x0012);
+    data(&panel, 2);
+    data(&panel, 0);
+    data(&panel, 0xCAFE);
+    data(&panel, 0xBABE);
+    sendCommand(&panel, .mem_bst_end);
+
+    sendCommand(&panel, .mem_bst_rd_t);
+    data(&panel, 0x0100);
+    data(&panel, 0x0012);
+    data(&panel, 2);
+    data(&panel, 0);
+    sendCommand(&panel, .mem_bst_rd_s);
+    try std.testing.expectEqual(@as(u16, 0xCAFE), read(&panel));
+    try std.testing.expectEqual(@as(u16, 0xBABE), read(&panel));
+    sendCommand(&panel, .mem_bst_end);
 }

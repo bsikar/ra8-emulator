@@ -21,15 +21,37 @@ pub const State = enum { default, address, configured };
 pub const descriptors = struct {
     pub const device = [_]u8{
         18,   0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 64,
-        0x45, 0x04, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00,
-        0x00, 0x01,
+        0x45, 0x04, 0x01, 0x00, 0x00, 0x01, 0x01, 0x02,
+        0x03, 0x01,
     };
+    /// Mass Storage Class (Bulk-Only Transport) configuration, served only when storage is attached.
     pub const configuration = [_]u8{
         9,    0x02, 0x20, 0x00, 0x01, 0x01, 0x00, 0x80, 50,
         9,    0x04, 0x00, 0x00, 0x02, 0x08, 0x06, 0x50, 0x00,
         7,    0x05, 0x81, 0x02, 0x00, 0x02, 0x00, 7,    0x05,
         0x02, 0x02, 0x00, 0x02, 0x00,
     };
+    /// Vendor-specific bulk echo configuration when no mass-storage function is attached.
+    pub const vendor_configuration = [_]u8{
+        9,    0x02, 0x20, 0x00, 0x01, 0x01, 0x00, 0x80, 50,
+        9,    0x04, 0x00, 0x00, 0x02, 0xFF, 0x00, 0x00, 0x00,
+        7,    0x05, 0x81, 0x02, 0x00, 0x02, 0x00, 7,    0x05,
+        0x02, 0x02, 0x00, 0x02, 0x00,
+    };
+    pub const string_lang = [_]u8{ 4, 0x03, 0x09, 0x04 };
+    pub const string_manufacturer = [_]u8{ 14, 0x03, 'R', 0, 'A', 0, '8', 0, 'E', 0, 'M', 0, 'U', 0 };
+    pub const string_product = [_]u8{
+        22,  0x03, 'R', 0, 'A', 0, '8', 0, 'E', 0, 'M', 0,
+        'U', 0,    ' ', 0, 'U', 0, 'S', 0, 'B', 0,
+    };
+    pub const string_serial = [_]u8{ 10, 0x03, '0', 0, '0', 0, '0', 0, '1', 0 };
+};
+
+pub const class_request = struct {
+    pub const clear_feature: u8 = 0x01;
+    pub const get_max_lun: u8 = 0xFE;
+    pub const bomsr: u8 = 0xFF;
+    pub const descriptor_string: u8 = 0x03;
 };
 
 /// The far end of the modelled cable.
@@ -84,12 +106,14 @@ pub const Device = struct {
     /// host sees as a failed control transfer.
     pub fn handle(self: *Device, packet: setup.Packet) bool {
         self.setups +|= 1;
+        if ((packet.request_type & 0x60) == 0x20) return self.handleClass(packet);
         return switch (packet.code) {
             setup.request.get_descriptor => self.describe(packet),
             setup.request.set_address => self.takeAddress(packet),
             setup.request.set_configuration => self.configure(packet),
             setup.request.get_configuration => self.stage(&[_]u8{self.configuration}, packet.length),
             setup.request.get_status => self.stage(&[_]u8{ 0, 0 }, packet.length),
+            class_request.clear_feature => self.clearFeature(packet),
             else => {
                 self.unsupported +|= 1;
                 return false;
@@ -97,15 +121,59 @@ pub const Device = struct {
         };
     }
 
+    fn handleClass(self: *Device, packet: setup.Packet) bool {
+        const function = self.storage orelse {
+            self.unsupported +|= 1;
+            return false;
+        };
+        if (packet.code == class_request.get_max_lun and packet.request_type == 0xA1 and packet.value == 0) {
+            return self.stage(&[_]u8{0}, packet.length);
+        }
+        if (packet.code == class_request.bomsr and packet.request_type == 0x21 and
+            packet.value == 0 and packet.length == 0)
+        {
+            function.reset();
+            return true;
+        }
+        self.unsupported +|= 1;
+        return false;
+    }
+
+    fn clearFeature(self: *Device, packet: setup.Packet) bool {
+        const recipient = packet.request_type & 0x1F;
+        if (recipient == 0x02 and packet.value == 0) return true;
+        if (recipient == 0x00 and packet.value <= 1) return true;
+        self.unsupported +|= 1;
+        return false;
+    }
+
     fn describe(self: *Device, packet: setup.Packet) bool {
         return switch (packet.descriptorType()) {
             setup.descriptor.device => self.stage(&descriptors.device, packet.length),
-            setup.descriptor.configuration => self.stage(&descriptors.configuration, packet.length),
+            setup.descriptor.configuration => self.stage(
+                if (self.storage != null) &descriptors.configuration else &descriptors.vendor_configuration,
+                packet.length,
+            ),
+            class_request.descriptor_string => self.describeString(packet),
             else => {
                 self.unsupported +|= 1;
                 return false;
             },
         };
+    }
+
+    fn describeString(self: *Device, packet: setup.Packet) bool {
+        const bytes: []const u8 = switch (@as(u8, @truncate(packet.value))) {
+            0 => &descriptors.string_lang,
+            1 => &descriptors.string_manufacturer,
+            2 => &descriptors.string_product,
+            3 => &descriptors.string_serial,
+            else => {
+                self.unsupported +|= 1;
+                return false;
+            },
+        };
+        return self.stage(bytes, packet.length);
     }
 
     /// A device takes an address from Default or Address, never once it is
@@ -246,7 +314,7 @@ test "a short read is cut to what the host asked for" {
 
 test "a descriptor the device does not have is stalled" {
     var part = Device{};
-    try std.testing.expect(!part.handle(get(setup.request.get_descriptor, 0x0300, 4)));
+    try std.testing.expect(!part.handle(get(setup.request.get_descriptor, 0x0600, 4)));
     try std.testing.expectEqual(@as(u32, 1), part.unsupported);
     try std.testing.expect(!part.reply_ready);
 }
@@ -408,4 +476,70 @@ test "usb echo takeIn clamps buffers above max u16 and refusals saturates" {
     defer std.testing.allocator.free(big);
     try std.testing.expectEqual(std.math.maxInt(u16), dev.takeIn(big));
     try std.testing.expectEqual(std.math.maxInt(u32), dev.refusals());
+}
+
+test "configuration advertises vendor class without storage and MSC class with storage" {
+    var plain = Device{};
+    try std.testing.expect(plain.handle(get(setup.request.get_descriptor, 0x0200, 32)));
+    var buf: [64]u8 = undefined;
+    _ = plain.takeReply(&buf);
+    try std.testing.expectEqual(@as(u8, 0xFF), buf[14]);
+
+    const DummyFn = struct {
+        var resets: u32 = 0;
+        fn command(_: *anyopaque, _: []const u8) bool {
+            return true;
+        }
+        fn reply(_: *anyopaque, _: []u8) usize {
+            return 0;
+        }
+        fn pending(_: *const anyopaque) bool {
+            return false;
+        }
+        fn reset(_: *anyopaque) void {
+            resets += 1;
+        }
+        const vtable: usbhs_function.Function.VTable = .{
+            .resetFn = reset,
+            .commandFn = command,
+            .pendingFn = pending,
+            .replyFn = reply,
+        };
+    };
+    DummyFn.resets = 0;
+    var ctx: u8 = 0;
+    var msc = Device{ .storage = .{ .context = &ctx, .vtable = &DummyFn.vtable } };
+    try std.testing.expect(msc.handle(get(setup.request.get_descriptor, 0x0200, 32)));
+    _ = msc.takeReply(&buf);
+    try std.testing.expectEqual(@as(u8, 0x08), buf[14]);
+    try std.testing.expectEqual(@as(u8, 0x06), buf[15]);
+    try std.testing.expectEqual(@as(u8, 0x50), buf[16]);
+
+    // GET_MAX_LUN and BOMSR succeed with storage and stall without storage.
+    const get_max_lun = setup.Packet{ .request_type = 0xA1, .code = class_request.get_max_lun, .value = 0, .length = 1 };
+    const bomsr = setup.Packet{ .request_type = 0x21, .code = class_request.bomsr, .value = 0, .length = 0 };
+    try std.testing.expect(!plain.handle(get_max_lun));
+    try std.testing.expect(!plain.handle(bomsr));
+    try std.testing.expect(msc.handle(get_max_lun));
+    try std.testing.expectEqual(@as(u16, 1), msc.takeReply(&buf));
+    try std.testing.expectEqual(@as(u8, 0), buf[0]);
+    try std.testing.expect(msc.handle(bomsr));
+    try std.testing.expectEqual(@as(u32, 1), DummyFn.resets);
+}
+
+test "CLEAR_FEATURE and string descriptors 0..3 are served cleanly" {
+    var part = Device{};
+    const clear_halt = setup.Packet{ .request_type = 0x02, .code = class_request.clear_feature, .value = 0, .index = 0x81 };
+    try std.testing.expect(part.handle(clear_halt));
+
+    var buf: [64]u8 = undefined;
+    try std.testing.expect(part.handle(get(setup.request.get_descriptor, 0x0300, 4)));
+    try std.testing.expectEqual(@as(u16, 4), part.takeReply(&buf));
+    try std.testing.expectEqualSlices(u8, &descriptors.string_lang, buf[0..4]);
+
+    try std.testing.expect(part.handle(get(setup.request.get_descriptor, 0x0301, 64)));
+    const mlen = part.takeReply(&buf);
+    try std.testing.expectEqualSlices(u8, &descriptors.string_manufacturer, buf[0..mlen]);
+
+    try std.testing.expect(!part.handle(get(setup.request.get_descriptor, 0x0309, 64)));
 }

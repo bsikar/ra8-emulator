@@ -179,11 +179,15 @@ pub const Card = struct {
                 self.erase_hi = null;
                 self.reply.one(r1.idle);
             },
-            // R7: R1 then the voltage range and the 0xAA check pattern back.
-            .send_if_cond => self.reply.tail(r1.idle, .{ 0, 0, 1, 0xAA }),
+            // R7: R1 then the accepted VHS voltage field and echoed check pattern.
+            .send_if_cond => {
+                const vhs: u8 = @intCast((arg >> 8) & 0x0F);
+                const check: u8 = @intCast(arg & 0xFF);
+                self.reply.tail(status, .{ 0, 0, if (vhs == 1) 1 else 0, check });
+            },
             .app_cmd => {
                 self.app_cmd = true;
-                self.reply.one(r1.idle);
+                self.reply.one(status);
             },
             // R3: R1 then OCR, power-up done with CCS set for a high-capacity
             // card and the 3.3V window.
@@ -204,6 +208,8 @@ pub const Card = struct {
     fn dispatchData(self: *Card, cmd: Command, arg: u32, status: u8) void {
         switch (cmd) {
             .send_csd => self.sendCsd(),
+            .send_cid => self.sendCid(),
+            .send_status => self.reply.two(status, 0x00),
             .read_single, .read_multi => self.beginRead(cmd == .read_multi, arg),
             .stop => self.stopRead(status),
             .write_single, .write_multi => self.beginWrite(cmd == .write_multi, arg, status),
@@ -360,6 +366,14 @@ pub const Card = struct {
         block[csd.csize_mid] = @intCast((size >> 8) & 0xFF);
         block[csd.csize_low] = @intCast(size & 0xFF);
         self.reply.block(&block);
+    }
+
+    fn sendCid(self: *Card) void {
+        const cid = [16]u8{
+            0x03, 'R',  'A',  'R',  'A',  '8',  'S',  'D',
+            0x10, 0x12, 0x34, 0x56, 0x78, 0x01, 0x91, 0x01,
+        };
+        self.reply.block(&cid);
     }
 };
 
@@ -790,4 +804,42 @@ fn sendBlock(card: *Card, fill: u8, crc16: u16) u8 {
     _ = card.exchange(@intCast(crc16 >> 8));
     _ = card.exchange(@intCast(crc16 & 0xFF));
     return card.exchange(token.idle);
+}
+
+test "CMD55 returns idle before bring-up and ready once initialized" {
+    var card = unit();
+    defer card.deinit();
+    try std.testing.expectEqual(r1.idle, sendCommand(&card, 55, 0));
+    try bringUp(&card);
+    try std.testing.expectEqual(r1.ready, sendCommand(&card, 55, 0));
+}
+
+test "CMD8 echoes caller check pattern and rejects unsupported voltage range" {
+    var card = unit();
+    defer card.deinit();
+    try std.testing.expectEqual(r1.idle, sendCommand(&card, 8, 0x15A));
+    try std.testing.expectEqual(@as(u8, 0), card.exchange(token.idle));
+    try std.testing.expectEqual(@as(u8, 0), card.exchange(token.idle));
+    try std.testing.expectEqual(@as(u8, 1), card.exchange(token.idle));
+    try std.testing.expectEqual(@as(u8, 0x5A), card.exchange(token.idle));
+
+    try std.testing.expectEqual(r1.idle, sendCommand(&card, 8, 0x2C3));
+    _ = card.exchange(token.idle);
+    _ = card.exchange(token.idle);
+    try std.testing.expectEqual(@as(u8, 0), card.exchange(token.idle));
+    try std.testing.expectEqual(@as(u8, 0xC3), card.exchange(token.idle));
+}
+
+test "CMD10 returns 16-byte CID with CRC16 and CMD13 returns R2 status" {
+    var card = unit();
+    defer card.deinit();
+    try bringUp(&card);
+    try std.testing.expectEqual(r1.ready, sendCommand(&card, 10, 0));
+    var cid_bytes: [16]u8 = undefined;
+    try takeBlock(&card, &cid_bytes);
+    try std.testing.expectEqual(@as(u8, 0x03), cid_bytes[0]);
+    try std.testing.expectEqualStrings("RA8SD", cid_bytes[3..8]);
+
+    try std.testing.expectEqual(r1.ready, sendCommand(&card, 13, 0));
+    try std.testing.expectEqual(@as(u8, 0x00), card.exchange(token.idle));
 }

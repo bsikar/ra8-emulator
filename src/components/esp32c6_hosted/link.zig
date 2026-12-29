@@ -17,8 +17,8 @@ const station = @import("station.zig");
 pub const caps_capacity: usize = 17;
 
 pub const Link = struct {
-    rx: [frame.frame_size]u8 = undefined,
-    tx: [frame.frame_size]u8 = undefined,
+    rx: [frame.frame_size]u8 = @splat(0),
+    tx: [frame.frame_size]u8 = @splat(0),
     offset: u16 = 0,
     caps_seen: bool = false,
     caps: [caps_capacity]u8 = @splat(0),
@@ -28,6 +28,7 @@ pub const Link = struct {
     queue: Queue = .{},
     replies_sent: u32 = 0,
     tx_seq: u16 = 0,
+    station_state: station.State = .{},
     bridge: net.Bridge = .{},
 
     /// Clocks one byte in from the host and returns the byte clocked out.
@@ -106,12 +107,29 @@ pub const Link = struct {
         if (!self.caps_seen) return;
         const proto = rpc.tlvData(payload) orelse return;
         const req = rpc.request(proto) catch return;
+        self.applyStationRequest(req);
         var out: [frame.frame_size]u8 = undefined;
-        if (!(rpc.answerFrame(&out, req) catch false)) return;
+        if (!(rpc.answerFrameWithState(&out, req, &self.station_state) catch false)) return;
         self.pushSerial(&out);
-        const id = station.followUp(req.id) orelse return;
-        station.eventFrame(&out, id) catch return;
+        const follow = station.followUpFor(req.id) orelse return;
+        station.eventFrameWithState(&out, follow, &self.station_state) catch return;
         self.pushSerial(&out);
+    }
+
+    fn applyStationRequest(self: *Link, req: rpc.Request) void {
+        switch (req.id) {
+            station.Id.req_set_config => if (station.parseSetConfigSsid(req.payload)) |next| {
+                self.station_state.setSsid(next);
+            },
+            station.Id.req_start => self.station_state.started = true,
+            station.Id.req_stop => {
+                self.station_state.started = false;
+                self.station_state.connected = false;
+            },
+            station.Id.req_connect => self.station_state.connected = true,
+            station.Id.req_disconnect => self.station_state.connected = false,
+            else => {},
+        }
     }
 
     /// Answers synthetic link services first, then passes IP traffic to host sockets.

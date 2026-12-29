@@ -150,7 +150,7 @@ fn fits(mode: fault_spec.Mode, kind: endpoint.Kind) bool {
             .disconnected, .stuck, .garbage => true,
             else => false,
         },
-        .gpio => false,
+        .gpio => mode == .stuck,
     };
 }
 

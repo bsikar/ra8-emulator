@@ -1,11 +1,6 @@
 //! What the host puts on the e-paper line and what the controller puts back:
 //! the IT8951's preamble words, its user commands, the pixel-format decode,
 //! the device-info block, and the read burst a host clocks out of it.
-//!
-//! Its own file for the same reason sd_reply.zig is: this is vocabulary and
-//! staging with no protocol decisions in it. eink.zig decides what to
-//! answer; this holds the answer and hands it over one byte per exchange,
-//! which is the only rate the wire has.
 const std = @import("std");
 
 /// The three words a transaction opens with (IT8951 DS 3.4, table 3-3).
@@ -15,15 +10,22 @@ pub const preamble = struct {
     pub const read: u16 = 0x1000;
 };
 
-/// The user commands the `ra8_epaper` driver issues (IT8951 DS 4.2).
+/// The user commands the IT8951 accepts (IT8951 DS 4.2).
 pub const Command = enum(u16) {
     sys_run = 0x0001,
+    standby = 0x0002,
     sleep = 0x0003,
     reg_read = 0x0010,
     reg_write = 0x0011,
+    mem_bst_rd_t = 0x0012,
+    mem_bst_rd_s = 0x0013,
+    mem_bst_wr = 0x0014,
+    mem_bst_end = 0x0015,
+    load_img = 0x0020,
     load_area = 0x0021,
     load_end = 0x0022,
     display_area = 0x0034,
+    display_buf_area = 0x0037,
     vcom = 0x0039,
     device_info = 0x0302,
     _,
@@ -33,8 +35,14 @@ pub const Command = enum(u16) {
 pub const arg = struct {
     pub const reg_address: u16 = 0;
     pub const reg_value: u16 = 1;
-    /// LD_IMG_AREA arg0: endianness, pixel format and rotation.
+    pub const mem_addr_l: u16 = 0;
+    pub const mem_addr_h: u16 = 1;
+    pub const mem_size_l: u16 = 2;
+    pub const mem_size_h: u16 = 3;
+    pub const mem_first_data: u16 = 4;
+    /// LD_IMG / LD_IMG_AREA arg0: endianness, pixel format and rotation.
     pub const load_mode: u16 = 0;
+    pub const load_img_first_pixel: u16 = 1;
     pub const load_x: u16 = 1;
     pub const load_y: u16 = 2;
     pub const load_width: u16 = 3;
@@ -45,12 +53,13 @@ pub const arg = struct {
     pub const display_width: u16 = 2;
     pub const display_height: u16 = 3;
     pub const display_waveform: u16 = 4;
+    pub const display_buf_addr_l: u16 = 5;
+    pub const display_buf_addr_h: u16 = 6;
     pub const vcom_direction: u16 = 0;
     pub const vcom_value: u16 = 1;
 };
 
-/// The vendor LUT selectors used by the panel driver. A2 is mode 4 on
-/// M641 LUTs and mode 6 on the generic LUT.
+/// The vendor LUT selectors used by the panel driver.
 pub const waveform = struct {
     pub const init: u16 = 0;
     pub const du: u16 = 1;
@@ -62,28 +71,20 @@ pub const waveform = struct {
 pub const vcom = struct {
     pub const get: u16 = 0x0000;
     pub const set: u16 = 0x0001;
-    /// What a vendor-provisioned driver board powers up holding, in
-    /// millivolts. dev's value, and a modelled controller's rather than any
-    /// real panel's: a real one carries its VCOM on the flex cable.
     pub const power_on_mv: u16 = 1530;
 };
 
-/// The one register whose value the controller owns rather than the host:
-/// LUT busy status, zero meaning idle, which is what the display poll waits
-/// for.
+/// Controller-owned LUT busy status register (LUTAFSR).
 pub const reg = struct {
     pub const lutafsr: u16 = 0x1224;
     pub const idle: u16 = 0;
 };
 
-/// A panel's pixel geometry, which the device-info block reports. The
-/// default is the e-reader's 1072x1448 glass; `--attach eink:WxH@...` sets
-/// another panel's.
+/// A panel's pixel geometry, which the device-info block reports.
 pub const Geometry = struct {
     width: u16 = 1072,
     height: u16 = 1448,
 
-    /// The longest side the emulator takes, so two planes stay bounded.
     pub const max_side: u16 = 4096;
 
     pub fn pixels(self: Geometry) usize {
@@ -112,9 +113,7 @@ pub const wire = struct {
     pub const format_mask: u16 = 0x3;
     pub const rotation_mask: u16 = 0x3;
     pub const endian_mask: u16 = 0x0100;
-    /// The line when the controller is not driving it.
     pub const idle_byte: u8 = 0x00;
-    /// Bytes in a read burst: the dummy word, then the value word.
     pub const burst_bytes: usize = 4;
 };
 
@@ -133,22 +132,35 @@ pub fn pixelsPerWord(code: u16) u16 {
     return wire.word_bits / bitsPerPixel(code);
 }
 
-/// The forty-byte GET_DEV_INFO block, as twenty words. The driver drains and
-/// discards it, so only the geometry is filled in.
+/// The forty-byte GET_DEV_INFO block, as twenty 16-bit words: panel width,
+/// panel height, 32-bit image buffer address, 16-byte FW version, and 16-byte
+/// LUT version.
 pub const info = struct {
     pub const words: u16 = 20;
+    pub const img_buf_addr: u32 = 0x0012_36E0;
+    pub const fw_version = "IT8951-EMU\x00\x00\x00\x00\x00\x00";
+    pub const lut_version = "M641\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+
+    fn packWord(text: *const [16]u8, word_index: u16) u16 {
+        const at = @as(usize, word_index) * 2;
+        return (@as(u16, text[at]) << 8) | text[at + 1];
+    }
 
     pub fn word(geometry: Geometry, index: u16) u16 {
         return switch (index) {
             0 => geometry.width,
             1 => geometry.height,
+            2 => @truncate(img_buf_addr),
+            3 => @truncate(img_buf_addr >> 16),
+            4...11 => packWord(fw_version, index - 4),
+            12...19 => packWord(lut_version, index - 12),
             else => 0,
         };
     }
 };
 
 /// A read burst: the dummy word the controller clocks out first, then the
-/// value. The driver's read_data16 takes exactly these four bytes.
+/// value.
 pub const Burst = struct {
     buf: [wire.burst_bytes]u8 = @splat(0),
     len: usize = 0,
@@ -158,7 +170,6 @@ pub const Burst = struct {
         return self.pos < self.len;
     }
 
-    /// The next byte of the burst, or the idle byte once exhausted.
     pub fn next(self: *Burst) u8 {
         if (!self.pending() or self.pos >= self.buf.len) return wire.idle_byte;
         const byte = self.buf[self.pos];
@@ -166,7 +177,6 @@ pub const Burst = struct {
         return byte;
     }
 
-    /// Stage the dummy word and the value behind it.
     pub fn stage(self: *Burst, value: u16) void {
         self.buf[0] = wire.idle_byte;
         self.buf[1] = wire.idle_byte;
@@ -188,11 +198,14 @@ test "the format field is two bits, so anything above them is ignored" {
     try std.testing.expectEqual(pixelsPerWord(2), pixelsPerWord(0xFE));
 }
 
-test "the device-info block reports the panel geometry and then zeros" {
+test "the device-info block reports geometry, image buffer address, FW version, and LUT version" {
     try std.testing.expectEqual(panel.width, info.word(panel, 0));
     try std.testing.expectEqual(panel.height, info.word(panel, 1));
-    try std.testing.expectEqual(@as(u16, 0), info.word(panel, 2));
-    try std.testing.expectEqual(@as(u16, 0), info.word(panel, info.words - 1));
+    const addr = @as(u32, info.word(panel, 2)) | (@as(u32, info.word(panel, 3)) << 16);
+    try std.testing.expectEqual(info.img_buf_addr, addr);
+    try std.testing.expect(info.word(panel, 4) != 0);
+    try std.testing.expect(info.word(panel, 12) != 0);
+    try std.testing.expectEqual(@as(u16, 0), info.word(panel, info.words));
 }
 
 test "a staged burst is the dummy word and then the value, MSB first" {

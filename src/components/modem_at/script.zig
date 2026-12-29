@@ -21,6 +21,7 @@ pub const Reply = struct {
 pub const script = [_]Reply{
     .{ .command = "AT", .response = "\r\nOK\r\n" },
     .{ .command = "ATE0", .response = "\r\nOK\r\n" },
+    .{ .command = "ATE1", .response = "\r\nOK\r\n" },
     .{ .command = "AT+CMEE=1", .response = "\r\nOK\r\n" },
     .{ .command = "AT+CPIN?", .response = "\r\n+CPIN: READY\r\n\r\nOK\r\n" },
     .{ .command = "AT+CSQ", .response = "\r\n+CSQ: 17,99\r\n\r\nOK\r\n" },
@@ -44,11 +45,15 @@ pub const control = struct {
 
 /// The response for a completed command line, or null when the script has
 /// nothing to say to it.
-pub fn answerFor(command: []const u8) ?[]const u8 {
-    for (&script) |entry| {
+pub fn answerIn(entries: []const Reply, command: []const u8) ?[]const u8 {
+    for (entries) |entry| {
         if (std.ascii.eqlIgnoreCase(entry.command, command)) return entry.response;
     }
     return null;
+}
+
+pub fn answerFor(command: []const u8) ?[]const u8 {
+    return answerIn(&script, command);
 }
 
 test "a scripted command gets its scripted answer" {

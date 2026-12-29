@@ -37,25 +37,62 @@ pub const line_channel: usize = 7;
 /// buffer is dev's own capacity rather than anything the script needs.
 pub const limits = struct {
     pub const command: usize = 64;
+    pub const response: usize = 64;
+    pub const custom_entries: usize = 8;
+};
+
+pub const ScriptError = error{ TooManyEntries, EntryTooLong };
+
+pub const CustomEntry = struct {
+    command: [limits.command]u8 = @splat(0),
+    command_len: u8 = 0,
+    response: [limits.response]u8 = @splat(0),
+    response_len: u8 = 0,
 };
 
 /// The modelled modem: the line being accumulated, and what the run should
 /// be told about the commands it was given.
 pub const Modem = struct {
-    line: [limits.command]u8 = undefined,
+    line: [limits.command]u8 = @splat(0),
     len: usize = 0,
-    /// The line ran past what the modem accepts, so it is no longer the
-    /// command the driver sent and will not be matched against the script.
     overrun: bool = false,
-    /// Commands the script answered.
+    /// Command echo state (off at power-on for legacy callers; ATE1 enables, ATE0 disables).
+    echo: bool = false,
+    echo_buf: [1]u8 = .{0},
+    reply_buf: [limits.response + 1]u8 = @splat(0),
+    custom_entries: [limits.custom_entries]CustomEntry = @splat(.{}),
+    custom_count: u8 = 0,
+    use_custom_only: bool = false,
     answered: u32 = 0,
-    /// Commands answered +CME ERROR because the script has nothing for them.
     errors: u32 = 0,
-    /// Lines refused for length.
     overlong: u32 = 0,
 
-    /// Take one transmitted byte and return what the modem drives back,
-    /// which is nothing until a line terminates.
+    /// Install a pluggable AT script table (copied into inline storage so snapshots stay plain values).
+    pub fn setScript(self: *Modem, entries: []const script.Reply) ScriptError!void {
+        if (entries.len > limits.custom_entries) return error.TooManyEntries;
+        for (entries) |entry| {
+            if (entry.command.len > limits.command or entry.response.len > limits.response) {
+                return error.EntryTooLong;
+            }
+        }
+        self.custom_entries = @splat(.{});
+        for (entries, 0..) |entry, i| {
+            @memcpy(self.custom_entries[i].command[0..entry.command.len], entry.command);
+            self.custom_entries[i].command_len = @intCast(entry.command.len);
+            @memcpy(self.custom_entries[i].response[0..entry.response.len], entry.response);
+            self.custom_entries[i].response_len = @intCast(entry.response.len);
+        }
+        self.custom_count = @intCast(entries.len);
+        self.use_custom_only = true;
+    }
+
+    pub fn clearScript(self: *Modem) void {
+        self.custom_entries = @splat(.{});
+        self.custom_count = 0;
+        self.use_custom_only = false;
+    }
+
+    /// Take one transmitted byte and return what the modem drives back.
     pub fn feed(self: *Modem, byte: u8) []const u8 {
         if (byte == script.control.lf) return &.{};
         if (byte == script.control.cr) return self.answer();
@@ -65,25 +102,51 @@ pub const Modem = struct {
         }
         self.line[self.len] = byte;
         self.len += 1;
+        if (self.echo) {
+            self.echo_buf[0] = byte;
+            return &self.echo_buf;
+        }
         return &.{};
     }
 
-    /// Answer the completed line and start the next one.
+    fn lookupCustom(self: *const Modem, line: []const u8) ?[]const u8 {
+        const count = @min(@as(usize, self.custom_count), self.custom_entries.len);
+        for (self.custom_entries[0..count]) |*entry| {
+            const cmd = entry.command[0..@min(@as(usize, entry.command_len), limits.command)];
+            if (std.ascii.eqlIgnoreCase(cmd, line)) {
+                return entry.response[0..@min(@as(usize, entry.response_len), limits.response)];
+            }
+        }
+        return null;
+    }
+
     fn answer(self: *Modem) []const u8 {
         const line = self.line[0..self.len];
         const over = self.overrun;
+        const echo_before = self.echo;
         self.len = 0;
         self.overrun = false;
         if (over) {
             self.overlong += 1;
-            return script.cme_error;
+            return self.formatReply(echo_before, script.cme_error);
         }
-        if (script.answerFor(line)) |response| {
+        const matched = if (self.use_custom_only) self.lookupCustom(line) else script.answerFor(line);
+        if (matched) |response| {
+            if (std.ascii.eqlIgnoreCase(line, "ATE1")) self.echo = true;
+            if (std.ascii.eqlIgnoreCase(line, "ATE0")) self.echo = false;
             self.answered += 1;
-            return response;
+            return self.formatReply(echo_before, response);
         }
         self.errors += 1;
-        return script.cme_error;
+        return self.formatReply(echo_before, script.cme_error);
+    }
+
+    fn formatReply(self: *Modem, echo_cr: bool, response: []const u8) []const u8 {
+        if (!echo_cr) return response;
+        const take = @min(response.len, limits.response);
+        self.reply_buf[0] = script.control.cr;
+        @memcpy(self.reply_buf[1 .. 1 + take], response[0..take]);
+        return self.reply_buf[0 .. 1 + take];
     }
 
     /// The bytes clocked out since the last terminator. A run that ends with
@@ -218,4 +281,31 @@ test "the modelled line is the MikroBUS UART" {
 test {
     _ = script;
     _ = snapshot;
+}
+
+test "ATE1 enables command echo and ATE0 turns it back off" {
+    var unit = Modem{};
+    try std.testing.expectEqualStrings("\r\nOK\r\n", feedLine(&unit, "ATE1"));
+    try std.testing.expect(unit.echo);
+    try std.testing.expectEqualStrings("A", unit.feed('A'));
+    try std.testing.expectEqualStrings("T", unit.feed('T'));
+    try std.testing.expectEqualStrings("\r\r\nOK\r\n", unit.feed('\r'));
+    _ = unit.feed('A');
+    _ = unit.feed('T');
+    _ = unit.feed('E');
+    _ = unit.feed('0');
+    try std.testing.expectEqualStrings("\r\r\nOK\r\n", unit.feed('\r'));
+    try std.testing.expect(!unit.echo);
+    try std.testing.expectEqualStrings("", unit.feed('A'));
+}
+
+test "pluggable AT script replaces responses deterministically" {
+    var unit = Modem{};
+    try unit.setScript(&.{
+        .{ .command = "AT+CGMI", .response = "\r\nRA8MODEM\r\n\r\nOK\r\n" },
+    });
+    try std.testing.expectEqualStrings("\r\nRA8MODEM\r\n\r\nOK\r\n", feedLine(&unit, "at+cgmi"));
+    try std.testing.expectEqualStrings(script.cme_error, feedLine(&unit, "AT+CSQ"));
+    unit.clearScript();
+    try std.testing.expectEqualStrings("\r\n+CSQ: 17,99\r\n\r\nOK\r\n", feedLine(&unit, "AT+CSQ"));
 }

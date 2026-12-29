@@ -27,6 +27,7 @@ pub const Loop = struct {
     bulk_outs: u32 = 0,
     /// Bulk tokens for an endpoint the device driver opened no pipe for.
     unopened: u32 = 0,
+    resets: u32 = 0,
 
     /// A SETUP from the host lands on the device's DCP.
     pub fn setup(self: *Loop, packet: [8]u8) void {
@@ -96,6 +97,19 @@ pub const Loop = struct {
         return self.device.interruptStatus() & usbfs.intsts0.dvsq_mask;
     }
 
+    /// Deliver a USB bus reset across the cable to the USBFS device:
+    /// drops to Default state, clears USBADDR and DCP/endpoint buffers, and
+    /// latches DVST so the device driver sees the reset transition.
+    pub fn busReset(self: *Loop) void {
+        self.device.shadow[regs.reg.usbaddr / usbfs.window.word] = 0;
+        self.device.shadow[regs.reg.dcpctr / usbfs.window.word] &= ~regs.dcpctr.pid_mask;
+        const clear_mask = usbfs.intsts0.dvsq_mask | usbfs.intsts0.ctsq_mask | usbfs.intsts0.valid;
+        self.device.status = (self.device.status & ~clear_mask) | usbfs.intsts0.dvsq_default | usbfs.intsts0.dvst;
+        self.device.control = .{};
+        self.device.endpoints = .{};
+        self.resets +|= 1;
+    }
+
     /// The cable as the HS host's far end.
     pub fn far(self: *Loop) usbhs_far.Far {
         return .{ .context = self, .vtable = &vtable };
@@ -140,10 +154,8 @@ fn bulkOutOf(context: *anyopaque, endpoint: u4, bytes: []const u8) bool {
     return cast(context).bulkOut(endpoint, bytes);
 }
 
-/// The FS device on the other jack is not told: a host-side reset never
-/// reached it through the cable, and does not now.
 fn busResetOf(context: *anyopaque) void {
-    _ = context;
+    cast(context).busReset();
 }
 
 const get_device = [8]u8{ 0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00 };
@@ -302,4 +314,20 @@ test "an endpoint with no opened pipe is NAKed and counted" {
     try std.testing.expect(!loop.bulkOut(2, "x"));
     try std.testing.expectEqual(@as(?u16, null), loop.bulkIn(1, &into));
     try std.testing.expectEqual(@as(u32, 2), loop.unopened);
+}
+
+test "busReset across the loop cable returns an enumerated USBFS device to Default" {
+    var device = attached();
+    var loop = Loop{ .device = &device };
+    loop.setup(.{ 0x00, 0x05, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00 });
+    loop.setup(set_config);
+    complete(&device);
+    try std.testing.expectEqual(usbfs.intsts0.dvsq_configured, loop.deviceState());
+    try std.testing.expectEqual(@as(u32, 5), device.read(at(regs.reg.usbaddr), 2));
+
+    loop.far().busReset();
+    try std.testing.expectEqual(@as(u32, 1), loop.resets);
+    try std.testing.expectEqual(usbfs.intsts0.dvsq_default, loop.deviceState());
+    try std.testing.expectEqual(@as(u32, 0), device.read(at(regs.reg.usbaddr), 2));
+    try std.testing.expect((device.interruptStatus() & usbfs.intsts0.dvst) != 0);
 }

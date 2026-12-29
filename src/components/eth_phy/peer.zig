@@ -10,6 +10,7 @@ const std = @import("std");
 
 const desc = @import("ra8_chip").periph.eth.desc;
 const line = @import("ra8_chip").periph.eth.line;
+const phy_mod = @import("phy.zig");
 
 /// Frames held in one direction. Enough for a request and its reply with
 /// room to spare, and it bounds what the board carries.
@@ -72,11 +73,24 @@ pub const Queue = struct {
 pub const Link = struct {
     sent: Queue = .{},
     inbound: Queue = .{},
+    /// Mirrors BMCR.PDOWN: drops outbound frames while powered down.
+    powered_down: bool = false,
+    /// Mirrors BMCR.LOOPBACK: routes outbound frames back to inbound.
+    loopback: bool = false,
 
-    /// The firmware's frame, on its way out. False means the far end has no
-    /// room: the caller keeps the frame and the descriptor stays owned by the
-    /// gateway.
+    pub fn syncFromPhy(self: *Link, attached: *const phy_mod.Phy) void {
+        self.powered_down = attached.poweredDown();
+        self.loopback = attached.loopbackEnabled();
+    }
+
+    /// The firmware's frame, on its way out. When powered down, drops the frame;
+    /// when in loopback, routes the frame back to inbound.
     pub fn send(self: *Link, frame: []const u8) bool {
+        if (self.powered_down) {
+            self.sent.refused +|= 1;
+            return false;
+        }
+        if (self.loopback) return self.inbound.push(frame);
         return self.sent.push(frame);
     }
 
@@ -219,4 +233,20 @@ test "queue counters saturate instead of overflowing on long runs" {
     try std.testing.expect(!queue.push(&[_]u8{2}));
     try std.testing.expectEqual(std.math.maxInt(u32), queue.taken);
     try std.testing.expectEqual(std.math.maxInt(u32), queue.refused);
+}
+
+test "link honors synced PHY PDOWN and BMCR.LOOPBACK" {
+    var phy = phy_mod.Phy.init();
+    var link = Link{};
+
+    phy.store(phy_mod.reg.bmcr, phy_mod.seed.bmcr | phy_mod.bmcr.pdown);
+    link.syncFromPhy(&phy);
+    try std.testing.expect(!link.send(&[_]u8{ 1, 2, 3 }));
+    try std.testing.expectEqual(@as(u32, 1), link.sent.refused);
+
+    phy.store(phy_mod.reg.bmcr, phy_mod.seed.bmcr | phy_mod.bmcr.loopback);
+    link.syncFromPhy(&phy);
+    try std.testing.expect(link.send(&[_]u8{ 0xDE, 0xAD }));
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0xDE, 0xAD }, link.inbound.peek().?);
+    try std.testing.expectEqual(@as(usize, 0), link.sent.count);
 }

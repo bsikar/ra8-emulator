@@ -26,11 +26,14 @@ pub const op = struct {
     pub const request_sense: u8 = 0x03;
     pub const inquiry: u8 = 0x12;
     pub const mode_sense6: u8 = 0x1A;
+    pub const start_stop_unit: u8 = 0x1B;
     pub const prevent_allow: u8 = 0x1E;
+    pub const read_format_capacities: u8 = 0x23;
     pub const read_capacity10: u8 = 0x25;
     pub const read10: u8 = 0x28;
     pub const write10: u8 = 0x2A;
     pub const synchronize_cache10: u8 = 0x35;
+    pub const mode_sense10: u8 = 0x5A;
 };
 
 /// bCSWStatus.
@@ -220,7 +223,13 @@ pub const Target = struct {
                 self.scratch[0..4].* = .{ 3, 0, 0, 0 };
                 self.data = self.scratch[0..4];
             },
+            op.mode_sense10 => {
+                self.scratch[0..8].* = .{ 0, 6, 0, 0, 0, 0, 0, 0 };
+                self.data = self.scratch[0..8];
+            },
+            op.start_stop_unit => _ = self.requireMedium(),
             op.prevent_allow => {},
+            op.read_format_capacities => self.readFormatCapacities(),
             op.read_capacity10 => self.readCapacity(),
             op.read10 => self.read(cdb),
             op.write10 => self.write(cdb),
@@ -259,6 +268,17 @@ pub const Target = struct {
         std.mem.writeInt(u32, self.scratch[0..4], self.blocks() - 1, .big);
         std.mem.writeInt(u32, self.scratch[4..8], block_len, .big);
         self.data = self.scratch[0..8];
+    }
+
+    fn readFormatCapacities(self: *Target) void {
+        @memset(self.scratch[0..12], 0);
+        self.scratch[3] = 8;
+        std.mem.writeInt(u32, self.scratch[4..8], self.blocks(), .big);
+        self.scratch[8] = if (self.blocks() > 0) 0x02 else 0x03;
+        self.scratch[9] = @truncate(block_len >> 16);
+        self.scratch[10] = @truncate(block_len >> 8);
+        self.scratch[11] = @truncate(block_len);
+        self.data = self.scratch[0..12];
     }
 
     fn read(self: *Target, cdb: []const u8) void {
@@ -554,4 +574,24 @@ test "usb stick counters and sent total saturate without overflow" {
     try std.testing.expectEqual(std.math.maxInt(u32), stick.sent);
     try std.testing.expectEqual(std.math.maxInt(u32), stick.commands);
     try std.testing.expectEqual(std.math.maxInt(u32), stick.reads);
+}
+
+test "MODE_SENSE(10), READ_FORMAT_CAPACITIES, and START_STOP_UNIT succeed" {
+    var target = Target{ .disk = &disk_bytes };
+    var buf: [64]u8 = undefined;
+
+    try std.testing.expect(target.command(&cbw(10, 8, &.{ op.mode_sense10, 0, 0, 0, 0, 0, 0, 0, 8, 0 })));
+    try std.testing.expectEqual(@as(usize, 8), target.reply(&buf));
+    try std.testing.expectEqual(@as(u8, 6), buf[1]);
+    try std.testing.expectEqual(@as(u8, 0), csw(&target)[12]);
+
+    try std.testing.expect(target.command(&cbw(11, 12, &.{ op.read_format_capacities, 0, 0, 0, 0, 0, 0, 0, 12, 0 })));
+    try std.testing.expectEqual(@as(usize, 12), target.reply(&buf));
+    try std.testing.expectEqual(@as(u8, 8), buf[3]);
+    try std.testing.expectEqual(@as(u32, 4), std.mem.readInt(u32, buf[4..8], .big));
+    try std.testing.expectEqual(@as(u8, 0x02), buf[8]);
+    try std.testing.expectEqual(@as(u8, 0), csw(&target)[12]);
+
+    try std.testing.expect(target.command(&cbw(12, 0, &.{ op.start_stop_unit, 0, 0, 0, 1, 0 })));
+    try std.testing.expectEqual(@as(u8, 0), csw(&target)[12]);
 }
