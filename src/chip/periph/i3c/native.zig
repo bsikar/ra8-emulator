@@ -106,6 +106,7 @@ pub const Engine = struct {
     }
 
     pub fn statusBits(self: *const Engine) u32 {
+        if (self.cccs_handled == 0 and self.rsp_len == 0 and self.rx_len == 0) return 0;
         var bits: u32 = ntst.cmdqef;
         if (self.rsp_len > 0) bits |= ntst.rspqff;
         if (self.rx_len > 0) bits |= ntst.rdbff0;
