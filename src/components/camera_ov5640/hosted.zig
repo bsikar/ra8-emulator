@@ -35,7 +35,11 @@ fn colorBarsActive(test_pattern: ?*const u8) bool {
     return (ptr.* & sccb.test_mode.enable) != 0;
 }
 
-fn previewFrame(pic: convert.Frame) ?frame_source.Preview {
+fn frameOf(pic: anytype) convert.Frame {
+    return .{ .width = pic.width, .height = pic.height, .pixels = pic.pixels };
+}
+
+fn previewFrame(pic: anytype) ?frame_source.Preview {
     const pixels = std.math.mul(usize, pic.width, pic.height) catch return null;
     const needed = std.math.mul(usize, pixels, 3) catch return null;
     if (needed == 0 or pic.pixels.len < needed) return null;
@@ -67,6 +71,8 @@ pub fn wrapSensor(
     return Hosted(@TypeOf(opened.*)).openWithSensor(allocator, opened, sensor, opened.label(), opened.detail());
 }
 
+const FrameSource = frame_source.FrameSource;
+
 /// The FrameSource over `Input`: a host object with `picture(self, when)` and
 /// `close(self)`.
 pub fn Hosted(comptime Input: type) type {
@@ -78,38 +84,46 @@ pub fn Hosted(comptime Input: type) type {
         format_control: *const u8,
         test_pattern: ?*const u8 = null,
 
-        pub fn open(a: std.mem.Allocator, i: *Input, fc: *const u8, l: []const u8, d: []const u8) !frame_source.FrameSource {
+        pub fn open(a: std.mem.Allocator, i: *Input, fc: *const u8, l: []const u8, d: []const u8) !FrameSource {
             return openWith(a, i, fc, null, l, d);
         }
 
-        pub fn openWithSensor(a: std.mem.Allocator, i: *Input, s: *const sccb.Sensor, l: []const u8, d: []const u8) !frame_source.FrameSource {
+        pub fn openWithSensor(
+            a: std.mem.Allocator,
+            i: *Input,
+            s: *const sccb.Sensor,
+            l: []const u8,
+            d: []const u8,
+        ) !FrameSource {
             return openWith(a, i, &s.format, &s.test_pattern, l, d);
         }
 
         fn openWith(
-            allocator: std.mem.Allocator,
-            input: *Input,
-            format_control: *const u8,
-            test_pattern: ?*const u8,
-            label: []const u8,
-            detail: []const u8,
-        ) !frame_source.FrameSource {
-            const self = try allocator.create(Self);
+            a: std.mem.Allocator,
+            i: *Input,
+            fc: *const u8,
+            tp: ?*const u8,
+            l: []const u8,
+            d: []const u8,
+        ) !FrameSource {
+            const self = try a.create(Self);
             self.* = .{
-                .allocator = allocator,
-                .input = input,
+                .allocator = a,
+                .input = i,
                 .converted = .{ .input = .{ .width = 0, .height = 0, .pixels = &.{} }, .format = .yuv422 },
-                .format_control = format_control,
-                .test_pattern = test_pattern,
+                .format_control = fc,
+                .test_pattern = tp,
             };
-            return .{ .context = self, .vtable = &vtable, .label = label, .detail = detail };
+            return .{ .context = self, .vtable = &vtable, .label = l, .detail = d };
         }
 
-        const vtable = frame_source.FrameSource.VTable{ .frame = frame, .fill = fill, .close = close, .preview = preview };
+        const vtable = FrameSource.VTable{ .frame = frame, .fill = fill, .close = close, .preview = preview };
 
         fn preview(context: *anyopaque) ?frame_source.Preview {
             const self: *Self = @ptrCast(@alignCast(context));
-            if (colorBarsActive(self.test_pattern)) return .{ .width = 8, .height = 1, .pixels = &color_bar_pixels };
+            if (colorBarsActive(self.test_pattern)) {
+                return .{ .width = 8, .height = 1, .pixels = &color_bar_pixels };
+            }
             return previewFrame(self.input.picture(0));
         }
 
@@ -118,7 +132,7 @@ pub fn Hosted(comptime Input: type) type {
             self.converted.input = if (colorBarsActive(self.test_pattern))
                 colorBarFrame()
             else
-                self.input.picture(when);
+                frameOf(self.input.picture(when));
             self.converted.format = formatFor(self.format_control.*);
             self.converted.source().frame(when, shape);
         }
@@ -136,7 +150,6 @@ pub fn Hosted(comptime Input: type) type {
         }
     };
 }
-
 const Fake = struct {
     pixels: [6]u8 = .{ 255, 0, 0, 0, 255, 0 },
     asked: ?u64 = null,

@@ -2,6 +2,7 @@
 const std = @import("std");
 
 const Button = @import("button/button.zig").Button;
+const button_mod = @import("button/button.zig");
 const C6 = @import("esp32c6_hosted/hosted.zig").C6;
 const c6_snapshot = @import("esp32c6_hosted/snapshot.zig");
 const catalog = @import("catalog.zig");
@@ -112,6 +113,8 @@ pub fn writePayload(writer: *std.Io.Writer, tag: Tag, state: *anyopaque) !void {
         .button => {
             const button = cast(Button, state);
             try fields.write(writer, button.pressed);
+            try fields.write(writer, button.polarity);
+            try fields.write(writer, button.irq_channel);
             const link: ?ButtonLink = if (button.link) |held| .{ .port = held.port, .pin = held.pin } else null;
             try fields.write(writer, link);
         },
@@ -154,6 +157,8 @@ pub fn readPayload(tag: Tag, state: *anyopaque, pins: *chip.periph.gpio.Gpio, cu
 
 fn readButton(button: *Button, pins: *chip.periph.gpio.Gpio, cursor: *fields.Cursor) !void {
     const pressed = try fields.read(bool, cursor);
+    const polarity = try fields.read(button_mod.Polarity, cursor);
+    const irq_channel = try fields.read(?u8, cursor);
     const link = try fields.read(?ButtonLink, cursor);
     if (!cursor.done()) return error.BadValue;
     const resolved: ?@TypeOf(button.link.?) = if (link) |held| blk: {
@@ -161,6 +166,8 @@ fn readButton(button: *Button, pins: *chip.periph.gpio.Gpio, cursor: *fields.Cur
         break :blk .{ .pins = pins, .port = held.port, .pin = held.pin };
     } else null;
     button.pressed = pressed;
+    button.polarity = polarity;
+    button.irq_channel = irq_channel;
     button.link = resolved;
 }
 

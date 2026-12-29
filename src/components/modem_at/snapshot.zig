@@ -5,15 +5,21 @@ const fields = @import("ra8_snapshot").fields;
 const Modem = @import("modem.zig").Modem;
 
 pub fn writePayload(writer: *std.Io.Writer, modem: *const Modem) !void {
-    if (modem.len > modem.line.len) return error.BadValue;
+    if (modem.len > modem.line.len or modem.custom_count > modem.custom_entries.len) return error.BadValue;
     var copy = modem.*;
     @memset(copy.line[copy.len..], 0);
+    @memset(&copy.reply_buf, 0);
+    for (copy.custom_entries[copy.custom_count..]) |*entry| {
+        entry.* = .{};
+    }
     try fields.write(writer, copy);
 }
 
 pub fn readPayload(modem: *Modem, cursor: *fields.Cursor) fields.Error!void {
     const copy = try fields.read(Modem, cursor);
-    if (!cursor.done() or copy.len > copy.line.len) return error.BadValue;
+    if (!cursor.done() or copy.len > copy.line.len or copy.custom_count > copy.custom_entries.len) {
+        return error.BadValue;
+    }
     modem.* = copy;
 }
 

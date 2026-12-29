@@ -50,7 +50,7 @@ pub const Staged = struct {
     /// A fresh flash of `live`'s capacity holding these sectors, on `live`'s
     /// allocator. On failure nothing is left allocated.
     pub fn build(self: *const Staged, live: *const Flash) !Flash {
-        var built = Flash.init(live.allocator);
+        var built = Flash.initWithJedec(live.allocator, live.jedec_prefix[0], live.jedec_prefix[1]);
         errdefer built.deinit();
         built.capacity = live.capacity;
         if (self.sectors.count > 0) {

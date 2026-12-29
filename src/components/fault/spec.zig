@@ -19,6 +19,8 @@ const catalog = @import("../catalog.zig");
 const endpoint = @import("../endpoint.zig");
 const fault = @import("fault.zig");
 const fault_lines = @import("lines.zig");
+const gpio = @import("ra8_chip").periph.gpio;
+const gpio_pins = @import("ra8_chip").periph.gpio.pins;
 const parts = @import("../parts.zig");
 const request = @import("../request.zig");
 const timebase = @import("ra8_chip").periph.timebase;
@@ -83,6 +85,8 @@ pub fn parseMode(text: []const u8) Error!Mode {
         const every = try number(u32, arg);
         return if (every == 0) Error.BadArgument else .{ .nack_every = every };
     }
+    if (std.mem.eql(u8, word, "stuck_low")) return bare(arg, .{ .stuck = 0 });
+    if (std.mem.eql(u8, word, "stuck_high")) return bare(arg, .{ .stuck = 1 });
     if (std.mem.eql(u8, word, "stuck")) return .{ .stuck = try number(u8, arg) };
     if (std.mem.eql(u8, word, "garbage")) return .{ .garbage = try number(u32, arg) };
     if (std.mem.eql(u8, word, "slow")) return .{ .slow_ns = try number(u64, arg) };
@@ -110,7 +114,7 @@ pub fn fits(mode: Mode, device: catalog.Device) bool {
             .disconnected, .stuck, .garbage => true,
             else => false,
         },
-        .gpio => false,
+        .gpio => mode == .stuck,
     };
 }
 
@@ -144,7 +148,11 @@ pub fn apply(
             wrapper.set(lineMode(mode));
             break :blk .{ .uart = wrapper.device() };
         },
-        .gpio => Error.WrongBus,
+        .gpio => |inner| blk: {
+            const wrapper = try arena.create(Gpio);
+            wrapper.* = Gpio.wrap(inner, mode.stuck != 0);
+            break :blk .{ .gpio = wrapper.device() };
+        },
     };
 }
 
@@ -170,6 +178,35 @@ fn lineMode(mode: Mode) fault_lines.LineMode {
         else => .none,
     };
 }
+
+/// GPIO pin fault wrapper forcing a pin stuck-high or stuck-low.
+pub const Gpio = struct {
+    inner: gpio_pins.Device,
+    level: bool,
+    link: ?gpio_pins.Link = null,
+
+    pub fn wrap(inner: gpio_pins.Device, high: bool) Gpio {
+        return .{ .inner = inner, .level = high };
+    }
+
+    pub fn device(self: *Gpio) gpio_pins.Device {
+        return .{ .context = self, .connectFn = connect, .heardFn = heard };
+    }
+
+    fn connect(context: *anyopaque, link: gpio_pins.Link) void {
+        const self: *Gpio = @ptrCast(@alignCast(context));
+        self.link = link;
+        self.inner.connectFn(self.inner.context, link);
+        link.drive(self.level);
+        self.inner.heardFn(self.inner.context, self.level);
+    }
+
+    fn heard(context: *anyopaque, _: bool) void {
+        const self: *Gpio = @ptrCast(@alignCast(context));
+        if (self.link) |link| link.drive(self.level);
+        self.inner.heardFn(self.inner.context, self.level);
+    }
+};
 
 test "a fault splits at the last '=' and keeps the endpoint whole" {
     const ask = try parse("max17048@i2c:riic@0x37=nack:3");
@@ -274,4 +311,24 @@ test "a fault with no model name targets the part fitted at that I2C endpoint" {
     try std.testing.expect(ask.target.at.i2c.line == .touch);
     try std.testing.expect(ask.mode == .disconnected);
     try std.testing.expectError(Error.WrongBus, parse("@uart:sci3=disconnected"));
+}
+
+test "GPIO stuck_high and stuck_low parse and force pin level" {
+    try std.testing.expectEqual(@as(u8, 0), (try parseMode("stuck_low")).stuck);
+    try std.testing.expectEqual(@as(u8, 1), (try parseMode("stuck_high")).stuck);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var clock = timebase.TimeBase{};
+    var pins = gpio.Gpio.init();
+    const link: gpio_pins.Link = .{ .pins = &pins, .port = 0, .pin = 6 };
+
+    const made_btn = try parts.all.make(arena.allocator(), "button", try endpoint.parse("gpio:P006"));
+    const stuck_lo = try apply(arena.allocator(), made_btn.device, try parseMode("stuck_low"), &clock);
+    stuck_lo.gpio.connectFn(stuck_lo.gpio.context, link);
+    try std.testing.expect(!link.level());
+
+    const made_led = try parts.all.make(arena.allocator(), "led", try endpoint.parse("gpio:P006"));
+    const stuck_hi = try apply(arena.allocator(), made_led.device, try parseMode("stuck_high"), &clock);
+    stuck_hi.gpio.connectFn(stuck_hi.gpio.context, link);
+    try std.testing.expect(link.level());
 }

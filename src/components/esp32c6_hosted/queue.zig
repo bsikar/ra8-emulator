@@ -10,7 +10,7 @@ const frame = @import("frame.zig");
 pub const capacity: usize = 4;
 
 pub const Queue = struct {
-    slots: [capacity][frame.frame_size]u8 = undefined,
+    slots: [capacity][frame.frame_size]u8 = @splat(@splat(0)),
     head: usize = 0,
     len: usize = 0,
 

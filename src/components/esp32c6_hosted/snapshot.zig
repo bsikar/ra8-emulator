@@ -11,20 +11,40 @@ const gpio = @import("ra8_chip").periph.gpio;
 
 pub const Error = file.Error || fields.Error || error{Missing};
 
-const wiring = .{ "pins", "wire.bridge" };
+const wiring = .{ "pins", "config", "wire.bridge" };
+
+fn canonical(part: anytype) @TypeOf(part.*) {
+    var copy = part.*;
+    const off = @min(@as(usize, copy.wire.offset), copy.wire.rx.len);
+    @memset(copy.wire.rx[off..], 0);
+    if (copy.wire.offset == 0) @memset(&copy.wire.tx, 0);
+    const clen = @min(@as(usize, copy.wire.caps_len), copy.wire.caps.len);
+    @memset(copy.wire.caps[clen..], 0);
+    const slen = @min(@as(usize, copy.wire.station_state.ssid_len), copy.wire.station_state.ssid_buf.len);
+    @memset(copy.wire.station_state.ssid_buf[slen..], 0);
+    if (copy.wire.queue.head < copy.wire.queue.slots.len) {
+        for (&copy.wire.queue.slots, 0..) |*slot, index| {
+            const slots_len = copy.wire.queue.slots.len;
+            const distance = (index + slots_len - copy.wire.queue.head) % slots_len;
+            if (distance >= copy.wire.queue.len) @memset(slot, 0);
+        }
+    }
+    return copy;
+}
 
 pub fn save(board: anytype, writer: anytype) !void {
+    const clean = canonical(&board.c6);
     var counter: std.Io.Writer.Discarding = .init(&.{});
-    try fields.writeExcept(&counter.writer, board.c6, wiring);
+    try fields.writeExcept(&counter.writer, clean, wiring);
     try file.writeSectionHeader(writer, .c6, counter.fullCount());
-    try fields.writeExcept(writer, board.c6, wiring);
+    try fields.writeExcept(writer, clean, wiring);
 }
 
 /// All or nothing: failed parsing leaves emulated state and live sockets alone.
 pub fn load(board: anytype, bytes: []const u8) Error!void {
     const section = try file.Reader.find(bytes, .c6) orelse return Error.Missing;
     var cursor: fields.Cursor = .{ .bytes = section.payload };
-    var copy: @TypeOf(board.c6) = .{ .pins = board.c6.pins };
+    var copy: @TypeOf(board.c6) = .{ .pins = board.c6.pins, .config = board.c6.config };
     try fields.readOver(&cursor, &copy, wiring);
     if (!cursor.done() or !fits(copy.wire)) return Error.BadValue;
     board.c6.wire.bridge.closeFlows();
@@ -35,19 +55,14 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
 fn fits(wire: anytype) bool {
     const queue = wire.queue;
     return wire.offset <= wire.rx.len and wire.caps_len <= wire.caps.len and
+        wire.station_state.ssid_len <= wire.station_state.ssid_buf.len and
         queue.head < queue.slots.len and queue.len <= queue.slots.len;
 }
 
 /// Guest payload only. The caller supplies detached storage with no flows.
 pub fn writePayload(writer: *std.Io.Writer, part: anytype) !void {
     if (!fits(part.wire) or part.wire.offset >= part.wire.rx.len) return error.BadValue;
-    var copy = part.*;
-    @memset(copy.wire.rx[copy.wire.offset..], 0);
-    if (copy.wire.offset == 0) @memset(&copy.wire.tx, 0);
-    for (&copy.wire.queue.slots, 0..) |*slot, index| {
-        const distance = (index + copy.wire.queue.slots.len - copy.wire.queue.head) % copy.wire.queue.slots.len;
-        if (distance >= copy.wire.queue.len) @memset(slot, 0);
-    }
+    const copy = canonical(part);
     try fields.writeExcept(writer, copy, wiring);
 }
 
@@ -181,4 +196,27 @@ test "snapshot failure and success preserve host resolver wiring" {
     try std.testing.expect(target.c6.wire.bridge.resolver.lookupFn == fakeLookup);
     try load(&target, bytes.written());
     try std.testing.expect(target.c6.wire.bridge.resolver.lookupFn == fakeLookup);
+}
+
+test "snapshot save zeroes unused rx, tx, caps, and queue bytes deterministically" {
+    var a: Stand = .{ .c6 = .{} };
+    var b: Stand = .{ .c6 = .{} };
+    @memset(&a.c6.wire.rx, 0xAA);
+    @memset(&a.c6.wire.tx, 0xBB);
+    for (&a.c6.wire.queue.slots) |*slot| {
+        @memset(slot, 0xCC);
+    }
+    @memset(&b.c6.wire.rx, 0x11);
+    @memset(&b.c6.wire.tx, 0x22);
+    for (&b.c6.wire.queue.slots) |*slot| {
+        @memset(slot, 0x33);
+    }
+
+    var out_a = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out_a.deinit();
+    var out_b = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer out_b.deinit();
+    try saved(&a, &out_a);
+    try saved(&b, &out_b);
+    try std.testing.expectEqualSlices(u8, out_a.written(), out_b.written());
 }

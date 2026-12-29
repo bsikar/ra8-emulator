@@ -89,7 +89,7 @@ pub const Imu = struct {
     reads: u32 = 0,
     writes: u32 = 0,
     /// Software resets carried out via CTRL3_C.SW_RESET.
-    resets: u32 = 0,
+    resets: u8 = 0,
     /// Stores into a register the part owns: WHO_AM_I, STATUS_REG and the
     /// output blocks (temperature, gyro, accel).
     read_only: u32 = 0,
@@ -465,7 +465,7 @@ test "CTRL3_C SW_RESET self-clears and restores defaults including IF_INC" {
     imu.write(reg.ctrl3_c);
     imu.write(ctrl3.sw_reset);
     imu.stop();
-    try std.testing.expectEqual(@as(u32, 1), imu.resets);
+    try std.testing.expectEqual(@as(u8, 1), imu.resets);
     try std.testing.expectEqual(ctrl3.if_inc, imu.registers[reg.ctrl3_c]);
     try std.testing.expectEqual(@as(u8, 0), imu.registers[reg.ctrl1_xl]);
     try std.testing.expectEqual(identity, imu.registers[reg.who_am_i]);

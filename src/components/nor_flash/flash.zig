@@ -12,8 +12,10 @@ const xspi_nor = @import("ra8_chip").periph.xspi.nor;
 pub const part = struct {
     pub const size: u32 = 0x400_0000;
     pub const sector_len: u32 = 0x1000;
+    pub const block_len: u32 = 0x1_0000;
     pub const erased: u8 = 0xFF;
     pub const jedec = [3]u8{ 0x9D, 0x5A, 0x1A };
+    pub const jedec_macronix = [3]u8{ 0xC2, 0x86, 0x1A };
     pub const page_len: u32 = 0x100;
 
     pub fn sectorOf(address: u32) u32 {
@@ -40,6 +42,7 @@ pub const part = struct {
 pub const Flash = struct {
     allocator: std.mem.Allocator,
     capacity: u32 = part.size,
+    jedec_prefix: [2]u8 = .{ part.jedec[0], part.jedec[1] },
     inverted: []u8 = &.{},
     dirty: []u8 = &.{},
     /// The recording run's trail observer (H3), wired by the machine that
@@ -48,6 +51,14 @@ pub const Flash = struct {
 
     pub fn init(allocator: std.mem.Allocator) Flash {
         return .{ .allocator = allocator };
+    }
+
+    pub fn initWithJedec(allocator: std.mem.Allocator, manufacturer: u8, memory_type: u8) Flash {
+        return .{ .allocator = allocator, .jedec_prefix = .{ manufacturer, memory_type } };
+    }
+
+    pub fn setJedecPrefix(self: *Flash, manufacturer: u8, memory_type: u8) void {
+        self.jedec_prefix = .{ manufacturer, memory_type };
     }
 
     pub fn deinit(self: *Flash) void {
@@ -101,7 +112,7 @@ pub const Flash = struct {
     /// profile's power-of-two part.
     pub fn jedecId(self: *const Flash) [3]u8 {
         const exp: u8 = if (self.capacity == 0) 0 else @intCast(std.math.log2_int(u32, self.capacity));
-        return .{ part.jedec[0], part.jedec[1], exp };
+        return .{ self.jedec_prefix[0], self.jedec_prefix[1], exp };
     }
 
     pub fn jedecWord(self: *const Flash) u24 {
@@ -131,6 +142,27 @@ pub const Flash = struct {
         @memset(self.inverted[first..][0..part.sector_len], 0);
         self.mark(part.sectorOf(address), false);
         self.record(first, &before);
+    }
+
+    /// Erase the 64 KiB block containing `address`.
+    pub fn eraseBlock(self: *Flash, address: u32) void {
+        if (address >= self.capacity or self.inverted.len == 0) return;
+        const base = address & ~(part.block_len - 1);
+        const end = @min(base + part.block_len, self.capacity);
+        var at = base;
+        while (at < end) : (at += part.sector_len) {
+            if (self.sectorDirty(part.sectorOf(at))) self.erase(at);
+        }
+    }
+
+    /// Erase every dirty sector across the entire chip.
+    pub fn eraseChip(self: *Flash) void {
+        if (self.inverted.len == 0) return;
+        const sectors = self.capacity / part.sector_len;
+        var idx: u32 = 0;
+        while (idx < sectors) : (idx += 1) {
+            if (self.sectorDirty(idx)) self.erase(idx * part.sector_len);
+        }
     }
 
     pub fn reset(self: *Flash) void {
@@ -547,4 +579,22 @@ test "zero capacity jedecId, crossesPage overflow, and OOB readSector stay safe"
     flash.readSector(std.math.maxInt(u32), &sector);
     try std.testing.expect(std.mem.allEqual(u8, &sector, part.erased));
     flash.erase(0);
+}
+
+test "configurable Macronix JEDEC id and 64 KiB block / chip erase work cleanly" {
+    var dev = Flash.initWithJedec(std.testing.allocator, part.jedec_macronix[0], part.jedec_macronix[1]);
+    defer dev.deinit();
+    try std.testing.expectEqualSlices(u8, &part.jedec_macronix, &dev.jedecId());
+
+    try dev.program(0x1_0000, 0x11);
+    try dev.program(0x1_F000, 0x22);
+    try dev.program(0x2_0000, 0x33);
+    dev.eraseBlock(0x1_5678);
+    try std.testing.expectEqual(@as(u8, 0xFF), dev.byte(0x1_0000));
+    try std.testing.expectEqual(@as(u8, 0xFF), dev.byte(0x1_F000));
+    try std.testing.expectEqual(@as(u8, 0x33), dev.byte(0x2_0000));
+
+    dev.eraseChip();
+    try std.testing.expectEqual(@as(u8, 0xFF), dev.byte(0x2_0000));
+    try std.testing.expectEqual(@as(u32, 0), dev.live());
 }

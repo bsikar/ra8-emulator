@@ -46,7 +46,7 @@ pub const Version = struct { major: u32 = 2, minor: u32 = 12, patch: u32 = 11 };
 const chip_id: u32 = 0x0D;
 const idf_target: []const u8 = "esp32c6";
 
-pub const Request = struct { id: u32, uid: u32 };
+pub const Request = struct { id: u32, uid: u32, payload: []const u8 = &.{} };
 
 const wire_varint: u3 = 0;
 
@@ -116,16 +116,19 @@ pub fn tlvData(payload: []const u8) ?[]const u8 {
 pub fn request(proto: []const u8) Error!Request {
     var r: Reader = .{ .buf = proto };
     var values = [3]u64{ 0, 0, 0 };
+    var payload: []const u8 = &.{};
     while (!r.done()) {
         const key = try r.varint();
         const number = key >> 3;
         const wire: u3 = @truncate(key);
         if (wire == wire_varint and number >= 1 and number <= 3) {
             values[@intCast(number - 1)] = try r.varint();
+        } else if (wire == 2 and number >= Id.req_base) {
+            payload = try r.bytes();
         } else try r.skip(wire);
     }
     if (values[0] != @backingInt(event.Kind.request)) return Error.NotRequest;
-    return .{ .id = @truncate(values[1]), .uid = @truncate(values[2]) };
+    return .{ .id = @truncate(values[1]), .uid = @truncate(values[2]), .payload = payload };
 }
 
 /// Writes an `Rpc` response envelope carrying `body` as payload `id`.
@@ -155,11 +158,16 @@ fn fwVersion(w: *event.Writer) Error!void {
 
 /// Builds the frame answering `req`; false when the model has no answer.
 pub fn answerFrame(out: *[frame.frame_size]u8, req: Request) Error!bool {
+    const default_state: station.State = .{};
+    return answerFrameWithState(out, req, &default_state);
+}
+
+pub fn answerFrameWithState(out: *[frame.frame_size]u8, req: Request, st: *const station.State) Error!bool {
     var body_buf: [256]u8 = undefined;
     var body: event.Writer = .{ .buf = &body_buf };
     if (req.id == Id.req_fw_version) {
         try fwVersion(&body);
-    } else if (!isBare(req.id) and !try station.body(&body, req.id)) return false;
+    } else if (!isBare(req.id) and !try station.bodyWithState(&body, req.id, st)) return false;
     var proto_buf: [320]u8 = undefined;
     var proto: event.Writer = .{ .buf = &proto_buf };
     const resp_id = Id.responseTo(req.id) orelse return false;
