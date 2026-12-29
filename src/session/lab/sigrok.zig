@@ -2,15 +2,29 @@
 //!
 //! Pure `*std.Io.Writer` builder producing a valid Stored (method 0) ZIP
 //! container with IEEE 802.3 CRC-32 checksums containing `version`, `metadata`,
-//! and `logic-1-1` packed digital bitmask samples openable by PulseView and
-//! `sigrok-cli`. Zero host file I/O.
+//! and chunked `logic-1-1`, `logic-1-2`, ... packed digital bitmask samples
+//! openable by PulseView and `sigrok-cli`. Zero host file I/O.
 const std = @import("std");
 
 const logic = @import("logic.zig");
 
+pub const default_chunk_samples: usize = 65_536;
+
 pub const Options = struct {
     sample_rate_hz: u64 = 1_000_000,
-    max_samples: usize = 65536,
+    /// Maximum samples to export (`0` exports the full capture across chunks).
+    max_samples: usize = 0,
+    /// Maximum samples stored per `logic-1-N` ZIP member chunk.
+    chunk_samples: usize = default_chunk_samples,
+    /// If `max_samples > 0` and the capture exceeds it, truncate instead of failing.
+    allow_truncation: bool = false,
+};
+
+pub const Stats = struct {
+    total_samples: usize,
+    emitted_samples: usize,
+    chunk_count: usize,
+    truncated: bool,
 };
 
 const ZipEntry = struct {
@@ -20,6 +34,20 @@ const ZipEntry = struct {
     local_offset: u32,
 };
 
+const ChunkBuf = struct {
+    name: []u8,
+    data: []u8,
+};
+
+const SamplePlan = struct {
+    ns_per_sample: u64,
+    total_samples: usize,
+    emitted_samples: usize,
+    chunk_samples: usize,
+    chunk_count: usize,
+    truncated: bool,
+};
+
 /// Export `rec` as a Sigrok `.sr` ZIP archive into `out`.
 pub fn write(
     out: *std.Io.Writer,
@@ -27,24 +55,109 @@ pub fn write(
     rec: *const logic.LogicRecorder,
     opts: Options,
 ) !void {
+    _ = try writeWithStats(out, allocator, rec, opts);
+}
+
+/// Export `rec` as a Sigrok `.sr` ZIP archive into `out` and return sample/chunk stats.
+pub fn writeWithStats(
+    out: *std.Io.Writer,
+    allocator: std.mem.Allocator,
+    rec: *const logic.LogicRecorder,
+    opts: Options,
+) !Stats {
     const probe_count = rec.channel_count;
     if (probe_count == 0) return error.NoChannels;
     if (opts.sample_rate_hz == 0) return error.InvalidSampleRate;
+    if (opts.chunk_samples == 0) return error.InvalidChunkSize;
 
     const unit_size: usize = (probe_count + 7) / 8;
+    const order = try sortedTransitionIndices(allocator, rec);
+    defer allocator.free(order);
+
+    const last_ts = computeLastTimestamp(rec, order);
+    const plan = try planSamples(last_ts, unit_size, opts);
+
     const metadata = try buildMetadata(allocator, rec, unit_size, opts.sample_rate_hz);
     defer allocator.free(metadata);
 
-    const logic_bytes = try buildLogicSamples(allocator, rec, unit_size, opts);
-    defer allocator.free(logic_bytes);
+    const chunks = try buildLogicChunks(allocator, rec, order, unit_size, plan);
+    defer freeChunks(allocator, chunks);
+
+    const entries = try allocator.alloc(ZipEntry, 2 + chunks.len);
+    defer allocator.free(entries);
 
     const version_data = "2\n";
-    var entries = [_]ZipEntry{
-        .{ .name = "version", .data = version_data, .crc32 = crc32(version_data), .local_offset = 0 },
-        .{ .name = "metadata", .data = metadata, .crc32 = crc32(metadata), .local_offset = 0 },
-        .{ .name = "logic-1-1", .data = logic_bytes, .crc32 = crc32(logic_bytes), .local_offset = 0 },
+    entries[0] = .{ .name = "version", .data = version_data, .crc32 = crc32(version_data), .local_offset = 0 };
+    entries[1] = .{ .name = "metadata", .data = metadata, .crc32 = crc32(metadata), .local_offset = 0 };
+    for (chunks, 0..) |chunk, idx| {
+        entries[2 + idx] = .{ .name = chunk.name, .data = chunk.data, .crc32 = crc32(chunk.data), .local_offset = 0 };
+    }
+    try writeZipArchive(out, entries);
+
+    return .{
+        .total_samples = plan.total_samples,
+        .emitted_samples = plan.emitted_samples,
+        .chunk_count = plan.chunk_count,
+        .truncated = plan.truncated,
     };
-    try writeZipArchive(out, &entries);
+}
+
+fn freeChunks(allocator: std.mem.Allocator, chunks: []ChunkBuf) void {
+    for (chunks) |chunk| {
+        allocator.free(chunk.name);
+        allocator.free(chunk.data);
+    }
+    allocator.free(chunks);
+}
+
+fn sortedTransitionIndices(allocator: std.mem.Allocator, rec: *const logic.LogicRecorder) ![]usize {
+    const items = rec.transitions.items;
+    const order = try allocator.alloc(usize, items.len);
+    for (order, 0..) |*slot, idx| {
+        slot.* = idx;
+    }
+    std.mem.sort(usize, order, items, transitionIndexLess);
+    return order;
+}
+
+fn transitionIndexLess(items: anytype, a: usize, b: usize) bool {
+    const ta = items[a].timestamp_ns;
+    const tb = items[b].timestamp_ns;
+    if (ta != tb) return ta < tb;
+    return a < b;
+}
+
+fn computeLastTimestamp(rec: *const logic.LogicRecorder, order: []const usize) u64 {
+    if (order.len == 0) return rec.last_ts_ns;
+    return @max(rec.last_ts_ns, rec.transitions.items[order[order.len - 1]].timestamp_ns);
+}
+
+fn planSamples(last_ts_ns: u64, unit_size: usize, opts: Options) !SamplePlan {
+    const ns_per_sample: u64 = @max(std.time.ns_per_s / opts.sample_rate_hz, 1);
+    const needed_u64 = (last_ts_ns / ns_per_sample) +| 1;
+    const total_samples = std.math.cast(usize, @max(needed_u64, 1)) orelse return error.ArchiveTooLarge;
+
+    var emitted_samples = total_samples;
+    var truncated = false;
+    if (opts.max_samples > 0 and total_samples > opts.max_samples) {
+        if (!opts.allow_truncation) return error.SampleLimitExceeded;
+        emitted_samples = opts.max_samples;
+        truncated = true;
+    }
+    const total_bytes = std.math.mul(usize, emitted_samples, unit_size) catch return error.ArchiveTooLarge;
+    if (total_bytes > std.math.maxInt(u32)) return error.ArchiveTooLarge;
+
+    const chunk_count = (emitted_samples + opts.chunk_samples - 1) / opts.chunk_samples;
+    if (chunk_count > std.math.maxInt(u16) - 2) return error.ArchiveTooLarge;
+
+    return .{
+        .ns_per_sample = ns_per_sample,
+        .total_samples = total_samples,
+        .emitted_samples = emitted_samples,
+        .chunk_samples = opts.chunk_samples,
+        .chunk_count = chunk_count,
+        .truncated = truncated,
+    };
 }
 
 fn buildMetadata(
@@ -67,50 +180,97 @@ fn buildMetadata(
     return try buf.toOwnedSlice();
 }
 
-fn buildLogicSamples(
+fn buildLogicChunks(
     allocator: std.mem.Allocator,
     rec: *const logic.LogicRecorder,
+    order: []const usize,
     unit_size: usize,
-    opts: Options,
+    plan: SamplePlan,
+) ![]ChunkBuf {
+    const chunks = try allocator.alloc(ChunkBuf, plan.chunk_count);
+    var built: usize = 0;
+    errdefer freeChunks(allocator, chunks[0..built]);
+
+    const state = try allocator.alloc(u8, unit_size);
+    defer allocator.free(state);
+    initProbeState(state, rec);
+
+    var ev_pos: usize = 0;
+    var sample_idx: usize = 0;
+    while (built < plan.chunk_count) : (built += 1) {
+        const count = @min(plan.chunk_samples, plan.emitted_samples - sample_idx);
+        const name = try std.fmt.allocPrint(allocator, "logic-1-{d}", .{built + 1});
+        errdefer allocator.free(name);
+        const data = try fillChunk(
+            allocator,
+            rec,
+            order,
+            &ev_pos,
+            state,
+            unit_size,
+            sample_idx,
+            count,
+            plan.ns_per_sample,
+        );
+        chunks[built] = .{ .name = name, .data = data };
+        sample_idx += count;
+    }
+    return chunks;
+}
+
+fn fillChunk(
+    allocator: std.mem.Allocator,
+    rec: *const logic.LogicRecorder,
+    order: []const usize,
+    ev_pos: *usize,
+    state: []u8,
+    unit_size: usize,
+    start_sample: usize,
+    count: usize,
+    ns_per_sample: u64,
 ) ![]u8 {
-    const ns_per_sample: u64 = @max(std.time.ns_per_s / opts.sample_rate_hz, 1);
-    const needed_samples: usize = @intCast(@min(
-        (rec.last_ts_ns / ns_per_sample) +| 1,
-        @as(u64, opts.max_samples),
-    ));
-    const total_samples: usize = @max(needed_samples, 1);
-    const total_bytes = std.math.mul(usize, total_samples, unit_size) catch return error.OutOfMemory;
-    const out = try allocator.alloc(u8, total_bytes);
+    const bytes = std.math.mul(usize, count, unit_size) catch return error.ArchiveTooLarge;
+    const out = try allocator.alloc(u8, bytes);
     errdefer allocator.free(out);
 
-    var state_mask: u64 = 0;
-    for (rec.channelSlice(), 0..) |*ch, idx| {
-        if (idx < 64 and (ch.initial_value & 1) != 0) {
-            state_mask |= (@as(u64, 1) << @intCast(idx));
-        }
-    }
-
-    var ev_idx: usize = 0;
-    var sample_idx: usize = 0;
-    while (sample_idx < total_samples) : (sample_idx += 1) {
-        const sample_ts = @as(u64, sample_idx) *| ns_per_sample;
-        while (ev_idx < rec.transitions.items.len and rec.transitions.items[ev_idx].timestamp_ns <= sample_ts) {
-            const ev = rec.transitions.items[ev_idx];
-            applyTransition(&state_mask, ev.channel_id, ev.value);
-            ev_idx += 1;
-        }
-        packUnit(out[sample_idx * unit_size ..][0..unit_size], state_mask);
+    var local: usize = 0;
+    while (local < count) : (local += 1) {
+        const sample_ts = @as(u64, start_sample + local) *| ns_per_sample;
+        advanceEvents(rec, order, ev_pos, state, sample_ts);
+        @memcpy(out[local * unit_size ..][0..unit_size], state);
     }
     return out;
 }
 
-fn applyTransition(state_mask: *u64, channel_id: u16, value: u32) void {
-    if (channel_id >= 64) return;
-    const bit: u64 = @as(u64, 1) << @intCast(channel_id);
-    if ((value & 1) != 0) {
-        state_mask.* |= bit;
+fn advanceEvents(
+    rec: *const logic.LogicRecorder,
+    order: []const usize,
+    ev_pos: *usize,
+    state: []u8,
+    sample_ts: u64,
+) void {
+    while (ev_pos.* < order.len) : (ev_pos.* += 1) {
+        const ev = rec.transitions.items[order[ev_pos.*]];
+        if (ev.timestamp_ns > sample_ts) break;
+        setProbeBit(state, ev.channel_id, (ev.value & 1) != 0);
+    }
+}
+
+fn initProbeState(state: []u8, rec: *const logic.LogicRecorder) void {
+    @memset(state, 0);
+    for (rec.channelSlice(), 0..) |*ch, idx| {
+        setProbeBit(state, idx, (ch.initial_value & 1) != 0);
+    }
+}
+
+fn setProbeBit(state: []u8, channel_id: usize, high: bool) void {
+    const byte_idx = channel_id / 8;
+    if (byte_idx >= state.len) return;
+    const mask: u8 = @as(u8, 1) << @intCast(channel_id % 8);
+    if (high) {
+        state[byte_idx] |= mask;
     } else {
-        state_mask.* &= ~bit;
+        state[byte_idx] &= ~mask;
     }
 }
 
@@ -118,12 +278,6 @@ fn addU32(base: u32, header: usize, extra: usize) error{ArchiveTooLarge}!u32 {
     const span = std.math.add(usize, header, extra) catch return error.ArchiveTooLarge;
     const delta = std.math.cast(u32, span) orelse return error.ArchiveTooLarge;
     return std.math.add(u32, base, delta) catch return error.ArchiveTooLarge;
-}
-
-fn packUnit(dst: []u8, mask: u64) void {
-    for (dst, 0..) |*b, byte_idx| {
-        b.* = @truncate(mask >> @intCast(byte_idx * 8));
-    }
 }
 
 fn crc32(data: []const u8) u32 {
@@ -223,6 +377,79 @@ test "sigrok writer emits valid .sr ZIP with version, metadata, and logic-1-1" {
 
     const samples = try findZipEntry(bytes, "logic-1-1");
     try std.testing.expectEqualSlices(u8, &.{ 0b10, 0b11, 0b01, 0b00 }, samples);
+}
+
+test "sigrok sorts out-of-order transitions before resampling" {
+    const alloc = std.testing.allocator;
+    var rec: logic.LogicRecorder = .{};
+    defer rec.deinit(alloc);
+
+    const ch0 = try rec.addChannel("A", .uart, 1, 0);
+    const ch1 = try rec.addChannel("B", .uart, 1, 0);
+    // Append transitions intentionally out of chronological order
+    try rec.transitions.append(alloc, .{ .timestamp_ns = 3000, .channel_id = ch0, .value = 0 });
+    try rec.transitions.append(alloc, .{ .timestamp_ns = 1000, .channel_id = ch0, .value = 1 });
+    try rec.transitions.append(alloc, .{ .timestamp_ns = 2000, .channel_id = ch1, .value = 1 });
+    rec.last_ts_ns = 3000;
+
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try write(&out.writer, alloc, &rec, .{ .sample_rate_hz = 1_000_000 });
+    const samples = try findZipEntry(out.written(), "logic-1-1");
+    try std.testing.expectEqualSlices(u8, &.{ 0b00, 0b01, 0b11, 0b10 }, samples);
+}
+
+test "sigrok chunks captures past 65536 samples without silent truncation and reports explicit limits" {
+    const alloc = std.testing.allocator;
+    var rec: logic.LogicRecorder = .{};
+    defer rec.deinit(alloc);
+
+    const ch = try rec.addChannel("PULSE", .gpio, 1, 0);
+    try rec.recordPin(alloc, 100_000_000, ch, true); // 100 ms -> 100,001 samples at 1 MHz
+
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    const stats = try writeWithStats(&out.writer, alloc, &rec, .{ .sample_rate_hz = 1_000_000 });
+    try std.testing.expectEqual(@as(usize, 100_001), stats.total_samples);
+    try std.testing.expectEqual(@as(usize, 100_001), stats.emitted_samples);
+    try std.testing.expectEqual(@as(usize, 2), stats.chunk_count);
+    try std.testing.expect(!stats.truncated);
+
+    const c1 = try findZipEntry(out.written(), "logic-1-1");
+    const c2 = try findZipEntry(out.written(), "logic-1-2");
+    try std.testing.expectEqual(@as(usize, 65_536), c1.len);
+    try std.testing.expectEqual(@as(usize, 34_465), c2.len);
+    try std.testing.expectEqual(@as(u8, 0), c1[0]);
+    try std.testing.expectEqual(@as(u8, 1), c2[c2.len - 1]);
+
+    // Explicit max_samples without allow_truncation fails instead of silently dropping tail samples
+    var capped: std.Io.Writer.Allocating = .init(alloc);
+    defer capped.deinit();
+    try std.testing.expectError(
+        error.SampleLimitExceeded,
+        write(&capped.writer, alloc, &rec, .{ .sample_rate_hz = 1_000_000, .max_samples = 1000 }),
+    );
+    const trunc_stats = try writeWithStats(&capped.writer, alloc, &rec, .{
+        .sample_rate_hz = 1_000_000,
+        .max_samples = 1000,
+        .allow_truncation = true,
+    });
+    try std.testing.expect(trunc_stats.truncated);
+    try std.testing.expectEqual(@as(usize, 1000), trunc_stats.emitted_samples);
+}
+
+test "sigrok setProbeBit handles channels at and above 64 without u64 truncation" {
+    var state: [16]u8 = @splat(0); // 128 channels
+    setProbeBit(&state, 0, true);
+    setProbeBit(&state, 63, true);
+    setProbeBit(&state, 64, true);
+    setProbeBit(&state, 127, true);
+    try std.testing.expectEqual(@as(u8, 0x01), state[0]);
+    try std.testing.expectEqual(@as(u8, 0x80), state[7]);
+    try std.testing.expectEqual(@as(u8, 0x01), state[8]);
+    try std.testing.expectEqual(@as(u8, 0x80), state[15]);
+    setProbeBit(&state, 64, false);
+    try std.testing.expectEqual(@as(u8, 0x00), state[8]);
 }
 
 fn findZipEntry(archive: []const u8, wanted_name: []const u8) ![]const u8 {

@@ -2,8 +2,8 @@
 //!
 //! Routes BLE advertising (`ADV_IND`, `SCAN_REQ`/`SCAN_RSP`, `CONNECT_IND`) and
 //! connected data/SMP/ATT PDUs between 2+ virtual boards with simulated RSSI,
-//! access-address filtering, link impairment, and PCAP-NG LE Link Layer tapping
-//! (`LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR` = 256).
+//! access-address filtering, link impairment, and spec-compliant PCAP-NG LE
+//! Link Layer tapping (`LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR` = 256).
 const std = @import("std");
 
 const impairment = @import("impairment.zig");
@@ -11,6 +11,12 @@ const pcapng = @import("pcapng.zig");
 
 const max_radios: usize = 16;
 pub const adv_access_addr: u32 = 0x8E89_BED6;
+pub const default_crc_init: u24 = 0x555555;
+const crc24_poly_reflected: u32 = 0x00DA_6000;
+const max_adv_data_len: usize = 31;
+const max_ll_data_payload: usize = 251;
+const l2cap_cid_att: u16 = 0x0004;
+const l2cap_cid_smp: u16 = 0x0006;
 
 pub const Role = enum(u8) {
     idle = 0,
@@ -19,7 +25,7 @@ pub const Role = enum(u8) {
     connected = 3,
 };
 
-const PduType = enum(u8) {
+pub const PduType = enum(u8) {
     adv_ind = 0,
     adv_nonconn_ind = 2,
     scan_req = 3,
@@ -32,7 +38,7 @@ const PduType = enum(u8) {
     smp_pairing_random = 20,
     att_pdu = 21,
 
-    fn isAdvertising(self: PduType) bool {
+    pub fn isAdvertising(self: PduType) bool {
         return @backingInt(self) <= 5;
     }
 };
@@ -144,8 +150,11 @@ pub const BleAirMedium = struct {
         const raw = serializeFrame(&frame, &raw_buf);
 
         if (self.tap) |tap| {
+            var pdu_buf: [264]u8 = undefined;
+            const ll_pdu = try encodeLlPdu(&frame, &pdu_buf);
+            const wire_aa = if (frame.pdu_type.isAdvertising()) adv_access_addr else frame.access_addr;
             var ll_buf: [320]u8 = undefined;
-            const ll_pkt = try pcapng.encodeBleLeLl(frame.channel, frame.rssi_dbm, frame.access_addr, raw, &ll_buf);
+            const ll_pkt = try pcapng.encodeBleLeLl(frame.channel, frame.rssi_dbm, wire_aa, ll_pdu, &ll_buf);
             try tap.onBlePacketFn(tap.context, now_ns, ll_pkt);
         }
 
@@ -195,6 +204,116 @@ pub const BleAirMedium = struct {
         }
     }
 };
+
+/// Compute the 24-bit BLE Link Layer CRC in over-the-air octet order
+/// (Bluetooth Core Spec Vol 6, Part B, Section 3.1.1; poly x^24+x^10+x^9+x^6+x^4+x^3+x+1).
+pub fn crc24(crc_init: u24, data: []const u8) [3]u8 {
+    var state: u32 = @bitReverse(crc_init);
+    for (data) |byte| {
+        state ^= byte;
+        var bit: u4 = 0;
+        while (bit < 8) : (bit += 1) {
+            const lsb = state & 1;
+            state >>= 1;
+            if (lsb != 0) state ^= crc24_poly_reflected;
+        }
+    }
+    return .{
+        @truncate(state),
+        @truncate(state >> 8),
+        @truncate(state >> 16),
+    };
+}
+
+/// Encode `frame` as a spec-compliant BLE Link Layer PDU (`2-byte LL header + payload + 3-byte CRC24`).
+pub fn encodeLlPdu(frame: *const Frame, out_buf: []u8) error{BufferTooSmall}![]const u8 {
+    const pdu_len = if (frame.pdu_type.isAdvertising())
+        try encodeAdvLlBody(frame, out_buf)
+    else
+        try encodeDataLlBody(frame, out_buf);
+    if (out_buf.len < pdu_len + 3) return error.BufferTooSmall;
+    const crc = crc24(default_crc_init, out_buf[0..pdu_len]);
+    @memcpy(out_buf[pdu_len .. pdu_len + 3], &crc);
+    return out_buf[0 .. pdu_len + 3];
+}
+
+fn encodeAdvLlBody(frame: *const Frame, out_buf: []u8) error{BufferTooSmall}!usize {
+    const pdu_type_bits: u8 = @backingInt(frame.pdu_type) & 0x0F;
+    return switch (frame.pdu_type) {
+        .scan_req => blk: {
+            if (out_buf.len < 2 + 12) return error.BufferTooSmall;
+            out_buf[0] = pdu_type_bits;
+            out_buf[1] = 12;
+            @memcpy(out_buf[2..8], &frame.src_addr);
+            @memcpy(out_buf[8..14], &frame.dst_addr);
+            break :blk 14;
+        },
+        .connect_ind => blk: {
+            if (out_buf.len < 2 + 34) return error.BufferTooSmall;
+            out_buf[0] = pdu_type_bits;
+            out_buf[1] = 34;
+            @memcpy(out_buf[2..8], &frame.src_addr);
+            @memcpy(out_buf[8..14], &frame.dst_addr);
+            writeConnectIndLlData(frame.access_addr, out_buf[14..36]);
+            break :blk 36;
+        },
+        else => blk: {
+            const adv_data = frame.payload();
+            const data_len = @min(adv_data.len, max_adv_data_len);
+            const body_len = 6 + data_len;
+            if (out_buf.len < 2 + body_len) return error.BufferTooSmall;
+            out_buf[0] = pdu_type_bits;
+            out_buf[1] = @intCast(body_len);
+            @memcpy(out_buf[2..8], &frame.src_addr);
+            @memcpy(out_buf[8 .. 8 + data_len], adv_data[0..data_len]);
+            break :blk 2 + body_len;
+        },
+    };
+}
+
+fn writeConnectIndLlData(conn_aa: u32, ll_data: *[22]u8) void {
+    @memset(ll_data, 0);
+    std.mem.writeInt(u32, ll_data[0..4], conn_aa, .little);
+    ll_data[4] = @truncate(default_crc_init);
+    ll_data[5] = @truncate(default_crc_init >> 8);
+    ll_data[6] = @truncate(default_crc_init >> 16);
+    ll_data[7] = 1; // WinSize = 1.25 ms
+    std.mem.writeInt(u16, ll_data[8..10], 0, .little); // WinOffset
+    std.mem.writeInt(u16, ll_data[10..12], 24, .little); // Interval = 30 ms
+    std.mem.writeInt(u16, ll_data[12..14], 0, .little); // Latency
+    std.mem.writeInt(u16, ll_data[14..16], 100, .little); // Timeout = 1 s
+    @memcpy(ll_data[16..21], &.{ 0xFF, 0xFF, 0xFF, 0xFF, 0x1F }); // ChM (37 channels)
+    ll_data[21] = 5; // Hop = 5, SCA = 0
+}
+
+fn l2capCidFor(pdu_type: PduType) ?u16 {
+    return switch (pdu_type) {
+        .att_pdu => l2cap_cid_att,
+        .smp_pairing_req, .smp_pairing_rsp, .smp_pairing_confirm, .smp_pairing_random => l2cap_cid_smp,
+        else => null,
+    };
+}
+
+fn encodeDataLlBody(frame: *const Frame, out_buf: []u8) error{BufferTooSmall}!usize {
+    const raw = frame.payload();
+    if (l2capCidFor(frame.pdu_type)) |cid| {
+        const sdu_len = @min(raw.len, max_ll_data_payload - 4);
+        const body_len = 4 + sdu_len;
+        if (out_buf.len < 2 + body_len) return error.BufferTooSmall;
+        out_buf[0] = 0x02; // LLID=10b (Start of L2CAP message)
+        out_buf[1] = @intCast(body_len);
+        std.mem.writeInt(u16, out_buf[2..4], @intCast(sdu_len), .little);
+        std.mem.writeInt(u16, out_buf[4..6], cid, .little);
+        @memcpy(out_buf[6 .. 6 + sdu_len], raw[0..sdu_len]);
+        return 2 + body_len;
+    }
+    const body_len = @min(raw.len, max_ll_data_payload);
+    if (out_buf.len < 2 + body_len) return error.BufferTooSmall;
+    out_buf[0] = 0x02;
+    out_buf[1] = @intCast(body_len);
+    @memcpy(out_buf[2 .. 2 + body_len], raw[0..body_len]);
+    return 2 + body_len;
+}
 
 fn serializeFrame(frame: *const Frame, out: *[wire_hdr_len + 240]u8) []const u8 {
     @memcpy(out[0..6], &frame.src_addr);
@@ -252,6 +371,74 @@ test "ble air medium routes advertising, establishes connection, and delivers SM
     try std.testing.expectEqual(@as(?PduType, .smp_pairing_req), periph_sink.last_type);
 }
 
+test "ble encodeLlPdu produces spec-compliant advertising, CONNECT_IND, and L2CAP data PDUs with valid CRC-24" {
+    const addr_p = [_]u8{ 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 };
+    const addr_c = [_]u8{ 0x11, 0x12, 0x13, 0x14, 0x15, 0x16 };
+    var buf: [264]u8 = undefined;
+
+    // 1. ADV_IND: 2B LL header + 6B AdvA + 4B AdvData + 3B CRC24 = 15 bytes
+    const adv_frame = Frame.make(addr_p, @splat(0xFF), 37, adv_access_addr, .adv_ind, "RA8!");
+    const adv_pdu = try encodeLlPdu(&adv_frame, &buf);
+    try std.testing.expectEqual(@as(usize, 2 + 6 + 4 + 3), adv_pdu.len);
+    try std.testing.expectEqual(@as(u8, 0x00), adv_pdu[0]);
+    try std.testing.expectEqual(@as(u8, 10), adv_pdu[1]);
+    try std.testing.expectEqualSlices(u8, &addr_p, adv_pdu[2..8]);
+    try std.testing.expectEqualStrings("RA8!", adv_pdu[8..12]);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, &crc24(default_crc_init, adv_pdu));
+
+    // 2. CONNECT_IND: 2B LL header + 6B InitA + 6B AdvA + 22B LLData + 3B CRC24 = 39 bytes
+    const conn_aa: u32 = 0x5065_5DAB;
+    const conn_frame = Frame.make(addr_c, addr_p, 37, conn_aa, .connect_ind, &.{});
+    const conn_pdu = try encodeLlPdu(&conn_frame, &buf);
+    try std.testing.expectEqual(@as(usize, 2 + 34 + 3), conn_pdu.len);
+    try std.testing.expectEqual(@as(u8, 0x05), conn_pdu[0]);
+    try std.testing.expectEqual(@as(u8, 34), conn_pdu[1]);
+    try std.testing.expectEqual(conn_aa, std.mem.readInt(u32, conn_pdu[14..18], .little));
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, &crc24(default_crc_init, conn_pdu));
+
+    // 3. SMP Data PDU: 2B LL header (LLID=0x02) + 4B L2CAP (len=3, CID=0x0006) + 3B SMP + 3B CRC24
+    const smp_frame = Frame.make(addr_c, addr_p, 12, conn_aa, .smp_pairing_req, &.{ 0x01, 0x03, 0x00 });
+    const smp_pdu = try encodeLlPdu(&smp_frame, &buf);
+    try std.testing.expectEqual(@as(usize, 2 + 4 + 3 + 3), smp_pdu.len);
+    try std.testing.expectEqual(@as(u8, 0x02), smp_pdu[0]);
+    try std.testing.expectEqual(@as(u8, 7), smp_pdu[1]);
+    try std.testing.expectEqual(@as(u16, 3), std.mem.readInt(u16, smp_pdu[2..4], .little));
+    try std.testing.expectEqual(@as(u16, 0x0006), std.mem.readInt(u16, smp_pdu[4..6], .little));
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, &crc24(default_crc_init, smp_pdu));
+
+    // 4. ATT Data PDU: CID=0x0004
+    const att_frame = Frame.make(addr_c, addr_p, 12, conn_aa, .att_pdu, &.{ 0x02, 0x17, 0x00 });
+    const att_pdu = try encodeLlPdu(&att_frame, &buf);
+    try std.testing.expectEqual(@as(u16, 0x0004), std.mem.readInt(u16, att_pdu[4..6], .little));
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, &crc24(default_crc_init, att_pdu));
+}
+
+test "ble air tap emits LINKTYPE 256 packets with advertising AA for CONNECT_IND and valid CRC-24" {
+    const alloc = std.testing.allocator;
+    var air = BleAirMedium.init(.{});
+    defer air.deinit(alloc);
+
+    var tap_cap: BleTapCapture = .{};
+    air.tap = tap_cap.cb();
+
+    const addr_c = [_]u8{ 0x11, 0x22, 0x33, 0x04, 0x05, 0x06 };
+    const addr_p = [_]u8{ 0xAA, 0xBB, 0xCC, 0x01, 0x02, 0x03 };
+    const central = try air.addRadio(addr_c, .scanning, null);
+    _ = try air.addRadio(addr_p, .advertising, null);
+
+    const conn_aa: u32 = 0x5065_5DAB;
+    try air.transmit(alloc, central, 1000, Frame.make(addr_c, addr_p, 37, conn_aa, .connect_ind, &.{}));
+    try std.testing.expectEqual(@as(usize, 1), tap_cap.count);
+    const pkt = tap_cap.last[0..tap_cap.last_len];
+    // Bytes 10..14 are the on-air Access Address: advertising channel uses adv_access_addr
+    try std.testing.expectEqual(adv_access_addr, std.mem.readInt(u32, pkt[10..14], .little));
+    // Bytes 14.. are the LL PDU + CRC-24
+    const pdu = pkt[14..];
+    try std.testing.expectEqual(@as(usize, 39), pdu.len);
+    try std.testing.expectEqual(@as(u8, 0x05), pdu[0]);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, &crc24(default_crc_init, pdu));
+}
+
 const BleSink = struct {
     last_type: ?PduType = null,
     count: usize = 0,
@@ -263,6 +450,24 @@ const BleSink = struct {
     fn onFrame(ctx: *anyopaque, _: u16, frame: *const Frame) !void {
         const self: *BleSink = @ptrCast(@alignCast(ctx));
         self.last_type = frame.pdu_type;
+        self.count += 1;
+    }
+};
+
+const BleTapCapture = struct {
+    last: [320]u8 = @splat(0),
+    last_len: usize = 0,
+    count: usize = 0,
+
+    fn cb(self: *BleTapCapture) TapCallback {
+        return .{ .context = self, .onBlePacketFn = onPkt };
+    }
+
+    fn onPkt(ctx: *anyopaque, _: u64, pkt: []const u8) !void {
+        const self: *BleTapCapture = @ptrCast(@alignCast(ctx));
+        const n = @min(pkt.len, self.last.len);
+        @memcpy(self.last[0..n], pkt[0..n]);
+        self.last_len = n;
         self.count += 1;
     }
 };

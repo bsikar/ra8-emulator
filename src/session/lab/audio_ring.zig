@@ -42,7 +42,7 @@ pub const AudioRing = struct {
     }
 
     /// Push one signed 16-bit PCM sample into the ring.
-    fn pushSample(self: *AudioRing, sample: i16) void {
+    pub fn pushSample(self: *AudioRing, sample: i16) void {
         const idx: usize = @intCast(self.total_written & ring_mask);
         if (self.total_written >= ring_capacity) {
             self.overruns += 1;
@@ -59,13 +59,13 @@ pub const AudioRing = struct {
     }
 
     /// Convert an SSIE shift word (`data_bits` in 8..32) to signed `i16` and push it.
-    fn pushSsieWord(self: *AudioRing, data_bits: u6, right_justified: bool, word: u32) void {
+    pub fn pushSsieWord(self: *AudioRing, data_bits: u6, right_justified: bool, word: u32) void {
         const shape: ssie_tap.Shape = .{ .data_bits = data_bits, .channels = 2, .right_justified = right_justified };
         self.pushSample(shape.toI16(word));
     }
 
     /// Convert a 12-bit unsigned DAC code (`0..4095`) to centered signed `i16` and push it.
-    fn pushDacCode(self: *AudioRing, code_12bit: u16) void {
+    pub fn pushDacCode(self: *AudioRing, code_12bit: u16) void {
         const clamped: i32 = @intCast(code_12bit & 0x0FFF);
         const centered: i32 = (clamped - 2048) << 4;
         self.pushSample(@intCast(std.math.clamp(centered, -32768, 32767)));
