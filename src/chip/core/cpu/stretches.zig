@@ -96,6 +96,7 @@ fn rebooted(cpu: *cpu_mod.Cpu, pending: *Reboot) !void {
 
 /// Charge the board, advance the scheduler, then process stop/reboot/snapshot hooks.
 fn closeBoundary(cpu: *cpu_mod.Cpu, edge: Boundary, saved: *scheduler.State, snapshot: ?Snapshot) !bool {
+    if (edge.waitFn) |wait| wait(edge.context, cpu.waiting != null);
     try edge.closeFn(edge.context, saved.stretch.carry);
     saved.next();
     if (edge.doneFn) |done| if (done(edge.context)) return true;

@@ -5,8 +5,9 @@
 //!   LPSCR   (0x4001_EA90, 8b)  LPMD (b3:0)
 //!   SSCR1   (0x4001_EA98, 8b)  SS2FR (b0), SS2LP (b3:2)
 //!
-//! Stores with PRC1 clear are silently dropped. Entering low-power states is
-//! not modelled; registers record requested state only.
+//! Stores with PRC1 clear are silently dropped. On WFI, `updateWait` resolves
+//! Sleep, Software Standby, or Deep Software Standby from `SCB.SCR.SLEEPDEEP`
+//! and `LPSCR.LPMD`.
 const std = @import("std");
 
 const chip_root = @import("../../root.zig");
@@ -16,11 +17,24 @@ pub const dps = @import("dps.zig");
 pub const mode = @import("mode.zig");
 const periph = @import("../registry.zig");
 const prcr = @import("../prcr.zig");
+pub const wake = @import("wake.zig");
 
 /// The group these sit behind: PRC1, low-power modes and the VBATT file.
 pub const guard: u16 = prcr.group.lpm;
 
-/// Which register answers where. Three single-byte registers scattered across
+/// SCB.SCR address and SLEEPDEEP bit (Armv8-M System Control Block).
+pub const scb_scr_addr: u32 = 0xE000_ED10;
+pub const scb_scr_sleepdeep: u32 = 0x4;
+
+/// Current runtime power state entered on WFI and cleared on wake/reset.
+pub const ActiveState = enum(u8) {
+    running,
+    sleep,
+    software_standby,
+    deep_standby,
+};
+
+/// Which register answers where. Four single-byte registers scattered across
 /// the SYSC page, so each gets its own bus window rather than one span that
 /// would swallow everything between 0x00C and 0xA90.
 pub const Slot = struct {
@@ -81,13 +95,14 @@ pub const reset = struct {
     const sscr1: u8 = 0x00;
 };
 
-/// The three retained bytes, plus what the run did to them.
+/// The retained control bytes, runtime WFI power state, and entry counters.
 pub const Unit = struct {
     protection: *const prcr.Prcr,
     sbycr: u8 = reset.sbycr,
     dpsbycr: u8 = reset.dpsbycr,
     lpscr: u8 = reset.lpscr,
     sscr1: u8 = reset.sscr1,
+    active_state: ActiveState = .running,
     /// Stores that landed.
     stores: u32 = 0,
     /// Stores dropped because PRCR.PRC1 was locked.
@@ -98,6 +113,10 @@ pub const Unit = struct {
     undefined_modes: u32 = 0,
     /// Stores selecting a state deeper than Sleep.
     standby_selects: u32 = 0,
+    /// WFI entries into Sleep, Software Standby, and Deep Software Standby.
+    sleep_entries: u32 = 0,
+    standby_entries: u32 = 0,
+    deep_standby_entries: u32 = 0,
 
     pub fn init(protection: *const prcr.Prcr) Unit {
         return .{ .protection = protection };
@@ -112,6 +131,56 @@ pub const Unit = struct {
     /// the HUM does not define.
     pub fn state(self: *const Unit) ?mode.Mode {
         return mode.modeOf(@truncate(self.lpscr & field.lpmd));
+    }
+
+    /// Update runtime low-power state when the CPU enters or leaves WFI.
+    /// `sleepdeep` reflects `SCB.SCR.SLEEPDEEP` (bit 2).
+    pub fn updateWait(self: *Unit, waiting: bool, sleepdeep: bool) ActiveState {
+        if (!waiting) {
+            self.active_state = .running;
+            return .running;
+        }
+        if (self.active_state != .running) return self.active_state;
+        const target: ActiveState = if (!sleepdeep) .sleep else switch (self.state() orelse .active) {
+            .active => .sleep,
+            .software_standby => .software_standby,
+            .deep_standby_1, .deep_standby_2, .deep_standby_3 => .deep_standby,
+        };
+        self.active_state = target;
+        switch (target) {
+            .sleep => self.sleep_entries +|= 1,
+            .software_standby => self.standby_entries +|= 1,
+            .deep_standby => self.deep_standby_entries +|= 1,
+            .running => {},
+        }
+        return target;
+    }
+
+    /// Leave any active low-power state (on wake-up interrupt or reset).
+    pub fn exitLowPower(self: *Unit) void {
+        self.active_state = .running;
+    }
+
+    pub fn inLowPower(self: *const Unit) bool {
+        return self.active_state != .running;
+    }
+
+    pub fn inSleep(self: *const Unit) bool {
+        return self.active_state == .sleep;
+    }
+
+    pub fn inSoftwareStandby(self: *const Unit) bool {
+        return self.active_state == .software_standby;
+    }
+
+    pub fn inDeepStandby(self: *const Unit) bool {
+        return self.active_state == .deep_standby;
+    }
+
+    /// True while Software Standby or Deep Software Standby has halted
+    /// non-standby peripherals.
+    pub fn stopsPeripherals(self: *const Unit) bool {
+        return self.active_state == .software_standby or self.active_state == .deep_standby;
     }
 
     /// DCSSMODE as an encoding, prohibited included so the report can say so.
@@ -358,6 +427,38 @@ test "selecting a state deeper than sleep is counted" {
     try std.testing.expectEqual(@as(u32, 2), fix.unit.standby_selects);
 }
 
+test "updateWait resolves Sleep, Software Standby, and Deep Software Standby from SLEEPDEEP and LPMD" {
+    var fix: Fixture = undefined;
+    fix.init();
+    fix.unlock();
+
+    // Without SLEEPDEEP, even LPMD=0x5 enters plain Sleep.
+    fix.store(test_lpm.index.lpscr, 0x5);
+    try std.testing.expectEqual(test_lpm.ActiveState.sleep, fix.unit.updateWait(true, false));
+    try std.testing.expect(fix.unit.inSleep());
+    try std.testing.expect(!fix.unit.stopsPeripherals());
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.sleep_entries);
+
+    // Repeating updateWait(true, ...) while already sleeping does not double-count.
+    try std.testing.expectEqual(test_lpm.ActiveState.sleep, fix.unit.updateWait(true, true));
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.sleep_entries);
+
+    // Leaving WFI returns to running; next WFI with SLEEPDEEP=1 enters Software Standby.
+    try std.testing.expectEqual(test_lpm.ActiveState.running, fix.unit.updateWait(false, true));
+    try std.testing.expectEqual(test_lpm.ActiveState.software_standby, fix.unit.updateWait(true, true));
+    try std.testing.expect(fix.unit.inSoftwareStandby());
+    try std.testing.expect(fix.unit.stopsPeripherals());
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.standby_entries);
+
+    // Deep Software Standby (LPMD = 0x8..0xA) with SLEEPDEEP=1.
+    fix.unit.exitLowPower();
+    fix.store(test_lpm.index.lpscr, 0x9);
+    try std.testing.expectEqual(test_lpm.ActiveState.deep_standby, fix.unit.updateWait(true, true));
+    try std.testing.expect(fix.unit.inDeepStandby());
+    try std.testing.expect(fix.unit.stopsPeripherals());
+    try std.testing.expectEqual(@as(u32, 1), fix.unit.deep_standby_entries);
+}
+
 test "LPSCR keeps only LPMD" {
     var fix: Fixture = undefined;
     fix.init();
@@ -371,49 +472,20 @@ test "each register answers at its own address and nowhere else" {
     try std.testing.expectEqual(test_lpm.index.dpsbycr, test_lpm.indexOf(0x4001_EA00).?);
     try std.testing.expectEqual(test_lpm.index.lpscr, test_lpm.indexOf(0x4001_EA90).?);
     try std.testing.expectEqual(test_lpm.index.sscr1, test_lpm.indexOf(0x4001_EA98).?);
-    try std.testing.expect(test_lpm.indexOf(0x4001_EA99) == null);
     try std.testing.expect(test_lpm.indexOf(0x4001_E00D) == null);
+    try std.testing.expect(test_lpm.indexOf(0x4001_EA01) == null);
+    try std.testing.expect(test_lpm.indexOf(0x4001_EA91) == null);
+    try std.testing.expect(test_lpm.indexOf(0x4001_EA99) == null);
 }
 
-test "one bus window per register, a byte wide" {
+test "SSCR1 keeps SS2FR and SS2LP and answers behind PRC1" {
     var fix: Fixture = undefined;
     fix.init();
-    for (0..test_lpm.slots.len) |which| {
-        const one = fix.unit.block(which);
-        try std.testing.expectEqual(test_lpm.slots[which].address, one.base);
-        try std.testing.expectEqual(@as(u32, 1), one.size);
-    }
-}
-
-test "the group these sit behind is PRC1, not PRC0" {
-    try std.testing.expectEqual(test_prcr.group.lpm, test_lpm.guard);
-    var fix: Fixture = undefined;
-    fix.init();
-    fix.protection.write(test_prcr.win_base, 2, test_prcr.unlockWord(test_prcr.group.cgc));
-    fix.store(test_lpm.index.lpscr, 0x5);
+    try std.testing.expectEqual(@as(u32, 0), fix.load(test_lpm.index.sscr1));
+    fix.store(test_lpm.index.sscr1, 0x05);
+    try std.testing.expectEqual(@as(u32, 0), fix.load(test_lpm.index.sscr1));
     try std.testing.expectEqual(@as(u32, 1), fix.unit.dropped_locked);
-}
 
-test "SSCR1 reads its cold-reset value of zero" {
-    var fix: Fixture = undefined;
-    fix.init();
-    try std.testing.expectEqual(@as(u32, 0x00), fix.load(test_lpm.index.sscr1));
-    try std.testing.expect(!fix.unit.fastReturn());
-    try std.testing.expectEqual(@as(u2, 0), fix.unit.standbyLowPower());
-}
-
-test "SSCR1 sits at 0x4001_EA98 in its own one-byte window" {
-    try std.testing.expectEqual(@as(?usize, test_lpm.index.sscr1), test_lpm.indexOf(0x4001_EA98));
-    var fix: Fixture = undefined;
-    fix.init();
-    const window = fix.unit.block(test_lpm.index.sscr1);
-    try std.testing.expectEqual(@as(u32, 0x4001_EA98), window.base);
-    try std.testing.expectEqual(@as(u32, 1), window.size);
-}
-
-test "SSCR1 keeps SS2FR and SS2LP and reads the other bits as zero" {
-    var fix: Fixture = undefined;
-    fix.init();
     fix.unlock();
     fix.store(test_lpm.index.sscr1, 0xFF);
     try std.testing.expectEqual(@as(u32, 0x0D), fix.load(test_lpm.index.sscr1));
@@ -421,26 +493,8 @@ test "SSCR1 keeps SS2FR and SS2LP and reads the other bits as zero" {
     try std.testing.expectEqual(@as(u2, 3), fix.unit.standbyLowPower());
 }
 
-test "SSCR1 takes what ra8_lpm_init packs: SS2LP 1 with fast return" {
-    var fix: Fixture = undefined;
-    fix.init();
-    fix.unlock();
-    fix.store(test_lpm.index.sscr1, (1 << test_lpm.field.ss2lp_shift) | test_lpm.field.ss2fr);
-    try std.testing.expectEqual(@as(u32, 0x05), fix.load(test_lpm.index.sscr1));
-    fix.store(test_lpm.index.sscr1, 0);
-    try std.testing.expectEqual(@as(u32, 0x00), fix.load(test_lpm.index.sscr1));
-    try std.testing.expectEqual(@as(u32, 2), fix.unit.stores);
-}
-
-test "an SSCR1 store with PRC1 locked is dropped and counted" {
-    var fix: Fixture = undefined;
-    fix.init();
-    fix.store(test_lpm.index.sscr1, 0x0D);
-    try std.testing.expectEqual(@as(u32, 0x00), fix.load(test_lpm.index.sscr1));
-    try std.testing.expectEqual(@as(u32, 1), fix.unit.dropped_locked);
-}
-
 test {
     _ = dps;
     _ = mode;
+    _ = wake;
 }

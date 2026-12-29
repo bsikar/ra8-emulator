@@ -8,6 +8,7 @@ const attachment_ownership = @import("../board/attachment_ownership.zig");
 const attachments = @import("../board/attachments.zig");
 const Board = @import("ra8_board").board.Board;
 const board_edge = @import("ra8_board").boundary;
+const board_power = @import("ra8_board").power;
 const boot = @import("ra8_chip").core.cpu.boot;
 const break_sym = @import("../zig/break_sym.zig");
 const bus_fault = @import("ra8_chip").periph.bus_fault;
@@ -124,6 +125,7 @@ pub const Clock = struct {
             .cyclesFn = cyclesThunk,
             .reboot = self.board.reboot,
             .doneFn = doneThunk,
+            .waitFn = waitThunk,
             .saved = &self.saved,
         };
     }
@@ -264,4 +266,9 @@ fn abortThunk(context: *anyopaque) void {
 fn cyclesThunk(context: *anyopaque, cycles: u64) u64 {
     const self: *Clock = @ptrCast(@alignCast(context));
     return self.instructionsForCycles(cycles);
+}
+
+fn waitThunk(context: *anyopaque, waiting: bool) void {
+    const self: *Clock = @ptrCast(@alignCast(context));
+    board_power.syncLowPower(self.board, waiting, self.memory);
 }

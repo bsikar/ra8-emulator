@@ -32,6 +32,7 @@ pub const panels = @import("panels.zig");
 pub const parts_manifest = @import("parts_manifest.zig");
 pub const periph_ext = @import("periph_ext.zig");
 pub const plug = @import("plug.zig");
+pub const power = @import("power.zig");
 pub const profile = @import("profile.zig");
 pub const quiet_due = @import("quiet_due.zig");
 pub const registry = @import("registry.zig");

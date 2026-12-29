@@ -9,6 +9,7 @@ const std = @import("std");
 const backing = @import("ra8_board").external.backing;
 const Board = @import("ra8_board").board.Board;
 const board_edge = @import("ra8_board").boundary;
+const board_power = @import("ra8_board").power;
 const chip = @import("ra8_chip");
 const chunk_clock = @import("../chunk_clock.zig");
 const clocks = @import("ra8_chip").periph.clocks;
@@ -106,6 +107,7 @@ pub const BoardBoundary = struct {
     fn tick(context: *anyopaque, instructions: u32) anyerror!void {
         const self: *BoardBoundary = @ptrCast(@alignCast(context));
         if (self.chunk) |chunk| chunk.handOver();
+        if (self.cpu) |cpu| board_power.syncLowPower(self.board, cpu.waiting != null, self.core);
         const fabric = backing.fabricOf(self.core.store);
         const cpu0_stall = if (fabric) |unit| unit.takePending(.cpu0) else 0;
         const cpu1_stall = if (fabric) |unit| unit.takePending(.cpu1) else 0;
