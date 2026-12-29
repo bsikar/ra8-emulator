@@ -70,7 +70,7 @@ pub const memory_map: memory.MemoryMap = .{
     .regions = &regions,
     .aliases = &.{},
     .mmio = &mmio,
-    .unknown_mmio = .shadow_alternating,
+    .unknown_mmio = .fault,
     .attach_ra8_blocks = false,
     .peripheral_set = .ra4t1,
     .has_external = false,
@@ -121,9 +121,10 @@ test "vendor.renesas.ra4t1 machine defines single Cortex-M33 r0p4 profile" {
     try std.testing.expectEqual(@as(u8, 8), machine.primary().scs.mpu_regions_ns);
 }
 
-test "vendor.renesas.ra4t1 memory map regions are disjoint and omit NS 0x5000_0000 alias" {
+test "vendor.renesas.ra4t1 memory map regions are disjoint, omit NS alias, and fault unknown MMIO" {
     try std.testing.expectEqual(@as(usize, 6), regions.len);
     try std.testing.expectEqual(@as(usize, 0), memory_map.aliases.len);
+    try std.testing.expectEqual(memory.UnknownMmio.fault, memory_map.unknown_mmio);
     try std.testing.expect(!memory_map.attach_ra8_blocks);
     try std.testing.expect(!memory_map.has_external);
     try std.testing.expect(!memory_map.allow_extra_pages);

@@ -123,6 +123,16 @@ fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
         "port.protection",
         "sci.tx_sink",
         "sci.irq_sink",
+        "timers.shutoff",
+        "flash_ctrl.memory",
+        "spi.channels.device",
+        "wdt.event_hook",
+        "iwdt.event_hook",
+        "dmac.bank",
+        "dmac.memory",
+        "dtc.issuer",
+        "dtc.twin",
+        "i3c.devices",
     });
 }
 
