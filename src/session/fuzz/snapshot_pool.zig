@@ -80,7 +80,7 @@ pub const LocalPool = struct {
         if (p == last and self.isLastDirty(base, p)) return;
         while (true) {
             try self.markPage(base, p, reader);
-            if (p == last) break;
+            if (p == last or self.needs_full) break;
             p += 1;
         }
     }
@@ -160,3 +160,20 @@ pub const LocalPool = struct {
         self.stats_data.restores += 1;
     }
 };
+
+test "LocalPool.onWrite stops iterating once needs_full is set" {
+    const Counter = struct {
+        calls: usize = 0,
+        fn read(ctx: *anyopaque, _: u32, _: u64, _: []u8) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.calls += 1;
+            return false;
+        }
+    };
+    var counter: Counter = .{};
+    var pool: LocalPool = .{ .allocator = std.testing.allocator };
+    defer pool.deinit();
+    try pool.onWrite(0x2000_0000, 0, page_size * 16, .{ .context = &counter, .readFn = Counter.read });
+    try std.testing.expect(pool.needs_full);
+    try std.testing.expectEqual(@as(usize, 1), counter.calls);
+}

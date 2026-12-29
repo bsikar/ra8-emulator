@@ -6,7 +6,10 @@
 //! (components/sd_card/snapshot.zig, chip/periph/sdhi/snapshot.zig,
 //! RA8EMU-1104). Not saved: the card's line on SCI0 (a pointer to the card,
 //! wiring) and the volume `--sd-new` formatted (run report only).
+const builtin = @import("builtin");
 const std = @import("std");
+
+const heap = if (builtin.single_threaded) std.heap.page_allocator else std.heap.smp_allocator;
 
 const blocks = @import("ra8_snapshot").blocks;
 const Bus = @import("ra8_components").sd_card.bus_card.Card;
@@ -51,9 +54,9 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
 /// or allocating block maps. Startup admission uses the same parser as load.
 pub fn validate(bytes: []const u8) Error!void {
     const blank = .{
-        .sd = Spi.init(std.heap.page_allocator),
+        .sd = Spi.init(heap),
         .card = Controller.init(),
-        .host_card = Bus.init(std.heap.page_allocator),
+        .host_card = Bus.init(heap),
     };
     _ = try prepare(&blank, bytes);
 }

@@ -1,7 +1,10 @@
 //! Reverse-watch backward search machinery: replays forward across checkpoint
 //! intervals to find the latest write to an armed write watch, and lands on it.
 
+const builtin = @import("builtin");
 const std = @import("std");
+
+const heap = if (builtin.single_threaded) std.heap.page_allocator else std.heap.smp_allocator;
 
 const api = @import("../api.zig");
 const command_mod = @import("command.zig");
@@ -83,7 +86,7 @@ pub fn watchSearchSlice(self: *Transport, rc: *reverse_mod.Rc) !?api.Ended {
         },
     };
 
-    const gpa = std.heap.page_allocator;
+    const gpa = heap;
     const cps = [_]reverse_watch.Checkpoint{.{
         .position = base_cp.position,
         .id = base_cp.id,

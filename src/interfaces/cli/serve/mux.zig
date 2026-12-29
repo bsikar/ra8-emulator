@@ -75,7 +75,6 @@ const Peer = struct {
 };
 
 const MuxState = struct {
-    allocator: std.mem.Allocator,
     io: std.Io,
     active: *served.Context,
     buffers: loop.Buffers,
@@ -365,7 +364,6 @@ pub fn serve(
         allocator.destroy(state);
     }
     state.* = .{
-        .allocator = allocator,
         .io = io,
         .active = active,
         .buffers = buffers,
@@ -403,7 +401,6 @@ test "mux kills first-peer-wins and prevents 16 stalled sockets from blocking hu
         std.testing.allocator.destroy(state);
     }
     state.* = .{
-        .allocator = std.testing.allocator,
         .io = io,
         .active = &active,
         .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
@@ -468,7 +465,6 @@ test "mux enforces per-IP auth failure backoff returning 429 after 10 bad tokens
         std.testing.allocator.destroy(state);
     }
     state.* = .{
-        .allocator = std.testing.allocator,
         .io = io,
         .active = &active,
         .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
@@ -517,7 +513,6 @@ test "mux demotes ?role=observer to attenuation and blocks observer-ticket escal
         std.testing.allocator.destroy(state);
     }
     state.* = .{
-        .allocator = std.testing.allocator,
         .io = io,
         .active = &active,
         .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
@@ -586,7 +581,6 @@ test "mux with --auth-policy rejects missing/bad tokens with 401 and enforces ma
         std.testing.allocator.destroy(state);
     }
     state.* = .{
-        .allocator = std.testing.allocator,
         .io = io,
         .active = &active,
         .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
