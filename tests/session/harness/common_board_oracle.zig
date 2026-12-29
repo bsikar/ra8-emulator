@@ -54,7 +54,7 @@ comptime {
 }
 
 pub fn hashPanel(h: *Hasher, panel: *const ra8.components.eink.Panel) void {
-    h.autoExcept(panel.*, .{ "planes", "refresh_hook", "refresh_log_hook", "event_hook" });
+    h.autoExcept(panel.*, .{ "planes", "refresh_hook", "refresh_log_hook", "event_hook", "hrdy_pins" });
     h.autoExcept(panel.planes, .{ "allocator", "image", "glass", "obs" });
     inline for (.{ panel.planes.image, panel.planes.glass }) |plane| {
         h.int(plane.width);
@@ -161,8 +161,17 @@ fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.domains.eswm, .{"protection"});
     h.autoExcept(board.audio, .{ "channels.listener", "channels.rx_source" });
     h.autoExcept(board.spi, .{"channels.device"});
-    h.autoExcept(board.npu, .{"memory"});
-    h.autoExcept(board.hx, .{"periph.uarts.channels.console"});
+    h.autoExcept(board.npu, .{ "memory", "power_gate" });
+    h.autoExcept(board.hx, .{
+        "periph.uarts.channels.console",
+        "periph.i2c.channels.devices",
+        "periph.spi.channels.device",
+        "periph.sensor.memory",
+        "periph.sensor.clock",
+        "periph.sensor.source_ptr",
+        "periph.sensor.fallback_source",
+        "periph.udma.controllers.memory",
+    });
     h.autoExcept(board.ext, .{
         "vin.memory",
         "vreg.protection",
