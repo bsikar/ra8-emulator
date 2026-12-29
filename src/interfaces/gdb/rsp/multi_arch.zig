@@ -33,7 +33,7 @@ pub const max_breakpoints: usize = 16;
 const xfer_prefix = "qXfer:features:read:";
 const request_error = "E00";
 const memory_error = "E01";
-const supported_str = "PacketSize=1000;qXfer:features:read+;vContSupported+";
+const supported_str = "PacketSize=1000;qXfer:features:read+;QStartNoAckMode+;vContSupported+";
 
 const rv32_reg_names = [rv32_reg_count][]const u8{
     "zero", "ra", "sp",  "gp",  "tp", "t0", "t1", "t2",
@@ -97,6 +97,7 @@ pub const MultiArch = struct {
     pub fn answer(self: *MultiArch, arm: rsp_dispatch.Dispatch, request: []const u8, out: []u8) Error![]const u8 {
         if (request.len == 0) return out[0..0];
         if (std.mem.startsWith(u8, request, "qSupported")) return copy(out, supported_str);
+        if (std.mem.eql(u8, request, "QStartNoAckMode")) return copy(out, "OK");
         if (std.mem.eql(u8, request, "qfThreadInfo")) return self.threadList(out);
         if (std.mem.eql(u8, request, "qsThreadInfo")) return copy(out, "l");
         if (std.mem.startsWith(u8, request, "qThreadExtraInfo,")) {

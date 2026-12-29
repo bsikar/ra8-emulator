@@ -37,15 +37,21 @@ fn handlePacket(
     payload: []u8,
     framed: []u8,
     last: *[]const u8,
+    no_ack: *bool,
     writer: *std.Io.Writer,
 ) !?End {
-    try writer.writeByte(packet.ack);
-    try writer.flush();
+    if (!no_ack.*) {
+        try writer.writeByte(packet.ack);
+        try writer.flush();
+    }
     if (std.mem.eql(u8, request, "k")) return .killed;
     const detach = request.len > 0 and request[0] == 'D';
     const reply = if (detach) "OK" else dispatch.answer(request, payload) catch |err| switch (err) {
         error.NoSpace => "E00",
     };
+    if (std.mem.eql(u8, request, "QStartNoAckMode") and std.mem.eql(u8, reply, "OK")) {
+        no_ack.* = true;
+    }
     if (dispatch.zig) |live| {
         if (console.resumes(request)) {
             const port = try live.session.itmPort(live.session.currentCore());
@@ -63,6 +69,7 @@ fn handleEvent(
     payload: []u8,
     framed: []u8,
     last: *[]const u8,
+    no_ack: *bool,
     writer: *std.Io.Writer,
 ) !?End {
     return switch (event) {
@@ -72,10 +79,10 @@ fn handleEvent(
             return null;
         },
         .corrupt, .overflow => {
-            try writer.writeByte(packet.resend);
+            if (!no_ack.*) try writer.writeByte(packet.resend);
             return null;
         },
-        .packet => |request| handlePacket(dispatch, request, payload, framed, last, writer),
+        .packet => |request| handlePacket(dispatch, request, payload, framed, last, no_ack, writer),
     };
 }
 
@@ -86,6 +93,7 @@ pub fn serve(dispatch: rsp_dispatch.Dispatch, reader: *std.Io.Reader, writer: *s
     var payload: [rsp_dispatch.packet_size]u8 = undefined;
     var framed: [limits.framed]u8 = undefined;
     var last: []const u8 = &.{};
+    var no_ack: bool = false;
     defer writer.flush() catch |err| {
         std.log.warn("gdb rsp: final flush failed: {s}", .{@errorName(err)});
     };
@@ -96,7 +104,7 @@ pub fn serve(dispatch: rsp_dispatch.Dispatch, reader: *std.Io.Reader, writer: *s
             else => |e| return e,
         };
         const event = wire.push(byte) orelse continue;
-        if (try handleEvent(dispatch, event, &payload, &framed, &last, writer)) |end| return end;
+        if (try handleEvent(dispatch, event, &payload, &framed, &last, &no_ack, writer)) |end| return end;
     }
 }
 
@@ -259,4 +267,15 @@ test "queued 0x03 behind continue packet interrupts .cont cleanly on a live sock
     const n = try client_in.interface.readSliceShort(&got);
     try std.testing.expect(std.mem.indexOf(u8, got[0..n], "+$T02thread:1;#") != null);
     try std.testing.expect(std.mem.indexOf(u8, got[0..n], "+$OK#9a") != null);
+}
+
+test "QStartNoAckMode acknowledges itself then disables + acks on subsequent packets" {
+    var rig: test_ram.Rig = .{};
+    try open(&rig);
+    var buffer: [128]u8 = undefined;
+    const input = try testWire(&buffer, &.{ "QStartNoAckMode", "qAttached", "D" }, "");
+    var sent: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer sent.deinit();
+    try std.testing.expectEqual(End.detached, try play(&rig, input, &sent));
+    try std.testing.expectEqualStrings("+$OK#9a$1#31$OK#9a", sent.written());
 }

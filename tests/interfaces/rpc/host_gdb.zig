@@ -135,8 +135,8 @@ test "host GDB sends port 0's console text as O packets ahead of the stop reply"
     try ready.sendAll(io, client.socket.handle, "$s#73", 1000);
     var buffer: [1024]u8 = undefined;
     const console_packet = try packet(host, client, &buffer);
-    try std.testing.expect(std.mem.startsWith(u8, console_packet, "$O"));
-    const hex = console_packet[2 .. console_packet.len - 3];
+    try std.testing.expect(std.mem.startsWith(u8, console_packet, "+$O"));
+    const hex = console_packet[3 .. console_packet.len - 3];
     var said: [64]u8 = undefined;
     const said_len = hex.len / 2;
     try std.testing.expect(said_len <= said.len);
@@ -311,4 +311,43 @@ fn serveOneGdb(server: *std.Io.net.Server, h: *ra8.session.harness.Harness) !voi
     var writer = stream.writer(io, &out);
     const end = try rsp_dispatch.server.serve(stub, &reader.interface, &writer.interface);
     try std.testing.expectEqual(rsp_dispatch.server.End.detached, end);
+}
+
+test "host GDB transmits mandatory + ACK before replies and honors QStartNoAckMode" {
+    const gpa = std.testing.allocator;
+    const home = try homePath(gpa);
+    defer gpa.free(home);
+    defer std.Io.Dir.cwd().deleteTree(io, home) catch {};
+    var env = std.process.Environ.Map.init(gpa);
+    defer env.deinit();
+    try env.put("HOME", home);
+    var opened: served_setup.Served = undefined;
+    try opened.open(gpa, io, "tests/fixtures/fpu/fp_basic.elf", null, null);
+    defer opened.deinit();
+    var bound = try listener_mod.Listener.bind(gpa, io, &env);
+    defer bound.deinit();
+    const port = try bound.addGdb("fixture.elf", opened.context.session.?);
+    const host = bound.gdb.items[0];
+    const address = std.Io.net.IpAddress{ .ip4 = .loopback(port) };
+    const client = try address.connect(io, .{ .mode = .stream });
+    defer client.close(io);
+    try takeClient(host);
+
+    var buffer: [1024]u8 = undefined;
+    try ready.sendAll(io, client.socket.handle, "$qSupported#37", 1000);
+    const supported = try packet(host, client, &buffer);
+    try std.testing.expect(std.mem.startsWith(u8, supported, "+$"));
+    try std.testing.expect(std.mem.indexOf(u8, supported, "QStartNoAckMode+") != null);
+
+    var req_buf: [64]u8 = undefined;
+    const no_ack_req = try ra8.gdb.rsp.packet.frame(&req_buf, "QStartNoAckMode");
+    try ready.sendAll(io, client.socket.handle, no_ack_req, 1000);
+    try std.testing.expectEqualStrings("+$OK#9a", try packet(host, client, &buffer));
+
+    const attached_req = try ra8.gdb.rsp.packet.frame(&req_buf, "qAttached");
+    try ready.sendAll(io, client.socket.handle, attached_req, 1000);
+    try std.testing.expectEqualStrings("$1#31", try packet(host, client, &buffer));
+
+    try ready.sendAll(io, client.socket.handle, "$D#44", 1000);
+    try std.testing.expectEqualStrings("$OK#9a", try packet(host, client, &buffer));
 }

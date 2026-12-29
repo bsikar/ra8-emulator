@@ -43,6 +43,7 @@ pub const Session = struct {
         target: rsp.dispatch.zig_run.Target = undefined,
         stub: rsp.dispatch.Dispatch = undefined,
         last: []const u8 = &.{},
+        no_ack_mode: bool = false,
     };
 
     /// Accept a waiting gdb client, drain what it has sent, answer what is
@@ -95,8 +96,11 @@ pub const Session = struct {
                 const again = rsp.packet.frame(&c.framed, c.last) catch break :blk false;
                 break :blk self.send(c, again);
             },
-            .corrupt, .overflow => self.send(c, &[_]u8{rsp.packet.resend}),
-            .packet => |request| self.answer(c, request),
+            .corrupt, .overflow => if (c.no_ack_mode) true else self.send(c, &[_]u8{rsp.packet.resend}),
+            .packet => |request| blk: {
+                if (!c.no_ack_mode and !self.send(c, &[_]u8{rsp.packet.ack})) break :blk false;
+                break :blk self.answer(c, request);
+            },
         };
     }
 
@@ -145,6 +149,9 @@ pub const Session = struct {
             return false;
         };
         if (!self.send(c, framed)) return false;
+        if (std.mem.eql(u8, request, "QStartNoAckMode") and std.mem.eql(u8, reply, "OK")) {
+            c.no_ack_mode = true;
+        }
         c.last = reply;
         return true;
     }

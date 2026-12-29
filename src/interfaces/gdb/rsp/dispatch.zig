@@ -54,7 +54,7 @@ pub const packet_size: usize = 0x1000;
 /// gdb's SIGTRAP: the machine stopped where the debugger asked it to.
 pub const halted = "S05";
 
-const supported = std.fmt.comptimePrint("PacketSize={x};qXfer:features:read+", .{packet_size});
+const supported = std.fmt.comptimePrint("PacketSize={x};qXfer:features:read+;QStartNoAckMode+", .{packet_size});
 const reverse_supported = supported ++ ";ReverseContinue+;ReverseStep+";
 const xfer = "qXfer:features:read:";
 const memory_error = "E01";
@@ -83,6 +83,7 @@ pub const Dispatch = struct {
         if (std.mem.startsWith(u8, request, "qSupported")) {
             return copy(out, if (self.supportsReverse()) reverse_supported else supported);
         }
+        if (std.mem.eql(u8, request, "QStartNoAckMode")) return copy(out, "OK");
         if (self.zig) |live| return answerZig(live, request, out);
         if (std.mem.startsWith(u8, request, xfer)) return self.readFeatures(request[xfer.len..], out);
         if (std.mem.eql(u8, request, "qAttached")) return copy(out, "1");
@@ -306,9 +307,10 @@ test "the halt reason, qSupported and qAttached" {
     var out: [128]u8 = undefined;
     try std.testing.expectEqualStrings("S05", try stub.answer("?", &out));
     try std.testing.expectEqualStrings(
-        "PacketSize=1000;qXfer:features:read+",
+        "PacketSize=1000;qXfer:features:read+;QStartNoAckMode+",
         try stub.answer("qSupported:multiprocess+;swbreak+", &out),
     );
+    try std.testing.expectEqualStrings("OK", try stub.answer("QStartNoAckMode", &out));
     try std.testing.expectEqualStrings("1", try stub.answer("qAttached", &out));
     try std.testing.expectEqualStrings("OK", try stub.answer("Hg0", &out));
 }

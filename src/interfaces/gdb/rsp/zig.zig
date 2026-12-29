@@ -407,7 +407,10 @@ test "GDB capabilities omit reverse when the active transport has no history bri
     var target: Target = .{ .session = &live, .transport = &plane, .wall = legacyWall() };
     const stub: rsp_dispatch.Dispatch = .{ .zig = &target };
     var out: [128]u8 = undefined;
-    try std.testing.expectEqualStrings("PacketSize=1000;qXfer:features:read+", try stub.answer("qSupported", &out));
+    try std.testing.expectEqualStrings(
+        "PacketSize=1000;qXfer:features:read+;QStartNoAckMode+",
+        try stub.answer("qSupported", &out),
+    );
     try expectReply(&target, "s", "T05thread:1;");
     const before = cpu.regs.pc;
     try expectReply(&target, "bs", "E00");
