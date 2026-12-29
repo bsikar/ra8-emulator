@@ -58,7 +58,7 @@ test "DAP launch with --history emits capabilities event enabling reverse-debug 
     var owner: cli.dap.Owner = .{
         .allocator = std.testing.allocator,
         .io = std.testing.io,
-        .history_frames = 16,
+        .history_frames = 8,
     };
     defer owner.deinit();
     var adapter: ra8.dap.adapter.Adapter = .{
@@ -88,15 +88,22 @@ test "DAP launch with --history emits capabilities event enabling reverse-debug 
     try std.testing.expect(std.mem.indexOf(u8, launch_reply, "\"supportsRestartRequest\":true") != null);
 
     try fixture.expectSend(&adapter, "{\"seq\":3,\"type\":\"request\",\"command\":\"configurationDone\"}", "\"reason\":\"entry\"");
-    try fixture.expectSend(&adapter,
-        \\{"seq":4,"type":"request","command":"stepIn","arguments":{"threadId":1,"granularity":"instruction"}}
-    , "\"success\":true");
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
-    try adapter.pump(&out.writer);
+    for ([_][]const u8{
+        "{\"seq\":4,\"type\":\"request\",\"command\":\"stepIn\",\"arguments\":{\"threadId\":1,\"granularity\":\"instruction\"}}",
+        "{\"seq\":5,\"type\":\"request\",\"command\":\"stepIn\",\"arguments\":{\"threadId\":1,\"granularity\":\"instruction\"}}",
+    }) |req| {
+        try fixture.expectSend(&adapter, req, "\"success\":true");
+        out.clearRetainingCapacity();
+        try adapter.pump(&out.writer);
+        try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"reason\":\"step\"") != null);
+    }
+    const pc_after = try owner.harness.?.session().register(.cpu0, .pc);
     try fixture.expectSend(&adapter,
-        \\{"seq":5,"type":"request","command":"stepBack","arguments":{"threadId":1,"granularity":"instruction"}}
+        \\{"seq":6,"type":"request","command":"stepBack","arguments":{"threadId":1,"granularity":"instruction"}}
     , "\"reason\":\"step\"");
+    try std.testing.expect((try owner.harness.?.session().register(.cpu0, .pc)) != pc_after);
 }
 
 test "DAP inspects and steps both M55 contexts on a loaded HX6538 dual-core harness" {
