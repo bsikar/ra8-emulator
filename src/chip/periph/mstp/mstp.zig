@@ -32,6 +32,7 @@ pub const drops = @import("drops.zig");
 const octaclk = @import("../octaclk.zig");
 const periph = @import("../registry.zig");
 const pscu = @import("../pscu.zig");
+pub const table = @import("table.zig");
 
 /// R_MSTP geometry (HUM Ch 11.2.6..11.2.10). The Non-secure alias at
 /// 0x5020_3000 is folded onto this base by the bus before it ever gets here.
@@ -46,117 +47,10 @@ pub const reg_count: u32 = 5;
 const reset_a: u32 = 0xFFFF_FFF0;
 pub const reset_rest: u32 = 0xFFFF_FFFF;
 
-/// A module-stop id packed the way the firmware's own header packs it:
-/// (register << 8) | bit.
-fn id(register: u16, bit: u16) u16 {
-    return (register << 8) | bit;
-}
-
-const reg_b: u16 = 1;
-const reg_c: u16 = 2;
-const reg_d: u16 = 3;
-const reg_e: u16 = 4;
-const gpt_base: u32 = 0x4032_2000;
-
-// MSTPCRB, HUM 11.2.7 p 444-445: SCI0..SCI9 are bits 31 down to 22.
-const ids_sci = [_]u16{
-    id(reg_b, 31), id(reg_b, 30), id(reg_b, 29), id(reg_b, 28), id(reg_b, 27),
-    id(reg_b, 26), id(reg_b, 25), id(reg_b, 24), id(reg_b, 23), id(reg_b, 22),
-};
-const ids_spi = [_]u16{ id(reg_b, 19), id(reg_b, 18) };
-const ids_riic = [_]u16{ id(reg_b, 9), id(reg_b, 8), id(reg_b, 7) };
-const ids_i3c = [_]u16{id(reg_b, 4)};
-const ids_xspi = [_]u16{id(reg_b, 16)};
-// MSTPCRD, HUM 11.2.9 p 448-449.
-const ids_agt = [_]u16{ id(reg_d, 5), id(reg_d, 4) };
-const ids_dac = [_]u16{ id(reg_d, 20), id(reg_d, 19) };
-const ids_poeg = [_]u16{ id(reg_d, 14), id(reg_d, 13), id(reg_d, 12), id(reg_d, 11) };
-const ids_adc = [_]u16{id(reg_d, 21)};
-const ids_tsn = [_]u16{id(reg_d, 22)};
-// MSTPCRE, HUM 11.2.10 p 449-450. GPT4..GPT9 share one bit, MSTPE27.
-const ids_gpt = [_]u16{
-    id(reg_e, 31), id(reg_e, 30), id(reg_e, 29), id(reg_e, 28), id(reg_e, 27),
-    id(reg_e, 27), id(reg_e, 27), id(reg_e, 27), id(reg_e, 27), id(reg_e, 27),
-    id(reg_e, 21), id(reg_e, 20), id(reg_e, 19), id(reg_e, 18),
-};
-// RA8E1 MSTPCRE (R01UH1129EJ0110 §10.2.5): GPT0..5 -> b31..b26, GPT6..9 absent.
-const ids_gpt_ra8e1 = [_]?u16{
-    id(reg_e, 31), id(reg_e, 30), id(reg_e, 29), id(reg_e, 28), id(reg_e, 27),
-    id(reg_e, 26), null,          null,          null,          null,
-    id(reg_e, 21), id(reg_e, 20), id(reg_e, 19), id(reg_e, 18),
-};
-const ids_ulpt = [_]u16{ id(reg_e, 9), id(reg_e, 8) };
-// MSTPCRC, HUM 11.2.8 p 446-447.
-const ids_ssie = [_]u16{ id(reg_c, 8), id(reg_c, 7) };
-const ids_canfd0 = [_]u16{id(reg_c, 27)};
-const ids_canfd1 = [_]u16{id(reg_c, 26)};
-const ids_cac = [_]u16{id(reg_c, 0)};
-const ids_crc = [_]u16{id(reg_c, 1)};
-const ids_doc = [_]u16{id(reg_c, 13)};
-const ids_ceu = [_]u16{id(reg_c, 16)};
-const ids_pdm = [_]u16{id(reg_c, 24)};
-const ids_sdhi = [_]u16{id(reg_c, 12)};
-const ids_sdhi1 = [_]u16{id(reg_c, 11)};
-const ids_drw = [_]u16{id(reg_c, 6)};
-
-/// One strided run of instances that share a mapping shape: instance i lives
-/// at base + stride * i and is governed by ids[i]. A single peripheral is a
-/// family of one whose stride is its whole register window.
-const Family = struct {
-    base: u32,
-    stride: u32,
-    ids: []const u16,
-    name: []const u8,
-
-    pub fn span(self: Family) u64 {
-        return @as(u64, self.stride) * self.ids.len;
-    }
-};
-
-/// Every gated peripheral instance. A block with no module-stop control
-/// (PORT, ICU, SYSC), a memory controller, an always-on block, and the shared
-/// DMAC+DTC pair are deliberately absent: they are not gated on silicon, or
-/// gating them would model a trap the firmware cannot fall into.
-const families = [_]Family{
-    .{ .base = 0x4035_8000, .stride = 0x100, .ids = &ids_sci, .name = "SCI" },
-    .{ .base = 0x4035_C000, .stride = 0x100, .ids = &ids_spi, .name = "SPI_B" },
-    .{ .base = 0x4025_E000, .stride = 0x100, .ids = &ids_riic, .name = "RIIC" },
-    .{ .base = 0x4035_F000, .stride = 0x214, .ids = &ids_i3c, .name = "I3C" },
-    .{ .base = 0x4022_1000, .stride = 0x100, .ids = &ids_agt, .name = "AGT" },
-    .{ .base = gpt_base, .stride = 0x100, .ids = &ids_gpt, .name = "GPT" },
-    .{ .base = 0x4022_0000, .stride = 0x100, .ids = &ids_ulpt, .name = "ULPT" },
-    .{ .base = 0x4023_3000, .stride = 0x100, .ids = &ids_dac, .name = "DAC_B" },
-    .{ .base = 0x4025_D000, .stride = 0x100, .ids = &ids_ssie, .name = "SSIE" },
-    .{ .base = 0x4021_2000, .stride = 0x100, .ids = &ids_poeg, .name = "POEG" },
-    .{ .base = 0x4038_0000, .stride = 0x1920, .ids = &ids_canfd0, .name = "CANFD0" },
-    .{ .base = 0x4038_2000, .stride = 0x1920, .ids = &ids_canfd1, .name = "CANFD1" },
-    .{ .base = 0x4020_2400, .stride = 0x10, .ids = &ids_cac, .name = "CAC" },
-    .{ .base = 0x4031_0000, .stride = 0x20, .ids = &ids_crc, .name = "CRC" },
-    .{ .base = 0x4031_1000, .stride = 0x20, .ids = &ids_doc, .name = "DOC" },
-    .{ .base = 0x4034_8000, .stride = 0x100, .ids = &ids_ceu, .name = "CEU" },
-    .{ .base = 0x4025_6000, .stride = 0x400, .ids = &ids_pdm, .name = "PDM-IF" },
-    .{ .base = 0x4033_8000, .stride = 0x2224, .ids = &ids_adc, .name = "ADC_B" },
-    .{ .base = 0x4023_5000, .stride = 0x4, .ids = &ids_tsn, .name = "TSN" },
-    .{ .base = 0x4025_2000, .stride = 0x200, .ids = &ids_sdhi, .name = "SDHI0" },
-    .{ .base = 0x4025_2400, .stride = 0x200, .ids = &ids_sdhi1, .name = "SDHI1" },
-    .{ .base = 0x4026_8000, .stride = 0x200, .ids = &ids_xspi, .name = "XSPI0" },
-    .{ .base = 0x4044_4000, .stride = 0x104, .ids = &ids_drw, .name = "DRW" },
-};
-
-const Owner = struct {
-    family: *const Family,
-    index: usize,
-};
-
-fn ownerOf(address: u32) ?Owner {
-    for (&families) |*family| {
-        const offset = @as(u64, address) -% family.base;
-        if (address >= family.base and offset < family.span()) {
-            return .{ .family = family, .index = @intCast(offset / family.stride) };
-        }
-    }
-    return null;
-}
+pub const Family = table.Family;
+pub const families = table.families;
+const Owner = table.Owner;
+const ownerOf = table.ownerOf;
 
 /// The MSTPCRA..E shadow, the gate it implies, and what the gate dropped.
 pub const Mstp = struct {
@@ -201,8 +95,7 @@ pub const Mstp = struct {
     }
 
     fn packedId(self: *const Mstp, owner: Owner) ?u16 {
-        if (self.ra8e1 and owner.family.base == gpt_base) return ids_gpt_ra8e1[owner.index];
-        return owner.family.ids[owner.index];
+        return table.packedId(owner, self.ra8e1);
     }
 
     /// True while the peripheral owning `address` is unclocked. An address no
@@ -584,8 +477,54 @@ test "SDHI0 and SDHI1 gate independently on MSTPC12 and MSTPC11" {
     try std.testing.expect(modules.stopped(sdhi1));
 }
 
+test "all nine added peripheral gates enforce MSTPCRA/B/C/D bits" {
+    const cases = [_]struct { addr: u32, reg: u32, bit: u5 }{
+        .{ .addr = 0x4025_0000, .reg = 1, .bit = 11 }, // USBFS
+        .{ .addr = 0x4035_1000, .reg = 1, .bit = 12 }, // USBHS
+        .{ .addr = 0x4034_2000, .reg = 2, .bit = 4 }, // GLCDC
+        .{ .addr = 0x4034_6000, .reg = 2, .bit = 10 }, // MIPI-DSI
+        .{ .addr = 0x4034_7000, .reg = 2, .bit = 17 }, // MIPI-CSI
+        .{ .addr = 0x4023_6000, .reg = 3, .bit = 28 }, // ACMPHS0
+        .{ .addr = 0x4023_6300, .reg = 3, .bit = 25 }, // ACMPHS3
+        .{ .addr = 0x403C_A000, .reg = 2, .bit = 30 }, // RSWITCH (ETHA0)
+        .{ .addr = 0x403E_0000, .reg = 2, .bit = 30 }, // GPTP
+        .{ .addr = 0x4014_0000, .reg = 0, .bit = 16 }, // NPU
+        .{ .addr = 0x4026_8800, .reg = 1, .bit = 16 }, // DOTF0
+        .{ .addr = 0x4026_8900, .reg = 1, .bit = 17 }, // DOTF1
+    };
+    for (cases) |c| {
+        var modules = test_Mstp{};
+        try std.testing.expect(modules.stopped(c.addr));
+        const reset_word: u32 = if (c.reg == 0) 0xFFFF_FFF0 else test_reset_rest;
+        modules.applyWrite(test_win_base + c.reg * 4, 4, reset_word & ~(@as(u32, 1) << c.bit));
+        try std.testing.expect(!modules.stopped(c.addr));
+    }
+    // Shared MIPI D-PHY (0x4034_6C00) and ACMPHS4..5 (0x4023_6400+) remain ungated.
+    const modules = test_Mstp{};
+    try std.testing.expect(!modules.stopped(0x4034_6C00));
+    try std.testing.expect(!modules.stopped(0x4023_6400));
+}
+
+test "resetRa8e1 leaves absent RA8D2-only blocks ungated while gating USBFS and ACMPHS0..1" {
+    var modules = test_Mstp{};
+    modules.resetRa8e1();
+    try std.testing.expect(modules.stopped(0x4025_0000)); // USBFS present
+    try std.testing.expect(modules.stopped(0x4023_6000)); // ACMPHS0 present
+    try std.testing.expect(modules.stopped(0x4023_6100)); // ACMPHS1 present
+    try std.testing.expect(!modules.stopped(0x4023_6200)); // ACMPHS2 absent on RA8E1
+    try std.testing.expect(!modules.stopped(0x4035_1000)); // USBHS absent
+    try std.testing.expect(!modules.stopped(0x4034_2000)); // GLCDC absent
+    try std.testing.expect(!modules.stopped(0x4034_6000)); // MIPI-DSI absent
+    try std.testing.expect(!modules.stopped(0x4034_7000)); // MIPI-CSI absent
+    try std.testing.expect(!modules.stopped(0x403C_0000)); // RSWITCH absent
+    try std.testing.expect(!modules.stopped(0x403E_0000)); // GPTP absent
+    try std.testing.expect(!modules.stopped(0x4014_0000)); // NPU absent
+    try std.testing.expect(!modules.stopped(0x4026_8800)); // DOTF absent
+}
+
 test {
     _ = drops;
+    _ = table;
 }
 
 test "resetRa8e1 preserves attribution, bus, and octa wiring and out-of-range accesses do not overflow" {
