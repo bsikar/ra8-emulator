@@ -68,10 +68,12 @@ pub const RecorderTap = struct {
         self.logic_rec = rec;
         self.audio_ring = audio;
         board.pins.observeEvents(.{ .context = self, .changedFn = onGpioChanged });
-        board.audio.channels[0].addListener(.{ .context = self, .sample = onSsie0Sample }) catch |err|
+        board.audio.channels[0].addListener(.{ .context = self, .sample = onSsie0Sample }) catch |err| {
             std.log.warn("cluster ssie0 listener full: {s}", .{@errorName(err)});
-        board.audio.channels[1].addListener(.{ .context = self, .sample = onSsie1Sample }) catch |err|
+        };
+        board.audio.channels[1].addListener(.{ .context = self, .sample = onSsie1Sample }) catch |err| {
             std.log.warn("cluster ssie1 listener full: {s}", .{@errorName(err)});
+        };
     }
 
     pub fn detach(self: *RecorderTap) void {
