@@ -146,6 +146,7 @@ fn drainEvents(self: *Board, core: Guest, mode: chip.core.machine.memory.Periphe
     try drain(self, core, self.dma.dueEvents());
     try drain(self, core, self.usb.dueEvents());
     try drain(self, core, self.links.takeEvents());
+    if (mode == .ra8e1) try drain(self, core, self.ra8e1.dueEvents());
     if (mode != .ra8_dual) return;
     try drain(self, core, self.mailbox.dueEvents());
     try drain(self, core, self.npu.dueEvents());

@@ -173,6 +173,18 @@ pub const Acmphs = struct {
             .writeFn = writeThunk,
         };
     }
+
+    /// RA8E1 implements 4 comparator channels (`ACMPHS0..3`, `0x4023_6000..0x4023_63FF`).
+    pub fn blockRa8e1(self: *Acmphs) periph.Block {
+        return .{
+            .name = "ACMPHS",
+            .base = win_base,
+            .size = stride * 4,
+            .context = self,
+            .readFn = readThunk,
+            .writeFn = writeThunk,
+        };
+    }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {

@@ -268,6 +268,18 @@ pub const Ssie = struct {
             .writeFn = writeThunk,
         };
     }
+
+    /// RA8E1 implements `SSIE0` only (`0x4025_D000..0x4025_D0FF`).
+    pub fn blockRa8e1(self: *Ssie) periph.Block {
+        return .{
+            .name = "SSIE0",
+            .base = win_base,
+            .size = channel_stride,
+            .context = self,
+            .readFn = readThunk,
+            .writeFn = writeThunk,
+        };
+    }
 };
 
 /// Take a new SSICR. The transmitter coming on is the edge that matters:

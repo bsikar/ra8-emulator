@@ -79,10 +79,7 @@ fn attachCapture(self: *Board, memory: Guest) !void {
     try self.bus.add(self.capture.block());
 }
 
-/// The I2C lines with their fitted parts, then the run's `--attach` asks,
-/// so a clash with a fitted part is reported against the ask.
-/// The run's panel_vsync config arms the frame clock a capture attaches to.
-/// The attach rebuilt the output stage, so the arm waits until it is done.
+/// Arm the frame clock after the display output stage is rebuilt.
 fn armPanelClock(self: *Board) void {
     if (self.panel_vsync) |vsync| self.display.armFrameClock(vsync.phase_ns, vsync.period_ns);
 }
@@ -119,13 +116,12 @@ pub fn attachSharedPeripherals(self: *Board, memory: Guest) !void {
     self.dma.memory = memory.asInitiator(.dmac);
     memory.store.sram_ecc = self.ecc.memoryHook();
     inline for (.{
-        self.checksum.block(),    self.dataops.block(),      self.accuracy.block(),
-        self.comparators.block(), self.analog.block(),       self.shutoff.block(),
-        self.spi.block(),         self.ecc.block(),          self.audio.block(),
-        self.clock.block(),       self.can.block(0),         self.can.block(1),
-        self.lowpower.block(),    self.interval.block(),     boundary.linksBlock(self),
-        self.dma_module.block(),  self.dma.block(),          self.watchdog.block(),
-        self.heartbeat.block(),   self.causes.statusBlock(), self.causes.causeBlock(),
+        self.checksum.block(),     self.dataops.block(),      self.accuracy.block(),
+        self.shutoff.block(),      self.spi.block(),          self.ecc.block(),
+        self.clock.block(),        self.can.block(0),         self.lowpower.block(),
+        self.interval.block(),     boundary.linksBlock(self), self.dma_module.block(),
+        self.dma.block(),          self.watchdog.block(),     self.heartbeat.block(),
+        self.causes.statusBlock(), self.causes.causeBlock(),
     }) |b| {
         try self.bus.add(b);
     }
@@ -193,7 +189,15 @@ fn attachDualOnlyBlocks(self: *Board, memory: Guest) !void {
         self.npu.memory = memory.asInitiator(.ethos_u55);
         try self.bus.add(self.npu.block());
     }
-    try self.bus.add(self.ptp.block());
+    inline for (.{
+        self.comparators.block(),
+        self.analog.block(),
+        self.audio.block(),
+        self.can.block(1),
+        self.ptp.block(),
+    }) |b| {
+        try self.bus.add(b);
+    }
     try self.ext.attach(&self.bus, &self.protection, &self.octa, memory, self.desc().hasSecond());
 }
 
@@ -358,11 +362,7 @@ fn attachProtectedClocks(self: *Board, dual_only: bool) !void {
     try self.bus.add(self.subclk.block());
     self.loco = subclock.loco.Unit.init(&self.protection);
     try self.bus.add(self.loco.block());
-    // The tree asks the oscillators whether the source it was told to select
-    // had stabilised, so it goes on after them.
-    // The core voltage range is step 2 of the same protected bring-up, and it
-    // has to exist before the tree: the tree tells the brown-out watch about
-    // every clock select, and the watch reads this range live.
+    // Voltage range precedes the clock tree so brownout checks see live range.
     self.voltage = vscr.Unit.init(&self.protection);
     try self.bus.add(self.voltage.block());
     self.brownout = voltage_hazard.Watch.init(&self.voltage);

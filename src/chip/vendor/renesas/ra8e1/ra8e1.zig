@@ -3,9 +3,14 @@
 //! (`R01UH1129EJ0110` Rev.1.10 & `R20UT5474EG0100` Rev.1.00).
 const std = @import("std");
 
+pub const adc12 = @import("adc12.zig");
 const chip_root = @import("../../../root.zig");
 const core = @import("../../../core/machine/core.zig");
+pub const dac12 = @import("dac12.zig");
+pub const etherc = @import("etherc.zig");
+pub const faci = @import("faci.zig");
 pub const fcache = @import("fcache.zig");
+pub const periph = @import("periph.zig");
 const Machine = @import("../../../core/machine/machine.zig").Machine;
 const memmap = @import("../../../core/memmap.zig");
 const memory = @import("../../../core/machine/memory.zig");
@@ -324,5 +329,10 @@ test "RA8E1 seedMemory populates Factory Flash PNR/UIDR/MCUVER and is idempotent
 }
 
 test {
+    _ = adc12;
+    _ = dac12;
+    _ = etherc;
+    _ = faci;
     _ = fcache;
+    _ = periph;
 }
