@@ -50,6 +50,8 @@ pub const text =
     "  --sd-save IMAGE    the same card, written back over IMAGE when the\n" ++
     "                     run ends (temp file, fsync, rename); --sd\n" ++
     "                     leaves IMAGE untouched\n" ++
+    "  --web              start the browser workbench (--bind, --port, --token,\n" ++
+    "                     --board, --cpu0, --cpu1, --sd-image, --sd-writable)\n" ++
     "  --sd-image IMAGE   back the SDHI card with a raw image (whole 512 KiB\n" ++
     "                     units); writes stay in memory unless --sd-writable,\n" ++
     "                     which writes the card back over IMAGE at the end\n" ++

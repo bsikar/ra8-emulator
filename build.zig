@@ -282,6 +282,7 @@ fn configureTests(
         .{ .name = "ra8_gdb_unit_tests", .mod = libs.gdb },
         .{ .name = "ra8_dap_unit_tests", .mod = libs.dap },
         .{ .name = "ra8_usbip_unit_tests", .mod = libs.usbip },
+        .{ .name = "ra8_web_unit_tests", .mod = libs.web },
         .{ .name = "ra8_cli_unit_tests", .mod = cli },
         .{ .name = "ra8_wasm_unit_tests", .mod = wasmHostModule(b, target, optimize, libs, leaves) },
     };

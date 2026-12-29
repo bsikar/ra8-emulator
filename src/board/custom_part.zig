@@ -13,6 +13,12 @@ const catalog = @import("ra8_chip").core.machine.catalog;
 pub const hooks = @import("custom_part_hooks.zig");
 const Machine = @import("ra8_chip").core.machine.Machine;
 const memory = @import("external/memory.zig");
+pub const ui = @import("custom_part_ui.zig");
+
+pub const ControlDescriptor = ui.ControlDescriptor;
+pub const ControlKind = ui.ControlKind;
+pub const StorageOps = ui.StorageOps;
+pub const StorageSnapshot = ui.StorageSnapshot;
 
 pub const AudioTapMeter = hooks.AudioTapMeter;
 pub const CeuSample = hooks.CeuSample;
@@ -79,7 +85,9 @@ pub const DisplaySnapshot = struct {
     width: u16 = 0,
     height: u16 = 0,
     gray_levels: u16 = 0,
+    format: PanelKind = .epd_gray4,
     refreshes: u32 = 0,
+    refresh_gen: u64 = 0,
     dirty: DirtyRect = .{},
     frontlight: FrontlightState = .{},
 };
@@ -88,6 +96,7 @@ pub const DisplayOps = struct {
     snapshotFn: ?*const fn (instance: *anyopaque) DisplaySnapshot = null,
     copyFrameFn: ?*const fn (instance: *anyopaque, dst: []u8) usize = null,
     injectTouchFn: ?*const fn (instance: *anyopaque, point: TouchPoint) bool = null,
+    touchPendingFn: ?*const fn (instance: *anyopaque) bool = null,
 };
 
 pub const AudioSnapshot = struct {
@@ -199,6 +208,7 @@ pub const VTable = struct {
     tickFn: ?*const fn (instance: *anyopaque, host: *TickHost) void = null,
     display: DisplayOps = .{},
     audio: AudioOps = .{},
+    storage: StorageOps = .{},
     telemetryFn: ?*const fn (instance: *anyopaque, sink: *TelemetrySink) void = null,
     faultReportFn: ?*const fn (instance: *anyopaque, sink: *FaultSink) void = null,
     controlFn: ?*const fn (
@@ -217,6 +227,7 @@ pub const CustomPart = struct {
     base_mcu: []const u8 = "ra8p1",
     panel_dims: ?PanelDims = null,
     external_memory: ?memory.Config = null,
+    controls: []const ControlDescriptor = &.{},
     context: ?*anyopaque = null,
     vtable: *const VTable,
 
@@ -278,6 +289,18 @@ pub const Mounted = struct {
         const inst = self.instance orelse return false;
         const f = self.spec.vtable.display.injectTouchFn orelse return false;
         return f(inst, point);
+    }
+
+    pub fn touchPending(self: *const Mounted) bool {
+        const inst = self.instance orelse return false;
+        const f = self.spec.vtable.display.touchPendingFn orelse return false;
+        return f(inst);
+    }
+
+    pub fn storageSnapshot(self: *const Mounted) ?StorageSnapshot {
+        const inst = self.instance orelse return null;
+        const f = self.spec.vtable.storage.snapshotFn orelse return null;
+        return f(inst);
     }
 
     pub fn audioSnapshot(self: *const Mounted) ?AudioSnapshot {

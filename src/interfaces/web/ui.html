@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RA8 Virtual Workbench</title>
+<style>
+:root{--bg:#0f1216;--panel:#181d24;--border:#2b3440;--fg:#e8edf2;--muted:#8d99a8;--accent:#4ea1ff;--danger:#ff5a5f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;min-height:100dvh}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--border)}
+.title{font-weight:700;display:flex;gap:8px;align-items:center}
+.badge{font-size:12px;padding:2px 8px;border-radius:999px;background:#243040;color:#b8d4ff}
+.badge.fault{background:#471c20;color:#ff9ea2}
+.bar{display:flex;gap:6px;flex-wrap:wrap}
+button,select,input{background:#222a34;color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:7px 10px;font:inherit}
+button{cursor:pointer;min-height:36px}
+button:hover{border-color:var(--accent)}
+button.primary{background:#1b3a5c;border-color:var(--accent)}
+main{display:grid;grid-template-columns:minmax(260px,1fr) 360px;gap:14px;padding:14px;flex:1}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.stage{display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px;position:relative}
+.canvas-wrap{position:relative;max-width:100%;max-height:78dvh;display:flex;align-items:center;justify-content:center}
+#frame{display:block;max-width:100%;max-height:76dvh;border:1px solid var(--border);border-radius:4px;touch-action:none;user-select:none;background:#111}
+#tint{position:absolute;inset:0;pointer-events:none;border-radius:4px;mix-blend-mode:multiply;opacity:0}
+.side{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px}
+.card h3{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.ctl-group{margin-bottom:10px}
+.ctl-group h4{margin:0 0 6px;font-size:12px;color:var(--muted)}
+.ctl-row{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:6px 0}
+.ctl-row label{flex:1;font-size:13px}
+.ctl-btns{display:flex;flex-wrap:wrap;gap:6px}
+.kv{display:grid;grid-template-columns:1fr auto;gap:4px 10px;font-size:12px;font-family:ui-monospace,monospace}
+.muted{color:var(--muted)}
+#sd-list{max-height:140px;overflow:auto;font:12px ui-monospace,monospace;margin-top:8px}
+#log{font:12px ui-monospace,monospace;color:var(--muted);margin-top:6px;min-height:18px}
+</style>
+</head>
+<body>
+<header>
+  <div class="title">
+    <span id="board-title">RA8 Workbench</span>
+    <span class="badge" id="panel-badge">--</span>
+    <span class="badge" id="state-badge">running</span>
+    <span class="badge fault" id="fault-badge" hidden>0 faults</span>
+  </div>
+  <div class="bar">
+    <button id="btn-pause">Pause</button>
+    <button id="btn-reboot">Reboot</button>
+    <button id="btn-audio">Audio: Off</button>
+    <button id="btn-refresh">Refresh</button>
+  </div>
+</header>
+<main>
+  <section class="stage">
+    <div class="canvas-wrap">
+      <img id="frame" alt="Live device display">
+      <div id="tint"></div>
+    </div>
+    <div id="log">Connecting...</div>
+  </section>
+  <aside class="side">
+    <section class="card">
+      <h3>Hardware Controls</h3>
+      <div id="controls-root" class="muted">Loading schema...</div>
+    </section>
+    <section class="card">
+      <h3>Firmware &amp; microSD</h3>
+      <div class="ctl-row">
+        <select id="elf-slot"><option value="cpu0">cpu0</option><option value="cpu1">cpu1</option></select>
+        <input id="elf-file" type="file" accept=".elf">
+        <button id="btn-elf" class="primary">Flash</button>
+      </div>
+      <div class="ctl-row">
+        <input id="sd-path" type="text" placeholder="BOOKS/file.bin" style="flex:1">
+      </div>
+      <div class="ctl-row">
+        <input id="sd-file" type="file">
+        <button id="btn-sd">Upload SD</button>
+      </div>
+      <div id="sd-list" class="muted">No SD files</div>
+    </section>
+    <section class="card">
+      <h3>Telemetry &amp; Faults</h3>
+      <div id="telemetry" class="kv"></div>
+    </section>
+  </aside>
+</main>
+<script>
+(() => {
+  const frameEl = document.getElementById('frame');
+  const tintEl = document.getElementById('tint');
+  const logEl = document.getElementById('log');
+  const controlsRoot = document.getElementById('controls-root');
+  const telEl = document.getElementById('telemetry');
+  const sdListEl = document.getElementById('sd-list');
+  let panelW = 480, panelH = 272, lastGen = -1, paused = false, frameBusy = false;
+  let audioOn = false, audioSeq = 0, audioCtx = null, nextPlayTime = 0;
+  let schemaKey = '';
+
+  const log = (m) => { logEl.textContent = m; };
+
+  async function apiJson(path, opts) {
+    const r = await fetch(path, opts);
+    if (!r.ok) throw new Error(path + ' HTTP ' + r.status);
+    return r.json();
+  }
+
+  async function postControl(cmd, arg) {
+    try {
+      const res = await apiJson('/api/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cmd, arg: String(arg ?? '') })
+      });
+      log(cmd + ' -> ' + (res.result ?? 'ok'));
+      refreshStatus();
+    } catch (e) { log(String(e)); }
+  }
+
+  function renderControls(list) {
+    const key = JSON.stringify(list || []);
+    if (key === schemaKey) return;
+    schemaKey = key;
+    controlsRoot.innerHTML = '';
+    if (!list || !list.length) {
+      controlsRoot.textContent = 'No controls advertised.';
+      return;
+    }
+    const groups = new Map();
+    for (const c of list) {
+      const g = c.group || 'General';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(c);
+    }
+    for (const [gname, items] of groups) {
+      const sec = document.createElement('div');
+      sec.className = 'ctl-group';
+      const h = document.createElement('h4');
+      h.textContent = gname;
+      sec.appendChild(h);
+      const btnBar = document.createElement('div');
+      btnBar.className = 'ctl-btns';
+      for (const c of items) {
+        if (c.kind === 'button') {
+          const b = document.createElement('button');
+          b.textContent = c.label;
+          b.onclick = () => postControl(c.cmd, c.default_arg || 'press');
+          btnBar.appendChild(b);
+        } else {
+          const row = document.createElement('div');
+          row.className = 'ctl-row';
+          const lbl = document.createElement('label');
+          lbl.textContent = c.label;
+          row.appendChild(lbl);
+          if (c.kind === 'toggle') {
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = c.default_arg === '1' || c.default_arg === 'true';
+            cb.onchange = () => postControl(c.cmd, cb.checked ? '1' : '0');
+            row.appendChild(cb);
+          } else if (c.kind === 'slider') {
+            const sl = document.createElement('input');
+            sl.type = 'range';
+            sl.min = c.min; sl.max = c.max; sl.step = c.step || 1;
+            sl.value = c.default_arg || String(c.min);
+            const val = document.createElement('span');
+            val.textContent = sl.value + (c.unit || '');
+            sl.oninput = () => { val.textContent = sl.value + (c.unit || ''); };
+            sl.onchange = () => postControl(c.cmd, sl.value);
+            row.append(sl, val);
+          } else if (c.kind === 'select') {
+            const sel = document.createElement('select');
+            for (const opt of (c.options || [])) {
+              const o = document.createElement('option');
+              o.value = opt; o.textContent = opt;
+              if (opt === c.default_arg) o.selected = true;
+              sel.appendChild(o);
+            }
+            sel.onchange = () => postControl(c.cmd, sel.value);
+            row.appendChild(sel);
+          }
+          sec.appendChild(row);
+        }
+      }
+      if (btnBar.childNodes.length) sec.appendChild(btnBar);
+      controlsRoot.appendChild(sec);
+    }
+  }
+
+  function applyTint(cool, warm) {
+    const level = Math.min(1, ((cool || 0) + (warm || 0)) / 2000);
+    tintEl.style.opacity = level > 0 ? String(level * 0.25) : '0';
+    tintEl.style.background = (warm > cool) ? '#ffd28a' : '#cde8ff';
+  }
+
+  async function pullFrame(force) {
+    if (frameBusy) return;
+    frameBusy = true;
+    try {
+      const url = force || lastGen < 0 ? '/api/frame' : ('/api/frame?after=' + lastGen);
+      const r = await fetch(url);
+      if (r.status === 200) {
+        const w = Number(r.headers.get('X-Frame-Width')) || panelW;
+        const h = Number(r.headers.get('X-Frame-Height')) || panelH;
+        const g = Number(r.headers.get('X-Frame-Gen'));
+        panelW = w; panelH = h;
+        if (!Number.isNaN(g)) lastGen = g;
+        applyTint(Number(r.headers.get('X-Frontlight-Cool')), Number(r.headers.get('X-Frontlight-Warm')));
+        const blob = await r.blob();
+        const prev = frameEl.dataset.blobUrl;
+        const nextUrl = URL.createObjectURL(blob);
+        frameEl.src = nextUrl;
+        frameEl.dataset.blobUrl = nextUrl;
+        if (prev) URL.revokeObjectURL(prev);
+      }
+    } catch (_) {}
+    frameBusy = false;
+  }
+
+  async function refreshSdList() {
+    try {
+      const d = await apiJson('/api/sd/list');
+      if (!d.files || !d.files.length) { sdListEl.textContent = 'SD empty'; return; }
+      sdListEl.innerHTML = '';
+      for (const f of d.files) {
+        const div = document.createElement('div');
+        div.textContent = (f.is_dir ? '[DIR] ' : '') + f.path + (f.is_dir ? '' : ' (' + f.size + ' B)');
+        sdListEl.appendChild(div);
+      }
+    } catch (_) {}
+  }
+
+  async function refreshStatus() {
+    try {
+      const s = await apiJson('/api/status');
+      document.getElementById('board-title').textContent = (s.label || s.board || 'RA8') + ' Workbench';
+      panelW = s.panel?.width || panelW;
+      panelH = s.panel?.height || panelH;
+      document.getElementById('panel-badge').textContent = panelW + 'x' + panelH + ' ' + (s.panel?.format || '');
+      paused = !!s.paused;
+      document.getElementById('state-badge').textContent = paused ? 'paused' : 'running';
+      document.getElementById('btn-pause').textContent = paused ? 'Resume' : 'Pause';
+      const fb = document.getElementById('fault-badge');
+      fb.hidden = !(s.faults && s.faults.length);
+      fb.textContent = (s.faults ? s.faults.length : 0) + ' fault(s)';
+      renderControls(s.controls);
+      telEl.innerHTML = '';
+      for (const t of (s.telemetry || [])) {
+        const k = document.createElement('div'); k.textContent = t.subsystem + '.' + t.key;
+        const v = document.createElement('div'); v.textContent = String(t.value) + (t.unit ? ' ' + t.unit : '');
+        telEl.append(k, v);
+      }
+      for (const f of (s.faults || [])) {
+        const k = document.createElement('div'); k.style.color = '#ff8a8e'; k.textContent = 'FAULT ' + f.code;
+        const v = document.createElement('div'); v.textContent = f.message;
+        telEl.append(k, v);
+      }
+      log('Connected (' + s.board + ')');
+    } catch (e) { log(String(e)); }
+  }
+
+  function mapPoint(ev) {
+    const rect = frameEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const x = Math.max(0, Math.min(panelW - 1, Math.floor((ev.clientX - rect.left) * panelW / rect.width)));
+    const y = Math.max(0, Math.min(panelH - 1, Math.floor((ev.clientY - rect.top) * panelH / rect.height)));
+    return { x, y };
+  }
+
+  let pointerDown = false;
+  frameEl.addEventListener('pointerdown', (ev) => {
+    const pt = mapPoint(ev); if (!pt) return;
+    pointerDown = true;
+    frameEl.setPointerCapture(ev.pointerId);
+    fetch('/api/touch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'down', x: pt.x, y: pt.y }) });
+  });
+  frameEl.addEventListener('pointermove', (ev) => {
+    if (!pointerDown) return;
+    const pt = mapPoint(ev); if (!pt) return;
+    fetch('/api/touch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'move', x: pt.x, y: pt.y }) });
+  });
+  frameEl.addEventListener('pointerup', (ev) => {
+    if (!pointerDown) return;
+    pointerDown = false;
+    const pt = mapPoint(ev); if (!pt) return;
+    fetch('/api/touch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'up', x: pt.x, y: pt.y }) });
+  });
+
+  document.getElementById('btn-pause').onclick = async () => {
+    await fetch(paused ? '/api/resume' : '/api/pause', { method: 'POST' });
+    refreshStatus();
+  };
+  document.getElementById('btn-reboot').onclick = async () => {
+    await fetch('/api/reboot', { method: 'POST' });
+    lastGen = -1;
+    refreshStatus();
+    pullFrame(true);
+  };
+  document.getElementById('btn-refresh').onclick = () => { refreshStatus(); refreshSdList(); pullFrame(true); };
+  document.getElementById('btn-audio').onclick = () => {
+    audioOn = !audioOn;
+    document.getElementById('btn-audio').textContent = audioOn ? 'Audio: On' : 'Audio: Off';
+    if (audioOn && !audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  };
+  document.getElementById('btn-elf').onclick = async () => {
+    const file = document.getElementById('elf-file').files[0];
+    if (!file) return log('Select an ELF first');
+    const slot = document.getElementById('elf-slot').value;
+    const r = await fetch('/api/elf?slot=' + encodeURIComponent(slot) + '&name=' + encodeURIComponent(file.name), {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer()
+    });
+    log(r.ok ? ('Flashed ' + file.name) : ('ELF upload HTTP ' + r.status));
+    refreshStatus(); pullFrame(true);
+  };
+  document.getElementById('btn-sd').onclick = async () => {
+    const file = document.getElementById('sd-file').files[0];
+    if (!file) return log('Select a file first');
+    const path = (document.getElementById('sd-path').value || file.name).trim();
+    const r = await fetch('/api/sd/upload?path=' + encodeURIComponent(path), {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer()
+    });
+    log(r.ok ? ('Uploaded ' + path) : ('SD upload HTTP ' + r.status));
+    refreshStatus(); refreshSdList();
+  };
+
+  async function pollAudio() {
+    if (!audioOn || !audioCtx) return;
+    try {
+      const r = await fetch('/api/audio?since=' + audioSeq);
+      if (!r.ok) return;
+      audioSeq = Number(r.headers.get('X-Audio-Seq')) || audioSeq;
+      const rate = Number(r.headers.get('X-Audio-Rate')) || 48000;
+      const buf = await r.arrayBuffer();
+      const samples = new Int16Array(buf);
+      const frames = Math.floor(samples.length / 2);
+      if (!frames) return;
+      const ab = audioCtx.createBuffer(2, frames, rate);
+      const ch0 = ab.getChannelData(0), ch1 = ab.getChannelData(1);
+      for (let i = 0; i < frames; i++) { ch0[i] = samples[i * 2] / 32768; ch1[i] = samples[i * 2 + 1] / 32768; }
+      const src = audioCtx.createBufferSource();
+      src.buffer = ab; src.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+      nextPlayTime = Math.max(now + 0.02, nextPlayTime);
+      src.start(nextPlayTime); nextPlayTime += ab.duration;
+    } catch (_) {}
+  }
+
+  function startEvents() {
+    try {
+      const es = new EventSource('/api/events');
+      es.onmessage = (ev) => {
+        try {
+          const st = JSON.parse(ev.data);
+          if (st.refresh_count !== lastGen) pullFrame(false);
+          if (audioOn && st.audio_seq > audioSeq) pollAudio();
+        } catch (_) {}
+      };
+      es.onerror = () => { es.close(); setTimeout(startEvents, 2000); };
+    } catch (_) {}
+  }
+
+  refreshStatus(); refreshSdList(); pullFrame(true); startEvents();
+  setInterval(() => pullFrame(false), 500);
+  setInterval(() => { if (audioOn) pollAudio(); }, 150);
+})();
+</script>
+</body>
+</html>

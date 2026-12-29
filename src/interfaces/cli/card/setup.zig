@@ -2,10 +2,12 @@
 const std = @import("std");
 
 const Board = @import("ra8_board").board.Board;
+const disk_card = @import("ra8_components").sd_card.disk_card;
 const disk_file = @import("ra8_host").disk_file;
 const sd_advice = @import("ra8_components").sd_card.format_advice;
 const sd_format = @import("ra8_components").sd_card.format;
 const sd_image = @import("ra8_components").sd_card.image;
+const sparse_disk = @import("ra8_host").sparse_disk;
 
 /// The label a `--sd-new` format gives the card when the spec names none.
 pub const default_label = "RA8";
@@ -25,6 +27,56 @@ pub const prepareSdhi = @import("ra8_rpc").served_card.prepare;
 /// `--sd-image PATH` backs the SDHI card with a raw host image; the card's
 /// RAM store is the overlay, written back over PATH only with `--sd-writable`.
 pub const Sdhi = @import("ra8_rpc").served_card.Options;
+
+/// Sparse positional-I/O SDHI card attachment for `--sd-image [--sd-writable]`.
+/// Keeps multi-GB images off RAM; RO writes stay in `DiskCard.overlay`,
+/// writable runs write directly via `pwrite` and sync on `deinit`.
+pub const MountedDisk = struct {
+    card: ?*disk_card.DiskCard = null,
+
+    pub fn active(self: *const MountedDisk) bool {
+        return self.card != null;
+    }
+
+    pub fn attach(
+        self: *MountedDisk,
+        allocator: std.mem.Allocator,
+        io: std.Io,
+        board: *Board,
+        sdhi: Sdhi,
+    ) !void {
+        if (sdhi.dir != null or sdhi.app_count > 0) return;
+        const path = sdhi.image orelse return;
+        const backing_file = sparse_disk.PositionalDisk.open(allocator, io, path, sdhi.writable) catch |err| {
+            std.debug.print("cannot read SD image {s}: {s}\n", .{ path, @errorName(err) });
+            return err;
+        };
+        const dc = disk_card.DiskCard.init(
+            allocator,
+            disk_card.backingFrom(sparse_disk.PositionalDisk, backing_file),
+            sdhi.writable,
+        ) catch |err| {
+            backing_file.close();
+            std.debug.print("--sd-image {s}: {s}\n", .{ path, @errorName(err) });
+            return err;
+        };
+        self.deinit();
+        self.card = dc;
+        board.card.card = dc.line();
+    }
+
+    pub fn deinit(self: *MountedDisk) void {
+        if (self.card) |dc| {
+            dc.deinit();
+            self.card = null;
+        }
+    }
+};
+
+/// Whether `sdhi` uses a direct sparse disk file (`--sd-image` without `--sd-dir`/`--app`).
+pub fn usesSparseDisk(sdhi: Sdhi) bool {
+    return sdhi.image != null and sdhi.dir == null and sdhi.app_count == 0;
+}
 
 /// Write the SDHI card back over its image when `--sd-writable` asked.
 pub fn saveSdhi(board: *Board, io: std.Io, sdhi: Sdhi) void {

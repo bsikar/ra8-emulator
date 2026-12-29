@@ -40,6 +40,7 @@ pub const report = @import("report.zig");
 pub const session_run = @import("session_run.zig");
 pub const sweep = @import("sweep/sweep.zig");
 pub const video_out = @import("video_out.zig");
+pub const web = @import("web.zig");
 pub const zig = @import("zig/zig.zig");
 
 test {
@@ -67,5 +68,6 @@ test {
     _ = token_cli;
     _ = usb_disk_option;
     _ = video_out;
+    _ = web;
     _ = zig;
 }

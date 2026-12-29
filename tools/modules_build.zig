@@ -23,6 +23,7 @@ pub const Libraries = struct {
     gdb: *std.Build.Module,
     dap: *std.Build.Module,
     usbip: *std.Build.Module,
+    web: *std.Build.Module,
 
     /// Every library, under its own name, into `module`.
     pub fn importInto(self: Libraries, module: *std.Build.Module) void {
@@ -96,11 +97,8 @@ pub fn libraries(
     // The host listener (RA8EMU-1156) serves GDB through the library adapter.
     rpc.addImport("ra8_gdb", gdb);
     rpc.addOptions("history_build", history_build.options(b));
-    const usbip = library(b, target, optimize, "ra8_usbip", "src/interfaces/usbip/root.zig", &.{
-        .{ .name = "ra8_board", .module = board },
-        .{ .name = "ra8_chip", .module = chip },
-        .{ .name = "ra8_host", .module = host },
-    });
+    const usbip = usbipModule(b, target, optimize, board, chip, host);
+    const web = webModule(b, target, optimize, board, chip, components, host, session);
     return .{
         .host = host,
         .snapshot = snapshot,
@@ -113,7 +111,42 @@ pub fn libraries(
         .gdb = gdb,
         .dap = dap,
         .usbip = usbip,
+        .web = web,
     };
+}
+
+fn usbipModule(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    board: *std.Build.Module,
+    chip: *std.Build.Module,
+    host: *std.Build.Module,
+) *std.Build.Module {
+    return library(b, target, optimize, "ra8_usbip", "src/interfaces/usbip/root.zig", &.{
+        .{ .name = "ra8_board", .module = board },
+        .{ .name = "ra8_chip", .module = chip },
+        .{ .name = "ra8_host", .module = host },
+    });
+}
+
+fn webModule(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    board: *std.Build.Module,
+    chip: *std.Build.Module,
+    components: *std.Build.Module,
+    host: *std.Build.Module,
+    session: *std.Build.Module,
+) *std.Build.Module {
+    return library(b, target, optimize, "ra8_web", "src/interfaces/web/root.zig", &.{
+        .{ .name = "ra8_board", .module = board },
+        .{ .name = "ra8_chip", .module = chip },
+        .{ .name = "ra8_components", .module = components },
+        .{ .name = "ra8_host", .module = host },
+        .{ .name = "ra8_session", .module = session },
+    });
 }
 
 /// One library module, importable by its name from this build and from a

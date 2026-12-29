@@ -78,6 +78,7 @@ test {
     _ = @import("interfaces/cli/sweep/elf_interrupt.zig");
     _ = @import("interfaces/rpc/host_listener.zig");
     _ = @import("interfaces/rpc/host_gdb.zig");
+    _ = @import("interfaces/web/workbench.zig");
     _ = @import("interfaces/rpc/session_slot.zig");
     _ = @import("interfaces/rpc/served_usbip.zig");
     _ = @import("interfaces/rpc/regression_replay.zig");
