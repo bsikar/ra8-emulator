@@ -82,8 +82,8 @@ pub const Channel = struct {
         self.acked = false;
         self.reading = false;
         self.rx.open();
-        self.status = flags.icsr2.tdre | flags.icsr2.start;
-        self.latchEvents(self.status);
+        self.status = flags.icsr2.tdre;
+        self.latchEvents(flags.icsr2.tdre | flags.icsr2.start);
     }
 
     fn stopHeld(self: *const Channel) bool {

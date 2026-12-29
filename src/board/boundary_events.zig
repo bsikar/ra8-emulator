@@ -114,7 +114,7 @@ pub fn drainNmi(self: *Board, core: Guest, mode: chip.core.machine.memory.Periph
 /// Match `event` against `ICU.DELSR0..7` (CPU0 and, on dual-core, CPU1) and
 /// trigger armed DMAC channels respecting `DMAST.DMST` and `DMCNT.DTE`.
 pub fn triggerDmac(self: *Board, event: u16) void {
-    if (self.dma.bank.started()) {
+    if (self.dma_module.started()) {
         if (self.events.delsr.channelFor(.cpu0, event)) |ch| {
             if (self.dma.channels[ch].armed()) {
                 self.events.delsr.noteTrigger(.cpu0, ch);
@@ -122,7 +122,7 @@ pub fn triggerDmac(self: *Board, event: u16) void {
             }
         }
     }
-    if (!self.desc().hasSecond() or !self.dma1.bank.started()) return;
+    if (!self.desc().hasSecond() or !self.dma1_module.started()) return;
     if (self.events.delsr.channelFor(.cpu1, event)) |ch| {
         if (self.dma1.channels[ch].armed()) {
             if (self.cpu1) |second| self.dma1.memory = second.asInitiator(.dmac);
