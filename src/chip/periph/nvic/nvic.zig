@@ -339,16 +339,15 @@ pub const Nvic = struct {
             if (enabled == 0) continue;
             const ready = enabled & (try core.readWord(memmap.nvic.ispr + offset));
             if (ready == 0) continue;
-            var bit: u5 = 0;
-            while (true) : (bit += 1) {
-                if (ready & (@as(u32, 1) << bit) != 0) {
-                    const line = word * 32 + bit;
-                    best = consider(tally, best, .{
-                        .number = first_irq + line,
-                        .priority = (try irqPriority(core, line)) & prio_mask,
-                    });
-                }
-                if (bit == 31) break;
+            var pending = ready;
+            while (pending != 0) {
+                const bit: u5 = @intCast(@ctz(pending));
+                pending &= pending - 1;
+                const line = word * 32 + bit;
+                best = consider(tally, best, .{
+                    .number = first_irq + line,
+                    .priority = (try irqPriority(core, line)) & prio_mask,
+                });
             }
         }
         return best;
@@ -656,6 +655,33 @@ test "an unprivileged thread on the Process stack has its frame left in PSP" {
     try std.testing.expectEqual(@as(u32, frame), try core.register(.psp));
     try std.testing.expectEqual(@as(u32, 0x020C_1442), try core.readWord(frame + 24));
     try std.testing.expectEqual(@as(u32, 0x2219_FFE0), try core.register(.sp));
+}
+
+test "pickIrqs ctz scan preserves priority preemption and lower-IRQ tie-breaking" {
+    var core = FakeCore.init(std.testing.allocator);
+    defer core.deinit();
+    const bits: u32 = (@as(u32, 1) << 0) | (@as(u32, 1) << 15) | (@as(u32, 1) << 31);
+    try core.writeWord(test_memmap.nvic.iser, bits);
+    try core.writeWord(test_memmap.nvic.ispr, bits);
+    // All three at priority 0x40: lowest exception number (IRQ 0 -> exc 16) wins.
+    try core.writeWord(test_memmap.nvic.ipr + 0, 0x0000_0040);
+    try core.writeWord(test_memmap.nvic.ipr + 12, 0x4000_0000);
+    try core.writeWord(test_memmap.nvic.ipr + 28, 0x4000_0000);
+
+    var irqs = test_Nvic{};
+    var tally = passed_pends.Passed{};
+    const tied = (try irqs.pick(&core, &tally)).?;
+    try std.testing.expectEqual(@as(u16, test_first_irq + 0), tied.number);
+    try std.testing.expectEqual(@as(u8, 0x40), tied.priority);
+    try std.testing.expectEqual(@as(u64, 2), tally.losses);
+    try std.testing.expectEqual(@as(u16, test_first_irq + 15), tally.loser);
+    try std.testing.expectEqual(@as(u16, test_first_irq + 0), tally.winner);
+
+    // Raise IRQ 31 to higher urgency (0x20): bit 31 now wins over bits 0 and 15.
+    try core.writeWord(test_memmap.nvic.ipr + 28, 0x2000_0000);
+    const urgent = (try irqs.pick(&core, null)).?;
+    try std.testing.expectEqual(@as(u16, test_first_irq + 31), urgent.number);
+    try std.testing.expectEqual(@as(u8, 0x20), urgent.priority);
 }
 
 test {

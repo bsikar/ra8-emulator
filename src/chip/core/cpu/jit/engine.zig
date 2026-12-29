@@ -172,7 +172,7 @@ pub const Engine = struct {
 
         while (left > 0) {
             self.pollInvalidation();
-            if (!bridge.canRunNative(cpu) or self.trampoline_entry == 0) {
+            if (!bridge.canRunNative(cpu) or !self.canEnterNative()) {
                 if (self.stepOnceOrStop(cpu, &left, &total_retired)) |out| return out;
                 continue;
             }
@@ -180,6 +180,10 @@ pub const Engine = struct {
                 if (self.stepOnceOrStop(cpu, &left, &total_retired)) |out| return out;
                 continue;
             };
+            if (!self.canEnterNative()) {
+                if (self.stepOnceOrStop(cpu, &left, &total_retired)) |out| return out;
+                continue;
+            }
             ctx.exit_stub_ptr = self.exit_stub;
             ctx.syncFromCpu(cpu, left);
             self.stats.native_entries += 1;
@@ -259,6 +263,10 @@ pub const Engine = struct {
         ctx.exit_stub_ptr = self.exit_stub;
     }
 
+    fn canEnterNative(self: *const Engine) bool {
+        return self.trampoline_entry != 0 and self.exit_stub != 0 and self.arena.isExecutable();
+    }
+
     fn emitRuntimeStubs(self: *Engine) arena_mod.Error!void {
         try bridge.emitRuntimeStubs(self);
     }
@@ -289,9 +297,15 @@ pub const Engine = struct {
         if (self.block_count >= max_blocks or self.arena.remaining() < code.len + 32) {
             self.invalidateAll();
         }
+        if (!self.canEnterNative()) return null;
         self.arena.unsealWrite() catch return null;
+        var sealed = false;
+        defer if (!sealed) {
+            self.arena.sealExec() catch {};
+        };
         const slot_mem = self.arena.emit(code) catch return null;
         self.arena.sealExec() catch return null;
+        sealed = true;
 
         const code_ptr = @intFromPtr(slot_mem.ptr);
         const tracked = self.invalidation.trackBlock(blk.start_pc, blk.end_pc);
@@ -365,3 +379,72 @@ test "Engine initializes and compiles native stubs cleanly" {
     try std.testing.expect(eng.exit_stub != 0);
     try std.testing.expect(eng.arena.isExecutable());
 }
+
+test "compileBlock reseals arena to executable when emit fails with ArenaFull" {
+    if (!supported_host) return;
+    var ram: test_ram.Ram = .{};
+    ram.putHalf(test_ram.code, 0x2005); // movs r0, #5
+    ram.putHalf(test_ram.code + 2, 0x3007); // adds r0, #7
+    ram.putHalf(test_ram.code + 4, 0xE7FE); // b .
+    var cpu = try test_ram.boot(&ram);
+
+    var eng: Engine = undefined;
+    try eng.init(4096);
+    defer eng.deinit();
+
+    const orig_mem = eng.arena.mem;
+    const stubs_used = eng.arena.used();
+    // Leave just enough room for invalidateAll() to re-emit runtime stubs,
+    // but too little for the compiled native block so arena.emit() fails.
+    {
+        defer eng.arena.mem = orig_mem;
+        eng.arena.mem = orig_mem[0 .. stubs_used + 8];
+        try std.testing.expectEqual(@as(?usize, null), eng.compileBlock(&cpu, test_ram.code));
+        try std.testing.expect(eng.arena.isExecutable());
+        try std.testing.expect(eng.trampoline_entry != 0);
+    }
+
+    // With capacity restored, native execution succeeds without a W^X fault.
+    _ = eng.run(&cpu, 2);
+    try std.testing.expectEqual(@as(u32, 12), cpu.regs.get(0));
+    try std.testing.expect(eng.stats.native_entries >= 1);
+}
+
+test "runLoop falls back to interpreter when trampoline is null or invalidateAll rebuild fails" {
+    if (!supported_host) return;
+    var ram: test_ram.Ram = .{};
+    ram.putHalf(test_ram.code, 0x2005); // movs r0, #5
+    ram.putHalf(test_ram.code + 2, 0x3007); // adds r0, #7
+    ram.putHalf(test_ram.code + 4, 0xE7FE); // b .
+    var cpu = try test_ram.boot(&ram);
+
+    var eng: Engine = undefined;
+    try eng.init(4096);
+    defer eng.deinit();
+
+    // Case 1: trampoline_entry is already zero before entering runLoop.
+    const saved_entry = eng.trampoline_entry;
+    eng.trampoline_entry = 0;
+    try std.testing.expectEqual(@as(?usize, null), eng.compileBlock(&cpu, test_ram.code));
+    _ = eng.run(&cpu, 1);
+    try std.testing.expectEqual(@as(u32, 5), cpu.regs.get(0));
+    try std.testing.expectEqual(@as(u64, 0), eng.stats.native_entries);
+    try std.testing.expectEqual(@as(u64, 1), eng.stats.fallback_steps);
+
+    // Case 2: trampoline_entry is non-zero entering runLoop, then compileBlock
+    // triggers invalidateAll() whose emitRuntimeStubs() fails and zeroes it.
+    eng.trampoline_entry = saved_entry;
+    const orig_mem = eng.arena.mem;
+    {
+        defer eng.arena.mem = orig_mem;
+        eng.arena.mem = orig_mem[0..16];
+        eng.arena.cursor = 16;
+        _ = eng.run(&cpu, 1);
+    }
+    try std.testing.expectEqual(@as(usize, 0), eng.trampoline_entry);
+    try std.testing.expectEqual(@as(u32, 12), cpu.regs.get(0));
+    try std.testing.expectEqual(@as(u64, 0), eng.stats.native_entries);
+    try std.testing.expectEqual(@as(u64, 2), eng.stats.fallback_steps);
+}
+
+const test_ram = @import("../exception/test_ram.zig");
