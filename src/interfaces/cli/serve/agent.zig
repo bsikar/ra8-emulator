@@ -6,7 +6,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
-const heap = if (builtin.single_threaded) heap else std.heap.smp_allocator;
+const heap = if (builtin.single_threaded) std.heap.page_allocator else std.heap.smp_allocator;
 
 const agent_link = @import("agent_link.zig");
 const host = @import("ra8_host");

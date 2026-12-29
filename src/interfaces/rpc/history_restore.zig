@@ -335,11 +335,15 @@ fn loadFullBytes(bridge: *history_bridge.Bridge, object: []const u8, id: ?object
     return error.NoHistory;
 }
 
+const max_disk_object_bytes: usize = 256 * 1024 * 1024;
+
 fn readDiskObject(gpa: std.mem.Allocator, store: history.storage.Store, object: []const u8) ![]u8 {
     var file = try store.vtable.open(store.context, .objects, object, .read);
     defer file.vtable.close(file.context);
     const len = try file.vtable.length(file.context);
-    const buf = try gpa.alloc(u8, @intCast(len));
+    if (len > max_disk_object_bytes) return error.TooLarge;
+    const size = std.math.cast(usize, len) orelse return error.TooLarge;
+    const buf = try gpa.alloc(u8, size);
     errdefer gpa.free(buf);
     var total: usize = 0;
     while (total < buf.len) {

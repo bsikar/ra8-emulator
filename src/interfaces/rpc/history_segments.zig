@@ -73,6 +73,8 @@ pub fn repair(allocator: std.mem.Allocator, store: history.storage.Store) !usize
     return fix.cut;
 }
 
+const max_segment_bytes: usize = 64 * 1024 * 1024;
+
 const Repair = struct {
     allocator: std.mem.Allocator,
     store: history.storage.Store,
@@ -91,7 +93,10 @@ const Repair = struct {
     fn segment(self: *Repair, name: []const u8) !void {
         const file = try self.store.vtable.open(self.store.context, .log, name, .update);
         defer file.vtable.close(file.context);
-        const bytes = try self.allocator.alloc(u8, @intCast(try file.vtable.length(file.context)));
+        const len = try file.vtable.length(file.context);
+        if (len > max_segment_bytes) return error.TooLarge;
+        const size = std.math.cast(usize, len) orelse return error.TooLarge;
+        const bytes = try self.allocator.alloc(u8, size);
         defer self.allocator.free(bytes);
         var got: usize = 0;
         while (got < bytes.len) {

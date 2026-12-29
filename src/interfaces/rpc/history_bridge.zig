@@ -141,12 +141,16 @@ pub const Bridge = struct {
         c.touched = ptr;
     }
 
+    const max_touched_bytes: usize = 64 * 1024 * 1024;
+
     fn readDiskTouched(self: *Bridge, d: *history_bind.Bind, name: []const u8) !touched_pages.Touched {
         const store = history.storage.Store.from(&d.session);
         const file = try store.vtable.open(store.context, .objects, name, .read);
         defer file.vtable.close(file.context);
         const len = try file.vtable.length(file.context);
-        const buf = try self.gpa.alloc(u8, @intCast(len));
+        if (len > max_touched_bytes) return error.TooLarge;
+        const size = std.math.cast(usize, len) orelse return error.TooLarge;
+        const buf = try self.gpa.alloc(u8, size);
         defer self.gpa.free(buf);
         const total = try readAll(file, buf);
         return touched_pages.Touched.decodeSlice(self.gpa, buf[0..total]);
