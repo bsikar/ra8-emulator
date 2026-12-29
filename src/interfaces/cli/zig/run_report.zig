@@ -4,6 +4,7 @@ const Board = @import("ra8_board").board.Board;
 const boot = @import("ra8_chip").core.cpu.boot;
 const break_sym = @import("ra8_session").zig.break_sym;
 const cli = @import("../cli.zig");
+const device_metrics = @import("ra8_session").device_metrics;
 const eink_log = @import("../eink_log.zig");
 const elf = @import("ra8_board").image.elf;
 const file_ops = @import("ra8_session").file_ops;
@@ -55,6 +56,10 @@ pub fn zig(
         symbols.addressOf(image, rtos_modules.list_symbol),
         rtos_hook.Memory{ .guest = clock.memory },
     );
+    if (profile_table) |table| {
+        const snap = clock.profile_metrics orelse fallbackProfileMetrics(board, clock, final, image);
+        table.attachMetrics(snap);
+    }
     if (options.report_json) {
         try writeJsonReport(
             out,
@@ -313,8 +318,94 @@ fn finishEinkLog(out: *std.Io.Writer, io: std.Io, options: cli.Options, recorder
     if (!options.report_json) try recorder.printTotals(out);
 }
 
+fn fallbackProfileMetrics(
+    board: *const Board,
+    clock: *const Clock,
+    final: *const boot.Regs,
+    image: elf.Image,
+) device_metrics.Snapshot {
+    var snap = device_metrics.collectWithPeripherals(null, clock.memory.store, image, null, 0, &board.dma, &board.npu);
+    snap.attached = true;
+    snap.msp.pointer = final.msp;
+    snap.msp.lowest = final.msp;
+    snap.psp.pointer = final.psp;
+    snap.psp.lowest = final.psp;
+    return snap;
+}
+
 fn captureFrames(board: *Board, io: std.Io, options: cli.Options) !void {
     var frames = try frames_out.Run.initForCli(std.heap.page_allocator, io, board, options.frames);
     defer frames.deinit(board);
     try frames.finish(board);
+}
+
+test "run_report attaches hardware metrics snapshot to profile_table for text and JSON output" {
+    const alloc = std.testing.allocator;
+    const clocks = @import("ra8_chip").periph.clocks;
+    const Store = @import("ra8_chip").core.cpu.memory.store.Store;
+
+    var board = Board.init(alloc);
+    defer board.deinit();
+    board.dma.dma_transfers = 4;
+    board.dma.dma_stall_cycles = 11;
+    board.dma.bus_contention_cycles = 19;
+    board.npu.npu_active_cycles = 250;
+    board.npu.npu_stall_cycles = 15;
+
+    var store = try Store.init(null);
+    defer store.deinit();
+    var timebase: clocks.Clocks = .{};
+    var loop: run_loop.Loop = .{};
+    loop.clock = .{
+        .io = std.testing.io,
+        .memory = .{ .store = &store },
+        .board = &board,
+        .timebase = &timebase,
+    };
+    loop.final.msp = 0x2200_1F00;
+    loop.final.psp = 0x2200_2F00;
+
+    var table: profile.Table = .{ .image = .{ .bytes = &.{} } };
+    var eink_rec = eink_log.Run.init(alloc, &board);
+    defer eink_rec.deinit();
+    var audio: audio_out.Run = .{};
+    defer audio.deinit();
+    var tracers: rtos_hook.second.Tracers = .{};
+    const nop_writer: file_ops.Writer = .{
+        .context = undefined,
+        .writeFn = struct {
+            fn f(_: *anyopaque, _: std.Io, _: []const u8, _: []const u8) anyerror!void {}
+        }.f,
+        .writeStreamFn = struct {
+            fn f(_: *anyopaque, _: std.Io, _: []const u8, _: *anyopaque, _: *const fn (*anyopaque, *std.Io.Writer) anyerror!void) anyerror!void {}
+        }.f,
+    };
+
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try zig(
+        &out.writer,
+        std.testing.io,
+        &board,
+        &loop,
+        table.image,
+        .{ .report_json = true, .profile = true },
+        &table,
+        .{},
+        nop_writer,
+        &tracers,
+        null,
+        &eink_rec,
+        &audio,
+    );
+    const hw = table.counters orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u64, 4), hw.dma.dma_transfers);
+    try std.testing.expectEqual(@as(u64, 250), hw.npu.npu_active_cycles);
+    try std.testing.expectEqual(@as(u32, 0x2200_1F00), hw.msp_lowest);
+    const parsed = try std.json.parseFromSlice(std.json.Value, alloc, out.written(), .{});
+    defer parsed.deinit();
+    const prof_obj = parsed.value.object.get("profile").?.object;
+    const hw_obj = prof_obj.get("hardware").?.object;
+    try std.testing.expectEqual(@as(i64, 4), hw_obj.get("dma").?.object.get("dma_transfers").?.integer);
+    try std.testing.expectEqual(@as(i64, 250), hw_obj.get("npu").?.object.get("npu_active_cycles").?.integer);
 }

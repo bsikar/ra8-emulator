@@ -10,6 +10,7 @@ const boot = @import("ra8_chip").core.cpu.boot;
 const break_sym = @import("../zig/break_sym.zig");
 const choice = @import("ra8_chip").core.cpu.choice;
 const clocks = @import("ra8_chip").periph.clocks;
+const cpu_mod = @import("ra8_chip").core.cpu.cpu;
 const Deadline = @import("ra8_chip").core.deadline.Deadline;
 const elf = @import("ra8_board").image.elf;
 const fault_file = @import("../fault_file.zig");
@@ -114,6 +115,13 @@ pub const Loop = struct {
         const wire_itm = wireItm(options, until);
         var itm_port = if (wire_itm) itm_console.opened() else @TypeOf(itm_console.opened()){};
         if (wire_itm) try itm_console.prime(clock.memory, &itm_port);
+        var profile_cpu_slot: ?*cpu_mod.Cpu = null;
+        const second_cpu = if (cpu1) |second| &second.core.cpu else null;
+        const lent_cpu = stacks.lend(second_cpu) orelse if (profile_table != null) &profile_cpu_slot else null;
+        if (profile_table != null) {
+            clock.profile_cpu = lent_cpu;
+            clock.profile_image = image;
+        }
         var edge = try fault_file.boundary(ends.schedule, clock.boundary());
         edge.saved = &clock.saved;
         const initiator = clock.memory.asInitiator(.cpu0);
@@ -125,7 +133,7 @@ pub const Loop = struct {
             vector_base,
             options.budget,
             &self.ran,
-            self.buildWiring(board, options, until, cpu1, ends, wrap, &cut, &stacks, &itm_port, edge),
+            self.buildWiring(board, options, until, cpu1, ends, wrap, &cut, &stacks, &itm_port, edge, lent_cpu),
         );
         try wall.finish(clock, self.ran);
         if (options.console) try itm_port.flush(out, true);
@@ -143,6 +151,7 @@ pub const Loop = struct {
         stacks: *stack_profile.Run,
         itm_port: anytype,
         edge: boot.Boundary,
+        lent_cpu: ?*?*cpu_mod.Cpu,
     ) boot.Wiring {
         const primary = board.desc().primary();
         const second_cpu = if (cpu1) |second| &second.core.cpu else null;
@@ -158,7 +167,7 @@ pub const Loop = struct {
             .blocks = options.blocks,
             .wrap = wrap,
             .retire_listener = stacks.listener(self.watcher.listener(self.retire.listener())),
-            .core = stacks.lend(second_cpu),
+            .core = lent_cpu,
             .fetch_guard = if (ends.undefined_sites) |found| undefined_sites.guard(found) else null,
             .until = if (options.cpu == .zig) until else null,
             .final = &self.final,

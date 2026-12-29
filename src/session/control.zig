@@ -110,3 +110,8 @@ pub fn frame(session: *api.Session, allocator: std.mem.Allocator) anyerror!api.F
     const display = session.display orelse return display_api.Error.NoDisplay;
     return display.frame(allocator);
 }
+
+pub fn frameRgba(session: *api.Session, allocator: std.mem.Allocator) anyerror!api.RgbaFrame {
+    const display = session.display orelse return display_api.Error.NoDisplay;
+    return display.frameRgba(allocator);
+}

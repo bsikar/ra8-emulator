@@ -53,7 +53,7 @@ pub const Table = struct {
     /// Optional hardware profiling counters (DMAC, NVIC IRQ latency, NPU, stack HWM).
     counters: ?HardwareCounters = null,
 
-    fn attachMetrics(self: *Table, snap: device_metrics.Snapshot) void {
+    pub fn attachMetrics(self: *Table, snap: device_metrics.Snapshot) void {
         self.counters = HardwareCounters.fromSnapshot(snap);
     }
 

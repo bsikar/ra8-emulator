@@ -102,6 +102,37 @@ fn profiled(j: anytype, image: ?elf.Image, found: ?*const profile.Table) !void {
         try j.close('}');
     }
     try j.close(']');
+    try hardwareCounters(j, table.counters);
+    try j.close('}');
+}
+
+fn hardwareCounters(j: anytype, found: ?profile.HardwareCounters) !void {
+    const hw = found orelse return j.field("hardware", null);
+    try j.open("hardware", '{');
+    try j.open("dma", '{');
+    try j.field("dma_transfers", hw.dma.dma_transfers);
+    try j.field("dma_stall_cycles", hw.dma.dma_stall_cycles);
+    try j.field("bus_contention_cycles", hw.dma.bus_contention_cycles);
+    try j.close('}');
+    try j.open("irq_latency", '{');
+    try j.field("irq_count", hw.irq_latency.irq_count);
+    try j.field("irq_max_latency_cycles", hw.irq_latency.irq_max_latency_cycles);
+    try j.open("buckets", '[');
+    for (hw.irq_latency.buckets) |b| {
+        try j.value(b);
+    }
+    try j.close(']');
+    try j.close('}');
+    try j.open("npu", '{');
+    try j.field("npu_active_cycles", hw.npu.npu_active_cycles);
+    try j.field("npu_stall_cycles", hw.npu.npu_stall_cycles);
+    try j.close('}');
+    try j.open("stack", '{');
+    try j.field("msp_lowest_sp", hw.msp_lowest);
+    try j.field("msp_max_used_bytes", hw.msp_max_used_bytes);
+    try j.field("psp_lowest_sp", hw.psp_lowest);
+    try j.field("psp_max_used_bytes", hw.psp_max_used_bytes);
+    try j.close('}');
     try j.close('}');
 }
 

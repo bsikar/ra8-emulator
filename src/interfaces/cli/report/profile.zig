@@ -144,7 +144,7 @@ fn writeJsonString(out: anytype, text: []const u8) !void {
     try out.writeByte('"');
     for (text) |ch| {
         switch (ch) {
-            '"' => try out.writeAll("\""),
+            '"' => try out.writeAll("\\\""),
             '\\' => try out.writeAll("\\\\"),
             '\n' => try out.writeAll("\\n"),
             '\r' => try out.writeAll("\\r"),
@@ -297,6 +297,16 @@ fn sampleCounters() profile.HardwareCounters {
         .psp_lowest = 0x2200_2E00,
         .psp_max_used_bytes = 512,
     };
+}
+
+test "writeJsonString escapes quotes, backslashes, and control characters into valid JSON" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    const sample = "fn_\"quoted\"\\path\n\x01";
+    try writeJsonString(&out.writer, sample);
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, out.written(), .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings(sample, parsed.value.string);
 }
 
 test "named merges CRLF folded stack rows without failing parseInt" {

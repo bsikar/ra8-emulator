@@ -4,10 +4,14 @@
 const std = @import("std");
 
 const api = @import("api.zig");
+const break_table = @import("breaks/table.zig");
 const checkpoint_picture = @import("history/checkpoint_picture.zig");
 const frame_decoder = @import("history/frame_decoder.zig");
 const position_mod = @import("history/position.zig");
 const rewind_segment = @import("rewind_segment.zig");
+const run_slice = @import("run_slice.zig");
+const stop_machine = @import("stop_machine.zig");
+const watch_table = @import("watch/table.zig");
 const window_engine = @import("history/window_engine.zig");
 
 pub const Position = position_mod.Position;
@@ -264,13 +268,99 @@ pub const SmoothRewindEngine = struct {
         self.session.setReplaying(true);
         defer self.session.setReplaying(was_replaying);
 
-        const core = self.session.currentCore();
+        const initial_ord = self.session.comparePositions(self.session.currentPosition(), target_pos) catch return;
+        if (initial_ord != .lt) return;
+
+        var disarmed = DisarmedPoints.disarm(self.session);
+        defer disarmed.restore(self.session);
+
+        var round_stop: RoundStop = .{ .session = self.session, .target_r = target_pos.r };
+        const prev_cp_stop = if (self.session.live.checkpoints) |cp| cp.stop else null;
+        defer if (self.session.live.checkpoints) |cp| {
+            cp.stop = prev_cp_stop;
+        };
+
         while (true) {
             const cur = self.session.currentPosition();
             const ord = self.session.comparePositions(cur, target_pos) catch break;
             if (ord != .lt) break;
-            const ended = try self.session.run(core, .cont);
-            if (ended != .count) break;
+            const ended = try self.stepToward(cur, target_pos, &round_stop);
+            if (!replayMayContinue(ended)) break;
+            if (std.meta.eql(self.session.currentPosition(), cur)) break;
+        }
+    }
+
+    fn stepToward(self: *SmoothRewindEngine, cur: Position, target: Position, round_stop: *RoundStop) !api.Ended {
+        const sess = self.session;
+        if (cur.r < target.r) {
+            if (sess.live.checkpoints) |cp| {
+                cp.stop = .{ .context = round_stop, .roundFn = RoundStop.check };
+                return sess.run(sess.currentCore(), .cont);
+            }
+            return run_slice.stepReplaySlot(sess);
+        }
+        if (cur.r != target.r or cur.phase != target.phase or target.o <= cur.o) {
+            return run_slice.stepReplaySlot(sess);
+        }
+        if (target.phase == .cpu1) return run_slice.stepReplaySlot(sess);
+        const dist = target.o - cur.o;
+        if (target.gap == .polled and dist == 1) return sess.run(.cpu0, .step);
+        const budget: u64 = if (target.gap == .polled) dist - 1 else dist;
+        const prior_budget = sess.live.budget;
+        try sess.setRunBudget(.cpu0, budget);
+        defer sess.setRunBudget(.cpu0, prior_budget) catch {};
+        return sess.run(.cpu0, .cont);
+    }
+};
+
+const RoundStop = struct {
+    session: *api.Session,
+    target_r: u64,
+    fn check(ctx: *anyopaque, pos: Position) void {
+        const self: *const RoundStop = @ptrCast(@alignCast(ctx));
+        if (pos.r >= self.target_r) self.session.live.machine.requestHalt();
+    }
+};
+
+fn replayMayContinue(ended: api.Ended) bool {
+    return switch (ended) {
+        .count => true,
+        .stop => |s| s == .stepped or s == .halt_requested,
+        .core => false,
+    };
+}
+
+const DisarmedPoints = struct {
+    breaks: [2][break_table.limits.capacity]bool = @splat(@splat(false)),
+    watches: [2][watch_table.limits.capacity]bool = @splat(@splat(false)),
+    blen: [2]usize = .{ 0, 0 },
+    wlen: [2]usize = .{ 0, 0 },
+
+    fn disarm(sess: *api.Session) DisarmedPoints {
+        var out: DisarmedPoints = .{};
+        for ([_]api.Core{ .cpu0, .cpu1 }, 0..) |c, idx| {
+            if (!sess.hasCore(c)) continue;
+            const m = sess.machine(c) catch continue;
+            out.blen[idx] = m.breaks.len;
+            for (m.breaks.slots[0..m.breaks.len], 0..) |*slot, i| {
+                out.breaks[idx][i] = slot.enabled;
+                slot.enabled = false;
+            }
+            out.wlen[idx] = m.watches.len;
+            for (m.watches.slots[0..m.watches.len], 0..) |*slot, i| {
+                out.watches[idx][i] = slot.enabled;
+                slot.enabled = false;
+            }
+        }
+        return out;
+    }
+
+    fn restore(self: *const DisarmedPoints, sess: *api.Session) void {
+        for ([_]api.Core{ .cpu0, .cpu1 }, 0..) |c, idx| {
+            if (!sess.hasCore(c)) continue;
+            const m = sess.machine(c) catch continue;
+            for (m.breaks.slots[0..@min(self.blen[idx], m.breaks.len)], 0..) |*slot, i| slot.enabled = self.breaks[idx][i];
+            for (m.watches.slots[0..@min(self.wlen[idx], m.watches.len)], 0..) |*slot, i| slot.enabled = self.watches[idx][i];
         }
     }
 };
@@ -303,21 +393,6 @@ pub fn setRewindSpeed(session: *api.Session, speed: f64) anyerror!void {
     const engine = session.smooth_rewind orelse return error.NoRewindEngine;
     engine.setSpeed(speed);
 }
-
-const TestRestoreHook = struct {
-    calls: u32 = 0,
-    last_pos: Position = .{ .branch = 0, .r = 0, .phase = .cpu0, .o = 0, .gap = .retired },
-
-    fn asHook(self: *TestRestoreHook) CheckpointRestoreHook {
-        return .{ .context = self, .restoreFn = restoreFn };
-    }
-
-    fn restoreFn(ctx: *anyopaque, target: Position) anyerror!void {
-        const self: *TestRestoreHook = @ptrCast(@alignCast(ctx));
-        self.calls += 1;
-        self.last_pos = target;
-    }
-};
 
 test "session wrapper helpers reject detached sessions and delegate once attached" {
     const alloc = std.testing.allocator;
@@ -385,6 +460,21 @@ test "SmoothRewindEngine start, tick to history_start, stale predicate, and paus
     try std.testing.expect(engine.decoder.mode == .keyframes_only);
 }
 
+const TestRestoreHook = struct {
+    calls: u32 = 0,
+    last_pos: Position = .{ .branch = 0, .r = 0, .phase = .cpu0, .o = 0, .gap = .retired },
+
+    fn asHook(self: *TestRestoreHook) CheckpointRestoreHook {
+        return .{ .context = self, .restoreFn = restoreFn };
+    }
+
+    fn restoreFn(ctx: *anyopaque, target: Position) anyerror!void {
+        const self: *TestRestoreHook = @ptrCast(@alignCast(ctx));
+        self.calls += 1;
+        self.last_pos = target;
+    }
+};
+
 test "SmoothRewindEngine pause invokes restore hook and preserves prior session.replaying flag" {
     const alloc = std.testing.allocator;
     var sess: api.Session = .{ .live = undefined };
@@ -413,4 +503,89 @@ test "SmoothRewindEngine pause invokes restore hook and preserves prior session.
     try std.testing.expectEqual(target, hook.last_pos);
     // Prior session.replaying state must be preserved rather than cleared.
     try std.testing.expect(sess.replaying);
+}
+
+test "SmoothRewindEngine replayForwardTo lands precisely across user breakpoint and watchpoint" {
+    const alloc = std.testing.allocator;
+    const chip = @import("ra8_chip");
+    const Cpu = chip.core.cpu.cpu.Cpu;
+    const bus = chip.core.cpu.bus;
+    const scheduler = chip.core.scheduler;
+    const zig_session = @import("zig/session.zig");
+
+    const MiniRam = struct {
+        bytes: [64]u8 = @splat(0),
+        fn init() @This() {
+            var r: @This() = .{};
+            // SP = 0x3C, Reset = 0x09; 0x08..0x18: 8x NOP (0xBF00)
+            const vecs = [_]u8{ 0x3C, 0, 0, 0, 0x09, 0, 0, 0 };
+            @memcpy(r.bytes[0..vecs.len], &vecs);
+            var off: usize = 8;
+            while (off < 40) : (off += 2) {
+                r.bytes[off] = 0x00;
+                r.bytes[off + 1] = 0xBF;
+            }
+            return r;
+        }
+        fn view(self: *@This()) bus.Bus {
+            return .{ .ctx = self, .vtable = &.{ .read = readFn, .write = writeFn } };
+        }
+        fn readFn(ctx: *anyopaque, addr: u32, into: []u8) bus.Error!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (addr + into.len > self.bytes.len) return error.Unmapped;
+            @memcpy(into, self.bytes[addr..][0..into.len]);
+        }
+        fn writeFn(ctx: *anyopaque, addr: u32, bytes: []const u8) bus.Error!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (addr + bytes.len > self.bytes.len) return error.Unmapped;
+            @memcpy(self.bytes[addr..][0..bytes.len], bytes);
+        }
+    };
+
+    var ram = MiniRam.init();
+    var cpu: Cpu = .{ .bus = ram.view() };
+    try cpu.reset(0);
+    var machine: stop_machine.Machine = .{};
+    var grid: scheduler.State = .{ .at = .{ .branch = 0, .r = 0, .phase = .cpu0, .o = 0, .gap = .retired } };
+    const live: zig_session.ZigSession = .{
+        .core = .{ .cpu = &cpu },
+        .machine = &machine,
+        .budget = 1000,
+    };
+    var sess: api.Session = .{ .live = live, .grid = &grid };
+    // Arm a user breakpoint at 0x0C (after 2 NOPs) and a watchpoint; replay target is 5 NOPs (0x12).
+    const bp_id = try sess.setBreakpoint(.cpu0, .{ .address = 0x0C });
+    const wp_id = try sess.setWatchpoint(.cpu0, .{ .first = 0x20, .last = 0x23, .kind = .write });
+    _ = bp_id;
+    _ = wp_id;
+
+    // Without grid boundary advancing `grid.at`, advance `grid.at.o` with a custom boundary or test
+    // directly with a boundary-less session where retired tracks cpu.retired.
+    // Use a minimal boundary so `grid.at.o` tracks retired instructions inside round 0.
+    const StepBoundary = struct {
+        grid_ptr: *scheduler.State,
+        fn tick(ctx: *anyopaque, _: chip.core.cpu.memory.guest.Guest, insns: u32) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.grid_ptr.at.o += insns;
+        }
+    };
+    var sb: StepBoundary = .{ .grid_ptr = &grid };
+    var dummy_store = try chip.core.cpu.memory.store.Store.init(null);
+    defer dummy_store.deinit();
+    sess.attachBoard(.cpu0, .{ .context = &sb, .tickFn = StepBoundary.tick }, .{ .store = &dummy_store });
+
+    var engine = SmoothRewindEngine.init(alloc, &sess);
+    defer engine.deinit();
+
+    const target: Position = .{ .branch = 0, .r = 0, .phase = .cpu0, .o = 5, .gap = .retired };
+    try engine.replayForwardTo(target);
+
+    // Must land precisely at o = 5 (PC = 0x08 + 5*2 = 0x12), NOT stopped at 0x0C and NOT overshot to 1000.
+    try std.testing.expectEqual(@as(u32, 5), grid.at.o);
+    try std.testing.expectEqual(@as(u32, 0x12), try sess.register(.cpu0, .pc));
+    try std.testing.expectEqual(@as(u64, 1000), sess.live.budget);
+    // User breakpoint & watchpoint must be re-enabled and untouched.
+    try std.testing.expect(machine.breaks.slots[0].enabled);
+    try std.testing.expectEqual(@as(u32, 0), machine.breaks.slots[0].point.seen);
+    try std.testing.expect(machine.watches.slots[0].enabled);
 }

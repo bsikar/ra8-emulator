@@ -71,6 +71,7 @@ pub const WatchId = watch_table.Id;
 pub const Register = core_view.Cortex;
 pub const Button = input_script.Button;
 pub const Frame = session_display.Frame;
+pub const RgbaFrame = session_display.RgbaFrame;
 pub const Display = session_display.Display;
 pub const Widget = @import("widget_tree.zig").Widget;
 
@@ -224,12 +225,9 @@ pub const Session = struct {
     pub fn unplug(self: *Session, core: Core, at: Endpoint) anyerror!void {
         return session_fork.unplug(self, core, at);
     }
-    pub fn waitSettled(self: *Session, timeout_ns: u64) anyerror!void {
-        return session_control.waitSettled(self, timeout_ns);
-    }
-    pub fn frame(self: *Session, allocator: std.mem.Allocator) anyerror!Frame {
-        return session_control.frame(self, allocator);
-    }
+    pub const waitSettled = session_control.waitSettled;
+    pub const frame = session_control.frame;
+    pub const frameRgba = session_control.frameRgba;
 
     /// Load image bytes through the board-specific loader, then publish it.
     pub fn load(self: *Session, core: Core, image: []const u8) anyerror!void {

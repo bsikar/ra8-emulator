@@ -51,6 +51,7 @@ pub const Host = struct {
             .context = self,
             .waitSettledFn = waitSettledThunk,
             .frameFn = frameThunk,
+            .frameRgbaFn = frameRgbaThunk,
             .watchFn = watchThunk,
         };
     }
@@ -68,6 +69,11 @@ pub const Host = struct {
     fn frameThunk(context: *anyopaque, allocator: std.mem.Allocator) anyerror!session_display.Frame {
         const self: *Host = @ptrCast(@alignCast(context));
         return self.frame(allocator);
+    }
+
+    fn frameRgbaThunk(context: *anyopaque, allocator: std.mem.Allocator) anyerror!session_display.RgbaFrame {
+        const self: *Host = @ptrCast(@alignCast(context));
+        return self.frameRgba(allocator);
     }
 
     /// Compose the panel into a capture's buffer, purely. True when the
@@ -155,6 +161,35 @@ pub const Host = struct {
         for (capture.pixels, pixels) |argb, *gray| {
             gray.* = session_display.grayscale(argb);
         }
+        return .{
+            .width = capture.width,
+            .height = capture.height,
+            .pixels = pixels,
+            .virtual_ns = self.board.time.base.now(),
+        };
+    }
+
+    pub fn frameRgba(self: *Host, allocator: std.mem.Allocator) !session_display.RgbaFrame {
+        if (einkPanel(self.board)) |panel| {
+            const gray = panel.planes.glass.pixels;
+            if (gray.len == 0) return Error.NoFrame;
+            const rgba_len = std.math.mul(usize, gray.len, 4) catch return session_display.Error.BadFrameShape;
+            const pixels = try allocator.alloc(u8, rgba_len);
+            session_display.grayToRgba(gray, pixels);
+            return .{
+                .width = panel.planes.geometry.width,
+                .height = panel.planes.geometry.height,
+                .pixels = pixels,
+                .virtual_ns = self.board.time.base.now(),
+            };
+        }
+        if (try self.watch.pictureRgba(allocator)) |kept| return kept;
+        var capture = (try FrameCapture.init(self.allocator, self.board)) orelse return Error.NoFrame;
+        defer capture.deinit(self.board);
+        if (!try self.composeInto(&capture)) return Error.NoFrame;
+        const rgba_len = std.math.mul(usize, capture.pixels.len, 4) catch return session_display.Error.BadFrameShape;
+        const pixels = try allocator.alloc(u8, rgba_len);
+        session_display.argbToRgba(capture.pixels, pixels);
         return .{
             .width = capture.width,
             .height = capture.height,
