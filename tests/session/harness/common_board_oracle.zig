@@ -55,7 +55,7 @@ comptime {
 }
 
 pub fn hashPanel(h: *Hasher, panel: *const ra8.components.eink.Panel) void {
-    h.autoExcept(panel.*, .{ "planes", "refresh_hook", "refresh_log_hook", "event_hook" });
+    h.autoExcept(panel.*, .{ "planes", "refresh_hook", "refresh_log_hook", "event_hook", "hrdy_pins" });
     h.autoExcept(panel.planes, .{ "allocator", "image", "glass", "obs" });
     inline for (.{ panel.planes.image, panel.planes.glass }) |plane| {
         h.int(plane.width);

@@ -377,40 +377,10 @@ pub fn readPwmChannel(unit: ?*const gpt.Gpt, channel: usize) HookError!PwmSample
     };
 }
 
-/// Attach a dynamic analog sampler callback onto ADC_B.
-pub fn attachAdcOn(unit: ?*adc.Adc, sampler: adc.Sampler) HookError!void {
-    const conv = unit orelse return HookError.UnavailablePeripheral;
-    conv.attachSampler(sampler);
-}
-
-/// Remove any attached analog sampler callback from ADC_B.
-pub fn detachAdcOn(unit: ?*adc.Adc) HookError!void {
-    const conv = unit orelse return HookError.UnavailablePeripheral;
-    conv.detachSampler();
-}
-
-/// Persist a raw conversion code on ADC_B `channel` so scans return it.
-pub fn injectAdcCodeOn(unit: ?*adc.Adc, channel: usize, code: u16) HookError!void {
-    const conv = unit orelse return HookError.UnavailablePeripheral;
-    if (!conv.injectCode(channel, code)) return HookError.InvalidChannel;
-}
-
-/// Convert a physical millivolt reading into a clamped `bits`-wide ADC code and store it.
-pub fn injectAdcMillivoltsOn(
-    unit: ?*adc.Adc,
-    channel: usize,
-    millivolts: u32,
-    vref_mv: u32,
-    bits: u5,
-) HookError!u16 {
-    if (vref_mv == 0 or bits == 0 or bits > 16) return HookError.InvalidReference;
-    const max_code: u32 = (@as(u32, 1) << bits) - 1;
-    const clamped_mv = @min(millivolts, vref_mv);
-    const scaled: u64 = (@as(u64, clamped_mv) * @as(u64, max_code) + (vref_mv / 2)) / vref_mv;
-    const code: u16 = @intCast(@min(scaled, max_code));
-    try injectAdcCodeOn(unit, channel, code);
-    return code;
-}
+pub const attachAdcOn = ext.attachAdcOn;
+pub const detachAdcOn = ext.detachAdcOn;
+pub const injectAdcCodeOn = ext.injectAdcCodeOn;
+pub const injectAdcMillivoltsOn = ext.injectAdcMillivoltsOn;
 
 pub const readAdcCodeOn = ext.readAdcCodeOn;
 pub const adcScanCountOn = ext.adcScanCountOn;

@@ -345,9 +345,7 @@ pub const Board = struct {
     control: scb.Scb,
     /// CPU0's owed CFSR/HFSR clears: src/chip/periph/fault/clear.zig.
     clears: fault_clear.Clears,
-    /// The Arm cache window in the PPB: the geometry the firmware reads out
-    /// of CTR before every by-address maintenance call, and the maintenance
-    /// it then asks for. Primed and polled like AIRCR beside it.
+    /// Arm cache window in the PPB (CTR geometry and by-address maintenance).
     caches: cache.Cache,
     /// The MPU window, beside the cache one and primed the same way: TYPE is
     /// hardwired, so nothing would have put the region count there.
