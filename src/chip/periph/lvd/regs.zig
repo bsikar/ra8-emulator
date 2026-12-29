@@ -11,6 +11,12 @@
 /// interlocks below m-only.
 pub const Series = enum { monitor, reset_only };
 
+/// ICU/ELC event numbers for PVD1 and PVD2 maskable interrupts.
+pub const event = struct {
+    pub const pvd1: u16 = 0x038;
+    pub const pvd2: u16 = 0x039;
+};
+
 /// PVDmCMPCR (HUM Ch 8.2.2 p 303): PVDLVL[4:0] plus the PVDE enable.
 pub const compare = struct {
     pub const level: u8 = 0x1F;
@@ -35,7 +41,8 @@ pub const control = struct {
 /// PVDmCR1 (HUM Ch 8.2.6 p 307): the edge selector and the NMI/IRQ choice.
 pub const irq = struct {
     pub const idtsel: u8 = 0x03;
-    const irqsel: u8 = 0x04;
+    /// IRQSEL (b2): 0 = NMI, 1 = maskable ICU/ELC interrupt.
+    pub const irqsel: u8 = 0x04;
     pub const writable: u8 = idtsel | irqsel;
 };
 

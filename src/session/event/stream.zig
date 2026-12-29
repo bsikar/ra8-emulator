@@ -65,7 +65,7 @@ pub const Event = struct {
         led: struct { index: u8, level: bool },
         frame: struct { width: u32, height: u32, generation: u64, dirty: Rect },
         fault: struct { cause: u32, address: ?u32 = null },
-        reset: enum { software, watchdog, iwdt },
+        reset: enum { software, watchdog, iwdt, lvd, deep_standby },
         watchdog: enum { wdt, iwdt },
         rtos: struct { thread: u32 = 0, exception: u16 = 0 },
     };

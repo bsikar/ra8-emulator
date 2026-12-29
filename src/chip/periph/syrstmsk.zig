@@ -132,6 +132,16 @@ pub const Mask = struct {
         return self.m0 & bit != 0;
     }
 
+    /// Whether voltage monitor 1 reset is masked in SYRSTMSK2.
+    pub fn pvd1Masked(self: *const Mask) bool {
+        return self.m2 & msk2.pvd1 != 0;
+    }
+
+    /// Whether voltage monitor 2 reset is masked in SYRSTMSK2.
+    pub fn pvd2Masked(self: *const Mask) bool {
+        return self.m2 & msk2.pvd2 != 0;
+    }
+
     pub fn read(self: *const Mask, address: u32, width: u3) u32 {
         if (width == 0 or address < win_base or address - win_base >= win_span) return 0;
         return switch (address - win_base) {
@@ -269,6 +279,8 @@ test "PRC5 open lets all three bytes through" {
     );
     try std.testing.expectEqual(@as(u32, syrstmsk.msk1.clu1), f.mask.read(a1, 1));
     try std.testing.expectEqual(@as(u32, syrstmsk.msk2.pvd2), f.mask.read(a2, 1));
+    try std.testing.expect(!f.mask.pvd1Masked());
+    try std.testing.expect(f.mask.pvd2Masked());
     try std.testing.expectEqual(@as(u32, 0), f.mask.dropped_locked);
 }
 
@@ -346,6 +358,7 @@ test "SYRSTMSK1 and SYRSTMSK2 never freeze" {
     f.mask.write(a2, 1, syrstmsk.msk2.pvd1);
     try std.testing.expectEqual(@as(u32, syrstmsk.msk1.wdt1), f.mask.read(a1, 1));
     try std.testing.expectEqual(@as(u32, syrstmsk.msk2.pvd1), f.mask.read(a2, 1));
+    try std.testing.expect(f.mask.pvd1Masked());
 }
 
 test "TEMPRCR and TEMPRLR enforce PRC5 and lock gating" {
