@@ -106,8 +106,7 @@ pub fn build(allocator: std.mem.Allocator) Board {
         .shutoff = poeg.Poeg.init(),
         .protection = prcr.Prcr.init(),
         .fcache = fcache.Fcache.init(null),
-        // Patched in attach(): the backup file has to point at this
-        // board's own protection model, not a copy of it.
+        // Patched in attach() to point at this board's protection model.
         .backup = undefined,
         .battery_switch = undefined,
         .oscillators = undefined,
@@ -133,8 +132,9 @@ pub fn build(allocator: std.mem.Allocator) Board {
         .nor = nor_flash.Flash.init(allocator),
         .octa = undefined,
         .cipher = dotf.Dotf.init(),
-        .card = sdhi.Sdhi.init(),
+        .card = .{ sdhi.Sdhi.init(), sdhi.Sdhi.init() },
         .host_card = bus_card.Card.init(allocator),
+        .host_card1 = bus_card.Card.init(allocator),
         .options = mram.Mram.init(allocator),
         .ecc = sram.Sram.init(),
         .audio = ssie.Ssie.init(),
@@ -219,7 +219,7 @@ pub fn mountCustomPart(self: *Board) !void {
         .pins = &self.pins,
         .pwm = &self.pwm,
         .adc = &self.adc,
-        .sdhi = &self.card,
+        .sdhi = &self.card[0],
         .host_card = &self.host_card,
         .ceu = &self.capture,
         .ssie = &self.audio,
@@ -241,7 +241,7 @@ pub fn tickCustomPart(self: *Board, before_ns: u64, instructions: u32) void {
         .adc = &self.adc,
         .sci = &self.serial,
         .spi = &self.spi,
-        .sdhi = &self.card,
+        .sdhi = &self.card[0],
         .host_card = &self.host_card,
         .ceu = &self.capture,
         .ssie = &self.audio,
@@ -260,6 +260,7 @@ pub fn destroy(self: *Board) void {
     self.c6.deinit();
     self.sd.deinit();
     self.host_card.deinit();
+    self.host_card1.deinit();
     self.options.deinit();
     self.nor.deinit();
     self.bus.deinit();

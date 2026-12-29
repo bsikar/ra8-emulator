@@ -20,7 +20,13 @@ const file = @import("ra8_snapshot").file;
 const host = @import("ra8_chip").periph.sdhi.snapshot;
 const Spi = @import("ra8_components").sd_card.Card;
 
-const Prepared = struct { spi: cards.Staged(Spi), controller: Controller, bus: cards.Staged(Bus) };
+const Prepared = struct {
+    spi: cards.Staged(Spi),
+    controller0: Controller,
+    bus0: cards.Staged(Bus),
+    controller1: Controller,
+    bus1: cards.Staged(Bus),
+};
 
 pub const Error = file.Error || fields.Error || error{ Missing, OutOfMemory };
 
@@ -33,8 +39,10 @@ pub fn save(board: anytype, writer: anytype) !void {
 
 fn body(writer: anytype, board: anytype) !void {
     try cards.writeSpi(writer, &board.sd);
-    try host.write(writer, &board.card);
+    try host.write(writer, &board.card[0]);
     try cards.writeBus(writer, &board.host_card);
+    try host.write(writer, &board.card[1]);
+    try cards.writeBus(writer, &board.host_card1);
 }
 
 /// All or nothing: both cards and the controller change only once the whole
@@ -44,10 +52,14 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
     var staged = try prepare(board, bytes);
     var spi_map = try staged.spi.build();
     errdefer blocks.free(&spi_map);
-    const bus_map = try staged.bus.build();
+    var bus0_map = try staged.bus0.build();
+    errdefer blocks.free(&bus0_map);
+    const bus1_map = try staged.bus1.build();
     staged.spi.install(&board.sd, spi_map);
-    board.card = staged.controller;
-    staged.bus.install(&board.host_card, bus_map);
+    board.card[0] = staged.controller0;
+    staged.bus0.install(&board.host_card, bus0_map);
+    board.card[1] = staged.controller1;
+    staged.bus1.install(&board.host_card1, bus1_map);
 }
 
 /// Parse every card, controller field and block index without changing state
@@ -55,8 +67,9 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
 pub fn validate(bytes: []const u8) Error!void {
     const blank = .{
         .sd = Spi.init(heap),
-        .card = Controller.init(),
+        .card = .{ Controller.init(), Controller.init() },
         .host_card = Bus.init(heap),
+        .host_card1 = Bus.init(heap),
     };
     _ = try prepare(&blank, bytes);
 }
@@ -65,29 +78,42 @@ fn prepare(board: anytype, bytes: []const u8) Error!Prepared {
     const section = try file.Reader.find(bytes, .sd) orelse return Error.Missing;
     var cursor: fields.Cursor = .{ .bytes = section.payload };
     const spi = try cards.readSpi(&cursor, &board.sd);
-    const controller = try host.read(&cursor, &board.card);
-    const bus = try cards.readBus(&cursor, &board.host_card);
-    if (!cursor.done() or !cards.spiFits(&spi.card) or !host.fits(&controller)) return Error.BadValue;
-    return .{ .spi = spi, .controller = controller, .bus = bus };
+    const controller0 = try host.read(&cursor, &board.card[0]);
+    const bus0 = try cards.readBus(&cursor, &board.host_card);
+    const controller1 = try host.read(&cursor, &board.card[1]);
+    const bus1 = try cards.readBus(&cursor, &board.host_card1);
+    const ok = cursor.done() and cards.spiFits(&spi.card) and
+        host.fits(&controller0) and host.fits(&controller1);
+    if (!ok) return Error.BadValue;
+    return .{
+        .spi = spi,
+        .controller0 = controller0,
+        .bus0 = bus0,
+        .controller1 = controller1,
+        .bus1 = bus1,
+    };
 }
 
 const TestStand = struct {
     sd: Spi,
-    card: Controller,
+    card: [2]Controller,
     host_card: Bus,
+    host_card1: Bus,
 
     fn init() TestStand {
         const allocator = std.testing.allocator;
         return .{
             .sd = Spi.init(allocator),
-            .card = Controller.init(),
+            .card = .{ Controller.init(), Controller.init() },
             .host_card = Bus.init(allocator),
+            .host_card1 = Bus.init(allocator),
         };
     }
 
     fn deinit(self: *TestStand) void {
         self.sd.deinit();
         self.host_card.deinit();
+        self.host_card1.deinit();
     }
 };
 
@@ -105,8 +131,11 @@ fn testBusy() !TestStand {
     board.sd.erase_lo = 4;
     try std.testing.expect(board.host_card.write(40, &testFilled(0x77)));
     board.host_card.state = .tran;
-    board.card.reads = 3;
-    board.card.regs[2] = 0xDEAD;
+    board.card[0].reads = 3;
+    board.card[0].regs[2] = 0xDEAD;
+    try std.testing.expect(board.host_card1.write(12, &testFilled(0x55)));
+    board.card[1].reads = 7;
+    board.card[1].regs[2] = 0xBEEF;
     return board;
 }
 
@@ -137,6 +166,10 @@ test "both cards round-trip byte for byte and read back their blocks" {
     try std.testing.expectEqual(@as(u32, 1), fresh.host_card.held());
     try std.testing.expect(fresh.host_card.read(40, &out));
     try std.testing.expectEqual(@as(u8, 0x77), out[100]);
+    try std.testing.expectEqual(@as(u32, 7), fresh.card[1].reads);
+    try std.testing.expectEqual(@as(u32, 0xBEEF), fresh.card[1].regs[2]);
+    try std.testing.expect(fresh.host_card1.read(12, &out));
+    try std.testing.expectEqual(@as(u8, 0x55), out[0]);
 }
 
 test "a block past capacity or out of order is BadValue and nothing changes" {
@@ -169,13 +202,13 @@ test "a missing section or a cut payload leaves both cards untouched" {
     try std.testing.expectError(error.Missing, validate(list.written()));
     var fresh = TestStand.init();
     defer fresh.deinit();
-    fresh.card.reads = 9;
+    fresh.card[0].reads = 9;
     try std.testing.expectError(error.Missing, load(&fresh, list.written()));
     var board = try testBusy();
     defer board.deinit();
     list.clearRetainingCapacity();
     try testSaved(&board, &list);
     try std.testing.expect(std.meta.isError(load(&fresh, list.written()[0 .. list.written().len - 1])));
-    try std.testing.expectEqual(@as(u32, 9), fresh.card.reads);
+    try std.testing.expectEqual(@as(u32, 9), fresh.card[0].reads);
     try std.testing.expectEqual(@as(u32, 0), fresh.host_card.held());
 }

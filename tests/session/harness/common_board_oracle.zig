@@ -24,7 +24,7 @@ pub const board_included = .{
     "pwm_delay",       "ptp",         "monitors",             "watchdog",       "heartbeat",  "link",             "receiver",
     "host",            "causes",      "control",              "clears",         "caches",     "regions",          "regions_ns",
     "guard",           "partitions",  "ra4t1",                "ext",            "reboot",     "part",             "fcache",
-    "hx",
+    "hx",              "host_card1",
 };
 
 pub const board_excluded = .{
@@ -228,9 +228,12 @@ fn hashBusesDisplayAndStorage(h: *Hasher, board: *const Board) void {
 
     h.autoExcept(board.sd, .{"img"});
     h.autoExcept(board.sd.img, .{ "allocator", "blocks", "obs" });
-    h.autoExcept(board.card, .{"card"});
+    h.autoExcept(board.card[0], .{"card"});
     h.autoExcept(board.host_card, .{"img"});
     h.autoExcept(board.host_card.img, .{ "allocator", "blocks", "obs" });
+    h.autoExcept(board.card[1], .{"card"});
+    h.autoExcept(board.host_card1, .{"img"});
+    h.autoExcept(board.host_card1.img, .{ "allocator", "blocks", "obs" });
 
     h.autoExcept(board.options, .{ "otp", "memory", "backing" });
     h.autoExcept(board.flash, .{ "part", "octa" });

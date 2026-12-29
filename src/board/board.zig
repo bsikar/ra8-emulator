@@ -290,8 +290,9 @@ pub const Board = struct {
     /// Observable unmodelled RSIP-E50D crypto/TRNG aperture (0x403B_0000..0x403B_0FFF).
     rsip: rsip.Rsip = .{},
     /// The SD host controller, and the card in its slot (plugged in attach()).
-    card: sdhi.Sdhi,
+    card: [2]sdhi.Sdhi,
     host_card: bus_card.Card,
+    host_card1: bus_card.Card,
     /// SRAM controller ECC side (decoder self-test latches; banks are host memory).
     ecc: sram.Sram,
     /// The two I2S channels. No audio clock in the model, so the observable

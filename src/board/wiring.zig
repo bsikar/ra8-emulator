@@ -184,9 +184,10 @@ fn attachDualOnlyBlocks(self: *Board, memory: Guest) !void {
     try self.bus.add(self.memory_rates.block());
     try self.memory_ecc.attach(&self.bus);
     try self.sdram.attach(&self.bus);
-    self.card.card = bus_line.line(&self.host_card);
-    try self.bus.add(self.card.block());
-    try self.bus.add(self.card.block1());
+    self.card[0].card = bus_line.line(&self.host_card);
+    self.card[1].card = bus_line.line(&self.host_card1);
+    try self.bus.add(self.card[0].block());
+    try self.bus.add(self.card[1].block1());
     try self.bus.add(self.microphone.block());
     try self.bus.add(self.mailbox.block());
     if (self.desc().hasNpu()) {
@@ -197,8 +198,7 @@ fn attachDualOnlyBlocks(self: *Board, memory: Guest) !void {
     try self.ext.attach(&self.bus, &self.protection, &self.octa, memory, self.desc().hasSecond());
 }
 
-/// DTC0 and DTC1 share one window, served by whichever core is on the bus;
-/// DTC1 starts on the DTCE bits of CPU1's ICU table.
+/// DTC0 and DTC1 share one window, served by whichever core is on the bus.
 fn attachTransfers(self: *Board) !void {
     if (self.desc().hasSecond()) {
         self.transfers1.table = .cpu1;
@@ -210,8 +210,7 @@ fn attachTransfers(self: *Board) !void {
     try self.bus.add(self.transfer_attribution.block());
 }
 
-/// CPU0's windows: the board's own SAU, MPU tables, guard, AIRCR and
-/// fault clears. A `--cpu zig` run primes them into its own store.
+/// CPU0's SAU, MPU, guard, AIRCR, and fault-clear windows.
 pub fn cpu0Windows(self: *Board) CoreWindows {
     const primary = self.desc().primary();
     return .{
@@ -547,10 +546,14 @@ test "the SDHI1 window is on the bus and reaches the card" {
     board.bus.write(mstp.win_base + 8, 4, mstp.reset_rest & ~gate_bits);
     // Firmware moved its SDHI demos to instance 1 (RA8FW-337), so the bus
     // carries its window next to SDHI0's and the two expose one controller.
-    const unit = board.bus.blockFor(sdhi.sdhi1_base).?;
-    try std.testing.expectEqual(sdhi.sdhi1_base, unit.base);
+    const unit0 = board.bus.blockFor(sdhi.win_base).?;
+    const unit1 = board.bus.blockFor(sdhi.sdhi1_base).?;
+    try std.testing.expectEqual(sdhi.win_base, unit0.base);
+    try std.testing.expectEqual(sdhi.sdhi1_base, unit1.base);
+    board.bus.write(sdhi.address(sdhi.off.sd_option), 2, sdhi.option.width_1bit);
     board.bus.write(sdhi.address1(sdhi.off.sd_option), 2, sdhi.option.width_8bit);
-    try std.testing.expectEqual(sdhi.option.width_8bit, board.bus.read(sdhi.address(sdhi.off.sd_option), 4));
+    try std.testing.expectEqual(sdhi.option.width_1bit, board.bus.read(sdhi.address(sdhi.off.sd_option), 4));
+    try std.testing.expectEqual(sdhi.option.width_8bit, board.bus.read(sdhi.address1(sdhi.off.sd_option), 4));
 }
 
 test "PSCU.DLMMON and CPU_DBG answer on the bus across Secure and NS views" {

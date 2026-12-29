@@ -145,7 +145,7 @@ pub fn rebootLocked(self: *WebSession) !void {
     }
     if (self.disk_sd) |dc| {
         dc.resetBusState();
-        brd.card.card = dc.line();
+        brd.card[0].card = dc.line();
     } else if (sd_snap.valid) {
         sd_snap.restore(&brd.host_card.img);
     }

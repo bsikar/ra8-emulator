@@ -218,7 +218,7 @@ pub const WebSession = struct {
         const op = &(self.opened orelse return error.NotReady);
         const brd = op.board();
         const res = try media.dispatchControl(brd, cmd, arg, out_buf);
-        if (self.disk_sd) |dc| brd.card.card = dc.line();
+        if (self.disk_sd) |dc| brd.card[0].card = dc.line();
         return res;
     }
 

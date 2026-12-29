@@ -192,7 +192,7 @@ fn flash(board: *Board, out: Writer) !void {
 /// flight, and a store to a response register are all things dev let pass,
 /// so each is reported apart from the blocks that actually moved.
 fn card(board: *Board, out: Writer) !void {
-    const host = &board.card;
+    const host = &board.card[0];
     if (host.quiet()) return;
     try out.print(
         "SDHI card: {d} block read(s), {d} block write(s), {d} block(s) holding data, {d}-bit bus\n",

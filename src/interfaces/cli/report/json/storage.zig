@@ -55,7 +55,7 @@ fn flash(j: anytype, board: *Board) !void {
 }
 
 fn card(j: anytype, board: *Board) !void {
-    const host = &board.card;
+    const host = &board.card[0];
     try j.open("sdhi", '{');
     try j.field("reads", host.reads);
     try j.field("writes", host.writes);

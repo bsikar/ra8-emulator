@@ -74,6 +74,7 @@ pub const saved = .{
     "cipher",
     "card",
     "host_card",
+    "host_card1",
     "ecc",
     "audio",
     "microphone",
