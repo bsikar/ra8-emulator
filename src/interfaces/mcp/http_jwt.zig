@@ -75,7 +75,7 @@ pub const JwksCache = struct {
     rotations: u64 = 0,
 
     pub fn isExpired(self: *const JwksCache, now_sec: i64) bool {
-        return self.count == 0 or now_sec >= self.loaded_at_sec + self.ttl_sec;
+        return self.count == 0 or @as(i128, now_sec) >= @as(i128, self.loaded_at_sec) + @as(i128, self.ttl_sec);
     }
 
     pub fn findByKid(self: *const JwksCache, kid: []const u8) ?*const KeyEntry {
@@ -245,9 +245,9 @@ fn validateClaims(
     const sub = getStr(obj, "sub") orelse return error.MissingSubject;
     if (sub.len == 0) return error.MissingSubject;
     const exp = getInt(obj, "exp") orelse return error.MissingExpiration;
-    if (now_sec >= exp + policy.clock_skew_sec) return error.TokenExpired;
+    if (@as(i128, now_sec) >= @as(i128, exp) + @as(i128, policy.clock_skew_sec)) return error.TokenExpired;
     if (getInt(obj, "nbf")) |nbf| {
-        if (now_sec + policy.clock_skew_sec < nbf) return error.TokenNotYetValid;
+        if (@as(i128, now_sec) + @as(i128, policy.clock_skew_sec) < @as(i128, nbf)) return error.TokenNotYetValid;
     }
     const scope = try extractScope(gpa, obj);
     errdefer gpa.free(scope);
@@ -266,9 +266,9 @@ fn extractScope(gpa: std.mem.Allocator, obj: std.json.ObjectMap) ![]u8 {
     if (scp != .array) return try gpa.dupe(u8, "");
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
-    for (scp.array.items, 0..) |item, i| {
-        if (item != .string) continue;
-        if (i > 0) try out.append(gpa, ' ');
+    for (scp.array.items) |item| {
+        if (item != .string or item.string.len == 0) continue;
+        if (out.items.len > 0) try out.append(gpa, ' ');
         try out.appendSlice(gpa, item.string);
     }
     return try out.toOwnedSlice(gpa);
@@ -413,4 +413,68 @@ test "http_jwt verifies EdDSA JWT and rejects expired or wrong-aud tokens" {
     try std.testing.expectEqualStrings("u1", claims.sub);
     try std.testing.expectError(error.TokenExpired, verifyJwt(gpa, token, &cache, pol, 2100));
     try std.testing.expectError(error.AudienceMismatch, verifyJwt(gpa, token, &cache, .{ .issuer = "https://auth.example.com", .audience = "wrong" }, 1500));
+}
+
+test "http_jwt handles maxInt/minInt exp/nbf without overflow and skips non-string scp entries" {
+    const gpa = std.testing.allocator;
+    const kp = Ed25519.KeyPair.generateDeterministic(@splat(0x73)) catch unreachable;
+    var x_b64: [64]u8 = undefined;
+    const jwks_json = try std.fmt.allocPrint(
+        gpa,
+        "{{\"keys\":[{{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"use\":\"sig\",\"alg\":\"EdDSA\",\"kid\":\"k1\",\"x\":\"{s}\"}}]}}",
+        .{b64url.Encoder.encode(&x_b64, &kp.public_key.bytes)},
+    );
+    defer gpa.free(jwks_json);
+    var cache: JwksCache = .{};
+    try cache.loadJson(gpa, jwks_json, 1000);
+
+    const signToken = struct {
+        fn build(alloc: std.mem.Allocator, keypair: Ed25519.KeyPair, payload: []const u8) ![]u8 {
+            var h_buf: [128]u8 = undefined;
+            var p_buf: [512]u8 = undefined;
+            var s_buf: [128]u8 = undefined;
+            const input = try std.fmt.allocPrint(alloc, "{s}.{s}", .{
+                b64url.Encoder.encode(&h_buf, "{\"alg\":\"EdDSA\",\"typ\":\"JWT\",\"kid\":\"k1\"}"),
+                b64url.Encoder.encode(&p_buf, payload),
+            });
+            defer alloc.free(input);
+            const sig = try keypair.sign(input, null);
+            return std.fmt.allocPrint(alloc, "{s}.{s}", .{ input, b64url.Encoder.encode(&s_buf, &sig.toBytes()) });
+        }
+    }.build;
+
+    const pol: JwtPolicy = .{ .clock_skew_sec = 60 };
+
+    // exp = maxInt(i64) must not overflow when adding clock_skew_sec, and non-string scp[0] must not add leading space.
+    const max_pay = try std.fmt.allocPrint(
+        gpa,
+        "{{\"sub\":\"u-max\",\"exp\":{d},\"nbf\":{d},\"scp\":[123,\"\",\"ra8:mcp:analyst\",null,\"ra8:mcp:debug\"]}}",
+        .{ std.math.maxInt(i64), std.math.minInt(i64) },
+    );
+    defer gpa.free(max_pay);
+    const max_tok = try signToken(gpa, kp, max_pay);
+    defer gpa.free(max_tok);
+
+    var claims = try verifyJwt(gpa, max_tok, &cache, pol, 1500);
+    defer claims.deinit(gpa);
+    try std.testing.expectEqual(std.math.maxInt(i64), claims.exp);
+    try std.testing.expectEqualStrings("ra8:mcp:analyst ra8:mcp:debug", claims.scope);
+
+    // nbf = maxInt(i64) with now_sec = maxInt(i64) - 100 must reject without overflow.
+    const nbf_pay = try std.fmt.allocPrint(
+        gpa,
+        "{{\"sub\":\"u-nbf\",\"exp\":{d},\"nbf\":{d}}}",
+        .{ std.math.maxInt(i64), std.math.maxInt(i64) },
+    );
+    defer gpa.free(nbf_pay);
+    const nbf_tok = try signToken(gpa, kp, nbf_pay);
+    defer gpa.free(nbf_tok);
+    try std.testing.expectError(error.TokenNotYetValid, verifyJwt(gpa, nbf_tok, &cache, pol, std.math.maxInt(i64) - 100));
+
+    // exp = minInt(i64) must expire cleanly without overflow.
+    const min_pay = try std.fmt.allocPrint(gpa, "{{\"sub\":\"u-min\",\"exp\":{d}}}", .{std.math.minInt(i64)});
+    defer gpa.free(min_pay);
+    const min_tok = try signToken(gpa, kp, min_pay);
+    defer gpa.free(min_tok);
+    try std.testing.expectError(error.TokenExpired, verifyJwt(gpa, min_tok, &cache, pol, 0));
 }

@@ -11,6 +11,7 @@ const mcp = @import("mcp");
 const std = @import("std");
 
 pub const default_keepalive_ms: u64 = 20_000;
+pub const default_max_connections: usize = 64;
 pub const keepalive_frame: []const u8 = http_handlers.keepalive_frame;
 
 pub const ServerConfig = struct {
@@ -21,6 +22,7 @@ pub const ServerConfig = struct {
     allowed_origins: []const []const u8 = &.{},
     sse_keepalive_ms: u64 = default_keepalive_ms,
     max_body_bytes: usize = 24 * 1024 * 1024,
+    max_connections: usize = default_max_connections,
     auth: http_auth.AuthConfig = .{},
     pool: http_session.PoolConfig = .{},
 };
@@ -116,58 +118,86 @@ pub const HttpServer = struct {
         self.joinAllWorkers();
     }
 
+    fn effectiveMaxConnections(self: *const HttpServer) usize {
+        return if (self.config.max_connections == 0) default_max_connections else self.config.max_connections;
+    }
+
     fn spawnConn(self: *HttpServer, stream: std.Io.net.Stream) void {
-        const slot = self.gpa.create(ConnSlot) catch {
-            stream.close(self.io);
+        const limit = self.effectiveMaxConnections();
+        var reaped = false;
+        while (true) {
+            self.workers_mutex.lockUncancelable(self.io);
+            if (self.stopping.load(.acquire)) {
+                self.workers_mutex.unlock(self.io);
+                stream.close(self.io);
+                return;
+            }
+            if (self.workers.items.len >= limit) {
+                self.workers_mutex.unlock(self.io);
+                if (!reaped) {
+                    reaped = true;
+                    self.reapFinishedWorkers();
+                    continue;
+                }
+                std.log.debug("mcp-http: max_connections ({d}) reached; rejecting connection", .{limit});
+                stream.close(self.io);
+                return;
+            }
+            self.workers.ensureUnusedCapacity(self.gpa, 1) catch {
+                self.workers_mutex.unlock(self.io);
+                stream.close(self.io);
+                return;
+            };
+            const slot = self.gpa.create(ConnSlot) catch {
+                self.workers_mutex.unlock(self.io);
+                stream.close(self.io);
+                return;
+            };
+            slot.* = .{ .thread = undefined };
+            const args = self.gpa.create(ConnArgs) catch {
+                self.workers_mutex.unlock(self.io);
+                self.gpa.destroy(slot);
+                stream.close(self.io);
+                return;
+            };
+            args.* = .{ .server = self, .stream = stream, .slot = slot };
+            slot.thread = std.Thread.spawn(.{}, connThreadMain, .{args}) catch {
+                self.workers_mutex.unlock(self.io);
+                self.gpa.destroy(args);
+                self.gpa.destroy(slot);
+                stream.close(self.io);
+                return;
+            };
+            self.workers.appendAssumeCapacity(slot);
+            self.workers_mutex.unlock(self.io);
             return;
-        };
-        slot.* = .{ .thread = undefined };
-        const args = self.gpa.create(ConnArgs) catch {
-            self.gpa.destroy(slot);
-            stream.close(self.io);
-            return;
-        };
-        args.* = .{ .server = self, .stream = stream, .slot = slot };
-        slot.thread = std.Thread.spawn(.{}, connThreadMain, .{args}) catch {
-            self.gpa.destroy(args);
-            self.gpa.destroy(slot);
-            stream.close(self.io);
-            return;
-        };
-        self.workers_mutex.lockUncancelable(self.io);
-        defer self.workers_mutex.unlock(self.io);
-        self.workers.append(self.gpa, slot) catch |err| {
-            std.log.debug("mcp-http: worker list append failed: {s}", .{@errorName(err)});
-        };
+        }
     }
 
     fn reapFinishedWorkers(self: *HttpServer) void {
-        var finished: std.ArrayList(*ConnSlot) = .empty;
-        defer finished.deinit(self.gpa);
-        self.workers_mutex.lockUncancelable(self.io);
-        var i: usize = 0;
-        while (i < self.workers.items.len) {
-            if (self.workers.items[i].done.load(.acquire)) {
-                finished.append(self.gpa, self.workers.swapRemove(i)) catch break;
-            } else {
-                i += 1;
-            }
-        }
-        self.workers_mutex.unlock(self.io);
-        for (finished.items) |slot| {
+        while (true) {
+            const done_slot: ?*ConnSlot = blk: {
+                self.workers_mutex.lockUncancelable(self.io);
+                defer self.workers_mutex.unlock(self.io);
+                for (self.workers.items, 0..) |slot, i| {
+                    if (slot.done.load(.acquire)) {
+                        break :blk self.workers.swapRemove(i);
+                    }
+                }
+                break :blk null;
+            };
+            const slot = done_slot orelse break;
             slot.thread.join();
             self.gpa.destroy(slot);
         }
     }
 
     fn joinAllWorkers(self: *HttpServer) void {
-        var list: std.ArrayList(*ConnSlot) = .empty;
-        defer list.deinit(self.gpa);
         self.workers_mutex.lockUncancelable(self.io);
-        while (self.workers.items.len > 0) {
-            list.append(self.gpa, self.workers.pop().?) catch break;
-        }
+        var list = self.workers;
+        self.workers = .empty;
         self.workers_mutex.unlock(self.io);
+        defer list.deinit(self.gpa);
         for (list.items) |slot| {
             slot.thread.join();
             self.gpa.destroy(slot);
@@ -318,4 +348,82 @@ test "HttpServer refuses non-loopback bind without auth configured" {
         error.AuthRequiredForNonLoopback,
         HttpServer.init(std.testing.allocator, std.testing.io, .{ .listen_address = addr }),
     );
+}
+
+test "HttpServer enforces max_connections cap and reaps finished workers without leaking" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    const srv = try HttpServer.init(gpa, io, .{
+        .listen_address = .{ .ip4 = .loopback(0) },
+        .max_connections = 1,
+    });
+    defer srv.deinit();
+
+    const port = srv.boundPort();
+    const ServeRunner = struct {
+        fn run(server: *HttpServer) void {
+            server.serve() catch {};
+        }
+    };
+    const th = try std.Thread.spawn(.{}, ServeRunner.run, .{srv});
+    defer {
+        srv.stop();
+        th.join();
+    }
+
+    const addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
+    // Hold the single allowed worker slot with an idle connection.
+    const held = try addr.connect(io, .{ .mode = .stream });
+    var held_open = true;
+    defer if (held_open) held.close(io);
+
+    // Wait briefly for accept() to assign the worker slot.
+    var waited: usize = 0;
+    while (waited < 200) : (waited += 1) {
+        srv.workers_mutex.lockUncancelable(io);
+        const n = srv.workers.items.len;
+        srv.workers_mutex.unlock(io);
+        if (n == 1) break;
+        try io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try std.testing.expectEqual(@as(usize, 1), blk: {
+        srv.workers_mutex.lockUncancelable(io);
+        defer srv.workers_mutex.unlock(io);
+        break :blk srv.workers.items.len;
+    });
+
+    // A second concurrent connection must be rejected (closed immediately) without spawning a second worker.
+    const rejected = try addr.connect(io, .{ .mode = .stream });
+    defer rejected.close(io);
+    var rbuf: [64]u8 = undefined;
+    var sr = rejected.reader(io, &rbuf);
+    const eof_seen = if (sr.interface.peekGreedy(1)) |_| false else |err| err == error.EndOfStream or err == error.ReadFailed;
+    try std.testing.expect(eof_seen);
+
+    // Release the held connection and verify a subsequent HTTP request succeeds after reaping.
+    held.close(io);
+    held_open = false;
+    var ready = false;
+    for (0..40) |_| {
+        const probe = try addr.connect(io, .{ .mode = .stream });
+        defer probe.close(io);
+        var pwbuf: [256]u8 = undefined;
+        var sw = probe.writer(io, &pwbuf);
+        sw.interface.print(
+            "GET /.well-known/oauth-protected-resource HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nConnection: close\r\n\r\n",
+            .{port},
+        ) catch continue;
+        sw.interface.flush() catch continue;
+        var prbuf: [512]u8 = undefined;
+        var pr = probe.reader(io, &prbuf);
+        const head = pr.interface.peekGreedy(1) catch {
+            try io.sleep(.fromMilliseconds(10), .awake);
+            continue;
+        };
+        if (std.mem.indexOf(u8, head, "200 OK") != null) {
+            ready = true;
+            break;
+        }
+    }
+    try std.testing.expect(ready);
 }
