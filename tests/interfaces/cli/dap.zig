@@ -43,6 +43,60 @@ test "DAP command line takes --part only after the subcommand and only with a va
     try std.testing.expectEqual(&ra8.chip.core.machine.catalog.hx6538, hx.machine);
     const grove = cli.dap.parseArgs(&.{ "emu", "dap", "--part", "grove-vision-ai-v2", "4711" }, machines).?;
     try std.testing.expectEqual(&ra8.chip.core.machine.catalog.hx6538, grove.machine);
+
+    const rich = cli.dap.parseArgs(&.{
+        "emu", "dap", "--part", "ra8d2", "--history", "64", "--cpu1", "c1.elf", "--board-profile", "b.prof", "4711",
+    }, machines).?;
+    try std.testing.expectEqual(@as(u32, 64), rich.history_frames);
+    try std.testing.expectEqualStrings("c1.elf", rich.cpu1.?);
+    try std.testing.expectEqualStrings("b.prof", rich.board_profile.?);
+    try std.testing.expect(cli.dap.parseArgs(&.{ "emu", "dap", "--history", "bad", "4711" }, machines) == null);
+    try std.testing.expect(cli.dap.parseArgs(&.{ "emu", "dap", "--part", "ra8e1", "--cpu1", "c1.elf", "4711" }, machines) == null);
+}
+
+test "DAP launch with --history emits capabilities event enabling reverse-debug and steps back" {
+    var owner: cli.dap.Owner = .{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .history_frames = 16,
+    };
+    defer owner.deinit();
+    var adapter: ra8.dap.adapter.Adapter = .{
+        .allocator = std.testing.allocator,
+        .opener = .{ .context = &owner, .openFn = cli.dap.Owner.open },
+    };
+    defer adapter.deinit();
+
+    // initialize happens before launch loads target -> supportsStepBack absent/false initially.
+    const init_reply = try fixture.send(&adapter,
+        \\{"seq":1,"type":"request","command":"initialize","arguments":{}}
+    );
+    defer std.testing.allocator.free(init_reply);
+    try std.testing.expect(std.mem.indexOf(u8, init_reply, "\"supportsStepBack\":true") == null);
+
+    // launch opens target with history -> emits capabilities event enabling supportsStepBack & supportsRestartRequest.
+    const launch_req = try std.fmt.allocPrint(
+        std.testing.allocator,
+        "{{\"seq\":2,\"type\":\"request\",\"command\":\"launch\",\"arguments\":{{\"program\":\"{s}\"}}}}",
+        .{@import("test_paths").call_tree},
+    );
+    defer std.testing.allocator.free(launch_req);
+    const launch_reply = try fixture.send(&adapter, launch_req);
+    defer std.testing.allocator.free(launch_reply);
+    try std.testing.expect(std.mem.indexOf(u8, launch_reply, "\"event\":\"capabilities\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, launch_reply, "\"supportsStepBack\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, launch_reply, "\"supportsRestartRequest\":true") != null);
+
+    try fixture.expectSend(&adapter, "{\"seq\":3,\"type\":\"request\",\"command\":\"configurationDone\"}", "\"reason\":\"entry\"");
+    try fixture.expectSend(&adapter,
+        \\{"seq":4,"type":"request","command":"stepIn","arguments":{"threadId":1,"granularity":"instruction"}}
+    , "\"success\":true");
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try adapter.pump(&out.writer);
+    try fixture.expectSend(&adapter,
+        \\{"seq":5,"type":"request","command":"stepBack","arguments":{"threadId":1,"granularity":"instruction"}}
+    , "\"reason\":\"step\"");
 }
 
 test "DAP inspects and steps both M55 contexts on a loaded HX6538 dual-core harness" {

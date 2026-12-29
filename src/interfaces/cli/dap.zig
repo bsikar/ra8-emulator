@@ -1,63 +1,137 @@
-//! `ra8_emulator dap PORT [IMAGE]`: one DAP client on loopback TCP.
-//! Launch supplies `program`; attach uses the optional preloaded IMAGE.
+//! `ra8_emulator dap [--part NAME] [--history N] [--cpu1 IMAGE] [--board-profile PATH] PORT [IMAGE]`:
+//! one DAP client on loopback TCP. Launch supplies `program`; attach uses the optional preloaded IMAGE.
 const std = @import("std");
 
 const dap = @import("ra8_dap");
+const file_ops = @import("ra8_session").file_ops;
 const image_file = @import("image_file.zig");
 const machine_mod = @import("ra8_chip").core.machine;
 const ready = @import("ra8_host").sock.ready;
 const session = @import("ra8_session");
+const session_files = @import("ra8_host").session_files;
+
+const max_profile_bytes: usize = 1024 * 1024;
 
 pub const Owner = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     machine: *const machine_mod.Machine = &machine_mod.catalog.ra8p1,
+    history_frames: u32 = 0,
+    cpu1_path: ?[]const u8 = null,
+    board_profile_path: ?[]const u8 = null,
+    board_profile_text: ?[]u8 = null,
+    cpu1: session.cpu1.bringup.Cpu1 = .{},
     harness: ?session.harness.Harness = null,
+
+    pub fn deinit(self: *Owner) void {
+        if (self.cpu1.image != null) self.cpu1.close(self.allocator);
+        if (self.harness) |*h| h.deinit();
+        if (self.board_profile_text) |txt| self.allocator.free(txt);
+    }
 
     pub fn open(context: *anyopaque, path: []const u8) anyerror!dap.adapter.Target {
         const self: *Owner = @ptrCast(@alignCast(context));
         if (self.harness != null) return error.TargetAlreadyLoaded;
         const bytes = try image_file.read(self.io, self.allocator, path);
         defer self.allocator.free(bytes);
+        if (self.board_profile_path) |prof_path| {
+            self.board_profile_text = try std.Io.Dir.cwd().readFileAlloc(
+                self.io,
+                prof_path,
+                self.allocator,
+                .limited(max_profile_bytes),
+            );
+        }
         self.harness = try session.harness.open(self.allocator, self.io, .{
             .elf_bytes = bytes,
             .machine = self.machine,
-            .history_frames = 0,
+            .history_frames = self.history_frames,
+            .board_profile = self.board_profile_text,
         });
         const h = &self.harness.?;
-        h.session().history = null;
-        return .{ .session = h.session(), .images = .{ h.image(), null } };
+        if (self.history_frames == 0) h.session().history = null;
+        if (self.cpu1_path) |c1_path| {
+            try self.cpu1.open(self.allocator, self.io, session_files.reader(file_ops.Reader), h, c1_path);
+        }
+        return .{ .session = h.session(), .images = .{ h.image(), self.cpu1.image } };
     }
 };
 
-/// What `ra8_emulator dap [--part NAME] PORT [IMAGE]` asked for.
+/// What `ra8_emulator dap [--part NAME] [--history N] [--cpu1 IMAGE] [--board-profile PATH] PORT [IMAGE]` asked for.
 pub const Args = struct {
     machine: *const machine_mod.Machine = &machine_mod.catalog.ra8p1,
     port: u16,
     image: ?[]const u8 = null,
+    history_frames: u32 = 0,
+    cpu1: ?[]const u8 = null,
+    board_profile: ?[]const u8 = null,
 };
 
-/// The request `argv` makes, or null for a malformed line. `--part` and
-/// `--device` are taken only after the subcommand and only with a value.
+/// Parse `ra8_emulator dap ...` arguments, or return null on malformed input.
 pub fn parseArgs(argv: []const []const u8, machines: []const *const machine_mod.Machine) ?Args {
-    var machine: *const machine_mod.Machine = &machine_mod.catalog.ra8p1;
+    var parsed: Args = .{ .port = 0 };
     var rest: [4][]const u8 = undefined;
     var len: usize = 0;
     var i: usize = 0;
     while (i < argv.len) : (i += 1) {
-        if (i >= 2 and isPartFlag(argv[i])) {
-            i += 1;
-            if (i >= argv.len) return null;
-            machine = machine_mod.catalog.findIn(machines, argv[i]) orelse return null;
-        } else {
-            if (len == rest.len) return null;
-            rest[len] = argv[i];
-            len += 1;
-        }
+        if (!stepArg(argv, &i, machines, &parsed, &rest, &len)) return null;
     }
     if (len < 3) return null;
-    const port = std.fmt.parseInt(u16, rest[2], 10) catch return null;
-    return .{ .machine = machine, .port = port, .image = if (len == 4) rest[3] else null };
+    if (parsed.cpu1 != null and !parsed.machine.hasSecond()) return null;
+    parsed.port = std.fmt.parseInt(u16, rest[2], 10) catch return null;
+    parsed.image = if (len == 4) rest[3] else null;
+    return parsed;
+}
+
+fn stepArg(
+    argv: []const []const u8,
+    i: *usize,
+    machines: []const *const machine_mod.Machine,
+    parsed: *Args,
+    rest: *[4][]const u8,
+    len: *usize,
+) bool {
+    if (i.* >= 2) {
+        if (tryFlag(argv, i, machines, parsed)) |ok| return ok;
+    }
+    if (len.* == rest.len) return false;
+    rest[len.*] = argv[i.*];
+    len.* += 1;
+    return true;
+}
+
+fn tryFlag(
+    argv: []const []const u8,
+    i: *usize,
+    machines: []const *const machine_mod.Machine,
+    out: *Args,
+) ?bool {
+    const arg = argv[i.*];
+    if (isPartFlag(arg)) {
+        i.* += 1;
+        if (i.* >= argv.len) return false;
+        out.machine = machine_mod.catalog.findIn(machines, argv[i.*]) orelse return false;
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "--history")) {
+        i.* += 1;
+        if (i.* >= argv.len) return false;
+        out.history_frames = std.fmt.parseInt(u32, argv[i.*], 10) catch return false;
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "--cpu1")) {
+        i.* += 1;
+        if (i.* >= argv.len) return false;
+        out.cpu1 = argv[i.*];
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "--board-profile")) {
+        i.* += 1;
+        if (i.* >= argv.len) return false;
+        out.board_profile = argv[i.*];
+        return true;
+    }
+    return null;
 }
 
 fn isPartFlag(arg: []const u8) bool {
@@ -66,11 +140,21 @@ fn isPartFlag(arg: []const u8) bool {
 
 pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !u8 {
     const args = parseArgs(argv, &machine_mod.catalog.all) orelse {
-        std.debug.print("usage: ra8_emulator dap [--part NAME] PORT [IMAGE]\n", .{});
+        std.debug.print(
+            "usage: ra8_emulator dap [--part NAME] [--history N] [--cpu1 IMAGE] [--board-profile PATH] PORT [IMAGE]\n",
+            .{},
+        );
         return 1;
     };
-    var owner: Owner = .{ .allocator = allocator, .io = io, .machine = args.machine };
-    defer if (owner.harness) |*h| h.deinit();
+    var owner: Owner = .{
+        .allocator = allocator,
+        .io = io,
+        .machine = args.machine,
+        .history_frames = args.history_frames,
+        .cpu1_path = args.cpu1,
+        .board_profile_path = args.board_profile,
+    };
+    defer owner.deinit();
     var adapter: dap.adapter.Adapter = .{
         .allocator = allocator,
         .opener = .{ .context = &owner, .openFn = Owner.open },

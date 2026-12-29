@@ -1,17 +1,30 @@
 //! Thin DAP dispatcher. Only wire lifecycle, handles and breakpoint ownership live here.
 const std = @import("std");
 
+const DataPoints = @import("data_points.zig").DataPoints;
+const eval_ops = @import("eval_ops.zig");
+const format = @import("format.zig");
 const inspection = @import("inspection.zig");
+const memory_ops = @import("memory_ops.zig");
+const Output = @import("output.zig").Output;
 const p = @import("protocol.zig");
 const Points = @import("points.zig").Points;
 const reverse = @import("reverse.zig");
 const session = @import("ra8_session");
+const stepping = @import("stepping.zig");
 
 pub const Target = inspection.Target;
 pub const Open = struct {
     context: *anyopaque,
     openFn: *const fn (*anyopaque, []const u8) anyerror!Target,
 };
+
+pub const Pending = struct {
+    core: session.api.Core,
+    first: ?session.api.Run,
+    statement: ?stepping.StatementJob = null,
+};
+
 pub const Adapter = struct {
     allocator: std.mem.Allocator,
     target: ?Target = null,
@@ -24,12 +37,17 @@ pub const Adapter = struct {
     closed: bool = false,
     inspect: inspection.Inspection = .{},
     points: Points = .{},
+    data_points: DataPoints = .{},
+    output: Output = .{},
     stopped_after: ?reverse.Stop = null,
     /// Pending wire operation, not a copy of the stop machine's mode or target.
-    pending: ?struct { core: session.api.Core, first: ?session.api.Run } = null,
+    pending: ?Pending = null,
 
     pub fn deinit(self: *Adapter) void {
-        self.points.deinit(self.allocator, if (self.target) |t| t.session else null);
+        const live = if (self.target) |t| t.session else null;
+        self.output.detach(live);
+        self.data_points.deinit(self.allocator, live);
+        self.points.deinit(self.allocator, live);
     }
 
     /// Write one response for every valid request. Request failures are protocol errors.
@@ -61,17 +79,28 @@ pub const Adapter = struct {
             if (body.written().len == 0) "{}" else body.written(),
             null,
         );
-        if (equal(command, "launch") or
-            equal(command, "attach")) try self.event(out, "initialized", @as(struct {}, .{}));
+        try self.afterResponse(command, out);
+    }
+
+    fn afterResponse(self: *Adapter, command: []const u8, out: *std.Io.Writer) !void {
+        if (equal(command, "launch") or equal(command, "attach")) {
+            const rev = reverse.supported(self.target);
+            try self.event(out, "capabilities", .{
+                .capabilities = .{ .supportsStepBack = rev, .supportsRestartRequest = rev },
+            });
+            try self.event(out, "initialized", @as(struct {}, .{}));
+        }
         if (equal(command, "configurationDone")) {
-            if (self.stop_on_entry) try self.stopped(
-                out,
-                self.target.?.session.currentCore(),
-                "entry",
-            ) else try self.start(self.target.?.session.currentCore(), .cont);
+            const core = self.target.?.session.currentCore();
+            if (self.stop_on_entry) {
+                try self.stopped(out, core, "entry");
+            } else {
+                try self.start(core, .cont, null);
+            }
         }
         if (self.stopped_after) |stop| {
             self.stopped_after = null;
+            try self.flushOutput(out);
             try self.stopped(out, stop.core, stop.reason);
         }
         if (equal(command, "disconnect")) try self.event(out, "terminated", @as(struct {}, .{}));
@@ -94,6 +123,7 @@ pub const Adapter = struct {
         if (self.pending != null) return error.notStopped;
         if (equal(command, "configurationDone")) return self.configure();
         if (try self.queryOrBreak(target, command, args, out)) return;
+        if (try self.inspectOrMem(target, command, args, out)) return;
         return self.execute(target, command, args, out);
     }
 
@@ -104,7 +134,7 @@ pub const Adapter = struct {
             return true;
         }
         if (equal(command, "threads")) {
-            try writeThreads(target, out);
+            try format.writeThreads(target.session, out);
             return true;
         }
         if (equal(command, "setBreakpoints") or equal(command, "setInstructionBreakpoints")) {
@@ -120,6 +150,18 @@ pub const Adapter = struct {
             );
             return true;
         }
+        if (equal(command, "dataBreakpointInfo")) {
+            try DataPoints.info(target, &self.inspect, args, out);
+            return true;
+        }
+        if (equal(command, "setDataBreakpoints")) {
+            try self.data_points.replace(self.allocator, target, args, out);
+            return true;
+        }
+        return false;
+    }
+
+    fn inspectOrMem(self: *Adapter, target: Target, command: []const u8, args: p.Value, out: *std.Io.Writer) !bool {
         if (equal(command, "stackTrace")) {
             try self.inspect.stackTrace(target, args, out);
             return true;
@@ -132,11 +174,34 @@ pub const Adapter = struct {
             try self.inspect.variables(target, args, out);
             return true;
         }
+        if (equal(command, "setVariable")) {
+            try eval_ops.setVariable(target, &self.inspect, args, out);
+            return true;
+        }
+        if (equal(command, "evaluate")) {
+            try eval_ops.evaluate(target, &self.inspect, args, out);
+            return true;
+        }
+        if (equal(command, "disassemble")) {
+            try memory_ops.disassemble(target, &self.inspect, args, out);
+            return true;
+        }
+        if (equal(command, "readMemory")) {
+            try memory_ops.readMemory(target, args, out);
+            return true;
+        }
+        if (equal(command, "writeMemory")) {
+            try memory_ops.writeMemory(target, args, out);
+            return true;
+        }
         return false;
     }
 
     fn disconnect(self: *Adapter) !void {
-        if (self.target) |t| _ = try t.session.interrupt(t.session.currentCore());
+        if (self.target) |t| {
+            _ = try t.session.interrupt(t.session.currentCore());
+            self.output.detach(t.session);
+        }
         self.pending = null;
         self.closed = true;
     }
@@ -151,7 +216,7 @@ pub const Adapter = struct {
             self.stopped_after = try reverse.run(target, &self.inspect, &self.points, self.configured, command, args);
             return;
         }
-        const run: session.api.Run = if (equal(command, "continue"))
+        const run_cmd: session.api.Run = if (equal(command, "continue"))
             .cont
         else if (equal(command, "stepIn"))
             .step
@@ -163,44 +228,41 @@ pub const Adapter = struct {
             return error.UnsupportedRequest;
         if (!self.configured) return error.NotConfigured;
         const core = try inspection.Inspection.thread(target, args);
-        const granularity = p.get(args, "granularity");
-        // Omission means statement stepping in DAP, which Session does not provide here.
-        if (run != .cont and
-            (granularity == .null or
-                !equal(try p.text(granularity), "instruction"))) return error.UnsupportedGranularity;
-        try self.start(core, run);
-        if (run == .cont) try out.writeAll("{\"allThreadsContinued\":true}");
+        var stmt_job: ?stepping.StatementJob = null;
+        if (run_cmd != .cont) {
+            const gran = try stepping.Granularity.parse(args);
+            if (gran == .statement and (run_cmd == .step or run_cmd == .next)) {
+                const pc = try target.session.register(core, .pc);
+                if (stepping.Origin.at(target.images[@backingInt(core)], pc)) |origin| {
+                    stmt_job = .{ .cmd = run_cmd, .origin = origin };
+                }
+            }
+        }
+        try self.start(core, run_cmd, stmt_job);
+        if (run_cmd == .cont) try out.writeAll("{\"allThreadsContinued\":true}");
     }
 
     fn initialize(self: *Adapter, args: p.Value, out: *std.Io.Writer) !void {
         if (self.initialized) return error.InvalidState;
-        const format = p.get(args, "pathFormat");
-        if (format != .null and !equal(try p.text(format), "path")) return error.UnsupportedPathFormat;
+        const path_format = p.get(args, "pathFormat");
+        if (path_format != .null and !equal(try p.text(path_format), "path")) return error.UnsupportedPathFormat;
         self.inspect.lines_start_at_one = try boolean(args, "linesStartAt1", true);
         self.inspect.columns_start_at_one = try boolean(args, "columnsStartAt1", true);
-        if (reverse.supported(self.target)) {
-            try p.quote(
-                out,
-                .{
-                    .supportsConfigurationDoneRequest = true,
-                    .supportsInstructionBreakpoints = true,
-                    .supportsSteppingGranularity = true,
-                    .supportsStepBack = true,
-                    .supportsRestartRequest = true,
-                    .exceptionBreakpointFilters = @as([]const struct {}, &.{}),
-                },
-            );
-        } else {
-            try p.quote(
-                out,
-                .{
-                    .supportsConfigurationDoneRequest = true,
-                    .supportsInstructionBreakpoints = true,
-                    .supportsSteppingGranularity = true,
-                    .exceptionBreakpointFilters = @as([]const struct {}, &.{}),
-                },
-            );
-        }
+        const rev = reverse.supported(self.target);
+        try p.quote(out, .{
+            .supportsConfigurationDoneRequest = true,
+            .supportsInstructionBreakpoints = true,
+            .supportsSteppingGranularity = true,
+            .supportsDisassembleRequest = true,
+            .supportsEvaluateForHovers = true,
+            .supportsReadMemoryRequest = true,
+            .supportsWriteMemoryRequest = true,
+            .supportsDataBreakpoints = true,
+            .supportsSetVariable = true,
+            .supportsStepBack = if (rev) true else null,
+            .supportsRestartRequest = if (rev) true else null,
+            .exceptionBreakpointFilters = @as([]const struct {}, &.{}),
+        });
         self.initialized = true;
     }
 
@@ -216,20 +278,22 @@ pub const Adapter = struct {
         const target = self.target orelse return error.NoTarget;
         self.stop_on_entry = stop;
         _ = try target.session.interrupt(target.session.currentCore());
+        self.output.attach(target.session);
         try self.inspect.invalidate();
         self.connected = true;
     }
 
-    fn start(self: *Adapter, core: session.api.Core, run: session.api.Run) !void {
+    fn start(self: *Adapter, core: session.api.Core, run: session.api.Run, stmt: ?stepping.StatementJob) !void {
         const live = self.target.?.session;
         if (live.window_driver != null) return error.UnsupportedHistory;
         try live.switchTo(core);
         try self.inspect.invalidate();
-        self.pending = .{ .core = core, .first = run };
+        self.pending = .{ .core = core, .first = run, .statement = stmt };
     }
 
     /// One bounded Session slice. The host checks input between calls, including partial frames.
     pub fn pump(self: *Adapter, out: *std.Io.Writer) !void {
+        if (self.target) |_| try self.flushOutput(out);
         const job = self.pending orelse return;
         const live = self.target.?.session;
         try live.switchTo(job.core);
@@ -239,14 +303,42 @@ pub const Adapter = struct {
         };
         errdefer self.pending = null;
         try live.setRunBudget(job.core, 20_000);
-        const ended = if (job.first) |cmd| try live.run(job.core, cmd) else try live.continueRun(job.core);
-        self.pending.?.first = null;
-        if (ended == .count or (ended == .core and ended.core == .count)) return;
+        const ended = try self.stepPending(live, job.core);
+        try self.flushOutput(out);
+        const stop_ended = ended orelse return;
         self.pending = null;
+        try self.emitEnded(live, job.core, stop_ended, out);
+    }
+
+    fn stepPending(self: *Adapter, live: *session.api.Session, core: session.api.Core) !?session.api.Ended {
+        var turns: u32 = 0;
+        while (turns < stepping.StatementJob.per_pump) : (turns += 1) {
+            const job = &(self.pending.?);
+            const ended = if (job.first) |cmd| try live.run(core, cmd) else try live.continueRun(core);
+            job.first = null;
+            if (ended == .count or (ended == .core and ended.core == .count)) return null;
+            if (ended != .stop or ended.stop != .stepped) return ended;
+            const stmt = &(job.statement orelse return ended);
+            stmt.steps += 1;
+            const pc = try live.register(core, .pc);
+            const image = self.target.?.images[@backingInt(core)];
+            if (stmt.steps >= stmt.max_steps or !stmt.origin.sameStatement(image, pc)) return ended;
+            job.first = stmt.cmd;
+        }
+        return null;
+    }
+
+    fn emitEnded(
+        self: *Adapter,
+        live: *session.api.Session,
+        fallback_core: session.api.Core,
+        ended: session.api.Ended,
+        out: *std.Io.Writer,
+    ) !void {
         const core: session.api.Core = switch (live.live.ended_index) {
             0 => .cpu0,
             1 => .cpu1,
-            else => job.core,
+            else => fallback_core,
         };
         const reason: []const u8 = switch (ended) {
             .stop => |stop| switch (stop) {
@@ -262,6 +354,11 @@ pub const Adapter = struct {
         try self.stopped(out, core, reason);
     }
 
+    fn flushOutput(self: *Adapter, out: *std.Io.Writer) !void {
+        const target = self.target orelse return;
+        try self.output.flush(self.allocator, target.session, &self.seq, out);
+    }
+
     fn stopped(self: *Adapter, out: *std.Io.Writer, core: session.api.Core, reason: []const u8) !void {
         try self.event(
             out,
@@ -273,35 +370,21 @@ pub const Adapter = struct {
             },
         );
     }
+
     fn nextSeq(self: *Adapter) !u32 {
         self.seq = try std.math.add(u32, self.seq, 1);
         return self.seq;
     }
+
     fn event(self: *Adapter, out: *std.Io.Writer, name: []const u8, body: anytype) !void {
         try p.event(self.allocator, out, try self.nextSeq(), name, body);
     }
 };
 
-fn writeThreads(target: Target, out: *std.Io.Writer) !void {
-    try out.writeAll("{\"threads\":[{\"id\":1,\"name\":");
-    if (!target.session.machine_desc.hasSecond()) {
-        const info = target.session.coreInfo(.cpu0) orelse return error.UnknownThread;
-        var buf: [64]u8 = undefined;
-        const name = try std.fmt.bufPrint(&buf, "CPU0 ({s})", .{info.name});
-        try p.quote(out, name);
-        return out.writeAll("}]}");
-    }
-    try p.quote(out, "CPU0");
-    if (target.session.hasCore(.cpu1)) {
-        try out.writeAll("},{\"id\":2,\"name\":\"CPU1\"}]}");
-        return;
-    }
-    return out.writeAll("}]}");
-}
-
 fn equal(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
+
 fn boolean(args: p.Value, key: []const u8, fallback: bool) !bool {
     const value = p.get(args, key);
     return if (value == .null) fallback else if (value == .bool) value.bool else error.InvalidArguments;

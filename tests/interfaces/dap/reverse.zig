@@ -285,3 +285,34 @@ test "sole-M85 DAP reports Cortex-M85 thread identity, steps, rewinds and restar
     );
     try std.testing.expectEqual(reset_at, try h.session().register(.cpu0, .pc));
 }
+
+test "DAP setDataBreakpoints triggers data breakpoint stop on real harness write" {
+    const bytes = probeElf();
+    var h = try ra8.session.harness.open(std.testing.allocator, std.testing.io, .{
+        .elf_bytes = &bytes,
+        .machine = &sole_m33,
+        .history_frames = 0,
+    });
+    defer h.deinit();
+    h.session().history = null;
+    var adapter: ra8.dap.adapter.Adapter = .{
+        .allocator = std.testing.allocator,
+        .target = .{ .session = h.session(), .images = .{ h.image(), null } },
+    };
+    defer adapter.deinit();
+    try fixture.connect(&adapter);
+    try fixture.expectSend(&adapter,
+        \\{"seq":10,"type":"request","command":"dataBreakpointInfo","arguments":{"name":"0x22000000"}}
+    , "\"dataId\":\"0x22000000:4\"");
+    try fixture.expectSend(&adapter,
+        \\{"seq":11,"type":"request","command":"setDataBreakpoints","arguments":{"breakpoints":[{"dataId":"0x22000000:4","accessType":"write"}]}}
+    , "\"verified\":true");
+    try fixture.expectSend(&adapter,
+        \\{"seq":12,"type":"request","command":"continue","arguments":{"threadId":1}}
+    , "\"allThreadsContinued\":true");
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try adapter.pump(&out.writer);
+    try std.testing.expect(adapter.pending == null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"reason\":\"data breakpoint\"") != null);
+}
