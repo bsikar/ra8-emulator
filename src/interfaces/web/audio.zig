@@ -17,26 +17,22 @@ pub const AudioTapRing = struct {
     total_frames: u64 = 0,
     pending_left: i16 = 0,
     word_phase: u1 = 0,
-    prev_tap: ?ssie.tap.Tap = null,
     ssie_ch: ?*const ssie.Channel = null,
     fallback_bits: u8 = 16,
 
     pub fn resetStream(self: *AudioTapRing) void {
         self.pending_left = 0;
         self.word_phase = 0;
-        self.prev_tap = null;
         self.ssie_ch = null;
     }
 
-    pub fn attachChannel(self: *AudioTapRing, ch: *ssie.Channel) void {
-        self.prev_tap = ch.listener;
+    pub fn attachChannel(self: *AudioTapRing, ch: *ssie.Channel) ssie.tap.Error!void {
         self.ssie_ch = ch;
-        ch.listener = .{ .context = self, .sample = tapThunk };
+        try ch.addListener(.{ .context = self, .sample = tapThunk });
     }
 
     pub fn tapThunk(ctx: *anyopaque, word: u32) void {
         const self: *AudioTapRing = @ptrCast(@alignCast(ctx));
-        if (self.prev_tap) |prev| prev.sample(prev.context, word);
         const s16 = self.decodeSampleI16(word);
         if (self.word_phase == 0) {
             self.pending_left = s16;

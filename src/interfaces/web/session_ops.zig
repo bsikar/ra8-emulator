@@ -138,7 +138,7 @@ pub fn rebootLocked(self: *WebSession) !void {
     const op = &self.opened.?;
     op.session().history = null;
     const brd = op.board();
-    self.audio_tap.attachChannel(&brd.audio.channels[1]);
+    try self.audio_tap.attachChannel(&brd.audio.channels[1]);
     if (self.cpu1_elf_bytes) |raw1| {
         try self.cpu1.openBytes(self.allocator, op, raw1);
         self.cpu1_loaded = true;
