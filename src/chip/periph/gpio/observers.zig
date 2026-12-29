@@ -8,6 +8,14 @@ const std = @import("std");
 pub const max_observers: usize = 8;
 pub const Error = error{ObserversFull};
 
+pub const EventOrigin = enum { firmware, external };
+
+/// A listener for a live port level changing.
+pub const EventTap = struct {
+    context: *anyopaque,
+    changedFn: *const fn (*anyopaque, u8, u16, u16, EventOrigin) void,
+};
+
 /// Fixed-capacity fan-out registry parameterized by the observed GPIO type.
 pub fn Registry(comptime Target: type) type {
     return struct {

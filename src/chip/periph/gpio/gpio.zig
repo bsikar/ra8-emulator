@@ -151,15 +151,15 @@ pub const Gpio = struct {
         self.ports[port].in_lvl |= bit;
     }
 
-    pub fn observe(self: *Gpio, context: *anyopaque, changedFn: Observer.Fn) ObserverError!void {
+    pub fn observe(self: *Gpio, context: *anyopaque, changedFn: ObserverRegistry.Callback) ObserverError!void {
         return self.addObserver(context, changedFn);
     }
 
-    pub fn addObserver(self: *Gpio, context: *anyopaque, changedFn: Observer.Fn) ObserverError!void {
+    pub fn addObserver(self: *Gpio, context: *anyopaque, changedFn: ObserverRegistry.Callback) ObserverError!void {
         return self.observers.add(.{ .context = context, .changedFn = changedFn });
     }
 
-    pub fn removeObserver(self: *Gpio, context: *anyopaque, changedFn: Observer.Fn) bool {
+    pub fn removeObserver(self: *Gpio, context: *anyopaque, changedFn: ObserverRegistry.Callback) bool {
         return self.observers.remove(context, changedFn);
     }
 
