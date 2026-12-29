@@ -139,6 +139,7 @@ const Doorbell = struct {
     coalesced: u32 = 0,
     /// Writes of a one at NMICLR that dropped a standing request.
     acks: u32 = 0,
+    nmi_due: bool = false,
 
     pub fn quiet(self: *const Doorbell) bool {
         return !self.pending and self.sends == 0 and self.coalesced == 0 and
@@ -148,7 +149,11 @@ const Doorbell = struct {
     pub fn set(self: *Doorbell, value: u32) void {
         if (value & nmi.bit == 0) return;
         self.sends +%= 1;
-        if (self.pending) self.coalesced +%= 1;
+        if (self.pending) {
+            self.coalesced +%= 1;
+        } else {
+            self.nmi_due = true;
+        }
         self.pending = true;
     }
 
@@ -272,6 +277,13 @@ pub const Sync = struct {
             .nmi_status => {},
         }
         return true;
+    }
+
+    pub fn takeNmi(self: *Sync, unit: usize) bool {
+        if (unit >= nmi.units) return false;
+        const hit = self.doorbells[unit].nmi_due;
+        self.doorbells[unit].nmi_due = false;
+        return hit;
     }
 };
 

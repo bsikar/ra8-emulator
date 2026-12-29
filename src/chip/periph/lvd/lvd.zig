@@ -76,6 +76,7 @@ pub const Channel = struct {
     refused_clears: u32 = 0,
     premature_cmpe: u32 = 0,
     touched: bool = false,
+    nmi_pending: bool = false,
 
     pub fn edge(self: *const Channel) Edge {
         return @fromBackingInt(@intCast(@as(u2, @truncate(self.cr1 & irq.idtsel))));
@@ -92,9 +93,18 @@ pub const Channel = struct {
     /// Enabling the detector establishes a baseline rather than counting as a
     /// crossing: the comparator output becomes valid, it does not transition.
     /// Only a later change of the result is a crossing.
+    fn latchDet(self: *Channel) void {
+        if (self.series != .monitor) return;
+        const was = self.det;
+        self.det = true;
+        if (!was and self.armed() and (self.cr0 & control.ri == 0) and (self.cr1 & irq.irqsel == 0)) {
+            self.nmi_pending = true;
+        }
+    }
+
     fn latchPremature(self: *Channel) void {
         self.premature_cmpe +%= 1;
-        if (self.series == .monitor) self.det = true;
+        self.latchDet();
     }
 
     fn evaluate(self: *Channel, rail_mv: u16) void {
@@ -121,7 +131,7 @@ pub const Channel = struct {
             .both => true,
             .prohibited => false,
         };
-        if (wanted and self.series == .monitor) self.det = true;
+        if (wanted) self.latchDet();
     }
 
     fn readStatus(self: *const Channel) u8 {
@@ -316,6 +326,20 @@ pub const Lvd = struct {
             .readFn = readThunk,
             .writeFn = writeThunk,
         };
+    }
+
+    /// Drain latched PVD1/PVD2 NMI bits (NMISR.LVD1ST / LVD2ST).
+    pub fn takeNmiMask(self: *Lvd) u32 {
+        var mask: u32 = 0;
+        if (self.channels[0].nmi_pending) {
+            self.channels[0].nmi_pending = false;
+            mask |= 1 << 2;
+        }
+        if (self.channels[1].nmi_pending) {
+            self.channels[1].nmi_pending = false;
+            mask |= 1 << 3;
+        }
+        return mask;
     }
 
     pub fn statusBlock(self: *Lvd) periph.Block {

@@ -14,6 +14,8 @@ pub const Bits = struct {
     pendstset: u32,
     pendsvclr: u32,
     pendsvset: u32,
+    nmipendclr: u32 = 1 << 30,
+    nmipendset: u32 = 1 << 31,
 };
 
 /// The clear-side registers only work on hardware because the NVIC sees the
@@ -64,6 +66,7 @@ pub fn pends(core: anytype, bits: Bits) !void {
     var next = icsr;
     if (icsr & bits.pendstclr != 0) next &= ~(bits.pendstclr | bits.pendstset);
     if (icsr & bits.pendsvclr != 0) next &= ~(bits.pendsvclr | bits.pendsvset);
+    if (icsr & bits.nmipendclr != 0) next &= ~(bits.nmipendclr | bits.nmipendset);
     if (next != icsr) try core.writeWord(memmap.scb.icsr, next);
 }
 

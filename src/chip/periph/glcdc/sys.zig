@@ -22,6 +22,17 @@
 
 const std = @import("std");
 
+const Bounded = @import("../../core/bounded.zig").Bounded;
+
+/// GLCDC ICU event IDs (HUM Table 14.5).
+pub const event = struct {
+    pub const vpos: u16 = 0x382;
+    pub const l1undf: u16 = 0x383;
+    pub const l2undf: u16 = 0x384;
+};
+
+pub const Due = Bounded(u16, 3);
+
 /// Register byte offsets inside the GLCDC window (ra8_hal/regs/glcdc.zig, the
 /// SYSCNT block at 0x1440).
 pub const off = struct {
@@ -117,6 +128,8 @@ pub const Syscnt = struct {
     stale_clears: u32 = 0,
     /// Writes to STMON, which is read-only on silicon.
     status_writes: u32 = 0,
+    /// Enabled state bits latched since the last boundary drain.
+    pending_events: u32 = 0,
 
     /// A run that never touched the block has nothing to narrate.
     pub fn quiet(self: *const Syscnt) bool {
@@ -135,7 +148,11 @@ pub const Syscnt = struct {
         if (!owns(offset)) return false;
         switch (offset) {
             off.dtcten => self.detect = value & state.all,
-            off.inten => self.interrupts = value & state.all,
+            off.inten => {
+                const prev = self.interrupts;
+                self.interrupts = value & state.all;
+                self.pending_events |= (self.interrupts & ~prev) & self.status;
+            },
             off.stclr => self.clear(value),
             // STMON is read-only. dev lets the write land and then reads it
             // back as status, so a driver that writes there is told its own
@@ -216,7 +233,10 @@ pub const Syscnt = struct {
         if (self.detect & bit == 0) return false;
         if (self.status & bit == 0) self.detections +|= 1;
         self.status |= bit;
-        if (self.interrupts & bit != 0) self.interrupts_due +|= 1;
+        if (self.interrupts & bit != 0) {
+            self.interrupts_due +|= 1;
+            self.pending_events |= bit;
+        }
         return true;
     }
 
@@ -225,6 +245,17 @@ pub const Syscnt = struct {
     /// yet, so this is reported rather than pended.
     pub fn pending(self: *const Syscnt) u32 {
         return self.status & self.interrupts;
+    }
+
+    /// Drain GLCDC ICU events (VPOS, L1UNDF, L2UNDF) raised since last boundary.
+    pub fn dueEvents(self: *Syscnt) Due {
+        const mask = self.pending_events;
+        self.pending_events = 0;
+        var due = Due{};
+        if (mask & state.vpos != 0) due.appendAssumeCapacity(event.vpos);
+        if (mask & state.gr1_underflow != 0) due.appendAssumeCapacity(event.l1undf);
+        if (mask & state.gr2_underflow != 0) due.appendAssumeCapacity(event.l2undf);
+        return due;
     }
 };
 

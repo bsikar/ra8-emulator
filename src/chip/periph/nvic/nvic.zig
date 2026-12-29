@@ -1,9 +1,4 @@
-//! The Nested Vectored Interrupt Controller: what is pending, and what taking
-//! it does to the core (DDI0553 B3.19).
-//!
-//! Modelled host-side at the chunk boundary: stacks the caller-saved frame,
-//! loads LR with EXC_RETURN, enters the handler from VTOR, and unwinds on
-//! return.
+//! Armv8-M NVIC exception dispatch and return (DDI0553 B3.19).
 const std = @import("std");
 
 const chip_root = @import("../../root.zig");
@@ -17,13 +12,12 @@ pub const debug_monitor = @import("../debug_monitor.zig");
 const exc_return = @import("../exc_return.zig");
 const held_reasons = @import("../held.zig");
 const memmap = @import("../../core/memmap.zig");
+pub const nmi = @import("nmi.zig");
 const passed_pends = @import("../passed.zig");
 const scs_mod = @import("../../core/machine/scs.zig");
 const standing_pends = @import("../standing.zig");
 
-/// Exception numbers (DDI0553 B3.6). Only the two system exceptions the
-/// firmware actually pends are named; everything at or above `first_irq` is
-/// an external interrupt line.
+/// System exception numbers and first external IRQ (DDI0553 B3.6).
 pub const pendsv: u16 = 14;
 pub const systick: u16 = 15;
 pub const first_irq: u16 = 16;
@@ -153,7 +147,8 @@ pub const Nvic = struct {
         try clear.registersFor(core, self.irq_lines, clear_bits);
         self.standing.boundary((try core.readWord(memmap.scb.icsr)) & icsr_pendsvset != 0);
         const candidate = (try self.pick(core, &self.passed)) orelse return null;
-        if (try masked(core)) {
+        const is_nmi = candidate.number == nmi.number;
+        if (!is_nmi and try masked(core)) {
             self.held += 1;
             self.why.masked +%= 1;
             return null;
@@ -163,7 +158,12 @@ pub const Nvic = struct {
             self.why.deep +%= 1;
             return null;
         }
-        if (self.depth > 0 and candidate.priority >= self.active[self.depth - 1].priority) {
+        const top = if (self.depth > 0) self.active[self.depth - 1] else null;
+        const blocked = if (top) |active|
+            (if (is_nmi) active.number == nmi.number else candidate.priority >= active.priority)
+        else
+            false;
+        if (blocked) {
             self.held += 1;
             self.why.outrankedBy(candidate.number, self.active[self.depth - 1].number);
             return null;
@@ -275,9 +275,7 @@ pub const Nvic = struct {
         self.returned += 1;
     }
 
-    /// The handler address for an exception, or null when the table does not
-    /// carry one (unreadable, or a zero slot, which is what an image that
-    /// never wired the exception up leaves behind).
+    /// Handler address for `number`, or null when unreadable/zero.
     fn vectorFor(self: *Nvic, core: anytype, number: u16) !?u32 {
         const vtor = core.readWord(memmap.scb.vtor) catch 0;
         const table = if (vtor != 0) vtor else self.vector_base;
@@ -304,6 +302,7 @@ pub const Nvic = struct {
     /// a masked boundary picks twice and the losses are counted once.
     pub fn pick(self: *Nvic, core: anytype, tally: ?*passed_pends.Passed) !?Candidate {
         var best: ?Candidate = null;
+        if (try nmi.pending(core)) |offered| best = consider(tally, best, offered);
         const pends = try banked.readFor(core, self.systicks);
         const quiet = dcb.masksInterrupts(try core.readWord(dcb.base));
         const prio_mask = self.prioMask();
@@ -360,14 +359,13 @@ fn irqPriority(core: anytype, line: u16) !u8 {
     return @truncate(word >> @intCast(8 * (line % 4)));
 }
 
-/// PRIMASK masks everything this model can take; NMI and HardFault ignore it
-/// and neither is modelled yet. BASEPRI is not consulted for the same reason
-/// the priorities barely matter yet: nothing here has two live sources.
+/// PRIMASK masks configurable exceptions; NMI ignores it.
 fn masked(core: anytype) !bool {
     return (try core.register(.primask)) & primask_pm != 0;
 }
 
 pub fn clearPending(core: anytype, number: u16) !void {
+    if (number == nmi.number) return nmi.clear(core);
     if (number == debug_monitor.number) return debug_monitor.clear(core);
     if (number == systick or number == pendsv) {
         const bit: u32 = if (number == systick) icsr_pendstset else icsr_pendsvset;

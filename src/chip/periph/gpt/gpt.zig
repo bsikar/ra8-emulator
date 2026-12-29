@@ -85,23 +85,39 @@ pub const periods = prd;
 pub const control = ch.control;
 pub const status = ch.status;
 
-/// GPT0's counter-overflow event (RA8D2 ELC signal table; FSP bsp_elc.h).
+/// GPT per-channel ELC/ICU event IDs (RA8D2 HUM Table 14.5; GPT0 OVF keeps 0x0C1).
 pub const event = struct {
-    const gpt0_overflow: u16 = 0x0C1;
+    pub const gpt0_overflow: u16 = 0x0C1;
+    const hum_base: u16 = 0x181;
+    const hum_stride: u16 = 9;
+
+    pub fn compareA(index: usize) u16 {
+        return hum_base + @as(u16, @intCast(index)) * hum_stride;
+    }
+
+    pub fn compareB(index: usize) u16 {
+        return hum_base + @as(u16, @intCast(index)) * hum_stride + 1;
+    }
+
+    pub fn overflow(index: usize) u16 {
+        if (index == 0) return gpt0_overflow;
+        return hum_base + @as(u16, @intCast(index)) * hum_stride + 6;
+    }
+
+    pub fn underflow(index: usize) u16 {
+        return hum_base + @as(u16, @intCast(index)) * hum_stride + 7;
+    }
 };
 
-/// The advance one chunk boundary stands for, and the period GTPR = 0 counts
-/// to, both re-exported from the channel so callers reach them where they
-/// always did.
 pub const step_per_tick: u32 = ch.step_per_tick;
 pub const default_period: u32 = ch.default_period;
 
-/// At most one event per boundary, from channel 0.
-pub const Due = Bounded(u16, 1);
+/// Up to 4 events (OVF, UDF, CCMPA, CCMPB) per channel per boundary.
+pub const Due = Bounded(u16, channels * 4);
 
 pub const Gpt = struct {
     channels: [channels]Channel = @splat(.{}),
-    /// Whether channel 0 wrapped this boundary.
+    /// Kept for snapshot layout compatibility; per-channel flags live on each channel.
     pending: bool = false,
     /// What the bank's three action registers did. See sync.zig.
     sync: sync.Sync = .{},
@@ -135,16 +151,23 @@ pub const Gpt = struct {
     }
 
     pub fn tick(self: *Gpt) void {
-        for (&self.channels, 0..) |*chan, index| {
-            if (chan.tick() != 0 and index == 0) self.pending = true;
+        for (&self.channels) |*chan| {
+            _ = chan.tick();
         }
     }
 
     pub fn dueEvents(self: *Gpt) Due {
         var due = Due{};
-        if (!self.pending) return due;
         self.pending = false;
-        due.appendAssumeCapacity(event.gpt0_overflow);
+        for (&self.channels, 0..) |*chan, index| {
+            const flags = chan.pending_events;
+            if (flags == 0) continue;
+            chan.pending_events = 0;
+            if (flags & ch.pending_bit.ovf != 0) due.appendAssumeCapacity(event.overflow(index));
+            if (flags & ch.pending_bit.udf != 0) due.appendAssumeCapacity(event.underflow(index));
+            if (flags & ch.pending_bit.cmpa != 0) due.appendAssumeCapacity(event.compareA(index));
+            if (flags & ch.pending_bit.cmpb != 0) due.appendAssumeCapacity(event.compareB(index));
+        }
         return due;
     }
 
@@ -310,13 +333,18 @@ test "several wraps in one boundary are one interrupt" {
     try std.testing.expectEqual(@as(usize, 1), unit.dueEvents().len);
 }
 
-test "a channel other than zero counts without raising an event" {
+test "channels beyond zero raise their per-channel overflow and compare-match events" {
     var unit = gpt.Gpt.init();
+    unit.write(ch1 + gpt.compare.off.gtccra, 4, 0x2000);
+    unit.write(ch1 + gpt.compare.off.gtccrb, 4, 0x6000);
     started(&unit, ch1, 0x8000);
     unit.tick();
+    const first = unit.dueEvents();
+    try std.testing.expectEqualSlices(u16, &.{gpt.event.compareA(1)}, first.constSlice());
     unit.tick();
     try std.testing.expectEqual(@as(u32, 1), unit.channels[1].overflows);
-    try std.testing.expectEqual(@as(usize, 0), unit.dueEvents().len);
+    const second = unit.dueEvents();
+    try std.testing.expectEqualSlices(u16, &.{ gpt.event.overflow(1), gpt.event.compareB(1) }, second.constSlice());
 }
 
 test "a byte store one in from GTSTR names the upper channels" {

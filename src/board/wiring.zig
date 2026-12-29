@@ -1,13 +1,6 @@
 //! Wiring: the order the blocks go onto the peripheral bus.
 //!
-//! board.zig owns the blocks themselves, what each one is and how it is
-//! built. This file owns the one thing that is not about any single block:
-//! the sequence they are added in, which is load-bearing. The module-stop
-//! shadow goes on first and then becomes the gate the rest of the bus is
-//! filtered through; PORT follows it because PORT has no module-stop bit on
-//! this part and has to answer regardless of MSTPCRx; and the blocks that
-//! paint into or read out of RAM need guest memory handed to them as they go
-//! on. Keeping it here leaves board.zig as the list of what the board is.
+//! Bus attachment order: MSTP gate first, then PORT/PFS, then peripherals.
 
 const cpuid = @import("ra8_chip").periph.cpuid;
 const dwt = @import("ra8_chip").periph.dwt;
@@ -23,6 +16,7 @@ const tsn_cal = @import("ra8_chip").periph.adc.tsn_cal;
 const Board = @import("board.zig").Board;
 const board_hx6538 = @import("vendor/himax/grove_vision_ai_v2.zig");
 const boundary = @import("boundary.zig");
+const boundary_events = @import("boundary_events.zig");
 const construct = @import("construct.zig");
 const elc_dispatch = @import("elc_dispatch.zig");
 const fpb_ra8e1 = @import("vendor/renesas/fpb_ra8e1.zig");
@@ -115,17 +109,16 @@ pub fn attachBlocks(self: *Board, memory: Guest) !void {
 pub fn attachSharedPeripherals(self: *Board, memory: Guest) !void {
     try attachCapture(self, memory);
     try attachTransfers(self);
-    self.dma = dmac.Dmac.init(&self.dma_module);
-    self.dma.memory = memory.asInitiator(.dmac);
+    try attachDmac(self, memory);
     memory.store.sram_ecc = self.ecc.memoryHook();
     inline for (.{
-        self.checksum.block(),    self.dataops.block(),      self.accuracy.block(),
-        self.comparators.block(), self.analog.block(),       self.shutoff.block(),
-        self.spi.block(),         self.ecc.block(),          self.audio.block(),
-        self.clock.block(),       self.can.block(0),         self.can.block(1),
-        self.lowpower.block(),    self.interval.block(),     boundary.linksBlock(self),
-        self.dma_module.block(),  self.dma.block(),          self.watchdog.block(),
-        self.heartbeat.block(),   self.causes.statusBlock(), self.causes.causeBlock(),
+        self.checksum.block(),    self.dataops.block(),   self.accuracy.block(),
+        self.comparators.block(), self.analog.block(),    self.shutoff.block(),
+        self.spi.block(),         self.ecc.block(),       self.audio.block(),
+        self.clock.block(),       self.can.block(0),      self.can.block(1),
+        self.lowpower.block(),    self.interval.block(),  boundary.linksBlock(self),
+        self.watchdog.block(),    self.heartbeat.block(), self.causes.statusBlock(),
+        self.causes.causeBlock(),
     }) |b| {
         try self.bus.add(b);
     }
@@ -197,8 +190,21 @@ fn attachDualOnlyBlocks(self: *Board, memory: Guest) !void {
     try self.ext.attach(&self.bus, &self.protection, &self.octa, memory, self.desc().hasSecond());
 }
 
-/// DTC0 and DTC1 share one window, served by whichever core is on the bus;
-/// DTC1 starts on the DTCE bits of CPU1's ICU table.
+fn attachDmac(self: *Board, memory: Guest) !void {
+    self.dma = dmac.Dmac.init(&self.dma_module);
+    self.dma.memory = memory.asInitiator(.dmac);
+    self.dma1 = dmac.Dmac.initFor(&self.dma1_module, dmac.dmac1_event_base);
+    self.dma1.memory = memory.asInitiator(.dmac);
+    if (self.desc().hasSecond()) {
+        self.dma.twin = &self.dma1;
+        self.dma.issuer = &self.bus.issuer;
+        try self.bus.add(self.dma1_module.block1());
+        try self.bus.add(self.dma1.block1());
+    }
+    try self.bus.add(boundary_events.dmaModuleBlock(self));
+    try self.bus.add(self.dma.block());
+}
+
 fn attachTransfers(self: *Board) !void {
     if (self.desc().hasSecond()) {
         self.transfers1.table = .cpu1;
@@ -253,6 +259,7 @@ pub fn cpu1(self: *Board) second_wiring.Wiring {
 
 fn primeThunk(context: *anyopaque, memory: Guest, windows: CoreWindows) anyerror!void {
     const self: *Board = @ptrCast(@alignCast(context));
+    self.dma1.memory = memory.asInitiator(.dmac);
     return primeWindows(self, memory, windows);
 }
 
@@ -288,9 +295,6 @@ pub fn primeWindows(self: *Board, memory: Guest, windows: CoreWindows) !void {
     }
 }
 
-/// The blocks that ask PRCR before they accept a store. Each needs a pointer
-/// to the protection model this board owns, not a copy of one, so none of
-/// them can be built in the struct literal.
 /// Shared PRCR-protected system blocks (`dual_only` attaches PDCTR, IPC, and SAMON).
 pub fn attachSharedProtected(self: *Board, dual_only: bool) !void {
     self.backup = bkup.Bkup.init(&self.protection);
@@ -358,11 +362,7 @@ fn attachProtectedClocks(self: *Board, dual_only: bool) !void {
     try self.bus.add(self.subclk.block());
     self.loco = subclock.loco.Unit.init(&self.protection);
     try self.bus.add(self.loco.block());
-    // The tree asks the oscillators whether the source it was told to select
-    // had stabilised, so it goes on after them.
-    // The core voltage range is step 2 of the same protected bring-up, and it
-    // has to exist before the tree: the tree tells the brown-out watch about
-    // every clock select, and the watch reads this range live.
+    // Voltage range before clock tree so brown-out checks see live VSCR.
     self.voltage = vscr.Unit.init(&self.protection);
     try self.bus.add(self.voltage.block());
     self.brownout = voltage_hazard.Watch.init(&self.voltage);
@@ -373,9 +373,7 @@ fn attachProtectedClocks(self: *Board, dual_only: bool) !void {
         try self.bus.add(self.branches.block(which));
     }
     if (dual_only) {
-        // MSTPB16/B17 may only be released once OCTACKCR has handshaken (HUM
-        // Ch 11.2.7 Note 3), so the watch reads the selects live and both the
-        // module-stop window and the command engine it uncovers consult it.
+        // MSTPB16/B17 gate on live OCTACKCR handshake (HUM Ch 11.2.7).
         self.octa = octaclk.Octa.init(&self.branches);
         self.modules.octa = &self.octa;
         self.flash.octa = &self.octa;

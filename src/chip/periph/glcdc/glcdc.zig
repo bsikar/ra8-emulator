@@ -157,12 +157,7 @@ pub const Glcdc = struct {
         return self.word(offset);
     }
 
-    /// A write while the domain is gated reaches no flip-flop on silicon and
-    /// is dropped here, counted rather than absorbed. dev snoops the value
-    /// into its shadow whatever the domain is doing, so a firmware that
-    /// forgot PDCTRGD gets a full framebuffer descriptor there and a dark
-    /// panel on the bench. A narrow store is merged into the word it lands in,
-    /// so the lanes it does not name keep what they held.
+    /// Unpowered writes are dropped and counted; narrow writes merge lanes.
     pub fn write(self: *Glcdc, address: u32, width: u3, value: u32) void {
         if (!self.domain.powered()) {
             self.dropped_unpowered +%= 1;
@@ -368,9 +363,10 @@ pub const Glcdc = struct {
         self.registers[index] = value;
     }
 
-    /// Put the controller on the bus with the machine its panel is scanned
-    /// out of. The block owns this the way the Ethernet and I2C sides own
-    /// theirs, so the board wires a display in one line.
+    pub fn dueEvents(self: *Glcdc) sys.Due {
+        return self.system.dueEvents();
+    }
+
     pub fn attach(self: *Glcdc, bus: *periph.Bus, domain: *const pdctr.Pdctr, core: Guest) !void {
         self.* = Glcdc.init(domain);
         self.memory = core;

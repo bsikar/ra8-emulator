@@ -22,8 +22,12 @@ pub const reg = struct {
     pub const ntdtbp0: u32 = 0x158;
     /// Bus status, write-0-to-clear.
     pub const bst: u32 = 0x1D0;
+    /// Bus interrupt enable.
+    pub const bie: u32 = 0x1D8;
     /// Normal-transfer status: which way the buffer is ready.
     pub const ntst: u32 = 0x1E0;
+    /// Normal-transfer interrupt enable.
+    pub const ntie: u32 = 0x1E8;
     /// Bus condition status, where the bus-free flag lives.
     pub const bcst: u32 = 0x210;
     /// Words of the window this model shadows.
@@ -57,3 +61,13 @@ pub const ntst = struct {
 pub const bcst = struct {
     pub const bfref: u32 = 0x0000_0001;
 };
+
+/// I3C ICU event IDs (HUM Table 14.5).
+pub const event = struct {
+    pub const rx: u16 = 0x33D;
+    pub const tx: u16 = 0x33E;
+    pub const tend: u16 = 0x344;
+    pub const eei: u16 = 0x345;
+};
+
+pub const bst_eei_mask: u32 = bst.stcnddf | bst.spcnddf | bst.nackdf | bst.alf | bst.todf;

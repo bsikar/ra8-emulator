@@ -93,6 +93,7 @@ pub fn build(allocator: std.mem.Allocator) Board {
         .transfers1 = dtc.Dtc.init(),
         .transfer_attribution = undefined,
         .dma = undefined,
+        .dma1 = undefined,
         .pins = switches.pulled(),
         .touch_input = .{ .switches = &switches.user },
         .pinfunc = pfs.Pfs.init(),
@@ -106,8 +107,6 @@ pub fn build(allocator: std.mem.Allocator) Board {
         .shutoff = poeg.Poeg.init(),
         .protection = prcr.Prcr.init(),
         .fcache = fcache.Fcache.init(null),
-        // Patched in attach(): the backup file has to point at this
-        // board's own protection model, not a copy of it.
         .backup = undefined,
         .battery_switch = undefined,
         .oscillators = undefined,
@@ -193,6 +192,9 @@ pub fn seed(self: *Board, memory: Guest) void {
     self.transfer_attribution = dtc.attribution.Unit.init(&self.protection);
     self.dma = dmac.Dmac.init(&self.dma_module);
     self.dma.memory = memory.asInitiator(.dmac);
+    self.dma1 = dmac.Dmac.initFor(&self.dma1_module, dmac.dmac1_event_base);
+    self.dma1.memory = memory.asInitiator(.dmac);
+    self.pins.pinfunc = &self.pinfunc;
     self.sd_line = sd_card.line.Line.init(&self.sd);
     self.trace.memory = memory;
     self.idau = sau.idau.Map.forPart(&self.sram_attribution, self.desc().part == .ra8p1);

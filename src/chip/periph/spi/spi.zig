@@ -15,6 +15,8 @@
 
 const std = @import("std");
 
+const Bounded = @import("../../core/bounded.zig").Bounded;
+
 pub const enable_lock = @import("enable_lock.zig");
 const frames = @import("frame.zig");
 const lanes = @import("../lanes.zig");
@@ -42,9 +44,42 @@ const off_spsr: u32 = 0x50;
 const off_spsrc: u32 = 0x68;
 
 /// The fields dev's own masks name.
+/// SPI_B per-channel ICU events (HUM Table 14.5: SPI0 = 0x318, stride 5).
+pub const event = struct {
+    pub const base: u16 = 0x318;
+    pub const stride: u16 = 5;
+
+    pub fn rxi(ch: usize) u16 {
+        return base + @as(u16, @intCast(ch)) * stride;
+    }
+    pub fn txi(ch: usize) u16 {
+        return base + @as(u16, @intCast(ch)) * stride + 1;
+    }
+    pub fn idle(ch: usize) u16 {
+        return base + @as(u16, @intCast(ch)) * stride + 2;
+    }
+    pub fn tei(ch: usize) u16 {
+        return base + @as(u16, @intCast(ch)) * stride + 4;
+    }
+};
+
+pub const Due = Bounded(u16, channel_count * 4);
+
+const ev_bit = struct {
+    const rxi: u8 = 1 << 0;
+    const txi: u8 = 1 << 1;
+    const idle: u8 = 1 << 2;
+    const tei: u8 = 1 << 3;
+};
+
 pub const field = struct {
     /// SPCR.SPE, the function enable that starts the channel.
     const spe: u32 = 0x0000_0001;
+    /// SPCR interrupt enables (HUM Ch 31.2 / ra8_hal/regs/spi.zig).
+    pub const sprie: u32 = 0x0002_0000;
+    pub const spiie: u32 = 0x0004_0000;
+    pub const sptie: u32 = 0x0010_0000;
+    pub const cendie: u32 = 0x0020_0000;
     /// SPCR2.SPLP, the inverting internal tie (rx = ~tx).
     const splp: u32 = 0x0001_0000;
     /// SPCR2.SPLP2, the non-inverting internal tie (rx = tx).
@@ -89,6 +124,7 @@ pub const Channel = struct {
     /// Flags SPSRC owns: CENDF once a frame ended, and the two receive bits
     /// while the holding register is loaded.
     ended: bool = false,
+    pending_events: u8 = 0,
     /// Frames clocked out with SPE set.
     frames: u32 = 0,
     /// The last frame clocked out.
@@ -175,6 +211,10 @@ pub const Channel = struct {
         self.last = word;
         self.width = shape.bits();
         self.frames +%= 1;
+        if (self.spcr & field.sprie != 0) self.pending_events |= ev_bit.rxi;
+        if (self.spcr & field.sptie != 0) self.pending_events |= ev_bit.txi;
+        if (self.spcr & field.spiie != 0) self.pending_events |= ev_bit.idle;
+        if (self.spcr & field.cendie != 0) self.pending_events |= ev_bit.tei;
     }
 
     /// What the receive shifter clocks in behind that frame. The inverting
@@ -252,6 +292,20 @@ pub const Spi = struct {
         self.channels[index].device = on_line;
     }
 
+    pub fn dueEvents(self: *Spi) Due {
+        var due = Due{};
+        for (&self.channels, 0..) |*unit, ch| {
+            const flags = unit.pending_events;
+            if (flags == 0) continue;
+            unit.pending_events = 0;
+            if (flags & ev_bit.rxi != 0) due.appendAssumeCapacity(event.rxi(ch));
+            if (flags & ev_bit.txi != 0) due.appendAssumeCapacity(event.txi(ch));
+            if (flags & ev_bit.idle != 0) due.appendAssumeCapacity(event.idle(ch));
+            if (flags & ev_bit.tei != 0) due.appendAssumeCapacity(event.tei(ch));
+        }
+        return due;
+    }
+
     pub fn quiet(self: *const Spi) bool {
         for (&self.channels) |*unit| {
             if (!unit.quiet()) return false;
@@ -286,7 +340,14 @@ pub const Spi = struct {
         const byte = inner % 4;
         switch (inner & ~@as(u32, 3)) {
             off_spdr => unit.store(byte, width, value & lanes.named(0, width)),
-            off_spcr => unit.spcr = merge(unit.spcr, byte, width, value),
+            off_spcr => {
+                const before = unit.spcr;
+                unit.spcr = merge(before, byte, width, value);
+                const tx_ready = field.spe | field.sptie;
+                if (unit.spcr & tx_ready == tx_ready and before & tx_ready != tx_ready) {
+                    unit.pending_events |= ev_bit.txi;
+                }
+            },
             off_spcr2 => {
                 if (unit.locked.takes(unit.enabled())) {
                     unit.spcr2 = merge(unit.spcr2, byte, width, value);

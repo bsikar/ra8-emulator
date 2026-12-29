@@ -14,6 +14,7 @@ const std = @import("std");
 const periph = @import("registry.zig");
 
 pub const win_base: u32 = 0x4000_A800;
+pub const dmac1_win_base: u32 = 0x4000_B800;
 pub const win_span: u32 = 0xA0;
 
 pub const off = struct {
@@ -44,7 +45,11 @@ pub const Bank = struct {
     }
 
     pub fn read(self: *Bank, address: u32, width: u3) u32 {
-        const offset = address -% win_base;
+        return self.readAt(win_base, address, width);
+    }
+
+    pub fn readAt(self: *Bank, base: u32, address: u32, width: u3) u32 {
+        const offset = address -% base;
         if (offset >= win_span) return 0;
         if (offset == off.dmast) return self.dmast;
         self.unmodelled +%= 1;
@@ -58,7 +63,11 @@ pub const Bank = struct {
     }
 
     pub fn write(self: *Bank, address: u32, width: u3, value: u32) void {
-        const offset = address -% win_base;
+        self.writeAt(win_base, address, width, value);
+    }
+
+    pub fn writeAt(self: *Bank, base: u32, address: u32, width: u3, value: u32) void {
+        const offset = address -% base;
         if (offset >= win_span) return;
         if (offset == off.dmast) {
             self.dmast = @as(u8, @truncate(value)) & field.dmst;
@@ -82,16 +91,37 @@ pub const Bank = struct {
             .writeFn = writeThunk,
         };
     }
+
+    pub fn block1(self: *Bank) periph.Block {
+        return .{
+            .name = "DMA1 module",
+            .base = dmac1_win_base,
+            .size = win_span,
+            .context = self,
+            .readFn = read1Thunk,
+            .writeFn = write1Thunk,
+        };
+    }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *Bank = @ptrCast(@alignCast(context));
-    return self.read(address, width);
+    return self.readAt(win_base, address, width);
 }
 
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Bank = @ptrCast(@alignCast(context));
-    self.write(address, width, value);
+    self.writeAt(win_base, address, width, value);
+}
+
+fn read1Thunk(context: *anyopaque, address: u32, width: u3) u32 {
+    const self: *Bank = @ptrCast(@alignCast(context));
+    return self.readAt(dmac1_win_base, address, width);
+}
+
+fn write1Thunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
+    const self: *Bank = @ptrCast(@alignCast(context));
+    self.writeAt(dmac1_win_base, address, width, value);
 }
 
 const dma_bank = @This();

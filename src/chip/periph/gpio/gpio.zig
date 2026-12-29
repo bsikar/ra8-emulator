@@ -9,26 +9,14 @@
 //!   PCNTR3 = {PORR[31:16], POSR[15:0]}  W  atomic clear / atomic set
 //!   PCNTR4 = {EORR[31:16], EOSR[15:0]} RW  event output, unmodelled
 //!
-//! Until now these addresses fell through to the sparse register file, and
-//! that file cannot be honest about a pin: PCNTR2 is a different register from
-//! PCNTR1, so a firmware that drove a pin high and read the level back got the
-//! alternating zero/ones stand-in instead of its own output, and a blink loop
-//! that waits for its own LED could not be believed either way. A port is a
-//! latch and a direction mask, which is small enough to model exactly, so this
-//! models it exactly.
-//!
-//! PIDR follows the hardware rule: an
-//! output pin reads back the latch it drives, an input pin reads whatever is
-//! externally driven onto it, and anything else reads zero. The three EK-RA8D2
-//! user LEDs live here too, as observability (level and edge count, reported
-//! at the end of a run). Pins the board pulls high (the user switches,
-//! src/board/switches.zig) are the board's to name through pullUp(); a pulled
-//! pin reads high with nothing driving it.
+//! Models port latches, direction masks, board pull-ups, and LED telemetry.
 
 const std = @import("std");
 
 const capabilities = @import("../pfs/capabilities.zig");
 const periph = @import("../registry.zig");
+const pfs = @import("../pfs/pfs.zig");
+const pin_irq = @import("../icu/pin_irq.zig");
 
 const chip_root = @import("../../root.zig");
 
@@ -120,9 +108,12 @@ pub const Gpio = struct {
     event_tap: ?EventTap = null,
     /// Device models wired to single pins with --attach.
     wired: pins.Pins = .{},
-    /// Pins the board pulls high, per port. Wiring, set once by the board;
-    /// reset and release fall back to it.
+    /// Pins the board pulls high, per port; wiring set once by the board.
     pull_ups: [port_count]u16 = @splat(0),
+    /// Optional PFS handle used to gate IRQ edge latching on PmnPFS.ISEL.
+    pinfunc: ?*const pfs.Pfs = null,
+    /// Rising/falling edges latched by setInput/release on ISEL-enabled pins.
+    irq_edges: pin_irq.Queue = .{},
 
     pub fn init() Gpio {
         var self = Gpio{};
@@ -139,6 +130,7 @@ pub const Gpio = struct {
         self.led_edges = @splat(0);
         self.refused = 0;
         self.direction_refused = 0;
+        self.irq_edges = .{};
         for (&self.ports, self.pull_ups) |*port, high| {
             port.in_ovr = high;
             port.in_lvl = high;
@@ -182,13 +174,11 @@ pub const Gpio = struct {
         } else {
             self.ports[port].in_lvl &= ~bit;
         }
+        self.recordEdge(port, pin, before);
         if (self.ports[port].level() != before) self.notify(port, before, .external);
     }
 
-    /// Stop driving a pin from outside (a part unplugged, RA8EMU-212): it
-    /// falls back to its pull state. A pin the board pulls high reads high;
-    /// this model has no pin pull register, so every other input reads low
-    /// with nothing driving it.
+    /// Stop driving a pin from outside; falls back to board pull-up or low.
     pub fn release(self: *Gpio, port: u8, pin: u4) void {
         if (port >= port_count) return;
         const before = self.ports[port].level();
@@ -199,7 +189,21 @@ pub const Gpio = struct {
             self.ports[port].in_ovr |= bit;
             self.ports[port].in_lvl |= bit;
         }
+        self.recordEdge(port, pin, before);
         if (self.ports[port].level() != before) self.notify(port, before, .external);
+    }
+
+    fn recordEdge(self: *Gpio, port: u8, pin: u4, before: u16) void {
+        const after = self.ports[port].level();
+        const bit = @as(u16, 1) << pin;
+        if ((before ^ after) & bit == 0) return;
+        const channel = capabilities.get(port, pin).irq orelse return;
+        if (self.pinfunc) |pf| if (pf.pin(port, pin) & pin_irq.isel == 0) return;
+        self.irq_edges.push(.{ .channel = channel, .port = port, .pin = pin, .falling = (after & bit) == 0 });
+    }
+
+    pub fn takeIrqEdges(self: *Gpio) []const pin_irq.Edge {
+        return self.irq_edges.take();
     }
 
     fn getInput(self: *const Gpio, port: u8, pin: u4) bool {
@@ -316,11 +320,7 @@ pub const Gpio = struct {
                 self.notify(@intCast(index), before, .firmware);
             },
             regs.off.pcntr3 => {
-                // POSR sets, PORR clears, in that order, so a word that names
-                // the same pin in both halves leaves it clear the way the
-                // hardware's clear-dominant pair does. The strobe does not
-                // read back, so a narrow store names only its own half and
-                // the other half is no set and no clear, not a stale value.
+                // POSR sets then PORR clears (clear-dominant).
                 const before = self.ports[index].level();
                 const named = regs.merge(0, lane, width, value);
                 const posr: u16 = @truncate(named & half_mask);

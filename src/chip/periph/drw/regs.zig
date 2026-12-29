@@ -13,6 +13,12 @@
 
 const std = @import("std");
 
+const Bounded = @import("../../core/bounded.zig").Bounded;
+
+/// DRW ICU event ID (HUM Table 14.5: DRW_INT).
+pub const irq_event: u16 = 0x385;
+pub const Due = Bounded(u16, 1);
+
 /// The window: DRW sits at 0x4044_4000 (HUM Ch 62.1 p 3686).
 pub const win_base: u32 = 0x4044_4000;
 pub const win_span: u32 = 0x104;
@@ -29,6 +35,7 @@ pub const off = struct {
     pub const pitch: u32 = 0x07C;
     /// Writing ORIGIN anchors the box and starts the render.
     pub const origin: u32 = 0x080;
+    pub const irqctl: u32 = 0x0C0;
     pub const cachectl: u32 = 0x0C4;
     /// Writing DLISTSTART kicks the display-list reader.
     pub const dliststart: u32 = 0x0C8;
@@ -46,6 +53,53 @@ pub const field = struct {
 /// cheapest "is my engine alive" check a driver can make.
 pub const hardware_revision: u32 = 0x0FBE_0107;
 
+/// IRQCTL (+0x0C0) enable/clear bits and STATUS (+0x000) interrupt flags (HUM Ch 62.2).
+pub const irq = struct {
+    pub const enum_en: u32 = 1 << 0;
+    pub const dlist_en: u32 = 1 << 1;
+    pub const enum_clr: u32 = 1 << 2;
+    pub const dlist_clr: u32 = 1 << 3;
+    pub const bus_en: u32 = 1 << 4;
+    pub const bus_clr: u32 = 1 << 5;
+    pub const status_enum: u32 = 1 << 4;
+    pub const status_dlist: u32 = 1 << 5;
+    pub const status_bus: u32 = 1 << 6;
+};
+
+pub const Irq = struct {
+    ctl: u32 = 0,
+    status: u32 = 0,
+    due: bool = false,
+
+    pub fn writeCtl(self: *Irq, value: u32) void {
+        self.ctl = value & (irq.enum_en | irq.dlist_en | irq.bus_en);
+        if (value & irq.enum_clr != 0) self.status &= ~irq.status_enum;
+        if (value & irq.dlist_clr != 0) self.status &= ~irq.status_dlist;
+        if (value & irq.bus_clr != 0) self.status &= ~irq.status_bus;
+    }
+
+    pub fn raiseEnum(self: *Irq) void {
+        if (self.ctl & irq.enum_en == 0) return;
+        self.status |= irq.status_enum;
+        self.due = true;
+    }
+
+    pub fn raiseDlist(self: *Irq) void {
+        if (self.ctl & irq.dlist_en == 0) return;
+        self.status |= irq.status_dlist;
+        self.due = true;
+    }
+
+    pub fn takeDue(self: *Irq) Due {
+        var out = Due{};
+        if (self.due) {
+            self.due = false;
+            out.appendAssumeCapacity(irq_event);
+        }
+        return out;
+    }
+};
+
 const regs = @This();
 
 /// Every offset the map names, in HUM order.
@@ -57,6 +111,7 @@ const every = [_]u32{
     regs.off.size,
     regs.off.pitch,
     regs.off.origin,
+    regs.off.irqctl,
     regs.off.cachectl,
     regs.off.dliststart,
 };

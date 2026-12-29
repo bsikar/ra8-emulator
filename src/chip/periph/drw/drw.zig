@@ -109,9 +109,8 @@ pub const Drw = struct {
     /// Display lists executed, and entries whose encoding stopped the reader.
     dlists: u32 = 0,
     dlist_stops: u32 = 0,
-    /// Pixel accesses the memory refused, e.g. a framebuffer base pointing
-    /// at nothing mapped.
     faults: u32 = 0,
+    irqs: regs.Irq = .{},
 
     pub fn init(domain: *const pdctr.Pdctr) Drw {
         return .{ .domain = domain };
@@ -133,11 +132,7 @@ pub const Drw = struct {
         };
     }
 
-    /// STATUS reads as idle apart from CACHEDIRTY: this model rasterizes
-    /// inside the ORIGIN write, so the engine is never busy by the time
-    /// firmware can look, but pixels the framebuffer cache is still holding
-    /// are a thing a driver polls for. Every other register is write-only and
-    /// reads back zero, HWREVISION aside.
+    /// STATUS reports CACHEDIRTY and active IRQ flags; HWREVISION is fixed.
     pub fn read(self: *Drw, address: u32, width: u3) u32 {
         if (!self.domain.powered()) {
             self.dark_reads +%= 1;
@@ -151,7 +146,7 @@ pub const Drw = struct {
     /// The whole register an access lands in, before its lanes are cut.
     fn readWord(self: *Drw, offset: u32) u32 {
         return switch (offset) {
-            off.control => if (self.pixel_cache.dirty()) cache.status.cache_dirty else 0,
+            off.control => (if (self.pixel_cache.dirty()) cache.status.cache_dirty else 0) | self.irqs.status,
             off.control2 => hardware_revision,
             else => 0,
         };
@@ -206,16 +201,11 @@ pub const Drw = struct {
         }
     }
 
-    /// Take a value into the shadow. The limiters and the texture source
-    /// keep their own state; the IRQ and performance registers are accepted
-    /// and dropped, because nothing in this model reads them back.
     fn latch(self: *Drw, offset: u32, value: u32) void {
         if (self.limits.latch(offset, value)) return;
         if (self.texture.latch(offset, value)) return;
+        if (offset == off.irqctl) return self.irqs.writeCtl(value);
         if (offset == off.cachectl) {
-            // The one register whose write does work rather than landing in
-            // the shadow: a flush moves pixels, an enable changes where the
-            // next painted one goes.
             self.pixel_cache.control(self.memory, value);
             self.texel_cache.control(value);
             return;
@@ -289,6 +279,7 @@ pub const Drw = struct {
         self.last_width = width;
         self.last_height = height;
         self.pixels +%= drawn;
+        self.irqs.raiseEnum();
     }
 
     /// Whether the limiters admit this pixel of the bounding box, counting
@@ -353,7 +344,7 @@ pub const Drw = struct {
                 .entry => |one| self.execute(one.index, one.value),
                 .stop => |why| {
                     switch (why) {
-                        .ended => {},
+                        .ended => self.irqs.raiseDlist(),
                         .fault => self.faults +%= 1,
                         .unmodelled => self.dlist_stops +%= 1,
                     }
@@ -373,6 +364,10 @@ pub const Drw = struct {
             return;
         }
         self.latch(offset, value);
+    }
+
+    pub fn dueEvents(self: *Drw) regs.Due {
+        return self.irqs.takeDue();
     }
 
     pub fn block(self: *Drw) periph.Block {

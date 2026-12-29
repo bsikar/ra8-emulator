@@ -42,6 +42,7 @@
 const std = @import("std");
 
 const chip_root = @import("../../root.zig");
+const xfer = @import("xfer.zig");
 
 /// Per-channel register offsets (the subset a driver touches).
 pub const off = struct {
@@ -65,6 +66,8 @@ pub const field = struct {
     pub const swreq: u8 = 0x01;
     /// DMREQ.CLRS b4: keep the request set, so one store drains the count.
     pub const clrs: u8 = 0x10;
+    /// DMINT.RPTIE b2: repeat-size end interrupt & stop in repeat mode.
+    pub const rptie: u8 = 0x04;
     /// DMINT.DTIE b4: interrupt the CPU when the count is spent.
     pub const dtie: u8 = 0x10;
     /// DMSTS.DTIF b4: transfer-end status, write 0 to clear.
@@ -124,7 +127,7 @@ pub fn apply(channel: anytype, base: u32, merged: u32, named: u32) ?Request {
         off.dmcrb => if (named & lane.half != 0) {
             channel.dmcrb = merged & lane.half;
         },
-        off.dmofr => channel.dmofr = merged,
+        off.dmofr => channel.dmofr = xfer.signExtendOffset(merged),
         off.dmtmd => {
             if (named & lane.half != 0) channel.dmtmd = @truncate(merged);
             if (named & lane.byte3 != 0) channel.dmint = @truncate(merged >> 24);

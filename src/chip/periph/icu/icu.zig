@@ -22,6 +22,9 @@ pub const pin_irq = @import("pin_irq.zig");
 /// INTSELR: which core each event interrupts (src/chip/periph/icu/intsel.zig).
 pub const intsel = @import("intsel.zig");
 
+/// DELSR0..7 DMAC event-link table (src/chip/periph/icu/delsr.zig).
+pub const delsr = @import("delsr.zig");
+
 /// NMIER, NMICLR, NMISR and WUPEN0/1 (src/chip/periph/icu/nmi.zig).
 pub const nmi = @import("nmi.zig");
 
@@ -51,30 +54,16 @@ pub const Icu = struct {
     links: [slots]u32 = @splat(0),
     /// Events raised by a block that some slot was listening for.
     raised: u64 = 0,
-    /// Events raised that no slot listens for. Silicon drops these too; they
-    /// are counted because an unrouted event is almost always a firmware bug.
     unlinked: u64 = 0,
     /// NVIC lines pended from a fresh event.
     pends: u64 = 0,
     /// NVIC lines pended again because IR was still latched at a boundary.
     repends: u64 = 0,
-    /// IRQCRa/IRQCRb, the external-IRQ pins' own control bytes. They live
-    /// here rather than on the board because the rule the manual puts on
-    /// them is a question about this table: a pin may only be rewritten
-    /// while nothing routes its event.
     pins: irqcr.Irqcr = .{},
-    /// INTSELR, which core each event interrupts. Held here because the
-    /// router that will read it is this table's raise.
     select: intsel.Intsel = .{},
     nmi: nmi.Nmi = .{},
-    /// ICU1's event-link table. ICU0 and ICU1 share one address and each
-    /// core reaches only its own (HUM Rev 1.30 14.2, p 526), so a bus access
-    /// from CPU1 lands here and one from CPU0 lands in `links`. Nothing
-    /// raises into this table yet.
+    delsr: delsr.Delsr = .{},
     cpu1: [slots]u32 = @splat(0),
-    /// Whose access the bus is serving, pointed at the board's bus. Null
-    /// leaves every access on ICU0, which is what a single-core run and the
-    /// unit tests want.
     issuer: ?*const periph.Issuer = null,
 
     pub fn init() Icu {
@@ -86,9 +75,6 @@ pub const Icu = struct {
         return self.raised == 0 and self.unlinked == 0;
     }
 
-    /// The slot listening for `event`, or null. One slot owns a given event,
-    /// so the first match wins, the same rule dev's scan uses. IELS = 0 means
-    /// the slot is unlinked, so event zero never matches anything.
     fn slotFor(self: *const Icu, event: u16) ?usize {
         return slotIn(&self.links, event);
     }
@@ -154,10 +140,7 @@ pub const Icu = struct {
         self.pends += 1;
     }
 
-    /// Re-pend every line whose IR is still latched. The NVIC input is level
-    /// driven from IR (HUM Ch 14.2.17), so a handler that returns without
-    /// clearing the flag is entered again immediately. Call it at the chunk
-    /// boundary, before the controller picks.
+    /// Re-pend every line whose IR is still latched.
     pub fn repend(self: *Icu, core: anytype) !void {
         return self.rependOn(.cpu0, core);
     }
@@ -172,11 +155,7 @@ pub const Icu = struct {
         }
     }
 
-    /// Take every latched IR down without touching the links. A system reset
-    /// clears IELSR outright on silicon; this tree keeps peripheral state
-    /// across a reboot, so clearing the flags is the part that matters: a line
-    /// still latched would be re-pended into a firmware that has not put its
-    /// vector table back yet.
+    /// Clear all latched IR flags across ICU0, ICU1, and DELSR.
     pub fn clearLatches(self: *Icu) void {
         for (&self.links) |*link| {
             link.* &= ~field.ir;
@@ -184,11 +163,9 @@ pub const Icu = struct {
         for (&self.cpu1) |*link| {
             link.* &= ~field.ir;
         }
+        self.delsr.clearLatches();
     }
 
-    /// A read is served from the IELSR word the access lands in and then cut
-    /// to the byte lanes the width names, so a byte poll of the flag at +2
-    /// answers IR rather than the bottom of the event number.
     pub fn read(self: *Icu, address: u32, width: u3) u32 {
         return readTable(&self.links, address, width);
     }
@@ -206,16 +183,7 @@ pub const Icu = struct {
         return self.tableFor(issuer.*);
     }
 
-    /// IR is WRITE-ZERO-to-clear: a written 0 takes the latched flag down and
-    /// a written 1 leaves it standing. Every other bit takes the written
-    /// value (active-low/high polarity per HUM): a driver
-    /// that ORs a 1 into IR to "clear" it clears nothing on silicon, and the
-    /// re-pend above then re-enters the handler forever, which is the storm
-    /// the bench hit while the emulator ran the same image clean.
-    /// A narrow store is merged into the word first, so the lanes it does not
-    /// name keep what they had: the byte store at +2 that takes IR down is
-    /// the way a bitfield write reaches this register, and it must not carry
-    /// away the event number sitting in the bytes below it.
+    /// IR is write-zero-to-clear; narrow stores merge into the word first.
     pub fn write(self: *Icu, address: u32, width: u3, value: u32) void {
         writeTable(&self.links, address, width, value);
     }
@@ -243,16 +211,39 @@ pub const Icu = struct {
         return self.slotFor(irqcr.eventFor(channel)) != null;
     }
 
-    /// The IRQCRa/IRQCRb window. A store is handed the live routed answer,
-    /// so unrouting the event before reconfiguring the pin is quiet.
-    /// INTSELR and the NMI/wake-up words: the ICU windows outside IELSR.
-    pub fn sideBlocks(self: *Icu) [2]periph.Block {
-        return .{ self.select.block(), self.nmi.block() };
+    fn currentIssuer(self: *const Icu) periph.Issuer {
+        return if (self.issuer) |who| who.* else .cpu0;
     }
 
-    /// The NMI/wake-up block alone, for single-core parts without `INTSELR`.
+    /// INTSELR, NMI/wake-up, and DELSR0..7 windows outside IELSR.
+    pub fn sideBlocks(self: *Icu) [3]periph.Block {
+        return .{ self.select.block(), self.nmiBlock(), self.delsrBlock() };
+    }
+
+    /// The issuer-banked NMI/wake-up block.
     pub fn nmiBlock(self: *Icu) periph.Block {
-        return self.nmi.block();
+        return .{
+            .name = "ICU NMI and wake-up",
+            .base = nmi.base,
+            .size = nmi.off.span,
+            .context = self,
+            .readFn = nmiReadThunk,
+            .writeFn = nmiWriteThunk,
+            .peekFn = nmiReadThunk,
+        };
+    }
+
+    /// The issuer-banked DELSR0..7 DMAC event-link table (`0x4000_C280`).
+    pub fn delsrBlock(self: *Icu) periph.Block {
+        return .{
+            .name = "ICU DMAC links",
+            .base = delsr.win_base,
+            .size = delsr.win_span,
+            .context = self,
+            .readFn = delsrReadThunk,
+            .writeFn = delsrWriteThunk,
+            .peekFn = delsrReadThunk,
+        };
     }
 
     pub fn pinsBlock(self: *Icu) periph.Block {
@@ -289,14 +280,10 @@ pub const Icu = struct {
     }
 };
 
-/// The address of one IELSR slot, so a test or a later slice does not have to
-/// do the arithmetic itself.
 pub fn slotAddress(slot: usize) u32 {
     return win_base + 4 * @as(u32, @intCast(slot));
 }
 
-/// The exception number an ICU line vectors through. Slot n is IRQn, and the
-/// architecture numbers IRQ0 as exception 16.
 pub fn exceptionFor(slot: usize) u16 {
     return @intCast(16 + slot);
 }
@@ -306,16 +293,7 @@ fn slotAt(address: u32) ?usize {
     return (address - win_base) / 4;
 }
 
-/// Pend an ICU line in the NVIC. The PPB is plain RAM in this emulator, so the
-/// ICU sets the ISPR bit and src/chip/periph/nvic/nvic.zig picks it up at the same chunk
-/// boundary.
-///
-/// The pend is unconditional, which is the one place this diverges from dev.
-/// dev keeps its own ISER shadow and drops the pend when the line is disabled,
-/// so an event that arrives a moment before the firmware enables its line is
-/// lost for good. Here IR stays latched and the NVIC masks ISPR with ISER when
-/// it picks, so enabling the line afterwards takes the interrupt, which is what
-/// a level-driven IR does on silicon.
+/// Pend an ICU line in NVIC ISPR; NVIC masks ISPR with ISER when picking.
 fn pend(core: anytype, slot: usize) !void {
     const address = pendingWord(slot);
     try core.writeWord(address, (try core.readWord(address)) | pendingBit(slot));
@@ -368,6 +346,26 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     writeTable(self.current(), address, width, value);
 }
 
+fn nmiReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
+    const self: *const Icu = @ptrCast(@alignCast(context));
+    return self.nmi.readOn(self.currentIssuer(), address, width);
+}
+
+fn nmiWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
+    const self: *Icu = @ptrCast(@alignCast(context));
+    self.nmi.writeOn(self.currentIssuer(), address, width, value);
+}
+
+fn delsrReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
+    const self: *const Icu = @ptrCast(@alignCast(context));
+    return self.delsr.readOn(self.currentIssuer(), address, width);
+}
+
+fn delsrWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
+    const self: *Icu = @ptrCast(@alignCast(context));
+    self.delsr.writeOn(self.currentIssuer(), address, width, value);
+}
+
 fn pinsReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *Icu = @ptrCast(@alignCast(context));
     const first = address -% icu_base;
@@ -380,8 +378,6 @@ fn pinsReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
     return out;
 }
 
-/// A wide store at the top of the window reaches several pins, and each of
-/// them gets its own routed answer, because the rule is per channel.
 fn pinsWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Icu = @ptrCast(@alignCast(context));
     const first = address -% icu_base;
