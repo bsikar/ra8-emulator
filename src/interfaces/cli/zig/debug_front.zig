@@ -17,6 +17,7 @@ const RunPolicy = @import("ra8_session").run.policy.RunPolicy;
 const script = @import("ra8_session").script;
 const session_api = @import("ra8_session").api;
 const session_files = @import("ra8_host").session_files;
+const sock_ready = @import("ra8_host").sock.ready;
 const transport_mod = @import("ra8_session").transport;
 const zig_script = @import("ra8_session").zig.script;
 
@@ -110,20 +111,17 @@ fn drive(
     return 0;
 }
 
-/// Wait for gdb on the loopback port and serve it from the Zig core.
-fn listen(io: std.Io, live: *session_api.Session, plane: *transport_mod.Transport, port: u16) !u8 {
+/// Serve one accepted gdb stream from the Zig core with 1-byte reads so a
+/// queued `0x03` interrupt stays visible to `rsp_poll.Socket` during `.cont`.
+fn serveStream(
+    io: std.Io,
+    live: *session_api.Session,
+    plane: *transport_mod.Transport,
+    stream: std.Io.net.Stream,
+) !rsp_dispatch.server.End {
     // The gdb serve owns a host clock for the transport's wall; it lives as
-    // long as this listen does.
+    // long as this serve does.
     var wall_clock = pacer.HostClock.init(io);
-    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
-    var server = address.listen(io, .{ .reuse_address = true }) catch |err| {
-        std.debug.print("cannot listen on 127.0.0.1:{d}: {s}\n", .{ port, @errorName(err) });
-        return 1;
-    };
-    defer server.deinit(io);
-    std.debug.print("gdb: listening on 127.0.0.1:{d}\n", .{port});
-    const stream = try server.accept(io);
-    defer stream.close(io);
     var socket = rsp_poll.Socket{ .handle = stream.socket.handle, .io = io };
     try live.setRunBudget(live.currentCore(), rsp_poll.chunk);
     var target: rsp_dispatch.zig_run.Target = .{
@@ -133,11 +131,25 @@ fn listen(io: std.Io, live: *session_api.Session, plane: *transport_mod.Transpor
         .wall = wall_clock.wall(),
     };
     const stub = rsp_dispatch.Dispatch{ .zig = &target };
-    var in: [rsp_dispatch.server.limits.chunk]u8 = undefined;
+    var in: [1]u8 = undefined;
     var out: [rsp_dispatch.server.limits.framed]u8 = undefined;
     var reader = stream.reader(io, &in);
     var writer = stream.writer(io, &out);
-    const end = try rsp_dispatch.server.serve(stub, &reader.interface, &writer.interface);
+    return rsp_dispatch.server.serve(stub, &reader.interface, &writer.interface);
+}
+
+/// Wait for gdb on the loopback port and serve it from the Zig core.
+fn listen(io: std.Io, live: *session_api.Session, plane: *transport_mod.Transport, port: u16) !u8 {
+    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
+    var server = address.listen(io, .{ .reuse_address = true }) catch |err| {
+        std.debug.print("cannot listen on 127.0.0.1:{d}: {s}\n", .{ port, @errorName(err) });
+        return 1;
+    };
+    defer server.deinit(io);
+    std.debug.print("gdb: listening on 127.0.0.1:{d}\n", .{port});
+    const stream = try server.accept(io);
+    defer stream.close(io);
+    const end = try serveStream(io, live, plane, stream);
     std.debug.print("gdb: {s}\n", .{@tagName(end)});
     return 0;
 }
@@ -255,4 +267,37 @@ test "a --cpu zig --debug-script command line plays the script on the Zig core" 
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "(ra8) run\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "Breakpoint 1, 0x22000008") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "(ra8) bt\n#0") != null);
+}
+
+test "gdb serveStream interrupts .cont when 0x03 arrives queued behind $c#63" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [256]u8 = undefined;
+    try tmp.dir.writeFile(io, .{ .sub_path = "fw.elf", .data = build(&buffer) });
+    var image_buffer: [128]u8 = undefined;
+    const image_path = try std.fmt.bufPrint(&image_buffer, ".zig-cache/tmp/{s}/fw.elf", .{tmp.sub_path});
+    var opened = try harness.open(std.testing.allocator, io, .{
+        .elf_path = image_path,
+        .files = session_files.cwd(file_ops.Ops),
+    });
+    defer opened.deinit();
+
+    var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    const client = try listener.socket.address.connect(io, .{ .mode = .stream });
+    defer client.close(io);
+    const peer = try listener.accept(io);
+    defer peer.close(io);
+
+    try sock_ready.sendAll(io, client.socket.handle, "$c#63\x03$D#44", 1000);
+    const end = try serveStream(io, opened.session(), opened.transport(), peer);
+    try std.testing.expectEqual(rsp_dispatch.server.End.detached, end);
+    peer.shutdown(io, .send) catch {};
+    var rbuf: [64]u8 = undefined;
+    var client_in = client.reader(io, &rbuf);
+    var got: [64]u8 = undefined;
+    const n = try client_in.interface.readSliceShort(&got);
+    try std.testing.expect(std.mem.indexOf(u8, got[0..n], "+$T02thread:1;#") != null);
+    try std.testing.expect(std.mem.indexOf(u8, got[0..n], "+$OK#9a") != null);
 }

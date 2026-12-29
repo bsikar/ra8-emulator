@@ -5,6 +5,7 @@
 //! device it reads that host's URBs and pumps them through the pipes the
 //! firmware opened. A host that hangs up leaves the listener open for
 //! the next one. Nothing is printed here; the caller reports the events.
+const builtin = @import("builtin");
 const std = @import("std");
 
 const board = @import("board.zig");
@@ -18,21 +19,95 @@ const traffic = @import("ra8_board").usb.traffic;
 const usbfs = @import("ra8_chip").periph.usbfs;
 const wire = @import("wire.zig");
 
+/// Maximum operation or URB commands ingested per `poll` so a busy host
+/// cannot starve firmware ticks.
+pub const max_cmds_per_poll: usize = 16;
+const default_op_timeout_ms: i64 = 5_000;
+const default_write_timeout_ms: u32 = 50;
+
 /// What one poll changed.
 pub const Event = enum { none, listening, attached, hung_up, unusable };
 
-/// One accepted host: its stream with the reader and writer over it. Built
-/// in place inside the bridge, so the interfaces never move, and kept from
-/// the import phase into the URB phase so nothing buffered is lost.
+const Phase = enum { op, urb };
+const Step = enum { consumed, need_more, fatal };
+const ReadOutcome = union(enum) { bytes: usize, would_block, eof, err };
+
+/// Non-blocking accumulator for one accepted host, kept from the operation
+/// phase into the URB phase so any pipelined bytes stay intact.
 const Conn = struct {
     stream: std.Io.net.Stream,
-    reader: std.Io.net.Stream.Reader,
-    writer: std.Io.net.Stream.Writer,
-    rbuf: [buffer_len]u8,
-    wbuf: [buffer_len]u8,
+    phase: Phase = .op,
+    accepted_ms: i64,
+    peer_eof: bool = false,
+    in_len: usize = 0,
+    discard_left: u32 = 0,
+    discard_seq: ?u32 = null,
+    in_buf: [buffer_len]u8 = undefined,
+    wbuf: [buffer_len]u8 = undefined,
 
     /// Room for a header and the largest URB's data.
     const buffer_len = 2 * session.max_length;
+
+    fn consume(self: *Conn, count: usize) void {
+        const rest = self.in_len - count;
+        if (rest > 0) std.mem.copyForwards(u8, self.in_buf[0..rest], self.in_buf[count..self.in_len]);
+        self.in_len = rest;
+    }
+
+    fn drainDiscard(self: *Conn, writer: *std.Io.Writer) bool {
+        const drop = @min(self.in_len, @as(usize, self.discard_left));
+        if (drop > 0) {
+            self.consume(drop);
+            self.discard_left -= @intCast(drop);
+        }
+        if (self.discard_left != 0) return true;
+        if (self.discard_seq) |seq| {
+            var out: [wire.basic_len]u8 = undefined;
+            wire.retSubmit(&out, seq, session.emsgsize, 0);
+            writer.writeAll(&out) catch return false;
+            self.discard_seq = null;
+        }
+        return true;
+    }
+};
+
+/// Buffered writer over a host socket with a finite send deadline per flush.
+const SocketWriter = struct {
+    io: std.Io,
+    handle: std.posix.socket_t,
+    timeout_ms: u32,
+    writer: std.Io.Writer,
+
+    fn init(io: std.Io, handle: std.posix.socket_t, buffer: []u8, timeout_ms: u32) SocketWriter {
+        return .{
+            .io = io,
+            .handle = handle,
+            .timeout_ms = timeout_ms,
+            .writer = .{ .buffer = buffer, .vtable = &.{ .drain = drain } },
+        };
+    }
+
+    fn send(self: *const SocketWriter, bytes: []const u8) std.Io.Writer.Error!void {
+        if (bytes.len == 0) return;
+        sock_ready.sendAll(self.io, self.handle, bytes, self.timeout_ms) catch return error.WriteFailed;
+    }
+
+    fn drain(writer: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+        const self: *SocketWriter = @fieldParentPtr("writer", writer);
+        try self.send(writer.buffered());
+        writer.end = 0;
+        var written: usize = 0;
+        for (data[0 .. data.len - 1]) |part| {
+            try self.send(part);
+            written += part.len;
+        }
+        const last = data[data.len - 1];
+        for (0..splat) |_| {
+            try self.send(last);
+            written += last.len;
+        }
+        return written;
+    }
 };
 
 pub const Bridge = struct {
@@ -43,8 +118,10 @@ pub const Bridge = struct {
     listener: ?std.Io.net.Server = null,
     conn: ?Conn = null,
     given_up: bool = false,
-    /// The recorded port, when a session records this run: it hears every
-    /// command, and may tell the bridge to hold what it read.
+    /// Deadline for a newly accepted host to finish OP_REQ_IMPORT.
+    op_timeout_ms: i64 = default_op_timeout_ms,
+    /// Bounded per-flush send timeout so a stalled reader cannot freeze ticks.
+    write_timeout_ms: u32 = default_write_timeout_ms,
     sink: ?traffic.Sink = null,
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, wanted: u16) !Bridge {
@@ -59,25 +136,20 @@ pub const Bridge = struct {
         allocator.destroy(self.live);
     }
 
-    /// The port the listener is bound to, once it is.
     pub fn port(self: *const Bridge) ?u16 {
         const listener = self.listener orelse return null;
         return listener.socket.address.getPort();
     }
 
-    /// The exported device, once there is one.
     pub fn exported(self: *const Bridge) ?*const exp.Export {
         return if (self.listener == null) null else &self.exports[0];
     }
 
-    /// Report to `sink` from now on; null stops.
     pub fn tap(self: *Bridge, sink: ?traffic.Sink) void {
         self.sink = sink;
         self.live.sink = sink;
     }
 
-    /// Hang up on the host and forget whatever it had in flight, without
-    /// telling the sink: the caller knows why.
     pub fn drop(self: *Bridge) void {
         const conn = &(self.conn orelse return);
         conn.stream.close(self.io);
@@ -87,7 +159,9 @@ pub const Bridge = struct {
 
     /// Advance whatever stage the bridge is in, without waiting.
     pub fn poll(self: *Bridge, device: *usbfs.Device, script: *const usbfs.host.Host) !Event {
-        if (self.conn) |*conn| return self.serveHost(conn, device);
+        if (self.conn) |*conn| {
+            return if (conn.phase == .op) self.advanceOp(conn) else self.serveHost(conn, device);
+        }
         if (self.listener) |*listener| return self.accept(listener);
         if (self.given_up) return .none;
         return self.offer(script);
@@ -105,41 +179,110 @@ pub const Bridge = struct {
 
     fn accept(self: *Bridge, listener: *std.Io.net.Server) !Event {
         if (!readable(self.io, listener.socket.handle)) return .none;
-        const conn = self.connect(try listener.accept(self.io));
-        const imported = server.serve(&conn.reader.interface, &conn.writer.interface, &self.exports) catch null;
-        const item = imported orelse {
-            _ = self.hangUp(conn, null);
-            return .none;
-        };
-        self.note(.{ .kind = .import, .head = item.device.busid });
-        return .attached;
+        self.conn = .{ .stream = try listener.accept(self.io), .accepted_ms = nowMs(self.io) };
+        return self.advanceOp(&self.conn.?);
     }
 
-    fn connect(self: *Bridge, stream: std.Io.net.Stream) *Conn {
-        self.conn = .{
-            .stream = stream,
-            .reader = undefined,
-            .writer = undefined,
-            .rbuf = undefined,
-            .wbuf = undefined,
-        };
-        const conn = &self.conn.?;
-        conn.reader = stream.reader(self.io, &conn.rbuf);
-        conn.writer = stream.writer(self.io, &conn.wbuf);
-        return conn;
+    fn advanceOp(self: *Bridge, conn: *Conn) Event {
+        var sw = SocketWriter.init(self.io, conn.stream.socket.handle, &conn.wbuf, self.write_timeout_ms);
+        var ops: usize = 0;
+        while (ops < max_cmds_per_poll) {
+            if (!self.fillConn(conn)) return self.dropOp(conn);
+            if (conn.in_len < wire.op_header_len) break;
+            const req = wire.OpHeader.decode(conn.in_buf[0..wire.op_header_len]) catch return self.dropOp(conn);
+            const need: usize = switch (req.code) {
+                wire.op.req_devlist => wire.op_header_len,
+                wire.op.req_import => wire.op_header_len + wire.busid_len,
+                else => return self.dropOp(conn),
+            };
+            if (conn.in_len < need) break;
+            var fixed: std.Io.Reader = .fixed(conn.in_buf[0..need]);
+            const served = server.answer(&fixed, &sw.writer, &self.exports) catch return self.dropOp(conn);
+            conn.consume(need);
+            ops += 1;
+            if (served) |outcome| switch (outcome) {
+                .imported => |item| {
+                    conn.phase = .urb;
+                    self.note(.{ .kind = .import, .head = item.device.busid });
+                    return .attached;
+                },
+                .listed, .refused => {},
+            };
+        }
+        if ((ops < max_cmds_per_poll and conn.peer_eof) or nowMs(self.io) - conn.accepted_ms >= self.op_timeout_ms) {
+            return self.dropOp(conn);
+        }
+        return .none;
+    }
+
+    fn dropOp(self: *Bridge, conn: *Conn) Event {
+        _ = self.hangUp(conn, null);
+        return .none;
     }
 
     fn serveHost(self: *Bridge, conn: *Conn, device: *usbfs.Device) !Event {
-        const reader = &conn.reader.interface;
-        const writer = &conn.writer.interface;
-        while (reader.bufferedLen() > 0 or readable(self.io, conn.stream.socket.handle)) {
-            const more = self.live.receive(reader, writer) catch false;
-            if (!more) return self.hangUp(conn, false);
+        var sw = SocketWriter.init(self.io, conn.stream.socket.handle, &conn.wbuf, self.write_timeout_ms);
+        const writer = &sw.writer;
+        var cmds: usize = 0;
+        while (cmds < max_cmds_per_poll) {
+            if (!self.fillConn(conn)) return self.hangUp(conn, false);
+            if (conn.discard_left > 0) {
+                const before = conn.discard_left;
+                if (!conn.drainDiscard(writer)) return self.hangUp(conn, false);
+                if (conn.discard_left == 0) cmds += 1 else if (conn.discard_left == before) break;
+                continue;
+            }
+            switch (self.stepUrb(conn, writer)) {
+                .consumed => cmds += 1,
+                .need_more => break,
+                .fatal => return self.hangUp(conn, false),
+            }
         }
+        if (cmds < max_cmds_per_poll and conn.peer_eof) return self.hangUp(conn, false);
+        writer.flush() catch return self.hangUp(conn, false);
         if (self.held()) return .none;
         _ = self.live.pump(device, writer) catch return self.hangUp(conn, true);
         writer.flush() catch return self.hangUp(conn, true);
         return .none;
+    }
+
+    fn stepUrb(self: *Bridge, conn: *Conn, writer: *std.Io.Writer) Step {
+        if (conn.in_len < wire.basic_len) return .need_more;
+        const head = conn.in_buf[0..wire.basic_len];
+        const cmd = wire.command(head) catch return .fatal;
+        const need: usize = switch (cmd) {
+            wire.cmd.submit => blk: {
+                const req = wire.Submit.decode(head) catch return .fatal;
+                const carried = req.outBytes();
+                if (req.length > session.max_length) {
+                    if (carried > session.max_discard_length) return .fatal;
+                    conn.consume(wire.basic_len);
+                    conn.discard_left = carried;
+                    conn.discard_seq = req.seqnum;
+                    if (!conn.drainDiscard(writer)) return .fatal;
+                    return if (conn.discard_left == 0) .consumed else .need_more;
+                }
+                break :blk wire.basic_len + @as(usize, carried);
+            },
+            wire.cmd.unlink => wire.basic_len,
+            else => return .fatal,
+        };
+        if (conn.in_len < need) return .need_more;
+        var fixed: std.Io.Reader = .fixed(conn.in_buf[0..need]);
+        const ok = self.live.receive(&fixed, writer) catch return .fatal;
+        conn.consume(need);
+        return if (ok) .consumed else .fatal;
+    }
+
+    fn fillConn(self: *Bridge, conn: *Conn) bool {
+        if (conn.peer_eof or conn.in_len >= conn.in_buf.len) return true;
+        switch (readNonBlocking(self.io, conn.stream.socket.handle, conn.in_buf[conn.in_len..])) {
+            .bytes => |n| conn.in_len += n,
+            .would_block => {},
+            .eof => conn.peer_eof = true,
+            .err => return false,
+        }
+        return true;
     }
 
     fn held(self: *const Bridge) bool {
@@ -152,8 +295,6 @@ pub const Bridge = struct {
         sink.noteFn(sink.context, event);
     }
 
-    /// `pumped` says whether the poll had advanced the URBs when the host
-    /// went; null for a connection that never imported.
     fn hangUp(self: *Bridge, conn: *Conn, pumped: ?bool) Event {
         if (pumped) |after| self.note(.{ .kind = .disconnect, .pumped = after });
         conn.stream.close(self.io);
@@ -163,27 +304,46 @@ pub const Bridge = struct {
     }
 };
 
-/// A read will not block: bytes waiting or the peer hung up.
+fn nowMs(io: std.Io) i64 {
+    return std.Io.Timestamp.now(io, .awake).toMilliseconds();
+}
+
 fn readable(io: std.Io, handle: std.posix.socket_t) bool {
     const ready = sock_ready.wait(io, handle, 0) catch return false;
     return ready.any();
 }
 
-/// A CDC ACM test_device: class 0xEF/2/1 (IAD), VID 0x045B PID 0x5310, bcd 1.00.
-const test_device = [_]u8{ 18, 1, 0x00, 0x02, 0xEF, 0x02, 0x01, 64, 0x5B, 0x04, 0x10, 0x53, 0x00, 0x01, 1, 2, 3, 1 };
+fn readNonBlocking(io: std.Io, handle: std.posix.socket_t, dst: []u8) ReadOutcome {
+    if (dst.len == 0) return .would_block;
+    if (builtin.os.tag == .windows) {
+        var total: usize = 0;
+        while (total < dst.len) {
+            const ready = sock_ready.wait(io, handle, 0) catch return if (total > 0) .{ .bytes = total } else .err;
+            if (!ready.any()) return if (total > 0) .{ .bytes = total } else .would_block;
+            var byte: [1]u8 = undefined;
+            const got = sock_ready.takeByte(io, handle, &byte, false) orelse return if (total > 0) .{ .bytes = total } else .err;
+            if (got == 0) return if (total > 0) .{ .bytes = total } else .eof;
+            dst[total] = byte[0];
+            total += 1;
+        }
+        return .{ .bytes = total };
+    }
+    const flags: c_int = @intCast(std.posix.MSG.DONTWAIT);
+    while (true) {
+        const got = std.c.recv(handle, dst.ptr, dst.len, flags);
+        if (got > 0) return .{ .bytes = @intCast(got) };
+        if (got == 0) return .eof;
+        const err = std.c.errno(got);
+        if (err == .INTR) continue;
+        return if (err == .AGAIN) .would_block else .err;
+    }
+}
 
-/// Configuration 1: an IAD, a CDC communication interface with one
-/// functional descriptor and an interrupt endpoint, a data interface with
-/// two bulk endpoints, and an alternate setting that must not be listed.
+const test_device = [_]u8{ 18, 1, 0x00, 0x02, 0xEF, 0x02, 0x01, 64, 0x5B, 0x04, 0x10, 0x53, 0x00, 0x01, 1, 2, 3, 1 };
 const test_config = [_]u8{
-    9,  2,  75,   0,    2,    1, 0,    0x80, 50,
-    8,  11, 0,    2,    2,    2, 1,    0,    9,
-    4,  0,  0,    1,    2,    2, 1,    0,    5,
-    36, 0,  0x10, 0x01, 7,    5, 0x83, 3,    16,
-    0,  16, 9,    4,    1,    0, 2,    0x0A, 0,
-    0,  0,  7,    5,    0x81, 2, 0,    2,    0,
-    7,  5,  0x01, 2,    0,    2, 0,    9,    4,
-    1,  1,  0,    0x0A, 0,    0, 0,
+    9, 2, 75, 0, 2,    1, 0,    0x80, 50,   8, 11, 0, 2,  2, 2, 1, 0,    9, 4,    0, 0, 1, 2, 2, 1,
+    0, 5, 36, 0, 0x10, 1, 7,    5,    0x83, 3, 16, 0, 16, 9, 4, 1, 0,    2, 0x0A, 0, 0, 0, 7, 5, 0x81,
+    2, 0, 2,  0, 7,    5, 0x01, 2,    0,    2, 0,  9, 4,  1, 1, 0, 0x0A, 0, 0,    0,
 };
 
 const pipe = usbfs.pipe;
@@ -210,37 +370,21 @@ fn openIn(dev: *usbfs.Device) void {
     dev.write(at(regs.reg.pipesel), 2, 0);
 }
 
-const Seen = struct { done: std.atomic.Value(bool) = .init(false), actual: u32 = 0, data: [2]u8 = undefined };
+fn makeImportRequest() [wire.op_header_len + wire.busid_len]u8 {
+    var req = @as([wire.op_header_len + wire.busid_len]u8, @splat(0));
+    (wire.OpHeader{ .code = wire.op.req_import }).encode(req[0..wire.op_header_len]);
+    @memcpy(req[wire.op_header_len..][0..3], "1-1");
+    return req;
+}
 
-/// A host that imports 1-1, submits one bulk IN URB on ep1 and reads its reply.
-fn host(port: u16, seen: *Seen) void {
-    defer seen.done.store(true, .release);
-    const io = std.testing.io;
-    const address = std.Io.net.IpAddress.parseIp4("127.0.0.1", port) catch return;
-    const stream = address.connect(io, .{ .mode = .stream }) catch return;
-    defer stream.close(io);
-    var out = stream.writer(io, &.{});
-    var in_buffer: [256]u8 = undefined;
-    var in = stream.reader(io, &in_buffer);
-    var header: [wire.op_header_len]u8 = undefined;
-    (wire.OpHeader{ .code = wire.op.req_import }).encode(&header);
-    var busid = @as([wire.busid_len]u8, @splat(0));
-    @memcpy(busid[0..3], "1-1");
-    out.interface.writeAll(&header) catch return;
-    out.interface.writeAll(&busid) catch return;
-    var reply: [wire.op_header_len + wire.device_len]u8 = undefined;
-    in.interface.readSliceAll(&reply) catch return;
+fn makeInSubmit(seq: u32) [wire.basic_len]u8 {
     var submit = @as([wire.basic_len]u8, @splat(0));
     std.mem.writeInt(u32, submit[0..4], wire.cmd.submit, .big);
-    std.mem.writeInt(u32, submit[4..8], 1, .big);
+    std.mem.writeInt(u32, submit[4..8], seq, .big);
     std.mem.writeInt(u32, submit[12..16], 1, .big);
     std.mem.writeInt(u32, submit[16..20], 1, .big);
     std.mem.writeInt(u32, submit[24..28], 64, .big);
-    out.interface.writeAll(&submit) catch return;
-    var ret: [wire.basic_len]u8 = undefined;
-    in.interface.readSliceAll(&ret) catch return;
-    seen.actual = std.mem.readInt(u32, ret[24..28], .big);
-    in.interface.readSliceAll(seen.data[0..@min(seen.actual, 2)]) catch return;
+    return submit;
 }
 
 test "nothing is bound while the test_device has not enumerated" {
@@ -263,8 +407,34 @@ test "a host imports, submits an IN URB and gets the firmware's packet" {
     for (0..16) |_| {
         try std.testing.expectEqual(bridge.Event.none, try link.poll(&dev, &script));
     }
-    var seen = Seen{};
-    const thread = try std.Thread.spawn(.{}, host, .{ link.port().?, &seen });
+    const Peer = struct {
+        done: std.atomic.Value(bool) = .init(false),
+        actual: u32 = 0,
+        data: [2]u8 = undefined,
+
+        fn run(port: u16, seen: *@This()) void {
+            defer seen.done.store(true, .release);
+            const io = std.testing.io;
+            const address = std.Io.net.IpAddress.parseIp4("127.0.0.1", port) catch return;
+            const stream = address.connect(io, .{ .mode = .stream }) catch return;
+            defer stream.close(io);
+            var out = stream.writer(io, &.{});
+            var in_buffer: [256]u8 = undefined;
+            var in = stream.reader(io, &in_buffer);
+            const import_req = makeImportRequest();
+            out.interface.writeAll(&import_req) catch return;
+            var reply: [wire.op_header_len + wire.device_len]u8 = undefined;
+            in.interface.readSliceAll(&reply) catch return;
+            const submit = makeInSubmit(1);
+            out.interface.writeAll(&submit) catch return;
+            var ret: [wire.basic_len]u8 = undefined;
+            in.interface.readSliceAll(&ret) catch return;
+            seen.actual = std.mem.readInt(u32, ret[24..28], .big);
+            in.interface.readSliceAll(seen.data[0..@min(seen.actual, 2)]) catch return;
+        }
+    };
+    var seen = Peer{};
+    const thread = try std.Thread.spawn(.{}, Peer.run, .{ link.port().?, &seen });
     var attached = false;
     const deadline = std.Io.Timestamp.now(std.testing.io, .awake).toMilliseconds() + 10_000;
     while (!seen.done.load(.acquire) and std.Io.Timestamp.now(std.testing.io, .awake).toMilliseconds() < deadline) {
@@ -287,4 +457,88 @@ test "a host imports, submits an IN URB and gets the firmware's packet" {
     try std.testing.expect(attached);
     try std.testing.expectEqual(@as(u32, 2), seen.actual);
     try std.testing.expectEqualSlices(u8, "hi", &seen.data);
+}
+
+test "stalled and trickled OP handshake never blocks poll and times out cleanly" {
+    const io = std.testing.io;
+    var link = try bridge.Bridge.init(std.testing.allocator, io, 0);
+    defer link.deinit(std.testing.allocator);
+    link.op_timeout_ms = 40;
+    var dev = usbfs.Device{};
+    const script = enumerated();
+    try std.testing.expectEqual(bridge.Event.listening, try link.poll(&dev, &script));
+    const addr = try std.Io.net.IpAddress.parseIp4("127.0.0.1", link.port().?);
+
+    // Silent client connects and sends nothing: poll returns immediately, then times out.
+    const stalled = try addr.connect(io, .{ .mode = .stream });
+    defer stalled.close(io);
+    try std.testing.expect((try sock_ready.wait(io, link.listener.?.socket.handle, 1000)).any());
+    const t0 = nowMs(io);
+    try std.testing.expectEqual(bridge.Event.none, try link.poll(&dev, &script));
+    try std.testing.expect(nowMs(io) - t0 < 500);
+    try std.testing.expect(link.conn != null);
+
+    // Wait past op_timeout_ms so poll drops the stalled peer without blocking.
+    const drop_deadline = nowMs(io) + 1000;
+    while (link.conn != null and nowMs(io) < drop_deadline) {
+        try std.testing.expectEqual(bridge.Event.none, try link.poll(&dev, &script));
+        try std.Thread.yield();
+    }
+    try std.testing.expect(link.conn == null);
+
+    // A trickled OP_REQ_IMPORT arrives in two halves across separate polls and attaches cleanly.
+    link.op_timeout_ms = 5_000;
+    const trickled = try addr.connect(io, .{ .mode = .stream });
+    defer trickled.close(io);
+    try std.testing.expect((try sock_ready.wait(io, link.listener.?.socket.handle, 1000)).any());
+    const import_req = makeImportRequest();
+    try sock_ready.sendAll(io, trickled.socket.handle, import_req[0..5], 1000);
+    try std.testing.expectEqual(bridge.Event.none, try link.poll(&dev, &script));
+    try std.testing.expect(link.conn != null);
+    try sock_ready.sendAll(io, trickled.socket.handle, import_req[5..], 1000);
+    try std.testing.expect((try sock_ready.wait(io, link.conn.?.stream.socket.handle, 1000)).readable);
+    try std.testing.expectEqual(bridge.Event.attached, try link.poll(&dev, &script));
+}
+
+test "partial URB header does not block poll and bursts are capped per tick" {
+    const io = std.testing.io;
+    var link = try bridge.Bridge.init(std.testing.allocator, io, 0);
+    defer link.deinit(std.testing.allocator);
+    var dev = usbfs.Device{};
+    openIn(&dev);
+    const script = enumerated();
+    try std.testing.expectEqual(bridge.Event.listening, try link.poll(&dev, &script));
+    const addr = try std.Io.net.IpAddress.parseIp4("127.0.0.1", link.port().?);
+    const client = try addr.connect(io, .{ .mode = .stream });
+    defer client.close(io);
+
+    const import_req = makeImportRequest();
+    try sock_ready.sendAll(io, client.socket.handle, &import_req, 1000);
+    const attach_deadline = nowMs(io) + 1000;
+    var attached = false;
+    while (!attached and nowMs(io) < attach_deadline) {
+        if (try link.poll(&dev, &script) == .attached) attached = true else try std.Thread.yield();
+    }
+    try std.testing.expect(attached);
+
+    // Send only 12 bytes of a 48-byte CMD_SUBMIT: poll must return immediately without blocking.
+    const first = makeInSubmit(1);
+    try sock_ready.sendAll(io, client.socket.handle, first[0..12], 1000);
+    try std.testing.expect((try sock_ready.wait(io, link.conn.?.stream.socket.handle, 1000)).readable);
+    try std.testing.expectEqual(bridge.Event.none, try link.poll(&dev, &script));
+    try std.testing.expectEqual(@as(usize, 0), link.live.pending());
+
+    // Finish first URB plus 23 more (24 total): one poll ingests at most max_cmds_per_poll.
+    try sock_ready.sendAll(io, client.socket.handle, first[12..], 1000);
+    for (2..25) |seq| {
+        const sub = makeInSubmit(@intCast(seq));
+        try sock_ready.sendAll(io, client.socket.handle, &sub, 1000);
+    }
+    try std.testing.expect((try sock_ready.wait(io, link.conn.?.stream.socket.handle, 1000)).readable);
+    try std.testing.expectEqual(bridge.Event.none, try link.poll(&dev, &script));
+    try std.testing.expectEqual(bridge.max_cmds_per_poll, link.live.pending());
+
+    // Second poll drains the remaining 8 queued URBs.
+    try std.testing.expectEqual(bridge.Event.none, try link.poll(&dev, &script));
+    try std.testing.expectEqual(@as(usize, 24), link.live.pending());
 }

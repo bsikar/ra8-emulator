@@ -78,6 +78,7 @@ pub const Live = struct {
 pub fn install(target: *usb.Usb, allocator: std.mem.Allocator, io: std.Io, port: ?u16) !void {
     const wanted = port orelse return;
     const live = try allocator.create(Live);
+    errdefer allocator.destroy(live);
     live.* = .{ .link = try bridge.Bridge.init(allocator, io, wanted) };
     target.bridge = .{ .context = live, .pollFn = Live.poll, .port = Live.port };
 }
@@ -187,4 +188,14 @@ test "uninstall releases the listener so a replacement can bind its port" {
     const replacement: *Live = @ptrCast(@alignCast(emu_board.bridge.?.context));
     _ = try replacement.link.poll(&device_state, &script);
     try std.testing.expectEqual(port, replacement.link.port().?);
+}
+
+test "install destroys Live without leaking when Bridge.init fails on OOM" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 1 });
+    var emu_board = ra8_board.usb.Usb{};
+    try std.testing.expectError(
+        error.OutOfMemory,
+        install(&emu_board, failing.allocator(), std.testing.io, 0),
+    );
+    try std.testing.expect(emu_board.bridge == null);
 }
