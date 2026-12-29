@@ -16,8 +16,9 @@ pub const Options = struct {
     max_samples: usize = 0,
     /// Maximum samples stored per `logic-1-N` ZIP member chunk.
     chunk_samples: usize = default_chunk_samples,
-    /// If `max_samples > 0` and the capture exceeds it, truncate instead of failing.
-    allow_truncation: bool = false,
+    /// If `max_samples > 0` and the capture exceeds it, return `error.SampleLimitExceeded`
+    /// instead of capping to `max_samples` (and reporting `Stats.truncated = true`).
+    strict_limit: bool = false,
 };
 
 pub const Stats = struct {
@@ -133,16 +134,17 @@ fn computeLastTimestamp(rec: *const logic.LogicRecorder, order: []const usize) u
 
 fn planSamples(last_ts_ns: u64, unit_size: usize, opts: Options) !SamplePlan {
     const ns_per_sample: u64 = @max(std.time.ns_per_s / opts.sample_rate_hz, 1);
-    const needed_u64 = (last_ts_ns / ns_per_sample) +| 1;
-    const total_samples = std.math.cast(usize, @max(needed_u64, 1)) orelse return error.ArchiveTooLarge;
+    const needed_u64 = @max((last_ts_ns / ns_per_sample) +| 1, 1);
 
-    var emitted_samples = total_samples;
     var truncated = false;
-    if (opts.max_samples > 0 and total_samples > opts.max_samples) {
-        if (!opts.allow_truncation) return error.SampleLimitExceeded;
-        emitted_samples = opts.max_samples;
+    var emitted_u64 = needed_u64;
+    if (opts.max_samples > 0 and needed_u64 > @as(u64, opts.max_samples)) {
+        if (opts.strict_limit) return error.SampleLimitExceeded;
+        emitted_u64 = opts.max_samples;
         truncated = true;
     }
+    const total_samples = std.math.cast(usize, needed_u64) orelse std.math.maxInt(usize);
+    const emitted_samples = std.math.cast(usize, emitted_u64) orelse return error.ArchiveTooLarge;
     const total_bytes = std.math.mul(usize, emitted_samples, unit_size) catch return error.ArchiveTooLarge;
     if (total_bytes > std.math.maxInt(u32)) return error.ArchiveTooLarge;
 
@@ -421,17 +423,20 @@ test "sigrok chunks captures past 65536 samples without silent truncation and re
     try std.testing.expectEqual(@as(u8, 0), c1[0]);
     try std.testing.expectEqual(@as(u8, 1), c2[c2.len - 1]);
 
-    // Explicit max_samples without allow_truncation fails instead of silently dropping tail samples
+    // Explicit max_samples reports truncation via writeWithStats and rejects when strict_limit is set
     var capped: std.Io.Writer.Allocating = .init(alloc);
     defer capped.deinit();
     try std.testing.expectError(
         error.SampleLimitExceeded,
-        write(&capped.writer, alloc, &rec, .{ .sample_rate_hz = 1_000_000, .max_samples = 1000 }),
+        write(&capped.writer, alloc, &rec, .{
+            .sample_rate_hz = 1_000_000,
+            .max_samples = 1000,
+            .strict_limit = true,
+        }),
     );
     const trunc_stats = try writeWithStats(&capped.writer, alloc, &rec, .{
         .sample_rate_hz = 1_000_000,
         .max_samples = 1000,
-        .allow_truncation = true,
     });
     try std.testing.expect(trunc_stats.truncated);
     try std.testing.expectEqual(@as(usize, 1000), trunc_stats.emitted_samples);
