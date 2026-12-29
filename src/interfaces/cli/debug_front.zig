@@ -53,6 +53,7 @@ pub const flags = struct {
     pub const cpu = "--cpu";
     pub const part = "--part";
     pub const device = "--device";
+    pub const esp32c6 = "--esp32c6";
 };
 
 pub const Mode = union(enum) {
@@ -73,6 +74,8 @@ pub const Request = struct {
     cpu: cpu_choice.Choice = .zig,
     /// Which machine the session models (`--part`, anywhere on the line).
     machine: *const machine_mod.Machine = &machine_mod.catalog.ra8d2,
+    /// Optional ESP32-C6 RV32IMC image for multi-arch GDB debugging (`--esp32c6`).
+    esp32c6: ?[]const u8 = null,
 };
 
 /// The most arguments a debugger command line carries.
@@ -95,6 +98,7 @@ fn wantedWithCatalog(
     var request = (plain(globals.rest) orelse return null) catch |err| return err;
     request.cpu = globals.cpu;
     request.machine = globals.machine;
+    request.esp32c6 = globals.esp32c6;
     if (request.cpu1 != null and !request.machine.hasSecond()) return error.BadUsage;
     return request;
 }
@@ -103,6 +107,7 @@ const Globals = struct {
     rest: []const []const u8,
     cpu: cpu_choice.Choice,
     machine: *const machine_mod.Machine,
+    esp32c6: ?[]const u8,
 };
 
 fn hasDebugFlag(argv: []const []const u8) bool {
@@ -118,6 +123,7 @@ fn stripGlobals(
     var rest: std.ArrayList([]const u8) = .initBuffer(buf);
     var cpu: cpu_choice.Choice = .zig;
     var chosen: *const machine_mod.Machine = &machine_mod.catalog.ra8d2;
+    var c6_path: ?[]const u8 = null;
     // The program name is never a flag, whatever it is called.
     const program = argv[0..@min(1, argv.len)];
     rest.appendSliceAssumeCapacity(program);
@@ -131,9 +137,13 @@ fn stripGlobals(
             index += 1;
             if (index >= argv.len) return error.BadUsage;
             chosen = machine_mod.catalog.findIn(machines, argv[index]) orelse return error.BadUsage;
+        } else if (std.mem.eql(u8, argv[index], flags.esp32c6)) {
+            index += 1;
+            if (index >= argv.len) return error.BadUsage;
+            c6_path = argv[index];
         } else rest.appendBounded(argv[index]) catch return error.BadUsage;
     }
-    return .{ .rest = rest.items, .cpu = cpu, .machine = chosen };
+    return .{ .rest = rest.items, .cpu = cpu, .machine = chosen, .esp32c6 = c6_path };
 }
 
 fn isPartFlag(arg: []const u8) bool {

@@ -9,6 +9,7 @@ const std = @import("std");
 
 const itm = @import("ra8_chip").periph.itm;
 const packet = @import("packet.zig");
+const session_api = @import("ra8_session").api;
 
 pub const limits = struct {
     /// Text bytes per packet; its hex plus the `O` stays well inside the
@@ -18,11 +19,33 @@ pub const limits = struct {
 
 const digits = "0123456789abcdef";
 
+/// Callback for streaming ITM `O` packets while a resume is still running.
+pub const Sink = struct {
+    context: *anyopaque,
+    flushFn: *const fn (context: *anyopaque, session: *session_api.Session) void,
+
+    pub fn flush(self: Sink, session: *session_api.Session) void {
+        self.flushFn(self.context, session);
+    }
+};
+
 /// Whether `request` resumes the target, the one time gdb takes `O`.
 pub fn resumes(request: []const u8) bool {
     if (request.len == 0) return false;
     if (std.mem.startsWith(u8, request, "vCont;")) return true;
     return request[0] == 'c' or request[0] == 's';
+}
+
+/// Flush ITM port 0 on every attached core of `session` as framed `O` packets.
+/// Missing ITM ports are ignored rather than failing the connection; only
+/// transport write errors are returned.
+pub fn flushSession(writer: anytype, session: *session_api.Session, framed: []u8) !void {
+    const cores = [_]session_api.Core{ .cpu0, .cpu1 };
+    for (cores) |core| {
+        if (!session.hasCore(core)) continue;
+        const port = session.itmPort(core) catch continue;
+        try send(writer, port, framed);
+    }
 }
 
 /// Send port 0's text, and a note of any characters it dropped, as framed

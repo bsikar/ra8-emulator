@@ -54,8 +54,7 @@ fn handlePacket(
     }
     if (dispatch.zig) |live| {
         if (console.resumes(request)) {
-            const port = try live.session.itmPort(live.session.currentCore());
-            try console.send(writer, port, framed);
+            try console.flushSession(writer, live.session, framed);
         }
     }
     last.* = try packet.frame(framed, reply);
@@ -87,6 +86,18 @@ fn handleEvent(
 }
 
 /// Serve one connection until it ends.
+const StreamSink = struct {
+    writer: *std.Io.Writer,
+    framed: *[limits.framed]u8,
+
+    fn flush(ctx: *anyopaque, live: *ra8_session.api.Session) void {
+        const self: *StreamSink = @ptrCast(@alignCast(ctx));
+        console.flushSession(self.writer, live, self.framed) catch return;
+        self.writer.flush() catch return;
+    }
+};
+
+/// Serve one connection until it ends.
 pub fn serve(dispatch: rsp_dispatch.Dispatch, reader: *std.Io.Reader, writer: *std.Io.Writer) !End {
     var incoming: [rsp_dispatch.packet_size]u8 = undefined;
     var wire = packet.Reader.init(&incoming);
@@ -94,6 +105,11 @@ pub fn serve(dispatch: rsp_dispatch.Dispatch, reader: *std.Io.Reader, writer: *s
     var framed: [limits.framed]u8 = undefined;
     var last: []const u8 = &.{};
     var no_ack: bool = false;
+    var sink: StreamSink = .{ .writer = writer, .framed = &framed };
+    if (dispatch.zig) |live| live.console_sink = .{ .context = &sink, .flushFn = StreamSink.flush };
+    defer if (dispatch.zig) |live| {
+        live.console_sink = null;
+    };
     defer writer.flush() catch |err| {
         std.log.warn("gdb rsp: final flush failed: {s}", .{@errorName(err)});
     };
