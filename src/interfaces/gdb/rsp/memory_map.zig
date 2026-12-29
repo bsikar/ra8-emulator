@@ -2,18 +2,17 @@
 const std = @import("std");
 
 const machine_mod = @import("ra8_chip").core.machine;
-const MemoryMap = machine_mod.memory.MemoryMap;
 const packet = @import("packet.zig");
 
+const MemoryMap = machine_mod.memory.MemoryMap;
+const Region = machine_mod.memory.Region;
 pub const Error = packet.Error;
 const copy = packet.copy;
 
-const header =
-    \\<?xml version="1.0"?>
-    \\<!DOCTYPE memory-map PUBLIC "+//IDN gnu.org//DTD GDB Memory Map V1.0//EN" "http://sourceware.org/gdb/gdb-memory-map.dtd">
-    \\<memory-map>
-    \\
-;
+const header = "<?xml version=\"1.0\"?>\n" ++
+    "<!DOCTYPE memory-map PUBLIC \"+//IDN gnu.org//DTD GDB Memory Map V1.0//EN\" " ++
+    "\"http://sourceware.org/gdb/gdb-memory-map.dtd\">\n" ++
+    "<memory-map>\n";
 const footer = "</memory-map>\n";
 
 /// Answer `qXfer:memory-map:read:` (`args` is `:offset,length`).
@@ -29,22 +28,25 @@ fn formatMap(map: *const MemoryMap, buf: []u8) ?[]const u8 {
     var w: std.Io.Writer = .fixed(buf);
     w.writeAll(header) catch return null;
     for (map.regions) |region| {
-        if (region.role == .ppb or region.size == 0) continue;
-        if (region.role == .flash) {
-            w.print(
-                "<memory type=\"flash\" start=\"0x{x}\" length=\"0x{x}\">" ++
-                    "<property name=\"blocksize\">0x1000</property></memory>\n",
-                .{ region.base, region.size },
-            ) catch return null;
-        } else {
-            const kind = if (region.perms.write) "ram" else "rom";
-            w.print("<memory type=\"{s}\" start=\"0x{x}\" length=\"0x{x}\"/>\n", .{
-                kind, region.base, region.size,
-            }) catch return null;
-        }
+        writeRegion(&w, region) catch return null;
     }
     w.writeAll(footer) catch return null;
     return w.buffered();
+}
+
+fn writeRegion(w: *std.Io.Writer, region: Region) !void {
+    if (region.role == .ppb or region.size == 0) return;
+    if (region.role == .flash) {
+        return w.print(
+            "<memory type=\"flash\" start=\"0x{x}\" length=\"0x{x}\">" ++
+                "<property name=\"blocksize\">0x1000</property></memory>\n",
+            .{ region.base, region.size },
+        );
+    }
+    const kind = if (region.perms.write) "ram" else "rom";
+    return w.print("<memory type=\"{s}\" start=\"0x{x}\" length=\"0x{x}\"/>\n", .{
+        kind, region.base, region.size,
+    });
 }
 
 const Window = struct { offset: usize, length: usize };

@@ -66,22 +66,23 @@ pub fn readAll(core: ?Core, view: core_view.View, out: []u8) Error![]const u8 {
         const val = view.register(which) catch return copy(out, request_error);
         try word(out, &at, val);
     }
-    for (system_regs) |which| {
-        const val = view.register(which) catch 0;
-        try word(out, &at, val);
-    }
-    if (hasFpu(core)) {
-        for (fpu_regs) |which| {
-            const val = view.register(which) catch 0;
-            try word(out, &at, val);
-        }
-    }
-    if (hasMve(core)) {
-        for (0..mve_q_count) |q| try readQ(view, q, out, &at);
-        const vpr = view.register(.vpr) catch 0;
-        try word(out, &at, vpr);
-    }
+    try readSoftList(view, &system_regs, out, &at);
+    if (hasFpu(core)) try readSoftList(view, &fpu_regs, out, &at);
+    if (hasMve(core)) try readMve(view, out, &at);
     return out[0..at];
+}
+
+fn readSoftList(view: core_view.View, list: []const Cortex, out: []u8, at: *usize) Error!void {
+    for (list) |which| {
+        try word(out, at, view.register(which) catch 0);
+    }
+}
+
+fn readMve(view: core_view.View, out: []u8, at: *usize) Error!void {
+    for (0..mve_q_count) |q| {
+        try readQ(view, q, out, at);
+    }
+    try word(out, at, view.register(.vpr) catch 0);
 }
 
 pub fn readOne(core: ?Core, view: core_view.View, args: []const u8, out: []u8) Error![]const u8 {
@@ -118,14 +119,26 @@ pub fn writeAll(
         if (!writeRegList(session, core_id, view, &fpu_regs, args, &pos)) return copy(out, request_error);
     }
     if (hasMve(core)) {
-        for (0..mve_q_count) |q| {
-            if (!writeQ(session, core_id, view, q, args[pos..][0..32])) return copy(out, request_error);
-            pos += 32;
-        }
-        const vpr = parseWord(args[pos..][0..8]) orelse return copy(out, request_error);
-        writeOneReg(session, core_id, view, .vpr, vpr) catch return copy(out, request_error);
+        if (!writeMve(session, core_id, view, args, &pos)) return copy(out, request_error);
     }
     return copy(out, "OK");
+}
+
+fn writeMve(
+    session: ?*session_api.Session,
+    core_id: session_api.Core,
+    view: core_view.View,
+    args: []const u8,
+    pos: *usize,
+) bool {
+    for (0..mve_q_count) |q| {
+        if (!writeQ(session, core_id, view, q, args[pos.*..][0..32])) return false;
+        pos.* += 32;
+    }
+    const vpr = parseWord(args[pos.*..][0..8]) orelse return false;
+    writeOneReg(session, core_id, view, .vpr, vpr) catch return false;
+    pos.* += 8;
+    return true;
 }
 
 pub fn writeOne(

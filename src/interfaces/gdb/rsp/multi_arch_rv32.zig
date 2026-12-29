@@ -63,7 +63,9 @@ pub const State = struct {
         const cpu = self.cpu orelse return copy(out, request_error);
         if (reg_count * 8 > out.len) return error.NoSpace;
         var at: usize = 0;
-        for (0..32) |i| writeLeWordHex(out, &at, cpu.readReg(@intCast(i)));
+        for (0..32) |i| {
+            writeLeWordHex(out, &at, cpu.readReg(@intCast(i)));
+        }
         writeLeWordHex(out, &at, cpu.pc);
         return out[0..at];
     }
@@ -129,22 +131,23 @@ pub const State = struct {
     }
 
     pub fn point(self: *State, req: []const u8, out: []u8) Error![]const u8 {
-        if (req.len < 4 or req[2] != ',') return copy(out, request_error);
-        const kind = req[1];
-        if (kind < '0' or kind > '4') return out[0..0];
-        const rest = req[3..];
-        if (std.mem.indexOfScalar(u8, rest, ';') != null) return copy(out, request_error);
-        const comma = std.mem.indexOfScalar(u8, rest, ',') orelse return copy(out, request_error);
-        const addr = std.fmt.parseInt(u32, rest[0..comma], 16) catch return copy(out, request_error);
-        const len = std.fmt.parseInt(u32, rest[comma + 1 ..], 16) catch return copy(out, request_error);
-        const set = req[0] == 'Z';
-        if (kind == '0' or kind == '1') {
-            if (!set) {
-                self.clearBreakpoint(addr);
-                return copy(out, "OK");
-            }
-            return copy(out, if (self.addBreakpoint(addr)) "OK" else table_full);
+        const parsed = parsePoint(req) orelse return copy(out, request_error);
+        if (parsed.kind < '0' or parsed.kind > '4') return out[0..0];
+        if (parsed.kind == '0' or parsed.kind == '1') {
+            return self.applyBreak(parsed.set, parsed.addr, out);
         }
+        return self.applyWatch(parsed.set, parsed.kind, parsed.addr, parsed.len, out);
+    }
+
+    fn applyBreak(self: *State, set: bool, addr: u32, out: []u8) Error![]const u8 {
+        if (!set) {
+            self.clearBreakpoint(addr);
+            return copy(out, "OK");
+        }
+        return copy(out, if (self.addBreakpoint(addr)) "OK" else table_full);
+    }
+
+    fn applyWatch(self: *State, set: bool, kind: u8, addr: u32, len: u32, out: []u8) Error![]const u8 {
         if (len == 0) return copy(out, request_error);
         const w: Watch = .{ .addr = addr, .len = len, .kind = rv32_watch.kindOf(kind) };
         if (!set) return copy(out, if (self.clearWatch(w)) "OK" else request_error);
@@ -288,6 +291,18 @@ pub const State = struct {
         return false;
     }
 };
+
+const PointSpec = struct { set: bool, kind: u8, addr: u32, len: u32 };
+
+fn parsePoint(req: []const u8) ?PointSpec {
+    if (req.len < 4 or req[2] != ',') return null;
+    const rest = req[3..];
+    if (std.mem.indexOfScalar(u8, rest, ';') != null) return null;
+    const comma = std.mem.indexOfScalar(u8, rest, ',') orelse return null;
+    const addr = std.fmt.parseInt(u32, rest[0..comma], 16) catch return null;
+    const len = std.fmt.parseInt(u32, rest[comma + 1 ..], 16) catch return null;
+    return .{ .set = req[0] == 'Z', .kind = req[1], .addr = addr, .len = len };
+}
 
 const MemWriteSpec = struct { addr: u32, len: usize, data: []const u8 };
 
