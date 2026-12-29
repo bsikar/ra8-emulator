@@ -79,17 +79,27 @@ pub fn rebindPins(part: anytype, pins: anytype, observe: bool) void {
     var scratch: @TypeOf(pins.*) = .{};
     part.connect(&scratch);
     part.pins = pins;
-    if (observe) pins.observer = scratch.observer;
+    if (observe) if (scratch.observers.first()) |obs| {
+        pins.addObserver(obs.context, obs.changedFn) catch {};
+    };
 }
 
 /// Recognize the model's sideband observer while leaving host taps alone.
 pub fn observerMatches(part: anytype, pins: anytype) bool {
-    const observer = pins.observer orelse return false;
-    if (observer.context != @as(*anyopaque, part)) return false;
     var probe: @TypeOf(part.*) = .{};
     var scratch: @TypeOf(pins.*) = .{};
     probe.connect(&scratch);
-    return observer.changedFn == scratch.observer.?.changedFn;
+    const expected = scratch.observers.first() orelse return false;
+    return pins.observers.contains(@as(*anyopaque, part), expected.changedFn);
+}
+
+/// Remove only this C6 model's sideband observer, preserving other GPIO observers.
+pub fn removeObserver(part: anytype, pins: anytype) void {
+    var probe: @TypeOf(part.*) = .{};
+    var scratch: @TypeOf(pins.*) = .{};
+    probe.connect(&scratch);
+    const expected = scratch.observers.first() orelse return;
+    _ = pins.removeObserver(@as(*anyopaque, part), expected.changedFn);
 }
 
 const Stand = struct { c6: esp_hosted.C6 };

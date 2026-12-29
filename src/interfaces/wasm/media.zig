@@ -42,11 +42,11 @@ pub const Media = struct {
     pub fn attachBoard(self: *Media, board: *Board) void {
         self.detachBoard();
         self.board = board;
-        board.audio.channels[0].listener = .{ .context = self, .sample = onSsieSample };
+        board.audio.channels[0].addListener(.{ .context = self, .sample = onSsieSample }) catch {};
     }
 
     pub fn detachBoard(self: *Media) void {
-        if (self.board) |board| board.audio.channels[0].listener = null;
+        if (self.board) |board| _ = board.audio.channels[0].removeListener(.{ .context = self, .sample = onSsieSample });
         self.board = null;
     }
 

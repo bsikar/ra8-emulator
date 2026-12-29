@@ -149,7 +149,7 @@ fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.transfers, .{ "twin", "issuer" });
     h.autoExcept(board.transfers1, .{ "twin", "issuer" });
     h.autoExcept(board.dma, .{ "memory", "bank" });
-    h.autoExcept(board.pins, .{ "observer", "event_tap", "wired", "pull_ups" });
+    h.autoExcept(board.pins, .{ "observers", "event_tap", "wired", "pull_ups" });
     h.autoExcept(board.backup, .{"protection"});
     h.autoExcept(board.battery_switch, .{"protection"});
     h.autoExcept(board.capture, .{ "memory", "source", "clock" });
@@ -159,7 +159,7 @@ fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.trace, .{"memory"});
     h.autoExcept(board.domains.graphics, .{"protection"});
     h.autoExcept(board.domains.eswm, .{"protection"});
-    h.autoExcept(board.audio, .{ "channels.listener", "channels.rx_source" });
+    h.autoExcept(board.audio, .{ "channels.listeners", "channels.rx_source" });
     h.autoExcept(board.spi, .{"channels.device"});
     h.autoExcept(board.npu, .{"memory"});
     h.autoExcept(board.hx, .{"periph.uarts.channels.console"});

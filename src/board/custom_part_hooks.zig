@@ -33,6 +33,7 @@ pub const HookError = error{
     InvalidChannel,
     UnavailablePeripheral,
     InvalidReference,
+    CapacityExceeded,
 };
 
 /// Live PWM timing snapshot sampled from one RA8 GPT channel (`0..13`).
@@ -133,8 +134,16 @@ pub const MountHost = struct {
         self: *MountHost,
         context: *anyopaque,
         changedFn: *const fn (*anyopaque, *gpio.Gpio, u8) void,
-    ) void {
-        self.pins.observe(context, changedFn);
+    ) HookError!void {
+        self.pins.addObserver(context, changedFn) catch return HookError.CapacityExceeded;
+    }
+
+    pub fn unobserveGpio(
+        self: *MountHost,
+        context: *anyopaque,
+        changedFn: *const fn (*anyopaque, *gpio.Gpio, u8) void,
+    ) bool {
+        return self.pins.removeObserver(context, changedFn);
     }
 
     pub fn setPinInput(self: *MountHost, port: u8, pin: u4, high: bool) void {

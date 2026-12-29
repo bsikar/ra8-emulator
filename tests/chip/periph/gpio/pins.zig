@@ -71,5 +71,5 @@ test "the C6 link keeps the port observer" {
     var gpio = Gpio.init();
     var led = Led{};
     try gpio.wired.attach(&gpio, 6, 0, led.device());
-    try std.testing.expect(gpio.observer == null);
+    try std.testing.expect(gpio.observers.isEmpty());
 }

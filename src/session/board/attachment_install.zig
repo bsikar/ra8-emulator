@@ -44,14 +44,10 @@ pub fn commit(
 }
 
 fn clearReplacedObserver(previous: *graph.Graph, board: *Board) void {
-    const observer = board.pins.observer orelse return;
+    if (board.pins.observers.isEmpty()) return;
     for (previous.nodes[0..previous.count]) |node| {
         if (node.kind != .part or node.kind.part != .c6) continue;
-        if (codec.context(node.device) != observer.context) continue;
-        if (c.esp_hosted.snapshot.observerMatches(
-            codec.cast(c.esp_hosted.C6, observer.context),
-            &board.pins,
-        )) board.pins.observer = null;
+        c.esp_hosted.snapshot.removeObserver(codec.cast(c.esp_hosted.C6, codec.context(node.device)), &board.pins);
     }
 }
 

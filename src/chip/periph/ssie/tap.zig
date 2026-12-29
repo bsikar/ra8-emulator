@@ -33,6 +33,72 @@ pub const Tap = struct {
     }
 };
 
+pub const max_listeners: usize = 8;
+pub const Error = error{ListenersFull};
+
+/// Bounded fan-out registry for SSIE transmit sample taps (RA8EMU-1594).
+pub const FanOut = struct {
+    slots: [max_listeners]?Tap = @splat(null),
+
+    pub fn add(self: *FanOut, listener: Tap) Error!void {
+        for (self.slots) |slot| {
+            const held = slot orelse continue;
+            if (held.context == listener.context and held.sample == listener.sample) return;
+        }
+        for (&self.slots) |*slot| {
+            if (slot.* == null) {
+                slot.* = listener;
+                return;
+            }
+        }
+        return Error.ListenersFull;
+    }
+
+    pub fn remove(self: *FanOut, listener: Tap) bool {
+        for (&self.slots) |*slot| {
+            const held = slot orelse continue;
+            if (held.context == listener.context and held.sample == listener.sample) {
+                slot.* = null;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    pub fn contains(self: *const FanOut, listener: Tap) bool {
+        for (self.slots) |slot| {
+            const held = slot orelse continue;
+            if (held.context == listener.context and held.sample == listener.sample) return true;
+        }
+        return false;
+    }
+
+    pub fn count(self: *const FanOut) usize {
+        var n: usize = 0;
+        for (self.slots) |slot| {
+            if (slot != null) n += 1;
+        }
+        return n;
+    }
+
+    pub fn isEmpty(self: *const FanOut) bool {
+        for (self.slots) |slot| {
+            if (slot != null) return false;
+        }
+        return true;
+    }
+
+    pub fn clear(self: *FanOut) void {
+        self.slots = @splat(null);
+    }
+
+    pub fn call(self: *const FanOut, word: u32) void {
+        for (self.slots) |slot| {
+            if (slot) |held| held.call(word);
+        }
+    }
+};
+
 /// A supplier for received samples read from SSIFRDR while REN is enabled.
 pub const RxSource = struct {
     context: *anyopaque,
@@ -148,7 +214,7 @@ test "PDTA picks where the sample sits in the word" {
 test "the listener hears each sample shifted out with TEN set, in order" {
     var block = ssie.Ssie.init();
     var heard: Heard = .{};
-    block.channels[0].listener = heard.listener();
+    try block.channels[0].addListener(heard.listener());
     block.write(ch0 + ssie.off_ssicr, 4, ssie.field.ten);
     block.write(ch0 + ssie.off_ssiftdr, 4, 0x1111);
     block.write(ch0 + ssie.off_ssiftdr, 4, 0x2222);
@@ -158,7 +224,7 @@ test "the listener hears each sample shifted out with TEN set, in order" {
 test "staged samples reach the listener when TEN drains them, not before" {
     var block = ssie.Ssie.init();
     var heard: Heard = .{};
-    block.channels[0].listener = heard.listener();
+    try block.channels[0].addListener(heard.listener());
     block.write(ch0 + ssie.off_ssiftdr, 4, 0x0AAA);
     block.write(ch0 + ssie.off_ssiftdr, 4, 0x0BBB);
     try std.testing.expectEqual(@as(usize, 0), heard.count);
@@ -169,7 +235,7 @@ test "staged samples reach the listener when TEN drains them, not before" {
 test "a store too narrow to carry a sample is never heard" {
     var block = ssie.Ssie.init();
     var heard: Heard = .{};
-    block.channels[0].listener = heard.listener();
+    try block.channels[0].addListener(heard.listener());
     block.write(ch0 + ssie.off_ssicr, 4, ssie.field.ten);
     block.write(ch0 + ssie.off_ssiftdr, 2, 0x7777);
     try std.testing.expectEqual(@as(usize, 0), heard.count);
@@ -195,4 +261,31 @@ test "Shape.toI16 normalizes 8, 16, 24, and 32-bit SSIE words to signed PCM" {
     try std.testing.expectEqual(@as(i16, 0x5678), s24_lj.toI16(0x5678_9A00));
     const s32: tap.Shape = .{ .data_bits = 32, .channels = 2, .right_justified = false };
     try std.testing.expectEqual(@as(i16, -1), s32.toI16(0xFFFF_0000));
+}
+
+test "SSIE channel fans out samples to multiple listeners, supports remove, and errors when full" {
+    var block = ssie.Ssie.init();
+    var sinks: [tap.max_listeners + 1]Heard = @splat(.{});
+    for (0..tap.max_listeners) |i| {
+        try block.channels[0].addListener(sinks[i].listener());
+    }
+    try std.testing.expectError(
+        tap.Error.ListenersFull,
+        block.channels[0].addListener(sinks[tap.max_listeners].listener()),
+    );
+
+    block.write(ch0 + ssie.off_ssicr, 4, ssie.field.ten);
+    block.write(ch0 + ssie.off_ssiftdr, 4, 0xCAFE_0001);
+    for (sinks[0..tap.max_listeners]) |s| {
+        try std.testing.expectEqual(@as(usize, 1), s.count);
+        try std.testing.expectEqual(@as(u32, 0xCAFE_0001), s.words[0]);
+    }
+    try std.testing.expectEqual(@as(usize, 0), sinks[tap.max_listeners].count);
+
+    try std.testing.expect(block.channels[0].removeListener(sinks[0].listener()));
+    try block.channels[0].addListener(sinks[tap.max_listeners].listener());
+    block.write(ch0 + ssie.off_ssiftdr, 4, 0xCAFE_0002);
+    try std.testing.expectEqual(@as(usize, 1), sinks[0].count);
+    try std.testing.expectEqual(@as(usize, 1), sinks[tap.max_listeners].count);
+    try std.testing.expectEqual(@as(u32, 0xCAFE_0002), sinks[tap.max_listeners].words[0]);
 }

@@ -63,5 +63,5 @@ test "plain Clock failed restore keeps C6 flow then commit closes it once" {
     try std.testing.expectEqual(@as(usize, 1), Flow.closed);
     try std.testing.expect(!restored.wire.bridge.active());
     try std.testing.expect(restored.wire.bridge.net.?.close == Flow.close);
-    try std.testing.expect(rig.board.pins.observer.?.context == @as(*anyopaque, restored));
+    try std.testing.expect(ra8.components.esp_hosted.snapshot.observerMatches(restored, &rig.board.pins));
 }

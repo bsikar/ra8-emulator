@@ -35,7 +35,7 @@ const Stand = struct {
 
     fn wiredTo(context: *u8) Stand {
         var stand: Stand = .{};
-        stand.audio.channels[0].listener = Listener{ .context = context, .sample = heard };
+        stand.audio.channels[0].addListener(Listener{ .context = context, .sample = heard }) catch unreachable;
         stand.spi.channels[1].device = Device{ .context = context, .exchangeFn = echo };
         return stand;
     }
@@ -75,7 +75,7 @@ test "a load keeps the target's wiring" {
     target.spi.channels[0].device = Device{ .context = &context_b, .exchangeFn = echo };
     try channels.load(&target, list.written());
     try std.testing.expectEqual(@as(u32, 12), target.audio.channels[1].transmitted);
-    try std.testing.expect(target.audio.channels[0].listener == null);
+    try std.testing.expect(target.audio.channels[0].listeners.isEmpty());
     try std.testing.expect(target.spi.channels[1].device == null);
     try std.testing.expect(target.spi.channels[0].device.?.context == @as(*anyopaque, &context_b));
 }

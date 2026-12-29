@@ -8,7 +8,9 @@
 const std = @import("std");
 
 const eink = @import("../eink_it8951/panel.zig");
+const esp_hosted = @import("../esp32c6_hosted/hosted.zig");
 const fault = @import("fault.zig");
+const gpio = @import("ra8_chip").periph.gpio;
 const modem = @import("../modem_at/modem.zig");
 const sci_device = @import("ra8_chip").periph.sci.device;
 const spi = @import("ra8_chip").periph.spi;
@@ -73,7 +75,25 @@ pub const Uart = struct {
     }
 
     pub fn device(self: *Uart) sci_device.Device {
-        return .{ .context = self, .feedFn = feed, .spi_only = self.inner.spi_only };
+        return .{
+            .context = self,
+            .feedFn = feed,
+            .spi_only = self.inner.spi_only,
+            .connectFn = if (self.inner.connectFn != null) connect else null,
+            .tickFn = if (self.inner.tickFn != null) tick else null,
+        };
+    }
+
+    fn connect(context: *anyopaque, pins: *gpio.Gpio) void {
+        const self: *Uart = @ptrCast(@alignCast(context));
+        if (self.mode == .disconnected) return;
+        self.inner.connect(pins);
+    }
+
+    fn tick(context: *anyopaque, pins: *gpio.Gpio) void {
+        const self: *Uart = @ptrCast(@alignCast(context));
+        if (self.mode == .disconnected) return;
+        self.inner.tick(pins);
     }
 
     fn feed(context: *anyopaque, byte: u8) []const u8 {
@@ -172,4 +192,43 @@ test "a UART wrapper keeps the part's wiring" {
     var unit = modem.Modem{};
     var uart = Uart.wrap(unit.device());
     try std.testing.expect(!uart.device().spi_only);
+    try std.testing.expect(uart.device().connectFn == null);
+    try std.testing.expect(uart.device().tickFn == null);
+}
+
+test "a fault-wrapped C6 preserves connectFn and tickFn unless disconnected" {
+    var pins = gpio.Gpio.init();
+    var c6: esp_hosted.C6 = .{};
+    defer c6.deinit();
+    var wrapped = Uart.wrap(c6.device());
+    wrapped.set(.{ .stuck = 0xAA });
+    const dev = wrapped.device();
+    try std.testing.expect(dev.spi_only);
+    try std.testing.expect(dev.connectFn != null);
+    try std.testing.expect(dev.tickFn != null);
+
+    dev.connect(&pins);
+    try std.testing.expect(pins.pinLevel(esp_hosted.handshake_port, esp_hosted.handshake_pin));
+    try std.testing.expect(!pins.pinLevel(esp_hosted.data_ready_port, esp_hosted.data_ready_pin));
+    try std.testing.expect(esp_hosted.snapshot.observerMatches(&c6, &pins));
+
+    var pending: [esp_hosted.frame.frame_size]u8 = undefined;
+    esp_hosted.frame.filler(&pending);
+    try std.testing.expect(c6.wire.queue.push(&pending));
+    dev.tick(&pins);
+    try std.testing.expect(pins.pinLevel(esp_hosted.data_ready_port, esp_hosted.data_ready_pin));
+
+    // Disconnected mode suppresses both connectFn and tickFn sideband effects.
+    var disc_pins = gpio.Gpio.init();
+    var disc_c6: esp_hosted.C6 = .{};
+    defer disc_c6.deinit();
+    var disc = Uart.wrap(disc_c6.device());
+    disc.set(.disconnected);
+    const disc_dev = disc.device();
+    disc_dev.connect(&disc_pins);
+    try std.testing.expect(disc_pins.observers.isEmpty());
+    try std.testing.expect(!disc_pins.pinLevel(esp_hosted.handshake_port, esp_hosted.handshake_pin));
+    try std.testing.expect(disc_c6.wire.queue.push(&pending));
+    disc_dev.tick(&disc_pins);
+    try std.testing.expect(!disc_pins.pinLevel(esp_hosted.data_ready_port, esp_hosted.data_ready_pin));
 }

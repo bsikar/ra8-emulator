@@ -70,7 +70,7 @@ test "attachment strict dynamic C6 host flows close at commit and providers move
     try std.testing.expect(restored.wire.bridge.net.?.close == Lifecycle.close);
     try std.testing.expectEqual(@as(u32, 9), restored.wire.bridge.tape.missed());
     try std.testing.expect(restored.pins == &rig.board.pins);
-    try std.testing.expect(rig.board.pins.observer.?.context == @as(*anyopaque, restored));
+    try std.testing.expect(ra8.components.esp_hosted.snapshot.observerMatches(restored, &rig.board.pins));
 }
 
 test "attachment strict late fitted model mismatch rejects without replacing devices" {

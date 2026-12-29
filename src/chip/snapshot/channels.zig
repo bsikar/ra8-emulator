@@ -20,7 +20,7 @@ const Part = struct {
 
 /// Format order. Appending is a format change.
 const parts = [_]Part{
-    .{ .name = "audio", .skip = &.{ "channels.listener", "channels.rx_source" } },
+    .{ .name = "audio", .skip = &.{ "channels.listeners", "channels.rx_source" } },
     .{ .name = "spi", .skip = &.{"channels.device"} },
 };
 
