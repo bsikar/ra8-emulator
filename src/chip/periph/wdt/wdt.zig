@@ -157,12 +157,9 @@ pub const Wdt = struct {
     /// Null for an edge already passed, for a window that stays open to
     /// underflow (RPES 0%), and for both while disarmed. The counter
     /// reaches `v` after `counter - v` counts, less the ticks already paced.
-    /// Whether WDTCSTPR.SLCSTP stops the counter during Sleep/Standby.
     pub fn stopsInLowPower(self: *const Wdt) bool {
         return self.wdtcstpr & count_stop.slcstp != 0;
     }
-
-    /// Freeze while in Software/Deep Standby, or in Sleep when SLCSTP=1.
     pub fn setLowPower(self: *Wdt, in_sleep: bool, in_standby: bool) void {
         self.frozen = in_standby or (in_sleep and self.stopsInLowPower());
     }
