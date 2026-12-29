@@ -1,11 +1,10 @@
 //! Smooth rewind engine and Pause exactness coordinator (Slice 22.3).
-//! Integrates reverse clock frame playback with exact machine position
-//! materialization on Pause (via reverse window or checkpoint replay).
 const std = @import("std");
 
 const api = @import("api.zig");
 const break_table = @import("breaks/table.zig");
 const checkpoint_picture = @import("history/checkpoint_picture.zig");
+const chip = @import("ra8_chip");
 const frame_decoder = @import("history/frame_decoder.zig");
 const position_mod = @import("history/position.zig");
 const rewind_segment = @import("rewind_segment.zig");
@@ -13,6 +12,7 @@ const run_slice = @import("run_slice.zig");
 const stop_machine = @import("stop_machine.zig");
 const watch_table = @import("watch/table.zig");
 const window_engine = @import("history/window_engine.zig");
+const zig_session = @import("zig/session.zig");
 
 pub const Position = position_mod.Position;
 pub const FrameDecoder = frame_decoder.FrameDecoder;
@@ -23,9 +23,7 @@ pub const ReverseWindow = window_engine.ReverseWindow;
 /// Where a scan of the panel as the machine stands comes from.
 pub const ScanSource = checkpoint_picture.Source;
 
-/// The history's pinned pictures, as the application serves them: a refresh
-/// that reads the committed log's picture records into the index, and the
-/// object space's bytes by name.
+/// History pinned pictures: refresh index and read object-space bytes.
 const PictureSources = struct {
     context: *anyopaque,
     refreshFn: *const fn (context: *anyopaque, index: *checkpoint_picture.Index) anyerror!void,
@@ -82,8 +80,7 @@ pub const SmoothRewindEngine = struct {
         self.reverse_window = win;
     }
 
-    /// Binds the pictures the history pinned, the scan that decodes a
-    /// segment's windows, and the frame cache and index the lookups read.
+    /// Binds pinned pictures, segment decoder, frame cache, and index.
     pub fn attachSources(self: *SmoothRewindEngine, pictures: ?PictureSources, scan: ?ScanSource) void {
         self.picture_sources = pictures;
         self.scan = scan;
@@ -174,11 +171,7 @@ pub const SmoothRewindEngine = struct {
         };
     }
 
-    /// The frame the cursor shows. In smooth mode a cursor the cache and the
-    /// windows already decoded cannot answer within one window of the
-    /// frame is decoded silently from the nearest restore point; the lag
-    /// the shown frame has behind the cursor, past a window's width, feeds
-    /// the hysteresis that moves between smooth and keyframes-only.
+    /// Frame at the cursor; decodes silently from nearest restore point in smooth mode.
     fn present(self: *SmoothRewindEngine) !?DecodedFrame {
         const cursor = self.decoder.cursor_ns;
         const window: u64 = frame_decoder.bucketWidthNs(self.decoder.speed);
@@ -221,9 +214,7 @@ pub const SmoothRewindEngine = struct {
         self.status = .paused;
     }
 
-    /// Materializes exact machine state at `target_pos`.
-    /// 1. Uses ReverseWindow if it covers the position.
-    /// 2. Otherwise restores nearest checkpoint and replays forward.
+    /// Materializes exact machine state at `target_pos` via window or checkpoint replay.
     fn materialize(self: *SmoothRewindEngine, target_pos: Position) !void {
         if (self.reverse_window) |win| {
             if (win.covers(target_pos)) {
@@ -308,7 +299,9 @@ pub const SmoothRewindEngine = struct {
         const budget: u64 = if (target.gap == .polled) dist - 1 else dist;
         const prior_budget = sess.live.budget;
         try sess.setRunBudget(.cpu0, budget);
-        defer sess.setRunBudget(.cpu0, prior_budget) catch {};
+        defer sess.setRunBudget(.cpu0, prior_budget) catch |err| {
+            std.log.debug("smooth_rewind budget restore: {s}", .{@errorName(err)});
+        };
         return sess.run(.cpu0, .cont);
     }
 };
@@ -359,8 +352,12 @@ const DisarmedPoints = struct {
         for ([_]api.Core{ .cpu0, .cpu1 }, 0..) |c, idx| {
             if (!sess.hasCore(c)) continue;
             const m = sess.machine(c) catch continue;
-            for (m.breaks.slots[0..@min(self.blen[idx], m.breaks.len)], 0..) |*slot, i| slot.enabled = self.breaks[idx][i];
-            for (m.watches.slots[0..@min(self.wlen[idx], m.watches.len)], 0..) |*slot, i| slot.enabled = self.watches[idx][i];
+            for (m.breaks.slots[0..@min(self.blen[idx], m.breaks.len)], 0..) |*slot, i| {
+                slot.enabled = self.breaks[idx][i];
+            }
+            for (m.watches.slots[0..@min(self.wlen[idx], m.watches.len)], 0..) |*slot, i| {
+                slot.enabled = self.watches[idx][i];
+            }
         }
     }
 };
@@ -507,11 +504,9 @@ test "SmoothRewindEngine pause invokes restore hook and preserves prior session.
 
 test "SmoothRewindEngine replayForwardTo lands precisely across user breakpoint and watchpoint" {
     const alloc = std.testing.allocator;
-    const chip = @import("ra8_chip");
     const Cpu = chip.core.cpu.cpu.Cpu;
     const bus = chip.core.cpu.bus;
     const scheduler = chip.core.scheduler;
-    const zig_session = @import("zig/session.zig");
 
     const MiniRam = struct {
         bytes: [64]u8 = @splat(0),

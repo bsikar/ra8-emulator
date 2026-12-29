@@ -7,6 +7,7 @@ const std = @import("std");
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
 pub const well_known_path: []const u8 = "/.well-known/oauth-protected-resource";
+pub const max_jwks_bytes: usize = 256 * 1024;
 
 pub const ResourceMetadata = struct {
     resource: []const u8,
@@ -31,9 +32,7 @@ pub const AuthConfig = struct {
         return (self.static_token != null and self.static_token.?.len > 0) or
             self.auth_policy_path != null or
             self.jwks_file != null or
-            self.jwks_url != null or
-            self.issuer != null or
-            self.audience != null;
+            self.jwks_url != null;
     }
 };
 
@@ -185,7 +184,7 @@ pub const Authenticator = struct {
     }
 
     fn loadJwksFile(self: *Authenticator, io: std.Io, path: []const u8, now_sec: i64) !void {
-        const raw = try std.Io.Dir.cwd().readFileAlloc(io, path, self.gpa, .limited(256 * 1024));
+        const raw = try std.Io.Dir.cwd().readFileAlloc(io, path, self.gpa, .limited(max_jwks_bytes));
         defer self.gpa.free(raw);
         try self.jwks.loadJson(self.gpa, raw, now_sec);
     }
@@ -193,15 +192,21 @@ pub const Authenticator = struct {
     fn fetchJwksUrl(self: *Authenticator, io: std.Io, url: []const u8, now_sec: i64) !void {
         var client: std.http.Client = .{ .allocator = self.gpa, .io = io };
         defer client.deinit();
-        var body: std.Io.Writer.Allocating = .init(self.gpa);
-        defer body.deinit();
-        const res = try client.fetch(.{
+        const buf = try self.gpa.alloc(u8, max_jwks_bytes + 1);
+        defer self.gpa.free(buf);
+        var body: std.Io.Writer = .fixed(buf);
+        const res = client.fetch(.{
             .location = .{ .url = url },
             .method = .GET,
-            .response_writer = &body.writer,
-        });
+            .response_writer = &body,
+        }) catch |err| {
+            if (err == error.WriteFailed) return error.JwksTooLarge;
+            return err;
+        };
         if (res.status != .ok) return error.JwksFetchFailed;
-        try self.jwks.loadJson(self.gpa, body.written(), now_sec);
+        const written = body.buffered();
+        if (written.len > max_jwks_bytes) return error.JwksTooLarge;
+        try self.jwks.loadJson(self.gpa, written, now_sec);
     }
 
     fn loadPolicyFile(self: *Authenticator, io: std.Io, path: []const u8) !void {
@@ -390,4 +395,62 @@ test "writeProtectedResourceJson formats RFC 9728 metadata" {
     }, &out.writer);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"resource\":\"https://mcp.example.com/mcp\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"bearer_methods_supported\":[\"header\"]") != null);
+}
+
+test "AuthConfig.isAuthConfigured requires real token or JWKS key source" {
+    try std.testing.expect(!(AuthConfig{}).isAuthConfigured());
+    try std.testing.expect(!(AuthConfig{ .static_token = "" }).isAuthConfigured());
+    try std.testing.expect(!(AuthConfig{ .issuer = "https://idp.example" }).isAuthConfigured());
+    try std.testing.expect(!(AuthConfig{ .audience = "ra8-mcp" }).isAuthConfigured());
+    try std.testing.expect(!(AuthConfig{
+        .issuer = "https://idp.example",
+        .audience = "ra8-mcp",
+    }).isAuthConfigured());
+
+    try std.testing.expect((AuthConfig{ .static_token = "secret" }).isAuthConfigured());
+    try std.testing.expect((AuthConfig{ .auth_policy_path = "/tmp/policy.json" }).isAuthConfigured());
+    try std.testing.expect((AuthConfig{ .jwks_file = "/tmp/jwks.json" }).isAuthConfigured());
+    try std.testing.expect((AuthConfig{ .jwks_url = "https://idp.example/jwks" }).isAuthConfigured());
+}
+
+test "fetchJwksUrl enforces 256 KiB cap on remote JWKS responses" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{ .reuse_address = true });
+    defer listener.deinit(io);
+    const port = listener.socket.address.getPort();
+
+    const OversizeServer = struct {
+        fn run(srv: *std.Io.net.Server, thread_io: std.Io) void {
+            const conn = srv.accept(thread_io) catch return;
+            defer conn.close(thread_io);
+            var rbuf: [1024]u8 = undefined;
+            var r = conn.reader(thread_io, &rbuf);
+            _ = r.interface.takeDelimiterExclusive('\n') catch {};
+
+            var wbuf: [4096]u8 = undefined;
+            var w = conn.writer(thread_io, &wbuf);
+            const total = max_jwks_bytes + 64;
+            w.interface.print(
+                "HTTP/1.1 200 OK\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n",
+                .{total},
+            ) catch return;
+            const chunk: [1024]u8 = @splat(' ');
+            var rem = total;
+            while (rem > 0) {
+                const n = @min(rem, chunk.len);
+                w.interface.writeAll(chunk[0..n]) catch return;
+                rem -= n;
+            }
+            w.interface.flush() catch return;
+        }
+    };
+    const th = try std.Thread.spawn(.{}, OversizeServer.run, .{ &listener, io });
+    defer th.join();
+
+    var url_buf: [64]u8 = undefined;
+    const url = try std.fmt.bufPrint(&url_buf, "http://127.0.0.1:{d}/jwks.json", .{port});
+    var auth: Authenticator = .{ .gpa = gpa, .config = .{ .jwks_url = url } };
+    defer auth.deinit();
+    try std.testing.expectError(error.JwksTooLarge, auth.fetchJwksUrl(io, url, 100));
 }

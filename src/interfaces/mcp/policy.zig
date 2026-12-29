@@ -96,6 +96,7 @@ pub const presets = struct {
         .emu_time_travel = true,
         .emu_fault_inject = true,
         .emu_lifecycle = true,
+        .lease_request = true,
     };
 };
 
@@ -163,7 +164,7 @@ pub const tool_table = [_]ToolEntry{
     .{
         .name = "ra8_lease_manage",
         .required = .{ .lease_request = true },
-        .opcodes = &.{0x01A3},
+        .opcodes = &.{ 0x01E0, 0x01E1, 0x01E2, 0x01E3 },
         .read_only = false,
     },
     .{

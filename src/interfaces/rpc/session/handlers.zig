@@ -15,6 +15,7 @@ const ext_console = @import("ext_console.zig");
 const host = @import("ra8_host");
 const lab_handlers = @import("lab_handlers.zig");
 const lease = @import("../lease.zig");
+const lease_handlers = @import("lease_handlers.zig");
 const lifecycle = @import("lifecycle.zig");
 const load_chunks = @import("load_chunks.zig");
 const metrics = @import("metrics.zig");
@@ -38,7 +39,8 @@ pub const coverage = coverage_handlers;
 pub const Coverage = coverage_handlers.Coverage;
 pub const lab = lab_handlers;
 pub const Lab = lab_handlers.Lab;
-pub const extension_routes = coverage_handlers.routes ++ lab_handlers.routes ++ ext_catalog.dispatch_routes;
+pub const extension_routes = coverage_handlers.routes ++ lab_handlers.routes ++
+    lease_handlers.routes ++ ext_catalog.dispatch_routes;
 
 /// Writes the fitted parts as `MODEL@ENDPOINT` lines; sets a camera source.
 pub const Camera = struct {

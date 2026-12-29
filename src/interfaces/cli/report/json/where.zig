@@ -119,7 +119,7 @@ fn hardwareCounters(j: anytype, found: ?profile.HardwareCounters) !void {
     try j.field("irq_max_latency_cycles", hw.irq_latency.irq_max_latency_cycles);
     try j.open("buckets", '[');
     for (hw.irq_latency.buckets) |b| {
-        try j.value(b);
+        try j.field(null, b);
     }
     try j.close(']');
     try j.close('}');

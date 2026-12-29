@@ -31,6 +31,7 @@ pub const intervene = @import("intervene.zig");
 pub const lab_handlers = @import("lab_handlers.zig");
 pub const label = @import("label.zig");
 pub const lcd_feed = @import("lcd_feed.zig");
+pub const lease_handlers = @import("lease_handlers.zig");
 pub const lifecycle = @import("lifecycle.zig");
 pub const load_chunks = @import("load_chunks.zig");
 pub const locals = @import("locals.zig");
@@ -81,6 +82,7 @@ test {
     _ = input;
     _ = lab_handlers;
     _ = lcd_feed;
+    _ = lease_handlers;
     _ = load_chunks;
     _ = locals;
     _ = locals_wire;

@@ -2,10 +2,13 @@
 //! `ra8_run`, `ra8_pause`, `ra8_step_back`, `ra8_seek`, `ra8_rcont`,
 //! `ra8_points_list`, `ra8_breakpoint_manage`, `ra8_watchpoint_manage`.
 const mcp = @import("mcp");
-const proto = @import("ra8_rpc").session.rpc;
+const ra8_rpc = @import("ra8_rpc");
 const state_mod = @import("state.zig");
+const std = @import("std");
 
 const BridgeState = state_mod.BridgeState;
+const ext_wire = ra8_rpc.session.ext_wire;
+const proto = ra8_rpc.session.rpc;
 
 const max_run_budget: u64 = 10_000_000;
 const slice_budget: u64 = 250_000;
@@ -235,20 +238,44 @@ fn handleRcont(st: *BridgeState, ctx: *mcp.RequestContext, params: CoreParams) !
 
 fn handlePointsList(st: *BridgeState, ctx: *mcp.RequestContext, params: CoreParams) !mcp.ToolResult {
     const core = state_mod.toProtoCore(params.core);
-    const RawReply = struct {
-        json: []const u8,
-        pub const max_len = .{ .json = proto.max_payload };
+    const reply = st.link.call(ext_wire.ListPointsReply, ext_wire.ListPointsAsk, .list_points, .{
+        .core = core,
+    }) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "list_points RPC failed: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
     };
-    if (st.link.callCode(RawReply, proto.CoreOnly, 0x01D1, .{ .core = core })) |reply| {
-        const dup = try ctx.arena.dupe(u8, reply.json);
-        return mcp.ToolResult.textAlloc(ctx.arena, dup);
-    } else |_| {
-        return BridgeState.jsonToolResult(ctx, .{
-            .core = @tagName(params.core),
-            .points = &[_]u32{},
-            .note = "list_points opcode 0x01D1 pending RA8EMU-1506",
+    const entries_copy = try ctx.arena.dupe(u8, reply.entries);
+    const PointOut = struct {
+        kind: []const u8,
+        id: u32,
+        address: u32,
+        length: u32,
+        access: u8,
+        enabled: bool,
+        hits: u32,
+        name: []const u8,
+    };
+    var points: std.ArrayList(PointOut) = .empty;
+    var view: ext_wire.PointsView = .{ .bytes = entries_copy };
+    while (view.next()) |row| {
+        try points.append(ctx.arena, .{
+            .kind = @tagName(row.kind),
+            .id = row.id,
+            .address = row.address,
+            .length = row.length,
+            .access = row.access,
+            .enabled = row.enabled != 0,
+            .hits = row.hits,
+            .name = row.name,
         });
     }
+    return BridgeState.jsonToolResult(ctx, .{
+        .core = @tagName(params.core),
+        .breakpoint_count = reply.breakpoint_count,
+        .watchpoint_count = reply.watchpoint_count,
+        .deferred_count = reply.deferred_count,
+        .points = points.items,
+    });
 }
 
 fn handleBreakpoint(st: *BridgeState, ctx: *mcp.RequestContext, params: BreakpointParams) !mcp.ToolResult {

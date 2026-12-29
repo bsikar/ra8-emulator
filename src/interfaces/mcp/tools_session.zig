@@ -8,6 +8,8 @@ const state_mod = @import("state.zig");
 const std = @import("std");
 
 const BridgeState = state_mod.BridgeState;
+const ext_wire_a = ra8_rpc.session.ext_wire_analysis;
+const lease_rpc = ra8_rpc.session.lease_handlers;
 const lifecycle = ra8_rpc.session.lifecycle;
 const proto = ra8_rpc.session.rpc;
 
@@ -104,6 +106,12 @@ pub fn register(router: *mcp.Router, st: *BridgeState) !void {
     }, st, handleLeaseManage);
 }
 
+fn syncLeaseHeld(st: *BridgeState) void {
+    if (st.link.call(lease_rpc.LeaseReply, lease_rpc.LeaseStatusAsk, .lease_status, .{}) catch null) |lr| {
+        st.lease_held = lr.held_by_self != 0;
+    }
+}
+
 fn handleSessionInfo(st: *BridgeState, ctx: *mcp.RequestContext, params: SessionInfoParams) !mcp.ToolResult {
     const status = try st.link.call(lifecycle.Status, struct {}, .session_status, .{});
     const machine = try ctx.arena.dupe(u8, status.machine);
@@ -118,6 +126,7 @@ fn handleSessionInfo(st: *BridgeState, ctx: *mcp.RequestContext, params: Session
             if (cl_res) |cl| core_count = cl.count;
         }
     }
+    syncLeaseHeld(st);
     return BridgeState.jsonToolResult(ctx, .{
         .loaded = loaded,
         .machine = machine,
@@ -165,30 +174,17 @@ fn handleOpenCapsule(st: *BridgeState, ctx: *mcp.RequestContext, params: OpenCap
         const msg = try std.fmt.allocPrint(ctx.arena, "Capsule rejected by jail: {s}", .{@errorName(err)});
         return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
     };
-    const OpenCapsuleAsk = struct {
-        bundle_bytes: []const u8,
-        pub const max_len = .{ .bundle_bytes = sandbox.max_capsule_bytes };
-    };
-    const OpenCapsuleReply = struct {
-        accepted: u8,
-        core_count: u8,
-        pc: u32,
-        virtual_ns: u64,
-        has_recording: u8,
-        part: []const u8,
-        pub const max_len = .{ .part = 64 };
-    };
-    const reply = st.link.callCode(
-        OpenCapsuleReply,
-        OpenCapsuleAsk,
-        0x01DE,
+    if (bundle_bytes.len > ext_wire_a.max_blob) {
+        return mcp.ToolResult.errTextAlloc(ctx.arena, "Capsule exceeds open_failure_capsule payload limit");
+    }
+    const reply = st.link.call(
+        ext_wire_a.OpenFailureCapsuleReply,
+        ext_wire_a.OpenFailureCapsuleAsk,
+        .open_failure_capsule,
         .{ .bundle_bytes = bundle_bytes },
-    ) catch {
-        return BridgeState.jsonToolResult(ctx, .{
-            .mounted = false,
-            .bytes = bundle_bytes.len,
-            .note = "Daemon does not advertise canonical opcode 0x01DE (RA8EMU-1506) yet",
-        });
+    ) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "open_failure_capsule RPC failed: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
     };
     return BridgeState.jsonToolResult(ctx, .{
         .mounted = reply.accepted != 0,
@@ -197,6 +193,7 @@ fn handleOpenCapsule(st: *BridgeState, ctx: *mcp.RequestContext, params: OpenCap
         .pc = reply.pc,
         .virtual_ns = reply.virtual_ns,
         .has_recording = reply.has_recording != 0,
+        .part = try ctx.arena.dupe(u8, reply.part),
     });
 }
 
@@ -211,15 +208,30 @@ fn handleResetImage(st: *BridgeState, ctx: *mcp.RequestContext, params: ResetIma
 }
 
 fn handleLeaseManage(st: *BridgeState, ctx: *mcp.RequestContext, params: LeaseParams) !mcp.ToolResult {
-    switch (params.action) {
-        .status => {},
-        .acquire, .renew => st.lease_held = true,
-        .release => st.lease_held = false,
-    }
+    const ttl = @min(@max(params.ttl_seconds, 1), lease_rpc.max_ttl_seconds);
+    const reply = (switch (params.action) {
+        .status => st.link.call(lease_rpc.LeaseReply, lease_rpc.LeaseStatusAsk, .lease_status, .{}),
+        .acquire => st.link.call(lease_rpc.LeaseReply, lease_rpc.LeaseAcquireAsk, .lease_acquire, .{
+            .ttl_seconds = ttl,
+            .cleanup_on_release = 1,
+        }),
+        .renew => st.link.call(lease_rpc.LeaseReply, lease_rpc.LeaseRenewAsk, .lease_renew, .{
+            .ttl_seconds = ttl,
+        }),
+        .release => st.link.call(lease_rpc.LeaseReply, lease_rpc.LeaseReleaseAsk, .lease_release, .{}),
+    }) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "lease_manage RPC failed: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
+    };
+    st.lease_held = reply.held_by_self != 0;
     return BridgeState.jsonToolResult(ctx, .{
         .action = @tagName(params.action),
+        .active = reply.active != 0,
         .lease_held = st.lease_held,
-        .ttl_seconds = @min(params.ttl_seconds, 60),
+        .preempted = reply.preempted != 0,
+        .ttl_remaining_ms = reply.ttl_remaining_ms,
+        .idle_remaining_ms = reply.idle_remaining_ms,
+        .holder = try ctx.arena.dupe(u8, reply.holder),
         .mode = @tagName(st.link.mode),
     });
 }

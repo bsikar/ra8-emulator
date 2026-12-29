@@ -45,7 +45,13 @@ fn emuReadOrControlPolicy(comptime id: u16) ?RoutePolicy {
         0x01d7,
         0x01d8,
         0x01dc,
+        0x01e0,
         => .{ .required = .{ .emu_read_core = true }, .allowed_on_shadow = true, .audit_level = .none },
+        0x01e1, 0x01e2, 0x01e3 => .{
+            .required = .{ .lease_request = true },
+            .allowed_on_shadow = true,
+            .audit_level = .meta,
+        },
         0x0122,
         0x012e,
         0x0130,
@@ -180,6 +186,7 @@ pub fn isReadOnlyMethod(id: u16) bool {
         0x01db,
         0x01dc,
         0x01dd,
+        0x01e0,
         => true,
         else => false,
     };

@@ -5,12 +5,15 @@ const mcp = @import("mcp");
 const ra8_rpc = @import("ra8_rpc");
 const state_mod = @import("state.zig");
 const std = @import("std");
+const tools_inspect_ext = @import("tools_inspect_ext.zig");
 
 const BridgeState = state_mod.BridgeState;
 const backtrace_wire = ra8_rpc.backtrace_wire;
+const ext_wire = ra8_rpc.session.ext_wire;
 const proto = ra8_rpc.session.rpc;
 
 pub const max_read_memory_bytes: u32 = 64 * 1024;
+pub const max_search_memory_bytes: u32 = 4 * 1024 * 1024;
 pub const max_disasm_insns: u16 = 256;
 pub const max_stack_frames: usize = 64;
 
@@ -42,11 +45,11 @@ const SearchMemoryParams = struct {
     length: u32 = 65536,
     max_hits: u32 = 16,
     pub const mcp_meta = .{
-        .description = "Search guest memory for a hex byte sequence",
+        .description = "Search guest memory for a hex byte sequence server-side (up to 4 MiB)",
         .fields = .{
             .pattern_hex = .{ .description = "Hex byte pattern to search (e.g. deadbeef)" },
             .start = .{ .description = "Search base address", .format = .hex_or_u32 },
-            .length = .{ .description = "Search window bytes (capped at 64 KiB in fallback)" },
+            .length = .{ .description = "Search window bytes (capped at 4 MiB)" },
         },
     };
 };
@@ -57,11 +60,13 @@ const DisasmParams = struct {
     mode: DisasmMode = .disasm,
     address: ?u32 = null,
     count: u16 = 24,
+    symbol: []const u8 = "",
     pub const mcp_meta = .{
-        .description = "Disassemble (canonical 0x012F) or decompile (0x01D3) instructions at PC or address",
+        .description = "Disassemble (canonical 0x012F) or decompile (0x01D3) instructions at PC, address, or symbol",
         .fields = .{
             .address = .{ .description = "Optional start address (defaults to current PC)", .format = .hex_or_u32 },
-            .count = .{ .description = "Instruction count (capped at 256)", .minimum = 1, .maximum = 256 },
+            .count = .{ .description = "Instruction or line count (capped at 256/512)", .minimum = 1, .maximum = 512 },
+            .symbol = .{ .description = "Optional symbol name for mode=decomp" },
         },
     };
 };
@@ -72,7 +77,7 @@ const BacktraceParams = struct {
     pub const mcp_meta = .{
         .description = "Read unwound call backtrace (capped at 64 frames) and DWARF locals",
         .fields = .{
-            .frame = .{ .description = "Optional frame index for locals_at" },
+            .frame = .{ .description = "Optional frame index for locals_at (0 = current frame)" },
         },
     };
 };
@@ -108,7 +113,7 @@ pub fn register(router: *mcp.Router, st: *BridgeState) !void {
     }, st, handleReadMemory);
     try router.addToolWithContext(BridgeState, SearchMemoryParams, void, .{
         .name = "ra8_search_memory",
-        .description = "Search guest memory for a hex byte pattern",
+        .description = "Search guest memory for a hex byte pattern (0x01D7)",
         .annotations = .{ .readOnlyHint = true, .idempotentHint = true, .openWorldHint = false },
     }, st, handleSearchMemory);
     try router.addToolWithContext(BridgeState, DisasmParams, void, .{
@@ -171,7 +176,12 @@ fn handleInspectCore(st: *BridgeState, ctx: *mcp.RequestContext, params: Inspect
             .control = control,
         },
         .source = .{ .path = src_path, .line = src_line },
-        .stack = if (stack) |s| .{ .msp = s.msp, .psp = s.psp, .low_msp = s.low_msp, .overflow = s.overflow } else null,
+        .stack = if (stack) |s| .{
+            .msp = s.msp,
+            .psp = s.psp,
+            .low_msp = s.low_msp,
+            .overflow = s.overflow,
+        } else null,
     });
 }
 
@@ -179,9 +189,8 @@ fn handleReadMemory(st: *BridgeState, ctx: *mcp.RequestContext, params: ReadMemo
     if (params.length == 0 or params.length > max_read_memory_bytes) {
         return mcp.ToolResult.errTextAlloc(ctx.arena, "read_memory length must be in 1..65536");
     }
-    const core = state_mod.toProtoCore(params.core);
     const mem = try st.link.call(proto.Memory, proto.ReadMemory, .read_memory, .{
-        .core = core,
+        .core = state_mod.toProtoCore(params.core),
         .address = params.address,
         .length = params.length,
     });
@@ -189,7 +198,7 @@ fn handleReadMemory(st: *BridgeState, ctx: *mcp.RequestContext, params: ReadMemo
     const digits = "0123456789abcdef";
     for (mem.bytes, 0..) |b, i| {
         hex[i * 2] = digits[b >> 4];
-        hex[i * 2 + 1] = digits[b & 0x0f];
+        hex[i * 2 + 1] = digits[b & 0xF];
     }
     return BridgeState.jsonToolResult(ctx, .{
         .core = @tagName(params.core),
@@ -201,31 +210,40 @@ fn handleReadMemory(st: *BridgeState, ctx: *mcp.RequestContext, params: ReadMemo
 
 fn handleSearchMemory(st: *BridgeState, ctx: *mcp.RequestContext, params: SearchMemoryParams) !mcp.ToolResult {
     if (params.pattern_hex.len == 0 or (params.pattern_hex.len & 1) != 0) return error.InvalidParams;
-    const needle = try ctx.arena.alloc(u8, params.pattern_hex.len / 2);
+    const pat_len = params.pattern_hex.len / 2;
+    if (pat_len > ext_wire.MemorySearchAsk.max_len.pattern) return error.InvalidParams;
+    const needle = try ctx.arena.alloc(u8, pat_len);
     _ = std.fmt.hexToBytes(needle, params.pattern_hex) catch return error.InvalidParams;
 
-    const len = @min(params.length, max_read_memory_bytes);
-    const mem = try st.link.call(proto.Memory, proto.ReadMemory, .read_memory, .{
+    const reply = st.link.call(ext_wire.MemorySearchReply, ext_wire.MemorySearchAsk, .memory_search, .{
         .core = state_mod.toProtoCore(params.core),
-        .address = params.start,
-        .length = len,
-    });
+        .start = params.start,
+        .length = @min(params.length, max_search_memory_bytes),
+        .pattern = needle,
+        .max_hits = @intCast(@min(@max(params.max_hits, 1), 256)),
+    }) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "memory_search RPC failed: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
+    };
+    const hits_copy = try ctx.arena.dupe(u8, reply.hits);
     var hits: std.ArrayList(u32) = .empty;
-    var off: usize = 0;
-    const limit = @min(params.max_hits, 64);
-    while (std.mem.indexOfPos(u8, mem.bytes, off, needle)) |pos| {
-        try hits.append(ctx.arena, params.start + @as(u32, @intCast(pos)));
-        if (hits.items.len >= limit) break;
-        off = pos + 1;
+    var view: ext_wire.MemoryHitsView = .{ .bytes = hits_copy };
+    while (view.next()) |addr| {
+        try hits.append(ctx.arena, addr);
     }
     return BridgeState.jsonToolResult(ctx, .{
         .core = @tagName(params.core),
-        .scanned_bytes = mem.bytes.len,
+        .scanned_bytes = reply.scanned_bytes,
+        .hit_count = reply.hit_count,
+        .truncated = reply.truncated != 0,
         .matches = hits.items,
     });
 }
 
 fn handleDisasm(st: *BridgeState, ctx: *mcp.RequestContext, params: DisasmParams) !mcp.ToolResult {
+    if (params.mode == .decomp) {
+        return tools_inspect_ext.handleDecomp(st, ctx, params.core, params.address, params.count, params.symbol);
+    }
     const core = state_mod.toProtoCore(params.core);
     const count: u8 = @intCast(@min(params.count, @as(u16, @intCast(proto.disasm_max_rows))));
     const reply = try st.link.call(proto.DisasmReply, proto.DisasmAsk, .disasm, .{
@@ -272,37 +290,34 @@ fn handleBacktrace(st: *BridgeState, ctx: *mcp.RequestContext, params: Backtrace
             .line = f.line,
         });
     }
+    const locals = try tools_inspect_ext.fetchLocals(st, ctx.arena, core, params.frame);
     return BridgeState.jsonToolResult(ctx, .{
         .core = @tagName(params.core),
+        .frame = params.frame orelse 0,
         .frame_count = frames.items.len,
         .frames = frames.items,
+        .local_count = locals.len,
+        .locals = locals,
     });
 }
 
 fn handleInspectSystem(st: *BridgeState, ctx: *mcp.RequestContext, params: InspectSystemParams) !mcp.ToolResult {
     const core = state_mod.toProtoCore(params.core);
-    switch (params.kind) {
-        .periph => {
+    return switch (params.kind) {
+        .periph => blk: {
             const p = try st.link.call(proto.PeriphText, proto.PeriphAsk, .periph, .{
                 .core = core,
                 .json = 1,
                 .block = params.block,
             });
-            const text = try ctx.arena.dupe(u8, p.text);
-            return mcp.ToolResult.textAlloc(ctx.arena, text);
+            break :blk mcp.ToolResult.textAlloc(ctx.arena, try ctx.arena.dupe(u8, p.text));
         },
-        .memmap => {
+        .memmap => blk: {
             const m = try st.link.call(proto.MapText, proto.MapAsk, .map, .{ .core = core, .json = 1 });
-            const text = try ctx.arena.dupe(u8, m.text);
-            return mcp.ToolResult.textAlloc(ctx.arena, text);
+            break :blk mcp.ToolResult.textAlloc(ctx.arena, try ctx.arena.dupe(u8, m.text));
         },
-        .rtos_snapshot, .dual_core_sync_status, .symbols_query => {
-            return BridgeState.jsonToolResult(ctx, .{
-                .core = @tagName(params.core),
-                .kind = @tagName(params.kind),
-                .query = params.query,
-                .note = "Canonical extension opcode wired for RA8EMU-1506",
-            });
-        },
-    }
+        .rtos_snapshot => tools_inspect_ext.handleRtosSnapshot(st, ctx, params.core),
+        .dual_core_sync_status => tools_inspect_ext.handleDualCoreSync(st, ctx),
+        .symbols_query => tools_inspect_ext.handleSymbolsQuery(st, ctx, params.core, params.query),
+    };
 }

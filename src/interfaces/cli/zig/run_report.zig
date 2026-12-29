@@ -4,6 +4,7 @@ const Board = @import("ra8_board").board.Board;
 const boot = @import("ra8_chip").core.cpu.boot;
 const break_sym = @import("ra8_session").zig.break_sym;
 const cli = @import("../cli.zig");
+const clocks = @import("ra8_chip").periph.clocks;
 const device_metrics = @import("ra8_session").device_metrics;
 const eink_log = @import("../eink_log.zig");
 const elf = @import("ra8_board").image.elf;
@@ -25,6 +26,7 @@ const run_loop = @import("ra8_session").run.loop;
 const second_core = @import("ra8_chip").core.second.core;
 const std = @import("std");
 const stop_sym = @import("ra8_session").zig.stop;
+const Store = @import("ra8_chip").core.cpu.memory.store.Store;
 const symbols = @import("ra8_session").symbols;
 const undefined_report = @import("../report/undefined.zig");
 const undefined_sites = @import("ra8_session").zig.undefined_sites;
@@ -341,8 +343,6 @@ fn captureFrames(board: *Board, io: std.Io, options: cli.Options) !void {
 
 test "run_report attaches hardware metrics snapshot to profile_table for text and JSON output" {
     const alloc = std.testing.allocator;
-    const clocks = @import("ra8_chip").periph.clocks;
-    const Store = @import("ra8_chip").core.cpu.memory.store.Store;
 
     var board = Board.init(alloc);
     defer board.deinit();

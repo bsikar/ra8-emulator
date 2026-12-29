@@ -30,6 +30,7 @@ const history_marker_store = @import("history_marker_store.zig");
 const history_ram = @import("history_ram.zig");
 const history_resources = @import("ra8_host").history.resources;
 const history_root = @import("ra8_session").history_root;
+const lease = @import("lease.zig");
 const ra8_host = @import("ra8_host");
 const served_frames = @import("served_frames.zig");
 const served_history = @import("served_history.zig");
@@ -101,6 +102,7 @@ pub const Served = struct {
     /// Dedicated single-producer execution worker thread.
     worker: ?*served_worker.Worker = null,
     lab_state: ?*served_lab.State = null,
+    lease_manager: lease.Manager = .{},
 
     /// Open `elf_path` and fill the context. The context points into
     /// `self`, so `self` stays put until `deinit`.
@@ -291,6 +293,7 @@ pub const Served = struct {
         self.context.thread_names = .{ .context = self, .nameFn = callbacks.threadName };
         self.context.host_clock = .{ .context = self, .nowFn = callbacks.hostClock };
         self.context.profile_toggle = .{ .context = self, .setFn = callbacks.setSampleStacks };
+        self.context.lease_manager = &self.lease_manager;
         try served_lab.attach(self, allocator);
     }
 

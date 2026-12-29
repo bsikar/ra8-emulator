@@ -201,7 +201,9 @@ pub const State = struct {
             const pin: u4 = @intCast(@ctz(mask));
             mask &= mask - 1;
             const ch = self.ensureGpioChannel(port, pin) orelse continue;
-            self.logic.recordPin(self.gpa, ts, ch, ((levels >> pin) & 1) != 0) catch {};
+            self.logic.recordPin(self.gpa, ts, ch, ((levels >> pin) & 1) != 0) catch |err| {
+                std.log.debug("served_lab pin drop: {s}", .{@errorName(err)});
+            };
         }
     }
 
@@ -211,7 +213,9 @@ pub const State = struct {
         if (channel >= self.uart_ch.len) return;
         const ch = self.ensureUartChannel(channel) orelse return;
         const ts = self.owner.board().time.base.now();
-        self.logic.recordUartByte(self.gpa, ts, uart_bit_ns, ch, byte) catch {};
+        self.logic.recordUartByte(self.gpa, ts, uart_bit_ns, ch, byte) catch |err| {
+            std.log.debug("served_lab uart drop: {s}", .{@errorName(err)});
+        };
     }
 
     fn onObserve(ctx: *anyopaque, issuer: registry.Issuer, now_ns: u64, obs: board_event_sink.Observation) void {
