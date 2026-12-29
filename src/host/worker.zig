@@ -4,7 +4,7 @@ const std = @import("std");
 
 pub const Thread = struct { thread: std.Thread };
 
-const heap = std.heap.page_allocator;
+const heap = std.heap.smp_allocator;
 const Call = struct { work: *const fn (*anyopaque) void, arg: *anyopaque };
 
 /// Runs `work(arg)` on a new host thread.

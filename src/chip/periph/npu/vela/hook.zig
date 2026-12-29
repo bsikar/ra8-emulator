@@ -65,6 +65,7 @@ fn fault(unit: *npu.Npu, bit: u32, counter: *u32) void {
     unit.due_irq = true;
 }
 
+const heap = if (builtin.single_threaded) std.heap.page_allocator else std.heap.smp_allocator;
 const stack_words: usize = 1024;
 const stream_read_chunk: usize = 4096;
 
@@ -131,9 +132,9 @@ pub fn kick(unit: *npu.Npu, memory: Guest) void {
         var stack_buf: [stack_words]u32 = undefined;
         return executeStream(unit, memory, @intCast(base), stack_buf[0..count]);
     }
-    const words = std.heap.page_allocator.alloc(u32, count) catch
+    const words = heap.alloc(u32, count) catch
         return fault(unit, npu.field.status_parse, &counters.malformed);
-    defer std.heap.page_allocator.free(words);
+    defer heap.free(words);
     executeStream(unit, memory, @intCast(base), words);
 }
 

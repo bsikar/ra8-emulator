@@ -1,7 +1,10 @@
 //! Asynchronous host DNS resolution for the C6 station bridge. Lookups run
 //! on the Worker the application hands over (RA8EMU-1020), or inline
 //! without one.
+const builtin = @import("builtin");
 const std = @import("std");
+
+const heap = if (builtin.single_threaded) std.heap.page_allocator else std.heap.smp_allocator;
 
 const dns = @import("dns.zig");
 const eth = @import("../eth.zig");
@@ -26,7 +29,7 @@ const Job = struct {
     answer_len: usize = 0,
 
     fn release(self: *Job) void {
-        if (self.refs.fetchSub(1, .acq_rel) == 1) std.heap.page_allocator.destroy(self);
+        if (self.refs.fetchSub(1, .acq_rel) == 1) heap.destroy(self);
     }
 };
 
@@ -37,14 +40,14 @@ pub const Host = struct {
 
     pub fn start(self: *Host, request: []const u8, route: eth.Route, resolver: dns.Resolver, on: ?worker.Worker) void {
         if (self.job != null or request.len > eth.udp_payload_max) return;
-        const job = std.heap.page_allocator.create(Job) catch return;
+        const job = heap.create(Job) catch return;
         job.* = .{ .resolver = resolver, .route = route, .request_len = request.len };
         @memcpy(job.request[0..request.len], request);
         self.job = job;
         const background = on orelse return run(job);
         self.thread = background.spawn(runJob, job) catch {
             self.job = null;
-            std.heap.page_allocator.destroy(job);
+            heap.destroy(job);
             return;
         };
         self.worker = background;
