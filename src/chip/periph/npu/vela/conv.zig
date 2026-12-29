@@ -16,6 +16,9 @@ const chip_root = @import("../../../root.zig");
 
 pub const Error = error{ BadShape, MissingRecord };
 
+/// Ceiling on IFM, OFM, and weight tensor elements (16M i32 OFM = 64 MiB).
+pub const max_elements: usize = 16 * 1024 * 1024;
+
 pub const Upscale = enum(u2) {
     none = 0,
     nearest = 1,
@@ -27,8 +30,13 @@ pub const Shape = struct {
     width: u32,
     depth: u32,
 
+    pub fn checkedLen(self: Shape) ?usize {
+        const hw = std.math.mul(usize, self.height, self.width) catch return null;
+        return std.math.mul(usize, hw, self.depth) catch return null;
+    }
+
     pub fn len(self: Shape) usize {
-        return @as(usize, self.height) * self.width * self.depth;
+        return self.checkedLen().?;
     }
 };
 
@@ -51,8 +59,17 @@ pub const Params = struct {
 };
 
 fn validateCommon(p: Params, ifm_len: usize, ofm_len: usize, ohwi_len: usize) Error!usize {
-    const taps = @as(usize, p.kernel_height) * p.kernel_width * (if (p.depthwise) 1 else p.ifm.depth);
-    if (ifm_len != p.ifm.len() or ofm_len != p.ofm.len() or ohwi_len != taps * p.ofm.depth) return error.BadShape;
+    const expected_ifm = p.ifm.checkedLen() orelse return error.BadShape;
+    const expected_ofm = p.ofm.checkedLen() orelse return error.BadShape;
+    if (expected_ifm > max_elements or expected_ofm > max_elements) return error.BadShape;
+    if (p.ifm.height > max_elements or p.ifm.width > max_elements or p.ifm.depth > max_elements) return error.BadShape;
+    if (p.ofm.height > max_elements or p.ofm.width > max_elements or p.ofm.depth > max_elements) return error.BadShape;
+    if (p.kernel_height > max_elements or p.kernel_width > max_elements) return error.BadShape;
+    const khw = std.math.mul(usize, p.kernel_height, p.kernel_width) catch return error.BadShape;
+    const taps = std.math.mul(usize, khw, if (p.depthwise) 1 else p.ifm.depth) catch return error.BadShape;
+    const expected_ohwi = std.math.mul(usize, taps, p.ofm.depth) catch return error.BadShape;
+    if (expected_ohwi > max_elements) return error.BadShape;
+    if (ifm_len != expected_ifm or ofm_len != expected_ofm or ohwi_len != expected_ohwi) return error.BadShape;
     if (p.stride_x == 0 or p.stride_y == 0) return error.BadShape;
     if (p.depthwise and p.ifm.depth != p.ofm.depth) return error.BadShape;
     return taps;
@@ -101,7 +118,7 @@ fn runStandard(
     ofm_i32: []i32,
 ) Error!void {
     var o: usize = 0;
-    while (o + 4 <= p.ofm.depth) : (o += 4) {
+    while (p.ofm.depth - o >= 4) : (o += 4) {
         const recs = [4]bias.Record{
             bias.at(records, o) orelse return error.MissingRecord,
             bias.at(records, o + 1) orelse return error.MissingRecord,
@@ -532,4 +549,40 @@ test "SIMD tiled conv2d and depthwise match scalar reference with extreme i16 we
             }
         }
     }
+}
+
+test "adversarial max-u16 and max-u32 tensor shapes fail validation cleanly" {
+    const max32 = std.math.maxInt(u32);
+    const huge_u32 = conv.Shape{ .height = max32, .width = max32, .depth = max32 };
+    try std.testing.expectEqual(@as(?usize, null), huge_u32.checkedLen());
+
+    const p_u16 = conv.Params{
+        .ifm = .{ .height = 65536, .width = 65536, .depth = 65536 },
+        .ofm = .{ .height = 65536, .width = 65536, .depth = 65536 },
+        .kernel_height = 65536,
+        .kernel_width = 65536,
+        .ifm_zero_point = 0,
+        .ofm_zero_point = 0,
+    };
+    try std.testing.expectError(error.BadShape, conv.run(p_u16, &.{}, &.{}, &.{}, &.{}));
+
+    const p_u32_kernel = conv.Params{
+        .ifm = .{ .height = 1, .width = 1, .depth = max32 },
+        .ofm = .{ .height = 1, .width = 1, .depth = max32 },
+        .kernel_height = max32,
+        .kernel_width = max32,
+        .ifm_zero_point = 0,
+        .ofm_zero_point = 0,
+    };
+    try std.testing.expectError(error.BadShape, conv.run(p_u32_kernel, &.{}, &.{}, &.{}, &.{}));
+
+    const p_zero_huge_depth = conv.Params{
+        .ifm = .{ .height = 0, .width = 0, .depth = max32 },
+        .ofm = .{ .height = 0, .width = 0, .depth = max32 },
+        .kernel_height = 0,
+        .kernel_width = 0,
+        .ifm_zero_point = 0,
+        .ofm_zero_point = 0,
+    };
+    try std.testing.expectError(error.BadShape, conv.run(p_zero_huge_depth, &.{}, &.{}, &.{}, &.{}));
 }

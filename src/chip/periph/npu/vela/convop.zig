@@ -21,6 +21,9 @@ const chip_root = @import("../../../root.zig");
 
 pub const Error = minmax.Error || error{ BadWeights, BadScales, OutOfMemory };
 
+/// Ceiling on weight/scale guest DMA blocks read into host memory (32 MiB).
+pub const max_block_bytes: u64 = 32 * 1024 * 1024;
+
 pub const Stats = struct {
     elements: u64 = 0,
     macs: u64 = 0,
@@ -130,7 +133,7 @@ fn readBlock(
     offset: u64,
     len: u64,
 ) Error![]u8 {
-    if (len > std.math.maxInt(u32)) return error.AddressTooHigh;
+    if (len > max_block_bytes) return error.AddressTooHigh;
     const at = try minmax.location(regions, region, offset, @intCast(len));
     const buffer = try gpa.alloc(u8, @intCast(len));
     errdefer gpa.free(buffer);
@@ -150,20 +153,6 @@ fn loadWeights(
     inputs: Inputs,
     p: conv.Params,
 ) Error![]i16 {
-    const raw = try readBlock(
-        gpa,
-        memory,
-        regions,
-        inputs.conv.weight_region,
-        inputs.bases.weight_base,
-        inputs.bases.weight_length,
-    );
-    defer gpa.free(raw);
-    const decoded = weights.decode(gpa, raw) catch |why| return if (why == error.OutOfMemory)
-        error.OutOfMemory
-    else
-        error.BadWeights;
-    defer gpa.free(decoded);
     const ifm_depth: u32 = if (p.depthwise) 1 else p.ifm.depth;
     const layout = order.Layout{
         .ofm_depth = p.ofm.depth,
@@ -178,40 +167,58 @@ fn loadWeights(
         else
             .depth_first,
     };
-    const ohwi = try gpa.alloc(i16, layout.volume());
+    const vol = layout.checkedVolume() orelse return error.BadWeights;
+    const expected = order.paddedLength(layout) catch return error.BadWeights;
+    const raw = try readBlock(
+        gpa,
+        memory,
+        regions,
+        inputs.conv.weight_region,
+        inputs.bases.weight_base,
+        inputs.bases.weight_length,
+    );
+    defer gpa.free(raw);
+    const decoded = weights.decodeBounded(gpa, raw, expected) catch |why|
+        return if (why == error.OutOfMemory) error.OutOfMemory else error.BadWeights;
+    defer gpa.free(decoded);
+    const ohwi = try gpa.alloc(i16, vol);
     errdefer gpa.free(ohwi);
     order.unpack(layout, decoded, ohwi) catch return error.BadWeights;
     return ohwi;
 }
 
-fn gatherPixel(
-    memory: anytype,
+const bulk_chunk: usize = 4096;
+
+const Io = struct {
     regions: *const dma.Regions,
     tiles: regs.Tiles,
     map: fm.Map,
     stride: quant.Stride,
-    depth: u32,
     f: addr.Format,
-    y: u32,
-    x: u32,
-    out: []u8,
-) Error!void {
+
+    fn isSingleTileNhwc(self: Io, shape: conv.Shape) bool {
+        if (self.f.layout != .nhwc or shape.width == 0 or shape.height == 0) return false;
+        if (shape.width - 1 > self.map.width0_m1 or shape.height - 1 > self.map.height0_m1) return false;
+        const len = shape.checkedLen() orelse return false;
+        if (@as(u64, len) * self.f.size > std.math.maxInt(u32)) return false;
+        return self.stride.x == @as(u64, shape.depth) * self.f.size;
+    }
+
+    fn rowLocation(self: Io, y: usize, len: usize) Error!u32 {
+        const row_off = std.math.mul(u64, y, self.stride.y) catch return error.AddressTooHigh;
+        const off = std.math.add(u64, self.tiles[0], row_off) catch return error.AddressTooHigh;
+        return minmax.location(self.regions, self.map.region, off, @intCast(len));
+    }
+};
+
+fn gatherPixel(memory: anytype, io: Io, depth: u32, y: u32, x: u32, out: []u8) Error!void {
     var c: u32 = 0;
     while (c < depth) {
-        const span: u32 = if (f.layout == .nhwc) depth - c else @min(addr.brick, depth - c);
-        const at = try minmax.location(regions, map.region, addr.address(tiles, map, stride, f, y, x, c), span);
+        const span: u32 = if (io.f.layout == .nhwc) depth - c else @min(addr.brick, depth - c);
+        const at = try minmax.location(io.regions, io.map.region, addr.address(io.tiles, io.map, io.stride, io.f, y, x, c), span);
         memory.read(at, out[c..][0..span]) catch return error.Refused;
         c += span;
     }
-}
-
-const bulk_chunk: usize = 4096;
-
-fn isSingleTileNhwc(map: fm.Map, stride: quant.Stride, shape: conv.Shape, f: addr.Format) bool {
-    if (f.layout != .nhwc or shape.width == 0 or shape.height == 0) return false;
-    if (shape.width - 1 > map.width0_m1 or shape.height - 1 > map.height0_m1) return false;
-    if (@as(u64, shape.len()) * f.size > std.math.maxInt(u32)) return false;
-    return stride.x == @as(u64, shape.depth) * f.size;
 }
 
 fn readChunked(memory: anytype, at: u32, out: []u8) Error!void {
@@ -223,37 +230,24 @@ fn readChunked(memory: anytype, at: u32, out: []u8) Error!void {
     }
 }
 
-fn gatherIfm(
-    memory: anytype,
-    regions: *const dma.Regions,
-    tiles: regs.Tiles,
-    map: fm.Map,
-    stride: quant.Stride,
-    shape: conv.Shape,
-    f: addr.Format,
-    buffer: []i8,
-) Error!void {
+fn gatherIfm(memory: anytype, io: Io, shape: conv.Shape, buffer: []i8) Error!void {
     const raw = std.mem.sliceAsBytes(buffer);
-    if (isSingleTileNhwc(map, stride, shape, f)) {
+    if (io.isSingleTileNhwc(shape)) {
         const row_bytes = @as(usize, shape.width) * shape.depth;
-        if (stride.y == row_bytes) {
-            const at = try minmax.location(regions, map.region, tiles[0], @intCast(raw.len));
+        if (io.stride.y == row_bytes) {
+            const at = try minmax.location(io.regions, io.map.region, io.tiles[0], @intCast(raw.len));
             try readChunked(memory, at, raw);
             return;
         }
         for (0..shape.height) |y| {
-            const off = tiles[0] + @as(u64, y) * stride.y;
-            const at = try minmax.location(regions, map.region, off, @intCast(row_bytes));
-            try readChunked(memory, at, raw[y * row_bytes ..][0..row_bytes]);
+            try readChunked(memory, try io.rowLocation(y, row_bytes), raw[y * row_bytes ..][0..row_bytes]);
         }
         return;
     }
     var index: usize = 0;
     for (0..shape.height) |y| {
         for (0..shape.width) |x| {
-            const yy: u32 = @intCast(y);
-            const xx: u32 = @intCast(x);
-            try gatherPixel(memory, regions, tiles, map, stride, shape.depth, f, yy, xx, raw[index..][0..shape.depth]);
+            try gatherPixel(memory, io, shape.depth, @intCast(y), @intCast(x), raw[index..][0..shape.depth]);
             index += shape.depth;
         }
     }
@@ -282,64 +276,39 @@ fn writePackedChunked(memory: anytype, at: u32, src: []const i32, size: u32) Err
     }
 }
 
-fn scatterPixel(
-    memory: anytype,
-    regions: *const dma.Regions,
-    tiles: regs.Tiles,
-    map: fm.Map,
-    stride: quant.Stride,
-    depth: u32,
-    f: addr.Format,
-    y: u32,
-    x: u32,
-    src: []const i32,
-) Error!void {
+fn scatterPixel(memory: anytype, io: Io, depth: u32, y: u32, x: u32, src: []const i32) Error!void {
     var scratch: [256]u8 = undefined;
-    const max_span: u32 = @intCast(scratch.len / f.size);
+    const max_span: u32 = @intCast(scratch.len / io.f.size);
     var c: u32 = 0;
     while (c < depth) {
-        const avail: u32 = if (f.layout == .nhwc) depth - c else @min(addr.brick, depth - c);
+        const avail: u32 = if (io.f.layout == .nhwc) depth - c else @min(addr.brick, depth - c);
         const span: u32 = @min(avail, max_span);
-        const byte_len: u32 = span * f.size;
-        packSpan(src[c..][0..span], f.size, scratch[0..byte_len]);
-        const at = try minmax.location(regions, map.region, addr.address(tiles, map, stride, f, y, x, c), byte_len);
+        const byte_len: u32 = span * io.f.size;
+        packSpan(src[c..][0..span], io.f.size, scratch[0..byte_len]);
+        const at = try minmax.location(io.regions, io.map.region, addr.address(io.tiles, io.map, io.stride, io.f, y, x, c), byte_len);
         memory.write(at, scratch[0..byte_len]) catch return error.Refused;
         c += span;
     }
 }
 
-fn scatterOfm(
-    memory: anytype,
-    regions: *const dma.Regions,
-    tiles: regs.Tiles,
-    map: fm.Map,
-    stride: quant.Stride,
-    shape: conv.Shape,
-    f: addr.Format,
-    buffer: []const i32,
-) Error!void {
-    if (isSingleTileNhwc(map, stride, shape, f)) {
+fn scatterOfm(memory: anytype, io: Io, shape: conv.Shape, buffer: []const i32) Error!void {
+    if (io.isSingleTileNhwc(shape)) {
         const row_elems = @as(usize, shape.width) * shape.depth;
-        const row_bytes = row_elems * f.size;
-        if (stride.y == row_bytes) {
-            const at = try minmax.location(regions, map.region, tiles[0], @intCast(buffer.len * f.size));
-            try writePackedChunked(memory, at, buffer, f.size);
+        const row_bytes = row_elems * io.f.size;
+        if (io.stride.y == row_bytes) {
+            const at = try minmax.location(io.regions, io.map.region, io.tiles[0], @intCast(buffer.len * io.f.size));
+            try writePackedChunked(memory, at, buffer, io.f.size);
             return;
         }
         for (0..shape.height) |y| {
-            const off = tiles[0] + @as(u64, y) * stride.y;
-            const at = try minmax.location(regions, map.region, off, @intCast(row_bytes));
-            try writePackedChunked(memory, at, buffer[y * row_elems ..][0..row_elems], f.size);
+            try writePackedChunked(memory, try io.rowLocation(y, row_bytes), buffer[y * row_elems ..][0..row_elems], io.f.size);
         }
         return;
     }
     var index: usize = 0;
     for (0..shape.height) |y| {
         for (0..shape.width) |x| {
-            const yy: u32 = @intCast(y);
-            const xx: u32 = @intCast(x);
-            const px = buffer[index..][0..shape.depth];
-            try scatterPixel(memory, regions, tiles, map, stride, shape.depth, f, yy, xx, px);
+            try scatterPixel(memory, io, shape.depth, @intCast(y), @intCast(x), buffer[index..][0..shape.depth]);
             index += shape.depth;
         }
     }
@@ -369,6 +338,9 @@ pub fn runWithLut(
 ) Error!Stats {
     const cfg = try supported(inputs);
     const p = params(inputs, cfg, depthwise);
+    const ifm_len = p.ifm.checkedLen() orelse return error.OperatorNotModelled;
+    const ofm_len = p.ofm.checkedLen() orelse return error.OperatorNotModelled;
+    if (ifm_len > conv.max_elements or ofm_len > conv.max_elements) return error.OperatorNotModelled;
     const maps = inputs.maps;
     const ohwi = try loadWeights(gpa, memory, regions, inputs, p);
     defer gpa.free(ohwi);
@@ -381,15 +353,17 @@ pub fn runWithLut(
         inputs.bases.scale_length,
     );
     defer gpa.free(records);
-    const ifm = try gpa.alloc(i8, p.ifm.len());
+    const ifm = try gpa.alloc(i8, ifm_len);
     defer gpa.free(ifm);
-    const ofm = try gpa.alloc(i32, p.ofm.len());
+    const ofm = try gpa.alloc(i32, ofm_len);
     defer gpa.free(ofm);
-    try gatherIfm(memory, regions, inputs.bases.ifm, maps.ifm, inputs.quant.ifm_stride, p.ifm, cfg.ifm, ifm);
+    const ifm_io = Io{ .regions = regions, .tiles = inputs.bases.ifm, .map = maps.ifm, .stride = inputs.quant.ifm_stride, .f = cfg.ifm };
+    const ofm_io = Io{ .regions = regions, .tiles = inputs.bases.ofm, .map = maps.ofm, .stride = inputs.quant.ofm_stride, .f = cfg.ofm };
+    try gatherIfm(memory, ifm_io, p.ifm, ifm);
     conv.runWithLut(p, ifm, ohwi, records, cfg.ofm, inputs.quant, table, ofm) catch |why| {
         return if (why == error.MissingRecord) error.BadScales else error.OperatorNotModelled;
     };
-    try scatterOfm(memory, regions, inputs.bases.ofm, maps.ofm, inputs.quant.ofm_stride, p.ofm, cfg.ofm, ofm);
+    try scatterOfm(memory, ofm_io, p.ofm, ofm);
     const taps: u64 = @as(u64, p.kernel_height) * p.kernel_width * (if (depthwise) 1 else p.ifm.depth);
     return .{ .elements = ofm.len, .macs = @as(u64, ofm.len) * taps };
 }
@@ -671,3 +645,129 @@ const test_ifm = hexBytes("61f1e1115468ccc10716c0db6d415a0be0b32c04eabd018c8e9c5
 const test_ofm = hexBytes("80f813c1f280794d3680657f24bed27f154d808809802380807f34805ea74080" ++
     "14567fd9057ff61144807f803ce85dcd" ++
     "3fb5000f23a5");
+
+fn makeValidInputs() Inputs {
+    return .{
+        .bases = .{
+            .weight_base = 0,
+            .weight_length = 16,
+            .scale_base = 0,
+            .scale_length = 10,
+        },
+        .maps = .{
+            .ifm = .{ .precision = 1, .region = 1 },
+            .ofm = .{ .precision = 1, .region = 1 },
+        },
+        .quant = .{
+            .scale_region = 1,
+            .activation_min = 0xFF80,
+            .activation_max = 0x007F,
+        },
+        .kernel = .{},
+        .conv = .{ .weight_region = 1, .ofm_blk_depth_m1 = 7 },
+    };
+}
+
+test "adversarial max-u16 dims and huge block lengths are refused cleanly with zero leaks" {
+    const gpa = std.testing.allocator;
+    var memory = Memory{};
+
+    // Max-u16 OFM/IFM dimensions (65536^3) must not overflow or allocate.
+    var huge_ofm = makeValidInputs();
+    huge_ofm.maps.ofm_width_m1 = 0xFFFF;
+    huge_ofm.maps.ofm_height_m1 = 0xFFFF;
+    huge_ofm.maps.ofm.depth_m1 = 0xFFFF;
+    try std.testing.expectError(error.OperatorNotModelled, run(gpa, &memory, &test_regions, huge_ofm, false));
+
+    // Small OFM (1x1x16), small IFM (0x0x65536 via large padding), huge kernel (65536x65536) -> layout volume overflow.
+    var huge_layout = makeValidInputs();
+    huge_layout.maps.ofm.depth_m1 = 15;
+    huge_layout.maps.ifm.depth_m1 = 0xFFFF;
+    huge_layout.maps.ifm_pad = .{ .top = 0xFFFF, .bottom = 0xFFFF, .left = 0xFFFF, .right = 0xFFFF };
+    huge_layout.kernel.width_m1 = 0xFFFF;
+    huge_layout.kernel.height_m1 = 0xFFFF;
+    try std.testing.expectError(error.BadWeights, run(gpa, &memory, &test_regions, huge_layout, false));
+
+    // Huge weight_length (maxInt(u32)) rejected before allocation.
+    var huge_wlen = makeValidInputs();
+    huge_wlen.bases.weight_length = std.math.maxInt(u32);
+    try std.testing.expectError(error.AddressTooHigh, run(gpa, &memory, &test_regions, huge_wlen, false));
+
+    // Huge scale_length (maxInt(u32)) rejected before allocation (provide valid 1x1x1x1 depthwise weights).
+    var huge_slen = makeValidInputs();
+    huge_slen.bases.scale_length = std.math.maxInt(u32);
+    var tiny_buf: [20]u8 = undefined;
+    const valid_tiny = buildZeroWeights(&tiny_buf, 32);
+    @memcpy(memory.bytes[0x800..][0..valid_tiny.len], valid_tiny);
+    huge_slen.bases.weight_length = valid_tiny.len;
+    try std.testing.expectError(error.AddressTooHigh, run(gpa, &memory, &test_regions, huge_slen, true));
+}
+
+test "crafted huge zero-run weight stream in guest memory is refused as BadWeights with zero leaks" {
+    const gpa = std.testing.allocator;
+    var memory = Memory{};
+    // 1x1x1 depthwise expects 32 padded weights; craft an 11-byte stream decoding 271 weights.
+    var run_buf: [16]u8 = undefined;
+    const huge_run = buildHugeZeroRun(&run_buf, 2);
+    @memcpy(memory.bytes[0x800..][0..huge_run.len], huge_run);
+    var inputs = makeValidInputs();
+    inputs.bases.weight_length = huge_run.len;
+    try std.testing.expectError(error.BadWeights, run(gpa, &memory, &test_regions, inputs, true));
+}
+
+test "overflowing row stride in single-tile NHWC gather returns AddressTooHigh" {
+    const gpa = std.testing.allocator;
+    var memory = Memory{};
+    var tiny_buf: [20]u8 = undefined;
+    const valid_tiny = buildZeroWeights(&tiny_buf, 32);
+    @memcpy(memory.bytes[0x800..][0..valid_tiny.len], valid_tiny);
+    var inputs = makeValidInputs();
+    inputs.maps.ofm_height_m1 = 1;
+    inputs.maps.ifm.height0_m1 = 1;
+    inputs.quant.ifm_stride = .{ .x = 1, .y = std.math.maxInt(u32) };
+    inputs.bases.weight_length = valid_tiny.len;
+    inputs.bases.ifm[0] = std.math.maxInt(u64);
+    try std.testing.expectError(error.AddressTooHigh, run(gpa, &memory, &test_regions, inputs, true));
+}
+
+fn pushBits(buf: []u8, pos: *usize, value: u32, len: u5) void {
+    var i: u5 = 0;
+    while (i < len) : (i += 1) {
+        if (((value >> i) & 1) != 0) buf[pos.* >> 3] |= @as(u8, 1) << @intCast(pos.* & 7);
+        pos.* += 1;
+    }
+}
+
+fn buildZeroWeights(buf: []u8, count: u32) []const u8 {
+    @memset(buf, 0);
+    var pos: usize = 0;
+    pushBits(buf, &pos, 6, 3); // zdiv_disable
+    pushBits(buf, &pos, count - 1, 15);
+    pushBits(buf, &pos, 7, 3); // uncompressed
+    pushBits(buf, &pos, 0, 1); // trunc
+    pushBits(buf, &pos, 1, 1); // new_palette
+    pushBits(buf, &pos, 0, 13); // direct_offset=0, size=0, bits=2
+    for (0..count) |_| pushBits(buf, &pos, 0, 2);
+    pushBits(buf, &pos, 7, 3); // EOS
+    return buf[0 .. (pos + 7) >> 3];
+}
+
+fn buildHugeZeroRun(buf: []u8, extra_chunks: usize) []const u8 {
+    @memset(buf, 0);
+    var pos: usize = 0;
+    pushBits(buf, &pos, 3, 3); // zdiv = 3
+    pushBits(buf, &pos, 0, 15); // nvalues = 1
+    pushBits(buf, &pos, 7, 3); // uncompressed
+    pushBits(buf, &pos, 0, 1); // trunc
+    pushBits(buf, &pos, 1, 1); // new_palette
+    pushBits(buf, &pos, 0, 13); // palette header (bits = 2)
+    pushBits(buf, &pos, 0xFF, 8);
+    pushBits(buf, &pos, 0xFF, 8);
+    pushBits(buf, &pos, 0, 2);
+    for (0..extra_chunks) |_| pushBits(buf, &pos, 0xFF, 8);
+    pushBits(buf, &pos, 0, 8);
+    pushBits(buf, &pos, 7, 3);
+    pushBits(buf, &pos, 7, 3);
+    pushBits(buf, &pos, 7, 3); // EOS
+    return buf[0 .. (pos + 7) >> 3];
+}
