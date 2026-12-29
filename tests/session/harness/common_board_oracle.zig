@@ -85,10 +85,10 @@ pub fn hashC6(h: *Hasher, part: *const ra8.components.esp_hosted.C6) void {
 
 fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
     inline for (.{
-        "clock",          "interval",     "pwm_delay",        "ptp",             "protection",
-        "standby_cancel", "attribution",  "sram_attribution", "memory_monitors", "second_core",
-        "control",        "clears",       "caches",           "regions",         "regions_ns",
-        "partitions",     "debug_auth",   "memory_rates",     "memory_ecc",      "sdram",
+        "clock",          "interval",    "pwm_delay",        "ptp",             "protection",
+        "standby_cancel", "attribution", "sram_attribution", "memory_monitors", "second_core",
+        "control",        "clears",      "caches",           "regions",         "regions_ns",
+        "partitions",     "debug_auth",  "memory_rates",     "memory_ecc",      "sdram",
         "cipher",         "ecc",
     }) |name| h.auto(@field(board, name));
 
