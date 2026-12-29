@@ -149,11 +149,18 @@ pub const Writer = struct {
     fn emit(self: *Writer, pixels: []const u32) !void {
         const luma = self.out();
         try luma.writeAll("FRAME\n");
-        for (pixels) |pixel| {
-            const red: u32 = pixel >> 16 & 0xFF;
-            const green: u32 = pixel >> 8 & 0xFF;
-            const blue: u32 = pixel & 0xFF;
-            try luma.writeByte(@intCast((77 * red + 150 * green + 29 * blue + 128) >> 8));
+        var chunk: [1024]u8 = undefined;
+        var offset: usize = 0;
+        while (offset < pixels.len) {
+            const take = @min(chunk.len, pixels.len - offset);
+            for (pixels[offset..][0..take], chunk[0..take]) |pixel, *dst| {
+                const red: u32 = pixel >> 16 & 0xFF;
+                const green: u32 = pixel >> 8 & 0xFF;
+                const blue: u32 = pixel & 0xFF;
+                dst.* = @intCast((77 * red + 150 * green + 29 * blue + 128) >> 8);
+            }
+            try luma.writeAll(chunk[0..take]);
+            offset += take;
         }
     }
 
@@ -170,8 +177,9 @@ pub const Writer = struct {
         try self.out().flush();
         switch (self.output.?) {
             .file => |file| {
+                defer file.close(self.io);
+                self.finished = true;
                 try file.sync(self.io);
-                file.close(self.io);
             },
             .child => |*child| {
                 child.stdin.?.close(self.io);
@@ -292,4 +300,34 @@ test "record avoids double-free on OOM when replacing pending frame and checks p
     // Force the next allocation (dupe of frame_b) to fail; deinit must not double-free frame_a.
     fail.fail_index = fail.alloc_index;
     try std.testing.expectError(error.OutOfMemory, writer.record(2, 1, &frame_b, 200_000_000));
+}
+
+test "Y4M buffered luma emit matches per-pixel conversion across multiple 1024-byte chunks" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try outputPath(&tmp, std.testing.allocator, "chunked.y4m");
+    defer std.testing.allocator.free(path);
+    var writer = try Writer.init(std.testing.allocator, std.testing.io, path);
+    defer writer.deinit();
+
+    const count = 2050;
+    var pixels: [count]u32 = undefined;
+    var expected: [count]u8 = undefined;
+    for (&pixels, &expected, 0..) |*px, *y, i| {
+        const r: u32 = @intCast((i * 37) & 0xFF);
+        const g: u32 = @intCast((i * 91) & 0xFF);
+        const b: u32 = @intCast((i * 17) & 0xFF);
+        px.* = 0xFF00_0000 | (r << 16) | (g << 8) | b;
+        y.* = @intCast((77 * r + 150 * g + 29 * b + 128) >> 8);
+    }
+
+    try writer.record(count, 1, &pixels, 0);
+    try writer.finish();
+
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, std.testing.allocator, .limited(64 * 1024));
+    defer std.testing.allocator.free(bytes);
+    const header = "YUV4MPEG2 W2050 H1 F10:1 Ip A1:1 Cmono\nFRAME\n";
+    try std.testing.expect(bytes.len >= header.len + count);
+    try std.testing.expectEqualStrings(header, bytes[0..header.len]);
+    try std.testing.expectEqualSlices(u8, &expected, bytes[header.len .. header.len + count]);
 }

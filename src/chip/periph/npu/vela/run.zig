@@ -1,7 +1,10 @@
 //! Running a Vela command stream against guest memory: register state, DMA
 //! transfers (including internal SHRAM LUT loads), convolutions, pooling,
 //! elementwise operators, and Ethos-U55-256 compute cycle accounting.
+const builtin = @import("builtin");
 const std = @import("std");
+
+const heap = if (builtin.single_threaded) std.heap.page_allocator else std.heap.smp_allocator;
 
 const addsub = @import("addsub.zig");
 const avgpool = @import("avgpool.zig");
@@ -136,7 +139,7 @@ fn runElem(machine: *Machine, memory: anytype, regions: *const dma.Regions, mode
 fn operate(machine: *Machine, memory: anytype, regions: *const dma.Regions, op: vela.Op, word: u32) Error!void {
     switch (op) {
         .conv, .depthwise => {
-            const stats = try convop.runWithLut(std.heap.page_allocator, memory, regions, .{
+            const stats = try convop.runWithLut(heap, memory, regions, .{
                 .bases = machine.state,
                 .maps = machine.maps,
                 .quant = machine.quant,
