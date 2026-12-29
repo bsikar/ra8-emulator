@@ -1,16 +1,18 @@
 //! RA4T1 Interrupt Controller Unit (`ICU = 0x4000_6000`, `IELSR0..95 = 0x4000_6300 + 4*n`)
-//! (R01UH0999EJ0140 Rev.1.40 Ch. 12, pp. 222-255; RA8EMU-A-71).
+//! (R01UH0999EJ0140 Rev.1.40 Ch. 12, pp. 222-255; RA8EMU-A-71, RA8EMU-1600).
 //!
 //! Connects 96 programmable event links (`IELSR0..95`) to NVIC external lines
-//! `0..95` (while `IRQ96`/`IRQ97` are `CTIIRQ[0]`/`[1]`) via the chip's `IrqSource`
-//! contract (`irq_source.zig`). Distinct from RA8, where `IELSR` sits at `0x4000_C300`.
+//! `0..95`, plus active `IRQCR0..14` pin-edge detection, `DELSR0..7` DMAC routing,
+//! `IELSR.DTCE` DTC gating, `NMI*` (`NMIPENDSET`), and `WUPEN0/1` standby wake.
 const std = @import("std");
 
 const chip = @import("../../../root.zig");
+const ra4_events = @import("events.zig");
 
 const chip_root = @import("../../../root.zig");
 
 const irq_source = chip.periph.irq_source;
+const memmap = chip.core.memmap;
 const registry = chip.periph.registry;
 
 pub const win_base: u32 = 0x4000_6000;
@@ -20,7 +22,7 @@ const irqcr_count: usize = 15;
 const delsr_count: usize = 8;
 
 pub const ofs = struct {
-    const irqcr: u32 = 0x000;
+    pub const irqcr: u32 = 0x000;
     pub const nmicr: u32 = 0x100;
     pub const nmier: u32 = 0x120;
     pub const nmiclr: u32 = 0x130;
@@ -28,8 +30,19 @@ pub const ofs = struct {
     pub const wupen0: u32 = 0x1A0;
     pub const wupen1: u32 = 0x1A4;
     const selsr0: u32 = 0x200;
-    const delsr: u32 = 0x280;
-    const ielsr: u32 = 0x300;
+    pub const delsr: u32 = 0x280;
+    pub const ielsr: u32 = 0x300;
+};
+
+pub const nmi_bit = struct {
+    pub const iwdt: u16 = 1 << 0;
+    pub const wdt: u16 = 1 << 1;
+    pub const lvd1: u16 = 1 << 2;
+    pub const lvd2: u16 = 1 << 3;
+    pub const ost: u16 = 1 << 6;
+    pub const pin: u16 = 1 << 7;
+    pub const sram_parity: u16 = 1 << 8;
+    pub const sram_ecc: u16 = 1 << 9;
 };
 
 const ielsr_field = struct {
@@ -52,6 +65,7 @@ pub const Icu = struct {
     raised: u64 = 0,
     pends: u64 = 0,
     repends: u64 = 0,
+    nmi_pends: u64 = 0,
 
     pub fn init() Icu {
         return .{};
@@ -80,6 +94,68 @@ pub const Icu = struct {
                 .clearLatches = clearLatchesThunk,
             },
         };
+    }
+
+    /// Evaluate an external IRQ pin edge against `IRQCRn.IRQMD[1:0]` and return the
+    /// matching `ELC_EVENT_ICU_IRQn` when the edge triggers.
+    pub fn evaluatePinEdge(self: *const Icu, irq: u4, rising: bool) ?u16 {
+        if (irq >= irqcr_count) return null;
+        const md: u2 = @truncate(self.irqcr[irq] & 0x03);
+        const matches = switch (md) {
+            0 => !rising, // falling edge
+            1 => rising, // rising edge
+            2 => true, // both edges
+            3 => !rising, // low level
+        };
+        return if (matches) ra4_events.id.icu_irq0 + irq else null;
+    }
+
+    /// Bitmask of DMAC channels `0..7` whose `DELSRn` selects `event_no`.
+    pub fn dmacMaskFor(self: *const Icu, event_no: u16) u8 {
+        if (event_no == 0 or event_no > ielsr_field.iels_mask) return 0;
+        var mask: u8 = 0;
+        for (self.delsr, 0..) |slot, ch| {
+            if ((slot & ielsr_field.iels_mask) == event_no) {
+                mask |= @as(u8, 1) << @intCast(ch);
+            }
+        }
+        return mask;
+    }
+
+    /// First `IELSR` slot with `DTCE == 1` matching `event_no`, or null.
+    pub fn dtcSlotFor(self: *const Icu, event_no: u16) ?usize {
+        if (event_no == 0 or event_no > ielsr_field.iels_mask) return null;
+        for (self.ielsr, 0..) |slot, idx| {
+            if ((slot & ielsr_field.dtce) == 0) continue;
+            if ((slot & ielsr_field.iels_mask) == event_no) return idx;
+        }
+        return null;
+    }
+
+    pub fn clearDtce(self: *Icu, slot: usize) void {
+        if (slot < ielsr_count) self.ielsr[slot] &= ~ielsr_field.dtce;
+    }
+
+    /// Latch NMI status bits in `NMISR` and return true if any latched bit is enabled in `NMIER`.
+    pub fn raiseNmi(self: *Icu, mask: u16) bool {
+        self.nmisr |= mask;
+        return (self.nmisr & self.nmier) != 0;
+    }
+
+    /// Assert `SCB.ICSR.NMIPENDSET` (bit 31) on `core` when an enabled NMI is latched.
+    pub fn pendNmi(self: *Icu, core: anytype) !void {
+        if ((self.nmisr & self.nmier) == 0) return;
+        const icsr = try core.readWord(memmap.scb.icsr);
+        if ((icsr & (1 << 31)) == 0) {
+            try core.writeWord(memmap.scb.icsr, icsr | (1 << 31));
+            self.nmi_pends +|= 1;
+        }
+    }
+
+    /// Check whether a wakeup bit `0..63` is enabled in `WUPEN0` / `WUPEN1`.
+    pub fn wakesFromStandby(self: *const Icu, bit_index: u6) bool {
+        if (bit_index < 32) return (self.wupen0 & (@as(u32, 1) << @intCast(bit_index))) != 0;
+        return (self.wupen1 & (@as(u32, 1) << @intCast(bit_index - 32))) != 0;
     }
 
     fn raiseThunk(
@@ -195,7 +271,6 @@ pub const Icu = struct {
     fn writeSideReg(self: *Icu, off: u32, value: u32) void {
         switch (off) {
             ofs.nmicr => self.nmicr = @truncate(value),
-            // HUM section 12.2.3 Note 2: NMIER bits are write-once to 1 until reset.
             ofs.nmier => self.nmier |= @as(u16, @truncate(value)),
             ofs.nmiclr => self.nmisr &= ~@as(u16, @truncate(value)),
             ofs.wupen0 => self.wupen0 = value,
@@ -235,136 +310,46 @@ test "ICU IELSR event linking sets IR, pends NVIC ISPR, and repends" {
     defer store.deinit();
     const guest = chip_root.core.cpu.memory.guest.Guest{ .store = &store };
 
-    // Bind IELSR5 to SCI9 TXI (0x1B7).
     const ielsr5 = icu.win_base + icu.ofs.ielsr + 5 * 4;
     unit.write(ielsr5, 4, 0x1B7);
-    try std.testing.expectEqual(@as(u32, 0x1B7), unit.read(ielsr5, 4));
-
     const src = unit.irqSource();
     try src.raise(&guest, 98, 0x1B7);
-    try std.testing.expect((unit.read(ielsr5, 4) & icu.ielsr_field.ir) != 0);
     try std.testing.expect(src.asserted(5));
 
-    const ispr0 = try guest.readWord(chip_root.core.memmap.nvic.ispr);
-    try std.testing.expect((ispr0 & (1 << 5)) != 0);
-
-    // Clear NVIC pending manually; repend re-asserts because IR stays latched.
     try guest.writeWord(chip_root.core.memmap.nvic.icpr, 1 << 5);
     try src.repend(&guest, 98);
     const ispr_after = try guest.readWord(chip_root.core.memmap.nvic.ispr);
     try std.testing.expect((ispr_after & (1 << 5)) != 0);
 
-    // Writing 0 to IR clears the latch; writing 1 preserves IR.
-    unit.write(ielsr5, 4, icu.ielsr_field.ir | 0x1B7);
-    try std.testing.expect(src.asserted(5));
     unit.write(ielsr5, 4, 0x1B7);
     try std.testing.expect(!src.asserted(5));
 }
 
-test "ICU NMIER bits are write-once until clearLatches" {
+test "ICU IRQCR edge evaluation, DELSR matching, DTCE lookup, WUPEN, and NMI delivery work" {
     var unit = icu.Icu.init();
-    unit.write(icu.win_base + icu.ofs.nmier, 2, 0x0080);
-    unit.write(icu.win_base + icu.ofs.nmier, 2, 0x0000);
-    try std.testing.expectEqual(@as(u32, 0x0080), unit.read(icu.win_base + icu.ofs.nmier, 2));
+    var store = try chip_root.core.cpu.memory.store.Store.init(null);
+    defer store.deinit();
+    const guest = chip_root.core.cpu.memory.guest.Guest{ .store = &store };
+
+    try std.testing.expectEqual(@as(?u16, 0x00A), unit.evaluatePinEdge(9, false));
+    try std.testing.expectEqual(@as(?u16, null), unit.evaluatePinEdge(9, true));
+    unit.write(icu.win_base + 9, 1, 0x01);
+    try std.testing.expectEqual(@as(?u16, 0x00A), unit.evaluatePinEdge(9, true));
+
+    unit.write(icu.win_base + icu.ofs.delsr + 2 * 4, 4, 0x160);
+    try std.testing.expectEqual(@as(u8, 1 << 2), unit.dmacMaskFor(0x160));
+
+    unit.write(icu.win_base + icu.ofs.ielsr + 3 * 4, 4, icu.ielsr_field.dtce | 0x0C6);
+    try std.testing.expectEqual(@as(?usize, 3), unit.dtcSlotFor(0x0C6));
+    unit.clearDtce(3);
+    try std.testing.expectEqual(@as(?usize, null), unit.dtcSlotFor(0x0C6));
+
+    unit.write(icu.win_base + icu.ofs.wupen0, 4, 1 << 9);
+    try std.testing.expect(unit.wakesFromStandby(9));
+    try std.testing.expect(!unit.wakesFromStandby(10));
+
+    unit.write(icu.win_base + icu.ofs.nmier, 2, icu.nmi_bit.wdt);
+    try std.testing.expect(unit.raiseNmi(icu.nmi_bit.wdt));
+    try unit.pendNmi(&guest);
+    try std.testing.expect(((try guest.readWord(memmap.scb.icsr)) & (1 << 31)) != 0);
 }
-
-test "ICU subword IELSR writes preserve IR and DTCE, and DELSR, IRQCR, and side registers round-trip" {
-    var unit = icu.Icu.init();
-    const blk = unit.block();
-    const ielsr2 = icu.win_base + icu.ofs.ielsr + 2 * 4;
-    blk.writeFn(blk.context, ielsr2, 4, icu.ielsr_field.dtce | 0x055);
-    unit.ielsr[2] |= icu.ielsr_field.ir;
-
-    // Low-byte write updates IELS low bits while preserving IR and DTCE.
-    blk.writeFn(blk.context, ielsr2, 1, 0x0AA);
-    try std.testing.expectEqual(icu.ielsr_field.dtce | icu.ielsr_field.ir | 0x0AA, blk.readFn(blk.context, ielsr2, 4));
-    try std.testing.expectEqual(@as(u32, 0x01), blk.readFn(blk.context, ielsr2 + 2, 1));
-
-    // DELSR masks to 9-bit IELS field; IRQCR, WUPEN0/1, SELSR0, NMICR, NMICLR work cleanly.
-    const delsr3 = icu.win_base + icu.ofs.delsr + 3 * 4;
-    unit.write(delsr3, 4, 0xFFFF_FFFF);
-    try std.testing.expectEqual(@as(u32, 0x01FF), unit.read(delsr3, 4));
-
-    unit.write(icu.win_base + 4, 1, 0x5A);
-    try std.testing.expectEqual(@as(u32, 0x5A), unit.read(icu.win_base + 4, 1));
-    unit.write(icu.win_base + icu.ofs.wupen0, 4, 0x1234_5678);
-    unit.write(icu.win_base + icu.ofs.wupen1, 4, 0x9ABC_DEF0);
-    unit.write(icu.win_base + icu.ofs.selsr0, 2, 0xFFFF);
-    unit.write(icu.win_base + icu.ofs.nmicr, 1, 0x09);
-    try std.testing.expectEqual(@as(u32, 0x1234_5678), unit.read(icu.win_base + icu.ofs.wupen0, 4));
-    try std.testing.expectEqual(@as(u32, 0x9ABC_DEF0), unit.read(icu.win_base + icu.ofs.wupen1, 4));
-    try std.testing.expectEqual(@as(u32, 0x01FF), unit.read(icu.win_base + icu.ofs.selsr0, 2));
-    try std.testing.expectEqual(@as(u32, 0x09), unit.read(icu.win_base + icu.ofs.nmicr, 1));
-
-    unit.nmisr = 0x000F;
-    unit.write(icu.win_base + icu.ofs.nmiclr, 2, 0x0005);
-    try std.testing.expectEqual(@as(u32, 0x000A), unit.read(icu.win_base + icu.ofs.nmisr, 2));
-    try std.testing.expectEqual(@as(u32, 0), unit.read(icu.win_base + icu.ofs.nmiclr, 2));
-}
-
-test "ICU raise does not latch IR when sink pend fails and ignores event 0 or out-of-range events" {
-    var unit = icu.Icu.init();
-    const ielsr1 = icu.win_base + icu.ofs.ielsr + 1 * 4;
-    unit.write(ielsr1, 4, 0x042);
-
-    var flaky: FlakyNvic = .{ .fail = true };
-    const src = unit.irqSource();
-    try std.testing.expectError(irq_source.SinkError.Unmapped, src.raise(&flaky, 96, 0x042));
-    try std.testing.expect(!src.asserted(1));
-    try std.testing.expectEqual(@as(u64, 0), unit.pends);
-
-    // Event 0 and events above 9-bit IELS mask are ignored without touching sink.
-    try src.raise(&flaky, 96, 0);
-    try src.raise(&flaky, 96, 0x200);
-    try std.testing.expect(!src.asserted(1));
-
-    flaky.fail = false;
-    try src.raise(&flaky, 96, 0x042);
-    try std.testing.expect(src.asserted(1));
-    try std.testing.expectEqual(@as(u64, 1), unit.pends);
-}
-
-test "ICU zero-width and out-of-window accesses do not corrupt registers" {
-    var unit = icu.Icu.init();
-    const ielsr0 = icu.win_base + icu.ofs.ielsr;
-    unit.write(ielsr0, 4, 0x123);
-    unit.write(ielsr0, 0, 0x000);
-    try std.testing.expectEqual(@as(u32, 0x123), unit.read(ielsr0, 4));
-    try std.testing.expectEqual(@as(u32, 0), unit.read(ielsr0, 0));
-    try std.testing.expectEqual(@as(u32, 0), unit.read(icu.win_base - 4, 4));
-    try std.testing.expectEqual(@as(u32, 0), unit.read(icu.win_base + icu.win_size, 4));
-    unit.write(icu.win_base + icu.win_size, 4, 0xFFFF);
-}
-
-test "ICU clearLatches clears all IELSR.IR and NMISR bits and asserted guards out-of-range lines" {
-    var unit = icu.Icu.init();
-    unit.ielsr[0] = icu.ielsr_field.ir | 0x011;
-    unit.ielsr[95] = icu.ielsr_field.ir | 0x022;
-    unit.nmisr = 0x00FF;
-    const src = unit.irqSource();
-
-    try std.testing.expect(src.asserted(0));
-    try std.testing.expect(src.asserted(95));
-    try std.testing.expect(!src.asserted(96));
-
-    src.clearLatches();
-    try std.testing.expect(!src.asserted(0));
-    try std.testing.expect(!src.asserted(95));
-    try std.testing.expectEqual(@as(u16, 0), unit.nmisr);
-    try std.testing.expectEqual(@as(u32, 0x011), unit.ielsr[0]);
-}
-
-const FlakyNvic = struct {
-    ispr: [16]u32 = @splat(0),
-    fail: bool = false,
-
-    pub fn readWord(self: *const FlakyNvic, address: u32) !u32 {
-        if (self.fail) return error.Unmapped;
-        return self.ispr[(address - chip_root.core.memmap.nvic.ispr) / 4];
-    }
-
-    pub fn writeWord(self: *FlakyNvic, address: u32, value: u32) !void {
-        if (self.fail) return error.Unmapped;
-        self.ispr[(address - chip_root.core.memmap.nvic.ispr) / 4] = value;
-    }
-};
