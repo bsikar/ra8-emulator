@@ -2,18 +2,24 @@
 //! front-panel parts (RA8EMU-1151).
 const std = @import("std");
 
-const board_switches = @import("switches.zig");
 const chip_gpio = @import("ra8_chip").periph.gpio;
+const chip_pfs = @import("ra8_chip").periph.pfs;
 const external = @import("external/memory.zig");
 const panels = @import("panels.zig");
+const Part = @import("ra8_chip").core.part.Part;
 const request = @import("ra8_components").request;
+const touch_input = @import("ra8_components").touch_input;
+const user_switch = @import("ra8_components").user_switch;
 
 pub const max_fits: usize = 4;
 pub const max_leds: usize = 8;
 pub const max_switches: usize = 8;
 
-/// The shipped EK-RA8D2 profile, the board a run gets when it names none.
+/// The shipped board profiles.
 pub const ek_ra8d2 = @embedFile("ek_ra8d2.board");
+pub const ek_ra8p1 = @embedFile("boards/ek_ra8p1.board");
+pub const fpb_ra8e1 = @embedFile("boards/fpb_ra8e1.board");
+pub const fpb_ra4t1 = @embedFile("boards/fpb_ra4t1.board");
 
 pub const Led = struct {
     port: u8,
@@ -49,6 +55,26 @@ pub const Profile = struct {
         for (self.switches[0..self.switch_count]) |one| if (one.port == port and one.pin == pin) return one;
         return null;
     }
+
+    /// Apply this profile's LED and switch declarations onto GPIO and touch/switch input.
+    pub fn applyFrontPanel(self: Profile, pins: *chip_gpio.Gpio, touch_in: *touch_input.Input) void {
+        if (self.led_count > 0) {
+            var tracked: [max_leds]chip_gpio.TrackedLed = undefined;
+            for (self.leds[0..self.led_count], 0..) |led, i| {
+                tracked[i] = .{ .port = led.port, .pin = led.pin };
+            }
+            pins.configureLeds(tracked[0..self.led_count]);
+        }
+        if (self.switch_count > 0) {
+            var sws: [max_switches]user_switch.Switch = undefined;
+            for (self.switches[0..self.switch_count], 0..) |sw, i| {
+                pins.pullUp(sw.port, sw.pin);
+                const irq = chip_pfs.capabilities.get(sw.port, sw.pin).irq orelse 0;
+                sws[i] = .{ .name = sw.label, .port = sw.port, .pin = sw.pin, .irq = irq };
+            }
+            touch_in.setSwitches(sws[0..self.switch_count]);
+        }
+    }
 };
 
 const Where = struct { port: u8, pin: u4 };
@@ -70,8 +96,19 @@ pub const Error = error{
 
 /// Parse `text` when supplied, or default to EK-RA8D2 only when `attach_ra8` is true.
 pub fn resolveDefault(text: ?[]const u8, attach_ra8: bool) Error!Profile {
+    return resolveForPart(text, .ra8d2, attach_ra8);
+}
+
+/// Parse `text` when supplied, or resolve the shipped board profile for `which`.
+pub fn resolveForPart(text: ?[]const u8, which: Part, attach_ra8: bool) Error!Profile {
     if (text) |supplied| return parse(supplied);
-    return if (attach_ra8) parse(ek_ra8d2) else .{};
+    return switch (which) {
+        .ra8d2 => if (attach_ra8) parse(ek_ra8d2) else .{},
+        .ra8p1 => if (attach_ra8) parse(ek_ra8p1) else .{},
+        .ra8e1 => parse(fpb_ra8e1),
+        .ra4t1 => parse(fpb_ra4t1),
+        .hx6538, .generic => .{},
+    };
 }
 
 /// Read the stable version-1 profile. Memory and front-panel keys are
@@ -232,17 +269,11 @@ fn parsePin(text: []const u8) error{BadPin}!Where {
 }
 
 fn isTrackedLed(where: Where) bool {
-    for (chip_gpio.leds) |led| {
-        if (led.port == where.port and led.pin == where.pin) return true;
-    }
-    return false;
+    return where.port < chip_gpio.port_count;
 }
 
 fn isTrackedSwitch(where: Where) bool {
-    for (board_switches.user) |one| {
-        if (one.port == where.port and one.pin == where.pin) return true;
-    }
-    return false;
+    return where.port < chip_gpio.port_count;
 }
 
 fn parseRegion(text: []const u8) Error!external.RegionConfig {
@@ -363,10 +394,10 @@ test "front-panel entries reject bad and untracked pads" {
         error.BadLed,
         parse("version=1\nled=P600,0x001F,LED1\nled=P600,0x07E0,LED2\n"),
     );
-    try std.testing.expectError(error.UntrackedLed, parse("version=1\nled=P101,0x001F,X\n"));
+    try std.testing.expectError(error.UntrackedLed, parse("version=1\nled=PF00,0x001F,X\n"));
     try std.testing.expectError(error.BadSwitch, parse("version=1\nswitch=P009\n"));
     try std.testing.expectError(error.BadSwitch, parse("version=1\nswitch=P009,SW1,\n"));
-    try std.testing.expectError(error.UntrackedSwitch, parse("version=1\nswitch=P101,X\n"));
+    try std.testing.expectError(error.UntrackedSwitch, parse("version=1\nswitch=PF00,X\n"));
     try std.testing.expectError(error.BadPanel, parse("version=1\npanel=missing\n"));
     try std.testing.expectError(error.BadPanel, parse("version=1\npanel=none\npanel=ek_ra8d2\n"));
 }
@@ -405,4 +436,37 @@ test "shipped EK-RA8D2 board profile satisfies memory, pad, and panel invariants
     }
     const panel = parsed.panel orelse return error.BadPanel;
     try std.testing.expect(panel.width > 0 and panel.height > 0 and panel.ppi > 0);
+}
+
+test "shipped EK-RA8P1, FPB-RA8E1, and FPB-RA4T1 board profiles parse and apply LEDs/switches" {
+    const p1 = try resolveForPart(null, .ra8p1, true);
+    try std.testing.expectEqual(@as(u32, 64 * 1024 * 1024), p1.memory.ospi.size);
+    try std.testing.expectEqual(@as(u32, 64 * 1024 * 1024), p1.memory.sdram.size);
+    try std.testing.expectEqual(@as(usize, 3), p1.led_count);
+
+    const e1 = try resolveForPart(null, .ra8e1, false);
+    try std.testing.expectEqual(@as(usize, 2), e1.led_count);
+    try std.testing.expectEqual(@as(u8, 4), e1.leds[0].port);
+    try std.testing.expectEqual(@as(u4, 4), e1.leds[0].pin);
+    try std.testing.expectEqual(@as(u8, 4), e1.leds[1].port);
+    try std.testing.expectEqual(@as(u4, 8), e1.leds[1].pin);
+    try std.testing.expectEqual(@as(usize, 1), e1.switch_count);
+    try std.testing.expectEqualStrings("S1", e1.switches[0].label);
+
+    var pins = chip_gpio.Gpio.init();
+    var input: touch_input.Input = .{};
+    e1.applyFrontPanel(&pins, &input);
+    try std.testing.expectEqual(@as(usize, 2), pins.trackedLedCount());
+    try std.testing.expect(pins.pinLevel(0, 9));
+    pins.applyWrite(chip_gpio.regAddress(4, chip_gpio.pcntr1), 4, (@as(u32, 1) << (16 + 4)) | (1 << 4));
+    try std.testing.expectEqual(@as(u1, 1), pins.ledLevel(0));
+    try std.testing.expectEqual(@as(u32, 1), pins.ledEdges(0));
+
+    const t1 = try resolveForPart(null, .ra4t1, false);
+    try std.testing.expectEqual(@as(usize, 2), t1.led_count);
+    try std.testing.expectEqual(@as(u8, 2), t1.leds[0].port);
+    try std.testing.expectEqual(@as(u4, 12), t1.leds[0].pin);
+    try std.testing.expectEqual(@as(usize, 1), t1.switch_count);
+    try std.testing.expectEqual(@as(u8, 2), t1.switches[0].port);
+    try std.testing.expectEqual(@as(u4, 5), t1.switches[0].pin);
 }

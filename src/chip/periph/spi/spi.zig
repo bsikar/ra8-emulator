@@ -31,6 +31,7 @@ pub const frame = frames;
 pub const win_base: u32 = 0x4035_C000;
 pub const channel_stride: u32 = 0x100;
 pub const channel_count: usize = 2;
+pub const select_count: usize = 4;
 pub const win_span: u32 = channel_stride * @as(u32, channel_count);
 
 /// The registers this model interprets. Everything else in the window is
@@ -108,8 +109,10 @@ pub const Channel = struct {
     narrow_reads: u32 = 0,
     /// SPCR2 stores made while SPE was set: the register did not move.
     locked: enable_lock.Locked = .{},
-    /// What is on the wire, when anything is.
+    /// Legacy default peripheral wired to this channel (SSL0 fallback).
     device: ?Device = null,
+    /// Per-chip-select (`SSL0..SSL3`) peripherals wired to this channel.
+    devices: [select_count]?Device = @splat(null),
 
     pub fn enabled(self: *const Channel) bool {
         return self.spcr & field.spe != 0;
@@ -177,24 +180,29 @@ pub const Channel = struct {
         self.frames +%= 1;
     }
 
-    /// What the receive shifter clocks in behind that frame. The inverting
-    /// tie is checked first because SPLP and SPLP2 can both be set and only
-    /// one line comes back.
+    pub fn selectedSsl(self: *const Channel) u2 {
+        return frames.selectOf(self.shadow[frames.off.spcmd0 / 4]);
+    }
+
+    pub fn activeDevice(self: *const Channel) ?Device {
+        return self.devices[self.selectedSsl()] orelse self.device;
+    }
+
+    pub fn hasDevice(self: *const Channel) bool {
+        if (self.device != null) return true;
+        for (self.devices) |slot| if (slot != null) return true;
+        return false;
+    }
+
     fn receive(self: *Channel, shape: frames.Frame, word: u32) u32 {
         if (self.inverting()) return ~word & shape.mask();
         if (self.loopback()) return word;
-        if (self.device != null) return self.exchange(shape, word);
-        // Nothing drives the line.
+        if (self.activeDevice() != null) return self.exchange(shape, word);
         return 0;
     }
 
-    /// Hand the frame to whatever is on the line, a byte at a time and most
-    /// significant first, which is the order the bits leave the pin. The
-    /// frame is turned end for end on the way out when LSBF is set and
-    /// turned back on the way in, so a byte-oriented device sees what it
-    /// would see on a wire.
     fn exchange(self: *Channel, shape: frames.Frame, word: u32) u32 {
-        const on_line = self.device orelse return 0;
+        const on_line = self.activeDevice() orelse return 0;
         const wire = shape.onWire(word);
         var taken: u6 = shape.width.bytes();
         var back: u32 = 0;
@@ -250,6 +258,13 @@ pub const Spi = struct {
     pub fn attachDevice(self: *Spi, index: usize, on_line: Device) void {
         if (index >= channel_count) return;
         self.channels[index].device = on_line;
+        self.channels[index].devices[0] = on_line;
+    }
+
+    pub fn attachDeviceOn(self: *Spi, index: usize, select: u2, on_line: Device) void {
+        if (index >= channel_count) return;
+        self.channels[index].devices[select] = on_line;
+        if (self.channels[index].device == null) self.channels[index].device = on_line;
     }
 
     pub fn quiet(self: *const Spi) bool {

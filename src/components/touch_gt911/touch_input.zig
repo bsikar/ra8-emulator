@@ -26,12 +26,19 @@ const user_switch = @import("../user_switch/user_switch.zig");
 
 /// Longest line kept. A longer one is dropped whole and counted.
 pub const line_bytes: usize = 32;
+pub const max_switches: usize = 8;
+pub const max_switch_name: usize = 16;
 
 pub const Input = struct {
     /// The host touch stream, filled by the application. Null reads nothing.
     source: ?ByteSource = null,
     /// The user switches the stream may name, from the board.
     switches: []const user_switch.Switch = &.{},
+    owned_switches: [max_switches]user_switch.Switch = undefined,
+    owned_switch_count: usize = 0,
+    owned_names: [max_switches][max_switch_name]u8 = @splat(@splat(0)),
+    owned_name_lens: [max_switches]u8 = @splat(0),
+
     line: [line_bytes]u8 = undefined,
     len: usize = 0,
     /// The current line ran past line_bytes and is being skipped.
@@ -46,6 +53,31 @@ pub const Input = struct {
     edges: pin_irq.Queue = .{},
     /// Lines that were not a contact, or a contact the full queue refused.
     refused: u32 = 0,
+
+    /// Replace the active switch list with a profile-driven set stored inline.
+    pub fn setSwitches(self: *Input, items: []const user_switch.Switch) void {
+        const count = @min(items.len, max_switches);
+        self.owned_switch_count = count;
+        for (items[0..count], 0..) |item, i| {
+            const name_len = @min(item.name.len, max_switch_name);
+            @memcpy(self.owned_names[i][0..name_len], item.name[0..name_len]);
+            self.owned_name_lens[i] = @intCast(name_len);
+            self.owned_switches[i] = .{ .name = &.{}, .port = item.port, .pin = item.pin, .irq = item.irq };
+        }
+    }
+
+    fn switchCount(self: *const Input) usize {
+        return if (self.owned_switch_count > 0) self.owned_switch_count else self.switches.len;
+    }
+
+    fn switchAt(self: *const Input, index: usize) user_switch.Switch {
+        if (self.owned_switch_count > 0) {
+            var sw = self.owned_switches[index];
+            sw.name = self.owned_names[index][0..self.owned_name_lens[index]];
+            return sw;
+        }
+        return self.switches[index];
+    }
 
     /// Move every complete line waiting on the handle onto the panel.
     /// A partial line waits for its newline. End of file stops the polling
@@ -105,8 +137,10 @@ pub const Input = struct {
 
     /// "swN down" or "swN up": true when the line named a switch at all.
     fn feedSwitch(self: *Input, pins: *gpio.Gpio, text: []const u8) bool {
-        for (self.switches) |one| {
-            if (!std.mem.startsWith(u8, text, one.name)) continue;
+        for (0..self.switchCount()) |idx| {
+            const one = self.switchAt(idx);
+            if (text.len < one.name.len) continue;
+            if (!std.ascii.eqlIgnoreCase(text[0..one.name.len], one.name)) continue;
             if (text.len > one.name.len and text[one.name.len] != ' ') continue;
             const verb = std.mem.trim(u8, text[one.name.len..], " ");
             const pressed = std.mem.eql(u8, verb, "down");

@@ -11,6 +11,7 @@ const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
 const mstp = @import("ra8_chip").periph.mstp;
 const octaclk = @import("ra8_chip").periph.octaclk;
 const plug = @import("../../plug.zig");
+const profile = @import("../../profile.zig");
 const ra8e1 = @import("ra8_chip").vendor.renesas.ra8e1;
 const registry = @import("ra8_chip").periph.registry;
 const sci = @import("ra8_chip").periph.sci;
@@ -26,7 +27,7 @@ pub fn attach(self: *Board, memory: Guest) !void {
     self.modules.resetRa8e1();
 
     self.pins = gpio.Gpio.init();
-    self.pins.pullUp(0, 9); // S1 = P009 active-low (R20UT5474EG0100 Table 2).
+    (profile.parse(profile.fpb_ra8e1) catch unreachable).applyFrontPanel(&self.pins, &self.touch_input);
     try self.bus.add(self.pins.blockRa8e1());
     self.pinfunc.resetRa8e1();
     for (self.pinfunc.blocksRa8e1()) |block| {

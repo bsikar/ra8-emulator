@@ -1,0 +1,6 @@
+# FPB-RA8E1 Fast Prototyping Board (R20UT5474EG0100), profile format version 1.
+version=1
+led=P404,0x07E0,LED1 GREEN
+led=P408,0x07E0,LED2 GREEN
+switch=P009,S1
+panel=none

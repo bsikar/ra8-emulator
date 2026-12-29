@@ -14,20 +14,20 @@
 //! bus registry's call when the model is attached.
 const std = @import("std");
 
+const chip_gpio = @import("ra8_chip").periph.gpio;
 const riic_bus = @import("ra8_chip").periph.riic.bus;
 
 pub const Kind = enum { i2c, spi, uart, gpio };
 
-/// The board's two I2C lines (src/board/i2c.zig).
-pub const Line = enum { riic, touch };
+/// The board's I2C lines: shared `riic`, per-channel `riic0..2`, and `touch` (I3C).
+pub const Line = enum { riic, riic0, riic1, riic2, touch };
 
-/// How many of each the RA8D2 has: SPI_B channels 0..1 with SSL0..3, SCI
-/// channels 0..9, and ports 0..B with pins 00..15 (HUM Ch 19, 34, 36).
+/// Channel and pad ceilings: SPI_B 0..1 (SSL0..3), SCI 0..9, and ports P0..PE (15).
 pub const limits = struct {
     pub const spi_channels: u8 = 2;
     pub const spi_selects: u8 = 4;
     pub const sci_channels: u8 = 10;
-    pub const ports: u8 = 12;
+    pub const ports: u8 = chip_gpio.port_count;
     pub const pins: u8 = 16;
 };
 
@@ -151,10 +151,11 @@ test "a GPIO endpoint takes the RA pin name" {
     const at = try parse("gpio:P006");
     try std.testing.expectEqual(@as(u4, 0), at.gpio.port);
     try std.testing.expectEqual(@as(u4, 6), at.gpio.pin);
-    const high = try parse("gpio:PB15");
-    try std.testing.expectEqual(@as(u4, 0xB), high.gpio.port);
+    const high = try parse("gpio:PE15");
+    try std.testing.expectEqual(@as(u4, 0xE), high.gpio.port);
     try std.testing.expectEqual(@as(u4, 15), high.gpio.pin);
-    try std.testing.expectError(error.OutOfRange, parse("gpio:PC00"));
+    try std.testing.expectEqual(@as(u4, 0xC), (try parse("gpio:PC00")).gpio.port);
+    try std.testing.expectError(error.OutOfRange, parse("gpio:PF00"));
     try std.testing.expectError(error.OutOfRange, parse("gpio:P016"));
     try std.testing.expectError(error.Malformed, parse("gpio:006"));
 }
@@ -163,4 +164,10 @@ test "a missing or unknown kind is refused" {
     try std.testing.expectError(error.Malformed, parse("i2c"));
     try std.testing.expectError(error.Malformed, parse("i2c:"));
     try std.testing.expectError(error.UnknownKind, parse("can:can0"));
+}
+
+test "I2C endpoints accept per-channel riic0..2 selectors" {
+    try std.testing.expectEqual(Line.riic0, (try parse("i2c:riic0@0x48")).i2c.line);
+    try std.testing.expectEqual(Line.riic1, (try parse("i2c:riic1@0x48")).i2c.line);
+    try std.testing.expectEqual(Line.riic2, (try parse("i2c:riic2@0x48")).i2c.line);
 }

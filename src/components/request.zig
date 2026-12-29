@@ -11,9 +11,8 @@ const endpoint = @import("endpoint.zig");
 const fault_spec = @import("fault/spec.zig");
 const parts = @import("parts.zig");
 
-/// How many extra models one run may attach: the RIIC registry's own
-/// depth per line (riic_bus.max_devices).
-pub const max: usize = 4;
+/// How many extra models one run may attach (aligned with `parts_manifest.max_attaches`).
+pub const max: usize = 16;
 
 pub const Request = struct {
     name: []const u8,

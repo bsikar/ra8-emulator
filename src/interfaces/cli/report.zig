@@ -325,18 +325,21 @@ fn leds(board: *Board, out: Writer) !void {
         return;
     }
     try out.print("GPIO LEDs:", .{});
-    for (gpio.leds, 0..) |led, i| {
-        try out.print(" [{s} {s} x{d}]", .{
-            led.name,
-            if (board.pins.ledLevel(i) == 1) "ON" else "OFF",
-            board.pins.ledEdges(i),
-        });
+    for (0..board.pins.trackedLedCount()) |i| {
+        const t = board.pins.trackedLed(i) orelse continue;
+        const lvl = if (board.pins.ledLevel(i) == 1) "ON" else "OFF";
+        const edges = board.pins.ledEdges(i);
+        const known = for (gpio.leds) |k| {
+            if (k.port == t.port and k.pin == t.pin) break k.name;
+        } else null;
+        if (known) |n| {
+            try out.print(" [{s} {s} x{d}]", .{ n, lvl, edges });
+        } else {
+            try out.print(" [LED{d} P{X}{d:0>2} {s} x{d}]", .{ i + 1, t.port, t.pin, lvl, edges });
+        }
     }
     try out.print("\n", .{});
 }
-
-/// Reboots the run actually performed. Silent on a run that never reset,
-/// which is nearly all of them.
 pub fn reboots(out: Writer, pending: reboot.Reboot) !void {
     if (pending.performed == 0) return;
     try out.print(

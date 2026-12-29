@@ -12,6 +12,7 @@ const cli = @import("cli.zig");
 const host_sock = @import("ra8_host").sock;
 const host_worker = @import("ra8_host").worker;
 const pacing = @import("ra8_session").run.pacing;
+const Part = @import("ra8_chip").core.part.Part;
 const parts_dir = @import("ra8_rpc").parts_dir;
 const profile = @import("ra8_board").profile;
 const request = @import("ra8_components").request;
@@ -62,6 +63,11 @@ pub fn applyPartsDir(allocator: std.mem.Allocator, io: std.Io, options: *cli.Opt
             options.sdhi.writable = options.sdhi.writable or m.sd_writable;
         }
     }
+    if (options.camera.kind == .gradient and !options.history.camera_set) {
+        if (loaded.camera_image_path) |img| {
+            options.camera = .{ .kind = .image, .arg = img };
+        }
+    }
     for (m.attachItems()) |ask| {
         if (options.attach_count >= options.attaches.len) return error.TooManyAttaches;
         options.attaches[options.attach_count] = ask;
@@ -85,7 +91,14 @@ pub fn fit(board: *Board, allocator: std.mem.Allocator, io: std.Io, options: cli
     board.clock.pace.mode = .virtual;
     if (options.rtc_start) |start| board.clock.seed(try rtc_start.resolve(start, io));
     board.panel_vsync = options.panel_vsync;
-    const profile_fits = try loadProfile(allocator, io, options.board_profile, chosen.memory.attach_ra8_blocks);
+    const profile_fits = try loadProfile(
+        allocator,
+        io,
+        options.board_profile,
+        chosen.part,
+        chosen.memory.attach_ra8_blocks,
+    );
+    profile_fits.applyFrontPanel(&board.pins, &board.touch_input);
     board.external_memory = profile_fits.memory;
     if (chosen.memory.has_external) try board.nor.resize(profile_fits.memory.ospi.size);
     var asks: [profile.max_fits + request.max]request.Request = undefined;
@@ -148,9 +161,15 @@ fn setBattery(board: *Board, options: cli.Options) !void {
     };
 }
 
-/// Load a selected profile, or the shipped EK-RA8D2 default when RA8 blocks attach.
-fn loadProfile(allocator: std.mem.Allocator, io: std.Io, path: ?[]const u8, attach_ra8: bool) !profile.Profile {
-    const profile_path = path orelse return profile.resolveDefault(null, attach_ra8);
+/// Load a selected profile, or the shipped default for `which`.
+fn loadProfile(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    path: ?[]const u8,
+    which: Part,
+    attach_ra8: bool,
+) !profile.Profile {
+    const profile_path = path orelse return profile.resolveForPart(null, which, attach_ra8);
     const contents = try std.Io.Dir.cwd().readFileAlloc(io, profile_path, allocator, .limited(64 * 1024));
     return profile.parse(contents);
 }

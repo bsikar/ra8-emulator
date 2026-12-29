@@ -1,0 +1,6 @@
+# FPB-RA4T1 Fast Prototyping Board (R20UT5524EG0100), profile format version 1.
+version=1
+led=P212,0x07E0,LED1 GREEN
+led=P213,0x07E0,LED2 GREEN
+switch=P205,S1
+panel=none

@@ -92,6 +92,9 @@ pub const Wire = struct {
         if (at != .i2c) return catalog.Error.WrongEndpoint;
         switch (at.i2c.line) {
             .riic => try self.controller.attachDevice(part),
+            .riic0 => try self.controller.attachDeviceOn(0, part),
+            .riic1 => try self.controller.attachDeviceOn(1, part),
+            .riic2 => try self.controller.attachDeviceOn(2, part),
             .touch => try self.touchline.attachDevice(part),
         }
     }

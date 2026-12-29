@@ -28,6 +28,7 @@
 const std = @import("std");
 
 const capabilities = @import("../pfs/capabilities.zig");
+pub const led_tracker = @import("leds.zig");
 const periph = @import("../registry.zig");
 
 const chip_root = @import("../../root.zig");
@@ -87,6 +88,8 @@ const Led = struct {
     name: []const u8,
 };
 
+pub const max_leds: usize = led_tracker.max_leds;
+pub const TrackedLed = led_tracker.TrackedLed;
 pub const led_count: usize = 3;
 
 pub const leds = [led_count]Led{
@@ -109,9 +112,8 @@ pub const Gpio = struct {
     };
 
     ports: [port_count]Port = @splat(.{}),
-    /// Last level seen on each board LED, and how many times it changed.
-    led_level: [led_count]u1 = @splat(0),
-    led_edges: [led_count]u32 = @splat(0),
+    /// Profile-driven board LED level and edge tracking.
+    leds_state: led_tracker.Tracker = .{},
     /// Stores into PCNTR2, which the pads drive and firmware does not.
     refused: u32 = 0,
     /// Stores asking for a direction that a written pad cannot support.
@@ -135,8 +137,7 @@ pub const Gpio = struct {
     /// happened.
     pub fn reset(self: *Gpio) void {
         self.ports = @splat(.{});
-        self.led_level = @splat(0);
-        self.led_edges = @splat(0);
+        self.leds_state.resetState();
         self.refused = 0;
         self.direction_refused = 0;
         for (&self.ports, self.pull_ups) |*port, high| {
@@ -218,44 +219,41 @@ pub const Gpio = struct {
         return self.ports[port].level();
     }
 
+    pub fn configureLeds(self: *Gpio, items: []const TrackedLed) void {
+        self.leds_state.configure(items);
+    }
+
+    pub fn trackedLedCount(self: *const Gpio) usize {
+        return self.leds_state.count;
+    }
+
+    pub fn trackedLed(self: *const Gpio, index: usize) ?TrackedLed {
+        if (index >= self.leds_state.count) return null;
+        return self.leds_state.items[index];
+    }
+
     pub fn ledLevel(self: *const Gpio, index: usize) u1 {
-        if (index >= led_count) return 0;
-        return self.led_level[index];
+        return self.leds_state.level(index);
     }
 
     pub fn ledEdges(self: *const Gpio, index: usize) u32 {
-        if (index >= led_count) return 0;
-        return self.led_edges[index];
+        return self.leds_state.edgeCount(index);
     }
 
-    /// How many stores the port refused, for the run report.
     pub fn refusedStores(self: *const Gpio) u32 {
         return self.refused;
     }
 
     pub fn quiet(self: *const Gpio) bool {
-        for (self.led_edges) |edges| {
-            if (edges != 0) return false;
-        }
-        return true;
+        return self.leds_state.quiet();
     }
 
-    /// Apply a new output latch and count any board-LED edge it caused. Every
-    /// write path goes through here so PCNTR1 and PCNTR3 are counted alike.
     fn setLatch(self: *Gpio, index: u32, next: u16) void {
         const port = &self.ports[index];
         const before = port.podr;
         if (before == next) return;
         port.podr = next;
-        for (leds, 0..) |led, i| {
-            if (led.port != index) continue;
-            const bit = @as(u16, 1) << led.pin;
-            const was: u1 = if ((before & bit) != 0) 1 else 0;
-            const now: u1 = if ((next & bit) != 0) 1 else 0;
-            if (was == now) continue;
-            self.led_level[i] = now;
-            self.led_edges[i] += 1;
-        }
+        self.leds_state.updatePort(index, before, next);
     }
 
     /// A read of any width. The window is 32-bit registers spelled as pairs
@@ -647,6 +645,7 @@ test "GPIO masks only unsupported directions and counts one refusal per store" {
 
 test {
     _ = capabilities;
+    _ = led_tracker;
     _ = pins;
     _ = regs;
 }

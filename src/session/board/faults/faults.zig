@@ -72,6 +72,9 @@ pub const Faults = struct {
     fn line(self: *Faults, which: endpoint.Line) *riic_bus.Registry {
         return switch (which) {
             .riic => &self.board.wire.controller.devices,
+            .riic0 => &self.board.wire.controller.channel_devices[0],
+            .riic1 => &self.board.wire.controller.channel_devices[1],
+            .riic2 => &self.board.wire.controller.channel_devices[2],
             .touch => &self.board.wire.touchline.devices,
         };
     }
