@@ -28,9 +28,13 @@ pub fn save(board: anytype, writer: anytype) !void {
     try body(writer, board);
 }
 
+fn skipFor(comptime name: []const u8) []const []const u8 {
+    return if (std.mem.eql(u8, name, "adc")) &.{"sampler"} else none;
+}
+
 fn body(writer: anytype, board: anytype) !void {
     inline for (parts) |name| {
-        try fields.writeExcept(writer, @field(board, name), none);
+        try fields.writeExcept(writer, @field(board, name), skipFor(name));
     }
 }
 
@@ -42,7 +46,7 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
     var copies: Copies(@TypeOf(board)) = undefined;
     inline for (parts, 0..) |name, i| {
         copies[i] = @field(board, name);
-        try fields.readOver(&cursor, &copies[i], none);
+        try fields.readOver(&cursor, &copies[i], skipFor(name));
     }
     if (!cursor.done()) return Error.BadValue;
     inline for (parts, 0..) |name, i| {

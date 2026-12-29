@@ -34,6 +34,9 @@ pub const regs = @import("regs.zig");
 /// block also has the slot vocabulary.
 pub const route = @import("route.zig");
 
+/// Peripheral target mapping for ELSR[n] slots (HUM Table 19.2 & RA8E1).
+pub const target = @import("target.zig");
+
 /// Geometry, offsets and counts live with the map, and are re-exported so a
 /// caller that has the block does not have to reach past it.
 pub const win_base = regs.win_base;
@@ -139,6 +142,12 @@ pub const Elc = struct {
     /// register involved still reads back exactly as it would working.
     pub fn conduct(self: *Elc, event: u16) route.Arrival {
         return self.table.offer(event, self.enabled());
+    }
+
+    /// Offer one event to the link table and return the matched ELSR[n] slot hits
+    /// so the board can dispatch downstream peripheral actions.
+    pub fn conductDetailed(self: *Elc, event: u16) route.Offer {
+        return self.table.offerDetailed(event, self.enabled());
     }
 
     /// The software events generated since the last drain. The board raises
@@ -260,7 +269,7 @@ pub fn generatorAddress(index: usize) u32 {
 }
 
 /// The address of one ELSR peripheral slot.
-fn linkAddress(index: usize) u32 {
+pub fn linkAddress(index: usize) u32 {
     return win_base + off.elsr + off.elsr_stride * @as(u32, @intCast(index));
 }
 
@@ -587,6 +596,7 @@ test "a reserved word in the window answers zero and keeps nothing" {
 test {
     _ = regs;
     _ = route;
+    _ = target;
 }
 
 test "refused saturates when individual refusal counters sum past maxInt(u32)" {

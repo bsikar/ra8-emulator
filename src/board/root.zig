@@ -20,6 +20,7 @@ pub const custom_part_media = @import("custom_part_media.zig");
 pub const custom_part_selftest = @import("custom_part_selftest.zig");
 pub const custom_part_ui = @import("custom_part_ui.zig");
 pub const display_settled = @import("display_settled.zig");
+pub const elc_dispatch = @import("elc_dispatch.zig");
 pub const event_sink = @import("event_sink.zig");
 pub const external = @import("external/external.zig");
 pub const frame_capture = @import("frame_capture.zig");

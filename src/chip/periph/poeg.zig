@@ -11,6 +11,8 @@
 //!     NOT an OR of the output-disable request flags.
 const std = @import("std");
 
+const Bounded = @import("../core/bounded.zig").Bounded;
+const lanes = @import("lanes.zig");
 const periph = @import("registry.zig");
 
 /// POEG geometry. The Non-secure alias is folded onto this base by the bus.
@@ -24,22 +26,42 @@ pub const off_poegg: u32 = 0x00;
 
 /// POEGG fields (HUM Ch 21.2.1 pp. 872-873).
 pub const field = struct {
-    const pidf: u32 = 0x0000_0001;
-    const iocf: u32 = 0x0000_0002;
-    const ostpf: u32 = 0x0000_0004;
-    const ssf: u32 = 0x0000_0008;
-    const pide: u32 = 0x0000_0010;
-    const ioce: u32 = 0x0000_0020;
-    const ostpe: u32 = 0x0000_0040;
+    pub const pidf: u32 = 0x0000_0001;
+    pub const iocf: u32 = 0x0000_0002;
+    pub const ostpf: u32 = 0x0000_0004;
+    pub const ssf: u32 = 0x0000_0008;
+    pub const pide: u32 = 0x0000_0010;
+    pub const ioce: u32 = 0x0000_0020;
+    pub const ostpe: u32 = 0x0000_0040;
+    pub const cdre0: u32 = 0x0000_0100;
     pub const st: u32 = 0x0001_0000;
     pub const inv: u32 = 0x1000_0000;
-    /// Output-disable request flags that force GPT outputs high-impedance.
+    /// Output-disable request flags that force GPT outputs into safe state.
     pub const requests: u32 = pidf | iocf | ostpf | ssf;
     /// The three request flags only an external trigger source raises.
     pub const external: u32 = pidf | iocf | ostpf;
     /// Enable/polarity bits that can be modified only once after reset.
     const write_once: u32 = pide | ioce | ostpe | inv;
 };
+
+/// POEG group interrupt events (RA8D2/RA8P1 HUM Table 13.4: 0x0D7..0x0DA).
+pub const event = struct {
+    pub const group_a: u16 = 0x0D7;
+    pub const group_b: u16 = 0x0D8;
+    pub const group_c: u16 = 0x0D9;
+    pub const group_d: u16 = 0x0DA;
+    /// Incoming hardware events routed to POEG (HUM Fig 21.1 / Table 19.3).
+    pub const acmphs0: u16 = 0x0C6;
+    pub const acmphs3: u16 = 0x0C9;
+    pub const mosc_stop: u16 = 0x076;
+
+    pub fn forGroup(group: usize) u16 {
+        return group_a + @as(u16, @intCast(group));
+    }
+};
+
+/// Pending POEG group events drained by the board boundary.
+pub const Due = Bounded(u16, group_count);
 
 /// What asked for the shutoff.
 pub const Source = enum {
@@ -90,17 +112,20 @@ pub const Group = struct {
         return self.asserts == 0 and self.clears == 0 and self.faked == 0 and self.locked_writes == 0;
     }
 
-    fn settle(self: *Group, next: u32) void {
+    fn settle(self: *Group, next: u32) bool {
+        const prev = self.requests;
         const was = self.disabled();
         self.requests = next & field.requests;
         const now = self.disabled();
         if (!was and now) self.asserts +%= 1;
         if (was and !now) self.clears +%= 1;
+        return (self.requests & ~prev) != 0;
     }
 };
 
 pub const Poeg = struct {
     groups: [group_count]Group = @splat(Group{}),
+    due_groups: u4 = 0,
 
     pub fn init() Poeg {
         return .{};
@@ -113,17 +138,68 @@ pub const Poeg = struct {
         return true;
     }
 
-    /// Update the raw GTETRGn pin level presented to POEGGn.ST.
-    fn setPin(self: *Poeg, group: usize, high: bool) void {
+    /// True while POEG `group` has any active output-disable request.
+    pub fn groupDisabled(self: *const Poeg, group: usize) bool {
+        if (group >= group_count) return false;
+        return self.groups[group].disabled();
+    }
+
+    /// 4-bit mask of groups `0..3` currently asserting output disable.
+    pub fn disabledMask(self: *const Poeg) u4 {
+        var mask: u4 = 0;
+        for (&self.groups, 0..) |*unit, index| {
+            if (unit.disabled()) mask |= @as(u4, 1) << @intCast(index);
+        }
+        return mask;
+    }
+
+    /// Pending POEG_GROUPA..D events raised since the last drain.
+    pub fn dueEvents(self: *Poeg) Due {
+        var due = Due{};
+        const mask = self.due_groups;
+        self.due_groups = 0;
+        for (0..group_count) |group| {
+            if (mask & (@as(u4, 1) << @intCast(group)) != 0) {
+                due.appendAssumeCapacity(event.forGroup(group));
+            }
+        }
+        return due;
+    }
+
+    /// Update the raw GTETRGn pin level presented to POEGGn.ST. When PIDE is
+    /// enabled and the polarity-adjusted ST level is active, latches PIDF.
+    pub fn setPin(self: *Poeg, group: usize, high: bool) void {
         if (group >= group_count) return;
-        self.groups[group].pin_high = high;
+        const unit = &self.groups[group];
+        unit.pin_high = high;
+        if ((unit.others & field.pide) != 0 and unit.st()) {
+            self.trigger(group, .pin);
+        }
     }
 
     /// A trigger source raises its external fault latch on a group.
     pub fn trigger(self: *Poeg, group: usize, source: Source) void {
         if (group >= group_count) return;
         const unit = &self.groups[group];
-        unit.settle(unit.requests | source.mask());
+        if (unit.settle(unit.requests | source.mask())) {
+            self.due_groups |= @as(u4, 1) << @intCast(group);
+        }
+    }
+
+    /// Handle direct hardware fault events routed to POEG (ACMP_HS0..3, MOSC_STOP).
+    pub fn onHardwareEvent(self: *Poeg, ev: u16) void {
+        if (ev >= event.acmphs0 and ev <= event.acmphs3) {
+            const bit = field.cdre0 << @intCast(ev - event.acmphs0);
+            for (0..group_count) |group| {
+                if (self.groups[group].others & bit != 0) self.trigger(group, .output_short);
+            }
+            return;
+        }
+        if (ev == event.mosc_stop) {
+            for (0..group_count) |group| {
+                if (self.groups[group].others & field.ostpe != 0) self.trigger(group, .oscillation_stop);
+            }
+        }
     }
 
     pub fn read(self: *Poeg, address: u32, width: u3) u32 {
@@ -132,8 +208,8 @@ pub const Poeg = struct {
         if (group >= group_count) return 0;
         const unit = &self.groups[group];
         const inner = offset % group_stride;
-        if (inner < 4) return part(unit.poegg(), inner, width);
-        return part(unit.shadow[inner / 4], inner % 4, width);
+        if (inner < 4) return lanes.part(unit.poegg(), inner, width);
+        return lanes.part(unit.shadow[inner / 4], lanes.lane(inner), width);
     }
 
     pub fn write(self: *Poeg, address: u32, width: u3, value: u32) void {
@@ -143,11 +219,11 @@ pub const Poeg = struct {
         const unit = &self.groups[group];
         const inner = offset % group_stride;
         if (inner < 4) {
-            self.writePoegg(group, merge(unit.poegg(), inner, width, value));
+            self.writePoegg(group, lanes.merge(unit.poegg(), inner, width, value));
             return;
         }
         const word = inner / 4;
-        unit.shadow[word] = merge(unit.shadow[word], inner % 4, width, value);
+        unit.shadow[word] = lanes.merge(unit.shadow[word], lanes.lane(inner), width, value);
         unit.shadow_writes +%= 1;
     }
 
@@ -161,7 +237,9 @@ pub const Poeg = struct {
         const refused_once = held_once & ~wanted_once;
         unit.locked_writes +%= @popCount(refused_once);
         unit.others = (candidate & ~(field.requests | field.st)) | refused_once;
-        unit.settle((held & wanted) | (candidate & field.ssf));
+        if (unit.settle((held & wanted) | (candidate & field.ssf))) {
+            self.due_groups |= @as(u4, 1) << @intCast(group);
+        }
     }
 
     pub fn block(self: *Poeg) periph.Block {
@@ -176,21 +254,6 @@ pub const Poeg = struct {
     }
 };
 
-fn part(value: u32, byte_offset: u32, width: u3) u32 {
-    if (width >= 4) return value;
-    const shift: u5 = @intCast(byte_offset * 8);
-    const shifted = value >> shift;
-    return if (width == 1) shifted & 0xFF else shifted & 0xFFFF;
-}
-
-fn merge(current: u32, byte_offset: u32, width: u3, value: u32) u32 {
-    if (width >= 4) return value;
-    const shift: u5 = @intCast(byte_offset * 8);
-    const bits: u32 = if (width == 1) 0xFF else 0xFFFF;
-    const window: u32 = bits << shift;
-    return (current & ~window) | ((value & bits) << shift);
-}
-
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *Poeg = @ptrCast(@alignCast(context));
     return self.read(address, width);
@@ -201,7 +264,7 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     self.write(address, width, value);
 }
 
-fn groupAddress(group: usize) u32 {
+pub fn groupAddress(group: usize) u32 {
     return win_base + @as(u32, @intCast(group)) * group_stride;
 }
 
@@ -416,4 +479,32 @@ test "a byte store to SSF keeps upper bits including INV and reflects ST" {
         @as(u32, 0x3000_0008 | poeg.field.st),
         block.read(g1, 4),
     );
+}
+
+test "setPin with PIDE enabled latches PIDF and queues POEG_GROUP event" {
+    var block = test_unit();
+    block.write(g0, 4, poeg.field.pide);
+    block.setPin(0, true);
+    try std.testing.expect(block.groupDisabled(0));
+    try std.testing.expectEqual(@as(u4, 0b0001), block.disabledMask());
+    try std.testing.expect((block.read(g0, 4) & poeg.field.pidf) != 0);
+    const due = block.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(poeg.event.group_a, due.get(0));
+    try std.testing.expectEqual(@as(usize, 0), block.dueEvents().len);
+}
+
+test "SSF write and ACMPHS/MOSC hardware events raise group events" {
+    var block = test_unit();
+    block.write(g1, 4, poeg.field.ssf);
+    const due1 = block.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due1.len);
+    try std.testing.expectEqual(poeg.event.group_b, due1.get(0));
+
+    block.write(poeg.groupAddress(2), 4, poeg.field.cdre0 | poeg.field.ostpe);
+    block.onHardwareEvent(poeg.event.acmphs0);
+    try std.testing.expect((block.read(poeg.groupAddress(2), 4) & poeg.field.iocf) != 0);
+    const due2 = block.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due2.len);
+    try std.testing.expectEqual(poeg.event.group_c, due2.get(0));
 }

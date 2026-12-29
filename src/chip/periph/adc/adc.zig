@@ -4,20 +4,22 @@
 //! A polling read configures ADCLK (ADCLKENR/ADCLKSR/ADCLKCR), calibrates
 //! (ADCALSTR/ADCALENDSR/ADCALENDSCR), enrols ADCHCRn slots using 1-based
 //! SGSEL (0 = unassigned, 1..9 = scan group 0..8), enables the group in
-//! ADSGER, kicks ADSTR[group].ADST, waits on ADSCANENDSR / ADSR, and reads
-//! ADDR[slot] (pin sources) or ADEXDR[CNVCS - 0x60] (extended analog sources).
-//! Conversions and calibration complete instantaneously inside their start
-//! writes, so status busy flags stay clear while end flags latch until W1C.
+//! ADSGER, kicks ADSTR[group].ADST (or triggers via ELC honoring ADTRGENR /
+//! ADTRGELCn), waits on ADSCANENDSR / ADSR, and reads ADDR[slot] (pin sources)
+//! or ADEXDR[CNVCS - 0x60] (extended analog sources).
 //!
-//! Slot arithmetic lives in scan.zig, scan-end interrupt gating in intr.zig,
-//! the TSN control register in tsn_ctrl.zig, and factory trim words in
-//! tsn_cal.zig.
+//! Persistent analog inputs and dynamic sampler callbacks live in input.zig,
+//! register offsets and event numbers in regs.zig, slot arithmetic in scan.zig,
+//! per-group ADINTCR gating in intr.zig, and TSN in tsn_ctrl.zig / tsn_cal.zig.
 
 const std = @import("std");
 
 const Bounded = @import("../../core/bounded.zig").Bounded;
+pub const input = @import("input.zig");
 pub const intr = @import("intr.zig");
+const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
+pub const regs = @import("regs.zig");
 pub const scan = @import("scan.zig");
 
 /// The scan-end interrupt enable, re-exported beside `intr`.
@@ -28,84 +30,15 @@ pub const tsn_cal = @import("tsn_cal.zig");
 /// The TSN control register window (TSCR at 0x4023_5000).
 pub const tsn_ctrl = @import("tsn_ctrl.zig");
 
-/// The window. The Non-secure alias is folded onto this base by the bus.
-pub const win_base: u32 = 0x4033_8000;
-pub const win_span: u32 = 0x2224;
+pub const Sampler = input.Sampler;
+pub const win_base = regs.win_base;
+pub const win_span = regs.win_span;
+pub const off = regs.off;
+pub const limits = regs.limits;
+pub const field = regs.field;
+pub const event = regs.event;
 
-/// The registers this model interprets. Everything else in the window is
-/// shadowed so read-modify-writes preserve their bits cleanly.
-pub const off = struct {
-    pub const adclkenr: u32 = 0x0000;
-    pub const adclksr: u32 = 0x0004;
-    pub const adclkcr: u32 = 0x0008;
-    pub const admdr: u32 = 0x0040;
-    pub const adsger: u32 = 0x0048;
-    pub const adintcr: u32 = intr.off_adintcr;
-    pub const adsgdcr0: u32 = 0x0200;
-    pub const adsstr0: u32 = 0x0240;
-    pub const adcnvstr: u32 = 0x0260;
-    pub const adcalstcr: u32 = 0x0264;
-    pub const adrefcr: u32 = 0x0320;
-    pub const adchcr0: u32 = 0x0600;
-    pub const addopcrc0: u32 = 0x060C;
-    pub const adcalstr: u32 = 0x0C00;
-    pub const adtrgenr: u32 = 0x0C08;
-    pub const adstr0: u32 = 0x0C20;
-    pub const adstopr: u32 = 0x0C60;
-    pub const adsr: u32 = 0x0C80;
-    pub const adersr: u32 = 0x0C88;
-    pub const aderscr: u32 = 0x0C8C;
-    pub const adcalendsr: u32 = 0x0C98;
-    pub const adcalendscr: u32 = 0x0C9C;
-    pub const adscanendsr: u32 = 0x0D50;
-    pub const adscanendscr: u32 = 0x0D54;
-    pub const addr0: u32 = 0x2000;
-    pub const adexdr0: u32 = 0x2180;
-};
-
-/// Array dimensions, mirroring ra8_adc_b_limits_t.
-pub const limits = struct {
-    pub const slots: usize = 24;
-    pub const results: usize = 23;
-    const ext_results: usize = 23;
-    pub const groups: usize = 9;
-    /// ADCHCRn and ADDOPCRCn share a 16-byte per-slot stride.
-    const slot_stride: u32 = 0x10;
-    const word_stride: u32 = 4;
-};
-
-pub const field = struct {
-    /// ADCLKENR.CLKEN, ADCLK enable.
-    const clken: u32 = 0x0000_0001;
-    /// ADCLKSR.CLKSR, ADCLK supplied status.
-    const clksr: u32 = 0x0000_0001;
-    /// ADREFCR.VDE, internal reference voltage monitor enable.
-    const vde: u32 = 0x0000_0001;
-    /// ADCALSTR bits for ADC0 (internal circuit + gain/offset) and ADC1.
-    const cal_adc0: u32 = 0x0000_0003;
-    const cal_adc1: u32 = 0x0000_0300;
-    /// ADCALENDSR / ADCALENDSCR bits for ADC0 and ADC1.
-    const calend0: u32 = 0x0000_0001;
-    const calend1: u32 = 0x0000_0002;
-    const calend_all: u32 = calend0 | calend1;
-    /// ADSCANENDSR / ADSCANENDSCR bits SCENDF0..8.
-    const scend_all: u32 = 0x0000_01FF;
-    /// ADSTR[n].ADST, the software start.
-    pub const adst: u32 = 0x0000_0001;
-    /// ADSR active bits (conversion and calibration busy); held clear.
-    const adact0: u32 = 0x0000_0001;
-    const adact1: u32 = 0x0000_0002;
-    const calact0: u32 = 0x0001_0000;
-    const calact1: u32 = 0x0002_0000;
-    const adsr_active: u32 = adact0 | adact1 | calact0 | calact1;
-};
-
-/// The ADC0 scan-complete (ADI) event, from the RA8D2 ELC table (HUM Ch 19).
-pub const event = struct {
-    pub const scan_end: u16 = 0x09C;
-};
-
-pub const Due = Bounded(u16, 1);
+pub const Due = Bounded(u16, limits.groups);
 
 const words: usize = win_span / 4;
 
@@ -114,6 +47,10 @@ pub const Adc = struct {
     reg: [words]u32 = @splat(0),
     /// TSN control block (TSCR at 0x4023_5000).
     tsn: tsn_ctrl.TsnCtrl = .{},
+    /// Persistent host/CustomPart analog input codes.
+    analog: input.Store = .{},
+    /// Optional dynamic sampler callback (skipped by snapshot serialization).
+    sampler: ?Sampler = null,
     /// Scans that actually ran.
     scans: u32 = 0,
     /// Channels converted across every scan.
@@ -130,9 +67,12 @@ pub const Adc = struct {
     unbacked: u32 = 0,
     /// Force-stops taken through ADSTOPR.
     stops: u32 = 0,
-    /// Scans that finished with ADINTCR clear, so no event was raised.
+    /// Scans that finished with their group's ADINTCR bit clear.
     masked: u32 = 0,
-    due_scan: bool = false,
+    /// Scan groups triggered through ELC hardware triggers.
+    elc_triggers: u32 = 0,
+    /// Bitmask of scan groups 0..8 with a pending ADC_ADIn event.
+    due_groups: u16 = 0,
 
     pub fn init() Adc {
         return .{};
@@ -143,12 +83,56 @@ pub const Adc = struct {
             self.stops == 0;
     }
 
-    /// The event this boundary earned, offered once.
+    /// Persist an injected analog code for `channel` and mirror it into `ADDR[channel]`
+    /// so immediate reads before a scan also observe it.
+    pub fn injectCode(self: *Adc, channel: usize, code: u16) bool {
+        if (!self.analog.inject(channel, code)) return false;
+        self.deliver(off.addr0, @intCast(channel), code);
+        return true;
+    }
+
+    /// Remove a persisted analog injection on `channel` so scans return to midscale.
+    pub fn clearInjectedCode(self: *Adc, channel: usize) void {
+        self.analog.clear(channel);
+    }
+
+    /// Attach a dynamic analog sampler callback consulted during `convertSlot()`.
+    pub fn attachSampler(self: *Adc, cb: Sampler) void {
+        self.sampler = cb;
+    }
+
+    /// Remove any attached dynamic analog sampler callback.
+    pub fn detachSampler(self: *Adc) void {
+        self.sampler = null;
+    }
+
+    /// Trigger every scan group armed for `elc_trigger` (0..5 for ELC_HAD00..12)
+    /// in `ADTRGELCn` and enabled in `ADTRGENR.STTRGENn`.
+    pub fn triggerElc(self: *Adc, elc_trigger: u4) u32 {
+        const trigger_bit = @as(u32, 1) << elc_trigger;
+        const trgenr = self.reg[off.adtrgenr / 4];
+        var fired: u32 = 0;
+        for (0..limits.groups) |group| {
+            const g_bit = @as(u32, 1) << @intCast(group);
+            if (trgenr & g_bit == 0) continue;
+            const elc_reg = self.reg[(off.adtrgelc0 + @as(u32, @intCast(group)) * limits.slot_stride) / 4];
+            if (elc_reg & trigger_bit == 0) continue;
+            self.start(@intCast(group));
+            fired += 1;
+        }
+        self.elc_triggers +%= fired;
+        return fired;
+    }
+
+    /// Per-group ADC_ADI0..8 events earned since the last drain.
     pub fn dueEvents(self: *Adc) Due {
         var due = Due{};
-        if (self.due_scan) {
-            self.due_scan = false;
-            due.appendAssumeCapacity(event.scan_end);
+        const mask = self.due_groups;
+        self.due_groups = 0;
+        for (0..limits.groups) |group| {
+            if (mask & (@as(u16, 1) << @intCast(group)) != 0) {
+                due.appendAssumeCapacity(event.adi(group));
+            }
         }
         return due;
     }
@@ -157,22 +141,22 @@ pub const Adc = struct {
         const offset = address -% win_base;
         if (offset >= win_span) return 0;
         const word = self.reg[offset / 4];
-        const aligned = offset & ~@as(u32, 3);
+        const aligned = lanes.word(offset);
         const value = if (aligned == off.adsr) word & ~field.adsr_active else word;
-        return part(value, offset % 4, width);
+        return lanes.part(value, lanes.lane(offset), width);
     }
 
     pub fn write(self: *Adc, address: u32, width: u3, value: u32) void {
         const offset = address -% win_base;
         if (offset >= win_span) return;
-        const aligned = offset & ~@as(u32, 3);
+        const aligned = lanes.word(offset);
         if (self.controllerOwned(aligned)) {
             self.faked +%= 1;
             return;
         }
-        const byte_off = offset % 4;
+        const byte_off = lanes.lane(offset);
         if (self.writeSpecial(aligned, byte_off, width, value)) return;
-        const merged = merge(self.reg[offset / 4], byte_off, width, value);
+        const merged = lanes.merge(self.reg[offset / 4], byte_off, width, value);
         if (self.startedGroup(aligned, merged)) |group| {
             self.reg[offset / 4] = merged & ~field.adst;
             self.start(group);
@@ -186,23 +170,23 @@ pub const Adc = struct {
             off.adstopr => self.forceStop(),
             off.adclkenr => self.writeClkEnable(byte_off, width, value),
             off.adrefcr => self.writeRefCtrl(byte_off, width, value),
-            off.adcalstr => self.startCalibration(merge(0, byte_off, width, value)),
-            off.aderscr => self.reg[off.adersr / 4] &= ~merge(0, byte_off, width, value),
-            off.adcalendscr => self.clearCalEnd(merge(0, byte_off, width, value)),
-            off.adscanendscr => self.clearScanEnd(merge(0, byte_off, width, value)),
+            off.adcalstr => self.startCalibration(lanes.merge(0, byte_off, width, value)),
+            off.aderscr => self.reg[off.adersr / 4] &= ~lanes.merge(0, byte_off, width, value),
+            off.adcalendscr => self.clearCalEnd(lanes.merge(0, byte_off, width, value)),
+            off.adscanendscr => self.clearScanEnd(lanes.merge(0, byte_off, width, value)),
             else => return false,
         }
         return true;
     }
 
     fn writeClkEnable(self: *Adc, byte_off: u32, width: u3, value: u32) void {
-        const merged = merge(self.reg[off.adclkenr / 4], byte_off, width, value) & field.clken;
+        const merged = lanes.merge(self.reg[off.adclkenr / 4], byte_off, width, value) & field.clken;
         self.reg[off.adclkenr / 4] = merged;
         self.reg[off.adclksr / 4] = if (merged != 0) field.clksr else 0;
     }
 
     fn writeRefCtrl(self: *Adc, byte_off: u32, width: u3, value: u32) void {
-        self.reg[off.adrefcr / 4] = merge(self.reg[off.adrefcr / 4], byte_off, width, value) & field.vde;
+        self.reg[off.adrefcr / 4] = lanes.merge(self.reg[off.adrefcr / 4], byte_off, width, value) & field.vde;
     }
 
     fn startCalibration(self: *Adc, written: u32) void {
@@ -220,7 +204,6 @@ pub const Adc = struct {
         self.reg[off.adscanendsr / 4] &= ~(written & field.scend_all);
     }
 
-    /// Status registers and both result banks are read-only controller state.
     fn controllerOwned(self: *const Adc, aligned: u32) bool {
         _ = self;
         switch (aligned) {
@@ -231,7 +214,6 @@ pub const Adc = struct {
         return inBank(aligned, off.adexdr0, limits.ext_results);
     }
 
-    /// The group a store is trying to start, if it is one.
     fn startedGroup(self: *const Adc, aligned: u32, merged: u32) ?u32 {
         _ = self;
         if (!inBank(aligned, off.adstr0, limits.groups)) return null;
@@ -251,14 +233,13 @@ pub const Adc = struct {
         self.converted +%= converted;
         self.scans +%= 1;
         self.reg[off.adscanendsr / 4] |= group_bit;
-        if (intr.enabled(self.reg[off.adintcr / 4])) {
-            self.due_scan = true;
+        if (intr.enabledForGroup(self.reg[off.adintcr / 4], group)) {
+            self.due_groups |= @as(u16, 1) << @intCast(group);
         } else {
             self.masked +%= 1;
         }
     }
 
-    /// Convert every slot whose 1-based SGSEL selects `group`.
     fn convert(self: *Adc, group: u32) u32 {
         var converted: u32 = 0;
         const diagval = self.reg[(off.adsgdcr0 + group * limits.word_stride) / 4];
@@ -287,7 +268,8 @@ pub const Adc = struct {
             return false;
         }
         const format = scan.format(self.slotWord(off.addopcrc0, index));
-        self.deliver(off.addr0, @intCast(index), format.midscale());
+        const code = self.analog.resolve(self.sampler, index, slot.source, format);
+        self.deliver(off.addr0, @intCast(index), code);
         return true;
     }
 
@@ -298,14 +280,11 @@ pub const Adc = struct {
         return scan.internalValue(source, diagval);
     }
 
-    /// Put a code in a result register. DATA[15:0] is the whole of it; the
-    /// error bits above it stay clear, because nothing here can fault.
     fn deliver(self: *Adc, bank: u32, index: u32, code: u16) void {
         self.reg[(bank + index * limits.word_stride) / 4] = @as(u32, code) & scan.result.data;
         self.last_code = code;
     }
 
-    /// ADSTOPR: every armed group gives up its start bit.
     fn forceStop(self: *Adc) void {
         for (0..limits.groups) |group| {
             const word = (off.adstr0 + @as(u32, @intCast(group)) * limits.word_stride) / 4;
@@ -334,27 +313,8 @@ pub const Adc = struct {
     }
 };
 
-/// Whether an aligned offset lands in a bank of `count` word-wide registers.
 fn inBank(aligned: u32, bank: u32, count: usize) bool {
     return aligned >= bank and aligned < bank + @as(u32, @intCast(count)) * limits.word_stride;
-}
-
-/// The part of a 32-bit register a narrow access names.
-fn part(value: u32, byte_offset: u32, width: u3) u32 {
-    if (width >= 4) return value;
-    const shift: u5 = @intCast(byte_offset * 8);
-    const shifted = value >> shift;
-    return if (width == 1) shifted & 0xFF else shifted & 0xFFFF;
-}
-
-/// Fold a narrow write into a 32-bit register, leaving the bytes the access
-/// does not name where they were.
-fn merge(current: u32, byte_offset: u32, width: u3, value: u32) u32 {
-    if (width >= 4) return value;
-    const shift: u5 = @intCast(byte_offset * 8);
-    const bits: u32 = if (width == 1) 0xFF else 0xFFFF;
-    const window: u32 = bits << shift;
-    return (current & ~window) | ((value & bits) << shift);
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
@@ -367,35 +327,13 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     self.write(address, width, value);
 }
 
-/// The address of one ADCHCRn slot.
-pub fn slotAddress(index: usize) u32 {
-    return win_base + off.adchcr0 + @as(u32, @intCast(index)) * limits.slot_stride;
-}
-
-/// The address of one ADDOPCRCn slot.
-fn formatAddress(index: usize) u32 {
-    return win_base + off.addopcrc0 + @as(u32, @intCast(index)) * limits.slot_stride;
-}
-
-/// The address of one group's software-start register.
-pub fn startAddress(group: usize) u32 {
-    return win_base + off.adstr0 + @as(u32, @intCast(group)) * limits.word_stride;
-}
-
-/// The address of one group's self-diagnosis control register.
-fn diagAddress(group: usize) u32 {
-    return win_base + off.adsgdcr0 + @as(u32, @intCast(group)) * limits.word_stride;
-}
-
-/// The address of one ordinary result register.
-fn resultAddress(index: usize) u32 {
-    return win_base + off.addr0 + @as(u32, @intCast(index)) * limits.word_stride;
-}
-
-/// The address of one extended-analog result register.
-fn extResultAddress(index: usize) u32 {
-    return win_base + off.adexdr0 + @as(u32, @intCast(index)) * limits.word_stride;
-}
+pub const slotAddress = regs.slotAddress;
+pub const startAddress = regs.startAddress;
+pub const adtrgelcAddress = regs.adtrgelcAddress;
+const formatAddress = regs.formatAddress;
+const diagAddress = regs.diagAddress;
+const resultAddress = regs.resultAddress;
+const extResultAddress = regs.extResultAddress;
 
 test "a fresh converter is quiet and its results are empty" {
     var block = unit();
@@ -447,7 +385,7 @@ test "a completed scan offers the scan end event once" {
     test_start(&block, 3);
     const due = block.dueEvents();
     try std.testing.expectEqual(@as(usize, 1), due.len);
-    try std.testing.expectEqual(adc.event.scan_end, due.constSlice()[0]);
+    try std.testing.expectEqual(adc.event.adi(3), due.constSlice()[0]);
     try std.testing.expectEqual(@as(usize, 0), block.dueEvents().len);
 }
 
@@ -729,7 +667,9 @@ test "timing, mode, and SIGNSEL configuration registers store cleanly" {
 }
 
 test {
+    _ = input;
     _ = intr;
+    _ = regs;
     _ = scan;
     _ = tsn_cal;
     _ = tsn_ctrl;
@@ -757,4 +697,91 @@ fn enableGroup(block: *adc.Adc, group: u5) void {
 
 fn test_start(block: *adc.Adc, group: usize) void {
     block.write(adc.startAddress(group), 4, adc.field.adst);
+}
+
+test "injected analog code survives live ADSTRn scan and honours ADDOPCRCn width" {
+    var block = unit();
+    enrol(&block, 3, 0, 3, .bits12);
+    enrol(&block, 7, 0, 7, .bits10);
+    enableGroup(&block, 0);
+    try std.testing.expect(block.injectCode(3, 0x0D12));
+    try std.testing.expect(block.injectCode(7, 0x0FFF));
+
+    test_start(&block, 0);
+    try std.testing.expectEqual(@as(u32, 0x0D12), block.read(adc.resultAddress(3), 4));
+    try std.testing.expectEqual(@as(u32, 0x03FF), block.read(adc.resultAddress(7), 4));
+
+    block.clearInjectedCode(3);
+    test_start(&block, 0);
+    try std.testing.expectEqual(@as(u32, 0x0800), block.read(adc.resultAddress(3), 4));
+}
+
+test "dynamic sampleFn provides live conversion codes across scans" {
+    const Sensor = struct {
+        reading: u16 = 0x0421,
+        calls: u32 = 0,
+        fn sample(ctx: *anyopaque, channel: u32, _: scan.Format) ?u16 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (channel != 5) return null;
+            self.calls += 1;
+            return self.reading;
+        }
+    };
+    var sensor: Sensor = .{};
+    var block = unit();
+    block.attachSampler(.{ .context = &sensor, .sampleFn = Sensor.sample });
+    enrol(&block, 0, 1, 5, .bits12);
+    enableGroup(&block, 1);
+
+    test_start(&block, 1);
+    try std.testing.expectEqual(@as(u32, 0x0421), block.read(adc.resultAddress(0), 4));
+    sensor.reading = 0x0999;
+    test_start(&block, 1);
+    try std.testing.expectEqual(@as(u32, 0x0999), block.read(adc.resultAddress(0), 4));
+    try std.testing.expectEqual(@as(u32, 2), sensor.calls);
+}
+
+test "multi-group scans emit per-group ADC_ADI0..8 events gated by ADINTCR" {
+    var block = unit();
+    enrol(&block, 0, 0, 0, .bits12);
+    enrol(&block, 1, 4, 1, .bits12);
+    enrol(&block, 2, 8, 2, .bits12);
+    enableGroup(&block, 0);
+    enableGroup(&block, 4);
+    enableGroup(&block, 8);
+    block.write(adc.win_base + adc.off.adintcr, 4, (1 << 0) | (1 << 8));
+
+    test_start(&block, 0);
+    test_start(&block, 4);
+    test_start(&block, 8);
+    try std.testing.expectEqual(@as(u32, 1), block.masked);
+    const due = block.dueEvents();
+    try std.testing.expectEqual(@as(usize, 2), due.len);
+    try std.testing.expectEqual(adc.event.adi(0), due.get(0));
+    try std.testing.expectEqual(adc.event.adi(8), due.get(1));
+    try std.testing.expectEqual(@as(u16, 0x34D), adc.event.adi(0));
+    try std.testing.expectEqual(@as(u16, 0x355), adc.event.adi(8));
+}
+
+test "ELC hardware trigger honours ADTRGENR and ADTRGELCn per scan group" {
+    var block = unit();
+    enrol(&block, 2, 2, 2, .bits12);
+    enableGroup(&block, 2);
+    _ = block.injectCode(2, 0x0777);
+    block.write(adc.win_base + adc.off.adintcr, 4, 1 << 2);
+
+    // Without ADTRGENR or ADTRGELC2, trigger does nothing.
+    try std.testing.expectEqual(@as(u32, 0), block.triggerElc(0));
+    try std.testing.expectEqual(@as(u32, 0), block.scans);
+
+    // Enable ADTRGENR.STTRGEN2 and ADTRGELC2.TRGELC1 (ELC trigger 1 only).
+    block.write(adc.win_base + adc.off.adtrgenr, 4, 1 << 2);
+    block.write(adc.adtrgelcAddress(2), 4, 1 << 1);
+    try std.testing.expectEqual(@as(u32, 0), block.triggerElc(0));
+    try std.testing.expectEqual(@as(u32, 1), block.triggerElc(1));
+    try std.testing.expectEqual(@as(u32, 1), block.scans);
+    try std.testing.expectEqual(@as(u32, 0x0777), block.read(adc.resultAddress(2), 4));
+    const due = block.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(adc.event.adi(2), due.get(0));
 }

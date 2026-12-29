@@ -109,6 +109,8 @@ pub const Channel = struct {
     /// Stores that landed wholly in the reserved halfword above DADR. They
     /// carry no code, so they are counted rather than latched.
     above_data: u32 = 0,
+    /// Conversions triggered via ELC (ELSR12/13 -> ELC_DA0/1).
+    elc_triggers: u32 = 0,
 
     pub fn enabled(self: *const Channel) bool {
         return self.dacr0 & field.dacen != 0;
@@ -154,6 +156,15 @@ pub const Channel = struct {
             self.dark +|= 1;
         }
     }
+
+    /// Trigger a hardware conversion of the staged DADR value when driving.
+    pub fn triggerConversion(self: *Channel) void {
+        if (!self.driving()) return;
+        self.elc_triggers +|= 1;
+        self.outputs +|= 1;
+        const now = self.code();
+        if (now > self.peak) self.peak = now;
+    }
 };
 
 pub const Dac = struct {
@@ -168,6 +179,12 @@ pub const Dac = struct {
             if (!unit.quiet()) return false;
         }
         return true;
+    }
+
+    /// Trigger a hardware conversion on DAC channel `channel` (`0..1`) via ELC.
+    pub fn triggerElc(self: *Dac, channel: usize) void {
+        if (channel >= channel_count) return;
+        self.channels[channel].triggerConversion();
     }
 
     pub fn read(self: *const Dac, address: u32, width: u3) u32 {
