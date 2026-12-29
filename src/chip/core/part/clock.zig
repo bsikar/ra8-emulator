@@ -45,6 +45,26 @@ pub fn of(part: Part) Clocks {
             .cpu1_max_hz = cpu1_max_hz,
             .source = "RA8P1 DS R01DS0439EJ0130 Table 1.15 p 11",
         },
+        .ra8e1 => .{
+            .cpu0_max_hz = 360_000_000,
+            .cpu1_max_hz = 0,
+            .source = "RA8E1 HUM R01UH1129EJ0110 Ch 8",
+        },
+        .ra4t1 => .{
+            .cpu0_max_hz = 100_000_000,
+            .cpu1_max_hz = 0,
+            .source = "RA4T1 HUM R01UH0999EJ0140 Ch 8",
+        },
+        .hx6538 => .{
+            .cpu0_max_hz = 400_000_000,
+            .cpu1_max_hz = 150_000_000,
+            .source = "Himax WE2 HX6538 TRM",
+        },
+        .generic => .{
+            .cpu0_max_hz = 100_000_000,
+            .cpu1_max_hz = 0,
+            .source = "Generic Cortex-M profile",
+        },
     };
 }
 

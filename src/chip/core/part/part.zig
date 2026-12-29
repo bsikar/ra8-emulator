@@ -31,6 +31,10 @@ pub const cpu1_profile = cores.cpu1.profile;
 pub const Part = enum {
     ra8d2,
     ra8p1,
+    ra8e1,
+    ra4t1,
+    hx6538,
+    generic,
 
     /// The part named on the command line, or null for a name this emulator
     /// does not model. Nothing is guessed: an unknown name is refused rather
@@ -38,6 +42,10 @@ pub const Part = enum {
     pub fn parse(text: []const u8) ?Part {
         if (std.mem.eql(u8, text, "ra8d2")) return .ra8d2;
         if (std.mem.eql(u8, text, "ra8p1")) return .ra8p1;
+        if (std.mem.eql(u8, text, "ra8e1")) return .ra8e1;
+        if (std.mem.eql(u8, text, "ra4t1")) return .ra4t1;
+        if (std.mem.eql(u8, text, "hx6538")) return .hx6538;
+        if (std.mem.eql(u8, text, "generic")) return .generic;
         return null;
     }
 
@@ -45,6 +53,10 @@ pub const Part = enum {
         return switch (self) {
             .ra8d2 => "RA8D2",
             .ra8p1 => "RA8P1",
+            .ra8e1 => "RA8E1",
+            .ra4t1 => "RA4T1",
+            .hx6538 => "HX6538",
+            .generic => "GENERIC",
         };
     }
 

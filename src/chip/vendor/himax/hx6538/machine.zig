@@ -194,7 +194,7 @@ pub const machine: Machine = .{
     .aliases = &.{"grove-vision-ai-v2"},
     .cores = .{ .primary = cm55m, .second = cm55s },
     .memory = &memory_map,
-    .part = .ra8d2,
+    .part = .hx6538,
     .npu_enabled = true,
     .peripherals = .hx6538,
     .cpu0_hz = 400_000_000,

@@ -27,6 +27,7 @@ pub const buffer = buf;
 const ch = @import("channel.zig");
 
 pub const channel = ch;
+const ChipEventTable = @import("../elc/chip_events.zig").ChipEventTable;
 const clk = @import("clock.zig");
 pub const compare = @import("compare.zig");
 const lk = @import("lock.zig");
@@ -107,6 +108,7 @@ pub const Gpt = struct {
     sync: sync.Sync = .{},
     /// Attached POEG unit for live output-disable status (skipped by snapshots).
     poeg: ?*const poeg_mod.Poeg = null,
+    overflow_event: u16 = event.gpt0_overflow,
 
     pub fn init() Gpt {
         return .{};
@@ -134,6 +136,10 @@ pub const Gpt = struct {
         return acted;
     }
 
+    pub fn setEvents(self: *Gpt, table: ChipEventTable) void {
+        self.overflow_event = table.gpt0_overflow;
+    }
+
     pub fn tick(self: *Gpt) void {
         for (&self.channels, 0..) |*chan, index| {
             if (chan.tick() != 0 and index == 0) self.pending = true;
@@ -144,7 +150,7 @@ pub const Gpt = struct {
         var due = Due{};
         if (!self.pending) return due;
         self.pending = false;
-        due.appendAssumeCapacity(event.gpt0_overflow);
+        due.appendAssumeCapacity(self.overflow_event);
         return due;
     }
 

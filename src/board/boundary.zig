@@ -82,7 +82,7 @@ pub fn tickFrom(self: *Board, core: Guest, instructions: u32, issuer: chip.perip
         if (channel.device) |device| device.tick(&self.pins);
     }
     self.console_input.poll(&self.serial);
-    if (mode == .ra8_dual) pollDualInputs(self);
+    if (mode == .ra8_dual or mode == .ra8e1) pollDualInputs(self);
     construct.tickCustomPart(self, before_ns, instructions);
     try raisePinEdges(self, core);
     try drainEvents(self, core, mode);

@@ -50,6 +50,7 @@ const std = @import("std");
 const Bounded = @import("../../core/bounded.zig").Bounded;
 
 const bytelanes = @import("../bytelanes.zig");
+const ChipEventTable = @import("../elc/chip_events.zig").ChipEventTable;
 pub const compare = @import("compare.zig");
 const periph = @import("../registry.zig");
 pub const regs = @import("regs.zig");
@@ -177,9 +178,14 @@ pub const Ulpt = struct {
     channels: [channels]Channel = @splat(.{}),
     /// Channel 0 underflows that have not been handed to the event path yet.
     pending: u32 = 0,
+    underflow_event: u16 = event.underflow,
 
     pub fn init() Ulpt {
         return .{};
+    }
+
+    pub fn setEvents(self: *Ulpt, table: ChipEventTable) void {
+        self.underflow_event = table.ulpt0_int;
     }
 
     /// The chunk boundary. Every underflow is an interrupt request, so they
@@ -196,7 +202,7 @@ pub const Ulpt = struct {
         var due = Due{};
         if (self.pending == 0) return due;
         self.pending -= 1;
-        due.appendAssumeCapacity(event.underflow);
+        due.appendAssumeCapacity(self.underflow_event);
         return due;
     }
 

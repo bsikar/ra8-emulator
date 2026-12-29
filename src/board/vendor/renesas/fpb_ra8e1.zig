@@ -4,6 +4,7 @@ const std = @import("std");
 
 const Board = @import("../../board.zig").Board;
 const catalog = @import("ra8_chip").core.machine.catalog;
+const ChipEventTable = @import("ra8_chip").periph.elc.chip_events.ChipEventTable;
 const fcache = @import("ra8_chip").vendor.renesas.ra8e1.fcache;
 const gpio = @import("ra8_chip").periph.gpio;
 const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
@@ -53,6 +54,16 @@ pub fn attach(self: *Board, memory: Guest) !void {
     self.trace.memory = memory;
 
     try wiring.attachSharedPeripherals(self, memory);
+    const chip_events = ChipEventTable.forPeripheralSet(.ra8e1);
+    self.pwm.setEvents(chip_events);
+    self.interval.setEvents(chip_events);
+    self.lowpower.setEvents(chip_events);
+    self.clock.setEvents(chip_events);
+    self.dma.setEvents(chip_events);
+    self.links.setEvents(chip_events);
+    self.can.setEvents(chip_events);
+    self.usb.setEvents(chip_events);
+    self.serial.setEvents(chip_events);
     self.events.issuer = &self.bus.issuer;
     try self.bus.add(self.events.blockSlots(icu_slots));
     try self.bus.add(self.events.pinsBlockRa8e1());

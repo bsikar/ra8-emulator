@@ -9,6 +9,7 @@
 const std = @import("std");
 
 const Bounded = @import("ra8_chip").core.bounded.Bounded;
+const ChipEventTable = @import("ra8_chip").periph.elc.chip_events.ChipEventTable;
 const periph = @import("ra8_chip").periph.registry;
 pub const plug = @import("plug.zig");
 pub const traffic = @import("traffic.zig");
@@ -54,6 +55,11 @@ pub const Usb = struct {
     /// The USB stick, behind the echo device once a disk is plugged in
     /// (usb_plug.zig).
     stick: usb_stick.Target = .{},
+    usbfs_int_event: u16 = event.usbfs_int,
+
+    pub fn setEvents(self: *Usb, table: ChipEventTable) void {
+        self.usbfs_int_event = table.usbfs_int;
+    }
 
     /// The board has to be at its final address: the host keeps a pointer to
     /// the echo device.
@@ -89,7 +95,7 @@ pub const Usb = struct {
     /// with a cause still set is entered again, as on the level line.
     pub fn dueEvents(self: *const Usb) Due {
         var due = Due{};
-        if (self.device.interruptLine()) due.appendAssumeCapacity(event.usbfs_int);
+        if (self.device.interruptLine()) due.appendAssumeCapacity(self.usbfs_int_event);
         return due;
     }
 

@@ -28,6 +28,7 @@ const periph = @import("../registry.zig");
 
 const chip_root = @import("../../root.zig");
 
+pub const chip_events = @import("chip_events.zig");
 pub const regs = @import("regs.zig");
 
 /// The link table lives next door; re-exported so a caller that has the
@@ -99,9 +100,14 @@ pub const Elc = struct {
     unarmed: u32 = 0,
     disabled: u32 = 0,
     dropped_events: u32 = 0,
+    swevt_base: u16 = swevt_base,
 
     pub fn init() Elc {
         return .{};
+    }
+
+    pub fn setEvents(self: *Elc, table: chip_events.ChipEventTable) void {
+        self.swevt_base = table.elc_swevt0;
     }
 
     /// A run that never touched the block stays out of the report.
@@ -235,7 +241,7 @@ pub const Elc = struct {
             return;
         }
         self.generated +%= 1;
-        self.pending.append(softwareEvent(index)) catch {
+        self.pending.append(self.swevt_base + @as(u16, @intCast(index))) catch {
             self.dropped_events +%= 1;
         };
     }
@@ -594,6 +600,7 @@ test "a reserved word in the window answers zero and keeps nothing" {
 }
 
 test {
+    _ = chip_events;
     _ = regs;
     _ = route;
     _ = target;

@@ -241,7 +241,7 @@ pub const machine: Machine = .{
         }),
     },
     .memory = &memory_map,
-    .part = .ra8d2,
+    .part = .ra8e1,
     .source = source,
 };
 

@@ -59,11 +59,15 @@ pub fn find(name: []const u8) ?*const Machine {
     return findIn(&all, name);
 }
 
-/// The shipped dual-core machine for `which`.
+/// The shipped machine for `which`.
 pub fn ofPart(which: Part) *const Machine {
     return switch (which) {
         .ra8d2 => &ra8d2,
         .ra8p1 => &ra8p1,
+        .ra8e1 => &ra8e1,
+        .ra4t1 => &ra4t1,
+        .hx6538 => &hx6538,
+        .generic => &cortex_m33,
     };
 }
 
