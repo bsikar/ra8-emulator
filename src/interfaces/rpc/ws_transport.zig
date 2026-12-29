@@ -282,17 +282,15 @@ pub const Connection = struct {
             const hdr = (try self.nextWsHeader()) orelse return 0;
             if (!hdr.masked) return error.BadMessage;
             switch (hdr.opcode) {
-                .binary, .continuation => return self.receiveDataFrame(hdr, into),
+                .binary, .continuation => {
+                    try self.startDataFrame(hdr);
+                    if (self.frame_remaining == 0) continue;
+                    return self.deliverPayload(into);
+                },
                 .ping, .pong, .close => if (!(try self.handleWsControl(hdr))) return 0,
                 else => return error.BadMessage,
             }
         }
-    }
-    fn receiveDataFrame(self: *Connection, hdr: ws_frame.Header, into: []u8) rpc.Transport.Error!usize {
-        const want_frag = hdr.opcode == .continuation;
-        if (self.in_fragmented_binary != want_frag) return error.BadMessage;
-        self.in_fragmented_binary = !hdr.fin;
-        return self.startDataFrame(hdr, into);
     }
     fn handleWsControl(self: *Connection, hdr: ws_frame.Header) rpc.Transport.Error!bool {
         return switch (hdr.opcode) {
@@ -340,13 +338,15 @@ pub const Connection = struct {
         self.state = .closed;
         return error.LinkDown;
     }
-    fn startDataFrame(self: *Connection, hdr: ws_frame.Header, into: []u8) rpc.Transport.Error!usize {
+    fn startDataFrame(self: *Connection, hdr: ws_frame.Header) rpc.Transport.Error!void {
+        const want_frag = hdr.opcode == .continuation;
+        if (self.in_fragmented_binary != want_frag) return error.BadMessage;
+        self.in_fragmented_binary = !hdr.fin;
         self.frame_remaining = hdr.payload_len;
         self.frame_mask = hdr.mask;
         self.frame_mask_offset = 0;
         self.rx_start = hdr.header_len;
         self.rx_len -= hdr.header_len;
-        return self.deliverPayload(into);
     }
     fn deliverPayload(self: *Connection, into: []u8) rpc.Transport.Error!usize {
         if (into.len == 0 or self.frame_remaining == 0) return 0;
@@ -859,4 +859,36 @@ test "ws_transport auth_policy rejects missing/bad tokens with 401 and sets auth
     const principal = p_ok[0].authenticated_principal.?;
     try std.testing.expectEqualStrings("ai-analyst", principal.id);
     try std.testing.expectEqual(caps.PrincipalKind.mcp_analyst, principal.kind);
+}
+
+test "ws_transport skips zero-length binary and continuation frames without stalling" {
+    var peers = try testPair();
+    defer for (&peers) |*peer| {
+        peer.close();
+    };
+    const server_t = peers[0].transport();
+    peers[0].state = .websocket;
+
+    const mask = [4]u8{ 0x11, 0x22, 0x33, 0x44 };
+    var payload: [11]u8 = undefined;
+    @memcpy(&payload, "after_empty");
+    ws_frame.unmask(&payload, mask);
+    var ok_payload: [2]u8 = .{ 'o', 'k' };
+    ws_frame.unmask(&ok_payload, mask);
+    const wire = [_]u8{
+        0x82, 0x80,      mask[0], mask[1], mask[2], mask[3],
+        0x82, 0x80 | 11, mask[0], mask[1], mask[2], mask[3],
+    } ++ payload ++ [_]u8{
+        0x02, 0x80,     mask[0], mask[1], mask[2], mask[3],
+        0x80, 0x80,     mask[0], mask[1], mask[2], mask[3],
+        0x82, 0x80 | 2, mask[0], mask[1], mask[2], mask[3],
+    } ++ ok_payload;
+    try sock_ready.sendAll(test_io, peers[1].stream.socket.handle, &wire, 1000);
+    try std.testing.expect((try sock_ready.wait(test_io, peers[0].stream.socket.handle, 1000)).any());
+
+    var rx_buf: [32]u8 = undefined;
+    const n1 = try server_t.vtable.receive(server_t.ctx, &rx_buf);
+    try std.testing.expectEqualStrings("after_empty", rx_buf[0..n1]);
+    const n2 = try server_t.vtable.receive(server_t.ctx, &rx_buf);
+    try std.testing.expectEqualStrings("ok", rx_buf[0..n2]);
 }

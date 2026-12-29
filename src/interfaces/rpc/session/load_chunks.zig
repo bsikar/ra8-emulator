@@ -1,7 +1,7 @@
 //! The chunked load protocol (RA8EMU-1174, hardened in RA8EMU-1503): an image
 //! larger than one payload streams in ordered, checksummed chunks and commits
 //! through the same session load call a single Load takes. Buffers grow lazily
-//! in 256 KiB increments instead of pre-allocating upfront, cap at 16 MiB by
+//! geometrically from 256 KiB instead of pre-allocating upfront, cap at 16 MiB by
 //! default (configurable up to 64 MiB), allow 1 in-flight upload per peer, and
 //! expire after 30s of inactivity.
 const std = @import("std");
@@ -85,7 +85,7 @@ pub const Assembler = struct {
         self.last_activity_ns = now_ns orelse 0;
     }
 
-    /// Copies the next chunk. Chunks arrive in order, growing lazily in 256 KiB steps.
+    /// Copies the next chunk. Chunks arrive in order, growing lazily and geometrically from 256 KiB.
     pub fn chunk(self: *Assembler, offset: u64, bytes: []const u8) !void {
         return self.chunkAt(offset, bytes, null);
     }
@@ -107,7 +107,8 @@ pub const Assembler = struct {
     fn ensureCapacity(self: *Assembler, needed: usize) !void {
         if (needed <= self.buffer.len) return;
         const aligned = std.mem.alignForward(usize, needed, growth_step);
-        const next_cap = @min(self.total_len, aligned);
+        const doubled = self.buffer.len *| 2;
+        const next_cap = @min(self.total_len, @max(aligned, doubled));
         self.buffer = if (self.buffer.len == 0)
             try self.gpa.alloc(u8, next_cap)
         else
@@ -425,6 +426,42 @@ test "load_begin allocates zero bytes lazily, grows in 256 KiB steps, caps at 16
     try asm2.chunkAt(growth_step, payload[growth_step..], 13_000);
     try std.testing.expectEqual(total, asm2.buffer.len);
     const assembled = try asm2.endAt(14_000);
+    defer std.testing.allocator.free(assembled);
+    try std.testing.expectEqualSlices(u8, payload, assembled);
+}
+
+test "assembler grows backing buffer geometrically instead of linear 256 KiB steps" {
+    const total = 8 * growth_step; // 2 MiB
+    const payload = try std.testing.allocator.alloc(u8, total);
+    defer std.testing.allocator.free(payload);
+    for (payload, 0..) |*b, i| {
+        b.* = @intCast((i * 13 + 7) & 0xFF);
+    }
+
+    var asm2 = chunk_load.Assembler{};
+    defer asm2.drop();
+    try asm2.begin(std.testing.allocator, total, std.hash.Crc32.hash(payload));
+
+    var caps: [8]usize = undefined;
+    var cap_count: usize = 0;
+    var prev_cap: usize = 0;
+    const step = growth_step / 2;
+    var off: usize = 0;
+    while (off < total) : (off += step) {
+        try asm2.chunk(off, payload[off .. off + step]);
+        if (asm2.buffer.len != prev_cap) {
+            caps[cap_count] = asm2.buffer.len;
+            cap_count += 1;
+            prev_cap = asm2.buffer.len;
+        }
+    }
+
+    try std.testing.expectEqualSlices(
+        usize,
+        &.{ growth_step, 2 * growth_step, 4 * growth_step, 8 * growth_step },
+        caps[0..cap_count],
+    );
+    const assembled = try asm2.end();
     defer std.testing.allocator.free(assembled);
     try std.testing.expectEqualSlices(u8, payload, assembled);
 }

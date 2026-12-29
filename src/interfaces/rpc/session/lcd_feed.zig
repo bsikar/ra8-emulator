@@ -72,8 +72,12 @@ pub fn pump(context: *Context, server: anytype, tx: []u8) !void {
     var frame = context.session.?.frame(gpa) catch |err| return skip("capture", err);
     defer frame.deinit(gpa);
     if (frame.pixels.len != @as(usize, frame.width) * frame.height) return skip("capture", error.BadFrameShape);
-    const chunk = gpa.alloc(u8, max_pixels) catch |err| return skip("buffer", err);
-    defer gpa.free(chunk);
+    const owned = context.scratch.len < max_pixels;
+    const chunk = if (owned)
+        gpa.alloc(u8, max_pixels) catch |err| return skip("buffer", err)
+    else
+        context.scratch[0..max_pixels];
+    defer if (owned) gpa.free(chunk);
     for (due, 0..) |pending, index| {
         const held = pending orelse continue;
         const rect = clip(if (whole) full(frame) else held.rect, frame);
@@ -155,9 +159,13 @@ pub fn send(
     chunk: []u8,
     tx: []u8,
 ) !void {
-    const rows_per: u16 = @intCast(@min(rect.height, max_pixels / rect.width));
+    const cap = @min(max_pixels, chunk.len);
+    if (rect.width == 0 or rect.width > cap) return error.BadFrameShape;
+    if (rect.height == 0) return;
+    const rows_per: u16 = @intCast(@min(rect.height, cap / rect.width));
+    if (rows_per == 0) return error.BadFrameShape;
     var row: u16 = 0;
-    while (row < rect.height) : (row += rows_per) {
+    while (row < rect.height) {
         const rows = @min(rows_per, rect.height - row);
         for (0..rows) |r| {
             const from = (@as(usize, rect.y) + row + r) * frame.width + rect.x;
@@ -173,6 +181,7 @@ pub fn send(
             .pixels = chunk[0 .. @as(usize, rows) * rect.width],
         };
         try server.emit(proto.DirtyRect, @backingInt(proto.Topic.lcd_dirty), event, tx);
+        row += rows;
     }
 }
 
@@ -582,4 +591,94 @@ test "merge and clip keep rectangles inside the panel" {
         api.Event.Rect{ .x = 10, .y = 8, .width = 0, .height = 0 },
         feed.clip(.{ .x = 40, .y = 40, .width = 1, .height = 1 }, frame),
     );
+}
+
+const CountingAllocator = struct {
+    child: std.mem.Allocator,
+    allocs: usize = 0,
+
+    fn allocator(self: *CountingAllocator) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    const vtable: std.mem.Allocator.VTable = .{
+        .alloc = alloc,
+        .resize = resize,
+        .remap = remap,
+        .free = free,
+    };
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
+        const res = self.child.rawAlloc(len, alignment, ret_addr);
+        if (res != null) self.allocs += 1;
+        return res;
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
+        return self.child.rawResize(memory, alignment, new_len, ret_addr);
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
+        return self.child.rawRemap(memory, alignment, new_len, ret_addr);
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+        const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
+        self.child.rawFree(memory, alignment, ret_addr);
+    }
+};
+
+test "lcd_feed reuses persistent context.scratch without per-frame chunk allocation" {
+    var panel: Panel = .{ .width = 16, .height = 12 };
+    var counting: CountingAllocator = .{ .child = std.testing.allocator };
+    const big_scratch = try std.testing.allocator.alloc(u8, feed.max_pixels);
+    defer std.testing.allocator.free(big_scratch);
+
+    var rig: Rig = .{};
+    try rig.init(&panel, counting.allocator());
+    rig.context.scratch = big_scratch;
+    const wire = try Wire.init(std.testing.allocator);
+    defer wire.deinit();
+    try wire.open(&rig.context, &panel);
+    try accepted(try wire.call(proto.Subscription, .subscribe, subscribe));
+
+    counting.allocs = 0;
+    rig.refresh(10, .{ .x = 0, .y = 0, .width = 8, .height = 6 });
+    try wire.poke();
+    rig.refresh(20, .{ .x = 4, .y = 4, .width = 8, .height = 6 });
+    try wire.poke();
+
+    try std.testing.expectEqual(@as(usize, 2), panel.captures);
+    try std.testing.expectEqual(@as(usize, 2), counting.allocs);
+    try std.testing.expectEqual(@as(usize, 2), wire.sent);
+}
+
+test "lcd_feed.send rejects zero width and rows_per == 0 instead of looping" {
+    const DummyServer = struct {
+        emitted: usize = 0,
+        fn emit(self: *@This(), comptime T: type, topic: u16, value: T, tx: []u8) !void {
+            _ = topic;
+            _ = value;
+            _ = tx;
+            self.emitted += 1;
+        }
+    };
+    var srv: DummyServer = .{};
+    var pixels: [32]u8 = @splat(0);
+    var tiny_chunk: [4]u8 = undefined;
+    var tx: [64]u8 = undefined;
+    const frame: api.Frame = .{ .width = 8, .height = 4, .pixels = &pixels, .virtual_ns = 0 };
+
+    try std.testing.expectError(
+        error.BadFrameShape,
+        feed.send(&srv, .cpu0, .{ .x = 0, .y = 0, .width = 0, .height = 2 }, 1, frame, &tiny_chunk, &tx),
+    );
+    try std.testing.expectError(
+        error.BadFrameShape,
+        feed.send(&srv, .cpu0, .{ .x = 0, .y = 0, .width = 8, .height = 2 }, 1, frame, &tiny_chunk, &tx),
+    );
+    try std.testing.expectEqual(@as(usize, 0), srv.emitted);
 }

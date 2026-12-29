@@ -114,7 +114,7 @@ pub const Context = struct {
     artifacts: ?*artifact_service.Service = null,
     artifact_transfer: artifact_transfer.Transfer = .{},
     custodian: ?*custodian_rpc.Bridge = null,
-    /// Holds read_memory replies; its length caps one read.
+    /// Holds read_memory replies (caps one read) and lcd_dirty chunk staging.
     scratch: []u8,
     /// The last run's stop, until Host.poll sends it.
     pending: ?proto.Stopped = null,

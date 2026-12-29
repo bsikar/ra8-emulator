@@ -2,7 +2,9 @@
 //! client adapter implementing `ra8_rpc_wire.Transport`.
 const builtin = @import("builtin");
 const rpc = @import("ra8_rpc_wire");
+const sock_ready = @import("ra8_host").sock.ready;
 const std = @import("std");
+const ws_frame = @import("ra8_rpc").ws_frame;
 
 const Sha1 = std.crypto.hash.Sha1;
 const b64_std = std.base64.standard;
@@ -131,12 +133,14 @@ pub fn buildUpgradePath(buf: []u8, base_path: []const u8, read_only: bool) ![]co
 pub const WsClient = struct {
     io: std.Io,
     stream: std.Io.net.Stream,
-    wire_buf: [65536]u8 = undefined,
+    wire_buf: [8192]u8 = undefined,
     wire_start: usize = 0,
-    wire_end: usize = 0,
-    rx_buf: [65536]u8 = undefined,
-    rx_start: usize = 0,
-    rx_end: usize = 0,
+    wire_len: usize = 0,
+    frame_remaining: usize = 0,
+    frame_masked: bool = false,
+    frame_mask: [4]u8 = .{ 0, 0, 0, 0 },
+    frame_mask_offset: usize = 0,
+    in_fragmented_binary: bool = false,
 
     pub fn connect(io: std.Io, ep: WsEndpoint, bearer_token: ?[]const u8, read_only: bool) !WsClient {
         if (ep.tls) return error.TlsAttachRequiresReverseProxy;
@@ -174,7 +178,10 @@ pub const WsClient = struct {
 
     fn pollReady(ctx: *anyopaque) usize {
         const self: *WsClient = @ptrCast(@alignCast(ctx));
-        return if (self.rx_start < self.rx_end or self.wire_start < self.wire_end) 1 else 0;
+        if (self.frame_remaining > 0 and self.wire_len > 0) return @min(self.wire_len, self.frame_remaining);
+        if (self.wire_len > 0) return self.wire_len;
+        const ready = sock_ready.wait(self.io, self.stream.socket.handle, 0) catch return 0;
+        return @intFromBool(ready.any());
     }
 
     fn sendFrame(ctx: *anyopaque, data: []const u8) rpc.Transport.Error!void {
@@ -218,86 +225,108 @@ pub const WsClient = struct {
         try w.interface.flush();
     }
 
+    fn readSocket(self: *WsClient, into: []u8) rpc.Transport.Error!usize {
+        if (into.len == 0) return 0;
+        const ready = sock_ready.wait(self.io, self.stream.socket.handle, 0) catch return error.LinkDown;
+        if (!ready.any()) return 0;
+        var vec = [_][]u8{into};
+        const got = (self.stream.readWithControl(self.io, &vec, &.{}) catch return error.LinkDown).data_len;
+        if (got == 0) return error.LinkDown;
+        return got;
+    }
+
+    fn compactWire(self: *WsClient) void {
+        if (self.wire_start > 0 and self.wire_len > 0) {
+            std.mem.copyForwards(u8, self.wire_buf[0..self.wire_len], self.wire_buf[self.wire_start..][0..self.wire_len]);
+        }
+        if (self.wire_start > 0 or self.wire_len == 0) self.wire_start = 0;
+    }
+
+    fn unmaskChunk(self: *WsClient, buf: []u8) void {
+        if (!self.frame_masked) return;
+        for (buf, 0..) |*b, i| {
+            b.* ^= self.frame_mask[(self.frame_mask_offset +% i) & 3];
+        }
+        self.frame_mask_offset +%= buf.len;
+    }
+
     fn recvBytes(ctx: *anyopaque, out: []u8) rpc.Transport.Error!usize {
         const self: *WsClient = @ptrCast(@alignCast(ctx));
-        if (self.rx_start == self.rx_end) {
-            self.readNextDataFrame() catch return error.LinkDown;
-        }
-        const avail = self.rx_end - self.rx_start;
-        const n = @min(avail, out.len);
-        @memcpy(out[0..n], self.rx_buf[self.rx_start .. self.rx_start + n]);
-        self.rx_start += n;
-        return n;
-    }
-
-    fn readWireExact(self: *WsClient, dest: []u8) !void {
-        var filled: usize = 0;
-        while (filled < dest.len) {
-            if (self.wire_start < self.wire_end) {
-                const avail = self.wire_end - self.wire_start;
-                const n = @min(avail, dest.len - filled);
-                @memcpy(dest[filled .. filled + n], self.wire_buf[self.wire_start .. self.wire_start + n]);
-                self.wire_start += n;
-                filled += n;
-                continue;
-            }
-            self.wire_start = 0;
-            self.wire_end = 0;
-            var sbuf: [4096]u8 = undefined;
-            var r = self.stream.reader(self.io, &sbuf);
-            const chunk = try r.interface.peekGreedy(1);
-            const take = @min(chunk.len, self.wire_buf.len);
-            @memcpy(self.wire_buf[0..take], chunk[0..take]);
-            r.interface.toss(take);
-            self.wire_end = take;
-        }
-    }
-
-    fn readRawFrame(self: *WsClient) !struct { opcode: u8, len: usize } {
-        var hdr: [2]u8 = undefined;
-        try self.readWireExact(&hdr);
-        const masked = (hdr[1] & 0x80) != 0;
-        const len = try self.readPayloadLen(hdr[1] & 0x7F);
-        var mask: [4]u8 = .{ 0, 0, 0, 0 };
-        if (masked) try self.readWireExact(&mask);
-        try self.readWireExact(self.rx_buf[0..len]);
-        if (masked) {
-            for (0..len) |i| {
-                self.rx_buf[i] ^= mask[i & 3];
-            }
-        }
-        return .{ .opcode = hdr[0] & 0x0F, .len = len };
-    }
-
-    fn readNextDataFrame(self: *WsClient) !void {
         while (true) {
-            const frame = try self.readRawFrame();
-            if (frame.opcode == 0x8) return error.EndOfStream;
-            if (frame.opcode == 0x9) {
-                self.writeMaskedFrame(0x8A, self.rx_buf[0..frame.len]) catch return error.EndOfStream;
-                continue;
+            if (self.frame_remaining > 0) return self.deliverPayload(out);
+            const hdr = (try self.nextWsHeader()) orelse return 0;
+            switch (hdr.opcode) {
+                .binary, .continuation => {
+                    const want_frag = hdr.opcode == .continuation;
+                    if (self.in_fragmented_binary != want_frag) return error.BadMessage;
+                    self.in_fragmented_binary = !hdr.fin;
+                    self.frame_remaining = hdr.payload_len;
+                    self.frame_masked = hdr.masked;
+                    self.frame_mask = hdr.mask;
+                    self.frame_mask_offset = 0;
+                    self.wire_start = hdr.header_len;
+                    self.wire_len -= hdr.header_len;
+                    if (self.frame_remaining == 0) continue;
+                    return self.deliverPayload(out);
+                },
+                .ping, .pong, .close => if (!(try self.handleControl(hdr))) return 0,
+                else => return error.BadMessage,
             }
-            if (frame.opcode == 0xA) continue;
-            self.rx_start = 0;
-            self.rx_end = frame.len;
-            return;
         }
     }
 
-    fn readPayloadLen(self: *WsClient, len7: u8) !usize {
-        if (len7 < 126) return len7;
-        if (len7 == 126) {
-            var ext: [2]u8 = undefined;
-            try self.readWireExact(&ext);
-            const len: usize = std.mem.readInt(u16, &ext, .big);
-            if (len > self.rx_buf.len) return error.FrameTooLarge;
-            return len;
+    fn nextWsHeader(self: *WsClient) rpc.Transport.Error!?ws_frame.Header {
+        self.compactWire();
+        if (ws_frame.parseHeader(self.wire_buf[0..self.wire_len]) catch return error.BadMessage) |hdr| {
+            return hdr;
         }
-        var ext: [8]u8 = undefined;
-        try self.readWireExact(&ext);
-        const raw_len = std.mem.readInt(u64, &ext, .big);
-        if (raw_len > self.rx_buf.len) return error.FrameTooLarge;
-        return @intCast(raw_len);
+        if (self.wire_len < self.wire_buf.len) {
+            const got = try self.readSocket(self.wire_buf[self.wire_len..]);
+            if (got == 0) return null;
+            self.wire_len += got;
+        }
+        return ws_frame.parseHeader(self.wire_buf[0..self.wire_len]) catch return error.BadMessage;
+    }
+
+    fn handleControl(self: *WsClient, hdr: ws_frame.Header) rpc.Transport.Error!bool {
+        if (hdr.opcode == .close) {
+            self.writeMaskedFrame(0x88, &.{}) catch {};
+            return error.LinkDown;
+        }
+        const total = hdr.header_len + hdr.payload_len;
+        if (self.wire_len < total) {
+            self.wire_len += try self.readSocket(self.wire_buf[self.wire_len..]);
+            if (self.wire_len < total) return false;
+        }
+        if (hdr.opcode == .ping) {
+            var payload: [125]u8 = undefined;
+            @memcpy(payload[0..hdr.payload_len], self.wire_buf[hdr.header_len..total]);
+            if (hdr.masked) ws_frame.unmask(payload[0..hdr.payload_len], hdr.mask);
+            self.writeMaskedFrame(0x8A, payload[0..hdr.payload_len]) catch return error.LinkDown;
+        }
+        self.wire_start = total;
+        self.wire_len -= total;
+        return true;
+    }
+
+    fn deliverPayload(self: *WsClient, out: []u8) rpc.Transport.Error!usize {
+        if (out.len == 0 or self.frame_remaining == 0) return 0;
+        if (self.wire_len > 0) {
+            const n = @min(@min(self.wire_len, self.frame_remaining), out.len);
+            @memcpy(out[0..n], self.wire_buf[self.wire_start..][0..n]);
+            self.unmaskChunk(out[0..n]);
+            self.wire_start += n;
+            self.wire_len -= n;
+            if (self.wire_len == 0) self.wire_start = 0;
+            self.frame_remaining -= n;
+            return n;
+        }
+        const to_read = @min(self.frame_remaining, out.len);
+        const got = try self.readSocket(out[0..to_read]);
+        if (got == 0) return 0;
+        self.unmaskChunk(out[0..got]);
+        self.frame_remaining -= got;
+        return got;
     }
 
     fn readUpgradeResponse(self: *WsClient, expected_accept: []const u8) !void {
@@ -313,7 +342,8 @@ pub const WsClient = struct {
             if (std.mem.indexOf(u8, self.wire_buf[0..total], "\r\n\r\n")) |sep| {
                 try validateUpgradeHeaders(self.wire_buf[0..sep], expected_accept);
                 self.wire_start = sep + 4;
-                self.wire_end = total;
+                self.wire_len = total - self.wire_start;
+                if (self.wire_len == 0) self.wire_start = 0;
                 return;
             }
         }
@@ -437,4 +467,217 @@ test "WsClient preserves coalesced frames after 101 upgrade and handles Ping/Pon
     var out2: [16]u8 = undefined;
     const n2 = try tr.receive(&out2);
     try std.testing.expectEqualStrings("BBB", out2[0..n2]);
+}
+
+fn acceptAndUpgrade(srv: *std.Io.net.Server, io: std.Io) ?std.Io.net.Stream {
+    const conn = srv.accept(io) catch return null;
+    var rbuf: [2048]u8 = undefined;
+    var r = conn.reader(io, &rbuf);
+    var req: [2048]u8 = undefined;
+    var n: usize = 0;
+    while (n < req.len) {
+        const c = r.interface.peekGreedy(1) catch {
+            conn.close(io);
+            return null;
+        };
+        const k = @min(c.len, req.len - n);
+        @memcpy(req[n .. n + k], c[0..k]);
+        r.interface.toss(k);
+        n += k;
+        if (std.mem.indexOf(u8, req[0..n], "\r\n\r\n") != null) break;
+    }
+    const key_hdr = "Sec-WebSocket-Key: ";
+    const pos = std.mem.indexOf(u8, req[0..n], key_hdr) orelse {
+        conn.close(io);
+        return null;
+    };
+    const key_end = std.mem.indexOfPos(u8, req[0..n], pos + key_hdr.len, "\r\n") orelse {
+        conn.close(io);
+        return null;
+    };
+    var acc_buf: [28]u8 = undefined;
+    const acc = computeWebSocketAccept(req[pos + key_hdr.len .. key_end], &acc_buf);
+    var wbuf: [512]u8 = undefined;
+    var w = conn.writer(io, &wbuf);
+    w.interface.print(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {s}\r\n\r\n",
+        .{acc},
+    ) catch {
+        conn.close(io);
+        return null;
+    };
+    w.interface.flush() catch {
+        conn.close(io);
+        return null;
+    };
+    return conn;
+}
+
+fn recvExact(tr: *rpc.Transport, io: std.Io, dest: []u8) !void {
+    var got: usize = 0;
+    const deadline = std.Io.Timestamp.now(io, .awake).toMilliseconds() + 5_000;
+    while (got < dest.len) {
+        if (std.Io.Timestamp.now(io, .awake).toMilliseconds() >= deadline) return error.Timeout;
+        const n = try tr.receive(dest[got..]);
+        if (n == 0) {
+            try io.sleep(.fromMilliseconds(1), .awake);
+            continue;
+        }
+        got += n;
+    }
+}
+
+test "WsClient streams 256 KiB frames beyond 64 KiB and polls OS socket in pollReady" {
+    const io = std.testing.io;
+    const listen_addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var srv = try listen_addr.listen(io, .{ .reuse_address = true });
+    defer srv.deinit(io);
+    const port = srv.socket.address.getPort();
+
+    const frame_len: usize = 256 * 1024;
+    const expected = try std.testing.allocator.alloc(u8, frame_len);
+    defer std.testing.allocator.free(expected);
+    for (expected, 0..) |*b, i| {
+        b.* = @intCast((i * 31 + 5) & 0xFF);
+    }
+
+    var send_gate = std.atomic.Value(bool).init(false);
+    const Server = struct {
+        fn run(s: *std.Io.net.Server, sio: std.Io, payload: []const u8, gate: *std.atomic.Value(bool)) void {
+            const conn = acceptAndUpgrade(s, sio) orelse return;
+            defer conn.close(sio);
+            while (!gate.load(.acquire)) {
+                sio.sleep(.fromMilliseconds(1), .awake) catch return;
+            }
+            var hdr: [10]u8 = undefined;
+            const encoded = ws_frame.encodeServerHeader(&hdr, .binary, payload.len);
+            sock_ready.sendAll(sio, conn.socket.handle, encoded, 5000) catch return;
+            sock_ready.sendAll(sio, conn.socket.handle, payload, 5000) catch return;
+            sock_ready.sendAll(sio, conn.socket.handle, &[_]u8{ 0x82, 0x03, 'E', 'N', 'D' }, 5000) catch return;
+            var drain: [1]u8 = undefined;
+            _ = sock_ready.wait(sio, conn.socket.handle, 2000) catch {};
+            _ = sock_ready.takeByte(sio, conn.socket.handle, &drain, false);
+        }
+    };
+
+    const th = try std.Thread.spawn(.{}, Server.run, .{ &srv, io, expected, &send_gate });
+    defer th.join();
+
+    var client = try WsClient.connect(io, .{ .tls = false, .host = "127.0.0.1", .port = port, .path = "/rpc" }, null, false);
+    defer client.close();
+
+    var tr = client.transport();
+    try std.testing.expectEqual(@as(usize, 0), tr.poll());
+    send_gate.store(true, .release);
+
+    const deadline = std.Io.Timestamp.now(io, .awake).toMilliseconds() + 5_000;
+    while (tr.poll() == 0) {
+        try std.testing.expect(std.Io.Timestamp.now(io, .awake).toMilliseconds() < deadline);
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+
+    const got = try std.testing.allocator.alloc(u8, frame_len);
+    defer std.testing.allocator.free(got);
+    var filled: usize = 0;
+    while (filled < got.len) {
+        const chunk_end = @min(filled + 16384, got.len);
+        try recvExact(&tr, io, got[filled..chunk_end]);
+        filled = chunk_end;
+    }
+    try std.testing.expectEqualSlices(u8, expected, got);
+
+    var tail: [3]u8 = undefined;
+    try recvExact(&tr, io, &tail);
+    try std.testing.expectEqualStrings("END", &tail);
+}
+
+test "WsClient supports fragmented binary with interleaved Ping and zero-len frames" {
+    const io = std.testing.io;
+    const listen_addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var srv = try listen_addr.listen(io, .{ .reuse_address = true });
+    defer srv.deinit(io);
+    const port = srv.socket.address.getPort();
+
+    const Server = struct {
+        fn run(s: *std.Io.net.Server, sio: std.Io) void {
+            const conn = acceptAndUpgrade(s, sio) orelse return;
+            defer conn.close(sio);
+            const frames = [_]u8{
+                0x02, 0x03, 'h',  'e',  'l',
+                0x89, 0x01, 'p',  0x80, 0x02,
+                'l',  'o',  0x82, 0x00, 0x82,
+                0x02, 'o',  'k',
+            };
+            sock_ready.sendAll(sio, conn.socket.handle, &frames, 2000) catch return;
+            var pong: [16]u8 = undefined;
+            if ((sock_ready.wait(sio, conn.socket.handle, 2000) catch return).any()) {
+                var vec = [_][]u8{&pong};
+                _ = conn.readWithControl(sio, &vec, &.{}) catch {};
+            }
+            _ = sock_ready.wait(sio, conn.socket.handle, 500) catch {};
+        }
+    };
+
+    const th = try std.Thread.spawn(.{}, Server.run, .{ &srv, io });
+    defer th.join();
+
+    var client = try WsClient.connect(io, .{ .tls = false, .host = "127.0.0.1", .port = port, .path = "/rpc" }, null, false);
+    defer client.close();
+    var tr = client.transport();
+    var out: [7]u8 = undefined;
+    try recvExact(&tr, io, &out);
+    try std.testing.expectEqualStrings("hellook", &out);
+}
+
+test "WsClient rejects invalid FIN, reserved bits, non-binary opcodes, and bad control frames" {
+    const io = std.testing.io;
+    const cases = [_][]const u8{
+        &[_]u8{ 0x81, 0x02, 'h', 'i' },
+        &[_]u8{ 0x83, 0x00 },
+        &[_]u8{ 0xC2, 0x00 },
+        &[_]u8{ 0x80, 0x01, 'x' },
+        &[_]u8{ 0x09, 0x00 },
+        &[_]u8{ 0x89, 126, 0x00, 126 },
+        &[_]u8{ 0x02, 0x00, 0x82, 0x01, 'b' },
+    };
+
+    for (cases) |bad_wire| {
+        const listen_addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        var srv = try listen_addr.listen(io, .{ .reuse_address = true });
+        defer srv.deinit(io);
+        const port = srv.socket.address.getPort();
+
+        const Server = struct {
+            fn run(s: *std.Io.net.Server, sio: std.Io, raw: []const u8) void {
+                const conn = acceptAndUpgrade(s, sio) orelse return;
+                defer conn.close(sio);
+                sock_ready.sendAll(sio, conn.socket.handle, raw, 2000) catch return;
+                _ = sock_ready.wait(sio, conn.socket.handle, 500) catch {};
+            }
+        };
+
+        const th = try std.Thread.spawn(.{}, Server.run, .{ &srv, io, bad_wire });
+        defer th.join();
+
+        var client = try WsClient.connect(io, .{ .tls = false, .host = "127.0.0.1", .port = port, .path = "/rpc" }, null, false);
+        defer client.close();
+        var tr = client.transport();
+        var buf: [16]u8 = undefined;
+        const deadline = std.Io.Timestamp.now(io, .awake).toMilliseconds() + 3_000;
+        var saw_bad = false;
+        while (std.Io.Timestamp.now(io, .awake).toMilliseconds() < deadline) {
+            const res = tr.receive(&buf);
+            if (res) |n| {
+                if (n == 0) {
+                    try io.sleep(.fromMilliseconds(1), .awake);
+                    continue;
+                }
+            } else |err| {
+                try std.testing.expectEqual(error.BadMessage, err);
+                saw_bad = true;
+                break;
+            }
+        }
+        try std.testing.expect(saw_bad);
+    }
 }
