@@ -9,6 +9,7 @@ const board_root = @import("../root.zig");
 const builtin = @import("builtin");
 const chip = @import("ra8_chip");
 const components = @import("ra8_components");
+const periph_ext = @import("periph_ext.zig");
 const rswitch = @import("rswitch.zig");
 const sd = @import("sd.zig");
 const storage = @import("storage.zig");
@@ -58,6 +59,7 @@ const sections = .{
     chip.periph.npu.snapshot,
     components.esp_hosted.snapshot,
     chip.vendor.renesas.ra4t1.snapshot,
+    periph_ext,
 };
 
 pub fn save(board: anytype, writer: anytype) !void {

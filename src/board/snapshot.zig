@@ -7,6 +7,7 @@ const std = @import("std");
 pub const blocks = @import("ra8_snapshot").blocks;
 pub const board = @import("snapshot/board.zig");
 pub const memory = @import("snapshot/memory.zig");
+pub const periph_ext = @import("snapshot/periph_ext.zig");
 pub const rswitch = @import("snapshot/rswitch.zig");
 pub const run = @import("snapshot/run.zig");
 pub const sd = @import("snapshot/sd.zig");

@@ -109,6 +109,8 @@ fn tickTimers(self: *Board, mode: chip.core.machine.memory.PeripheralSet, before
     self.trace.tick();
     self.usb.tick();
     if (mode != .ra8_dual) return;
+    self.ext.watchdog1.tickFor(elapsed_ns);
+    try chip.periph.wdt.wdt1.arm(&self.ext.watchdog1, &self.time.queue, now);
     self.microphone.tick();
     self.ptp.tick(elapsed_ns);
     self.rswitch.tick();
@@ -275,6 +277,12 @@ pub fn takeResetRequestsFrom(self: *Board, core: anytype, issuer: chip.periph.re
         self.watchdog.reset_requested = false;
         if (self.run_hook) |hook| hook.resetFn(hook.context, .watchdog, self.time.base.now());
         resetForFrom(self, .watchdog, issuer);
+    }
+    if (self.ext.watchdog1.reset_requested) {
+        self.ext.watchdog1.reset_requested = false;
+        self.causes.rstsr1 |= 0x0002_0000;
+        if (self.run_hook) |hook| hook.resetFn(hook.context, .watchdog, self.time.base.now());
+        resetForFrom(self, .watchdog, .cpu1);
     }
     if (self.heartbeat.reset_requested) {
         self.heartbeat.reset_requested = false;

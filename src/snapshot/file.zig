@@ -30,7 +30,8 @@ pub const magic = "RA8SNAP\x00".*;
 /// NPU. Version 12 files carry three ports and are refused before decoding.
 /// Version 14 saves the PFS/GPIO pad-direction refusal counters. Version 13
 /// signals/datapath sections lack those fields and are refused before decode.
-pub const version: u32 = 14;
+/// Version 15 adds the extended RA8D2/RA8P1 peripheral section (`periph_ext`).
+pub const version: u32 = 15;
 
 pub const Error = error{ BadMagic, BadVersion, Truncated, DuplicateSection };
 
@@ -100,6 +101,7 @@ pub const Kind = enum(u32) {
     /// memory sections by a save that leaves guest memory out.
     fabric = 36,
     ra4t1 = 37,
+    periph_ext = 41,
     _,
 };
 

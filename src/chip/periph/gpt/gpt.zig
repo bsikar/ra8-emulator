@@ -38,6 +38,7 @@ pub const period = prd;
 pub const sync = @import("sync.zig");
 
 /// The PWM output delay generator: pdg.zig.
+pub const ops = @import("ops.zig");
 pub const pdg = @import("pdg.zig");
 const periph = @import("../registry.zig");
 pub const sched = @import("sched.zig");
@@ -330,6 +331,7 @@ test {
     _ = compare;
     _ = lk;
     _ = md;
+    _ = ops;
     _ = pdg;
     _ = prd;
     _ = sched;

@@ -75,6 +75,7 @@ const part = @import("ra8_chip").core.part;
 const pdctr = @import("ra8_chip").periph.pdctr;
 const pdm = @import("ra8_chip").periph.pdm;
 const periph = @import("ra8_chip").periph.registry;
+const periph_ext = @import("periph_ext.zig");
 const pfs = @import("ra8_chip").periph.pfs;
 const pll = @import("ra8_chip").periph.pll;
 const poeg = @import("ra8_chip").periph.poeg;
@@ -356,10 +357,9 @@ pub const Board = struct {
     /// CTRL.ENABLE stands, and what they caught. Beside the table because
     /// one is what the firmware programmed, the other what the engine does.
     guard: mpu_guard.Guard,
-    /// The SAU window, third PPB block: TYPE is hardwired like the MPU's.
     partitions: sau.Sau,
-    /// RA4T1 peripheral composition (`SYSC`, `PSCU`, `FCACHE`, `MSTP`, `PORT`, classic `SCI`, `ICU`, timers, `FACI`).
     ra4t1: ra4t1_periph.State = .{},
+    ext: periph_ext.Ext = .{},
     reboot: ?*reboot.Reboot = null,
     event_sink: ?event_sink_api.EventSink = null,
     frame_tap: ?*frame_tap.Tap = null,

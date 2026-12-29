@@ -16,6 +16,7 @@ const chip_root = @import("../../root.zig");
 pub const clock = @import("clock.zig");
 const event_queue = @import("../time/event_queue.zig");
 const periph = @import("../registry.zig");
+pub const wdt1 = @import("wdt1.zig");
 pub const write_once = @import("write_once.zig");
 
 /// WDT0 geometry (ra8_hal/regs/wdt.zig, r_wdt_regs_t; HUM Ch 27.2 p 1070).
@@ -766,6 +767,7 @@ test "a demo that refreshes at 768 of a 75%/25% window is accepted, not refused"
 }
 
 test {
+    _ = wdt1;
     _ = write_once;
 }
 

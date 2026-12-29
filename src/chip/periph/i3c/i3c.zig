@@ -39,6 +39,8 @@ pub const reg = flags.reg;
 const stage_bytes: usize = 64;
 
 pub const I3c = struct {
+    /// Bus base address (defaults to I3C0 0x4035_F000; set via `blockAt`).
+    base: u32 = flags.win_base,
     shadow: [flags.reg.words]u32 = @splat(0),
     /// The transmit side is empty out of reset, so a driver may put the
     /// first address byte down without waiting for anything.
@@ -298,14 +300,14 @@ pub const I3c = struct {
     }
 
     pub fn read(self: *I3c, address: u32, width: u3) u32 {
-        const offset = address -% flags.win_base;
+        const offset = address -% self.base;
         if (!regs.inside(offset)) return 0;
         const access = regs.Access.of(offset, width);
         return access.cut(self.readWord(access));
     }
 
     pub fn write(self: *I3c, address: u32, width: u3, value: u32) void {
-        const offset = address -% flags.win_base;
+        const offset = address -% self.base;
         if (!regs.inside(offset)) return;
         const access = regs.Access.of(offset, width);
         const merged = access.fold(self.shadow[access.index()], value);
@@ -327,17 +329,23 @@ pub const I3c = struct {
     /// A whole-word access at a window offset, which is how the tests and the
     /// board's own wiring reach a register by name.
     pub fn readOffset(self: *I3c, offset: u32) u32 {
-        return self.read(flags.win_base +% offset, 4);
+        return self.read(self.base +% offset, 4);
     }
 
     pub fn writeOffset(self: *I3c, offset: u32, value: u32) void {
-        self.write(flags.win_base +% offset, 4, value);
+        self.write(self.base +% offset, 4, value);
     }
 
     pub fn block(self: *I3c) periph.Block {
+        return self.blockAt("I3C", flags.win_base);
+    }
+
+    /// Expose this I3C instance at an arbitrary non-overlapping bus base.
+    pub fn blockAt(self: *I3c, name: []const u8, base: u32) periph.Block {
+        self.base = base;
         return .{
-            .name = "I3C",
-            .base = flags.win_base,
+            .name = name,
+            .base = base,
             .size = flags.win_span,
             .context = self,
             .readFn = readThunk,
@@ -458,4 +466,22 @@ test "repeated START on held-low line is blocked and STOP clears stale RX buffer
     try std.testing.expectEqual(@as(u32, 0), unit.readOffset(reg.ntdtbp0));
     try std.testing.expectEqual(@as(u32, 1), unit.overdrain);
     try std.testing.expectEqual(@as(u32, 0), unit.readOffset(reg.ntst) & flags.ntst.rdbff0);
+}
+
+test "blockAt instantiates an independent second I3C channel at a custom base" {
+    var periph_bus = periph.Bus.init(std.testing.allocator);
+    defer periph_bus.deinit();
+    var ch0 = I3c{};
+    var ch1 = I3c{};
+    const alt_base: u32 = 0x4035_F400;
+    try periph_bus.add(ch0.block());
+    try periph_bus.add(ch1.blockAt("I3C1", alt_base));
+
+    periph_bus.write(alt_base + reg.cndctl, 4, flags.cndctl.stcnd);
+    try std.testing.expect(!ch0.busy);
+    try std.testing.expect(ch1.busy);
+    try std.testing.expectEqual(@as(u32, 0), periph_bus.read(alt_base + reg.bcst, 4));
+    try std.testing.expectEqual(flags.bcst.bfref, periph_bus.read(win_base + reg.bcst, 4));
+    periph_bus.write(alt_base + reg.cndctl, 4, flags.cndctl.spcnd);
+    try std.testing.expect(!ch1.busy);
 }

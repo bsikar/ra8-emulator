@@ -156,7 +156,6 @@ fn attachDualOnlyBlocks(self: *Board, memory: Guest) !void {
     try self.display.attach(&self.bus, &self.domains.graphics, memory.asInitiator(.glcdc));
     armPanelClock(self);
     self.raster = drw.Drw.init(&self.domains.graphics);
-    // Rendering uses the board's RAM.
     self.raster.memory = memory.asInitiator(.drw);
     try self.bus.add(self.raster.block());
     try self.bus.add(self.link.block());
@@ -195,6 +194,7 @@ fn attachDualOnlyBlocks(self: *Board, memory: Guest) !void {
         try self.bus.add(self.npu.block());
     }
     try self.bus.add(self.ptp.block());
+    try self.ext.attach(&self.bus, &self.protection, &self.octa, memory, self.desc().hasSecond());
 }
 
 /// DTC0 and DTC1 share one window, served by whichever core is on the bus;
