@@ -111,18 +111,17 @@ fn freeChunks(allocator: std.mem.Allocator, chunks: []ChunkBuf) void {
 }
 
 fn sortedTransitionIndices(allocator: std.mem.Allocator, rec: *const logic.LogicRecorder) ![]usize {
-    const items = rec.transitions.items;
-    const order = try allocator.alloc(usize, items.len);
+    const order = try allocator.alloc(usize, rec.transitions.items.len);
     for (order, 0..) |*slot, idx| {
         slot.* = idx;
     }
-    std.mem.sort(usize, order, items, transitionIndexLess);
+    std.mem.sort(usize, order, rec, transitionIndexLess);
     return order;
 }
 
-fn transitionIndexLess(items: anytype, a: usize, b: usize) bool {
-    const ta = items[a].timestamp_ns;
-    const tb = items[b].timestamp_ns;
+fn transitionIndexLess(rec: *const logic.LogicRecorder, a: usize, b: usize) bool {
+    const ta = rec.transitions.items[a].timestamp_ns;
+    const tb = rec.transitions.items[b].timestamp_ns;
     if (ta != tb) return ta < tb;
     return a < b;
 }

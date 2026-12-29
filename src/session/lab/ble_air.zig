@@ -282,7 +282,7 @@ fn writeConnectIndLlData(conn_aa: u32, ll_data: *[22]u8) void {
     std.mem.writeInt(u16, ll_data[10..12], 24, .little); // Interval = 30 ms
     std.mem.writeInt(u16, ll_data[12..14], 0, .little); // Latency
     std.mem.writeInt(u16, ll_data[14..16], 100, .little); // Timeout = 1 s
-    @memcpy(ll_data[16..21], &.{ 0xFF, 0xFF, 0xFF, 0xFF, 0x1F }); // ChM (37 channels)
+    @memcpy(ll_data[16..21], &[_]u8{ 0xFF, 0xFF, 0xFF, 0xFF, 0x1F }); // ChM (37 channels)
     ll_data[21] = 5; // Hop = 5, SCA = 0
 }
 
