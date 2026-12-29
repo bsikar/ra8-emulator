@@ -219,3 +219,49 @@ test "guest_snapshot fast mode reverts exec SRAM caches, SD journal, faults/plug
     try std.testing.expect(h.board().serial.channels[3].device == null);
     try std.testing.expect(h.board().wire.controller.devices.find(0x36).?.acks());
 }
+
+test "guest_snapshot fast mode auto-escalates when peripheral MMIO is mutated and session_runtime persists bus_tally" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    const elf_bytes = try ra8.session.fuzz.smoke.buildElf(gpa);
+    defer gpa.free(elf_bytes);
+
+    var h = try ra8.session.harness.open(gpa, io, .{
+        .elf_bytes = elf_bytes,
+        .machine = &catalog.ra8d2,
+        .bus_errors = true,
+        .history_frames = 0,
+        .checkpoint_every = 0,
+        .files = null,
+    });
+    defer h.deinit();
+
+    // Persist bus_tally/bus_miss through Files.writeTo / readFrom.
+    h.state.bus_miss = 0x4000_1234;
+    h.state.bus_tally.raised = 5;
+    h.state.bus_tally.escalated = 2;
+    var snap_buf = std.Io.Writer.Allocating.init(gpa);
+    defer snap_buf.deinit();
+    try h.state.files.writeTo(&snap_buf.writer);
+
+    h.state.bus_miss = 0;
+    h.state.bus_tally = .{};
+    try h.state.files.readFrom(snap_buf.written());
+    try std.testing.expectEqual(@as(u32, 0x4000_1234), h.state.bus_miss);
+    try std.testing.expectEqual(@as(u32, 5), h.state.bus_tally.raised);
+    try std.testing.expectEqual(@as(u32, 2), h.state.bus_tally.escalated);
+
+    // Fast-mode GuestSnapshot must auto-escalate on peripheral MMIO write so state never leaks.
+    const snap = try gpa.create(GuestSnapshot);
+    defer gpa.destroy(snap);
+    snap.* = GuestSnapshot.init(gpa, &h, null, false);
+    defer snap.deinit();
+    try snap.capture();
+
+    h.board().bus.write(ra8.chip.periph.cpu_dbg.win_base + ra8.chip.periph.cpu_dbg.regs.dbgauth0, 4, 0);
+    try std.testing.expect(!h.board().debug_auth.quiet());
+    _ = try snap.restore();
+    try std.testing.expectEqual(@as(u64, 1), snap.periphDriftRestores());
+    try std.testing.expect(h.board().debug_auth.quiet());
+}

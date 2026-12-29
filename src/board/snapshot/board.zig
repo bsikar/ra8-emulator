@@ -9,7 +9,9 @@ const board_root = @import("../root.zig");
 const builtin = @import("builtin");
 const chip = @import("ra8_chip");
 const components = @import("ra8_components");
+const custom_part_snap = @import("custom_part.zig");
 const periph_ext = @import("periph_ext.zig");
+const rsip_snap = @import("rsip.zig");
 const rswitch = @import("rswitch.zig");
 const sd = @import("sd.zig");
 const storage = @import("storage.zig");
@@ -59,6 +61,8 @@ const sections = .{
     chip.periph.npu.snapshot,
     components.esp_hosted.snapshot,
     chip.vendor.renesas.ra4t1.snapshot,
+    chip.vendor.himax.hx6538.snapshot,
+    rsip_snap,
     periph_ext,
 };
 
@@ -84,6 +88,7 @@ fn saveMode(board: anytype, writer: anytype, owned: bool) !void {
     try file.writeSectionHeader(writer, .registry, counter.fullCount());
     try board.bus.saveSnapshot(writer);
     try inputs.save(board, writer);
+    try custom_part_snap.save(board, writer);
 }
 
 /// Restores every board section, leaving the live board unchanged on error.
@@ -119,13 +124,23 @@ pub fn Prepared(comptime B: type) type {
         next: *B,
         reboot: ?chip.core.reboot.Reboot = null,
         disk: []const u8 = &.{},
+        custom_part_rollback: ?[]u8 = null,
 
         pub fn deinit(self: *@This()) void {
+            if (self.custom_part_rollback) |rollback| {
+                if (self.next.custom_part) |*cp| cp.loadSnapshot(rollback) catch {};
+                self.next.custom_part.?.allocator.free(rollback);
+                self.custom_part_rollback = null;
+            }
             resourcesFree(self.next);
             heap.destroy(self.next);
         }
 
         pub fn commit(self: *@This(), live: *B) void {
+            if (self.custom_part_rollback) |rollback| {
+                if (live.custom_part) |cp| cp.allocator.free(rollback);
+                self.custom_part_rollback = null;
+            }
             live.c6.wire.bridge.closeFlows();
             self.next.c6.wire.bridge = live.c6.wire.bridge;
             rebaseUsb(self.next, live);
@@ -167,6 +182,11 @@ fn prepareMode(board: anytype, bytes: []const u8, owned: bool) !Prepared(@TypeOf
     errdefer staged.deinit();
     try decode(next, bytes);
     const loaded = try inputs.load(next, bytes);
+    const cp_decoded = try custom_part_snap.prepare(next, bytes);
+    if (cp_decoded.payload) |payload| {
+        staged.custom_part_rollback = try custom_part_snap.captureRollback(next);
+        try custom_part_snap.applyPayload(next, payload);
+    }
     staged.reboot = loaded.reboot;
     staged.disk = loaded.disk;
     return staged;
@@ -243,6 +263,8 @@ pub fn partOf(expected: Part, bytes: []const u8) Error!void {
 
 test {
     std.testing.refAllDecls(@This());
+    _ = custom_part_snap;
+    _ = rsip_snap;
 }
 
 const TestBoard = board_root.board.Board;

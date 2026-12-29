@@ -24,7 +24,7 @@ pub const board_included = .{
     "pwm_delay",       "ptp",         "monitors",             "watchdog",       "heartbeat",  "link",             "receiver",
     "host",            "causes",      "control",              "clears",         "caches",     "regions",          "regions_ns",
     "guard",           "partitions",  "ra4t1",                "ext",            "reboot",     "part",             "fcache",
-    "hx",
+    "hx",              "debug_auth",  "rsip",
 };
 
 pub const board_excluded = .{
@@ -41,8 +41,7 @@ pub const board_excluded = .{
     .{ .name = "input_landing", .reason = "History input landing observer callback" },
     .{ .name = "panel_vsync", .reason = "Root vsync config; live phase is in display.output.vsync" },
     .{ .name = "machine", .reason = "Root machine topology; hashed by name alongside board.part" },
-    .{ .name = "debug_auth", .reason = "CoreSight CPU_DBG latches excluded from RA8 snapshot sections" },
-    .{ .name = "rsip", .reason = "Unmodelled RSIP-E50D telemetry and strict flag excluded from RA8 snapshot sections" },
+
     .{ .name = "irq_override", .reason = "Optional embedder external interrupt source wiring" },
     .{ .name = "custom_part", .reason = "Optional embedder CustomPart plugin mount handle" },
 };
@@ -89,11 +88,17 @@ fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
         "clock",          "interval",     "pwm_delay",        "ptp",             "protection",
         "standby_cancel", "attribution",  "sram_attribution", "memory_monitors", "second_core",
         "control",        "clears",       "caches",           "regions",         "regions_ns",
-        "partitions",     "memory_rates", "memory_ecc",       "sdram",           "cipher",
-        "ecc",
+        "partitions",     "debug_auth",   "memory_rates",     "memory_ecc",      "sdram",
+        "cipher",         "ecc",
     }) |name| h.auto(@field(board, name));
 
     h.autoExcept(board.pwm, .{"poeg"});
+
+    var rsip_copy = board.rsip;
+    const rsip_used = @min(rsip_copy.offset_count, rsip_copy.offsets.len);
+    for (rsip_copy.offsets[rsip_used..]) |*entry| entry.* = .{ .offset = 0 };
+    h.autoExcept(rsip_copy, .{"nonsecure_flag"});
+
     h.autoExcept(board.watchdog, .{"event_hook"});
     h.autoExcept(board.heartbeat, .{"event_hook"});
 
@@ -210,6 +215,7 @@ fn hashBusesDisplayAndStorage(h: *Hasher, board: *const Board) void {
         h.autoExcept(ch.rx, .{"clock"});
     }
     h.boolean(board.wire.controller.devices.held_low);
+    for (board.wire.controller.channel_devices) |reg| h.boolean(reg.held_low);
     h.autoExcept(board.wire.touchline, .{"devices"});
     h.boolean(board.wire.touchline.devices.held_low);
     inline for (.{ "expander", "sensor", "panel", "imu", "gauge" }) |sub| {

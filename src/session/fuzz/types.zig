@@ -30,6 +30,9 @@ pub const Config = struct {
     oracle: oracle.Config = .{},
     minimize_crashes: bool = true,
     minimize_attempts: usize = 256,
+    /// Force unconditional peripheral restore on every fuzz iteration. When
+    /// false, `GuestSnapshot` still auto-escalates if peripheral MMIO writes or
+    /// a mounted `CustomPart` are detected.
     full_periph_restore: bool = false,
     bus_errors: bool = false,
 };

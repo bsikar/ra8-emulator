@@ -320,6 +320,7 @@ pub fn resetForFrom(self: *Board, source: reset.Source, issuer: chip.periph.regi
     self.options.resetController();
     self.second_core.reset();
     if (self.desc().peripheralsKind() == .hx6538) self.hx.reset();
+    if (self.custom_part) |*cp| cp.reset(source);
     if (self.reboot) |pending| pending.requested = true;
 }
 

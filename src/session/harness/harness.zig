@@ -383,6 +383,8 @@ fn bindSnapshot(state: *State, allocator: std.mem.Allocator, io: std.Io, options
         .hashes = &state.loading.hashes,
         .pending = &state.pending,
         .attachments = .{ .arena = &state.plugs_arena, .plugs = &state.plugs, .faults = &state.faults },
+        .bus_miss = &state.bus_miss,
+        .bus_tally = &state.bus_tally,
     };
     state.state_file = .{
         .allocator = allocator,
@@ -391,7 +393,15 @@ fn bindSnapshot(state: *State, allocator: std.mem.Allocator, io: std.Io, options
         .dir = options.state_dir,
         .store = if (options.files) |ops| ops.state else null,
     };
-    state.nv_mram = .init(allocator, io, options.state_dir, options.nv_mram_name, options.files);
+    state.nv_mram = .initWithPolicy(
+        allocator,
+        io,
+        options.state_dir,
+        options.nv_mram_name,
+        options.files,
+        options.nv_mram_rollback,
+    );
+    state.files.nv_mram = state.nv_mram.hook();
 }
 
 test {

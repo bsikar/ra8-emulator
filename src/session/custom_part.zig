@@ -434,6 +434,7 @@ test "CustomPart MountHost and TickHost expose SDHI, CEU, SSIE, per-channel RIIC
             .name = "full-hw-board",
             .label = "Full HW Board",
             .base_mcu = "ra8p1",
+            .stateless_snapshot = true,
             .vtable = &vt,
         };
     };
@@ -641,6 +642,7 @@ const SampleBoard = struct {
         .label = "Sample External Board",
         .base_mcu = "ra8p1",
         .panel_dims = .{ .width = 1072, .height = 1448, .ppi = 300, .gray_levels = 16 },
+        .stateless_snapshot = true,
         .vtable = &vtable,
     };
 };

@@ -8,6 +8,7 @@ const file_ops = @import("../file_ops.zig");
 const glcdc_vsync = @import("ra8_chip").periph.glcdc.vsync;
 const history_recorder = @import("../history/recorder.zig");
 const machine_mod = @import("ra8_chip").core.machine;
+const nv_mram = @import("nv_mram.zig");
 const part = @import("ra8_chip").core.part;
 const profile = @import("ra8_board").profile;
 
@@ -52,6 +53,9 @@ pub const Options = struct {
     /// persistence (OTP option cells and hardware anti-rollback counters) across
     /// emulator restarts. Distinct from debugger snapshots.
     nv_mram_name: ?[]const u8 = null,
+    /// Snapshot restore policy for nonvolatile extra-MRAM (`keep_host` default,
+    /// `rollback_host` to flush restored MRAM back to disk, or `preserve_live`).
+    nv_mram_rollback: nv_mram.RollbackPolicy = .keep_host,
     /// How many stops the rewind history keeps; the oldest falls off past it.
     history_frames: u32 = 240,
     /// One checkpoint every N closed rounds; zero disables.

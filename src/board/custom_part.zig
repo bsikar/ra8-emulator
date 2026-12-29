@@ -13,6 +13,7 @@ const catalog = @import("ra8_chip").core.machine.catalog;
 pub const hooks = @import("custom_part_hooks.zig");
 const Machine = @import("ra8_chip").core.machine.Machine;
 const memory = @import("external/memory.zig");
+const reset_mod = @import("ra8_chip").periph.reset;
 pub const ui = @import("custom_part_ui.zig");
 
 pub const ControlDescriptor = ui.ControlDescriptor;
@@ -221,6 +222,9 @@ pub const VTable = struct {
     /// Returning `null` marks the plugin idle until bus activity; omitting this
     /// hook keeps `quietUntilDue` conservative (`false`) so `WFI` never skips ticks.
     nextDueNsFn: ?*const fn (instance: *const anyopaque, now_ns: u64) ?u64 = null,
+    resetFn: ?*const fn (instance: *anyopaque, source: reset_mod.Source) void = null,
+    saveSnapshotFn: ?*const fn (instance: *anyopaque, writer: *std.Io.Writer) anyerror!void = null,
+    loadSnapshotFn: ?*const fn (instance: *anyopaque, bytes: []const u8) anyerror!void = null,
 };
 
 pub const CustomPart = struct {
@@ -232,6 +236,8 @@ pub const CustomPart = struct {
     panel_dims: ?PanelDims = null,
     external_memory: ?memory.Config = null,
     controls: []const ControlDescriptor = &.{},
+    /// Opt-in marker for stateless plugins that intentionally omit snapshot hooks.
+    stateless_snapshot: bool = false,
     context: ?*anyopaque = null,
     vtable: *const VTable,
 
@@ -342,6 +348,31 @@ pub const Mounted = struct {
         const inst = self.instance orelse return null;
         const f = self.spec.vtable.nextDueNsFn orelse return null;
         return f(inst, now_ns);
+    }
+
+    pub fn reset(self: *Mounted, source: reset_mod.Source) void {
+        const inst = self.instance orelse return;
+        if (self.spec.vtable.resetFn) |f| f(inst, source);
+    }
+
+    pub fn hasSnapshotHooks(self: *const Mounted) bool {
+        return self.spec.vtable.saveSnapshotFn != null and self.spec.vtable.loadSnapshotFn != null;
+    }
+
+    pub fn hasPartialSnapshotHooks(self: *const Mounted) bool {
+        return (self.spec.vtable.saveSnapshotFn != null) != (self.spec.vtable.loadSnapshotFn != null);
+    }
+
+    pub fn saveSnapshot(self: *const Mounted, writer: *std.Io.Writer) anyerror!void {
+        const inst = self.instance orelse return error.NotMounted;
+        const f = self.spec.vtable.saveSnapshotFn orelse return error.UnsupportedSnapshot;
+        return f(inst, writer);
+    }
+
+    pub fn loadSnapshot(self: *Mounted, bytes: []const u8) anyerror!void {
+        const inst = self.instance orelse return error.NotMounted;
+        const f = self.spec.vtable.loadSnapshotFn orelse return error.UnsupportedSnapshot;
+        return f(inst, bytes);
     }
 };
 

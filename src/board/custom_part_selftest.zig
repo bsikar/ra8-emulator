@@ -31,6 +31,7 @@ pub const Error = error{
     BusSlotLost,
     PwmStateLost,
     AdcStateLost,
+    CustomStateLost,
     UnmountNotIdempotent,
 } || registry_mod.Error || std.mem.Allocator.Error;
 
@@ -119,6 +120,7 @@ pub fn validateBoardContract(allocator: std.mem.Allocator, part: *const CustomPa
     try validateUnknownControlRejection(&board);
 
     const snap_bytes = try validateBoardSnapshotRoundTrip(allocator, &board, guest, initial_bus);
+    board.requestReset(.software);
     const mounted = &board.custom_part.?;
     const telemetry_count = mounted.collectTelemetry().items().len;
     const fault_count = mounted.collectFaults().items().len;
@@ -229,6 +231,7 @@ fn validateBoardSnapshotRoundTrip(
     board.pwm.channels[10].period.live = 77;
     board.pwm.channels[10].compares.a = 1;
     try hooks.injectAdcCodeOn(&board.adc, 3, 12);
+    try board.tick(guest, 128);
 
     try board_snap.load(board, snap.written());
 
@@ -238,11 +241,22 @@ fn validateBoardSnapshotRoundTrip(
         return Error.PwmStateLost;
     }
     if ((try hooks.readAdcCodeOn(&board.adc, 3)) != expected_adc) return Error.AdcStateLost;
+
+    var resaved: std.Io.Writer.Allocating = .init(allocator);
+    defer resaved.deinit();
+    try snap_file.writeHeader(&resaved.writer);
+    try board_snap.save(board, &resaved.writer);
+    if (!std.mem.eql(u8, snap.written(), resaved.written())) return Error.CustomStateLost;
     return snap.written().len;
 }
 
-test "validateBoardContract passes on a compliant CustomPart and rejects permissive controlFn" {
+test "validateBoardContract verifies stateful snapshot round-trip, resetFn, and fails closed without hooks" {
     const Good = struct {
+        const State = struct {
+            ticks: u32 = 0,
+            resets: u32 = 0,
+            last_source: ?@import("ra8_chip").periph.reset.Source = null,
+        };
         fn i2cWrite(_: *anyopaque, _: u8) void {}
         fn i2cRead(_: *anyopaque, into: []u8) usize {
             if (into.len == 0) return 0;
@@ -254,8 +268,8 @@ test "validateBoardContract passes on a compliant CustomPart and rejects permiss
             return b;
         }
         fn mount(_: ?*anyopaque, alloc: std.mem.Allocator, host: *custom_part.MountHost) anyerror!*anyopaque {
-            const p = try alloc.create(u32);
-            p.* = 1;
+            const p = try alloc.create(State);
+            p.* = .{};
             try host.attachI2c(.riic, .{
                 .address = 0x48,
                 .context = p,
@@ -267,8 +281,29 @@ test "validateBoardContract passes on a compliant CustomPart and rejects permiss
             return p;
         }
         fn unmount(inst: *anyopaque, alloc: std.mem.Allocator) void {
-            const p: *u32 = @ptrCast(@alignCast(inst));
+            const p: *State = @ptrCast(@alignCast(inst));
             alloc.destroy(p);
+        }
+        fn tick(inst: *anyopaque, _: *custom_part.TickHost) void {
+            const p: *State = @ptrCast(@alignCast(inst));
+            p.ticks +%= 1;
+        }
+        fn reset(inst: *anyopaque, source: @import("ra8_chip").periph.reset.Source) void {
+            const p: *State = @ptrCast(@alignCast(inst));
+            p.ticks = 0;
+            p.resets +%= 1;
+            p.last_source = source;
+        }
+        fn saveSnap(inst: *anyopaque, writer: *std.Io.Writer) anyerror!void {
+            const p: *const State = @ptrCast(@alignCast(inst));
+            try writer.writeInt(u32, p.ticks, .little);
+            try writer.writeInt(u32, p.resets, .little);
+        }
+        fn loadSnap(inst: *anyopaque, bytes: []const u8) anyerror!void {
+            if (bytes.len != 8) return error.BadValue;
+            const p: *State = @ptrCast(@alignCast(inst));
+            p.ticks = std.mem.readInt(u32, bytes[0..4], .little);
+            p.resets = std.mem.readInt(u32, bytes[4..8], .little);
         }
         fn rejectControl(_: *anyopaque, _: []const u8, _: []const u8, _: []u8) anyerror![]const u8 {
             return error.UnknownCommand;
@@ -281,6 +316,10 @@ test "validateBoardContract passes on a compliant CustomPart and rejects permiss
     const good_vt: custom_part.VTable = .{
         .mountFn = Good.mount,
         .unmountFn = Good.unmount,
+        .tickFn = Good.tick,
+        .resetFn = Good.reset,
+        .saveSnapshotFn = Good.saveSnap,
+        .loadSnapshotFn = Good.loadSnap,
         .controlFn = Good.rejectControl,
     };
     const good_part: CustomPart = .{
@@ -295,9 +334,28 @@ test "validateBoardContract passes on a compliant CustomPart and rejects permiss
     try std.testing.expectEqual(@as(usize, 1), report.spi_count);
     try std.testing.expect(report.snapshot_bytes > 0);
 
+    // A stateful CustomPart omitting snapshot hooks fails closed with UnsupportedAttachments.
+    const no_snap_vt: custom_part.VTable = .{
+        .mountFn = Good.mount,
+        .unmountFn = Good.unmount,
+        .controlFn = Good.rejectControl,
+    };
+    const no_snap_part: CustomPart = .{
+        .name = "selftest-no-snap",
+        .label = "SelfTest NoSnap",
+        .base_mcu = "ra8p1",
+        .vtable = &no_snap_vt,
+    };
+    try std.testing.expectError(
+        error.UnsupportedAttachments,
+        validateBoardContract(std.testing.allocator, &no_snap_part),
+    );
+
     const bad_vt: custom_part.VTable = .{
         .mountFn = Good.mount,
         .unmountFn = Good.unmount,
+        .saveSnapshotFn = Good.saveSnap,
+        .loadSnapshotFn = Good.loadSnap,
         .controlFn = Good.badControl,
     };
     const bad_part: CustomPart = .{

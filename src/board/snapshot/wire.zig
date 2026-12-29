@@ -26,6 +26,9 @@ fn body(writer: anytype, wire: anytype) !void {
         try fields.writeExcept(writer, channel.rx, .{"clock"});
     }
     try fields.write(writer, wire.controller.devices.held_low);
+    for (wire.controller.channel_devices) |reg| {
+        try fields.write(writer, reg.held_low);
+    }
     try fields.writeExcept(writer, wire.touchline, .{"devices"});
     try fields.write(writer, wire.touchline.devices.held_low);
     try fields.write(writer, wire.expander);
@@ -46,6 +49,9 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
         try fields.readOver(&cursor, &channel.rx, .{"clock"});
     }
     copy.controller.devices.held_low = try fields.read(bool, &cursor);
+    for (&copy.controller.channel_devices) |*reg| {
+        reg.held_low = try fields.read(bool, &cursor);
+    }
     try fields.readOver(&cursor, &copy.touchline, .{"devices"});
     copy.touchline.devices.held_low = try fields.read(bool, &cursor);
     copy.expander = try fields.read(@TypeOf(copy.expander), &cursor);
@@ -76,6 +82,8 @@ fn testBusy() TestStand {
     board.wire.controller.channels[0].transfers = 5;
     board.wire.controller.channels[1].status = 0x40;
     board.wire.controller.devices.held_low = true;
+    board.wire.controller.channel_devices[1].held_low = true;
+    board.wire.controller.channel_devices[2].held_low = true;
     board.wire.touchline.transfers = 3;
     board.wire.touchline.staged_len = 2;
     board.wire.touchline.served = 1;
@@ -104,6 +112,9 @@ test "a busy wire round-trips and the fresh wire keeps its registries" {
     try load(&fresh, list.written());
     try std.testing.expect(fresh.wire.controller.devices.devices[0] != null);
     try std.testing.expect(fresh.wire.controller.devices.held_low);
+    try std.testing.expect(!fresh.wire.controller.channel_devices[0].held_low);
+    try std.testing.expect(fresh.wire.controller.channel_devices[1].held_low);
+    try std.testing.expect(fresh.wire.controller.channel_devices[2].held_low);
     var again = std.Io.Writer.Allocating.init(std.testing.allocator);
     defer again.deinit();
     try testSaved(&fresh, &again);
