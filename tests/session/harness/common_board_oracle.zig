@@ -85,13 +85,14 @@ pub fn hashC6(h: *Hasher, part: *const ra8.components.esp_hosted.C6) void {
 
 fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
     inline for (.{
-        "clock",       "interval",       "pwm",          "pwm_delay",        "ptp",
-        "protection",  "standby_cancel", "attribution",  "sram_attribution", "memory_monitors",
-        "second_core", "control",        "clears",       "caches",           "regions",
-        "regions_ns",  "partitions",     "memory_rates", "memory_ecc",       "sdram",
-        "cipher",      "ecc",
+        "clock",          "interval",     "pwm_delay",        "ptp",             "protection",
+        "standby_cancel", "attribution",  "sram_attribution", "memory_monitors", "second_core",
+        "control",        "clears",       "caches",           "regions",         "regions_ns",
+        "partitions",     "memory_rates", "memory_ecc",       "sdram",           "cipher",
+        "ecc",
     }) |name| h.auto(@field(board, name));
 
+    h.autoExcept(board.pwm, .{"poeg"});
     h.autoExcept(board.watchdog, .{"event_hook"});
     h.autoExcept(board.heartbeat, .{"event_hook"});
 
@@ -126,12 +127,13 @@ fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
 
 fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
     inline for (.{
-        "links",       "pinfunc", "checksum", "dataops",  "accuracy",
-        "comparators", "analog",  "adc",      "shutoff",  "dma_module",
-        "microphone",  "can",     "lowpower", "monitors", "link",
-        "receiver",    "host",
+        "links",       "pinfunc",  "checksum", "dataops",    "accuracy",
+        "comparators", "analog",   "shutoff",  "dma_module", "microphone",
+        "can",         "lowpower", "monitors", "link",       "receiver",
+        "host",
     }) |name| h.auto(@field(board, name));
 
+    h.autoExcept(board.adc, .{"sampler"});
     h.autoExcept(board.events, .{"issuer"});
     h.autoExcept(board.transfers, .{ "twin", "issuer" });
     h.autoExcept(board.transfers1, .{ "twin", "issuer" });
