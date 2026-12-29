@@ -59,24 +59,9 @@ pub fn run(cpu: *Cpu, count: u64, target: ?u64) Stop {
     cpu.trip.parked = false;
     defer cache.current = null;
     while (left > 0) {
-        if (!quietClear(cpu) or cpu.waiting != null) {
-            active = null;
-            prev = null;
-            if (pollAndWake(cpu)) |stopped| return stopped;
-        }
-        if (target) |at| if (cpu.slots >= at) return .count;
-        const budget = if (target) |at| @min(left, at - cpu.slots) else left;
-        if (cpu.quiet != null and needsParkCheck(cache, active, cpu.trip.on)) {
-            const skipped = park.trips(cpu, budget);
-            if (skipped != 0) {
-                cpu.retired += skipped;
-                cpu.slots += skipped;
-                left -= skipped;
-                active = null;
-                prev = null;
-                continue;
-            }
-        }
+        if (checkQuietAndWake(cpu, &active, &prev)) |stopped| return stopped;
+        const budget = remainingBudget(cpu, left, target) orelse return .count;
+        if (tryParkSkip(cpu, cache, &active, &prev, &left, budget)) continue;
         switch (stepOnce(cpu, cache, active, prev, budget)) {
             .stop => |stopped| return stopped,
             .next => |info| {
@@ -88,6 +73,38 @@ pub fn run(cpu: *Cpu, count: u64, target: ?u64) Stop {
         }
     }
     return .count;
+}
+
+inline fn checkQuietAndWake(cpu: *Cpu, active: *?*block.Block, prev: *?*block.Block) ?Stop {
+    if (quietClear(cpu) and cpu.waiting == null) return null;
+    active.* = null;
+    prev.* = null;
+    return pollAndWake(cpu);
+}
+
+inline fn remainingBudget(cpu: *const Cpu, left: u64, target: ?u64) ?u64 {
+    const at = target orelse return left;
+    if (cpu.slots >= at) return null;
+    return @min(left, at - cpu.slots);
+}
+
+inline fn tryParkSkip(
+    cpu: *Cpu,
+    cache: *block_cache.BlockCache,
+    active: *?*block.Block,
+    prev: *?*block.Block,
+    left: *u64,
+    budget: u64,
+) bool {
+    if (cpu.quiet == null or !needsParkCheck(cache, active.*, cpu.trip.on)) return false;
+    const skipped = park.trips(cpu, budget);
+    if (skipped == 0) return false;
+    cpu.retired += skipped;
+    cpu.slots += skipped;
+    left.* -= skipped;
+    active.* = null;
+    prev.* = null;
+    return true;
 }
 
 fn pollAndWake(cpu: *Cpu) ?Stop {

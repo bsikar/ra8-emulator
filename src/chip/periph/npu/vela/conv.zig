@@ -58,21 +58,30 @@ pub const Params = struct {
     upscale: Upscale = .none,
 };
 
-fn validateCommon(p: Params, ifm_len: usize, ofm_len: usize, ohwi_len: usize) Error!usize {
-    const expected_ifm = p.ifm.checkedLen() orelse return error.BadShape;
-    const expected_ofm = p.ofm.checkedLen() orelse return error.BadShape;
-    if (expected_ifm > max_elements or expected_ofm > max_elements) return error.BadShape;
-    if (p.ifm.height > max_elements or p.ifm.width > max_elements or p.ifm.depth > max_elements) return error.BadShape;
-    if (p.ofm.height > max_elements or p.ofm.width > max_elements or p.ofm.depth > max_elements) return error.BadShape;
+fn checkedShapeLen(s: Shape) Error!usize {
+    if (s.height > max_elements or s.width > max_elements or s.depth > max_elements) return error.BadShape;
+    const len = s.checkedLen() orelse return error.BadShape;
+    if (len > max_elements) return error.BadShape;
+    return len;
+}
+
+fn checkedWeightTaps(p: Params) Error!struct { taps: usize, ohwi: usize } {
     if (p.kernel_height > max_elements or p.kernel_width > max_elements) return error.BadShape;
     const khw = std.math.mul(usize, p.kernel_height, p.kernel_width) catch return error.BadShape;
     const taps = std.math.mul(usize, khw, if (p.depthwise) 1 else p.ifm.depth) catch return error.BadShape;
-    const expected_ohwi = std.math.mul(usize, taps, p.ofm.depth) catch return error.BadShape;
-    if (expected_ohwi > max_elements) return error.BadShape;
-    if (ifm_len != expected_ifm or ofm_len != expected_ofm or ohwi_len != expected_ohwi) return error.BadShape;
+    const ohwi = std.math.mul(usize, taps, p.ofm.depth) catch return error.BadShape;
+    if (ohwi > max_elements) return error.BadShape;
+    return .{ .taps = taps, .ohwi = ohwi };
+}
+
+fn validateCommon(p: Params, ifm_len: usize, ofm_len: usize, ohwi_len: usize) Error!usize {
+    const expected_ifm = try checkedShapeLen(p.ifm);
+    const expected_ofm = try checkedShapeLen(p.ofm);
+    const w = try checkedWeightTaps(p);
+    if (ifm_len != expected_ifm or ofm_len != expected_ofm or ohwi_len != w.ohwi) return error.BadShape;
     if (p.stride_x == 0 or p.stride_y == 0) return error.BadShape;
     if (p.depthwise and p.ifm.depth != p.ofm.depth) return error.BadShape;
-    return taps;
+    return w.taps;
 }
 
 /// Run an int8->int8 convolution with no LUT activation.

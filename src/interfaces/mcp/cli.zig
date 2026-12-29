@@ -313,18 +313,18 @@ test "registryHooks wires custom BoardRegistry into MCP Bridge and resolves cust
     });
     defer br.deinit();
 
-    const lifecycle = @import("ra8_rpc").session.lifecycle;
+    const lifecycle = ra8_rpc.session.lifecycle;
     const st = try br.link.call(lifecycle.Status, struct {}, .session_status, .{});
     try std.testing.expectEqualStrings("custom_mcp_board", st.machine);
 
-    _ = try br.link.call(@import("ra8_rpc").session.rpc.Ack, lifecycle.Configure, .session_configure, .{
+    _ = try br.link.call(ra8_rpc.session.rpc.Ack, lifecycle.Configure, .session_configure, .{
         .machine = "ra8d2",
         .profile = "",
     });
     const st_builtin = try br.link.call(lifecycle.Status, struct {}, .session_status, .{});
     try std.testing.expectEqualStrings("ra8d2", st_builtin.machine);
 
-    _ = try br.link.call(@import("ra8_rpc").session.rpc.Ack, lifecycle.Configure, .session_configure, .{
+    _ = try br.link.call(ra8_rpc.session.rpc.Ack, lifecycle.Configure, .session_configure, .{
         .machine = "custom_mcp_board",
         .profile = "",
     });
@@ -379,7 +379,7 @@ test "parts_dir.resolveStartup binds manifest board name and sd_image into MCP B
         .initial_part = resolved.part,
     });
     defer br.deinit();
-    const lifecycle = @import("ra8_rpc").session.lifecycle;
+    const lifecycle = ra8_rpc.session.lifecycle;
     const st = try br.link.call(lifecycle.Status, struct {}, .session_status, .{});
     try std.testing.expectEqualStrings("manifest-mcp-board", st.machine);
 }

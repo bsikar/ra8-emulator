@@ -9,6 +9,7 @@ const std = @import("std");
 
 const Board = @import("ra8_board").board.Board;
 const BoardRegistry = @import("ra8_board").registry.BoardRegistry;
+const chip = @import("ra8_chip");
 const custom_part = @import("ra8_board").custom_part;
 const harness = @import("harness/harness.zig");
 
@@ -345,7 +346,6 @@ test "openWithRegistry supports default history_frames > 0 stepping without Unsu
 }
 
 test "CustomPart MountHost and TickHost expose SDHI, CEU, SSIE, per-channel RIIC, and pin-edge IRQs" {
-    const chip = @import("ra8_chip");
     const FullPart = struct {
         cam_closed: bool = false,
         cam_fill_value: u8 = 0x5C,

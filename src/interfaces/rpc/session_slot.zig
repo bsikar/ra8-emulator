@@ -4,6 +4,7 @@ const std = @import("std");
 const board_registry = @import("ra8_board").registry;
 const chip = @import("ra8_chip");
 const connection = @import("session/connection.zig");
+const custom_part = @import("ra8_board").custom_part;
 const handlers = @import("session/handlers.zig");
 const lifecycle = @import("session/lifecycle.zig");
 const proto = @import("session/rpc.zig");
@@ -115,7 +116,7 @@ pub const Slot = struct {
         const self: *Slot = @ptrCast(@alignCast(ctx));
         if (self.pending != null or self.context.chunks.buffer.len != 0) return error.SessionBusy;
         var chosen: ?*const chip.core.machine.Machine = null;
-        var part: ?*const @import("ra8_board").custom_part.CustomPart = null;
+        var part: ?*const custom_part.CustomPart = null;
         if (self.options.board_registry) |reg| {
             if (reg.resolve(args.machine)) |resolved| switch (resolved) {
                 .builtin => |m| chosen = m,
@@ -125,7 +126,9 @@ pub const Slot = struct {
                 },
             };
         }
-        const final_machine = chosen orelse chip.core.machine.catalog.find(args.machine) orelse return error.UnknownMachine;
+        const final_machine = chosen orelse
+            chip.core.machine.catalog.find(args.machine) orelse
+            return error.UnknownMachine;
         const profile = if (args.profile.len > 0) try self.gpa.dupe(u8, args.profile) else null;
         if (self.profile) |old| self.gpa.free(old);
         self.profile = profile;

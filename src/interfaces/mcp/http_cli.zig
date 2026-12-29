@@ -3,9 +3,9 @@
 //! Exports `run`, `serveWithHooks`, and `serveWithRegistry` so external repos
 //! (e.g. `bsikar/ra8-dap-ereader`) can host custom boards/virtual ICs over `--mcp-http`.
 const http_server = @import("http_server.zig");
+const http_session = @import("http_session.zig");
 const ra8_board = @import("ra8_board");
 const ra8_rpc = @import("ra8_rpc");
-const http_session = @import("http_session.zig");
 const rpc_link = @import("rpc_link.zig");
 const sandbox = @import("sandbox.zig");
 const std = @import("std");
@@ -336,24 +336,10 @@ fn serveWithOptions(
         std.debug.print("serve --mcp-http: invalid --bind address '{s}'\n", .{parsed.bind});
         return 2;
     };
-    const elf_bytes = if (parsed.initial_elf) |p|
-        readInitialElf(gpa, io, p) catch |err| {
-            std.debug.print("serve --mcp-http: cannot load {s}: {s}\n", .{ p, @errorName(err) });
-            return 1;
-        }
-    else
-        null;
+    const elf_bytes = loadOptionalElf(gpa, io, parsed.initial_elf) catch return 1;
     defer if (elf_bytes) |b| gpa.free(b);
-
-    var loaded_parts: ?ra8_rpc.parts_dir.Loaded = if (parsed.parts_dir) |dir|
-        ra8_rpc.parts_dir.load(gpa, io, dir) catch |err| {
-            std.debug.print("serve --mcp-http: --parts-dir {s}: {s}\n", .{ dir, @errorName(err) });
-            return 2;
-        }
-    else
-        null;
+    var loaded_parts = loadOptionalParts(gpa, io, parsed.parts_dir) catch return 2;
     defer if (loaded_parts) |*l| l.deinit(gpa);
-
     const resolved = ra8_rpc.parts_dir.resolveStartup(
         parsed.part,
         parsed.sd_image,
@@ -371,25 +357,42 @@ fn serveWithOptions(
         resolved.part,
         resolved.sdhi,
     );
-    const server = http_server.HttpServer.init(gpa, io, cfg) catch |err| {
-        if (err == error.AuthRequiredForNonLoopback) {
-            std.debug.print(
-                "serve --mcp-http: non-loopback --bind requires --jwks-url, --jwks-file, --auth-policy, or --token\n",
-                .{},
-            );
-            return 2;
-        }
-        std.debug.print("serve --mcp-http: startup failed: {s}\n", .{@errorName(err)});
-        return 1;
-    };
+    const server = http_server.HttpServer.init(gpa, io, cfg) catch |err| return reportInitError(err);
     defer server.deinit();
-
     std.debug.print("serve --mcp-http: listening on http://{f}/mcp\n", .{server.net_server.socket.address});
     server.serve() catch |err| {
         std.debug.print("serve --mcp-http: {s}\n", .{@errorName(err)});
         return 1;
     };
     return 0;
+}
+
+fn loadOptionalElf(gpa: std.mem.Allocator, io: std.Io, path: ?[]const u8) !?[]u8 {
+    const p = path orelse return null;
+    return readInitialElf(gpa, io, p) catch |err| {
+        std.debug.print("serve --mcp-http: cannot load {s}: {s}\n", .{ p, @errorName(err) });
+        return err;
+    };
+}
+
+fn loadOptionalParts(gpa: std.mem.Allocator, io: std.Io, dir: ?[]const u8) !?ra8_rpc.parts_dir.Loaded {
+    const d = dir orelse return null;
+    return ra8_rpc.parts_dir.load(gpa, io, d) catch |err| {
+        std.debug.print("serve --mcp-http: --parts-dir {s}: {s}\n", .{ d, @errorName(err) });
+        return err;
+    };
+}
+
+fn reportInitError(err: anyerror) u8 {
+    if (err == error.AuthRequiredForNonLoopback) {
+        std.debug.print(
+            "serve --mcp-http: non-loopback --bind requires --jwks-url, --jwks-file, --auth-policy, or --token\n",
+            .{},
+        );
+        return 2;
+    }
+    std.debug.print("serve --mcp-http: startup failed: {s}\n", .{@errorName(err)});
+    return 1;
 }
 
 test "http_cli parses Mode 3 Streamable HTTP flags and enforces non-loopback auth" {

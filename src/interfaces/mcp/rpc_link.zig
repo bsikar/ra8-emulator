@@ -191,14 +191,20 @@ pub const RpcLink = struct {
         return self;
     }
 
+    fn flushLoopbackSdhi(self: *RpcLink, lb: *LoopbackBackend) void {
+        if (!lb.sdhi.writable) return;
+        const path = lb.sdhi.image orelse return;
+        const active = lb.slot.active orelse return;
+        const card = &active.owner.board().host_card;
+        ra8_host.disk_file.replace(self.io, std.Io.Dir.cwd(), path, card) catch |err| {
+            std.log.warn("mcp: failed to flush writable --sd-image {s}: {s}", .{ path, @errorName(err) });
+        };
+    }
+
     pub fn deinit(self: *RpcLink) void {
         switch (self.backend) {
             .loopback => |*lb| {
-                if (lb.sdhi.writable) if (lb.sdhi.image) |path| if (lb.slot.active) |active| {
-                    ra8_host.disk_file.replace(self.io, std.Io.Dir.cwd(), path, &active.owner.board().host_card) catch |err| {
-                        std.log.warn("mcp: failed to flush writable --sd-image {s}: {s}", .{ path, @errorName(err) });
-                    };
-                };
+                self.flushLoopbackSdhi(lb);
                 lb.slot.deinit();
                 self.gpa.destroy(lb.slot);
                 self.gpa.free(lb.pipes[0]);

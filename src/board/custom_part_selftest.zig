@@ -42,31 +42,33 @@ pub const BusInventory = struct {
     spi_mask: u8 = 0,
     uart_mask: u16 = 0,
 
+    fn pushRiic(self: *BusInventory, devices: anytype) void {
+        for (devices) |entry| {
+            const dev = entry orelse continue;
+            if (self.riic_len < self.riic_addrs.len) {
+                self.riic_addrs[self.riic_len] = dev.address;
+                self.riic_len += 1;
+            }
+        }
+    }
+
+    fn pushI3c(self: *BusInventory, devices: anytype) void {
+        for (devices) |entry| {
+            const dev = entry orelse continue;
+            if (self.i3c_len < self.i3c_addrs.len) {
+                self.i3c_addrs[self.i3c_len] = dev.address;
+                self.i3c_len += 1;
+            }
+        }
+    }
+
     pub fn capture(board: *const Board) BusInventory {
         var inv: BusInventory = .{};
-        for (board.wire.controller.devices.devices) |entry| {
-            const dev = entry orelse continue;
-            if (inv.riic_len < inv.riic_addrs.len) {
-                inv.riic_addrs[inv.riic_len] = dev.address;
-                inv.riic_len += 1;
-            }
-        }
+        inv.pushRiic(board.wire.controller.devices.devices);
         for (board.wire.controller.channel_devices) |reg| {
-            for (reg.devices) |entry| {
-                const dev = entry orelse continue;
-                if (inv.riic_len < inv.riic_addrs.len) {
-                    inv.riic_addrs[inv.riic_len] = dev.address;
-                    inv.riic_len += 1;
-                }
-            }
+            inv.pushRiic(reg.devices);
         }
-        for (board.wire.touchline.devices.devices) |entry| {
-            const dev = entry orelse continue;
-            if (inv.i3c_len < inv.i3c_addrs.len) {
-                inv.i3c_addrs[inv.i3c_len] = dev.address;
-                inv.i3c_len += 1;
-            }
-        }
+        inv.pushI3c(board.wire.touchline.devices.devices);
         for (board.spi.channels, 0..) |ch, idx| {
             if (ch.device != null) inv.spi_mask |= @as(u8, 1) << @intCast(idx);
         }

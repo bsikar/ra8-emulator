@@ -215,7 +215,8 @@ fn gatherPixel(memory: anytype, io: Io, depth: u32, y: u32, x: u32, out: []u8) E
     var c: u32 = 0;
     while (c < depth) {
         const span: u32 = if (io.f.layout == .nhwc) depth - c else @min(addr.brick, depth - c);
-        const at = try minmax.location(io.regions, io.map.region, addr.address(io.tiles, io.map, io.stride, io.f, y, x, c), span);
+        const off = addr.address(io.tiles, io.map, io.stride, io.f, y, x, c);
+        const at = try minmax.location(io.regions, io.map.region, off, span);
         memory.read(at, out[c..][0..span]) catch return error.Refused;
         c += span;
     }
@@ -285,7 +286,8 @@ fn scatterPixel(memory: anytype, io: Io, depth: u32, y: u32, x: u32, src: []cons
         const span: u32 = @min(avail, max_span);
         const byte_len: u32 = span * io.f.size;
         packSpan(src[c..][0..span], io.f.size, scratch[0..byte_len]);
-        const at = try minmax.location(io.regions, io.map.region, addr.address(io.tiles, io.map, io.stride, io.f, y, x, c), byte_len);
+        const off = addr.address(io.tiles, io.map, io.stride, io.f, y, x, c);
+        const at = try minmax.location(io.regions, io.map.region, off, byte_len);
         memory.write(at, scratch[0..byte_len]) catch return error.Refused;
         c += span;
     }
@@ -301,7 +303,8 @@ fn scatterOfm(memory: anytype, io: Io, shape: conv.Shape, buffer: []const i32) E
             return;
         }
         for (0..shape.height) |y| {
-            try writePackedChunked(memory, try io.rowLocation(y, row_bytes), buffer[y * row_elems ..][0..row_elems], io.f.size);
+            const at = try io.rowLocation(y, row_bytes);
+            try writePackedChunked(memory, at, buffer[y * row_elems ..][0..row_elems], io.f.size);
         }
         return;
     }
@@ -357,8 +360,20 @@ pub fn runWithLut(
     defer gpa.free(ifm);
     const ofm = try gpa.alloc(i32, ofm_len);
     defer gpa.free(ofm);
-    const ifm_io = Io{ .regions = regions, .tiles = inputs.bases.ifm, .map = maps.ifm, .stride = inputs.quant.ifm_stride, .f = cfg.ifm };
-    const ofm_io = Io{ .regions = regions, .tiles = inputs.bases.ofm, .map = maps.ofm, .stride = inputs.quant.ofm_stride, .f = cfg.ofm };
+    const ifm_io = Io{
+        .regions = regions,
+        .tiles = inputs.bases.ifm,
+        .map = maps.ifm,
+        .stride = inputs.quant.ifm_stride,
+        .f = cfg.ifm,
+    };
+    const ofm_io = Io{
+        .regions = regions,
+        .tiles = inputs.bases.ofm,
+        .map = maps.ofm,
+        .stride = inputs.quant.ofm_stride,
+        .f = cfg.ofm,
+    };
     try gatherIfm(memory, ifm_io, p.ifm, ifm);
     conv.runWithLut(p, ifm, ohwi, records, cfg.ofm, inputs.quant, table, ofm) catch |why| {
         return if (why == error.MissingRecord) error.BadScales else error.OperatorNotModelled;
@@ -747,7 +762,9 @@ fn buildZeroWeights(buf: []u8, count: u32) []const u8 {
     pushBits(buf, &pos, 0, 1); // trunc
     pushBits(buf, &pos, 1, 1); // new_palette
     pushBits(buf, &pos, 0, 13); // direct_offset=0, size=0, bits=2
-    for (0..count) |_| pushBits(buf, &pos, 0, 2);
+    for (0..count) |_| {
+        pushBits(buf, &pos, 0, 2);
+    }
     pushBits(buf, &pos, 7, 3); // EOS
     return buf[0 .. (pos + 7) >> 3];
 }
@@ -764,7 +781,9 @@ fn buildHugeZeroRun(buf: []u8, extra_chunks: usize) []const u8 {
     pushBits(buf, &pos, 0xFF, 8);
     pushBits(buf, &pos, 0xFF, 8);
     pushBits(buf, &pos, 0, 2);
-    for (0..extra_chunks) |_| pushBits(buf, &pos, 0xFF, 8);
+    for (0..extra_chunks) |_| {
+        pushBits(buf, &pos, 0xFF, 8);
+    }
     pushBits(buf, &pos, 0, 8);
     pushBits(buf, &pos, 7, 3);
     pushBits(buf, &pos, 7, 3);
