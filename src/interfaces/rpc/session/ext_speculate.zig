@@ -147,19 +147,10 @@ pub fn speculateProbe(
 
 fn captureOptionalPng(gpa: std.mem.Allocator, sh: *shadow_pool.Shadow, want: bool, scratch: []u8) []const u8 {
     if (!want or scratch.len < 64) return "";
-    var frame = sh.sessionApi().frame(gpa) catch return "";
+    var frame = sh.sessionApi().frameRgba(gpa) catch return "";
     defer frame.deinit(gpa);
-    const rgba_len = std.math.mul(usize, frame.width * frame.height, 4) catch return "";
-    const rgba = gpa.alloc(u8, rgba_len) catch return "";
-    defer gpa.free(rgba);
-    for (frame.pixels, 0..) |gray, i| {
-        rgba[i * 4 + 0] = gray;
-        rgba[i * 4 + 1] = gray;
-        rgba[i * 4 + 2] = gray;
-        rgba[i * 4 + 3] = 0xFF;
-    }
     var w: std.Io.Writer = .fixed(scratch[0..@min(scratch.len, 262_144)]);
-    png.encode(gpa, &w, frame.width, frame.height, rgba) catch return "";
+    png.encode(gpa, &w, frame.width, frame.height, frame.pixels) catch return "";
     return w.buffered();
 }
 

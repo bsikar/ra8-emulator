@@ -95,4 +95,8 @@ pub const Method = enum(u16) {
     session_timeline_summary = 0x01DD,
     open_failure_capsule = 0x01DE,
     verify_scenario = 0x01DF,
+    lease_status = 0x01E0,
+    lease_acquire = 0x01E1,
+    lease_renew = 0x01E2,
+    lease_release = 0x01E3,
 };

@@ -83,6 +83,15 @@ pub const Watch = struct {
         return .{ .width = self.width, .height = self.height, .pixels = pixels, .virtual_ns = self.changed_ns };
     }
 
+    /// The kept picture as an owned RGBA8888 frame preserving native RGB color.
+    pub fn pictureRgba(self: *const Watch, allocator: std.mem.Allocator) !?session_display.RgbaFrame {
+        if (self.viewers == 0 or self.width == 0) return null;
+        const rgba_len = std.math.mul(usize, self.kept.len, 4) catch return session_display.Error.BadFrameShape;
+        const pixels = try allocator.alloc(u8, rgba_len);
+        session_display.argbToRgba(self.kept, pixels);
+        return .{ .width = self.width, .height = self.height, .pixels = pixels, .virtual_ns = self.changed_ns };
+    }
+
     /// Arm the frame boundary from the next board boundary on, unless a
     /// viewer of another kind already scans the panel.
     fn arm(self: *Watch) void {

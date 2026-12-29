@@ -6,6 +6,7 @@ const chip = @import("ra8_chip");
 const connection = @import("session/connection.zig");
 const custom_part = @import("ra8_board").custom_part;
 const handlers = @import("session/handlers.zig");
+const lease = @import("lease.zig");
 const lifecycle = @import("session/lifecycle.zig");
 const proto = @import("session/rpc.zig");
 const server = @import("session/server.zig");
@@ -33,6 +34,7 @@ pub const Slot = struct {
     profile: ?[]u8 = null,
     active_profile: ?[]u8 = null,
     pending_profile: ?[]u8 = null,
+    lease_manager: lease.Manager = .{},
 
     /// The slot stays at this address until deinit; contexts borrow its hooks.
     pub fn init(self: *Slot, gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
@@ -49,6 +51,7 @@ pub const Slot = struct {
             .options = options,
             .context = .{ .scratch = scratch, .gpa = gpa, .transport_async = true },
         };
+        self.context.lease_manager = &self.lease_manager;
         self.options.startup.machine = options.startup.machine orelse &chip.core.machine.catalog.ra8d2;
         self.context.lifecycle = .{
             .context = self,

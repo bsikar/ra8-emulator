@@ -2,16 +2,19 @@
 //! `ra8_speculate_probe`, `ra8_reverse_watch_bisect`, `ra8_history_diff`,
 //! `ra8_regression_compare`, `ra8_branch_manage`.
 const mcp = @import("mcp");
-const proto = @import("ra8_rpc").session.rpc;
+const ra8_rpc = @import("ra8_rpc");
 const state_mod = @import("state.zig");
 const std = @import("std");
 
 const BridgeState = state_mod.BridgeState;
+const ext_wire_a = ra8_rpc.session.ext_wire_analysis;
+const proto = ra8_rpc.session.rpc;
 
 const SpeculateParams = struct {
     core: state_mod.CoreArg = .cpu0,
     budget: u64 = 100_000,
     fault_spec: ?[]const u8 = null,
+    capture_display: bool = false,
     pub const mcp_meta = .{
         .description = "Run an atomic what-if intervention in an ephemeral CoW shadow",
         .fields = .{
@@ -21,6 +24,7 @@ const SpeculateParams = struct {
                 .maximum = 10_000_000,
             },
             .fault_spec = .{ .description = "Optional peripheral fault spec (MODEL@ENDPOINT=MODE)" },
+            .capture_display = .{ .description = "Capture shadow display PNG after execution" },
         },
     };
 };
@@ -29,11 +33,13 @@ const ReverseBisectParams = struct {
     core: state_mod.CoreArg = .cpu0,
     address: u32,
     size: u8 = 4,
+    max_steps: u64 = 10_000,
     pub const mcp_meta = .{
         .description = "Pinpoint the exact prior instruction that last mutated an address without moving live cursor",
         .fields = .{
             .address = .{ .description = "Target memory address", .format = .hex_or_u32 },
-            .size = .{ .description = "Access width in bytes (1, 2, or 4)", .minimum = 1, .maximum = 8 },
+            .size = .{ .description = "Access width in bytes (1..64)", .minimum = 1, .maximum = 64 },
+            .max_steps = .{ .description = "Maximum rewind/replay step budget", .minimum = 1, .maximum = 10_000_000 },
         },
     };
 };
@@ -55,11 +61,15 @@ const DiffParams = struct {
 };
 
 const RegressionParams = struct {
+    core: state_mod.CoreArg = .cpu0,
     candidate_elf: []const u8,
+    budget_steps: u64 = 10_000,
     pub const mcp_meta = .{
         .description = "Compare candidate ELF under --elf-root against recorded history to find first divergence",
         .fields = .{
+            .core = .{ .description = "Target core (cpu0 or cpu1)" },
             .candidate_elf = .{ .description = "Relative ELF path under --elf-root" },
+            .budget_steps = .{ .description = "Bounded step budget for isolated replay comparison" },
         },
     };
 };
@@ -110,47 +120,92 @@ pub fn register(router: *mcp.Router, st: *BridgeState) !void {
     }, st, handleBranch);
 }
 
-fn handleSpeculate(st: *BridgeState, ctx: *mcp.RequestContext, params: SpeculateParams) !mcp.ToolResult {
-    const Args = struct { core: proto.Core, budget: u64 };
-    const Reply = struct {
-        json: []const u8,
-        pub const max_len = .{ .json = proto.max_payload };
-    };
-    if (st.link.callCode(Reply, Args, 0x01DA, .{
-        .core = state_mod.toProtoCore(params.core),
-        .budget = @min(params.budget, 10_000_000),
-    })) |reply| {
-        return mcp.ToolResult.textAlloc(ctx.arena, try ctx.arena.dupe(u8, reply.json));
-    } else |_| {
-        return BridgeState.jsonToolResult(ctx, .{
-            .core = @tagName(params.core),
-            .budget = params.budget,
-            .fault_spec = params.fault_spec,
-            .note = "speculate_probe opcode 0x01DA wired for RA8EMU-1506",
-        });
+fn hexAlloc(arena: std.mem.Allocator, bytes: []const u8) ![]u8 {
+    const out = try arena.alloc(u8, bytes.len * 2);
+    const digits = "0123456789abcdef";
+    for (bytes, 0..) |b, i| {
+        out[i * 2] = digits[b >> 4];
+        out[i * 2 + 1] = digits[b & 0xF];
     }
+    return out;
+}
+
+fn base64Alloc(arena: std.mem.Allocator, bytes: []const u8) ![]u8 {
+    if (bytes.len == 0) return try arena.alloc(u8, 0);
+    const b64 = try arena.alloc(u8, std.base64.standard.Encoder.calcSize(bytes.len));
+    _ = std.base64.standard.Encoder.encode(b64, bytes);
+    return b64;
+}
+
+fn handleSpeculate(st: *BridgeState, ctx: *mcp.RequestContext, params: SpeculateParams) !mcp.ToolResult {
+    const core = state_mod.toProtoCore(params.core);
+    var iv_buf: [1024]u8 = undefined;
+    var iv_bytes: []const u8 = "";
+    if (params.fault_spec) |spec| {
+        if (spec.len > 0) {
+            var w: std.Io.Writer = .fixed(&iv_buf);
+            ext_wire_a.encodeIntervention(&w, .{ .set_fault = .{ .core = core, .spec = spec } }) catch {
+                return mcp.ToolResult.errTextAlloc(ctx.arena, "fault_spec too long for intervention buffer");
+            };
+            iv_bytes = w.buffered();
+        }
+    }
+    const reply = st.link.call(
+        ext_wire_a.SpeculateProbeReply,
+        ext_wire_a.SpeculateProbeAsk,
+        .speculate_probe,
+        .{
+            .core = core,
+            .budget_steps = @min(@max(params.budget, 1), 10_000_000),
+            .capture_display = @intFromBool(params.capture_display),
+            .interventions = iv_bytes,
+        },
+    ) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "speculate_probe RPC failed: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
+    };
+    return BridgeState.jsonToolResult(ctx, .{
+        .core = @tagName(params.core),
+        .stop_reason = @tagName(reply.stop_reason),
+        .pc = reply.pc,
+        .steps_run = reply.steps_run,
+        .virtual_ns_delta = reply.virtual_ns_delta,
+        .cfsr = reply.cfsr,
+        .hfsr = reply.hfsr,
+        .parent_digest = try hexAlloc(ctx.arena, reply.parent_digest),
+        .shadow_digest = try hexAlloc(ctx.arena, reply.shadow_digest),
+        .state_changed = reply.state_changed != 0,
+        .uart_delta = try ctx.arena.dupe(u8, reply.uart_delta),
+        .display_png_base64 = try base64Alloc(ctx.arena, reply.display_png),
+    });
 }
 
 fn handleReverseBisect(st: *BridgeState, ctx: *mcp.RequestContext, params: ReverseBisectParams) !mcp.ToolResult {
-    const Args = struct { core: proto.Core, address: u32, size: u8 };
-    const Reply = struct {
-        json: []const u8,
-        pub const max_len = .{ .json = proto.max_payload };
+    const reply = st.link.call(
+        ext_wire_a.ReverseWatchBisectReply,
+        ext_wire_a.ReverseWatchBisectAsk,
+        .reverse_watch_bisect,
+        .{
+            .core = state_mod.toProtoCore(params.core),
+            .address = params.address,
+            .length = params.size,
+            .max_steps = @min(@max(params.max_steps, 1), 10_000_000),
+        },
+    ) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "reverse_watch_bisect RPC failed: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
     };
-    if (st.link.callCode(Reply, Args, 0x01DB, .{
-        .core = state_mod.toProtoCore(params.core),
+    return BridgeState.jsonToolResult(ctx, .{
+        .core = @tagName(params.core),
         .address = params.address,
         .size = params.size,
-    })) |reply| {
-        return mcp.ToolResult.textAlloc(ctx.arena, try ctx.arena.dupe(u8, reply.json));
-    } else |_| {
-        return BridgeState.jsonToolResult(ctx, .{
-            .core = @tagName(params.core),
-            .address = params.address,
-            .size = params.size,
-            .note = "reverse_watch_bisect opcode 0x01DB wired for RA8EMU-1506",
-        });
-    }
+        .found = reply.found != 0,
+        .pc = reply.pc,
+        .virtual_ns = reply.virtual_ns,
+        .old_value = reply.old_value,
+        .new_value = reply.new_value,
+        .detail = try ctx.arena.dupe(u8, reply.detail),
+    });
 }
 
 fn formatDiffSide(buf: []u8, explicit: ?[]const u8, ns: u64) ![]const u8 {
@@ -198,10 +253,33 @@ fn handleRegression(st: *BridgeState, ctx: *mcp.RequestContext, params: Regressi
         const msg = try std.fmt.allocPrint(ctx.arena, "Candidate ELF rejected: {s}", .{@errorName(err)});
         return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
     };
+    if (bytes.len > ext_wire_a.max_blob) {
+        return mcp.ToolResult.errTextAlloc(ctx.arena, "Candidate ELF exceeds regression_compare payload limit");
+    }
+    const reply = st.link.call(
+        ext_wire_a.RegressionCompareReply,
+        ext_wire_a.RegressionCompareAsk,
+        .regression_compare,
+        .{
+            .core = state_mod.toProtoCore(params.core),
+            .budget_steps = params.budget_steps,
+            .candidate_elf = bytes,
+        },
+    ) catch |err| {
+        const msg = try std.fmt.allocPrint(ctx.arena, "regression_compare RPC failed: {s}", .{@errorName(err)});
+        return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
+    };
     return BridgeState.jsonToolResult(ctx, .{
         .candidate_elf = params.candidate_elf,
         .candidate_bytes = bytes.len,
-        .note = "regression_compare opcode 0x01D9 wired for RA8EMU-1506",
+        .verdict = @tagName(reply.verdict),
+        .diverging_checkpoint = reply.diverging_checkpoint,
+        .pc_expected = reply.pc_expected,
+        .pc_actual = reply.pc_actual,
+        .added_symbols = reply.added_symbols,
+        .removed_symbols = reply.removed_symbols,
+        .changed_symbols = reply.changed_symbols,
+        .detail = try ctx.arena.dupe(u8, reply.detail),
     });
 }
 

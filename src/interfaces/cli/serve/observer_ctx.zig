@@ -47,7 +47,7 @@ pub fn sync(obs: *served.Context, ctrl: *const served.Context) void {
         "state",       "listing",      "board_profile",  "camera",    "mapping",
         "peripherals", "folding",      "profile_toggle", "clock",     "modules",
         "trace_on",    "thread_names", "host_clock",     "transport", "wall",
-        "worker",      "nav",          "coverage",       "lab",
+        "worker",      "nav",          "coverage",       "lab",       "lease_manager",
     }) |field| {
         @field(obs, field) = @field(ctrl, field);
     }

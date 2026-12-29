@@ -14,7 +14,10 @@ const bus_fault = @import("ra8_chip").periph.bus_fault;
 const clock_rate = @import("../zig/clock_rate.zig");
 const clocks = @import("ra8_chip").periph.clocks;
 const core_clock = @import("ra8_board").core_clock;
+const cpu_mod = @import("ra8_chip").core.cpu.cpu;
 const Deadline = @import("ra8_chip").core.deadline.Deadline;
+const device_metrics = @import("../device_metrics.zig");
+const elf = @import("ra8_board").image.elf;
 const Faults = @import("../board/faults/faults.zig").Faults;
 const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
 const Plugs = @import("../board/plug.zig").Plugs;
@@ -97,6 +100,10 @@ pub const Clock = struct {
     accounted: u64 = 0,
     saved: scheduler.State = .{},
     snapshot_owner: ?SnapshotOwner = null,
+    /// Lent CPU0 slot + ELF image used to capture hardware profiling counters under `--profile`.
+    profile_cpu: ?*const ?*cpu_mod.Cpu = null,
+    profile_image: ?elf.Image = null,
+    profile_metrics: ?device_metrics.Snapshot = null,
 
     pub fn snapshotBinding(self: *Clock) attachments.Binding {
         if (self.snapshot_owner == null) self.snapshot_owner = SnapshotOwner.init(self.board);
@@ -209,7 +216,18 @@ pub const Clock = struct {
     }
 
     pub fn close(self: *Clock, instructions: u32) !void {
-        return wall.close(self, instructions);
+        try wall.close(self, instructions);
+        if (self.profile_cpu) |slot| if (slot.*) |cpu| {
+            self.profile_metrics = device_metrics.collectWithPeripherals(
+                cpu,
+                self.memory.store,
+                self.profile_image,
+                null,
+                0,
+                &self.board.dma,
+                &self.board.npu,
+            );
+        };
     }
 };
 

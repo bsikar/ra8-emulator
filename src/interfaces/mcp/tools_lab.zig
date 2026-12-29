@@ -8,6 +8,7 @@ const std = @import("std");
 
 const BridgeState = state_mod.BridgeState;
 const coverage = ra8_rpc.session.coverage_handlers;
+const ext_wire = ra8_rpc.session.ext_wire;
 const lab = ra8_rpc.session.lab_handlers;
 const proto = ra8_rpc.session.rpc;
 
@@ -27,11 +28,13 @@ const LabCaptureParams = struct {
     kind: LabCaptureKind = .logic,
     since_ns: u64 = 0,
     until_ns: u64 = 0xFFFF_FFFF_FFFF_FFFF,
+    since_seq: u64 = 0,
     max_events: u32 = 256,
     pub const mcp_meta = .{
         .description = "Capture virtual lab logic transitions, audio PCM, code coverage, or UART ring tail",
         .fields = .{
             .kind = .{ .description = "Capture kind (logic, audio, coverage, uart_tail)" },
+            .since_seq = .{ .description = "Monotonic sequence cursor for audio or uart_tail capture" },
             .max_events = .{
                 .description = "Maximum logic transitions or audio samples",
                 .minimum = 1,
@@ -102,23 +105,40 @@ pub fn register(router: *mcp.Router, st: *BridgeState) !void {
     }, st, handleWriteState);
 }
 
-pub fn encodePngBase64(st: *BridgeState, arena: std.mem.Allocator) ![]u8 {
-    var out: std.Io.Writer.Allocating = .init(arena);
-    if (try st.link.captureFramebufferRgba(arena)) |fb| {
-        try ra8_render.png.encode(arena, &out.writer, fb.width, fb.height, fb.rgba);
-    } else {
-        const blank = [_]u8{ 0, 0, 0, 255 };
-        try ra8_render.png.encode(arena, &out.writer, 1, 1, &blank);
-    }
-    const png_bytes = out.written();
-    const b64_len = std.base64.standard.Encoder.calcSize(png_bytes.len);
+fn encodeBase64(arena: std.mem.Allocator, raw: []const u8) ![]u8 {
+    const b64_len = std.base64.standard.Encoder.calcSize(raw.len);
     const b64 = try arena.alloc(u8, b64_len);
-    _ = std.base64.standard.Encoder.encode(b64, png_bytes);
+    _ = std.base64.standard.Encoder.encode(b64, raw);
     return b64;
 }
 
-fn handleCaptureDisplay(st: *BridgeState, ctx: *mcp.RequestContext, _: CaptureDisplayParams) !mcp.ToolResult {
-    const b64 = try encodePngBase64(st, ctx.arena);
+pub fn capturePngBase64(st: *BridgeState, arena: std.mem.Allocator, fallback_placeholder: bool) !?[]u8 {
+    const snap_opt = st.link.call(ext_wire.DisplaySnapshotReply, ext_wire.DisplaySnapshotAsk, .display_snapshot, .{
+        .format = .png,
+    }) catch null;
+    if (snap_opt) |snap| {
+        if (snap.bytes.len > 0) return try encodeBase64(arena, snap.bytes);
+    }
+
+    var out: std.Io.Writer.Allocating = .init(arena);
+    if (try st.link.captureFramebufferRgba(arena)) |fb| {
+        try ra8_render.png.encode(arena, &out.writer, fb.width, fb.height, fb.rgba);
+        return try encodeBase64(arena, out.written());
+    }
+    if (!fallback_placeholder) return null;
+    const blank = [_]u8{ 0, 0, 0, 255 };
+    try ra8_render.png.encode(arena, &out.writer, 1, 1, &blank);
+    return try encodeBase64(arena, out.written());
+}
+
+pub fn encodePngBase64(st: *BridgeState, arena: std.mem.Allocator) ![]u8 {
+    return (try capturePngBase64(st, arena, true)).?;
+}
+
+fn handleCaptureDisplay(st: *BridgeState, ctx: *mcp.RequestContext, params: CaptureDisplayParams) !mcp.ToolResult {
+    const b64 = (try capturePngBase64(st, ctx.arena, params.fallback_placeholder)) orelse {
+        return mcp.ToolResult.errTextAlloc(ctx.arena, "No active display framebuffer available");
+    };
     return mcp.ToolResult.imageAlloc(ctx.arena, b64, "image/png");
 }
 
@@ -131,23 +151,31 @@ fn handleLabCapture(st: *BridgeState, ctx: *mcp.RequestContext, params: LabCaptu
                 .until_ns = params.until_ns,
                 .max_events = params.max_events,
                 .format = .json,
-            }) catch {
-                return BridgeState.jsonToolResult(ctx, .{ .kind = "logic", .events = &[_]u32{} });
+            }) catch |err| {
+                const msg = try std.fmt.allocPrint(ctx.arena, "lab_logic_snapshot RPC failed: {s}", .{@errorName(err)});
+                return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
             };
             return mcp.ToolResult.textAlloc(ctx.arena, try ctx.arena.dupe(u8, reply.data));
         },
         .audio => {
             const reply = st.link.call(lab.AudioPollReply, lab.AudioPollArgs, .lab_audio_poll, .{
-                .since_seq = params.since_ns,
+                .since_seq = params.since_seq,
                 .max_samples = params.max_events,
-            }) catch {
-                return BridgeState.jsonToolResult(ctx, .{ .kind = "audio", .samples = @as(u32, 0) });
+            }) catch |err| {
+                const msg = try std.fmt.allocPrint(ctx.arena, "lab_audio_poll RPC failed: {s}", .{@errorName(err)});
+                return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
             };
+            const pcm_b64 = try encodeBase64(ctx.arena, reply.pcm_le16);
             return BridgeState.jsonToolResult(ctx, .{
+                .kind = "audio",
                 .sample_rate = reply.sample_rate,
                 .channels = reply.channels,
+                .bits_per_sample = reply.bits_per_sample,
                 .next_seq = reply.next_seq,
+                .dropped_samples = reply.dropped_samples,
+                .samples = reply.pcm_le16.len / 2,
                 .bytes = reply.pcm_le16.len,
+                .pcm_le16_base64 = pcm_b64,
             });
         },
         .coverage => {
@@ -156,14 +184,28 @@ fn handleLabCapture(st: *BridgeState, ctx: *mcp.RequestContext, params: LabCaptu
                 proto.CoreOnly,
                 .coverage_snapshot,
                 .{ .core = core },
-            ) catch {
-                return BridgeState.jsonToolResult(ctx, .{ .kind = "coverage", .active = false });
+            ) catch |err| {
+                const msg = try std.fmt.allocPrint(ctx.arena, "coverage_snapshot RPC failed: {s}", .{@errorName(err)});
+                return mcp.ToolResult.errTextAlloc(ctx.arena, msg);
             };
             return mcp.ToolResult.textAlloc(ctx.arena, try ctx.arena.dupe(u8, reply.json));
         },
         .uart_tail => {
-            const text = try ctx.arena.dupe(u8, st.link.uart_ring.items);
-            return BridgeState.jsonToolResult(ctx, .{ .kind = "uart_tail", .text = text });
+            if (st.link.call(ext_wire.UartTailReply, ext_wire.UartTailAsk, .uart_tail, .{
+                .channel = ext_wire.channel_all,
+                .since_seq = params.since_seq,
+                .max_bytes = @min(params.max_events * 16, ext_wire.max_console_blob),
+            })) |reply| {
+                return BridgeState.jsonToolResult(ctx, .{
+                    .kind = "uart_tail",
+                    .next_seq = reply.next_seq,
+                    .dropped = reply.dropped,
+                    .text = try ctx.arena.dupe(u8, reply.bytes),
+                });
+            } else |_| {
+                const text = try ctx.arena.dupe(u8, st.link.uart_ring.items);
+                return BridgeState.jsonToolResult(ctx, .{ .kind = "uart_tail", .text = text });
+            }
         },
     }
 }

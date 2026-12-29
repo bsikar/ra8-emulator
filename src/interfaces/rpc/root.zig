@@ -44,6 +44,7 @@ pub const served_camera = @import("served_camera.zig");
 pub const served_card = @import("served_card.zig");
 pub const served_history = @import("served_history.zig");
 pub const served_initial = @import("served_initial.zig");
+pub const served_lab = @import("served_lab.zig");
 pub const served_media = @import("served_media.zig");
 pub const served_prefetch = @import("served_prefetch.zig");
 const served_rewind = @import("served_rewind.zig");
@@ -87,6 +88,7 @@ test {
     _ = parts_dir;
     _ = served_camera;
     _ = served_initial;
+    _ = served_lab;
     _ = served_prefetch;
     _ = served_rewind;
     _ = served_setup;

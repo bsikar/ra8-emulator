@@ -26,22 +26,12 @@ pub fn displaySnapshot(
     const sess = context.session orelse return appErr(ext_wire.DisplaySnapshotReply, proto.app_codes.no_session);
     const gpa = context.gpa orelse return appErr(ext_wire.DisplaySnapshotReply, proto.app_codes.refused);
 
-    var frame = sess.frame(gpa) catch return appErr(ext_wire.DisplaySnapshotReply, proto.app_codes.refused);
+    var frame = sess.frameRgba(gpa) catch return appErr(ext_wire.DisplaySnapshotReply, proto.app_codes.refused);
     defer frame.deinit(gpa);
 
     const w_u16: u16 = @intCast(@min(frame.width, std.math.maxInt(u16)));
     const h_u16: u16 = @intCast(@min(frame.height, std.math.maxInt(u16)));
-    const pixel_count = @as(usize, frame.width) * @as(usize, frame.height);
-    const rgba_len = std.math.mul(usize, pixel_count, 4) catch return .{ .err = .failed };
-
-    const rgba = gpa.alloc(u8, rgba_len) catch return .{ .err = .failed };
-    defer gpa.free(rgba);
-    for (frame.pixels, 0..) |gray, i| {
-        rgba[i * 4 + 0] = gray;
-        rgba[i * 4 + 1] = gray;
-        rgba[i * 4 + 2] = gray;
-        rgba[i * 4 + 3] = 0xFF;
-    }
+    const rgba = frame.pixels;
 
     context.ext.display_frame_seq +%= 1;
 
@@ -281,4 +271,38 @@ pub fn uartTail(context: *handlers.Context, args: ext_wire.UartTailAsk) rpc.Outc
         .dropped = res.dropped,
         .bytes = context.scratch[0..res.len],
     } };
+}
+
+test "displaySnapshot 0x01D2 preserves distinct RGB color channels for RGBA8888 and PNG" {
+    const ColorPanel = struct {
+        fn wait(_: *anyopaque, _: u64) anyerror!void {}
+        fn gray(_: *anyopaque, alloc: std.mem.Allocator) anyerror!session_lib.display.Frame {
+            const px = try alloc.alloc(u8, 2);
+            @memset(px, 0x40);
+            return .{ .width = 2, .height = 1, .pixels = px, .virtual_ns = 55 };
+        }
+        fn color(_: *anyopaque, alloc: std.mem.Allocator) anyerror!session_lib.display.RgbaFrame {
+            const px = try alloc.alloc(u8, 8);
+            @memcpy(px, &[_]u8{ 0xE0, 0x10, 0x20, 0xFF, 0x10, 0xC0, 0x30, 0xFF });
+            return .{ .width = 2, .height = 1, .pixels = px, .virtual_ns = 55 };
+        }
+    };
+    var dummy: u8 = 0;
+    var sess: session_lib.api.Session = .{ .live = undefined };
+    sess.attachDisplay(.{
+        .context = &dummy,
+        .waitSettledFn = ColorPanel.wait,
+        .frameFn = ColorPanel.gray,
+        .frameRgbaFn = ColorPanel.color,
+    });
+    var scratch: [4096]u8 = undefined;
+    var ctx: handlers.Context = .{ .session = &sess, .scratch = &scratch, .gpa = std.testing.allocator };
+
+    const raw = displaySnapshot(&ctx, .{ .format = .rgba8888 });
+    try std.testing.expect(raw == .ok);
+    try std.testing.expectEqualSlices(u8, &.{ 0xE0, 0x10, 0x20, 0xFF, 0x10, 0xC0, 0x30, 0xFF }, raw.ok.bytes);
+
+    const encoded = displaySnapshot(&ctx, .{ .format = .png });
+    try std.testing.expect(encoded == .ok);
+    try std.testing.expectEqualSlices(u8, &.{ 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A }, encoded.ok.bytes[0..8]);
 }

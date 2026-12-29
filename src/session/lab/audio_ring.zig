@@ -14,7 +14,7 @@ pub const ring_capacity: usize = 16_384; // power of two; ~170 ms stereo @ 48 kH
 const ring_mask: usize = ring_capacity - 1;
 const wav_header_len: u32 = 44;
 
-const PollResult = struct {
+pub const PollResult = struct {
     sample_rate: u32,
     channels: u8,
     next_seq: u64,
@@ -71,6 +71,16 @@ pub const AudioRing = struct {
         self.pushSample(@intCast(std.math.clamp(centered, -32768, 32767)));
     }
 
+    /// Direct `ssie.tap.Tap` listener using default 16-bit right-justified PCM conversion.
+    pub fn ssieTap(self: *AudioRing) ssie_tap.Tap {
+        return .{ .context = self, .sample = directSsieSample };
+    }
+
+    fn directSsieSample(ctx: *anyopaque, word: u32) void {
+        const self: *AudioRing = @ptrCast(@alignCast(ctx));
+        self.pushSsieWord(16, true, word);
+    }
+
     /// Stateless consumer poll: reads up to `out_pcm.len` samples starting at `since_seq`.
     pub fn pollSince(self: *const AudioRing, since_seq: u64, out_pcm: []i16) PollResult {
         const head = self.total_written;
@@ -120,6 +130,35 @@ pub const AudioRing = struct {
             try out.writeInt(i16, self.samples[idx], .little);
         }
         return aligned_samples;
+    }
+};
+
+/// Dynamic `ssie.tap.Tap` adapter that tracks live `SSICR` word width/justification
+/// and forwards to any previously installed SSIE listener.
+pub const SsieTapAdapter = struct {
+    ring: *AudioRing,
+    ssicr: ?*const u32 = null,
+    default_bits: u6 = 16,
+    default_right_justified: bool = true,
+    next: ?ssie_tap.Tap = null,
+
+    pub fn tap(self: *SsieTapAdapter) ssie_tap.Tap {
+        return .{ .context = self, .sample = onSample };
+    }
+
+    fn onSample(ctx: *anyopaque, word: u32) void {
+        const self: *SsieTapAdapter = @ptrCast(@alignCast(ctx));
+        if (self.ssicr) |reg| {
+            if (ssie_tap.shape(reg.*)) |sh| {
+                self.ring.channels = @intCast(sh.channels);
+                self.ring.pushSsieWord(sh.data_bits, sh.right_justified, word);
+            } else {
+                self.ring.pushSsieWord(self.default_bits, self.default_right_justified, word);
+            }
+        } else {
+            self.ring.pushSsieWord(self.default_bits, self.default_right_justified, word);
+        }
+        if (self.next) |chained| chained.call(word);
     }
 };
 
@@ -199,4 +238,31 @@ test "writeWavHeader rejects RIFF size u32 overflow" {
     var buf: [64]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
     try std.testing.expectError(error.InvalidWavFormat, writeWavHeader(&w, 48_000, 2, std.math.maxInt(u32)));
+}
+
+test "AudioRing ssieTap and SsieTapAdapter decode live SSICR shape and chain listeners" {
+    var ring = AudioRing.init(48_000, 2);
+    ring.ssieTap().call(0x0000_1234);
+
+    var ssicr: u32 = (5 << ssie_tap.dwl_shift) | ssie_tap.pdta; // 24-bit right-justified, 2ch
+    var forwarded: u32 = 0;
+    const Next = struct {
+        fn hear(ctx: *anyopaque, word: u32) void {
+            const dst: *u32 = @ptrCast(@alignCast(ctx));
+            dst.* = word;
+        }
+    };
+    var adapter: SsieTapAdapter = .{
+        .ring = &ring,
+        .ssicr = &ssicr,
+        .next = .{ .context = &forwarded, .sample = Next.hear },
+    };
+    adapter.tap().call(0x007F_FF00);
+    try std.testing.expectEqual(@as(u32, 0x007F_FF00), forwarded);
+
+    var out: [4]i16 = undefined;
+    const res = ring.pollSince(0, &out);
+    try std.testing.expectEqual(@as(usize, 2), res.samples_written);
+    try std.testing.expectEqual(@as(i16, 0x1234), out[0]);
+    try std.testing.expectEqual(@as(i16, 0x7FFF), out[1]);
 }

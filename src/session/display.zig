@@ -44,6 +44,18 @@ pub const Frame = struct {
     }
 };
 
+/// An owned native-resolution RGBA8888 panel frame and its virtual capture time.
+pub const RgbaFrame = struct {
+    width: u32,
+    height: u32,
+    pixels: []u8,
+    virtual_ns: u64,
+
+    pub fn deinit(self: *RgbaFrame, allocator: std.mem.Allocator) void {
+        allocator.free(self.pixels);
+    }
+};
+
 /// The gray a panel pixel shows as: its ARGB word's luma, alpha ignored.
 pub fn grayscale(argb: u32) u8 {
     const red = (argb >> 16) & 0xFF;
@@ -52,11 +64,49 @@ pub fn grayscale(argb: u32) u8 {
     return @intCast((red * 299 + green * 587 + blue * 114 + 500) / 1000);
 }
 
+/// Convert ARGB8888 words into packed RGBA8888 bytes (`out.len == argb.len * 4`).
+pub fn argbToRgba(argb: []const u32, out: []u8) void {
+    for (argb, 0..) |word, i| {
+        const at = out[i * 4 ..][0..4];
+        at[0] = @truncate(word >> 16);
+        at[1] = @truncate(word >> 8);
+        at[2] = @truncate(word);
+        at[3] = @truncate(word >> 24);
+    }
+}
+
+/// Expand RGB565 pixels into packed opaque RGBA8888 bytes (`out.len == rgb565.len * 4`).
+pub fn rgb565ToRgba(rgb565: []const u16, out: []u8) void {
+    for (rgb565, 0..) |px, i| {
+        const r5: u8 = @truncate(px >> 11);
+        const g6: u8 = @truncate((px >> 5) & 0x3F);
+        const b5: u8 = @truncate(px & 0x1F);
+        const at = out[i * 4 ..][0..4];
+        at[0] = (r5 << 3) | (r5 >> 2);
+        at[1] = (g6 << 2) | (g6 >> 4);
+        at[2] = (b5 << 3) | (b5 >> 2);
+        at[3] = 0xFF;
+    }
+}
+
+/// Expand an 8-bit grayscale plane into opaque RGBA8888 bytes.
+pub fn grayToRgba(gray: []const u8, out: []u8) void {
+    for (gray, 0..) |g, i| {
+        const at = out[i * 4 ..][0..4];
+        at[0] = g;
+        at[1] = g;
+        at[2] = g;
+        at[3] = 0xFF;
+    }
+}
+
 /// Board-specific code supplies virtual-time progress and panel capture.
 pub const Display = struct {
     context: *anyopaque,
     waitSettledFn: *const fn (*anyopaque, timeout_ns: u64) anyerror!void,
     frameFn: *const fn (*anyopaque, allocator: std.mem.Allocator) anyerror!Frame,
+    /// Optional native color RGBA8888 capture; null falls back to expanding `frameFn`.
+    frameRgbaFn: ?*const fn (*anyopaque, allocator: std.mem.Allocator) anyerror!RgbaFrame = null,
     /// Starts or stops watching the panel for a viewer that wants every
     /// frame it shows. Null for a display with nothing to arm.
     watchFn: ?*const fn (*anyopaque, on: bool) void = null,
@@ -67,6 +117,21 @@ pub const Display = struct {
 
     pub fn frame(self: Display, allocator: std.mem.Allocator) anyerror!Frame {
         return self.frameFn(self.context, allocator);
+    }
+
+    pub fn frameRgba(self: Display, allocator: std.mem.Allocator) anyerror!RgbaFrame {
+        if (self.frameRgbaFn) |f| return f(self.context, allocator);
+        var gray = try self.frame(allocator);
+        defer gray.deinit(allocator);
+        const rgba_len = std.math.mul(usize, gray.pixels.len, 4) catch return Error.BadFrameShape;
+        const rgba = try allocator.alloc(u8, rgba_len);
+        grayToRgba(gray.pixels, rgba);
+        return .{
+            .width = gray.width,
+            .height = gray.height,
+            .pixels = rgba,
+            .virtual_ns = gray.virtual_ns,
+        };
     }
 
     /// A viewer wants every frame the panel shows from now on (`on`), or
@@ -297,4 +362,52 @@ fn firmwareReport(panel: *gt911.Panel) ?gt911.Contact {
     panel.taken = gt911.pointer_bytes;
     panel.write(0);
     return .{ .x = @as(u16, record[2]) << 8 | record[1], .y = @as(u16, record[4]) << 8 | record[3] };
+}
+
+test "argbToRgba and rgb565ToRgba preserve distinct RGB color channels" {
+    const argb = [_]u32{ 0xFF_FF_00_00, 0xFF_00_FF_00, 0xFF_00_00_FF, 0x80_12_34_56 };
+    var rgba: [argb.len * 4]u8 = undefined;
+    argbToRgba(&argb, &rgba);
+    try std.testing.expectEqualSlices(u8, &.{ 0xFF, 0x00, 0x00, 0xFF }, rgba[0..4]);
+    try std.testing.expectEqualSlices(u8, &.{ 0x00, 0xFF, 0x00, 0xFF }, rgba[4..8]);
+    try std.testing.expectEqualSlices(u8, &.{ 0x00, 0x00, 0xFF, 0xFF }, rgba[8..12]);
+    try std.testing.expectEqualSlices(u8, &.{ 0x12, 0x34, 0x56, 0x80 }, rgba[12..16]);
+
+    const rgb565 = [_]u16{ 0xF800, 0x07E0, 0x001F };
+    var out565: [rgb565.len * 4]u8 = undefined;
+    rgb565ToRgba(&rgb565, &out565);
+    try std.testing.expectEqualSlices(u8, &.{ 0xFF, 0x00, 0x00, 0xFF }, out565[0..4]);
+    try std.testing.expectEqualSlices(u8, &.{ 0x00, 0xFF, 0x00, 0xFF }, out565[4..8]);
+    try std.testing.expectEqualSlices(u8, &.{ 0x00, 0x00, 0xFF, 0xFF }, out565[8..12]);
+}
+
+test "Display.frameRgba preserves RGB panel colors via frameRgbaFn without grayscale downsampling" {
+    const ColorPanel = struct {
+        fn wait(_: *anyopaque, _: u64) anyerror!void {}
+        fn gray(_: *anyopaque, alloc: std.mem.Allocator) anyerror!Frame {
+            const px = try alloc.alloc(u8, 2);
+            px[0] = 76;
+            px[1] = 29;
+            return .{ .width = 2, .height = 1, .pixels = px, .virtual_ns = 123 };
+        }
+        fn color(_: *anyopaque, alloc: std.mem.Allocator) anyerror!RgbaFrame {
+            const px = try alloc.alloc(u8, 8);
+            @memcpy(px, &[_]u8{ 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00, 0xFF, 0xFF });
+            return .{ .width = 2, .height = 1, .pixels = px, .virtual_ns = 123 };
+        }
+    };
+    var dummy: u8 = 0;
+    const disp: Display = .{
+        .context = &dummy,
+        .waitSettledFn = ColorPanel.wait,
+        .frameFn = ColorPanel.gray,
+        .frameRgbaFn = ColorPanel.color,
+    };
+    var frame = try disp.frameRgba(std.testing.allocator);
+    defer frame.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(u32, 2), frame.width);
+    try std.testing.expectEqual(@as(u32, 1), frame.height);
+    // Pure red and pure blue must remain distinct, never collapsed to R=G=B gray.
+    try std.testing.expectEqualSlices(u8, &.{ 0xFF, 0x00, 0x00, 0xFF }, frame.pixels[0..4]);
+    try std.testing.expectEqualSlices(u8, &.{ 0x00, 0x00, 0xFF, 0xFF }, frame.pixels[4..8]);
 }
