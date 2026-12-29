@@ -205,7 +205,7 @@ pub const Stream = struct {
     }
 
     /// Emit SHB and all registered IDBs to `out` (useful on new TCP client connect).
-    fn writeHeaders(self: *Stream, out: *std.Io.Writer) !void {
+    pub fn writeHeaders(self: *Stream, out: *std.Io.Writer) !void {
         try writeSectionHeader(out, self.user_appl);
         for (self.interfaces[0..self.interface_count]) |*desc| {
             try writeInterfaceDescription(out, desc.link_type, desc.snap_len, desc.name());
