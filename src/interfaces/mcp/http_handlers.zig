@@ -223,7 +223,7 @@ fn waitOrSendKeepalive(
     keepalive_ms: i64,
 ) bool {
     sess.sse_mutex.lockUncancelable(h.io);
-    const has_new = hasNewEventLocked(sess, last_seen);
+    const has_new = sess.hasNewEventLocked(last_seen);
     if (has_new or sess.closed.load(.acquire) or h.stopping.load(.acquire)) {
         sess.sse_mutex.unlock(h.io);
         return true;
@@ -268,15 +268,7 @@ fn collectPendingEvents(
 ) void {
     sess.sse_mutex.lockUncancelable(h.io);
     defer sess.sse_mutex.unlock(h.io);
-    for (sess.events.items) |ev| {
-        if (ev.id <= last_seen.*) continue;
-        const copy = h.gpa.dupe(u8, ev.data) catch break;
-        pending.append(h.gpa, .{ .id = ev.id, .data = copy }) catch {
-            h.gpa.free(copy);
-            break;
-        };
-        last_seen.* = ev.id;
-    }
+    sess.collectEventsLocked(h.gpa, pending, last_seen);
 }
 
 pub fn handleDelete(
@@ -296,13 +288,6 @@ pub fn handleDelete(
         .not_found => try http_security.sendSimple(request, .not_found, "{\"error\":\"unknown session\"}"),
         .forbidden => try http_security.sendSimple(request, .forbidden, "{\"error\":\"wrong principal\"}"),
     };
-}
-
-fn hasNewEventLocked(sess: *const http_session.HttpSession, last_seen: u64) bool {
-    for (sess.events.items) |ev| {
-        if (ev.id > last_seen) return true;
-    }
-    return false;
 }
 
 fn waitForEventOrKeepalive(io: std.Io, sess: *http_session.HttpSession, keepalive_ms: i64) bool {

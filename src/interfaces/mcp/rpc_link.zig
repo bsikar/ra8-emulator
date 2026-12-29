@@ -175,6 +175,11 @@ pub const RpcLink = struct {
             .tx = tx,
             .subs = subs,
         };
+        errdefer switch (self.backend) {
+            .socket => |*s| s.close(),
+            .ws => |*w| w.close(),
+            .loopback => {},
+        };
         const tr = switch (self.backend) {
             .socket => |*s| s.transport(),
             .ws => |*w| w.transport(),
@@ -370,3 +375,33 @@ pub const RpcLink = struct {
         _ = pushed;
     }
 };
+
+test "RpcLink.openAttach closes backend socket and frees buffers on handshake failure" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{ .reuse_address = true });
+    defer listener.deinit(io);
+    const port = listener.socket.address.getPort();
+
+    const BadPeer = struct {
+        fn run(srv: *std.Io.net.Server, thread_io: std.Io) void {
+            const conn = srv.accept(thread_io) catch return;
+            defer conn.close(thread_io);
+            // Send an invalid frame (bad magic/version) so client.poll fails immediately.
+            var wbuf: [32]u8 = undefined;
+            var sw = conn.writer(thread_io, &wbuf);
+            const junk: [16]u8 = @splat(0xFF);
+            sw.interface.writeAll(&junk) catch return;
+            sw.interface.flush() catch return;
+        }
+    };
+    const th = try std.Thread.spawn(.{}, BadPeer.run, .{ &listener, io });
+    defer th.join();
+
+    var subs = subscriptions.SubscriptionManager.init(gpa, io);
+    defer subs.deinit();
+    var target_buf: [64]u8 = undefined;
+    const target = try std.fmt.bufPrint(&target_buf, "tcp:127.0.0.1:{d}", .{port});
+    const res = RpcLink.openAttach(gpa, io, target, null, false, &subs);
+    try std.testing.expect(std.meta.isError(res));
+}
