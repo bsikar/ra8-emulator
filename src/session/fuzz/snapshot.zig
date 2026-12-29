@@ -172,22 +172,26 @@ pub const GuestSnapshot = struct {
         state.bus_miss = self.saved_bus_miss;
         state.bus_tally = self.saved_bus_tally;
 
+        try self.restoreNonMemory(state, store);
+        return restored_cpu0 + restored_cpu1;
+    }
+
+    fn restoreNonMemory(self: *GuestSnapshot, state: *State, store: *Store) !void {
         const periph_mutated = state.board.bus.counters.writes != self.saved_periph_writes or
             state.board.custom_part != null;
         if (self.full_periph_restore or periph_mutated) {
-            if (!self.full_periph_restore and periph_mutated) self.periph_drift_restores +|= 1;
+            if (!self.full_periph_restore) self.periph_drift_restores +|= 1;
             try state.files.readParts(self.non_mem_blob, .{ .memory = false });
             try self.block_undo.finishFullRestore(&state.board);
-        } else {
-            try fast_cpu_mod.restore(self.harness.primaryCpu(), store, &state.board.guard.latch, self.fast_cpu);
-            if (self.secondPair()) |pair| if (self.fast_cpu1) |saved1| {
-                try fast_cpu_mod.restore(&pair.core.cpu, &pair.store.?, &pair.second.guard.latch, saved1);
-            };
-            try self.block_undo.rollbackFast(&state.board, self.non_mem_blob);
-            try self.attachment_guard.restoreIfChanged(state, self.non_mem_blob);
-            undo.resetCoreAccelerators(state);
+            return;
         }
-        return restored_cpu0 + restored_cpu1;
+        try fast_cpu_mod.restore(self.harness.primaryCpu(), store, &state.board.guard.latch, self.fast_cpu);
+        if (self.secondPair()) |pair| if (self.fast_cpu1) |saved1| {
+            try fast_cpu_mod.restore(&pair.core.cpu, &pair.store.?, &pair.second.guard.latch, saved1);
+        };
+        try self.block_undo.rollbackFast(&state.board, self.non_mem_blob);
+        try self.attachment_guard.restoreIfChanged(state, self.non_mem_blob);
+        undo.resetCoreAccelerators(state);
     }
 
     /// Number of fast-mode restores that escalated to full peripheral restore
@@ -314,8 +318,6 @@ fn writeStorePage(ctx: *anyopaque, base: u32, offset: u64, bytes: []const u8) an
     try restore_ctx.store.restorePage(addr32, bytes);
     undo.invalidateExecRange(restore_ctx.state, addr32, bytes.len);
 }
-
-
 
 test {
     _ = undo;

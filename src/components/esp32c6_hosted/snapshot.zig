@@ -80,7 +80,9 @@ pub fn rebindPins(part: anytype, pins: anytype, observe: bool) void {
     part.connect(&scratch);
     part.pins = pins;
     if (observe) if (scratch.observers.first()) |obs| {
-        pins.addObserver(obs.context, obs.changedFn) catch {};
+        pins.addObserver(obs.context, obs.changedFn) catch |err| {
+            std.log.warn("c6 gpio rebind failed: {s}", .{@errorName(err)});
+        };
     };
 }
 

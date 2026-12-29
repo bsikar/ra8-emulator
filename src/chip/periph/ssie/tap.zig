@@ -56,7 +56,7 @@ pub const FanOut = struct {
 
     pub fn remove(self: *FanOut, listener: Tap) bool {
         for (&self.slots) |*slot| {
-            const held = slot orelse continue;
+            const held = slot.* orelse continue;
             if (held.context == listener.context and held.sample == listener.sample) {
                 slot.* = null;
                 return true;

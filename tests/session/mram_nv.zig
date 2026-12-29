@@ -212,3 +212,62 @@ test "debugger snapshot restore does not overwrite persisted nonvolatile MRAM" {
     try std.testing.expectEqual(@as(u32, 2), reopened.board().options.counters.secCount());
     try std.testing.expectEqual(@as(u32, 0b11), try reopened.guest().readWord(arc.window.sec_addr));
 }
+
+test "nv_mram_rollback = .rollback_host rewinds host nonvolatile MRAM on snapshot restore" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir);
+
+    {
+        var opened = try harness.open(std.testing.allocator, std.testing.io, .{
+            .elf_path = image_path,
+            .state_dir = dir,
+            .nv_mram_name = "nv-rb.bin",
+            .nv_mram_rollback = .rollback_host,
+            .files = host_files,
+        });
+        defer opened.deinit();
+
+        incrementArcSec(&opened.board().options);
+        try opened.stateFiles().save("before-rb.ra8snap");
+        incrementArcSec(&opened.board().options);
+        try std.testing.expectEqual(@as(u32, 2), opened.board().options.counters.secCount());
+
+        try opened.stateFiles().restore("before-rb.ra8snap");
+        try std.testing.expectEqual(@as(u32, 1), opened.board().options.counters.secCount());
+    }
+
+    var reopened = try harness.open(std.testing.allocator, std.testing.io, .{
+        .elf_path = image_path,
+        .state_dir = dir,
+        .nv_mram_name = "nv-rb.bin",
+        .files = host_files,
+    });
+    defer reopened.deinit();
+    try std.testing.expectEqual(@as(u32, 1), reopened.board().options.counters.secCount());
+}
+
+test "nv_mram_rollback = .preserve_live keeps live MRAM counters across snapshot restore" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir);
+
+    var opened = try harness.open(std.testing.allocator, std.testing.io, .{
+        .elf_path = image_path,
+        .state_dir = dir,
+        .nv_mram_name = "nv-live.bin",
+        .nv_mram_rollback = .preserve_live,
+        .files = host_files,
+    });
+    defer opened.deinit();
+
+    incrementArcSec(&opened.board().options);
+    try opened.stateFiles().save("before-live.ra8snap");
+    incrementArcSec(&opened.board().options);
+    try std.testing.expectEqual(@as(u32, 2), opened.board().options.counters.secCount());
+
+    try opened.stateFiles().restore("before-live.ra8snap");
+    try std.testing.expectEqual(@as(u32, 2), opened.board().options.counters.secCount());
+}

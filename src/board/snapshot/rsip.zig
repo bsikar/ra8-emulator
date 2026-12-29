@@ -13,7 +13,7 @@ pub const Error = file.Error || fields.Error || error{Missing};
 const wiring = .{"nonsecure_flag"};
 
 pub fn save(board: anytype, writer: anytype) !void {
-    var copy = normalized(board.rsip);
+    const copy = normalized(board.rsip);
     var counter: std.Io.Writer.Discarding = .init(&.{});
     try fields.writeExcept(&counter.writer, copy, wiring);
     try file.writeSectionHeader(writer, .rsip, counter.fullCount());

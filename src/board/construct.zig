@@ -331,9 +331,9 @@ pub fn destroy(self: *Board) void {
 }
 
 test "CustomPart mounts and ticks on ra4t1 and hx6538 and rejects unattached peripherals" {
-    const catalog = @import("ra8_chip").core.machine.catalog;
-    const Store = @import("ra8_chip").core.cpu.memory.store.Store;
-    const wiring = @import("wiring.zig");
+    const catalog = test_catalog;
+    const Store = test_Store;
+    const wiring = test_wiring;
 
     const State = struct {
         mounted: u32 = 0,
@@ -353,36 +353,28 @@ test "CustomPart mounts and ticks on ra4t1 and hx6538 and rejects unattached per
         fn dummySpi(_: *anyopaque, b: u8) u8 {
             return b;
         }
-        fn dummyObs(_: *anyopaque, _: *@import("ra8_chip").periph.gpio.Gpio, _: u8) void {}
+        fn dummyObs(_: *anyopaque, _: *test_gpio.Gpio, _: u8) void {}
+
+        fn isUnavail(res: anytype) bool {
+            if (res) |_| return false else |err| return err == custom_part.HookError.UnavailablePeripheral;
+        }
 
         fn mount(ctx: ?*anyopaque, _: std.mem.Allocator, host: *custom_part.MountHost) anyerror!*anyopaque {
             const self: *@This() = @ptrCast(@alignCast(ctx.?));
             self.mounted += 1;
-            const i2c_dev = .{
+            const i2c_dev: test_riic.bus.Device = .{
                 .address = 0x48,
                 .context = self,
                 .writeFn = dummyWrite,
                 .readFn = dummyRead,
                 .stopFn = dummyStop,
             };
-            if (host.attachI2c(.riic, i2c_dev)) |_| {} else |err| {
-                if (err == custom_part.HookError.UnavailablePeripheral) self.i2c_unavail = true;
-            }
-            if (host.attachI2c(.i3c, i2c_dev)) |_| {} else |err| {
-                if (err == custom_part.HookError.UnavailablePeripheral) self.i3c_unavail = true;
-            }
-            if (host.attachSpi(0, .{ .context = self, .exchangeFn = dummySpi })) |_| {} else |err| {
-                if (err == custom_part.HookError.UnavailablePeripheral) self.spi_unavail = true;
-            }
-            if (host.injectAdcCode(0, 123)) |_| {} else |err| {
-                if (err == custom_part.HookError.UnavailablePeripheral) self.adc_unavail = true;
-            }
-            if (host.observeGpio(self, dummyObs)) |_| {} else |err| {
-                if (err == custom_part.HookError.UnavailablePeripheral) self.gpio_unavail = true;
-            }
-            if (host.injectUartRx(0, "Z")) |_| {
-                self.rx_ok = true;
-            } else |_| {}
+            self.i2c_unavail = isUnavail(host.attachI2c(.riic, i2c_dev));
+            self.i3c_unavail = isUnavail(host.attachI2c(.i3c, i2c_dev));
+            self.spi_unavail = isUnavail(host.attachSpi(0, .{ .context = self, .exchangeFn = dummySpi }));
+            self.adc_unavail = isUnavail(host.injectAdcCode(0, 123));
+            self.gpio_unavail = isUnavail(host.observeGpio(self, dummyObs));
+            self.rx_ok = if (host.injectUartRx(0, "Z")) |_| true else |_| false;
             return self;
         }
 
@@ -478,3 +470,9 @@ test "CustomPart mounts and ticks on ra4t1 and hx6538 and rejects unattached per
         try std.testing.expect(st.adc_unavail);
     }
 }
+
+const test_catalog = @import("ra8_chip").core.machine.catalog;
+const test_gpio = @import("ra8_chip").periph.gpio;
+const test_riic = @import("ra8_chip").periph.riic;
+const test_Store = @import("ra8_chip").core.cpu.memory.store.Store;
+const test_wiring = @import("wiring.zig");

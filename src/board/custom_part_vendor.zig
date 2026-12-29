@@ -44,7 +44,9 @@ pub fn injectUartRx(
     }
     if (hx) |periph| {
         if (channel >= periph.uarts.channels.len) return Error.InvalidChannel;
-        for (bytes) |byte| periph.uarts.channels[channel].pushRx(byte);
+        for (bytes) |byte| {
+            periph.uarts.channels[channel].pushRx(byte);
+        }
         return;
     }
     if (ra4) |state| {
@@ -53,7 +55,9 @@ pub fn injectUartRx(
             9 => 1,
             else => return Error.InvalidChannel,
         };
-        for (bytes) |byte| _ = state.sci.pushRx(slot, byte);
+        for (bytes) |byte| {
+            _ = state.sci.pushRx(slot, byte);
+        }
         return;
     }
     return Error.UnavailablePeripheral;

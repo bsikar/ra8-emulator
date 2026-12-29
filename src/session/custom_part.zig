@@ -693,9 +693,9 @@ fn buildWfiIrq0Elf() [256]u8 {
 }
 
 test "WFI wakes on a CustomPart-scheduled pin-IRQ event with idle_skip enabled" {
-    const icu_mod = @import("ra8_chip").periph.icu;
-    const pfs_mod = @import("ra8_chip").periph.pfs;
-    const memmap = @import("ra8_chip").core.memmap;
+    const icu_mod = test_icu_mod;
+    const memmap = test_memmap;
+    const pfs_mod = test_pfs_mod;
 
     const WakePart = struct {
         fired: bool = false,
@@ -744,17 +744,22 @@ test "WFI wakes on a CustomPart-scheduled pin-IRQ event with idle_skip enabled" 
 
         const board = opened.board();
         // Enable P009 ISEL (IRQ13, falling edge) -> IELSR0 -> NVIC IRQ0.
-        board.pinfunc.write(pfs_mod.regAddress(0, 9), 4, pfs_mod.field.isel);
-        board.events.pins.write(icu_mod.pin_irq.win_base + 13, 1, 0x00); // falling edge
+        board.pinfunc.entries[pfs_mod.Pfs.indexOf(0, 9)] = pfs_mod.capabilities.field.isel;
+        board.events.pins.pins[13] = icu_mod.pin_irq.sense.falling;
         board.events.links[0] = icu_mod.pin_irq.eventOf(.{ .channel = 13, .port = 0, .pin = 9, .falling = true });
         try opened.guest().writeWord(memmap.nvic.iser, 1);
 
         // Run past `cpsie i` + `wfi` until IRQ0 handler sets r7 = 0x42.
+        try opened.session().setRunBudget(.cpu0, 4_000);
         var rounds: usize = 0;
         while (opened.primaryCpu().regs.low[7] != 0x42 and rounds < 32) : (rounds += 1) {
-            _ = try opened.session().run(.cpu0, .{ .instructions = 4_000 });
+            _ = try opened.session().run(.cpu0, .cont);
         }
         try std.testing.expect(wake.fired);
         try std.testing.expectEqual(@as(u32, 0x42), opened.primaryCpu().regs.low[7]);
     }
 }
+
+const test_icu_mod = @import("ra8_chip").periph.icu;
+const test_memmap = @import("ra8_chip").core.memmap;
+const test_pfs_mod = @import("ra8_chip").periph.pfs;

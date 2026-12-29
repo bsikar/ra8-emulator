@@ -143,13 +143,9 @@ pub const Files = struct {
             bytes,
         ) else null;
         defer if (attachment_state) |*held| held.deinit();
-        if (parts.board) if (self.nv_mram) |nv| if (nv.policy == .preserve_live) {
-            if (staged.board) |*bs| std.mem.swap(chip.periph.mram.Mram, &self.board.options, &bs.next.options);
-        };
+        state_runtime.preserveNvMram(self.nv_mram, parts.board, &self.board.options, &staged);
         staged.commit(stores[0..count], cores[0..count], self.board);
-        if (parts.board) if (self.nv_mram) |nv| if (nv.policy == .rollback_host) {
-            try nv.syncFn(nv.context, &self.board.options);
-        };
+        try state_runtime.syncNvMram(self.nv_mram, parts.board, &self.board.options);
         if (attachment_state) |*held| held.commit(self.board, self.attachments);
         self.commitLoadedEdge(bases, grid, second, units[0..count], rt);
     }

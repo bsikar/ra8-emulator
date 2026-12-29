@@ -96,7 +96,9 @@ pub const Run = struct {
         self.options = options;
         if (options.path == null) return;
         self.board = board;
-        board.audio.channels[0].addListener(.{ .context = self, .sample = hear }) catch {};
+        board.audio.channels[0].addListener(.{ .context = self, .sample = hear }) catch |err| {
+            std.log.warn("audio_out tap failed: {s}", .{@errorName(err)});
+        };
     }
 
     pub fn deinit(self: *Run) void {

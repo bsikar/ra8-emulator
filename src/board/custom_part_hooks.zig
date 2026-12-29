@@ -394,8 +394,6 @@ pub fn injectUartRxOn(unit: ?*sci.Sci, channel: usize, bytes: []const u8) HookEr
     bank.feed(channel, bytes);
 }
 
-
-
 /// Report whether a SPI_B channel currently has a wired peripheral device attached.
 pub fn spiChannelActiveOn(unit: ?*const spi.Spi, channel: usize) bool {
     const bank = unit orelse return false;

@@ -16,6 +16,7 @@ const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
 const hooks = @import("custom_part_hooks.zig");
 const Machine = @import("ra8_chip").core.machine.Machine;
 const registry_mod = @import("registry.zig");
+const reset_mod = @import("ra8_chip").periph.reset;
 const snap_file = @import("ra8_snapshot").file;
 const Store = @import("ra8_chip").core.cpu.memory.store.Store;
 const wiring = @import("wiring.zig");
@@ -255,7 +256,7 @@ test "validateBoardContract verifies stateful snapshot round-trip, resetFn, and 
         const State = struct {
             ticks: u32 = 0,
             resets: u32 = 0,
-            last_source: ?@import("ra8_chip").periph.reset.Source = null,
+            last_source: ?reset_mod.Source = null,
         };
         fn i2cWrite(_: *anyopaque, _: u8) void {}
         fn i2cRead(_: *anyopaque, into: []u8) usize {
@@ -288,7 +289,7 @@ test "validateBoardContract verifies stateful snapshot round-trip, resetFn, and 
             const p: *State = @ptrCast(@alignCast(inst));
             p.ticks +%= 1;
         }
-        fn reset(inst: *anyopaque, source: @import("ra8_chip").periph.reset.Source) void {
+        fn reset(inst: *anyopaque, source: reset_mod.Source) void {
             const p: *State = @ptrCast(@alignCast(inst));
             p.ticks = 0;
             p.resets +%= 1;

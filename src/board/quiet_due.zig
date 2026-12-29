@@ -30,13 +30,15 @@ const ulpt = @import("ra8_chip").periph.ulpt;
 
 /// Every block that moves per boundary and is not on the event queue is
 /// idle, so nothing but a queued event can happen before the next one.
+fn customPartQuiet(board: *const Board) bool {
+    const cp = if (board.custom_part) |*mounted| mounted else return true;
+    if (cp.spec.vtable.nextDueNsFn == null) return false;
+    const due = cp.nextDueNs(board.time.base.now()) orelse return true;
+    return due > board.time.base.now();
+}
+
 pub fn quietUntilDue(board: *const Board) bool {
-    if (board.custom_part) |*cp| {
-        if (cp.spec.vtable.nextDueNsFn == null) return false;
-        if (cp.nextDueNs(board.time.base.now())) |due| {
-            if (due <= board.time.base.now()) return false;
-        }
-    }
+    if (!customPartQuiet(board)) return false;
     for (board.lowpower.channels) |channel| if (channel.running()) return false;
     for (&board.dma.channels) |*channel| if (channel.armed()) return false;
     if (!board.microphone.quiet()) return false;
@@ -153,8 +155,10 @@ test "a running GPT channel's next wrap is an edge ahead of now" {
     try std.testing.expect(gptDue(&board) > 0);
 }
 
+const test_cp = @import("custom_part.zig");
+
 test "a mounted CustomPart without nextDueNsFn disables quietUntilDue; with one it supplies an edge" {
-    const cp = @import("custom_part.zig");
+    const cp = test_cp;
     const Probe = struct {
         due_ns: ?u64 = null,
         fn mount(ctx: ?*anyopaque, _: std.mem.Allocator, _: *cp.MountHost) anyerror!*anyopaque {

@@ -42,11 +42,15 @@ pub const Media = struct {
     pub fn attachBoard(self: *Media, board: *Board) void {
         self.detachBoard();
         self.board = board;
-        board.audio.channels[0].addListener(.{ .context = self, .sample = onSsieSample }) catch {};
+        board.audio.channels[0].addListener(.{ .context = self, .sample = onSsieSample }) catch |err| {
+            std.log.warn("wasm ssie tap failed: {s}", .{@errorName(err)});
+        };
     }
 
     pub fn detachBoard(self: *Media) void {
-        if (self.board) |board| _ = board.audio.channels[0].removeListener(.{ .context = self, .sample = onSsieSample });
+        if (self.board) |board| {
+            _ = board.audio.channels[0].removeListener(.{ .context = self, .sample = onSsieSample });
+        }
         self.board = null;
     }
 

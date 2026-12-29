@@ -10,8 +10,9 @@ const std = @import("std");
 const file_ops = @import("../file_ops.zig");
 const files = @import("files.zig");
 const mram_mod = @import("ra8_chip").periph.mram;
-const Mram = mram_mod.Mram;
 const state_mod = @import("../board/state.zig");
+
+const Mram = mram_mod.Mram;
 
 pub const max_bytes: usize = 1024 * 1024;
 pub const RollbackPolicy = state_mod.NvMramPolicy;
@@ -62,7 +63,7 @@ pub const Store = struct {
 
     pub fn syncToHost(self: *Store, mram: *const Mram) anyerror!void {
         if (self.name == null or self.store == null) return;
-        const encoded = try mram_mod.persist.encode(self.allocator, &mram.otp, mram.arc);
+        const encoded = try mram_mod.persist.encode(self.allocator, &mram.otp, mram.counters);
         defer self.allocator.free(encoded);
         try commit(self, encoded);
     }

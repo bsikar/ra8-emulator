@@ -35,3 +35,16 @@ pub fn read(bytes: []const u8, expect_chunk: bool) !RuntimeTail {
     if (!cursor.done() or (rt.mark != null) != expect_chunk) return error.BadValue;
     return rt;
 }
+
+pub fn preserveNvMram(hook: ?NvMramHook, has_board: bool, live: *chip.periph.mram.Mram, staged: anytype) void {
+    if (!has_board) return;
+    const nv = hook orelse return;
+    if (nv.policy != .preserve_live) return;
+    if (staged.board) |*bs| std.mem.swap(chip.periph.mram.Mram, live, &bs.next.options);
+}
+
+pub fn syncNvMram(hook: ?NvMramHook, has_board: bool, live: *const chip.periph.mram.Mram) !void {
+    if (!has_board) return;
+    const nv = hook orelse return;
+    if (nv.policy == .rollback_host) try nv.syncFn(nv.context, live);
+}

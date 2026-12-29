@@ -12,19 +12,13 @@ pub const Error = error{ObserversFull};
 pub fn Registry(comptime Target: type) type {
     return struct {
         const Self = @This();
-
-        pub const Observer = struct {
-            context: *anyopaque,
-            changedFn: *const fn (*anyopaque, *Target, u8) void,
-        };
+        pub const Callback = *const fn (*anyopaque, *Target, u8) void;
+        pub const Observer = struct { context: *anyopaque, changedFn: Callback };
 
         slots: [max_observers]?Observer = @splat(null),
 
         pub fn add(self: *Self, observer: Observer) Error!void {
-            for (self.slots) |slot| {
-                const held = slot orelse continue;
-                if (held.context == observer.context and held.changedFn == observer.changedFn) return;
-            }
+            if (self.contains(observer.context, observer.changedFn)) return;
             for (&self.slots) |*slot| {
                 if (slot.* == null) {
                     slot.* = observer;
@@ -34,13 +28,9 @@ pub fn Registry(comptime Target: type) type {
             return Error.ObserversFull;
         }
 
-        pub fn remove(
-            self: *Self,
-            context: *anyopaque,
-            changedFn: *const fn (*anyopaque, *Target, u8) void,
-        ) bool {
+        pub fn remove(self: *Self, context: *anyopaque, changedFn: Callback) bool {
             for (&self.slots) |*slot| {
-                const held = slot orelse continue;
+                const held = slot.* orelse continue;
                 if (held.context == context and held.changedFn == changedFn) {
                     slot.* = null;
                     return true;
@@ -49,11 +39,7 @@ pub fn Registry(comptime Target: type) type {
             return false;
         }
 
-        pub fn contains(
-            self: *const Self,
-            context: *anyopaque,
-            changedFn: *const fn (*anyopaque, *Target, u8) void,
-        ) bool {
+        pub fn contains(self: *const Self, context: *anyopaque, changedFn: Callback) bool {
             for (self.slots) |slot| {
                 const held = slot orelse continue;
                 if (held.context == context and held.changedFn == changedFn) return true;

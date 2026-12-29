@@ -40,7 +40,7 @@ pub fn complete(comptime State: type) bool {
         .{ .name = "state_file", .reason = "Host file path and I/O handles" },
         .{
             .name = "nv_mram",
-            .reason = "Host nonvolatile extra-MRAM backing handle; rollback policy configured via options.nv_mram_rollback",
+            .reason = "Host nonvolatile extra-MRAM backing handle; rollback configured via nv_mram_rollback",
         },
         .{ .name = "history", .reason = "Debugger rewind history retained" },
         .{ .name = "landing", .reason = "Input landing adapter wiring (slice 16)" },

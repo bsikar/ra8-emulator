@@ -128,7 +128,9 @@ pub fn Prepared(comptime B: type) type {
 
         pub fn deinit(self: *@This()) void {
             if (self.custom_part_rollback) |rollback| {
-                if (self.next.custom_part) |*cp| cp.loadSnapshot(rollback) catch {};
+                if (self.next.custom_part) |*cp| cp.loadSnapshot(rollback) catch |err| {
+                    std.log.warn("custom_part rollback failed: {s}", .{@errorName(err)});
+                };
                 self.next.custom_part.?.allocator.free(rollback);
                 self.custom_part_rollback = null;
             }

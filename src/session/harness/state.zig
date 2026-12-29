@@ -1,6 +1,7 @@
 //! Heap-stable machine state and callbacks owned by a Harness.
 const advance_mod = @import("advance.zig");
 const Board = @import("ra8_board").board.Board;
+const board_api = @import("ra8_board");
 const board_boundary = @import("../board/boundary.zig");
 const BoardBus = @import("ra8_chip").core.cpu.board_bus.BoardBus;
 const bus_fault = @import("ra8_chip").periph.bus_fault;
@@ -122,5 +123,33 @@ pub const State = struct {
     pub fn advance(context: *anyopaque, max_ns: u64) anyerror!void {
         const self: *State = @ptrCast(@alignCast(context));
         try advance_mod.run(&self.session, &self.board, &self.edge, max_ns);
+    }
+
+    pub fn bindSnapshot(self: *State, allocator: std.mem.Allocator, io: std.Io, options: Options) void {
+        self.files = .{
+            .store = &self.cpu0.store.?,
+            .cpu = &self.cpu,
+            .board = &self.board,
+            .edge = &self.edge,
+            .session = &self.session,
+            .image = self.bytes,
+            .image_hash = board_api.snapshot.run.imageIdentity(self.bytes),
+            .images = &self.loading.loaded,
+            .hashes = &self.loading.hashes,
+            .pending = &self.pending,
+            .attachments = .{ .arena = &self.plugs_arena, .plugs = &self.plugs, .faults = &self.faults },
+            .bus_miss = &self.bus_miss,
+            .bus_tally = &self.bus_tally,
+        };
+        self.state_file = .{
+            .allocator = allocator,
+            .io = io,
+            .files = &self.files,
+            .dir = options.state_dir,
+            .store = if (options.files) |ops| ops.state else null,
+        };
+        self.nv_mram = .init(allocator, io, options.state_dir, options.nv_mram_name, options.files);
+        self.nv_mram.rollback_policy = options.nv_mram_rollback;
+        self.files.nv_mram = self.nv_mram.hook();
     }
 };
