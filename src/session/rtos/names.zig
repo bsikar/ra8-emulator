@@ -11,19 +11,25 @@
 //! in, so the lookup needs nothing from the core.
 const std = @import("std");
 
-/// Where the name pointer sits in a TX_THREAD.
-const name_offset: u32 = 40;
+const tcb = @import("tcb.zig");
+
+/// Default byte offset of `tx_thread_name` in a Cortex-M `TX_THREAD`.
+const name_offset: u32 = tcb.defaults.name;
 
 /// The most of a name that is read; a longer one is shown cut short.
 pub const longest = 32;
 
-/// The name of the thread whose control block is at `thread`, read through
-/// `memory`: anything with `read(address: u32, into: []u8) bool`. Null when
-/// the block or its name cannot be read, the pointer is zero, or the name is
-/// empty or not text, so the trace falls back to the bare pointer.
+/// The name of the thread whose control block is at `thread` using default
+/// `TX_THREAD` offsets. Prefer `nameAt` when a DWARF `tcb.Layout` is known.
 pub fn name(memory: anytype, thread: u32, buffer: *[longest]u8) ?[]const u8 {
+    return nameAt(memory, thread, name_offset, buffer);
+}
+
+/// The name of the thread whose control block is at `thread`, reading the
+/// `tx_thread_name` pointer at `thread +% offset` through `memory`.
+pub fn nameAt(memory: anytype, thread: u32, offset: u32, buffer: *[longest]u8) ?[]const u8 {
     var word: [4]u8 = undefined;
-    if (!memory.read(thread +% name_offset, &word)) return null;
+    if (!memory.read(thread +% offset, &word)) return null;
     const at = std.mem.readInt(u32, &word, .little);
     if (at == 0) return null;
     var count: usize = 0;
@@ -96,4 +102,13 @@ test "bytes that are not text give no name, a long name is cut short" {
     std.mem.writeInt(u32, long[test_names.name_offset..][0..4], 0x1000 + 48, .little);
     const got = test_names.name(Window{ .base = 0x1000, .bytes = &long }, 0x1000, &buffer);
     try std.testing.expectEqual(@as(usize, test_names.longest), got.?.len);
+}
+
+test "nameAt reads tx_thread_name from a DWARF-shifted TCB offset" {
+    var bytes: [96]u8 = @splat(0);
+    std.mem.writeInt(u32, bytes[56..60], 0x1000 + 64, .little);
+    @memcpy(bytes[64..71], "shifted");
+    var buffer: [test_names.longest]u8 = undefined;
+    const got = test_names.nameAt(Window{ .base = 0x1000, .bytes = &bytes }, 0x1000, 56, &buffer);
+    try std.testing.expectEqualStrings("shifted", got.?);
 }

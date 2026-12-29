@@ -39,6 +39,10 @@ pub const path_len: usize = 256;
 pub const device_len: usize = 312;
 pub const interface_len: usize = 4;
 pub const basic_len: usize = 48;
+/// Size of one `usbip_iso_packet_descriptor` on the wire (offset, length, actual, status).
+pub const iso_desc_len: usize = 16;
+/// Sentinel Linux usbip uses in `number_of_packets` for non-ISO URBs alongside 0.
+pub const iso_packets_none: u32 = 0xFFFF_FFFF;
 
 pub const Error = error{ Short, BadVersion, BadCommand, TooLong, BadDirection };
 
@@ -160,6 +164,17 @@ pub const Submit = struct {
     /// Bytes of OUT data that follow the header on the wire.
     pub fn outBytes(self: Submit) u32 {
         return if (self.direction == .out) self.length else 0;
+    }
+
+    /// True when the URB carries isochronous packet descriptors.
+    pub fn isIso(self: Submit) bool {
+        return self.packets != 0 and self.packets != iso_packets_none;
+    }
+
+    /// Trailing ISO packet descriptor bytes on the wire, or null on overflow.
+    pub fn isoBytes(self: Submit) ?u32 {
+        if (!self.isIso()) return 0;
+        return std.math.mul(u32, self.packets, @intCast(iso_desc_len)) catch null;
     }
 };
 
@@ -342,4 +357,15 @@ test "an unlink reply carries a negative errno as status" {
     retUnlink(&out, 9, -104);
     try std.testing.expectEqual(cmd.ret_unlink, try command(&out));
     try std.testing.expectEqual(@as(i32, -104), std.mem.readInt(i32, out[20..24], .big));
+}
+
+test "Submit.isIso distinguishes bulk/interrupt sentinels from ISO packet counts" {
+    var bytes = submitBytes(1);
+    try std.testing.expect(!(try Submit.decode(&bytes)).isIso());
+    std.mem.writeInt(u32, bytes[32..36], iso_packets_none, .big);
+    try std.testing.expect(!(try Submit.decode(&bytes)).isIso());
+    std.mem.writeInt(u32, bytes[32..36], 4, .big);
+    const iso = try Submit.decode(&bytes);
+    try std.testing.expect(iso.isIso());
+    try std.testing.expectEqual(@as(?u32, 4 * iso_desc_len), iso.isoBytes());
 }

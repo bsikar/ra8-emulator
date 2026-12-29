@@ -30,6 +30,10 @@ pub const Threads = struct {
     count_at: ?u32 = null,
     /// The count the canaries were last built from.
     seen: ?u32 = null,
+    /// Byte offset of `tx_thread_stack_start` (overridden from DWARF when available).
+    stack_start_offset: u32 = stack_start_offset,
+    /// Byte offset of `tx_thread_created_next` (overridden from DWARF when available).
+    created_next_offset: u32 = created_next_offset,
 
     /// Rebuild the stack canaries when the created count has moved.
     /// `memory` is anything with `readWord(address) !u32`.
@@ -45,16 +49,16 @@ pub const Threads = struct {
         var thread = first;
         var walked: usize = 0;
         while (thread != 0 and walked < max_words) : (walked += 1) {
-            watchStack(watch, memory, thread);
-            thread = memory.readWord(thread +% created_next_offset) catch return;
+            watchStack(watch, memory, thread, self.stack_start_offset);
+            thread = memory.readWord(thread +% self.created_next_offset) catch return;
             if (thread == first) return;
         }
     }
 };
 
 /// Watch `thread`'s lowest stack word if it still holds the fill.
-fn watchStack(watch: *Watch, memory: anytype, thread: u32) void {
-    const start = memory.readWord(thread +% stack_start_offset) catch return;
+fn watchStack(watch: *Watch, memory: anytype, thread: u32, offset: u32) void {
+    const start = memory.readWord(thread +% offset) catch return;
     for (watch.list()) |word| if (word.address == start) return;
     const now = memory.readWord(start) catch return;
     if (now != fill) return;

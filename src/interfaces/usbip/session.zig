@@ -18,8 +18,8 @@ const wire = @import("wire.zig");
 
 pub const slot_count = 64;
 const buffer_count = 20;
-/// The most data one URB moves here; cdc-acm asks for 1280 at most.
-pub const max_length = 4096;
+/// The most data one URB moves here (16 KiB covers high-speed bulk and mass-storage URBs).
+pub const max_length = 16 * 1024;
 /// Hard cap on skipped oversized OUT payloads before dropping the link.
 pub const max_discard_length: u32 = 64 * 1024;
 pub const emsgsize: i32 = -90;
@@ -57,6 +57,8 @@ pub const Session = struct {
     active: usize = 0,
     buffers: [buffer_count][max_length]u8 = undefined,
     used_bufs: [buffer_count]bool = @splat(false),
+    /// Reusable per-pump IN scratch buffer (kept on the heap-allocated Session).
+    in_scratch: [max_length]u8 = undefined,
     /// Told of each command taken whole, for the recorded port.
     sink: ?traffic.Sink = null,
 
@@ -112,14 +114,16 @@ pub const Session = struct {
         if (in and slot.buf == null and mayNeedInBuffer(slot.transfer, device, length) and !self.hasFreeBuffer()) {
             return false;
         }
-        var scratch: [max_length]u8 = undefined;
         const out_data: []const u8 = if (in or length == 0) &.{} else self.buffers[slot.buf.?][0..length];
-        const in_buf: []u8 = if (!in) &.{} else if (slot.buf) |b| self.buffers[b][0..length] else scratch[0..length];
+        const in_buf: []u8 = if (!in) &.{} else if (slot.buf) |b|
+            self.buffers[b][0..length]
+        else
+            self.in_scratch[0..length];
         const before = slot.transfer;
         const reply = slot.transfer.advance(device, out_data, in_buf) orelse {
             if (in and slot.buf == null and slot.transfer.moved > 0) {
                 const b = self.allocBuffer() orelse return error.Busy;
-                @memcpy(self.buffers[b][0..slot.transfer.moved], scratch[0..slot.transfer.moved]);
+                @memcpy(self.buffers[b][0..slot.transfer.moved], self.in_scratch[0..slot.transfer.moved]);
                 slot.buf = b;
             }
             self.journal(slot.transfer, before, false);
@@ -139,6 +143,13 @@ pub const Session = struct {
         writer: *std.Io.Writer,
     ) !void {
         const carried = request.outBytes();
+        if (request.isIso()) {
+            const iso_bytes = request.isoBytes() orelse return error.TooLong;
+            const skip = std.math.add(u32, carried, iso_bytes) catch return error.TooLong;
+            if (skip > max_discard_length) return error.TooLong;
+            try reader.discardAll(skip);
+            return answer(writer, request.seqnum, .{ .status = urb.enosys, .actual = 0 }, &.{});
+        }
         if (request.length > max_length) {
             if (carried > max_discard_length) return error.TooLong;
             try reader.discardAll(carried);
@@ -634,4 +645,60 @@ test "answer write error still releases the completed slot and its buffer" {
     try std.testing.expectError(error.WriteFailed, live.pump(&device, &failing.writer));
     try std.testing.expectEqual(@as(usize, 0), live.pending());
     try std.testing.expect(!live.used_bufs[0]);
+}
+
+test "a 0-byte bulk OUT URB reaches the firmware pipe as a ZLP and completes cleanly" {
+    const live = try std.testing.allocator.create(Session);
+    defer std.testing.allocator.destroy(live);
+    live.* = .{};
+    var device = usbfs.Device{};
+    open(&device, 1, 2, false);
+    const input = submit(11, false, 2, 0);
+    var stream: std.Io.Reader = .fixed(&input);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try std.testing.expect(try live.receive(&stream, &out.writer));
+    try std.testing.expectEqual(@as(usize, 1), try live.pump(&device, &out.writer));
+    try std.testing.expectEqual(@as(i32, 0), @as(i32, @bitCast(word(out.written(), 20))));
+    try std.testing.expectEqual(@as(u32, 0), word(out.written(), 24));
+    try std.testing.expect(device.endpoints.out[0].ready);
+    try std.testing.expectEqual(@as(u16, 0), device.endpoints.out[0].len);
+}
+
+test "an isochronous URB is rejected with ENOSYS after discarding payload and ISO descriptors" {
+    const live = try std.testing.allocator.create(Session);
+    defer std.testing.allocator.destroy(live);
+    live.* = .{};
+    var iso_head = submit(12, false, 2, 8);
+    put(&iso_head, 32, 2); // 2 ISO packets -> 2 * 16 = 32 descriptor bytes
+    var input: [wire.basic_len + 8 + 2 * wire.iso_desc_len + wire.basic_len]u8 = @splat(0);
+    input[0..wire.basic_len].* = iso_head;
+    const next_off = wire.basic_len + 8 + 2 * wire.iso_desc_len;
+    input[next_off..][0..wire.basic_len].* = submit(13, true, 1, 64);
+    var stream: std.Io.Reader = .fixed(&input);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try std.testing.expect(try live.receive(&stream, &out.writer));
+    try std.testing.expectEqual(@as(i32, urb.enosys), @as(i32, @bitCast(word(out.written(), 20))));
+    try std.testing.expectEqual(@as(usize, 0), live.pending());
+    // Stream remains synchronized for the following bulk IN URB.
+    try std.testing.expect(try live.receive(&stream, &out.writer));
+    try std.testing.expectEqual(@as(usize, 1), live.pending());
+}
+
+test "URBs larger than 4096 B up to 16 KiB are accepted without EMSGSIZE" {
+    const live = try std.testing.allocator.create(Session);
+    defer std.testing.allocator.destroy(live);
+    live.* = .{};
+    const len: u32 = 8192;
+    const input = try std.testing.allocator.alloc(u8, wire.basic_len + len);
+    defer std.testing.allocator.free(input);
+    @memset(input, 0x55);
+    input[0..wire.basic_len].* = submit(14, false, 2, len);
+    var stream: std.Io.Reader = .fixed(input);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try std.testing.expect(try live.receive(&stream, &out.writer));
+    try std.testing.expectEqual(@as(usize, 1), live.pending());
+    try std.testing.expectEqual(@as(usize, 0), out.written().len);
 }

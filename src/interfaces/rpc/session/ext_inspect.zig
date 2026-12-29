@@ -207,7 +207,8 @@ pub fn rtosSnapshot(
         }
         if (session_lib.symbols.addressOf(image, "_tx_thread_created_ptr")) |head_sym| {
             detected = 1;
-            thread_count = walkThreads(mem, head_sym, @min(args.max_threads, 64), &w);
+            const layout = session_lib.rtos.tcb.fromImage(image);
+            thread_count = walkThreads(mem, head_sym, @min(args.max_threads, 64), layout, &w);
         }
         if (session_lib.symbols.addressOf(image, session_lib.rtos_modules.modules.list_symbol)) |mod_sym| {
             module_count = walkModules(mem, mod_sym, @min(args.max_modules, 32), &w);
@@ -224,27 +225,32 @@ pub fn rtosSnapshot(
     } };
 }
 
-fn walkThreads(mem: SessionMem, head_sym: u32, max_threads: u16, w: *std.Io.Writer) u16 {
+fn walkThreads(
+    mem: SessionMem,
+    head_sym: u32,
+    max_threads: u16,
+    layout: session_lib.rtos.tcb.Layout,
+    w: *std.Io.Writer,
+) u16 {
     const head = mem.readWord(head_sym) orelse return 0;
     if (head == 0) return 0;
     var cur = head;
     var count: u16 = 0;
     while (count < max_threads) {
-        const sp = mem.readWord(cur +% 8) orelse break;
-        const stack_start = mem.readWord(cur +% 12) orelse 0;
-        const stack_end = mem.readWord(cur +% 16) orelse 0;
-        const stack_size = mem.readWord(cur +% 20) orelse 0;
-        const priority = mem.readWord(cur +% 44) orelse 0;
-        const state = mem.readWord(cur +% 48) orelse 0;
+        const sp = mem.readWord(cur +% layout.stack_ptr) orelse break;
+        const stack_start = mem.readWord(cur +% layout.stack_start) orelse 0;
+        const stack_end = mem.readWord(cur +% layout.stack_end) orelse 0;
+        const stack_size = mem.readWord(cur +% layout.stack_size) orelse 0;
+        const priority = mem.readWord(cur +% layout.priority) orelse 0;
+        const state = mem.readWord(cur +% layout.state) orelse 0;
         var name_buf: [session_lib.rtos.names.longest]u8 = undefined;
-        const tname = session_lib.rtos.names.name(mem, cur, &name_buf) orelse "thread";
+        const tname = session_lib.rtos.names.nameAt(mem, cur, layout.name, &name_buf) orelse "thread";
         w.print(
             "T 0x{x:0>8} {s} state={d} prio={d} sp=0x{x:0>8} stack=0x{x:0>8}..0x{x:0>8} size={d}\n",
             .{ cur, tname, state, priority, sp, stack_start, stack_end, stack_size },
         ) catch break;
         count += 1;
-        // TX_THREAD.tx_thread_created_next sits at byte offset 136 on Cortex-M ports.
-        const next_ptr = mem.readWord(cur +% 136) orelse break;
+        const next_ptr = mem.readWord(cur +% layout.created_next) orelse break;
         if (next_ptr == 0 or next_ptr == head) break;
         cur = next_ptr;
     }

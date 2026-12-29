@@ -3,9 +3,12 @@ const std = @import("std");
 
 const api = @import("ra8_session").api;
 const events = @import("events.zig");
+const ext = @import("proto_ext.zig");
 const gt911 = @import("ra8_components").gt911;
 const proto = @import("proto.zig");
+const rpc_debug = @import("rpc_debug.zig");
 const rpc_info = @import("rpc_info.zig");
+const rpc_rewind = @import("rpc_rewind.zig");
 const Runtime = @import("runtime.zig").Runtime;
 const session_lib = @import("ra8_session");
 
@@ -48,6 +51,34 @@ pub fn dispatch(rt: *Runtime, req: proto.Env.Request, writer: *events.FrameWrite
         .console_input => return call(rt, req, writer, proto.ConsoleInput, proto.Ack, handleConsoleInput),
         .board_parts => return call(rt, req, writer, proto.CoreOnly, proto.BoardParts, handleBoardParts),
         .metrics => return call(rt, req, writer, proto.Empty, proto.MetricsReport, handleMetrics),
+        .backtrace => return call(rt, req, writer, proto.CoreOnly, ext.Backtrace, rpc_debug.backtrace),
+        .locals => return call(rt, req, writer, proto.CoreOnly, ext.Locals, rpc_debug.locals),
+        .locals_at => return call(rt, req, writer, ext.CoreFrame, ext.Locals, rpc_debug.localsAt),
+        .disasm => return call(rt, req, writer, ext.DisasmAsk, ext.DisasmReply, rpc_debug.disasm),
+        .disassemble => return call(rt, req, writer, ext.Disassemble, ext.Disassembly, rpc_debug.disassemble),
+        .seek => return call(rt, req, writer, ext.Seek, proto.Ack, rpc_rewind.seek),
+        .rcont => return call(rt, req, writer, proto.CoreOnly, proto.Ack, rpc_rewind.rcont),
+        .step_back => return call(rt, req, writer, proto.CoreOnly, proto.Ack, rpc_rewind.stepBack),
+        .branch_list => return call(rt, req, writer, proto.CoreOnly, ext.BranchList, rpc_rewind.branchList),
+        .branch_switch => return call(rt, req, writer, ext.BranchSwitch, proto.Ack, rpc_rewind.branchSwitch),
+        .branch_delete => return call(rt, req, writer, ext.BranchDelete, proto.Ack, rpc_rewind.branchDelete),
+        .branch_confirm_fork => return call(
+            rt,
+            req,
+            writer,
+            ext.BranchConfirmFork,
+            proto.Ack,
+            rpc_rewind.branchConfirmFork,
+        ),
+        .branch_cancel_fork => return call(
+            rt,
+            req,
+            writer,
+            ext.BranchCancelFork,
+            proto.Ack,
+            rpc_rewind.branchCancelFork,
+        ),
+        .branch_status => return call(rt, req, writer, proto.CoreOnly, ext.ForkStatus, rpc_rewind.branchStatus),
         else => return respond(writer, req.id, .{ .err = .unknown_method }),
     }
 }

@@ -30,6 +30,7 @@ pub const load = @import("load.zig");
 pub const names = @import("names.zig");
 pub const report = @import("report.zig");
 pub const second = @import("second.zig");
+pub const tcb = @import("tcb.zig");
 pub const zig = @import("zig.zig");
 
 /// The word the RTOS (`_tx_*` ABI) keeps the running thread's control block in.
@@ -38,6 +39,7 @@ pub const symbol = target_model.seam_symbols.tx_thread_current_ptr;
 /// The pointer's address, the trace it feeds, and the clock it stamps from.
 pub const Tracer = struct {
     address: u32,
+    layout: tcb.Layout = tcb.defaults,
     track_threads: bool = true,
     trace: rtos_trace.Trace = .{},
     /// The run's period counter, borrowed so a stamp is read as the store
@@ -123,7 +125,7 @@ pub fn resolveOn(image: elf.Image, wanted: ?load.Window, core: u1) ?Tracer {
         std.debug.print("--trace-rtos: {s}no symbol named {s}\n", .{ whose, symbol });
         return null;
     };
-    var found: Tracer = .{ .address = at, .core = core };
+    var found: Tracer = .{ .address = at, .layout = tcb.fromImage(image), .core = core };
     found.trace.load.from = window.from;
     found.trace.load.to = window.to;
     return found;
@@ -156,14 +158,14 @@ pub fn print(out: anytype, tracer: ?*const Tracer, memory: anytype) !void {
         },
     );
     for (events) |event| {
-        try line(out, event, memory);
+        try line(out, event, memory, one.layout.name);
     }
     if (one.trace.dropped > 0) {
         try out.print("                  and {d} more, not kept\n", .{one.trace.dropped});
     }
 }
 
-fn line(out: anytype, event: rtos_trace.Event, memory: anytype) !void {
+fn line(out: anytype, event: rtos_trace.Event, memory: anytype, name_offset: u32) !void {
     try out.print("                  tick {d} cpu{d} ", .{ event.when, event.core });
     switch (event.kind) {
         .idle => try out.print("idle\n", .{}),
@@ -171,7 +173,7 @@ fn line(out: anytype, event: rtos_trace.Event, memory: anytype) !void {
         .switch_to => {
             try out.print("-> 0x{X:0>8}", .{event.thread});
             var buffer: [names.longest]u8 = undefined;
-            if (names.name(memory, event.thread, &buffer)) |text| try out.print(" {s}", .{text});
+            if (names.nameAt(memory, event.thread, name_offset, &buffer)) |text| try out.print(" {s}", .{text});
             try out.print("\n", .{});
         },
     }

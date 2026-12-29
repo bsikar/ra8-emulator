@@ -16,7 +16,10 @@ const usbfs = @import("ra8_chip").periph.usbfs;
 const wire = @import("wire.zig");
 
 pub const epipe: i32 = -32;
+pub const enosys: i32 = -38;
 pub const econnreset: i32 = -104;
+/// Linux `URB_ZERO_PACKET`: terminate an exact max-packet-multiple OUT URB with a ZLP.
+pub const urb_zero_packet: u32 = 0x0040;
 
 /// What goes back in USBIP_RET_SUBMIT.
 pub const Reply = struct { status: i32, actual: u32 };
@@ -30,21 +33,39 @@ pub const Transfer = struct {
     /// Move at most one packet. `out_data` is the URB's OUT payload and
     /// `in_buf` where IN data lands; the other one is ignored.
     pub fn advance(self: *Transfer, device: *usbfs.Device, out_data: []const u8, in_buf: []u8) ?Reply {
+        if (self.submit.isIso()) return .{ .status = enosys, .actual = 0 };
         if (self.submit.ep == 0) return control.advance(self, device, out_data, in_buf);
         if (self.submit.ep > 15) return stalled();
         const in = self.submit.direction == .in;
         const n = device.pipes.find(@intCast(self.submit.ep), in) orelse return stalled();
+        if (device.pipes.get(n).?.kind() == .isochronous) return .{ .status = enosys, .actual = 0 };
         const size = packetSize(device, n);
         return if (in) self.take(device, n, size, in_buf) else self.give(device, n, size, out_data);
     }
 
+    fn needsTrailingZlp(self: Transfer, size: u32, total: usize) bool {
+        if (self.submit.transfer_flags & urb_zero_packet == 0) return false;
+        return total > 0 and size > 0 and (total % size) == 0;
+    }
+
     fn give(self: *Transfer, device: *usbfs.Device, n: u4, size: u32, data: []const u8) ?Reply {
         if (device.endpoints.out[n - 1].ready) return null;
-        if (self.moved >= data.len) return .{ .status = 0, .actual = self.moved };
+        if (data.len == 0) {
+            if (!device.endpoints.hostOut(&device.pipes, n, &.{})) return null;
+            return .{ .status = 0, .actual = 0 };
+        }
+        if (self.moved >= data.len) {
+            if (!self.needsTrailingZlp(size, data.len)) return .{ .status = 0, .actual = self.moved };
+            if (!device.endpoints.hostOut(&device.pipes, n, &.{})) return null;
+            return .{ .status = 0, .actual = self.moved };
+        }
         const end = @min(data.len, self.moved +| size);
         if (!device.endpoints.hostOut(&device.pipes, n, data[self.moved..end])) return null;
         self.moved = @intCast(end);
-        return if (self.moved == data.len) .{ .status = 0, .actual = self.moved } else null;
+        if (self.moved == data.len and !self.needsTrailingZlp(size, data.len)) {
+            return .{ .status = 0, .actual = self.moved };
+        }
+        return null;
     }
 
     fn take(self: *Transfer, device: *usbfs.Device, n: u4, size: u32, buf: []u8) ?Reply {
@@ -153,4 +174,48 @@ test "unlink catches the URB in flight and leaves a finished one alone" {
     try std.testing.expectEqual(econnreset, unlink(&pending, 7));
     try std.testing.expectEqual(@as(?Transfer, null), pending);
     try std.testing.expectEqual(@as(i32, 0), unlink(&pending, 7));
+}
+
+test "a 0-byte bulk OUT URB explicitly delivers a ZLP to firmware" {
+    var device = usbfs.Device{};
+    open(&device, 1, 2, false);
+    var transfer = submit(.out, 2, 0);
+    const reply = transfer.advance(&device, &.{}, &.{}).?;
+    try std.testing.expectEqual(Reply{ .status = 0, .actual = 0 }, reply);
+    try std.testing.expect(device.endpoints.out[0].ready);
+    try std.testing.expectEqual(@as(u16, 0), device.endpoints.out[0].len);
+    try std.testing.expectEqual(@as(u32, 1 << 1), device.read(at(regs.reg.brdysts), 2));
+}
+
+test "URB_ZERO_PACKET sends a trailing ZLP after an exact max-packet OUT transfer" {
+    var device = usbfs.Device{};
+    open(&device, 1, 2, false);
+    var transfer = submit(.out, 2, 64);
+    transfer.submit.transfer_flags = urb_zero_packet;
+    const data: [64]u8 = @splat(0x42);
+    try std.testing.expectEqual(@as(?Reply, null), transfer.advance(&device, &data, &.{}));
+    try std.testing.expectEqual(@as(u32, 64), transfer.moved);
+    try std.testing.expectEqual(@as(u16, 64), device.endpoints.out[0].len);
+    // Firmware drains the 64-byte packet; next advance delivers the trailing ZLP.
+    device.endpoints.out[0].clear();
+    const reply = transfer.advance(&device, &data, &.{}).?;
+    try std.testing.expectEqual(Reply{ .status = 0, .actual = 64 }, reply);
+    try std.testing.expect(device.endpoints.out[0].ready);
+    try std.testing.expectEqual(@as(u16, 0), device.endpoints.out[0].len);
+}
+
+test "isochronous URBs and isochronous pipes are explicitly rejected with ENOSYS" {
+    var device = usbfs.Device{};
+    open(&device, 1, 2, false);
+    var iso = submit(.out, 2, 16);
+    iso.submit.packets = 2;
+    try std.testing.expectEqual(Reply{ .status = enosys, .actual = 0 }, iso.advance(&device, &.{}, &.{}).?);
+
+    // Open pipe 3 as isochronous (kind = 3).
+    device.write(at(regs.reg.pipesel), 2, 3);
+    device.write(at(regs.reg.pipecfg), 2, (3 << pipe.cfg.kind_shift) | 4);
+    device.write(at(regs.reg.pipemaxp), 2, 64);
+    device.write(at(regs.reg.pipesel), 2, 0);
+    var on_iso = submit(.out, 4, 4);
+    try std.testing.expectEqual(Reply{ .status = enosys, .actual = 0 }, on_iso.advance(&device, "abcd", &.{}).?);
 }

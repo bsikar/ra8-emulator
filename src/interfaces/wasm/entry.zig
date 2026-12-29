@@ -9,11 +9,15 @@ const std = @import("std");
 
 pub const abi = @import("abi.zig");
 pub const events = @import("events.zig");
+pub const history = @import("history.zig");
 pub const io = @import("io.zig");
 pub const media = @import("media.zig");
 pub const proto = @import("proto.zig");
+pub const proto_ext = @import("proto_ext.zig");
+pub const rpc_debug = @import("rpc_debug.zig");
 pub const rpc_handlers = @import("rpc_handlers.zig");
 pub const rpc_info = @import("rpc_info.zig");
+pub const rpc_rewind = @import("rpc_rewind.zig");
 pub const runtime = @import("runtime.zig");
 
 /// Route `std.debug` away from POSIX `Io.Threaded` on `wasm32-freestanding`.

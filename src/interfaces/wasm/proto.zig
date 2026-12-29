@@ -5,17 +5,15 @@
 //! byte-for-byte over the shared `ra8_rpc_wire` framing protocol (`RA8R`, v1).
 const std = @import("std");
 
+pub const ext = @import("proto_ext.zig");
 pub const rpc = @import("ra8_rpc_wire");
 
 pub const protocol_version: u16 = 1;
 /// Advertised capability bits:
-/// - bit 0: LCD dirty rectangles
-/// - bit 2: advance
-/// - bit 8: input
-/// - bit 13: board_parts
-/// - bit 19: recovery (reset_image)
-/// - bit 23: session lifecycle (session_status, session_configure, session_close)
-pub const capabilities: u32 = 0x0088_2105;
+/// - bit 0: LCD dirty rectangles, bit 2: advance, bit 8: input
+/// - bit 9: backtrace, bit 13: board_parts, bit 14: locals_at, bit 15: transport
+/// - bit 19: recovery (reset_image), bit 22: disasm, bit 23: session lifecycle
+pub const capabilities: u32 = 0x00C8_E305;
 
 /// Bounded per-frame body cap for WASM linear memory (64 KiB upload chunks).
 pub const max_body: usize = 65_536 + 256;
@@ -56,14 +54,28 @@ pub const Method = enum(u16) {
     remove_point = 0x0112,
     advance = 0x0117,
     input = 0x011f,
+    backtrace = 0x0120,
     load_begin = 0x0124,
     load_chunk = 0x0125,
     load_end = 0x0126,
     board_parts = 0x0127,
+    locals = 0x0129,
+    locals_at = 0x012a,
+    seek = 0x012c,
+    rcont = 0x012d,
     metrics = 0x012e,
+    disasm = 0x012f,
+    branch_list = 0x0130,
+    branch_switch = 0x0131,
+    branch_delete = 0x0132,
+    branch_confirm_fork = 0x0133,
+    branch_cancel_fork = 0x0134,
+    branch_status = 0x0135,
     console_input = 0x0136,
     reset_image = 0x013f,
+    disassemble = 0x01a0,
     list_cores = 0x01a1,
+    step_back = 0x01a2,
     session_status = 0x01a3,
     session_close = 0x01a4,
     session_configure = 0x01a5,

@@ -179,10 +179,10 @@ fn windowCoversGraph(
     return makeWindowCover(branch_mod.scalarOrder(target_canon, win_at), target_canon.r, win_at.r, win.slots);
 }
 
-fn makeWindowCover(ord: std.math.Order, target_r: u64, win_at_r: u64, slots: usize) WindowCover {
+fn makeWindowCover(ord: std.math.Order, target_r: u64, win_at_r: u64, slots: u64) WindowCover {
     const dir: WindowDirection = if (ord == .lt) .undo else .redo;
     const rounds = if (ord == .lt) win_at_r -| target_r else target_r -| win_at_r;
-    return .{ .dir = dir, .rounds = rounds, .slots = slots };
+    return .{ .dir = dir, .rounds = rounds, .slots = @intCast(@min(slots, std.math.maxInt(usize))) };
 }
 
 fn windowPlan(win: WindowCover, target: Position) Outcome {

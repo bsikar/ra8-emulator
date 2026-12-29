@@ -7,6 +7,7 @@ pub const names = @import("names.zig");
 pub const publish = @import("publish.zig");
 pub const report = @import("report.zig");
 pub const stream = @import("stream.zig");
+pub const tcb = @import("tcb.zig");
 pub const trace = @import("trace.zig");
 
 test {
@@ -16,4 +17,5 @@ test {
     _ = publish;
     _ = report;
     _ = stream;
+    _ = tcb;
 }

@@ -47,6 +47,10 @@ pub const usage =
     \\       Exit 1
     \\       reports invalid build/model/snapshot identity, unsupported root
     \\       configuration or no root checkpoints; only CPU0 ELF identity is overridden.
+    \\       Platform note: standard history operations run on Linux, macOS, and
+    \\       Windows; the native-peer cross-mount relocation bridge
+    \\       (`--internal-host-move` / `host/history/move`) is Linux-only (with
+    \\       Windows supported only as the WSL target peer).
     \\
 ;
 

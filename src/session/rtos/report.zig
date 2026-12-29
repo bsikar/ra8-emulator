@@ -136,7 +136,7 @@ pub fn load(out: anytype, tracer: ?*const rtos_hook.Tracer, memory: anytype) !vo
     if (made.total == 0) return;
     for (made.rows(), 0..) |slot, index| {
         try share(out, made.shares[index], slot.ticks);
-        try owner(out, slot.owner, memory);
+        try owner(out, slot.owner, memory, one.layout.name);
     }
     if (made.other > 0) {
         try share(out, made.shares[made.len], made.other);
@@ -171,14 +171,14 @@ fn share(out: anytype, tenths: u64, ticks: u64) !void {
     try out.print("                  {d: >3}.{d}% {d: >10}  ", .{ tenths / 10, tenths % 10, ticks });
 }
 
-fn owner(out: anytype, who: rtos_load.Owner, memory: anytype) !void {
+fn owner(out: anytype, who: rtos_load.Owner, memory: anytype, name_offset: u32) !void {
     switch (who.kind) {
         .before => try out.print("before the first switch\n", .{}),
         .idle => try out.print("idle\n", .{}),
         .thread => {
             try out.print("0x{X:0>8}", .{who.id});
             var buffer: [names.longest]u8 = undefined;
-            if (names.name(memory, who.id, &buffer)) |text| try out.print(" {s}", .{text});
+            if (names.nameAt(memory, who.id, name_offset, &buffer)) |text| try out.print(" {s}", .{text});
             try out.print("\n", .{});
         },
         .exception => {

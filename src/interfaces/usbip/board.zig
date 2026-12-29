@@ -10,11 +10,22 @@ const wire = @import("wire.zig");
 const exp = @import("exported.zig");
 const usbfs = @import("ra8_chip").periph.usbfs;
 
-/// Where the FS jack sits on the emulated bus: one root port, full speed.
-const fs_place = exp.Place{
+/// Where the FS jack sits on the emulated bus: root port 1, full speed.
+pub const fs_place = exp.Place{
     .path = "/sys/devices/ra8/usbfs",
     .busid = "1-1",
+    .busnum = 1,
+    .devnum = 2,
     .speed = .full,
+};
+
+/// Where the HS jack sits on the emulated bus: root port 2, high speed.
+pub const hs_place = exp.Place{
+    .path = "/sys/devices/ra8/usbhs",
+    .busid = "1-2",
+    .busnum = 1,
+    .devnum = 3,
+    .speed = .high,
 };
 
 /// The FS device as an export, once the scripted host has enumerated it.
@@ -23,6 +34,18 @@ const fs_place = exp.Place{
 pub fn fsExport(script: *const usbfs.host.Host) exp.Error!?exp.Export {
     if (!script.done()) return null;
     return try exp.fromDescriptors(fs_place, &script.device, script.configuration());
+}
+
+/// The HS device as an export, once its scripted host has enumerated it.
+/// Null until enumeration finishes; exported on `1-2` at high speed.
+pub fn hsExport(script: *const usbfs.host.Host) exp.Error!?exp.Export {
+    if (!script.done()) return null;
+    return try exp.fromDescriptors(hs_place, &script.device, script.configuration());
+}
+
+/// Build a USBHS export directly from raw device and configuration descriptors.
+pub fn hsExportFromDescriptors(device_desc: []const u8, config_desc: []const u8) exp.Error!exp.Export {
+    return try exp.fromDescriptors(hs_place, device_desc, config_desc);
 }
 
 /// A CDC ACM device: class 0xEF/2/1 (IAD), VID 0x045B PID 0x5310, bcd 1.00.
@@ -73,4 +96,20 @@ test "a device descriptor of the wrong type is refused" {
     var script = enumerated();
     script.device[1] = 2;
     try std.testing.expectError(error.BadDescriptor, board.fsExport(&script));
+}
+
+test "the enumerated HS device exports as 1-2 at high speed" {
+    const empty = usbfs.host.Host{};
+    try std.testing.expectEqual(@as(?exp.Export, null), try board.hsExport(&empty));
+    const script = enumerated();
+    const item = (try board.hsExport(&script)).?;
+    try std.testing.expectEqualStrings("1-2", item.device.busid);
+    try std.testing.expectEqualStrings("/sys/devices/ra8/usbhs", item.device.path);
+    try std.testing.expectEqual(@as(u32, 3), item.device.devnum);
+    try std.testing.expectEqual(wire.Speed.high, item.device.speed);
+    try std.testing.expectEqual(@as(u16, 0x045B), item.device.vendor);
+    try std.testing.expectEqual(@as(u16, 0x5310), item.device.product);
+    const direct = try board.hsExportFromDescriptors(&device, &config);
+    try std.testing.expectEqualStrings("1-2", direct.device.busid);
+    try std.testing.expectEqual(wire.Speed.high, direct.device.speed);
 }

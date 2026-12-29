@@ -1,4 +1,15 @@
-//! Native moves and explicit owned Linux relocation building blocks.
+//! Non-overwriting directory moves and Linux-only native-peer relocation.
+//!
+//! Platform scope:
+//! - Cross-platform (`linux`, `macos`, `windows`): `preserve` (`move.zig`) and
+//!   `directory` (`tree.zig`) perform same-volume non-overwriting renames via
+//!   `std.Io.Dir.renamePreserve` (or `renameat2(RENAME_NOREPLACE)` on Linux).
+//! - Linux-only: the WSL/Linux native-peer relocation bridge (`bridge.zig`,
+//!   `collector.zig`, `deadline.zig`, `dispatch.zig`) and the v9fs/drvfs
+//!   hardlink-unlink fallback (`file.zig`) rely on Linux `pidfd`/`renameat2`/
+//!   `statx`/`linkat` syscalls and return `error.OperationUnsupported` on
+//!   macOS and Windows (`windows.zig` serves only as the `--internal-host-move`
+//!   peer child invoked from WSL).
 pub const bridge = @import("bridge.zig");
 pub const collector = @import("collector.zig");
 pub const context = @import("context.zig");
