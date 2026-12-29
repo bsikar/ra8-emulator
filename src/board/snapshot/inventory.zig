@@ -105,6 +105,7 @@ pub const saved = .{
     "guard",
     "partitions",
     "ra4t1",
+    "ext",
     "reboot",
     "part",
 };

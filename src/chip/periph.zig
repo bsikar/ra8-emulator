@@ -18,6 +18,7 @@ pub const ceu = @import("periph/ceu.zig");
 pub const ckcr = @import("periph/ckcr.zig");
 pub const ckdiv = @import("periph/ckdiv.zig");
 pub const clocks = @import("periph/clocks.zig");
+pub const cnecc = @import("periph/cnecc.zig");
 pub const cpscu = @import("periph/cpscu/cpscu.zig");
 pub const cpu_ctrl = @import("periph/cpu_ctrl.zig");
 pub const cpu_dbg = @import("periph/cpu_dbg.zig");
@@ -51,6 +52,7 @@ pub const lanes = @import("periph/lanes.zig");
 pub const lpm = @import("periph/lpm/lpm.zig");
 pub const lvd = @import("periph/lvd/lvd.zig");
 pub const maci = @import("periph/maci.zig");
+pub const mmpu = @import("periph/mmpu/mmpu.zig");
 pub const mpu = @import("periph/mpu/mpu.zig");
 pub const mram = @import("periph/mram/mram.zig");
 pub const mrms = @import("periph/mrms/mrms.zig");
@@ -82,7 +84,9 @@ pub const subclock = @import("periph/subclock.zig");
 pub const syrstmsk = @import("periph/syrstmsk.zig");
 pub const sysclk = @import("periph/sysclk/sysclk.zig");
 pub const systick_arm = @import("periph/systick_arm.zig");
+pub const vin = @import("periph/vin/vin.zig");
 pub const voltage_hazard = @import("periph/voltage_hazard.zig");
+pub const vreg = @import("periph/vreg.zig");
 pub const vscr = @import("periph/vscr.zig");
 
 /// What a debugger sees of a SCI channel (RA8EMU-949).
@@ -96,6 +100,7 @@ pub const mipi = @import("periph/mipi/mipi.zig");
 pub const sdhi = @import("periph/sdhi/sdhi.zig");
 pub const sdramc = @import("periph/sdramc.zig");
 pub const spi = @import("periph/spi/spi.zig");
+pub const spmon = @import("periph/spmon.zig");
 pub const sram = @import("periph/sram/sram.zig");
 pub const ssie = @import("periph/ssie/ssie.zig");
 pub const timebase = @import("periph/time/timebase.zig");
@@ -122,6 +127,7 @@ test {
     _ = ckcr;
     _ = ckdiv;
     _ = clocks;
+    _ = cnecc;
     _ = cpscu;
     _ = cpu_ctrl;
     _ = cpu_dbg;
@@ -161,6 +167,7 @@ test {
     _ = lvd;
     _ = maci;
     _ = mipi;
+    _ = mmpu;
     _ = mpu;
     _ = mram;
     _ = mrms;
@@ -189,6 +196,7 @@ test {
     _ = sdhi;
     _ = sdramc;
     _ = spi;
+    _ = spmon;
     _ = sram;
     _ = ssie;
     _ = standing;
@@ -200,7 +208,10 @@ test {
     _ = ulpt;
     _ = usbfs;
     _ = usbhs;
+    _ = vin;
     _ = voltage_hazard;
+    _ = vreg;
     _ = vscr;
     _ = wdt;
+    _ = xspi;
 }

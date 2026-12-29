@@ -18,6 +18,7 @@ const xspi_nor = @import("nor.zig");
 pub const nor = xspi_nor;
 const lanes = @import("../lanes.zig");
 pub const reset = @import("reset.zig");
+pub const xspi1 = @import("xspi1.zig");
 
 /// XSPI0 geometry.
 pub const win_base: u32 = 0x4026_8000;
@@ -343,4 +344,5 @@ pub fn bufferAddress(index: u32) u32 {
 
 test {
     _ = nor;
+    _ = xspi1;
 }
