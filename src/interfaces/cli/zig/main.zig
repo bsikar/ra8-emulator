@@ -6,6 +6,7 @@
 const std = @import("std");
 
 const Board = @import("ra8_board").board.Board;
+const board_fit = @import("../board_fit.zig");
 const cli = @import("../cli.zig");
 const Cpu0 = @import("ra8_board").cpu0_store.Cpu0;
 const dumps = @import("../report/dumps.zig");
@@ -23,10 +24,10 @@ const Stop = @import("ra8_chip").core.stop.Stop;
 const zig_run = @import("run.zig");
 
 /// Fitting the board is shared with the other run paths.
-pub const fit = @import("../board_fit.zig").fit;
-const applyPartsDir = @import("../board_fit.zig").applyPartsDir;
-const fit_verdict = @import("../board_fit.zig").tapeVerdict;
-const policyOf = @import("../board_fit.zig").policy;
+pub const fit = board_fit.fit;
+const applyPartsDir = board_fit.applyPartsDir;
+const fit_verdict = board_fit.tapeVerdict;
+const policyOf = board_fit.policy;
 
 /// The whole run: fit the board,
 /// load, announce, then run on the Zig core.

@@ -1,4 +1,4 @@
-//! `ra8_mcp`: embedded single-binary MCP `2025-06-18` server engine for
+//! `ra8_mcp`: embedded single-binary MCP `2025-11-25` server engine for
 //! `ra8_emulator mcp` (Modes 1 & 2) and `serve --mcp-http` (Mode 3, RFC 0001 Rev 2).
 pub const bridge = @import("bridge.zig");
 pub const cli = @import("cli.zig");
@@ -23,6 +23,7 @@ pub const tools_inspect = @import("tools_inspect.zig");
 pub const tools_lab = @import("tools_lab.zig");
 pub const tools_session = @import("tools_session.zig");
 pub const ws_client = @import("ws_client.zig");
+
 pub const runWithRegistry = cli.runWithRegistry;
 pub const serveWithRegistry = http_cli.serveWithRegistry;
 

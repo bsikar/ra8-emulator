@@ -88,21 +88,25 @@ pub const PackStore = struct {
         return false;
     }
 
+    fn checkDuplicate(self: *PackStore, id: ObjectId, data: []const u8) !bool {
+        if (!self.verify_duplicates) {
+            if (!ObjectId.compute(data).eql(id)) return error.ForgedIdentity;
+            return self.has(id);
+        }
+        if (try self.get(self.gpa, id)) |existing| {
+            defer self.gpa.free(existing);
+            if (!std.mem.eql(u8, existing, data)) return error.ObjectConflict;
+            if (!ObjectId.compute(data).eql(id)) return error.ForgedIdentity;
+            return true;
+        }
+        if (!ObjectId.compute(data).eql(id)) return error.ForgedIdentity;
+        return false;
+    }
+
     /// Queues one object for the next seal; verifies full bytes when already held
     /// in `verify_duplicates` mode, otherwise skips disk decompression on duplicates.
     pub fn put(self: *PackStore, id: ObjectId, data: []const u8) !void {
-        if (self.verify_duplicates) {
-            if (try self.get(self.gpa, id)) |existing| {
-                defer self.gpa.free(existing);
-                if (!std.mem.eql(u8, existing, data)) return error.ObjectConflict;
-                if (!ObjectId.compute(data).eql(id)) return error.ForgedIdentity;
-                return;
-            }
-            if (!ObjectId.compute(data).eql(id)) return error.ForgedIdentity;
-        } else {
-            if (!ObjectId.compute(data).eql(id)) return error.ForgedIdentity;
-            if (self.has(id)) return;
-        }
+        if (try self.checkDuplicate(id, data)) return;
         if (self.building.items.len == 0) {
             var w: std.Io.Writer.Allocating = .fromArrayList(self.gpa, &self.building);
             defer self.building = w.toArrayList();

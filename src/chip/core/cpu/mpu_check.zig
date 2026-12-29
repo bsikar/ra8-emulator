@@ -75,27 +75,26 @@ pub const Check = struct {
         return false;
     }
 
+    fn allowsAt(self: *Check, unit: *const mpu.Mpu, address: u32, kind: mpu_fault.Kind) bool {
+        if (!refuses(unit, address, kind, self.privileged)) return true;
+        if (self.refused == null) self.refused = address;
+        return false;
+    }
+
     /// Whether a multi-byte access `[address, address + len)` may go ahead,
     /// checking every 32-byte granule boundary spanned plus the final byte.
     pub fn allowsSpan(self: *Check, address: u32, len: usize, kind: mpu_fault.Kind) bool {
         if (!self.armed or len == 0) return true;
         const unit = self.active();
-        if (refuses(unit, address, kind, self.privileged)) {
-            if (self.refused == null) self.refused = address;
-            return false;
-        }
+        if (!self.allowsAt(unit, address, kind)) return false;
         const rem_in_granule: usize = 32 - @as(usize, address & 31);
         if (len <= rem_in_granule) return true;
         const last_off: u32 = @intCast(@min(len - 1, std.math.maxInt(u32)));
-        var offset: u32 = if (last_off > 32) 32 else last_off;
+        var offset: u32 = @min(last_off, 32);
         while (true) {
-            const at = address +% offset;
-            if (refuses(unit, at, kind, self.privileged)) {
-                if (self.refused == null) self.refused = at;
-                return false;
-            }
+            if (!self.allowsAt(unit, address +% offset, kind)) return false;
             if (offset == last_off) return true;
-            offset = if (last_off - offset > 32) offset + 32 else last_off;
+            offset += @min(last_off - offset, 32);
         }
     }
 

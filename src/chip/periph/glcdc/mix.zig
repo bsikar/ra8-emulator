@@ -99,20 +99,7 @@ pub const Mixer = struct {
         for (planes, 0..) |plane, index| {
             rects[index] = plane.stage.rect();
         }
-        if (canFastSingleRow(panel, planes.len)) {
-            if (mix_fast.tryMixSingleOpaqueRow(
-                fold,
-                planes[0].stage,
-                &planes[0].shape,
-                rects[0],
-                fetched[0],
-                panel.width,
-                at,
-            )) {
-                if (panel.stage) |stage| stage.pixels +%= panel.width;
-                return;
-            }
-        }
+        if (tryFastSingleRow(fold, panel, planes, rects[0], fetched[0], at)) return;
         var column: u32 = 0;
         while (column < panel.width) : (column += 1) {
             var colour = blend.opaqueColour(panel.background);
@@ -132,6 +119,23 @@ pub const Mixer = struct {
         }
     }
 };
+
+/// Attempt the fast opaque single-plane path when the output stage passes through.
+fn tryFastSingleRow(
+    fold: *scan.Fold,
+    panel: Panel,
+    planes: []const Plane,
+    rect: blend.Rect,
+    line: ?[]const u8,
+    at: u32,
+) bool {
+    if (!canFastSingleRow(panel, planes.len)) return false;
+    if (!mix_fast.tryMixSingleOpaqueRow(fold, planes[0].stage, &planes[0].shape, rect, line, panel.width, at)) {
+        return false;
+    }
+    if (panel.stage) |stage| stage.pixels +%= panel.width;
+    return true;
+}
 
 /// Whether a single-plane row can bypass the per-pixel output stage loop.
 fn canFastSingleRow(panel: Panel, plane_count: usize) bool {

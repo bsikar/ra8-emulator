@@ -3,9 +3,9 @@
 const bridge_mod = @import("bridge.zig");
 const http_jwt = @import("http_jwt.zig");
 const mcp = @import("mcp");
+const policy = @import("policy.zig");
 const ra8_board = @import("ra8_board");
 const ra8_rpc = @import("ra8_rpc");
-const policy = @import("policy.zig");
 const rpc_link = @import("rpc_link.zig");
 const std = @import("std");
 
@@ -402,7 +402,9 @@ test "HttpSession O(1) ring buffer wraps cleanly and preserves oldest event on O
 
     var pending: std.ArrayList(SseEvent) = .empty;
     defer {
-        for (pending.items) |ev| gpa.free(ev.data);
+        for (pending.items) |ev| {
+            gpa.free(ev.data);
+        }
         pending.deinit(gpa);
     }
     var last_seen: u64 = 0;

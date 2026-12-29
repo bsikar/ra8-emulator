@@ -163,6 +163,12 @@ pub const Engine = struct {
         return self.runLoop(cpu, budget, true);
     }
 
+    fn resolveNativeCode(self: *Engine, cpu: *Cpu) ?usize {
+        if (!bridge.canRunNative(cpu) or !self.canEnterNative()) return null;
+        const code_ptr = self.lookupOrCompile(cpu, cpu.regs.pc) orelse return null;
+        return if (self.canEnterNative()) code_ptr else null;
+    }
+
     fn runLoop(self: *Engine, cpu: *Cpu, budget: u64, stop_on_debug: bool) RunOutcome {
         var left = budget;
         var total_retired: u64 = 0;
@@ -172,18 +178,10 @@ pub const Engine = struct {
 
         while (left > 0) {
             self.pollInvalidation();
-            if (!bridge.canRunNative(cpu) or !self.canEnterNative()) {
-                if (self.stepOnceOrStop(cpu, &left, &total_retired)) |out| return out;
-                continue;
-            }
-            const code_ptr = self.lookupOrCompile(cpu, cpu.regs.pc) orelse {
+            const code_ptr = self.resolveNativeCode(cpu) orelse {
                 if (self.stepOnceOrStop(cpu, &left, &total_retired)) |out| return out;
                 continue;
             };
-            if (!self.canEnterNative()) {
-                if (self.stepOnceOrStop(cpu, &left, &total_retired)) |out| return out;
-                continue;
-            }
             ctx.exit_stub_ptr = self.exit_stub;
             ctx.syncFromCpu(cpu, left);
             self.stats.native_entries += 1;
@@ -301,7 +299,9 @@ pub const Engine = struct {
         self.arena.unsealWrite() catch return null;
         var sealed = false;
         defer if (!sealed) {
-            self.arena.sealExec() catch {};
+            self.arena.sealExec() catch |err| {
+                std.log.warn("jit: failed to reseal code arena: {s}", .{@errorName(err)});
+            };
         };
         const slot_mem = self.arena.emit(code) catch return null;
         self.arena.sealExec() catch return null;

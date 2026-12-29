@@ -143,35 +143,35 @@ pub const HttpServer = struct {
                 stream.close(self.io);
                 return;
             }
-            self.workers.ensureUnusedCapacity(self.gpa, 1) catch {
-                self.workers_mutex.unlock(self.io);
-                stream.close(self.io);
-                return;
-            };
-            const slot = self.gpa.create(ConnSlot) catch {
-                self.workers_mutex.unlock(self.io);
-                stream.close(self.io);
-                return;
-            };
-            slot.* = .{ .thread = undefined };
-            const args = self.gpa.create(ConnArgs) catch {
-                self.workers_mutex.unlock(self.io);
-                self.gpa.destroy(slot);
-                stream.close(self.io);
-                return;
-            };
-            args.* = .{ .server = self, .stream = stream, .slot = slot };
-            slot.thread = std.Thread.spawn(.{}, connThreadMain, .{args}) catch {
-                self.workers_mutex.unlock(self.io);
-                self.gpa.destroy(args);
-                self.gpa.destroy(slot);
-                stream.close(self.io);
-                return;
-            };
-            self.workers.appendAssumeCapacity(slot);
-            self.workers_mutex.unlock(self.io);
+            self.launchWorkerLocked(stream);
             return;
         }
+    }
+
+    fn launchWorkerLocked(self: *HttpServer, stream: std.Io.net.Stream) void {
+        defer self.workers_mutex.unlock(self.io);
+        self.workers.ensureUnusedCapacity(self.gpa, 1) catch {
+            stream.close(self.io);
+            return;
+        };
+        const slot = self.gpa.create(ConnSlot) catch {
+            stream.close(self.io);
+            return;
+        };
+        slot.* = .{ .thread = undefined };
+        const args = self.gpa.create(ConnArgs) catch {
+            self.gpa.destroy(slot);
+            stream.close(self.io);
+            return;
+        };
+        args.* = .{ .server = self, .stream = stream, .slot = slot };
+        slot.thread = std.Thread.spawn(.{}, connThreadMain, .{args}) catch {
+            self.gpa.destroy(args);
+            self.gpa.destroy(slot);
+            stream.close(self.io);
+            return;
+        };
+        self.workers.appendAssumeCapacity(slot);
     }
 
     fn reapFinishedWorkers(self: *HttpServer) void {

@@ -68,6 +68,15 @@ pub const ResolvedStartup = struct {
     sdhi: served_card.Options = .{},
 };
 
+fn resolveManifestPart(l: *const Loaded, reg: ?*const board_registry.BoardRegistry) ?[]const u8 {
+    if (reg) |r| {
+        if (l.manifest.board_name.len > 0 and r.resolve(l.manifest.board_name) != null) {
+            return l.manifest.board_name;
+        }
+    }
+    return if (l.manifest.base_mcu.len > 0) l.manifest.base_mcu else null;
+}
+
 /// Combine explicit CLI flags with an optional loaded `--parts-dir` manifest.
 pub fn resolveStartup(
     explicit_part: ?[]const u8,
@@ -76,12 +85,7 @@ pub fn resolveStartup(
     loaded: ?*const Loaded,
     reg: ?*const board_registry.BoardRegistry,
 ) ResolvedStartup {
-    const part: ?[]const u8 = explicit_part orelse if (loaded) |l| blk: {
-        if (l.manifest.board_name.len > 0) {
-            if (reg) |r| if (r.resolve(l.manifest.board_name) != null) break :blk l.manifest.board_name;
-        }
-        break :blk if (l.manifest.base_mcu.len > 0) l.manifest.base_mcu else null;
-    } else null;
+    const part = explicit_part orelse if (loaded) |l| resolveManifestPart(l, reg) else null;
     return .{
         .part = part,
         .sdhi = .{

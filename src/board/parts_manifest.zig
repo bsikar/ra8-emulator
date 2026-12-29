@@ -69,38 +69,45 @@ pub fn parse(text: []const u8) Error!Manifest {
     while (lines.next()) |raw| {
         const line = stripCommentAndSpace(raw);
         if (line.len == 0) continue;
-        if (std.mem.startsWith(u8, line, "[[") and std.mem.endsWith(u8, line, "]]")) {
-            try finalizePart(&out, &current_part);
-            const name = std.mem.trim(u8, line[2 .. line.len - 2], " \t");
-            if (std.mem.eql(u8, name, "part")) {
-                if (out.part_count >= max_parts) return Error.TooManyParts;
-                out.parts[out.part_count] = .{};
-                current_part = &out.parts[out.part_count];
-                out.part_count += 1;
-                section = .part;
-            } else {
-                section = .other;
-            }
-            continue;
-        }
-        if (line[0] == '[' and line[line.len - 1] == ']') {
-            try finalizePart(&out, &current_part);
-            const name = std.mem.trim(u8, line[1 .. line.len - 1], " \t");
-            section = if (std.mem.eql(u8, name, "board")) .board else .other;
-            continue;
-        }
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse return Error.BadSyntax;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const val = unquote(std.mem.trim(u8, line[eq + 1 ..], " \t"));
-        if (key.len == 0) return Error.BadSyntax;
-        switch (section) {
-            .root, .board => try applyBoardField(&out, key, val),
-            .part => if (current_part) |p| applyPartField(p, key, val),
-            .other => {},
-        }
+        try parseLine(&out, &section, &current_part, line);
     }
     try finalizePart(&out, &current_part);
     return out;
+}
+
+fn parseLine(out: *Manifest, section: *Section, current_part: *?*PartDecl, line: []const u8) Error!void {
+    if (std.mem.startsWith(u8, line, "[[") and std.mem.endsWith(u8, line, "]]")) {
+        return enterArrayTable(out, section, current_part, line[2 .. line.len - 2]);
+    }
+    if (line[0] == '[' and line[line.len - 1] == ']') {
+        try finalizePart(out, current_part);
+        const name = std.mem.trim(u8, line[1 .. line.len - 1], " \t");
+        section.* = if (std.mem.eql(u8, name, "board")) .board else .other;
+        return;
+    }
+    const eq = std.mem.indexOfScalar(u8, line, '=') orelse return Error.BadSyntax;
+    const key = std.mem.trim(u8, line[0..eq], " \t");
+    const val = unquote(std.mem.trim(u8, line[eq + 1 ..], " \t"));
+    if (key.len == 0) return Error.BadSyntax;
+    switch (section.*) {
+        .root, .board => try applyBoardField(out, key, val),
+        .part => if (current_part.*) |p| applyPartField(p, key, val),
+        .other => {},
+    }
+}
+
+fn enterArrayTable(out: *Manifest, section: *Section, current_part: *?*PartDecl, raw_name: []const u8) Error!void {
+    try finalizePart(out, current_part);
+    const name = std.mem.trim(u8, raw_name, " \t");
+    if (!std.mem.eql(u8, name, "part")) {
+        section.* = .other;
+        return;
+    }
+    if (out.part_count >= max_parts) return Error.TooManyParts;
+    out.parts[out.part_count] = .{};
+    current_part.* = &out.parts[out.part_count];
+    out.part_count += 1;
+    section.* = .part;
 }
 
 fn applyBoardField(out: *Manifest, key: []const u8, val: []const u8) Error!void {

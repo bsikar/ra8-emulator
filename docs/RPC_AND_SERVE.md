@@ -67,5 +67,4 @@ Bind loopback (`--listen tcp:127.0.0.1:PORT`, `--listen tcp::PORT`) or a permiss
 | :--- | :--- | :--- |
 | `--allow-state-files` | **Off** on non-loopback TCP (`!listen.isLoopback(addr)`); on for loopback/Unix/stdio | Blocks `snapshot`/`restore` state-file I/O and `--artifacts-root` bundle spooling on non-loopback TCP listeners unless explicitly opted in. |
 | `--allow-webcam` | **Off** | Required to open a live host webcam capture device. |
-| `probe-agent` (`--secret-file`, `--lease-key-file`) | **Required** for remote probe agents | Mutual `RA8PH2` HMAC-SHA256 handshake + per-frame authenticated `SEQ MAC JSON
-` stream + optional signed custodian lease fencing. |
+| `probe-agent` (`--secret-file`, `--lease-key-file`) | **Required** for remote probe agents | Mutual `RA8PH2` HMAC-SHA256 handshake + per-frame authenticated `SEQ MAC JSON\n` stream + optional signed custodian lease fencing. |

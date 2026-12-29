@@ -22,19 +22,22 @@ ra8_snapshot    src/snapshot/           std only: the snapshot format
 ra8_chip        src/chip/               ra8_snapshot
 ra8_components  src/components/         ra8_chip, ra8_snapshot
 ra8_board       src/board/              ra8_chip, ra8_components, ra8_snapshot
-ra8_session     src/session/            ra8_board, ra8_chip, ra8_components
+ra8_session     src/session/            ra8_board, ra8_chip, ra8_components, ra8_target_model
 ra8_render      src/interfaces/render/  ra8_session (board composition and encoders)
-ra8_rpc         src/interfaces/rpc/     ra8_session, ra8_components, ra8_host, ra8_rpc_wire
+ra8_rpc         src/interfaces/rpc/     ra8_snapshot, ra8_session, ra8_render, ra8_components, ra8_host, ra8_board, ra8_chip, ra8_gdb, ra8_rpc_wire, ra8_target_model
 ra8_gdb         src/interfaces/gdb/     ra8_session, ra8_chip, ra8_host
 ra8_dap         src/interfaces/dap/     ra8_session
 ra8_usbip       src/interfaces/usbip/   ra8_board, ra8_chip, ra8_host
-cli_app         src/interfaces/cli/     every library and ra8_rpc_wire
+ra8_mcp         src/interfaces/mcp/     mcp (zig-mcp), ra8_rpc, ra8_rpc_wire, ra8_render, ra8_host, ra8_session, ra8_board, ra8_chip
+cli_app         src/interfaces/cli/     every library, ra8_mcp, ra8_rpc_wire, ra8_target_model
+wasm            src/interfaces/wasm/    wasm32-freestanding browser runtime (`zig build wasm`)
 tests/          cross-module integration & fixture tests, on mirrored paths
 ```
 
 A module imports only modules below it, and only the adapters and the
-applications import `ra8_host`. `ra8_rpc_wire` is ra8-firmware's wire library
-(named `ra8_rpc` there). Every Zig module's root file is `root.zig` in its
+applications import `ra8_host`. `ra8_rpc_wire` is imported from `bsikar/fw-rpc`
+and `ra8_target_model` from `bsikar/ra8-target-model` (both pinned in
+`build.zig.zon`). Every Zig module's root file is `root.zig` in its
 own directory. The run policy (pacing, speed, soak) is `src/session/run/` and the
 image loader is `src/board/image/`.
 

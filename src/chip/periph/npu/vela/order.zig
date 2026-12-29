@@ -78,28 +78,25 @@ fn alignedElements(layout: Layout, bh: u32, bw: u32) ?usize {
     return if (rem == 0) n else std.math.add(usize, n, align_to - rem) catch return null;
 }
 
+fn addKernelTiles(total: *usize, l: Layout, count_y: u32, count_x: u32, bh: u32, bw: u32) bool {
+    if (count_y == 0 or count_x == 0) return true;
+    const tiles = std.math.mul(usize, count_y, count_x) catch return false;
+    const elems = alignedElements(l, bh, bw) orelse return false;
+    const part = std.math.mul(usize, tiles, elems) catch return false;
+    total.* = std.math.add(usize, total.*, part) catch return false;
+    return true;
+}
+
 fn kernelElements(l: Layout) ?usize {
     const fy = l.kernel_height / l.decomp_h;
     const ry = l.kernel_height % l.decomp_h;
     const fx = l.kernel_width / l.decomp_w;
     const rx = l.kernel_width % l.decomp_w;
     var total: usize = 0;
-    if (fy > 0 and fx > 0) {
-        const tiles = std.math.mul(usize, fy, fx) catch return null;
-        const part = std.math.mul(usize, tiles, alignedElements(l, l.decomp_h, l.decomp_w) orelse return null) catch return null;
-        total = std.math.add(usize, total, part) catch return null;
-    }
-    if (fy > 0 and rx > 0) {
-        const part = std.math.mul(usize, fy, alignedElements(l, l.decomp_h, rx) orelse return null) catch return null;
-        total = std.math.add(usize, total, part) catch return null;
-    }
-    if (ry > 0 and fx > 0) {
-        const part = std.math.mul(usize, fx, alignedElements(l, ry, l.decomp_w) orelse return null) catch return null;
-        total = std.math.add(usize, total, part) catch return null;
-    }
-    if (ry > 0 and rx > 0) {
-        total = std.math.add(usize, total, alignedElements(l, ry, rx) orelse return null) catch return null;
-    }
+    if (!addKernelTiles(&total, l, fy, fx, l.decomp_h, l.decomp_w)) return null;
+    if (!addKernelTiles(&total, l, fy, @intFromBool(rx > 0), l.decomp_h, rx)) return null;
+    if (!addKernelTiles(&total, l, @intFromBool(ry > 0), fx, ry, l.decomp_w)) return null;
+    if (!addKernelTiles(&total, l, @intFromBool(ry > 0), @intFromBool(rx > 0), ry, rx)) return null;
     return total;
 }
 
@@ -122,13 +119,21 @@ pub fn paddedLength(layout: Layout) Error!usize {
     const depthwise = layout.traversal == .depthwise;
     const part_kernel = layout.traversal == .part_kernel_first;
     const ifm_block: u32 = if (part_kernel or layout.ifm_bitdepth == 16) 16 else 32;
-    const ofm_ublks = tiledUblocks(layout.ofm_depth, layout.ofm_block_depth, layout.ofm_ublock_depth) orelse return error.BadShape;
+    const ofm_ublks = tiledUblocks(
+        layout.ofm_depth,
+        layout.ofm_block_depth,
+        layout.ofm_ublock_depth,
+    ) orelse return error.BadShape;
     const ifm_ublks: usize = if (depthwise)
         1
     else if (part_kernel)
         tiledUblocks(layout.ifm_depth, ifm_block, layout.ifm_ublock_depth) orelse return error.BadShape
     else
-        std.math.mul(usize, ceilDiv(layout.ifm_depth, ifm_block), ceilDiv(ifm_block, layout.ifm_ublock_depth)) catch return error.BadShape;
+        std.math.mul(
+            usize,
+            ceilDiv(layout.ifm_depth, ifm_block),
+            ceilDiv(ifm_block, layout.ifm_ublock_depth),
+        ) catch return error.BadShape;
     const k_elems = kernelElements(layout) orelse return error.BadShape;
     const ifm_count: u32 = if (depthwise) 1 else layout.ifm_ublock_depth;
     const ublock_len = std.math.mul(usize, layout.ofm_ublock_depth, ifm_count) catch return error.BadShape;

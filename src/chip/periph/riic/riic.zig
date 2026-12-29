@@ -5,6 +5,8 @@
 //! What answers comes from `bus.zig` (per-channel when populated, else shared).
 //! Reset/clock rules live in reset.zig, restart in restart.zig, ACKBT in ack.zig.
 
+const std = @import("std");
+
 const access = @import("../bytelanes.zig");
 pub const ack = @import("ack.zig");
 pub const bus = @import("bus.zig");
@@ -382,7 +384,6 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 }
 
 test "per-channel RIIC registries isolate same-address devices across RIIC0 and RIIC1" {
-    const std = @import("std");
     const Dev = struct {
         tag: u8,
         fn w(_: *anyopaque, _: u8) void {}

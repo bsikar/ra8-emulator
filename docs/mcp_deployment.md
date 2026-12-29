@@ -1,6 +1,6 @@
 # Hosting `ra8_emulator serve --mcp-http` (Mode 3 Streamable HTTP)
 
-`ra8_emulator serve --mcp-http` exposes the curated RA8 MCP `2025-06-18` engine over
+`ra8_emulator serve --mcp-http` exposes the curated RA8 MCP `2025-11-25` engine over
 Streamable HTTP (`POST`/`GET`/`DELETE /mcp`) with RFC 9728 OAuth 2.1 Protected Resource
 Metadata (`GET /.well-known/oauth-protected-resource`) and Cloudflare-safe SSE keepalives.
 

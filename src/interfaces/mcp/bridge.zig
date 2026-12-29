@@ -1,10 +1,10 @@
 //! Comptime-driven RPC-to-MCP engine wiring `zig-mcp` onto `RpcLink`.
 const completion = @import("completion.zig");
 const mcp = @import("mcp");
-const ra8_board = @import("ra8_board");
-const ra8_rpc = @import("ra8_rpc");
 const policy = @import("policy.zig");
 const prompts = @import("prompts.zig");
+const ra8_board = @import("ra8_board");
+const ra8_rpc = @import("ra8_rpc");
 const resources = @import("resources.zig");
 const rpc_link = @import("rpc_link.zig");
 const sandbox = @import("sandbox.zig");

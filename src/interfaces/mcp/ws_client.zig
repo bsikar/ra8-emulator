@@ -237,7 +237,9 @@ pub const WsClient = struct {
 
     fn compactWire(self: *WsClient) void {
         if (self.wire_start > 0 and self.wire_len > 0) {
-            std.mem.copyForwards(u8, self.wire_buf[0..self.wire_len], self.wire_buf[self.wire_start..][0..self.wire_len]);
+            const dst = self.wire_buf[0..self.wire_len];
+            const src = self.wire_buf[self.wire_start..][0..self.wire_len];
+            std.mem.copyForwards(u8, dst, src);
         }
         if (self.wire_start > 0 or self.wire_len == 0) self.wire_start = 0;
     }
@@ -290,7 +292,9 @@ pub const WsClient = struct {
 
     fn handleControl(self: *WsClient, hdr: ws_frame.Header) rpc.Transport.Error!bool {
         if (hdr.opcode == .close) {
-            self.writeMaskedFrame(0x88, &.{}) catch {};
+            self.writeMaskedFrame(0x88, &.{}) catch |err| {
+                std.log.debug("mcp ws_client: close ack failed: {s}", .{@errorName(err)});
+            };
             return error.LinkDown;
         }
         const total = hdr.header_len + hdr.payload_len;
