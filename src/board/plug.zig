@@ -13,6 +13,7 @@
 const std = @import("std");
 
 const Board = @import("board.zig").Board;
+const board_hx6538 = @import("vendor/himax/grove_vision_ai_v2.zig");
 const button_mod = @import("ra8_components").button;
 const catalog = @import("ra8_components").catalog;
 const eink = @import("ra8_components").eink;
@@ -142,6 +143,9 @@ pub fn fitted(board: *Board, arena: std.mem.Allocator, wanted: request.Request) 
 
 /// Put one device on the line its endpoint names.
 pub fn one(board: *Board, device: catalog.Device, at: endpoint.Endpoint) !void {
+    if (board.desc().memory.resolvedPeripherals() == .hx6538) {
+        return board_hx6538.plugOne(board, device, at);
+    }
     switch (device) {
         .i2c => try board.wire.plug(device, at),
         .spi => |part| {

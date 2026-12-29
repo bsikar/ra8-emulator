@@ -14,7 +14,7 @@ const lanes = @import("../../../periph/lanes.zig");
 const registry = @import("../../../periph/registry.zig");
 
 pub const aon_base: u32 = 0x5610_0000;
-const sb_base: u32 = 0x5600_6000;
+pub const sb_base: u32 = 0x5600_6000;
 const lsc_base: u32 = 0x5200_1000;
 pub const size: u32 = 0x1000;
 
@@ -23,7 +23,7 @@ pub const aon_regs = struct {
     const pdlsc_clken0: u32 = 0x040;
     const pdlsc_clken1: u32 = 0x044;
     pub const cm55s_state: u32 = 0x210;
-    const u55_state: u32 = 0x214;
+    pub const u55_state: u32 = 0x214;
     const cm55m_state: u32 = 0x218;
     const cm55s_por_state: u32 = 0x220;
     const cm55m_por_state: u32 = 0x228;
@@ -37,8 +37,8 @@ pub const aon_regs = struct {
     pub const cm55s_cpuwait: u32 = 0xD08;
 };
 
-const sb_regs = struct {
-    const timer_clk_en_ctrl: u32 = 0x13C;
+pub const sb_regs = struct {
+    pub const timer_clk_en_ctrl: u32 = 0x13C;
 };
 
 const lsc_regs = struct {
@@ -50,7 +50,7 @@ pub const Scu = struct {
     pdlsc_clken0: u32 = 0x0000_FFFF,
     pdlsc_clken1: u32 = 0x0000_FFFF,
     cm55s_state: u32 = 0,
-    u55_state: u32 = 0,
+    u55_state: u32 = 1,
     cm55m_state: u32 = 1,
     cm55s_por_state: u32 = 0,
     cm55m_por_state: u32 = 1,
@@ -62,7 +62,7 @@ pub const Scu = struct {
     cm55s_initsvtor: u32 = 0x1000_0000,
     cm55s_initnsvtor: u32 = 0x0000_0000,
     cm55s_cpuwait: u32 = 1,
-    timer_clk_en_ctrl: u32 = 0,
+    timer_clk_en_ctrl: u32 = 0x0000_01FF,
     cm55s_reset_mask: u32 = 0,
 
     pub fn aonBlock(self: *Scu) registry.Block {
@@ -104,6 +104,22 @@ pub const Scu = struct {
     /// True once CM55M sets `CM55S_STATE == 1` and clears `CM55S_CPUWAIT == 0`.
     pub fn cm55sRunning(self: *const Scu) bool {
         return (self.cm55s_state & 1) == 1 and (self.cm55s_cpuwait & 1) == 0;
+    }
+
+    /// True when `SCU_AON.U55_STATE` bit 0 selects NORMAL (not held in reset).
+    pub fn u55Running(self: *const Scu) bool {
+        return (self.u55_state & 1) != 0;
+    }
+
+    /// Bitmask of enabled `TIMER0..8` clocks from `SCU_SB.TIMER_CLK_EN_CTRL[8:0]`.
+    pub fn timerClockMask(self: *const Scu) u9 {
+        return @truncate(self.timer_clk_en_ctrl);
+    }
+
+    /// True when `TIMER<index>` clock is enabled in `SCU_SB.TIMER_CLK_EN_CTRL`.
+    pub fn timerClockEnabled(self: *const Scu, index: usize) bool {
+        if (index >= 9) return false;
+        return ((self.timer_clk_en_ctrl >> @intCast(index)) & 1) != 0;
     }
 
     fn readAon(self: *const Scu, offset: u32) u32 {
@@ -249,7 +265,7 @@ test "SCU block thunks support subword RMW and ignore out-of-window addresses wi
     try std.testing.expectEqual(@as(u32, 0x1200_3456), aon.peekFn.?(aon.context, scu.aon_base + scu.aon_regs.cm55s_initsvtor, 4));
 
     sb.writeFn(sb.context, scu.sb_base + scu.sb_regs.timer_clk_en_ctrl, 1, 0xAB);
-    try std.testing.expectEqual(@as(u32, 0xAB), sb.peekFn.?(sb.context, scu.sb_base + scu.sb_regs.timer_clk_en_ctrl, 4));
+    try std.testing.expectEqual(@as(u32, 0x01AB), sb.peekFn.?(sb.context, scu.sb_base + scu.sb_regs.timer_clk_en_ctrl, 4));
     lsc.writeFn(lsc.context, scu.lsc_base + scu.lsc_regs.cm55s_reset_mask, 1, 0xFF);
     try std.testing.expectEqual(@as(u32, 1), lsc.peekFn.?(lsc.context, scu.lsc_base + scu.lsc_regs.cm55s_reset_mask, 4));
 
@@ -312,4 +328,23 @@ test "SCU unmapped offsets read zero across AON, SB, and LSC" {
     try std.testing.expectEqual(@as(u32, 0), unit.readAon(0xFFC));
     try std.testing.expectEqual(@as(u32, 0), unit.readSb(0xFFC));
     try std.testing.expectEqual(@as(u32, 0), unit.readLsc(0xFFC));
+}
+
+test "SCU exposes u55Running and timerClockMask gating queries" {
+    var unit: scu.Scu = .{};
+    try std.testing.expect(unit.u55Running());
+    try std.testing.expectEqual(@as(u9, 0x1FF), unit.timerClockMask());
+    try std.testing.expect(unit.timerClockEnabled(0));
+    try std.testing.expect(unit.timerClockEnabled(8));
+    try std.testing.expect(!unit.timerClockEnabled(9));
+
+    unit.writeAon(scu.aon_regs.u55_state, 0);
+    try std.testing.expect(!unit.u55Running());
+    unit.writeAon(scu.aon_regs.u55_state, 1);
+    try std.testing.expect(unit.u55Running());
+
+    unit.writeSb(scu.sb_regs.timer_clk_en_ctrl, 0x0000_0005);
+    try std.testing.expect(unit.timerClockEnabled(0));
+    try std.testing.expect(!unit.timerClockEnabled(1));
+    try std.testing.expect(unit.timerClockEnabled(2));
 }

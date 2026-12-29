@@ -333,3 +333,48 @@ test "HX6538 Ethos-U55-64 silicon parity: conv_3x3_s2 ROUND_MODE_TRUNCATE and RO
         .golden = &conv_3x3_s2_asym_ofm,
     });
 }
+
+test "HX6538 Ethos-U55-64 reports 4x MAC compute cycles vs RA8P1 Ethos-U55-256 over MMIO" {
+    const core64 = try store_memory.open();
+    defer store_memory.close(core64);
+    const core256 = try store_memory.open();
+    defer store_memory.close(core256);
+
+    var u64_npu = npu.Npu.initAt(0x5302_0000, npu.config_u55_64);
+    u64_npu.memory = core64;
+    var u256_npu = npu.Npu.init();
+    u256_npu.memory = core256;
+
+    const base: u32 = ra8.chip.core.memmap.dtcm_end - 0x4000;
+    const cmd_at = base;
+    const ro_at = base + 0x0400;
+    const scratch_at = base + 0x1000;
+
+    // conv_3x3_s1_relu_stream: 5x5x8 OFM x 3x3x8 taps = 14,400 MACs (exact multiple of 256? 14400/64=225, 14400/256=57)
+    // Use fc_16x8_relu_stream or conv_3x3_s1_relu_stream; let's check both U55-64 and U55-256 exact MAC cycle formula!
+    for (conv_3x3_s1_relu_stream, 0..) |w, i| {
+        try core64.writeWord(cmd_at + @as(u32, @intCast(i)) * 4, w);
+        try core256.writeWord(cmd_at + @as(u32, @intCast(i)) * 4, w);
+    }
+    try core64.write(ro_at, &conv_3x3_s1_relu_ro);
+    try core64.write(scratch_at + 0xD0, &conv_3x3_s1_relu_ifm);
+    try core256.write(ro_at, &conv_3x3_s1_relu_ro);
+    try core256.write(scratch_at + 0xD0, &conv_3x3_s1_relu_ifm);
+
+    inline for (.{ .{ &u64_npu, @as(u32, 0x5302_0000) }, .{ &u256_npu, npu.win_base } }) |pair| {
+        const unit = pair[0];
+        const win = pair[1];
+        unit.write(win + npu.off.qbase, 4, cmd_at);
+        unit.write(win + npu.off.qsize, 4, conv_3x3_s1_relu_stream.len * 4);
+        unit.write(win + npu.off.basep0, 4, ro_at);
+        unit.write(win + npu.off.basep0 + npu.geometry.basep_stride, 4, scratch_at);
+        unit.write(win + npu.off.command, 4, npu.field.cmd_run);
+    }
+
+    // 14,400 MACs: ceil(14400/64) = 225 cycles on U55-64 vs ceil(14400/256) = 57 cycles on U55-256.
+    try std.testing.expectEqual(@as(u64, 14_400), u64_npu.vela.macs);
+    try std.testing.expectEqual(@as(u64, 14_400), u256_npu.vela.macs);
+    try std.testing.expectEqual(@as(u64, 225), u64_npu.npu_active_cycles);
+    try std.testing.expectEqual(@as(u64, 57), u256_npu.npu_active_cycles);
+    try std.testing.expectEqual(@as(u64, 4), npu.macsPerCycle(u256_npu.config) / npu.macsPerCycle(u64_npu.config));
+}
