@@ -7,15 +7,18 @@ const bus_card = @import("ra8_components").sd_card.bus_card;
 const ceu = @import("ra8_chip").periph.ceu;
 const gpio = @import("ra8_chip").periph.gpio;
 const gpt = @import("ra8_chip").periph.gpt;
+const hx6538 = @import("ra8_chip").vendor.himax.hx6538;
 const i3c = @import("ra8_chip").periph.i3c;
 pub const media = @import("custom_part_media.zig");
 const pin_irq = @import("ra8_chip").periph.icu.pin_irq;
 const poeg = @import("ra8_chip").periph.poeg;
+const ra4t1 = @import("ra8_chip").vendor.renesas.ra4t1;
 const riic = @import("ra8_chip").periph.riic;
 const sci = @import("ra8_chip").periph.sci;
 const sdhi = @import("ra8_chip").periph.sdhi;
 const spi = @import("ra8_chip").periph.spi;
 const ssie = @import("ra8_chip").periph.ssie;
+const vendor = @import("custom_part_vendor.zig");
 
 pub const AudioTapMeter = media.AudioTapMeter;
 pub const CeuSample = media.CeuSample;
@@ -53,11 +56,11 @@ pub const PwmSample = struct {
 };
 
 pub const MountHost = struct {
-    riic: *riic.Riic,
-    i3c: *i3c.I3c,
-    spi: *spi.Spi,
-    sci: *sci.Sci,
-    pins: *gpio.Gpio,
+    riic: ?*riic.Riic = null,
+    i3c: ?*i3c.I3c = null,
+    spi: ?*spi.Spi = null,
+    sci: ?*sci.Sci = null,
+    pins: ?*gpio.Gpio = null,
     pwm: ?*gpt.Gpt = null,
     adc: ?*adc.Adc = null,
     sdhi: ?*sdhi.Sdhi = null,
@@ -65,11 +68,13 @@ pub const MountHost = struct {
     ceu: ?*ceu.Ceu = null,
     ssie: ?*ssie.Ssie = null,
     pin_edges: ?*pin_irq.Queue = null,
+    ra4t1: ?*ra4t1.State = null,
+    hx6538: ?*hx6538.Periph = null,
 
-    pub fn attachI2c(self: *MountHost, line: I2cLine, device: riic.bus.Device) riic.bus.Error!void {
+    pub fn attachI2c(self: *MountHost, line: I2cLine, device: riic.bus.Device) (HookError || riic.bus.Error)!void {
         switch (line) {
-            .riic => try self.riic.attachDevice(device),
-            .i3c => try self.i3c.attachDevice(device),
+            .riic => try (self.riic orelse return HookError.UnavailablePeripheral).attachDevice(device),
+            .i3c => try (self.i3c orelse return HookError.UnavailablePeripheral).attachDevice(device),
         }
     }
 
@@ -78,20 +83,23 @@ pub const MountHost = struct {
         channel: usize,
         device: riic.bus.Device,
     ) (HookError || riic.bus.Error)!void {
-        self.riic.attachDeviceOn(channel, device) catch |err| return switch (err) {
+        const ctrl = self.riic orelse return HookError.UnavailablePeripheral;
+        ctrl.attachDeviceOn(channel, device) catch |err| return switch (err) {
             error.InvalidChannel => HookError.InvalidChannel,
             else => |e| e,
         };
     }
 
-    pub fn attachSpi(self: *MountHost, channel: usize, device: spi.Device) error{InvalidChannel}!void {
-        if (channel >= self.spi.channels.len) return error.InvalidChannel;
-        self.spi.attachDevice(channel, device);
+    pub fn attachSpi(self: *MountHost, channel: usize, device: spi.Device) HookError!void {
+        const bank = self.spi orelse return HookError.UnavailablePeripheral;
+        if (channel >= bank.channels.len) return HookError.InvalidChannel;
+        bank.attachDevice(channel, device);
     }
 
-    pub fn attachUart(self: *MountHost, channel: usize, device: sci.device.Device) error{InvalidChannel}!void {
-        if (channel >= self.sci.channels.len) return error.InvalidChannel;
-        self.sci.attachDevice(channel, device);
+    pub fn attachUart(self: *MountHost, channel: usize, device: sci.device.Device) HookError!void {
+        const bank = self.sci orelse return HookError.UnavailablePeripheral;
+        if (channel >= bank.channels.len) return HookError.InvalidChannel;
+        bank.attachDevice(channel, device);
     }
 
     pub fn attachSdCard(self: *MountHost, line: sdhi.line.Line) HookError!void {
@@ -135,7 +143,8 @@ pub const MountHost = struct {
         context: *anyopaque,
         changedFn: *const fn (*anyopaque, *gpio.Gpio, u8) void,
     ) HookError!void {
-        self.pins.addObserver(context, changedFn) catch return HookError.CapacityExceeded;
+        const bank = self.pins orelse return HookError.UnavailablePeripheral;
+        bank.addObserver(context, changedFn) catch return HookError.CapacityExceeded;
     }
 
     pub fn unobserveGpio(
@@ -143,19 +152,20 @@ pub const MountHost = struct {
         context: *anyopaque,
         changedFn: *const fn (*anyopaque, *gpio.Gpio, u8) void,
     ) bool {
-        return self.pins.removeObserver(context, changedFn);
+        const bank = self.pins orelse return false;
+        return bank.removeObserver(context, changedFn);
     }
 
     pub fn setPinInput(self: *MountHost, port: u8, pin: u4, high: bool) void {
-        self.pins.setInput(port, pin, high);
+        vendor.drivePinInput(self.pins, self.ra4t1, port, pin, high);
     }
 
     pub fn setPinInputWithIrq(self: *MountHost, port: u8, pin: u4, high: bool) void {
-        media.drivePinWithIrq(self.pins, self.pin_edges, port, pin, high);
+        vendor.drivePinWithIrq(self.pins, self.ra4t1, self.pin_edges, port, pin, high);
     }
 
     pub fn pullUpPin(self: *MountHost, port: u8, pin: u4) void {
-        self.pins.pullUp(port, pin);
+        if (self.pins) |p| p.pullUp(port, pin);
     }
 
     pub fn readPwm(self: *const MountHost, channel: usize) HookError!PwmSample {
@@ -183,7 +193,7 @@ pub const MountHost = struct {
     }
 
     pub fn injectUartRx(self: *MountHost, channel: usize, bytes: []const u8) HookError!void {
-        return injectUartRxOn(self.sci, channel, bytes);
+        return vendor.injectUartRx(self.sci, self.ra4t1, self.hx6538, channel, bytes);
     }
 
     pub fn spiChannelActive(self: *const MountHost, channel: usize) bool {
@@ -195,7 +205,7 @@ pub const TickHost = struct {
     now_ns: u64,
     delta_ns: u64,
     instructions: u32,
-    pins: *gpio.Gpio,
+    pins: ?*gpio.Gpio = null,
     pwm: ?*gpt.Gpt = null,
     adc: ?*adc.Adc = null,
     sci: ?*sci.Sci = null,
@@ -205,13 +215,15 @@ pub const TickHost = struct {
     ceu: ?*ceu.Ceu = null,
     ssie: ?*ssie.Ssie = null,
     pin_edges: ?*pin_irq.Queue = null,
+    ra4t1: ?*ra4t1.State = null,
+    hx6538: ?*hx6538.Periph = null,
 
     pub fn setPinInput(self: *TickHost, port: u8, pin: u4, high: bool) void {
-        self.pins.setInput(port, pin, high);
+        vendor.drivePinInput(self.pins, self.ra4t1, port, pin, high);
     }
 
     pub fn setPinInputWithIrq(self: *TickHost, port: u8, pin: u4, high: bool) void {
-        media.drivePinWithIrq(self.pins, self.pin_edges, port, pin, high);
+        vendor.drivePinWithIrq(self.pins, self.ra4t1, self.pin_edges, port, pin, high);
     }
 
     pub fn attachSdCard(self: *TickHost, line: sdhi.line.Line) HookError!void {
@@ -291,7 +303,7 @@ pub const TickHost = struct {
     }
 
     pub fn injectUartRx(self: *TickHost, channel: usize, bytes: []const u8) HookError!void {
-        return injectUartRxOn(self.sci, channel, bytes);
+        return vendor.injectUartRx(self.sci, self.ra4t1, self.hx6538, channel, bytes);
     }
 
     pub fn spiChannelActive(self: *const TickHost, channel: usize) bool {
@@ -381,6 +393,8 @@ pub fn injectUartRxOn(unit: ?*sci.Sci, channel: usize, bytes: []const u8) HookEr
     if (channel >= bank.channels.len) return HookError.InvalidChannel;
     bank.feed(channel, bytes);
 }
+
+
 
 /// Report whether a SPI_B channel currently has a wired peripheral device attached.
 pub fn spiChannelActiveOn(unit: ?*const spi.Spi, channel: usize) bool {

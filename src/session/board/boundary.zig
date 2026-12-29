@@ -83,7 +83,7 @@ pub const BoardBoundary = struct {
     }
 
     /// Cycles to each edge a chunk must not cross; zero for none.
-    fn edges(self: *const BoardBoundary) [6]u64 {
+    fn edges(self: *const BoardBoundary) [7]u64 {
         const script = if (self.board.input_script.nextDue()) |at| self.board.time.base.cyclesUntil(at) else 0;
         return .{
             self.timebase.untilWrap(self.core),
@@ -91,6 +91,7 @@ pub const BoardBoundary = struct {
             board_edge.cyclesToDue(self.board),
             quiet_due.vsyncDue(self.board),
             quiet_due.gptDue(self.board),
+            quiet_due.customPartDue(self.board),
             script,
         };
     }

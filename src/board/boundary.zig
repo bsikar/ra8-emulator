@@ -171,6 +171,8 @@ fn tickBare(self: *Board, core: Guest, instructions: u32, issuer: chip.periph.re
     self.trace.tick();
     notifyFrameTaps(self);
     try takeResetRequestsFrom(self, core, issuer);
+    construct.tickCustomPart(self, before_ns, instructions);
+    try raisePinEdges(self, core);
     try irqSource(self, .cpu0).repend(&core, self.desc().primary().scs.irq_lines);
     if (self.cpu1) |second| try irqSource(self, .cpu1).repend(&second, cpu1IrqLines(self));
     if (self.reboot) |pending| if (pending.requested) clearIrqLatches(self);
@@ -216,7 +218,7 @@ fn cpu1IrqLines(self: *const Board) u16 {
 
 /// Host switch edges reach the event path only through a pin whose PFS ISEL
 /// is set, and only in the sense its IRQCR picked (RA8EMU-375).
-fn raisePinEdges(self: *Board, core: Guest) !void {
+pub fn raisePinEdges(self: *Board, core: Guest) !void {
     for (self.touch_input.edges.take()) |edge| {
         if (pin_irq.fires(&self.pinfunc, &self.events.pins, edge)) try raise(self, core, pin_irq.eventOf(edge));
     }

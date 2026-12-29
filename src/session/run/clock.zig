@@ -136,7 +136,7 @@ pub const Clock = struct {
     /// looked up: a ticking image's stretch already ends at the tick.
     pub fn asleepWidth(self: *Clock, normal: u32) u32 {
         if (self.cpu1 != null or !quiet_due.quietUntilDue(self.board)) return normal;
-        var edges: [5]u64 = undefined;
+        var edges: [6]u64 = undefined;
         for (&edges, 0..) |*edge, which| {
             edge.* = self.instructionsForCycles(self.edgeCycles(which));
             if (edge.* != 0 and edge.* <= normal) return normal;
@@ -144,14 +144,15 @@ pub const Clock = struct {
         return sleep_pace.width(normal, true, &edges);
     }
 
-    /// Cycles until edge `which` of the five `asleepWidth` weighs; 0 is none.
+    /// Cycles until edge `which` of the six `asleepWidth` weighs; 0 is none.
     fn edgeCycles(self: *Clock, which: usize) u64 {
         return switch (which) {
             0 => self.timebase.untilWrap(self.memory),
             1 => self.ns_timebase.untilWrap(self.memory),
             2 => board_edge.cyclesToDue(self.board),
             3 => quiet_due.vsyncDue(self.board),
-            else => quiet_due.gptDue(self.board),
+            4 => quiet_due.gptDue(self.board),
+            else => quiet_due.customPartDue(self.board),
         };
     }
 
@@ -183,11 +184,11 @@ pub const Clock = struct {
     /// The chunk, cut down so a stretch never swallows a SysTick wrap.
     pub fn width(self: *Clock) u32 {
         if (self.saved.stretch.full == 0) self.saved.base[1] = if (self.cpu1) |second| second.core.cpu.slots else 0;
-        var edges: [6]u64 = undefined;
-        for (edges[0..5], 0..) |*edge, which| {
+        var edges: [7]u64 = undefined;
+        for (edges[0..6], 0..) |*edge, which| {
             edge.* = self.instructionsForCycles(self.edgeCycles(which));
         }
-        edges[5] = if (self.board.input_script.nextDue()) |at| self.instructionsForCycles(
+        edges[6] = if (self.board.input_script.nextDue()) |at| self.instructionsForCycles(
             self.board.time.base.cyclesUntil(at),
         ) else 0;
         return scheduler.stretch.width(

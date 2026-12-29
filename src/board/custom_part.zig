@@ -217,6 +217,10 @@ pub const VTable = struct {
         arg: []const u8,
         out_buf: []u8,
     ) anyerror![]const u8 = null,
+    /// Optional next virtual deadline (ns) when `tickFn` must be called.
+    /// Returning `null` marks the plugin idle until bus activity; omitting this
+    /// hook keeps `quietUntilDue` conservative (`false`) so `WFI` never skips ticks.
+    nextDueNsFn: ?*const fn (instance: *const anyopaque, now_ns: u64) ?u64 = null,
 };
 
 pub const CustomPart = struct {
@@ -332,6 +336,12 @@ pub const Mounted = struct {
         const inst = self.instance orelse return error.NotMounted;
         const f = self.spec.vtable.controlFn orelse return error.UnsupportedControl;
         return f(inst, command, arg, out_buf);
+    }
+
+    pub fn nextDueNs(self: *const Mounted, now_ns: u64) ?u64 {
+        const inst = self.instance orelse return null;
+        const f = self.spec.vtable.nextDueNsFn orelse return null;
+        return f(inst, now_ns);
     }
 };
 

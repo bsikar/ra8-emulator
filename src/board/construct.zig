@@ -208,46 +208,110 @@ pub fn setCustomPart(self: *Board, allocator: std.mem.Allocator, spec: *const cu
     self.custom_part = custom_part.Mounted.init(allocator, spec);
 }
 
-/// Mounts the configured custom part onto the board's live peripheral hosts.
+/// Mounts the configured custom part onto the board's live peripheral hosts,
+/// exposing only peripherals actually attached for the active MCU mode.
 pub fn mountCustomPart(self: *Board) !void {
     const mounted = if (self.custom_part) |*cp| cp else return;
-    var host: custom_part.MountHost = .{
-        .riic = &self.wire.controller,
-        .i3c = &self.wire.touchline,
-        .spi = &self.spi,
-        .sci = &self.serial,
-        .pins = &self.pins,
-        .pwm = &self.pwm,
-        .adc = &self.adc,
-        .sdhi = &self.card,
-        .host_card = &self.host_card,
-        .ceu = &self.capture,
-        .ssie = &self.audio,
-        .pin_edges = &self.touch_input.edges,
-    };
+    var host = buildMountHost(self);
     try mounted.mount(&host);
+}
+
+fn buildMountHost(self: *Board) custom_part.MountHost {
+    return switch (self.desc().memory.resolvedPeripherals()) {
+        .ra8_dual => .{
+            .riic = &self.wire.controller,
+            .i3c = &self.wire.touchline,
+            .spi = &self.spi,
+            .sci = &self.serial,
+            .pins = &self.pins,
+            .pwm = &self.pwm,
+            .adc = &self.adc,
+            .sdhi = &self.card,
+            .host_card = &self.host_card,
+            .ceu = &self.capture,
+            .ssie = &self.audio,
+            .pin_edges = &self.touch_input.edges,
+        },
+        .ra8e1 => .{
+            .riic = &self.wire.controller,
+            .spi = &self.spi,
+            .sci = &self.serial,
+            .pins = &self.pins,
+            .pwm = &self.pwm,
+            .ceu = &self.capture,
+            .ssie = &self.audio,
+            .pin_edges = &self.touch_input.edges,
+        },
+        .ra4t1 => .{
+            .ra4t1 = &self.ra4t1,
+            .pin_edges = &self.touch_input.edges,
+        },
+        .hx6538 => .{
+            .hx6538 = &self.hx.periph,
+            .pin_edges = &self.touch_input.edges,
+        },
+        .none => .{},
+    };
 }
 
 /// Steps the mounted custom part at the execution boundary before pin-edge IRQ dispatch.
 pub fn tickCustomPart(self: *Board, before_ns: u64, instructions: u32) void {
     const mounted = if (self.custom_part) |*cp| cp else return;
-    const now_ns = self.time.base.now();
-    var host: custom_part.TickHost = .{
-        .now_ns = now_ns,
-        .delta_ns = now_ns -| before_ns,
-        .instructions = instructions,
-        .pins = &self.pins,
-        .pwm = &self.pwm,
-        .adc = &self.adc,
-        .sci = &self.serial,
-        .spi = &self.spi,
-        .sdhi = &self.card,
-        .host_card = &self.host_card,
-        .ceu = &self.capture,
-        .ssie = &self.audio,
-        .pin_edges = &self.touch_input.edges,
-    };
+    var host = buildTickHost(self, before_ns, instructions);
     mounted.tick(&host);
+}
+
+fn buildTickHost(self: *Board, before_ns: u64, instructions: u32) custom_part.TickHost {
+    const now_ns = self.time.base.now();
+    const delta_ns = now_ns -| before_ns;
+    return switch (self.desc().memory.resolvedPeripherals()) {
+        .ra8_dual => .{
+            .now_ns = now_ns,
+            .delta_ns = delta_ns,
+            .instructions = instructions,
+            .pins = &self.pins,
+            .pwm = &self.pwm,
+            .adc = &self.adc,
+            .sci = &self.serial,
+            .spi = &self.spi,
+            .sdhi = &self.card,
+            .host_card = &self.host_card,
+            .ceu = &self.capture,
+            .ssie = &self.audio,
+            .pin_edges = &self.touch_input.edges,
+        },
+        .ra8e1 => .{
+            .now_ns = now_ns,
+            .delta_ns = delta_ns,
+            .instructions = instructions,
+            .pins = &self.pins,
+            .pwm = &self.pwm,
+            .sci = &self.serial,
+            .spi = &self.spi,
+            .ceu = &self.capture,
+            .ssie = &self.audio,
+            .pin_edges = &self.touch_input.edges,
+        },
+        .ra4t1 => .{
+            .now_ns = now_ns,
+            .delta_ns = delta_ns,
+            .instructions = instructions,
+            .ra4t1 = &self.ra4t1,
+            .pin_edges = &self.touch_input.edges,
+        },
+        .hx6538 => .{
+            .now_ns = now_ns,
+            .delta_ns = delta_ns,
+            .instructions = instructions,
+            .hx6538 = &self.hx.periph,
+            .pin_edges = &self.touch_input.edges,
+        },
+        .none => .{
+            .now_ns = now_ns,
+            .delta_ns = delta_ns,
+            .instructions = instructions,
+        },
+    };
 }
 
 /// Releases heap-backed component state owned by `self`.
@@ -264,4 +328,153 @@ pub fn destroy(self: *Board) void {
     self.nor.deinit();
     self.bus.deinit();
     self.panel.deinit();
+}
+
+test "CustomPart mounts and ticks on ra4t1 and hx6538 and rejects unattached peripherals" {
+    const catalog = @import("ra8_chip").core.machine.catalog;
+    const Store = @import("ra8_chip").core.cpu.memory.store.Store;
+    const wiring = @import("wiring.zig");
+
+    const State = struct {
+        mounted: u32 = 0,
+        ticks: u32 = 0,
+        rx_ok: bool = false,
+        i2c_unavail: bool = false,
+        i3c_unavail: bool = false,
+        spi_unavail: bool = false,
+        adc_unavail: bool = false,
+        gpio_unavail: bool = false,
+
+        fn dummyWrite(_: *anyopaque, _: u8) void {}
+        fn dummyRead(_: *anyopaque, _: []u8) usize {
+            return 0;
+        }
+        fn dummyStop(_: *anyopaque) void {}
+        fn dummySpi(_: *anyopaque, b: u8) u8 {
+            return b;
+        }
+        fn dummyObs(_: *anyopaque, _: *@import("ra8_chip").periph.gpio.Gpio, _: u8) void {}
+
+        fn mount(ctx: ?*anyopaque, _: std.mem.Allocator, host: *custom_part.MountHost) anyerror!*anyopaque {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            self.mounted += 1;
+            const i2c_dev = .{
+                .address = 0x48,
+                .context = self,
+                .writeFn = dummyWrite,
+                .readFn = dummyRead,
+                .stopFn = dummyStop,
+            };
+            if (host.attachI2c(.riic, i2c_dev)) |_| {} else |err| {
+                if (err == custom_part.HookError.UnavailablePeripheral) self.i2c_unavail = true;
+            }
+            if (host.attachI2c(.i3c, i2c_dev)) |_| {} else |err| {
+                if (err == custom_part.HookError.UnavailablePeripheral) self.i3c_unavail = true;
+            }
+            if (host.attachSpi(0, .{ .context = self, .exchangeFn = dummySpi })) |_| {} else |err| {
+                if (err == custom_part.HookError.UnavailablePeripheral) self.spi_unavail = true;
+            }
+            if (host.injectAdcCode(0, 123)) |_| {} else |err| {
+                if (err == custom_part.HookError.UnavailablePeripheral) self.adc_unavail = true;
+            }
+            if (host.observeGpio(self, dummyObs)) |_| {} else |err| {
+                if (err == custom_part.HookError.UnavailablePeripheral) self.gpio_unavail = true;
+            }
+            if (host.injectUartRx(0, "Z")) |_| {
+                self.rx_ok = true;
+            } else |_| {}
+            return self;
+        }
+
+        fn tick(inst: *anyopaque, host: *custom_part.TickHost) void {
+            const self: *@This() = @ptrCast(@alignCast(inst));
+            self.ticks += 1;
+            host.setPinInput(2, 5, true);
+        }
+    };
+
+    const vt: custom_part.VTable = .{ .mountFn = State.mount, .tickFn = State.tick };
+
+    // RA4T1: mount + tick + SCI0 RX + port input; unattached RA8 buses return UnavailablePeripheral.
+    {
+        var st: State = .{};
+        const part: custom_part.CustomPart = .{
+            .name = "ra4t1-cp",
+            .label = "RA4T1 CP",
+            .base_mcu = "ra4t1",
+            .context = &st,
+            .vtable = &vt,
+        };
+        var store = try Store.initFor(null, catalog.ra4t1.memory);
+        defer store.deinit();
+        const board = try std.testing.allocator.create(Board);
+        defer std.testing.allocator.destroy(board);
+        board.* = Board.init(std.testing.allocator);
+        defer board.deinit();
+        board.machine = &catalog.ra4t1;
+        board.setCustomPart(std.testing.allocator, &part);
+        const guest: Guest = .{ .store = &store };
+        try wiring.attachBlocks(board, guest);
+        try std.testing.expectEqual(@as(u32, 1), st.mounted);
+        try std.testing.expect(st.i2c_unavail and st.i3c_unavail and st.spi_unavail);
+        try std.testing.expect(st.adc_unavail and st.gpio_unavail and st.rx_ok);
+        try board.tick(guest, 100);
+        try std.testing.expectEqual(@as(u32, 1), st.ticks);
+        try std.testing.expect((board.ra4t1.port.pidrOf(2) & (1 << 5)) != 0);
+    }
+
+    // HX6538: mount + tickBare + UART0 RX; unattached RA8 buses return UnavailablePeripheral.
+    {
+        var st: State = .{};
+        const part: custom_part.CustomPart = .{
+            .name = "hx6538-cp",
+            .label = "HX6538 CP",
+            .base_mcu = "hx6538",
+            .context = &st,
+            .vtable = &vt,
+        };
+        var store = try Store.initFor(null, catalog.hx6538.memory);
+        defer store.deinit();
+        const board = try std.testing.allocator.create(Board);
+        defer std.testing.allocator.destroy(board);
+        board.* = Board.init(std.testing.allocator);
+        defer board.deinit();
+        board.machine = &catalog.hx6538;
+        board.setCustomPart(std.testing.allocator, &part);
+        const guest: Guest = .{ .store = &store };
+        try wiring.attachBlocks(board, guest);
+        try std.testing.expectEqual(@as(u32, 1), st.mounted);
+        try std.testing.expect(st.i2c_unavail and st.i3c_unavail and st.spi_unavail);
+        try std.testing.expect(st.adc_unavail and st.gpio_unavail and st.rx_ok);
+        try std.testing.expectEqual(@as(usize, 1), board.hx.periph.uarts.channels[0].rx_len);
+        try board.tick(guest, 100);
+        try std.testing.expectEqual(@as(u32, 1), st.ticks);
+    }
+
+    // RA8E1: RIIC/SPI/GPIO available, I3C and ADC_B return UnavailablePeripheral.
+    {
+        var st: State = .{};
+        const part: custom_part.CustomPart = .{
+            .name = "ra8e1-cp",
+            .label = "RA8E1 CP",
+            .base_mcu = "ra8e1",
+            .context = &st,
+            .vtable = &vt,
+        };
+        var store = try Store.initFor(null, catalog.ra8e1.memory);
+        defer store.deinit();
+        const board = try std.testing.allocator.create(Board);
+        defer std.testing.allocator.destroy(board);
+        board.* = Board.init(std.testing.allocator);
+        defer board.deinit();
+        board.machine = &catalog.ra8e1;
+        board.setCustomPart(std.testing.allocator, &part);
+        const guest: Guest = .{ .store = &store };
+        try wiring.attachBlocks(board, guest);
+        try std.testing.expect(!st.i2c_unavail);
+        try std.testing.expect(!st.spi_unavail);
+        try std.testing.expect(!st.gpio_unavail);
+        try std.testing.expect(st.i3c_unavail);
+        try std.testing.expect(st.adc_unavail);
+    }
 }
