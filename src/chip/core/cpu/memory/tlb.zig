@@ -153,7 +153,6 @@ pub const FastBus = struct {
     initiator: Initiator = .none,
     mpu_armed: ?*const bool = null,
     watch_active: ?*const bool = null,
-    sram_ecc_active: ?*const bool = null,
     tlb: FastTlb = .{},
 
     pub fn init(
@@ -169,7 +168,6 @@ pub const FastBus = struct {
             .initiator = initiator,
             .mpu_armed = mpu_armed,
             .watch_active = watch_active,
-            .sram_ecc_active = if (store.sramEcc()) |hook| hook.active else null,
         };
     }
 
@@ -205,10 +203,14 @@ pub const FastBus = struct {
         return false;
     }
 
+    inline fn liveSramEcc(self: *const FastBus) ?*const bool {
+        return if (self.store.sramEcc()) |hook| hook.active else null;
+    }
+
     fn read(ctx: *anyopaque, address: u32, into: []u8) bus.Error!void {
         const self: *FastBus = @ptrCast(@alignCast(ctx));
         if (!self.guarded()) {
-            if (self.tlb.tryRead(self.store, self.sram_ecc_active, address, into)) return;
+            if (self.tlb.tryRead(self.store, self.liveSramEcc(), address, into)) return;
         }
         return self.inner.vtable.read(self.inner.ctx, address, into);
     }
@@ -221,7 +223,7 @@ pub const FastBus = struct {
             if (self.tlb.tryWrite(
                 self.store,
                 self.initiator,
-                self.sram_ecc_active,
+                self.liveSramEcc(),
                 notify_lines,
                 address,
                 bytes,
@@ -475,3 +477,35 @@ const SlowSpy = struct {
         self.store.write(.cpu0, address, bytes) catch return bus.Error.Unmapped;
     }
 };
+
+test "FastBus observes SRAM ECC hooks attached after FastBus.init" {
+    var store = try Store.init(null);
+    defer store.deinit();
+    var spy: SlowSpy = .{ .store = &store };
+    var fast = FastBus.init(spy.view(), &store, .cpu0, null, null);
+    const view = fast.view();
+
+    try view.writeWord(test_memmap.sram_base + 0x40, 0x1122_3344);
+    try std.testing.expectEqual(@as(usize, 0), spy.writes);
+
+    var ecc_active = true;
+    const dummy_hook = struct {
+        fn onRead(_: *anyopaque, _: []const u8, _: usize, _: []u8) bool {
+            return false;
+        }
+        fn onWrite(_: *anyopaque, _: []const u8, _: usize, _: []const u8) bool {
+            return false;
+        }
+    };
+    store.sram_ecc = .{
+        .context = &ecc_active,
+        .active = &ecc_active,
+        .onRead = dummy_hook.onRead,
+        .onWrite = dummy_hook.onWrite,
+    };
+    try view.writeWord(test_memmap.sram_base + 0x40, 0x5566_7788);
+    try std.testing.expectEqual(@as(usize, 1), spy.writes);
+    // DTCM stays on the fast path while SRAM ECC is active.
+    try view.writeWord(test_memmap.dtcm_base + 0x40, 0xAABB_CCDD);
+    try std.testing.expectEqual(@as(usize, 1), spy.writes);
+}

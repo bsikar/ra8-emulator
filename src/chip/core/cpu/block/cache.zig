@@ -156,6 +156,22 @@ pub const BlockCache = struct {
         return self.blockPtr(set, way);
     }
 
+    /// Follow an already-linked epoch-guarded chain hint without forming a new
+    /// block on a miss.
+    pub inline fn followHint(self: *BlockCache, prev: *const block.Block, address: u32) ?*block.Block {
+        if (self.lines.dirty) self.drop();
+        const hint = if (address == prev.end_addr) prev.next_fallthrough else prev.next_branch;
+        if (hint.valid and hint.epoch == self.epoch) {
+            const target = self.blockPtr(hint.set, hint.way);
+            if (target.len != 0 and target.start == address) {
+                self.sets[hint.set].touch(hint.way);
+                self.reused += 1;
+                return target;
+            }
+        }
+        return null;
+    }
+
     /// Follow an epoch-guarded chain hint from `prev` to `address`, falling
     /// back to set-associative lookup/formation and refreshing the chain hint.
     pub inline fn chainBlock(
@@ -165,15 +181,7 @@ pub const BlockCache = struct {
         from: bus.Bus,
         core: decode.profile.Profile,
     ) ?*block.Block {
-        if (self.lines.dirty) self.drop();
-        const hint = if (address == prev.end_addr) prev.next_fallthrough else prev.next_branch;
-        if (hint.valid and hint.epoch == self.epoch) {
-            const target = self.blockPtr(hint.set, hint.way);
-            if (target.len != 0 and target.start == address) {
-                self.reused += 1;
-                return target;
-            }
-        }
+        if (self.followHint(prev, address)) |target| return target;
         return self.chainSlow(prev, address, from, core);
     }
 
@@ -679,4 +687,38 @@ test "invalidateRange drops overlapping blocks and bumps epoch" {
     try std.testing.expect(cache.epoch != before_epoch);
     try std.testing.expect(cache.find(0) == null);
     try std.testing.expect(cache.current == null);
+}
+
+test "chainBlock refreshes PLRU so a hot chained way resists eviction" {
+    var ram: SramRam = .{};
+    const stride: u32 = @as(u32, @intCast(slots)) * 2;
+    const prev_addr = SramRam.base + 0x0002;
+    const hot_addr = SramRam.base + 0x0000;
+    const cold1 = hot_addr + stride;
+    const cold2 = hot_addr + stride * 2;
+    const cold3 = hot_addr + stride * 3;
+    const cold4 = hot_addr + stride * 4;
+    ram.put(prev_addr - SramRam.base, 0xE7FD); // b hot_addr
+    for ([_]u32{ hot_addr, cold1, cold2, cold3, cold4 }, 0..) |addr, idx| {
+        const off = addr - SramRam.base;
+        ram.put(off, 0x2000 | @as(u16, @intCast(idx + 1)));
+        ram.put(off + 2, 0xE7FE);
+    }
+
+    const cache = try freshCache();
+    defer std.testing.allocator.destroy(cache);
+    const view = ram.view();
+
+    const prev = cache.acquireBlock(view, m85, prev_addr).?;
+    const hot = cache.chainBlock(prev, hot_addr, view, m85).?; // way 0, links chain hint
+    try std.testing.expectEqual(hot_addr, hot.start);
+    _ = cache.acquireBlock(view, m85, cold1).?; // way 1
+    _ = cache.acquireBlock(view, m85, cold2).?; // way 2
+    _ = cache.acquireBlock(view, m85, cold3).?; // way 3 (now way 0 would be PLRU victim)
+
+    // Hitting hot_addr via chainBlock must touch way 0 so cold1/cold2 is evicted instead of hot_addr.
+    const hot_again = cache.chainBlock(prev, hot_addr, view, m85).?;
+    try std.testing.expectEqual(hot_addr, hot_again.start);
+    _ = cache.acquireBlock(view, m85, cold4).?;
+    try std.testing.expect(cache.find(hot_addr) != null);
 }

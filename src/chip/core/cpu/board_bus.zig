@@ -116,11 +116,22 @@ pub const BoardBus = struct {
         };
     }
 
+    inline fn inPpb(address: u32) bool {
+        return address >= memmap.ppb_base and address < memmap.ppb_base + 0x0010_0000;
+    }
+
     fn read(ctx: *anyopaque, given: u32, into: []u8) bus.Error!void {
         const self: *BoardBus = @ptrCast(@alignCast(ctx));
+        if (!inPpb(given)) {
+            if (self.check) |c| if (!c.allowsSpan(given, into.len, .load)) return bus.Error.Unmapped;
+            if (self.periph.inWindow(given, into.len)) return self.readPeriph(given, into);
+            return switch (self.memory) {
+                .store => |*memory| memory.readDirect(given, into),
+            };
+        }
         if (try self.readIntercepted(given, into)) return;
         const address = self.landing(given) orelse return @memset(into, 0);
-        if (self.check) |c| if (!c.allows(given, .load)) return bus.Error.Unmapped;
+        if (self.check) |c| if (!c.allowsSpan(given, into.len, .load)) return bus.Error.Unmapped;
         if (!self.periph.inWindow(address, into.len)) return self.readNonPeriph(address, into);
         return self.readPeriph(address, into);
     }
@@ -149,7 +160,6 @@ pub const BoardBus = struct {
             return true;
         }
         if (nvic_registers.covers(given)) {
-            try self.requireAllowed(given, .load);
             try nvic_registers.readFor(self.memory.view(), given, self.isSecure(), self.scs.config.irq_lines, into);
             return true;
         }
@@ -157,7 +167,6 @@ pub const BoardBus = struct {
             try self.readSplit(halves, given, into);
             return true;
         }
-        try self.requireAllowed(given, .load);
         if (try scs_regs.read(self.scs.policy(), self.memory.view(), given, self.isSecure(), into)) {
             if (self.touched) |t| t.touch(given, false);
             return true;
@@ -171,7 +180,7 @@ pub const BoardBus = struct {
         if (scs_route.wiredWith(self.security, given, self.scs.systicks, self.scs.has_security) != null) return false;
         const address = self.landing(given) orelse return false;
         if (!self.periph.inWindow(address, len)) return false;
-        if (self.check) |c| if (!c.allows(given, .load)) return false;
+        if (self.check) |c| if (!c.allowsSpan(given, len, .load)) return false;
         const w = width(len) catch return false;
         self.periph.issuer = self.issuer;
         const done = self.periph.repeat(address, w, times);
@@ -185,7 +194,7 @@ pub const BoardBus = struct {
         if (scs_route.wiredWith(self.security, given, self.scs.systicks, self.scs.has_security) != null) return false;
         const address = self.landing(given) orelse return false;
         if (!self.periph.inWindow(address, into.len)) return false;
-        if (self.check) |c| if (!c.allows(given, .load)) return false;
+        if (self.check) |c| if (!c.allowsSpan(given, into.len, .load)) return false;
         const w = width(into.len) catch return false;
         self.periph.issuer = self.issuer;
         const value = self.periph.peek(address, w) orelse return false;
@@ -208,9 +217,16 @@ pub const BoardBus = struct {
 
     fn write(ctx: *anyopaque, given: u32, bytes: []const u8) bus.Error!void {
         const self: *BoardBus = @ptrCast(@alignCast(ctx));
+        if (!inPpb(given)) {
+            if (self.check) |c| if (!c.allowsSpan(given, bytes.len, .store)) return bus.Error.Unmapped;
+            if (self.periph.inWindow(given, bytes.len)) return self.writePeriph(given, bytes);
+            return switch (self.memory) {
+                .store => |*memory| memory.writeDirect(given, bytes),
+            };
+        }
         if (try self.writeIntercepted(given, bytes)) return;
         const address = self.landing(given) orelse return;
-        if (self.check) |c| if (!c.allows(given, .store)) return bus.Error.Unmapped;
+        if (self.check) |c| if (!c.allowsSpan(given, bytes.len, .store)) return bus.Error.Unmapped;
         if (!self.periph.inWindow(address, bytes.len)) return self.writeNonPeriph(address, bytes);
         return self.writePeriph(address, bytes);
     }
@@ -236,7 +252,6 @@ pub const BoardBus = struct {
     fn writeIntercepted(self: *BoardBus, given: u32, bytes: []const u8) bus.Error!bool {
         if (!self.scs.has_security and inNsAlias(given)) return true;
         if (nvic_registers.covers(given)) {
-            try self.requireAllowed(given, .store);
             if (self.touched) |t| t.touch(given, true);
             try nvic_registers.writeFor(self.memory.view(), given, self.isSecure(), self.scs.config.irq_lines, bytes);
             return true;
@@ -245,16 +260,11 @@ pub const BoardBus = struct {
             try self.writeSplit(halves, given, bytes);
             return true;
         }
-        try self.requireAllowed(given, .store);
         if (try scs_regs.write(self.scs.policy(), self.memory.view(), given, self.isSecure(), bytes)) {
             if (self.touched) |t| t.touch(given, true);
             return true;
         }
         return false;
-    }
-
-    fn requireAllowed(self: *const BoardBus, given: u32, kind: mpu.fault.Kind) bus.Error!void {
-        if (self.check) |c| if (!c.allows(given, kind)) return bus.Error.Unmapped;
     }
 
     /// Where an access lands, or null for RES0: the SCS bank the core's
@@ -713,4 +723,62 @@ test "BoardBus.inWindow rejects overflowing lengths without panic" {
     try std.testing.expect(BoardBus.inWindow(test_registry.base, 4));
     try std.testing.expect(!BoardBus.inWindow(test_registry.base + 4, std.math.maxInt(usize)));
     try std.testing.expect(!BoardBus.inWindow(test_registry.ns_base + test_registry.size - 2, 4));
+}
+
+test "BoardBus refuses 4-byte unaligned load and store straddling a 32-byte MPU boundary" {
+    const test_mpu = chip_root.periph.mpu;
+    var store = try Store.init(null);
+    defer store.deinit();
+    var periph = test_registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+
+    const base = test_memmap.dtcm_base;
+    // Region 0: 96 bytes RW at base..base+0x5F.
+    // Region 1: 32 bytes RO, privileged-only at base+0x20..base+0x3F.
+    var unit = test_mpu.Mpu{};
+    unit.table[0] = test_mpu.Region.fromPair(
+        base | test_mpu.field.rbar_ap_unprivileged,
+        ((base + 0x5F) & test_mpu.field.address) | test_mpu.field.rlar_enable,
+    );
+    unit.table[1] = test_mpu.Region.fromPair(
+        (base + 0x20) | test_mpu.field.rbar_ap_ro,
+        ((base + 0x3F) & test_mpu.field.address) | test_mpu.field.rlar_enable,
+    );
+    unit.ctrl = test_mpu.field.ctrl_enable;
+
+    put(&store, base + 0x1C, 0x1122_3344);
+    put(&store, base + 0x20, 0x5566_7788);
+
+    var board: BoardBus = .{
+        .memory = .{ .store = .{ .store = &store, .fast_enabled = true } },
+        .periph = &periph,
+    };
+    var check: mpu_check.Check = .{ .unit = &unit };
+    board.armCheck(&check);
+    const through = board.view();
+
+    // Armed privileged: 4-byte unaligned store straddling base+0x20 into RO must fault without modifying RAM.
+    check.arm(true, false);
+    try std.testing.expectError(bus.Error.Unmapped, through.writeWord(base + 0x1E, 0xDEAD_BEEF));
+    try std.testing.expectEqual(@as(?u32, base + 0x21), check.take());
+    try std.testing.expectEqual(@as(u32, 0x1122_3344), get(&store, base + 0x1C));
+    try std.testing.expectEqual(@as(u32, 0x5566_7788), get(&store, base + 0x20));
+
+    // Armed privileged: 4-byte aligned store strictly inside RW succeeds.
+    try through.writeWord(base + 0x1C, 0xCAFE_BABE);
+    try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), get(&store, base + 0x1C));
+
+    // Armed unprivileged: 4-byte unaligned load straddling into privileged-only region must fault.
+    check.arm(false, false);
+    try std.testing.expectError(bus.Error.Unmapped, through.readWord(base + 0x1E));
+    try std.testing.expectEqual(@as(?u32, base + 0x21), check.take());
+
+    // Armed unprivileged: 4-byte unaligned load straddling past region 0 into background must fault.
+    try std.testing.expectError(bus.Error.Unmapped, through.readWord(base + 0x5E));
+    try std.testing.expectEqual(@as(?u32, base + 0x61), check.take());
+
+    // PPB/SCS remains exempt while MPU is armed.
+    try through.writeWord(test_memmap.nvic.iser, 1);
+    try std.testing.expectEqual(@as(u32, 1), try through.readWord(test_memmap.nvic.iser));
+    try std.testing.expectEqual(@as(?u32, null), check.take());
 }
