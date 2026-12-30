@@ -20,6 +20,7 @@ const event_sink = @import("event_sink.zig");
 const fpb_ra4t1 = @import("vendor/renesas/fpb_ra4t1.zig");
 const gpt_sched = @import("ra8_chip").periph.gpt.sched;
 const pin_irq = @import("ra8_chip").periph.icu.pin_irq;
+const power = @import("power.zig");
 
 /// Whether a sleeping core may run to the next queued event: src/board/quiet_due.zig.
 pub const quiet_due = @import("quiet_due.zig");
@@ -96,6 +97,7 @@ pub fn tickFrom(self: *Board, core: Guest, instructions: u32, issuer: chip.perip
 fn tickTimers(self: *Board, mode: chip.core.machine.memory.PeripheralSet, before_ns: u64) !void {
     const now = self.time.base.now();
     const elapsed_ns = now - before_ns;
+    power.syncWatchdogFreeze(self);
     self.watchdog.tickFor(elapsed_ns);
     self.heartbeat.tickFor(elapsed_ns);
     self.monitors.advanceTo(now);
@@ -104,6 +106,8 @@ fn tickTimers(self: *Board, mode: chip.core.machine.memory.PeripheralSet, before
     self.lowpower.tick();
     self.clock.tickFor(elapsed_ns);
     try rtc_sched.arm(&self.clock, &self.time.queue, now);
+    if (self.low_power.stopsPeripherals()) return;
+    self.comparators.syncDac(&self.analog);
     agt_sched.tickFor(&self.interval, before_ns, now);
     try agt_sched.arm(&self.interval, &self.time.queue, now);
     gpt_sched.tickFor(&self.pwm, before_ns, now);
@@ -143,9 +147,12 @@ fn drainEvents(self: *Board, core: Guest, mode: chip.core.machine.memory.Periphe
     try drain(self, core, self.pwm.dueEvents());
     try drain(self, core, self.adc.dueEvents());
     try drain(self, core, self.shutoff.dueEvents());
+    try drain(self, core, self.comparators.dueEvents());
+    try drain(self, core, self.monitors.dueEvents());
     try drain(self, core, self.dma.dueEvents());
     try drain(self, core, self.usb.dueEvents());
     try drain(self, core, self.links.takeEvents());
+    try power.drainNmis(self, core);
     if (mode != .ra8_dual) return;
     try drain(self, core, self.mailbox.dueEvents());
     try drain(self, core, self.npu.dueEvents());
@@ -239,6 +246,7 @@ pub fn raise(self: *Board, core: Guest, event: u16) !void {
     if ((mode != .ra8_dual and mode != .ra8e1) or self.irq_override[0] != null) {
         return irqSource(self, .cpu0).raise(&core, self.desc().primary().scs.irq_lines, event);
     }
+    if (!power.allowEvent(self, event)) return;
     try elc_dispatch.dispatchAndDrain(self, core, event);
     try deliverEvent(self, core, event);
 }
@@ -297,6 +305,7 @@ pub fn takeResetRequestsFrom(self: *Board, core: anytype, issuer: chip.periph.re
         if (self.run_hook) |hook| hook.resetFn(hook.context, .iwdt, self.time.base.now());
         resetForFrom(self, .iwdt, issuer);
     }
+    power.takeVoltageResets(self, issuer);
     if (issuer == .cpu1) return;
     try self.clears.apply(core);
     if (self.desc().memory.resolvedPeripherals() != .ra4t1) try self.caches.poll(core);
@@ -313,6 +322,8 @@ pub fn resetFor(self: *Board, source: reset.Source) void {
 
 pub fn resetForFrom(self: *Board, source: reset.Source, issuer: chip.periph.registry.Issuer) void {
     if (self.event_sink) |sink| sink.resetFn(sink.context, issuer, source, self.time.base.now());
+    self.low_power.exitLowPower();
+    power.syncWatchdogFreeze(self);
     self.causes.request(source);
     clearIrqLatches(self);
     self.options.resetController();
@@ -360,29 +371,7 @@ pub fn liveNowNs(self: *const Board) u64 {
     return self.time.base.nowAfter(self.bus.extraRetired());
 }
 
-/// PVD bus window bound to `self` so td(E-A) stabilization sees live mid-chunk time.
-pub fn monitorsBlock(self: *Board, raw: chip.periph.registry.Block) chip.periph.registry.Block {
-    return .{
-        .name = raw.name,
-        .base = raw.base,
-        .size = raw.size,
-        .context = self,
-        .readFn = monitorsReadThunk,
-        .writeFn = monitorsWriteThunk,
-    };
-}
-
-fn monitorsReadThunk(context: *anyopaque, address: u32, width: u3) u32 {
-    const self: *Board = @ptrCast(@alignCast(context));
-    self.monitors.advanceTo(liveNowNs(self));
-    return self.monitors.read(address, width);
-}
-
-fn monitorsWriteThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
-    const self: *Board = @ptrCast(@alignCast(context));
-    self.monitors.advanceTo(liveNowNs(self));
-    self.monitors.write(address, width, value);
-}
+pub const monitorsBlock = power.monitorsBlock;
 
 /// The board as a Tick for the core's run loop.
 pub fn tickThunk(context: *anyopaque, core: Guest, instructions: u32) anyerror!void {

@@ -62,6 +62,8 @@ pub const Boundary = struct {
     /// nothing to wake it, and returns the width it gets (`--idle-skip`).
     /// Null keeps every stretch at `widthFn`.
     sleepFn: ?*const fn (context: *anyopaque, normal: u32) u32 = null,
+    /// Notified right before `closeFn` with whether the core is parked in WFI/WFE.
+    waitFn: ?*const fn (context: *anyopaque, waiting: bool) void = null,
     /// The open interval survives caller budgets and stops.
     saved: ?*scheduler.State = null,
 };

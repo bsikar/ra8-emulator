@@ -152,6 +152,11 @@ pub const Sysc = struct {
             .software => self.rstsr1 |= rstsr1_bit.swrf,
             .watchdog => self.rstsr1 |= rstsr1_bit.wdtrf,
             .iwdt => self.rstsr1 |= rstsr1_bit.iwdtrf,
+            .lvd1 => self.rstsr0 |= reset.cause.lvd1rf,
+            .lvd2 => self.rstsr0 |= reset.cause.lvd2rf,
+            .lvd4 => self.rstsr0 |= reset.cause.lvd4rf,
+            .lvd5 => self.rstsr0 |= reset.cause.lvd5rf,
+            .deep_standby => self.rstsr0 |= reset.cause.dpsrstf,
         }
     }
 

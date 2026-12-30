@@ -1,65 +1,75 @@
-//! The deep-standby cancel registers (RA8EMU-308): which sources may end
-//! deep software standby, on which edge, and which one did.
+//! Deep-standby cancel registers: DPSIER0-3, DPSIFR0-3, DPSIEGR0-2.
 //!
-//! Offsets are ra8_hal/regs/lpm.zig's, on the SYSC page 0x4001_E000. Each is an
-//! 8-bit register on a 4-byte stride:
-//!   DPSIER0..3  +0xA08/0C/10/14  cancel-source enables, held as written
-//!   DPSIFR0..3  +0xA18/1C/20/24  cancel-source flags
-//!   DPSIEGR0..2 +0xA28/2C/30     edge selects, held as written
-//! ra8_lpm clears the enables and flags before it arms deep standby, so
-//! lpm_deep_standby_1/2/3_demo all wrote DPSIER2 and DPSIFR2 into nothing.
+//!   DPSIER0-3  0x4001_EA08 .. 0x4001_EA14  (stride 4, 8b)  which sources wake
+//!   DPSIFR0-3  0x4001_EA18 .. 0x4001_EA24  (stride 4, 8b)  what woke, W0C
+//!   DPSIEGR0-2 0x4001_EA28 .. 0x4001_EA30  (stride 4, 8b)  edge sense
 //!
-//! FLAGS ONLY FALL. A DPSIFR bit is cleared by writing 0 to it; writing 1
-//! keeps whatever is there. Nothing sets one yet, because no cancel source
-//! is modelled, so the flags read 0 from reset.
-//!
-//! PRCR: the HUM puts these behind PRC1. lpm.zig's bytes ask the protect
-//! register first; these do not yet, so a store with PRC1 clear still lands.
+//! Eleven single-byte registers laid out on a 4-byte pitch in SYSC (HUM Ch
+//! 11.2.22-24; ra8_hal/regs/lpm.zig). On silicon the flags latch whichever
+//! source cancelled deep software standby and firmware clears them by writing
+//! zero at the bit.
 const std = @import("std");
 
+const chip_root = @import("../../root.zig");
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
 
-const chip_root = @import("../../root.zig");
-
+/// Window base (DPSIER0) and span through DPSIEGR2.
 pub const base: u32 = 0x4001_EA08;
 pub const stride: u32 = 4;
-const enable_count: usize = 4;
+pub const enable_count: usize = 4;
 const flag_count: usize = 4;
 const edge_count: usize = 3;
-pub const count: usize = enable_count + flag_count + edge_count;
-pub const span: u32 = stride * count;
+const total_count: usize = enable_count + flag_count + edge_count;
+pub const span: u32 = @intCast(total_count * stride);
 
-pub const Kind = enum { enable, flag, edge };
+const Kind = enum { enable, flag, edge };
 
-/// The register an address names: its kind and its index within that kind.
-pub const Slot = struct { kind: Kind, index: usize };
+const Slot = struct {
+    kind: Kind,
+    index: usize,
+};
 
-pub fn slotOf(address: u32) ?Slot {
-    const offset = address -% base;
+fn slotOf(address: u32) ?Slot {
+    if (address < base) return null;
+    const offset = address - base;
     if (offset >= span or offset % stride != 0) return null;
-    const n: usize = offset / stride;
-    if (n < enable_count) return .{ .kind = .enable, .index = n };
-    if (n < enable_count + flag_count) return .{ .kind = .flag, .index = n - enable_count };
-    return .{ .kind = .edge, .index = n - enable_count - flag_count };
+    const which = offset / stride;
+    if (which < enable_count) return .{ .kind = .enable, .index = which };
+    if (which < enable_count + flag_count) return .{ .kind = .flag, .index = which - enable_count };
+    return .{ .kind = .edge, .index = which - enable_count - flag_count };
 }
 
-pub fn addressOf(kind: Kind, index: usize) u32 {
-    const first: usize = switch (kind) {
-        .enable => 0,
-        .flag => enable_count,
-        .edge => enable_count + flag_count,
+fn addressOf(kind: Kind, index: usize) u32 {
+    const which = switch (kind) {
+        .enable => index,
+        .flag => enable_count + index,
+        .edge => enable_count + flag_count + index,
     };
-    return base + stride * @as(u32, @intCast(first + index));
+    return base + @as(u32, @intCast(which * stride));
 }
 
 pub const Dps = struct {
-    /// DPSIER0..3, DPSIFR0..3, DPSIEGR0..2 in address order.
-    bytes: [count]u8 = @splat(0),
+    bytes: [total_count]u8 = @splat(0),
     writes: u32 = 0,
 
     pub fn quiet(self: *const Dps) bool {
         return self.writes == 0;
+    }
+
+    /// Whether any cancel source bit in `mask` is enabled in `DPSIER[index]`.
+    pub fn enabled(self: *const Dps, index: u2, mask: u8) bool {
+        return (self.bytes[index] & mask) != 0;
+    }
+
+    /// Latch `mask` in `DPSIFR[index]` when a Deep Standby cancel source fires.
+    pub fn latchFlag(self: *Dps, index: u2, mask: u8) void {
+        self.bytes[enable_count + @as(usize, index)] |= mask;
+    }
+
+    /// Read the current `DPSIFR[index]` byte.
+    pub fn flagByte(self: *const Dps, index: u2) u8 {
+        return self.bytes[enable_count + @as(usize, index)];
     }
 
     pub fn read(self: *const Dps, address: u32, width: u3) u32 {
@@ -135,6 +145,19 @@ test "a flag is cleared by 0 and never set by 1" {
     unit.bytes[dps.enable_count + 2] = 0x0F;
     unit.write(dps.addressOf(.flag, 2), 1, 0xFA);
     try std.testing.expectEqual(@as(u32, 0x0A), unit.read(dps.addressOf(.flag, 2), 1));
+}
+
+test "enabled and latchFlag track DPSIER and DPSIFR bits across W0C ack" {
+    var unit: dps.Dps = .{};
+    unit.write(dps.addressOf(.enable, 3), 1, 0x24);
+    try std.testing.expect(unit.enabled(3, 0x04));
+    try std.testing.expect(unit.enabled(3, 0x20));
+    try std.testing.expect(!unit.enabled(3, 0x01));
+    unit.latchFlag(3, 0x04);
+    try std.testing.expectEqual(@as(u8, 0x04), unit.flagByte(3));
+    try std.testing.expectEqual(@as(u32, 0x04), unit.read(dps.addressOf(.flag, 3), 1));
+    unit.write(dps.addressOf(.flag, 3), 1, ~@as(u8, 0x04));
+    try std.testing.expectEqual(@as(u8, 0x00), unit.flagByte(3));
 }
 
 test "the gaps between registers answer nothing" {

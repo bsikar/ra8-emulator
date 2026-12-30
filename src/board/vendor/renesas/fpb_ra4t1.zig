@@ -123,7 +123,7 @@ fn recordAndReset(self: *Board, source: reset.Source, issuer: registry.Issuer) v
         switch (source) {
             .watchdog => hook.resetFn(hook.context, .watchdog, self.time.base.now()),
             .iwdt => hook.resetFn(hook.context, .iwdt, self.time.base.now()),
-            .software => {},
+            .software, .lvd1, .lvd2, .lvd4, .lvd5, .deep_standby => {},
         }
     }
     boundary.resetForFrom(self, source, issuer);

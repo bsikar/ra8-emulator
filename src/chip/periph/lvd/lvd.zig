@@ -1,29 +1,15 @@
-//! PVD: the programmable voltage monitors, so a rail check reports the rail.
-//!
-//! The RA8D2 carries four voltage-detection channels inside the SYSC window
-//! (HUM Ch 8 "Programmable Voltage Detection", p 300-316). PVD1 and PVD2 are
-//! the "m" series, with a status register and an interrupt path; PVD4 and PVD5
-//! are the "n" series, reset-only, with no status register at all. The
-//! registers are scattered across three stretches of SYSC rather than sitting
-//! in one window, so this block claims three ranges and answers for all of
-//! them (ra8_hal/regs/lvd.zig, offsets verified there against FSP R_SYSTEM_Type).
+//! PVD: the programmable voltage monitors, so a rail check reports the rail
+//! and drives PVD1/2 IRQ/NMI or PVD1/2/4/5 reset requests (HUM Ch 8).
 //!
 //!   0x4001_E0E0 +4    PVD1CR1, PVD1SR, PVD2CR1, PVD2SR
 //!   0x4001_EA58 +0x2C PVDmCMPCR and PVDmCR0 for all four channels
 //!   0x4001_EB20 +0x18 PVDmFCR for all four, then PVDLR
-//!
-//! THE RESET BAND AND ITS NEGATION INTERLOCK. RHSEL = 1 needs PVDmCR0.RI
-//! already set, and RN = 1 is prohibited while RHSEL = 1 (HUM Ch 8.2.8
-//! p 308, Ch 8.2.4 p 305). Both rules, why only m channels are gated and
-//! why a standing bit is left alone, live in src/chip/periph/lvd/interlock.zig.
-//!
-//! FIELD-WRITE GATES AND STABILIZATION. FSAMP requires DFDIS=1; PVDLVL rejects
-//! prohibited encodings and simultaneous PVDLVL+PVDE writes (HUM Ch 8.2.2 p 303);
-//! CMPE=1 before td(E-A) (20 us, Table 69.118) latches startup DET on m channels.
-
 const std = @import("std");
 
+const Bounded = @import("../../core/bounded.zig").Bounded;
+const nmi = @import("../icu/nmi.zig");
 const periph = @import("../registry.zig");
+const reset = @import("../reset.zig");
 
 const status_base = regs.status_base;
 const status_span = regs.status_span;
@@ -32,9 +18,7 @@ pub const control_span = regs.control_span;
 const filter_base = regs.filter_base;
 const filter_span = regs.filter_span;
 
-/// The supply the board model presents to every comparator. The EK-RA8D2 runs
-/// VCC at 3.3 V; there is no analog rail to sample in an instruction-stepped
-/// emulator, so this is the one number the whole block is measured against.
+/// Default VCC rail presented to every comparator (3.3 V on EK-RA8D2).
 const rail_millivolts: u16 = 3300;
 /// Maximum comparator stabilization delay td(E-A) from PVDE=1 to CMPE=1 (HUM Table 69.118).
 const stabilize_ns: u64 = 20_000;
@@ -58,104 +42,15 @@ pub const interlock = @import("interlock.zig");
 
 pub const Series = regs.Series;
 
-/// One voltage monitor: its four register shadows and the comparator state
-/// they add up to. An n-series channel has no CR1 and no SR, so `det` and
-/// `above` stay untouched there.
-pub const Channel = struct {
-    series: Series,
-    cmpcr: u8 = compare.reset,
-    cr0: u8 = 0,
-    cr1: u8 = 0,
-    fcr: u8 = 0,
-    det: bool = false,
-    above: bool = false,
-    live: bool = false,
-    stabilize_rem_ns: u64 = 0,
-    crossings: u32 = 0,
-    reserved_level: u32 = 0,
-    refused_clears: u32 = 0,
-    premature_cmpe: u32 = 0,
-    touched: bool = false,
+/// Pending maskable ICU/ELC events from PVD1 and PVD2.
+pub const Due = Bounded(u16, 2);
 
-    pub fn edge(self: *const Channel) Edge {
-        return @fromBackingInt(@intCast(@as(u2, @truncate(self.cr1 & irq.idtsel))));
-    }
-
-    /// Whether a DET latch would reach the CPU: RIE armed on an m channel.
-    pub fn armed(self: *const Channel) bool {
-        return self.series == .monitor and self.cr0 & control.rie != 0;
-    }
-
-    /// Re-evaluate the comparator after a write that could have moved it, and
-    /// latch DET when the result crossed in the direction IDTSEL asked for.
-    ///
-    /// Enabling the detector establishes a baseline rather than counting as a
-    /// crossing: the comparator output becomes valid, it does not transition.
-    /// Only a later change of the result is a crossing.
-    fn latchPremature(self: *Channel) void {
-        self.premature_cmpe +%= 1;
-        if (self.series == .monitor) self.det = true;
-    }
-
-    fn evaluate(self: *Channel, rail_mv: u16) void {
-        const was_live = self.live;
-        const was_above = self.above;
-        const ready = (self.cmpcr & compare.enable != 0) and
-            (self.cr0 & control.cmpe != 0) and
-            (self.stabilize_rem_ns == 0);
-        if (!ready) {
-            self.live = false;
-            return;
-        }
-        const threshold = detectVoltage(self.cmpcr) orelse {
-            self.live = false;
-            return;
-        };
-        self.live = true;
-        self.above = rail_mv >= threshold;
-        if (!was_live or self.above == was_above) return;
-        self.crossings +%= 1;
-        const wanted = switch (self.edge()) {
-            .rise => self.above,
-            .fall => !self.above,
-            .both => true,
-            .prohibited => false,
-        };
-        if (wanted and self.series == .monitor) self.det = true;
-    }
-
-    fn readStatus(self: *const Channel) u8 {
-        var value: u8 = 0;
-        if (self.det) value |= status.det;
-        if (self.live and self.above) value |= status.mon;
-        return value;
-    }
-
-    /// PVDmSR.DET is write-0-to-clear (HUM Ch 8.2.7 p 307). A driver that
-    /// "acknowledges" it by writing a 1, the way a W1C flag elsewhere on this
-    /// part would want, clears nothing and is counted instead of ignored.
-    fn writeStatus(self: *Channel, value: u8) void {
-        if (!self.det) return;
-        if (value & status.det == 0) {
-            self.det = false;
-        } else {
-            self.refused_clears +%= 1;
-        }
-    }
-
-    fn readControl(self: *const Channel) u8 {
-        const marker: u8 = if (self.series == .monitor) control.m_marker else control.n_marker;
-        return self.cr0 | marker;
-    }
-
-    pub fn quiet(self: *const Channel) bool {
-        return !self.touched;
-    }
-};
+pub const Channel = @import("channel.zig").Channel;
 
 /// PVD1, PVD2, PVD4, PVD5 in that order; channels 0 and 3 are not on this part
 /// (HUM Ch 8.1 Table 8.1 p 300).
 const series_of = [4]Series{ .monitor, .monitor, .reset_only, .reset_only };
+const reset_sources = [4]reset.Source{ .lvd1, .lvd2, .lvd4, .lvd5 };
 
 pub const Lvd = struct {
     channels: [4]Channel,
@@ -185,11 +80,57 @@ pub const Lvd = struct {
         return self.dropped == 0 and self.fields.quiet() and self.bands.quiet();
     }
 
-    fn setRail(self: *Lvd, millivolts: u16) void {
+    /// Update the board supply rail (mV) and re-evaluate all four PVD channels.
+    pub fn setRail(self: *Lvd, millivolts: u16) void {
         self.rail_mv = millivolts;
         for (&self.channels) |*channel| {
             channel.evaluate(self.rail_mv);
         }
+    }
+
+    /// Drain maskable ICU/ELC events from PVD1 and PVD2 (`RI=0, IRQSEL=1`).
+    pub fn dueEvents(self: *Lvd) Due {
+        var due = Due{};
+        if (self.channels[0].irq_pending) {
+            self.channels[0].irq_pending = false;
+            due.appendAssumeCapacity(regs.event.pvd1);
+        }
+        if (self.channels[1].irq_pending) {
+            self.channels[1].irq_pending = false;
+            due.appendAssumeCapacity(regs.event.pvd2);
+        }
+        return due;
+    }
+
+    /// Drain NMI mask (`icu.nmi.bit.pvd1 | pvd2`) from PVD1/PVD2 (`RI=0, IRQSEL=0`).
+    pub fn takeNmiMask(self: *Lvd) u32 {
+        var mask: u32 = 0;
+        if (self.channels[0].nmi_pending) {
+            self.channels[0].nmi_pending = false;
+            mask |= nmi.bit.pvd1;
+        }
+        if (self.channels[1].nmi_pending) {
+            self.channels[1].nmi_pending = false;
+            mask |= nmi.bit.pvd2;
+        }
+        return mask;
+    }
+
+    /// Consume the first pending reset request across PVD1/2/4/5.
+    pub fn takeReset(self: *Lvd) ?reset.Source {
+        return self.takeResetMasked(false, false);
+    }
+
+    /// Consume the first unmasked pending reset request (honoring SYRSTMSK2).
+    pub fn takeResetMasked(self: *Lvd, mask_pvd1: bool, mask_pvd2: bool) ?reset.Source {
+        for (&self.channels, 0..) |*channel, i| {
+            if (!channel.reset_requested) continue;
+            channel.reset_requested = false;
+            if (i == 0 and mask_pvd1) continue;
+            if (i == 1 and mask_pvd2) continue;
+            return reset_sources[i];
+        }
+        return null;
     }
 
     pub fn advanceTo(self: *Lvd, now_ns: u64) void {
@@ -242,8 +183,6 @@ pub const Lvd = struct {
         const slot = decode(address) orelse return;
         if (slot.kind == .pvdlr) return self.writeLock(value);
         const channel = &self.channels[slot.index];
-        // The lock covers the n channels' control registers only; PVD1 and
-        // PVD2 are never gated by it (HUM Ch 8.2.10 p 309).
         if (channel.series == .reset_only and self.locked) {
             self.dropped +%= 1;
             channel.touched = true;
@@ -292,8 +231,6 @@ pub const Lvd = struct {
         channel.evaluate(self.rail_mv);
     }
 
-    /// PVDLR takes exactly one 0 after reset to release the n channels, and
-    /// any write after that re-locks them until the next power-on reset.
     fn writeLock(self: *Lvd, value: u8) void {
         if (self.unlock_spent) {
             self.locked = true;
@@ -352,6 +289,8 @@ pub const names = [4][]const u8{ "PVD1", "PVD2", "PVD4", "PVD5" };
 const lvd = @This();
 
 const pvd1: u2 = 0;
+
+const pvd2: u2 = 1;
 
 const pvd4: u2 = 2;
 
@@ -415,7 +354,6 @@ test "premature CMPE=1 before td(E-A) latches startup DET on monitor channel" {
     try std.testing.expect(unit.channels[pvd1].det);
     try std.testing.expectEqual(@as(u32, 1), unit.channels[pvd1].premature_cmpe);
     try std.testing.expectEqual(@as(u32, lvd.status.det), unit.read(lvd.at(pvd1, .sr), 1));
-    // Once the final nanosecond passes, MON reflects the live rail while DET stays latched.
     unit.tickFor(1);
     try std.testing.expectEqual(
         @as(u32, lvd.status.det | lvd.status.mon),
@@ -433,7 +371,6 @@ test "prohibited PVDLVL=0x00 and simultaneous PVDLVL+PVDE writes are rejected" {
     try std.testing.expectEqual(@as(u32, lvd.compare.reset), unit.read(lvd.at(pvd1, .cmpcr), 1));
     try std.testing.expectEqual(@as(u32, 1), unit.fields.levels);
 
-    // Legal two-step enable followed by illegal live threshold change.
     unit.write(lvd.at(pvd1, .cmpcr), 1, lvl_healthy);
     unit.write(lvd.at(pvd1, .cmpcr), 1, lvd.compare.enable | lvl_healthy);
     unit.write(lvd.at(pvd1, .cmpcr), 1, lvd.compare.enable | lvl_above_rail);
@@ -450,6 +387,42 @@ test "a rail dip past Vdet latches DET on a fall monitor" {
     unit.setRail(2500);
     try std.testing.expectEqual(@as(u32, lvd.status.det), unit.read(lvd.at(pvd1, .sr), 1));
     try std.testing.expectEqual(@as(u32, 1), unit.channels[pvd1].crossings);
+}
+
+test "PVD1/2 route maskable IRQ when IRQSEL=1, NMI when IRQSEL=0, and reset when RI=1" {
+    var unit = lvd.Lvd.init();
+    // PVD1: fall, maskable IRQ (IRQSEL=1, RI=0, RIE=1).
+    armChannel(&unit, pvd1, .fall, lvl_healthy);
+    unit.write(lvd.at(pvd1, .cr1), 1, @backingInt(lvd.Edge.fall) | lvd.irq.irqsel);
+    unit.write(lvd.at(pvd1, .cr0), 1, lvd.control.dfdis | lvd.control.cmpe | lvd.control.rie);
+
+    // PVD2: fall, NMI (IRQSEL=0, RI=0, RIE=1).
+    armChannel(&unit, pvd2, .fall, lvl_healthy);
+    unit.write(lvd.at(pvd2, .cr0), 1, lvd.control.dfdis | lvd.control.cmpe | lvd.control.rie);
+
+    unit.setRail(2500);
+    const due = unit.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(lvd.regs.event.pvd1, due.constSlice()[0]);
+    try std.testing.expectEqual(nmi.bit.pvd2, unit.takeNmiMask());
+    try std.testing.expectEqual(@as(u32, 0), unit.takeNmiMask());
+    try std.testing.expectEqual(@as(?reset.Source, null), unit.takeReset());
+
+    // Recover rail, switch PVD1 to reset mode (RI=1, RIE=1), then dip again -> .lvd1 reset.
+    unit.setRail(3300);
+    unit.write(lvd.at(pvd1, .cr0), 1, lvd.control.dfdis | lvd.control.cmpe | lvd.control.rie | lvd.control.ri);
+    unit.setRail(2500);
+    try std.testing.expectEqual(@as(?reset.Source, .lvd1), unit.takeReset());
+    try std.testing.expectEqual(@as(?reset.Source, null), unit.takeReset());
+}
+
+test "PVD4 reset-only channel triggers lvd4 reset on rail dip when RE=1" {
+    var unit = lvd.Lvd.init();
+    unit.write(lvd.pvdlr_at, 1, 0);
+    armChannel(&unit, pvd4, .both, lvl_healthy);
+    unit.write(lvd.at(pvd4, .cr0), 1, lvd.control.dfdis | lvd.control.cmpe | lvd.control.rie);
+    unit.setRail(2500);
+    try std.testing.expectEqual(@as(?reset.Source, .lvd4), unit.takeReset());
 }
 
 test "a rise monitor ignores a dip below Vdet and latches on recovery" {

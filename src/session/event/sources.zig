@@ -243,6 +243,8 @@ pub const Sources = struct {
             .software => .software,
             .watchdog => .watchdog,
             .iwdt => .iwdt,
+            .lvd1, .lvd2, .lvd4, .lvd5 => .lvd,
+            .deep_standby => .deep_standby,
         };
         self.publishAt(
             .{

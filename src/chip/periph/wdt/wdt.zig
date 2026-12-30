@@ -94,6 +94,7 @@ pub const Wdt = struct {
     once: write_once.Once = .{},
     last_rr: u8 = 0xFF,
     armed: bool = false,
+    frozen: bool = false,
     counter: u32 = 0,
     /// Ticks run since the counter last moved.
     pace: u32 = 0,
@@ -156,8 +157,15 @@ pub const Wdt = struct {
     /// Null for an edge already passed, for a window that stays open to
     /// underflow (RPES 0%), and for both while disarmed. The counter
     /// reaches `v` after `counter - v` counts, less the ticks already paced.
+    pub fn stopsInLowPower(self: *const Wdt) bool {
+        return self.wdtcstpr & count_stop.slcstp != 0;
+    }
+    pub fn setLowPower(self: *Wdt, in_sleep: bool, in_standby: bool) void {
+        self.frozen = in_standby or (in_sleep and self.stopsInLowPower());
+    }
+
     pub fn windowEdgesAt(self: *const Wdt, now_ns: u64) WindowEdges {
-        if (!self.armed) return .{};
+        if (!self.armed or self.frozen) return .{};
         const edges = self.windowCounts();
         const opens_at = if (self.counter > edges.opens) self.reachesAt(edges.opens, now_ns) else null;
         const closes_at = if (edges.closes > 0 and
@@ -175,6 +183,7 @@ pub const Wdt = struct {
     /// The ticks `elapsed_ns` of virtual time stands for, so the counter
     /// follows the time base rather than the number of boundaries.
     pub fn tickFor(self: *Wdt, elapsed_ns: u64) void {
+        if (self.frozen) return;
         var n = clock.ticksIn(&self.carry_ns, elapsed_ns);
         while (n > 0) : (n -= 1) {
             self.tick();
@@ -184,7 +193,7 @@ pub const Wdt = struct {
     /// One run-loop chunk. The counter moves once every
     /// `clock.ticksPerCount` of these at the programmed divider.
     pub fn tick(self: *Wdt) void {
-        if (!self.armed) return;
+        if (!self.armed or self.frozen) return;
         self.pace += 1;
         if (self.pace < clock.ticksPerCount(@truncate((self.wdtcr & control.cks) >> control.cks_shift))) return;
         self.pace = 0;
@@ -196,7 +205,7 @@ pub const Wdt = struct {
     /// the ticks already paced toward the first and the ns already carried
     /// toward the next tick. Null while disarmed.
     pub fn underflowDueAt(self: *const Wdt, now_ns: u64) ?u64 {
-        if (!self.armed) return null;
+        if (!self.armed or self.frozen) return null;
         const per = clock.ticksPerCount(@truncate((self.wdtcr & control.cks) >> control.cks_shift));
         const ticks = ((@as(u128, self.counter) + 1) * per) -| self.pace;
         const at = (@as(u128, now_ns) + ticks * clock.ns_per_tick) -| self.carry_ns;
@@ -220,7 +229,7 @@ pub const Wdt = struct {
     /// once: the flag latches, a reset is asked for in RSTIRQS mode, and the
     /// counter disarms so it cannot fire again unrefreshed.
     pub fn count(self: *Wdt) void {
-        if (!self.armed) return;
+        if (!self.armed or self.frozen) return;
         if (self.counter > 0) {
             self.counter -= 1;
             return;
@@ -764,6 +773,32 @@ test "a demo that refreshes at 768 of a 75%/25% window is accepted, not refused"
     try std.testing.expectEqual(@as(u32, 0), unit.early);
     try std.testing.expectEqual(@as(u32, 2), unit.refreshes);
     try std.testing.expectEqual(unit.reload(), unit.counter);
+}
+
+test "WDT freezes in Sleep only when SLCSTP is set and always freezes in Standby" {
+    const step_ns: u64 = test_wdt.clock.ns_per_tick * test_wdt.clock.ticksPerCount(0) * 2;
+    var stop_unit = openWindow();
+    stop_unit.write(test_wdt.win_base + test_wdt.off.wdtcstpr, 1, test_wdt.count_stop.slcstp);
+    test_refresh(&stop_unit);
+    const before = stop_unit.counter;
+    stop_unit.setLowPower(true, false);
+    stop_unit.tickFor(step_ns);
+    try std.testing.expectEqual(before, stop_unit.counter);
+    try std.testing.expectEqual(@as(?u64, null), stop_unit.underflowDueAt(0));
+    stop_unit.setLowPower(false, false);
+    stop_unit.tickFor(step_ns);
+    try std.testing.expect(stop_unit.counter < before);
+
+    var run_unit = openWindow();
+    test_refresh(&run_unit);
+    const run_before = run_unit.counter;
+    run_unit.setLowPower(true, false);
+    run_unit.tickFor(step_ns);
+    try std.testing.expect(run_unit.counter < run_before);
+    const standby_before = run_unit.counter;
+    run_unit.setLowPower(false, true);
+    run_unit.tickFor(step_ns);
+    try std.testing.expectEqual(standby_before, run_unit.counter);
 }
 
 test {

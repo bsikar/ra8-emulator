@@ -27,7 +27,7 @@ pub const Entry = struct {
 /// Room for one entry per gated family. A run that overflows this keeps its
 /// counts in `reads`/`writes` and loses only the per-peripheral split, which
 /// is the part that was not there before.
-pub const capacity: usize = 32;
+pub const capacity: usize = 40;
 
 /// What the whole log says about a run, once the gate has been consulted.
 pub const Verdict = struct {

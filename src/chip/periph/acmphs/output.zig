@@ -1,34 +1,9 @@
-//! ACMPHS output monitor: what CMPMON answers, and when it answers nothing.
+//! ACMPHS output monitor and analog comparison rule (HUM Ch 56).
 //!
-//! CMPMON is the only window a headless run has onto a comparator. It is a
-//! read-only register (ra8_hal/regs/acmphs.zig, "+0x0C CMPMON 8 Output monitor
-//! (read-only)"), so firmware cannot store a level and read its own invention
-//! back out of it, and `ra8_acmphs_read_output` in ra8_hal/acmphs.zig reads it and
-//! masks it with CMPMON bit 0 to decide `ra8_level_high` or `_low`.
-//!
-//! THE COMPARISON ITSELF IS NOT MODELLED, AND NOT GUESSED. CMPSEL0 and
-//! CMPSEL1 select a plus input and a minus reference by index, not by
-//! voltage, and there is no analog rail in this emulator for either of them
-//! to sit on. So the comparator's own verdict stays at its reset result,
-//! plus below reference, output low, and this file models the two things
-//! around it that firmware can actually drive: whether the comparator is
-//! operating at all, and the polarity it presents its result through.
-//!
-//!   HCMPON (bit 7) clear  ->  the comparator is off and monitors nothing,
-//!                             so CMPMON reads 0 whatever CINV says.
-//!   CINV   (bit 0) set    ->  the output is inverted on the way out, so the
-//!                             low verdict presents as high.
-//!
-//! Both bits are from ra8_hal/regs/acmphs.zig's own mask table (ra8_acmphs_mask_
-//! hcen 0x80 "HCMPON operation enable", ra8_acmphs_mask_cinv 0x01 "Output
-//! polarity inversion"), which cites FSP R_ACMPHS0_CMPCTL_b.
-//!
-//! NOT MODELLED, AND NOT GUESSED: CEG[1:0] at [4:3], the edge selector, and
-//! CDFS[1:0] at [6:5], the noise-filter sampling clock. An edge needs a
-//! verdict that changes and a filter needs a sampling clock, and this model
-//! has neither. COE (bit 1) drives the result onto a pin a headless run has
-//! nothing to show on. All three ride in CMPCTL and read back.
-
+//! CMPMON is read-only (ra8_hal/regs/acmphs.zig, "+0x0C CMPMON"). When HCMPON
+//! is clear the comparator is off and CMPMON reads 0 regardless of CINV. When
+//! HCMPON is set, plus > minus yields raw verdict 1 (high) and plus <= minus
+//! yields 0 (low), optionally inverted by CINV.
 const std = @import("std");
 
 /// CMPCTL field masks (ra8_hal/regs/acmphs.zig, ra8_acmphs_mask_t).
@@ -44,8 +19,7 @@ pub const mask = struct {
 /// CMPMON's one meaningful bit (ra8_acmphs_mask_hcmon).
 pub const cmpmon: u8 = 0x01;
 
-/// CMPCTL.CEG[1:0], the edge a configured channel asks to be told about.
-/// Named so a report can say what was asked for; nothing here acts on it.
+/// CMPCTL.CEG[1:0], the output edge that raises an interrupt / ELC event.
 pub const Edge = enum(u2) {
     none = 0,
     rising = 1,
@@ -81,14 +55,40 @@ pub fn driving(cmpctl: u8) bool {
     return cmpctl & mask.coe != 0;
 }
 
-/// The comparator's own verdict, before polarity. There is no analog input
-/// in this model, so it is the reset result: plus below reference, low.
+/// Reset raw verdict when both inputs sit at 0 mV: plus not above reference.
 pub const verdict: u8 = 0;
 
-/// What CMPMON reads for a channel holding this CMPCTL.
-pub fn monitor(cmpctl: u8) u8 {
+/// Raw comparator verdict before polarity inversion: high when `plus_mv > minus_mv`.
+pub fn compare(plus_mv: u16, minus_mv: u16) u8 {
+    return if (plus_mv > minus_mv) cmpmon else 0;
+}
+
+/// Apply HCMPON and CINV to a raw verdict.
+pub fn level(cmpctl: u8, raw_verdict: u8) u8 {
     if (!operating(cmpctl)) return 0;
-    return if (inverted(cmpctl)) verdict ^ cmpmon else verdict;
+    return if (inverted(cmpctl)) raw_verdict ^ cmpmon else raw_verdict;
+}
+
+/// What CMPMON reads for a channel holding `cmpctl` at the default reset verdict.
+pub fn monitor(cmpctl: u8) u8 {
+    return level(cmpctl, verdict);
+}
+
+/// What CMPMON reads for a channel holding `cmpctl` comparing `plus_mv` vs `minus_mv`.
+pub fn monitorFor(cmpctl: u8, plus_mv: u16, minus_mv: u16) u8 {
+    return level(cmpctl, compare(plus_mv, minus_mv));
+}
+
+/// Whether a transition from `before` to `after` matches `edge`.
+pub fn edgeMatches(edge: Edge, before: u8, after: u8) bool {
+    const was_high = before & cmpmon != 0;
+    const now_high = after & cmpmon != 0;
+    return switch (edge) {
+        .none => false,
+        .rising => !was_high and now_high,
+        .falling => was_high and !now_high,
+        .both => was_high != now_high,
+    };
 }
 
 const output = @This();
@@ -96,6 +96,7 @@ const output = @This();
 test "a comparator that is not operating monitors nothing" {
     try std.testing.expect(!output.operating(0));
     try std.testing.expectEqual(@as(u8, 0), output.monitor(0));
+    try std.testing.expectEqual(@as(u8, 0), output.monitorFor(0, 3300, 0));
 }
 
 test "HCMPON alone reports the reset verdict, plus below reference" {
@@ -112,6 +113,27 @@ test "CINV inverts the verdict on the way to CMPMON" {
 
 test "CINV without HCMPON still monitors nothing" {
     try std.testing.expectEqual(@as(u8, 0), output.monitor(output.mask.cinv));
+}
+
+test "monitorFor compares plus against minus and respects CINV" {
+    const plain = output.mask.hcmpon;
+    const inv = output.mask.hcmpon | output.mask.cinv;
+    try std.testing.expectEqual(output.cmpmon, output.monitorFor(plain, 2000, 1500));
+    try std.testing.expectEqual(@as(u8, 0), output.monitorFor(plain, 1500, 1500));
+    try std.testing.expectEqual(@as(u8, 0), output.monitorFor(plain, 1000, 1500));
+    try std.testing.expectEqual(@as(u8, 0), output.monitorFor(inv, 2000, 1500));
+    try std.testing.expectEqual(output.cmpmon, output.monitorFor(inv, 1000, 1500));
+}
+
+test "edgeMatches evaluates rising, falling, both, and none" {
+    try std.testing.expect(!output.edgeMatches(.none, 0, 1));
+    try std.testing.expect(output.edgeMatches(.rising, 0, 1));
+    try std.testing.expect(!output.edgeMatches(.rising, 1, 0));
+    try std.testing.expect(output.edgeMatches(.falling, 1, 0));
+    try std.testing.expect(!output.edgeMatches(.falling, 0, 1));
+    try std.testing.expect(output.edgeMatches(.both, 0, 1));
+    try std.testing.expect(output.edgeMatches(.both, 1, 0));
+    try std.testing.expect(!output.edgeMatches(.both, 1, 1));
 }
 
 test "COE says the result also reaches a pin" {
