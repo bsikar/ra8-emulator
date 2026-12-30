@@ -63,7 +63,7 @@ ra8_emulator --web app.elf --cpu1 cpu1.elf --sd-image card.img --sd-writable
 
 Supports `--bind ADDR` (default `127.0.0.1`), `--port PORT` (default `8080`), `--token SECRET` (or `RA8_WEB_TOKEN`), `--html PATH` (custom UI override), and `--paused`.
 
-Custom board projects (such as [`espresso-controller`](https://github.com/bsikar/espresso-controller) and [`ra8-dap-ereader`](https://github.com/bsikar/ra8-dap-ereader)) embed the same workbench in their own `emu/web_main.zig` by registering a `CustomPart` and `ControlDescriptor` schema in a `ra8.board.BoardRegistry` and calling `ra8.web.serveWithRegistry`:
+Custom board projects (such as [`ra8-espresso-controller`](https://github.com/bsikar/ra8-espresso-controller) and [`ra8-dap-ereader`](https://github.com/bsikar/ra8-dap-ereader)) embed the same workbench in their own `emu/web_main.zig` by registering a `CustomPart` and `ControlDescriptor` schema in a `ra8.board.BoardRegistry` and calling `ra8.web.serveWithRegistry`:
 
 ```zig
 var reg = try parts.buildRegistry();
