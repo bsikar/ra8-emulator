@@ -18,7 +18,12 @@ const parts = [_][]const u8{
     "link",       "receiver", "host",
 };
 
-const none: []const []const u8 = &.{};
+fn skip(comptime name: []const u8) []const []const u8 {
+    if (std.mem.eql(u8, name, "can")) return &.{"bus"};
+    if (std.mem.eql(u8, name, "receiver")) return &.{"frame_source"};
+    if (std.mem.eql(u8, name, "host")) return &.{"dcs_hook"};
+    return &.{};
+}
 
 pub fn save(board: anytype, writer: anytype) !void {
     var counter: std.Io.Writer.Discarding = .init(&.{});
@@ -29,7 +34,7 @@ pub fn save(board: anytype, writer: anytype) !void {
 
 fn body(writer: anytype, board: anytype) !void {
     inline for (parts) |name| {
-        try fields.writeExcept(writer, @field(board, name), none);
+        try fields.writeExcept(writer, @field(board, name), skip(name));
     }
 }
 
@@ -41,7 +46,7 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
     var copies: Copies(@TypeOf(board)) = undefined;
     inline for (parts, 0..) |name, i| {
         copies[i] = @field(board, name);
-        try fields.readOver(&cursor, &copies[i], none);
+        try fields.readOver(&cursor, &copies[i], skip(name));
     }
     if (!cursor.done()) return Error.BadValue;
     inline for (parts, 0..) |name, i| {

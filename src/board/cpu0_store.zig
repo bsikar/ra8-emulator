@@ -32,6 +32,7 @@ pub const Cpu0 = struct {
             var port = self.external.?.port();
             if (mem_desc.resolvedPeripherals() == .ra8_dual) {
                 port.sdram_gate = board.sdram.gate();
+                port.xip_decrypt = board.cipher.xipDecrypt();
             }
             self.store.?.attachExternal(port);
         }

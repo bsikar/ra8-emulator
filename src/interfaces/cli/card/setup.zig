@@ -62,7 +62,7 @@ pub const MountedDisk = struct {
         };
         self.deinit();
         self.card = dc;
-        board.card.card = dc.line();
+        board.card[0].card = dc.line();
     }
 
     pub fn deinit(self: *MountedDisk) void {

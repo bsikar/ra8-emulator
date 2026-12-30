@@ -94,6 +94,16 @@ pub const Stage = struct {
     }
 
     /// What is waiting, oldest first.
+    pub fn pop(self: *Stage) ?u32 {
+        if (self.held == 0) return null;
+        const first = self.samples[0];
+        for (1..self.held) |i| {
+            self.samples[i - 1] = self.samples[i];
+        }
+        self.held -= 1;
+        return first;
+    }
+
     pub fn pending(self: *const Stage) []const u32 {
         return self.samples[0..self.held];
     }
@@ -121,7 +131,7 @@ pub fn transmitCount(held: usize) u32 {
 
 /// The same for the receive side, so the read path has one place to change
 /// when a receive source lands.
-fn receiveCount(held: usize) u32 {
+pub fn receiveCount(held: usize) u32 {
     const capped: u32 = @intCast(@min(held, depth.stages));
     return (capped << status.rdc_shift) & status.rdc_mask;
 }

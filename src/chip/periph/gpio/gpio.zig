@@ -686,3 +686,14 @@ fn pulled() test_Gpio {
     gpio.pullUp(sw_port, sw2_pin);
     return gpio;
 }
+
+test "PCNTR4 latches EOSR/EORR and triggerPortEvent updates PODR" {
+    var gpio = pulled();
+    gpio.applyWrite(test_regAddress(2, test_pcntr1), 4, 0x0003);
+    gpio.applyWrite(test_regAddress(2, test_pcntr4), 4, (@as(u32, 0x0002) << 16) | 0x0001);
+    gpio.triggerPortEvent(2);
+    try std.testing.expectEqual(@as(u16, 0x0001), gpio.ports[2].podr);
+    gpio.applyWrite(test_regAddress(2, test_pcntr4), 4, @as(u32, 0x0001) << 16);
+    gpio.triggerPortEvent(2);
+    try std.testing.expectEqual(@as(u16, 0x0000), gpio.ports[2].podr);
+}

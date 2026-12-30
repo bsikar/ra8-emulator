@@ -4,7 +4,7 @@
 //! RXDMON b15 in CSR+0). Direct writes to CSR/FRSR/FTSR are refused and
 //! counted. CFCLR/FFCLR accept write-1-to-clear strobes; ORER (b24, HUM Ch
 //! 38.2.17/24) latches on receive-ring overflow and clears only via CFCLR.ORERC.
-//! FER, PER, and receiver halt on ORER are not modelled.
+//! ORER, PER (b27), and FER (b28) latch in error_latches.zig and clear via CFCLR.
 const std = @import("std");
 
 const chip_root = @import("../../root.zig");
@@ -22,6 +22,8 @@ pub const off = struct {
 pub const csr = struct {
     pub const rxdmon: u32 = 0x0000_8000;
     pub const orer: u32 = 0x0100_0000;
+    pub const per: u32 = 0x0800_0000;
+    pub const fer: u32 = 0x1000_0000;
     pub const tdre: u32 = 0x2000_0000;
     pub const tend: u32 = 0x4000_0000;
     pub const rdrf: u32 = 0x8000_0000;
@@ -31,6 +33,8 @@ pub const csr = struct {
 /// the rest clear derived bits and are accepted with nothing to do.
 pub const cfclr = struct {
     pub const orerc: u32 = 0x0100_0000;
+    pub const perc: u32 = 0x0800_0000;
+    pub const ferc: u32 = 0x1000_0000;
 };
 
 /// The bits a read of FRSR or FTSR reports.
@@ -55,6 +59,14 @@ pub fn common(readable: bool) u32 {
 /// CFCLR reads as zero, so there is no shadow to consult.
 pub fn clearsOverrun(value: u32) bool {
     return value & cfclr.orerc != 0;
+}
+
+pub fn clearsParity(value: u32) bool {
+    return value & cfclr.perc != 0;
+}
+
+pub fn clearsFraming(value: u32) bool {
+    return value & cfclr.ferc != 0;
 }
 
 /// FRSR: the receive FIFO reports a byte waiting exactly when the queue has

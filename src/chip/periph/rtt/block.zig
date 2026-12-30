@@ -32,6 +32,7 @@ pub const layout = struct {
     pub const desc_write: u32 = 12;
     pub const desc_read: u32 = 16;
     pub const desc_flags: u32 = 20;
+    pub const desc_size_bytes: u32 = 24;
 };
 
 /// What the model refuses to believe. A block still being built by
@@ -44,6 +45,12 @@ pub const limits = struct {
 };
 
 /// Up-buffer 0 as it stands this tick.
+pub fn down0Offset(max_up_count: u32) u32 {
+    return layout.up0 + max_up_count * layout.desc_size_bytes;
+}
+
+pub const Down = Up;
+
 pub const Up = struct {
     buf: u32,
     size: u32,
@@ -62,6 +69,11 @@ pub const Up = struct {
         if (self.read >= self.size) return 0;
         const to_end = self.size - self.read;
         return if (to_end < want) to_end else want;
+    }
+
+    pub fn freeSpace(self: Up) u32 {
+        if (self.size <= 1 or self.read >= self.size or self.write >= self.size) return 0;
+        return (self.size - 1) - self.pending();
     }
 };
 

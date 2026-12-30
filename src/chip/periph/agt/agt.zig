@@ -38,6 +38,7 @@ pub const off = struct {
     pub const cmb: u32 = 0x04;
     pub const cr: u32 = 0x08;
     pub const mr1: u32 = 0x09;
+    pub const mr2: u32 = clk.off_mr2;
     pub const cmsr: u32 = cmp.off_cmsr;
 };
 
@@ -109,7 +110,7 @@ pub const Channel = struct {
     /// when the count underflowed, which is one interrupt request on silicon
     /// whatever TUNDF already reads.
     pub fn tick(self: *Channel, index: usize) bool {
-        return self.advance(clk.step(step_per_tick, self.source(index)));
+        return self.advance(clk.stepWithMr2(step_per_tick, self.source(index), self.shadow[off.mr2]));
     }
 
     /// A cascaded channel counts the underflows handed to it, not a clock.
@@ -602,4 +603,20 @@ test "multi-wrap advance flags enabled compare values in [before, after]" {
     try std.testing.expectEqual(@as(u16, 7), ch.counter);
     try std.testing.expect(ch.cr & agt.control.tcmaf != 0);
     try std.testing.expectEqual(@as(u32, 1), ch.matches_a);
+}
+
+test "AGTMR2.CKS divides AGT counting step by 2^CKS" {
+    var fast = agt.Agt.init();
+    var slow = agt.Agt.init();
+    fast.write(agt.win_base + agt.off.cnt, 2, 0x2000);
+    slow.write(agt.win_base + agt.off.cnt, 2, 0x2000);
+    slow.write(agt.win_base + agt.off.mr2, 1, 3);
+    fast.write(agt.win_base + agt.off.cr, 1, agt.control.tstart);
+    slow.write(agt.win_base + agt.off.cr, 1, agt.control.tstart);
+    fast.tick();
+    slow.tick();
+    const fast_rem = fast.read(agt.win_base + agt.off.cnt, 2);
+    const slow_rem = slow.read(agt.win_base + agt.off.cnt, 2);
+    try std.testing.expect(slow_rem > fast_rem);
+    try std.testing.expectEqual(@as(u32, 0x2000 - (agt.step_per_tick / 8)), slow_rem);
 }

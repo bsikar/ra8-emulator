@@ -215,6 +215,7 @@ pub fn spacesDigest(
     h.bytes(board.nor.inverted);
     try hashSdImage(allocator, &h, &board.sd.img);
     try hashSdImage(allocator, &h, &board.host_card.img);
+    try hashSdImage(allocator, &h, &board.host_card1.img);
     inline for (.{ "image", "glass" }) |plane_name| {
         const plane = @field(board.panel.planes, plane_name);
         h.int(plane.width);

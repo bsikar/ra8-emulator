@@ -175,6 +175,7 @@ fn prepareMode(board: anytype, bytes: []const u8, owned: bool) !Prepared(@TypeOf
 fn resourcesDetach(board: anytype) void {
     board.sd.img.blocks = .init(board.sd.img.allocator);
     board.host_card.img.blocks = .init(board.host_card.img.allocator);
+    board.host_card1.img.blocks = .init(board.host_card1.img.allocator);
     board.options.otp.written = .init(board.options.otp.written.allocator);
     board.nor.inverted = &.{};
     board.nor.dirty = &.{};
@@ -187,6 +188,7 @@ fn resourcesDetach(board: anytype) void {
 fn resourcesFree(board: anytype) void {
     board.sd.deinit();
     board.host_card.deinit();
+    board.host_card1.deinit();
     board.options.deinit();
     board.nor.deinit();
     board.panel.planes.deinit();

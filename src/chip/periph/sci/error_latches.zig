@@ -28,9 +28,15 @@ const chip_root = @import("../../root.zig");
 pub const Errors = struct {
     /// CSR.ORER: a character arrived with the previous one still unread.
     overrun: bool = false,
+    /// CSR.PER: parity mismatch on a received frame.
+    parity: bool = false,
+    /// CSR.FER: stop-bit framing error on a received frame.
+    framing: bool = false,
     /// Overruns seen, kept apart from the latch so a run still reports the
     /// count after the driver has cleared the flag.
     overruns: u32 = 0,
+    parity_errors: u32 = 0,
+    framing_errors: u32 = 0,
 
     /// The receive ring could not hold what the line drove.
     pub fn raiseOverrun(self: *Errors) void {
@@ -38,20 +44,40 @@ pub const Errors = struct {
         self.overruns +%= 1;
     }
 
-    /// A store to CFCLR. The bit comes out of the value the access carries,
-    /// already folded into the register's lanes by the caller, never out of a
-    /// shadow this write-only register has not got.
+    pub fn raiseParity(self: *Errors) void {
+        self.parity = true;
+        self.parity_errors +%= 1;
+    }
+
+    pub fn raiseFraming(self: *Errors) void {
+        self.framing = true;
+        self.framing_errors +%= 1;
+    }
+
+    /// On silicon, CSR.ORER halts new reception until firmware clears it.
+    pub fn halted(self: *const Errors) bool {
+        return self.overrun;
+    }
+
+    /// A store to CFCLR. The bits come out of the value the access carries,
+    /// already folded into the register's lanes by the caller.
     pub fn clear(self: *Errors, value: u32) void {
         if (sci_status.clearsOverrun(value)) self.overrun = false;
+        if (sci_status.clearsParity(value)) self.parity = false;
+        if (sci_status.clearsFraming(value)) self.framing = false;
     }
 
     /// The CSR error bits this channel is currently reporting.
     pub fn flags(self: *const Errors) u32 {
-        return if (self.overrun) sci_status.csr.orer else 0;
+        var bits: u32 = 0;
+        if (self.overrun) bits |= sci_status.csr.orer;
+        if (self.parity) bits |= sci_status.csr.per;
+        if (self.framing) bits |= sci_status.csr.fer;
+        return bits;
     }
 
     pub fn quiet(self: *const Errors) bool {
-        return self.overruns == 0;
+        return self.overruns == 0 and self.parity_errors == 0 and self.framing_errors == 0;
     }
 };
 
@@ -115,4 +141,20 @@ test "a cleared flag rises again on the next overrun" {
     errors.raiseOverrun();
     try std.testing.expect(errors.flags() & status.csr.orer != 0);
     try std.testing.expectEqual(@as(u32, 2), errors.overruns);
+}
+
+test "FER and PER latch, report in CSR flags, and clear via CFCLR" {
+    var errors = sci_error.Errors{};
+    errors.raiseParity();
+    errors.raiseFraming();
+    try std.testing.expect(errors.flags() & status.csr.per != 0);
+    try std.testing.expect(errors.flags() & status.csr.fer != 0);
+    try std.testing.expect(!errors.quiet());
+    errors.clear(status.cfclr.perc);
+    try std.testing.expectEqual(@as(u32, 0), errors.flags() & status.csr.per);
+    try std.testing.expect(errors.flags() & status.csr.fer != 0);
+    errors.clear(status.cfclr.ferc);
+    try std.testing.expectEqual(@as(u32, 0), errors.flags());
+    try std.testing.expectEqual(@as(u32, 1), errors.parity_errors);
+    try std.testing.expectEqual(@as(u32, 1), errors.framing_errors);
 }

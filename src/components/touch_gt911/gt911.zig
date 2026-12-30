@@ -66,6 +66,8 @@ pub const Panel = struct {
     taken: usize = 0,
     /// The contact waiting to be read/acked, if there is one.
     armed: ?Contact = null,
+    /// Whether the armed contact was already counted in `reported`.
+    armed_reported: bool = false,
     queued: [queue_depth]Contact = @splat(Contact{}),
     queued_len: usize = 0,
     queued_pos: usize = 0,
@@ -86,6 +88,7 @@ pub const Panel = struct {
     /// Arm a contact directly, the way a single tap arrives.
     pub fn press(self: *Panel, contact: Contact) void {
         self.armed = contact;
+        self.armed_reported = false;
     }
 
     /// Queue a contact for a later frame. The head is armed on the next
@@ -109,6 +112,7 @@ pub const Panel = struct {
         if (self.armed != null) return;
         if (self.queued_pos >= self.queued_len) return;
         self.armed = self.queued[self.queued_pos];
+        self.armed_reported = false;
         self.queued_pos += 1;
     }
 
@@ -121,6 +125,7 @@ pub const Panel = struct {
         }
         if (self.pointer == reg.status and byte == 0) {
             self.armed = null;
+            self.armed_reported = false;
             self.acked += 1;
         }
     }
@@ -149,7 +154,10 @@ pub const Panel = struct {
         var rec: [record.bytes]u8 = @splat(0);
         if (self.armed) |contact| {
             fillPoint(contact, &rec);
-            if (total == max_burst) self.reported += 1;
+            if (total == max_burst and !self.armed_reported) {
+                self.armed_reported = true;
+                self.reported += 1;
+            }
         }
         @memcpy(into[1..total], rec[0 .. total - 1]);
         return total;
@@ -164,7 +172,10 @@ pub const Panel = struct {
             return 0;
         };
         fillPoint(contact, into[0..record.bytes]);
-        self.reported += 1;
+        if (!self.armed_reported) {
+            self.armed_reported = true;
+            self.reported += 1;
+        }
         return record.bytes;
     }
 

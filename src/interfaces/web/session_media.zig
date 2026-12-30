@@ -299,8 +299,10 @@ pub fn collectTelemetry(board: *const Board) cp.TelemetrySink {
         sink.emit(.{ .subsystem = "switches", .key = sw.name, .value = .{ .boolean = !high } });
     }
     sink.emit(.{ .subsystem = "display", .key = "frames", .value = .{ .uint = board.display.system.frames } });
-    sink.emit(.{ .subsystem = "sdhi", .key = "reads", .value = .{ .uint = board.card.reads } });
-    sink.emit(.{ .subsystem = "sdhi", .key = "writes", .value = .{ .uint = board.card.writes } });
+    const sdhi_reads = board.card[0].reads + board.card[1].reads;
+    const sdhi_writes = board.card[0].writes + board.card[1].writes;
+    sink.emit(.{ .subsystem = "sdhi", .key = "reads", .value = .{ .uint = sdhi_reads } });
+    sink.emit(.{ .subsystem = "sdhi", .key = "writes", .value = .{ .uint = sdhi_writes } });
     return sink;
 }
 

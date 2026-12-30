@@ -34,7 +34,9 @@
 //! struct; it is shadowed so a read-modify-write survives, and never read.
 const std = @import("std");
 
+pub const aes_ctr = @import("aes_ctr.zig");
 pub const control = @import("control.zig");
+const external_port = @import("../../core/cpu/memory/external_port.zig");
 const periph = @import("../registry.zig");
 pub const region = @import("region.zig");
 
@@ -85,6 +87,9 @@ pub const Channel = struct {
     backwards: bool = false,
     /// Conversion-area stores made while the core was decrypting.
     live_area_writes: u32 = 0,
+    key: [32]u8 = @splat(0),
+    iv: [16]u8 = @splat(0),
+    stage_index: u8 = 0,
 
     pub fn quiet(self: *const Channel) bool {
         return self.self_tests == 0 and self.staged == 0 and self.staged_dark == 0 and
@@ -169,7 +174,7 @@ pub const Channel = struct {
         switch (local) {
             off.convareast, off.convaread => self.setArea(index, local, value),
             off.reg00 => self.setControl(value),
-            off.reg03 => self.stage(),
+            off.reg03 => self.stage(value),
             else => self.setShadow(local, value),
         }
     }
@@ -197,11 +202,44 @@ pub const Channel = struct {
         if (control.testRequested(value)) self.self_tests +%= 1;
         const was_on = self.enabled();
         self.reg00 = control.stored(value);
-        if (self.enabled() and !was_on) self.enables +%= 1;
+        if (self.enabled() and !was_on) {
+            self.enables +%= 1;
+            self.stage_index = 0;
+        }
     }
 
-    fn stage(self: *Channel) void {
-        if (self.enabled()) self.staged +%= 1 else self.staged_dark +%= 1;
+    fn stage(self: *Channel, value: u32) void {
+        if (!self.enabled()) {
+            self.staged_dark +%= 1;
+            return;
+        }
+        self.staged +%= 1;
+        const key_words: u8 = switch (self.keySize()) {
+            .bits192 => 6,
+            .bits256 => 8,
+            else => 4,
+        };
+        const idx = self.stage_index;
+        if (idx < key_words) {
+            std.mem.writeInt(u32, self.key[@as(usize, idx) * 4 ..][0..4], value, .little);
+            self.stage_index = idx + 1;
+        } else if (idx < key_words + 4) {
+            const iv_word = idx - key_words;
+            std.mem.writeInt(u32, self.iv[@as(usize, iv_word) * 4 ..][0..4], value, .little);
+            self.stage_index = idx + 1;
+        }
+    }
+
+    pub fn setKeyIv(self: *Channel, key_bytes: []const u8, iv_bytes: [16]u8) void {
+        @memset(&self.key, 0);
+        const n = @min(key_bytes.len, self.key.len);
+        @memcpy(self.key[0..n], key_bytes[0..n]);
+        self.iv = iv_bytes;
+    }
+
+    pub fn decryptInPlace(self: *const Channel, address: u32, bytes: []u8) void {
+        if (!self.covers(address)) return;
+        aes_ctr.decryptSlice(self.key, self.keySize(), self.iv, address, bytes);
     }
 
     fn setShadow(self: *Channel, local: u32, value: u32) void {
@@ -250,6 +288,15 @@ pub const Dotf = struct {
         unit.writeWord(index, aligned, placed);
     }
 
+    pub fn decryptXip(self: *const Dotf, channel: usize, address: u32, bytes: []u8) void {
+        if (channel >= channel_count) return;
+        self.channels[channel].decryptInPlace(address, bytes);
+    }
+
+    pub fn xipDecrypt(self: *const Dotf) external_port.XipDecrypt {
+        return .{ .context = self, .decryptFn = decryptXipThunk };
+    }
+
     pub fn block(self: *Dotf) periph.Block {
         return .{
             .name = "DOTF",
@@ -295,6 +342,16 @@ fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Dotf = @ptrCast(@alignCast(context));
     self.write(address, width, value);
+}
+
+fn decryptXipThunk(context: *const anyopaque, address: u32, bytes: []u8) void {
+    const self: *const Dotf = @ptrCast(@alignCast(context));
+    for (&self.channels) |*ch| {
+        if (ch.covers(address)) {
+            ch.decryptInPlace(address, bytes);
+            return;
+        }
+    }
 }
 
 /// The address of one channel's register window, so a test or a later slice
@@ -599,7 +656,32 @@ test "clearing an out-of-window region back to zero still breaks quiet" {
     try std.testing.expect(!unit.channels[0].quiet());
 }
 
+test "DOTF AES-CTR decrypts covered XSPI addresses and leaves uncovered addresses raw" {
+    var unit = dotf.Dotf.init();
+    unit.write(dotf.win_base + dotf.off.convaread, 4, 0x8000_0000);
+    unit.write(dotf.win_base + dotf.off.convareast, 4, 0x8000_0000);
+    // Enable AES-128 CTR: AES_EN (b9) | KEYSIZE=01b (b24) | MODE=CTR (10b << 28)
+    const reg00: u32 = (1 << 9) | (1 << 24) | (2 << 28);
+    unit.write(dotf.win_base + dotf.off.reg00, 4, reg00);
+    for ([_]u32{ 0x0302_0100, 0x0706_0504, 0x0B0A_0908, 0x0F0E_0D0C }) |kw| {
+        unit.write(dotf.win_base + dotf.off.reg03, 4, kw);
+    }
+    for ([_]u32{ 0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444 }) |ivw| {
+        unit.write(dotf.win_base + dotf.off.reg03, 4, ivw);
+    }
+    var buf = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF };
+    const orig = buf;
+    unit.decryptXip(0, 0x8000_0010, &buf);
+    try std.testing.expect(!std.mem.eql(u8, &orig, &buf));
+    unit.decryptXip(0, 0x8000_0010, &buf);
+    try std.testing.expectEqualSlices(u8, &orig, &buf);
+    // Outside region (0x8000_2000) stays untouched.
+    unit.decryptXip(0, 0x8000_2000, &buf);
+    try std.testing.expectEqualSlices(u8, &orig, &buf);
+}
+
 test {
+    _ = aes_ctr;
     _ = control;
     _ = region;
 }

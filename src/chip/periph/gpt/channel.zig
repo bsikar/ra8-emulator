@@ -189,8 +189,16 @@ pub const Channel = struct {
             const base = if (side == .a) buf.off.buffer_a else buf.off.buffer_b;
             return win.lane(self.buffered.value(side), local - base);
         }
+        if (buf.whichDouble(local)) |side| {
+            const base = if (side == .a) buf.off.double_a else buf.off.double_b;
+            return win.lane(self.buffered.doubleValue(side), local - base);
+        }
         if (prd.which(local)) |part| {
-            const base = if (part == .live) prd.off.gtpr else prd.off.gtpbr;
+            const base: u32 = switch (part) {
+                .live => prd.off.gtpr,
+                .buffer => prd.off.gtpbr,
+                .double_buf => prd.off.gtpdbr,
+            };
             return win.lane(self.period.value(part), local - base);
         }
         return switch (win.cellOf(local)) {
@@ -214,8 +222,17 @@ pub const Channel = struct {
             self.buffered.set(side, win.merge(self.buffered.value(side), local - base, byte));
             return;
         }
+        if (buf.whichDouble(local)) |side| {
+            const base = if (side == .a) buf.off.double_a else buf.off.double_b;
+            self.buffered.setDouble(side, win.merge(self.buffered.doubleValue(side), local - base, byte));
+            return;
+        }
         if (prd.which(local)) |part| {
-            const base = if (part == .live) prd.off.gtpr else prd.off.gtpbr;
+            const base: u32 = switch (part) {
+                .live => prd.off.gtpr,
+                .buffer => prd.off.gtpbr,
+                .double_buf => prd.off.gtpdbr,
+            };
             self.period.set(part, win.merge(self.period.value(part), local - base, byte));
             return;
         }

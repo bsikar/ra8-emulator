@@ -1,15 +1,6 @@
-//! Ten SCI_B channels at 0x4035_8000, stride 0x100 (HUM Ch29;
-//! ra8_hal/regs/sci.zig). The EK-RA8D2 console uses SCI8 on PD02/PD03.
-//!
-//! RDR/+0x00 and TDR/+0x04 use byte 0. Accesses missing that lane are
-//! rejected and counted; refused reads do not consume queued input.
-//! CCR0/+0x08 controls RE/TE and interrupt enables; CSR/+0x48 reports
-//! TDRE/TEND/RDRF/RXDMON. FIFO status is at +0x50/+0x54 and flag clears
-//! at +0x68/+0x70 are write-one-to-clear.
-//!
-//! TDR captures output immediately, with TDRE/TEND set; there is no baud clock.
-//! Host-fed receive rings determine RDRF. lin.zig owns the LIN registers and
-//! the self-clearing XCR1.TCST break strobe.
+//! Ten SCI_B channels at 0x4035_8000, stride 0x100 (HUM Ch38; ra8_hal/regs/sci.zig).
+//! RDR/+0x00 and TDR/+0x04 use byte 0; CCR0..DCR/ICR/XCR0..2 round-trip per channel;
+//! CSR/ISR/FRSR/FTSR/XSR0..1 are read-only and CFCLR/ICFCLR/FFCLR/XFCLR are W1C.
 
 const std = @import("std");
 
@@ -25,7 +16,9 @@ pub const spi = @import("spi.zig");
 pub const device = sci_device;
 pub const error_latches = @import("error_latches.zig");
 const lanes = @import("../lanes.zig");
+pub const regs = @import("regs.zig");
 pub const ring = @import("ring.zig");
+pub const simple_i2c = @import("simple_i2c.zig");
 
 /// SCI_B geometry. The Non-secure alias is folded onto this base by the bus
 /// before anything here sees it.
@@ -94,9 +87,7 @@ pub const Channel = struct {
     received: u32 = 0,
     /// TDR writes made while CCR0.TE was clear, which silicon does not send.
     unsent: u32 = 0,
-    /// Bytes a device on the line drove back while CCR0.RE was clear. A
-    /// receiver that was never enabled hears nothing on silicon, so these
-    /// are gone rather than waiting in the ring.
+    /// Bytes driven back while CCR0.RE was clear (dropped on silicon).
     unheard: u32 = 0,
     /// Stores aimed at CSR, FRSR or FTSR: the controller owns those words.
     status_stores: u32 = 0,
@@ -111,9 +102,9 @@ pub const Channel = struct {
     ccr3: u32 = 0,
     /// Simple-SPI frames nothing answered, clocked in off an idle line.
     idle_frames: u32 = 0,
-    /// The Simple LIN half of this channel.
     lin: sci_lin.Lin = .{},
-    /// What is on this channel's line, if anything.
+    regs: regs.Shadow = .{},
+    i2c: simple_i2c.SimpleI2c = .{},
     device: ?Device = null,
 
     pub fn enabled(self: *const Channel, bit: u32) bool {
@@ -125,7 +116,7 @@ pub const Channel = struct {
             self.unsent == 0 and self.unheard == 0 and self.status_stores == 0 and
             self.unnamed_reads == 0 and self.unnamed_stores == 0 and
             self.idle_frames == 0 and
-            self.errors.quiet() and self.lin.quiet();
+            self.errors.quiet() and self.lin.quiet() and self.i2c.quiet();
     }
 
     /// CSR as this channel answers it. What those bits mean, and why they
@@ -134,9 +125,9 @@ pub const Channel = struct {
         return sci_status.common(self.readable()) | self.errors.flags();
     }
 
-    /// Take bytes off the line into the ring, raising the overrun latch when
-    /// the ring could not hold them all.
+    /// Take bytes off the line into the ring, halting on ORER until cleared.
     pub fn receive(self: *Channel, data: []const u8) void {
+        if (self.errors.halted()) return;
         if (self.rx.push(data)) self.errors.raiseOverrun();
     }
 
@@ -194,9 +185,16 @@ pub const Sci = struct {
         self.channels[channel].receive(data);
     }
 
-    /// Queue host bytes onto whichever channel acts as the board console.
     pub fn feedConsole(self: *Sci, data: []const u8) void {
         self.feed(self.console_index, data);
+    }
+
+    pub fn injectParityError(self: *Sci, channel: usize) void {
+        if (channel < channels) self.channels[channel].errors.raiseParity();
+    }
+
+    pub fn injectFramingError(self: *Sci, channel: usize) void {
+        if (channel < channels) self.channels[channel].errors.raiseFraming();
     }
 
     /// Put a device on one channel's line.
@@ -205,12 +203,7 @@ pub const Sci = struct {
         self.channels[channel].device = on_line;
     }
 
-    /// The console events that are due right now. The transmitter is always
-    /// drained in this model, so TXI and TEI are due whenever the firmware has
-    /// their enables set alongside TE; RXI is due only while the receiver is
-    /// enabled and a host byte is actually queued. Raised at the chunk
-    /// boundary by whoever owns the event links, which keeps this file free of
-    /// any knowledge of the interrupt controller.
+    /// Console events due now (raised at chunk boundary by board).
     pub fn dueEvents(self: *const Sci) Due {
         var due = Due{};
         const channel = &self.channels[self.console_index];
@@ -222,9 +215,7 @@ pub const Sci = struct {
         return due;
     }
 
-    /// A read of any width. The window is 32-bit registers, so the access is
-    /// served from the word it lands in and then cut to the bytes it names:
-    /// TDRE is bit 29, and a driver polling it with a byte load reads CSR+3.
+    /// Sub-word/word register read cut to the addressed byte lanes.
     pub fn read(self: *Sci, address: u32, width: u3) u32 {
         const offset = address -% win_base;
         const index = offset / stride;
@@ -244,18 +235,18 @@ pub const Sci = struct {
             off_csr => channel.status(),
             off_frsr => sci_status.receive(channel.readable()),
             off_ftsr => sci_status.transmit,
-            // The clear strobes are write-only, and nothing else in the
-            // channel answers: zero beats the sparse file's alternating
-            // stand-in here, because these are registers with no value.
-            else => if (sci_lin.owns(offset)) channel.lin.read(offset) else 0,
+            else => self.readAux(channel, offset),
         };
     }
 
-    /// RDR takes the oldest queued byte, and only for an access that names
-    /// RDAT. A load of a byte above it leaves the ring alone: taking a
-    /// character for a read that cannot carry it loses the character. A read
-    /// with the receiver disabled, or with nothing queued, reads zero and is
-    /// not counted as received.
+    fn readAux(_: *const Sci, channel: *const Channel, offset: u32) u32 {
+        if (sci_lin.owns(offset)) return channel.lin.read(offset);
+        if (simple_i2c.owns(offset)) return channel.i2c.read(offset);
+        if (regs.Shadow.owns(offset)) return channel.regs.read(offset, channel.control);
+        return 0;
+    }
+
+    /// RDR takes the oldest queued byte when naming RDAT with RE set.
     fn readData(self: *Sci, index: usize, at: u32) u32 {
         const channel = &self.channels[index];
         if (at != 0) {
@@ -280,38 +271,33 @@ pub const Sci = struct {
 
     fn writeRegister(self: *Sci, index: usize, word: u32, lane: u32, width: u3, value: u32) void {
         const channel = &self.channels[index];
-        if (sci_status.readOnly(word)) {
+        if (sci_status.readOnly(word) or simple_i2c.readOnly(word) or regs.Shadow.readOnly(word)) {
             channel.status_stores +%= 1;
             return;
         }
         switch (word) {
-            // TDAT is TDR[7:0]. A narrow store that does not name that byte
-            // carries no character, and the bits above it are the parity and
-            // multiprocessor fields nothing here interprets.
+            // TDAT is TDR[7:0].
             off_tdr => if (lane == 0) {
                 self.writeData(index, @truncate(value & data_mask));
             } else {
                 channel.unnamed_stores +%= 1;
             },
-            // A narrow store leaves the bytes it does not name where they
-            // were, so setting RE with a byte store to CCR0+0 keeps the
-            // interrupt enables sitting in the bytes above it.
+            // Narrow stores preserve untouched byte lanes.
             off_ccr0 => channel.control = lanes.merge(channel.control, lane, width, value),
             off_ccr3 => channel.ccr3 = lanes.merge(channel.ccr3, lane, width, value),
-            // CFCLR is write-1-to-clear. Most of what it names this model
-            // derives rather than latches, so clearing those changes nothing;
-            // ORER is the one real latch, and the bit comes out of the value
-            // the access carries, never out of a shadow this register has not
-            // got.
+            // CFCLR is write-1-to-clear for ORER/PER/FER latches.
             off_cfclr => channel.errors.clear(lanes.merge(0, lane, width, value)),
-            // FFCLR clears FRSR.DR, which follows the queue here.
-            else => if (sci_lin.owns(word)) channel.lin.write(word, lane, width, value),
+            else => self.writeAux(channel, word, lane, width, value),
         }
     }
 
-    /// A byte handed to the transmitter. With CCR0.TE clear the transmitter is
-    /// not running, so the frame is never launched: the write is counted and
-    /// dropped, which is what silicon does and what the emulator used to hide.
+    fn writeAux(_: *Sci, channel: *Channel, word: u32, lane: u32, width: u3, value: u32) void {
+        if (sci_lin.owns(word)) return channel.lin.write(word, lane, width, value);
+        if (simple_i2c.owns(word)) return channel.i2c.write(word, lane, width, value);
+        if (regs.Shadow.owns(word)) channel.regs.write(word, lane, width, value);
+    }
+
+    /// A byte handed to the transmitter; dropped and counted when CCR0.TE=0.
     fn writeData(self: *Sci, index: usize, byte: u8) void {
         const channel = &self.channels[index];
         if (!channel.enabled(ccr0.te)) {
@@ -324,16 +310,11 @@ pub const Sci = struct {
         self.deliver(index, byte);
     }
 
-    /// Hand a sent byte to whatever is on the line and queue what it drives
-    /// back. A reply arriving with CCR0.RE clear is lost, not banked: the
-    /// receiver is not running, and an emulator that queues it anyway lets a
-    /// driver that never enabled the receiver read its answers later and
-    /// pass a run it would fail on the bench.
     fn deliver(self: *Sci, index: usize, byte: u8) void {
         const channel = &self.channels[index];
+        if (simple_i2c.activeMode(channel.ccr3)) return self.deliverI2c(channel, byte);
         const on_line = channel.device orelse return self.clockIdle(index);
-        // A device wired to the channel's SPI pins is not on the line while
-        // the channel is running as a UART (src/chip/periph/sci/device.zig).
+        // SPI-only devices only answer in Simple-SPI mode.
         if (on_line.spi_only and !spi.simpleSpi(channel.ccr3)) return self.clockIdle(index);
         const answer = on_line.feed(byte);
         if (answer.len == 0) return self.clockIdle(index);
@@ -344,9 +325,17 @@ pub const Sci = struct {
         channel.receive(answer);
     }
 
-    /// A Simple-SPI frame nothing answered still clocked one in: the channel
-    /// drives the clock, so the receiver shifts the level the line sat at,
-    /// and an unconnected CIPO sits high. Asynchronous channels are untouched.
+    fn deliverI2c(_: *Sci, channel: *Channel, byte: u8) void {
+        const xfer = channel.i2c.transferByte(byte, channel.device);
+        if (xfer.reply.len == 0) return;
+        if (!channel.enabled(ccr0.re)) {
+            channel.unheard +%= @intCast(xfer.reply.len);
+            return;
+        }
+        channel.receive(xfer.reply);
+    }
+
+    /// Clock in 0xFF on an idle Simple-SPI line.
     fn clockIdle(self: *Sci, index: usize) void {
         const channel = &self.channels[index];
         if (!spi.simpleSpi(channel.ccr3)) return;
@@ -795,6 +784,8 @@ test {
     _ = sci_status;
     _ = snapshot;
     _ = input;
+    _ = regs;
+    _ = simple_i2c;
     _ = spi;
     _ = tap;
 }
@@ -810,4 +801,61 @@ fn put(unit: *sci.Sci, channel: usize, text: []const u8) void {
     for (text) |byte| {
         unit.write(sci.regAddress(channel, sci.off_tdr), 4, byte);
     }
+}
+
+test "SCI_B full register window CCR1/CCR2/MDDR/CCR4/FCR/DCR round-trips" {
+    var unit = sci.Sci.init();
+    const ch: usize = 2;
+    unit.write(sci.regAddress(ch, sci.regs.off.ccr1), 4, 0x1000_0300);
+    unit.write(sci.regAddress(ch, sci.regs.off.ccr2), 4, 0xAA20_1230);
+    unit.write(sci.regAddress(ch, sci.regs.off.ccr4), 4, 0x0003_0007);
+    unit.write(sci.regAddress(ch, sci.regs.off.fcr), 4, 0x0010_0404);
+    unit.write(sci.regAddress(ch, sci.regs.off.dcr), 4, 0x0000_0102);
+    try std.testing.expectEqual(@as(u32, 0x1000_0300), unit.read(sci.regAddress(ch, sci.regs.off.ccr1), 4));
+    try std.testing.expectEqual(@as(u32, 0xAA20_1230), unit.read(sci.regAddress(ch, sci.regs.off.ccr2), 4));
+    try std.testing.expectEqual(@as(u32, 0xAA), unit.read(sci.regAddress(ch, sci.regs.off.ccr2) + 3, 1));
+    try std.testing.expectEqual(@as(u32, 0x0003_0007), unit.read(sci.regAddress(ch, sci.regs.off.ccr4), 4));
+    try std.testing.expectEqual(@as(u32, 0x0010_0404), unit.read(sci.regAddress(ch, sci.regs.off.fcr), 4));
+    try std.testing.expectEqual(@as(u32, 0x0000_0102), unit.read(sci.regAddress(ch, sci.regs.off.dcr), 4));
+}
+
+test "ORER halts new reception until CFCLR.ORERC clears it" {
+    var unit = sci.Sci.init();
+    open(&unit, sci.console_channel);
+    flood(&unit, sci.console_channel);
+    while (unit.read(sci.regAddress(sci.console_channel, sci.off_rdr), 4) != 0) {}
+    unit.feed(sci.console_channel, "X");
+    try std.testing.expectEqual(@as(u32, 0), unit.read(sci.regAddress(sci.console_channel, sci.off_rdr), 4));
+    unit.write(sci.regAddress(sci.console_channel, sci.off_cfclr), 4, sci.cfclr.orerc);
+    unit.feed(sci.console_channel, "Y");
+    try std.testing.expectEqual(@as(u32, 'Y'), unit.read(sci.regAddress(sci.console_channel, sci.off_rdr), 4));
+}
+
+test "FER and PER surface in CSR and clear via CFCLR" {
+    var unit = sci.Sci.init();
+    const ch: usize = 1;
+    unit.injectParityError(ch);
+    unit.injectFramingError(ch);
+    const csr_addr = sci.regAddress(ch, sci.off_csr);
+    const cfclr_addr = sci.regAddress(ch, sci.off_cfclr);
+    try std.testing.expect(unit.read(csr_addr, 4) & (sci.csr.per | sci.csr.fer) == (sci.csr.per | sci.csr.fer));
+    unit.write(cfclr_addr, 4, sci.cfclr.perc | sci.cfclr.ferc);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(csr_addr, 4) & (sci.csr.per | sci.csr.fer));
+}
+
+test "Simple I2C mode drives ICR/ISR and exchanges with an attached device" {
+    var unit = sci.Sci.init();
+    const ch: usize = 4;
+    var thing = Echo{ .on = 0x55, .reply = "Z" };
+    unit.attachDevice(ch, thing.device());
+    unit.write(sci.regAddress(ch, sci.off_ccr3), 4, sci.spi.mod.simple_iic << sci.spi.mod.shift);
+    open(&unit, ch);
+    unit.write(sci.regAddress(ch, sci.simple_i2c.off.icr), 4, sci.simple_i2c.icr.iicstareq);
+    try std.testing.expect(unit.read(sci.regAddress(ch, sci.simple_i2c.off.isr), 4) & sci.simple_i2c.isr.iicstif != 0);
+    unit.write(sci.regAddress(ch, sci.off_tdr), 4, 0x55);
+    try std.testing.expectEqual(
+        @as(u32, 0),
+        unit.read(sci.regAddress(ch, sci.simple_i2c.off.isr), 4) & sci.simple_i2c.isr.iicackr,
+    );
+    try std.testing.expectEqual(@as(u32, 'Z'), unit.read(sci.regAddress(ch, sci.off_rdr), 4));
 }

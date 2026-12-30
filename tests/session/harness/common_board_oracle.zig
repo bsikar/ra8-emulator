@@ -24,7 +24,7 @@ pub const board_included = .{
     "pwm_delay",       "ptp",         "monitors",             "watchdog",       "heartbeat",  "link",             "receiver",
     "host",            "causes",      "control",              "clears",         "caches",     "regions",          "regions_ns",
     "guard",           "partitions",  "ra4t1",                "ext",            "reboot",     "part",             "fcache",
-    "hx",
+    "hx",              "host_card1",
 };
 
 pub const board_excluded = .{
@@ -54,7 +54,7 @@ comptime {
 }
 
 pub fn hashPanel(h: *Hasher, panel: *const ra8.components.eink.Panel) void {
-    h.autoExcept(panel.*, .{ "planes", "refresh_hook", "refresh_log_hook", "event_hook" });
+    h.autoExcept(panel.*, .{ "planes", "refresh_hook", "refresh_log_hook", "event_hook", "hrdy_pins" });
     h.autoExcept(panel.planes, .{ "allocator", "image", "glass", "obs" });
     inline for (.{ panel.planes.image, panel.planes.glass }) |plane| {
         h.int(plane.width);
@@ -133,6 +133,7 @@ fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
         "dtc.issuer",
         "dtc.twin",
         "i3c.devices",
+        "canfd.bus",
     });
 }
 
@@ -140,11 +141,13 @@ fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
     inline for (.{
         "links",       "pinfunc",  "checksum", "dataops",    "accuracy",
         "comparators", "analog",   "shutoff",  "dma_module", "microphone",
-        "can",         "lowpower", "monitors", "link",       "receiver",
-        "host",
+        "lowpower",    "monitors", "link",
     }) |name| h.auto(@field(board, name));
 
     h.autoExcept(board.adc, .{"sampler"});
+    h.autoExcept(board.can, .{"bus"});
+    h.autoExcept(board.receiver, .{"frame_source"});
+    h.autoExcept(board.host, .{"dcs_hook"});
     h.autoExcept(board.events, .{"issuer"});
     h.autoExcept(board.transfers, .{ "twin", "issuer" });
     h.autoExcept(board.transfers1, .{ "twin", "issuer" });
@@ -168,7 +171,9 @@ fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
         "vreg.protection",
         "watchdog1.event_hook",
         "flash1.part",
+        "flash1.part_cs1",
         "flash1.octa",
+        "flash1.dotf",
     });
     h.autoExcept(board.raster, .{ "domain", "memory" });
     h.autoExcept(board.rswitch, .{
@@ -228,12 +233,15 @@ fn hashBusesDisplayAndStorage(h: *Hasher, board: *const Board) void {
 
     h.autoExcept(board.sd, .{"img"});
     h.autoExcept(board.sd.img, .{ "allocator", "blocks", "obs" });
-    h.autoExcept(board.card, .{"card"});
+    h.autoExcept(board.card[0], .{"card"});
     h.autoExcept(board.host_card, .{"img"});
     h.autoExcept(board.host_card.img, .{ "allocator", "blocks", "obs" });
+    h.autoExcept(board.card[1], .{"card"});
+    h.autoExcept(board.host_card1, .{"img"});
+    h.autoExcept(board.host_card1.img, .{ "allocator", "blocks", "obs" });
 
     h.autoExcept(board.options, .{ "otp", "memory", "backing" });
-    h.autoExcept(board.flash, .{ "part", "octa" });
+    h.autoExcept(board.flash, .{ "part", "part_cs1", "octa", "dotf" });
     h.int(board.nor.capacity);
     h.int(board.nor.live());
 

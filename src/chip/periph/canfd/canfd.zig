@@ -1,19 +1,9 @@
-//! CAN-FD controllers: CANFD0 at 0x4038_0000, CANFD1 at 0x4038_2000 (0x1920 span).
-//!
-//! Internal loopback only (no external bus). Both global and channel state
-//! machines reset into reset mode; TX via CFDTMC[0].TMTR requires operation
-//! mode or is refused and counted. RX FIFO 0 queues frames oldest-first (full
-//! drops are counted; empty CFDRFPCTR pops are refused and counted, reading 0
-//! once drained).
-//!
-//! Status registers reject direct writes, narrow stores merge byte lanes,
-//! CFDCnERFL uses write-0-to-clear (`error_flags.zig`), and mode transitions
-//! are ignored while asleep (`sleep.zig`). Acceptance filter passes all frames
-//! when CFDGAFL is empty. Bit timing, other FIFOs/TX queues, error counters,
-//! and non-RX-FIFO interrupts are not modelled.
+//! CAN-FD controllers (0x4038_0000 / 0x4038_2000): MB0..3, RX FIFO0..7, bus hook, TEC/REC.
 const std = @import("std");
 
-const errors = @import("error_flags.zig");
+pub const bus_ext = @import("bus_ext.zig");
+pub const counters = @import("counters.zig");
+pub const error_flags = @import("error_flags.zig");
 pub const fifo = @import("fifo.zig");
 const lanes = @import("../lanes.zig");
 const periph = @import("../registry.zig");
@@ -22,90 +12,65 @@ pub const rx = @import("rx/rx.zig");
 pub const sleep = @import("sleep.zig");
 pub const tx_status = @import("tx_status.zig");
 
-/// The geometry, the offsets and the field masks, split into
-/// regs.zig and reached through the block the way the other parts of
-/// it are.
-const unit0_base = regs.unit0_base;
-const unit1_base = regs.unit1_base;
 pub const win_span = regs.win_span;
-const unit_count = regs.unit_count;
 pub const off_cnctr = regs.off_cnctr;
 pub const off_cnsts = regs.off_cnsts;
 pub const off_gctr = regs.off_gctr;
 pub const off_gsts = regs.off_gsts;
-const off_rfsts0 = regs.off_rfsts0;
-const off_rfpctr0 = regs.off_rfpctr0;
-const off_tmc0 = regs.off_tmc0;
 pub const off_tmsts0 = regs.off_tmsts0;
-const off_afl = regs.off_afl;
-const off_rf0 = regs.off_rf0;
-const off_tm0 = regs.off_tm0;
-const afl = regs.afl;
+pub const off_rfsts0 = regs.off_rfsts0;
+pub const off_rfpctr0 = regs.off_rfpctr0;
+pub const off_tmc0 = regs.off_tmc0;
+pub const off_afl = regs.off_afl;
+pub const off_rf0 = regs.off_rf0;
+pub const off_tm0 = regs.off_tm0;
 pub const field = regs.field;
 pub const event = regs.event;
 pub const Due = regs.Due;
 pub const Mode = regs.Mode;
+pub const BusHook = bus_ext.BusHook;
 
-/// The error-flag rule, reached as `canfd.error_flags` the way the other
-/// split parts of this block are reached through it.
-pub const error_flags = errors;
+const WriteOutcome = struct {
+    rx_delivered: bool = false,
+    tx_completed: bool = false,
+    err_raised: bool = false,
+    tx_frame: ?fifo.Frame = null,
+};
 
-const part = lanes.part;
-const merge = lanes.merge;
-
-const shadow_words: usize = win_span / 4;
-const frame_span: u32 = @as(u32, fifo.frame_words) * 4;
-
-/// One controller: the two mode machines, the receive FIFO, and what the run
-/// should be told about the traffic it was given.
 pub const Unit = struct {
-    /// The state machines, both in reset from power-up as on silicon.
     global: Mode = .reset,
     channel: Mode = .reset,
-    /// Both sleep requests, set from power-up. See sleep.zig.
     dozing: sleep.Pair = .{},
-    /// CFDTMC[0], with TMTR cleared once the frame has gone.
     tmc: u32 = 0,
-    /// CFDTMSTS[0], the transmit result. Set by the controller, cleared by
-    /// software, and the gate on every later request. See
-    /// src/chip/periph/canfd/tx_status.zig.
     tx: tx_status.Status = .{},
-    /// CFDCnERFL: the error flags, which only the controller can raise.
-    faults: errors.Errors = .{},
+    extra_tx: bus_ext.ExtraTx = .{},
+    faults: error_flags.Errors = .{},
+    err_counters: counters.Counters = .{},
     queue: fifo.Fifo = .{},
-    shadow: [shadow_words]u32 = @splat(0),
-    /// Frames clocked out of the transmit buffer.
+    extra_rx: [7]bus_ext.RxSlot = @splat(.{}),
+    shadow: [win_span / 4]u32 = @splat(0),
     sent: u32 = 0,
-    /// Frames the filter accepted and a stage took.
     received: u32 = 0,
-    /// Frames transmitted and dropped by the acceptance filter.
     filtered: u32 = 0,
-    /// Transmit requests made out of operation mode: nothing left.
     refused: u32 = 0,
-    /// Accepted frames with no stage free.
     lost: u32 = 0,
-    /// CFDRFSTS[0]'s latched half: RFMLT, and the stores aimed at it. See
-    /// src/chip/periph/canfd/rx.status.zig.
     rx_sts: rx.status.Status = .{},
-    /// Accepted frames dropped because CFDRFCC.RFE was never set, so there
-    /// was no FIFO to queue them in. See src/chip/periph/canfd/rx.config.zig.
     unarmed: u32 = 0,
-    /// CFDRFCC[0], the RX FIFO's own configuration.
     rx: rx.config.Config = .{},
-    /// Pops of an empty FIFO.
     starved: u32 = 0,
-    /// Stores into a status register the controller owns.
     faked: u32 = 0,
 
     pub fn quiet(self: *const Unit) bool {
-        return self.sent == 0 and self.refused == 0 and self.starved == 0 and
-            self.faked == 0 and self.unarmed == 0 and self.faults.quiet() and
-            self.rx.quiet() and self.tx.quiet() and self.dozing.quiet() and
-            self.rx_sts.quiet() and
-            self.global == .reset and self.channel == .reset;
+        if (self.sent != 0 or self.refused != 0 or self.starved != 0 or self.faked != 0) return false;
+        if (self.unarmed != 0 or !self.faults.quiet() or !self.err_counters.quiet()) return false;
+        if (!self.rx.quiet() or !self.tx.quiet() or !self.extra_tx.quiet()) return false;
+        if (!self.dozing.quiet() or !self.rx_sts.quiet()) return false;
+        for (&self.extra_rx) |*slot| {
+            if (!slot.quiet()) return false;
+        }
+        return self.global == .reset and self.channel == .reset;
     }
 
-    /// Both machines have to be in operation before a frame can go.
     pub fn running(self: *const Unit) bool {
         return self.global == .operation and self.channel == .operation;
     }
@@ -119,192 +84,279 @@ pub const Unit = struct {
     }
 
     fn channelStatus(self: *const Unit) u32 {
-        return switch (self.channel) {
+        const mode_bits: u32 = switch (self.channel) {
             .reset => field.crststs,
             .halt => field.chltsts,
             .operation => 0,
         };
+        return mode_bits | self.err_counters.cnstsBits();
     }
 
-    /// CFDRFSTS: the queue's live state plus whatever RFMLT is still holding.
-    fn fifoStatus(self: *const Unit) u32 {
-        return self.rx_sts.read(self.queue.empty(), self.queue.full());
+    fn fifoStatus(self: *const Unit, idx: usize) u32 {
+        if (idx == 0) return self.rx_sts.read(self.queue.empty(), self.queue.full());
+        return if (idx < regs.rx_fifo_count) self.extra_rx[idx - 1].statusWord() else field.rfemp;
     }
 
-    /// Does the programmed filter let this identifier through? An entry is
-    /// active once its mask is non-zero, and with no active entry the filter
-    /// is open. Carried from dev, including the open-when-empty rule.
     pub fn accepts(self: *const Unit, id: u32) bool {
+        return self.matchFifoMask(id) != 0;
+    }
+
+    pub fn matchFifoMask(self: *const Unit, id: u32) u8 {
         var active = false;
-        for (0..afl.count) |slot| {
-            const entry = off_afl + @as(u32, @intCast(slot)) * afl.stride;
-            const mask = self.shadow[entry / 4 + 1] & fifo.id_mask.extended;
-            if (mask == 0) continue;
+        var mask_out: u8 = 0;
+        for (0..regs.afl.count) |slot| {
+            const entry = off_afl + @as(u32, @intCast(slot)) * regs.afl.stride;
+            const m = self.shadow[entry / 4 + 1] & fifo.id_mask.extended;
+            if (m == 0) continue;
             active = true;
             const wanted = self.shadow[entry / 4] & fifo.id_mask.extended;
-            if (id & mask == wanted & mask) return true;
+            if (id & m == wanted & m) mask_out |= bus_ext.fifoMaskFromP1(self.shadow[entry / 4 + 3]);
         }
-        return !active;
+        return if (active) mask_out else 0x01;
     }
 
-    /// Clock the frame in TX message buffer 0 out and, if the filter takes
-    /// it, into the receive FIFO. True when a stage took it, which is the
-    /// only case worth an event.
-    fn transmit(self: *Unit) bool {
-        if (!self.running()) {
-            self.refused +%= 1;
-            return false;
+    pub fn configureRxFifo(self: *Unit, idx: usize, word: u32) void {
+        if (idx == 0) {
+            self.rx.store(word, self.global == .reset);
+        } else if (idx < regs.rx_fifo_count) {
+            self.extra_rx[idx - 1].cfg.store(word, self.global == .reset);
         }
-        // TMTR is only honoured while TMTRF reads 00b. A result the
-        // firmware never cleared turns every later request away.
-        if (!self.tx.accepts()) return false;
-        var frame = fifo.Frame{};
-        for (&frame.words, 0..) |*word, index| {
-            word.* = self.shadow[off_tm0 / 4 + index];
-        }
-        // The frame left the buffer whatever the filter decides: the request
-        // completes and TMTR drops, as it does when the arbitration is won.
-        self.sent +%= 1;
-        self.tmc &= ~field.tmtr;
-        self.tx.complete();
-        if (!self.accepts(frame.id())) {
+    }
+
+    pub fn rxFifoWord(self: *const Unit, idx: usize, word_idx: u32) u32 {
+        if (idx == 0) return self.queue.word(word_idx);
+        return if (idx < regs.rx_fifo_count) self.extra_rx[idx - 1].queue.word(word_idx) else 0;
+    }
+
+    pub fn popFifo(self: *Unit, idx: usize) void {
+        const ok = if (idx == 0) self.queue.pop() else if (idx < regs.rx_fifo_count)
+            self.extra_rx[idx - 1].queue.pop()
+        else
+            true;
+        if (!ok) self.starved +%= 1;
+    }
+
+    pub fn deliverRx(self: *Unit, frame: fifo.Frame) bool {
+        const dest_mask = self.matchFifoMask(frame.id());
+        if (dest_mask == 0) {
             self.filtered +%= 1;
             return false;
         }
-        // A FIFO the firmware never enabled is not a full FIFO: the frame
-        // has nowhere to go at all, so it is dropped rather than lost.
-        if (!self.rx.enabled()) {
+        var delivered = false;
+        for (0..regs.rx_fifo_count) |idx| {
+            if (dest_mask & (@as(u8, 1) << @intCast(idx)) == 0) continue;
+            if (self.pushToFifo(idx, frame)) delivered = true;
+        }
+        if (delivered) self.err_counters.recordRxSuccess();
+        return delivered;
+    }
+
+    fn pushToFifo(self: *Unit, idx: usize, frame: fifo.Frame) bool {
+        const cfg = if (idx == 0) &self.rx else &self.extra_rx[idx - 1].cfg;
+        const queue = if (idx == 0) &self.queue else &self.extra_rx[idx - 1].queue;
+        const sts = if (idx == 0) &self.rx_sts else &self.extra_rx[idx - 1].sts;
+        if (!cfg.enabled()) {
             self.unarmed +%= 1;
             return false;
         }
-        if (!self.queue.push(frame)) {
+        if (!queue.push(frame)) {
             self.lost +%= 1;
-            // The firmware's only way to find out, and it stands until the
-            // firmware lowers it.
-            self.rx_sts.lose();
+            sts.lose();
             return false;
         }
         self.received +%= 1;
         return true;
     }
 
-    /// CFDRFPCTR: advance past the frame the window is showing. A pop with
-    /// nothing queued is a drain the firmware did not make.
-    fn popFrame(self: *Unit) void {
-        if (!self.queue.pop()) self.starved +%= 1;
+    fn transmitMb(self: *Unit, mb: usize, loopback: bool) WriteOutcome {
+        if (!self.running() or self.err_counters.bus_off) {
+            self.refused +%= 1;
+            return .{};
+        }
+        const tx_st = self.extra_tx.statusSlot(&self.tx, mb);
+        if (!tx_st.accepts()) return .{};
+        var frame = fifo.Frame{};
+        const base_word = bus_ext.mbOffset(mb) / 4;
+        for (&frame.words, 0..) |*word, index| {
+            word.* = self.shadow[base_word + index];
+        }
+        self.sent +%= 1;
+        self.extra_tx.clearTmtr(&self.tmc, mb);
+        tx_st.complete();
+        self.err_counters.recordTxSuccess();
+        const tx_ie = (self.shadow[regs.off_tmiec / 4] & (@as(u32, 1) << @intCast(mb))) != 0;
+        const rx_hit = if (loopback) self.deliverRx(frame) else false;
+        return .{ .rx_delivered = rx_hit, .tx_completed = tx_ie, .tx_frame = frame };
     }
 
     fn readWord(self: *const Unit, offset: u32) u32 {
-        if (offset >= off_rf0 and offset < off_rf0 + frame_span) {
-            return self.queue.word((offset - off_rf0) / 4);
+        if (offset >= off_rf0 and offset < off_rf0 + bus_ext.frame_span) return self.queue.word((offset - off_rf0) / 4);
+        if (offset >= regs.off_rf1 and offset < regs.off_rf1 + bus_ext.frame_span) {
+            return self.extra_rx[0].queue.word((offset - regs.off_rf1) / 4);
         }
         return switch (offset) {
             off_gsts => self.globalStatus() | self.dozing.global.statusBit(),
             off_cnsts => self.channelStatus() | self.dozing.channel.statusBit(),
-            off_rfsts0 => self.fifoStatus(),
+            off_rfsts0 => self.fifoStatus(0),
+            regs.off_rfsts1 => self.fifoStatus(1),
             rx.config.off_rfcc0 => self.rx.word,
-            off_tmc0 => self.tmc,
-            off_tmsts0 => self.tx.word,
-            errors.off => self.faults.read(),
-            // Write-only: the pointer control has nothing behind it.
-            off_rfpctr0 => 0,
+            regs.off_rfcc1 => self.extra_rx[0].cfg.word,
+            off_tmc0 => self.extra_tx.packTmc(self.tmc),
+            off_tmsts0 => self.extra_tx.packSts(self.tx.word),
+            error_flags.off => self.faults.read(),
+            off_rfpctr0, regs.off_rfpctr1 => 0,
             else => self.shadow[offset / 4],
         };
     }
 
-    /// Returns true when the frame reached a stage, so the caller can offer
-    /// the receive event.
-    fn writeWord(self: *Unit, offset: u32, byte: u32, width: u3, value: u32) bool {
+    fn writeTmc(self: *Unit, byte: u32, width: u3, value: u32, loopback: bool) WriteOutcome {
+        const req = self.extra_tx.storeTmc(&self.tmc, byte, width, value);
+        var out: WriteOutcome = .{};
+        for (0..regs.tx_mb_count) |mb| {
+            if (req & (@as(u4, 1) << @intCast(mb)) == 0) continue;
+            const res = self.transmitMb(mb, loopback);
+            out.rx_delivered = out.rx_delivered or res.rx_delivered;
+            out.tx_completed = out.tx_completed or res.tx_completed;
+            if (res.tx_frame != null) out.tx_frame = res.tx_frame;
+        }
+        return out;
+    }
+
+    fn writeWord(self: *Unit, offset: u32, byte: u32, width: u3, value: u32, loopback: bool) WriteOutcome {
         switch (offset) {
-            off_gctr => {
-                const held = merge(self.shadow[offset / 4], byte, width, value);
-                self.shadow[offset / 4] = held;
-                if (self.dozing.global.store(held)) self.global = Mode.fromBits(held);
-            },
-            off_cnctr => {
-                const held = merge(self.shadow[offset / 4], byte, width, value);
-                self.shadow[offset / 4] = held;
-                if (self.dozing.channel.store(held)) self.channel = Mode.fromBits(held);
-            },
+            off_gctr => self.writeGlobalCtr(offset, byte, width, value),
+            off_cnctr => return self.writeChannelCtr(offset, byte, width, value),
             off_gsts, off_cnsts => self.faked +%= 1,
             off_rfsts0 => self.rx_sts.store(byte, width, value),
-            off_tmsts0 => {
-                // Only mailbox 0 is modelled; a store that names none of
-                // its byte is a store into a register nothing here owns.
-                if (byte == 0) {
-                    self.tx.store(merge(self.tx.word, byte, width, value));
-                } else {
-                    self.faked +%= 1;
-                }
-            },
-            off_tmc0 => {
-                self.tmc = merge(self.tmc, byte, width, value);
-                if (self.tmc & field.tmtr != 0) return self.transmit();
-            },
-            errors.off => self.faults.store(byte, width, value),
-            off_rfpctr0 => self.popFrame(),
-            rx.config.off_rfcc0 => self.rx.store(
-                merge(self.rx.word, byte, width, value),
+            regs.off_rfsts1 => self.extra_rx[0].sts.store(byte, width, value),
+            off_tmsts0 => self.extra_tx.storeSts(&self.tx, byte, width, value),
+            off_tmc0 => return self.writeTmc(byte, width, value, loopback),
+            error_flags.off => self.faults.store(byte, width, value),
+            off_rfpctr0 => self.popFifo(0),
+            regs.off_rfpctr1 => self.popFifo(1),
+            rx.config.off_rfcc0 => self.rx.store(lanes.merge(self.rx.word, byte, width, value), self.global == .reset),
+            regs.off_rfcc1 => self.extra_rx[0].cfg.store(
+                lanes.merge(self.extra_rx[0].cfg.word, byte, width, value),
                 self.global == .reset,
             ),
-            else => {
-                const word = offset / 4;
-                self.shadow[word] = merge(self.shadow[word], byte, width, value);
-            },
+            else => self.shadow[offset / 4] = lanes.merge(self.shadow[offset / 4], byte, width, value),
         }
-        return false;
+        return .{};
+    }
+
+    fn writeGlobalCtr(self: *Unit, offset: u32, byte: u32, width: u3, value: u32) void {
+        const held = lanes.merge(self.shadow[offset / 4], byte, width, value);
+        self.shadow[offset / 4] = held;
+        if (self.dozing.global.store(held)) self.global = Mode.fromBits(held);
+    }
+
+    fn writeChannelCtr(self: *Unit, offset: u32, byte: u32, width: u3, value: u32) WriteOutcome {
+        const held = lanes.merge(self.shadow[offset / 4], byte, width, value);
+        self.shadow[offset / 4] = held;
+        if (!self.dozing.channel.store(held)) return .{};
+        self.channel = Mode.fromBits(held);
+        if (self.channel != .reset) return .{};
+        const rec = self.err_counters.recoverBusOff();
+        if (rec == 0) return .{};
+        self.faults.raise(rec);
+        return .{ .err_raised = (held & field.err_ie_mask) != 0 };
+    }
+
+    fn errorInterruptEnabled(self: *const Unit) bool {
+        return (self.shadow[off_cnctr / 4] & field.err_ie_mask) != 0;
     }
 };
 
 pub const Canfd = struct {
-    units: [unit_count]Unit = @splat(Unit{}),
-    /// A delivery on CANFD0 waiting for the chunk boundary.
+    units: [regs.unit_count]Unit = @splat(Unit{}),
     raised: bool = false,
-    /// Events handed to the board's event path.
+    pending_events: Due = .{},
     wakes: u32 = 0,
+    bus: ?BusHook = null,
 
     pub fn init() Canfd {
         return .{};
     }
+    pub fn attachBus(self: *Canfd, hook: BusHook) void {
+        self.bus = hook;
+    }
+    pub fn detachBus(self: *Canfd) void {
+        self.bus = null;
+    }
 
     pub fn quiet(self: *const Canfd) bool {
-        if (self.wakes != 0) return false;
+        if (self.wakes != 0 or self.pending_events.len != 0) return false;
         for (&self.units) |*unit| {
             if (!unit.quiet()) return false;
         }
         return true;
     }
 
-    /// The receive event a delivered frame earned, offered once per boundary.
+    fn queueEvent(self: *Canfd, ev: u16) void {
+        for (self.pending_events.constSlice()) |existing| {
+            if (existing == ev) return;
+        }
+        if (self.pending_events.len < self.pending_events.buffer.len) self.pending_events.appendAssumeCapacity(ev);
+    }
+
+    pub fn injectFrame(self: *Canfd, index: usize, frame: fifo.Frame) bool {
+        if (index >= regs.unit_count or !self.units[index].running()) return false;
+        if (!self.units[index].deliverRx(frame)) return false;
+        if (index == 0) self.raised = true;
+        self.queueEvent(if (index == 0) event.can0_rxf else event.can1_rxf);
+        return true;
+    }
+
+    pub fn injectTxError(self: *Canfd, index: usize, delta: u8) void {
+        self.injectError(index, delta, true);
+    }
+
+    pub fn injectRxError(self: *Canfd, index: usize, delta: u8) void {
+        self.injectError(index, delta, false);
+    }
+
+    fn injectError(self: *Canfd, index: usize, delta: u8, is_tx: bool) void {
+        if (index >= regs.unit_count) return;
+        const u = &self.units[index];
+        u.faults.raise(if (is_tx) u.err_counters.recordTxError(delta) else u.err_counters.recordRxError(delta));
+        if (u.errorInterruptEnabled() or (is_tx and u.err_counters.bus_off)) {
+            self.queueEvent(if (index == 0) event.can0_cherr else event.can1_cherr);
+        }
+    }
+
     pub fn dueEvents(self: *Canfd) Due {
-        var due = Due{};
-        if (!self.raised) return due;
-        self.raised = false;
-        self.wakes +%= 1;
-        due.appendAssumeCapacity(event.can0_rxf);
+        var due = self.pending_events;
+        self.pending_events = .{};
+        if (self.raised) {
+            self.raised = false;
+            if (std.mem.indexOfScalar(u16, due.constSlice(), event.can0_rxf) == null) {
+                if (due.len < due.buffer.len) due.appendAssumeCapacity(event.can0_rxf);
+            }
+        }
+        if (due.len != 0) self.wakes +%= 1;
         return due;
     }
 
     pub fn read(self: *Canfd, address: u32, width: u3) u32 {
         const index = unitIndex(address) orelse return 0;
         const offset = address - unitBase(index);
-        return part(self.units[index].readWord(offset & ~@as(u32, 3)), offset % 4, width);
+        return lanes.part(self.units[index].readWord(offset & ~@as(u32, 3)), offset % 4, width);
     }
 
     pub fn write(self: *Canfd, address: u32, width: u3, value: u32) void {
         const index = unitIndex(address) orelse return;
         const offset = address - unitBase(index);
-        const delivered = self.units[index].writeWord(
-            offset & ~@as(u32, 3),
-            offset % 4,
-            width,
-            value,
-        );
-        if (delivered and index == 0) self.raised = true;
+        const loopback = if (self.bus) |hook| hook.loopback else true;
+        const res = self.units[index].writeWord(offset & ~@as(u32, 3), offset % 4, width, value, loopback);
+        if (res.tx_frame) |*frame| if (self.bus) |hook| hook.transmit(index, frame);
+        if (res.rx_delivered and index == 0) {
+            self.raised = true;
+            self.queueEvent(event.can0_rxf);
+        }
+        if (res.tx_completed) self.queueEvent(if (index == 0) event.can0_tx else event.can1_tx);
+        if (res.err_raised) self.queueEvent(if (index == 0) event.can0_cherr else event.can1_cherr);
     }
 
-    /// One block per controller: the two windows are 0x2000 apart and only
-    /// 0x1920 wide, so the gap between them is not ours to answer for.
     pub fn block(self: *Canfd, index: usize) periph.Block {
         return .{
             .name = if (index == 0) "CANFD0" else "CANFD1",
@@ -317,14 +369,12 @@ pub const Canfd = struct {
     }
 };
 
-/// The base address of one controller, so a test or a later slice does not do
-/// the arithmetic itself.
 pub fn unitBase(index: usize) u32 {
-    return if (index == 0) unit0_base else unit1_base;
+    return if (index == 0) regs.unit0_base else regs.unit1_base;
 }
 
 fn unitIndex(address: u32) ?usize {
-    for (0..unit_count) |index| {
+    for (0..regs.unit_count) |index| {
         const start = unitBase(index);
         if (address >= start and address - start < win_span) return index;
     }
@@ -478,9 +528,9 @@ test "a store into a status register is refused" {
     test_start(&model, unit0);
     model.write(unit0 + canfd.off_gsts, 4, canfd.field.ghltsts);
     model.write(unit0 + canfd.off_cnsts, 4, canfd.field.chltsts);
-    // CFDTMSTS[1..3] are mailboxes this model does not carry.
+    // CFDTMSTS[1..3] now model MB1..3 and reject setting TMTRF via software.
     model.write(unit0 + canfd.off_tmsts0 + 1, 1, canfd.field.tmtrf_done);
-    try std.testing.expectEqual(@as(u32, 3), model.units[0].faked);
+    try std.testing.expectEqual(@as(u32, 2), model.units[0].faked);
     try std.testing.expectEqual(@as(u32, 0), model.read(unit0 + canfd.off_gsts, 4));
     try std.testing.expectEqual(@as(u32, 0), model.read(unit0 + canfd.off_tmsts0, 4));
 }
@@ -638,8 +688,72 @@ test "CFDRFCC reads back what the firmware left in it" {
     try std.testing.expectEqual(@as(u32, 0), model.read(unit1 + rx_config.off_rfcc0, 4));
 }
 
+test "TX mailboxes MB0..3 transmit independently and fire TX events when TMIEC set" {
+    var model = canfd.Canfd.init();
+    test_start(&model, unit0);
+    model.write(unit0 + canfd.regs.off_tmiec, 4, 0x0F);
+    for (0..4) |mb| {
+        const tm_off = canfd.bus_ext.mbOffset(mb);
+        model.write(unit0 + tm_off, 4, @as(u32, 0x100) + @as(u32, @intCast(mb)));
+        model.write(unit0 + tm_off + 12, 4, @as(u32, 0xAA00) + @as(u32, @intCast(mb)));
+        model.write(unit0 + canfd.off_tmc0 + @as(u32, @intCast(mb)), 1, canfd.field.tmtr);
+    }
+    try std.testing.expectEqual(@as(u32, 4), model.units[0].sent);
+    try std.testing.expectEqual(@as(u32, 0x0404_0404), model.read(unit0 + canfd.off_tmsts0, 4));
+    const due = model.dueEvents();
+    try std.testing.expect(std.mem.indexOfScalar(u16, due.constSlice(), canfd.event.can0_tx) != null);
+    try std.testing.expect(std.mem.indexOfScalar(u16, due.constSlice(), canfd.event.can0_rxf) != null);
+}
+
+test "external bus hook receives TX frames and injects RX frames into RX FIFO0..7" {
+    const Sink = struct {
+        count: u32 = 0,
+        last_id: u32 = 0,
+        fn onTx(ctx: *anyopaque, _: usize, frame: *const canfd.fifo.Frame) void {
+            const s: *@This() = @ptrCast(@alignCast(ctx));
+            s.count += 1;
+            s.last_id = frame.id();
+        }
+    };
+    var model = canfd.Canfd.init();
+    var sink: Sink = .{};
+    model.attachBus(.{ .ctx = &sink, .txFn = Sink.onTx, .loopback = false });
+    test_start(&model, unit0);
+    model.write(unit0 + canfd.regs.off_rfcc1, 4, depth_4 | rx_config.field.rfe);
+    model.units[0].configureRxFifo(7, depth_4 | rx_config.field.rfe);
+    filter(&model, unit0, 0, 0x333, 0x7FF);
+    model.write(unit0 + canfd.off_afl + 12, 4, (1 << 1) | (1 << 7));
+    send(&model, unit0, 0x222, 4, 0x1122_3344);
+    try std.testing.expectEqual(@as(u32, 1), sink.count);
+    try std.testing.expectEqual(@as(u32, 0x222), sink.last_id);
+    try std.testing.expectEqual(@as(u32, 0), model.units[0].received);
+
+    var rx_frame = canfd.fifo.Frame{};
+    rx_frame.words[0] = 0x333;
+    rx_frame.words[3] = 0xCAFE_BABE;
+    try std.testing.expect(model.injectFrame(0, rx_frame));
+    try std.testing.expectEqual(@as(u32, 0x333), model.read(unit0 + canfd.regs.off_rf1, 4));
+    try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), model.units[0].rxFifoWord(7, 3));
+}
+
+test "TEC/REC counters reach bus-off, block TX, and raise error event" {
+    var model = canfd.Canfd.init();
+    test_start(&model, unit0);
+    model.injectTxError(0, 255);
+    const cnsts = model.read(unit0 + canfd.off_cnsts, 4);
+    try std.testing.expect(cnsts & canfd.field.bosts != 0);
+    try std.testing.expectEqual(@as(u32, 255), (cnsts >> canfd.field.tec_shift) & 0xFF);
+    const due = model.dueEvents();
+    try std.testing.expect(std.mem.indexOfScalar(u16, due.constSlice(), canfd.event.can0_cherr) != null);
+    send(&model, unit0, 0x100, 4, 0x1234);
+    try std.testing.expectEqual(@as(u32, 0), model.units[0].sent);
+    try std.testing.expectEqual(@as(u32, 1), model.units[0].refused);
+}
+
 test {
-    _ = errors;
+    _ = bus_ext;
+    _ = counters;
+    _ = error_flags;
     _ = fifo;
     _ = regs;
     _ = rx;
@@ -656,9 +770,9 @@ const rx_config = chip_self.rx.config;
 /// CFDRFCC.RFDC = 001b, the four-message depth ra8_hal/canfd.zig programs.
 const depth_4: u32 = 1 << 8;
 
-const unit0 = canfd.unit0_base;
+const unit0 = canfd.regs.unit0_base;
 
-const unit1 = canfd.unit1_base;
+const unit1 = canfd.regs.unit1_base;
 
 /// Bring both mode machines of one unit into operation, the way the driver
 /// does: global first, then the channel.
@@ -686,7 +800,7 @@ fn send(model: *canfd.Canfd, base: u32, id: u32, dlc: u32, payload: u32) void {
 
 /// Program acceptance-filter slot `slot` with an identifier and its mask.
 fn filter(model: *canfd.Canfd, base: u32, slot: u32, id: u32, mask: u32) void {
-    const entry = canfd.off_afl + slot * canfd.afl.stride;
+    const entry = canfd.off_afl + slot * canfd.regs.afl.stride;
     model.write(base + entry, 4, id);
     model.write(base + entry + 4, 4, mask);
 }

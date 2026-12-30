@@ -51,8 +51,10 @@ pub const field = struct {
     pub const ten: u32 = 0x0000_0002;
     /// SSISR.IIRQ, the idle flag the driver waits on before enabling.
     const iirq: u32 = 0x0200_0000;
-    /// SSIFSR.TDE, transmit FIFO empty.
     const tde: u32 = fifo.status.tde;
+    pub const rdf: u32 = fifo.status.rdf;
+    pub const chnl_shift: u5 = 22;
+    pub const chnl_mask: u32 = 0x3;
 };
 
 /// Stages in the transmit FIFO, from the part's own header.
@@ -69,8 +71,9 @@ pub const Channel = struct {
     shadow: [shadow_words]u32 = @splat(0),
     /// Samples written while the transmitter was off, oldest first.
     tx: fifo.Stage = .{},
-    /// Samples shifted out with TEN set.
+    rx: fifo.Stage = .{},
     transmitted: u32 = 0,
+    received: u32 = 0,
     /// The last sample shifted out.
     last: u32 = 0,
     /// Stores to SSIFTDR that did not name the whole register.
@@ -90,9 +93,22 @@ pub const Channel = struct {
         return self.ssicr & field.ren != 0;
     }
 
+    pub fn isMono(self: *const Channel) bool {
+        return ((self.ssicr >> field.chnl_shift) & field.chnl_mask) == 0;
+    }
+
+    pub fn feedRx(self: *Channel, sample: u32) bool {
+        return self.rx.push(sample);
+    }
+
     fn receive(self: *Channel) u32 {
         if (!self.receiving()) return 0;
+        if (self.rx.pop()) |sample| {
+            self.received +%= 1;
+            return sample;
+        }
         const src = self.rx_source orelse return 0;
+        self.received +%= 1;
         return src.next();
     }
 
@@ -103,8 +119,8 @@ pub const Channel = struct {
     }
 
     pub fn quiet(self: *const Channel) bool {
-        return self.ssicr == 0 and self.transmitted == 0 and
-            self.narrow_writes == 0 and self.resets == 0 and self.tx.quiet();
+        return self.ssicr == 0 and self.transmitted == 0 and self.received == 0 and
+            self.narrow_writes == 0 and self.resets == 0 and self.tx.quiet() and self.rx.quiet();
     }
 
     /// Samples still waiting behind a transmitter that never came on.
@@ -178,7 +194,8 @@ pub const Channel = struct {
     /// count it does flow control with after that.
     fn fifoStatus(self: *const Channel) u32 {
         const empty: u32 = if (self.tx.empty()) field.tde else 0;
-        return empty | fifo.transmitCount(self.tx.held);
+        const rx_ready: u32 = if (!self.rx.empty()) field.rdf else 0;
+        return empty | rx_ready | fifo.transmitCount(self.tx.held) | fifo.receiveCount(self.rx.held);
     }
 
     /// A write to SSIFCR. A FIFO reset bit going up empties the FIFO it
@@ -187,6 +204,7 @@ pub const Channel = struct {
     /// to zero itself and reads SSIFCR back in between.
     fn fifoControl(self: *Channel, before: u32, after: u32) void {
         if (fifo.asserted(before, after) & fifo.reset.transmit != 0) self.tx.flush();
+        if (fifo.asserted(before, after) & fifo.reset.receive != 0) self.rx.flush();
         if (soft_reset.asserted(before, after)) self.softReset();
     }
 
@@ -197,6 +215,7 @@ pub const Channel = struct {
     fn softReset(self: *Channel) void {
         self.resets +%= 1;
         self.tx.flush();
+        self.rx.flush();
         self.ssicr = soft_reset.control(self.ssicr);
     }
 };
@@ -625,4 +644,19 @@ test {
     _ = audio_tap;
     _ = fifo;
     _ = soft_reset;
+}
+
+test "SSIE RX FIFO reports RDF/RDC, pops via SSIFRDR, flushes on RFRST, and decodes mono" {
+    var unit = ssie.Ssie.init();
+    try std.testing.expect(unit.channels[0].isMono());
+    unit.write(ssie.win_base + ssie.off_ssicr, 4, (1 << ssie.field.chnl_shift) | 1);
+    try std.testing.expect(!unit.channels[0].isMono());
+    try std.testing.expect(unit.channels[0].feedRx(0x1122_3344));
+    try std.testing.expect(unit.channels[0].feedRx(0x5566_7788));
+    const fsr = unit.read(ssie.win_base + 0x14, 4);
+    try std.testing.expect(fsr & ssie.field.rdf != 0);
+    try std.testing.expectEqual(@as(u32, 2), (fsr >> 8) & 0x3F);
+    try std.testing.expectEqual(@as(u32, 0x1122_3344), unit.read(ssie.win_base + 0x1C, 4));
+    unit.write(ssie.win_base + 0x10, 4, ssie.fifo.reset.receive);
+    try std.testing.expectEqual(@as(u32, 0), unit.read(ssie.win_base + 0x14, 4) & ssie.field.rdf);
 }

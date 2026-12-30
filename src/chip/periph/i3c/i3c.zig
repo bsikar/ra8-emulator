@@ -25,6 +25,7 @@ const std = @import("std");
 
 const bus = @import("../riic/bus.zig");
 pub const flags = @import("flags.zig");
+pub const native = @import("native.zig");
 const periph = @import("../registry.zig");
 pub const regs = @import("regs.zig");
 pub const reset = @import("reset.zig");
@@ -62,6 +63,7 @@ pub const I3c = struct {
     devices: bus.Registry = .{},
     /// The responder half, live once the firmware claims an own address.
     responder: target.Target = .{},
+    native_eng: native.Engine = .{},
 
     /// Transactions that reached STOP with a device ACKing.
     transfers: u32 = 0,
@@ -100,7 +102,7 @@ pub const I3c = struct {
     held_starts: u32 = 0,
 
     pub fn quiet(self: *const I3c) bool {
-        return self.transfers == 0 and self.nacks == 0 and self.reserved == 0 and
+        return self.native_eng.quiet() and self.transfers == 0 and self.nacks == 0 and self.reserved == 0 and
             self.no_start == 0 and self.st_busy == 0 and self.rs_idle == 0 and
             self.overdrain == 0 and self.role_clash == 0 and self.resets == 0 and
             self.held_starts == 0 and
@@ -289,12 +291,17 @@ pub const I3c = struct {
     /// "configure then verify" still works across the window.
     fn readWord(self: *I3c, access: regs.Access) u32 {
         return switch (access.word) {
-            flags.reg.ntst => if (self.responder.armed) self.responder.status() else self.ntst,
+            flags.reg.ntst => (if (self.responder.armed) self.responder.status() else self.ntst) |
+                self.native_eng.statusBits(),
             flags.reg.bst => self.bst,
-            // A held line is never free (BCST.BFREF stays 0).
             flags.reg.bcst => if (self.busy or self.devices.held_low) 0 else flags.bcst.bfref,
-            // The port moves a byte, and only for an access that reaches it.
-            flags.reg.ntdtbp0 => if (access.carriesData()) self.readData() else 0,
+            native.off.nrspqp => self.native_eng.popResponse(),
+            flags.reg.ntdtbp0 => if (self.native_eng.hasRxData())
+                self.native_eng.popRxWord()
+            else if (access.carriesData())
+                self.readData()
+            else
+                0,
             else => self.shadow[access.index()],
         };
     }
@@ -319,6 +326,10 @@ pub const I3c = struct {
             reset.off => self.softReset(merged),
             flags.reg.msdvad => self.claimAddress(merged),
             flags.reg.cndctl => self.control(merged),
+            native.off.ncmdqp => self.native_eng.submitCommand(
+                merged,
+                self.shadow[native.off.datbas0 / 4 ..][0..native.max_targets],
+            ),
             flags.reg.ntdtbp0 => if (access.carriesData()) self.writeData(regs.Access.dataByte(value)),
             // BST is write-0-to-clear, and only in the lanes this store named.
             flags.reg.bst => self.bst &= access.clearing(value),

@@ -46,6 +46,20 @@ pub const cascade = struct {
 };
 
 /// The TCK encodings the header names, already shifted into place.
+/// AGTMR2 (+0x0A) CKS[2:0] divider = 2^CKS (1..128, HUM Ch 24.2.6).
+pub const off_mr2: u32 = 0x0A;
+
+pub fn mr2Divider(agtmr2: u8) u32 {
+    return @as(u32, 1) << @as(u3, @truncate(agtmr2 & 0x7));
+}
+
+pub fn stepWithMr2(undivided: u16, src: Source, agtmr2: u8) u16 {
+    const base = step(undivided, src);
+    if (base == 0) return 0;
+    const div = mr2Divider(agtmr2);
+    return @intCast(@max(@as(u32, 1), @as(u32, base) / div));
+}
+
 pub const Source = enum(u8) {
     pclkb = 0x00,
     pclkb_div8 = 0x10,

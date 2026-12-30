@@ -36,6 +36,7 @@ pub const Cbs = struct {
     admin_upper_limit: [off.class_count]u32 = @splat(off.upper_limit_mask),
     increment: [off.class_count]u32 = @splat(0),
     upper_limit: [off.class_count]u32 = @splat(off.upper_limit_mask),
+    credits: [off.class_count]i64 = @splat(0),
     writes: u32 = 0,
     refused_mode: u32 = 0,
     mode: eth_mode.Mode = .disable,
@@ -50,6 +51,7 @@ pub const Cbs = struct {
             self.enabled = 0;
             self.increment = @splat(0);
             self.upper_limit = @splat(off.upper_limit_mask);
+            self.credits = @splat(0);
         }
     }
 
@@ -61,7 +63,7 @@ pub const Cbs = struct {
             off.admin_enable => self.admin_enabled,
             off.config_change => 0,
             off.oper_enable => self.enabled,
-            off.gate_state => off.gate_state_reset,
+            off.gate_state => self.gateState(),
             else => self.classWord(offset) orelse 0,
         };
         return lanes.part(whole, lanes.lane(relative), width);
@@ -82,6 +84,31 @@ pub const Cbs = struct {
             off.config_change => self.apply(asked & 0xff),
             else => self.setAdminClass(offset, asked),
         }
+    }
+
+    /// Live EACGSM gate bitmap: bit i is open (1) when class i is unshaped or credit >= 0.
+    pub fn gateState(self: *const Cbs) u32 {
+        var gates: u32 = off.gate_state_reset;
+        for (0..off.class_count) |index| {
+            const bit: u32 = @as(u32, 1) << @intCast(index);
+            if ((self.enabled & bit) != 0 and self.credits[index] < 0) gates &= ~bit;
+        }
+        return gates;
+    }
+
+    pub fn onTransmit(self: *Cbs, class: usize, send_slope: u32, ticks: u32) void {
+        if (class >= off.class_count) return;
+        const bit: u32 = @as(u32, 1) << @intCast(class);
+        if ((self.enabled & bit) == 0) return;
+        self.credits[class] -= @as(i64, send_slope) * @as(i64, ticks);
+    }
+
+    pub fn onIdle(self: *Cbs, class: usize, ticks: u32) void {
+        if (class >= off.class_count) return;
+        const bit: u32 = @as(u32, 1) << @intCast(class);
+        if ((self.enabled & bit) == 0) return;
+        const next = self.credits[class] + @as(i64, self.increment[class]) * @as(i64, ticks);
+        self.credits[class] = @min(next, @as(i64, self.upper_limit[class]));
     }
 
     pub fn quiet(self: *const Cbs) bool {
@@ -114,7 +141,7 @@ pub const Cbs = struct {
             off.admin_enable => self.admin_enabled,
             off.config_change => 0,
             off.oper_enable => self.enabled,
-            off.gate_state => off.gate_state_reset,
+            off.gate_state => self.gateState(),
             else => self.classWord(offset) orelse 0,
         };
     }
@@ -255,4 +282,18 @@ test "cbs ignores out-of-window addresses without aliasing or disturbing quiet s
     try std.testing.expect(cbs.quiet());
     try std.testing.expectEqual(@as(u32, 0), cbs.read(base, 4));
     try std.testing.expectEqual(@as(u32, 0), cbs.read(base + off.admin_enable + off.span, 4));
+}
+
+test "CBS credit evolution closes EACGSM gate while negative and reopens on idle recovery" {
+    var c = Cbs.init(0x4036_0000);
+    c.enterMode(.operation);
+    c.write(0x4036_0000 + off.admin_enable, 4, 1 << 2);
+    c.write(0x4036_0000 + off.increment + 8, 4, 25);
+    c.write(0x4036_0000 + off.upper_limit + 8, 4, 500);
+    c.write(0x4036_0000 + off.config_change, 4, 1 << 2);
+    try std.testing.expectEqual(off.gate_state_reset, c.read(0x4036_0000 + off.gate_state, 4));
+    c.onTransmit(2, 75, 4);
+    try std.testing.expectEqual(off.gate_state_reset & ~@as(u32, 1 << 2), c.read(0x4036_0000 + off.gate_state, 4));
+    c.onIdle(2, 12);
+    try std.testing.expectEqual(off.gate_state_reset, c.read(0x4036_0000 + off.gate_state, 4));
 }

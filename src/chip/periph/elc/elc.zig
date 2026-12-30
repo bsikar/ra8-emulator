@@ -99,6 +99,8 @@ pub const Elc = struct {
     unarmed: u32 = 0,
     disabled: u32 = 0,
     dropped_events: u32 = 0,
+    sar_enforced: bool = false,
+    sar_refused: u32 = 0,
 
     pub fn init() Elc {
         return .{};
@@ -116,6 +118,17 @@ pub const Elc = struct {
     /// Whether ELCR.ELCON is set. Nothing conducts while it is not.
     pub fn enabled(self: *const Elc) bool {
         return self.elcr & field.elcon != 0;
+    }
+
+    pub fn slotNonSecure(self: *const Elc, slot: usize) bool {
+        if (slot < 32) return (self.attribution[0] & (@as(u32, 1) << @intCast(slot))) != 0;
+        if (slot < 64) return (self.attribution[1] & (@as(u32, 1) << @intCast(slot - 32))) != 0;
+        return false;
+    }
+
+    pub fn allowsAccess(self: *const Elc, slot: usize, nonsecure: bool) bool {
+        if (!self.sar_enforced or !nonsecure) return true;
+        return self.slotNonSecure(slot);
     }
 
     /// How many peripheral slots have a source event programmed.
@@ -606,4 +619,13 @@ test "refused saturates when individual refusal counters sum past maxInt(u32)" {
     unit.disabled = 3;
     try std.testing.expectEqual(std.math.maxInt(u32), unit.refused());
     try std.testing.expect(!unit.quiet());
+}
+
+test "ELCSAR TrustZone check gates Non-Secure ELSR slots when enforced" {
+    var unit = elc.Elc.init();
+    unit.sar_enforced = true;
+    try std.testing.expect(unit.allowsAccess(3, false));
+    try std.testing.expect(!unit.allowsAccess(3, true));
+    unit.write(elc.win_base + elc.off.elcsara, 4, @as(u32, 1) << 3);
+    try std.testing.expect(unit.allowsAccess(3, true));
 }

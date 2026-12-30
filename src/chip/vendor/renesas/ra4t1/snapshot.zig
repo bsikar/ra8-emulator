@@ -17,6 +17,7 @@ const dtc_wiring = .{ "issuer", "twin" };
 const wdt_wiring = .{"event_hook"};
 const i3c_wiring = .{"devices"};
 const spi_ch_wiring = .{"device"};
+const canfd_wiring = .{"bus"};
 
 pub fn save(board: anytype, writer: anytype) !void {
     if (board.desc().memory.resolvedPeripherals() != .ra4t1) return;
@@ -63,7 +64,7 @@ fn writeExtended(writer: anytype, state: *const ra4t1.State) !void {
     try fields.writeExcept(writer, state.dmac, dmac_wiring);
     try fields.writeExcept(writer, state.dtc, dtc_wiring);
     try fields.writeExcept(writer, state.i3c, i3c_wiring);
-    try fields.write(writer, state.canfd);
+    try fields.writeExcept(writer, state.canfd, canfd_wiring);
     try fields.write(writer, state.acmphs);
     try fields.write(writer, state.crc);
     try fields.write(writer, state.cac);
@@ -114,7 +115,7 @@ fn readExtended(cursor: *fields.Cursor, copy: *ra4t1.State) Error!void {
     try fields.readOver(cursor, &copy.dmac, dmac_wiring);
     try fields.readOver(cursor, &copy.dtc, dtc_wiring);
     try fields.readOver(cursor, &copy.i3c, i3c_wiring);
-    try fields.readOver(cursor, &copy.canfd, .{});
+    try fields.readOver(cursor, &copy.canfd, canfd_wiring);
     try fields.readOver(cursor, &copy.acmphs, .{});
     try fields.readOver(cursor, &copy.crc, .{});
     try fields.readOver(cursor, &copy.cac, .{});

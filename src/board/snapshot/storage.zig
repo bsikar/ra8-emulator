@@ -15,7 +15,7 @@ const nor_half = @import("ra8_components").nor_flash.snapshot;
 const options_half = @import("ra8_chip").periph.mram.snapshot;
 
 pub const Error = file.Error || fields.Error || error{ Missing, OutOfMemory };
-const controller_wiring = .{ "part", "octa" };
+const controller_wiring = .{ "part", "part_cs1", "octa", "dotf" };
 
 pub fn save(board: anytype, writer: anytype) !void {
     var counter: std.Io.Writer.Discarding = .init(&.{});

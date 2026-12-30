@@ -45,6 +45,7 @@
 //! the driver reads back what it wrote, which is what it does on silicon too.
 const std = @import("std");
 
+pub const dcs = @import("dcs.zig");
 pub const link = @import("link.zig");
 const periph = @import("../../registry.zig");
 
@@ -129,9 +130,15 @@ pub const MipiDsi = struct {
     resets: u32 = 0,
     ulps_entries: u32 = 0,
     ulps_exits: u32 = 0,
+    dcs_commands: u32 = 0,
+    dcs_hook: ?dcs.Hook = null,
 
     pub fn init() MipiDsi {
         return .{};
+    }
+
+    pub fn attachDcs(self: *MipiDsi, hook: dcs.Hook) void {
+        self.dcs_hook = hook;
     }
 
     pub fn quiet(self: *const MipiDsi) bool {
@@ -215,13 +222,13 @@ pub const MipiDsi = struct {
             off.sqch0scr => self.channel[0].clear(value),
             off.sqch1set0r => self.setSequence(1, value),
             off.sqch1scr => self.channel[1].clear(value),
+            dcs.off.rxscr => self.setShadowWord(dcs.off.rxsr, self.shadowWord(dcs.off.rxsr) & ~value),
+            dcs.off.rxrsscr => self.setShadowWord(dcs.off.rxrssr, self.shadowWord(dcs.off.rxrssr) & ~value),
             else => self.setShadowWord(local, value),
         }
     }
 
-    /// The clock-lane transition latches on the edge, not on the level: the
-    /// driver writes HSCLKSETR once and then waits for the matching event,
-    /// so a second identical store must not re-arm what it already consumed.
+    /// Clock-lane transition latches on edge.
     fn setClock(self: *MipiDsi, value: u32) void {
         const was_on = link.clockRunning(self.hsclksetr);
         self.hsclksetr = value;
@@ -235,8 +242,7 @@ pub const MipiDsi = struct {
         }
     }
 
-    /// ULPSCR is four pulses rather than a held state, and the driver only
-    /// ever writes the ones it means, so each is taken on its own.
+    /// ULPSCR pulses.
     fn pulseUlps(self: *MipiDsi, value: u32) void {
         if (value & link.ulps.clent != 0) {
             self.clock_ulps = true;
@@ -260,9 +266,7 @@ pub const MipiDsi = struct {
         }
     }
 
-    /// RSTCR.SWRST is held, not auto-clearing: ra8_mipi_dsi_soft_reset writes
-    /// it and then writes zero itself. Releasing it puts the link back where
-    /// reset leaves it, which is everything down and nothing latched.
+    /// RSTCR.SWRST held reset.
     fn setReset(self: *MipiDsi, value: u32) void {
         const was_held = self.inReset();
         self.rstcr = value;
@@ -299,6 +303,11 @@ pub const MipiDsi = struct {
         self.setShadowWord(if (index == 0) off.sqch0set0r else off.sqch1set0r, value);
         if (!link.sequenceStarted(value)) return;
         self.channel[index].start(link.clockRunning(self.hsclksetr));
+        if (self.dcs_hook) |hook| {
+            const cmd = dcs.decode(&self.shadow, @intCast(index));
+            self.dcs_commands +%= 1;
+            dcs.publishReply(&self.shadow, &cmd, hook.dispatch(&cmd));
+        }
     }
 
     fn shadowWord(self: *const MipiDsi, local: u32) u32 {
@@ -319,9 +328,7 @@ pub const MipiDsi = struct {
         }
     }
 
-    /// Every register here is a 32-bit word, so a narrower access is served
-    /// out of the word it lands in rather than pretending the window is a
-    /// byte array.
+    /// 32-bit word-backed read.
     pub fn read(self: *MipiDsi, address: u32, width: u3) u32 {
         const offset = address -% win_base;
         if (offset >= win_span) return 0;
@@ -608,7 +615,33 @@ test "unaligned 32-bit store preserves untouched low register bytes" {
     try std.testing.expectEqual(@as(u32, 0xAABB_CC44), at(&block, dsi.off.hsclksetr));
 }
 
+test "MIPI-DSI DCS hook decodes SQCH0 descriptor and populates RXPPD/RXRSSR" {
+    const Panel = struct {
+        seen_dt: u8 = 0,
+        seen_cmd: u8 = 0,
+        fn onCmd(ctx: *anyopaque, cmd: *const dsi.dcs.Command) dsi.dcs.Reply {
+            const s: *@This() = @ptrCast(@alignCast(ctx));
+            s.seen_dt = cmd.data_type;
+            s.seen_cmd = cmd.data0;
+            var rep: dsi.dcs.Reply = .{ .data_type = 0x21, .len = 2 };
+            rep.bytes[0] = 0x9C;
+            rep.bytes[1] = 0x00;
+            return rep;
+        }
+    };
+    var host = dsi.MipiDsi.init();
+    var panel: Panel = .{};
+    host.attachDcs(.{ .ctx = &panel, .commandFn = Panel.onCmd });
+    host.write(dsi.win_base + dsi.dcs.off.sqch0dsc, 4, 0x0A | (@as(u32, 0x06) << 16) | (@as(u32, 2) << 26));
+    host.write(dsi.win_base + dsi.off.sqch0set0r, 4, 1);
+    try std.testing.expectEqual(@as(u8, 0x06), panel.seen_dt);
+    try std.testing.expectEqual(@as(u8, 0x0A), panel.seen_cmd);
+    try std.testing.expect(host.read(dsi.win_base + dsi.dcs.off.rxrssr, 4) & dsi.dcs.bits.rxrssr_slt0vld != 0);
+    try std.testing.expectEqual(@as(u32, 0x9C), host.read(dsi.win_base + dsi.dcs.off.rxppd0r, 4));
+}
+
 test {
+    _ = dcs;
     _ = link;
 }
 

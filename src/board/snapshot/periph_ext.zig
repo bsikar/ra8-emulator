@@ -23,7 +23,7 @@ const parts = [_]Part{
     .{ .sub = "cnecc" },
     .{ .sub = "vreg", .skip = &.{"protection"} },
     .{ .sub = "watchdog1", .skip = &.{"event_hook"} },
-    .{ .sub = "flash1", .skip = &.{ "part", "octa" } },
+    .{ .sub = "flash1", .skip = &.{ "part", "part_cs1", "octa", "dotf" } },
     .{ .sub = "pwm_ops" },
     .{ .sub = "mmpu" },
     .{ .sub = "spmon" },

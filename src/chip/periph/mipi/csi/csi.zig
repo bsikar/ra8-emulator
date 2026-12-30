@@ -44,6 +44,7 @@
 //! init spin ends on its first poll.
 const std = @import("std");
 
+const camera = @import("../../camera/frame_source.zig");
 const periph = @import("../../registry.zig");
 pub const short = @import("short.zig");
 
@@ -122,9 +123,48 @@ pub const MipiCsi = struct {
     /// Enables taken while short-packet storing was off, so a generic short
     /// packet arriving on the link would be dropped rather than queued.
     blind_enables: u32 = 0,
+    short_fifo: [short.depth]u32 = @splat(0),
+    short_head: u8 = 0,
+    frames_captured: u32 = 0,
+    frame_source: ?camera.FrameSource = null,
 
     pub fn init() MipiCsi {
         return .{};
+    }
+
+    pub fn attachFrameSource(self: *MipiCsi, source: camera.FrameSource) void {
+        self.frame_source = source;
+    }
+
+    pub fn detachFrameSource(self: *MipiCsi) void {
+        self.frame_source = null;
+    }
+
+    pub fn pushShortPacket(self: *MipiCsi, header_word: u32) bool {
+        if (!self.storing() or self.queued >= short.depth) return false;
+        const tail = (@as(usize, self.short_head) + self.queued) % short.depth;
+        self.short_fifo[tail] = header_word;
+        self.queued += 1;
+        return true;
+    }
+
+    /// Pull one frame from the attached FrameSource while receiving, pushing
+    /// Frame Start (DT=0x00) and Frame End (DT=0x01) short packets into GSHT.
+    pub fn captureFrame(self: *MipiCsi, when: u64, width: u32, lines: u32, out: []u8) usize {
+        if (!self.receiving()) return 0;
+        const src = self.frame_source orelse return 0;
+        src.frame(when, .{ .width = width, .lines = lines });
+        _ = self.pushShortPacket(0x0000_0000 | (@as(u32, self.frames_captured & 0xFFFF)));
+        var written: usize = 0;
+        for (0..lines) |row| {
+            if (written >= out.len) break;
+            const take = @min(@as(usize, width), out.len - written);
+            src.fill(@intCast(row), 0, out[written..][0..take]);
+            written += take;
+        }
+        _ = self.pushShortPacket((0x01 << 16) | (@as(u32, self.frames_captured & 0xFFFF)));
+        self.frames_captured +%= 1;
+        return written;
     }
 
     pub fn quiet(self: *const MipiCsi) bool {
@@ -161,7 +201,7 @@ pub const MipiCsi = struct {
             off.gsst => self.pollStatus(),
             // Nothing is queued, so there is no header to hand back. The
             // driver only reads this after PNUM said a packet was waiting.
-            off.gsht => 0,
+            off.gsht => if (self.queued > 0) self.short_fifo[self.short_head] else 0,
             off.gsiu => self.gsiu,
             else => self.shadowWord(local),
         };
@@ -192,6 +232,7 @@ pub const MipiCsi = struct {
         if (value & reset_control.request == 0) return;
         self.resets +%= 1;
         self.queued = 0;
+        self.short_head = 0;
         self.cleared = false;
     }
 
@@ -204,6 +245,7 @@ pub const MipiCsi = struct {
         if (short.clearRequested(value)) {
             if (!self.cleared) {
                 self.queued = 0;
+                self.short_head = 0;
                 self.cleared = true;
                 self.clears +%= 1;
             }
@@ -211,7 +253,12 @@ pub const MipiCsi = struct {
             self.cleared = false;
         }
         if (short.advanceRequested(value)) {
-            if (self.queued == 0) self.empty_advances +%= 1 else self.queued -= 1;
+            if (self.queued == 0) {
+                self.empty_advances +%= 1;
+            } else {
+                self.short_head = @intCast((@as(usize, self.short_head) + 1) % short.depth);
+                self.queued -= 1;
+            }
         }
         if (short.reenableRequested(value)) self.reenables +%= 1;
     }
@@ -465,4 +512,29 @@ test "unaligned 32-bit store preserves untouched low register bytes" {
 
 test {
     _ = short;
+}
+
+test "MIPI-CSI captures frames from FrameSource and queues Frame Start/End in GSHT" {
+    const FakeSrc = struct {
+        fn frameFn(_: *anyopaque, _: u64, _: camera.Shape) void {}
+        fn fillFn(_: *anyopaque, row: u32, _: u32, out: []u8) void {
+            @memset(out, @truncate(0xA0 + row));
+        }
+        fn closeFn(_: *anyopaque) void {}
+        const vtable: camera.FrameSource.VTable = .{ .frame = frameFn, .fill = fillFn, .close = closeFn };
+    };
+    var dummy: u8 = 0;
+    var rx = csi.MipiCsi.init();
+    rx.attachFrameSource(.{ .context = &dummy, .vtable = &FakeSrc.vtable });
+    rx.write(csi.win_base + csi.off.gsct, 4, csi.short.control.store | 1);
+    rx.write(csi.win_base + csi.off.mct3, 4, csi.receive.enable);
+    var pixels: [8]u8 = @splat(0);
+    const got = rx.captureFrame(1000, 4, 2, &pixels);
+    try std.testing.expectEqual(@as(usize, 8), got);
+    try std.testing.expectEqual(@as(u8, 0xA0), pixels[0]);
+    try std.testing.expectEqual(@as(u8, 0xA1), pixels[4]);
+    try std.testing.expectEqual(@as(u32, 2), csi.short.queuedIn(rx.read(csi.win_base + csi.off.gsst, 4)));
+    try std.testing.expectEqual(@as(u32, 0x0000_0000), rx.read(csi.win_base + csi.off.gsht, 4));
+    rx.write(csi.win_base + csi.off.gsiu, 4, csi.short.update.advance);
+    try std.testing.expectEqual(@as(u32, 0x0001_0000), rx.read(csi.win_base + csi.off.gsht, 4));
 }
