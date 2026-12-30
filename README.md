@@ -52,6 +52,32 @@ ra8_emulator dap 4711 [app.elf]  # DAP attach (with ELF) or launch (client suppl
 
 `--cpu1` brings up the second core in terminal and GDB modes (`core 1` selects it); ordinary runs also accept `--break-sym`, `--watch`, `--dump-regs`, and `--dump-mem`. Additional subcommands provide remote/scripted RPC (`serve`, `ctl`), time-travel replay (`history`), multi-board [Virtual Lab](docs/VIRTUAL_LAB.md) (`cluster`), and HIL/remote probes (`probe-agent`, `ctl targets`).
 
+## Web Workbench
+
+Launch the built-in browser workbench (live display PNG stream, interactive controls, ELF upload, SD card mount, and SSIE PCM audio):
+
+```sh
+ra8_emulator --web app.elf --part ra8d2 --port 8080
+ra8_emulator --web app.elf --cpu1 cpu1.elf --sd-image card.img --sd-writable
+```
+
+Supports `--bind ADDR` (default `127.0.0.1`), `--port PORT` (default `8080`), `--token SECRET` (or `RA8_WEB_TOKEN`), `--html PATH` (custom UI override), and `--paused`.
+
+Custom board projects (such as [`espresso-controller`](https://github.com/bsikar/espresso-controller) and [`ra8-dap-ereader`](https://github.com/bsikar/ra8-dap-ereader)) embed the same workbench in their own `emu/web_main.zig` by registering a `CustomPart` and `ControlDescriptor` schema in a `ra8.board.BoardRegistry` and calling `ra8.web.serveWithRegistry`:
+
+```zig
+var reg = try parts.buildRegistry();
+defer reg.deinit();
+
+try ra8.web.serveWithRegistry(allocator, io, &reg, .{
+    .board_name = "my_board",
+    .port = 8080,
+    .cpu0_elf_path = "zig-out/bin/cpu0.elf",
+    .cpu1_elf_path = "zig-out/bin/cpu1.elf",
+    .html_override = null, // defaults to the built-in schema-driven UI
+});
+```
+
 ## Zig library
 
 Fetch and pin `v0.1.0` in `build.zig.zon`:
