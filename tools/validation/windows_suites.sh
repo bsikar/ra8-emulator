@@ -79,13 +79,24 @@ unit_tests() {
     fi
 }
 
+phase "emulator executable build"
+zig_retry build ${zig_jobs[@]+"${zig_jobs[@]}"}
+
 phase "host camera regression suite"
 zig_retry build ra8_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=host.camera
 unit_tests
 
-phase "socket regression suites"
-zig_retry build ra8_host_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} -Dtest-filter=host.sock
-host_tests
+phase "host inline unit suites (sock.afd, stops, camera.webcam)"
+for host_unit_filter in sock.afd stops camera.webcam; do
+    zig_retry build ra8_host_unit_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} "-Dtest-filter=${host_unit_filter}"
+    host_tests ra8_host_unit_tests
+done
+
+phase "socket and Windows history regression suites"
+for host_filter in host.sock host.history.windows_lifecycle host.history.move; do
+    zig_retry build ra8_host_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} "-Dtest-filter=${host_filter}"
+    host_tests
+done
 
 phase "host history session suite (Debug)"
 run_history_suite debug

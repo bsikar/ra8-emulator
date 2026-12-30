@@ -91,15 +91,15 @@ defer frame.deinit(allocator);
 
 ## Documentation
 
-- [Custom Boards & External Virtual IC Plugins](docs/CUSTOM_BOARDS.md) â€” `CustomPart` & `BoardRegistry` SDK, `--parts-dir` manifests, and contract validator
-- [Session RPC & `serve` Architecture](docs/RPC_AND_SERVE.md) â€” `--stdio`, `--listen` (raw/WebSocket auto-detect), observers, and auth gates
-- [Canonical RPC Superpower Routes](docs/RPC_SUPERPOWERS.md) â€” `0x01D0..0x01DF` & `0x012F` single-RTT inspection and speculative CoW execution
-- [Hosting `serve --mcp-http`](docs/mcp_deployment.md) â€” Mode 3 Streamable HTTP MCP server, OAuth 2.1 JWKS, and reverse-proxy deployment
-- [IDE Debugging](docs/ide-debugging.md) â€” `--discover`, `ctl gdb-address`, VS Code (`cortex-debug`), GDB, CLion, and Zed
-- [Virtual Lab Guide](docs/VIRTUAL_LAB.md) â€” multi-board `cluster`, PCAP-NG, VCD/Sigrok `.sr`, and audio streaming
-- [Timing & Dual-ISA Co-Simulation](docs/TIMING_AND_COSIM.md) â€” cycle-accurate Cortex-M85 timing and ESP32-C6 RV32IMC co-sim
-- [Host Layer (`ra8_host`)](docs/HOST_LAYER.md) â€” ADR 0004 OS boundary, persistent time-travel store, and hardware probe layer
-- [`tools/` Layout & Entrypoints](tools/README.md) â€” static gates, linter, benchmarks, and conformance suites
+- [Custom Boards & External Virtual IC Plugins](docs/CUSTOM_BOARDS.md) — `CustomPart` & `BoardRegistry` SDK, `--parts-dir` manifests, and contract validator
+- [Session RPC & `serve` Architecture](docs/RPC_AND_SERVE.md) — `--stdio`, `--listen` (raw/WebSocket auto-detect), observers, and auth gates
+- [Canonical RPC Superpower Routes](docs/RPC_SUPERPOWERS.md) — `0x01D0..0x01DF` & `0x012F` single-RTT inspection and speculative CoW execution
+- [Hosting `serve --mcp-http`](docs/mcp_deployment.md) — Mode 3 Streamable HTTP MCP server, OAuth 2.1 JWKS, and reverse-proxy deployment
+- [IDE Debugging](docs/ide-debugging.md) — `--discover`, `ctl gdb-address`, VS Code (`cortex-debug`), GDB, CLion, and Zed
+- [Virtual Lab Guide](docs/VIRTUAL_LAB.md) — multi-board `cluster`, PCAP-NG, VCD/Sigrok `.sr`, and audio streaming
+- [Timing & Dual-ISA Co-Simulation](docs/TIMING_AND_COSIM.md) — cycle-accurate Cortex-M85 timing and ESP32-C6 RV32IMC co-sim
+- [Host Layer (`ra8_host`)](docs/HOST_LAYER.md) — ADR 0004 OS boundary, persistent time-travel store, and hardware probe layer
+- [`tools/` Layout & Entrypoints](tools/README.md) — static gates, linter, benchmarks, and conformance suites
 
 ## RA8 Ecosystem
 

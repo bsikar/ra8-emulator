@@ -58,14 +58,33 @@ pub fn compileUnit(b: *std.Build, name: []const u8, mod: *std.Build.Module, filt
     });
 }
 
-pub fn add(b: *std.Build, tests: []const *std.Build.Step.Compile, unit_tests: []const *std.Build.Step.Compile, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, emu: *std.Build.Module, exe_step: *std.Build.Step) void {
+pub const Steps = struct {
+    filter: ?[]const u8,
+    test_step: *std.Build.Step,
+    unit_exe: *std.Build.Step,
+    test_exe: *std.Build.Step,
+};
+
+pub fn add(
+    b: *std.Build,
+    tests: []const *std.Build.Step.Compile,
+    unit_tests: []const *std.Build.Step.Compile,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    emu: *std.Build.Module,
+    exe_step: *std.Build.Step,
+    filter: ?[]const u8,
+) Steps {
     const test_step = b.step("test", "Run the unit tests and compile the emulator");
+    const test_exe = b.step("test-exe", "Install the unit test binaries without running them, for a run on another host");
     for (tests) |binary| {
         const run = b.addRunArtifact(binary);
         test_step.dependOn(&run.step);
         b.step(binary.name, b.fmt("Run {s} only", .{binary.name})).dependOn(&run.step);
+        const install = b.addInstallArtifact(binary, .{});
         b.step(b.fmt("{s}-exe", .{binary.name}), b.fmt("Install {s} without running it", .{binary.name}))
-            .dependOn(&b.addInstallArtifact(binary, .{}).step);
+            .dependOn(&install.step);
+        test_exe.dependOn(&install.step);
     }
     harnessChecks(b, target, optimize, emu, test_step, exe_step);
     const unit_exe = b.step("unit-tests-exe", "Install the per-module inline unit test binaries without running them");
@@ -77,9 +96,27 @@ pub fn add(b: *std.Build, tests: []const *std.Build.Step.Compile, unit_tests: []
         b.step(b.fmt("{s}-exe", .{binary.name}), b.fmt("Install {s} without running it", .{binary.name})).dependOn(&install.step);
         unit_exe.dependOn(&install.step);
     }
-    const test_exe = b.step("test-exe", "Install the unit test binaries without running them, for a run on another host");
-    for (tests) |binary| test_exe.dependOn(&b.addInstallArtifact(binary, .{}).step);
     test_exe.dependOn(unit_exe);
+    return .{ .filter = filter, .test_step = test_step, .unit_exe = unit_exe, .test_exe = test_exe };
+}
+
+/// Wire optional MCP inline unit and integration suites into the shared test steps.
+pub fn addMcp(b: *std.Build, steps: Steps, unit: *std.Build.Step.Compile, integ: *std.Build.Step.Compile) void {
+    const unit_run = b.addRunArtifact(unit);
+    steps.test_step.dependOn(&unit_run.step);
+    b.step(unit.name, "Run ra8_mcp inline unit tests").dependOn(&unit_run.step);
+    const unit_install = b.addInstallArtifact(unit, .{});
+    b.step(b.fmt("{s}-exe", .{unit.name}), b.fmt("Install {s} without running it", .{unit.name}))
+        .dependOn(&unit_install.step);
+    steps.unit_exe.dependOn(&unit_install.step);
+
+    const integ_run = b.addRunArtifact(integ);
+    steps.test_step.dependOn(&integ_run.step);
+    b.step(integ.name, "Run MCP conformance and stdio E2E tests").dependOn(&integ_run.step);
+    const integ_install = b.addInstallArtifact(integ, .{});
+    b.step(b.fmt("{s}-exe", .{integ.name}), b.fmt("Install {s} without running it", .{integ.name}))
+        .dependOn(&integ_install.step);
+    steps.test_exe.dependOn(&integ_install.step);
 }
 
 fn harnessChecks(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, emu: *std.Build.Module, test_step: *std.Build.Step, exe_step: *std.Build.Step) void {

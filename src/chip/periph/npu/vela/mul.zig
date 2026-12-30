@@ -18,6 +18,9 @@ pub const Inputs = minmax.Inputs;
 
 const global_scale: u16 = 1 << 8;
 
+/// Ceiling on OFM elements evaluated per MUL op.
+pub const max_elements: u64 = 16 * 1024 * 1024;
+
 const Config = struct {
     ifm: addr.Format,
     ifm2: addr.Format,
@@ -115,6 +118,7 @@ pub fn runWithLut(
         if (low > high) return error.OperatorNotModelled;
     }
     const shape = maps.ofmShape();
+    if (@as(u64, shape.height) * shape.width * shape.depth > max_elements) return error.OperatorNotModelled;
     var written: u64 = 0;
     for (0..shape.height) |y| {
         for (0..shape.width) |x| {
@@ -275,4 +279,17 @@ test "a MUL with per-channel scale or an activation function is not modelled" {
     words = vela_mul;
     words[47] = 0x00030125; // ACTIVATION tanh
     try std.testing.expectError(error.OperatorNotModelled, vela.run.run(&memory, &test_regions, &words));
+}
+
+test "MUL rejects huge OFM shapes exceeding max_elements without hanging" {
+    var memory = Memory{};
+    var huge = mul.Inputs{ .bases = .{}, .maps = .{}, .quant = .{} };
+    huge.maps.ifm = .{ .precision = 0x0001 };
+    huge.maps.ifm2 = .{ .precision = 0x0001 };
+    huge.maps.ofm = .{ .precision = 0x0101, .depth_m1 = 0xFFFF };
+    huge.maps.ofm_height_m1 = 0xFFFF;
+    huge.maps.ofm_width_m1 = 0xFFFF;
+    huge.quant.activation_min = 0xFF80;
+    huge.quant.activation_max = 0x007F;
+    try std.testing.expectError(error.OperatorNotModelled, mul.run(&memory, &test_regions, huge));
 }

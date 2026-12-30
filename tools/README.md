@@ -38,6 +38,7 @@ Build wiring helpers, static gates and linters, benchmarks, CI validation wrappe
 
 Each suite below uses an independent Python stdlib wire client to test public CLI, RPC, GDB, or DAP contracts without sharing implementation code with the emulator backend:
 
+- `rpc_harness.py` — Minimal stdlib RPC framing client and `serve`-process harness shared by the Python smoke suites.
 - `dap_conformance/` — Public DAP attach/launch, stepping, breakpoints, source/stack inspection, and error handling (`run.py`).
 - `gdb_conformance/` — Independent ELF/DWARF4 oracle (`oracle.py`, `line_rows.py`) and real `gdb-multiarch` batch/MI conformance (`run.py`, `peripheral.py`, `loss.py`).
 - `source_conformance/` — DWARF4 compilation-directory regression through a fresh Zig build and public DAP (`run.py`).

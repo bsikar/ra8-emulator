@@ -118,7 +118,7 @@ pub fn turnDueAt(channel: ch.Channel, turn: Turn, now_ns: u64) ?u64 {
     // The same phase gpt_mode.fold counts in: the count on the way up, the
     // cycle less the count on the way down.
     const cnt: u64 = channel.cnt;
-    const phase = if (channel.rising) cnt else cycle - @min(cnt, cycle);
+    const phase = if (channel.rising) cnt % cycle else cycle - @min(cnt, cycle);
     const counts = switch (turn) {
         .peak => if (phase < period) period - phase else period + cycle - phase,
         .trough => cycle - phase % cycle,
@@ -168,4 +168,27 @@ test "gpt sched tickFor advances running channel 0 and latches pending on wrap" 
     tickFor(&timer, 0, 50_000);
     try std.testing.expect(timer.pending);
     try std.testing.expect(timer.channels[0].overflows > 0);
+}
+
+test "gpt sched turnDueAt handles GTCNT > 3 * GTPR and boundary values without underflow" {
+    var channel: ch.Channel = .{};
+    channel.cr = ch.control.cst | (4 << 16);
+    channel.period.live = 100;
+    const samples = [_]u32{ 0, 1, 99, 100, 101, 199, 200, 300, 301, 500, std.math.maxInt(u32) };
+    for ([_]bool{ true, false }) |rising| {
+        channel.rising = rising;
+        for (samples) |cnt| {
+            channel.cnt = cnt;
+            const peak = turnDueAt(channel, .peak, 1_000) orelse return error.TestUnexpectedResult;
+            const trough = turnDueAt(channel, .trough, 1_000) orelse return error.TestUnexpectedResult;
+            try std.testing.expect(peak > 1_000);
+            try std.testing.expect(trough > 1_000);
+        }
+    }
+    // GTPR=100, cycle=200, GTCNT=500 rising folds to phase=100: next trough is 100 counts, next peak is 200 counts.
+    channel.rising = true;
+    channel.cnt = 500;
+    const peak_500 = turnDueAt(channel, .peak, 0) orelse return error.TestUnexpectedResult;
+    const trough_500 = turnDueAt(channel, .trough, 0) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(peak_500 > trough_500);
 }

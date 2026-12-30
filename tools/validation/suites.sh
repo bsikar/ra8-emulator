@@ -47,6 +47,9 @@ zig_retry run tools/memory_writer_guard.zig -- src
 phase "build"
 zig_retry build ${zig_jobs[@]+"${zig_jobs[@]}"}
 
+phase "wasm build"
+zig_retry build wasm ${zig_jobs[@]+"${zig_jobs[@]}"}
+
 mkdir -p artifacts
 
 phase "inline unit suites"
@@ -63,7 +66,10 @@ for unit_suite in \
     ra8_gdb_unit_tests \
     ra8_dap_unit_tests \
     ra8_usbip_unit_tests \
-    ra8_cli_unit_tests; do
+    ra8_web_unit_tests \
+    ra8_mcp_unit_tests \
+    ra8_cli_unit_tests \
+    ra8_wasm_unit_tests; do
     run_batch "zig-out/bin/${unit_suite}" "artifacts/${unit_suite}.log" 800
 done
 
@@ -74,6 +80,10 @@ run_batch zig-out/bin/ra8_tests artifacts/ra8_tests.log 800
 phase "host suite"
 zig_retry build ra8_host_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"}
 run_batch zig-out/bin/ra8_host_tests artifacts/ra8_host_tests.log "${RA8_HOST_TEST_TIMEOUT_SECONDS:-1800}"
+
+phase "mcp suite"
+zig_retry build ra8_mcp_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"}
+run_batch zig-out/bin/ra8_mcp_tests artifacts/ra8_mcp_tests.log 800
 
 phase "current firmware signed boot matrix (ReleaseFast)"
 zig_retry build ra8_tests-exe ${zig_jobs[@]+"${zig_jobs[@]}"} -Doptimize=ReleaseFast -Dtest-filter=session.boot_auth

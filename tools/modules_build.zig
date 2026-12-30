@@ -243,7 +243,12 @@ pub fn application(
     return cli;
 }
 
-pub fn addMcpTests(
+pub const McpTests = struct {
+    unit: *std.Build.Step.Compile,
+    integ: *std.Build.Step.Compile,
+};
+
+pub fn compileMcpTests(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
@@ -251,12 +256,14 @@ pub fn addMcpTests(
     mcp_mod: *std.Build.Module,
     zig_mcp_sdk: *std.Build.Module,
     exe: *std.Build.Step.Compile,
-) void {
+    filter: ?[]const u8,
+) McpTests {
+    const filters: []const []const u8 = if (filter) |text| &.{text} else &.{};
     const unit = b.addTest(.{
         .name = "ra8_mcp_unit_tests",
+        .filters = filters,
         .root_module = mcp_mod,
     });
-    b.step("ra8_mcp_unit_tests", "Run ra8_mcp inline unit tests").dependOn(&b.addRunArtifact(unit).step);
 
     const integ_mod = b.createModule(.{
         .root_source_file = b.path("tests/interfaces/mcp/all.zig"),
@@ -276,7 +283,8 @@ pub fn addMcpTests(
 
     const integ = b.addTest(.{
         .name = "ra8_mcp_tests",
+        .filters = filters,
         .root_module = integ_mod,
     });
-    b.step("ra8_mcp_tests", "Run MCP conformance and stdio E2E tests").dependOn(&b.addRunArtifact(integ).step);
+    return .{ .unit = unit, .integ = integ };
 }

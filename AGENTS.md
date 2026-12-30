@@ -28,6 +28,7 @@ ra8_rpc         src/interfaces/rpc/     ra8_snapshot, ra8_session, ra8_render, r
 ra8_gdb         src/interfaces/gdb/     ra8_session, ra8_chip, ra8_host
 ra8_dap         src/interfaces/dap/     ra8_session
 ra8_usbip       src/interfaces/usbip/   ra8_board, ra8_chip, ra8_host
+ra8_web         src/interfaces/web/     ra8_board, ra8_chip, ra8_components, ra8_host, ra8_session
 ra8_mcp         src/interfaces/mcp/     mcp (zig-mcp), ra8_rpc, ra8_rpc_wire, ra8_render, ra8_host, ra8_session, ra8_board, ra8_chip
 cli_app         src/interfaces/cli/     every library, ra8_mcp, ra8_rpc_wire, ra8_target_model
 wasm            src/interfaces/wasm/    wasm32-freestanding browser runtime (`zig build wasm`)
@@ -127,11 +128,10 @@ single-command execution limits.
 
 Rules per PR (each command gets its own window):
 
-1. Fast validation: `zig fmt --check --exclude tests/consumer/zig-pkg build.zig build_tests.zig src tests tools`, `zig build gate -j1`, `zig run tools/memory_writer_guard.zig -- src`, `zig build -j1`. For TypeScript SDK changes, run its typecheck, build, and tests.
+1. Fast validation: `zig fmt --check --exclude tests/consumer/zig-pkg build.zig build_tests.zig src tests tools`, `zig build gate -j1`, `zig run tools/memory_writer_guard.zig -- src`, `zig build -j1`, `zig build wasm -j1`.
 2. Targeted suites: run `zig build ra8_tests -j1 -Dtest-filter=chip.periph.crc` (or `ra8_host_tests` for host tests), replacing the filter with each changed file's qualified test name. Keep the suite roots so sibling fixtures remain in the module boundary. Use the corresponding `-exe` step plus `tools/test_batch.sh` to separate compilation from execution when needed (including ReleaseFast `session.boot_auth`, whose combined build and run exceeds 860 seconds).
-3. Build each suite separately: `zig build ra8_host_tests-exe -j1` and `zig build ra8_tests-exe -j1`. Run each installed binary directly with `bash tools/test_batch.sh zig-out/bin/NAME /tmp/NAME.log`. Do not use `-Dtest-filter` for these builds. The runner uses `ulimit -v 3000000` and defaults to an 800-second timeout (`RA8_TEST_TIMEOUT_SECONDS`, up to 3600s; `tools/validation/suites.sh` sets `1800` for `ra8_host_tests`). Log attempts append. Rerun interrupted suites from their start; an absent terminal marker or `CUT` is incomplete, never green.
+3. Build each suite separately: `zig build unit-tests-exe -j1`, `zig build ra8_host_tests-exe -j1`, `zig build ra8_tests-exe -j1`, and `zig build ra8_mcp_tests-exe -j1`. Run each installed binary directly with `bash tools/test_batch.sh zig-out/bin/NAME /tmp/NAME.log`. Do not use `-Dtest-filter` for these builds. The runner uses `ulimit -v 3000000` and defaults to an 800-second timeout (`RA8_TEST_TIMEOUT_SECONDS`, up to 3600s; `tools/validation/suites.sh` sets `1800` for `ra8_host_tests`). Log attempts append. Rerun interrupted suites from their start; an absent terminal marker or `CUT` is incomplete, never green.
 4. Run `zig build consumer-smoke -j1`, `bash tests/tools/test_batch_test.sh`, and `bash tests/tools/validation_scripts_test.sh` separately. Keep the corpus golden comparisons (`tools/dualcore_corpus.sh`, `tools/modules_corpus.sh`, `tools/fault_corpus.sh`, and `tools/plug_corpus.sh`) as separate commands.
-5. Coverage net: a full batched sweep (steps 3+4) on the latest `main` at least once per 90-minute monitor window, run by the monitor or emu-core. A failed or incomplete sweep halts merges until triaged or completed.
 
 ### Static gate & linter
 
