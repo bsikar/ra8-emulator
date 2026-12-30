@@ -32,7 +32,6 @@ pub const all_spaces = [_]SpaceId{
 pub const CoreAliases = struct {
     ns_mram: bool,
     ns_sram: bool,
-    ns_sdram: bool,
     port_sdram: bool,
 };
 
@@ -65,7 +64,6 @@ pub fn coreAliases(store: *const Store) CoreAliases {
     return .{
         .ns_mram = sameSlice(regionSlice(store, memmap.mram_base), regionSlice(store, memmap.ns_mram_base)),
         .ns_sram = sameSlice(regionSlice(store, memmap.sram_base), regionSlice(store, memmap.ns_sram_base)),
-        .ns_sdram = sameSlice(regionSlice(store, memmap.sdram_base), regionSlice(store, memmap.ns_sdram_base)),
         .port_sdram = sameSlice(regionSlice(store, memmap.sdram_base), port_slice),
     };
 }

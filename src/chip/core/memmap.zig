@@ -100,8 +100,6 @@ pub const ns_offset: u32 = 0x1000_0000;
 /// permanent-Non-secure initiator writes.
 pub const ns_sram_base: u32 = sram_base + ns_offset;
 pub const ns_sram_end: u32 = ns_sram_base + (sram_end - sram_base);
-pub const ns_sdram_base: u32 = sdram_base + ns_offset;
-pub const ns_sdram_end: u32 = ns_sdram_base + (sdram_end - sdram_base);
 /// The Non-secure view of code MRAM, where the firmware links its Non-secure
 /// image: the IDAU keeps every bit-28-clear address Secure (RA8FW-510). Code
 /// MRAM is per engine rather than shared, so this view is not in `alias_of`;
@@ -121,7 +119,6 @@ pub const View = struct {
 
 pub const alias_of = [_]View{
     .{ .view = ns_sram_base, .of = sram_base },
-    .{ .view = ns_sdram_base, .of = sdram_base },
 };
 
 /// The Cortex-M Private Peripheral Bus: SCB, NVIC, SysTick, MPU, SAU and the
@@ -140,7 +137,6 @@ pub const ram = [_]Region{
     .{ .name = "SRAM", .base = sram_base, .size = sram_end - sram_base, .perms = .{} },
     .{ .name = "NS SRAM", .base = ns_sram_base, .size = ns_sram_end - ns_sram_base, .perms = .{} },
     .{ .name = "SDRAM", .base = sdram_base, .size = sdram_end - sdram_base, .perms = .{} },
-    .{ .name = "NS SDRAM", .base = ns_sdram_base, .size = ns_sdram_end - ns_sdram_base, .perms = .{} },
     .{ .name = "PPB", .base = ppb_base, .size = ppb_size, .perms = .{ .exec = false } },
 };
 
@@ -280,7 +276,6 @@ pub const initiator_ram = [_]Window{
     .{ .base = sram_base, .end = sram_end },
     .{ .base = ns_sram_base, .end = ns_sram_end },
     .{ .base = sdram_base, .end = sdram_end },
-    .{ .base = ns_sdram_base, .end = ns_sdram_end },
 };
 
 /// The RAM a debug probe can read and write over the debug port: every
@@ -293,7 +288,6 @@ pub const debug_ram = [_]Window{
     .{ .base = sram_base, .end = sram_end },
     .{ .base = ns_sram_base, .end = ns_sram_end },
     .{ .base = sdram_base, .end = sdram_end },
-    .{ .base = ns_sdram_base, .end = ns_sdram_end },
 };
 
 /// Whether a span of `len` bytes at `at` is RAM a debug probe may read or
@@ -391,13 +385,14 @@ test "regions are ordered, non-overlapping and page aligned" {
     }
 }
 
-test "a bus initiator reaches the SRAM and both SDRAM aliases" {
+test "a bus initiator reaches SRAM and SDRAM, and 0x7800_0000 is not an SDRAM alias" {
     try std.testing.expect(test_initiatorHolds(mod.sram_base, 4));
     try std.testing.expect(test_initiatorHolds(mod.sram_end - 4, 4));
     try std.testing.expect(test_initiatorHolds(mod.sdram_base, 4));
     try std.testing.expect(test_initiatorHolds(mod.sdram_end - 4, 4));
-    try std.testing.expect(test_initiatorHolds(mod.ns_sdram_base, 4));
-    try std.testing.expect(test_initiatorHolds(mod.ns_sdram_end - 4, 4));
+    try std.testing.expect(!test_initiatorHolds(0x7800_0000, 4));
+    try std.testing.expect(!mod.debugHolds(0x7800_0000, 4));
+    try std.testing.expect(!mod.coversRam(0x7800_0000, 4));
 }
 
 test "a bus initiator does not reach the core's own TCM" {
@@ -424,7 +419,6 @@ test "the window a bus initiator address sits in comes back whole" {
     try std.testing.expectEqual(mod.sram_end, mod.initiatorWindow(mod.sram_base).?.end);
     try std.testing.expectEqual(mod.sram_base, mod.initiatorWindow(mod.sram_end - 1).?.base);
     try std.testing.expectEqual(mod.sdram_end, mod.initiatorWindow(mod.sdram_base).?.end);
-    try std.testing.expectEqual(mod.ns_sdram_end, mod.initiatorWindow(mod.ns_sdram_base).?.end);
 }
 
 test "an address in no initiator window sits in none" {
@@ -442,7 +436,6 @@ test "the debug window list carries the DTCM the initiator list leaves out" {
 test "the debug window list carries every RAM the loader maps" {
     try std.testing.expect(mod.debugHolds(mod.sram_base, 16));
     try std.testing.expect(mod.debugHolds(mod.sdram_base, 16));
-    try std.testing.expect(mod.debugHolds(mod.ns_sdram_base, 16));
 }
 
 test "the debug window list stops at the peripheral bus" {
@@ -465,10 +458,8 @@ test "the upper 640 KB an RA8D2 script calls NS_SRAM is the same memory" {
 test "the Non-secure alias sits one IDAU bit above its Secure region" {
     try std.testing.expectEqual(@as(u32, 0x1000_0000), mod.ns_offset);
     try std.testing.expectEqual(@as(u32, 0x3200_0000), mod.ns_sram_base);
-    try std.testing.expectEqual(@as(u32, 0x7800_0000), mod.ns_sdram_base);
     // An alias covers exactly the bytes it is an alias of.
     try std.testing.expectEqual(mod.sram_end - mod.sram_base, mod.ns_sram_end - mod.ns_sram_base);
-    try std.testing.expectEqual(mod.sdram_end - mod.sdram_base, mod.ns_sdram_end - mod.ns_sdram_base);
 }
 
 test "the marker CPU1 writes through the alias lands in a mapped region" {

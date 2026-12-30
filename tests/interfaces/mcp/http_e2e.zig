@@ -373,3 +373,152 @@ test "Mode 3 Streamable HTTP E2E: JWKS auth, RFC 9728, tools, SSE keepalive/repl
     defer after_del.deinit(gpa);
     try std.testing.expectEqual(@as(u16, 404), after_del.status);
 }
+
+fn expectContinuePost(gpa: std.mem.Allocator, io: std.Io, port: u16, jwt: []const u8, body: []const u8) ![]u8 {
+    const addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
+    const stream = try addr.connect(io, .{ .mode = .stream });
+    defer stream.close(io);
+
+    const head = try std.fmt.allocPrint(
+        gpa,
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: {d}\r\n\r\n",
+        .{ port, jwt, body.len },
+    );
+    defer gpa.free(head);
+
+    var wbuf: [4096]u8 = undefined;
+    var sw = stream.writer(io, &wbuf);
+    try sw.interface.writeAll(head);
+    try sw.interface.flush();
+
+    var rbuf: [4096]u8 = undefined;
+    var sr = stream.reader(io, &rbuf);
+    var acc: std.ArrayList(u8) = .empty;
+    errdefer acc.deinit(gpa);
+    while (std.mem.indexOf(u8, acc.items, "HTTP/1.1 100 Continue\r\n\r\n") == null) {
+        const chunk = try sr.interface.peekGreedy(1);
+        try acc.appendSlice(gpa, chunk);
+        sr.interface.toss(chunk.len);
+    }
+
+    try sw.interface.writeAll(body);
+    try sw.interface.flush();
+    while (true) {
+        const chunk = sr.interface.peekGreedy(1) catch |err| switch (err) {
+            error.EndOfStream => break,
+            else => return err,
+        };
+        try acc.appendSlice(gpa, chunk);
+        sr.interface.toss(chunk.len);
+    }
+    return try acc.toOwnedSlice(gpa);
+}
+
+fn expectHardeningRejects(gpa: std.mem.Allocator, io: std.Io, port: u16, ok_jwt: []const u8, unrelated_jwt: []const u8) !void {
+    var unscoped = try postMcp(gpa, io, port, unrelated_jwt, null, "{}");
+    defer unscoped.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 403), unscoped.status);
+
+    const dup_sfs = try std.fmt.allocPrint(
+        gpa,
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Site: same-origin\r\nContent-Length: 0\r\n\r\n",
+        .{port},
+    );
+    defer gpa.free(dup_sfs);
+    var dup_resp = try rawRequest(gpa, io, port, dup_sfs);
+    defer dup_resp.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 403), dup_resp.status);
+
+    for ([_][]const u8{ "/mcp?access_token=abc", "/mcp?%74oken=abc" }) |bad_target| {
+        const qreq = try std.fmt.allocPrint(gpa, "GET {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n\r\n", .{ bad_target, port });
+        defer gpa.free(qreq);
+        var qresp = try rawRequest(gpa, io, port, qreq);
+        defer qresp.deinit(gpa);
+        try std.testing.expectEqual(@as(u16, 400), qresp.status);
+    }
+
+    const bad_ct = try std.fmt.allocPrint(
+        gpa,
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nContent-Type: text/plain; x=application/json\r\nContent-Length: 2\r\n\r\n{{}}",
+        .{ port, ok_jwt },
+    );
+    defer gpa.free(bad_ct);
+    var ct_resp = try rawRequest(gpa, io, port, bad_ct);
+    defer ct_resp.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 415), ct_resp.status);
+
+    const bad_exp = try std.fmt.allocPrint(
+        gpa,
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nContent-Type: application/json\r\nExpect: unknown-token\r\nContent-Length: 2\r\n\r\n{{}}",
+        .{ port, ok_jwt },
+    );
+    defer gpa.free(bad_exp);
+    var exp_resp = try rawRequest(gpa, io, port, bad_exp);
+    defer exp_resp.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 417), exp_resp.status);
+}
+
+test "Mode 3 HTTP hardening: Expect 100-continue, post-validation sessions, and header/scope defenses" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    const kp = try Ed25519.KeyPair.generateDeterministic(@splat(0x7B));
+    const jwks_path = try writeTempJwks(gpa, io, kp);
+    defer {
+        std.Io.Dir.cwd().deleteFile(io, jwks_path) catch {};
+        gpa.free(jwks_path);
+    }
+    const now = ra8_mcp.http_auth.currentEpochSec(io);
+    const ok_pay = try std.fmt.allocPrint(
+        gpa,
+        "{{\"iss\":\"https://auth.example.com/\",\"aud\":\"https://mcp.example.com/mcp\",\"sub\":\"u1\",\"scope\":\"ra8:mcp:analyst\",\"exp\":{d}}}",
+        .{now + 3600},
+    );
+    defer gpa.free(ok_pay);
+    const ok_jwt = try signEd25519Jwt(gpa, kp, "k-e2e", ok_pay);
+    defer gpa.free(ok_jwt);
+
+    const unrelated_pay = try std.fmt.allocPrint(
+        gpa,
+        "{{\"iss\":\"https://auth.example.com/\",\"aud\":\"https://mcp.example.com/mcp\",\"sub\":\"u2\",\"scope\":\"openid profile\",\"exp\":{d}}}",
+        .{now + 3600},
+    );
+    defer gpa.free(unrelated_pay);
+    const unrelated_jwt = try signEd25519Jwt(gpa, kp, "k-e2e", unrelated_pay);
+    defer gpa.free(unrelated_jwt);
+
+    const srv = try ra8_mcp.http_server.HttpServer.init(gpa, io, .{
+        .listen_address = .{ .ip4 = .loopback(0) },
+        .public_url = "https://mcp.example.com/mcp",
+        .auth = .{
+            .jwks_file = jwks_path,
+            .issuer = "https://auth.example.com/",
+            .audience = "https://mcp.example.com/mcp",
+            .public_url = "https://mcp.example.com/mcp",
+        },
+        .pool = .{ .max_sessions = 4, .session_ttl_ms = 60_000, .rate_limit_per_min = 120 },
+    });
+    defer srv.deinit();
+    const port = srv.boundPort();
+    const th = try std.Thread.spawn(.{}, serveThread, .{srv});
+    defer {
+        srv.stop();
+        th.join();
+    }
+
+    try expectHardeningRejects(gpa, io, port, ok_jwt, unrelated_jwt);
+
+    var bad_init = try postMcp(gpa, io, port, ok_jwt, null, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
+    defer bad_init.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 200), bad_init.status);
+    try std.testing.expect(bad_init.headerValue("mcp-session-id") == null);
+    try std.testing.expectEqual(@as(usize, 0), srv.pool.activeCount());
+
+    const init_body =
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"curl\",\"version\":\"8\"}}}";
+    const cont_raw = try expectContinuePost(gpa, io, port, ok_jwt, init_body);
+    defer gpa.free(cont_raw);
+    try std.testing.expect(std.mem.indexOf(u8, cont_raw, "HTTP/1.1 100 Continue\r\n\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, cont_raw, "HTTP/1.1 200 OK\r\n") != null);
+    try std.testing.expectEqual(@as(usize, 1), srv.pool.activeCount());
+}

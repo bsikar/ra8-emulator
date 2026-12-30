@@ -44,17 +44,23 @@ pub const Connection = struct {
         sent catch return error.LinkDown;
     }
     fn receive(ctx: *anyopaque, into: []u8) rpc.Transport.Error!usize {
+        if (into.len == 0) return 0;
         const self = from(ctx);
         const ready = self.waitReady() catch return error.LinkDown;
         if (!ready.any()) return 0;
-        if (self.unix_socket) return sock_unix.read(self.io, self.stream.socket.handle, into);
-        var vec = [_][]u8{into};
-        const got = self.stream.readWithControl(self.io, &vec, &.{}) catch return error.LinkDown;
-        return got.data_len;
+        const n = if (self.unix_socket)
+            try sock_unix.read(self.io, self.stream.socket.handle, into)
+        else blk: {
+            var vec = [_][]u8{into};
+            const got = self.stream.readWithControl(self.io, &vec, &.{}) catch return error.LinkDown;
+            break :blk got.data_len;
+        };
+        if (n == 0) return error.LinkDown;
+        return n;
     }
     fn poll(ctx: *anyopaque) usize {
         const self = from(ctx);
-        const ready = self.waitReady() catch return 0;
+        const ready = self.waitReady() catch return 1;
         return @intFromBool(ready.any());
     }
 };
@@ -87,7 +93,8 @@ test "socket transport polls idle, transfers bytes and preserves unread bytes be
     try std.testing.expectEqual(@as(usize, 3), try incoming.vtable.receive(incoming.ctx, &buffer));
     try std.testing.expectEqualStrings("rpc", &buffer);
     try std.testing.expect((try sock_ready.wait(test_io, peers[0].stream.socket.handle, 1000)).any());
-    try std.testing.expectEqual(@as(usize, 0), try incoming.vtable.receive(incoming.ctx, &buffer));
+    try std.testing.expectEqual(@as(usize, 1), incoming.vtable.poll(incoming.ctx));
+    try std.testing.expectError(error.LinkDown, incoming.vtable.receive(incoming.ctx, &buffer));
 }
 
 test "RPC send drops a saturated slow link within its deadline" {

@@ -206,7 +206,7 @@ fn spaceOfBase(base: u32, initiator: Initiator) SpaceId {
     if (base == memmap.sram_base or base == memmap.ns_sram_base) {
         return .cpu0_sram;
     }
-    if (base == memmap.sdram_base or base == memmap.ns_sdram_base) {
+    if (base == memmap.sdram_base) {
         return .cpu0_sdram;
     }
     if (base == memmap.ppb_base) {

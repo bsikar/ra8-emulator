@@ -20,8 +20,7 @@ test "a Non-secure view is the same bytes as its Secure region" {
     defer store.deinit();
     try store.write(.none, memmap.sram_base + 0x200, &.{0x5A});
     try std.testing.expectEqual(@as(u8, 0x5A), (store.span(memmap.ns_sram_base + 0x200, 1) orelse return error.TestUnexpectedResult)[0]);
-    try store.write(.none, memmap.ns_sdram_base + 4, &.{0xA5});
-    try std.testing.expectEqual(@as(u8, 0xA5), (store.span(memmap.sdram_base + 4, 1) orelse return error.TestUnexpectedResult)[0]);
+    try std.testing.expect(store.span(0x7800_0000, 1) == null);
     try store.write(.none, memmap.mram_base + 8, &.{0x3C});
     try std.testing.expectEqual(@as(u8, 0x3C), (store.span(memmap.ns_mram_base + 8, 1) orelse return error.TestUnexpectedResult)[0]);
 }
@@ -106,8 +105,8 @@ test "the cpu1 marker handshake crosses both the alias and the core" {
     try put(&cpu1, memmap.ns_sram_base + 0x0010_0200, 0xB055_A55A);
     try std.testing.expectEqual(@as(u32, 0xB055_A55A), get(&cpu0, memmap.sram_base + 0x0010_0200));
     try put(&cpu0, memmap.sdram_base + 0x40, 0x1111_1111);
-    try std.testing.expectEqual(@as(u32, 0x1111_1111), get(&cpu1, memmap.ns_sdram_base + 0x40));
-    try put(&cpu1, memmap.ns_sdram_base + 0x44, 0x3333_3333);
+    try std.testing.expectEqual(@as(u32, 0x1111_1111), get(&cpu1, memmap.sdram_base + 0x40));
+    try put(&cpu1, memmap.sdram_base + 0x44, 0x3333_3333);
     try std.testing.expectEqual(@as(u32, 0x3333_3333), get(&cpu0, memmap.sdram_base + 0x44));
 }
 
@@ -159,7 +158,8 @@ test "configured external memory shares NOR and instruments SDRAM aliases" {
     try cpu.write(0x8000_0010, &.{0x0f});
     try std.testing.expectEqual(@as(u8, 0x0f), board.nor.byte(0x10));
     var byte: [1]u8 = undefined;
-    try cpu.read(0x7800_0020, &byte);
+    try cpu.read(0x6800_0020, &byte);
+    try std.testing.expectError(error.Unmapped, cpu.read(0x7800_0020, &byte));
     try std.testing.expect(cpu.backed(0x8000_0000, 4));
     try std.testing.expectError(error.Unmapped, cpu.read(0x6810_0000, &byte));
     try std.testing.expectError(error.Mapped, cpu.map(0x680F_FFFF, 2));
@@ -188,12 +188,8 @@ test "SDRAM gate drops writes and reads zero while SDCCR.EXENB is clear" {
     // Preload backing bytes via rawWrite; while EXENB is 0, reads return 0 and writes are ignored.
     try store.rawWrite(memmap.sdram_base + 0x10, &.{ 0xAA, 0xBB, 0xCC, 0xDD });
     try cpu.write(memmap.sdram_base + 0x10, &.{ 0x11, 0x22, 0x33, 0x44 });
-    try cpu.write(memmap.ns_sdram_base + 0x14, &.{ 0x55, 0x66, 0x77, 0x88 });
     var buf: [4]u8 = @splat(0xFF);
     try cpu.read(memmap.sdram_base + 0x10, &buf);
-    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, &buf);
-    buf = @splat(0xFF);
-    try cpu.read(memmap.ns_sdram_base + 0x10, &buf);
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, &buf);
     try std.testing.expectEqualSlices(u8, &.{ 0xAA, 0xBB, 0xCC, 0xDD }, external.sdram[0x10..0x14]);
     try std.testing.expectEqual(@as(u64, 0), external.fabric.counters(.sdram, 100).bytes_read);
@@ -208,7 +204,7 @@ test "SDRAM gate drops writes and reads zero while SDCCR.EXENB is clear" {
     board.sdram.write(ra8.chip.periph.sdramc.base + ra8.chip.periph.sdramc.off.sdccr, 1, 0x11);
     try cpu.read(memmap.sdram_base + 0x10, &buf);
     try std.testing.expectEqualSlices(u8, &.{ 0xAA, 0xBB, 0xCC, 0xDD }, &buf);
-    try cpu.write(memmap.ns_sdram_base + 0x10, &.{ 0x12, 0x34, 0x56, 0x78 });
+    try cpu.write(memmap.sdram_base + 0x10, &.{ 0x12, 0x34, 0x56, 0x78 });
     try cpu.read(memmap.sdram_base + 0x10, &buf);
     try std.testing.expectEqualSlices(u8, &.{ 0x12, 0x34, 0x56, 0x78 }, &buf);
 }

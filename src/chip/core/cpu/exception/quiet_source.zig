@@ -33,9 +33,7 @@ const peripheral_base: u32 = 0x4000_0000;
 /// pixel, and none of them decides what is pending either.
 fn offChipRam(address: u32) bool {
     const base = external_port.Kind.sdram.base();
-    const alias = external_port.sdram_alias_base;
-    return (address >= base and address - base < external_port.sdram_max) or
-        (address >= alias and address - alias < external_port.sdram_max);
+    return address >= base and address - base < external_port.sdram_max;
 }
 
 /// Whether an access at `address` may have moved what is pending.
@@ -301,7 +299,7 @@ test "SDRAM traffic leaves it settled, in the aperture and its Non-secure alias"
     const memory = quiet.bus();
     _ = try source.winner(memory);
     fake.pending = systick;
-    for ([_]u32{ 0x6800_0000, 0x6FFF_FFFC, 0x7800_0000, 0x7FFF_FFFC }) |address| {
+    for ([_]u32{ 0x6800_0000, 0x6FFF_FFFC }) |address| {
         try memory.write(address, &.{ 1, 2, 3, 4 });
         _ = try memory.readWord(address);
         try std.testing.expect((try source.winner(memory)) == null);

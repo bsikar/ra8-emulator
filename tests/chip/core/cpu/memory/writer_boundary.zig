@@ -108,7 +108,7 @@ test "CPU1 private MRAM/TCM/PPB vs shared SRAM/SDRAM hooks once on joined trail"
 
     // Shared SRAM and SDRAM writes via NS aliases fold to canonical bases and hook exactly once.
     try second.write(.cpu1, memmap.ns_sram_base + 0x100, &.{ 0xDE, 0xAD });
-    try second.write(.cpu1, memmap.ns_sdram_base + 0x200, &.{ 0xBE, 0xEF });
+    try second.write(.cpu1, memmap.sdram_base + 0x200, &.{ 0xBE, 0xEF });
     try std.testing.expectEqual(@as(usize, 5), rec.record_count);
     try std.testing.expectEqual(memmap.sram_base, rec.slice()[3].bytes.base);
     try std.testing.expectEqual(Initiator.cpu1, rec.slice()[3].bytes.initiator);

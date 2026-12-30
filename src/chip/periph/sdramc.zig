@@ -9,7 +9,7 @@
 //! camera_capture write all of them while bringing the part up; unmodelled,
 //! the stores fell to the sparse bus and showed in the report.
 //!
-//! THE SDRAM WINDOW at 0x6800_0000 (and its 0x7800_0000 Non-secure alias) is
+//! THE SDRAM WINDOW at 0x6800_0000 (IDAU region 6, Non-secure) is
 //! gated by SDCCR.EXENB (bit 0, HUM Ch 15.3.11) when the board wires `gate()`
 //! onto the external port: while EXENB is 0, writes are dropped and reads
 //! return 0, matching RA8D2 silicon before SDRAM initialization completes.

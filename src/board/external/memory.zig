@@ -140,7 +140,6 @@ pub const Layout = struct {
     }
 };
 
-pub const sdram_alias_base = port.sdram_alias_base;
 pub const supportedOverlap = port.supportedOverlap;
 
 pub const Direction = port.Direction;
@@ -332,7 +331,8 @@ test "layout accepts capacities and aliases only inside configured regions" {
     config.sdram.size = 32 * 1024 * 1024;
     const layout = try Layout.init(config);
     try std.testing.expectEqual(Kind.ospi, layout.locate(0x8000_0010, 4).?.kind);
-    try std.testing.expectEqual(Kind.sdram, layout.locate(0x7800_0010, 4).?.kind);
+    try std.testing.expectEqual(Kind.sdram, layout.locate(0x6800_0010, 4).?.kind);
+    try std.testing.expect(layout.locate(0x7800_0010, 4) == null);
     try std.testing.expect(layout.locate(0x6A00_0000, 1) == null);
     try std.testing.expect(layout.locate(0x81FF_FFFE, 4) == null);
 }
@@ -369,7 +369,7 @@ test "CPU and Ethos accesses serialize and report region usage" {
     var fabric = Fabric.init(try Layout.init(config));
     const first = fabric.layout.locate(0x6800_0010, 16).?;
     fabric.note(.ethos_u55, first, .write, 16);
-    fabric.note(.cpu0, fabric.layout.locate(0x7800_0020, 4).?, .read, 4);
+    fabric.note(.cpu0, fabric.layout.locate(0x6800_0020, 4).?, .read, 4);
     const counters = fabric.counters(.sdram, 0);
     try std.testing.expectEqual(@as(u64, 16), counters.bytes_written);
     try std.testing.expectEqual(@as(u64, 4), counters.bytes_read);

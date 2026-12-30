@@ -30,7 +30,6 @@ pub const Hit = struct {
 
 pub const Direction = enum { read, write };
 
-pub const sdram_alias_base: u32 = 0x7800_0000;
 pub const ospi_max: u32 = 256 * 1024 * 1024;
 pub const sdram_max: u32 = 128 * 1024 * 1024;
 
@@ -50,9 +49,6 @@ pub const Geometry = struct {
         inline for (.{ Kind.ospi, Kind.sdram }) |kind| {
             const capacity = self.size(kind);
             if (holds(kind.base(), capacity, address, len)) return .{ .kind = kind, .offset = address - kind.base() };
-            if (kind == .sdram and holds(sdram_alias_base, capacity, address, len)) {
-                return .{ .kind = kind, .offset = address - sdram_alias_base };
-            }
         }
         return null;
     }
@@ -64,7 +60,6 @@ pub const Geometry = struct {
         inline for (.{ Kind.ospi, Kind.sdram }) |kind| {
             const capacity = self.size(kind);
             if (overlap(kind.base(), capacity, address, len)) return true;
-            if (kind == .sdram and overlap(sdram_alias_base, capacity, address, len)) return true;
         }
         return false;
     }
@@ -74,8 +69,7 @@ pub const Geometry = struct {
 /// including a disabled tail beyond the selected capacity.
 pub fn supportedOverlap(address: u32, len: usize) bool {
     return overlap(Kind.ospi.base(), ospi_max, address, len) or
-        overlap(Kind.sdram.base(), sdram_max, address, len) or
-        overlap(sdram_alias_base, sdram_max, address, len);
+        overlap(Kind.sdram.base(), sdram_max, address, len);
 }
 
 /// Charges one access to whatever timing model the board keeps.
@@ -149,14 +143,16 @@ fn overlap(base: u32, size: u32, address: u32, len: usize) bool {
 
 const port = @This();
 
-test "geometry decodes both apertures and the Non-secure SDRAM alias" {
+test "geometry decodes OSPI and SDRAM apertures and rejects 0x7800_0000" {
     const geometry: port.Geometry = .{ .ospi = 1024 * 1024, .sdram = 2 * 1024 * 1024 };
     const flash = geometry.locate(0x8000_0010, 4).?;
     try std.testing.expectEqual(port.Kind.ospi, flash.kind);
     try std.testing.expectEqual(@as(u32, 0x10), flash.offset);
-    const alias = geometry.locate(port.sdram_alias_base + 0x20, 4).?;
-    try std.testing.expectEqual(port.Kind.sdram, alias.kind);
-    try std.testing.expectEqual(@as(u32, 0x20), alias.offset);
+    const sdram = geometry.locate(0x6800_0020, 4).?;
+    try std.testing.expectEqual(port.Kind.sdram, sdram.kind);
+    try std.testing.expectEqual(@as(u32, 0x20), sdram.offset);
+    try std.testing.expect(geometry.locate(0x7800_0020, 4) == null);
+    try std.testing.expect(!port.supportedOverlap(0x7800_0000, 4));
     try std.testing.expect(geometry.locate(0x6820_0000, 1) == null);
     try std.testing.expect(geometry.overlaps(0x681F_FFFF, 2));
     try std.testing.expect(!geometry.overlaps(0x6820_0000, 4));

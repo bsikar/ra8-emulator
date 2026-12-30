@@ -17,6 +17,11 @@ pub const HandlerCtx = struct {
     rate_limit_per_min: u32,
 };
 
+const ParsedPost = struct {
+    body: []u8,
+    msg: mcp.jsonrpc.Message,
+};
+
 pub fn handlePost(
     h: HandlerCtx,
     request: *std.http.Server.Request,
@@ -24,50 +29,112 @@ pub fn handlePost(
     arena: std.mem.Allocator,
     principal: http_auth.AuthenticatedPrincipal,
 ) !bool {
-    if (!http_security.acceptContains(hdrs.content_type, "application/json")) {
+    if (!http_security.isJsonContentType(hdrs.content_type)) {
         return try http_security.sendSimple(
             request,
             .unsupported_media_type,
             "{\"error\":\"Content-Type must be application/json\"}",
         );
     }
-    const body = readBodyLimited(request, arena, h.max_body_bytes) catch |err| switch (err) {
-        error.PayloadTooLarge => return try http_security.sendSimple(
-            request,
-            .payload_too_large,
-            "{\"error\":\"request body too large\"}",
-        ),
-        else => return try http_security.sendSimple(request, .bad_request, "{\"error\":\"body read error\"}"),
+    const post = try readAndParsePost(h, request, arena) orelse return false;
+    const is_init = switch (post.msg) {
+        .request => |r| std.mem.eql(u8, r.method, "initialize"),
+        else => false,
     };
+    const creates_session = is_init and hdrs.session_id == null;
+    if (creates_session and !isValidInitRequest(arena, post.msg.request)) {
+        return try sendInvalidInitParams(request, arena, post.msg.request.id);
+    }
+    const sess = try resolvePostSession(h, request, hdrs, principal, is_init) orelse return false;
+    defer sess.release(h.gpa);
+    return try finishPostDispatch(h, request, sess, principal.sub, post, creates_session);
+}
 
+fn readAndParsePost(
+    h: HandlerCtx,
+    request: *std.http.Server.Request,
+    arena: std.mem.Allocator,
+) !?ParsedPost {
+    const body = readBodyLimited(request, arena, h.max_body_bytes) catch |err| {
+        _ = switch (err) {
+            error.PayloadTooLarge => try http_security.sendSimple(
+                request,
+                .payload_too_large,
+                "{\"error\":\"request body too large\"}",
+            ),
+            error.HttpExpectationFailed => try http_security.sendSimple(
+                request,
+                .expectation_failed,
+                "{\"error\":\"unsupported Expect header\"}",
+            ),
+            else => try http_security.sendSimple(request, .bad_request, "{\"error\":\"body read error\"}"),
+        };
+        return null;
+    };
     const parsed_msg = mcp.jsonrpc.parseMessageBounded(arena, body, .{
         .max_depth = 16,
         .max_keys = 128,
         .max_array_items = 4096,
         .max_bytes = h.max_body_bytes,
     }) catch {
-        return try http_security.sendSimple(request, .bad_request, "{\"error\":\"invalid JSON-RPC message\"}");
+        _ = try http_security.sendSimple(request, .bad_request, "{\"error\":\"invalid JSON-RPC message\"}");
+        return null;
     };
+    return .{ .body = body, .msg = parsed_msg };
+}
 
-    const is_init = switch (parsed_msg) {
-        .request => |r| std.mem.eql(u8, r.method, "initialize"),
-        else => false,
-    };
-    const sess = try resolvePostSession(h, request, hdrs, principal, is_init) orelse return false;
-    defer sess.release(h.gpa);
-
+fn finishPostDispatch(
+    h: HandlerCtx,
+    request: *std.http.Server.Request,
+    sess: *http_session.HttpSession,
+    principal_sub: []const u8,
+    post: ParsedPost,
+    creates_session: bool,
+) !bool {
     if (!sess.allowRequest(h.io, http_session.monotonicMs(h.io), h.rate_limit_per_min)) {
-        try request.respond("{\"error\":\"rate limit exceeded\"}", .{
-            .status = .too_many_requests,
-            .keep_alive = false,
-            .extra_headers = &.{
-                .{ .name = "content-type", .value = "application/json" },
-                .{ .name = "retry-after", .value = "60" },
-            },
-        });
-        return false;
+        if (creates_session) _ = h.pool.remove(&sess.id, principal_sub);
+        return try sendRateLimited(request);
     }
-    return try dispatchPostMessage(h, request, sess, principal.sub, parsed_msg, body);
+    const keep_alive = dispatchPostMessage(h, request, sess, principal_sub, post.msg, post.body) catch |err| {
+        if (creates_session) _ = h.pool.remove(&sess.id, principal_sub);
+        return err;
+    };
+    if (creates_session and sess.lifecycle.load(.acquire) == @backingInt(mcp.server.LifecycleState.uninitialized)) {
+        _ = h.pool.remove(&sess.id, principal_sub);
+    }
+    return keep_alive;
+}
+
+fn isValidInitRequest(arena: std.mem.Allocator, req: mcp.jsonrpc.Request) bool {
+    _ = mcp.jsonrpc.decodeParams(mcp.protocol.InitializeParams, arena, req.params) catch return false;
+    return true;
+}
+
+fn sendInvalidInitParams(
+    request: *std.http.Server.Request,
+    arena: std.mem.Allocator,
+    id: mcp.jsonrpc.Id,
+) !bool {
+    const err_body = try mcp.jsonrpc.formatErrorResponseAlloc(
+        arena,
+        id,
+        mcp.jsonrpc.ErrorCode.INVALID_PARAMS,
+        "Invalid initialize params",
+        null,
+    );
+    return try http_security.sendSimple(request, .ok, err_body);
+}
+
+fn sendRateLimited(request: *std.http.Server.Request) !bool {
+    try request.respond("{\"error\":\"rate limit exceeded\"}", .{
+        .status = .too_many_requests,
+        .keep_alive = false,
+        .extra_headers = &.{
+            .{ .name = "content-type", .value = "application/json" },
+            .{ .name = "retry-after", .value = "60" },
+        },
+    });
+    return false;
 }
 
 fn resolvePostSession(
@@ -306,10 +373,13 @@ fn readBodyLimited(
     max_bytes: usize,
 ) ![]u8 {
     if (request.head.content_length) |cl| {
-        if (cl > max_bytes) return error.PayloadTooLarge;
+        if (cl > max_bytes) {
+            request.head.expect = null;
+            return error.PayloadTooLarge;
+        }
     }
     var rbuf: [4096]u8 = undefined;
-    const reader = request.readerExpectNone(&rbuf);
+    const reader = try request.readerExpectContinue(&rbuf);
     var out: std.ArrayList(u8) = .empty;
     var chunk: [4096]u8 = undefined;
     while (true) {
