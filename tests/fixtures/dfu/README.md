@@ -1,5 +1,5 @@
 `dfu_bootloader.elf` is a pinned golden signed A/B boot fixture built from
-ra8-firmware (`a8fcd8a49`, canonical pure-Zig source in `bsikar/ra8-firmware`
+ra8-firmware (`a8fcd8a49`, canonical Zig source in `bsikar/ra8-firmware`
 at `examples/ek_ra8d2/dfu_bootloader/`, built with `zig build arm`) with a
 throwaway root public key in place of the
 provisioned one, then stripped of debug sections. It is the signed A/B boot fixture:

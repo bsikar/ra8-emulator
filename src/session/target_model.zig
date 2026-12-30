@@ -1,4 +1,4 @@
-//! Pure-Zig target model re-exported from ra8_target_model (RA8EMU-1372, RA8FW-1934).
+//! Zig target model re-exported from ra8_target_model (RA8EMU-1372, RA8FW-1934).
 const std = @import("std");
 
 const session_root = @import("root.zig");

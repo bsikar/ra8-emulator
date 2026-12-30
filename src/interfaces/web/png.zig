@@ -1,4 +1,4 @@
-//! Pure-Zig PNG encoder for the reusable `--web` workbench
+//! Zig PNG encoder for the reusable `--web` workbench
 //! (`ra8.web.png`, RA8EMU-1607).
 //!
 //! Encodes packed 4-bit grayscale (`gray4`), 8-bit grayscale (`gray8`),

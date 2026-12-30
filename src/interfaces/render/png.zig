@@ -1,5 +1,5 @@
 //! A PNG writer for the board view (RA8EMU-73): 8-bit RGBA, one IDAT,
-//! filter type 0 on every row, deflated by the standard library. Pure Zig,
+//! filter type 0 on every row, deflated by the standard library. Zig,
 //! so a frame can leave the emulator without pulling in a C image library.
 const std = @import("std");
 
