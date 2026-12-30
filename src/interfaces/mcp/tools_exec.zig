@@ -12,6 +12,8 @@ const proto = ra8_rpc.session.rpc;
 
 const max_run_budget: u64 = 10_000_000;
 const slice_budget: u64 = 250_000;
+pub const max_advance_ns: u64 = 100_000_000;
+pub const slice_advance_ns: u64 = 5_000_000;
 
 const RunAction = enum { run, cont, step, next, finish, advance };
 const RunParams = struct {
@@ -29,7 +31,11 @@ const RunParams = struct {
                 .minimum = 1,
                 .maximum = 10_000_000,
             },
-            .advance_ns = .{ .description = "Virtual nanoseconds to advance when mode=advance" },
+            .advance_ns = .{
+                .description = "Virtual nanoseconds to advance when mode=advance (1..100000000)",
+                .minimum = 1,
+                .maximum = max_advance_ns,
+            },
         },
     };
 };
@@ -147,16 +153,37 @@ fn handleAdvance(
     core_arg: state_mod.CoreArg,
     ns: u64,
 ) !mcp.ToolResult {
+    if (ns == 0 or ns > max_advance_ns) {
+        return mcp.ToolResult.errTextAlloc(
+            ctx.arena,
+            "advance_ns out of range; supply a finite duration in 1..100000000 ns",
+        );
+    }
     const core = state_mod.toProtoCore(core_arg);
     try ctx.reportProgress(0, @floatFromInt(ns), "advancing virtual time");
-    const adv = try st.link.call(proto.Advanced, proto.Advance, .advance, .{ .core = core, .ns = ns });
-    try ctx.reportProgress(@floatFromInt(ns), @floatFromInt(ns), "advance complete");
+
+    var advanced: u64 = 0;
+    var first_from: ?u64 = null;
+    var last: proto.Advanced = .{ .core = core, .from_ns = 0, .to_ns = 0, .reason = .count, .address = 0 };
+    while (advanced < ns) {
+        if (ctx.isCancelled()) {
+            _ = st.link.call(proto.Ack, proto.CoreOnly, .interrupt, .{ .core = core }) catch null;
+            return error.Cancelled;
+        }
+        const step_ns = @min(slice_advance_ns, ns - advanced);
+        last = try st.link.call(proto.Advanced, proto.Advance, .advance, .{ .core = core, .ns = step_ns });
+        if (first_from == null) first_from = last.from_ns;
+        advanced += step_ns;
+        try ctx.reportProgress(@floatFromInt(advanced), @floatFromInt(ns), "advancing virtual time");
+        if (last.reason != .count or last.to_ns <= last.from_ns) break;
+    }
+
     return BridgeState.jsonToolResult(ctx, .{
         .core = @tagName(core_arg),
-        .from_ns = adv.from_ns,
-        .to_ns = adv.to_ns,
-        .reason = @tagName(adv.reason),
-        .address = adv.address,
+        .from_ns = first_from orelse last.from_ns,
+        .to_ns = last.to_ns,
+        .reason = @tagName(last.reason),
+        .address = last.address,
     });
 }
 

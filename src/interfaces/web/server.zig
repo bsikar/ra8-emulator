@@ -8,6 +8,7 @@ const std = @import("std");
 
 const http = @import("http.zig");
 const http_io = @import("http_io.zig");
+const http_security = @import("http_security.zig");
 const routes = @import("http_routes.zig");
 
 pub const default_bind = "127.0.0.1";
@@ -127,6 +128,8 @@ pub const Config = struct {
     port: u16 = default_port,
     ui_html: []const u8,
     auth_token: ?[]const u8 = null,
+    allowed_hosts: []const []const u8 = &.{},
+    allowed_origins: []const []const u8 = &.{},
     sse_poll_ms: u32 = 50,
     sse_keepalive_ms: u32 = 15_000,
     read_timeout_ms: u32 = 15_000,
@@ -153,6 +156,10 @@ pub const Server = struct {
             if (!http.isSafeToken(tok)) return error.InvalidAuthToken;
         }
         const bind_addr = try std.Io.net.IpAddress.parse(config.bind, config.port);
+        if (!http_security.isLoopbackAddress(bind_addr)) {
+            const has_tok = if (config.auth_token) |t| t.len > 0 else false;
+            if (!has_tok) return error.AuthRequiredForNonLoopback;
+        }
         var listener = try bind_addr.listen(io, .{ .reuse_address = true });
         errdefer listener.deinit(io);
         return .{
@@ -301,6 +308,7 @@ pub const Server = struct {
         const msg = switch (err) {
             error.UnsupportedTransferEncoding => "transfer-encoding not supported",
             error.DuplicateContentLength => "duplicate content-length",
+            error.DuplicateSecurityHeader => "duplicate security header",
             error.InvalidContentLength => "invalid content-length",
             error.TooManyHeaders => "too many headers",
             else => "malformed http request",
@@ -474,6 +482,61 @@ test "server enforces auth, CSP, dynamic X-Frame-* headers, SSE isolation, audio
         const resp = try httpRoundTrip(gpa, io, addr, req);
         defer gpa.free(resp);
         try std.testing.expect(std.mem.indexOf(u8, resp, "400 Bad Request") != null);
+    }
+
+    // 6. RA8EMU-1615: reject non-loopback bind without auth token, bad Host, CSRF, missing Content-Type, and ?token=
+    try std.testing.expectError(
+        error.AuthRequiredForNonLoopback,
+        Server.init(gpa, io, .{ .bind = "0.0.0.0", .port = 0, .ui_html = "<html></html>" }, stub.handle()),
+    );
+    {
+        const bad_host = try httpRoundTrip(
+            gpa,
+            io,
+            addr,
+            "GET /api/status HTTP/1.1\r\nHost: evil.example\r\nAuthorization: Bearer secret123\r\n\r\n",
+        );
+        defer gpa.free(bad_host);
+        try std.testing.expect(std.mem.indexOf(u8, bad_host, "421 Misdirected Request") != null);
+
+        const qtok = try httpRoundTrip(gpa, io, addr, "GET /?token=secret123 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        defer gpa.free(qtok);
+        try std.testing.expect(std.mem.indexOf(u8, qtok, "400 Bad Request") != null);
+        try std.testing.expect(std.mem.indexOf(u8, qtok, "Set-Cookie:") == null);
+
+        const csrf = try httpRoundTrip(
+            gpa,
+            io,
+            addr,
+            "POST /api/reboot HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\n" ++
+                "Authorization: Bearer secret123\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        );
+        defer gpa.free(csrf);
+        try std.testing.expect(std.mem.indexOf(u8, csrf, "403 Forbidden") != null);
+
+        const no_ct = try httpRoundTrip(
+            gpa,
+            io,
+            addr,
+            "POST /api/reboot HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer secret123\r\nContent-Length: 0\r\n\r\n",
+        );
+        defer gpa.free(no_ct);
+        try std.testing.expect(std.mem.indexOf(u8, no_ct, "415 Unsupported Media Type") != null);
+
+        const login_body = "{\"token\":\"secret123\"}";
+        const login_req = try std.fmt.allocPrint(
+            gpa,
+            "POST /api/auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n" ++
+                "Content-Length: {d}\r\n\r\n{s}",
+            .{ login_body.len, login_body },
+        );
+        defer gpa.free(login_req);
+        const login_resp = try httpRoundTrip(gpa, io, addr, login_req);
+        defer gpa.free(login_resp);
+        try std.testing.expect(std.mem.indexOf(u8, login_resp, "200 OK") != null);
+        try std.testing.expect(
+            std.mem.indexOf(u8, login_resp, "Set-Cookie: ra8_web_token=secret123; HttpOnly; SameSite=Strict; Path=/") != null,
+        );
     }
 }
 

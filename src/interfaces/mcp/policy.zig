@@ -115,7 +115,7 @@ pub fn isForbiddenOpcode(opcode: u16) bool {
     if (opcode >= 0x01B0 and opcode <= 0x01BF) return true; // shell.*
     if (opcode >= 0x01C0 and opcode <= 0x01CF) return true; // custodian.*
     if (opcode >= 0x0200 and opcode <= 0x02FF) return true; // workspace.*/build.*/project.*/targets.*/artifacts.*
-    if (opcode == 0x0118 or opcode == 0x0119) return true; // host state files snapshot/restore
+    if (opcode == 0x0118 or opcode == 0x0119 or opcode == 0x011b) return true; // host state files & host camera
     return false;
 }
 

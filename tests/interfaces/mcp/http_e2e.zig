@@ -292,6 +292,15 @@ test "Mode 3 Streamable HTTP E2E: JWKS auth, RFC 9728, tools, SSE keepalive/repl
     const expired_jwt = try signEd25519Jwt(gpa, kp, "k-e2e", expired_pay);
     defer gpa.free(expired_jwt);
 
+    const no_scope_pay = try std.fmt.allocPrint(
+        gpa,
+        "{{\"iss\":\"https://auth.example.com/\",\"aud\":\"https://mcp.example.com/mcp\",\"sub\":\"idp-user\",\"scope\":\"openid profile\",\"exp\":{d}}}",
+        .{now + 3600},
+    );
+    defer gpa.free(no_scope_pay);
+    const no_scope_jwt = try signEd25519Jwt(gpa, kp, "k-e2e", no_scope_pay);
+    defer gpa.free(no_scope_jwt);
+
     const srv = try ra8_mcp.http_server.HttpServer.init(gpa, io, .{
         .listen_address = .{ .ip4 = .loopback(0) },
         .public_url = "https://mcp.example.com/mcp",
@@ -314,6 +323,20 @@ test "Mode 3 Streamable HTTP E2E: JWKS auth, RFC 9728, tools, SSE keepalive/repl
     }
 
     try expectSecurityRejects(gpa, io, port, expired_jwt);
+
+    // 5b. Validly signed JWT without any ra8:mcp:* scope must fail closed with 403 (RA8EMU-1613).
+    {
+        var no_scope_resp = try postMcp(
+            gpa,
+            io,
+            port,
+            no_scope_jwt,
+            null,
+            "{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"e2e\",\"version\":\"1\"}}}",
+        );
+        defer no_scope_resp.deinit(gpa);
+        try std.testing.expectEqual(@as(u16, 403), no_scope_resp.status);
+    }
 
     // 6. Initialize -> receives Mcp-Session-Id.
     const init_body =

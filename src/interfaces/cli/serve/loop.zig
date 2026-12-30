@@ -132,8 +132,14 @@ pub fn answerManaged(
     link: Link,
 ) !void {
     while (true) {
+        const prev_ro = service.active.?.context.read_only;
+        const prev_principal = service.active.?.context.principal;
         if (!try managedSession(io, service, wire, fd, link)) return;
         service.activate();
+        if (service.active) |next| {
+            next.context.read_only = prev_ro;
+            next.context.principal = prev_principal;
+        }
         // Socket peers reconnect after their commit reply; stdio starts a new handshake.
         if (link != .pipe) return;
     }

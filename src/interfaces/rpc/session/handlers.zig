@@ -42,6 +42,9 @@ pub const Lab = lab_handlers.Lab;
 pub const extension_routes = coverage_handlers.routes ++ lab_handlers.routes ++
     lease_handlers.routes ++ ext_catalog.dispatch_routes;
 
+/// Server-side camera opening policy (RA8EMU-1612).
+pub const CameraPolicy = host.camera.source_open.OpenPolicy;
+
 /// Writes the fitted parts as `MODEL@ENDPOINT` lines; sets a camera source.
 pub const Camera = struct {
     context: *anyopaque,
@@ -151,6 +154,7 @@ pub const Context = struct {
     listing: ?Listing = null, // fitted parts; null refuses list_parts
     board_profile: ?*const board_lib.profile.Profile = null, // board_parts
     camera: ?Camera = null, // camera source; null refuses set_camera_source
+    camera_policy: CameraPolicy = .{ .allow_stdin = false, .allow_webcam = false },
     /// Writes the memory map for `map`; null refuses it.
     mapping: ?Mapping = null,
     /// Lists peripheral blocks and registers for `periph`; a server without one refuses it.

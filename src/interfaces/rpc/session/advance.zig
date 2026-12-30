@@ -24,22 +24,47 @@ const Outcome = rpc.Outcome(proto.Advanced);
 
 /// Rounds one advance may take before it reports where it got to.
 const max_rounds = 64;
+/// Per-round cycle cap for MCP principals (prevents synchronous starvation).
+const max_mcp_round_cycles: u64 = 250_000;
+/// Finite upper bound per round for non-MCP callers (permits multi-minute WFI sleep skips).
+const max_round_cycles: u64 = 1_000_000_000_000;
+
+fn exceedsMcpAdvanceCap(context: *const handlers.Context, ns: u64) bool {
+    if (!context.principal.is_mcp and !context.principal.kind.isMcp()) return false;
+    return ns > context.principal.quotas.max_advance_ns;
+}
+
+fn advanceTransport(
+    context: *handlers.Context,
+    args: proto.Advance,
+    which: api.Core,
+    from: u64,
+) Outcome {
+    const plane = context.transport.?;
+    const wall = context.wall orelse return refuse(error.NoWall);
+    _ = budgetOf(context.session.?, which) catch |err| return refuse(err);
+    const ticket = plane.command(.{ .advance = .{ .core = which, .ns = args.ns } }) catch |err| return refuse(err);
+    const ended = plane.finish(ticket, wall, null) catch |err| return refuse(err);
+    return reply(context, args.core, from, ended);
+}
+
+fn mcpCycleCap(context: *const handlers.Context) ?u64 {
+    if (!context.principal.is_mcp and !context.principal.kind.isMcp()) return null;
+    return context.principal.quotas.default_run_budget;
+}
 
 pub fn advance(context: *handlers.Context, args: proto.Advance) Outcome {
     if (args.ns == 0) return .{ .err = .bad_args };
+    if (exceedsMcpAdvanceCap(context, args.ns)) {
+        return .{ .err = @fromBackingInt(@intCast(proto.app_codes.err_quota_exceeded)) };
+    }
     const session = context.session.?;
     const which: api.Core = @fromBackingInt(@intCast(@backingInt(args.core)));
     const from = session.now() catch |err| return refuse(err);
     const target = std.math.add(u64, from, args.ns) catch return .{ .err = .bad_args };
-    if (context.transport) |plane| {
-        const wall = context.wall orelse return refuse(error.NoWall);
-        _ = budgetOf(session, which) catch |err| return refuse(err);
-        const ticket = plane.command(.{ .advance = .{ .core = which, .ns = args.ns } }) catch |err| return refuse(err);
-        const ended = plane.finish(ticket, wall, null) catch |err| return refuse(err);
-        return reply(context, args.core, from, ended);
-    }
+    if (context.transport != null) return advanceTransport(context, args, which, from);
     const kept = budgetOf(session, which) catch |err| return refuse(err);
-    const ended = rounds(session, which, target) catch |err| {
+    const ended = rounds(session, which, target, mcpCycleCap(context)) catch |err| {
         session.setRunBudget(which, kept) catch |restore_err| {
             std.log.warn("advance: restore run budget failed: {s}", .{@errorName(restore_err)});
         };
@@ -67,17 +92,21 @@ fn reply(context: *handlers.Context, core: proto.Core, from: u64, ended: api.End
     };
 }
 
-/// Run until session time reaches `target`, a stop, or a round that moves no time.
-fn rounds(session: *api.Session, which: api.Core, target: u64) !api.Ended {
+/// Run until session time reaches `target`, a stop, cycle budget exhaustion, or a round that moves no time.
+fn rounds(session: *api.Session, which: api.Core, target: u64, mcp_cycle_cap: ?u64) !api.Ended {
     const base = session.time_base.?;
     session.advancing = true;
     defer session.advancing = false;
+    const round_cap = if (mcp_cycle_cap != null) max_mcp_round_cycles else max_round_cycles;
+    var remaining = mcp_cycle_cap orelse std.math.maxInt(u64);
     for (0..max_rounds) |_| {
         const left = base.cyclesUntil(target) -| saved(session);
-        if (left == 0) break;
+        if (left == 0 or remaining == 0) break;
+        const step = @min(left, @min(round_cap, remaining));
         const before = try session.now();
-        try session.setRunBudget(which, left);
+        try session.setRunBudget(which, step);
         const ended = try session.run(which, .cont);
+        if (mcp_cycle_cap != null) remaining -|= step;
         if (ended != .count or try session.now() == before) return ended;
     }
     return .count;
@@ -110,6 +139,9 @@ fn refuse(err: anyerror) Outcome {
 /// refuses, and the client falls back to the blocking `advance`.
 pub fn advanceQueued(context: *handlers.Context, args: proto.Advance) rpc.Outcome(proto.AdvanceQueued) {
     if (args.ns == 0) return .{ .err = .bad_args };
+    if (exceedsMcpAdvanceCap(context, args.ns)) {
+        return .{ .err = @fromBackingInt(@intCast(proto.app_codes.err_quota_exceeded)) };
+    }
     const plane = context.transport orelse return .{ .err = refusedCode() };
     if (!context.transport_async or context.wall == null) return .{ .err = refusedCode() };
     const from = context.session.?.now() catch return .{ .err = refusedCode() };

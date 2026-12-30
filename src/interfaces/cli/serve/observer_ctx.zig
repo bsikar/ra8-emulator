@@ -43,11 +43,12 @@ pub fn sync(obs: *served.Context, ctrl: *const served.Context) void {
         obs.trace_feed = null;
     }
     inline for (.{
-        "session",     "lifecycle",    "targets",        "artifacts", "custodian",
-        "state",       "listing",      "board_profile",  "camera",    "mapping",
-        "peripherals", "folding",      "profile_toggle", "clock",     "modules",
-        "trace_on",    "thread_names", "host_clock",     "transport", "wall",
-        "worker",      "nav",          "coverage",       "lab",       "lease_manager",
+        "session",        "lifecycle",   "targets",       "artifacts",  "custodian",
+        "state",          "listing",     "board_profile", "camera",     "camera_policy",
+        "mapping",        "peripherals", "folding",       "clock",      "modules",
+        "profile_toggle", "trace_on",    "thread_names",  "host_clock", "transport",
+        "wall",           "worker",      "nav",           "coverage",   "lab",
+        "lease_manager",
     }) |field| {
         @field(obs, field) = @field(ctrl, field);
     }

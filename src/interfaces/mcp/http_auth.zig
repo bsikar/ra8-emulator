@@ -65,6 +65,11 @@ pub const Authenticator = struct {
     policy_tokens: std.ArrayList(PolicyToken) = .empty,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io, config: AuthConfig) !Authenticator {
+        if (config.jwks_file != null or config.jwks_url != null) {
+            const has_iss = config.issuer != null and config.issuer.?.len > 0;
+            const has_aud = config.audience != null and config.audience.?.len > 0;
+            if (!has_iss or !has_aud) return error.JwtIssuerAudienceRequired;
+        }
         var self: Authenticator = .{ .gpa = gpa, .config = config };
         errdefer self.deinit();
 
@@ -280,8 +285,25 @@ fn claimsToOutcome(
     claims: *const http_jwt.VerifiedClaims,
     config: AuthConfig,
 ) !AuthOutcome {
-    const caps = capsFromRoleOrScope(claims.scope, config.default_caps, config.read_only);
+    const caps = capsFromJwtScopes(claims.scope, config.read_only) orelse {
+        return .{ .forbidden = "JWT missing recognized ra8:mcp:* scope" };
+    };
     return .{ .ok = .{ .sub = try gpa.dupe(u8, claims.sub), .caps = caps } };
+}
+
+/// Fail-closed JWT scope parser: returns null unless a recognized `ra8:mcp:*` scope is present.
+pub fn capsFromJwtScopes(text: []const u8, read_only: bool) ?policy.Cap {
+    var found = false;
+    var accum: u64 = 0;
+    var it = std.mem.tokenizeAny(u8, text, " ,");
+    while (it.next()) |tok| {
+        if (!std.mem.startsWith(u8, tok, "ra8:mcp:")) continue;
+        if (tokenToCap(tok)) |c| {
+            accum |= @as(u64, @bitCast(c));
+            found = true;
+        }
+    }
+    return if (found) attenuateCaps(@bitCast(accum), read_only) else null;
 }
 
 pub fn capsFromRoleOrScope(text: []const u8, fallback: policy.Cap, read_only: bool) policy.Cap {
@@ -383,6 +405,25 @@ test "capsFromRoleOrScope enforces mcp_hard_ceiling and read_only attenuation" {
 
     const ro = capsFromRoleOrScope("ra8:mcp:debug", policy.presets.mcp_sandbox, true);
     try std.testing.expect(ro.emu_read_core and !ro.emu_exec_control and !ro.emu_state_mutate);
+
+    // RA8EMU-1613: JWT mode must fail closed on empty or unrecognized scopes and require issuer/audience.
+    try std.testing.expectEqual(@as(?policy.Cap, null), capsFromJwtScopes("", false));
+    try std.testing.expectEqual(@as(?policy.Cap, null), capsFromJwtScopes("openid profile email", false));
+    try std.testing.expect(capsFromJwtScopes("openid ra8:mcp:read", false) != null);
+    var empty_claims: http_jwt.VerifiedClaims = .{
+        .sub = @constCast("u1"),
+        .iss = @constCast("https://idp.example"),
+        .kid = @constCast("k1"),
+        .scope = @constCast("openid profile"),
+        .alg = .eddsa,
+        .exp = 9999,
+    };
+    const denied = try claimsToOutcome(std.testing.allocator, &empty_claims, .{});
+    try std.testing.expect(denied == .forbidden);
+    try std.testing.expectError(
+        error.JwtIssuerAudienceRequired,
+        Authenticator.init(std.testing.allocator, std.testing.io, .{ .jwks_url = "https://idp.example/jwks" }),
+    );
 }
 
 test "writeProtectedResourceJson formats RFC 9728 metadata" {

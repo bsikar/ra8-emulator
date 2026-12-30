@@ -225,6 +225,9 @@ pub fn run(
     var imported: bindings.Bindings = .{
         .folded = asked.folded,
         .allow_state = setup.context.state != null,
+        .read_only = asked.read_only,
+        .allow_webcam = asked.allow_webcam,
+        .allow_host_camera = setup.context.camera_policy.allow_host_paths,
     };
     if (asked.artifacts_root) |path| {
         service = try artifact_service.Service.open(allocator, io, &setup, path, .{
@@ -307,8 +310,9 @@ fn serveWithDiscovery(
 }
 
 fn attachDevices(setup: *served_setup.Served, asked: Asked, allocator: std.mem.Allocator, io: std.Io) bool {
+    setup.context.camera_policy.allow_webcam = asked.allow_webcam;
     if (asked.camera) |cam| {
-        served_camera.set(setup, cam) catch |err| {
+        served_camera.installCli(setup, cam) catch |err| {
             std.debug.print("serve: cannot open camera source: {s}\n", .{@errorName(err)});
             return false;
         };
@@ -329,7 +333,11 @@ fn attachDevices(setup: *served_setup.Served, asked: Asked, allocator: std.mem.A
 fn restrictStateFiles(setup: *served_setup.Served, asked: Asked) void {
     if (asked.where != .listen or listen.allowsState(asked.where.listen, asked.allow_state_files)) return;
     setup.context.state = null;
-    std.debug.print("serve: snapshot/restore disabled on non-loopback; pass --allow-state-files\n", .{});
+    setup.context.camera_policy.allow_host_paths = false;
+    std.debug.print(
+        "serve: snapshot/restore and host camera paths disabled on non-loopback; pass --allow-state-files\n",
+        .{},
+    );
 }
 
 fn historyOptions(asked: Asked) ?served_setup.HistoryOpts {

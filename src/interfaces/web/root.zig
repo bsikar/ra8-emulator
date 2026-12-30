@@ -13,6 +13,7 @@ pub const audio = @import("audio.zig");
 pub const http = @import("http.zig");
 pub const http_io = @import("http_io.zig");
 pub const http_routes = @import("http_routes.zig");
+pub const http_security = @import("http_security.zig");
 pub const http_stream = @import("http_stream.zig");
 pub const png = @import("png.zig");
 pub const server = @import("server.zig");
@@ -28,6 +29,8 @@ pub const ServeOptions = struct {
     port: u16 = server.default_port,
     board_name: []const u8 = "ra8d2",
     auth_token: ?[]const u8 = null,
+    allowed_hosts: []const []const u8 = &.{},
+    allowed_origins: []const []const u8 = &.{},
     html_override: ?[]const u8 = null,
     cpu0_elf: ?[]const u8 = null,
     cpu0_name: []const u8 = "cpu0.elf",
@@ -97,6 +100,8 @@ pub fn serveWithRegistry(
         .port = opts.port,
         .ui_html = opts.html_override orelse ui_html.default_html,
         .auth_token = opts.auth_token,
+        .allowed_hosts = opts.allowed_hosts,
+        .allowed_origins = opts.allowed_origins,
         .max_sd_bytes = ws.maxSdUploadBytes(),
     }, ws.handle());
     defer srv.deinit();
@@ -133,6 +138,7 @@ test {
     _ = http;
     _ = http_io;
     _ = http_routes;
+    _ = http_security;
     _ = http_stream;
     _ = png;
     _ = server;

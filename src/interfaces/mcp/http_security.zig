@@ -1,6 +1,119 @@
 //! HTTP/1.1 header extraction and security checks for Mode 3 Streamable HTTP
 //! (`RA8EMU-1509`): `?token=` rejection, Host/Origin/Sec-Fetch-Site checks.
+const builtin = @import("builtin");
+const ra8_host = @import("ra8_host");
 const std = @import("std");
+
+const sock_ready = ra8_host.sock.ready;
+const win_sol_socket: c_int = 0xffff;
+const win_so_sndtimeo: c_int = 0x1005;
+const win_sd_both: c_int = 2;
+
+extern "ws2_32" fn setsockopt(
+    s: std.Io.net.Socket.Handle,
+    level: c_int,
+    optname: c_int,
+    optval: [*]const u8,
+    optlen: c_int,
+) callconv(.winapi) c_int;
+extern "ws2_32" fn shutdown(s: std.Io.net.Socket.Handle, how: c_int) callconv(.winapi) c_int;
+
+pub fn setSocketWriteTimeout(handle: std.Io.net.Socket.Handle, write_ms: u32) void {
+    if (comptime builtin.os.tag == .wasi or builtin.os.tag == .freestanding) return;
+    if (comptime builtin.os.tag == .windows) {
+        var w_val: u32 = write_ms;
+        _ = setsockopt(handle, win_sol_socket, win_so_sndtimeo, std.mem.asBytes(&w_val).ptr, @sizeOf(u32));
+        return;
+    }
+    if (comptime !@hasDecl(std.posix, "SOL") or !@hasDecl(std.posix, "SO")) return;
+    const tv: std.posix.timeval = .{
+        .sec = @intCast(write_ms / 1000),
+        .usec = @intCast((write_ms % 1000) * 1000),
+    };
+    std.posix.setsockopt(handle, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, std.mem.asBytes(&tv)) catch |err| {
+        std.log.debug("mcp-http: setsockopt SNDTIMEO failed: {s}", .{@errorName(err)});
+    };
+}
+
+pub fn shutdownSocket(handle: std.Io.net.Socket.Handle) void {
+    if (comptime builtin.os.tag == .wasi or builtin.os.tag == .freestanding) return;
+    if (comptime builtin.os.tag == .windows) {
+        _ = shutdown(handle, win_sd_both);
+        return;
+    }
+    _ = std.c.shutdown(handle, std.posix.SHUT.RDWR);
+}
+
+pub fn waitReadable(
+    io: std.Io,
+    handle: std.Io.net.Socket.Handle,
+    stopping: *const std.atomic.Value(bool),
+    deadline: std.Io.Timestamp,
+) bool {
+    while (true) {
+        if (stopping.load(.acquire)) return false;
+        const rem_ms = std.Io.Clock.awake.now(io).durationTo(deadline).toMilliseconds();
+        if (rem_ms <= 0) return false;
+        const slice_ms: i32 = @intCast(@min(rem_ms, 50));
+        const ready = sock_ready.wait(io, handle, slice_ms) catch return false;
+        if (ready.any()) return true;
+    }
+}
+
+/// Cross-platform deadline-bounded `std.Io.Reader` over a TCP stream that polls
+/// before reading so timeouts and `stop()` never trigger POSIX `EAGAIN` panics.
+pub const DeadlineReader = struct {
+    io: std.Io,
+    stream: std.Io.net.Stream,
+    stopping: *const std.atomic.Value(bool),
+    deadline: std.Io.Timestamp,
+    interface: std.Io.Reader,
+
+    pub fn init(
+        io: std.Io,
+        stream: std.Io.net.Stream,
+        stopping: *const std.atomic.Value(bool),
+        deadline: std.Io.Timestamp,
+        buffer: []u8,
+    ) DeadlineReader {
+        return .{
+            .io = io,
+            .stream = stream,
+            .stopping = stopping,
+            .deadline = deadline,
+            .interface = .{
+                .vtable = &.{ .stream = streamImpl, .readVec = readVec },
+                .buffer = buffer,
+                .seek = 0,
+                .end = 0,
+            },
+        };
+    }
+
+    fn streamImpl(io_r: *std.Io.Reader, io_w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+        const dest = limit.slice(try io_w.writableSliceGreedy(1));
+        var data: [1][]u8 = .{dest};
+        const n = try readVec(io_r, &data);
+        io_w.advance(n);
+        return n;
+    }
+
+    fn readVec(io_r: *std.Io.Reader, data: [][]u8) std.Io.Reader.Error!usize {
+        const self: *DeadlineReader = @alignCast(@fieldParentPtr("interface", io_r));
+        if (!waitReadable(self.io, self.stream.socket.handle, self.stopping, self.deadline)) {
+            return error.ReadFailed;
+        }
+        var iovecs: [4][]u8 = undefined;
+        const dest_n, const data_size = try io_r.writableVector(&iovecs, data);
+        const result = self.stream.readWithControl(self.io, iovecs[0..dest_n], &.{}) catch return error.ReadFailed;
+        if (result.data_len == 0) return error.EndOfStream;
+        if (result.data_len > data_size) {
+            self.interface.end += result.data_len - data_size;
+            return data_size;
+        }
+        return result.data_len;
+    }
+};
 
 pub const ExtractedHeaders = struct {
     target: []const u8,
@@ -25,19 +138,36 @@ pub fn extractHeaders(arena: std.mem.Allocator, request: *const std.http.Server.
     };
     var it = request.iterateHeaders();
     while (it.next()) |h| {
-        if (std.ascii.eqlIgnoreCase(h.name, "host")) {
-            out.host = try arena.dupe(u8, h.value);
-        } else if (std.ascii.eqlIgnoreCase(h.name, "origin")) {
-            out.origin = try arena.dupe(u8, h.value);
-        } else if (std.ascii.eqlIgnoreCase(h.name, "sec-fetch-site")) {
-            out.sec_fetch_site = try arena.dupe(u8, h.value);
-        } else if (std.ascii.eqlIgnoreCase(h.name, "authorization")) {
-            out.authorization = try arena.dupe(u8, h.value);
-        } else {
+        if (!try applySecurityHeader(arena, h.name, h.value, &out)) {
             try applyMcpHeader(arena, h.name, h.value, &out);
         }
     }
     return out;
+}
+
+fn assignOnce(arena: std.mem.Allocator, slot: *?[]const u8, value: []const u8) !void {
+    if (slot.* != null) return error.DuplicateSecurityHeader;
+    slot.* = try arena.dupe(u8, value);
+}
+
+fn applySecurityHeader(
+    arena: std.mem.Allocator,
+    name: []const u8,
+    value: []const u8,
+    out: *ExtractedHeaders,
+) !bool {
+    const slot: *?[]const u8 = if (std.ascii.eqlIgnoreCase(name, "host"))
+        &out.host
+    else if (std.ascii.eqlIgnoreCase(name, "origin"))
+        &out.origin
+    else if (std.ascii.eqlIgnoreCase(name, "sec-fetch-site"))
+        &out.sec_fetch_site
+    else if (std.ascii.eqlIgnoreCase(name, "authorization"))
+        &out.authorization
+    else
+        return false;
+    try assignOnce(arena, slot, value);
+    return true;
 }
 
 fn applyMcpHeader(
@@ -96,7 +226,8 @@ pub fn validateHost(
     allowed_hosts: []const []const u8,
     public_url: ?[]const u8,
 ) HostCheck {
-    const host = host_opt orelse return if (version == .@"HTTP/1.1") .missing else .ok;
+    _ = version;
+    const host = host_opt orelse return .missing;
     if (host.len == 0) return .missing;
     if (allowed_hosts.len > 0) {
         for (allowed_hosts) |allowed| {
@@ -243,4 +374,9 @@ test "http_security rejects query token, Origin null, and non-loopback Host" {
         HostCheck.ok,
         validateHost("mcp.example.com", .@"HTTP/1.1", &.{}, "https://mcp.example.com/mcp"),
     );
+    try std.testing.expectEqual(
+        HostCheck.missing,
+        validateHost(null, .@"HTTP/1.0", &.{"mcp.example.com"}, "https://mcp.example.com/mcp"),
+    );
+    try std.testing.expectEqual(HostCheck.missing, validateHost(null, .@"HTTP/1.0", &.{}, null));
 }

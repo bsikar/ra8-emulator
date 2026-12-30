@@ -96,6 +96,17 @@ pub fn run(
         std.debug.print("{s}", .{usage_text});
         return 0;
     }
+    const bind_addr = std.Io.net.IpAddress.parse(parsed.opts.bind, parsed.opts.port) catch {
+        std.debug.print("ra8_emulator --web: invalid --bind address '{s}'\n", .{parsed.opts.bind});
+        return 2;
+    };
+    if (!web.http_security.isLoopbackAddress(bind_addr)) {
+        const has_tok = if (parsed.opts.auth_token) |t| t.len > 0 else false;
+        if (!has_tok) {
+            std.debug.print("ra8_emulator --web: non-loopback --bind requires --token or RA8_WEB_TOKEN\n", .{});
+            return 2;
+        }
+    }
     var custom_html: ?[]u8 = null;
     defer if (custom_html) |h| allocator.free(h);
     if (parsed.html_path) |path| {
@@ -125,4 +136,14 @@ test "web CLI parser handles --web flags, positional ELF, and RA8_WEB_TOKEN fall
     try std.testing.expectEqualStrings("sd.img", parsed.opts.sd_image_path.?);
     try std.testing.expect(parsed.opts.sd_writable);
     try std.testing.expectEqualStrings("fw.elf", parsed.opts.cpu0_elf_path.?);
+
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    const rc = try run(
+        std.testing.allocator,
+        std.testing.io,
+        &env,
+        &.{ "ra8_emulator", "--web", "--bind", "0.0.0.0" },
+    );
+    try std.testing.expectEqual(@as(u8, 2), rc);
 }

@@ -19,8 +19,15 @@ const refused: Ack = .{ .err = @fromBackingInt(@intCast(handlers.app_codes.refus
 pub fn setCameraSource(context: *handlers.Context, args: proto.CameraSource) Ack {
     const camera = context.camera orelse return refused;
     var spec = source_spec.parse(args.text) catch return .{ .err = .bad_args };
-    spec.allow_webcam = args.allow_webcam != 0;
-    if (spec.kind == .webcam and !spec.allow_webcam) return refused;
+    const policy = context.camera_policy;
+    if (spec.kind == .webcam) {
+        if (!policy.allow_webcam or args.allow_webcam == 0) return refused;
+        spec.allow_webcam = true;
+    } else if (spec.kind != .gradient and !policy.allow_host_paths) {
+        return refused;
+    } else {
+        spec.allow_webcam = false;
+    }
     camera.setFn(camera.context, spec) catch |err| {
         std.debug.print("serve: {s}\n", .{@errorName(err)});
         return refused;
@@ -85,9 +92,17 @@ test "bad text is bad_args; no hook or a failed open is refused" {
     );
 }
 
-test "a webcam needs the client's consent" {
+test "a webcam needs both server --allow-webcam policy and client consent; host paths respect policy" {
     var hook: Hook = .{};
     var context = contextWith(&hook);
+    // Wire allow_webcam=1 alone must not override server camera_policy.allow_webcam=false.
+    try std.testing.expectEqual(
+        @as(?u16, session_server.app_codes.refused),
+        refusedCode(camera_mod.setCameraSource(&context, .{ .text = "webcam", .allow_webcam = 1 })),
+    );
+    try std.testing.expectEqual(@as(u32, 0), hook.calls);
+
+    context.camera_policy.allow_webcam = true;
     try std.testing.expectEqual(
         @as(?u16, session_server.app_codes.refused),
         refusedCode(camera_mod.setCameraSource(&context, .{ .text = "webcam" })),
@@ -96,6 +111,15 @@ test "a webcam needs the client's consent" {
     const allowed = camera_mod.setCameraSource(&context, .{ .text = "webcam", .allow_webcam = 1 });
     try std.testing.expectEqual(@as(u8, 1), allowed.ok.accepted);
     try std.testing.expect(hook.last.allow_webcam);
+
+    // Non-loopback host-path restriction blocks image/video/pipe while allowing gradient.
+    context.camera_policy.allow_host_paths = false;
+    try std.testing.expectEqual(
+        @as(?u16, session_server.app_codes.refused),
+        refusedCode(camera_mod.setCameraSource(&context, .{ .text = "image:still.ppm" })),
+    );
+    const grad = camera_mod.setCameraSource(&context, .{ .text = "gradient" });
+    try std.testing.expectEqual(@as(u8, 1), grad.ok.accepted);
 }
 
 test "CameraSource round-trips through the codec" {

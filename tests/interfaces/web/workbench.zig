@@ -223,12 +223,27 @@ test "web workbench serves CustomPart RGB565 PNG, ControlDescriptor schema, auth
 
     const addr = try std.Io.net.IpAddress.parse("127.0.0.1", srv.port());
 
-    // 1. Auth cookie redirect + CSP + HTML override
+    // 1. Reject ?token= query leak, authenticate via POST /api/auth/login, verify CSP + HTML override
     {
-        const redir = try httpRequest(gpa, io, addr, "GET /?token=wb-secret-42 HTTP/1.1\r\nHost: localhost\r\n\r\n");
-        defer gpa.free(redir);
-        try std.testing.expect(std.mem.indexOf(u8, redir, "302 Found") != null);
-        try std.testing.expect(std.mem.indexOf(u8, redir, "Set-Cookie: ra8_web_token=wb-secret-42; HttpOnly") != null);
+        const qleak = try httpRequest(gpa, io, addr, "GET /?token=wb-secret-42 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        defer gpa.free(qleak);
+        try std.testing.expect(std.mem.indexOf(u8, qleak, "400 Bad Request") != null);
+        try std.testing.expect(std.mem.indexOf(u8, qleak, "Set-Cookie:") == null);
+
+        const login_body = "{\"token\":\"wb-secret-42\"}";
+        const login_req = try std.fmt.allocPrint(
+            gpa,
+            "POST /api/auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n" ++
+                "Content-Length: {d}\r\n\r\n{s}",
+            .{ login_body.len, login_body },
+        );
+        defer gpa.free(login_req);
+        const login_resp = try httpRequest(gpa, io, addr, login_req);
+        defer gpa.free(login_resp);
+        try std.testing.expect(std.mem.indexOf(u8, login_resp, "200 OK") != null);
+        try std.testing.expect(
+            std.mem.indexOf(u8, login_resp, "Set-Cookie: ra8_web_token=wb-secret-42; HttpOnly; SameSite=Strict") != null,
+        );
 
         const idx = try httpRequest(
             gpa,

@@ -71,6 +71,11 @@ pub fn parse(gpa: std.mem.Allocator, argv: []const []const u8) !ParsedArgs {
     while (i < argv.len) : (i += 1) {
         if (try parseFlag(gpa, argv[i], argv, &i, &out)) return out;
     }
+    if (out.jwks_url != null or out.jwks_file != null) {
+        const has_iss = if (out.issuer) |v| v.len > 0 else false;
+        const has_aud = if (out.audience) |v| v.len > 0 else false;
+        if (!has_iss or !has_aud) return error.JwtIssuerAudienceRequired;
+    }
     return out;
 }
 
@@ -384,11 +389,8 @@ fn loadOptionalParts(gpa: std.mem.Allocator, io: std.Io, dir: ?[]const u8) !?ra8
 }
 
 fn reportInitError(err: anyerror) u8 {
-    if (err == error.AuthRequiredForNonLoopback) {
-        std.debug.print(
-            "serve --mcp-http: non-loopback --bind requires --jwks-url, --jwks-file, --auth-policy, or --token\n",
-            .{},
-        );
+    if (err == error.AuthRequiredForNonLoopback or err == error.JwtIssuerAudienceRequired) {
+        std.debug.print("serve --mcp-http: invalid auth config: {s}\n", .{@errorName(err)});
         return 2;
     }
     std.debug.print("serve --mcp-http: startup failed: {s}\n", .{@errorName(err)});
@@ -419,4 +421,14 @@ test "http_cli parses Mode 3 Streamable HTTP flags and enforces non-loopback aut
     defer env.deinit();
     const rc = try run(gpa, std.testing.io, &env, &.{ "ra8_emulator", "serve", "--mcp-http", "--bind", "0.0.0.0" });
     try std.testing.expectEqual(@as(u8, 2), rc);
+
+    const no_iss = try run(gpa, std.testing.io, &env, &.{
+        "ra8_emulator", "serve", "--mcp-http", "--jwks-url", "https://idp.example/jwks", "--audience", "ra8",
+    });
+    try std.testing.expectEqual(@as(u8, 2), no_iss);
+
+    const no_aud = try run(gpa, std.testing.io, &env, &.{
+        "ra8_emulator", "serve", "--mcp-http", "--jwks-file", "jwks.json", "--issuer", "https://idp.example/",
+    });
+    try std.testing.expectEqual(@as(u8, 2), no_aud);
 }

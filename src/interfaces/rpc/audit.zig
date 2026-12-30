@@ -61,6 +61,14 @@ pub const QuotaTracker = struct {
         }
     }
 
+    pub fn checkAdvanceBudget(principal: caps.Principal, ns: u64) QuotaError!void {
+        if (principal.is_mcp or principal.kind.isMcp()) {
+            if (ns == 0 or ns > principal.quotas.max_advance_ns) {
+                return error.UnboundedRunRejected;
+            }
+        }
+    }
+
     pub fn checkDisasmCount(quotas: caps.Quotas, count: u32) QuotaError!void {
         if (count > quotas.max_disasm_insns) return error.DisasmLimitExceeded;
     }
@@ -248,6 +256,9 @@ test "QuotaTracker enforces 60 req/s burst 120, finite AI budget, 64 KiB + 4 MiB
     try std.testing.expectError(error.UnboundedRunRejected, QuotaTracker.checkRunBudget(ai, 0));
     try std.testing.expectError(error.UnboundedRunRejected, QuotaTracker.checkRunBudget(ai, 10_000_001));
     try QuotaTracker.checkRunBudget(ai, 1_000_000);
+    try std.testing.expectError(error.UnboundedRunRejected, QuotaTracker.checkAdvanceBudget(ai, 0));
+    try std.testing.expectError(error.UnboundedRunRejected, QuotaTracker.checkAdvanceBudget(ai, 100_000_001));
+    try QuotaTracker.checkAdvanceBudget(ai, 10_000_000);
 
     try std.testing.expectError(error.MemoryQuotaExceeded, qt.checkMemoryRead(quotas, 64 * 1024 + 1, t0));
     for (0..64) |_| {

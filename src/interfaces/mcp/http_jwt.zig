@@ -235,12 +235,14 @@ fn validateClaims(
     if (parsed.value != .object) return error.InvalidJson;
     const obj = parsed.value.object;
 
-    const iss = getStr(obj, "iss") orelse "";
+    const iss_opt = getStr(obj, "iss");
     if (policy.issuer) |want_iss| {
-        if (!std.mem.eql(u8, iss, want_iss)) return error.IssuerMismatch;
+        const got_iss = iss_opt orelse return error.IssuerMismatch;
+        if (want_iss.len == 0 or !std.mem.eql(u8, got_iss, want_iss)) return error.IssuerMismatch;
     }
+    const iss = iss_opt orelse "";
     if (policy.audience) |want_aud| {
-        if (!matchesAud(obj.get("aud"), want_aud)) return error.AudienceMismatch;
+        if (want_aud.len == 0 or !matchesAud(obj.get("aud"), want_aud)) return error.AudienceMismatch;
     }
     const sub = getStr(obj, "sub") orelse return error.MissingSubject;
     if (sub.len == 0) return error.MissingSubject;
@@ -413,6 +415,8 @@ test "http_jwt verifies EdDSA JWT and rejects expired or wrong-aud tokens" {
     try std.testing.expectEqualStrings("u1", claims.sub);
     try std.testing.expectError(error.TokenExpired, verifyJwt(gpa, token, &cache, pol, 2100));
     try std.testing.expectError(error.AudienceMismatch, verifyJwt(gpa, token, &cache, .{ .issuer = "https://auth.example.com", .audience = "wrong" }, 1500));
+    try std.testing.expectError(error.IssuerMismatch, verifyJwt(gpa, token, &cache, .{ .issuer = "", .audience = "https://mcp.example.com" }, 1500));
+    try std.testing.expectError(error.AudienceMismatch, verifyJwt(gpa, token, &cache, .{ .issuer = "https://auth.example.com", .audience = "" }, 1500));
 }
 
 test "http_jwt handles maxInt/minInt exp/nbf without overflow and skips non-string scp entries" {

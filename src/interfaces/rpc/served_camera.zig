@@ -39,10 +39,24 @@ pub fn attach(self: *served_setup.Served) !void {
 /// then is held in the port's `failed`, as a live change reports it, and
 /// the gradient keeps serving.
 pub fn install(self: *served_setup.Served, spec: source_spec.Spec) !void {
+    return installWithPolicy(self, spec, self.context.camera_policy);
+}
+
+/// Installs an operator-configured CLI `--camera-source` (still enforces FIFO check and server webcam consent).
+pub fn installCli(self: *served_setup.Served, spec: source_spec.Spec) !void {
+    return installWithPolicy(self, spec, .{
+        .root_dir = null,
+        .allow_host_paths = true,
+        .allow_stdin = true,
+        .allow_webcam = spec.allow_webcam and self.context.camera_policy.allow_webcam,
+    });
+}
+
+fn installWithPolicy(self: *served_setup.Served, spec: source_spec.Spec, policy: source_open.OpenPolicy) !void {
     const session = self.owner.session();
     const board = self.owner.board();
     const muted = session.outputMuted();
-    const input = if (muted) null else try source_open.open(self.gpa, self.io, spec);
+    const input = if (muted) null else try source_open.openWithPolicy(self.gpa, self.io, spec, policy);
     var next = try board_camera.source(board, self.gpa, input);
     errdefer next.close();
     if (recording(self)) {
@@ -60,7 +74,12 @@ const Reopen = struct {
     fn open(context: *anyopaque) anyerror!recorded_camera.FrameSource {
         const self: *Reopen = @ptrCast(@alignCast(context));
         const board = self.served.owner.board();
-        const input = try source_open.open(self.served.gpa, self.served.io, self.spec);
+        const input = try source_open.openWithPolicy(
+            self.served.gpa,
+            self.served.io,
+            self.spec,
+            self.served.context.camera_policy,
+        );
         const next = try board_camera.source(board, self.served.gpa, input);
         // The status line names the source now serving.
         if (recorded_camera.from(board.capture.source) != null) {
@@ -111,7 +130,7 @@ pub fn set(context: *anyopaque, spec: source_spec.Spec) anyerror!void {
 pub fn setDirect(context: *anyopaque, spec_text: []const u8) anyerror!void {
     const self: *served_setup.Served = @ptrCast(@alignCast(context));
     var parsed = try source_spec.parse(spec_text);
-    parsed.allow_webcam = live_allow_webcam;
+    parsed.allow_webcam = live_allow_webcam and self.context.camera_policy.allow_webcam;
     try install(self, parsed);
 }
 
