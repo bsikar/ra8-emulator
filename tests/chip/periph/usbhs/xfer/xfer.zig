@@ -79,7 +79,7 @@ test "an acked SETUP latches SACK" {
 test "a refused request still ACKs the token it arrived on" {
     var transfer_echo: device.Device = .{};
     var transfer = xfer.Transfer{ .far = echo_far.far(&transfer_echo) };
-    getDescriptor(&transfer, 0x0300, 4);
+    getDescriptor(&transfer, 0x0600, 4);
     try std.testing.expectEqual(@as(u32, 1), transfer.stalls);
     // The token reached a device, so SACK. What the device would not do
     // with the request is a later stage's business, not the token's.
@@ -91,7 +91,7 @@ test "a refused request still ACKs the token it arrived on" {
 test "a refused request parks the DCP at PID=STALL" {
     var transfer_echo: device.Device = .{};
     var transfer = xfer.Transfer{ .far = echo_far.far(&transfer_echo) };
-    getDescriptor(&transfer, 0x0300, 4);
+    getDescriptor(&transfer, 0x0600, 4);
     try std.testing.expectEqual(@as(u32, 1), transfer.stalls);
     try std.testing.expectEqual(
         regs.dcpctr.pid_stall,
@@ -115,7 +115,7 @@ test "the stall lands in the PID field and disturbs nothing else" {
     var transfer_echo: device.Device = .{};
     var transfer = xfer.Transfer{ .far = echo_far.far(&transfer_echo) };
     transfer.dcpctr = regs.dcpctr.ccpl | regs.dcpctr.bsts;
-    getDescriptor(&transfer, 0x0300, 4);
+    getDescriptor(&transfer, 0x0600, 4);
     try std.testing.expect(transfer.dcpctr & regs.dcpctr.ccpl != 0);
     try std.testing.expect(transfer.dcpctr & regs.dcpctr.bsts != 0);
     try std.testing.expectEqual(
@@ -128,7 +128,7 @@ test "a dead-bus launch stalls nothing: there was no device to refuse it" {
     var transfer_echo: device.Device = .{};
     var transfer = xfer.Transfer{ .far = echo_far.far(&transfer_echo) };
     transfer.usbreq = 0x0680;
-    transfer.usbval = 0x0300;
+    transfer.usbval = 0x0600;
     transfer.usbleng = 4;
     transfer.launch(false);
     try std.testing.expectEqual(@as(u16, 0), transfer.dcpctr & regs.dcpctr.pid_mask);
