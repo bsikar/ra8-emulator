@@ -10,8 +10,8 @@
 //!                   CPACR p885
 //!   bit by bit      ICSR p1025, AIRCR p862, SCR p1132, CCR p874,
 //!                   SHPR1 p1145, SHPR3 p1148, SHCSR p1138, CFSR p880
-//!   not banked      CPUID p890, HFSR p1021, DFSR p924, BFAR p869,
-//!                   NSACR p1109
+//!   not banked      CPUID p890, HFSR p1021, DFSR p924, BFAR p869
+//!   secure only     NSACR p1109 (RAZ/WI from Non-secure)
 //!
 //! The PPB is plain memory here, so a copy has to live at some address. The
 //! Secure copy (and the only copy of an unbanked register) lives at the
@@ -48,7 +48,7 @@ const alias = @import("../scs_alias.zig");
 
 const chip_root = @import("../../root.zig");
 
-const Banking = enum { banked, bit_by_bit, not_banked };
+const Banking = enum { banked, bit_by_bit, not_banked, secure_only };
 
 const Entry = struct { offset: u32, banking: Banking };
 
@@ -71,7 +71,7 @@ const table = [_]Entry{
     .{ .offset = 0x38, .banking = .not_banked }, // BFAR
     .{ .offset = 0x80, .banking = .banked }, // CCSIDR
     .{ .offset = 0x88, .banking = .banked }, // CPACR
-    .{ .offset = 0x8C, .banking = .not_banked }, // NSACR
+    .{ .offset = 0x8C, .banking = .secure_only }, // NSACR
 };
 
 /// How the word at `address` (normal window) is banked, or null when it is
@@ -102,29 +102,41 @@ const Split = struct {
     banked: u32,
     /// Banked only when two SysTick timers are implemented.
     systick: u32 = 0,
+    /// Secure-only bits: RAZ/WI from the Non-secure view (DDI0553).
+    secure_only: u32 = 0,
 };
 
-/// The banked bits of the bit-by-bit registers read so far.
+/// The banked and Secure-only bits of the bit-by-bit registers read so far.
 const splits = [_]Split{
-    .{ .offset = 0x0C, .banked = 0x0000_0700 }, // AIRCR.PRIGROUP
+    .{ .offset = 0x0C, .banked = 0x0000_0700, .secure_only = 0x0000_6008 }, // AIRCR
     .{ .offset = 0x10, .banked = 0x0000_0012 }, // SCR.SEVONPEND, SLEEPONEXIT
     .{ .offset = 0x14, .banked = 0x0007_041A }, // CCR, see the file comment
     .{ .offset = 0x04, .banked = 0x1800_0000, .systick = 0x0600_0000 }, // ICSR.PENDSV*, PENDST*
-    .{ .offset = 0x18, .banked = 0x00FF_00FF }, // SHPR1.PRI_6, PRI_4
+    .{ .offset = 0x18, .banked = 0x00FF_00FF, .secure_only = 0xFF00_0000 }, // SHPR1.PRI_7 Secure-only
     .{ .offset = 0x20, .banked = 0x00FF_0000, .systick = 0xFF00_0000 }, // SHPR3
-    .{ .offset = 0x24, .banked = 0x0025_B48D, .systick = 0x0000_0800 }, // SHCSR
+    .{ .offset = 0x24, .banked = 0x0025_B48D, .systick = 0x0000_0800, .secure_only = 0x0018_0010 }, // SHCSR
     .{ .offset = 0x28, .banked = 0xFFFF_00FF }, // CFSR.UFSR, MMFSR
 };
 
 /// The bits of `address` that have a separate Non-secure copy: all of them
-/// for a banked register, none for an unbanked one, the read fields for a
-/// bit-by-bit one. Null when that has not been read yet.
+/// for a banked register, none for an unbanked or Secure-only one, the read
+/// fields for a bit-by-bit one. Null when that has not been read yet.
 pub fn bankedBits(address: u32, systicks: SysTicks) ?u32 {
     const kind = banking(address) orelse return null;
     return switch (kind) {
         .banked => 0xFFFF_FFFF,
-        .not_banked => 0,
+        .not_banked, .secure_only => 0,
         .bit_by_bit => splitBankedBits(address, systicks),
+    };
+}
+
+/// The bits of `address` that are Secure-only (RAZ/WI from the Non-secure view).
+pub fn secureOnlyBits(address: u32) u32 {
+    const kind = banking(address) orelse return 0;
+    return switch (kind) {
+        .secure_only => 0xFFFF_FFFF,
+        .banked, .not_banked => 0,
+        .bit_by_bit => splitSecureOnlyBits(address),
     };
 }
 
@@ -137,11 +149,20 @@ fn splitBankedBits(address: u32, systicks: SysTicks) ?u32 {
     return null;
 }
 
+fn splitSecureOnlyBits(address: u32) u32 {
+    for (splits) |split| {
+        if (split.offset == address - alias.scb.first) return split.secure_only;
+    }
+    return 0;
+}
+
 pub const Backing = union(enum) {
     /// The one word in the PPB that holds this copy.
     word: u32,
     /// A register banked bit by bit; see the file comment.
     bit_by_bit: alias.Target,
+    /// A Secure-only register accessed from the Non-secure view: RAZ/WI.
+    res0: alias.Target,
     /// Not an SCB register the table covers.
     unknown: alias.Target,
 };
@@ -152,6 +173,10 @@ pub fn backing(target: alias.Target) Backing {
     return switch (kind) {
         .not_banked => .{ .word = target.address },
         .bit_by_bit => .{ .bit_by_bit = target },
+        .secure_only => switch (target.view) {
+            .secure => .{ .word = target.address },
+            .non_secure => .{ .res0 = target },
+        },
         .banked => .{ .word = switch (target.view) {
             .secure => target.address,
             .non_secure => target.address + alias.offset,
@@ -261,4 +286,22 @@ test "every bit-by-bit register now has a split" {
 test "SysTicks.of maps a timer count" {
     try std.testing.expectEqual(bank.SysTicks.one, bank.SysTicks.of(1));
     try std.testing.expectEqual(bank.SysTicks.two, bank.SysTicks.of(2));
+}
+
+test "NSACR is Secure-only and RAZ/WI from Non-secure view" {
+    try std.testing.expectEqual(bank.Banking.secure_only, bank.banking(0xE000_ED8C).?);
+    try std.testing.expectEqual(@as(u32, 0), bank.bankedBits(0xE000_ED8C, .two).?);
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), bank.secureOnlyBits(0xE000_ED8C));
+    try std.testing.expectEqual(@as(u32, 0xE000_ED8C), test_word(0xE000_ED8C, true));
+    const ns_target = test_alias.route(0xE000_ED8C, false).register;
+    try std.testing.expectEqual(bank.Backing{ .res0 = ns_target }, bank.backing(ns_target));
+    const alias_target = test_alias.route(0xE002_ED8C, true).register;
+    try std.testing.expectEqual(bank.Backing{ .res0 = alias_target }, bank.backing(alias_target));
+}
+
+test "secureOnlyBits covers AIRCR, SHPR1 and SHCSR Secure-only fields" {
+    try std.testing.expectEqual(@as(u32, (1 << 14) | (1 << 13) | (1 << 3)), bank.secureOnlyBits(0xE000_ED0C));
+    try std.testing.expectEqual(@as(u32, 0xFF00_0000), bank.secureOnlyBits(0xE000_ED18));
+    try std.testing.expectEqual(@as(u32, (1 << 20) | (1 << 19) | (1 << 4)), bank.secureOnlyBits(0xE000_ED24));
+    try std.testing.expectEqual(@as(u32, 0), bank.secureOnlyBits(0xE000_ED08));
 }

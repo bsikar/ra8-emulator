@@ -2,8 +2,8 @@
 //! bit 0 of the target clear the core becomes Non-secure (Banked.switchTo,
 //! as BXNS does), so Non-secure exceptions stack and return in their own
 //! state; with bit 0 set it is a plain BLX and stays Secure (RA8EMU-32).
-//! SP moves to the Non-secure vector table's initial stack when VTOR_NS
-//! points at one.
+//! Per DDI0553, BLXNS preserves the banked Non-secure SP (MSP_NS/PSP_NS) and
+//! does not reload it from VTOR_NS.
 //!
 //! A call into Non-secure code first pushes the return frame on the Secure
 //! stack (RA8EMU-171): the address after the BLXNS with the Thumb bit, then
@@ -18,7 +18,6 @@ const std = @import("std");
 
 const Cpu = @import("../cpu.zig").Cpu;
 const Instr = @import("../instr.zig").Instr;
-const memmap = @import("../../memmap.zig");
 const op = @import("../op.zig");
 const regs = @import("../regs.zig");
 const stack_pointers = @import("../stack_pointers.zig");
@@ -39,14 +38,6 @@ fn decode(instr: Instr) ?op.Exec {
     return call;
 }
 
-/// The initial stack in the Non-secure vector table, or null when VTOR_NS
-/// is clear or either word cannot be read.
-fn nonSecureStack(cpu: *const Cpu) ?u32 {
-    const base = cpu.bus.readWord(memmap.scb.vtor_ns) catch return null;
-    if (base == 0) return null;
-    return cpu.bus.readWord(base) catch null;
-}
-
 /// What BLXNS leaves in LR for a call into Non-secure code.
 pub const fnc_return: u32 = 0xFEFF_FFFF;
 /// RETPSR.SFPA in the frame BLXNS pushes.
@@ -56,14 +47,13 @@ fn call(cpu: *Cpu, instr: Instr) op.Error!void {
     if (cpu.banked.current != .secure) return error.Undefined;
     const rm = tz.decode(instr.hw1).?;
     const target = cpu.regs.get(rm);
-    const entry = tz.enter(target, nonSecureStack(cpu), instr.address +% tz.encoding.width);
+    const entry = tz.enter(target, null, instr.address +% tz.encoding.width);
     if (target & 1 != 0) {
         cpu.regs.lr = entry.lr;
         return cpu.regs.bxWritePc(entry.pc);
     }
     try pushReturn(cpu, entry.lr);
     cpu.banked.switchTo(&cpu.regs, .non_secure);
-    if (entry.sp) |stack| cpu.regs.setSp(stack);
     cpu.regs.lr = fnc_return;
     cpu.regs.bxWritePc(entry.pc);
 }
@@ -162,10 +152,29 @@ test "BLXNS to a target with bit 0 set is a BLX and stays Secure" {
     try std.testing.expectEqual(sp, cpu.regs.sp()); // VTOR_NS unreadable here
 }
 
-test "no Non-secure stack when VTOR_NS cannot be read" {
+test "BLXNS preserves live MSP_NS and PSP_NS even when VTOR_NS points to a different initial stack" {
+    const test_memmap = chip_root.core.memmap;
     var ram: fixture.Ram = .{};
-    const cpu = try fixture.boot(&ram);
-    try std.testing.expectEqual(@as(?u32, null), blxns.nonSecureStack(&cpu));
+    const ns_table: u32 = fixture.base + 0x100;
+    ram.putWord(test_memmap.scb.vtor_ns, ns_table);
+    ram.putWord(ns_table, 0x2002_0000);
+
+    var cpu = try fixture.boot(&ram);
+    cpu.banked.other.msp = 0x2000_1800;
+    try callNs(&cpu);
+    try std.testing.expectEqual(chip_root.core.banked.State.non_secure, cpu.banked.current);
+    try std.testing.expectEqual(@as(u32, 0x2000_1800), cpu.regs.msp);
+    try std.testing.expectEqual(@as(u32, 0x2000_1800), cpu.regs.sp());
+
+    var cpu2 = try fixture.boot(&ram);
+    cpu2.banked.other.msp = 0x2000_1800;
+    cpu2.banked.other.psp = 0x2000_1C00;
+    cpu2.banked.other.control = regs.control_bits.spsel;
+    try callNs(&cpu2);
+    try std.testing.expectEqual(chip_root.core.banked.State.non_secure, cpu2.banked.current);
+    try std.testing.expectEqual(@as(u32, 0x2000_1800), cpu2.regs.msp);
+    try std.testing.expectEqual(@as(u32, 0x2000_1C00), cpu2.regs.psp);
+    try std.testing.expectEqual(@as(u32, 0x2000_1C00), cpu2.regs.sp());
 }
 
 test "BLXNS has no lockstep oracle" {

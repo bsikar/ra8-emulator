@@ -54,10 +54,11 @@ pub fn pendException(cpu: *const Cpu, number: u9) bus.Error!void {
 }
 
 fn setPending(cpu: *const Cpu, bit: u32) bus.Error!void {
-    const value = cpu.bus.readWord(memmap.scb.shcsr) catch 0;
+    const on = if (bit == (1 << 20)) cpu.bus.registers() else cpu.bus;
+    const value = on.readWord(memmap.scb.shcsr) catch 0;
     var bytes: [4]u8 = undefined;
     std.mem.writeInt(u32, &bytes, value | bit, .little);
-    try cpu.bus.write(memmap.scb.shcsr, &bytes);
+    try on.write(memmap.scb.shcsr, &bytes);
 }
 
 /// The most urgent configurable fault synthesized during exception entry.
@@ -65,23 +66,38 @@ pub fn pending(on: bus.Bus) ?active.Entry {
     return pendingFor(on, 0xFF);
 }
 
+fn faultPending(
+    kind: fault_route.Fault,
+    shcsr: u32,
+    shpr1: u32,
+    prio_mask: u8,
+) ?active.Entry {
+    if (shcsr & pendingBit(kind) == 0 or shcsr & fault_route.enable(kind) == 0) return null;
+    return .{
+        .number = @intCast(fault_route.exception(kind)),
+        .priority = fault_route.priority(kind, shpr1) & prio_mask,
+    };
+}
+
+fn pickMoreUrgent(winner: ?active.Entry, candidate: active.Entry) active.Entry {
+    if (winner) |best| if (!precedes(candidate, best)) return best;
+    return candidate;
+}
+
 pub fn pendingFor(on: bus.Bus, prio_mask: u8) ?active.Entry {
     const shcsr = on.readWord(memmap.scb.shcsr) catch return null;
     const shpr1 = on.readWord(memmap.scb.shpr1) catch 0;
     const shpr2 = on.readWord(memmap.scb.shpr2) catch 0;
     var winner: ?active.Entry = null;
-    for ([_]fault_route.Fault{ .mem_manage, .bus_fault, .usage_fault, .secure_fault }) |kind| {
-        if (shcsr & pendingBit(kind) == 0 or shcsr & fault_route.enable(kind) == 0) continue;
-        const candidate: active.Entry = .{
-            .number = @intCast(fault_route.exception(kind)),
-            .priority = fault_route.priority(kind, shpr1) & prio_mask,
-        };
-        if (winner == null or precedes(candidate, winner.?)) winner = candidate;
+    for ([_]fault_route.Fault{ .mem_manage, .bus_fault, .usage_fault }) |kind| {
+        if (faultPending(kind, shcsr, shpr1, prio_mask)) |cand| winner = pickMoreUrgent(winner, cand);
     }
+    const shcsr_s = on.registers().readWord(memmap.scb.shcsr) catch shcsr;
+    const shpr1_s = on.registers().readWord(memmap.scb.shpr1) catch shpr1;
+    if (faultPending(.secure_fault, shcsr_s, shpr1_s, prio_mask)) |cand| winner = pickMoreUrgent(winner, cand);
     if (shcsr & (1 << 15) != 0) {
-        const svc_prio: u8 = @truncate(shpr2 >> 24);
-        const svc: active.Entry = .{ .number = 11, .priority = svc_prio & prio_mask };
-        if (winner == null or precedes(svc, winner.?)) winner = svc;
+        const svc: active.Entry = .{ .number = 11, .priority = @as(u8, @truncate(shpr2 >> 24)) & prio_mask };
+        winner = pickMoreUrgent(winner, svc);
     }
     return winner;
 }
@@ -99,10 +115,11 @@ pub fn clearPending(on: bus.Bus, number: u9) bus.Error!void {
         11 => 1 << 15,
         else => return,
     };
-    const value = on.readWord(memmap.scb.shcsr) catch return;
+    const target_bus = if (number == 7) on.registers() else on;
+    const value = target_bus.readWord(memmap.scb.shcsr) catch return;
     var bytes: [4]u8 = undefined;
     std.mem.writeInt(u32, &bytes, value & ~bit, .little);
-    try on.write(memmap.scb.shcsr, &bytes);
+    try target_bus.write(memmap.scb.shcsr, &bytes);
 }
 fn pendingBit(kind: fault_route.Fault) u32 {
     return switch (kind) {
@@ -125,9 +142,7 @@ pub fn usage(cpu: *Cpu, cause: status.Cause, pc: u32) Error!void {
 /// active, its frame stays on the stack, and the fault is tail-chained with
 /// LR set to 0xF000_0000 + EXC_RETURN, a value that cannot return again.
 pub fn invalidReturn(cpu: *Cpu, value: u32) Error!void {
-    try dispatch.left(cpu);
-    const which = try latch(cpu, .invpc);
-    try dispatch.chain(cpu, which, 0xF000_0000 +% value);
+    return unstack(cpu, .invpc, value);
 }
 /// A frame-pop fault is measured against the context being restored and
 /// tail-chained without touching that frame.
@@ -167,6 +182,13 @@ pub fn shpr1For(cpu: *const Cpu) u32 {
     const pmask: u32 = cpu.profile.prioMask();
     const mask: u32 = pmask | (pmask << 8) | (pmask << 16) | (pmask << 24);
     return (cpu.bus.readWord(memmap.scb.shpr1) catch 0) & mask;
+}
+
+/// Secure view of SHPR1 masked to implemented priority bits (for SecureFault routing from NS).
+pub fn shpr1SecureFor(cpu: *const Cpu) u32 {
+    const pmask: u32 = cpu.profile.prioMask();
+    const mask: u32 = pmask | (pmask << 8) | (pmask << 16) | (pmask << 24);
+    return (cpu.bus.registers().readWord(memmap.scb.shpr1) catch 0) & mask;
 }
 
 /// Route `cause`, latch its CFSR bit and HFSR.FORCED when it escalates, and

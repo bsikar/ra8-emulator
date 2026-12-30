@@ -72,8 +72,8 @@ fn latch(cpu: *Cpu, cause: Cause, address: u32) Error!active.Entry {
     const level = active.executionPriority(&cpu.active, r.primask, r.basepri, r.faultmask, dispatch.prigroup(cpu.bus));
     const route = fault_route.route(
         .secure_fault,
-        cpu.bus.readWord(memmap.scb.shcsr) catch 0,
-        fault.shpr1For(cpu),
+        cpu.bus.registers().readWord(memmap.scb.shcsr) catch 0,
+        fault.shpr1SecureFor(cpu),
         fault.running(level),
     );
     if (route.escalated and (level < 0 or fault.inHardFaultOrNmi(cpu))) return error.Lockup;

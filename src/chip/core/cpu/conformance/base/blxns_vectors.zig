@@ -3,9 +3,9 @@
 //! core becomes Non-secure, so SP is the Non-secure bank's (RA8EMU-32); with
 //! it set the call is a BLX that stays Secure, LR holding the address after
 //! it with the Thumb bit. A Non-secure call pushes the return frame on the
-//! Secure stack and leaves FNC_RETURN in LR (RA8EMU-171), and SP moves to
-//! the Non-secure table's initial stack only when VTOR_NS is set and the
-//! table can be read. Rm of SP or PC, BXNS, BLX and the 32-bit space are
+//! Secure stack and leaves FNC_RETURN in LR (RA8EMU-171); per DDI0553, SP_NS
+//! is preserved from the Non-secure bank rather than reloaded from VTOR_NS.
+//! Rm of SP or PC, BXNS, BLX and the 32-bit space are
 //! left unclaimed.
 const std = @import("std");
 
@@ -25,6 +25,7 @@ const In = struct {
     vtor_ns: u32 = 0,
     table_mapped: bool = true,
     ns_sp: u32 = 0,
+    banked_ns_sp: u32 = 0,
 };
 
 /// Whether the group claims the encoding, then PC, LR, SP and the security
@@ -54,9 +55,16 @@ const all = [_]V{
         .{ .pc = 0x2000_0180, .lr = fnc },
     ),
     vec(
-        "blxns r2 takes the Non-secure initial stack",
-        .{ .hw1 = 0x4794, .rm = 2, .target = 0x0020_0400, .vtor_ns = 0x0020_0000, .ns_sp = 0x2002_0000 },
-        .{ .pc = 0x0020_0400, .lr = fnc, .sp = 0x2002_0000 },
+        "blxns r2 preserves banked SP_NS even when VTOR_NS holds another initial stack",
+        .{
+            .hw1 = 0x4794,
+            .rm = 2,
+            .target = 0x0020_0400,
+            .vtor_ns = 0x0020_0000,
+            .ns_sp = 0x2002_0000,
+            .banked_ns_sp = 0x2001_8000,
+        },
+        .{ .pc = 0x0020_0400, .lr = fnc, .sp = 0x2001_8000 },
     ),
     vec(
         "an unreadable Non-secure table leaves the bank's stack",
@@ -123,6 +131,7 @@ fn run(in: vectors.In) vectors.Out {
     var table: Table = .{ .in = in };
     var cpu: cpu_ns.cpu.Cpu = .{ .bus = table.view(), .regs = .{ .xpsr = cpu_ns.regs.xpsr_bits.thumb } };
     cpu.regs.setSp(in.sp);
+    cpu.banked.other.msp = in.banked_ns_sp;
     cpu.regs.set(in.rm, in.target);
     const instr: cpu_ns.instr.Instr = .{ .address = 0x1000, .hw1 = in.hw1, .size = @intCast(in.size) };
     const exec = cpu_ns.ops.blxns.group.decode(instr) orelse return .{ .claimed = false };
