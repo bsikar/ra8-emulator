@@ -194,6 +194,7 @@ pub fn runWithLut(
     inputs: pool.Inputs,
     table: *const lut.Table,
 ) Error!u64 {
+    if (!pool.withinWorkCap(inputs)) return error.OperatorNotModelled;
     if (padded(inputs)) return runPadded(memory, regions, inputs, table);
     const fmts = try supported(inputs);
     const maps = inputs.maps;
@@ -339,7 +340,8 @@ fn tryUnpaddedChunk(
     const kh = @as(u32, inputs.kernel.height_m1) + 1;
     const kw = @as(u32, inputs.kernel.width_m1) + 1;
     const st = pool.step(inputs.kernel.stride);
-    var sums: [span.tile_elems]i64 = @splat(-@as(i64, zp_in) * @as(i64, kh * kw));
+    const kernel_taps: u64 = @as(u64, kh) * @as(u64, kw);
+    var sums: [span.tile_elems]i64 = @splat(-@as(i64, zp_in) * @as(i64, @intCast(kernel_taps)));
     if (!span.sumUnpaddedI8Window(memory, regions, inputs, fmts.ifm, kh, kw, st.y, st.x, y, x, c, n, o_at, &sums)) {
         return false;
     }
@@ -562,4 +564,46 @@ test "padded-with-scale, per-channel or activated average pools are not modelled
     try std.testing.expectError(error.OperatorNotModelled, vela.run.run(&memory, &regions, &words));
     words = withWord(std.mem.indexOfScalar(u32, &vela_avg_2x2, 0x00000125).?, 0x00030125);
     try std.testing.expectError(error.OperatorNotModelled, vela.run.run(&memory, &regions, &words));
+}
+
+test "average pool rejects max kernel and huge shapes without u32 overflow or hang" {
+    const RefusingMem = struct {
+        pub fn read(_: *@This(), _: u32, _: []u8) error{Refused}!void {
+            return error.Refused;
+        }
+        pub fn write(_: *@This(), _: u32, _: []const u8) error{Refused}!void {
+            return error.Refused;
+        }
+    };
+    var mem = RefusingMem{};
+    const regions: vela.dma.Regions = @splat(0);
+    var inputs = vela.pool.Inputs{
+        .bases = .{ .ifm = .{ 0, 0, 0, 0 }, .ofm = .{ 0x100, 0, 0, 0 } },
+        .maps = .{
+            .ifm = .{ .width0_m1 = 0, .height0_m1 = 0, .height1_m1 = 0, .depth_m1 = 3, .precision = 0x01, .zero_point = 0xFF80 },
+            .ofm = .{ .width0_m1 = 0, .height0_m1 = 0, .height1_m1 = 0, .depth_m1 = 3, .precision = 0x0101 },
+            .ofm_width_m1 = 0,
+            .ofm_height_m1 = 0,
+        },
+        .quant = .{
+            .activation_min = 0xFF80,
+            .activation_max = 0x007F,
+            .ofm_scale = .{ .scale = 1, .shift = 0 },
+            .ifm_stride = .{ .x = 4, .y = 4, .c = 1 },
+            .ofm_stride = .{ .x = 4, .y = 4, .c = 1 },
+        },
+        .kernel = .{ .width_m1 = 0xFFFF, .height_m1 = 0xFFFF, .stride = 0 },
+    };
+    // Direct unpadded chunk setup with 65536*65536 taps must not overflow u32.
+    const fmts = try supported(inputs);
+    const empty = vela.lut.Table{};
+    try std.testing.expect(!tryUnpaddedChunk(&mem, &regions, inputs, fmts, -128, 0, &empty, 0, 0, 0, 4));
+    // Public entrypoint rejects over-cap tap counts in O(1).
+    try std.testing.expectError(error.OperatorNotModelled, avgpool.run(&mem, &regions, inputs));
+    // Huge OFM shape on padded path is also rejected by the work cap.
+    inputs.kernel = .{ .width_m1 = 1, .height_m1 = 1, .stride = 0 };
+    inputs.maps.ifm_pad.top = 1;
+    inputs.maps.ofm_height_m1 = 0xFFFF;
+    inputs.maps.ofm_width_m1 = 0xFFFF;
+    try std.testing.expectError(error.OperatorNotModelled, avgpool.run(&mem, &regions, inputs));
 }

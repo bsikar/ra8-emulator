@@ -172,13 +172,23 @@ pub const Wdt = struct {
         return @intCast(@min(at, std.math.maxInt(u64)));
     }
 
-    /// The ticks `elapsed_ns` of virtual time stands for, so the counter
-    /// follows the time base rather than the number of boundaries.
+    /// Advance `pace`, `counter`, and underflow in O(1) for `elapsed_ns`.
     pub fn tickFor(self: *Wdt, elapsed_ns: u64) void {
-        var n = clock.ticksIn(&self.carry_ns, elapsed_ns);
-        while (n > 0) : (n -= 1) {
-            self.tick();
+        if (!self.armed) return;
+        const n = clock.ticksIn(&self.carry_ns, elapsed_ns);
+        if (n == 0) return;
+        const per: u64 = clock.ticksPerCount(@truncate((self.wdtcr & control.cks) >> control.cks_shift));
+        const extra: u128 = if (self.pace >= per) 1 else 0;
+        const total_pace: u128 = if (extra != 0) n - 1 else @as(u128, self.pace) + n;
+        const counts: u128 = extra + total_pace / per;
+        if (counts > self.counter) {
+            self.counter = 0;
+            self.pace = 0;
+            self.count();
+            return;
         }
+        self.counter -= @intCast(counts);
+        self.pace = @intCast(total_pace % per);
     }
 
     /// One run-loop chunk. The counter moves once every
@@ -778,4 +788,62 @@ test "WDT underflowDueAt and windowEdgesAt saturate near maxInt(u64) without ove
     unit.carry_ns = test_wdt.clock.ns_per_tick * 1000;
     unit.pace = std.math.maxInt(u32);
     try std.testing.expectEqual(@as(?u64, 0), unit.underflowDueAt(0));
+}
+
+test "WDT tickFor matches tick-by-tick behavior and completes multi-day jumps in O(1)" {
+    // Disarmed early-return does not mutate carry_ns even for multi-day / maxInt(u64) jumps.
+    var idle = openWindow();
+    idle.carry_ns = 12_345;
+    idle.tickFor(7 * 24 * 3600 * std.time.ns_per_s);
+    idle.tickFor(std.math.maxInt(u64));
+    try std.testing.expect(!idle.armed);
+    try std.testing.expectEqual(@as(u64, 12_345), idle.carry_ns);
+    try std.testing.expectEqual(@as(u32, 0), idle.underflows);
+
+    // Exact equivalence with tick-by-tick across partial ticks, reloads, and underflow.
+    const per = test_wdt.clock.ticksPerCount(0x1);
+    const steps = [_]u64{
+        1_000,
+        test_wdt.clock.ns_per_tick - 1,
+        test_wdt.clock.ns_per_tick * 17 + 777,
+        test_wdt.clock.ns_per_tick * (per * 2 + 13) + 42,
+        test_wdt.clock.ns_per_tick * (per * 5 + 99) + 11,
+    };
+    for ([_]u32{ 0, 120, per - 1, per + 5 }) |init_pace| {
+        var fast = test_wdt.Wdt.init();
+        fast.write(test_wdt.win_base + test_wdt.off.wdtcr, 2, test_wdt.controlWord(0, 0x1, 3, 3));
+        fast.write(test_wdt.win_base + test_wdt.off.wdtrcr, 1, test_wdt.reset_control.rstirqs);
+        test_refresh(&fast);
+        fast.counter = 4;
+        fast.pace = init_pace;
+        var slow = fast;
+        for (steps) |dt| {
+            fast.tickFor(dt);
+            if (slow.armed) {
+                var n = test_wdt.clock.ticksIn(&slow.carry_ns, dt);
+                while (n > 0) : (n -= 1) {
+                    slow.tick();
+                }
+            }
+            try std.testing.expectEqual(slow.armed, fast.armed);
+            try std.testing.expectEqual(slow.counter, fast.counter);
+            try std.testing.expectEqual(slow.pace, fast.pace);
+            try std.testing.expectEqual(slow.carry_ns, fast.carry_ns);
+            try std.testing.expectEqual(slow.underflows, fast.underflows);
+            try std.testing.expectEqual(slow.flags, fast.flags);
+            try std.testing.expectEqual(slow.reset_requested, fast.reset_requested);
+        }
+    }
+
+    // Armed multi-hour and multi-day jumps underflow once and disarm in O(1).
+    var armed = openWindow();
+    armed.write(test_wdt.win_base + test_wdt.off.wdtrcr, 1, test_wdt.reset_control.rstirqs);
+    test_refresh(&armed);
+    armed.tickFor(48 * 3600 * std.time.ns_per_s + 123);
+    try std.testing.expect(!armed.armed);
+    try std.testing.expectEqual(@as(u32, 0), armed.counter);
+    try std.testing.expectEqual(@as(u32, 0), armed.pace);
+    try std.testing.expectEqual(@as(u32, 1), armed.underflows);
+    try std.testing.expect(armed.flags & test_wdt.status.undff != 0);
+    try std.testing.expect(armed.reset_requested);
 }

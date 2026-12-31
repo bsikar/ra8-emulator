@@ -19,6 +19,9 @@ pub const Inputs = minmax.Inputs;
 
 const global_scale: u16 = 1 << 8;
 
+/// Ceiling on OFM elements evaluated per ADD/SUB op.
+pub const max_elements: u64 = 16 * 1024 * 1024;
+
 /// How each operand is brought to the common scale before the add.
 pub const Operands = union(enum) {
     simplified: struct { a: u32, b: u32 },
@@ -36,13 +39,13 @@ pub const Operands = union(enum) {
         };
     }
 
-    fn scaled(self: Operands, value: i32, is_a: bool) i64 {
+    fn scaled(self: Operands, value: i32, is_a: bool) i128 {
         return switch (self) {
-            .simplified => |s| @as(i64, value) * (if (is_a) s.a else s.b),
+            .simplified => |s| @as(i128, value) * @as(i128, if (is_a) s.a else s.b),
             .advanced => |s| if (s.scale_a == is_a)
-                @intCast(round.apply(@as(i64, value) << 20, s.scale, s.shift, .double))
+                round.apply(@as(i64, value) << 20, s.scale, s.shift, .double)
             else
-                @as(i64, value) << 19,
+                @as(i128, value) << 19,
         };
     }
 };
@@ -76,6 +79,11 @@ fn supported(inputs: Inputs) Error!Config {
     return .{ .ifm = ifm, .ifm2 = ifm2, .ofm = ofm, .rounding = rounding };
 }
 
+fn combineScaled(mode: u16, reversed: bool, left: i128, right: i128) i64 {
+    const raw: i128 = if (mode == mode_sub) (if (reversed) right - left else left - right) else left + right;
+    return @intCast(std.math.clamp(raw, std.math.minInt(i64), std.math.maxInt(i64)));
+}
+
 /// One output element from the two zero-point-adjusted operands.
 pub fn element(
     mode: u16,
@@ -89,9 +97,7 @@ pub fn element(
     low: i32,
     high: i32,
 ) i32 {
-    const left = operands.scaled(a, true);
-    const right = operands.scaled(b, false);
-    const raw = if (mode == mode_sub) left - right else left + right;
+    const raw = combineScaled(mode, false, operands.scaled(a, true), operands.scaled(b, false));
     const out = round.apply(raw, scale, shift, rounding) + ofm_zero_point;
     return @intCast(std.math.clamp(out, low, high));
 }
@@ -116,9 +122,7 @@ fn stepElement(
     const o_at = addr.address(inputs.bases.ofm, maps.ofm, q.ofm_stride, cfg.ofm, y, x, c);
     const a = try minmax.load(memory, try minmax.location(regions, maps.ifm.region, a_at, cfg.ifm.size), cfg.ifm);
     const b = try minmax.second(memory, regions, inputs, cfg.ifm2, y, x, c);
-    const left = operands.scaled(a - zp.a, true);
-    const right = operands.scaled(b - zp.b, false);
-    const raw = if (mode == mode_sub) (if (reversed) right - left else left - right) else left + right;
+    const raw = combineScaled(mode, reversed, operands.scaled(a - zp.a, true), operands.scaled(b - zp.b, false));
     const scaled = round.apply(raw, q.ofm_scale.scale, @intCast(q.ofm_scale.shift), cfg.rounding);
     const out = lut.finalize(scaled, zp.o, cfg.ofm, q, table);
     try minmax.store(memory, try minmax.location(regions, maps.ofm.region, o_at, cfg.ofm.size), out, cfg.ofm);
@@ -155,6 +159,7 @@ pub fn runWithLut(
         if (low > high) return error.OperatorNotModelled;
     }
     const shape = maps.ofmShape();
+    if (@as(u64, shape.height) * shape.width * shape.depth > max_elements) return error.OperatorNotModelled;
     var written: u64 = 0;
     const ctx = RunCtx{
         .mode = mode,
@@ -211,7 +216,7 @@ fn shadeChunk(ctx: RunCtx, reversed: bool, chunk: *const span.BinaryChunk, out_b
     for (0..chunk.count) |i| {
         const left = ctx.operands.scaled(chunk.getA(i, ctx.cfg.ifm) - ctx.zp.a, true);
         const right = ctx.operands.scaled(chunk.getB(i, ctx.cfg.ifm2) - ctx.zp.b, false);
-        const raw = if (ctx.mode == mode_sub) (if (reversed) right - left else left - right) else left + right;
+        const raw = combineScaled(ctx.mode, reversed, left, right);
         const scaled = round.apply(raw, q.ofm_scale.scale, shift, ctx.cfg.rounding);
         span.packElement(out_buf, i, ctx.cfg.ofm, lut.finalize(scaled, ctx.zp.o, ctx.cfg.ofm, q, ctx.table));
     }
@@ -468,4 +473,47 @@ test "an ADD with an activation function is not modelled" {
     var words = vela_add_adv;
     words[51] = 0x00010125; // ACTIVATION: 1 instead of 0
     try std.testing.expectError(error.OperatorNotModelled, vela.run.run(&memory, &test_regions, &words));
+}
+
+test "extreme i32 operands and scales saturate without i64 overflow and huge shapes hit work cap" {
+    const max32 = std.math.maxInt(i32);
+    const min32 = std.math.minInt(i32);
+    const max_u32 = std.math.maxInt(u32);
+    const simp = addsub.Operands{ .simplified = .{ .a = max_u32, .b = max_u32 } };
+    try std.testing.expectEqual(
+        max32,
+        addsub.element(addsub.mode_add, simp, max32, max32, max_u32, 0, .double, 0, min32, max32),
+    );
+    try std.testing.expectEqual(
+        min32,
+        addsub.element(addsub.mode_add, simp, min32, min32, max_u32, 0, .natural, 0, min32, max32),
+    );
+    try std.testing.expectEqual(
+        max32,
+        addsub.element(addsub.mode_sub, simp, max32, min32, max_u32, 0, .truncate, 0, min32, max32),
+    );
+    try std.testing.expectEqual(
+        min32,
+        addsub.element(addsub.mode_sub, simp, min32, max32, max_u32, 0, .double, 0, min32, max32),
+    );
+    const adv = addsub.Operands{ .advanced = .{ .scale_a = true, .scale = max_u32, .shift = 0 } };
+    try std.testing.expectEqual(
+        max32,
+        addsub.element(addsub.mode_add, adv, max32, max32, max_u32, 0, .double, 0, min32, max32),
+    );
+    try std.testing.expectEqual(
+        min32,
+        addsub.element(addsub.mode_sub, adv, min32, max32, max_u32, 0, .double, 0, min32, max32),
+    );
+
+    var memory = Memory{};
+    var huge = addsub.Inputs{ .bases = .{}, .maps = .{}, .quant = .{} };
+    huge.maps.ifm = .{ .precision = 0x0001 };
+    huge.maps.ifm2 = .{ .precision = 0x0001 };
+    huge.maps.ofm = .{ .precision = 0x0101, .depth_m1 = 0xFFFF };
+    huge.maps.ofm_height_m1 = 0xFFFF;
+    huge.maps.ofm_width_m1 = 0xFFFF;
+    huge.quant.activation_min = 0xFF80;
+    huge.quant.activation_max = 0x007F;
+    try std.testing.expectError(error.OperatorNotModelled, addsub.run(&memory, &test_regions, addsub.mode_add, huge));
 }

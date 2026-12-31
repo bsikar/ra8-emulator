@@ -11,22 +11,24 @@
 //!    zig build gate           zig fmt --check, then the file and function length
 //!                             checks in tools/gate.zig
 //!
-//! The Zig source is eleven libraries and one application, each a build module
-//! rooted at root.zig in its own directory (ADR 0004, AGENTS.md):
+//! The Zig source is thirteen libraries (twelve core plus optional ra8_mcp),
+//! one CLI application, and the wasm32 runtime target (ADR 0004, AGENTS.md):
 //!
-//!    src/host/                ra8_host        the host OS: sockets, files, cameras
-//!    src/snapshot/            ra8_snapshot    the snapshot format
-//!    src/chip/                ra8_chip        the cores (core/) and the on-chip
-//!                                             blocks (periph/)
-//!    src/components/          ra8_components  off-chip parts and the plug layer
-//!    src/board/               ra8_board       the board, its image loader and run policy
-//!    src/session/             ra8_session     the embedding API and the debugger
-//!    src/interfaces/render/   ra8_render      drawing and the image encoders
-//!    src/interfaces/rpc/      ra8_rpc          the session over a wire
-//!    src/interfaces/gdb/      ra8_gdb          the GDB remote server
-//!    src/interfaces/usbip/    ra8_usbip        the USB/IP bridge
-//!    src/interfaces/dap/      ra8_dap          the Debug Adapter Protocol server
-//!    src/interfaces/cli/      cli_app          ra8_emulator
+//!    src/host/                ra8_host        host OS: sockets, files, cameras
+//!    src/snapshot/            ra8_snapshot    snapshot format
+//!    src/chip/                ra8_chip        cores (core/) and on-chip blocks (periph/)
+//!    src/components/          ra8_components  off-chip parts and plug layer
+//!    src/board/               ra8_board       board, image loader, run policy
+//!    src/session/             ra8_session     embedding API and debugger
+//!    src/interfaces/render/   ra8_render      drawing and image encoders
+//!    src/interfaces/rpc/      ra8_rpc         session over a wire
+//!    src/interfaces/gdb/      ra8_gdb         GDB remote server
+//!    src/interfaces/usbip/    ra8_usbip       USB/IP bridge
+//!    src/interfaces/dap/      ra8_dap         Debug Adapter Protocol server
+//!    src/interfaces/web/      ra8_web         web workbench assets and server helpers
+//!    src/interfaces/mcp/      ra8_mcp         optional embedded MCP server
+//!    src/interfaces/cli/      cli_app         ra8_emulator CLI
+//!    src/interfaces/wasm/     wasm            wasm32-freestanding browser runtime
 //!
 //! src/root.zig re-exports libraries. Single-module unit tests live inline at
 //! the bottom of their matching src/ file and run via per-library `b.addTest`
@@ -97,19 +99,11 @@ pub fn build(b: *std.Build) void {
     wasmStep(b, optimize, leaves);
     lint_build.add(b, @This());
 
-    configureTests(
-        b,
-        target,
-        optimize,
-        libs,
-        emu,
-        cli,
-        leaves,
-        exe,
-        move_peer,
-        lifecycle_peer,
-    );
-    if (mcp.mod) |m| modules_build.addMcpTests(b, target, optimize, libs, m, mcp.sdk.?, exe);
+    const test_steps = configureTests(b, target, optimize, libs, emu, cli, leaves, exe, move_peer, lifecycle_peer);
+    if (mcp.mod) |m| {
+        const mcp_t = modules_build.compileMcpTests(b, target, optimize, libs, m, mcp.sdk.?, exe, test_steps.filter);
+        build_tests.addMcp(b, test_steps, mcp_t.unit, mcp_t.integ);
+    }
 
     b.step(
         "gate",
@@ -227,7 +221,7 @@ fn configureTests(
     exe: *std.Build.Step.Compile,
     move_peer: *std.Build.Step.Compile,
     lifecycle_peer: *std.Build.Step.Compile,
-) void {
+) build_tests.Steps {
     const target_model = leaves.target_model;
     // The gate executable and its tests share the scanner modules.
     const gate_mod = toolModule(b, target, optimize, "tools/gate.zig");
@@ -290,7 +284,7 @@ fn configureTests(
     for (unit_specs, &unit_suites) |spec, *suite| {
         suite.* = build_tests.compileUnit(b, spec.name, spec.mod, imports.filter);
     }
-    build_tests.add(b, &suites, &unit_suites, target, optimize, emu, &exe.step);
+    return build_tests.add(b, &suites, &unit_suites, target, optimize, emu, &exe.step, imports.filter);
 }
 
 fn executable(

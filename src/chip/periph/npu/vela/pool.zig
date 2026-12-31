@@ -51,6 +51,20 @@ pub fn step(raw: u16) Step {
 /// The TRM's supported stride range, on both axes.
 pub const max_step: u32 = 3;
 
+/// Ceiling on OFM elements and total kernel taps evaluated per pooling op.
+pub const max_elements: u64 = 16 * 1024 * 1024;
+pub const max_taps: u64 = 16 * 1024 * 1024;
+
+/// True when the OFM element count and total kernel taps stay within host bounds.
+pub fn withinWorkCap(inputs: Inputs) bool {
+    const shape = inputs.maps.ofmShape();
+    const elements: u64 = @as(u64, shape.height) * shape.width * shape.depth;
+    if (elements > max_elements) return false;
+    const kh: u64 = @as(u64, inputs.kernel.height_m1) + 1;
+    const kw: u64 = @as(u64, inputs.kernel.width_m1) + 1;
+    return @as(u128, elements) * (kh * kw) <= max_taps;
+}
+
 /// Everything the operator reads, as the program left it.
 pub const Inputs = struct {
     bases: regs.State,
@@ -144,6 +158,7 @@ pub fn runWithLut(
 ) Error!u64 {
     if (mode != mode_max) return error.OperatorNotModelled;
     const fmts = try supported(inputs);
+    if (!withinWorkCap(inputs)) return error.OperatorNotModelled;
     const maps = inputs.maps;
     const shape = maps.ofmShape();
     const extent = ifmExtent(inputs);
@@ -458,4 +473,19 @@ fn runVela(words: []const u32, ifm: []const u8, ofm_at: usize, ofm: []const u8) 
 test "a Vela SAME-padded max pool writes TFLite Micro's output" {
     try runVela(&vela_pad_5x5, &ifm_5x5, 0xD0, &ofm_5x5);
     try runVela(&vela_pad_4x4, &ifm_4x4, 0x80, &ofm_4x4);
+}
+
+test "MAX pool rejects adversarial huge OFM and kernel tap counts without hanging" {
+    var memory = Memory{};
+    const regions: vela.dma.Regions = @splat(0);
+    var huge_ofm = test_inputs();
+    huge_ofm.maps.ofm_height_m1 = 0xFFFF;
+    huge_ofm.maps.ofm_width_m1 = 0xFFFF;
+    huge_ofm.maps.ofm.depth_m1 = 0xFFFF;
+    try std.testing.expectError(error.OperatorNotModelled, pool.run(&memory, &regions, pool.mode_max, huge_ofm));
+
+    var huge_kernel = test_inputs();
+    huge_kernel.kernel.height_m1 = 0xFFFF;
+    huge_kernel.kernel.width_m1 = 0xFFFF;
+    try std.testing.expectError(error.OperatorNotModelled, pool.run(&memory, &regions, pool.mode_max, huge_kernel));
 }
