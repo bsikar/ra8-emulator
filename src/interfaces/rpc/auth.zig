@@ -1,4 +1,4 @@
-//! Pure-Zig signed capability tokens (`ra8t1.<payload_b64url>.<sig_b64url>`)
+//! Zig signed capability tokens (`ra8t1.<payload_b64url>.<sig_b64url>`)
 //! supporting HMAC-SHA256 & Ed25519, `kid` rotation, and `tid` revocation,
 //! plus re-exports for Authentik JWKS/OAuth 2.1 and static `policy.json` (RA8EMU-1504).
 const std = @import("std");

@@ -196,7 +196,7 @@ fn verifyJwtSig(
     }
 }
 
-/// Pure-Zig PKCS#1 v1.5 RSASSA-SHA256 verification via `std.math.big.int.Managed`.
+/// Zig PKCS#1 v1.5 RSASSA-SHA256 verification via `std.math.big.int.Managed`.
 fn verifyRs256(
     allocator: std.mem.Allocator,
     rsa: RsaPublicKey,
