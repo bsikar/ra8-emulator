@@ -296,8 +296,9 @@ pub const SmoothRewindEngine = struct {
         if (target.phase == .cpu1) return run_slice.stepReplaySlot(sess);
         const dist = target.o - cur.o;
         if (target.gap == .polled and dist == 1) return sess.run(.cpu0, .step);
-        const budget: u64 = if (target.gap == .polled) dist - 1 else dist;
+        const want: u64 = if (target.gap == .polled) dist - 1 else dist;
         const prior_budget = sess.live.budget;
+        const budget: u64 = @min(prior_budget, want);
         try sess.setRunBudget(.cpu0, budget);
         defer sess.setRunBudget(.cpu0, prior_budget) catch |err| {
             std.log.debug("smooth_rewind budget restore: {s}", .{@errorName(err)});
@@ -311,7 +312,9 @@ const RoundStop = struct {
     target_r: u64,
     fn check(ctx: *anyopaque, pos: Position) void {
         const self: *const RoundStop = @ptrCast(@alignCast(ctx));
-        if (pos.r >= self.target_r) self.session.live.machine.requestHalt();
+        if (pos.r < self.target_r) return;
+        if (self.session.live.checkpoints) |cp| cp.stop = null;
+        self.session.live.machine.requestHalt();
     }
 };
 

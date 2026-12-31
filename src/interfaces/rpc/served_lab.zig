@@ -52,30 +52,64 @@ const CoreCoverage = struct {
     prev_width: u8 = 0,
     prev_cond_branch: bool = false,
     next_listener: ?cpu_mod.RetireListener = null,
-    attached_cpu: ?*cpu_mod.Cpu = null,
+    target_cpu: ?*cpu_mod.Cpu = null,
+    listening: bool = false,
 
-    fn attach(self: *CoreCoverage, cpu: *cpu_mod.Cpu, memory: ?Guest) void {
+    /// Bind target core lazily without hooking `retire_listener` until coverage is
+    /// queried or reset, keeping JIT, BlockCache, and ParkSkip active by default.
+    fn bind(self: *CoreCoverage, cpu: *cpu_mod.Cpu, memory: ?Guest) void {
         self.detach();
-        self.recorder.enable();
-        self.mcdc.enable();
+        self.target_cpu = cpu;
         self.memory = memory;
         self.prev_pc = null;
         self.prev_width = 0;
         self.prev_cond_branch = false;
+    }
+
+    fn activate(self: *CoreCoverage, seed_blocks: bool) void {
+        if (self.listening) return;
+        const cpu = self.target_cpu orelse return;
+        self.recorder.enable();
+        self.mcdc.enable();
+        if (seed_blocks) self.seedFromBlockCache(cpu);
         self.next_listener = cpu.retire_listener;
-        self.attached_cpu = cpu;
         cpu.retire_listener = .{ .context = self, .instructionFn = onRetired };
+        self.listening = true;
+    }
+
+    fn seedFromBlockCache(self: *CoreCoverage, cpu: *const cpu_mod.Cpu) void {
+        if (cpu.retired == 0) return;
+        if (cpu.blocks) |cache| self.seedSets(&cache.sets);
+        if (self.recorder.blocks_used == 0) self.recorder.recordBlock(cpu.regs.pc);
+    }
+
+    fn seedSets(self: *CoreCoverage, sets: anytype) void {
+        for (sets) |meta| {
+            var mask = meta.occupied;
+            while (mask != 0) {
+                const w: usize = @ctz(mask);
+                mask &= mask - 1;
+                self.recorder.recordBlock(meta.starts[w]);
+            }
+        }
     }
 
     fn detach(self: *CoreCoverage) void {
-        const cpu = self.attached_cpu orelse return;
-        if (cpu.retire_listener) |cur| {
-            if (cur.context == @as(*anyopaque, self) and cur.instructionFn == onRetired) {
-                cpu.retire_listener = self.next_listener;
-            }
+        if (self.listening) {
+            self.unhookListener();
+            self.listening = false;
         }
-        self.attached_cpu = null;
+        self.target_cpu = null;
+        self.memory = null;
         self.next_listener = null;
+    }
+
+    fn unhookListener(self: *CoreCoverage) void {
+        const cpu = self.target_cpu orelse return;
+        const cur = cpu.retire_listener orelse return;
+        if (cur.context == @as(*anyopaque, self) and cur.instructionFn == onRetired) {
+            cpu.retire_listener = self.next_listener;
+        }
     }
 
     fn resetState(self: *CoreCoverage) void {
@@ -244,20 +278,24 @@ pub const State = struct {
     fn getRecorder(ctx: *anyopaque, core_idx: usize) ?*const cpu_coverage.Recorder {
         if (core_idx >= 2) return null;
         const self: *State = @ptrCast(@alignCast(ctx));
-        if (self.cov[core_idx].attached_cpu == null) return null;
+        if (self.cov[core_idx].target_cpu == null) return null;
+        self.cov[core_idx].activate(true);
         return &self.cov[core_idx].recorder;
     }
 
     fn getMcdc(ctx: *anyopaque, core_idx: usize) ?*const cpu_coverage.McdcTracker {
         if (core_idx >= 2) return null;
         const self: *State = @ptrCast(@alignCast(ctx));
-        if (self.cov[core_idx].attached_cpu == null) return null;
+        if (self.cov[core_idx].target_cpu == null) return null;
+        self.cov[core_idx].activate(true);
         return &self.cov[core_idx].mcdc;
     }
 
     fn doReset(ctx: *anyopaque, core_idx: usize) void {
         if (core_idx >= 2) return;
         const self: *State = @ptrCast(@alignCast(ctx));
+        if (self.cov[core_idx].target_cpu == null) return;
+        self.cov[core_idx].activate(false);
         self.cov[core_idx].resetState();
     }
 };
@@ -268,8 +306,8 @@ pub fn attach(self: *served_mod.Served, allocator: std.mem.Allocator) !void {
     self.lab_state = state;
     state.attachBoardTaps();
     const mem0 = self.owner.board().cpu0;
-    state.cov[0].attach(self.owner.primaryCpu(), mem0);
-    if (self.second) |cpu1| state.cov[1].attach(cpu1.cpu(), cpu1.guest());
+    state.cov[0].bind(self.owner.primaryCpu(), mem0);
+    if (self.second) |cpu1| state.cov[1].bind(cpu1.cpu(), cpu1.guest());
     self.context.lab = .{
         .context = state,
         .logicFn = State.getLogic,
@@ -286,7 +324,7 @@ pub fn attach(self: *served_mod.Served, allocator: std.mem.Allocator) !void {
 pub fn attachSecond(self: *served_mod.Served) void {
     const state = self.lab_state orelse return;
     const cpu1 = self.second orelse return;
-    state.cov[1].attach(cpu1.cpu(), cpu1.guest());
+    state.cov[1].bind(cpu1.cpu(), cpu1.guest());
 }
 
 pub fn detachSecond(self: *served_mod.Served) void {
