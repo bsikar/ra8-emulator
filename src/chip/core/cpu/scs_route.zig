@@ -62,6 +62,7 @@ fn copyWith(target: alias.Target, address: u32, systicks: u2) Landing {
     const within = target.address - word;
     return switch (scb_bank.backing(.{ .address = word, .view = target.view })) {
         .word => |at| .{ .at = at + within },
+        .res0 => .res0,
         .bit_by_bit, .unknown => .{ .at = address },
     };
 }
@@ -75,33 +76,46 @@ pub const Split = struct {
     non_secure: u32,
     /// The banked bits, as src/chip/periph/scb/bank.zig bankedBits gives them.
     mask: u32,
+    /// Secure-only bits: RAZ/WI from the Non-secure view (DDI0553).
+    secure_only: u32 = 0,
     view: alias.View,
     /// Write-one-to-clear (CFSR): a write names the bits to clear.
     clears: bool = false,
 
     /// What a word read returns, given what the two words hold.
     pub fn read(self: Split, shared_word: u32, ns_word: u32) u32 {
-        const banked_word = if (self.view == .non_secure) ns_word else shared_word;
-        return (shared_word & ~self.mask) | (banked_word & self.mask);
+        return switch (self.view) {
+            .secure => shared_word,
+            .non_secure => (shared_word & ~(self.mask | self.secure_only)) | (ns_word & self.mask),
+        };
     }
 
     /// What each word holds after a word write of `value`.
     pub const Words = struct { shared: u32, non_secure: u32 };
 
     /// For a write-one-to-clear split, `shared` is the value to store
-    /// through the clear model (its banked bits zero, so the Secure copy
-    /// stays) and `non_secure` is the copy with the written bits cleared.
+    /// through the clear model (its banked and Secure-only bits zero, so the
+    /// Secure copy stays) and `non_secure` is the copy with the written bits cleared.
     pub fn write(self: Split, shared_word: u32, ns_word: u32, value: u32) Words {
+        const protected = self.protectedBits(shared_word);
         if (self.clears and self.view == .non_secure) {
-            return .{ .shared = value & ~self.mask, .non_secure = ns_word & ~(value & self.mask) };
+            return .{ .shared = value & ~protected, .non_secure = ns_word & ~(value & self.mask) };
         }
         return switch (self.view) {
             .secure => .{ .shared = value, .non_secure = ns_word },
             .non_secure => .{
-                .shared = (shared_word & self.mask) | (value & ~self.mask),
+                .shared = (shared_word & protected) | (value & ~protected),
                 .non_secure = (ns_word & ~self.mask) | (value & self.mask),
             },
         };
+    }
+
+    fn protectedBits(self: Split, shared_word: u32) u32 {
+        var protected = self.mask | self.secure_only;
+        if (self.view == .non_secure and self.shared == aircr_word and shared_word & aircr_sysresetreqs != 0) {
+            protected |= aircr_sysresetreq;
+        }
+        return protected;
     }
 };
 
@@ -114,9 +128,10 @@ pub fn split(target: alias.Target, systicks: scb_bank.SysTicks) ?Split {
             .shared = word,
             .non_secure = word + alias.offset,
             .mask = scb_bank.bankedBits(word, systicks) orelse return null,
+            .secure_only = scb_bank.secureOnlyBits(word),
             .view = target.view,
         },
-        .word, .unknown => null,
+        .word, .res0, .unknown => null,
     };
 }
 
@@ -126,6 +141,9 @@ pub fn split(target: alias.Target, systicks: scb_bank.SysTicks) ?Split {
 const wired_words = [_]u32{ 0xE000_ED0C, 0xE000_ED10, 0xE000_ED14, 0xE000_ED18, icsr, shpr3, shcsr, cfsr };
 
 const icsr: u32 = 0xE000_ED04;
+const aircr_word: u32 = 0xE000_ED0C;
+const aircr_sysresetreq: u32 = 1 << 2;
+const aircr_sysresetreqs: u32 = 1 << 3;
 const shpr3: u32 = 0xE000_ED20;
 const shcsr: u32 = 0xE000_ED24;
 const cfsr: u32 = 0xE000_ED28;
@@ -437,4 +455,127 @@ test "Non-secure code on the normal SysTick window reaches its own timer" {
         try expectAt(word + 0x2_0000, scs_route.land(&secure, word + 0x2_0000));
     }
     try std.testing.expect(scs_route.land(&ns, 0xE002_E010) == .res0);
+}
+
+test "Non-secure SHCSR reads Secure-only bits as zero and cannot clear them" {
+    const t_shcsr: u32 = 0xE000_ED24;
+    var store = try Store.init(null);
+    defer store.deinit();
+    var periph = registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+    var state: test_Banked = .{};
+    var board: BoardBus = .{
+        .memory = .{ .store = .{ .store = &store } },
+        .periph = &periph,
+        .security = &state,
+    };
+    const bus = board.view();
+    // Secure sets SECUREFAULTPENDED (20), SECUREFAULTENA (19), SECUREFAULTACT (4), MEMFAULTENA (16), BUSFAULTENA (17).
+    const sec_bits: u32 = (1 << 20) | (1 << 19) | (1 << 4);
+    try put(bus, t_shcsr, sec_bits | (1 << 16) | (1 << 17));
+    state.current = .non_secure;
+    // NS sees BUSFAULTENA only; Secure-only and Secure banked bits read 0.
+    try std.testing.expectEqual(@as(u32, 1 << 17), try bus.readWord(t_shcsr));
+    // NS CMSIS-style read-modify-write sets USGFAULTENA (18) and writes 0 to Secure-only bits.
+    try put(bus, t_shcsr, (1 << 18) | (1 << 17));
+    try std.testing.expectEqual(@as(u32, (1 << 18) | (1 << 17)), try bus.readWord(t_shcsr));
+    // NS trying to set Secure-only bits is ignored too.
+    try put(bus, t_shcsr, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0), try bus.readWord(t_shcsr) & sec_bits);
+    state.current = .secure;
+    try std.testing.expectEqual(sec_bits | (1 << 16), try bus.readWord(t_shcsr) & (sec_bits | (1 << 16)));
+}
+
+test "Non-secure AIRCR treats PRIS, BFHFNMINS, SYSRESETREQS as RAZ/WI and gates SYSRESETREQ" {
+    var store = try Store.init(null);
+    defer store.deinit();
+    var periph = registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+    var state: test_Banked = .{};
+    var board: BoardBus = .{
+        .memory = .{ .store = .{ .store = &store } },
+        .periph = &periph,
+        .security = &state,
+    };
+    const bus = board.view();
+    const scb_mod = chip_root.periph.scb;
+    var scb_unit = scb_mod.Scb.init();
+    const sec_only: u32 = scb_mod.field.pris | scb_mod.field.bfhfnmins | scb_mod.field.sysresetreqs;
+    try scb_unit.prime(bus);
+    // Secure enables PRIS, BFHFNMINS, SYSRESETREQS and PRIGROUP=5.
+    try put(bus, aircr, 0x05FA_0500 | sec_only);
+    try std.testing.expect(!try scb_unit.poll(bus));
+
+    state.current = .non_secure;
+    // NS sees VECTKEYSTAT and its own PRIGROUP (0), never PRIS/BFHFNMINS/SYSRESETREQS.
+    try std.testing.expectEqual(@as(u32, 0), try bus.readWord(aircr) & sec_only);
+    // NS attempts to clear Secure-only bits and request SYSRESETREQ while SYSRESETREQS == 1.
+    try put(bus, aircr, 0x05FA_0200 | scb_mod.field.sysresetreq);
+    try std.testing.expectEqual(@as(u32, 0x200), try bus.readWord(aircr) & 0x700);
+    state.current = .secure;
+    try std.testing.expect(!try scb_unit.poll(bus));
+    try std.testing.expectEqual(@as(u32, 0), scb_unit.requests);
+    try std.testing.expectEqual(sec_only | 0x500, try bus.readWord(aircr) & (sec_only | 0x700));
+
+    // Once Secure clears SYSRESETREQS, NS SYSRESETREQ is honoured.
+    try put(bus, aircr, 0x05FA_0500);
+    try std.testing.expect(!try scb_unit.poll(bus));
+    state.current = .non_secure;
+    try put(bus, aircr, 0x05FA_0200 | scb_mod.field.sysresetreq);
+    state.current = .secure;
+    try std.testing.expect(try scb_unit.poll(bus));
+    try std.testing.expectEqual(@as(u32, 1), scb_unit.requests);
+}
+
+test "Non-secure SHPR1 treats PRI_7 as RAZ/WI for word and byte accesses" {
+    const shpr1: u32 = 0xE000_ED18;
+    var store = try Store.init(null);
+    defer store.deinit();
+    var periph = registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+    var state: test_Banked = .{};
+    var board: BoardBus = .{
+        .memory = .{ .store = .{ .store = &store } },
+        .periph = &periph,
+        .security = &state,
+    };
+    const bus = board.view();
+    try put(bus, shpr1, 0x4030_2010);
+    state.current = .non_secure;
+    try std.testing.expectEqual(@as(u32, 0x0000_2000), try bus.readWord(shpr1));
+    try put(bus, shpr1, 0xF0E0_D0C0);
+    try bus.write(shpr1 + 3, &[_]u8{0xA0});
+    try std.testing.expectEqual(@as(u32, 0x00E0_D0C0), try bus.readWord(shpr1));
+    var pri7: [1]u8 = .{0xFF};
+    try bus.read(shpr1 + 3, &pri7);
+    try std.testing.expectEqual(@as(u8, 0), pri7[0]);
+    state.current = .secure;
+    try std.testing.expectEqual(@as(u32, 0x4030_D010), try bus.readWord(shpr1));
+}
+
+test "NSACR is R/W from Secure and RAZ/WI from Non-secure and the NS alias" {
+    const nsacr: u32 = 0xE000_ED8C;
+    var store = try Store.init(null);
+    defer store.deinit();
+    var periph = registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+    var state: test_Banked = .{};
+    var board: BoardBus = .{
+        .memory = .{ .store = .{ .store = &store } },
+        .periph = &periph,
+        .security = &state,
+    };
+    const bus = board.view();
+    try put(bus, nsacr, 0x0000_0C00);
+    try std.testing.expectEqual(@as(u32, 0x0000_0C00), try bus.readWord(nsacr));
+    // Secure reading/writing the NS alias of NSACR gets RAZ/WI.
+    try std.testing.expectEqual(@as(u32, 0), try bus.readWord(nsacr + 0x2_0000));
+    try put(bus, nsacr + 0x2_0000, 0xFFFF_FFFF);
+    try std.testing.expectEqual(@as(u32, 0x0000_0C00), try bus.readWord(nsacr));
+    // Non-secure reading/writing NSACR gets RAZ/WI.
+    state.current = .non_secure;
+    try std.testing.expectEqual(@as(u32, 0), try bus.readWord(nsacr));
+    try put(bus, nsacr, 0xFFFF_FFFF);
+    state.current = .secure;
+    try std.testing.expectEqual(@as(u32, 0x0000_0C00), try bus.readWord(nsacr));
 }

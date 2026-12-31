@@ -35,10 +35,7 @@ pub const ObjectSink = capture_types.ObjectSink;
 const CaptureStats = capture_types.CaptureStats;
 const CaptureResult = capture_types.CaptureResult;
 
-const DirtyCoord = struct {
-    space: manifest_mod.SpaceId,
-    page_index: u32,
-};
+const DirtyCoord = struct { space: manifest_mod.SpaceId, page_index: u32 };
 
 pub const CheckpointEngine = struct {
     allocator: std.mem.Allocator,
@@ -114,17 +111,26 @@ pub const CheckpointEngine = struct {
         prev_manifest: ?*const manifest_mod.Manifest,
         prev_pages: []const manifest_mod.PageRef,
         prev_cursor: usize = 0,
+        force_rehash: bool = false,
         zero_id: ?ObjectId,
         sink: ?ObjectSink,
         stats: *CaptureStats,
     };
 
+    fn dirtySpaceOf(space: manifest_mod.SpaceId) manifest_mod.SpaceId {
+        return if (inc_restore.extraWindowSlot(space) != null) .store_extra else space;
+    }
+
     fn resolvePage(self: *CheckpointEngine, walk: *PageWalk, span: SpaceSpan, p_idx: usize) !ObjectId {
-        if (walk.prev_manifest != null and !walk.dirty.isDirty(span.space, @intCast(p_idx))) {
+        const dirty_space = dirtySpaceOf(span.space);
+        const tracked = SpaceMap.indexOf(dirty_space) != null;
+        if (walk.prev_manifest != null and !walk.force_rehash and tracked and
+            !walk.dirty.isDirty(dirty_space, @intCast(p_idx)))
+        {
             if (reuseCleanPage(walk, span.space, @intCast(p_idx))) |obj| return obj;
         }
-        if (walk.prev_manifest != null) {
-            try walk.dirty_clears.append(self.allocator, .{ .space = span.space, .page_index = @intCast(p_idx) });
+        if (walk.prev_manifest != null and !walk.force_rehash and tracked) {
+            try walk.dirty_clears.append(self.allocator, .{ .space = dirty_space, .page_index = @intCast(p_idx) });
         }
         return self.hashAndStorePage(walk, span, p_idx);
     }
@@ -188,12 +194,14 @@ pub const CheckpointEngine = struct {
         }
         const page_refs = try self.allocator.alloc(manifest_mod.PageRef, total_pages);
         errdefer self.allocator.free(page_refs);
+        const force_rehash = dirty.overflowed;
         var walk = PageWalk{
             .dirty = dirty,
             .dirty_clears = dirty_clears,
             .prev_manifest = prev_manifest,
             .prev_pages = if (prev_manifest) |prev| prev.pages else &[_]manifest_mod.PageRef{},
-            .zero_id = if (prev_manifest == null) ObjectId.compute(&zero_page_bytes) else null,
+            .force_rehash = force_rehash,
+            .zero_id = if (prev_manifest == null or force_rehash) ObjectId.compute(&zero_page_bytes) else null,
             .sink = sink,
             .stats = stats,
         };
@@ -213,7 +221,7 @@ pub const CheckpointEngine = struct {
         out: []manifest_mod.PageRef,
     ) !usize {
         const count = (span.bytes.len + page_size - 1) / page_size;
-        const s_idx = SpaceMap.indexOf(span.space);
+        const s_idx = SpaceMap.indexOf(dirtySpaceOf(span.space));
         var written: usize = 0;
         var p_idx: usize = 0;
         while (p_idx < count) {
@@ -233,7 +241,7 @@ pub const CheckpointEngine = struct {
         return written;
     }
     fn canReuseCleanWord64(w: *const PageWalk, sp: manifest_mod.SpaceId, s_idx: ?usize, p: usize, n: usize) bool {
-        if (w.prev_manifest == null or (p & 63) != 0 or p + 64 > n or s_idx == null) return false;
+        if (w.prev_manifest == null or w.force_rehash or (p & 63) != 0 or p + 64 > n or s_idx == null) return false;
         const w_idx = p >> 6;
         const mask = if (w_idx < w.dirty.masks[s_idx.?].len) w.dirty.masks[s_idx.?][w_idx] else 0;
         if (mask != 0 or w.prev_cursor + 64 > w.prev_pages.len) return false;
@@ -283,15 +291,17 @@ pub const CheckpointEngine = struct {
         errdefer self.allocator.free(blob_refs);
         const root = manifest_mod.computeMerkleRoot(pos, checkpoint_id, picture, pages, blob_refs);
         // The write record for the interval since the previous capture,
-        // copied before the bits clear.
+        // copied before the bits clear. When dirty tracking overflowed, omit
+        // the incomplete bitmap so reverse search replays conservatively.
         var touched: ?Touched = if (prev_manifest) |prev|
-            try Touched.fromDirty(self.allocator, prev.checkpoint_id, dirty)
+            if (dirty.overflowed) null else try Touched.fromDirty(self.allocator, prev.checkpoint_id, dirty)
         else
             null;
         errdefer if (touched) |*t| t.deinit();
         // Atomic dirty clearing: only upon full capture success
-        if (prev_manifest == null) {
+        if (prev_manifest == null or dirty.overflowed) {
             dirty.clearAll();
+            dirty.overflowed = false;
         } else {
             for (dirty_clears.items) |coord| {
                 dirty.clearDirty(coord.space, coord.page_index);
@@ -302,17 +312,15 @@ pub const CheckpointEngine = struct {
         self.dropTouched();
         self.last_touched = touched;
         touched = null;
-        return .{
-            .manifest = .{
-                .position = pos,
-                .checkpoint_id = checkpoint_id,
-                .picture = picture,
-                .pages = pages,
-                .blobs = blob_refs,
-                .root_hash = root,
-            },
-            .stats = stats,
+        const manifest: manifest_mod.Manifest = .{
+            .position = pos,
+            .checkpoint_id = checkpoint_id,
+            .picture = picture,
+            .pages = pages,
+            .blobs = blob_refs,
+            .root_hash = root,
         };
+        return .{ .manifest = manifest, .stats = stats };
     }
 
     pub fn captureFromFiles(
@@ -354,26 +362,23 @@ pub const CheckpointEngine = struct {
         sink: ?ObjectSink,
         accessor: ?SpaceAccessor,
     ) !CaptureResult {
-        var spans: [12]SpaceSpan = undefined;
+        var spans: [12 + inc_restore.extra_capacity - 1]SpaceSpan = undefined;
         var count: usize = 0;
-        const tracked_spaces = [_]manifest_mod.SpaceId{
-            .cpu0_mram,   .cpu0_dtcm, .cpu0_sram, .cpu0_sdram,
-            .cpu0_ppb,    .cpu1_mram, .cpu1_dtcm, .cpu1_ppb,
-            .store_extra, .nor_flash, .sd_card,   .eink_buffer,
-        };
-        const res = if (accessor == null and
-            files.store.owns_port and
-            files.store.sdram_demand_zero) files.store.sdramResident() else null;
-        for (tracked_spaces) |space| {
-            if (getSpaceSlice(files, space, accessor)) |slice| {
-                spans[count] = .{
-                    .space = space,
-                    .bytes = slice,
-                    .sdram_resident = if (space == .cpu0_sdram and
-                        slice.len <= 128 * 1024 * 1024) res else null,
-                };
-                count += 1;
-            }
+        const res = if (accessor == null and files.store.owns_port and files.store.sdram_demand_zero)
+            files.store.sdramResident()
+        else
+            null;
+        for (SpaceMap.tracked) |space| {
+            const slice = getSpaceSlice(files, space, accessor) orelse continue;
+            const sdram_res = if (space == .cpu0_sdram and slice.len <= 128 * 1024 * 1024) res else null;
+            spans[count] = .{ .space = space, .bytes = slice, .sdram_resident = sdram_res };
+            count += 1;
+        }
+        for (1..inc_restore.extra_capacity) |slot| {
+            const space = inc_restore.extraWindowSpace(slot);
+            const slice = getSpaceSlice(files, space, accessor) orelse continue;
+            spans[count] = .{ .space = space, .bytes = slice };
+            count += 1;
         }
         const blob_spans = [_]BlobSpan{.{ .space = .run_state, .bytes = run_state }};
         return self.capture(dirty, prev_manifest, pos, checkpoint_id, picture, spans[0..count], &blob_spans, sink);
@@ -383,17 +388,13 @@ pub const CheckpointEngine = struct {
 const findPage = manifest_lookup.findPage;
 
 fn pageLessThan(_: void, a: manifest_mod.PageRef, b: manifest_mod.PageRef) bool {
-    const sa = @backingInt(a.space);
-    const sb = @backingInt(b.space);
-    if (sa != sb) return sa < sb;
-    return a.page_index < b.page_index;
+    return manifest_mod.pageOrder(a, b) == .lt;
 }
 
 fn blobLessThan(_: void, a: manifest_mod.BlobRef, b: manifest_mod.BlobRef) bool {
     const sa = @backingInt(a.space);
     const sb = @backingInt(b.space);
-    if (sa != sb) return sa < sb;
-    return std.mem.order(u8, &a.object.bytes, &b.object.bytes) == .lt;
+    return if (sa != sb) sa < sb else std.mem.order(u8, &a.object.bytes, &b.object.bytes) == .lt;
 }
 
 test "CheckpointEngine unchanged machine produces zero hashed pages and identical Merkle root" {
@@ -743,4 +744,142 @@ test "CheckpointEngine failed sink put does not poison seen_objects on retry" {
     try std.testing.expectEqual(@as(usize, 2), failing.stored.count());
     try std.testing.expectEqual(@as(usize, 1), failing.stored.get(id0.bytes).?);
     try std.testing.expectEqual(@as(usize, 1), failing.stored.get(id1.bytes).?);
+}
+
+test "CheckpointEngine dirty.overflowed forces full rehash and clears overflowed only on success" {
+    const allocator = std.testing.allocator;
+    var dirty = try test_DirtyPages.init(allocator);
+    defer dirty.deinit();
+    var engine = test_CheckpointEngine.init(allocator);
+    defer engine.deinit();
+
+    var mram_buf: [68 * 4096]u8 = @splat(0x11);
+    const spaces = [_]test_SpaceSpan{.{ .space = .cpu0_mram, .bytes = &mram_buf }};
+    const pos = test_Position{ .r = 10, .phase = .cpu0 };
+
+    var base = try engine.capture(&dirty, null, pos, 1, null, &spaces, &.{}, null);
+    defer base.manifest.deinit(allocator);
+
+    // Mutate page 5 and page 65 WITHOUT marking them in dirty.masks, and latch dirty.overflowed.
+    mram_buf[5 * 4096 + 7] = 0xAA;
+    mram_buf[65 * 4096 + 9] = 0xBB;
+    dirty.overflowed = true;
+
+    // A failing sink must preserve dirty.overflowed for retry.
+    var fail_sink = FailingSink{ .fail_on_count = 1 };
+    try std.testing.expectError(
+        error.DiskFull,
+        engine.capture(&dirty, &base.manifest, pos, 2, null, &spaces, &.{}, fail_sink.sink()),
+    );
+    try std.testing.expect(dirty.overflowed);
+
+    // On success, every page is rehashed (no stale clean reuse), touched is omitted, and overflowed resets.
+    var full = try engine.capture(&dirty, &base.manifest, pos, 2, null, &spaces, &.{}, null);
+    defer full.manifest.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 68), full.stats.pages_hashed);
+    try std.testing.expectEqual(@as(usize, 0), full.stats.pages_reused);
+    try std.testing.expect(!dirty.overflowed);
+    try std.testing.expect(engine.takeTouched() == null);
+    try std.testing.expect(!full.manifest.root_hash.eql(base.manifest.root_hash));
+    try std.testing.expect(full.manifest.pages[5].object.eql(test_ObjectId.compute(mram_buf[5 * 4096 .. 6 * 4096])));
+    try std.testing.expect(full.manifest.pages[65].object.eql(test_ObjectId.compute(mram_buf[65 * 4096 .. 66 * 4096])));
+
+    // Subsequent clean capture resumes incremental reuse.
+    var next = try engine.capture(&dirty, &full.manifest, pos, 3, null, &spaces, &.{}, null);
+    defer next.manifest.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 0), next.stats.pages_hashed);
+    try std.testing.expectEqual(@as(usize, 68), next.stats.pages_reused);
+}
+
+test "CheckpointEngine captures and incrementally restores store.extra windows 0..31 and partial tails" {
+    const allocator = std.testing.allocator;
+    const Store = ra8_chip.core.cpu.memory.store.Store;
+    var store: Store = .{};
+    defer store.deinit();
+    try store.extra.map(0x0310_0000, 4096);
+    try store.extra.map(0x0310_4000, 4096 + 256);
+    try store.extra.map(0x0310_8000, 512);
+    const fill0: [4096]u8 = @splat(0x11);
+    const fill1: [4096 + 256]u8 = @splat(0x22);
+    const fill2: [512]u8 = @splat(0x33);
+    try store.write(.none, 0x0310_0000, &fill0);
+    try store.write(.none, 0x0310_4000, &fill1);
+    try store.write(.none, 0x0310_8000, &fill2);
+
+    var dirty = try test_DirtyPages.init(allocator);
+    defer dirty.deinit();
+    const obs = dirty.storeObserver();
+    store.observer = &obs;
+    defer store.observer = null;
+
+    var engine = test_CheckpointEngine.init(allocator);
+    defer engine.deinit();
+
+    const MapSink = struct {
+        map: std.AutoHashMap([16]u8, []u8),
+        alloc: std.mem.Allocator,
+
+        fn deinit(self: *@This()) void {
+            var it = self.map.valueIterator();
+            while (it.next()) |v| {
+                self.alloc.free(v.*);
+            }
+            self.map.deinit();
+        }
+
+        fn sink(self: *@This()) test_ObjectSink {
+            return .{ .context = self, .putFn = putSink };
+        }
+
+        fn objStore(self: *@This()) inc_restore.ObjectStore {
+            return .{ .context = self, .get = getObj, .put = putSink };
+        }
+
+        fn putSink(ctx: *anyopaque, id: test_ObjectId, bytes: []const u8) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (self.map.contains(id.bytes)) return;
+            const copy = try self.alloc.dupe(u8, bytes);
+            errdefer self.alloc.free(copy);
+            try self.map.put(id.bytes, copy);
+        }
+
+        fn getObj(ctx: *anyopaque, id: test_ObjectId) ?[]const u8 {
+            const self: *const @This() = @ptrCast(@alignCast(ctx));
+            return self.map.get(id.bytes);
+        }
+    };
+
+    var objs: MapSink = .{ .map = std.AutoHashMap([16]u8, []u8).init(allocator), .alloc = allocator };
+    defer objs.deinit();
+
+    var files: Files = .{ .store = &store, .cpu = undefined, .board = undefined, .edge = undefined };
+    const pos = test_Position{ .r = 1, .phase = .cpu0 };
+    var cap1 = try engine.captureFromFilesWithRunState(&files, &dirty, null, pos, 1, null, &.{}, objs.sink(), null);
+    defer cap1.manifest.deinit(allocator);
+
+    // Mutate window 1 partial tail (offset 4096 + 10) and window 2 (offset 16) via Store.write so observer runs.
+    try store.write(.cpu0, 0x0310_4000 + 4096 + 10, &.{ 0xDE, 0xAD });
+    try store.write(.cpu0, 0x0310_8000 + 16, &.{ 0xBE, 0xEF });
+
+    var cap2 = try engine.captureFromFilesWithRunState(
+        &files,
+        &dirty,
+        &cap1.manifest,
+        pos,
+        2,
+        null,
+        &.{},
+        objs.sink(),
+        null,
+    );
+    defer cap2.manifest.deinit(allocator);
+
+    var diff = try manifest_mod.diff(allocator, &cap2.manifest, &cap1.manifest);
+    defer diff.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 2), diff.pages.len);
+    // Restore only page diffs (run_state blob is empty in this unit test).
+    try inc_restore.applyDiff(&files, .{ .pages = diff.pages, .blobs = &.{} }, objs.objStore(), null);
+    try std.testing.expect(std.mem.allEqual(u8, store.span(0x0310_0000, 4096).?, 0x11));
+    try std.testing.expect(std.mem.allEqual(u8, store.span(0x0310_4000, 4096 + 256).?, 0x22));
+    try std.testing.expect(std.mem.allEqual(u8, store.span(0x0310_8000, 512).?, 0x33));
 }

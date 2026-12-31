@@ -13,10 +13,12 @@ const frame = @import("frame.zig");
 const memmap = @import("../../memmap.zig");
 const regs_mod = @import("../regs.zig");
 const stack_fault = @import("stack_fault.zig");
+const State = @import("../../banked.zig").State;
 const Vpr = @import("../mve/predicate.zig").Vpr;
 
 const chip_root = @import("../../../root.zig");
 const fixture = @import("test_ram.zig");
+const test_entry = @import("entry.zig");
 
 /// SecureReturn: a Non-secure handler named a Secure exception (EXC_RETURN.ES
 /// set), which the core takes as SecureFault INVER (RA8EMU-472).
@@ -42,15 +44,21 @@ pub fn from(cpu: *Cpu, value: u32) Error!void {
     // switches to the state whose stack holds the frame (S).
     if (target.secure != (cpu.banked.current == .secure)) return error.InvalidReturn;
     if (!activeDepthAllows(cpu, target.thread)) return error.InvalidReturn;
+    const was_state = cpu.banked.current;
+    const was_faultmask = cpu.regs.faultmask;
     clearFaultmask(cpu);
     cpu.banked.switchTo(&cpu.regs, if (target.secure_stack) .secure else .non_secure);
     const r = &cpu.regs;
-    cpu.exclusive = null;
     stack_fault.beginReturn(cpu, target.thread);
     defer stack_fault.end(cpu);
     const use_psp = frameUsesPsp(r, target);
-    const hidden = try popHidden(cpu, target, if (use_psp) r.psp else r.msp);
-    const popped = try popFrame(cpu, target, hidden.sp);
+    const frames = popReturnFrames(cpu, target, use_psp) catch |err| {
+        rollbackIfRejected(cpu, err, was_state, was_faultmask);
+        return err;
+    };
+    const hidden = frames.hidden;
+    const popped = frames.popped;
+    cpu.exclusive = null;
     const f = popped.frame;
     if (hidden.saved) |saved| {
         for (saved, 4..) |word, i| {
@@ -76,6 +84,21 @@ fn activeDepthAllows(cpu: *const Cpu, to_thread: bool) bool {
 
 /// Exception return clears FAULTMASK in the returning exception's bank,
 /// except when returning from NMI (DDI0553 ExceptionReturn).
+const ReturnFrames = struct { hidden: HiddenPop, popped: frame.Popped };
+
+fn popReturnFrames(cpu: *Cpu, target: exc_return.Target, use_psp: bool) Error!ReturnFrames {
+    const sp = if (use_psp) cpu.regs.psp else cpu.regs.msp;
+    const hidden = try popHidden(cpu, target, sp);
+    const popped = try popFrame(cpu, target, hidden.sp);
+    return .{ .hidden = hidden, .popped = popped };
+}
+
+fn rollbackIfRejected(cpu: *Cpu, err: Error, was_state: State, was_faultmask: u32) void {
+    if (err != error.InvalidReturn and err != error.Integrity) return;
+    cpu.banked.switchTo(&cpu.regs, was_state);
+    cpu.regs.faultmask = was_faultmask;
+}
+
 fn clearFaultmask(cpu: *Cpu) void {
     if (cpu.active.running()) |returning| {
         if (returning.number != 2) cpu.regs.faultmask = 0;
@@ -463,4 +486,107 @@ test "returning to Handler mode with no outer active exception faults INVPC even
     try std.testing.expectEqual(@as(?chip_root.core.cpu.cpu.Stop, null), cpu.step());
     try std.testing.expectEqual(usage_handler, cpu.regs.pc);
     try std.testing.expectEqual(@as(u32, 1 << 18), ram.word(chip_root.core.memmap.scb.cfsr));
+}
+
+test "forged S->NS EXC_RETURN frame stays Secure, latches CFSR_S, and enters Secure UsageFault" {
+    const BoardBus = chip_root.core.cpu.board_bus.BoardBus;
+    const Store = chip_root.core.cpu.memory.store.Store;
+    const registry = chip_root.periph.registry;
+
+    var store = try Store.init(null);
+    defer store.deinit();
+    var periph = registry.Bus.init(std.testing.allocator);
+    defer periph.deinit();
+
+    const s_table: u32 = 0x2000_0000;
+    const ns_table: u32 = 0x2000_0400;
+    const s_irq: u32 = 0x2000_0800;
+    const s_usage: u32 = 0x2000_0840;
+    const ns_usage: u32 = 0x2000_0880;
+    const ns_msp: u32 = 0x2000_3000;
+    const s_msp: u32 = 0x2000_2000;
+
+    var board: BoardBus = .{
+        .memory = .{ .store = .{ .store = &store } },
+        .periph = &periph,
+    };
+    var cpu: Cpu = .{ .bus = board.view() };
+    board.security = &cpu.banked;
+    try cpu.bus.writeWord(memmap.scb.vtor, s_table);
+    try cpu.bus.writeWord(memmap.scb.vtor_ns, ns_table);
+    try cpu.bus.writeWord(s_table + 16 * 4, s_irq | 1);
+    try cpu.bus.writeWord(s_table + 6 * 4, s_usage | 1);
+    try cpu.bus.writeWord(ns_table + 6 * 4, ns_usage | 1);
+    try cpu.bus.writeWord(memmap.scb.shcsr, 1 << 18); // Secure USGFAULTENA
+    try cpu.bus.write(s_irq, &[_]u8{ 0x70, 0x47 }); // bx lr
+
+    cpu.regs.msp = s_msp;
+    cpu.banked.other.msp = ns_msp;
+    cpu.regs.xpsr = test_regs.xpsr_bits.thumb;
+    cpu.banked.switchTo(&cpu.regs, .non_secure);
+    _ = try test_entry.take(&cpu, 16, 0x2000_1000);
+    _ = cpu.active.push(.{ .number = 16, .priority = 0 });
+    try std.testing.expectEqual(State.secure, cpu.banked.current);
+
+    try cpu.bus.writeWord(cpu.banked.other.msp + 28, test_regs.xpsr_bits.thumb | 11);
+    try std.testing.expectEqual(@as(?chip_root.core.cpu.cpu.Stop, null), cpu.step());
+
+    try std.testing.expectEqual(State.secure, cpu.banked.current);
+    try std.testing.expectEqual(s_usage, cpu.regs.pc);
+    try std.testing.expectEqual(@as(u32, 6), cpu.regs.xpsr & 0x1FF);
+    try std.testing.expectEqual(@as(u32, 1 << 18), try cpu.bus.readWord(memmap.scb.cfsr));
+    cpu.banked.switchTo(&cpu.regs, .non_secure);
+    try std.testing.expectEqual(@as(u32, 0), try cpu.bus.readWord(memmap.scb.cfsr));
+}
+
+test "forged NS->S EXC_RETURN frame escalates INVPC to HardFault in target state per BFHFNMINS" {
+    const BoardBus = chip_root.core.cpu.board_bus.BoardBus;
+    const Store = chip_root.core.cpu.memory.store.Store;
+    const registry = chip_root.periph.registry;
+
+    for ([_]bool{ false, true }) |bfhfnmins| {
+        var store = try Store.init(null);
+        defer store.deinit();
+        var periph = registry.Bus.init(std.testing.allocator);
+        defer periph.deinit();
+
+        const s_table: u32 = 0x2000_0000;
+        const ns_table: u32 = 0x2000_0400;
+        const ns_irq: u32 = 0x2000_0800;
+        const s_hard: u32 = 0x2000_0840;
+        const ns_hard: u32 = 0x2000_0880;
+        const s_msp: u32 = 0x2000_2000;
+        const ns_msp: u32 = 0x2000_3000;
+
+        var board: BoardBus = .{
+            .memory = .{ .store = .{ .store = &store } },
+            .periph = &periph,
+        };
+        var cpu: Cpu = .{ .bus = board.view() };
+        board.security = &cpu.banked;
+        try cpu.bus.writeWord(memmap.scb.vtor, s_table);
+        try cpu.bus.writeWord(memmap.scb.vtor_ns, ns_table);
+        try cpu.bus.writeWord(ns_table + 16 * 4, ns_irq | 1);
+        try cpu.bus.writeWord(s_table + 3 * 4, s_hard | 1);
+        try cpu.bus.writeWord(ns_table + 3 * 4, ns_hard | 1);
+        try cpu.bus.writeWord(0xE000_E380, 1); // IRQ 0 -> Non-secure
+        if (bfhfnmins) try cpu.bus.writeWord(memmap.scb.aircr, 1 << 13);
+        try cpu.bus.write(ns_irq, &[_]u8{ 0x70, 0x47 }); // bx lr
+
+        cpu.regs.msp = s_msp;
+        cpu.banked.other.msp = ns_msp;
+        cpu.regs.xpsr = test_regs.xpsr_bits.thumb;
+        _ = try test_entry.take(&cpu, 16, 0x2000_1000);
+        _ = cpu.active.push(.{ .number = 16, .priority = 0 });
+        try std.testing.expectEqual(State.non_secure, cpu.banked.current);
+
+        try cpu.bus.registers().writeWord(cpu.banked.other.msp + 0x28 + 28, test_regs.xpsr_bits.thumb | 11);
+        try std.testing.expectEqual(@as(?chip_root.core.cpu.cpu.Stop, null), cpu.step());
+
+        const expected_state: State = if (bfhfnmins) .non_secure else .secure;
+        const expected_pc: u32 = if (bfhfnmins) ns_hard else s_hard;
+        try std.testing.expectEqual(expected_state, cpu.banked.current);
+        try std.testing.expectEqual(expected_pc, cpu.regs.pc);
+        try std.testing.expectEqual(@as(u32, 3), cpu.regs.xpsr & 0x1FF);
+    }
 }

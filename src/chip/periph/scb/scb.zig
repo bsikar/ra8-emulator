@@ -48,12 +48,14 @@ pub const field = struct {
     /// SYSRESETREQ[2]: ask the system for a reset.
     pub const sysresetreq: u32 = 1 << 2;
     /// SYSRESETREQS[3]: whether a Non-secure reset request is honoured.
-    const sysresetreqs: u32 = 1 << 3;
+    pub const sysresetreqs: u32 = 1 << 3;
     /// PRIGROUP[10:8]: the split between group and sub-priority.
     pub const prigroup: u32 = 0x0000_0700;
     /// BFHFNMINS[13] and PRIS[14]: the Secure-side configuration bits.
     pub const bfhfnmins: u32 = 1 << 13;
-    const pris: u32 = 1 << 14;
+    pub const pris: u32 = 1 << 14;
+    /// Secure-only configuration bits (RAZ/WI from Non-secure state).
+    pub const secure_only: u32 = sysresetreqs | bfhfnmins | pris;
     /// Everything the register actually holds between writes. The reset
     /// request and VECTCLRACTIVE are write-only: they take effect and are
     /// gone, so neither survives into the next read.
@@ -94,6 +96,13 @@ pub const Scb = struct {
     /// reading the way silicon would leave it. Returns whether the firmware
     /// asked for a reset.
     pub fn poll(self: *Scb, core: anytype) !bool {
+        return self.pollIn(core, true);
+    }
+
+    /// Poll AIRCR from a specific Security state. When `secure` is false,
+    /// Secure-only bits (`SYSRESETREQS`, `BFHFNMINS`, `PRIS`) are preserved
+    /// and `SYSRESETREQ` is blocked whenever `SYSRESETREQS == 1` (DDI0553).
+    pub fn pollIn(self: *Scb, core: anytype, secure: bool) !bool {
         const word = try core.readWord(memmap.scb.aircr);
         if (word == self.held) return false;
         self.writes +%= 1;
@@ -104,9 +113,14 @@ pub const Scb = struct {
             try core.writeWord(memmap.scb.aircr, self.held);
             return false;
         }
-        self.held = key.status | (word & field.retained);
+        const locked = self.held & field.sysresetreqs != 0;
+        const kept = if (secure)
+            word & field.retained
+        else
+            (self.held & field.secure_only) | (word & (field.retained & ~field.secure_only));
+        self.held = key.status | kept;
         try core.writeWord(memmap.scb.aircr, self.held);
-        if (word & field.sysresetreq == 0) return false;
+        if (word & field.sysresetreq == 0 or (!secure and locked)) return false;
         self.requests +%= 1;
         return true;
     }
@@ -285,4 +299,31 @@ test "two keyed requests count twice" {
 
 test {
     _ = bank;
+}
+
+test "SYSRESETREQS blocks Non-secure SYSRESETREQ and preserves Secure-only AIRCR bits" {
+    var ppb = Ppb{};
+    var unit = test_scb.Scb.init();
+    try unit.prime(&ppb);
+    const sec_bits = test_scb.field.sysresetreqs | test_scb.field.bfhfnmins | test_scb.field.pris;
+    ppb.word = keyed(sec_bits | 0x0000_0500);
+    try std.testing.expect(!try unit.pollIn(&ppb, true));
+
+    // Non-secure write cannot clear Secure-only bits or trigger SYSRESETREQ while SYSRESETREQS == 1.
+    ppb.word = keyed(test_scb.field.sysresetreq | 0x0000_0200);
+    try std.testing.expect(!try unit.pollIn(&ppb, false));
+    try std.testing.expectEqual(@as(u32, 0), unit.requests);
+    try std.testing.expectEqual(sec_bits, ppb.word & sec_bits);
+
+    // Secure SYSRESETREQ still succeeds while SYSRESETREQS == 1.
+    ppb.word = keyed(sec_bits | test_scb.field.sysresetreq);
+    try std.testing.expect(try unit.pollIn(&ppb, true));
+    try std.testing.expectEqual(@as(u32, 1), unit.requests);
+
+    // Once Secure clears SYSRESETREQS, Non-secure SYSRESETREQ is honoured.
+    ppb.word = keyed(0);
+    try std.testing.expect(!try unit.pollIn(&ppb, true));
+    ppb.word = keyed(test_scb.field.sysresetreq);
+    try std.testing.expect(try unit.pollIn(&ppb, false));
+    try std.testing.expectEqual(@as(u32, 2), unit.requests);
 }

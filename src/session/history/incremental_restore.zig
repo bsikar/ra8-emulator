@@ -5,16 +5,35 @@
 //! Clean pages are preserved without re-copying or re-hashing.
 const std = @import("std");
 
+const extra_mem = @import("ra8_chip").core.cpu.memory.extra;
 const manifest_mod = @import("manifest.zig");
+const memmap = @import("ra8_chip").core.memmap;
 const ObjectId = @import("object_id.zig").ObjectId;
 const Position = @import("position.zig").Position;
 const snap_state = @import("../root.zig").board.state;
-
-const Files = snap_state.Files;
-const memmap = @import("ra8_chip").core.memmap;
 const Store = @import("ra8_chip").core.cpu.memory.store.Store;
 
+const Files = snap_state.Files;
+
 pub const page_size: usize = 0x1000; // 4096 bytes
+pub const extra_capacity: usize = extra_mem.capacity;
+/// Non-exhaustive SpaceId base for `store.extra.windows[1..31]`.
+/// Slot 0 uses `.store_extra` (8) for compatibility with SpaceAccessor and existing manifests.
+pub const extra_slot_space_base: u8 = 0x80;
+
+pub fn extraWindowSpace(slot: usize) manifest_mod.SpaceId {
+    if (slot == 0) return .store_extra;
+    return @fromBackingInt(extra_slot_space_base + @as(u8, @intCast(slot)));
+}
+
+pub fn extraWindowSlot(space: manifest_mod.SpaceId) ?usize {
+    if (space == .store_extra) return 0;
+    const raw = @backingInt(space);
+    if (raw > extra_slot_space_base and raw < extra_slot_space_base + extra_capacity) {
+        return raw - extra_slot_space_base;
+    }
+    return null;
+}
 
 pub const Error = error{
     MissingObject,
@@ -45,6 +64,7 @@ pub fn getSpaceSlice(files: *Files, space: manifest_mod.SpaceId, accessor: ?Spac
     if (accessor) |acc| {
         if (acc.getSlice(space)) |slice| return slice;
     }
+    if (extraWindowSlot(space)) |slot| return extraWindowBytes(files, slot);
     return switch (space) {
         .cpu0_mram => files.store.mutRegion(memmap.mram_base),
         .cpu0_dtcm => files.store.mutRegion(memmap.dtcm_base),
@@ -54,7 +74,6 @@ pub fn getSpaceSlice(files: *Files, space: manifest_mod.SpaceId, accessor: ?Spac
         .cpu1_mram => peerRegion(files, memmap.mram_base),
         .cpu1_dtcm => peerRegion(files, memmap.dtcm_base),
         .cpu1_ppb => peerRegion(files, memmap.ppb_base),
-        .store_extra => firstExtraWindow(files),
         else => null,
     };
 }
@@ -65,11 +84,10 @@ fn peerRegion(files: *Files, base: u32) ?[]u8 {
     return null;
 }
 
-fn firstExtraWindow(files: *Files) ?[]u8 {
-    for (files.store.extra.windows) |w| {
-        if (w) |win| return win.bytes;
-    }
-    return null;
+fn extraWindowBytes(files: *Files, slot: usize) ?[]u8 {
+    if (slot >= files.store.extra.windows.len) return null;
+    const win = files.store.extra.windows[slot] orelse return null;
+    return win.bytes;
 }
 
 /// Captures a complete Manifest from a machine's Files state, storing all page
@@ -97,17 +115,19 @@ pub fn capture(
     var zero_stored = false;
 
     for (paged_spaces) |space| {
-        const slice = getSpaceSlice(files, space, accessor) orelse continue;
-        const total_pages = slice.len / page_size;
-        for (0..total_pages) |p_idx| {
-            const page_data = slice[p_idx * page_size .. (p_idx + 1) * page_size];
-            const obj_id = try storeCapturedPage(objects, page_data, zero_id, &zero_stored);
-            try p_list.append(allocator, .{
-                .space = space,
-                .page_index = @intCast(p_idx),
-                .object = obj_id,
-            });
-        }
+        try captureSpacePages(allocator, &p_list, files, space, accessor, objects, zero_id, &zero_stored);
+    }
+    for (1..extra_capacity) |slot| {
+        try captureSpacePages(
+            allocator,
+            &p_list,
+            files,
+            extraWindowSpace(slot),
+            accessor,
+            objects,
+            zero_id,
+            &zero_stored,
+        );
     }
 
     var full_snap: std.Io.Writer.Allocating = try .initCapacity(allocator, 1024);
@@ -141,13 +161,37 @@ pub fn capture(
     };
 }
 
+fn captureSpacePages(
+    allocator: std.mem.Allocator,
+    p_list: *std.ArrayList(manifest_mod.PageRef),
+    files: *Files,
+    space: manifest_mod.SpaceId,
+    accessor: ?SpaceAccessor,
+    objects: ObjectStore,
+    zero_id: ObjectId,
+    zero_stored: *bool,
+) !void {
+    const slice = getSpaceSlice(files, space, accessor) orelse return;
+    const total_pages = (slice.len + page_size - 1) / page_size;
+    for (0..total_pages) |p_idx| {
+        const start = p_idx * page_size;
+        const end = @min(slice.len, start + page_size);
+        const obj_id = try storeCapturedPage(objects, slice[start..end], zero_id, zero_stored);
+        try p_list.append(allocator, .{
+            .space = space,
+            .page_index = @intCast(p_idx),
+            .object = obj_id,
+        });
+    }
+}
+
 fn storeCapturedPage(
     objects: ObjectStore,
     page_data: []const u8,
     zero_id: ObjectId,
     zero_stored: *bool,
 ) !ObjectId {
-    if (isZeroPage(page_data)) {
+    if (page_data.len == page_size and isZeroPage(page_data)) {
         if (!zero_stored.*) {
             try objects.put(objects.context, zero_id, page_data);
             zero_stored.* = true;
@@ -192,10 +236,10 @@ fn validateDiffPages(
         const space_slice = getSpaceSlice(files, p_ref.space, accessor) orelse return Error.BadSpace;
         const offset = std.math.mul(usize, @as(usize, p_ref.page_index), page_size) catch
             return Error.OffsetOutOfBounds;
-        const end = std.math.add(usize, offset, page_size) catch return Error.OffsetOutOfBounds;
-        if (end > space_slice.len) return Error.OffsetOutOfBounds;
+        if (offset >= space_slice.len) return Error.OffsetOutOfBounds;
+        const expected_len = @min(page_size, space_slice.len - offset);
         const page_bytes = objects.get(objects.context, p_ref.object) orelse return Error.MissingObject;
-        if (page_bytes.len != page_size) return Error.RestoreFailed;
+        if (page_bytes.len != expected_len) return Error.RestoreFailed;
     }
 }
 
@@ -236,12 +280,12 @@ fn commitOnePage(
 ) void {
     const space_slice = getSpaceSlice(files, p_ref.space, accessor) orelse return;
     const offset = std.math.mul(usize, @as(usize, p_ref.page_index), page_size) catch return;
-    const end = std.math.add(usize, offset, page_size) catch return;
-    if (end > space_slice.len) return;
+    if (offset >= space_slice.len) return;
+    const expected_len = @min(page_size, space_slice.len - offset);
     const page_bytes = objects.get(objects.context, p_ref.object) orelse return;
-    if (page_bytes.len != page_size) return;
-    @memcpy(space_slice[offset..end], page_bytes);
-    if (p_ref.space == .cpu0_sdram) files.store.noteSdramResident(offset, page_size);
+    if (page_bytes.len != expected_len) return;
+    @memcpy(space_slice[offset .. offset + expected_len], page_bytes);
+    if (p_ref.space == .cpu0_sdram) files.store.noteSdramResident(offset, expected_len);
 }
 
 pub fn isZeroPage(bytes: []const u8) bool {
@@ -381,4 +425,93 @@ test "applyDiff commits only targeted pages cleanly through SpaceAccessor" {
     try applyDiff(&files, diff, objs.asObjectStore(), space.accessor());
     try std.testing.expect(std.mem.allEqual(u8, space.buf[0..page_size], 0xAA));
     try std.testing.expect(std.mem.allEqual(u8, space.buf[page_size .. 2 * page_size], 0x33));
+}
+
+test "getSpaceSlice and applyDiff cover every store.extra window slot 0..31" {
+    var cpu_store: Store = .{};
+    defer cpu_store.deinit();
+    try cpu_store.extra.map(0x02E0_0000, page_size);
+    try cpu_store.extra.map(0x02E0_1000, page_size);
+    try cpu_store.extra.map(0x02E0_2000, page_size);
+    @memset(cpu_store.extra.windows[0].?.bytes, 0x10);
+    @memset(cpu_store.extra.windows[1].?.bytes, 0x20);
+    @memset(cpu_store.extra.windows[2].?.bytes, 0x30);
+
+    var files: Files = .{ .store = &cpu_store, .cpu = undefined, .board = undefined, .edge = undefined };
+    try std.testing.expectEqual(cpu_store.extra.windows[0].?.bytes.ptr, getSpaceSlice(&files, .store_extra, null).?.ptr);
+    try std.testing.expectEqual(
+        cpu_store.extra.windows[1].?.bytes.ptr,
+        getSpaceSlice(&files, extraWindowSpace(1), null).?.ptr,
+    );
+    try std.testing.expectEqual(
+        cpu_store.extra.windows[2].?.bytes.ptr,
+        getSpaceSlice(&files, extraWindowSpace(2), null).?.ptr,
+    );
+    try std.testing.expect(getSpaceSlice(&files, extraWindowSpace(3), null) == null);
+
+    var objs: TestStore = .{};
+    const w1_new: [page_size]u8 = @splat(0x77);
+    const w2_new: [page_size]u8 = @splat(0x88);
+    const id1 = objs.add(&w1_new);
+    const id2 = objs.add(&w2_new);
+
+    var pages = [_]manifest_mod.PageRef{
+        .{ .space = extraWindowSpace(1), .page_index = 0, .object = id1 },
+        .{ .space = extraWindowSpace(2), .page_index = 0, .object = id2 },
+    };
+    try applyDiff(&files, .{ .pages = &pages, .blobs = &.{} }, objs.asObjectStore(), null);
+    try std.testing.expect(std.mem.allEqual(u8, cpu_store.extra.windows[0].?.bytes, 0x10));
+    try std.testing.expect(std.mem.allEqual(u8, cpu_store.extra.windows[1].?.bytes, 0x77));
+    try std.testing.expect(std.mem.allEqual(u8, cpu_store.extra.windows[2].?.bytes, 0x88));
+}
+
+test "applyDiff accepts exact non-4KiB partial tail pages and rejects mismatched lengths" {
+    const TailSpace = struct {
+        buf: [page_size + 300]u8 = @splat(0xAA),
+
+        fn accessor(self: *@This()) SpaceAccessor {
+            return .{ .context = self, .getSliceFn = getSlice };
+        }
+
+        fn getSlice(ctx: ?*anyopaque, space: manifest_mod.SpaceId) ?[]u8 {
+            if (space != .eink_buffer) return null;
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return null));
+            return &self.buf;
+        }
+    };
+
+    var cpu_store: Store = .{};
+    var files: Files = .{ .store = &cpu_store, .cpu = undefined, .board = undefined, .edge = undefined };
+    var space: TailSpace = .{};
+
+    var objs: TestStore = .{};
+    const full_page: [page_size]u8 = @splat(0x22);
+    const tail_page: [300]u8 = @splat(0x55);
+    const bad_tail: [299]u8 = @splat(0x99);
+    const full_id = objs.add(&full_page);
+    const tail_id = objs.add(&tail_page);
+    const bad_tail_id = objs.add(&bad_tail);
+
+    // Wrong length on tail page -> RestoreFailed without mutating buffer.
+    var p_bad = [_]manifest_mod.PageRef{.{ .space = .eink_buffer, .page_index = 1, .object = bad_tail_id }};
+    try std.testing.expectError(
+        Error.RestoreFailed,
+        applyDiff(&files, .{ .pages = &p_bad, .blobs = &.{} }, objs.asObjectStore(), space.accessor()),
+    );
+    // Past tail page -> OffsetOutOfBounds.
+    var p_oob = [_]manifest_mod.PageRef{.{ .space = .eink_buffer, .page_index = 2, .object = tail_id }};
+    try std.testing.expectError(
+        Error.OffsetOutOfBounds,
+        applyDiff(&files, .{ .pages = &p_oob, .blobs = &.{} }, objs.asObjectStore(), space.accessor()),
+    );
+    try std.testing.expect(std.mem.allEqual(u8, &space.buf, 0xAA));
+
+    // Exact full page + exact 300-byte tail page succeeds.
+    var p_ok = [_]manifest_mod.PageRef{
+        .{ .space = .eink_buffer, .page_index = 0, .object = full_id },
+        .{ .space = .eink_buffer, .page_index = 1, .object = tail_id },
+    };
+    try applyDiff(&files, .{ .pages = &p_ok, .blobs = &.{} }, objs.asObjectStore(), space.accessor());
+    try std.testing.expect(std.mem.allEqual(u8, space.buf[0..page_size], 0x22));
+    try std.testing.expect(std.mem.allEqual(u8, space.buf[page_size..], 0x55));
 }
