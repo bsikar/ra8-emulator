@@ -28,7 +28,7 @@ const parts = [_]Part{
     .{ .name = "capture", .skip = &.{ "memory", "source", "clock" } },
     .{ .name = "mailbox", .skip = &.{"attrib"} },
     .{ .name = "mailbox", .sub = "attrib", .skip = &.{"protection"} },
-    .{ .name = "modem" },
+    .{ .name = "modem", .skip = &.{ "reply_buf", "custom_entries" } },
     .{ .name = "trace", .skip = &.{"memory"} },
     .{ .name = "domains", .sub = "graphics", .skip = &.{"protection"} },
     .{ .name = "domains", .sub = "eswm", .skip = &.{"protection"} },
@@ -44,6 +44,13 @@ pub fn save(board: anytype, writer: anytype) !void {
 fn body(writer: anytype, board: anytype) !void {
     inline for (parts) |part| {
         try fields.writeExcept(writer, target(board, part).*, part.skip);
+        if (comptime std.mem.eql(u8, part.name, "modem")) {
+            const m = target(board, part);
+            if (m.custom_count > m.custom_entries.len) return error.BadValue;
+            for (m.custom_entries[0..m.custom_count]) |entry| {
+                try fields.write(writer, entry);
+            }
+        }
     }
 }
 
@@ -56,6 +63,14 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
     inline for (parts, 0..) |part, i| {
         copies[i] = target(board, part).*;
         try fields.readOver(&cursor, &copies[i], part.skip);
+        if (comptime std.mem.eql(u8, part.name, "modem")) {
+            copies[i].reply_buf = @splat(0);
+            copies[i].custom_entries = @splat(.{});
+            if (copies[i].custom_count > copies[i].custom_entries.len) return Error.BadValue;
+            for (copies[i].custom_entries[0..copies[i].custom_count]) |*entry| {
+                entry.* = try fields.read(@TypeOf(entry.*), &cursor);
+            }
+        }
     }
     if (!cursor.done() or !fits(copies)) return Error.BadValue;
     inline for (parts, 0..) |part, i| {
@@ -64,7 +79,7 @@ pub fn load(board: anytype, bytes: []const u8) Error!void {
 }
 
 fn fits(copies: anytype) bool {
-    if (copies[3].len > copies[3].line.len) return false;
+    if (copies[3].len > copies[3].line.len or copies[3].custom_count > copies[3].custom_entries.len) return false;
     for (copies[1].channels) |channel| {
         if (channel.rd >= channel.word.len or channel.count > channel.word.len) return false;
     }

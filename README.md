@@ -52,6 +52,32 @@ ra8_emulator dap 4711 [app.elf]  # DAP attach (with ELF) or launch (client suppl
 
 `--cpu1` brings up the second core in terminal and GDB modes (`core 1` selects it); ordinary runs also accept `--break-sym`, `--watch`, `--dump-regs`, and `--dump-mem`. Additional subcommands provide remote/scripted RPC (`serve`, `ctl`), time-travel replay (`history`), multi-board [Virtual Lab](docs/VIRTUAL_LAB.md) (`cluster`), and HIL/remote probes (`probe-agent`, `ctl targets`).
 
+## Web Workbench
+
+Launch the built-in browser workbench (live display PNG stream, interactive controls, ELF upload, SD card mount, and SSIE PCM audio):
+
+```sh
+ra8_emulator --web app.elf --part ra8d2 --port 8080
+ra8_emulator --web app.elf --cpu1 cpu1.elf --sd-image card.img --sd-writable
+```
+
+Supports `--bind ADDR` (default `127.0.0.1`), `--port PORT` (default `8080`), `--token SECRET` (or `RA8_WEB_TOKEN`), `--html PATH` (custom UI override), and `--paused`.
+
+Custom board projects (such as [`ra8-espresso-controller`](https://github.com/bsikar/ra8-espresso-controller) and [`ra8-dap-ereader`](https://github.com/bsikar/ra8-dap-ereader)) embed the same workbench in their own `emu/web_main.zig` by registering a `CustomPart` and `ControlDescriptor` schema in a `ra8.board.BoardRegistry` and calling `ra8.web.serveWithRegistry`:
+
+```zig
+var reg = try parts.buildRegistry();
+defer reg.deinit();
+
+try ra8.web.serveWithRegistry(allocator, io, &reg, .{
+    .board_name = "my_board",
+    .port = 8080,
+    .cpu0_elf_path = "zig-out/bin/cpu0.elf",
+    .cpu1_elf_path = "zig-out/bin/cpu1.elf",
+    .html_override = null, // defaults to the built-in schema-driven UI
+});
+```
+
 ## Zig library
 
 Fetch and pin `v0.1.0` in `build.zig.zon`:
@@ -91,31 +117,17 @@ defer frame.deinit(allocator);
 
 ## Documentation
 
-- [Custom Boards & External Virtual IC Plugins](docs/CUSTOM_BOARDS.md) â€” `CustomPart` & `BoardRegistry` SDK, `--parts-dir` manifests, and contract validator
-- [Session RPC & `serve` Architecture](docs/RPC_AND_SERVE.md) â€” `--stdio`, `--listen` (raw/WebSocket auto-detect), observers, and auth gates
-- [Canonical RPC Superpower Routes](docs/RPC_SUPERPOWERS.md) â€” `0x01D0..0x01DF` & `0x012F` single-RTT inspection and speculative CoW execution
-- [Hosting `serve --mcp-http`](docs/mcp_deployment.md) â€” Mode 3 Streamable HTTP MCP server, OAuth 2.1 JWKS, and reverse-proxy deployment
-- [IDE Debugging](docs/ide-debugging.md) â€” `--discover`, `ctl gdb-address`, VS Code (`cortex-debug`), GDB, CLion, and Zed
-- [Virtual Lab Guide](docs/VIRTUAL_LAB.md) â€” multi-board `cluster`, PCAP-NG, VCD/Sigrok `.sr`, and audio streaming
-- [Timing & Dual-ISA Co-Simulation](docs/TIMING_AND_COSIM.md) â€” cycle-accurate Cortex-M85 timing and ESP32-C6 RV32IMC co-sim
-- [Host Layer (`ra8_host`)](docs/HOST_LAYER.md) â€” ADR 0004 OS boundary, persistent time-travel store, and hardware probe layer
-- [`tools/` Layout & Entrypoints](tools/README.md) â€” static gates, linter, benchmarks, and conformance suites
+- [Custom Boards & External Virtual IC Plugins](docs/CUSTOM_BOARDS.md) -- `CustomPart` & `BoardRegistry` SDK, `--parts-dir` manifests, and contract validator
+- [Session RPC & `serve` Architecture](docs/RPC_AND_SERVE.md) -- `--stdio`, `--listen` (raw/WebSocket auto-detect), observers, and auth gates
+- [Canonical RPC Superpower Routes](docs/RPC_SUPERPOWERS.md) -- `0x01D0..0x01DF` & `0x012F` single-RTT inspection and speculative CoW execution
+- [Hosting `serve --mcp-http`](docs/mcp_deployment.md) -- Mode 3 Streamable HTTP MCP server, OAuth 2.1 JWKS, and reverse-proxy deployment
+- [IDE Debugging](docs/ide-debugging.md) -- `--discover`, `ctl gdb-address`, VS Code (`cortex-debug`), GDB, CLion, and Zed
+- [Virtual Lab Guide](docs/VIRTUAL_LAB.md) -- multi-board `cluster`, PCAP-NG, VCD/Sigrok `.sr`, and audio streaming
+- [Timing & Dual-ISA Co-Simulation](docs/TIMING_AND_COSIM.md) -- cycle-accurate Cortex-M85 timing and ESP32-C6 RV32IMC co-sim
+- [Host Layer (`ra8_host`)](docs/HOST_LAYER.md) -- ADR 0004 OS boundary, persistent time-travel store, and hardware probe layer
+- [`tools/` Layout & Entrypoints](tools/README.md) -- static gates, linter, benchmarks, and conformance suites
 
-## RA8 Ecosystem
-
-| Repository | Description |
-| :--- | :--- |
-| [`bsikar/ra8-firmware`](https://github.com/bsikar/ra8-firmware) | Pure-Zig bare-metal firmware for Renesas RA MCUs (`EK-RA8D2`, `FPB-RA8E1`, `FPB-RA4T1`, `RA8P1`): register-level HAL, first-party RTOS/USB/TCP-IP/BLE/TLS stacks, EIL & HIL |
-| [`bsikar/ra8-emulator`](https://github.com/bsikar/ra8-emulator) | Cortex-M85/M55/M33 emulator & time-travel debugger in Zig (Ethos-U55 NPU, GDB/DAP, WebSocket RPC, MCP) |
-| [`bsikar/ra8-hardware`](https://github.com/bsikar/ra8-hardware) | Rev 1.1 RA8P1 6" E-Ink e-reader, audiophile DAP & 12 MP camera open-hardware design (23 KiCad sheets, 16-layer PCB, `ngspice` sims, CNC enclosure) |
-| [`bsikar/ra8-dap-ereader`](https://github.com/bsikar/ra8-dap-ereader) | Dual-core RA8P1 e-reader & audiophile DAP product firmware, board BSP, first-party `fw_os` apps, and 25-IC `ra8-emulator` virtual twin |
-| [`bsikar/ra8-ci`](https://github.com/bsikar/ra8-ci) | Self-hosted multi-tier GitHub Actions scale-set plane (Azure, GCP Spot, Proxmox, Hyper-V), shared Zig cache, telemetry dashboard & leased HIL bench |
-| [`bsikar/ra8-vscode`](https://github.com/bsikar/ra8-vscode) | Lean VS Code companion extension for `ra8-emulator` (DAP debugger, live GLCDC/e-paper board panel, target UART) |
-| [`bsikar/ra8-target-model`](https://github.com/bsikar/ra8-target-model) | Pure-Zig zero-dependency Renesas RA (RA8/RA4) target memory map, bus, device & seam symbol model |
-| [`bsikar/fw-rpc`](https://github.com/bsikar/fw-rpc) | Freestanding zero-heap Zig RPC core shared by `ra8-firmware`, `ra8-emulator`, and `ra8-dap-ereader` |
-| [`bsikar/zig-mcp`](https://github.com/bsikar/zig-mcp) | Zero-dependency pure-Zig Model Context Protocol (MCP 2025-11-25) server SDK (stdio & Streamable HTTP/SSE) |
-| [`bsikar/fw-pdf`](https://github.com/bsikar/fw-pdf) | Standalone freestanding zero-heap Zig PDF 1.7/2.0 & DjVu rendering engine |
-| [`bsikar/fw-translate`](https://github.com/bsikar/fw-translate) | Standalone freestanding zero-heap Zig offline manga/comic translation runtime (Cortex-M85 / Ethos-U55) & model/eval tools |
+Part of the [RA8 ecosystem](https://github.com/search?q=user%3Absikar+topic%3Ara8&type=repositories).
 
 ## License
 

@@ -128,7 +128,7 @@ pub fn buildUpgradePath(buf: []u8, base_path: []const u8, read_only: bool) ![]co
     return std.fmt.bufPrint(buf, "{s}{c}role=observer", .{ base_path, sep });
 }
 
-/// Pure-Zig RFC 6455 masked binary WebSocket client implementing `rpc.Transport`
+/// Zig RFC 6455 masked binary WebSocket client implementing `rpc.Transport`
 /// with a persistent wire read buffer preserving coalesced bytes across frames.
 pub const WsClient = struct {
     io: std.Io,
