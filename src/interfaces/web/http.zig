@@ -82,6 +82,7 @@ pub const StreamReadFn = *const fn (ctx: *anyopaque, buf: []u8) StreamReadError!
 
 pub const Route = enum {
     index,
+    auth_login,
     status,
     frame,
     events,
@@ -188,6 +189,7 @@ pub fn validateSdRelPath(path: []const u8) bool {
 pub fn matchRoute(path: []const u8) ?RouteMatch {
     const map = .{
         .{ "/", Route.index, "GET" },
+        .{ "/api/auth/login", Route.auth_login, "POST" },
         .{ "/api/status", Route.status, "GET" },
         .{ "/api/frame", Route.frame, "GET" },
         .{ "/api/frame.png", Route.frame, "GET" },
@@ -238,6 +240,7 @@ pub const ParseHeadError = error{
     TooManyHeaders,
     InvalidContentLength,
     DuplicateContentLength,
+    DuplicateSecurityHeader,
     UnsupportedTransferEncoding,
 };
 
@@ -293,11 +296,20 @@ fn parseHeaderLine(out: *ParsedRequest, line: []const u8) ParseHeadError!void {
         if ((c < 0x20 and c != '\t') or c >= 0x7f) return error.MalformedRequest;
     }
     if (out.header_len >= max_headers) return error.TooManyHeaders;
+    if (isSingleSecurityHeader(name) and out.headerValue(name) != null) return error.DuplicateSecurityHeader;
     out.headers[out.header_len] = .{ .name = name, .value = value };
     out.header_len += 1;
 
     if (std.ascii.eqlIgnoreCase(name, "Transfer-Encoding")) return error.UnsupportedTransferEncoding;
     if (std.ascii.eqlIgnoreCase(name, "Content-Length")) try applyContentLength(out, value);
+}
+
+fn isSingleSecurityHeader(name: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(name, "Host") or
+        std.ascii.eqlIgnoreCase(name, "Origin") or
+        std.ascii.eqlIgnoreCase(name, "Sec-Fetch-Site") or
+        std.ascii.eqlIgnoreCase(name, "Authorization") or
+        std.ascii.eqlIgnoreCase(name, "Content-Type");
 }
 
 fn applyContentLength(out: *ParsedRequest, value: []const u8) ParseHeadError!void {
@@ -341,14 +353,13 @@ fn mediaType(req: *const ParsedRequest) ?[]const u8 {
 }
 
 pub fn checkJsonContentType(req: *const ParsedRequest) bool {
-    const m = mediaType(req) orelse return true;
+    const m = mediaType(req) orelse return false;
     return std.ascii.eqlIgnoreCase(m, "application/json");
 }
 
 pub fn checkBinaryContentType(req: *const ParsedRequest) bool {
-    const m = mediaType(req) orelse return true;
-    return !std.ascii.startsWithIgnoreCase(m, "multipart/") and
-        !std.ascii.eqlIgnoreCase(m, "application/x-www-form-urlencoded");
+    const m = mediaType(req) orelse return false;
+    return std.ascii.eqlIgnoreCase(m, "application/octet-stream");
 }
 
 pub fn parseOptionalU64Query(gpa: std.mem.Allocator, query: []const u8, key: []const u8) !?u64 {

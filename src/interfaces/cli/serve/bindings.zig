@@ -6,6 +6,9 @@ const setup = @import("ra8_rpc").served_setup;
 pub const Bindings = struct {
     folded: bool,
     allow_state: bool,
+    read_only: bool = false,
+    allow_webcam: bool = false,
+    allow_host_camera: bool = true,
 
     pub fn prepare(context: ?*anyopaque, candidate: *setup.Served) anyerror!void {
         const self: *Bindings = @ptrCast(@alignCast(context orelse return error.NoBindings));
@@ -13,6 +16,9 @@ pub const Bindings = struct {
         try candidate.startWorker();
         if (self.folded) try candidate.sampleStacks(1000);
         if (!self.allow_state) candidate.context.state = null;
+        candidate.context.read_only = self.read_only;
+        candidate.context.camera_policy.allow_webcam = self.allow_webcam;
+        candidate.context.camera_policy.allow_host_paths = self.allow_host_camera;
     }
 };
 

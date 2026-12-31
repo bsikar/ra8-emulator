@@ -289,11 +289,11 @@ main{display:grid;grid-template-columns:minmax(260px,1fr) 360px;gap:14px;padding
   });
 
   document.getElementById('btn-pause').onclick = async () => {
-    await fetch(paused ? '/api/resume' : '/api/pause', { method: 'POST' });
+    await fetch(paused ? '/api/resume' : '/api/pause', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     refreshStatus();
   };
   document.getElementById('btn-reboot').onclick = async () => {
-    await fetch('/api/reboot', { method: 'POST' });
+    await fetch('/api/reboot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     lastGen = -1;
     refreshStatus();
     pullFrame(true);

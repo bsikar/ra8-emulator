@@ -105,12 +105,13 @@ fn emuMutateOrHostPolicy(comptime id: u16) ?RoutePolicy {
             .allowed_on_shadow = true,
             .audit_level = .full,
         },
-        0x0113, 0x0114, 0x0115, 0x0116, 0x011b => .{
+        0x0113, 0x0114, 0x0115, 0x0116 => .{
             .required = .{ .emu_fault_inject = true },
             .needs_live_lease = true,
             .allowed_on_shadow = true,
             .audit_level = .full,
         },
+        0x011b => .{ .required = .{ .host_media = true }, .needs_live_lease = true, .audit_level = .full },
         0x0100, 0x0124, 0x0125, 0x0126, 0x013f, 0x01a4, 0x01a5, 0x01de => .{
             .required = .{ .emu_lifecycle = true },
             .needs_live_lease = true,
@@ -278,6 +279,9 @@ fn checkExecOrMemQuota(context: *handlers.Context, comptime id: u16, args: anyty
     if (comptime id == 0x0101 and @hasField(Args, "budget")) {
         audit.QuotaTracker.checkRunBudget(context.principal, args.budget) catch return false;
     }
+    if (comptime (id == 0x0117 or id == 0x012b) and @hasField(Args, "ns")) {
+        audit.QuotaTracker.checkAdvanceBudget(context.principal, args.ns) catch return false;
+    }
     if (comptime id == 0x0107 and @hasField(Args, "length")) {
         context.quota_tracker.checkMemoryRead(context.principal.quotas, args.length, now) catch return false;
     }
@@ -394,8 +398,9 @@ fn WrappedTuple(comptime T: type, comptime raw_routes: T) type {
     return @Tuple(&fields);
 }
 
-test "capability_guard denies artifacts, targets, and custodian to MCP presets" {
-    const forbidden_for_mcp = [_]u16{ 0x0180, 0x0190, 0x01c0 };
+test "capability_guard denies artifacts, targets, custodian, and host_media (0x011b) to MCP presets" {
+    const forbidden_for_mcp = [_]u16{ 0x011b, 0x0180, 0x0190, 0x01c0 };
+    try std.testing.expect(!policyFor(0x011b).allowed_on_shadow);
     inline for (forbidden_for_mcp) |op| {
         const pol = comptime policyFor(op);
         try std.testing.expect(!caps.mcp_hard_ceiling.contains(pol.required));
@@ -484,4 +489,40 @@ test "capability_guard enforces allowed_on_shadow, strict audit fail-closed, and
     const p1 = std.mem.indexOf(u8, line1, marker).? + marker.len;
     const p2 = std.mem.indexOf(u8, line2, marker).? + marker.len;
     try std.testing.expect(!std.mem.eql(u8, line1[p1..][0..64], line2[p2..][0..64]));
+}
+
+test "capability_guard blocks 0x011b on MCP/shadow and bounds 0x0117/0x012b advance_ns for MCP" {
+    const Spy = struct {
+        fn setCam(_: *handlers.Context, _: proto.CameraSource) handlers.Ack {
+            return .{ .ok = .{ .accepted = 1 } };
+        }
+        fn adv(_: *handlers.Context, _: proto.Advance) handlers.Ack {
+            return .{ .ok = .{ .accepted = 1 } };
+        }
+    };
+    const wrapped = wrapAll(.{
+        .{ 0x011b, Spy.setCam },
+        .{ 0x0117, Spy.adv },
+        .{ 0x012b, Spy.adv },
+    });
+    var scratch: [64]u8 = undefined;
+    var mcp_ctx: handlers.Context = .{
+        .scratch = &scratch,
+        .principal = .{
+            .id = "mcp-fault",
+            .kind = .mcp_live_fault_lab,
+            .caps = caps.presets.human_workbench,
+            .is_mcp = true,
+            .on_shadow = true,
+        },
+    };
+    const cam_res = wrapped[0][1](&mcp_ctx, .{ .text = "gradient" });
+    try std.testing.expectEqual(proto.app_codes.err_forbidden, @backingInt(cam_res.err));
+
+    const over_adv = wrapped[1][1](&mcp_ctx, .{ .core = .cpu0, .ns = 100_000_001 });
+    try std.testing.expectEqual(proto.app_codes.err_quota_exceeded, @backingInt(over_adv.err));
+    const over_async = wrapped[2][1](&mcp_ctx, .{ .core = .cpu0, .ns = 100_000_001 });
+    try std.testing.expectEqual(proto.app_codes.err_quota_exceeded, @backingInt(over_async.err));
+    const ok_adv = wrapped[1][1](&mcp_ctx, .{ .core = .cpu0, .ns = 1_000_000 });
+    try std.testing.expect(ok_adv == .ok);
 }

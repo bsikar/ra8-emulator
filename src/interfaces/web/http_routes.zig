@@ -5,6 +5,7 @@ const std = @import("std");
 
 const http = @import("http.zig");
 const http_io = @import("http_io.zig");
+const http_security = @import("http_security.zig");
 const http_stream = @import("http_stream.zig");
 const server_mod = @import("server.zig");
 
@@ -82,29 +83,50 @@ pub const ConnCtx = struct {
     }
 
     pub fn dispatch(self: *ConnCtx) void {
-        if (!self.checkAuth()) return;
+        if (http_security.hasQueryTokenParam(self.req.query)) {
+            return self.fail400("token query parameter forbidden; use Authorization header or POST /api/auth/login");
+        }
+        switch (http_security.validateHost(
+            self.req.headerValue("Host"),
+            self.server.bound_addr,
+            self.server.config.allowed_hosts,
+        )) {
+            .ok => {},
+            .missing => return self.fail400("missing Host header"),
+            .forbidden => return self.fail(421, "Misdirected Request", "invalid Host header"),
+        }
         const matched = http.matchRoute(self.req.path) orelse return self.fail(404, "Not Found", "not found");
         if (!std.mem.eql(u8, self.req.method, matched.method)) {
-            var abuf: [32]u8 = undefined;
-            const allow_hdr = std.fmt.bufPrint(&abuf, "Allow: {s}\r\n", .{matched.method}) catch "";
-            http_io.sendJson(
-                self.io(),
-                self.stream,
-                405,
-                "Method Not Allowed",
-                allow_hdr,
-                "{\"error\":\"method not allowed\"}",
-            );
-            return;
+            return self.sendMethodNotAllowed(matched.method);
         }
+        if (std.mem.eql(u8, self.req.method, "POST") and !http_security.validateCsrf(
+            self.req,
+            self.server.bound_addr,
+            self.server.config.allowed_hosts,
+            self.server.config.allowed_origins,
+        )) {
+            return self.fail(403, "Forbidden", "cross-site request rejected");
+        }
+        if (matched.route == .auth_login) return self.serveAuthLogin();
+        if (!self.checkAuth()) return;
         self.dispatchRoute(matched.route);
+    }
+
+    fn sendMethodNotAllowed(self: *const ConnCtx, allowed: []const u8) void {
+        var abuf: [32]u8 = undefined;
+        const allow_hdr = std.fmt.bufPrint(&abuf, "Allow: {s}\r\n", .{allowed}) catch "";
+        http_io.sendJson(
+            self.io(),
+            self.stream,
+            405,
+            "Method Not Allowed",
+            allow_hdr,
+            "{\"error\":\"method not allowed\"}",
+        );
     }
 
     fn checkAuth(self: *ConnCtx) bool {
         const expected = self.server.config.auth_token orelse return true;
-        if (std.mem.eql(u8, self.req.method, "GET") and std.mem.eql(u8, self.req.path, "/")) {
-            if (self.handleQueryTokenLogin(expected)) return false;
-        }
         if (!http.isRequestAuthorized(self.req, expected)) {
             http_io.sendUnauthorized(self.io(), self.stream);
             return false;
@@ -112,30 +134,40 @@ pub const ConnCtx = struct {
         return true;
     }
 
-    fn handleQueryTokenLogin(self: *ConnCtx, expected: []const u8) bool {
-        const qtok = http.parseQueryParam(self.gpa(), self.req.query, "token") catch {
-            self.fail400("invalid query encoding");
-            return true;
+    fn serveAuthLogin(self: *ConnCtx) void {
+        if (!http.checkJsonContentType(self.req)) {
+            return self.fail(415, "Unsupported Media Type", "expected application/json");
+        }
+        const body = self.readBodyOrReply(max_json_body_bytes, true) orelse return;
+        defer self.gpa().free(body);
+        var parsed = std.json.parseFromSlice(std.json.Value, self.gpa(), body, .{}) catch {
+            return self.fail400("invalid json");
         };
-        const tok = qtok orelse return false;
-        defer self.gpa().free(tok);
-        if (!http.constantTimeEql(tok, expected)) {
+        defer parsed.deinit();
+        if (parsed.value != .object) return self.fail400("invalid login payload");
+        const tok_val = parsed.value.object.get("token") orelse return self.fail400("missing token");
+        if (tok_val != .string) return self.fail400("invalid token");
+        const expected = self.server.config.auth_token orelse {
+            http_io.sendJson(self.io(), self.stream, 200, "OK", "", "{\"ok\":true}");
+            return;
+        };
+        if (!http.constantTimeEql(tok_val.string, expected)) {
             http_io.sendUnauthorized(self.io(), self.stream);
-            return true;
+            return;
         }
         var hbuf: [768]u8 = undefined;
         const extra = std.fmt.bufPrint(
             &hbuf,
-            "Location: /\r\nSet-Cookie: {s}={s}; HttpOnly; SameSite=Lax; Path=/\r\n",
+            "Set-Cookie: {s}={s}; HttpOnly; SameSite=Strict; Path=/\r\n",
             .{ http.auth_cookie_name, expected },
-        ) catch return true;
-        http_io.sendRaw(self.io(), self.stream, 302, "Found", extra, null, "");
-        return true;
+        ) catch return;
+        http_io.sendJson(self.io(), self.stream, 200, "OK", extra, "{\"ok\":true}");
     }
 
     fn dispatchRoute(self: *ConnCtx, route: http.Route) void {
         switch (route) {
             .index => self.serveIndex(),
+            .auth_login => self.serveAuthLogin(),
             .status => self.serveJsonGetter(false),
             .sd_list => self.serveJsonGetter(true),
             .frame => self.serveFrame(),
@@ -249,6 +281,9 @@ pub const ConnCtx = struct {
     const SimpleAction = enum { reboot, pause, @"resume" };
 
     fn serveSimpleAction(self: *ConnCtx, action: SimpleAction) void {
+        if (!http.checkJsonContentType(self.req)) {
+            return self.fail(415, "Unsupported Media Type", "expected application/json");
+        }
         const body = self.readBodyOrReply(max_json_body_bytes, false) orelse return;
         defer self.gpa().free(body);
         const res = switch (action) {

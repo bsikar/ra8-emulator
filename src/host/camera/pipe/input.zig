@@ -55,7 +55,8 @@ pub const Pipe = struct {
             self.stdin = stdin;
             return self;
         }
-        const fd = if (stdin) host_read.stdin() else try host_read.open(io, arg.path);
+        _ = io;
+        const fd = if (stdin) host_read.stdin() else try host_read.openFifo(arg.path);
         errdefer if (!stdin) host_read.close(fd);
         return fromFd(allocator, fd, !stdin, arg);
     }
@@ -64,6 +65,7 @@ pub const Pipe = struct {
     /// only when `owns_fd`.
     pub fn fromFd(allocator: std.mem.Allocator, fd: posix.fd_t, owns_fd: bool, arg: raw.Arg) !*Pipe {
         if (fd < 0) return error.FcntlFailed;
+        if (!is_windows and owns_fd and !host_read.isFifo(fd)) return error.NotAFifo;
         const flags = while (true) {
             const got = std.c.fcntl(fd, std.c.F.GETFL);
             if (got >= 0) break got;

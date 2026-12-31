@@ -26,11 +26,12 @@ pub const Cap = packed struct(u64) {
     hw_targets_control: bool = false,
     custodian_read: bool = false,
     custodian_admin: bool = false,
+    host_media: bool = false,
     // Lease & admin
     lease_request: bool = false,
     lease_preempt: bool = false,
     admin_audit: bool = false,
-    _pad: u44 = 0,
+    _pad: u43 = 0,
 
     pub fn toInt(self: Cap) u64 {
         return @bitCast(self);
@@ -182,6 +183,7 @@ pub const presets = struct {
         .hw_targets_control = true,
         .custodian_read = true,
         .custodian_admin = true,
+        .host_media = true,
         .lease_request = true,
         .lease_preempt = true,
         .admin_audit = true,
@@ -241,6 +243,7 @@ pub const Quotas = struct {
     max_req_per_sec: u32 = 60,
     burst_req: u32 = 120,
     default_run_budget: u64 = 10_000_000,
+    max_advance_ns: u64 = 100_000_000,
     max_run_wall_ms: u32 = 5_000,
     max_read_memory_bytes: u32 = 64 * 1024,
     max_read_bytes_per_sec: u32 = 4 * 1024 * 1024,
@@ -293,6 +296,7 @@ test "mcp_hard_ceiling unconditionally clears all host, persistence, and preempt
         if (mcp_hard_ceiling.custodian_read or mcp_hard_ceiling.custodian_admin) @compileError("custodian forbidden");
         if (mcp_hard_ceiling.emu_state_files) @compileError("emu_state_files forbidden");
         if (mcp_hard_ceiling.artifacts_export or mcp_hard_ceiling.artifacts_import) @compileError("artifacts forbidden");
+        if (mcp_hard_ceiling.host_media) @compileError("host_media forbidden");
         if (mcp_hard_ceiling.lease_preempt or mcp_hard_ceiling.admin_audit) @compileError("admin/preempt forbidden");
     }
     const escalated: Principal = .{

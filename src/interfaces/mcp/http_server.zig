@@ -12,6 +12,8 @@ const std = @import("std");
 
 pub const default_keepalive_ms: u64 = 20_000;
 pub const default_max_connections: usize = 64;
+pub const default_read_timeout_ms: u32 = 15_000;
+pub const default_write_timeout_ms: u32 = 10_000;
 pub const keepalive_frame: []const u8 = http_handlers.keepalive_frame;
 
 pub const ServerConfig = struct {
@@ -21,6 +23,8 @@ pub const ServerConfig = struct {
     allowed_hosts: []const []const u8 = &.{},
     allowed_origins: []const []const u8 = &.{},
     sse_keepalive_ms: u64 = default_keepalive_ms,
+    read_timeout_ms: u32 = default_read_timeout_ms,
+    write_timeout_ms: u32 = default_write_timeout_ms,
     max_body_bytes: usize = 24 * 1024 * 1024,
     max_connections: usize = default_max_connections,
     auth: http_auth.AuthConfig = .{},
@@ -29,6 +33,8 @@ pub const ServerConfig = struct {
 
 const ConnSlot = struct {
     thread: std.Thread,
+    handle: std.Io.net.Socket.Handle,
+    socket_open: bool = true,
     done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 };
 
@@ -81,6 +87,7 @@ pub const HttpServer = struct {
     pub fn stop(self: *HttpServer) void {
         if (self.stopping.swap(true, .acq_rel)) return;
         self.pool.closeAll();
+        self.shutdownActiveSockets();
         const wake_addr: std.Io.net.IpAddress = switch (self.net_server.socket.address) {
             .ip4 => |v4| .{ .ip4 = .loopback(v4.port) },
             .ip6 => |v6| .{ .ip6 = .loopback(v6.port) },
@@ -158,7 +165,7 @@ pub const HttpServer = struct {
             stream.close(self.io);
             return;
         };
-        slot.* = .{ .thread = undefined };
+        slot.* = .{ .thread = undefined, .handle = stream.socket.handle, .socket_open = true };
         const args = self.gpa.create(ConnArgs) catch {
             self.gpa.destroy(slot);
             stream.close(self.io);
@@ -192,6 +199,14 @@ pub const HttpServer = struct {
         }
     }
 
+    fn shutdownActiveSockets(self: *HttpServer) void {
+        self.workers_mutex.lockUncancelable(self.io);
+        defer self.workers_mutex.unlock(self.io);
+        for (self.workers.items) |slot| {
+            if (slot.socket_open) http_security.shutdownSocket(slot.handle);
+        }
+    }
+
     fn joinAllWorkers(self: *HttpServer) void {
         self.workers_mutex.lockUncancelable(self.io);
         var list = self.workers;
@@ -209,15 +224,27 @@ pub const HttpServer = struct {
         const stream = args.stream;
         const slot = args.slot;
         self.gpa.destroy(args);
-        defer slot.done.store(true, .release);
-        defer stream.close(self.io);
+        defer {
+            self.workers_mutex.lockUncancelable(self.io);
+            slot.socket_open = false;
+            self.workers_mutex.unlock(self.io);
+            stream.close(self.io);
+            slot.done.store(true, .release);
+        }
+        const write_ms = if (self.config.write_timeout_ms == 0)
+            default_write_timeout_ms
+        else
+            self.config.write_timeout_ms;
+        http_security.setSocketWriteTimeout(stream.socket.handle, write_ms);
         self.handleConnection(stream);
     }
 
     fn handleConnection(self: *HttpServer, stream: std.Io.net.Stream) void {
+        const read_ms = if (self.config.read_timeout_ms == 0) default_read_timeout_ms else self.config.read_timeout_ms;
+        const deadline = std.Io.Clock.awake.now(self.io).addDuration(.fromMilliseconds(@as(i64, read_ms)));
         var rbuf: [8192]u8 = undefined;
         var wbuf: [8192]u8 = undefined;
-        var sr = stream.reader(self.io, &rbuf);
+        var sr = http_security.DeadlineReader.init(self.io, stream, &self.stopping, deadline, &rbuf);
         var sw = stream.writer(self.io, &wbuf);
         var http_srv = std.http.Server.init(&sr.interface, &sw.interface);
 
@@ -231,7 +258,14 @@ pub const HttpServer = struct {
         var req_arena = std.heap.ArenaAllocator.init(self.gpa);
         defer req_arena.deinit();
         const arena = req_arena.allocator();
-        const hdrs = try http_security.extractHeaders(arena, request);
+        const hdrs = http_security.extractHeaders(arena, request) catch |err| switch (err) {
+            error.DuplicateSecurityHeader => return try http_security.sendSimple(
+                request,
+                .bad_request,
+                "{\"error\":\"duplicate security header\"}",
+            ),
+            else => return err,
+        };
 
         if (http_security.hasQueryTokenParam(hdrs.target)) {
             return try http_security.sendSimple(
@@ -426,4 +460,71 @@ test "HttpServer enforces max_connections cap and reaps finished workers without
         }
     }
     try std.testing.expect(ready);
+}
+
+test "HttpServer times out idle connections, unblocks stop(), and rejects HTTP/1.0 no-Host and dup headers" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    const srv = try HttpServer.init(gpa, io, .{
+        .listen_address = .{ .ip4 = .loopback(0) },
+        .max_connections = 1,
+        .read_timeout_ms = 120,
+        .write_timeout_ms = 500,
+    });
+    defer srv.deinit();
+
+    const port = srv.boundPort();
+    const ServeRunner = struct {
+        fn run(server: *HttpServer) void {
+            server.serve() catch {};
+        }
+    };
+    const th = try std.Thread.spawn(.{}, ServeRunner.run, .{srv});
+    defer {
+        srv.stop();
+        th.join();
+    }
+
+    const addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
+
+    // 1. Idle connection must time out and free the single slot without client closing.
+    const idle = try addr.connect(io, .{ .mode = .stream });
+    defer idle.close(io);
+    try io.sleep(.fromMilliseconds(260), .awake);
+
+    // 2. HTTP/1.0 without Host must return 400 Bad Request (RA8EMU-1634).
+    {
+        const s = try addr.connect(io, .{ .mode = .stream });
+        defer s.close(io);
+        var wbuf: [256]u8 = undefined;
+        var sw = s.writer(io, &wbuf);
+        try sw.interface.writeAll("GET /.well-known/oauth-protected-resource HTTP/1.0\r\n\r\n");
+        try sw.interface.flush();
+        var rbuf: [512]u8 = undefined;
+        var sr = s.reader(io, &rbuf);
+        const head = try sr.interface.peekGreedy(1);
+        try std.testing.expect(std.mem.indexOf(u8, head, "400 Bad Request") != null);
+    }
+
+    // 3. Duplicate Host / Authorization headers must return 400 Bad Request (RA8EMU-1634).
+    {
+        const s = try addr.connect(io, .{ .mode = .stream });
+        defer s.close(io);
+        var wbuf: [256]u8 = undefined;
+        var sw = s.writer(io, &wbuf);
+        try sw.interface.print(
+            "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nHost: evil.example\r\nConnection: close\r\n\r\n",
+            .{port},
+        );
+        try sw.interface.flush();
+        var rbuf: [512]u8 = undefined;
+        var sr = s.reader(io, &rbuf);
+        const head = try sr.interface.peekGreedy(1);
+        try std.testing.expect(std.mem.indexOf(u8, head, "400 Bad Request") != null);
+    }
+
+    // 4. Keep an idle socket open during stop(): stop() must shut it down so th.join() does not hang.
+    const linger = try addr.connect(io, .{ .mode = .stream });
+    defer linger.close(io);
+    try io.sleep(.fromMilliseconds(20), .awake);
 }

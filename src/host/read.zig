@@ -32,6 +32,32 @@ pub fn open(io: std.Io, path: []const u8) !Handle {
     } else return openNonBlocking(path);
 }
 
+/// Open PATH for non-blocking reading only when it refers to a POSIX FIFO.
+/// Rejects regular files and devices via fstat/statx to prevent host file reads.
+pub fn openFifo(path: []const u8) !Handle {
+    if (is_windows) return error.Unsupported;
+    const fd = try openNonBlocking(path);
+    errdefer close(fd);
+    if (!isFifo(fd)) return error.NotAFifo;
+    return fd;
+}
+
+/// True when `handle` is a POSIX FIFO or anonymous pipe (`S_ISFIFO`).
+pub fn isFifo(handle: Handle) bool {
+    if (is_windows) return false;
+    if (builtin.os.tag == .linux) {
+        const linux = std.os.linux;
+        var st: linux.Statx = undefined;
+        if (linux.errno(linux.statx(handle, "", linux.AT.EMPTY_PATH, .{ .TYPE = true }, &st)) != .SUCCESS) {
+            return false;
+        }
+        return (st.mode & linux.S.IFMT) == linux.S.IFIFO;
+    }
+    var st: std.posix.Stat = undefined;
+    if (std.c.fstat(handle, &st) != 0) return false;
+    return (st.mode & std.posix.S.IFMT) == std.posix.S.IFIFO;
+}
+
 fn openNonBlocking(path: []const u8) !Handle {
     const z = try std.posix.toPosixPath(path);
     while (true) {
@@ -127,4 +153,19 @@ test "a file opened by path reads its contents and then the end" {
     var bytes: [8]u8 = undefined;
     try std.testing.expectEqual(@as(?usize, 4), self_mod.read(handle, &bytes));
     try std.testing.expectEqual(@as(?usize, 0), self_mod.read(handle, &bytes));
+}
+
+test "openFifo rejects regular files and isFifo accepts POSIX pipes" {
+    if (is_windows) return error.SkipZigTest;
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    try dir.dir.writeFile(std.testing.io, .{ .sub_path = "regular.txt", .data = "secret" });
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = path_buf[0..try dir.dir.realPathFile(std.testing.io, "regular.txt", &path_buf)];
+    try std.testing.expectError(error.NotAFifo, self_mod.openFifo(path));
+
+    const ends = try pipe_pair.create(.{});
+    defer self_mod.close(ends[0]);
+    defer self_mod.close(ends[1]);
+    try std.testing.expect(self_mod.isFifo(ends[0]));
 }

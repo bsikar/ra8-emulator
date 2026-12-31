@@ -284,6 +284,12 @@ pub const Served = struct {
         self.context.clock = board_rtc.clock(self.owner.board());
         self.context.peripherals = .{ .context = &self.owner, .listFn = callbacks.listPeriph };
         self.context.camera = .{ .context = self, .setFn = served_camera.set };
+        self.context.camera_policy = .{
+            .root_dir = ".",
+            .allow_host_paths = true,
+            .allow_stdin = false,
+            .allow_webcam = false,
+        };
         self.owner.session().attachCamera(.{ .context = self, .changeFn = served_camera.setDirect });
         try served_camera.attach(self);
         try served_history.attach(self, allocator, board_profile);

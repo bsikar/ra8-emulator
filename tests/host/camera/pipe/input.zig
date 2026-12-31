@@ -192,14 +192,28 @@ test "pipe frames reach the CEU destination" {
     try std.testing.expectEqual(@as(u32, 4), bench.unit.frames);
 }
 
-test "a pipe is named after its argument" {
+extern "c" fn mkfifo(path: [*:0]const u8, mode: std.posix.mode_t) c_int;
+
+test "a pipe is named after its argument and rejects regular files" {
     if (builtin.os.tag == .windows) return;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "frames", .data = "" });
-    const path = try tmp.dir.realPathFileAlloc(std.testing.io, "frames", allocator);
-    defer allocator.free(path);
-    const text = try std.mem.concat(allocator, u8, &.{ path, ",2x1,rgb24" });
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(root);
+
+    // Regular files must be rejected with error.NotAFifo (RA8EMU-1612).
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "regular.bin", .data = "host-secret" });
+    const reg_spec = try std.fmt.allocPrint(allocator, "{s}/regular.bin,2x1,rgb24", .{root});
+    defer allocator.free(reg_spec);
+    try std.testing.expectError(
+        error.NotAFifo,
+        cli_app.camera_source.open(allocator, std.testing.io, .{ .kind = .pipe, .arg = reg_spec }, &rgb565),
+    );
+
+    const fifo_z = try std.fmt.allocPrintSentinel(allocator, "{s}/frames.fifo", .{root}, 0);
+    defer allocator.free(fifo_z);
+    try std.testing.expectEqual(@as(c_int, 0), mkfifo(fifo_z.ptr, 0o600));
+    const text = try std.mem.concat(allocator, u8, &.{ fifo_z, ",2x1,rgb24" });
     defer allocator.free(text);
     const named = try cli_app.camera_source.open(allocator, std.testing.io, .{ .kind = .pipe, .arg = text }, &rgb565);
     defer named.close();
