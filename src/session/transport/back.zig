@@ -280,7 +280,7 @@ fn outsideWindowFallback(
     back.base = chosen;
     back.cursor = cur_pos;
     back.restored = false;
-    back.windowed = earlier_win == null;
+    back.windowed = back.windowed or earlier_win == null;
     back.rebuilding = false;
     back.target = null;
     back.seen = null;
