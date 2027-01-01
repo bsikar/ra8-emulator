@@ -260,18 +260,18 @@ fn formatSmallInt(buf: []u8, type_name: []const u8, bytes: []const u8) []const u
             2 => std.mem.readInt(i16, bytes[0..2], .little),
             else => @bitCast(uval),
         };
-        return std.fmt.bufPrint(buf, "{d} (0x{X:0>8})", .{ sval, uval }) catch "<fmt>";
+        return std.fmt.bufPrint(buf, "{d}", .{sval}) catch "<fmt>";
     }
-    return std.fmt.bufPrint(buf, "{d} (0x{X:0>8})", .{ uval, uval }) catch "<fmt>";
+    return std.fmt.bufPrint(buf, "{d}", .{uval}) catch "<fmt>";
 }
 
 fn formatInt64(buf: []u8, type_name: []const u8, bytes: []const u8) []const u8 {
     const uval = std.mem.readInt(u64, bytes[0..8], .little);
     if (isSignedType(type_name)) {
         const sval: i64 = @bitCast(uval);
-        return std.fmt.bufPrint(buf, "{d} (0x{X:0>16})", .{ sval, uval }) catch "<fmt>";
+        return std.fmt.bufPrint(buf, "{d}", .{sval}) catch "<fmt>";
     }
-    return std.fmt.bufPrint(buf, "{d} (0x{X:0>16})", .{ uval, uval }) catch "<fmt>";
+    return std.fmt.bufPrint(buf, "{d}", .{uval}) catch "<fmt>";
 }
 
 fn formatPtrPreview(buf: []u8, view: session.core_view.View, ptr: u32) []const u8 {
@@ -376,12 +376,12 @@ test "inspect_fmt formats >4-byte u64/i64/f64 and expandable aggregates (RA8EMU-
     var u64_bytes: [8]u8 = undefined;
     std.mem.writeInt(u64, &u64_bytes, 0x0102_0304_0506_0708, .little);
     const u64_str = formatInt64(&buf, "u64", &u64_bytes);
-    try std.testing.expect(std.mem.indexOf(u8, u64_str, "0x0102030405060708") != null);
+    try std.testing.expectEqualStrings("72623859790382856", u64_str);
 
     var i64_bytes: [8]u8 = undefined;
     std.mem.writeInt(i64, &i64_bytes, -42, .little);
     const i64_str = formatInt64(&buf, "i64", &i64_bytes);
-    try std.testing.expect(std.mem.startsWith(u8, i64_str, "-42 "));
+    try std.testing.expectEqualStrings("-42", i64_str);
 
     var pool: ChildPool = .{};
     const ref = pool.add(.{ .core = .cpu0, .address = 0x2200_0100, .size = 16, .kind = .bytes });

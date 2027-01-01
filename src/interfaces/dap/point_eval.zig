@@ -38,6 +38,30 @@ pub const HitCond = struct {
     }
 };
 
+/// Check whether `expr` is a valid register/integer condition expression.
+pub fn isValidCondition(expr: []const u8) bool {
+    const trimmed = std.mem.trim(u8, expr, " \t");
+    if (trimmed.len == 0) return false;
+    const ops = [_][]const u8{ "==", "!=", "<=", ">=", "<", ">", "&" };
+    for (ops) |op| {
+        if (std.mem.indexOf(u8, trimmed, op)) |pos| {
+            return isValidAtom(trimmed[0..pos]) and isValidAtom(trimmed[pos + op.len ..]);
+        }
+    }
+    return isValidAtom(trimmed);
+}
+
+fn isValidAtom(raw: []const u8) bool {
+    const s = std.mem.trim(u8, raw, " \t$");
+    if (s.len == 0) return false;
+    const parsed: ?u32 = std.fmt.parseInt(u32, s, 0) catch null;
+    if (parsed != null) return true;
+    var lower_buf: [16]u8 = undefined;
+    if (s.len > lower_buf.len) return false;
+    const lower = std.ascii.lowerString(&lower_buf, s);
+    return std.meta.stringToEnum(session.api.Register, lower) != null;
+}
+
 /// Evaluate a simple register/value condition like `r0 == 1`, `pc != 0x100`, `r1 >= r2`, `r0 & 4`.
 pub fn evalCondition(live: *session.api.Session, core: session.api.Core, expr: []const u8) bool {
     const trimmed = std.mem.trim(u8, expr, " \t");

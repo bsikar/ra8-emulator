@@ -10,9 +10,10 @@ const ready = @import("ra8_host").sock.ready;
 const session = @import("ra8_session");
 
 pub const usage =
-    "usage: ra8_emulator dap [--part NAME] [--cpu1 CPU1.elf] PORT [IMAGE]\n" ++
+    "usage: ra8_emulator dap [--persist] [--part NAME] [--cpu1 CPU1.elf] PORT [IMAGE]\n" ++
     "  --part NAME       target machine (default ra8d2; alias --device)\n" ++
     "  --cpu1 CPU1.elf   optional companion CPU1 ELF image\n" ++
+    "  --persist         keep listening for reconnects after disconnect\n" ++
     "  -h, --help        show this help message and exit\n";
 
 pub const Owner = struct {
@@ -54,6 +55,7 @@ pub const Owner = struct {
 pub const Args = struct {
     machine: *const machine_mod.Machine = &machine_mod.catalog.ra8d2,
     cpu1: ?[]const u8 = null,
+    persist: bool = false,
     port: u16,
     image: ?[]const u8 = null,
 };
@@ -63,6 +65,7 @@ pub const Args = struct {
 const ParseState = struct {
     machine: *const machine_mod.Machine = &machine_mod.catalog.ra8d2,
     cpu1: ?[]const u8 = null,
+    persist: bool = false,
     rest: [4][]const u8 = undefined,
     len: usize = 0,
 };
@@ -78,6 +81,7 @@ pub fn parseArgs(argv: []const []const u8, machines: []const *const machine_mod.
     return .{
         .machine = st.machine,
         .cpu1 = st.cpu1,
+        .persist = st.persist,
         .port = port,
         .image = if (st.len == 4) st.rest[3] else null,
     };
@@ -99,6 +103,10 @@ fn stepDapArg(
         i.* += 1;
         if (i.* >= argv.len or st.cpu1 != null) return false;
         st.cpu1 = argv[i.*];
+        return true;
+    }
+    if (i.* >= 2 and std.mem.eql(u8, argv[i.*], "--persist")) {
+        st.persist = true;
         return true;
     }
     if (st.len == st.rest.len) return false;
@@ -133,8 +141,7 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !
             return 1;
         };
     }
-    const persist = args.image != null;
-    listenMode(allocator, io, args.port, &adapter, persist) catch |err| {
+    listenMode(allocator, io, args.port, &adapter, args.persist, args.image != null) catch |err| {
         std.debug.print("dap: tcp:127.0.0.1:{d}: {s}\n", .{ args.port, @errorName(err) });
         return 1;
     };
@@ -142,7 +149,7 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !
 }
 
 pub fn listen(allocator: std.mem.Allocator, io: std.Io, port: u16, adapter: *dap.adapter.Adapter) !void {
-    return listenMode(allocator, io, port, adapter, false);
+    return listenMode(allocator, io, port, adapter, false, false);
 }
 
 pub fn listenMode(
@@ -151,6 +158,7 @@ pub fn listenMode(
     port: u16,
     adapter: *dap.adapter.Adapter,
     persist: bool,
+    attach_mode: bool,
 ) !void {
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
     var server = try address.listen(io, .{ .reuse_address = true });
@@ -163,7 +171,8 @@ pub fn listenMode(
             if (!persist) return err;
             std.log.warn("dap: client disconnected: {s}", .{@errorName(err)});
         };
-        if (!persist) return;
+        const stay = persist or (attach_mode and adapter.keep_alive);
+        if (!stay) return;
         adapter.resetForReconnect();
     }
 }

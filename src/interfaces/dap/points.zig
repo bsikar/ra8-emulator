@@ -238,7 +238,10 @@ pub const Points = struct {
         const cond_v = p.get(item, "condition");
         if (cond_v != .null) {
             const s = try p.text(cond_v);
-            if (s.len > 0) meta.condition = s;
+            if (s.len > 0) {
+                if (!eval.isValidCondition(s)) return error.InvalidArguments;
+                meta.condition = s;
+            }
         }
         const hit_v = p.get(item, "hitCondition");
         if (hit_v != .null) {

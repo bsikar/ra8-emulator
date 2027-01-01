@@ -26,6 +26,7 @@ pub const Adapter = struct {
     stop_on_entry: bool = true,
     no_debug: bool = false,
     closed: bool = false,
+    keep_alive: bool = false,
     inspect: inspection.Inspection = .{},
     points: Points = .{},
     out_stream: output.Stream = .{},
@@ -59,6 +60,7 @@ pub const Adapter = struct {
         self.stop_on_entry = true;
         self.no_debug = false;
         self.closed = false;
+        self.keep_alive = false;
         self.stopped_after = null;
         self.pending = null;
     }
@@ -117,7 +119,7 @@ pub const Adapter = struct {
         if (equal(command, "initialize")) return self.initialize(args, out);
         if (!self.initialized or self.closed) return error.InvalidState;
         if (equal(command, "launch") or equal(command, "attach")) return self.connect(args, equal(command, "launch"));
-        if (equal(command, "disconnect")) return self.disconnect();
+        if (equal(command, "disconnect")) return self.disconnect(args);
         if (!self.connected) return error.NotAttached;
         const target = self.target.?;
         if (try self.dispatchWhileRunning(target, command, args, out)) return;
@@ -187,7 +189,9 @@ pub const Adapter = struct {
         return false;
     }
 
-    fn disconnect(self: *Adapter) !void {
+    fn disconnect(self: *Adapter, args: p.Value) !void {
+        const term = try boolean(args, "terminateDebuggee", true);
+        self.keep_alive = !term;
         if (self.target) |t| {
             _ = try t.session.interrupt(t.session.currentCore());
             self.out_stream.detach(t.session);
