@@ -1,4 +1,7 @@
 # RA8D2 EK development board, profile format version 1.
+# NOTE: ospi (256 MiB) and sdram (128 MiB) retain the controller aperture
+# ceilings for backward compatibility with existing fixtures; physical EK-RA8D2
+# BOM parts are 64 MiB Octo-SPI NOR (MX25UW51245G) and 64 MiB SDRAM.
 version=1
 ospi=size:268435456,width:8,clock_hz:166666667,latency_cycles:8,burst:incrementing16
 sdram=size:134217728,width:32,clock_hz:133000000,latency_cycles:3,burst:incrementing16

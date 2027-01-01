@@ -82,6 +82,7 @@ const poeg = @import("ra8_chip").periph.poeg;
 const prcr = @import("ra8_chip").periph.prcr;
 const pscu = @import("ra8_chip").periph.pscu;
 const ra4t1_periph = @import("ra8_chip").vendor.renesas.ra4t1;
+const ra8e1_periph = @import("ra8_chip").vendor.renesas.ra8e1.periph;
 const reboot = @import("ra8_chip").core.reboot;
 const reset = @import("ra8_chip").periph.reset;
 const rsip = @import("ra8_chip").periph.rsip;
@@ -344,9 +345,7 @@ pub const Board = struct {
     control: scb.Scb,
     /// CPU0's owed CFSR/HFSR clears: src/chip/periph/fault/clear.zig.
     clears: fault_clear.Clears,
-    /// The Arm cache window in the PPB: the geometry the firmware reads out
-    /// of CTR before every by-address maintenance call, and the maintenance
-    /// it then asks for. Primed and polled like AIRCR beside it.
+    /// Arm cache window in the PPB (CTR geometry and by-address maintenance).
     caches: cache.Cache,
     /// The MPU window, beside the cache one and primed the same way: TYPE is
     /// hardwired, so nothing would have put the region count there.
@@ -355,11 +354,11 @@ pub const Board = struct {
     regions_ns: mpu.Mpu,
     /// MPU enforcement: the traps kept over the read-only regions while
     /// CTRL.ENABLE stands, and what they caught. Beside the table because
-    /// one is what the firmware programmed, the other what the engine does.
     guard: mpu_guard.Guard,
     partitions: sau.Sau,
     ra4t1: ra4t1_periph.State = .{},
     ext: periph_ext.Ext = .{},
+    ra8e1: ra8e1_periph.State = .{},
     reboot: ?*reboot.Reboot = null,
     event_sink: ?event_sink_api.EventSink = null,
     frame_tap: ?*frame_tap.Tap = null,

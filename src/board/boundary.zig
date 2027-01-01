@@ -82,7 +82,7 @@ pub fn tickFrom(self: *Board, core: Guest, instructions: u32, issuer: chip.perip
         if (channel.device) |device| device.tick(&self.pins);
     }
     self.console_input.poll(&self.serial);
-    if (mode == .ra8_dual) pollDualInputs(self);
+    if (mode == .ra8_dual or mode == .ra8e1) pollDualInputs(self);
     construct.tickCustomPart(self, before_ns, instructions);
     try raisePinEdges(self, core);
     try drainEvents(self, core, mode);
@@ -146,6 +146,7 @@ fn drainEvents(self: *Board, core: Guest, mode: chip.core.machine.memory.Periphe
     try drain(self, core, self.dma.dueEvents());
     try drain(self, core, self.usb.dueEvents());
     try drain(self, core, self.links.takeEvents());
+    if (mode == .ra8e1) try drain(self, core, self.ra8e1.dueEvents());
     if (mode != .ra8_dual) return;
     try drain(self, core, self.mailbox.dueEvents());
     try drain(self, core, self.npu.dueEvents());

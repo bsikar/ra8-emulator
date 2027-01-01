@@ -55,7 +55,16 @@ pub const field = struct {
     pub const spb_shift: u5 = 16;
     /// LSBF, bit 12.
     const lsbf: u32 = 0x0000_1000;
+    /// SSLA[6:4], chip-select line index (`000=SSL0 .. 011=SSL3`, HUM Ch 43.2.7).
+    pub const ssla: u32 = 0x0000_0070;
+    pub const ssla_shift: u5 = 4;
 };
+
+/// Decode the active chip-select line (`SSL0..SSL3`) from `SPCMD0.SSLA`.
+pub fn selectOf(spcmd0: u32) u2 {
+    const raw = (spcmd0 & field.ssla) >> field.ssla_shift;
+    return if (raw < 4) @intCast(raw) else 0;
+}
 
 /// The SPB encodings ra8_hal/regs/spi.zig names.
 pub const spb = struct {

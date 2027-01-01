@@ -18,6 +18,7 @@ const std = @import("std");
 
 const bounded = @import("../../core/bounded.zig");
 
+const ChipEventTable = @import("../elc/chip_events.zig").ChipEventTable;
 const clk = @import("clock.zig");
 const periph = @import("../registry.zig");
 
@@ -261,9 +262,14 @@ pub const Agt = struct {
     channels: [channels]Channel = @splat(.{}),
     /// Channel 0 underflows not yet handed to the event path.
     pending: u32 = 0,
+    agt0_event: u16 = event.agt0,
 
     pub fn init() Agt {
         return .{};
+    }
+
+    pub fn setEvents(self: *Agt, table: ChipEventTable) void {
+        self.agt0_event = table.agt0_int;
     }
 
     /// One boundary. Channels count in index order, so AGT0's underflow is
@@ -286,7 +292,7 @@ pub const Agt = struct {
         var due = Due{};
         if (self.pending == 0) return due;
         self.pending -= 1;
-        due.appendAssumeCapacity(event.agt0);
+        due.appendAssumeCapacity(self.agt0_event);
         return due;
     }
 

@@ -111,9 +111,12 @@ pub const Plugs = struct {
         }
         if (at == .spi) {
             const unit = &self.board.spi.channels[at.spi.channel];
-            if (unit.device) |part| if (floating.holds(part)) {
-                unit.device = null;
-            };
+            if (unit.device) |part| {
+                if (floating.holds(part)) unit.device = null;
+            }
+            if (unit.devices[at.spi.select]) |part| {
+                if (floating.holds(part)) unit.devices[at.spi.select] = null;
+            }
         }
         try plug.one(self.board, made.device, at);
         self.note(at, made.model.name);
@@ -177,7 +180,7 @@ pub const Plugs = struct {
             .i2c => |where| {
                 _ = self.line(where.line).detach(where.address) orelse return Error.NothingFitted;
             },
-            .spi => |where| try self.unplugSpi(where.channel),
+            .spi => |where| try self.unplugSpi(where.channel, where.select),
             .uart => |where| {
                 const unit = &self.board.serial.channels[where.channel];
                 if (unit.device == null) return Error.NothingFitted;
@@ -190,11 +193,12 @@ pub const Plugs = struct {
         }
     }
 
-    fn unplugSpi(self: *Plugs, channel: usize) Error!void {
+    fn unplugSpi(self: *Plugs, channel: usize, select: u2) Error!void {
         const unit = &self.board.spi.channels[channel];
-        const part = unit.device orelse return Error.NothingFitted;
+        const part = unit.devices[select] orelse unit.device orelse return Error.NothingFitted;
         if (floating.holds(part)) return Error.NothingFitted;
-        unit.device = floating.device;
+        unit.devices[select] = null;
+        if (unit.device != null and unit.device.?.context == part.context) unit.device = floating.device;
         const removed = self.panels[channel] orelse return;
         self.panels[channel] = null;
         if (self.board.asks.attached_eink != removed) return;
@@ -210,6 +214,9 @@ pub const Plugs = struct {
     fn line(self: *Plugs, which: endpoint.Line) *riic_bus.Registry {
         return switch (which) {
             .riic => &self.board.wire.controller.devices,
+            .riic0 => &self.board.wire.controller.channel_devices[0],
+            .riic1 => &self.board.wire.controller.channel_devices[1],
+            .riic2 => &self.board.wire.controller.channel_devices[2],
             .touch => &self.board.wire.touchline.devices,
         };
     }

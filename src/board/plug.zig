@@ -22,6 +22,7 @@ const parts = @import("ra8_components").parts;
 const periph = @import("ra8_chip").periph.registry;
 const profile = @import("profile.zig");
 const request = @import("ra8_components").request;
+const riic_bus = @import("ra8_chip").periph.riic.bus;
 
 pub const Error = error{ ChannelTaken, NothingFitted, TooManyOwnedParts };
 
@@ -117,12 +118,19 @@ fn faulted(board: *Board, arena: std.mem.Allocator, device: catalog.Device, want
     const out = try fault_spec.apply(arena, device, mode, &board.time.base);
     if (mode == .bus_low) {
         if (wanted.at != .i2c) return catalog.Error.WrongEndpoint;
-        switch (wanted.at.i2c.line) {
-            .riic => board.wire.controller.devices.hold(true),
-            .touch => board.wire.touchline.devices.hold(true),
-        }
+        i2cRegistry(board, wanted.at.i2c.line).hold(true);
     }
     return out;
+}
+
+fn i2cRegistry(board: *Board, line: endpoint.Line) *riic_bus.Registry {
+    return switch (line) {
+        .riic => &board.wire.controller.devices,
+        .riic0 => &board.wire.controller.channel_devices[0],
+        .riic1 => &board.wire.controller.channel_devices[1],
+        .riic2 => &board.wire.controller.channel_devices[2],
+        .touch => &board.wire.touchline.devices,
+    };
 }
 
 /// `--fault @ENDPOINT=MODE`: the part the board fitted at that I2C address
@@ -130,10 +138,7 @@ fn faulted(board: *Board, arena: std.mem.Allocator, device: catalog.Device, want
 pub fn fitted(board: *Board, arena: std.mem.Allocator, wanted: request.Request) !void {
     if (wanted.at != .i2c) return catalog.Error.WrongEndpoint;
     const mode = wanted.fault orelse return;
-    const registry = switch (wanted.at.i2c.line) {
-        .riic => &board.wire.controller.devices,
-        .touch => &board.wire.touchline.devices,
-    };
+    const registry = i2cRegistry(board, wanted.at.i2c.line);
     const found = registry.find(wanted.at.i2c.address) orelse return Error.NothingFitted;
     const out = try fault_spec.apply(arena, .{ .i2c = found.* }, mode, &board.time.base);
     if (mode == .bus_low) return registry.hold(true);
@@ -147,8 +152,8 @@ pub fn one(board: *Board, device: catalog.Device, at: endpoint.Endpoint) !void {
         .spi => |part| {
             if (at != .spi or at.spi.channel >= board.spi.channels.len) return catalog.Error.WrongEndpoint;
             const unit = &board.spi.channels[at.spi.channel];
-            if (unit.device != null) return Error.ChannelTaken;
-            board.spi.attachDevice(at.spi.channel, part);
+            if (unit.devices[at.spi.select] != null) return Error.ChannelTaken;
+            board.spi.attachDeviceOn(at.spi.channel, at.spi.select, part);
         },
         .uart => |part| {
             if (at != .uart or at.uart.channel >= board.serial.channels.len) return catalog.Error.WrongEndpoint;
@@ -308,4 +313,30 @@ test "plug.one refuses out-of-range UART channel instead of panicking" {
     const made, _ = try testMake(arena.allocator(), "modem@uart:sci4");
     const bad_at: endpoint.Endpoint = .{ .uart = .{ .channel = 10 } };
     try std.testing.expectError(catalog.Error.WrongEndpoint, one(&board, made.device, bad_at));
+}
+
+test "plug supports riic0..2 channel isolation and per-SSL SPI device routing" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var board = Board.init(std.testing.allocator);
+    defer board.deinit();
+
+    const asks = [_]request.Request{
+        try request.parse("max17048@i2c:riic0@0x36"),
+        try request.parse("max17048@i2c:riic1@0x36"),
+        try request.parse("eink@spi:spi1@ssl0"),
+        try request.parse("eink@spi:spi1@ssl2"),
+    };
+    board.asks.keep(arena.allocator(), &asks);
+    try all(&board);
+
+    try std.testing.expect(board.wire.controller.channel_devices[0].find(0x36) != null);
+    try std.testing.expect(board.wire.controller.channel_devices[1].find(0x36) != null);
+    try std.testing.expect(board.wire.controller.channel_devices[2].find(0x36) == null);
+    try std.testing.expect(board.spi.channels[1].devices[0] != null);
+    try std.testing.expect(board.spi.channels[1].devices[2] != null);
+    try std.testing.expect(board.spi.channels[1].devices[0].?.context != board.spi.channels[1].devices[2].?.context);
+
+    const dup, const dup_at = try testMake(arena.allocator(), "eink@spi:spi1@ssl2");
+    try std.testing.expectError(error.ChannelTaken, one(&board, dup.device, dup_at));
 }

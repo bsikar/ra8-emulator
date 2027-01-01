@@ -39,7 +39,6 @@ pub const console_channel: usize = 8;
 /// The FPB-RA8E1 console channel and event map live in `event.zig`.
 pub const ra8e1_console_channel = event.ra8e1_console_channel;
 const ConsoleEvents = event.ConsoleEvents;
-const ra8e1_console_events = event.ra8e1_console;
 
 pub const off_rdr: u32 = 0x00;
 pub const off_tdr: u32 = 0x04;
@@ -72,6 +71,7 @@ pub const Errors = error_latches.Errors;
 pub const fifo = sci_status.fifo;
 
 /// The ELC event numbers the console channel raises: event.zig.
+const ChipEventTable = @import("../elc/chip_events.zig").ChipEventTable;
 pub const event = @import("event.zig");
 
 /// The console events armed and satisfied at one moment. Bounded because
@@ -171,10 +171,13 @@ pub const Sci = struct {
         return .{};
     }
 
-    /// Route the line-buffered console and ELC events to `SCI9` for RA8E1.
+    pub fn setEvents(self: *Sci, table: ChipEventTable) void {
+        self.console_index = table.sci_console_channel;
+        self.console_events = .{ .rxi = table.sci_rxi, .txi = table.sci_txi, .tei = table.sci_tei };
+    }
+
     pub fn configureRa8e1(self: *Sci) void {
-        self.console_index = ra8e1_console_channel;
-        self.console_events = ra8e1_console_events;
+        self.setEvents(ChipEventTable.ra8e1);
     }
 
     pub fn quiet(self: *const Sci) bool {
@@ -205,12 +208,7 @@ pub const Sci = struct {
         self.channels[channel].device = on_line;
     }
 
-    /// The console events that are due right now. The transmitter is always
-    /// drained in this model, so TXI and TEI are due whenever the firmware has
-    /// their enables set alongside TE; RXI is due only while the receiver is
-    /// enabled and a host byte is actually queued. Raised at the chunk
-    /// boundary by whoever owns the event links, which keeps this file free of
-    /// any knowledge of the interrupt controller.
+    /// Console events due now (TXI/TEI when enabled with TE; RXI when RX queued).
     pub fn dueEvents(self: *const Sci) Due {
         var due = Due{};
         const channel = &self.channels[self.console_index];

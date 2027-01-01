@@ -156,7 +156,7 @@ pub fn cortexM33Machine(comptime cfg: M33Config) Machine {
             }),
         },
         .memory = memoryMap(cfg.layout),
-        .part = .ra8d2,
+        .part = .generic,
         .source = cfg.source,
     };
 }
@@ -179,7 +179,7 @@ pub fn cortexM55Machine(comptime cfg: M55Config) Machine {
             }),
         },
         .memory = memoryMap(cfg.layout),
-        .part = .ra8d2,
+        .part = .generic,
         .source = cfg.source,
     };
 }
@@ -199,7 +199,7 @@ pub fn cortexM85Machine(comptime cfg: M85Config) Machine {
             }),
         },
         .memory = memoryMap(cfg.layout),
-        .part = .ra8d2,
+        .part = .generic,
         .source = cfg.source,
     };
 }

@@ -13,6 +13,7 @@
 //! and non-RX-FIFO interrupts are not modelled.
 const std = @import("std");
 
+const ChipEventTable = @import("../elc/chip_events.zig").ChipEventTable;
 const errors = @import("error_flags.zig");
 pub const fifo = @import("fifo.zig");
 const lanes = @import("../lanes.zig");
@@ -262,9 +263,14 @@ pub const Canfd = struct {
     raised: bool = false,
     /// Events handed to the board's event path.
     wakes: u32 = 0,
+    rxf_event: u16 = event.can0_rxf,
 
     pub fn init() Canfd {
         return .{};
+    }
+
+    pub fn setEvents(self: *Canfd, table: ChipEventTable) void {
+        self.rxf_event = table.can0_rxf;
     }
 
     pub fn quiet(self: *const Canfd) bool {
@@ -281,7 +287,7 @@ pub const Canfd = struct {
         if (!self.raised) return due;
         self.raised = false;
         self.wakes +%= 1;
-        due.appendAssumeCapacity(event.can0_rxf);
+        due.appendAssumeCapacity(self.rxf_event);
         return due;
     }
 

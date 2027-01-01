@@ -132,6 +132,7 @@ pub const omitted = .{
     .{ .name = "rsip", .reason = "Unmodelled RSIP-E50D telemetry and strict flag outside RA8 snapshot sections" },
     .{ .name = "irq_override", .reason = "Optional embedder external interrupt source wiring" },
     .{ .name = "hx", .reason = "Optional HX6538 peripheral bank and direct IRQ latches outside RA8 sections" },
+    .{ .name = "ra8e1", .reason = "Optional RA8E1 peripheral bank outside RA8 dual-core snapshot sections" },
     .{ .name = "custom_part", .reason = "Optional external custom-part plugin outside RA8 snapshot sections" },
 };
 pub fn complete(comptime Board: type) bool {

@@ -86,7 +86,13 @@ pub const Graph = struct {
 
 /// A registered wrapper carries its real line; an orphan has no live slot.
 fn i2cEndpoint(board: *Board, device: chip.periph.riic.bus.Device) Endpoint {
-    const registries = .{ &board.wire.controller.devices, &board.wire.touchline.devices };
+    const registries = .{
+        &board.wire.controller.devices,
+        &board.wire.touchline.devices,
+        &board.wire.controller.channel_devices[0],
+        &board.wire.controller.channel_devices[1],
+        &board.wire.controller.channel_devices[2],
+    };
     inline for (registries, 0..) |registry, line| {
         if (registryHasDevice(registry, device.context)) {
             return .{ .i2c = .{ .line = @fromBackingInt(line), .address = device.address } };

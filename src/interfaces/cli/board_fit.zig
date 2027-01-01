@@ -12,6 +12,7 @@ const cli = @import("cli.zig");
 const host_sock = @import("ra8_host").sock;
 const host_worker = @import("ra8_host").worker;
 const pacing = @import("ra8_session").run.pacing;
+const Part = @import("ra8_chip").core.part.Part;
 const parts_dir = @import("ra8_rpc").parts_dir;
 const profile = @import("ra8_board").profile;
 const request = @import("ra8_components").request;
@@ -55,17 +56,26 @@ pub fn applyPartsDir(allocator: std.mem.Allocator, io: std.Io, options: *cli.Opt
         options.machine = chosen;
         options.part = chosen.part;
     }
-    if (options.board_profile == null) options.board_profile = loaded.profile_path;
-    if (options.sdhi.image == null and options.sdhi.dir == null and options.sdhi.app_count == 0) {
-        if (loaded.sd_image_path) |img| {
-            options.sdhi.image = img;
-            options.sdhi.writable = options.sdhi.writable or m.sd_writable;
-        }
-    }
+    applyPartsMedia(options, loaded);
     for (m.attachItems()) |ask| {
         if (options.attach_count >= options.attaches.len) return error.TooManyAttaches;
         options.attaches[options.attach_count] = ask;
         options.attach_count += 1;
+    }
+}
+
+fn applyPartsMedia(options: *cli.Options, loaded: parts_dir.Loaded) void {
+    if (options.board_profile == null) options.board_profile = loaded.profile_path;
+    if (options.sdhi.image == null and options.sdhi.dir == null and options.sdhi.app_count == 0) {
+        if (loaded.sd_image_path) |img| {
+            options.sdhi.image = img;
+            options.sdhi.writable = options.sdhi.writable or loaded.manifest.sd_writable;
+        }
+    }
+    if (options.camera.kind == .gradient and !options.history.camera_set) {
+        if (loaded.camera_image_path) |img| {
+            options.camera = .{ .kind = .image, .arg = img };
+        }
     }
 }
 
@@ -85,7 +95,14 @@ pub fn fit(board: *Board, allocator: std.mem.Allocator, io: std.Io, options: cli
     board.clock.pace.mode = .virtual;
     if (options.rtc_start) |start| board.clock.seed(try rtc_start.resolve(start, io));
     board.panel_vsync = options.panel_vsync;
-    const profile_fits = try loadProfile(allocator, io, options.board_profile, chosen.memory.attach_ra8_blocks);
+    const profile_fits = try loadProfile(
+        allocator,
+        io,
+        options.board_profile,
+        chosen.part,
+        chosen.memory.attach_ra8_blocks,
+    );
+    profile_fits.applyFrontPanel(&board.pins, &board.touch_input);
     board.external_memory = profile_fits.memory;
     if (chosen.memory.has_external) try board.nor.resize(profile_fits.memory.ospi.size);
     var asks: [profile.max_fits + request.max]request.Request = undefined;
@@ -148,9 +165,43 @@ fn setBattery(board: *Board, options: cli.Options) !void {
     };
 }
 
-/// Load a selected profile, or the shipped EK-RA8D2 default when RA8 blocks attach.
-fn loadProfile(allocator: std.mem.Allocator, io: std.Io, path: ?[]const u8, attach_ra8: bool) !profile.Profile {
-    const profile_path = path orelse return profile.resolveDefault(null, attach_ra8);
+/// Load a selected profile, or the shipped default for `which`.
+fn loadProfile(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    path: ?[]const u8,
+    which: Part,
+    attach_ra8: bool,
+) !profile.Profile {
+    const profile_path = path orelse return profile.resolveForPart(null, which, attach_ra8);
     const contents = try std.Io.Dir.cwd().readFileAlloc(io, profile_path, allocator, .limited(64 * 1024));
     return profile.parse(contents);
+}
+
+test "applyPartsDir wires camera_image and accepts more than 4 catalog attaches" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_abs = try tmp.dir.realPathFileAlloc(std.testing.io, ".", arena.allocator());
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "parts.toml",
+        .data =
+        \\[board]
+        \\base_mcu = "ra8e1"
+        \\camera_image = "frame.ppm"
+        \\attach = "led@gpio:P100"
+        \\attach = "led@gpio:P101"
+        \\attach = "led@gpio:P102"
+        \\attach = "led@gpio:P103"
+        \\attach = "led@gpio:P104"
+        \\attach = "led@gpio:P105"
+        ,
+    });
+    var options: cli.Options = .{ .parts_dir = dir_abs };
+    try applyPartsDir(arena.allocator(), std.testing.io, &options);
+    try std.testing.expectEqual(@as(usize, 6), options.attach_count);
+    try std.testing.expectEqual(@as(usize, 16), request.max);
+    try std.testing.expectEqual(options.camera.kind, .image);
+    try std.testing.expect(std.mem.endsWith(u8, options.camera.arg, "frame.ppm"));
 }

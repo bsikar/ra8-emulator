@@ -102,7 +102,7 @@ pub const machine: machine_mod.Machine = .{
     .aliases = &.{"fpb-ra4t1"},
     .cores = .{ .primary = primary_core },
     .memory = &memory_map,
-    .part = .ra8d2,
+    .part = .ra4t1,
     .source = "R01UH0999EJ0140 Rev.1.40; R20UT5524EG0100 Rev.1.00",
 };
 

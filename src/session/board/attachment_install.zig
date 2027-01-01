@@ -191,17 +191,31 @@ fn installBusChannels(next: *graph.Graph, top: *const Topology, board: *Board) v
     const registries = [_]*@TypeOf(board.wire.controller.devices){
         &board.wire.controller.devices,
         &board.wire.touchline.devices,
+        &board.wire.controller.channel_devices[0],
+        &board.wire.controller.channel_devices[1],
+        &board.wire.controller.channel_devices[2],
     };
     for (registries, 0..) |registry, line| {
         for (&registry.devices, top.i2c[line]) |*slot, entry| {
             assignBusSlot(slot, if (entry) |ref| next.nodes[ref.id].device.i2c else null, preserve);
         }
     }
-    for (&board.spi.channels, top.spi) |*unit, entry| {
-        assignBusSlot(&unit.device, if (entry) |ref| next.nodes[ref.id].device.spi else null, preserve);
-    }
+    installSpiChannels(next, top, board, preserve);
     for (&board.serial.channels, top.uart) |*unit, entry| {
         assignBusSlot(&unit.device, if (entry) |ref| next.nodes[ref.id].device.uart else null, preserve);
+    }
+}
+
+fn installSpiChannels(next: *graph.Graph, top: *const Topology, board: *Board, preserve: bool) void {
+    for (&board.spi.channels, top.spi) |*unit, entry| {
+        const restored = if (entry) |ref| next.nodes[ref.id].device.spi else null;
+        if (!preserve) unit.devices = @splat(null);
+        assignBusSlot(&unit.device, restored, preserve);
+        if (entry) |ref| {
+            if (next.nodes[ref.id].kind != .floating) {
+                unit.devices[ref.at.spi.select] = restored;
+            }
+        }
     }
 }
 

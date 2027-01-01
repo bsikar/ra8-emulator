@@ -52,6 +52,7 @@ const std = @import("std");
 
 const bounded = @import("../../core/bounded.zig");
 
+const ChipEventTable = @import("../elc/chip_events.zig").ChipEventTable;
 pub const clock = @import("clock.zig");
 pub const frequency = @import("frequency.zig");
 const periph = @import("../registry.zig");
@@ -117,12 +118,8 @@ pub const event = struct {
     const periodic: u16 = 0x0BC;
 };
 
-/// Modelled seconds per chunk boundary. dev uses eight boundaries to the
-/// second, which is right for a run loop that ticks thousands of times; this
-/// board's chunk is half a million instructions, so a default run reaches
-/// the boundary about four times and a clock geared like dev's would never
-/// reach its first second. One second per boundary is what makes a
-/// multi-second alarm reachable inside the instruction budget.
+/// Modelled seconds per chunk boundary (one second keeps multi-second alarms
+/// reachable inside the default instruction budget).
 const seconds_per_tick: u8 = 1;
 
 /// Both events can come due in the same boundary.
@@ -133,14 +130,10 @@ pub const Due = bounded.Bounded(u16, 2);
 pub const Rtc = struct {
     reg: [win_span]u8 = @splat(0),
     now: clock.Calendar = .{},
-    /// The sub-second counter: one step a boundary when geared, 64 Hz of
-    /// virtual time otherwise.
+    /// Sub-second counter (1/boundary geared, 64 Hz virtual time).
     r64: u8 = 0,
-    /// The gear the counters move in.
     pace: rtc_pace.Pace = .{},
-    /// The alarm edge: whether the time matched at the last evaluation.
     matched: bool = false,
-    /// Modelled seconds the clock has counted.
     seconds: u32 = 0,
     /// Times the armed alarm came round.
     matches: u32 = 0,
@@ -161,11 +154,18 @@ pub const Rtc = struct {
     count_source: source.Select = .{},
     due_alarm: bool = false,
     due_periodic: bool = false,
+    alarm_event: u16 = event.alarm,
+    periodic_event: u16 = event.periodic,
 
     pub fn init() Rtc {
         var self = Rtc{};
         self.publish();
         return self;
+    }
+
+    pub fn setEvents(self: *Rtc, table: ChipEventTable) void {
+        self.alarm_event = table.rtc_alarm;
+        self.periodic_event = table.rtc_periodic;
     }
 
     pub fn quiet(self: *const Rtc) bool {
@@ -219,11 +219,11 @@ pub const Rtc = struct {
         var due = Due{};
         if (self.due_alarm) {
             self.due_alarm = false;
-            due.appendAssumeCapacity(event.alarm);
+            due.appendAssumeCapacity(self.alarm_event);
         }
         if (self.due_periodic) {
             self.due_periodic = false;
-            due.appendAssumeCapacity(event.periodic);
+            due.appendAssumeCapacity(self.periodic_event);
         }
         return due;
     }

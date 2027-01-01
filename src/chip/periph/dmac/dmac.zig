@@ -24,6 +24,7 @@ const std = @import("std");
 
 const Bounded = @import("../../core/bounded.zig").Bounded;
 
+const ChipEventTable = @import("../elc/chip_events.zig").ChipEventTable;
 const dma_bank = @import("../dma_bank.zig");
 const dma_copy = @import("../dma_copy.zig");
 const Guest = @import("../../core/cpu/memory/guest/guest.zig").Guest;
@@ -185,9 +186,14 @@ pub const Dmac = struct {
     dma_transfers: u64 = 0,
     dma_stall_cycles: u64 = 0,
     bus_contention_cycles: u64 = 0,
+    event_base: u16 = event_base,
 
     pub fn init(bank: *const dma_bank.Bank) Dmac {
         return .{ .bank = bank };
+    }
+
+    pub fn setEvents(self: *Dmac, table: ChipEventTable) void {
+        self.event_base = table.dmac0_int;
     }
 
     pub fn started(self: *const Dmac) bool {
@@ -312,7 +318,7 @@ pub const Dmac = struct {
         channel.dmsts |= field.dtif;
         channel.completions +%= 1;
         if (channel.dmint & field.dtie == 0) return;
-        self.due.append(event_base + @as(u16, @intCast(index))) catch {
+        self.due.append(self.event_base + @as(u16, @intCast(index))) catch {
             self.dropped_events +%= 1;
         };
     }

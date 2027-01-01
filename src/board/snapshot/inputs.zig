@@ -11,7 +11,15 @@ const touch_input = @import("ra8_components").touch_input;
 const valid = @import("input_validation.zig").valid;
 
 const script_skip = .{"events"};
-const touch_skip = .{ "source", "switches", "line" };
+const touch_skip = .{
+    "source",
+    "switches",
+    "owned_switches",
+    "owned_switch_count",
+    "owned_names",
+    "owned_name_lens",
+    "line",
+};
 const reply_skip = .{ "prompt", "text" };
 
 pub fn save(board: anytype, writer: *std.Io.Writer) !void {
