@@ -16,13 +16,13 @@ fn toCore(slot: http.ElfSlot) api.Core {
 }
 
 const core_regs = [_]api.Register{
-    .r0,        .r1,        .r2,      .r3,
-    .r4,        .r5,        .r6,      .r7,
-    .r8,        .r9,        .r10,     .r11,
-    .r12,       .sp,        .lr,      .pc,
-    .xpsr,      .msp,       .psp,     .primask,
-    .basepri,   .faultmask, .control, .fpscr,
-    .msplim,    .psplim,
+    .r0,      .r1,        .r2,      .r3,
+    .r4,      .r5,        .r6,      .r7,
+    .r8,      .r9,        .r10,     .r11,
+    .r12,     .sp,        .lr,      .pc,
+    .xpsr,    .msp,       .psp,     .primask,
+    .basepri, .faultmask, .control, .fpscr,
+    .msplim,  .psplim,
 };
 
 pub fn debugStateJsonAlloc(self: *WebSession, allocator: std.mem.Allocator, slot: http.ElfSlot) ![]u8 {
