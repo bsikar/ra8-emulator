@@ -1,21 +1,26 @@
 //! Thread-safe reusable live web workbench session (`ra8.web.session`,
-//! RA8EMU-1607).
+//! RA8EMU-1607, RA8EMU-1731..1742).
 const std = @import("std");
 
 const audio_mod = @import("audio.zig");
-const Board = @import("ra8_board").board.Board;
 const BoardRegistry = @import("ra8_board").BoardRegistry;
 const cpu1_mod = @import("ra8_session").cpu1.bringup;
+const debug_ops = @import("session_debug.zig");
 const disk_card = @import("ra8_components").sd_card.disk_card;
 const fat_writer = @import("ra8_components").sd_card.fat_writer;
+const gpio_tap = @import("gpio_tap.zig");
 const harness = @import("ra8_session").harness;
 const http = @import("http.zig");
+const inspect_ops = @import("session_inspect.zig");
 const media = @import("session_media.zig");
 const ops = @import("session_ops.zig");
 const png = @import("png.zig");
+const serial_tap = @import("serial_tap.zig");
 const server = @import("server.zig");
+const session_cache = @import("session_cache.zig");
 const session_json = @import("session_json.zig");
 const session_vtable = @import("session_vtable.zig");
+const switches = @import("ra8_board").switches;
 
 pub const Options = struct {
     io: std.Io,
@@ -34,6 +39,7 @@ pub const Options = struct {
     cpu1_insns_per_ms: u64 = 20_000,
     tick_ms: u32 = 10,
     png_compression: png.Compression = .fast,
+    history_frames: u32 = 64,
 };
 
 pub const WebSession = struct {
@@ -48,6 +54,8 @@ pub const WebSession = struct {
     opened: ?harness.Harness = null,
     cpu1: *cpu1_mod.Cpu1,
     audio_tap: *audio_mod.AudioTapRing,
+    serial_tap: *serial_tap.SerialRing,
+    gpio_tap: *gpio_tap.GpioTraceRing,
 
     cpu1_loaded: bool = false,
     cpu0_started: bool = false,
@@ -71,6 +79,10 @@ pub const WebSession = struct {
     cpu1_insns_per_ms: u64 = 20_000,
     tick_ms: u32 = 10,
     png_compression: png.Compression = .fast,
+    history_frames: u32 = 64,
+
+    control_cache: session_cache.ControlValueCache = .{},
+    png_cache: session_cache.PngCache = .{},
 
     pub fn init(allocator: std.mem.Allocator, opts: Options) !*WebSession {
         var owned_reg: ?*BoardRegistry = null;
@@ -88,6 +100,14 @@ pub const WebSession = struct {
         errdefer if (tap) |t| allocator.destroy(t);
         tap.?.* = .{};
 
+        var stap: ?*serial_tap.SerialRing = try allocator.create(serial_tap.SerialRing);
+        errdefer if (stap) |s| allocator.destroy(s);
+        stap.?.* = .{};
+
+        var gtap: ?*gpio_tap.GpioTraceRing = try allocator.create(gpio_tap.GpioTraceRing);
+        errdefer if (gtap) |g| allocator.destroy(g);
+        gtap.?.* = .{};
+
         const name_copy = try allocator.dupe(u8, opts.board_name);
         errdefer allocator.free(name_copy);
 
@@ -101,16 +121,21 @@ pub const WebSession = struct {
             .registry = opts.registry orelse owned_reg.?,
             .cpu1 = cpu1.?,
             .audio_tap = tap.?,
+            .serial_tap = stap.?,
+            .gpio_tap = gtap.?,
             .paused = opts.paused,
             .cpu0_insns_per_ms = @max(opts.cpu0_insns_per_ms, 1),
             .cpu1_insns_per_ms = opts.cpu1_insns_per_ms,
             .tick_ms = @max(opts.tick_ms, 1),
             .png_compression = opts.png_compression,
+            .history_frames = opts.history_frames,
             .sd_writable = opts.sd_writable,
         };
         owned_reg = null;
         cpu1 = null;
         tap = null;
+        stap = null;
+        gtap = null;
         errdefer self.deinitInner();
 
         try ops.loadInitialInputs(self, opts);
@@ -126,6 +151,7 @@ pub const WebSession = struct {
 
     fn deinitInner(self: *WebSession) void {
         self.closeLiveLocked();
+        self.invalidatePngCache();
         if (self.disk_sd) |dc| {
             dc.deinit();
             self.disk_sd = null;
@@ -134,6 +160,8 @@ pub const WebSession = struct {
         if (self.cpu1_elf_bytes) |b| self.allocator.free(b);
         if (self.sd_image_path) |p| self.allocator.free(p);
         self.allocator.free(self.board_name);
+        self.allocator.destroy(self.gpio_tap);
+        self.allocator.destroy(self.serial_tap);
         self.allocator.destroy(self.audio_tap);
         self.allocator.destroy(self.cpu1);
         if (self.owned_registry) |r| self.allocator.destroy(r);
@@ -179,52 +207,17 @@ pub const WebSession = struct {
     }
 
     pub fn touch(self: *WebSession, req: http.TouchRequest) !void {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        const op = &(self.opened orelse return error.NotReady);
-        const brd = op.board();
-        const dims = media.inspectDisplay(brd).dims();
-        if (req.x >= dims.width or req.y >= dims.height) return error.InvalidArgument;
-        switch (req.action) {
-            .down => if (!media.injectTouch(brd, .down, req.x, req.y, 200)) return error.InternalError,
-            .move => if (!media.injectTouch(brd, .move, req.x, req.y, 200)) return error.InternalError,
-            .up => if (!media.injectTouch(brd, .up, req.x, req.y, 0)) return error.InternalError,
-            .tap => try self.touchTapLocked(brd, req.x, req.y, req.ms),
-        }
-    }
-
-    fn touchTapLocked(self: *WebSession, brd: *Board, x: u16, y: u16, hold_ms: u32) !void {
-        if (!media.injectTouch(brd, .down, x, y, 200)) return error.InternalError;
-        if (!self.paused) {
-            const target_ms = @min(@max(hold_ms, self.tick_ms), 500);
-            var elapsed: u32 = 0;
-            while (elapsed < target_ms) : (elapsed += self.tick_ms) {
-                try self.stepMsUnlocked(self.tick_ms);
-                if (!media.touchPending(brd) and elapsed >= hold_ms) break;
-            }
-        }
-        if (!media.injectTouch(brd, .up, x, y, 0)) return error.InternalError;
-        if (!self.paused) {
-            var drain: usize = 0;
-            while (media.touchPending(brd) and drain < 6) : (drain += 1) {
-                try self.stepMsUnlocked(self.tick_ms);
-            }
-        }
+        return ops.touch(self, req);
     }
 
     pub fn control(self: *WebSession, cmd: []const u8, arg: []const u8, out_buf: []u8) ![]const u8 {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        const op = &(self.opened orelse return error.NotReady);
-        const brd = op.board();
-        const res = try media.dispatchControl(brd, cmd, arg, out_buf);
-        if (self.disk_sd) |dc| brd.card.card = dc.line();
-        return res;
+        return ops.control(self, cmd, arg, out_buf);
     }
 
     pub fn encodeFramePng(self: *WebSession, allocator: std.mem.Allocator, after_gen: ?u64) !http.FrameResult {
         var captured: media.CapturedFrame = undefined;
         var compression: png.Compression = .fast;
+        var boot_gen: u32 = 0;
         {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
@@ -232,32 +225,49 @@ pub const WebSession = struct {
             const brd = op.board();
             const meta = media.inspectDisplay(brd);
             compression = self.png_compression;
+            boot_gen = self.boot_generation;
             if (after_gen) |gen| {
-                if (gen == meta.refresh_gen) {
-                    return .{
-                        .png = null,
-                        .refresh_count = meta.refresh_gen,
-                        .width = meta.width,
-                        .height = meta.height,
-                        .format = meta.formatName(),
-                        .frontlight_cool = meta.frontlight_cool,
-                        .frontlight_warm = meta.frontlight_warm,
-                    };
-                }
+                if (gen == meta.refresh_gen) return frameResultFromMeta(meta, null);
+            }
+            if (self.png_cache.match(boot_gen, meta)) |cached| {
+                return frameResultFromMeta(meta, try allocator.dupe(u8, cached));
             }
             captured = try media.captureRawFrame(allocator, brd);
         }
         defer captured.deinit(allocator);
         const png_bytes = try media.encodeCapturedFrame(allocator, &captured, compression);
+        errdefer allocator.free(png_bytes);
+        {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            self.png_cache.store(self.allocator, boot_gen, captured.meta, png_bytes);
+        }
+        return frameResultFromMeta(captured.meta, png_bytes);
+    }
+
+    fn frameResultFromMeta(meta: media.DisplayMeta, png_opt: ?[]u8) http.FrameResult {
         return .{
-            .png = png_bytes,
-            .refresh_count = captured.meta.refresh_gen,
-            .width = captured.meta.width,
-            .height = captured.meta.height,
-            .format = captured.meta.formatName(),
-            .frontlight_cool = captured.meta.frontlight_cool,
-            .frontlight_warm = captured.meta.frontlight_warm,
+            .png = png_opt,
+            .refresh_count = meta.refresh_gen,
+            .width = meta.width,
+            .height = meta.height,
+            .format = meta.formatName(),
+            .frontlight_cool = meta.frontlight_cool,
+            .frontlight_warm = meta.frontlight_warm,
+            .frontlight_enabled = meta.frontlight_enabled,
         };
+    }
+
+    pub fn invalidatePngCache(self: *WebSession) void {
+        self.png_cache.invalidate(self.allocator);
+    }
+
+    pub fn clearControlCache(self: *WebSession) void {
+        self.control_cache.clear();
+    }
+
+    pub fn getCachedControlValue(self: *const WebSession, cmd: []const u8) ?[]const u8 {
+        return self.control_cache.get(cmd);
     }
 
     pub fn readAudioSince(self: *WebSession, seq: u64, out_pcm: []i16) http.AudioChunk {
@@ -276,6 +286,7 @@ pub const WebSession = struct {
         defer self.mutex.unlock(self.io);
         var out: http.EventState = .{
             .audio_seq = self.audio_tap.total_frames,
+            .serial_seq = self.serial_tap.total_bytes,
             .paused = self.paused,
             .boot_generation = self.boot_generation,
         };
@@ -286,9 +297,11 @@ pub const WebSession = struct {
         out.refresh_count = dm.refresh_gen;
         out.frontlight_cool = dm.frontlight_cool;
         out.frontlight_warm = dm.frontlight_warm;
+        out.frontlight_enabled = dm.frontlight_enabled;
         out.fault_count = @intCast(faults.count);
         out.has_critical_fault = faults.hasCritical();
         out.sim_time_ns = brd.time.base.now();
+        out.led_mask = gpio_tap.ledMask(brd);
         return out;
     }
 
@@ -320,6 +333,8 @@ pub const WebSession = struct {
             self.cpu1_loaded = false;
         }
         self.audio_tap.resetStream();
+        self.serial_tap.resetStream();
+        self.gpio_tap.resetStream();
         if (self.opened) |*op| {
             op.deinit();
             self.opened = null;
@@ -327,7 +342,13 @@ pub const WebSession = struct {
         self.cpu0_started = false;
     }
 
-    fn stepMsUnlocked(self: *WebSession, ms: u32) !void {
+    pub fn syncSerialUnlocked(self: *WebSession) void {
+        const op = &(self.opened orelse return);
+        const itm_port = op.session().itmPort(.cpu0) catch null;
+        self.serial_tap.syncBoard(op.board(), itm_port);
+    }
+
+    pub fn stepMsUnlocked(self: *WebSession, ms: u32) !void {
         const op = &(self.opened orelse return error.NotReady);
         const sess = op.session();
         var rem: u32 = @min(ms, 1000);
@@ -335,13 +356,22 @@ pub const WebSession = struct {
             const slice_ms: u32 = @min(rem, 20);
             rem -= slice_ms;
             try sess.setRunBudget(.cpu0, @max(self.cpu0_insns_per_ms * slice_ms, 1));
-            _ = try sess.run(.cpu0, if (self.cpu0_started) .cont else .run);
+            const ended = try sess.run(.cpu0, if (self.cpu0_started) .cont else .run);
             self.cpu0_started = true;
+            if (ended != .count) {
+                self.paused = true;
+                const pc = sess.register(.cpu0, .pc) catch 0;
+                op.history().capture(pc, 1, op.board().time.base.now()) catch |err| {
+                    std.log.debug("web stop history capture skipped: {s}", .{@errorName(err)});
+                };
+                break;
+            }
             if (self.cpu1_loaded and self.cpu1_insns_per_ms > 0) {
                 try sess.setRunBudget(.cpu1, self.cpu1_insns_per_ms * slice_ms);
                 _ = try sess.run(.cpu1, .cont);
             }
         }
+        self.syncSerialUnlocked();
     }
 
     pub fn setNameBuf(self: *WebSession, slot: http.ElfSlot, name: []const u8) void {
@@ -361,7 +391,7 @@ pub const WebSession = struct {
     }
 };
 
-test "WebSession boots built-in ra8d2 and dispatches controls and PNG frames" {
+test "WebSession boots built-in ra8d2, pulses SW1 tap with auto-release, caches PNG, and exposes debugger" {
     const gpa = std.testing.allocator;
     const io = std.testing.io;
 
@@ -376,10 +406,27 @@ test "WebSession boots built-in ra8d2 and dispatches controls and PNG frames" {
     _ = try ws.tick();
     var cbuf: [64]u8 = undefined;
     const sw_res = try ws.control("sw1", "press", &cbuf);
-    try std.testing.expectEqualStrings("sw1=pressed", sw_res);
+    try std.testing.expectEqualStrings("sw1=tapped", sw_res);
+    try std.testing.expect(ws.opened.?.board().pins.pinLevel(switches.user[0].port, switches.user[0].pin));
 
     const frame = try ws.encodeFramePng(gpa, null);
     defer if (frame.png) |p| gpa.free(p);
     try std.testing.expect(frame.png != null);
     try std.testing.expectEqualSlices(u8, &png.png_signature, frame.png.?[0..8]);
+
+    const frame2 = try ws.encodeFramePng(gpa, null);
+    defer if (frame2.png) |p| gpa.free(p);
+    try std.testing.expectEqualSlices(u8, frame.png.?, frame2.png.?);
+
+    const dbg = try debug_ops.debugStateJsonAlloc(ws, gpa, .cpu0);
+    defer gpa.free(dbg);
+    try std.testing.expect(std.mem.indexOf(u8, dbg, "\"regs\":") != null);
+
+    const step_res = try debug_ops.debugStepJsonAlloc(ws, gpa, .cpu0, 2);
+    defer gpa.free(step_res);
+    try std.testing.expect(std.mem.indexOf(u8, step_res, "\"steps\":2") != null);
+
+    const mmio = try inspect_ops.debugMmioJsonAlloc(ws, gpa, "");
+    defer gpa.free(mmio);
+    try std.testing.expect(std.mem.indexOf(u8, mmio, "\"blocks\":") != null);
 }

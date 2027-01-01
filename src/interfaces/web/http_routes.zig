@@ -1,9 +1,10 @@
-//! HTTP/1.1 request dispatch and core API handlers for `ra8.web` (RA8EMU-1607):
-//! index + CSP, auth token cookie/Bearer, status, dynamic `X-Frame-*` PNG frames,
-//! dynamic-geometry touch, controls, lifecycle actions, and PCM audio polling.
+//! HTTP/1.1 request dispatch and core API handlers for `ra8.web` (RA8EMU-1607,
+//! RA8EMU-1728, RA8EMU-1731..1733, RA8EMU-1741, RA8EMU-1743).
 const std = @import("std");
 
 const http = @import("http.zig");
+const http_assets = @import("http_assets.zig");
+const http_debug = @import("http_debug.zig");
 const http_io = @import("http_io.zig");
 const http_security = @import("http_security.zig");
 const http_stream = @import("http_stream.zig");
@@ -107,8 +108,9 @@ pub const ConnCtx = struct {
         )) {
             return self.fail(403, "Forbidden", "cross-site request rejected");
         }
-        if (matched.route == .auth_login) return self.serveAuthLogin();
-        if (!self.checkAuth()) return;
+        if (matched.route == .auth_login) return http_assets.serveAuthLogin(self);
+        if (http_assets.isPublicAsset(matched.route)) return http_assets.serveStaticAsset(self, matched.route);
+        if (!self.checkAuth(matched.route)) return;
         self.dispatchRoute(matched.route);
     }
 
@@ -125,49 +127,26 @@ pub const ConnCtx = struct {
         );
     }
 
-    fn checkAuth(self: *ConnCtx) bool {
+    fn checkAuth(self: *ConnCtx, route: http.Route) bool {
         const expected = self.server.config.auth_token orelse return true;
         if (!http.isRequestAuthorized(self.req, expected)) {
-            http_io.sendUnauthorized(self.io(), self.stream);
+            if (route == .index and http_assets.acceptsHtml(self.req)) {
+                http_assets.serveLoginPage(self);
+            } else {
+                http_io.sendUnauthorized(self.io(), self.stream);
+            }
             return false;
         }
         return true;
     }
 
-    fn serveAuthLogin(self: *ConnCtx) void {
-        if (!http.checkJsonContentType(self.req)) {
-            return self.fail(415, "Unsupported Media Type", "expected application/json");
-        }
-        const body = self.readBodyOrReply(max_json_body_bytes, true) orelse return;
-        defer self.gpa().free(body);
-        var parsed = std.json.parseFromSlice(std.json.Value, self.gpa(), body, .{}) catch {
-            return self.fail400("invalid json");
-        };
-        defer parsed.deinit();
-        if (parsed.value != .object) return self.fail400("invalid login payload");
-        const tok_val = parsed.value.object.get("token") orelse return self.fail400("missing token");
-        if (tok_val != .string) return self.fail400("invalid token");
-        const expected = self.server.config.auth_token orelse {
-            http_io.sendJson(self.io(), self.stream, 200, "OK", "", "{\"ok\":true}");
-            return;
-        };
-        if (!http.constantTimeEql(tok_val.string, expected)) {
-            http_io.sendUnauthorized(self.io(), self.stream);
-            return;
-        }
-        var hbuf: [768]u8 = undefined;
-        const extra = std.fmt.bufPrint(
-            &hbuf,
-            "Set-Cookie: {s}={s}; HttpOnly; SameSite=Strict; Path=/\r\n",
-            .{ http.auth_cookie_name, expected },
-        ) catch return;
-        http_io.sendJson(self.io(), self.stream, 200, "OK", extra, "{\"ok\":true}");
-    }
-
     fn dispatchRoute(self: *ConnCtx, route: http.Route) void {
         switch (route) {
             .index => self.serveIndex(),
-            .auth_login => self.serveAuthLogin(),
+            .asset_css, .asset_js, .asset_login_js, .asset_favicon, .asset_manifest, .asset_sw => {
+                http_assets.serveStaticAsset(self, route);
+            },
+            .auth_login => http_assets.serveAuthLogin(self),
             .status => self.serveJsonGetter(false),
             .sd_list => self.serveJsonGetter(true),
             .frame => self.serveFrame(),
@@ -180,6 +159,17 @@ pub const ConnCtx = struct {
             .pause => self.serveSimpleAction(.pause),
             .@"resume" => self.serveSimpleAction(.@"resume"),
             .audio => self.serveAudio(),
+            .serial => http_debug.serveSerial(self),
+            .serial_tx => http_debug.serveSerialTx(self),
+            .debug_state => http_debug.serveDebugState(self),
+            .debug_disasm => http_debug.serveDebugDisasm(self),
+            .debug_step => http_debug.serveDebugStep(self),
+            .debug_breakpoint => http_debug.serveDebugBreakpoint(self),
+            .debug_rewind => http_debug.serveDebugRewind(self),
+            .debug_memory => http_debug.serveDebugMemory(self),
+            .debug_memory_write => http_debug.serveDebugMemoryWrite(self),
+            .debug_mmio => http_debug.serveDebugMmio(self),
+            .debug_gpio => http_debug.serveDebugGpio(self),
         }
     }
 
@@ -220,11 +210,13 @@ pub const ConnCtx = struct {
         });
         const res = self.server.session.framePng(self.gpa(), after_gen) catch |err| return self.failSession(err);
         defer if (res.png) |p| self.gpa().free(p);
-        var hbuf: [384]u8 = undefined;
+        var hbuf: [448]u8 = undefined;
+        const fl_en: u8 = if (res.frontlight_enabled) 1 else 0;
         const extra = std.fmt.bufPrint(
             &hbuf,
             "X-Frame-Gen: {d}\r\nX-Frame-Width: {d}\r\nX-Frame-Height: {d}\r\nX-Frame-Format: {s}\r\n" ++
-                "X-Epd-Refresh: {d}\r\nX-Frontlight-Cool: {d}\r\nX-Frontlight-Warm: {d}\r\n",
+                "X-Epd-Refresh: {d}\r\nX-Frontlight-Cool: {d}\r\nX-Frontlight-Warm: {d}\r\n" ++
+                "X-Frontlight-Enabled: {d}\r\n",
             .{
                 res.refresh_count,
                 res.width,
@@ -233,6 +225,7 @@ pub const ConnCtx = struct {
                 res.refresh_count,
                 res.frontlight_cool,
                 res.frontlight_warm,
+                fl_en,
             },
         ) catch return;
         if (res.png) |png| {

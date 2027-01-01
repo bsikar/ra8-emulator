@@ -10,118 +10,28 @@ const http = @import("http.zig");
 const http_io = @import("http_io.zig");
 const http_security = @import("http_security.zig");
 const routes = @import("http_routes.zig");
+const session_handle = @import("session_handle.zig");
 
 pub const default_bind = "127.0.0.1";
 pub const default_port: u16 = 8080;
 pub const max_sd_bytes: u64 = 32 * 1024 * 1024;
 pub const sd_stream_chunk_bytes: usize = 64 * 1024;
 
-pub const PanelDims = http.PanelDims;
-pub const ElfSlot = http.ElfSlot;
-pub const TouchAction = http.TouchAction;
-pub const TouchRequest = http.TouchRequest;
-pub const FrameResult = http.FrameResult;
-pub const AudioChunk = http.AudioChunk;
-pub const EventState = http.EventState;
-pub const SessionError = http.SessionError;
-pub const StreamReadError = http.StreamReadError;
-pub const StreamReadFn = http.StreamReadFn;
+pub const PanelDims = session_handle.PanelDims;
+pub const ElfSlot = session_handle.ElfSlot;
+pub const TouchAction = session_handle.TouchAction;
+pub const TouchRequest = session_handle.TouchRequest;
+pub const FrameResult = session_handle.FrameResult;
+pub const AudioChunk = session_handle.AudioChunk;
+pub const EventState = session_handle.EventState;
+pub const SessionError = session_handle.SessionError;
+pub const StreamReadError = session_handle.StreamReadError;
+pub const StreamReadFn = session_handle.StreamReadFn;
+pub const UploadSdStreamFn = session_handle.UploadSdStreamFn;
+pub const SessionVTable = session_handle.SessionVTable;
+pub const SessionHandle = session_handle.SessionHandle;
 pub const csp_header_value = http_io.csp_header_value;
 pub const auth_cookie_name = http.auth_cookie_name;
-
-pub const UploadSdStreamFn = *const fn (
-    ctx: *anyopaque,
-    rel_path: []const u8,
-    content_len: u64,
-    reader_ctx: *anyopaque,
-    read_fn: StreamReadFn,
-) SessionError!void;
-
-pub const SessionVTable = struct {
-    statusJson: *const fn (ctx: *anyopaque, gpa: std.mem.Allocator) SessionError![]u8,
-    framePng: *const fn (ctx: *anyopaque, gpa: std.mem.Allocator, after_gen: ?u64) SessionError!FrameResult,
-    touch: *const fn (ctx: *anyopaque, req: TouchRequest) SessionError!void,
-    control: *const fn (ctx: *anyopaque, cmd: []const u8, arg: []const u8, out_buf: []u8) SessionError![]const u8,
-    loadElf: *const fn (
-        ctx: *anyopaque,
-        slot: ElfSlot,
-        name: []const u8,
-        bytes: []const u8,
-        reboot_now: bool,
-    ) SessionError!void,
-    uploadSd: *const fn (ctx: *anyopaque, rel_path: []const u8, bytes: []const u8) SessionError!void,
-    uploadSdStream: ?UploadSdStreamFn = null,
-    maxSdBytes: ?*const fn (ctx: *anyopaque) u64 = null,
-    panelDims: ?*const fn (ctx: *anyopaque) PanelDims = null,
-    listSdJson: *const fn (ctx: *anyopaque, gpa: std.mem.Allocator) SessionError![]u8,
-    reboot: *const fn (ctx: *anyopaque) SessionError!void,
-    setPaused: *const fn (ctx: *anyopaque, paused: bool) SessionError!void,
-    readAudio: *const fn (ctx: *anyopaque, since_seq: u64, out_pcm: []i16) SessionError!AudioChunk,
-    eventState: *const fn (ctx: *anyopaque) EventState,
-};
-
-pub const SessionHandle = struct {
-    ctx: *anyopaque,
-    vtable: *const SessionVTable,
-
-    pub fn statusJson(self: SessionHandle, gpa: std.mem.Allocator) SessionError![]u8 {
-        return self.vtable.statusJson(self.ctx, gpa);
-    }
-
-    pub fn framePng(self: SessionHandle, gpa: std.mem.Allocator, after_gen: ?u64) SessionError!FrameResult {
-        return self.vtable.framePng(self.ctx, gpa, after_gen);
-    }
-
-    pub fn touch(self: SessionHandle, req: TouchRequest) SessionError!void {
-        return self.vtable.touch(self.ctx, req);
-    }
-
-    pub fn control(self: SessionHandle, cmd: []const u8, arg: []const u8, out_buf: []u8) SessionError![]const u8 {
-        return self.vtable.control(self.ctx, cmd, arg, out_buf);
-    }
-
-    pub fn loadElf(
-        self: SessionHandle,
-        slot: ElfSlot,
-        name: []const u8,
-        bytes: []const u8,
-        reboot_now: bool,
-    ) SessionError!void {
-        return self.vtable.loadElf(self.ctx, slot, name, bytes, reboot_now);
-    }
-
-    pub fn uploadSd(self: SessionHandle, rel_path: []const u8, bytes: []const u8) SessionError!void {
-        return self.vtable.uploadSd(self.ctx, rel_path, bytes);
-    }
-
-    pub fn maxSdBytes(self: SessionHandle) ?u64 {
-        return if (self.vtable.maxSdBytes) |f| f(self.ctx) else null;
-    }
-
-    pub fn panelDims(self: SessionHandle) PanelDims {
-        return if (self.vtable.panelDims) |f| f(self.ctx) else .{};
-    }
-
-    pub fn listSdJson(self: SessionHandle, gpa: std.mem.Allocator) SessionError![]u8 {
-        return self.vtable.listSdJson(self.ctx, gpa);
-    }
-
-    pub fn reboot(self: SessionHandle) SessionError!void {
-        return self.vtable.reboot(self.ctx);
-    }
-
-    pub fn setPaused(self: SessionHandle, paused: bool) SessionError!void {
-        return self.vtable.setPaused(self.ctx, paused);
-    }
-
-    pub fn readAudio(self: SessionHandle, since_seq: u64, out_pcm: []i16) SessionError!AudioChunk {
-        return self.vtable.readAudio(self.ctx, since_seq, out_pcm);
-    }
-
-    pub fn eventState(self: SessionHandle) EventState {
-        return self.vtable.eventState(self.ctx);
-    }
-};
 
 pub const Config = struct {
     bind: []const u8 = default_bind,
@@ -323,7 +233,7 @@ pub fn serve(gpa: std.mem.Allocator, io: std.Io, config: Config, session: Sessio
     try server.run();
 }
 
-test "server enforces auth, CSP, dynamic X-Frame-* headers, SSE isolation, audio, and clean shutdown" {
+test "server enforces auth, HTML login page, CSP, dynamic X-Frame-* headers, SSE isolation, audio, and clean shutdown" {
     const gpa = std.testing.allocator;
     const io = std.testing.io;
 
@@ -342,7 +252,14 @@ test "server enforces auth, CSP, dynamic X-Frame-* headers, SSE isolation, audio
                 return .{ .png = null, .refresh_count = 5, .width = 320, .height = 240, .format = "rgb565" };
             }
             const png_bytes = a.dupe(u8, "\x89PNG\r\n\x1a\n") catch return error.OutOfMemory;
-            return .{ .png = png_bytes, .refresh_count = 5, .width = 320, .height = 240, .format = "rgb565" };
+            return .{
+                .png = png_bytes,
+                .refresh_count = 5,
+                .width = 320,
+                .height = 240,
+                .format = "rgb565",
+                .frontlight_enabled = true,
+            };
         }
         fn touch(_: *anyopaque, _: TouchRequest) SessionError!void {}
         fn control(ctx: *anyopaque, cmd: []const u8, arg: []const u8, out_buf: []u8) SessionError![]const u8 {
@@ -412,14 +329,24 @@ test "server enforces auth, CSP, dynamic X-Frame-* headers, SSE isolation, audio
 
     const addr = try std.Io.net.IpAddress.parse("127.0.0.1", srv.port());
 
-    // 1. Unauthenticated -> 401
     {
         const resp = try httpRoundTrip(gpa, io, addr, "GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n");
         defer gpa.free(resp);
         try std.testing.expect(std.mem.indexOf(u8, resp, "401 Unauthorized") != null);
+        try std.testing.expect(std.mem.indexOf(u8, resp, "application/json") != null);
+
+        const html401 = try httpRoundTrip(
+            gpa,
+            io,
+            addr,
+            "GET / HTTP/1.1\r\nHost: localhost\r\nAccept: text/html\r\n\r\n",
+        );
+        defer gpa.free(html401);
+        try std.testing.expect(std.mem.indexOf(u8, html401, "401 Unauthorized") != null);
+        try std.testing.expect(std.mem.indexOf(u8, html401, "text/html") != null);
+        try std.testing.expect(std.mem.indexOf(u8, html401, "login-form") != null);
     }
 
-    // 2. Index with Bearer auth -> 200 + CSP header
     {
         const resp = try httpRoundTrip(
             gpa,
@@ -430,9 +357,17 @@ test "server enforces auth, CSP, dynamic X-Frame-* headers, SSE isolation, audio
         defer gpa.free(resp);
         try std.testing.expect(std.mem.indexOf(u8, resp, "200 OK") != null);
         try std.testing.expect(std.mem.indexOf(u8, resp, "Content-Security-Policy:") != null);
+        try std.testing.expect(std.mem.indexOf(u8, resp, "unsafe-inline") == null);
+
+        const fav = try httpRoundTrip(gpa, io, addr, "GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        defer gpa.free(fav);
+        try std.testing.expect(std.mem.indexOf(u8, fav, "200 OK") != null);
+
+        const mf = try httpRoundTrip(gpa, io, addr, "GET /manifest.webmanifest HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        defer gpa.free(mf);
+        try std.testing.expect(std.mem.indexOf(u8, mf, "200 OK") != null);
     }
 
-    // 3. Frame PNG returns X-Frame-* headers & 304 on matching ?after=5
     {
         const resp = try httpRoundTrip(
             gpa,
@@ -445,6 +380,7 @@ test "server enforces auth, CSP, dynamic X-Frame-* headers, SSE isolation, audio
         try std.testing.expect(std.mem.indexOf(u8, resp, "X-Frame-Width: 320") != null);
         try std.testing.expect(std.mem.indexOf(u8, resp, "X-Frame-Height: 240") != null);
         try std.testing.expect(std.mem.indexOf(u8, resp, "X-Frame-Format: rgb565") != null);
+        try std.testing.expect(std.mem.indexOf(u8, resp, "X-Frontlight-Enabled: 1") != null);
 
         const resp304 = try httpRoundTrip(
             gpa,
@@ -456,7 +392,6 @@ test "server enforces auth, CSP, dynamic X-Frame-* headers, SSE isolation, audio
         try std.testing.expect(std.mem.indexOf(u8, resp304, "304 Not Modified") != null);
     }
 
-    // 4. Audio returns PCM payload + X-Audio-Seq/Rate
     {
         const resp = try httpRoundTrip(
             gpa,
@@ -469,7 +404,6 @@ test "server enforces auth, CSP, dynamic X-Frame-* headers, SSE isolation, audio
         try std.testing.expect(std.mem.indexOf(u8, resp, "X-Audio-Rate: 48000") != null);
     }
 
-    // 5. Dynamic touch bounds reject x=320 on 320x240 panel
     {
         const body = "{\"action\":\"tap\",\"x\":320,\"y\":10}";
         const req = try std.fmt.allocPrint(
@@ -484,7 +418,6 @@ test "server enforces auth, CSP, dynamic X-Frame-* headers, SSE isolation, audio
         try std.testing.expect(std.mem.indexOf(u8, resp, "400 Bad Request") != null);
     }
 
-    // 6. RA8EMU-1615: reject non-loopback bind without auth token, bad Host, CSRF, missing Content-Type, and ?token=
     try std.testing.expectError(
         error.AuthRequiredForNonLoopback,
         Server.init(gpa, io, .{ .bind = "0.0.0.0", .port = 0, .ui_html = "<html></html>" }, stub.handle()),

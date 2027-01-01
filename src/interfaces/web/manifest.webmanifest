@@ -1,0 +1,15 @@
+{
+  "name": "Hardware Workbench",
+  "short_name": "Workbench",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#10131a",
+  "theme_color": "#0b0e15",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

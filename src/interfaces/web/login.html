@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e15">
+<title>Session Authentication</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body class="login-body">
+<main class="login-shell">
+  <section class="login-panel" aria-labelledby="login-heading">
+    <div class="win-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+    <h1 id="login-heading" class="login-title">Session Authentication</h1>
+    <p class="login-hint">Enter the access token configured via <code>--token</code> or <code>RA8_WEB_TOKEN</code>.</p>
+    <form id="login-form" class="login-form" novalidate>
+      <label class="field-label" for="token-input">Access Token</label>
+      <input id="token-input" name="token" type="password" autocomplete="current-password" required autofocus placeholder="Token">
+      <div id="login-error" class="error-banner" role="alert" aria-live="assertive" hidden></div>
+      <button id="login-submit" type="submit" class="btn-tonal">Sign In</button>
+    </form>
+  </section>
+</main>
+<script src="/login.js" defer></script>
+</body>
+</html>

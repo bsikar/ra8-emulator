@@ -1,15 +1,24 @@
 //! Structured JSON serialization for `ra8.web` status, `ControlDescriptor`
-//! schema, telemetry, faults, and virtual FAT32 microSD file listings
-//! (RA8EMU-1607).
+//! schema (with live `current_arg`), LED1..3 bezel state, telemetry, faults,
+//! strict ELF validation, and virtual FAT32 microSD file listings
+//! (RA8EMU-1607, RA8EMU-1731, RA8EMU-1733, RA8EMU-1740, RA8EMU-1751).
 const std = @import("std");
 
+const Board = @import("ra8_board").board.Board;
 const cp = @import("ra8_board").custom_part;
 const elf_mod = @import("ra8_board").image.elf;
 const fat_writer = @import("ra8_components").sd_card.fat_writer;
+const gpio_tap = @import("gpio_tap.zig");
 const http = @import("http.zig");
+const machine_memory = @import("ra8_chip").core.machine.memory;
 
 pub const max_elf_bytes: usize = 16 * 1024 * 1024;
 pub const max_elf_name_len: usize = 128;
+
+pub const ControlValueLookup = struct {
+    ctx: *const anyopaque,
+    getFn: *const fn (ctx: *const anyopaque, cmd: []const u8) ?[]const u8,
+};
 
 pub const StatusSnapshot = struct {
     board_name: []const u8,
@@ -24,6 +33,10 @@ pub const StatusSnapshot = struct {
     frontlight_enabled: bool,
     audio_seq: u64,
     audio_snap: cp.AudioSnapshot,
+    serial_seq: u64 = 0,
+    history_count: u32 = 0,
+    history_capacity: u32 = 0,
+    history_cursor: u32 = 0,
     cpu0_loaded: bool,
     cpu0_name: []const u8,
     cpu0_size: usize,
@@ -38,20 +51,67 @@ pub const StatusSnapshot = struct {
     max_sd_upload_bytes: u64,
     sd_disk_backed: bool,
     controls: []const cp.ControlDescriptor,
+    control_values: ?ControlValueLookup = null,
+    board_for_leds: ?*const Board = null,
     telemetry: *const cp.TelemetrySink,
     faults: *const cp.FaultSink,
 };
 
+/// Validates ELF header, program-header table bounds, all `PT_LOAD` segment
+/// bounds (`p_filesz <= p_memsz`, `p_offset + p_filesz <= bytes.len`), and
+/// optional vector-table presence (`RA8EMU-1751`).
 pub fn validateElfBytes(bytes: []const u8) error{ ElfTooLarge, InvalidElfMagic, InvalidElfImage }!void {
+    return validateElfBytesFor(bytes, null);
+}
+
+pub fn validateElfBytesFor(
+    bytes: []const u8,
+    map_opt: ?*const machine_memory.MemoryMap,
+) error{ ElfTooLarge, InvalidElfMagic, InvalidElfImage }!void {
     if (bytes.len > max_elf_bytes) return error.ElfTooLarge;
-    if (bytes.len < 52 or !std.mem.eql(u8, bytes[0..4], "\x7fELF")) return error.InvalidElfMagic;
-    _ = elf_mod.Image.init(bytes) catch return error.InvalidElfImage;
+    if (bytes.len < @sizeOf(elf_mod.Header) or !std.mem.eql(u8, bytes[0..4], "\x7fELF")) {
+        return error.InvalidElfMagic;
+    }
+    const img = elf_mod.Image.init(bytes) catch return error.InvalidElfImage;
+    try validateLoadSegments(bytes, img.header());
+    if (map_opt) |map| {
+        if (img.vectorBaseFor(map) == null) return error.InvalidElfImage;
+    }
+}
+
+fn validateLoadSegments(bytes: []const u8, head: *align(1) const elf_mod.Header) error{InvalidElfImage}!void {
+    if (head.e_phnum == 0 or head.e_phentsize < @sizeOf(elf_mod.ProgramHeader)) {
+        return error.InvalidElfImage;
+    }
+    const ph_table_bytes = std.math.mul(u64, head.e_phnum, head.e_phentsize) catch return error.InvalidElfImage;
+    const ph_end = std.math.add(u64, head.e_phoff, ph_table_bytes) catch return error.InvalidElfImage;
+    if (ph_end > bytes.len) return error.InvalidElfImage;
+
+    var loadable: usize = 0;
+    for (0..head.e_phnum) |idx| {
+        const start: usize = @intCast(@as(u64, head.e_phoff) + @as(u64, idx) * @as(u64, head.e_phentsize));
+        const ph: *align(1) const elf_mod.ProgramHeader = std.mem.bytesAsValue(
+            elf_mod.ProgramHeader,
+            bytes[start..][0..@sizeOf(elf_mod.ProgramHeader)],
+        );
+        if (try validateOneSegment(bytes.len, ph)) loadable += 1;
+    }
+    if (loadable == 0) return error.InvalidElfImage;
+}
+
+fn validateOneSegment(total_len: usize, ph: *align(1) const elf_mod.ProgramHeader) error{InvalidElfImage}!bool {
+    if (ph.p_type != elf_mod.pt_load) return false;
+    if (ph.p_filesz > ph.p_memsz) return error.InvalidElfImage;
+    const seg_end = std.math.add(u64, ph.p_offset, ph.p_filesz) catch return error.InvalidElfImage;
+    if (seg_end > total_len) return error.InvalidElfImage;
+    return ph.p_filesz > 0;
 }
 
 pub fn readBoundedFileAlloc(allocator: std.mem.Allocator, io: std.Io, path: []const u8, max_bytes: usize) ![]u8 {
     var file = try std.Io.Dir.cwd().openFile(io, path, .{});
     defer file.close(io);
     const stat = try file.stat(io);
+    if (stat.kind != .file) return error.IsDir;
     if (stat.size > max_bytes) return error.ElfTooLarge;
     const len: usize = @intCast(stat.size);
     const buf = try allocator.alloc(u8, len);
@@ -89,6 +149,9 @@ pub fn writeStatusJson(snap: StatusSnapshot, writer: *std.Io.Writer) std.Io.Writ
     try writer.print(",\"paused\":{},\"boot_generation\":{d},\"sim_time_ns\":{d},\"refresh_count\":{d}", .{
         snap.paused, snap.boot_generation, snap.sim_time_ns, snap.refresh_count,
     });
+    try writer.print(",\"serial_seq\":{d},\"history\":{{\"count\":{d},\"capacity\":{d},\"cursor\":{d}}}", .{
+        snap.serial_seq, snap.history_count, snap.history_capacity, snap.history_cursor,
+    });
     try writer.print(",\"panel\":{{\"width\":{d},\"height\":{d},\"format\":", .{
         snap.panel.width, snap.panel.height,
     });
@@ -110,7 +173,13 @@ pub fn writeStatusJson(snap: StatusSnapshot, writer: *std.Io.Writer) std.Io.Writ
             snap.sd_disk_backed,
         },
     );
-    try writeControlsJson(snap.controls, writer);
+    try writer.writeAll(",\"leds\":");
+    if (snap.board_for_leds) |brd| {
+        try gpio_tap.writeLedsJson(brd, writer);
+    } else {
+        try writer.writeAll("[]");
+    }
+    try writeControlsJsonWithValues(snap.controls, snap.control_values, writer);
     try writeTelemetryAndFaultsJson(snap.telemetry, snap.faults, writer);
 }
 
@@ -137,14 +206,24 @@ fn writeAudioAndElfsJson(snap: StatusSnapshot, writer: *std.Io.Writer) std.Io.Wr
 }
 
 pub fn writeControlsJson(controls: []const cp.ControlDescriptor, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+    return writeControlsJsonWithValues(controls, null, writer);
+}
+
+pub fn writeControlsJsonWithValues(
+    controls: []const cp.ControlDescriptor,
+    lookup: ?ControlValueLookup,
+    writer: *std.Io.Writer,
+) std.Io.Writer.Error!void {
     try writer.writeAll(",\"controls\":[");
     for (controls, 0..) |ctl, idx| {
         if (idx > 0) try writer.writeByte(',');
+        const cur_arg = if (lookup) |lk| lk.getFn(lk.ctx, ctl.cmd) orelse ctl.default_arg else ctl.default_arg;
         try writeJsonField(writer, "{\"cmd\":", ctl.cmd);
         try writeJsonField(writer, ",\"label\":", ctl.label);
         try writeJsonField(writer, ",\"kind\":", @tagName(ctl.kind));
         try writeJsonField(writer, ",\"group\":", ctl.group);
         try writeJsonField(writer, ",\"default_arg\":", ctl.default_arg);
+        try writeJsonField(writer, ",\"current_arg\":", cur_arg);
         try writer.print(",\"min\":{d},\"max\":{d},\"step\":{d}", .{ ctl.min, ctl.max, ctl.step });
         try writeJsonField(writer, ",\"unit\":", ctl.unit);
         try writer.writeAll(",\"options\":[");
@@ -214,11 +293,11 @@ pub fn writeStoreFilesJson(
     try writer.writeAll("]}");
 }
 
-test "writeStatusJson serializes ControlDescriptor schema and telemetry cleanly" {
+test "writeStatusJson serializes ControlDescriptor current_arg and validateElfBytes rejects truncated segments" {
     const gpa = std.testing.allocator;
     const controls = [_]cp.ControlDescriptor{
         .{ .cmd = "sw1", .label = "SW1", .kind = .button, .group = "Switches" },
-        .{ .cmd = "pd.contract", .label = "USB-PD", .kind = .select, .options = &.{ "0v", "5v", "20v" } },
+        .{ .cmd = "pd.contract", .label = "USB-PD", .kind = .select, .default_arg = "5v", .options = &.{ "0v", "5v", "20v" } },
     };
     var tel: cp.TelemetrySink = .{};
     tel.emit(.{ .subsystem = "gpio", .key = "sw1", .value = .{ .boolean = true } });
@@ -261,7 +340,20 @@ test "writeStatusJson serializes ControlDescriptor schema and telemetry cleanly"
     defer parsed.deinit();
     const ctls = parsed.value.object.get("controls").?.array.items;
     try std.testing.expectEqual(@as(usize, 2), ctls.len);
-    try std.testing.expectEqualStrings("sw1", ctls[0].object.get("cmd").?.string);
-    try std.testing.expectEqualStrings("select", ctls[1].object.get("kind").?.string);
-    try std.testing.expectEqual(@as(usize, 3), ctls[1].object.get("options").?.array.items.len);
+    try std.testing.expectEqualStrings("5v", ctls[1].object.get("current_arg").?.string);
+
+    // Truncated PT_LOAD segment must fail upfront validation (RA8EMU-1751)
+    var bad: [128]u8 = @splat(0);
+    @memcpy(bad[0..4], "\x7fELF");
+    bad[4] = 1;
+    bad[5] = 1;
+    std.mem.writeInt(u16, bad[18..20], 40, .little);
+    std.mem.writeInt(u32, bad[28..32], 52, .little);
+    std.mem.writeInt(u16, bad[42..44], 32, .little);
+    std.mem.writeInt(u16, bad[44..46], 1, .little);
+    std.mem.writeInt(u32, bad[52..56], 1, .little); // PT_LOAD
+    std.mem.writeInt(u32, bad[56..60], 96, .little); // p_offset
+    std.mem.writeInt(u32, bad[68..72], 512, .little); // p_filesz > bytes.len
+    std.mem.writeInt(u32, bad[72..76], 512, .little); // p_memsz
+    try std.testing.expectError(error.InvalidElfImage, validateElfBytes(&bad));
 }

@@ -3,368 +3,331 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>RA8 Virtual Workbench</title>
-<style>
-:root{--bg:#0f1216;--panel:#181d24;--border:#2b3440;--fg:#e8edf2;--muted:#8d99a8;--accent:#4ea1ff;--danger:#ff5a5f}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;min-height:100dvh}
-header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--border)}
-.title{font-weight:700;display:flex;gap:8px;align-items:center}
-.badge{font-size:12px;padding:2px 8px;border-radius:999px;background:#243040;color:#b8d4ff}
-.badge.fault{background:#471c20;color:#ff9ea2}
-.bar{display:flex;gap:6px;flex-wrap:wrap}
-button,select,input{background:#222a34;color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:7px 10px;font:inherit}
-button{cursor:pointer;min-height:36px}
-button:hover{border-color:var(--accent)}
-button.primary{background:#1b3a5c;border-color:var(--accent)}
-main{display:grid;grid-template-columns:minmax(260px,1fr) 360px;gap:14px;padding:14px;flex:1}
-@media(max-width:900px){main{grid-template-columns:1fr}}
-.stage{display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px;position:relative}
-.canvas-wrap{position:relative;max-width:100%;max-height:78dvh;display:flex;align-items:center;justify-content:center}
-#frame{display:block;max-width:100%;max-height:76dvh;border:1px solid var(--border);border-radius:4px;touch-action:none;user-select:none;background:#111}
-#tint{position:absolute;inset:0;pointer-events:none;border-radius:4px;mix-blend-mode:multiply;opacity:0}
-.side{display:flex;flex-direction:column;gap:12px}
-.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px}
-.card h3{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
-.ctl-group{margin-bottom:10px}
-.ctl-group h4{margin:0 0 6px;font-size:12px;color:var(--muted)}
-.ctl-row{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:6px 0}
-.ctl-row label{flex:1;font-size:13px}
-.ctl-btns{display:flex;flex-wrap:wrap;gap:6px}
-.kv{display:grid;grid-template-columns:1fr auto;gap:4px 10px;font-size:12px;font-family:ui-monospace,monospace}
-.muted{color:var(--muted)}
-#sd-list{max-height:140px;overflow:auto;font:12px ui-monospace,monospace;margin-top:8px}
-#log{font:12px ui-monospace,monospace;color:var(--muted);margin-top:6px;min-height:18px}
-</style>
+<meta name="theme-color" content="#0b0e15">
+<title>Hardware Session</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<header>
-  <div class="title">
-    <span id="board-title">RA8 Workbench</span>
-    <span class="badge" id="panel-badge">--</span>
-    <span class="badge" id="state-badge">running</span>
-    <span class="badge fault" id="fault-badge" hidden>0 faults</span>
+<a class="skip-link" href="#main-workspace">Skip to workspace</a>
+
+<header class="chrome-top" role="banner">
+  <div class="chrome-left">
+    <div class="win-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+    <h1 id="board-title" class="board-heading">Session</h1>
+    <span class="meta-sep" aria-hidden="true">·</span>
+    <span class="meta-chip mono" id="panel-badge">--</span>
+    <span class="meta-chip" id="state-badge" role="status" aria-live="polite"><span class="sig-dot" id="state-dot" aria-hidden="true"></span><span id="state-text">Connecting</span></span>
+    <span class="meta-chip fault-chip" id="fault-badge" role="alert" aria-live="assertive" hidden>! 0 faults</span>
   </div>
-  <div class="bar">
-    <button id="btn-pause">Pause</button>
-    <button id="btn-reboot">Reboot</button>
-    <button id="btn-audio">Audio: Off</button>
-    <button id="btn-refresh">Refresh</button>
+  <nav class="view-tabs" role="tablist" aria-label="Inspector panes">
+    <button type="button" class="tab-btn active" role="tab" id="tab-display" aria-selected="true" aria-controls="pane-display" data-pane="display">Display</button>
+    <button type="button" class="tab-btn" role="tab" id="tab-debug" aria-selected="false" aria-controls="pane-debug" data-pane="debug">Debugger</button>
+    <button type="button" class="tab-btn" role="tab" id="tab-serial" aria-selected="false" aria-controls="pane-serial" data-pane="serial">Serial</button>
+    <button type="button" class="tab-btn" role="tab" id="tab-memory" aria-selected="false" aria-controls="pane-memory" data-pane="memory">Memory</button>
+    <button type="button" class="tab-btn" role="tab" id="tab-mmio" aria-selected="false" aria-controls="pane-mmio" data-pane="mmio">MMIO</button>
+    <button type="button" class="tab-btn" role="tab" id="tab-gpio" aria-selected="false" aria-controls="pane-gpio" data-pane="gpio">GPIO</button>
+  </nav>
+  <div class="chrome-actions" role="toolbar" aria-label="Simulation controls">
+    <button type="button" id="btn-pause" class="btn-ghost" aria-pressed="false" title="Pause / Resume (Space)">Pause</button>
+    <button type="button" id="btn-step" class="btn-ghost" title="Single Step (F10)">Step</button>
+    <button type="button" id="btn-reboot" class="btn-ghost" title="Reboot (Shift+R)">Reboot</button>
+    <button type="button" id="btn-audio" class="btn-ghost" aria-pressed="false" title="Toggle Audio (M)">Audio: Off</button>
+    <button type="button" id="btn-refresh" class="btn-ghost" title="Refresh (R)">Refresh</button>
+    <button type="button" id="btn-theme" class="btn-ghost" aria-pressed="false" title="Toggle Theme">Theme</button>
+    <button type="button" id="btn-help" class="btn-ghost" aria-haspopup="dialog" title="Keyboard Shortcuts (?)">?</button>
   </div>
 </header>
-<main>
-  <section class="stage">
-    <div class="canvas-wrap">
-      <img id="frame" alt="Live device display">
-      <div id="tint"></div>
-    </div>
-    <div id="log">Connecting...</div>
+
+<div id="offline-banner" class="offline-banner" role="alert" aria-live="assertive" hidden>
+  <span id="offline-text">Disconnected from session. Reconnecting...</span>
+  <button type="button" id="btn-reconnect" class="btn-tonal">Reconnect Now</button>
+</div>
+
+<main id="main-workspace" class="workspace">
+  <section class="primary-pane">
+    <section id="pane-display" class="pane-panel" role="tabpanel" aria-labelledby="tab-display">
+      <div class="pane-head">
+        <div class="pane-head-left">
+          <h2 class="kicker">Display Surface</h2>
+          <div id="led-bezel" class="led-bezel" role="status" aria-live="polite" aria-label="Board LED indicators"></div>
+        </div>
+        <div class="pane-head-right">
+          <span id="coord-readout" class="mono muted" aria-label="Cursor coordinates">x:-- y:--</span>
+          <label class="sr-only" for="zoom-select">Display zoom</label>
+          <select id="zoom-select" class="compact-select" aria-label="Display zoom">
+            <option value="fit">Fit</option>
+            <option value="1">1:1</option>
+            <option value="2">2x</option>
+          </select>
+          <button type="button" id="btn-save-png" class="btn-ghost">Save PNG</button>
+        </div>
+      </div>
+      <div class="stage-body">
+        <div id="frame-stage" class="canvas-wrap" tabindex="0" role="application" aria-label="Live device display. Focus and use arrow keys to position touch reticle, Enter or Space to tap.">
+          <img id="frame" alt="Live device display" draggable="false">
+          <div id="tint" aria-hidden="true"></div>
+          <div id="kbd-reticle" class="kbd-reticle" aria-hidden="true" hidden></div>
+        </div>
+        <p class="stage-hint">Pointer drag sends throttled touch. Keyboard: focus display, Arrow keys move reticle, Enter/Space taps.</p>
+      </div>
+    </section>
+
+    <section id="pane-debug" class="pane-panel" role="tabpanel" aria-labelledby="tab-debug" hidden>
+      <div class="pane-head">
+        <div class="pane-head-left">
+          <h2 class="kicker">Debugger &amp; Time Travel</h2>
+          <label class="sr-only" for="dbg-core">Target core</label>
+          <select id="dbg-core" class="compact-select">
+            <option value="cpu0">CPU0</option>
+            <option value="cpu1">CPU1</option>
+          </select>
+          <span id="dbg-pc" class="mono">PC: --</span>
+        </div>
+        <div class="pane-head-right">
+          <button type="button" id="btn-dbg-step1" class="btn-tonal">Step 1</button>
+          <button type="button" id="btn-dbg-step10" class="btn-ghost">Step 10</button>
+          <button type="button" id="btn-dbg-capture" class="btn-ghost">Snapshot</button>
+          <button type="button" id="btn-dbg-back" class="btn-ghost">Rewind Back</button>
+          <button type="button" id="btn-dbg-refresh" class="btn-ghost">Sync</button>
+        </div>
+      </div>
+      <div class="dbg-grid">
+        <div class="dbg-col">
+          <h3 class="sub-kicker">Disassembly (click address to toggle breakpoint)</h3>
+          <div id="dbg-disasm" class="code-list mono" role="region" aria-label="Disassembly"></div>
+          <h3 class="sub-kicker">Breakpoints</h3>
+          <form id="bp-form" class="inline-form">
+            <label class="sr-only" for="bp-addr">Breakpoint address</label>
+            <input id="bp-addr" type="text" placeholder="0x02000040" class="mono">
+            <button type="submit" class="btn-tonal">Add BP</button>
+          </form>
+          <div id="dbg-bps" class="list-well mono"></div>
+        </div>
+        <div class="dbg-col">
+          <h3 class="sub-kicker">Registers</h3>
+          <div id="dbg-regs" class="reg-grid mono"></div>
+          <h3 class="sub-kicker">Stack (SP)</h3>
+          <div id="dbg-stack" class="list-well mono"></div>
+          <h3 class="sub-kicker">Time-Travel History</h3>
+          <div id="dbg-history" class="list-well mono"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="pane-serial" class="pane-panel" role="tabpanel" aria-labelledby="tab-serial" hidden>
+      <div class="pane-head">
+        <div class="pane-head-left">
+          <h2 class="kicker">Serial Console (UART / SWO / RTT)</h2>
+          <label class="sr-only" for="serial-filter">Serial channel filter</label>
+          <select id="serial-filter" class="compact-select">
+            <option value="all">All Channels</option>
+            <option value="uart">UART (SCI)</option>
+            <option value="swo">SWO / ITM</option>
+            <option value="rtt">SEGGER RTT</option>
+          </select>
+        </div>
+        <div class="pane-head-right">
+          <label class="check-inline" for="serial-autoscroll"><input id="serial-autoscroll" type="checkbox" checked> Auto-scroll</label>
+          <button type="button" id="btn-serial-clear" class="btn-ghost">Clear</button>
+        </div>
+      </div>
+      <div id="serial-out" class="terminal-well mono" role="log" aria-live="polite" aria-label="Serial terminal output"></div>
+      <form id="serial-tx-form" class="serial-tx-bar">
+        <label class="sr-only" for="serial-sci">SCI channel</label>
+        <select id="serial-sci" class="compact-select">
+          <option value="8">SCI8</option>
+          <option value="9">SCI9</option>
+          <option value="0">SCI0</option>
+          <option value="1">SCI1</option>
+          <option value="2">SCI2</option>
+        </select>
+        <label class="sr-only" for="serial-tx-input">Serial transmit text</label>
+        <input id="serial-tx-input" type="text" class="mono" placeholder="Transmit to UART RX...">
+        <label class="sr-only" for="serial-eol">Line ending</label>
+        <select id="serial-eol" class="compact-select">
+          <option value="lf">LF</option>
+          <option value="crlf">CRLF</option>
+          <option value="none">None</option>
+        </select>
+        <button type="submit" id="btn-serial-send" class="btn-tonal">Send</button>
+      </form>
+    </section>
+
+    <section id="pane-memory" class="pane-panel" role="tabpanel" aria-labelledby="tab-memory" hidden>
+      <div class="pane-head">
+        <div class="pane-head-left">
+          <h2 class="kicker">Memory Hex</h2>
+          <label class="sr-only" for="mem-core">Memory core</label>
+          <select id="mem-core" class="compact-select">
+            <option value="cpu0">CPU0</option>
+            <option value="cpu1">CPU1</option>
+          </select>
+          <label class="sr-only" for="mem-addr">Memory address</label>
+          <input id="mem-addr" type="text" value="0x22000000" class="mono compact-input">
+          <label class="sr-only" for="mem-len">Byte count</label>
+          <select id="mem-len" class="compact-select">
+            <option value="128">128 B</option>
+            <option value="256" selected>256 B</option>
+            <option value="512">512 B</option>
+            <option value="1024">1 KiB</option>
+          </select>
+        </div>
+        <div class="pane-head-right">
+          <button type="button" class="btn-ghost mem-preset" data-addr="0x02000000">Flash</button>
+          <button type="button" class="btn-ghost mem-preset" data-addr="0x22000000">SRAM</button>
+          <button type="button" class="btn-ghost mem-preset" data-addr="0x40000000">MMIO</button>
+          <button type="button" id="btn-mem-prev" class="btn-ghost">Prev</button>
+          <button type="button" id="btn-mem-next" class="btn-ghost">Next</button>
+          <button type="button" id="btn-mem-read" class="btn-tonal">Read</button>
+        </div>
+      </div>
+      <pre id="mem-dump" class="hex-well mono" aria-label="Memory hex dump"></pre>
+      <form id="mem-write-form" class="serial-tx-bar">
+        <label class="sr-only" for="mem-write-addr">Write address</label>
+        <input id="mem-write-addr" type="text" class="mono compact-input" placeholder="0x22000000">
+        <label class="sr-only" for="mem-write-hex">Hex bytes to write</label>
+        <input id="mem-write-hex" type="text" class="mono" placeholder="DE AD BE EF">
+        <button type="submit" class="btn-tonal">Write Bytes</button>
+      </form>
+    </section>
+
+    <section id="pane-mmio" class="pane-panel" role="tabpanel" aria-labelledby="tab-mmio" hidden>
+      <div class="pane-head">
+        <div class="pane-head-left">
+          <h2 class="kicker">MMIO Peripheral Browser</h2>
+          <label class="sr-only" for="mmio-filter">Filter peripherals</label>
+          <input id="mmio-filter" type="search" placeholder="Filter blocks..." class="compact-input">
+        </div>
+        <div class="pane-head-right">
+          <button type="button" id="btn-mmio-refresh" class="btn-ghost">Refresh</button>
+        </div>
+      </div>
+      <div class="mmio-split">
+        <div id="mmio-blocks" class="list-well mono" role="listbox" aria-label="Peripheral blocks"></div>
+        <div id="mmio-regs" class="list-well mono" role="region" aria-label="Selected peripheral registers">Select a peripheral block to inspect registers.</div>
+      </div>
+    </section>
+
+    <section id="pane-gpio" class="pane-panel" role="tabpanel" aria-labelledby="tab-gpio" hidden>
+      <div class="pane-head">
+        <div class="pane-head-left">
+          <h2 class="kicker">GPIO &amp; Logic Waveforms</h2>
+        </div>
+        <div class="pane-head-right">
+          <button type="button" id="btn-gpio-refresh" class="btn-ghost">Refresh</button>
+        </div>
+      </div>
+      <div id="gpio-leds" class="led-grid"></div>
+      <h3 class="sub-kicker">Recent Logic Transitions</h3>
+      <div id="gpio-wave-wrap" class="wave-well" role="region" aria-label="GPIO logic waveform trace"></div>
+      <h3 class="sub-kicker">Port Pin Levels</h3>
+      <div id="gpio-ports" class="port-grid mono"></div>
+    </section>
   </section>
-  <aside class="side">
-    <section class="card">
-      <h3>Hardware Controls</h3>
+
+  <aside class="sidebar" aria-label="Hardware controls, storage, and telemetry">
+    <section class="side-section">
+      <h2 class="kicker">Hardware Controls</h2>
       <div id="controls-root" class="muted">Loading schema...</div>
     </section>
-    <section class="card">
-      <h3>Firmware &amp; microSD</h3>
+
+    <section class="side-section" id="elf-drop-zone">
+      <h2 class="kicker">Firmware</h2>
+      <div id="elf-badges" class="elf-badges mono"></div>
       <div class="ctl-row">
+        <label class="field-label" for="elf-slot">Core Slot</label>
         <select id="elf-slot"><option value="cpu0">cpu0</option><option value="cpu1">cpu1</option></select>
-        <input id="elf-file" type="file" accept=".elf">
-        <button id="btn-elf" class="primary">Flash</button>
       </div>
       <div class="ctl-row">
-        <input id="sd-path" type="text" placeholder="BOOKS/file.bin" style="flex:1">
+        <label class="field-label" for="elf-file">Image</label>
+        <input id="elf-file" type="file" accept=".elf,.axf,.out,.ra8app,application/octet-stream">
       </div>
       <div class="ctl-row">
-        <input id="sd-file" type="file">
-        <button id="btn-sd">Upload SD</button>
+        <label class="check-inline" for="elf-reboot"><input id="elf-reboot" type="checkbox" checked> Reboot on flash</label>
+        <button type="button" id="btn-elf" class="btn-tonal">Flash</button>
       </div>
-      <div id="sd-list" class="muted">No SD files</div>
     </section>
-    <section class="card">
-      <h3>Telemetry &amp; Faults</h3>
-      <div id="telemetry" class="kv"></div>
+
+    <section class="side-section" id="sd-drop-zone">
+      <div class="section-row">
+        <h2 class="kicker">microSD Storage</h2>
+        <span id="sd-mode-badge" class="mode-tag">RAM-only</span>
+      </div>
+      <div id="sd-capacity" class="meta-line mono muted">--</div>
+      <div class="ctl-row">
+        <label class="field-label" for="sd-path">Target Path</label>
+        <input id="sd-path" type="text" placeholder="BOOKS/file.bin">
+      </div>
+      <div class="ctl-row">
+        <label class="field-label" for="sd-file">File</label>
+        <input id="sd-file" type="file">
+      </div>
+      <div class="ctl-row">
+        <button type="button" id="btn-sd" class="btn-tonal">Upload SD</button>
+        <button type="button" id="btn-sd-cancel" class="btn-ghost" hidden>Cancel</button>
+      </div>
+      <div id="sd-progress-wrap" class="progress-wrap" hidden>
+        <progress id="sd-progress" max="100" value="0"></progress>
+        <span id="sd-progress-text" class="mono muted">0%</span>
+      </div>
+      <div id="sd-list" class="list-well mono" aria-label="microSD files">No SD files</div>
+    </section>
+
+    <section class="side-section">
+      <h2 class="kicker">Telemetry &amp; Faults</h2>
+      <div id="telemetry" class="kv mono" role="status" aria-live="polite"></div>
     </section>
   </aside>
 </main>
-<script>
-(() => {
-  const frameEl = document.getElementById('frame');
-  const tintEl = document.getElementById('tint');
-  const logEl = document.getElementById('log');
-  const controlsRoot = document.getElementById('controls-root');
-  const telEl = document.getElementById('telemetry');
-  const sdListEl = document.getElementById('sd-list');
-  let panelW = 480, panelH = 272, lastGen = -1, paused = false, frameBusy = false;
-  let audioOn = false, audioSeq = 0, audioCtx = null, nextPlayTime = 0;
-  let schemaKey = '';
 
-  const log = (m) => { logEl.textContent = m; };
+<footer class="chrome-bottom" role="contentinfo">
+  <div class="status-left">
+    <span id="conn-status" class="conn-pill" role="status" aria-live="polite">connecting</span>
+    <span id="activity-log" class="activity-log" role="status" aria-live="polite">Ready</span>
+    <span id="error-toast" class="error-toast" role="alert" aria-live="assertive" hidden></span>
+  </div>
+  <div class="status-right mono">
+    <span id="sim-time">t=0.000s</span>
+    <span class="meta-sep" aria-hidden="true">·</span>
+    <span id="boot-gen">boot #0</span>
+  </div>
+</footer>
 
-  async function apiJson(path, opts) {
-    const r = await fetch(path, opts);
-    if (!r.ok) throw new Error(path + ' HTTP ' + r.status);
-    return r.json();
-  }
+<div id="auth-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" hidden>
+  <div class="modal-card">
+    <h2 id="auth-modal-title" class="kicker">Authentication Required</h2>
+    <p class="modal-desc">Session token expired or missing. Enter token to continue.</p>
+    <form id="reauth-form" class="login-form">
+      <label class="field-label" for="reauth-token">Access Token</label>
+      <input id="reauth-token" type="password" autocomplete="current-password" required>
+      <div id="reauth-error" class="error-banner" role="alert" hidden></div>
+      <div class="modal-actions">
+        <button type="submit" id="reauth-submit" class="btn-tonal">Authenticate</button>
+      </div>
+    </form>
+  </div>
+</div>
 
-  async function postControl(cmd, arg) {
-    try {
-      const res = await apiJson('/api/control', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cmd, arg: String(arg ?? '') })
-      });
-      log(cmd + ' -> ' + (res.result ?? 'ok'));
-      refreshStatus();
-    } catch (e) { log(String(e)); }
-  }
+<div id="help-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-modal-title" hidden>
+  <div class="modal-card">
+    <div class="section-row">
+      <h2 id="help-modal-title" class="kicker">Keyboard Shortcuts</h2>
+      <button type="button" id="btn-help-close" class="btn-ghost" aria-label="Close shortcuts">Close</button>
+    </div>
+    <dl class="shortcut-list mono">
+      <dt>Space</dt><dd>Pause / Resume simulation</dd>
+      <dt>F10</dt><dd>Single step CPU</dd>
+      <dt>Shift + R</dt><dd>Reboot target</dd>
+      <dt>M</dt><dd>Toggle audio stream</dd>
+      <dt>R</dt><dd>Refresh status, SD &amp; display</dd>
+      <dt>Arrows / Enter</dt><dd>Move reticle &amp; tap (when display focused)</dd>
+      <dt>?</dt><dd>Toggle this shortcuts dialog</dd>
+    </dl>
+  </div>
+</div>
 
-  function renderControls(list) {
-    const key = JSON.stringify(list || []);
-    if (key === schemaKey) return;
-    schemaKey = key;
-    controlsRoot.innerHTML = '';
-    if (!list || !list.length) {
-      controlsRoot.textContent = 'No controls advertised.';
-      return;
-    }
-    const groups = new Map();
-    for (const c of list) {
-      const g = c.group || 'General';
-      if (!groups.has(g)) groups.set(g, []);
-      groups.get(g).push(c);
-    }
-    for (const [gname, items] of groups) {
-      const sec = document.createElement('div');
-      sec.className = 'ctl-group';
-      const h = document.createElement('h4');
-      h.textContent = gname;
-      sec.appendChild(h);
-      const btnBar = document.createElement('div');
-      btnBar.className = 'ctl-btns';
-      for (const c of items) {
-        if (c.kind === 'button') {
-          const b = document.createElement('button');
-          b.textContent = c.label;
-          b.onclick = () => postControl(c.cmd, c.default_arg || 'press');
-          btnBar.appendChild(b);
-        } else {
-          const row = document.createElement('div');
-          row.className = 'ctl-row';
-          const lbl = document.createElement('label');
-          lbl.textContent = c.label;
-          row.appendChild(lbl);
-          if (c.kind === 'toggle') {
-            const cb = document.createElement('input');
-            cb.type = 'checkbox';
-            cb.checked = c.default_arg === '1' || c.default_arg === 'true';
-            cb.onchange = () => postControl(c.cmd, cb.checked ? '1' : '0');
-            row.appendChild(cb);
-          } else if (c.kind === 'slider') {
-            const sl = document.createElement('input');
-            sl.type = 'range';
-            sl.min = c.min; sl.max = c.max; sl.step = c.step || 1;
-            sl.value = c.default_arg || String(c.min);
-            const val = document.createElement('span');
-            val.textContent = sl.value + (c.unit || '');
-            sl.oninput = () => { val.textContent = sl.value + (c.unit || ''); };
-            sl.onchange = () => postControl(c.cmd, sl.value);
-            row.append(sl, val);
-          } else if (c.kind === 'select') {
-            const sel = document.createElement('select');
-            for (const opt of (c.options || [])) {
-              const o = document.createElement('option');
-              o.value = opt; o.textContent = opt;
-              if (opt === c.default_arg) o.selected = true;
-              sel.appendChild(o);
-            }
-            sel.onchange = () => postControl(c.cmd, sel.value);
-            row.appendChild(sel);
-          }
-          sec.appendChild(row);
-        }
-      }
-      if (btnBar.childNodes.length) sec.appendChild(btnBar);
-      controlsRoot.appendChild(sec);
-    }
-  }
-
-  function applyTint(cool, warm) {
-    const level = Math.min(1, ((cool || 0) + (warm || 0)) / 2000);
-    tintEl.style.opacity = level > 0 ? String(level * 0.25) : '0';
-    tintEl.style.background = (warm > cool) ? '#ffd28a' : '#cde8ff';
-  }
-
-  async function pullFrame(force) {
-    if (frameBusy) return;
-    frameBusy = true;
-    try {
-      const url = force || lastGen < 0 ? '/api/frame' : ('/api/frame?after=' + lastGen);
-      const r = await fetch(url);
-      if (r.status === 200) {
-        const w = Number(r.headers.get('X-Frame-Width')) || panelW;
-        const h = Number(r.headers.get('X-Frame-Height')) || panelH;
-        const g = Number(r.headers.get('X-Frame-Gen'));
-        panelW = w; panelH = h;
-        if (!Number.isNaN(g)) lastGen = g;
-        applyTint(Number(r.headers.get('X-Frontlight-Cool')), Number(r.headers.get('X-Frontlight-Warm')));
-        const blob = await r.blob();
-        const prev = frameEl.dataset.blobUrl;
-        const nextUrl = URL.createObjectURL(blob);
-        frameEl.src = nextUrl;
-        frameEl.dataset.blobUrl = nextUrl;
-        if (prev) URL.revokeObjectURL(prev);
-      }
-    } catch (_) {}
-    frameBusy = false;
-  }
-
-  async function refreshSdList() {
-    try {
-      const d = await apiJson('/api/sd/list');
-      if (!d.files || !d.files.length) { sdListEl.textContent = 'SD empty'; return; }
-      sdListEl.innerHTML = '';
-      for (const f of d.files) {
-        const div = document.createElement('div');
-        div.textContent = (f.is_dir ? '[DIR] ' : '') + f.path + (f.is_dir ? '' : ' (' + f.size + ' B)');
-        sdListEl.appendChild(div);
-      }
-    } catch (_) {}
-  }
-
-  async function refreshStatus() {
-    try {
-      const s = await apiJson('/api/status');
-      document.getElementById('board-title').textContent = (s.label || s.board || 'RA8') + ' Workbench';
-      panelW = s.panel?.width || panelW;
-      panelH = s.panel?.height || panelH;
-      document.getElementById('panel-badge').textContent = panelW + 'x' + panelH + ' ' + (s.panel?.format || '');
-      paused = !!s.paused;
-      document.getElementById('state-badge').textContent = paused ? 'paused' : 'running';
-      document.getElementById('btn-pause').textContent = paused ? 'Resume' : 'Pause';
-      const fb = document.getElementById('fault-badge');
-      fb.hidden = !(s.faults && s.faults.length);
-      fb.textContent = (s.faults ? s.faults.length : 0) + ' fault(s)';
-      renderControls(s.controls);
-      telEl.innerHTML = '';
-      for (const t of (s.telemetry || [])) {
-        const k = document.createElement('div'); k.textContent = t.subsystem + '.' + t.key;
-        const v = document.createElement('div'); v.textContent = String(t.value) + (t.unit ? ' ' + t.unit : '');
-        telEl.append(k, v);
-      }
-      for (const f of (s.faults || [])) {
-        const k = document.createElement('div'); k.style.color = '#ff8a8e'; k.textContent = 'FAULT ' + f.code;
-        const v = document.createElement('div'); v.textContent = f.message;
-        telEl.append(k, v);
-      }
-      log('Connected (' + s.board + ')');
-    } catch (e) { log(String(e)); }
-  }
-
-  function mapPoint(ev) {
-    const rect = frameEl.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    const x = Math.max(0, Math.min(panelW - 1, Math.floor((ev.clientX - rect.left) * panelW / rect.width)));
-    const y = Math.max(0, Math.min(panelH - 1, Math.floor((ev.clientY - rect.top) * panelH / rect.height)));
-    return { x, y };
-  }
-
-  let pointerDown = false;
-  frameEl.addEventListener('pointerdown', (ev) => {
-    const pt = mapPoint(ev); if (!pt) return;
-    pointerDown = true;
-    frameEl.setPointerCapture(ev.pointerId);
-    fetch('/api/touch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'down', x: pt.x, y: pt.y }) });
-  });
-  frameEl.addEventListener('pointermove', (ev) => {
-    if (!pointerDown) return;
-    const pt = mapPoint(ev); if (!pt) return;
-    fetch('/api/touch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'move', x: pt.x, y: pt.y }) });
-  });
-  frameEl.addEventListener('pointerup', (ev) => {
-    if (!pointerDown) return;
-    pointerDown = false;
-    const pt = mapPoint(ev); if (!pt) return;
-    fetch('/api/touch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'up', x: pt.x, y: pt.y }) });
-  });
-
-  document.getElementById('btn-pause').onclick = async () => {
-    await fetch(paused ? '/api/resume' : '/api/pause', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    refreshStatus();
-  };
-  document.getElementById('btn-reboot').onclick = async () => {
-    await fetch('/api/reboot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    lastGen = -1;
-    refreshStatus();
-    pullFrame(true);
-  };
-  document.getElementById('btn-refresh').onclick = () => { refreshStatus(); refreshSdList(); pullFrame(true); };
-  document.getElementById('btn-audio').onclick = () => {
-    audioOn = !audioOn;
-    document.getElementById('btn-audio').textContent = audioOn ? 'Audio: On' : 'Audio: Off';
-    if (audioOn && !audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  };
-  document.getElementById('btn-elf').onclick = async () => {
-    const file = document.getElementById('elf-file').files[0];
-    if (!file) return log('Select an ELF first');
-    const slot = document.getElementById('elf-slot').value;
-    const r = await fetch('/api/elf?slot=' + encodeURIComponent(slot) + '&name=' + encodeURIComponent(file.name), {
-      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer()
-    });
-    log(r.ok ? ('Flashed ' + file.name) : ('ELF upload HTTP ' + r.status));
-    refreshStatus(); pullFrame(true);
-  };
-  document.getElementById('btn-sd').onclick = async () => {
-    const file = document.getElementById('sd-file').files[0];
-    if (!file) return log('Select a file first');
-    const path = (document.getElementById('sd-path').value || file.name).trim();
-    const r = await fetch('/api/sd/upload?path=' + encodeURIComponent(path), {
-      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer()
-    });
-    log(r.ok ? ('Uploaded ' + path) : ('SD upload HTTP ' + r.status));
-    refreshStatus(); refreshSdList();
-  };
-
-  async function pollAudio() {
-    if (!audioOn || !audioCtx) return;
-    try {
-      const r = await fetch('/api/audio?since=' + audioSeq);
-      if (!r.ok) return;
-      audioSeq = Number(r.headers.get('X-Audio-Seq')) || audioSeq;
-      const rate = Number(r.headers.get('X-Audio-Rate')) || 48000;
-      const buf = await r.arrayBuffer();
-      const samples = new Int16Array(buf);
-      const frames = Math.floor(samples.length / 2);
-      if (!frames) return;
-      const ab = audioCtx.createBuffer(2, frames, rate);
-      const ch0 = ab.getChannelData(0), ch1 = ab.getChannelData(1);
-      for (let i = 0; i < frames; i++) { ch0[i] = samples[i * 2] / 32768; ch1[i] = samples[i * 2 + 1] / 32768; }
-      const src = audioCtx.createBufferSource();
-      src.buffer = ab; src.connect(audioCtx.destination);
-      const now = audioCtx.currentTime;
-      nextPlayTime = Math.max(now + 0.02, nextPlayTime);
-      src.start(nextPlayTime); nextPlayTime += ab.duration;
-    } catch (_) {}
-  }
-
-  function startEvents() {
-    try {
-      const es = new EventSource('/api/events');
-      es.onmessage = (ev) => {
-        try {
-          const st = JSON.parse(ev.data);
-          if (st.refresh_count !== lastGen) pullFrame(false);
-          if (audioOn && st.audio_seq > audioSeq) pollAudio();
-        } catch (_) {}
-      };
-      es.onerror = () => { es.close(); setTimeout(startEvents, 2000); };
-    } catch (_) {}
-  }
-
-  refreshStatus(); refreshSdList(); pullFrame(true); startEvents();
-  setInterval(() => pullFrame(false), 500);
-  setInterval(() => { if (audioOn) pollAudio(); }, 150);
-})();
-</script>
+<script src="/app.js" defer></script>
 </body>
 </html>
