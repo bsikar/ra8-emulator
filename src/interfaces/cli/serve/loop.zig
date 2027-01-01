@@ -60,7 +60,9 @@ pub fn answer(
     link: Link,
     buffers: Buffers,
 ) !void {
-    var host = served.Host.init(wire, buffers.rx, context);
+    const host = try std.heap.page_allocator.create(served.Host);
+    defer std.heap.page_allocator.destroy(host);
+    host.initInPlace(wire, buffers.rx, context);
     defer host.deinit();
     while (true) {
         try buffers.pump(context);
@@ -158,7 +160,9 @@ fn managedSession(
     link: Link,
 ) !bool {
     const source = service.active.?;
-    var host = served.Host.init(wire, source.rx, &source.context);
+    const host = try std.heap.page_allocator.create(served.Host);
+    defer std.heap.page_allocator.destroy(host);
+    host.initInPlace(wire, source.rx, &source.context);
     defer host.deinit();
     errdefer service.discardPending();
     while (true) {
@@ -237,10 +241,11 @@ fn answerFailure(fd: std.posix.fd_t, failure: Transport.Error) !void {
     // The failing receive never dispatches a frame or accesses the live core.
     var session: ra8_session.api.Session = .{ .live = undefined };
     var context: served.Context = .{ .session = &session, .scratch = &.{} };
-    var rx: [2048]u8 = undefined;
+    const rx = try std.testing.allocator.alloc(u8, served.Server.Env.max_frame);
+    defer std.testing.allocator.free(rx);
     var tx: [2048]u8 = undefined;
     var failed: FailedTransport = .{ .failure = failure };
-    const result = answer(std.testing.io, &context, failed.wire(), fd, .pipe, .{ .rx = &rx, .tx = &tx });
+    const result = answer(std.testing.io, &context, failed.wire(), fd, .pipe, .{ .rx = rx, .tx = &tx });
     try std.testing.expectEqual(@as(usize, 1), failed.receives);
     return result;
 }

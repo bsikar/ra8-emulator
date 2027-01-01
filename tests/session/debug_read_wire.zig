@@ -76,7 +76,7 @@ test "a served session reads 16 bytes of the RTC window and SRAM as before" {
     defer gpa.free(rx);
     const tx = try gpa.alloc(u8, Env.max_frame);
     defer gpa.free(tx);
-    var client = proto.Client.init(local.transport(), rx, proto.capabilities);
+    var client = try proto.Client.init(local.transport(), rx, proto.capabilities);
     try connect(&client, tx);
 
     try agrees(&client, tx, 16, rtc_base);

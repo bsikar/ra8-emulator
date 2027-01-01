@@ -221,11 +221,22 @@ test "target RPC frames list reserve operate and release only their own connecti
     var scratch: [32768]u8 = undefined;
     var context: served.Context = .{ .session = undefined, .scratch = &scratch, .targets = &registry };
     var other: served.Context = .{ .session = undefined, .scratch = &scratch, .targets = &registry };
-    var buffers: [5][70000]u8 = undefined;
-    var loop = served.rpc_lib.Loopback.init(&buffers[0], &buffers[1]);
-    var client = proto.Client.init(loop.a(), &buffers[2], proto.capabilities | wire.capability);
-    var server = served.Server.init(loop.b(), &buffers[3], &context, proto.capabilities | wire.capability);
-    const tx = &buffers[4];
+    const stride = proto.Client.Env.max_frame;
+    const buffers = try std.testing.allocator.alloc(u8, stride * 5);
+    defer std.testing.allocator.free(buffers);
+    var loop = served.rpc_lib.Loopback.init(buffers[0..stride], buffers[stride .. 2 * stride]);
+    var client = try proto.Client.init(
+        loop.a(),
+        buffers[2 * stride .. 3 * stride],
+        proto.capabilities | wire.capability,
+    );
+    var server = try served.Server.init(
+        loop.b(),
+        buffers[3 * stride .. 4 * stride],
+        &context,
+        proto.capabilities | wire.capability,
+    );
+    const tx = buffers[4 * stride ..];
     try client.greet(tx);
     try std.testing.expectEqual(served.rpc_lib.Step.greeted, try server.poll(tx));
     _ = (try client.poll(tx)).?;

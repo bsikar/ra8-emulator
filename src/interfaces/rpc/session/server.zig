@@ -163,7 +163,7 @@ pub const Host = struct {
 
     /// `rx` buffers incoming frames and `context` must outlive the host.
     /// The connection starts with no subscriptions.
-    pub fn init(wire: rpc.Transport, rx: []u8, context: *Context) Host {
+    pub fn initInPlace(self: *Host, wire: rpc.Transport, rx: []u8, context: *Context) void {
         handlers.forget(context);
         // A host whose own loop pumps between frames advertises bit 15, so
         // its clients know `advance_async` queues and completes on the
@@ -176,7 +176,13 @@ pub const Host = struct {
         if (context.custodian != null) caps |= custodian_wire.capability;
         if (context.read_only) caps |= proto.observer_cap;
 
-        return .{ .server = Server.init(wire, rx, context, caps) };
+        self.server.initInPlace(wire, rx, context, caps) catch @panic("rpc rx buffer too small");
+    }
+
+    pub fn init(wire: rpc.Transport, rx: []u8, context: *Context) Host {
+        var host: Host = undefined;
+        host.initInPlace(wire, rx, context);
+        return host;
     }
 
     pub fn deinit(self: *Host) void {
@@ -703,7 +709,7 @@ const Wire = struct {
     }
 
     fn open(self: *Wire, context: *served.Context) !void {
-        self.client = proto.Client.init(self.loop.a(), self.rx[0], proto.capabilities);
+        self.client = try proto.Client.init(self.loop.a(), self.rx[0], proto.capabilities);
         self.host = served.Host.init(self.loop.b(), self.rx[1], context);
         try self.client.greet(self.tx);
         try std.testing.expectEqual(rpc.Step.greeted, try self.host.poll(self.tx));

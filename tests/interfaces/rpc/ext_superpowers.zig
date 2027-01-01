@@ -26,7 +26,7 @@ const Client = struct {
     rx: [2][]u8,
     tx: []u8,
     client: proto.Client = undefined,
-    host: served.Host = undefined,
+    host: *served.Host = undefined,
 
     fn init(context: *served.Context) !*Client {
         const self = try gpa.create(Client);
@@ -45,8 +45,10 @@ const Client = struct {
         self.tx = try gpa.alloc(u8, Env.max_frame);
         errdefer gpa.free(self.tx);
         self.loop = rpc.Loopback.init(self.pipes[0], self.pipes[1]);
-        self.client = proto.Client.init(self.loop.a(), self.rx[0], proto.capabilities);
-        self.host = served.Host.init(self.loop.b(), self.rx[1], context);
+        self.client = try proto.Client.init(self.loop.a(), self.rx[0], proto.capabilities);
+        self.host = try std.heap.page_allocator.create(served.Host);
+        errdefer std.heap.page_allocator.destroy(self.host);
+        self.host.initInPlace(self.loop.b(), self.rx[1], context);
         try self.client.greet(self.tx);
         try std.testing.expectEqual(rpc.Step.greeted, try self.host.poll(self.tx));
         _ = (try self.client.poll(self.tx)).?;
@@ -55,6 +57,7 @@ const Client = struct {
 
     fn deinit(self: *Client) void {
         self.host.deinit();
+        std.heap.page_allocator.destroy(self.host);
         for (self.pipes ++ self.rx) |buf| {
             gpa.free(buf);
         }

@@ -46,7 +46,7 @@ pub const Wire = struct {
     tx: []u8,
     loop: rpc.Loopback = undefined,
     client: proto.Client = undefined,
-    host: served.Host = undefined,
+    host: ?*served.Host = null,
     got: std.ArrayListUnmanaged(Got) = .empty,
 
     pub fn init(gpa: std.mem.Allocator) !*Wire {
@@ -75,20 +75,23 @@ pub const Wire = struct {
         for (self.pipes ++ self.rx) |buffer| self.gpa.free(buffer);
         self.gpa.free(self.tx);
         self.got.deinit(self.gpa);
+        if (self.host) |h| std.heap.page_allocator.destroy(h);
         self.gpa.destroy(self);
     }
 
     pub fn open(self: *Wire, context: *served.Context) !void {
-        self.client = proto.Client.init(self.loop.a(), self.rx[0], proto.capabilities);
-        self.host = served.Host.init(self.loop.b(), self.rx[1], context);
+        self.client = try proto.Client.init(self.loop.a(), self.rx[0], proto.capabilities);
+        const h = try std.heap.page_allocator.create(served.Host);
+        h.initInPlace(self.loop.b(), self.rx[1], context);
+        self.host = h;
         try self.client.greet(self.tx);
-        try std.testing.expectEqual(rpc.Step.greeted, try self.host.poll(self.tx));
+        try std.testing.expectEqual(rpc.Step.greeted, try self.host.?.poll(self.tx));
         _ = (try self.client.poll(self.tx)).?;
     }
 
     pub fn call(self: *Wire, comptime Args: type, method: proto.Method, args: Args) !Env.Result {
         _ = try self.client.call(Args, @backingInt(method), args, 0, self.tx);
-        try std.testing.expectEqual(rpc.Step.answered, try self.host.poll(self.tx));
+        try std.testing.expectEqual(rpc.Step.answered, try self.host.?.poll(self.tx));
         var result: ?Env.Result = null;
         while (try self.client.poll(self.tx)) |incoming| switch (incoming) {
             .response => |response| result = response.result,

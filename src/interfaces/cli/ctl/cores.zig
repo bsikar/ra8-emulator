@@ -181,7 +181,7 @@ const Wire = struct {
             rx.* = try gpa.alloc(u8, 2 * Env.max_frame);
         }
         self.loop = rpc.Loopback.init(self.pipes[0], self.pipes[1]);
-        self.client = proto.Client.init(self.loop.a(), self.rx[0], proto.capabilities);
+        self.client = try proto.Client.init(self.loop.a(), self.rx[0], proto.capabilities);
         self.host = served.Host.init(self.loop.b(), self.rx[1], context);
         try self.client.greet(self.tx);
         try std.testing.expectEqual(rpc.Step.greeted, try self.host.poll(self.tx));

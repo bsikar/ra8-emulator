@@ -24,7 +24,6 @@ pub const max_peers: usize = human_slots + observer_slots;
 pub const default_handshake_deadline_ns: i96 = 5 * std.time.ns_per_s;
 pub const default_max_handshakes_per_ip: usize = 4;
 
-const obs_rx_bytes: usize = 16 * 1024;
 const ping_interval_ns: i96 = 15 * std.time.ns_per_s;
 const pong_stale_ns: i96 = 45 * std.time.ns_per_s;
 const idle_sleep_ms: u32 = 10;
@@ -50,9 +49,9 @@ const Peer = struct {
     is_unix: bool = false,
     peer_addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) },
     conn: Connection = undefined,
-    host: served.Host = undefined,
+    host: ?*served.Host = null,
     ctx: served.Context = undefined,
-    obs_rx: [obs_rx_bytes]u8 = undefined,
+    obs_rx: ?[]u8 = null,
     fd: std.posix.fd_t = undefined,
     link: loop.Link = .socket,
     accepted_ns: i96 = 0,
@@ -60,6 +59,7 @@ const Peer = struct {
 };
 
 const MuxState = struct {
+    allocator: std.mem.Allocator,
     io: std.Io,
     active: *served.Context,
     buffers: loop.Buffers,
@@ -75,7 +75,7 @@ const MuxState = struct {
     peers: [max_peers]Peer = @splat(.{}),
 
     fn controllerIndex(self: *const MuxState) ?usize {
-        for (self.peers, 0..) |peer, i| {
+        for (&self.peers, 0..) |*peer, i| {
             if (peer.active and peer.phase == .ready and peer.is_controller) return i;
         }
         return null;
@@ -89,7 +89,7 @@ const MuxState = struct {
         if (bytes.len < 6 or std.mem.readInt(u16, bytes[4..6], .little) != 4) return;
         for (&self.peers, 0..) |*peer, i| {
             if (!peer.active or peer.phase != .ready or peer.is_controller) continue;
-            if (peer.host.server.peer_caps == null) continue;
+            if ((peer.host orelse continue).server.peer_caps == null) continue;
             peer.conn.transport().send(bytes) catch |err| {
                 std.log.debug("serve: dropping stalled observer: {s}", .{@errorName(err)});
                 self.dropPeer(i);
@@ -106,7 +106,11 @@ const MuxState = struct {
             observer_ctx.applyControllerPrincipal(self.active, null);
             if (self.active.custodian) |bridge| bridge.noteControllerDisconnected();
         }
-        if (peer.phase == .ready) peer.host.deinit();
+        if (peer.host) |h| {
+            if (peer.phase == .ready) h.deinit();
+            self.allocator.destroy(h);
+        }
+        if (peer.obs_rx) |buf| self.allocator.free(buf);
         peer.conn.close();
         peer.* = .{};
     }
@@ -193,17 +197,21 @@ const MuxState = struct {
         }
     }
 
-    fn initControllerPeer(self: *MuxState, peer: *Peer) void {
-        peer.is_controller = true;
-        self.active.read_only = self.read_only;
-        observer_ctx.applyControllerPrincipal(self.active, peer.conn.authenticated_principal);
-        peer.host = served.Host.init(self.fanoutTransport(), self.buffers.rx, self.active);
-    }
-
-    fn initObserverPeer(self: *MuxState, peer: *Peer) void {
-        peer.is_controller = false;
-        peer.ctx = observer_ctx.cloneWithPrincipal(self.active, peer.conn.authenticated_principal);
-        peer.host = served.Host.init(peer.conn.transport(), &peer.obs_rx, &peer.ctx);
+    fn initPeerHost(self: *MuxState, peer: *Peer, controller: bool) !void {
+        const rx = if (controller) self.buffers.rx else try self.allocator.alloc(u8, served.Server.Env.max_frame);
+        if (!controller) peer.obs_rx = rx;
+        const h = try self.allocator.create(served.Host);
+        peer.is_controller = controller;
+        peer.host = h;
+        const p = peer.conn.authenticated_principal;
+        if (controller) {
+            self.active.read_only = self.read_only;
+            observer_ctx.applyControllerPrincipal(self.active, p);
+            h.initInPlace(self.fanoutTransport(), rx, self.active);
+        } else {
+            peer.ctx = observer_ctx.cloneWithPrincipal(self.active, p);
+            h.initInPlace(peer.conn.transport(), rx, &peer.ctx);
+        }
     }
 
     fn syncObserverContexts(self: *MuxState) void {
@@ -264,11 +272,10 @@ const MuxState = struct {
             self.dropPeer(idx);
             return true;
         }
-        if (can_control and self.controllerIndex() == null) {
-            self.initControllerPeer(peer);
-        } else {
-            self.initObserverPeer(peer);
-        }
+        self.initPeerHost(peer, can_control and self.controllerIndex() == null) catch {
+            self.dropPeer(idx);
+            return true;
+        };
         peer.phase = .ready;
         return true;
     }
@@ -276,7 +283,7 @@ const MuxState = struct {
     fn pollReadyPeer(self: *MuxState, peer: *Peer, idx: usize, now: i96) bool {
         if (!peer.is_controller and now > 0) _ = peer.ctx.chunks.expireIfIdle(@intCast(now));
         self.syncObserverContexts();
-        const polled = peer.host.poll(self.buffers.tx) catch |err| {
+        const polled = (peer.host orelse return false).poll(self.buffers.tx) catch |err| {
             std.log.debug("serve: peer closed: {s}", .{@errorName(err)});
             self.dropPeer(idx);
             return false;
@@ -359,6 +366,7 @@ pub fn serve(
         allocator.destroy(state);
     }
     state.* = .{
+        .allocator = allocator,
         .io = io,
         .active = active,
         .buffers = buffers,
@@ -388,7 +396,8 @@ test "mux kills first-peer-wins and prevents 16 stalled sockets from blocking hu
     var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer listener.deinit(io);
 
-    var rx_buf: [4096]u8 = undefined;
+    const rx_buf = try std.testing.allocator.alloc(u8, served.Server.Env.max_frame);
+    defer std.testing.allocator.free(rx_buf);
     var tx_buf: [4096]u8 = undefined;
     var active: served.Context = .{ .scratch = &.{}, .gpa = std.testing.allocator };
     const state = try std.testing.allocator.create(MuxState);
@@ -397,9 +406,10 @@ test "mux kills first-peer-wins and prevents 16 stalled sockets from blocking hu
         std.testing.allocator.destroy(state);
     }
     state.* = .{
+        .allocator = std.testing.allocator,
         .io = io,
         .active = &active,
-        .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
+        .buffers = .{ .rx = rx_buf, .tx = &tx_buf },
         .auth_token = "human-secret",
         .max_handshakes_per_ip = observer_slots,
         .is_unix = false,
@@ -453,7 +463,8 @@ test "mux enforces per-IP auth failure backoff returning 429 after 10 bad tokens
     var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer listener.deinit(io);
 
-    var rx_buf: [4096]u8 = undefined;
+    const rx_buf = try std.testing.allocator.alloc(u8, served.Server.Env.max_frame);
+    defer std.testing.allocator.free(rx_buf);
     var tx_buf: [4096]u8 = undefined;
     var active: served.Context = .{ .scratch = &.{}, .gpa = std.testing.allocator };
     const state = try std.testing.allocator.create(MuxState);
@@ -462,9 +473,10 @@ test "mux enforces per-IP auth failure backoff returning 429 after 10 bad tokens
         std.testing.allocator.destroy(state);
     }
     state.* = .{
+        .allocator = std.testing.allocator,
         .io = io,
         .active = &active,
-        .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
+        .buffers = .{ .rx = rx_buf, .tx = &tx_buf },
         .auth_token = "real-secret",
         .is_unix = false,
     };
@@ -501,7 +513,8 @@ test "mux demotes ?role=observer to attenuation and blocks observer-ticket escal
     var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer listener.deinit(io);
 
-    var rx_buf: [4096]u8 = undefined;
+    const rx_buf = try std.testing.allocator.alloc(u8, served.Server.Env.max_frame);
+    defer std.testing.allocator.free(rx_buf);
     var tx_buf: [4096]u8 = undefined;
     var active: served.Context = .{ .scratch = &.{}, .gpa = std.testing.allocator };
     const state = try std.testing.allocator.create(MuxState);
@@ -510,9 +523,10 @@ test "mux demotes ?role=observer to attenuation and blocks observer-ticket escal
         std.testing.allocator.destroy(state);
     }
     state.* = .{
+        .allocator = std.testing.allocator,
         .io = io,
         .active = &active,
-        .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
+        .buffers = .{ .rx = rx_buf, .tx = &tx_buf },
         .auth_token = "ctrl-tok",
         .is_unix = false,
     };
@@ -552,7 +566,7 @@ test "mux demotes ?role=observer to attenuation and blocks observer-ticket escal
 
 fn activePeerCount(state: *const MuxState) usize {
     var count: usize = 0;
-    for (state.peers) |peer| {
+    for (&state.peers) |*peer| {
         if (peer.active) count += 1;
     }
     return count;
@@ -569,7 +583,8 @@ test "mux with --auth-policy rejects missing/bad tokens with 401 and enforces ma
     var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer listener.deinit(io);
 
-    var rx_buf: [4096]u8 = undefined;
+    const rx_buf = try std.testing.allocator.alloc(u8, served.Server.Env.max_frame);
+    defer std.testing.allocator.free(rx_buf);
     var tx_buf: [4096]u8 = undefined;
     var active: served.Context = .{ .scratch = &.{}, .gpa = std.testing.allocator };
     const state = try std.testing.allocator.create(MuxState);
@@ -578,9 +593,10 @@ test "mux with --auth-policy rejects missing/bad tokens with 401 and enforces ma
         std.testing.allocator.destroy(state);
     }
     state.* = .{
+        .allocator = std.testing.allocator,
         .io = io,
         .active = &active,
-        .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
+        .buffers = .{ .rx = rx_buf, .tx = &tx_buf },
         .auth_token = null,
         .auth_policy = &pf,
         .is_unix = false,
@@ -655,7 +671,8 @@ test "RA8EMU-1632: stalled handshakes trigger IP ban, per-IP cap, and saturation
     var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer listener.deinit(io);
 
-    var rx_buf: [4096]u8 = undefined;
+    const rx_buf = try std.testing.allocator.alloc(u8, served.Server.Env.max_frame);
+    defer std.testing.allocator.free(rx_buf);
     var tx_buf: [4096]u8 = undefined;
     var active: served.Context = .{ .scratch = &.{}, .gpa = std.testing.allocator };
     const state = try std.testing.allocator.create(MuxState);
@@ -664,9 +681,10 @@ test "RA8EMU-1632: stalled handshakes trigger IP ban, per-IP cap, and saturation
         std.testing.allocator.destroy(state);
     }
     state.* = .{
+        .allocator = std.testing.allocator,
         .io = io,
         .active = &active,
-        .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
+        .buffers = .{ .rx = rx_buf, .tx = &tx_buf },
         .auth_token = "human-secret",
         .is_unix = false,
     };

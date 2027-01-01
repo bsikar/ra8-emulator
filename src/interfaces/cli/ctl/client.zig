@@ -56,7 +56,7 @@ pub const Client = struct {
             },
         }
         errdefer self.close();
-        self.client = proto.Client.init(self.transport(), self.rx, proto.capabilities);
+        self.client = try proto.Client.init(self.transport(), self.rx, proto.capabilities);
         try self.client.greet(self.tx);
         while (true) {
             switch (try self.next()) {
