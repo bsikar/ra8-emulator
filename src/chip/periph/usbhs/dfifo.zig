@@ -146,26 +146,22 @@ pub const Ports = struct {
 /// Which of the two ports an offset names, for the four offsets that are a
 /// data port's own: the data register, the selector and the control register.
 pub fn portOf(offset: u32) ?u32 {
+    const span = 2 * regs.window.word;
+    if (offset >= regs.reg.d0fifo and offset < regs.reg.d0fifo + span) return 0;
+    if (offset >= regs.reg.d1fifo and offset < regs.reg.d1fifo + span) return 1;
     return switch (offset) {
-        regs.reg.d0fifo,
-        regs.reg.d0fifo + regs.window.word,
-        regs.reg.d0fifosel,
-        regs.reg.d0fifoctr,
-        => 0,
-        regs.reg.d1fifo,
-        regs.reg.d1fifo + regs.window.word,
-        regs.reg.d1fifosel,
-        regs.reg.d1fifoctr,
-        => 1,
+        regs.reg.d0fifosel, regs.reg.d0fifoctr => 0,
+        regs.reg.d1fifosel, regs.reg.d1fifoctr => 1,
         else => null,
     };
 }
 
-/// True when the offset is a data port's data register, including the upper
-/// half a 32-bit access reaches through.
+/// True when the offset falls anywhere in a data port's 4-byte FIFO window
+/// (including byte aliases D0FIFOHH at +3 and D1FIFOHH at +3).
 pub fn isData(offset: u32) bool {
-    return offset == regs.reg.d0fifo or offset == regs.reg.d0fifo + regs.window.word or
-        offset == regs.reg.d1fifo or offset == regs.reg.d1fifo + regs.window.word;
+    const span = 2 * regs.window.word;
+    return (offset >= regs.reg.d0fifo and offset < regs.reg.d0fifo + span) or
+        (offset >= regs.reg.d1fifo and offset < regs.reg.d1fifo + span);
 }
 
 pub fn isControl(offset: u32) bool {
@@ -241,4 +237,15 @@ test "usbhs dfifo accepts, runs, autoClears, and offset classifiers match regist
     try std.testing.expect(!isData(regs.reg.d0fifoctr));
     try std.testing.expect(isControl(regs.reg.d0fifoctr) and isControl(regs.reg.d1fifoctr));
     try std.testing.expect(!isControl(regs.reg.d0fifosel));
+}
+
+test "usbhs dfifo accepts all 4-byte D0FIFO and D1FIFO byte aliases including +3" {
+    for (0..4) |off| {
+        const d0 = regs.reg.d0fifo + @as(u32, @intCast(off));
+        const d1 = regs.reg.d1fifo + @as(u32, @intCast(off));
+        try std.testing.expectEqual(@as(?u32, 0), portOf(d0));
+        try std.testing.expectEqual(@as(?u32, 1), portOf(d1));
+        try std.testing.expect(isData(d0));
+        try std.testing.expect(isData(d1));
+    }
 }

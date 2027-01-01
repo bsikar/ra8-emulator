@@ -139,7 +139,8 @@ test "FPB-RA4T1 plug.all attaches requested off-chip components cleanly" {
     defer store.close();
     store.store = try Store.initFor(null, catalog.ra4t1.memory);
     try wiring.attachBlocks(board, store.own());
-    try std.testing.expect(board.wire.controller.devices.find(0x37) != null);
+    try std.testing.expect(board.ra4t1.i3c.devices.find(0x37) != null);
+    try std.testing.expect(board.wire.controller.devices.find(0x37) == null);
 }
 
 test "RA4T1 ELC links software event to ADC120 scan, POEG shutoff disables GPT16E, and FACI programs flash" {

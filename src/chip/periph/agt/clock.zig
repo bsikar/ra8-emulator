@@ -223,7 +223,7 @@ test "a cascaded AGT1 holds still while AGT0 has not underflowed" {
 
 test "a cascaded AGT1 counts one for each AGT0 underflow" {
     var unit = agt.Agt.init();
-    arm(&unit, ch0, 0x00, 0);
+    arm(&unit, ch0, 0x00, agt.step_per_tick - 1);
     arm(&unit, ch1, 0x50, 4);
     unit.tick();
     try std.testing.expectEqual(@as(u32, 1), unit.channels[0].underflows);
@@ -233,7 +233,7 @@ test "a cascaded AGT1 counts one for each AGT0 underflow" {
 
 test "a stopped cascade channel takes no underflow, and says so" {
     var unit = agt.Agt.init();
-    arm(&unit, ch0, 0x00, 0);
+    arm(&unit, ch0, 0x00, agt.step_per_tick - 1);
     unit.write(ch1 + agt.off.mr1, 1, 0x50);
     unit.write(ch1 + agt.off.cnt, 2, 4);
     unit.tick();

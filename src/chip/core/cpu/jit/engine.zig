@@ -44,7 +44,7 @@ const CompiledBlock = struct {
 };
 
 pub const supported_host: bool = switch (builtin.os.tag) {
-    .linux, .macos, .freebsd, .netbsd, .openbsd => builtin.cpu.arch == .x86_64 or builtin.cpu.arch == .aarch64,
+    .linux, .freebsd, .netbsd, .openbsd => builtin.cpu.arch == .x86_64 or builtin.cpu.arch == .aarch64,
     else => false,
 };
 

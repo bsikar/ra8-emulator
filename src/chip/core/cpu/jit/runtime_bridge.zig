@@ -143,8 +143,11 @@ pub fn mveExecCb(ctx: *RuntimeContext, hw1: u32, hw2: u32, kind_raw: u32) callco
     if (ok == 0) return 0;
     if (kind == .vldrw_contig and canFastRead(eng, cpu)) {
         fillFastRead(eng, addr_hint);
-    } else if (kind == .vstrw_contig and !eng.invalidation.lines.dirty and canFastWrite(eng, cpu, addr_hint)) {
-        fillFastWrite(eng, addr_hint);
+    } else if (kind == .vstrw_contig) {
+        if (eng.invalidation.lines.dirty) return 2;
+        if (canFastWrite(eng, cpu, addr_hint)) fillFastWrite(eng, addr_hint);
+    } else if (kind == .fp_core and eng.invalidation.lines.dirty) {
+        return 2;
     }
     return 1;
 }

@@ -4,8 +4,8 @@
 //! Runs deterministic Cortex-M85 microbenchmarks across ITCM, DTCM, SRAM
 //! (cached & uncached), MRAM, and OSPI XIP through both ideal (1 CPI) and
 //! cycle-accurate `CycleEngine` modes, recording `DWT.CYCCNT` and stall
-//! metrics. Live EK-RA8D2 silicon measurements captured on `star`
-//! (`001086567198`, 1 GHz, `CCR=0x70211`, 2026-12-19) are stored in
+//! metrics. Live EK-RA8D2 silicon measurements captured on reference bench
+//! hardware (1 GHz, `CCR=0x70211`, 2026-12-19) are stored in
 //! `SiliconMeasurement.measured`; uninitialized/disabled regions stay
 //! explicitly typed as `pending_physical_hardware`.
 const std = @import("std");
@@ -61,7 +61,7 @@ const BenchmarkId = enum(u3) {
 const suite_len = BenchmarkId.all.len;
 
 /// Cold 32-byte line-fill silicon measurements on EK-RA8D2 @ 1 GHz
-/// (`star`, `001086567198`, `CCR=0x70211`, DWT overhead = 4 cycles, 2026-12-19).
+/// (reference bench hardware, `CCR=0x70211`, DWT overhead = 4 cycles, 2026-12-19).
 const ColdLineMeasurement = struct {
     name: []const u8,
     lines: u32,

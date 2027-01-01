@@ -72,6 +72,10 @@ pub const RuntimeContext = extern struct {
     exit_stub_ptr: usize = 0,
     mve_fast_ok: u32 = 0,
     sp_check_enabled: u32 = 0,
+    /// Deferred SMC flag for multi-store PUSH instructions (RA8EMU-1638).
+    push_smc: u32 = 0,
+    /// Staging buffer for atomic POP loads prior to register commit (RA8EMU-1638).
+    pop_stage: [16]u32 = @splat(0),
 
     pub fn syncFromCpu(self: *RuntimeContext, cpu: *Cpu, budget: u64) void {
         @memcpy(self.regs[0..13], &cpu.regs.low);
@@ -178,6 +182,8 @@ pub const offsets = struct {
     pub const exit_stub_ptr: u32 = @offsetOf(RuntimeContext, "exit_stub_ptr");
     pub const mve_fast_ok: u32 = @offsetOf(RuntimeContext, "mve_fast_ok");
     pub const sp_check_enabled: u32 = @offsetOf(RuntimeContext, "sp_check_enabled");
+    pub const push_smc: u32 = @offsetOf(RuntimeContext, "push_smc");
+    pub const pop_stage: u32 = @offsetOf(RuntimeContext, "pop_stage");
 };
 
 test "RuntimeContext ABI layout and dispatch hash avoid 2048-byte stride collision" {

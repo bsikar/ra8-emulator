@@ -21,9 +21,10 @@ const fault_spec = @import("ra8_components").fault.spec;
 const parts = @import("ra8_components").parts;
 const periph = @import("ra8_chip").periph.registry;
 const profile = @import("profile.zig");
+const ra8_chip = @import("ra8_chip");
 const request = @import("ra8_components").request;
 
-pub const Error = error{ ChannelTaken, NothingFitted, TooManyOwnedParts };
+pub const Error = error{ ChannelTaken, NothingFitted, TooManyOwnedParts, UnsupportedBus };
 
 pub const Owned = struct { instance: catalog.Instance, at: endpoint.Endpoint };
 
@@ -117,12 +118,19 @@ fn faulted(board: *Board, arena: std.mem.Allocator, device: catalog.Device, want
     const out = try fault_spec.apply(arena, device, mode, &board.time.base);
     if (mode == .bus_low) {
         if (wanted.at != .i2c) return catalog.Error.WrongEndpoint;
-        switch (wanted.at.i2c.line) {
-            .riic => board.wire.controller.devices.hold(true),
-            .touch => board.wire.touchline.devices.hold(true),
-        }
+        (try i2cRegistryFor(board, wanted.at.i2c.line)).hold(true);
     }
     return out;
+}
+
+fn i2cRegistryFor(board: *Board, line: endpoint.Line) !*@TypeOf(board.wire.controller.devices) {
+    if (board.desc().memory.resolvedPeripherals() == .ra4t1) {
+        return &board.ra4t1.i3c.devices;
+    }
+    return switch (line) {
+        .riic => &board.wire.controller.devices,
+        .touch => &board.wire.touchline.devices,
+    };
 }
 
 /// `--fault @ENDPOINT=MODE`: the part the board fitted at that I2C address
@@ -130,18 +138,32 @@ fn faulted(board: *Board, arena: std.mem.Allocator, device: catalog.Device, want
 pub fn fitted(board: *Board, arena: std.mem.Allocator, wanted: request.Request) !void {
     if (wanted.at != .i2c) return catalog.Error.WrongEndpoint;
     const mode = wanted.fault orelse return;
-    const registry = switch (wanted.at.i2c.line) {
-        .riic => &board.wire.controller.devices,
-        .touch => &board.wire.touchline.devices,
-    };
+    const registry = try i2cRegistryFor(board, wanted.at.i2c.line);
     const found = registry.find(wanted.at.i2c.address) orelse return Error.NothingFitted;
     const out = try fault_spec.apply(arena, .{ .i2c = found.* }, mode, &board.time.base);
     if (mode == .bus_low) return registry.hold(true);
     found.* = out.i2c;
 }
 
+fn oneRa4t1(board: *Board, device: catalog.Device, at: endpoint.Endpoint) !void {
+    switch (device) {
+        .i2c => |part| {
+            if (at != .i2c) return catalog.Error.WrongEndpoint;
+            try board.ra4t1.i3c.attachDevice(part);
+        },
+        .spi => |part| {
+            if (at != .spi or at.spi.channel >= board.ra4t1.spi.channels.len) return catalog.Error.WrongEndpoint;
+            const unit = &board.ra4t1.spi.channels[at.spi.channel];
+            if (unit.device != null) return Error.ChannelTaken;
+            board.ra4t1.spi.attachDevice(@intCast(at.spi.channel), part);
+        },
+        .uart, .gpio => return Error.UnsupportedBus,
+    }
+}
+
 /// Put one device on the line its endpoint names.
 pub fn one(board: *Board, device: catalog.Device, at: endpoint.Endpoint) !void {
+    if (board.desc().memory.resolvedPeripherals() == .ra4t1) return oneRa4t1(board, device, at);
     switch (device) {
         .i2c => try board.wire.plug(device, at),
         .spi => |part| {
@@ -308,4 +330,20 @@ test "plug.one refuses out-of-range UART channel instead of panicking" {
     const made, _ = try testMake(arena.allocator(), "modem@uart:sci4");
     const bad_at: endpoint.Endpoint = .{ .uart = .{ .channel = 10 } };
     try std.testing.expectError(catalog.Error.WrongEndpoint, one(&board, made.device, bad_at));
+}
+
+test "plug.one routes FPB-RA4T1 SPI/I3C to board.ra4t1 and rejects unsupported buses" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var board = Board.init(std.testing.allocator);
+    board.machine = &ra8_chip.core.machine.catalog.ra4t1;
+    defer board.deinit();
+
+    const spi_made, const spi_at = try testMake(arena.allocator(), "eink@spi:spi1@ssl0");
+    try one(&board, spi_made.device, spi_at);
+    try std.testing.expect(board.ra4t1.spi.channels[1].device != null);
+    try std.testing.expect(board.spi.channels[1].device == null);
+
+    const uart_made, const uart_at = try testMake(arena.allocator(), "modem@uart:sci0");
+    try std.testing.expectError(Error.UnsupportedBus, one(&board, uart_made.device, uart_at));
 }

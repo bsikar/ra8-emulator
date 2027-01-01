@@ -45,6 +45,7 @@ pub const Ext = struct {
         bus: *periph.Bus,
         protection: *const prcr.Prcr,
         octa: *const octaclk.Octa,
+        nor_part: ?xspi.nor.Nor,
         memory: Guest,
         has_second: bool,
     ) !void {
@@ -61,6 +62,7 @@ pub const Ext = struct {
         if (has_second) try bus.add(wdt.wdt1.block(&self.watchdog1));
 
         self.flash1.octa = octa;
+        self.flash1.part = nor_part;
         try bus.add(xspi.xspi1.block(&self.flash1));
         try bus.add(self.pwm_ops.block());
 
@@ -90,7 +92,7 @@ test "Ext attaches VIN0, CNECC0/1, VREG, WDT1, XSPI1, GPT_OPS, MMPU, and SPMON w
     var clocks = test_ckcr.Ckcr.init(&protection);
     var octa = octaclk.Octa.init(&clocks);
     var ext: Ext = .{};
-    try ext.attach(&bus, &protection, &octa, .{ .store = &store }, true);
+    try ext.attach(&bus, &protection, &octa, null, .{ .store = &store }, true);
 
     try std.testing.expect(bus.blockFor(vin.win_base) != null);
     try std.testing.expect(bus.blockFor(cnecc.win_base_0) != null);
@@ -168,6 +170,8 @@ test "RA8D2 Board wires, exercises, ticks WDT1, and snapshots all 8 extended per
     try board.tick(guest, 50_000);
     try std.testing.expect(pending.requested);
     try std.testing.expect(board.causes.rstsr1 & 0x0002_0000 != 0);
+    try std.testing.expectEqual(@as(u32, 0), board.causes.rstsr1 & 0x0000_0002);
+    try std.testing.expect(board.ext.flash1.part != null);
 
     // 8. Full Board snapshot round-trip preserves all extended peripherals.
     var snap = std.Io.Writer.Allocating.init(std.testing.allocator);

@@ -36,7 +36,7 @@ pub const off_rfcc0: u32 = 0x03C;
 
 pub const field = struct {
     pub const rfe: u32 = 1 << 0;
-    const rfie: u32 = 1 << 1;
+    pub const rfie: u32 = 1 << 1;
     const rfdc: u32 = 0x7 << 8;
 };
 
@@ -52,9 +52,8 @@ pub const Config = struct {
         return self.word & field.rfe != 0;
     }
 
-    /// Would a receive raise the line? Nothing in this model routes it yet,
-    /// so this is read by the report rather than by the event path.
-    fn interrupting(self: Config) bool {
+    /// Whether CFDRFCC0.RFIE enables RX-FIFO interrupts on frame delivery.
+    pub fn interrupting(self: Config) bool {
         return self.word & field.rfie != 0;
     }
 

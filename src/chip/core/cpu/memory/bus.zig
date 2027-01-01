@@ -25,17 +25,18 @@ pub const MemoryBus = struct {
     fast_enabled: bool = false,
     direct: bus.DirectMemory = .{},
     tlb: tlb_mod.FastTlb = .{},
-    bound_epoch: u32 = 0,
+    bound_epoch: u64 = 0,
     flash_bound: Bound = .{},
     sram_bound: Bound = .{},
     dtcm_bound: Bound = .{},
 
     pub fn view(self: *MemoryBus) bus.Bus {
-        if (self.bound_epoch != self.store.tlb_epoch) {
+        const epoch = self.store.effectiveTlbEpoch();
+        if (self.bound_epoch != epoch) {
             self.flash_bound = bindRole(self.store, .flash);
             self.sram_bound = bindRole(self.store, .sram);
             self.dtcm_bound = bindDtcm(self.store);
-            self.bound_epoch = self.store.tlb_epoch;
+            self.bound_epoch = epoch;
         }
         const flash = self.flash_bound;
         const sram = self.sram_bound;

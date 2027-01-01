@@ -59,6 +59,7 @@ pub const sysm = struct {
     pub const psplim_ns: u8 = 0x8B;
     pub const primask_ns: u8 = 0x90;
     pub const basepri_ns: u8 = 0x91;
+    pub const basepri_max_ns: u8 = 0x92;
     pub const faultmask_ns: u8 = 0x93;
     pub const control_ns: u8 = 0x94;
     pub const sp_ns: u8 = 0x98;
@@ -130,7 +131,7 @@ pub const Banked = struct {
             sysm.msplim_ns => b.msplim,
             sysm.psplim_ns => b.psplim,
             sysm.primask_ns => b.primask,
-            sysm.basepri_ns => b.basepri,
+            sysm.basepri_ns, sysm.basepri_max_ns => b.basepri,
             sysm.faultmask_ns => b.faultmask,
             sysm.control_ns => b.control,
             sysm.sp_ns => spNs(b, r),
@@ -151,6 +152,10 @@ pub const Banked = struct {
             sysm.psplim_ns => b.psplim = value & ~@as(u32, 7),
             sysm.primask_ns => b.primask = value & 1,
             sysm.basepri_ns => b.basepri = value & 0xFF,
+            sysm.basepri_max_ns => {
+                const v = value & 0xFF;
+                if (v != 0 and (b.basepri == 0 or v < b.basepri)) b.basepri = v;
+            },
             sysm.faultmask_ns => b.faultmask = value & 1,
             sysm.control_ns => b.control = value & control_banked,
             sysm.sp_ns => {
@@ -279,7 +284,7 @@ test "the _NS encodings are not this file's from Non-secure state" {
     try std.testing.expect(!b.writeNs(&r, banked.sysm.msp_ns, 4));
     var s = banked.Banked{};
     try std.testing.expectEqual(@as(?u32, null), s.readNs(&r, 0x08));
-    try std.testing.expect(!s.writeNs(&r, 0x92, 0));
+    try std.testing.expect(!s.writeNs(&r, 0x95, 0));
 }
 
 const Cpu = chip_root.core.cpu.cpu.Cpu;

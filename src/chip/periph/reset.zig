@@ -49,11 +49,13 @@ pub const cause = struct {
     pub const wdtrf: u32 = 0x0000_0002;
     /// RSTSR1.SWRF, bit 2: a software reset (AIRCR.SYSRESETREQ).
     pub const swrf: u32 = 0x0000_0004;
-    pub const rstsr1_all: u32 = iwdtrf | wdtrf | swrf;
+    /// RSTSR1.WDT1RF, bit 17: a CPU1 watchdog-1 reset.
+    pub const wdt1rf: u32 = 0x0002_0000;
+    pub const rstsr1_all: u32 = iwdtrf | wdtrf | swrf | wdt1rf;
 };
 
-/// What asked for the reboot: either watchdog, or AIRCR.SYSRESETREQ.
-pub const Source = enum { watchdog, iwdt, software };
+/// What asked for the reboot: watchdog 0/1, IWDT, or AIRCR.SYSRESETREQ.
+pub const Source = enum { watchdog, watchdog1, iwdt, software };
 
 /// The latched cause flags plus the pending reboot request.
 ///
@@ -125,6 +127,7 @@ pub const Reset = struct {
         self.rstsr0 &= ~cause.porf;
         self.rstsr1 |= switch (source) {
             .watchdog => cause.wdtrf,
+            .watchdog1 => cause.wdt1rf,
             .iwdt => cause.iwdtrf,
             .software => cause.swrf,
         };
@@ -226,6 +229,7 @@ fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
 pub fn name(source: Source) []const u8 {
     return switch (source) {
         .watchdog => "WDT",
+        .watchdog1 => "WDT1",
         .iwdt => "IWDT",
         .software => "SW",
     };

@@ -108,41 +108,42 @@ pub const Channel = struct {
     /// One chunk of counting at whatever source AGTMR1 selects. Returns true
     /// when the count underflowed, which is one interrupt request on silicon
     /// whatever TUNDF already reads.
-    pub fn tick(self: *Channel, index: usize) bool {
+    pub fn tick(self: *Channel, index: usize) u32 {
         return self.advance(clk.step(step_per_tick, self.source(index)));
     }
 
     /// A cascaded channel counts the underflows handed to it, not a clock.
     /// Handed one while stopped, it loses it: the source wrapped and there
     /// was nothing counting, which is what the start-order rule is about.
-    pub fn tickCascade(self: *Channel, underflows: u16) bool {
-        if (underflows == 0) return false;
+    pub fn tickCascade(self: *Channel, underflows: u32) u32 {
+        if (underflows == 0) return 0;
         if (!self.running()) {
             self.dropped_cascade +%= underflows;
-            return false;
+            return 0;
         }
         self.cascaded_steps +%= 1;
         return self.advance(underflows);
     }
 
-    /// Step the count down by `step`, flagging whatever it passed.
-    pub fn advance(self: *Channel, step: u16) bool {
-        if (!self.running() or step == 0) return false;
+    /// Step the count down by `step`, flagging whatever it passed, and return the wrap count.
+    pub fn advance(self: *Channel, step: u32) u32 {
+        if (!self.running() or step == 0) return 0;
         const before = self.counter;
         if (before >= step) {
             // Reaching exactly zero is not the underflow: the borrow happens
             // on the next decrement past it.
-            self.counter = before - step;
+            self.counter = before - @as(u16, @intCast(step));
             self.match(before, false, false);
-            return false;
+            return 0;
         }
         const span = @as(u32, self.reload) + 1;
-        const deficit = @as(u32, step) - before;
+        const deficit = step - before;
+        const wraps = 1 + (deficit - 1) / span;
         self.counter = self.reload - @as(u16, @intCast((deficit - 1) % span));
         self.cr |= control.tundf;
-        self.underflows +%= 1;
-        self.match(before, true, deficit > span);
-        return true;
+        self.underflows +%= wraps;
+        self.match(before, true, wraps > 1);
+        return wraps;
     }
 
     /// Flag the compare values this chunk counted past, on the sides
@@ -269,15 +270,15 @@ pub const Agt = struct {
     /// One boundary. Channels count in index order, so AGT0's underflow is
     /// already known by the time the cascade pair's high half is reached.
     pub fn tick(self: *Agt) void {
-        var carried: u16 = 0;
+        var carried: u32 = 0;
         for (&self.channels, 0..) |*channel, index| {
             const cascaded = channel.source(index).cascaded();
-            const underflowed = if (cascaded)
+            const wraps = if (cascaded)
                 channel.tickCascade(carried)
             else
                 channel.tick(index);
-            if (index == clk.cascade.low and underflowed) carried += 1;
-            if (index == 0 and underflowed) self.pending +%= 1;
+            if (index == clk.cascade.low) carried +%= wraps;
+            if (index == 0) self.pending +%= wraps;
         }
     }
 
@@ -598,8 +599,23 @@ test "multi-wrap advance flags enabled compare values in [before, after]" {
         .cr = agt.control.tstart,
         .cmsr = agt.compare.mask.tcmea,
     };
-    try std.testing.expect(ch.advance(97));
+    try std.testing.expectEqual(@as(u32, 9), ch.advance(97));
+    try std.testing.expectEqual(@as(u32, 9), ch.underflows);
     try std.testing.expectEqual(@as(u16, 7), ch.counter);
     try std.testing.expect(ch.cr & agt.control.tcmaf != 0);
     try std.testing.expectEqual(@as(u32, 1), ch.matches_a);
+}
+
+test "cascaded AGT1 receives exact multi-wrap count from AGT0 in one boundary" {
+    var timer = agt.Agt.init();
+    timer.channels[0].counter = 1;
+    timer.channels[0].reload = 1; // span = 2
+    timer.channels[0].cr = agt.control.tstart;
+    timer.channels[1].counter = 2000;
+    timer.channels[1].reload = 2000;
+    timer.channels[1].mr1 = @backingInt(agt.clock.Source.agt0_underflow);
+    timer.channels[1].cr = agt.control.tstart;
+    timer.tick(); // step_per_tick = 2048 -> 1024 wraps on AGT0
+    try std.testing.expectEqual(@as(u32, 1024), timer.channels[0].underflows);
+    try std.testing.expectEqual(@as(u16, 2000 - 1024), timer.channels[1].counter);
 }

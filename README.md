@@ -7,14 +7,14 @@ SPDX-License-Identifier: MIT
 
 [![ra8-ci](https://img.shields.io/github/actions/workflow/status/bsikar/ra8-emulator/ci.yml?branch=main&label=ra8-ci)](https://github.com/bsikar/ra8-emulator/actions/workflows/ci.yml)
 ![Hosts](https://img.shields.io/badge/Hosts-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-blue)
-![CI Suites](https://img.shields.io/badge/CI%20Suites-Linux%20%C2%B7%20Windows-blue)
+![CI Suites](https://img.shields.io/badge/CI%20Suites-Linux%20(full)%20%C2%B7%20Windows%20(smoke)-blue)
 ![Targets](https://img.shields.io/badge/Targets-RA8D2%20%C2%B7%20RA8P1%20%C2%B7%20RA8E1%20%C2%B7%20RA4T1%20%C2%B7%20HX6538-blue)
 ![Boards](https://img.shields.io/badge/Boards-EK--RA8D2%20%C2%B7%20FPB--RA8E1%20%C2%B7%20FPB--RA4T1%20%C2%B7%20Grove%20Vision%20AI%20V2-teal)
 ![Cores](https://img.shields.io/badge/Cores-Cortex--M85%20%C2%B7%20Cortex--M55%20%C2%B7%20Cortex--M33-informational)
 ![Zig](https://img.shields.io/badge/Zig-0.17.0-f7a41d)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-Runs unmodified Arm Cortex-M firmware `.elf` images over modelled Renesas RA8/RA4T1 and Himax HX6538 peripheral spaces, standalone generic Cortex-M machines, or custom `.board` profiles. Written in Zig, it combines a headless CLI emulator, a persistent dual-core time-travel debugger (record, rewind, seek, branch, GDB/DAP/RPC/WASM), and an embeddable library (`@import("ra8")`).
+Runs unmodified Arm Cortex-M firmware `.elf` images over modelled Renesas RA8/RA4T1 and Himax HX6538 peripheral spaces, standalone generic Cortex-M machines, or custom `.board` profiles. Written in Zig, it combines a headless CLI emulator, a persistent dual-core time-travel debugger (record, rewind, seek, branch via terminal/GDB/RPC/`history`, plus DAP attach/launch and WASM32 C-ABI), and an embeddable library (`@import("ra8")`).
 
 <p align="center">
   <img src="docs/diagrams/emulator_architecture.svg" alt="ra8-emulator layered architecture and ADR 0004 host boundary" width="1060">
@@ -47,7 +47,7 @@ Pass `--part NAME` (or `--device NAME`) to select a silicon target, board alias,
 ra8_emulator app.elf --debug  # interactive terminal debugger
 ra8_emulator app.elf --debug-script run.gdb  # replay script and print transcript
 ra8_emulator app.elf --gdb 3333  # GDB RSP server (one thread per core)
-ra8_emulator dap 4711 [app.elf]  # DAP attach (with ELF) or launch (client supplies ELF)
+ra8_emulator dap 4711 [app.elf]  # DAP attach/launch (live run control; history disabled in CLI dap)
 ```
 
 `--cpu1` brings up the second core in terminal and GDB modes (`core 1` selects it); ordinary runs also accept `--break-sym`, `--watch`, `--dump-regs`, and `--dump-mem`. Additional subcommands provide remote/scripted RPC (`serve`, `ctl`), time-travel replay (`history`), multi-board [Virtual Lab](docs/VIRTUAL_LAB.md) (`cluster`), and HIL/remote probes (`probe-agent`, `ctl targets`).

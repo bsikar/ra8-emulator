@@ -41,7 +41,7 @@ pub const Entry = struct {
 
 pub const FastTlb = struct {
     table: [entries]Entry = @splat(.{}),
-    store_epoch: u32 = 0,
+    store_epoch: u64 = 0,
     hits: u64 = 0,
     misses: u64 = 0,
 
@@ -52,9 +52,10 @@ pub const FastTlb = struct {
     }
 
     inline fn syncEpoch(self: *FastTlb, store: *Store) void {
-        if (self.store_epoch != store.tlb_epoch) {
+        const epoch = store.effectiveTlbEpoch();
+        if (self.store_epoch != epoch) {
             self.invalidate();
-            self.store_epoch = store.tlb_epoch;
+            self.store_epoch = epoch;
         }
     }
 

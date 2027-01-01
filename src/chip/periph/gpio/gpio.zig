@@ -285,8 +285,8 @@ pub const Gpio = struct {
         return switch (word) {
             regs.off.pcntr1 => (@as(u32, port.podr) << half_shift) | @as(u32, port.pdr),
             regs.off.pcntr2 => (@as(u32, port.eidr) << half_shift) | @as(u32, port.level()),
-            // PCNTR3 is write-only and PCNTR4's event output is unmodelled;
-            // both read zero rather than borrowing the sparse file's toggle.
+            regs.off.pcntr4 => (@as(u32, port.eorr) << half_shift) | @as(u32, port.eosr),
+            // PCNTR3 is write-only and reads zero.
             else => 0,
         };
     }
@@ -466,12 +466,12 @@ test "a pin named in both PCNTR3 halves ends clear" {
     try std.testing.expectEqual(@as(u16, 0), gpio.ports[1].podr);
 }
 
-test "PCNTR3 reads zero, and PCNTR4 is unmodelled" {
+test "PCNTR3 reads zero, and PCNTR4 reads back EOSR and EORR" {
     var gpio = pulled();
     gpio.applyWrite(test_regAddress(2, test_pcntr3), 4, 0xFFFF);
     try std.testing.expectEqual(@as(u32, 0), gpio.readReg(test_regAddress(2, test_pcntr3), 4));
     gpio.applyWrite(test_regAddress(2, test_pcntr4), 4, 0xFFFF_FFFF);
-    try std.testing.expectEqual(@as(u32, 0), gpio.readReg(test_regAddress(2, test_pcntr4), 4));
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), gpio.readReg(test_regAddress(2, test_pcntr4), 4));
 }
 
 test "a blink counts one edge per change, on either write path" {
@@ -583,11 +583,11 @@ test "a halfword store to POSR sets without clearing" {
     try std.testing.expectEqual(@as(u32, 0x0003_0003), gpio.readReg(test_regAddress(6, test_pcntr1), 4));
 }
 
-test "a store into PCNTR4 is taken and forgotten, not refused" {
+test "a store into PCNTR4 is latched and read back without refusing" {
     var gpio = pulled();
     gpio.applyWrite(test_regAddress(6, test_pcntr4), 4, 0xFFFF_FFFF);
     try std.testing.expectEqual(@as(u32, 0), gpio.refusedStores());
-    try std.testing.expectEqual(@as(u32, 0), gpio.readReg(test_regAddress(6, test_pcntr4), 4));
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), gpio.readReg(test_regAddress(6, test_pcntr4), 4));
 }
 
 const Observe = struct {
@@ -685,4 +685,14 @@ fn pulled() test_Gpio {
     gpio.pullUp(sw_port, sw1_pin);
     gpio.pullUp(sw_port, sw2_pin);
     return gpio;
+}
+
+test "PCNTR4 reads back EOSR and EORR so read-modify-write preserves earlier bits" {
+    var gpio = test_Gpio.init();
+    const pcntr4_addr = test_win_base + mod.regs.off.pcntr4;
+    gpio.applyWrite(pcntr4_addr, 4, 0x0001_0002);
+    try std.testing.expectEqual(@as(u32, 0x0001_0002), gpio.readReg(pcntr4_addr, 4));
+    const cur = gpio.readReg(pcntr4_addr, 4);
+    gpio.applyWrite(pcntr4_addr, 4, cur | 0x0004_0008);
+    try std.testing.expectEqual(@as(u32, 0x0005_000A), gpio.readReg(pcntr4_addr, 4));
 }

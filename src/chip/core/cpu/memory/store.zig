@@ -37,6 +37,13 @@ pub const Store = struct {
     fanout: code_lines.Fanout = .{},
     lender: ?*Store = null,
     tlb_epoch: u32 = 1,
+
+    /// Combined TLB invalidation epoch incorporating the lender store (CPU0)
+    /// when this store borrows shared RAM/external memory (RA8EMU-1637).
+    pub fn effectiveTlbEpoch(self: *const Store) u64 {
+        const lender_epoch: u64 = if (self.lender) |first| first.tlb_epoch else 0;
+        return (lender_epoch << 32) | @as(u64, self.tlb_epoch);
+    }
     pub fn init(lender: ?*Store) Error!Store {
         return initFor(lender, if (lender) |first| first.map_desc else &memory_map.ra8);
     }
@@ -413,4 +420,23 @@ test "snapshot and undo restoration mark page provenance unavailable until wipe"
     try std.testing.expect(store.touches().valid);
     try store.rawWrite(memmap.sram_base, &.{0});
     try std.testing.expect(!store.touches().valid);
+}
+
+test "CPU1 borrowed store effectiveTlbEpoch changes when lender store bumps tlb_epoch" {
+    var cpu0 = try Store.init(null);
+    defer cpu0.deinit();
+    var cpu1 = try Store.init(&cpu0);
+    defer cpu1.deinit();
+
+    const before = cpu1.effectiveTlbEpoch();
+    cpu0.barrier(.snapshot_load);
+    const after_barrier = cpu1.effectiveTlbEpoch();
+    try std.testing.expect(after_barrier != before);
+
+    try cpu0.rawWrite(memmap.sram_base, &.{0x5A});
+    const after_raw = cpu1.effectiveTlbEpoch();
+    try std.testing.expect(after_raw != after_barrier);
+
+    cpu0.wipe();
+    try std.testing.expect(cpu1.effectiveTlbEpoch() != after_raw);
 }

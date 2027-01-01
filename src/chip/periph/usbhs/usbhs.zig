@@ -78,7 +78,7 @@ pub const Host = struct {
 
     pub fn read(self: *Host, address: u32, width: u3) u32 {
         const offset = address -% self.base;
-        if (!isFifoPort(offset) and !self.aligned(offset)) return 0;
+        if (!isAnyFifoData(offset) and !self.aligned(offset)) return 0;
         if (offset == regs.reg.pllsta) return self.pll.status(self.phy.clocked());
         if (!alwaysOn(offset) and !self.phy.powered()) {
             self.off += 1;
@@ -115,7 +115,7 @@ pub const Host = struct {
 
     pub fn write(self: *Host, address: u32, width: u3, value: u32) void {
         const offset = address -% self.base;
-        if (!isFifoPort(offset) and !self.aligned(offset)) return;
+        if (!isAnyFifoData(offset) and !self.aligned(offset)) return;
         const v: u16 = @truncate(value);
         if (isFifoPort(offset)) {
             if (!self.phy.powered()) {
@@ -182,6 +182,10 @@ pub const Host = struct {
     /// of the alignment check that guards every other register.
     fn isFifoPort(offset: u32) bool {
         return offset >= regs.reg.cfifo and offset < regs.reg.cfifo + 2 * regs.window.word;
+    }
+
+    fn isAnyFifoData(offset: u32) bool {
+        return isFifoPort(offset) or dfifo.isData(offset);
     }
 
     /// A read of one of the two data ports: its data register answers from

@@ -91,11 +91,11 @@ pub const Channel = struct {
     }
 
     /// Fire a requested STOP once nothing is holding it any more.
-    fn releaseStop(self: *Channel, registry: *bus.Registry) void {
+    fn releaseStop(self: *Channel, registry: bus.View) void {
         if (self.stop.release(self.stopHeld())) self.closeTransfer(registry);
     }
 
-    fn closeTransfer(self: *Channel, registry: *bus.Registry) void {
+    fn closeTransfer(self: *Channel, registry: bus.View) void {
         if (self.acked) {
             if (registry.find(self.target_7b)) |device| device.stop();
             self.transfers += 1;
@@ -108,7 +108,7 @@ pub const Channel = struct {
 
     /// The address byte after a (re)START selects a device and it either
     /// answers or it does not.
-    fn addressPhase(self: *Channel, registry: *bus.Registry, byte: u8) void {
+    fn addressPhase(self: *Channel, registry: bus.View, byte: u8) void {
         self.target_7b = bus.wire.addressOf(byte);
         self.reading = bus.wire.readingOf(byte);
         self.addressed = true;
@@ -125,7 +125,7 @@ pub const Channel = struct {
         if (self.rx.holding()) self.status |= flags.icsr2.rdrf;
     }
 
-    fn writeData(self: *Channel, registry: *bus.Registry, byte: u8) void {
+    fn writeData(self: *Channel, registry: bus.View, byte: u8) void {
         if (!self.busy) {
             self.no_start += 1;
             return;
@@ -153,13 +153,13 @@ pub const Channel = struct {
     /// ICCR2 carries the three condition requests. A START needs an idle bus
     /// and a repeated START needs a busy one; the request bits auto-clear
     /// once the condition is issued, which is what the driver spins on.
-    fn control(self: *Channel, registry: *bus.Registry, value: u8) void {
+    fn control(self: *Channel, registry: bus.View, value: u8) void {
         // Any later touch of ICCR2 means the condition has long since been
         // issued, so the window closes here as well as on the readback.
         _ = self.restart.observe();
         var kept = value;
         if (value & flags.iccr2.st != 0) {
-            if (self.busy or registry.held_low) self.st_busy += 1 else self.openTransfer();
+            if (self.busy or registry.heldLow()) self.st_busy += 1 else self.openTransfer();
             kept &= ~flags.iccr2.st;
         } else if (value & flags.iccr2.rs != 0) {
             if (self.busy) {
@@ -188,6 +188,10 @@ pub const Channel = struct {
     }
 
     pub fn read(self: *Channel, registry: *bus.Registry, offset: u32) u8 {
+        return self.readBus(.{ .local = registry, .shared = null }, offset);
+    }
+
+    fn readBus(self: *Channel, registry: bus.View, offset: u32) u8 {
         if (offset >= flags.reg.count) return 0;
         if (offset == flags.reg.iccr1) return self.shadow[offset];
         switch (riic_reset.verdict(self.shadow[flags.reg.iccr1], offset)) {
@@ -213,7 +217,7 @@ pub const Channel = struct {
             },
             flags.reg.iccr2 => blk: {
                 const base = self.shadow[offset] & ~flags.iccr2.bbsy;
-                const answer = if (self.busy or registry.held_low) base | flags.iccr2.bbsy else base;
+                const answer = if (self.busy or registry.heldLow()) base | flags.iccr2.bbsy else base;
                 // This is the look the driver spins on.
                 if (self.restart.observe()) {
                     self.shadow[flags.reg.iccr2] =
@@ -236,6 +240,10 @@ pub const Channel = struct {
     }
 
     pub fn write(self: *Channel, registry: *bus.Registry, offset: u32, value: u8) void {
+        self.writeBus(.{ .local = registry, .shared = null }, offset, value);
+    }
+
+    fn writeBus(self: *Channel, registry: bus.View, offset: u32, value: u8) void {
         if (offset >= flags.reg.count) return;
         if (offset == flags.reg.iccr1) {
             self.shadow[offset] = value;
@@ -347,18 +355,22 @@ pub const Riic = struct {
         }
     }
 
+    fn busFor(self: *Riic, channel: usize) bus.View {
+        return .{ .local = &self.channel_devices[channel], .shared = &self.devices };
+    }
+
     fn readByte(self: *Riic, address: u32) u8 {
         const offset = address -% flags.win_base;
         const index = offset / flags.channel_stride;
         if (index >= flags.channel_count) return 0;
-        return self.channels[index].read(self.registryFor(index), offset % flags.channel_stride);
+        return self.channels[index].readBus(self.busFor(index), offset % flags.channel_stride);
     }
 
     fn writeByte(self: *Riic, address: u32, byte: u8) void {
         const offset = address -% flags.win_base;
         const index = offset / flags.channel_stride;
         if (index >= flags.channel_count) return;
-        self.channels[index].write(self.registryFor(index), offset % flags.channel_stride, byte);
+        self.channels[index].writeBus(self.busFor(index), offset % flags.channel_stride, byte);
     }
 
     pub fn block(self: *Riic) periph.Block {
@@ -421,4 +433,28 @@ test {
     _ = rx;
     _ = stop;
     _ = target;
+}
+
+test "RIIC channel sees both its per-channel devices and shared devices without cross-channel leakage" {
+    const Dev = struct {
+        tag: u8,
+        fn w(_: *anyopaque, _: u8) void {}
+        fn r(ctx: *anyopaque, out: []u8) usize {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (out.len == 0) return 0;
+            out[0] = self.tag;
+            return 1;
+        }
+        fn s(_: *anyopaque) void {}
+    };
+    var ch1_dev: Dev = .{ .tag = 0x11 };
+    var shared_dev: Dev = .{ .tag = 0x77 };
+    var unit = Riic.init();
+    try unit.attachDeviceOn(1, .{ .address = 0x48, .context = &ch1_dev, .writeFn = Dev.w, .readFn = Dev.r, .stopFn = Dev.s });
+    try unit.attachDevice(.{ .address = 0x37, .context = &shared_dev, .writeFn = Dev.w, .readFn = Dev.r, .stopFn = Dev.s });
+
+    try std.testing.expect(unit.busFor(1).find(0x48) != null);
+    try std.testing.expect(unit.busFor(1).find(0x37) != null);
+    try std.testing.expect(unit.busFor(0).find(0x48) == null);
+    try std.testing.expect(unit.busFor(0).find(0x37) != null);
 }

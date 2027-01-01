@@ -30,10 +30,13 @@ pub const field = struct {
 /// is the block size. DMCRB is the block count.
 pub const count = struct {
     pub const low_mask: u32 = 0x3FF;
+    pub const normal_mask: u32 = 0xFFFF;
     pub const high_shift: u5 = 16;
     const block_mask: u32 = 0xFFFF;
     /// A ten-bit count field of zero means the whole field, not none.
     pub const wrap: u32 = 1024;
+    /// A sixteen-bit Normal-mode count field of zero means 65,536 transfers.
+    pub const normal_wrap: u32 = 65536;
 };
 
 /// DMTMD.MD: how much one transfer request is worth.
@@ -116,8 +119,13 @@ pub const Plan = struct {
     }
 };
 
-/// DMCRAL as the channel latches it when DMCNT.DTE goes up.
-pub fn latchedCount(dmcra: u32) u32 {
+/// DMCRA count as the channel latches it when DMCNT.DTE goes up.
+/// Normal mode uses 16-bit DMCRA[15:0] (1..65,536); repeat/block use 10-bit DMCRAL[9:0] (1..1,024).
+pub fn latchedCount(dmcra: u32, mode: Mode) u32 {
+    if (mode == .normal) {
+        const low = dmcra & count.normal_mask;
+        return if (low == 0) count.normal_wrap else low;
+    }
     const low = dmcra & count.low_mask;
     return if (low == 0) count.wrap else low;
 }
@@ -135,9 +143,10 @@ pub fn latchedBlocks(dmcrb: u32) u32 {
     return if (blocks == 0) 1 else blocks;
 }
 
-/// DMCRA with a new running count in the low field, the high half untouched.
-pub fn withCount(dmcra: u32, remaining: u32) u32 {
-    return (dmcra & ~count.low_mask) | (remaining & count.low_mask);
+/// DMCRA with a new running count in the low field, preserving upper bits.
+pub fn withCount(dmcra: u32, remaining: u32, mode: Mode) u32 {
+    const mask = if (mode == .normal) count.normal_mask else count.low_mask;
+    return (dmcra & ~mask) | (remaining & mask);
 }
 
 /// Walk an address by a signed step, wrapping the way a 32-bit register does.
@@ -269,9 +278,12 @@ test "the memcopy shape is supported" {
     try std.testing.expect(memcopy.unsupported() == null);
 }
 
-test "DMCRAL of zero is a full count, not an empty one" {
-    try std.testing.expectEqual(@as(u32, 16), xfer.latchedCount(16));
-    try std.testing.expectEqual(xfer.count.wrap, xfer.latchedCount(0));
+test "DMCRA latches 16 bits in normal mode and 10 bits in repeat/block mode" {
+    try std.testing.expectEqual(@as(u32, 16), xfer.latchedCount(16, .normal));
+    try std.testing.expectEqual(@as(u32, 1500), xfer.latchedCount(1500, .normal));
+    try std.testing.expectEqual(xfer.count.normal_wrap, xfer.latchedCount(0, .normal));
+    try std.testing.expectEqual(@as(u32, 476), xfer.latchedCount(1500, .block));
+    try std.testing.expectEqual(xfer.count.wrap, xfer.latchedCount(0, .block));
 }
 
 test "DMCRAH is the block size and lives in the high half" {
@@ -284,11 +296,15 @@ test "a channel armed without DMCRB still transfers one block" {
     try std.testing.expectEqual(@as(u32, 3), xfer.latchedBlocks(3));
 }
 
-test "a running count goes back into DMCRA without touching the block size" {
+test "a running count goes back into DMCRA without touching upper bits" {
     const dmcra: u32 = 8 << xfer.count.high_shift | 64;
     try std.testing.expectEqual(
         @as(u32, 8 << xfer.count.high_shift | 7),
-        xfer.withCount(dmcra, 7),
+        xfer.withCount(dmcra, 7, .block),
+    );
+    try std.testing.expectEqual(
+        @as(u32, 8 << xfer.count.high_shift | 1499),
+        xfer.withCount(dmcra, 1499, .normal),
     );
 }
 
