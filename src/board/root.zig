@@ -12,6 +12,7 @@ const std = @import("std");
 pub const board = @import("board.zig");
 pub const boundary = @import("boundary.zig");
 pub const camera_install = @import("camera_install.zig");
+pub const construct = @import("construct.zig");
 pub const core_clock = @import("core_clock.zig");
 pub const cpu0_store = @import("cpu0_store.zig");
 pub const custom_part = @import("custom_part.zig");

@@ -77,10 +77,22 @@ pub const Channel = struct {
     narrow_writes: u32 = 0,
     /// SSIRST pulses the channel took.
     resets: u32 = 0,
-    /// Hears every sample shifted out (`--audio-out`).
-    listener: ?audio_tap.Tap = null,
+    /// Hears every sample shifted out (`--audio-out`, web audio, DAC taps).
+    listeners: audio_tap.FanOut = .{},
     /// Optional receive sample supplier read from SSIFRDR while REN is set.
     rx_source: ?audio_tap.RxSource = null,
+
+    pub fn addListener(self: *Channel, listener: audio_tap.Tap) audio_tap.Error!void {
+        return self.listeners.add(listener);
+    }
+
+    pub fn removeListener(self: *Channel, listener: audio_tap.Tap) bool {
+        return self.listeners.remove(listener);
+    }
+
+    pub fn clearListeners(self: *Channel) void {
+        self.listeners.clear();
+    }
 
     pub fn transmitting(self: *const Channel) bool {
         return self.ssicr & field.ten != 0;
@@ -158,7 +170,7 @@ pub const Channel = struct {
     fn shift(self: *Channel, sample: u32) void {
         self.last = sample;
         self.transmitted +%= 1;
-        if (self.listener) |heard| heard.call(sample);
+        self.listeners.call(sample);
     }
 
     /// Enabling the transmitter starts shifting whatever the FIFO already

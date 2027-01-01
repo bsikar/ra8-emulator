@@ -141,15 +141,14 @@ pub const Topology = struct {
     }
 
     fn captureObserver(out: *Topology, board: *Board, g: *graph.Graph) !void {
-        const observer = board.pins.observer orelse return;
+        if (board.pins.observers.isEmpty()) return;
         if (c.esp_hosted.snapshot.observerMatches(&board.c6, &board.pins)) {
             out.observer = try g.add(board, .{ .uart = board.c6.device() }, .{ .uart = .{ .channel = 2 } }, 0);
         }
         for (g.nodes[0..g.count], 0..) |node, id| {
-            if (codec.context(node.device) != observer.context) continue;
             if (!isC6Node(node.kind)) continue;
             if (c.esp_hosted.snapshot.observerMatches(
-                codec.cast(c.esp_hosted.C6, observer.context),
+                codec.cast(c.esp_hosted.C6, codec.context(node.device)),
                 &board.pins,
             )) out.observer = @intCast(id);
         }

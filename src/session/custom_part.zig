@@ -434,6 +434,7 @@ test "CustomPart MountHost and TickHost expose SDHI, CEU, SSIE, per-channel RIIC
             .name = "full-hw-board",
             .label = "Full HW Board",
             .base_mcu = "ra8p1",
+            .stateless_snapshot = true,
             .vtable = &vt,
         };
     };
@@ -641,6 +642,7 @@ const SampleBoard = struct {
         .label = "Sample External Board",
         .base_mcu = "ra8p1",
         .panel_dims = .{ .width = 1072, .height = 1448, .ppi = 300, .gray_levels = 16 },
+        .stateless_snapshot = true,
         .vtable = &vtable,
     };
 };
@@ -674,3 +676,90 @@ fn buildMinimalArmElf() [256]u8 {
     std.mem.writeInt(u16, buf[0xC0..0xC2], 0xE7FE, .little);
     return buf;
 }
+
+fn buildWfiIrq0Elf() [256]u8 {
+    var buf = buildMinimalArmElf();
+    // Reset handler at 0x0200_0061, IRQ0 (vector 16, offset 0x40) at 0x0200_0071.
+    std.mem.writeInt(u32, buf[0x84..0x88], 0x0200_0061, .little);
+    std.mem.writeInt(u32, buf[0x80 + 0x40 ..][0..4], 0x0200_0071, .little);
+    // 0x0200_0060 (file 0xE0): cpsie i (0xB662), wfi (0xBF30), b . (0xE7FE)
+    std.mem.writeInt(u16, buf[0xE0..0xE2], 0xB662, .little);
+    std.mem.writeInt(u16, buf[0xE2..0xE4], 0xBF30, .little);
+    std.mem.writeInt(u16, buf[0xE4..0xE6], 0xE7FE, .little);
+    // 0x0200_0070 (file 0xF0): movs r7, #0x42 (0x2742), bx lr (0x4770)
+    std.mem.writeInt(u16, buf[0xF0..0xF2], 0x2742, .little);
+    std.mem.writeInt(u16, buf[0xF2..0xF4], 0x4770, .little);
+    return buf;
+}
+
+test "WFI wakes on a CustomPart-scheduled pin-IRQ event with idle_skip enabled" {
+    const icu_mod = test_icu_mod;
+    const memmap = test_memmap;
+    const pfs_mod = test_pfs_mod;
+
+    const WakePart = struct {
+        fired: bool = false,
+        due_ns: u64 = 25_000,
+
+        fn mount(ctx: ?*anyopaque, _: std.mem.Allocator, host: *custom_part.MountHost) anyerror!*anyopaque {
+            host.pullUpPin(0, 9);
+            return ctx.?;
+        }
+        fn tick(inst: *anyopaque, host: *custom_part.TickHost) void {
+            const self: *@This() = @ptrCast(@alignCast(inst));
+            if (!self.fired and host.now_ns >= self.due_ns) {
+                self.fired = true;
+                host.setPinInputWithIrq(0, 9, false);
+            }
+        }
+        fn nextDue(inst: *const anyopaque, _: u64) ?u64 {
+            const self: *const @This() = @ptrCast(@alignCast(inst));
+            return if (self.fired) null else self.due_ns;
+        }
+    };
+
+    const elf = buildWfiIrq0Elf();
+    for ([_]bool{ false, true }) |with_due| {
+        var wake: WakePart = .{};
+        const vt: custom_part.VTable = .{
+            .mountFn = WakePart.mount,
+            .tickFn = WakePart.tick,
+            .nextDueNsFn = if (with_due) WakePart.nextDue else null,
+        };
+        const spec: CustomPart = .{
+            .name = "wfi-wake-part",
+            .label = "WFI Wake Part",
+            .base_mcu = "ra8p1",
+            .context = &wake,
+            .vtable = &vt,
+        };
+
+        var opened = try openWithCustomPart(
+            std.testing.allocator,
+            std.testing.io,
+            .{ .elf_bytes = &elf, .idle_skip = true, .history_frames = 0 },
+            &spec,
+        );
+        defer opened.deinit();
+
+        const board = opened.board();
+        // Enable P009 ISEL (IRQ13, falling edge) -> IELSR0 -> NVIC IRQ0.
+        board.pinfunc.entries[pfs_mod.Pfs.indexOf(0, 9)] = pfs_mod.capabilities.field.isel;
+        board.events.pins.pins[13] = icu_mod.pin_irq.sense.falling;
+        board.events.links[0] = icu_mod.pin_irq.eventOf(.{ .channel = 13, .port = 0, .pin = 9, .falling = true });
+        try opened.guest().writeWord(memmap.nvic.iser, 1);
+
+        // Run past `cpsie i` + `wfi` until IRQ0 handler sets r7 = 0x42.
+        try opened.session().setRunBudget(.cpu0, 4_000);
+        var rounds: usize = 0;
+        while (opened.primaryCpu().regs.low[7] != 0x42 and rounds < 32) : (rounds += 1) {
+            _ = try opened.session().run(.cpu0, .cont);
+        }
+        try std.testing.expect(wake.fired);
+        try std.testing.expectEqual(@as(u32, 0x42), opened.primaryCpu().regs.low[7]);
+    }
+}
+
+const test_icu_mod = @import("ra8_chip").periph.icu;
+const test_memmap = @import("ra8_chip").core.memmap;
+const test_pfs_mod = @import("ra8_chip").periph.pfs;

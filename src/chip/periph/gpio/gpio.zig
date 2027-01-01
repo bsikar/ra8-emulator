@@ -28,6 +28,7 @@
 const std = @import("std");
 
 const capabilities = @import("../pfs/capabilities.zig");
+const observers_mod = @import("observers.zig");
 const periph = @import("../registry.zig");
 
 const chip_root = @import("../../root.zig");
@@ -96,17 +97,12 @@ pub const leds = [led_count]Led{
 };
 
 pub const Gpio = struct {
-    pub const EventOrigin = enum { firmware, external };
-    /// A listener for a live port level changing.
-    pub const EventTap = struct {
-        context: *anyopaque,
-        changedFn: *const fn (*anyopaque, u8, u16, u16, EventOrigin) void,
-    };
+    pub const EventOrigin = observers_mod.EventOrigin;
+    pub const EventTap = observers_mod.EventTap;
 
-    pub const Observer = struct {
-        context: *anyopaque,
-        changedFn: *const fn (*anyopaque, *Gpio, u8) void,
-    };
+    pub const ObserverRegistry = observers_mod.Registry(Gpio);
+    pub const Observer = ObserverRegistry.Observer;
+    pub const ObserverError = observers_mod.Error;
 
     ports: [port_count]Port = @splat(.{}),
     /// Last level seen on each board LED, and how many times it changed.
@@ -116,7 +112,7 @@ pub const Gpio = struct {
     refused: u32 = 0,
     /// Stores asking for a direction that a written pad cannot support.
     direction_refused: u32 = 0,
-    observer: ?Observer = null,
+    observers: ObserverRegistry = .{},
     event_tap: ?EventTap = null,
     /// Device models wired to single pins with --attach.
     wired: pins.Pins = .{},
@@ -155,10 +151,16 @@ pub const Gpio = struct {
         self.ports[port].in_lvl |= bit;
     }
 
-    /// Drive a pin from outside the firmware: a button press, or a peripheral
-    /// that answers on a GPIO line (such as e-paper HRDY).
-    pub fn observe(self: *Gpio, context: *anyopaque, changedFn: *const fn (*anyopaque, *Gpio, u8) void) void {
-        self.observer = .{ .context = context, .changedFn = changedFn };
+    pub fn observe(self: *Gpio, context: *anyopaque, changedFn: ObserverRegistry.Callback) ObserverError!void {
+        return self.addObserver(context, changedFn);
+    }
+
+    pub fn addObserver(self: *Gpio, context: *anyopaque, changedFn: ObserverRegistry.Callback) ObserverError!void {
+        return self.observers.add(.{ .context = context, .changedFn = changedFn });
+    }
+
+    pub fn removeObserver(self: *Gpio, context: *anyopaque, changedFn: ObserverRegistry.Callback) bool {
+        return self.observers.remove(context, changedFn);
     }
 
     pub fn observeEvents(self: *Gpio, tap: EventTap) void {
@@ -169,7 +171,7 @@ pub const Gpio = struct {
         self.wired.portChanged(self, port);
         const levels = self.ports[port].level();
         if (self.event_tap) |tap| tap.changedFn(tap.context, port, levels, before ^ levels, origin);
-        if (self.observer) |listener| listener.changedFn(listener.context, self, port);
+        self.observers.notify(self, port);
     }
 
     pub fn setInput(self: *Gpio, port: u8, pin: u4, high: bool) void {
@@ -376,14 +378,9 @@ pub const Gpio = struct {
     /// RA8E1 implements `PORT0..PORT9` (`10` ports at `0x4040_0000..0x4040_013F`,
     /// `R01UH1129EJ0110` section 19.2).
     pub fn blockRa8e1(self: *Gpio) periph.Block {
-        return .{
-            .name = "GPIO/PORT",
-            .base = win_base,
-            .size = port_stride * 10,
-            .context = self,
-            .readFn = readThunk,
-            .writeFn = writeThunk,
-        };
+        var b = self.block();
+        b.size = port_stride * 10;
+        return b;
     }
 };
 
@@ -602,15 +599,20 @@ const Observe = struct {
     }
 };
 
-test "port output changes notify a wired device" {
+test "port output changes notify all registered observers without clobbering" {
     var gpio = pulled();
-    var observed = Observe{};
-    gpio.observe(&observed, Observe.changed);
+    var first = Observe{};
+    var second = Observe{};
+    try gpio.observe(&first, Observe.changed);
+    try gpio.addObserver(&second, Observe.changed);
     gpio.applyWrite(test_regAddress(8, test_pcntr1), 4, (@as(u32, 1) << 20) | 0x10);
-    try std.testing.expectEqual(@as(u32, 1), observed.count);
-    try std.testing.expectEqual(@as(u8, 8), observed.port);
+    try std.testing.expectEqual(@as(u32, 1), first.count);
+    try std.testing.expectEqual(@as(u32, 1), second.count);
+    try std.testing.expectEqual(@as(u8, 8), first.port);
+    try std.testing.expect(gpio.removeObserver(&first, Observe.changed));
     gpio.applyWrite(test_regAddress(8, test_pcntr3), 4, 0x10);
-    try std.testing.expectEqual(@as(u32, 2), observed.count);
+    try std.testing.expectEqual(@as(u32, 1), first.count);
+    try std.testing.expectEqual(@as(u32, 2), second.count);
 }
 
 test "input-only pads refuse output direction through PCNTR1" {
@@ -647,6 +649,7 @@ test "GPIO masks only unsupported directions and counts one refusal per store" {
 
 test {
     _ = capabilities;
+    _ = observers_mod;
     _ = pins;
     _ = regs;
 }

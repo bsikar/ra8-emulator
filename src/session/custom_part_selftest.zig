@@ -174,6 +174,19 @@ test "validateSessionContract verifies history_frames=240 stepping, rewind resto
             const state: *u32 = @ptrCast(@alignCast(inst));
             alloc.destroy(state);
         }
+        fn tick(inst: *anyopaque, _: *custom_part.TickHost) void {
+            const state: *u32 = @ptrCast(@alignCast(inst));
+            state.* +%= 1;
+        }
+        fn saveSnap(inst: *anyopaque, writer: *std.Io.Writer) anyerror!void {
+            const state: *const u32 = @ptrCast(@alignCast(inst));
+            try writer.writeInt(u32, state.*, .little);
+        }
+        fn loadSnap(inst: *anyopaque, bytes: []const u8) anyerror!void {
+            if (bytes.len != 4) return error.BadValue;
+            const state: *u32 = @ptrCast(@alignCast(inst));
+            state.* = std.mem.readInt(u32, bytes[0..4], .little);
+        }
         fn reject(_: *anyopaque, _: []const u8, _: []const u8, _: []u8) anyerror![]const u8 {
             return error.UnknownCommand;
         }
@@ -181,6 +194,9 @@ test "validateSessionContract verifies history_frames=240 stepping, rewind resto
     const vt: custom_part.VTable = .{
         .mountFn = Probe.mount,
         .unmountFn = Probe.unmount,
+        .tickFn = Probe.tick,
+        .saveSnapshotFn = Probe.saveSnap,
+        .loadSnapshotFn = Probe.loadSnap,
         .controlFn = Probe.reject,
     };
     const part: CustomPart = .{

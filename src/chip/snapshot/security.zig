@@ -44,6 +44,7 @@ const parts = [_]Part{
     .{ .name = "regions_ns" },
     .{ .name = "guard", .skip = &.{"unit"} },
     .{ .name = "partitions" },
+    .{ .name = "debug_auth" },
 };
 
 pub fn save(board: anytype, writer: anytype) !void {
@@ -156,6 +157,7 @@ const Stand = struct {
     regions_ns: p.mpu.Mpu,
     guard: mpu_guard.Guard,
     partitions: p.sau.Sau,
+    debug_auth: p.cpu_dbg.Unit,
 };
 
 fn fresh(live: *Live, ra8p1: bool) Stand {
@@ -176,6 +178,7 @@ fn fresh(live: *Live, ra8p1: bool) Stand {
         .regions_ns = p.mpu.Mpu.init(),
         .guard = mpu_guard.Guard.init(),
         .partitions = p.sau.Sau.init(),
+        .debug_auth = .{},
     };
     board.causes.watchWatchdogs(&live.protection, &live.watchdog, &live.heartbeat);
     return board;
@@ -214,6 +217,7 @@ fn busy() Stand {
     board.guard.latch.violations = 7;
     board.partitions.table[1].callable = true;
     board.partitions.selected = 1;
+    board.debug_auth.write(p.cpu_dbg.win_base + p.cpu_dbg.regs.dbgauth0, 4, 0);
     return board;
 }
 

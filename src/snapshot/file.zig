@@ -31,6 +31,9 @@ pub const magic = "RA8SNAP\x00".*;
 /// Version 14 saves the PFS/GPIO pad-direction refusal counters. Version 13
 /// signals/datapath sections lack those fields and are refused before decode.
 /// Version 15 adds the extended RA8D2/RA8P1 peripheral section (`periph_ext`).
+/// Version 15 persists per-channel RIIC held_low, CPU_DBG debug_auth in
+/// security, RSIP telemetry, HX6538 peripheral state, CustomPart snapshots,
+/// and bus_miss/bus_tally in session_runtime.
 pub const version: u32 = 15;
 
 pub const Error = error{ BadMagic, BadVersion, Truncated, DuplicateSection };
@@ -101,6 +104,9 @@ pub const Kind = enum(u32) {
     /// memory sections by a save that leaves guest memory out.
     fabric = 36,
     ra4t1 = 37,
+    hx6538 = 38,
+    custom_part = 39,
+    rsip = 40,
     periph_ext = 41,
     _,
 };

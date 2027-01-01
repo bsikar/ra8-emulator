@@ -13,6 +13,8 @@ pub fn complete(comptime State: type) bool {
         "reboot",
         "plugs",
         "faults",
+        "bus_miss",
+        "bus_tally",
     }, .{
         .{ .name = "allocator", .reason = "Target resource allocator" },
         .{ .name = "bytes", .reason = "Image identity validated before restore" },
@@ -21,8 +23,7 @@ pub fn complete(comptime State: type) bool {
         .{ .name = "memory", .reason = "Stable bus wiring to saved store and board" },
         .{ .name = "check", .reason = "Stable MPU wiring to saved registers" },
         .{ .name = "sau", .reason = "Stable SAU/IDAU attribution wiring" },
-        .{ .name = "bus_miss", .reason = "Host bus fault scratch wired to stable State" },
-        .{ .name = "bus_tally", .reason = "Host bus fault tally wired to stable State" },
+
         .{ .name = "watching", .reason = "Debugger bus wiring retained" },
         .{ .name = "decoded", .reason = "Derived cache cleared after restore" },
         .{ .name = "formed", .reason = "Derived blocks cleared after restore" },
@@ -39,7 +40,7 @@ pub fn complete(comptime State: type) bool {
         .{ .name = "state_file", .reason = "Host file path and I/O handles" },
         .{
             .name = "nv_mram",
-            .reason = "Host nonvolatile extra-MRAM backing handle; separate from debugger snapshots",
+            .reason = "Host nonvolatile extra-MRAM backing handle; rollback configured via nv_mram_rollback",
         },
         .{ .name = "history", .reason = "Debugger rewind history retained" },
         .{ .name = "landing", .reason = "Input landing adapter wiring (slice 16)" },

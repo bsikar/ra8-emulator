@@ -5,6 +5,7 @@ pub const idau = @import("idau.zig");
 pub const machine = @import("machine.zig");
 pub const mailbox = @import("mailbox.zig");
 pub const scu = @import("scu.zig");
+pub const snapshot = @import("snapshot.zig");
 pub const timer = @import("timer.zig");
 pub const uart = @import("uart.zig");
 
@@ -49,6 +50,7 @@ test {
     _ = machine;
     _ = mailbox;
     _ = scu;
+    _ = snapshot;
     _ = timer;
     _ = uart;
 }

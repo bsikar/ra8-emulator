@@ -18,6 +18,7 @@ const ssie = @import("ra8_chip").periph.ssie;
 pub const MediaError = error{
     InvalidChannel,
     UnavailablePeripheral,
+    CapacityExceeded,
 };
 
 /// Live SDHI controller and backing card counters.
@@ -218,13 +219,19 @@ pub fn readCeuStats(unit: ?*const ceu.Ceu) MediaError!CeuSample {
 pub fn attachAudioTapOn(unit: ?*ssie.Ssie, channel: usize, listener: ssie.tap.Tap) MediaError!void {
     const bank = unit orelse return MediaError.UnavailablePeripheral;
     if (channel >= bank.channels.len) return MediaError.InvalidChannel;
-    bank.channels[channel].listener = listener;
+    bank.channels[channel].addListener(listener) catch return MediaError.CapacityExceeded;
+}
+
+pub fn removeAudioTapOn(unit: ?*ssie.Ssie, channel: usize, listener: ssie.tap.Tap) MediaError!bool {
+    const bank = unit orelse return MediaError.UnavailablePeripheral;
+    if (channel >= bank.channels.len) return MediaError.InvalidChannel;
+    return bank.channels[channel].removeListener(listener);
 }
 
 pub fn detachAudioTapOn(unit: ?*ssie.Ssie, channel: usize) MediaError!void {
     const bank = unit orelse return MediaError.UnavailablePeripheral;
     if (channel >= bank.channels.len) return MediaError.InvalidChannel;
-    bank.channels[channel].listener = null;
+    bank.channels[channel].clearListeners();
 }
 
 pub fn attachAudioRxOn(unit: ?*ssie.Ssie, channel: usize, source: ssie.tap.RxSource) MediaError!void {

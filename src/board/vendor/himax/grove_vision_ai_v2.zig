@@ -282,7 +282,7 @@ fn testSaveBoardSnapshot(board: *const Board, out: *std.Io.Writer.Allocating) !v
     try board_snap.save(board, &out.writer);
 }
 
-test "HX6538 snapshots tag [0xFF, hx6538] and refuse WrongPart across ra8d2 and cortex-m55" {
+test "HX6538 snapshots persist board.hx round-trip and refuse WrongPart across ra8d2 and cortex-m55" {
     var hx_bytes = std.Io.Writer.Allocating.init(std.testing.allocator);
     defer hx_bytes.deinit();
     {
@@ -294,10 +294,21 @@ test "HX6538 snapshots tag [0xFF, hx6538] and refuse WrongPart across ra8d2 and 
         defer board.deinit();
         board.machine = &catalog.hx6538;
         try board_wiring.attachBlocks(board, .{ .store = &store });
-        board.c6.reply = .{0x65};
+        board.hx.periph.scu.cm55s_initsvtor = 0x3404_0000;
+        board.hx.periph.scu.cm55s_state = 1;
+        board.hx.periph.scu.cm55s_cpuwait = 0;
+        board.hx.periph.mailbox.share[0] = 0x6538_CAFE;
+        board.hx.periph.mailbox.cm55m_status = 0x03;
+        board.hx.periph.uarts.channels[0].scr = 0x5A;
+        board.hx.periph.uarts.channels[0].pushRx('V');
+        board.hx.periph.timers.channels[0].reload = 8000;
+        board.hx.periph.timers.channels[0].value = 1234;
+        board.hx.direct_irqs[0].latched[0] = 1 << hx_periph.irqs.mailbox;
+        board.hx.timer_rem = 42_000;
         try testSaveBoardSnapshot(board, &hx_bytes);
         const part_sec = (try file.Reader.find(hx_bytes.written(), .part)).?;
         try std.testing.expectEqualSlices(u8, &([_]u8{board_snap.named_part_tag} ++ "hx6538".*), part_sec.payload);
+        try std.testing.expect((try file.Reader.find(hx_bytes.written(), .hx6538)) != null);
     }
 
     {
@@ -310,7 +321,16 @@ test "HX6538 snapshots tag [0xFF, hx6538] and refuse WrongPart across ra8d2 and 
         board.machine = &catalog.hx6538;
         try board_wiring.attachBlocks(board, .{ .store = &store });
         try board_snap.load(board, hx_bytes.written());
-        try std.testing.expectEqual(@as(u8, 0x65), board.c6.reply[0]);
+        try std.testing.expectEqual(@as(u32, 0x3404_0000), board.hx.periph.scu.cm55s_initsvtor);
+        try std.testing.expect(board.hx.periph.scu.cm55sRunning());
+        try std.testing.expectEqual(@as(u32, 0x6538_CAFE), board.hx.periph.mailbox.share[0]);
+        try std.testing.expectEqual(@as(u32, 0x03), board.hx.periph.mailbox.cm55m_status);
+        try std.testing.expectEqual(@as(u32, 0x5A), board.hx.periph.uarts.channels[0].scr);
+        try std.testing.expectEqual(@as(usize, 1), board.hx.periph.uarts.channels[0].rx_len);
+        try std.testing.expectEqual(@as(u32, 1234), board.hx.periph.timers.channels[0].value);
+        try std.testing.expect(board.hx.direct_irqs[0].irqSource().asserted(hx_periph.irqs.mailbox));
+        try std.testing.expectEqual(@as(u64, 42_000), board.hx.timer_rem);
+        try std.testing.expectEqual(&board.serial.line, board.hx.periph.uarts.channels[0].console.?);
     }
 
     var d2_bytes = std.Io.Writer.Allocating.init(std.testing.allocator);
@@ -353,9 +373,9 @@ test "HX6538 snapshots tag [0xFF, hx6538] and refuse WrongPart across ra8d2 and 
         defer board.deinit();
         board.machine = &catalog.hx6538;
         try board_wiring.attachBlocks(board, .{ .store = &store });
-        board.c6.reply = .{0x33};
+        board.hx.timer_rem = 777;
         try std.testing.expectError(error.WrongPart, board_snap.load(board, d2_bytes.written()));
-        try std.testing.expectEqual(@as(u8, 0x33), board.c6.reply[0]);
+        try std.testing.expectEqual(@as(u64, 777), board.hx.timer_rem);
     }
 }
 

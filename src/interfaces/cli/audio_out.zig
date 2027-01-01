@@ -96,11 +96,13 @@ pub const Run = struct {
         self.options = options;
         if (options.path == null) return;
         self.board = board;
-        board.audio.channels[0].listener = .{ .context = self, .sample = hear };
+        board.audio.channels[0].addListener(.{ .context = self, .sample = hear }) catch |err| {
+            std.log.warn("audio_out tap failed: {s}", .{@errorName(err)});
+        };
     }
 
     pub fn deinit(self: *Run) void {
-        if (self.board) |board| board.audio.channels[0].listener = null;
+        if (self.board) |board| _ = board.audio.channels[0].removeListener(.{ .context = self, .sample = hear });
         if (self.recorder) |*recorder| recorder.deinit(self.allocator);
         self.board = null;
         self.recorder = null;
@@ -322,7 +324,7 @@ test "with no path the board is left without a listener and nothing is said" {
     var run: Run = .{};
     run.arm(&board, .{});
     defer run.deinit();
-    try std.testing.expect(board.audio.channels[0].listener == null);
+    try std.testing.expect(board.audio.channels[0].listeners.isEmpty());
     var said: std.Io.Writer.Allocating = .init(allocator);
     defer said.deinit();
     try run.finish(&said.writer, std.testing.io);

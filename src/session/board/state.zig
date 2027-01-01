@@ -25,9 +25,13 @@ const Pair = chip.core.second.core.zig.run.Driver;
 const NvicSource = chip.core.cpu.exception.nvic_source.NvicSource;
 const attachment_snapshot = @import("attachments.zig");
 const second_state = @import("second_state.zig");
+const state_runtime = @import("state_runtime.zig");
 
 pub const attachments = attachment_snapshot;
 pub const Error = error{ SecondCoreNotSaved, UnsupportedAttachments };
+pub const NvMramPolicy = state_runtime.NvMramPolicy;
+pub const NvMramHook = state_runtime.NvMramHook;
+const RuntimeTail = state_runtime.RuntimeTail;
 pub const Hook = struct {
     context: *anyopaque,
     saveFn: *const fn (*anyopaque, []const u8) anyerror!void,
@@ -54,6 +58,9 @@ pub const Files = struct {
     hashes: ?*const [2]?[16]u8 = null,
     pending: ?*NvicSource = null,
     attachments: ?attachment_snapshot.Binding = null,
+    bus_miss: ?*u32 = null,
+    bus_tally: ?*chip.periph.bus_fault.Tally = null,
+    nv_mram: ?NvMramHook = null,
 
     pub fn writeTo(self: *Files, writer: *std.Io.Writer) !void {
         return self.writeParts(writer, .{});
@@ -84,8 +91,11 @@ pub const Files = struct {
         try self.debugBody(&counter.writer);
         try file.writeSectionHeader(writer, .debug_units, counter.fullCount());
         try self.debugBody(writer);
-        try file.writeSectionHeader(writer, .session_runtime, if (self.edge.chunk != null) 9 else 1);
-        try fields.write(writer, if (self.edge.chunk) |chunk| @as(?u64, chunk.mark) else @as(?u64, null));
+        try state_runtime.write(writer, .{
+            .mark = if (self.edge.chunk) |chunk| chunk.mark else null,
+            .bus_miss = if (self.bus_miss) |p| p.* else 0,
+            .bus_tally = if (self.bus_tally) |p| p.* else .{},
+        });
     }
 
     /// Puts the whole saved run back; a reverse window of the run before it goes.
@@ -113,10 +123,7 @@ pub const Files = struct {
         var units: [2]Units = @splat(.{});
         const cores = self.coresOf();
         try readDebug(bytes, units[0..count], cores[0..count]);
-        const runtime = try file.Reader.find(bytes, .session_runtime) orelse return error.Missing;
-        var cursor: fields.Cursor = .{ .bytes = runtime.payload };
-        const mark = try fields.read(?u64, &cursor);
-        if (!cursor.done() or (mark != null) != (self.edge.chunk != null)) return error.BadValue;
+        const rt = try state_runtime.read(bytes, self.edge.chunk != null);
         var second: ?PairState = null;
         if (self.pair) |pair| second = try readSecond(pair, bytes);
         const stores = self.storesOf();
@@ -136,9 +143,11 @@ pub const Files = struct {
             bytes,
         ) else null;
         defer if (attachment_state) |*held| held.deinit();
+        state_runtime.preserveNvMram(self.nv_mram, parts.board, &self.board.options, &staged);
         staged.commit(stores[0..count], cores[0..count], self.board);
+        try state_runtime.syncNvMram(self.nv_mram, parts.board, &self.board.options);
         if (attachment_state) |*held| held.commit(self.board, self.attachments);
-        self.commitLoadedEdge(bases, grid, second, units[0..count], mark);
+        self.commitLoadedEdge(bases, grid, second, units[0..count], rt);
     }
 
     fn validateStagedGrid(
@@ -186,7 +195,7 @@ pub const Files = struct {
         grid: chip.core.scheduler.State,
         second: ?PairState,
         units: []const Units,
-        mark: ?u64,
+        rt: RuntimeTail,
     ) void {
         self.edge.timebase = bases[0];
         self.edge.ns_timebase = bases[1];
@@ -198,7 +207,9 @@ pub const Files = struct {
         self.edge.cut.seen_slot = null;
         if (second) |saved| saved.commit(self.pair.?);
         self.commitDebug(units);
-        if (self.edge.chunk) |chunk| chunk.mark = mark orelse self.cpu.retired;
+        if (self.edge.chunk) |chunk| chunk.mark = rt.mark orelse self.cpu.retired;
+        if (self.bus_miss) |p| p.* = rt.bus_miss;
+        if (self.bus_tally) |p| p.* = rt.bus_tally;
     }
 
     fn commitDebug(self: *Files, units: []const Units) void {

@@ -1,5 +1,4 @@
 //! Public owner for a firmware image, its Zig core, board, and debug session.
-const board_api = @import("ra8_board");
 const metrics = @import("metrics.zig");
 const recording = @import("recording.zig");
 const snapshot_inventory = @import("snapshot_inventory.zig");
@@ -41,10 +40,8 @@ pub const limits = struct {
     pub const max_input_bytes = 1024 * 1024;
 };
 
-pub const Options = @import("options.zig").Options;
-
 const LoaderState = @import("loader_state.zig").LoaderState;
-
+pub const Options = @import("options.zig").Options;
 const State = @import("state.zig").State;
 
 comptime {
@@ -336,7 +333,7 @@ fn wire(state: *State, allocator: std.mem.Allocator, io: std.Io, options: Option
     state.landing = .{ .history = &state.history, .grid = &state.edge.saved };
     state.landing_observer = state.landing.observer();
     state.board.input_landing = &state.landing_observer;
-    bindSnapshot(state, allocator, io, options);
+    state.bindSnapshot(allocator, io, options);
     state.history = try session_history.History.init(allocator, &state.files, options.history_frames);
     errdefer state.history.deinit();
     state.session.history = &state.history;
@@ -368,30 +365,6 @@ fn wire(state: *State, allocator: std.mem.Allocator, io: std.Io, options: Option
             options.checkpoint_every,
         );
     }
-}
-
-fn bindSnapshot(state: *State, allocator: std.mem.Allocator, io: std.Io, options: Options) void {
-    state.files = .{
-        .store = &state.cpu0.store.?,
-        .cpu = &state.cpu,
-        .board = &state.board,
-        .edge = &state.edge,
-        .session = &state.session,
-        .image = state.bytes,
-        .image_hash = board_api.snapshot.run.imageIdentity(state.bytes),
-        .images = &state.loading.loaded,
-        .hashes = &state.loading.hashes,
-        .pending = &state.pending,
-        .attachments = .{ .arena = &state.plugs_arena, .plugs = &state.plugs, .faults = &state.faults },
-    };
-    state.state_file = .{
-        .allocator = allocator,
-        .io = io,
-        .files = &state.files,
-        .dir = options.state_dir,
-        .store = if (options.files) |ops| ops.state else null,
-    };
-    state.nv_mram = .init(allocator, io, options.state_dir, options.nv_mram_name, options.files);
 }
 
 test {

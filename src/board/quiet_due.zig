@@ -30,7 +30,15 @@ const ulpt = @import("ra8_chip").periph.ulpt;
 
 /// Every block that moves per boundary and is not on the event queue is
 /// idle, so nothing but a queued event can happen before the next one.
+fn customPartQuiet(board: *const Board) bool {
+    const cp = if (board.custom_part) |*mounted| mounted else return true;
+    if (cp.spec.vtable.nextDueNsFn == null) return false;
+    const due = cp.nextDueNs(board.time.base.now()) orelse return true;
+    return due > board.time.base.now();
+}
+
 pub fn quietUntilDue(board: *const Board) bool {
+    if (!customPartQuiet(board)) return false;
     for (board.lowpower.channels) |channel| if (channel.running()) return false;
     for (&board.dma.channels) |*channel| if (channel.armed()) return false;
     if (!board.microphone.quiet()) return false;
@@ -71,6 +79,13 @@ pub fn gptDue(board: *const Board) u64 {
         }
     }
     const next = soonest orelse return 0;
+    return @max(board.time.base.cyclesUntil(next), 1);
+}
+
+/// Cycles until a mounted `CustomPart`'s next scheduled deadline, or 0 when none.
+pub fn customPartDue(board: *const Board) u64 {
+    const cp = if (board.custom_part) |*mounted| mounted else return 0;
+    const next = cp.nextDueNs(board.time.base.now()) orelse return 0;
     return @max(board.time.base.cyclesUntil(next), 1);
 }
 
@@ -138,4 +153,53 @@ test "a running GPT channel's next wrap is an edge ahead of now" {
     defer board.deinit();
     board.pwm.channels[0].cr |= gpt.control.cst;
     try std.testing.expect(gptDue(&board) > 0);
+}
+
+const test_cp = @import("custom_part.zig");
+
+test "a mounted CustomPart without nextDueNsFn disables quietUntilDue; with one it supplies an edge" {
+    const cp = test_cp;
+    const Probe = struct {
+        due_ns: ?u64 = null,
+        fn mount(ctx: ?*anyopaque, _: std.mem.Allocator, _: *cp.MountHost) anyerror!*anyopaque {
+            return ctx.?;
+        }
+        fn nextDue(inst: *const anyopaque, _: u64) ?u64 {
+            const self: *const @This() = @ptrCast(@alignCast(inst));
+            return self.due_ns;
+        }
+    };
+    var probe: Probe = .{};
+
+    // Without nextDueNsFn: quietUntilDue must return false so WFI does not skip tickCustomPart.
+    const no_due_vt: cp.VTable = .{ .mountFn = Probe.mount };
+    const no_due_part: cp.CustomPart = .{
+        .name = "quiet-no-due",
+        .label = "Quiet No Due",
+        .context = &probe,
+        .vtable = &no_due_vt,
+    };
+    var board: Board = undefined;
+    testInitBoard(&board);
+    defer board.deinit();
+    board.setCustomPart(std.testing.allocator, &no_due_part);
+    try std.testing.expect(!quietUntilDue(&board));
+    try std.testing.expectEqual(@as(u64, 0), customPartDue(&board));
+
+    // With nextDueNsFn returning a future deadline: quietUntilDue allows stretching up to customPartDue.
+    const with_due_vt: cp.VTable = .{ .mountFn = Probe.mount, .nextDueNsFn = Probe.nextDue };
+    const with_due_part: cp.CustomPart = .{
+        .name = "quiet-with-due",
+        .label = "Quiet With Due",
+        .context = &probe,
+        .vtable = &with_due_vt,
+    };
+    board.setCustomPart(std.testing.allocator, &with_due_part);
+    var host: cp.MountHost = .{};
+    try board.custom_part.?.mount(&host);
+    probe.due_ns = board.time.base.now() + 10_000;
+    try std.testing.expect(quietUntilDue(&board));
+    try std.testing.expect(customPartDue(&board) > 0);
+    probe.due_ns = board.time.base.now();
+    try std.testing.expect(!quietUntilDue(&board));
 }

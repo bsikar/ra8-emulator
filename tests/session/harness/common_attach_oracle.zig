@@ -236,9 +236,7 @@ pub fn attachmentsDigest(board: *Board, binding: ?Binding) Digest {
         }
     } else h.boolean(false);
 
-    h.boolean(board.pins.observer != null);
-    if (board.pins.observer) |obs| {
-        h.boolean(obs.context == @as(*anyopaque, &board.c6));
-    }
+    h.int(@as(u8, @intCast(board.pins.observers.count())));
+    h.boolean(components.esp_hosted.snapshot.observerMatches(&board.c6, &board.pins));
     return h.final();
 }

@@ -7,6 +7,7 @@ const chip = @import("ra8_chip");
 const components = @import("ra8_components");
 
 const boundary = board_root.boundary;
+const construct = board_root.construct;
 const Guest = chip.core.cpu.memory.guest.Guest;
 const plug = board_root.plug;
 const ra4t1 = chip.vendor.renesas.ra4t1;
@@ -93,7 +94,8 @@ pub fn tick(self: *Board, core: Guest, instructions: u32, issuer: registry.Issue
 
     boundary.notifyFrameTaps(self);
     try takeResetRequests(self, core, issuer);
-    // CustomPart tick & pin-edge hook slot (coordinated with w-custompart-snap).
+    construct.tickCustomPart(self, before_ns, instructions);
+    try boundary.raisePinEdges(self, core);
     try drainEvents(self, core);
     try self.ra4t1.icu.pendNmi(&core);
     try boundary.irqSource(self, .cpu0).repend(&core, self.desc().primary().scs.irq_lines);

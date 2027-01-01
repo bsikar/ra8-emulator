@@ -11,10 +11,8 @@
 const std = @import("std");
 
 const bus_fault = @import("ra8_chip").periph.bus_fault;
-const cpu_mod = @import("ra8_chip").core.cpu.cpu;
+const fast_cpu_mod = @import("snapshot_cpu.zig");
 const Harness = @import("../harness/harness.zig").Harness;
-const memmap = @import("ra8_chip").core.memmap;
-const mpu_fault = @import("ra8_chip").periph.mpu.fault;
 const observer_mod = @import("ra8_chip").core.cpu.memory.observer;
 const Pair = @import("ra8_chip").core.second.core.zig.run.Driver;
 const State = @import("../harness/state.zig").State;
@@ -39,34 +37,7 @@ pub const CowBackend = struct {
     statsFn: *const fn (ctx: *anyopaque) Stats,
 };
 
-const CpuFastState = struct {
-    regs: @FieldType(cpu_mod.Cpu, "regs"),
-    fp: @FieldType(cpu_mod.Cpu, "fp"),
-    active: @FieldType(cpu_mod.Cpu, "active"),
-    banked: @FieldType(cpu_mod.Cpu, "banked"),
-    vtor: u32,
-    retired: u64,
-    slots: u64,
-    sync_entries: u64,
-    booted: bool,
-    idle_cycles: u64,
-    raised: @FieldType(cpu_mod.Cpu, "raised"),
-    exclusive: ?u32,
-    entering_non_secure: bool,
-    secure_faults: u32,
-    event: bool,
-    waiting: @FieldType(cpu_mod.Cpu, "waiting"),
-    mpu_latch: mpu_fault.Latch,
-    scb_cfsr: u32,
-    scb_hfsr: u32,
-    scb_mmfar: u32,
-    scb_bfar: u32,
-    scb_sfsr: u32,
-    scb_sfar: u32,
-};
-
-const scb_sfsr: u32 = 0xE000_EDE4;
-const scb_sfar: u32 = 0xE000_EDE8;
+const CpuFastState = fast_cpu_mod.CpuFastState;
 
 const RestoreCtx = struct {
     state: *State,
@@ -83,6 +54,10 @@ pub const GuestSnapshot = struct {
     local_cpu1: undo.LocalPool,
     block_undo: undo.BlockUndo,
     attachment_guard: undo.AttachmentGuard = .{},
+    /// When false (fast CoW mode), non-memory peripheral restore is skipped only
+    /// when zero peripheral MMIO writes occurred and no `CustomPart` is mounted.
+    /// Any peripheral write or mounted `CustomPart` automatically escalates to a
+    /// non-memory peripheral restore so timer/UART/DMA/NVIC state never leaks.
     full_periph_restore: bool = false,
     non_mem_blob: []u8 = &.{},
     full_blob: []u8 = &.{},
@@ -90,6 +65,8 @@ pub const GuestSnapshot = struct {
     fast_cpu1: ?CpuFastState = null,
     saved_bus_miss: u32 = 0,
     saved_bus_tally: bus_fault.Tally = .{},
+    saved_periph_writes: u64 = 0,
+    periph_drift_restores: u64 = 0,
     restoring: bool = false,
     observer: observer_mod.Observer = undefined,
     cpu1_observer: observer_mod.Observer = undefined,
@@ -141,13 +118,14 @@ pub const GuestSnapshot = struct {
         if (self.backend) |b| b.clearCacheFn(b.context) else self.local.clear();
         self.local_cpu1.clear();
 
-        self.fast_cpu = captureFastCpu(self.harness.primaryCpu(), store, board.guard.latch);
+        self.fast_cpu = fast_cpu_mod.capture(self.harness.primaryCpu(), store, board.guard.latch);
         self.fast_cpu1 = if (self.secondPair()) |pair|
-            captureFastCpu(&pair.core.cpu, &pair.store.?, pair.second.guard.latch)
+            fast_cpu_mod.capture(&pair.core.cpu, &pair.store.?, pair.second.guard.latch)
         else
             null;
         self.saved_bus_miss = state.bus_miss;
         self.saved_bus_tally = state.bus_tally;
+        self.saved_periph_writes = board.bus.counters.writes;
         self.attachment_guard.capture(board, &state.plugs, &state.faults);
 
         var non_mem = std.Io.Writer.Allocating.init(self.allocator);
@@ -194,19 +172,32 @@ pub const GuestSnapshot = struct {
         state.bus_miss = self.saved_bus_miss;
         state.bus_tally = self.saved_bus_tally;
 
-        if (self.full_periph_restore) {
+        try self.restoreNonMemory(state, store);
+        return restored_cpu0 + restored_cpu1;
+    }
+
+    fn restoreNonMemory(self: *GuestSnapshot, state: *State, store: *Store) !void {
+        const periph_mutated = state.board.bus.counters.writes != self.saved_periph_writes or
+            state.board.custom_part != null;
+        if (self.full_periph_restore or periph_mutated) {
+            if (!self.full_periph_restore) self.periph_drift_restores +|= 1;
             try state.files.readParts(self.non_mem_blob, .{ .memory = false });
             try self.block_undo.finishFullRestore(&state.board);
-        } else {
-            try restoreFastCpu(self.harness.primaryCpu(), store, &state.board.guard.latch, self.fast_cpu);
-            if (self.secondPair()) |pair| if (self.fast_cpu1) |saved1| {
-                try restoreFastCpu(&pair.core.cpu, &pair.store.?, &pair.second.guard.latch, saved1);
-            };
-            try self.block_undo.rollbackFast(&state.board, self.non_mem_blob);
-            try self.attachment_guard.restoreIfChanged(state, self.non_mem_blob);
-            undo.resetCoreAccelerators(state);
+            return;
         }
-        return restored_cpu0 + restored_cpu1;
+        try fast_cpu_mod.restore(self.harness.primaryCpu(), store, &state.board.guard.latch, self.fast_cpu);
+        if (self.secondPair()) |pair| if (self.fast_cpu1) |saved1| {
+            try fast_cpu_mod.restore(&pair.core.cpu, &pair.store.?, &pair.second.guard.latch, saved1);
+        };
+        try self.block_undo.rollbackFast(&state.board, self.non_mem_blob);
+        try self.attachment_guard.restoreIfChanged(state, self.non_mem_blob);
+        undo.resetCoreAccelerators(state);
+    }
+
+    /// Number of fast-mode restores that escalated to full peripheral restore
+    /// after detecting stateful peripheral MMIO writes or a mounted CustomPart.
+    pub fn periphDriftRestores(self: *const GuestSnapshot) u64 {
+        return self.periph_drift_restores;
     }
 
     pub fn stats(self: *const GuestSnapshot) Stats {
@@ -326,74 +317,6 @@ fn writeStorePage(ctx: *anyopaque, base: u32, offset: u64, bytes: []const u8) an
     const addr32: u32 = @intCast(addr);
     try restore_ctx.store.restorePage(addr32, bytes);
     undo.invalidateExecRange(restore_ctx.state, addr32, bytes.len);
-}
-
-fn captureFastCpu(cpu: *const cpu_mod.Cpu, store: *const Store, latch: mpu_fault.Latch) CpuFastState {
-    return .{
-        .regs = cpu.regs,
-        .fp = cpu.fp,
-        .active = cpu.active,
-        .banked = cpu.banked,
-        .vtor = cpu.vtor,
-        .retired = cpu.retired,
-        .slots = cpu.slots,
-        .sync_entries = cpu.sync_entries,
-        .booted = cpu.booted,
-        .idle_cycles = cpu.idle_cycles,
-        .raised = cpu.raised,
-        .exclusive = cpu.exclusive,
-        .entering_non_secure = cpu.entering_non_secure,
-        .secure_faults = cpu.secure_faults,
-        .event = cpu.event,
-        .waiting = cpu.waiting,
-        .mpu_latch = latch,
-        .scb_cfsr = readWord(store, memmap.scb.cfsr),
-        .scb_hfsr = readWord(store, memmap.scb.hfsr),
-        .scb_mmfar = readWord(store, memmap.scb.mmfar),
-        .scb_bfar = readWord(store, memmap.scb.bfar),
-        .scb_sfsr = readWord(store, scb_sfsr),
-        .scb_sfar = readWord(store, scb_sfar),
-    };
-}
-
-fn restoreFastCpu(cpu: *cpu_mod.Cpu, store: *Store, latch: *mpu_fault.Latch, saved: CpuFastState) !void {
-    cpu.regs = saved.regs;
-    cpu.fp = saved.fp;
-    cpu.active = saved.active;
-    cpu.banked = saved.banked;
-    cpu.vtor = saved.vtor;
-    cpu.retired = saved.retired;
-    cpu.slots = saved.slots;
-    cpu.sync_entries = saved.sync_entries;
-    cpu.booted = saved.booted;
-    cpu.idle_cycles = saved.idle_cycles;
-    cpu.raised = saved.raised;
-    cpu.exclusive = saved.exclusive;
-    cpu.entering_non_secure = saved.entering_non_secure;
-    cpu.secure_faults = saved.secure_faults;
-    cpu.event = saved.event;
-    cpu.waiting = saved.waiting;
-    latch.* = saved.mpu_latch;
-    try writeWord(store, memmap.scb.cfsr, saved.scb_cfsr);
-    try writeWord(store, memmap.scb.hfsr, saved.scb_hfsr);
-    try writeWord(store, memmap.scb.mmfar, saved.scb_mmfar);
-    try writeWord(store, memmap.scb.bfar, saved.scb_bfar);
-    try writeWord(store, scb_sfsr, saved.scb_sfsr);
-    try writeWord(store, scb_sfar, saved.scb_sfar);
-}
-
-fn readWord(store: *const Store, addr: u32) u32 {
-    if (store.span(addr, 4)) |slice| {
-        return std.mem.readInt(u32, slice[0..4], .little);
-    }
-    return 0;
-}
-
-fn writeWord(store: *Store, addr: u32, val: u32) !void {
-    if (!store.backed(addr, 4)) return;
-    var buf: [4]u8 = undefined;
-    std.mem.writeInt(u32, &buf, val, .little);
-    try store.restorePage(addr, &buf);
 }
 
 test {
