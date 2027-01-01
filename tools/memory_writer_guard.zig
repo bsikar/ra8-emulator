@@ -244,7 +244,7 @@ test "canonicalSrcPath normalizes relative, nested, and Windows paths" {
     try std.testing.expectEqualStrings("src/foo/bar.zig", canonicalSrcPath("src/foo/bar.zig", &buf) orelse return error.TestUnexpectedResult);
     try std.testing.expectEqualStrings("src/foo/bar.zig", canonicalSrcPath("src\\foo\\bar.zig", &buf) orelse return error.TestUnexpectedResult);
     try std.testing.expectEqualStrings("src/a.zig", canonicalSrcPath("/tmp/work/src/a.zig", &buf) orelse return error.TestUnexpectedResult);
-    try std.testing.expect(canonicalSrcPath("tools/gate.zig", &buf) == null);
+    try std.testing.expect(canonicalSrcPath("tools/memory_writer_guard.zig", &buf) == null);
 
     var oversized: [513]u8 = undefined;
     @memset(&oversized, 'a');

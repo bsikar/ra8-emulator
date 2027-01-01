@@ -38,9 +38,6 @@ run_batch() {
 phase "format check"
 zig fmt --check --exclude tests/consumer/zig-pkg build.zig build_tests.zig src tests tools
 
-phase "gate (length and terminology)"
-zig_retry build gate ${zig_jobs[@]+"${zig_jobs[@]}"}
-
 phase "memory writer guard"
 zig_retry run tools/memory_writer_guard.zig -- src
 

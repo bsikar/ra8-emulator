@@ -116,7 +116,7 @@ retry_log="$work/retry_zig.log"
         STUB_ZIG_LOG="$retry_log" \
         STUB_TRANSIENT_ONCE=1 \
         STUB_ONCE_FLAG="$work/once.flag" \
-        zig_retry build gate 2>"$work/retry.stderr"
+        zig_retry build 2>"$work/retry.stderr"
 )
 [ "$(wc -l < "$retry_log")" -eq 2 ]
 grep -q 'retrying in' "$work/retry.stderr"
@@ -130,7 +130,7 @@ hard_rc=0
     PATH="$work/bin:$PATH" \
         STUB_ZIG_LOG="$hard_log" \
         STUB_HARD_FAIL=1 \
-        zig_retry build gate 2>"$work/hard.stderr"
+        zig_retry build 2>"$work/hard.stderr"
 ) || hard_rc=$?
 [ "$hard_rc" -eq 2 ]
 [ "$(wc -l < "$hard_log")" -eq 1 ]

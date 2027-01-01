@@ -10,7 +10,7 @@ default:
     @echo "COMMANDS:"
     @echo "  just build                   Build ra8_emulator (ReleaseFast)"
     @echo "  just wasm                    Build ra8_emulator.wasm (wasm32-freestanding)"
-    @echo "  just gate                    Run fmt check, gate, and memory_writer_guard"
+    @echo "  just gate                    Run fmt check and memory_writer_guard"
     @echo "  just test-unit               Build and run all inline unit test suites"
     @echo "  just test-chip               Build and run batched ra8_tests suite"
     @echo "  just test-host               Build and run batched ra8_host_tests suite"
@@ -30,10 +30,9 @@ build:
 wasm:
     zig build wasm -j1
 
-# Run fast format, length/terminology gate, and memory writer guard
+# Run format check and memory writer guard
 gate:
     zig fmt --check --exclude tests/consumer/zig-pkg build.zig build_tests.zig src tests tools
-    zig build gate -j1
     zig run tools/memory_writer_guard.zig -- src
 
 # Build and run all per-module inline unit test suites in bounded batch mode

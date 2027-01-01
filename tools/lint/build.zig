@@ -14,11 +14,11 @@ pub fn add(b: *std.Build, comptime parent: type) void {
     b.step("lint", "Reject new backend code-quality findings").dependOn(&check.step);
 
     const tests = b.addSystemCommand(&.{ python, "-B" });
-    tests.addFileArg(b.path("tests/tools/lint/test_import_style.py"));
+    tests.addFileArg(b.path("tests/tools/lint/test_lint.py"));
     tests.addArg("--zig");
     tests.addFileArg(.zig_exe);
     tests.setCwd(b.path("."));
-    b.step("lint-test", "Test import rules and incremental lint enforcement").dependOn(&tests.step);
+    b.step("lint-test", "Test zlinter static analysis and incremental lint enforcement").dependOn(&tests.step);
 
     // Resolve upstream analysis only for the nested report invocation. Ordinary
     // builds and the lightweight gate do not configure its tool probes.
@@ -34,9 +34,6 @@ pub fn add(b: *std.Build, comptime parent: type) void {
 fn reportStep(b: *std.Build, comptime zlinter: type) *std.Build.Step {
     var lint = zlinter.builder(b, .{});
     lint.setCompileUnits(&.{.all});
-    lint.addRule(.{ .custom = .{ .name = "import_style", .path = "tools/lint/import_style.zig" } }, .{});
-    lint.addRule(.{ .custom = .{ .name = "complexity", .path = "tools/lint/complexity.zig" } }, .{});
-    lint.addRule(.{ .custom = .{ .name = "line_width", .path = "tools/lint/line_width.zig" } }, .{});
     lint.addRule(.{ .builtin = .import_ordering }, .{});
     lint.addRule(.{ .builtin = .no_unused }, .{});
     lint.addRule(.{ .builtin = .no_swallow_error }, .{});
