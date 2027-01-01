@@ -260,14 +260,14 @@ pub const State = struct {
         }
         if (self.wdt.underflows != self.wdt_prev_underflows) {
             self.wdt_prev_underflows = self.wdt.underflows;
-            if (!self.wdt.reset_requested) {
+            if (self.wdt.wdtrcr & wdt.reset_control.rstirqs == 0) {
                 _ = self.icu.raiseNmi(icu.nmi_bit.wdt);
                 due.push(events.id.wdt_underflow);
             }
         }
         if (self.iwdt.underflows != self.iwdt_prev_underflows) {
             self.iwdt_prev_underflows = self.iwdt.underflows;
-            if (!self.iwdt.reset_requested) {
+            if (self.iwdt.iwdtrcr & iwdt.reset_control.rstirqs == 0) {
                 _ = self.icu.raiseNmi(icu.nmi_bit.iwdt);
                 due.push(events.id.iwdt_underflow);
             }
@@ -366,4 +366,27 @@ test "RA4T1 peripheral blocks have zero overlaps, valid bounds, and fit under ma
     }
     try std.testing.expectEqual(@as(u8, 0), catalog.ra4t1.primary().scs.sau_regions);
     try std.testing.expect(catalog.ra4t1.primary().scs.irq_lines >= 96);
+}
+
+test "RA4T1 pollStatusEvents suppresses NMI and ICU events when WDT/IWDT RSTIRQS=1" {
+    var state: State = .{};
+    state.wdt.wdtrcr = wdt.reset_control.rstirqs;
+    state.wdt.underflows = 1;
+    state.wdt.reset_requested = false; // simulates takeResetRequests clearing flag first
+    state.iwdt.iwdtrcr = iwdt.reset_control.rstirqs;
+    state.iwdt.underflows = 1;
+    state.iwdt.reset_requested = false;
+
+    var due: events.Due = .{};
+    state.pollStatusEvents(&due);
+    try std.testing.expectEqual(@as(usize, 0), due.len);
+    try std.testing.expectEqual(@as(u16, 0), state.icu.nmisr);
+
+    // Non-reset mode (RSTIRQS=0) raises NMI and ICU events.
+    state.wdt.wdtrcr = 0;
+    state.wdt.underflows = 2;
+    state.pollStatusEvents(&due);
+    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(events.id.wdt_underflow, due.slice()[0]);
+    try std.testing.expect(state.icu.nmisr & icu.nmi_bit.wdt != 0);
 }

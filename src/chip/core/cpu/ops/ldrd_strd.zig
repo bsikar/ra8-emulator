@@ -13,6 +13,7 @@ const alignment = @import("../alignment.zig");
 const Cpu = @import("../cpu.zig").Cpu;
 const Instr = @import("../instr.zig").Instr;
 const op = @import("../op.zig");
+const stack_pointers = @import("../stack_pointers.zig");
 
 const chip_root = @import("../../../root.zig");
 const fixture = @import("../exception/test_ram.zig");
@@ -86,7 +87,9 @@ fn ldrd(cpu: *Cpu, instr: Instr) op.Error!void {
     const form = Form.of(instr).?;
     const at = addresses(cpu, form);
     try alignment.memA(at.access, 4);
-    if (form.wback and form.rn == 13 and !form.add and cpu.regs.spUnderflows(form.offset)) {
+    if (form.wback and form.rn == 13 and !form.add and cpu.regs.spUnderflows(form.offset) and
+        !stack_pointers.limitIgnored(cpu, null))
+    {
         return error.StackOverflow;
     }
     const low = try cpu.bus.readWord(at.access);
@@ -100,7 +103,9 @@ fn strd(cpu: *Cpu, instr: Instr) op.Error!void {
     const form = Form.of(instr).?;
     const at = addresses(cpu, form);
     try alignment.memA(at.access, 4);
-    if (form.wback and form.rn == 13 and !form.add and cpu.regs.spUnderflows(form.offset)) {
+    if (form.wback and form.rn == 13 and !form.add and cpu.regs.spUnderflows(form.offset) and
+        !stack_pointers.limitIgnored(cpu, null))
+    {
         return error.StackOverflow;
     }
     var bytes: [8]u8 = undefined;
@@ -248,4 +253,38 @@ test "ldrd with SP decrement writeback faults StackOverflow across MSPLIM" {
     // ldrd r0, r1, [sp, #-8]! -> hw1 0xE97D, hw2 0x0102
     try std.testing.expectError(error.StackOverflow, run(&cpu, 0xE97D, 0x0102));
     try std.testing.expectEqual(Ram.base + 16, cpu.regs.msp);
+}
+
+test "CCR.STKOFHFNMIGN suppresses StackOverflow on ldrd/strd under FAULTMASK" {
+    const CcrRam = struct {
+        ram: Ram = .{},
+        ccr: u32 = stack_pointers.ccr_stkofhfnmign,
+        fn view(self: *@This()) test_bus.Bus {
+            return .{ .ctx = self, .vtable = &.{ .read = read, .write = write } };
+        }
+        fn read(ctx: *anyopaque, address: u32, into: []u8) test_bus.Error!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (address == chip_root.core.memmap.scb.ccr and into.len == 4) {
+                std.mem.writeInt(u32, into[0..4], self.ccr, .little);
+                return;
+            }
+            return Ram.read(&self.ram, address, into);
+        }
+        fn write(ctx: *anyopaque, address: u32, bytes: []const u8) test_bus.Error!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return Ram.write(&self.ram, address, bytes);
+        }
+    };
+    var mem: CcrRam = .{};
+    var cpu: test_Cpu = .{ .bus = mem.view() };
+    cpu.regs.msp = Ram.base + 16;
+    cpu.regs.msplim = Ram.base + 12;
+    cpu.regs.faultmask = 1;
+    // strd r0, r1, [sp, #-8]! -> hw1 0xE96D, hw2 0x0102
+    try run(&cpu, 0xE96D, 0x0102);
+    try std.testing.expectEqual(Ram.base + 8, cpu.regs.msp);
+    cpu.regs.msp = Ram.base + 16;
+    // ldrd r0, r1, [sp, #-8]! -> hw1 0xE97D, hw2 0x0102
+    try run(&cpu, 0xE97D, 0x0102);
+    try std.testing.expectEqual(Ram.base + 8, cpu.regs.msp);
 }

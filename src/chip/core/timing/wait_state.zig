@@ -122,7 +122,7 @@ pub const Profile = struct {
     };
 
     /// Live EK-RA8D2 silicon-calibrated Cortex-M85 @ 1 GHz profile (RA8EMU-1465).
-    /// Tuned against `star` EK-RA8D2 (`001086567198`, `CCR=0x70211`, 1 GHz)
+    /// Tuned against reference EK-RA8D2 bench hardware (`CCR=0x70211`, 1 GHz)
     /// DWT `CYCCNT` microbenchmarks (2026-12-19):
     /// - SRAM 32B cold D$ fill: ~19.6 cyc/line (314 net / 16 lines) -> 1+3*5=16 + pipe
     /// - MRAM 32B cold D$ fill: ~22.3 cyc/line (357 net / 16 lines) -> 11+3*4=23

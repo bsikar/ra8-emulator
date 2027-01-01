@@ -11,6 +11,8 @@
 //! Memory-mapped CSa reads, timing/calibration, slot 1, and INTE masks are not
 //! modelled.
 
+const std = @import("std");
+
 const octaclk = @import("../octaclk.zig");
 const periph = @import("../registry.zig");
 const xspi_nor = @import("nor.zig");
@@ -58,14 +60,14 @@ pub const descriptor = struct {
     pub const pos_cmd: u5 = 16;
     const mask_cmd: u32 = 0xFFFF;
 
-    /// The opcode byte, recovered from the left-justified CMD field: the
-    /// driver puts a one-byte opcode in the high half of CMD and a two-byte
-    /// one across both.
+    /// The primary opcode byte from the left-justified CMD[15:0] field:
+    /// both 1-byte (CMDSIZE=1) and 2-byte (CMDSIZE=2) commands transmit
+    /// CMD[15:8] first (HUM Ch 44); CMDSIZE=0/3 carry no opcode.
     pub fn opcode(cdt: u32) u8 {
         const size = (cdt >> pos_cmdsize) & mask_cmdsize;
+        if (size == 0 or size > 2) return 0;
         const command = (cdt >> pos_cmd) & mask_cmd;
-        const shift: u5 = @intCast(8 * (2 -| size));
-        return @truncate(command >> shift);
+        return @truncate(command >> 8);
     }
 
     pub fn dataSize(cdt: u32) u32 {
@@ -345,4 +347,11 @@ pub fn bufferAddress(index: u32) u32 {
 test {
     _ = nor;
     _ = xspi1;
+}
+
+test "descriptor.opcode extracts primary MSB for 1-byte and 2-byte CMD and 0 for size 0/3" {
+    try std.testing.expectEqual(@as(u8, 0x9F), descriptor.opcode(1 | (@as(u32, 0x9F00) << descriptor.pos_cmd)));
+    try std.testing.expectEqual(@as(u8, 0x9F), descriptor.opcode(2 | (@as(u32, 0x9F60) << descriptor.pos_cmd)));
+    try std.testing.expectEqual(@as(u8, 0), descriptor.opcode(0 | (@as(u32, 0x9F60) << descriptor.pos_cmd)));
+    try std.testing.expectEqual(@as(u8, 0), descriptor.opcode(3 | (@as(u32, 0x9F60) << descriptor.pos_cmd)));
 }

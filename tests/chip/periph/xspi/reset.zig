@@ -12,10 +12,10 @@ fn single(opcode: u8) u32 {
     return 1 | (@as(u32, opcode) << 24);
 }
 
-/// The 8D form ra8_hal/xspi.zig sends: opcode in CMD[7:0], its complement in
-/// CMD[15:8], CMDSIZE 2.
+/// Standard 8D 2-byte form: primary opcode in CMD[15:8] (transmitted first),
+/// complement in CMD[7:0], CMDSIZE 2.
 fn octal(opcode: u8) u32 {
-    const word: u32 = @as(u32, opcode) | (@as(u32, ~opcode) << 8);
+    const word: u32 = (@as(u32, opcode) << 8) | @as(u32, ~opcode);
     return 2 | (word << xspi.descriptor.pos_cmd);
 }
 

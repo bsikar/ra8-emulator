@@ -154,6 +154,17 @@ fn emitFastOrSlowLoad(a: *Buf, width: ir.MemWidth, op_idx: usize, op_pc: u32) x8
 
 /// Input: `esi` = guest addr, `r9d` = value.
 fn emitFastOrSlowStore(a: *Buf, width: ir.MemWidth, op_idx: usize, op_pc: u32, next_pc: u32) x86.Error!void {
+    try emitFastOrSlowStoreMode(a, width, op_idx, op_pc, next_pc, false);
+}
+
+fn emitFastOrSlowStoreMode(
+    a: *Buf,
+    width: ir.MemWidth,
+    op_idx: usize,
+    op_pc: u32,
+    next_pc: u32,
+    defer_smc: bool,
+) x86.Error!void {
     var align_miss: ?x86.Patch = null;
     if (width == .u32) {
         try a.testRImm32(.rsi, 3);
@@ -162,7 +173,6 @@ fn emitFastOrSlowStore(a: *Buf, width: ir.MemWidth, op_idx: usize, op_pc: u32, n
         try a.testRImm32(.rsi, 1);
         align_miss = try a.jccForward(.ne);
     }
-    // Tag & slot lookup in fast_write (r15).
     try a.movRR(false, .rdx, .rsi);
     try a.aluRImm32(false, 4, .rdx, -4096);
     try a.movRR(false, .rcx, .rsi);
@@ -172,7 +182,6 @@ fn emitFastOrSlowStore(a: *Buf, width: ir.MemWidth, op_idx: usize, op_pc: u32, n
     try x86_ext.cmpRMSib(a, .rdx, .r15, .rcx, 0, 0);
     const tag_miss = try a.jccForward(.ne);
 
-    // Fast-path hit: *(host + (addr & 0xFFF)) = r9
     try x86_ext.movRMSib(a, true, .r8, .r15, .rcx, 0, 8);
     try a.movRR(false, .rcx, .rsi);
     try a.aluRImm32(false, 4, .rcx, 0xFFF);
@@ -183,21 +192,24 @@ fn emitFastOrSlowStore(a: *Buf, width: ir.MemWidth, op_idx: usize, op_pc: u32, n
     }
     const done = try a.jmpForward();
 
-    // Slow path: call mem_write_fn(ctx, addr, width, val) -> u32 (0=fault, 1=ok, 2=smc)
-    if (align_miss) |p| a.patchHere(p);
+    if (align_miss) |p_miss| a.patchHere(p_miss);
     a.patchHere(tag_miss);
     try a.movRR(true, .rdi, .rbx);
     try a.movRImm32(.rdx, @backingInt(width));
     try a.movRR(false, .rcx, .r9);
     try a.movRM(true, .rax, .rbx, @intCast(off.mem_write_fn));
     try a.callReg(.rax);
-    try a.aluRImm32(false, 7, .rax, 1); // cmp eax, 1
+    try a.aluRImm32(false, 7, .rax, 1);
     const ok = try a.jccForward(.e);
-    try a.aluRImm32(false, 7, .rax, 2); // cmp eax, 2 (self-modifying retired)
+    try a.aluRImm32(false, 7, .rax, 2);
     const is_smc = try a.jccForward(.e);
     try emitExit(a, op_idx, null, op_pc);
     a.patchHere(is_smc);
-    try emitExit(a, op_idx + 1, .self_modifying, next_pc);
+    if (defer_smc) {
+        try a.movMImm32(.rbx, @intCast(off.push_smc), 1);
+    } else {
+        try emitExit(a, op_idx + 1, .self_modifying, next_pc);
+    }
     a.patchHere(ok);
     a.patchHere(done);
 }
@@ -205,7 +217,6 @@ fn emitFastOrSlowStore(a: *Buf, width: ir.MemWidth, op_idx: usize, op_pc: u32, n
 pub fn emitPush(a: *Buf, mask: u16, op_idx: usize, op_pc: u32, next_pc: u32) x86.Error!void {
     const count: u32 = @popCount(mask);
     const bytes: i32 = @intCast(count * 4);
-    // Compute new_sp = sp - bytes and check sp_limit before mutating memory!
     try a.movRM(false, .rax, .rbx, 13 * 4);
     try a.aluRImm32(false, 5, .rax, bytes);
     try a.movRM(false, .rcx, .rbx, @intCast(off.sp_check_enabled));
@@ -217,6 +228,7 @@ pub fn emitPush(a: *Buf, mask: u16, op_idx: usize, op_pc: u32, next_pc: u32) x86
     a.patchHere(lim_ok);
     a.patchHere(skip_lim);
 
+    try a.movMImm32(.rbx, @intCast(off.push_smc), 0);
     var slot: i32 = 0;
     var r: u5 = 0;
     while (r < 15) : (r += 1) {
@@ -224,21 +236,25 @@ pub fn emitPush(a: *Buf, mask: u16, op_idx: usize, op_pc: u32, next_pc: u32) x86
         try a.movRM(false, .rsi, .rbx, 13 * 4);
         try a.aluRImm32(false, 5, .rsi, bytes - slot);
         try a.movRM(false, .r9, .rbx, @as(i32, r) * 4);
-        try emitFastOrSlowStore(a, .u32, op_idx, op_pc, next_pc);
+        try emitFastOrSlowStoreMode(a, .u32, op_idx, op_pc, next_pc, true);
         slot += 4;
     }
     try a.movRM(false, .rax, .rbx, 13 * 4);
     try a.aluRImm32(false, 5, .rax, bytes);
     try emitStoreReg(a, 13, .rax, op_idx, op_pc);
+    try a.movRM(false, .rax, .rbx, @intCast(off.push_smc));
+    try a.testRR(false, .rax, .rax);
+    const no_smc = try a.jccForward(.e);
+    try emitExit(a, op_idx + 1, .self_modifying, next_pc);
+    a.patchHere(no_smc);
 }
 
 pub fn emitPop(a: *Buf, mask: u16, op_idx: usize, op_pc: u32) x86.Error!void {
     const has_pc = (mask & (1 << 15)) != 0;
     const count: u32 = @popCount(mask);
     const bytes: i32 = @intCast(count * 4);
+    const stage_base: i32 = @intCast(off.pop_stage);
 
-    // If POP includes PC, pre-load and validate PC before mutating regs/SP so
-    // EXC_RETURN / FNC_RETURN / clear-T bail out cleanly to interpreter.
     if (has_pc) {
         try a.movRM(false, .rsi, .rbx, 13 * 4);
         if (bytes > 4) try a.aluRImm32(false, 0, .rsi, bytes - 4);
@@ -252,8 +268,8 @@ pub fn emitPop(a: *Buf, mask: u16, op_idx: usize, op_pc: u32) x86.Error!void {
         a.patchHere(exc_bail);
         try emitExit(a, op_idx, .fallback, op_pc);
         a.patchHere(thumb_ok);
-        try a.aluRImm32(false, 4, .rax, -2); // clear thumb bit
-        try a.movMR(false, .rbx, 15 * 4, .rax);
+        try a.aluRImm32(false, 4, .rax, -2);
+        try a.movMR(false, .rbx, stage_base + 15 * 4, .rax);
     }
 
     var slot: i32 = 0;
@@ -263,8 +279,22 @@ pub fn emitPop(a: *Buf, mask: u16, op_idx: usize, op_pc: u32) x86.Error!void {
         try a.movRM(false, .rsi, .rbx, 13 * 4);
         if (slot != 0) try a.aluRImm32(false, 0, .rsi, slot);
         try emitFastOrSlowLoad(a, .u32, op_idx, op_pc);
-        try a.movMR(false, .rbx, @as(i32, r) * 4, .rax);
+        try a.movMR(false, .rbx, stage_base + @as(i32, r) * 4, .rax);
         slot += 4;
+    }
+    try emitPopCommit(a, mask, has_pc, bytes, op_idx, op_pc);
+}
+fn emitPopCommit(a: *Buf, mask: u16, has_pc: bool, bytes: i32, op_idx: usize, op_pc: u32) x86.Error!void {
+    const stage_base: i32 = @intCast(off.pop_stage);
+    var r: u5 = 0;
+    while (r < 15) : (r += 1) {
+        if ((mask & (@as(u16, 1) << @intCast(r))) == 0) continue;
+        try a.movRM(false, .rax, .rbx, stage_base + @as(i32, r) * 4);
+        try a.movMR(false, .rbx, @as(i32, r) * 4, .rax);
+    }
+    if (has_pc) {
+        try a.movRM(false, .rax, .rbx, stage_base + 15 * 4);
+        try a.movMR(false, .rbx, 15 * 4, .rax);
     }
     try a.movRM(false, .rax, .rbx, 13 * 4);
     try a.aluRImm32(false, 0, .rax, bytes);
@@ -273,16 +303,16 @@ pub fn emitPop(a: *Buf, mask: u16, op_idx: usize, op_pc: u32) x86.Error!void {
 
 /// Emit Helium MVE instruction: inline SSE2 for hot unpredicated VLDRW/VSTRW/
 /// VADD.I32, and vectorized C-ABI kernel calls for VMLADAV/VQRSHL/gather.
-pub fn emitMveOp(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32) x86.Error!void {
+pub fn emitMveOp(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32, next_pc: u32) x86.Error!void {
     switch (m.kind) {
-        .vadd_i32 => try emitMveVaddI32(a, m, op_idx, op_pc),
-        .vldrw_contig => try emitMveContig(a, m, false, op_idx, op_pc),
-        .vstrw_contig => try emitMveContig(a, m, true, op_idx, op_pc),
-        .vmladav, .vqrshl, .vldr_gather, .fp_pure, .fp_core => try emitMveCall(a, m, op_idx, op_pc),
+        .vadd_i32 => try emitMveVaddI32(a, m, op_idx, op_pc, next_pc),
+        .vldrw_contig => try emitMveContig(a, m, false, op_idx, op_pc, next_pc),
+        .vstrw_contig => try emitMveContig(a, m, true, op_idx, op_pc, next_pc),
+        .vmladav, .vqrshl, .vldr_gather, .fp_pure, .fp_core => try emitMveCall(a, m, op_idx, op_pc, next_pc),
     }
 }
 
-fn emitMveVaddI32(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32) x86.Error!void {
+fn emitMveVaddI32(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32, next_pc: u32) x86.Error!void {
     try a.movRM(false, .rax, .rbx, @intCast(off.mve_fast_ok));
     try a.testRR(false, .rax, .rax);
     const slow = try a.jccForward(.e);
@@ -293,11 +323,11 @@ fn emitMveVaddI32(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32) x86.Error!voi
     try x86_ext.movdquStore(a, .rax, @as(i32, m.qd) * 16, 0);
     const done = try a.jmpForward();
     a.patchHere(slow);
-    try emitMveCall(a, m, op_idx, op_pc);
+    try emitMveCall(a, m, op_idx, op_pc, next_pc);
     a.patchHere(done);
 }
 
-fn emitMveContig(a: *Buf, m: ir.MveOp, is_store: bool, op_idx: usize, op_pc: u32) x86.Error!void {
+fn emitMveContig(a: *Buf, m: ir.MveOp, is_store: bool, op_idx: usize, op_pc: u32, next_pc: u32) x86.Error!void {
     const pre = (m.aux & 2) != 0;
     const wback = (m.aux & 1) != 0;
     try a.movRM(false, .rax, .rbx, @intCast(off.mve_fast_ok));
@@ -313,7 +343,6 @@ fn emitMveContig(a: *Buf, m: ir.MveOp, is_store: bool, op_idx: usize, op_pc: u32
     try a.aluRImm32(false, 7, .rcx, 4080);
     const cross_miss = try a.jccForward(.a);
 
-    // Fast-page tag check in r14 (read) or r15 (write).
     const table_reg: x86.Reg = if (is_store) .r15 else .r14;
     try a.movRR(false, .rdx, .rsi);
     try a.aluRImm32(false, 4, .rdx, -4096);
@@ -324,7 +353,6 @@ fn emitMveContig(a: *Buf, m: ir.MveOp, is_store: bool, op_idx: usize, op_pc: u32
     try x86_ext.cmpRMSib(a, .rdx, table_reg, .rdi, 0, 0);
     const tag_miss = try a.jccForward(.ne);
 
-    // Fast 128-bit SSE2 load/store!
     try x86_ext.movRMSib(a, true, .r8, table_reg, .rdi, 0, 8);
     try a.movRM(true, .rax, .rbx, @intCast(off.fp_bank_ptr));
     if (is_store) {
@@ -345,11 +373,11 @@ fn emitMveContig(a: *Buf, m: ir.MveOp, is_store: bool, op_idx: usize, op_pc: u32
     a.patchHere(align_miss);
     a.patchHere(cross_miss);
     a.patchHere(tag_miss);
-    try emitMveCall(a, m, op_idx, op_pc);
+    try emitMveCall(a, m, op_idx, op_pc, next_pc);
     a.patchHere(done);
 }
 
-fn emitMveCall(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32) x86.Error!void {
+fn emitMveCall(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32, next_pc: u32) x86.Error!void {
     try a.movMImm32(.rbx, @intCast(off.exit_pc), op_pc);
     try a.movRR(true, .rdi, .rbx);
     try a.movRImm32(.rsi, m.raw_hw1);
@@ -357,8 +385,16 @@ fn emitMveCall(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32) x86.Error!void {
     try a.movRImm32(.rcx, @backingInt(m.kind));
     try a.movRM(true, .rax, .rbx, @intCast(off.mve_exec_fn));
     try a.callReg(.rax);
-    try a.testRR(false, .rax, .rax);
-    const ok = try a.jccForward(.ne);
+    try a.aluRImm32(false, 7, .rax, 1);
+    const ok = try a.jccForward(.e);
+    if (m.kind == .vstrw_contig or m.kind == .fp_core) {
+        try a.aluRImm32(false, 7, .rax, 2);
+        const is_smc = try a.jccForward(.e);
+        try emitExit(a, op_idx, null, op_pc);
+        a.patchHere(is_smc);
+        try emitExit(a, op_idx + 1, .self_modifying, next_pc);
+        return a.patchHere(ok);
+    }
     try emitExit(a, op_idx, null, op_pc);
     a.patchHere(ok);
 }
@@ -366,6 +402,6 @@ fn emitMveCall(a: *Buf, m: ir.MveOp, op_idx: usize, op_pc: u32) x86.Error!void {
 test "emit_x86_64_mem emits compact fast-path load and SSE2 VADD.I32" {
     var raw: [512]u8 = undefined;
     var a = Buf.init(&raw);
-    try emitMveOp(&a, .{ .kind = .vadd_i32, .raw_hw1 = 0xEF20, .raw_hw2 = 0x4842, .qd = 2, .qn = 0, .qm = 1 }, 0, 0x100);
+    try emitMveOp(&a, .{ .kind = .vadd_i32, .raw_hw1 = 0xEF20, .raw_hw2 = 0x4842, .qd = 2, .qn = 0, .qm = 1 }, 0, 0x100, 0x104);
     try std.testing.expect(a.pos() > 0 and a.pos() < 128);
 }

@@ -194,7 +194,7 @@ fn attachDualOnlyBlocks(self: *Board, memory: Guest) !void {
         try self.bus.add(self.npu.block());
     }
     try self.bus.add(self.ptp.block());
-    try self.ext.attach(&self.bus, &self.protection, &self.octa, memory, self.desc().hasSecond());
+    try self.ext.attach(&self.bus, &self.protection, &self.octa, self.nor.nor(), memory, self.desc().hasSecond());
 }
 
 /// DTC0 and DTC1 share one window, served by whichever core is on the bus;

@@ -52,6 +52,8 @@ pub const Transfer = struct {
     /// Pipes whose BVAL landed while PID was still NAK. The buffer is valid
     /// and waits for the host to arm the pipe; it is not a refusal.
     held: u16 = 0,
+    /// Pipes with a NAKed Zero-Length Packet awaiting retry on BEMPSTS poll.
+    zlp_pending: u16 = 0,
 
     /// DCPCTR.SUREQ: send the staged SETUP. A token needs something on the
     /// bus that has been through a reset; dev delivered it whatever the port
@@ -187,28 +189,26 @@ pub const Transfer = struct {
     /// buffer was drained ahead of the answer before, so a refused packet was
     /// gone from both ends at once and the retry sent nothing.
     fn commitPipe(self: *Transfer, index: u32, pipes: *usbhs_pipe.Table) void {
+        const bit = @as(u16, 1) << @intCast(index);
         if (index != 0 and !pipes.pipes[index].armed()) {
-            self.held |= @as(u16, 1) << @intCast(index);
+            self.held |= bit;
             return;
         }
         const staging = &self.port.out[index];
-        if (staging.len == 0) return;
-        if (index == 0) {
-            staging.clear();
-            self.raiseEmpty(regs.status.dcp);
-            return;
-        }
-        const sent = if (self.far) |far|
-            far.bulkOut(@truncate(pipes.pipes[index].endpoint), staging.staged())
+        const payload = staging.staged();
+        const sent = if (index == 0)
+            (if (self.far) |far| far.controlOut(payload) else true)
         else
-            false;
+            (if (self.far) |far| far.bulkOut(@truncate(pipes.pipes[index].endpoint), payload) else false);
         if (!sent) {
             self.refused_out += 1;
             self.refused_bytes +%= staging.len;
+            if (payload.len == 0) self.zlp_pending |= bit;
             return;
         }
+        self.zlp_pending &= ~bit;
         staging.clear();
-        self.raiseEmpty(@as(u16, 1) << @intCast(index));
+        self.raiseEmpty(bit);
     }
 
     /// PIPEnCTR was written. The HAL marks a packet valid with BVAL and only
@@ -288,7 +288,12 @@ pub const Transfer = struct {
             return;
         };
         if (value & regs.fifo.bclr != 0) {
-            if (pipes.pipes[index].in) self.port.in[index].clear() else self.port.out[index].clear();
+            if (pipes.pipes[index].in) {
+                self.port.in[index].clear();
+            } else {
+                self.port.out[index].clear();
+                self.zlp_pending &= ~(@as(u16, 1) << @intCast(index));
+            }
         }
         if (value & regs.fifo.bval != 0) self.commitPipe(index, pipes);
     }
@@ -308,6 +313,7 @@ pub const Transfer = struct {
             staging.clear();
         }
         self.held = 0;
+        self.zlp_pending = 0;
         self.data.release();
     }
 
@@ -370,4 +376,73 @@ test "INTSTS0 read retries NAKed bulk-OUT pipe and raises BEMP" {
 
 test {
     _ = loop;
+}
+
+test "BVAL transmits Zero-Length Packets and delivers DCP Control-OUT payloads to far" {
+    const SpyFar = struct {
+        ctrl_out_calls: u32 = 0,
+        ctrl_out_len: usize = 0,
+        ctrl_out_first: u8 = 0,
+        bulk_out_calls: u32 = 0,
+        bulk_out_last_len: usize = 99,
+        fn setup(_: *anyopaque, _: [8]u8) void {}
+        fn statusStage(_: *anyopaque) void {}
+        fn answer(_: *anyopaque) usbhs_far.Answer {
+            return .ack;
+        }
+        fn takeIn(_: *anyopaque, _: []u8) ?u16 {
+            return null;
+        }
+        fn bulkIn(_: *anyopaque, _: u4, _: []u8) ?u16 {
+            return null;
+        }
+        fn bulkOut(ctx: *anyopaque, _: u4, bytes: []const u8) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.bulk_out_calls += 1;
+            self.bulk_out_last_len = bytes.len;
+            return true;
+        }
+        fn controlOut(ctx: *anyopaque, bytes: []const u8) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.ctrl_out_calls += 1;
+            self.ctrl_out_len = bytes.len;
+            if (bytes.len > 0) self.ctrl_out_first = bytes[0];
+            return true;
+        }
+        fn busReset(_: *anyopaque) void {}
+        const vtable: usbhs_far.Far.VTable = .{
+            .setupFn = setup,
+            .statusStageFn = statusStage,
+            .answerFn = answer,
+            .takeInFn = takeIn,
+            .bulkInFn = bulkIn,
+            .bulkOutFn = bulkOut,
+            .busResetFn = busReset,
+            .controlOutFn = controlOut,
+        };
+    };
+
+    var spy = SpyFar{};
+    var pipes = usbhs_pipe.Table{};
+    pipes.select(1);
+    _ = pipes.configure(regs.pipe.dir_transmit | 1);
+    _ = pipes.setMaxPacket(64);
+    try std.testing.expect(pipes.setControl(1, regs.pipe.pid_buf));
+
+    var xfer = Transfer{ .far = .{ .context = &spy, .vtable = &SpyFar.vtable } };
+    // Bulk OUT ZLP via BVAL on empty staging
+    xfer.selectData(0, (regs.dfifo.mbw_8 << regs.dfifo.mbw_shift) | 1);
+    xfer.dataControl(0, regs.fifo.bval, &pipes);
+    try std.testing.expectEqual(@as(u32, 1), spy.bulk_out_calls);
+    try std.testing.expectEqual(@as(usize, 0), spy.bulk_out_last_len);
+    try std.testing.expect(xfer.bemp & (@as(u16, 1) << 1) != 0);
+
+    // DCP Control-OUT payload delivery via CFIFO BVAL
+    xfer.port.select(0);
+    xfer.port.writeData(0x42, 1, 64);
+    xfer.commit(&pipes);
+    try std.testing.expectEqual(@as(u32, 1), spy.ctrl_out_calls);
+    try std.testing.expectEqual(@as(usize, 1), spy.ctrl_out_len);
+    try std.testing.expectEqual(@as(u8, 0x42), spy.ctrl_out_first);
+    try std.testing.expect(xfer.bemp & regs.status.dcp != 0);
 }

@@ -65,11 +65,11 @@ pub const field = struct {
 /// interrupt-driven one something to take.
 pub const event = struct {
     pub const can0_rxf: u16 = 0x33D;
+    pub const can1_rxf: u16 = 0x33E;
 };
 
-/// One event per boundary: the line is pending in the controller until the
-/// firmware clears it, so re-raising every stage would say nothing new.
-pub const Due = Bounded(u16, 1);
+/// Up to one RX-FIFO event per CANFD unit per boundary.
+pub const Due = Bounded(u16, unit_count);
 
 /// The three states both machines walk. A reserved encoding lands on
 /// operation, which is what dev's else branch does.
@@ -96,15 +96,16 @@ test "canfd regs Mode.fromBits decodes all two-bit values and masks upper bits" 
     try std.testing.expectEqual(Mode.halt, Mode.fromBits(0xDEAD_BEE2));
 }
 
-test "canfd regs unit windows stay disjoint and Due bounds to one event" {
+test "canfd regs unit windows stay disjoint and Due bounds to unit_count events" {
     try std.testing.expect(unit0_base + win_span <= unit1_base);
     try std.testing.expect(off_tm0 < win_span);
     try std.testing.expectEqual(@as(u32, 0), field.grststs & field.ghltsts & field.graminit);
     try std.testing.expectEqual(@as(u32, 0), field.rfemp & field.rfif);
     var due: Due = .{};
     try due.append(event.can0_rxf);
+    try due.append(event.can1_rxf);
     try std.testing.expectError(error.Overflow, due.append(event.can0_rxf));
-    try std.testing.expectEqualSlices(u16, &.{event.can0_rxf}, due.slice());
+    try std.testing.expectEqualSlices(u16, &.{ event.can0_rxf, event.can1_rxf }, due.slice());
 }
 
 const std = @import("std");

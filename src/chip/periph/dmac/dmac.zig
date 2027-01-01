@@ -135,7 +135,7 @@ pub const Channel = struct {
     /// DMCNT.DTE going up loads the counts, the way silicon does: a channel
     /// whose count is spent has to be re-armed before it moves again.
     pub fn arm(self: *Channel) void {
-        self.pending = xfer.latchedCount(self.dmcra);
+        self.pending = xfer.latchedCount(self.dmcra, self.plan().mode);
         self.blocks = xfer.latchedBlocks(self.dmcrb);
     }
 
@@ -272,7 +272,7 @@ pub const Dmac = struct {
             channel.faults +%= 1;
             channel.relatch(saved);
         }
-        channel.dmcra = xfer.withCount(channel.dmcra, channel.pending);
+        channel.dmcra = xfer.withCount(channel.dmcra, channel.pending, shape.mode);
         channel.dmcrb = channel.blocks;
         return short;
     }

@@ -61,15 +61,27 @@ fn fill(staging: *usbhs_fifo.Staging, far: usbhs_far.Far, endpoint: ?u4) bool {
 /// device NAKed tries it again. Taken, the buffer empties and BEMP rises;
 /// NAKed again, the bytes stay where the host put them.
 pub fn empty(t: *usbhs_xfer.Transfer, far: usbhs_far.Far, pipes: *usbhs_pipe.Table) void {
+    const dcp_staging = &t.port.out[0];
+    if (dcp_staging.len > 0 or (t.zlp_pending & regs.status.dcp) != 0) {
+        if (far.controlOut(dcp_staging.staged())) {
+            t.refused_bytes -|= dcp_staging.len;
+            t.zlp_pending &= ~regs.status.dcp;
+            dcp_staging.clear();
+            t.raiseEmpty(regs.status.dcp);
+        }
+    }
     var index: u32 = 1;
     while (index < regs.pipe.count) : (index += 1) {
+        const bit = @as(u16, 1) << @intCast(index);
         const pipe = pipes.pipes[index];
         const staging = &t.port.out[index];
-        if (pipe.in or !pipe.armed() or staging.len == 0) continue;
+        if (pipe.in or !pipe.armed()) continue;
+        if (staging.len == 0 and (t.zlp_pending & bit) == 0) continue;
         if (!far.bulkOut(@truncate(pipe.endpoint), staging.staged())) continue;
         t.refused_bytes -|= staging.len;
+        t.zlp_pending &= ~bit;
         staging.clear();
-        t.raiseEmpty(@as(u16, 1) << @intCast(index));
+        t.raiseEmpty(bit);
     }
 }
 

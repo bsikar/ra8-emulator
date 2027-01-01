@@ -288,9 +288,8 @@ pub fn takeResetRequestsFrom(self: *Board, core: anytype, issuer: chip.periph.re
     }
     if (self.ext.watchdog1.reset_requested) {
         self.ext.watchdog1.reset_requested = false;
-        self.causes.rstsr1 |= 0x0002_0000;
         if (self.run_hook) |hook| hook.resetFn(hook.context, .watchdog, self.time.base.now());
-        resetForFrom(self, .watchdog, .cpu1);
+        resetForFrom(self, .watchdog1, .cpu1);
     }
     if (self.heartbeat.reset_requested) {
         self.heartbeat.reset_requested = false;

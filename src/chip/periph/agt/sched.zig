@@ -58,15 +58,15 @@ pub fn arm(timer: *const agt.Agt, queue: *event_queue.EventQueue, now_ns: u64) e
 /// rounding across boundaries. AGT0's underflow still carries into a
 /// cascaded AGT1, in index order, as `Agt.tick` does.
 pub fn tickFor(timer: *agt.Agt, from_ns: u64, to_ns: u64) void {
-    var carried: u16 = 0;
+    var carried: u32 = 0;
     for (&timer.channels, 0..) |*channel, index| {
         const source = channel.source(index);
-        const underflowed = if (source.cascaded())
+        const wraps = if (source.cascaded())
             channel.tickCascade(carried)
         else
             channel.advance(countsBetween(from_ns, to_ns, source.divider()));
-        if (index == clk.cascade.low and underflowed) carried += 1;
-        if (index == 0 and underflowed) timer.pending +%= 1;
+        if (index == clk.cascade.low) carried +%= wraps;
+        if (index == 0) timer.pending +%= wraps;
     }
 }
 

@@ -19,6 +19,8 @@ pub const Far = struct {
         bulkInFn: *const fn (*anyopaque, u4, []u8) ?u16,
         bulkOutFn: *const fn (*anyopaque, u4, []const u8) bool,
         busResetFn: *const fn (*anyopaque) void,
+        /// Optional DCP control-OUT data-stage callback; null defaults to ACK.
+        controlOutFn: ?*const fn (*anyopaque, []const u8) bool = null,
     };
 
     /// A SETUP from the host.
@@ -49,6 +51,12 @@ pub const Far = struct {
     /// A bulk or interrupt OUT packet. False is a NAK.
     pub fn bulkOut(self: Far, endpoint: u4, bytes: []const u8) bool {
         return self.vtable.bulkOutFn(self.context, endpoint, bytes);
+    }
+
+    /// A control-OUT data packet on DCP (PIPE0). False is a NAK.
+    pub fn controlOut(self: Far, bytes: []const u8) bool {
+        if (self.vtable.controlOutFn) |cb| return cb(self.context, bytes);
+        return true;
     }
 
     /// USBRST released on the host jack.

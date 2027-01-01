@@ -300,20 +300,30 @@ fn execFpCore(ctx: *RuntimeContext, cpu: *Cpu, instr: Instr) bool {
     @memcpy(&cpu.regs.low, ctx.regs[0..13]);
     const use_psp = cpu.regs.usesPsp();
     const prev_sp = if (use_psp) cpu.regs.psp else cpu.regs.msp;
+    const prev_lim = if (use_psp) cpu.regs.psplim else cpu.regs.msplim;
     if (use_psp) {
         cpu.regs.psp = ctx.regs[13];
+        if (ctx.sp_check_enabled != 0) cpu.regs.psplim = ctx.sp_limit;
     } else {
         cpu.regs.msp = ctx.regs[13];
+        if (ctx.sp_check_enabled != 0) cpu.regs.msplim = ctx.sp_limit;
     }
     cpu.regs.lr = ctx.regs[14];
-    cpu.regs.pc = instr.address;
+    cpu.regs.pc = instr.address +% 4;
     fn_exec(cpu, instr) catch {
         cpu.regs.low = prev_low;
         cpu.regs.lr = prev_lr;
         cpu.regs.pc = prev_pc;
-        if (use_psp) cpu.regs.psp = prev_sp else cpu.regs.msp = prev_sp;
+        if (use_psp) {
+            cpu.regs.psp = prev_sp;
+            cpu.regs.psplim = prev_lim;
+        } else {
+            cpu.regs.msp = prev_sp;
+            cpu.regs.msplim = prev_lim;
+        }
         return false;
     };
+    if (use_psp) cpu.regs.psplim = prev_lim else cpu.regs.msplim = prev_lim;
     @memcpy(ctx.regs[0..13], &cpu.regs.low);
     const new_sp = if (use_psp) cpu.regs.psp else cpu.regs.msp;
     ctx.regs[13] = new_sp;

@@ -67,7 +67,7 @@ fn nsAlias(n: u8) bool {
     const s = banked.sysm;
     return switch (n) {
         s.msp_ns, s.psp_ns, s.msplim_ns, s.psplim_ns => true,
-        s.primask_ns, s.basepri_ns, s.faultmask_ns, s.control_ns, s.sp_ns => true,
+        s.primask_ns, s.basepri_ns, s.basepri_max_ns, s.faultmask_ns, s.control_ns, s.sp_ns => true,
         else => false,
     };
 }
@@ -115,7 +115,7 @@ fn msr(cpu: *Cpu, instr: Instr) op.Error!void {
     if (sysreg.privileged(&cpu.regs)) {
         const masked = switch (n) {
             banked.sysm.control_ns => if (!cpu.profile.pacbti) value & ~pacbti_control else value,
-            banked.sysm.basepri_ns => value & cpu.profile.prioMask(),
+            banked.sysm.basepri_ns, banked.sysm.basepri_max_ns => value & cpu.profile.prioMask(),
             else => value,
         };
         _ = cpu.banked.writeNs(&cpu.regs, n, masked);
@@ -220,7 +220,7 @@ test "the _NS forms are privileged only and Non-secure state reads zero" {
 
 test "nsAlias names the banked.zig codes and nothing between them" {
     try std.testing.expect(mrs_msr.nsAlias(0x88) and mrs_msr.nsAlias(0x94) and mrs_msr.nsAlias(0x98));
-    try std.testing.expect(!mrs_msr.nsAlias(0x8C) and !mrs_msr.nsAlias(0x92) and !mrs_msr.nsAlias(0x99));
+    try std.testing.expect(mrs_msr.nsAlias(0x92) and !mrs_msr.nsAlias(0x8C) and !mrs_msr.nsAlias(0x95) and !mrs_msr.nsAlias(0x99));
     try std.testing.expect(mrs_msr.group.decode(wide(0xF3EF, 0x808C)) == null);
     try std.testing.expect(mrs_msr.group.decode(wide(0xF382, 0x8488)) == null); // mask 01
 }
@@ -272,4 +272,23 @@ test "CONTROL.SFPA is RAZ/WI in Non-secure state and writable in Secure state" {
     cpu.regs.control = 0;
     try run(&cpu, 0xF381, 0x8814); // Non-secure MSR CONTROL, r1 ignores SFPA
     try std.testing.expectEqual(@as(u32, 0), cpu.regs.control & test_regs.control_bits.sfpa);
+}
+
+test "Secure MSR/MRS BASEPRI_MAX_NS (SYSm 0x92) only raises Non-secure BASEPRI" {
+    var cpu = fresh();
+    cpu.banked.current = .secure;
+    cpu.regs.low[1] = 0x40;
+    try run(&cpu, 0xF381, 0x8892); // MSR BASEPRI_MAX_NS, r1 -> 0 -> 0x40
+    try std.testing.expectEqual(@as(u32, 0x40), cpu.banked.other.basepri);
+    cpu.regs.low[1] = 0x80;
+    try run(&cpu, 0xF381, 0x8892); // Lower priority (larger value) ignored
+    try std.testing.expectEqual(@as(u32, 0x40), cpu.banked.other.basepri);
+    cpu.regs.low[1] = 0x00;
+    try run(&cpu, 0xF381, 0x8892); // Zero ignored by BASEPRI_MAX_NS
+    try std.testing.expectEqual(@as(u32, 0x40), cpu.banked.other.basepri);
+    cpu.regs.low[1] = 0x20;
+    try run(&cpu, 0xF381, 0x8892); // Higher priority (smaller non-zero) taken
+    try std.testing.expectEqual(@as(u32, 0x20), cpu.banked.other.basepri);
+    try run(&cpu, 0xF3EF, 0x8292); // MRS r2, BASEPRI_MAX_NS
+    try std.testing.expectEqual(@as(u32, 0x20), cpu.regs.low[2]);
 }

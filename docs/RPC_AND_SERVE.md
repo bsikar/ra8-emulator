@@ -55,11 +55,11 @@ Bind loopback (`--listen tcp:127.0.0.1:PORT`, `--listen tcp::PORT`) or a permiss
 
 1. **Always pass `--auth-token <TOKEN>`** (non-empty, up to 256 bytes):
    - `ws_handshake.verifyBearer` validates the token in constant time (`std.crypto.timing_safe.eql` over a fixed 256-byte buffer) during the WebSocket HTTP upgrade.
-   - Clients supply the token in `Authorization: Bearer <TOKEN>` (preferred; avoids URL/log exposure) or `?token=<TOKEN>`; missing/invalid tokens receive `HTTP/1.1 401 Unauthorized` and disconnect immediately.
-2. **Browser `Origin` check**: `ws_handshake.isOriginAllowed` rejects browser upgrades whose `Origin` is not `http(s)://localhost[:port]`, `http(s)://127.0.0.1[:port]`, absent, or `"null"`.
-3. **Raw TCP & cleartext caveat**:
-   - Because `ws_transport.Connection.detectAndReceive` switches any connection not starting with `GET ` into `.raw` binary mode, **`--auth-token` is enforced on WebSocket upgrades only** — raw binary TCP bypasses bearer verification, and `serve --listen` has no built-in TLS.
-   - **Never expose `--listen tcp:0.0.0.0:...` directly on an untrusted network.** Prefer loopback plus SSH/WireGuard/Tailscale tunneling, or pair `--auth-token` with TLS termination and reverse-proxy/firewall filtering.
+   - Clients supply the token in `Authorization: Bearer <TOKEN>` or exchange a Bearer token via `POST /auth/ws-ticket` for a single-use `?ticket=<TICKET>` query parameter on the WebSocket upgrade. Direct `?token=<TOKEN>` query strings are explicitly rejected (`QueryTokenDisabled`), and missing/invalid credentials receive `HTTP/1.1 401 Unauthorized` and disconnect immediately.
+2. **Browser `Origin`, `Host`, and `Sec-Fetch-Site` checks**: `ws_policy.classifyOrigin` allows absent `Origin` (non-browser clients), `http(s)://localhost[:port]`, `http(s)://127.0.0.1[:port]`, `http(s)://[::1][:port]`, and explicitly configured `--allow-host` origins; `Origin: null` and empty or cross-site origins without an explicit allowlist entry are rejected (`.forbidden` / `HTTP/1.1 403 Forbidden`).
+3. **Raw TCP under auth & cleartext caveat**:
+   - When `--auth-token` is enabled, `ws_transport.Connection` blocks unauthenticated `.raw` binary TCP mode and requires an authenticated HTTP WebSocket upgrade (`GET ` with Bearer or single-use ticket). Without `--auth-token` (loopback/Unix), connections not starting with `GET ` auto-detect into `.raw` binary framing.
+   - `serve --listen` has no built-in TLS. **Never expose `--listen tcp:0.0.0.0:...` directly on an untrusted network.** Prefer loopback plus SSH/WireGuard/Tailscale tunneling, or pair `--auth-token` with TLS termination and reverse-proxy/firewall filtering.
 
 ### Capability Gates
 

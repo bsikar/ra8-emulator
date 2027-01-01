@@ -38,16 +38,9 @@
 //! image that never leaves bring-up. It is interpreted in reset.zig,
 //! which carries the rule and says what the reset does and does not touch.
 //!
-//! NOT MODELLED, AND NOT GUESSED: RCR1.PES, so a periodic-enabled clock
-//! offers one periodic event per modelled second whatever interval was
-//! selected (ra8_hal/regs/rtc.zig names PES[3:0] at bits 4..7 and gives no
-//! encoding table, and the driver only ever writes the register as zero);
-//! the day-of-week counter and its alarm, which dev does not maintain
-//! either; RCR2's adjustment and output bits, for the reasons reset.zig
-//! gives. Those are shadowed for readback and never interpreted. RCR4's
-//! count source used to sit on that list and no longer does: it is read in
-//! source.zig, which carries the rule and says what is still not
-//! modelled there.
+//! NOT MODELLED: RCR1.PES (periodic fires 1 Hz when enabled), day-of-week
+//! counter/alarm, and RCR2 adjustment/output bits (shadowed for readback
+//! only; see reset.zig and source.zig for RCR2.RESET and RCR4 rules).
 const std = @import("std");
 
 const bounded = @import("../../core/bounded.zig");
@@ -279,6 +272,7 @@ pub const Rtc = struct {
         }
         if (!isCalendar(offset)) {
             self.reg[offset] = byte;
+            if (isAlarm(offset) and !self.alarmMatches()) self.matched = false;
             return false;
         }
         if (self.running()) {
@@ -380,12 +374,15 @@ pub const Rtc = struct {
     }
 };
 
-/// The counter registers, the ones a running clock owns.
 fn isCalendar(offset: u32) bool {
     return switch (offset) {
         off.seccnt, off.mincnt, off.hrcnt, off.daycnt, off.moncnt, off.yrcnt => true,
         else => false,
     };
+}
+
+fn isAlarm(offset: u32) bool {
+    return (offset >= off.secar and offset <= off.yraren);
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
@@ -654,4 +651,21 @@ fn setTime(unit: *rtc.Rtc, hour: u8, minute: u8, second: u8) void {
     write8(unit, rtc.off.hrcnt, hour);
     write8(unit, rtc.off.mincnt, minute);
     write8(unit, rtc.off.seccnt, second);
+}
+
+test "reprogramming alarm registers refreshes edge latch for back-to-back 1-second alarms" {
+    var unit = rtc.Rtc.init();
+    setTime(&unit, 0x00, 0x00, 0x05);
+    write8(&unit, rtc.off.rcr1, rtc.control.aie);
+    write8(&unit, rtc.off.secar, 0x80 | 0x06);
+    write8(&unit, rtc.off.rcr2, rtc.control.start);
+
+    unit.tick(); // T = 6 -> matches!
+    try std.testing.expectEqual(@as(u32, 1), unit.alarms);
+    _ = unit.dueEvents();
+
+    // ISR reprograms alarm for T+1 (second = 7) while clock is still at T = 6.
+    write8(&unit, rtc.off.secar, 0x80 | 0x07);
+    unit.tick(); // T = 7 -> must fire again!
+    try std.testing.expectEqual(@as(u32, 2), unit.alarms);
 }

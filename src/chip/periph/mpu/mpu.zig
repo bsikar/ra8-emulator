@@ -158,9 +158,9 @@ pub const Region = struct {
         return self.enabled and at >= self.base and at <= self.limit;
     }
 
-    pub fn bytes(self: Region) u32 {
+    pub fn bytes(self: Region) u64 {
         if (!self.enabled or self.limit < self.base) return 0;
-        return self.limit - self.base + 1;
+        return @as(u64, self.limit - self.base) + 1;
     }
 
     /// Whether this region refuses one access, and on which of the two
@@ -429,7 +429,7 @@ test "a region is captured out of the RBAR and RLAR pair that programs it" {
     try std.testing.expect(!region.executable);
     try std.testing.expectEqual(@as(u32, 0x2200_0000), region.base);
     try std.testing.expectEqual(@as(u32, 0x2200_1FFF), region.limit);
-    try std.testing.expectEqual(@as(u32, 0x2000), region.bytes());
+    try std.testing.expectEqual(@as(u64, 0x2000), region.bytes());
     try std.testing.expectEqual(@as(u8, 1), unit.programmed());
     try std.testing.expectEqual(@as(u8, 1), unit.readOnly());
 }
@@ -460,7 +460,9 @@ test "a region with EN clear covers nothing" {
 
     try std.testing.expect(!unit.table[0].enabled);
     try std.testing.expect(!unit.table[0].covers(0x2200_0010));
-    try std.testing.expectEqual(@as(u32, 0), unit.table[0].bytes());
+    try std.testing.expectEqual(@as(u64, 0), unit.table[0].bytes());
+    const full = test_mpu.Region.fromPair(0x0000_0000, 0xFFFF_FFE1);
+    try std.testing.expectEqual(@as(u64, 0x1_0000_0000), full.bytes());
     try std.testing.expectEqual(@as(u8, 0), unit.programmed());
     try std.testing.expectEqual(@as(?test_mpu.Region, null), unit.regionFor(0x2200_0010));
 }

@@ -150,7 +150,7 @@ pub const Sysc = struct {
         self.rstsr2 |= 0x01; // CWSF: warm start
         switch (source) {
             .software => self.rstsr1 |= rstsr1_bit.swrf,
-            .watchdog => self.rstsr1 |= rstsr1_bit.wdtrf,
+            .watchdog, .watchdog1 => self.rstsr1 |= rstsr1_bit.wdtrf,
             .iwdt => self.rstsr1 |= rstsr1_bit.iwdtrf,
         }
     }

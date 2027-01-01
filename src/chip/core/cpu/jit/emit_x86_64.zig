@@ -110,7 +110,7 @@ fn emitOp(
                 return true;
             }
         },
-        .mve_op => |m| try mem_emit.emitMveOp(a, m, op_idx, op.pc),
+        .mve_op => |m| try mem_emit.emitMveOp(a, m, op_idx, op.pc, op.nextPc()),
         .branch => |b| {
             if (b.link) try a.movMImm32(.rbx, 14 * 4, op.nextPc() | 1);
             const loop: ?usize = if (b.target == blk.start_pc) entry_pos else null;

@@ -241,7 +241,7 @@ pub const Sources = struct {
         const self: *Sources = @ptrCast(@alignCast(context));
         const reset_kind: @FieldType(Event.Payload, "reset") = switch (cause) {
             .software => .software,
-            .watchdog => .watchdog,
+            .watchdog, .watchdog1 => .watchdog,
             .iwdt => .iwdt,
         };
         self.publishAt(

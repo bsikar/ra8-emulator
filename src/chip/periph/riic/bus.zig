@@ -155,6 +155,27 @@ pub const Registry = struct {
     }
 };
 
+/// Composite view over a channel-local registry with fallback to a shared bus.
+pub const View = struct {
+    local: *Registry,
+    shared: ?*Registry = null,
+
+    pub fn heldLow(self: View) bool {
+        if (self.local.held_low) return true;
+        return if (self.shared) |s| s.held_low else false;
+    }
+
+    pub fn find(self: View, address: u7) ?*Device {
+        if (self.local.find(address)) |dev| return dev;
+        return if (self.shared) |s| s.find(address) else null;
+    }
+
+    pub fn answering(self: View, address: u7) ?*Device {
+        if (self.local.find(address)) |dev| return if (dev.acks()) dev else null;
+        return if (self.shared) |s| s.answering(address) else null;
+    }
+};
+
 const bus = @This();
 
 /// A device that only records what it was given.

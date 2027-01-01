@@ -121,7 +121,7 @@ fn recordAndReset(self: *Board, source: reset.Source, issuer: registry.Issuer) v
     self.ra4t1.sysc.recordReset(source);
     if (self.run_hook) |hook| {
         switch (source) {
-            .watchdog => hook.resetFn(hook.context, .watchdog, self.time.base.now()),
+            .watchdog, .watchdog1 => hook.resetFn(hook.context, .watchdog, self.time.base.now()),
             .iwdt => hook.resetFn(hook.context, .iwdt, self.time.base.now()),
             .software => {},
         }

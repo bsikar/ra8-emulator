@@ -258,8 +258,10 @@ pub const Unit = struct {
 
 pub const Canfd = struct {
     units: [unit_count]Unit = @splat(Unit{}),
-    /// A delivery on CANFD0 waiting for the chunk boundary.
+    /// Pending CANFD0 RX-FIFO delivery (kept as bool for cluster bridge callers).
     raised: bool = false,
+    /// Pending CANFD1 RX-FIFO delivery waiting for the chunk boundary.
+    raised1: bool = false,
     /// Events handed to the board's event path.
     wakes: u32 = 0,
 
@@ -275,13 +277,23 @@ pub const Canfd = struct {
         return true;
     }
 
-    /// The receive event a delivered frame earned, offered once per boundary.
+    /// Receive events earned by delivered frames with CFDRFCC0.RFIE set, offered once per boundary.
     pub fn dueEvents(self: *Canfd) Due {
         var due = Due{};
-        if (!self.raised) return due;
-        self.raised = false;
-        self.wakes +%= 1;
-        due.appendAssumeCapacity(event.can0_rxf);
+        if (self.raised) {
+            self.raised = false;
+            if (self.units[0].rx.interrupting()) {
+                self.wakes +%= 1;
+                due.appendAssumeCapacity(event.can0_rxf);
+            }
+        }
+        if (self.raised1) {
+            self.raised1 = false;
+            if (self.units[1].rx.interrupting()) {
+                self.wakes +%= 1;
+                due.appendAssumeCapacity(event.can1_rxf);
+            }
+        }
         return due;
     }
 
@@ -300,7 +312,9 @@ pub const Canfd = struct {
             width,
             value,
         );
-        if (delivered and index == 0) self.raised = true;
+        if (delivered and self.units[index].rx.interrupting()) {
+            if (index == 0) self.raised = true else self.raised1 = true;
+        }
     }
 
     /// One block per controller: the two windows are 0x2000 apart and only
@@ -560,19 +574,28 @@ test "the two controllers keep their own state" {
     );
 }
 
-test "only a delivered frame on CANFD0 earns the receive event" {
+test "RX-FIFO events require CFDRFCC0.RFIE and cover both CANFD0 and CANFD1" {
     var model = canfd.Canfd.init();
+    // Polling mode (RFIE=0): delivered frames must not raise spurious RX events.
+    test_start(&model, unit0);
     test_start(&model, unit1);
+    send(&model, unit0, 0x100, 0, 0);
     send(&model, unit1, 0x0AA, 0, 0);
     try std.testing.expectEqual(@as(usize, 0), model.dueEvents().len);
-    test_start(&model, unit0);
+
+    // Enable RFIE on both controllers and verify filtered drops stay silent.
+    model.write(unit0 + rx_config.off_rfcc0, 4, depth_4 | rx_config.field.rfe | rx_config.field.rfie);
+    model.write(unit1 + rx_config.off_rfcc0, 4, depth_4 | rx_config.field.rfe | rx_config.field.rfie);
     filter(&model, unit0, 0, 0x200, 0x7FF);
     send(&model, unit0, 0x201, 0, 0);
     try std.testing.expectEqual(@as(usize, 0), model.dueEvents().len);
+
     send(&model, unit0, 0x200, 0, 0);
+    send(&model, unit1, 0x0BB, 0, 0);
     const due = model.dueEvents();
-    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(@as(usize, 2), due.len);
     try std.testing.expectEqual(canfd.event.can0_rxf, due.constSlice()[0]);
+    try std.testing.expectEqual(canfd.event.can1_rxf, due.constSlice()[1]);
     // Offered once: the line is pending until the firmware clears it.
     try std.testing.expectEqual(@as(usize, 0), model.dueEvents().len);
 }
