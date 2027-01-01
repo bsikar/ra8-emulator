@@ -1,7 +1,7 @@
-//! Runs one J-Link tool to completion within a deadline or cancellation flag,
-//! capturing its combined output into a caller buffer. The whole process tree
-//! is stopped when cancelled or past the deadline, so a wedged probe never
-//! holds the caller.
+//! Runs one debug probe tool (`ra8_probe` or legacy J-Link) to completion
+//! within a deadline or cancellation flag, capturing its combined output into
+//! a caller buffer. The whole process tree is stopped when cancelled or past
+//! the deadline, so a wedged probe never holds the caller.
 const builtin = @import("builtin");
 const std = @import("std");
 

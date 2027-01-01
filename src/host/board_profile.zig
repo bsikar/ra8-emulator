@@ -84,11 +84,11 @@ pub const all = [_]Profile{
         },
         .compiler_sdk = "Zig 0.17.0 (thumb-freestanding-eabi -mcpu=cortex_m85) or Arm GNU 14.2; " ++
             "project-pinned linker script and startup",
-        .probe_transport = "onboard SEGGER J-Link OB-RA4M2 over SWD (jlink-usb)",
+        .probe_transport = "onboard J-Link OB-RA4M2 over SWD via native ra8_probe (jlink-usb)",
         .probe_usb_id = "1366:0105",
-        .runtime_redistribution = "requires user-installed SEGGER J-Link Software V8.18+; " ++
-            "proprietary runtime is never redistributed; OpenOCD/pyOCD not assumed",
-        .reset_behavior = "SWD reset and run via J-Link Commander (r/g)",
+        .runtime_redistribution = "native ra8_probe (MIT, zero proprietary SEGGER runtime); " ++
+            "optional legacy SEGGER J-Link fallback is never redistributed",
+        .reset_behavior = "SWD reset and run via ra8_probe (reset --run)",
         .uart_behavior = "onboard J-Link CDC VCOM wired to SCI9_B (P101 RXD9_A, P102 TXD9_A) at 115200 8N1",
         .uart_wired = true,
         .swd = .{
@@ -133,11 +133,11 @@ pub const all = [_]Profile{
         },
         .compiler_sdk = "Zig 0.17.0 (thumb-freestanding-eabi -mcpu=cortex_m33) or Arm GNU 14.2; " ++
             "project-pinned linker script and startup",
-        .probe_transport = "onboard SEGGER J-Link OB-RA4M2 over SWD (jlink-usb)",
+        .probe_transport = "onboard J-Link OB-RA4M2 over SWD via native ra8_probe (jlink-usb)",
         .probe_usb_id = "1366:0105",
-        .runtime_redistribution = "requires user-installed SEGGER J-Link Software V8.18+; " ++
-            "proprietary runtime is never redistributed; OpenOCD/pyOCD not assumed",
-        .reset_behavior = "SWD reset and run via J-Link Commander (r/g)",
+        .runtime_redistribution = "native ra8_probe (MIT, zero proprietary SEGGER runtime); " ++
+            "optional legacy SEGGER J-Link fallback is never redistributed",
+        .reset_behavior = "SWD reset and run via ra8_probe (reset --run)",
         .uart_behavior = "onboard J-Link OB enumerates USB CDC but FPB-RA4T1 v1 PCB leaves VCOM RX/TX " ++
             "unrouted to RA4T1 pins (E33 routes P109/TDO SWO only); probe VCOM UART unsupported",
         .uart_wired = false,
@@ -178,9 +178,9 @@ pub const all = [_]Profile{
             "(256 KiB M85 TCM + 128 KiB M33 TCM + 1664 KiB user SRAM)",
         .flash_window = .{ .base = 0x0200_0000, .size = 0x0010_0000 },
         .compiler_sdk = "Zig 0.17.0 or Arm GNU 14.2; project-pinned dual-core startup, linker, and BSP/FSP",
-        .probe_transport = "onboard SEGGER J-Link OB or external SWD probe (pending physical bench)",
+        .probe_transport = "onboard J-Link OB or CMSIS-DAP over SWD via native ra8_probe (pending physical bench)",
         .probe_usb_id = "1366:0105",
-        .runtime_redistribution = "requires user-installed SEGGER J-Link Software; not redistributed",
+        .runtime_redistribution = "native ra8_probe (MIT, zero proprietary SEGGER runtime); not redistributed",
         .reset_behavior = "unverified on this bench; blocked on physical board attachment",
         .uart_behavior = "unverified on this bench; blocked on physical board attachment",
         .uart_wired = false,

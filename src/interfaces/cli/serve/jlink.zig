@@ -338,10 +338,11 @@ pub fn configure(io: std.Io, target: model.Descriptor, fields: anytype) !Probe {
     const Fields = @TypeOf(fields);
     const use_prof = if (@hasField(Fields, "use_board_profile")) fields.use_board_profile else false;
     if (!std.mem.eql(u8, target.transport, transport)) return error.InvalidEndpoint;
-    if (fields.program.len == 0 or fields.scratch.len == 0 or !std.fs.path.isAbsolute(fields.scratch)) {
+    if (fields.scratch.len == 0 or !std.fs.path.isAbsolute(fields.scratch)) {
         return error.InvalidEndpoint;
     }
-    if (use_prof) return configureFromProfile(io, target, fields);
+    const program = if (fields.program.len != 0) fields.program else commander.defaultProgram();
+    if (use_prof) return configureFromProfile(io, target, fields, program);
     const flash_spec = try extractFlashSpec(fields);
     const part_spec = try extractPartSpec(fields);
     if (fields.device.len == 0) return error.InvalidEndpoint;
@@ -349,7 +350,7 @@ pub fn configure(io: std.Io, target: model.Descriptor, fields: anytype) !Probe {
     return .{
         .io = io,
         .serial = try emu_list.serialOf(target.probe_serial),
-        .tool = .{ .program = fields.program, .scratch = fields.scratch },
+        .tool = .{ .program = program, .scratch = fields.scratch },
         .device = fields.device,
         .cpuid = std.fmt.parseInt(u32, hex, 16) catch return error.InvalidEndpoint,
         .part = part_spec,
@@ -360,14 +361,14 @@ pub fn configure(io: std.Io, target: model.Descriptor, fields: anytype) !Probe {
     };
 }
 
-fn configureFromProfile(io: std.Io, target: model.Descriptor, fields: anytype) !Probe {
+fn configureFromProfile(io: std.Io, target: model.Descriptor, fields: anytype, program: []const u8) !Probe {
     try checkNoProfileOverrides(fields);
     const resolved = try resolveProfile(target.board_id);
     if (fields.device.len != 0 and !std.mem.eql(u8, fields.device, resolved.device)) return error.InvalidEndpoint;
     return .{
         .io = io,
         .serial = try emu_list.serialOf(target.probe_serial),
-        .tool = .{ .program = fields.program, .scratch = fields.scratch },
+        .tool = .{ .program = program, .scratch = fields.scratch },
         .device = resolved.device,
         .cpuid = resolved.cpuid,
         .part = resolved.part,
