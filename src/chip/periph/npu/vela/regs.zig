@@ -28,6 +28,8 @@ const set_dma0_dst: u10 = 0x031;
 const set_dma0_len: u10 = 0x032;
 const set_dma0_skip0: u10 = 0x033;
 const set_dma0_skip1: u10 = 0x034;
+const set_dma0_size0: u10 = 0x035;
+const set_dma0_size1: u10 = 0x036;
 const set_ifm2_base0: u10 = 0x080;
 
 /// The four tile bases a feature map is split across.
@@ -39,6 +41,8 @@ pub const Dma = struct {
     len: u64 = 0,
     skip0: u64 = 0,
     skip1: u64 = 0,
+    size0: u64 = 0,
+    size1: u64 = 0,
 };
 
 pub const State = struct {
@@ -72,6 +76,8 @@ fn dmaField(dma: *Dma, code: u10) ?*u64 {
         set_dma0_len => &dma.len,
         set_dma0_skip0 => &dma.skip0,
         set_dma0_skip1 => &dma.skip1,
+        set_dma0_size0 => &dma.size0,
+        set_dma0_size1 => &dma.size1,
         else => null,
     };
 }

@@ -167,6 +167,7 @@ fn tickBare(self: *Board, core: Guest, instructions: u32, issuer: chip.periph.re
             cpu1IrqLines(self),
             before_ns,
         );
+        if (self.hx.periph.wdt.takeResetRequested()) self.watchdog.reset_requested = true;
     }
     self.trace.tick();
     notifyFrameTaps(self);

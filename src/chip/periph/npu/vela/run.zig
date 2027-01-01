@@ -25,8 +25,12 @@ const chip_root = @import("../../../root.zig");
 
 pub const Error = vela.Error || dma.Error || minmax.Error || convop.Error;
 
-/// Ethos-U55-256 peak MAC throughput per cycle (256 8x8 MACs/cycle).
-const macs_per_cycle: u64 = 256;
+/// Default Ethos-U55-256 peak MAC throughput per cycle (256 8x8 MACs/cycle).
+pub const default_macs_per_cycle: u64 = 256;
+
+pub const Config = struct {
+    macs_per_cycle: u64 = default_macs_per_cycle,
+};
 /// Ethos-U55-256 elementwise/pool lane width per cycle.
 const elem_lanes_per_cycle: u64 = 16;
 /// Ethos-U55 AXI beat width in bytes (128-bit bus = 16 bytes/cycle).
@@ -53,6 +57,10 @@ pub const Result = struct {
     stall_cycles: u64 = 0,
     /// Total block operators executed.
     ops: u64 = 0,
+    /// Number of NPU_OP_IRQ commands executed.
+    irq_count: u32 = 0,
+    /// Bitwise OR of all NPU_OP_IRQ 16-bit parameter masks executed.
+    irq_mask: u16 = 0,
 };
 
 const Machine = struct {
@@ -72,12 +80,17 @@ const Machine = struct {
     stall_cycles: u64 = 0,
     pending_dma_cycles: u64 = 0,
     ops: u64 = 0,
+    macs_per_cycle: u64 = default_macs_per_cycle,
+    irq_count: u32 = 0,
+    irq_mask: u16 = 0,
 };
 
 fn setRegister(machine: *Machine, code: u10, word: u32) void {
     switch (code) {
         dma.set_dma0_src_region => machine.src = dma.Region.fromParam(vela.param(word)),
         dma.set_dma0_dst_region => machine.dst = dma.Region.fromParam(vela.param(word)),
+        dma.set_dma0_size0 => machine.state.dma0.size0 = vela.param(word),
+        dma.set_dma0_size1 => machine.state.dma0.size1 = vela.param(word),
         else => if (fm.apply(&machine.maps, code, vela.param(word)) == .not_modelled and
             quant.applyCmd0(&machine.quant, code, vela.param(word)) == .not_modelled)
         {
@@ -149,7 +162,7 @@ fn operate(machine: *Machine, memory: anytype, regions: *const dma.Regions, op: 
             machine.elements += stats.elements;
             machine.macs += stats.macs;
             machine.ops += 1;
-            const cyc = @max(1, ceilDiv(stats.macs, macs_per_cycle));
+            const cyc = @max(1, ceilDiv(stats.macs, machine.macs_per_cycle));
             machine.cycles += cyc;
             machine.active_cycles += cyc;
         },
@@ -179,14 +192,23 @@ fn operate(machine: *Machine, memory: anytype, regions: *const dma.Regions, op: 
                 machine.pending_dma_cycles = 0;
             }
         },
-        .stop, .irq, .pmu_mask => {},
+        .irq => {
+            machine.irq_count +%= 1;
+            machine.irq_mask |= vela.param(word);
+        },
+        .stop, .pmu_mask => {},
     }
 }
 
-/// Run `words` to their STOP against `memory`, with `regions` as BASEP.
+/// Run `words` to their STOP against `memory`, with `regions` as BASEP (256 MACs/cc default).
 pub fn run(memory: anytype, regions: *const dma.Regions, words: []const u32) Error!Result {
+    return runWithConfig(memory, regions, words, .{});
+}
+
+/// Run `words` to their STOP using explicit NPU microarchitecture parameters.
+pub fn runWithConfig(memory: anytype, regions: *const dma.Regions, words: []const u32, cfg: Config) Error!Result {
     const summary = try vela.walk(words);
-    var machine = Machine{};
+    var machine = Machine{ .macs_per_cycle = @max(@as(u64, 1), cfg.macs_per_cycle) };
     var index: usize = 0;
     while (index < summary.words) {
         const word = words[index];
@@ -218,6 +240,8 @@ pub fn run(memory: anytype, regions: *const dma.Regions, words: []const u32) Err
         .active_cycles = machine.active_cycles,
         .stall_cycles = machine.stall_cycles,
         .ops = machine.ops,
+        .irq_count = machine.irq_count,
+        .irq_mask = machine.irq_mask,
     };
 }
 
@@ -434,3 +458,31 @@ const dma_program = [_]u32{
     0x0000_0010, // DMA_START
     0x0000_0011, // DMA_WAIT
 };
+
+test "runWithConfig scales CONV compute cycles 4x between Ethos-U55-64 and Ethos-U55-256" {
+    var mem_64 = Memory{};
+    @memcpy(mem_64.bytes[0x40..0xE0], &conv_flash);
+    @memcpy(mem_64.bytes[0x800..0x880], &conv_ifm);
+    var mem_256 = mem_64;
+
+    const r64 = try test_vela.run.runWithConfig(&mem_64, &test_regions, &vela_conv, .{ .macs_per_cycle = 64 });
+    const r256 = try test_vela.run.runWithConfig(&mem_256, &test_regions, &vela_conv, .{ .macs_per_cycle = 256 });
+    try std.testing.expectEqual(@as(u64, 768), r64.macs);
+    try std.testing.expectEqual(@as(u64, 768), r256.macs);
+    const dma_cyc: u64 = 0xA0 / 16;
+    try std.testing.expectEqual(@as(u64, 12), r64.active_cycles - dma_cyc);
+    try std.testing.expectEqual(@as(u64, 3), r256.active_cycles - dma_cyc);
+    try std.testing.expectEqual(@as(u64, 4), (r64.active_cycles - dma_cyc) / (r256.active_cycles - dma_cyc));
+}
+
+test "NPU_OP_IRQ records irq_count and ORs irq_mask into Result" {
+    var memory = Memory{};
+    const words = [_]u32{
+        (0x0012 << 16) | 0x0001,
+        (0x00A0 << 16) | 0x0001,
+        0x0000_0000,
+    };
+    const res = try test_vela.run.run(&memory, &test_regions, &words);
+    try std.testing.expectEqual(@as(u32, 2), res.irq_count);
+    try std.testing.expectEqual(@as(u16, 0x00B2), res.irq_mask);
+}

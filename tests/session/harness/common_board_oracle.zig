@@ -161,8 +161,17 @@ fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
     h.autoExcept(board.domains.eswm, .{"protection"});
     h.autoExcept(board.audio, .{ "channels.listener", "channels.rx_source" });
     h.autoExcept(board.spi, .{"channels.device"});
-    h.autoExcept(board.npu, .{"memory"});
-    h.autoExcept(board.hx, .{"periph.uarts.channels.console"});
+    h.autoExcept(board.npu, .{ "memory", "power_gate" });
+    h.autoExcept(board.hx, .{
+        "periph.uarts.channels.console",
+        "periph.i2c.channels.devices",
+        "periph.spi.channels.device",
+        "periph.sensor.memory",
+        "periph.sensor.clock",
+        "periph.sensor.source_ptr",
+        "periph.sensor.fallback_source",
+        "periph.udma.controllers.memory",
+    });
     h.autoExcept(board.ext, .{
         "vin.memory",
         "vreg.protection",

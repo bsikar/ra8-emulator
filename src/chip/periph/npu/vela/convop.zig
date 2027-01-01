@@ -5,6 +5,7 @@
 const std = @import("std");
 
 const addr = @import("addr.zig");
+const bias = @import("bias.zig");
 const conv = @import("conv.zig");
 const dma = @import("dma.zig");
 const fm = @import("fm.zig");
@@ -66,15 +67,22 @@ const Config = struct {
     ofm: addr.Format,
     rounding: round.Rounding,
     upscale: conv.Upscale,
+    global_scale: ?bias.Record = null,
 };
+
+fn decodeGlobalScale(maps: fm.State, q: quant.State) Error!?bias.Record {
+    if (maps.ofm.precision & global_scale == 0) return null;
+    if (q.ofm_scale.shift > 63) return error.OperatorNotModelled;
+    return .{ .bias = 0, .scale = q.ofm_scale.scale, .shift = @intCast(q.ofm_scale.shift) };
+}
 
 fn supported(inputs: Inputs) Error!Config {
     const maps = inputs.maps;
     const q = inputs.quant;
-    if (q.acc_format != 0) return error.OperatorNotModelled;
+    if (q.acc_format > 1) return error.OperatorNotModelled;
     if (inputs.kernel.stride & unmodelled_kernel_bits != 0) return error.OperatorNotModelled;
-    if (maps.ofm.precision & global_scale != 0) return error.OperatorNotModelled;
     if (maps.ifm_upscale > 2) return error.OperatorNotModelled;
+    const gs = try decodeGlobalScale(maps, q);
     const ifm = addr.ifmFormat(maps.ifm.precision) orelse return error.OperatorNotModelled;
     const ofm = addr.ofmFormat(maps.ofm.precision) orelse return error.OperatorNotModelled;
     if (ifm.size != 1 or !ifm.signed) return error.OperatorNotModelled;
@@ -87,6 +95,7 @@ fn supported(inputs: Inputs) Error!Config {
         .ofm = ofm,
         .rounding = rounding,
         .upscale = @fromBackingInt(@intCast(@as(u2, @intCast(maps.ifm_upscale)))),
+        .global_scale = gs,
     };
 }
 
@@ -122,6 +131,8 @@ fn params(inputs: Inputs, cfg: Config, depthwise: bool) conv.Params {
         .activation_max = minmax.signExtend(inputs.quant.activation_max, f8),
         .depthwise = depthwise,
         .upscale = cfg.upscale,
+        .global_scale = cfg.global_scale,
+        .acc_format = inputs.quant.acc_format,
     };
 }
 
@@ -347,15 +358,16 @@ pub fn runWithLut(
     const maps = inputs.maps;
     const ohwi = try loadWeights(gpa, memory, regions, inputs, p);
     defer gpa.free(ohwi);
-    const records = try readBlock(
+    const load_scales = cfg.global_scale == null or inputs.bases.scale_length > 0;
+    const records = if (load_scales) try readBlock(
         gpa,
         memory,
         regions,
         inputs.quant.scale_region,
         inputs.bases.scale_base,
         inputs.bases.scale_length,
-    );
-    defer gpa.free(records);
+    ) else &[_]u8{};
+    defer if (load_scales) gpa.free(records);
     const ifm = try gpa.alloc(i8, ifm_len);
     defer gpa.free(ifm);
     const ofm = try gpa.alloc(i32, ofm_len);
@@ -789,4 +801,39 @@ fn buildHugeZeroRun(buf: []u8, extra_chunks: usize) []const u8 {
     pushBits(buf, &pos, 7, 3);
     pushBits(buf, &pos, 7, 3); // EOS
     return buf[0 .. (pos + 7) >> 3];
+}
+
+test "convop supports INT40 acc_format (1) and global_scale OFM_SCALE" {
+    var memory = Memory{};
+    @memcpy(memory.bytes[0x40..][0..flash.len], &flash);
+    @memcpy(memory.bytes[0x800..][0..test_ifm.len], &test_ifm);
+
+    var acc_words = vela_conv3x3;
+    for (&acc_words) |*w| {
+        if ((w.* & 0xC3FF) == 0x0124) {
+            w.* = (1 << 16) | 0x0124;
+        }
+    }
+    const acc_res = try vela.run.run(&memory, &test_regions, &acc_words);
+    try std.testing.expectEqual(@as(u64, 54), acc_res.elements);
+    try std.testing.expectEqualSlices(u8, &test_ofm, memory.bytes[0x920..][0..test_ofm.len]);
+
+    var gs_mem = Memory{};
+    @memcpy(gs_mem.bytes[0x40..][0..flash.len], &flash);
+    @memcpy(gs_mem.bytes[0x800..][0..test_ifm.len], &test_ifm);
+    var gs_stream = [_]u32{
+        (30 << 16) | 0x4024, 1 << 30,
+    } ++ vela_conv3x3;
+    for (&gs_stream) |*w| {
+        if ((w.* & 0xC3FF) == 0x0114) {
+            w.* |= (1 << 8) << 16;
+        }
+    }
+    for (0..gs_stream.len - 1) |i| {
+        if ((gs_stream[i] & 0xC3FF) == 0x4023) {
+            gs_stream[i + 1] = 0;
+        }
+    }
+    const gs_res = try vela.run.run(&gs_mem, &test_regions, &gs_stream);
+    try std.testing.expectEqual(@as(u64, 54), gs_res.elements);
 }

@@ -52,12 +52,29 @@ test "a copy that runs off memory stops with Refused after the chunks before it"
     try std.testing.expectEqual(@as(u8, 0xAA), memory.bytes[0xFFF]);
 }
 
-test "2D strides, internal memory and bad regions are refused by name" {
+test "reserved stride mode 3, internal memory and bad regions are refused by name" {
     var memory = Memory{};
     const plain = dma.Region{};
-    try std.testing.expectError(error.StrideNotModelled, dma.copy(&memory, &regions, .{ .stride = 1 }, plain, .{ .len = 4 }));
+    try std.testing.expectError(error.StrideNotModelled, dma.copy(&memory, &regions, .{ .stride = 3 }, plain, .{ .len = 4 }));
     try std.testing.expectError(error.InternalNotModelled, dma.copy(&memory, &regions, plain, .{ .internal = true }, .{ .len = 4 }));
     try std.testing.expectError(error.RegionOutOfRange, dma.copy(&memory, &regions, .{ .index = 8 }, plain, .{ .len = 4 }));
+}
+
+test "2D and 3D DMA strides gather and scatter rows and planes across regions" {
+    var memory = Memory{};
+    for (0..64) |i| {
+        memory.bytes[i] = @truncate(i + 1);
+    }
+    const r2d = dma.Region{ .index = 0, .stride = dma.stride_2d };
+    const r1d_dst = dma.Region{ .index = 1, .stride = dma.stride_1d };
+    try std.testing.expectEqual(@as(u64, 8), try dma.copy(&memory, &regions, r2d, r1d_dst, .{
+        .src = 0,
+        .dst = 0,
+        .len = 8,
+        .size0 = 4,
+        .skip0 = 4,
+    }));
+    try std.testing.expectEqualSlices(u8, &.{ 1, 2, 3, 4, 9, 10, 11, 12 }, memory.bytes[0x800..0x808]);
 }
 
 test "an address past 32 bits is refused before any access" {

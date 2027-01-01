@@ -162,7 +162,7 @@ fn runDepthwiseGroup8(
     var w_pack: [max_dw_vec_taps]V8 = undefined;
     var zp_totals: [8]i64 = undefined;
     for (0..8) |lane| {
-        recs[lane] = bias.at(records, o + lane) orelse return error.MissingRecord;
+        recs[lane] = conv.channelRecord(p, records, o + lane) orelse return error.MissingRecord;
         const w_slice = ohwi[(o + lane) * taps ..][0..taps];
         zp_totals[lane] = @as(i64, p.ifm_zero_point) * sumWeights(w_slice);
     }
@@ -187,7 +187,7 @@ fn runDepthwiseScalarChannel(
     ofm_i8: []i8,
     ofm_i32: []i32,
 ) conv.Error!void {
-    const rec = bias.at(records, o) orelse return error.MissingRecord;
+    const rec = conv.channelRecord(p, records, o) orelse return error.MissingRecord;
     const weights = ohwi[o * taps ..][0..taps];
     for (0..p.ofm.height) |y| {
         for (0..p.ofm.width) |x| {

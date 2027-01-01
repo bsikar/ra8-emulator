@@ -1,28 +1,10 @@
-//! The Ethos-U55 micro-NPU: the command register, the stream it points at,
-//! and what actually reaches the arenas.
-//!
-//! The RA8P1 carries an Arm Ethos-U55 behind a 4 KiB window at 0x4014_0000;
-//! the RA8D2 does not, so this block is attached only on the RA8P1 profile
-//! and on the RA8D2 the window falls through to the sparse bus, exactly as
-//! the device tag on dev arranges.
-//!
-//! What runs is not Vela. The driver's submit, run, poll, read-output
-//! protocol is real, and the program behind QBASE is the documented stand-in
-//! in cmd.zig, so an image can prove the whole path end to end without
-//! this model pretending to do inference.
+//! Arm Ethos-U55 micro-NPU register window, stand-in stream, and Vela dispatch.
 //!
 //! Model invariants:
 //! - Unknown opcodes raise a parse fault without moving bytes.
-//! - Faults raise the NPU interrupt just like job completions.
-//! - NPU_CMD is write-only/spent and reads back zero.
-//! - Stores to NPU_ID/NPU_STATUS/CONFIG/PROT/QREAD are refused and counted.
-//!
-//! NARROW ACCESSES KEEP THEIR SHAPE. dev's reg[off / 4] = value makes a
-//! halfword store to QBASE's low half wipe the high half of the address, and
-//! its read hands back the whole word whatever the access width was.
-//!
-//! A refused arena leaves written chunks booked as a short job; execution is
-//! instantaneous and guest addresses are 32-bit.
+//! - Faults raise NPU_IRQ just like job completions; NPU_CMD reads back zero.
+//! - Writes to NPU_ID/NPU_STATUS/CONFIG/PROT/QREAD are refused and counted.
+//! - Narrow accesses preserve untouched lanes; guest addresses are 32-bit.
 const peek = @import("peek.zig");
 
 const std = @import("std");
@@ -35,9 +17,12 @@ const lanes = @import("../lanes.zig");
 pub const metrics_mod = @import("metrics.zig");
 const periph = @import("../registry.zig");
 pub const snapshot = @import("snapshot.zig");
+pub const timing = @import("timing.zig");
 pub const vela = @import("vela/vela.zig");
 
+pub const macsPerCycle = timing.macsPerCycle;
 pub const Metrics = metrics_mod.Metrics;
+pub const PowerGate = timing.PowerGate;
 
 /// The window, from ra8_hal/regs/npu.zig on dev.
 pub const win_base: u32 = 0x4014_0000;
@@ -65,7 +50,7 @@ pub const geometry = struct {
 pub const field = struct {
     pub const cmd_run: u32 = 1 << 0;
     pub const cmd_clear_irq: u32 = 1 << 1;
-    const status_state: u32 = 1 << 0;
+    pub const status_state: u32 = 1 << 0;
     pub const status_irq: u32 = 1 << 1;
     pub const status_bus_error: u32 = 1 << 2;
     pub const status_reset: u32 = 1 << 3;
@@ -106,9 +91,10 @@ pub const Npu = struct {
     base: u32 = win_base,
     /// Value reported by `NPU_CONFIG` (RA8P1 U55-256 by default).
     config: u32 = config_u55_256,
-    /// The arenas a job moves bytes between. A board built by a test without
-    /// an engine leaves it null and a kick is refused rather than faked.
+    /// Guest memory arenas; null refuses kicks.
     memory: ?Guest = null,
+    power_gate: ?PowerGate = null,
+    async_state: timing.AsyncState = .{},
 
     jobs: u32 = 0,
     /// Bytes the completed jobs moved.
@@ -118,13 +104,11 @@ pub const Npu = struct {
     last_check: u32 = 0,
     /// Streams carrying our marker and an opcode this model does not run.
     unknown_ops: u32 = 0,
-    /// Streams that are not ours at all, or whose fields do not describe a
-    /// job: too short, no marker, a region with no BASEPn, a bad count.
+    /// Streams that are too short, lack a marker, or name a bad count/region.
     malformed: u32 = 0,
     /// Kicks where the stream or an arena could not be reached.
     unreachable_memory: u32 = 0,
-    /// Kicks naming a region whose BASEPn was never programmed, or one above
-    /// the 32-bit guest space.
+    /// Kicks naming an unprogrammed or >32-bit BASEPn region.
     unmapped_region: u32 = 0,
     /// Kicks an arena refused partway, after some bytes had already landed.
     short_jobs: u32 = 0,
@@ -148,6 +132,26 @@ pub const Npu = struct {
 
     pub fn initAt(base: u32, config: u32) Npu {
         return .{ .base = base, .config = config };
+    }
+
+    pub fn isPowered(self: *const Npu) bool {
+        return if (self.power_gate) |gate| gate.enabled() else true;
+    }
+
+    pub fn tick(self: *Npu, cycles: u64) void {
+        const done = self.async_state.advance(cycles) orelse return;
+        self.state = done.status;
+        self.due_irq = done.irq;
+    }
+
+    pub fn publishCompletion(self: *Npu, final_status: u32, cycles: u64) void {
+        if (self.async_state.arm(cycles, final_status, true)) {
+            self.state = field.status_state;
+            self.due_irq = false;
+            return;
+        }
+        self.state = final_status;
+        self.due_irq = true;
     }
 
     pub fn metrics(self: *const Npu) Metrics {
@@ -183,7 +187,7 @@ pub const Npu = struct {
         const aligned = offset & ~@as(u32, 3);
         const value = switch (aligned) {
             off.id => identity,
-            off.status => self.state,
+            off.status => if (self.isPowered()) self.state else field.status_reset,
             off.config => self.config,
             else => self.reg[offset / 4],
         };
@@ -215,6 +219,7 @@ pub const Npu = struct {
     /// A CMD write. The acknowledge lands before the kick, so a write that
     /// carries both leaves the interrupt the new job raises standing.
     fn onCommand(self: *Npu, value: u32) void {
+        if (!self.isPowered()) return;
         if (value & field.cmd_clear_irq != 0) self.state &= ~field.status_irq;
         self.state &= ~(value & 0xFFFF_0000);
         if (value & field.cmd_run != 0) self.execute();
@@ -224,6 +229,7 @@ pub const Npu = struct {
     fn onReset(self: *Npu, value: u32) void {
         self.state = 0;
         self.due_irq = false;
+        self.async_state.reset();
         self.reg[off.qread / 4] = 0;
         self.reg[off.prot / 4] = value & 0x3;
     }
@@ -271,10 +277,7 @@ pub const Npu = struct {
         return stream;
     }
 
-    /// Move the bytes one bounded chunk at a time, folding the result into
-    /// the checkword as it goes. A refused access ends the copy where it
-    /// stands: the chunk it refused moved nothing, the chunks before it are
-    /// in the destination arena, and that is what comes back.
+    /// Move bytes in bounded chunks, folding the checkword until completion or refusal.
     fn transfer(
         memory: Guest,
         program: cmd.Command,
@@ -317,23 +320,19 @@ pub const Npu = struct {
     }
 
     fn complete(self: *Npu, program: cmd.Command, check: u32) void {
-        self.state = field.status_cmd_end | field.status_irq;
         self.jobs +%= 1;
         self.moved +%= program.count;
         self.last_op = program.op;
         self.last_bytes = program.count;
         self.last_check = check;
         if (program.inPlace()) self.in_place +%= 1;
-        self.npu_active_cycles += metrics_mod.standInActive(program.count);
+        const active = metrics_mod.standInActive(program.count);
+        self.npu_active_cycles += active;
         self.npu_stall_cycles += metrics_mod.standInStall(program.count, program.inPlace(), false);
-        self.due_irq = true;
+        self.publishCompletion(field.status_cmd_end | field.status_irq, active);
     }
 
-    /// A kick an arena refused partway. The bytes before the refused address
-    /// are in the destination arena, so they are booked; the job still
-    /// faults, so cmd_end stays clear and a driver polling for completion
-    /// never sees one. last_op and the checkword are left alone deliberately:
-    /// they describe the last job that finished, and this one did not.
+    /// A kick an arena refused partway: partial bytes stay booked and cmd_end stays clear.
     fn cutShort(self: *Npu, moved: Moved) void {
         self.short_jobs +%= 1;
         self.short_bytes +%= moved.bytes;
@@ -344,9 +343,7 @@ pub const Npu = struct {
         self.due_irq = true;
     }
 
-    /// A kick that produced no job: the fault bit, the interrupt, and the
-    /// counter that says which kind it was. cmd_end is deliberately absent,
-    /// so a driver polling for completion never sees one.
+    /// A kick that produced no job: latch fault + IRQ without cmd_end.
     fn fault(self: *Npu, bit: u32, counter: *u32) void {
         self.state = bit | field.status_irq;
         counter.* +%= 1;
@@ -749,6 +746,7 @@ test "the block describes itself to the bus" {
 test {
     _ = cmd;
     _ = snapshot;
+    _ = timing;
     _ = vela;
 }
 
@@ -866,4 +864,51 @@ test "a short 4-byte Vela STOP at the very end of the arena runs without bus fau
 
 test {
     _ = peek;
+}
+
+test "async_timing exposes STATUS.state busy until tick advances past job cycles" {
+    var bench: Bench = undefined;
+    try bench.open();
+    defer bench.close();
+    bench.unit.async_state.enabled = true;
+
+    try bench.core.write(source_at, "async-npu-test!!");
+    try bench.submit(.{ .op = .copy, .source = 0, .destination = 1, .count = 16, .addend = 0 });
+    bench.kick();
+
+    try std.testing.expectEqual(npu.field.status_state, test_peek(&bench.unit, npu.off.status));
+    try std.testing.expectEqual(@as(usize, 0), bench.unit.dueEvents().len);
+
+    bench.unit.tick(1);
+    const done_status = test_peek(&bench.unit, npu.off.status);
+    try std.testing.expectEqual(@as(u32, 0), done_status & npu.field.status_state);
+    try std.testing.expect(done_status & npu.field.status_cmd_end != 0);
+    try std.testing.expect(done_status & npu.field.status_irq != 0);
+    try std.testing.expectEqual(@as(usize, 1), bench.unit.dueEvents().len);
+}
+
+test "power_gate holds NPU in status_reset and blocks execution while disabled" {
+    const Gate = struct {
+        on: bool = false,
+        fn enabled(ctx: *const anyopaque) bool {
+            const self: *const @This() = @ptrCast(@alignCast(ctx));
+            return self.on;
+        }
+    };
+    var bench: Bench = undefined;
+    try bench.open();
+    defer bench.close();
+    var gate: Gate = .{ .on = false };
+    bench.unit.power_gate = .{ .context = &gate, .enabledFn = Gate.enabled };
+
+    try bench.core.write(source_at, "gate");
+    try bench.submit(.{ .op = .copy, .source = 0, .destination = 1, .count = 4, .addend = 0 });
+    try std.testing.expectEqual(npu.field.status_reset, test_peek(&bench.unit, npu.off.status));
+    bench.kick();
+    try std.testing.expectEqual(@as(u32, 0), bench.unit.jobs);
+
+    gate.on = true;
+    bench.kick();
+    try std.testing.expectEqual(@as(u32, 1), bench.unit.jobs);
+    try std.testing.expect(test_peek(&bench.unit, npu.off.status) & npu.field.status_cmd_end != 0);
 }

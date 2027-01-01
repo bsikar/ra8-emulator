@@ -14,7 +14,7 @@ const ra8_snapshot = @import("ra8_snapshot");
 
 pub const Error = file.Error || fields.Error || error{Missing};
 
-const wiring = .{"memory"};
+const wiring = .{ "memory", "power_gate" };
 
 pub fn save(board: anytype, writer: anytype) !void {
     var counter: std.Io.Writer.Discarding = .init(&.{});

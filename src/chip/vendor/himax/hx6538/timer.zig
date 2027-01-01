@@ -126,7 +126,12 @@ pub const Bank = struct {
     channels: [channel_count]Channel = @splat(.{}),
 
     pub fn tick(self: *Bank, cycles: u64) void {
-        for (&self.channels) |*ch| {
+        self.tickMasked(cycles, 0x1FF);
+    }
+
+    pub fn tickMasked(self: *Bank, cycles: u64, clock_mask: u9) void {
+        for (&self.channels, 0..) |*ch, idx| {
+            if (((clock_mask >> @intCast(idx)) & 1) == 0) continue;
             _ = ch.tickCycles(cycles);
         }
     }
@@ -314,4 +319,18 @@ test "hx6538 timer masks CTRL writes, ignores unmapped offsets, preserves W1C on
     ch.write(timer.regs.ctrl, timer.ctrl_bits.enable);
     try std.testing.expectEqual(@as(u32, 1), ch.read(0x0C));
     try std.testing.expect(!ch.irqAsserted());
+}
+
+test "HX6538 timer bank tickMasked skips channels whose SCU clock bit is cleared" {
+    var bank: Bank = .{};
+    bank.channels[0].write(regs.reload, 10);
+    bank.channels[0].write(regs.value, 10);
+    bank.channels[0].write(regs.ctrl, ctrl_bits.enable);
+    bank.channels[1].write(regs.reload, 10);
+    bank.channels[1].write(regs.value, 10);
+    bank.channels[1].write(regs.ctrl, ctrl_bits.enable);
+
+    bank.tickMasked(4, 0b000000001);
+    try std.testing.expectEqual(@as(u32, 6), bank.channels[0].read(regs.value));
+    try std.testing.expectEqual(@as(u32, 10), bank.channels[1].read(regs.value));
 }
