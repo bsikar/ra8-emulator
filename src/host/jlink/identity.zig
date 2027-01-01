@@ -1,7 +1,9 @@
-//! Parses the identity and halted register lines a connected J-Link reports:
-//! the probe serial, SCB CPUID (0xE000ED00), optional factory part-number
-//! readback words (`PNR0..3`), PC, and SP.
+//! Parses the identity and halted register lines reported by `ra8_probe` JSON
+//! receipts or legacy J-Link Commander output: probe serial, SCB CPUID
+//! (0xE000ED00), optional factory part-number readback (`PNR0..3`), PC, and SP.
 const std = @import("std");
+
+const emu_list = @import("emu_list.zig");
 
 const cpuid_address: u32 = 0xE000ED00;
 const cpuid_line_prefix = std.fmt.comptimePrint("{X:0>8} = ", .{cpuid_address});
@@ -21,6 +23,59 @@ pub const Registers = struct {
     pc: u32,
     sp: u32,
 };
+
+const Ra8ProbeInfoJson = struct {
+    status: []const u8 = "",
+    cpuid: ?u32 = null,
+    pnr: ?[]const u8 = null,
+    serial: ?[]const u8 = null,
+};
+
+/// Parses a `ra8_probe info --json` receipt into `Identity`, binding the
+/// caller-pinned USB `serial` and verifying optional `pnr` readback.
+pub fn parseRa8ProbeInfo(text: []const u8, serial: u64, require_part: bool) !Identity {
+    const line = extractJsonLine(text) orelse return error.BadIdentity;
+    var fba_buf: [8192]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&fba_buf);
+    const parsed = std.json.parseFromSlice(
+        Ra8ProbeInfoJson,
+        fba.allocator(),
+        line,
+        .{ .ignore_unknown_fields = true },
+    ) catch return error.BadIdentity;
+    const info = parsed.value;
+    if (std.mem.eql(u8, info.status, "FAIL") or std.mem.eql(u8, info.status, "ERROR")) {
+        return error.BadIdentity;
+    }
+    if (info.serial) |raw_serial| {
+        const parsed_serial = emu_list.serialOf(raw_serial) catch return error.BadIdentity;
+        if (parsed_serial != serial) return error.WrongProbe;
+    }
+    var out: Identity = .{
+        .serial = serial,
+        .cpuid = info.cpuid orelse return error.NoCore,
+    };
+    if (info.pnr) |raw_pnr| {
+        const trimmed = std.mem.trimEnd(u8, raw_pnr, " \x00\xff");
+        if (trimmed.len > out.part.len) return error.BadIdentity;
+        @memcpy(out.part[0..trimmed.len], trimmed);
+        out.part_len = @intCast(trimmed.len);
+    }
+    if (require_part and out.part_len == 0) return error.NoPartNumber;
+    return out;
+}
+
+fn extractJsonLine(text: []const u8) ?[]const u8 {
+    var found: ?[]const u8 = null;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len >= 2 and line[0] == '{' and line[line.len - 1] == '}') {
+            found = line;
+        }
+    }
+    return found;
+}
 
 pub fn parse(text: []const u8) !Identity {
     return parseWithPart(text, null);
@@ -171,4 +226,23 @@ test "factory PNR0..3 readback decodes exact Renesas part numbers and rejects pa
     const found_t1 = try identity.parseWithPart(sample_t1, 0x0100_80F0);
     try std.testing.expectEqualStrings("R7FA4T1BB3CFM", found_t1.partSlice());
     try identity.checkWithPart(found_t1, 1088957027, 0x410FD214, "R7FA4T1BB3CFM");
+}
+
+test "ra8_probe info --json parser extracts CPUID and PNR and enforces required part" {
+    const sample =
+        "{\"status\":\"PASS\",\"target\":\"ra8e1\",\"vtref_mv\":3310,\"dpidr\":1805657207," ++
+        "\"cpuid\":1091555890,\"dhcsr\":1,\"lockup\":false,\"halted\":false,\"pnr\":\"R7FA8E1AFDCFB\"}\n";
+    const found = try identity.parseRa8ProbeInfo(sample, 1083322193, true);
+    try std.testing.expectEqual(@as(u64, 1083322193), found.serial);
+    try std.testing.expectEqual(@as(u32, 0x410F_D232), found.cpuid);
+    try std.testing.expectEqualStrings("R7FA8E1AFDCFB", found.partSlice());
+
+    const no_pnr =
+        "{\"status\":\"PASS\",\"target\":\"ra8d2\",\"cpuid\":1092604465,\"lockup\":false,\"halted\":false}\n";
+    const d2 = try identity.parseRa8ProbeInfo(no_pnr, 1086567198, false);
+    try std.testing.expectEqual(@as(u32, 0x411F_D231), d2.cpuid);
+    try std.testing.expectError(error.NoPartNumber, identity.parseRa8ProbeInfo(no_pnr, 1086567198, true));
+
+    const fail_json = "{\"status\":\"FAIL\",\"cpuid\":1091555890}\n";
+    try std.testing.expectError(error.BadIdentity, identity.parseRa8ProbeInfo(fail_json, 1083322193, false));
 }

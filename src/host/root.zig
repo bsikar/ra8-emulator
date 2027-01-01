@@ -108,13 +108,15 @@ pub const probe_host = struct {
     }
 };
 
-/// Onboard SEGGER J-Link discovery, identity, and serial capture by USB serial (RA8EMU-1287/1288).
+/// Physical SWD probe discovery, identity, and serial capture by USB serial
+/// (`ra8_probe` default, legacy SEGGER J-Link Commander fallback; RA8EMU-1287/1288, RA8CI-547).
 pub const jlink = struct {
     pub const commander = @import("jlink/commander.zig");
     pub const elf_image = @import("jlink/elf_image.zig");
     pub const emu_list = @import("jlink/emu_list.zig");
     pub const identity = @import("jlink/identity.zig");
     pub const memprobe = @import("jlink/memprobe.zig");
+    pub const ra8_probe = @import("jlink/ra8_probe.zig");
     pub const run = @import("jlink/run.zig");
     pub const serial = @import("jlink/serial.zig");
     pub const serial_linux = @import("jlink/serial/linux.zig");
@@ -131,6 +133,7 @@ pub const jlink = struct {
         _ = emu_list;
         _ = identity;
         _ = memprobe;
+        _ = ra8_probe;
         _ = run;
         _ = serial;
         _ = serial_linux;

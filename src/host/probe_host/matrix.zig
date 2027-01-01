@@ -2,13 +2,14 @@
 //!
 //! `ra8_usbip` (`src/interfaces/usbip/`) exports an emulated RA8 USB peripheral
 //! and `tools/usbip_attach.zig` speaks raw userspace URBs to test that export.
-//! Neither attaches a physical probe to SEGGER's host driver (`JLink.exe` /
-//! `JLinkExe` / `libjlinkarm`). Physical probe USB/IP requires kernel `usbipd`
-//! on the probe host and `vhci-hcd` on the backend host, which only Linux
-//! ships natively and which adds per-URB round-trip latency unsuitable for
-//! interactive single-stepping. Wherever USB/IP is unavailable or unsuited,
-//! `evaluate` selects native host-side execution (`native_local` or
-//! `native_agent`) instead of assuming USB/IP works everywhere.
+//! Neither attaches a physical probe to the host SWD driver (`ra8_probe`
+//! native USB/HID/serial, or legacy SEGGER `JLinkExe` fallback). Physical probe
+//! USB/IP requires kernel `usbipd` on the probe host and `vhci-hcd` on the
+//! backend host, which only Linux ships natively and which adds per-URB
+//! round-trip latency unsuitable for interactive single-stepping. Wherever
+//! USB/IP is unavailable or unsuited, `evaluate` selects native host-side
+//! execution (`native_local` or `native_agent`) instead of assuming USB/IP
+//! works everywhere.
 const std = @import("std");
 
 pub const HostOs = enum { linux, windows, macos };
@@ -118,14 +119,14 @@ fn finish(
 fn nativeDriver(os: HostOs, probe: ProbeKind) []const u8 {
     return switch (probe) {
         .jlink_usb => switch (os) {
-            .windows => "SEGGER J-Link WinUSB/JLink_x64 + CfgMgr32 CDC",
-            .linux => "SEGGER JLinkExe libusb + /dev/serial/by-id",
-            .macos => "SEGGER JLinkExe IOKit USB + /dev/cu.usbmodem CDC",
+            .windows => "ra8_probe WinUSB (J-Link OB) + CfgMgr32 CDC",
+            .linux => "ra8_probe native USB (J-Link OB) + /dev/serial/by-id",
+            .macos => "ra8_probe IOKit USB (J-Link OB) + /dev/cu.usbmodem CDC",
         },
         .cmsis_dap => switch (os) {
-            .windows => "WinUSB/HID CMSIS-DAP",
-            .linux => "hidraw/libusb CMSIS-DAP",
-            .macos => "IOKit HID CMSIS-DAP",
+            .windows => "ra8_probe WinUSB/HID CMSIS-DAP",
+            .linux => "ra8_probe hidraw/usbdevfs CMSIS-DAP",
+            .macos => "ra8_probe IOKit HID CMSIS-DAP",
         },
         .stlink => "libusb ST-LINK",
         .bootloader_serial => "OS CDC/UART",
@@ -185,6 +186,7 @@ test "transport matrix selects Linux USB/IP only where supported and falls back 
 
     const mac_server = matrix.evaluate(.macos, .macos, .jlink_usb, .server_attached, false);
     try std.testing.expectEqual(matrix.Transport.native_local, mac_server.chosen);
+    try std.testing.expect(std.mem.indexOf(u8, mac_server.driver, "ra8_probe") != null);
     try std.testing.expect(std.mem.indexOf(u8, mac_server.driver, "/dev/cu.usbmodem CDC") != null);
 
     var buf: [4096]u8 = undefined;

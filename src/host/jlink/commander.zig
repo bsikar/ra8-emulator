@@ -1,23 +1,46 @@
-//! J-Link Commander invocations: list the attached probes, read one probe's
-//! core and optional factory part-number identity, and run verified core debug,
-//! flash/verify, and reset actions. Every call names the probe by USB serial,
-//! never by list position, and runs within a bounded deadline with cancellation.
+//! Probe invocations (`ra8_probe` default, legacy SEGGER J-Link Commander
+//! fallback): list attached probes, read one probe's core and optional factory
+//! part-number identity, and run verified core debug, flash/verify, and reset
+//! actions. Every call names the probe by USB serial, never by list position,
+//! and runs within a bounded deadline with cancellation.
 const builtin = @import("builtin");
 const std = @import("std");
 
 const elf_image = @import("elf_image.zig");
 const emu_list = @import("emu_list.zig");
 const identity = @import("identity.zig");
+const ra8_probe = @import("ra8_probe.zig");
 const run_tool = @import("run.zig");
 const targets = @import("../targets.zig");
 
+pub const Backend = ra8_probe.Backend;
+
+pub fn defaultProgram() []const u8 {
+    return ra8_probe.default_program;
+}
+
 pub const Tool = struct {
-    /// J-Link Commander: `JLink.exe` on Windows, `JLinkExe` elsewhere.
-    program: []const u8,
+    /// Probe binary: `ra8_probe` (`ra8_probe.exe` on Windows) by default, or
+    /// legacy SEGGER J-Link Commander (`JLink.exe` / `JLinkExe`).
+    program: []const u8 = ra8_probe.default_program,
     /// Existing directory for the per-call command and staging files.
     scratch: []const u8,
     timeout_ms: u32 = 15_000,
     cancel: ?*const std.atomic.Value(bool) = null,
+    backend: Backend = .auto,
+
+    pub fn isRa8Probe(self: Tool) bool {
+        return ra8_probe.resolveBackend(self.backend, self.program) == .ra8_probe;
+    }
+
+    pub fn execConfig(self: Tool) ra8_probe.ExecConfig {
+        return .{
+            .program = self.program,
+            .scratch = self.scratch,
+            .timeout_ms = self.timeout_ms,
+            .cancel = self.cancel,
+        };
+    }
 };
 
 pub const PartSpec = struct {
@@ -38,6 +61,7 @@ pub const FlashOutcome = struct {
 };
 
 pub fn list(io: std.Io, tool: Tool, out: []emu_list.Probe, text: []u8) ![]emu_list.Probe {
+    if (tool.isRa8Probe()) return ra8_probe.list(io, tool.execConfig(), out, text);
     const result = try script(io, tool, "list", "ShowEmuList USB\nexit\n", &.{}, text);
     if (result.code != 0) return error.ProbeToolFailed;
     return emu_list.parse(result.output, out);
@@ -59,6 +83,7 @@ pub fn identifyPart(
     part_addr: ?u32,
     text: []u8,
 ) !identity.Identity {
+    if (tool.isRa8Probe()) return ra8_probe.identifyPart(io, tool.execConfig(), serial, part_addr, text);
     var digits: [20]u8 = undefined;
     const usb = emu_list.format(serial, &digits);
     var cmd_buf: [96]u8 = undefined;
@@ -106,6 +131,12 @@ pub fn operateProfile(
     const part_addr: ?u32 = if (part.addr != 0) part.addr else null;
     const found = try identifyPart(io, tool, serial, device, part_addr, text);
     try identity.checkWithPart(found, serial, cpuid, part.expected);
+    if (tool.isRa8Probe()) {
+        return .{
+            .identity = found,
+            .registers = try ra8_probe.operate(io, tool.execConfig(), serial, device, action, text),
+        };
+    }
     var digits: [20]u8 = undefined;
     const usb = emu_list.format(serial, &digits);
     const extra = [_][]const u8{ "-USB", usb, "-Device", device, "-If", "SWD", "-Speed", "1000", "-AutoConnect", "1" };
@@ -186,6 +217,16 @@ pub fn flashAndVerifyProfile(
     const part_addr: ?u32 = if (part.addr != 0) part.addr else null;
     const found = try identifyPart(io, tool, serial, device, part_addr, text);
     try identity.checkWithPart(found, serial, cpuid, part.expected);
+
+    if (tool.isRa8Probe()) {
+        try ra8_probe.flashAndVerify(io, tool.execConfig(), serial, device, elf, text);
+        return .{
+            .identity = found,
+            .sha256 = elf_image.sha256Hex(elf),
+            .segments = summary.segments.len,
+            .bytes = summary.total_bytes,
+        };
+    }
 
     var digits: [20]u8 = undefined;
     const usb = emu_list.format(serial, &digits);
@@ -458,6 +499,55 @@ test "commander retries once on macOS pre-SWD signal termination" {
     try std.testing.expectEqual(@as(u32, 0x410FD232), found.cpuid);
 }
 
+test "commander defaults to ra8_probe backend for list, identify, operate, and flashAndVerify" {
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    const program = try writeFakeRa8Probe(&tmp, alloc);
+    defer alloc.free(program);
+    const scratch = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+    defer alloc.free(scratch);
+    const tool: commander.Tool = .{ .program = program, .scratch = scratch, .timeout_ms = 5_000 };
+    try std.testing.expect(tool.isRa8Probe());
+
+    var seen: [4]emu_list.Probe = undefined;
+    var text: [8192]u8 = undefined;
+    const listed = try commander.list(io, tool, &seen, &text);
+    try std.testing.expectEqual(@as(usize, 1), listed.len);
+    try std.testing.expectEqual(@as(u64, 1083322193), listed[0].serial);
+
+    try std.testing.expectError(
+        error.WrongCore,
+        commander.operate(io, tool, 1083322193, "Cortex-M33", 0x410FD214, .reset, &text),
+    );
+    const outcome = try commander.operate(io, tool, 1083322193, "R7FA8E1AF", 0x410FD232, .registers, &text);
+    try std.testing.expectEqual(@as(u32, 0x02000996), outcome.registers.?.pc);
+    try std.testing.expectEqual(@as(u32, 0x22000610), outcome.registers.?.sp);
+
+    var elf_buf: [256]u8 = undefined;
+    const elf = makeArmElf(0x0200_0000, "firmware-bytes", &elf_buf);
+    const flashed = try commander.flashAndVerify(
+        io,
+        tool,
+        1083322193,
+        "R7FA8E1AF",
+        0x410FD232,
+        0x0200_0000,
+        0x0010_0000,
+        elf,
+        &text,
+    );
+    try std.testing.expectEqual(@as(usize, 1), flashed.segments);
+    try std.testing.expectEqual(@as(usize, 14), flashed.bytes);
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "fail_verify", .data = "1" });
+    try std.testing.expectError(
+        error.VerifyFailed,
+        commander.flashAndVerify(io, tool, 1083322193, "R7FA8E1AF", 0x410FD232, 0x0200_0000, 0x0010_0000, elf, &text),
+    );
+}
+
 const commander = @This();
 
 fn makeArmElf(paddr: u32, payload: []const u8, out: []u8) []const u8 {
@@ -526,4 +616,67 @@ fn writeFakeTool(tmp: *std.testing.TmpDir, alloc: std.mem.Allocator) ![:0]u8 {
     defer file.close(io);
     try file.writeStreamingAll(io, script_text);
     return tmp.dir.realPathFileAlloc(io, "fake_jlink.sh", alloc);
+}
+
+fn writeFakeRa8Probe(tmp: *std.testing.TmpDir, alloc: std.mem.Allocator) ![:0]u8 {
+    const io = std.testing.io;
+    if (builtin.os.tag == .windows) {
+        const script_text =
+            "@echo off\r\n" ++
+            "set \"dir=%~dp0\"\r\n" ++
+            "if \"%~1\"==\"list\" (\r\n" ++
+            "  echo {\"status\":\"OK\",\"count\":1,\"probes\":[{\"serial\":\"001083322193\",\"product\":\"J-Link OB-RA4M2\"}]}\r\n" ++
+            "  exit /b 0\r\n" ++
+            ")\r\n" ++
+            "if \"%~1\"==\"info\" (\r\n" ++
+            "  echo {\"status\":\"PASS\",\"cpuid\":1091555890,\"pnr\":\"R7FA8E1AFDCFB\"}\r\n" ++
+            "  exit /b 0\r\n" ++
+            ")\r\n" ++
+            "if \"%~1\"==\"reset\" (\r\n" ++
+            "  echo {\"status\":\"OK\",\"halted\":false}\r\n" ++
+            "  exit /b 0\r\n" ++
+            ")\r\n" ++
+            "if \"%~1\"==\"flash\" goto do_flash\r\n" ++
+            "if \"%~2\"==\"write32\" (\r\n" ++
+            "  if \"%~3\"==\"0xE000EDF4\" echo %~4>\"%dir%reg.sel\"\r\n" ++
+            "  echo {\"status\":\"OK\",\"op\":\"write32\",\"words\":[0]}\r\n" ++
+            "  exit /b 0\r\n" ++
+            ")\r\n" ++
+            "if \"%~2\"==\"read32\" goto do_read32\r\n" ++
+            "exit /b 1\r\n" ++
+            ":do_flash\r\n" ++
+            "if exist \"%dir%fail_verify\" exit /b 5\r\n" ++
+            "echo {\"status\":\"OK\",\"verified\":true}\r\n" ++
+            "exit /b 0\r\n" ++
+            ":do_read32\r\n" ++
+            "set /p sel=<\"%dir%reg.sel\"\r\n" ++
+            "if \"%sel%\"==\"13\" (echo {\"status\":\"OK\",\"op\":\"read32\",\"words\":[570426896]}) else (echo {\"status\":\"OK\",\"op\":\"read32\",\"words\":[33556886]})\r\n" ++
+            "exit /b 0\r\n";
+        try tmp.dir.writeFile(io, .{ .sub_path = "fake_ra8_probe.cmd", .data = script_text });
+        return tmp.dir.realPathFileAlloc(io, "fake_ra8_probe.cmd", alloc);
+    }
+    const script_text =
+        "#!/bin/sh\n" ++
+        "dir=$(dirname \"$0\")\n" ++
+        "case \"$1\" in\n" ++
+        "  list) printf '{\"status\":\"OK\",\"count\":1,\"probes\":[{\"serial\":\"001083322193\",\"product\":\"J-Link OB-RA4M2\"}]}\\n'; exit 0 ;;\n" ++
+        "  info) printf '{\"status\":\"PASS\",\"cpuid\":1091555890,\"pnr\":\"R7FA8E1AFDCFB\"}\\n'; exit 0 ;;\n" ++
+        "  reset) printf '{\"status\":\"OK\",\"halted\":false}\\n'; exit 0 ;;\n" ++
+        "  flash)\n" ++
+        "    if [ -f \"$dir/fail_verify\" ]; then exit 5; fi\n" ++
+        "    printf '{\"status\":\"OK\",\"verified\":true}\\n'; exit 0 ;;\n" ++
+        "  memprobe)\n" ++
+        "    if [ \"$2\" = \"write32\" ]; then\n" ++
+        "      if [ \"$3\" = \"0xE000EDF4\" ]; then printf '%s' \"$4\" > \"$dir/reg.sel\"; fi\n" ++
+        "      printf '{\"status\":\"OK\",\"op\":\"write32\",\"words\":[0]}\\n'; exit 0\n" ++
+        "    fi\n" ++
+        "    sel=$(cat \"$dir/reg.sel\" 2>/dev/null || echo 15)\n" ++
+        "    if [ \"$sel\" = \"13\" ]; then printf '{\"status\":\"OK\",\"op\":\"read32\",\"words\":[570426896]}\\n'; else printf '{\"status\":\"OK\",\"op\":\"read32\",\"words\":[33556886]}\\n'; fi\n" ++
+        "    exit 0 ;;\n" ++
+        "esac\n" ++
+        "exit 1\n";
+    const file = try tmp.dir.createFile(io, "fake_ra8_probe.sh", .{ .permissions = .fromMode(0o755) });
+    defer file.close(io);
+    try file.writeStreamingAll(io, script_text);
+    return tmp.dir.realPathFileAlloc(io, "fake_ra8_probe.sh", alloc);
 }

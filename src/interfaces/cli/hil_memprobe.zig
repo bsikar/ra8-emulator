@@ -1,6 +1,6 @@
 //! `ra8_emulator hil memprobe`: flashes an ELF image to a physical board via
-//! SEGGER J-Link, observes an application tick symbol over a bounded window,
-//! and emits a single-line JSON receipt on success.
+//! `ra8_probe` (default, or legacy `--jlink`), observes an application tick
+//! symbol over a bounded window, and emits a single-line JSON receipt.
 const builtin = @import("builtin");
 const std = @import("std");
 
@@ -17,7 +17,7 @@ const memprobe = host.jlink.memprobe;
 pub const usage =
     "usage: ra8_emulator hil memprobe --board <id> --serial <sn> --elf <path> " ++
     "--symbol <name> [--min-advance N] [--seconds S] " ++
-    "[--failure-symbol <name>] [--max-failure-advance N] [--jlink <prog>] " ++
+    "[--failure-symbol <name>] [--max-failure-advance N] [--probe <prog>] [--jlink <prog>] " ++
     "[--lease-hook <cmd>] [--lease-token <tok>]\n";
 
 pub const BoardSpec = struct {
@@ -39,28 +39,20 @@ pub const Options = struct {
     seconds: u32 = 3,
     failure_symbol: ?[]const u8 = null,
     max_failure_advance: u32 = 0,
+    probe: ?[]const u8 = null,
     jlink: ?[]const u8 = null,
     lease_hook: ?[]const u8 = null,
     lease_token: ?[]const u8 = null,
 };
 
-pub const LeaseConfig = struct {
-    hook: ?[]const u8,
-    token: ?[]const u8,
-};
+pub const LeaseConfig = struct { hook: ?[]const u8, token: ?[]const u8 };
 
 const ra8d2_options = [_]memprobe.AddrRange{
     .{ .base = 0x02C9_F000, .size = 0x1000 },
     .{ .base = 0x02E0_0000, .size = 0x20000 },
 };
-
-const ra8e1_options = [_]memprobe.AddrRange{
-    .{ .base = 0x0300_A100, .size = 0x1000 },
-};
-
-const ra4t1_options = [_]memprobe.AddrRange{
-    .{ .base = 0x0100_A100, .size = 0x1000 },
-};
+const ra8e1_options = [_]memprobe.AddrRange{.{ .base = 0x0300_A100, .size = 0x1000 }};
+const ra4t1_options = [_]memprobe.AddrRange{.{ .base = 0x0100_A100, .size = 0x1000 }};
 
 fn resolveBoard(id: []const u8) !BoardSpec {
     if (std.mem.eql(u8, id, "ek-ra8d2")) {
@@ -107,6 +99,7 @@ const RawFlags = struct {
     seconds: u32 = 3,
     failure_symbol: ?[]const u8 = null,
     max_failure_advance: u32 = 0,
+    probe: ?[]const u8 = null,
     jlink: ?[]const u8 = null,
     lease_hook: ?[]const u8 = null,
     lease_token: ?[]const u8 = null,
@@ -135,6 +128,7 @@ pub fn parseArgs(argv: []const []const u8) !?Options {
         .seconds = raw.seconds,
         .failure_symbol = raw.failure_symbol,
         .max_failure_advance = raw.max_failure_advance,
+        .probe = raw.probe,
         .jlink = raw.jlink,
         .lease_hook = raw.lease_hook,
         .lease_token = raw.lease_token,
@@ -147,6 +141,7 @@ fn applyFlag(raw: *RawFlags, flag: []const u8, val: []const u8) !void {
         .{ .name = "--elf", .slot = &raw.elf },
         .{ .name = "--symbol", .slot = &raw.symbol },
         .{ .name = "--failure-symbol", .slot = &raw.failure_symbol },
+        .{ .name = "--probe", .slot = &raw.probe },
         .{ .name = "--jlink", .slot = &raw.jlink },
     };
     for (string_flags) |entry| {
@@ -181,6 +176,10 @@ fn applyLeaseFlag(raw: *RawFlags, flag: []const u8, val: []const u8) !void {
     } else {
         return error.BadArguments;
     }
+}
+
+fn resolveProbeProgram(opts: Options, env: *const std.process.Environ.Map) []const u8 {
+    return opts.probe orelse opts.jlink orelse nonEmptyEnv(env, "RA8_PROBE") orelse commander.defaultProgram();
 }
 
 fn resolveLease(opts: Options, env: *const std.process.Environ.Map) LeaseConfig {
@@ -236,8 +235,8 @@ fn execute(
     const scratch = try makeScratchDir(allocator, io, env);
     defer removeScratchDir(allocator, io, scratch);
 
-    const jlink_prog = opts.jlink orelse if (builtin.os.tag == .windows) "JLink.exe" else "JLinkExe";
-    const tool: commander.Tool = .{ .program = jlink_prog, .scratch = scratch, .timeout_ms = 45_000 };
+    const prog = resolveProbeProgram(opts, env);
+    const tool: commander.Tool = .{ .program = prog, .scratch = scratch, .timeout_ms = 45_000 };
     const text = try allocator.alloc(u8, 65536);
     defer allocator.free(text);
 
@@ -507,4 +506,28 @@ test "hil memprobe parseArgs parses lease-hook and lease-token and resolveLease 
     const from_env = resolveLease(no_flags_opts, &env);
     try std.testing.expectEqualStrings("/env/hook", from_env.hook.?);
     try std.testing.expectEqualStrings("env-tok", from_env.token.?);
+}
+
+test "hil memprobe defaults to ra8_probe and honors --probe, --jlink, and RA8_PROBE" {
+    const argv = [_][]const u8{
+        "ra8_emulator", "hil",        "memprobe",                 "--board", "ek-ra8d2",
+        "--serial",     "1086567198", "--elf",                    "b.elf",   "--symbol",
+        "g_tick",       "--probe",    "/usr/local/bin/ra8_probe",
+    };
+    const opts = (try parseArgs(&argv)).?;
+    try std.testing.expectEqualStrings("/usr/local/bin/ra8_probe", opts.probe.?);
+
+    var env: std.process.Environ.Map = .init(std.testing.allocator);
+    defer env.deinit();
+    try std.testing.expectEqualStrings("/usr/local/bin/ra8_probe", resolveProbeProgram(opts, &env));
+
+    var base = opts;
+    base.probe = null;
+    try std.testing.expectEqualStrings(commander.defaultProgram(), resolveProbeProgram(base, &env));
+
+    try env.put("RA8_PROBE", "/opt/ra8_probe");
+    try std.testing.expectEqualStrings("/opt/ra8_probe", resolveProbeProgram(base, &env));
+
+    base.jlink = "JLinkExe";
+    try std.testing.expectEqualStrings("JLinkExe", resolveProbeProgram(base, &env));
 }
