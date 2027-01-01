@@ -149,7 +149,7 @@ const SockRig = struct {
             .rx = .{ rx0, rx1 },
             .tx = tx,
         };
-        self.client = proto.Client.init(self.client_conn.transport(), self.rx[0], proto.capabilities);
+        self.client = try proto.Client.init(self.client_conn.transport(), self.rx[0], proto.capabilities);
         self.host = server.Host.init(self.server_conn.transport(), self.rx[1], context);
         try self.handshake();
         return self;

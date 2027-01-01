@@ -80,10 +80,11 @@ try ra8.web.serveWithRegistry(allocator, io, &reg, .{
 
 ## Zig library
 
-Fetch and pin `v0.1.0` in `build.zig.zon`:
+Fetch and pin a release tag or commit SHA in `build.zig.zon`:
 
 ```sh
-zig fetch --save https://github.com/bsikar/ra8-emulator/archive/refs/tags/v0.1.0.tar.gz
+# Pin a release tag (or substitute a 40-char commit SHA on dev):
+zig fetch --save https://github.com/bsikar/ra8-emulator/archive/<COMMIT_OR_TAG>.tar.gz
 ```
 
 Wire the `ra8` module in `build.zig` with `.link_libc = true` on `exe.root_module` (see [tests/consumer/build.zig](tests/consumer/build.zig)):

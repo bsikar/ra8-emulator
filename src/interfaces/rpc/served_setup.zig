@@ -410,7 +410,7 @@ test "an opened image greets a client over a loopback" {
     const client_rx = try gpa.alloc(u8, 2 * Env.max_frame);
     defer gpa.free(client_rx);
     var loop = rpc.Loopback.init(pipes[0], pipes[1]);
-    var client = proto.Client.init(loop.a(), client_rx, proto.capabilities);
+    var client = try proto.Client.init(loop.a(), client_rx, proto.capabilities);
     var host = served.Host.init(loop.b(), opened.rx, &opened.context);
     try client.greet(opened.tx);
     try std.testing.expectEqual(rpc.Step.greeted, try host.poll(opened.tx));

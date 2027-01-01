@@ -134,7 +134,7 @@ pub const RpcLink = struct {
         };
         const lb = &self.backend.loopback;
         lb.loop = rpc.Loopback.init(lb.pipes[0], lb.pipes[1]);
-        self.client = proto.Client.init(lb.loop.a(), self.rx_client, proto.capabilities);
+        self.client = try proto.Client.init(lb.loop.a(), self.rx_client, proto.capabilities);
         lb.host = served.Host.init(lb.loop.b(), lb.rx_host, &lb.slot.context);
 
         try self.client.greet(self.tx);
@@ -185,7 +185,7 @@ pub const RpcLink = struct {
             .ws => |*w| w.transport(),
             .loopback => unreachable,
         };
-        self.client = proto.Client.init(tr, self.rx_client, proto.capabilities);
+        self.client = try proto.Client.init(tr, self.rx_client, proto.capabilities);
         try self.client.greet(self.tx);
         try self.waitReady();
         return self;

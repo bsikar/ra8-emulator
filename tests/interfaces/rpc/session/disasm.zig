@@ -46,7 +46,7 @@ test "pane disassembly wire preserves names locals constant and range refusals" 
     const buffers = try std.testing.allocator.alloc(u8, Env.max_frame * 5);
     defer std.testing.allocator.free(buffers);
     var loop = rpc.Loopback.init(buffers[0..Env.max_frame], buffers[Env.max_frame .. 2 * Env.max_frame]);
-    var client = proto.Client.init(loop.a(), buffers[2 * Env.max_frame .. 3 * Env.max_frame], proto.capabilities);
+    var client = try proto.Client.init(loop.a(), buffers[2 * Env.max_frame .. 3 * Env.max_frame], proto.capabilities);
     var host = served.Host.init(loop.b(), buffers[3 * Env.max_frame .. 4 * Env.max_frame], &context);
     const tx = buffers[4 * Env.max_frame ..];
     try client.greet(tx);

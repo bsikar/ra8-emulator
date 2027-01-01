@@ -24,7 +24,7 @@ pub const Peer = struct {
         errdefer gpa.free(rx);
         const tx = try gpa.alloc(u8, Env.max_frame);
         self.* = .{ .gpa = gpa, .rx = rx, .tx = tx };
-        self.client = proto.Client.init(wire, self.rx, proto.capabilities);
+        self.client = try proto.Client.init(wire, self.rx, proto.capabilities);
         return self;
     }
 

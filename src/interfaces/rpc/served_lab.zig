@@ -396,7 +396,7 @@ test "live Served RPC 0x01AB..0x01AE returns real guest coverage, logic transiti
     const client_rx = try gpa.alloc(u8, 2 * Env.max_frame);
     defer gpa.free(client_rx);
     var loop = rpc.Loopback.init(p0, p1);
-    var client = proto.Client.init(loop.a(), client_rx, proto.capabilities);
+    var client = try proto.Client.init(loop.a(), client_rx, proto.capabilities);
     var host = server.Host.init(loop.b(), opened.rx, &opened.context);
     try client.greet(opened.tx);
     _ = try host.poll(opened.tx);

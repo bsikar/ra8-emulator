@@ -40,7 +40,7 @@ pub const Listener = struct {
     dir: []const u8,
     socket_path: ?[]const u8,
     discovery_path: []const u8,
-    client: ?Client,
+    client: ?*Client,
     gdb: std.ArrayList(*host_gdb.Session),
 
     pub const Client = struct {
@@ -199,7 +199,7 @@ pub const Listener = struct {
     /// waits until the connected one hangs up.
     pub fn answer(self: *Listener, context: *served.Context, tx: []u8) !void {
         if (self.client == null) try self.acceptClient(context);
-        const client = &(self.client orelse return);
+        const client = self.client orelse return;
         _ = client.host.poll(tx) catch {
             self.dropClient();
             return;
@@ -246,20 +246,18 @@ pub const Listener = struct {
         errdefer self.gpa.free(rx);
         const scratch = try self.gpa.alloc(u8, proto.max_payload);
         errdefer self.gpa.free(scratch);
-        self.client = .{
-            .conn = .{ .stream = stream, .io = self.io },
-            .host = undefined,
-            .rx = rx,
-            .context = undefined,
-            .scratch = scratch,
-        };
-        const client = &self.client.?;
+        const client = try self.gpa.create(Client);
+        errdefer self.gpa.destroy(client);
+        client.conn = .{ .stream = stream, .io = self.io };
+        client.rx = rx;
+        client.scratch = scratch;
         client.context = clientContext(context, scratch);
-        client.host = served.Host.init(client.conn.transport(), rx, &client.context);
+        client.host.initInPlace(client.conn.transport(), rx, &client.context);
+        self.client = client;
     }
 
     fn dropClient(self: *Listener) void {
-        const c = &(self.client orelse return);
+        const c = self.client orelse return;
         // Give up the client's own subscriptions and lcd state; the primary
         // context the hooks share is untouched.
         served.forget(&c.context);
@@ -267,6 +265,7 @@ pub const Listener = struct {
         c.conn.close();
         self.gpa.free(c.rx);
         self.gpa.free(c.scratch);
+        self.gpa.destroy(c);
         self.client = null;
     }
 };

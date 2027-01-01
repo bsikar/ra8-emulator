@@ -232,7 +232,7 @@ const Wire = struct {
     }
 
     fn open(self: *Wire, context: *test_served.Context) !void {
-        self.client = proto.Client.init(self.loop.a(), self.rx[0], caps);
+        self.client = try proto.Client.init(self.loop.a(), self.rx[0], caps);
         self.host = test_served.Host.init(self.loop.b(), self.rx[1], context);
         try self.client.greet(self.tx);
         try std.testing.expectEqual(rpc.Step.greeted, try self.host.poll(self.tx));
