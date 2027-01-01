@@ -34,14 +34,18 @@ const sigtrap: u8 = 0x05;
 const sigsegv: u8 = 0x0b;
 
 /// The Zig session gdb drives, with why it last stopped.
+/// Optional callback invoked between continue chunks to flush live ITM/UART `O` packets (RA8EMU-1711).
+pub const LiveOut = struct {
+    context: *anyopaque,
+    flushFn: *const fn (*anyopaque) void,
+};
+
 pub const Target = struct {
+    live_out: ?LiveOut = null,
     session: *session_api.Session,
     /// Asked between budgets while a continue runs; null runs one budget.
     poll: ?debug_session.Poll = null,
-    /// The harness-owned control plane (time-travel design section 3): a
-    /// front end that sets it runs `c` and `s` through command + finish and
-    /// keeps its poll. Null keeps the legacy budget loop for the no-poll
-    /// one-budget contract and the GUI's pump mode (unit 15).
+    /// Optional harness control plane for transport-driven run/reverse.
     transport: ?*transport_mod.Transport = null,
     /// The wall `finish` paces against; the front end owns its own.
     wall: transport_mod.Wall,
@@ -61,11 +65,12 @@ pub const Target = struct {
 pub fn handles(request: []const u8) bool {
     if (request.len == 0) return false;
     if (std.mem.startsWith(u8, request, "vCont")) return true;
+    if (std.mem.startsWith(u8, request, "vRun")) return true;
     if (std.mem.eql(u8, request, "qfThreadInfo") or std.mem.eql(u8, request, "qsThreadInfo")) return true;
     if (std.mem.startsWith(u8, request, "qThreadExtraInfo,")) return true;
     if (std.mem.eql(u8, request, "qC")) return true;
     return switch (request[0]) {
-        'b', 'c', 's', '?', 'H', 'T' => true,
+        'b', 'c', 's', '?', 'H', 'T', 'R' => true,
         else => false,
     };
 }
@@ -73,8 +78,7 @@ pub fn handles(request: []const u8) bool {
 /// The reply to a run-control or thread request (`handles` says which).
 pub fn answer(target: *Target, request: []const u8, out: []u8) Error![]const u8 {
     if (request.len == 0) return out[0..0];
-    if (std.mem.eql(u8, request, "vCont?")) return copy(out, vcont_actions);
-    if (std.mem.startsWith(u8, request, "vCont;")) return vcont(target, request["vCont;".len..], out);
+    if (request[0] == 'v') return answerV(target, request, out);
     if (std.mem.eql(u8, request, "qfThreadInfo")) return copy(out, if (!secondAttached(target))
         "m1"
     else
@@ -91,12 +95,20 @@ pub fn answer(target: *Target, request: []const u8, out: []u8) Error![]const u8 
         '?' => stopReply(target, out),
         'H' => copy(out, if (validSelect(request) and select(target, request[2..])) "OK" else request_error),
         'T' => copy(out, if (alive(target, request[1..])) "OK" else request_error),
+        'R' => restartTarget(target, out, false),
         else => out[0..0],
     };
 }
 
 /// Only the first action matters: one core runs at a time, and a thread
 /// on it selects that core first.
+fn answerV(target: *Target, request: []const u8, out: []u8) Error![]const u8 {
+    if (std.mem.eql(u8, request, "vCont?")) return copy(out, vcont_actions);
+    if (std.mem.startsWith(u8, request, "vCont;")) return vcont(target, request["vCont;".len..], out);
+    if (std.mem.startsWith(u8, request, "vRun")) return restartTarget(target, out, true);
+    return out[0..0];
+}
+
 fn vcont(target: *Target, actions: []const u8, out: []u8) Error![]const u8 {
     const first = actions[0 .. std.mem.indexOfScalar(u8, actions, ';') orelse actions.len];
     if (first.len == 0) return copy(out, request_error);
@@ -110,12 +122,7 @@ fn vcont(target: *Target, actions: []const u8, out: []u8) Error![]const u8 {
     };
 }
 
-/// The reverse packets: `bs` puts the run one recorded stop back, `bc`
-/// rewinds to the newest breakpoint or fault behind it in the recorded
-/// window, the window's oldest stop when `bc` finds neither (RA8EMU-1170).
-/// With a transport plane bound both go through the plane's own jobs, the
-/// reverse-continue over the committed log; without one the in-session
-/// ring answers, and without a history the reply is the error.
+/// Reverse execution (`bs`/`bc`) over transport or in-session history.
 fn findReverseTarget(target: *Target, history: anytype, step: bool) ?u32 {
     const total = history.len();
     if (total == 0) return null;
@@ -152,6 +159,7 @@ fn resume_(target: *Target, command: session_api.Run, out: []u8) Error![]const u
     if (target.transport) |plane| return transportResume(target, plane, command, out);
     var ended = target.session.run(target.session.currentCore(), command) catch return copy(out, request_error);
     while (command == .cont and ended == .count) {
+        if (target.live_out) |lo| lo.flushFn(lo.context);
         const poll = target.poll orelse break;
         if (poll.check(poll.context)) {
             const stopped = target.session.interrupt(
@@ -172,11 +180,7 @@ fn resume_(target: *Target, command: session_api.Run, out: []u8) Error![]const u
 
 /// Why the core last stopped, as gdb reads it.
 fn stopReply(target: *Target, out: []u8) Error![]const u8 {
-    // The read gate (the contract's "reads return busy{state}" while a
-    // job moves): a job in flight has not stopped, so the stale last
-    // stop stays unspoken and the empty payload answers as pump mode
-    // does while it still runs. The busy state itself rides the
-    // transport report, where the front ends read it.
+    // A job in flight has not stopped yet; reply empty while busy.
     if (target.pending) return out[0..0];
     if (target.transport) |plane| {
         if (plane.busy() != null) return out[0..0];
@@ -322,13 +326,21 @@ fn transportResume(
 }
 
 /// The transport's poll, answering the same check the budget loop asked.
+fn restartTarget(target: *Target, out: []u8, send_stop: bool) Error![]const u8 {
+    target.session.resetImage() catch return copy(out, request_error);
+    target.last = null;
+    target.back = 0;
+    return if (send_stop) reply(target, out, sigtrap) else out[0..0];
+}
+
 fn transportPoll(target: *Target) ?transport_mod.Poll {
-    if (target.poll == null) return null;
+    if (target.poll == null and target.live_out == null) return null;
     return .{ .context = target, .pollFn = gdbPoll };
 }
 
 fn gdbPoll(context: *anyopaque) bool {
     const target: *Target = @ptrCast(@alignCast(context));
+    if (target.live_out) |lo| lo.flushFn(lo.context);
     const poll = target.poll orelse return false;
     return poll.check(poll.context);
 }

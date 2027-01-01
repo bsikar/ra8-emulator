@@ -1,6 +1,7 @@
 //! `ra8_emulator --web` CLI workbench subcommand (`cli_app.web`, RA8EMU-1607).
 const std = @import("std");
 
+const cli_diag = @import("cli_diag.zig");
 const web = @import("ra8_web");
 
 pub const usage_text =
@@ -23,6 +24,7 @@ pub const ParsedArgs = struct {
 };
 
 pub fn hasWebFlag(argv: []const []const u8) bool {
+    if (argv.len >= 2 and std.mem.eql(u8, argv[1], "serve")) return false;
     if (argv.len >= 2 and std.mem.eql(u8, argv[1], "web")) return true;
     for (argv[1..]) |arg| {
         if (std.mem.eql(u8, arg, "--web")) return true;
@@ -93,7 +95,7 @@ pub fn run(
         return 2;
     };
     if (parsed.show_help) {
-        std.debug.print("{s}", .{usage_text});
+        cli_diag.writeStdout(io, usage_text);
         return 0;
     }
     const bind_addr = std.Io.net.IpAddress.parse(parsed.opts.bind, parsed.opts.port) catch {
@@ -110,7 +112,10 @@ pub fn run(
     var custom_html: ?[]u8 = null;
     defer if (custom_html) |h| allocator.free(h);
     if (parsed.html_path) |path| {
-        custom_html = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(2 * 1024 * 1024));
+        custom_html = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(2 * 1024 * 1024)) catch |err| {
+            std.debug.print("ra8_emulator --web: cannot read --html '{s}': {s}\n", .{ path, @errorName(err) });
+            return 1;
+        };
         parsed.opts.html_override = custom_html;
     }
     web.serveBuiltIn(allocator, io, parsed.opts) catch |err| {
@@ -124,6 +129,7 @@ test "web CLI parser handles --web flags, positional ELF, and RA8_WEB_TOKEN fall
     try std.testing.expect(hasWebFlag(&.{ "ra8_emulator", "--web", "--port", "9090" }));
     try std.testing.expect(hasWebFlag(&.{ "ra8_emulator", "app.elf", "--web" }));
     try std.testing.expect(!hasWebFlag(&.{ "ra8_emulator", "app.elf" }));
+    try std.testing.expect(!hasWebFlag(&.{ "ra8_emulator", "serve", "--web" }));
 
     const parsed = try parseArgs(
         &.{ "ra8_emulator", "--web", "--bind", "0.0.0.0", "--port", "9090", "--part", "ra8p1", "--sd-image", "sd.img", "--sd-writable", "fw.elf" },

@@ -22,7 +22,7 @@
 
 const std = @import("std");
 
-const cli = @import("cli.zig");
+const cli_diag = @import("cli_diag.zig");
 const cpu_choice = @import("ra8_chip").core.cpu.choice;
 const machine_mod = @import("ra8_chip").core.machine;
 const script = @import("ra8_session").script;
@@ -30,10 +30,12 @@ const session_mod = @import("ra8_session").session;
 const zig_debug_front = @import("zig/debug_front.zig");
 
 pub const usage =
-    \\usage: ra8_emulator <firmware.elf> [--cpu1 IMAGE.elf] --debug-script FILE
-    \\       ra8_emulator <firmware.elf> [--cpu1 IMAGE.elf] --debug
-    \\       ra8_emulator <firmware.elf> [--cpu1 IMAGE.elf] --gdb PORT
-    \\       --cpu zig may go anywhere
+    \\usage: ra8_emulator [options] <firmware.elf> --debug-script FILE
+    \\       ra8_emulator [options] <firmware.elf> --debug
+    \\       ra8_emulator [options] <firmware.elf> --gdb PORT [--persist]
+    \\  options: [--part NAME] [--cpu1 IMAGE.elf] [--cpu zig]
+    \\           [--board-profile FILE] [--sd-image PATH [--sd-writable]]
+    \\           [--history DIR|off]
     \\
 ;
 
@@ -49,10 +51,15 @@ pub const flags = struct {
     pub const script = "--debug-script";
     pub const interactive = "--debug";
     pub const gdb = "--gdb";
+    pub const persist = "--persist";
     pub const cpu1 = "--cpu1";
     pub const cpu = "--cpu";
     pub const part = "--part";
     pub const device = "--device";
+    pub const board_profile = "--board-profile";
+    pub const sd_image = "--sd-image";
+    pub const sd_writable = "--sd-writable";
+    pub const history = "--history";
 };
 
 pub const Mode = union(enum) {
@@ -73,14 +80,20 @@ pub const Request = struct {
     cpu: cpu_choice.Choice = .zig,
     /// Which machine the session models (`--part`, anywhere on the line).
     machine: *const machine_mod.Machine = &machine_mod.catalog.ra8d2,
+    /// Keep listening for subsequent GDB connections after detach/close (`--persist`).
+    persist: bool = false,
+    /// Optional board profile file path (`--board-profile`).
+    board_profile: ?[]const u8 = null,
+    /// Optional sparse SDHI raw image path (`--sd-image`) and writeback (`--sd-writable`).
+    sd_image: ?[]const u8 = null,
+    sd_writable: bool = false,
+    /// Optional history spec (`--history DIR|off`).
+    history: ?[]const u8 = null,
 };
-
-/// The most arguments a debugger command line carries.
-const max_args = 16;
 
 /// The debugger request the command line makes, or null when it asks for
 /// an ordinary run. A malformed debugger command line is reported as such
-/// rather than handed to the ordinary parser.
+/// rather than handed to the ordinary parser. Flags and image may appear in any order.
 pub fn wanted(argv: []const []const u8) ?error{BadUsage}!Request {
     return wantedWithCatalog(argv, &machine_mod.catalog.all);
 }
@@ -90,80 +103,96 @@ fn wantedWithCatalog(
     machines: []const *const machine_mod.Machine,
 ) ?error{BadUsage}!Request {
     if (!hasDebugFlag(argv)) return null;
-    var rest_buffer: [max_args][]const u8 = undefined;
-    const globals = stripGlobals(argv, machines, &rest_buffer) catch |err| return err;
-    var request = (plain(globals.rest) orelse return null) catch |err| return err;
-    request.cpu = globals.cpu;
-    request.machine = globals.machine;
-    if (request.cpu1 != null and !request.machine.hasSecond()) return error.BadUsage;
-    return request;
+    var req: Request = .{ .mode = .interactive };
+    var mode_set = false;
+    var image_set = false;
+    var index: usize = if (argv.len > 0) 1 else 0;
+    while (index < argv.len) : (index += 1) {
+        const arg = argv[index];
+        if (try parseModeFlag(&req, &mode_set, argv, &index)) continue;
+        if (try parseOptionFlag(&req, machines, argv, &index)) continue;
+        if (arg.len == 0 or arg[0] == '-' or image_set) return error.BadUsage;
+        req.image = arg;
+        image_set = true;
+    }
+    try validateRequest(req, mode_set, image_set);
+    return req;
 }
 
-const Globals = struct {
-    rest: []const []const u8,
-    cpu: cpu_choice.Choice,
-    machine: *const machine_mod.Machine,
-};
+fn validateRequest(req: Request, mode_set: bool, image_set: bool) error{BadUsage}!void {
+    if (!mode_set or !image_set) return error.BadUsage;
+    if (req.cpu1 != null and !req.machine.hasSecond()) return error.BadUsage;
+    if (req.sd_writable and req.sd_image == null) return error.BadUsage;
+    if (req.persist and req.mode != .gdb) return error.BadUsage;
+}
 
 fn hasDebugFlag(argv: []const []const u8) bool {
-    for (argv) |arg| if (isDebugFlag(arg)) return true;
+    if (argv.len <= 1) return false;
+    for (argv[1..]) |arg| if (isDebugFlag(arg)) return true;
     return false;
 }
 
-fn stripGlobals(
-    argv: []const []const u8,
-    machines: []const *const machine_mod.Machine,
-    buf: *[max_args][]const u8,
-) error{BadUsage}!Globals {
-    var rest: std.ArrayList([]const u8) = .initBuffer(buf);
-    var cpu: cpu_choice.Choice = .zig;
-    var chosen: *const machine_mod.Machine = &machine_mod.catalog.ra8d2;
-    // The program name is never a flag, whatever it is called.
-    const program = argv[0..@min(1, argv.len)];
-    rest.appendSliceAssumeCapacity(program);
-    var index: usize = program.len;
-    while (index < argv.len) : (index += 1) {
-        if (std.mem.eql(u8, argv[index], flags.cpu)) {
-            index += 1;
-            if (index >= argv.len) return error.BadUsage;
-            cpu = cpu_choice.Choice.parse(argv[index]) orelse return error.BadUsage;
-        } else if (isPartFlag(argv[index])) {
-            index += 1;
-            if (index >= argv.len) return error.BadUsage;
-            chosen = machine_mod.catalog.findIn(machines, argv[index]) orelse return error.BadUsage;
-        } else rest.appendBounded(argv[index]) catch return error.BadUsage;
+fn nextArg(argv: []const []const u8, index: *usize) error{BadUsage}![]const u8 {
+    index.* += 1;
+    if (index.* >= argv.len) return error.BadUsage;
+    return argv[index.*];
+}
+
+fn parseModeFlag(req: *Request, mode_set: *bool, argv: []const []const u8, index: *usize) error{BadUsage}!bool {
+    const arg = argv[index.*];
+    if (std.mem.eql(u8, arg, flags.interactive)) {
+        if (mode_set.*) return error.BadUsage;
+        req.mode = .interactive;
+        mode_set.* = true;
+        return true;
     }
-    return .{ .rest = rest.items, .cpu = cpu, .machine = chosen };
+    if (std.mem.eql(u8, arg, flags.gdb)) {
+        if (mode_set.*) return error.BadUsage;
+        const raw = try nextArg(argv, index);
+        const port = std.fmt.parseInt(u16, raw, 10) catch return error.BadUsage;
+        req.mode = .{ .gdb = port };
+        mode_set.* = true;
+        return true;
+    }
+    if (std.mem.eql(u8, arg, flags.script)) {
+        if (mode_set.*) return error.BadUsage;
+        req.mode = .{ .script = try nextArg(argv, index) };
+        mode_set.* = true;
+        return true;
+    }
+    return false;
+}
+
+fn parseOptionFlag(
+    req: *Request,
+    machines: []const *const machine_mod.Machine,
+    argv: []const []const u8,
+    index: *usize,
+) error{BadUsage}!bool {
+    const arg = argv[index.*];
+    if (std.mem.eql(u8, arg, flags.cpu)) {
+        req.cpu = cpu_choice.Choice.parse(try nextArg(argv, index)) orelse return error.BadUsage;
+    } else if (isPartFlag(arg)) {
+        req.machine = machine_mod.catalog.findIn(machines, try nextArg(argv, index)) orelse return error.BadUsage;
+    } else if (std.mem.eql(u8, arg, flags.cpu1)) {
+        if (req.cpu1 != null) return error.BadUsage;
+        req.cpu1 = try nextArg(argv, index);
+    } else if (std.mem.eql(u8, arg, flags.persist)) {
+        req.persist = true;
+    } else if (std.mem.eql(u8, arg, flags.board_profile)) {
+        req.board_profile = try nextArg(argv, index);
+    } else if (std.mem.eql(u8, arg, flags.sd_image)) {
+        req.sd_image = try nextArg(argv, index);
+    } else if (std.mem.eql(u8, arg, flags.sd_writable)) {
+        req.sd_writable = true;
+    } else if (std.mem.eql(u8, arg, flags.history)) {
+        req.history = try nextArg(argv, index);
+    } else return false;
+    return true;
 }
 
 fn isPartFlag(arg: []const u8) bool {
     return std.mem.eql(u8, arg, flags.part) or std.mem.eql(u8, arg, flags.device);
-}
-
-/// `wanted` with `--cpu` taken out.
-fn plain(argv: []const []const u8) ?error{BadUsage}!Request {
-    const at = for (argv, 0..) |arg, index| {
-        if (isDebugFlag(arg)) break index;
-    } else return null;
-    var request = Request{ .mode = .interactive };
-    var index: usize = 2;
-    if (index + 1 < argv.len and std.mem.eql(u8, argv[index], flags.cpu1)) {
-        request.cpu1 = argv[index + 1];
-        index += 2;
-    }
-    if (index != at) return error.BadUsage;
-    request.image = argv[1];
-    if (std.mem.eql(u8, argv[at], flags.interactive)) {
-        return if (argv.len == at + 1) request else error.BadUsage;
-    }
-    if (argv.len != at + 2) return error.BadUsage;
-    if (std.mem.eql(u8, argv[at], flags.gdb)) {
-        const port = std.fmt.parseInt(u16, argv[at + 1], 10) catch return error.BadUsage;
-        request.mode = .{ .gdb = port };
-        return request;
-    }
-    request.mode = .{ .script = argv[at + 1] };
-    return request;
 }
 
 fn isDebugFlag(arg: []const u8) bool {
@@ -177,8 +206,18 @@ fn isDebugFlag(arg: []const u8) bool {
 /// debugger's usage when it is malformed, or the run usage when it was
 /// never a debugger invocation at all.
 pub fn refused(allocator: std.mem.Allocator, io: std.Io, argv: []const []const u8) !u8 {
+    return refusedWithError(allocator, io, argv, error.UnknownFlag, .{});
+}
+
+pub fn refusedWithError(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    argv: []const []const u8,
+    err: anyerror,
+    diag: cli_diag.Diag,
+) !u8 {
     const asked = wanted(argv) orelse {
-        std.debug.print("{s}", .{cli.usage});
+        cli_diag.printParseError(err, diag);
         return 2;
     };
     const request = asked catch {
@@ -258,9 +297,11 @@ test "a debugger flag mixed with run flags, or missing its file, is bad usage" {
     try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--debug-script" }).?);
     try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--debug", "--ms", "2" }).?);
     try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--ms", "2", "--debug" }).?);
-    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "--debug", "fw.elf" }).?);
     try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--cpu1", "--debug" }).?);
-    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--debug", "--cpu1", "c.elf" }).?);
+    const before = try wanted(&.{ "ra8_emulator", "--debug", "fw.elf" }).?;
+    try std.testing.expectEqualStrings("fw.elf", before.image);
+    const after = try wanted(&.{ "ra8_emulator", "fw.elf", "--debug", "--cpu1", "c.elf" }).?;
+    try std.testing.expectEqualStrings("c.elf", after.cpu1.?);
 }
 
 test "--gdb takes a port, after the second core's image when there is one" {
@@ -357,4 +398,32 @@ test "converseFrom handles Windows CRLF lines and overlong lines terminated at E
     var chunk = ChunkReader.init("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", &scratch);
     try converseFrom(&chunk.reader, &dummy, &out.writer);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "error: LineTooLong\n") != null);
+}
+
+test "gdb accepts flexible flag order, --persist, --board-profile, --sd-image, and --history (RA8EMU-1711)" {
+    const req = try wanted(&.{
+        "ra8_emulator",
+        "--gdb",
+        "3333",
+        "--persist",
+        "--board-profile",
+        "ek.toml",
+        "--sd-image",
+        "sd.img",
+        "--sd-writable",
+        "--history",
+        "off",
+        "fw.elf",
+        "--cpu1",
+        "c1.elf",
+    }).?;
+    try std.testing.expectEqual(@as(u16, 3333), req.mode.gdb);
+    try std.testing.expect(req.persist);
+    try std.testing.expectEqualStrings("fw.elf", req.image);
+    try std.testing.expectEqualStrings("c1.elf", req.cpu1.?);
+    try std.testing.expectEqualStrings("ek.toml", req.board_profile.?);
+    try std.testing.expectEqualStrings("sd.img", req.sd_image.?);
+    try std.testing.expect(req.sd_writable);
+    try std.testing.expectEqualStrings("off", req.history.?);
+    try std.testing.expectError(error.BadUsage, wanted(&.{ "ra8_emulator", "fw.elf", "--debug", "--persist" }).?);
 }

@@ -401,7 +401,7 @@ test "hil memprobe parseArgs parses flags and handles help" {
         "--board",
         "ek-ra8d2",
         "--serial",
-        "001086567198",
+        "000000000001",
         "--elf",
         "blink.elf",
         "--symbol",
@@ -417,7 +417,7 @@ test "hil memprobe parseArgs parses flags and handles help" {
     };
     const opts = (try parseArgs(&argv)).?;
     try std.testing.expectEqualStrings("ek-ra8d2", opts.board);
-    try std.testing.expectEqual(@as(u64, 1086567198), opts.serial);
+    try std.testing.expectEqual(@as(u64, 1), opts.serial);
     try std.testing.expectEqualStrings("blink.elf", opts.elf);
     try std.testing.expectEqualStrings("g_blink_tick", opts.symbol);
     try std.testing.expectEqual(@as(u32, 5), opts.min_advance);
@@ -455,7 +455,7 @@ test "hil memprobe parseArgs parses lease-hook and lease-token and resolveLease 
         "--board",
         "ek-ra8d2",
         "--serial",
-        "001086567198",
+        "000000000001",
         "--elf",
         "blink.elf",
         "--symbol",
@@ -463,12 +463,12 @@ test "hil memprobe parseArgs parses lease-hook and lease-token and resolveLease 
         "--lease-hook",
         "/usr/local/bin/lease-hook",
         "--lease-token",
-        "ek-ra8d2:001086567198:3:9999999999:" ++ "abababababababababababababababababababababababababababababababab",
+        "ek-ra8d2:000000000001:3:9999999999:" ++ "abababababababababababababababababababababababababababababababab",
     };
     const opts = (try parseArgs(&argv)).?;
     try std.testing.expectEqualStrings("/usr/local/bin/lease-hook", opts.lease_hook.?);
     try std.testing.expectEqualStrings(
-        "ek-ra8d2:001086567198:3:9999999999:" ++ "abababababababababababababababababababababababababababababababab",
+        "ek-ra8d2:000000000001:3:9999999999:" ++ "abababababababababababababababababababababababababababababababab",
         opts.lease_token.?,
     );
 
@@ -479,7 +479,7 @@ test "hil memprobe parseArgs parses lease-hook and lease-token and resolveLease 
         "--board",
         "ek-ra8d2",
         "--serial",
-        "001086567198",
+        "000000000001",
         "--elf",
         "blink.elf",
         "--symbol",
@@ -497,7 +497,7 @@ test "hil memprobe parseArgs parses lease-hook and lease-token and resolveLease 
     const from_cli = resolveLease(opts, &env);
     try std.testing.expectEqualStrings("/usr/local/bin/lease-hook", from_cli.hook.?);
     try std.testing.expectEqualStrings(
-        "ek-ra8d2:001086567198:3:9999999999:" ++ "abababababababababababababababababababababababababababababababab",
+        "ek-ra8d2:000000000001:3:9999999999:" ++ "abababababababababababababababababababababababababababababababab",
         from_cli.token.?,
     );
 

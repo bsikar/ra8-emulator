@@ -6,6 +6,7 @@ pub const completion = @import("completion.zig");
 pub const http_auth = @import("http_auth.zig");
 pub const http_cli = @import("http_cli.zig");
 pub const http_handlers = @import("http_handlers.zig");
+pub const http_jwks_fetch = @import("http_jwks_fetch.zig");
 pub const http_jwt = @import("http_jwt.zig");
 pub const http_security = @import("http_security.zig");
 pub const http_server = @import("http_server.zig");

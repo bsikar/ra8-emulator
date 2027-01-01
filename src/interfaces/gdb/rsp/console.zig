@@ -9,6 +9,7 @@ const std = @import("std");
 
 const itm = @import("ra8_chip").periph.itm;
 const packet = @import("packet.zig");
+const session_api = @import("ra8_session").api;
 
 pub const limits = struct {
     /// Text bytes per packet; its hex plus the `O` stays well inside the
@@ -28,16 +29,39 @@ pub fn resumes(request: []const u8) bool {
 /// Send port 0's text, and a note of any characters it dropped, as framed
 /// `O` packets, then clear it. `framed` is scratch for each frame.
 pub fn send(writer: anytype, port: *itm.Itm, framed: []u8) !void {
-    try text(writer, port.output(), framed);
+    try sendText(writer, port.output(), framed);
     if (port.dropped != 0) {
         var note: [48]u8 = undefined;
         const said = std.fmt.bufPrint(&note, "({d} characters dropped)\n", .{port.dropped}) catch &note;
-        try text(writer, said, framed);
+        try sendText(writer, said, framed);
     }
     port.clear();
 }
 
-fn text(writer: anytype, bytes: []const u8, framed: []u8) !void {
+/// Drain pending SCI UART TX bytes from `live` subscriber `sub_id` as framed `O` packets (RA8EMU-1711).
+pub fn sendUart(writer: anytype, live: *session_api.Session, sub_id: usize, framed: []u8) !void {
+    var events: [64]session_api.Event = undefined;
+    var buf: [limits.chunk]u8 = undefined;
+    var used: usize = 0;
+    var rounds: usize = 0;
+    while (rounds < 16) : (rounds += 1) {
+        const read = live.pollEvents(sub_id, &events) orelse break;
+        if (read.count == 0) break;
+        for (events[0..read.count]) |ev| {
+            if (ev.kind != .uart_byte) continue;
+            if (used == buf.len) {
+                try sendText(writer, buf[0..used], framed);
+                used = 0;
+            }
+            buf[used] = ev.payload.uart.byte;
+            used += 1;
+        }
+        if (read.count < events.len) break;
+    }
+    if (used > 0) try sendText(writer, buf[0..used], framed);
+}
+
+pub fn sendText(writer: anytype, bytes: []const u8, framed: []u8) !void {
     var payload: [1 + 2 * limits.chunk]u8 = undefined;
     payload[0] = 'O';
     var rest = bytes;

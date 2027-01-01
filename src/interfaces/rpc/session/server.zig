@@ -224,7 +224,8 @@ fn pumpFeeds(context: *Context, server: anytype, tx: []u8) !void {
         try targets.pump(context, server, tx);
         try custodian.pump(context, server, tx);
     }
-    if (context.session == null) return;
+    const sess = context.session orelse return;
+    context.ext.drain(sess);
     try uart_feed.pump(context, server, tx);
     try lcd_feed.pump(context, server, tx);
     try event_feed.pump(context, server, tx);

@@ -2,6 +2,11 @@
 //! so src/interfaces/cli/cli.zig stays one purpose and under its cap.
 pub const text =
     "usage: ra8_emulator <firmware.elf> [--instructions N] [--part NAME]\n" ++
+    "       ra8_emulator [-h|--help] [-V|--version]\n" ++
+    "       ra8_emulator web|--web [options] [CPU0.elf]\n" ++
+    "       ra8_emulator <firmware.elf> --gdb PORT | --debug | --debug-script FILE\n" ++
+    "       ra8_emulator dap [--part NAME] PORT [IMAGE]\n" ++
+    "       ra8_emulator mcp [options] | token <subcommand>\n" ++
     "       ra8_emulator --map <firmware.elf>\n" ++
     "       ra8_emulator serve --stdio <firmware.elf>\n" ++
     "       ra8_emulator serve --listen unix:PATH|tcp:[HOST]:PORT <firmware.elf>\n" ++
@@ -50,8 +55,19 @@ pub const text =
     "  --sd-save IMAGE    the same card, written back over IMAGE when the\n" ++
     "                     run ends (temp file, fsync, rename); --sd\n" ++
     "                     leaves IMAGE untouched\n" ++
-    "  --web              start the browser workbench (--bind, --port, --token,\n" ++
-    "                     --board, --cpu0, --cpu1, --sd-image, --sd-writable)\n" ++
+    "  -h, --help         show this help text on stdout and exit 0\n" ++
+    "  -V, --version      print the emulator version and exit 0\n" ++
+    "  --web / web        start the browser workbench (--bind, --port, --token /\n" ++
+    "                     RA8_WEB_TOKEN, --board/--part, --cpu0, --cpu1,\n" ++
+    "                     --sd-image, --sd-writable, --html, --paused)\n" ++
+    "  --gdb PORT         start a GDB RSP server on 127.0.0.1:PORT\n" ++
+    "  --debug            start an interactive debugger shell on stdin/stdout\n" ++
+    "  --debug-script F   replay debugger commands from file F\n" ++
+    "  dap PORT [ELF]     start a Debug Adapter Protocol server on TCP PORT\n" ++
+    "  mcp [options]      run the MCP stdio tool server (or serve --mcp-http)\n" ++
+    "  token <cmd>        mint or inspect authentication tokens and policies\n" ++
+    "  history --root D   inspect, prune, thin, reroot, or replay-elf a history root\n" ++
+    "  sweep / hil ...    run parameter sweeps or HIL memory-probe commands\n" ++
     "  --sd-image IMAGE   back the SDHI card with a raw image (whole 512 KiB\n" ++
     "                     units); writes stay in memory unless --sd-writable,\n" ++
     "                     which writes the card back over IMAGE at the end\n" ++

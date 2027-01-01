@@ -161,7 +161,7 @@ pub const Connection = struct {
         if (ws_handshake.isPartialHttpPrefix(available)) return false;
         if (self.wantsOAuthMetadata(available)) return self.finishOAuthMetadata(available);
         if (std.mem.startsWith(u8, available, "GET ")) return self.finishWsUpgrade(available);
-        if (self.wantsTicket(available)) return self.finishTicketExchange(available);
+        if (ws_handshake.isTicketExchange(available)) return self.finishTicketExchange(available);
         if (self.authEnabled()) return error.BadMessage;
         self.state = .raw;
         self.granted_role = .controller;
@@ -175,9 +175,6 @@ pub const Connection = struct {
 
     fn wantsOAuthMetadata(self: *const Connection, avail: []const u8) bool {
         return self.oauth_resource != null and self.oauth_issuer != null and ws_handshake.isOAuthMetadata(avail);
-    }
-    fn wantsTicket(self: *const Connection, avail: []const u8) bool {
-        return self.tickets != null and self.auth_policy == null and ws_handshake.isTicketExchange(avail);
     }
     fn finishOAuthMetadata(self: *Connection, avail: []const u8) rpc.Transport.Error!bool {
         if (ws_handshake.findHeaderEnd(avail) == null) return self.incompleteHttp();
@@ -206,6 +203,10 @@ pub const Connection = struct {
     }
     fn finishTicketExchange(self: *Connection, available: []const u8) rpc.Transport.Error!bool {
         const end_idx = ws_handshake.findHeaderEnd(available) orelse return self.incompleteHttp();
+        if (self.tickets == null or self.auth_policy != null) {
+            self.sendRawHttp(ws_handshake.not_found_response);
+            return error.BadMessage;
+        }
         const req = ws_handshake.parseTicketRequest(available[0..end_idx], self.policy) catch |err| {
             self.sendRawHttp(ws_handshake.errorResponse(err));
             return error.BadMessage;
@@ -891,4 +892,29 @@ test "ws_transport skips zero-length binary and continuation frames without stal
     try std.testing.expectEqualStrings("after_empty", rx_buf[0..n1]);
     const n2 = try server_t.vtable.receive(server_t.ctx, &rx_buf);
     try std.testing.expectEqualStrings("ok", rx_buf[0..n2]);
+}
+
+test "RA8EMU-1717: POST /auth/ws-ticket under --auth-policy returns HTTP 404 Not Found cleanly" {
+    const policy_json =
+        "{\"tokens\":[{\"id\":\"a1\"," ++
+        "\"token_sha256\":\"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"," ++
+        "\"principal\":\"ai-analyst\",\"kind\":\"mcp_analyst\"}]}";
+    const pf = try auth_policy.PolicyFile.parseJson(std.testing.allocator, policy_json);
+    var tickets: ws_tickets.Store = .{};
+    var peers = try testPair();
+    defer for (&peers) |*peer| {
+        peer.close();
+    };
+    peers[0].auth_policy = &pf;
+    peers[0].tickets = &tickets;
+
+    const post =
+        "POST /auth/ws-ticket HTTP/1.1\r\nHost: 127.0.0.1:4567\r\n" ++
+        "Authorization: Bearer hello\r\nContent-Length: 0\r\n\r\n";
+    try sock_ready.sendAll(test_io, peers[1].stream.socket.handle, post, 1000);
+    try std.testing.expect((try sock_ready.wait(test_io, peers[0].stream.socket.handle, 1000)).any());
+    try std.testing.expectError(error.BadMessage, peers[0].pollDetect());
+    var resp_buf: [256]u8 = undefined;
+    const resp = try readHttpReply(&peers[1], &resp_buf);
+    try std.testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 404 Not Found\r\n"));
 }

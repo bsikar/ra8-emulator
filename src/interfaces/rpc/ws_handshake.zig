@@ -16,6 +16,7 @@ pub const Policy = ws_policy.Policy;
 pub const bad_request_response = ws_policy.bad_request_response;
 pub const unauthorized_response = ws_policy.unauthorized_response;
 pub const forbidden_response = ws_policy.forbidden_response;
+pub const not_found_response = ws_policy.not_found_response;
 pub const misdirected_response = ws_policy.misdirected_response;
 pub const too_many_requests_response = ws_policy.too_many_requests_response;
 pub const service_unavailable_response = ws_policy.service_unavailable_response;

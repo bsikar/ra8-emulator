@@ -103,7 +103,7 @@ pub fn receivePipe(
     return verifyAndParse(T, allocator, session, line);
 }
 
-fn verifyAndParse(
+pub fn verifyAndParse(
     comptime T: type,
     allocator: std.mem.Allocator,
     session: *auth.Session,

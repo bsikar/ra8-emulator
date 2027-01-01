@@ -7,12 +7,12 @@ const auth_policy_mod = @import("ra8_rpc").auth_policy;
 const auth_rate = @import("auth_rate.zig");
 const Connection = @import("ra8_rpc").ws_transport.Connection;
 const loop = @import("loop.zig");
+const mux_slots = @import("mux_slots.zig");
 const observer_ctx = @import("observer_ctx.zig");
 const proto = @import("ra8_rpc").session.rpc;
 const rpc = @import("ra8_rpc_wire");
 const served = @import("ra8_rpc").session.server;
 const sock_ready = @import("ra8_host").sock.ready;
-const sock_unix = @import("ra8_host").sock.unix;
 const ws_handshake = @import("ra8_rpc").ws_handshake;
 const ws_tickets = @import("ra8_rpc").ws_tickets;
 
@@ -22,6 +22,7 @@ pub const human_slots: usize = 2;
 pub const observer_slots: usize = 16;
 pub const max_peers: usize = human_slots + observer_slots;
 pub const default_handshake_deadline_ns: i96 = 5 * std.time.ns_per_s;
+pub const default_max_handshakes_per_ip: usize = 4;
 
 const obs_rx_bytes: usize = 16 * 1024;
 const ping_interval_ns: i96 = 15 * std.time.ns_per_s;
@@ -34,26 +35,10 @@ pub const Options = struct {
     allow_hosts: []const []const u8 = &.{},
     read_only: bool = false,
     handshake_deadline_ns: i96 = default_handshake_deadline_ns,
+    max_handshakes_per_ip: usize = default_max_handshakes_per_ip,
 };
 
-pub const ServerHandle = union(enum) {
-    unix: *sock_unix.Listener,
-    tcp: *std.Io.net.Server,
-
-    fn ready(self: ServerHandle, io: std.Io, wait_ms: i32) !bool {
-        return switch (self) {
-            .unix => |u| (try sock_unix.wait(io, u.handle(), wait_ms)).any(),
-            .tcp => |t| (try sock_ready.wait(io, t.socket.handle, wait_ms)).any(),
-        };
-    }
-
-    fn accept(self: ServerHandle, io: std.Io) !std.Io.net.Stream {
-        return switch (self) {
-            .unix => |u| u.accept(io),
-            .tcp => |t| t.accept(io),
-        };
-    }
-};
+pub const ServerHandle = mux_slots.ServerHandle;
 
 const PeerPhase = enum { handshake, ready };
 
@@ -83,6 +68,7 @@ const MuxState = struct {
     policy: ws_handshake.Policy = .{},
     read_only: bool = false,
     handshake_deadline_ns: i96 = default_handshake_deadline_ns,
+    max_handshakes_per_ip: usize = default_max_handshakes_per_ip,
     is_unix: bool,
     tickets: ws_tickets.Store = .{},
     auth_limiter: auth_rate.Limiter = .{},
@@ -147,7 +133,8 @@ const MuxState = struct {
             const ctrl = &self.peers[ctrl_idx];
             if (loop.closedNow(self.io, ctrl.fd, ctrl.link) catch true) self.dropPeer(ctrl_idx);
         }
-        const pick = self.pickSlot() orelse {
+        if (!self.is_unix) self.enforcePerIpHandshakeCap(stream.socket.address);
+        const pick = self.pickSlotOrEvictHandshake() orelse {
             self.rejectStream(stream, ws_handshake.service_unavailable_response);
             return;
         };
@@ -177,24 +164,32 @@ const MuxState = struct {
         tmp.close();
     }
 
-    const SlotPick = struct { idx: usize, reserved_human: bool };
+    fn enforcePerIpHandshakeCap(self: *MuxState, addr: std.Io.net.IpAddress) void {
+        if (mux_slots.findPerIpEviction(&self.peers, addr, self.max_handshakes_per_ip)) |idx| {
+            self.dropPeer(idx);
+        }
+    }
 
-    /// Partition slots: general/AI/observer peers use slots `human_slots..max_peers`;
-    /// slots `0..human_slots` stay reserved so 16 stalled/observer peers cannot lock out humans.
-    fn pickSlot(self: *const MuxState) ?SlotPick {
-        for (human_slots..max_peers) |i| {
-            if (!self.peers[i].active) return .{ .idx = i, .reserved_human = false };
-        }
-        for (0..human_slots) |i| {
-            if (!self.peers[i].active) return .{ .idx = i, .reserved_human = true };
-        }
-        return null;
+    fn pickSlotOrEvictHandshake(self: *MuxState) ?mux_slots.SlotPick {
+        return switch (mux_slots.pickSlotOrEviction(&self.peers, human_slots)) {
+            .free => |p| p,
+            .evict => |idx| blk: {
+                self.dropPeer(idx);
+                break :blk .{ .idx = idx, .reserved_human = idx < human_slots };
+            },
+            .full => null,
+        };
+    }
+
+    fn dropStalledHandshake(self: *MuxState, peer: *const Peer, idx: usize, now: i96) void {
+        if (!peer.is_unix) self.auth_limiter.recordFailure(peer.peer_addr, now);
+        self.dropPeer(idx);
     }
 
     fn expireStalledHandshakes(self: *MuxState, now: i96) void {
         for (&self.peers, 0..) |*peer, i| {
             if (!peer.active or peer.phase != .handshake) continue;
-            if (now - peer.accepted_ns >= self.handshake_deadline_ns) self.dropPeer(i);
+            if (now - peer.accepted_ns >= self.handshake_deadline_ns) self.dropStalledHandshake(peer, i, now);
         }
     }
 
@@ -239,7 +234,7 @@ const MuxState = struct {
 
     fn pollHandshakePeer(self: *MuxState, peer: *Peer, idx: usize, now: i96) bool {
         if (now - peer.accepted_ns >= self.handshake_deadline_ns) {
-            self.dropPeer(idx);
+            self.dropStalledHandshake(peer, idx, now);
             return true;
         }
         const done = peer.conn.pollDetect() catch |err| {
@@ -372,6 +367,7 @@ pub fn serve(
         .policy = .{ .allow_hosts = opts.allow_hosts },
         .read_only = opts.read_only,
         .handshake_deadline_ns = opts.handshake_deadline_ns,
+        .max_handshakes_per_ip = opts.max_handshakes_per_ip,
         .is_unix = is_unix,
     };
     while (!loop.stopping.load(.acquire)) {
@@ -405,6 +401,7 @@ test "mux kills first-peer-wins and prevents 16 stalled sockets from blocking hu
         .active = &active,
         .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
         .auth_token = "human-secret",
+        .max_handshakes_per_ip = observer_slots,
         .is_unix = false,
     };
 
@@ -651,4 +648,68 @@ test "mux with --auth-policy rejects missing/bad tokens with 401 and enforces ma
             try std.testing.expect(@backingInt(out.err) != proto.app_codes.err_forbidden);
         }
     }
+}
+
+test "RA8EMU-1632: stalled handshakes trigger IP ban, per-IP cap, and saturation eviction" {
+    const io = std.testing.io;
+    var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+
+    var rx_buf: [4096]u8 = undefined;
+    var tx_buf: [4096]u8 = undefined;
+    var active: served.Context = .{ .scratch = &.{}, .gpa = std.testing.allocator };
+    const state = try std.testing.allocator.create(MuxState);
+    defer {
+        state.closeAll();
+        std.testing.allocator.destroy(state);
+    }
+    state.* = .{
+        .io = io,
+        .active = &active,
+        .buffers = .{ .rx = &rx_buf, .tx = &tx_buf },
+        .auth_token = "human-secret",
+        .is_unix = false,
+    };
+
+    const t0: i96 = 30_000_000_000;
+    // Per-IP handshake cap limits a single IP to default_max_handshakes_per_ip (4) concurrent handshakes.
+    var socks: [6]Connection = undefined;
+    var opened: usize = 0;
+    defer for (0..opened) |i| {
+        socks[i].close();
+    };
+    for (0..6) |i| {
+        socks[i] = try Connection.tcp(io, listener.socket.address);
+        opened += 1;
+        try std.testing.expect((try sock_ready.wait(io, listener.socket.handle, 1000)).any());
+        state.attachStreamAt(try listener.accept(io), t0 + @as(i96, @intCast(i)));
+    }
+    try std.testing.expectEqual(default_max_handshakes_per_ip, activePeerCount(state));
+
+    // Expire stalled handshakes across 3 batches (12 timeouts >= 10) -> IP banned with 429.
+    _ = state.pollAllAt(t0 + default_handshake_deadline_ns + 10);
+    for (0..2) |batch| {
+        const base = t0 + @as(i96, @intCast((batch + 2))) * default_handshake_deadline_ns;
+        var b: [4]Connection = undefined;
+        var b_open: usize = 0;
+        defer for (0..b_open) |j| {
+            b[j].close();
+        };
+        for (0..4) |j| {
+            b[j] = try Connection.tcp(io, listener.socket.address);
+            b_open += 1;
+            try std.testing.expect((try sock_ready.wait(io, listener.socket.handle, 1000)).any());
+            state.attachStreamAt(try listener.accept(io), base + @as(i96, @intCast(j)));
+        }
+        _ = state.pollAllAt(base + default_handshake_deadline_ns + 10);
+    }
+    var banned = try Connection.tcp(io, listener.socket.address);
+    defer banned.close();
+    try std.testing.expect((try sock_ready.wait(io, listener.socket.handle, 1000)).any());
+    state.attachStreamAt(try listener.accept(io), t0 + 5 * default_handshake_deadline_ns);
+    try std.testing.expect((try sock_ready.wait(io, banned.stream.socket.handle, 1000)).any());
+    var reply: [128]u8 = undefined;
+    var vec = [_][]u8{&reply};
+    const got = try banned.stream.readWithControl(io, &vec, &.{});
+    try std.testing.expect(std.mem.startsWith(u8, reply[0..got.data_len], "HTTP/1.1 429 Too Many Requests\r\n"));
 }

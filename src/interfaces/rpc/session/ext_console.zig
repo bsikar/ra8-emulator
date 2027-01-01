@@ -63,6 +63,8 @@ pub const Ext = struct {
     shadow_pool: ?*shadow_pool.ShadowPool = null,
     console_ring: ?*ConsoleRing = null,
     console_feed: ?usize = null,
+    direct_uart_tap: bool = false,
+    console_tx_pump: ?struct { context: *anyopaque, pumpFn: *const fn (*anyopaque) void } = null,
     state_epoch: u64 = 0,
     display_frame_seq: u64 = 0,
 
@@ -97,10 +99,13 @@ pub const Ext = struct {
         }
     }
 
-    /// Drain queued `.uart_byte` session events and pending ITM bytes into `console_ring`.
+    /// Drain queued `.uart_byte` session events, pending ITM bytes, and paced console TX.
     pub fn drain(self: *Ext, sess: *session_lib.api.Session) void {
+        if (self.console_tx_pump) |tx| tx.pumpFn(tx.context);
         const ring = self.console_ring orelse return;
-        if (self.console_feed) |id| drainUartFeed(sess, id, ring);
+        if (!self.direct_uart_tap) {
+            if (self.console_feed) |id| drainUartFeed(sess, id, ring);
+        }
         drainItm(sess, ring);
     }
 };

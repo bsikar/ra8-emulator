@@ -30,6 +30,7 @@ pub fn subscribe(context: *Context, args: proto.Subscription) handlers.Ack {
         attach(context, args.topic) catch return .{ .err = @fromBackingInt(proto.app_codes.refused) };
     }
     if (args.topic == .lcd_dirty) context.lcd_rate[@backingInt(args.core)] = args.rate;
+    if (args.topic == .session) context.pending_led_sync[@backingInt(args.core)] = true;
     context.topics[@backingInt(args.core)] |= bit(args.topic);
     return ack;
 }

@@ -29,45 +29,86 @@ pub fn run(
         }
     };
     var binding: Binding = .{ .asked = asked, .io = io };
-    const allow_state = allowsState(asked);
     var inventory: targets.Inventory = .{};
     defer inventory.close();
-    const fallback_m = if (asked.elf == null) &machine.catalog.ra8d2 else &machine.catalog.ra8p1;
-    const chosen_machine = asked.machine orelse fallback_m;
+    const chosen_machine = asked.machine orelse &machine.catalog.ra8d2;
     var slot: rpc.session_slot.Slot = undefined;
-    try slot.init(allocator, io, .{
+    slot.init(allocator, io, .{
         .startup = .{ .machine = chosen_machine, .card = asked.sdhi },
         .history = history,
         .second = if (asked.cpu1) |path| .{ .path = path } else null,
         .context = &binding,
         .prepareFn = Binding.prepare,
-    });
+    }) catch |err| {
+        std.debug.print("serve: cannot initialize session slot: {s}\n", .{@errorName(err)});
+        return 1;
+    };
     defer slot.deinit();
-    const artifacts = try openArtifacts(
+    const artifacts = openArtifacts(
         allocator,
         io,
         asked.artifacts_root,
-        allow_state,
+        allowsState(asked),
         chosen_machine,
         &binding,
         Binding.prepare,
-    );
+    ) catch |err| {
+        std.debug.print("serve: cannot open artifacts root: {s}\n", .{@errorName(err)});
+        return 1;
+    };
     defer if (artifacts) |svc| {
         svc.close() catch |err| std.log.err("serve: artifact cleanup failed: {s}", .{@errorName(err)});
     };
     if (artifacts) |svc| slot.context.artifacts = svc;
-    try inventory.attachCustodian(allocator, io, asked.custodian, env);
-    try inventory.bind(allocator, io, asked.targets, &slot.context);
+    if (!bindInventory(&inventory, allocator, io, env, asked, &slot)) return 1;
     var custodian_bridge = openCustodianBridge(&inventory, asked.targets != null, io, env);
     if (custodian_bridge) |*bridge| slot.context.custodian = bridge;
-    if (asked.elf) |path| try loadInitialElf(allocator, io, &slot, path);
+    return runServing(allocator, io, asked, &slot);
+}
+
+fn runServing(allocator: std.mem.Allocator, io: std.Io, asked: anytype, slot: *rpc.session_slot.Slot) u8 {
+    if (asked.elf) |path| {
+        loadInitialElf(allocator, io, slot, path) catch |err| {
+            std.debug.print("serve: cannot open {s}: {s}\n", .{ path, @errorName(err) });
+            return 1;
+        };
+    }
     slot.context.read_only = asked.read_only;
-    var file_audit = try auth_resolve.FileAudit.open(io, asked.security.audit_log, asked.security.audit_strict);
+    var file_audit = auth_resolve.FileAudit.openOrLog(
+        io,
+        asked.security.audit_log,
+        asked.security.audit_strict,
+    ) orelse return 1;
     defer file_audit.close();
     file_audit.attach(&slot.context);
-    try serveEndpoint(allocator, io, asked, &slot);
-    if (slot.active) |source| try source.flushHistory();
+    serveEndpoint(allocator, io, asked, slot) catch |err| {
+        std.debug.print("serve: {s}\n", .{@errorName(err)});
+        return 1;
+    };
+    if (slot.active) |source| source.flushHistory() catch |err| {
+        std.debug.print("serve: cannot flush history: {s}\n", .{@errorName(err)});
+        return 1;
+    };
     return 0;
+}
+
+fn bindInventory(
+    inventory: *targets.Inventory,
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    asked: anytype,
+    slot: *rpc.session_slot.Slot,
+) bool {
+    inventory.attachCustodian(allocator, io, asked.custodian, env) catch |err| {
+        std.debug.print("serve: custodian: {s}\n", .{@errorName(err)});
+        return false;
+    };
+    inventory.bind(allocator, io, asked.targets, &slot.context) catch |err| {
+        std.debug.print("serve: target bindings: {s}\n", .{@errorName(err)});
+        return false;
+    };
+    return true;
 }
 
 fn serveEndpoint(allocator: std.mem.Allocator, io: std.Io, asked: anytype, slot: *rpc.session_slot.Slot) !void {

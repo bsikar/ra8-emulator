@@ -116,6 +116,73 @@ pub fn authenticateAgent(
     return authenticateAgentFrom(io, .{ .reader = reader }, writer, host_id, key);
 }
 
+/// Incremental non-blocking `RA8PH2` agent handshake state machine (`RA8EMU-1633`).
+pub const AgentHandshake = struct {
+    phase: enum { wait_hello, wait_verify } = .wait_hello,
+    client_nonce: Nonce = @splat(0),
+    agent_nonce: Nonce = @splat(0),
+
+    /// Advance one newline-delimited client handshake message.
+    /// Returns `null` when waiting for the verification line, or the derived `Session`.
+    pub fn stepLine(
+        self: *AgentHandshake,
+        io: std.Io,
+        line: []const u8,
+        writer: *std.Io.Writer,
+        host_id: []const u8,
+        key: Key,
+    ) !?Session {
+        try checkHost(host_id);
+        return switch (self.phase) {
+            .wait_hello => try self.stepHello(io, line, writer, host_id, key),
+            .wait_verify => try self.stepVerify(line, writer, host_id, key),
+        };
+    }
+
+    fn stepHello(
+        self: *AgentHandshake,
+        io: std.Io,
+        line: []const u8,
+        writer: *std.Io.Writer,
+        host_id: []const u8,
+        key: Key,
+    ) !?Session {
+        var words = std.mem.tokenizeScalar(u8, line, ' ');
+        if (!eqlOpt(words.next(), "RA8PH2") or !eqlOpt(words.next(), "client")) return error.AuthenticationFailed;
+        if (!eqlOpt(words.next(), host_id)) return error.AuthenticationFailed;
+        self.client_nonce = try hex32(words.next() orelse return error.AuthenticationFailed);
+        if (words.next() != null) return error.AuthenticationFailed;
+        io.random(&self.agent_nonce);
+        if (std.mem.eql(u8, &self.client_nonce, &self.agent_nonce)) self.agent_nonce[0] ^= 1;
+        const proof = mac(key, "agent", host_id, self.client_nonce, self.agent_nonce);
+        try writer.print("RA8PH2 agent {s} {x} {x}\n", .{ host_id, &self.agent_nonce, &proof });
+        try writer.flush();
+        self.phase = .wait_verify;
+        return null;
+    }
+
+    fn stepVerify(
+        self: *AgentHandshake,
+        line: []const u8,
+        writer: *std.Io.Writer,
+        host_id: []const u8,
+        key: Key,
+    ) !?Session {
+        var check = std.mem.tokenizeScalar(u8, line, ' ');
+        if (!eqlOpt(check.next(), "RA8PH2") or !eqlOpt(check.next(), "verify")) return error.AuthenticationFailed;
+        const client_mac = try hex32(check.next() orelse return error.AuthenticationFailed);
+        if (check.next() != null) return error.AuthenticationFailed;
+        const expected = mac(key, "client", host_id, self.client_nonce, self.agent_nonce);
+        if (!std.crypto.timing_safe.eql([32]u8, client_mac, expected)) return error.AuthenticationFailed;
+        try writer.writeAll("RA8PH2 ready\n");
+        try writer.flush();
+        return .{
+            .tx_key = mac(key, "a2c", host_id, self.client_nonce, self.agent_nonce),
+            .rx_key = mac(key, "c2a", host_id, self.client_nonce, self.agent_nonce),
+        };
+    }
+};
+
 pub fn authenticateAgentFrom(
     io: std.Io,
     source: Source,

@@ -18,6 +18,7 @@ pub const bundle_import = @import("bundle/import.zig");
 pub const card_apps = @import("card_apps.zig");
 pub const catalog = @import("catalog.zig");
 pub const child_transport = @import("child_transport.zig");
+pub const console_tx = @import("console_tx.zig");
 pub const custodian = @import("custodian.zig");
 pub const custodian_wire = @import("custodian_wire.zig");
 pub const frame_pipeline = @import("frame_pipeline.zig");

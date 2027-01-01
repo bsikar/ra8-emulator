@@ -31,6 +31,46 @@ pub const limits = struct {
 /// How the connection ended.
 pub const End = enum { detached, killed, closed };
 
+const LiveConsole = struct {
+    writer: *std.Io.Writer,
+    live: *rsp_dispatch.zig_run.Target,
+    sub_id: ?usize,
+    framed: []u8,
+
+    fn flush(ctx: *anyopaque) void {
+        const self: *LiveConsole = @ptrCast(@alignCast(ctx));
+        self.flushNow() catch |err| std.log.debug("gdb rsp: live console flush failed: {s}", .{@errorName(err)});
+    }
+
+    fn flushNow(self: *LiveConsole) !void {
+        const port = self.live.session.itmPort(self.live.session.currentCore()) catch return;
+        try console.send(self.writer, port, self.framed);
+        if (self.sub_id) |id| try console.sendUart(self.writer, self.live.session, id, self.framed);
+        try self.writer.flush();
+    }
+};
+
+fn armLiveConsole(
+    dispatch: rsp_dispatch.Dispatch,
+    request: []const u8,
+    detach: bool,
+    writer: *std.Io.Writer,
+    uart_sub: ?usize,
+    framed: []u8,
+    lc: *LiveConsole,
+) bool {
+    if (detach or !console.resumes(request)) return false;
+    const live = dispatch.zig orelse return false;
+    lc.* = .{ .writer = writer, .live = live, .sub_id = uart_sub, .framed = framed };
+    live.live_out = .{ .context = lc, .flushFn = LiveConsole.flush };
+    return true;
+}
+
+fn disarmLiveConsole(dispatch: rsp_dispatch.Dispatch, hooked: bool) void {
+    if (!hooked) return;
+    if (dispatch.zig) |live| live.live_out = null;
+}
+
 fn handlePacket(
     dispatch: rsp_dispatch.Dispatch,
     request: []const u8,
@@ -38,20 +78,20 @@ fn handlePacket(
     framed: []u8,
     last: *[]const u8,
     writer: *std.Io.Writer,
+    uart_sub: ?usize,
 ) !?End {
     try writer.writeByte(packet.ack);
     try writer.flush();
     if (std.mem.eql(u8, request, "k")) return .killed;
     const detach = request.len > 0 and request[0] == 'D';
+    var live_console: LiveConsole = undefined;
+    const hooked = armLiveConsole(dispatch, request, detach, writer, uart_sub, framed, &live_console);
+    defer disarmLiveConsole(dispatch, hooked);
     const reply = if (detach) "OK" else dispatch.answer(request, payload) catch |err| switch (err) {
         error.NoSpace => "E00",
     };
-    if (dispatch.zig) |live| {
-        if (console.resumes(request)) {
-            const port = try live.session.itmPort(live.session.currentCore());
-            try console.send(writer, port, framed);
-        }
-    }
+    if (hooked) try live_console.flushNow();
+    if (request.len > 0 and request[0] == 'R' and reply.len == 0) return null;
     last.* = try packet.frame(framed, reply);
     try writer.writeAll(last.*);
     return if (detach) .detached else null;
@@ -64,6 +104,7 @@ fn handleEvent(
     framed: []u8,
     last: *[]const u8,
     writer: *std.Io.Writer,
+    uart_sub: ?usize,
 ) !?End {
     return switch (event) {
         .ack, .interrupt => null,
@@ -75,7 +116,7 @@ fn handleEvent(
             try writer.writeByte(packet.resend);
             return null;
         },
-        .packet => |request| handlePacket(dispatch, request, payload, framed, last, writer),
+        .packet => |request| handlePacket(dispatch, request, payload, framed, last, writer, uart_sub),
     };
 }
 
@@ -86,6 +127,10 @@ pub fn serve(dispatch: rsp_dispatch.Dispatch, reader: *std.Io.Reader, writer: *s
     var payload: [rsp_dispatch.packet_size]u8 = undefined;
     var framed: [limits.framed]u8 = undefined;
     var last: []const u8 = &.{};
+    const uart_sub: ?usize = if (dispatch.zig) |live| live.session.subscribe() catch null else null;
+    defer if (uart_sub) |id| {
+        if (dispatch.zig) |live| live.session.unsubscribe(id);
+    };
     defer writer.flush() catch |err| {
         std.log.warn("gdb rsp: final flush failed: {s}", .{@errorName(err)});
     };
@@ -96,7 +141,7 @@ pub fn serve(dispatch: rsp_dispatch.Dispatch, reader: *std.Io.Reader, writer: *s
             else => |e| return e,
         };
         const event = wire.push(byte) orelse continue;
-        if (try handleEvent(dispatch, event, &payload, &framed, &last, writer)) |end| return end;
+        if (try handleEvent(dispatch, event, &payload, &framed, &last, writer, uart_sub)) |end| return end;
     }
 }
 

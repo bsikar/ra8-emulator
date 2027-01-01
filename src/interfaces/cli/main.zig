@@ -20,7 +20,10 @@ pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
     const argv = try init.minimal.args.toSlice(allocator);
     if (try dispatch(init, argv)) |code| return code;
-    const options = app.cli.parse(argv) catch return app.debug_front.refused(allocator, io, argv);
+    var diag: app.cli_diag.Diag = .{};
+    const options = app.cli.parseDiag(argv, &diag) catch |err| {
+        return app.debug_front.refusedWithError(allocator, io, argv, err, diag);
+    };
     if (options.history.active() or options.history.camera_set or options.camera.kind != .gradient) {
         return app.session_run.run(allocator, io, options);
     }
@@ -33,6 +36,18 @@ fn dispatch(init: std.process.Init, argv: []const []const u8) !?u8 {
     const io = init.io;
     if (argv.len < 2) return null;
     const verb = argv[1];
+    if (app.cli_diag.isHelpFlag(verb)) {
+        app.cli_diag.writeStdout(io, app.cli.usage);
+        return 0;
+    }
+    if (app.cli_diag.isVersionFlag(verb)) {
+        app.cli_diag.writeStdout(io, app.cli_diag.version_line);
+        return 0;
+    }
+    if (app.cli_diag.suggestSubcommand(verb)) |hint| {
+        std.debug.print("{s}", .{hint});
+        return 2;
+    }
     if (std.mem.eql(u8, verb, "export-session") or std.mem.eql(u8, verb, "import-session")) {
         return try app.artifacts.run(allocator, io, argv);
     }
@@ -50,8 +65,8 @@ fn dispatchTool(init: std.process.Init, argv: []const []const u8, verb: []const 
     if (std.mem.eql(u8, verb, "probe-agent")) {
         return try app.probe_agent.runWithEnv(allocator, io, init.environ_map, argv);
     }
-    if (app.web.hasWebFlag(argv)) return try app.web.run(allocator, io, init.environ_map, argv);
     if (std.mem.eql(u8, verb, "serve")) return try app.serve.main.run(allocator, io, init.environ_map, argv);
+    if (app.web.hasWebFlag(argv)) return try app.web.run(allocator, io, init.environ_map, argv);
     if (std.mem.eql(u8, verb, "dap")) return try app.dap.run(allocator, io, argv);
     if (std.mem.eql(u8, verb, "mcp")) return try app.mcp_entry.run(allocator, io, init.environ_map, argv);
     if (std.mem.eql(u8, verb, "fuzz")) return try app.fuzz.run(allocator, io, argv);
