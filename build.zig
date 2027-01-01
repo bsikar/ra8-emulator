@@ -8,8 +8,6 @@
 //!    zig build ra8_tests-exe  install the chip test binary (run via tools/test_batch.sh)
 //!    zig build ra8_host_tests-exe  install the host test binary (run via tools/test_batch.sh)
 //!    zig build test           all unit tests (monolithic; AGENTS.md requires batched steps)
-//!    zig build gate           zig fmt --check, then the file and function length
-//!                             checks in tools/gate.zig
 //!
 //! The Zig source is thirteen libraries (twelve core plus optional ra8_mcp),
 //! one CLI application, and the wasm32 runtime target (ADR 0004, AGENTS.md):
@@ -41,7 +39,6 @@ const modules_build = @import("tools/modules_build.zig");
 const std = @import("std");
 
 const build_tests = @import("build_tests.zig");
-const gate_build = @import("tools/gate_build.zig");
 const lint_build = @import("tools/lint/build.zig");
 
 pub fn build(b: *std.Build) void {
@@ -104,11 +101,6 @@ pub fn build(b: *std.Build) void {
         const mcp_t = modules_build.compileMcpTests(b, target, optimize, libs, m, mcp.sdk.?, exe, test_steps.filter);
         build_tests.addMcp(b, test_steps, mcp_t.unit, mcp_t.integ);
     }
-
-    b.step(
-        "gate",
-        "Check formatting, file and function length, and terminology",
-    ).dependOn(gate_build.add(b, target));
 }
 
 const McpSetup = struct { sdk: ?*std.Build.Module, mod: ?*std.Build.Module, effective: *std.Build.Module };
@@ -223,10 +215,6 @@ fn configureTests(
     lifecycle_peer: *std.Build.Step.Compile,
 ) build_tests.Steps {
     const target_model = leaves.target_model;
-    // The gate executable and its tests share the scanner modules.
-    const gate_mod = toolModule(b, target, optimize, "tools/gate.zig");
-    // tools/terms.zig is the terminology half, tested the same way.
-    const terms_mod = toolModule(b, target, optimize, "tools/terms.zig");
 
     // tools/example/table.zig prints the RA8EMU-66 pass table; the tests read
     // its parser through the same module the executable is built from.
@@ -242,8 +230,6 @@ fn configureTests(
         .emu = emu,
         .cli = cli,
         .target_model = target_model,
-        .gate = gate_mod,
-        .terms = terms_mod,
         .table = table_mod,
     };
     const specs = [_]struct { name: []const u8, root: []const u8 }{

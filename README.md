@@ -28,7 +28,7 @@ Requires **Zig 0.17.0**:
 zig build  # builds zig-out/bin/ra8_emulator
 ```
 
-Run `ra8_emulator` with no arguments (or `<subcommand> --help`) to list all flags and subcommands. For local static checks, run `zig build gate -j1`, `zig build lint -j1`, and `zig build lint-test -j1` (see [AGENTS.md](AGENTS.md#build-and-test-gate) and [tools/README.md](tools/README.md)).
+Run `ra8_emulator` with no arguments (or `<subcommand> --help`) to list all flags and subcommands. For local static checks, run `zig fmt --check`, `zig build lint -j1`, and `zig build lint-test -j1` (see [AGENTS.md](AGENTS.md#build-and-test-gate) and [tools/README.md](tools/README.md)).
 
 ## Emulator
 

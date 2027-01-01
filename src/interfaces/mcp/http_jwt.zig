@@ -1,4 +1,4 @@
-//! Pure-Zig RFC 7517 JWKS cache and RFC 7519 JWS JWT verification (RS256, ES256, EdDSA).
+//! RFC 7517 JWKS cache and RFC 7519 JWS JWT verification (RS256, ES256, EdDSA).
 const std = @import("std");
 
 const EcdsaP256 = std.crypto.sign.ecdsa.EcdsaP256Sha256;

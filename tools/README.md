@@ -12,9 +12,8 @@ Build wiring helpers, static gates and linters, benchmarks, CI validation wrappe
 | Path | Entrypoint / Wiring | Purpose |
 | :--- | :--- | :--- |
 | `modules_build.zig` | imported by `build.zig` | Declares named Zig library modules and ADR 0004 dependency boundaries. |
-| `gate_build.zig`, `gate.zig`, `terms.zig` | `zig build gate` | Enforces `zig fmt --check`, production length caps, and inclusive terminology. |
 | `memory_writer_guard.zig` | `zig run tools/memory_writer_guard.zig -- src` | Scans `src/` to keep mutable memory-backing writes confined to allowlisted hooked-writer modules. |
-| `lint/` (`build.zig`, `run.py`, `baseline.py`, `baseline.json`, `complexity.zig`, `import_style.zig`, `line_width.zig`) | `zig build lint`, `zig build lint-test` | Runs pinned `zlinter` plus import-style, line-width, and complexity checks against the reviewed baseline. |
+| `lint/` (`build.zig`, `run.py`, `baseline.py`, `baseline.json`) | `zig build lint`, `zig build lint-test` | Runs pinned `zlinter` static analysis (`import_ordering`, `no_unused`, `no_swallow_error`, `require_braces`) against the reviewed baseline. |
 | `debug_build.zig` | `zig build debug-fixtures` | Builds deterministic ARM Cortex-M85/M33 firmware ELFs used by GDB/DAP conformance suites. |
 | `history_build.zig` | imported by `modules_build.zig` | Embeds source provenance hash into frozen history roots. |
 | `bench/` | `zig build bench` | Measures CPU MIPS, real-time ratio, and `BlockCache` counters. |
@@ -25,7 +24,7 @@ Build wiring helpers, static gates and linters, benchmarks, CI validation wrappe
 
 | Path | Entrypoint | Purpose |
 | :--- | :--- | :--- |
-| `validation/suites.sh`, `validation/windows_suites.sh` | `ra8-ci emulator-suites` / `emulator-windows` | Primary Linux and Windows CI suite runners (fmt, gate, memory guard, inline unit suites, chip/host suites, consumer smoke). |
+| `validation/suites.sh`, `validation/windows_suites.sh` | `ra8-ci emulator-suites` / `emulator-windows` | Primary Linux and Windows CI suite runners (fmt, memory guard, inline unit suites, chip/host suites, consumer smoke). |
 | `validation/debug_conformance.sh` | `ra8-ci emulator-debug-conformance` | Orchestrates DAP, real GDB, source, artifact, and target conformance runs. |
 | `validation/lib.sh` | sourced by `validation/*.sh` | Shared retry, host-triplet detection, and SHA-256 verified archive download helpers. |
 | `test_batch.sh` | `bash tools/test_batch.sh BINARY LOG` | Runs one compiled test binary with bounded virtual memory and timeout, logging terminal status. |

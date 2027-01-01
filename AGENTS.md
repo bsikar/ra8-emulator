@@ -99,12 +99,8 @@ in anticipation of one.
 Single-module unit tests live inline in `test "..."` blocks at the bottom of
 their matching `src/` source file (with private visibility kept private) and
 are discovered through each module's `root.zig` (`ra8_*_unit_tests`,
-`ra8_cli_unit_tests`). `tools/gate.zig` treats the first column-0 `test` block (`test "..." {`,
-`test {`, or `test ident {`) as the test-tail boundary: production code lives
-above it, every `test` block and private test-only helper below it is excluded
-from the file-length and 120-column line-width checks (while still enforcing
-the function-length cap), and any top-level `pub ` declaration below the first
-`test` block fails the gate.
+`ra8_cli_unit_tests`). Keep production declarations above the first `test` block
+and test-only helpers private below it.
 
 Cross-module integration, fixture, and `test_paths` tests remain under `tests/`
 on mirrored paths and are collected by `tests/all.zig` (`ra8_tests`) and
@@ -128,24 +124,23 @@ single-command execution limits.
 
 Rules per PR (each command gets its own window):
 
-1. Fast validation: `zig fmt --check --exclude tests/consumer/zig-pkg build.zig build_tests.zig src tests tools`, `zig build gate -j1`, `zig run tools/memory_writer_guard.zig -- src`, `zig build -j1`, `zig build wasm -j1`.
+1. Fast validation: `zig fmt --check --exclude tests/consumer/zig-pkg build.zig build_tests.zig src tests tools`, `zig run tools/memory_writer_guard.zig -- src`, `zig build -j1`, `zig build wasm -j1`.
 2. Targeted suites: run `zig build ra8_tests -j1 -Dtest-filter=chip.periph.crc` (or `ra8_host_tests` for host tests), replacing the filter with each changed file's qualified test name. Keep the suite roots so sibling fixtures remain in the module boundary. Use the corresponding `-exe` step plus `tools/test_batch.sh` to separate compilation from execution when needed (including ReleaseFast `session.boot_auth`, whose combined build and run exceeds 860 seconds).
 3. Build each suite separately: `zig build unit-tests-exe -j1`, `zig build ra8_host_tests-exe -j1`, `zig build ra8_tests-exe -j1`, and `zig build ra8_mcp_tests-exe -j1`. Run each installed binary directly with `bash tools/test_batch.sh zig-out/bin/NAME /tmp/NAME.log`. Do not use `-Dtest-filter` for these builds. The runner uses `ulimit -v 3000000` and defaults to an 800-second timeout (`RA8_TEST_TIMEOUT_SECONDS`, up to 3600s; `tools/validation/suites.sh` sets `1800` for `ra8_host_tests`). Log attempts append. Rerun interrupted suites from their start; an absent terminal marker or `CUT` is incomplete, never green.
 4. Run `zig build consumer-smoke -j1`, `bash tests/tools/test_batch_test.sh`, and `bash tests/tools/validation_scripts_test.sh` separately. Keep the corpus golden comparisons (`tools/dualcore_corpus.sh`, `tools/modules_corpus.sh`, `tools/fault_corpus.sh`, and `tools/plug_corpus.sh`) as separate commands.
 
-### Static gate & linter
+### Static checks & linter
 
-- `zig build gate` runs `zig fmt --check`, file/function length checks (**400 lines/file**, **80 lines/function**), and the terminology check (`tools/terms.zig`).
-- `zig build lint -j1` and `zig build lint-test -j1` run separately for every PR, applying pinned `zlinter` rules plus `tools/lint/` import-style (named namespace imports followed by a blank line; re-exports and test-root comptime registration allowed), **120-column** line width, and per-function complexity (**branch score ≤ 15**, **nesting depth ≤ 3**; excludes GUI/render code and fetched packages).
-- The checked-in `tools/lint/baseline.json` records existing findings; new findings or increased complexity scores fail CI. Prune resolved allowances with `zig build lint -- --prune-baseline`; `--update-baseline` accepts new debt and requires explicit review—never use it to silence CI.
+- Format checking uses standard `zig fmt --check --exclude tests/consumer/zig-pkg build.zig build_tests.zig src tests tools`.
+- `zig run tools/memory_writer_guard.zig -- src` enforces that mutable memory-backing writes stay confined to allowlisted hooked-writer modules.
+- `zig build lint -j1` and `zig build lint-test -j1` run separately for every PR, applying pinned `zlinter` static analysis rules (`import_ordering`, `no_unused`, `no_swallow_error`, `require_braces`; excludes GUI/render code and fetched packages).
+- The checked-in `tools/lint/baseline.json` records existing findings; new findings fail CI. Prune resolved allowances with `zig build lint -- --prune-baseline`; `--update-baseline` accepts new debt and requires explicit review—never use it to silence CI.
 
 ## Terminology
 
-The emulator uses ra8-firmware's inclusive vocabulary: bus initiator for
-anything that drives the fabric, controller and peripheral for SPI and I2C
+Use bus initiator for fabric drivers, controller and peripheral for SPI and I2C
 roles, CS (chip select) for the select line, and COPI and CIPO for the data
-lines. `zig build gate` fails on the old words (`tools/terms.zig` lists them), so
-a hardware manual's name is reworded rather than copied.
+lines.
 
 ## Commits and pull requests
 

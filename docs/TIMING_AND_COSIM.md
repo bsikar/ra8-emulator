@@ -161,7 +161,7 @@ Edge-triggered C6 TX_COMMIT doorbell ──► Host IRQ callback to RA8 controll
 
 ## 4. Targeted Unit Tests
 
-For repository-wide formatting, gate, lint, and batched test rules, see [AGENTS.md](../AGENTS.md#build-and-test-gate). Targeted unit filters for timing and RISC-V co-simulation:
+For repository-wide formatting, lint, and batched test rules, see [AGENTS.md](../AGENTS.md#build-and-test-gate). Targeted unit filters for timing and RISC-V co-simulation:
 
 ```sh
 zig test --dep ra8_snapshot -Mroot=src/chip/root.zig -Mra8_snapshot=src/snapshot/root.zig --test-filter 'timing'
