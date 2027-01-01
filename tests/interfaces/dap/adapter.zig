@@ -76,7 +76,7 @@ test "invalid lifecycle unknown commands malformed JSON and invalid thread are e
     , "InvalidState");
     try fixture.connect(&f.adapter);
     try fixture.expectSend(&f.adapter,
-        \\{"seq":4,"type":"request","command":"evaluate"}
+        \\{"seq":4,"type":"request","command":"bogusCommand"}
     , "UnsupportedRequest");
     try fixture.expectSend(&f.adapter,
         \\{"seq":5,"type":"request","command":"stepIn","arguments":{"threadId":3}}
@@ -112,24 +112,79 @@ test "launch invokes application loader and defers running until configurationDo
     try std.testing.expect(f.adapter.pending != null);
 }
 
-test "implicit and explicit statement stepping refuse without advancing the machine" {
+test "implicit and explicit statement stepping advance and unknown granularity refuses" {
     var f: fixture.Fixture = .{};
     try f.init();
     defer f.deinit();
     try fixture.connect(&f.adapter);
-    for ([_][]const u8{ "stepIn", "next", "stepOut" }) |command| {
-        for ([_][]const u8{ "", ",\"granularity\":\"statement\"" }) |granularity| {
-            const request = try std.fmt.allocPrint(
-                std.testing.allocator,
-                "{{\"seq\":4,\"type\":\"request\",\"command\":\"{s}\",\"arguments\":{{\"threadId\":1{s}}}}}",
-                .{ command, granularity },
-            );
-            defer std.testing.allocator.free(request);
-            try fixture.expectSend(&f.adapter, request, "UnsupportedGranularity");
-            try std.testing.expect(f.adapter.pending == null);
-            try std.testing.expectEqual(@as(u32, 8), f.cpu.regs.pc);
-        }
-    }
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":4,"type":"request","command":"stepIn","arguments":{"threadId":1,"granularity":"bogus"}}
+    , "UnsupportedGranularity");
+    try std.testing.expectEqual(@as(u32, 8), f.cpu.regs.pc);
+
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":5,"type":"request","command":"stepIn","arguments":{"threadId":1}}
+    , "\"success\":true");
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try f.adapter.pump(&out.writer);
+    try std.testing.expectEqual(@as(u32, 10), f.cpu.regs.pc);
+
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":6,"type":"request","command":"next","arguments":{"threadId":1,"granularity":"statement"}}
+    , "\"success\":true");
+    try f.adapter.pump(&out.writer);
+    try std.testing.expectEqual(@as(u32, 12), f.cpu.regs.pc);
+}
+
+test "DAP disassemble, readMemory/writeMemory, evaluate, setVariable, data breakpoints, and output events" {
+    var f: fixture.Fixture = .{};
+    try f.init();
+    defer f.deinit();
+    // 0x08: movs r0, #0x42 (0x2042); movs r1, #0x40 (0x2140); str r0, [r1, #0] (0x6008); b . (0xE7FE)
+    f.bytes[8..16].* = .{ 0x42, 0x20, 0x40, 0x21, 0x08, 0x60, 0xFE, 0xE7 };
+    try fixture.connect(&f.adapter);
+
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":10,"type":"request","command":"disassemble","arguments":{"memoryReference":"0x08","instructionCount":3}}
+    , "\"instructionBytes\":\"42 20\"");
+
+    // writeMemory (base64 of 0xDE, 0xAD, 0xBE, 0xEF -> "3q2+7w==") and readMemory back.
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":11,"type":"request","command":"writeMemory","arguments":{"memoryReference":"0x40","data":"3q2+7w=="}}
+    , "\"bytesWritten\":4");
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":12,"type":"request","command":"readMemory","arguments":{"memoryReference":"0x40","count":4}}
+    , "\"data\":\"3q2+7w==\"");
+
+    // evaluate dereference and setVariable on register r2.
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":13,"type":"request","command":"evaluate","arguments":{"expression":"*0x40"}}
+    , "0xEFBEADDE");
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":14,"type":"request","command":"setVariable","arguments":{"variablesReference":256,"name":"r2","value":"0x1234"}}
+    , "0x00001234");
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":15,"type":"request","command":"evaluate","arguments":{"expression":"$r2"}}
+    , "0x00001234");
+
+    // dataBreakpointInfo + setDataBreakpoints installs watchpoint in Session stop machine.
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":16,"type":"request","command":"dataBreakpointInfo","arguments":{"name":"0x40"}}
+    , "\"dataId\":\"0x00000040:4\"");
+    try fixture.expectSend(&f.adapter,
+        \\{"seq":17,"type":"request","command":"setDataBreakpoints","arguments":{"breakpoints":[{"dataId":"0x00000040:4","accessType":"write"}]}}
+    , "\"verified\":true");
+    try std.testing.expectEqual(@as(usize, 1), f.machine.watches.entries().len);
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+
+    // UART byte event surfaces as DAP output event on pump.
+    out.clearRetainingCapacity();
+    f.session.publish(.{ .core = .cpu0, .kind = .uart_byte, .payload = .{ .uart = .{ .channel = 0, .byte = 'Z' } } });
+    try f.adapter.pump(&out.writer);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"event\":\"output\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"output\":\"Z\"") != null);
 }
 
 test "next preserves the Session call target across multiple bounded slices" {

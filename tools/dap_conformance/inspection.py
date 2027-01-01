@@ -45,7 +45,11 @@ def source_and_frames(settings, case):
         case.equal("locals inspection preserves stopped PC", settings.oracle["source"]["address"], pc(client))
         if len(frames) > 1:
             caller = body(client.request("scopes", {"frameId": frames[1]["id"]}))["scopes"]
-            case.equal("unsupported caller scopes do not fabricate live-frame values", [], caller)
+            case.require("caller frame exposes reconstructed scopes", len(caller) >= 1, caller)
+            caller_regs = next(scope for scope in caller if scope["name"] == "Registers")
+            caller_vars = body(client.request("variables", {"variablesReference": caller_regs["variablesReference"]}))["variables"]
+            caller_pc = next(int(item["value"], 0) for item in caller_vars if item["name"] == "pc")
+            case.require("caller frame PC differs from inner frame PC", caller_pc != settings.oracle["source"]["address"], caller_pc)
         disconnect(case, session)
     finally:
         session.close()

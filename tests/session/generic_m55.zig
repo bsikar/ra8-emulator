@@ -364,7 +364,7 @@ test "GDB RSP reports armv8.1-m.main, thread m1 only, breakpoints/run/step, and 
     const z0 = try std.fmt.bufPrint(&cmd_buf, "Z0,{x},2", .{bp_addr});
     try testing.expectEqualStrings("OK", try dispatcher.answer(z0, &out));
     try testing.expect(std.mem.startsWith(u8, try dispatcher.answer("c", &out), "T05thread:1;"));
-    try testing.expectEqual(@as(usize, gdb_dispatch.registers.len * 8), (try dispatcher.answer("g", &out)).len);
+    try testing.expectEqual(gdb_dispatch.regs.gHexLen(h.session().coreInfo(.cpu0)), (try dispatcher.answer("g", &out)).len);
     const clear = try std.fmt.bufPrint(&cmd_buf, "z0,{x},2", .{bp_addr});
     try testing.expectEqualStrings("OK", try dispatcher.answer(clear, &out));
     try testing.expect(std.mem.startsWith(u8, try dispatcher.answer("s", &out), "T05thread:1;"));

@@ -59,14 +59,22 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, request: debug_front.Reques
     };
     target.session.speed = speed.hook();
     var other: cpu1_bringup.Cpu1 = .{};
-    const named = request.cpu1 orelse return serve(allocator, io, &target, opened.transport(), request.mode, out);
+    const named = request.cpu1 orelse return serve(
+        allocator,
+        io,
+        &target,
+        opened.transport(),
+        request.mode,
+        request.esp32c6,
+        out,
+    );
     other.open(allocator, io, session_files.reader(file_ops.Reader), &opened, named) catch |err| {
         std.debug.print("cannot bring up the second core from {s}: {s}\n", .{ named, @errorName(err) });
         return 1;
     };
     defer other.close(allocator);
     target.other_image = other.image;
-    return serve(allocator, io, &target, opened.transport(), request.mode, out);
+    return serve(allocator, io, &target, opened.transport(), request.mode, request.esp32c6, out);
 }
 
 /// gdb on the port, or the script or terminal.
@@ -76,9 +84,10 @@ fn serve(
     target: *zig_script.ZigScript,
     plane: *transport_mod.Transport,
     mode: debug_front.Mode,
+    esp32c6_path: ?[]const u8,
     out: anytype,
 ) !u8 {
-    if (mode == .gdb) return listen(io, target.session, plane, mode.gdb);
+    if (mode == .gdb) return listenWithC6(allocator, io, target.session, plane, mode.gdb, esp32c6_path);
     return drive(allocator, io, target, mode, out);
 }
 
@@ -119,8 +128,16 @@ fn serveStream(
     plane: *transport_mod.Transport,
     stream: std.Io.net.Stream,
 ) !rsp_dispatch.server.End {
-    // The gdb serve owns a host clock for the transport's wall; it lives as
-    // long as this serve does.
+    return serveStreamWithRv32(io, live, plane, null, stream);
+}
+
+fn serveStreamWithRv32(
+    io: std.Io,
+    live: *session_api.Session,
+    plane: *transport_mod.Transport,
+    rv32: ?rsp_dispatch.multi_arch.Rv32Target,
+    stream: std.Io.net.Stream,
+) !rsp_dispatch.server.End {
     var wall_clock = pacer.HostClock.init(io);
     var socket = rsp_poll.Socket{ .handle = stream.socket.handle, .io = io };
     try live.setRunBudget(live.currentCore(), rsp_poll.chunk);
@@ -130,7 +147,17 @@ fn serveStream(
         .transport = plane,
         .wall = wall_clock.wall(),
     };
-    const stub = rsp_dispatch.Dispatch{ .zig = &target };
+    var ma: rsp_dispatch.multi_arch.MultiArch = .{};
+    var stub = rsp_dispatch.Dispatch{ .zig = &target };
+    if (rv32) |rv| {
+        ma = .{
+            .arm_has_cpu1 = live.machine_desc.hasSecond() and live.hasCore(.cpu1),
+            .rv32_cpu = rv.cpu,
+            .rv32_bus = rv.bus,
+            .poll = socket.poll(),
+        };
+        stub.multi_arch = &ma;
+    }
     var in: [1]u8 = undefined;
     var out: [rsp_dispatch.server.limits.framed]u8 = undefined;
     var reader = stream.reader(io, &in);
@@ -138,8 +165,47 @@ fn serveStream(
     return rsp_dispatch.server.serve(stub, &reader.interface, &writer.interface);
 }
 
+const c6_sram_bytes: usize = 512 * 1024;
+const c6_sram_base: u32 = 0x4080_0000;
+
+fn listenWithC6(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    live: *session_api.Session,
+    plane: *transport_mod.Transport,
+    port: u16,
+    esp32c6_path: ?[]const u8,
+) !u8 {
+    var sram: ?[]u8 = null;
+    defer if (sram) |buf| allocator.free(buf);
+    var c6: ra8_chip.core.riscv.esp32c6.Esp32C6 = undefined;
+    var rv_cpu: ra8_chip.core.riscv.cpu.Cpu = .{};
+    var rv_target: ?rsp_dispatch.multi_arch.Rv32Target = null;
+    if (esp32c6_path) |path| {
+        const img = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(c6_sram_bytes)) catch |err| {
+            std.debug.print("cannot read {s}: {s}\n", .{ path, @errorName(err) });
+            return 1;
+        };
+        defer allocator.free(img);
+        const buf = try allocator.alloc(u8, c6_sram_bytes);
+        @memset(buf, 0);
+        @memcpy(buf[0..img.len], img);
+        sram = buf;
+        c6 = ra8_chip.core.riscv.esp32c6.Esp32C6.init(buf);
+        rv_cpu.reset(c6_sram_base);
+        rv_target = .{ .cpu = &rv_cpu, .bus = c6.busView() };
+    }
+    return listen(io, live, plane, rv_target, port);
+}
+
 /// Wait for gdb on the loopback port and serve it from the Zig core.
-fn listen(io: std.Io, live: *session_api.Session, plane: *transport_mod.Transport, port: u16) !u8 {
+fn listen(
+    io: std.Io,
+    live: *session_api.Session,
+    plane: *transport_mod.Transport,
+    rv32: ?rsp_dispatch.multi_arch.Rv32Target,
+    port: u16,
+) !u8 {
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
     var server = address.listen(io, .{ .reuse_address = true }) catch |err| {
         std.debug.print("cannot listen on 127.0.0.1:{d}: {s}\n", .{ port, @errorName(err) });
@@ -149,7 +215,7 @@ fn listen(io: std.Io, live: *session_api.Session, plane: *transport_mod.Transpor
     std.debug.print("gdb: listening on 127.0.0.1:{d}\n", .{port});
     const stream = try server.accept(io);
     defer stream.close(io);
-    const end = try serveStream(io, live, plane, stream);
+    const end = try serveStreamWithRv32(io, live, plane, rv32, stream);
     std.debug.print("gdb: {s}\n", .{@tagName(end)});
     return 0;
 }
@@ -300,4 +366,38 @@ test "gdb serveStream interrupts .cont when 0x03 arrives queued behind $c#63" {
     const n = try client_in.interface.readSliceShort(&got);
     try std.testing.expect(std.mem.indexOf(u8, got[0..n], "+$T02thread:1;#") != null);
     try std.testing.expect(std.mem.indexOf(u8, got[0..n], "+$OK#9a") != null);
+}
+
+test "gdb serveStreamWithRv32 wires MultiArch and serves thread 3 RV32IMC" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [256]u8 = undefined;
+    try tmp.dir.writeFile(io, .{ .sub_path = "fw.elf", .data = build(&buffer) });
+    var image_buffer: [128]u8 = undefined;
+    const image_path = try std.fmt.bufPrint(&image_buffer, ".zig-cache/tmp/{s}/fw.elf", .{tmp.sub_path});
+    var opened = try harness.open(std.testing.allocator, io, .{
+        .elf_path = image_path,
+        .files = session_files.cwd(file_ops.Ops),
+    });
+    defer opened.deinit();
+
+    var rv_buf: [256]u8 = @splat(0);
+    var rv_ram: ra8_chip.core.riscv.bus.SliceRam = .{ .base = c6_sram_base, .data = &rv_buf };
+    try rv_ram.loadWords(c6_sram_base, &.{ 0x00A0_0293, 0x0010_0073 });
+    var rv_cpu: ra8_chip.core.riscv.cpu.Cpu = .{};
+    rv_cpu.reset(c6_sram_base);
+
+    var listener = try (std.Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    const client = try listener.socket.address.connect(io, .{ .mode = .stream });
+    defer client.close(io);
+    const peer = try listener.accept(io);
+    defer peer.close(io);
+
+    try sock_ready.sendAll(io, client.socket.handle, "$qfThreadInfo#bb$Hc3#de$s#73$D#44", 1000);
+    const rv_target: rsp_dispatch.multi_arch.Rv32Target = .{ .cpu = &rv_cpu, .bus = rv_ram.bus() };
+    const end = try serveStreamWithRv32(io, opened.session(), opened.transport(), rv_target, peer);
+    try std.testing.expectEqual(rsp_dispatch.server.End.detached, end);
+    try std.testing.expectEqual(@as(u32, 10), rv_cpu.readReg(5));
 }

@@ -208,7 +208,7 @@ fn checkSingleCoreGdb(
     try std.testing.expectEqualStrings("OK", try dispatch.answer(set_bp, &out));
     const stopped = try dispatch.answer("c", &out);
     try std.testing.expect(std.mem.startsWith(u8, stopped, "T05"));
-    try std.testing.expectEqual(@as(usize, 17 * 8), (try dispatch.answer("g", &out)).len);
+    try std.testing.expectEqual(gdb_dispatch.regs.gHexLen(h.session().coreInfo(.cpu0)), (try dispatch.answer("g", &out)).len);
     try std.testing.expect(std.mem.startsWith(u8, try dispatch.answer("s", &out), "T05"));
     const clr_bp = try std.fmt.bufPrint(&pkt_buf, "z0,{x},2", .{park});
     try std.testing.expectEqualStrings("OK", try dispatch.answer(clr_bp, &out));

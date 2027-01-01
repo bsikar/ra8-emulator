@@ -135,8 +135,8 @@ test "host GDB sends port 0's console text as O packets ahead of the stop reply"
     try ready.sendAll(io, client.socket.handle, "$s#73", 1000);
     var buffer: [1024]u8 = undefined;
     const console_packet = try packet(host, client, &buffer);
-    try std.testing.expect(std.mem.startsWith(u8, console_packet, "$O"));
-    const hex = console_packet[2 .. console_packet.len - 3];
+    try std.testing.expect(std.mem.startsWith(u8, console_packet, "+$O"));
+    const hex = console_packet[3 .. console_packet.len - 3];
     var said: [64]u8 = undefined;
     const said_len = hex.len / 2;
     try std.testing.expect(said_len <= said.len);
@@ -311,4 +311,87 @@ fn serveOneGdb(server: *std.Io.net.Server, h: *ra8.session.harness.Harness) !voi
     var writer = stream.writer(io, &out);
     const end = try rsp_dispatch.server.serve(stub, &reader.interface, &writer.interface);
     try std.testing.expectEqual(rsp_dispatch.server.End.detached, end);
+}
+
+test "host GDB transmits mandatory + ACK before replies and honors QStartNoAckMode" {
+    const gpa = std.testing.allocator;
+    const home = try homePath(gpa);
+    defer gpa.free(home);
+    defer std.Io.Dir.cwd().deleteTree(io, home) catch {};
+    var env = std.process.Environ.Map.init(gpa);
+    defer env.deinit();
+    try env.put("HOME", home);
+    var opened: served_setup.Served = undefined;
+    try opened.open(gpa, io, "tests/fixtures/fpu/fp_basic.elf", null, null);
+    defer opened.deinit();
+    var bound = try listener_mod.Listener.bind(gpa, io, &env);
+    defer bound.deinit();
+    const port = try bound.addGdb("fixture.elf", opened.context.session.?);
+    const host = bound.gdb.items[0];
+    const address = std.Io.net.IpAddress{ .ip4 = .loopback(port) };
+    const client = try address.connect(io, .{ .mode = .stream });
+    defer client.close(io);
+    try takeClient(host);
+
+    var buffer: [1024]u8 = undefined;
+    try ready.sendAll(io, client.socket.handle, "$qSupported#37", 1000);
+    const supported = try packet(host, client, &buffer);
+    try std.testing.expect(std.mem.startsWith(u8, supported, "+$"));
+    try std.testing.expect(std.mem.indexOf(u8, supported, "QStartNoAckMode+") != null);
+
+    var req_buf: [64]u8 = undefined;
+    const no_ack_req = try ra8.gdb.rsp.packet.frame(&req_buf, "QStartNoAckMode");
+    try ready.sendAll(io, client.socket.handle, no_ack_req, 1000);
+    try std.testing.expectEqualStrings("+$OK#9a", try packet(host, client, &buffer));
+
+    const attached_req = try ra8.gdb.rsp.packet.frame(&req_buf, "qAttached");
+    try ready.sendAll(io, client.socket.handle, attached_req, 1000);
+    try std.testing.expectEqualStrings("$1#31", try packet(host, client, &buffer));
+
+    try ready.sendAll(io, client.socket.handle, "$D#44", 1000);
+    try std.testing.expectEqualStrings("$OK#9a", try packet(host, client, &buffer));
+}
+
+test "host GDB wires MultiArch when RV32 co-sim is attached and returns E01 on failed monitor reload" {
+    const gpa = std.testing.allocator;
+    const home = try homePath(gpa);
+    defer gpa.free(home);
+    defer std.Io.Dir.cwd().deleteTree(io, home) catch {};
+    var env = std.process.Environ.Map.init(gpa);
+    defer env.deinit();
+    try env.put("HOME", home);
+    var opened: served_setup.Served = undefined;
+    try opened.open(gpa, io, "tests/fixtures/fpu/fp_basic.elf", null, null);
+    defer opened.deinit();
+    var bound = try listener_mod.Listener.bind(gpa, io, &env);
+    defer bound.deinit();
+    const port = try bound.addGdb("nonexistent_for_reload_error.elf", opened.context.session.?);
+    const host = bound.gdb.items[0];
+    var rv_buf: [256]u8 = @splat(0);
+    var rv_ram: ra8.chip.core.riscv.bus.SliceRam = .{ .base = 0x4080_0000, .data = &rv_buf };
+    try rv_ram.loadWords(0x4080_0000, &.{ 0x0070_0293, 0x0010_0073 });
+    var rv_cpu: ra8.chip.core.riscv.cpu.Cpu = .{};
+    rv_cpu.reset(0x4080_0000);
+    host.rv32 = .{ .cpu = &rv_cpu, .bus = rv_ram.bus() };
+
+    const address = std.Io.net.IpAddress{ .ip4 = .loopback(port) };
+    const client = try address.connect(io, .{ .mode = .stream });
+    defer client.close(io);
+    try takeClient(host);
+
+    var buffer: [1024]u8 = undefined;
+    var req_buf: [64]u8 = undefined;
+    try ready.sendAll(io, client.socket.handle, try ra8.gdb.rsp.packet.frame(&req_buf, "qfThreadInfo"), 1000);
+    const threads = try packet(host, client, &buffer);
+    try std.testing.expect(std.mem.indexOf(u8, threads, "m1,3") != null);
+
+    try ready.sendAll(io, client.socket.handle, try ra8.gdb.rsp.packet.frame(&req_buf, "Hc3"), 1000);
+    try std.testing.expectEqualStrings("+$OK#9a", try packet(host, client, &buffer));
+    try ready.sendAll(io, client.socket.handle, try ra8.gdb.rsp.packet.frame(&req_buf, "s"), 1000);
+    try std.testing.expect(std.mem.indexOf(u8, try packet(host, client, &buffer), "T05thread:3;") != null);
+    try std.testing.expectEqual(@as(u32, 7), rv_cpu.readReg(5));
+
+    // Monitor reload on a missing ELF returns E01 rather than silent empty reply.
+    try ready.sendAll(io, client.socket.handle, try ra8.gdb.rsp.packet.frame(&req_buf, "qRcmd,72656c6f6164"), 1000);
+    try std.testing.expectEqualStrings("+$E01#a6", try packet(host, client, &buffer));
 }

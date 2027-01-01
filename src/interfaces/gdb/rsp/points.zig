@@ -45,12 +45,12 @@ fn parse(request: []const u8) ?Request {
     const address = fields.next() orelse return null;
     const length = fields.next() orelse return null;
     if (kind.len != 1) return null;
-    const end = std.mem.indexOfScalar(u8, length, ';') orelse length.len;
-    if (end == length.len and fields.next() != null) return null;
+    if (std.mem.indexOfScalar(u8, length, ';') != null) return null;
+    if (fields.next() != null) return null;
     return .{
         .kind = kind[0],
         .address = parseStrictHex(address) orelse return null,
-        .length = parseStrictHex(length[0..end]) orelse return null,
+        .length = parseStrictHex(length) orelse return null,
     };
 }
 
@@ -169,7 +169,7 @@ test "unknown types, bad requests and empty watches" {
     try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,2200zz00,2", &out));
     try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,22000000", &out));
     try std.testing.expectEqualStrings("E00", try answer(&machine, "Z2,22000000,0", &out));
-    try std.testing.expectEqualStrings("OK", try answer(&machine, "Z0,22000000,2;X1,0", &out));
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,22000000,2;X1,0", &out));
 }
 
 test "Z/z rejects non-Z prefix, non-hex signs/underscores, and trailing comma garbage" {
@@ -180,6 +180,6 @@ test "Z/z rejects non-Z prefix, non-hex signs/underscores, and trailing comma ga
     try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,1_000,2", &out));
     try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,1000,+2", &out));
     try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,1000,2,extra", &out));
-    try std.testing.expectEqualStrings("OK", try answer(&machine, "Z0,1000,2;X4,deadbeef", &out));
-    try std.testing.expect(machine.breaks.find(0x1000) != null);
+    try std.testing.expectEqualStrings("E00", try answer(&machine, "Z0,1000,2;X4,deadbeef", &out));
+    try std.testing.expect(machine.breaks.find(0x1000) == null);
 }

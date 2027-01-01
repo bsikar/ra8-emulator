@@ -168,6 +168,12 @@ fn checkSingleCoreGdb(
     const xml = try stub.answer("qXfer:features:read:target.xml:0,fff", &out);
     try std.testing.expectEqual(@as(u8, 'l'), xml[0]);
     try std.testing.expect(std.mem.indexOf(u8, xml[1..], arch) != null);
+    const mve = try stub.answer("qXfer:features:read:arm-mve.xml:0,fff", &out);
+    if (std.mem.eql(u8, arch, "armv8.1-m.main")) {
+        try std.testing.expect(std.mem.indexOf(u8, mve, "name=\"q0\"") != null);
+    } else {
+        try std.testing.expectEqualStrings("E00", mve);
+    }
 
     try std.testing.expectEqualStrings("m1", try stub.answer("qfThreadInfo", &out));
     const extra_hex = try stub.answer("qThreadExtraInfo,1", &out);

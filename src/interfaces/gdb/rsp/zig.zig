@@ -12,9 +12,11 @@
 //! for a watch, `T02` for an interrupt and `T0b` when the core faulted.
 const std = @import("std");
 
+const console = @import("console.zig");
 const cpu_bus = @import("ra8_chip").core.cpu.bus;
 const CpuType = @import("ra8_chip").core.cpu.cpu.Cpu;
 const debug_session = @import("ra8_session").session;
+const dwt = @import("ra8_chip").periph.dwt;
 const packet = @import("packet.zig");
 const ra8_host = @import("ra8_host");
 const ra8_session = @import("ra8_session");
@@ -55,6 +57,8 @@ pub const Target = struct {
     /// Where the run sits in the recorded window: 0 is the newest stop,
     /// and the reverse packets put it further back.
     back: u32 = 0,
+    /// Optional mid-run ITM console sink flushed between continue chunks.
+    console_sink: ?console.Sink = null,
 };
 
 /// Whether `request` is one this file answers.
@@ -152,6 +156,7 @@ fn resume_(target: *Target, command: session_api.Run, out: []u8) Error![]const u
     if (target.transport) |plane| return transportResume(target, plane, command, out);
     var ended = target.session.run(target.session.currentCore(), command) catch return copy(out, request_error);
     while (command == .cont and ended == .count) {
+        if (target.console_sink) |sink| sink.flush(target.session);
         const poll = target.poll orelse break;
         if (poll.check(poll.context)) {
             const stopped = target.session.interrupt(
@@ -189,6 +194,8 @@ fn stopReply(target: *Target, out: []u8) Error![]const u8 {
             .watchpoint => |hit| print(out, "T{x:0>2}{s}:{x:0>8};thread:{d};", .{
                 sigtrap, watchName(target, hit), hit.address, thread(target),
             }),
+            .unit_watch => |index| unitWatchReply(target, index, out),
+            .history_start => print(out, "T{x:0>2}replaylog:begin;thread:{d};", .{ sigtrap, thread(target) }),
             .halt_requested => reply(target, out, sigint),
             else => reply(target, out, sigtrap),
         },
@@ -209,6 +216,19 @@ fn transportReverse(target: *Target, plane: *transport_mod.Transport, step: bool
     target.last = ended;
     target.back = 0;
     return stopReply(target, out);
+}
+
+fn unitWatchReply(target: *const Target, index: usize, out: []u8) Error![]const u8 {
+    const machine = target.session.machine(target.session.currentCore()) catch return reply(target, out, sigtrap);
+    if (index >= machine.dwt.comps.len) return reply(target, out, sigtrap);
+    const addr = machine.dwt.comps[index];
+    const code = machine.dwt.functions[index] & dwt.function_bits.match_mask;
+    const tag: []const u8 = switch (code) {
+        dwt.match.data_write, 0b1001 => "watch",
+        0b0110, dwt.match.data_value_read => "rwatch",
+        else => "awatch",
+    };
+    return print(out, "T{x:0>2}{s}:{x:0>8};thread:{d};", .{ sigtrap, tag, addr, thread(target) });
 }
 
 /// gdb names a watch by what it was set to catch, so the kind comes from
@@ -407,7 +427,10 @@ test "GDB capabilities omit reverse when the active transport has no history bri
     var target: Target = .{ .session = &live, .transport = &plane, .wall = legacyWall() };
     const stub: rsp_dispatch.Dispatch = .{ .zig = &target };
     var out: [128]u8 = undefined;
-    try std.testing.expectEqualStrings("PacketSize=1000;qXfer:features:read+", try stub.answer("qSupported", &out));
+    try std.testing.expectEqualStrings(
+        "PacketSize=1000;qXfer:features:read+;qXfer:memory-map:read+;QStartNoAckMode+;vContSupported+",
+        try stub.answer("qSupported", &out),
+    );
     try expectReply(&target, "s", "T05thread:1;");
     const before = cpu.regs.pc;
     try expectReply(&target, "bs", "E00");
@@ -767,4 +790,30 @@ test "RSP thread parsing rejects non-hex signs/underscores, empty requests, and 
     try std.testing.expectEqualStrings("E00", try answer(&target, "T+1", &out));
     try std.testing.expectEqualStrings("E00", try answer(&target, "vCont;c:+1", &out));
     try std.testing.expectEqualStrings("E00", try answer(&target, "bs", &out));
+}
+
+test "stopReply emits replaylog:begin for history_start and watch/rwatch/awatch for unit_watch" {
+    var memory = ram();
+    var cpu: CpuType = .{ .bus = memory.view() };
+    try cpu.reset(0);
+    var machine = ra8_session.stop_machine.Machine{};
+    machine.dwt.trcena = true;
+    machine.dwt.comps[0] = 0x2200_0040;
+    machine.dwt.functions[0] = dwt.match.data_write | (dwt.function_bits.action_debug << dwt.function_bits.action_shift);
+    machine.dwt.comps[1] = 0x2200_0044;
+    machine.dwt.functions[1] = 0b0110 | (dwt.function_bits.action_debug << dwt.function_bits.action_shift);
+    machine.dwt.comps[2] = 0x2200_0048;
+    machine.dwt.functions[2] = dwt.match.data | (dwt.function_bits.action_debug << dwt.function_bits.action_shift);
+    const session: ZigSession = .{ .core = .{ .cpu = &cpu }, .machine = &machine, .budget = 100 };
+    var api_session: session_api.Session = .{ .live = session };
+    var target: Target = .{ .session = &api_session, .wall = legacyWall() };
+
+    target.last = .{ .stop = .history_start };
+    try expectReply(&target, "?", "T05replaylog:begin;thread:1;");
+    target.last = .{ .stop = .{ .unit_watch = 0 } };
+    try expectReply(&target, "?", "T05watch:22000040;thread:1;");
+    target.last = .{ .stop = .{ .unit_watch = 1 } };
+    try expectReply(&target, "?", "T05rwatch:22000044;thread:1;");
+    target.last = .{ .stop = .{ .unit_watch = 2 } };
+    try expectReply(&target, "?", "T05awatch:22000048;thread:1;");
 }

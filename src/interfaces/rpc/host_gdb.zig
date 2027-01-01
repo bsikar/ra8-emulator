@@ -28,6 +28,8 @@ pub const Session = struct {
     /// The host clock the gdb target's transport wall reads, when a
     /// transport is attached to the live session.
     wall_clock: ?session_api2.run.pacer.HostClock = null,
+    /// Optional co-simulated ESP32-C6 RV32IMC core wired to `Dispatch.multi_arch`.
+    rv32: ?rsp.multi_arch.Rv32Target = null,
     client: ?Client = null,
 
     /// One gdb connection, served a frame at a time. The buffers live in
@@ -41,8 +43,10 @@ pub const Session = struct {
         framed: [rsp.dispatch.server.limits.framed]u8,
         socket: rsp.poll.Socket,
         target: rsp.dispatch.zig_run.Target = undefined,
+        multi_arch: rsp.multi_arch.MultiArch = .{},
         stub: rsp.dispatch.Dispatch = undefined,
         last: []const u8 = &.{},
+        no_ack_mode: bool = false,
     };
 
     /// Accept a waiting gdb client, drain what it has sent, answer what is
@@ -85,6 +89,16 @@ pub const Session = struct {
         if (self.wall_clock == null) self.wall_clock = session_api2.run.pacer.HostClock.init(self.io);
         c.target = .{ .session = live, .poll = c.socket.poll(), .pump = true, .wall = self.wall_clock.?.wall() };
         c.stub = .{ .zig = &c.target };
+        if (self.rv32) |rv| {
+            c.multi_arch = .{
+                .arm_has_cpu1 = live.machine_desc.hasSecond() and live.hasCore(.cpu1),
+                .rv32_cpu = rv.cpu,
+                .rv32_bus = rv.bus,
+                .poll = c.socket.poll(),
+                .pump = true,
+            };
+            c.stub.multi_arch = &c.multi_arch;
+        }
     }
 
     fn handleWireEvent(self: *Session, c: *Client, event: rsp.packet.Event) bool {
@@ -95,8 +109,11 @@ pub const Session = struct {
                 const again = rsp.packet.frame(&c.framed, c.last) catch break :blk false;
                 break :blk self.send(c, again);
             },
-            .corrupt, .overflow => self.send(c, &[_]u8{rsp.packet.resend}),
-            .packet => |request| self.answer(c, request),
+            .corrupt, .overflow => if (c.no_ack_mode) true else self.send(c, &[_]u8{rsp.packet.resend}),
+            .packet => |request| blk: {
+                if (!c.no_ack_mode and !self.send(c, &[_]u8{rsp.packet.ack})) break :blk false;
+                break :blk self.answer(c, request);
+            },
         };
     }
 
@@ -145,36 +162,41 @@ pub const Session = struct {
             return false;
         };
         if (!self.send(c, framed)) return false;
+        if (std.mem.eql(u8, request, "QStartNoAckMode") and std.mem.eql(u8, reply, "OK")) {
+            c.no_ack_mode = true;
+        }
         c.last = reply;
         return true;
     }
 
-    /// Keep a pumped continue going, and deliver its stop reply.
+    /// Keep a pumped continue going, stream ITM output, and deliver its stop reply.
     fn tick(self: *Session, c: *Client) void {
+        if (c.stub.multi_arch != null and c.multi_arch.rv32Pending()) {
+            const reply = c.multi_arch.pumpTick(&c.payload) catch {
+                _ = self.send(c, "$E00#a5");
+                return;
+            };
+            if (reply.len > 0) _ = sendReply(self, c, reply);
+            return;
+        }
         if (!c.target.pending) return;
         const reply = rsp.dispatch.zig_run.pumpTick(&c.target, &c.payload) catch {
             _ = self.send(c, "$E00#a5");
             return;
         };
-        if (reply.len == 0) return;
         if (!self.consoleOut(c)) return;
-        const framed = rsp.packet.frame(&c.framed, reply) catch {
-            self.drop();
-            return;
-        };
-        if (!self.send(c, framed)) return;
-        c.last = reply;
+        if (reply.len == 0) return;
+        _ = sendReply(self, c, reply);
     }
 
-    /// Send the ITM port 0 text the run just produced as `O` packets
+    /// Send the ITM port 0 text all attached cores produced as `O` packets
     /// (RA8EMU-1156): gdb takes them only while the target runs, so they
     /// go out between a resume and its stop reply, and the text is then
     /// forgotten. False when the connection has ended.
     fn consoleOut(self: *Session, c: *Client) bool {
         const live = self.live orelse return true;
-        const port = live.itmPort(live.currentCore()) catch return true;
         var out = Sender{ .session = self, .client = c };
-        rsp.console.send(&out, port, &c.framed) catch return false;
+        rsp.console.flushSession(&out, live, &c.framed) catch return false;
         return true;
     }
 
@@ -215,21 +237,19 @@ const max_image = 16 * 1024 * 1024;
 /// reads as an unsupported monitor command. The replies carry no console
 /// output, so gdb prints nothing.
 fn monitor(self: *Session, c: *Session.Client, request: []const u8) bool {
-    if (!std.mem.startsWith(u8, request, "qRcmd,")) return sendReply(self, c, "");
-    const hex = request["qRcmd,".len..];
-    var text: [64]u8 = undefined;
-    if (hex.len == 0 or hex.len % 2 != 0 or hex.len / 2 > text.len) return sendReply(self, c, "");
-    const len = hex.len / 2;
-    for (0..len) |at| {
-        text[at] = std.fmt.parseInt(u8, hex[at * 2 .. at * 2 + 2], 16) catch return sendReply(self, c, "");
-    }
-    const command = std.mem.trim(u8, text[0..len], " ");
-    const known = std.mem.eql(u8, command, "reset halt") or
+    if (!std.mem.startsWith(u8, request, "qRcmd,")) return sendReply(self, c, "E00");
+    var text: [128]u8 = undefined;
+    const raw = rsp.monitor.decodeHex(request["qRcmd,".len..], &text) orelse return sendReply(self, c, "E00");
+    const command = std.mem.trim(u8, raw, " \t\r\n");
+    const is_reboot = std.mem.eql(u8, command, "reset halt") or
         std.mem.eql(u8, command, "reset") or std.mem.eql(u8, command, "reload");
-    if (!known) return sendReply(self, c, "");
-    const live = self.live orelse return sendReply(self, c, "");
-    reboot(self, live) catch return sendReply(self, c, "");
-    return sendReply(self, c, "OK");
+    if (is_reboot) {
+        const live = self.live orelse return sendReply(self, c, "E01");
+        reboot(self, live) catch return sendReply(self, c, "E01");
+        return sendReply(self, c, "OK");
+    }
+    const reply = c.stub.answer(request, &c.payload) catch return sendReply(self, c, "E00");
+    return sendReply(self, c, reply);
 }
 
 /// Re-boot one live session from its ELF on disk (RA8EMU-1155). The load
