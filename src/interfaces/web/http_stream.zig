@@ -1,5 +1,6 @@
-//! Streaming HTTP/1.1 handlers for `ra8.web`: SSE event loop, ELF upload,
-//! and 64 KiB streaming FAT32 microSD uploads (RA8EMU-1607).
+//! Streaming HTTP/1.1 handlers for `ra8.web`: SSE event loop with fast
+//! peer-disconnect detection and throttled `sim_time_ns`, ELF upload, and
+//! 64 KiB streaming FAT32 microSD uploads (RA8EMU-1607, RA8EMU-1742, RA8EMU-1752).
 const std = @import("std");
 
 const http = @import("http.zig");
@@ -9,6 +10,7 @@ const server_mod = @import("server.zig");
 
 pub const max_elf_bytes: usize = 16 * 1024 * 1024;
 pub const elf_magic = "\x7fELF";
+const time_push_interval_ms: i64 = 1_000;
 
 pub fn serveEvents(ctx: *routes.ConnCtx) void {
     const sse_limit = if (ctx.server.config.max_sse_conns == 0) 8 else ctx.server.config.max_sse_conns;
@@ -47,6 +49,7 @@ fn runSseLoop(ctx: *const routes.ConnCtx) void {
     while (!ctx.server.stopping.load(.acquire)) {
         ctx.server.sleepMs(poll_ms);
         if (ctx.server.stopping.load(.acquire)) break;
+        if (http_io.isSocketClosed(ctx.stream)) break;
         if (!tickSse(ctx, &sw.interface, &last, &last_tx, keepalive_ms)) break;
     }
 }
@@ -59,15 +62,19 @@ fn tickSse(
     keepalive_ms: u32,
 ) bool {
     const cur = ctx.server.session.eventState();
-    if (!cur.eql(last.*)) {
+    const now = std.Io.Clock.awake.now(ctx.io());
+    const elapsed_ms = last_tx.durationTo(now).toMilliseconds();
+    const visible_changed = !cur.eqlPush(last.*);
+    const time_heartbeat = cur.sim_time_ns != last.sim_time_ns and elapsed_ms >= time_push_interval_ms;
+
+    if (visible_changed or time_heartbeat) {
         last.* = cur;
         http_io.writeSseState(writer, cur) catch return false;
         writer.flush() catch return false;
-        last_tx.* = std.Io.Clock.awake.now(ctx.io());
+        last_tx.* = now;
         return true;
     }
-    const now = std.Io.Clock.awake.now(ctx.io());
-    if (last_tx.durationTo(now).toMilliseconds() >= @as(i64, keepalive_ms)) {
+    if (elapsed_ms >= @as(i64, keepalive_ms)) {
         writer.writeAll(": keepalive\n\n") catch return false;
         writer.flush() catch return false;
         last_tx.* = now;

@@ -1,23 +1,23 @@
-//! Board-neutral display, touch, audio, storage, LED/switch control, and idle
-//! ELF helpers for `ra8.web.session` (RA8EMU-1607).
-//!
-//! Bridges BOTH built-in RA8 boards (GLCDC / IT8951 + GT911 + SW1/SW2 + LEDs +
-//! SSIE + SDHI) AND any registered `BoardRegistry` `CustomPart` strictly
-//! through the generic `CustomPart` vtable without downcasting.
+//! Board-neutral display, touch, audio, storage, LED/switch control helpers
+//! for `ra8.web.session` (RA8EMU-1607, RA8EMU-1733, RA8EMU-1734, RA8EMU-1739,
+//! RA8EMU-1740, RA8EMU-1741).
 const std = @import("std");
 
 const Board = @import("ra8_board").board.Board;
 const catalog = @import("ra8_chip").core.machine.catalog;
 const cp = @import("ra8_board").custom_part;
 const disk_card = @import("ra8_components").sd_card.disk_card;
+const gpio = @import("ra8_chip").periph.gpio;
 const http = @import("http.zig");
-const Machine = @import("ra8_chip").core.machine.Machine;
+const idle_elf = @import("session_idle_elf.zig");
 const png = @import("png.zig");
 const switches = @import("ra8_board").switches;
 
+pub const buildIdleThumbElf = idle_elf.buildIdleThumbElf;
+
 pub const builtin_controls = [_]cp.ControlDescriptor{
-    .{ .cmd = "sw1", .label = "SW1 Tap", .kind = .button, .group = "Switches", .default_arg = "press" },
-    .{ .cmd = "sw2", .label = "SW2 Tap", .kind = .button, .group = "Switches", .default_arg = "press" },
+    .{ .cmd = "sw1", .label = "SW1 Tap", .kind = .button, .group = "Switches", .default_arg = "tap" },
+    .{ .cmd = "sw2", .label = "SW2 Tap", .kind = .button, .group = "Switches", .default_arg = "tap" },
     .{ .cmd = "sw1.hold", .label = "SW1 Hold", .kind = .toggle, .group = "Switches", .default_arg = "0" },
     .{ .cmd = "sw2.hold", .label = "SW2 Hold", .kind = .toggle, .group = "Switches", .default_arg = "0" },
 };
@@ -107,6 +107,7 @@ pub const CapturedFrame = struct {
     meta: DisplayMeta,
     bytes: []u8 = &.{},
     xrgb: []u32 = &.{},
+    raw_gray8: bool = false,
 
     pub fn deinit(self: *CapturedFrame, allocator: std.mem.Allocator) void {
         if (self.bytes.len > 0) allocator.free(self.bytes);
@@ -159,13 +160,13 @@ fn captureGlcdc(allocator: std.mem.Allocator, board: *Board, meta: DisplayMeta) 
     return .{ .meta = meta, .xrgb = pixels };
 }
 
+/// Captures the IT8951 glass plane (1 byte/pixel gray8) while preserving
+/// `meta.kind = .epd_gray4` so `X-Frame-Format` stays accurate (`RA8EMU-1741`).
 fn captureIt8951(allocator: std.mem.Allocator, board: *const Board, meta: DisplayMeta) !CapturedFrame {
     const glass = board.panel.planes.glass;
     const buf = try allocator.alloc(u8, glass.pixels.len);
     @memcpy(buf, glass.pixels);
-    var adjusted = meta;
-    adjusted.kind = .custom;
-    return .{ .meta = adjusted, .bytes = buf };
+    return .{ .meta = meta, .bytes = buf, .raw_gray8 = true };
 }
 
 pub fn encodeCapturedFrame(
@@ -191,6 +192,15 @@ pub fn encodeCapturedFrame(
             frame.meta.width,
             frame.meta.height,
             blank,
+            compression,
+        );
+    }
+    if (frame.raw_gray8) {
+        return png.encodeGray8PngAllocWithCompression(
+            allocator,
+            frame.meta.width,
+            frame.meta.height,
+            frame.bytes,
             compression,
         );
     }
@@ -230,7 +240,13 @@ pub fn injectTouch(board: *Board, action: cp.TouchAction, x: u16, y: u16, pressu
     if (board.custom_part) |*mounted| {
         return mounted.injectTouch(.{ .id = 0, .action = action, .x = x, .y = y, .pressure = pressure });
     }
-    if (action == .up or action == .cancel) return true;
+    if (action == .up or action == .cancel) {
+        board.wire.panel.armed = null;
+        board.wire.panel.armed_reported = false;
+        board.wire.panel.queued_pos = 0;
+        board.wire.panel.queued_len = 0;
+        return true;
+    }
     board.wire.panel.queue(.{ .x = x, .y = y }) catch return false;
     return true;
 }
@@ -249,6 +265,38 @@ pub fn controlsFor(board: *const Board) []const cp.ControlDescriptor {
     return &builtin_controls;
 }
 
+/// Returns live current control state for built-in controls (`RA8EMU-1740`).
+pub fn builtinControlCurrentArg(board: *const Board, cmd: []const u8) ?[]const u8 {
+    if (board.custom_part != null) return null;
+    if (std.mem.eql(u8, cmd, "sw1.hold")) {
+        const sw = switches.user[0];
+        return if (!board.pins.pinLevel(sw.port, sw.pin)) "1" else "0";
+    }
+    if (std.mem.eql(u8, cmd, "sw2.hold")) {
+        const sw = switches.user[1];
+        return if (!board.pins.pinLevel(sw.port, sw.pin)) "1" else "0";
+    }
+    return null;
+}
+
+/// Returns switch index (`0` for `sw1`, `1` for `sw2`) when `cmd` is a
+/// momentary tap command (not `.hold`) on a built-in board (`RA8EMU-1734`).
+pub fn builtinTapSwitchIndex(board: *const Board, cmd: []const u8, arg: []const u8) ?usize {
+    if (board.custom_part != null) return null;
+    const is_tap_arg = arg.len == 0 or std.mem.eql(u8, arg, "tap") or
+        std.mem.eql(u8, arg, "press") or std.mem.eql(u8, arg, "down") or
+        std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true");
+    if (!is_tap_arg) return null;
+    if (std.mem.eql(u8, cmd, "sw1")) return 0;
+    if (std.mem.eql(u8, cmd, "sw2")) return 1;
+    return null;
+}
+
+pub fn setBuiltinSwitch(board: *Board, sw_idx: usize, pressed: bool) void {
+    const sw = switches.user[sw_idx];
+    board.pins.setInput(sw.port, sw.pin, !pressed);
+}
+
 pub fn dispatchControl(board: *Board, cmd: []const u8, arg: []const u8, out_buf: []u8) ![]const u8 {
     if (board.custom_part) |*mounted| {
         return mounted.control(cmd, arg, out_buf);
@@ -265,8 +313,8 @@ fn dispatchBuiltinControl(board: *Board, cmd: []const u8, arg: []const u8, out_b
         return error.UnsupportedControl;
     const sw = switches.user[sw_idx];
     const pressed = std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true") or
-        std.mem.eql(u8, arg, "press") or std.mem.eql(u8, arg, "down");
-    // Switches are active-low with board pull-ups.
+        std.mem.eql(u8, arg, "press") or std.mem.eql(u8, arg, "down") or
+        std.mem.eql(u8, arg, "tap");
     board.pins.setInput(sw.port, sw.pin, !pressed);
     return std.fmt.bufPrint(out_buf, "{s}={s}", .{ sw.name, if (pressed) "pressed" else "released" }) catch "ok";
 }
@@ -294,6 +342,12 @@ pub fn collectTelemetry(board: *const Board) cp.TelemetrySink {
         return mounted.collectTelemetry();
     }
     var sink: cp.TelemetrySink = .{};
+    const led_keys = [_][]const u8{ "led1_blue", "led2_green", "led3_red" };
+    for (gpio.leds, 0..) |led, i| {
+        const key = if (i < led_keys.len) led_keys[i] else "led";
+        const on = board.pins.pinLevel(led.port, led.pin);
+        sink.emit(.{ .subsystem = "leds", .key = key, .value = .{ .boolean = on } });
+    }
     for (switches.user) |sw| {
         const high = board.pins.pinLevel(sw.port, sw.pin);
         sink.emit(.{ .subsystem = "switches", .key = sw.name, .value = .{ .boolean = !high } });
@@ -311,48 +365,7 @@ pub fn collectFaults(board: *const Board) cp.FaultSink {
     return .{};
 }
 
-/// Build a tiny self-contained Cortex-M Thumb idle loop ELF placed in `machine`'s
-/// code region so `--web` boots cleanly even before a firmware ELF is uploaded.
-pub fn buildIdleThumbElf(allocator: std.mem.Allocator, machine: *const Machine) ![]u8 {
-    const out = try allocator.alloc(u8, 256);
-    @memset(out, 0);
-    const code_reg = machine.memory.regionByRole(.flash) orelse
-        machine.memory.regionByRole(.sram) orelse
-        return error.NoCodeRegion;
-    const sram_reg = machine.memory.regionByRole(.sram) orelse code_reg;
-    const vaddr = code_reg.base;
-    const sp = sram_reg.base + @min(sram_reg.size, 0x10000);
-    const entry = vaddr + 0x41;
-    @memcpy(out[0..4], "\x7fELF");
-    out[4] = 1;
-    out[5] = 1;
-    out[6] = 1;
-    std.mem.writeInt(u16, out[16..18], 2, .little);
-    std.mem.writeInt(u16, out[18..20], 40, .little);
-    std.mem.writeInt(u32, out[20..24], 1, .little);
-    std.mem.writeInt(u32, out[24..28], entry, .little);
-    std.mem.writeInt(u32, out[28..32], 52, .little);
-    std.mem.writeInt(u16, out[40..42], 52, .little);
-    std.mem.writeInt(u16, out[42..44], 32, .little);
-    std.mem.writeInt(u16, out[44..46], 1, .little);
-
-    std.mem.writeInt(u32, out[52..56], 1, .little);
-    std.mem.writeInt(u32, out[56..60], 0x80, .little);
-    std.mem.writeInt(u32, out[60..64], vaddr, .little);
-    std.mem.writeInt(u32, out[64..68], vaddr, .little);
-    std.mem.writeInt(u32, out[68..72], 0x80, .little);
-    std.mem.writeInt(u32, out[72..76], 0x80, .little);
-    std.mem.writeInt(u32, out[76..80], 5, .little);
-
-    std.mem.writeInt(u32, out[0x80..0x84], sp, .little);
-    std.mem.writeInt(u32, out[0x84..0x88], entry, .little);
-    // Thumb loop: `adds r0, #1` (0x3001), `b .-2` (0xE7FD)
-    std.mem.writeInt(u16, out[0xC0..0xC2], 0x3001, .little);
-    std.mem.writeInt(u16, out[0xC2..0xC4], 0xE7FD, .little);
-    return out;
-}
-
-test "buildIdleThumbElf produces a valid loadable ELF and builtin switch control toggles SW1" {
+test "buildIdleThumbElf, LED telemetry, built-in switch control, and touch release work cleanly" {
     const gpa = std.testing.allocator;
     const bytes = try buildIdleThumbElf(gpa, &catalog.ra8d2);
     defer gpa.free(bytes);
@@ -361,10 +374,25 @@ test "buildIdleThumbElf produces a valid loadable ELF and builtin switch control
     var brd = Board.init(gpa);
     defer brd.deinit();
     var out_buf: [64]u8 = undefined;
-    const res = try dispatchControl(&brd, "sw1", "press", &out_buf);
+    const res = try dispatchControl(&brd, "sw1.hold", "1", &out_buf);
     try std.testing.expectEqualStrings("sw1=pressed", res);
-    try std.testing.expect(!brd.pins.pinLevel(switches.user[0].port, switches.user[0].pin));
-    const rel = try dispatchControl(&brd, "sw1", "0", &out_buf);
+    try std.testing.expectEqualStrings("1", builtinControlCurrentArg(&brd, "sw1.hold").?);
+    const rel = try dispatchControl(&brd, "sw1.hold", "0", &out_buf);
     try std.testing.expectEqualStrings("sw1=released", rel);
-    try std.testing.expect(brd.pins.pinLevel(switches.user[0].port, switches.user[0].pin));
+    try std.testing.expectEqualStrings("0", builtinControlCurrentArg(&brd, "sw1.hold").?);
+
+    brd.pins.setInput(6, 0, true);
+    const tel = collectTelemetry(&brd);
+    var saw_led1 = false;
+    for (tel.items()) |item| {
+        if (std.mem.eql(u8, item.subsystem, "leds") and std.mem.eql(u8, item.key, "led1_blue")) {
+            saw_led1 = item.value.boolean;
+        }
+    }
+    try std.testing.expect(saw_led1);
+
+    try std.testing.expect(injectTouch(&brd, .down, 10, 20, 200));
+    try std.testing.expect(touchPending(&brd));
+    try std.testing.expect(injectTouch(&brd, .up, 10, 20, 0));
+    try std.testing.expect(!touchPending(&brd));
 }

@@ -1,20 +1,19 @@
-//! Socket timeout setup, bounded HTTP header/body readers, and HTTP response
-//! writers for `ra8.web` (RA8EMU-1607).
-const builtin = @import("builtin");
+//! Bounded HTTP header/body readers and HTTP response writers for `ra8.web`
+//! (RA8EMU-1607, RA8EMU-1654, RA8EMU-1741, RA8EMU-1743, RA8EMU-1752).
 const std = @import("std");
 
 const http = @import("http.zig");
+const http_sock = @import("http_sock.zig");
 
 pub const csp_header_value =
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " ++
+    "default-src 'self'; script-src 'self'; style-src 'self'; " ++
     "img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
-pub const ReadGuard = struct {
-    io: std.Io,
-    stream: std.Io.net.Stream,
-    stopping: *const std.atomic.Value(bool),
-    deadline: std.Io.Timestamp,
-};
+pub const ReadGuard = http_sock.ReadGuard;
+pub const wakeupAddress = http_sock.wakeupAddress;
+pub const setSocketTimeouts = http_sock.setSocketTimeouts;
+pub const waitReadable = http_sock.waitReadable;
+pub const isSocketClosed = http_sock.isSocketClosed;
 
 pub const BodyReadError = error{
     MissingContentLength,
@@ -24,61 +23,6 @@ pub const BodyReadError = error{
     ReadFailed,
     OutOfMemory,
 };
-
-pub fn wakeupAddress(bound: std.Io.net.IpAddress) std.Io.net.IpAddress {
-    return switch (bound) {
-        .ip4 => |v4| if (std.mem.eql(u8, &v4.bytes, &[_]u8{ 0, 0, 0, 0 }))
-            .{ .ip4 = .loopback(v4.port) }
-        else
-            bound,
-        .ip6 => |v6| if (std.mem.allEqual(u8, &v6.bytes, 0))
-            .{ .ip6 = .loopback(v6.port) }
-        else
-            bound,
-    };
-}
-
-pub fn setSocketTimeouts(stream: std.Io.net.Stream, read_timeout_ms: u32, write_timeout_ms: u32) void {
-    if (comptime builtin.os.tag == .windows or builtin.os.tag == .wasi or builtin.os.tag == .freestanding) return;
-    if (comptime !@hasDecl(std.posix, "SOL") or !@hasDecl(std.posix, "SO")) return;
-    if (comptime @hasDecl(std.posix.SO, "RCVTIMEO")) {
-        const rtv: std.posix.timeval = .{
-            .sec = @intCast(read_timeout_ms / 1000),
-            .usec = @intCast((read_timeout_ms % 1000) * 1000),
-        };
-        std.posix.setsockopt(
-            stream.socket.handle,
-            std.posix.SOL.SOCKET,
-            std.posix.SO.RCVTIMEO,
-            std.mem.asBytes(&rtv),
-        ) catch |err| std.log.debug("web setsockopt failed: {s}", .{@errorName(err)});
-    }
-    if (comptime @hasDecl(std.posix.SO, "SNDTIMEO")) {
-        const stv: std.posix.timeval = .{
-            .sec = @intCast(write_timeout_ms / 1000),
-            .usec = @intCast((write_timeout_ms % 1000) * 1000),
-        };
-        std.posix.setsockopt(
-            stream.socket.handle,
-            std.posix.SOL.SOCKET,
-            std.posix.SO.SNDTIMEO,
-            std.mem.asBytes(&stv),
-        ) catch |err| std.log.debug("web setsockopt failed: {s}", .{@errorName(err)});
-    }
-}
-
-pub fn waitReadable(g: ReadGuard) error{ ReadTimeout, ReadFailed }!void {
-    if (comptime builtin.os.tag == .windows or builtin.os.tag == .wasi or builtin.os.tag == .freestanding) return;
-    while (true) {
-        if (g.stopping.load(.acquire)) return error.ReadTimeout;
-        const rem_ms = std.Io.Clock.awake.now(g.io).durationTo(g.deadline).toMilliseconds();
-        if (rem_ms <= 0) return error.ReadTimeout;
-        const slice_ms: i32 = @intCast(@min(rem_ms, 50));
-        var pfds = [_]std.posix.pollfd{.{ .fd = g.stream.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
-        const ready = std.posix.poll(&pfds, slice_ms) catch return error.ReadFailed;
-        if (ready > 0) return;
-    }
-}
 
 pub const HeaderReadError = error{
     EmptyConnection,
@@ -149,19 +93,23 @@ pub fn readExactBody(
 
 pub fn writeSseState(w: *std.Io.Writer, state: http.EventState) !void {
     try w.print(
-        "data: {{\"refresh_count\":{d},\"audio_seq\":{d},\"paused\":{},\"frontlight_cool\":{d}," ++
-            "\"frontlight_warm\":{d},\"fault_count\":{d},\"has_critical_fault\":{},\"sim_time_ns\":{d}," ++
-            "\"boot_generation\":{d}}}\n\n",
+        "data: {{\"refresh_count\":{d},\"audio_seq\":{d},\"serial_seq\":{d},\"paused\":{}," ++
+            "\"frontlight_cool\":{d},\"frontlight_warm\":{d},\"frontlight_enabled\":{}," ++
+            "\"fault_count\":{d},\"has_critical_fault\":{},\"sim_time_ns\":{d}," ++
+            "\"boot_generation\":{d},\"led_mask\":{d}}}\n\n",
         .{
             state.refresh_count,
             state.audio_seq,
+            state.serial_seq,
             state.paused,
             state.frontlight_cool,
             state.frontlight_warm,
+            state.frontlight_enabled,
             state.fault_count,
             state.has_critical_fault,
             state.sim_time_ns,
             state.boot_generation,
+            state.led_mask,
         },
     );
 }
@@ -306,13 +254,24 @@ pub fn parseTouchJson(
     return .{ .action = action, .x = @intCast(x_val.integer), .y = @intCast(y_val.integer), .ms = ms };
 }
 
-test "writeSseState formats JSON data frame with trailing double newline" {
+test "writeSseState formats JSON data frame with trailing double newline and strict CSP" {
+    try std.testing.expect(std.mem.indexOf(u8, csp_header_value, "unsafe-inline") == null);
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
-    try writeSseState(&out.writer, .{ .refresh_count = 7, .audio_seq = 12, .paused = true });
+    try writeSseState(&out.writer, .{
+        .refresh_count = 7,
+        .audio_seq = 12,
+        .serial_seq = 3,
+        .paused = true,
+        .frontlight_enabled = true,
+        .led_mask = 5,
+    });
     try std.testing.expect(std.mem.startsWith(u8, out.written(), "data: {"));
     try std.testing.expect(std.mem.endsWith(u8, out.written(), "}\n\n"));
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"refresh_count\":7") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"serial_seq\":3") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"frontlight_enabled\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"led_mask\":5") != null);
 }
 
 test "parseTouchJson validates dynamic panel width and height bounds" {

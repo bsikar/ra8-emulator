@@ -1,9 +1,15 @@
-//! HTTP/1.1 request/header/query/JSON parsing, auth verification, and route
-//! matching for `ra8.web` (RA8EMU-1607).
+//! HTTP/1.1 types, query/path validation, auth verification, and route
+//! matching for `ra8.web` (RA8EMU-1607, RA8EMU-1728..1752).
 const std = @import("std");
 
-pub const max_header_bytes: usize = 16 * 1024;
-pub const max_headers: usize = 64;
+const http_head = @import("http_head.zig");
+
+pub const max_header_bytes = http_head.max_header_bytes;
+pub const max_headers = http_head.max_headers;
+pub const HeaderEntry = http_head.HeaderEntry;
+pub const ParsedRequest = http_head.ParsedRequest;
+pub const ParseHeadError = http_head.ParseHeadError;
+pub const parseRequestHead = http_head.parseRequestHead;
 pub const auth_cookie_name = "ra8_web_token";
 
 pub const PanelDims = struct {
@@ -38,6 +44,7 @@ pub const FrameResult = struct {
     format: []const u8 = "rgba8888",
     frontlight_cool: u16 = 0,
     frontlight_warm: u16 = 0,
+    frontlight_enabled: bool = false,
 };
 
 pub const AudioChunk = struct {
@@ -49,16 +56,35 @@ pub const AudioChunk = struct {
 pub const EventState = struct {
     refresh_count: u64 = 0,
     audio_seq: u64 = 0,
+    serial_seq: u64 = 0,
     paused: bool = false,
     frontlight_cool: u16 = 0,
     frontlight_warm: u16 = 0,
+    frontlight_enabled: bool = false,
     fault_count: u32 = 0,
     has_critical_fault: bool = false,
     sim_time_ns: u64 = 0,
     boot_generation: u64 = 0,
+    led_mask: u8 = 0,
 
     pub fn eql(a: EventState, b: EventState) bool {
         return std.meta.eql(a, b);
+    }
+
+    /// Compare all event fields EXCEPT `sim_time_ns` so SSE does not spam 20 Hz
+    /// frames when simulation state has no visible change (`RA8EMU-1742`).
+    pub fn eqlPush(a: EventState, b: EventState) bool {
+        return a.refresh_count == b.refresh_count and
+            a.audio_seq == b.audio_seq and
+            a.serial_seq == b.serial_seq and
+            a.paused == b.paused and
+            a.frontlight_cool == b.frontlight_cool and
+            a.frontlight_warm == b.frontlight_warm and
+            a.frontlight_enabled == b.frontlight_enabled and
+            a.fault_count == b.fault_count and
+            a.has_critical_fault == b.has_critical_fault and
+            a.boot_generation == b.boot_generation and
+            a.led_mask == b.led_mask;
     }
 };
 
@@ -82,6 +108,12 @@ pub const StreamReadFn = *const fn (ctx: *anyopaque, buf: []u8) StreamReadError!
 
 pub const Route = enum {
     index,
+    asset_css,
+    asset_js,
+    asset_login_js,
+    asset_favicon,
+    asset_manifest,
+    asset_sw,
     auth_login,
     status,
     frame,
@@ -95,32 +127,22 @@ pub const Route = enum {
     pause,
     @"resume",
     audio,
+    serial,
+    serial_tx,
+    debug_state,
+    debug_disasm,
+    debug_step,
+    debug_breakpoint,
+    debug_rewind,
+    debug_memory,
+    debug_memory_write,
+    debug_mmio,
+    debug_gpio,
 };
 
 pub const RouteMatch = struct {
     route: Route,
     method: []const u8,
-};
-
-pub const HeaderEntry = struct {
-    name: []const u8,
-    value: []const u8,
-};
-
-pub const ParsedRequest = struct {
-    method: []const u8,
-    path: []const u8,
-    query: []const u8,
-    headers: [max_headers]HeaderEntry = undefined,
-    header_len: usize = 0,
-    content_length: ?u64 = null,
-
-    pub fn headerValue(self: *const ParsedRequest, name: []const u8) ?[]const u8 {
-        for (self.headers[0..self.header_len]) |h| {
-            if (std.ascii.eqlIgnoreCase(h.name, name)) return h.value;
-        }
-        return null;
-    }
 };
 
 /// Constant-time comparison for authentication tokens of arbitrary length.
@@ -174,10 +196,21 @@ pub fn parseQueryParam(
     return null;
 }
 
+fn isDisallowedPathByte(c: u8) bool {
+    if (c < 0x20 or c == 0x7f) return true;
+    return switch (c) {
+        '\\', ':', '*', '?', '"', '<', '>', '|' => true,
+        else => false,
+    };
+}
+
+/// Validates a relative microSD path allowing valid UTF-8 (`RA8EMU-1749`) while
+/// blocking traversal, control chars, and illegal path characters.
 pub fn validateSdRelPath(path: []const u8) bool {
     if (path.len == 0 or path.len > 512 or path[0] == '/' or path[path.len - 1] == '/') return false;
+    if (!std.unicode.utf8ValidateSlice(path)) return false;
     for (path) |c| {
-        if (c == '\\' or c == ':' or c < 0x20 or c >= 0x7f) return false;
+        if (isDisallowedPathByte(c)) return false;
     }
     var segs = std.mem.splitScalar(u8, path, '/');
     while (segs.next()) |seg| {
@@ -189,7 +222,15 @@ pub fn validateSdRelPath(path: []const u8) bool {
 pub fn matchRoute(path: []const u8) ?RouteMatch {
     const map = .{
         .{ "/", Route.index, "GET" },
+        .{ "/app.css", Route.asset_css, "GET" },
+        .{ "/app.js", Route.asset_js, "GET" },
+        .{ "/login.js", Route.asset_login_js, "GET" },
+        .{ "/favicon.ico", Route.asset_favicon, "GET" },
+        .{ "/favicon.svg", Route.asset_favicon, "GET" },
+        .{ "/manifest.webmanifest", Route.asset_manifest, "GET" },
+        .{ "/sw.js", Route.asset_sw, "GET" },
         .{ "/api/auth/login", Route.auth_login, "POST" },
+        .{ "/api/login", Route.auth_login, "POST" },
         .{ "/api/status", Route.status, "GET" },
         .{ "/api/frame", Route.frame, "GET" },
         .{ "/api/frame.png", Route.frame, "GET" },
@@ -203,6 +244,17 @@ pub fn matchRoute(path: []const u8) ?RouteMatch {
         .{ "/api/pause", Route.pause, "POST" },
         .{ "/api/resume", Route.@"resume", "POST" },
         .{ "/api/audio", Route.audio, "GET" },
+        .{ "/api/serial", Route.serial, "GET" },
+        .{ "/api/serial/tx", Route.serial_tx, "POST" },
+        .{ "/api/debug/state", Route.debug_state, "GET" },
+        .{ "/api/debug/disasm", Route.debug_disasm, "GET" },
+        .{ "/api/debug/step", Route.debug_step, "POST" },
+        .{ "/api/debug/breakpoint", Route.debug_breakpoint, "POST" },
+        .{ "/api/debug/rewind", Route.debug_rewind, "POST" },
+        .{ "/api/debug/memory", Route.debug_memory, "GET" },
+        .{ "/api/debug/memory/write", Route.debug_memory_write, "POST" },
+        .{ "/api/debug/mmio", Route.debug_mmio, "GET" },
+        .{ "/api/debug/gpio", Route.debug_gpio, "GET" },
     };
     inline for (map) |e| {
         if (std.mem.eql(u8, path, e[0])) return .{ .route = e[1], .method = e[2] };
@@ -218,10 +270,12 @@ pub fn isSafeToken(tok: []const u8) bool {
     return true;
 }
 
+/// Validates a single upload filename allowing valid UTF-8 (`RA8EMU-1749`).
 pub fn isSafeFileName(name: []const u8) bool {
     if (name.len == 0 or name.len > 255 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return false;
+    if (!std.unicode.utf8ValidateSlice(name)) return false;
     for (name) |c| {
-        if (c == '/' or c == '\\' or c == ':' or c < 0x20 or c >= 0x7f) return false;
+        if (c == '/' or isDisallowedPathByte(c)) return false;
     }
     return true;
 }
@@ -233,92 +287,6 @@ fn hexNibble(c: u8) ?u4 {
         'A'...'F' => @intCast(c - 'A' + 10),
         else => null,
     };
-}
-
-pub const ParseHeadError = error{
-    MalformedRequest,
-    TooManyHeaders,
-    InvalidContentLength,
-    DuplicateContentLength,
-    DuplicateSecurityHeader,
-    UnsupportedTransferEncoding,
-};
-
-pub fn parseRequestHead(raw: []const u8) ParseHeadError!ParsedRequest {
-    var lines = std.mem.splitSequence(u8, raw, "\r\n");
-    const req_line = lines.next() orelse return error.MalformedRequest;
-    var out = try parseRequestLine(req_line);
-    while (lines.next()) |line| {
-        if (line.len == 0) continue;
-        try parseHeaderLine(&out, line);
-    }
-    return out;
-}
-
-fn parseRequestLine(req_line: []const u8) ParseHeadError!ParsedRequest {
-    if (req_line.len == 0 or req_line.len > 4096) return error.MalformedRequest;
-    const sp1 = std.mem.indexOfScalar(u8, req_line, ' ') orelse return error.MalformedRequest;
-    const rest = req_line[sp1 + 1 ..];
-    const sp2 = std.mem.indexOfScalar(u8, rest, ' ') orelse return error.MalformedRequest;
-    const method = req_line[0..sp1];
-    const target = rest[0..sp2];
-    const version = rest[sp2 + 1 ..];
-    if (!isValidReqParts(method, target, version)) return error.MalformedRequest;
-    const qpos = std.mem.indexOfScalar(u8, target, '?');
-    return .{
-        .method = method,
-        .path = if (qpos) |idx| target[0..idx] else target,
-        .query = if (qpos) |idx| target[idx + 1 ..] else "",
-    };
-}
-
-fn isValidReqParts(method: []const u8, target: []const u8, version: []const u8) bool {
-    if (method.len == 0 or target.len == 0 or target[0] != '/') return false;
-    if (!std.mem.eql(u8, version, "HTTP/1.1") and !std.mem.eql(u8, version, "HTTP/1.0")) return false;
-    for (method) |c| {
-        if (c < 'A' or c > 'Z') return false;
-    }
-    for (target) |c| {
-        if (c <= 0x20 or c >= 0x7f) return false;
-    }
-    return true;
-}
-
-fn parseHeaderLine(out: *ParsedRequest, line: []const u8) ParseHeadError!void {
-    const colon = std.mem.indexOfScalar(u8, line, ':') orelse return error.MalformedRequest;
-    const name = line[0..colon];
-    if (name.len == 0) return error.MalformedRequest;
-    for (name) |c| {
-        if (c <= 0x20 or c >= 0x7f) return error.MalformedRequest;
-    }
-    const value = std.mem.trim(u8, line[colon + 1 ..], " \t");
-    for (value) |c| {
-        if ((c < 0x20 and c != '\t') or c >= 0x7f) return error.MalformedRequest;
-    }
-    if (out.header_len >= max_headers) return error.TooManyHeaders;
-    if (isSingleSecurityHeader(name) and out.headerValue(name) != null) return error.DuplicateSecurityHeader;
-    out.headers[out.header_len] = .{ .name = name, .value = value };
-    out.header_len += 1;
-
-    if (std.ascii.eqlIgnoreCase(name, "Transfer-Encoding")) return error.UnsupportedTransferEncoding;
-    if (std.ascii.eqlIgnoreCase(name, "Content-Length")) try applyContentLength(out, value);
-}
-
-fn isSingleSecurityHeader(name: []const u8) bool {
-    return std.ascii.eqlIgnoreCase(name, "Host") or
-        std.ascii.eqlIgnoreCase(name, "Origin") or
-        std.ascii.eqlIgnoreCase(name, "Sec-Fetch-Site") or
-        std.ascii.eqlIgnoreCase(name, "Authorization") or
-        std.ascii.eqlIgnoreCase(name, "Content-Type");
-}
-
-fn applyContentLength(out: *ParsedRequest, value: []const u8) ParseHeadError!void {
-    if (out.content_length != null) return error.DuplicateContentLength;
-    if (value.len == 0) return error.InvalidContentLength;
-    for (value) |c| {
-        if (c < '0' or c > '9') return error.InvalidContentLength;
-    }
-    out.content_length = std.fmt.parseInt(u64, value, 10) catch return error.InvalidContentLength;
 }
 
 pub fn isRequestAuthorized(req: *const ParsedRequest, expected: []const u8) bool {
@@ -366,6 +334,9 @@ pub fn parseOptionalU64Query(gpa: std.mem.Allocator, query: []const u8, key: []c
     const raw = (try parseQueryParam(gpa, query, key)) orelse return null;
     defer gpa.free(raw);
     if (raw.len == 0) return error.InvalidNumber;
+    if (std.mem.startsWith(u8, raw, "0x") or std.mem.startsWith(u8, raw, "0X")) {
+        return std.fmt.parseInt(u64, raw[2..], 16) catch return error.InvalidNumber;
+    }
     return std.fmt.parseInt(u64, raw, 10) catch return error.InvalidNumber;
 }
 
@@ -383,7 +354,7 @@ pub fn parseElfSlotQuery(gpa: std.mem.Allocator, query: []const u8) !ElfSlot {
     return std.meta.stringToEnum(ElfSlot, raw) orelse error.InvalidSlot;
 }
 
-test "http validates auth, smuggling, multi-GB Content-Length, and dynamic touch bounds" {
+test "http validates auth, smuggling, multi-GB Content-Length, and UTF-8 filenames" {
     try std.testing.expect(constantTimeEql("tok", "tok"));
     try std.testing.expect(!constantTimeEql("tok", "tok2"));
 
@@ -398,8 +369,14 @@ test "http validates auth, smuggling, multi-GB Content-Length, and dynamic touch
     try std.testing.expect(isRequestAuthorized(&req, "tok42"));
     try std.testing.expect(!isRequestAuthorized(&req, "nope"));
 
-    try std.testing.expectError(
-        error.UnsupportedTransferEncoding,
-        parseRequestHead("POST /api/touch HTTP/1.1\r\nTransfer-Encoding: chunked"),
-    );
+    try std.testing.expect(validateSdRelPath("books/村上春樹.epub"));
+    try std.testing.expect(isSafeFileName("テスト_fw.elf"));
+    try std.testing.expect(!validateSdRelPath("books/../evil.bin"));
+    try std.testing.expect(!isSafeFileName("bad\x7fname.elf"));
+    try std.testing.expect(!validateSdRelPath("bad\xFFutf8.bin"));
+
+    const a: EventState = .{ .refresh_count = 1, .sim_time_ns = 100 };
+    const b: EventState = .{ .refresh_count = 1, .sim_time_ns = 999 };
+    try std.testing.expect(a.eqlPush(b));
+    try std.testing.expect(!a.eql(b));
 }

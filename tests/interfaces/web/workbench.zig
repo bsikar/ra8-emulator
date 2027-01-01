@@ -375,3 +375,175 @@ test "web workbench serves CustomPart RGB565 PNG, ControlDescriptor schema, auth
         sr.interface.toss(first.len);
     }
 }
+
+test "web workbench serves debugger, time-travel, serial, memory, MMIO, GPIO/LEDs, ELF validation, and fast SSE reuse" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    const ws = try web.session.WebSession.init(gpa, .{
+        .io = io,
+        .board_name = "ra8d2",
+        .cpu0_insns_per_ms = 200,
+        .tick_ms = 5,
+        .history_frames = 16,
+    });
+    defer ws.deinit();
+
+    var srv = try web.server.Server.init(gpa, io, .{
+        .bind = "127.0.0.1",
+        .port = 0,
+        .ui_html = web.ui_html.default_html,
+        .sse_poll_ms = 10,
+        .sse_keepalive_ms = 5000,
+        .max_sse_conns = 2,
+    }, ws.handle());
+    defer srv.deinit();
+
+    const srv_thread = try std.Thread.spawn(.{}, struct {
+        fn run(s: *web.server.Server) void {
+            s.run() catch |err| std.log.warn("workbench v2 test server: {s}", .{@errorName(err)});
+        }
+    }.run, .{&srv});
+    defer {
+        srv.stop();
+        srv_thread.join();
+    }
+
+    const addr = try std.Io.net.IpAddress.parse("127.0.0.1", srv.port());
+
+    // 1. Editorial Slate PWA assets & strict CSP
+    for ([_][]const u8{ "/", "/app.css", "/app.js", "/favicon.ico", "/manifest.webmanifest", "/sw.js" }) |p| {
+        const req = try std.fmt.allocPrint(gpa, "GET {s} HTTP/1.1\r\nHost: localhost\r\n\r\n", .{p});
+        defer gpa.free(req);
+        const resp = try httpRequest(gpa, io, addr, req);
+        defer gpa.free(resp);
+        try std.testing.expect(std.mem.indexOf(u8, resp, "200 OK") != null);
+    }
+
+    // 2. Debugger: state, disasm, step, breakpoint add/remove, and time-travel snapshot/rewind
+    {
+        const st = try httpRequest(gpa, io, addr, "GET /api/debug/state?core=cpu0 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        defer gpa.free(st);
+        try std.testing.expect(std.mem.indexOf(u8, st, "\"regs\":") != null);
+        try std.testing.expect(std.mem.indexOf(u8, st, "\"history\":") != null);
+
+        const dis = try httpRequest(gpa, io, addr, "GET /api/debug/disasm?core=cpu0&count=8 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        defer gpa.free(dis);
+        try std.testing.expect(std.mem.indexOf(u8, dis, "\"rows\":") != null);
+
+        const step_body = "{\"core\":\"cpu0\",\"count\":2}";
+        const step_req = try std.fmt.allocPrint(
+            gpa,
+            "POST /api/debug/step HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n" ++
+                "Content-Length: {d}\r\n\r\n{s}",
+            .{ step_body.len, step_body },
+        );
+        defer gpa.free(step_req);
+        const step_resp = try httpRequest(gpa, io, addr, step_req);
+        defer gpa.free(step_resp);
+        try std.testing.expect(std.mem.indexOf(u8, step_resp, "\"steps\":2") != null);
+
+        const cap_body = "{\"action\":\"capture\"}";
+        const cap_req = try std.fmt.allocPrint(
+            gpa,
+            "POST /api/debug/rewind HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n" ++
+                "Content-Length: {d}\r\n\r\n{s}",
+            .{ cap_body.len, cap_body },
+        );
+        defer gpa.free(cap_req);
+        const cap_resp = try httpRequest(gpa, io, addr, cap_req);
+        defer gpa.free(cap_resp);
+        try std.testing.expect(std.mem.indexOf(u8, cap_resp, "200 OK") != null);
+
+        const back_body = "{\"action\":\"back\"}";
+        const back_req = try std.fmt.allocPrint(
+            gpa,
+            "POST /api/debug/rewind HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n" ++
+                "Content-Length: {d}\r\n\r\n{s}",
+            .{ back_body.len, back_body },
+        );
+        defer gpa.free(back_req);
+        const back_resp = try httpRequest(gpa, io, addr, back_req);
+        defer gpa.free(back_resp);
+        try std.testing.expect(std.mem.indexOf(u8, back_resp, "200 OK") != null);
+    }
+
+    // 3. Serial console (UART/SWO/RTT) + TX
+    {
+        ws.serial_tap.pushSlice(.uart, 8, "boot ok\n");
+        const sresp = try httpRequest(gpa, io, addr, "GET /api/serial?since=0&channel=all HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        defer gpa.free(sresp);
+        try std.testing.expect(std.mem.indexOf(u8, sresp, "boot ok") != null);
+
+        const tx_body = "{\"channel\":8,\"text\":\"help\\n\"}";
+        const tx_req = try std.fmt.allocPrint(
+            gpa,
+            "POST /api/serial/tx HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n" ++
+                "Content-Length: {d}\r\n\r\n{s}",
+            .{ tx_body.len, tx_body },
+        );
+        defer gpa.free(tx_req);
+        const tx_resp = try httpRequest(gpa, io, addr, tx_req);
+        defer gpa.free(tx_resp);
+        try std.testing.expect(std.mem.indexOf(u8, tx_resp, "200 OK") != null);
+    }
+
+    // 4. Memory hex, MMIO browser, GPIO/LEDs
+    {
+        const mresp = try httpRequest(gpa, io, addr, "GET /api/debug/memory?core=cpu0&addr=0x22000000&len=16 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        defer gpa.free(mresp);
+        try std.testing.expect(std.mem.indexOf(u8, mresp, "\"hex\":") != null);
+
+        const mmio = try httpRequest(gpa, io, addr, "GET /api/debug/mmio HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        defer gpa.free(mmio);
+        try std.testing.expect(std.mem.indexOf(u8, mmio, "\"blocks\":") != null);
+
+        const gpio = try httpRequest(gpa, io, addr, "GET /api/debug/gpio?since=0 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        defer gpa.free(gpio);
+        try std.testing.expect(std.mem.indexOf(u8, gpio, "\"leds\":") != null);
+        try std.testing.expect(std.mem.indexOf(u8, gpio, "\"led1\"") != null);
+    }
+
+    // 5. Truncated ELF returns 400 Bad Request even with reboot=0 (RA8EMU-1751)
+    {
+        var bad_elf: [128]u8 = @splat(0);
+        @memcpy(bad_elf[0..4], "\x7fELF");
+        bad_elf[4] = 1;
+        bad_elf[5] = 1;
+        std.mem.writeInt(u16, bad_elf[18..20], 40, .little);
+        std.mem.writeInt(u32, bad_elf[28..32], 52, .little);
+        std.mem.writeInt(u16, bad_elf[42..44], 32, .little);
+        std.mem.writeInt(u16, bad_elf[44..46], 1, .little);
+        std.mem.writeInt(u32, bad_elf[52..56], 1, .little);
+        std.mem.writeInt(u32, bad_elf[56..60], 96, .little);
+        std.mem.writeInt(u32, bad_elf[68..72], 999, .little);
+        std.mem.writeInt(u32, bad_elf[72..76], 999, .little);
+        const ereq = try std.fmt.allocPrint(
+            gpa,
+            "POST /api/elf?slot=cpu0&reboot=0&name=%E3%83%86%E3%82%B9%E3%83%88.elf HTTP/1.1\r\n" ++
+                "Host: localhost\r\nContent-Type: application/octet-stream\r\nContent-Length: {d}\r\n\r\n{s}",
+            .{ bad_elf.len, &bad_elf },
+        );
+        defer gpa.free(ereq);
+        const eresp = try httpRequest(gpa, io, addr, ereq);
+        defer gpa.free(eresp);
+        try std.testing.expect(std.mem.indexOf(u8, eresp, "400 Bad Request") != null);
+    }
+
+    // 6. Fast SSE disconnect detection reuses slots well before 5000 ms keepalive (RA8EMU-1752)
+    for (0..5) |_| {
+        const sse = try addr.connect(io, .{ .mode = .stream });
+        var wbuf: [256]u8 = undefined;
+        var sw = sse.writer(io, &wbuf);
+        try sw.interface.writeAll("GET /api/events HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        try sw.interface.flush();
+        var rbuf: [1024]u8 = undefined;
+        var sr = sse.reader(io, &rbuf);
+        const first = try sr.interface.peekGreedy(1);
+        try std.testing.expect(std.mem.indexOf(u8, first, "text/event-stream") != null);
+        sr.interface.toss(first.len);
+        sse.close(io);
+        const d: std.Io.Clock.Duration = .{ .raw = .fromMilliseconds(40), .clock = .awake };
+        try d.sleep(io);
+    }
+}

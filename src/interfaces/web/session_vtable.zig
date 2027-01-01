@@ -1,11 +1,13 @@
 //! `SessionHandle` vtable bridge and RAM SD snapshot helper for `WebSession`
-//! (`ra8.web.session_vtable`, RA8EMU-1607).
+//! (`ra8.web.session_vtable`, RA8EMU-1607, RA8EMU-1731..1733, RA8EMU-1751).
 const std = @import("std");
 
 const fat_writer = @import("ra8_components").sd_card.fat_writer;
 const http = @import("http.zig");
 const sd_image = @import("ra8_components").sd_card.image;
 const server = @import("server.zig");
+const session_debug = @import("session_debug.zig");
+const session_inspect = @import("session_inspect.zig");
 const session_mod = @import("session.zig");
 
 pub const SavedBlock = struct {
@@ -60,8 +62,16 @@ fn mapErr(err: anyerror) http.SessionError {
         error.OutOfMemory => error.OutOfMemory,
         error.InvalidArgument, error.UnsupportedControl => error.InvalidArgument,
         error.ElfTooLarge, error.SdFileTooLarge => error.TooLarge,
-        error.InvalidElfMagic, error.InvalidElfImage => error.InvalidElf,
-        error.InvalidSdPath => error.InvalidPath,
+        error.InvalidElfMagic,
+        error.InvalidElfImage,
+        error.NotElf32,
+        error.NotLittleEndian,
+        error.NotArm,
+        error.Truncated,
+        error.NoLoadableSegment,
+        error.NoVectors,
+        => error.InvalidElf,
+        error.InvalidSdPath, error.IsDir => error.InvalidPath,
         error.NotReady => error.NotReady,
         else => error.InternalError,
     };
@@ -158,6 +168,73 @@ fn vEventState(ctx: *anyopaque) http.EventState {
     return wsOf(ctx).eventState();
 }
 
+fn vDebugStateJson(ctx: *anyopaque, gpa: std.mem.Allocator, core: http.ElfSlot) http.SessionError![]u8 {
+    return session_debug.debugStateJsonAlloc(wsOf(ctx), gpa, core) catch |e| return mapErr(e);
+}
+
+fn vDebugDisasmJson(
+    ctx: *anyopaque,
+    gpa: std.mem.Allocator,
+    core: http.ElfSlot,
+    addr: ?u32,
+    count: u16,
+) http.SessionError![]u8 {
+    return session_debug.debugDisasmJsonAlloc(wsOf(ctx), gpa, core, addr, count) catch |e| return mapErr(e);
+}
+
+fn vDebugStepJson(ctx: *anyopaque, gpa: std.mem.Allocator, core: http.ElfSlot, count: u32) http.SessionError![]u8 {
+    return session_debug.debugStepJsonAlloc(wsOf(ctx), gpa, core, count) catch |e| return mapErr(e);
+}
+
+fn vDebugBreakpointJson(
+    ctx: *anyopaque,
+    gpa: std.mem.Allocator,
+    core: http.ElfSlot,
+    action: []const u8,
+    addr_or_id: u32,
+) http.SessionError![]u8 {
+    return session_debug.debugBreakpointJsonAlloc(wsOf(ctx), gpa, core, action, addr_or_id) catch |e| return mapErr(e);
+}
+
+fn vDebugRewindJson(ctx: *anyopaque, gpa: std.mem.Allocator, action: []const u8, back: u32) http.SessionError![]u8 {
+    return session_debug.debugRewindJsonAlloc(wsOf(ctx), gpa, action, back) catch |e| return mapErr(e);
+}
+
+fn vDebugMemoryReadJson(
+    ctx: *anyopaque,
+    gpa: std.mem.Allocator,
+    core: http.ElfSlot,
+    addr: u32,
+    len: u32,
+) http.SessionError![]u8 {
+    return session_inspect.debugMemoryReadJsonAlloc(wsOf(ctx), gpa, core, addr, len) catch |e| return mapErr(e);
+}
+
+fn vDebugMemoryWrite(ctx: *anyopaque, core: http.ElfSlot, addr: u32, bytes: []const u8) http.SessionError!void {
+    return session_inspect.debugMemoryWrite(wsOf(ctx), core, addr, bytes) catch |e| return mapErr(e);
+}
+
+fn vDebugMmioJson(ctx: *anyopaque, gpa: std.mem.Allocator, block: []const u8) http.SessionError![]u8 {
+    return session_inspect.debugMmioJsonAlloc(wsOf(ctx), gpa, block) catch |e| return mapErr(e);
+}
+
+fn vDebugGpioJson(ctx: *anyopaque, gpa: std.mem.Allocator, since_seq: u64) http.SessionError![]u8 {
+    return session_inspect.debugGpioJsonAlloc(wsOf(ctx), gpa, since_seq) catch |e| return mapErr(e);
+}
+
+fn vSerialReadJson(
+    ctx: *anyopaque,
+    gpa: std.mem.Allocator,
+    since_seq: u64,
+    channel: []const u8,
+) http.SessionError![]u8 {
+    return session_inspect.serialReadJsonAlloc(wsOf(ctx), gpa, since_seq, channel) catch |e| return mapErr(e);
+}
+
+fn vSerialTx(ctx: *anyopaque, channel: u8, data: []const u8) http.SessionError!void {
+    return session_inspect.serialTx(wsOf(ctx), channel, data) catch |e| return mapErr(e);
+}
+
 const vtable: server.SessionVTable = .{
     .statusJson = vStatusJson,
     .framePng = vFramePng,
@@ -173,9 +250,20 @@ const vtable: server.SessionVTable = .{
     .setPaused = vSetPaused,
     .readAudio = vReadAudio,
     .eventState = vEventState,
+    .debugStateJson = vDebugStateJson,
+    .debugDisasmJson = vDebugDisasmJson,
+    .debugStepJson = vDebugStepJson,
+    .debugBreakpointJson = vDebugBreakpointJson,
+    .debugRewindJson = vDebugRewindJson,
+    .debugMemoryReadJson = vDebugMemoryReadJson,
+    .debugMemoryWrite = vDebugMemoryWrite,
+    .debugMmioJson = vDebugMmioJson,
+    .debugGpioJson = vDebugGpioJson,
+    .serialReadJson = vSerialReadJson,
+    .serialTx = vSerialTx,
 };
 
-test "ImageSnapshot captures and restores RAM SD blocks cleanly" {
+test "ImageSnapshot captures and restores RAM SD blocks and mapErr maps ELF errors" {
     const gpa = std.testing.allocator;
     var img = sd_image.Image.init(gpa);
     defer img.deinit();
@@ -190,4 +278,8 @@ test "ImageSnapshot captures and restores RAM SD blocks cleanly" {
     var out: sd_image.Block = @splat(0);
     try std.testing.expect(img.read(3, &out));
     try std.testing.expectEqualSlices(u8, &blk, &out);
+
+    try std.testing.expectEqual(http.SessionError.InvalidElf, mapErr(error.NoVectors));
+    try std.testing.expectEqual(http.SessionError.InvalidElf, mapErr(error.NoLoadableSegment));
+    try std.testing.expectEqual(http.SessionError.InvalidPath, mapErr(error.IsDir));
 }
