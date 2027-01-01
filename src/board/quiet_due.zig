@@ -30,9 +30,18 @@ const ulpt = @import("ra8_chip").periph.ulpt;
 
 /// Every block that moves per boundary and is not on the event queue is
 /// idle, so nothing but a queued event can happen before the next one.
+fn anyArmed(dma: *const dmac.Dmac) bool {
+    for (&dma.channels) |*channel| {
+        if (channel.armed()) return true;
+    }
+    return false;
+}
+
 pub fn quietUntilDue(board: *const Board) bool {
-    for (board.lowpower.channels) |channel| if (channel.running()) return false;
-    for (&board.dma.channels) |*channel| if (channel.armed()) return false;
+    for (board.lowpower.channels) |channel| {
+        if (channel.running()) return false;
+    }
+    if (anyArmed(&board.dma) or anyArmed(&board.dma1)) return false;
     if (!board.microphone.quiet()) return false;
     if (!board.usb.quiet()) return false;
     if (!board.rswitch.quiet() or !board.ptp.quiet()) return false;
@@ -77,6 +86,7 @@ pub fn gptDue(board: *const Board) u64 {
 fn testInitBoard(board: *Board) void {
     board.* = Board.init(std.testing.allocator);
     board.dma = dmac.Dmac.init(&board.dma_module);
+    board.dma1 = dmac.Dmac.initFor(&board.dma1_module, dmac.dmac1_event_base);
 }
 
 test "a fresh board is quiet until its next queued event" {

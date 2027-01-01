@@ -13,7 +13,6 @@
 
 const std = @import("std");
 
-const Bounded = @import("../../core/bounded.zig").Bounded;
 const periph = @import("../registry.zig");
 const sci_status = @import("status.zig");
 
@@ -74,9 +73,8 @@ pub const fifo = sci_status.fifo;
 /// The ELC event numbers the console channel raises: event.zig.
 pub const event = @import("event.zig");
 
-/// The console events armed and satisfied at one moment. Bounded because
-/// there are exactly three of them.
-pub const Due = Bounded(u16, 3);
+/// Per-channel events armed and satisfied at one boundary (up to 4 per channel).
+pub const Due = event.Due;
 
 const data_mask: u32 = 0xFF;
 
@@ -205,21 +203,9 @@ pub const Sci = struct {
         self.channels[channel].device = on_line;
     }
 
-    /// The console events that are due right now. The transmitter is always
-    /// drained in this model, so TXI and TEI are due whenever the firmware has
-    /// their enables set alongside TE; RXI is due only while the receiver is
-    /// enabled and a host byte is actually queued. Raised at the chunk
-    /// boundary by whoever owns the event links, which keeps this file free of
-    /// any knowledge of the interrupt controller.
+    /// All enabled and satisfied per-channel SCI events due this boundary.
     pub fn dueEvents(self: *const Sci) Due {
-        var due = Due{};
-        const channel = &self.channels[self.console_index];
-        if (channel.enabled(ccr0.te)) {
-            if (channel.enabled(ccr0.tie)) due.appendAssumeCapacity(self.console_events.txi);
-            if (channel.enabled(ccr0.teie)) due.appendAssumeCapacity(self.console_events.tei);
-        }
-        if (channel.enabled(ccr0.rie) and channel.readable()) due.appendAssumeCapacity(self.console_events.rxi);
-        return due;
+        return event.collect(self, ccr0);
     }
 
     /// A read of any width. The window is 32-bit registers, so the access is
@@ -554,10 +540,12 @@ test "RXI is due only while a byte is actually queued" {
     try std.testing.expectEqual(@as(usize, 0), unit.dueEvents().len);
 }
 
-test "only the console channel raises events" {
+test "non-console channels raise per-channel HUM events" {
     var unit = sci.Sci.init();
     unit.write(sci.regAddress(0, sci.off_ccr0), 4, sci.ccr0.te | sci.ccr0.tie);
-    try std.testing.expectEqual(@as(usize, 0), unit.dueEvents().len);
+    const due = unit.dueEvents();
+    try std.testing.expectEqual(@as(usize, 1), due.len);
+    try std.testing.expectEqual(sci.event.hum_base + 1, due.constSlice()[0]);
 }
 
 /// A device that answers a fixed burst without the modem's own rules.

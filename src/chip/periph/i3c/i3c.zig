@@ -15,14 +15,10 @@
 //! staged bytes. The rule and its evidence live in
 //! src/chip/periph/i3c/reset.zig.
 //!
-//! dev drove this window from the data buffer alone. A byte written with no
-//! START became an address and selected a part, a read past what the part
-//! had to say kept the buffer flagged full and served zeros, and the two
-//! condition-detect flags it declared were never raised at all, so a driver
-//! waiting on one of them waited forever. Each of those is refused and
-//! counted here instead.
+//! Refuses writes without START, overreads, and unlatched condition waits.
 const std = @import("std");
 
+const Bounded = @import("../../core/bounded.zig").Bounded;
 const bus = @import("../riic/bus.zig");
 pub const flags = @import("flags.zig");
 const periph = @import("../registry.zig");
@@ -33,6 +29,8 @@ pub const target = @import("target.zig");
 pub const win_base = flags.win_base;
 pub const win_span = flags.win_span;
 pub const reg = flags.reg;
+pub const event = flags.event;
+pub const Due = Bounded(u16, 4);
 
 /// Bytes a device may stage for one read. dev's own bound, and more than any
 /// modelled part has to say.
@@ -46,6 +44,7 @@ pub const I3c = struct {
     /// first address byte down without waiting for anything.
     ntst: u32 = flags.ntst.tdbef0,
     bst: u32 = 0,
+    pending_events: u8 = 0,
     busy: bool = false,
     addressed: bool = false,
     acked: bool = false,
@@ -124,6 +123,28 @@ pub const I3c = struct {
         self.ntst = flags.ntst.tdbef0;
         self.bst &= ~(flags.bst.nackdf | flags.bst.tendf);
         self.bst |= flags.bst.stcnddf;
+        self.latchEvents(flags.ntst.tdbef0, flags.bst.stcnddf);
+    }
+
+    fn latchEvents(self: *I3c, ntst_bits: u32, bst_bits: u32) void {
+        const ntie = self.shadow[flags.reg.ntie / 4];
+        const bie = self.shadow[flags.reg.bie / 4];
+        if ((ntst_bits & ntie) & flags.ntst.rdbff0 != 0) self.pending_events |= 1 << 0;
+        if ((ntst_bits & ntie) & flags.ntst.tdbef0 != 0) self.pending_events |= 1 << 1;
+        if ((bst_bits & bie) & flags.bst.tendf != 0) self.pending_events |= 1 << 2;
+        if ((bst_bits & bie) & flags.bst_eei_mask != 0) self.pending_events |= 1 << 3;
+    }
+
+    pub fn dueEvents(self: *I3c) Due {
+        var due = Due{};
+        const p = self.pending_events;
+        if (p == 0) return due;
+        self.pending_events = 0;
+        if (p & (1 << 0) != 0) due.appendAssumeCapacity(event.rx);
+        if (p & (1 << 1) != 0) due.appendAssumeCapacity(event.tx);
+        if (p & (1 << 2) != 0) due.appendAssumeCapacity(event.tend);
+        if (p & (1 << 3) != 0) due.appendAssumeCapacity(event.eei);
+        return due;
     }
 
     fn closeTransfer(self: *I3c) void {
@@ -140,6 +161,7 @@ pub const I3c = struct {
         self.primed = false;
         self.ntst = flags.ntst.tdbef0;
         self.bst |= flags.bst.spcnddf;
+        self.latchEvents(0, flags.bst.spcnddf);
     }
 
     /// RSTCTL asks the channel back to idle. The bits are commands: they are
@@ -184,6 +206,7 @@ pub const I3c = struct {
             self.acked = false;
             self.reserved += 1;
             self.bst |= flags.bst.nackdf;
+            self.latchEvents(0, flags.bst.nackdf);
             return;
         }
         // A part that does not acknowledge (a --fault disconnect) NACKs here.
@@ -191,18 +214,24 @@ pub const I3c = struct {
             self.acked = false;
             self.nacks += 1;
             self.bst |= flags.bst.nackdf;
+            self.latchEvents(0, flags.bst.nackdf);
             return;
         };
         self.acked = true;
         self.bst |= flags.bst.tendf;
         if (!self.reading) {
             self.ntst |= flags.ntst.tdbef0;
+            self.latchEvents(flags.ntst.tdbef0, flags.bst.tendf);
             return;
         }
+        self.latchEvents(0, flags.bst.tendf);
         self.staged_len = @min(device.read(self.staged[0..]), self.staged.len);
         self.served = 0;
         self.primed = false;
-        if (self.staged_len != 0) self.ntst |= flags.ntst.rdbff0;
+        if (self.staged_len != 0) {
+            self.ntst |= flags.ntst.rdbff0;
+            self.latchEvents(flags.ntst.rdbff0, 0);
+        }
     }
 
     fn writeData(self: *I3c, byte: u8) void {
@@ -216,6 +245,7 @@ pub const I3c = struct {
         if (self.devices.find(self.target_7b)) |device| device.write(byte);
         self.sent += 1;
         self.ntst |= flags.ntst.tdbef0;
+        self.latchEvents(flags.ntst.tdbef0, 0);
     }
 
     fn readData(self: *I3c) u32 {
@@ -322,6 +352,7 @@ pub const I3c = struct {
             flags.reg.ntdtbp0 => if (access.carriesData()) self.writeData(regs.Access.dataByte(value)),
             // BST is write-0-to-clear, and only in the lanes this store named.
             flags.reg.bst => self.bst &= access.clearing(value),
+            flags.reg.ntie, flags.reg.bie => self.latchEvents(self.ntst, self.bst),
             else => {},
         }
     }

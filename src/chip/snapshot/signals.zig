@@ -17,6 +17,7 @@ pub const Error = file.Error || fields.Error || error{Missing};
 const parts = [_][]const u8{
     "links",       "pinfunc", "checksum", "dataops", "accuracy",
     "comparators", "analog",  "adc",      "shutoff", "dma_module",
+    "dma1_module",
 };
 
 const none: []const []const u8 = &.{};

@@ -130,6 +130,7 @@ pub const Iwdt = struct {
     /// Set when an underflow asked for a reset in RSTIRQS mode. The board
     /// takes it and hands it to the reset unit.
     reset_requested: bool = false,
+    nmi_requested: bool = false,
     /// Stores to IWDTSR that wrote a one at a standing flag, clearing
     /// nothing.
     bad_acks: u32 = 0,
@@ -188,7 +189,14 @@ pub const Iwdt = struct {
             self.reset_requested = true;
         } else {
             self.nmis +%= 1;
+            self.nmi_requested = true;
         }
+    }
+
+    pub fn takeNmi(self: *Iwdt) bool {
+        const hit = self.nmi_requested;
+        self.nmi_requested = false;
+        return hit;
     }
 
     /// The virtual ns the next underflow lands at, from `now_ns`: the tick

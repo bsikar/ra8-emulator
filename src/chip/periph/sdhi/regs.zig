@@ -11,6 +11,9 @@ pub const off = struct {
     pub const sd_rsp76: u32 = 0x030;
     pub const sd_info1: u32 = 0x038;
     pub const sd_info2: u32 = 0x03C;
+    pub const sd_info1_mask: u32 = 0x040;
+    pub const sd_info2_mask: u32 = 0x044;
+    pub const sd_dmaen: u32 = 0x1B0;
     pub const sd_option: u32 = 0x050;
     pub const sd_buf0: u32 = 0x060;
     pub const soft_rst: u32 = 0x1C0;
@@ -56,3 +59,24 @@ pub const cmd = struct {
     pub const app_cmd: u32 = 55;
     pub const index_mask: u32 = 0x3F;
 };
+
+/// SDHI ICU event IDs (HUM Table 14.5: SDHI_MMC0 = 0x0AB, SDHI_MMC1 = 0x0AF).
+pub const event = struct {
+    pub const accs0: u16 = 0x0AB;
+    pub const sdio0: u16 = 0x0AC;
+    pub const card0: u16 = 0x0AD;
+    pub const dma0: u16 = 0x0AE;
+    pub const accs1: u16 = 0x0AF;
+    pub const sdio1: u16 = 0x0B0;
+    pub const card1: u16 = 0x0B1;
+    pub const dma1: u16 = 0x0B2;
+
+    pub fn accs(instance: u8) u16 {
+        return if (instance == 1) accs1 else accs0;
+    }
+    pub fn dmaReq(instance: u8) u16 {
+        return if (instance == 1) dma1 else dma0;
+    }
+};
+
+pub const dmaen_set: u32 = 0x0000_0002;

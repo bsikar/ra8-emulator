@@ -42,6 +42,8 @@
 
 const std = @import("std");
 
+const Bounded = @import("../core/bounded.zig").Bounded;
+
 const periph = @import("registry.zig");
 
 const chip_root = @import("../root.zig");
@@ -50,6 +52,15 @@ const chip_root = @import("../root.zig");
 /// the bus before anything here sees it.
 pub const win_base: u32 = 0x4020_2400;
 pub const win_span: u32 = 0x10;
+
+/// CAC ICU event IDs (HUM Table 14.5).
+pub const event = struct {
+    pub const ferrf: u16 = 0x0D4;
+    pub const mendf: u16 = 0x0D5;
+    pub const ovff: u16 = 0x0D6;
+};
+
+pub const Due = Bounded(u16, 3);
 
 const off_cacr0: u32 = 0x00;
 const off_cacr1: u32 = 0x01;
@@ -95,6 +106,7 @@ pub const Cac = struct {
     measurements: u32 = 0,
     /// Stores into CACR1, CACR2, CAULVR or CALLVR taken with CFME set.
     hot_config: u32 = 0,
+    pending_events: u8 = 0,
 
     pub fn init() Cac {
         return .{};
@@ -125,11 +137,23 @@ pub const Cac = struct {
         if (self.callvr > self.caulvr) {
             self.cacntbr = self.caulvr;
             self.castr |= status.ferrf | status.mendf;
+            self.pending_events |= self.castr & self.caicr & clear.enables;
             return;
         }
         const sum = @as(u32, self.callvr) + @as(u32, self.caulvr);
         self.cacntbr = @intCast(sum / 2);
         self.castr |= status.mendf;
+        self.pending_events |= self.castr & self.caicr & clear.enables;
+    }
+
+    pub fn dueEvents(self: *Cac) Due {
+        const mask = self.pending_events;
+        self.pending_events = 0;
+        var due = Due{};
+        if (mask & status.ferrf != 0) due.appendAssumeCapacity(event.ferrf);
+        if (mask & status.mendf != 0) due.appendAssumeCapacity(event.mendf);
+        if (mask & status.ovff != 0) due.appendAssumeCapacity(event.ovff);
+        return due;
     }
 
     pub fn read(self: *const Cac, address: u32, width: u3) u32 {
@@ -194,10 +218,12 @@ pub const Cac = struct {
     }
 
     fn writeCaicr(self: *Cac, byte: u8) void {
+        const prev = self.caicr;
         self.caicr = byte & clear.enables;
         if (byte & clear.ferrfcl != 0) self.castr &= ~status.ferrf;
         if (byte & clear.mendfcl != 0) self.castr &= ~status.mendf;
         if (byte & clear.ovffcl != 0) self.castr &= ~status.ovff;
+        self.pending_events |= (self.caicr & ~prev) & self.castr;
     }
 
     fn writeWindow(self: *Cac, offset: u32, width: u3, value: u32) void {

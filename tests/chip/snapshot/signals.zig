@@ -23,6 +23,7 @@ const Stand = struct {
     adc: Unit("adc") = Unit("adc").init(),
     shutoff: Unit("shutoff") = Unit("shutoff").init(),
     dma_module: Unit("dma_module") = .{},
+    dma1_module: Unit("dma1_module") = .{},
 };
 
 fn busy() Stand {
@@ -42,6 +43,7 @@ fn busy() Stand {
     board.adc.last_code = 0x0FFF;
     board.shutoff.groups[1].asserts = 2;
     board.dma_module.dmast = 1;
+    board.dma1_module.dmast = 1;
     return board;
 }
 

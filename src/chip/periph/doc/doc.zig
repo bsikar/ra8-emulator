@@ -46,6 +46,8 @@
 
 const std = @import("std");
 
+const Bounded = @import("../../core/bounded.zig").Bounded;
+
 const doc_compare = @import("compare.zig");
 const dodir = @import("operand.zig");
 const periph = @import("../registry.zig");
@@ -64,6 +66,9 @@ pub const input = dodir;
 /// by the bus before anything here sees it.
 pub const win_base: u32 = 0x4031_1000;
 pub const win_span: u32 = 0x20;
+/// DOC ICU event ID (HUM Table 14.5: DOC_INT / DOPCI).
+pub const event_int: u16 = 0x36F;
+pub const Due = Bounded(u16, 1);
 
 pub const off_docr: u32 = 0x00;
 pub const off_dosr: u32 = 0x04;
@@ -95,6 +100,7 @@ pub const Doc = struct {
     windows: u32 = 0,
     /// Stores to DODIR too narrow, or too high up, to carry an operand.
     narrow_writes: u32 = 0,
+    irq_due: bool = false,
 
     pub fn init() Doc {
         return .{};
@@ -145,6 +151,7 @@ pub const Doc = struct {
         const mask = self.widthMask();
         const in = value & mask;
         const current = self.dodsr0 & mask;
+        const was_flag = self.flag;
         switch (self.mode()) {
             .add => {
                 // Widened on purpose: a 32-bit add that carries out of bit 31
@@ -169,7 +176,17 @@ pub const Doc = struct {
                 if (compare.hit(condition, in, current, self.dodsr1 & mask)) self.flag = true;
             },
         }
+        if (!was_flag and self.flag) self.irq_due = true;
         self.ops +|= 1;
+    }
+
+    pub fn dueEvents(self: *Doc) Due {
+        var due = Due{};
+        if (self.irq_due) {
+            self.irq_due = false;
+            due.appendAssumeCapacity(event_int);
+        }
+        return due;
     }
 
     pub fn read(self: *const Doc, address: u32, width: u3) u32 {

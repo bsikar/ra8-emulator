@@ -14,12 +14,12 @@ const Guest = @import("ra8_chip").core.cpu.memory.guest.Guest;
 const agt_sched = @import("ra8_chip").periph.agt.sched;
 const Board = @import("board.zig").Board;
 const board_hx6538 = @import("vendor/himax/grove_vision_ai_v2.zig");
+const boundary_events = @import("boundary_events.zig");
 const construct = @import("construct.zig");
 const elc_dispatch = @import("elc_dispatch.zig");
 const event_sink = @import("event_sink.zig");
 const fpb_ra4t1 = @import("vendor/renesas/fpb_ra4t1.zig");
 const gpt_sched = @import("ra8_chip").periph.gpt.sched;
-const pin_irq = @import("ra8_chip").periph.icu.pin_irq;
 
 /// Whether a sleeping core may run to the next queued event: src/board/quiet_due.zig.
 pub const quiet_due = @import("quiet_due.zig");
@@ -85,7 +85,8 @@ pub fn tickFrom(self: *Board, core: Guest, instructions: u32, issuer: chip.perip
     if (mode == .ra8_dual) pollDualInputs(self);
     construct.tickCustomPart(self, before_ns, instructions);
     try raisePinEdges(self, core);
-    try drainEvents(self, core, mode);
+    try boundary_events.drainEvents(self, core, mode);
+    try boundary_events.drainNmi(self, core, mode);
     try irqSource(self, .cpu0).repend(&core, self.desc().primary().scs.irq_lines);
     if (self.cpu1) |second| try irqSource(self, .cpu1).repend(&second, cpu1IrqLines(self));
     // Drains after the reset request may have latched a line again.
@@ -132,23 +133,6 @@ fn pollDualInputs(self: *Board) void {
         &self.touch_input,
         self.input_landing,
     );
-}
-
-fn drainEvents(self: *Board, core: Guest, mode: chip.core.machine.memory.PeripheralSet) !void {
-    try drain(self, core, self.serial.dueEvents());
-    try drain(self, core, self.lowpower.dueEvents());
-    try drain(self, core, self.can.dueEvents());
-    try drain(self, core, self.clock.dueEvents());
-    try drain(self, core, self.interval.dueEvents());
-    try drain(self, core, self.pwm.dueEvents());
-    try drain(self, core, self.adc.dueEvents());
-    try drain(self, core, self.shutoff.dueEvents());
-    try drain(self, core, self.dma.dueEvents());
-    try drain(self, core, self.usb.dueEvents());
-    try drain(self, core, self.links.takeEvents());
-    if (mode != .ra8_dual) return;
-    try drain(self, core, self.mailbox.dueEvents());
-    try drain(self, core, self.npu.dueEvents());
 }
 
 fn tickBare(self: *Board, core: Guest, instructions: u32, issuer: chip.periph.registry.Issuer) !void {
@@ -214,19 +198,10 @@ fn cpu1IrqLines(self: *const Board) u16 {
     return if (self.desc().core(.cpu1)) |c| c.scs.irq_lines else 0;
 }
 
-/// Host switch edges reach the event path only through a pin whose PFS ISEL
-/// is set, and only in the sense its IRQCR picked (RA8EMU-375).
-fn raisePinEdges(self: *Board, core: Guest) !void {
-    for (self.touch_input.edges.take()) |edge| {
-        if (pin_irq.fires(&self.pinfunc, &self.events.pins, edge)) try raise(self, core, pin_irq.eventOf(edge));
-    }
-}
-
-/// Every event one block has due this boundary, offered one at a time.
-fn drain(self: *Board, core: Guest, events: anytype) !void {
-    for (events.constSlice()) |event| {
-        try raise(self, core, event);
-    }
+/// Host switch and GPIO `setInput()` edges reach the event path when PFS.ISEL
+/// is set and IRQCR sense matches (RA8EMU-375, RA8EMU-1591).
+pub fn raisePinEdges(self: *Board, core: Guest) !void {
+    return boundary_events.raisePinEdges(self, core);
 }
 
 /// One event, offered to all three consumers of one. The links first, and
@@ -243,8 +218,9 @@ pub fn raise(self: *Board, core: Guest, event: u16) !void {
     try deliverEvent(self, core, event);
 }
 
-/// Deliver an event to ICU/DTC without re-entering ELC link conduction.
+/// Deliver an event to DMAC/ICU/DTC without re-entering ELC link conduction.
 pub fn deliverEvent(self: *Board, core: Guest, event: u16) !void {
+    boundary_events.triggerDmac(self, event);
     // INTSELR hands the event to CPU1's ICU. With no CPU1 attached it stays
     // CPU0's, which keeps a single-core run what it was.
     if (self.events.select.coreFor(event) == .cpu1) {

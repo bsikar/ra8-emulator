@@ -106,10 +106,9 @@ pub const Wdt = struct {
     early: u32 = 0,
     /// Underflows reached.
     underflows: u32 = 0,
-    /// Set once an underflow or refresh error asked for a reset in RSTIRQS
-    /// mode. The reset itself belongs to the reset block, which is not ported
-    /// yet, so the request is latched and reported rather than performed.
+    /// Latched reset or NMI request from underflow/refresh error (WDTRCR.RSTIRQS).
     reset_requested: bool = false,
+    nmi_requested: bool = false,
     /// Acks that cleared nothing because they wrote a one at a flag.
     bad_acks: u32 = 0,
     /// Control-register stores that landed nowhere because that register had
@@ -132,12 +131,7 @@ pub const Wdt = struct {
         return @min(tops_cycles[self.wdtcr & control.tops] - 1, max_count);
     }
 
-    /// True while the counter sits inside the refresh window RPSS/RPES marks
-    /// out. Both edges are percentages of the FULL timeout, the TOPS cycle
-    /// count, not of the reload one below it: ra8_hal/wdt.zig says so for both
-    /// fields, and wdt_window_demo bounds its own refreshes at 25% and 75%
-    /// of 1024, 256 and 768. Taken against the 1023 reload, 75% came out at
-    /// 767 and the demo's refresh at 768 was refused. Both edges inclusive.
+    /// True while counter is inside the inclusive RPSS/RPES refresh window.
     pub fn windowOpen(self: *const Wdt) bool {
         const edges = self.windowCounts();
         return self.counter <= edges.opens and self.counter >= edges.closes;
@@ -239,12 +233,20 @@ pub const Wdt = struct {
         self.underflows +%= 1;
         if (self.event_hook) |hook| hook.underflowFn(hook.context);
         self.flags |= status.undff;
-        if (self.wdtrcr & reset_control.rstirqs != 0) self.reset_requested = true;
+        if (self.wdtrcr & reset_control.rstirqs != 0) {
+            self.reset_requested = true;
+        } else {
+            self.nmi_requested = true;
+        }
     }
 
-    /// The 0x00 then 0xFF sequence. The first one arms a stopped counter; any
-    /// later one is a reload, and a reload before the window opens is a
-    /// refresh error that reloads nothing.
+    pub fn takeNmi(self: *Wdt) bool {
+        const hit = self.nmi_requested;
+        self.nmi_requested = false;
+        return hit;
+    }
+
+    /// The 0x00 then 0xFF sequence arms/reloads; outside window is a refresh error.
     fn refreshWrite(self: *Wdt, byte: u8) void {
         defer self.last_rr = byte;
         if (self.last_rr != refresh.first or byte != refresh.second) return;
@@ -252,7 +254,11 @@ pub const Wdt = struct {
             self.early +%= 1;
             if (self.event_hook) |hook| hook.refreshErrorFn(hook.context);
             self.flags |= status.refef;
-            if (self.wdtrcr & reset_control.rstirqs != 0) self.reset_requested = true;
+            if (self.wdtrcr & reset_control.rstirqs != 0) {
+                self.reset_requested = true;
+            } else {
+                self.nmi_requested = true;
+            }
             return;
         }
         self.armed = true;

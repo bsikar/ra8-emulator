@@ -15,6 +15,8 @@ pub const saved = .{
     "transfer_attribution",
     "dma",
     "dma_module",
+    "dma1",
+    "dma1_module",
     "pins",
     "pinfunc",
 

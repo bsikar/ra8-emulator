@@ -28,34 +28,14 @@
 //! bytes a line carries and CDWDR is only how far the next line starts, so
 //! the padding is left exactly as the firmware left it.
 //!
-//! A GEOMETRY TOO BIG TO MODEL IS REFUSED, NOT QUIETLY SHRUNK. dev clamps a
-//! line to 8192 bytes and a frame to 4096 lines and captures anyway, so an
-//! image that programmed the geometry wrongly still gets CPE and reads its
-//! stats out of a frame smaller than the one it asked for. Here the arm is
-//! declined and no event is raised.
-//!
-//! A WRITE THE MEMORY REFUSES IS A FAILED CAPTURE. dev ignores the result of
-//! every guest write, so a CDAYR pointing at nothing mapped still latches
-//! CPE and still counts a frame. Here the capture is abandoned at the first
-//! refused line and CPE stays clear.
-//!
-//! A CAPTURE CUT SHORT STILL WROTE WHAT IT WROTE. The frame is painted line
-//! by line, so a destination that walks off mapped memory partway through
-//! leaves every line before the refused address sitting in the firmware's
-//! buffer. Those lines are booked under short_frames/short_lines/short_bytes
-//! and named in the end-of-run report. What the firmware sees does NOT
-//! change: CETCR.CPE stays clear, CAPSR.CE stays set, frames is not counted
-//! and CDSSR still answers with the last frame that ran to its last line,
-//! because the frame the firmware armed did not arrive.
-//!
-//! NOT MODELLED, AND NOT GUESSED: everything CETCR carries besides CPE (the
-//! field, overflow and CHDW events), the capture-format and clipping
-//! registers, and the Plane-B address path. No header for this part is in
-//! this tree to say what their bits mean, so they are shadowed, so that a
-//! read-modify-write of them survives, and never interpreted. CSTSR reads
-//! idle because the capture is instantaneous, and CAPSR.CPKIL self-clears
-//! for the same reason.
+//! Oversized geometry or refused guest memory writes decline the capture without
+//! latching CETCR.CPE.
+//! Short captures keep partial lines written and count short_frames/lines/bytes
+//! without setting CETCR.CPE or clearing CAPSR.CE.
+//! CSTSR reads idle and CAPSR.CPKIL self-clears; unmodelled registers stay shadowed.
 const std = @import("std");
+
+const Bounded = @import("../core/bounded.zig").Bounded;
 
 const Guest = @import("../core/cpu/memory/guest/guest.zig").Guest;
 const periph = @import("registry.zig");
@@ -71,6 +51,9 @@ pub const camera = struct {
 
 pub const win_base: u32 = 0x4034_8000;
 pub const win_span: u32 = 0x100;
+/// CEU ICU event ID (HUM Table 14.5: CEU_CEUI).
+pub const event_ceui: u16 = 0x397;
+pub const Due = Bounded(u16, 1);
 
 /// The Plane-A registers this model interprets (ra8_hal/regs/ceu.zig).
 pub const off = struct {
@@ -84,6 +67,8 @@ pub const off = struct {
     pub const cdwdr: u32 = 0x38;
     /// CDAYR: the destination Y address.
     pub const cdayr: u32 = 0x3C;
+    /// CEIER: capture event interrupt enable (bit 0 = CPEIE).
+    pub const ceier: u32 = 0x70;
     /// CETCR: the capture event flags.
     pub const cetcr: u32 = 0x74;
     /// CSTSR: capture status, CPTON.
@@ -176,6 +161,7 @@ pub const Ceu = struct {
     short_frames: u32 = 0,
     short_lines: u32 = 0,
     short_bytes: u32 = 0,
+    irq_due: bool = false,
 
     pub fn init() Ceu {
         return .{};
@@ -209,6 +195,13 @@ pub const Ceu = struct {
             off.cstsr, off.cdssr => {},
             off.cetcr => self.clearEvents(merged),
             off.capsr => self.command(merged),
+            off.ceier => {
+                const prev = self.word(off.ceier);
+                self.latch(off.ceier, merged);
+                if ((merged & ~prev) & field.frame_end != 0 and self.word(off.cetcr) & field.frame_end != 0) {
+                    self.irq_due = true;
+                }
+            },
             else => self.latch(aligned, merged),
         }
     }
@@ -330,6 +323,16 @@ pub const Ceu = struct {
         self.last_width = shape.width;
         self.last_lines = shape.lines;
         self.last_bytes = shape.width * shape.lines;
+        if (self.word(off.ceier) & field.frame_end != 0) self.irq_due = true;
+    }
+
+    pub fn dueEvents(self: *Ceu) Due {
+        var due = Due{};
+        if (self.irq_due) {
+            self.irq_due = false;
+            due.appendAssumeCapacity(event_ceui);
+        }
+        return due;
     }
 
     /// CE is left set, as dev leaves it: on silicon the capture is still

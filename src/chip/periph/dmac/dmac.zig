@@ -1,24 +1,7 @@
-//! DMAC0: the direct memory access controller, which copies a buffer on one
-//! register store instead of a loop of loads and stores.
-//!
-//! Eight channels at 0x4000_A000, 0x40 apart. The shared module bank next
-//! door, whose DMAST.DMST is the activation gate over all eight, is its own
-//! file (dma_bank.zig) and this block asks it before every request. A channel is programmed with DMSAR, DMDAR, DMCRA,
-//! DMCRB, DMTMD
-//! and DMAMD, armed with DMCNT.DTE, and triggered with a DMREQ.SWREQ store.
-//! Unlike the DTC next door, nothing about the transfer lives in memory: the
-//! registers ARE the descriptor, which is why there is no vector table here.
-//!
-//! Key model invariants enforced below: DMREQ.CLRS governs single-shot vs
-//! whole-count activation, DMAST gates transfers, DMCNT.DTE clears when the
-//! count is spent, and increment/decrement/fixed address modes are all
-//! distinguished.
-//!
-//! ONE DIVERGENCE OF THIS TREE'S OWN, SAID OUT LOUD: the copy happens inside
-//! the SWREQ store, as it does on dev, but the transfer-end interrupt does
-//! not: it is queued and raised at the chunk boundary with the rest of the
-//! events, so firmware sees the bytes immediately and the interrupt one
-//! boundary later.
+//! DMAC0/DMAC1: 8-channel direct memory access controllers (0x4000_A000 / 0x4000_B000).
+//! Gated by DMAST.DMST (dma_bank.zig); supports normal, repeat, and block modes plus
+//! increment, decrement, fixed, and signed DMOFR offset addressing. Completion IRQs
+//! queue and drain on the chunk boundary.
 
 const std = @import("std");
 
@@ -38,16 +21,15 @@ pub const xfer = @import("xfer.zig");
 
 /// DMAC0 channel geometry (ra8_hal/regs/dmac.zig).
 pub const win_base: u32 = 0x4000_A000;
+pub const dmac1_win_base: u32 = 0x4000_B000;
 pub const channel_stride: u32 = 0x40;
 pub const channel_count: usize = 8;
 pub const win_span: u32 = channel_stride * @as(u32, channel_count);
 
-/// DMAC0 channel-0 transfer-end event; the eight channels run from there.
+/// DMAC0 channel-0 transfer-end event; DMAC1 uses HUM Table 14.5 (0x048..0x04F).
 const event_base: u16 = 0x0E0;
+pub const dmac1_event_base: u16 = 0x048;
 
-/// The register map of one channel, and the lanes each register occupies,
-/// live in src/chip/periph/dmac/regs.zig. They are re-exported here because a
-/// channel's window is what most callers mean by "the DMAC".
 pub const off = regs.off;
 pub const field = regs.field;
 
@@ -55,20 +37,12 @@ pub const field = regs.field;
 /// instead of walking the whole address space.
 const max_units: u32 = 0x1_0000;
 
-/// Why a request moved nothing. Every one of these reads back to the firmware
-/// as a channel that simply did not transfer, so they are counted and
-/// reported rather than passed over.
+/// Why a request moved nothing.
 pub const Refusal = union(enum) {
-    /// DMAST.DMST is clear: the module was never started, so no channel
-    /// transfers. dev shadows DMAST and copies anyway.
     stopped,
-    /// DMCNT.DTE is clear, which is also what a finished channel looks like.
     disarmed,
-    /// The count is spent and the channel was not re-armed.
     spent,
-    /// No engine behind the board, which only a test builds.
     unbacked,
-    /// A channel shape this model will not invent a transfer for.
     unsupported: xfer.Unsupported,
 };
 
@@ -109,10 +83,13 @@ pub const Channel = struct {
     dmint: u8 = 0,
     dmcnt: u8 = 0,
     dmsts: u8 = 0,
-    /// Units left in the current block, latched from DMCRAL when DTE went up.
+    /// Units left in the current block/repeat, latched from DMCRAL on arm.
     pending: u32 = 0,
-    /// Blocks left, latched from DMCRB.
+    /// Blocks/repeats left, latched from DMCRB.
     blocks: u32 = 0,
+    /// Initial source/dest addresses latched on arm for repeat-mode wrap.
+    reload_src: u32 = 0,
+    reload_dst: u32 = 0,
     requests: u32 = 0,
     units: u64 = 0,
     bytes: u64 = 0,
@@ -132,15 +109,13 @@ pub const Channel = struct {
         return self.requests == 0 and !self.armed();
     }
 
-    /// DMCNT.DTE going up loads the counts, the way silicon does: a channel
-    /// whose count is spent has to be re-armed before it moves again.
     pub fn arm(self: *Channel) void {
         self.pending = xfer.latchedCount(self.dmcra);
         self.blocks = xfer.latchedBlocks(self.dmcrb);
+        self.reload_src = self.dmsar;
+        self.reload_dst = self.dmdar;
     }
 
-    /// The counts as they stand, so a request memory cuts short can put back
-    /// what it was going to pay for and never moved.
     pub fn latched(self: *const Channel) Counts {
         return .{ .pending = self.pending, .blocks = self.blocks };
     }
@@ -163,7 +138,7 @@ pub const Channel = struct {
     }
 
     fn done(self: *const Channel, shape: xfer.Plan) bool {
-        return if (shape.mode == .block) self.blocks == 0 else self.pending == 0;
+        return if (shape.mode == .block or shape.mode == .repeat) self.blocks == 0 else self.pending == 0;
     }
 };
 
@@ -171,13 +146,13 @@ pub const Channel = struct {
 /// end-of-run line.
 pub const Dmac = struct {
     channels: [channel_count]Channel = @splat(.{}),
-    /// The machine whose memory a transfer moves. wiring.attachBlocks points
-    /// this at the run's guest memory; a board built without one declines
-    /// every request.
     memory: ?Guest = null,
-    /// The module bank next door, whose DMAST.DMST gates every channel.
-    /// wiring.attachBlocks points this at the board's own bank, not a copy.
     bank: *const dma_bank.Bank,
+    /// Optional CPU1 twin DMAC reached when CPU1 accesses 0x4000_A000.
+    twin: ?*Dmac = null,
+    issuer: ?*const periph.Issuer = null,
+    /// Base ICU event ID for channels 0..7 (DMAC0 = 0x0E0, DMAC1 = 0x048).
+    event_origin: u16 = event_base,
     due: Due = Due{},
     refused: u32 = 0,
     dropped_events: u32 = 0,
@@ -188,6 +163,16 @@ pub const Dmac = struct {
 
     pub fn init(bank: *const dma_bank.Bank) Dmac {
         return .{ .bank = bank };
+    }
+
+    pub fn initFor(bank: *const dma_bank.Bank, origin: u16) Dmac {
+        return .{ .bank = bank, .event_origin = origin };
+    }
+
+    fn current(self: *Dmac) *Dmac {
+        const who = self.issuer orelse return self;
+        if (who.* == .cpu1) return self.twin orelse self;
+        return self;
     }
 
     pub fn started(self: *const Dmac) bool {
@@ -217,9 +202,6 @@ pub const Dmac = struct {
         return ready;
     }
 
-    /// One software transfer request on a channel. With DMREQ.CLRS clear the
-    /// request is worth ONE transfer and clears itself, which is the line dev
-    /// gets wrong; with CLRS set it stays asserted and the count drains.
     pub fn request(self: *Dmac, index: usize, continuous: bool) void {
         const shape = self.channels[index].plan();
         if (!self.started()) return self.refuse(.stopped);
@@ -229,26 +211,13 @@ pub const Dmac = struct {
         if (self.memory == null) return self.refuse(.unbacked);
         self.channels[index].dmsts |= field.act;
         while (true) {
-            // A continuous request drains the count, but not over an address
-            // memory has just refused: that walks the rest of the count into
-            // the same wall one unit at a time.
             if (self.transfer(index, shape)) break;
-            if (!continuous or self.channels[index].done(shape)) break;
+            if (!continuous or !self.channels[index].armed() or self.channels[index].done(shape)) break;
         }
         self.settle(index, shape);
     }
 
-    /// One request's worth of units, with the addresses and the running count
-    /// left where they now stand so a polling driver sees progress. Answers
-    /// whether memory cut the request short of the units it asked for.
-    ///
-    /// A SHORT REQUEST PAYS FOR NOTHING. The units that reached the
-    /// destination stay there and the addresses stand over them, but the
-    /// counts go back as they were, because this request did not deliver what
-    /// they were spent on. That is also what keeps the channel from claiming
-    /// it finished: settle() only takes DTE down and raises DTIF once the
-    /// counts are done, and counts that were put back are not. Same rule
-    /// dtc.zig takes for a block that ran off the end of memory.
+    /// Move one request's worth of units; returns true when memory cut it short.
     fn transfer(self: *Dmac, index: usize, shape: xfer.Plan) bool {
         const channel = &self.channels[index];
         const saved = channel.latched();
@@ -271,23 +240,22 @@ pub const Dmac = struct {
         if (short) {
             channel.faults +%= 1;
             channel.relatch(saved);
+        } else if (shape.mode == .repeat and channel.pending == 0) {
+            self.wrapRepeat(index, shape);
         }
         channel.dmcra = xfer.withCount(channel.dmcra, channel.pending);
         channel.dmcrb = channel.blocks;
         return short;
     }
 
-    /// Move `units` units, walking each address by what its mode says. A unit
-    /// memory refuses stops the transfer where it stands rather than skipping
-    /// on, so the addresses left behind are the ones that faulted.
     fn copy(self: *Dmac, channel: *Channel, shape: xfer.Plan, units: u32) u32 {
         const memory = self.memory.?;
         const width = shape.unit();
         if (shape.source == .increment and shape.destination == .increment and units > 1) {
             return dma_copy.copyIncrementing(memory, &channel.dmsar, &channel.dmdar, width, units);
         }
-        const source_step = shape.step(shape.source);
-        const dest_step = shape.step(shape.destination);
+        const source_step = shape.stepWithOffset(shape.source, channel.dmofr);
+        const dest_step = shape.stepWithOffset(shape.destination, channel.dmofr);
         var cell: [4]u8 = undefined;
         var moved: u32 = 0;
         while (moved < units) : (moved += 1) {
@@ -300,10 +268,24 @@ pub const Dmac = struct {
         return moved;
     }
 
-    /// The transfer is synchronous here, so ACT is down again by the time the
-    /// store returns. A spent count takes DTE down with it (dev leaves it up,
-    /// and its zero count then reads as a full 1024 units on the next
-    /// request) and queues the transfer-end interrupt if DMINT.DTIE is set.
+    fn wrapRepeat(self: *Dmac, index: usize, shape: xfer.Plan) void {
+        const channel = &self.channels[index];
+        if (shape.repeat_area == .source) channel.dmsar = channel.reload_src;
+        if (shape.repeat_area == .destination) channel.dmdar = channel.reload_dst;
+        channel.pending = xfer.blockSize(channel.dmcra);
+        if (channel.blocks > 0) channel.blocks -= 1;
+        if (channel.blocks != 0 and channel.dmint & field.rptie != 0) {
+            channel.dmcnt &= ~field.dte;
+            self.queueEvent(index);
+        }
+    }
+
+    fn queueEvent(self: *Dmac, index: usize) void {
+        self.due.append(self.event_origin + @as(u16, @intCast(index))) catch {
+            self.dropped_events +%= 1;
+        };
+    }
+
     fn settle(self: *Dmac, index: usize, shape: xfer.Plan) void {
         const channel = &self.channels[index];
         channel.dmsts &= ~field.act;
@@ -311,10 +293,7 @@ pub const Dmac = struct {
         channel.dmcnt &= ~field.dte;
         channel.dmsts |= field.dtif;
         channel.completions +%= 1;
-        if (channel.dmint & field.dtie == 0) return;
-        self.due.append(event_base + @as(u16, @intCast(index))) catch {
-            self.dropped_events +%= 1;
-        };
+        if (channel.dmint & field.dtie != 0) self.queueEvent(index);
     }
 
     fn refuse(self: *Dmac, reason: Refusal) void {
@@ -323,7 +302,11 @@ pub const Dmac = struct {
     }
 
     pub fn read(self: *Dmac, address: u32, width: u3) u32 {
-        const offset = address -% win_base;
+        return self.readAt(win_base, address, width);
+    }
+
+    pub fn readAt(self: *Dmac, base_addr: u32, address: u32, width: u3) u32 {
+        const offset = address -% base_addr;
         const index = offset / channel_stride;
         if (index >= channel_count) return 0;
         const local = offset % channel_stride;
@@ -332,7 +315,11 @@ pub const Dmac = struct {
     }
 
     pub fn write(self: *Dmac, address: u32, width: u3, value: u32) void {
-        const offset = address -% win_base;
+        self.writeAt(win_base, address, width, value);
+    }
+
+    pub fn writeAt(self: *Dmac, base_addr: u32, address: u32, width: u3, value: u32) void {
+        const offset = address -% base_addr;
         const index = offset / channel_stride;
         if (index >= channel_count) return;
         const local = offset % channel_stride;
@@ -354,27 +341,50 @@ pub const Dmac = struct {
             .writeFn = writeThunk,
         };
     }
+
+    pub fn block1(self: *Dmac) periph.Block {
+        return .{
+            .name = "DMAC1 channels",
+            .base = dmac1_win_base,
+            .size = win_span,
+            .context = self,
+            .readFn = read1Thunk,
+            .writeFn = write1Thunk,
+        };
+    }
 };
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {
     const self: *Dmac = @ptrCast(@alignCast(context));
-    return self.read(address, width);
+    return self.current().readAt(win_base, address, width);
 }
 
 fn writeThunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
     const self: *Dmac = @ptrCast(@alignCast(context));
-    self.write(address, width, value);
+    self.current().writeAt(win_base, address, width, value);
 }
 
-/// Recover the owning Dmac from a peripheral registry block if it matches.
+fn read1Thunk(context: *anyopaque, address: u32, width: u3) u32 {
+    const self: *Dmac = @ptrCast(@alignCast(context));
+    return self.readAt(dmac1_win_base, address, width);
+}
+
+fn write1Thunk(context: *anyopaque, address: u32, width: u3, value: u32) void {
+    const self: *Dmac = @ptrCast(@alignCast(context));
+    self.writeAt(dmac1_win_base, address, width, value);
+}
+
 pub fn fromBlock(blk: periph.Block) ?*const Dmac {
-    if (blk.readFn != readThunk) return null;
+    if (blk.readFn != readThunk and blk.readFn != read1Thunk) return null;
     return @ptrCast(@alignCast(blk.context));
 }
 
-/// The base address of one channel's registers.
 pub fn channelAddress(index: usize) u32 {
     return win_base + channel_stride * @as(u32, @intCast(index));
+}
+
+pub fn channel1Address(index: usize) u32 {
+    return dmac1_win_base + channel_stride * @as(u32, @intCast(index));
 }
 
 test "a request with the module never started moves nothing" {
@@ -559,7 +569,7 @@ test "word units move four bytes at a time" {
     try std.testing.expectEqual(@as(u64, 4), unit.channels[test_channel].bytes);
 }
 
-test "a repeat-mode channel is declined instead of approximated" {
+test "a repeat-mode channel transfers and wraps its repeat area" {
     const core = try store_memory.open();
     defer store_memory.close(core);
     try scene(core);
@@ -567,13 +577,16 @@ test "a repeat-mode channel is declined instead of approximated" {
     var unit = dmac.Dmac.init(&bank);
     unit.memory = core;
     programCopy(&unit, 4);
-    unit.write(test_at(dmac.off.dmtmd), 2, 1 << xfer.field.md_shift);
-    unit.write(test_at(dmac.off.dmreq), 1, dmac.field.swreq);
-    try std.testing.expectEqual(@as(u8, 0), try byteAt(core, dest_at));
-    try std.testing.expectEqual(
-        xfer.Unsupported.repeat_mode,
-        unit.last_refusal.?.unsupported,
-    );
+    unit.write(test_at(dmac.off.dmcnt), 1, 0);
+    unit.write(test_at(dmac.off.dmcra), 4, (2 << 16) | 2);
+    unit.write(test_at(dmac.off.dmcrb), 2, 2);
+    unit.write(test_at(dmac.off.dmtmd), 2, (1 << xfer.field.md_shift) | (1 << xfer.field.dts_shift));
+    unit.write(test_at(dmac.off.dmcnt), 1, dmac.field.dte);
+    unit.write(test_at(dmac.off.dmreq), 1, dmac.field.swreq | dmac.field.clrs);
+    try std.testing.expectEqual(@as(u8, 0xA0), try byteAt(core, dest_at));
+    try std.testing.expectEqual(@as(u8, 0xA1), try byteAt(core, dest_at + 1));
+    try std.testing.expectEqual(@as(u8, 0xA0), try byteAt(core, dest_at + 2));
+    try std.testing.expectEqual(@as(u8, 0xA1), try byteAt(core, dest_at + 3));
 }
 
 test "the transfer-end event is queued only when DMINT.DTIE is set" {

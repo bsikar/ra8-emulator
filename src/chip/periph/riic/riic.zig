@@ -9,6 +9,7 @@ const std = @import("std");
 
 const access = @import("../bytelanes.zig");
 pub const ack = @import("ack.zig");
+const Bounded = @import("../../core/bounded.zig").Bounded;
 pub const bus = @import("bus.zig");
 pub const flags = @import("flags.zig");
 const periph = @import("../registry.zig");
@@ -26,6 +27,8 @@ pub const channel_stride = flags.channel_stride;
 pub const channel_count = flags.channel_count;
 pub const line_channel = flags.line_channel;
 pub const reg = flags.reg;
+pub const event = flags.event;
+pub const Due = Bounded(u16, channel_count * 4);
 
 /// One RIIC channel: the register shadow, the transfer in flight, and what
 /// the run should be told about the traffic it was given.
@@ -33,20 +36,17 @@ pub const Channel = struct {
     shadow: [flags.reg.count]u8 = @splat(0),
     /// ICSR2 in controller mode.
     status: u8 = 0,
+    /// Pending enabled ICSR2 bits for ICU event delivery.
+    pending_events: u8 = 0,
     busy: bool = false,
     addressed: bool = false,
     acked: bool = false,
     reading: bool = false,
     target_7b: u7 = 0,
-    /// The receive path: what the device staged and how much of it is out.
     rx: rx.Rx = .{},
-    /// The restart window: RS standing, and the stores it swallowed.
     restart: restart.Restart = .{},
     stop: stop.Stop = .{},
-    /// ACKBT's write protection, and the stores it held off.
     ack: ack.Ack = .{},
-
-    /// The responder half, live once ICSER arms an own address.
     target: target.Target = .{},
     transfers: u32 = 0,
     sent: u32 = 0,
@@ -72,19 +72,20 @@ pub const Channel = struct {
         return riic_reset.running(self.shadow[flags.reg.iccr1]);
     }
 
+    fn latchEvents(self: *Channel, raised: u8) void {
+        self.pending_events |= raised & self.shadow[flags.reg.icier];
+    }
+
     fn openTransfer(self: *Channel) void {
         self.busy = true;
         self.addressed = false;
         self.acked = false;
         self.reading = false;
         self.rx.open();
-        // The transmit buffer is empty so the driver can put the address
-        // byte in it, and the previous phase's flags are not this one's.
         self.status = flags.icsr2.tdre;
+        self.latchEvents(flags.icsr2.tdre | flags.icsr2.start);
     }
 
-    /// A requested STOP waits while the frame still has a byte to hand over
-    /// or ICMR3.WAIT is still holding the clock.
     fn stopHeld(self: *const Channel) bool {
         return self.rx.holding() or
             self.shadow[flags.reg.icmr3] & flags.icmr3.wait != 0;
@@ -104,6 +105,7 @@ pub const Channel = struct {
         self.busy = false;
         self.addressed = false;
         self.status = flags.icsr2.stop;
+        self.latchEvents(flags.icsr2.stop);
     }
 
     /// The address byte after a (re)START selects a device and it either
@@ -115,14 +117,20 @@ pub const Channel = struct {
         const device = registry.answering(self.target_7b) orelse {
             self.acked = false;
             self.nacks += 1;
-            self.status |= flags.icsr2.nackf | flags.icsr2.tend | flags.icsr2.tdre;
+            const f = flags.icsr2.nackf | flags.icsr2.tend | flags.icsr2.tdre;
+            self.status |= f;
+            self.latchEvents(f);
             return;
         };
         self.acked = true;
         self.status |= flags.icsr2.tend | flags.icsr2.tdre;
+        self.latchEvents(flags.icsr2.tend | flags.icsr2.tdre);
         if (!self.reading) return;
         self.rx.stage(device.read(self.rx.staged[0..]), device.stretch());
-        if (self.rx.holding()) self.status |= flags.icsr2.rdrf;
+        if (self.rx.holding()) {
+            self.status |= flags.icsr2.rdrf;
+            self.latchEvents(flags.icsr2.rdrf);
+        }
     }
 
     fn writeData(self: *Channel, registry: *bus.Registry, byte: u8) void {
@@ -142,6 +150,7 @@ pub const Channel = struct {
         if (registry.find(self.target_7b)) |device| device.write(byte);
         self.sent += 1;
         self.status |= flags.icsr2.tdre | flags.icsr2.tend;
+        self.latchEvents(flags.icsr2.tdre | flags.icsr2.tend);
     }
 
     fn readData(self: *Channel) u8 {
@@ -150,12 +159,7 @@ pub const Channel = struct {
         return byte;
     }
 
-    /// ICCR2 carries the three condition requests. A START needs an idle bus
-    /// and a repeated START needs a busy one; the request bits auto-clear
-    /// once the condition is issued, which is what the driver spins on.
     fn control(self: *Channel, registry: *bus.Registry, value: u8) void {
-        // Any later touch of ICCR2 means the condition has long since been
-        // issued, so the window closes here as well as on the readback.
         _ = self.restart.observe();
         var kept = value;
         if (value & flags.iccr2.st != 0) {
@@ -259,6 +263,7 @@ pub const Channel = struct {
             return;
         }
         self.shadow[offset] = value;
+        if (offset == flags.reg.icier) self.latchEvents(self.status);
         if (offset == flags.reg.icser) {
             self.target.open(value, self.ownAddresses());
             return;
@@ -281,8 +286,6 @@ pub const Channel = struct {
         }
     }
 
-    /// An interface taken out of ICE, or held in IICRST, loses the transfer
-    /// it was in the middle of. The counters are the run's record and stay.
     fn reset(self: *Channel) void {
         self.restart.clear();
         self.stop.clear();
@@ -295,9 +298,6 @@ pub const Channel = struct {
     }
 };
 
-/// The three channels and the one bus they share a device registry for. The
-/// EK-RA8D2 routes the expander and the camera to channel 1; nothing in this
-/// tree gives the other two channels a device, so they answer NACK.
 pub const Riic = struct {
     channels: [flags.channel_count]Channel = @splat(Channel{}),
     devices: bus.Registry = .{},
@@ -321,6 +321,20 @@ pub const Riic = struct {
         return if (ch.count() > 0 or ch.held_low) ch else &self.devices;
     }
 
+    pub fn dueEvents(self: *Riic) Due {
+        var due = Due{};
+        for (&self.channels, 0..) |*channel, ch| {
+            const p = channel.pending_events;
+            if (p == 0) continue;
+            channel.pending_events = 0;
+            if (p & flags.icsr2.rdrf != 0) due.appendAssumeCapacity(event.rxi(ch));
+            if (p & flags.icsr2.tdre != 0) due.appendAssumeCapacity(event.txi(ch));
+            if (p & flags.icsr2.tend != 0) due.appendAssumeCapacity(event.tei(ch));
+            if (p & flags.icier.eei_mask != 0) due.appendAssumeCapacity(event.eei(ch));
+        }
+        return due;
+    }
+
     pub fn quiet(self: *const Riic) bool {
         for (&self.channels) |*channel| {
             if (!channel.quiet()) return false;
@@ -328,9 +342,6 @@ pub const Riic = struct {
         return true;
     }
 
-    /// An access of any width is the bytes it names, low lane first: every
-    /// register in this window is a byte, so a halfword or word access
-    /// reaches two or four of them, not just the one it starts on.
     pub fn read(self: *Riic, address: u32, width: u3) u32 {
         var answer: u32 = 0;
         var index: u32 = 0;

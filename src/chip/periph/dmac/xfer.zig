@@ -16,13 +16,15 @@ const std = @import("std");
 pub const field = struct {
     /// DMTMD.MD[15:14]: normal, repeat or block.
     pub const md_shift: u5 = 14;
+    /// DMTMD.DTS[13:12]: repeat area select (0=dest, 1=source, 2=none).
+    pub const dts_shift: u5 = 12;
     /// DMTMD.SZ[9:8]: the unit width.
     pub const sz_shift: u5 = 8;
     /// DMAMD.SM[15:14]: source address update.
     pub const sm_shift: u5 = 14;
     /// DMAMD.DM[7:6]: destination address update.
     pub const dm_shift: u5 = 6;
-    /// Every one of the four is two bits wide.
+    /// Every field above is two bits wide.
     pub const two: u32 = 0x3;
 };
 
@@ -38,6 +40,9 @@ pub const count = struct {
 
 /// DMTMD.MD: how much one transfer request is worth.
 pub const Mode = enum(u2) { normal, repeat, block, reserved };
+
+/// DMTMD.DTS: which address reloads on repeat-size wrap.
+pub const RepeatArea = enum(u2) { destination, source, none, reserved };
 
 /// DMTMD.SZ: the unit a transfer moves.
 pub const Width = enum(u2) { byte, half, word, reserved };
@@ -64,6 +69,7 @@ pub const Unsupported = enum {
 /// One channel's decoded transfer shape.
 pub const Plan = struct {
     mode: Mode,
+    repeat_area: RepeatArea = .none,
     width: Width,
     source: Addressing,
     destination: Addressing,
@@ -71,14 +77,14 @@ pub const Plan = struct {
     pub fn decode(dmtmd: u16, dmamd: u16) Plan {
         return .{
             .mode = @fromBackingInt(@intCast(@as(u2, @truncate(dmtmd >> field.md_shift)))),
+            .repeat_area = @fromBackingInt(@intCast(@as(u2, @truncate(dmtmd >> field.dts_shift)))),
             .width = @fromBackingInt(@intCast(@as(u2, @truncate(dmtmd >> field.sz_shift)))),
             .source = @fromBackingInt(@intCast(@as(u2, @truncate(dmamd >> field.sm_shift)))),
             .destination = @fromBackingInt(@intCast(@as(u2, @truncate(dmamd >> field.dm_shift)))),
         };
     }
 
-    /// Bytes in one unit. Zero only for the reserved width, which is refused
-    /// before anything moves.
+    /// Bytes in one unit. Zero only for the reserved width, which is refused.
     pub fn unit(self: Plan) u32 {
         return switch (self.width) {
             .byte => 1,
@@ -88,33 +94,39 @@ pub const Plan = struct {
         };
     }
 
-    /// Units ONE request is worth. This is the line dev gets wrong: it copies
-    /// the whole count on the first trigger whatever the mode says, so a
-    /// normal-mode channel that silicon drains one unit per request lands its
-    /// entire buffer there off a single DMREQ.SWREQ store.
+    /// Units ONE request is worth (1 in normal/repeat mode, block_size in block mode).
     pub fn burst(self: Plan, block_size: u32) u32 {
         return if (self.mode == .block) block_size else 1;
     }
 
-    /// What an address does after a unit. dev only recognises increment, so a
-    /// descending copy writes the same address every unit there.
+    /// Signed address step for non-offset modes.
     pub fn step(self: Plan, which: Addressing) i64 {
+        return self.stepWithOffset(which, 0);
+    }
+
+    /// Signed address step, applying sign-extended DMOFR when `which == .offset`.
+    pub fn stepWithOffset(self: Plan, which: Addressing, dmofr: u32) i64 {
         const width: i64 = @intCast(self.unit());
         return switch (which) {
             .increment => width,
             .decrement => -width,
-            .fixed, .offset => 0,
+            .fixed => 0,
+            .offset => @as(i64, @as(i32, @bitCast(signExtendOffset(dmofr)))),
         };
     }
 
     pub fn unsupported(self: Plan) ?Unsupported {
-        if (self.mode == .repeat) return .repeat_mode;
         if (self.mode == .reserved) return .reserved_mode;
         if (self.width == .reserved) return .reserved_width;
-        if (self.source == .offset or self.destination == .offset) return .offset_addressing;
         return null;
     }
 };
+
+/// Sign-extend 25-bit signed DMOFR (HUM Ch 17.2.13: bit 24 extends to bits 31..25).
+pub fn signExtendOffset(raw: u32) u32 {
+    const signed: i25 = @truncate(@as(i32, @bitCast(raw)));
+    return @bitCast(@as(i32, signed));
+}
 
 /// DMCRAL as the channel latches it when DMCNT.DTE goes up.
 pub fn latchedCount(dmcra: u32) u32 {
@@ -244,9 +256,12 @@ test "a fixed address does not move, which is how a FIFO is fed" {
     try std.testing.expectEqual(@as(i64, 0), plan.step(plan.destination));
 }
 
-test "repeat mode is declined rather than approximated" {
-    const plan = xfer.Plan.decode(tmd(1, 0), amd(2, 2));
-    try std.testing.expectEqual(xfer.Unsupported.repeat_mode, plan.unsupported().?);
+test "repeat mode is supported and decodes DTS repeat area" {
+    const dest_rep = xfer.Plan.decode(tmd(1, 0) | (0 << xfer.field.dts_shift), amd(2, 2));
+    const src_rep = xfer.Plan.decode(tmd(1, 0) | (1 << xfer.field.dts_shift), amd(2, 2));
+    try std.testing.expect(dest_rep.unsupported() == null);
+    try std.testing.expectEqual(xfer.RepeatArea.destination, dest_rep.repeat_area);
+    try std.testing.expectEqual(xfer.RepeatArea.source, src_rep.repeat_area);
 }
 
 test "the reserved mode and the reserved width are declined" {
@@ -260,9 +275,12 @@ test "the reserved mode and the reserved width are declined" {
     );
 }
 
-test "offset addressing is declined because DMOFR is never applied" {
+test "offset addressing is supported and sign-extends 25-bit DMOFR" {
     const plan = xfer.Plan.decode(tmd(0, 0), amd(1, 2));
-    try std.testing.expectEqual(xfer.Unsupported.offset_addressing, plan.unsupported().?);
+    try std.testing.expect(plan.unsupported() == null);
+    try std.testing.expectEqual(@as(i64, 16), plan.stepWithOffset(plan.source, 16));
+    try std.testing.expectEqual(@as(i64, -8), plan.stepWithOffset(plan.source, @bitCast(@as(i32, -8))));
+    try std.testing.expectEqual(@as(u32, 0xFF00_0004), xfer.signExtendOffset(0x0100_0004));
 }
 
 test "the memcopy shape is supported" {

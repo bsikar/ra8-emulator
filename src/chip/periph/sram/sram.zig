@@ -104,6 +104,7 @@ pub const Sram = struct {
     faked: u32 = 0,
     /// SRAMPRCR write-protection state.
     lock: prot.Lock = .{},
+    nmi_requested: bool = false,
 
     pub fn init() Sram {
         return .{};
@@ -243,6 +244,13 @@ pub const Sram = struct {
         self.esr |= mask;
         self.shadow[earWord(bank, slot)] = fault_offset;
         self.latches +%= 1;
+        if (self.crOf(bank) & cr.oad == 0) self.nmi_requested = true;
+    }
+
+    pub fn takeNmi(self: *Sram) bool {
+        const hit = self.nmi_requested;
+        self.nmi_requested = false;
+        return hit;
     }
 
     fn clear(self: *Sram, mask: u16) void {

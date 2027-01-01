@@ -35,7 +35,7 @@ pub const control = struct {
 /// PVDmCR1 (HUM Ch 8.2.6 p 307): the edge selector and the NMI/IRQ choice.
 pub const irq = struct {
     pub const idtsel: u8 = 0x03;
-    const irqsel: u8 = 0x04;
+    pub const irqsel: u8 = 0x04;
     pub const writable: u8 = idtsel | irqsel;
 };
 

@@ -22,6 +22,7 @@ pub const reg = struct {
     pub const icmr3: u32 = 0x04;
     pub const icfer: u32 = 0x05;
     pub const icser: u32 = 0x06;
+    pub const icier: u32 = 0x07;
     pub const icsr1: u32 = 0x08;
     pub const icsr2: u32 = 0x09;
     pub const sarl0: u32 = 0x0A;
@@ -86,4 +87,36 @@ pub const icser = struct {
     pub const sar1e: u8 = 0x02;
     pub const sar2e: u8 = 0x04;
     pub const slots: u8 = sar0e | sar1e | sar2e;
+};
+
+/// ICIER: interrupt enables matching ICSR2 bit positions (HUM Ch 39.2.7).
+pub const icier = struct {
+    pub const tmoie: u8 = 0x01;
+    pub const alie: u8 = 0x02;
+    pub const stie: u8 = 0x04;
+    pub const spie: u8 = 0x08;
+    pub const nakie: u8 = 0x10;
+    pub const rie: u8 = 0x20;
+    pub const teie: u8 = 0x40;
+    pub const tie: u8 = 0x80;
+    pub const eei_mask: u8 = tmoie | alie | stie | spie | nakie;
+};
+
+/// RIIC per-channel ICU event IDs (HUM Table 14.5: IIC0 = 0x09C, stride 5).
+pub const event = struct {
+    pub const base: u16 = 0x09C;
+    pub const stride: u16 = 5;
+
+    pub fn rxi(ch: usize) u16 {
+        return base + @as(u16, @intCast(ch)) * stride;
+    }
+    pub fn txi(ch: usize) u16 {
+        return base + @as(u16, @intCast(ch)) * stride + 1;
+    }
+    pub fn tei(ch: usize) u16 {
+        return base + @as(u16, @intCast(ch)) * stride + 2;
+    }
+    pub fn eei(ch: usize) u16 {
+        return base + @as(u16, @intCast(ch)) * stride + 3;
+    }
 };

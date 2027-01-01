@@ -12,6 +12,8 @@
 
 const std = @import("std");
 
+const Bounded = @import("../../core/bounded.zig").Bounded;
+
 const audio_tap = @import("tap.zig");
 pub const fifo = @import("fifo.zig");
 const lanes = @import("../lanes.zig");
@@ -34,6 +36,17 @@ pub const channel_stride: u32 = 0x100;
 pub const channel_count: usize = 2;
 pub const win_span: u32 = channel_stride * @as(u32, channel_count);
 
+/// SSIE ICU event IDs (HUM Table 14.5).
+pub const event = struct {
+    pub const ssi0_txi: u16 = 0x0B3;
+    pub const ssi0_rxi: u16 = 0x0B4;
+    pub const ssi0_int: u16 = 0x0B6;
+    pub const ssi1_txi_rxi: u16 = 0x0B9;
+    pub const ssi1_int: u16 = 0x0BA;
+};
+
+pub const Due = Bounded(u16, 6);
+
 /// The registers this model interprets. Everything else in the window is
 /// shadow.
 pub const off_ssicr: u32 = 0x00;
@@ -53,6 +66,17 @@ pub const field = struct {
     const iirq: u32 = 0x0200_0000;
     /// SSIFSR.TDE, transmit FIFO empty.
     const tde: u32 = fifo.status.tde;
+    /// SSICR.IIEN, idle interrupt enable.
+    pub const iien: u32 = 0x0200_0000;
+    /// SSIFCR.RIE and TIE, receive/transmit FIFO interrupt enables.
+    pub const rie: u32 = 0x0000_0004;
+    pub const tie: u32 = 0x0000_0008;
+};
+
+const pending_bit = struct {
+    const txi: u8 = 1 << 0;
+    const rxi: u8 = 1 << 1;
+    const idle: u8 = 1 << 2;
 };
 
 /// Stages in the transmit FIFO, from the part's own header.
@@ -81,6 +105,7 @@ pub const Channel = struct {
     listener: ?audio_tap.Tap = null,
     /// Optional receive sample supplier read from SSIFRDR while REN is set.
     rx_source: ?audio_tap.RxSource = null,
+    pending_events: u8 = 0,
 
     pub fn transmitting(self: *const Channel) bool {
         return self.ssicr & field.ten != 0;
@@ -159,6 +184,7 @@ pub const Channel = struct {
         self.last = sample;
         self.transmitted +%= 1;
         if (self.listener) |heard| heard.call(sample);
+        if (self.shadow[off_ssifcr / 4] & field.tie != 0) self.pending_events |= pending_bit.txi;
     }
 
     /// Enabling the transmitter starts shifting whatever the FIFO already
@@ -188,6 +214,9 @@ pub const Channel = struct {
     fn fifoControl(self: *Channel, before: u32, after: u32) void {
         if (fifo.asserted(before, after) & fifo.reset.transmit != 0) self.tx.flush();
         if (soft_reset.asserted(before, after)) self.softReset();
+        const risen = after & ~before;
+        if (risen & field.tie != 0 and self.tx.empty()) self.pending_events |= pending_bit.txi;
+        if (risen & field.rie != 0 and self.receiving()) self.pending_events |= pending_bit.rxi;
     }
 
     /// SSIRST. The channel comes back idle with nothing staged: the transmit
@@ -198,6 +227,7 @@ pub const Channel = struct {
         self.resets +%= 1;
         self.tx.flush();
         self.ssicr = soft_reset.control(self.ssicr);
+        if (self.ssicr & field.iien != 0) self.pending_events |= pending_bit.idle;
     }
 };
 
@@ -258,6 +288,20 @@ pub const Ssie = struct {
         }
     }
 
+    pub fn dueEvents(self: *Ssie) Due {
+        var due = Due{};
+        const m0 = self.channels[0].pending_events;
+        self.channels[0].pending_events = 0;
+        if (m0 & pending_bit.txi != 0) due.appendAssumeCapacity(event.ssi0_txi);
+        if (m0 & pending_bit.rxi != 0) due.appendAssumeCapacity(event.ssi0_rxi);
+        if (m0 & pending_bit.idle != 0) due.appendAssumeCapacity(event.ssi0_int);
+        const m1 = self.channels[1].pending_events;
+        self.channels[1].pending_events = 0;
+        if (m1 & (pending_bit.txi | pending_bit.rxi) != 0) due.appendAssumeCapacity(event.ssi1_txi_rxi);
+        if (m1 & pending_bit.idle != 0) due.appendAssumeCapacity(event.ssi1_int);
+        return due;
+    }
+
     pub fn block(self: *Ssie) periph.Block {
         return .{
             .name = "SSIE",
@@ -273,9 +317,19 @@ pub const Ssie = struct {
 /// Take a new SSICR. The transmitter coming on is the edge that matters:
 /// everything staged behind it starts moving.
 fn control(unit: *Channel, value: u32) void {
-    const was = unit.transmitting();
+    const was_tx = unit.transmitting();
+    const was_rx = unit.receiving();
+    const was_idle_irq = unit.idle() and (unit.ssicr & field.iien != 0);
     unit.ssicr = value;
-    if (!was and unit.transmitting()) unit.drain();
+    const fcr = unit.shadow[off_ssifcr / 4];
+    if (!was_tx and unit.transmitting()) {
+        unit.drain();
+        if (fcr & field.tie != 0 and unit.tx.empty()) unit.pending_events |= pending_bit.txi;
+    }
+    if (!was_rx and unit.receiving() and fcr & field.rie != 0) unit.pending_events |= pending_bit.rxi;
+    if (!was_idle_irq and unit.idle() and (unit.ssicr & field.iien != 0)) {
+        unit.pending_events |= pending_bit.idle;
+    }
 }
 
 fn readThunk(context: *anyopaque, address: u32, width: u3) u32 {

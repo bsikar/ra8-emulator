@@ -23,6 +23,7 @@ pub fn attach(self: *Board, memory: Guest) !void {
     self.modules.resetRa8e1();
 
     self.pins = gpio.Gpio.init();
+    self.pins.pinfunc = &self.pinfunc;
     self.pins.pullUp(0, 9); // S1 = P009 active-low (R20UT5474EG0100 Table 2).
     try self.bus.add(self.pins.blockRa8e1());
     self.pinfunc.resetRa8e1();
@@ -57,6 +58,7 @@ pub fn attach(self: *Board, memory: Guest) !void {
     try self.bus.add(self.events.blockSlots(icu_slots));
     try self.bus.add(self.events.pinsBlockRa8e1());
     try self.bus.add(self.events.nmiBlock());
+    try self.bus.add(self.events.delsrBlock());
 
     try ra8e1.seedMemory(memory);
 }

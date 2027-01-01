@@ -18,6 +18,7 @@
 const std = @import("std");
 
 const lanes = @import("../lanes.zig");
+const memmap = @import("../../core/memmap.zig");
 const periph = @import("../registry.zig");
 
 const chip_root = @import("../../root.zig");
@@ -33,22 +34,76 @@ pub const off = struct {
     pub const span: u32 = 0xA8;
 };
 
+/// NMISR / NMIER / NMICLR bit positions (HUM Ch 14.2.13-15 pp 536-546).
+pub const bit = struct {
+    pub const iwdt: u32 = 1 << 0;
+    pub const wdt: u32 = 1 << 1;
+    pub const pvd1: u32 = 1 << 2;
+    pub const pvd2: u32 = 1 << 3;
+    pub const sost: u32 = 1 << 5;
+    pub const ost: u32 = 1 << 6;
+    pub const nmi_pin: u32 = 1 << 7;
+    pub const bus: u32 = 1 << 12;
+    pub const sram_ecc: u32 = 1 << 13;
+    pub const local_mem: u32 = 1 << 14;
+    pub const lockup: u32 = 1 << 15;
+    pub const fpu: u32 = 1 << 16;
+    pub const mram_mrc: u32 = 1 << 17;
+    pub const mram_mre: u32 = 1 << 18;
+    pub const ipc: u32 = 1 << 20;
+};
+
+/// Armv8-M SCB.ICSR.NMIPENDSET bit (bit 31).
+pub const icsr_nmipendset: u32 = 1 << 31;
+
+/// Assert SCB.ICSR.NMIPENDSET on `core` so the core enters exception 2 (NMI).
+pub fn pendNmi(core: anytype) !void {
+    const icsr = try core.readWord(memmap.scb.icsr);
+    if (icsr & icsr_nmipendset == 0) try core.writeWord(memmap.scb.icsr, icsr | icsr_nmipendset);
+}
+
 pub const Nmi = struct {
     enabled: u32 = 0,
     status: u32 = 0,
     wake: [2]u32 = .{ 0, 0 },
     writes: u32 = 0,
+    cpu1_enabled: u32 = 0,
+    cpu1_status: u32 = 0,
 
     pub fn quiet(self: *const Nmi) bool {
         return self.writes == 0;
     }
 
+    /// Latch enabled NMI source bits on CPU0; returns true when at least one enabled bit fired.
+    pub fn raise(self: *Nmi, mask: u32) bool {
+        return self.raiseFor(.cpu0, mask);
+    }
+
+    /// Latch enabled NMI source bits on `issuer`'s NMI bank.
+    pub fn raiseFor(self: *Nmi, issuer: periph.Issuer, mask: u32) bool {
+        const en = if (issuer == .cpu1) self.cpu1_enabled else self.enabled;
+        const active = mask & en;
+        if (active == 0) return false;
+        if (issuer == .cpu1) {
+            self.cpu1_status |= active;
+        } else {
+            self.status |= active;
+        }
+        return true;
+    }
+
     pub fn read(self: *const Nmi, address: u32, width: u3) u32 {
+        return self.readOn(.cpu0, address, width);
+    }
+
+    pub fn readOn(self: *const Nmi, issuer: periph.Issuer, address: u32, width: u3) u32 {
         if (width == 0 or address < base or address - base >= off.span) return 0;
         const offset = address - base;
+        const en = if (issuer == .cpu1) self.cpu1_enabled else self.enabled;
+        const st = if (issuer == .cpu1) self.cpu1_status else self.status;
         const word: u32 = switch (offset & ~@as(u32, 0x3)) {
-            off.nmier => self.enabled,
-            off.nmisr => self.status,
+            off.nmier => en,
+            off.nmisr => st,
             off.wupen0 => self.wake[0],
             off.wupen1 => self.wake[1],
             else => 0,
@@ -57,13 +112,19 @@ pub const Nmi = struct {
     }
 
     pub fn write(self: *Nmi, address: u32, width: u3, value: u32) void {
+        self.writeOn(.cpu0, address, width, value);
+    }
+
+    pub fn writeOn(self: *Nmi, issuer: periph.Issuer, address: u32, width: u3, value: u32) void {
         if (width == 0 or address < base or address - base >= off.span) return;
         const offset = address - base;
         self.writes +|= 1;
         const bits = lanes.merge(0, offset & 0x3, width, value);
+        const en = if (issuer == .cpu1) &self.cpu1_enabled else &self.enabled;
+        const st = if (issuer == .cpu1) &self.cpu1_status else &self.status;
         switch (offset & ~@as(u32, 0x3)) {
-            off.nmier => self.enabled |= bits,
-            off.nmiclr => self.status &= ~bits,
+            off.nmier => en.* |= bits,
+            off.nmiclr => st.* &= ~bits,
             off.wupen0 => self.wake[0] = lanes.merge(self.wake[0], offset & 0x3, width, value),
             off.wupen1 => self.wake[1] = lanes.merge(self.wake[1], offset & 0x3, width, value),
             else => {},

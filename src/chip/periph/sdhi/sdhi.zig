@@ -51,6 +51,7 @@
 //! the buffer flags, SD_DMAEN transfers, the clock and timeout fields, and
 //! CMD6. They are shadowed so a read-modify-write survives, never read.
 
+const Bounded = @import("../../core/bounded.zig").Bounded;
 const bus_lanes = @import("../lanes.zig");
 pub const fifo = @import("fifo.zig");
 pub const line = @import("line.zig");
@@ -77,6 +78,8 @@ pub const option = regs.option;
 pub const soft_rst = regs.soft_rst;
 /// The commands the engine decodes.
 pub const cmd = regs.cmd;
+pub const event = regs.event;
+pub const Due = Bounded(u16, 4);
 
 const words = win_span / 4;
 
@@ -88,6 +91,8 @@ pub const Sdhi = struct {
     /// CMD55 arrived and the next command is an ACMD.
     app_pending: bool = false,
     in_reset: bool = false,
+    last_instance: u8 = 0,
+    pending_events: u8 = 0,
 
     reads: u32 = 0,
     writes: u32 = 0,
@@ -110,6 +115,21 @@ pub const Sdhi = struct {
         return self;
     }
 
+    fn latchInfo2(self: *Sdhi, bit: u32) void {
+        if ((bit & ~self.regs[word(off.sd_info2_mask)]) != 0) self.pending_events |= 1 << 0;
+        if (self.regs[word(off.sd_dmaen)] & regs.dmaen_set != 0) self.pending_events |= 1 << 1;
+    }
+
+    pub fn dueEvents(self: *Sdhi) Due {
+        var due = Due{};
+        const p = self.pending_events;
+        if (p == 0) return due;
+        self.pending_events = 0;
+        if (p & (1 << 0) != 0) due.appendAssumeCapacity(event.accs(self.last_instance));
+        if (p & (1 << 1) != 0) due.appendAssumeCapacity(event.dmaReq(self.last_instance));
+        return due;
+    }
+
     /// A run that never touched the controller says nothing.
     pub fn quiet(self: *const Sdhi) bool {
         return self.reads == 0 and self.writes == 0 and self.out_of_state == 0 and
@@ -126,6 +146,7 @@ pub const Sdhi = struct {
     }
 
     pub fn read(self: *Sdhi, at: u32, width: u3) u32 {
+        if (at >= sdhi1_base) self.last_instance = 1 else self.last_instance = 0;
         const offset = windowOffset(at);
         const aligned = offset & ~@as(u32, 3);
         if (aligned == off.sd_buf0) return self.fifoRead(width);
@@ -134,6 +155,7 @@ pub const Sdhi = struct {
     }
 
     pub fn write(self: *Sdhi, at: u32, width: u3, value: u32) void {
+        if (at >= sdhi1_base) self.last_instance = 1 else self.last_instance = 0;
         const offset = windowOffset(at);
         const aligned = offset & ~@as(u32, 3);
         if (aligned == off.sd_buf0) return self.fifoWrite(width, value);
@@ -236,6 +258,7 @@ pub const Sdhi = struct {
             return;
         }
         self.regs[word(off.sd_info2)] |= status.bre;
+        self.latchInfo2(status.bre);
     }
 
     fn beginWrite(self: *Sdhi, multi: bool, arg: u32, rsp: *[4]u32) void {
@@ -245,6 +268,7 @@ pub const Sdhi = struct {
         }
         self.data.arm(.write, arg, self.transferCount(multi));
         self.regs[word(off.sd_info2)] |= status.bwe;
+        self.latchInfo2(status.bwe);
     }
 
     fn transferCount(self: *const Sdhi, multi: bool) u32 {
@@ -258,6 +282,7 @@ pub const Sdhi = struct {
         self.regs[word(off.sd_rsp54)] = rsp[2];
         self.regs[word(off.sd_rsp76)] = rsp[3];
         self.regs[word(off.sd_info1)] |= status.rspend;
+        if ((status.rspend & ~self.regs[word(off.sd_info1_mask)]) != 0) self.pending_events |= 1 << 0;
     }
 
     fn fifoRead(self: *Sdhi, width: u3) u32 {

@@ -10,21 +10,21 @@ const Hasher = hash.Hasher;
 const Board = ra8.board.board.Board;
 
 pub const board_included = .{
-    "bus",             "modules",     "attribution",          "gpt_clock",      "time",       "events",           "links",
-    "transfers",       "transfers1",  "transfer_attribution", "dma",            "dma_module", "pins",             "pinfunc",
-    "checksum",        "dataops",     "accuracy",             "comparators",    "capture",    "analog",           "adc",
-    "shutoff",         "protection",  "backup",               "battery_switch", "branches",   "chip_attribution", "sram_attribution",
-    "memory_monitors", "idau",        "second_core",          "memory_rates",   "memory_ecc", "sdram",            "ratios",
-    "oscillators",     "subclk",      "loco",                 "tree",           "low_power",  "standby_cancel",   "plls",
-    "voltage",         "brownout",    "domains",              "display",        "raster",     "serial",           "c6",
-    "console_input",   "touch_input", "input_script",         "wire",           "rswitch",    "usb",              "spi",
-    "panel",           "modem",       "trace",                "sd",             "options",    "flash",            "nor",
-    "octa",            "cipher",      "card",                 "host_card",      "ecc",        "audio",            "microphone",
-    "clock",           "can",         "mailbox",              "npu",            "lowpower",   "interval",         "pwm",
-    "pwm_delay",       "ptp",         "monitors",             "watchdog",       "heartbeat",  "link",             "receiver",
-    "host",            "causes",      "control",              "clears",         "caches",     "regions",          "regions_ns",
-    "guard",           "partitions",  "ra4t1",                "ext",            "reboot",     "part",             "fcache",
-    "hx",
+    "bus",              "modules",          "attribution",          "gpt_clock",   "time",         "events",         "links",
+    "transfers",        "transfers1",       "transfer_attribution", "dma",         "dma_module",   "dma1",           "dma1_module",
+    "pins",             "pinfunc",          "checksum",             "dataops",     "accuracy",     "comparators",    "capture",
+    "analog",           "adc",              "shutoff",              "protection",  "backup",       "battery_switch", "branches",
+    "chip_attribution", "sram_attribution", "memory_monitors",      "idau",        "second_core",  "memory_rates",   "memory_ecc",
+    "sdram",            "ratios",           "oscillators",          "subclk",      "loco",         "tree",           "low_power",
+    "standby_cancel",   "plls",             "voltage",              "brownout",    "domains",      "display",        "raster",
+    "serial",           "c6",               "console_input",        "touch_input", "input_script", "wire",           "rswitch",
+    "usb",              "spi",              "panel",                "modem",       "trace",        "sd",             "options",
+    "flash",            "nor",              "octa",                 "cipher",      "card",         "host_card",      "ecc",
+    "audio",            "microphone",       "clock",                "can",         "mailbox",      "npu",            "lowpower",
+    "interval",         "pwm",              "pwm_delay",            "ptp",         "monitors",     "watchdog",       "heartbeat",
+    "link",             "receiver",         "host",                 "causes",      "control",      "clears",         "caches",
+    "regions",          "regions_ns",       "guard",                "partitions",  "ra4t1",        "ext",            "reboot",
+    "part",             "fcache",           "hx",
 };
 
 pub const board_excluded = .{
@@ -130,6 +130,8 @@ fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
         "iwdt.event_hook",
         "dmac.bank",
         "dmac.memory",
+        "dmac.twin",
+        "dmac.issuer",
         "dtc.issuer",
         "dtc.twin",
         "i3c.devices",
@@ -138,18 +140,19 @@ fn hashClocksAndSecurity(h: *Hasher, board: *const Board) void {
 
 fn hashDatapathAndMedia(h: *Hasher, board: *const Board) void {
     inline for (.{
-        "links",       "pinfunc",  "checksum", "dataops",    "accuracy",
-        "comparators", "analog",   "shutoff",  "dma_module", "microphone",
-        "can",         "lowpower", "monitors", "link",       "receiver",
-        "host",
+        "links",       "pinfunc", "checksum", "dataops",    "accuracy",
+        "comparators", "analog",  "shutoff",  "dma_module", "dma1_module",
+        "microphone",  "can",     "lowpower", "monitors",   "link",
+        "receiver",    "host",
     }) |name| h.auto(@field(board, name));
 
     h.autoExcept(board.adc, .{"sampler"});
     h.autoExcept(board.events, .{"issuer"});
     h.autoExcept(board.transfers, .{ "twin", "issuer" });
     h.autoExcept(board.transfers1, .{ "twin", "issuer" });
-    h.autoExcept(board.dma, .{ "memory", "bank" });
-    h.autoExcept(board.pins, .{ "observer", "event_tap", "wired", "pull_ups" });
+    h.autoExcept(board.dma, .{ "memory", "bank", "twin", "issuer" });
+    h.autoExcept(board.dma1, .{ "memory", "bank", "twin", "issuer" });
+    h.autoExcept(board.pins, .{ "observer", "event_tap", "wired", "pull_ups", "pinfunc" });
     h.autoExcept(board.backup, .{"protection"});
     h.autoExcept(board.battery_switch, .{"protection"});
     h.autoExcept(board.capture, .{ "memory", "source", "clock" });

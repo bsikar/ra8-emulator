@@ -130,10 +130,11 @@ pub const Board = struct {
     transfers1: dtc.Dtc,
     /// DTCSAR: which of DTC0 and DTC1 the boot handed to Non-secure.
     transfer_attribution: dtc.attribution.Unit,
-    /// The DMA module gate and its eight channels, both built in attach():
-    /// the channels need a pointer to this board's own bank and memory.
+    /// DMAC0 (CPU0) and DMAC1 (CPU1) channel banks and module gates.
     dma: dmac.Dmac,
     dma_module: dma_bank.Bank = .{},
+    dma1: dmac.Dmac,
+    dma1_module: dma_bank.Bank = .{},
     pins: gpio.Gpio,
     /// The pin function array and the write protect in front of it.
     pinfunc: pfs.Pfs,
@@ -141,8 +142,6 @@ pub const Board = struct {
     dataops: doc.Doc,
     accuracy: cac.Cac,
     comparators: acmphs.Acmphs,
-    /// The parallel-camera capture engine. No sensor behind it, so the
-    /// observable is whether a frame landed in the buffer CDAYR points at.
     capture: ceu.Ceu,
     /// The two 12-bit D/A channels. No result readback on this part, so the
     /// code stream and DACR0.DACEN are the whole observable.

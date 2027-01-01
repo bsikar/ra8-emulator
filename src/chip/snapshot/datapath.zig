@@ -25,8 +25,9 @@ const parts = [_]Part{
     .{ .name = "events", .skip = &.{"issuer"} },
     .{ .name = "transfers", .skip = &.{ "twin", "issuer" } },
     .{ .name = "transfers1", .skip = &.{ "twin", "issuer" } },
-    .{ .name = "dma", .skip = &.{ "memory", "bank" } },
-    .{ .name = "pins", .skip = &.{ "observer", "event_tap", "wired", "pull_ups" } },
+    .{ .name = "dma", .skip = &.{ "memory", "bank", "twin", "issuer" } },
+    .{ .name = "dma1", .skip = &.{ "memory", "bank", "twin", "issuer" } },
+    .{ .name = "pins", .skip = &.{ "observer", "event_tap", "wired", "pull_ups", "pinfunc" } },
     .{ .name = "backup", .skip = &.{"protection"} },
     .{ .name = "battery_switch", .skip = &.{"protection"} },
 };

@@ -63,6 +63,13 @@ pub const status = struct {
     pub const tcfpu: u32 = 0x0000_0080;
 };
 
+pub const pending_bit = struct {
+    pub const ovf: u8 = 1 << 0;
+    pub const udf: u8 = 1 << 1;
+    pub const cmpa: u8 = 1 << 2;
+    pub const cmpb: u8 = 1 << 3;
+};
+
 /// The advance one chunk boundary stands for at the UNDIVIDED clock, carried
 /// from dev with its
 /// reason: it is ODD, so it is coprime to the 2^16 and 2^32 saw periods the
@@ -97,6 +104,8 @@ pub const Channel = struct {
     /// Which shapes GTCR.MD has selected, so a mode a later store
     /// took away is visible instead of silent.
     shapes: md.Log = .{},
+    /// Pending per-channel ICU events not yet drained at a boundary.
+    pending_events: u8 = 0,
 
     pub fn running(self: Channel) bool {
         return self.cr & control.cst != 0;
@@ -148,13 +157,18 @@ pub const Channel = struct {
         if (moved.peaks != 0) {
             self.st |= status.tcfpo;
             self.overflows +%= moved.peaks;
+            self.pending_events |= pending_bit.ovf;
         }
         if (moved.troughs != 0) {
             self.st |= status.tcfpu;
             self.underflows +%= moved.troughs;
+            self.pending_events |= pending_bit.udf;
         }
         if (moved.halted) self.cr &= ~control.cst;
-        self.st |= self.matched(kind, before, moved, period);
+        const cmp_flags = self.matched(kind, before, moved, period);
+        self.st |= cmp_flags;
+        if (cmp_flags & status.tcfa != 0) self.pending_events |= pending_bit.cmpa;
+        if (cmp_flags & status.tcfb != 0) self.pending_events |= pending_bit.cmpb;
         if (md.endedCycle(kind, moved)) self.reload();
         return moved.peaks;
     }

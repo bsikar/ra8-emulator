@@ -53,7 +53,7 @@ pub fn dueAt(channel: ch.Channel, now_ns: u64) ?u64 {
 pub fn tickFor(timer: *gpt.Gpt, from_ns: u64, to_ns: u64) void {
     for (&timer.channels, 0..) |*channel, index| {
         const counts = countsBetween(from_ns, to_ns, channel.source().divider());
-        if (channel.advance(counts) != 0 and index == 0) timer.pending = true;
+        if (channel.advance(counts) > 0 and index == 0) timer.pending = true;
     }
 }
 
